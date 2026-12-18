@@ -1,5 +1,5 @@
 //! S1-D-5 slice C — `AI_001`'s per-type arms for the MID-range rowed kinds
-//! (`Projectile.cs:54002-57798`, the aiStyle-1 inline region). Slice A
+//! (`Projectile.cs:54933-58761`, the aiStyle-1 inline region). Slice A
 //! (`projectile_ai001_a`, landed) owns the 14 low-id kinds
 //! (14/81/83/98/100/180/184/248/259/270/325/389/436/438); slice B
 //! (`projectile_ai001_b`, landed) owns 449/462/581/601/622/680/686/962/980.
@@ -13,43 +13,43 @@
 //! 634 NebulaBlaze1, 635 NebulaBlaze2, 645 PoisonDart, 662 Dd2Spear,
 //! 675 DarkMageFlame, 685 Dd2SpearT3. B deferred 634/635 ("RNG-heavy") and
 //! 645 ("placed-cloud state machine") — both land here: the blaze's only
-//! state-feeding rand (`localAI[0] = -Next(48)`, `:54487`) feeds dust alone
-//! (`:54583`), so the dust-skip convention covers it (see the RNG note).
+//! state-feeding rand (`localAI[0] = -Next(48)`, `:55433`) feeds dust alone
+//! (`:55529`), so the dust-skip convention covers it (see the RNG note).
 //!
 //! Census escape clause (already faithful on main, NOT claimed here):
 //! - 1/2 WoodenArrow/FlameArrow: the generic `ai_arrow` flight IS their C#
-//!   arm (`:57568-57579` gravity + `:57750` rotation; the port's omitted
+//!   arm (`:58533-58544` gravity + `:58715` rotation; the port's omitted
 //!   ai[0] pin is the documented generic-path convention).
 //! - 20/88/355/660: `ai_style1_rider` (M4-PROJ-6, already per-type).
 //! - 837: `ai_book_of_skulls` (already per-type).
 //! - 178 CannonBomb: `AI_001` has ZERO `type == 178` references (verified
-//!   by reading `:54002-57798`); with `timeLeft = 2` (`SetDefaults`
-//!   `:2641-2649`) the generic 15-tick gravity is unreachable — the generic
+//!   by reading `:54933-58761`); with `timeLeft = 2` (`SetDefaults`
+//!   `:2675-2683`) the generic 15-tick gravity is unreachable — the generic
 //!   flight is byte-faithful for its whole 2-tick life.
 //! Data deviations deferred (as slice A deferred 185): 185 TrapSpikyBall is
-//! aiStyle **14** in C# (`:2717-2727`); 687 BetsyBreath is aiStyle **136**
-//! (`:7315-7324`) — both rowed aiStyle 1 in `projectile/data.rs`, a separate
+//! aiStyle **14** in C# (`:2751-2761`); 687 BetsyBreath is aiStyle **136**
+//! (`:7359-7368`) — both rowed aiStyle 1 in `projectile/data.rs`, a separate
 //! data-fix task.
 //!
 //! Structure mirrors `AI_001`'s own order per kind: the hook group above
-//! the counter (`:54066-55671`), the `flag3` counter switch
-//! (`:55945-56041`), the hook group below it (`:56056-56709`), the
-//! pre-rotation/gravity else-if chain (`:56753-57580`), the rotation tail
-//! (`:57582-57752`), the clamp (`:57753-57768`) and the movement stand-in.
+//! the counter (`:54952-56907`), the `flag3` counter switch
+//! (`:56908-57004`), the hook group below it (`:57005-57715`), the
+//! pre-rotation/gravity else-if chain (`:57716-58545`), the rotation tail
+//! (`:58547-58717`), the clamp (`:58718-58734`) and the movement stand-in.
 //!
-//! RNG: the module takes the `UpdateProjectiles` stream (`Main.cs:17775-17777`)
+//! RNG: the module takes the `UpdateProjectiles` stream (`Main.cs:18055-18057`)
 //! and consumes every `Main.rand` step of these kinds' C# blocks IN ORDER,
 //! while the dust/sound bodies stay unspawned (the slice-B convention). The
 //! draws are dust-only, but they sit on the shared stream, so they must be
 //! stepped (W3 audit `projectile_ai001_c_145`/`_239`):
-//! - 634/635: the dust-type `Utils.SelectRandom` picks (`:54472`/`:54482`),
-//!   `localAI[0] = -Main.rand.Next(48)` (`:54487` — its readers are the dust
-//!   orbit phase at `:54583` and the `localAI[0]++`/48-wrap machine,
-//!   `:54573-54577`), the alpha-0 orbit block's two `Dust.NewDust` calls
-//!   (`:54578-54590`), and the dust gates
-//!   `:54591`/`:54602`/`:54616`/`:54631`/`:54640` with their bodies.
-//! - 645: the per-tick dust 229 spawn (`:56968`, `Dust.NewDust`'s internal
-//!   jitter draws) — the `flag6` solid-tile read (`:56967`) feeds only
+//! - 634/635: the dust-type `Utils.SelectRandom` picks (`:55418`/`:55428`),
+//!   `localAI[0] = -Main.rand.Next(48)` (`:55433` — its readers are the dust
+//!   orbit phase at `:55529` and the `localAI[0]++`/48-wrap machine,
+//!   `:55519-55523`), the alpha-0 orbit block's two `Dust.NewDust` calls
+//!   (`:55524-55536`), and the dust gates
+//!   `:55537`/`:55548`/`:55562`/`:55577`/`:55586` with their bodies.
+//! - 645: the per-tick dust 229 spawn (`:57932`, `Dust.NewDust`'s internal
+//!   jitter draws) — the `flag6` solid-tile read (`:57931`) feeds only
 //!   `dust.noLight`, so the body is skipped with the dust.
 //! - 110/275/276/662/675/685: no `Main.rand` at all in their blocks.
 //!
@@ -58,19 +58,19 @@
 //! by re-reading the cited C# blocks and hand arithmetic.
 //!
 //! Deliberate skips (recorded in ANALYSIS "aiStyle-1 per-type arms, slice C"):
-//! - Dust, light (`Lighting.AddLight` `:54571`) and `netUpdate` — no such
+//! - Dust, light (`Lighting.AddLight` `:55517`) and `netUpdate` — no such
 //!   layers. SOUND now rides the `wants_sound` seam (S1-E-21h d76): the
-//!   634/635 blaze Item34 (`:54488`), the 110 Item11 (`:55247`) and the
-//!   275/276 Item17 (`:55339`/`:55344`). The 675 Dark Mage's
-//!   `DD2_DarkMageAttack` (`:56466`) is a PlayTrackedSound — the D3
+//!   634/635 blaze Item34 (`:55434`), the 110 Item11 (`:56196`) and the
+//!   275/276 Item17 (`:56288`/`:56293`). The 675 Dark Mage's
+//!   `DD2_DarkMageAttack` (`:57429`) is a PlayTrackedSound — the D3
 //!   trackable family, DEFERRED (its latch rides cue-less).
-//! - 275/276's expert homing (`:57212-57231`): the port is single-difficulty
+//! - 275/276's expert homing (`:58176-58195`): the port is single-difficulty
 //!   NORMAL (`tr-core/src/world.rs:772`), so `Main.expertMode` is const
 //!   false and the branch is unreachable — skipped by construction.
-//! - 634/635's `owner == Main.myPlayer` scan gate (`:54490`): the pool only
+//! - 634/635's `owner == Main.myPlayer` scan gate (`:55436`): the pool only
 //!   dispatches locally-simulated slots (projectile.rs's `simulated` gate)
 //!   and both kinds are friendly, so the gate is always true at the seam.
-//! - The clamp is the C#'s `flag8` tail EXACTLY (`:57753-57768`, slice A's
+//! - The clamp is the C#'s `flag8` tail EXACTLY (`:58718-58734`, slice A's
 //!   convention): only the +16 bound — the −16 bound is `flag4`'s
 //!   (kind 1006 only) and no slice-C kind sets it. The legacy generic
 //!   flight's ±16 `clamp` (projectile.rs:5250) is NOT copied here; the
@@ -113,42 +113,42 @@ pub(crate) fn covers(kind: u16) -> bool {
     SLICE_C_KINDS.contains(&kind)
 }
 
-/// The per-kind gravity arm of the `:56888-57580` else-if chain.
+/// The per-kind gravity arm of the `:57716-58545` else-if chain.
 enum Gravity {
-    /// No arm fires: 110 rests its counter (`flag3 = false`, `:55962`);
-    /// 675 is EXCLUDED from the chain's generic tail by the `:57520`
+    /// No arm fires: 110 rests its counter (`flag3 = false`, `:56925`);
+    /// 675 is EXCLUDED from the chain's generic tail by the `:58485`
     /// `type != 675` guard even though its counter runs.
     None,
-    /// `:57197-57211` — the seeds: alpha fade 30, then from `ai[0] >= 35`
+    /// `:58161-58175` — the seeds: alpha fade 30, then from `ai[0] >= 35`
     /// the pin at 35 and `velocity.Y += 0.025f`. (The expert homing
-    /// `:57212-57231` is unreachable in the normal-mode port.)
+    /// `:58176-58195` is unreachable in the normal-mode port.)
     Seed,
-    /// `:57471-57478` (the 507/508/662/680/685 arm) — from `ai[0] > 60`:
+    /// `:58436-58443` (the 507/508/662/680/685 arm) — from `ai[0] > 60`:
     /// `velocity.X *= 0.98f; velocity.Y += 0.3f`. No counter pin.
     Spear,
 }
 
-/// The per-kind rotation tail of the `:57582-57752` chain.
+/// The per-kind rotation tail of the `:58547-58717` chain.
 enum Rot {
-    /// `:57748-57751` — `rotation = Atan2(vy, vx) + 1.57f` (the literal
+    /// `:58713-58716` — `rotation = Atan2(vy, vx) + 1.57f` (the literal
     /// 1.57, not π/2 — the C# spells the constant).
     Default,
-    /// `:57654-57657` — `rotation = ToRotation() - π - π/4` (the DD2
+    /// `:58619-58622` — `rotation = ToRotation() - π - π/4` (the DD2
     /// spears; the C# subtracts left-to-right).
     Spear,
-    /// `:57628-57631` — `rotation += velocity.X * 0.03f` (the Dark Mage
+    /// `:58593-58596` — `rotation += velocity.X * 0.03f` (the Dark Mage
     /// flame ACCUMULATES its spin).
     DarkMage,
 }
 
 /// `AI_001`'s slice-C body for one slot, in the C#'s own block order.
 /// `npcs` is the pool's NPC slice (the blaze's acquisition/homing scans,
-/// `:54494-54506`/`:54522-54544`, and the dart's placed-cloud scan,
-/// `:57006-57018`); `num_updates` is the C# `this.numUpdates` value the
+/// `:55440-55452`/`:55468-55490`, and the dart's placed-cloud scan,
+/// `:57970-57982`); `num_updates` is the C# `this.numUpdates` value the
 /// sub-step sees — the seam computes `sub_steps - 2 - sub` because the C#
-/// decrements BEFORE the body (`Projectile.cs:16675-16678` then `AI()` at
-/// `:16775`), so `numUpdates == 0` is the SECOND-TO-LAST sub-step (the
-/// dart's scan gate, `:57002`). `rng` is the `Main.rand` stream the blocks'
+/// decrements BEFORE the body (`Projectile.cs:16709-16712` then `AI()` at
+/// `:16785`), so `numUpdates == 0` is the SECOND-TO-LAST sub-step (the
+/// dart's scan gate, `:57966`). `rng` is the `Main.rand` stream the blocks'
 /// dust draws step (module doc).
 pub(crate) fn step(
     p: &mut Projectile,
@@ -159,19 +159,19 @@ pub(crate) fn step(
 ) {
     match p.kind {
         BULLET_SNOWMAN => {
-            // `:55244-55248` — `ai[1] = 1f` + `SoundID.Item11` (S1-E-21h d76).
+            // `:56193-56197` — `ai[1] = 1f` + `SoundID.Item11` (S1-E-21h d76).
             latch_ai1(p, 11);
-            // `:55613` + `:55626-55633` — the alpha switch: `alpha -= 15`
+            // `:56562` + `:56575-56582` — the alpha switch: `alpha -= 15`
             // while positive, clamp 0.
             fade_alpha(p, 15);
-            // `flag3 = false` (`:55962`): the counter rests, the generic
+            // `flag3 = false` (`:56925`): the counter rests, the generic
             // gravity never fires — a straight bullet, like the musket ball.
             finish(p, world, false, Gravity::None, Rot::Default);
         }
         SEED_PLANTERA | POISON_SEED_PLANTERA => {
-            // `:55012-55024` — the 2-frame flutter: `frameCounter++`, at
+            // `:55961-55973` — the 2-frame flutter: `frameCounter++`, at
             // `> 1`: reset, `frame++`, wrap `> 1` to 0
-            // (`Main.projFrames[275/276] = 2`, `Main.cs:8574-8575`).
+            // (`Main.projFrames[275/276] = 2`, `Main.cs:8860-8861`).
             p.frame_counter += 1;
             if p.frame_counter > 1 {
                 p.frame_counter = 0;
@@ -180,25 +180,25 @@ pub(crate) fn step(
                     p.frame = 0;
                 }
             }
-            // `:55336-55345` — `ai[1] = 1f` + `SoundID.Item17` (S1-E-21h d76).
+            // `:56285-56294` — `ai[1] = 1f` + `SoundID.Item17` (S1-E-21h d76).
             latch_ai1(p, 17);
             // 275/276 are NOT on the flag3 skip list — they count into the
-            // 35/0.025 gravity arm (`:57197-57211`).
+            // 35/0.025 gravity arm (`:58161-58175`).
             finish(p, world, true, Gravity::Seed, Rot::Default);
         }
         NEBULA_BLAZE_1 | NEBULA_BLAZE_2 => blaze(p, world, npcs, rng),
         POISON_DART => poison_dart(p, world, npcs, num_updates, rng),
         DD2_SPEAR | DD2_SPEAR_T3 => {
             // No hook group: the only per-type blocks are the shared
-            // 507/508/662/680/685 gravity arm (`:57471-57478`) and the
-            // 662/685 rotation tail (`:57654-57657`). Not on the flag3
+            // 507/508/662/680/685 gravity arm (`:58436-58443`) and the
+            // 662/685 rotation tail (`:58619-58622`). Not on the flag3
             // skip list — the counter runs.
             finish(p, world, true, Gravity::Spear, Rot::Spear);
         }
         DARK_MAGE_FLAME => {
-            // `:56461-56473` (below the counter in the C#, but the counter
+            // `:57424-57436` (below the counter in the C#, but the counter
             // and this hook commute — no shared state): the localAI[0]
-            // one-shot (`PlayTrackedSound(DD2_DarkMageAttack)`, `:56466` —
+            // one-shot (`PlayTrackedSound(DD2_DarkMageAttack)`, `:57429` —
             // W4-d80) and `alpha -= 20`, clamp 0.
             if p.local_ai[0] == 0.0 {
                 p.local_ai[0] = 1.0;
@@ -206,7 +206,7 @@ pub(crate) fn step(
             }
             fade_alpha(p, 20);
             // Not on the flag3 skip list — the counter runs, but the
-            // `:57520` chain guard (`type != 675`) excludes the generic
+            // `:58485` chain guard (`type != 675`) excludes the generic
             // gravity: the flame never falls.
             finish(p, world, true, Gravity::None, Rot::DarkMage);
         }
@@ -216,7 +216,7 @@ pub(crate) fn step(
 
 /// The `ai[1] == 0f → ai[1] = 1f` first-tick latch. S1-E-21h d76: the
 /// arm's `SoundID.ItemN` cue queues with the latch at `base.position`
-/// (110→Item11 `:55247`, 275/276→Item17 `:55339`/`:55344`); the latch
+/// (110→Item11 `:56196`, 275/276→Item17 `:56288`/`:56293`); the latch
 /// state gates the cue to one play in C#.
 fn latch_ai1(p: &mut Projectile, style: i32) {
     if p.ai[1] == 0.0 {
@@ -241,44 +241,44 @@ fn kill(p: &mut Projectile) {
     p.time_left = 0;
 }
 
-/// The 634/635 Nebula Blaze block (`Projectile.cs:54463-54650`). The
-/// per-kind constants (`:54465-54483`): the retry cap `num26 = 5`, the
+/// The 634/635 Nebula Blaze block (`Projectile.cs:55409-55596`). The
+/// per-kind constants (`:55411-55429`): the retry cap `num26 = 5`, the
 /// acquisition reach 250/500, the steer speed 6, the frame cadence
 /// `4*MaxUpdates` / `3*MaxUpdates` (both 12 with the rows' extraUpdates
 /// 2/3 — the formula is kept, not the folded value). The dust-type
-/// `SelectRandom` picks (`:54472`/`:54482`), `localAI[0] = -Next(48)`
-/// (`:54487`), the alpha-0 orbit block (`:54578-54590`) and the five dust
-/// gates with their bodies (`:54591-54649`) step `rng` in the C# order; the
-/// light (`:54571`) and every dust BODY are skipped.
+/// `SelectRandom` picks (`:55418`/`:55428`), `localAI[0] = -Next(48)`
+/// (`:55433`), the alpha-0 orbit block (`:55524-55536`) and the five dust
+/// gates with their bodies (`:55537-55595`) step `rng` in the C# order; the
+/// light (`:55517`) and every dust BODY are skipped.
 fn blaze(p: &mut Projectile, world: &World, npcs: &[Npc], rng: &mut dyn DropRng) {
     let is_2 = p.kind == NEBULA_BLAZE_2;
-    let retry_cap = 5.0f32; // num26, `:54465`
-    let reach = if is_2 { 500.0 } else { 250.0 }; // num27, `:54466`/`:54478`
-    let steer_speed = 6.0f32; // num28, `:54467`
-    // num30, `:54471`/`:54480` — `MaxUpdates = extraUpdates + 1`
-    // (`Projectile.cs:554-561`).
+    let retry_cap = 5.0f32; // num26, `:55411`
+    let reach = if is_2 { 500.0 } else { 250.0 }; // num27, `:55412`/`:55424`
+    let steer_speed = 6.0f32; // num28, `:55413`
+    // num30, `:55417`/`:55426` — `MaxUpdates = extraUpdates + 1`
+    // (`Projectile.cs:557-562`).
     let frame_every = (if is_2 { 3 } else { 4 } * (p.extra_updates + 1)) as i32;
     let cx = p.pos.x + p.w * 0.5;
     let cy = p.pos.y + p.h * 0.5;
-    // `:54472`/`:54482` — the dust-type `Utils.SelectRandom` picks
-    // (`choices[random.Next(len)]`, `Utils.cs:2459-2462`): one `Next(5)` for
+    // `:55418`/`:55428` — the dust-type `Utils.SelectRandom` picks
+    // (`choices[random.Next(len)]`, `Utils.cs:2620-2623`): one `Next(5)` for
     // both kinds, plus a second `Next(3)` for the 635. The types tint only
     // the skipped dust bodies; the stream steps are consumed.
-    let _ = rng.next_max(5); // num31 (`:54472`: 242/73/72/71/255)
+    let _ = rng.next_max(5); // num31 (`:55418`: 242/73/72/71/255)
     if is_2 {
-        let _ = rng.next_max(3); // num31 (`:54482`: 242/59/88)
+        let _ = rng.next_max(3); // num31 (`:55428`: 242/59/88)
     }
     if p.ai[1] == 0.0 {
-        // `:54484-54489` — the first-tick latch: `ai[1] = 1f`, the dust-orbit
-        // phase seed `localAI[0] = -Main.rand.Next(48)` (`:54487`) and the
-        // Item34 cue at base.position (S1-E-21h d76, `:54488`).
+        // `:55430-55435` — the first-tick latch: `ai[1] = 1f`, the dust-orbit
+        // phase seed `localAI[0] = -Main.rand.Next(48)` (`:55433`) and the
+        // Item34 cue at base.position (S1-E-21h d76, `:55434`).
         p.ai[1] = 1.0;
         p.local_ai[0] = -(rng.next_max(48) as f32);
         p.wants_sound = Some((2, 34, p.pos.x, p.pos.y, 0.0, 1.0));
     } else if p.ai[1] == 1.0 {
-        // `:54490-54518` — the acquisition scan. The `owner ==
+        // `:55436-55464` — the acquisition scan. The `owner ==
         // Main.myPlayer` gate folds into the pool's locally-simulated
-        // dispatch (module doc). C# QUIRK kept (`:54500`): the
+        // dispatch (module doc). C# QUIRK kept (`:55446`): the
         // `num33 == -1` term means the FIRST chaseable NPC inside the
         // reach with a clear line wins — later, nearer NPCs never
         // replace it (unlike the dart's true nearest scan).
@@ -299,20 +299,20 @@ fn blaze(p: &mut Projectile, world: &World, npcs: &[Npc], rng: &mut dyn DropRng)
                 found = Some(idx);
             }
         }
-        // `:54507-54511` — inside 20 px of the picked target the blaze
+        // `:55453-55457` — inside 20 px of the picked target the blaze
         // detonates: `Kill(); return;` (no rotation/clamp/movement ride).
         if best < 20.0 {
             kill(p);
             return;
         }
-        // `:54512-54517` — the lock: `ai[1] = num26 + 1`, `ai[0] = index`
+        // `:55458-55463` — the lock: `ai[1] = num26 + 1`, `ai[0] = index`
         // (netUpdate SKIPPED).
         if let Some(idx) = found {
             p.ai[1] = retry_cap + 1.0;
             p.ai[0] = idx as f32;
         }
     } else if p.ai[1] > retry_cap {
-        // `:54519-54545` — the held-target steer.
+        // `:55465-55491` — the held-target steer.
         p.ai[1] += 1.0;
         let idx = p.ai[0] as usize;
         let target = npcs.get(idx).filter(|n| chaseable(n)).map(|n| {
@@ -321,7 +321,7 @@ fn blaze(p: &mut Projectile, world: &World, npcs: &[Npc], rng: &mut dyn DropRng)
         });
         match target {
             None => {
-                // `:54523-54528` — the target died / stopped being
+                // `:55469-55474` — the target died / stopped being
                 // chaseable: back to the retry window.
                 p.ai[1] = 1.0;
                 p.ai[0] = 0.0;
@@ -329,12 +329,12 @@ fn blaze(p: &mut Projectile, world: &World, npcs: &[Npc], rng: &mut dyn DropRng)
             Some((nx, ny)) => {
                 let mut toward = Vec2::new(nx - cx, ny - cy);
                 let len = toward.length();
-                // `:54533-54537` — the detonation radius again.
+                // `:55479-55483` — the detonation radius again.
                 if len < 20.0 {
                     kill(p);
                     return;
                 }
-                // `:54538-54544` — normalize, scale to 6, blend at the
+                // `:55484-55490` — normalize, scale to 6, blend at the
                 // weight 30: `velocity = (velocity * 29 + toward) / 30`.
                 if len > 0.0 {
                     toward = toward / len * steer_speed;
@@ -343,7 +343,7 @@ fn blaze(p: &mut Projectile, world: &World, npcs: &[Npc], rng: &mut dyn DropRng)
             }
         }
     }
-    // `:54547-54554` — the retry window: `1 <= ai[1] < 5` counts up; at 5
+    // `:55493-55500` — the retry window: `1 <= ai[1] < 5` counts up; at 5
     // it wraps to 1 (a fresh scan next tick).
     if p.ai[1] >= 1.0 && p.ai[1] < retry_cap {
         p.ai[1] += 1.0;
@@ -351,12 +351,12 @@ fn blaze(p: &mut Projectile, world: &World, npcs: &[Npc], rng: &mut dyn DropRng)
             p.ai[1] = 1.0;
         }
     }
-    // `:54555-54559` — `alpha -= 40`, clamp 0.
+    // `:55501-55505` — `alpha -= 40`, clamp 0.
     fade_alpha(p, 40);
-    // `:54560` — `spriteDirection = base.direction` (the velocity-sign
+    // `:55506` — `spriteDirection = base.direction` (the velocity-sign
     // stand-in, slices A/B's convention).
     p.sprite_direction = if p.vel.x < 0.0 { -1 } else { 1 };
-    // `:54561-54570` — the frame machine at num30, wrapping at 4
+    // `:55507-55516` — the frame machine at num30, wrapping at 4
     // (`proj_frames` 634/635 = 4, data.rs).
     p.frame_counter += 1;
     if p.frame_counter >= frame_every {
@@ -366,70 +366,70 @@ fn blaze(p: &mut Projectile, world: &World, npcs: &[Npc], rng: &mut dyn DropRng)
             p.frame = 0;
         }
     }
-    // `:54572` — `rotation = velocity.ToRotation()`; the default tail
-    // (`:57750`) overwrites it in the SAME C# tick — kept for order
+    // `:55518` — `rotation = velocity.ToRotation()`; the default tail
+    // (`:58715`) overwrites it in the SAME C# tick — kept for order
     // fidelity (the 962 one-shot precedent, slice B).
     p.rot = p.vel.y.atan2(p.vel.x);
-    // `:54573-54577` — the dust-orbit phase counter.
+    // `:55519-55523` — the dust-orbit phase counter.
     p.local_ai[0] += 1.0;
     if p.local_ai[0] == 48.0 {
         p.local_ai[0] = 0.0;
     } else if p.alpha == 0 {
-        // `:54578-54590` — the alpha-0 orbit block: the two dust bodies stay
+        // `:55524-55536` — the alpha-0 orbit block: the two dust bodies stay
         // unspawned, but each `Dust.NewDust` (base.Center, 0×0) spends its
         // six internal draws, so the stream steps twice (12 draws). The
         // `localAI[0] == 48` wrap tick above takes the other arm instead.
         consume_new_dust_draws(rng);
         consume_new_dust_draws(rng);
     }
-    // `:54591` — `Main.rand.Next(12) == 0`; on a hit the body's
-    // `RotatedByRandom` (TWO `NextDouble` draws, `Utils.cs:1697-1700`) and the
+    // `:55537` — `Main.rand.Next(12) == 0`; on a hit the body's
+    // `RotatedByRandom` (TWO `NextDouble` draws, `Utils.cs:1777-1780`) and the
     // dust-31 `NewDust` (base.position/Size) are consumed.
     if rng.next_max(12) == 0 {
         consume_rotated_by_random(rng);
         consume_new_dust_draws(rng);
     }
-    // `:54602` — `Next(64) == 0`; the body adds the `Next(2)` fadeIn roll
-    // (`:54610`) after its `RotatedByRandom` + `Dust.NewDust`.
+    // `:55548` — `Next(64) == 0`; the body adds the `Next(2)` fadeIn roll
+    // (`:55556`) after its `RotatedByRandom` + `Dust.NewDust`.
     if rng.next_max(64) == 0 {
         consume_rotated_by_random(rng);
         consume_new_dust_draws(rng);
-        let _ = rng.next_max(2); // fadeIn (`:54610`)
+        let _ = rng.next_max(2); // fadeIn (`:55556`)
     }
-    // `:54616` — `Next(4) == 0`; the body loops TWICE (`:54618`, `num45`), each
+    // `:55562` — `Next(4) == 0`; the body loops TWICE (`:55564`, `num45`), each
     // iteration a `RotatedByRandom` + `NewDust` + the `Next(2)` fadeIn roll.
     if rng.next_max(4) == 0 {
         for _ in 0..2 {
             consume_rotated_by_random(rng);
             consume_new_dust_draws(rng);
-            let _ = rng.next_max(2); // fadeIn (`:54625`)
+            let _ = rng.next_max(2); // fadeIn (`:55571`)
         }
     }
-    // `:54631` — the `Next(12)` draw runs for BOTH kinds; the body is
-    // 634-only (`:54631`'s `&& this.type == 634` tests after the draw).
+    // `:55577` — the `Next(12)` draw runs for BOTH kinds; the body is
+    // 634-only (`:55577`'s `&& this.type == 634` tests after the draw).
     if rng.next_max(12) == 0 && !is_2 {
         consume_rotated_by_random(rng);
         consume_new_dust_draws(rng);
     }
-    // `:54640` — the 635 mirror (`Next(3)`, `&& this.type == 635`).
+    // `:55586` — the 635 mirror (`Next(3)`, `&& this.type == 635`).
     if rng.next_max(3) == 0 && is_2 {
         consume_rotated_by_random(rng);
         consume_new_dust_draws(rng);
     }
-    // `flag3 = false` (`:56016-56017`) and the `:57520` chain guard
+    // `flag3 = false` (`:56979-56980`) and the `:58485` chain guard
     // (`type != 634 && type != 635`) — no counter, no gravity.
     finish(p, world, false, Gravity::None, Rot::Default);
 }
 
-/// `Vector2.RotatedByRandom`'s stream step (`Utils.cs:1697-1700`):
+/// `Vector2.RotatedByRandom`'s stream step (`Utils.cs:1777-1780`):
 /// `RotatedBy(Main.rand.NextDouble() * r - Main.rand.NextDouble() * r)` —
 /// TWO `NextDouble` draws per call (the angle itself is dust-only here).
 fn consume_rotated_by_random(rng: &mut dyn DropRng) {
-    let _ = rng.next_double(); // `:1699` first term
-    let _ = rng.next_double(); // `:1699` second term
+    let _ = rng.next_double(); // `:1779` first term
+    let _ = rng.next_double(); // `:1779` second term
 }
 
-/// The 645 PoisonDart block (`Projectile.cs:56956-57027`) — the
+/// The 645 PoisonDart block (`Projectile.cs:57920-57991`) — the
 /// thrown-dart / placed-cloud state machine. `ai[1]` carries the launch
 /// height threshold while flying and `-1` once the cloud is placed.
 fn poison_dart(
@@ -439,34 +439,34 @@ fn poison_dart(
     num_updates: i32,
     rng: &mut dyn DropRng,
 ) {
-    // `:56958-56961` — below the launch height the dart regains tile
+    // `:57922-57925` — below the launch height the dart regains tile
     // collision.
     if p.ai[1] != -1.0 && p.pos.y > p.ai[1] {
         p.tile_collide = true;
     }
-    // `flag3` (`:56038-56041`): 645 is NOT on the skip list — the counter
+    // `flag3` (`:57001-57004`): 645 is NOT on the skip list — the counter
     // increment runs BEFORE this block in the C# (so it rides even when
     // the NaN kill below fires); the cloud adds its own second increment.
     p.ai[0] += 1.0;
-    // `:56962-56966` — `position.HasNaNs()` (XNA: `IsNaN(X) || IsNaN(Y)`
+    // `:57926-57930` — `position.HasNaNs()` (XNA: `IsNaN(X) || IsNaN(Y)`
     // only — infinity is NOT a NaN, so an overflowed dart survives, B484-3).
     if p.pos.x.is_nan() || p.pos.y.is_nan() {
         kill(p);
         return;
     }
-    // `:56967-56975` — the flag6 solid-tile read feeds only the dust's
+    // `:57931-57939` — the flag6 solid-tile read feeds only the dust's
     // noLight; the dust 229 body is SKIPPED (module doc), but its
     // `Dust.NewDust` six draws are consumed EVERY tick — the spawn sits
-    // before the `ai[1] == -1` branch (`:56968`), so it also rides the
+    // before the `ai[1] == -1` branch (`:57932`), so it also rides the
     // cloud/scan/death ticks.
     consume_new_dust_draws(rng);
     if p.ai[1] == -1.0 {
-        // `:56976-56999` — the placed cloud.
-        p.ai[0] += 1.0; // `:56978` — the SECOND increment (flag3 above).
+        // `:57940-57963` — the placed cloud.
+        p.ai[0] += 1.0; // `:57942` — the SECOND increment (flag3 above).
         p.vel = Vec2::ZERO;
         p.tile_collide = false;
         p.penetrate = -1;
-        // `:56982-56984` — `position = Center; width = height = 140;
+        // `:57946-57948` — `position = Center; width = height = 140;
         // Center = position` — the box grows to 140×140 about the old
         // center.
         let cx = p.pos.x + p.w * 0.5;
@@ -474,9 +474,9 @@ fn poison_dart(
         p.w = 140.0;
         p.h = 140.0;
         p.pos = Vec2::new(cx - 70.0, cy - 70.0);
-        // `:56985-56989` — `alpha -= 10`, clamp 0.
+        // `:57949-57953` — `alpha -= 10`, clamp 0.
         fade_alpha(p, 10);
-        // `:56990-56994` — `++frameCounter >= MaxUpdates * 3` → reset,
+        // `:57954-57958` — `++frameCounter >= MaxUpdates * 3` → reset,
         // `frame++` (NO wrap in the C# here — kept).
         p.frame_counter += 1;
         let cadence = ((p.extra_updates + 1) * 3) as i32;
@@ -484,24 +484,24 @@ fn poison_dart(
             p.frame_counter = 0;
             p.frame += 1;
         }
-        // `:56995-56998` — the cloud's life:
+        // `:57959-57962` — the cloud's life:
         // `ai[0] >= projFrames[645] * MaxUpdates * 3` (7 × 18 = 126 with
-        // the row's extraUpdates 5; `Main.cs:8499`, data.rs `645 => 7`).
+        // the row's extraUpdates 5; `Main.cs:8785`, data.rs `645 => 7`).
         if p.ai[0] >= (proj_frames(p.kind) * (p.extra_updates + 1) * 3) as f32 {
             kill(p);
             return;
         }
-        // `:56999` — `return`: the rotation tail and clamp are skipped,
+        // `:57963` — `return`: the rotation tail and clamp are skipped,
         // but `HandleMovement` still runs (vel = 0, tileCollide = false →
         // a no-op integration). The port's movement stand-in rides.
         move_only(p, world);
         return;
     }
-    // `:57001` — the flying dart is fully opaque.
+    // `:57965` — the flying dart is fully opaque.
     p.alpha = 255;
-    // `:57002-57026` — on `numUpdates == 0` (the SECOND-TO-LAST sub-step,
+    // `:57966-57990` — on `numUpdates == 0` (the SECOND-TO-LAST sub-step,
     // module doc) scan for a chaseable NPC within 60 px with a clear
-    // line; this scan IS a true nearest (`:57012` updates the running
+    // line; this scan IS a true nearest (`:57976` updates the running
     // minimum without the blaze's first-wins quirk).
     if num_updates == 0 {
         let cx = p.pos.x + p.w * 0.5;
@@ -521,7 +521,7 @@ fn poison_dart(
             }
         }
         if found {
-            // `:57019-57024` — place the cloud: `ai[0] = 0`, `ai[1] = -1`,
+            // `:57983-57988` — place the cloud: `ai[0] = 0`, `ai[1] = -1`,
             // `return` (netUpdate SKIPPED; movement still rides).
             p.ai[0] = 0.0;
             p.ai[1] = -1.0;
@@ -529,23 +529,23 @@ fn poison_dart(
             return;
         }
     }
-    // The 645 arm consumed the gravity chain (`:56956`) — the generic
-    // `:57568` tail never fires; the default rotation (`:57750`) does.
+    // The 645 arm consumed the gravity chain (`:57920`) — the generic
+    // `:58533` tail never fires; the default rotation (`:58715`) does.
     finish(p, world, false, Gravity::None, Rot::Default);
 }
 
-/// The shared tail: the `flag3` counter (`:56038-56041`), the per-kind
-/// gravity arm, the rotation tail (`:57582-57752`), the clamp
-/// (`:57753-57768` — the exact C# +16 bound, module doc), then the
+/// The shared tail: the `flag3` counter (`:57001-57004`), the per-kind
+/// gravity arm, the rotation tail (`:58547-58717`), the clamp
+/// (`:58718-58734` — the exact C# +16 bound, module doc), then the
 /// movement stand-in.
 fn finish(p: &mut Projectile, world: &World, count_flight: bool, gravity: Gravity, rot: Rot) {
-    // `Projectile.cs:56038-56041` — `if (flag3) ai[0]++`.
+    // `Projectile.cs:57001-57004` — `if (flag3) ai[0]++`.
     if count_flight {
         p.ai[0] += 1.0;
     }
     match gravity {
         Gravity::None => {}
-        // `Projectile.cs:57199-57211` — the fade rides INSIDE the arm,
+        // `Projectile.cs:58163-58175` — the fade rides INSIDE the arm,
         // before the counter test (the C#'s order).
         Gravity::Seed => {
             fade_alpha(p, 30);
@@ -554,7 +554,7 @@ fn finish(p: &mut Projectile, world: &World, count_flight: bool, gravity: Gravit
                 p.vel.y += 0.025;
             }
         }
-        // `Projectile.cs:57473-57477`.
+        // `Projectile.cs:58438-58442`.
         Gravity::Spear => {
             if p.ai[0] > 60.0 {
                 p.vel.x *= 0.98;
@@ -565,14 +565,14 @@ fn finish(p: &mut Projectile, world: &World, count_flight: bool, gravity: Gravit
     // The rotation tail chain, in the C#'s order BEFORE the clamp.
     let angle = p.vel.y.atan2(p.vel.x);
     match rot {
-        // `Projectile.cs:57750`.
+        // `Projectile.cs:58715`.
         Rot::Default => p.rot = angle + 1.57,
-        // `Projectile.cs:57656` — `ToRotation() - π - π/4`, left-to-right.
+        // `Projectile.cs:58621` — `ToRotation() - π - π/4`, left-to-right.
         Rot::Spear => p.rot = angle - std::f32::consts::PI - std::f32::consts::FRAC_PI_4,
-        // `Projectile.cs:57630`.
+        // `Projectile.cs:58595`.
         Rot::DarkMage => p.rot += p.vel.x * 0.03,
     }
-    // `Projectile.cs:57753-57768` — `flag8` is true for every slice-C
+    // `Projectile.cs:58718-58734` — `flag8` is true for every slice-C
     // kind (only 577 opts out); `flag4` is false, so just the +16 bound
     // (slice A's exact-tail convention).
     if p.vel.y > 16.0 {
@@ -598,7 +598,7 @@ fn move_only(p: &mut Projectile, world: &World) {
             // `HandleMovement`'s blocked-move chain: a 645 tile hit ENTERS
             // the placed-cloud state instead of dying (`:18134-18139`:
             // `ai[0] = 0f; ai[1] = -1f; netUpdate = true;`). The next tick's
-            // cloud branch (`:56976-56999`) then zeroes velocity and clears
+            // cloud branch (`:57940-57963`) then zeroes velocity and clears
             // `tileCollide`. Every other kind keeps the default arm's Kill
             // (`:19869-19873`).
             if p.kind == POISON_DART && p.ai[1] != -1.0 {
@@ -611,8 +611,8 @@ fn move_only(p: &mut Projectile, world: &World) {
             }
         } else {
             // S1-P-i57 — the `ai_style1_flight` swap rides here too (the
-            // replica stays byte-identical): `:20441`'s `wet ? wetVelocity :
-            // velocity` via `wet_velocity` (the `:17612-17655` drag wet).
+            // replica stays byte-identical): `:20460-20467`'s `wet ? wetVelocity :
+            // velocity` via `wet_velocity` (the `:17626-17669` drag wet).
             p.pos += crate::projectile_wet::wet_velocity(p, world);
         }
     } else {
@@ -722,10 +722,10 @@ mod tests {
         }
     }
 
-    /// 110 (`:55244-55248` latch, `:55613`+`:55626-55633` fade 15,
-    /// `:55962` flag3 = false): 30 ticks at (2, 0) → vel stays (2, 0),
+    /// 110 (`:56193-56197` latch, `:56562`+`:56575-56582` fade 15,
+    /// `:56925` flag3 = false): 30 ticks at (2, 0) → vel stays (2, 0),
     /// ai[0] = 0, ai[1] = 1, alpha 255 − 15×17 → 0 (17 ticks to clear),
-    /// rot = atan2(0, 2) + 1.57 = 1.57 every tick (`:57750`).
+    /// rot = atan2(0, 2) + 1.57 = 1.57 every tick (`:58715`).
     #[test]
     fn s1_d_5c_the_snowman_bullet_flies_straight_and_fades() {
         let w = world();
@@ -733,20 +733,20 @@ mod tests {
         for _ in 0..30 {
             step_once(&mut p, &w, &[], -1);
         }
-        assert_eq!(p.ai[0], 0.0, "flag3 = false (`:55962`)");
-        assert_eq!(p.ai[1], 1.0, "the latch (`:55246`)");
-        assert_eq!(p.alpha, 0, "255 - 15/tick clamps at 0 (`:55628`)");
+        assert_eq!(p.ai[0], 0.0, "flag3 = false (`:56925`)");
+        assert_eq!(p.ai[1], 1.0, "the latch (`:56195`)");
+        assert_eq!(p.alpha, 0, "255 - 15/tick clamps at 0 (`:56577`)");
         assert_eq!(p.vel.y, 0.0, "no gravity — the counter rests");
         assert!((p.rot - 1.57).abs() < 1e-6);
         assert!((p.pos.x - (160.0 + 60.0)).abs() < 1e-4, "2 px/tick × 30");
     }
 
-    /// 275/276 (`:55012-55024` flutter, `:55336-55345` latch,
-    /// `:57197-57211` gravity): 40 ticks → ai[0] pinned at 35, gravity
+    /// 275/276 (`:55961-55973` flutter, `:56285-56294` latch,
+    /// `:58161-58175` gravity): 40 ticks → ai[0] pinned at 35, gravity
     /// fired on ticks 35..40 = 6 times → vel.y ≈ 6 × 0.025 = 0.15; the
     /// alpha fades 30/tick to 0; the frame alternates every 2 ticks
     /// (40 ticks → 20 advances → frame 0). The expert homing
-    /// (`:57212-57231`) is unreachable in the normal-mode port.
+    /// (`:58176-58195`) is unreachable in the normal-mode port.
     #[test]
     fn s1_d_5c_the_plantera_seeds_pin_at_thirtyfive_and_fall_at_0025() {
         let w = world();
@@ -755,19 +755,19 @@ mod tests {
             for _ in 0..40 {
                 step_once(&mut p, &w, &[], -1);
             }
-            assert_eq!(p.ai[1], 1.0, "the latch (`:55338`/`:55343`)");
-            assert_eq!(p.ai[0], 35.0, "the pin (`:57209`)");
+            assert_eq!(p.ai[1], 1.0, "the latch (`:56287`/`:56292`)");
+            assert_eq!(p.ai[0], 35.0, "the pin (`:58173`)");
             assert!(
                 (p.vel.y - 6.0 * 0.025).abs() < 1e-5,
                 "6 gravity ticks × 0.025, got {}",
                 p.vel.y
             );
-            assert_eq!(p.alpha, 0, "the fade 30 (`:57201`)");
-            assert_eq!(p.frame, 0, "20 advances mod 2 (`:55018`)");
+            assert_eq!(p.alpha, 0, "the fade 30 (`:58165`)");
+            assert_eq!(p.frame, 0, "20 advances mod 2 (`:55967`)");
         }
     }
 
-    /// 662/685 (`:57471-57478` + `:57654-57657`): 65 ticks at (10, 0) →
+    /// 662/685 (`:58436-58443` + `:58619-58622`): 65 ticks at (10, 0) →
     /// ai[0] = 65 (no pin), the drag/gravity fired on ticks 61..65 = 5
     /// times: vx = 10 × 0.98^5, vy = 5 × 0.3 = 1.5; the rotation is
     /// atan2(vy, vx) − π − π/4.
@@ -789,7 +789,7 @@ mod tests {
         }
     }
 
-    /// 675 (`:56461-56473` + `:57520` exclusion + `:57628-57631`):
+    /// 675 (`:57424-57436` + `:58485` exclusion + `:58593-58596`):
     /// 10 ticks at (2, 0) → localAI[0] = 1 (the one-shot), alpha
     /// 255 − 20×10 = 55, ai[0] = 10 (the counter runs) but vel.y = 0
     /// (the chain guard excludes the gravity), rot = 10 × 2 × 0.03 = 0.6
@@ -801,17 +801,17 @@ mod tests {
         for _ in 0..10 {
             step_once(&mut p, &w, &[], -1);
         }
-        assert_eq!(p.local_ai[0], 1.0, "the one-shot (`:56465`)");
-        assert_eq!(p.alpha, 55, "255 - 20 × 10 (`:56468`)");
+        assert_eq!(p.local_ai[0], 1.0, "the one-shot (`:57428`)");
+        assert_eq!(p.alpha, 55, "255 - 20 × 10 (`:57431`)");
         assert_eq!(p.ai[0], 10.0, "675 is off the flag3 skip list");
-        assert_eq!(p.vel.y, 0.0, "the `:57520` guard excludes the gravity");
+        assert_eq!(p.vel.y, 0.0, "the `:58485` guard excludes the gravity");
         assert!((p.rot - 0.6).abs() < 1e-5, "the accumulated spin");
     }
 
-    /// 634 with no NPCs (`:54484-54554`): tick 1 latches ai[1] = 1 then
+    /// 634 with no NPCs (`:55430-55500`): tick 1 latches ai[1] = 1 then
     /// the retry window bumps it to 2; the window cycles 2,3,4,1 every
     /// 4 ticks. 12 ticks → ai[1] = 1 (12 mod 4 = 0 → the wrap tick),
-    /// localAI[0] = 12 − Next(48) (the `:54487` seed, then +1/tick; the
+    /// localAI[0] = 12 − Next(48) (the `:55433` seed, then +1/tick; the
     /// exact seed comes off the live stream, so the bound is [−35, 12]),
     /// alpha 255 − 40×12 → 0, frame 1 (frameCounter hits 12 = 4 ×
     /// MaxUpdates 3, the row's extraUpdates 2).
@@ -822,22 +822,22 @@ mod tests {
         for _ in 0..12 {
             step_once(&mut p, &w, &[], -1);
         }
-        assert_eq!(p.ai[1], 1.0, "the 4-tick retry cycle (`:54547-54554`)");
+        assert_eq!(p.ai[1], 1.0, "the 4-tick retry cycle (`:55493-55500`)");
         assert_eq!(p.ai[0], 0.0, "no target acquired");
         assert!(
             p.local_ai[0] > -36.0 && p.local_ai[0] <= 12.0,
-            "the `:54487` seed (−Next(48)) + 12 increments, got {}",
+            "the `:55433` seed (−Next(48)) + 12 increments, got {}",
             p.local_ai[0]
         );
-        assert_eq!(p.alpha, 0, "the fade 40 (`:54555`)");
+        assert_eq!(p.alpha, 0, "the fade 40 (`:55501`)");
         assert_eq!(p.frame, 1, "12 ticks / (4 × MaxUpdates 3)");
-        assert_eq!(p.vel.y, 0.0, "flag3 rests + the `:57520` guard");
+        assert_eq!(p.vel.y, 0.0, "flag3 rests + the `:58485` guard");
     }
 
-    /// 635's acquisition (`:54490-54517`): a chaseable NPC 100 px away
+    /// 635's acquisition (`:55436-55463`): a chaseable NPC 100 px away
     /// with a clear line, ai[1] preset to 1 (the scan tick) → the lock
     /// ai[1] = 6, ai[0] = the index. The next tick steers:
-    /// vel = (vel × 29 + toward × 6) / 30 (`:54544`).
+    /// vel = (vel × 29 + toward × 6) / 30 (`:55490`).
     #[test]
     fn s1_d_5c_the_blaze_locks_and_steers_at_the_weight_thirty() {
         let w = world();
@@ -852,13 +852,13 @@ mod tests {
         let nc = Vec2::new(n.x + nw * 0.5, n.y + nh * 0.5);
         let npcs = [n];
         step_once(&mut p, &w, &npcs, -1);
-        assert_eq!(p.ai[1], 6.0, "the lock = num26 + 1 (`:54514`)");
-        assert_eq!(p.ai[0], 0.0, "the target index (`:54515`)");
+        assert_eq!(p.ai[1], 6.0, "the lock = num26 + 1 (`:55460`)");
+        assert_eq!(p.ai[0], 0.0, "the target index (`:55461`)");
         let v0 = p.vel;
         // The first step's movement rode — the steer reads the NEW center.
         let c1 = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
         step_once(&mut p, &w, &npcs, -1);
-        assert_eq!(p.ai[1], 7.0, "the held counter (`:54521`)");
+        assert_eq!(p.ai[1], 7.0, "the held counter (`:55467`)");
         let mut toward = nc - c1;
         toward = toward / toward.length() * 6.0;
         let want = (v0 * 29.0 + toward) / 30.0;
@@ -866,7 +866,7 @@ mod tests {
         assert!((p.vel.y - want.y).abs() < 1e-4, "vy {}", p.vel.y);
     }
 
-    /// 634's detonation (`:54507-54511`): a chaseable NPC inside 20 px
+    /// 634's detonation (`:55453-55457`): a chaseable NPC inside 20 px
     /// on the scan tick → Kill, no state writes ride.
     #[test]
     fn s1_d_5c_the_blaze_detonates_inside_twenty() {
@@ -879,12 +879,12 @@ mod tests {
         n.size_override = Some((32.0, 32.0));
         let npcs = [n];
         step_once(&mut p, &w, &npcs, -1);
-        assert!(!p.active, "the Kill (`:54509`)");
+        assert!(!p.active, "the Kill (`:55455`)");
         assert_eq!(p.time_left, 0);
     }
 
-    /// 645's placed cloud (`:56976-56999`): ai[1] = -1, extraUpdates 5 →
-    /// each call adds TWO to ai[0] (flag3 `:56040` + the cloud `:56978`);
+    /// 645's placed cloud (`:57940-57963`): ai[1] = -1, extraUpdates 5 →
+    /// each call adds TWO to ai[0] (flag3 `:57003` + the cloud `:57942`);
     /// 63 calls → ai[0] = 126 = 7 frames × 6 MaxUpdates × 3 → Kill. The
     /// box grows to 140×140 about the old center on the first call; the
     /// frame advances every 18 calls (frame 3 at call 63... 63/18 = 3).
@@ -905,11 +905,11 @@ mod tests {
         for _ in 1..63 {
             step_once(&mut p, &w, &[], -1);
         }
-        assert!(!p.active, "ai[0] = 126 = projFrames 7 × 18 (`:56995`)");
-        assert_eq!(p.frame, 3, "63 / 18 = 3 advances, no wrap (`:56993`)");
+        assert!(!p.active, "ai[0] = 126 = projFrames 7 × 18 (`:57959`)");
+        assert_eq!(p.frame, 3, "63 / 18 = 3 advances, no wrap (`:57957`)");
     }
 
-    /// 645's flying scan (`:57001-57026`): numUpdates == 0 with a
+    /// 645's flying scan (`:57965-57990`): numUpdates == 0 with a
     /// chaseable NPC inside 60 px places the cloud (ai[0] = 0 — the
     /// flag3 increment is reset — ai[1] = -1) and returns early: the
     /// rotation tail never ran (rot stays 0), alpha = 255, and the
@@ -926,9 +926,9 @@ mod tests {
         n.size_override = Some((32.0, 32.0));
         let npcs = [n];
         step_once(&mut p, &w, &npcs, 0);
-        assert_eq!(p.ai[0], 0.0, "the scan resets the counter (`:57021`)");
-        assert_eq!(p.ai[1], -1.0, "the cloud latch (`:57022`)");
-        assert_eq!(p.alpha, 255, "the flying opacity (`:57001`)");
+        assert_eq!(p.ai[0], 0.0, "the scan resets the counter (`:57985`)");
+        assert_eq!(p.ai[1], -1.0, "the cloud latch (`:57986`)");
+        assert_eq!(p.alpha, 255, "the flying opacity (`:57965`)");
         assert_eq!(p.rot, 0.0, "the early return skipped the tail");
         assert!(!p.tile_collide, "still above the launch height");
         assert!((p.pos.x - 163.0).abs() < 1e-4, "the movement rode");
@@ -993,22 +993,22 @@ mod tests {
 
     // ---- S1-E-21h d76: the slice-C cue witnesses (WRITTEN, NOT RUN) --------
 
-    /// 110 (`:55247`) → Item11, 275/276 (`:55339`/`:55344`) → Item17,
-    /// 634/635 (`:54488`) → Item34 — each once per life at base.position.
+    /// 110 (`:56196`) → Item11, 275/276 (`:56288`/`:56293`) → Item17,
+    /// 634/635 (`:55434`) → Item34 — each once per life at base.position.
     #[test]
     fn s1_e_21h_d76_the_slice_c_latches_carry_their_cues() {
         let w = world();
         for (kind, style) in [
-            (BULLET_SNOWMAN, 11),       // :55247
-            (SEED_PLANTERA, 17),        // :55339
-            (POISON_SEED_PLANTERA, 17), // :55344
-            (NEBULA_BLAZE_1, 34),       // :54488
-            (NEBULA_BLAZE_2, 34),       // :54488
+            (BULLET_SNOWMAN, 11),       // :56196
+            (SEED_PLANTERA, 17),        // :56288
+            (POISON_SEED_PLANTERA, 17), // :56293
+            (NEBULA_BLAZE_1, 34),       // :55434
+            (NEBULA_BLAZE_2, 34),       // :55434
         ] {
             let mut p = proj(kind, 2.0, 0.0);
             step_once(&mut p, &w, &[], -1);
             // 634/635: the latch (1) is immediately advanced to 2 by the
-            // retry-window tail in the SAME tick (`:54486` then `:54547-54554`);
+            // retry-window tail in the SAME tick (`:55432` then `:55493-55500`);
             // the other slice-C kinds have no such tail.
             let latched = if kind == NEBULA_BLAZE_1 || kind == NEBULA_BLAZE_2 {
                 2.0

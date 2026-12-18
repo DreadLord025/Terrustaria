@@ -187,13 +187,15 @@ fn finish_flight(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
         p.vel.y = 16.0;
     }
     // W4-d8 DOC-SWEEP (3) — `HandleMovement`'s Martian-laser arm
-    // (`:18278-18286`): on the FIRST blocked move the 440/449/606 latch
-    // `ai[1] = 1`, take one last full-velocity step and restore the
-    // pre-collision velocity (the beam sticks in the tile and the ramp
-    // counts down). While `ai[1] == 1` the `:17590` gate skips
-    // TileCollision and `UpdatePosition`'s `:20435` skip holds the
-    // position — the beam never moves again (the moonlord-trail stick
-    // precedent, projectile_ai_moonlord.rs:226-250).
+    // (`:18294-18301`): on the FIRST blocked move the 440/449/606 latch
+    // `ai[1] = 1`, take one last step with the collision-clipped `velocity`
+    // (`:17865` `TileCollision`, `:17904-17906` `SlopeCollision`) and
+    // restore the pre-collision velocity (`velocity = lastVelocity`; the
+    // beam sticks in the tile and the ramp counts down). While `ai[1] == 1`
+    // the `:17604` gate skips TileCollision and `UpdatePosition`'s
+    // `:20456-20459` skip holds the position — the beam never moves again
+    // (the moonlord-trail stick precedent,
+    // projectile_ai_moonlord.rs:226-250).
     if (p.kind == SAUCER_LASER || p.kind == SCUTLIX_LASER) && p.ai[1] == 1.0 {
         return;
     }
@@ -216,13 +218,37 @@ fn finish_flight(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
                 p.wants_sound = Some((2, style, p.pos.x, p.pos.y, 0.0, 1.0));
             }
             if p.kind == SAUCER_LASER || p.kind == SCUTLIX_LASER {
-                // `:18280-18286` — the latch + the last step + the restore.
-                // The beam is NOT killed: `ai[1] == 1` makes the next
-                // `HandleMovement` call take the `:17590`/`:20435` skip and
-                // hold the position while the ramp counts down.
+                // `:18294-18301` — the latch + the last step + the restore.
+                // The C# reaches this arm with `velocity` already clipped by
+                // `Collision.TileCollision` (`:17865`) and `SlopeCollision`
+                // (`:17904-17906`), then does `position += velocity;
+                // velocity = lastVelocity;`. The probe above leaves `p.vel`
+                // as `lastVelocity`, so the clipped delta is recomputed
+                // here: the beam stops at the tile face, not one full step
+                // inside it. The beam is NOT killed: `ai[1] == 1` makes the
+                // next `HandleMovement` call take the
+                // `:17604`/`:20456-20459` skip and hold the position while
+                // the ramp counts down.
                 p.ai[1] = 1.0;
-                p.pos += p.vel;
-                // velocity = lastVelocity: unchanged (the probe never wrote).
+                let tc = crate::collision::tile_collision(
+                    world,
+                    [p.pos.x, p.pos.y],
+                    [p.vel.x, p.vel.y],
+                    p.w,
+                    p.h,
+                    false,
+                    false,
+                );
+                let sc = crate::collision::slope_collision(
+                    world,
+                    [p.pos.x, p.pos.y],
+                    tc.vel,
+                    p.w,
+                    p.h,
+                    true,
+                );
+                p.pos += Vec2::new(sc.vel[0], sc.vel[1]);
+                // velocity = lastVelocity: p.vel is unchanged (the C# restore).
             } else {
                 // `:73763-73779` — the 601 `Kill()` census (a06-x113-5):
                 // six dust-263 at `Center`, each spending the
@@ -982,9 +1008,18 @@ mod tests {
         assert_eq!(p.local_ai[0], 150.0, "5×30 = 150, the cap (`:54798`)");
         assert_eq!(p.ai[0], 0.0, "the resting counter (`:56014`)");
         assert_eq!(p.alpha, 0); // 255 − 30×25 clamps
-        // The countdown: ai[1] = 1 (the blocked-move latch), −5/tick.
-
+        // The countdown: ai[1] = 1 (the blocked-move latch), −5/tick
+        // (`Projectile.cs:55767-55775`: `localAI[0] -= num57; if <= 0 Kill`).
+        p.ai[1] = 1.0;
+        for _ in 0..29 {
+            step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
+            assert!(p.active);
         }
+        assert_eq!(p.local_ai[0], 5.0, "150 − 29×5");
+        step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0)); // 5 − 5 = 0 ≤ 0 → Kill
+        assert!(!p.active);
+        assert_eq!(p.time_left, 0);
+    }
     /// M2-MOUNT-4 — 606 (`:54772-54828`): the Scutlix laser rides the same
     /// group with the 150/5 constants (`:54796-54800`): the +5 ramp caps at
     /// 150 (tick 30: 5×30 = 150), the ai[1] != 0 countdown kills at ≤ 0.
@@ -1017,17 +1052,19 @@ mod tests {
     }
 
     /// W4-d8 DOC-SWEEP (3) — the 606's blocked-move stick
-    /// (`:18278-18286` + the `:17590`/`:20435` skips): a beam flying into
-    /// a tile latches ai[1] = 1, takes ONE last full-velocity step and
-    /// keeps its velocity; every later tick holds the position (the ramp
-    /// counts down in place). The 449 shares the arm.
+    /// (`:18294-18301` + the `:17604`/`:20456-20459` skips): a beam flying
+    /// into a tile latches ai[1] = 1, takes ONE last step with the
+    /// collision-clipped `velocity` (`:17865`/`:17904-17906`) and keeps its
+    /// full `velocity` (restored from `lastVelocity`); every later tick
+    /// holds the position (the ramp counts down in place). The 449 shares
+    /// the arm.
     #[test]
     fn the_scutlix_beam_sticks_in_the_tile_and_holds() {
         let mut w = air();
-        // A solid tile at (102, 50): the beam at (1600, 800) = tile
-        // (100, 50) flying right at 10 reaches it on the 4th step
-        // (1600 + 4×10 = 1640 = tile 102.5's left edge 1632... the probe
-        // hits when the box crosses 1632: step 4 lands x = 1640).
+        // A solid tile at (103, 50) (x 1648..1664): the beam at (1600, 800)
+        // = tile (100, 50), flying right at 10 with width 5, reaches it on
+        // the 5th step — step 4 lands x = 1640 (probe right edge x + 5 =
+        // 1645 < 1648); step 5 probes x = 1650 and crosses 1648 (x >= 1643).
         let i = w.index(103, 50);
         w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
         w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
@@ -1043,16 +1080,19 @@ mod tests {
             }
         }
         let t = stuck_at.expect("the beam hits the tile");
-        assert!(p.active, "the stick does NOT kill (`:18280-18284`)");
+        assert!(p.active, "the stick does NOT kill (`:18296-18301`)");
         assert_eq!(p.vel, Vec2::new(10.0, 0.0), "velocity = lastVelocity");
+        // `:17865`/`:17904-17906` clip the latch-step velocity to the tile
+        // face 1648: `position += velocity` lands x = 1648 − width 5 = 1643.
+        assert_eq!(p.pos.x, 1643.0, "the latch step is collision-clipped (`:18299`)");
         let stuck_pos = p.pos;
-        // The next ticks hold the position (the `:20435` skip) while the
-        // ramp counts down.
+        // The next ticks hold the position (the `:20456-20459` skip) while
+        // the ramp counts down.
         let ramp_at_stick = p.local_ai[0];
         step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
         assert_eq!(p.pos, stuck_pos, "the stuck beam never moves");
         assert_eq!(p.local_ai[0], ramp_at_stick - 5.0, "the countdown runs");
-        assert!(t <= 5, "the tile is 3 tiles out");
+        assert_eq!(t, 5, "the tile is 3 tiles out");
     }
 
     /// 622 (`:56165-56183`): the kill at ai[1] > 23 × MaxUpdates — the
