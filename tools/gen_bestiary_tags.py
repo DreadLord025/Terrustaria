@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
 """Generate crates/tr-app/src/bestiary_tags.rs from the decompiled
-BestiaryDatabaseNPCsPopulator (Terraria 1.4.5.8) — W4-e23 data half.
+BestiaryDatabaseNPCsPopulator (Terraria 1.4.6.2) — W4-e23 data half.
 
 Source of truth: decompiled/Terraria/GameContent/Bestiary/BestiaryDatabaseNPCsPopulator.cs
-  * CommonTags.SpawnConditions static ctors (Biomes/Events/Invasions/Times)
+  * CommonTags.SpawnConditions nested classes (Invasions/Events/Biomes/Times/Visuals)
     — the (language key, filter icon frame) pairs of FilterProviderInfoElement.
-  * CommonTags.GetCommonInfoElementsForFilters (:327-388) — the filter order.
-  * AddNPCBiomeRelationships_Automated (:888-1746) +
-    AddNPCBiomeRelationships_Manual (:1747-2027) — the per-entry tag walk,
+  * CommonTags.GetCommonInfoElementsForFilters (:239-301) — the filter order.
+  * AddNPCBiomeRelationships_Automated (:802-1659) +
+    AddNPCBiomeRelationships_Manual (:1661-1940) — the per-entry tag walk,
     AddRange in order + the eleven Info.Remove rows.
-  * ModifyEntriesThatNeedIt (:601-748) — the preference-wrapped tags
+  * ModifyEntriesThatNeedIt (:513-662) — the preference-wrapped tags
     (BestiaryPortraitBackgroundProviderPreferenceInfoElement) + search aliases.
 Also: decompiled/Terraria/ID/NPCID.cs
   * Sets.TownNPCBestiaryPriority / NormalGoldCritterBestiaryPriority /
-    BossBestiaryPriority (:10088-10113) — the sorting-id priority lists.
+    BossBestiaryPriority (:4409-4436) — the sorting-id priority lists.
+Also: decompiled/Terraria/GameContent/Bestiary/BestiaryEntry.cs
+  * Enemy/TownNPC/Critter factory FlavorText gates (:46-51/:69-76/:92-101).
 
 Run from the repo root:  python tools/gen_bestiary_tags.py [--check]
 The output is a cited static table; never hand-edit it.
@@ -35,19 +37,66 @@ def lineno(pos):
     return text.count("\n", 0, pos) + 1
 
 
+def matching_brace(s, open_pos):
+    """The index of the `}` matching the `{` at `open_pos`."""
+    depth = 0
+    for i in range(open_pos, len(s)):
+        if s[i] == "{":
+            depth += 1
+        elif s[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+    raise AssertionError("unbalanced braces")
+
+
+# 1.4.6.2 declares the tag fields inside five nested static classes without a
+# class prefix:
+#   public static SpawnConditionBestiaryInfoElement Goblins =
+#       new SpawnConditionBestiaryInfoElement("Bestiary_Invasions.Goblins", 49, ...);
+# Slice each nested class body and key the catalog by "Family.Name".
+_spawn_start = text.index("public static class SpawnConditions")
+_spawn_open = text.index("{", _spawn_start)
+_spawn_region = _spawn_open + 1
+_spawn_close = matching_brace(text, _spawn_open)
+spawn_bodies = []  # (family, abs_body_start, abs_body_end)
+for cm in re.finditer(
+    r"public static class (\w+)\s*\{", text[_spawn_region:_spawn_close]
+):
+    open_abs = _spawn_region + cm.end() - 1
+    spawn_bodies.append((cm.group(1), open_abs + 1, matching_brace(text, open_abs)))
+assert [fam for fam, _, _ in spawn_bodies] == [
+    "Invasions",
+    "Events",
+    "Biomes",
+    "Times",
+    "Visuals",
+], f"spawn condition classes changed: {[b[0] for b in spawn_bodies]}"
+
 # --- the tag catalog: Family.Name -> (key, frame) ---------------------------
 # Visuals rows are SpawnConditionDecorativeOverlayInfoElement ctors with NO
 # language key / filter frame (SpawnConditionDecorativeOverlayInfoElement.cs:16)
 # — they carry key "" / frame 0 and never join the filter list.
 tags = {}  # "Biomes.Surface" -> (key, frame, ctor_line)
-for m in re.finditer(
-    r"(Biomes|Events|Invasions|Times)\.(\w+) = new SpawnCondition\w+\(\"([^\"]+)\", (\d+)",
-    text,
-):
-    fam, name, key, frame = m.groups()
-    tags[f"{fam}.{name}"] = (key, int(frame), lineno(m.start()))
-for m in re.finditer(r"Visuals\.(\w+) = new SpawnConditionDecorativeOverlayInfoElement\(", text):
-    tags[f"Visuals.{m.group(1)}"] = ("", 0, lineno(m.start()))
+for fam, a, b in spawn_bodies:
+    if fam == "Visuals":
+        continue
+    body = text[a:b]
+    for m in re.finditer(
+        r'public static SpawnCondition\w+ (\w+) = new SpawnCondition\w+\("([^"]+)", (\d+)',
+        body,
+    ):
+        name, key, frame = m.groups()
+        tags[f"{fam}.{name}"] = (key, int(frame), lineno(a + m.start()))
+for fam, a, b in spawn_bodies:
+    if fam != "Visuals":
+        continue
+    body = text[a:b]
+    for m in re.finditer(
+        r"public static SpawnConditionDecorativeOverlayInfoElement (\w+) = new SpawnConditionDecorativeOverlayInfoElement\(",
+        body,
+    ):
+        tags[f"Visuals.{m.group(1)}"] = ("", 0, lineno(a + m.start()))
 assert len(tags) >= 68, f"tag catalog too small: {len(tags)}"
 
 # --- the portrait background providers (W4-e23 remainder) --------------------
@@ -63,44 +112,51 @@ assert len(tags) >= 68, f"tag catalog too small: {len(tags)}"
 # the draw (UIBestiaryNPCEntryPortrait.cs:42-55, W4-e23 final phase).
 tag_bg = {}  # "Biomes.Surface" -> (path_or_None, color_or_None)
 tag_overlay = {}  # full -> (path_or_None, color_or_None)
-for m in re.finditer(
-    r"(Biomes|Events|Invasions|Times)\.(\w+) = new (SpawnCondition\w+)\("
-    r"\"([^\"]+)\", (\d+)"
-    r"(?:, \"([^\"]+)\")?"
-    r"(?:, (?:new Color\((\d+), (\d+), (\d+)\)|Color\.(\w+)))?",
-    text,
-):
-    fam, name, cls, key, frame, path, cr, cg, cb, cname = m.groups()
-    full = f"{fam}.{name}"
-    color = None
-    if cr is not None:
-        color = f"[{cr}, {cg}, {cb}, 255]"
-    elif cname == "White":
-        color = "[255, 255, 255, 255]"
-    elif cname is not None:
-        raise AssertionError(f"unhandled named color {cname} at {full}")
-    # Strip the "Images/" prefix — the atlas sheet names are bare ("MapBG1").
-    sheet = path[len("Images/"):] if path else None
-    if cls == "SpawnConditionBestiaryInfoElement":
-        tag_bg[full] = (sheet, color)
-    else:
-        tag_bg[full] = (None, None)  # overlay elements: no background image
-        tag_overlay[full] = (sheet, color)
+for fam, a, b in spawn_bodies:
+    if fam == "Visuals":
+        continue
+    body = text[a:b]
+    for m in re.finditer(
+        r'public static (SpawnCondition\w+) (\w+) = new \1\("([^"]+)", (\d+)'
+        r'(?:, "([^"]+)")?'
+        r"(?:, (?:new Color\((\d+), (\d+), (\d+)\)|Color\.(\w+)))?",
+        body,
+    ):
+        cls, name, key, frame, path, cr, cg, cb, cname = m.groups()
+        full = f"{fam}.{name}"
+        color = None
+        if cr is not None:
+            color = f"[{cr}, {cg}, {cb}, 255]"
+        elif cname == "White":
+            color = "[255, 255, 255, 255]"
+        elif cname is not None:
+            raise AssertionError(f"unhandled named color {cname} at {full}")
+        # Strip the "Images/" prefix — the atlas sheet names are bare ("MapBG1").
+        sheet = path[len("Images/"):] if path else None
+        if cls == "SpawnConditionBestiaryInfoElement":
+            tag_bg[full] = (sheet, color)
+        else:
+            tag_bg[full] = (None, None)  # overlay elements: no background image
+            tag_overlay[full] = (sheet, color)
 # The Visuals decorative overlays (no key/frame ctor args).
-for m in re.finditer(
-    r"Visuals\.(\w+) = new SpawnConditionDecorativeOverlayInfoElement\("
-    r"\"([^\"]+)\"(?:, (?:new Color\((\d+), (\d+), (\d+)\)|Color\.(\w+)))?\)",
-    text,
-):
-    name, path, cr, cg, cb, cname = m.groups()
-    color = None
-    if cr is not None:
-        color = f"[{cr}, {cg}, {cb}, 255]"
-    elif cname == "White":
-        color = "[255, 255, 255, 255]"
-    elif cname is not None:
-        raise AssertionError(f"unhandled named color {cname} at Visuals.{name}")
-    tag_overlay[f"Visuals.{name}"] = (path[len("Images/"):], color)
+for fam, a, b in spawn_bodies:
+    if fam != "Visuals":
+        continue
+    body = text[a:b]
+    for m in re.finditer(
+        r"public static SpawnConditionDecorativeOverlayInfoElement (\w+) = new SpawnConditionDecorativeOverlayInfoElement\("
+        r'"([^"]+)"(?:, (?:new Color\((\d+), (\d+), (\d+)\)|Color\.(\w+)))?\)',
+        body,
+    ):
+        name, path, cr, cg, cb, cname = m.groups()
+        color = None
+        if cr is not None:
+            color = f"[{cr}, {cg}, {cb}, 255]"
+        elif cname == "White":
+            color = "[255, 255, 255, 255]"
+        elif cname is not None:
+            raise AssertionError(f"unhandled named color {cname} at Visuals.{name}")
+        tag_overlay[f"Visuals.{name}"] = (path[len("Images/"):], color)
 assert len(tag_overlay) == 11, f"overlay catalog: {len(tag_overlay)} != 11"
 
 # --- the ctor display flags ---------------------------------------------------
@@ -114,23 +170,25 @@ tag_text_prio = {}
 tag_hide_info = set()
 tag_overlay_prio = {}
 tag_order_prio = {}
-for m in re.finditer(
-    r"(Biomes|Events|Invasions|Times|Visuals)\.(\w+) = new SpawnCondition\w+\([^\n]*\)\s*\{(.*?)\};",
-    text, re.S,
-):
-    fam, name, body = m.groups()
-    full = f"{fam}.{name}"
-    pm = re.search(r"DisplayTextPriority = (-?\d+)", body)
-    if pm:
-        tag_text_prio[full] = int(pm.group(1))
-    if "HideInPortraitInfo = true" in body:
-        tag_hide_info.add(full)
-    pm = re.search(r"DisplayPriority = (-?[\d.]+)f", body)
-    if pm:
-        tag_overlay_prio[full] = float(pm.group(1))
-    pm = re.search(r"OrderPriority = (-?[\d.]+)f", body)
-    if pm:
-        tag_order_prio[full] = float(pm.group(1))
+for fam, a, b in spawn_bodies:
+    class_body = text[a:b]
+    for m in re.finditer(
+        r"public static SpawnCondition\w+ (\w+) = new SpawnCondition\w+\([^\n]*\)\s*\{(.*?)\};",
+        class_body, re.S,
+    ):
+        name, body = m.groups()
+        full = f"{fam}.{name}"
+        pm = re.search(r"DisplayTextPriority = (-?\d+)", body)
+        if pm:
+            tag_text_prio[full] = int(pm.group(1))
+        if "HideInPortraitInfo = true" in body:
+            tag_hide_info.add(full)
+        pm = re.search(r"DisplayPriority = (-?[\d.]+)f", body)
+        if pm:
+            tag_overlay_prio[full] = float(pm.group(1))
+        pm = re.search(r"OrderPriority = (-?[\d.]+)f", body)
+        if pm:
+            tag_order_prio[full] = float(pm.group(1))
 
 # --- the filter order (GetCommonInfoElementsForFilters) ---------------------
 m = re.search(r"GetCommonInfoElementsForFilters\(\)\s*\{.*?return new List<IBestiaryInfoElement>\s*\{(.*?)\};", text, re.S)
@@ -141,20 +199,21 @@ assert len(filter_order) == 57, f"filter count {len(filter_order)} != 57"
 filter_list_line = lineno(m.start())
 
 # --- the per-entry tag walk --------------------------------------------------
-# The relationship passes span :888-2027 (the decorations pass :2028-2071 is
-# replayed separately below); ModifyEntriesThatNeedIt :601-748 adds
-# preference-wrapped tags. Both are AddRange/AddTags of CommonTags rows
-# plus eleven Info.Remove rows. We replay them in SOURCE ORDER per entry.
+# The relationship passes span :802-1940 (Automated + Manual; the decorations
+# pass :1942-1985 is replayed separately below); ModifyEntriesThatNeedIt
+# :513-662 adds preference-wrapped tags. Both are AddRange/AddTags of
+# CommonTags rows plus eleven Info.Remove rows. We replay them in SOURCE ORDER
+# per entry; the method line spans are found by name, not hard-coded.
 events = []  # (phase, line, net_id, op, tag, preferred)
 pat_add = re.compile(
-    r"this\.FindEntryByNPCID\((-?\d+)\)\.Info\.AddRange\(new IBestiaryInfoElement\[\d+\]\s*\{(.*?)\}\)",
+    r"(?:this\.)?FindEntryByNPCID\((-?\d+)\)\.Info\.AddRange\(new IBestiaryInfoElement\[\d+\]\s*\{(.*?)\}\)",
     re.S,
 )
 pat_addtags = re.compile(
-    r"this\.FindEntryByNPCID\((-?\d+)\)\.AddTags\(new BestiaryPortraitBackgroundProviderPreferenceInfoElement\(CommonTags\.SpawnConditions\.(\w+)\.(\w+)\)\)",
+    r"(?:this\.)?FindEntryByNPCID\((-?\d+)\)\.AddTags\(new BestiaryPortraitBackgroundProviderPreferenceInfoElement\(CommonTags\.SpawnConditions\.(\w+)\.(\w+)\)\)",
 )
 pat_remove = re.compile(
-    r"this\.FindEntryByNPCID\((-?\d+)\)\.Info\.Remove\(CommonTags\.SpawnConditions\.(\w+)\.(\w+)\)",
+    r"(?:this\.)?FindEntryByNPCID\((-?\d+)\)\.Info\.Remove\(CommonTags\.SpawnConditions\.(\w+)\.(\w+)\)",
 )
 
 
@@ -162,8 +221,19 @@ def in_ranges(ln, ranges):
     return any(a <= ln <= b for a, b in ranges)
 
 
-REL_RANGES = [(888, 2027)]
-MOD_RANGES = [(601, 748)]
+def method_span(name):
+    """The (first line, last line) of `private void <name>()` by brace match."""
+    m = re.search(rf"private void {name}\(\)\s*\{{", text)
+    assert m, f"method not found: {name}"
+    close = matching_brace(text, m.end() - 1)
+    return lineno(m.start()), lineno(close)
+
+
+REL_RANGES = [
+    method_span("AddNPCBiomeRelationships_Automated"),
+    method_span("AddNPCBiomeRelationships_Manual"),
+]
+MOD_RANGES = [method_span("ModifyEntriesThatNeedIt")]
 for m in pat_add.finditer(text):
     ln = lineno(m.start())
     if not in_ranges(ln, REL_RANGES):
@@ -182,14 +252,14 @@ for m in pat_remove.finditer(text):
         continue
     phase = 1 if in_ranges(ln, MOD_RANGES) else 0
     events.append((phase, ln, int(m.group(1)), "remove", f"{m.group(2)}.{m.group(3)}", False))
-# Populate (:544-555) runs the relationship passes BEFORE ModifyEntriesThatNeedIt,
+# Populate (:456-467) runs the relationship passes BEFORE ModifyEntriesThatNeedIt,
 # so the replay order is (phase, source line) — not raw line order.
 events.sort(key=lambda e: (e[0], e[1]))
 
-# --- search aliases (ModifyEntriesThatNeedIt :731-748) -----------------------
+# --- search aliases (ModifyEntriesThatNeedIt :643-661) -----------------------
 aliases = []  # (net_id, alias, line)
 for m in re.finditer(
-    r"this\.FindEntryByNPCID\((-?\d+)\)\.AddTags\(new SearchAliasInfoElement\(\"([^\"]+)\"\)\)", text
+    r"(?:this\.)?FindEntryByNPCID\((-?\d+)\)\.AddTags\(new SearchAliasInfoElement\(\"([^\"]+)\"\)\)", text
 ):
     aliases.append((int(m.group(1)), m.group(2), lineno(m.start())))
 
@@ -198,7 +268,7 @@ npcid = NPCID.read_text(encoding="utf-8")
 
 
 def prio_list(name):
-    m = re.search(r"Sets\." + name + r" = new List<int>\s*\{(.*?)\};", npcid, re.S)
+    m = re.search(r"public static List<int> " + name + r" = new List<int>\s*\{(.*?)\};", npcid, re.S)
     assert m, name
     ids = [int(x) for x in re.findall(r"-?\d+", m.group(1))]
     return ids, npcid.count("\n", 0, m.start()) + 1
@@ -235,15 +305,15 @@ def apply_events(evs):
                     break
 
 
-# Populate order (:544-555): relationships (:549-550, phase 0) -> decorations
-# (:551) -> ModifyEntriesThatNeedIt (:552, phase 1). The decorations pass
+# Populate order (:456-467): relationships (:461-462, phase 0) -> decorations
+# (:463) -> ModifyEntriesThatNeedIt (:464, phase 1). The decorations pass
 # reads the post-relationship Info, so it runs BETWEEN the two phases.
 apply_events([e for e in events if e[0] == 0])
 
 # --- the decorations pass (AddNPCBiomeRelationships_AddDecorations_Automated,
-# :2028-2071) ------------------------------------------------------------------
-# Populate (:544-555) runs it AFTER the relationships (:551) and BEFORE
-# ModifyEntriesThatNeedIt (:552). It iterates ContentSamples.NpcsByNetId —
+# :1942-1985) -------------------------------------------------------------------
+# Populate (:456-467) runs it AFTER the relationships (:461-462) and BEFORE
+# ModifyEntriesThatNeedIt (:464). It iterates ContentSamples.NpcsByNetId —
 # EVERY sampled net id (-65..696), not only the tagged entries — and the
 # membership tests are reference checks on the plain rows (the preference
 # wraps land later anyway). The Rain arm CONTINUES (no other visual that
@@ -264,7 +334,7 @@ for net in range(-65, 697):
         if trigger not in plain:
             continue
         lst = per_entry.setdefault(net, [])
-        if visuals is None:  # the Rain arm (:2033-2044)
+        if visuals is None:  # the Rain arm (:1947-1958)
             lst.append(
                 ("Visuals.Blizzard" if "Biomes.Snow" in plain else "Visuals.Rain", False)
             )
@@ -277,21 +347,21 @@ for net in range(-65, 697):
 apply_events([e for e in events if e[0] == 1])
 
 # --- the biome-flavor fallback (TryGivingEntryFlavorTextIfItIsMissing,
-# :773-800, run by ModifyEntriesThatNeedIt :637 AFTER the preference wraps
-# :603-636 and BEFORE the Moon Lord provider :639) ------------------------------
+# :685-714, run by ModifyEntriesThatNeedIt's ApplyPass at :549 AFTER the
+# preference wraps :515-548 and BEFORE the Moon Lord provider :550) -------------
 # Entries whose factory added no FlavorTextBestiaryInfoElement (the
 # `Language.Exists("Bestiary_FlavorText.npc_<ConstName>")` gate,
-# BestiaryEntry.cs:46-50/:69-72/:92-95) get a `Bestiary_BiomeText.biome_<Tail>`
+# BestiaryEntry.cs:46-52/:71-77/:96-102) get a `Bestiary_BiomeText.biome_<Tail>`
 # row from their spawn-condition tags: the FIRST preference-wrapped
-# SpawnConditionBestiaryInfoElement wins outright (:783-787 — the world-evil
+# SpawnConditionBestiaryInfoElement wins outright (:695-698 — the world-evil
 # wrap is NOT that class, so 533/529 fall through to the scan); else the
 # plain tag with the HIGHEST DisplayTextPriority, ties to the LATER row
-# (`>=`, :788-792). The scan sees ONLY SpawnConditionBestiaryInfoElement
+# (`>=`, :700-704). The scan sees ONLY SpawnConditionBestiaryInfoElement
 # rows — the overlay elements (Events.Rain/Blizzard/Sandstorm) are the
 # OTHER class and never feed the flavor. The per-NPC key's existence is a
 # Language read (the en-US JSON `Bestiary_FlavorText` section — the runtime
 # `lang::exists` reads the same table); the biome key itself is recorded
-# unconditionally (the C# adds the element without an Exists check, :798).
+# unconditionally (the C# adds the element without an Exists check, :712).
 NPC_CONST = {}
 for m in re.finditer(r"public const short (\w+) = (-?\d+);", npcid):
     NPC_CONST[int(m.group(2))] = m.group(1)
@@ -313,14 +383,14 @@ for net in sorted(per_entry):
         if t not in tags or not tags[t][0]:
             continue  # the Visuals rows carry no key — not spawn conditions
         if p:
-            # Only the plain preference wrap class matches :783; the two
+            # Only the plain preference wrap class matches :695; the two
             # world-evil rows (533/529) are the OTHER class — skipped there.
             if net in (533, 529):
                 continue
             chosen = t
             break
         if t in tag_overlay:
-            continue  # SpawnConditionBestiaryOverlayInfoElement — not :788's class
+            continue  # SpawnConditionBestiaryOverlayInfoElement — not :700's class
         prio = tag_text_prio.get(t, 0)
         if best is None or prio >= best:
             chosen = t
@@ -353,7 +423,7 @@ w("//! `NPCID.Sets.*BestiaryPriority` lists the sorting-id order reads")
 w("//! (`ContentSamples.BestiaryHelper.GetSortedBestiaryEntriesList`,")
 w("//! `ContentSamples.cs:765-773`).")
 w("//!")
-w("//! Source: BestiaryDatabaseNPCsPopulator.cs + NPCID.cs (Terraria 1.4.5.8).")
+w("//! Source: BestiaryDatabaseNPCsPopulator.cs + NPCID.cs (Terraria 1.4.6.2).")
 w("")
 w("/// One `SpawnCondition*` tag (`FilterProviderInfoElement.cs:24-29`): the")
 w("/// language key + the `Icon_Tags_Shadow` frame index (`frame % 16`,")
@@ -365,7 +435,7 @@ w("/// (`SpawnConditionBestiaryOverlayInfoElement.cs:17-22` /")
 w("/// `SpawnConditionDecorativeOverlayInfoElement.cs:16-20`). The Visuals")
 w("/// rows carry no key/frame (\"\"/0 — decorative only). W4-e23 remainder 3")
 w("/// + the final-phase overlays.")
-w("#[derive(Clone, Copy, Debug, PartialEq, Eq)]")
+w("#[derive(Clone, Copy, Debug, PartialEq)]")
 w("pub struct TagDef {")
 w("    pub key: &'static str,")
 w("    pub frame: u32,")
@@ -381,7 +451,7 @@ w("    /// `Color.Lerp(White, portraitColor, 0.5)` fallback")
 w("    /// (`UIBestiaryNPCEntryPortrait.cs:53`).")
 w("    pub overlay_color: Option<[u8; 4]>,")
 w("    /// `DisplayTextPriority` (`FilterProviderInfoElement.cs:20`) — the")
-w("    /// biome-flavor fallback's `>=` scan (`:788-792`).")
+w("    /// biome-flavor fallback's `>=` scan (`:700-704`).")
 w("    pub text_priority: i32,")
 w("    /// `HideInPortraitInfo` (`FilterProviderInfoElement.cs:22`, `:57-60`)")
 w("    /// — the Misc info row is suppressed (Blizzard only, `:109`).")
@@ -424,7 +494,7 @@ w(f"pub const COMMON_FILTER_COUNT: usize = {len(filter_order)};")
 w("")
 w("/// One entry's tag: the tag id + whether the populator wrapped it in a")
 w("/// `BestiaryPortraitBackgroundProviderPreferenceInfoElement`")
-w("/// (`ModifyEntriesThatNeedIt:603-636` — the preferred background wins the")
+w("/// (`ModifyEntriesThatNeedIt:515-548` — the preferred background wins the")
 w("/// portrait pick, `UIBestiaryEntryButton.cs:104-129`).")
 w("#[derive(Clone, Copy, Debug, PartialEq, Eq)]")
 w("pub struct EntryTag {")
@@ -436,7 +506,7 @@ w("/// The per-entry tag lists, net-id ascending — the relationship passes'")
 w("/// AddRange/AddTags replayed in Populate order (relationships ->")
 w("/// decorations -> modify) with the eleven `Info.Remove` rows applied")
 w("/// (first-occurrence removal, C# `List.Remove`). The decorations pass")
-w("/// (`AddNPCBiomeRelationships_AddDecorations_Automated:2028-2071`) appends")
+w("/// (`AddNPCBiomeRelationships_AddDecorations_Automated:1942-1985`) appends")
 w("/// the Visuals overlay rows. Entries without tags carry no row.")
 w("pub static ENTRY_TAGS: &[(i32, &[EntryTag])] = &[")
 
@@ -453,7 +523,7 @@ for net in sorted(per_entry):
     w(f"    ({net}, &[{row}]),")
 w("];")
 w("")
-w("/// `SearchAliasInfoElement` rows (`ModifyEntriesThatNeedIt:731-748`):")
+w("/// `SearchAliasInfoElement` rows (`ModifyEntriesThatNeedIt:643-661`):")
 w("/// the raw alias string searches match once the entry is known")
 w("/// (`SearchAliasInfoElement.cs:14-21`).")
 w("pub static SEARCH_ALIASES: &[(i32, &str)] = &[")
@@ -461,13 +531,13 @@ for net, alias, ln in sorted(aliases, key=lambda a: (a[0], a[2])):
     w(f'    ({net}, "{alias}"), // :{ln}')
 w("];")
 w("")
-w("/// `TryGivingEntryFlavorTextIfItIsMissing` (`:773-800`, run at `:637`):")
+w("/// `TryGivingEntryFlavorTextIfItIsMissing` (`:685-714`, run at `:549`):")
 w("/// the entries whose factory found no `Bestiary_FlavorText.npc_<Const>`")
 w("/// row get a `Bestiary_BiomeText.biome_<Tail>` flavor element from their")
-w("/// spawn-condition tags — the first preference-wrapped tag wins (`:783-787`,")
+w("/// spawn-condition tags — the first preference-wrapped tag wins (`:695-698`,")
 w("/// the world-evil wrap class excepted), else the plain tag with the")
-w("/// highest `DisplayTextPriority` (`>=`, ties to the later row, `:788-792`).")
-w("/// The element is added WITHOUT an Exists check (`:798`) — the runtime")
+w("/// highest `DisplayTextPriority` (`>=`, ties to the later row, `:700-704`).")
+w("/// The element is added WITHOUT an Exists check (`:712`) — the runtime")
 w("/// `Language.GetText` shows the key itself when the row is missing.")
 w("pub static FLAVOR_FALLBACK: &[(i32, &str)] = &[")
 for net in sorted(flavor_fallback):
