@@ -766,7 +766,32 @@ fn over_grown_dungeon_with_rainbow_moss(world: &mut World, rng: &mut super::Rng)
 /// `frameX = style * 18` and `frameY = Next(3) * 18`. The two support sets
 /// are tested independently, so a cell supported by both writes — and
 /// draws — twice (the C# shape).
+///
+/// `PlaceTile`'s head (`WorldGen.cs:60070-60073`, c3288): an INACTIVE target
+/// first runs `tile.Clear(TileDataType.Tile | TileDataType.TilePaint |
+/// TileDataType.Slope)` — type/frames zeroed, block paint + Glow/Echo coating
+/// (`Tile.cs:904-909`) and slope + half-brick (`Tile.cs:773-777`) cleared —
+/// before the 184 arm. The `OverGrownDungeonWithRainbowMoss` caller
+/// (`:24326-24341`) passes inactive cells painted/coated by the earlier
+/// `DoPaintEverything*`/`DoCoatEverything*` passes, so the clear is live.
 fn place_moss_184(world: &mut World, x: i32, y: i32, style: i32, rng: &mut super::Rng) -> bool {
+    // `:60070-60073` — the Clear runs on the inactive cell unconditionally at
+    // PlaceTile's head, before the support tests / the arm's writes.
+    if !active_at(world, x, y) {
+        if let Some(t) = world.tile_mut(x, y) {
+            // `TileDataType.Tile`: `type = 0; active(false); frameX/Y = 0`.
+            t.kind = 0;
+            t.frame_x = 0;
+            t.frame_y = 0;
+            t.flags &= !crate::tile::FLAG_ACTIVE;
+            // `TileDataType.Slope`: `slope(0); halfBrick(false)`.
+            t.set_slope(0);
+            t.flags &= !crate::tile::FLAG_HALF_BRICK;
+        }
+        // `TileDataType.TilePaint` → `ClearBlockPaintAndCoating`
+        // (`Tile.cs:904-909`): paint 0, Glow bit off, Echo bit off.
+        clear_block_paint_and_coating(world, x, y);
+    }
     let mut placed = false;
     for brick in [false, true] {
         let supported = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().any(|&(dx, dy)| {
@@ -1231,5 +1256,74 @@ mod tests {
             crate::tile::LiquidKind::Lava,
             "the inland lava stays"
         );
+    }
+
+    /// c3288 (`WorldGen.cs:60070-60073`, `Tile.cs:744-777`, `904-909`):
+    /// `place_moss_184` mirrors `PlaceTile`'s inactive-cell
+    /// `Clear(Tile | TilePaint | Slope)` — stale type/frames, paint, Glow/Echo
+    /// coating, slope and half-brick are wiped before the moss 184 lands, and
+    /// the inactive cell is cleared even when no moss support fires (the
+    /// Clear runs at `PlaceTile`'s head, before the 184 arm at `:60300-60317`).
+    #[test]
+    fn place_moss_184_clears_the_inactive_target_like_place_tile() {
+        use crate::tile::{Tile, FLAG_ACTIVE, FLAG_FULLBRIGHT, FLAG_HALF_BRICK};
+        let mut w = World::new("moss".into(), 40, 40);
+        // Solid moss neighbour at (10, 9) supporting the target below it.
+        let n = w.index(10, 9);
+        w.tiles[n] = Tile {
+            kind: 179,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        // Inactive target with stale kind/frames, paint 7, Glow, Echo, slope 2
+        // and half-brick.
+        let t = w.index(10, 10);
+        w.tiles[t] = Tile {
+            kind: 1,
+            frame_x: 36,
+            frame_y: 54,
+            flags: FLAG_FULLBRIGHT | FLAG_HALF_BRICK,
+            ..Default::default()
+        };
+        w.tiles[t].set_paint(7);
+        w.tiles[t].set_slope(2);
+        w.set_invisible_block(10, 10, true);
+
+        let mut rng = crate::worldgen::noise::Rng(3);
+        assert!(place_moss_184(&mut w, 10, 10, 10, &mut rng));
+        let got = *w.tile(10, 10).unwrap();
+        assert!(got.active() && got.kind == 184, "moss lands");
+        assert_eq!(got.paint(), 0, "clear: block paint 0");
+        assert_eq!(got.flags & FLAG_FULLBRIGHT, 0, "clear: Glow coating off");
+        assert!(!w.invisible_block(10, 10), "clear: Echo coating off");
+        assert_eq!(got.slope(), 0, "clear: slope 0");
+        assert_eq!(got.flags & FLAG_HALF_BRICK, 0, "clear: half-brick off");
+        assert_eq!(got.frame_x, 180, "style 10 * 18");
+
+        // No support: the head Clear still runs (inactive cell → type/frames 0).
+        let mut w2 = World::new("moss2".into(), 40, 40);
+        let u = w2.index(20, 20);
+        w2.tiles[u] = Tile {
+            kind: 1,
+            frame_x: 18,
+            frame_y: 36,
+            flags: FLAG_FULLBRIGHT | FLAG_HALF_BRICK,
+            ..Default::default()
+        };
+        w2.tiles[u].set_paint(5);
+        w2.tiles[u].set_slope(1);
+        w2.set_invisible_block(20, 20, true);
+        let mut rng2 = crate::worldgen::noise::Rng(3);
+        assert!(!place_moss_184(&mut w2, 20, 20, 10, &mut rng2));
+        let cleared = *w2.tile(20, 20).unwrap();
+        assert_eq!(
+            (cleared.kind, cleared.frame_x, cleared.frame_y, cleared.active()),
+            (0, 0, 0, false),
+            "Tile.Clear(Tile): type/frames/active zeroed"
+        );
+        assert_eq!(cleared.paint(), 0);
+        assert_eq!(cleared.slope(), 0);
+        assert_eq!(cleared.flags & (FLAG_FULLBRIGHT | FLAG_HALF_BRICK), 0);
+        assert!(!w2.invisible_block(20, 20));
     }
 }

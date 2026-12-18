@@ -86,6 +86,21 @@ fn surface_ore_exceeds_cap(w: &World) -> bool {
     false
 }
 
+/// Runs a framing helper (`framing::reframe_tiles_area` /
+/// `reframe_walls_area`) on the caller's `genRand` stream. `WorldGen.genRand`
+/// IS `Main.rand` (`WorldGen.cs:4349`), so the framing variant rolls draw it
+/// directly: `TileFrameCosmetic`'s `genRand.Next(0, 3)` (`WorldGen.cs:83217`)
+/// and `Framing.WallFrame`'s reset roll (`Framing.cs:390`, plus the wall-21
+/// `Next(2)` at `:391`). The port's framing helpers consume `World.frame_rng`
+/// instead, so swap the caller's state in for the call, copy the advanced
+/// state back into `rng`, and restore `frame_rng` untouched (c3285).
+fn frame_on_gen_rng(world: &mut World, rng: &mut UnifiedRandom, run: impl FnOnce(&mut World)) {
+    let saved = std::mem::replace(&mut world.frame_rng, rng.clone());
+    run(world);
+    *rng = world.frame_rng.clone();
+    world.frame_rng = saved;
+}
+
 /// `WorldGen.meteor(int i, int j, bool ignorePlayers)` (`:6367-6549`): the
 /// validity gates (the 50-border, the 70x70 impact box's player/NPC overlap
 /// — `:6379-6397` — and the important-tile box) then the 5-phase stamp.
@@ -244,16 +259,22 @@ pub fn meteor(
                     }
                 }
             }
-            // `:6488-6489` — the C# re-frames BOTH the tile and the wall for
-            // every cell in the sweep (`SquareTileFrame` then `SquareWallFrame`).
-            // The wall half has a port (`framing::reframe_walls_area`), so the
-            // crater walls are reframed, not left stale.
-            crate::edit::square_tile_frame_gen_legacy(world, x, y);
-            // The `SquareTileFrame(num10, num11)` half: the legacy gen helper
-            // above only walks the frame-important cascade, so the plain
-            // TileFrame is applied around the cell here (no RNG).
-            crate::framing::reframe_tiles_area(world, x, y, 1, true);
-            crate::framing::reframe_walls_area(world, x, y, 2, true);
+            // `:6434-6435` / `:6488-6489` — the C# re-frames BOTH the tile and
+            // the wall for every cell in the sweep (`SquareTileFrame` then
+            // `SquareWallFrame`). `SquareTileFrame` also runs the
+            // frame-important cascade (`square_tile_frame_gen`, on the caller's
+            // `genRand` stream — `Check*` draws ride `Main.rand` too); the
+            // centre tile/wall variant rolls (`genRand.Next(0, 3)` at `:83217`
+            // and `Framing.cs:390`) come from the same caller stream, aliased
+            // into `frame_rng` for the call (c3285): tile centre roll first,
+            // then wall centre roll, per cell as in the C#.
+            crate::edit::square_tile_frame_gen(world, x, y, rng);
+            frame_on_gen_rng(world, rng, |w| {
+                crate::framing::reframe_tiles_area(w, x, y, 1, true);
+            });
+            frame_on_gen_rng(world, rng, |w| {
+                crate::framing::reframe_walls_area(w, x, y, 2, true);
+            });
         }
     }
     // Phases 4+5 (`:6492-6541`): the outer fill rings — the per-cell
@@ -298,10 +319,15 @@ pub fn meteor(
                 // `:6455-6458` — the C# also runs `paintCoatTile(..., 0)`
                 // (Glow/Echo coating clears) before the frame write.
                 crate::edit::paint_coat_tile_opt(world, x, y, 0);
-                crate::edit::square_tile_frame_gen_legacy(world, x, y);
-                // The `SquareTileFrame` half (`:6459`/`:6484`): the fill rings
-                // reframe the changed cell (no wall frame in this phase).
-                crate::framing::reframe_tiles_area(world, x, y, 1, true);
+                // `:6459`/`:6484` — the `SquareTileFrame` half: the frame
+                // cascade on the caller's `genRand` stream, then the centre
+                // tile variant roll (`TileFrameCosmetic` `genRand.Next(0, 3)`,
+                // `:83217`) from that same stream (c3285; no wall frame in
+                // this phase).
+                crate::edit::square_tile_frame_gen(world, x, y, rng);
+                frame_on_gen_rng(world, rng, |w| {
+                    crate::framing::reframe_tiles_area(w, x, y, 1, true);
+                });
             }
         }
     }
@@ -665,6 +691,64 @@ mod tests {
         assert!(
             meteor(&mut w, 200, 130, &mut rng, &[], &FAR_PLAYER, false),
             "a clear rect lets the stamp through"
+        );
+    }
+
+    /// c3285 (`WorldGen.cs:4349`, `:6434-6435`, `:83217`, `Framing.cs:390`):
+    /// the meteor's `SquareTileFrame`/`SquareWallFrame` variant re-rolls draw
+    /// the caller's `genRand` stream (`genRand` IS `Main.rand`), not the
+    /// private `World.frame_rng`. Two worlds identical except for `frame_rng`
+    /// must end with identical tiles and identical caller-stream state, with
+    /// `frame_rng` restored untouched.
+    #[test]
+    fn c3285_meteor_framing_rolls_ride_the_callers_gen_rand_stream() {
+        let run = |frame_seed: i32| {
+            let mut w = World::new("t".into(), 400, 400);
+            ground(&mut w, 120);
+            w.frame_rng = UnifiedRandom::new(frame_seed);
+            let frame_before = w.frame_rng.clone();
+            let mut rng = UnifiedRandom::new(9);
+            assert!(meteor(&mut w, 200, 130, &mut rng, &[], &[], false));
+            assert_eq!(w.frame_rng, frame_before, "frame_rng is restored untouched");
+            (w, rng)
+        };
+        let (wa, ra) = run(111);
+        let (wb, rb) = run(222);
+        assert_eq!(
+            ra, rb,
+            "the framing rolls consume the caller's stream identically"
+        );
+        assert_eq!(
+            wa.tiles, wb.tiles,
+            "the meteor's frames must not depend on the private frame_rng"
+        );
+
+        // The wall half: an all-air world with a wall on every cell takes one
+        // `Next(0, 3)` per phase-3 cell (`Framing.WallFrame`'s centre reset,
+        // `Framing.cs:390`) from the caller's stream; the wall-less twin draws
+        // none, so the caller stream states differ after the call.
+        let walled = |with_walls: bool| {
+            let mut w = World::new("t".into(), 400, 400);
+            if with_walls {
+                for t in &mut w.tiles {
+                    t.wall = 1;
+                }
+            }
+            w.frame_rng = UnifiedRandom::new(111);
+            let mut rng = UnifiedRandom::new(9);
+            assert!(meteor(&mut w, 200, 130, &mut rng, &[], &[], false));
+            assert_eq!(
+                w.frame_rng,
+                UnifiedRandom::new(111),
+                "frame_rng is restored untouched"
+            );
+            rng
+        };
+        let rng_walls = walled(true);
+        let rng_no_walls = walled(false);
+        assert_ne!(
+            rng_walls, rng_no_walls,
+            "the wall centre rolls advance the caller's genRand stream"
         );
     }
 }
