@@ -81,8 +81,11 @@ pub(crate) fn place_chest(world: &mut World, x: i32, y: i32, style: i32) -> bool
 /// (`:36439-36443`) place 467 through it (W4-g44, the d103 `buried_chest` graft).
 pub(crate) fn place_chest_kind(world: &mut World, x: i32, y: i32, kind: u16, style: i32) -> bool {
     let base = (36 * style) as i16;
-    // `TileObject.CanPlace`'s 5-tile margin (`TileObject.cs:215`).
-    if x < 5 || y < 5 || x > world.width - 5 || y > world.height - 5 {
+    // `TileObject.CanPlace`'s 5-tile margin over the 2×2 footprint
+    // (`TileObject.cs:213-215`: `num8 < 5 || num8 + Width > maxTilesX - 5
+    // || num9 < 5 || num9 + Height > maxTilesY - 5`; `num8 = x`, `num9 = y`
+    // for this top-left seat, `Width = Height = 2`).
+    if x < 5 || y < 5 || x + 2 > world.width - 5 || y + 2 > world.height - 5 {
         return false;
     }
     // `:58403-58406`: a boulder under either floor column refuses the chest
@@ -515,6 +518,17 @@ pub(crate) fn pass_chests(
     placed
 }
 
+/// `WorldGen.DemonAndCrimsonAltars`'s middle-10 % exclusion (`WorldGen.cs:15859`):
+/// `(double)num2 > (double)Main.maxTilesX * 0.45 && (double)num2 <
+/// (double)Main.maxTilesX * 0.55`. Compared in f64 exactly — the old
+/// truncated `(width as f64 * 0.55) as i32` dropped the boundary column
+/// (at width 6400 the upper threshold is 3520.0000000000005, so x == 3520 is
+/// still in-band).
+fn altar_in_mid_band(width: i32, x: i32) -> bool {
+    let w = width as f64;
+    (x as f64) > w * 0.45 && (x as f64) < w * 0.55
+}
+
 /// `DemonAndCrimsonAltars` (`WorldGen.cs:15836-15897`): the count
 /// `tiles × 3.3e-6` (`×3` on remix), the 3×2 altar 26 placed in the
 /// cavern band, skipping the middle 10 % of the world and the ocean bands
@@ -548,8 +562,6 @@ pub(crate) fn pass_altars(
     let x_lo = 281.min(world.width / 4);
     let x_hi = (world.width - 3 - 280).max(x_lo + 1);
     let keep_mid_band = world.width > 1200;
-    let mid0 = (world.width as f64 * 0.45) as i32;
-    let mid1 = (world.width as f64 * 0.55) as i32;
     let y_lo = ((world.world_surface * 2.0 + world.rock_layer) / 3.0) as i32;
     let y_hi = ((world.rock_layer + (world.height - 350) as f64 * 2.0) / 3.0) as i32;
     if y_hi <= y_lo {
@@ -567,8 +579,9 @@ pub(crate) fn pass_altars(
         // `:15856`: the C# retries each altar up to 10 000 spots.
         for _ in 0..10000 {
             let mut x = rng.range(x_lo, x_hi);
-            // `:15859-15862`: the middle 10 % band is excluded.
-            while keep_mid_band && x > mid0 && x < mid1 {
+            // `:15859-15862`: the middle 10 % band is excluded (`(double)num2 >
+            // (double)Main.maxTilesX * 0.45 && (double)num2 < Main.maxTilesX * 0.55`).
+            while keep_mid_band && altar_in_mid_band(world.width, x) {
                 x = rng.range(x_lo, x_hi);
             }
             let mut y = rng.range(y_lo, y_hi);
@@ -582,7 +595,7 @@ pub(crate) fn pass_altars(
                     || distance((x, y), shimmer) < super::shimmer::SHIMMER_SAFETY_DISTANCE)
             {
                 x = rng.range(x_lo, x_hi);
-                while keep_mid_band && x > mid0 && x < mid1 {
+                while keep_mid_band && altar_in_mid_band(world.width, x) {
                     x = rng.range(x_lo, x_hi);
                 }
                 y = rng.range(y_lo, y_hi);
@@ -604,9 +617,14 @@ pub(crate) fn pass_altars(
             } else {
                 0
             };
-            // `:15886`: the C# vetoes a spot with another altar within 3
-            // tiles (`IsTileNearby(..., 26, 3)`).
+            // `:15886-15893`: the nearby veto (`IsTileNearby(..., 26, 3)`)
+            // skips `Place3x2`; the retry is abandoned only when the centre
+            // tile is already an altar 26 (`if (Main.tile[num2, num3].type ==
+            // 26) break;`).
             if trap_is_tile_nearby(world, x, y, TILE_ALTAR, 3) {
+                if world.tile(x, y).is_some_and(|t| t.kind == TILE_ALTAR) {
+                    break;
+                }
                 continue;
             }
             // `Place3x2` (`:52604`): the anchor is the CENTRE of the 3×2,
@@ -1698,6 +1716,20 @@ pub(crate) fn pass_hell_forts(
     placed
 }
 
+/// The bottom platform-run span (`WorldGen.cs:33366`/`:33375`): C# runs
+/// `for (int num44 = num41; num44 <= num42 && num44 >= 10 && num44 <=
+/// Main.maxTilesX - 10; num44++)`. The bounds are part of the `for` head, so
+/// a span starting below 10 or beyond `width - 10` is empty (the loop is not
+/// entered at all), and a span past the right edge stops at `width - 10`.
+fn hell_fort_platform_span(width: i32, lo: i32, hi: i32) -> Option<(i32, i32)> {
+    let hi = hi.min(width - 10);
+    if lo >= 10 && lo <= hi {
+        Some((lo, hi))
+    } else {
+        None
+    }
+}
+
 /// `WorldGen.HellFort` (`WorldGen.cs:32995-33402`): the 5×10 room-band grid.
 /// The five column bands (`array`/`array2`) and ten row bands
 /// (`array3`/`array4`) are drawn from the `Next(8/20)` and `Next(6/12)`
@@ -2118,21 +2150,28 @@ fn hell_fort(
                 break;
             }
             let mut clear = true;
-            for x in n41..=n42 {
-                if !trap_in_world(world, x, row_top[n38] - 1, 5)
-                    || world
+            // `:33366-33372`: `num44 >= 10 && num44 <= Main.maxTilesX - 10`
+            // is part of the `for` head, so the span is clipped/skipped as
+            // [`hell_fort_platform_span`] models it (no y bound).
+            let span = hell_fort_platform_span(world.width, n41, n42);
+            if let Some((lo, hi)) = span {
+                for x in lo..=hi {
+                    if world
                         .tile(x, row_top[n38] - 1)
                         .is_some_and(|t| t.active() || t.liquid > 0)
-                {
-                    clear = false;
+                    {
+                        clear = false;
+                    }
                 }
             }
             if clear {
-                for x in n41..=n42 {
-                    if let Some(t) = world.tile_mut(x, row_top[n38]) {
-                        t.flags &= !FLAG_ACTIVE;
+                if let Some((lo, hi)) = span {
+                    for x in lo..=hi {
+                        if let Some(t) = world.tile_mut(x, row_top[n38]) {
+                            t.flags &= !FLAG_ACTIVE;
+                        }
+                        trap_place_tile(world, x, row_top[n38], 19, 13, true);
                     }
-                    trap_place_tile(world, x, row_top[n38], 19, 13, true);
                 }
             }
             go = false;
@@ -2289,9 +2328,10 @@ fn hell_fort_attempt_to_crumble_wall(
 //   (`UIWorldLoad.cs:93`/`:108`) — no worldgen tile/RNG effect, not ported.
 // - `Main.starGame` / `starGameMath` (`:18806-18808`) is the runtime
 //   star-count joke seed, not a worldgen option — skipped (no draw).
-// - `placeTrap_CanContinue`'s dual-dungeon arm (`:8863`) — no dual-dungeon
-//   bounds model (`mini_biomes.rs`/`ocean.rs:620` precedent), skipped; the
-//   wall-350 veto is ported.
+// - `placeTrap_CanContinue`'s dual-dungeon bounds arm (`:8863`) is ported in
+//   [`trap_can_continue`] (`MicroSeedFlags::DUAL_DUNGEONS` + the single
+//   potential-dungeon rect; the flag is false during the worldgen Traps pass —
+//   `GenVars.cs:206` default + `DungeonGlobalTraps.cs:154` reset).
 // - `trapDiag[type, 0/1]` counters (`:4255`) are diagnostics only — no port
 //   state.
 // - the drunk `Thread.Sleep(10)` delay loop (`:18896-18908`) draws nothing
@@ -2392,11 +2432,22 @@ fn trap_solid_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
         && !t.inactive()
 }
 
-/// `WorldGen.placeTrap_CanContinue` (`WorldGen.cs:8857-8866`) — the
-/// unbreakable wall 350 blocks the walk. The dual-dungeon arm is deferred
-/// (no bounds model; see the section note).
+/// `WorldGen.placeTrap_CanContinue` (`WorldGen.cs:8857-8868`) — the
+/// unbreakable wall 350 blocks the walk, and on a `dualDungeons` world a
+/// point inside the potential dungeon bounds is refused while
+/// `GenVars.DualDungeon_AllowTrapGenerationInDungeon` is false (the value
+/// during the worldgen Traps pass: the `GenVars.cs:206` default and the
+/// `DungeonGlobalTraps.cs:154` reset are both false).
 fn trap_can_continue(world: &World, x: i32, y: i32) -> bool {
-    world.tile(x, y).is_some_and(|t| t.wall != 350)
+    if !world.tile(x, y).is_some_and(|t| t.wall != 350) {
+        return false;
+    }
+    if world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS)
+        && in_any_potential_dungeon_bounds(world, x, y, 0)
+    {
+        return false;
+    }
+    true
 }
 
 /// `Tile.nactive()` — active and not actuated.
@@ -2463,10 +2514,11 @@ fn trap_can_pressure_plate(world: &World, x: i32, y: i32) -> bool {
 
 /// `WorldGen.KillTile`'s generation-time strip (`WorldGen.cs:64514-64519`,
 /// the `isGeneratingOrLoadingWorld → noItem` path; `ocean.rs:1907`): the tile
-/// goes inactive, frames -1, half-brick off, paint/coating cleared; wall +
-/// liquid + type kept by the C# (the port zeroes `kind` per the documented
-/// `kill_tile_gen` slice). The item-drop / net / `SquareTileFrame` arms do
-/// not exist in the port's worldgen.
+/// goes inactive, frames -1, half-brick off, `ClearBlockPaintAndCoating`
+/// (paint, fullbright/Glow and the world invisible-block/Echo bit —
+/// `Tile.cs:904-909`); wall + liquid + type kept by the C# (the port zeroes
+/// `kind` per the documented `kill_tile_gen` slice). The item-drop / net /
+/// `SquareTileFrame` arms do not exist in the port's worldgen.
 fn trap_kill(world: &mut World, x: i32, y: i32) {
     if !trap_in_world(world, x, y, 0) {
         return;
@@ -2479,9 +2531,11 @@ fn trap_kill(world: &mut World, x: i32, y: i32) {
     t.flags &= !FLAG_ACTIVE;
     t.flags &= !FLAG_HALF_BRICK;
     t.set_paint(0);
+    t.flags &= !crate::tile::FLAG_FULLBRIGHT;
     t.kind = 0;
     t.frame_x = -1;
     t.frame_y = -1;
+    world.set_invisible_block(x, y, false);
 }
 
 /// `WorldGen.Place1x1` (`WorldGen.cs:45626-45673`), the default style branch
@@ -3886,6 +3940,10 @@ fn pile_place_small(world: &mut World, x: i32, y: i32, style: i32, size: i32, no
 /// `result = tile.active()` tail (`:60852-60891`). The `SquareTileFrame`
 /// re-frame rides the post-pipeline seam (the d106 convention).
 fn pile_place_tile(world: &mut World, x: i32, y: i32, kind: u16, style: i32, no_traps: bool) {
+    // `:59942`: during generation an existing fallen log blocks placement.
+    if world.tile(x, y).is_some_and(|t| t.active() && t.kind == 488) {
+        return;
+    }
     if !trap_in_world(world, x, y, 0) {
         return;
     }
@@ -3903,10 +3961,15 @@ fn pile_place_tile(world: &mut World, x: i32, y: i32, kind: u16, style: i32, no_
         t.flags &= !FLAG_HALF_BRICK;
         world.set_invisible_block(x, y, false);
     } else if crate::tiledata::SET_RESETS_HALF_BRICK_PLACEMENT_ATTEMPT.has(kind)
-        && !crate::tileobject::frame_important(kind)
+        && !world
+            .tile(x, y)
+            .is_some_and(|t| crate::tileobject::frame_important(t.kind))
     {
-        // `:60074-60079`: the active non-frame-important seat resets the
-        // half-brick attempt (the `!active` disjunct is dead in this branch).
+        // `:60074-60079`: `ResetsHalfBrickPlacementAttempt[num] &&
+        // (!tile.active() || !Main.tileFrameImportant[tile.type])` — the
+        // active branch reads the EXISTING tile's frame-important flag
+        // (`tile.type`), not the incoming `num` (186/187 are themselves
+        // frame-important, so `!frame_important(kind)` was a constant false).
         let i = world.index(x, y);
         let t = &mut world.tiles[i];
         t.flags &= !FLAG_HALF_BRICK;
@@ -4653,6 +4716,99 @@ mod pile_tests {
         assert_eq!(w.tiles, before);
         assert_eq!(rng.next_u32(), super::super::Rng(9).next_u32(), "no draw");
     }
+
+    /// c3395 / `WorldGen.cs:60074`: the active-seat reset reads the EXISTING
+    /// tile's frame-important flag (`!Main.tileFrameImportant[tile.type]`),
+    /// not the incoming kind. 186/187 are frame-important themselves, so the
+    /// old `!frame_important(kind)` made the reset dead.
+    #[test]
+    fn c3395_pile_place_tile_resets_against_the_existing_tile_flag() {
+        // Active non-frame-important seat (stone 1): reset runs before the
+        // refused 3×2 (no solid floor below -> the placement fails).
+        let mut w = floor_world();
+        let (x, y) = (60i32, 39i32);
+        let i = w.index(x, y);
+        w.tiles[i] = Tile {
+            kind: 1,
+            flags: FLAG_ACTIVE | FLAG_HALF_BRICK,
+            frame_x: 5,
+            frame_y: 6,
+            ..Default::default()
+        };
+        let fi = w.index(x, 40);
+        w.tiles[fi] = Tile::default();
+        pile_place_tile(&mut w, x, y, 186, 0, false);
+        let t = w.tile(x, y).unwrap();
+        assert!(!t.half_brick(), "halfBrick(false) on a non-important seat");
+        assert_eq!((t.frame_x, t.frame_y), (0, 0), "frameX/Y = 0");
+        assert!(t.active() && t.kind == 1, "the refused place keeps the seat");
+
+        // Active frame-important seat (altar 26): the reset must not run.
+        let mut w2 = floor_world();
+        let i = w2.index(x, y);
+        w2.tiles[i] = Tile {
+            kind: 26,
+            flags: FLAG_ACTIVE | FLAG_HALF_BRICK,
+            frame_x: 36,
+            frame_y: 18,
+            ..Default::default()
+        };
+        let fi = w2.index(x, 40);
+        w2.tiles[fi] = Tile::default();
+        pile_place_tile(&mut w2, x, y, 186, 0, false);
+        let t = w2.tile(x, y).unwrap();
+        assert!(t.half_brick(), "frame-important seat keeps halfBrick");
+        assert_eq!((t.frame_x, t.frame_y), (36, 18), "frames kept");
+    }
+
+    /// c3397 / `WorldGen.cs:59942`: `pile_place_tile` runs the gen-time
+    /// existing-488 veto before the clear/reset arms (the Piles pass's large
+    /// piles go through the full `PlaceTile`, not a bare `Place3x2`).
+    #[test]
+    fn c3397_pile_place_tile_vetoes_an_existing_fallen_log() {
+        let mut w = floor_world();
+        let i = w.index(60, 39);
+        w.tiles[i] = Tile {
+            kind: 488,
+            flags: FLAG_ACTIVE,
+            frame_x: 7,
+            frame_y: 8,
+            ..Default::default()
+        };
+        pile_place_tile(&mut w, 60, 39, 186, 0, false);
+        let t = w.tile(60, 39).unwrap();
+        assert!(t.active() && t.kind == 488, "the 488 veto leaves the log");
+        assert_eq!((t.frame_x, t.frame_y), (7, 8), "the log is untouched");
+    }
+
+    /// c3396 / `WorldGen.cs:71257-71269`: `pile_floor` returns false for an
+    /// out-of-bounds cell (SolidTile2's catch -> false), and the Piles-pass
+    /// `tileSolid` window applies only to the Piles pass — the LivingTrees
+    /// caller `place_small_pile_window` (`:28865`, inside `:15562-15802`)
+    /// seats on the plain static table (192 is still solid until `:15800`).
+    #[test]
+    fn c3396_pile_floor_oob_and_living_trees_window() {
+        let mut w = floor_world();
+        assert!(!pile_floor(&w, -1, 40, false, true), "x < 0 is non-solid");
+        assert!(!pile_floor(&w, 120, 40, false, true), "x >= width is non-solid");
+        assert!(!pile_floor(&w, 60, -1, false, false), "y < 0 is non-solid");
+        let i = w.index(60, 40);
+        for k in [190u16, 192, 225] {
+            w.tiles[i].kind = k;
+            assert!(pile_floor(&w, 60, 40, false, false), "{k} solid in LivingTrees");
+            assert!(!pile_floor(&w, 60, 40, false, true), "{k} windowed in Piles");
+        }
+        w.tiles[i].kind = 190;
+        assert!(place_small_pile_window(&mut w, 60, 39, 12, 0));
+        assert!(w.tile(60, 39).is_some_and(|t| t.active() && t.kind == 185));
+        let mut w2 = floor_world();
+        let i2 = w2.index(60, 40);
+        w2.tiles[i2].kind = 190;
+        assert!(
+            !place_small_pile_window_trapped(&mut w2, 60, 39, 12, 0, false),
+            "the Piles window refuses the 190 seat"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -4855,6 +5011,60 @@ mod trap_tests {
             !TrapSeeds::from_opts(&opts).no_spiders,
             "manySpiderCaves vetoes noSpiderCaves (:309-312)"
         );
+    }
+
+    /// c3392 / `WorldGen.cs:64514-64518` + `Tile.cs:904-909`: `trap_kill`
+    /// runs `ClearBlockPaintAndCoating` — clears paint, the fullbright
+    /// (Glow) flag and the world invisible-block (Echo) coating too.
+    #[test]
+    fn c3392_trap_kill_clears_fullbright_and_invisible_coating() {
+        let mut w = floor_world();
+        let (x, y) = (60i32, 30i32);
+        let i = w.index(x, y);
+        w.tiles[i] = Tile {
+            kind: 1,
+            flags: FLAG_ACTIVE | crate::tile::FLAG_FULLBRIGHT,
+            ..Default::default()
+        };
+        w.tiles[i].set_paint(5);
+        w.set_invisible_block(x, y, true);
+        trap_kill(&mut w, x, y);
+        let t = w.tile(x, y).unwrap();
+        assert!(!t.active(), "active(false)");
+        assert_eq!(t.kind, 0, "type zeroed");
+        assert_eq!(t.paint(), 0, "color(0)");
+        assert!(!t.fullbright_block(), "fullbrightBlock(false)");
+        assert!(!w.invisible_block(x, y), "invisibleBlock(false)");
+    }
+
+    /// c3394 / `WorldGen.cs:8863`: on a dualDungeons world
+    /// `placeTrap_CanContinue` refuses a point inside the potential dungeon
+    /// bounds (`DualDungeon_AllowTrapGenerationInDungeon` is false in the
+    /// worldgen Traps pass, `GenVars.cs:206` + `DungeonGlobalTraps.cs:154`);
+    /// a classic world and an out-of-bounds dual point are accepted.
+    #[test]
+    fn c3394_trap_can_continue_dual_dungeon_bounds() {
+        let w = floor_world();
+        let (left, top, right, bottom) = potential_dungeon_bounds(&w);
+        let (ix, iy) = ((left + right) / 2, (top + bottom) / 2);
+        let ox = left - 1;
+        assert!(trap_can_continue(&w, ix, iy), "classic accepts in-bounds");
+        assert!(trap_can_continue(&w, ox, iy), "classic accepts out-of-bounds");
+        let mut dual = floor_world();
+        dual.micro_seeds.insert(MicroSeedFlags::DUAL_DUNGEONS);
+        assert!(
+            !trap_can_continue(&dual, ix, iy),
+            "dualDungeons refuses inside the potential dungeon bounds"
+        );
+        assert!(
+            trap_can_continue(&dual, ox, iy),
+            "dualDungeons accepts outside the bounds"
+        );
+        // The wall-350 veto still wins independent of the seed flags.
+        let mut wall = floor_world();
+        let i = wall.index(ix, iy);
+        wall.tiles[i].wall = 350;
+        assert!(!trap_can_continue(&wall, ix, iy), "wall 350 refuses");
     }
 }
 
@@ -5193,6 +5403,50 @@ mod tests {
         let dry = run(2, false, 200);
         assert_eq!(chests_of(&dry), 0, "no water, no water chest");
     }
+
+    /// c3384 / `WorldGen.cs:15859`: the altar middle-10 % band compares as
+    /// doubles (`(double)num2 > maxTilesX * 0.45 && (double)num2 <
+    /// maxTilesX * 0.55`). At width 6400 the upper threshold is
+    /// 3520.0000000000005, so x == 3520 is still in-band (the old
+    /// `x < (6400 * 0.55) as i32` truncated to 3520 and accepted it).
+    #[test]
+    fn c3384_altar_mid_band_uses_the_double_thresholds() {
+        assert!(altar_in_mid_band(6400, 3520), "3520 < 3520.0000000000005");
+        assert!(!altar_in_mid_band(6400, 3521));
+        assert!(!altar_in_mid_band(6400, 2880), "2880 > 2880.0 is false");
+        assert!(altar_in_mid_band(6400, 2881));
+        assert!(!altar_in_mid_band(4200, 1890), "1890 > 1890.0 is false");
+        assert!(altar_in_mid_band(4200, 1891));
+        assert!(altar_in_mid_band(4200, 2309));
+        assert!(!altar_in_mid_band(4200, 2310));
+    }
+
+    /// c3385 / `WorldGen.cs:15886-15893`: `IsTileNearby` skips `Place3x2`,
+    /// then an already-altar centre (`type == 26`) breaks the retry loop
+    /// without burning the 10 000-spot retry stream.
+    #[test]
+    fn c3385_altar_nearby_centre_breaks_without_retrying() {
+        // width 378 -> x band [94, 95) = 94; height 1000 with the surface
+        // lines below -> y band [432, 433) = 432; count = 1.
+        let mut w = World::new("altar".into(), 378, 1000);
+        w.world_surface = 648.0;
+        w.rock_layer = 0.0;
+        w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        let i = w.index(94, 432);
+        w.tiles[i] = Tile { kind: TILE_ALTAR, flags: FLAG_ACTIVE, ..Default::default() };
+        let mut rng = Rng(7);
+        let placed = pass_altars(&mut w, false, false, None, &mut rng);
+        assert_eq!(placed, 0, "an existing altar is not re-placed");
+        assert_eq!(w.tile(94, 432).unwrap().kind, TILE_ALTAR);
+        let mut expect = Rng(7);
+        let _ = expect.range(94, 95);
+        let _ = expect.range(432, 433);
+        assert_eq!(
+            rng.next_u32(),
+            expect.next_u32(),
+            "only the x + y draws: the nearby centre altar breaks out"
+        );
+    }
 }
 
 
@@ -5363,20 +5617,25 @@ fn pile_attempts(world: &World) -> i32 {
 
 /// The Piles window's `SolidTile2(int, int)` floor predicate
 /// (`WorldGen.cs:71253-71270`): the pass flips the cloud/sunplate/geyser/
-/// boulder/leaf/hive kinds non-solid (`:18923-18933` + 192/225), so the pile
-/// seats on them refuse. The port's table is static — the window rides the
-/// predicate. The platform half-brick/top-slope exemption is the (int,int)
-/// overload's, which `PlaceSmallPile`/`Place3x2` call.
-fn pile_floor(world: &World, x: i32, y: i32, no_traps: bool) -> bool {
+/// boulder/leaf/hive kinds non-solid (`:18923-18933` + 192/225), so those
+/// seats read non-solid ONLY inside the Piles pass (`piles_window`); the
+/// LivingTrees caller (`place_small_pile_window`, `:28865`) runs before any
+/// of those clears (192 is set only at `:15800`, 190/192 at `:16707-16708`,
+/// 225/484 at `:18569-18570`, the Piles head at `:18923-18933`) and uses the
+/// plain static table. Out-of-bounds reads false (the C# index fault →
+/// catch → false, matching [`pile_solid2`]). The platform half-brick/
+/// top-slope exemption is the (int,int) overload's, which
+/// `PlaceSmallPile`/`Place3x2` call.
+fn pile_floor(world: &World, x: i32, y: i32, no_traps: bool, piles_window: bool) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
-    if PILE_NONSOLID.contains(&t.kind) {
+    if piles_window && PILE_NONSOLID.contains(&t.kind) {
         return false;
     }
     // `SetBoulderSolidity(solid: false)` (`:18934-18937`): on the no-traps
-    // seed the boulder family (665 excepted) reads non-solid.
-    if no_traps && TRAP_BOULDERS.contains(&t.kind) && t.kind != 665 {
+    // seed the boulder family (665 excepted) reads non-solid (Piles pass).
+    if piles_window && no_traps && TRAP_BOULDERS.contains(&t.kind) && t.kind != 665 {
         return false;
     }
     t.active()
@@ -5387,12 +5646,14 @@ fn pile_floor(world: &World, x: i32, y: i32, no_traps: bool) -> bool {
         && !t.inactive()
 }
 
-/// `WorldGen.PlaceSmallPile` (`WorldGen.cs:47275-47333`) under the Piles
-/// window — the seat reads [`pile_floor`] and the 185 boulder-below veto
-/// (`InvalidTileForPilesOrSpeleothems`, `:47307`) refuses a boulder floor.
-/// The classic callers (the living-trees pass) seat with boulder solidity
-/// on; [`place_small_pile_window_trapped`] adds the Piles pass's
-/// `SetBoulderSolidity(false)` toggle (a02-S9-3).
+/// `WorldGen.PlaceSmallPile` (`WorldGen.cs:47275-47333`) under the LivingTrees
+/// context — the seat reads [`pile_floor`] with the plain static table and
+/// the 185 boulder-below veto (`InvalidTileForPilesOrSpeleothems`, `:47307`)
+/// refuses a boulder floor. The Piles pass's `tileSolid` window is NOT
+/// applied here: its caller (`:28865`, inside the LivingTrees pass
+/// `:15562-15802`) runs before the Piles head and before 192 is cleared
+/// (`:15800`); [`place_small_pile_window_trapped`] carries the Piles pass's
+/// window + no-traps boulder toggle.
 pub(crate) fn place_small_pile_window(
     world: &mut World,
     x: i32,
@@ -5400,10 +5661,11 @@ pub(crate) fn place_small_pile_window(
     pile_style: i32,
     pile_size: i32,
 ) -> bool {
-    place_small_pile_window_trapped(world, x, y, pile_style, pile_size, false)
+    place_small_pile_seat(world, x, y, pile_style, pile_size, false, false)
 }
 
-/// [`place_small_pile_window`] with the Piles pass's no-traps boulder window.
+/// [`place_small_pile_window`] with the Piles pass's window + no-traps
+/// boulder toggle.
 fn place_small_pile_window_trapped(
     world: &mut World,
     x: i32,
@@ -5411,6 +5673,20 @@ fn place_small_pile_window_trapped(
     pile_style: i32,
     pile_size: i32,
     no_traps: bool,
+) -> bool {
+    place_small_pile_seat(world, x, y, pile_style, pile_size, no_traps, true)
+}
+
+/// The shared seat body: `no_traps` toggles the boulder solidity and
+/// `piles_window` the Piles-pass `tileSolid` clears (see [`pile_floor`]).
+fn place_small_pile_seat(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    pile_style: i32,
+    pile_size: i32,
+    no_traps: bool,
+    piles_window: bool,
 ) -> bool {
     let frame_y = (pile_size * 18) as i16;
     if world
@@ -5421,8 +5697,8 @@ fn place_small_pile_window_trapped(
     }
     if pile_size == 1 {
         let frame_x = (pile_style * 36) as i16;
-        let seat = pile_floor(world, x, y + 1, no_traps)
-            && pile_floor(world, x + 1, y + 1, no_traps)
+        let seat = pile_floor(world, x, y + 1, no_traps, piles_window)
+            && pile_floor(world, x + 1, y + 1, no_traps, piles_window)
             && !world.tile(x, y).is_some_and(|t| t.active())
             && !world.tile(x + 1, y).is_some_and(|t| t.active())
             // `:47307`: the type-185 boulder-below veto on both floor columns.
@@ -5440,7 +5716,7 @@ fn place_small_pile_window_trapped(
             }
         }
         true
-    } else if pile_floor(world, x, y + 1, no_traps)
+    } else if pile_floor(world, x, y + 1, no_traps, piles_window)
         && !world.tile(x, y).is_some_and(|t| t.active())
     {
         if let Some(t) = world.tile_mut(x, y) {
@@ -5453,13 +5729,6 @@ fn place_small_pile_window_trapped(
     } else {
         false
     }
-}
-
-/// The `PlaceTile(num4, j, 186/187, style)` route — both pile kinds go
-/// through `Place3x2` (`WorldGen.cs:60591-60598`), the live helper so the
-/// `InvalidTileForPilesOrSpeleothems` boulder veto (`:52648`) applies.
-fn place_pile(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
-    pile_place_3x2(world, x, y, kind, style, false);
 }
 
 /// The small-pile cluster the large-pile scatters append
@@ -5491,12 +5760,12 @@ fn pile_cluster(world: &mut World, x: i32, y: i32, rng: &mut super::Rng, no_trap
 ///
 /// **Dead duplicate** (a02-S9-1, `PARTIAL`): the wired pass is [`pass_piles`]
 /// (the pipeline step); this copy has no caller now that the `w4_d104_35`
-/// witness drives the live pass. Deleting it (and its `pile_cluster` /
-/// `place_pile` / `pile_attempts` helpers) needs the text to be re-homed
-/// first — the witnesses below it are structurally nested in this body.
+/// witness drives the live pass. Its large piles now route through
+/// [`pile_place_tile`] like the live pass (c3397 — the PlaceTile 488 veto,
+/// Clear/reset arms and the `no_traps` boulder window), so the copy is
+/// semantically aligned while deletion remains a02-S9-1.
 /// The counts use the same C# float `(float)i < num` ceil loop as the live
-/// pass; its `pile_floor` seat threads the no-traps boulder window
-/// (`SetBoulderSolidity(false)`, a02-S9-3).
+/// pass.
 #[allow(dead_code)]
 pub(crate) fn pass_piles_surface_bands(
     world: &mut World,
@@ -5610,7 +5879,7 @@ pub(crate) fn pass_piles_surface_bands(
                     } else {
                         // `:18903`: the `anyShimmer` veto.
                         if !shimmer {
-                            place_pile(world, num4, j, num5, num6);
+                            pile_place_tile(world, num4, j, num5, num6, no_traps);
                         }
                         if world.tile(num4, j).is_some_and(|t| t.kind == 186 || t.kind == 187) {
                             flag = true;
@@ -5656,7 +5925,7 @@ pub(crate) fn pass_piles_surface_bands(
                     if matches!(below.kind, 147 | 161 | 162) {
                         num12 = rng.range(26, 32);
                     }
-                    place_pile(world, num10, n, num11, num12);
+                    pile_place_tile(world, num10, n, num11, num12, no_traps);
                     if world.tile(num10, n).is_some_and(|t| t.kind == 186 || t.kind == 187) {
                         flag2 = true;
                     }
@@ -5717,7 +5986,7 @@ pub(crate) fn pass_piles_surface_bands(
                         num22 = rng.range(0, 7);
                     }
                     if num22 >= 0 {
-                        place_pile(world, num20, num21, num19, num22);
+                        pile_place_tile(world, num20, num21, num19, num22, no_traps);
                     }
                     if world.tile(num20, num21).is_some_and(|t| t.kind == num19) {
                         flag3 = true;
@@ -5772,7 +6041,7 @@ pub(crate) fn pass_piles_surface_bands(
                         num28 = rng.range(0, 7);
                     }
                     if num28 >= 0 {
-                        place_pile(world, num25, num26, num27, num28);
+                        pile_place_tile(world, num25, num26, num27, num28, no_traps);
                     }
                     if world.tile(num25, num26).is_some_and(|t| t.kind == num27) {
                         flag4 = true;
@@ -6421,13 +6690,18 @@ mod hell_fort_tests {
     fn w5_chest_order_the_hell_house_chest_resolves_to_the_hell_family() {
         // Half 1: `HellFort` places no chest — the pass hands the stock
         // seam no event at all. A wide classic world keeps the middle band
-        // inside the `x < width - 100` scan, so forts really place.
+        // inside the `x < width - 100` scan, so forts really place. The
+        // solid floor starts at row 400 (the underworld layer is
+        // `height - 200 = 400`), so the scan seats at j = 399 and the
+        // `HellFort` row bands (`row_top >= 400` for rows 5..9) survive the
+        // `array3[num19] < Main.UnderworldLayer` cull (`WorldGen.cs:33161`)
+        // and actually carve hell-brick tiles.
         let mut w = World::new("hell".into(), 1200, 600);
         w.world_surface = 100.0;
         w.rock_layer = 200.0;
         w.frame_important = vec![false; TILE_COUNT];
         for x in 0..1200 {
-            for y in 300..600 {
+            for y in 400..600 {
                 let i = w.index(x, y);
                 w.tiles[i] = Tile {
                     kind: 1,
@@ -6450,6 +6724,16 @@ mod hell_fort_tests {
             forts = pass_hell_forts(&mut w, 300, &mut super::super::Rng(0x1234), stock);
         }
         assert!(forts > 0, "the wide world places at least one fort");
+        assert!(
+            w.tiles
+                .iter()
+                .any(|t| t.active() && matches!(t.kind, 75 | 76)),
+            "the fort carved hell-brick tiles (the fixture reaches the underworld band)"
+        );
+        assert!(
+            events.is_empty(),
+            "HellFort/AddHellHouses place no chest: the stock hook is never called"
+        );
         // The claim is checked on the TILES, not through the unreachable
         // hook: `HellFort`/`AddHellHouses` place no chest (`WorldGen.cs:
         // 32444-33402` has no `Chest`/`PlaceChest` call).
@@ -6717,6 +7001,49 @@ mod hell_fort_tests {
             }
         }
         w
+    }
+
+    /// c3380 / `TileObject.cs:213-215`: the 5-tile margin covers the 2×2
+    /// footprint (`num8 + Width > maxTilesX - 5 || num9 + Height >
+    /// maxTilesY - 5`), so the last legal top-left column is `width - 7`
+    /// (`x + 2 <= width - 5`), not `width - 5`.
+    #[test]
+    fn c3380_place_chest_kind_margin_covers_the_2x2_footprint() {
+        let seat = |px: i32, py: i32| -> bool {
+            let mut w = World::new("margin".into(), 40, 40);
+            for i in 0..w.tiles.len() {
+                w.tiles[i] = Tile { kind: 1, flags: FLAG_ACTIVE, ..Default::default() };
+            }
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    let i = w.index(px + dx, py + dy);
+                    w.tiles[i] = Tile::default();
+                }
+            }
+            place_chest_kind(&mut w, px, py, TILE_CHEST, 0)
+        };
+        assert!(seat(33, 20), "x = width - 7: x + 2 = width - 5 allowed");
+        assert!(!seat(34, 20), "x = width - 6: x + 2 > width - 5 refused");
+        assert!(seat(20, 33), "y = height - 7: y + 2 = height - 5 allowed");
+        assert!(!seat(20, 34), "y = height - 6: y + 2 > height - 5 refused");
+        assert!(!seat(4, 20), "x = 4 < 5 refused");
+    }
+
+    /// c3390 / `WorldGen.cs:33366`/`:33375`: the HellFort bottom platform
+    /// run's loops carry `x >= 10 && x <= Main.maxTilesX - 10` in the `for`
+    /// head — a span starting below 10 or past `width - 10` is empty, and a
+    /// span over the right edge is clipped to `width - 10`.
+    #[test]
+    fn c3390_hell_fort_platform_span_matches_the_csharp_bounds() {
+        assert_eq!(hell_fort_platform_span(1200, 5, 20), None, "lo < 10: body never runs");
+        assert_eq!(hell_fort_platform_span(1200, 10, 20), Some((10, 20)), "lo == 10 kept");
+        assert_eq!(
+            hell_fort_platform_span(1200, 1190, 1200),
+            Some((1190, 1190)),
+            "hi clipped to width - 10"
+        );
+        assert_eq!(hell_fort_platform_span(1200, 1191, 1200), None, "lo > width - 10: empty");
+        assert_eq!(hell_fort_platform_span(1200, 20, 15), None, "lo > hi: empty");
     }
 
     /// c3381 / `TileObject.cs:356-361`: the body-cell gate is
