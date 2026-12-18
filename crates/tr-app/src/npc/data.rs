@@ -2421,9 +2421,11 @@ impl NpcKind {
     /// `npc.townNPC` (`NPC.cs:6537`) — the flag the town `SetDefaults`
     /// cases raise: the town roster, the goblin pair and the Travelling
     /// Merchant himself (`NPC.cs:13675`'s `townNPC = true`). The Old Man
-    /// (37) and the Skeleton Merchant (453) carry the flag in the
-    /// vanilla; neither is ported, so the spawner's town counts need no
-    /// exclusions (`Main.cs:65030`).
+    /// (37) is ported and carries `townNPC = true` too (`NPC.cs:9239-9240`),
+    /// so he is included; callers mirroring the C# gates that exclude 37
+    /// (`Main.cs:66869`, `WorldGen.cs:5181`/`:5193`) must filter him at the
+    /// call site. The Skeleton Merchant (453) is only `isLikeATownNPC`
+    /// (`NPC.cs:6856-6864`), never the `townNPC` flag, so he stays out.
     pub fn is_town_resident(self) -> bool {
         matches!(
             self,
@@ -2484,6 +2486,10 @@ impl NpcKind {
                 // and the SceneMetrics town census count him. The housing /
                 // home filters are separate (`world_sim/npcs.rs:1849`).
                 | NpcKind::Pirate
+                // F098 c1027 — the Old Man (37) is a resident: `townNPC = true`
+                // (`NPC.cs:9239-9240`). Callers must filter him at the call site
+                // for the C# gates that exclude 37.
+                | NpcKind::OldMan
         )
     }
 
@@ -2824,7 +2830,10 @@ impl NpcKind {
 
     /// The head's dig tunables — `num46` (the max speed) and `num47` (the
     /// steering accel) per family (`NPC.cs:52281-52350`, the num46/num47
-    /// overrides).
+    /// overrides). These are the base rows only; the difficulty ladders
+    /// (`Main.expertMode`/`Main.getGoodWorld`) are applied per tick by
+    /// `worm_head_step` (`world_sim/npcs.rs`): EoW expert/getGood is wired,
+    /// Bone Serpent getGood is a cross-file remainder.
     pub fn worm_tunables(self) -> (f32, f32) {
         match self {
             // The stardust worm head's 9/0.3 (`:51740-51743`) and the
@@ -2837,10 +2846,15 @@ impl NpcKind {
             | NpcKind::SolarCrawltipedeTail => (10.0, 0.3),
             NpcKind::DevourerHead => (9.0, 0.1),
             NpcKind::GiantWormHead => (6.0, 0.05),
-            // W4-d34: the Bone Serpent head's 9/0.1 (`NPC.cs:51764-51767`;
-            // the getGood 10/0.12 is unported — single-difficulty).
+            // W4-d34: the Bone Serpent head's base 9/0.1
+            // (`NPC.cs:51764-51767`); the getGood 10/0.12 override
+            // (`:52375-52384`) is NOT yet applied by `worm_head_step`
+            // (cross-file remainder; base row stays as the C# fallback).
             NpcKind::BoneSerpentHead => (9.0, 0.1),
 
+            // Base 10/0.07 (`NPC.cs:52303-52306`); the expert 12/0.15 and
+            // getGood +4/+0.05 ladder (`:52307-52316`) is applied by
+            // `worm_head_step` (`world_sim/npcs.rs`).
             NpcKind::EaterOfWorldsHead => (10.0, 0.07),
             // W4-d41 — the Dune Splicer head's 10/0.25 base
             // (`NPC.cs:51716-51717`); the sandstorm 16/0.35 override
@@ -2876,13 +2890,14 @@ impl NpcKind {
 
     /// The port's HOUSING town set — the kinds with a ported housing entry
     /// (`SetDefaults`' `townNPC = true` arms 17/18/19/20/22/38/54/107/227/228
-    /// plus the Tavernkeep 550) and the town pets. The world-file section
-    /// filters on it (`SaveNPCs:1717`, `FixAgainstExploits:1881`), and
-    /// `town::quick_find_home` evaluates the same housed set. This is NOT the
-    /// full C# `NPC.townNPC` boolean: the moving sellers (368/369/353/441/588/
-    /// 633/663/207/208/108/124), 37, 229 and 209/160/178/142 are
-    /// `townNPC = true` in `SetDefaults` but carry no housing entry here — use
-    /// [`Self::is_town_npc_flag`] when the C# flag itself is meant.
+    /// plus the Tavernkeep 550) and the town pets (637/638/656/670/678-684).
+    /// This is NOT the C# `NPC.townNPC` boolean: the moving sellers
+    /// (368/369/353/441/588/633/663/207/108/124), the Old Man (37, no housing
+    /// row), and the SetDefaults town kinds 142/160/178/209/229 are
+    /// `townNPC = true` in the C# but carry no housing entry here — use
+    /// [`Self::is_town_npc_flag`] when the C# flag itself is meant (the
+    /// Rotten Egg gate `Projectile.cs:23762`, the scene census, housing
+    /// persistence).
     pub fn is_town_npc(self) -> bool {
         matches!(
             self,
@@ -2901,10 +2916,9 @@ impl NpcKind {
                 // W4-d41: the Tavernkeep IS a town NPC (`NPC.cs:16263`'s
                 // `townNPC = true`, g58b's census — no separate event twin).
                 | NpcKind::DD2Bartender
-                // I4-16 — the Old Man carries `townNPC = true; friendly =
-                // true` (`NPC.cs:9197-9200`); he is NOT a housing resident
-                // ([`Self::is_town_resident`] stays without him).
-                | NpcKind::OldMan
+                // F098 c1029 — the Old Man (37) carries `townNPC = true`
+                // (`NPC.cs:9239`) but has no C# housing row: he is NOT in the
+                // housing set (reads as `is_town_npc_flag` instead).
         )
         // W4-g10 lane 3 — the town pets are housed town NPCs too
         // (`townNPC = true`, `housingCategory 1`): the housing scans,
@@ -2925,7 +2939,7 @@ impl NpcKind {
     /// so they count here; only the party caller excludes them separately
     /// (`IsTownPet`, `BirthdayParty.cs:66-69`).
     /// [`Self::is_town_npc`] is the narrower HOUSING set and must not stand
-    /// in: it drops the moving sellers, 37 and 441, which the C# flag counts.
+    /// in: it drops the moving sellers, 37, 441 and 368, which the C# flag counts.
     pub fn is_town_npc_flag(self) -> bool {
         self.is_town_npc_like() && self != NpcKind::SkeletonMerchant
     }
@@ -3064,10 +3078,13 @@ impl NpcKind {
             .map(|e| e.net_id)
             .unwrap_or_else(|| {
                 // The `Hide = true` rows have no roster entry; their vanilla
-                // net id still rides `WIRE_IDS` (the spawn/save seam).
+                // net id still rides `WIRE_IDS` (the spawn/save seam). The
+                // alias rows in the port wire band (`>= PORT_WIRE_BASE`, e.g.
+                // HallowBoss 10773) are wire ids, not vanilla `NPC.netID`
+                // values: skip them and fall through to `cs_id`.
                 WIRE_IDS
                     .iter()
-                    .find(|(kind, _)| *kind == self)
+                    .find(|&&(kind, id)| kind == self && id < PORT_WIRE_BASE)
                     .map(|&(_, id)| id as i32)
                     .unwrap_or_else(|| self.cs_id() as i32)
             })
@@ -3527,6 +3544,10 @@ impl NpcKind {
             NpcKind::GrayGrunt => "NPC_Hit_39",
             NpcKind::MartianEngineer => "NPC_Hit_39",
             NpcKind::GigaZapper => "NPC_Hit_39",
+            // F098 c1030 — `NPC.SetDefaults` type 381-382: `HitSound =
+            // SoundID.NPCHit39` (`NPC.cs:13896-13908`, line `:13904`);
+            // `NPCID.cs:11833/11835` (`BrainScrambler`/`RayGunner`).
+            NpcKind::BrainScrambler | NpcKind::RayGunner => "NPC_Hit_39",
             NpcKind::MartianWalker => "NPC_Hit_4",
             NpcKind::MartianProbe => "NPC_Hit_4",
             NpcKind::MartianDrone => "NPC_Hit_42",
@@ -5465,6 +5486,13 @@ impl NpcKind {
             | NpcKind::DialatedEye
             | NpcKind::GreenEye
             | NpcKind::PurpleEye
+            // F098 c1031 — the same AI_002 head write (`NPC.cs:52891`):
+            // TheHungryII 116 (`:10433-10437`), DemonEyeOwl 317
+            // (`:13047-13051`), DemonEyeSpaceship 318 (`:13060-13064`);
+            // aiStyle 2 each, kb 0.8/0.7/0.65.
+            | NpcKind::TheHungryII
+            | NpcKind::DemonEyeOwl
+            | NpcKind::DemonEyeSpaceship
             // W4-d36 E4 batch 3 — the pigron trio rides the SAME AI_002
             // head write (`NPC.cs:52280` — no SetDefaults row, the AI
             // sets it every tick), kb 0.5 (`:11138`/`:11151`/`:11289`).
@@ -5751,6 +5779,11 @@ impl NpcKind {
             // the AngryNimbus precedent - the superset addition).
             NpcKind::GoldBird => true,
             NpcKind::GoldButterfly | NpcKind::GoldBird => true,
+            // F098 c1031 — the aiStyle-24 birds' AI head writes
+            // `noGravity = true` every tick (`NPC.cs:25495`): Bird 74 /
+            // BirdBlue 297 / BirdRed 298 (`:9787-9791`), Owl 611
+            // (`:16888-16892`); kb 0.8 so the strike selector reaches them.
+            NpcKind::Bird | NpcKind::BirdBlue | NpcKind::BirdRed | NpcKind::Owl => true,
             // W4-c4 (the style-44 swimmers) — the aiStyle-44 AI head sets
             // `noGravity = true` every tick (`NPC.cs:30863`); kb 0.8/0.3/
             // 0.5/0 (`:11894`/`:14849`/`:14876`/`:16632`).
@@ -5798,7 +5831,9 @@ impl NpcKind {
             // the Vulture (61, aiStyle 17 `NPC.cs:24024`), the FlyingAntlion
             // (581, aiStyle 44 `:30863`). The Antlion (69) toggles it per
             // tick (the emergence), so its SetDefaults default stays false.
-            NpcKind::Vulture | NpcKind::FlyingAntlion => true,
+            // F098 c1031 — the Raven (301) shares the aiStyle-17 head write
+            // (`noGravity = true`, `NPC.cs:24168`; SetDefaults `:12929-12933`).
+            NpcKind::Vulture | NpcKind::Raven | NpcKind::FlyingAntlion => true,
             // W4-d9 wiring (d40 rows): the dragon family's `noGravity =
             // true` SetDefaults rows (`NPC.cs:14427`/`:14445`/`:14465`);
             // kb 0 keeps them out of the Y-pop selector, the rows ride
@@ -11394,6 +11429,13 @@ impl NpcKind {
             NpcKind::Seahorse => 0,
             NpcKind::GoldSeahorse => 0,
             NpcKind::Dandelion => 15,
+            // C# type 629 hardmode branch: damage 80 / defense 30 / lifeMax
+            // 500 / value 100000 (`NPC.cs:17129-17142`); the !Main.hardMode
+            // fold (`:17143-17149`) writes damage 30, defense 12, lifeMax 300,
+            // value `Item.buyPrice(0, 2)` = 20000 copper. That spawn-time fold
+            // is a spawn-time world-state decision and is NOT in this table
+            // (the `world_sim/npcs.rs` pre-hardmode pass covers `Mimic` only;
+            // extending it to `IceMimic` is the F098 cross-file remainder).
             NpcKind::IceMimic => 80,
             // W4-d42 - the NPCID 630-630 SetDefaults rows.
             NpcKind::BloodMummy => 60,
@@ -12441,7 +12483,11 @@ const WIRE_IDS: &[(NpcKind, i16)] = &[
     (NpcKind::RockGolem, 631),
     (NpcKind::MaggotZombie, 632),
     (NpcKind::SporeSkeleton, 635),
-    (NpcKind::HallowBoss, 636),
+    // Alias of `EmpressOfLight` (the single C# `NPCID.HallowBoss` = 636,
+    // `NPCID.cs:12343`): per the table header the alias rides the port-only
+    // band `PORT_WIRE_BASE + to_u16()` = 10000 + 773 = 10773. The old 636
+    // duplicated the Empress value and broke `kind_from_wire_id`'s inverse.
+    (NpcKind::HallowBoss, 10773),
     (NpcKind::ToxicSludge, 141),
     (NpcKind::Penguin, 148),
     (NpcKind::PenguinBlack, 149),
@@ -12509,7 +12555,11 @@ pub fn kind_from_wire_id(wire: i16) -> Option<NpcKind> {
 
 /// `NPC.SetDefaults(int netID)`'s resolution of a modern record
 /// (`LoadNPCs:2896`): the vanilla net id maps to the kind through the same
-/// table the bestiary credits from. `None` for an id the port does not model.
+/// table the bestiary credits from. `None` for an id the port does not model:
+/// `MessageBuffer.cs:1640`/`:1667` reads a vanilla `ReadInt16` and calls
+/// `SetDefaults(num240)`, so an unmodelled vanilla type (403/404/408 =
+/// StardustWormBody/StardustWormTail/StardustJellyfishSmall, `NPCID.cs:11877-
+/// 11887`) must not alias a port-local `to_u16` kind.
 /// The vanilla-type → kind map behind [`kind_from_net_id`]: one O(1) table
 /// built once from every ported kind's `cs_id` AND its `WIRE_IDS` vanilla
 /// type (the latter carries the folded segment families whose `cs_id`
@@ -12555,11 +12605,9 @@ pub fn kind_from_net_id(net_id: i32) -> Option<(NpcKind, SlimeVariant)> {
         // `NPC.type`, but not every ported kind owns a bestiary row: the
         // hand `cs_id` table (and the `WIRE_IDS` vanilla id of the folded
         // segment families) carries it. Resolve through the static map
-        // BEFORE the port-local `to_u16` protocol space (148 is Penguin,
-        // not the protocol id 148 = LeechTail; 196 is Nymph, not
-        // SpikedIceSlime, ...). The map also decodes the folded bodies
-        // (`kind_from_net_id(96)` is the Digger body, not the protocol id
-        // 96 = DD2GoblinT2).
+        // (148 is Penguin, 196 is Nymph, ...; the map also decodes the
+        // folded bodies: `kind_from_net_id(96)` is the Digger body, not the
+        // port-local protocol id 96 = DD2GoblinT2).
         .or_else(|| {
             net_kind_map()
                 .get(&net_id)
@@ -12577,17 +12625,6 @@ pub fn kind_from_net_id(net_id: i32) -> Option<(NpcKind, SlimeVariant)> {
                 .iter()
                 .find(|(_, id)| *id as i32 == net_id)
                 .map(|&(kind, _)| (kind, SlimeVariant::Blue))
-        })
-        // The modern net records whose bestiary row has not landed still
-        // resolve through the shared id table (the wire id IS
-        // `NpcKind::to_u16` - the Pufferfish 688 family is the W4-c4 case).
-        .or_else(|| {
-            // `0` is the C# air sentinel (no kind), so the fallback starts
-            // at 1.
-            (net_id > 0)
-                .then(|| NpcKind::from_u16(net_id as u16))
-                .flatten()
-                .map(|kind| (kind, SlimeVariant::Blue))
         })
 }
 
@@ -12713,9 +12750,11 @@ mod wire_id_tests {
     /// 512-kind curated spine, not the enum, so decode the full protocol
     /// space like the `from_u16` census in `npc::tests` does. `WIRE_IDS`
     /// carries exactly one row per variant (693 rows); every kind must
-    /// participate. The one alias pair — `HallowBoss`/`EmpressOfLight`, both
-    /// the single C# `NPCID.HallowBoss` = 636 (`NPCID.cs:11949`) — shares one
-    /// wire id, so it decodes to the canonical Empress arm.
+    /// participate. The alias pair `HallowBoss`/`EmpressOfLight` (the single
+    /// C# `NPCID.HallowBoss` = 636, `NPCID.cs:12343`) keeps distinct wire ids:
+    /// Empress 636, HallowBoss the port-band alias `PORT_WIRE_BASE + to_u16()`
+    /// = 10773 (`WIRE_IDS` header rule), so every kind round-trips by
+    /// identity.
     #[test]
     fn wire_id_round_trips_every_kind() {
         let mut checked = 0usize;
@@ -12728,10 +12767,6 @@ mod wire_id_tests {
             let wire = wire_net_id(kind);
             match kind_from_wire_id(wire) {
                 Some(back) if back == kind => {}
-                // `HallowBoss` is a second Rust kind for the same C# NPC as
-                // `EmpressOfLight` (`NPCID.HallowBoss` = 636); both encode
-                // to 636 and the canonical decode is the Empress arm.
-                Some(NpcKind::EmpressOfLight) if kind == NpcKind::HallowBoss => {}
                 other => failures.push((kind, wire, other)),
             }
         }
@@ -12740,6 +12775,26 @@ mod wire_id_tests {
             failures.is_empty(),
             "wire id round-trip failures: {failures:?}"
         );
+    }
+
+    /// F098 c1026 — `WIRE_IDS` has no duplicate value: `HallowBoss` rides the
+    /// port-only alias band (`PORT_WIRE_BASE + to_u16()`, `WIRE_IDS` header)
+    /// while 636 stays the Empress (`NPCID.cs:12343`).
+    #[test]
+    fn c1026_hallow_boss_rides_the_port_alias_band() {
+        assert_eq!(wire_net_id(NpcKind::HallowBoss), 10_773);
+        assert_eq!(
+            wire_net_id(NpcKind::HallowBoss),
+            PORT_WIRE_BASE + NpcKind::HallowBoss.to_u16() as i16
+        );
+        assert_eq!(kind_from_wire_id(10_773), Some(NpcKind::HallowBoss));
+        assert_eq!(kind_from_wire_id(636), Some(NpcKind::EmpressOfLight));
+        assert_eq!(NpcKind::HallowBoss.net_id(), 636);
+        assert_eq!(NpcKind::EmpressOfLight.net_id(), 636);
+        let mut ids: Vec<i16> = WIRE_IDS.iter().map(|&(_, id)| id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), WIRE_IDS.len(), "WIRE_IDS ids are unique");
     }
 
     /// The fold families carry their OWN C# `NPC.type`, not the bestiary
@@ -13110,5 +13165,125 @@ mod f193_slime_variant_tests {
         assert_eq!(SlimeVariant::Red.stats().gel, (2, 5));
         assert_eq!(SlimeVariant::Yellow.stats().gel, (2, 5));
         assert_eq!(SlimeVariant::Slimeling.stats().gel, (2, 4));
+    }
+}
+
+#[cfg(test)]
+mod f098_audit_tests {
+    use super::*;
+
+    /// F098 c1027 — `NPC.SetDefaults` type 37 writes `townNPC = true` and
+    /// `friendly = true` (`NPC.cs:9237-9240`); the Old Man is ported
+    /// (`NpcKind::OldMan`). `SkeletonMerchant` (453) is only
+    /// `isLikeATownNPC` (`NPC.cs:6856-6864`), never `townNPC`.
+    #[test]
+    fn c1027_old_man_is_a_town_resident() {
+        assert!(NpcKind::OldMan.is_town_resident());
+        assert!(NpcKind::OldMan.is_town_npc_flag());
+        assert!(!NpcKind::SkeletonMerchant.is_town_resident());
+        assert!(!NpcKind::SkeletonMerchant.is_town_npc_flag());
+    }
+
+    /// F098 c1028 — the base worm tunables stay the C# base rows
+    /// (`NPC.cs:52303-52306` EoW 10/0.07; `NPC.cs:52375-52378` Bone Serpent
+    /// 9/0.1); the expert/getGood overrides live in `worm_head_step`
+    /// (`world_sim/npcs.rs`), where EoW is wired and the Bone Serpent
+    /// getGood 10/0.12 row is the cross-file remainder.
+    #[test]
+    fn c1028_worm_tunables_carry_the_base_rows() {
+        assert_eq!(NpcKind::EaterOfWorldsHead.worm_tunables(), (10.0, 0.07));
+        assert_eq!(NpcKind::BoneSerpentHead.worm_tunables(), (9.0, 0.1));
+    }
+
+    /// F098 c1029 — `is_town_npc` is the housing subset only; the C#
+    /// `townNPC` boolean (`Projectile.cs:23762`) is `is_town_npc_flag`.
+    /// `OldMan` (37) carries `townNPC = true` (`NPC.cs:9239`) but has no
+    /// C# housing row; the moving sellers/quest towns (`NPC.cs:10313`/
+    /// `:10550`/`:10833`/`:11045`/`:11294`/`:11696`/`:11724`/`:11995`/
+    /// `:13530`/`:13715`/`:13729`/`:14746`/`:16680`/`:17193`/`:17430`)
+    /// are `townNPC = true` too.
+    #[test]
+    fn c1029_town_housing_set_excludes_the_town_npc_flag_kinds() {
+        for kind in [
+            NpcKind::OldMan,
+            NpcKind::Wizard,
+            NpcKind::Mechanic,
+            NpcKind::SantaClaus,
+            NpcKind::Truffle,
+            NpcKind::Steampunker,
+            NpcKind::Cyborg,
+            NpcKind::DyeTrader,
+            NpcKind::Pirate,
+            NpcKind::Stylist,
+            NpcKind::TravellingMerchant,
+            NpcKind::Angler,
+            NpcKind::TaxCollector,
+            NpcKind::Golfer,
+            NpcKind::Zoologist,
+            NpcKind::Princess,
+        ] {
+            assert!(!kind.is_town_npc(), "{kind:?} has no housing row");
+            assert!(kind.is_town_npc_flag(), "{kind:?} is C# townNPC");
+        }
+        assert!(NpcKind::Guide.is_town_npc());
+        assert!(NpcKind::Guide.is_town_npc_flag());
+    }
+
+    /// F098 c1030 — `NPC.SetDefaults` type 381-382 (`BrainScrambler`,
+    /// `RayGunner`) writes `HitSound = SoundID.NPCHit39` (`NPC.cs:13896-13908`,
+    /// line `:13904`), asset `NPC_Hit_39`; `NPCID.cs:11833/11835`.
+    #[test]
+    fn c1030_brain_scrambler_and_ray_gunner_hit_sound_is_npchit39() {
+        assert_eq!(NpcKind::BrainScrambler.hit_sound(), Some("NPC_Hit_39"));
+        assert_eq!(NpcKind::RayGunner.hit_sound(), Some("NPC_Hit_39"));
+        assert_eq!(
+            NpcKind::BrainScrambler.death_sound(),
+            Some("NPC_Killed_57")
+        );
+        assert_eq!(NpcKind::RayGunner.death_sound(), Some("NPC_Killed_57"));
+    }
+
+    /// F098 c1031 — `AI_002_FloatingEye` opens with `noGravity = true`
+    /// (`NPC.cs:52891`) for TheHungryII 116 (`:10433-10437`), DemonEyeOwl 317
+    /// (`:13047-13051`) and DemonEyeSpaceship 318 (`:13060-13064`);
+    /// `aiStyle == 17` opens with `noGravity = true` (`:24168`) for Raven 301
+    /// (`:12929-12933`); `aiStyle == 24` writes `noGravity = true`
+    /// (`:25495`) for Bird 74 / BirdBlue 297 / BirdRed 298 (`:9787-9791`) and
+    /// Owl 611 (`:16888-16892`).
+    #[test]
+    fn c1031_ai_style_2_17_24_flyers_report_no_gravity() {
+        for kind in [
+            NpcKind::TheHungryII,
+            NpcKind::DemonEyeOwl,
+            NpcKind::DemonEyeSpaceship,
+            NpcKind::Raven,
+            NpcKind::Bird,
+            NpcKind::BirdBlue,
+            NpcKind::BirdRed,
+            NpcKind::Owl,
+        ] {
+            assert!(kind.no_gravity(), "{kind:?} noGravity");
+        }
+        assert!(!NpcKind::Squirrel.no_gravity());
+    }
+
+    /// F098 c1041 — `kind_from_net_id` resolves only modeled vanilla types;
+    /// an unmodelled type (`403/404/408` StardustWormBody/Tail/JellyfishSmall,
+    /// `MessageBuffer.cs:1640`/`:1667`, `NPCID.cs:11877-11887`) returns
+    /// `None` instead of aliasing the port-local `to_u16` ids (76/146/700/773/
+    /// 810).
+    #[test]
+    fn c1041_unmodelled_vanilla_net_ids_decode_to_none() {
+        for id in [76, 146, 403, 404, 408, 700, 773, 810] {
+            assert_eq!(kind_from_net_id(id).map(|(k, _)| k), None, "net id {id}");
+        }
+        assert_eq!(
+            kind_from_net_id(636).map(|(k, _)| k),
+            Some(NpcKind::EmpressOfLight)
+        );
+        assert_eq!(
+            kind_from_net_id(661).map(|(k, _)| k),
+            Some(NpcKind::PrismaticLacewing)
+        );
     }
 }
