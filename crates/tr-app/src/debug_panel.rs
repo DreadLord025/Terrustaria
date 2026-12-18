@@ -222,13 +222,16 @@ fn scroll_offset(list: [f32; 4], tab: Tab, scroll_row: usize) -> f32 {
     row_y(list, tab, scroll_row) - list[1] - band_slot
 }
 
-/// Map a viewport y back to the row under it (`None` on a band or past the
-/// last row). Mirrors the draw's geometry, so clicks and pixels agree.
+/// Map a viewport y back to the row under it (`None` on a band, on a partly
+/// clipped bottom row, or past the last row). Mirrors the draw's geometry, so
+/// clicks and pixels agree: the draw breaks at the first row whose bottom
+/// (`y + ROW_H`) would spill past the list bottom, so the blank strip below
+/// the last drawn row must not activate the undrawn row.
 fn row_at(list: [f32; 4], tab: Tab, first: usize, total: usize, mouse_y: f32) -> Option<usize> {
     let offset = scroll_offset(list, tab, first);
     for row in first..total {
         let y = row_y(list, tab, row) - offset;
-        if y >= list[1] + list[3] {
+        if y + ROW_H > list[1] + list[3] {
             return None;
         }
         if mouse_y >= y && mouse_y < y + ROW_H {
@@ -690,13 +693,17 @@ pub fn handle_click(app: &mut App, mouse: Vec2) -> bool {
     // `ui_screen`), so the hit test must clamp there too — `screen_size` is the
     // swapchain in pixels and `hud_pointer` is already UI space.
     let (sw, sh) = app.hud_screen_size();
-    let l = Layout::new(clamp_pos(app.debug_panel.pos, Vec2::new(sw, sh)));
+    // The draw clamps the panel origin, so the hit test and the drag grab use
+    // that same clamped origin: taking the offset from the unclamped `pos`
+    // would make the first `drag()` jump by the clamp delta.
+    let origin = clamp_pos(app.debug_panel.pos, Vec2::new(sw, sh));
+    let l = Layout::new(origin);
     if !tr_debug::in_rect(mouse, l.panel) {
         return false;
     }
     // The title bar starts the drag.
     if tr_debug::in_rect(mouse, l.title) {
-        let off = mouse - app.debug_panel.pos;
+        let off = mouse - origin;
         app.debug_panel.drag_offset = Some(off);
         return true;
     }
@@ -1081,12 +1088,92 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
             // (`NPC.cs:19517-19525`; the port's `wants_sphere` pushes in
             // `npc.rs`). Hand-building the parts here duplicated every one of
             // them — two heads and four fists after one tick.
-            // `NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:81749`): bottom-centre
-            // anchor, so top-left is `(x*16+8 - w/2, y*16 - h)`.
+            //
+            // `NPC.SpawnOnPlayer` case 245 (`NPC.cs:81466-81504`): the altar
+            // scan — an active tile 237 with frameX 18 / frameY 0 within ±20
+            // tiles of the player's centre — then the ±50-tile solid-row scan
+            // averages into the bottom-centre spawn `(altar*16+8,
+            // spawn_y*16)` (`NewNPC`'s `Bottom = (X, Y)`, `:81749`).
+            //
+            // Documented port-only deviation: the F3 workbench has no C#
+            // counterpart and must always produce the boss its row names (the
+            // King Slime fallback above), so with no altar in range the row
+            // falls back to the debug bottom-centre anchor instead of the C#
+            // `return` (`:81483`).
+            let mut anchor = (x_px + 8.0, y_px);
+            if let Some(p) = app.player.as_ref() {
+                let (cx, cy) = p.center();
+                let tx = (cx / TILE_PX) as i32;
+                let ty = (cy / TILE_PX) as i32;
+                let mut altar: Option<(i32, i32)> = None;
+                for j in (tx - 20)..(tx + 20) {
+                    for k in (ty - 20)..(ty + 20) {
+                        if let Some(t) = app.world.tile(j, k) {
+                            if t.active() && t.kind == 237 && t.frame_x == 18 && t.frame_y == 0 {
+                                altar = Some((j, k));
+                            }
+                        }
+                    }
+                }
+                if let Some((ax, ay)) = altar {
+                    if ax > 0 && ay > 0 {
+                        let solid = |x: i32, y: i32| {
+                            app.world.tile(x, y).is_some_and(|t| {
+                                t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                            })
+                        };
+                        let mut above = ay - 15;
+                        let mut below = ay - 15;
+                        let mut yy = ay;
+                        while yy > ay - 50 {
+                            if solid(ax, yy) {
+                                above = yy;
+                                break;
+                            }
+                            yy -= 1;
+                        }
+                        let mut yy = ay;
+                        while yy < ay + 50 {
+                            if solid(ax, yy) {
+                                below = yy;
+                                break;
+                            }
+                            yy += 1;
+                        }
+                        let spawn_y = (above + above + below) / 3;
+                        anchor = ((ax * 16 + 8) as f32, (spawn_y * 16) as f32);
+                    }
+                }
+            }
             let (w, h) = kind.size();
-            let mut body = Npc::new(NpcKind::Golem, x_px + 8.0 - w * 0.5, y_px - h, 1, 0.0);
+            let mut body = Npc::new(NpcKind::Golem, anchor.0 - w * 0.5, anchor.1 - h, 1, 0.0);
             body.hp = body.max_hp;
             spawned.push(body);
+        }
+        NpcKind::DukeFishron => {
+            // `NPC.SpawnOnPlayer` case 370 (`NPC.cs:81516-81531`): a live
+            // bobber owned by the local player anchors the spawn at
+            // `((int)projectile.Center.X, (int)projectile.Center.Y + 100)`
+            // (`NewNPC`'s `Bottom = (X, Y)`, `:81749`). With no bobber the C#
+            // arm returns without spawning (`:81531`).
+            //
+            // Documented port-only deviation: the F3 workbench has no C#
+            // counterpart and must always produce the boss its row names (the
+            // King Slime fallback above), so with no bobber the row falls back
+            // to the debug bottom-centre anchor instead of the C# `return`.
+            let mut anchor = (x_px + 8.0, y_px);
+            let owner = app.local_id as u8;
+            let bobber = app.projectiles.slots().iter().find(|p| {
+                p.active && p.owner == owner && crate::projectile_bobber::handles(p.kind)
+            });
+            if let Some(p) = bobber {
+                let (bcx, bcy) = p.center();
+                anchor = ((bcx as i32) as f32, (bcy as i32) as f32 + 100.0);
+            }
+            let (w, h) = kind.size();
+            let mut b = Npc::new(kind, anchor.0 - w * 0.5, anchor.1 - h, 1, 0.0);
+            b.hp = b.max_hp;
+            spawned.push(b);
         }
         NpcKind::MoonLordCore => {
             // `NPC.SpawnOnPlayer`'s case 398 (`NPC.cs:81533-81540`):
@@ -1184,14 +1271,19 @@ fn world_click(app: &mut App, row: usize) {
             crate::world_sim::clock::skip_to_time(app, day, 0.0);
         }
         2 => {
-            // The blood-moon hit body (`Main.cs:65344-65346`) — the same
+            // The blood-moon hit body (`Main.cs:67191-67195`) — the same
             // helper the dusk roll uses, so the dial cooldowns force-reset
             // exactly like a natural start. Off is the dawn clear
-            // (`:65387`, the only place vanilla lowers the flag).
+            // (`:67228`, the only place vanilla lowers the flag).
             if app.world.blood_moon {
                 app.world.blood_moon = false;
             } else {
                 app.world.start_blood_moon();
+                // `Main.cs:67193`: the hit body credits progression 4
+                // (`AchievementsHelper.NotifyProgressionEvent(4)`) before the
+                // `Lang.misc[8]` broadcast (`:67194`); the natural dusk roll
+                // notifies the same id in `clock::apply_start_night`.
+                let _ = app.notify_progression_net(4);
                 crate::chat::broadcast_death_text(
                     &mut app.chat,
                     &crate::lang::text("LegacyMisc.8"),
@@ -1854,8 +1946,9 @@ mod tests {
     }
 
     /// S1-E-37: the blood-moon row takes the C# hit body
-    /// (`Main.cs:65344-65346`) — both dial cooldowns force-reset, exactly
-    /// like a natural dusk roll — and announces it (`:65353`).
+    /// (`Main.cs:67191-67195`) — both dial cooldowns force-reset, exactly
+    /// like a natural dusk roll — credits progression 4 (`:67193`) and
+    /// announces it (`:67194`).
     #[test]
     fn s1_e_37_the_blood_moon_row_uses_the_hit_body() {
         let mut app = flow_app();
@@ -2013,10 +2106,16 @@ mod tests {
     /// AUDIT-3 c0604 — every F3 boss row uses `NewNPC`'s `Bottom = (X, Y)`
     /// anchor (`NPC.cs:81608-81610`, `:81749`). The debug tile anchor is
     /// `(x*16+8, y*16)`, so the stored top-left is
-    /// `(x*16+8 - w/2, y*16 - h)` — not the tile's top-left.
+    /// `(x*16+8 - w/2, y*16 - h)` — not the tile's top-left. Golem (no altar
+    /// in the fixture) and Duke Fishron (no bobber) take the documented
+    /// debug-row fallback (c0603).
     #[test]
     fn the_boss_rows_use_the_new_npc_bottom_anchor() {
-        for kind in [NpcKind::EyeOfCthulhu, NpcKind::Golem] {
+        for kind in [
+            NpcKind::EyeOfCthulhu,
+            NpcKind::Golem,
+            NpcKind::DukeFishron,
+        ] {
             let mut app = flow_app();
             let player = crate::player::Player::spawn(&app.world);
             let (px, py) = (player.x, player.y);
@@ -2139,6 +2238,199 @@ mod tests {
                 .0
                 .starts_with("Goblin Army: OFF"),
             "the idle row"
+        );
+    }
+
+    /// AUDIT-3 c0601 — `row_at` mirrors the draw's `y + ROW_H > bottom` break
+    /// (`debug_panel.rs:432-434`): a row whose bottom is clipped is not drawn,
+    /// so the blank strip it would occupy must not hit it.
+    #[test]
+    fn c0601_row_at_skips_the_clipped_bottom_row() {
+        let list = Layout::new(Vec2::ZERO).list;
+        let tab = Tab::Npcs;
+        let total = 35;
+        let first = 0usize;
+        let offset = scroll_offset(list, tab, first);
+        // With the NPCS band at row 0, row 18 starts at 48 + 18 + 22*18 = 462
+        // on the 424-px list (bottom 472): 462 + 22 > 472, so the draw breaks
+        // before drawing it.
+        let clipped_y = row_y(list, tab, 18) - offset;
+        assert!(
+            clipped_y + ROW_H > list[1] + list[3],
+            "row 18 must be the clipped one (y={clipped_y})"
+        );
+        assert_eq!(
+            row_at(list, tab, first, total, clipped_y + 1.0),
+            None,
+            "a click in the undrawn strip below the last drawn row hits nothing"
+        );
+        // The last fully drawn row still hits.
+        let last_y = row_y(list, tab, 17) - offset;
+        assert!(last_y + ROW_H <= list[1] + list[3]);
+        assert_eq!(row_at(list, tab, first, total, last_y + 1.0), Some(17));
+    }
+
+    /// AUDIT-3 c0602 — the title-bar grab offset comes from the **clamped**
+    /// panel origin (`handle_click` hit-tests `Layout::new(clamp_pos(pos))`),
+    /// so the first `drag()` does not jump by the clamp delta when the stored
+    /// position is off-screen (the default `(900, 60)` on 1280x720).
+    #[test]
+    fn c0602_title_drag_offset_uses_the_clamped_origin() {
+        let mut app = flow_app();
+        app.debug_panel.open = true;
+        app.debug_panel.pos = Vec2::new(2000.0, 1000.0);
+        let (sw, sh) = app.hud_screen_size();
+        let screen = Vec2::new(sw, sh);
+        let origin = clamp_pos(app.debug_panel.pos, screen);
+        assert_ne!(origin, app.debug_panel.pos, "the fixture must clamp");
+        let mouse = origin + Vec2::new(10.0, 5.0);
+        assert!(handle_click(&mut app, mouse), "title-bar click consumed");
+        let want = mouse - origin;
+        assert_ne!(
+            want,
+            mouse - app.debug_panel.pos,
+            "clamped and stored origins differ"
+        );
+        assert_eq!(
+            app.debug_panel.drag_offset,
+            Some(want),
+            "offset = mouse - clamped origin, not mouse - stored pos"
+        );
+    }
+
+    /// AUDIT-3 c0603 — the Golem row takes `NPC.SpawnOnPlayer`'s case-245
+    /// altar placement (`NPC.cs:81466-81504`) when a Lihzahrd altar is in
+    /// range: the averaged solid row under the altar `(above+above+below)/3`
+    /// is the bottom-centre anchor. The no-altar fixture keeps the documented
+    /// debug-row fallback (`the_boss_rows_use_the_new_npc_bottom_anchor`).
+    #[test]
+    fn c0603_golem_row_uses_the_altar_anchor_when_present() {
+        let mut world = tr_core::World::new("t".into(), 120, 200);
+        let idx = world.index(40, 100);
+        world.tiles[idx] = tr_core::Tile {
+            kind: 237,
+            frame_x: 18,
+            frame_y: 0,
+            ..Default::default()
+        };
+        world.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        for y in 104..200 {
+            for x in 0..120 {
+                let i = world.index(x, y);
+                world.tiles[i] = tr_core::Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        let mut app = flow_app();
+        app.world = world;
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.x = 40.0 * TILE_PX;
+        player.y = 95.0 * TILE_PX;
+        app.player = Some(player);
+        app.debug_panel.open = true;
+        app.debug_panel.tab = Tab::Bosses;
+        let row = BOSS_LIST
+            .iter()
+            .position(|(k, _, _)| *k == NpcKind::Golem)
+            .expect("the Golem row");
+        apply(&mut app, Event::RowClicked { tab: Tab::Bosses, row });
+        let root = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::Golem)
+            .expect("the Golem spawned");
+        let (w, h) = NpcKind::Golem.size();
+        assert_eq!(root.x, (40 * 16 + 8) as f32 - w * 0.5, "altar X (:81504)");
+        assert_eq!(
+            root.y,
+            (104 * 16) as f32 - h,
+            "averaged solid row Y (:81503-81504)"
+        );
+    }
+
+    /// AUDIT-3 c0603 — the Duke Fishron row takes `NPC.SpawnOnPlayer`'s
+    /// case-370 bobber placement (`NPC.cs:81521-81531`) when the local player
+    /// owns a live bobber: the anchor is `((int)Center.X, (int)Center.Y + 100)`
+    /// (`:81526`). With no bobber the existing fixtures assert the documented
+    /// debug-row fallback.
+    #[test]
+    fn c0603_duke_row_uses_the_bobber_anchor_when_present() {
+        let mut app = flow_app();
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.x = 50.0 * TILE_PX;
+        player.y = 10.0 * TILE_PX;
+        app.player = Some(player);
+        let owner = app.local_id as u8;
+        let _ = app.projectiles.spawn(
+            crate::projectile::BOBBER_KINDS[0],
+            owner,
+            Vec2::new(55.0 * TILE_PX, 50.0 * TILE_PX),
+            Vec2::ZERO,
+            0,
+            0.0,
+            false,
+        );
+        let (bcx, bcy) = app
+            .projectiles
+            .slots()
+            .iter()
+            .find(|p| p.active && p.owner == owner && crate::projectile_bobber::handles(p.kind))
+            .expect("the bobber")
+            .center();
+        app.debug_panel.open = true;
+        app.debug_panel.tab = Tab::Bosses;
+        let row = BOSS_LIST
+            .iter()
+            .position(|(k, _, _)| *k == NpcKind::DukeFishron)
+            .expect("the Duke row");
+        apply(&mut app, Event::RowClicked { tab: Tab::Bosses, row });
+        let root = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::DukeFishron)
+            .expect("Duke Fishron spawned");
+        let (w, h) = NpcKind::DukeFishron.size();
+        assert_eq!(
+            root.x,
+            (bcx as i32) as f32 - w * 0.5,
+            "bobber Center.X anchor (:81526)"
+        );
+        assert_eq!(
+            root.y,
+            (bcy as i32) as f32 + 100.0 - h,
+            "bobber Center.Y + 100 bottom anchor (:81526, :81749)"
+        );
+    }
+
+    /// AUDIT-3 c0605 — the blood-moon hit row credits progression 4 before
+    /// the `LegacyMisc.8` broadcast (`Main.cs:67193-67194`), the same id the
+    /// natural dusk roll notifies (`clock::apply_start_night`). A probe
+    /// condition witnesses the notification (no shipped row listens on id 4).
+    #[test]
+    fn c0605_blood_moon_row_credits_progression_four() {
+        let mut app = flow_app();
+        app.achievements.list[0]
+            .conditions
+            .push(crate::achievements::Condition {
+                name: "PROGRESSION_EVENT_4".to_string(),
+                kind: crate::achievements::CondKind::ProgressionEvent(4),
+                value: 0,
+                frac: 0.0,
+                max: 1,
+                completed: false,
+            });
+        click_world(&mut app, 2);
+        let probe = app.achievements.list[0]
+            .conditions
+            .iter()
+            .find(|c| c.name == "PROGRESSION_EVENT_4")
+            .expect("the probe condition");
+        assert!(
+            probe.completed,
+            "row 2 must credit progression 4 (Main.cs:67193)"
         );
     }
 }
