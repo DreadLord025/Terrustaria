@@ -24,16 +24,16 @@
 //! Deviations from the C#, all deliberate and pinned here rather than at
 //! the call sites:
 //!
-//! - **Chest add-on loot is deferred, but its RNG is not.** The chests
-//!   place as tiles only (`structures.rs`'s `place_chest`; the stocks ride
-//!   the storage task), so the port has no `SetDefaults(5001)/(678)` rows to
-//!   fill. The `Main.chest[num3]` loops of `FinishDrunkGen` (`:26591-26621`,
-//!   the 5001/678 add-ons) and `FinishGetGoodWorld` (`:26238-26257`, the 678
-//!   drop) still consume their unconditional per-chest draws (`Next(15)` +
-//!   `Next(30)` / `Next(10)`) on the shared FinalCleanup stream, exactly like
-//!   the C# — only the item writes are skipped.
+//! - **Chest add-on loot rides the `World.chests` record list.** The
+//!   `Main.chest[num3]` loops of `FinishDrunkGen` (`:26591-26621`, the
+//!   5001/678 add-ons) and `FinishGetGoodWorld` (`:26238-26257`, the 678
+//!   drop) draw their unconditional per-chest rolls (`Next(15)` + `Next(30)`
+//!   / `Next(10)`) on the shared FinalCleanup stream, exactly like the C#,
+//!   and — when the roll fired and `chest.item[1].stack != 0` — write
+//!   `SetDefaults(5001)` / `SetDefaults(678)` into the first empty slot from
+//!   index 1 ([`chest_addon_write`], on the record's `slots`).
 //!   `ImproveAllChestContents` (`:24547-24550`, body `:24987-25005` —
-//!   `GiveItemGoodPrefixes`) is the same loot-side gap and is deferred.
+//!   `GiveItemGoodPrefixes`) is still deferred (a02-FS1-2).
 //! - **The add-on loops' CHEST COUNT is the stock-record list, not the tile
 //!   grid** (a02-FS1-3). Vanilla's count is `Main.chest[0..8000]` walked to
 //!   the first null (`:26591-26597`, `:26238-26244`); the entries are dense
@@ -175,6 +175,41 @@ const WALL_SANDSTONE_BRICK: u16 = 34;
 
 // --- the pass bodies ------------------------------------------------------
 
+/// `Item.SetDefaults(5001)` / `SetDefaults(678)` into the first empty chest
+/// slot (`WorldGen.cs:26598-26619`, `:26245-26256`): gated on
+/// `chest.item[1].stack != 0`, the loops scan `for (int num = 1; num <
+/// chest.maxItems; num++)` and write the item into the first slot with
+/// `stack == 0`, breaking (`:26600-26607`, `:26613-26619`, `:26249-26255`).
+/// Both defaults set `stack = 1` and prefix 0 (`Item.SetDefaults`). The
+/// record's `slots` are the implicit-air compressed `chest.item[]`
+/// (`save::ChestRecord`), so an out-of-range index reads air and the gap is
+/// materialized on write (the `micro_surface::world_is_frozen_finish` idiom).
+fn chest_addon_write(chest: &mut crate::save::ChestRecord, kind: u16) {
+    // `chest.item[1].stack != 0` (`:26598`, `:26609`, `:26245`).
+    if chest.slots.get(1).is_none_or(|s| s.stack == 0) {
+        return;
+    }
+    let max_items = crate::wld::sections::chests::DEFAULT_MAX_ITEMS as usize;
+    let empty = (1..max_items).find(|&k| chest.slots.get(k).is_none_or(|s| s.stack == 0));
+    if let Some(k) = empty {
+        if k >= chest.slots.len() {
+            chest.slots.resize(
+                k + 1,
+                crate::save::ChestItem {
+                    stack: 0,
+                    kind: 0,
+                    prefix: 0,
+                },
+            );
+        }
+        chest.slots[k] = crate::save::ChestItem {
+            stack: 1,
+            kind,
+            prefix: 0,
+        };
+    }
+}
+
 /// `WorldGen.FinishDrunkGen` (`WorldGen.cs:26500-26622`): the drunk world's
 /// whole-map repaint — the dungeon's monochrome re-roll, the jungle-grass
 /// mud smoothing, the temple/Lihzahrd band at the fixed colour 16 and the
@@ -275,10 +310,11 @@ pub(crate) fn finish_drunk_gen(world: &mut World, rng: &mut Rng, opts: &GenOptio
     }
     // The chest add-ons (`WorldGen.cs:26591-26621`): vanilla walks the
     // 8000-slot sparse `Main.chest` array up to the first null (`:26591-26597`)
-    // and draws `Next(15)` then `Next(30)` per entry UNCONDITIONALLY (the
-    // `item[1].stack` tests only gate the 5001/678 writes). The port has no
-    // item defaults for those rows yet, so take the draws to keep the shared
-    // FinalCleanup stream aligned and defer the writes.
+    // and per entry draws `Next(15)` then `Next(30)` UNCONDITIONALLY (the
+    // `item[1].stack` tests only gate the writes):
+    //   if (genRand.Next(15) == 0 && chest.item[1].stack != 0) → SetDefaults(5001)
+    //   if (genRand.Next(30) == 0 && chest.item[1].stack != 0) → SetDefaults(678)
+    // each into the first empty slot from index 1 ([`chest_addon_write`]).
     //
     // a02-FS1-3 — the count seam is the RECORD LIST, not the tile grid. In the
     // C# one entry exists per successful `PlaceChest` (`Chest.cs:518-537`
@@ -299,9 +335,15 @@ pub(crate) fn finish_drunk_gen(world: &mut World, rng: &mut Rng, opts: &GenOptio
     // the stock hook (`app/worldgen_job.rs` / `app/mod.rs`), so `world.chests`
     // is the placement-count record list the C# walks; the bound below is the
     // `Main.chest` array cap.
-    for _ in 0..world.chests.len().min(8000) {
-        let _5001_roll = rng.range(0, 15);
-        let _678_roll = rng.range(0, 30);
+    for chest in world.chests.iter_mut().take(8000) {
+        let roll_5001 = rng.range(0, 15);
+        let roll_678 = rng.range(0, 30);
+        if roll_5001 == 0 {
+            chest_addon_write(chest, 5001);
+        }
+        if roll_678 == 0 {
+            chest_addon_write(chest, 678);
+        }
     }
 }
 
@@ -479,15 +521,17 @@ pub(crate) fn finish_get_good_world(world: &mut World, rng: &mut Rng, opts: &Gen
     }
     // The chest sweep (`WorldGen.cs:26238-26257`): one unconditional
     // `Next(10)` per `Main.chest` entry (`:26238-26244` walks the sparse array
-    // to the first null; the `item[1].stack` test only gates the 678 write).
-    // Take the draw to keep the shared FinalCleanup stream aligned; the write
-    // is deferred with the drunk arm.
+    // to the first null); on roll 0 with `chest.item[1].stack != 0` the C#
+    // writes `SetDefaults(678)` into the first empty slot from index 1
+    // (`:26245-26256`, [`chest_addon_write`]).
     //
     // Same count seam as the drunk arm above (a02-FS1-3): production always
     // installs the stock hook, so `world.chests` is the placement-count record
     // list; the `min(8000)` is the C# `Main.chest` cap.
-    for _ in 0..world.chests.len().min(8000) {
-        let _678_roll = rng.range(0, 10);
+    for chest in world.chests.iter_mut().take(8000) {
+        if rng.range(0, 10) == 0 {
+            chest_addon_write(chest, 678);
+        }
     }
 }
 
@@ -1337,8 +1381,9 @@ mod tests {
 
     // --- the chest add-on count seam (a02-FS1-3) ---------------------------
 
-    /// One `World.chests` record for a chest anchored at `(x, y)` — the
-    /// add-on loops read only the count, never the slots.
+    /// One `World.chests` record for a chest anchored at `(x, y)` with an
+    /// empty slot list — slot 1 reads air, so the `item[1].stack != 0`
+    /// add-on gate refuses both writes and only the draws advance.
     fn chest_record(x: i32, y: i32) -> crate::save::ChestRecord {
         crate::save::ChestRecord {
             x,
@@ -1348,13 +1393,15 @@ mod tests {
         }
     }
 
-    /// The two chest add-on loops are pure draw sinks over `World.chests.len()`:
+    /// The two chest add-on loops draw over `World.chests.len()`:
     /// `finish_drunk_gen` takes `Next(15)` + `Next(30)` per record
     /// (`:26591-26621`) and `finish_get_good_world` one `Next(10)`
     /// (`:26238-26257`). An all-air world makes every other draw of those
     /// passes vanish except their palette opener `range(13, 25)`, so two
     /// identical streams must stay exactly `1` draw apart with no records and
-    /// `1 + 2n` / `1 + n` apart with `n` records.
+    /// `1 + 2n` / `1 + n` apart with `n` records. The records here carry no
+    /// slots, so the `item[1].stack != 0` write gate stays closed and the
+    /// streams are the draw-only comparison.
     ///
     /// This pins the SEAM (the loop count is the record count), not the
     /// pipeline: a hook-less `generate()` leaves `world.chests` empty
@@ -1396,5 +1443,158 @@ mod tests {
             }
             assert_eq!(got, want, "FTW arm: {count} chests line up");
         }
+    }
+
+    /// c3272: `FinishDrunkGen` chest add-ons (`WorldGen.cs:26591-26621`):
+    /// unconditional `Next(15)` then `Next(30)` per record, and on roll 0 with
+    /// `chest.item[1].stack != 0` `SetDefaults(5001)` / `SetDefaults(678)`
+    /// into the first empty slot from index 1 (`:26598-26620`). The stream
+    /// values below are `UnifiedRandom` draws after the `range(13, 25)`
+    /// opener: seed 730 → 14, 0, 0 (both inserts, 5001 then 678); seed 11 →
+    /// 18, 0, 13 (5001 only); seed 39 → 14, 3, 0 (678 only); seed 0 →
+    /// 21, 12, 23 (neither).
+    #[test]
+    fn c3272_drunk_chest_addons_write_5001_and_678() {
+        let item = |kind: u16| crate::save::ChestItem {
+            stack: 1,
+            kind,
+            prefix: 0,
+        };
+        let empty = crate::save::ChestItem {
+            stack: 0,
+            kind: 0,
+            prefix: 0,
+        };
+        let run = |seed: u64, slots: Vec<crate::save::ChestItem>| {
+            let mut world = air(200, 140, 100.0);
+            world.chests.push(crate::save::ChestRecord {
+                x: 50,
+                y: 60,
+                name: String::new(),
+                slots,
+            });
+            let flags = opts(SeedFlags::DRUNK, false);
+            let mut rng = streams(seed).pass_rng();
+            finish_drunk_gen(&mut world, &mut rng, &flags);
+            world.chests.remove(0)
+        };
+
+        // Seed 730: both rolls fire — 5001 at slot 2, 678 at slot 3 (the
+        // second C# `item[1].stack` re-read still sees the filled slot 1).
+        let got = run(730, vec![item(10), item(11)]);
+        assert_eq!(
+            got.slots,
+            vec![item(10), item(11), item(5001), item(678)],
+            "seed 730: Next(15) == 0 and Next(30) == 0"
+        );
+        // Seed 11: Next(15) == 0, Next(30) == 13 → 5001 only.
+        let got = run(11, vec![item(10), item(11)]);
+        assert_eq!(
+            got.slots,
+            vec![item(10), item(11), item(5001)],
+            "seed 11: 5001 only"
+        );
+        // Seed 39: Next(15) == 3, Next(30) == 0 → 678 only.
+        let got = run(39, vec![item(10), item(11)]);
+        assert_eq!(
+            got.slots,
+            vec![item(10), item(11), item(678)],
+            "seed 39: 678 only"
+        );
+        // Seed 0: both rolls miss → no write and no slot materialized.
+        let got = run(0, vec![item(10), item(11)]);
+        assert_eq!(
+            got.slots,
+            vec![item(10), item(11)],
+            "seed 0: neither roll fires"
+        );
+        // The `item[1].stack != 0` gate: an absent or explicitly empty slot 1
+        // refuses both inserts even when both rolls fire (seed 730).
+        let got = run(730, vec![item(10)]);
+        assert_eq!(got.slots, vec![item(10)], "slot 1 absent: no write");
+        let got = run(730, vec![item(10), empty, item(12)]);
+        assert_eq!(
+            got.slots,
+            vec![item(10), empty, item(12)],
+            "slot 1 empty: no write"
+        );
+        // The scan starts at index 1 and takes the first empty slot: the gap
+        // at 2 takes 5001 and 678 skips the filled 3 to the gap at 4.
+        let got = run(730, vec![item(10), item(11), empty, item(12)]);
+        assert_eq!(
+            got.slots,
+            vec![item(10), item(11), item(5001), item(12), item(678)],
+            "interior gap: 5001 at 2, 678 at the next empty slot"
+        );
+        // The `num < chest.maxItems` bound (40): with slot 39 the only empty
+        // slot 5001 lands there; 678 then finds no empty slot to fill.
+        let mut full = vec![item(10); 39];
+        full[0] = item(1);
+        full[1] = item(2);
+        let got = run(730, full);
+        assert_eq!(got.slots.len(), 40, "slot 39 materialized for 5001");
+        assert_eq!(got.slots[39], item(5001), "5001 fills the last slot");
+    }
+
+    /// c3273: `FinishGetGoodWorld` chest sweep (`WorldGen.cs:26238-26257`):
+    /// one unconditional `Next(10)` per record, then on roll 0 with
+    /// `chest.item[1].stack != 0` `SetDefaults(678)` into the first empty
+    /// slot from index 1 (`:26245-26256`). Seed 11: opener 18, `Next(10)` ==
+    /// 0; seed 0: opener 21, `Next(10)` == 2.
+    #[test]
+    fn c3273_ftw_chest_addon_writes_678() {
+        let item = |kind: u16| crate::save::ChestItem {
+            stack: 1,
+            kind,
+            prefix: 0,
+        };
+        let empty = crate::save::ChestItem {
+            stack: 0,
+            kind: 0,
+            prefix: 0,
+        };
+        let run = |seed: u64, slots: Vec<crate::save::ChestItem>| {
+            let mut world = air(200, 140, 100.0);
+            world.chests.push(crate::save::ChestRecord {
+                x: 50,
+                y: 60,
+                name: String::new(),
+                slots,
+            });
+            let flags = opts(SeedFlags::FOR_THE_WORTHY, false);
+            let mut rng = streams(seed).pass_rng();
+            finish_get_good_world(&mut world, &mut rng, &flags);
+            world.chests.remove(0)
+        };
+
+        let got = run(11, vec![item(10), item(11)]);
+        assert_eq!(
+            got.slots,
+            vec![item(10), item(11), item(678)],
+            "seed 11: Next(10) == 0 writes 678 into slot 2"
+        );
+        let got = run(0, vec![item(10), item(11)]);
+        assert_eq!(
+            got.slots,
+            vec![item(10), item(11)],
+            "seed 0: Next(10) == 2 misses"
+        );
+        // The `item[1].stack != 0` gate refuses the write on an absent or
+        // explicitly empty slot 1.
+        let got = run(11, vec![item(10)]);
+        assert_eq!(got.slots, vec![item(10)], "slot 1 absent: no write");
+        let got = run(11, vec![item(10), empty, item(12)]);
+        assert_eq!(
+            got.slots,
+            vec![item(10), empty, item(12)],
+            "slot 1 empty: no write"
+        );
+        // The first empty slot from index 1 is the gap at 3.
+        let got = run(11, vec![item(10), item(11), item(12), empty]);
+        assert_eq!(
+            got.slots,
+            vec![item(10), item(11), item(12), item(678)],
+            "the gap at slot 3 takes 678"
+        );
     }
 }

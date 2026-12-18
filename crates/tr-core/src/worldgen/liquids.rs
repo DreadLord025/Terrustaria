@@ -925,6 +925,7 @@ mod tests {
         y
     }
 
+    #[test]
     fn lake_water_stays_at_or_below_the_water_line() {
         let mut w = generate(&GenOptions::default());
         w.compute_column_surface();

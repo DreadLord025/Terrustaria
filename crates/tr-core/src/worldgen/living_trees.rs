@@ -329,12 +329,23 @@ pub(crate) fn plant_living_trees_ctx(
         .micro_seeds
         .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD);
     for _ in 0..count {
-        // `WorldGen.cs:15520-15531`: `num5 > maxTilesX/2` sets `flag`, but the
-        // over-limit iteration still runs. The port charges that extra attempt
-        // (`maxTilesX/2 + 1`); the C# can re-throw further only while
-        // `GrowLivingTree` returns false, a practically unreachable corner.
+        // `WorldGen.cs:15609-15617`: `bool flag = false; int num5 = 0;
+        // while (!flag) { num5++; if (num5 > Main.maxTilesX / 2) flag = true;
+        // ... }`. The cap raises `flag` at the TOP of the over-limit iteration,
+        // so every early `continue` / skipped tail leaves `flag` true and the
+        // `while (!flag)` closes; only `flag = GrowLivingTree(num6, j)`
+        // (`:15697`) overwrites it — a GrowLivingTree refusal on the capped
+        // iteration sets `flag` back to false and the loop keeps drawing
+        // candidates until a filter rejects one (closing the loop) or a tree
+        // grows.
         let mut anchor = None;
-        for _ in 0..=world.width / 2 {
+        let mut flag = false;
+        let mut num5 = 0i32;
+        while !flag {
+            num5 += 1;
+            if num5 > world.width / 2 {
+                flag = true;
+            }
             let x = rng.range(anchor_lo, anchor_hi);
             // `WorldGen.cs:15618-15622`: the base draw above is unconditional;
             // `tenthAnniversaryWorldGen && !remixWorldGen` then spends a SECOND
@@ -349,15 +360,16 @@ pub(crate) fn plant_living_trees_ctx(
             } else {
                 x
             };
-            // `WorldGen.cs:15537`: grow OUTSIDE the spawn plateau (the anchor
+            // `WorldGen.cs:15623`: grow OUTSIDE the spawn plateau (the anchor
             // must satisfy `x <= half - num || x >= half + num`).
             if x > half - exclusion && x < half + exclusion {
                 continue;
             }
-            // `WorldGen.cs:15540-15543`: `j = genRand.Next(200, Main.UnderworldLayer - 200)`
-            // where `UnderworldLayer = maxTilesY - 200` (`Main.cs:3000`), so
-            // the band is `[200, height - 400)`; a height at/below 600 has an
-            // empty band.
+            // `WorldGen.cs:15625-15629`: `j = num2`, or under
+            // `SecretSeed.noSurface` `j = genRand.Next(200, Main.UnderworldLayer
+            // - 200)` where `UnderworldLayer = maxTilesY - 200` (`Main.cs:3000`),
+            // so the band is `[200, height - 400)`; a height at/below 600 has
+            // an empty band.
             let mut y: i32;
             if no_surface {
                 if world.height <= 600 {
@@ -390,25 +402,26 @@ pub(crate) fn plant_living_trees_ctx(
             if !anchor_ground_ok(world, x, y) {
                 continue;
             }
-            // `WorldGen.cs:15556-15557`: step up into the air cell above the
+            // `WorldGen.cs:15642-15643`: step up into the air cell above the
             // ground; `if (j > 150)`.
             y -= 1;
             if y <= 150 {
                 continue;
             }
-            // `WorldGen.cs:15560`: no living wood/leaves within 10 tiles.
+            // `WorldGen.cs:15646-15649`: no living wood/leaves within 10 tiles.
             if nearby_living(world, x, y, 10) {
                 continue;
             }
-            // `WorldGen.cs:15566-15596`: the anchor site's 50×50 scan. It runs
-            // BEFORE `GrowLivingTree` and rejects the site when an active cell
-            // is spider-wall/jungle-mud (41/43/44/481/482/483) or — unless
-            // `extraLivingTrees` — a cloud-family tile (189/196/460/717/718/
-            // 719). The predicate is shared with the witness below.
+            // `WorldGen.cs:15650-15683`: the anchor site's 50×50 scan (skipped
+            // under `errorWorld`). It runs BEFORE `GrowLivingTree` and rejects
+            // the site when an active cell is spider-wall/jungle-mud
+            // (41/43/44/481/482/483) or — unless `extraLivingTrees` — a
+            // cloud-family tile (189/196/460/717/718/719). The predicate is
+            // shared with the witness below.
             if !error_world && !living_tree_site_ok(world, x, y, extra_living) {
                 continue;
             }
-            // `WorldGen.cs:15597-15608`: the Mount Caves X veto.
+            // `WorldGen.cs:15684-15694`: the Mount Caves X veto.
             let mut site_ok = true;
             if !extra_living {
                 for &cave_x in m_cave_x.iter().take(num_m_caves.max(0) as usize) {
@@ -421,9 +434,10 @@ pub(crate) fn plant_living_trees_ctx(
             if !site_ok {
                 continue;
             }
-            // `WorldGen.cs:15611`: `flag = GrowLivingTree(num6, j)` in the
-            // anchor-attempt loop — a rejected site retries the next candidate.
-            if !grow_living_tree_ctx(
+            // `WorldGen.cs:15697`: `flag = GrowLivingTree(num6, j)` — the
+            // assignment overwrites the cap's `flag = true`, so a refusal
+            // keeps the `while (!flag)` alive and retries the next candidate.
+            flag = grow_living_tree_ctx(
                 world,
                 rng,
                 x,
@@ -432,11 +446,10 @@ pub(crate) fn plant_living_trees_ctx(
                 stock.as_deref_mut(),
                 shimmer_position,
                 dual_dungeons,
-            ) {
-                continue;
+            );
+            if flag {
+                anchor = Some((x, y));
             }
-            anchor = Some((x, y));
-            break;
         }
         let Some((x, y)) = anchor else {
             continue;
@@ -3211,5 +3224,63 @@ mod tests {
             check_chair(chair2_x, chair2, dir > 0, "second chair");
         }
         assert!(chair1_hits > 0 && chair2_hits > 0, "both chair gates fire");
+    }
+
+    /// c3279: the anchor retry loop is the C# `while (!flag)` with
+    /// `num5 > Main.maxTilesX / 2` raising `flag` at the top
+    /// (`WorldGen.cs:15611-15617`) and `flag = GrowLivingTree(num6, j)`
+    /// (`:15697`) overwriting it: a GrowLivingTree refusal on the capped
+    /// iteration sets `flag` back to false and the loop keeps trying, while
+    /// every early filter exit (`continue`) leaves `flag` true and closes it.
+    ///
+    /// Fixture: width 420 (`half = 210`, exclusion 200 → the spawn plateau
+    /// accepts `x <= 10` and rejects `x = 11`), anchor range `[5, 12)`, dirt
+    /// ground at row 200, `world_surface = 225`, and one active stone blocker
+    /// at (55, 100) — column 55 is outside every candidate's own column walk
+    /// but inside every accepted candidate's `x-50..=x+50` clearance scan
+    /// (`5 + 50 = 55`), so every accepted `x` reaches `GrowLivingTree` (drawing
+    /// the classic trunk-edge ledger) and is refused there; only `x = 11`
+    /// exits via the plateau filter. Seed 1: the count rescue yields one
+    /// tree, iteration 211 (the capped one) draws `x = 10` → GrowLivingTree
+    /// refuses → `flag = false` → iteration 212 draws `x = 11` → plateau
+    /// exit. The pass consumes 783 samples; the retired
+    /// `for _ in 0..=width/2` loop stopped after 782.
+    #[test]
+    fn c3279_anchor_retry_continues_past_the_cap_after_a_grow_refusal() {
+        let mut w = grassland(420, 400);
+        let blocker = w.index(55, 100);
+        w.tiles[blocker].kind = 1;
+        w.tiles[blocker].flags |= crate::tile::FLAG_ACTIVE;
+        let mut got = Rng(1);
+        plant_living_trees_ctx(
+            &mut w,
+            &mut got,
+            &[],
+            5,
+            12,
+            (0, 0),
+            None,
+            0,
+            &[],
+            None,
+            None,
+        );
+        assert_eq!(living_wood(&w), 0, "every candidate is refused");
+        let mut want = Rng(1);
+        for _ in 0..783 {
+            let _ = want.next();
+        }
+        assert_eq!(
+            got, want,
+            "iteration 211 refused at GrowLivingTree, 212 exited at x = 11"
+        );
+        let mut old_cap = Rng(1);
+        for _ in 0..782 {
+            let _ = old_cap.next();
+        }
+        assert_ne!(
+            got, old_cap,
+            "the capped for-loop stops one draw before the C# retry"
+        );
     }
 }
