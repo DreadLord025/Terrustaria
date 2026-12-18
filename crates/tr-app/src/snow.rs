@@ -305,11 +305,11 @@ pub(crate) fn type_76_tails(d: &mut Dust) {
 /// type-76 slots: the ±1000/±1050 cull rect + else-kill
 /// (`:39881`/`:39896`/`:40087-40090` — g67b `2c452eddb`'s fix applies to
 /// EVERY DrawDust type, 76 included; the geometry helpers live in
-/// `crate::rain`), the light sampled at `(pos + 4) / 16` (`:40005`), the
-/// `GetAlpha` default formula (76 has no per-type arm — the light itself at
-/// alpha 0), the 8×8 frame at `(4,4)` origin with `GetVisualRotation`/
-/// `GetVisualScale` (`:40012`), and the full-dark byte test AFTER the draw
-/// (`:40082-40085`).
+/// `crate::rain`), the `maxDustToDraw` loop bound (`:39885`), the light
+/// sampled at `(pos + 4) / 16` (`:40005`), the `GetAlpha` default formula
+/// (76 has no per-type arm — the light itself at alpha 0), the 8×8 frame at
+/// `(4,4)` origin with `GetVisualRotation`/`GetVisualScale` (`:40012`), and
+/// the full-dark byte test AFTER the draw (`:40082-40085`).
 /// The `GetColor` overlay never fires (the spawn colour is default-black).
 pub(crate) fn draw(
     pool: &mut DustPool,
@@ -321,17 +321,43 @@ pub(crate) fn draw(
     zoom: f32,
     screen: Vec2,
 ) {
+    draw_capped(
+        pool,
+        r,
+        lookups,
+        light,
+        brightness,
+        camera,
+        zoom,
+        screen,
+        DUST_SENTINEL as i32,
+    );
+}
+
+/// [`draw`] bounded by `Main.maxDustToDraw` (`Main.cs:39885`; 6000 scaled by
+/// gfx quality to 1000 at `:17341-17348`): the pass walks `i < maxDustToDraw`.
+pub(crate) fn draw_capped(
+    pool: &mut DustPool,
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    light: &LightMap,
+    brightness: f32,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    max_dust_to_draw: i32,
+) {
     let to_screen = |p: Vec2| {
         [
             (p.x - camera.x) * zoom + screen.x * 0.5,
             (p.y - camera.y) * zoom + screen.y * 0.5,
         ]
     };
-    // `:39881`: the cull rect off `Main.screenPosition` — the UNSCALED view
-    // top-left (`Camera.cs:8-10`, `Main.cs:64280`: `Center - UnscaledSize *
+    // `Main.cs:39881`: the cull rect off `Main.screenPosition` — the UNSCALED
+    // view top-left (`Camera.cs:8-10`, `Main.cs:64280`: `Center - UnscaledSize *
     // 0.5f`), so the box is the same world rect at every zoom (a20-s19-2).
     let cull = cull_rect(camera, screen);
-    for i in 0..DUST_SENTINEL {
+    for i in 0..loop_limit(max_dust_to_draw) {
         if !pool.slot(i).active || pool.slot(i).dust_type != 76 {
             continue;
         }
@@ -385,6 +411,12 @@ pub(crate) fn draw(
             pool.slot_mut(i).active = false;
         }
     }
+}
+
+/// `Main.cs:39885`: the loop bound `Main.maxDustToDraw` clamped to the pool
+/// sentinel (the C# loops `i < maxDustToDraw`, `:17341-17348`).
+fn loop_limit(max_dust_to_draw: i32) -> usize {
+    (max_dust_to_draw.max(0) as usize).min(DUST_SENTINEL)
 }
 
 /// The `Main.cs:39881` cull rect for this pass: the ±1000/±1050 box off the
@@ -967,5 +999,16 @@ mod tests {
         let probe = Vec2::new(CAMERA.x - 1500.0, CAMERA.y);
         assert!(crate::rain::dust_in_cull_rect(probe, cull));
         assert!(!crate::rain::dust_in_cull_rect(probe, zoom_two));
+    }
+
+    /// a17-034: `Main.DrawDust` walks `i < Main.maxDustToDraw` (`Main.cs:39885`,
+    /// 6000 scaled by gfx quality to 1000 at `:17341-17348`), like the sibling
+    /// `sand::draw`/`dust_draw::draw` passes; the loop is capped by it.
+    #[test]
+    fn the_draw_loop_honours_max_dust_to_draw() {
+        assert_eq!(loop_limit(1000), 1000);
+        assert_eq!(loop_limit(6000), DUST_SENTINEL);
+        assert_eq!(loop_limit(9000), DUST_SENTINEL);
+        assert_eq!(loop_limit(-1), 0);
     }
 }

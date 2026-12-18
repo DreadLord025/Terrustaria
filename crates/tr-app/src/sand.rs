@@ -333,53 +333,59 @@ pub fn draw(
             pool.slot_mut(i).active = false;
             continue;
         }
-        // `Main.cs:40035`: the light at `(int)((pos + 4) / 16)` per axis. The
-        // `Lighting.GetColor` `GlobalBrightness` multiply (`Lighting.cs:224`)
-        // rides this pass (PP2).
+        // `Main.cs:40035`: the light at `(int)((pos + 4) / 16)` per axis.
+        // `Lighting.GetColor` quantises each channel to a byte:
+        // `(int)(color * (GlobalBrightness * 255))`, capped at 255
+        // (`Lighting.cs:230-248`), and `dust.GetAlpha` runs on those bytes
+        // (`Main.cs:40040`).
         let raw = light_at(light, pos + Vec2::splat(4.0));
-        let c = [
-            (raw[0] * brightness).min(1.0),
-            (raw[1] * brightness).min(1.0),
-            (raw[2] * brightness).min(1.0),
-        ];
-        // `Main.cs:40082-40085`: `newColor == Color.Black` deactivates — but
-        // only after the C# draws the (black) base/overlay quad below, so the
-        // death frame still emits one dark sprite.
-        let black = !c.iter().any(|&v| v > 0.0);
+        let light_color = light_bytes(raw, brightness);
         let d = pool.slot(i);
+        let new_color = tr_core::dust_table::get_alpha(d, light_color);
+        // `Main.cs:40082-40085`: `newColor == Color.Black` (`(0, 0, 0, 255)`)
+        // deactivates — but only after the C# draws the (black) base/overlay
+        // quad below, so the death frame still emits one dark sprite.
+        let black = new_color == Color::new(0, 0, 0, 255);
         // The 268 sheet cell (`Dust.cs:174-188`): the pool's per-100 shift
         // gives x = 680, y = 60 + 10*row; the source cell is 8×8 (`:187-188`).
         let Some(uv) = lookups.dust_uv(680, d.frame_y, 8, 8) else {
             continue;
         };
         let size = 8.0 * d.scale * zoom;
-        // The base pass: `GetAlpha(light)` with `alpha == 0` is the light
-        // itself (`Dust.cs:2724-2737`).
+        // The base pass (`Main.cs:40040-40072`): `GetAlpha(newColor)` with
+        // alpha 0 is the light itself (`Dust.cs:2508,2789-2801`).
         r.push_fx_sprite_rot(
             to_screen(d.position),
             [size, size],
             uv,
-            [c[0], c[1], c[2], 1.0],
+            [
+                new_color.r as f32 / 255.0,
+                new_color.g as f32 / 255.0,
+                new_color.b as f32 / 255.0,
+                new_color.a as f32 / 255.0,
+            ],
             0.0,
         );
-        // The overlay pass: `GetColor(light)` = colour + light − 255 per
-        // channel, floored at 0; skipped when every channel is 0. The XNA
-        // bytes normalise to the /255 floats.
-        let oc = [
-            channel_overlay(d.color.r as f32 / 255.0, c[0]),
-            channel_overlay(d.color.g as f32 / 255.0, c[1]),
-            channel_overlay(d.color.b as f32 / 255.0, c[2]),
-        ];
-        // The alpha: `color.A + light.A - 255`, the light's A is 255.
-        let oa = d.color.a as f32 / 255.0;
-        if oc.iter().any(|&v| v > 0.0) || oa > 0.0 {
-            r.push_fx_sprite_rot(
-                to_screen(d.position),
-                [size, size],
-                uv,
-                [oc[0], oc[1], oc[2], oa],
-                0.0,
-            );
+        // The overlay pass (`Main.cs:40073-40079`): `Dust.GetColor(newColor)`
+        // (`Dust.cs:2806-2850`) = colour − (255 − light) per channel, clamped
+        // 0..255 on the bytes; skipped when `dust.color` or the result is the
+        // packed-zero colour. The XNA bytes normalise to the /255 floats.
+        if d.color != Color::TRANSPARENT {
+            let overlay = tr_core::dust_table::get_color(d, new_color);
+            if overlay != Color::TRANSPARENT {
+                r.push_fx_sprite_rot(
+                    to_screen(d.position),
+                    [size, size],
+                    uv,
+                    [
+                        overlay.r as f32 / 255.0,
+                        overlay.g as f32 / 255.0,
+                        overlay.b as f32 / 255.0,
+                        overlay.a as f32 / 255.0,
+                    ],
+                    0.0,
+                );
+            }
         }
         // `Main.cs:40082-40085`: the black check runs after both draws.
         if black {
@@ -398,9 +404,13 @@ fn cull_rect(camera: Vec2, screen: Vec2) -> (i32, i32, i32, i32) {
     crate::rain::splash_cull_rect(camera - screen * 0.5, screen)
 }
 
-/// One `GetColor` channel: `colour + light - 255`, floored at 0.
-fn channel_overlay(colour: f32, light: f32) -> f32 {
-    (colour + light - 1.0).max(0.0)
+/// `Lighting.GetColor`'s byte quantisation (`Lighting.cs:230-248`): each
+/// channel is `(int)(color * (GlobalBrightness * 255))`, capped at 255, with
+/// alpha 255.
+fn light_bytes(raw: [f32; 3], brightness: f32) -> Color {
+    let num = brightness * 255.0;
+    let byte = |v: f32| ((v * num) as i32).min(255).max(0) as u8;
+    Color::new(byte(raw[0]), byte(raw[1]), byte(raw[2]), 255)
 }
 
 #[cfg(test)]
@@ -885,9 +895,11 @@ mod tests {
     /// pool's 6 replace the stand-in's 3 (jitter pair + frame) one-for-one;
     /// the +3 unconditional steps are the C# `NewDust` velocity/scale rolls
     /// the stand-in skipped, and the recipe consumes the rolled scale
-    /// (`Sandstorm.cs:225`). The severity 0.025 keeps `num8 = 20*severity`
-    /// strictly under one attempt (0.05 f32 rounds just past 1.0 and would
-    /// run a second attempt).
+    /// (`Sandstorm.cs:217`, `dust.velocity.Y *= dust.scale;`; the rolled
+    /// scale is overwritten by the 0.9 at `:226`). The severity 0.025 keeps
+    /// `num8 = 20*severity` strictly under one attempt: `20f * 0.05f` is
+    /// exactly `1.0f`, so even severity 0.05 runs one attempt (`i < num8`,
+    /// `Sandstorm.cs:187`) and a second attempt needs severity > 0.05.
     #[test]
     fn s1_e_1_the_sand_stream_gains_only_the_recorded_pool_rolls() {
         let w = sand_world();
@@ -955,5 +967,49 @@ mod tests {
         let probe = Vec2::new(CAMERA.x - SCREEN.x, CAMERA.y);
         assert!(crate::rain::dust_in_cull_rect(probe, cull));
         assert!(!crate::rain::dust_in_cull_rect(probe, zoom_two));
+    }
+
+    /// a17-029: the sand draw quantises the light to `Lighting.GetColor`
+    /// bytes before `GetAlpha`/`GetColor`/`Color.Black`
+    /// (`Lighting.cs:230-248`, `Main.cs:40035,40040,40073-40085`).
+    #[test]
+    fn the_draw_light_is_quantised_to_lighting_get_color_bytes() {
+        // `(int)(color * 255)` truncates: 0.001 -> 0, 0.5 -> 127, 2.0 -> cap
+        // 255; alpha is 255.
+        assert_eq!(
+            light_bytes([0.001, 0.5, 2.0], 1.0),
+            Color::new(0, 127, 255, 255)
+        );
+        // `GlobalBrightness` scales before the truncation: 1.0 * 127.5 -> 127.
+        assert_eq!(
+            light_bytes([1.0, 1.0, 1.0], 0.5),
+            Color::new(127, 127, 127, 255)
+        );
+        // Channels below 1/255 truncate to 0: `newColor == Color.Black` after
+        // `GetAlpha` (default alpha-0 dust), so the dust dies in C# while the
+        // old float test kept it alive.
+        let dark = light_bytes([0.001, 0.002, 0.003], 1.0);
+        assert_eq!(dark, Color::new(0, 0, 0, 255));
+        let d = tr_core::particles::Dust {
+            dust_type: 268,
+            ..Default::default()
+        };
+        assert_eq!(
+            tr_core::dust_table::get_alpha(&d, dark),
+            Color::new(0, 0, 0, 255)
+        );
+        // The overlay runs the byte `GetColor` formula: colour − (255 −
+        // light) per channel, clamped 0..255 (`Dust.cs:2813-2849`). With
+        // light 127: R 200-128=72, G 160-128=32, B 20-128 -> 0, A 180.
+        let colour = tr_core::particles::Dust {
+            dust_type: 268,
+            color: Color::new(200, 160, 20, 180),
+            ..Default::default()
+        };
+        let mid = light_bytes([0.5, 0.5, 0.5], 1.0);
+        assert_eq!(
+            tr_core::dust_table::get_color(&colour, mid),
+            Color::new(72, 32, 0, 180)
+        );
     }
 }

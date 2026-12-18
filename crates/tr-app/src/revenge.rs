@@ -61,11 +61,14 @@ pub(crate) struct RevengeMarker {
 }
 
 impl RevengeMarker {
-    /// `_hitbox` (`:513`) — the despawn-spot-centered 2160x1440 box.
+    /// `_hitbox` (`:86`/`:513`) — the despawn-spot-centered 2160x1440 box,
+    /// truncated to ints like `Utils.CenteredRectangle(_location,
+    /// EnemyBoxSize)` (`Utils.cs:961-964`: `(int)(center.X - size.X / 2f)`,
+    /// `(int)(center.Y - size.Y / 2f)`, `(int)size.X`, `(int)size.Y`).
     pub(crate) fn hitbox(&self) -> [f32; 4] {
         [
-            self.location.x - ENEMY_BOX[0] * 0.5,
-            self.location.y - ENEMY_BOX[1] * 0.5,
+            (self.location.x - ENEMY_BOX[0] * 0.5) as i32 as f32,
+            (self.location.y - ENEMY_BOX[1] * 0.5) as i32 as f32,
             ENEMY_BOX[0],
             ENEMY_BOX[1],
         ]
@@ -82,39 +85,42 @@ const COMP_SILVER: u64 = 100;
 const COMP_GOLD: u64 = 10_000;
 const COMP_PLAT: u64 = 1_000_000;
 
-/// `Utils.GetLerpValue(from, to, v)` (`Utils.cs`): the 0-1 progress of `v`
-/// between the bounds, clamped.
+/// `Utils.GetLerpValue(from, to, v)` (`Utils.cs:315,342`): the unclamped
+/// `(v - from) / (to - from)` — C#'s `clamped` parameter defaults to `false`.
 fn get_lerp_value(from: u64, to: u64, v: u64) -> f32 {
     if to <= from {
         return 1.0;
     }
-    let t = (v.max(from) - from) as f32 / (to - from) as f32;
-    t.clamp(0.0, 1.0)
+    (v as f32 - from as f32) / (to as f32 - from as f32)
 }
 
-/// The expiration add-on (`:161-165`, verbatim brackets): base 18000 ticks
+/// The expiration add-on (`:161-176`, verbatim brackets): base 18000 ticks
 /// (5 min) plus the value-scaled bracket — <1s: 0-1 min extra; <1g: 10-30
-/// min; >=1p: 120 min; else 30-60 min. The last bracket's lerp bounds read
-/// the silver/gold comps in this decompile (the noted artifact — ported
-/// verbatim).
+/// min; >=1p: 120 min; else `Lerp(108000, 216000, GetLerpValue(1s, 1g, v))`
+/// — 30-60 min at 1g, extrapolating unclamped past 1.0 up to just under 1p
+/// (~51.6 h). The last bracket's lerp bounds read the silver/gold comps in
+/// this decompile (the noted artifact — ported verbatim).
 pub(crate) fn expiration_addon(coin_value: u64) -> u64 {
-    let extra: u64 = if coin_value < COMP_SILVER {
+    // `(int)` casts in the C# truncate toward zero; signed accumulation
+    // keeps the sub-copper (coin_value == 0) case exact.
+    let extra: i64 = if coin_value < COMP_SILVER {
         (3600.0
-            * get_lerp_value(COMP_COPPER, COMP_SILVER, coin_value.max(COMP_COPPER)))
-            as u64
+            * get_lerp_value(COMP_COPPER, COMP_SILVER, coin_value))
+            as i64
     } else if coin_value < COMP_GOLD {
         (36000.0f32
             + 72000.0 * get_lerp_value(COMP_SILVER, COMP_GOLD, coin_value))
-            as u64
+            as i64
     } else if coin_value >= COMP_PLAT {
         432_000
     } else {
-        // The artifact bracket: the lerp bounds read the silver/gold comps.
+        // The artifact bracket: the lerp bounds read the silver/gold comps
+        // and `GetLerpValue` is unclamped (`:174`), so >=1-gold extrapolates.
         (108000.0f32
             + 108000.0 * get_lerp_value(COMP_SILVER, COMP_GOLD, coin_value))
-            as u64
+            as i64
     };
-    extra + 18_000
+    (extra + 18_000).max(0) as u64
 }
 
 /// The 8-kind boss proxy the `AnyDanger` / projectile arms use
@@ -223,10 +229,12 @@ mod tests {
 
     #[test]
     fn expiration_brackets_follow_the_lerp_table() {
-        // `:161-165`: base 18000 (5 min) + the brackets — a sub-silver
-        // carrier gets 0-1 min, the sub-gold 10-30 min, the sub-plat 30-60
-        // min, the platinum 120 min.
+        // `:161-176`: base 18000 (5 min) + the brackets — a sub-silver
+        // carrier gets 0-1 min, the sub-gold 10-30 min, 1 gold 60 min and
+        // the 1g..<1p else-arm extrapolates unclamped (`Utils.GetLerpValue`
+        // defaults to `clamped: false`); platinum is 120 min.
         assert_eq!(expiration_addon(1), 18_000, "1 copper: no add-on");
+        assert_eq!(expiration_addon(0), 18_000 - 36, "0c: (0-1)/99 of 3600 truncates to -36");
         assert_eq!(expiration_addon(50), 18_000 + 1781, "50c: (50-1)/99 of the 3600 bracket");
         assert_eq!(
             expiration_addon(5_000),
@@ -234,9 +242,19 @@ mod tests {
             "50 silver: (5000-100)/9900 of the 36000..108000 lerp"
         );
         assert_eq!(
-            expiration_addon(500_000),
+            expiration_addon(10_000),
             18_000 + 216_000,
-            "50 gold: the lerp saturates at the bracket edge (the artifact)"
+            "1 gold: the unclamped lerp sits exactly at 1.0"
+        );
+        assert_eq!(
+            expiration_addon(50_000),
+            18_000 + 652_363,
+            "5 gold: 108000 + 108000*(49900/9900)"
+        );
+        assert_eq!(
+            expiration_addon(500_000),
+            18_000 + 5_561_454,
+            "50 gold: the unclamped silver..gold lerp extrapolates past 1.0 (CoinLossRevengeSystem.cs:174)"
         );
         assert_eq!(expiration_addon(2_000_000), 18_000 + 432_000, "2 platinum");
     }
@@ -272,5 +290,11 @@ mod tests {
             m.hitbox(),
             [1000.0 - 1080.0, 2000.0 - 720.0, 2160.0, 1440.0]
         );
+        // Fractional spots truncate toward zero like `(int)(center - size/2)`
+        // (`Utils.cs:963`): 1000.75 - 1080 = -79.25 -> -79, 2000.75 - 720 =
+        // 1280.75 -> 1280.
+        let mut f = m.clone();
+        f.location = Vec2::new(1000.75, 2000.75);
+        assert_eq!(f.hitbox(), [-79.0, 1280.0, 2160.0, 1440.0]);
     }
 }
