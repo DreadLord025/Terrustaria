@@ -2340,13 +2340,21 @@ fn step_constant_lava_layer(
     // a01-s68-1 — the C# call is the Dungeon pass tail (`WorldGen.cs:14939`),
     // so the corridor draws continue that pass's `genRand`; `step_dungeon`
     // parked the advanced stream. A missing tail (a skipped Dungeon step)
-    // falls back to the seed-keyed `pass_rng` inside `lava_layer_caverer`.
+    // falls back to the fresh seed-keyed `pass_rng`, exactly as the other
+    // passes seed themselves (`WorldGenerator.cs:499`).
+    // f091/c3426 follow-up: `LavaLayerCaverer` reads `GenVars.waterLine`
+    // (`WorldGen.cs:74777-74779`), the Terrain step's post-walk value — feed
+    // `gv.water_line` instead of the legacy first-draw re-derivation.
+    let water_line = gv.water_line;
     match gv.dungeon_tail_rng.take() {
         Some(inner) => {
             let mut rng = super::noise::PassRng(inner);
-            wavy::lava_layer_caverer_from(world, &mut rng, streams, opts)
+            wavy::lava_layer_caverer_at(world, &mut rng, water_line, opts)
         }
-        None => wavy::lava_layer_caverer(world, streams, opts),
+        None => {
+            let mut rng = streams.pass_rng();
+            wavy::lava_layer_caverer_at(world, &mut rng, water_line, opts)
+        }
     }
 }
 
@@ -2458,10 +2466,61 @@ fn step_seed_finish(
     // surface conversions (`:607-637`), the coat/paint/rainbow block
     // (`:639-662`), then `DoWorldIsFrozenFinish` (`:667-670`).
     micro_surface::run_head(world, &mut fc_rng, opts);
+    // `WorldGen.cs:582-585`: `if (extraLiquid.Enabled) DoExtraLiquidFinish();`
+    // — dispatched between `DoSurfaceIsDesertFinish` (`:578-581`) and
+    // `DoSurfaceIsInSpace` (`:586-589`). `run_head` bundles those two arms in
+    // a foreign file, so the extra-liquid arm runs right after it (its draws
+    // still follow the desert finish; only the draw-free in-space wall sweep
+    // precedes it — see the c3339 note in the F162 report).
+    if opts
+        .micro_flags
+        .contains(crate::seeds::MicroSeedFlags::EXTRA_LIQUID)
+    {
+        do_extra_liquid_finish(world, gv, &mut fc_rng, opts);
+    }
     micro_finish::run_no_traps(world, &mut fc_rng, opts);
     micro_surface::run(world, &mut fc_rng, opts);
+    // `WorldGen.cs:622-625`: `if (noSurface.Enabled) DoNoSurface();` — after
+    // `DoStartInHardmode` (`:618-621`, the tail of `micro_surface::run`) and
+    // before the coat/paint block (`:626-641`). PARTIAL: the meteor loop is
+    // ported; `RandomizeWorldSpawn` is blocked (see the helper doc).
+    if opts
+        .micro_flags
+        .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+    {
+        do_no_surface(world, &mut fc_rng, opts);
+    }
+    // NOTE (c3339): `DoRandomSpawn` (`WorldGen.cs:642-645`) sits between
+    // `DoPaintEverythingNegative` (`:638-641`) and `DoRainbowStuff`
+    // (`:646-649`), which `micro_finish::run` bundles in a foreign file; it is
+    // additionally blocked on `RandomizeWorldSpawn` (see the F162 report).
     micro_finish::run(world, &mut fc_rng, opts);
+    // `WorldGen.cs:650-653`: `if (portalGunInChests.Enabled) DoPortalGunInChests();`
+    // — after `DoRainbowStuff` (`:646-649`) and before
+    // `DoWorldIsFrozenFinish` (`:654-657`).
+    if opts
+        .micro_flags
+        .contains(crate::seeds::MicroSeedFlags::PORTAL_GUN_IN_CHESTS)
+    {
+        do_portal_gun_in_chests(world, &mut fc_rng);
+    }
     micro_surface::frozen_finish(world, &mut fc_rng, opts);
+    // `WorldGen.cs:658-661`: `if (errorWorld.Enabled) DoErrorWorldFinish();`.
+    if opts
+        .micro_flags
+        .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD)
+    {
+        do_error_world_finish(world, &mut fc_rng, opts);
+    }
+    // NOTE (c3339): `teamBasedSpawns` (`WorldGen.cs:662-674`,
+    // `ExtraSpawnPointManager.GenerateExtraSpawns`, `ExtraSpawnPointManager.cs:91-113`)
+    // is not ported — it needs the `Utils.CheckForGoodTeleportationSpot`
+    // collision search and the `extra_spawn_points` ledger; see the F162 report.
+    // `WorldGen.cs:675-678`: `if (Variations.noSpiders) NPC.savedStylist = true;`
+    // (`noSpiders` = `noSpiderCaves && !manySpiderCaves`, `:218-228`).
+    if opts.micro_flags.no_spiders() {
+        world.saved_stylist = true;
+    }
     // `WorldGen.cs:679`: `FinalizeSecretSeeds` ends with an UNCONDITIONAL
     // `FinalSeedCleanup()` (a01-s23-1), called from the FinalCleanup body for
     // every world. It walks the map at a 5-tile margin and re-seats the cell
@@ -2494,6 +2553,445 @@ fn step_seed_finish(
         &mut fc_rng,
         opts.flags.contains(crate::seeds::SeedFlags::REMIX),
     );
+}
+
+/// `SecretSeed.DoExtraLiquidFinish` (`WorldGen.cs:1823-1863`): the extraLiquid
+/// finish — `Liquid.QuickWater(-2)` then the fullbright/underworld sweep.
+fn do_extra_liquid_finish(
+    world: &mut World,
+    gv: &GenVars,
+    rng: &mut Rng,
+    opts: &GenOptions,
+) {
+    use crate::seeds::SeedFlags;
+    if opts.flags.contains(SeedFlags::SKYBLOCK) {
+        return;
+    }
+    // `:1829-1832`: `Main.tileSolid[225] = true` around `Liquid.QuickWater(-2)`.
+    // The port's boot table already carries 225 solid (`Main.cs:10522`), so
+    // the save/restore pair is a no-op (the `spike_solid_tile` precedent).
+    // `Liquid.QuickWater(-2)`: the gen settle context arms the `SettleWaterAt`
+    // re-type (`Liquid.cs:178-192`), exactly like `settle_liquids` does.
+    let remix = opts.flags.contains(SeedFlags::REMIX);
+    {
+        let mut sys = crate::liquid::LiquidSystem::new(world);
+        sys.set_gen_settle_context(gv.water_line, gv.lava_line, remix);
+        sys.set_gen_shimmer_position(gv.shimmer_position);
+        sys.set_gen_dungeon_context(Some(super::settle_liquids::dungeon_context(world)));
+        sys.quick_water(world, &mut rng.0, -1, -1);
+    }
+    // `Liquid.cs:144-147`: `LiquidInteractionsCleanup` is
+    // `WorldGen.generatingWorld && !Main.skyblockWorld`-gated; this tail is a
+    // generation pass and the skyblock early-out returned above.
+    super::settle_liquids::liquid_interactions_cleanup(world);
+    let underworld_layer = world.height - 200; // Main.UnderworldLayer (`Main.cs:2790`)
+    let (width, height) = (world.width, world.height);
+    for i in 0..width {
+        for j in 0..height {
+            let idx = world.index(i, j);
+            let (kind, fullbright) = {
+                let t = &world.tiles[idx];
+                (t.kind, t.fullbright_block())
+            };
+            // `:1837-1840`: `if (type == 518) SquareTileFrame(i, j)` — framing
+            // rides the post-pipeline framer (generation has no live frame
+            // pass, the c3350 convention), so the call is a no-op here.
+            if fullbright {
+                // `:1841-1849`: clear the liquid, drop fullbright, and
+                // deactivate the 375/373/374/709 torch family.
+                let t = &mut world.tiles[idx];
+                t.liquid = 0;
+                t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+                if matches!(kind, 373 | 374 | 375 | 709) {
+                    t.flags &= !crate::tile::FLAG_ACTIVE;
+                }
+            }
+            if j >= underworld_layer {
+                // `:1852-1855` reads the liquid AFTER the fullbright clear
+                // above (which zeroes it), so re-read the cell's liquid.
+                let liquid = world.tiles[idx].liquid;
+                let t = &mut world.tiles[idx];
+                // `:1852-1855`: any underworld liquid becomes lava.
+                if liquid > 0 {
+                    t.set_liquid_kind(crate::tile::LiquidKind::Lava);
+                }
+                // `:1856-1859`: the 56/230/659 merge blocks deactivate.
+                if matches!(kind, 56 | 230 | 659) {
+                    t.flags &= !crate::tile::FLAG_ACTIVE;
+                }
+            }
+        }
+    }
+}
+
+/// `SecretSeed.DoNoSurface` (`WorldGen.cs:1025-1041`).
+///
+/// PARTIAL (c3339): the dispatch and the `4 * W/4200`
+/// `dropMeteor(spawnUnderGround: true)` loop are wired, but two cross-file
+/// gaps keep the arm from matching the C#:
+/// - the port's `meteor::drop_meteor` (`meteor.rs:335`) early-returns on
+///   `world.world_surface <= 50.0`, and a `noSurface` world publishes
+///   `world_surface = 25.0` — while C# takes its `isGeneratingOrLoadingWorld`
+///   branch (`WorldGen.cs:6186-6228`, no `isThereAWorldSurface` / ore-cap
+///   checks). The loop is inert until `meteor.rs` grows a generation entry;
+/// - the `RandomizeWorldSpawn()` tail (`:1035-1039`) needs
+///   `Utils.CheckForGoodTeleportationSpot` (`Utils.cs:518-649`, the
+///   collision-backed 5000-attempt search whose `Collision.*` helpers are not
+///   in tr-core), so it stays a documented gap (see the F162 report).
+fn do_no_surface(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
+    use crate::seeds::SeedFlags;
+    if opts.flags.contains(SeedFlags::SKYBLOCK) {
+        return;
+    }
+    // `:1029-1034`: `num = maxTilesX / 4200.0; num2 = (int)(4.0 * num);` and
+    // `dropMeteor(spawnUnderGround: true)` per iteration.
+    let count = (4.0 * (world.width as f64 / 4200.0)) as i32;
+    // During generation the C# `dropMeteor` takes the
+    // `isGeneratingOrLoadingWorld` branch (no player scan, no ore cap —
+    // `WorldGen.cs:6186-6228`); the port's entry still requires a player rect
+    // (`meteor.rs:340`), so hand it a 1px rect far outside any impact box
+    // with `ignore_players = true` (the `meteor.rs` FAR_PLAYER convention).
+    const FAR_PLAYER: [[f32; 4]; 1] = [[-100_000.0, -100_000.0, 1.0, 1.0]];
+    let spawn_x = world.spawn_x;
+    for _ in 0..count {
+        super::meteor::drop_meteor(
+            world,
+            spawn_x,
+            &mut rng.0,
+            &[],
+            &FAR_PLAYER,
+            true,
+            true,
+        );
+    }
+    // `:1035-1039`: `if (!remixWorldGen && !GenVars.worldSpawnHasBeenRandomized)
+    // { RandomizeWorldSpawn(); DoAdditionalChangesAroundSpawnIfNeeded(); }` —
+    // blocked on the unported `CheckForGoodTeleportationSpot` search above.
+}
+
+/// `SecretSeed.DoPortalGunInChests` (`WorldGen.cs:2991-3013`): walk
+/// `Main.chest` (stop at the first null, `:8000` cap); `Next(7) == 0` when
+/// slot 1 is stocked, then place Portal Gun 3384 into the first empty slot
+/// from index 1.
+fn do_portal_gun_in_chests(world: &mut World, rng: &mut Rng) {
+    use crate::save::ChestItem;
+    // `Chest.DefaultMaxItems = 40` (`Chest.cs:58`) — the `item.Length` the C#
+    // `chest.maxItems` uses for generated chests.
+    const MAX_ITEMS: usize = 40;
+    let n = world.chests.len().min(8000);
+    for i in 0..n {
+        // `:3000`: `genRand.Next(7)` is drawn for EVERY chest before the
+        // `|| chest.item[1].stack == 0` short-circuit.
+        let roll = rng.range(0, 7);
+        if roll != 0 {
+            continue;
+        }
+        if world.chests[i].slots.get(1).map_or(true, |s| s.stack == 0) {
+            continue;
+        }
+        // `:3004-3011`: first `stack == 0` slot in `1..maxItems`.
+        let slots = &mut world.chests[i].slots;
+        for j in 1..MAX_ITEMS {
+            if slots.get(j).map_or(true, |s| s.stack == 0) {
+                if slots.len() <= j {
+                    slots.resize(j + 1, ChestItem { stack: 0, kind: 0, prefix: 0 });
+                }
+                // `SetDefaults(3384)`: stack 1, no prefix.
+                slots[j] = ChestItem { stack: 1, kind: 3384, prefix: 0 };
+                break;
+            }
+        }
+    }
+}
+
+/// `ItemID.Sets.ErrorWorldChestSwapImmunity` (`ItemID.cs:1118`): the seven
+/// kinds `DoErrorWorldFinish`'s chest swap never picks (0 = an empty slot).
+fn error_world_chest_swap_immune(slot: Option<&crate::save::ChestItem>) -> bool {
+    let kind = slot.map_or(0, |s| s.kind);
+    matches!(kind, 0 | 1156 | 1571 | 1569 | 1260 | 1572 | 4607)
+}
+
+/// `SecretSeed.DoErrorWorldFinish` (`WorldGen.cs:1288-1546`): the error
+/// world's chest-item swap, tile sweep, wire reconnection and 379 liquid boxes.
+///
+/// Documented residuals (see the F162 report):
+/// - `errorWorldBalancedChests` (`:257-267`, `errorWorld && active >= 6`): the
+///   equal-`Item.rare` gate needs the item rarity table, which lives in
+///   tr-app's itemdata (not tr-core) — all draws run, the swap is skipped on
+///   such worlds until a cross-file rarity accessor exists.
+/// - `:1529-1545`: the town-NPC → Old-Man swap walks `Main.npc`, which is
+///   empty during generation (the port has no live NPC pool here) — no-op.
+fn do_error_world_finish(
+    world: &mut World,
+    rng: &mut Rng,
+    opts: &GenOptions,
+) {
+    use crate::seeds::MicroSeedFlags;
+    use crate::tile::{FLAG_ACTIVE, FLAG_FULLBRIGHT};
+    use crate::wiring::WireColor;
+    let micro = opts.micro_flags;
+    let adjust = |value: f64| super::seed_tails::error_world_adjustment(value, micro);
+
+    // --- the chest-item swap (`:1290-1330`) --------------------------------
+    let max_items = 40i32; // Chest.DefaultMaxItems (`Chest.cs:58`)
+    let chest_stocked = |world: &World, idx: i32| -> bool {
+        world
+            .chests
+            .get(idx as usize)
+            .is_some_and(|c| c.slots.first().is_some_and(|s| s.kind != 0))
+    };
+    let balanced = micro.contains(MicroSeedFlags::ERROR_WORLD)
+        && crate::seeds::active_secret_seed_count(micro) >= 6;
+    let swaps = world.width * 2;
+    for _ in 0..swaps {
+        // `:1293-1302`: first stocked chest, 100000-redraw budget (the
+        // post-decrement check returns after the redraw at budget 0).
+        let mut num2 = rng.range(0, 8000);
+        let mut budget = 100000i32;
+        while !chest_stocked(world, num2) {
+            num2 = rng.range(0, 8000);
+            if budget <= 0 {
+                return;
+            }
+            budget -= 1;
+        }
+        // `:1303-1312`: first non-immune slot, same 100000-redraw budget.
+        let mut num4 = rng.range(0, max_items) as usize;
+        let mut budget = 100000i32;
+        while error_world_chest_swap_immune(world.chests[num2 as usize].slots.get(num4)) {
+            num4 = rng.range(0, max_items) as usize;
+            if budget <= 0 {
+                return;
+            }
+            budget -= 1;
+        }
+        // `:1313-1322`: the partner chest — the C# `while` has no budget; if
+        // the ledger holds no stocked chest it would spin forever, so bail on
+        // a degenerate ledger (never hit on a generated world).
+        let mut num5 = rng.range(0, 8000);
+        let mut guard = 1_000_000i32;
+        while !chest_stocked(world, num5) {
+            guard -= 1;
+            if guard <= 0 {
+                return;
+            }
+            num5 = rng.range(0, 8000);
+        }
+        let mut num6 = rng.range(0, max_items) as usize;
+        while error_world_chest_swap_immune(world.chests[num5 as usize].slots.get(num6)) {
+            num6 = rng.range(0, max_items) as usize;
+        }
+        // `:1323-1329`: swap the two `Item`s (`Clone` + assign both ways).
+        if !balanced {
+            let (a, b) = (num2 as usize, num5 as usize);
+            let item_a = world.chests[a].slots[num4];
+            let item_b = world.chests[b].slots[num6];
+            world.chests[a].slots[num4] = item_b;
+            world.chests[b].slots[num6] = item_a;
+        }
+    }
+
+    // --- the tile sweep (`:1331-1406`) -------------------------------------
+    const MOSS_RECOLOR: [u16; 5] = [539, 536, 534, 625, 627]; // `:1342`
+    const FRAMED: [u16; 8] = [48, 232, 21, 467, 28, 639, 12, 484]; // `:1371`
+    const ABOVE_VETO: [u16; 9] = [237, 231, 355, 354, 26, 77, 642, 506, 377]; // `:1375`
+    let margin = 20i32;
+    let world_surface = world.world_surface;
+    let (width, height) = (world.width, world.height);
+    for j in margin..width - margin {
+        for k in margin..height - margin {
+            let idx = world.index(j, k);
+            let (mut kind, mut wall) = {
+                let t = &world.tiles[idx];
+                (t.kind, t.wall)
+            };
+            // `:1336-1339`: cracked bricks become invisible.
+            if td::SET_CRACKED_BRICKS.has(kind) {
+                world.set_invisible_block(j, k, true);
+            }
+            // `:1340-1343`: moss re-type (1/adj(5), 381 excluded).
+            if td::SET_CONVERSION_MOSS.has(kind) && kind != 381 && rng.range(0, adjust(5.0)) == 0 {
+                kind = MOSS_RECOLOR[rng.range(0, 5) as usize];
+                world.tiles[idx].kind = kind;
+            }
+            // `:1344-1347`: cloud wall 73 below the surface clears.
+            if (k as f64) > world_surface && wall == 73 {
+                wall = 0;
+                world.tiles[idx].wall = 0;
+            }
+            // `:1348-1358`: kind 501 — unbreakable becomes invisible,
+            // breakable deactivates.
+            if kind == 501 {
+                if !crate::edit::can_kill_tile(world, j, k, |_, _| false) {
+                    world.set_invisible_block(j, k, true);
+                } else {
+                    world.tiles[idx].flags &= !FLAG_ACTIVE;
+                }
+            }
+            // `:1359-1362`: wall 238 clears.
+            if wall == 238 {
+                wall = 0;
+                world.tiles[idx].wall = 0;
+            }
+            // `:1363-1366`: unwired kind 137 re-rolls frameX (Next(6) * 18).
+            if kind == 137 && !world.wires.get(j, k, WireColor::Red) {
+                world.tiles[idx].frame_x = (rng.range(0, 6) * 18) as i16;
+            }
+            // `:1367-1370`: kind 28 breaks 1/5.
+            if kind == 28 && rng.range(0, 5) == 0 {
+                world.tiles[idx].flags &= !FLAG_ACTIVE;
+            }
+            // `:1371-1374`: drawn-away framed furniture becomes invisible.
+            if rng.range(0, adjust(7.0)) == 0 && FRAMED.contains(&kind) {
+                world.set_invisible_block(j, k, true);
+            }
+            // `:1375-1385`: supported solid under a non-solid (veto list) may
+            // break (1/adj(15)).
+            if rng.range(0, adjust(15.0)) == 0
+                && micro_surface::solid_tile3(world, j, k)
+                && !world.frame_important.get(kind as usize).copied().unwrap_or(false)
+                && world.tile(j, k - 1).is_some_and(|a| a.active())
+                && !micro_surface::solid_tile3(world, j, k - 1)
+                && !world.tile(j, k - 1).is_some_and(|a| ABOVE_VETO.contains(&a.kind))
+            {
+                if crate::edit::can_kill_tile(world, j, k, |_, _| false) {
+                    world.tiles[idx].flags &= !FLAG_ACTIVE;
+                } else {
+                    world.set_invisible_block(j, k, true);
+                }
+            }
+            // `:1386-1405`: the five paint/coat/fullbright/invisible rolls —
+            // each runs for EVERY cell.
+            if rng.range(0, adjust(10000.0)) == 0 {
+                world.tiles[idx].set_paint(30);
+            }
+            if rng.range(0, adjust(10000.0)) == 0 {
+                world.set_wall_paint(j, k, 30);
+            }
+            if rng.range(0, adjust(50000.0)) == 0 {
+                world.tiles[idx].flags |= FLAG_FULLBRIGHT;
+            }
+            if rng.range(0, adjust(50000.0)) == 0 {
+                world.set_fullbright_wall(j, k, true);
+            }
+            if rng.range(0, adjust(250000.0)) == 0 {
+                world.set_invisible_block(j, k, true);
+            }
+        }
+    }
+
+    // --- the floating kind-137 wire reconnect (`:1408-1492`) ----------------
+    for l in margin..width - margin {
+        for m in margin..height - margin {
+            let idx = world.index(l, m);
+            {
+                let t = &world.tiles[idx];
+                if !t.active() || t.kind != 137 || world.wires.get(l, m, WireColor::Red) {
+                    continue;
+                }
+            }
+            // `:1417-1490`: expanding square rings n = 1..49; the first red
+            // wire found lays the L-path back to (l, m) (vertical-first when
+            // |dx| >= |dy|, `:1442`) and stops the scan.
+            'rings: for n in 1..50 {
+                for num8 in (l - n)..=(l + n) {
+                    for num9 in (m - n)..=(m + n) {
+                        if !super::temple::in_world(world, num8, num9, 0)
+                            || !world.wires.get(num8, num9, WireColor::Red)
+                        {
+                            continue;
+                        }
+                        let mut num10 = num8;
+                        let mut num11 = num9;
+                        if (num10 - l).abs() < (num11 - m).abs() {
+                            while num10 < l {
+                                num10 += 1;
+                                world.wires.set(num10, num11, WireColor::Red, true);
+                            }
+                            while num10 > l {
+                                num10 -= 1;
+                                world.wires.set(num10, num11, WireColor::Red, true);
+                            }
+                            while num11 < m {
+                                num11 += 1;
+                                world.wires.set(num10, num11, WireColor::Red, true);
+                            }
+                            while num11 > m {
+                                num11 -= 1;
+                                world.wires.set(num10, num11, WireColor::Red, true);
+                            }
+                        } else {
+                            while num11 < m {
+                                num11 += 1;
+                                world.wires.set(num10, num11, WireColor::Red, true);
+                            }
+                            while num11 > m {
+                                num11 -= 1;
+                                world.wires.set(num10, num11, WireColor::Red, true);
+                            }
+                            while num10 < l {
+                                num10 += 1;
+                                world.wires.set(num10, num11, WireColor::Red, true);
+                            }
+                            while num10 > l {
+                                num10 -= 1;
+                                world.wires.set(num10, num11, WireColor::Red, true);
+                            }
+                        }
+                        break 'rings;
+                    }
+                }
+            }
+        }
+    }
+
+    // --- the 379 liquid boxes (`:1493-1528`) --------------------------------
+    let boxes = width / 3 / adjust(1.0);
+    let surface_row = world.world_surface as i32;
+    for _ in 0..boxes {
+        let num13 = rng.range(50, width - 50);
+        let num14 = rng.range(surface_row, height - 50);
+        let cells = [
+            (num13, num14),
+            (num13 + 1, num14),
+            (num13, num14 + 1),
+            (num13 + 1, num14 + 1),
+        ];
+        if cells
+            .iter()
+            .any(|&(x, y)| world.tile(x, y).map_or(true, |t| t.active() || t.liquid != 0))
+        {
+            continue;
+        }
+        // `:1502`: `num15 = genRand.Next(4)` picks the liquid kind + paint.
+        let num15 = rng.range(0, 4);
+        let (kind, paint) = match num15 {
+            0 => (crate::tile::LiquidKind::Water, 9u8),
+            1 => (crate::tile::LiquidKind::Lava, 1),
+            2 => (crate::tile::LiquidKind::Honey, 2),
+            _ => (crate::tile::LiquidKind::Shimmer, 10),
+        };
+        for num16 in num13..=num13 + 1 {
+            for num17 in num14..=num14 + 1 {
+                let idx = world.index(num16, num17);
+                let t = &mut world.tiles[idx];
+                t.flags |= FLAG_ACTIVE;
+                t.kind = 379;
+                t.liquid = u8::MAX;
+                t.set_liquid_kind(kind);
+                t.set_paint(paint);
+            }
+        }
+    }
+
+    // `:1529-1532`: `if (worldIsInfected.Enabled || vampirism.Enabled) return;`
+    if micro.contains(MicroSeedFlags::WORLD_IS_INFECTED)
+        || micro.contains(MicroSeedFlags::VAMPIRISM)
+    {
+        return;
+    }
+    // `:1533-1545`: the town-NPC → Old-Man swap walks `Main.npc`, which is
+    // empty at generation time; the port has no live NPC pool here — no-op.
 }
 
 /// `WorldGen.cs:22473-22483`: the final whole-world `Liquid.LiquidCheck`
@@ -2549,7 +3047,11 @@ fn step_terrain_height_map(
     // `TerrainPass.cs:58`: `configuration.Get<int>("FlatBeachPadding")` — the
     // beach band's inland inset (a01-s01-4).
     let flat_beach_padding = _pass_config.get_f64("FlatBeachPadding").unwrap_or(0.0) as i32;
-    gv.map = Some(terrain::surface_height_map(
+    // f443/c3418 follow-up: the world-aware entry applies the noSurface flat
+    // map (`heights[x] = 25`, `TerrainPass.cs:79-84`); the flag-free wrapper
+    // stays for the one-shot callers.
+    gv.map = Some(terrain::surface_height_map_for_world(
+        _world,
         width,
         height,
         noise,
@@ -2803,10 +3305,10 @@ fn step_terrain_fill(
     // value — `(int)((num8 - worldSurface)/6)*6`, `num8` = the deepest column
     // rock line (`layers.rock_high`). Apply it BEFORE the water/lava draws
     // (`:214-215`), which read the overridden pair.
-    if opts
+    let no_surface = opts
         .micro_flags
-        .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
-    {
+        .contains(crate::seeds::MicroSeedFlags::NO_SURFACE);
+    if no_surface {
         layers.world_surface = 25.0;
         let num12 = ((layers.rock_high - layers.world_surface) / 6.0).floor() * 6.0;
         layers.rock_layer = layers.world_surface + num12;
@@ -2814,9 +3316,15 @@ fn step_terrain_fill(
     // `GenVars.worldSurface = num3` (`TerrainPass.cs:232`): the FINAL running
     // column value at the end of the height walk. The port's compact model
     // stores the same per-column row in `map.heights`; the last column is the
-    // running value the C# publishes. (Distinct from `Main.worldSurface` =
-    // `max + 25`, which stays `layers.world_surface`.)
-    let world_surface_running = map.heights.last().copied().unwrap_or(0) as f64;
+    // running value the C# publishes. Under `noSurface` the C# pins `num3 =
+    // 25.0` (`:79-84`) and skips every later surface offset (`:113-116`,
+    // `:132-148`), so `GenVars.worldSurface` is 25.0 (c3340). (Distinct from
+    // `Main.worldSurface` = `max + 25`, which stays `layers.world_surface`.)
+    let world_surface_running = if no_surface {
+        25.0
+    } else {
+        map.heights.last().copied().unwrap_or(0) as f64
+    };
     // `TerrainPass`'s water/lava lines (`TerrainPass.cs:214-215`):
     // `num13 = (int)(rockLayer + maxTilesY) / 2 + Next(-100, 20)` →
     // `GenVars.waterLine`, `lavaLine = num13 + Next(50, 80)`.
@@ -2910,6 +3418,7 @@ fn replay_terrain_walk(
 ) {
     use crate::seeds::{MicroSeedFlags as M, SeedFlags as SF};
     let no_surface = opts.micro_flags.contains(M::NO_SURFACE);
+    let surface_is_in_space = opts.micro_flags.contains(M::SURFACE_IS_IN_SPACE);
     let chaotic = opts.flags.contains(SF::DRUNK)
         || opts.flags.contains(SF::FOR_THE_WORTHY)
         || opts.flags.contains(SF::REMIX);
@@ -2949,7 +3458,12 @@ fn replay_terrain_walk(
         while rng.range(0, 3) == 0 {
             let _ = rng.range(-2, 3);
         }
-        if i == right_beach_start - flat_padding {
+        // `:190-194`: `if (surfaceIsInSpace && !noSurface) { FillColumn(i,
+        // num3 - H*0.08, num4); continue; }` — the space column `continue`s
+        // BEFORE the right-beach retarget below, so neither the Plateau
+        // retarget nor the `num2 = maxTilesX - i` countdown reset runs
+        // (c3341).
+        if !(surface_is_in_space && !no_surface) && i == right_beach_start - flat_padding {
             // `:196-204`: retarget to Plateau; `num2 = maxTilesX - i`.
             feature = 0;
             countdown = width - i;
@@ -3379,7 +3893,11 @@ fn step_mushroom(
 ) {
     // `WorldGen.cs:12599-12602`: the GlowingMushroomPatches head runs
     // `DoSurfaceIsDesert()` when `surfaceIsDesert` is on (a01-s18-6; the
-    // Final Cleanup head reruns it at `:22342`).
+    // Final Cleanup head reruns it at `:22342`). One pass = one `genRand`
+    // (`WorldGenerator.cs:499`): the desert head and the mushroom cluster loop
+    // share the SAME stream (c3342 — `Main.rand` is not re-seeded between the
+    // two calls in C#).
+    let mut rng = streams.pass_rng();
     if opts
         .micro_flags
         .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_DESERT)
@@ -3388,7 +3906,7 @@ fn step_mushroom(
         let active = crate::seeds::active_secret_seed_count(opts.micro_flags);
         micro_surface::surface_is_desert(
             world,
-            &mut streams.pass_rng(),
+            &mut rng,
             world_surface,
             opts.micro_flags,
             active,
@@ -3402,7 +3920,7 @@ fn step_mushroom(
         gv.layers().rock_layer,
         gv.layers().world_surface,
         gv.underground_desert,
-        &mut streams.pass_rng(),
+        &mut rng,
     );
 }
 
@@ -3746,14 +4264,21 @@ fn step_liquids(
     // (`WorldGen.cs:14607-14614`). Copy it out so `map_mut` can borrow `gv`.
     let tunnel_x = gv.tunnel_x.clone();
     let num_tunnels = gv.num_tunnels;
-    liquids::place_liquids(
+    // f001/c3277 follow-up: the faithful `Lakes` pass + `SonOfLakinater`
+    // replaces the old compact `place_liquids`; the split stream is the
+    // same fresh per-pass `genRand` (`WorldGenerator.cs:499`).
+    liquids::pass_lakes(
         world,
         &mut streams.pass_rng(),
-        gv.map_mut(),
         &layers,
         width,
         &tunnel_x,
         num_tunnels,
+        liquids::LakesAnchors {
+            m_cave_x: &gv.m_cave_x,
+            num_m_caves: gv.num_m_caves,
+            underground_desert: gv.underground_desert,
+        },
     );
 }
 
@@ -3871,6 +4396,36 @@ fn step_dungeon(
         ),
         None => dungeon::generate_dungeon(world, dungeon_x, entrance_surface_row, &mut hall),
     };
+    // `WorldGen.cs:14883-14935` (c3344): on a `dualDungeons` world every
+    // remaining dungeon runs after dungeon 0 on the SAME `genRand` stream.
+    // `SetupDungeonData(0, clearOld: true)` + `SetupDungeonDataVariables(0)`
+    // are the `gv.dungeon_setup` consumed above; dungeon 1's setup was rolled
+    // by the Dunes head (`gv.dual_dungeons.setups[1]`, `WorldGen.cs:11556-11558`)
+    // and its column is the Reset draw (`dungeons[1].dungeon_location`). The
+    // per-dungeon start-row search (`:14889-14923`) and `MakeDungeon`
+    // (`:14932`, `DungeonCrawler.cs:342` continuing `genRand`) ride the same
+    // `hall` stream; the `.wld` entrance anchor stays dungeon 0's (the C#
+    // `UpdateWorld` scan stamps the first open dungeon tile).
+    if let Some(dual) = gv.dual_dungeons.clone() {
+        for i in 1..dual.setups.len() {
+            let Some(d) = dual.dungeons.get(i) else {
+                continue;
+            };
+            let loc = d.dungeon_location;
+            if loc < 0 || loc >= world.width {
+                continue;
+            }
+            let surface_row = gv.map().heights[loc as usize];
+            let _ = dungeon::generate_dungeon_with_setup(
+                world,
+                loc,
+                surface_row,
+                &mut hall,
+                &dual.setups[i],
+                streams.chest_stock.as_deref_mut(),
+            );
+        }
+    }
     // W4-f45: the dungeon anchor the `.wld` flags block carries
     // (`Main.dungeonX/dungeonY`, `WorldFile.cs:1279-1280`). The C# stamps the
     // first open dungeon tile the `UpdateWorld` scan finds
@@ -4850,7 +5405,10 @@ fn step_campsites(
         .micro_biomes_rng
         .take()
         .unwrap_or_else(|| streams.pass_rng());
-    mini_biomes::pass_campsites(world, &mut rng);
+    // f002/c3305 follow-up: CampsiteBiome checks `structures.CanPlace` and
+    // registers `AddProtectedStructure(..., 4)` (`CampsiteBiome.cs:20,114`)
+    // against the shared `GenVars.structures` protected list.
+    mini_biomes::pass_campsites_protected(world, &mut gv.protected_structures, &mut rng);
     gv.micro_biomes_rng = Some(rng);
 }
 
@@ -4969,7 +5527,16 @@ fn step_spike_pits(
             .flags
             .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
     {
-        mini_biomes::pass_spike_pits(world, gv.spans(), gv.layers().rock_layer, &mut rng);
+        // f158/c3307 follow-up: `SpikePitBiome.Place` checks
+        // `structures.CanPlace(bounds, 2)` and registers
+        // `AddProtectedStructure(bounds, 2)` (`SpikePitBiome.cs:46,54`).
+        mini_biomes::pass_spike_pits_protected(
+            world,
+            gv.spans(),
+            gv.layers().rock_layer,
+            &mut gv.protected_structures,
+            &mut rng,
+        );
     }
     gv.shell_piles_rng = Some(rng);
 }
@@ -5307,12 +5874,20 @@ fn step_sword_shrines(
         .micro_biomes_rng
         .take()
         .unwrap_or_else(|| streams.pass_rng());
-    let map = gv.map();
-    mini_biomes::pass_sword_shrines(
+    // f158/c3308 follow-up: `EnchantedSwordBiome` checks and registers against
+    // the shared protected list (`EnchantedSwordBiome.cs:76,81,110`). Copy the
+    // map fields out so `gv.protected_structures` can be borrowed mutably.
+    let (heights, rock_layer, desert) = {
+        let map = gv.map();
+        let rock_layer = gv.layers().rock_layer;
+        (map.heights.clone(), rock_layer, (map.desert_start, map.desert_end))
+    };
+    mini_biomes::pass_sword_shrines_protected(
         world,
-        &map.heights,
-        gv.layers().rock_layer,
-        (map.desert_start, map.desert_end),
+        &heights,
+        rock_layer,
+        desert,
+        &mut gv.protected_structures,
         &mut rng,
     );
     gv.micro_biomes_rng = Some(rng);
@@ -11112,5 +11687,319 @@ mod tests {
         assert!(world.skyblock_no_hellstone);
         assert!(world.skyblock_no_fossils);
         assert!(world.skyblock_no_life_crystals);
+    }
+
+    /// c3340 + c3418 wiring: under `NO_SURFACE` the height map is the flat
+    /// row 25 (`TerrainPass.cs:79-84`) and `GenVars.worldSurface = num3` is
+    /// pinned to 25.0 (`:113-116`, `:232`); the classic world publishes the
+    /// walk's last column as before.
+    #[test]
+    fn c3340_no_surface_publishes_world_surface_25() {
+        use crate::seeds::{MicroSeedFlags as M, SeedFlags as SF};
+        let noise = Noise { seed: 7 };
+        let config = WorldGenConfig::parse();
+        let terrain_cfg = config.pass("Terrain");
+        let run = |micro: M| {
+            let mut world = World::new("t".into(), 200, 200);
+            world.micro_seeds = micro;
+            let opts = GenOptions {
+                width: 200,
+                height: 200,
+                seed: 7,
+                flags: SF::from(SF::NO_TRAPS),
+                micro_flags: micro,
+                ..Default::default()
+            };
+            let mut gv = GenVars::default();
+            gv.left_beach_end = 20;
+            gv.right_beach_start = 180;
+            let mut streams = Streams::new(7);
+            step_terrain_height_map(&mut world, &mut gv, &mut streams, &opts, &noise, &terrain_cfg);
+            step_terrain_fill(&mut world, &mut gv, &mut streams, &opts, &noise, &terrain_cfg);
+            (world, gv)
+        };
+        let (world, gv) = run(M::from_sum(M::NO_SURFACE));
+        assert!(
+            gv.map().heights.iter().all(|&h| h == 25),
+            "the noSurface height map is flat 25 (c3418)"
+        );
+        assert_eq!(gv.world_surface_running, 25.0);
+        assert_eq!(gv.layers().world_surface, 25.0);
+        assert_eq!(world.world_surface, 25.0);
+        // Classic control: the running surface is the last height column.
+        let (_world, gv) = run(M::none());
+        assert_ne!(gv.world_surface_running, 25.0);
+        assert_eq!(
+            gv.world_surface_running,
+            *gv.map().heights.last().unwrap() as f64
+        );
+    }
+
+    /// c3341: `TerrainPass.cs:190-194` — a `surfaceIsInSpace` world (without
+    /// `noSurface`) `continue`s before the right-beach retarget
+    /// (`:196-204`), so the replay skips the Plateau retarget and the
+    /// `maxTilesX - i` countdown reset.
+    #[test]
+    fn c3341_space_world_skips_the_right_beach_retarget() {
+        use crate::seeds::MicroSeedFlags as M;
+        let space = GenOptions {
+            micro_flags: M::from_sum(M::SURFACE_IS_IN_SPACE),
+            ..Default::default()
+        };
+        let classic = GenOptions::default();
+        let mut a = Rng::from_seed(42);
+        replay_terrain_walk(&mut a, 300, 10, 260, 0, &space);
+        let mut b = Rng::from_seed(42);
+        replay_terrain_walk(&mut b, 300, 10, 260, 0, &classic);
+        assert_ne!(a.peek(), b.peek(), "the space arm must skip the retarget");
+        // The C# walk mirror (`TerrainPass.cs:88-205`) with the space
+        // `continue` at `:190-194`.
+        let mut m = Rng::from_seed(42);
+        let mut feature = 0u8;
+        let mut countdown = 10i32; // leftBeachEnd + FlatBeachPadding
+        let w = 300.0f64;
+        for i in 0..300 {
+            if countdown <= 0 {
+                feature = m.range(0, 5) as u8;
+                countdown = m.range(5, 40);
+                if feature == 0 {
+                    countdown *= (m.range(5, 30) as f64 * 0.2) as i32;
+                }
+            }
+            countdown -= 1;
+            let x = i as f64;
+            if x > w * 0.45 && x < w * 0.55 && (feature == 3 || feature == 4) {
+                feature = m.range(0, 3) as u8;
+            }
+            if x > w * 0.48 && x < w * 0.52 {
+                feature = 0;
+            }
+            // `:113-116` runs for the space world (only noSurface skips it);
+            // the world is not chaotic, so the plain offset helper draws.
+            plain_surface_offset(&mut m, feature);
+            while m.range(0, 3) == 0 {
+                let _ = m.range(-2, 3);
+            }
+            // `:190-194` continue — never reaches the `:196-204` retarget.
+        }
+        assert_eq!(a.peek(), m.peek(), "replay matches the C# space schedule");
+    }
+
+    /// c3342: one C# pass = one `genRand` (`WorldGenerator.cs:499`) — the
+    /// `GlowingMushroomPatches` desert head and the mushroom cluster loop share
+    /// the same `pass_rng` stream.
+    #[test]
+    fn c3342_mushroom_shares_one_stream_with_the_desert_head() {
+        use crate::seeds::MicroSeedFlags as M;
+        let micro = M::from_sum(M::SURFACE_IS_DESERT);
+        let opts = GenOptions { micro_flags: micro, ..Default::default() };
+        let layers = Layers {
+            avg_surface: 100.0,
+            world_surface: 100.0,
+            rock_layer: 150.0,
+            hell_top: 250,
+            surface_low: 100.0,
+            surface_high: 100.0,
+            rock_low: 150.0,
+            rock_high: 150.0,
+        };
+        let spans = BiomeSpans { jungle_start: 0, jungle_end: 0, dungeon_x: 300 };
+        // Reference: the C# shared-stream sequence on one `Rng`.
+        let mut a = World::new("m".into(), 400, 400);
+        let mut shared = Rng::from_seed(7);
+        micro_surface::surface_is_desert(&mut a, &mut shared, 100.0, micro, 1);
+        biomes::pass_mushroom(&mut a, &spans, 150.0, 100.0, None, &mut shared);
+        // The step under test.
+        let mut b = World::new("m".into(), 400, 400);
+        let mut gv = GenVars::default();
+        gv.layers = Some(layers);
+        gv.spans = Some(spans);
+        let mut streams = Streams::new(7);
+        let noise = Noise { seed: 7 };
+        let config = WorldGenConfig::parse();
+        let rc = config.pass("Mushroom Patches");
+        step_mushroom(&mut b, &mut gv, &mut streams, &opts, &noise, &rc);
+        assert_eq!(a.tiles, b.tiles, "the step must thread one pass_rng");
+    }
+
+    /// c3344: a `dualDungeons` world generates the second dungeon after
+    /// dungeon 0 (`WorldGen.cs:14883-14935`); the step used to run only
+    /// dungeon 0.
+    #[test]
+    fn c3344_step_dungeon_generates_the_second_dual_dungeon() {
+        use crate::seeds::{MicroSeedFlags as M, SeedFlags as SF};
+        let width = 2000;
+        let height = 600;
+        let flat = || {
+            let mut w = World::new("d".into(), width, height);
+            for y in 300..height {
+                for x in 0..width {
+                    let idx = w.index(x, y);
+                    w.tiles[idx].kind = 1;
+                    w.tiles[idx].flags |= crate::tile::FLAG_ACTIVE;
+                    if y > 302 {
+                        w.tiles[idx].wall = 1;
+                    }
+                }
+            }
+            w.world_surface = 300.0;
+            w.rock_layer = 420.0;
+            w
+        };
+        let make_gv = || {
+            let mut gv = GenVars::default();
+            gv.map = Some(SurfaceMap {
+                heights: vec![300; width as usize],
+                spawn_center: width / 2,
+                desert_enabled: false,
+                desert_start: 0,
+                desert_end: 0,
+                lake_center: width / 2,
+                lake_half: 0,
+                lake_level: 300,
+                left_beach_end: 0,
+                right_beach_start: width,
+                sea_level: 100,
+            });
+            gv.spans = Some(BiomeSpans { jungle_start: 0, jungle_end: 0, dungeon_x: 1500 });
+            gv
+        };
+        let micro = M::from_sum(M::DUAL_DUNGEONS);
+        let mut setup_rng = Rng::from_seed(11);
+        let dual = super::super::dungeon_genvars::setup_dual_dungeons(
+            &mut setup_rng,
+            SF::none(),
+            micro,
+            false,
+            width,
+            height,
+            300.0,
+            300.0,
+            1500,
+            500,
+        );
+        let noise = Noise { seed: 7 };
+        let config = WorldGenConfig::parse();
+        let dungeon_cfg = config.pass("Dungeon");
+        // Dungeon 0 only (classic control, same seed / setup).
+        let mut single = flat();
+        let mut gv_single = make_gv();
+        gv_single.dungeon_setup = dual.setups.first().copied();
+        let opts_single = GenOptions {
+            flags: SF::none(),
+            micro_flags: M::none(),
+            ..Default::default()
+        };
+        let mut streams = Streams::new(7);
+        step_dungeon(&mut single, &mut gv_single, &mut streams, &opts_single, &noise, &dungeon_cfg);
+        // Dual world: dungeon 0 + dungeon 1.
+        let mut both = flat();
+        both.micro_seeds = micro;
+        let mut gv_both = make_gv();
+        gv_both.dungeon_setup = dual.setups.first().copied();
+        gv_both.dual_dungeons = Some(dual);
+        let opts_dual = GenOptions { micro_flags: micro, ..Default::default() };
+        let mut streams2 = Streams::new(7);
+        step_dungeon(&mut both, &mut gv_both, &mut streams2, &opts_dual, &noise, &dungeon_cfg);
+        let active = |w: &World| w.tiles.iter().filter(|t| t.active()).count();
+        assert!(
+            active(&both) > active(&single) + 500,
+            "the second dual dungeon adds tiles ({} vs {})",
+            active(&both),
+            active(&single)
+        );
+    }
+
+    /// c3339: `DoPortalGunInChests` (`WorldGen.cs:2991-3013`) — `Next(7) == 0`
+    /// when slot 1 is stocked places Portal Gun 3384 into the first empty slot
+    /// from index 1.
+    #[test]
+    fn c3339_portal_gun_in_chests_places_3384() {
+        use crate::save::{ChestItem, ChestRecord};
+        let seed = (0..1000u64)
+            .find(|&s| {
+                let mut probe = Rng::from_seed(s);
+                probe.range(0, 7) == 0
+            })
+            .expect("a seed with Next(7) == 0");
+        let mut world = World::new("pg".into(), 40, 40);
+        let item = |stack, kind| ChestItem { stack, kind, prefix: 0 };
+        world.chests.push(ChestRecord {
+            x: 10,
+            y: 10,
+            name: "a".into(),
+            // slot 1 stocked; slot 2 is the first empty slot.
+            slots: vec![item(1, 10), item(1, 5), item(0, 0), item(3, 20)],
+        });
+        // A chest without slot 1 is skipped (still draws Next(7)).
+        world.chests.push(ChestRecord { x: 12, y: 10, name: "b".into(), slots: vec![item(1, 10)] });
+        do_portal_gun_in_chests(&mut world, &mut Rng::from_seed(seed));
+        assert_eq!(world.chests[0].slots[2], item(1, 3384));
+        assert_eq!(world.chests[0].slots[3], item(3, 20));
+        assert_eq!(world.chests[1].slots.len(), 1, "slot-1-empty chest untouched");
+    }
+
+    /// c3339: `Variations.noSpiders` (`WorldGen.cs:675-678`) sets
+    /// `NPC.savedStylist = true` at the `FinalizeSecretSeeds` tail.
+    #[test]
+    fn c3339_no_spiders_sets_saved_stylist() {
+        use crate::seeds::MicroSeedFlags as M;
+        let micro = M::from_sum(M::NO_SPIDER_CAVES);
+        let mut world = World::new("ns".into(), 40, 40);
+        world.micro_seeds = micro;
+        let opts = GenOptions { width: 40, height: 40, seed: 7, micro_flags: micro, ..Default::default() };
+        let mut gv = GenVars::default();
+        let mut streams = Streams::new(7);
+        let noise = Noise { seed: 7 };
+        let config = WorldGenConfig::parse();
+        let rc = config.pass("seed finish");
+        assert!(!world.saved_stylist);
+        step_seed_finish(&mut world, &mut gv, &mut streams, &opts, &noise, &rc);
+        assert!(world.saved_stylist, "noSpiders saves the Stylist");
+    }
+
+    /// c3339: `DoExtraLiquidFinish` (`WorldGen.cs:1823-1863`) — fullbright
+    /// cells clear liquid / deactivate the 373/374/375/709 family, and
+    /// underworld liquids become lava with the 56/230/659 blocks deactivated.
+    #[test]
+    fn c3339_extra_liquid_finish_sweeps_fullbright_and_underworld() {
+        use crate::seeds::MicroSeedFlags as M;
+        use crate::tile::LiquidKind;
+        let mut world = World::new("el".into(), 40, 260);
+        // Fullbright kind 373 with liquid at (10, 10).
+        let i = world.index(10, 10);
+        world.tiles[i].kind = 373;
+        world.tiles[i].flags |= crate::tile::FLAG_ACTIVE | crate::tile::FLAG_FULLBRIGHT;
+        world.tiles[i].liquid = 255;
+        // An enclosed water cup below the underworld layer (60) at (5, 70).
+        for &(x, y) in &[(4, 70), (6, 70), (5, 71), (4, 69), (5, 69), (6, 69)] {
+            let j = world.index(x, y);
+            world.tiles[j].kind = 1;
+            world.tiles[j].flags |= crate::tile::FLAG_ACTIVE;
+        }
+        let w = world.index(5, 70);
+        world.tiles[w].liquid = 200;
+        world.tiles[w].set_liquid_kind(LiquidKind::Water);
+        // A 56 block below the underworld layer at (6, 70) is deactivated.
+        let b56 = world.index(6, 70);
+        world.tiles[b56].kind = 56;
+        let opts = GenOptions {
+            micro_flags: M::from_sum(M::EXTRA_LIQUID),
+            ..Default::default()
+        };
+        let mut gv = GenVars::default();
+        gv.water_line = 100;
+        gv.lava_line = 150;
+        do_extra_liquid_finish(&mut world, &gv, &mut Rng::from_seed(3), &opts);
+        let t = world.tiles[i];
+        assert!(!t.active(), "fullbright 373 deactivates");
+        assert!(!t.fullbright_block());
+        assert_eq!(t.liquid, 0);
+        assert_eq!(
+            world.tiles[w].liquid_kind(),
+            LiquidKind::Lava,
+            "underworld liquid becomes lava"
+        );
+        assert!(!world.tiles[b56].active(), "underworld 56 deactivates");
     }
 }
