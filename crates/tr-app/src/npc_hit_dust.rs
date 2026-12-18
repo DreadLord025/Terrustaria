@@ -2539,6 +2539,32 @@ mod tests {
         assert_eq!(dust.slots(), twin.slots());
     }
 
+    /// S12 c1185 — the Slimeling's `SetDefaultsFromNetId` case -1
+    /// (`NPC.cs:7695-7703` -> `SetDefaults_ForNetId(81, ..., 0.6f)`) writes
+    /// no `color`, so the `SetDefaults` head's `color = default`
+    /// (0, 0, 0, 0) (`NPC.cs:8566`) stands and `hit_color` yields
+    /// `Color::default()` (the old `[255, 255, 255, 255]` row is gone in
+    /// `npc/data.rs:166-178`). The live runtime tint (paint / `ai[1]`
+    /// morph, `NPC.cs:61281-61385`) still overrides the variant row.
+    #[test]
+    fn w4_g62_the_slimeling_hit_tint_is_the_default_transparent_black() {
+        let mut n = Npc::new(NpcKind::Slime, 100.0, 100.0, 1, 0.0);
+        n.slime = SlimeVariant::Slimeling;
+        n.hp = 40;
+        n.max_hp = 40;
+        let s = HitDustSnapshot::capture(&n, 5, 1);
+        assert_eq!(s.color, Color::default(), "case -1 leaves color default");
+        // The runtime colour (`this.color`) wins when it is non-default.
+        n.color = [12, 34, 56, 78];
+        let s = HitDustSnapshot::capture(&n, 5, 1);
+        assert_eq!(s.color, Color::new(12, 34, 56, 78), "the live tint wins");
+        // A plain Blue Slime keeps its SetDefaults row.
+        let mut blue = Npc::new(NpcKind::Slime, 100.0, 100.0, 1, 0.0);
+        blue.slime = SlimeVariant::Blue;
+        let sb = HitDustSnapshot::capture(&blue, 5, 1);
+        assert_eq!(sb.color, Color::new(0, 80, 255, 100));
+    }
+
     /// W4-g62 — the zombie group's tail draws (`NPC.cs:86945-86966`):
     /// the 186 gore gate consumes exactly ONE Next(5) after the dust
     /// loop; on ==0 the body 242 spawns (batch 35 — the f5 hand-off),

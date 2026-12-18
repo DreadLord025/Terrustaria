@@ -83,11 +83,17 @@
 //!   [`HitEffectOutcome::daybreak_add_buff`] — the caller applies it.
 //! * The 686 `Transform(680)` + `unlockedSlimePurpleSpawn`
 //!   (`:82771-82783`): the position write (`Bottom + (0,48)`) runs here;
-//!   the transform rides the existing `wants_transform` seam
-//!   (`npc.rs:1779`) and the unlock flag is RETURNED
-//!   ([`HitEffectOutcome::unlock_slime_purple`]) — the port's `World`
-//!   carries the sibling flags (`unlocked_slime_red_spawn`,
-//!   `world_sim/editing.rs:2933`).
+//!   the transform is RETURNED as [`HitEffectOutcome::transform_to`] (a
+//!   dead clone's `wants_transform` is never drained — S12 c1188) and the
+//!   unlock flag as [`HitEffectOutcome::unlock_slime_purple`] — the
+//!   port's `World` carries the sibling flags (`unlocked_slime_red_spawn`,
+//!   `world_sim/editing.rs:2933`). The caller applies the transform.
+//! * The 594 burst (`:82792-82819`): the aiStyle-113 pop calls HitEffect
+//!   inline (`NPC.cs:48527` / `:48638`) and the port's
+//!   `npc_ai_style113::pop` already pays the identical burst there; the
+//!   canonical arm skips its copy when the pop marker
+//!   (`Npc::balloon_pop_rewind`) is set, so the burst runs ONCE (S12
+//!   c1188). A strike-kill still pays it here.
 //! * The 594 `AI_113_WindyBalloon_GetSlaveNPC` tail (`:82813-82819`):
 //!   the roster probe is the wiring wave's; RETURNED as
 //!   [`HitEffectOutcome::windy_balloon_slave_release`].
@@ -254,6 +260,16 @@ pub struct HitEffectOutcome {
     /// caller raises the World flag (the `unlocked_slime_red_spawn`
     /// precedent, `world_sim/editing.rs:2933`).
     pub unlock_slime_purple: bool,
+    /// The 686 HitEffect's `Transform(680)` (`NPC.cs:82773-82774`):
+    /// `Some((new_type, x, y))` with the anchored top-left the C# hands
+    /// `Transform` (`position = Bottom + (0,48)`, already written into the
+    /// `npc` passed to [`hit_effect_tail`]). The batch death caller runs on
+    /// a dead clone that is dropped after the pass, so a `wants_transform`
+    /// write on it would never drain — the request is returned instead
+    /// (S12 c1188). The caller applies `Transform(680)` with its
+    /// withReposition semantics and the town unique-data/achievement side
+    /// effects (`NPC.cs:82064-82124`).
+    pub transform_to: Option<(i32, f32, f32)>,
     /// The 594 slave release (`:82813-82819`): the caller resolves
     /// `AI_113_WindyBalloon_GetSlaveNPC()` and, when found, zeroes its
     /// `ai[0]`, lifts `position.Y` by 10 and flags `netUpdate`.
@@ -621,10 +637,12 @@ pub fn hit_effect_tail(
     if npc_type == 686 && npc.hp <= 0 {
         queen_burst(npc, 1143, gore, rng, world);
         // `:82773-82774` — `position = Bottom + (0,48)` then Transform(680).
+        // The request is RETURNED: the batch caller runs on a dead clone
+        // (a `wants_transform` write here would never drain — S12 c1188).
         let b = bottom(npc);
         npc.x = b.x;
         npc.y = b.y + 48.0;
-        npc.wants_transform = Some(680);
+        outcome.transform_to = Some((680, npc.x, npc.y));
         // `:82775-82782` — the unlock lives inside
         // `if (!NPC.unlockedSlimePurpleSpawn)`; only report the write when
         // the World flag is still down (the caller raises it).
@@ -634,9 +652,17 @@ pub fn hit_effect_tail(
     }
     // `:82792-82820` — the Windy Balloon 594 (sites 19-22).
     if npc_type == 594 && npc.hp <= 0 {
-        // `:82794-82795` — `1125 + (int)(ai[2] - 1) * 3`.
-        let base = 1125 + (npc.ai[2] - 1.0) as i32 * 3;
-        queen_burst(npc, base, gore, rng, world);
+        // The aiStyle-113 pop calls HitEffect INLINE (`NPC.cs:48527` /
+        // `:48638`) and `npc.rs::ai_113_balloon`'s pop already paid the
+        // identical 594 burst at the pop turn; `balloon_pop_rewind` is the
+        // pop's marker (`npc.rs:5301`), so skip the canonical copy there
+        // and keep the burst to ONE per pop (S12 c1188). A strike-kill
+        // carries no pop mark and still pays it here.
+        if npc.balloon_pop_rewind.is_none() {
+            // `:82794-82795` — `1125 + (int)(ai[2] - 1) * 3`.
+            let base = 1125 + (npc.ai[2] - 1.0) as i32 * 3;
+            queen_burst(npc, base, gore, rng, world);
+        }
         outcome.windy_balloon_slave_release = true;
     }
     // `:82899-82925` — the Deerclops 668 death (sites 23-29).
@@ -836,11 +862,58 @@ mod tests {
             &mut gore, &mut dust, &ctx(), &mut rng, &w,
         );
         assert!(out.unlock_slime_purple);
-        assert_eq!(n.wants_transform, Some(680));
+        // S12 c1188 — the Transform(680) request is an OUTCOME, not a
+        // dead-clone `wants_transform` write.
+        assert_eq!(out.transform_to, Some((680, 120.0, 188.0)));
+        assert_eq!(n.wants_transform, None, "no dead-clone request");
         assert!(out.daybreak_add_buff.is_none());
         assert!(!out.windy_balloon_slave_release);
         // position = Bottom + (0,48): Bottom = (120,140) → (120,188).
         assert_eq!((n.x, n.y), (120.0, 188.0));
+    }
+
+    /// S12 c1188 — the 594 Windy Balloon burst runs ONCE: after an
+    /// aiStyle-113 pop (the `balloon_pop_rewind` marker) the inline
+    /// `balloon_hit_effect` already paid it (`NPC.cs:48527` / `:48638`),
+    /// so the canonical arm only reports the slave release; a strike-kill
+    /// (no pop mark) still pays the 3 colour gores + the 1146 crystal.
+    #[test]
+    fn w4_d55_the_594_arm_skips_the_burst_after_an_ai_pop() {
+        let w = air();
+        let mut dust = DustPool::new();
+        let inputs = HitEffectInputs::default();
+        // AI pop: the marker is set → no gores, no draws, release reported.
+        let mut n = boss(100.0, 100.0, 40.0, 40.0);
+        n.balloon_pop_rewind = Some(9.0);
+        n.ai[2] = 2.0;
+        let mut gore = GorePool::new();
+        let mut rng = UnifiedRandom::new(5);
+        let twin = UnifiedRandom::new(5);
+        let out = hit_effect(
+            &mut n, 594, &inputs, 1, 10.0,
+            &mut gore, &mut dust, &ctx(), &mut rng, &w,
+        );
+        assert_eq!(rng.peek(), twin.peek(), "the pop already drew the burst");
+        assert!(gore.slots().iter().all(|g| !g.active), "no double gores");
+        assert!(out.windy_balloon_slave_release);
+        // Strike-kill: no pop mark → the canonical arm pays the 4 gores
+        // (1125 + (2-1)*3 + Next(3) = 1128..1130, then the 1146 crystal).
+        let mut n = boss(100.0, 100.0, 40.0, 40.0);
+        n.ai[2] = 2.0;
+        let mut gore = GorePool::new();
+        let mut rng = UnifiedRandom::new(5);
+        let out = hit_effect(
+            &mut n, 594, &inputs, 1, 10.0,
+            &mut gore, &mut dust, &ctx(), &mut rng, &w,
+        );
+        let active = gore.slots()[..4].iter().filter(|g| g.active).count();
+        assert_eq!(active, 4, "the 594 burst (3 colour + crystal)");
+        for g in &gore.slots()[..3] {
+            assert!((1128..=1130).contains(&g.gore_type), "type {}", g.gore_type);
+        }
+        assert_eq!(gore.slots()[3].gore_type, 1146);
+        assert_ne!(rng.peek(), twin.peek(), "the strike-kill paid the draws");
+        assert!(out.windy_balloon_slave_release);
     }
 
     /// `NPC.cs:6744-6754` - the shimmer gate: variation 1 AND the

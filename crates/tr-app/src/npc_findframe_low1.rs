@@ -34,9 +34,13 @@
 //!
 //! Deliberate skips (recorded in docs/ANALYSIS.md "W4-d44 FindFrame
 //! low-band slice 1"):
-//! * the humanoid town group's `ai[0]` sit/talk/attack pose zones
-//!   (`NPC.cs:68662-69488`) — the port's town machines do not model them
-//!   yet (the `npc.rs::humanoid_town_frame` precedent); the Old Man's
+//! * the Old Man's town `ai[0]` pose chain (`NPC.cs:69541-70398`) IS
+//!   carried through `npc_findframe_mid1::humanoid_town_pose` (23, 20-22,
+//!   2, 11's deterministic prefix, 5, 7/19; `num60` = npcFrameCount[37] -
+//!   AttackFrameCount[37] = 21, `NPCID.cs:4839`), so the sit/talk rows
+//!   16..20 are reachable; the talk/attack byte-blocks outside the helper
+//!   (`CanTalk` 3/4/16/17, 6, 9, 10, 12-15, 18, 24/25, 1001) and the 11
+//!   arm's dust/gore/`Next(20)` RNG sub-block stay skipped; the Old Man's
 //!   walk band's `ExtraFramesCount[37]` = 5 wrap (`NPCID.cs:4837`) IS
 //!   carried (37 is town-like: `townNPC = true`, `NPC.cs:9239`);
 //! * the floater group's type-60 flame dust (`:74839-74843`) and the
@@ -206,34 +210,48 @@ impl Default for FrameInput {
 pub fn find_frame_low1(kind: FindFrameLow1Kind, s: &mut FrameState, i: &FrameInput) {
     let count = kind.frame_count();
     match kind {
-        // `case 37` (`NPC.cs:68553` in the humanoid town case list,
-        // `:68634-69655`): the Old Man is town-like (`townNPC = true`,
+        // `case 37` (`NPC.cs:69432` in the humanoid town case list,
+        // `:69513-70570`): the Old Man is town-like (`townNPC = true`,
         // `:9239`), so `num57 = ExtraFramesCount[37]` = 5
         // (`NPCID.cs:4837`) — the walk band wraps at row 21 - 5 = 16
         // (rows 2..15). Not a town slime (`IsTownSlime` is 670/678-684),
         // so `num108` = 6 and `num109` = row 2; the idle snaps to row 0
         // (37 is not the 140/489 idle-row-1 pair nor the 638 idle
-        // cycle); the air holds row 1 (37 is NOT in the `:69647` pin
-        // list). The town `ai[0]` sit/talk/attack pose zones
-        // (`:68662-69488`) are the documented skip — the port's town
-        // machines do not model them (the `npc.rs::humanoid_town_frame`
-        // precedent).
+        // cycle); the air holds row 1 (37 is NOT in the `:70562` pin
+        // list). The town `ai[0]` pose chain (`:69541-70398`) runs through
+        // `humanoid_town_pose` with `num60` =
+        // npcFrameCount[37] - AttackFrameCount[37] = 21 (`NPCID.cs:4839`).
         FindFrameLow1Kind::OldMan => {
             let num57 = 5;
             if i.vy == 0.0 {
-                // `:68649-68656` — only direction ±1 writes.
+                // `:69526-69535` — only direction ±1 writes (37 is not a
+                // town slime, so the `:69536-69539` inversion is off).
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
                 if i.direction == -1 {
                     s.sprite_dir = -1;
                 }
+                // `:69541-70398` — the humanoid-group `ai[0]` pose chain
+                // (sit/talk rows 16..20; the generic walk below is only
+                // reached on the ai[0] == 0 path).
+                if let Some((row, counter)) = crate::npc_findframe_mid1::humanoid_town_pose(
+                    i.ai[0],
+                    i.ai[1],
+                    s.row,
+                    s.counter,
+                    count,
+                ) {
+                    s.row = row;
+                    s.counter = counter;
+                    return;
+                }
                 if i.vx == 0.0 {
-                    // `:69515-69519`.
+                    // `:70404-70434` — idle row 0.
                     s.row = 0;
                     s.counter = 0.0;
                 } else {
-                    // `:69550-69584` — num108 = 6, num109 = row 2, the
+                    // `:70436-70499` — num108 = 6, num109 = row 2, the
                     // |vx| * 2 add THEN the ++; the wrap subtracts num57.
                     if s.row < 2 {
                         s.row = 2;
@@ -249,7 +267,7 @@ pub fn find_frame_low1(kind: FindFrameLow1Kind, s: &mut FrameState, i: &FrameInp
                     }
                 }
             } else {
-                // `:69642-69650` — the air row 1; 37 is not in the pin
+                // `:70557-70565` — the air row 1; 37 is not in the pin
                 // list, so the row stands.
                 s.counter = 0.0;
                 s.row = 1;
@@ -526,7 +544,7 @@ mod tests {
         }
     }
 
-    /// The Old Man's walk (`NPC.cs:69550-69584`): `|vx| * 2 + 1` = 3 a
+    /// The Old Man's walk (`NPC.cs:70436-70499`): `|vx| * 2 + 1` = 3 a
     /// tick at vx 1, the row steps at > 6 (every 3rd tick), the band
     /// floor is row 2 and the wrap at 21 - 5 = 16 returns to 2.
     #[test]
@@ -541,20 +559,20 @@ mod tests {
         assert_eq!(rows, [2, 2, 3, 3, 3, 4]);
         assert_eq!(s.counter, 0.0);
         assert_eq!(s.sprite_dir, 1);
-        // Row 15 + one step = 16 → the num57 wrap to 2 (`:69581-69584`).
+        // Row 15 + one step = 16 → the num57 wrap to 2 (`:70496-70499`).
         s.row = 15;
         s.counter = 6.0;
         find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &i);
         assert_eq!(s.row, 2);
     }
 
-    /// The Old Man's idle row 0 + air row 1 (`NPC.cs:69515-69519`,
-    /// `:69642-69650` — 37 is not in the pin list), and the direction-0
-    /// no-flip gate (`:68649-68656`).
+    /// The Old Man's idle row 0 + air row 1 (`NPC.cs:70404-70434`,
+    /// `:70557-70565` — 37 is not in the pin list), and the direction-0
+    /// no-flip gate (`:69526-69535`).
     #[test]
     fn the_old_man_idle_air_and_direction_zero() {
         let mut s = FrameState { row: 9, counter: 4.0, sprite_dir: -1, rotation: 0.0 };
-        // direction 0 writes nothing (`:68649-68656`).
+        // direction 0 writes nothing (`:69526-69535`).
         let i = FrameInput { direction: 0, ..input(0.0, 0.0) };
         find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &i);
         assert_eq!((s.row, s.counter), (0, 0.0));
@@ -567,6 +585,69 @@ mod tests {
         s.row = 9;
         find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &input(0.0, 2.0));
         assert_eq!(s.row, 1);
+    }
+
+    /// S12 c1182 — the Old Man's town `ai[0]` pose chain
+    /// (`NPC.cs:69541-70398`, `num60` = 21 - AttackFrameCount[37] = 21):
+    /// 23 walks the num60-5 / num60-4 rows (16/17), 20-22 hold the row,
+    /// 2 flickers 0 <-> 20, 5 seats on 18, 7/19 blinks on 19.
+    #[test]
+    fn the_old_man_town_pose_zones_use_the_extra_frame_rows() {
+        let pose = |ai0: f32, ai1: f32| FrameInput {
+            ai: [ai0, ai1, 0.0, 0.0],
+            ..input(1.0, 0.0)
+        };
+        // ai[0] == 23 (`:69541-69558`): `frameCounter++` then
+        // `counter < 6 ? num60-5 : num60-4`.
+        let mut s = FrameState::default();
+        let i = pose(23.0, 6.0);
+        find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &i);
+        assert_eq!((s.row, s.counter), (16, 1.0));
+        for _ in 0..4 {
+            find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &i);
+        }
+        assert_eq!((s.row, s.counter), (16, 5.0));
+        find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &i);
+        assert_eq!((s.row, s.counter), (17, 6.0), "the 6-tick mark");
+        // ai[1] < 6 forces the num60-5 row (`:69553-69556`).
+        find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &pose(23.0, 5.5));
+        assert_eq!((s.row, s.counter), (16, 7.0));
+        // An off-band row resets to 0 and then re-enters at num60-5.
+        let mut s = FrameState { row: 9, counter: 3.0, ..Default::default() };
+        find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &pose(23.0, 6.0));
+        assert_eq!((s.row, s.counter), (16, 0.0));
+        // ai[0] 20..=22 (`:69559-69796`): type 37's switch breaks without
+        // a write, so the row and counter HOLD (the walk is suppressed).
+        for ai0 in [20.0, 21.0, 22.0] {
+            let mut s = FrameState { row: 7, counter: 2.0, ..Default::default() };
+            find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &pose(ai0, 0.0));
+            assert_eq!((s.row, s.counter), (7, 2.0), "ai0 {ai0} holds");
+        }
+        // ai[0] == 2 (`:69797-69815`): the 0 <-> num60-1 = 20 flicker.
+        let mut s = FrameState { row: 20, counter: 4.0, ..Default::default() };
+        find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &pose(2.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 0.0), "20 + 5 ticks -> 0");
+        let mut rows = Vec::new();
+        for _ in 0..40 {
+            find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &pose(2.0, 0.0));
+            rows.push(s.row);
+        }
+        assert_eq!((rows[38], rows[39], s.counter), (0, 20, 0.0), "40 ticks -> 20");
+        let mut s = FrameState { row: 5, counter: 1.0, ..Default::default() };
+        find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &pose(2.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 0.0), "an off band resets");
+        // ai[0] == 5 (`:69858-69866`): the seat row num60 - 3 = 18.
+        let mut s = FrameState { row: 4, counter: 9.0, ..Default::default() };
+        find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &pose(5.0, 0.0));
+        assert_eq!((s.row, s.counter), (18, 0.0));
+        // ai[0] == 7 / 19 (`:69900-69940`): the talk blink; the 16-tick
+        // mark only emotes (`num71` stays 0), the next tick is the
+        // on-phase num60 - 2 = 19 row (`17 % 16 < 8`).
+        let mut s = FrameState { row: 0, counter: 15.0, ..Default::default() };
+        find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &pose(19.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 16.0), "the 16-tick mark");
+        find_frame_low1(FindFrameLow1Kind::OldMan, &mut s, &pose(19.0, 0.0));
+        assert_eq!((s.row, s.counter), (19, 17.0), "the on-phase row");
     }
 
     /// The man-eater chomp (`NPC.cs:74973-74993`): the 0/1/2/1 bands at
