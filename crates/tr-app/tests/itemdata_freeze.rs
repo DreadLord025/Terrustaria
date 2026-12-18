@@ -34,6 +34,21 @@ use std::path::PathBuf;
 // generator does not yet emit; `registry.rs`'s `ITEM_CORRECTIONS` supplies them).
 // Old value 0xaa04_bf6c_d667_2126 was verified to be the exact FNV1A64 of the
 // pre-change file, so this is a template-only re-pin, not a data drift.
+//
+// Port-local legacy note (c2940 / a12-044): the frozen table still carries
+// `ItemDef.width` / `ItemDef.height` rows copied from the 1.4.5.8 SetDefaults
+// helpers (`tools/GenItemData/gen.py:1400-1792` and the `:3292-3293`
+// overrides). Those are NOT 1.4.6.2 C# Item fields: `Item` has no
+// `width`/`height` members at all (`Item.cs:19`:
+// `public class Item : IEntitySourceTarget`; only the world-drop box
+// `worldItem.width`/`worldItem.height` at `Item.cs:41929` exists). Their only
+// consumers are the port-local held-draw fallback when the atlas icon lookup
+// misses (`world_sim/editing.rs:7730`, `:9705`, `:15710` —
+// `map_or((def.width, def.height), |(_, w, h)| (w, h))`) and the Terraprisma
+// witness `world_sim/editing.rs:30257`. Removing the two columns therefore
+// needs `tools/GenItemData/gen.py`, a regenerated `itemdata.rs`, those
+// consumers and a re-pin of this hash — outside this test-only job. Until
+// that cleanup lands, remember the freeze pins non-C# legacy columns too.
 const DATA_FNV1A64: u64 = 0x37b0_ee3e_4818_9a27;
 /// `ItemID.Count` — the number of `ItemDef` rows: `public static readonly
 /// short Count = 6196;` (`ItemID.cs:13936`; the old `:14861` pin belonged to the

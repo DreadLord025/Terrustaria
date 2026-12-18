@@ -178,7 +178,11 @@ fn fire_unlock_door(app: &mut App, tx: i32, ty: i32) {
 /// - `target = plr` + `targetSetFrame` (`:80528-80529`);
 /// - the announcement is `Announcement.HasAwoken` formatted with the NPC
 ///   name (`:80530`), `ChatColors.BossOrEvent` — not the server-message
-///   "The Golem has awoken!" literal.
+///   "The Golem has awoken!" literal;
+/// - the `try`/`catch` (`:81464-81513`): the first `Main.tile[j, k]` read
+///   outside the world throws and the catch aborts the spawn, so a ±20 box
+///   that leaves `[0, width) × [0, height)` refuses up front (the port's
+///   `World::tile` returns `None` for OOB instead of throwing).
 fn spawn_golem_on_altar(app: &mut App) -> bool {
     let Some(player) = app.player.as_ref() else {
         return false;
@@ -186,6 +190,15 @@ fn spawn_golem_on_altar(app: &mut App) -> bool {
     let (pcx, pcy) = player.center();
     let cx_t = (pcx / TILE_PX) as i32;
     let cy_t = (pcy / TILE_PX) as i32;
+    // `NPC.cs:81464-81513` — the scan's `Main.tile[j, k]` reads throw on
+    // the first out-of-range cell and the enclosing `catch` returns before
+    // any spawn (`j` in `cx_t-20..cx_t+20`, `k` in `cy_t-20..cy_t+20`,
+    // exclusive upper bounds at `:81470-81472`). Emulate the catch by
+    // refusing whenever the box leaves the world.
+    let (world_w, world_h) = (app.world.width, app.world.height);
+    if cx_t - 20 < 0 || cy_t - 20 < 0 || cx_t + 19 >= world_w || cy_t + 19 >= world_h {
+        return false;
+    }
     // `:80492-80504` — the last-match scan (the C# keeps overwriting
     // num4/num5, so the LAST matching cell in row-major order wins).
     let mut altar: Option<(i32, i32)> = None;
@@ -1877,7 +1890,13 @@ mod tests {
     /// 0)`): one play, NO `UpdatePlayers` draw, before the spawn.
     #[test]
     fn w4_e10_the_golem_altar_roar_draws_nothing() {
-        let mut w = object_world();
+        // c2767 — the 40x40 `object_world` put the player near the left
+        // edge, so `NPC.SpawnOnPlayer`'s ±20 scan (`NPC.cs:81470-81472`)
+        // would read `Main.tile[-10, ..]` and throw out of the C# catch
+        // (`:81510-81513`) before the Golem; use a 64x200 world with the
+        // player 20+ tiles inside so the scan is in bounds.
+        let mut w = World::new("t".into(), 64, 200);
+        w.frame_important = vec![false; tr_core::tiledata::TILE_COUNT];
         // The altar's origin cell (frameX 18 / frameY 0, `:32770`'s scan).
         set_tile(&mut w, 12, 19, 237);
         let i = w.index(12, 19);
@@ -1887,8 +1906,8 @@ mod tests {
         app.world.hard_mode = true;
         app.world.downed_plant_boss = true;
         let mut player = Player::spawn(&app.world);
-        player.x = 10.0 * TILE_PX;
-        player.y = 17.0 * TILE_PX;
+        player.x = 25.0 * TILE_PX;
+        player.y = 25.0 * TILE_PX;
         app.player = Some(player);
         app.inventory[0] = ItemSlot {
             kind: 1293,
@@ -1908,6 +1927,74 @@ mod tests {
         assert!(
             app.npcs.iter().any(|n| n.kind == NpcKind::Golem && n.hp > 0),
             "the Golem spawned"
+        );
+    }
+
+    /// c2767 — `NPC.cs:81464-81513`: `SpawnOnPlayer`'s case-245 scan wraps
+    /// the `Main.tile[j, k]` reads in `try`/`catch`; the first cell outside
+    /// the world throws `IndexOutOfRangeException` and the catch returns
+    /// without a spawn. `World::tile` returns `None` for OOB instead of
+    /// throwing, so the port refuses up front when the ±20 box
+    /// (`j` in `cx_t-20..cx_t+20`, `k` in `cy_t-20..cy_t+20`, `:81470-81472`)
+    /// leaves the world.
+    #[test]
+    fn c2767_the_golem_altar_scan_refuses_a_box_outside_the_world() {
+        fn altar_app(w: World, px: f32, py: f32) -> App {
+            let mut app = flow_app(None, vec![], vec![]);
+            app.world = w;
+            app.world.hard_mode = true;
+            app.world.downed_plant_boss = true;
+            let mut player = Player::spawn(&app.world);
+            player.x = px;
+            player.y = py;
+            app.player = Some(player);
+            app
+        }
+        // 40x40 `object_world`, the player at tile (10, 17) (center tile
+        // (10, 18)): j starts at 10 - 20 = -10 and k at 18 - 20 = -2, both
+        // outside the world — the C# throws on the first read and aborts.
+        let mut w = object_world();
+        set_tile(&mut w, 12, 19, 237);
+        w.tiles[w.index(12, 19)].frame_x = 18;
+        let mut app = altar_app(w, 10.0 * TILE_PX, 17.0 * TILE_PX);
+        assert!(
+            !spawn_golem_on_altar(&mut app),
+            "the OOB Main.tile read aborts the spawn (catch)"
+        );
+        assert!(
+            app.npcs.iter().all(|n| n.kind != NpcKind::Golem),
+            "no Golem on an out-of-bounds scan"
+        );
+        // 40x200 world, the player at tile (30, 25) (center tile (30, 26)):
+        // j ends at 30 + 19 = 49 >= 40 (right edge OOB), rows stay in.
+        let mut w = World::new("t".into(), 40, 200);
+        w.frame_important = vec![false; tr_core::tiledata::TILE_COUNT];
+        set_tile(&mut w, 30, 27, 237);
+        w.tiles[w.index(30, 27)].frame_x = 18;
+        let mut app = altar_app(w, 30.0 * TILE_PX, 25.0 * TILE_PX);
+        assert!(
+            !spawn_golem_on_altar(&mut app),
+            "the right-edge OOB cell aborts the spawn"
+        );
+        assert!(
+            app.npcs.iter().all(|n| n.kind != NpcKind::Golem),
+            "no Golem on the right-edge overrun"
+        );
+        // Positive control: 64x200, the player at (25, 25) — the box
+        // j 5..44, k 6..45 is fully inside and the altar at (12, 19) is in
+        // range, so the Golem spawns.
+        let mut w = World::new("t".into(), 64, 200);
+        w.frame_important = vec![false; tr_core::tiledata::TILE_COUNT];
+        set_tile(&mut w, 12, 19, 237);
+        w.tiles[w.index(12, 19)].frame_x = 18;
+        let mut app = altar_app(w, 25.0 * TILE_PX, 25.0 * TILE_PX);
+        assert!(
+            spawn_golem_on_altar(&mut app),
+            "the in-bounds scan spawns the Golem"
+        );
+        assert!(
+            app.npcs.iter().any(|n| n.kind == NpcKind::Golem),
+            "the Golem is in the roster"
         );
     }
 
