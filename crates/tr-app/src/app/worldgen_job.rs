@@ -36,7 +36,8 @@ pub(crate) enum JobResult {
     /// `QueuedAbort` broke the pass loop (`WorldGenerator.cs:433-437`);
     /// the partial world is discarded, exactly as the C# skips the save.
     Aborted,
-    /// The save failed (the port surfaces the error through `front_hint`).
+    /// The save failed or the worker panicked (`run_worker_guarded`, c0428;
+    /// the port surfaces the error through `front_hint`).
     Failed(String),
 }
 
@@ -117,10 +118,10 @@ struct WorkerHook {
 impl GenProgressHook for WorkerHook {
     fn begin_generation(&mut self, total_weight: f64) {
         // `GenerateWorld`'s `TotalWeight` sum (`WorldGenerator.cs:424`).
-        self.progress.lock().unwrap().total_weight = total_weight;
+        self.progress.lock().unwrap_or_else(|e| e.into_inner()).total_weight = total_weight;
     }
     fn begin_step(&mut self, name: &str, weight: f64) {
-        let mut p = self.progress.lock().unwrap();
+        let mut p = self.progress.lock().unwrap_or_else(|e| e.into_inner());
         p.start(weight);
         if let Some(msg) = tr_core::worldgen::progress::step_message_with_flags(
             name,
@@ -134,17 +135,39 @@ impl GenProgressHook for WorkerHook {
         }
         // `Controller.CurrentPass = pass` (`WorldGenerator.cs:498`'s RunPass
         // head) — the debug driver's running-row marker.
-        *self.current_step.lock().unwrap() = name.to_string();
+        *self.current_step.lock().unwrap_or_else(|e| e.into_inner()) = name.to_string();
     }
     fn end_step(&mut self) {
-        self.progress.lock().unwrap().end();
+        self.progress.lock().unwrap_or_else(|e| e.into_inner()).end();
         // `Controller.CurrentPass = null` + the GenPassResult append
         // (`WorldGenerator.cs:507`'s RunPass tail) — the row completes.
-        self.current_step.lock().unwrap().clear();
+        self.current_step.lock().unwrap_or_else(|e| e.into_inner()).clear();
         self.completed_steps.fetch_add(1, Ordering::Relaxed);
     }
     fn should_abort(&self) -> bool {
         self.queued_abort.load(Ordering::Relaxed)
+    }
+}
+
+/// Runs the worker body with the C# task's fault semantics: a panic anywhere
+/// in the pipeline becomes [`JobResult::Failed`] instead of skipping the
+/// result-slot write (the loading screen's `take_result()` poll would stay
+/// `None` forever, c0428). The C# `RunPass` catches each pass's exception and
+/// keeps going (`WorldGenerator.cs:501-508`); the pass loop lives in tr-core,
+/// so this is the in-file worker-level catch. The `Failed` arm surfaces the
+/// failure through `front_hint` and leaves the loading screen
+/// (`session.rs:373-375`).
+fn run_worker_guarded(body: impl FnOnce() -> JobResult) -> JobResult {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
+        Ok(result) => result,
+        Err(payload) => {
+            let detail = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "worker panicked".to_string());
+            JobResult::Failed(format!("world generation panicked: {detail}"))
+        }
     }
 }
 
@@ -266,128 +289,133 @@ impl WorldGenJob {
         std::thread::spawn(move || {
             // `worldGenCallback` (`WorldGen.cs:6591-6605`): GenerateWorld,
             // then SaveNewWorld on the completed arm only (`:6595-6598`).
-            let mut hook = WorkerHook {
-                progress,
-                queued_abort,
-                current_step,
-                completed_steps,
-                flags: step_flags,
-                micro_flags: step_micro,
-            };
-            let mut chest_stock = crate::chest_gen::chest_stock_hook(seed, remix);
-            let (mut world, outcome) = tr_core::worldgen::generate_with_progress(
-                &opts,
-                Some(&mut chest_stock),
-                &mut hook,
-            );
-            let r = match outcome {
-                GenOutcome::Completed => {
-                    // The header records the draft's seed (`create_world_in`'s
-                    // `world.seed = seed`, the `save.rs` header write).
-                    world.seed = seed;
-                    // D1-2: the same `FinishCreatingWorld` seed-text fill as
-                    // `create_world_in` (an entered special-seed text stays
-                    // verbatim; a blank seed falls back to the numeric form).
-                    world.set_seed_text(if seed_text.is_empty() {
-                        seed.to_string()
-                    } else {
-                        seed_text.clone()
-                    });
-                    // `WorldFile.CreateMetadata:600-604` + the WorldId roll
-                    // (`WorldGen.cs:11337`) — the same identity stamp the
-                    // synchronous `create_world_in` tail runs.
-                    let mut identity = tr_core::wld::identity_rng();
-                    tr_core::wld::stamp_created_identity(&mut world, &mut identity);
-                    world.world_id = identity.next_max(i32::MAX);
-                    // `WorldFile.SaveNewWorld` → `SaveWorld(resetTime: true)`
-                    // (`WorldFile.cs:851-855`): `ResetTempsToDayTime`
-                    // (`:1006-1038`, applied before the write at `:915-918`)
-                    // forces 8:15 am, moon phase 0, the 86400 cultist delay
-                    // and the party/lantern/sandstorm/weather clears over the
-                    // generator's noon clock (L6-4).
-                    world.reset_temps_to_day_time();
-                    // a11-save-01-8: `SaveWorldFlags` writes
-                    // `DateTime.UtcNow.ToBinary()` on every save
-                    // (`WorldFile.cs:1268`), so the fresh world stamps
-                    // `LastPlayed` before the write.
-                    world.last_played = tr_core::clock::utc_now_binary();
-                    // `WorldGen.SavedOreTiers` (`WorldGen.cs:3283-3297`): the
-                    // generation-time metal rolls (`:11266-11297`) ride the
-                    // save's flags block (`WorldFile.cs:1315-1317` +
-                    // `:1388-1391`); a default `WorldSide` drops them, so the
-                    // new world would reload at the static defaults instead of
-                    // its own roll (worldgen_job_281). Same layout as
-                    // `saveglue.rs`'s `Some([...])` quartet.
-                    let ore = world.ore_tiers;
-                    // W4-g38 C5 / a01-s64-1: the gen-time starter town NPCs
-                    // ride the save's native section (the SpawnStarterNPCs
-                    // pass). `World.starter_npcs` is a dead seam — the ledger
-                    // the pass actually fills is `world.gen_npcs` (vanilla
-                    // netIDs; `starter_npcs.rs:168`), decoded here through
-                    // `kind_from_net_id` exactly as the load materialisation
-                    // does (`app/mod.rs:5934-5966`). A record stores the port's
-                    // internal kind id (`NpcKind::to_u16`) and the top-left
-                    // position; the ledger carries `NPC.NewNPC`'s bottom-centre
-                    // anchor, so shift by the kind's size. Kinds the bestiary
-                    // lacks skip (same as the load path).
-                    let npcs: Vec<tr_core::save::NpcRecord> = world
-                        .gen_npcs
-                        .iter()
-                        .filter_map(|rec| {
-                            let (kind, _) = crate::npc::kind_from_net_id(rec.kind as i32)?;
-                            let (w, h) = kind.size();
-                            Some(tr_core::save::NpcRecord {
-                                kind: kind.to_u16(),
-                                // `getNewNPCName`: a fixed key (the anniversary
-                                // arms) resolves through the language table,
-                                // otherwise the rolled category pick.
-                                given_name: if rec.given_name_key.is_empty() {
-                                    super::starter_npc_name(rec.kind, rec.name_roll)
-                                } else {
-                                    crate::lang::text(rec.given_name_key)
-                                },
-                                x: rec.x - w * 0.5,
-                                y: rec.y - h,
-                                // Every starter spawn is homeless
-                                // (`NPC.homeless = true` on each worldgen
-                                // write; `home_x`/`home_y` are the independent
-                                // fallback, not a housed anchor).
-                                homeless: true,
-                                home_x: rec.home_x,
-                                home_y: rec.home_y,
-                                // -1 is the "untouched" sentinel; the C#
-                                // `SaveNPCs` writes 0 for a default
-                                // `townNpcVariationIndex`.
-                                variation_index: rec.variation.max(0),
+            // The guard turns any panic below into `JobResult::Failed` so the
+            // result slot is always filled (c0428; the C# `RunPass` catches a
+            // pass exception, `WorldGenerator.cs:501-508`).
+            let r = run_worker_guarded(move || {
+                let mut hook = WorkerHook {
+                    progress,
+                    queued_abort,
+                    current_step,
+                    completed_steps,
+                    flags: step_flags,
+                    micro_flags: step_micro,
+                };
+                let mut chest_stock = crate::chest_gen::chest_stock_hook(seed, remix);
+                let (mut world, outcome) = tr_core::worldgen::generate_with_progress(
+                    &opts,
+                    Some(&mut chest_stock),
+                    &mut hook,
+                );
+                match outcome {
+                    GenOutcome::Completed => {
+                        // The header records the draft's seed (`create_world_in`'s
+                        // `world.seed = seed`, the `save.rs` header write).
+                        world.seed = seed;
+                        // D1-2: the same `FinishCreatingWorld` seed-text fill as
+                        // `create_world_in` (an entered special-seed text stays
+                        // verbatim; a blank seed falls back to the numeric form).
+                        world.set_seed_text(if seed_text.is_empty() {
+                            seed.to_string()
+                        } else {
+                            seed_text.clone()
+                        });
+                        // `WorldFile.CreateMetadata:600-604` + the WorldId roll
+                        // (`WorldGen.cs:11337`) — the same identity stamp the
+                        // synchronous `create_world_in` tail runs.
+                        let mut identity = tr_core::wld::identity_rng();
+                        tr_core::wld::stamp_created_identity(&mut world, &mut identity);
+                        world.world_id = identity.next_max(i32::MAX);
+                        // `WorldFile.SaveNewWorld` → `SaveWorld(resetTime: true)`
+                        // (`WorldFile.cs:851-855`): `ResetTempsToDayTime`
+                        // (`:1006-1038`, applied before the write at `:915-918`)
+                        // forces 8:15 am, moon phase 0, the 86400 cultist delay
+                        // and the party/lantern/sandstorm/weather clears over the
+                        // generator's noon clock (L6-4).
+                        world.reset_temps_to_day_time();
+                        // a11-save-01-8: `SaveWorldFlags` writes
+                        // `DateTime.UtcNow.ToBinary()` on every save
+                        // (`WorldFile.cs:1268`), so the fresh world stamps
+                        // `LastPlayed` before the write.
+                        world.last_played = tr_core::clock::utc_now_binary();
+                        // `WorldGen.SavedOreTiers` (`WorldGen.cs:3283-3297`): the
+                        // generation-time metal rolls (`:11266-11297`) ride the
+                        // save's flags block (`WorldFile.cs:1315-1317` +
+                        // `:1388-1391`); a default `WorldSide` drops them, so the
+                        // new world would reload at the static defaults instead of
+                        // its own roll (worldgen_job_281). Same layout as
+                        // `saveglue.rs`'s `Some([...])` quartet.
+                        let ore = world.ore_tiers;
+                        // W4-g38 C5 / a01-s64-1: the gen-time starter town NPCs
+                        // ride the save's native section (the SpawnStarterNPCs
+                        // pass). `World.starter_npcs` is a dead seam — the ledger
+                        // the pass actually fills is `world.gen_npcs` (vanilla
+                        // netIDs; `starter_npcs.rs:168`), decoded here through
+                        // `kind_from_net_id` exactly as the load materialisation
+                        // does (`app/mod.rs:5934-5966`). A record stores the port's
+                        // internal kind id (`NpcKind::to_u16`) and the top-left
+                        // position; the ledger carries `NPC.NewNPC`'s bottom-centre
+                        // anchor, so shift by the kind's size. Kinds the bestiary
+                        // lacks skip (same as the load path).
+                        let npcs: Vec<tr_core::save::NpcRecord> = world
+                            .gen_npcs
+                            .iter()
+                            .filter_map(|rec| {
+                                let (kind, _) = crate::npc::kind_from_net_id(rec.kind as i32)?;
+                                let (w, h) = kind.size();
+                                Some(tr_core::save::NpcRecord {
+                                    kind: kind.to_u16(),
+                                    // `getNewNPCName`: a fixed key (the anniversary
+                                    // arms) resolves through the language table,
+                                    // otherwise the rolled category pick.
+                                    given_name: if rec.given_name_key.is_empty() {
+                                        super::starter_npc_name(rec.kind, rec.name_roll)
+                                    } else {
+                                        crate::lang::text(rec.given_name_key)
+                                    },
+                                    x: rec.x - w * 0.5,
+                                    y: rec.y - h,
+                                    // Every starter spawn is homeless
+                                    // (`NPC.homeless = true` on each worldgen
+                                    // write; `home_x`/`home_y` are the independent
+                                    // fallback, not a housed anchor).
+                                    homeless: true,
+                                    home_x: rec.home_x,
+                                    home_y: rec.home_y,
+                                    // -1 is the "untouched" sentinel; the C#
+                                    // `SaveNPCs` writes 0 for a default
+                                    // `townNpcVariationIndex`.
+                                    variation_index: rec.variation.max(0),
+                                })
                             })
-                        })
-                        .collect();
-                    let side = tr_core::save::WorldSide {
-                        chests: world.chests.clone(),
-                        // W4-g38 C5: the gen-time starter town NPCs ride the
-                        // save's native section (the SpawnStarterNPCs pass).
-                        npcs,
-                        ore_tiers: Some([
-                            ore.copper,
-                            ore.iron,
-                            ore.silver,
-                            ore.gold,
-                            ore.cobalt,
-                            ore.mythril,
-                            ore.adamantite,
-                        ]),
-                        ..Default::default()
-                    };
-                    match tr_core::save::save(&path, &world, &side) {
-                        Ok(()) => JobResult::Saved(path),
-                        Err(e) => JobResult::Failed(format!("{e:#}")),
+                            .collect();
+                        let side = tr_core::save::WorldSide {
+                            chests: world.chests.clone(),
+                            // W4-g38 C5: the gen-time starter town NPCs ride the
+                            // save's native section (the SpawnStarterNPCs pass).
+                            npcs,
+                            ore_tiers: Some([
+                                ore.copper,
+                                ore.iron,
+                                ore.silver,
+                                ore.gold,
+                                ore.cobalt,
+                                ore.mythril,
+                                ore.adamantite,
+                            ]),
+                            ..Default::default()
+                        };
+                        match tr_core::save::save(&path, &world, &side) {
+                            Ok(()) => JobResult::Saved(path),
+                            Err(e) => JobResult::Failed(format!("{e:#}")),
+                        }
                     }
+                    // `:6595-6598` — the abort skips SaveNewWorld; the partial
+                    // world drops with the task.
+                    GenOutcome::Aborted => JobResult::Aborted,
                 }
-                // `:6595-6598` — the abort skips SaveNewWorld; the partial
-                // world drops with the task.
-                GenOutcome::Aborted => JobResult::Aborted,
-            };
-            *result.lock().unwrap() = Some(r);
+            });
+            *result.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
         });
         job
     }
@@ -395,12 +423,16 @@ impl WorldGenJob {
     /// `WorldGenerator.CurrentGenerationProgress`'s three drawn fields
     /// (`UIWorldLoad.cs:83-85`) — the frame's snapshot latch.
     pub(crate) fn snapshot(&self) -> ProgressSnapshot {
-        let p = self.progress.lock().unwrap();
+        let p = self.progress.lock().unwrap_or_else(|e| e.into_inner());
         ProgressSnapshot {
             total_progress: p.total_progress(),
             value: p.value(),
             message: p.message(),
-            current_step: self.current_step.lock().unwrap().clone(),
+            current_step: self
+                .current_step
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
             completed_steps: self.completed_steps.load(Ordering::Relaxed),
         }
     }
@@ -417,7 +449,7 @@ impl WorldGenJob {
 
     /// The task's result, taken once — `None` while the worker runs.
     pub(crate) fn take_result(&self) -> Option<JobResult> {
-        self.result.lock().unwrap().take()
+        self.result.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 }
 
@@ -455,9 +487,9 @@ mod tests {
             seed_text,
         );
         // Poll until the task lands (the 512² world generates in <1 s). The
-        // deadline keeps a worker panic from hanging the whole suite: a
-        // panicking thread never deposits a result, whereas the C# Task faults
-        // and completes. The other s1-e-17 loop tests use the same guard.
+        // deadline is a safety net only: a worker panic lands as
+        // `JobResult::Failed` via `run_worker_guarded` (c0428), so the poll
+        // always completes. The other s1-e-17 loop tests use the same guard.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         let result = loop {
             if let Some(r) = job.take_result() {
@@ -549,5 +581,32 @@ mod tests {
         // The progress never left zero — no pass ran.
         assert_eq!(job.snapshot().total_progress, 0.0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// c0428 — a panic in the detached worker must land as
+    /// `JobResult::Failed` instead of leaving the result slot `None` (the
+    /// loading screen's `take_result` poll would hang forever). The C#
+    /// `RunPass` catches a pass exception (`WorldGenerator.cs:501-508`).
+    #[test]
+    fn c0428_a_worker_panic_becomes_a_failed_result() {
+        let result = run_worker_guarded(|| panic!("boom"));
+        match result {
+            JobResult::Failed(msg) => assert!(
+                msg.contains("boom"),
+                "the panic payload rides the failure message: {msg}"
+            ),
+            other => panic!("expected Failed, got {other:?}"),
+        }
+        // A String payload keeps its text too.
+        let result = run_worker_guarded(|| std::panic::panic_any(String::from("kaboom")));
+        assert!(
+            matches!(result, JobResult::Failed(ref m) if m.contains("kaboom")),
+            "the String payload rides the failure message"
+        );
+        // A normal result passes through unchanged.
+        assert!(matches!(
+            run_worker_guarded(|| JobResult::Aborted),
+            JobResult::Aborted
+        ));
     }
 }

@@ -332,46 +332,93 @@ fn wire_kill_dust(app: &mut App, x: i32, y: i32) {
     }
 }
 
-/// The `17` kind-2 `fail` arm (`WorldGen.KillWall(x, y, fail)`,
-/// `MessageBuffer.cs:1229`): the fail tick keeps the wall, plays the
-/// `KillWall_PlaySounds` cue (`WorldGen.cs:60982` runs before the fail return
-/// `:60992-60995`), emits the three `KillWall_MakeWallDust` puffs (`:60983-60991`,
-/// `num = 3` on the fail arm) and re-frames the cell (`edit::kill_wall`'s
-/// `WallBreak::Failed` arm). a14-g19-2: the old arm dropped the whole call on
-/// `fail`. `spawn_dust` is the `netMode` split — `Dust.NewDust` returns before
-/// every draw at `netMode == 2` (`Dust.cs:94-97`), so only the client draws
-/// (a14-p01-7); the draws ride the bare global stream (the message handler runs
-/// outside every `SwapRandom`, S1-E-21i).
-fn wall_break_fail(app: &mut App, x: i32, y: i32, spawn_dust: bool) {
-    let Some(edit::WallBreak::Failed(wall)) = edit::kill_wall(&mut app.world, x, y, true) else {
-        return;
+/// The `17` kind-2 `WorldGen.KillWall(x, y, fail)` body
+/// (`MessageBuffer.cs:1177`/`:1229`, `WorldGen.cs:60965-61005`): the full
+/// local sequence of `world_sim::editing::break_wall` on the message
+/// handler's bare global stream (`Main.cs:16895`).
+///
+/// The incoming `fail` flag ORs with the progression refusal inside the seam
+/// (`KillWall_CheckFailure`, `WorldGen.cs:60981`, `:61007-61018`); the C#
+/// then runs the cue (`:60982`), the ten dust puffs — three on fail
+/// (`:60983-60991`) — and the re-frame before the fail return
+/// (`:60992-60996`). The old `edit::break_wall` wrapper answered `None` on
+/// a progression refusal, dropping the cue and dust (c0234).
+///
+/// `host` is the `netMode` split:
+/// - the cue is the shared call — the runtime host listener refuses it before
+///   any draw (`LegacySoundPlayer.cs:386-389`), the client plays it;
+/// - the dust burst is client-only (`Dust.NewDust` returns before every draw
+///   at `netMode == 2`, `Dust.cs:94-97`);
+/// - the `KillWall_DropItems` drop (`:60997`, `:61040-61047`) and the
+///   re-frame drops (ED-06/ED-07: torches and `FramesOnKillWall` kills)
+///   spawn on the host only (`Item.NewItem` at `netMode == 1` lands in the
+///   unpersisted slot 400, `Item.cs:41912`; the loot arrives as `21`).
+fn wall_break_net(app: &mut App, x: i32, y: i32, fail: bool, host: bool) {
+    let rng = app.rngs.global();
+    let Some((outcome, reframe)) = edit::kill_wall_with_drops(&mut app.world, x, y, fail, rng)
+    else {
+        return; // wall <= 0 — `WorldGen.cs:60977-60980`
     };
+    let wall = match outcome {
+        edit::WallBreak::Broken(w) | edit::WallBreak::Failed(w) => w,
+    };
+    let failed = matches!(outcome, edit::WallBreak::Failed(_));
+    // `:60982` — `KillWall_PlaySounds` precedes the dust and the drop; the
+    // cue's `Main.rand` draws ride the bare global stream (the message
+    // handler runs outside every `SwapRandom`).
     app.audio.play_wall_break_sound(
         edit::kill_wall_sound(wall),
         x as f32 * TILE_PX,
         y as f32 * TILE_PX,
         app.rngs.global(),
     );
-    if spawn_dust {
-        // `WorldGen.cs:60987-60991` — three `KillWall_MakeWallDust` bodies on
-        // the fail arm; the wall→dust ladder is the tr-core canonical port
-        // (`world_dust_wall::wall_break_burst`, the local `break_wall` seam).
+    if !host {
+        // `:60983-60991` — ten `KillWall_MakeWallDust` bodies, three on the
+        // fail arm (`num = 3`, `:60984-60987`); the ladder's `genRand` rolls
+        // ride the `frame_rng` stand-in (the `wall_break_burst` convention).
         let ctx = app.spawn_ctx();
         let mut gen_rng = app.world.frame_rng.clone();
         let rng = app.rngs.global();
+        let count = if failed { 3 } else { 10 };
         crate::world_dust_wall::wall_break_burst(
-            rng,
-            &mut gen_rng,
-            app.disco,
-            &mut app.dust,
-            &ctx,
-            &app.world,
-            x,
-            y,
-            wall,
-            3,
+            rng, &mut gen_rng, app.disco, &mut app.dust, &ctx, &app.world, x, y, wall, count,
         );
         app.world.frame_rng = gen_rng;
+    }
+    if failed {
+        // `:60992-60996` — the fail return: `SquareWallFrame` already ran
+        // inside the seam; no drop, no wall write, and the reader still
+        // relays (`MessageBuffer.cs:1277-1287`).
+        app.world_key = None;
+        return;
+    }
+    if host {
+        // `KillWall_DropItems` (`:60997`, `:61040-61047`) drops the
+        // `KillWall_GetItemDrops` conversion (`:61049-61940`).
+        let id = edit::kill_wall_drop(wall);
+        if id > 0 {
+            let rng = app.rngs.global();
+            crate::world_sim::items::spawn_item_drop(&mut app.items, rng, id, 1, x, y);
+        }
+        // ED-06/ED-07 — the re-frame's drops (`CheckTorch` removals and the
+        // `FramesOnKillWall` tile-kill record): the local `break_wall` tail.
+        let ctx = crate::world_sim::editing::drop_ctx(app);
+        let (reframe_drops, _portals) = {
+            let rng = app.rngs.global();
+            crate::world_sim::editing::break_drop_events(
+                &reframe, &app.world, None, false, 0, rng, &ctx,
+            )
+        };
+        for (id, count, px, py) in reframe_drops {
+            let rng = app.rngs.global();
+            crate::world_sim::items::spawn_item_drop_px(
+                &mut app.items,
+                rng,
+                id,
+                count,
+                Vec2::new(px, py),
+            );
+        }
     }
     app.world_key = None;
 }
@@ -546,23 +593,13 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             app.world_key = None;
         }
         2 => {
-            // `WorldGen.KillWall(x, y, fail)` (`:1177`) — the fail flag keeps
-            // the wall but still plays the cue and re-frames it
-            // (`WorldGen.cs:60982`, `:60992-60995`; a14-g19-2).
-            if !fail {
-                if let Some(wall) = edit::break_wall(&mut app.world, x, y) {
-                    app.audio.play_wall_break_sound(
-                        edit::kill_wall_sound(wall),
-                        x as f32 * TILE_PX,
-                        y as f32 * TILE_PX,
-                        app.rngs.global(),
-                    );
-                }
-                app.world_key = None;
-            } else {
-                // The host runs no dust (`Dust.cs:94-97`).
-                wall_break_fail(app, x, y, false);
-            }
+            // `WorldGen.KillWall(x, y, fail)` (`:1177`) — the full KillWall:
+            // the progression refusal ORs into `fail` inside the seam
+            // (`WorldGen.cs:60981`), the cue, 10/3-dust burst and re-frame
+            // run on both arms, the host drops the wall item and the
+            // re-frame drops, and the reader still relays
+            // (`MessageBuffer.cs:1277-1287`).
+            wall_break_net(app, x, y, fail, true);
         }
         3 => {
             // `WorldGen.PlaceWall(x, y, num152)` (`:1181`).
@@ -798,22 +835,10 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
             app.world_key = None;
         }
         2 => {
-            if !fail {
-                if let Some(wall) = edit::break_wall(&mut app.world, x, y) {
-                    app.audio.play_wall_break_sound(
-                        edit::kill_wall_sound(wall),
-                        x as f32 * TILE_PX,
-                        y as f32 * TILE_PX,
-                        app.rngs.global(),
-                    );
-                }
-                app.world_key = None;
-            } else {
-                // `WorldGen.KillWall(x, y, flag23)` (`:1229`) keeps the wall
-                // on the fail tick but still plays the cue, the 3-puff dust
-                // and re-frames (`WorldGen.cs:60982-60995`; a14-g19-2).
-                wall_break_fail(app, x, y, true);
-            }
+            // `WorldGen.KillWall(x, y, flag23)` (`:1229`) — the same full
+            // body; the client plays the cue and draws the 10 (3 on fail)
+            // dust puffs, but spawns no persistent drop (`Item.cs:41912`).
+            wall_break_net(app, x, y, fail, false);
         }
         3 => {
             let _ = edit::place_wall(&mut app.world, x, y, e.value as u16);
@@ -2289,6 +2314,206 @@ mod tests {
         assert!(
             app.items.iter().any(|d| d.kind == 5),
             "KillTile_DropItems on the grass tuft dropped Mushroom 5 (pre-kill frameX 144)"
+        );
+    }
+
+    /// c0234 — `17` kind 2 (`WorldGen.KillWall`, `WorldGen.cs:60965-61005`):
+    /// the reader runs the FULL KillWall body — the cue (`:60982`), ten
+    /// `KillWall_MakeWallDust` puffs on the client (three on fail,
+    /// `:60983-60991`), `KillWall_DropItems` (`:60997`, `:61040-61047`) and
+    /// the re-frame drops on the host — and a progression refusal
+    /// (`KillWall_CheckFailure`, `:61007-61018`) still cues, dusts (client)
+    /// and re-frames instead of the old `edit::break_wall` `None` return.
+    #[test]
+    fn c0234_kind2_kill_wall_runs_the_full_sequence_on_both_arms() {
+        // Client success: wall 1 -> cue (Dig case-0: Next(3)+Next(-10,11)),
+        // ten dust puffs, wall cleared, no local item drop.
+        let mut app = flow_app(None, vec![], vec![]);
+        let idx = app.world.index(4, 3);
+        app.world.tiles[idx].wall = 1;
+        let rng_before = app.rngs.global().peek();
+        let played_before = app.audio.played_count();
+        let dust_before = app.dust.slots().iter().filter(|d| d.active).count();
+        client_tile_edit(
+            &mut app,
+            net::TileEdit {
+                kind: 2,
+                x: 4,
+                y: 3,
+                value: 0,
+                style: 0,
+            },
+        );
+        assert_eq!(
+            app.world.tile(4, 3).map(|t| t.wall),
+            Some(0),
+            "the wall broke"
+        );
+        assert_eq!(
+            app.dust.slots().iter().filter(|d| d.active).count(),
+            dust_before + 10,
+            "ten KillWall_MakeWallDust bodies (WorldGen.cs:60983-60991)"
+        );
+        assert_eq!(
+            app.audio.played_count(),
+            played_before + 1,
+            "the KillWall cue"
+        );
+        assert_ne!(app.rngs.global().peek(), rng_before);
+        assert!(
+            app.items.is_empty(),
+            "the client's slot-400 drop is not persisted (Item.cs:41912)"
+        );
+
+        // Client explicit fail (value == 1): the wall stays, the cue and the
+        // three puffs still run (`:60982-60995`).
+        let mut app = flow_app(None, vec![], vec![]);
+        let idx = app.world.index(4, 3);
+        app.world.tiles[idx].wall = 7;
+        app.world.downed_skeletron = true; // isolate the incoming fail flag
+        let played_before = app.audio.played_count();
+        let dust_before = app.dust.slots().iter().filter(|d| d.active).count();
+        client_tile_edit(
+            &mut app,
+            net::TileEdit {
+                kind: 2,
+                x: 4,
+                y: 3,
+                value: 1,
+                style: 0,
+            },
+        );
+        assert_eq!(
+            app.world.tile(4, 3).map(|t| t.wall),
+            Some(7),
+            "fail keeps the wall"
+        );
+        assert_eq!(
+            app.dust.slots().iter().filter(|d| d.active).count(),
+            dust_before + 3,
+            "the fail arm's three dust puffs"
+        );
+        assert_eq!(
+            app.audio.played_count(),
+            played_before + 1,
+            "the fail arm still cues"
+        );
+
+        // Client progression refusal (value == 0, temple wall 87 pre-Golem,
+        // `:61013-61016`): the wall stays but the cue and the three dust
+        // puffs still run — the old wrapper answered None and skipped both.
+        let mut app = flow_app(None, vec![], vec![]);
+        assert!(!app.world.downed_golem);
+        let idx = app.world.index(4, 3);
+        app.world.tiles[idx].wall = 87;
+        let rng_before = app.rngs.global().peek();
+        let played_before = app.audio.played_count();
+        let dust_before = app.dust.slots().iter().filter(|d| d.active).count();
+        client_tile_edit(
+            &mut app,
+            net::TileEdit {
+                kind: 2,
+                x: 4,
+                y: 3,
+                value: 0,
+                style: 0,
+            },
+        );
+        assert_eq!(
+            app.world.tile(4, 3).map(|t| t.wall),
+            Some(87),
+            "pre-Golem wall stays"
+        );
+        assert_eq!(
+            app.audio.played_count(),
+            played_before + 1,
+            "the progression refusal still cues"
+        );
+        assert_eq!(
+            app.dust.slots().iter().filter(|d| d.active).count(),
+            dust_before + 3,
+            "the progression refusal still emits three puffs on the client"
+        );
+        assert_ne!(app.rngs.global().peek(), rng_before);
+
+        // Host success: wall 1 -> drop 26 (`KillWall_GetItemDrops(1) == 26`)
+        // plus the re-frame torch kill's style item (523, frameY 22*8),
+        // no dust (`Dust.cs:94-97`).
+        let server = net::Server::start(0, String::new()).unwrap();
+        let mut host = flow_app(None, vec![], vec![]);
+        let idx = host.world.index(4, 3);
+        host.world.tiles[idx] = tr_core::Tile {
+            kind: 4,
+            frame_x: 0,
+            frame_y: 22 * 8,
+            wall: 1,
+            ..Default::default()
+        };
+        host.world.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        let dust_before = host.dust.slots().iter().filter(|d| d.active).count();
+        host_tile_edit(
+            &mut host,
+            &server,
+            1,
+            net::TileEdit {
+                kind: 2,
+                x: 4,
+                y: 3,
+                value: 0,
+                style: 0,
+            },
+        );
+        assert_eq!(
+            host.world.tile(4, 3).map(|t| t.wall),
+            Some(0),
+            "host wall broke"
+        );
+        assert!(
+            host.items.iter().any(|d| d.kind == 26),
+            "KillWall_DropItems(1) -> item 26"
+        );
+        assert!(
+            host.items.iter().any(|d| d.kind == 523),
+            "the re-frame torch kill drops its style item 523 (ED-06)"
+        );
+        assert_eq!(
+            host.dust.slots().iter().filter(|d| d.active).count(),
+            dust_before,
+            "Dust.cs:94-97 refuses on the host"
+        );
+
+        // Host progression refusal: wall 7 pre-Skeletron stays, nothing
+        // drops, no dust; the helper still cues (refused at runtime by the
+        // server listener, LegacySoundPlayer.cs:386-389).
+        let mut host = flow_app(None, vec![], vec![]);
+        let idx = host.world.index(4, 3);
+        host.world.tiles[idx].wall = 7;
+        let dust_before = host.dust.slots().iter().filter(|d| d.active).count();
+        host_tile_edit(
+            &mut host,
+            &server,
+            1,
+            net::TileEdit {
+                kind: 2,
+                x: 4,
+                y: 3,
+                value: 0,
+                style: 0,
+            },
+        );
+        assert_eq!(
+            host.world.tile(4, 3).map(|t| t.wall),
+            Some(7),
+            "the host progression refusal keeps the wall"
+        );
+        assert!(
+            host.items.is_empty(),
+            "the fail arm drops nothing on the host"
+        );
+        assert_eq!(
+            host.dust.slots().iter().filter(|d| d.active).count(),
+            dust_before,
+            "the host never dusts"
         );
     }
 }

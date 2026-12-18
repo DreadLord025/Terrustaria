@@ -527,6 +527,11 @@ fn save_created_character(
         // e10's live field is i32, so cast at the file boundary — 132 §4's
         // keep-one transport).
         voice_variant: draft.voice_variant as u8,
+        // `Player.Serialize` (`Player.cs:55649`): `fileIO.Write(newPlayer.voicePitchOffset)`
+        // — the char-creation pitch slider writes `_player.voicePitchOffset`
+        // (`UICharacterCreation.cs:673`/`:691`), so a newly created `.plr`
+        // carries the draft's offset, not the `Default` 0.0 (c0426).
+        voice_pitch_offset: draft.voice_pitch_offset,
         // a15-plr07-8: `SetupPlayerStatsAndInventoryBasedOnDifficulty` calls
         // `CreativePowerManager.Instance.ResetDataForNewPlayer(_player)`
         // UNCONDITIONALLY after both the Journey (`difficulty == 3`) and the
@@ -699,6 +704,35 @@ mod tests {
                 std::fs::read(&first).unwrap(),
                 first_bytes,
                 "the first character's bytes survive the later creations"
+            );
+        });
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c0426 — `Player.Serialize` writes `voicePitchOffset` (`Player.cs:55649`)
+    /// and the char-creation pitch slider writes `_player.voicePitchOffset`
+    /// (`UICharacterCreation.cs:673`/`:691`); a newly created `.plr` must carry
+    /// the draft's pitch offset instead of the `Default` 0.0.
+    #[test]
+    fn c0426_created_character_keeps_the_voice_pitch_offset() {
+        let dir = crate::test_world_helpers::test_scratch("c0426-voice-pitch");
+        let players = dir.join("Documents/My Games/Terrustaria/Players");
+        std::fs::create_dir_all(&players).unwrap();
+        crate::app::tr_hooks::with_pin("USERPROFILE", dir.to_str().unwrap(), || {
+            let draft = ui::char_creation::NewPlayerDraft {
+                name: "Pitchy".into(),
+                voice_variant: 3,
+                voice_pitch_offset: -0.25,
+                ..Default::default()
+            };
+            let mut rng = tr_core::UnifiedRandom::new(0);
+            let path =
+                save_created_character(&draft, 0, &mut rng).expect("the character writes");
+            let file = crate::player_file::read_player_file(&path).expect("the .plr reads");
+            assert_eq!(file.voice_variant, 3, "the draft's voice variant");
+            assert_eq!(
+                file.voice_pitch_offset, -0.25,
+                "the draft's voicePitchOffset round-trips (Player.cs:55649)"
             );
         });
         crate::test_world_helpers::remove_scratch(&dir);
