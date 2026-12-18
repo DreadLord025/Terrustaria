@@ -20,7 +20,7 @@ use crate::npc::{Npc, NpcKind};
 use crate::player::Player;
 use crate::registry;
 
-use super::super::items::{spawn_item_drop, spawn_item_drop_px};
+use super::super::items::{spawn_item_drop_centre, spawn_item_drop_px};
 
 /// The right-click interaction hook (the port's `TileInteractionsUse`):
 /// dispatches the world interaction at `(tx, ty)` through
@@ -689,7 +689,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         return true;
     }
     // The pylon arm (`TileInteractionsUse`'s `type == 597` branch,
-    // `Player.cs:32180-32212`): the right-click opens the fullscreen map
+    // `Player.cs:32479-32514`): the right-click opens the fullscreen map
     // centred on the pylon network and selects the clicked pylon for the
     // network-line draw (`Main.MapPylonTile`). The anchor decodes the 3x4
     // body (`x - frameX/18%3, y - frameY/18%4`); the view fits every
@@ -700,61 +700,70 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         .tile(tx, ty)
         .is_some_and(|t| t.active() && t.kind == 597)
     {
-        if app.settings.map_enabled {
-            let tile = app.world.tile(tx, ty).copied().unwrap_or_default();
-            let anchor = (
-                tx - (tile.frame_x as i32 / 18 % 3),
-                ty - (tile.frame_y as i32 / 18 % 4),
-            );
-            // `TryOpeningFullscreenMap` (`Player.cs:29103-29118`): the
-            // inventory/sign/talk clears + sound 10 + the 2.5 scale + the
-            // recentre ride the union helper (research/84 §10.3 step 2 —
-            // the f29 tip's inline TryOpening clears dedupe into
-            // `try_open_fullscreen_map`; `CloseSign(quiet)` has no port
-            // counterpart, the sign editor is unported). The pylon-view
+        // `Player.cs:32481` — `flag2 = true` consumes the click. Only
+        // `TryOpeningFullscreenMap` (`Player.cs:29346-29362`) is gated on
+        // `Main.mapEnabled` (`:29348`); `Main.MapPylonTile` and the fit
+        // writes (`:32483-32513`) run unconditionally in the C#.
+        let tile = app.world.tile(tx, ty).copied().unwrap_or_default();
+        let anchor = (
+            tx - (tile.frame_x as i32 / 18 % 3),
+            ty - (tile.frame_y as i32 / 18 % 4),
+        );
+        let map_enabled = app.settings.map_enabled;
+        if map_enabled {
+            // `TryOpeningFullscreenMap` (`Player.cs:29346-29362`):
+            // `Main.playerInventory = false; CloseSign(quiet: true);
+            // SetTalkNPC(-1); Main.npcChatCornerItem = 0;
+            // SoundEngine.PlaySound(10); Main.mapFullscreenScale = 2.5f;
+            // Main.MapPylonTile = new Point16(-1, -1); Main.mapFullscreen =
+            // true; Main.resetMapFull = true; ...`. It never writes
+            // `Main.npcChatText`, so the dialog text stays (the helper at
+            // `loop.rs:3197-3216` records the same); `CloseSign(quiet)` has
+            // no port counterpart (the sign editor is unported). The pylon
             // fit below then overrides the recentre.
             app.try_open_fullscreen_map();
-            // recentre; `set_open(true)` already does the scale/recentre/
-            // pylon-tile clear. `SetTalkNPC(-1)` + `npcChatCornerItem = 0`
-            // close the chatter; `CloseSign(quiet)` has no port counterpart
-            // (the sign editor is unported). The `PlaySound(10)` belongs to
-            // `TryOpeningFullscreenMap` (`Player.cs:29111`) and is played by
-            // the helper — a second play here would double the cue.
             app.inventory_open = false;
             app.talk_npc = None;
-            app.npc_chat_text = String::new();
             app.close_shop();
-            let team_seed = app
-                .world
-                .micro_seeds
-                .contains(tr_core::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS);
-            let pylons = tr_core::pylons::scan_pylons(&app.world);
-            let revealed: Vec<(i32, i32)> = pylons
-                .iter()
-                .filter(|p| {
-                    !team_seed
-                        || app
-                            .map
-                            .as_ref()
-                            .is_some_and(|m| m.tile_revealed(&app.world, p.x as i32, p.y as i32))
-                })
-                .map(|p| (p.x as i32, p.y as i32))
-                .collect();
-            let (sw, sh) = app.screen_size();
-            let screen = glam::Vec2::new(sw, sh);
-            if let Some(m) = app.map.as_mut() {
+        }
+        // `Player.cs:32488-32513` — `Main.MapPylonTile`, the revealed-pylon
+        // rect, `PanTargetMapFullscreen = false; resetMapFull = false;
+        // mapFullscreenPos = rect.Center.X/Y` and the scale clamp all run
+        // outside the `mapEnabled` gate in the C#. `set_open(true)` (the
+        // `mapFullscreen = true` + 2.5 scale + `MapPylonTile = (-1,-1)`
+        // writes) only happened through the gated helper above.
+        let team_seed = app
+            .world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS);
+        let pylons = tr_core::pylons::scan_pylons(&app.world);
+        let revealed: Vec<(i32, i32)> = pylons
+            .iter()
+            .filter(|p| {
+                !team_seed
+                    || app
+                        .map
+                        .as_ref()
+                        .is_some_and(|m| m.tile_revealed(&app.world, p.x as i32, p.y as i32))
+            })
+            .map(|p| (p.x as i32, p.y as i32))
+            .collect();
+        let (sw, sh) = app.screen_size();
+        let screen = glam::Vec2::new(sw, sh);
+        if let Some(m) = app.map.as_mut() {
+            if map_enabled {
                 m.set_open(true);
-                m.pylon_tile = anchor;
-                let (pos, scale) =
-                    crate::map::pylon_view_fit(anchor, &revealed, screen, m.scale);
-                // `Player.cs:32500-32503` — `PanTargetMapFullscreen = false;
-                // resetMapFull = false; mapFullscreenPos = rect.Center`: the
-                // `recentre` seam clears the pan target AND disarms the open's
-                // `reset_pos` (`map.rs:1430-1434`) before the fit writes the
-                // centre, so the next `prepare` cannot recentre over the fit.
-                m.recentre(pos);
-                m.scale = scale;
             }
+            m.pylon_tile = anchor;
+            let (pos, scale) =
+                crate::map::pylon_view_fit(anchor, &revealed, screen, m.scale);
+            // `Player.cs:32500-32503` — `PanTargetMapFullscreen = false;
+            // resetMapFull = false; mapFullscreenPos = rect.Center`: the
+            // `recentre` seam clears the pan target AND disarms the open's
+            // `reset_pos` (`map.rs:1430-1434`) before the fit writes the
+            // centre, so the next `prepare` cannot recentre over the fit.
+            m.recentre(pos);
+            m.scale = scale;
         }
         return true;
     }
@@ -1071,11 +1080,14 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             direction,
             bed_style,
         } => {
-            // `Player.cs:32669-32677`: the 96-px snap gate wraps
+            // `Player.cs:32979-32986`: the 96-px snap gate wraps
             // `sleeping.StartSleeping`; a refused snap still consumes the
-            // click.
+            // click. Inside the gate the C# runs `flag2 = true;
+            // GamepadEnableGrappleCooldown(); sleeping.StartSleeping(this,
+            // myX, myY);` (`:32981-32985`).
             let slept = if let Some(p) = app.player.as_mut() {
                 if within_snapping_range(p, tx, ty, 96.0) {
+                    p.gamepad_enable_grapple_cooldown(); // `:32984`
                     p.sleep_down(&app.world, *anchor_x, *anchor_y, *direction, *bed_style);
                     p.sleeping
                 } else {
@@ -1303,15 +1315,14 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         edit::TileInteraction::StationInteract { kind } => {
             // `Player.cs:33597-33603` (the `TileInteractionsUse` tail — the
             // 1.4.5.8 `:33279-33284`): the clicked tile's filter lands in
-            // `CraftingUI._lastFilter` via `OpenCloseFilter`; `this.AdjTiles()`
-            // — the port recomputes the adjacency per query. A resolved filter
-            // consumes the click (`flag2 = true`); a tile that is neither a
-            // station nor a water source leaves it false, so the place path
+            // `CraftingUI._lastFilter` via `OpenCloseFilter` ONLY when
+            // `GetCraftingFilterForTile` returns a non-null filter (`if
+            // (craftingFilterForTile != null) { flag2 = true; AdjTiles();
+            // InteractWithCraftingStation(...); }`). A tile that resolves no
+            // filter (neither a station nor a water source) leaves the
+            // panel/filter alone and the click unconsumed, so the place path
             // takes over.
             let consumed = crafting_filter_tail(app, *kind);
-            if !consumed {
-                app.craft_filter = None;
-            }
             app.world_key = None;
             return consumed;
         }
@@ -1411,23 +1422,28 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
 
 /// The shift arms' cleanup drops (`validate_tile_square`'s refusal kills,
 /// the closing row's cut/drip kills) — the `interaction_events` shape: the
-/// registry tile_drop at the record cell, the UpdatePlayers stream.
+/// registry tile_drop at the record's `Item.NewItem` rect centre
+/// (`Item.cs:41841-41844` → `ObjectDrop::spawn_center_px` + the centre seam,
+/// `spawn_item_drop_centre`), the UpdatePlayers stream.
 fn spawn_shift_drops(app: &mut App, drops: &[edit::ObjectDrop]) {
     for d in drops {
         if let Some(item) = registry::object_drop(d.tile_kind, d.style) {
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-            spawn_item_drop(&mut app.items, rng, item, 1, d.x, d.y);
+            let (px, py) = d.spawn_center_px();
+            spawn_item_drop_centre(&mut app.items, rng, item, 1, Vec2::new(px, py));
         }
     }
 }
 
-/// `Player.IsWithinSnappngRangeToTile` (`Player.cs:17365-17372`): the tile
-/// centre to `(Center.X, Bottom.Y - 16)` distance — the sit (40 px) and
-/// sleep (96 px) snap gates.
+/// `Player.IsWithinSnappngRangeToTile` (`Player.cs:17466-17473`): the tile
+/// centre to `(Center.X, Bottom.Y - 16)` distance — `Center.X` is the live
+/// `position.X + width / 2f` (`Entity.cs:50-54`) and `Bottom.Y` is
+/// `position.Y + height` (`Entity.cs:122-126`), not the base `WIDTH`
+/// constant — the sit (40 px) and sleep (96 px) snap gates.
 fn within_snapping_range(p: &crate::player::Player, tx: i32, ty: i32, distance: f32) -> bool {
     let cx = tx as f32 * TILE_PX + 8.0;
     let cy = ty as f32 * TILE_PX + 8.0;
-    let dx = cx - (p.x + crate::player::WIDTH * 0.5);
+    let dx = cx - (p.x + p.width * 0.5);
     let dy = cy - (p.y + p.height - 16.0);
     (dx * dx + dy * dy).sqrt() <= distance
 }
@@ -1640,25 +1656,44 @@ pub(crate) fn check_bed_spawn(
 }
 
 /// The entity half of `Collision.EmptyTile(i, j, ignoreTiles: true)`
-/// (`Collision.cs:1359-1378`): the cell rectangle must not intersect any
-/// player or NPC rectangle (XNA `Rectangle.Intersects` semantics — strict
-/// overlap, touching edges are free). The port keeps no dead/ghost flags for
-/// the single local player. Free of `App` so the gate is unit-testable
-/// without the app harness.
+/// (`Collision.cs:1361-1383`): the 16×16 cell rectangle must not intersect
+/// any live player or active NPC rectangle (XNA `Rectangle.Intersects`
+/// semantics — int-truncated `(int)position`, the live width/height, strict
+/// overlap, touching edges are free). The player loop skips `dead`/`ghost`
+/// (`:1370`); the NPC loop skips `!active` (`:1377`), the port's `hp <= 0`
+/// (dead NPCs are retain-removed at the end of the death tick, so the
+/// retained roster carries `hp <= 0` as inactive) and reads the live
+/// `size()` box (`NPC.width`/`height`, incl. `size_override`/slime scale).
+/// Free of `App` so the gate is unit-testable without the app harness.
 fn cell_blocked_by_entity(player: Option<&Player>, npcs: &[Npc], x: i32, y: i32) -> bool {
-    let (x0, y0) = (x as f32 * TILE_PX, y as f32 * TILE_PX);
-    let (x1, y1) = (x0 + TILE_PX, y0 + TILE_PX);
+    let (x0, y0) = (x * TILE_PX as i32, y * TILE_PX as i32);
+    let (x1, y1) = (x0 + TILE_PX as i32, y0 + TILE_PX as i32);
+    let intersects = |rx: i32, ry: i32, rw: i32, rh: i32| {
+        x0 < rx + rw && x1 > rx && y0 < ry + rh && y1 > ry
+    };
     if let Some(p) = player {
-        // `Collision.cs:1367-1373`: the live `player.position`/`width`/
-        // `height` (mount size delegates shrink the box), not the base
-        // constants.
-        if x0 < p.x + p.width && x1 > p.x && y0 < p.y + p.height && y1 > p.y {
+        // `Collision.cs:1370`: `active && !dead && !ghost` — the local
+        // player's Option is the active slot; the dead/ghost boxes are
+        // skipped. The rectangle is the `(int)` cast of `position` with the
+        // live `width`/`height` (mount size delegates shrink the box).
+        if !p.dead
+            && !p.ghost
+            && intersects(
+                p.x as i32,
+                p.y as i32,
+                p.width as i32,
+                p.height as i32,
+            )
+        {
             return true;
         }
     }
     npcs.iter().any(|n| {
-        let (w, h) = n.kind.size();
-        x0 < n.x + w && x1 > n.x && y0 < n.y + h && y1 > n.y
+        if n.hp <= 0 {
+            return false;
+        }
+        let (w, h) = n.size();
+        intersects(n.x as i32, n.y as i32, w as i32, h as i32)
     })
 }
 
@@ -1822,13 +1857,16 @@ impl crate::npc_ai_town::TownDoorOps for AppTownDoors<'_> {
 }
 
 /// The town door attempts' cleanup drops — the bash drain's shape
-/// (`world_sim/npcs.rs`): the registry tile_drop at the record cell, the
-/// `UpdateNpcs` stream.
+/// (`world_sim/npcs.rs`): the registry tile_drop at the record's
+/// `Item.NewItem` rect centre (`Item.cs:41841-41844` →
+/// `ObjectDrop::spawn_center_px` + the centre seam, `spawn_item_drop_centre`),
+/// the `UpdateNpcs` stream.
 fn spawn_town_door_drops(app: &mut App, drops: &[edit::ObjectDrop]) {
     for d in drops {
         if let Some(item) = registry::object_drop(d.tile_kind, d.style) {
             let rng = app.rngs.stream(crate::app::RngKey::UpdateNpcs);
-            spawn_item_drop(&mut app.items, rng, item, 1, d.x, d.y);
+            let (px, py) = d.spawn_center_px();
+            spawn_item_drop_centre(&mut app.items, rng, item, 1, Vec2::new(px, py));
         }
     }
 }
@@ -2373,16 +2411,21 @@ mod tests {
 
     #[test]
     fn the_bed_sleep_half_snaps_within_96_px_and_toggles_off() {
-        // DW-1.3/DW-1.6 — `Player.cs:32669-32677`: the 96-px gate wraps
+        // DW-1.3/DW-1.6 — `Player.cs:32979-32986`: the 96-px gate wraps
         // `sleeping.StartSleeping`; the same-anchor re-click wakes
         // (`PlayerSleepingHelper.cs:167-171`); the pose rotation arms
-        // (`:73-74`).
+        // (`:73-74`). The gate also calls `GamepadEnableGrappleCooldown()`
+        // (`:32984`) before `StartSleeping`.
         let mut app = bed_app();
         assert!(interact_tile(&mut app, 41, 58));
         let p = app.player.as_ref().unwrap();
         assert!(p.sleeping);
         assert_eq!(p.facing, -1);
         assert_eq!(p.sleeping_style, 0);
+        assert_eq!(
+            p.quick_grapple_cooldown, 3,
+            "GamepadEnableGrappleCooldown (`Player.cs:32984`)"
+        );
         assert!((p.full_rotation - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
         // The spawn cell stayed untouched (the sleep half is not the spawn
         // half, `IsHoveringOverABottomSideOfABed`).
@@ -2394,14 +2437,19 @@ mod tests {
 
     #[test]
     fn the_bed_sleep_refuses_beyond_96_px_but_consumes_the_click() {
-        // The gate at `Player.cs:32670-32676`: an out-of-range click still
+        // The gate at `Player.cs:32981-32986`: an out-of-range click still
         // sets `flag2 = true` (consumed, no fall-through to the place path)
-        // but `StartSleeping` never runs.
+        // but neither `GamepadEnableGrappleCooldown` nor `StartSleeping` runs.
         let mut app = bed_app();
         let p = app.player.as_mut().unwrap();
         p.x = 638.0 + 7.0 * 16.0; // ~130 px from the tile centre
         assert!(interact_tile(&mut app, 41, 58));
-        assert!(!app.player.as_ref().unwrap().sleeping);
+        let p = app.player.as_ref().unwrap();
+        assert!(!p.sleeping);
+        assert_eq!(
+            p.quick_grapple_cooldown, 0,
+            "the grapple cooldown stays inside the 96-px gate"
+        );
     }
 
     #[test]
@@ -2565,6 +2613,32 @@ mod tests {
         assert_eq!(app.audio.played_count(), played0 + 2, "sound 12 again");
     }
 
+    /// c2773 — `Player.cs:33597-33603`: the `TileInteractionsUse` tail only
+    /// acts when `GetCraftingFilterForTile` returns a non-null filter (`if
+    /// (craftingFilterForTile != null) { flag2 = true; ... }`). A plain tile
+    /// (null filter) leaves the open panel/filter alone and the click is not
+    /// consumed (the place path still runs).
+    #[test]
+    fn c2773_a_plain_tile_leaves_the_crafting_filter_alone() {
+        let mut app = station_app(1); // stone: GetCraftingFilterForTile -> null
+        app.crafting_open = true;
+        app.inventory_open = true;
+        app.craft_opened_without_filter = false;
+        app.craft_filter = Some(crate::craft::CraftingFilter::Station { tile: 17 });
+        let played0 = app.audio.played_count();
+        assert!(
+            !interact_tile(&mut app, 10, 19),
+            "the null filter leaves the click unconsumed"
+        );
+        assert_eq!(
+            app.craft_filter,
+            Some(crate::craft::CraftingFilter::Station { tile: 17 }),
+            "the existing filter survives the null tail"
+        );
+        assert!(app.crafting_open, "the panel stays open");
+        assert_eq!(app.audio.played_count(), played0, "no cue");
+    }
+
     #[test]
     fn w4_e28_the_ammo_box_grants_buff_93_and_plays_item149() {
         // `Player.cs:32630-32635`: tile 287 grants buff 93 for 108000 ticks
@@ -2718,8 +2792,9 @@ mod tests {
     #[test]
     fn test_DW_4_3_cell_blocked_by_entity() {
         // The entity half of `Collision.EmptyTile(ignoreTiles: true)`
-        // (`Collision.cs:1359-1378`): strict rectangle overlap against the
-        // player and NPCs.
+        // (`Collision.cs:1361-1383`): `Rectangle.Intersects` against the
+        // player (`active && !dead && !ghost`) and active NPCs, with the
+        // int-truncated `(int)position` box.
         let w = object_world();
         let mut player = Player::spawn(&w);
         player.x = 160.0;
@@ -2727,6 +2802,29 @@ mod tests {
         assert!(cell_blocked_by_entity(Some(&player), &[], 10, 19));
         assert!(!cell_blocked_by_entity(Some(&player), &[], 15, 19));
         assert!(!cell_blocked_by_entity(None, &[], 10, 19));
+
+        // `Collision.cs:1370`: dead and ghost players are skipped.
+        player.dead = true;
+        assert!(
+            !cell_blocked_by_entity(Some(&player), &[], 10, 19),
+            "the dead player box is skipped"
+        );
+        player.dead = false;
+        player.ghost = true;
+        assert!(
+            !cell_blocked_by_entity(Some(&player), &[], 10, 19),
+            "the ghost player box is skipped"
+        );
+        player.ghost = false;
+        // `(int)position.X` truncation (`:1370`): x 140.5 -> 140, so the
+        // [140, 160) box only TOUCHES the cell [160, 176) edge -> free.
+        player.x = 140.5;
+        assert!(
+            !cell_blocked_by_entity(Some(&player), &[], 10, 19),
+            "touching edge is free after the int cast"
+        );
+        player.x = 160.0;
+        assert!(cell_blocked_by_entity(Some(&player), &[], 10, 19));
 
         // A slime spawned on the surface covers the cells its 30x24 body
         // intersects.
@@ -2743,6 +2841,26 @@ mod tests {
             5,
             19
         ));
+
+        // `Collision.cs:1377`: `npc.active` — the port's `hp > 0` on the
+        // retained roster; a dead entry no longer blocks the cell.
+        let mut dead_slime = Npc::spawn_slime(&w, 20).unwrap();
+        dead_slime.hp = 0;
+        assert!(
+            !cell_blocked_by_entity(None, std::slice::from_ref(&dead_slime), 20, 19),
+            "the hp <= 0 NPC is skipped"
+        );
+
+        // The NPC box is int-truncated too: right edge lands on 320 -> the
+        // [320, 350) box only touches the cell [320, 336) edge.
+        let mut edge = Npc::spawn_slime(&w, 20).unwrap();
+        let (sw, _) = edge.size();
+        edge.x = (20 * 16 - sw as i32) as f32 + 0.5;
+        edge.y = 304.0;
+        assert!(
+            !cell_blocked_by_entity(None, std::slice::from_ref(&edge), 20, 19),
+            "touching NPC edge is free after the int cast"
+        );
     }
 
     /// The switch family (`Player.cs:32171-32179`): using a lever (132), a
@@ -3920,5 +4038,108 @@ mod tests {
         assert_eq!(m.pos, [12.0, 18.0], "`rect.Center`");
         assert_eq!(m.scale, crate::map::MAP_FULLSCREEN_SCALE_DEFAULT);
         assert_eq!(m.pan_target, None, "`PanTargetMapFullscreen = false`");
+    }
+
+    /// c2770 — `Player.cs:32479-32514` + `TryOpeningFullscreenMap`
+    /// (`:29346-29362`): the type-597 pylon arm never writes
+    /// `Main.npcChatText` (`SetTalkNPC(-1)` only clears the talk latch; the
+    /// dialog text stays), and only the map-open helper is gated on
+    /// `Main.mapEnabled` — `Main.MapPylonTile` and the fit
+    /// (`mapFullscreenPos = rect.Center`, the scale clamp) still land when
+    /// the map is disabled.
+    #[test]
+    fn c2770_the_pylon_arm_keeps_the_dialog_text_and_fits_with_the_map_disabled() {
+        // Map enabled: the dialog text survives the click.
+        let mut w = object_world();
+        set_tile(&mut w, 12, 18, 597);
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        app.map = Some(crate::map::WorldMap::new(&app.world));
+        app.player = Some(Player::spawn(&app.world));
+        app.npc_chat_text = "Keep me".into();
+        assert!(interact_tile(&mut app, 12, 18));
+        assert_eq!(
+            app.npc_chat_text, "Keep me",
+            "`TryOpeningFullscreenMap` leaves `Main.npcChatText` alone"
+        );
+        assert!(app.map.as_ref().unwrap().open, "the helper opened the map");
+
+        // Map disabled: the helper is skipped (`:29348`) but the
+        // `MapPylonTile`/fit/scale writes (`:32488-32513`) still run; the
+        // fullscreen flag stays closed.
+        let mut w = object_world();
+        set_tile(&mut w, 12, 18, 597);
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        app.settings.map_enabled = false;
+        app.map = Some(crate::map::WorldMap::new(&app.world));
+        app.player = Some(Player::spawn(&app.world));
+        app.npc_chat_text = "Keep me".into();
+        assert!(interact_tile(&mut app, 12, 18), "the click is consumed");
+        let m = app.map.as_ref().expect("map present");
+        assert!(!m.open, "the gated helper did not open the map");
+        assert_eq!(m.pylon_tile, (12, 18), "`Main.MapPylonTile` still written");
+        assert_eq!(m.pos, [12.0, 18.0], "`mapFullscreenPos = rect.Center`");
+        assert_eq!(m.scale, crate::map::MAP_FULLSCREEN_SCALE_DEFAULT);
+        assert_eq!(app.npc_chat_text, "Keep me", "the dialog text survives");
+    }
+
+    /// c2774 — `Player.cs:17466-17473` reads `Center.X` = live
+    /// `position.X + width / 2f` (`Entity.cs:50-54`), not the base
+    /// `player::WIDTH` constant.
+    #[test]
+    fn c2774_within_snapping_range_uses_the_live_player_width() {
+        let w = object_world();
+        let mut p = Player::spawn(&w);
+        p.height = 42.0;
+        p.x = 143.0;
+        p.y = 286.0; // Bottom.Y - 16 = 312 = tile (10, 19) centre Y
+        p.width = 20.0;
+        assert!(
+            !within_snapping_range(&p, 10, 19, 10.0),
+            "constant WIDTH/2 puts Center.X at 153 -> 15 px away"
+        );
+        p.width = 40.0;
+        assert!(
+            within_snapping_range(&p, 10, 19, 10.0),
+            "live width/2 puts Center.X at 163 -> 5 px away"
+        );
+    }
+
+    /// c2774 — `Item.cs:41841-41844`: the obsolete
+    /// `Item.NewItem(source, X, Y, Width, Height, type)` overload centres the
+    /// drop at `(X + Width/2, Y + Height/2)`; the shift/town cleanup paths
+    /// must spawn on that rect centre (`ObjectDrop::spawn_center_px` + the
+    /// centre seam), not at the tile top-left.
+    #[test]
+    fn c2774_the_cleanup_drops_land_on_the_item_new_item_rect_centre() {
+        use edit::ObjectDrop;
+        let drop = ObjectDrop {
+            tile_kind: 10, // door: 16x16 rect -> centre +8/+8
+            style: 0,
+            x: 10,
+            y: 18,
+            ..Default::default()
+        };
+        let (cx, cy) = drop.spawn_center_px();
+        assert_eq!((cx, cy), (168.0, 296.0));
+
+        let mut app = flow_app(None, vec![], vec![]);
+        spawn_shift_drops(&mut app, std::slice::from_ref(&drop));
+        assert_eq!(app.items.len(), 1);
+        assert_eq!(
+            app.items[0].center(),
+            Vec2::new(cx, cy),
+            "shift cleanup drop centred on the Item.NewItem rect"
+        );
+
+        let mut app = flow_app(None, vec![], vec![]);
+        spawn_town_door_drops(&mut app, std::slice::from_ref(&drop));
+        assert_eq!(app.items.len(), 1);
+        assert_eq!(
+            app.items[0].center(),
+            Vec2::new(cx, cy),
+            "town door cleanup drop centred on the Item.NewItem rect"
+        );
     }
 }
