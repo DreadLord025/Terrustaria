@@ -129,17 +129,45 @@
 //! 2 above) and the six 728-733 gores themselves are not emitted; the
 //! tick-tail death pass' identical lane is gated off by dropping the
 //! counter back to 300 (`death_hit_effect_dispatch` keys its 9999 dmg
-//! off `ai[3] > 300`, `world_sim/npcs.rs:2600`). The 438 orphan's own
+//! off `ai[3] > 300`, `world_sim/npcs.rs:2931`). The 438 orphan's own
 //! `HitEffect()` burst (30 × dust-5 + gores 900/901/901) rides the death
 //! pass unchanged.
+//!
+//! **Documented deviation (c1130, LOW/CERTAIN)**: on the death tick the C#
+//! increments `ai[3]` BEFORE the `> 300f` test (`NPC.cs:37248-37249`), so
+//! the tablet dies with `ai[3] == 301` and the field is never reset (the
+//! NPC deactivates, `:37253`). The port writes `ai[3] = 300.0` instead —
+//! the load-bearing gate for `death_hit_effect_dispatch`'s `9999` replay
+//! above (leaving 301 would burn the 24 gore-argument draws a SECOND time
+//! at the tick tail and double the gores). The value is the port's only
+//! observable divergence on the death tick; nothing reads the dead
+//! tablet's `ai[3]` afterwards except the `9999` replay gate above.
+//! The `docs/ANALYSIS.md` note ("The cultist ritual (W4-d31 aiStyle-83)" /
+//! the W4-d31 wiring section) is still owed by a docs pass — that file is
+//! outside this job's assigned scope; the deviation is recorded here.
 //!
 //! ## Wiring seams (WIRED — the W4-d31 wiring wave, the d10 contract)
 //!
 //! * The pool is slot-aligned (`npcs[me]` is `Main.npc[whoAmI]`, the
 //!   `npc_ai_style37.rs` convention); `ai[0..1]`/`localAI[1..2]` hold
 //!   slot + 1 and `ai[2]` the boss slot + 1 (the port's carrier-link
-//!   convention; the C#'s `ai[2]` holds the RAW slot, `:37241` — the
-//!   sim's `ritual_link_prepass` owns the uid→slot+1 translation).
+//!   convention; the C#'s `ai[0..1]`/`localAI[1..2]` are literally
+//!   `num1240 + 1` at `:37181`/`:37186`, but `ai[2]` holds the RAW slot
+//!   `ai[2] = num1248` at `:37241`, read as `Main.npc[(int)ai[2]].Center`
+//!   at `:37262`/`:37284` without `- 1` — the sim's `ritual_link_prepass`
+//!   owns the uid→slot+1 translation; the module decodes `ai[2] - 1` at
+//!   the aim read below).
+//!   **Documented deviation (c1129, LOW/PROBABLE)**: `ai[2]` is the only
+//!   link field whose C# encoding is a RAW slot, so the port's slot+1
+//!   value differs from the C# value by one. The generic NPC wire copies
+//!   `npc.ai` verbatim (`app/netglue.rs:10972`, applied at `:7600`), so a
+//!   host would transmit slot+1 where the C# client expects the raw slot;
+//!   the raw↔slot+1 translation belongs on the net-sync boundary
+//!   (`app/netglue.rs` / `app/net_npc_sync.rs`, outside this module's
+//!   files) — or `ritual_link_prepass` stores the raw slot and the decode
+//!   here drops the `- 1`. `docs/ANALYSIS.md` records the slot+1 fold
+//!   ("The cultist ritual (W4-d31 aiStyle-83)" wiring seams and the
+//!   W4-d31 wiring section's link pre-pass).
 //!   `active` ≈ `hp > 0`; a 0 link is an inactive slot (the wiring
 //!   guards below skip it — behaviour-identical to the C#'s
 //!   inactive-slot reads/writes).
@@ -646,13 +674,17 @@ pub fn style83_step(
             npcs[me].ai[3] += 1.0;
             // The boss-centre aim: the C# reads
             // `Main.npc[(int)ai[2]].Center` live (the RAW slot — always
-            // a valid 0..200 index, stale coords after the boss dies).
+            // a valid 0..200 index, stale coords after the boss dies;
+            // `ai[2] = num1248` at `:37241`, no `- 1` at `:37262`/`:37284`).
             // The port's link convention is slot + 1 (the Moon Lord
             // parts' carrier convention), so the caller writes
             // `ai[2] = boss slot + 1`. An unresolved link (0) maps back
             // to the C#'s raw slot 0 — `Main.npc[0]`, NOT the tablet's
             // own centre; a culled/out-of-range slot falls back to the
-            // tablet centre (the C# cannot read a culled slot).
+            // tablet centre (the C# cannot read a culled slot). c1129:
+            // the deviation is documented in the module header (the wire
+            // copies `ai[2]` verbatim; the net boundary / `ritual_link_prepass`
+            // own any conversion).
             let boss_center = if npcs[me].ai[2] > 0.0 {
                 let raw = (npcs[me].ai[2] as usize).saturating_sub(1);
                 npcs.get(raw).map_or((cx, cy), |n| n.center())
@@ -660,7 +692,9 @@ pub fn style83_step(
                 npcs.first().map_or((cx, cy), |n| n.center())
             };
             if npcs[me].ai[3] > 300.0 {
-                // `:37251-37253` — the death.
+                // `:37251-37253` — the death. (The C# reaches this test with
+                // `ai[3] == 301`: `:37248` increments BEFORE `:37249`, and
+                // the field is never reset — the NPC deactivates at `:37253`.)
                 npcs[me].hp = 0;
                 out.died = true;
                 // `:37252` — `HitEffect(0, 9999.0)` runs BEFORE the volley.
@@ -673,15 +707,21 @@ pub fn style83_step(
                 // (the port's death pass replays the lane at the tick tail,
                 // long after the volley). The counter then drops to 300 so
                 // that replay's `dmg == 9999.0` gate (`death_hit_effect_dispatch`
-                // keys it off `ai[3] > 300`, `world_sim/npcs.rs:2600`) stays
+                // keys it off `ai[3] > 300`, `world_sim/npcs.rs:2931`) stays
                 // shut — no second draw pair, no double gores. The six
                 // 728-733 gore SPRITES are the documented cosmetic HitEffect
-                // skip (the style73 precedent).
+                // skip (the style73 precedent). c1130 DEVIATION: the C# value
+                // here is 301, the port keeps 300 (module header; the gate
+                // above is load-bearing until `death_hit_effect_dispatch`
+                // grows a dedicated flag instead of reading `ai[3]`).
                 for _ in 0..6 {
                     let _ = rotated_by_random(0.0, 1.0, 6.2831854820251465, rng);
                     let _ = rng.next_range(10, 31);
                     let _ = rng.next_range(-20, 21);
                 }
+                // c1130 — deviation: C# `ai[3]` stays 301 (`:37248` ++ before
+                // the `:37249` test, never reset); the port drops it to 300 to
+                // keep the death-pass 9999 replay shut (see comment above).
                 npcs[me].ai[3] = 300.0;
                 // `:37256-37262` — the six ring particles.
                 for _ in 0..6 {
@@ -1003,7 +1043,8 @@ mod tests {
         let mut pool = [tablet(1600.0, 480.0), devotee(1600.0, 200.0)];
         pool[0].local_ai[3] = 1.0;
         pool[0].ai[0] = -1.0;
-        pool[0].ai[2] = 2.0; // the boss slot 1 + 1 (the port's link convention)
+        pool[0].ai[2] = 2.0; // the boss slot 1 + 1 (the port's link convention;
+                             // C# `ai[2] = num1248` is the RAW slot, NPC.cs:37241)
         pool[0].ai[3] = 130.0; // ++ → 131: %10 == 1, > 120
         let mut rng = UnifiedRandom::new(83);
         let mut mirror = UnifiedRandom::new(83);
@@ -1043,16 +1084,20 @@ mod tests {
         let mut pool = [tablet(1600.0, 480.0), devotee(1600.0, 200.0)];
         pool[0].local_ai[3] = 1.0;
         pool[0].ai[0] = -1.0;
-        pool[0].ai[2] = 2.0; // the boss slot 1 + 1
+        pool[0].ai[2] = 2.0; // the boss slot 1 + 1 (C# raw slot at NPC.cs:37241)
         pool[0].ai[3] = 300.0; // ++ → 301 > 300: the death tick
         let mut rng = UnifiedRandom::new(83);
         let mut mirror = UnifiedRandom::new(83);
         let out = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, &mut rng);
         assert!(out.died);
         assert_eq!(pool[0].hp, 0);
+        // c1130 documented deviation: C# dies with `ai[3] == 301`
+        // (`:37248` ++ runs BEFORE the `:37249` `> 300f` test, never reset);
+        // the port drops to 300 to keep the death pass' 437/9999 gore lane
+        // (`death_hit_effect_dispatch`, `world_sim/npcs.rs:2931`) shut.
         assert_eq!(
             pool[0].ai[3], 300.0,
-            "the death pass' 437/9999 gore lane is gated off"
+            "the death pass' 437/9999 gore lane is gated off (C# leaves 301; c1130 deviation)"
         );
         // `:37252` — HitEffect(0, 9999.0)'s SIX gores first:
         // `UnitY.RotatedByRandom(TAU)` per gore = 2 NextDouble, then

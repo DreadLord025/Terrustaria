@@ -28,7 +28,13 @@
 //!
 //! State 0 dormant (`:37901-37911`): retarget, then ANY of
 //! (vx != 0 | vy > 100 | justHit | player within 80 px) wakes to
-//! state 1. State 1 (`:37912-37921`): the 36-tick awakening timer.
+//! state 1. The `justHit` arm is normally pre-empted: `StrikeNPC_Inner`
+//! (`NPC.cs:82289-82294`) flips `ai[0] = 1`, `ai[1] = 0`, `netUpdate`
+//! BEFORE `AI()` runs whenever `aiStyle == 87 && ai[0] == 0`, so the
+//! strike tick runs state 1's `ai[1]++` (`:37914`) and never enters the
+//! state-0 arm (no `TargetClosest()`/facing on the strike tick). The
+//! port folds that hook at the AI head over the one-tick `just_hit`
+//! flag. State 1 (`:37912-37921`): the 36-tick awakening timer.
 //!
 //! State 2 hop (`:37922-38002`): grounded — vx ×0.85, the
 //! life-scaled hop wait `15 + 30·life/lifeMax` and hop speed
@@ -106,7 +112,9 @@
 //!   (`NPC.UpdateNPC`'s tail, the style50 split) — the outcome's
 //!   `no_tile_collide`/`no_gravity` pick the branch.
 //! * `Collision_DecideFallThroughPlatforms`'s aiStyle-87 rule
-//!   (`NPC.cs:94291-94294`) rides [`Style87Outcome::fall_through`]; the
+//!   (`NPC.cs:94291-94294`) rides [`Style87Outcome::fall_through`],
+//!   evaluated AFTER `AI()` (as `UpdateCollision()` does, `:93820`) so
+//!   it reads the post-AI `npc.target` and position; the
 //!   movement step (`npc.rs::axis_style87` → `axis_band_integrate_fall` →
 //!   `integrate_flyer_collision_fall`) passes it as the descending probe's
 //!   `fall`: TRUE drops through one-way platforms (the style49
@@ -341,6 +349,22 @@ fn shoot_item(npc: &Npc, env: &mut Style87Env<'_>, item_type: i32, out: &mut Sty
 /// after `AI()` (the outcome's flags) and drains the requests.
 pub fn style87_step(npc: &mut Npc, ty: i32, env: &mut Style87Env<'_>) -> Style87Outcome {
     let mut out = Style87Outcome::default();
+    // `NPC.cs:82289-82294` — `StrikeNPC_Inner`'s aiStyle-87 hook: a strike
+    // on a dormant mimic (`aiStyle == 87 && ai[0] == 0f`, `netMode != 1`
+    // folds true) flips `ai[0] = 1f`, `ai[1] = 0f`, `netUpdate = true`
+    // BEFORE `AI()` runs. The port's strike paths live in `npc.rs` (out of
+    // this module) and arm the one-tick `just_hit` flag (`NPC.cs:81274`,
+    // cleared at the update tail `:91755`), so the hook's write is folded
+    // here at the AI head — still before every state arm, so on the strike
+    // tick the state-1 arm's `ai[1]++` (`:37914`) is the only timer write
+    // and the state-0 arm (`TargetClosest()` at `:37903`, the facing it
+    // sets) never runs. c1132: when `npc.rs` grows the real hook, delete
+    // this fold and the `just_hit` term in the state-0 wake below.
+    if npc.just_hit && npc.ai[0] == 0.0 {
+        npc.ai[0] = 1.0;
+        npc.ai[1] = 0.0;
+        npc.net_update = true;
+    }
     // `:37884-37888` — the head.
     out.knock_back_resist = Some(knockback_scaled(0.2, env.difficulty));
     npc.dont_take_damage = false;
@@ -348,10 +372,6 @@ pub fn style87_step(npc: &mut Npc, ty: i32, env: &mut Style87Env<'_>) -> Style87
     out.no_tile_collide = false;
     out.no_gravity = false;
     out.reflects_projectiles = false;
-    // `NPC.cs:94291-94294` — the fall-through-platform gate: the mimic
-    // ignores one-way platforms when the target stands below its feet.
-    let ft = target_of(npc, env.players);
-    out.fall_through = ft.y > npc.y + npc.size().1;
     // `:37889-37900` — the dead-target bail. The C# indexes
     // `Main.player[this.target]` — an unset 255 slot is inactive
     // (dead false); the range check stands in for it.
@@ -379,13 +399,12 @@ pub fn style87_step(npc: &mut Npc, ty: i32, env: &mut Style87Env<'_>) -> Style87
         let len = sqrt_f32(pcx - cx, pcy - cy);
         // `Main.netMode != 1` folds true (the solo session).
         if npc.vx != 0.0 || npc.vy > 100.0 || npc.just_hit || len < 80.0 {
-            // `StrikeNPC_Inner`'s aiStyle-87 hook (`NPC.cs:82289-82294`,
-            // after `justHit = true` at `:82258`) flips ai[0] to state 1
-            // BEFORE `AI()` runs, so the strike frame's state-1 arm does
-            // `ai[1]++` (`:37914`). Mirror that exactly — a `justHit` wake
-            // starts the timer at 1, not 0; without it the awakening
-            // slips one tick.
-            npc.ai[1] = if npc.just_hit { 1.0 } else { 0.0 };
+            // `:37907-37909` — `ai[0] = 1f; ai[1] = 0f; netUpdate = true`.
+            // The C# writes `ai[1] = 0` unconditionally; a `justHit` wake
+            // was already flipped to state 1 at the AI head (the
+            // `:82289-82294` hook fold above), so this arm only runs for
+            // the velocity/proximity wakes (c1132).
+            npc.ai[1] = 0.0;
             npc.ai[0] = 1.0;
             npc.net_update = true;
         }
@@ -669,6 +688,14 @@ pub fn style87_step(npc: &mut Npc, ty: i32, env: &mut Style87Env<'_>) -> Style87
             }
         }
     }
+    // `NPC.cs:94291-94294` — the fall-through-platform gate:
+    // `if (aiStyle == 87 && Main.player[target].position.Y > position.Y +
+    // (float)height) result = true;`. Evaluated AFTER the state arms
+    // because `UpdateCollision()` calls it after `AI()` (`:93820`), so it
+    // reads the target selected by the arm's last `TargetClosest()` (and
+    // the post-AI feet). c1131.
+    let ft = target_of(npc, env.players);
+    out.fall_through = ft.y > npc.y + npc.size().1;
     out
 }
 
@@ -804,6 +831,7 @@ mod tests {
         let mut e = env(&w, &players, &mut rng);
         let _ = style87_step(&mut n, 473, &mut e);
         assert_eq!(n.ai[0], 1.0);
+        assert_eq!(n.ai[1], 0.0, "the state-0 arm writes ai[1] = 0 (:37908)");
         for _ in 0..36 {
             let _ = style87_step(&mut n, 473, &mut e);
         }
@@ -970,6 +998,77 @@ mod tests {
         assert_eq!(n.vy, -15.25);
         assert_eq!(n.vx, 12.0 * n.facing as f32);
         assert_eq!(n.ai[2], 1.0);
+    }
+
+    /// c1131 — `Collision_DecideFallThroughPlatforms`'s aiStyle-87 rule
+    /// (`NPC.cs:94291-94294`) runs AFTER `AI()` (`UpdateCollision`,
+    /// `:93820`), so `fall_through` reads the target the arm's last
+    /// `TargetClosest()` selected, not the pre-AI `npc.target`.
+    #[test]
+    fn c1131_fall_through_reads_the_post_ai_target() {
+        let w = air();
+        let mut rng = UnifiedRandom::new(7);
+        // Case A: pre target (slot 0) stands below the feet (true); the
+        // state-0 arm retargets to the nearer slot 1 ABOVE the feet.
+        {
+            let players = [cand(300.0, 500.0), cand(120.0, 100.0)];
+            let mut n = mimic(100.0, 100.0); // box 28x44; feet = y + 44 = 144
+            n.target = 0;
+            n.ai[0] = 0.0;
+            let mut e = env(&w, &players, &mut rng);
+            let out = style87_step(&mut n, 473, &mut e);
+            assert_eq!(n.target, 1, "state-0 TargetClosest picked the closer slot");
+            assert_eq!(n.ai[0], 1.0, "proximity wake < 80 px");
+            assert!(!out.fall_through, "slot 1 y = 100 is above the feet (144)");
+        }
+        // Case B: pre target (slot 0) is above (false); the retarget picks
+        // slot 1, whose position.Y = 150 is below the feet (> 144).
+        {
+            let players = [cand(200.0, 100.0), cand(125.0, 150.0)];
+            let mut n = mimic(100.0, 100.0);
+            n.target = 0;
+            let mut e = env(&w, &players, &mut rng);
+            let out = style87_step(&mut n, 473, &mut e);
+            assert_eq!(n.target, 1);
+            assert!(out.fall_through, "slot 1 y = 150 > 144 (post-AI target)");
+        }
+    }
+
+    /// c1132 — `StrikeNPC_Inner`'s aiStyle-87 hook (`NPC.cs:82289-82294`)
+    /// flips `ai[0] = 1`, `ai[1] = 0`, `netUpdate` BEFORE `AI()`: on the
+    /// strike tick the state-1 arm's `ai[1]++` gives 1 and the state-0
+    /// arm's `TargetClosest()`/facing (`:37903`) never runs.
+    #[test]
+    fn c1132_just_hit_wake_skips_the_state0_target_closest() {
+        let w = air();
+        let players = [cand(4000.0, 100.0)]; // far: no proximity wake
+        let mut rng = UnifiedRandom::new(7);
+        let mut n = mimic(100.0, 100.0); // Npc::new: target 255, facing 1
+        n.facing = -1;
+        n.direction_y = -1;
+        n.sprite_dir = -1;
+        n.ai = [0.0, 0.0, 0.0, 0.0];
+        n.just_hit = true;
+        let mut e = env(&w, &players, &mut rng);
+        let out = style87_step(&mut n, 473, &mut e);
+        // The hook fold set ai[0] = 1 / ai[1] = 0 at the head; state 1's
+        // ++ is the only timer write on this tick (`:37914`).
+        assert_eq!(n.ai[0], 1.0);
+        assert_eq!(n.ai[1], 1.0, "state-1 arm's ++ after the hook's ai[1] = 0");
+        assert!(n.net_update);
+        // No state-0 TargetClosest side effects: target stays the 255
+        // sentinel, facing/direction_y/sprite_dir/target_set_frame keep.
+        assert_eq!(n.target, 255, "state-0 TargetClosest (:37903) did not run");
+        assert_eq!(n.facing, -1);
+        assert_eq!(n.direction_y, -1);
+        assert_eq!(n.sprite_dir, -1);
+        assert_eq!(n.target_set_frame, 0);
+        assert!(!out.fall_through, "target 255 falls back to slot 0 (y = 100)");
+        // Next tick: the timer keeps growing (1 -> 2), no re-wake arm.
+        n.just_hit = false;
+        let _ = style87_step(&mut n, 473, &mut e);
+        assert_eq!(n.ai[0], 1.0);
+        assert_eq!(n.ai[1], 2.0);
     }
 
     /// The state machine's zero-draw census: the hop/leap/charge

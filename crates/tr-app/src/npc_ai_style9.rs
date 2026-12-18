@@ -30,6 +30,11 @@
 //! `ai[0] == 2` 20-dust type-18 burst (120 `Main.rand` draws) is wired
 //! beside its sound cue; the 516 helper keeps the exact 3-draw launch order
 //! (witnessed by `solar_flare_launch_draws_two_doubles_then_a_float`).
+//! The `:21665` Burning Sphere `Lighting.AddLight` (1, 0.3, 0.1, twice per
+//! tick inside the 2-iteration loop) is FED by the draw-side feed
+//! `npc_lights_a::npc_light_a` (site 4, `npc_lights_a.rs:132-150`, emitted
+//! `npc_light_a_emits == 2` times at `app/frame/draw.rs:1598-1604`); zero
+//! RNG, so the stream stays exact.
 
 use crate::npc::{Npc, NpcKind};
 use crate::npc_target::{target_closest, TargetCandidate};
@@ -225,10 +230,11 @@ pub fn solar_flare_steer(
 
 /// One fixed step of the aiStyle-9 arm — `NPC.cs:21472-21675`. The ported
 /// kinds are the spheres (25/30+665/33), the Vile Spits (112/666) and the
-/// Solar Flare (516). The dust/light emissions are the documented skips
+/// Solar Flare (516). The dust emissions are wired through the live pool
 /// (see the module header for the exact rand order); the 516 launch's three
 /// draws and the 33 `Next(5)` dust gate are the only rand sites (the latter
-/// stays skipped with its dust).
+/// stays skipped with its dust). The `:21665` Burning Sphere light is fed
+/// by `npc_lights_a::npc_light_a` (site 4, twice per tick).
 /// W4-d41 — the Solar Flare's aiStyle-9 arm (`NPC.cs:21475-21501` +
 /// `:21594-21613`). The alpha ramp (`:21477-21480`, +40 to 220), the
 /// one-shot RotatedByRandom launch (`:21481-21496`, the
@@ -236,9 +242,16 @@ pub fn solar_flare_steer(
 /// collide/proximity self-strike (`:21497-21500`), the shared
 /// `EncourageDespawn(100)` (`:21593`) and the 15-blend homing steer
 /// (`:21594-21612`, the `solar_flare_steer` helper). The
-/// `noTileCollide = false` row means the flare collides — the
-/// integration is the axis-separated tile move (the blocked axes latch
-/// collideX/Y for the next tick's self-strike).
+/// `noTileCollide = false` row (`:15445`) means the flare collides:
+/// `UpdateNPC` calls `UpdateCollision()` (`:91729-91731`), whose
+/// `Collision_MoveNormal` is `Collision.TileCollision(cPosition, velocity,
+/// cWidth, cHeight, fall, fall)` (`:94008`) followed by
+/// `Collision_MoveWhileDry` (`:93874-93891`: the `Collision.up` 0.01 Y
+/// snap, the oldVelocity collide latches, `position += velocity`). The
+/// port calls the shared `collision::tile_collision` port (c1134) with
+/// `fall = false` (no `Collision_DecideFallThroughPlatforms` rule matches
+/// 516) and mirrors MoveWhileDry here; the slope-stair / wet passes stay
+/// the port's axis-band fold (no wet state is tracked for 516).
 fn solar_flare_step(
     npc: &mut Npc,
     world: &World,
@@ -301,30 +314,42 @@ fn solar_flare_step(
     npc.vx = vx;
     npc.vy = vy;
     npc.rotation = rotation;
-    // The tile collision (`noTileCollide = false`): the blocked axes
-    // zero the velocity and latch collideX/Y.
+    // `NPC.UpdateNPC` `:91729-91731` (`noTileCollide = false`, `:15445`)
+    // -> `UpdateCollision` `:93820-93891`: `Collision_MoveNormal` (`:94008`)
+    // is `velocity = Collision.TileCollision(cPosition, velocity, cWidth,
+    // cHeight, fall, fall)` (`fall = DecideFallThroughPlatforms()`; no rule
+    // matches type 516 / aiStyle 9, so false), then `Collision_MoveWhileDry`:
+    // `if (Collision.up) velocity.Y = 0.01f`, `collideX = oldVelocity.X !=
+    // velocity.X`, `collideY = oldVelocity.Y != velocity.Y`, the
+    // oldPosition/oldDirection stamps and `position += velocity`. The
+    // produced collideX/collideY latch for the NEXT tick's self-strike
+    // (`:21497`), as in the C# (AI runs before UpdateCollision). c1134.
     let (w, h) = npc.size();
-    let nx = npc.x + npc.vx;
-    npc.collide_x = crate::player::collides_rect(world, nx, npc.y, w, h);
-    if npc.collide_x {
-        npc.vx = 0.0;
-    } else {
-        npc.x = nx;
+    npc.old_vx = npc.vx;
+    npc.old_vy = npc.vy;
+    npc.collide_x = false;
+    npc.collide_y = false;
+    let tc = crate::collision::tile_collision(
+        world,
+        [npc.x, npc.y],
+        [npc.vx, npc.vy],
+        w,
+        h,
+        false,
+        false,
+    );
+    npc.vx = tc.vel[0];
+    npc.vy = tc.vel[1];
+    if tc.up {
+        npc.vy = 0.01;
     }
-    let ny = npc.y + npc.vy;
-    npc.collide_y = crate::player::collides_rect(world, npc.x, ny, w, h);
-    if npc.collide_y {
-        if npc.vy > 0.0 {
-            let ty = ((ny + h) / TILE_PX).floor() as i32;
-            npc.y = ty as f32 * TILE_PX - h;
-        } else if npc.vy < 0.0 {
-            let ty = (ny / TILE_PX).floor() as i32;
-            npc.y = (ty + 1) as f32 * TILE_PX;
-        }
-        npc.vy = 0.0;
-    } else {
-        npc.y = ny;
-    }
+    npc.collide_x = npc.old_vx != npc.vx;
+    npc.collide_y = npc.old_vy != npc.vy;
+    npc.old_x = npc.x;
+    npc.old_y = npc.y;
+    npc.old_direction = npc.facing;
+    npc.x += npc.vx;
+    npc.y += npc.vy;
     // The port's world-edge stop.
     if npc.y > world.height as f32 * TILE_PX + 200.0 {
         npc.hp = 0;
@@ -335,12 +360,13 @@ fn solar_flare_step(
 /// (25/30+665/33) — `NPC.cs:21472-21675` minus the Solar Flare branch (516
 /// dispatches to [`solar_flare_step`] above; the 112/666 counter/damage
 /// `:21560-21592` is ported below); W4-d52 wires the dust loop through the
-/// live pool (the `:21665` light stays the visual lane's cited skip — see
-/// the module header for the exact rand order).
+/// live pool and `npc_lights_a::npc_light_a` feeds the `:21665` centre
+/// light (site 4, ×2 per tick, zero RNG — see the module header for the
+/// exact rand order).
 /// Solar Flare (516, W4-d23). W4-d52 wires the dust loop through the live
-/// pool (the `:21665` light stays the visual lane's cited skip — see the
-/// module header for the exact rand order); the 516 launch's three draws
-/// ride the caller's stream.
+/// pool (`npc_lights_a::npc_light_a` feeds the `:21665` centre light, ×2
+/// per tick, zero RNG — see the module header for the exact rand order);
+/// the 516 launch's three draws ride the caller's stream.
 ///
 /// The seam: `TargetClosest` rides `npc_target::target_closest` (the
 /// `EverLastingTicker` is not plumbed into `Npc::update` yet — the 0
@@ -361,8 +387,8 @@ pub fn sphere_family_step(
     // `:21594-21613`): the alpha ramp, the RotatedByRandom launch, the
     // collide/proximity self-strike, the 15-blend homing steer. The
     // flare's `noTileCollide = false` (`NPC.cs:15445`) means it collides
-    // — the integration is the axis-separated tile move, not the
-    // spheres' straight-through step.
+    // — the integration is `Collision.TileCollision` + `MoveWhileDry`
+    // (`solar_flare_step`), not the spheres' straight-through step.
     if npc.kind == NpcKind::SolarFlare {
         solar_flare_step(npc, world, player, flags, rng);
         return;
@@ -504,10 +530,11 @@ pub fn sphere_family_step(
     // alpha write + 2×2 type-27 dusts (`:21619-21629`, site 21622), 33 the
     // 2×(3 type-172 dusts + the Next(5) gate + the conditional 4th)
     // (`:21630-21655`, site 21637), 25 the else group's 2 type-6 dusts
-    // (`:21663-21670`; the `:21665` centre AddLight(1, 0.3, 0.1) is the
-    // visual lane's cited skip — `npc_lights` covers only the aiStyle-8
-    // tail, and the light draws no RNG). The netOffset add/subtract pair
-    // (`:21614`/`:21673`) nets to zero single-player.
+    // (`:21663-21670`; the `:21665` centre AddLight(1, 0.3, 0.1) is fed by
+    // `npc_lights_a::npc_light_a` site 4, emitted ×2 per tick via
+    // `npc_light_a_emits` — `app/frame/draw.rs:1598-1604`; zero RNG). The
+    // netOffset add/subtract pair (`:21614`/`:21673`) nets to zero
+    // single-player.
     sphere_dust_loop(npc, npc_type, rng, dust, dust_ctx, world);
     // `:21672` — the spin rides `base.direction` (the facing the
     // TargetClosest launch wrote; the C# never re-faces afterwards).
@@ -527,8 +554,9 @@ pub fn sphere_family_step(
 /// spawns 2 type-27 dusts (`:21619-21629`, site 21622); the Water Sphere
 /// (33) spawns 3 type-172 dusts with the velocity/3 × iteration position
 /// offset, then the `Next(5)==0` gate opens a 4th (`:21630-21655`, site
-/// 21637); the else group (25) spawns one type-6 dust (`:21663-21670`;
-/// the `:21665` centre light is the visual lane's cited skip, zero RNG);
+/// 21637); the else group (25) spawns one type-6 dust (`:21663-21670`; the
+/// `:21665` centre light is fed by `npc_lights_a::npc_light_a` site 4, ×2
+/// per tick, zero RNG — see the module header);
 /// the 112/666 arm (`:21656-21662`) spawns one type-18 dust (alpha 80,
 /// scale 1.3, ×0.3, noGravity — no tweak draw). Dispatch is by the vanilla
 /// `npc_type`, so the folded kinds (VileSpitEoW/EaterOfWorlds → 666,
@@ -635,10 +663,10 @@ fn sphere_dust_loop(
             d.velocity *= 0.3;
             d.no_gravity = true;
         } else {
-            // `:21663-21670` — the else group (25): the `:21665` centre
-            // AddLight is the visual lane's cited skip (npc_lights covers
-            // only the aiStyle-8 tail; zero RNG); the type-6 dust rides
-            // the pool.
+            // `:21663-21670` — the else group (25): the type-6 dust rides the
+            // pool; the `:21665` centre AddLight(1, 0.3, 0.1) is fed by
+            // `npc_lights_a::npc_light_a` site 4 (twice per tick through
+            // `npc_light_a_emits`, the C# loop count — zero RNG; c1135).
             let idx = dust.new_dust(
                 rng, ctx, world, pos, wi, hi, 6, npc.vx * 0.2, npc.vy * 0.2, 100,
                 Color::default(), 2.0,
@@ -1137,5 +1165,96 @@ mod tests {
             .filter(|s| s.active && s.dust_type == 18)
             .count();
         assert_eq!(type18, 20 + 2, "20 burst + 2 loop dusts");
+    }
+
+    /// c1134 — `NPC.cs:94008` + `:93874-93891`: the Solar Flare's
+    /// `noTileCollide = false` (`:15445`) movement is `UpdateCollision` →
+    /// `Collision_MoveNormal` (`Collision.TileCollision(cPosition, velocity,
+    /// cWidth, cHeight, fall, fall)`) → `Collision_MoveWhileDry`. A ceiling
+    /// hit sets `Collision.up`, so `velocity.Y` snaps to `0.01f`
+    /// (`:93876-93879`), the changed Y latches `collideY` (`:93884-93887`),
+    /// and `position += velocity` moves by that 0.01 — not a 0-velocity
+    /// row snap (the old axis-separated AABB stand-in). The latched
+    /// collideY kills the flare on the next tick's self-strike
+    /// (`:21497-21500`).
+    #[test]
+    fn c1134_solar_flare_ceiling_hit_uses_tile_collision_move_while_dry() {
+        let mut w = arena(); // floor rows 120.., air above
+        for x in 0..w.width {
+            let i = w.index(x, 100);
+            w.tiles[i] = Tile {
+                kind: 1,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        w.compute_column_surface();
+        // Player straight above the flare's centre x: the homing aim is (0, -1).
+        let flare_x = 100.0 * 16.0;
+        let player = player_at(
+            &w,
+            flare_x + 13.0 - crate::player::WIDTH as f32 / 2.0,
+            10.0 * 16.0,
+        );
+        let mut npc = Npc::new(NpcKind::SolarFlare, flare_x, 101.0 * 16.0 + 2.0, 1, 0.0);
+        assert_eq!(npc.size(), (26.0, 26.0));
+        npc.target = 0; // not the 255 launch sentinel
+        npc.ai[0] = 1.0; // skip the one-shot launch
+        npc.vx = 0.0;
+        npc.vy = -10.0;
+        let mut rng = UnifiedRandom::new(0);
+        step_solo(&mut npc, &w, &player, &mut rng);
+        // Ceiling row 100 bottom = 101 * 16 = 1616; the body started at 1618.
+        assert!(npc.collide_y, "the upward velocity clipped (old != 0.01)");
+        assert!(!npc.collide_x);
+        assert_eq!(
+            npc.vy, 0.01,
+            "Collision_MoveWhileDry's Collision.up snap (:93876-93879)"
+        );
+        assert!(
+            (npc.y - (1618.0 + 0.01)).abs() < 1e-3,
+            "position += velocity(0.01), not a row snap: y = {}",
+            npc.y
+        );
+        // The latched collideY self-strikes on the next tick (:21497-21498).
+        let mut rng2 = UnifiedRandom::new(0);
+        step_solo(&mut npc, &w, &player, &mut rng2);
+        assert_eq!(npc.hp, 0);
+    }
+
+    /// c1135 — `NPC.cs:21663-21666`: the else arm's `Lighting.AddLight(
+    /// (int)((position.X + (float)(width / 2)) / 16f),
+    /// (int)((position.Y + (float)(height / 2)) / 16f), 1f, 0.3f, 0.1f)`
+    /// sits inside the 2-iteration dust loop. It is fed by the draw-side
+    /// `npc_lights_a::npc_light_a` (site 4) and emitted TWICE per tick via
+    /// `npc_light_a_emits`; the step itself draws no extra RNG for it.
+    #[test]
+    fn c1135_burning_sphere_center_light_is_fed_twice() {
+        let w = arena();
+        let player = player_at(&w, 100.0 * 16.0, 110.0 * 16.0);
+        let mut sphere = Npc::new(NpcKind::BurningSphere, 80.0 * 16.0, 100.0 * 16.0, 1, 0.0);
+        let mut rng = UnifiedRandom::new(25);
+        let before = rng.peek();
+        step_solo(&mut sphere, &w, &player, &mut rng);
+        assert_ne!(rng.peek(), before, "the dust loop drew");
+        let (sw, sh) = sphere.size();
+        let expect: (i32, i32, [f32; 3]) = (
+            ((sphere.x + (sw as i32 / 2) as f32) / 16.0) as i32,
+            ((sphere.y + (sh as i32 / 2) as f32) / 16.0) as i32,
+            [1.0, 0.3, 0.1],
+        );
+        assert_eq!(
+            crate::npc_lights_a::npc_light_a(&sphere, &w, false),
+            Some(expect),
+            "the :21665 centre AddLight(1, 0.3, 0.1)"
+        );
+        assert_eq!(
+            crate::npc_lights_a::npc_light_a_emits(NpcKind::BurningSphere),
+            2,
+            "the 2-iteration dust loop emits the light twice"
+        );
+        // The other style-9 kinds carry no light at this site.
+        let ball = Npc::new(NpcKind::ChaosBall, 80.0 * 16.0, 100.0 * 16.0, 1, 0.0);
+        assert_eq!(crate::npc_lights_a::npc_light_a(&ball, &w, false), None);
     }
 }
