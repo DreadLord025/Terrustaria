@@ -271,15 +271,35 @@ class Gen:
         base = self.parse_rule_base(expr, where, locals_)
         if base is None:
             return None
+        parsed = []
         for kind, sub in chains:
             sub_rust = self.parse_rule(sub, where, locals_)
             if sub_rust is None:
                 # the chain fires a skipped rule: the base stays alone
                 self.warn(f"{where}: chain {kind} skipped ({sub[:60]})")
                 continue
-            fn_name = {"success": "chain_on_success", "failed_roll": "chain_on_failed_roll", "failed_conditions": "chain_on_failed_conditions"}[kind]
-            base = f"{fn_name}({base}, {sub_rust})"
-        return base
+            parsed.append((kind, sub_rust))
+        return self._nest_chains(base, parsed)
+
+    @staticmethod
+    def _nest_chains(base, chains):
+        """Render `base.OnX(a).OnY(b)` as the C# chain tree `base -> a -> b`.
+
+        `Chains.OnFailedRoll`/`OnSuccess`/`OnFailedConditions` return the
+        CHAINED rule (`Chains.cs:93-109`), so the next `.OnY(b)` chains onto
+        `a`, not onto `base`: `Common.OnFailedRoll(a).OnFailedRoll(b)` builds
+        `Common -> a -> b` (`ItemDropResolver.cs:44-57`). The port's
+        `chain_on_*` builders instead return the ROOT (they push the sub-rule
+        onto the parent and hand the parent back so the register call keeps
+        the entry), so the tail has to be emitted right-nested:
+        `chain_on_failed_roll(base, chain_on_failed_roll(a, b))`."""
+        if not chains:
+            return base
+        # The tail rooted at each sub-rule: chain i+1 attaches to chain i.
+        out = chains[-1][1]
+        for i in range(len(chains) - 2, -1, -1):
+            out = f"{CHAIN_FN[chains[i + 1][0]]}({chains[i][1]}, {out})"
+        return f"{CHAIN_FN[chains[0][0]]}({base}, {out})"
 
     def parse_rule_base(self, expr, where, locals_=None):
         expr = expr.strip()
@@ -593,15 +613,19 @@ class Gen:
         return rule, ids
 
     def apply_chains(self, rule, chains, where, locals_=None):
-        """Attach the `.OnSuccess(...)`/`.OnFailedRoll(...)` tail."""
+        """Attach the `.OnSuccess(...)`/`.OnFailedRoll(...)` tail.
+
+        Each C# chain call returns the chained rule (`Chains.cs:93-109`), so a
+        fluent tail is serial; `_nest_chains` emits it right-nested for the
+        root-returning `chain_on_*` builders."""
+        parsed = []
         for kind, sub in chains:
             sub_rust = self.parse_rule(sub, where, locals_)
             if sub_rust is None:
                 self.warn(f"{where}: chain {kind} skipped ({sub[:60]})")
                 continue
-            fn_name = {"success": "chain_on_success", "failed_roll": "chain_on_failed_roll", "failed_conditions": "chain_on_failed_conditions"}[kind]
-            rule = f"{fn_name}({rule}, {sub_rust})"
-        return rule
+            parsed.append((kind, sub_rust))
+        return self._nest_chains(rule, parsed)
 
     def _boss_register(self, expr, gen, locals_, where):
         """Boss-scope registration via the reference model (build_rule). The

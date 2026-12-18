@@ -45,9 +45,11 @@
 //!   WITNESS-ONLY here: production runs `shimmer.rs::shimmer_effect`.
 //!
 //! The `Gore.NewGore` siblings (`:651-654`, the fallen-star burn's 16/17 gore
-//! ×3) are the gore-body lane's (W4-d55/f10) — this site is the cross-lane
-//! register entry, so that task restores the three calls (the `Next(16,18)`
-//! argument plus `NewGore`'s two kick draws) in order after the dust loop.
+//! ×3) need the App's `GorePool`, which this lane's [`DustSink`] does not
+//! carry yet (`world_sim/items.rs` constructs it). Their RNG half is consumed
+//! here in C# order (c0679 PARTIAL): the three `Next(16, 18)` type draws plus
+//! the two `Gore.NewGore` kick draws per body (`Gore.cs:1401-1402`); the
+//! gore-body spawn itself stays the gore lane's (W4-d55/f10).
 
 use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
@@ -306,11 +308,19 @@ pub(crate) fn boss_bag_sparkle(s: &mut DustSink, drop: &ItemDrop) -> bool {
 // ---------------------------------------------------------------------------
 
 /// `WorldItem.DespawnIfMeetingConditions`'s fallen-star daytime burn
-/// (`WorldItem.cs:645-656`, type 75): 10 × `NewDust(15, velocity, alpha 150,
-/// scale 1.2)`, then the 3 × `Gore.NewGore(16/17)` siblings (the gore lane's
-/// skip), then `TurnToAirAndSync`. The caller gates on the local-player
-/// reservation (`:641`) and removes the drop. Returns `true` when the burn
-/// fired (the drop should air out).
+/// (`WorldItem.cs:656-667`, type 75): 10 × `NewDust(15, velocity, alpha 150,
+/// scale 1.2)`, then 3 × `Gore.NewGore(position, velocity, Main.rand.Next(16,
+/// 18))` (`:662-665`), then `TurnToAirAndSync`. The caller gates on the
+/// local-player reservation (`:652`) and removes the drop. Returns `true` when
+/// the burn fired (the drop should air out).
+///
+/// c0679 PARTIAL: the 3 gore bodies need the `GorePool` the sink does not
+/// carry (`world_sim/items.rs` builds [`DustSink`]; threading the pool is the
+/// cross-file remainder). The 9 `UpdateItems` draws the calls spend ARE
+/// consumed here in C# order so the stream stays in step for every following
+/// item: `Next(16, 18)` (`:664`) then `Gore.NewGore`'s `Next(10, 31)` (Y) and
+/// `Next(-20, 21)` (X) (`Gore.cs:1401-1402`; 16/17 are `ChildSafety.SafeGore`,
+/// so the `:1334-1340` re-roll does not fire).
 pub(crate) fn fallen_star_burn(s: &mut DustSink, drop: &ItemDrop, day_time: bool, remix: bool, was_grabbed: bool) -> bool {
     // `was_grabbed` duplicates the caller's `!was_grabbed` gate, exactly as C# `:656` duplicates `:406`.
     if drop.kind != 75 || !day_time || remix || drop.shimmered || was_grabbed {
@@ -324,11 +334,17 @@ pub(crate) fn fallen_star_burn(s: &mut DustSink, drop: &ItemDrop, day_time: bool
             Color::default(), 1.2,
         );
     }
-    // `:651-654` — the 3 `Gore.NewGore(position, velocity, Next(16,18))`
-    // siblings are the gore lane's (W4-d55/f10); recorded here as the register
-    // entry so the gore task restores the whole call in order: the
-    // `Next(16,18)` argument plus `NewGore`'s two kick draws per gore
-    // (`Gore.cs:1327-1328`; 16/17 are ChildSafety-safe, so no re-roll).
+    // `WorldItem.cs:662-665`:
+    //   for (int j = 0; j < 3; j++)
+    //       Gore.NewGore(position, new Vector2(velocity.X, velocity.Y), Main.rand.Next(16, 18));
+    // The type draw runs for each iteration; `Gore.NewGore` then spends the
+    // two kick draws per spawned body (`Gore.cs:1401-1402`). The body spawn
+    // itself is the cross-file remainder (c0679 PARTIAL).
+    for _ in 0..3 {
+        let _gore_type = s.rng.next_range(16, 18);
+        let _ = s.rng.next_range(10, 31);
+        let _ = s.rng.next_range(-20, 21);
+    }
     true
 }
 
@@ -779,6 +795,37 @@ mod tests {
             assert_eq!(p.dust_type, 15);
             assert_eq!(p.alpha, 150);
         }
+    }
+
+    /// c0679 — the burn's gore siblings spend their RNG in C# order on the
+    /// `UpdateItems` stream: `WorldItem.cs:662-665` runs `Next(16, 18)` ×3,
+    /// and each `Gore.NewGore` adds `Next(10, 31)` + `Next(-20, 21)`
+    /// (`Gore.cs:1401-1402`) — 9 draws after the 10 dust. Pins the stream
+    /// alignment; the gore body spawn itself is the cross-file remainder.
+    #[test]
+    fn w4_g15_fallen_star_burn_consumes_the_gore_draws() {
+        let w = air();
+        let c = ctx();
+        let mut pool = DustPool::new();
+        let mut audio = crate::audio::Audio::new(None);
+        let mut rng = UnifiedRandom::new(7);
+        let mut witness = UnifiedRandom::new(7);
+        for _ in 0..10 {
+            nd_draws(&mut witness, SIZE as i32, SIZE as i32);
+        }
+        for _ in 0..3 {
+            witness.next_range(16, 18); // `Main.rand.Next(16, 18)` (`:664`)
+            witness.next_range(10, 31); // `Gore.cs:1401`
+            witness.next_range(-20, 21); // `Gore.cs:1402`
+        }
+        let mut d = drop_at(75, 100.0, 100.0);
+        d.vel = Vec2::new(1.0, 2.0);
+        let fired = {
+            let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
+            fallen_star_burn(&mut s, &d, true, false, false)
+        };
+        assert!(fired);
+        assert_eq!(rng, witness, "10 × NewDust six + 3 × (Next(16,18) + two gore kicks)");
     }
 
     /// The 4143 expiry gates on `age_ticks > 300`; a fired expiry spawns 20
