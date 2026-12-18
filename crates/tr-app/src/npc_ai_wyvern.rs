@@ -85,11 +85,17 @@
 //! step resolves its leader through the stable identity, never a stale
 //! index.
 //!
-//! The C# head-vs-follower dispatch reads the stored `ai[1] > 0f` (a
-//! leader SLOT, with 0 the sentinel, `:51867`); the port keys it on
-//! `seg_index` and records the head-at-pool-slot-0 quirk (a first link
+//! The C# head-vs-follower dispatch reads the stored `ai[1] > 0f &&
+//! ai[1] < (float)Main.npc.Length` (a leader SLOT, with 0 the sentinel,
+//! `NPC.cs:52478`); the port keys a resolved leader on `seg_index`/stable
+//! identity and records the head-at-pool-slot-0 quirk (a first link
 //! carrying `ai[1] == 0` flies the head machine in the C#) as a
-//! deliberate deviation in the driver's follower branch.
+//! deliberate deviation in the driver's follower branch. A leader that is
+//! gone from the compacting pool takes the C# `else` head-flight branch
+//! (`:52534-52812`, 88-92 tunables 8/0.07, `:52281-52282`) instead of
+//! freezing; an in-range but inactive leader slot is modeled by passing
+//! its last-Center link to [`wyvern_follower_step`] (the C# gate has no
+//! `active` test, `:52482-52484`).
 //!
 //! Wiring (N16): `world_sim/npcs.rs::update_wyverns` calls
 //! [`wyvern_family_step`] after the per-NPC step (the Destroyer
@@ -149,6 +155,13 @@ pub const WYVERN_SEGMENT_SPACING: f32 = 42.0;
 /// row for the shared table's readers).
 pub const WYVERN_MAX_SPEED: f32 = 11.0;
 pub const WYVERN_ACCEL: f32 = 0.25;
+
+/// The 88-92 default tunables — the C#'s `num46 = 8f`, `num47 = 0.07f`
+/// (`NPC.cs:52281-52282`; only the type-87 head overrides to 11/0.25,
+/// `:52331-52335`). Read by a follower's head-flight branch (`:52534-52812`)
+/// when its stored `ai[1]` leader slot is out of range.
+const WYVERN_SEGMENT_MAX_SPEED: f32 = 8.0;
+const WYVERN_SEGMENT_ACCEL: f32 = 0.07;
 
 /// The fixed 14-link chain assembly (`NPC.cs:51156-51190`), the
 /// `netMode != 1 && type == 87 && ai[0] == 0` block ported whole.
@@ -265,13 +278,12 @@ fn center(n: &Npc) -> (f32, f32) {
     (n.x + w * 0.5, n.y + h * 0.5)
 }
 
-/// The wyvern head's per-tick machine — the type-87 path through
-/// `AI_006_Worms` (`NPC.cs:50963-52273`), in source order. The follower
-/// branch (`ai[1] > 0`) is [`wyvern_follower_step`]; this fn is the
-/// no-leader `else` (`:51923-52201`) plus the shared prologue.
-///
-/// RNG-free by construction (module docs) — no RNG parameter.
-pub fn wyvern_head_step(
+/// The shared `AI_006_Worms` prologue (`NPC.cs:51736-51763`): the realLife
+/// mirror (`:51740-51743`), the invalid/dead-target re-pick (`:51744-51747`),
+/// the dead-target `EncourageDespawn(300)` (`:51748-51755`) and the chain
+/// assembly request (`:51761-51763`). The driver runs this before the
+/// `netMode != 1` orphan switches (`:52000-52085`) — the C# order.
+fn wyvern_head_prologue(
     npc: &mut Npc,
     world: &World,
     players: &[TargetCandidate],
@@ -279,13 +291,13 @@ pub fn wyvern_head_step(
     ticker: u64,
 ) -> WyvernEvents {
     let mut ev = WyvernEvents::default();
-    // `:51110-51128` — the surface-gate `flag` switch: 87 has no case,
+    // `:51717-51735` — the surface-gate `flag` switch: 87 has no case,
     // flag stays false (the wyvern never despawns for altitude).
-    // `:51129-51135` — the realLife mirror (13-15's -1 arm excludes 87).
+    // `:51740-51743` — the realLife mirror (13-15's -1 arm excludes 87).
     if npc.ai[3] > 0.0 {
         ev.real_life = Some(npc.ai[3] as i32);
     }
-    // `:51137-51140` — the invalid/dead target re-pick. The `== 255`
+    // `:51744-51747` — the invalid/dead target re-pick. The `== 255`
     // sentinel short-circuits before the player read (the C#'s `||`
     // order); `flag` false drops the surface term.
     {
@@ -296,42 +308,96 @@ pub fn wyvern_head_step(
             target_closest(npc, world, players, true, 6, ticker);
         }
     }
-    // `:51141-51148` — the dead-target despawn discouragement. `flag`
+    // `:51748-51755` — the dead-target despawn discouragement. `flag`
     // false: no `velocity.Y += num10` (that is the diggers' sink).
     let p = target_player(players, npc.target);
     if p.dead {
         npc.encourage_despawn_post_tick(300);
     }
-    // `:51154-51190` — the chain assembly (the request; the pool lives
+    // `:51761-51763` — the chain assembly (the request; the pool lives
     // outside this step). `ai[0] == 0` is the C#'s exact float compare.
     if ctx.net_mode != 1 && npc.ai[0] == 0.0 {
         ev.wants_chain = true;
     }
-    // `:51393-51477` — the orphan-death switches: 87 is in the second
-    // list (`:51444`) whose body checks `ai[0]` (the FOLLOWER). A head
-    // whose follower is gone dies (`life = 0` + HitEffect + checkDead +
-    // deactivate, `:51468-51475`). The port's stable identity resolves
-    // the follower; a head that has not assembled yet (ai[0] == 0, the
-    // spawn tick) reads slot 0 in the C# — the assembly runs FIRST in
-    // the same tick, so the live head always has a follower by here.
-    // The wiring owns this check (it needs the pool); the pure step
-    // carries the aim/steer only. Cited, not folded silently.
-    // `:51548-51551` — flag3 = true always: no tile scan, no dig.
-    // `:51616-51626` — the spriteDirection flip from the velocity sign.
+    ev
+}
+
+/// The wyvern head's per-tick machine — the type-87 path through
+/// `AI_006_Worms` (`NPC.cs:51569-52812`), in source order: the prologue
+/// plus the no-leader `else` fly path (`:52534-52812`). The follower
+/// branch is [`wyvern_follower_step`]. [`wyvern_family_step`] calls the
+/// split [`wyvern_head_prologue`] / [`wyvern_head_fly`] pair directly so
+/// the head's orphan-follower switch (`:52051`/`:52075-52083`) lands
+/// between them, exactly like the C# (`:51744-51755` before `:52075`).
+///
+/// RNG-free by construction (module docs) — no RNG parameter.
+pub fn wyvern_head_step(
+    npc: &mut Npc,
+    world: &World,
+    players: &[TargetCandidate],
+    ctx: &WyvernCtx,
+    ticker: u64,
+) -> WyvernEvents {
+    let ev = wyvern_head_prologue(npc, world, players, ctx, ticker);
+    wyvern_head_fly(npc, world, players, ctx);
+    ev
+}
+
+/// The type-87 fly tail after the prologue and the orphan switch
+/// (`NPC.cs:52227-52812`): `flag3 = true` always (`:52155-52158`), the
+/// velocity-sign sprite flip (`:52227-52237`), the 11/0.25 tunables
+/// (`:52331-52335`) and the shared fly machine (no dig sound: type 87 is
+/// excluded at `:52587`; the `:52813-52865` tail excludes 87 as well).
+fn wyvern_head_fly(
+    npc: &mut Npc,
+    world: &World,
+    players: &[TargetCandidate],
+    ctx: &WyvernCtx,
+) {
+    // `:52227-52237` — the spriteDirection flip from the velocity sign.
     if npc.vx < 0.0 {
         npc.sprite_dir = 1;
     } else if npc.vx > 0.0 {
         npc.sprite_dir = -1;
     }
-    // `:51670-51671` + `:51720-51724` — the tunables.
-    let num45 = WYVERN_MAX_SPEED;
-    let num46 = WYVERN_ACCEL;
-    // `:51774-51776` — the aim starts at the player's Centre.
+    wyvern_fly_machine(
+        npc,
+        world,
+        players,
+        ctx,
+        WYVERN_MAX_SPEED,
+        WYVERN_ACCEL,
+        true,
+    );
+}
+
+/// The shared fly machine of the 87-92 head-flight branch
+/// (`NPC.cs:52385-52812`): the snapped player aim scaled to the max speed,
+/// the flag6/flag7 corruption gate (`:52614-52662`), the type-87-only
+/// altitude gates (`:52663-52690`), the shared three-arm accel steer
+/// (`:52723-52810`) and the `atan2 + PI/2` rotation (`:52812`).
+///
+/// `max_speed`/`accel` are the C#'s `num46`/`num47`: 11/0.25 for the
+/// type-87 head (`:52331-52335`), the 88-92 default row 8/0.07 for a
+/// follower running the `else` branch (`:52281-52282`). `type_87_gates`
+/// enables the `if (type == 87)` arm (`:52664`) and selects the head's
+/// no-dig-sound gate: the dig roar (`:52587-52607`) plays for every type
+/// except 87/117/412/454/621, so 88-92 reach it and type 87 does not.
+fn wyvern_fly_machine(
+    npc: &mut Npc,
+    world: &World,
+    players: &[TargetCandidate],
+    ctx: &WyvernCtx,
+    max_speed: f32,
+    accel: f32,
+    type_87_gates: bool,
+) {
+    // `:52385-52387` — the aim starts at the player's Centre.
     let (mut cx, mut cy) = center(npc);
     let p = target_player(players, npc.target);
     let mut num48 = p.x + p.width as f32 * 0.5;
     let mut num49 = p.y + p.height as f32 * 0.5;
-    // `:51855-51860` — the 16-px snap: `(int)(v / 16f) * 16` on both
+    // `:52466-52471` — the 16-px snap: `(int)(v / 16f) * 16` on both
     // ends, then the delta. The `(int)` casts truncate toward zero.
     num48 = ((num48 / 16.0).trunc() as i32 * 16) as f32;
     num49 = ((num49 / 16.0).trunc() as i32 * 16) as f32;
@@ -339,39 +405,46 @@ pub fn wyvern_head_step(
     cy = ((cy / 16.0).trunc() as i32 * 16) as f32;
     num48 -= cx;
     num49 -= cy;
-    // `:51866` computes num62 here, but the head's fly path reassigns it
-    // at `:51997` before any read (the pre-scale value serves only the
-    // follower branch + the sound block, both unreachable for 87) — the
-    // dead local is elided; the live recompute is below.
-    // The no-leader else (`:51923`). flag3 true → the fly branch
-    // (`:51974-52200`).
-    // `:51976-51996` — the dig-sound block: `this.type != 87` excludes
-    // the wyvern head; nothing plays, no soundDelay write.
-    // `:51997-52002` — the snapped aim scaled to the max speed. num62
-    // is RE-computed from the snapped delta (the C# reassigns it). The
+    // `:52477` — the pre-branch snapped distance (`num63`).
+    let num62 = (num48 * num48 + num49 * num49).sqrt();
+    // `:52587-52607` — the dig-roar block (type 87 is in the exclusion
+    // list; the 88-92 follower head-flight branch reaches it). The delay
+    // is `(int)clamp(num63 / 40, 10, 20)` and the sound is PlaySound(15).
+    if !type_87_gates && npc.sound_delay == 0 {
+        npc.sound_delay = (num62 / 40.0).clamp(10.0, 20.0) as i32;
+        npc.wants_sound.push(crate::npc::NpcSoundRequest {
+            cue: crate::npc::NpcSoundCue::Roar(1),
+            x: npc.x,
+            y: npc.y,
+        });
+    }
+    // `:52608-52613` — the snapped aim scaled to the max speed. num62 is
+    // computed from the snapped delta (the C# recomputes `num63`). The
     // zero-distance case (the aim lands on the snapped player centre)
     // divides by zero exactly like the C# — num67 = ∞, the zero deltas
     // become NaN, and every comparison below is false on NaN in BOTH
     // languages (IEEE), so the steer takes the same arms; verbatim.
-    let num62 = (num48 * num48 + num49 * num49).sqrt();
     let num65 = num48.abs();
     let num66 = num49.abs();
-    let num67 = num45 / num62;
+    let num67 = max_speed / num62;
     num48 *= num67;
     num49 *= num67;
-    // `:52003-52016` — flag6. The type-tested terms (7/13 corrupt,
-    // 513/510 desert) never fire for 87, but the `|| player.dead`
+    // `:52614-52626` — flag6. The type-tested terms (7/13 corrupt,
+    // 513/510 desert) never fire for 87-92, but the `|| player.dead`
     // disjunct is NOT type-gated: a dead target arms flag6 for the
     // wyvern too.
     if p.dead {
-        // `:52018-52026` — flag7: no live player in the corruption.
-        // `TargetCandidate` does not carry `ZoneCorrupt`; the slice is
-        // the session's players, so a live non-dead player is read as
-        // the corruption disjunct (the single-player config starves it
-        // anyway — the target itself is the only slot and it is dead).
+        // `:52629-52636` — flag7: no live player in the corruption.
+        // PARTIAL (cluster c1155): `TargetCandidate` does not carry
+        // `ZoneCorrupt`; the slice is the session's players, so a live
+        // non-dead player is read as the corruption disjunct (latent —
+        // the single-player config has only the dead target slot). A
+        // faithful fix needs `zone_corrupt` on `TargetCandidate`
+        // (`npc_target.rs`) and its wiring (`world_sim/npcs.rs`), outside
+        // this job's file scope.
         let flag7 = !players.iter().any(|q| q.active && !q.dead);
         if flag7 {
-            // `:52028-52047` — the `netMode != 1` deep-underground chain
+            // `:52639-52658` — the `netMode != 1` deep-underground chain
             // kill. `(double)(position.Y / 16f)` is an f32 divide then
             // an f64 compare; `Main.maxTilesY` is the world height. The
             // head deactivates (`hp = 0`, the port's `active = false`
@@ -382,64 +455,65 @@ pub fn wyvern_head_step(
             {
                 npc.hp = 0;
             }
-            // `:52048-52049` — the snapped aim is replaced with straight
-            // up. Only the reversal gate below reads it, and the climb
-            // gate fires on `player.dead` regardless.
+            // `:52659-52660` — the snapped aim is replaced with straight
+            // down. The type-87 climb gate below also fires on
+            // `player.dead` regardless; for 88-92 there is no altitude
+            // gate and the steer reads this overridden aim.
             num48 = 0.0;
-            num49 = num45;
+            num49 = max_speed;
         }
     }
-    // `:52052-52078` — the ALTITUDE GATES (flag8), the wyvern's own arm.
+    // `:52663-52690` — the ALTITUDE GATES (flag8), the `if (type == 87)`
+    // arm only; 88-92 keep flag8 false and go straight to the steer.
     let mut flag8 = false;
-    // `:52055-52062` — the reversal turn-boost: any axis of the velocity
-    // opposes the aim, the Manhattan speed exceeds num46/2, and the
-    // snapped distance is under 300 px → flag8; below the max speed the
-    // whole velocity scales ×1.1 (BOTH axes, one Vector2 multiply).
-    if ((npc.vx > 0.0 && num48 < 0.0)
-        || (npc.vx < 0.0 && num48 > 0.0)
-        || (npc.vy > 0.0 && num49 < 0.0)
-        || (npc.vy < 0.0 && num49 > 0.0))
-        && npc.vx.abs() + npc.vy.abs() > num46 / 2.0
-        && num62 < 300.0
-    {
-        flag8 = true;
-        if npc.vx.abs() + npc.vy.abs() < num45 {
-            npc.vx *= 1.1;
-            npc.vy *= 1.1;
-        }
-    }
-    // `:52063-52078` — the climb rule: the head's centre below the
-    // player's centre, OR the player's centre below the surface (the
-    // f64 tile compare), OR the player dead → flag8; keep the horizontal
-    // speed under num45/2 (the ×1.1 ramp, the vx == 0 kick `-direction`)
-    // else climb while vy > -num45.
-    let p = target_player(players, npc.target);
-    let (_, hcy) = center(npc);
-    let pcy = p.y + p.height as f32 * 0.5;
-    if hcy > pcy || ((pcy / 16.0) as f64) > ctx.world_surface || p.dead {
-        flag8 = true;
-        if npc.vx.abs() < num45 / 2.0 {
-            if npc.vx == 0.0 {
-                npc.vx -= npc.facing as f32;
+    if type_87_gates {
+        // `:52666-52673` — the reversal turn-boost: any axis of the
+        // velocity opposes the aim, the Manhattan speed exceeds
+        // `accel/2`, and the snapped distance is under 300 px → flag8;
+        // below the max speed the whole velocity scales ×1.1 (BOTH axes,
+        // one Vector2 multiply).
+        if ((npc.vx > 0.0 && num48 < 0.0)
+            || (npc.vx < 0.0 && num48 > 0.0)
+            || (npc.vy > 0.0 && num49 < 0.0)
+            || (npc.vy < 0.0 && num49 > 0.0))
+            && npc.vx.abs() + npc.vy.abs() > accel / 2.0
+            && num62 < 300.0
+        {
+            flag8 = true;
+            if npc.vx.abs() + npc.vy.abs() < max_speed {
+                npc.vx *= 1.1;
+                npc.vy *= 1.1;
             }
-            npc.vx *= 1.1;
-        } else if npc.vy > 0.0 - num45 {
-            npc.vy -= num46;
+        }
+        // `:52674-52689` — the climb rule: the head's centre below the
+        // player's centre, OR the player's centre below the surface (the
+        // f64 tile compare), OR the player dead → flag8; keep the
+        // horizontal speed under max_speed/2 (the ×1.1 ramp, the vx == 0
+        // kick `-direction`) else climb while vy > -max_speed.
+        let (_, hcy) = center(npc);
+        let pcy = p.y + p.height as f32 * 0.5;
+        if hcy > pcy || ((pcy / 16.0) as f64) > ctx.world_surface || p.dead {
+            flag8 = true;
+            if npc.vx.abs() < max_speed / 2.0 {
+                if npc.vx == 0.0 {
+                    npc.vx -= npc.facing as f32;
+                }
+                npc.vx *= 1.1;
+            } else if npc.vy > 0.0 - max_speed {
+                npc.vy -= accel;
+            }
         }
     }
-    // `:52112-52198` — the shared three-arm accel steer, verbatim. The
-    // wyvern reaches it whenever neither altitude gate fired.
+    // `:52723-52810` — the shared three-arm accel steer, verbatim. The
+    // type-87 head reaches it whenever neither altitude gate fired; the
+    // 88-92 followers always reach it (flag8 stays false).
     if !flag8 {
-        steer_toward_aim(npc, num48, num49, num65, num66, num45, num46);
+        steer_toward_aim(npc, num48, num49, num65, num66, max_speed, accel);
     }
-    // `:52201` — the head rotation: atan2(vy, vx) + PI/2 (the C#'s
+    // `:52812` — the head rotation: atan2(vy, vx) + PI/2 (the C#'s
     // `(float)Math.PI / 2f`, NOT the followers' 1.57f literal — the two
     // constants differ in the last ulp and stay distinct).
     npc.rotation = npc.vy.atan2(npc.vx) + std::f32::consts::FRAC_PI_2;
-    // `:52202-52249` — the localAI[0]/netUpdate tail and the 454
-    // frameCounter: the type lists exclude 87. `:52251` — the EoW fade
-    // gate returns for every non-13-15 type.
-    ev
 }
 
 /// The shared three-arm accel steer (`NPC.cs:52112-52198`), verbatim —
@@ -528,20 +602,63 @@ fn steer_toward_aim(
     }
 }
 
-/// The wyvern follower's per-tick step — the `ai[1] > 0` branch
-/// (`NPC.cs:51867-51922`) with the wyvern's spacing 42 and step-sign
-/// sprite flip. The shared follow model is FAITHFUL per the audit
-/// (T2a: a direct leader snap, not position history); this fn is the
-/// wyvern-parameterised copy the family driver calls — the shared worm
-/// pass keeps its own (R77's lane; the family never enters it).
+/// The follower's `else` head-flight branch (`NPC.cs:52534-52812`) for the
+/// 88-92 links: `flag3` is true (`:52155-52158`), the tunables are the
+/// 88-92 defaults 8/0.07 (`:52281-52282`), and the `if (type == 87)`
+/// altitude gates (`:52664-52690`) do not run — only the shared fly
+/// machine (including the dig roar, `:52587-52607`).
+fn wyvern_follower_fly(
+    npc: &mut Npc,
+    world: &World,
+    players: &[TargetCandidate],
+    ctx: &WyvernCtx,
+) {
+    wyvern_fly_machine(
+        npc,
+        world,
+        players,
+        ctx,
+        WYVERN_SEGMENT_MAX_SPEED,
+        WYVERN_SEGMENT_ACCEL,
+        false,
+    );
+}
+
+/// The wyvern follower's per-tick step — the `ai[1]` dispatch of
+/// `AI_006_Worms` (`NPC.cs:52227-52533`). The shared follow model is
+/// FAITHFUL per the audit (T2a: a direct leader snap, not position
+/// history); this fn is the wyvern-parameterised copy the family driver
+/// calls — the shared worm pass keeps its own (R77's lane; the family
+/// never enters it).
 ///
-/// `leader` is the resolved previous segment (the wiring finds it by
-/// `worm_id` + `seg_index - 1`, the `update_worms_in` convention); the
-/// C#'s `try/catch` (`:51869-51877`) swallows a missing slot and keeps
-/// the pre-branch aim — the caller passes None and this fn skips the
-/// snap (the orphan death is the wiring's, `:51425-51433`).
-pub fn wyvern_follower_step(npc: &mut Npc, leader: Option<&Npc>) {
-    // `NPC.cs:52227-52236` — the pre-branch velocity-sign sprite flip runs
+/// `Some(leader)` is the in-range follower branch (`:52478-52533`): the
+/// C# gate is only `ai[1] > 0f && ai[1] < (float)Main.npc.Length`
+/// (`Main.npc.Length = 201`, `Main.cs:1724`) — NO `active` test, so an
+/// inactive slot still supplies its last `Center` (`:52482-52484`; the
+/// `try/catch` cannot throw for an in-range index). `leader` is that
+/// last-Center link; the fn rotates `+1.57f` (`:52489`), snaps to the
+/// 42-px spacing (87-92, `:52492-52495`), zeroes the velocity and moves
+/// the position (`:52519-52521`), then flips the sprite from the step
+/// sign (`:52522-52532`). The pre-branch velocity-sign flip
+/// (`:52227-52237`) runs before both branches for every 87-92 link.
+///
+/// `None` is the `else` branch (`:52534-52812`): `ai[1] <= 0` or out of
+/// range — the head-flight machine (`wyvern_follower_fly`). The orphan
+/// switches are the driver's (`:52000-52085`), not this fn's.
+///
+/// The port's stable-identity leader resolution keeps the documented
+/// `ai[1] == 0` dispatch deviation (a resolved leader is `Some` even at
+/// pool slot 0); a link whose leader is gone from the compacting pool is
+/// `None` and takes the head-flight branch (the C# fallback for a slot
+/// out of range; the pool does not retain an inactive slot's last Center).
+pub fn wyvern_follower_step(
+    npc: &mut Npc,
+    leader: Option<&Npc>,
+    world: &World,
+    players: &[TargetCandidate],
+    ctx: &WyvernCtx,
+) {
+    // `NPC.cs:52227-52237` — the pre-branch velocity-sign sprite flip runs
     // for every 87-92 link, followers included, BEFORE the leader dispatch
     // (the follower branch zeroes the velocity afterwards and re-flips from
     // the scaled step sign below). A struck segment still carries the
@@ -551,27 +668,31 @@ pub fn wyvern_follower_step(npc: &mut Npc, leader: Option<&Npc>) {
     } else if npc.vx > 0.0 {
         npc.sprite_dir = -1;
     }
-    let Some(leader) = leader else { return };
+    let Some(leader) = leader else {
+        // `:52534-52812` — the head-flight branch (`flag3` true).
+        wyvern_follower_fly(npc, world, players, ctx);
+        return;
+    };
     let (cx, cy) = center(npc);
     let (lcx, lcy) = center(leader);
     let mut num48 = lcx - cx;
     let mut num49 = lcy - cy;
-    // `:51878` — the follower rotation: atan2 + the 1.57f LITERAL (the
+    // `:52489` — the follower rotation: atan2 + the 1.57f LITERAL (the
     // C# uses 1.57f here, Math.PI/2 on the head — distinct constants).
     npc.rotation = num49.atan2(num48) + 1.57;
-    // `:51879-51905` — the spacing snap: num63 = 42 for 87-92
-    // (`:51881-51884`), num62 = (dist - 42) / dist.
+    // `:52490-52518` — the spacing snap: num64 = 42 for 87-92
+    // (`:52492-52495`), num63 = (dist - 42) / dist.
     let num62 = (num48 * num48 + num49 * num49).sqrt();
     let num63 = WYVERN_SEGMENT_SPACING;
     let scale = (num62 - num63) / num62;
     num48 *= scale;
     num49 *= scale;
-    // `:51908-51910` — velocity zeroed, position stepped.
+    // `:52519-52521` — velocity zeroed, position stepped.
     npc.vx = 0.0;
     npc.vy = 0.0;
     npc.x += num48;
     npc.y += num49;
-    // `:51911-51921` — the step-sign sprite flip (the wyvern arm of the
+    // `:52522-52532` — the step-sign sprite flip (the wyvern arm of the
     // 87-92/454-459/621-623 group).
     if num48 < 0.0 {
         npc.sprite_dir = 1;
@@ -600,14 +721,15 @@ fn wyvern_link_alive(npcs: &[Npc], wid: u32, seg: u32) -> bool {
 /// pass in ascending slot order (= ascending `seg_index` within a chain,
 /// the spawn pushes head→tail — each follower reads its leader's
 /// already-updated SAME-TICK position):
-/// - the head (seg 0): the orphan-follower death (`:51444` + `:51468-
-///   51475`), [`wyvern_head_step`], the noGravity/noTileCollide
-///   integration tail (`NPC.cs:90473-90476` dead-band X snap + `:90496-
-///   90498` stamps + raw `position += velocity`);
+/// - the head (seg 0): the prologue (`:51736-51763`), the orphan-follower
+///   death (`:52051`/`:52075-52083`), the type-87 fly tail
+///   (`:52227-52812`), the noGravity/noTileCollide integration tail
+///   (`NPC.cs:90473-90476` dead-band X snap + `:90496-90498` stamps + raw
+///   `position += velocity`);
 /// - a follower (seg > 0): the shared prologue's target re-pick
-///   (`:51137-51140`), the dead-target `EncourageDespawn(300)`
-///   (`:51141-51148` — 87-92 have no surface-gate case), the orphan-leader
-///   death (`:51401-51405` + `:51425-51433`), [`wyvern_follower_step`] with
+///   (`:51744-51747`), the dead-target `EncourageDespawn(300)`
+///   (`:51748-51755` — 87-92 have no surface-gate case), the orphan-leader
+///   death (`:52000-52042` + `:52043-52085`), [`wyvern_follower_step`] with
 ///   the leader resolved by `worm_id`/`seg_index - 1` (never a stale ai[]
 ///   index), the same integration tail (the follower's velocity is zeroed —
 ///   a no-op move, the C#'s own).
@@ -694,20 +816,25 @@ pub fn wyvern_family_step(
             continue;
         }
         if npcs[i].seg_index == 0 {
-            // The head's orphan-FOLLOWER death — the SECOND switch
-            // (`:51444` + `:51468-51475`): 87 checks `ai[0]` (the
-            // follower). The whole orphan-switch region sits inside the
-            // `netMode != 1` block (`:51154`-`:51524`). `hp > 0` is the
-            // port's `active` stand-in — the compacting pool has no
-            // dead slots (the worm pass's convention).
+            // `NPC.cs:51736-51763` — the AI prologue (realLife mirror,
+            // invalid/dead-target re-pick, dead-target
+            // `EncourageDespawn(300)`, chain request) runs BEFORE the
+            // `netMode != 1` orphan switches (`:52000-52085`), so the
+            // head's orphan-FOLLOWER switch (`:52051` + `:52075-52083`,
+            // 87 checks `ai[0]`) lands after it, exactly like the C#.
+            // `hp > 0` is the port's `active` stand-in — the compacting
+            // pool has no dead slots (the worm pass's convention).
+            let _ev = wyvern_head_prologue(&mut npcs[i], world, players, ctx, ticker);
             if ctx.net_mode != 1 && !wyvern_link_alive(npcs, npcs[i].worm_id, 1) {
                 npcs[i].hp = 0;
                 continue;
             }
-            let _ev = wyvern_head_step(&mut npcs[i], world, players, ctx, ticker);
+            // `:52227-52812` — the head fly tail; skipped on the orphan
+            // death tick (`return` at `:52082` precedes it in the C#).
             // The `wants_chain` request was drained in step 1 (the same
             // gate); `real_life` rides the carrier mirror above — the
             // port's net sync reads `worm_id` (the module docs).
+            wyvern_head_fly(&mut npcs[i], world, players, ctx);
         } else {
             // `:51137-51140` — the shared prologue's target re-pick runs
             // for EVERY family NPC, followers included, before the orphan
@@ -728,15 +855,15 @@ pub fn wyvern_family_step(
             if target_player(players, npcs[i].target).dead {
                 npcs[i].encourage_despawn_post_tick(300);
             }
-            // The orphan-LEADER death — the FIRST switch (`:51401-51405`
-            // + `:51425-51433`): 88-92 check `ai[1]` (the leader).
-            // `:51867` — the C# DISPATCH gate is the stored
-            // `ai[1] > 0f && ai[1] < Main.npc.Length`, not the stable
-            // segment identity: a link whose head assembled at pool slot
-            // 0 carries `ai[1] == 0` and runs the head fly machine
-            // (type-88 tunables 8/0.07) in the C#. The port keys the
-            // dispatch on `seg_index` and always snaps; reproducing the
-            // quirk needs a stable `whoAmI` analogue (the compacting
+            // The orphan-LEADER death — the FIRST switch (`:52000-52042`,
+            // case 88-92): 88-92 check `ai[1]` (the leader). `:52478` —
+            // the C# DISPATCH gate is the stored `ai[1] > 0f && ai[1] <
+            // (float)Main.npc.Length`, not the stable segment identity:
+            // a link whose head assembled at pool slot 0 carries
+            // `ai[1] == 0` and runs the head fly machine (type-88/89-92
+            // tunables 8/0.07) in the C#. The port keys the dispatch on
+            // `seg_index` and always snaps a resolved leader; reproducing
+            // the quirk needs a stable `whoAmI` analogue (the compacting
             // pool's `slot` is the live index, not the spawn slot).
             // Deliberate deviation — see the module's pool-index note.
             let (wid, seg) = (npcs[i].worm_id, npcs[i].seg_index);
@@ -744,7 +871,7 @@ pub fn wyvern_family_step(
                 n.worm_id == wid && n.seg_index == seg - 1 && n.hp > 0 && n.kind.ai_style() == 6
             });
             // The orphan-FOLLOWER death — the SECOND switch ALSO lists
-            // 88/89/90/91 (`:51445-51448`): every segment but the TAIL
+            // 88/89/90/91 (`:52043-52085`): every segment but the TAIL
             // (92) checks `ai[0]` too. A removed middle link therefore
             // kills the chain BOTH ways in one pass: the downstream
             // links lose their leader, the upstream links lose their
@@ -759,20 +886,26 @@ pub fn wyvern_family_step(
                 // `NPC.cs:80763`) — the guard keeps the split sound.
                 Some(li) if li < i && !(ctx.net_mode != 1 && follower_gone) => {
                     let (front, rest) = npcs.split_at_mut(i);
-                    wyvern_follower_step(&mut rest[0], Some(&front[li]));
+                    wyvern_follower_step(&mut rest[0], Some(&front[li]), world, players, ctx);
                 }
                 _ => {
                     if ctx.net_mode != 1 {
                         npcs[i].hp = 0;
                         continue;
                     }
-                    // The client keeps flying with no leader (the C#'s
-                    // try/catch swallow — the orphan switch never ran).
+                    // The client keeps flying with no leader (the orphan
+                    // switches never ran). `NPC.cs:52478-52533` reads
+                    // `Main.npc[(int)ai[1]].Center` without an `active`
+                    // test (an inactive slot keeps its last Center); the
+                    // compacting pool keeps only live links, so a missing
+                    // link runs the `else` head-flight branch (`:52534-
+                    // 52812`) instead of freezing (no C# path keeps the
+                    // pre-branch state).
                     if let Some(li) = li.filter(|&l| l < i) {
                         let (front, rest) = npcs.split_at_mut(i);
-                        wyvern_follower_step(&mut rest[0], Some(&front[li]));
+                        wyvern_follower_step(&mut rest[0], Some(&front[li]), world, players, ctx);
                     } else {
-                        wyvern_follower_step(&mut npcs[i], None);
+                        wyvern_follower_step(&mut npcs[i], None, world, players, ctx);
                     }
                 }
             }
@@ -1039,16 +1172,23 @@ mod tests {
         assert_eq!(n.rotation, std::f32::consts::FRAC_PI_2);
     }
 
-    /// `NPC.cs:51867-51922` — the follower snap: the 42-px spacing, the
-    /// velocity zero, the 1.57f-literal rotation, the step-sign flip.
+    /// `NPC.cs:52478-52533` — the follower snap: the 42-px spacing, the
+    /// velocity zero, the 1.57f-literal rotation, the step-sign flip. The
+    /// in-range branch has NO `active` test (an inactive slot still
+    /// supplies its last Center), and `:52534-52812` is the `else`
+    /// head-flight branch (`ai[1]` out of `(0, Main.npc.Length)`).
     #[test]
     fn the_follower_snaps_to_the_42px_spacing() {
+        let w = air();
+        let players = [cand(2400.0, 400.0)];
+        let c = ctx();
         let leader = head(1600.0, 400.0); // centre (1616, 416)
         let mut f = Npc::new(NpcKind::WyvernBody, 1600.0, 500.0, 1, 0.0);
         // Follower centre (1616, 516): delta (0, -100), dist 100.
+        f.ai[1] = 1.0; // an in-range leader slot
         f.vx = 5.0;
         f.vy = 5.0;
-        wyvern_follower_step(&mut f, Some(&leader));
+        wyvern_follower_step(&mut f, Some(&leader), &w, &players, &c);
         // scale = (100 - 42)/100 = 0.58 → step (0, -58). The f32 0.58 is
         // inexact; the C# runs the same f32 ops, so the pin is a tight
         // tolerance, not a decimal literal.
@@ -1058,26 +1198,66 @@ mod tests {
         assert_eq!(f.rotation, (-100.0f32).atan2(0.0) + 1.57);
         // num48 == 0: no sprite flip (the C#'s strict </> tests).
         assert_eq!(f.sprite_dir, -1, "the SetDefaults default stands");
-        // A missing leader keeps the state (the try/catch swallow).
-        let mut g = f.clone();
-        wyvern_follower_step(&mut g, None);
-        assert_eq!(g.x, f.x);
-        assert_eq!(g.rotation, f.rotation);
+        // `:52478-52484` — an in-range slot whose NPC is INACTIVE still
+        // supplies its last Center (no `active` test in the gate): the
+        // rotation + 42-px snap run exactly as for a live leader.
+        let mut stale = head(1600.0, 300.0); // centre (1616, 316)
+        stale.hp = 0; // the port's `active = false` stand-in
+        let mut g = Npc::new(NpcKind::WyvernBody, 1600.0, 500.0, 1, 0.0);
+        g.ai[1] = 1.0;
+        g.vx = 5.0;
+        g.vy = 5.0;
+        wyvern_follower_step(&mut g, Some(&stale), &w, &players, &c);
+        // delta (0, 316 - 516 = -200), dist 200; scale = (200 - 42)/200
+        // = 0.79 → step (0, -158), y 500 - 158 = 342.
+        assert_eq!(g.x, 1600.0);
+        assert!((g.y - 342.0).abs() < 1e-3, "y {}", g.y);
+        assert_eq!((g.vx, g.vy), (0.0, 0.0), "velocity zeroed");
+        assert_eq!(g.rotation, (-200.0f32).atan2(0.0) + 1.57);
+        // `:52534-52812` — `ai[1]` out of range (0 / >= Length = 201)
+        // runs the head-flight branch with the 88-92 tunables 8/0.07
+        // (`:52281-52282`): the aim scales to the player and steers by
+        // +accel (same-sign arm, no ×1.1), rotation = atan2 + PI/2.
+        let mut h = Npc::new(NpcKind::WyvernBody, 1600.0, 400.0, 1, 0.0);
+        h.target = 0;
+        h.ai[1] = 0.0; // the C# zero sentinel
+        h.vx = 1.0;
+        h.vy = 0.0;
+        wyvern_follower_step(&mut h, None, &w, &players, &c);
+        assert_eq!(h.vx, 1.0 + 0.07, "the 8/0.07 steer, not the 87 11/0.25");
+        assert_eq!(h.vy, 0.0);
+        assert_eq!(h.rotation, std::f32::consts::FRAC_PI_2);
+        // `:52587-52607` — the dig-sound gate excludes type 87 only:
+        // the follower's head-flight branch arms soundDelay and queues
+        // the roar (dist 784 → 784/40 = 19.6 → (int) = 19).
+        assert_eq!(h.sound_delay, 19);
+        assert_eq!(h.wants_sound.len(), 1);
+        // The same branch from the upper out-of-range bound (>= 201).
+        let mut u = Npc::new(NpcKind::WyvernBody, 1600.0, 400.0, 1, 0.0);
+        u.target = 0;
+        u.ai[1] = 201.0;
+        u.vx = 1.0;
+        wyvern_follower_step(&mut u, None, &w, &players, &c);
+        assert_eq!(u.vx, 1.0 + 0.07);
+        assert_eq!(u.rotation, std::f32::consts::FRAC_PI_2);
     }
 
     /// The follower's step-sign sprite flip (`:51911-51921`): a step
     /// toward -X sets spriteDirection 1, toward +X sets -1.
     #[test]
     fn the_follower_flips_with_the_step_sign() {
+        let w = air();
+        let players = [cand(2400.0, 400.0)];
+        let c = ctx();
         let leader = head(1600.0, 400.0); // centre (1616, 416)
         // Follower to the RIGHT at (1800, 400): centre (1816, 416),
         // delta (-200, 0) → step -X → sprite_dir 1.
         let mut f = Npc::new(NpcKind::WyvernLegs, 1800.0, 400.0, 1, 0.0);
-        wyvern_follower_step(&mut f, Some(&leader));
+        wyvern_follower_step(&mut f, Some(&leader), &w, &players, &c);
         assert_eq!(f.sprite_dir, 1);
         // To the LEFT: delta (+200, 0) → sprite_dir -1.
         let mut g = Npc::new(NpcKind::WyvernLegs, 1400.0, 400.0, 1, 0.0);
-        wyvern_follower_step(&mut g, Some(&leader));
+        wyvern_follower_step(&mut g, Some(&leader), &w, &players, &c);
         assert_eq!(g.sprite_dir, -1);
     }
 
@@ -1132,12 +1312,13 @@ mod tests {
         assert!(!ev.wants_chain);
     }
 
-    /// `NPC.cs:51154` (the assembly gate) and `:52480-52488` (the client
-    /// try/catch swallow): under `netMode == 1` the driver neither
-    /// assembles nor runs the orphan switches — a broken chain keeps
-    /// flying instead of unzipping. Covers both a missing follower (the
-    /// head's `:51468` check) and a missing leader (the link's `:51425`
-    /// check) in the same pass.
+    /// `NPC.cs:51761` (the assembly gate) and `:52000-52085` (the orphan
+    /// switches inside `netMode != 1`): under `netMode == 1` the driver
+    /// neither assembles nor runs the orphan switches — a broken chain
+    /// keeps flying instead of unzipping. Covers both a missing follower
+    /// (the head's `:52075` check) and a missing leader (the link's
+    /// `:52032` check) in the same pass; the leaderless link runs the
+    /// `else` head-flight branch (`:52534-52812`).
     #[test]
     fn the_client_arm_keeps_the_chain_flying_with_missing_links() {
         let w = air();
@@ -1149,6 +1330,7 @@ mod tests {
         npcs.remove(1);
         assert_eq!(npcs.len(), 14);
         let head_before = (npcs[0].x, npcs[0].y);
+        let seg2_before = (npcs[1].x, npcs[1].y);
         let client = WyvernCtx { net_mode: 1, world_surface: 50.0 };
         wyvern_family_step(&mut npcs, &w, &players, &client, &mut id, 0);
         assert!(npcs.iter().all(|n| n.hp > 0), "no orphan death on a client");
@@ -1156,6 +1338,45 @@ mod tests {
         // The head's machine still runs (it steers toward the player and
         // the integration tail moves it).
         assert_ne!((npcs[0].x, npcs[0].y), head_before, "the head keeps flying");
+        // `NPC.cs:52478-52533`: a leader slot that is gone from the pool
+        // cannot supply the inactive slot's last Center, so the link runs
+        // the `else` head-flight branch (`:52534-52812`) instead of
+        // freezing (no C# path keeps the pre-branch state).
+        assert_ne!(
+            (npcs[1].x, npcs[1].y),
+            seg2_before,
+            "the leaderless seg 2 flies the head-flight branch"
+        );
+    }
+
+    /// `NPC.cs:51744-51755` runs BEFORE the `netMode != 1` orphan switch
+    /// (`:52051`/`:52075-52083`): an orphaned head still re-picks and
+    /// `EncourageDespawn(300)`s, then dies, and its fly tail + integration
+    /// are skipped (`return` at `:52082`).
+    #[test]
+    fn the_orphan_head_runs_the_prologue_before_dying() {
+        let w = air();
+        let mut p = cand(2400.0, 400.0);
+        p.dead = true;
+        let mut npcs = vec![head(1600.0, 400.0)];
+        let mut id = 1u32;
+        assemble_wyvern_chain(&mut npcs, 0, &mut id);
+        // Orphan the head: drop seg 1. The head's `ai[0]` still points at
+        // slot 1, so step 1 does NOT re-assemble the chain.
+        npcs.remove(1);
+        assert_eq!(npcs[0].ai[0], 1.0, "linked head: no same-tick re-assembly");
+        let before = (npcs[0].x, npcs[0].y, npcs[0].vx, npcs[0].vy, npcs[0].rotation);
+        wyvern_family_step(&mut npcs, &w, &[p], &ctx(), &mut id, 0);
+        assert_eq!(npcs[0].hp, 0, "the orphan-follower switch still kills the head");
+        assert_eq!(
+            npcs[0].despawn_timer, 299,
+            "EncourageDespawn(300) ran in the prologue before the orphan death"
+        );
+        assert_eq!(
+            (npcs[0].x, npcs[0].y, npcs[0].vx, npcs[0].vy, npcs[0].rotation),
+            before,
+            "the fly tail and integration are skipped on the orphan death tick"
+        );
     }
 
     /// The protocol round-trip: the six kinds encode/decode through the
