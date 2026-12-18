@@ -4,7 +4,12 @@
 //! of switching `Lighting.Mode` between the colour engine and the legacy renderer);
 //! `LightParams` is the `Main`-state snapshot that `TileLightScanner` consumes.
 
-/// `Lighting.GlobalBrightness` in the original.
+/// The non-blind `Lighting.GlobalBrightness` value: `Lighting.Initialize`
+/// sets `1.2f` (`Lighting.cs:91`) and `UpdateGlobalBrightness` writes `1.2f`
+/// every frame, dropping to `1f` while `Main.player[Main.myPlayer].blind`
+/// (`Lighting.cs:109-116`). This constant is only that default — consumers
+/// that read the *live* property (map byte conversion, `Lighting.Brightness`)
+/// must use [`LightStyle::global_brightness`] with the player's `blind` flag.
 pub const GLOBAL_BRIGHTNESS: f32 = 1.2;
 
 /// `Terraria.Graphics.Light.LightMode`.
@@ -35,7 +40,7 @@ impl LightMode {
 
     /// `F2` in the app uses this: `Lighting.NextLightMode` does `Mode++` and
     /// maps the resulting undefined value `4` back to `White`
-    /// (`Lighting.cs:165-173`). The C# enum is `White=0, Retro=1, Trippy=2,
+    /// (`Lighting.cs:169-177`). The C# enum is `White=0, Retro=1, Trippy=2,
     /// Color=3` (`Graphics/Light/LightMode.cs:3-9`), so the cycle is
     /// `White -> Retro -> Trippy -> Color -> White`: `Trippy` bumps to `Color`,
     /// and only `Color`'s successor (`4`) wraps back to `White`.
@@ -59,7 +64,13 @@ pub struct LightStyle {
     /// `Lighting.NotRetro`: solid blocks are drawn as 3x3 light-sliced quads
     /// (`DrawSingleTile_SlicedBlock`), which produces the smooth block edges.
     pub sliced_blocks: bool,
-    /// Collapse the light colour to luminance ("White").
+    /// Collapse the light colour to its scalar mean `(r + g + b) / 3`
+    /// (`LegacyLighting.cs:288`, `:297`, `:749`: the `_rgb == false`
+    /// White/Retro export), never a Rec.601 luma. `LightMode::White` enables
+    /// it for consumers that shade a colour-engine map (the capture path,
+    /// which computes the modern map for every mode); the live frame/sim
+    /// paths clear it for legacy modes because the legacy engine already
+    /// exported the scalar mean (`draw.rs:2178-2183`, `npcs.rs:10313-10317`).
     pub grayscale: bool,
     /// Quantise light into this many steps (0/1 = off). There is **no**
     /// quantisation in C# (`Lighting.cs:49-56` only selects the legacy
@@ -68,7 +79,7 @@ pub struct LightStyle {
     pub levels: u8,
     /// Position/time-dependent channel mixing. C# Trippy is exactly
     /// `LegacyLighting.Mode = 3` (per-channel subtractive decay,
-    /// `LegacyLighting.cs:1331-1435`); the engine already produces the
+    /// `LegacyLighting.cs:1398-1516`); the engine already produces the
     /// effect, so this stays 0 instead of inventing an RGB rotation.
     pub perturb: f32,
     /// Screen-space RGB split in pixels ("Trippy"); consumed by the shader.
@@ -92,6 +103,12 @@ impl LightStyle {
             LightMode::White => Self {
                 mode,
                 sliced_blocks: true,
+                // `Lighting.cs:45-48` selects `LegacyLighting.Mode = 1`: its
+                // scalar channel is the mean `(X + Y + Z) / 3f`
+                // (`LegacyLighting.cs:297`, `:749`, then the multiplicative
+                // Mode1 swipe `:1248-1327`). `grayscale` now collapses by that
+                // same mean, so a colour-engine consumer (capture) gets the
+                // White scalar while the legacy frame path clears it.
                 grayscale: true,
                 levels: 0,
                 perturb: 0.0,
@@ -116,8 +133,8 @@ impl LightStyle {
                 grayscale: false,
                 levels: 0,
                 // `Lighting.cs:53-56` selects `LegacyLighting.Mode = 3`
-                // (per-channel subtractive decay, `LegacyLighting.cs:1331-
-                // 1435`); no RGB rotation/sine term exists in C# (E1-5).
+                // (per-channel subtractive decay, `LegacyLighting.cs:1398-
+                // 1516`); no RGB rotation/sine term exists in C# (E1-5).
                 perturb: 0.0,
                 // The shader hook exists (`Globals::aberration`), but applying it to
                 // full-screen sky quads would sample past their atlas sheet. Enable
@@ -128,15 +145,52 @@ impl LightStyle {
         }
     }
 
+    /// `Lighting.UpdateGlobalBrightness` (`Lighting.cs:109-116`): the effective
+    /// `Lighting.GlobalBrightness` property — `1.2f`, or `1f` while
+    /// `Main.player[Main.myPlayer].blind` (the Darkness debuff). Unlike
+    /// [`GLOBAL_BRIGHTNESS`] (the `Lighting.Initialize` default, `:91`) this
+    /// is the live value that `GetColor`, `GetColor9Slice` and
+    /// `Lighting.Brightness` multiply by.
+    #[inline]
+    pub fn global_brightness(blind: bool) -> f32 {
+        if blind { 1.0 } else { GLOBAL_BRIGHTNESS }
+    }
+
+    /// The style the live frame and sim paths use for the active light mode
+    /// and local player: [`Self::for_mode`] with the `legacy_active`
+    /// pass-through (the block duplicated at `draw.rs:2178-2183` and
+    /// `npcs.rs:10313-10317`) and the `Lighting.UpdateGlobalBrightness`
+    /// blind drop applied in one place.
+    ///
+    /// White/Retro/Trippy select `LegacyLighting` (`Lighting.cs:45-56`), whose
+    /// own pass already produces the mode's light (White/Retro scalar mean,
+    /// Trippy per-channel subtractive decay), so the colour-engine transforms
+    /// stay off; `blind` drops `GlobalBrightness` 1.2 -> 1.0
+    /// (`Lighting.cs:109-116`).
+    ///
+    /// The capture path computes the modern colour map in every mode
+    /// (`capture_render.rs:290`), so it still needs [`Self::for_mode`]'s White
+    /// mean collapse rather than this legacy pass-through.
+    pub fn for_mode_with_blind(mode: LightMode, blind: bool) -> Self {
+        let mut style = Self::for_mode(mode);
+        if mode != LightMode::Color {
+            style.grayscale = false;
+            style.levels = 0;
+            style.perturb = 0.0;
+        }
+        style.brightness = Self::global_brightness(blind);
+        style
+    }
+
     /// Transforms one light sample into the tint written to the instance buffer.
     #[inline]
     pub fn shade(&self, light: [f32; 3], x: i32, y: i32, time: f32) -> [f32; 3] {
         self.shade_impl(light, x, y, time, true)
     }
 
-    /// `Lighting.GetColorClamped` (`Lighting.cs:207-214`): the same engine
+    /// `Lighting.GetColorClamped` (`Lighting.cs:211-220`): the same engine
     /// transforms as [`Self::shade`] but WITHOUT the `GlobalBrightness` ×1.2
-    /// (`GetColor` applies it, `Lighting.cs:216-242`). The player body/armour
+    /// (`GetColor` applies it, `Lighting.cs:222-250`). The player body/armour
     /// and mount tint paths use this form (F6-24).
     #[inline]
     pub fn shade_plain(&self, light: [f32; 3], x: i32, y: i32, time: f32) -> [f32; 3] {
@@ -164,7 +218,9 @@ impl LightStyle {
             }
         }
         if self.grayscale {
-            let l = c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114;
+            // `LegacyLighting.cs:749`: the non-RGB export collapses the
+            // triplet to `(X + Y + Z) / 3f` (`:288`, `:297`), not Rec.601 luma.
+            let l = (c[0] + c[1] + c[2]) / 3.0;
             c = [l, l, l];
         }
         if self.levels > 1 {
@@ -221,7 +277,7 @@ pub struct LightParams {
     pub rng_seed: u64,
     /// `TileLightScannerOptions.DrawInvisibleWalls` — `Main.
     /// ShouldShowInvisibleBlocksAndWalls()` (`Main.cs:59650-59657`, fed at
-    /// `LightingEngine.cs:124`/`LegacyLighting.cs:726`): echo-coated
+    /// `LightingEngine.cs:127`/`LegacyLighting.cs:726`): echo-coated
     /// (invisible) blocks and walls keep blocking/qualifying for light only
     /// while the player can see them; hidden, light passes through. W4-g78
     /// wired the seeing systems (the EchoMonolith scene scan + the
@@ -229,10 +285,10 @@ pub struct LightParams {
     /// `scene::should_show_invisible_blocks_and_walls`;
     /// `TR_SHOW_INVISIBLE=1` still pins it for A/B shots.
     pub draw_invisible_walls: bool,
-    /// `Main.waterStyle` (`LightingEngine.cs:147-182`): the new engine's
+    /// `Main.waterStyle` (`LightingEngine.cs:150-185`): the new engine's
     /// water attenuation depends on the style. The frame feeds the current
-    /// `DrawWaters`/`RenderWater` value (`Main.cs:57378`), read by
-    /// `LightTiles` at `:62145`.
+    /// `DrawWaters`/`RenderWater` value (`Main.cs:59084`, inside `DrawWaters`
+    /// at `:59074`), read by `Lighting.LightTiles` at `:63850`.
     pub water_style: u8,
     /// `Main.SceneState.airLightDecay` (`SceneState.cs:16`, set to `1f` by
     /// `Reset` at `:51`, ramped by `UpdateLightDecay` at `:325-326`): the
@@ -242,13 +298,13 @@ pub struct LightParams {
     /// at `:52`, ramped at `:326`).
     pub solid_light_decay: f32,
     /// `Main.SceneMetrics.PerspectivePlayer.nightVision`
-    /// (`LightingEngine.cs:183-188`): the Night Owl per-frame x1.03.
+    /// (`LightingEngine.cs:187-191`): the Night Owl per-frame x1.03.
     pub night_vision: bool,
-    /// `...blind` (`LightingEngine.cs:189-193`): Darkness x0.95.
+    /// `...blind` (`LightingEngine.cs:192-196`): Darkness x0.95.
     pub blind: bool,
-    /// `...blackout` (`LightingEngine.cs:194-198`): x0.85.
+    /// `...blackout` (`LightingEngine.cs:197-201`): x0.85.
     pub blackout: bool,
-    /// `...headcovered` (`LightingEngine.cs:199-203`): x0.85.
+    /// `...headcovered` (`LightingEngine.cs:202-206`): x0.85.
     pub headcovered: bool,
 }
 
@@ -257,7 +313,7 @@ pub struct LightParams {
 /// `Main.tileColor` at the zero `Color` (`Main.cs:1264`) and
 /// `Main.mouseTextColor` at byte 0 (`Main.cs:1784`, it only ramps 190..=255
 /// in `Update`). The live frame path fills every field from the world
-/// snapshot (`app/frame/draw.rs:1057`), so only tests see these values; they
+/// snapshot (`app/frame/draw.rs:1530`), so only tests see these values; they
 /// stay at the brighter `[1, 1, 1]`/225/54000 defaults so the existing
 /// witnesses can keep asserting non-zero ambient light without restating
 /// each field.
@@ -389,7 +445,20 @@ mod tests {
         let c = [0.8, 0.4, 0.2];
         let col = color.shade(c, 0, 0, 0.0);
         let wht = white.shade(c, 0, 0, 0.0);
+        // C# White is `LegacyLighting.Mode = 1` (`Lighting.cs:45-48`): the
+        // scalar channel is the mean collapse `(X + Y + Z) / 3f`
+        // (`LegacyLighting.cs:297`, `:749`), not a Rec.601 luma.
+        assert!(white.grayscale);
         assert!(wht[0] == wht[1] && wht[1] == wht[2], "white {wht:?}");
+        let (r, g, b) = (
+            c[0] * GLOBAL_BRIGHTNESS,
+            c[1] * GLOBAL_BRIGHTNESS,
+            c[2] * GLOBAL_BRIGHTNESS,
+        );
+        let mean = (r + g + b) / 3.0;
+        assert!((wht[0] - mean).abs() < 1e-6, "white mean {wht:?} vs {mean}");
+        let rec601 = r * 0.299 + g * 0.587 + b * 0.114;
+        assert!((wht[0] - rec601).abs() > 1e-3, "must not be Rec.601: {wht:?}");
         assert!(col[0] > col[1] && col[1] > col[2], "color {col:?}");
     }
 
@@ -419,5 +488,64 @@ mod tests {
         for i in 0..3 {
             assert!((a[i] - raw[i]).abs() < 1e-6, "trippy pass-through {a:?}");
         }
+    }
+
+    #[test]
+    fn c3073_global_brightness_drops_to_one_while_blind() {
+        // `Lighting.UpdateGlobalBrightness` (`Lighting.cs:109-116`):
+        // `GlobalBrightness = 1.2f; if (Main.player[Main.myPlayer].blind)
+        // GlobalBrightness = 1f;`.
+        assert_eq!(LightStyle::global_brightness(false), GLOBAL_BRIGHTNESS);
+        assert_eq!(LightStyle::global_brightness(true), 1.0);
+        let blind = LightStyle::for_mode_with_blind(LightMode::Color, true);
+        assert_eq!(blind.brightness, 1.0);
+        let seeing = LightStyle::for_mode_with_blind(LightMode::White, false);
+        assert_eq!(seeing.brightness, GLOBAL_BRIGHTNESS);
+    }
+
+    #[test]
+    fn c3075_grayscale_uses_the_legacy_mean_not_rec601_luma() {
+        // `LegacyLighting.cs:288`/`:297`/`:749`: the non-RGB (`_rgb == false`,
+        // `:662`) White/Retro export collapses the triplet to
+        // `(color.X + color.Y + color.Z) / 3f`, never Rec.601 luma.
+        let mut style = LightStyle::for_mode(LightMode::Color);
+        style.grayscale = true;
+        let c = [0.8, 0.4, 0.2];
+        let out = style.shade(c, 0, 0, 0.0);
+        let (r, g, b) = (
+            c[0] * GLOBAL_BRIGHTNESS,
+            c[1] * GLOBAL_BRIGHTNESS,
+            c[2] * GLOBAL_BRIGHTNESS,
+        );
+        let mean = (r + g + b) / 3.0;
+        assert_eq!(out[0], out[1]);
+        assert_eq!(out[1], out[2]);
+        assert!((out[0] - mean).abs() < 1e-6, "mean {out:?} vs {mean}");
+        let rec601 = r * 0.299 + g * 0.587 + b * 0.114;
+        assert!((out[0] - rec601).abs() > 1e-3, "must not be Rec.601: {out:?}");
+    }
+
+    #[test]
+    fn c3075_legacy_modes_clear_the_colour_engine_transforms() {
+        // `Lighting.cs:45-56`: White/Retro/Trippy select `LegacyLighting`, so
+        // the shared style constructor must clear the colour-engine
+        // transforms (the write-up in draw.rs:2171-2183 / npcs.rs:10312-10317)
+        // and apply only the `UpdateGlobalBrightness` blind drop.
+        for mode in [LightMode::White, LightMode::Retro, LightMode::Trippy] {
+            let s = LightStyle::for_mode_with_blind(mode, false);
+            assert!(!s.grayscale, "{mode:?}");
+            assert_eq!(s.levels, 0, "{mode:?}");
+            assert_eq!(s.perturb, 0.0, "{mode:?}");
+            assert_eq!(s.brightness, GLOBAL_BRIGHTNESS, "{mode:?}");
+            assert_eq!(
+                LightStyle::for_mode_with_blind(mode, true).brightness,
+                1.0,
+                "{mode:?}"
+            );
+        }
+        let color = LightStyle::for_mode_with_blind(LightMode::Color, false);
+        assert!(color.sliced_blocks);
+        assert_eq!(color.brightness, GLOBAL_BRIGHTNESS);
+        assert_eq!(LightStyle::for_mode_with_blind(LightMode::Color, true).brightness, 1.0);
     }
 }
