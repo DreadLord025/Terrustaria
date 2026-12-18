@@ -95,14 +95,14 @@ pub fn can_tile_hurt(kind: u16, good_world: bool, dont_starve: bool, fire_walk: 
     false
 }
 
-/// `Tile.leftSlope()` (`Tile.cs`): slopes 1 and 3 rise to the left.
+/// `Tile.leftSlope()` (`Tile.cs:310-317`): `b == 2 || b == 4`.
 fn left_slope(t: &Tile) -> bool {
-    matches!(t.slope(), 1 | 3)
+    matches!(t.slope(), 2 | 4)
 }
 
-/// `Tile.rightSlope()`: slopes 2 and 4 rise to the right.
+/// `Tile.rightSlope()` (`Tile.cs:320-327`): `b == 1 || b == 3`.
 fn right_slope(t: &Tile) -> bool {
-    matches!(t.slope(), 2 | 4)
+    matches!(t.slope(), 1 | 3)
 }
 
 /// `Collision.HurtTiles` (`Collision.cs:3115-3204`): the ±1-margin box scan,
