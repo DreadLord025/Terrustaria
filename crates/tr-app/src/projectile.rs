@@ -543,12 +543,27 @@ fn proj_pet_contact_refuses(p: &Projectile) -> bool {
     }
 }
 
-/// `Projectile.CanExplodeTile`'s guard set (`Projectile.cs:78640-78700`):
-/// the per-tile permission for the bomb crater. The hardmode gates (the
-/// ores 107/108/111/221-223, the chests 37/58, hellforge 77) stay as the
-/// C# pre-hardmode branches; the port has no hardmode flag yet
-/// (M5-HARDFORCE), so those stay closed exactly as C# pre-hardmode.
-fn can_explode_tile(kind: u16, frame_y_variant: i32, wall: u16) -> bool {
+/// `Projectile.CanExplodeTile` (`Projectile.cs:80391-80460` in 1.4.6.2): the
+/// per-tile permission for the bomb crater. `hard_mode` / `underworld_layer`
+/// / `downed_golem_boss` mirror `Main.hardMode`, `Main.UnderworldLayer`
+/// (`maxTilesY - 200`) and `NPC.downedGolemBoss`; `tile_y` is the tile row.
+///
+/// The three world-state gates (audit 3 c1516):
+/// * 37/58 (Shadow Orb / Crimson Heart containers): refuse only
+///   `!Main.hardMode` (`:80428-80434`) — hardmode lets the blast break them;
+/// * 77 (Hellforge): refuse only `!Main.hardMode && y >= Main.UnderworldLayer`
+///   (`:80435-80440`);
+/// * 137 variants 1..=4 (traps): refuse only while `!NPC.downedGolemBoss`
+///   (`:80448-80457`), otherwise they explode.
+fn can_explode_tile(
+    kind: u16,
+    frame_y_variant: i32,
+    wall: u16,
+    hard_mode: bool,
+    tile_y: i32,
+    underworld_layer: i32,
+    downed_golem_boss: bool,
+) -> bool {
     // `:78642` — `Main.tileDungeon` (41/43/44/677-679, `Main.cs:7992-7997`)
     // and `TileID.Sets.BasicChest` ({21 World chest, 467 Containers2})
     // refuse the crater; the C# reads the SETs, not literal pairs.
@@ -568,19 +583,20 @@ fn can_explode_tile(kind: u16, frame_y_variant: i32, wall: u16) -> bool {
         // The hardmode ores (`:78670-78676`) вЂ” the `explodeHardmodeOres`
         // flag is only true for 1086/1087 (not ported).
         107 | 108 | 111 | 221 | 222 | 223 => false,
-        // The shadow orb / crimson heart containers, pre-hardmode.
-        37 | 58 => false,
-        // The hellforge 77 (`:78684-78689`) — pre-hardmode only; no
-        // hardmode flag yet, so the C# !hardMode branch stays closed.
-        77 => false,
-        // The pressure plates (`:78690-78696` вЂ” the getGood gate).
+        // `:80428-80434` — the shadow orb / crimson heart containers refuse
+        // only pre-hardmode (`if (!Main.hardMode) return false;`).
+        37 | 58 => hard_mode,
+        // `:80435-80440` — the hellforge 77 refuses only when NOT hardmode
+        // AND at/under `Main.UnderworldLayer` (`maxTilesY - 200`).
+        77 => hard_mode || tile_y < underworld_layer,
+        // The pressure plates (`:80441-80447` вЂ” the getGood gate).
         48 | 232 => true,
         // TODO(getGoodWorld): C# `:80441-80447` refuses the pressure plates
         // ONLY under `Main.getGoodWorld`; the port has no such flag yet, so
         // the normal-world answer (`return true`) is the modelled branch.
-        // The trap family (`:78697-78702`): the variants 1-4
-        // (superdart/flame/spear/boulder) stay guarded until Golem.
-        137 => !(1..=4).contains(&frame_y_variant),
+        // `:80448-80457` — the trap family's variants 1-4
+        // (superdart/flame/spear/boulder) are guarded only until Golem.
+        137 => downed_golem_boss || !(1..=4).contains(&frame_y_variant),
         _ => true,
     }
 }
@@ -29985,7 +30001,15 @@ impl ProjectilePool {
                 let mut flag = true;
                 if let Some(t) = world.tile(i, j) {
                     if t.active() {
-                        flag = can_explode_tile(t.kind, t.frame_y as i32 / 18, t.wall);
+                        flag = can_explode_tile(
+                            t.kind,
+                            t.frame_y as i32 / 18,
+                            t.wall,
+                            world.hard_mode,
+                            j,
+                            world.height - 200,
+                            world.downed_golem,
+                        );
                         if flag {
                             let _ = tr_core::edit::kill_tile(world, i, j, false, &mut tr_core::UnifiedRandom::default());
                         }
@@ -33025,7 +33049,15 @@ impl ProjectilePool {
                 let mut flag = true;
                 if let Some(t) = world.tile(tx, ty) {
                     if t.active() {
-                        flag = can_explode_tile(t.kind, t.frame_y as i32 / 18, t.wall);
+                        flag = can_explode_tile(
+                            t.kind,
+                            t.frame_y as i32 / 18,
+                            t.wall,
+                            world.hard_mode,
+                            ty,
+                            world.height - 200,
+                            world.downed_golem,
+                        );
                         // The `KillTile` entry refuses the same `CanKillTile`
                         // cases (`CheckTileBreakability`,
                         // `WorldGen.cs:62377-62461`): the container-above scan
@@ -33226,7 +33258,15 @@ impl ProjectilePool {
                     let mut flag = true;
                     if let Some(t) = world.tile(i, j) {
                         if t.active() {
-                            flag = can_explode_tile(t.kind, t.frame_y as i32 / 18, t.wall);
+                            flag = can_explode_tile(
+                                t.kind,
+                                t.frame_y as i32 / 18,
+                                t.wall,
+                                world.hard_mode,
+                                j,
+                                world.height - 200,
+                                world.downed_golem,
+                            );
                             // F089 c1659 — `WorldGen.KillTile`'s head
                             // (`WorldGen.cs:64165-64173`): `int num =
                             // CheckTileBreakability(i, j); if (num == 1) fail =
@@ -95953,10 +95993,10 @@ mod b3_explosion_tests {
     /// no-op).
     #[test]
     fn b3_4_bomb_does_not_destroy_a_stocked_chest() {
-        assert!(!can_explode_tile(21, 0, 0), "21 World chest");
-        assert!(!can_explode_tile(467, 0, 0), "467 Containers2");
+        assert!(!can_explode_tile(21, 0, 0, false, 0, 1000, false), "21 World chest");
+        assert!(!can_explode_tile(467, 0, 0, false, 0, 1000, false), "467 Containers2");
         // Nearby furniture is still blastable тАФ the refusal is per chest.
-        assert!(can_explode_tile(1, 0, 0), "plain stone");
+        assert!(can_explode_tile(1, 0, 0, false, 0, 1000, false), "plain stone");
 
         let mut w = chest_world("b3", true);
         let mut projs = ProjectilePool::new();
@@ -96015,6 +96055,46 @@ mod b3_explosion_tests {
                 );
             }
         }
+    }
+    /// c1516 — the three world-state gates of `CanExplodeTile`
+    /// (`Projectile.cs:80391-80460`, 1.4.6.2): 37/58 (Shadow Orb / Crimson
+    /// Heart containers) refuse only pre-hardmode; 77 (Hellforge) refuses
+    /// only outside hardmode at or below `Main.UnderworldLayer`; 137
+    /// variants 1..=4 refuse only before `NPC.downedGolemBoss`.
+    /// `UnderworldLayer` = `maxTilesY - 200` (passed as 1000 here).
+    #[test]
+    fn c1516_can_explode_tile_world_state_gates() {
+        const UW: i32 = 1000;
+        // 37/58: `if (!Main.hardMode) { return false; } break;`
+        assert!(!can_explode_tile(37, 0, 0, false, 100, UW, false));
+        assert!(!can_explode_tile(58, 0, 0, false, 100, UW, false));
+        assert!(can_explode_tile(37, 0, 0, true, 100, UW, false));
+        assert!(can_explode_tile(58, 0, 0, true, 100, UW, false));
+        // 77: `if (!Main.hardMode && y >= Main.UnderworldLayer) return false;`
+        assert!(!can_explode_tile(77, 0, 0, false, UW, UW, false), "at the layer");
+        assert!(
+            !can_explode_tile(77, 0, 0, false, UW + 50, UW, false),
+            "below the layer"
+        );
+        assert!(
+            can_explode_tile(77, 0, 0, false, UW - 1, UW, false),
+            "above the layer"
+        );
+        assert!(
+            can_explode_tile(77, 0, 0, true, UW + 50, UW, false),
+            "hardmode explodes it"
+        );
+        // 137: variants 1..=4 guarded only while `!NPC.downedGolemBoss`.
+        for variant in 1..=4 {
+            assert!(!can_explode_tile(137, variant, 0, false, 100, UW, false));
+            assert!(can_explode_tile(137, variant, 0, false, 100, UW, true));
+        }
+        // Variant 0 (and 5+) are outside `(uint)(num - 1) <= 3u`: always allowed.
+        assert!(can_explode_tile(137, 0, 0, false, 100, UW, false));
+        assert!(can_explode_tile(137, 5, 0, false, 100, UW, false));
+        // The unconditional guards still win in every world state.
+        assert!(!can_explode_tile(21, 0, 0, true, 0, UW, true), "BasicChest");
+        assert!(!can_explode_tile(1, 0, 350, true, 0, UW, true), "350 wall");
     }
 }
 

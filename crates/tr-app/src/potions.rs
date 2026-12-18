@@ -289,10 +289,9 @@ pub fn try_to_reset_hunger_to_neutral(p: &mut Player, dont_starve: bool, remix: 
     }
 }
 
-/// `Player.UpdateHungerBuffs` (`Player.cs:12174-12226`). The port snapshots
-/// the live (type, time) pairs first because `add_buff` compacts slots — the
-/// observable writes (the expiry grants + the zeroing) land on the same buff
-/// TYPES. The 332 expiry's remix+dontStarve arm grants 28800 (`:12186-12189`),
+/// `Player.UpdateHungerBuffs` (`Player.cs:12174-12226`): an index walk over
+/// the 44 slots, re-reading `buffType[i]`/`buffTime[i]` at visit time. The
+/// 332 expiry's remix+dontStarve arm grants 28800 (`:12186-12189`),
 /// every other world 18000 (`:12192`). W4-e10: returns true when the
 /// 333-expiry arm fired (`:12201-12215`) — its `PlaySound(SoundID.Hungry)`
 /// (`:12214`) is the app-level caller's (the emote `:12213` stays a UI seam).
@@ -317,6 +316,14 @@ pub fn update_hunger_buffs_slots(slots: &mut BuffSlots, dont_starve: bool, remix
 /// expiry's `AddBuff`), not from a pre-ladder snapshot. That matters when a
 /// fed-state `AddBuff` deletes a later fed slot (`:5272-5281`): the C# only
 /// emits for the slots the loop actually visits.
+///
+/// The loop is the C# INDEX walk (`:12176-12225`): the slot index is the
+/// loop counter, and the `!dontStarveWorld` write (`:12198` / `:12218` /
+/// `:12223`) lands on that ORIGINAL index — whatever the fed-state
+/// `DelBuff` compaction (`:5272-5281`, `:5446-5465`) shifted into it (the
+/// freshly added 333/334 when the bar was otherwise empty, or an unrelated
+/// buff moved down). Re-finding the type after `AddBuff` instead zeroes the
+/// wrong slot (audit 3 c1491).
 pub fn update_hunger_buffs_slots_effects(
     slots: &mut BuffSlots,
     dont_starve: bool,
@@ -324,40 +331,24 @@ pub fn update_hunger_buffs_slots_effects(
     e: &mut crate::buff_effects_frame::FrameEffects,
 ) -> bool {
     let mut hungry = false;
-    let live: Vec<i32> = (0..crate::buffs::MAX_BUFFS)
-        .filter(|&i| slots.buff_type[i] > 0 && slots.buff_time[i] > 0)
-        .map(|i| slots.buff_type[i])
-        .collect();
-    for bt in live {
-        // Re-find by type: an earlier AddBuff may have compacted the slot.
-        let Some(slot) = slots.find_buff_index(bt) else {
-            continue;
-        };
-        // `Player.cs:12178/12182/12201` read `buffTime[i]` at visit time, so
-        // use the live timer (an earlier arm may have replaced this type).
-        let time = slots.buff_time[slot];
-        match bt {
+    for i in 0..crate::buffs::MAX_BUFFS {
+        if slots.buff_type[i] <= 0 || slots.buff_time[i] <= 0 {
+            continue; // `:12178-12181`
+        }
+        match slots.buff_type[i] {
             332 => {
-                if time <= 2 {
+                if slots.buff_time[i] <= 2 {
                     // `:12182-12195`: remix AND dontStarve → 28800, else 18000.
                     let t = if remix && dont_starve { 28800 } else { 18000 };
                     slots.add_buff(333, t);
                     e.emotes.push(147); // `:12194` (myPlayer gate always true)
                 }
                 if !dont_starve {
-                    // Re-find AFTER the add: `AddBuff(333)`'s fed-state
-                    // cleanup (`:5272-5281`, 332/333/334 are all IsFedState)
-                    // may have deleted + compacted the 332 slot — the C#
-                    // writes `buffTime[i]` on whatever now occupies `i`,
-                    // the port's type re-find lands the same zeroing on the
-                    // live 332 when it survived (the dontStarve arm).
-                    if let Some(s) = slots.find_buff_index(332) {
-                        slots.buff_time[s] = 0; // `:12196-12199`
-                    }
+                    slots.buff_time[i] = 0; // `:12196-12199` (the ORIGINAL index)
                 }
             }
             333 => {
-                if time <= 2 {
+                if slots.buff_time[i] <= 2 {
                     slots.add_buff(334, 5); // `:12207`/`:12211` (both arms 5)
                     // `:12213`: `EmoteBubble.MakeLocalPlayerEmote(148)`.
                     // `:12214`: `SoundEngine.PlaySound(SoundID.Hungry)` —
@@ -368,14 +359,12 @@ pub fn update_hunger_buffs_slots_effects(
                     hungry = true;
                 }
                 if !dont_starve {
-                    if let Some(s) = slots.find_buff_index(333) {
-                        slots.buff_time[s] = 0; // `:12216-12219`
-                    }
+                    slots.buff_time[i] = 0; // `:12216-12219` (the ORIGINAL index)
                 }
             }
             334 => {
                 if !dont_starve {
-                    slots.buff_time[slot] = 0; // `:12221-12223`
+                    slots.buff_time[i] = 0; // `:12221-12223`
                 }
             }
             _ => {}
@@ -1194,12 +1183,15 @@ fn spawn_heal_text_on(app: &mut App, amount: i32, key: crate::app::RngKey) {
 }
 
 /// The HealMana combat-text spawn (`Player.ManaEffect`, `Player.cs:4520-
-/// 4527` called at `:52610`): the player hitbox rect, the HealMana colour,
-/// the drink's stream. `ApplyLifeAndOrMana` spawns it INLINE in the source,
-/// so the drink paths call this on the drink tick — the same body the
-/// `pending_mana_effect` drain (`world_sim/player.rs`) runs for the OTHER
-/// queued sources (cuffs `:38643-38656`, the star pickups).
-fn spawn_mana_text_on(app: &mut App, amount: i32, key: crate::app::RngKey) {
+/// 4527` called at `:52610`, and `ItemCheck_UseManaCrystal` `:45756`): the
+/// player hitbox rect, the HealMana colour, the UpdatePlayers stream.
+/// `ApplyLifeAndOrMana` spawns it INLINE in the source, so the drink paths
+/// and the Mana Crystal (`powerups::use_mana_crystal`) call this on the
+/// grant tick — the same body the `pending_mana_effect` drain
+/// (`world_sim/player.rs`) runs for the OTHER queued sources (cuffs
+/// `:38643-38656`, the star pickups). `pub(crate)` for the crystal caller
+/// (audit 3 c1504).
+pub(crate) fn spawn_mana_text_on(app: &mut App, amount: i32, key: crate::app::RngKey) {
     let Some(p) = app.player.as_ref() else {
         return;
     };
@@ -1751,6 +1743,9 @@ fn emit_drink_particles(app: &mut App, def: &ItemDef) {
 /// `ItemID.Sets.FoodParticleColors` (`ItemID.cs:264-582`): the sparse
 /// `Factory.CreateCustomSet(new Color[0], ...)` rows - a kind absent from
 /// the table has an empty row, and an empty row means no food particle.
+/// The `* 0.5f` row (4023) is the XNA `Color * float` truncation baked in
+/// ALL FOUR channels: RGB `(int)(v * 0.5f)` and alpha `(int)(255 * 0.5f)`
+/// = 127 (`:385-386`; audit 3 c1496).
 static FOOD_PARTICLE_COLORS: &[(u16, &[Color])] = &[
     (357, &[Color::new(253, 209, 77, 255), Color::new(253, 178, 78, 255)]),
     (1787, &[Color::new(215, 146, 96, 255), Color::new(250, 160, 15, 255),
@@ -1792,7 +1787,7 @@ static FOOD_PARTICLE_COLORS: &[(u16, &[Color])] = &[
         Color::new(215, 121, 64, 255)]),
     (4022, &[Color::new(255, 249, 181, 255), Color::new(203, 179, 73, 255),
         Color::new(216, 93, 61, 255)]),
-    (4023, &[Color::new(94, 0, 53, 255), Color::new(61, 0, 28, 255)]),
+    (4023, &[Color::new(94, 0, 53, 127), Color::new(61, 0, 28, 127)]),
     (4024, &[Color::new(217, 134, 83, 255), Color::new(179, 80, 54, 255)]),
     (4025, &[Color::new(229, 114, 63, 255), Color::new(255, 184, 51, 255),
         Color::new(197, 136, 85, 255)]),
@@ -1866,8 +1861,10 @@ static FOOD_PARTICLE_COLORS: &[(u16, &[Color])] = &[
 ];
 
 /// `ItemID.Sets.DrinkParticleColors` (`ItemID.cs:584-1066`): the sparse
-/// `Factory.CreateCustomSet(new Color[0], ...)` rows (the `* 0.5f` /
-/// `* 0.3f` rows are the XNA `Color * float` truncation baked in).
+/// `Factory.CreateCustomSet(new Color[0], ...)` rows. The `* 0.5f` /
+/// `* 0.3f` rows bake the XNA `Color * float` truncation in ALL FOUR
+/// channels (RGB and alpha): `(int)(255 * 0.5f)` = 127 and
+/// `(int)(255 * 0.3f)` = 76 (`:965-976`; audit 3 c1496).
 static DRINK_PARTICLE_COLORS: &[(u16, &[Color])] = &[
     (28, &[Color::new(164, 16, 47, 255), Color::new(246, 34, 79, 255),
         Color::new(255, 95, 129, 255)]),
@@ -2016,12 +2013,12 @@ static DRINK_PARTICLE_COLORS: &[(u16, &[Color])] = &[
         Color::new(26, 8, 49, 255), Color::new(255, 122, 255, 255)]),
     (3544, &[Color::new(164, 16, 47, 255), Color::new(246, 34, 79, 255),
         Color::new(255, 95, 129, 255)]),
-    (353, &[Color::new(102, 76, 1, 255), Color::new(120, 104, 44, 255),
-        Color::new(125, 121, 107, 255)]),
+    (353, &[Color::new(102, 76, 1, 127), Color::new(120, 104, 44, 127),
+        Color::new(125, 121, 107, 127)]),
     (1912, &[Color::new(237, 159, 85, 255), Color::new(255, 228, 133, 255),
         Color::new(149, 97, 45, 255)]),
-    (2266, &[Color::new(69, 69, 65, 255)]),
-    (4018, &[Color::new(107, 85, 52, 255), Color::new(90, 66, 36, 255)]),
+    (2266, &[Color::new(69, 69, 65, 76)]),
+    (4018, &[Color::new(107, 85, 52, 127), Color::new(90, 66, 36, 127)]),
     (4027, &[Color::new(242, 183, 236, 255), Color::new(245, 242, 193, 255),
         Color::new(226, 133, 217, 255), Color::new(242, 70, 88, 255)]),
     (4477, &[Color::new(161, 192, 220, 255), Color::new(143, 154, 201, 255)]),
@@ -2620,6 +2617,48 @@ mod tests {
         assert!(
             (speed - 1.3 * (1.64f32).sqrt()).abs() < 1e-4,
             "food velocity magnitude {speed}"
+        );
+    }
+
+    /// c1496 — the `* 0.5f` / `* 0.3f` rows of `ItemID.Sets.FoodParticleColors` /
+    /// `DrinkParticleColors` bake the XNA `Color * float` scale into ALL FOUR
+    /// channels: `Color * float` is `new Color((int)(c.R * scale), ..., (int)(c.A
+    /// * scale))`, so alpha 255 * 0.5f = 127 and 255 * 0.3f = 76
+    /// (`ItemID.cs:385-386` 4023, `:965-967` 353, `:973` 2266, `:975-976` 4018).
+    /// The RGB truncations are pinned alongside the alpha.
+    #[test]
+    fn food_and_drink_scaled_particle_rows_bake_the_alpha() {
+        assert_eq!(
+            particle_colors(FOOD_PARTICLE_COLORS, 4023),
+            &[Color::new(94, 0, 53, 127), Color::new(61, 0, 28, 127)],
+            "4023: (189,0,107)*0.5f / (123,0,57)*0.5f, alpha 127.5 -> 127"
+        );
+        assert_eq!(
+            particle_colors(DRINK_PARTICLE_COLORS, 353),
+            &[
+                Color::new(102, 76, 1, 127),
+                Color::new(120, 104, 44, 127),
+                Color::new(125, 121, 107, 127),
+            ],
+            "353: the *0.5f row, alpha 127"
+        );
+        assert_eq!(
+            particle_colors(DRINK_PARTICLE_COLORS, 2266),
+            &[Color::new(69, 69, 65, 76)],
+            "2266: (233,233,218)*0.3f, alpha 255*0.3f = 76.5 -> 76"
+        );
+        assert_eq!(
+            particle_colors(DRINK_PARTICLE_COLORS, 4018),
+            &[Color::new(107, 85, 52, 127), Color::new(90, 66, 36, 127)],
+            "4018: the *0.5f pair, alpha 127"
+        );
+        // The drink emitter's `* 0.7f` (`:44175`) then truncates the ALREADY
+        // baked 127 alpha: 127 * 0.7f = 88.9 -> 88 (`Color * float`).
+        let base = particle_colors(DRINK_PARTICLE_COLORS, 353)[0];
+        assert_eq!(
+            (base.a as f32 * 0.7) as u8,
+            88,
+            "the emission alpha after the 0.7f scale"
         );
     }
 
@@ -3402,22 +3441,67 @@ mod tests {
     fn hunger_expiry_grants_the_next_tier_with_the_remix_row() {
         // `UpdateHungerBuffs` direct: a 332 at time 2 expires into 333 —
         // 18000 normally (`:12192`), 28800 under remix+dontStarve (`:12188`).
-        // NOTE: `AddBuff(333)`'s IsFedState cleanup (`:5272-5281`, 332/333/334
-        // are all fed-state) deletes the expiring 332 as it grants the 333,
-        // so only the 333 survives — the dontStarve flag gates the blind
-        // `buffTime[i] = 0` write, not the fed-state deletion.
+        // `AddBuff(333)`'s IsFedState cleanup (`:5272-5281`, 332/333/334 are
+        // all fed-state) DelBuff-deletes the 332 and compacts; the new 333
+        // lands in the first free slot (slot 0 here). C# then writes
+        // `buffTime[i] = 0` on the ORIGINAL loop index i (`:12196-12199`),
+        // zeroing that freshly added 333: the slot keeps type 333 with
+        // time 0 (FindBuffIndex misses it, `buffTime >= 1`).
         let w = crate::test_world_helpers::ground();
         let mut p = Player::spawn(&w);
         p.buffs.add_buff(332, 2);
-        update_hunger_buffs(&mut p, false, false);
-        let i = p.buffs.find_buff_index(333).unwrap();
-        assert_eq!(p.buffs.buff_time[i], 18000);
+        assert!(!update_hunger_buffs(&mut p, false, false), "the 332 tier is silent");
         assert!(p.buffs.find_buff_index(332).is_none(), "the fed cleanup took it");
+        assert_eq!(p.buffs.buff_type[0], 333, "AddBuff placed 333 in slot 0");
+        assert_eq!(p.buffs.buff_time[0], 0, "buffTime[0] = 0 at :12198");
+        assert!(
+            p.buffs.find_buff_index(333).is_none(),
+            "the zeroed 333 is invisible to FindBuffIndex"
+        );
         let mut q = Player::spawn(&w);
         q.buffs.add_buff(332, 2);
         update_hunger_buffs(&mut q, true, true);
         let i = q.buffs.find_buff_index(333).unwrap();
         assert_eq!(q.buffs.buff_time[i], 28800, "the remix+dontStarve row");
+    }
+
+    /// c1491 — the `!dontStarveWorld` zeroing follows the loop INDEX, not
+    /// the buff type (`Player.cs:12176-12225`): with 332@0, 5@1, 333@2 the
+    /// fed-state cleanup of `AddBuff(333)` deletes both 332 and 333 and
+    /// compacts buff 5 into slot 0; `buffTime[0] = 0` (`:12198`) then
+    /// zeroes the UNRELATED buff 5, while the new 333 sits in slot 1 and is
+    /// itself zeroed when the loop reaches slot 1 (`:12218`). Under
+    /// dontStarve the compaction is identical but neither timer is zeroed.
+    #[test]
+    fn hunger_zeroing_follows_the_loop_index_after_compaction() {
+        let mut slots = BuffSlots::default();
+        slots.buff_type[0] = 332;
+        slots.buff_time[0] = 2;
+        slots.buff_type[1] = 5;
+        slots.buff_time[1] = 100;
+        slots.buff_type[2] = 333;
+        slots.buff_time[2] = 1000;
+        let mut e = crate::buff_effects_frame::FrameEffects::default();
+        assert!(!update_hunger_buffs_slots_effects(&mut slots, false, false, &mut e));
+        assert_eq!(slots.buff_type[0], 5, "buff 5 shifted into slot 0");
+        assert_eq!(slots.buff_time[0], 0, ":12198 zeroed the shifted slot");
+        assert_eq!(slots.buff_type[1], 333, "the new 333 landed in slot 1");
+        assert_eq!(slots.buff_time[1], 0, ":12218 zeroed it on the next visit");
+        assert_eq!(e.emotes, vec![147], "the 332 expiry emote");
+
+        let mut keep = BuffSlots::default();
+        keep.buff_type[0] = 332;
+        keep.buff_time[0] = 2;
+        keep.buff_type[1] = 5;
+        keep.buff_time[1] = 100;
+        keep.buff_type[2] = 333;
+        keep.buff_time[2] = 1000;
+        let mut e2 = crate::buff_effects_frame::FrameEffects::default();
+        assert!(!update_hunger_buffs_slots_effects(&mut keep, true, false, &mut e2));
+        assert_eq!(keep.buff_type[0], 5, "buff 5 shifted into slot 0");
+        assert_eq!(keep.buff_time[0], 100, "dontStarve: no indexing write");
+        assert_eq!(keep.buff_type[1], 333, "the new 333 (18000, non-remix)");
+        assert_eq!(keep.buff_time[1], 18000);
     }
 
     // ---- W4-e10: the Hungry cue (Player.cs:12214) --------------------------
@@ -3430,7 +3514,11 @@ mod tests {
         let mut p = Player::spawn(&w);
         p.buffs.add_buff(333, 2);
         assert!(update_hunger_buffs(&mut p, false, false), "the expiry arm");
-        assert!(p.buffs.find_buff_index(334).is_some(), "334 granted (:12207)");
+        // `:12207`/`:12211` grant 334, then `:12216-12219` zeroes the
+        // original loop index (slot 0, where the new 334 landed): the slot
+        // keeps type 334 with time 0 (c1491; the emote/sound already fired).
+        assert_eq!(p.buffs.buff_type[0], 334, "334 granted (:12207)");
+        assert_eq!(p.buffs.buff_time[0], 0, ":12218 zeroed it");
         let mut q = Player::spawn(&w);
         q.buffs.add_buff(333, 1000);
         assert!(!update_hunger_buffs(&mut q, false, false), "a fresh 333");

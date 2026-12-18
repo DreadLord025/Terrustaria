@@ -68,8 +68,11 @@
 //! `type != 1074` gate. Accounting: **63 ported sites (58 in this feed +
 //! 1 draw-side 855 graft + 4 rand-armed in the sim) / 67 light
 //! contributions, 2 audit-landed, 2 absent** (731; 756). The 1101/1102
-//! rainbow reads the palette at phase 0 until the feed carries
-//! `misc_counter` (the `draw.rs` follow-up).
+//! rainbow reads `miscCounterNormalized` off `proj_lights_a_ctx`'s
+//! `misc_counter` (C# `Item.cs:41289`; audit 3 c1513); the plain
+//! `proj_lights_a` keeps counter 0 until `draw.rs` threads it (cross-file).
+//! The phase palette uses FNA `Color(float)` banker's rounding (audit 3
+//! c1513), not truncation.
 //!
 //! **The site register (all 67, in line order):**
 //!
@@ -134,10 +137,13 @@
 //! * `:32155` — site 17, the 580 VortexLightning's
 //!   `AddLight(Center, 0.3, 0.45, 0.5)` (aiStyle-88's `type == 580` else
 //!   arm, after `frameCounter++`). PORTED.
-//! * `:32384` — site 18, the 490 CultistRitual's
-//!   `AddLight(Center, 1.1, 0.9, 0.4)` (aiStyle-89 tail). PORTED round 3 —
-//!   rowed by W4-d9; the `flag43` NPC-active/type gate folds to the
-//!   `ai[1] >= 0` slot-state half (the feed carries no NPC slice).
+//! * `:32907` — site 18, the 490 CultistRitual's
+//!   `AddLight(Center, 1.1, 0.9, 0.4)` (aiStyle-89 tail, 1.4.6.2
+//!   `Projectile.cs:32885-32908`). PORTED round 3 — rowed by W4-d9; the
+//!   `flag43` active-NPC/type gate (439/454/521) is exact on
+//!   `proj_lights_a_ctx`'s `cultist_npc` (audit 3 c1511); the plain
+//!   `proj_lights_a` keeps the `ai[1] >= 0` slot-state fold until `draw.rs`
+//!   passes the NPC slice (cross-file).
 //! * `:32410` — site 19, the 492 MagicLantern's
 //!   `AddLight(base.position, 0.35, 0.35, 0.1)` (aiStyle-90). PORTED round
 //!   3 — rowed by W4-d9; the top-left anchor.
@@ -202,10 +208,10 @@
 //!   the rows are `data.rs:3678`/`:3691` (three arms: 38x38 / 46x46 /
 //!   the 1074 46x46, aiStyle 3, melee, penetrate −1, local immunity 10);
 //!   the colour is `Item.GetPhaseColor` (`Item.cs:41243-41300`; the
-//!   register anchor `:49053-49168` — the eight direct hues, the
-//!   1101/1102 `MultiLerp(miscCounterNormalized)` cycle, read at phase 0
-//!   here — the feed carries no counter, ANALYSIS) and the 1074 lights
-//!   NOTHING (`type != 1074` gate, `:39673`).
+//!   eight direct hues with FNA `Color(float)` rounding, the 1101/1102
+//!   `MultiLerp(miscCounterNormalized)` cycle read off
+//!   `proj_lights_a_ctx`'s `misc_counter` — audit 3 c1513) and the 1074
+//!   lights NOTHING (`type != 1074` gate, `:39673`).
 //! * `:39783` — site 37, the storm-lightning's
 //!   `AddLight(Center, GetLightningColor·num9)` (AI_203, types
 //!   1091/1117/1122). PORTED — 1091/1117 rowed by W4-d21, 1122 by
@@ -471,6 +477,9 @@ pub(crate) fn proj_lights_a(
 /// 1.4.6.2). `proj_lights_a` passes `(false, false)` (the teal default,
 /// faithful for every classic world) until the draw-side caller
 /// (`app/frame/draw.rs:2108`, cross-file) threads the flags — audit 3 c1514.
+/// The 490 NPC slice and the phaseblade `miscCounter` (audit 3 c1511/c1513)
+/// likewise stay at their cross-file defaults here — use
+/// [`proj_lights_a_ctx`] once the draw-side caller supplies them.
 pub(crate) fn proj_lights_a_seeded(
     p: &Projectile,
     mounted_center: Option<Vec2>,
@@ -478,6 +487,53 @@ pub(crate) fn proj_lights_a_seeded(
     more_lightning: bool,
     no_lightning: bool,
 ) -> Vec<(i32, i32, [f32; 3])> {
+    proj_lights_a_ctx(
+        p,
+        ProjLightCtx {
+            mounted_center,
+            disco,
+            more_lightning,
+            no_lightning,
+            cultist_npc: None,
+            misc_counter: 0,
+        },
+    )
+}
+
+/// The draw-side context beyond the projectile slot that the light feed
+/// reads: the owner's `MountedCenter` (lunar hooks), the `Main.DiscoR/G/B`
+/// draw snapshot (502 Meowmere), the storm micro-seed flags (1091), the
+/// `Main.npc[(int)ai[1]]` `(active, type)` pair of the 490 CultistRitual
+/// `flag43` gate (`Projectile.cs:32895-32907`, audit 3 c1511), and
+/// `Main.LocalPlayer.miscCounter` for the 1101/1102 rainbow phaseblades
+/// (`Item.cs:41289`, audit 3 c1513).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ProjLightCtx {
+    pub mounted_center: Option<Vec2>,
+    pub disco: [u8; 3],
+    pub more_lightning: bool,
+    pub no_lightning: bool,
+    /// `Some((active, type))` = the NPC at `ai[1]` resolved from `Main.npc`;
+    /// `None` = the draw-side feed does not carry the NPC slice yet (the
+    /// 490 arm keeps the slot-state fold).
+    pub cultist_npc: Option<(bool, u16)>,
+    /// `Main.LocalPlayer.miscCounter` (`Player.cs:3376`, 0..299).
+    pub misc_counter: u32,
+}
+
+/// [`proj_lights_a`] with the full draw-side context (see [`ProjLightCtx`]).
+pub(crate) fn proj_lights_a_ctx(
+    p: &Projectile,
+    ctx: ProjLightCtx,
+) -> Vec<(i32, i32, [f32; 3])> {
+    let ProjLightCtx {
+        mounted_center,
+        disco,
+        more_lightning,
+        no_lightning,
+        cultist_npc,
+        misc_counter,
+    } = ctx;
     let mut out = Vec::new();
     let (cx, cy) = centre_tile(p);
     // The per-type arms, in source order. An arm whose kind has no
@@ -590,13 +646,29 @@ pub(crate) fn proj_lights_a_seeded(
         // `data.rs:4700`) with its AI wired (`ai_cultist_lightning_orb`).
         out.push((cx, cy, [0.4, 0.85, 0.9]));
     } else if p.kind == 490 {
-        // `:32362-32385` — aiStyle-89's CultistRitual tail: the light fires
-        // only when `flag43` is FALSE. Slot-state half: `ai[1] >= 0` names
-        // the cultist trio (the NPC-active/type half still folds — the feed
-        // carries no NPC slice), and the `ai[1] == -1` arm lights when
-        // `alpha != 255` (`alpha == 255` kills, `:32363-32368`). Any
-        // `ai[1] < -1` kills without a light. Rowed by W4-d9 (aiStyle 89).
-        if p.ai[1] >= 0.0 || (p.ai[1] == -1.0 && p.alpha != 255) {
+        // `Projectile.cs:32885-32908` (1.4.6.2) — aiStyle-89's CultistRitual
+        // tail: `flag43` gates the light (and `Kill()`s when true).
+        // * `ai[1] == -1`: `flag43` stays false unless `alpha == 255`
+        //   (`:32886-32892`);
+        // * otherwise: `flag43 = !(ai[1] >= 0f) || !Main.npc[(int)ai[1]].active`
+        //   and then `flag43 = true` unless that NPC's `type` is 439, 454
+        //   or 521 (`:32895-32899`) — so the light fires only for an ACTIVE
+        //   trio NPC (`:32907`);
+        // * the light colour is `AddLight(Center, 1.1, 0.9, 0.4)` (`:32907`).
+        // With `cultist_npc: None` (the draw-side feed carries no NPC slice
+        // yet, cross-file) the `ai[1] >= 0` arm keeps the old slot-state
+        // fold; `Some((active, kind))` applies the C# gate (audit 3 c1511).
+        let lit = if p.ai[1] == -1.0 {
+            p.alpha != 255
+        } else if p.ai[1] >= 0.0 {
+            match cultist_npc {
+                Some((active, kind)) => active && matches!(kind, 439 | 454 | 521),
+                None => true,
+            }
+        } else {
+            false
+        };
+        if lit {
             out.push((cx, cy, [1.1, 0.9, 0.4]));
         }
     } else if p.kind == 492 {
@@ -1015,16 +1087,15 @@ pub(crate) fn proj_lights_a_seeded(
     ) {
         // `:39669-39676` — AI_003's phaseblade/phaser pair, inside the
         // `Sets.IsAPhaseblade` block (`ProjectileID.cs:33`, the 19-kind set):
-        // `color = Item.GetPhaseColor(type) * 0.5f` (the byte-truncating
+        // `color = Item.GetPhaseColor(type) * 0.5f` (the truncating byte
         // `Color * 0.5f`), then `AddLight((int)(Center.X / 16f),
         // (int)(Center.Y / 16f), r, g, b)` and the SAME colour at
         // `(int)(Center.Y / 16f) - 1`. The `type != 1074` gate (`:39673`)
         // excludes the 1074 (it has a row but lights nothing). The
         // 1101/1102 rainbow sabers read
-        // `Main.LocalPlayer.miscCounterNormalized` (`Item.cs:41289`); this
-        // feed carries no counter, so the pair reads its spawn phase (0) —
-        // the state-driven precedent (ANALYSIS).
-        let c = phase_blade_color(p.kind);
+        // `Main.LocalPlayer.miscCounterNormalized` (`Item.cs:41289`) through
+        // `ctx.misc_counter` (audit 3 c1513).
+        let c = phase_blade_color(p.kind, misc_counter);
         let rgb = [
             (c[0] as f32 * 0.5) as u8 as f32 / 255.0,
             (c[1] as f32 * 0.5) as u8 as f32 / 255.0,
@@ -1038,27 +1109,62 @@ pub(crate) fn proj_lights_a_seeded(
 
 /// `Item.GetPhaseColor(type)` (`Item.cs:41243-41300`): the nine-entry
 /// `_phaseColors` ramp (1059-1064, 1071, 1075, 1059 again — the phasers
-/// 1065-1070/1072/1076 share their blade's hue). Bytes are the
-/// `Color(float, float, float)` truncation (`(int)(v * 255)`, clamped — the
-/// 1.2/1.05 channels saturate at 255). The 1101/1102 rainbow pair is
-/// `Utils.MultiLerp(miscCounterNormalized, _phaseColors)`; the feed carries
-/// no `miscCounter`, so it reads the palette head (phase 0 = the 1059 blue).
-fn phase_blade_color(kind: u16) -> [u8; 3] {
+/// 1065-1070/1072/1076 share their blade's hue). The bytes are the FNA
+/// `Color(float, float, float)` constructor: `Math.Round(MathHelper.Clamp(v,
+/// 0f, 1f) * 255f)` with .NET banker's rounding — NOT a truncation
+/// (0.1 → 25.5 → 26, 0.5 → 127.5 → 128, 0.9 → 229.5 → 230; `:41358`).
+/// The 1101/1102 rainbow pair is `Utils.MultiLerp(miscCounterNormalized,
+/// _phaseColors)` (`:41289`) with `miscCounterNormalized = miscCounter /
+/// 300f` (`Player.cs:3376`), so it walks the same rounded palette.
+/// NOTE: `ui/slot.rs::PHASE_COLORS` still carries the old truncated bytes
+/// for the item-glow path (cross-file, not F205's file); the light keeps
+/// its own exact table here so the projectile colour matches C# 1.4.6.2.
+fn phase_blade_color(kind: u16, misc_counter: u32) -> [u8; 3] {
+    const PALETTE: [[u8; 3]; 9] = [
+        [26, 128, 255],  // 1059: (0.1, 0.5, 1.2)
+        [255, 51, 26],   // 1060: (1, 0.2, 0.1)
+        [26, 255, 51],   // 1061: (0.1, 1, 0.2)
+        [204, 26, 255],  // 1062: (0.8, 0.1, 1)
+        [204, 230, 255], // 1063: (0.8, 0.9, 1)
+        [204, 204, 0],   // 1064: (0.8, 0.8, 0)
+        [230, 128, 0],   // 1071: (0.9, 0.5, 0)
+        [255, 26, 102],  // 1075: (1.05, 0.1, 0.4)
+        [26, 128, 255],  // 1059 again
+    ];
     match kind {
-        1059 | 1065 => [25, 127, 255],  // (0.1, 0.5, 1.2)
-        1060 | 1066 => [255, 51, 25],   // (1, 0.2, 0.1)
-        1061 | 1067 => [25, 255, 51],   // (0.1, 1, 0.2)
-        1062 | 1068 => [204, 25, 255],  // (0.8, 0.1, 1)
-        1063 | 1069 => [204, 229, 255], // (0.8, 0.9, 1)
-        1064 | 1070 => [204, 204, 0],   // (0.8, 0.8, 0)
-        1071 | 1072 => [229, 127, 0],   // (0.9, 0.5, 0)
-        1075 | 1076 => [255, 25, 102],  // (1.05, 0.1, 0.4)
+        1059 | 1065 => PALETTE[0],
+        1060 | 1066 => PALETTE[1],
+        1061 | 1067 => PALETTE[2],
+        1062 | 1068 => PALETTE[3],
+        1063 | 1069 => PALETTE[4],
+        1064 | 1070 => PALETTE[5],
+        1071 | 1072 => PALETTE[6],
+        1075 | 1076 => PALETTE[7],
         1101 | 1102 => {
-            let c = crate::ui::slot::phase_color(kind, 0, false);
-            [c[0], c[1], c[2]]
+            // `Player.UpdateMiscCounter` (`:29538-29545`) wraps at 300;
+            // `miscCounterNormalized = miscCounter / 300f` (`:3376`).
+            let percent = (misc_counter % 300) as f32 / 300.0;
+            phase_multi_lerp(percent, &PALETTE)
         }
         _ => [255, 255, 255], // Color.White
     }
+}
+
+/// `Utils.MultiLerp(float percent, params Color[] colors)` (`Utils.cs:292-303`)
+/// over the rounded phase palette: the 1/(n-1) band walk, then `Color.Lerp`
+/// (`(byte)(a + (b - a) * amount)`, truncating).
+fn phase_multi_lerp(percent: f32, palette: &[[u8; 3]]) -> [u8; 3] {
+    let num = 1.0f32 / (palette.len() as f32 - 1.0);
+    let mut num2 = num;
+    let mut num3 = 0usize;
+    while percent / num2 > 1.0 && num3 < palette.len() - 2 {
+        num2 += num;
+        num3 += 1;
+    }
+    let amount = (percent - num * num3 as f32) / num;
+    let (a, b) = (palette[num3], palette[num3 + 1]);
+    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * amount) as i32 as u8;
+    [l(a[0], b[0]), l(a[1], b[1]), l(a[2], b[2])]
 }
 
 /// `Projectile.GetCeleb2Color` (`Projectile.cs:52550-52563`): the
@@ -1595,12 +1701,16 @@ mod tests {
 
     #[test]
     fn the_phaseblade_pair_lights_the_centre_and_the_tile_above() {
-        // Sites 35/36 (`:39669-39676`, the `Sets.IsAPhaseblade` block):
-        // `Item.GetPhaseColor(type) * 0.5f` (byte-truncated) at the centre
-        // and at `Center.Y - 1`. The 1059 blue (0.1, 0.5, 1.2) → (25, 127,
-        // 255) → ×0.5 → (12, 63, 127). The 16x16 box at (160, 176) centres
-        // on tile (10, 11); the tile above is (10, 10).
-        let rgb = [12.0 / 255.0, 63.0 / 255.0, 127.0 / 255.0];
+        // Sites 35/36 (`Projectile.cs:39669-39676` in 1.4.6.2, the
+        // `Sets.IsAPhaseblade` block): `Item.GetPhaseColor(type) * 0.5f` at
+        // the centre and at `Center.Y - 1`. FNA `Color(float, float, float)`
+        // rounds `Math.Round(MathHelper.Clamp(v, 0f, 1f) * 255f)` with
+        // banker's rounding (`Item.cs:41358`), so the 1059 blue (0.1, 0.5,
+        // 1.2) → (26, 128, 255), and the truncating `Color * 0.5f` gives
+        // (13, 64, 127) (audit 3 c1513; the old truncation gave (25, 127,
+        // 255) → (12, 63, 127)). The 16x16 box at (160, 176) centres on
+        // tile (10, 11); the tile above is (10, 10).
+        let rgb = [13.0 / 255.0, 64.0 / 255.0, 127.0 / 255.0];
         assert_eq!(
             proj_lights_a(&slot(1059), None, DISCO),
             vec![(10, 11, rgb), (10, 10, rgb)]
@@ -1618,14 +1728,70 @@ mod tests {
             assert_eq!((got[1].0, got[1].1), (10, 10), "kind {kind}");
             assert_eq!(got[0].2, got[1].2, "kind {kind}");
         }
-        // The rainbow sabers start on the palette head (phase 0 = the 1059
-        // blue) — the counter-less spawn fold.
+        // The rainbow sabers at miscCounter 0 sit on the palette head (1059
+        // blue) — the counter-less default fold.
         assert_eq!(proj_lights_a(&slot(1101), None, DISCO)[0].2, rgb);
         assert_eq!(proj_lights_a(&slot(1102), None, DISCO)[0].2, rgb);
         // The phaser 1065 is the same blue as its blade.
         assert_eq!(proj_lights_a(&slot(1065), None, DISCO)[0].2, rgb);
         // The `type != 1074` gate (`:39673`): the 1074 lights NOTHING.
         assert!(proj_lights_a(&slot(1074), None, DISCO).is_empty());
+    }
+
+    /// c1513 — the rounded `Item.GetPhaseColorDirect` palette (`Item.cs:41302-
+    /// 41359`) × the truncating `Color * 0.5f` (`Projectile.cs:39669`) for
+    /// every direct hue, and the 1101/1102 `Utils.MultiLerp(
+    /// miscCounterNormalized, _phaseColors)` (`Item.cs:41289`) walking the
+    /// same rounded bytes as `ctx.misc_counter` advances (`Player.cs:3376`:
+    /// `miscCounter / 300f`).
+    #[test]
+    fn the_phaseblade_palette_rounds_like_fna_and_the_rainbow_walks_misc_counter() {
+        let half = |got: Vec<(i32, i32, [f32; 3])>| -> [u8; 3] {
+            [
+                (got[0].2[0] * 255.0).round() as u8,
+                (got[0].2[1] * 255.0).round() as u8,
+                (got[0].2[2] * 255.0).round() as u8,
+            ]
+        };
+        // (FNA Color(float) rounded → ×0.5 truncating)
+        let rows: [(u16, [u8; 3]); 8] = [
+            (1059, [13, 64, 127]),   // (26,128,255)
+            (1060, [127, 25, 13]),   // (255,51,26)
+            (1061, [13, 127, 25]),   // (26,255,51)
+            (1062, [102, 13, 127]),  // (204,26,255)
+            (1063, [102, 115, 127]), // (204,230,255)
+            (1064, [102, 102, 0]),   // (204,204,0)
+            (1071, [115, 64, 0]),    // (230,128,0)
+            (1075, [127, 13, 51]),   // (255,26,102)
+        ];
+        for (kind, want) in rows {
+            assert_eq!(half(proj_lights_a(&slot(kind), None, DISCO)), want, "kind {kind}");
+        }
+        let with_misc = |kind: u16, misc: u32| -> [u8; 3] {
+            let ctx = ProjLightCtx {
+                mounted_center: None,
+                disco: DISCO,
+                more_lightning: false,
+                no_lightning: false,
+                cultist_npc: None,
+                misc_counter: misc,
+            };
+            half(proj_lights_a_ctx(&slot(kind), ctx))
+        };
+        // MultiLerp percent = misc / 300 (miscCounter wraps at 300):
+        // 0 → head, 75 → index 2, 150 → index 4, 225 → index 6, 300 → head.
+        assert_eq!(with_misc(1101, 0), [13, 64, 127], "phase 0");
+        assert_eq!(with_misc(1101, 75), [13, 127, 25], "index 2");
+        assert_eq!(with_misc(1101, 150), [102, 115, 127], "index 4");
+        assert_eq!(with_misc(1101, 225), [115, 64, 0], "index 6");
+        assert_eq!(with_misc(1101, 300), with_misc(1101, 0), "wraps at 300");
+        assert_eq!(with_misc(1102, 150), [102, 115, 127], "1102 shares the ramp");
+        // A fractional step between indices 0 and 1: percent = 37/300,
+        // amount = (percent - 0)/0.125 = 0.98666; Color.Lerp truncates:
+        // R 26 + 229*0.98666 = 251.9 → 251, G 128 + (51-128)*0.98666 = 52.0
+        // → 52, B 255 + (26-255)*0.98666 = 29.05 → 29; then ×0.5f truncates
+        // → (125, 26, 14).
+        assert_eq!(with_misc(1101, 37), [125, 26, 14]);
     }
 
     #[test]
@@ -1650,15 +1816,58 @@ mod tests {
         }
         p.ai[1] = 1.0;
         assert_eq!(proj_lights_a(&p, None, DISCO), vec![(10, 11, [0.3, 0.75, 0.9])]);
-        // Site 18 (`:32384`) — the 490 ritual: the ai[1] >= 0 slot-state
-        // half of the flag43 gate (the NPC-active/type half lands with the
-        // AI arm).
+        // Site 18 (`Projectile.cs:32907`) — the 490 ritual's flag43 gate
+        // (audit 3 c1511): `ai[1] >= 0` lights ONLY when `Main.npc[(int)
+        // ai[1]]` is active with type 439/454/521; `Some((active, kind))`
+        // carries the resolved NPC, `None` keeps the old slot-state fold.
+        let npc_ctx = |npc: Option<(bool, u16)>| ProjLightCtx {
+            mounted_center: None,
+            disco: DISCO,
+            more_lightning: false,
+            no_lightning: false,
+            cultist_npc: npc,
+            misc_counter: 0,
+        };
+        let light = vec![(10, 11, [1.1, 0.9, 0.4])];
+        for kind in [439u16, 454, 521] {
+            let mut p = slot(490);
+            p.ai[1] = 0.0;
+            assert_eq!(
+                proj_lights_a_ctx(&p, npc_ctx(Some((true, kind)))),
+                light,
+                "active trio kind {kind}"
+            );
+        }
+        // Inactive, or an unrelated type: flag43 → Kill, no light.
         let mut p = slot(490);
         p.ai[1] = 0.0;
-        assert_eq!(proj_lights_a(&p, None, DISCO), vec![(10, 11, [1.1, 0.9, 0.4])]);
+        assert!(
+            proj_lights_a_ctx(&p, npc_ctx(Some((false, 439)))).is_empty(),
+            "inactive NPC"
+        );
+        assert!(
+            proj_lights_a_ctx(&p, npc_ctx(Some((true, 440)))).is_empty(),
+            "wrong type"
+        );
+        // The ai[1] == -1 arm lights when alpha != 255 (alpha 255 kills).
+        let mut p = slot(490);
         p.ai[1] = -1.0;
         p.alpha = 255;
-        assert!(proj_lights_a(&p, None, DISCO).is_empty(), "the -1/255 kill arm");
+        assert!(
+            proj_lights_a_ctx(&p, npc_ctx(None)).is_empty(),
+            "the -1/255 kill arm"
+        );
+        p.alpha = 254;
+        assert_eq!(proj_lights_a_ctx(&p, npc_ctx(None)), light, "-1/254 lights");
+        // ai[1] < -1 kills without a light.
+        let mut p = slot(490);
+        p.ai[1] = -2.0;
+        assert!(proj_lights_a_ctx(&p, npc_ctx(Some((true, 439)))).is_empty());
+        // Legacy fold: with no NPC slice the ai[1] >= 0 slot-state arm lights
+        // (cross-file draw.rs wiring pending); proj_lights_a uses that fold.
+        let mut p = slot(490);
+        p.ai[1] = 0.0;
+        assert_eq!(proj_lights_a(&p, None, DISCO), light, "the un-wired fold");
         // Site 19 (`:32410`) — the 492 lantern: the TOP-LEFT anchor.
         let p = slot(492);
         assert_eq!(proj_lights_a(&p, None, DISCO), vec![(10, 11, [0.35, 0.35, 0.1])]);

@@ -417,11 +417,13 @@ fn use_mana_crystal(app: &mut App) -> bool {
         p.mana_max_base += 20;
         p.mana_max += 20;
         p.mana += 20;
-        // `ManaEffect(20)` (`:45756` → `:4520-4527`): the pending-text seam
-        // the world_sim player pass drains (`world_sim/player.rs:1400`).
-        p.queue_mana_effect(20);
         (p.life_max_base, p.mana_max_base)
     };
+    // `ManaEffect(20)` (`:45756` → `:4520-4527`): `CombatText.NewText` runs
+    // INLINE inside `ItemCheck_UseManaCrystal`, so the HealMana text spawns
+    // on the grant tick (its jitter pair on the UpdatePlayers stream), not
+    // one tick late through the `pending_mana_effect` drain (audit 3 c1504).
+    crate::potions::spawn_mana_text_on(app, 20, crate::app::RngKey::UpdatePlayers);
     let _ = app.achievements.complete_condition("STAR_POWER", "Use"); // `:45758` case 1
     if life_base == 500 && mana_after == 200 {
         let _ = app.achievements.complete_condition("TOPPED_OFF", "Use");
@@ -714,7 +716,8 @@ mod tests {
     }
 
     /// Mana Crystal 109: +20 to base/effective/live mana, one consumed,
-    /// the ManaEffect text queued, STAR_POWER's "Use" flag fired.
+    /// the ManaEffect HealMana text spawned INLINE on the grant tick,
+    /// STAR_POWER's "Use" flag fired.
     #[test]
     fn mana_crystal_grants_twenty_and_consumes_one() {
         let mut app = rig(109, 3);
@@ -726,7 +729,22 @@ mod tests {
         assert_eq!(p.mana_max, 40, "statManaMax2 += 20");
         assert_eq!(p.mana, 40, "statMana += 20");
         assert_eq!(app.inventory[app.selected].count, 2);
-        assert_eq!(app.player.as_mut().unwrap().take_mana_effect(), Some(20), "ManaEffect(20) queued");
+        // `Player.cs:45756` -> `ManaEffect` `:4520-4522`: the HealMana
+        // `CombatText.NewText` fires inline inside `ItemCheck_UseManaCrystal`
+        // on the grant tick (audit 3 c1504), so the text is already in the
+        // pool and the next-tick `pending_mana_effect` queue stays empty.
+        let t = app
+            .combat_texts
+            .iter()
+            .find(|t| t.active)
+            .expect("the inline ManaEffect text");
+        assert_eq!(t.text, "20");
+        assert_eq!(t.color, crate::combat_text::HEAL_MANA);
+        assert_eq!(
+            app.player.as_mut().unwrap().take_mana_effect(),
+            None,
+            "no next-tick queue on the crystal path"
+        );
         let star = app.achievements.list.iter().find(|a| a.name == "STAR_POWER").unwrap();
         assert!(star.completed, "HandleSpecialEvent(1) → STAR_POWER");
     }
