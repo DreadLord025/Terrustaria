@@ -6313,9 +6313,11 @@ pub(crate) fn king_slime_find_teleport_spot_at(
 /// other solid-tops do NOT stop the scan (S1-D-3 aiStyle-76 audit: the
 /// v1 dropped the `!tileSolidTop` term and clamped the row-0 landing).
 pub(crate) fn ground_clearance(world: &World, tile_x: i32, tile_y: i32) -> f32 {
-    // The C#'s predicate over one tile (`NPC.cs:36247`/`:36256`).
+    // The C#'s predicate over one tile (`NPC.cs:36247`/`:36256`): `nactive()`
+    // (`Tile.cs:240-247`) = active and NOT actuated, plus the solid/not-top pair.
     let stops_scan = |t: &tr_core::tile::Tile| {
         t.active()
+            && !t.inactive()
             && tr_core::tiledata::TILE_SOLID.has(t.kind)
             && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
     };
@@ -7520,6 +7522,20 @@ impl Npc {
                             // F040 c0859 — the AncientDoom's `alpha = 255`
                             // row (`NPC.cs:15850`).
                             NpcKind::AncientDoom => 255,
+                            // F007 c0860 — the remaining `SetDefaults` alpha rows:
+                            // King Slime 30 (`NPC.cs:9439`), Pink Jellyfish 20
+                            // (`:9648`), Toxic Sludge 55 (`:10826`), Floaty Gross
+                            // 100 (`:11368`), Spiked Jungle Slime 50 (`:11662`),
+                            // Sand Slime 50 (`:15908`), Chaos Ball 100 (`:17459`),
+                            // Vile Spit (EoW) 80 (`:17476`).
+                            NpcKind::KingSlime => 30,
+                            NpcKind::PinkJellyfish => 20,
+                            NpcKind::ToxicSludge => 55,
+                            NpcKind::FloatyGross => 100,
+                            NpcKind::SpikedJungleSlime => 50,
+                            NpcKind::SandSlime => 50,
+                            NpcKind::ChaosBallTim => 100,
+                            NpcKind::VileSpitEaterOfWorlds => 80,
                             _ => 0,
                         }
                     }),
@@ -16877,7 +16893,9 @@ impl Npc {
             }
             // S1-D-3b: GoblinSummoner (471, NPC.cs:56491-56718) is aiStyle 3
             // with a type-specific shadowflame machine, not aiStyle 8 caster.
-            NpcKind::GoblinSummoner => self.update_goblin_summoner(world, player, rng),
+            NpcKind::GoblinSummoner => {
+                self.update_goblin_summoner(world, player, rng, dust, dust_ctx)
+            }
             NpcKind::CaveBat
             | NpcKind::JungleBat
             | NpcKind::Hellbat
@@ -24377,24 +24395,6 @@ impl Npc {
             if self.direction_y > 0 && player.center().1 <= self.y + h {
                 self.direction_y = -1;
             }
-            if !player.dead {
-                // S1-D-3 (speed table): the C#'s `num107` default arm
-                // (`NPC.cs:58322-58401`) — the 1f cap with the scale row,
-                // the 0.07 accel and the grounded over-cap ×0.8 brake —
-                // replaces the direct velocity write at the C#'s ladder
-                // position (after the target core, before integration).
-                // The fallback keeps the S1-D-3ff kind-row cap (the zombie
-                // 1f default, the variants their own rows).
-                let (pcx, pcy) = player.center();
-                let ladder = crate::npc_ai::run_ai3_ladder(self, world, pcx, pcy, GRAVITY, false);
-                if ladder.is_none() {
-                    self.vx =
-                        self.facing as f32 * self.kind.ai3_walk_speed().unwrap_or(1.0);
-                }
-                hop_flag = ladder.unwrap_or(false);
-            } else {
-                self.vx *= 0.9;
-            }
         } else {
             // S1-D-3z (zombie fighter audit) — the discouraged arm is the
             // C#'s wander-flip + daytime despawn (`NPC.cs:57375-57401`), NOT
@@ -24434,6 +24434,22 @@ impl Npc {
             if self.facing == 0 {
                 self.facing = 1;
             }
+        }
+        // `NPC.cs:59001-59082` — the `num108` speed ladder (the `num107`
+        // default arm) runs OUTSIDE the chase/wander gate and is NOT gated
+        // on `player.dead` (F007 c0901): the discouraged arm above changes
+        // direction, never the velocity; the ladder then accelerates toward
+        // `facing` (F040-era port kept it inside `if !player.dead` and
+        // damped `vx *= 0.9` on a dead player — neither exists in the C#).
+        // The fallback keeps the S1-D-3ff kind-row cap for kinds the ladder
+        // declines.
+        {
+            let (pcx, pcy) = player.center();
+            let ladder = crate::npc_ai::run_ai3_ladder(self, world, pcx, pcy, GRAVITY, player.dead);
+            if ladder.is_none() {
+                self.vx = self.facing as f32 * self.kind.ai3_walk_speed().unwrap_or(1.0);
+            }
+            hop_flag = ladder.unwrap_or(false);
         }
         // S1-D-3z (zombie fighter audit, fix B/C) — the C#'s obstacle
         // scan tail (`NPC.cs:59831-60284`): the flag5 ground probe, the
@@ -24973,6 +24989,8 @@ impl Npc {
                 if self.ai[2] >= chain {
                     self.ai[3] += 1.0;
                     self.ai[2] = 0.0;
+                    // `:20323` — ClearTarget() (`:43407-43410`: target = 255).
+                    self.target = 255;
                     self.rotation = num6;
                     if self.ai[3] >= 3.0 {
                         self.ai[1] = 0.0;
@@ -26166,7 +26184,6 @@ impl Npc {
     /// Confused (31) directly — the C# latches `this.confused` from the
     /// same buff scan (`NPC.cs:92029-92032`; the `npc_target.rs` shape).
     fn update_frost_legion(&mut self, world: &World, player: &mut Player, _dt: f32) {
-        let _ = world;
         let (mut num551, mut num552) = (4.0f32, 1.0f32);
         if self.kind == NpcKind::SnowmanGangsta {
             num551 = 3.0;
@@ -26180,12 +26197,14 @@ impl Npc {
         let (pcx, pcy) = player.center();
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
-        // `TargetClosest()` (`NPC.cs:29092`/`:29040`/`:29056`): the facing
-        // follows the player's side; the sprite rides it.
-        fn target_closest(n: &mut Npc, pcx: f32, cx: f32) {
-            n.facing = if pcx >= cx { 1 } else { -1 };
-            n.sprite_dir = n.facing;
-        }
+        // `TargetClosest()` (`NPC.cs:29246`/`:29266`/`:29323`): the shared
+        // `npc_target` seam (the centre facing, the dead/no-aggro guard and
+        // the Confused-debuff flip `:78728-78731`, F007 c0909) replaces the
+        // old ad-hoc player-side pick; the sprite rides the committed facing.
+        let target_closest = |n: &mut Npc, world: &World, player: &Player| {
+            let cand = crate::npc_target::session_candidate_for(player, n.kind);
+            crate::npc_target::target_closest(n, world, &[cand], true, 38, 0);
+        };
         // `NPC.AI_GlobalFiringDistanceCheck` (`NPC.cs:55835-55841`):
         // `Utils.CenteredRectangle(targetPos.ToPoint(), Main.MaxWorldViewSize)`
         // (`Utils.cs:947-950` — the int-truncated centre, the 1920×1200
@@ -26232,7 +26251,8 @@ impl Npc {
         // Gangsta — rides the hop core (`:29094-29131`).
         let in_attack_state = match self.kind {
             NpcKind::SnowBalla if self.ai[1] >= 3.0 => {
-                target_closest(self, pcx, cx);
+                target_closest(self, world, player);
+                self.sprite_dir = self.facing;
                 if self.vy == 0.0 {
                     self.vx *= 0.9;
                     self.ai[2] += 1.0;
@@ -26247,7 +26267,8 @@ impl Npc {
                 true
             }
             NpcKind::MysterySnowman if self.ai[1] >= 3.0 => {
-                target_closest(self, pcx, cx);
+                target_closest(self, world, player);
+                self.sprite_dir = self.facing;
                 let in_range = player_alive && firing_distance(cx, cy);
                 if self.vy == 0.0 && self.ai[2] == 0.0 && !in_range {
                     self.ai[1] = 0.0;
@@ -26298,7 +26319,7 @@ impl Npc {
             }
             self.frost_stuck_x = self.x;
             if self.ai[3] == 0.0 {
-                target_closest(self, pcx, cx);
+                target_closest(self, world, player);
             }
             self.ai[0] += 1.0;
             if self.ai[0] > 2.0 {
@@ -26564,20 +26585,25 @@ impl Npc {
         // I1-11 - the `MoveWhileWet` slow scale is per liquid
         // (`NPC.cs:6015-6021`): shimmer 0.375 / honey 0.25 / water 0.5.
         // A20/s058 - the Water Strider pair overrides the water row to 1.0
-        // (`NPC.cs:16919`, `WATER_STRIDER.water_movement_speed`).
-        let water_speed = if matches!(
+        // (`NPC.cs:16919`, `WATER_STRIDER.water_movement_speed`); F007 c0910
+        // adds its honey row too (`:16921`, `honeyMovementSpeed = 1f`, picked
+        // by `UpdateCollision`'s honeyWet arm `:93834-93836`).
+        let (water_speed, honey_speed) = if matches!(
             self.kind,
             NpcKind::WaterStrider | NpcKind::GoldWaterStrider
         ) {
-            crate::npc_ai_style116::WATER_STRIDER.water_movement_speed
+            (
+                crate::npc_ai_style116::WATER_STRIDER.water_movement_speed,
+                crate::npc_ai_style116::WATER_STRIDER.honey_movement_speed,
+            )
         } else {
-            0.5
+            (0.5, 0.25)
         };
         let slow = if self.wet {
             if self.shimmer_wet {
                 0.375
             } else if self.honey_wet {
-                0.25
+                honey_speed
             } else {
                 water_speed
             }
@@ -26916,18 +26942,34 @@ impl Npc {
     /// Goblin Summoner (471). C# `NPC.cs:15728` SetDefaults aiStyle 3 and the
     /// type-specific AI block `NPC.cs:56491-56718`. (S1-D-3b: was mis-routed to
     /// `update_caster` / aiStyle 8.)
-    fn update_goblin_summoner(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+    fn update_goblin_summoner(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         // F445 c0911 — `NPC.cs:57137-57364` (the type-471 AI) + the
         // `NPC.UpdateNPC` tail (`:90490-90498`/`:91704-91715`): the per-phase
         // `noGravity`/`noTileCollide` pair written by the AI decides the
         // gravity and raw-vs-collided integration here.
-        self.goblin_summoner_ai(world, player, rng);
+        // F007 c0912 — the summoning pose's 472 spawn + type-27 dust loop
+        // (`:57291-57324`) ride the live pool on the caller's stream.
+        self.goblin_summoner_ai(world, player, rng, dust, dust_ctx);
         self.axis_band_integrate(world, self.live_no_tile_collide, self.live_no_gravity);
     }
 
     /// The type-471 `AI()` block (`NPC.cs:57137-57364`) without the
     /// `UpdateNPC` movement tail (owned by [`Self::update_goblin_summoner`]).
-    fn goblin_summoner_ai(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+    fn goblin_summoner_ai(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         let (pcx, pcy) = player.center();
         let (cx, cy) = self.center();
         let def_defense = self.base_defense();
@@ -27074,13 +27116,66 @@ impl Npc {
         }
 
         if (self.ai[3] - 1.0).abs() < f32::EPSILON {
-            // summoning pose (56643-56680); ShadowFlameApparition (472) spawn
-            // at ai[2]==60 is not modeled (kind unavailable).
+            // `NPC.cs:57291-57324` (F007 c0912) — the summoning pose:
+            // `center7 = Center` with `Y -= 70`; `vx *= 0.8`; `ai[2]++`; at
+            // `ai[2] == 60` the ShadowFlameApparition 472 spawns at
+            // `(int)center7.X, (int)center7.Y + 18` (`NewNPC`'s Bottom pair);
+            // `ai[2] >= 90` flips to the rise (`ai[3] = -2`, `ai[2] = 0`);
+            // then the two type-27 spiral dusts every tick (4 aim/mag rolls +
+            // 6 `Dust.NewDust` internals + the `Next(2)` noGravity roll = 11
+            // draws per dust, 22 per tick).
+            let center7 = Vec2::new(cx, cy - 70.0);
             self.vx *= 0.8;
             self.ai[2] += 1.0;
-            if self.ai[2] >= 90.0 {
+            if self.ai[2] == 60.0 {
+                self.wants_npc_spawn.push(NpcSpawnRequest {
+                    kind: NpcKind::ShadowFlameApparition,
+                    x: (center7.x as i32) as f32,
+                    y: (center7.y as i32) as f32 + 18.0,
+                    vx: 0.0,
+                    vy: 0.0,
+                    ai0: 0.0,
+                    ai1: 0.0,
+                    ai2: 0.0,
+                    ai3: 0.0,
+                    producer_uid: self.uid,
+                    backref_slot: None,
+                });
+            } else if self.ai[2] >= 90.0 {
                 self.ai[3] = -2.0;
                 self.ai[2] = 0.0;
+            }
+            for _ in 0..2 {
+                let v14 = Vec2::new(
+                    rng.next_range(-100, 101) as f32,
+                    rng.next_range(-100, 101) as f32,
+                );
+                let v14 = v14.normalize_or(Vec2::ZERO)
+                    * (rng.next_range(0, 100) as f32 * 0.1);
+                let v15 = center7 + v14;
+                let v14 = v14.normalize_or(Vec2::ZERO)
+                    * (rng.next_range(50, 90) as f32 * 0.1);
+                let idx = dust.new_dust(
+                    rng,
+                    dust_ctx,
+                    world,
+                    v15,
+                    1,
+                    1,
+                    27,
+                    0.0,
+                    0.0,
+                    0,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+                let d = dust.slot_mut(idx);
+                d.velocity = Vec2::new(-v14.x, -v14.y) * 0.3;
+                d.alpha = 100;
+                if rng.next_max(2) == 0 {
+                    d.no_gravity = true;
+                    d.scale += 0.3;
+                }
             }
             return;
         }
@@ -27801,17 +27896,7 @@ impl Npc {
     /// walker's (the per-type 5/0.25/0.7 table folds like the other
     /// aiStyle-3 families).
     fn update_martian_shooter(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
-        let (mut cooldown, speed, proj, dmg) = Self::shooter_params(self.kind);
-        // `NPC.cs:59168-59183`: the Captain's non-wounded cycle is num162 = 9
-        // (fires at num163 = 4); past 20 shots the rolling wounded timer
-        // `max(60, 180 - localAI[3] * 20)` takes over.
-        if self.kind == NpcKind::PirateCaptain {
-            cooldown = if self.caster_counter >= 20 {
-                (60).max(180 - self.cast_windup * 20) as u32
-            } else {
-                9
-            };
-        }
+        let (base_cooldown, speed, proj, dmg) = Self::shooter_params(self.kind);
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         let (pcx, pcy) = player.center();
@@ -27831,11 +27916,38 @@ impl Npc {
         if self.ai[1] > 0.0 {
             self.ai[1] -= 1.0;
         }
-        // `justHit`'s interrupt (`:59091-59097`): the shot cycle rests 30.
+        // `NPC.cs:59781-59787` — `justHit`'s interrupt: `flag20` latches
+        // `ai[2] > 0` BEFORE the reset (the Captain's wounded-timer read);
+        // the shot cycle rests 30.
+        let mut flag20 = false;
         if self.just_hit {
+            flag20 = self.ai[2] > 0.0;
             self.ai[1] = 30.0;
             self.ai[2] = 0.0;
             self.net_update = true;
+        }
+        // `NPC.cs:59858-59874` — the Captain's cooldown: 9 until `localAI[2]`
+        // (caster_counter) reaches 20, then the wounded `flag21` cycle with
+        // `max(60, 180 - localAI[3] * 20)`. `localAI[3]` (cast_windup) ticks
+        // ONLY on a `justHit` while shooting (`flag20`), not every sleep;
+        // `:60210-60216` resets both counters when the 240 shell fires.
+        let mut cooldown = base_cooldown;
+        let mut captain_wounded = false;
+        if self.kind == NpcKind::PirateCaptain {
+            if self.caster_counter >= 20 {
+                captain_wounded = true;
+                if flag20 {
+                    self.cast_windup += 1;
+                }
+                cooldown = (60).max(180 - self.cast_windup * 20) as u32;
+            } else {
+                cooldown = 9;
+            }
+        }
+        // `NPC.cs:59888-59892` — the Confused debuff (31) clears the shot state.
+        if self.buffs.find_buff_index(31).is_some() {
+            self.ai[1] = 0.0;
+            self.ai[2] = 0.0;
         }
         if self.ai[2] > 0.0 {
             // The fire (`:59204-59602`): at the half-cooldown the aim
@@ -27848,34 +27960,61 @@ impl Npc {
             // past 20 the barrage fires the 240 shell (100 dmg, 15 speed,
             // no jitter) on the rolling `max(60, 180 - localAI[3]*20)`
             // cooldown (the port's `cast_windup` as `localAI[3]`).
-                let captain_wounded = self.kind == NpcKind::PirateCaptain && self.caster_counter >= 20;
-                if self.ai[1] == (cooldown / 2) as f32 {
-                    let mut ax = dx;
-                    let mut ay = dy;
-                    // The per-kind aim jitter (`NPC.cs:59326-59377`): the
-                    // BrainScrambler 381 / RayGunner 382 rays
-                    // `Next(-100, 101) * 0.4f` + the `Next(85, 116) * 0.01f`
-                    // rescale; the Archer 214 `Next(-45, 46)`, the Corsair
-                    // 215 `Next(-40, 41)`, the Captain 216 `Next(-50, 51)` —
-                    // the three arrows carry no rescale.
-                    let (jit_lo, jit_hi, jit_scale, rescale) = if captain_wounded {
-                        (0, 0, 0.0, false)
-                    } else {
-                        match self.kind {
-                            NpcKind::PirateCaptain => (-50, 51, 1.0, false),
-                            NpcKind::PirateArcher => (-45, 46, 1.0, false),
-                            NpcKind::PirateCorsair => (-40, 41, 1.0, false),
-                            _ => (-100, 101, 0.4, true),
+            if self.ai[1] == (cooldown / 2) as f32 {
+                // `:59901-59904` — the Captain counts the shot BEFORE the
+                // aim roll (`localAI[2]++`; the 240 shell resets it below).
+                if self.kind == NpcKind::PirateCaptain {
+                    self.caster_counter += 1;
+                }
+                // `:59970-59999` — `chaserPosition2` is the muzzle anchor;
+                // the aim `num166`/`num168` is measured from it.
+                let shot_y = match self.kind {
+                    NpcKind::BrainScrambler | NpcKind::RayGunner => cy + 6.0,
+                    NpcKind::IcyMerman => cy - 10.0,
+                    _ => cy,
+                };
+                // `:60000-60035` — the vertical aim drop `num167` (the per-kind
+                // table: 215 ×0.08, 214 / non-wounded 216 / 381 / 382 zero,
+                // the rest ×0.1; the RNG rows belong to unported kinds).
+                let num167 = match self.kind {
+                    NpcKind::PirateCorsair => dx.abs() * 0.08,
+                    NpcKind::PirateArcher => 0.0,
+                    NpcKind::PirateCaptain => {
+                        if captain_wounded {
+                            dx.abs() * 0.1
+                        } else {
+                            0.0
                         }
-                    };
-                    if jit_lo != jit_hi {
-                        ax += rng.next_range(jit_lo, jit_hi) as f32 * jit_scale;
-                        ay += rng.next_range(jit_lo, jit_hi) as f32 * jit_scale;
                     }
-                    if rescale {
-                        ax *= rng.next_range(85, 116) as f32 * 0.01;
-                        ay *= rng.next_range(85, 116) as f32 * 0.01;
+                    NpcKind::BrainScrambler | NpcKind::RayGunner => 0.0,
+                    _ => dx.abs() * 0.1,
+                };
+                let mut ax = dx;
+                let mut ay = pcy - shot_y - num167;
+                // The per-kind aim jitter (`NPC.cs:60036-60087`): the
+                // BrainScrambler 381 / RayGunner 382 rays
+                // `Next(-100, 101) * 0.4f` + the `Next(85, 116) * 0.01f`
+                // rescale; the Archer 214 `Next(-45, 46)`, the Corsair
+                // 215 `Next(-40, 41)`, the Captain 216 `Next(-50, 51)` —
+                // the three arrows carry no rescale.
+                let (jit_lo, jit_hi, jit_scale, rescale) = if captain_wounded {
+                    (0, 0, 0.0, false)
+                } else {
+                    match self.kind {
+                        NpcKind::PirateCaptain => (-50, 51, 1.0, false),
+                        NpcKind::PirateArcher => (-45, 46, 1.0, false),
+                        NpcKind::PirateCorsair => (-40, 41, 1.0, false),
+                        _ => (-100, 101, 0.4, true),
                     }
+                };
+                if jit_lo != jit_hi {
+                    ax += rng.next_range(jit_lo, jit_hi) as f32 * jit_scale;
+                    ay += rng.next_range(jit_lo, jit_hi) as f32 * jit_scale;
+                }
+                if rescale {
+                    ax *= rng.next_range(85, 116) as f32 * 0.01;
+                    ay *= rng.next_range(85, 116) as f32 * 0.01;
+                }
                 let len = (ax * ax + ay * ay).sqrt().max(0.001);
                 let shot_speed = if captain_wounded { 15.0 } else { speed };
                 let (shot_proj, shot_dmg) = if captain_wounded {
@@ -27883,15 +28022,13 @@ impl Npc {
                 } else {
                     (proj, dmg)
                 };
+                // `NPC.cs:60210-60216` — the 240 shell resets BOTH Captain
+                // counters immediately (`localAI[2] = 0; localAI[3] = 0`).
+                if self.kind == NpcKind::PirateCaptain && captain_wounded {
+                    self.caster_counter = 0;
+                    self.cast_windup = 0;
+                }
                 let inv = shot_speed / len;
-                // `:59279-59304` — the muzzle offset: the martian rays
-                // 381/382 add +6 y, the Icy Merman 206 −10; the pirates
-                // 214/215/216 use the plain centre.
-                let shot_y = match self.kind {
-                    NpcKind::BrainScrambler | NpcKind::RayGunner => cy + 6.0,
-                    NpcKind::IcyMerman => cy - 10.0,
-                    _ => cy,
-                };
                 self.wants_hostile_shot.push((
                     shot_proj,
                     cx,
@@ -27901,14 +28038,11 @@ impl Npc {
                     shot_dmg,
                 ));
                 self.ai[2] = octant(ax, ay);
-                if self.kind == NpcKind::PirateCaptain {
-                    self.caster_counter += 1;
-                }
             }
         } else {
-            // The aggression/stop entry (`:59630-59697`): grounded +
-            // `ai[1] <= 0` and the aim under 700 px → the stop with the
-            // 80-tick timer.
+            // The aggression/stop entry (`:60322-60404`): grounded +
+            // `ai[1] <= 0` and the aim under the per-kind `num180` → the stop
+            // with the 80-tick timer.
             if self.vy == 0.0
                 && self.ai[1] <= 0.0
                 && player.hp > 0
@@ -27924,26 +28058,25 @@ impl Npc {
                     player.height,
                 )
             {
-                // `Next(-40, 41)` on each axis (`NPC.cs:59653-59657`).
+                // `Next(-40, 41)` on each axis (`NPC.cs:60344-60345`) — the
+                // draws precede the range test.
                 let mut ax = dx + rng.next_range(-40, 41) as f32;
                 let mut ay = dy + rng.next_range(-40, 41) as f32;
-                if (ax * ax + ay * ay).sqrt() < 700.0 {
+                // `NPC.cs:60347-60371` — the per-kind aggro radius (`num180`):
+                // 214 = 500, 215 = 650, everything else 700.
+                let aggro_radius = match self.kind {
+                    NpcKind::PirateArcher => 500.0,
+                    NpcKind::PirateCorsair => 650.0,
+                    _ => 700.0,
+                };
+                if (ax * ax + ay * ay).sqrt() < aggro_radius {
                     self.vx *= 0.5;
                     self.ai[2] = octant(ax, ay);
                     self.ai[1] = cooldown as f32;
                 }
-                let _ = (&mut ax, &mut ay);
             }
         }
-        // The Captain's rolling cooldown is resolved above (`:59174-59179`)
-        // before the fire gate; the barrage's counter reset follows.
-        // The barrage's counter reset: after the 240 shell leaves the
-        // vanilla's `localAI[2] = 0` (`:59523`).
-        if self.kind == NpcKind::PirateCaptain && self.caster_counter > 20 && self.ai[2] == 0.0 {
-            self.cast_windup += 1;
-            self.caster_counter = 0;
-        }
-        // The sleep's exit (`:59618-59623`).
+        // The sleep's exit (`:60311-60315` / `:59618-59623`).
         if self.ai[1] <= 0.0 {
             self.ai[2] = 0.0;
             self.ai[1] = 0.0;
@@ -64592,5 +64725,433 @@ mod f194_tests {
                 n.x - start_x
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod f007_tests {
+    //! AUDIT 3 F007 — the 12 MED clusters of `crates/tr-app/src/npc.rs`
+    //! (the ones not already landed by F040): the C# 1.4.6.2 citations live
+    //! on each fix. Every expected value is hand-derived from those lines.
+    use super::*;
+
+    fn air_world() -> World {
+        let mut w = World::new("f007".into(), 200, 120);
+        w.compute_column_surface();
+        w.compute_chunks();
+        w
+    }
+
+    fn ground_world() -> World {
+        let mut w = World::new("f007g".into(), 120, 120);
+        for x in 0..120i32 {
+            for y in 60..120i32 {
+                let i = w.index(x, y);
+                w.tiles[i].kind = 1;
+                w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        w.compute_column_surface();
+        w.compute_chunks();
+        w
+    }
+
+    fn dust_ctx(w: &World) -> tr_core::particles::SpawnCtx {
+        tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        }
+    }
+
+    /// c0856 — `NPC.cs:36247`/`:36256` use `nactive()` (`Tile.cs:240-247` =
+    /// active and NOT actuated). An actuated solid tile must not stop the scan.
+    #[test]
+    fn f007_c0856_ground_clearance_skips_actuated_solid() {
+        let mut w = World::new("f007c".into(), 40, 200);
+        let i = w.index(10, 28);
+        w.tiles[i].kind = 1; // stone (TILE_SOLID, not solid-top)
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE | tr_core::tile::FLAG_INACTIVE;
+        // Feet row 24 (air): the actuated solid is skipped -> full 150-row scan.
+        assert_eq!(ground_clearance(&w, 10, 24), 150.0 * 16.0);
+        // Control: without the INACTIVE bit the scan lands one row above row 28
+        // (count 4 -> 3 * 16 = 48).
+        w.tiles[i].flags &= !tr_core::tile::FLAG_INACTIVE;
+        assert_eq!(ground_clearance(&w, 10, 24), 48.0);
+    }
+
+    /// c0860 — the eight missing `SetDefaults` alpha rows:
+    /// KingSlime 30 (`NPC.cs:9439`), PinkJellyfish 20 (`:9648`), ToxicSludge
+    /// 55 (`:10826`), FloatyGross 100 (`:11368`), SpikedJungleSlime 50
+    /// (`:11662`), SandSlime 50 (`:15908`), ChaosBallTim 100 (`:17459`),
+    /// VileSpitEaterOfWorlds 80 (`:17476`).
+    #[test]
+    fn f007_c0860_alpha_defaults_for_the_eight_kinds() {
+        for (kind, alpha) in [
+            (NpcKind::KingSlime, 30u8),
+            (NpcKind::PinkJellyfish, 20),
+            (NpcKind::ToxicSludge, 55),
+            (NpcKind::FloatyGross, 100),
+            (NpcKind::SpikedJungleSlime, 50),
+            (NpcKind::SandSlime, 50),
+            (NpcKind::ChaosBallTim, 100),
+            (NpcKind::VileSpitEaterOfWorlds, 80),
+        ] {
+            let n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+            assert_eq!(n.alpha, alpha, "{kind:?} SetDefaults alpha");
+        }
+    }
+
+    /// c0901 — `NPC.cs:59001-59082`: the `num108` speed ladder (type 3 default
+    /// arm: cap 1, accel 0.07, grounded brake 0.8) runs OUTSIDE the chase /
+    /// discouraged gate and does NOT depend on `player.dead` (no `vx *= 0.9`).
+    #[test]
+    fn f007_c0901_zombie_ladder_runs_when_discouraged_and_player_dead() {
+        let mut w = ground_world();
+        w.world_surface = 70.0;
+        w.day_time = true; // daytime above the surface: discouraged
+        let mut p = Player::spawn(&w);
+        p.x = 90.0 * TILE_PX;
+        p.y = 55.0 * TILE_PX;
+        let mut n = Npc::new(
+            NpcKind::Zombie,
+            50.0 * TILE_PX,
+            60.0 * TILE_PX - 40.0,
+            1,
+            0.0,
+        );
+        n.facing = 1;
+        n.vx = 0.0;
+        n.vy = 0.0;
+        n.ai = [0.0; 4];
+        let mut rng = UnifiedRandom::new(1);
+        n.update_zombie(&w, &mut p, 1.0 / 60.0, &mut rng);
+        assert_eq!(n.despawn_timer, 10, "the daytime EncourageDespawn(10) armed");
+        assert!(
+            n.vx > 0.0,
+            "the ladder accelerates toward facing even when discouraged: {}",
+            n.vx
+        );
+
+        // Dead player: the chase gate fails (TargetClosest skips dead), yet the
+        // ladder still runs — the pre-fix `vx *= 0.9` does not exist in the C#.
+        let mut n2 = Npc::new(
+            NpcKind::Zombie,
+            50.0 * TILE_PX,
+            60.0 * TILE_PX - 40.0,
+            1,
+            0.0,
+        );
+        n2.facing = 1;
+        n2.vx = 1.0;
+        n2.vy = 0.0;
+        n2.ai = [0.0; 4];
+        w.day_time = false;
+        p.dead = true;
+        let mut rng2 = UnifiedRandom::new(2);
+        n2.update_zombie(&w, &mut p, 1.0 / 60.0, &mut rng2);
+        assert_eq!(n2.vx, 1.0, "no vx *= 0.9 decay when the player is dead");
+    }
+
+    /// c0904 — `NPC.cs:20321-20324`: the phase-1 dash-chain reset calls
+    /// `ClearTarget()` (`:43407-43410` = `target = 255`) before `rotation = num7`.
+    #[test]
+    fn f007_c0904_eoc_dash_chain_reset_clears_target() {
+        let w = air_world();
+        let mut p = Player::spawn(&w);
+        p.x = 100.0 * TILE_PX;
+        p.y = 60.0 * TILE_PX;
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = dust_ctx(&w);
+        let mut gore = tr_core::gore::GorePool::new();
+        let mut rng = UnifiedRandom::new(1);
+        let mut n = Npc::new(NpcKind::EyeOfCthulhu, 80.0 * TILE_PX, 50.0 * TILE_PX, 1, 0.0);
+        n.hp = n.max_hp;
+        n.target = 0;
+        n.ai = [0.0, 2.0, 149.0, 0.0]; // classic chain 150: 149 -> 150
+        n.update_eye_of_cthulhu(&w, &p, &mut rng, &mut dust, &ctx, &mut gore);
+        assert_eq!(n.ai[2], 0.0, "the dash-chain counter reset");
+        assert_eq!(n.ai[1], 1.0, "the next wind-up starts");
+        assert_eq!(n.target, 255, "ClearTarget on the chain reset (`:20323`)");
+    }
+
+    /// c0909 — `NPC.cs:29246`/`:29266`/`:29323` call `TargetClosest()`, whose
+    /// `SetTargetTrackingValues` ends with `if (confused) direction *= -1;`
+    /// (`:78728-78731`). The Confused (31) Frost Legion unit must face away.
+    #[test]
+    fn f007_c0909_frost_legion_uses_target_closest_and_confused_flips() {
+        let w = air_world();
+        let mut p = Player::spawn(&w);
+        p.x = 100.0 * TILE_PX; // to the right of the 26-wide NPC
+        p.y = 60.0 * TILE_PX;
+        let mut plain = Npc::new(NpcKind::SnowmanGangsta, 90.0 * TILE_PX, 60.0 * TILE_PX, 1, 0.0);
+        plain.ai = [0.0; 4];
+        plain.vy = 0.0;
+        plain.update_frost_legion(&w, &mut p, 1.0 / 60.0);
+        assert_eq!(plain.facing, 1, "player on the right -> facing +1");
+        assert_eq!(plain.sprite_dir, 1, "sprite rides the committed facing");
+
+        let mut conf = Npc::new(NpcKind::SnowmanGangsta, 90.0 * TILE_PX, 60.0 * TILE_PX, 1, 0.0);
+        conf.ai = [0.0; 4];
+        conf.vy = 0.0;
+        conf.buffs.add_buff(31, 600);
+        conf.update_frost_legion(&w, &mut p, 1.0 / 60.0);
+        assert_eq!(conf.facing, -1, "the Confused flip inverts the target facing");
+        assert_eq!(conf.sprite_dir, -1, "sprite follows the flipped facing");
+    }
+
+    /// c0910 — `NPC.cs:16919-16921` + `:93834-93836`: the Water Strider pair
+    /// carries `honeyMovementSpeed = 1f`; the stock honey slow is 0.25.
+    #[test]
+    fn f007_c0910_water_strider_honey_speed_is_one() {
+        let w = air_world();
+        let mut n = Npc::new(NpcKind::WaterStrider, 100.0, 100.0, 1, 0.0);
+        n.wet = true;
+        n.honey_wet = true;
+        n.vx = 4.0;
+        n.vy = 0.0;
+        n.integrate_flyer_collision_box(&w, None, false);
+        assert_eq!(n.x, 104.0, "the Water Strider ignores the 0.25 honey slow");
+
+        let mut z = Npc::new(NpcKind::Zombie, 100.0, 100.0, 1, 0.0);
+        z.wet = true;
+        z.honey_wet = true;
+        z.vx = 4.0;
+        z.vy = 0.0;
+        z.integrate_flyer_collision_box(&w, None, false);
+        assert_eq!(z.x, 101.0, "the stock honey slow stays 0.25");
+    }
+
+    /// c0912 — `NPC.cs:57291-57324`: at `ai[3] == 1` the Goblin Summoner
+    /// spawns the ShadowFlameApparition 472 at `ai[2] == 60` from
+    /// `center7 = Center - (0, 70)` + `(x, y + 18)` and then emits the two
+    /// type-27 spiral dusts (5 draws each + the `Next(2)` noGravity roll).
+    #[test]
+    fn f007_c0912_goblin_summoner_summon_spawns_472_and_two_dusts() {
+        let w = air_world();
+        let mut p = Player::spawn(&w);
+        p.x = 120.0 * TILE_PX;
+        p.y = 70.0 * TILE_PX;
+        let (gw, gh) = NpcKind::GoblinSummoner.size();
+        let mut n = Npc::new(
+            NpcKind::GoblinSummoner,
+            80.0 * TILE_PX,
+            70.0 * TILE_PX - gh,
+            1,
+            0.0,
+        );
+        let (cx, cy) = (80.0 * TILE_PX + gw * 0.5, 70.0 * TILE_PX - gh + gh * 0.5);
+        n.ai = [0.0, 0.0, 59.0, 1.0]; // ai[2] 59 -> 60: the spawn tick
+        let mut rng = UnifiedRandom::new(5);
+        let mut oracle = UnifiedRandom::new(5);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = dust_ctx(&w);
+        n.update_goblin_summoner(&w, &p, &mut rng, &mut dust, &ctx);
+
+        assert_eq!(n.wants_npc_spawn.len(), 1, "one 472 spawn request");
+        let req = n.wants_npc_spawn[0];
+        assert_eq!(req.kind, NpcKind::ShadowFlameApparition);
+        let center7 = (cx, cy - 70.0);
+        assert_eq!(req.x, (center7.0 as i32) as f32);
+        assert_eq!(req.y, (center7.1 as i32) as f32 + 18.0);
+        assert_eq!((req.vx, req.vy, req.ai0, req.ai1), (0.0, 0.0, 0.0, 0.0));
+
+        let live: Vec<_> = dust
+            .slots()
+            .iter()
+            .filter(|d| d.active && d.dust_type == 27)
+            .collect();
+        assert_eq!(live.len(), 2, "two type-27 dusts");
+        assert!(live.iter().all(|d| d.alpha == 100), "alpha 100 (`:57318`)");
+
+        // The C# draw order: per dust 4 aim/mag rolls + the NewDust internals
+        // (Next(1), Next(1), Next(-20,21), Next(-20,21), Next(3), Next(-20,21))
+        // + the `Next(2)` noGravity roll = 11 draws; x2 = 22 draws.
+        for _ in 0..2 {
+            oracle.next_range(-100, 101);
+            oracle.next_range(-100, 101);
+            oracle.next_range(0, 100);
+            oracle.next_range(50, 90);
+            oracle.next_max(1);
+            oracle.next_max(1);
+            oracle.next_range(-20, 21);
+            oracle.next_range(-20, 21);
+            oracle.next_max(3);
+            oracle.next_range(-20, 21);
+            oracle.next_max(2);
+        }
+        assert_eq!(rng.peek(), oracle.peek(), "the 22-draw C# dust order");
+    }
+
+    /// c0913 (aggro radius) — `NPC.cs:60347-60371`: the entry `num180` is
+    /// 500 for the Archer 214, 650 for the Corsair 215, 700 otherwise.
+    #[test]
+    fn f007_c0913_shooter_aggro_radius_is_per_kind() {
+        let w = air_world();
+        // 575 px: > 500 + the ±40/axis jitter worst case, < 650 - jitter.
+        let setup = |kind: NpcKind| {
+            let mut p = Player::spawn(&w);
+            let mut n = Npc::new(kind, 20.0 * TILE_PX, 20.0 * TILE_PX, 1, 0.0);
+            let (cx, cy) = n.center();
+            p.x = cx + 575.0 - p.width * 0.5;
+            p.y = cy - p.height * 0.5;
+            n.vy = 0.0;
+            n.ai = [0.0; 4];
+            (n, p)
+        };
+        let (mut archer, p_archer) = setup(NpcKind::PirateArcher);
+        archer.update_martian_shooter(&w, &p_archer, &mut UnifiedRandom::new(1));
+        assert_eq!(
+            (archer.ai[1], archer.ai[2]),
+            (0.0, 0.0),
+            "575 px is outside the Archer's 500 px aggro radius"
+        );
+
+        let (mut corsair, p_corsair) = setup(NpcKind::PirateCorsair);
+        corsair.update_martian_shooter(&w, &p_corsair, &mut UnifiedRandom::new(1));
+        assert_eq!(corsair.ai[1], 90.0, "575 px is inside the Corsair's 650 radius");
+        assert!(corsair.ai[2] != 0.0, "the stop aims at an octant");
+    }
+
+    /// c0913 (Confused gate) — `NPC.cs:59888-59892`: `if (confused) { ai[1] = 0;
+    /// ai[2] = 0; }` clears an in-progress shooter cycle.
+    #[test]
+    fn f007_c0913_shooter_confused_clears_the_shot_state() {
+        let w = air_world();
+        let mut p = Player::spawn(&w);
+        p.x = 90.0 * TILE_PX;
+        p.y = 20.0 * TILE_PX;
+        let mut plain = Npc::new(NpcKind::RayGunner, 20.0 * TILE_PX, 20.0 * TILE_PX, 1, 0.0);
+        plain.vy = 1.0; // no entry-arm re-arm this tick
+        plain.ai = [0.0, 10.0, 1.0, 0.0];
+        plain.update_martian_shooter(&w, &p, &mut UnifiedRandom::new(1));
+        assert_eq!(plain.ai[1], 9.0, "control: the timer ticks down");
+        assert_eq!(plain.ai[2], 1.0, "control: the octant holds");
+
+        let mut conf = Npc::new(NpcKind::RayGunner, 20.0 * TILE_PX, 20.0 * TILE_PX, 1, 0.0);
+        conf.vy = 1.0;
+        conf.ai = [0.0, 10.0, 1.0, 0.0];
+        conf.buffs.add_buff(31, 600);
+        conf.update_martian_shooter(&w, &p, &mut UnifiedRandom::new(1));
+        assert_eq!((conf.ai[1], conf.ai[2]), (0.0, 0.0), "the Confused gate zeroed both");
+    }
+
+    /// c0913 (Captain wounded counter) — `NPC.cs:59858-59874`, `:59901-59904`,
+    /// `:60210-60216`: `localAI[3]` (`cast_windup`) ticks ONLY on a `justHit`
+    /// while `ai[2] > 0` (flag20) in the wounded state; the wounded cooldown is
+    /// `max(60, 180 - localAI[3] * 20)`; the 240 shell resets BOTH counters.
+    #[test]
+    fn f007_c0913_captain_wounded_counter_and_shell_reset() {
+        let w = air_world();
+        let mut p = Player::spawn(&w);
+        let mut n = Npc::new(NpcKind::PirateCaptain, 20.0 * TILE_PX, 20.0 * TILE_PX, 1, 0.0);
+        p.x = n.x + 100.0 - p.width * 0.5;
+        p.y = n.y - p.height * 0.5;
+
+        // Wounded head state (localAI[2] = 20, localAI[3] = 0): cooldown 180.
+        n.vy = 0.0;
+        n.ai = [0.0; 4];
+        n.caster_counter = 20;
+        n.cast_windup = 0;
+        n.update_martian_shooter(&w, &p, &mut UnifiedRandom::new(3));
+        assert_eq!(n.ai[1], 180.0, "max(60, 180 - 0) = 180");
+        assert!(n.ai[2] != 0.0, "the stop armed an octant");
+
+        // A plain sleep (ai[2] = 0, no justHit) must NOT tick localAI[3].
+        n.vy = 0.0;
+        n.ai = [0.0; 4];
+        n.cast_windup = 1;
+        n.just_hit = false;
+        n.update_martian_shooter(&w, &p, &mut UnifiedRandom::new(4));
+        assert_eq!(n.ai[1], 160.0, "max(60, 180 - 1*20) = 160");
+        assert_eq!(n.cast_windup, 1, "localAI[3] stays 1 on a sleep tick");
+
+        // justHit with ai[2] == 0 -> flag20 false -> no increment.
+        n.just_hit = true;
+        n.ai[1] = 0.0;
+        n.ai[2] = 0.0;
+        n.update_martian_shooter(&w, &p, &mut UnifiedRandom::new(5));
+        assert_eq!(n.cast_windup, 1, "flag20 requires ai[2] > 0 before the reset");
+
+        // justHit with ai[2] > 0 -> flag20 true -> localAI[3]++.
+        n.just_hit = true;
+        n.ai[1] = 50.0;
+        n.ai[2] = 2.0;
+        n.update_martian_shooter(&w, &p, &mut UnifiedRandom::new(6));
+        assert_eq!(n.cast_windup, 2, "the shooting-hit ticks localAI[3]");
+
+        // The 240 shell fire (cooldown 140 -> num164 = 70): resets both.
+        n.just_hit = false;
+        n.wants_hostile_shot.clear();
+        n.caster_counter = 20;
+        n.cast_windup = 2;
+        n.ai[1] = 71.0; // 71 -> 70 after the head decrement == 140/2
+        n.ai[2] = 1.0;
+        n.vy = 0.0;
+        n.update_martian_shooter(&w, &p, &mut UnifiedRandom::new(9));
+        assert_eq!(n.caster_counter, 0, "the 240 shell resets localAI[2]");
+        assert_eq!(n.cast_windup, 0, "the 240 shell resets localAI[3]");
+        assert_eq!(n.wants_hostile_shot.len(), 1, "the wounded shell fired");
+        let shot = n.wants_hostile_shot[0];
+        assert_eq!((shot.0, shot.5), (240, 100), "proj 240, dmg 100 (`:60212`)");
+        let speed = (shot.3 * shot.3 + shot.4 * shot.4).sqrt();
+        assert!((speed - 15.0).abs() < 1e-3, "the wounded speed 15: {speed}");
+    }
+
+    /// c0914 — `NPC.cs:60000-60035`: the shooter aim drops `num167` vertically
+    /// (`Icy Merman 206 = |num166| * 0.1`) and measures from `chaserPosition2`
+    /// (`cy - 10` for 206), BEFORE the jitter pair.
+    #[test]
+    fn f007_c0914_shooter_aim_drops_by_num167() {
+        let w = air_world();
+        let kind = NpcKind::IcyMerman;
+        let (iw, ih) = kind.size();
+        let mut n = Npc::new(kind, 100.0, 100.0, 1, 0.0);
+        let (cx, cy) = (100.0 + iw * 0.5, 100.0 + ih * 0.5);
+        let shot_y = cy - 10.0; // `:59975-59978`
+        let mut p = Player::spawn(&w);
+        p.x = cx + 300.0 - p.width * 0.5;
+        p.y = shot_y - p.height * 0.5;
+        let (pcx, pcy) = p.center();
+        let dx = pcx - cx;
+        let num167 = dx.abs() * 0.1;
+        let base_ay = pcy - shot_y - num167;
+
+        // Fire at ai[1] == cooldown/2: 26 -> 25 after the head decrement.
+        n.ai = [0.0, 26.0, 1.0, 0.0];
+        n.vy = 0.0;
+        let mut rng = UnifiedRandom::new(7);
+        let mut oracle = UnifiedRandom::new(7);
+        n.update_martian_shooter(&w, &p, &mut rng);
+        let jx = oracle.next_range(-100, 101) as f32 * 0.4;
+        let jy = oracle.next_range(-100, 101) as f32 * 0.4;
+        let sx = oracle.next_range(85, 116) as f32 * 0.01;
+        let sy = oracle.next_range(85, 116) as f32 * 0.01;
+        let ax = (dx + jx) * sx;
+        let ay = (base_ay + jy) * sy;
+        let len = (ax * ax + ay * ay).sqrt();
+        let shot = n
+            .wants_hostile_shot
+            .last()
+            .copied()
+            .expect("the IcewaterSpit fired");
+        assert_eq!((shot.0, shot.5), (177, 37));
+        assert!((shot.1 - cx).abs() < 1e-3, "spawn x = centre");
+        assert!((shot.2 - shot_y).abs() < 1e-3, "muzzle cy - 10");
+        assert!(
+            (shot.3 - ax * 7.0 / len).abs() < 1e-4,
+            "svx {} vs {}",
+            shot.3,
+            ax * 7.0 / len
+        );
+        assert!(
+            (shot.4 - ay * 7.0 / len).abs() < 1e-4,
+            "svy {} vs {} (num167 drop {num167})",
+            shot.4,
+            ay * 7.0 / len
+        );
     }
 }
