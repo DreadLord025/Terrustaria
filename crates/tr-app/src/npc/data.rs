@@ -6111,10 +6111,17 @@ impl NpcKind {
                 | NpcKind::BloodEelHead
                 | NpcKind::BloodEelBody
                 | NpcKind::BloodEelTail
+                // F336 c1032 — the twins: HallowBoss is the same vanilla
+                // `NPCID.HallowBoss` 636 (`noTileCollide = true`, `NPC.cs:17245`,
+                // block `:17232-17250`) and VileSpitEoW the same type 666
+                // (`:17473`, block `:17462-17477`) as EmpressOfLight /
+                // VileSpitEaterOfWorlds here.
                 | NpcKind::EmpressOfLight
+                | NpcKind::HallowBoss
                 | NpcKind::PirateGhost
                 | NpcKind::ChaosBallTim
                 | NpcKind::VileSpitEaterOfWorlds
+                | NpcKind::VileSpitEoW
                 | NpcKind::Shimmerfly
                 | NpcKind::BoundTownSlimePurple
                 | NpcKind::WaterBoltMimic
@@ -7180,6 +7187,18 @@ impl NpcKind {
     /// the Goblin Archer) carry their own speed and are not listed — the
     /// table is the walkers' shared source.
     pub fn ai3_walk_speed(self) -> Option<f32> {
+        self.ai3_walk_speed_with_remix(false)
+    }
+
+    /// F336 c1034 — the remix-aware form of [`NpcKind::ai3_walk_speed`]:
+    /// `Main.remixWorld` flips Face Monster (181)'s num84 base 1.5f to 3.75f
+    /// (`if (type == 181 && Main.remixWorld) num84 = 3.75f;`, `NPC.cs:58287-58290`,
+    /// in the num84 block `:58284`); the live ladder already carries the flag
+    /// through `LadderCtx.remix`.
+    pub fn ai3_walk_speed_with_remix(self, remix: bool) -> Option<f32> {
+        if remix && self == NpcKind::FaceMonster {
+            return Some(3.75);
+        }
         Some(match self {
             NpcKind::Zombie => 1.0,             // the num107 default (`:58322`)
             NpcKind::Skeleton => 1.5,           // the num83 group (`:57606`)
@@ -7189,7 +7208,8 @@ impl NpcKind {
             NpcKind::GoblinPeon => 1.5,         // the num83 group
             NpcKind::GoblinThief => 2.0,        // the cap-2 group (`:57554`)
             NpcKind::GoblinWarrior => 1.0,      // the num107 default
-            NpcKind::Spazmatism => 2.0,        // the cap-2 group (`:57554`)
+            // Spazmatism (126) is aiStyle 31 (`NPC.cs:10583`), not an AI_003
+            // fighter: no walk-cap row here (F336 c1033).
             NpcKind::PirateDeckhand => 2.0,     // the cap-2 group
             NpcKind::PirateCaptainsMate => 3.0, // the cap-3 group (`:57520`)
             NpcKind::PirateArcher => 2.0,       // the shooters' group (`:59722`)
@@ -7235,9 +7255,9 @@ impl NpcKind {
             NpcKind::SwampThing => 3.0,
             NpcKind::UndeadViking => 1.5,
             // W4-d36 E4 batch 3 — the Corrupt Penguin (168) / Face Monster
-            // (181) ride the num83 group base 1.5 (`NPC.cs:57606`; the 181
-            // remixWorld 3.75 row `:57609-57612` is the unported seed's
-            // remainder — the ladder's `:225` note).
+            // (181) ride the num83 group base 1.5 (`NPC.cs:58284`; Face
+            // Monster's remixWorld 3.75 row `:58287-58290` is the
+            // `ai3_walk_speed_with_remix` arm above).
             NpcKind::CorruptPenguin
             | NpcKind::FaceMonster => 1.5,
             // W4-d36 E4 batch 4 — the Snow Flinx (185) / Lihzahrd (198)
@@ -7378,17 +7398,14 @@ impl NpcKind {
             // 586's row is the full-life base of the life-scaled cap).
             NpcKind::TorchZombie => 1.0,
             NpcKind::ArmedTorchZombie => 1.0,
-            // The Vampire (159, W4-d23) — the 159/349 spin arm's 6f cap
-            // (`NPC.cs:57409-57438`, the `npc_ai3_speeds` ladder's own
-            // arm); the row is the cap pin the walker family reads.
             // W4-g8 lane 1 batch 2 — the Nymph 196 rides the cap-2 group
             // (`NPC.cs:57554-57578`, ±2f, accel 0.07); the WallCreeper 164
             // sits in the `num83` group instead (base 1.5f, `:57606-57608`).
             NpcKind::Nymph => 2.0,
             NpcKind::WallCreeper => 1.5,
-            // W4-g8 machine round 3 — the Vampire 159 rides the cap-6
-            // spin arm (`NPC.cs:57403-57440`, ±6f, accel 0.07, the 0.95
-            // turn brake — `npc_ai3_speeds.rs`'s 159 row).
+            // W4-g8 machine round 3 — the Vampire 159's spin arm: ±6f cap,
+            // accel 0.07, the 159-only 0.95 turn brake (`NPC.cs:58081-58118`,
+            // `npc_ai3_speeds.rs`'s 159 row).
             NpcKind::Vampire => 6.0,
             // W4-d41 — the cavern crawdads' charge-family cap
             // (`NPC.cs:58267`: `num = 1f * (1f + (1f - scale))` — 1f at
@@ -7425,7 +7442,6 @@ impl NpcKind {
             | NpcKind::Salamander7
             | NpcKind::Salamander8
             | NpcKind::Salamander9 => 1.0,
-            NpcKind::Vampire => 6.0,
             // W4-f18 — the armed zombies (430-436): their own AI_003 arm
             // (`NPC.cs:58265`: `num105 = 1f * (1f + (1f - scale))`, 1f at
             // the default scale).
@@ -7539,6 +7555,7 @@ impl NpcKind {
 
     /// The vanilla hitboxes: blue slime 24x18 (`NPC.cs:8568-8569`), demon eye
     /// and Wandering Eye 30x32 (`NPC.cs` cases 2/133), zombie 18x40.
+    #[deny(unreachable_patterns)]
     pub fn size(self) -> (f32, f32) {
         match self {
             NpcKind::Slime => (24.0, 18.0),
@@ -7756,26 +7773,6 @@ impl NpcKind {
             | NpcKind::SolarCrawltipedeTail => (20.0, 20.0),
             NpcKind::StardustWormHead => (32.0, 32.0),
             NpcKind::SolarSpearman => (22.0, 56.0),
-            NpcKind::SolarCrawltipedeHead
-            | NpcKind::SolarCrawltipedeBody
-            | NpcKind::SolarCrawltipedeTail => (20.0, 20.0),
-            NpcKind::StardustWormHead => (32.0, 32.0),
-            NpcKind::SolarSpearman => (22.0, 56.0),
-            NpcKind::SolarCrawltipedeHead
-            | NpcKind::SolarCrawltipedeBody
-            | NpcKind::SolarCrawltipedeTail => (20.0, 20.0),
-            NpcKind::StardustWormHead => (32.0, 32.0),
-            NpcKind::SolarSpearman => (22.0, 56.0),
-            NpcKind::SolarCrawltipedeHead
-            | NpcKind::SolarCrawltipedeBody
-            | NpcKind::SolarCrawltipedeTail => (20.0, 20.0),
-            NpcKind::StardustWormHead => (32.0, 32.0),
-            NpcKind::SolarSpearman => (22.0, 56.0),
-            NpcKind::SolarCrawltipedeHead
-            | NpcKind::SolarCrawltipedeBody
-            | NpcKind::SolarCrawltipedeTail => (20.0, 20.0),
-            NpcKind::StardustWormHead => (32.0, 32.0),
-            NpcKind::SolarSpearman => (22.0, 56.0),
             NpcKind::SolarSelenian => (22.0, 56.0),
             NpcKind::NebulaFloater => (40.0, 40.0),
             NpcKind::BrainSuckler => (44.0, 44.0),
@@ -7868,8 +7865,6 @@ impl NpcKind {
             NpcKind::GoldGoldfish | NpcKind::Pupfish | NpcKind::Dolphin => (20.0, 18.0),
             // W4-e21 — the bunny pair: 18x20 (`NPC.cs:9338-9339`).
             NpcKind::Bunny | NpcKind::PartyBunny => (18.0, 20.0),
-            // W4-e21 — PartyBunny (540) 18x20 box; Bunny (46) is the d34 arm above.
-            NpcKind::PartyBunny => (18.0, 20.0),
             // The worms: the Devourer 22x22 (`:8763`), the Giant Worm 14x14
             // (`:8850`), the Eater of Worlds 38x38 (`:8903`).
             NpcKind::DevourerHead | NpcKind::DevourerBody | NpcKind::DevourerTail => (22.0, 22.0),
@@ -7909,8 +7904,7 @@ impl NpcKind {
             NpcKind::FlyingSnake => (34.0, 50.0),
             NpcKind::SporeBat => (22.0, 18.0),
             NpcKind::KingSlime => (122.0, 115.0),
-            // `NPC.cs:8705` (the eye 100×110) / `:8717` (the servant 20×20).
-            NpcKind::EyeOfCthulhu => (100.0, 110.0),
+            // `NPC.cs:8717` (the servant 20×20); the eye 100×110 row is the earlier `NPC.cs:8705` arm.
             NpcKind::ServantOfCthulhu => (20.0, 20.0),
             // `NPC.cs`'s 115 (30×30) / 117-118 (14×14).
             NpcKind::Hungry => (30.0, 30.0),
@@ -8017,7 +8011,6 @@ impl NpcKind {
             NpcKind::GoldGrasshopper => (14.0, 10.0),
             // W4-d40: the SetDefaults width/height boxes (`NPC.cs`).
             NpcKind::GoldMouse => (14.0, 12.0),
-            NpcKind::GoldWorm => (10.0, 4.0),
             NpcKind::BoneThrowingSkeleton
             | NpcKind::BoneThrowingSkeleton2
             | NpcKind::BoneThrowingSkeleton3 => (18.0, 40.0),
@@ -8059,10 +8052,6 @@ impl NpcKind {
             NpcKind::GraniteGolem => (28.0, 48.0),
             // W4-d40: the SetDefaults width/height boxes (`NPC.cs`).
             NpcKind::GraniteFlyer => (20.0, 30.0),
-            NpcKind::EnchantedNightcrawler
-            | NpcKind::Grubby
-            | NpcKind::Sluggy
-            | NpcKind::Buggy => (10.0, 4.0),
             // W4-d40: the SetDefaults width/height boxes (`NPC.cs`).
             NpcKind::TargetDummy => (18.0, 40.0),
             // W4-d35 (A): the 73/74/75/77/78 SetDefaults boxes.
@@ -8080,7 +8069,6 @@ impl NpcKind {
             // W4-d35 (C): the 85/86/93/94/95 SetDefaults boxes.
             NpcKind::Mimic => (24.0, 24.0),
             NpcKind::Unicorn => (46.0, 42.0),
-            NpcKind::GiantBat => (26.0, 20.0),
             NpcKind::Corruptor => (44.0, 44.0),
             NpcKind::DiggerHead => (19.0, 19.0),
             // W4-d35 (D): the 96/97/98/99/100 SetDefaults boxes.
@@ -8103,22 +8091,17 @@ impl NpcKind {
             // duplicate here contradicted it — review P2.)
             // W4-d35 (G): the 122/137/140 SetDefaults boxes.
             NpcKind::Gastropod => (20.0, 20.0),
-            NpcKind::IlluminantBat => (26.0, 20.0),
             NpcKind::PossessedArmor => (18.0, 40.0),
-            NpcKind::DungeonSpirit => (20.0, 20.0),
             // W4-d34 kinds 1-70 (`NPC.cs` SetDefaults width/height).
             NpcKind::AngryBones => (18.0, 40.0),  // :9110-9111
             NpcKind::CursedSkull => (26.0, 28.0), // :9152-9153
             NpcKind::OldMan => (18.0, 40.0),      // :9201-9202
             NpcKind::ManEater => (30.0, 30.0),    // :9297-9298
-            NpcKind::Bunny => (18.0, 20.0),       // :9338-9339
             NpcKind::BoneSerpentHead | NpcKind::BoneSerpentBody | NpcKind::BoneSerpentTail => (22.0, 22.0), // :9228/:9245/:9263
             NpcKind::CorruptBunny => (18.0, 20.0),  // :9350-9351
-            NpcKind::Harpy => (24.0, 34.0),         // :9362-9363
             NpcKind::Snatcher => (30.0, 30.0),        // :9478-9479
             NpcKind::CorruptGoldfish => (18.0, 20.0), // :9492-9493
             NpcKind::Vulture => (36.0, 36.0),         // :9556-9557
-            NpcKind::Demon => (28.0, 48.0),           // :9570-9571
             NpcKind::BlueJellyfish => (26.0, 26.0),   // :9585-9586
             NpcKind::Crab => (28.0, 20.0),            // :9642-9643
             NpcKind::DungeonGuardian => (80.0, 102.0), // :9654-9655
@@ -8171,7 +8154,6 @@ impl NpcKind {
             }
             NpcKind::Squid | NpcKind::BloodJelly | NpcKind::FungoFish => (26.0, 26.0),
             NpcKind::FlyingFish => (32.0, 18.0),
-            NpcKind::FlyingSnake => (34.0, 50.0),
             NpcKind::Pirate => (18.0, 40.0),
             NpcKind::GoldfishWalker => (18.0, 20.0),
             NpcKind::HornetFatty
@@ -8221,11 +8203,7 @@ impl NpcKind {
             NpcKind::GoldGoldfishWalker => (18.0, 20.0),
             // W4-d42 - the NPCID 595-599 SetDefaults rows.
             // W4-d42 - the NPCID 600-604 SetDefaults rows.
-            NpcKind::Seagull => (22.0, 26.0),
-            NpcKind::Seagull2 => (28.0, 22.0),
             // W4-d42 - the NPCID 605-609 SetDefaults rows.
-            NpcKind::Grebe => (22.0, 26.0),
-            NpcKind::Grebe2 => (28.0, 22.0),
             // W4-d42 - the NPCID 610-614 SetDefaults rows.
             NpcKind::Rat => (14.0, 12.0),
             NpcKind::Owl => (18.0, 34.0),
@@ -8290,9 +8268,9 @@ impl NpcKind {
             // (`:13779-13780`).
             NpcKind::TruffleWorm => (20.0, 10.0),
             NpcKind::TruffleWormDigger => (10.0, 10.0),
-            // E8 merge: the 5 d40-owned dups dropped (rows above).
-            NpcKind::Worm
-            | NpcKind::Maggot => (10.0, 4.0),
+            // E8 merge: the 5 d40-owned dups dropped (rows above); Worm is
+            // the W4-c10 crawler group's 10x4 row, so only Maggot stays here.
+            NpcKind::Maggot => (10.0, 4.0),
             // The snail family + its shimmer target (W4-c9): 359 12x12
             // (`NPC.cs:13575-13576`), 360/655 14x14 (`:13589-13590` /
             // `:17282-17283`), 677 10x10 (`:17581-17582`). The 359 scale
@@ -8301,25 +8279,12 @@ impl NpcKind {
             // sizes are d40's above (the dup drops).
             NpcKind::Snail => (12.0, 12.0),
             NpcKind::GlowingSnail | NpcKind::MagmaSnail => (14.0, 14.0),
-            // W4-c10 — the waterfowl boxes: the walkers 22x26
-            // (`NPC.cs:13615-13616`/`:13639-13640`/`:16741-16742`/
-            // `:16811-16812`), the swimmers 28x22 (`:13627-13628`/
-            // `:13651-13652`/`:16753-16754`/`:16823-16824`).
-            // E8 merge: Seagull/Grebe's size rows are d42's above.
-            NpcKind::Duck | NpcKind::DuckWhite => {
-                (22.0, 26.0)
-            }
-            NpcKind::Duck2 | NpcKind::DuckWhite2 => {
-                (28.0, 22.0)
-            }
             // E8 merge: the c10 12-critter size tail dropped (d40/c8's rows).
             // The man-eater family (W4-d23): 43/56/101/175 30x30
             // (`NPC.cs:9297-9298`/`:9478-9479`/`:10191-10192`/
             // `:11212-11213`), 259 20x20 (`:12336-12337`), 260 36x36
             // (`:12352-12353`).
-            NpcKind::ManEater | NpcKind::Snatcher | NpcKind::Clinger | NpcKind::AngryTrapper => (30.0, 30.0),
-            NpcKind::FungiBulb => (20.0, 20.0),
-            NpcKind::GiantFungiBulb => (36.0, 36.0),
+            NpcKind::AngryTrapper => (30.0, 30.0),
             // The aiStyle-9 spit/flare family (W4-d23): 112 and 666 are
             // both 16x16 at scale 0.9, so the final hitbox is 14x14
             // (`NPC.cs:10328-10339`/`:17418-17431`); 516 is 26x26
@@ -8376,41 +8341,9 @@ impl NpcKind {
             // (`:10977-10978`).
             // W4-g8 machine round 3 — the Vampire 159's 18x40 box
             // (`NPC.cs:15483-15484`).
-            // The dragonflies (W4-d33): 10x10 each (`NPC.cs:16723-16724`,
-            // the shared 595-601 row).
-            NpcKind::BlackDragonfly
-            | NpcKind::BlueDragonfly
-            | NpcKind::GreenDragonfly
-            | NpcKind::OrangeDragonfly
-            | NpcKind::RedDragonfly
-            | NpcKind::YellowDragonfly
-            | NpcKind::GoldDragonfly => (10.0, 10.0),
-            // The fairy critters (W4-d33 wiring): 18x20 each
-            // (`NPC.cs:16585-16586`, the shared 583-585 row); the windy
-            // balloon 20x20 (`:16709-16710` — the aiStyle-113 arm scales
-            // the box to the slave each tick). d42 batch-2/3's rows,
-            // constants-copy (keep-one d37c-E3).
-            NpcKind::FairyCritterPink
-            | NpcKind::FairyCritterGreen
-            | NpcKind::FairyCritterBlue => (18.0, 20.0),
-            NpcKind::WindyBalloon => (20.0, 20.0),
-            // W4-f42 — the sandstorm debris + desert family's `SetDefaults`
-            // boxes: 546 30x30 (`NPC.cs:15974-15975`), 61 36x36
-            // (`:9556-9557`), 69 24x24 (`:9668-9669`), the mummies 18x40
-            // (`:9801-9802`/`:9814-9815`/`:17109-17110`/`:9827-9828`),
-            // 580 26x26 (`:14856-14857`), 581 30x22 (`:14870-14871`).
-            NpcKind::Mummy | NpcKind::DarkMummy | NpcKind::BloodMummy | NpcKind::LightMummy => {
-                (18.0, 40.0)
-            }
             // W4-d9 wiring (d40 rows): the SetDefaults width/height boxes
             // (`NPC.cs:14418-14419`/`:14436-14437`/`:14455-14456`); the
             // 521 squidhead's 60x60 (`NPC.cs:15770-15771`).
-            NpcKind::CultistDragonHead
-            | NpcKind::CultistDragonBody1
-            | NpcKind::CultistDragonBody2
-            | NpcKind::CultistDragonBody3
-            | NpcKind::CultistDragonBody4
-            | NpcKind::CultistDragonTail => (32.0, 32.0),
             NpcKind::AncientCultistSquidhead => (60.0, 60.0),
             // W4-d39: the Butterfly's `SetDefaults` box — 356 10x10
             // (`NPC.cs:13533-13534`); the scorpion pair 26x18
@@ -8614,56 +8547,24 @@ impl NpcKind {
             NpcKind::Crimera => (30.0, 30.0),
             NpcKind::MossHornet => (34.0, 32.0),
             NpcKind::Moth => (40.0, 40.0),
-            NpcKind::CultistDragonHead
-            | NpcKind::CultistDragonBody1
-            | NpcKind::CultistDragonBody4
-            | NpcKind::CultistDragonTail => (32.0, 32.0),
-            // W4-d120 — SetDefaults width/height rows: the four town kinds
-            // 18x40 (`NPC.cs:10795-10796`/`:11007-11008`/`:11256-11257`/
-            // `:11686-11687`), the bound Tavernkeep 34x8 (`:16558-16559`).
-            NpcKind::SantaClaus | NpcKind::Truffle | NpcKind::Steampunker | NpcKind::Cyborg => {
-                (18.0, 40.0)
-            }
-            // Doc-sweep lane 36 — 676 24x18 (`NPC.cs:17568-17569`).
-            NpcKind::ShimmerSlime => (24.0, 18.0),
-            NpcKind::Firefly => (10.0, 10.0),
-            NpcKind::Butterfly => (10.0, 10.0),
             // (f18's Worm box deduped into the W4-c10 crawler group above.)
-            NpcKind::LightningBug => (12.0, 12.0),
-            NpcKind::Snail => (12.0, 12.0),
             // W4-f18 batch 2 — 360 14x14 (`NPC.cs:13587-13588`), 361 12x10
             // (`:13601-13602`), 362/364 22x26 (`:13613-13614`/
             // `:13637-13638`), 363 28x22 (`:13625-13626`).
-            NpcKind::GlowingSnail => (14.0, 14.0),
-            NpcKind::Frog => (12.0, 10.0),
             // (f18's Duck/DuckWhite box deduped into the W4-c10 walker group above.)
             // (f18's Duck2 box deduped into the W4-c10 swimmer group above.)
             // W4-f18 batch 3 — 365 28x22 (`NPC.cs:13649-13650`), 366/367
             // 26x18 (`:13661-13662`), 374 20x10 (`:13762-13763`), 375
             // 10x10 (`:13777-13778`).
             // (f18's DuckWhite2 box deduped into the W4-c10 swimmer group above.)
-            NpcKind::ScorpionBlack | NpcKind::Scorpion => (26.0, 18.0),
-            NpcKind::TruffleWorm => (20.0, 10.0),
-            NpcKind::TruffleWormDigger => (10.0, 10.0),
             // W4-f18 batch 4 — 377 14x10 (`NPC.cs:13811-13812`), 378 20x26
             // (`:13825-13826`), 379/380 18x40 (`:13839-13840`), 430 18x40
             // (`:8612-8613`).
-            NpcKind::Grasshopper => (14.0, 10.0),
-            NpcKind::ChatteringTeethBomb => (20.0, 26.0),
-            NpcKind::CultistArcherBlue | NpcKind::CultistArcherWhite => (18.0, 40.0),
-            NpcKind::ArmedZombie => (18.0, 40.0),
             // W4-f42 — the sandstorm debris + desert family's `SetDefaults`
             // boxes: 546 30x30 (`NPC.cs:15974-15975`), 61 36x36
             // (`:9556-9557`), 69 24x24 (`:9668-9669`), the mummies 18x40
             // (`:9801-9802`/`:9814-9815`/`:17109-17110`/`:9827-9828`),
             // 580 26x26 (`:14856-14857`), 581 30x22 (`:14870-14871`).
-            NpcKind::Tumbleweed => (30.0, 30.0),
-            NpcKind::Vulture => (36.0, 36.0),
-            NpcKind::Antlion => (24.0, 24.0),
-            NpcKind::Mummy | NpcKind::DarkMummy | NpcKind::BloodMummy | NpcKind::LightMummy => {
-                (18.0, 40.0)
-            }
-            NpcKind::WalkingAntlion => (26.0, 26.0),
 
             // RESTORE-5: the jellyfish body pair 26x26 (`NPC.cs:9585-9586`/
             // `:9599-9600`), the SolarGoop 26x26 (`:15411-15412`) and the
@@ -13285,5 +13186,74 @@ mod f098_audit_tests {
             kind_from_net_id(661).map(|(k, _)| k),
             Some(NpcKind::PrismaticLacewing)
         );
+    }
+}
+
+#[cfg(test)]
+mod f336_audit_tests {
+    use super::*;
+
+    /// F336 c1032 — the twins share the 1.4.6.2 SetDefaults rows: 636 writes
+    /// `noTileCollide = true` (`NPC.cs:17245`, block `:17232-17250`) and 666
+    /// writes it (`NPC.cs:17473`, block `:17462-17477`).
+    #[test]
+    fn c1032_twin_kinds_report_no_tile_collide() {
+        assert!(NpcKind::EmpressOfLight.no_tile_collide());
+        assert!(NpcKind::HallowBoss.no_tile_collide());
+        assert!(NpcKind::VileSpitEaterOfWorlds.no_tile_collide());
+        assert!(NpcKind::VileSpitEoW.no_tile_collide());
+    }
+
+    /// F336 c1033 — Spazmatism (126) is aiStyle 31 (`NPC.cs:10583`), not an
+    /// `AI_003_Fighters` walker; the cap-2 group (`NPC.cs:58232`) names no 126.
+    #[test]
+    fn c1033_spazmatism_has_no_ai3_walk_speed() {
+        assert_eq!(NpcKind::Spazmatism.ai3_walk_speed(), None);
+        assert_eq!(NpcKind::Spazmatism.ai_style(), 31);
+    }
+
+    /// F336 c1034 — Face Monster (181): the num84 block's remix row
+    /// (`if (type == 181 && Main.remixWorld) num84 = 3.75f;`, `NPC.cs:58287-58290`)
+    /// overrides the 1.5 base; the overworld pin stays 1.5.
+    #[test]
+    fn c1034_face_monster_remix_walk_speed() {
+        assert_eq!(NpcKind::FaceMonster.ai3_walk_speed(), Some(1.5));
+        assert_eq!(
+            NpcKind::FaceMonster.ai3_walk_speed_with_remix(true),
+            Some(3.75)
+        );
+        assert_eq!(
+            NpcKind::CorruptPenguin.ai3_walk_speed_with_remix(true),
+            Some(1.5)
+        );
+        assert_eq!(NpcKind::Zombie.ai3_walk_speed_with_remix(true), Some(1.0));
+    }
+
+    /// F336 c1035 — one 159/349 spin arm (`NPC.cs:58081-58118`): the Vampire's
+    /// 6f cap is a single row (the duplicate arm is gone).
+    #[test]
+    fn c1035_vampire_has_a_single_six_cap_row() {
+        assert_eq!(NpcKind::Vampire.ai3_walk_speed(), Some(6.0));
+    }
+
+    /// F336 c1036/c1038 — the collapsed `size()` rows keep the C# SetDefaults
+    /// boxes: 412-414 20x20 (`NPC.cs:15307-15344`), 402 32x32 (`:15048-15049`),
+    /// 411 22x56 (`:15091-15092`), Frog 361 12x10 (`:13641-13644`), Shimmer
+    /// Slime 676 24x18 (`:17610-17613`).
+    #[test]
+    fn c1036_c1038_size_table_rows() {
+        assert_eq!(NpcKind::SolarCrawltipedeHead.size(), (20.0, 20.0));
+        assert_eq!(NpcKind::SolarCrawltipedeBody.size(), (20.0, 20.0));
+        assert_eq!(NpcKind::SolarCrawltipedeTail.size(), (20.0, 20.0));
+        assert_eq!(NpcKind::StardustWormHead.size(), (32.0, 32.0));
+        assert_eq!(NpcKind::SolarSpearman.size(), (22.0, 56.0));
+        assert_eq!(NpcKind::Frog.size(), (12.0, 10.0));
+        assert_eq!(NpcKind::ShimmerSlime.size(), (24.0, 18.0));
+        assert_eq!(NpcKind::Mummy.size(), (18.0, 40.0));
+        assert_eq!(NpcKind::CultistDragonHead.size(), (32.0, 32.0));
+        assert_eq!(NpcKind::Duck.size(), (22.0, 26.0));
+        assert_eq!(NpcKind::Seagull.size(), (22.0, 26.0));
+        assert_eq!(NpcKind::Duck2.size(), (28.0, 22.0));
+        assert_eq!(NpcKind::Grebe2.size(), (28.0, 22.0));
     }
 }
