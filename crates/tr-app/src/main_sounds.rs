@@ -111,12 +111,12 @@ pub fn hair_window_scroll(
     (start, ticks)
 }
 
-/// `Main.DrawHairWindow`'s hair-cell pick (`Main.cs:44110-44119`): the hover
+/// `Main.DrawHairWindow`'s hair-cell pick (`Main.cs:45265-45273`): the hover
 /// rect test plus the `mouseLeft && mouseLeftRelease` edge. Returns `true`
 /// when the pick fires — the caller writes `player.hair = style`, consumes
-/// the release (`:44116`) and plays sound 12 (`:44118`). The rect is the
+/// the release (`:45271`) and plays sound 12 (`:45273`). The rect is the
 /// 52x52 `InventoryBack` cell at `(x, y)`; the C# compares are strict on all
-/// four edges (`:44110`).
+/// four edges (`:45265`).
 pub fn hair_cell_pick(
     mouse: [f32; 2],
     cell: [f32; 2],
@@ -175,28 +175,28 @@ pub fn save_clothes_window_cue() -> u32 {
 }
 
 /// `Main.DrawClothesWindow`'s two click arms — the colour-slot cell pick
-/// (`Main.cs:44537-44545`, sound 12 at `:44541`) and the player-dummy cycle
-/// (`:44614-44619`, sound 12 at `:44617`): both fire iff the rect hit holds
+/// (`Main.cs:45699-45707`, sound 12 at `:45703`) and the player-dummy cycle
+/// (`:45776-45781`, sound 12 at `:45779`): both fire iff the rect hit holds
 /// AND `mouseLeft && mouseLeftRelease`, then consume the release. The rect
-/// tests differ — the slot cell is four STRICT compares (`:44537`), the
-/// dummy is `Rectangle.Contains` (`:44262`, inclusive left/top) — so the
+/// tests differ — the slot cell is four STRICT compares (`:45699`), the
+/// dummy is `Rectangle.Contains` (`:45417`, inclusive left/top) — so the
 /// caller computes `over` with the right shape; the cue decision is shared.
 pub fn clothes_window_click(over: bool, left_down: bool, left_release: bool) -> bool {
     over && left_down && left_release
 }
 
 /// `Main.DrawBuilderAccToggles`' per-slot click cycles (`Main.cs:
-/// 47395-47562`). `slot` is the C# `num3` (the `i - 2` remap with 0->8,
-/// 1->9, `:47374-47383`); `status` is `builderAccStatus[num3]`. Returns the
+/// 48665-48917`). `slot` is the C# `num3` (the `i - 2` remap with 0->8,
+/// 1->9, `:48686-48695`); `status` is `builderAccStatus[num3]`. Returns the
 /// new status when the click toggles (each toggle plays sound 12 and
 /// consumes the release), `None` when the slot has no click arm.
 ///
-/// The binary slots 8 (wire mode, `:47410-47415`), 0 (ruler line,
-/// `:47430-47435`), 1 (ruler grid, `:47450-47455`), 3 (paint sprayer,
-/// `:47470-47475`) and 2 (actuation device, `:47490-47495`) flip 0<->1.
-/// The wire-brightness slots 4/5/6/7/9 (`:47549-47558`) increment and wrap
+/// The binary slots 8 (wire mode, `:48709-48714`), 0 (ruler line,
+/// `:48729-48734`), 1 (ruler grid, `:48749-48754`), 3 (paint sprayer,
+/// `:48769-48774`) and 2 (actuation device, `:48789-48794`) flip 0<->1.
+/// The wire-brightness slots 4/5/6/7/9 (`:48809-48818`) increment and wrap
 /// at **3** (`>= 3 -> 0`, the C# quirk — the tooltip's "Hidden" state 3 is
-/// unreachable through the cycle). Slot 11 `continue`s (`:47560-47561`).
+/// unreachable through the cycle). Slot 11 `continue`s (`:48886-48887`).
 /// The visibility gates (`InfoAccMechShowWires`, `rulerLine`, `rulerGrid`,
 /// `autoPaint`, `autoActuator`) are the caller's — a hidden slot never
 /// reaches the click.
@@ -204,19 +204,19 @@ pub fn builder_acc_toggle(slot: i32, status: i32) -> Option<i32> {
     match slot {
         8 | 0 | 1 | 3 | 2 => Some(if status == 0 { 1 } else { 0 }),
         4 | 5 | 6 | 7 | 9 => {
-            let next = status + 1; // `:47551`
-            Some(if next >= 3 { 0 } else { next }) // `:47552-47555`
+            let next = status + 1; // `:48877`
+            Some(if next >= 3 { 0 } else { next }) // `:48878-48881`
         }
-        _ => None, // `:47560` case 11 + the default fall-through
+        _ => None, // `:48886` case 11 + the default fall-through
     }
 }
 
-/// `Main.DrawInfoAccs`' hideInfo toggle (`Main.cs:47199-47204`): the press
-/// edge flips `hideInfo[num23]` and plays sound 12 (`:47201`), consuming the
-/// release (`:47202`). `num23` is the icon index with the C#'s 8->7 remap
-/// (`:47183-47186`). Pure flip — the cue is the constant 12.
+/// `Main.DrawInfoAccs`' hideInfo toggle (`Main.cs:48508-48512`): the press
+/// edge flips `hideInfo[num23]` and plays sound 12 (`:48510`), consuming the
+/// release (`:48511`). `num23` is the icon index with the C#'s 8->7 remap
+/// (`:48492-48495`). Pure flip — the cue is the constant 12.
 pub fn info_acc_hide_toggle(hidden: bool) -> bool {
-    !hidden // `:47203`
+    !hidden // `:48512`
 }
 
 /// The menuMode 2 gender toggle's cue + state decision (`Main.cs:
@@ -239,86 +239,86 @@ pub fn gender_toggle_cue(male: bool) -> (bool, u32) {
     }
 }
 
-/// The menuMode 2 Randomize row's hair pick (`Main.cs:49075-49076`): the
-/// row plays 12 (`:49075`) then `Main.rand.Next(51)` (`:49076`) — the
+/// The menuMode 2 Randomize row's hair pick (`Main.cs:50421-50422`): the
+/// row plays 12 (`:50421`) then `Main.rand.Next(51)` (`:50422`) — the
 /// legacy 51-hair pool, NOT the 888 screen's 213-id `AvailableHairstyles`
 /// (`UICharacterCreation.cs:1549`). Returns the hair id; the cue is the
 /// constant 12 the caller plays BEFORE the draw (the C# order: sound, then
-/// the roll chain `:49076-49105`). The rest of the chain (the `randColor`
+/// the roll chain `:50422-50451`). The rest of the chain (the `randColor`
 /// draws, the `Next(60, 120)` skin tint, the `Next(PlayerVariantID.Count)`
 /// variant) is the caller's — this helper pins only the g22 site's own
 /// `Next(51)` slot.
 pub fn randomize_hair_legacy(rng: &mut dyn FnMut(i32) -> i32) -> i32 {
-    rng(51) // `:49076`
+    rng(51) // `:50422`
 }
 
-/// `Main.randColor` (`Main.cs:47871-47883`): the rejection-sampled colour
+/// `Main.randColor` (`Main.cs:49207-49218`): the rejection-sampled colour
 /// the Randomize chain draws — three `Next(256)` channels, re-rolled while
-/// `r + g + b <= 150` (`:47876`), returned as `(r, g, b, 255)`. Each
+/// `r + g + b <= 150` (`:49212`), returned as `(r, g, b, 255)`. Each
 /// rejection consumes THREE draws on the caller's stream; the loop is
 /// unbounded in the C# (the `<= 150` gate keeps roughly 1 in 8 rolls).
 pub fn rand_color_legacy(rng: &mut dyn FnMut(i32) -> i32) -> [u8; 4] {
     loop {
-        let r = rng(256); // `:47878`
-        let g = rng(256); // `:47879`
-        let b = rng(256); // `:47880`
+        let r = rng(256); // `:49214`
+        let g = rng(256); // `:49215`
+        let b = rng(256); // `:49216`
         if r + g + b > 150 {
-            return [r as u8, g as u8, b as u8, 255]; // `:47882`
+            return [r as u8, g as u8, b as u8, 255]; // `:49218`
         }
     }
 }
 
-/// The menuMode 17 hair-cycle row's step (`Main.cs:49243-49259`): the
+/// The menuMode 17 hair-cycle row's step (`Main.cs:50589-50606`): the
 /// forward row (`selectedMenu == 0`) plays 12 and increments `hair`,
-/// wrapping at `count` (`:49246-49250`); the back row (`selectedMenu2 ==
+/// wrapping at `count` (`:50592-50596`); the back row (`selectedMenu2 ==
 /// 0`, the gamepad/secondary cursor) plays 12 and decrements, wrapping to
-/// `count - 1` (`:49255-49258`). `count` is the legacy `num15 = 51`
-/// (`:49238`). Returns the new hair id; the cue is the constant 12.
+/// `count - 1` (`:50601-50604`). `count` is the legacy `num15 = 51`
+/// (`:50584`). Returns the new hair id; the cue is the constant 12.
 pub fn hair_cycle_legacy(hair: i32, count: i32, forward: bool) -> i32 {
     if forward {
-        let next = hair + 1; // `:49246`
+        let next = hair + 1; // `:50592`
         if next >= count {
-            0 // `:49249`
+            0 // `:50595`
         } else {
             next
         }
     } else {
-        let next = hair - 1; // `:49255`
+        let next = hair - 1; // `:50601`
         if next < 0 {
-            count - 1 // `:49258`
+            count - 1 // `:50604`
         } else {
             next
         }
     }
 }
 
-/// `Main.CycleClothingStyle` (`Main.cs:52397-52457`): the menuMode 20
-/// Style row (`:49205-49206`) and the clothes-window dummy cycle
-/// (`:44618`) advance `skinVariant` through the gender's variant order,
-/// skipping the two DLC styles 10/11 (`IsValidPlayerStyle`, `:52406-52413`
+/// `Main.CycleClothingStyle` (`Main.cs:53846-53907`): the menuMode 20
+/// Style row (`:50551-50552`) and the clothes-window dummy cycle
+/// (`:45779-45780`) advance `skinVariant` through the gender's variant order,
+/// skipping the two DLC styles 10/11 (`IsValidPlayerStyle`, `:53855-53862`
 /// — `(uint)(skinVariant - 10) <= 1` is false). The male order is
 /// `{0, 1, 2, 3, 8, 10}` and the female `{4, 5, 6, 7, 9, 11}`
 /// (`PlayerVariantID.cs` Sets ctor); the cycle wraps at the order's end
-/// (`:52429-52436`/`:52449-52456`) and the `while (!IsValidPlayerStyle)`
-/// loop (`:52400-52403`) skips 10/11 on landing. Returns the new variant.
-/// NO RNG — the cycle is a pure table walk; the cue (12 at `:49205`, 12 at
-/// `:44617`) is the caller's.
+/// (`:53879-53886`/`:53899-53906`) and the `while (!IsValidPlayerStyle)`
+/// loop (`:53849-53852`) skips 10/11 on landing. Returns the new variant.
+/// NO RNG — the cycle is a pure table walk; the cue (12 at `:50551`, 12 at
+/// `:45779`) is the caller's.
 pub fn cycle_clothing_style(skin_variant: i32, male: bool) -> i32 {
     const MALE: [i32; 6] = [0, 1, 2, 3, 8, 10];
     const FEMALE: [i32; 6] = [4, 5, 6, 7, 9, 11];
     let order = if male { &MALE[..] } else { &FEMALE[..] };
-    // `CycleClothingStyle_Inner` (`:52415-52457`): find the current index
+    // `CycleClothingStyle_Inner` (`:53865-53907`): find the current index
     // (0 when absent — the C# `num` starts 0), step +1 with wrap.
     let inner = |variant: i32| -> i32 {
         let idx = order.iter().position(|&v| v == variant).unwrap_or(0);
         if idx == order.len() - 1 {
-            order[0] // `:52431`/`:52451`
+            order[0] // `:53881`/`:53901`
         } else {
-            order[idx + 1] // `:52435`/`:52455`
+            order[idx + 1] // `:53885`/`:53905`
         }
     };
-    // `CycleClothingStyle` (`:52397-52404`): one inner step, then re-cycle
-    // while `!IsValidPlayerStyle` (10/11 invalid, `:52406-52413`).
+    // `CycleClothingStyle` (`:53846-53853`): one inner step, then re-cycle
+    // while `!IsValidPlayerStyle` (10/11 invalid, `:53855-53862`).
     let mut variant = inner(skin_variant);
     while matches!(variant, 10 | 11) {
         variant = inner(variant);
@@ -362,21 +362,21 @@ pub fn char_creation_row_cue(row: i32, flag5: bool) -> [Option<u32>; 2] {
     [cue, back]
 }
 
-/// The menuMode 222 difficulty-select row cues (`Main.cs:49125-49169`):
+/// The menuMode 222 difficulty-select row cues (`Main.cs:50471-50515`):
 /// the three difficulty rows (Classic/Mediumcore/Hardcore, `selectedMenu`
 /// 1/2/3) set `PendingPlayer.difficulty` and return to mode 2 with NO
 /// `PlaySound` — the C# block has none. Returns `None` for every row (the
 /// census pin: the difficulty select is silent, unlike the mode-2 row 5
 /// open that plays 10).
 pub fn difficulty_select_cue(_row: i32) -> Option<u32> {
-    None // `:49154-49168` — no PlaySound in the block
+    None // `:50500-50514` — no PlaySound in the block
 }
 
-/// The menuMode 20 clothes-colour row cues (`Main.cs:49170-49207`): the
+/// The menuMode 20 clothes-colour row cues (`Main.cs:50516-50566`): the
 /// four colour opens (Shirt/Undershirt/Pants/Shoes, `selectedMenu` 0/1/2/3)
-/// play 10 (`:49176`/`:49182`/`:49188`/`:49195`); the Style cycle row
-/// (`selectedMenu == 4`) plays 12 (`:49205`) then `CycleClothingStyle`;
-/// the Back row (`selectedMenu == 5` | flag5) plays 11 (`:49200`).
+/// play 10 (`:50522`/`:50528`/`:50534`/`:50541`); the Style cycle row
+/// (`selectedMenu == 4`) plays 12 (`:50551`) then `CycleClothingStyle`;
+/// the Back row (`selectedMenu == 5` | flag5) plays 11 (`:50546`).
 /// Returns `[first, second]` in play order. The Back `if`
 /// (`:50543`, `(selectedMenu == 5) | flag5`) is independent of the row
 /// blocks and sits BETWEEN them: rows 0-3 (`:50519-50542`) cue before it and
@@ -385,47 +385,47 @@ pub fn difficulty_select_cue(_row: i32) -> Option<u32> {
 pub fn clothes_colour_row_cue(row: i32, flag5: bool) -> [Option<u32>; 2] {
     let back = if row == 5 || flag5 { Some(11) } else { None }; // `:50543-50546`
     match row {
-        0 | 1 | 2 | 3 => [Some(10), back], // `:49176`/`:49182`/`:49188`/`:49195`
-        4 => [back, Some(12)],             // `:49205` — the Style cycle, after Back
+        0 | 1 | 2 | 3 => [Some(10), back], // `:50522`/`:50528`/`:50534`/`:50541`
+        4 => [back, Some(12)],             // `:50551` — the Style cycle, after Back
         _ => [None, back],                 // row 5 (Back) + no-arm rows
     }
 }
 
-/// The menuMode 17 hair-style screen's *cycle* cue (`Main.cs:49243-49260`):
-/// the forward cycle row (`selectedMenu == 0`) plays 12 (`:49245`) and the
+/// The menuMode 17 hair-style screen's *cycle* cue (`Main.cs:50589-50606`):
+/// the forward cycle row (`selectedMenu == 0`) plays 12 (`:50591`) and the
 /// back cycle row (`selectedMenu2 == 0`, the secondary/gamepad cursor) plays
-/// 12 (`:49254`). Those two arms are one `if`/`else if` pair, so at most one
+/// 12 (`:50600`). Those two arms are one `if`/`else if` pair, so at most one
 /// fires. The cycle itself is [`hair_cycle_legacy`]; the Back `if` that sits
 /// below them is independent and lives in [`hair_style_screen_back_cue`].
 /// `row` is the primary `selectedMenu`; `back_cycle` is the
 /// `selectedMenu2 == 0` read.
 pub fn hair_style_screen_cue(row: i32, back_cycle: bool) -> Option<u32> {
     if row == 0 {
-        Some(12) // `:49245` — forward cycle
+        Some(12) // `:50591` — forward cycle
     } else if back_cycle {
-        Some(12) // `:49254` — back cycle (selectedMenu2 == 0)
+        Some(12) // `:50600` — back cycle (selectedMenu2 == 0)
     } else {
         None
     }
 }
 
-/// The menuMode 17 hair-style screen's Back cue (`Main.cs:49261-49266`): the
+/// The menuMode 17 hair-style screen's Back cue (`Main.cs:50607-50612`): the
 /// `if ((selectedMenu == 2) | flag5)` stands below the cycle `if`/`else if`,
 /// so it is independent — `selectedMenu == 2 && selectedMenu2 == 0` plays 12
 /// (see [`hair_style_screen_cue`]) **and** 11 in the same frame, and `flag5`
 /// (the Back shortcut) plays 11 on any row. Returns 11 for the Back row
 /// (`selectedMenu == 2`) or on the `flag5` shortcut, else `None`; the caller
-/// also clears `flag5` and returns to mode 2 (`:49263-49264`).
+/// also clears `flag5` and returns to mode 2 (`:50609-50610`).
 pub fn hair_style_screen_back_cue(row: i32, flag5: bool) -> Option<u32> {
     if row == 2 || flag5 {
-        Some(11) // `:49265` — Back
+        Some(11) // `:50611` — Back
     } else {
         None
     }
 }
 
 /// Both cue sites of the menuMode 17 hair-style screen, in play order
-/// (`Main.cs:49243-49266`): the cycle cue 12 (at most one of the
+/// (`Main.cs:50589-50612`): the cycle cue 12 (at most one of the
 /// `selectedMenu == 0` / `selectedMenu2 == 0` arms) and the independent Back
 /// cue 11. Since the Back `if` is not part of the cycle `else if`, a
 /// `selectedMenu == 2 && selectedMenu2 == 0` frame yields `[Some(12), Some(11)]`
@@ -437,38 +437,38 @@ pub fn hair_style_screen_ticks(row: i32, back_cycle: bool, flag5: bool) -> [Opti
     ]
 }
 
-/// The legacy colour-screen Back rows (`Main.cs:49268-49410`): menuModes
+/// The legacy colour-screen Back rows (`Main.cs:50614-50757`): menuModes
 /// 18/19/21/22/23/24 (the Eyes/Skin/Shirt/Undershirt/Pants/Shoes colour
 /// pickers) each play 11 on Back (`selectedMenu == 2` | flag5) and return
 /// to mode 2 (18/19) or mode 20 (21/22/23/24). The cue is the constant 11
 /// for every one — the census pin (the screens are unwired, superseded by
 /// the 888 HSL menu).
 pub fn colour_screen_back_cue() -> u32 {
-    11 // `:49289`/`:49313`/`:49337`/`:49361`/`:49385`/`:49409`
+    11 // `:50635`/`:50659`/`:50683`/`:50707`/`:50731`/`:50755`
 }
 
 /// The menuMode -7 world-difficulty select's row cues (`Main.cs:
-/// 49473-49538`): the three difficulty rows (Classic/Expert/Master,
-/// `selectedMenu` 2/3/4) set `GameMode` and play 10 (`:49506`/`:49516`/
-/// `:49526`) then open mode 7 (or -71 when `SettingsUnlock_WorldEvil`);
-/// the Back row (`selectedMenu == 5` | flag5) plays 11 (`:49536`) and
+/// 50838-50905`): the three difficulty rows (Classic/Expert/Master,
+/// `selectedMenu` 2/3/4) set `GameMode` and play 10 (`:50871`/`:50881`/
+/// `:50891`) then open mode 7 (or -71 when `SettingsUnlock_WorldEvil`);
+/// the Back row (`selectedMenu == 5` | flag5) plays 11 (`:50901`) and
 /// returns to mode 16. `row` is the C# `selectedMenu`. Returns
 /// `[row_cue, back_cue]` in play order; the Back arm is the last `else if` of
 /// the same chain (`:50868-50903`), so a difficulty row WINS and never
 /// co-fires Back, while any other row with `flag5` plays 11 alone.
 pub fn world_difficulty_row_cue(row: i32, flag5: bool) -> [Option<u32>; 2] {
     match row {
-        2 | 3 | 4 => [Some(10), None], // `:49506`/`:49516`/`:49526`
+        2 | 3 | 4 => [Some(10), None], // `:50871`/`:50881`/`:50891`
         _ if row == 5 || flag5 => [None, Some(11)], // `:50898-50901` — Back
         _ => [None, None],
     }
 }
 
-/// The menuMode -71 world-evil select's row cues (`Main.cs:49541-49584`):
-/// the `num16` walk starts on the non-selectable title row 0 (`:49551-49553`),
+/// The menuMode -71 world-evil select's row cues (`Main.cs:50906-50952`):
+/// the `num16` walk starts on the non-selectable title row 0 (`:50915-50918`),
 /// so the three evil rows (Corruption/Crimson/Random, `WorldGenParam_Evil`
-/// 0/1/-1) are `selectedMenu` 1/2/3 and play 10 (`:49558`/`:49566`/`:49574`)
-/// then open mode 7; the Back row is `selectedMenu` 4 and plays 11 (`:49582`),
+/// 0/1/-1) are `selectedMenu` 1/2/3 and play 10 (`:50923`/`:50931`/`:50939`)
+/// then open mode 7; the Back row is `selectedMenu` 4 and plays 11 (`:50947`),
 /// returning to mode -7. Row 0 is the title and never cues (`None`).
 /// Returns `[row_cue, back_cue]` in play order; the Back `if`
 /// (`:50944`, `(selectedMenu == 4) | flag5`) is independent of the three evil
@@ -597,38 +597,38 @@ pub fn settings_page_row_cue(row: i32, flag5: bool) -> [Option<u32>; 2] {
     [cue, back]
 }
 
-/// `Main.DrawSettingButton`'s hover-enter cue (`Main.cs:45595-45616`): the
-/// pointer entering the label rect plays ONE sound 12 (`:45601`) on the
+/// `Main.DrawSettingButton`'s hover-enter cue (`Main.cs:46767-46847`): the
+/// pointer entering the label rect plays ONE sound 12 (`:46827`) on the
 /// `!mouseOver` edge, then latches `mouseOver = true`; leaving the rect
-/// clears the latch with NO cue (`:45613-45616`). The `IgnoreMouseInterface`
-/// gate (`:45597`) and the `!LocalPlayer.mouseInterface` rect gate
-/// (`:45595`) are the caller's — `allowed` arrives false when either holds.
+/// clears the latch with NO cue (`:46839-46842`). The `IgnoreMouseInterface`
+/// gate (`:46823`) and the `!LocalPlayer.mouseInterface` rect gate
+/// (`:46821`) are the caller's — `allowed` arrives false when either holds.
 /// Returns `Some("Menu_Tick")` on the enter edge only.
 pub fn settings_button_tick(over: bool, was_over: bool, allowed: bool) -> Option<&'static str> {
     if over && allowed && !was_over {
-        Some("Menu_Tick") // `:45601`
+        Some("Menu_Tick") // `:46827`
     } else {
         None
     }
 }
 
 /// `Main.DrawClothesWindow`'s Change/Cancel text-button hover latch
-/// (`Main.cs:44279-44297` / `:44337-44355`): entering the hovered rect plays
-/// sound 12 once (`:44285` / `:44343`, gated on `!npcChatFocusN`), leaving
-/// plays sound 12 once (`:44294` / `:44352`, gated on the latch being set).
+/// (`Main.cs:45434-45452` / `:45492-45510`): entering the hovered rect plays
+/// sound 12 once (`:45440` / `:45498`, gated on `!npcChatFocusN`), leaving
+/// plays sound 12 once (`:45449` / `:45507`, gated on the latch being set).
 /// Both edges cue; the steady states are silent. Returns the number of
 /// `PlaySound(12)` sites hit (0 or 1). The Change arm's hover additionally
-/// requires the dirty flag (`flag2`, `:44279`) and writes
-/// `releaseUseItem = false` (`:44288`) — the caller's.
+/// requires the dirty flag (`flag2`, `:45434`) and writes
+/// `releaseUseItem = false` (`:45443`) — the caller's.
 pub fn clothes_window_text_hover(hovered: bool, latched: bool) -> u32 {
     if hovered {
         if !latched {
-            1 // `:44285` / `:44343`
+            1 // `:45440` / `:45498`
         } else {
             0
         }
     } else if latched {
-        1 // `:44294` / `:44352`
+        1 // `:45449` / `:45507`
     } else {
         0
     }
@@ -687,7 +687,7 @@ mod tests {
 
     #[test]
     fn g22_the_hair_cell_pick_needs_the_strict_rect_and_the_edge() {
-        // :44110's four strict compares + :44114's mouseLeft && release.
+        // :45265's four strict compares + :45269's mouseLeft && release.
         assert!(hair_cell_pick([30.0, 30.0], [20.0, 20.0], 52.0, 52.0, true, true));
         // On the edge is OUT (strict >).
         assert!(!hair_cell_pick([20.0, 30.0], [20.0, 20.0], 52.0, 52.0, true, true));
@@ -695,7 +695,7 @@ mod tests {
         assert!(!hair_cell_pick([30.0, 30.0], [20.0, 20.0], 52.0, 52.0, true, false));
     }
 
-    // ---- clothes window (Main.cs:44140-44200) -----------------------------
+    // ---- clothes window (Main.cs:45295-45356) -----------------------------
 
     #[test]
     fn g22_the_clothes_open_plays_ten_and_the_reopen_cancels_loud() {
@@ -712,7 +712,7 @@ mod tests {
         assert_eq!(save_clothes_window_cue(), 7); // :45352, unconditional
     }
 
-    // ---- builder toggles (Main.cs:47395-47562) ----------------------------
+    // ---- builder toggles (Main.cs:48665-48917) ----------------------------
 
     #[test]
     fn g22_the_binary_builder_slots_flip_zero_one() {
@@ -729,58 +729,58 @@ mod tests {
         for slot in [4, 5, 6, 7, 9] {
             assert_eq!(builder_acc_toggle(slot, 0), Some(1));
             assert_eq!(builder_acc_toggle(slot, 1), Some(2));
-            // :47552's `>= 3` — state 2 increments to 3 then wraps to 0,
+            // :48878's `>= 3` — state 2 increments to 3 then wraps to 0,
             // so the tooltip's "Hidden" (3) is unreachable by clicking.
             assert_eq!(builder_acc_toggle(slot, 2), Some(0));
         }
-        assert_eq!(builder_acc_toggle(11, 0), None); // :47560 continue
+        assert_eq!(builder_acc_toggle(11, 0), None); // :48886 continue
         assert_eq!(builder_acc_toggle(10, 0), None); // no arm
     }
 
     #[test]
     fn g22_the_info_acc_hide_flip_is_a_plain_not() {
-        assert!(info_acc_hide_toggle(false)); // :47203
+        assert!(info_acc_hide_toggle(false)); // :48512
         assert!(!info_acc_hide_toggle(true));
     }
 
-    // ---- settings button hover (Main.cs:45595-45616) ---------------------
+    // ---- settings button hover (Main.cs:46767-46847) ---------------------
 
     #[test]
     fn g22_the_settings_button_ticks_once_on_the_enter_edge() {
-        // :45599-45603: the enter edge plays 12 and latches.
+        // :46825-46830: the enter edge plays 12 and latches.
         assert_eq!(settings_button_tick(true, false, true), Some("Menu_Tick"));
-        // Steady hover: no repeat (:45599's `!mouseOver` gate).
+        // Steady hover: no repeat (:46825's `!mouseOver` gate).
         assert_eq!(settings_button_tick(true, true, true), None);
-        // Leave: the latch clears with NO cue (:45613-45616).
+        // Leave: the latch clears with NO cue (:46839-46842).
         assert_eq!(settings_button_tick(false, true, true), None);
         assert_eq!(settings_button_tick(false, false, true), None);
-        // IgnoreMouseInterface / mouseInterface: no cue (:45595/:45597).
+        // IgnoreMouseInterface / mouseInterface: no cue (:46821/:46823).
         assert_eq!(settings_button_tick(true, false, false), None);
     }
 
-    // ---- clothes-window text hover (Main.cs:44279-44355) -----------------
+    // ---- clothes-window text hover (Main.cs:45434-45510) -----------------
 
     #[test]
     fn g22_the_clothes_text_buttons_tick_both_edges() {
-        // Enter while unlatched: one cue (:44285/:44343).
+        // Enter while unlatched: one cue (:45440/:45498).
         assert_eq!(clothes_window_text_hover(true, false), 1);
         // Steady hover: silent.
         assert_eq!(clothes_window_text_hover(true, true), 0);
-        // Leave while latched: one cue (:44294/:44352).
+        // Leave while latched: one cue (:45449/:45507).
         assert_eq!(clothes_window_text_hover(false, true), 1);
         assert_eq!(clothes_window_text_hover(false, false), 0);
     }
 
     #[test]
     fn g22_the_clothes_clicks_need_the_rect_and_the_press_edge() {
-        // :44537/:44614: rect + mouseLeft + mouseLeftRelease.
+        // :45699/:45776: rect + mouseLeft + mouseLeftRelease.
         assert!(clothes_window_click(true, true, true));
         assert!(!clothes_window_click(false, true, true));
         assert!(!clothes_window_click(true, true, false));
         assert!(!clothes_window_click(true, false, true));
     }
 
-    // ---- char-creation legacy preview (Main.cs:49041-49259) --------------
+    // ---- char-creation legacy preview (Main.cs:50387-50605) --------------
 
     #[test]
     fn g22_the_gender_toggle_splits_case20_and_case1() {
@@ -792,7 +792,7 @@ mod tests {
 
     #[test]
     fn g22_the_legacy_randomize_hair_draws_next51_not_next213() {
-        // :49076 — the legacy pool is 51, NOT the 888 screen's 213.
+        // :50422 — the legacy pool is 51, NOT the 888 screen's 213.
         let mut draws = Vec::new();
         let hair = randomize_hair_legacy(&mut |max| {
             draws.push(max);
@@ -804,7 +804,7 @@ mod tests {
 
     #[test]
     fn g22_rand_color_rejects_until_the_sum_exceeds_150() {
-        // :47876 — three Next(256) per attempt, re-roll while sum <= 150.
+        // :49212 — three Next(256) per attempt, re-roll while sum <= 150.
         let mut rolls = [10, 20, 30, /* sum 60 <= 150: reject */ 100, 100, 100];
         let mut i = 0;
         let mut draws = 0;
@@ -829,43 +829,43 @@ mod tests {
 
     #[test]
     fn g22_the_hair_cycle_wraps_at_the_legacy_51_pool() {
-        // Forward (:49246-49250): increment, wrap at count.
+        // Forward (:50592-50596): increment, wrap at count.
         assert_eq!(hair_cycle_legacy(0, 51, true), 1);
         assert_eq!(hair_cycle_legacy(50, 51, true), 0);
-        // Back (:49255-49258): decrement, wrap to count-1.
+        // Back (:50601-50604): decrement, wrap to count-1.
         assert_eq!(hair_cycle_legacy(1, 51, false), 0);
         assert_eq!(hair_cycle_legacy(0, 51, false), 50);
     }
 
     #[test]
     fn g22_the_clothing_cycle_walks_the_gender_order_and_skips_dlc() {
-        // Male order {0,1,2,3,8,10}: 3 -> 8 (:52435).
+        // Male order {0,1,2,3,8,10}: 3 -> 8 (:53885).
         assert_eq!(cycle_clothing_style(3, true), 8);
-        // 8 -> 10 is invalid (DLC), re-cycle 10 -> 0 (:52400-52403).
+        // 8 -> 10 is invalid (DLC), re-cycle 10 -> 0 (:53849-53852).
         assert_eq!(cycle_clothing_style(8, true), 0);
         // The wrap: the last valid male is 8 (10 skipped), so 8 wraps to 0.
         // Female order {4,5,6,7,9,11}: 7 -> 9.
         assert_eq!(cycle_clothing_style(7, false), 9);
         // 9 -> 11 invalid, re-cycle 11 -> 4.
         assert_eq!(cycle_clothing_style(9, false), 4);
-        // An absent variant starts at index 0 (:52419 num=0), steps to [1].
+        // An absent variant starts at index 0 (:53869 num=0 / :53889 num2=0), steps to [1].
         assert_eq!(cycle_clothing_style(99, true), 1);
     }
 
-    // ---- char-creation row cues (Main.cs:48985-49207) --------------------
+    // ---- char-creation row cues (Main.cs:50331-50566) --------------------
 
     #[test]
     fn g22_the_mode2_rows_cue_ten_twelve_eleven_and_gender_splits() {
-        // The four colour opens play 10 (:48991/:48997/:49003/:49009).
+        // The four colour opens play 10 (:50337/:50343/:50349/:50355).
         for row in 0..4 {
             assert_eq!(char_creation_row_cue(row, false), [Some(10), None]);
         }
         // The gender row is gender-dependent (None here; gender_toggle_cue).
         assert_eq!(char_creation_row_cue(4, false), [None, None]);
-        // Difficulty open 10 (:49070), Create/name 10 (:49119).
+        // Difficulty open 10 (:50416), Create/name 10 (:50465).
         assert_eq!(char_creation_row_cue(5, false), [Some(10), None]);
         assert_eq!(char_creation_row_cue(6, false), [Some(10), None]);
-        // Randomize 12 (:49075), Back 11 (:49114).
+        // Randomize 12 (:50421), Back 11 (:50460).
         assert_eq!(char_creation_row_cue(7, false), [Some(12), None]);
         assert_eq!(char_creation_row_cue(8, false), [None, Some(11)]);
         assert_eq!(char_creation_row_cue(9, false), [None, None]);
@@ -879,7 +879,7 @@ mod tests {
 
     #[test]
     fn g22_the_difficulty_select_is_silent() {
-        // :49154-49168 — the mode-222 block has NO PlaySound.
+        // :50500-50514 — the mode-222 block has NO PlaySound.
         for row in 1..4 {
             assert_eq!(difficulty_select_cue(row), None);
         }
@@ -887,11 +887,11 @@ mod tests {
 
     #[test]
     fn g22_the_mode20_colour_rows_cue_ten_and_the_style_cycle_twelve() {
-        // The four colour opens play 10 (:49176/:49182/:49188/:49195).
+        // The four colour opens play 10 (:50522/:50528/:50534/:50541).
         for row in 0..4 {
             assert_eq!(clothes_colour_row_cue(row, false), [Some(10), None]);
         }
-        // Style cycle 12 (:49205), Back 11 (:49200).
+        // Style cycle 12 (:50551), Back 11 (:50546).
         assert_eq!(clothes_colour_row_cue(4, false), [None, Some(12)]);
         assert_eq!(clothes_colour_row_cue(5, false), [None, Some(11)]);
         assert_eq!(clothes_colour_row_cue(6, false), [None, None]);
@@ -907,12 +907,12 @@ mod tests {
 
     #[test]
     fn g22_the_hair_style_screen_cycles_tick_and_back_closes() {
-        // Forward cycle row 0 plays 12 (:49245).
+        // Forward cycle row 0 plays 12 (:50591).
         assert_eq!(hair_style_screen_cue(0, false), Some(12));
-        // Back cycle (selectedMenu2 == 0) plays 12 (:49254).
+        // Back cycle (selectedMenu2 == 0) plays 12 (:50600).
         assert_eq!(hair_style_screen_cue(1, true), Some(12));
         // Back row 2 plays 11 — from the INDEPENDENT `if (selectedMenu == 2
-        // | flag5)` below the cycle else-if (`:49261-49266`), i.e. the back
+        // | flag5)` below the cycle else-if (`:50607-50612`), i.e. the back
         // cue, not the cycle cue (which is None on row 2).
         assert_eq!(hair_style_screen_cue(2, false), None);
         assert_eq!(hair_style_screen_back_cue(2, false), Some(11));
@@ -928,18 +928,18 @@ mod tests {
 
     #[test]
     fn g22_the_colour_screen_backs_all_close_with_eleven() {
-        // :49289/:49313/:49337/:49361/:49385/:49409 — every colour picker
+        // :50635/:50659/:50683/:50707/:50731/:50755 — every colour picker
         // Back plays 11.
         assert_eq!(colour_screen_back_cue(), 11);
     }
 
     #[test]
     fn g22_the_world_difficulty_rows_cue_ten_and_back_eleven() {
-        // Classic/Expert/Master (rows 2/3/4) play 10 (:49506/:49516/:49526).
+        // Classic/Expert/Master (rows 2/3/4) play 10 (:50871/:50881/:50891).
         for row in 2..5 {
             assert_eq!(world_difficulty_row_cue(row, false), [Some(10), None]);
         }
-        // Back (row 5) plays 11 (:49536).
+        // Back (row 5) plays 11 (:50901).
         assert_eq!(world_difficulty_row_cue(5, false), [None, Some(11)]);
         assert_eq!(world_difficulty_row_cue(0, false), [None, None]);
         // The Back arm is the chain's last `else if` (:50898), so a difficulty
@@ -950,9 +950,9 @@ mod tests {
 
     #[test]
     fn g22_the_world_evil_rows_cue_ten_and_back_eleven() {
-        // `num16` starts on the title row 0 (`:49551-49553`), so the three
+        // `num16` starts on the title row 0 (`:50915-50918`), so the three
         // evil rows are selectedMenu 1/2/3 and play 10
-        // (`:49558`/`:49566`/`:49574`).
+        // (`:50923`/`:50931`/`:50939`).
         for row in 1..4 {
             assert_eq!(
                 world_evil_row_cue(row, false),
@@ -960,7 +960,7 @@ mod tests {
                 "evil row {row}"
             );
         }
-        // Back (row 4) plays 11 (:49582).
+        // Back (row 4) plays 11 (:50947).
         assert_eq!(world_evil_row_cue(4, false), [None, Some(11)]);
         assert_eq!(
             world_evil_row_cue(0, false),

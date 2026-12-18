@@ -833,12 +833,14 @@ fn hop_velocity(world: &World, npc: &mut Npc, w: f32, h: f32) -> Option<f32> {
         apply_hop_flags(npc, flag27, flag28);
         return None;
     } else if npc.y + h - row as f32 * 16.0 > 20.0
-        && solid(col, row)
+        && worldgen_solid(col, row)
         && !world
             .tile(col, row)
             .is_some_and(|t| matches!(t.slope(), 1 | 2))
     {
-        // `:54760` — the sunken-floor hop: -4.4f.
+        // `:54756` — the sunken-floor hop: -4.4f. `Main.tileSolid[...]` is the
+        // `worldgen_solid` predicate (a platform / solid-top tile counts; the
+        // C# only excludes `topSlope()` tiles, not `tileSolidTop`).
         if !crate::npc_ai_town::solid_tiles_versatile(world, col - dir * 2, col, row - 3, row - 1) {
             return Some(-4.4);
         }
@@ -1309,6 +1311,48 @@ mod tests {
         assert_eq!(n.facing, -1, "flag27 flips direction");
         assert_eq!(n.vx, -0.5, "flag27 negates velocity.X");
         assert_eq!(n.ai[0], 1.0, "no state-8 standoff without flag17");
+    }
+
+    /// c1056 — the sunken-floor (tier-3) probe uses `Main.tileSolid`
+    /// (`NPC.cs:54756`), which includes solid-top tiles (platforms) and only
+    /// rejects `topSlope()` tiles. A platform at the probe cell must pass the
+    /// tier-3 gate and take the -4.4f hop; the old `solid(col, row)` predicate
+    /// excluded `tileSolidTop` and missed the hop.
+    #[test]
+    fn c1056_sunken_floor_hop_accepts_a_platform_probe() {
+        let mut w = ground();
+        let (cw, ch) = NpcKind::Squirrel.size();
+        let dir = 1;
+        // y + h - row*16 = 24 > 20 opens the sunken-floor arm
+        // (row = floor((y + h - 16) / 16) = 40).
+        let mut n = Npc::new(
+            NpcKind::Squirrel,
+            100.0 * TILE_PX,
+            40.0 * TILE_PX - ch + 24.0,
+            dir,
+            0.0,
+        );
+        n.facing = dir;
+        n.vx = 0.5;
+        n.vy = 0.0;
+        n.ai[0] = 1.0;
+        let col = ((n.x + cw * 0.5 + 15.0 * dir as f32) / 16.0) as i32;
+        let row = ((n.y + ch - 16.0) / 16.0) as i32;
+        assert!(n.y + ch - row as f32 * 16.0 > 20.0, "tier-3 height gate");
+        // The probe cell is a platform (tile 19): `Main.tileSolid[19]` is true
+        // (`Main.cs:8179`), so the C# tier-3 condition passes even though the
+        // `Collision`-solid predicate (which drops `tileSolidTop`) rejects it.
+        let i = w.index(col as usize, row as usize);
+        w.tiles[i] = Tile {
+            kind: 19,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        assert_eq!(
+            hop_velocity(&w, &mut n, cw, ch),
+            Some(-4.4),
+            "the platform probe takes the sunken-floor hop"
+        );
     }
 
     /// F102 c1053 — the idle arm decrements `localAI[3]` at its head while
