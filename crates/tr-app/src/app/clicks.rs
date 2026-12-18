@@ -1450,6 +1450,11 @@ impl App {
         let can_take = held.count == 0
             || (crate::bank::can_stack(&held, &target)
                 && held.count < registry::max_stack(target.kind));
+        let vs = if context == 1 {
+            crate::inv::coin_slot_index(k)
+        } else {
+            crate::inv::ammo_slot_index(k)
+        } as i32;
         if left {
             // `PickItemMovementAction`: a refused move never runs, and the
             // held stack stays on the cursor (the C# `result == -1` falls to
@@ -1473,7 +1478,7 @@ impl App {
             // 1 || inv[slot].IsAir` (`:1678-1681`) — there is NO place-one /
             // merge-one branch (the old right-edge carry was an invention,
             // research/20 §5).
-            target = self.right_click_split(target);
+            target = self.right_click_split(target, context, vs);
         }
         if context == 1 {
             self.equip.coins[k] = target;
@@ -1483,11 +1488,6 @@ impl App {
         // `CoinSlot.ForceSlotState(slot, context, inv[slot])` — the transfer
         // tails' rank reset (`ItemSlot.cs:1016`, S1-H-9); the row's vanilla
         // index rides `coin_slot_index`/`ammo_slot_index`.
-        let vs = if context == 1 {
-            crate::inv::coin_slot_index(k)
-        } else {
-            crate::inv::ammo_slot_index(k)
-        } as i32;
         self.coin_slot
             .force_slot_state(vs, context, target.kind, target.count);
     }
@@ -1686,7 +1686,7 @@ impl App {
                 || (can_stack && held.count < registry::max_stack(target.kind));
             if can_take {
                 let before_count = target.count;
-                target = self.right_click_split(target);
+                target = self.right_click_split(target, context, idx as i32);
                 // `PickupItemIntoMouse` (`:1721-1724`): an emptied slot is
                 // `new Item()` — its favorited (loadout-share) flag clears.
                 if before_count > 0 && target.count == 0 {
@@ -2688,10 +2688,15 @@ impl App {
                     .seeds
                     .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
         };
-        let in_range = craft::chests_in_range(
+        // `Recipe.CollectItemsFromChests` (`Recipe.cs:375-401`) /
+        // `NearbyChests.GetBanksInRangeOf` (`NearbyChests.cs:33-91`): the
+        // live projectile slots feed the container-bank arm (Money Trough /
+        // Chester -> -2, Void Lens -> -5), c0585.
+        let in_range = craft::chests_in_range_with_projectiles(
             &self.world,
             player,
             &self.world_chests,
+            self.projectiles.slots(),
             self.settings.craft_from_nearby_chests,
             crate::chest::use_void_bag(self),
         );
@@ -2762,12 +2767,12 @@ impl App {
             // `NewCraftingUI.cs:511` — the craft slot acts on the SELECTED
             // recipe-table entry (`SelectedEntry`), not on a raw-list
             // position; a raw position can retarget another recipe when the
-            // available list shifts (a13-click-02-3).
-            let Some(idx) = self.selected_recipe.or_else(|| {
-                usize::try_from(self.focus_recipe)
-                    .ok()
-                    .and_then(|p| raw_available.get(p).copied())
-            }) else {
+            // available list shifts (a13-click-02-3). `DrawChildren`
+            // (`:451-452`) draws the slot only for `_hoveredEntry ??
+            // SelectedEntry`: with no selection the slot is inert — there is
+            // no `availableRecipe[focusRecipe]` fallback in the C#
+            // (`OnActivate` `:910` seeds the selection once, c0083).
+            let Some(idx) = self.selected_recipe else {
                 return true;
             };
             let focus_pos = ui::crafting_grid::available_position(&raw_available, idx);
@@ -2822,16 +2827,11 @@ impl App {
         // context == 41)` — the cell is focused only while the SELECTED
         // recipe-table index matches it; raw available positions are not the
         // index space (a list shift can move another recipe onto the old
-        // `focusRecipe` position). With no selection yet, fall back to the
-        // `OnActivate` derivation `availableRecipe[focusRecipe]` (`:910`).
+        // `focusRecipe` position). A null selection compares unequal (`int?`
+        // null != int is true), so it takes the select arm like any other
+        // unfocused cell — no `availableRecipe[focusRecipe]` fallback (c0083).
         let available_now = available.contains(&idx);
-        let focused = match self.selected_recipe {
-            Some(sel) => sel == idx,
-            None => usize::try_from(self.focus_recipe)
-                .ok()
-                .and_then(|p| raw_available.get(p).copied())
-                == Some(idx),
-        };
+        let focused = self.selected_recipe == Some(idx);
         // `if (!entry.Available | flag)` (`:508`): an unavailable or
         // unfocused entry takes the select arm — the press selects it only
         // when it was unfocused (`(!HoverOverrideClick & flag)`, `:510`),
@@ -2989,10 +2989,11 @@ impl App {
                     .seeds
                     .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
         };
-        let in_range = craft::chests_in_range(
+        let in_range = craft::chests_in_range_with_projectiles(
             &self.world,
             player,
             &self.world_chests,
+            self.projectiles.slots(),
             self.settings.craft_from_nearby_chests,
             crate::chest::use_void_bag(self),
         );
@@ -3319,7 +3320,9 @@ impl App {
                     }
                 }
                 ui::bestiary_screen::OptionsGrid::Filtering => {
-                    if let Some(i) = ui::bestiary_screen::filter_at_cursor(screen, mouse, &self.bestiary) {
+                    if let Some(i) =
+                        ui::bestiary_screen::filter_at_cursor_cached(screen, mouse, &self.bestiary_ui)
+                    {
                         self.audio.play_menu("Menu_Tick");
                         self.bestiary_ui.click_filter_option(i, &self.bestiary, screen);
                         self.deselect_bestiary_entry();
@@ -5561,8 +5564,12 @@ impl App {
                 } else if can_take {
                     // `RightClick`'s pickup block (`ItemSlot.cs:1700-1713`):
                     // the paced one-per-transfer `PickupItemIntoMouse` split.
-                    target = self.right_click_split(target);
-                    // `PickupItemIntoMouse`'s tail (`ItemSlot.cs:1747`):
+                    target = self.right_click_split(
+                        target,
+                        if bi == 3 { 32 } else { 4 },
+                        bank_idx as i32,
+                    );
+                    // `PickupItemIntoMouse`'s tail (`ItemSlot.cs:1725`):
                     // `CoinSlot.ForceSlotState(slot, context, inv[slot])`.
                     // The bank contexts are 4 (-2..-4) and 32 (void vault).
                     self.coin_slot.force_slot_state(
@@ -6064,7 +6071,7 @@ impl App {
             // returns before the paced one-per-transfer
             // `PickupItemIntoMouse` split (held-repeat included); the
             // `ForceSlotState` tail (`:1725`) runs per actual pickup only.
-            self.inventory[slot] = self.right_click_split(target);
+            self.inventory[slot] = self.right_click_split(target, 0, slot as i32);
             self.coin_slot.force_slot_state(
                 slot as i32,
                 0,
@@ -7525,12 +7532,18 @@ impl App {
     fn chest_slot_click(&mut self, abs: usize, left: bool, right_held: bool) {
         let chest_idx = self.open_container() as usize;
         if left && self.cursor_override == CURSOR_FROM_CHEST {
-            // `OverrideLeftClick`'s cursor-8 arm (`ItemSlot.cs:800-812`):
-            // `inv[slot] = player.GetItem(inv[slot], QuickTransferFromSlot)`;
-            // consumes the click (the action-0 movement does not run).
+            // `OverrideLeftClick`'s cursor-8 arm (`ItemSlot.cs:772-784`):
+            // `inv[slot] = player.GetItem(inv[slot], QuickTransferFromSlot)`
+            // (`:775`); consumes the click (the action-0 movement does not run).
             chest::quick_transfer_from_slot(self, abs);
-            // `:808` — the ctx-3 shift-take's `32` (world chests only).
+            // `:778-781` — the ctx-3 shift-take's `32` (world chests only).
             self.send_chest_item(chest_idx as i32, abs);
+            // `:782` — `CoinSlot.ForceSlotState(slot, context, inv[slot])` on
+            // the post-transfer cell (also a reset when the take drained it).
+            let remaining =
+                chest::chest_slot(&self.world_chests, chest_idx, abs).unwrap_or(EMPTY_SLOT);
+            self.coin_slot
+                .force_slot_state(abs as i32, 3, remaining.kind, remaining.count);
             return;
         }
         // `OverrideLeftClick`'s cursor-6/10 arms (`ItemSlot.cs:731-748` /
@@ -7722,30 +7735,59 @@ impl App {
         true
     }
 
-    /// `ItemSlot.RightClick`'s pickup block (`ItemSlot.cs:1700-1713`): the
-    /// `stackSplit > 1` gate, then `superFastStack + 1` one-item
-    /// `PickupItemIntoMouse` transfers, sound 12 (`:1710`) and
-    /// `RefreshStackSplitCooldown` (`:1774-1784`) after each. Returns the
-    /// (possibly drained) slot so the caller can write it back to its
-    /// container. The ctx-0/3 `SwapEquip` ladder (`:1685-1697`) and the
-    /// `HasItemSwap` cycle (`:1668-1675`) run in the callers BEFORE this split
-    /// (S1-P-i48); the OpenableBag arm (`:1660-1667`) opens the container
-    /// in the callers BEFORE this split (W4-f35 — every bag kind).
-    fn right_click_split(&mut self, mut slot: ItemSlot) -> ItemSlot {
+    /// `ItemSlot.RightClick`'s pickup block (`ItemSlot.cs:1678-1691`,
+    /// `PickupItemIntoMouse` `:1695-1750`): the `stackSplit > 1` gate, then
+    /// `superFastStack + 1` one-item `PickupItemIntoMouse` transfers, sound 12
+    /// (`:1688`) and `RefreshStackSplitCooldown` (`:1752-1762`) after each.
+    /// `PickupItemIntoMouse` also runs its two
+    /// tails inside EVERY iteration: `CoinSlot.ForceSlotState(slot, context,
+    /// inv[slot])` (`:1725`) and — for the ctx-3 world chest — the client
+    /// `NetMessage.SendData(32)` (`:1726-1729`), which reads the
+    /// already-decremented cell. `context`/`slot_idx` are the C# `context`
+    /// and `slot` arguments. Returns the (possibly drained) slot so the caller
+    /// can write it back to its container. The ctx-0/3 `SwapEquip` ladder
+    /// (`:1663-1676`) and the `HasItemSwap` cycle (`:1646-1653`) run in the
+    /// callers BEFORE this split (S1-P-i48); the OpenableBag arm
+    /// (`:1638-1645`) opens the container in the callers BEFORE this split
+    /// (W4-f35 — every bag kind).
+    fn right_click_split(&mut self, mut slot: ItemSlot, context: i32, slot_idx: i32) -> ItemSlot {
         if self.stack_split > 1 || slot.kind == 0 || slot.count == 0 {
-            return slot; // `:1700`
+            return slot; // `:1678-1681` (`stackSplit > 1 || inv[slot].IsAir`)
         }
-        let transfers = self.super_fast_stack + 1; // `:1704`
+        // The ctx-3 slot IS the chest cell in `ItemSlot.Handle` (`inv` =
+        // `Main.chest[player.chest].item`), so each pickup's store write must
+        // land before its `SendData(32)` reads the cell back (`NetMessage.cs:
+        // 864-877`).
+        let chest_idx = if context == 3 { self.open_container() } else { -1 };
+        let transfers = self.super_fast_stack + 1; // `:1682`
         for _ in 0..transfers {
             if !self.pickup_one_into_mouse(&mut slot) {
-                break; // `:1707` refuses
+                break; // the `:1685` condition refuses (air/alien/full cursor)
             }
-            self.audio.play_menu("Menu_Tick"); // `:1710` — `SoundEngine.PlaySound(12)`
-            // `RefreshStackSplitCooldown` (`:1774-1784`).
+            if chest_idx >= 0 {
+                chest::set_chest_slot(
+                    &mut self.world_chests,
+                    chest_idx as usize,
+                    slot_idx as usize,
+                    slot,
+                );
+            }
+            // `PickupItemIntoMouse` (`:1725`): `CoinSlot.ForceSlotState(slot,
+            // context, inv[slot])` after EVERY pickup — on a drained cell this
+            // resets the rank to air (0, 0).
+            self.coin_slot
+                .force_slot_state(slot_idx, context, slot.kind, slot.count);
+            if context == 3 && chest_idx >= 0 {
+                // `:1726-1729`: the ctx-3 client's `32` per pickup
+                // (`NetMessage.SendData(32, ..., player.chest, slot)`).
+                self.send_chest_item(chest_idx, slot_idx as usize);
+            }
+            self.audio.play_menu("Menu_Tick"); // `:1688` — `SoundEngine.PlaySound(12)`
+            // `RefreshStackSplitCooldown` (`:1752-1762`).
             self.stack_split = if self.stack_split == 0 {
-                30 // `:1778`
+                30 // `:1756`
             } else {
-                self.stack_delay // `:1782`
+                self.stack_delay // `:1760`
             };
             if slot.count == 0 {
                 break;
@@ -7755,25 +7797,22 @@ impl App {
     }
 
     /// `ItemSlot.RightClick`'s stack-split for context 3 (`ItemSlot.cs:
-    /// 1636-1715`) — the ctx-3 chest cell rides the shared paced
-    /// one-per-transfer split (`right_click_split`).
+    /// 1678-1691` + `PickupItemIntoMouse` `:1695-1750`) — the ctx-3 chest
+    /// cell rides the shared paced one-per-transfer split (`right_click_split`
+    /// writes the cell back and fires `ForceSlotState` + the client `32` per
+    /// pickup, `:1725-1729`).
     fn chest_slot_stack_split(&mut self, abs: usize) {
         if self.stack_split > 1 {
-            return; // `:1700`
+            return; // `:1678`
         }
         let chest_idx = self.open_container() as usize;
         let Some(s) = chest::chest_slot(&self.world_chests, chest_idx, abs) else {
             return;
         };
         if s.kind == 0 || s.count == 0 {
-            return; // `:1700`'s `inv[slot].IsAir` — no write, no resize
+            return; // `:1678`'s `inv[slot].IsAir` — no write, no resize
         }
-        let s = self.right_click_split(s);
-        chest::set_chest_slot(&mut self.world_chests, chest_idx, abs, s);
-        self.coin_slot
-            .force_slot_state(abs as i32, 3, s.kind, s.count);
-        // `:1750` — the ctx-3 right-click split's `32` (W4-c28).
-        self.send_chest_item(chest_idx as i32, abs);
+        let _ = self.right_click_split(s, 3, abs as i32);
     }
 
     /// menuMode 12 row 2's Host & Play entry (`Main.cs:50719-50725`):
@@ -9612,7 +9651,7 @@ mod tests {
 
     /// The split honours the cursor's room and kind: a full same-kind cursor,
     /// an alien cursor or a drained slot transfers nothing
-    /// (`ItemSlot.cs:1707`).
+    /// (`ItemSlot.cs:1685-1687`).
     #[test]
     fn right_click_split_respects_the_cursor_room_and_kind() {
         // A full cursor of the same kind cannot take more.
@@ -9631,6 +9670,71 @@ mod tests {
         app.handle_chest_clicks();
         assert_eq!(app.mouse_item.kind, 3);
         assert_eq!(chest::chest_slot(&app.world_chests, 0, 0), Some(slot(9, 5)));
+    }
+
+    /// c0079 (`13/a13-022`) — `PickupItemIntoMouse` runs
+    /// `CoinSlot.ForceSlotState(slot, context, inv[slot])` (`ItemSlot.cs:
+    /// 1725`) and the ctx-3 client `NetMessage.SendData(32)` (`:1726-1729`)
+    /// INSIDE every split iteration, so a refused pickup leaves the coin-slot
+    /// rank untouched and a successful one resets it to the post-pickup cell.
+    #[test]
+    fn c0079_chest_stack_split_forces_the_slot_state_per_pickup_only() {
+        // A full cursor refuses every iteration: `PickupItemIntoMouse` never
+        // runs, so no `ForceSlotState` resets the seeded rank.
+        let mut app = chest_app(vec![slot(9, 5)]);
+        app.mouse_pos = CHEST_SLOT_0;
+        app.mouse_item = slot(9, 9999);
+        app.place_down = true;
+        app.ui_right_press = true;
+        app.coin_slot.force_slot_state(0, 3, 72, 99);
+        app.handle_chest_clicks();
+        assert_eq!(chest::chest_slot(&app.world_chests, 0, 0), Some(slot(9, 5)));
+        assert_eq!(
+            app.coin_slot.entry_rank(0, 3),
+            (72, 99),
+            "a refused split never ForceSlotState'd the cell"
+        );
+        // A successful split: `superFastStack + 1` = 2 pickups, each forcing
+        // the rank; the final rank follows the post-pickup cell (9, 3).
+        let mut app = chest_app(vec![slot(9, 5)]);
+        app.mouse_pos = CHEST_SLOT_0;
+        app.place_down = true;
+        app.ui_right_press = true;
+        app.super_fast_stack = 1;
+        app.coin_slot.force_slot_state(0, 3, 72, 99);
+        app.handle_chest_clicks();
+        assert_eq!(app.mouse_item, slot(9, 2));
+        assert_eq!(chest::chest_slot(&app.world_chests, 0, 0), Some(slot(9, 3)));
+        assert_eq!(
+            app.coin_slot.entry_rank(0, 3),
+            (9, 3),
+            "the last pickup's ForceSlotState (`ItemSlot.cs:1725`)"
+        );
+    }
+
+    /// c0078 (`13/a13-021`) — the cursor-8 shift-take from a chest closes with
+    /// `CoinSlot.ForceSlotState(slot, context, inv[slot])` (`ItemSlot.cs:
+    /// 772-784`, `:782`); the post-transfer chest cell resets the ctx-3 rank.
+    #[test]
+    fn c0078_shift_transfer_from_chest_resets_the_coin_slot_state() {
+        let mut app = chest_app(vec![slot(9, 5)]);
+        app.mouse_pos = CHEST_SLOT_0;
+        app.keys.insert(KeyCode::ShiftLeft);
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, CURSOR_FROM_CHEST);
+        app.coin_slot.force_slot_state(0, 3, 72, 99);
+        app.ui_left_press = true;
+        app.handle_chest_clicks();
+        assert_eq!(
+            chest::chest_slot(&app.world_chests, 0, 0),
+            Some(EMPTY_SLOT),
+            "the shift-take drained the cell into the empty inventory"
+        );
+        assert_eq!(
+            app.coin_slot.entry_rank(0, 3),
+            (0, 0),
+            "the cursor-8 arm's ForceSlotState tail (`ItemSlot.cs:782`)"
+        );
     }
 
     /// DW-2.1 — the ctx-3 left-click take carries the chest slot's prefix
@@ -13084,7 +13188,21 @@ mod s1_h_7_tests {
             None,
             None,
         );
-        app.focus_recipe = raw.iter().position(|&r| craft::RECIPES[r].create.0 == 8).unwrap() as i32;
+        let torch_pos = raw
+            .iter()
+            .position(|&r| craft::RECIPES[r].create.0 == 8)
+            .unwrap();
+        app.focus_recipe = torch_pos as i32;
+        // c0083: the detail craft slot acts on `SelectedEntry`
+        // (`NewCraftingUI.cs:451-452`/`:511`), seeded by `OnActivate` from
+        // `availableRecipe[focusRecipe]` (`:910`) — not on a raw-list
+        // position fallback. Assert the selection the arm consumes.
+        app.selected_recipe = Some(raw[torch_pos]);
+        assert_eq!(
+            app.selected_recipe,
+            Some(raw[torch_pos]),
+            "the craft slot needs a selection"
+        );
         app.mouse_pos = Vec2::new(l.detail[0] + 20.0, l.detail[1] + 20.0);
         app.stack_split = 0;
         app.prevent_craft_click = false;
@@ -13094,12 +13212,65 @@ mod s1_h_7_tests {
         assert!(app.handle_crafting_clicks(), "the craft slot click is consumed");
         assert!(
             app.inventory.iter().any(|s| s.kind == 8),
-            "the craft slot crafted the focused torch"
+            "the craft slot crafted the selected torch"
         );
         ui::crafting::clear_search();
         ui::crafting::set_search_focused(false);
         app.journey.search.clear();
         app.journey.search_writing = false;
+    }
+
+    /// c0083 (`13/a13-012`) — `NewCraftingUI.DrawChildren` draws the detail
+    /// craft slot only for `_hoveredEntry ?? SelectedEntry`
+    /// (`NewCraftingUI.cs:451-452`): with no selected recipe the slot is
+    /// inert even while `Main.focusRecipe` names an available row. The raw
+    /// `availableRecipe[focusRecipe]` fallback was port-only.
+    #[test]
+    fn the_detail_craft_slot_is_inert_without_a_selected_recipe() {
+        let mut app = craft_app();
+        app.inventory[0] = crate::item::ItemSlot {
+            kind: 9,
+            name: "Wood",
+            count: 30,
+            prefix: 0,
+        };
+        app.inventory[1] = crate::item::ItemSlot {
+            kind: 23,
+            name: "Gel",
+            count: 30,
+            prefix: 0,
+        };
+        ui::crafting::clear_search();
+        ui::crafting::set_search_focused(false);
+        // Settle `OnActivate`, then drop the selection (`OnDeactivate` left
+        // `_selectedRecipeIndex` null) while `focusRecipe` still names the row.
+        app.mouse_pos = Vec2::new(-100.0, -100.0);
+        app.mine_down = false;
+        app.ui_left_press = false;
+        app.handle_crafting_clicks();
+        let raw = raw_available_now(&app);
+        let torch_pos = raw
+            .iter()
+            .position(|&r| craft::RECIPES[r].create.0 == 8)
+            .expect("the torch recipe is available");
+        app.focus_recipe = torch_pos as i32;
+        app.selected_recipe = None;
+        let (sw, sh) = app.screen_size();
+        let l = ui::crafting::layout(Vec2::new(sw, sh), 0.0, false);
+        app.mouse_pos = Vec2::new(l.detail[0] + 20.0, l.detail[1] + 20.0);
+        app.stack_split = 0;
+        app.prevent_craft_click = false;
+        app.current_recipe_being_crafted = -1;
+        app.ui_left_press = true;
+        app.mine_down = true;
+        assert!(app.handle_crafting_clicks(), "the panel press is consumed");
+        assert!(
+            !app.inventory.iter().any(|s| s.kind == 8),
+            "no selection: the detail slot never crafts through focusRecipe"
+        );
+        assert_eq!(app.selected_recipe, None);
+        ui::crafting::clear_search();
+        ui::crafting::set_search_focused(false);
     }
 
     #[test]
@@ -13272,85 +13443,31 @@ mod s1_h_7_tests {
         Vec2::new(b[0] + 20.0, b[1] + 20.0)
     }
 
-    /// W4-f23 doc-sweep: the refocus-on-craft wiring — after a craft drains
-    /// the ingredients, the draw-path rebuild (`frame/draw.rs`'s
-    /// `try_refocusing_recipe` call, `Recipe.cs:232-233`/`:257`) moves the
-    /// focus off the vanished recipe onto the last row. The witness runs
-    /// the same capture + refocus sequence the draw path runs.
+    /// c0084 (`13/a13-013`) — the refocus-on-craft wiring lives in the draw
+    /// rebuild (`Recipe.UpdateRecipeList`, `Recipe.cs:230-259`): the frame
+    /// captures `oldRecipe` from the previous `availableRecipe` snapshot
+    /// (`:232-233`), rebuilds the list and calls `TryRefocusingRecipe(oldRecipe)`
+    /// (`:238`/`:257`, helper `:477-495`). The port's draw region runs that
+    /// wiring inside its GPU/renderer block (`frame/draw.rs`), which a headless
+    /// test cannot enter, and the pure refocus helper is already unit-tested
+    /// in `craft.rs`. The former witness hand-copied `craft_last_available`
+    /// and called the helper directly (tautological, c0084); this pin keeps
+    /// the real draw wiring in place by shape instead.
     #[test]
-    fn crafting_the_last_ingredients_refocuses_to_the_last_row() {
-        let mut app = craft_app();
-        // Exactly one torch craft's worth: 1 wood + 1 gel.
-        app.inventory[0] = crate::item::ItemSlot {
-            kind: 9,
-            name: "Wood",
-            count: 1,
-            prefix: 0,
-        };
-        app.inventory[1] = crate::item::ItemSlot {
-            kind: 23,
-            name: "Gel",
-            count: 1,
-            prefix: 0,
-        };
-        let adj = craft::scan_adjacent(&app.world, app.player.as_ref().unwrap(), (5, 3));
-        let zones = craft::Zones::default();
-        let in_range = craft::chests_in_range(
-            &app.world,
-            app.player.as_ref().unwrap(),
-            &app.world_chests,
-            false,
-            false,
-        );
-        let before = craft::available(
-            &app.inventory,
-            &app.equip,
-            &app.world_chests,
-            &app.player.as_ref().unwrap().banks,
-            &in_range,
-            &adj,
-            &zones,
-            None,
-            None,
-        );
-        let torch_pos = before
-            .iter()
-            .position(|&r| craft::RECIPES[r].create.0 == 8)
-            .expect("the torch recipe is available");
-        // The draw path's snapshot + focus before the craft.
-        app.craft_last_available = before.clone();
-        app.focus_recipe = torch_pos as i32;
-        // Craft the torch (the focused click).
-        app.mouse_pos = torch_mouse(&app);
-        app.ui_left_press = true;
-        app.mine_down = true;
-        assert!(app.handle_crafting_clicks());
-        assert!(app.inventory.iter().any(|s| s.kind == 8), "the craft ran");
-        // The next frame's rebuild: the torch left the list (no gel/wood
-        // left), the refocus tail captures the OLD recipe from the
-        // snapshot and pins the focus to the new last row.
-        let after = craft::available(
-            &app.inventory,
-            &app.equip,
-            &app.world_chests,
-            &app.player.as_ref().unwrap().banks,
-            &in_range,
-            &adj,
-            &zones,
-            None,
-            None,
-        );
+    fn the_draw_rebuild_wires_the_refocus_tail() {
+        let draw = include_str!("frame/draw.rs");
+        let old = draw
+            .find(".craft_last_available")
+            .expect("the draw captures oldRecipe from the craft snapshot");
+        let focus = draw
+            .find("self.focus_recipe = craft::try_refocusing_recipe(")
+            .expect("the draw refocuses with TryRefocusingRecipe");
+        let snapshot = draw
+            .find("self.craft_last_available = craft_available.clone();")
+            .expect("the draw stores the rebuilt availableRecipe snapshot");
         assert!(
-            !after.contains(&before[torch_pos]),
-            "the torch recipe vanished with its ingredients"
-        );
-        let old_recipe = app.craft_last_available[app.focus_recipe as usize];
-        app.focus_recipe =
-            craft::try_refocusing_recipe(&after, old_recipe, app.focus_recipe);
-        assert_eq!(
-            app.focus_recipe,
-            (after.len() as i32 - 1).max(0),
-            "the focus rides the last row (`Recipe.cs:487-494`)"
+            old < focus && focus < snapshot,
+            "Recipe.cs:232-233 -> :238/:257 -> the snapshot update"
         );
     }
 
