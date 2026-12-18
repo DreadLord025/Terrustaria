@@ -32,10 +32,15 @@
 //!   the pylon dust is gated on `_isActiveAndNotPaused` =
 //!   `!WorldUpdateStepper.DrawnThisUpdate` (`FocusHelper.cs:27`,
 //!   `TileDrawing.cs:469,8670`),
-//! * `Main.tileFrameCounter[597]/[491]` (`Main.cs:19284-19287`/`:19227-19230`,
-//!   `AnimateTiles`' wrap-at-64/40 counters) are stood in by
-//!   `game_update_count % 64` / `% 40` — the animator is unported
-//!   (`drawdata.rs`'s `tile_frame ≡ 0` note), the cadence and wrap match,
+//! * `Main.tileFrameCounter[597]/[491]` (`Main.cs:19564-19567`/`:19507-19510`,
+//!   `AnimateTiles`' wrap-at-64/40 counters; bumped pre-gate every 60 Hz tick
+//!   like `Main.cs:17425`) are carried raw in
+//!   `SpecialEnv::{pylon_counter, lens_counter}`. The ported animator is
+//!   `TileAnimator::tile_frame_counter` (`tr_core::drawdata_anim.rs`), ticked
+//!   by `App::animate_tiles_phase` even while paused; the caller
+//!   (`app/frame/draw.rs`) must feed those raw values — the old
+//!   `game_update_count % 64` / `% 40` stand-in froze with the world-step
+//!   gate and rotated the lens by `65536 % 40 = 16` at boot,
 //! * the smart-cursor selection glow arms read `selection_mode` off the
 //!   smart-interact highlight area (`Main.InSmartCursorHighlightArea`,
 //!   `TileDrawing.cs:8687-8695`/`:8721-8729`) — the W4-g86 follow-up wired
@@ -65,16 +70,18 @@ pub(crate) struct SpecialSprite {
 pub(crate) struct SpecialEnv {
     /// `Main.GlobalTimeWrappedHourly` (`anim_time % 3600`).
     pub global_time: f32,
-    /// `Main.tileFrameCounter[597]` stand-in (`Main.cs:19284-19287`).
+    /// Raw `Main.tileFrameCounter[597]` (`Main.cs:19564-19567`, wrap 64; the
+    /// ported `TileAnimator::tile_frame_counter[597]`, 0..=63).
     pub pylon_counter: u32,
-    /// `Main.tileFrameCounter[491]` stand-in (`Main.cs:19227-19230`).
+    /// Raw `Main.tileFrameCounter[491]` (`Main.cs:19507-19510`, wrap 40; the
+    /// ported `TileAnimator::tile_frame_counter[491]`, 0..=39).
     pub lens_counter: u32,
-    /// `TileDrawing._shouldShowInvisibleBlocks` (`TileDrawing.cs:379`).
+    /// `TileDrawing._shouldShowInvisibleBlocks` (`TileDrawing.cs:384`).
     pub show_invisible: bool,
 }
 
 /// The frame pixel sizes of the three sheets (`Utils.Frame`,
-/// `Utils.cs:1344-1349`: `Width / horizontalFrames`, `Height /
+/// `Utils.cs:1381-1386`: `Width / horizontalFrames`, `Height /
 /// verticalFrames`). The wrapper derives them from the atlas; the tests pin
 /// them so the collectors stay GPU-free.
 #[derive(Clone, Copy)]
@@ -136,7 +143,7 @@ fn tint(c: [u8; 4]) -> [f32; 4] {
     ]
 }
 
-/// `Colors.GetSelectionGlowColor` (`Colors.cs:89-92`): the smart-cursor
+/// `Colors.GetSelectionGlowColor` (`Colors.cs:127-130`): the smart-cursor
 /// highlight tint — integer thirds/halves of the average tile lighting.
 pub(crate) fn selection_glow_color(selected: bool, avg: i32) -> [f32; 4] {
     let a = avg as f32 / 255.0;
@@ -177,7 +184,7 @@ fn rotation_vector(f: f32) -> [f32; 2] {
 }
 
 /// The classification-switch gate for the three families
-/// (`TileDrawing.cs:695-712`).
+/// (`TileDrawing.cs:700-717`).
 #[inline]
 fn special_kind(tile: &tr_core::Tile) -> Option<u16> {
     if !tile.active() {
@@ -216,7 +223,8 @@ pub(crate) fn pylon_sprites(
         return Vec::new();
     }
     let num3 = tile.frame_x as i32 / 54;
-    // `:8661`: `frameY = (tileFrameCounter[597] + p.X + p.Y) % 64 / 8`.
+    // `TileDrawing.cs:8847`: `frameY = (Main.tileFrameCounter[597] + p.X + p.Y) % 64 / 8`;
+    // the raw counter is 0..63 and p.X/p.Y are non-negative, so `rem_euclid` == C# `%`.
     let frame_y = ((env.pylon_counter as i32 + x + y).rem_euclid(64)) / 8;
     let (fw, fh) = (sizes.pylon[0], sizes.pylon[1]);
     // `value.Frame(14, 8, 3 + num3, frameY)` (`:8662`); the selection mask is
@@ -594,7 +602,7 @@ fn pylon_dust_box(
     let bob = (env.global_time * (std::f32::consts::PI * 2.0) / 5.0).sin();
     let base = to_world(x, y, 24.0, 64.0);
     let center = Vec2::new(base[0], base[1] - 40.0 + bob * 4.0);
-    // `Utils.CenteredRectangle` (`Utils.cs:947-950`): the truncating ints.
+    // `Utils.CenteredRectangle` (`Utils.cs:961-964`): the truncating ints.
     let top_left = Vec2::new(
         (center.x - fw / 2.0) as i32 as f32,
         (center.y - fh / 2.0) as i32 as f32,
@@ -858,7 +866,7 @@ mod tests {
         [1.0, 1.0, 1.0]
     }
 
-    /// `TileDrawing.cs:695-712`: the classification gates.
+    /// `TileDrawing.cs:700-717`: the classification gates.
     #[test]
     fn s1_g_1d_the_classification_gates_match_the_switch() {
         let mut t = tr_core::Tile {
@@ -888,7 +896,7 @@ mod tests {
         assert_eq!(special_kind(&t), None);
     }
 
-    /// `DrawTeleportationPylons` (`TileDrawing.cs:8656-8686`): the frame
+    /// `DrawTeleportationPylons` (`TileDrawing.cs:8825-8893`): the frame
     /// column/row, the bob anchor, the 0.8-white lerp × 0.7 tint and the
     /// six-copy additive ring.
     #[test]
@@ -924,8 +932,8 @@ mod tests {
         assert_eq!(s2[1].pos[0], s2[0].pos[0] + 8.0);
     }
 
-    /// `:8651-8655` + `IsVisible`: an inactive or Echo-coated anchor cell
-    /// hides the crystal; the selection glow uses column 2 and the
+    /// `TileDrawing.cs:8833-8841` + `IsVisible`: an inactive or Echo-coated
+    /// anchor cell hides the crystal; the selection glow uses column 2 and the
     /// `Colors.GetSelectionGlowColor` thirds.
     #[test]
     fn s1_g_1d_the_pylon_gates_on_the_anchor_cell_and_selection() {
@@ -962,7 +970,7 @@ mod tests {
         assert!(pylon_sprites(&w, white_light, &style(), 0.0, &e, &SIZES, 10, 10, 2).is_empty());
     }
 
-    /// `DrawMasterTrophies` (`TileDrawing.cs:8612-8634`): the 1×28 row, the
+    /// `DrawMasterTrophies` (`TileDrawing.cs:8781-8823`): the 1×28 row, the
     /// `frameY / 72` mirror flip, the light-tinted ring (not the pylon's
     /// fixed white) and the Glow-coating white override.
     #[test]
@@ -1028,6 +1036,27 @@ mod tests {
         );
     }
 
+    /// `Main.tileFrameCounter[597]` wraps at 64 (`Main.cs:19564-19567`) and
+    /// `[491]` wraps at 40 (`Main.cs:19507-19510`); the raw counters are what
+    /// `TileDrawing.cs:8847` (`(tileFrameCounter[597] + p.X + p.Y) % 64 / 8`)
+    /// and `VoidLensHelper.cs:31`
+    /// (`(int)(((float)tileFrameCounter[491] + X + Y) % 40f) / 5`) read.
+    /// Pins the top of each wrap range (63 / 39) — the values the ported
+    /// `TileAnimator::tile_frame_counter` feeds `SpecialEnv` with.
+    #[test]
+    fn s1_g_1d_the_raw_frame_counters_span_the_csharp_wrap_ranges() {
+        let mut e = env();
+        // Pylon: (63 + 10 + 10) % 64 = 19 -> frame row 19 / 8 = 2 -> y = 124.
+        e.pylon_counter = 63;
+        let w = world_with(597, 0, 0);
+        let p = pylon_sprites(&w, white_light, &style(), 0.0, &e, &SIZES, 10, 10, 0);
+        assert_eq!(p[0].src, [162.0, 124.0, 216.0, 186.0]);
+        // Lens: (39 + 168 + 166) % 40 = 13 -> frame 13 / 5 = 2 -> y = 80.
+        e.lens_counter = 39;
+        let l = void_lens_sprites(white_light, &style(), 0.0, &e, &SIZES, 10, 10, 0);
+        assert_eq!(l[0].src, [0.0, 80.0, 40.0, 120.0]);
+    }
+
     /// `VoidLensHelper.Update` (`:34-38`): the light source tiles by
     /// `(int)(v/16)` and carries the fixed purple.
     #[test]
@@ -1037,7 +1066,7 @@ mod tests {
         assert_eq!(void_lens_light(0, 0), (0, 0, [0.4, 0.2, 0.9]));
     }
 
-    /// `Colors.GetSelectionGlowColor` (`Colors.cs:89-92`): integer halves and
+    /// `Colors.GetSelectionGlowColor` (`Colors.cs:127-130`): integer halves and
     /// thirds, alpha = the average.
     #[test]
     fn s1_g_1d_the_selection_glow_uses_integer_division() {
@@ -1051,14 +1080,22 @@ mod tests {
     }
 
     /// The byte helpers truncate at every step (XNA `Color` semantics), not
-    /// once at the end: `255 * 0.1f * 0.8f` is 20, not `(int)(255*0.08)` = 20
-    /// — but `127 * 0.1f * 0.7f` is 8, while the fused product gives 8.89->8
-    /// too; the visible case is `63 * 0.1f * 0.7f`: (int)6.3 = 6, (int)4.2 = 4
-    /// vs the fused (int)(63*0.07) = 4 — and `25*0.7` = 17 vs 17.5 fused.
+    /// once at the end. The discriminating case is `29 * 0.1f * 0.7f`:
+    /// `(int)(29 * 0.1f) = 2`, then `(int)(2 * 0.7f) = 1`, whereas the fused
+    /// `(int)(29 * 0.1f * 0.7f) = (int)2.03 = 2`. The constants used by the
+    /// passes coincide under both forms: `255 * 0.1f * 0.8f` (pylon ring) is
+    /// 25 -> 20 and the fused 20.4 -> 20; `127 * 0.1f * 0.7f` (trophy ring)
+    /// is 12 -> 8 and the fused 8.89 -> 8; `(int)(25 * 0.7f) = (int)17.5 = 17`
+    /// and the fused `(int)(255 * 0.1f * 0.7f) = (int)17.85 = 17`.
     #[test]
     fn s1_g_1d_the_byte_math_truncates_per_step() {
         assert_eq!(scale_bytes([255, 255, 255, 0], 0.1), [25, 25, 25, 0]);
         assert_eq!(scale_bytes([25, 25, 25, 0], 0.7), [17, 17, 17, 0]);
+        // Per-step vs fused actually diverge at 29: the first truncation
+        // (2.9 -> 2) drops the fraction that pushes the fused product to 2.
+        assert_eq!(scale_bytes([29, 29, 29, 0], 0.1), [2, 2, 2, 0]);
+        assert_eq!(scale_bytes([2, 2, 2, 0], 0.7), [1, 1, 1, 0]);
+        assert_eq!((29u8 as f32 * 0.1 * 0.7) as u8, 2);
         assert_eq!(lerp_bytes([0, 0, 0], [255, 255, 255], 0.8), [204, 204, 204]);
         // (int)(0.8*255) = 204 exactly; a 0.5 lerp of 127 -> 191.
         assert_eq!(
