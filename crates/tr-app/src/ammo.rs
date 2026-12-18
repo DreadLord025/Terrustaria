@@ -1,8 +1,8 @@
-//! The ammo system (`Player.PickAmmo`, `Player.cs:53458-53683`): the pick
+//! The ammo system (`Player.PickAmmo`, `Player.cs:54122-54350`): the pick
 //! order, the projectile resolution chain, the drain and the not-consume
 //! rolls.
 //!
-//! The pick order is `Player.AmmoSlotOrder_Default` (`Player.cs:57141-57144`):
+//! The pick order is `Player.AmmoSlotOrder_Default` (`Player.cs:3178-3179`):
 //! the coin slots 50-53, the ammo slots 54-57, then the main grid 0-53 — the
 //! port's `equip.coins` → `equip.ammo` → `App.inventory` (the grid tail 0-53
 //! repeats the coin slots 50-53, so a cycling count sees them twice). The
@@ -11,23 +11,23 @@
 //! `ammoCyclingOffset` instead (`pick`'s `cycling` parameter, Phase 4).
 //!
 //! The drain lives inside `PickAmmo` itself
-//! (`Player.cs:53675-53682`: `if (!flag && item.consumable) { item.stack--;
+//! (`Player.cs:54342-54349`: `if (!flag && item.consumable) { item.stack--;
 //! if (item.stack <= 0) item.TurnToAir(); }`) — `flag` starts as the
 //! `dontConsume` argument (`ItemID.Sets.gunProj` — only 4 special endgame
-//! items, `ItemID.cs:1327`) and the not-consume rolls set it. The port's rolls
+//! items, `ItemID.cs:1120`) and the not-consume rolls set it. The port's rolls
 //! cover the shooters whose items the registry carries. The `item.consumable`
 //! half is load-bearing: the Endless Quiver 3103 / Endless Musket Pouch 3104
-//! are `consumable: false` (`Item.cs:28700-28723` never sets it — the
-//! `ResetStats` stock false, `Item.cs:49007`), so they are picked like any
+//! are `consumable: false` (`Item.cs:24193-24212` never sets it — the
+//! `ResetStats` stock false, `Item.cs:41197`), so they are picked like any
 //! ammo but NEVER drained ([`drain`], S1-P-i15).
 //!
 //! `PickAmmo` also resolves WHICH projectile the pair fires
-//! (`Player.cs:53458-53568`): the specific-pair table
-//! (`AmmoID.Sets.SpecificLauncherAmmoProjectileMatches`, `AmmoID.cs:22-128`)
-//! wins first, then the Rocket/Solution additive arms (`:53483-53490`), then the
-//! ammo's own `Item.shoot` (`:53491-53494`), then the per-weapon overrides
-//! (`:53495-53541`) and the damage/speed fuse (`:53542-53568`) — the whole chain
-//! is [`resolve_projectile`]. The two formula arms at `Player.cs:53475-53482`
+//! (`Player.cs:54122-54234`): the specific-pair table
+//! (`AmmoID.Sets.SpecificLauncherAmmoProjectileMatches`, `AmmoID.cs:11-103`)
+//! wins first, then the Rocket/Solution additive arms (`:54147-54154`), then the
+//! ammo's own `Item.shoot` (`:54155-54158`), then the per-weapon overrides
+//! (`:54159-54205`) and the damage/speed fuse (`:54206-54234`) — the whole chain
+//! is [`resolve_projectile`]. The two formula arms at `Player.cs:54139-54146`
 //! (the 1946 Snowman Cannon's `338 + item.type - 771` and the 3930
 //! Celebration Mk2's `715 + item.type - 771`) are DEAD in 1.4.5.8 — the table
 //! covers both launchers for all twelve rocket kinds, so those arms can never
@@ -43,21 +43,21 @@
 //! resolver returns the unscaled `num` (S1-P-i15 / i03 census A1: scaling both
 //! halves separately applied the factor twice to the ammo half); and
 //! `magicQuiver`'s `KnockBack *= 1.1f` runs
-//! BEFORE `KnockBack += item.knockBack` (`:53568`), so it scales the weapon's own
+//! BEFORE `KnockBack += item.knockBack` (`:54234`), so it scales the weapon's own
 //! knockback only.
 //!
 //! ## The not-consume chain (`not_consume`)
 //!
-//! `Player.cs:53569-53682`, ported as a FLAT sequence of one-line arms in the
+//! `Player.cs:54235-54349`, ported as a FLAT sequence of one-line arms in the
 //! source's order — the order IS the contract, not an accident of layout:
 //!
 //! 1. Every arm SETS `flag = true` (there is no `else`), so an earlier arm's
 //!    save is only wiped by the LAST arm, the Acorn Slingshot's
-//!    `flag = false` (`:53671`), which therefore beats the Ammo Box / Ammo
+//!    `flag = false` (`:54338`), which therefore beats the Ammo Box / Ammo
 //!    Reservation arms that sit above it.
 //! 2. Every arm is a short-circuit gate: an arm that does not apply spends NO
-//!    draw, because the C#'s `&&` never evaluates `Main.rand.Next` (`:53579`,
-//!    `:53595`, `:53643`, …). One pick therefore spends exactly the vanilla draw
+//!    draw, because the C#'s `&&` never evaluates `Main.rand.Next` (`:54246`,
+//!    `:54262`, `:54310`, …). One pick therefore spends exactly the vanilla draw
 //!    count — the determinism invariant the golden-stream test pins.
 //! 3. The arms are ordered as the C# lists them, INCLUDING the interleaving of
 //!    the item-keyed and the flag-gated families. The item-keyed roll arms are
@@ -66,18 +66,18 @@
 //!    is NOT (a Minishark + Ammo Box shot rolls ammoBox → ammoPotion → 98), so
 //!    the chain must not be re-sorted into "all item arms first".
 //!
-//! The `sItem.type == 3821` arm (the Ale Throwing Glove, `:53639-53641`,
+//! The `sItem.type == 3821` arm (the Ale Throwing Glove, `:54306-54309`,
 //! `Main.rand.Next(100) < 69`) IS live: the item's `useAmmo` is 353 (Ale),
-//! `Item.cs:33927`, so `PickAmmo` runs for it — the old "DEAD, useAmmo == 0"
+//! `Item.cs:28741`, so `PickAmmo` runs for it — the old "DEAD, useAmmo == 0"
 //! note was wrong (S1-P-i15). The `Main.remixWorld && sItem.type == 1319` arm
-//! (the Snowball Cannon, `:53659-53661`) reads the world's REMIX seed flag —
+//! (the Snowball Cannon, `:54326-54329`) reads the world's REMIX seed flag —
 //! `World.seeds` carries it (`tr_core::seeds::SeedFlags::REMIX`), the shoot
 //! wire derives the gate and passes it on [`VolleyWindows`] (the same
 //! pre-derived seam as the three window booleans; S1-P-i15 un-parked it).
 //!
 //! The four window/flag booleans arrive pre-derived ([`VolleyWindows`]) because
 //! the C# reads `ItemAnimationJustStarted` / `itemAnimation` / `itemAnimationMax`
-//! / `useTime` (`:4066`) and `Main.remixWorld`, and the port's shoot wire owns
+//! / `useTime` (`:4053`) and `Main.remixWorld`, and the port's shoot wire owns
 //! the seconds↔ticks conversion and the world handle — `ammo.rs` stays
 //! tick-semantics-free and world-free (the plan's Window booleans-as-seam
 //! decision).
@@ -93,17 +93,17 @@ pub enum AmmoSource {
     Grid(usize),
 }
 
-/// `AmmoID.Coin` (71) (`ID/AmmoID.cs:161`-adjacent const block) — the coin-gun
+/// `AmmoID.Coin` (71) (`ID/AmmoID.cs:118`-adjacent const block) — the coin-gun
 /// category `PickAmmo_PickAmmoItem` branches on for its `AmmoSlots` first pass.
 const AMMO_COIN: i32 = 71;
 
 /// The slot match `PickAmmo_IterateRange` reads: `item.ammo == sItem.useAmmo
-/// && item.stack > 0` (`Player.cs:53715`) — the predicate both walks share.
+/// && item.stack > 0` (`Player.cs:54363`, `:54382`) — the predicate both walks share.
 fn is_ammo_match(slot: &ItemSlot, use_ammo: i32) -> bool {
     slot.count > 0 && crate::registry::get(slot.kind).is_some_and(|d| d.ammo == use_ammo)
 }
 
-/// `PickAmmo_IterateRange`'s tail (`Player.cs:53711-53725`): walk one slot
+/// `PickAmmo_IterateRange`'s tail (`Player.cs:54378-54391`): walk one slot
 /// range and return the index of its `skip`-th match (`skip == 0` → the
 /// first), together with how many matches the range holds. The count is what
 /// the caller carries into the next range when the skip is not consumed
@@ -124,10 +124,10 @@ fn nth_match(slots: &[ItemSlot], use_ammo: i32, mut skip: i32) -> (Option<usize>
     (None, seen)
 }
 
-/// `AmmoSlotOrder_Default` (`Player.cs:57141-57144`) as one walk: the coin
+/// `AmmoSlotOrder_Default` (`Player.cs:3178-3179`) as one walk: the coin
 /// slots 50-53, the ammo slots 54-57, then the grid 0-53 — the port's three
 /// arrays, with the cycler's `skip` carried across them. `Enumerable.Range(0,
-/// 54)` is slots 0..53 of the 59-slot `inventory` (`Player.cs:1576`), so the
+/// 54)` is slots 0..53 of the 59-slot `inventory` (`Player.cs:1560`), so the
 /// four coin slots 50-53 appear a SECOND time at the tail of the walk (the
 /// grid array here is only 0-49); the trailing `Coin` group models that.
 fn pick_ordered(
@@ -156,7 +156,7 @@ fn pick_ordered(
 }
 
 /// `AmmoSlotOrder_Default`'s matching-stack count — `PickAmmo_IterateRange`'s
-/// `num2` (`Player.cs:53691-53700`) over the whole order. The duplicated coin
+/// `num2` (`Player.cs:54358-54367`) over the whole order. The duplicated coin
 /// slots 50-53 (see [`pick_ordered`]) count twice here as well, which is what
 /// fixes the cycling modulus for a Coin Gun with coins in the equip slots.
 fn count_ordered(
@@ -172,7 +172,7 @@ fn count_ordered(
         .count()
 }
 
-/// `PickAmmo_IterateRange`'s cycling pass over ONE range (`Player.cs:53689-53710`):
+/// `PickAmmo_IterateRange`'s cycling pass over ONE range (`Player.cs:54356-54377`):
 /// count the matching stacks (0 → `None`), then take the `offset % count`-th.
 fn pick_cycling(slots: &[ItemSlot], use_ammo: i32, offset: i32) -> Option<usize> {
     let count = slots.iter().filter(|s| is_ammo_match(s, use_ammo)).count();
@@ -180,14 +180,14 @@ fn pick_cycling(slots: &[ItemSlot], use_ammo: i32, offset: i32) -> Option<usize>
         return None;
     }
     // `this.ammoCyclingOffset % num2` — the offset only ever increments, resets
-    // to 0 (`Update_AmmoCycler`, `Player.cs:28419-28426`) or is drawn
-    // non-negative from `Main.rand` (`:53575`), so the Euclidean remainder is
+    // to 0 (`Update_AmmoCycler`, `Player.cs:28635-28641`) or is drawn
+    // non-negative from `Main.rand` (`:54242`), so the Euclidean remainder is
     // the C#'s `%` for every reachable value.
     nth_match(slots, use_ammo, offset.rem_euclid(count as i32)).0
 }
 
 /// `PickAmmo_IterateRange`'s cycling pass over the WHOLE default order
-/// (`allowAmmoCycling: true`, `Player.cs:53748` — the `FullInventory` and
+/// (`allowAmmoCycling: true`, `Player.cs:54415` — the `FullInventory` and
 /// `Random` modes).
 fn pick_ordered_cycling(
     coins: &[ItemSlot],
@@ -210,25 +210,25 @@ fn pick_ordered_cycling(
 }
 
 /// `Player.PickAmmo_PickAmmoItem` + `PickAmmo_IterateRange`
-/// (`Player.cs:53727-53749`, `:53685-53725`): the slot in the order whose
+/// (`Player.cs:54394-54416`, `:54352-54392`): the slot in the order whose
 /// item's `ammo` field matches the weapon's `useAmmo` and whose stack is
 /// positive. `None` = no ammo — the shot is refused (`canShoot` stays
-/// false, `Player.cs:53462-53466`).
+/// false, `Player.cs:54126-54130`).
 ///
 /// `cycling` is the shooter's [`AmmoCycling`] (the `Player.ammoCyclingMode` /
-/// `ammoCyclingOffset` pair, `Player.cs:1244`/`:1248`). `None` — or the
+/// `ammoCyclingOffset` pair, `Player.cs:1230`/`:1234`). `None` — or the
 /// `AmmoCyclingMode::None` mode — is the vanilla default and keeps the
 /// pre-cycling behaviour bit-for-bit: the FIRST matching slot in
 /// `AmmoSlotOrder_Default` wins. A granted mode rotates the pick behind the
-/// offset instead (`num = ammoCyclingOffset % num2`, `:53705`):
+/// offset instead (`num = ammoCyclingOffset % num2`, `:54372`):
 /// `AmmoSlots` counts and indexes the coin/ammo ranges alone — coin ammo
 /// through `AmmoSlotOrder_CoinsOnly`, everything else through
-/// `AmmoSlotOrder_AmmoOnly` (`:53729-53746`) — and falls through to the
+/// `AmmoSlotOrder_AmmoOnly` (`:54396-54414`) — and falls through to the
 /// default order with `allowAmmoCycling: false` when those ranges hold no
-/// match (`:53748`); `FullInventory` and `Random` pass the offset through the
+/// match (`:54415`); `FullInventory` and `Random` pass the offset through the
 /// whole default order.
 ///
-/// The two Clentaminators' forced index 0 (`num = 0` for 779/5134, `:53706-53709`)
+/// The two Clentaminators' forced index 0 (`num = 0` for 779/5134, `:54373-54376`)
 /// is applied by the caller, which knows the shooter; `pick` stays
 /// shooter-agnostic.
 pub fn pick(
@@ -244,7 +244,7 @@ pub fn pick(
     let offset = cycling.map_or(0, |c| c.offset);
     match mode {
         AmmoCyclingMode::AmmoSlots => {
-            // `PickAmmo_PickAmmoItem`'s first pass (`:53729-53746`), the only
+            // `PickAmmo_PickAmmoItem`'s first pass (`:54396-54414`), the only
             // pass of this mode that rides the offset.
             let (ctor, slots): (fn(usize) -> AmmoSource, &[ItemSlot]) = if use_ammo == AMMO_COIN {
                 (AmmoSource::Coin as fn(usize) -> AmmoSource, &equip.coins)
@@ -256,7 +256,7 @@ pub fn pick(
             }
         }
         AmmoCyclingMode::FullInventory | AmmoCyclingMode::Random => {
-            // `:53748` — the default order with `allowAmmoCycling: true`: the
+            // `:54415` — the default order with `allowAmmoCycling: true`: the
             // count is over the WHOLE order, so the offset wraps across the
             // coin, ammo and grid ranges alike.
             if let Some(src) =
@@ -269,14 +269,14 @@ pub fn pick(
         AmmoCyclingMode::None => {}
     }
     // The default order, first match (the AmmoSlots fall-through lands here
-    // with `allowAmmoCycling: false`, `Player.cs:53748`).
+    // with `allowAmmoCycling: false`, `Player.cs:54415`).
     pick_ordered(&equip.coins, &equip.ammo, inventory, use_ammo, 0)
 }
 
-/// `Player.HasAmmo` (`Player.cs:53431-53446`): the use-start's ammo gate —
-/// `ItemCheck_CheckCanUse_Inner` runs it at `:52316-52319`, so an ammo
+/// `Player.HasAmmo` (`Player.cs:54095-54110`): the use-start's ammo gate —
+/// `ItemCheck_CheckCanUse_Inner` runs it at `:52979`, so an ammo
 /// shooter with NO matching stack anywhere refuses the use outright (no
-/// swing starts; `ItemCheck_TryStartUse` `:52021-52040` returns false before
+/// swing starts; `ItemCheck_TryStartUse` `:52681-52700` returns false before
 /// `ItemCheck_StartActualUse`). The C# scans its one 58-slot `inventory`
 /// (grid 0-49, coins 50-53, ammo 54-57) for `item.ammo == sItem.useAmmo &&
 /// item.stack > 0`; the port's three arrays cover the same slots. Existence
@@ -304,13 +304,13 @@ pub fn slot<'a>(
     }
 }
 
-/// The drain half (`Player.cs:53675-53682`): `if (!flag && item.consumable)
+/// The drain half (`Player.cs:54342-54349`): `if (!flag && item.consumable)
 /// { item.stack--; if (item.stack <= 0) item.TurnToAir(); }`. The caller
 /// resolves `flag` through [`not_consume`] and only calls this when it is
 /// false; the `item.consumable` gate lives HERE, exactly where the C# keeps
 /// it: a non-consumable ammo kind (the Endless Quiver 3103 / Endless Musket
-/// Pouch 3104, `Item.cs:28700-28723` — neither case sets `consumable`, so the
-/// `ResetStats` stock false stands, `Item.cs:49007`) is picked and fired but
+/// Pouch 3104, `Item.cs:24193-24212` — neither case sets `consumable`, so the
+/// `ResetStats` stock false stands, `Item.cs:41197`) is picked and fired but
 /// its stack never moves. Returns false when nothing drained — an empty
 /// stack OR a non-consumable kind (the caller re-checks).
 pub fn drain(source: AmmoSource, inventory: &mut [ItemSlot; INV], equip: &mut EquipSlots) -> bool {
@@ -322,7 +322,7 @@ pub fn drain(source: AmmoSource, inventory: &mut [ItemSlot; INV], equip: &mut Eq
     if slot.count == 0 {
         return false;
     }
-    // `item.consumable` (`Player.cs:53675`) — the picked kind's own row. A
+    // `item.consumable` (`Player.cs:54342`) — the picked kind's own row. A
     // kind the registry does not carry cannot have been picked (`pick` reads
     // `d.ammo`), so the `is_some_and` is the C# field read, not a new gate.
     if !crate::registry::get(slot.kind).is_some_and(|d| d.consumable) {
@@ -338,7 +338,7 @@ pub fn drain(source: AmmoSource, inventory: &mut [ItemSlot; INV], equip: &mut Eq
 // ---------------------------------------------------------------- projToShoot
 
 /// `AmmoID.Arrow` (40), `AmmoID.Rocket` (771), `AmmoID.Solution` (780) and
-/// `AmmoID.Stake` (1836) (`ID/AmmoID.cs:161`, `:167`, `:168`, `:174`) — the ammo
+/// `AmmoID.Stake` (1836) (`ID/AmmoID.cs:116`, `:128`, `:130`, `:142`) — the ammo
 /// categories the resolution chain keys on.
 #[allow(dead_code)] // Phase 4's shooter wire consumes the resolver
 pub const AMMO_ARROW: i32 = 40;
@@ -349,16 +349,16 @@ const AMMO_SOLUTION: i32 = 780;
 #[allow(dead_code)] // Phase 4's shooter wire consumes the resolver
 pub const AMMO_STAKE: i32 = 1836;
 
-/// `AmmoID.Sets.SpecificLauncherAmmoProjectileMatches` (`ID/AmmoID.cs:22-128`):
+/// `AmmoID.Sets.SpecificLauncherAmmoProjectileMatches` (`ID/AmmoID.cs:11-103`):
 /// `(launcher, ammo kind) → projectile`, the five launchers × the twelve rocket
 /// kinds, transcribed verbatim in the C# literal's order (759, 758, 760, 1946,
 /// 3930). Every cell is distinct — only the 3930 row repeats 717/718, because
 /// the four 1.4.4 rockets collapse onto the plain Celebration projectiles
-/// (`AmmoID.cs:104-111`) and even that result is discarded at the spawn (3930's
+/// (`AmmoID.cs:93-100`) and even that result is discarded at the spawn (3930's
 /// fixed gun projectile 714). Do NOT "harmonise" any value.
 #[allow(dead_code)] // Phase 4's shooter wire consumes the resolver
 pub const SPECIFIC_LAUNCHER_AMMO_PROJECTILE_MATCHES: [(u16, u16, u16); 60] = [
-    // 759 Rocket Launcher (`AmmoID.cs:24-41`).
+    // 759 Rocket Launcher (`AmmoID.cs:13-30`).
     (759, 771, 134),
     (759, 772, 137),
     (759, 773, 140),
@@ -371,7 +371,7 @@ pub const SPECIFIC_LAUNCHER_AMMO_PROJECTILE_MATCHES: [(u16, u16, u16); 60] = [
     (759, 4447, 784),
     (759, 4448, 787),
     (759, 4449, 790),
-    // 758 Grenade Launcher (`AmmoID.cs:42-59`).
+    // 758 Grenade Launcher (`AmmoID.cs:31-48`).
     (758, 771, 133),
     (758, 772, 136),
     (758, 773, 139),
@@ -384,7 +384,7 @@ pub const SPECIFIC_LAUNCHER_AMMO_PROJECTILE_MATCHES: [(u16, u16, u16); 60] = [
     (758, 4447, 785),
     (758, 4448, 788),
     (758, 4449, 791),
-    // 760 Proximity Mine Launcher (`AmmoID.cs:60-77`).
+    // 760 Proximity Mine Launcher (`AmmoID.cs:49-66`).
     (760, 771, 135),
     (760, 772, 138),
     (760, 773, 141),
@@ -397,7 +397,7 @@ pub const SPECIFIC_LAUNCHER_AMMO_PROJECTILE_MATCHES: [(u16, u16, u16); 60] = [
     (760, 4447, 786),
     (760, 4448, 789),
     (760, 4449, 792),
-    // 1946 Snowman Cannon (`AmmoID.cs:78-95`).
+    // 1946 Snowman Cannon (`AmmoID.cs:67-84`).
     (1946, 771, 338),
     (1946, 772, 339),
     (1946, 773, 340),
@@ -410,7 +410,7 @@ pub const SPECIFIC_LAUNCHER_AMMO_PROJECTILE_MATCHES: [(u16, u16, u16); 60] = [
     (1946, 4447, 805),
     (1946, 4448, 806),
     (1946, 4449, 807),
-    // 3930 Celebration Mk2 (`AmmoID.cs:96-113`).
+    // 3930 Celebration Mk2 (`AmmoID.cs:85-102`).
     (3930, 771, 715),
     (3930, 772, 716),
     (3930, 773, 717),
@@ -425,7 +425,7 @@ pub const SPECIFIC_LAUNCHER_AMMO_PROJECTILE_MATCHES: [(u16, u16, u16); 60] = [
     (3930, 4449, 717),
 ];
 
-/// `PickAmmo_TryFindingSpecificMatches` (`Player.cs:53448-53456`): the table
+/// `PickAmmo_TryFindingSpecificMatches` (`Player.cs:54112-54120`): the table
 /// lookup — the FIRST arm of the resolution chain, and the only source of the
 /// per-ammo-kind projectile for the five launchers.
 #[allow(dead_code)] // Phase 4's shooter wire consumes the resolver
@@ -436,25 +436,25 @@ fn specific_launcher_ammo_match(launcher: u16, ammo: u16) -> Option<u16> {
         .map(|&(_, _, proj)| proj)
 }
 
-/// `AmmoID.Sets.IsArrow` (`AmmoID.cs:115`): `CreateBoolSet(Arrow, Stake)`.
+/// `AmmoID.Sets.IsArrow` (`AmmoID.cs:105`): `CreateBoolSet(Arrow, Stake)`.
 ///
 /// The C# arms read `IsArrow[item.ammo]` (the AMMO item's category), and
 /// `PickAmmo_PickAmmoItem` only ever picks an item whose `ammo` field equals
-/// `sItem.useAmmo` (`Player.cs:53715`), so for every pair this chain can see
+/// `sItem.useAmmo` (`Player.cs:54382`), so for every pair this chain can see
 /// `IsArrow[item.ammo]` is exactly `IsArrow[sItem.useAmmo]` — which the frozen
 /// signature carries as `use_ammo`.
 pub fn is_arrow_ammo(use_ammo: i32) -> bool {
     use_ammo == AMMO_ARROW || use_ammo == AMMO_STAKE
 }
 
-/// `AmmoID.Sets.IsBullet` (`AmmoID.cs:116`): `CreateBoolSet(Bullet, CandyCorn)`.
+/// `AmmoID.Sets.IsBullet` (`AmmoID.cs:107`): `CreateBoolSet(Bullet, CandyCorn)`.
 /// The same `PickAmmo_PickAmmoItem` equivalence as [`is_arrow_ammo`]'s proof
 /// carries it on `use_ammo` (S1-C-4).
 pub fn is_bullet_ammo(use_ammo: i32) -> bool {
     use_ammo == 97 || use_ammo == 1783 // `AmmoID.Bullet`, `AmmoID.CandyCorn`
 }
 
-/// `AmmoID.Sets.IsSpecialist` (`AmmoID.cs:117`): `CreateBoolSet(Rocket,
+/// `AmmoID.Sets.IsSpecialist` (`AmmoID.cs:109`): `CreateBoolSet(Rocket,
 /// StyngerBolt, JackOLantern, NailFriendly, Coin, Flare, Dart, Snowball,
 /// FallenStar, Gel)`.
 pub fn is_specialist_ammo(use_ammo: i32) -> bool {
@@ -464,13 +464,13 @@ pub fn is_specialist_ammo(use_ammo: i32) -> bool {
     )
 }
 
-/// `ItemID.Sets.IsRangedSpecialistWeapon` (`ItemID.cs:1472`):
+/// `ItemID.Sets.IsRangedSpecialistWeapon` (`ItemID.cs:1309`):
 /// `CreateBoolSet(1156, 3350, 3210, 160, 266, 5629, 3821, 5460)` — the
-/// weapon half of `GetWeaponDamageMultiplier`'s specialist arm (`Player.cs:53401`).
+/// weapon half of `GetWeaponDamageMultiplier`'s specialist arm (`Player.cs:54068`).
 pub const IS_RANGED_SPECIALIST_WEAPONS: [u16; 8] = [1156, 3350, 3210, 160, 266, 5629, 3821, 5460];
 
 /// The accessory/buff flags `Player.PickAmmo`'s fuse and roll arms read
-/// (`Player.cs:53537`, `:53543`, `:53548`, `:53560`). Their real owners are
+/// (`Player.cs:54201`, `:54207`, `:54212`, `:54226`). Their real owners are
 /// M3-EQUIP-3 / M2-BUFF, so every field defaults `false` and the arms below stay
 /// inert until they land. Phase 3 APPENDS the six roll flags — the field names
 /// and the read order stay frozen.
@@ -478,63 +478,63 @@ pub const IS_RANGED_SPECIALIST_WEAPONS: [u16; 8] = [1156, 3350, 3210, 160, 266, 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AmmoFlags {
     /// `this.hasMoltenQuiver` — 4002 Molten Quiver / 6181 Phoenix Quiver
-    /// (`Player.cs:14467`, `:14596`): converts the wooden arrow to the FireArrow
+    /// (`Player.cs:14560`, `:14689`): converts the wooden arrow to the FireArrow
     /// and adds 2 ammo damage.
     pub has_molten_quiver: bool,
-    /// `this.magicQuiver` — 4002 / 4006 / 6181 (`Player.cs:14465`, `:14483`,
-    /// `:14596`): ×1.1 speed for arrow/stake ammo (the knockback half scales the
+    /// `this.magicQuiver` — 4002 / 4006 / 6181 (`Player.cs:14558`, `:14576`,
+    /// `:14689`): ×1.1 speed for arrow/stake ammo (the knockback half scales the
     /// weapon's own value, see [`resolve_projectile`]) and a 1/5 roll arm.
     pub magic_quiver: bool,
-    /// `this.accSharpBarb` — 6160 Sharp Barb (`Player.cs:14501`): +1 ammo damage
+    /// `this.accSharpBarb` — 6160 Sharp Barb (`Player.cs:14594`): +1 ammo damage
     /// on arrow ammo.
     pub acc_sharp_barb: bool,
-    /// `this.archery` — buff 16, the Archery Potion (`Player.cs:10018`): ×1.2
+    /// `this.archery` — buff 16, the Archery Potion (`Player.cs:10093`): ×1.2
     /// speed (capped at 20) for arrow ammo.
     pub archery: bool,
-    /// `this.ammoBox` — buff 93, the Ammo Box (`Player.cs:10080`, cleared in
-    /// `ResetEffects` `:18450`): the 1/5 roll arm on ANY ammo kind.
+    /// `this.ammoBox` — buff 93, the Ammo Box (`Player.cs:10155`, cleared in
+    /// `ResetEffects` `:18551`): the 1/5 roll arm on ANY ammo kind.
     pub ammo_box: bool,
-    /// `this.ammoPotion` — buff 112, the Ammo Reservation (`Player.cs:10195`,
-    /// cleared `:18451`): the 1/5 roll arm on ANY ammo kind.
+    /// `this.ammoPotion` — buff 112, the Ammo Reservation (`Player.cs:10270`,
+    /// cleared `:18552`): the 1/5 roll arm on ANY ammo kind.
     pub ammo_potion: bool,
     /// `this.huntressAmmoCost90` — 3804 Huntress's Jerkin / 4983 Crystal Ninja
-    /// Chestplate (`Player.cs:13179`, `:13634`, cleared `:18391`): the 1/10 roll
+    /// Chestplate (`Player.cs:13265`, `:13721`, cleared `:18492`): the 1/10 roll
     /// arm.
     pub huntress_ammo_cost90: bool,
-    /// `this.chloroAmmoCost80` — 1002 Chlorophyte Helmet (`Player.cs:13649`,
-    /// cleared `:18390`): the 1/5 roll arm.
+    /// `this.chloroAmmoCost80` — 1002 Chlorophyte Helmet (`Player.cs:13736`,
+    /// cleared `:18491`): the 1/5 roll arm.
     pub chloro_ammo_cost80: bool,
     /// `this.ammoCost80` — 1549 Shroomite Breastplate / 3878 Huntress's Alt
-    /// Shirt (`Player.cs:13715`, `:13222`, cleared `:18392`): the 1/5 roll arm.
+    /// Shirt (`Player.cs:13802`, `:13308`, cleared `:18493`): the 1/5 roll arm.
     pub ammo_cost80: bool,
-    /// `this.ammoCost75` — 2758 Vortex Breastplate (`Player.cs:13908`, cleared
-    /// `:18393`): the 1/4 roll arm.
+    /// `this.ammoCost75` — 2758 Vortex Breastplate (`Player.cs:13995`, cleared
+    /// `:18494`): the 1/4 roll arm.
     pub ammo_cost75: bool,
 }
 
 /// The volley/window states the C#'s not-consume arms read at the shot tick
-/// (`Player.cs:53631` the Clockwork, `:53635` the Fairy Queen, `:53663-53670`
-/// the spray arms, `:53659` the remix world), derived by the shoot wire
+/// (`Player.cs:54298` the Clockwork, `:54302` the Fairy Queen, `:54330-54337`
+/// the spray arms, `:54326` the remix world), derived by the shoot wire
 /// (Phase 4) from its per-frame item timers in INTEGER tick semantics — the
 /// C#'s comparisons are integer ones.
 ///
 /// They are pure booleans so `ammo.rs` stays free of tick/seconds conversion:
 /// the derivation has exactly one owner. `just_started` is the port's
 /// stand-in for `ItemAnimationJustStarted`
-/// (`itemAnimation == itemAnimationMax - 1`, `Player.cs:4066`).
+/// (`itemAnimation == itemAnimationMax - 1`, `Player.cs:4053`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VolleyWindows {
-    /// `this.ItemAnimationJustStarted` (`Player.cs:4066`) — the shot is the
+    /// `this.ItemAnimationJustStarted` (`Player.cs:4053`) — the shot is the
     /// swing's first (the press tick). `false` on every later shot of a volley.
     pub just_started: bool,
-    /// `this.itemAnimation > sItem.useAnimation - 8` (`Player.cs:53635`) — the
+    /// `this.itemAnimation > sItem.useAnimation - 8` (`Player.cs:54302`) — the
     /// Fairy Queen's first-eight-ticks window.
     pub anim_gt_use_anim_minus_8: bool,
     /// `this.itemAnimation < this.itemAnimationMax - sItem.useTime`
-    /// (`Player.cs:53663`, `:53667`) — the flamethrower/Clentaminator
+    /// (`Player.cs:54330`, `:54334`) — the flamethrower/Clentaminator
     /// first-shot window.
     pub anim_lt_anim_max_minus_use_time: bool,
-    /// `Main.remixWorld` (`Player.cs:53659`) — the world's REMIX seed flag
+    /// `Main.remixWorld` (`Player.cs:54326`) — the world's REMIX seed flag
     /// (`World.seeds`, `tr_core::seeds::SeedFlags::REMIX`), derived by the
     /// shoot wire. The Snowball Cannon's 1/2 save arm reads it; a plain world
     /// passes false and the arm spends no draw (the `&&` short-circuit).
@@ -543,7 +543,7 @@ pub struct VolleyWindows {
 
 /// `PlayerAmmoCyclingMode` (`GameContent/Items/PlayerAmmoCyclingMode.cs`):
 /// the accessory-granted pick cycling. `None` is the default
-/// (`Player.ResetEffects` `:18479`) and picks the first matching stack.
+/// (`Player.ResetEffects` `:18580`) and picks the first matching stack.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AmmoCyclingMode {
     /// No cycling — the first matching slot wins.
@@ -558,13 +558,13 @@ pub enum AmmoCyclingMode {
 }
 
 /// `Player.ammoCyclingMode` / `ammoCyclingOffset` / `ammoCyclingCooldown`
-/// (`Player.cs:1244`, `:1248`, `:1246`) — the three co-located fields the C#
+/// (`Player.cs:1230`, `:1234`, `:1232`) — the three co-located fields the C#
 /// keeps on `Player`, carried as one struct so the pick path takes a single
 /// seam parameter (the plan's Decision Log). The mode is granted per tick by
-/// the accessory scan (`Player.cs:14528-14544`); the offset and the cooldown
+/// the accessory scan (`Player.cs:14621-14635`); the offset and the cooldown
 /// are written inside a successful, non-dontConsume pick
-/// (`Player.cs:53569-53577`, Phase 4) and by the per-tick
-/// [`AmmoCycling::tick`] (`Player.cs:28419-28426`).
+/// (`Player.cs:54235-54244`, Phase 4) and by the per-tick
+/// [`AmmoCycling::tick`] (`Player.cs:28635-28641`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AmmoCycling {
     /// The granted mode (`Player.ammoCyclingMode`).
@@ -578,10 +578,10 @@ pub struct AmmoCycling {
 }
 
 impl AmmoCycling {
-    /// `Player.Update_AmmoCycler` (`Player.cs:28419-28426`): the per-tick
+    /// `Player.Update_AmmoCycler` (`Player.cs:28635-28641`): the per-tick
     /// decrement, and the offset reset at zero — NOT a per-shot-only hook, so an
     /// idle player's offset returns to 0 while no weapon is held (the C# runs
-    /// the method at the head of `Player.Update`, `:24566`, before `ItemCheck`).
+    /// the method at the head of `Player.Update`, `:24744`, before `ItemCheck`).
     pub fn tick(&mut self) {
         if self.cooldown > 0 {
             self.cooldown -= 1;
@@ -596,38 +596,38 @@ impl AmmoCycling {
 #[allow(dead_code)] // Phase 4's shooter wire consumes the resolver
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AmmoShot {
-    /// The C#'s `projToShoot` as `PickAmmo` leaves it (`Player.cs:53458-53568`)
+    /// The C#'s `projToShoot` as `PickAmmo` leaves it (`Player.cs:54122-54234`)
     /// — BEFORE `ItemCheck_Shoot`'s post-pick high-velocity 14→242 override
-    /// (`:47107-47118`), which the launch applies (S1-P-i18).
+    /// (`:47602-47613`), which the launch applies (S1-P-i18).
     pub projectile: u16,
     /// The AMMO-side damage contribution's raw base: the C#'s `num` BEFORE
-    /// `GetWeaponDamageMultiplier(item)` (`Player.cs:53552-53554`). The caller
+    /// `GetWeaponDamageMultiplier(item)` (`Player.cs:54217-54220`). The caller
     /// applies the PICKED AMMO item's multiplier, `(int)(num * multiplier)`; the
     /// weapon's own damage stays the caller's, it is not a parameter here.
     pub damage: i32,
-    /// `speed += item.shootSpeed` (`Player.cs:53542`) starting from the weapon's
+    /// `speed += item.shootSpeed` (`Player.cs:54206`) starting from the weapon's
     /// own `shootSpeed`, through the magicQuiver ×1.1 and the archery ×1.2/cap-20
     /// arms.
     pub speed: f32,
     /// The AMMO-side knockback contribution (`KnockBack += item.knockBack`,
-    /// `Player.cs:53568`) — never scaled by `magic_quiver`, because the C#'s
+    /// `Player.cs:54234`) — never scaled by `magic_quiver`, because the C#'s
     /// `KnockBack *= 1.1f` runs BEFORE that addition and so scales only the
     /// weapon's own value.
     pub knock_back: f32,
 }
 
 /// `Player.PickAmmo`'s projToShoot resolution chain + stat fuse
-/// (`Player.cs:53458-53568`), as a pure function: `weapon` ⇒ `sItem`, `ammo` ⇒
+/// (`Player.cs:54122-54234`), as a pure function: `weapon` ⇒ `sItem`, `ammo` ⇒
 /// the picked ammo item (`item`), `use_ammo` ⇒ `sItem.useAmmo`, `ammo_damage` ⇒
 /// `item.damage`, `ammo_shoot_speed` ⇒ `item.shootSpeed`, `ammo_knock_back` ⇒
 /// `item.knockBack`, `weapon_shoot`/`weapon_shoot_speed` ⇒ the `projToShoot` and
-/// `speed` values `ItemCheck_Shoot` seeds the call with (`Player.cs:47058`,
-/// `:47059`), `selected_item` ⇒ `inventory[selectedItem].type` (`:53533`).
+/// `speed` values `ItemCheck_Shoot` seeds the call with (`Player.cs:47552`,
+/// `:47553`), `selected_item` ⇒ `inventory[selectedItem].type` (`:54197`).
 ///
 /// Order is the C#'s, and the order is load-bearing: the pair table wins over
 /// the ammo's own `shoot`, and every per-weapon override runs after it.
 /// `None` = nothing to resolve — a melee weapon (`use_ammo <= 0`, the
-/// `if (sItem.useAmmo > 0)` gate at `Player.cs:47069`) or an ammo kind the
+/// `if (sItem.useAmmo > 0)` gate at `Player.cs:47563`) or an ammo kind the
 /// registry does not carry.
 #[allow(dead_code)] // Phase 4's shooter wire consumes the resolver
 pub fn resolve_projectile(
@@ -651,53 +651,53 @@ pub fn resolve_projectile(
     let Some(ammo_def) = crate::registry::get(ammo) else {
         return None;
     };
-    // `Item.shoot` (`Player.cs:53483-53494`) — the ammo's own projectile.
+    // `Item.shoot` (`Player.cs:54147-54158`) — the ammo's own projectile.
     let ammo_shoot = ammo_def.projectile.map_or(0, |p| p as i32);
-    // `int num = item.damage` (`:53469`); only the molten/sand/SharpBarb arms
+    // `int num = item.damage` (`:54133`); only the molten/sand/SharpBarb arms
     // mutate it.
     let mut num = ammo_damage;
-    // `int projToShoot = sItem.shoot` (`:47058`) — the chain's one local.
+    // `int projToShoot = sItem.shoot` (`:47552`) — the chain's one local.
     let mut proj = weapon_shoot;
     if let Some(picked) = specific_launcher_ammo_match(weapon, ammo) {
-        // `:53471-53474` — the first arm, and it excludes everything below.
+        // `:54135-54138` — the first arm, and it excludes everything below.
         proj = picked as i32;
     } else if use_ammo == AMMO_ROCKET {
-        // `:53483-53486` — a rocket launcher the table does not cover (the
+        // `:54147-54150` — a rocket launcher the table does not cover (the
         // Electrosphere Launcher 2796) ADDS the ammo's own `shoot`.
         proj += ammo_shoot;
     } else if use_ammo == AMMO_SOLUTION {
-        // `:53487-53490` — the Clentaminator's path: its own projectile plus the
+        // `:54151-54154` — the Clentaminator's path: its own projectile plus the
         // solution's offset.
         proj += ammo_shoot;
     } else {
-        // `:53491-53494` — otherwise the ammo's own `shoot`, when it has one.
+        // `:54155-54158` — otherwise the ammo's own `shoot`, when it has one.
         if ammo_shoot > 0 {
             proj = ammo_shoot;
         }
     }
     // The per-weapon overrides, in the C#'s code order.
-    // `:53495-53498` — the Hellwing Bow, only for the wooden-arrow default.
+    // `:54159-54162` — the Hellwing Bow, only for the wooden-arrow default.
     if weapon == 3019 && proj == 1 {
         proj = 485;
     }
-    // `:53499-53502` — the Shadowflame Bow: unconditional.
+    // `:54163-54166` — the Shadowflame Bow: unconditional.
     if weapon == 3052 {
         proj = 495;
     }
-    // `:53503-53506` — the Fairy Queen's item: only for the wooden-arrow default.
+    // `:54167-54170` — the Fairy Queen's item: only for the wooden-arrow default.
     if weapon == 4953 && proj == 1 {
         proj = 932;
     }
-    // `:53507-53510` — the Blood Rain Bow: unconditional.
+    // `:54171-54174` — the Blood Rain Bow: unconditional.
     if weapon == 4381 {
         proj = 819;
     }
-    // `:53511-53514` — the Skeleton Bow: only for the Bone Arrow From Merchant.
+    // `:54175-54178` — the Skeleton Bow: only for the Bone Arrow From Merchant.
     if weapon == 4058 && proj == 474 {
         proj = 117;
     }
     if proj == 42 {
-        // `:53515-53532` — the sand-block kinds, when the pair already resolves
+        // `:54179-54196` — the sand-block kinds, when the pair already resolves
         // to the Sandgun's own projectile 42; each adds 5 ammo damage.
         if ammo == 370 {
             proj = 65;
@@ -710,42 +710,42 @@ pub fn resolve_projectile(
             num += 5;
         }
     }
-    // `:53533-53536` — the Bees' Knees: gated on the SELECTED item's kind, not
+    // `:54197-54200` — the Bees' Knees: gated on the SELECTED item's kind, not
     // on `sItem`.
     if selected_item == 2888 && proj == 1 {
         proj = 469;
     }
-    // `:53537-53541` — the Molten Quiver: converts the wooden arrow and adds 2.
+    // `:54201-54205` — the Molten Quiver: converts the wooden arrow and adds 2.
     if flags.has_molten_quiver && proj == 1 {
         proj = 2;
         num += 2;
     }
-    // The stat fuse, `:53542-53568`.
+    // The stat fuse, `:54206-54234`.
     let mut speed = weapon_shoot_speed + ammo_shoot_speed;
     if flags.magic_quiver && is_arrow_ammo(use_ammo) {
-        // `:53543-53547`: `speed *= 1.1f`. The `KnockBack *= 1.1f` next to it
-        // runs before `KnockBack += item.knockBack` (`:53568`), so it scales the
+        // `:54207-54211`: `speed *= 1.1f`. The `KnockBack *= 1.1f` next to it
+        // runs before `KnockBack += item.knockBack` (`:54234`), so it scales the
         // weapon's own knockback — held by the caller, not by this struct.
         speed *= 1.1;
     }
     if flags.acc_sharp_barb && is_arrow_ammo(use_ammo) {
-        // `:53548-53551`
+        // `:54212-54216`
         num += 1;
     }
     let damage = if num > 0 { num } else { 0 };
-    // `:53556-53559` — the Nanite-bullet `Damage = (int)(Damage * 1.25f)`
+    // `:54221-54225` — the Nanite-bullet `Damage = (int)(Damage * 1.25f)`
     // scales the FUSED damage (weapon + ammo), which the CALLER holds — so
     // the scale lives at the wire's fuse site only. Scaling the ammo half
     // here too would apply it twice (S1-P-i15 / i03 census A1: the old
     // resolver arm + the wire's fused scale gave ×1.5625 on the ammo half).
     if is_arrow_ammo(use_ammo) && flags.archery && speed < 20.0 {
-        // `:53560-53567` — the Archery Potion: ×1.2, capped at 20.
+        // `:54226-54233` — the Archery Potion: ×1.2, capped at 20.
         speed *= 1.2;
         if speed > 20.0 {
             speed = 20.0;
         }
     }
-    // `:53568` — the ammo's own knockback rides on after every arm above.
+    // `:54234` — the ammo's own knockback rides on after every arm above.
     Some(AmmoShot {
         projectile: proj as u16,
         damage,
@@ -756,7 +756,7 @@ pub fn resolve_projectile(
 
 /// One `Main.rand.Next(m) == 0` roll — the 1/m save family. The draw is spent
 /// only when the caller's gate already passed, exactly like the C#'s `&&`
-/// (`Player.cs:53595`, `:53599`, `:53643`, …): a gate that fails spends nothing,
+/// (`Player.cs:54262`, `:54266`, `:54310`, …): a gate that fails spends nothing,
 /// which is what keeps one pick's draw count equal to the vanilla's.
 #[inline]
 fn one_in(m: u32, rng: &mut tr_core::UnifiedRandom) -> bool {
@@ -764,15 +764,15 @@ fn one_in(m: u32, rng: &mut tr_core::UnifiedRandom) -> bool {
 }
 
 /// One `Main.rand.Next(m) != 0` roll — the (m-1)/m save family
-/// (`Player.cs:53579`, `:53587`, `:53623`, `:53627`).
+/// (`Player.cs:54246`, `:54254`, `:54290`, `:54294`).
 #[inline]
 fn all_but_one_in(m: u32, rng: &mut tr_core::UnifiedRandom) -> bool {
     rng.next_max(m as i32) != 0
 }
 
 /// The not-consume rolls — `Player.PickAmmo`'s whole flag chain
-/// (`Player.cs:53578-53682`). `true` = the shot skips the drain
-/// (`:53675-53682`). The chain is ported as a flat sequence of one-line arms in
+/// (`Player.cs:54245-54349`). `true` = the shot skips the drain
+/// (`:54342-54349`). The chain is ported as a flat sequence of one-line arms in
 /// the source's order; the order is load-bearing (see the module doc), so a
 /// re-sort is a behaviour change, not a style change. The arms short-circuit:
 /// an arm that does not apply draws nothing.
@@ -781,7 +781,7 @@ fn all_but_one_in(m: u32, rng: &mut tr_core::UnifiedRandom) -> bool {
 /// `magicQuiver` arm reads), `projectile` ⇒ `projToShoot` (the spray arm's key),
 /// `windows` are the pre-derived volley states, `flags` the accessory/buff
 /// grants, `dont_consume` the C#'s `dontConsume` argument — the value `flag`
-/// starts from (`ItemID.Sets.gunProj`, `ItemID.cs:1327`: the four endgame items
+/// starts from (`ItemID.Sets.gunProj`, `ItemID.cs:1120`: the four endgame items
 /// never drain, and their own rolls still spend the vanilla draws, so the
 /// argument seeds the result rather than skipping the chain).
 pub fn not_consume(
@@ -793,111 +793,111 @@ pub fn not_consume(
     dont_consume: bool,
     rng: &mut tr_core::UnifiedRandom,
 ) -> bool {
-    // `bool flag = dontConsume` (`Player.cs:53578`).
+    // `bool flag = dontConsume` (`Player.cs:54245`).
     let mut flag = dont_consume;
-    // `:53579` — the Vortex Beater: 2/3.
+    // `:54246` — the Vortex Beater: 2/3.
     if shooter == 3475 && all_but_one_in(3, rng) {
         flag = true;
     }
-    // `:53583` — the Celebration Mk2: 1/2.
+    // `:54250` — the Celebration Mk2: 1/2.
     if shooter == 3930 && one_in(2, rng) {
         flag = true;
     }
-    // `:53587` — the Phantasm: 2/3.
+    // `:54254` — the Phantasm: 2/3.
     if shooter == 3540 && all_but_one_in(3, rng) {
         flag = true;
     }
-    // `:53591` — the Clentaminator 2: 1/3.
+    // `:54258` — the Clentaminator 2: 1/3.
     if shooter == 5134 && one_in(3, rng) {
         flag = true;
     }
-    // `:53595` — the Magic Quiver: 1/5 on arrow/stake ammo only
-    // (`IsArrow[sItem.useAmmo]`, `AmmoID.cs:115`).
+    // `:54262` — the Magic Quiver: 1/5 on arrow/stake ammo only
+    // (`IsArrow[sItem.useAmmo]`, `AmmoID.cs:105`).
     if flags.magic_quiver && is_arrow_ammo(ammo_kind) && one_in(5, rng) {
         flag = true;
     }
-    // `:53599` — the Ammo Box (buff 93): 1/5 on ANY ammo.
+    // `:54266` — the Ammo Box (buff 93): 1/5 on ANY ammo.
     if flags.ammo_box && one_in(5, rng) {
         flag = true;
     }
-    // `:53603` — the Ammo Reservation (buff 112): 1/5 on ANY ammo.
+    // `:54270` — the Ammo Reservation (buff 112): 1/5 on ANY ammo.
     if flags.ammo_potion && one_in(5, rng) {
         flag = true;
     }
-    // `:53607` — the Candy Corn Rifle: 1/3.
+    // `:54274` — the Candy Corn Rifle: 1/3.
     if shooter == 1782 && one_in(3, rng) {
         flag = true;
     }
-    // `:53611` — the Minishark: 1/3.
+    // `:54278` — the Minishark: 1/3.
     if shooter == 98 && one_in(3, rng) {
         flag = true;
     }
-    // `:53615` — the Gatligator: 1/2.
+    // `:54282` — the Gatligator: 1/2.
     if shooter == 2270 && one_in(2, rng) {
         flag = true;
     }
-    // `:53619` — the Megashark: 1/2.
+    // `:54286` — the Megashark: 1/2.
     if shooter == 533 && one_in(2, rng) {
         flag = true;
     }
-    // `:53623` — the Chain Gun: 2/3.
+    // `:54290` — the Chain Gun: 2/3.
     if shooter == 1929 && all_but_one_in(3, rng) {
         flag = true;
     }
-    // `:53627` — the SDMG: 2/3.
+    // `:54294` — the SDMG: 2/3.
     if shooter == 1553 && all_but_one_in(3, rng) {
         flag = true;
     }
-    // `:53631` — the Clockwork: every shot after the swing's first saves
+    // `:54298` — the Clockwork: every shot after the swing's first saves
     // (its useTime 4 < useAnimation 12 fires 3 shots per swing, so 1 ammo per 3
     // shots).
     if shooter == 434 && !windows.just_started {
         flag = true;
     }
-    // `:53635` — the Fairy Queen's item: the first eight ticks of the animation
+    // `:54302` — the Fairy Queen's item: the first eight ticks of the animation
     // save (anim 30 / useTime 2 → 4 of the 15 shots).
     if shooter == 4953 && windows.anim_gt_use_anim_minus_8 {
         flag = true;
     }
-    // `:53639-53641` — the Ale Throwing Glove: `Main.rand.Next(100) < 69`,
-    // the 69% save. LIVE: the item's `useAmmo` is 353 (Ale, `Item.cs:33927`),
+    // `:54306-54309` — the Ale Throwing Glove: `Main.rand.Next(100) < 69`,
+    // the 69% save. LIVE: the item's `useAmmo` is 353 (Ale, `Item.cs:28741`),
     // so `PickAmmo` runs for it (S1-P-i15 fixed the old "DEAD" note).
     if shooter == 3821 && rng.next_max(100) < 69 {
         flag = true;
     }
-    // `:53643` — the Huntress's Jerkin / the Crystal Ninja Chestplate: 1/10.
+    // `:54310` — the Huntress's Jerkin / the Crystal Ninja Chestplate: 1/10.
     if flags.huntress_ammo_cost90 && one_in(10, rng) {
         flag = true;
     }
-    // `:53647` — the Chlorophyte Helmet: 1/5.
+    // `:54314` — the Chlorophyte Helmet: 1/5.
     if flags.chloro_ammo_cost80 && one_in(5, rng) {
         flag = true;
     }
-    // `:53651` — the Shroomite Breastplate / the Huntress's Alt Shirt: 1/5.
+    // `:54318` — the Shroomite Breastplate / the Huntress's Alt Shirt: 1/5.
     if flags.ammo_cost80 && one_in(5, rng) {
         flag = true;
     }
-    // `:53655` — the Vortex Breastplate: 1/4.
+    // `:54322` — the Vortex Breastplate: 1/4.
     if flags.ammo_cost75 && one_in(4, rng) {
         flag = true;
     }
-    // `:53659-53661` — the Snowball Cannon's remix-world arm: `Main.remixWorld
+    // `:54326-54329` — the Snowball Cannon's remix-world arm: `Main.remixWorld
     // && sItem.type == 1319 && Main.rand.Next(2) == 0`, the 1/2 save reserved
     // for the remix seed. The gate arrives pre-derived on `windows` (S1-P-i15
     // un-parked it — `World.seeds` carries the flag).
     if windows.remix_world && shooter == 1319 && one_in(2, rng) {
         flag = true;
     }
-    // `:53663` — the Flames projectile: the spray's first shot consumes, the
+    // `:54330` — the Flames projectile: the spray's first shot consumes, the
     // rest save (`itemAnimation < itemAnimationMax - useTime`).
     if projectile == 85 && windows.anim_lt_anim_max_minus_use_time {
         flag = true;
     }
-    // `:53667` — the two Clentaminators: the same first-shot window.
+    // `:54334` — the two Clentaminators: the same first-shot window.
     if (shooter == 779 || shooter == 5134) && windows.anim_lt_anim_max_minus_use_time {
         flag = true;
     }
-    // `:53671` — the Acorn Slingshot: the ONLY arm that clears, and the LAST
+    // `:54338` — the Acorn Slingshot: the ONLY arm that clears, and the LAST
     // one, so it beats the Ammo Box / Ammo Reservation saves above it.
     if shooter == 5629 {
         flag = false;
@@ -938,7 +938,7 @@ mod tests {
 
     #[test]
     fn the_pick_walks_coins_then_ammo_then_the_grid() {
-        // `AmmoSlotOrder_Default` (`Player.cs:57141`): the coins 50-53, the
+        // `AmmoSlotOrder_Default` (`Player.cs:3178`): the coins 50-53, the
         // ammo 54-57, the grid 0-53 — the first `ammo == useAmmo` match wins.
         let inv = inv_with(&[(5, 40, 10), (10, 40, 99)]);
         let equip = equip_with_ammo(&[(0, 40, 3)]);
@@ -969,7 +969,7 @@ mod tests {
         let inv = inv_with(&[(3, 40, 99)]);
         let equip = EquipSlots::empty();
         assert_eq!(super::pick(&inv, &equip, 97, None), None);
-        // An empty stack doesn't match (`item.stack > 0`, `Player.cs:53715`).
+        // An empty stack doesn't match (`item.stack > 0`, `Player.cs:54382`).
         let inv = inv_with(&[(3, 97, 0)]);
         assert_eq!(super::pick(&inv, &equip, 97, None), None);
         // useAmmo <= 0 refuses outright (the melee weapons never pick).
@@ -988,7 +988,7 @@ mod tests {
 
     #[test]
     fn the_cycling_pick_rotates_behind_the_offset() {
-        // `PickAmmo_IterateRange` (`Player.cs:53685-53725`): with cycling on,
+        // `PickAmmo_IterateRange` (`Player.cs:54352-54392`): with cycling on,
         // count the matching stacks, `num = offset % count`, skip that many.
         // Two arrow stacks in the ammo slots: offset 0 takes the first, 1 the
         // second, and the offset wraps modulo the count (no stack is left
@@ -1039,7 +1039,7 @@ mod tests {
             Some(AmmoSource::Grid(6))
         );
         // `Random` rides the same order (the offset is the cycler's draw) and
-        // an empty stack never counts (`item.stack > 0`, `:53696`).
+        // an empty stack never counts (`item.stack > 0`, `:54363`).
         let equip = equip_with_ammo(&[(0, 40, 0), (1, 40, 7)]);
         let random = cycling(AmmoCyclingMode::Random, 0);
         assert_eq!(
@@ -1055,7 +1055,7 @@ mod tests {
 
     #[test]
     fn the_cycling_pick_falls_through_and_refuses_empty_ranges() {
-        // `PickAmmo_PickAmmoItem` (`Player.cs:53727-53749`): the AmmoSlots pass
+        // `PickAmmo_PickAmmoItem` (`Player.cs:54394-54416`): the AmmoSlots pass
         // sees no match in the ammo slots, so it falls through to the default
         // order with `allowAmmoCycling: false` — the FIRST match wins, no
         // matter the offset.
@@ -1069,7 +1069,7 @@ mod tests {
                 "AmmoSlots' fall-through ignores the offset (offset {offset})"
             );
         }
-        // `num2 == 0` → `null` (`:53701-53704`): no matching stack anywhere and
+        // `num2 == 0` → `null` (`:54368-54371`): no matching stack anywhere and
         // the cycler armed → the shot is refused.
         let empty = inv_with(&[(3, 97, 9)]);
         let full = cycling(AmmoCyclingMode::FullInventory, 0);
@@ -1086,7 +1086,7 @@ mod tests {
 
     #[test]
     fn the_pick_with_a_disarmed_cycler_is_the_first_match() {
-        // The vanilla default (`Player.ResetEffects` `:18479`): `None` mode —
+        // The vanilla default (`Player.ResetEffects` `:18580`): `None` mode —
         // either passed as `None` or carried on the struct — picks the first
         // match exactly like the pre-Phase-4 `pick`.
         let equip = equip_with_ammo(&[(1, 40, 7), (3, 40, 2)]);
@@ -1102,7 +1102,7 @@ mod tests {
             "the None mode never rotates"
         );
         // A coin gun keeps its coins-first order under the AmmoSlots mode
-        // (`AmmoSlotOrder_CoinsOnly`, `Player.cs:57143`).
+        // (`AmmoSlotOrder_CoinsOnly`, `Player.cs:3183`).
         let mut equip = EquipSlots::empty();
         equip.coins[2] = ItemSlot {
             kind: 71,
@@ -1133,7 +1133,7 @@ mod tests {
 
     #[test]
     fn the_drain_decrements_and_turns_to_air() {
-        // `Player.cs:53675-53682`: `stack--`, `TurnToAir` at 0.
+        // `Player.cs:54342-54349`: `stack--`, `TurnToAir` at 0.
         let mut inv = inv_with(&[(3, 97, 2)]);
         let mut equip = EquipSlots::empty();
         let src = pick(&inv, &equip, 97, None).unwrap();
@@ -1156,11 +1156,11 @@ mod tests {
 
     #[test]
     fn s1_p_i15_the_drain_skips_the_non_consumable_endless_kinds() {
-        // `Player.cs:53675`: `if (!flag && item.consumable)` — the Endless
+        // `Player.cs:54342`: `if (!flag && item.consumable)` — the Endless
         // Quiver 3103 and the Endless Musket Pouch 3104 never set
-        // `consumable` (`Item.cs:28700-28723`), so the `ResetStats` stock
-        // false (`Item.cs:49007`) stands: they are PICKED like any ammo
-        // (their `ammo` fields are Arrow/Bullet, `:28706`/`:28718`) but the
+        // `consumable` (`Item.cs:24193-24212`), so the `ResetStats` stock
+        // false (`Item.cs:41197`) stands: they are PICKED like any ammo
+        // (their `ammo` fields are Arrow/Bullet, `:24197`/`:24207`) but the
         // drain leaves the stack untouched — the vanilla's infinite ammo.
         for (kind, use_ammo) in [(3103u16, 40i32), (3104, 97)] {
             let mut inv = inv_with(&[(3, kind, 1)]);
@@ -1186,7 +1186,7 @@ mod tests {
 
     #[test]
     fn the_not_consume_rolls_are_seed_deterministic() {
-        // The shooters' rolls (`Player.cs:53611`, `:53619`…) — the same seed gives
+        // The shooters' rolls (`Player.cs:54278`, `:54286`…) — the same seed gives
         // the same save pattern.
         let mut a = tr_core::UnifiedRandom::new(42);
         let mut b = tr_core::UnifiedRandom::new(42);
@@ -1199,7 +1199,7 @@ mod tests {
         assert!((0..50).all(|_| !roll(39, &mut r)), "the wooden bow");
     }
 
-    // ---- the not-consume chain (`Player.cs:53578-53682`) ----
+    // ---- the not-consume chain (`Player.cs:54245-54349`) ----
 
     /// The Phase-3 windows: the plain "not a volley, not the first shot of one"
     /// baseline the chain reads.
@@ -1227,7 +1227,7 @@ mod tests {
 
     #[test]
     fn test_DW_3_1_the_four_endgame_shooters_save_at_their_vanilla_rates() {
-        // `Player.cs:53579`, `:53583`, `:53587`, `:53591`: 3475 2/3, 3930 1/2,
+        // `Player.cs:54246`, `:54250`, `:54254`, `:54258`: 3475 2/3, 3930 1/2,
         // 3540 2/3, 5134 1/3. Each shooter's save frequency over a long stream
         // must land on its vanilla rate (the Minishark-style determinism test's
         // pattern, now per-arm).
@@ -1258,8 +1258,8 @@ mod tests {
 
     #[test]
     fn test_DW_3_1_the_flag_arms_draw_nothing_while_their_flag_is_false() {
-        // `Player.cs:53595`, `:53599`, `:53603`, `:53643`, `:53647`, `:53651`,
-        // `:53655`: every flag arm's `&&` short-circuits, so with every flag
+        // `Player.cs:54262`, `:54266`, `:54270`, `:54310`, `:54314`, `:54318`,
+        // `:54322`: every flag arm's `&&` short-circuits, so with every flag
         // false the chain spends NO draw and returns false — the C#'s `&&`
         // never evaluates `Main.rand.Next`, and neither does the port.
         for (shooter, ammo_kind, projectile) in
@@ -1287,8 +1287,8 @@ mod tests {
 
     #[test]
     fn test_DW_3_1_the_flag_arms_save_at_their_vanilla_rates() {
-        // `Player.cs:53595`/`:53599`/`:53603`/`:53647`/`:53651` 1/5, `:53655`
-        // 1/4, `:53643` 1/10, `:53595` (the quiver) 1/5. The plain wooden arrow
+        // `Player.cs:54262`/`:54266`/`:54270`/`:54314`/`:54318` 1/5, `:54322`
+        // 1/4, `:54310` 1/10, `:54262` (the quiver) 1/5. The plain wooden arrow
         // is `use_ammo == Arrow`, so every arm applies to all 600 shots.
         let mut quiver = AmmoFlags::default();
         quiver.magic_quiver = true;
@@ -1345,7 +1345,7 @@ mod tests {
         // one its own arm takes — the arms the brief's new set added did not
         // change the six guns' streams.
         // Pinned against the raw stream: a 98-only chain spends EXACTLY one draw
-        // per shot (`Player.cs:53611` is a single `Main.rand.Next(3)`), so 200
+        // per shot (`Player.cs:54278` is a single `Main.rand.Next(3)`), so 200
         // shots must land the cursor exactly where 200 bare `next()` calls do.
         // A stray draw from an unmatched arm (an item-keyed arm that forgot its
         // key) would desynchronise the two streams.
@@ -1358,9 +1358,11 @@ mod tests {
             expected.next();
         }
         assert_eq!(a, expected, "the Minishark spends one draw per shot");
-        // The two 1/3 additions (3930, 5134) draw from the same modulus as the
-        // Minishark but only for their own kinds: a 3930 shot and a 98 shot from
-        // one seed differ, because the arms are keyed on the kind.
+        // The two Phase-3 additions: 3930 (Celebration Mk2) is the 1/2 arm
+        // `sItem.type == 3930 && Main.rand.Next(2) == 0` (`Player.cs:54250`),
+        // while 5134 is 1/3 (`Main.rand.Next(3) == 0`, `:54258`); both apply
+        // only to their own kinds: a 3930 shot and a 98 shot from one seed
+        // differ, because the arms are keyed on the kind.
         let mut c = tr_core::UnifiedRandom::new(4242);
         let mut d = tr_core::UnifiedRandom::new(4242);
         let c_seq: Vec<bool> = (0..120).map(|_| roll(3930, &mut c)).collect();
@@ -1370,8 +1372,8 @@ mod tests {
 
     #[test]
     fn test_DW_3_2_the_acorn_slingshot_clears_the_ammo_box_save() {
-        // `Player.cs:53599` (the Ammo Box's 1/5 save) is wiped by
-        // `:53671`'s `flag = false`, which runs LAST: a 5629 shot drains no
+        // `Player.cs:54266` (the Ammo Box's 1/5 save) is wiped by
+        // `:54338`'s `flag = false`, which runs LAST: a 5629 shot drains no
         // matter what the ammoBox/ammoPotion arms did above it.
         let mut box_ = AmmoFlags::default();
         box_.ammo_box = true;
@@ -1408,8 +1410,8 @@ mod tests {
 
     #[test]
     fn test_DW_3_2_the_clockwork_saves_only_after_the_first_shot() {
-        // `Player.cs:53631`: `sItem.type == 434 && !ItemAnimationJustStarted`
-        // (`:4066` — the press tick's first shot has `itemAnimation == max - 1`),
+        // `Player.cs:54298`: `sItem.type == 434 && !ItemAnimationJustStarted`
+        // (`:4053` — the press tick's first shot has `itemAnimation == max - 1`),
         // so the Clockwork's first shot drains and its later volley shots save.
         // With no volley windows at all the arm cannot fire.
         let off = VolleyWindows {
@@ -1472,7 +1474,7 @@ mod tests {
 
     #[test]
     fn test_DW_3_2_the_fairy_queen_saves_only_inside_the_eight_tick_window() {
-        // `Player.cs:53635`: `itemAnimation > sItem.useAnimation - 8` — with the
+        // `Player.cs:54302`: `itemAnimation > sItem.useAnimation - 8` — with the
         // Fairy Queen's anim 30 / useTime 2 the window is anim 29/27/25/23, i.e.
         // 4 of the 15 shots save. The wire derives the boolean; here the two
         // edges of that derived window prove the gate.
@@ -1524,7 +1526,7 @@ mod tests {
 
     #[test]
     fn test_DW_3_2_the_spray_arms_save_only_after_the_first_shot() {
-        // `Player.cs:53663` (projToShoot == 85, the Flames) and `:53667`
+        // `Player.cs:54330` (projToShoot == 85, the Flames) and `:54334`
         // (779/5134, the Clentaminators): `itemAnimation < itemAnimationMax -
         // useTime` is FALSE on a spray's first shot (anim = max - 1) and true for
         // every later one — the first solution/gel shot consumes, the rest save.
@@ -1577,7 +1579,7 @@ mod tests {
         // The first shot of the spray consumes, for both window arms — checked on
         // the two shooters that carry no item-keyed roll of their own. The
         // Clentaminator 2 (5134) is deliberately not in this half: its own 1/3
-        // arm (`Player.cs:53591`) can save the first shot independently of the
+        // arm (`Player.cs:54258`) can save the first shot independently of the
         // window, so its drain rate is the arm's product, not the window's.
         for (shooter, projectile) in [(96u16, 85u16), (779, 0)] {
             let mut rng = tr_core::UnifiedRandom::new(64);
@@ -1600,8 +1602,8 @@ mod tests {
 
     #[test]
     fn s1_p_i15_the_ale_throwing_glove_saves_at_its_69_percent() {
-        // `Player.cs:53639-53641`: `sItem.type == 3821 && Main.rand.Next(100)
-        // < 69` — LIVE (the item's `useAmmo` is 353, `Item.cs:33927`; the old
+        // `Player.cs:54306-54309`: `sItem.type == 3821 && Main.rand.Next(100)
+        // < 69` — LIVE (the item's `useAmmo` is 353, `Item.cs:28741`; the old
         // "DEAD" note was wrong). The arm is a `< 69` compare, NOT the 1/m
         // family: the draw is one `Next(100)` and the save fires on 0..68.
         let mut rng = tr_core::UnifiedRandom::new(0xA1E0_0353u64 as i32);
@@ -1630,7 +1632,7 @@ mod tests {
 
     #[test]
     fn s1_p_i15_the_snowball_cannons_remix_arm_is_seed_gated() {
-        // `Player.cs:53659-53661`: `Main.remixWorld && sItem.type == 1319 &&
+        // `Player.cs:54326-54329`: `Main.remixWorld && sItem.type == 1319 &&
         // Main.rand.Next(2) == 0` — the 1/2 save exists ONLY on a remix world.
         // The gate arrives pre-derived (`VolleyWindows::remix_world`).
         let remix = VolleyWindows {
@@ -1684,13 +1686,13 @@ mod tests {
         // from a fixed seed spends EXACTLY the vanilla's draw count for that
         // pick, so a later refactor cannot silently shift the stream.
         //  - `434` Clockwork: `!ItemAnimationJustStarted` draws nothing (0) — the
-        //    arm has no `Main.rand` (`Player.cs:53631`);
+        //    arm has no `Main.rand` (`Player.cs:54298`);
         //  - each of the six guns spends 1 (their own roll);
         //  - the three gunProj items with a chain arm (3475, 3930, 3540) spend 1
         //    draw even when `dontConsume` seeds the flag true — the C# evaluates
         //    the arms regardless of the argument and only the RESULT is
         //    discarded; 3854 has no arm in the C# either, so it spends 0;
-        //  - `Random` cycling spends 1 more (`Player.cs:53575`, Phase 4's pick).
+        //  - `Random` cycling spends 1 more (`Player.cs:54242`, Phase 4's pick).
         let seed = 0xABCD_1234u64;
         let stream_after = |seed: u64, n: usize| {
             let mut rng = tr_core::UnifiedRandom::new(seed as i32);
@@ -1730,12 +1732,12 @@ mod tests {
                 "shooter {shooter}: one draw, saved {saved}"
             );
         }
-        // The Ale Throwing Glove (3821, `:53639`) spends exactly one
+        // The Ale Throwing Glove (3821, `:54306`) spends exactly one
         // `Next(100)` — S1-P-i15's restored arm.
         let mut ale = tr_core::UnifiedRandom::new(seed as i32);
         let _ = roll(3821, &mut ale);
         assert_eq!(ale, stream_after(seed, 1), "the 3821 arm: one Next(100)");
-        // The Snowball Cannon (1319, `:53659`) spends one `Next(2)` on a
+        // The Snowball Cannon (1319, `:54326`) spends one `Next(2)` on a
         // remix world and NOTHING on a plain one — the gate precedes the
         // draw in the C#'s `&&` chain.
         let remix = VolleyWindows {
@@ -1801,7 +1803,7 @@ mod tests {
             "two arms, two draws, in the chain's order"
         );
         // The interleave check: a Minishark + Ammo Box shot draws ammoBox FIRST
-        // (`:53599`) and the Minishark's own roll SECOND (`:53611`). On every
+        // (`:54266`) and the Minishark's own roll SECOND (`:54278`). On every
         // seed where the two orders disagree, the chain's result must equal the
         // ammoBox-first reading — a re-sorted chain ("all item arms first")
         // would flip those seeds.
@@ -1837,7 +1839,7 @@ mod tests {
 
     #[test]
     fn test_the_magic_quiver_arm_filters_on_the_ammo_kind() {
-        // `Player.cs:53595`: `magicQuiver && (IsArrow[useAmmo] || Stake)` — the
+        // `Player.cs:54262`: `magicQuiver && (IsArrow[useAmmo] || Stake)` — the
         // arm applies to the Arrow (40) and Stake (1836) categories only, never
         // to a bullet or a rocket weapon, no matter the quiver.
         let mut quiver = AmmoFlags::default();
@@ -1924,11 +1926,11 @@ mod tests {
     #[test]
     fn test_the_ammo_cycling_defaults_and_its_tick() {
         // `PlayerAmmoCyclingMode` (`PlayerAmmoCyclingMode.cs`) defaults to None
-        // and the struct defaults to None/0/0 (`Player.ResetEffects` `:18479`).
+        // and the struct defaults to None/0/0 (`Player.ResetEffects` `:18580`).
         let mut c = AmmoCycling::default();
         assert_eq!(c.mode, AmmoCyclingMode::None);
         assert_eq!((c.offset, c.cooldown), (0, 0));
-        // `Player.Update_AmmoCycler` (`Player.cs:28419-28426`): while the
+        // `Player.Update_AmmoCycler` (`Player.cs:28635-28641`): while the
         // cooldown counts down the offset is untouched; the tick that zeroes the
         // cooldown resets the offset. A stored cooldown of 1 resets on the first
         // tick; a stored 0 is a no-op (the C# guards with `> 0`).
@@ -1967,7 +1969,7 @@ mod tests {
         // `GameContent/Items/PlayerAmmoCyclingMode.cs`: None, AmmoSlots,
         // FullInventory, Random — the port's `AmmoCyclingMode` is the same set
         // in the same order, and the grant seam maps the four accessories
-        // 6168/6169/6193/6194 onto it (`Player.cs:14528-14544`).
+        // 6168/6169/6193/6194 onto it (`Player.cs:14621-14635`).
         let modes = [
             AmmoCyclingMode::None,
             AmmoCyclingMode::AmmoSlots,
@@ -1980,7 +1982,7 @@ mod tests {
         assert_ne!(modes[3], modes[0]);
     }
 
-    // ---- the projToShoot resolution chain (`Player.cs:53458-53568`) ----
+    // ---- the projToShoot resolution chain (`Player.cs:54122-54234`) ----
 
     /// The four fuse flags' Phase-1 fields; the baseline is
     /// `AmmoFlags::default()` — all false, the real owners being
@@ -1996,7 +1998,7 @@ mod tests {
     }
 
     /// One shot: the weapon's `shoot`/`shootSpeed` seed (`ItemCheck_Shoot`,
-    /// `Player.cs:47058-47059`) plus the ammo's own registry row, with the
+    /// `Player.cs:47552-47553`) plus the ammo's own registry row, with the
     /// selected item being the weapon itself (the normal case — the 2888 gate is
     /// the one that calls `resolve_projectile` directly).
     fn shot(
@@ -2032,7 +2034,7 @@ mod tests {
         // `AmmoID.cs` rows: the five launchers × the twelve rocket kinds, in the
         // C# literal's row order (759, 758, 760, 1946, 3930).
         let expected: [(u16, u16, u16); 60] = [
-            // 759 Rocket Launcher (`AmmoID.cs:24-41`).
+            // 759 Rocket Launcher (`AmmoID.cs:13-30`).
             (759, 771, 134),
             (759, 772, 137),
             (759, 773, 140),
@@ -2045,7 +2047,7 @@ mod tests {
             (759, 4447, 784),
             (759, 4448, 787),
             (759, 4449, 790),
-            // 758 Grenade Launcher (`AmmoID.cs:42-59`).
+            // 758 Grenade Launcher (`AmmoID.cs:31-48`).
             (758, 771, 133),
             (758, 772, 136),
             (758, 773, 139),
@@ -2058,7 +2060,7 @@ mod tests {
             (758, 4447, 785),
             (758, 4448, 788),
             (758, 4449, 791),
-            // 760 Proximity Mine Launcher (`AmmoID.cs:60-77`).
+            // 760 Proximity Mine Launcher (`AmmoID.cs:49-66`).
             (760, 771, 135),
             (760, 772, 138),
             (760, 773, 141),
@@ -2071,7 +2073,7 @@ mod tests {
             (760, 4447, 786),
             (760, 4448, 789),
             (760, 4449, 792),
-            // 1946 Snowman Cannon (`AmmoID.cs:78-95`).
+            // 1946 Snowman Cannon (`AmmoID.cs:67-84`).
             (1946, 771, 338),
             (1946, 772, 339),
             (1946, 773, 340),
@@ -2084,7 +2086,7 @@ mod tests {
             (1946, 4447, 805),
             (1946, 4448, 806),
             (1946, 4449, 807),
-            // 3930 Celebration Mk2 (`AmmoID.cs:96-113`).
+            // 3930 Celebration Mk2 (`AmmoID.cs:85-102`).
             (3930, 771, 715),
             (3930, 772, 716),
             (3930, 773, 717),
@@ -2103,7 +2105,7 @@ mod tests {
             assert_eq!(
                 super::specific_launcher_ammo_match(launcher, ammo),
                 Some(proj),
-                "AmmoID.cs:22-128 — launcher {launcher} + ammo {ammo}"
+                "AmmoID.cs:11-103 — launcher {launcher} + ammo {ammo}"
             );
         }
         // The const carries exactly those 60 cells — no extra, none missing.
@@ -2137,7 +2139,7 @@ mod tests {
             if *launcher == 3930 {
                 // The 1.4.4 rockets collapse onto the plain Celebration
                 // projectiles: 715 ×1, 716 ×1, 717 ×7, 718 ×3
-                // (`AmmoID.cs:100-111`).
+                // (`AmmoID.cs:93-100`).
                 assert_eq!(distinct, vec![715, 716, 717, 718], "3930 collapses");
                 let count = |p: u16| row.iter().filter(|&&x| x == p).count();
                 assert_eq!(count(715), 1);
@@ -2188,8 +2190,8 @@ mod tests {
     fn test_DW_1_2_the_rocket_launcher_resolves_through_the_pair_table() {
         let f = AmmoFlags::default();
         // 759 Rocket Launcher (`shoot 134`, `shootSpeed 5`) + Rocket I: the
-        // table's `759 + 771` cell (`AmmoID.cs:28`). Rocket I's own `shoot` is 0
-        // (`Item.cs:10392-10401`), so without the table the chain would leave the
+        // table's `759 + 771` cell (`AmmoID.cs:17`). Rocket I's own `shoot` is 0
+        // (`Item.cs:8895-8903`), so without the table the chain would leave the
         // launcher's own 134 in place — but for a different reason, so the Rocket
         // II case below is the one that proves the table arm ran.
         let s = shot(759, 771, 771, 134, 5.0, &f).expect("the launcher picks the rocket");
@@ -2197,7 +2199,7 @@ mod tests {
         assert_eq!(s.damage, 40, "the Rocket I's own `Item.damage` 40");
         assert_eq!(s.speed, 5.0, "5.0 + the rocket's `shootSpeed` 0");
         assert_eq!(s.knock_back, 4.0, "the rocket's own `knockBack` 4");
-        // Rocket II's own `shoot` is 3 (`Item.cs:10403+`): the table's 137 wins.
+        // Rocket II's own `shoot` is 3 (`Item.cs:8904-8913`): the table's 137 wins.
         let s = shot(759, 771, 772, 134, 5.0, &f).expect("Rocket II");
         assert_eq!(s.projectile, 137, "the table, never the ammo's own shoot 3");
     }
@@ -2207,7 +2209,7 @@ mod tests {
         let f = AmmoFlags::default();
         // 2796 Electrosphere Launcher (`use_ammo: Rocket`, `shoot 442`,
         // `shootSpeed 12`) is NOT in the table → the additive arm
-        // `projToShoot += item.shoot` (`Player.cs:53483-53486`).
+        // `projToShoot += item.shoot` (`Player.cs:54147-54150`).
         let s = shot(2796, 771, 771, 442, 12.0, &f).expect("the Electrosphere picks the rocket");
         assert_eq!(s.projectile, 442, "442 + Rocket I's own shoot 0");
         let s = shot(2796, 771, 772, 442, 12.0, &f).expect("Rocket II");
@@ -2217,7 +2219,7 @@ mod tests {
         );
         let s = shot(2796, 771, 4445, 442, 12.0, &f).expect("Cluster Rocket I");
         assert_eq!(s.projectile, 442, "442 + the cluster rocket's own shoot 0");
-        // The Solution arm is the Clentaminator's path (`:53487-53490`): 779's own
+        // The Solution arm is the Clentaminator's path (`:54151-54154`): 779's own
         // 145 plus the solution's own offset.
         let s = shot(779, 780, 780, 145, 7.0, &f).expect("Green Solution");
         assert_eq!(s.projectile, 145, "145 + the Green Solution's own shoot 0");
@@ -2228,11 +2230,11 @@ mod tests {
 
     /// W4-f25 closeout (solutions census): ALL EIGHT solution items resolve
     /// through the additive arm — the five classic solutions' `shoot` 0-4
-    /// (`Item.cs:10517-10561`) and the three 1.4.4 solutions'
+    /// (`Item.cs:9002-9036`) and the three 1.4.4 solutions'
     /// `DefaultToSolution` `projectileId - 145` offsets 870/871/872
-    /// (`Item.cs:42772-42780` + `:47799-47808`). Both Clentaminators (779
-    /// `shootSpeed 7` / 5134 `shootSpeed 11`, `Item.cs:10501-10516` /
-    /// `:41174-41189`) carry `shoot 145` + `useAmmo Solution`, so every
+    /// (`Item.cs:36154-36162` + `:40026-40033`). Both Clentaminators (779
+    /// `shootSpeed 7` / 5134 `shootSpeed 11`, `Item.cs:8988-9001` /
+    /// `:34848-34861`) carry `shoot 145` + `useAmmo Solution`, so every
     /// pair lands on the 145-149/1015-1017 spray kinds the closeout rowed.
     /// WRITTEN NOT RUN (code-only round).
     #[test]
@@ -2260,7 +2262,7 @@ mod tests {
     #[test]
     fn test_DW_1_2_the_pair_table_beats_the_additive_arm() {
         // The C# order trap: a table hit EXCLUDES the additive and the
-        // `item.shoot > 0` arms (`Player.cs:53471` before `:53483`/`:53491`), so
+        // `item.shoot > 0` arms (`Player.cs:54135` before `:54147`/`:54155`), so
         // the eight 1.4.4 rocket kinds do not fall back onto the Rocket
         // Launcher's own 134.
         let f = AmmoFlags::default();
@@ -2284,7 +2286,7 @@ mod tests {
         let f = AmmoFlags::default();
         // 3019 Hellwing Bow (`shoot 485`, `shootSpeed 6`, `use_ammo: Arrow`) +
         // the Wooden Arrow (own `shoot 1`, damage 5) → 485
-        // (`Player.cs:53495-53498`).
+        // (`Player.cs:54159-54162`).
         let s = shot(3019, 40, 40, 485, 6.0, &f).expect("the bow picks the arrow");
         assert_eq!(s.projectile, 485);
         assert_eq!(s.damage, 5, "`num` untouched by the conversion");
@@ -2299,7 +2301,7 @@ mod tests {
     #[test]
     fn test_DW_1_3_shadow_flame_bow_always_shoots_the_shadowflame_arrow() {
         let f = AmmoFlags::default();
-        // 3052 Shadowflame Bow → 495, unconditionally (`Player.cs:53499-53502`).
+        // 3052 Shadowflame Bow → 495, unconditionally (`Player.cs:54163-54166`).
         let s = shot(3052, 40, 40, 495, 11.0, &f).expect("the bow picks the arrow");
         assert_eq!(s.projectile, 495);
         assert_eq!(s.damage, 5);
@@ -2314,7 +2316,7 @@ mod tests {
     fn test_DW_1_3_the_fairy_queen_item_converts_only_the_wooden_arrow() {
         let f = AmmoFlags::default();
         // 4953 Fairy Queen's item (`shoot 1`, `use_ammo: Arrow`) → 932 for the
-        // wooden-arrow default only (`Player.cs:53503-53506`).
+        // wooden-arrow default only (`Player.cs:54167-54170`).
         let s = shot(4953, 40, 40, 1, 10.0, &f).expect("the bow picks the arrow");
         assert_eq!(s.projectile, 932);
         let s = shot(4953, 40, 41, 1, 10.0, &f).expect("Flaming Arrow");
@@ -2324,7 +2326,7 @@ mod tests {
     #[test]
     fn test_DW_1_3_blood_rain_bow_always_shoots_the_blood_arrow() {
         let f = AmmoFlags::default();
-        // 4381 Blood Rain Bow → 819, unconditionally (`Player.cs:53507-53510`).
+        // 4381 Blood Rain Bow → 819, unconditionally (`Player.cs:54171-54174`).
         let s = shot(4381, 40, 40, 1, 9.0, &f).expect("the bow picks the arrow");
         assert_eq!(s.projectile, 819);
         assert_eq!(s.damage, 5);
@@ -2335,9 +2337,9 @@ mod tests {
     #[test]
     fn test_DW_1_3_the_skeleton_bow_converts_the_merchant_bone_arrow() {
         let f = AmmoFlags::default();
-        // 4058 Skeleton Bow (`Item.cs:35652-35656`: `shoot 1`, `shootSpeed 11`,
+        // 4058 Skeleton Bow (`Item.cs:30228-30232`: `shoot 1`, `shootSpeed 11`,
         // `use_ammo: Arrow`) + the Bone Arrow (own `shoot 474`,
-        // `ProjectileID.BoneArrowFromMerchant`) → 117 (`Player.cs:53511-53514`).
+        // `ProjectileID.BoneArrowFromMerchant`) → 117 (`Player.cs:54175-54178`).
         let s = shot(4058, 40, 3003, 1, 11.0, &f).expect("the bow picks the bone arrow");
         assert_eq!(s.projectile, 117);
         assert_eq!(s.damage, 8, "the Bone Arrow's own damage");
@@ -2353,7 +2355,7 @@ mod tests {
         let f = AmmoFlags::default();
         // 2888 Bees' Knees (`shoot 469`, `shootSpeed 8`, `use_ammo: Arrow`):
         // `inventory[selectedItem].type == 2888 && projToShoot == 1` → 469
-        // (`Player.cs:53533-53536`).
+        // (`Player.cs:54197-54200`).
         let s = shot(2888, 40, 40, 469, 8.0, &f).expect("the bow picks the arrow");
         assert_eq!(s.projectile, 469);
         assert_eq!(s.damage, 5);
@@ -2375,7 +2377,7 @@ mod tests {
     fn test_DW_1_3_the_molten_quiver_converts_the_arrow_and_adds_two_damage() {
         let off = AmmoFlags::default();
         // `hasMoltenQuiver && projToShoot == 1` → 2 (FireArrow) and `num += 2`
-        // (`Player.cs:53537-53541`); the accessory is not granted yet, so the
+        // (`Player.cs:54201-54205`); the accessory is not granted yet, so the
         // default-false flag must stay inert.
         let s = shot(99, 40, 40, 1, 6.6, &off).expect("the bow picks the arrow");
         assert_eq!(s.projectile, 1, "no quiver → the wooden arrow stays");
@@ -2399,7 +2401,7 @@ mod tests {
         let f = AmmoFlags::default();
         // The Sandgun's own `shoot` is 42 (`use_ammo: Sand`) and the sand-block
         // kinds take over: 370 Ebonsand → 65, 408 Pearlsand → 68, 1246 Crimsand
-        // → 354, each `num += 5` (`Player.cs:53515-53532`).
+        // → 354, each `num += 5` (`Player.cs:54179-54196`).
         for &(ammo, proj) in &[(370u16, 65u16), (408, 68), (1246, 354)] {
             let s = shot(266, 169, ammo, 42, 12.0, &f).expect("the gun picks the sand block");
             assert_eq!(s.projectile, proj, "the Sandgun + ammo {ammo}");
@@ -2409,7 +2411,7 @@ mod tests {
         }
         // The plain Sand Block (same `ammo` category, `shoot 0`) is not a sand
         // block: `projToShoot` stays the Sandgun's own 42 and `num` stays −1, so
-        // the `num > 0` guard adds no damage (`Player.cs:53552-53555`).
+        // the `num > 0` guard adds no damage (`Player.cs:54217-54220`).
         let s = shot(266, 169, 169, 42, 12.0, &f).expect("the gun picks the sand");
         assert_eq!(s.projectile, 42);
         assert_eq!(s.damage, 0, "`num` −1 → the `num > 0` guard skips the add");
@@ -2419,7 +2421,7 @@ mod tests {
     fn test_DW_1_3_the_nano_bullet_leaves_the_fused_scale_to_the_wire() {
         let f = AmmoFlags::default();
         // `projToShoot == 285` (the Nano Bullet's own `shoot`) → the C#'s
-        // `Damage = (int)(Damage * 1.25f)` (`Player.cs:53556-53559`) scales
+        // `Damage = (int)(Damage * 1.25f)` (`Player.cs:54221-54225`) scales
         // the FUSED damage — the wire's site. The resolver returns the
         // UNSCALED ammo contribution (S1-P-i15 / i03 census A1: the old
         // ammo-side scale here doubled the factor at the wire).
@@ -2437,10 +2439,10 @@ mod tests {
     #[test]
     fn test_DW_1_3_the_magic_quiver_fuses_the_speed_but_not_the_ammos_knockback() {
         let f = AmmoFlags::default();
-        // `magicQuiver` on arrow/stake ammo (`Player.cs:53543-53547`): `speed *=
+        // `magicQuiver` on arrow/stake ammo (`Player.cs:54207-54211`): `speed *=
         // 1.1f` AFTER the `speed += item.shootSpeed` fuse, but the sibling
         // `KnockBack *= 1.1f` runs BEFORE `KnockBack += item.knockBack`
-        // (`:53568`), so it scales only the weapon's own knockback — the caller's
+        // (`:54234`), so it scales only the weapon's own knockback — the caller's
         // part, never the ammo's.
         let s = shot(99, 40, 40, 1, 6.6, &f).expect("the bow picks the arrow");
         assert_eq!(s.speed, 9.6, "no quiver → 6.6 + 3.0");
@@ -2464,7 +2466,7 @@ mod tests {
     fn test_DW_1_3_the_archery_buff_fuses_the_speed_and_caps_it_at_twenty() {
         let f = AmmoFlags::default();
         // `archery` (buff 16) on arrow ammo: `speed *= 1.2f` capped at 20
-        // (`Player.cs:53560-53567`).
+        // (`Player.cs:54226-54233`).
         let s = shot(99, 40, 40, 1, 6.6, &f).expect("the bow picks the arrow");
         assert_eq!(s.speed, 9.6);
         let archery = flags(false, false, false, true);
@@ -2490,7 +2492,7 @@ mod tests {
     #[test]
     fn test_DW_1_3_the_sharp_barb_adds_one_arrow_damage() {
         let f = AmmoFlags::default();
-        // `accSharpBarb` on arrow ammo: `num++` (`Player.cs:53548-53551`).
+        // `accSharpBarb` on arrow ammo: `num++` (`Player.cs:54212-54216`).
         let s = shot(99, 40, 40, 1, 6.6, &f).expect("the bow picks the arrow");
         assert_eq!(s.damage, 5);
         let barb = flags(false, false, true, false);
@@ -2503,7 +2505,7 @@ mod tests {
 
     #[test]
     fn test_DW_1_4b_a_melee_weapon_resolves_to_nothing() {
-        // `PickAmmo` only runs `if (sItem.useAmmo > 0)` (`Player.cs:47069`), so a
+        // `PickAmmo` only runs `if (sItem.useAmmo > 0)` (`Player.cs:47563`), so a
         // melee weapon (the Wooden Sword, `use_ammo: 0`) never reaches the chain
         // — there is nothing to resolve and no shot to fuse.
         let f = AmmoFlags::default();
