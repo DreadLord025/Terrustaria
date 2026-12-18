@@ -11495,7 +11495,7 @@ impl Player {
         &mut self,
         world: &World,
         rng: &mut dyn tr_core::loot::DropRng,
-        projectiles: Option<&mut ProjectilePool>,
+        mut projectiles: Option<&mut ProjectilePool>,
         npcs: &[Npc],
     ) {
         // `GrantArmorBenefits` (' armor/accessory rows, `Player.cs:13207`):

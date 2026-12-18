@@ -1419,7 +1419,21 @@ pub fn draw_hud(
     // bestiary covers the interface while open (the state's draw replaces
     // the HUD behind it).
     if bestiary_open {
-        bestiary::draw_screen(r, lookups, screen, kill_tracker, bestiary_ui, bestiary_selected, mouse_pos);
+        // F604 c2411 / F353 c2594 / F539 c2423 — the live HUD `UiPulse` and
+        // `Main.SettingsEnabled_OpaqueBoxBehindTooltips` (`:1216`), threaded
+        // into the state's draw (drop tooltip box, filter-grid hover pulse,
+        // 32 px row icon pulse).
+        bestiary::draw_screen_pulsed(
+            r,
+            lookups,
+            screen,
+            kill_tracker,
+            bestiary_ui,
+            bestiary_selected,
+            mouse_pos,
+            pulse,
+            opaque_tooltip_box,
+        );
         // `IngameFancyUI.cs:204-223`: after the state the source calls
         // `Main.instance.GUIBarsDraw()` (`:211`), so the life/mana/breath bars
         // paint OVER the bestiary page. K10-15.

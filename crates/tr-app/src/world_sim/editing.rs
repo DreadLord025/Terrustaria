@@ -1507,7 +1507,6 @@ fn drill_channel_start(app: &mut App, held: ItemSlot, world_pos: Vec2) -> bool {
             p.frame_inputs.aim_relative = rotation * facing as f32;
         }
     }
-    let Some(p) = app.player.as_ref() else { return false; };
     app.tool_time = ONE_TICK_SECS;
     true
 }
@@ -5617,6 +5616,7 @@ fn fire_non_ammo_shot(
             p.frame_inputs.aim_relative = rotation * facing as f32;
         }
     }
+    let Some(p) = app.player.as_ref() else { return false; };
     if boomerang_use {
         // `NewProjectile` centers the box on the point (`Projectile.cs:
         // 10876-10877`: `position = X − width/2, Y − height/2`); the port's
@@ -25305,7 +25305,7 @@ mod tests {
         );
         let mut replay = before;
         let _ = replay.next(); // one UpdatePlayers throw seeds the FastRandom stand-in
-        assert_eq!(app.rngs.stream(crate::app::RngKey::UpdatePlayers), replay);
+        assert_eq!(*app.rngs.stream(crate::app::RngKey::UpdatePlayers), replay);
     }
 
     /// c2715 — `SpawnThingsFromPot` tenth-anniversary Beenade

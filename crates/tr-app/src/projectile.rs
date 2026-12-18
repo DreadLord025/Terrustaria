@@ -87188,7 +87188,6 @@ fn stardust_punch_settings(
 /// a fresh pool + the permissive ctx (the whole world on-screen, the full
 /// budget), so the re-armed trail spawns always land in the witnesses and
 /// the dust-free `update` entry keeps its state census unchanged.
-#[cfg(test)]
 pub(crate) fn scratch_dust(
     w: &World,
 ) -> (tr_core::particles::DustPool, tr_core::particles::SpawnCtx) {

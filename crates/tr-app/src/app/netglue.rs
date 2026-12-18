@@ -31988,8 +31988,8 @@ mod f317_fix_tests {
         // A stale uid at generation 255 forces the bump path in the cadence.
         host_app.net_npc_gen.insert(0, (999, 255));
         host_app.npc_sync_cadence();
-        let (_, gen) = host_app.net_npc_gen.get(&0).copied().expect("gen entry");
-        assert_eq!(gen, 1, "the wire generation never wraps to 0");
+        let (_, gen_val) = host_app.net_npc_gen.get(&0).copied().expect("gen entry");
+        assert_eq!(gen_val, 1, "the wire generation never wraps to 0");
     }
 
     // c0322 (a18-144): the C# `SendData(23)` serialises `Main.npc` at the call
