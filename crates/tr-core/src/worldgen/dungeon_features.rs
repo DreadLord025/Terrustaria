@@ -29,7 +29,7 @@
 //! only the Shimmer/LivingWood/Beehive/Temple overrides refuse, and none of
 //! them names a global chest feature).
 
-use crate::tile::{Tile, FLAG_ACTIVE, FLAG_HALF_BRICK};
+use crate::tile::{Tile, FLAG_ACTIVE, FLAG_FULLBRIGHT, FLAG_HALF_BRICK};
 use crate::world::World;
 
 use super::dungeon::HallSeed;
@@ -957,8 +957,8 @@ fn switch_frame_x(world: &World, x: i32, y: i32) -> i16 {
         let tree_left = left.active()
             && !left.inactive()
             && crate::torch::is_tree_type(left.kind as i32)
-            && crate::torch::is_tree_type(kind_at(world, x - 1, y - 1) as i32)
-            && crate::torch::is_tree_type(kind_at(world, x - 1, y + 1) as i32);
+            && crate::torch::is_tree_type(nactive_kind_at(world, x - 1, y - 1))
+            && crate::torch::is_tree_type(nactive_kind_at(world, x - 1, y + 1));
         if solid_left || beam_left || tree_left {
             return 18;
         }
@@ -978,8 +978,8 @@ fn switch_frame_x(world: &World, x: i32, y: i32) -> i16 {
         let tree_right = right.active()
             && !right.inactive()
             && crate::torch::is_tree_type(right.kind as i32)
-            && crate::torch::is_tree_type(kind_at(world, x + 1, y - 1) as i32)
-            && crate::torch::is_tree_type(kind_at(world, x + 1, y + 1) as i32);
+            && crate::torch::is_tree_type(nactive_kind_at(world, x + 1, y - 1))
+            && crate::torch::is_tree_type(nactive_kind_at(world, x + 1, y + 1));
         if solid_right || beam_right || tree_right {
             return 36;
         }
@@ -1359,14 +1359,21 @@ fn solid_for_trap(world: &World, x: i32, y: i32) -> bool {
     solid(world, x, y)
 }
 
-/// `WorldGen.SolidTile2` (`WorldGen.cs:71253-71266`): active, solid, unsloped,
-/// not a half brick and not actuated. A null (out-of-world) tile counts as
-/// solid in the C#.
+/// `WorldGen.SolidTile2` (`WorldGen.cs:71253-71270`): active, solid, and
+/// either unsloped or a top-sloped platform (`TileID.Sets.Platforms`), not a
+/// half brick and not actuated. A null (out-of-world) tile counts as solid in
+/// the C#. Line 71261 is
+/// `((Platforms[type] && (halfBrick() || topSlope())) || slope() == 0) && !halfBrick()`.
 fn solid_tile_2(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = tile_opt(world, x, y) else {
         return true;
     };
-    t.active() && solid_kind(t.kind) && t.slope() == 0 && !t.half_brick() && !t.inactive()
+    t.active()
+        && solid_kind(t.kind)
+        && ((crate::tiledata::SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope()))
+            || t.slope() == 0)
+        && !t.half_brick()
+        && !t.inactive()
 }
 
 /// `WorldGen.Place1x1`'s frame arm (`WorldGen.cs:45656-45671`): the three
@@ -1391,6 +1398,29 @@ fn place_1x1(world: &mut World, x: i32, y: i32, kind: u16, style: u16) {
         }
     }
     mark_important(world, kind);
+}
+
+/// `Tile.Clear(TileDataType.Tile | TileDataType.TilePaint | TileDataType.Slope)`
+/// (`Tile.cs:744-777`) as `WorldGen.PlaceTile` runs it on an inactive cell
+/// (`WorldGen.cs:60070-60073`): zeroes the type and frames, clears the block
+/// paint/coatings (`ClearBlockPaintAndCoating`, `Tile.cs:904-909`: paint,
+/// `fullbrightBlock`, `invisibleBlock`) and the slope/half-brick. The wall,
+/// wall paint, liquid, wires and actuator bits survive (they are outside the
+/// mask).
+fn place_tile_clear_inactive(world: &mut World, x: i32, y: i32) {
+    if !in_world(world, x, y, 0) {
+        return;
+    }
+    {
+        let t = &mut world.tiles[world.index(x, y)];
+        t.kind = 0;
+        t.flags &= !(FLAG_ACTIVE | FLAG_HALF_BRICK | FLAG_FULLBRIGHT);
+        t.frame_x = 0;
+        t.frame_y = 0;
+        t.set_slope(0);
+        t.set_paint(0);
+    }
+    world.set_invisible_block(x, y, false);
 }
 
 /// `WorldGen.placeTrap_CanContinue` (`WorldGen.cs:8909-8920`) for a
@@ -1464,6 +1494,18 @@ fn nactive(world: &World, x: i32, y: i32) -> bool {
     in_world(world, x, y, 0) && {
         let t = &world.tiles[world.index(x, y)];
         t.active() && !t.inactive()
+    }
+}
+
+/// `Main.tile[x, y]?.type` guarded by `nactive()`: `WorldGen.cs:86533-86548`
+/// fills `tree`/`tree2`/`tree3`/`tree4` only from a non-null, nactive cell and
+/// leaves the `-1` default otherwise, so `IsTreeType` is false for an inactive
+/// or actuated tree-kind cell.
+fn nactive_kind_at(world: &World, x: i32, y: i32) -> i32 {
+    if nactive(world, x, y) {
+        kind_at(world, x, y) as i32
+    } else {
+        -1
     }
 }
 
@@ -1623,11 +1665,18 @@ pub fn place_dart_trap(world: &mut World, x2: i32, y2: i32, r: &mut HallSeed) ->
     } else {
         r.range(2, 4) as u16
     };
-    // `WorldGen.Place1x1`'s seat gate (`WorldGen.cs:45652`): the plate only
+    // `WorldGen.PlaceTile`'s seat gate (`WorldGen.cs:45652`): the plate only
     // lands on a `SolidTile2` seat in an inactive cell. The dart below goes
     // through `PlaceTile`'s case-137 default arm, which has no such gate.
-    if in_world(world, x2, num, 2) && !active(world, x2, num) && solid_tile_2(world, x2, num + 1) {
-        place_1x1(world, x2, num, PRESSURE_PLATE, plate_style);
+    // `PlaceTile` opens with `tile.Clear(TileDataType.Tile |
+    // TileDataType.TilePaint | TileDataType.Slope)` on the inactive cell
+    // (`:60070-60073`), so stale frame/slope/paint is wiped even if the seat
+    // gate refuses.
+    if in_world(world, x2, num, 2) && !active(world, x2, num) {
+        place_tile_clear_inactive(world, x2, num);
+        if solid_tile_2(world, x2, num + 1) {
+            place_1x1(world, x2, num, PRESSURE_PLATE, plate_style);
+        }
     }
     // `PlaceTile`'s case-135 arm runs `SquareTileFrame(i, j)` right after
     // `Place1x1` (`WorldGen.cs:60727-60736`), regardless of whether the seat
@@ -1639,12 +1688,11 @@ pub fn place_dart_trap(world: &mut World, x2: i32, y2: i32, r: &mut HallSeed) ->
     // the wall and the liquid state (`WorldGen.cs:64145-64160`), unlike a
     // `Tile::default()` wipe, which would drop the liquid/flags.
     crate::edit::kill_tile_legacy(world, wall_x, num11, true);
-    // `KillTile` leaves `frameX = -1`/`frameY = -1` (`WorldGen.cs:64516-64517`).
-    // `PlaceTile` opens with `tile.Clear(TileDataType.Tile)` on the inactive
-    // cell (`:60073-60075`), which resets them to the fresh-tile 0; mirror that
-    // before the case-137 arm writes `frameY = 18 * style` (`:60347-60351`).
-    let wall_i = world.index(wall_x, num11);
-    world.tiles[wall_i].frame_x = 0;
+    // `PlaceTile` opens with the inactive-cell `tile.Clear(...)` (`Tile.cs:744-777`,
+    // `:60070-60073`), which resets the `KillTile` frames (`-1`, `:64516-64517`)
+    // to 0 and clears any surviving slope/paint before case 137 writes
+    // `frameY = 18 * style` (`:60347-60351`).
+    place_tile_clear_inactive(world, wall_x, num11);
     place_1x1(world, wall_x, num11, DART_TRAP, 0);
     // `PlaceTile`'s trailing `SquareTileFrame(i, j)` (`WorldGen.cs:60852-
     // 60854`), before the caller's facing nudge below.
@@ -3387,6 +3435,219 @@ mod tests {
                 banner.frame_x as i32 / 18,
                 STYLES[base + arm],
                 "wall {wall} picks bannerStyles[{base} + {arm}]"
+            );
+        }
+    }
+
+    /// c3255 — `WorldGen.cs:86533-86548`: the tree-trunk triple's vertical
+    /// neighbours (`tree3` = (x-1, y-1), `tree` = (x-1, y+1); `tree4` =
+    /// (x+1, y-1), `tree2` = (x+1, y+1)) are only read when `nactive()`,
+    /// defaulting to `-1` otherwise, so an actuated tree-kind neighbour must
+    /// not satisfy `IsTreeType` (`:86553/:86557`).
+    #[test]
+    fn c3255_switch_tree_trunk_neighbours_require_nactive() {
+        let (x, y) = (20, 40);
+        let make = || {
+            let mut w = World::new("switch-frame-test".into(), 60, 80);
+            for yy in 0..80 {
+                for xx in 0..60 {
+                    w.tiles[w.index(xx, yy)].wall = 7;
+                }
+            }
+            w
+        };
+        let set_tree = |w: &mut World, tx: i32, ty: i32| {
+            let t = &mut w.tiles[w.index(tx, ty)];
+            t.kind = 5; // TileID.Sets.IsATreeTrunk
+            t.flags |= FLAG_ACTIVE;
+        };
+        // Left triple: (x-1, y) trunk with (x-1, y-1) and (x-1, y+1) trunks.
+        let mut w = make();
+        for ty in [y - 1, y, y + 1] {
+            set_tree(&mut w, x - 1, ty);
+        }
+        assert_eq!(switch_frame_x(&w, x, y), 18, "the full left triple");
+        // Actuating either vertical neighbour turns it into the C# -1 default.
+        for ty in [y - 1, y + 1] {
+            let mut w2 = make();
+            for t in [y - 1, y, y + 1] {
+                set_tree(&mut w2, x - 1, t);
+            }
+            w2.tiles[w2.index(x - 1, ty)].flags |= crate::tile::FLAG_INACTIVE;
+            assert_eq!(
+                switch_frame_x(&w2, x, y),
+                54,
+                "inactive left neighbour at row {ty} falls through to the wall"
+            );
+        }
+        // Right triple mirror: 36 when nactive, 54 when a neighbour is actuated.
+        let mut w = make();
+        for ty in [y - 1, y, y + 1] {
+            set_tree(&mut w, x + 1, ty);
+        }
+        assert_eq!(switch_frame_x(&w, x, y), 36, "the full right triple");
+        let mut w = make();
+        for ty in [y - 1, y, y + 1] {
+            set_tree(&mut w, x + 1, ty);
+        }
+        w.tiles[w.index(x + 1, y - 1)].flags |= crate::tile::FLAG_INACTIVE;
+        assert_eq!(switch_frame_x(&w, x, y), 54, "actuated right neighbour");
+    }
+
+    /// c3257 — `WorldGen.SolidTile2` (`WorldGen.cs:71261`): the platform arm
+    /// `(Platforms[type] && (halfBrick() || topSlope())) || slope() == 0`
+    /// keeps a top-sloped platform solid (the trailing `!halfBrick()` cancels
+    /// the `halfBrick()` term).
+    #[test]
+    fn c3257_solid_tile_2_platform_top_slope_arm() {
+        let mut w = World::new("solid-tile-2-test".into(), 20, 20);
+        let i = w.index(10, 10);
+        w.tiles[i].kind = 19; // TileID.Platforms: wooden platform
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        assert!(crate::tiledata::SET_PLATFORMS.has(19));
+        assert!(crate::tiledata::TILE_SOLID.has(19));
+        assert!(solid_tile_2(&w, 10, 10), "flat platform is solid");
+        for slope in 1u8..=2 {
+            w.tiles[i].set_slope(slope);
+            assert!(solid_tile_2(&w, 10, 10), "platform top slope {slope}");
+        }
+        for slope in 3u8..=4 {
+            w.tiles[i].set_slope(slope);
+            assert!(!solid_tile_2(&w, 10, 10), "platform bottom slope {slope}");
+        }
+        // halfBrick is rejected by the trailing `!halfBrick()` even with topSlope.
+        w.tiles[i].set_slope(1);
+        w.tiles[i].flags |= crate::tile::FLAG_HALF_BRICK;
+        assert!(!solid_tile_2(&w, 10, 10), "half-brick platform");
+        w.tiles[i].flags &= !crate::tile::FLAG_HALF_BRICK;
+        w.tiles[i].flags |= crate::tile::FLAG_INACTIVE;
+        assert!(!solid_tile_2(&w, 10, 10), "actuated platform");
+        w.tiles[i].flags &= !crate::tile::FLAG_INACTIVE;
+        w.tiles[i].kind = 41; // brick: no platform arm
+        assert!(!solid_tile_2(&w, 10, 10), "top-sloped brick stays non-solid");
+        w.tiles[i].set_slope(0);
+        assert!(solid_tile_2(&w, 10, 10), "flat brick is solid");
+        assert!(solid_tile_2(&w, 0, 0), "out of world counts solid");
+    }
+
+    /// c3258 — `Tile.Clear(TileDataType.Tile | TileDataType.TilePaint |
+    /// TileDataType.Slope)` (`Tile.cs:744-777`): zeroes `type`/frames, the
+    /// block paint/coatings (`ClearBlockPaintAndCoating`, `:904-909`) and the
+    /// slope/half-brick, while the wall, wall paint, liquid, wires and the
+    /// actuator bits stay (outside the mask).
+    #[test]
+    fn c3258_place_tile_clear_matches_the_clear_mask() {
+        let mut w = World::new("place-tile-clear-test".into(), 12, 12);
+        let i = w.index(5, 5);
+        let t = &mut w.tiles[i];
+        t.kind = 41;
+        t.flags |= FLAG_ACTIVE
+            | crate::tile::FLAG_HALF_BRICK
+            | crate::tile::FLAG_FULLBRIGHT
+            | crate::tile::FLAG_INACTIVE
+            | crate::tile::FLAG_ACTUATOR;
+        t.frame_x = 12;
+        t.frame_y = 34;
+        t.set_slope(2);
+        t.set_paint(5);
+        t.liquid = 100;
+        t.wall = 7;
+        w.set_wall_paint(5, 5, 3);
+        w.set_invisible_block(5, 5, true);
+        w.wires.set(5, 5, crate::wiring::WireColor::Red, true);
+
+        place_tile_clear_inactive(&mut w, 5, 5);
+        let t = w.tiles[i];
+        assert_eq!(t.kind, 0, "type zeroed");
+        assert!(!t.active(), "active cleared");
+        assert_eq!((t.frame_x, t.frame_y), (0, 0), "frames zeroed");
+        assert_eq!(t.slope(), 0, "slope cleared");
+        assert!(!t.half_brick(), "half-brick cleared");
+        assert_eq!(t.paint(), 0, "block paint cleared");
+        assert!(!t.fullbright_block(), "glow coating cleared");
+        assert!(!w.invisible_block(5, 5), "echo coating cleared");
+        assert_eq!(t.wall, 7, "wall survives");
+        assert_eq!(w.wall_paint(5, 5), 3, "wall paint is outside the mask");
+        assert_eq!(t.liquid, 100, "liquid survives");
+        assert!(
+            w.wires.get(5, 5, crate::wiring::WireColor::Red),
+            "wiring is outside the mask"
+        );
+        assert!(t.inactive(), "inActive (actuator) survives");
+        assert!(t.actuator(), "actuator survives");
+    }
+
+    /// c3258 — `WorldGen.placeTrap` places the plate through `PlaceTile`
+    /// (`WorldGen.cs:9102-9109`), whose inactive-cell
+    /// `tile.Clear(TileDataType.Tile | TileDataType.TilePaint |
+    /// TileDataType.Slope)` (`:60070-60073`) runs before case 135's `Place1x1`
+    /// + `SquareTileFrame` (`:60726-60736`).
+    #[test]
+    fn c3258_place_tile_clear_resets_stale_plate_cell_state() {
+        let (mut w, _fp) = trap_corridor(240, 40);
+        let (px, py) = (100, 80);
+        // Stale residue on the inactive plate cell, as a killed tile leaves it.
+        let i = w.index(px, py);
+        w.tiles[i].frame_x = 77;
+        w.tiles[i].frame_y = 88;
+        w.tiles[i].set_slope(3);
+        w.tiles[i].set_paint(9);
+        w.tiles[i].flags |= crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT;
+        w.set_invisible_block(px, py, true);
+        w.set_wall_paint(px, py, 7);
+
+        let mut r = HallSeed::new(0x1234);
+        assert!(place_dart_trap(&mut w, px, 61, &mut r), "the trap places");
+        let plate = w.tiles[w.index(px, py)];
+        assert_eq!(plate.kind, PRESSURE_PLATE);
+        assert!(plate.active());
+        assert_eq!(plate.frame_x, 0, "stale frameX cleared before Place1x1");
+        assert_eq!(plate.frame_y, 36, "style 2 (wall > 0) * 18");
+        assert_eq!(plate.slope(), 0, "stale slope cleared");
+        assert!(!plate.half_brick(), "stale half-brick cleared");
+        assert_eq!(plate.paint(), 0, "stale block paint cleared");
+        assert!(!plate.fullbright_block(), "stale glow coating cleared");
+        assert!(!w.invisible_block(px, py), "stale echo coating cleared");
+        assert_eq!(w.wall_paint(px, py), 7, "wall paint is outside the Clear mask");
+    }
+
+    /// c3261 — `DungeonGlobalBanners.cs:35/:56` calls
+    /// `DungeonUtils.IsConsideredDungeonWall(wall)` (`DungeonUtils.cs:1936-1957`),
+    /// which ORs `GenVars.CurrentDungeonGenVars.isDungeonWall` — under
+    /// dualDungeons every style's `BrickWallType` and `ExtraWallTypes`
+    /// (`DungeonCrawler.cs:155-181`) — with static `Main.wallDungeon`.
+    #[test]
+    fn c3261_banner_gate_accepts_dual_style_walls() {
+        use crate::worldgen::dungeon_room_content::DESERT;
+        const STYLES: [i32; 6] = [100, 101, 102, 103, 104, 105];
+        for wall in [DESERT.brick_wall, DESERT.extra_walls[0], DESERT.extra_walls[1]] {
+            assert!(
+                !DUNGEON_WALLS.contains(&wall),
+                "wall {wall} is only in the dual isDungeonWall set"
+            );
+            let (mut w, fp) = banner_probe(wall);
+            let desert = [DESERT];
+            let gate = BannerGate {
+                styles: &desert,
+                feature_bounds: &[],
+                rugged_room_bounds: &[],
+            };
+            let mut expose = HallSeed::new(0x5A);
+            let x = expose.range(fp.left as u32, fp.right as u32) as i32;
+            let _y = expose.range(fp.top as u32, fp.bottom as u32);
+            let pick = expose.next(3) as usize; // Desert items: 790/791/789
+            let mut r = HallSeed::new(0x5A);
+            assert_eq!(
+                place_banners_scoped(&mut w, &fp, [7, 94, 95], STYLES, 1.0, &gate, &mut r),
+                1,
+                "dual style wall {wall} counts as a dungeon wall"
+            );
+            let banner = w.tiles[w.index(x, fp.top)];
+            assert_eq!(banner.kind, BANNER, "wall {wall}");
+            assert_eq!(
+                banner.frame_x as i32 / 18,
+                [5, 6, 4][pick],
+                "wall {wall} takes the Desert DerivedPlacementDetails style"
             );
         }
     }
