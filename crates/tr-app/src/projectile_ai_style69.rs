@@ -311,7 +311,14 @@ mod tests {
         assert!(!p.active);
         assert!((p.rot - (std::f32::consts::FRAC_PI_2 - 1.57)).abs() < 1e-5);
         assert!(tick.writes.is_none() && tick.spawn.is_none());
-        assert_eq!(rng.next_range(0, 1), control.next_range(0, 1), "zero draws");
+        // `:30729` — the dead-owner exit draws nothing. Compare a non-degenerate
+        // draw: `Next(0, 1)` is 0 for every state, so it could never detect a
+        // stray draw (a07-091).
+        assert_eq!(
+            rng.next_double().to_bits(),
+            control.next_double().to_bits(),
+            "zero draws"
+        );
     }
 
     /// `:30249-30263` — the writes + the facing pair, incl. the X == 0
@@ -422,7 +429,13 @@ mod tests {
         assert_eq!((s.x, s.y), (113.0, 113.0));
         assert_eq!(s.damage, 66);
         assert!((s.knock_back - 4.5).abs() < 1e-6);
-        assert_eq!(rng.next_range(0, 1), oracle.next_range(0, 1), "exactly two draws");
+        // `:30733-30734` — exactly two draws. Non-degenerate compare (a07-091):
+        // `Next(0, 1)` is always 0 whatever the stream state.
+        assert_eq!(
+            rng.next_double().to_bits(),
+            oracle.next_double().to_bits(),
+            "exactly two draws"
+        );
         // Ticks 1-3 and 5-7 spawn nothing.
         let mut q = head(Vec2::new(100.0, 100.0), Vec2::ZERO);
         for i in 1..=7 {
@@ -441,7 +454,13 @@ mod tests {
         p.ai[1] = 3.0;
         let tick = flairon_step(&mut p, &owner_at(113.0, 213.0), 0, &mut rng);
         assert!(tick.spawn.is_none());
-        assert_eq!(rng.next_range(0, 1), control.next_range(0, 1), "zero draws");
+        // `:30298` — the foreign-owner gate draws nothing; non-degenerate
+        // compare (a07-091).
+        assert_eq!(
+            rng.next_double().to_bits(),
+            control.next_double().to_bits(),
+            "zero draws"
+        );
     }
 
     /// `:14166-14170` / `:14709-14713` — the hit latch arms the recall.
@@ -499,6 +518,12 @@ mod tests {
         for _ in 0..20 {
             let _ = oracle.next_double();
         }
-        assert_eq!(rng.next_range(0, 1), oracle.next_range(0, 1), "exactly 20 draws");
+        // `:72868` — exactly 20 draws; non-degenerate compare (a07-091):
+        // `Next(0, 1)` is 0 for every state and could never fail.
+        assert_eq!(
+            rng.next_double().to_bits(),
+            oracle.next_double().to_bits(),
+            "exactly 20 draws"
+        );
     }
 }

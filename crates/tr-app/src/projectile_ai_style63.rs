@@ -18,7 +18,8 @@
 //! This module landed UNWIRED (the d5 / `npc_ai_style25` precedent) and is
 //! now WIRED (the W4-d7 rows+wiring round): the 379 `proj_data` row + the
 //! dispatch's aiStyle-63 arm route here; [`spider_movement`] is the
-//! `HandleMovement` half and [`spider_kill_draws`] the death-hook census.
+//! `HandleMovement` half and [`spider_kill_draws`] the retired death-hook
+//! shim (the census runs in the g65 death-dust lane).
 //! 379 is NOT `Main.projPet` (no `projPet[379]` write,
 //! `Main.cs:8728-8852`) — `correctSlopeCollision` is false and the
 //! fall-through is the arm's own `shouldFallThrough` (`:17583-17586`).
@@ -66,13 +67,20 @@
 //!   (`:15329`) and the crack-break body behind it is dead. Order: after
 //!   the collision/slope pass, before the type-379 bounce.
 //! - `StatusNPC` (`:11492`): ONE `Next(2,5)` — Venom 70, `60 *` the roll.
-//! - `Kill()` (`:75526-75532`): 5× dust 171. Each `Dust.NewDust` body
-//!   spends the six `Dust.cs:170-190` draws, then the C# line's explicit
-//!   `Next(1,10)` scale is the seventh — 35 per Kill. The bodies are the
-//!   documented visual skip; the stream still advances. The 377
-//!   SpiderHiver shares the arm (the wiring caller gates the kind); its
-//!   66×50 box only changes the discarded position values, because
-//!   `Next(n)` is one `Sample()` step for any `n`.
+//! - `Kill()` (`:75522-75532`, 379/377): 5 iterations of
+//!   `Dust.NewDust(position, width, height, 171, 0, 0, 100)` followed by the
+//!   unconditional `Main.rand.Next(1, 10)` scale roll. The 379/377 arm lives
+//!   in the g65 death-dust lane (`projectile_death_dust.rs:3420-3431`),
+//!   which routes every iteration through `DustPool::new_dust`: the
+//!   `Dust.cs:102-108` off-screen cull returns 6000 before any draw (0
+//!   internals), the `:121-155` pressure bands decide the 6 default-block
+//!   internals, and the explicit `Next(1,10)` always runs — 35 draws
+//!   on-screen/low-pressure, 5 off-screen. `spider_kill_draws` is a retired
+//!   draw-free shim (its old 35-draw inline census ignored the cull/bands,
+//!   c1975, and double-fed beside the lane; the remaining call at
+//!   `projectile.rs:49247-49249` is cross-file). The 377 SpiderHiver shares
+//!   the arm; its 66×50 box only changes the discarded position values,
+//!   because `Next(n)` is one `Sample()` step for any `n`.
 //! - The egg hatch (`:77242-77251`): `Next(2,4)` count, `Next(5)` bonus
 //!   gate, then per spawn the X jitter `Next(-20,21)` BEFORE the Y jitter
 //!   (the C# named-argument list evaluates SpeedX then SpeedY).
@@ -473,32 +481,21 @@ pub fn spider_status_npc(npc: &mut Npc, rng: &mut dyn DropRng) {
     npc.buffs.add_buff(70, t);
 }
 
-/// `Kill()`'s 379/377 dust census (`Projectile.cs:75522-75532`): 5× dust
-/// 171. Each `Dust.NewDust` body spends the six `Dust.cs:170-190` draws
-/// (position X `Next(w-4)`, position Y `Next(h-4)`, velocity `Next(-20,21)`
-/// ×2, frame `Next(3)`, scale `Next(-20,21)`), then the C# line's explicit
-/// `Next(1,10)` scale is the seventh — 35 draws per Kill. The dust visuals
-/// are the documented skip; the stream advances none the less. The position
-/// ranges are the 379 box (14×10, [`SPIDER_DEFAULTS`]); the 377
-/// SpiderHiver's 66×50 box only changes the discarded values, because
-/// `Next(n)` is one `Sample()` step for any `n` — the count and stream
-/// position are box-independent. The wiring caller gates the kind pair.
-pub fn spider_kill_draws(rng: &mut dyn DropRng) {
-    // `Dust.cs:153-154` + `:165-168` — `num2 = max(width, 5)`,
-    // `num3 = max(height, 5)`.
-    let w = (SPIDER_DEFAULTS.0 as i32).max(5) - 4;
-    let h = (SPIDER_DEFAULTS.1 as i32).max(5) - 4;
-    for _ in 0..5 {
-        // `Dust.cs:170-190` — the six `Dust.NewDust` body draws.
-        let _ = rng.next_max(w); // position X (:170)
-        let _ = rng.next_max(h); // position Y (:171)
-        let _ = rng.next_range(-20, 21); // velocity X (:172)
-        let _ = rng.next_range(-20, 21); // velocity Y (:173)
-        let _ = rng.next_max(3); // frame.Y = 10 * Next(3) (:175)
-        let _ = rng.next_range(-20, 21); // scale (:190)
-        let _ = rng.next_range(1, 10); // the arm's own scale draw (`:75527`)
-    }
-}
+/// `Kill()`'s 379/377 dust census (`Projectile.cs:75522-75532`) belongs to the
+/// g65 death-dust lane (`projectile_death_dust.rs:3420-3431`): the dying slot
+/// is snapshotted at the death hook (`projectile.rs:48733-48739`) and drained
+/// at the pass tail — each of the five iterations runs `Dust.NewDust(position,
+/// width, height, 171, 0f, 0f, 100)` through `DustPool::new_dust` (the
+/// `Dust.cs:102-108` off-screen cull and `:121-155` pressure bands spend 0 or
+/// 6 internals), then the unconditional `Main.rand.Next(1, 10)` (`:75527`).
+/// That is 35 draws on-screen/low-pressure and 5 off-screen (c1975).
+///
+/// The old inline census (always 5 × 7 = 35 draws, no cull/bands) is RETIRED
+/// to this draw-free shim: it ignored the `NewDust` cull/bands and double-fed
+/// the `UpdateProjectiles` stream beside the death-dust arm. The remaining
+/// call at `projectile.rs:49247-49249` is cross-file (outside F477) and must
+/// be deleted; the shim keeps the stream single-fed until then.
+pub fn spider_kill_draws(_rng: &mut dyn DropRng) {}
 
 /// One hatched BabySpider spawn (`Projectile.NewProjectile` `:77251`):
 /// the C# spawn arguments minus the stats the wiring caller reads off the
@@ -778,25 +775,63 @@ mod tests {
         assert_eq!(n.buffs.buff_time_of(70), 180, "60 × 3");
     }
 
-    /// `:75527` — the Kill census: five dusts, each the six `Dust.NewDust`
-    /// body draws (`Dust.cs:170-190`) then the arm's own `Next(1,10)` scale.
+    /// c1975 — `:75522-75532` + `Dust.cs:102-108`: the 379/377 census is the
+    /// death-dust lane's: on-screen 5×(6 `NewDust` internals + `Next(1,10)`)
+    /// = 35 draws and 5 dust-171 bodies; off-screen `Dust.NewDust` culls
+    /// before any internals, leaving only the five unconditional `Next(1,10)`
+    /// rolls and 0 bodies. `spider_kill_draws` is a retired draw-free shim.
     #[test]
-    fn w4_d7_s63_the_kill_census_draws_five_scales() {
-        let mut rng = ScriptRng::with_rolls(&[0; 35]);
-        spider_kill_draws(&mut rng);
-        let mut want = Vec::new();
-        for _ in 0..5 {
-            want.extend_from_slice(&[
-                (0, 10),    // position X (`Dust.cs:170`)
-                (0, 6),     // position Y (`:171`)
-                (-20, 21),  // velocity X (`:172`)
-                (-20, 21),  // velocity Y (`:173`)
-                (0, 3),     // frame (`:175`)
-                (-20, 21),  // NewDust scale (`:190`)
-                (1, 10),    // the arm's scale (`:75527`)
-            ]);
+    fn w4_d7_s63_the_kill_census_is_the_death_dust_lane_with_cull() {
+        let w = world();
+        let on_ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(1280.0, 720.0),
+            max_dust_to_draw: 6000,
+        };
+        // On-screen: 35 draws, 5 live dust-171 bodies.
+        let mut p = spider(Vec2::new(100.0, 100.0), Vec2::ZERO);
+        p.vel = Vec2::ZERO;
+        let snap = crate::projectile_death_dust::DeathSnapshot::of(&p);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut rng = UnifiedRandom::new(7);
+        crate::projectile_death_dust::drain(
+            &[snap], &mut dust, &mut rng, &on_ctx, &w, [255, 0, 0],
+        );
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 5);
+        assert!(active.iter().all(|d| d.dust_type == 171 && d.no_gravity && d.fade_in == 1.5));
+        let mut want35 = UnifiedRandom::new(7);
+        for _ in 0..35 {
+            let _ = want35.next();
         }
-        assert_eq!(rng.draws, want);
+        assert_eq!(rng, want35, "on-screen 5 * (6 internals + Next(1,10))");
+        // Off-screen: the cull spends no internals; 5 explicit scale draws.
+        let mut q = spider(Vec2::new(5000.0, 5000.0), Vec2::ZERO);
+        q.vel = Vec2::ZERO;
+        let snap_off = crate::projectile_death_dust::DeathSnapshot::of(&q);
+        let mut dust_off = tr_core::particles::DustPool::new();
+        let mut rng_off = UnifiedRandom::new(7);
+        crate::projectile_death_dust::drain(
+            &[snap_off], &mut dust_off, &mut rng_off, &on_ctx, &w, [255, 0, 0],
+        );
+        assert_eq!(dust_off.slots().iter().filter(|d| d.active).count(), 0);
+        let mut want5 = UnifiedRandom::new(7);
+        for _ in 0..5 {
+            let _ = want5.next();
+        }
+        assert_eq!(rng_off, want5, "off-screen 5 * Next(1,10)");
+        // The retired inline shim draws nothing (a non-degenerate compare).
+        let mut a = UnifiedRandom::new(9);
+        let mut b = UnifiedRandom::new(9);
+        spider_kill_draws(&mut a);
+        assert_eq!(
+            a.next_double().to_bits(),
+            b.next_double().to_bits(),
+            "zero draws"
+        );
     }
 
     /// `:77242-77251` — the hatch: Next(2,4) count, Next(5) bonus, then
