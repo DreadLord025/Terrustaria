@@ -574,6 +574,14 @@ pub(crate) fn lava_bubble_pair(
 // above stay `&mut UnifiedRandom`-generic so the witnesses pin a seed.
 // =====================================================================
 
+/// `Vector2.ToTileCoordinates` (`Utils.cs:1891-1894`): `(int)vec.X >> 4` —
+/// the cast truncates toward zero and the arithmetic shift then floors, so a
+/// negative coordinate stays negative (`-1.0` -> `-1`, not `0` like a plain
+/// `(x / 16.0) as i32` truncation of the quotient).
+fn to_tile_coordinates(x: f32, y: f32) -> (i32, i32) {
+    ((x as i32) >> 4, (y as i32) >> 4)
+}
+
 /// `Lighting.GetColor(x, y)` (`Lighting.cs:216-242`) as XNA bytes: the raw
 /// engine colour times `GlobalBrightness * 255`, truncated then clamped to
 /// 255 per channel (the C# clamps AFTER the multiply, so a >1 channel lands
@@ -617,12 +625,10 @@ pub(crate) fn item_sparkle_feed(
         // (`WorldItem.cs:138`), i.e. `pos + 8` = `item::SIZE / 2`, which is
         // exactly the port's box centre too.
         let (cx, cy) = (it.pos.x + 8.0, it.pos.y + 8.0);
-        let (r, _, _) = light_color_bytes(
-            light,
-            brightness,
-            (cx / tr_core::TILE_PX) as i32,
-            (cy / tr_core::TILE_PX) as i32,
-        );
+        // `Lighting.GetColor(item.Center.ToTileCoordinates())` (Main.cs:39659):
+        // `Utils.ToTileCoordinates` (Utils.cs:1891-1894) is `(int)vec.X >> 4`.
+        let (tx, ty) = to_tile_coordinates(cx, cy);
+        let (r, _, _) = light_color_bytes(light, brightness, tx, ty);
         world_item_sparkle(
             allow_effects,
             it.kind as i32,
@@ -694,7 +700,9 @@ pub(crate) fn moon_lord_tentacle_feed(
 /// Sites 18/19's draw-call feed — the type-550 Tavernkeep `ai[0] == 18` arm
 /// of `DrawNPCExtras` (`Main.cs:27353-27397`, `!beforeDraw` only). The C#
 /// runs it once per drawn NPC in the over-tiles pass; the port walks the
-/// live NPC list in slot order and applies the same `DrawNPC` gate: an NPC
+/// live NPC list in DESCENDING slot order (`DrawNPCs` loops
+/// `for (int num = maxNPCs - 1; num >= 0; num--)`, `Main.cs:22748`) and
+/// applies the same `DrawNPC` gate: an NPC
 /// only draws (and so only reaches `DrawNPCExtras`) when its rect intersects
 /// the screen padded by 800 px (`:22328,22444-22448`) and type 550 is not in
 /// `MustAlwaysDraw` (`NPCID.cs:10484`). The rect is built from the
@@ -719,7 +727,9 @@ pub(crate) fn tavernkeep_ale_feed(
     let cull_y = ctx.screen_position.y as i32 - 800;
     let cull_right = cull_x + ctx.screen_size.x as i32 + 1600;
     let cull_bottom = cull_y + ctx.screen_size.y as i32 + 1600;
-    for n in npcs.iter_mut() {
+    // `Main.cs:22748` — `DrawNPCs` walks the slots from `maxNPCs - 1` down
+    // to 0, so the reverse list order is the C#'s draw (and RNG) order.
+    for n in npcs.iter_mut().rev() {
         // `:27353` — the kind + state gate; `:27355-27358` — `!beforeDraw`
         // (this feed IS the after-draw pass, so the gate is satisfied).
         if n.kind != NpcKind::DD2Bartender || n.hp <= 0 || n.ai[0] != 18.0 {
@@ -1826,10 +1836,8 @@ mod tests {
         let mut expected: Vec<i32> = Vec::new();
         for it in &drops {
             let (cx, cy) = (it.pos.x + 8.0, it.pos.y + 8.0);
-            let (r, _, _) = light_color_bytes(
-                &light, brightness,
-                (cx / tr_core::TILE_PX) as i32, (cy / tr_core::TILE_PX) as i32,
-            );
+            let (tx, ty) = to_tile_coordinates(cx, cy);
+            let (r, _, _) = light_color_bytes(&light, brightness, tx, ty);
             let fired = world_item_sparkle(
                 true, it.kind as i32, crate::registry::is_coin(it.kind),
                 it.pos, 16, 16, it.vel, r, &mut m, &mut pool2, &ctx, &world,
@@ -1873,6 +1881,18 @@ mod tests {
             );
             next = found + 1;
         }
+    }
+
+    /// c0719 — `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`) is
+    /// `(int)vec.X >> 4`: trunc to int, then arithmetic shift. A negative
+    /// centre (`cx = -1.0`) maps to tile -1, not 0 (the old `/16.0 as i32`
+    /// truncation of the quotient returned the neighbouring tile 0).
+    #[test]
+    fn c0719_item_light_tile_uses_to_tile_coordinates_shift() {
+        assert_eq!(to_tile_coordinates(-1.0, -1.0), (-1, -1));
+        assert_eq!(to_tile_coordinates(-16.0, -17.0), (-1, -2));
+        assert_eq!(to_tile_coordinates(0.0, 15.999), (0, 0));
+        assert_eq!(to_tile_coordinates(16.0, 16.0), (1, 1));
     }
 
     /// The Moon Lord feed is a DEAD arm: the flag8 latch is false, so even a
@@ -1959,6 +1979,45 @@ mod tests {
         assert_eq!(npcs[0].local_ai[3], 1.0);
         assert_eq!(live(&pool).len(), count, "no second burst on the held latch");
         assert_eq!(rng, before, "the held-latch re-entry draws nothing");
+    }
+
+    /// c0720 — `DrawNPCs` walks the NPC slots from `maxNPCs - 1` down to 0
+    /// (`Main.cs:22748`), so two Tavernkeeps that burst on the same frame
+    /// emit in DESCENDING slot order: the higher slot's dust lands first.
+    #[test]
+    fn c0720_the_ale_feed_walks_npc_slots_in_reverse() {
+        let (mut pool, world, ctx) = rig();
+        let bartender = |x: f32| {
+            let mut n = Npc::new(NpcKind::DD2Bartender, x, 300.0, 1, 0.0);
+            n.hp = n.max_hp;
+            n.ai[0] = 18.0;
+            n.ai[2] = 0.0; // talks to player 0
+            n.sprite_dir = 1;
+            n.local_ai[3] = 0.0;
+            n
+        };
+        let mut npcs = vec![bartender(300.0), bartender(320.0)];
+        let mut p = crate::player::Player::spawn(&world);
+        p.x = 270.0;
+        p.y = 300.0;
+        p.held_item_kind = 353; // Ale
+        p.facing = 1; // both NPC centres are to the right of the player
+        let mut rng = UnifiedRandom::new(0x5EED);
+        tavernkeep_ale_feed(&mut npcs, Some(&p), &mut rng, &mut pool, &ctx, &world);
+        assert_eq!(npcs[0].local_ai[3], 1.0, "slot 0 latch edges");
+        assert_eq!(npcs[1].local_ai[3], 1.0, "slot 1 latch edges");
+        let spawned = live(&pool);
+        assert_eq!(spawned.len(), 120, "two 30x2 bursts");
+        // npc[1] (x 320, centre 329, burst centre 359) draws first;
+        // npc[0] (x 300, centre 309, burst centre 339) second.
+        assert!(
+            spawned[..60].iter().all(|d| d.position.x > 350.0),
+            "the higher slot's burst must be emitted first"
+        );
+        assert!(
+            spawned[60..].iter().all(|d| d.position.x < 350.0),
+            "the lower slot's burst must follow"
+        );
     }
 
     /// The retro feed's rect machinery: a full liquid cell with a full cell

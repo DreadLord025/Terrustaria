@@ -1019,9 +1019,66 @@ fn boot_culture(settings: &settings::Settings) -> tr_core::localization::GameCul
     tr_core::localization::GameCulture::from_name(&settings.language)
 }
 
+/// `Program.DisplayException`'s world-generation context line
+/// (`Program.cs:253-262`): while `WorldGen.isGeneratingOrLoadingWorld` is
+/// set, the report prepends `Creating world - Seed: {SeedText} Width:
+/// {maxTilesX}, Height: {maxTilesY}, Evil: {WorldGenParam_Evil}, IsExpert:
+/// {expertMode}`. The port generates on the `WorldGenJob` worker
+/// (`app/worldgen_job.rs`); the job owner publishes the active options here
+/// when generation starts (`WorldGen.cs:6558`/`:11100`) and clears them when
+/// it ends (`:11121`).
+#[derive(Clone, Debug)]
+pub(crate) struct WorldGenCrashContext {
+    pub seed_text: String,
+    pub width: i32,
+    pub height: i32,
+    pub evil: i32,
+    pub expert: bool,
+}
+
+/// The active generation context — `None` when `isGeneratingOrLoadingWorld`
+/// is false (`WorldGen.cs:11100`/`:11121`).
+static WORLD_GEN_CRASH_CONTEXT: std::sync::Mutex<Option<WorldGenCrashContext>> =
+    std::sync::Mutex::new(None);
+
+/// Publishes or clears the world-generation context for the crash report
+/// (`Program.cs:253-262`). The producer is the worldgen job owner
+/// (`app/worldgen_job.rs`); the setter lives here so the panic hook sees it.
+#[allow(dead_code)] // producer seam: app/worldgen_job.rs wiring (cross-file)
+pub(crate) fn set_world_gen_crash_context(ctx: Option<WorldGenCrashContext>) {
+    *WORLD_GEN_CRASH_CONTEXT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = ctx;
+}
+
+/// `Program.cs:253-262` around one report text: prepend the
+/// world-generation context line only when the flag is set. The C# `bool`
+/// interpolation of `Main.expertMode` prints `True`/`False`.
+fn crash_report_with_context(msg: &str, ctx: Option<&WorldGenCrashContext>) -> String {
+    match ctx {
+        Some(c) => {
+            let expert = if c.expert { "True" } else { "False" };
+            format!(
+                "Creating world - Seed: {} Width: {}, Height: {}, Evil: {}, IsExpert: {expert}\n{msg}",
+                c.seed_text, c.width, c.height, c.evil
+            )
+        }
+        None => msg.to_string(),
+    }
+}
+
+/// One crash report text with the current `isGeneratingOrLoadingWorld`
+/// context (`Program.cs:252-262`).
+fn crash_report(msg: &str) -> String {
+    let guard = WORLD_GEN_CRASH_CONTEXT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    crash_report_with_context(msg, guard.as_ref())
+}
+
 // The `App` lives in `app` (the struct, the event loop, the frame and the
 // startup assembly); `main` only orchestrates the bootstrap steps.
-fn main() -> Result<()> {
+fn main() {
     env_logger::Builder::from_env(
         // The Vulkan loader logs a benign registry warning on every start when no
         // Vulkan SDK layer manifests are installed; keep it out of the console.
@@ -1037,13 +1094,29 @@ fn main() -> Result<()> {
     std::panic::set_hook(Box::new(|info| {
         let backtrace = std::backtrace::Backtrace::force_capture();
         // `Program.cs:252`: `string text = e.ToString();` — no trailing newline;
-        // `DisplayException` appends the line breaks (`:265-267`).
-        let msg = format!("panic: {info}\n{backtrace}");
+        // `DisplayException` prepends the world-generation context line when the
+        // flag is set (`:253-262`) and appends the line breaks (`:265-267`).
+        let msg = crash_report(&format!("panic: {info}\n{backtrace}"));
         write_crash_log(&msg);
         eprintln!("{msg}");
         show_crash_dialog(&msg);
     }));
+    if let Err(e) = run() {
+        // `Program.cs:225-241`: the startup + `main.Run()` body sits in a
+        // try/catch whose `catch (Exception e)` calls `DisplayException(e)`
+        // (the crash log + MessageBox path); every `?` in `run` lands here.
+        let msg = crash_report(&format!("{e:?}"));
+        write_crash_log(&msg);
+        eprintln!("{msg}");
+        show_crash_dialog(&msg);
+        std::process::exit(1);
+    }
+}
 
+/// `Program.RunGame`'s try block (`Program.cs:225-236`): the bootstrap and
+/// the event loop. Split out of [`main`] so an `anyhow::Error` takes the
+/// crash-log/dialog route instead of Rust's `Termination` stderr print.
+fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     // `TR_WORLD=<path>` is the explicit debug/test path, and a positional
     // argument still loads a `.wld` from the original game or a saved `.trwld`.
@@ -1406,5 +1479,53 @@ mod crash_log_tests {
         assert!(got.ends_with("1970-01-01 00:00:02 UTC\nsecond\n\n"));
         assert_eq!(got.matches("first").count(), 1, "the first entry survives");
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn c0715_the_crash_report_prepends_the_worldgen_context_line() {
+        // Program.cs:253-262: while `WorldGen.isGeneratingOrLoadingWorld` is
+        // set, `text = $"Creating world - Seed: {SeedText} Width: {maxTilesX},
+        // Height: {maxTilesY}, Evil: {WorldGenParam_Evil}, IsExpert: {expertMode}\n{text}"`.
+        // `Main.expertMode` is a C# bool -> "True"/"False".
+        let ctx = WorldGenCrashContext {
+            seed_text: "12345".into(),
+            width: 8400,
+            height: 2400,
+            evil: 1,
+            expert: true,
+        };
+        assert_eq!(
+            crash_report_with_context("panic: boom", Some(&ctx)),
+            "Creating world - Seed: 12345 Width: 8400, Height: 2400, Evil: 1, IsExpert: True\npanic: boom"
+        );
+        let classic = WorldGenCrashContext {
+            expert: false,
+            ..ctx
+        };
+        assert_eq!(
+            crash_report_with_context("e", Some(&classic)),
+            "Creating world - Seed: 12345 Width: 8400, Height: 2400, Evil: 1, IsExpert: False\ne"
+        );
+        // Flag off: the text is unchanged.
+        assert_eq!(crash_report_with_context("plain", None), "plain");
+    }
+
+    #[test]
+    fn c0715_the_crash_context_setter_round_trips() {
+        set_world_gen_crash_context(None);
+        assert_eq!(crash_report("panic: boom"), "panic: boom");
+        set_world_gen_crash_context(Some(WorldGenCrashContext {
+            seed_text: "abc".into(),
+            width: 4200,
+            height: 1200,
+            evil: -1,
+            expert: false,
+        }));
+        assert_eq!(
+            crash_report("panic: boom"),
+            "Creating world - Seed: abc Width: 4200, Height: 1200, Evil: -1, IsExpert: False\npanic: boom"
+        );
+        set_world_gen_crash_context(None);
+        assert_eq!(crash_report("panic: boom"), "panic: boom");
     }
 }
