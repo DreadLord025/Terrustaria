@@ -38,11 +38,18 @@
 //!   `localAI[1]` slot latch is kept as inert state (`SlotId.Invalid` =
 //!   `f32::from_bits(65535)`, `ReLogic.Utilities/SlotId.cs:5`/`:75-78`),
 //!   zero draws.
-//! - `AI_144`'s four `Utils.PlotTileLine` light casts (`:70087-70091`,
-//!   the per-tile `CastLightOpen` walk has no queue) and the dead
+//! - `AI_144`'s four `Utils.PlotTileLine` light casts (`Projectile.cs:
+//!   71171-71175` in 1.4.6.2, the `:70087-70091` block) and the dead
 //!   `Hitbox.Intersects` read (`:70143-70144`, result discarded). The
 //!   764 `Opacity` write (`:70155`) and the 708 `Lighting.AddLight`
 //!   (`:69885`) ARE ported (alpha view / `wants_ai_light`).
+//!   BLOCKED cross-file (c1922): the 702 ghost's four walks need the
+//!   owner's velocity and Left/Right, which `Dd2Owner` does not carry;
+//!   its snapshot literal is built in `world_sim/projectiles.rs:510-536`
+//!   (outside this file's assignment). The batch seam itself exists
+//!   (`Projectile::wants_ai_lights`, drained at `projectile.rs:
+//!   49127-49130`; `cast_line_light` at `projectile_ai_pets124.rs:
+//!   106-125`).
 //! - `AI_144`'s 1050 tree-shake `KillTile_MakeTileDust`/`PlaySounds`
 //!   (`Projectile.cs:71301-71303` in 1.4.6.2) — the dust body is the
 //!   d54/g14 lane's (`worldgen_dust_tile::kill_tile_make_tile_dust`) and
@@ -139,6 +146,11 @@ pub(crate) struct Dd2Owner {
     pub suspicious_looking_tentacle: bool,
     /// `player.position` — the 148 surface gate (`:53105`).
     pub player_pos: Vec2,
+    // c1922 (BLOCKED cross-file): the 702 ghost's four `PlotTileLine`
+    // light casts (`Projectile.cs:71172-71175`) also need
+    // `player.velocity` and `player.Left`/`Right`. Adding those fields
+    // here requires updating the snapshot literal at
+    // `world_sim/projectiles.rs:510-536` (not in this job's file list).
 }
 
 /// One queued sub-shot spawn — `(x, y)` are the C# `NewProjectile`
@@ -621,11 +633,12 @@ pub(crate) fn ai_monk_staff_t2_ghast(p: &mut Projectile, rng: &mut dyn DropRng) 
 /// `Next(5)` (`:70220-70225`) — the `KillTile_*` effects resolve in the
 /// pass drain (the dust body on `UpdateProjectiles`, the sound and the
 /// drop cascade; their genRand rolls ride the `frame_rng` mirror).
-/// Skips: the 702's four `PlotTileLine` light casts (`:70087-70091`, the
-/// per-tile `CastLightOpen` walk has no queue) and the dead
-/// `Hitbox.Intersects` read (`:70143-70144`). The 764 `Opacity`
-/// (`:70155`, the alpha view) and the `suspiciouslookingTentacle` half of
-/// `:70241` are ported.
+/// Skips: the 702's four `PlotTileLine` light casts (`Projectile.cs:
+/// 71171-71175`; BLOCKED cross-file, c1922 — the owner walks need the
+/// `Dd2Owner` velocity/Left/Right, built in `world_sim/projectiles.rs:
+/// 510-536`) and the dead `Hitbox.Intersects` read (`:70143-70144`). The
+/// 764 `Opacity` (`:70155`, the alpha view) and the
+/// `suspiciouslookingTentacle` half of `:70241` are ported.
 pub(crate) fn ai_dd2_pet(
     p: &mut Projectile,
     o: &Dd2Owner,
@@ -671,7 +684,17 @@ pub(crate) fn ai_dd2_pet(
                 }
                 let _ = rng.next_float(); // `:70085` — the scale kick
             }
-            // `:70087-70091` — the PlotTileLine light casts: the skip.
+            // `Projectile.cs:71171-71175` (the `:70087-70091` block) —
+            // `v3_1 = (0.3, 0.5, 1)` then four
+            // `PlotTileLine(..., CastLightOpen)` casts: BLOCKED
+            // cross-file (c1922). The pet's own two walks (`Center →
+            // Center + velocity * 6` w 20, `Left → Right` w 20) are
+            // computable here; the owner pair needs `player.velocity`
+            // and `Left`/`Right`, which `Dd2Owner` lacks — its literal
+            // lives in `world_sim/projectiles.rs:510-536`. The queue
+            // exists (`wants_ai_lights`, drained at `projectile.rs:
+            // 49127-49130`); the `cast_line_light` helper is in
+            // `projectile_ai_pets124.rs:106-125`.
         }
         DD2_PET_GATO => {
             // `:70094-70104` — the gato: the π/30 bob, the 4/2 rates,

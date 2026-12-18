@@ -16,8 +16,10 @@
 //! (706's `:55778-55788`/`:55801-55835`/`:55849-55858`, 709 has none), the
 //! `Lighting.AddLight`/`PlotTileLine` (706 `:55861-55862`, 709 `:54714`) —
 //! no dust/light layers in the pool. The 706's wet kill (`base.wet`,
-//! `:55769`) reads the centre-cell liquid stand-in (the `flail_in_liquid`
-//! idiom — `WetCollision`'s box scan is the documented approximation).
+//! `:55769-55773`) rides `crate::player::wet_collision` over the
+//! projectile's own 66x66 box (`Collision.WetCollision(position, width,
+//! height)`, `:16807`; F376 c1925 replaced the old centre-cell stand-in
+//! with the `Collision.cs:1572-1651` port).
 //!
 //! CODE-ONLY MODE (W4-d80): the witness tests at the bottom are WRITTEN NOT
 //! RUN (no compiler invoked); verified by re-reading the cited C# blocks.
@@ -64,13 +66,13 @@ pub(crate) fn step(p: &mut Projectile, world: &World) {
 /// the alpha fade 55 and the rotation tail (`:57597-57608`). Returns `true`
 /// when the wet kill `return`s out of `AI()` (`:55771-55773`).
 fn phoenix(p: &mut Projectile, world: &World) -> bool {
-    // `:55769-55773` — the wet kill (`base.wet` = WetCollision; the port's
-    // centre-cell liquid stand-in, the `flail_in_liquid` idiom).
-    let cx = (p.pos.x + p.w * 0.5) / 16.0;
-    let cy = (p.pos.y + p.h * 0.5) / 16.0;
-    let wet = world
-        .tile(cx as i32, cy as i32)
-        .is_some_and(|t| t.liquid > 0);
+    // `:55769-55773` — the wet kill (`base.wet`): `Update` computes
+    // `wet = Collision.WetCollision(position, width, height)` (`:16807`)
+    // over the projectile's own 66x66 box (`:7507-7508`), not a centre-cell
+    // probe. `crate::player::wet_collision` is the `Collision.cs:1572-1651`
+    // port (the 10 × `height / 2` inset box + the slope branch; the
+    // honey/shimmer out-params have no consumer here).
+    let wet = crate::player::wet_collision(world, p.pos.x, p.pos.y, p.w, p.h);
     if wet {
         p.active = false;
         p.time_left = 0;
@@ -276,7 +278,10 @@ mod tests {
         );
     }
 
-    /// The 706 wet kill (`:55769-55773`): a liquid centre cell kills the shot.
+    /// The 706 wet kill (`:55769-55773`): `base.wet` is
+    /// `Collision.WetCollision(position, width, height)` (`:16807`) on the
+    /// 66x66 box (`:7507-7508`). The inset 10 × 33 probe overlap kills; a
+    /// liquid cell inside the sprite box but outside the probe does not.
     #[test]
     fn w4_d80_the_phoenix_dies_wet() {
         let mut w = world();
@@ -286,7 +291,24 @@ mod tests {
         let i = w.index(tx, ty);
         w.tiles[i] = Tile { liquid: 100, ..Default::default() };
         step(&mut p, &w);
-        assert!(!p.active, "the wet kill");
+        assert!(!p.active, "the wet kill (centre cell)");
+        // Off-centre cell inside the inset probe. For pos (1600, 800) the
+        // probe is x 1628..1638, y 817..850; cell (101, 51) spans
+        // x 1616..1632, y 816..832 — it overlaps the probe, not (102, 52).
+        let mut w2 = world();
+        let mut q = proj(PHANTOM_PHOENIX);
+        let i = w2.index(101, 51);
+        w2.tiles[i] = Tile { liquid: 255, ..Default::default() };
+        step(&mut q, &w2);
+        assert!(!q.active, "the box probe catches an off-centre cell");
+        // A liquid cell inside the 66x66 sprite box but outside the inset
+        // probe — cell (100, 50) spans x 1600..1616, y 800..816 — is dry.
+        let mut w3 = world();
+        let mut r = proj(PHANTOM_PHOENIX);
+        let i = w3.index(100, 50);
+        w3.tiles[i] = Tile { liquid: 255, ..Default::default() };
+        step(&mut r, &w3);
+        assert!(r.active, "outside the 10 x 33 inset probe");
     }
 
     /// The 706 frame machine (`:55837-55841`): `frame = frameCounter / 5`,
