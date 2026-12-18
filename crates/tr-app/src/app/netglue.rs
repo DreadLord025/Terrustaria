@@ -25217,26 +25217,47 @@ mod message_family_tests {
     #[test]
     fn the_stat_report_throttles_to_one_per_60_ticks_under_continuous_change() {
         let mut app = cadence_client();
-        app.player_sync_cadence();
+        // Normalise the clone baseline: the join pump's diff already reported
+        // the fresh mana and armed its 60-tick window (`Main.cs:17930-17943`),
+        // so park the clone at the live value with an idle throttle to watch
+        // the 120-tick window from tick 1.
+        {
+            let (mana, max_mana) = {
+                let p = app.player.as_ref().unwrap();
+                (p.mana, p.mana_max)
+            };
+            app.net_client_clone.mana = mana;
+            app.net_client_clone.max_mana = max_mana;
+            app.net_client_clone.mana_throttle = Default::default();
+        }
         app.net_player_outbox.clear();
-        // One mana change held constant: the report parks while the window
-        // from the FIRST pass's report (time 60) drains, then fires once at
-        // the boundary (`Main.cs:17649-17661`). Over 120 ticks exactly one
-        // boundary is crossed, so exactly ONE report тАФ not one per tick.
-        app.player.as_mut().unwrap().mana = 10;
-        let mut reports = 0;
-        for _ in 0..120 {
+        // A REAL continuous change: mana changes EVERY tick. Each tick sets
+        // `netMana` (`Main.cs:17930-17933`) while the 60-tick timer only
+        // decrements (`:17934-17937`); the report fires on the first tick and
+        // again once the timer reads zero (`:17938-17943`). Over 120 ticks
+        // that is exactly TWO reports (ticks 1 and 62), not one per tick.
+        let mut report_ticks = Vec::new();
+        for tick in 0..120 {
+            app.player.as_mut().unwrap().mana = 10 + tick;
             let before = app.net_player_outbox.len();
             app.player_sync_cadence();
-            reports += app.net_player_outbox[before..]
-                .iter()
-                .filter(|s| matches!(s, PlayerSend::Mana { .. }))
-                .count();
+            for send in &app.net_player_outbox[before..] {
+                if matches!(send, PlayerSend::Mana { .. }) {
+                    report_ticks.push(tick + 1);
+                }
+            }
         }
-        assert_eq!(reports, 1, "one report at the window boundary, not per tick");
-        // The 120-tick window has drained by now, so a fresh change reports
-        // at once and re-arms the 60-tick hold (`Main.cs:17646`); the next
-        // change during that window must park.
+        assert_eq!(
+            report_ticks,
+            vec![1, 62],
+            "two reports at the 60-tick boundary under continuous change, not per tick"
+        );
+        // The second window still runs (2 ticks left of its 60); drain it
+        // (`Main.cs:17934-17936`), then a fresh change reports at once and
+        // re-arms the hold (`Main.cs:17938-17942`); the next change parks.
+        for _ in 0..2 {
+            app.player_sync_cadence();
+        }
         app.net_player_outbox.clear();
         app.player.as_mut().unwrap().mana = 15;
         app.player_sync_cadence();
@@ -25706,21 +25727,20 @@ mod message_family_tests {
 
     // --- W4-c28: the PVP/team UI click send triggers (the census residuals) --
 
-    /// The `30 TogglePVP` click send (`Main.cs:42694`): a joined client's
-    /// `send_toggle_pvp` pushes one `30` carrying its id + the live hostile
-    /// flag. The host's apply/relay is g48's lane тАФ on the c28 base the host
-    /// PARKS the read (the no-op arm), so this pins the SEND leg: the frame
-    /// reaches the host's accept gate (the slot stays in-world, not kicked тАФ
-    /// a `30` from an in-world slot passes `host_gate`). The byte body is
-    /// pinned by `net::tests::s1_i_1_toggle_pvp_round_trips`.
+    /// The `30 TogglePVP` click send (`Main.cs:43826-43827`): a joined
+    /// client's `send_toggle_pvp` pushes one `30` carrying its id + the live
+    /// hostile flag. The host's `case 30` reader (`MessageBuffer.cs:1926-1934`)
+    /// forces the subject to the sender and stores `hostile` on that slot's
+    /// player copy; this pins the SEND leg end-to-end through the host's
+    /// `remote_players` store instead of a hand-encoded frame.
     #[test]
     fn a_client_pvp_toggle_sends_one_30_with_the_live_flag() {
         let (mut host_app, mut client_app) = in_world_pair();
         client_app.player = Some(player::Player::spawn(&client_app.world));
         pump(&mut host_app, &mut client_app, 12);
-        let me = client_app.local_id as u8;
+        let me = client_app.local_id;
         // The flip lands first (the click site's order), then the send reads
-        // the live flag (`NetMessage.cs:858` reads `Main.player[number].hostile`).
+        // the live flag (`NetMessage.cs:864` reads `Main.player[number].hostile`).
         client_app.player.as_mut().unwrap().hostile = true;
         client_app.send_toggle_pvp(true);
         // The frame is queued immediately (client.send pushes to the wire
@@ -25734,18 +25754,28 @@ mod message_family_tests {
             net::slot_state::IN_WORLD,
             "the 30 passed the accept gate (not kicked)"
         );
-        // The body the send carries: id + hostile, the writer's two bytes.
-        let body = C2s::TogglePvp(net::TogglePvp { player_id: me, hostile: true }).encode();
-        assert_eq!(body[2], 30);
-        assert_eq!(&body[3..], &[me, 1]);
+        // `MessageBuffer.cs:1929-1934`: the host forced `num30 = whoAmI` and
+        // stored the flag on the sender's player copy (`Main.player[num30]`).
+        let host_peer = host_app
+            .remote_players
+            .get(&me)
+            .expect("the host stored the sender's player copy");
+        assert!(host_peer.hostile, "the host applied the live hostile flag");
+        // Flip back: the send carries the live false and the host stores it.
+        client_app.player.as_mut().unwrap().hostile = false;
+        client_app.send_toggle_pvp(false);
+        pump(&mut host_app, &mut client_app, 15);
+        assert!(
+            !host_app.remote_players[&me].hostile,
+            "the second 30 stored the live false flag on the host"
+        );
     }
 
-    /// The host's own `30` broadcast leg (`Main.cs:42694` folds the host in тАФ
-    /// `SendData(30, -1, тАж)` fans out through the default arm): the host's
-    /// `send_toggle_pvp` broadcasts the live flag to every client. The client
-    /// read is g48's `client_toggle_pvp` (parked on the c28 base); this pins
-    /// that the host leg produces the `30` frame without a panic and the
-    /// client stays connected.
+    /// The host's own `30` broadcast leg (`Main.cs:43826-43827` folds the host
+    /// in тАФ `SendData(30, -1, тАж)` fans out through the default arm): the host's
+    /// `send_toggle_pvp` broadcasts the live flag to every client and the
+    /// client's `case 30` reader (`MessageBuffer.cs:1926-1934`) stores it on
+    /// its peer copy of slot 0 (`client_toggle_pvp`).
     #[test]
     fn a_host_pvp_toggle_broadcasts_the_30_to_the_clients() {
         let (mut host_app, mut client_app) = in_world_pair();
@@ -25754,10 +25784,20 @@ mod message_family_tests {
         host_app.send_toggle_pvp(true);
         pump(&mut host_app, &mut client_app, 15);
         assert_eq!(client_app.net_state, net::client_state::IN_WORLD, "the client stayed in-world");
-        // The host's broadcast body: slot 0 + the live flag.
-        let body = S2c::TogglePvp(net::TogglePvp { player_id: 0, hostile: true }).encode();
-        assert_eq!(body[2], 30);
-        assert_eq!(&body[3..], &[0, 1]);
+        // The real broadcast reached the client's `client_toggle_pvp` and
+        // stored the host's live flag on its peer copy of slot 0.
+        assert!(
+            client_app.remote_players.get(&0).is_some_and(|p| p.hostile),
+            "the host's 30 stored the hostile flag on the client"
+        );
+        // Flip back: the broadcast carries the live false.
+        host_app.player.as_mut().unwrap().hostile = false;
+        host_app.send_toggle_pvp(false);
+        pump(&mut host_app, &mut client_app, 15);
+        assert!(
+            !client_app.remote_players[&0].hostile,
+            "the host's second 30 cleared the flag on the client"
+        );
     }
 
     /// a14-g26-1: the team-cell click's `157 TeamChangeFromUI` send
@@ -25908,13 +25948,17 @@ mod message_family_tests {
 
     /// W4-d115 тАФ a real belt dodge on the client queues the `62` kind-1 send
     /// (`Player.NinjaDodge` `Player.cs:38161-38164`); `net_tick` drains the
-    /// queue every tick (the `take_hurt_sound` convention), so after the pump
-    /// the local queue is empty and the host forced the relay id to the
-    /// sender (`MessageBuffer.cs:2885`). The sender's own echo is excluded
-    /// (`:2905`), so the client does not re-apply / re-send its own dodge.
+    /// queue every tick. The host forces the subject to the sender
+    /// (`MessageBuffer.cs:2965-2967`), runs `NinjaDodge` on that slot
+    /// (`:2969-2971`) and relays to the OTHER clients (`:2985-2988`,
+    /// `ignoreClient` = whoAmI). The sender's own echo is excluded, so the
+    /// client does not re-apply its own dodge; a second client's peer copy
+    /// observes the relay.
     #[test]
     fn w4_d115_ninja_dodge_send_drains_on_the_net_tick() {
         let (mut host_app, mut client_app) = in_world_pair();
+        let mut second = join_client(&mut host_app, "second");
+        let sender = client_app.local_id;
         let mut p = player::Player::spawn(&client_app.world);
         p.equipped[3] = 963; // the Black Belt
         p.update(&client_app.world, player::PlayerInput::default());
@@ -25936,22 +25980,62 @@ mod message_family_tests {
             client_app.player.as_mut().unwrap().take_dodge_sends(),
             vec![1]
         );
-        // Re-arm a fresh dodge, then let the net tick drain it.
+        // Re-arm a fresh dodge (queues the `62`), then clear the local dodge
+        // markers so the post-pump assertions detect any self-echo re-apply
+        // (`MessageBuffer.cs:2987` excludes `whoAmI`).
         {
             let p = client_app.player.as_mut().unwrap();
             p.immune = false;
             p.immune_time = 0;
             p.hurt_cd = 0.0;
             assert!(!p.hurt(20, p.x + 100.0, &mut ZeroRng, true));
+            assert!(
+                p.take_dodge_gores().is_some(),
+                "the local dodge queued its gore burst"
+            );
+            p.immune = false;
+            p.immune_time = 0;
+            p.shadow_dodge_timer = 0;
         }
-        pump(&mut host_app, &mut client_app, 12);
+        // The second client's peer copy of the sender (the join bundle's host
+        // snapshot creates only slot 0; seed the sender's record like g48_30).
+        second
+            .remote_players
+            .entry(sender)
+            .or_insert_with(|| net::PlayerNet {
+                id: sender,
+                ..Default::default()
+            });
+        pump3(&mut host_app, &mut client_app, &mut second, 30);
         assert!(
             client_app.player.as_mut().unwrap().take_dodge_sends().is_empty(),
             "net_tick drained the 62 send queue"
         );
-        // The host's own player is not the subject (the relay excludes the
-        // sender), so its dodge bookkeeping is untouched.
-        assert_eq!(host_app.player.as_ref().unwrap().shadow_dodge_timer, 0);
+        // No self-echo: the sender's own player was not re-applied.
+        assert!(
+            client_app.player.as_mut().unwrap().take_dodge_gores().is_none(),
+            "no self-echo gore burst"
+        );
+        let p = client_app.player.as_ref().unwrap();
+        assert!(!p.immune && p.immune_time == 0, "no self-echo apply");
+        assert_eq!(p.shadow_dodge_timer, 0, "no self-echo Hallowed timer");
+        // `MessageBuffer.cs:2965-2971`: the host forced the subject to the
+        // sender and ran `NinjaDodge` on that slot (`SetImmuneTimeForAllTypes`
+        // 80 without longInvince, `Player.cs:38119-38123`).
+        let host_peer = host_app
+            .remote_players
+            .get(&sender)
+            .expect("the sender's peer record");
+        assert_eq!(host_peer.dodge_kind, 1, "the host applied NinjaDodge's kind");
+        assert_eq!(host_peer.immune_time, 80, "longInvince false -> 80 ticks");
+        // `MessageBuffer.cs:2985-2988`: the host relays the 62 to every client
+        // EXCEPT `whoAmI`; the other client runs the same peer apply.
+        let relayed = second
+            .remote_players
+            .get(&sender)
+            .expect("the second client's sender peer");
+        assert_eq!(relayed.dodge_kind, 1, "the observer received the relay");
+        assert_eq!(relayed.immune_time, 80, "the relay runs NinjaDodge on the peer copy");
     }
 
     /// W4-e10 gap census тАФ `case 47`'s client tail (`MessageBuffer.cs:
@@ -26458,16 +26542,21 @@ mod g48_apply_tests {
         }
     }
 
-    /// `case 19` action 0 (`MessageBuffer.cs:1309-1311`): a client's door-open
-    /// toggle runs `WorldGen.OpenDoor` on the host and relays the normalised
-    /// direction to the other peers; the receiving client opens its copy.
+    /// `case 19` action 0 (`MessageBuffer.cs:1361-1362`, 1.4.6.2): a client's
+    /// door-open toggle runs `WorldGen.OpenDoor` on the host and relays the
+    /// normalised direction to the other peers (`:1380-1383`, `ignoreClient` =
+    /// `whoAmI`); the receiving client opens its copy. Direction +1 writes the
+    /// 2x3 open door into columns i/i+1 with `frameX` 0/18
+    /// (`WorldGen.cs:38105-38116`, `:38144-38193`), so the leaf column pins
+    /// the direction and a second client observes the relay.
     #[test]
     fn g48_19_door_open_toggle_replicates() {
         // The 64x64 `roomy_pair` gives the canonical doorway fixture shape
         // used by `edit.rs`'s `doorway_world`: floor row y=20, ceiling y=16,
         // and the 1x3 door at cells 17..19 (the wire y is the middle leaf).
         let (mut host_app, mut client_app) = roomy_pair();
-        for app in [&mut host_app, &mut client_app] {
+        let mut second = join_client(&mut host_app, "second");
+        for app in [&mut host_app, &mut client_app, &mut second] {
             for x in 0..app.world.width {
                 let i = app.world.index(x, 16);
                 app.world.tiles[i] = tr_core::Tile {
@@ -26479,7 +26568,7 @@ mod g48_apply_tests {
             assert!(tr_core::edit::place_item_tile(&mut app.world, 10, 18, 10, 0, 1));
         }
         // The client runs `OpenDoor` locally before sending; the relay skips
-        // the sender (`MessageBuffer.cs:1330`).
+        // the sender (`MessageBuffer.cs:1382`).
         let open = net::DoorToggle {
             action: 0,
             x: 10,
@@ -26490,21 +26579,45 @@ mod g48_apply_tests {
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::DoorToggle(open));
         }
-        let mut opened = false;
-        for _ in 0..90 {
-            host_app.net_tick(1.0 / 60.0);
-            client_app.net_tick(1.0 / 60.0);
-            host_app.poll_net();
-            client_app.poll_net();
-            // The open door is tile 11 (the closed 10 became the open pair).
-            opened = host_app.world.tile(10, 18).is_some_and(|t| t.kind == 11)
-                && client_app.world.tile(10, 18).is_some_and(|t| t.kind == 11);
-            if opened {
-                break;
+        pump3(&mut host_app, &mut client_app, &mut second, 60);
+        // Direction +1: the hinge column is i (frameX 0) and the leaf i+1
+        // (frameX 18); rows 17/18/19 carry frameY 0/18/36
+        // (`WorldGen.cs:38105-38116`, `:38144-38193`).
+        for (name, app) in [
+            ("host", &host_app),
+            ("sender", &client_app),
+            ("observer", &second),
+        ] {
+            for (y, fy) in [(17i32, 0i16), (18, 18), (19, 36)] {
+                let hinge = app.world.tile(10, y).copied().unwrap_or_default();
+                assert!(
+                    hinge.active() && hinge.kind == 11,
+                    "{name}: hinge (10, {y}) is the open door"
+                );
+                assert_eq!(
+                    (hinge.frame_x, hinge.frame_y),
+                    (0, fy),
+                    "{name}: hinge frame row {y}"
+                );
+                let leaf = app.world.tile(11, y).copied().unwrap_or_default();
+                assert!(
+                    leaf.active() && leaf.kind == 11,
+                    "{name}: leaf (11, {y}) is the open door"
+                );
+                assert_eq!(
+                    (leaf.frame_x, leaf.frame_y),
+                    (18, fy),
+                    "{name}: leaf frame row {y}"
+                );
             }
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            // Direction -1 would have opened into columns 9/10 (`i-1`/`i`);
+            // the left neighbour stays closed/empty for the +1 relay.
+            let left = app.world.tile(9, 18).copied().unwrap_or_default();
+            assert!(
+                !(left.active() && left.kind == 11),
+                "{name}: (9, 18) must not be the open door (direction +1, not -1)"
+            );
         }
-        assert!(opened, "the door opened on both sides");
     }
 
     /// `case 30` (`MessageBuffer.cs:1926-1940`, 1.4.6.2): a client's PvP flip
@@ -26875,19 +26988,23 @@ mod g48_apply_tests {
         );
     }
 
-    /// `case 19` action 3 (`MessageBuffer.cs:1318-1320`): a client's
-    /// trapdoor-OPEN toggle (`ShiftTrapdoor(x, y, dir==1, 0)` тАФ the 0 is
-    /// OPEN-only, the `:51534` close branch gates `!= 0`) runs the canonical
-    /// W4-c42 `edit::shift_trapdoor` on the host and relays; the receiving
-    /// client shifts its own copy. The closed 2x2 (386, styleX 0) opens
-    /// DOWNWARD: the top row clears, the bottom row becomes 387
-    /// (`WorldGen.cs:51471-51485`). WRITTEN NOT RUN (code-only).
+    /// `case 19` actions 2/3 (`MessageBuffer.cs:1367-1372`, 1.4.6.2): a
+    /// client's trapdoor toggle (`ShiftTrapdoor(x, y, dir==1, 0/1)`) runs the
+    /// canonical W4-c42 `edit::shift_trapdoor` on the host and relays the
+    /// normalised direction to the other clients (`:1380-1383`, `ignoreClient`
+    /// = whoAmI); the receiving client shifts its own copy. The closed 2x2
+    /// (386, styleX 0) opens DOWNWARD: the top row clears, the bottom row
+    /// becomes 387 (`WorldGen.cs:51471-51485`). The close action is
+    /// direction-sensitive: `dir == 1` (playerAbove) closes DOWNWARD into rows
+    /// y..y+1 with `frameX` 36/54 (`:52108-52111`), so the observer's frames
+    /// pin the normalised relay byte.
     #[test]
     fn g48_19_trapdoor_open_toggle_replicates() {
         let (mut host_app, mut client_app) = roomy_pair();
+        let mut second = join_client(&mut host_app, "second");
         // The closed trapdoor 2x2 at (10,10)..(11,11), in the air above the
         // dirt row 20 тАФ the c42 closed_trapdoor fixture shape.
-        for app in [&mut host_app, &mut client_app] {
+        for app in [&mut host_app, &mut client_app, &mut second] {
             for col in 0..2i32 {
                 for row in 0..2i32 {
                     let i = app.world.index(10 + col, 10 + row);
@@ -26902,7 +27019,7 @@ mod g48_apply_tests {
             }
         }
         // The client shifts its own trapdoor first; the relay skips the
-        // sender (`MessageBuffer.cs:1330`).
+        // sender (`MessageBuffer.cs:1382`).
         let shift = net::DoorToggle {
             action: 3, // ShiftTrapdoor(..., onlyCloseOrOpen: 0) тАФ open
             x: 10,
@@ -26913,52 +27030,86 @@ mod g48_apply_tests {
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::DoorToggle(shift));
         }
-        let mut opened = false;
-        for _ in 0..90 {
-            host_app.net_tick(1.0 / 60.0);
-            client_app.net_tick(1.0 / 60.0);
-            host_app.poll_net();
-            client_app.poll_net();
-            opened = host_app.world.tile(10, 11).is_some_and(|t| t.kind == 387)
-                && client_app.world.tile(10, 11).is_some_and(|t| t.kind == 387);
-            if opened {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-        assert!(opened, "the trapdoor opened on both sides");
-        for app in [&host_app, &client_app] {
+        pump3(&mut host_app, &mut client_app, &mut second, 60);
+        for (name, app) in [
+            ("host", &host_app),
+            ("sender", &client_app),
+            ("observer", &second),
+        ] {
             // The top row cleared (`Tile.ClearTile`, :51471-51478).
-            assert!(!app.world.tile_active(10, 10), "top-left cleared");
-            assert!(!app.world.tile_active(11, 10), "top-right cleared");
+            assert!(!app.world.tile_active(10, 10), "{name}: top-left cleared");
+            assert!(!app.world.tile_active(11, 10), "{name}: top-right cleared");
             // The bottom row is the open trapdoor (:51479-51485).
             for col in 0..2i32 {
                 let t = app.world.tile(10 + col, 11).unwrap();
-                assert_eq!(t.kind, 387);
+                assert_eq!(t.kind, 387, "{name}: bottom row is the open trapdoor");
                 assert_eq!((t.frame_x, t.frame_y), ((col * 18) as i16, 0));
+            }
+        }
+        // Close with `direction: 1` (playerAbove true): the host normalises
+        // `(byte != 0) ? 1 : -1` (`MessageBuffer.cs:1358`) and relays
+        // `(num42 == 1) ? 1 : 0` (`:1382`). The close lands in rows 11..12
+        // with `frameX` 36/54 (`WorldGen.cs:52102-52114`); a lost/zeroed
+        // relay direction would close UPWARD into rows 10..11 instead.
+        let close = net::DoorToggle {
+            action: 2, // ShiftTrapdoor(..., onlyCloseOrOpen: 1) тАФ close
+            x: 10,
+            y: 11,
+            direction: 1,
+        };
+        crate::app::net_apply::client_door_toggle(&mut client_app, close);
+        if let NetRole::Client(client) = &client_app.net {
+            client.send(&C2s::DoorToggle(close));
+        }
+        pump3(&mut host_app, &mut client_app, &mut second, 60);
+        for (name, app) in [
+            ("host", &host_app),
+            ("sender", &client_app),
+            ("observer", &second),
+        ] {
+            assert!(!app.world.tile_active(10, 10), "{name}: close left row 10 clear");
+            assert!(!app.world.tile_active(11, 10), "{name}: close left row 10 clear");
+            for col in 0..2i32 {
+                for row in 0..2i32 {
+                    let t = app.world.tile(10 + col, 11 + row).unwrap();
+                    assert!(
+                        t.active() && t.kind == 386,
+                        "{name}: closed trapdoor at ({}, {})",
+                        10 + col,
+                        11 + row
+                    );
+                    assert_eq!(
+                        (t.frame_x, t.frame_y),
+                        ((col * 18 + 36) as i16, (row * 18) as i16),
+                        "{name}: direction-1 closed frames at ({}, {})",
+                        10 + col,
+                        11 + row
+                    );
+                }
             }
         }
     }
 
-    /// `case 19` action 4 (`MessageBuffer.cs:1321-1323`): a client's
+    /// `case 19` action 4 (`MessageBuffer.cs:1373-1375`, 1.4.6.2): a client's
     /// tall-gate-OPEN toggle (`ShiftTallGate(x, y, closing: false, forced:
     /// true)`) runs the canonical W4-c42 `edit::shift_tall_gate` (alternate-0
     /// def decode of kind 388, the padding-free row walk) on the host and
-    /// relays; the receiving client shifts its own copy. The 5-tall column
-    /// 388 тЖТ 389, the frames survive (`WorldGen.cs:51763-51766`); the hit
-    /// cell is mid-column so the row walk's anchor adjustment is exercised.
-    /// The gate rows sit at y 10..14 in the roomy 64x64 world тАФ inside the
-    /// handler's fluff-3 box AND past the kill cascade's 5-tile edge guard
-    /// (`kill.rs`'s `square_tile_frame`, the C# `TileFrame` `:81330`
+    /// relays the normalised direction to the other clients (`:1380-1383`,
+    /// `ignoreClient` = whoAmI); the receiving client shifts its own copy. The
+    /// 5-tall column 388 тЖТ 389, the frames survive (`WorldGen.cs:51763-51766`);
+    /// the hit cell is mid-column so the row walk's anchor adjustment is
+    /// exercised. The gate rows sit at y 10..14 in the roomy 64x64 world тАФ
+    /// inside the handler's fluff-3 box AND past the kill cascade's 5-tile edge
+    /// guard (`kill.rs`'s `square_tile_frame`, the C# `TileFrame` `:81330`
     /// margin), so the validate's reframes cannot pop the column mid-test.
-    /// WRITTEN NOT RUN (code-only).
     #[test]
     fn g48_19_tall_gate_open_toggle_replicates() {
         let (mut host_app, mut client_app) = roomy_pair();
+        let mut second = join_client(&mut host_app, "second");
         // The closed gate column x=10, rows 10..14 тАФ the real placement grid
         // (D_388 coordinate_heights [18,16,16,16,18] + 2px padding тЖТ frameY
         // 0/20/38/56/74, the c42 23411fa7 fixture derivation).
-        for app in [&mut host_app, &mut client_app] {
+        for app in [&mut host_app, &mut client_app, &mut second] {
             for (row, fy) in [(0i32, 0i16), (1, 20), (2, 38), (3, 56), (4, 74)] {
                 let i = app.world.index(10, 10 + row);
                 app.world.tiles[i] = tr_core::Tile {
@@ -26971,7 +27122,9 @@ mod g48_apply_tests {
             }
         }
         // The client shifts its own gate first; the relay skips the sender
-        // (`MessageBuffer.cs:1330`).
+        // (`MessageBuffer.cs:1382`). Direction 0 normalises to -1 and the
+        // relay carries the normalised byte 0 (`:1358`, `:1382`); the action
+        // ignores it, but the observer must receive the relayed frame.
         let shift = net::DoorToggle {
             action: 4, // ShiftTallGate(closing: false, forced: true)
             x: 10,
@@ -26982,25 +27135,16 @@ mod g48_apply_tests {
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::DoorToggle(shift));
         }
-        let mut opened = false;
-        for _ in 0..90 {
-            host_app.net_tick(1.0 / 60.0);
-            client_app.net_tick(1.0 / 60.0);
-            host_app.poll_net();
-            client_app.poll_net();
-            opened = host_app.world.tile(10, 10).is_some_and(|t| t.kind == 389)
-                && client_app.world.tile(10, 10).is_some_and(|t| t.kind == 389);
-            if opened {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-        assert!(opened, "the tall gate opened on both sides");
-        for app in [&host_app, &client_app] {
+        pump3(&mut host_app, &mut client_app, &mut second, 60);
+        for (name, app) in [
+            ("host", &host_app),
+            ("sender", &client_app),
+            ("observer", &second),
+        ] {
             for (row, fy) in [(0i32, 0i16), (1, 20), (2, 38), (3, 56), (4, 74)] {
                 let t = app.world.tile(10, 10 + row).unwrap();
-                assert_eq!(t.kind, 389, "row {row} opened");
-                assert_eq!((t.frame_x, t.frame_y), (0, fy), "frames survive");
+                assert_eq!(t.kind, 389, "{name}: row {row} opened");
+                assert_eq!((t.frame_x, t.frame_y), (0, fy), "{name}: frames survive");
             }
         }
     }
@@ -27782,10 +27926,12 @@ mod w4_g52_relay_tests {
         (host_app, client_app)
     }
 
-    /// W4-g52 тАФ the `34` place arm (`MessageBuffer.cs:2001-2017`): a chest
-    /// placed on solid support creates the store entry and broadcasts the
-    /// success relay with the new index; a refusal (no support) targets the
-    /// asker with `chest = -1` and drops the item back (`GetItemDrop_Chests`).
+    /// W4-g52 тАФ the `34` place arm (`MessageBuffer.cs:2076-2093`, 1.4.6.2): a
+    /// chest placed on solid support creates the store entry and broadcasts
+    /// the success relay to everyone with the new index (`:2090`); a refusal
+    /// (no support) targets the asker only with `chest = -1` (`:2081`) and
+    /// drops the item back (`GetItemDrop_Chests`). Both the host and the
+    /// receiving client observe the relay.
     #[test]
     fn w4_g52_the_34_place_arm_relays_success_and_refusal() {
         let (mut host_app, mut client_app) = chest_pair();
@@ -27809,10 +27955,45 @@ mod w4_g52_relay_tests {
             "the chest tile was placed"
         );
         assert!(host_app.items.is_empty(), "a successful place drops nothing");
+        // The success broadcast (`MessageBuffer.cs:2090`,
+        // `TrySendData(34, -1, -1, ...)`) reaches the client's `34` apply
+        // (`client_chest_updates` тЖТ `PlaceChestDirect`, `:2207-2208`).
+        assert!(
+            crate::chest::find_chest(&client_app.world_chests, 100, 100).is_some(),
+            "the client's 34 receive arm created the store entry"
+        );
+        for (tx, ty, fx, fy) in [
+            (100, 100, 0, 0),
+            (101, 100, 18, 0),
+            (100, 101, 0, 18),
+            (101, 101, 18, 18),
+        ] {
+            let t = client_app.world.tile(tx, ty).expect("in-world tile");
+            assert!(
+                t.active() && t.kind == 21,
+                "the client's relay apply wrote ({tx},{ty})"
+            );
+            assert_eq!(
+                (t.frame_x, t.frame_y),
+                (fx, fy),
+                "the client's PlaceChestDirect frames at ({tx},{ty})"
+            );
+        }
         // Refusal: a boulder under the support column (200,102) trips the
         // `WorldGen.PlaceChest` boulder gate (`WorldGen.cs:57816-57819`).
         let bi = host_app.world.index(200, 102);
         host_app.world.tiles[bi].kind = 138; // `TileID.Sets.Boulders`
+        // Plant a breakable tile on the client's target cell so the refusal's
+        // client apply (`WorldGen.KillTile(200, 101)`, `:2202-2205`) is
+        // observable through the relay.
+        for y in [101, 102] {
+            let i = client_app.world.index(200, y);
+            client_app.world.tiles[i] = tr_core::Tile {
+                kind: 1,
+                ..Default::default()
+            };
+            client_app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::ChestUpdates(net::ChestUpdates {
                 action: 0,
@@ -27826,6 +28007,23 @@ mod w4_g52_relay_tests {
         assert_eq!(host_app.world_chests.len(), 1, "the refusal created no entry");
         assert_eq!(host_app.items.len(), 1, "the refusal dropped the chest item back");
         assert_eq!(host_app.items[0].kind, 48, "GetItemDrop_Chests(0, false) = 48");
+        // The targeted refusal (`MessageBuffer.cs:2081`, `remoteClient` =
+        // whoAmI) reaches the asker: its `chest = -1` arm runs the client
+        // `KillTile(200, 101)` (`:2202-2205`), breaking the planted tile.
+        assert!(
+            !client_app.world.tile(200, 101).is_some_and(|t| t.active()),
+            "the client received the refusal and killed the target cell"
+        );
+        // The refusal created no chest on the client and left the earlier
+        // success entry untouched.
+        assert!(
+            crate::chest::find_chest(&client_app.world_chests, 100, 100).is_some(),
+            "the client keeps the successful chest placement"
+        );
+        assert!(
+            crate::chest::find_chest(&client_app.world_chests, 200, 100).is_none(),
+            "the refusal placed no chest on the client"
+        );
         // F100 c0400: the C# case 34 falls through into the unconditional
         // `switch (b2)` apply (`MessageBuffer.cs:2199-2232`) on the server
         // too, with `num20 = 0` (`:2066-2069`): a refused action 0 still runs
@@ -27855,9 +28053,9 @@ mod w4_g52_relay_tests {
         );
     }
 
-    /// W4-g52 тАФ the `34` destroy arm (`MessageBuffer.cs:2019-2039`): the 2├Ч2
-    /// anchor decode, `Chest.FindChest`, `KillTile`, and the relay carrying the
-    /// found index only when the cell died.
+    /// W4-g52 тАФ the `34` destroy arm (`MessageBuffer.cs:2059-2113`, 1.4.6.2):
+    /// the 2├Ч2 anchor decode, `Chest.FindChest`, `KillTile`, and the relay
+    /// carrying the found index only when the cell died.
     #[test]
     fn w4_g52_the_34_destroy_arm_relays_the_found_index() {
         let (mut host_app, mut client_app) = chest_pair();
@@ -27932,9 +28130,9 @@ mod w4_g52_relay_tests {
     }
 
     /// W4-g52 audit тАФ the 3600-tick `7 WorldInfo` re-push
-    /// (`Main.cs:64557-64561`): the header carries the LIVE flags; the
+    /// (`Main.cs:66376-66380`): the header carries the LIVE flags; the
     /// in-world client applies them WITHOUT re-requesting the spawn
-    /// (`MessageBuffer.cs:655-659`'s State-3-only walk).
+    /// (`MessageBuffer.cs:702-706`'s State-3-only walk).
     #[test]
     fn w4_g52_the_world_header_heartbeat_repushes_the_live_flags() {
         let (mut host_app, mut client_app) = wide_pair();
@@ -27960,17 +28158,20 @@ mod w4_g52_relay_tests {
         );
     }
 
-    /// W4-g52 audit тАФ the dawn/dusk boundary re-push (`Main.cs:65358-65361` /
-    /// `:65406-65409`): a host crossing dusk broadcasts the header; the
-    /// client's day flag flips without a spawn re-request.
+    /// W4-g52 audit тАФ the dawn/dusk boundary re-push (`Main.cs:66990-66993`
+    /// `UpdateTime_StartNight` / `:66978-66981` `UpdateTime_StartDay`, the
+    /// headers at `:67202` / `:67250`): a host crossing dusk broadcasts the
+    /// header; the client's day flag flips without a spawn re-request.
     #[test]
     fn w4_g52_the_dusk_boundary_repushes_the_header() {
         let (mut host_app, mut client_app) = wide_pair();
         host_app.world.day_time = true;
         host_app.world.time = 53999.0;
-        // An eclipse up at dusk: `stopMoonEvent` clears it BEFORE the C#
-        // `SendData(7)` (`Main.cs:65246` before `:65361`) тАФ the boundary
-        // header must carry the CLEARED flag, not the stale one.
+        // An eclipse up at dusk: `UpdateTime_StartNight` clears `eclipse`
+        // (`Main.cs:67087`) BEFORE the header `SendData(7)` (`:67200-67203`);
+        // `stopMoonEvent` only resets pumpkinMoon/snowMoon
+        // (`Main.cs:11256-11280`). The boundary header must carry the CLEARED
+        // flag, not the stale one.
         host_app.world.eclipse = true;
         client_app.world.eclipse = true;
         let _ = crate::world_sim::clock::advance_time_with_events(&mut host_app, 5.0, false);
@@ -28227,7 +28428,7 @@ mod w4_g52_relay_tests {
 mod w4_g71_bg_net_tests {
     //! W4-g71/g72 net seam: the rolled surface + cave bg styles ride the
     //! `7 WorldInfo` header (`NetMessage.cs:245-278`), the client's install
-    //! restores them through `setBG` (`MessageBuffer.cs:493-505`) and the
+    //! restores them through `setBG` (`MessageBuffer.cs:522-534`) and the
     //! cave arrays (`cave_back_x[3]` stays 0 тАФ never sent). WRITTEN NOT RUN
     //! (code-only lane).
 
@@ -28335,7 +28536,7 @@ mod r_l7_net_flags_tests {
     }
 
     /// R-L7-1 — every one of the 30 formerly-unwritten producer bits rides
-    /// `bitsByte4..14`, and the reader/repush restores every field and both
+    /// `bitsByte7..17`, and the reader/repush restores every field and both
     /// seed masks.
     #[test]
     fn r_l7_1_world_info_maps_every_flag_bit_and_seed() {
@@ -28671,14 +28872,16 @@ mod r_l7_net_flags_tests {
         assert_eq!(client.net_stores.unbreakable_walls.get(&3), Some(&true));
     }
 }
+#[cfg(test)]
 mod w3_gate_whitelist_pins {
-    //! W3 Task D witness (WRITTEN, NOT RUN): the `GetData` exception list is
-    //! the C# eight (`MessageBuffer.cs:165`), not nine — `12` is unreachable
-    //! under `b > 12` and was a port-added extra.
+    //! W3 Task D witness: the `GetData` exception list is the C# nine
+    //! (`MessageBuffer.cs:166`, 1.4.6.2: `93`, `164`, `16`, `42`, `50`, `38`,
+    //! `68`, `147`, `161`); `12` is unreachable under `b > 12` and was never
+    //! an exception.
     use super::*;
 
     #[test]
-    fn w3_the_gate_whitelist_is_the_csharp_eight() {
+    fn w3_the_gate_whitelist_is_the_csharp_nine() {
         // `MessageBuffer.cs:166` has nine exceptions (164 included).
         assert_eq!(GATE_WHITELIST.len(), 9);
         assert_eq!(GATE_WHITELIST, [93, 16, 42, 50, 38, 68, 147, 161, 164]);
