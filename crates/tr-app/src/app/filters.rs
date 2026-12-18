@@ -2,10 +2,13 @@
 //! (`SceneState.cs:64-253`, M1 subset). Per frame it steps the filter board's
 //! fades (the `Filters.Scene.Update` half, `Main.cs:17041`), evaluates the
 //! `ManageSpecialBiomeVisuals` conditions, refreshes the storm shader state
-//! and assembles the winning filter's uniform for the post pass. The pure
+//! and assembles the visible filters' uniforms for the post pass. The pure
 //! state machines (board, storm shaders, parameter formulas) live in
 //! `tr_core::scene`; this module owns the uniform assembly because
-//! `FilterParams` is a render type.
+//! `FilterParams` is a render type. `FilterManager.EndCapture`
+//! (`FilterManager.cs:154-200`) applies every visible filter in the
+//! `_activeFilters` list order — the tints stack instead of competing for
+//! one winner.
 //!
 //! The C# routine reads `Main.*` statics; the port passes them per frame
 //! through [`SceneVisualInputs`]. The `Noir` parameter block is ported and
@@ -150,10 +153,10 @@ pub(crate) struct SceneVisualInputs<'a> {
 const NPCEVENT_ZONE_RADIUS: f64 = 4000.0;
 
 /// The celestial pillars' `FilterTower` rows (`ScreenEffectInitializer.cs:14-17`),
-/// in the `ManageSpecialBiomeVisuals` call order (`SceneState.cs:81-84`):
-/// (NPC type, `UseColor`, `UseOpacity`). The single [`FilterId::Tower`] slot
-/// renders the last row whose `CloseEnoughTo*Tower` probe hits — vanilla's
-/// same-priority activation tie-break (`FilterManager.cs:70-76`).
+/// in the `ManageSpecialBiomeVisuals` call order (`SceneState.cs:105-108`):
+/// (NPC type, `UseColor`, `UseOpacity`). Each row is its own `Filters.Scene`
+/// entry with its own `Active`/opacity fade (`Filter.cs:8,44-47`;
+/// `FilterManager.cs:109-116`).
 const TOWER_ROWS: [(usize, [f32; 3], f32); 4] = [
     (493, [0.0, 0.5, 1.0], 0.5),  // Stardust (`:16`)
     (507, [1.0, 0.0, 0.9], 0.35), // Nebula   (`:14`)
@@ -161,33 +164,109 @@ const TOWER_ROWS: [(usize, [f32; 3], f32); 4] = [
     (517, [1.0, 0.7, 0.0], 0.3),  // Solar    (`:15`)
 ];
 
-/// The active pillar's tint row, or `None` if no pillar is within
-/// [`NPCEVENT_ZONE_RADIUS`]. The last probe in call order wins the single
-/// `FilterId::Tower` slot (vanilla ties by later activation).
-fn active_tower(metrics: &SceneMetrics) -> Option<(usize, [f32; 3], f32)> {
-    TOWER_ROWS.iter().copied().rev().find(|&(npc_type, _, _)| {
-        metrics.within_range_of_npc(npc_type, NPCEVENT_ZONE_RADIUS)
-    })
+/// The monolith mini-tower rows, indexed by `ActiveMonolithType` 0..=3
+/// (`SceneState.cs:111-114`: 0 Vortex, 1 Nebula, 2 Stardust, 3 Solar):
+/// (`UseColor`, `UseOpacity`) from `ScreenEffectInitializer.cs:18-21`. Type 4
+/// is the Moon Lord monolith, which rides the `FilterMoonLord` pass instead
+/// (`:115`).
+const MINITOWER_ROWS: [([f32; 3], f32); 4] = [
+    ([0.0, 0.7, 0.7], 0.5),  // MonolithVortex   (`:21`)
+    ([1.0, 0.0, 0.9], 0.35), // MonolithNebula   (`:18`)
+    ([0.0, 0.5, 1.0], 0.5),  // MonolithStardust (`:20`)
+    ([1.0, 0.7, 0.0], 0.3),  // MonolithSolar    (`:19`)
+];
+
+/// One `Filters.Scene` row's own state (`Filter.cs:8,44-47`,
+/// `FilterManager.cs:109-116`): `Active`, the 1/s `Opacity` fade (the
+/// shader's `UseGlobalOpacity`, `Filter.cs:20-24`) and the last
+/// `UseTargetPosition` value (`Filter.cs:37-42`, `SceneState.cs:387`), which
+/// survives the fade-out because `Deactivate` only clears `Active`.
+#[derive(Clone, Copy, Debug, Default)]
+struct RowState {
+    active: bool,
+    opacity: f32,
+    anchor: [f32; 2],
 }
 
-/// `ActiveMonolithType` → its `FilterMiniTower` `UseColor`/`UseOpacity` row
-/// (`ScreenEffectInitializer.cs:18-21`; the type→row order is `SceneState.cs:87-90`:
-/// 0 Vortex, 1 Nebula, 2 Stardust, 3 Solar). Type 4 is the Moon Lord monolith,
-/// which rides the `FilterMoonLord` pass instead (`:91`), so it is `None` here.
-fn monolith_tint(active_monolith_type: i32) -> Option<([f32; 3], f32)> {
-    match active_monolith_type {
-        0 => Some(([0.0, 0.7, 0.7], 0.5)),  // MonolithVortex
-        1 => Some(([1.0, 0.0, 0.9], 0.35)), // MonolithNebula
-        2 => Some(([0.0, 0.5, 1.0], 0.5)),  // MonolithStardust
-        3 => Some(([1.0, 0.7, 0.0], 0.3)),  // MonolithSolar
-        _ => None,
+/// One node of the port's `FilterManager._activeFilters` list
+/// (`FilterManager.cs:13,44-81`): an ordinary `Filters.Scene` entry or a
+/// per-row tower/mini-tower entry (those rows keep their own state rather
+/// than sharing the coarse [`FilterId::Tower`]/[`FilterId::MiniTower`] board
+/// slots, which only feed the `can_capture` proxy).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ActiveEntry {
+    Filter(FilterId),
+    TowerRow(usize),
+    MiniTowerRow(usize),
+}
+
+impl ActiveEntry {
+    /// `GameEffect.Priority` (`GameEffect.cs:15`) of the entry.
+    fn priority(self) -> EffectPriority {
+        match self {
+            ActiveEntry::Filter(id) => id.priority(),
+            // `ScreenEffectInitializer.cs:14-17`: each FilterTower row is High.
+            ActiveEntry::TowerRow(_) => EffectPriority::High,
+            // `:18-21`: each FilterMiniTower row is Medium.
+            ActiveEntry::MiniTowerRow(_) => EffectPriority::Medium,
+        }
     }
 }
 
-/// The `ApplyVisuals` driver: filter board + storm shader state + the last
-/// winner uniform. Lives on `App`; `world_sim::scene_scan::update_scene`
+/// `FilterManager.OnActivate`'s insertion (`FilterManager.cs:66-80`): insert
+/// the new entry after the FIRST node whose priority is `>=` its own
+/// (`effect.Priority <= value.Priority`), else append. An equal-priority
+/// entry therefore lands after the first equal node, not at the tail of its
+/// tie group.
+fn insert_active(list: &mut Vec<ActiveEntry>, entry: ActiveEntry) {
+    for i in 0..list.len() {
+        if entry.priority() <= list[i].priority() {
+            list.insert(i + 1, entry);
+            return;
+        }
+    }
+    list.push(entry);
+}
+
+/// `SceneState.ManageSpecialBiomeVisuals`'s `Filters.Scene` row half
+/// (`SceneState.cs:374-389`) plus the `skipTransitions` tail (`:401-411`) for
+/// one per-row filter: flip `Active` on an edge, insert per [`insert_active`]
+/// on activation, snap the fade when `skip_transitions`, and refresh the
+/// row's `UseTargetPosition` anchor on every active frame
+/// (`SceneState.cs:108,387`).
+fn manage_row(
+    list: &mut Vec<ActiveEntry>,
+    entry: ActiveEntry,
+    row: &mut RowState,
+    in_zone: bool,
+    skip_transitions: bool,
+    anchor: [f32; 2],
+) {
+    if in_zone != row.active {
+        if in_zone {
+            // `FilterManager.OnActivate` (`FilterManager.cs:44-57`): a
+            // re-activation while the row still fades removes the old list
+            // node first (its opacity is not reset while it is still listed).
+            list.retain(|&e| e != entry);
+            insert_active(list, entry);
+        }
+        row.active = in_zone;
+    }
+    if skip_transitions {
+        row.opacity = if in_zone { 1.0 } else { 0.0 };
+    }
+    if in_zone {
+        // `Filter.Activate(position)` and the active-frame
+        // `UseTargetPosition(activationSource)` (`Filter.cs:37-42`,
+        // `SceneState.cs:387`).
+        row.anchor = anchor;
+    }
+}
+
+/// The `ApplyVisuals` driver: filter board + storm shader state + the visible
+/// filters' uniforms. Lives on `App`; `world_sim::scene_scan::update_scene`
 /// calls [`FilterDriver::apply_visuals`] once per drawn frame, and the post
-/// branch consumes [`FilterDriver::output`].
+/// branch consumes [`FilterDriver::chain`].
 pub(crate) struct FilterDriver {
     /// The `Filters.Scene`/`Overlays.Scene` M1 entries (actives + fades).
     pub(crate) board: FilterBoard,
@@ -216,11 +295,27 @@ pub(crate) struct FilterDriver {
     /// initializer's `UseIntensity(4f)` (`ScreenEffectInitializer.cs:41`)
     /// until `ApplyVisuals` sets it, then it persists while inactive.
     heat_intensity: f32,
-    /// The winning tint filter's uniform this frame (`None` = no tint runs).
-    /// Distortions do not compete for it — see [`FilterDriver::chain`].
+    /// The last visible tint filter's uniform this frame (`None` = no tint
+    /// runs). Vanilla stacks every visible filter (`FilterManager.EndCapture`,
+    /// `FilterManager.cs:154-200`); [`FilterDriver::tint`] carries the full
+    /// chain and this stays the last applied one.
     pub(crate) output: Option<FilterParams>,
-    /// The board id behind `output` (its priority orders the chain).
-    winner: Option<FilterId>,
+    /// The `Filters.Scene` list in C# `_activeFilters` order
+    /// (`FilterManager.cs:44-81`): the priority + insert-after-first-equal
+    /// order `EndCapture` applies the filters in (c0090/c0087).
+    active_order: Vec<ActiveEntry>,
+    /// The four celestial-pillar rows' own `Active`/opacity/anchor state
+    /// (`Filter.cs:8,44-47`, `FilterManager.cs:109-116`).
+    tower_rows: [RowState; 4],
+    /// The four monolith mini-tower rows' own state (`SceneState.cs:111-114`).
+    minitower_rows: [RowState; 4],
+    /// Every visible tint filter's uniform this frame (`FilterId::FILTERS`),
+    /// in `active_order` order: one pass each, never collapsed to a winner.
+    tint: Vec<(FilterId, FilterParams)>,
+    /// Per-row tower uniforms while each row's `IsVisible` holds (`Filter.cs:63-70`).
+    tower_row_params: [Option<FilterParams>; 4],
+    /// Per-row monolith mini-tower uniforms while each row's `IsVisible` holds.
+    minitower_row_params: [Option<FilterParams>; 4],
     /// HeatDistortion's uniform while its filter is visible.
     pub(crate) heat: Option<FilterParams>,
     /// WaterDistortion's uniform while its filter is visible.
@@ -251,12 +346,11 @@ pub(crate) struct FilterDriver {
     /// block, so after the deactivate edge vanilla keeps the values frozen
     /// while only the 1 s board fade drains (`FilterManager.cs:109-116`).
     sandstorm_freeze: Option<(f32, f32, f32)>,
-    /// The celestial-pillar `Filters.Scene["…"]` uniform while `Tower` is
-    /// visible (`SceneState.cs:81-84`). A plain `Filters.Scene` row, so it
-    /// applies its own pass instead of competing for the single tint slot.
+    /// The last visible celestial-pillar row uniform this frame (the topmost
+    /// in `active_order`); the passes come from [`FilterDriver::chain`].
     pub(crate) tower: Option<FilterParams>,
-    /// The monolith mini-tower uniform while `MiniTower` is visible
-    /// (`SceneState.cs:87-90`).
+    /// The last visible monolith mini-tower row uniform this frame
+    /// (`SceneState.cs:111-114`).
     pub(crate) minitower: Option<FilterParams>,
     /// The `MoonLord`/`MonolithMoonLord` uniform while `MoonLord` is visible
     /// (`SceneState.cs:85,91`).
@@ -296,7 +390,12 @@ impl FilterDriver {
             tile_color: [1.0, 1.0, 1.0],
             heat_intensity: 4.0,
             output: None,
-            winner: None,
+            active_order: Vec::new(),
+            tower_rows: [RowState::default(); 4],
+            minitower_rows: [RowState::default(); 4],
+            tint: Vec::new(),
+            tower_row_params: [None; 4],
+            minitower_row_params: [None; 4],
             heat: None,
             moon_lord_shake_intensity: None,
             moon_lord_shake_wanted: false,
@@ -328,76 +427,243 @@ impl FilterDriver {
             .unwrap_or(i32::from(settings.wave_quality).clamp(0, 3));
     }
 
-    /// The pass chain for this frame, in vanilla stack order
-    /// (`FilterManager.EndCapture`, `FilterManager.cs:154-200`: ascending
-    /// `EffectPriority`): HeatDistortion (Low), the `Overlays.Scene` storm
-    /// twins (the scene-side layer), the tint winner (Medium/High), the
-    /// tower/monolith/MoonLord rows (Medium/High/VeryHigh) and finally
-    /// WaterDistortion/MoonLordShake (VeryHigh). Empty = no filter (the caller
-    /// runs the passthrough). `water_in_view` = the liquid pass drew at least
-    /// one rect; without water the distortion is the identity by construction,
-    /// so its pass (and the mask target) is skipped.
-    pub(crate) fn chain(&self, water_in_view: bool) -> Vec<FilterPass> {
-        let mut items: Vec<(EffectPriority, FilterPass)> = Vec::with_capacity(6);
-        let mut push = |priority, params: FilterParams, pass: PassId| {
-            items.push((priority, FilterPass { params, pass }));
-        };
-        if let Some(p) = self.heat {
-            push(
-                FilterId::HeatDistortion.priority(),
-                p,
-                PassId::HEAT_DISTORTION,
-            );
+    /// `SceneState.ManageSpecialBiomeVisuals`'s `Filters.Scene` half: flips the
+    /// board slot and keeps [`FilterDriver::active_order`] in the C#
+    /// `FilterManager._activeFilters` list order (`FilterManager.cs:44-81`).
+    /// Overlays (`Overlays.Scene`) live in a separate manager and stay out of
+    /// the list; the tower/mini-tower rows keep their own per-row state.
+    fn manage(&mut self, id: FilterId, in_zone: bool, skip_transitions: bool) {
+        if !id.is_overlay() && !matches!(id, FilterId::Tower | FilterId::MiniTower) {
+            let was_active = self.board.is_active(id);
+            if in_zone && !was_active {
+                // `FilterManager.OnActivate` (`FilterManager.cs:44-81`): a
+                // still-listed fading filter is removed first, then inserted
+                // with the insert-after-first-equal rule.
+                let entry = ActiveEntry::Filter(id);
+                self.active_order.retain(|&e| e != entry);
+                insert_active(&mut self.active_order, entry);
+            }
         }
-        // The `Overlays.Scene` storm twins: vanilla draws them inside the scene
-        // (`SceneState.cs:140,169-178`), before `EndCapture` stacks the filters.
+        self.board.manage(id, in_zone, skip_transitions);
+    }
+
+    /// The per-row half of `FilterManager.Update` (`FilterManager.cs:90-127`):
+    /// each pillar/monolith row drains or fills its own 1/s `Opacity`, and a
+    /// list entry drops once `!Active && Opacity == 0` (`:117-124`).
+    fn step_rows_and_prune(&mut self, dt: f32) {
+        // `Main.ClearVisualPostProcessEffects` deactivates the board slots
+        // directly (`saveglue.rs`); mirror that onto the per-row `Active` flags
+        // so the rows fade out like `Filter.Deactivate` (`Filter.cs:44-47`)
+        // instead of staying on.
+        if !self.board.is_active(FilterId::Tower) {
+            for row in &mut self.tower_rows {
+                row.active = false;
+            }
+        }
+        if !self.board.is_active(FilterId::MiniTower) {
+            for row in &mut self.minitower_rows {
+                row.active = false;
+            }
+        }
+        for row in self
+            .tower_rows
+            .iter_mut()
+            .chain(self.minitower_rows.iter_mut())
+        {
+            if row.active {
+                row.opacity = (row.opacity + dt).min(1.0);
+            } else {
+                row.opacity = (row.opacity - dt).max(0.0);
+            }
+        }
+        let board = &self.board;
+        let tower_rows = &self.tower_rows;
+        let minitower_rows = &self.minitower_rows;
+        self.active_order.retain(|entry| match *entry {
+            ActiveEntry::Filter(id) => board.is_active(id) || board.opacity(id) > 0.0,
+            ActiveEntry::TowerRow(i) => tower_rows[i].active || tower_rows[i].opacity > 0.0,
+            ActiveEntry::MiniTowerRow(i) => {
+                minitower_rows[i].active || minitower_rows[i].opacity > 0.0
+            }
+        });
+    }
+
+    /// The pass chain for this frame, in vanilla stack order
+    /// (`FilterManager.EndCapture`, `FilterManager.cs:154-200`): every visible
+    /// filter applies in `_activeFilters` list order (the `OnActivate`
+    /// priority + insert-after-first-equal order, `:44-81`). The
+    /// `Overlays.Scene` storm twins draw inside the scene first
+    /// (`SceneState.cs:140,169-178`), before the `EndCapture` stack. Empty =
+    /// no filter (the caller runs the passthrough). `water_in_view` = the
+    /// liquid pass drew at least one rect; without water the distortion is
+    /// the identity by construction, so its pass (and the mask target) is
+    /// skipped.
+    pub(crate) fn chain(&self, water_in_view: bool) -> Vec<FilterPass> {
+        let mut passes: Vec<FilterPass> = Vec::with_capacity(8);
+        // The `Overlays.Scene` storm twins: vanilla draws them inside the
+        // scene (`SceneState.cs:140,169-178`), before `EndCapture` stacks the
+        // `Filters.Scene` entries.
         if let Some(p) = self.sandstorm_overlay {
-            push(
-                FilterId::SandstormOverlay.priority(),
-                p,
-                PassId::SANDSTORM_BACKGROUND,
-            );
+            passes.push(FilterPass {
+                params: p,
+                pass: PassId::SANDSTORM_BACKGROUND,
+            });
         }
         if let Some(p) = self.blizzard_overlay {
-            push(
-                FilterId::BlizzardOverlay.priority(),
-                p,
-                PassId::BLIZZARD_BACKGROUND,
-            );
+            passes.push(FilterPass {
+                params: p,
+                pass: PassId::BLIZZARD_BACKGROUND,
+            });
         }
-        if let (Some(p), Some(id)) = (self.output, self.winner) {
-            push(id.priority(), p, PassId(p.pass_index));
+        let mut emitted_heat = false;
+        let mut emitted_water = false;
+        let mut emitted_moon_lord = false;
+        let mut emitted_shake = false;
+        let mut emitted_tower = false;
+        let mut emitted_minitower = false;
+        for &entry in &self.active_order {
+            match entry {
+                ActiveEntry::Filter(id) => match id {
+                    FilterId::HeatDistortion => {
+                        emitted_heat = true;
+                        if let Some(p) = self.heat {
+                            passes.push(FilterPass {
+                                params: p,
+                                pass: PassId::HEAT_DISTORTION,
+                            });
+                        }
+                    }
+                    FilterId::WaterDistortion => {
+                        emitted_water = true;
+                        if water_in_view {
+                            if let Some(p) = self.water {
+                                passes.push(FilterPass {
+                                    params: p,
+                                    pass: PassId::WATER_DISTORTION,
+                                });
+                            }
+                        }
+                    }
+                    FilterId::MoonLordShake => {
+                        emitted_shake = true;
+                        if let Some(p) = self.moon_lord_shake {
+                            passes.push(FilterPass {
+                                params: p,
+                                pass: PassId::MOON_LORD_SHAKE,
+                            });
+                        }
+                    }
+                    FilterId::MoonLord => {
+                        emitted_moon_lord = true;
+                        if let Some(p) = self.moon_lord {
+                            passes.push(FilterPass {
+                                params: p,
+                                pass: PassId(p.pass_index),
+                            });
+                        }
+                    }
+                    _ => {
+                        if let Some(&(_, p)) = self.tint.iter().find(|(t, _)| *t == id) {
+                            passes.push(FilterPass {
+                                params: p,
+                                pass: PassId(p.pass_index),
+                            });
+                        }
+                    }
+                },
+                ActiveEntry::TowerRow(i) => {
+                    emitted_tower = true;
+                    if let Some(p) = self.tower_row_params[i] {
+                        passes.push(FilterPass {
+                            params: p,
+                            pass: PassId::TOWER,
+                        });
+                    }
+                }
+                ActiveEntry::MiniTowerRow(i) => {
+                    emitted_minitower = true;
+                    if let Some(p) = self.minitower_row_params[i] {
+                        passes.push(FilterPass {
+                            params: p,
+                            pass: PassId::MINI_TOWER,
+                        });
+                    }
+                }
+            }
         }
-        // The tower/monolith/MoonLord rows are ordinary `Filters.Scene` entries
-        // (`ScreenEffectInitializer.cs:14-24`) that stack in the `EndCapture`
-        // list at their own priorities (`FilterManager.cs:154-180`) — they never
-        // compete for the single tint slot.
-        if let Some(p) = self.tower {
-            push(FilterId::Tower.priority(), p, PassId::TOWER);
+        // A caller/test that drove the board or the single-slot fields
+        // directly (no `active_order` entry, e.g. `npcs.rs`'s shake test)
+        // still gets its pass, in the old priority order.
+        let mut leftovers: Vec<(EffectPriority, FilterPass)> = Vec::new();
+        if !emitted_heat {
+            if let Some(p) = self.heat {
+                leftovers.push((
+                    FilterId::HeatDistortion.priority(),
+                    FilterPass {
+                        params: p,
+                        pass: PassId::HEAT_DISTORTION,
+                    },
+                ));
+            }
         }
-        if let Some(p) = self.minitower {
-            push(FilterId::MiniTower.priority(), p, PassId::MINI_TOWER);
+        if !emitted_water && water_in_view {
+            if let Some(p) = self.water {
+                leftovers.push((
+                    FilterId::WaterDistortion.priority(),
+                    FilterPass {
+                        params: p,
+                        pass: PassId::WATER_DISTORTION,
+                    },
+                ));
+            }
         }
-        if let Some(p) = self.moon_lord {
-            push(FilterId::MoonLord.priority(), p, PassId::MOON_LORD);
+        if !emitted_moon_lord {
+            if let Some(p) = self.moon_lord {
+                leftovers.push((
+                    FilterId::MoonLord.priority(),
+                    FilterPass {
+                        params: p,
+                        pass: PassId(p.pass_index),
+                    },
+                ));
+            }
         }
-        if let (Some(p), true) = (self.water, water_in_view) {
-            push(
-                FilterId::WaterDistortion.priority(),
-                p,
-                PassId::WATER_DISTORTION,
-            );
+        if !emitted_shake {
+            if let Some(p) = self.moon_lord_shake {
+                leftovers.push((
+                    FilterId::MoonLordShake.priority(),
+                    FilterPass {
+                        params: p,
+                        pass: PassId::MOON_LORD_SHAKE,
+                    },
+                ));
+            }
         }
-        if let Some(p) = self.moon_lord_shake {
-            push(
-                FilterId::MoonLordShake.priority(),
-                p,
-                PassId::MOON_LORD_SHAKE,
-            );
+        if !emitted_tower {
+            if let Some(p) = self.tower {
+                leftovers.push((
+                    FilterId::Tower.priority(),
+                    FilterPass {
+                        params: p,
+                        pass: PassId::TOWER,
+                    },
+                ));
+            }
         }
-        // Stable: equal priorities keep insertion order.
-        items.sort_by_key(|(priority, _)| *priority);
-        items.into_iter().map(|(_, pass)| pass).collect()
+        if !emitted_minitower {
+            if let Some(p) = self.minitower {
+                leftovers.push((
+                    FilterId::MiniTower.priority(),
+                    FilterPass {
+                        params: p,
+                        pass: PassId::MINI_TOWER,
+                    },
+                ));
+            }
+        }
+        leftovers.sort_by_key(|(priority, _)| *priority);
+        passes.extend(leftovers.into_iter().map(|(_, pass)| pass));
+        passes
     }
 
     /// Whether the WaterDistortion filter is visible this frame (active or
@@ -407,9 +673,10 @@ impl FilterDriver {
     }
 
     /// `SceneState.ApplyVisuals` (`SceneState.cs:64-253`), phase subset.
-    /// Contract (plan `**Produces:**`): returns the active filter's
-    /// parameters, `None` when nothing runs. The `pass_index` field carries
-    /// the WGSL pass — the post branch forwards it to `apply_filter`.
+    /// Contract (plan `**Produces:**`): returns the last visible tint
+    /// filter's parameters (`None` when no tint runs); the full stacked chain
+    /// is [`FilterDriver::chain`]. The `pass_index` field carries the WGSL
+    /// pass — the post branch forwards it to `apply_filter`.
     pub(crate) fn apply_visuals(
         &mut self,
         metrics: &SceneMetrics,
@@ -420,6 +687,9 @@ impl FilterDriver {
         // before `UpdateWorld`'s `SceneState.Update` (`:17816`): the fades step
         // first, then the conditions and parameters.
         self.board.update(inputs.dt);
+        // The per-row pillar/monolith fades step in the same walk, and the
+        // list drops inactive rows at opacity 0 (`FilterManager.cs:117-124`).
+        self.step_rows_and_prune(inputs.dt);
         // `Main.tileColor` (`ApplyColorOfTheSkiesToTiles`, `Main.cs:64891-64899`)
         // is a Main static in the C#; cache it so consumers outside this pass
         // (the keyboard text lerp) see the same frame value.
@@ -456,37 +726,78 @@ impl FilterDriver {
             metrics.zone_rain,
             metrics.zone_sandstorm,
         );
-        // `:81-84`: the four Celestial Pillar tints — `Filters.Scene["Nebula"]`/
-        // `["Solar"]`/`["Stardust"]`/`["Vortex"]`, each `FilterTower`, High. The
-        // port keeps ONE `FilterId::Tower` board slot; the active pillar's
-        // `UseColor`/`UseOpacity` row rides `build_params`.
-        let tower_close = [493, 507, 422, 517]
-            .iter()
-            .any(|&t| metrics.within_range_of_npc(t, NPCEVENT_ZONE_RADIUS));
+        // `SceneState.cs:105-108`: the four Celestial Pillar tints are separate
+        // `Filters.Scene` rows (`Filters.Scene["Stardust"]`/`["Nebula"]`/
+        // `["Vortex"]`/`["Solar"]`, each `FilterTower`, High), each with its
+        // own `Active` flag and 1 s opacity fade (`Filter.cs:8,44-47`,
+        // `FilterManager.cs:109-116`). `UseTargetPosition` is the pillar anchor
+        // minus 10 (`SceneState.cs:105-108`); it persists through the fade-out
+        // (`Filter.cs:37-47` never touches the shader).
+        let mut tower_close = false;
+        for i in 0..TOWER_ROWS.len() {
+            let (npc_type, _, _) = TOWER_ROWS[i];
+            let in_zone = metrics.within_range_of_npc(npc_type, NPCEVENT_ZONE_RADIUS);
+            tower_close |= in_zone;
+            let anchor = metrics
+                .closest_npc_position
+                .get(npc_type)
+                .copied()
+                .unwrap_or(metrics.center);
+            manage_row(
+                &mut self.active_order,
+                ActiveEntry::TowerRow(i),
+                &mut self.tower_rows[i],
+                in_zone,
+                inputs.skip_transitions,
+                [anchor[0], anchor[1] - 10.0],
+            );
+        }
+        // Coarse board slot: the "any pillar row in use" proxy for
+        // `can_capture` (`draw.rs:6739-6741`); the passes come from the rows.
         self.board
             .manage(FilterId::Tower, tower_close, inputs.skip_transitions);
         // `:85`: `ClosestNPCPosition[398] != Vector2.Zero` — the Moon Lord tint.
-        // `:91`'s `MonolithMoonLord` shares the same `FilterMoonLord` pass; the
-        // single `FilterId::MoonLord` slot covers both rows.
+        // `:91`/`:115`'s `MonolithMoonLord` shares the same `FilterMoonLord`
+        // pass; the single `FilterId::MoonLord` slot covers both rows. The
+        // `|| perspectivePlayer.moonLordMonolithShader` term of
+        // `SceneState.cs:115` is not ported (no player monolith-shader state —
+        // c0089, ANALYSIS).
         let moon_lord_seen = metrics
             .closest_npc_position
             .get(398)
             .map_or(false, |&p| p != [0.0, 0.0]);
         let monolith_moon_lord = !tower_close && metrics.active_monolith_type == 4;
-        self.board.manage(
+        self.manage(
             FilterId::MoonLord,
             moon_lord_seen || monolith_moon_lord,
             inputs.skip_transitions,
         );
-        // `:87-90`: the four monolith mini-tower tints (`FilterMiniTower`,
-        // Medium), gated on `ActiveMonolithType` and suppressed while a tower is
-        // close (`flag4`). The `perspectivePlayer.*MonolithShader` term of each
-        // row is not ported (no player monolith-shader state, ANALYSIS).
-        let minitower_on = !tower_close && matches!(metrics.active_monolith_type, 0..=3);
+        // `SceneState.cs:111-114`: the four monolith mini-tower tints
+        // (`FilterMiniTower`, Medium), gated on `ActiveMonolithType` and
+        // suppressed while a tower is close (`flag4`), each its own
+        // `Filters.Scene` row with its own fade. The
+        // `|| perspectivePlayer.*MonolithShader` terms of `:111-114` are not
+        // ported (no player monolith-shader state — c0089, ANALYSIS).
+        let mut minitower_on = false;
+        for i in 0..MINITOWER_ROWS.len() {
+            let in_zone = !tower_close && metrics.active_monolith_type == i as i32;
+            minitower_on |= in_zone;
+            manage_row(
+                &mut self.active_order,
+                ActiveEntry::MiniTowerRow(i),
+                &mut self.minitower_rows[i],
+                in_zone,
+                inputs.skip_transitions,
+                [0.0, 0.0],
+            );
+        }
         self.board
             .manage(FilterId::MiniTower, minitower_on, inputs.skip_transitions);
-        // `:92`: `Main.bloodMoon || BloodMoonMonolith || bloodMoonMonolithShader`.
-        self.board.manage(
+        // `SceneState.cs:116`: `Main.bloodMoon || BloodMoonMonolith ||
+        // perspectivePlayer.bloodMoonMonolithShader`. The player
+        // monolith-shader term is not ported (no player monolith-shader state
+        // — c0089, ANALYSIS).
+        self.manage(
             FilterId::BloodMoon,
             state.blood_moon || metrics.blood_moon_monolith,
             inputs.skip_transitions,
@@ -495,8 +806,7 @@ impl FilterDriver {
         // and its overlay twin are one manage call in vanilla.
         let blizzard_zone = metrics.zone_rain && metrics.zone_snow;
         let blizzard_on = self.use_storm_effects && blizzard_zone;
-        self.board
-            .manage(FilterId::Blizzard, blizzard_on, inputs.skip_transitions);
+        self.manage(FilterId::Blizzard, blizzard_on, inputs.skip_transitions);
         self.board.manage(
             FilterId::BlizzardOverlay,
             blizzard_on,
@@ -513,15 +823,14 @@ impl FilterDriver {
         // call (`SceneState.cs:313-321`) reads the SAME condition — the
         // caller flips `App::sandstorm_sky` on its edge.
         self.sandstorm_visuals_on = sandstorm_on;
-        self.board
-            .manage(FilterId::Sandstorm, sandstorm_on, inputs.skip_transitions);
+        self.manage(FilterId::Sandstorm, sandstorm_on, inputs.skip_transitions);
         self.board.manage(
             FilterId::SandstormOverlay,
             sandstorm_on,
             inputs.skip_transitions,
         );
         // `:98-99`: `UseHeatDistortion & ((flag2 | flag3) || sunScorch > 0)`.
-        self.board.manage(
+        self.manage(
             FilterId::HeatDistortion,
             heat_distortion_active(
                 self.use_heat_distortion,
@@ -532,13 +841,13 @@ impl FilterDriver {
             inputs.skip_transitions,
         );
         // `:100`: `Main.GraveyardVisualIntensity > 0`.
-        self.board.manage(
+        self.manage(
             FilterId::Graveyard,
             state.graveyard_visual_intensity > 0.0,
             inputs.skip_transitions,
         );
         // `:105`: `Main.WaveQuality > 0`.
-        self.board.manage(
+        self.manage(
             FilterId::WaterDistortion,
             water_distortion_active(self.wave_quality),
             inputs.skip_transitions,
@@ -551,7 +860,7 @@ impl FilterDriver {
         // `EndCapture` keeps applying every `IsVisible` filter (`:164`), so the
         // pass must survive the ~1 s fade-out — gate on `is_visible`, not
         // `is_active`.
-        self.board.manage(
+        self.manage(
             FilterId::MoonLordShake,
             self.moon_lord_shake_wanted,
             inputs.skip_transitions,
@@ -592,53 +901,87 @@ impl FilterDriver {
 
         // The parameter updates (`:107-188`) apply to shader objects that keep
         // their values; only the visible rows' uniforms are rendered, so the
-        // driver rebuilds each of them fresh every frame (the tint winner plus
-        // the stacked tower/overlay rows below). The storm `Use*` writes sit
-        // inside `Filters.Scene["Sandstorm"].IsActive()` (`SceneState.cs:177-182`),
-        // so after the deactivate edge vanilla stops updating them and only the
-        // 1 s board fade drains (`FilterManager.cs:109-116`); the cached triple
-        // below replays the last active-frame values through that window. The
-        // Blizzard writes are gated on the rain+snow `flag` (`:212-227`), not on
-        // the filter, so they keep tracking the live inputs while it fades.
-        // `Filter.IsVisible` folds the shader's own opacity in (`Filter.cs:65`),
-        // so the pick sees each filter's `CombinedOpacity` for this frame.
+        // driver rebuilds each of them fresh every frame (each visible tint
+        // in the list, the tower/monolith rows, the overlays below). The storm
+        // `Use*` writes sit inside `Filters.Scene["Sandstorm"].IsActive()`
+        // (`SceneState.cs:177-182`), so after the deactivate edge vanilla
+        // stops updating them and only the 1 s board fade drains
+        // (`FilterManager.cs:109-116`); the cached triple below replays the
+        // last active-frame values through that window. The Blizzard writes
+        // are gated on the rain+snow `flag` (`:212-227`), not on the filter,
+        // so they keep tracking the live inputs while it fades.
         let weather = state.outside_weather_effect_intensity;
         if self.board.is_active(FilterId::Sandstorm) {
             self.sandstorm_freeze = Some(self.sandstorm_shader_values(weather, inputs));
         }
-        self.winner = self
-            .board
-            .winner_by(|id| self.combined_opacity(metrics, id, weather, inputs));
-        self.output = self
-            .winner
-            .map(|id| self.build_params(id, metrics, state, inputs));
-        // The tower/monolith/MoonLord rows are ordinary `Filters.Scene` entries
-        // (`ScreenEffectInitializer.cs:14-24`): each visible one applies its own
-        // pass in the `EndCapture` stack (`FilterManager.cs:154-180`) instead of
-        // competing for the single tint slot, so build their uniforms from the
-        // board state and let `chain` stack them (they are absent from
-        // `FilterId::FILTERS`, which only pools the tint competitors).
-        // `Filter.IsVisible` is the same `CombinedOpacity > 0` test as the pick
-        // (`Filter.cs:63-70`): a drained shader opacity ships no pass.
-        let tower_visible = self.combined_opacity(metrics, FilterId::Tower, weather, inputs) > 0.0;
-        let minitower_visible =
-            self.combined_opacity(metrics, FilterId::MiniTower, weather, inputs) > 0.0;
+        // `FilterManager.EndCapture` (`FilterManager.cs:154-200`) applies EVERY
+        // visible filter in `_activeFilters` order — the tint filters stack
+        // (BloodMoon + Sandstorm, Graveyard + Sandstorm, ...), they do not
+        // compete for one winner. Build one uniform per visible tint in
+        // `active_order` (the C# list order); `output` stays the last applied
+        // one (`Filter.IsVisible` folds the shader opacity in, `Filter.cs:63-70`).
+        let tint_ids: Vec<FilterId> = self
+            .active_order
+            .iter()
+            .filter_map(|entry| match *entry {
+                ActiveEntry::Filter(id) if FilterId::FILTERS.contains(&id) => Some(id),
+                _ => None,
+            })
+            .collect();
+        self.tint.clear();
+        for id in tint_ids {
+            if self.combined_opacity(id, weather, inputs) > 0.0 {
+                let params = self.build_params(id, metrics, state, inputs);
+                self.tint.push((id, params));
+            }
+        }
+        self.output = self.tint.last().map(|&(_, p)| p);
+        // Per-row uniforms: `Filter.IsVisible` (`Filter.cs:63-70`) is
+        // `CombinedOpacity > 0 && !IsHidden`; a row's `UseOpacity` is the
+        // initializer constant and its `UseGlobalOpacity` is the row fade
+        // (`FilterManager.cs:109-116`), so a row keeps rendering while its own
+        // fade holds, independently of the live scan probe (c0091).
+        self.tower_row_params = [None; 4];
+        self.minitower_row_params = [None; 4];
+        for i in 0..TOWER_ROWS.len() {
+            let (_, _, use_opacity) = TOWER_ROWS[i];
+            if self.tower_rows[i].opacity * use_opacity > 0.0 {
+                let p = self.tower_row_params_at(i, inputs);
+                self.tower_row_params[i] = Some(p);
+            }
+        }
+        for i in 0..MINITOWER_ROWS.len() {
+            let (_, use_opacity) = MINITOWER_ROWS[i];
+            if self.minitower_rows[i].opacity * use_opacity > 0.0 {
+                let p = self.minitower_row_params_at(i, inputs);
+                self.minitower_row_params[i] = Some(p);
+            }
+        }
+        // The legacy single-slot fields carry the last visible row of each
+        // family (the topmost in the C# list).
+        self.tower = None;
+        self.minitower = None;
+        for &entry in &self.active_order {
+            match entry {
+                ActiveEntry::TowerRow(i) => {
+                    if self.tower_row_params[i].is_some() {
+                        self.tower = self.tower_row_params[i];
+                    }
+                }
+                ActiveEntry::MiniTowerRow(i) => {
+                    if self.minitower_row_params[i].is_some() {
+                        self.minitower = self.minitower_row_params[i];
+                    }
+                }
+                _ => {}
+            }
+        }
         let moon_lord_visible =
-            self.combined_opacity(metrics, FilterId::MoonLord, weather, inputs) > 0.0;
+            self.combined_opacity(FilterId::MoonLord, weather, inputs) > 0.0;
         let sandstorm_overlay_visible =
-            self.combined_opacity(metrics, FilterId::SandstormOverlay, weather, inputs) > 0.0;
+            self.combined_opacity(FilterId::SandstormOverlay, weather, inputs) > 0.0;
         let blizzard_overlay_visible =
-            self.combined_opacity(metrics, FilterId::BlizzardOverlay, weather, inputs) > 0.0;
-        self.tower = if tower_visible {
-            Some(self.build_params(FilterId::Tower, metrics, state, inputs))
-        } else {
-            None
-        };
-        self.minitower = if minitower_visible {
-            Some(self.build_params(FilterId::MiniTower, metrics, state, inputs))
-        } else {
-            None
-        };
+            self.combined_opacity(FilterId::BlizzardOverlay, weather, inputs) > 0.0;
         self.moon_lord = if moon_lord_visible {
             Some(self.build_params(FilterId::MoonLord, metrics, state, inputs))
         } else {
@@ -647,7 +990,7 @@ impl FilterDriver {
         // The `Overlays.Scene` storm twins keep their own slot: the background
         // side fades in as the foreground `UseOpacity` drains behind a backwall
         // (`SceneState.cs:140,169-178`, `Filter.cs:63-70`), and it renders in
-        // the scene layer rather than through the tint pick.
+        // the scene layer rather than in the `EndCapture` stack.
         self.sandstorm_overlay = if sandstorm_overlay_visible {
             Some(self.build_params(FilterId::SandstormOverlay, metrics, state, inputs))
         } else {
@@ -658,15 +1001,18 @@ impl FilterDriver {
         } else {
             None
         };
-        // The distortions chain on top of the tint winner (vanilla stacks every
+        // The distortions chain with the tint stack (vanilla applies every
         // visible filter, `FilterManager.EndCapture`); see `chain`.
         self.heat = self.board.is_visible(FilterId::HeatDistortion).then(|| {
             // `UseImage("Images/Misc/noise")`, `UseIntensity(4f)` base
             // (`ScreenEffectInitializer.cs:41`); the intensity is the
-            // `:160` value.
+            // `:160` value. `ManageSpecialBiomeVisuals("HeatDistortion", …)`
+            // uses the default activation source, so `UseTargetPosition` holds
+            // `(0, 0)` (`SceneState.cs:123,357,378,387`; c0093).
             let mut p = Self::base_params(inputs);
             p.intensity = self.heat_intensity;
             p.opacity = self.board.opacity(FilterId::HeatDistortion);
+            p.target_pos = [0.0, 0.0];
             p
         });
         self.water = self.board.is_visible(FilterId::WaterDistortion).then(|| {
@@ -739,28 +1085,22 @@ impl FilterDriver {
         )
     }
 
-    /// `ScreenShaderData.CombinedOpacity` (`:84`) of a tint filter this frame:
-    /// the board fade times the shader's `UseOpacity` value
+    /// `ScreenShaderData.CombinedOpacity` (`:84`) of a filter this frame: the
+    /// board fade times the shader's `UseOpacity` value
     /// (`SceneState.cs:136-188`). A storm reports only its own side — the
     /// foreground `Filter` folds in `UseOpacity` (whose weather factor goes to 0
     /// behind a backwall), the `Overlays.Scene` twin the background complement;
-    /// the overlay never enters the pick (`FilterId::FILTERS`), it renders from
-    /// its own board slot (`FilterManager.cs:154-180`).
+    /// the overlay renders from its own scene-side slot and never enters the
+    /// `EndCapture` stack (`FilterManager.cs:154-180`). The tower/monolith rows
+    /// keep their own opacity state and do not go through this helper.
     fn combined_opacity(
         &self,
-        metrics: &SceneMetrics,
         id: FilterId,
         weather: f32,
         inputs: &SceneVisualInputs<'_>,
     ) -> f32 {
         let fade = |f: FilterId| self.board.opacity(f);
         match id {
-            // `FilterTower`/`FilterMiniTower`: the board fade × the initializer's
-            // per-row `UseOpacity` (`ScreenEffectInitializer.cs:14-21`).
-            FilterId::Tower => fade(id) * active_tower(metrics).map_or(0.0, |(_, _, o)| o),
-            FilterId::MiniTower => {
-                fade(id) * monolith_tint(metrics.active_monolith_type).map_or(0.0, |(_, o)| o)
-            }
             FilterId::BloodMoon => {
                 let depth = inputs.view_center[1] / 16.0;
                 fade(id)
@@ -810,7 +1150,7 @@ impl FilterDriver {
         }
     }
 
-    /// Assembles the winner's uniform: the shared `Apply` parameters
+    /// Assembles one filter's uniform: the shared `Apply` parameters
     /// (`ScreenShaderData.cs:139-187`) plus the per-filter block.
     fn build_params(
         &mut self,
@@ -871,8 +1211,12 @@ impl FilterDriver {
             FilterId::BloodMoon => {
                 // `ScreenEffectInitializer.cs:27`'s UseColor(2, -0.8, -0.6) +
                 // `BloodMoonScreenShaderData.Update`'s depth opacity (`:15,24`).
+                // `ManageSpecialBiomeVisuals("BloodMoon", …)` passes the default
+                // `activationSource = (0, 0)` (`SceneState.cs:116,357,378,387`)
+                // and the BloodMoon shader never overrides it (c0093).
                 params.pass_index = tr_render::PassId::BLOOD_MOON.0;
                 params.color = [2.0, -0.8, -0.6, 0.0];
+                params.target_pos = [0.0, 0.0];
                 let depth = inputs.view_center[1] / 16.0;
                 params.opacity *= blood_moon_opacity(
                     depth,
@@ -937,37 +1281,6 @@ impl FilterDriver {
                 params.target_pos = self.blizzard_fx.texture_pos();
                 params.direction = self.blizzard_fx.direction();
             }
-            FilterId::Tower => {
-                // `SceneState.cs:81-84`: `Filters.Scene["Nebula"]`/`["Solar"]`/
-                // `["Stardust"]`/`["Vortex"]`, each `ScreenShaderData("FilterTower")`
-                // with its `UseColor`/`UseOpacity` row (`ScreenEffectInitializer.cs:14-17`).
-                // `UseTargetPosition(ClosestNPCPosition[type] - (0,10))` pins the
-                // wash to the pillar. The single slot renders the row of the last
-                // `CloseEnoughTo*Tower` probe that hits (vanilla's same-priority
-                // tie-break, `FilterManager.cs:70-76`).
-                params.pass_index = tr_render::PassId::TOWER.0;
-                if let Some((npc_type, color, use_opacity)) = active_tower(metrics) {
-                    params.color = [color[0], color[1], color[2], 0.0];
-                    params.opacity = self.board.opacity(id) * use_opacity;
-                    let anchor = metrics
-                        .closest_npc_position
-                        .get(npc_type)
-                        .copied()
-                        .unwrap_or(metrics.center);
-                    params.target_pos = [anchor[0], anchor[1] - 10.0];
-                }
-            }
-            FilterId::MiniTower => {
-                // `SceneState.cs:87-90`: `Filters.Scene["MonolithVortex"]`/…, each
-                // `ScreenShaderData("FilterMiniTower")` (`ScreenEffectInitializer.cs:18-21`).
-                // The rows pass no activation source, so `uTargetPosition` stays
-                // default (pass 12 does not read it).
-                params.pass_index = tr_render::PassId::MINI_TOWER.0;
-                if let Some((color, use_opacity)) = monolith_tint(metrics.active_monolith_type) {
-                    params.color = [color[0], color[1], color[2], 0.0];
-                    params.opacity = self.board.opacity(id) * use_opacity;
-                }
-            }
             FilterId::MoonLord => {
                 // `SceneState.cs:85`/`:91`: `Filters.Scene["MoonLord"]`
                 // (`MoonLordScreenShaderData`, aimAtPlayer:false) and
@@ -997,12 +1310,47 @@ impl FilterDriver {
                 self.latest_filter_strength = strength;
             }
             // Never tint winners (`FilterBoard::winner` pools `FILTERS`):
-            // their uniforms are built in `apply_visuals`.
-            FilterId::HeatDistortion | FilterId::WaterDistortion => {}
+            // their uniforms are built in `apply_visuals`; the tower/monolith
+            // rows build per-row uniforms via the `*_row_params_at` helpers.
+            FilterId::HeatDistortion
+            | FilterId::WaterDistortion
+            | FilterId::Tower
+            | FilterId::MiniTower => {}
         }
         // `uImageSize[1] = image dims × scale` (`ScreenShaderData.cs:183`);
         // the noise image is 256×256 (`Images/Misc/noise`).
         params.image_size = [256.0 * params.image_scale[0], 256.0 * params.image_scale[1]];
+        params
+    }
+
+    /// One Celestial Pillar row's uniform (`ScreenEffectInitializer.cs:14-17`):
+    /// the initializer's fixed `UseColor`/`UseOpacity` and the row's own
+    /// `UseGlobalOpacity` fade × stored `UseTargetPosition` anchor. Both
+    /// constants and the anchor persist through the 1 s fade-out
+    /// (`Filter.cs:37-47`, `FilterManager.cs:109-116`; c0091).
+    fn tower_row_params_at(&self, i: usize, inputs: &SceneVisualInputs<'_>) -> FilterParams {
+        let (_, color, use_opacity) = TOWER_ROWS[i];
+        let row = &self.tower_rows[i];
+        let mut params = Self::base_params(inputs);
+        params.pass_index = tr_render::PassId::TOWER.0;
+        params.color = [color[0], color[1], color[2], 0.0];
+        params.opacity = row.opacity * use_opacity;
+        params.target_pos = row.anchor;
+        params
+    }
+
+    /// One monolith mini-tower row's uniform (`ScreenEffectInitializer.cs:18-21`).
+    /// The rows are managed without an activation source, so
+    /// `UseTargetPosition` receives the default `(0, 0)` (`SceneState.cs:111-114,357,378,387`;
+    /// c0093), and the row fade/colour persist through the fade-out (c0091).
+    fn minitower_row_params_at(&self, i: usize, inputs: &SceneVisualInputs<'_>) -> FilterParams {
+        let (color, use_opacity) = MINITOWER_ROWS[i];
+        let row = &self.minitower_rows[i];
+        let mut params = Self::base_params(inputs);
+        params.pass_index = tr_render::PassId::MINI_TOWER.0;
+        params.color = [color[0], color[1], color[2], 0.0];
+        params.opacity = row.opacity * use_opacity;
+        params.target_pos = [0.0, 0.0];
         params
     }
 }
@@ -1098,6 +1446,11 @@ mod tests {
             .expect("blood moon active");
         assert_eq!(params.pass_index, tr_render::PassId::BLOOD_MOON.0);
         assert_eq!(params.color, [2.0, -0.8, -0.6, 0.0], "initializer :27");
+        assert_eq!(
+            params.target_pos,
+            [0.0, 0.0],
+            "default activationSource (`SceneState.cs:116,378`) — c0093"
+        );
         assert!((params.opacity - 0.75).abs() < 1e-6);
 
         // Descend to just above rockLayer + 100: the depth term drains the
@@ -1298,6 +1651,11 @@ mod tests {
             (mini.opacity - 0.5).abs() < 1e-6,
             "Stardust row UseOpacity 0.5"
         );
+        assert_eq!(
+            mini.target_pos,
+            [0.0, 0.0],
+            "default activationSource (`SceneState.cs:111-114,378,387`) — c0093"
+        );
         assert!(driver
             .chain(false)
             .iter()
@@ -1404,8 +1762,12 @@ mod tests {
 
     #[test]
     fn test_DW_3_4_driver_switch_crossfade() {
-        // A storm dying while the graveyard persists: the winner swaps from
-        // the storm pass to the graveyard pass, each at its own fade opacity.
+        // A storm dying while the graveyard persists: `FilterManager.EndCapture`
+        // (`FilterManager.cs:154-200`) stacks EVERY visible filter in
+        // `_activeFilters` order, so both passes run — the storm's fade-out
+        // drains at 1/s (`FilterManager.cs:109-116`) while the graveyard stays
+        // at full strength. (The old single-winner test asserted the storm
+        // "won"; that was the c0090 bug.)
         let mut metrics = SceneMetrics::new();
         let mut state = SceneState::new();
         let mut storm = Sandstorm::new();
@@ -1420,45 +1782,64 @@ mod tests {
         state.graveyard_visual_intensity = 1.0;
 
         // Both activate on the first (skip) frame — the world-load frame
-        // vanilla snaps via `skipTransitions` (`SceneState.cs:355-365`); the
-        // storm (High) wins at once.
+        // vanilla snaps via `skipTransitions` (`SceneState.cs:401-411`).
         inputs.skip_transitions = true;
-        let params = driver
-            .apply_visuals(&metrics, &mut state, &inputs)
-            .expect("storm active");
-        assert_eq!(params.pass_index, tr_render::PassId::SANDSTORM_FOREGROUND.0);
-        assert!((params.opacity - 1.0).abs() < 1e-6, "skip frame snaps");
+        driver.apply_visuals(&metrics, &mut state, &inputs);
         inputs.skip_transitions = false;
+        // Activation order is the `SceneState.cs` call order: Sandstorm (`:121`)
+        // before Graveyard (`:124`). Graveyard (Medium) inserts after the first
+        // node with priority >= Medium (Sandstorm, High), so the list is
+        // [Sandstorm, Graveyard] (`FilterManager.OnActivate`, `:71-79`) and
+        // `EndCapture` applies the storm first, the graveyard last.
+        let passes: Vec<u32> = driver.chain(false).iter().map(|p| p.pass.0).collect();
+        assert_eq!(
+            passes,
+            [
+                tr_render::PassId::SANDSTORM_FOREGROUND.0,
+                tr_render::PassId::GRAVEYARD.0
+            ],
+            "both visible filters stack in `_activeFilters` order"
+        );
+        let storm_tint = driver.tint[0].1;
+        assert!(
+            (storm_tint.opacity - 1.0).abs() < 1e-6,
+            "storm snaps at skip frame"
+        );
 
-        // The storm ends: the zone clears, the storm slot fades out over 1 s
-        // while the graveyard (still active) waits; the storm stays the winner
-        // until it drains (the f32 fade tail can linger a frame past 60 —
-        // vanilla accumulates the same way).
+        // The storm ends: the zone clears. The deactivation frame still
+        // renders it at full opacity (the board's fade update runs before the
+        // manage call, vanilla order) alongside the graveyard.
         metrics.zone_sandstorm = false;
         metrics.zone_desert = false;
-        // The deactivation frame itself still renders at full opacity (the
-        // board's fade update runs before the manage call, vanilla order).
-        let params = driver
-            .apply_visuals(&metrics, &mut state, &inputs)
-            .expect("storm still the winner");
-        assert_eq!(params.pass_index, tr_render::PassId::SANDSTORM_FOREGROUND.0);
-        let params = driver
-            .apply_visuals(&metrics, &mut state, &inputs)
-            .expect("storm fading");
-        assert!(params.opacity < 1.0, "fading out");
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        let chain = driver.chain(false);
+        assert_eq!(chain.len(), 2, "storm still fading alongside graveyard");
+        assert_eq!(chain[0].pass, tr_render::PassId::SANDSTORM_FOREGROUND);
+        assert!(
+            (chain[0].params.opacity - 1.0).abs() < 1e-6,
+            "deactivation frame full"
+        );
+        assert_eq!(chain[1].pass, tr_render::PassId::GRAVEYARD);
+        assert!((chain[1].params.opacity - 1.0).abs() < 1e-6);
+        // Next frame the storm's fade drains (`FilterManager.Update` `:111-116`).
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        let chain = driver.chain(false);
+        assert_eq!(chain.len(), 2);
+        assert!(chain[0].params.opacity < 1.0, "fading out");
 
-        // Once the storm's opacity drains, the graveyard pass takes over at
-        // full strength.
-        let mut params = None;
+        // Once the storm's opacity drains to 0 it leaves the list (`:117-124`):
+        // only the graveyard pass remains, at full strength.
+        let mut chain = driver.chain(false);
         for _ in 0..70 {
-            params = driver.apply_visuals(&metrics, &mut state, &inputs);
-            if params.map_or(false, |p| p.pass_index == tr_render::PassId::GRAVEYARD.0) {
+            driver.apply_visuals(&metrics, &mut state, &inputs);
+            chain = driver.chain(false);
+            if chain.len() == 1 {
                 break;
             }
         }
-        let params = params.expect("graveyard takes over");
-        assert_eq!(params.pass_index, tr_render::PassId::GRAVEYARD.0);
-        assert!((params.opacity - 1.0).abs() < 1e-6);
+        assert_eq!(chain.len(), 1, "storm drained out of the chain");
+        assert_eq!(chain[0].pass, tr_render::PassId::GRAVEYARD.0);
+        assert!((chain[0].params.opacity - 1.0).abs() < 1e-6);
     }
 
     #[test]
@@ -1553,6 +1934,11 @@ mod tests {
         let heat = driver.heat.expect("underworld activates HeatDistortion");
         assert!((heat.intensity - 1.0).abs() < 1e-6);
         assert_eq!(heat.opacity, 1.0);
+        assert_eq!(
+            heat.target_pos,
+            [0.0, 0.0],
+            "default activationSource (`SceneState.cs:123,378,387`) — c0093"
+        );
         assert_eq!(driver.chain(false).len(), 1);
         assert_eq!(driver.chain(false)[0].pass, PassId::HEAT_DISTORTION);
 
@@ -1607,9 +1993,15 @@ mod tests {
 
     #[test]
     fn test_DW_4_1_chain_order_heat_tint_water() {
-        // Vanilla stack order = ascending priority: Low heat, Medium tint,
-        // VeryHigh water (`ScreenEffectInitializer.cs:41-42`,
-        // `FilterManager.EndCapture`).
+        // `FilterManager.EndCapture` (`FilterManager.cs:154-200`) walks
+        // `_activeFilters` in list order: `OnActivate` inserts after the FIRST
+        // node with priority >= the new one (`:71-79`). This skip frame
+        // activates BloodMoon (`SceneState.cs:116`) before HeatDistortion
+        // (`:123`) before WaterDistortion (`:129`):
+        //   [BloodMoon(Medium)]
+        //   HeatDistortion (Low <= Medium) inserts after BloodMoon
+        //   WaterDistortion (VeryHigh) appends
+        // -> [BloodMoon, HeatDistortion, WaterDistortion].
         let mut metrics = SceneMetrics::new();
         metrics.tile_center = (500, 300);
         let mut state = SceneState::new();
@@ -1623,12 +2015,12 @@ mod tests {
         let order: Vec<u32> = driver.chain(true).iter().map(|p| p.pass.0).collect();
         assert_eq!(
             order,
-            [8, PassId::BLOOD_MOON.0, 9],
-            "heat, blood moon, water"
+            [PassId::BLOOD_MOON.0, 8, 9],
+            "blood moon, heat, water (OnActivate list order)"
         );
         // Without water in view the tint and heat remain.
         let order: Vec<u32> = driver.chain(false).iter().map(|p| p.pass.0).collect();
-        assert_eq!(order, [8, PassId::BLOOD_MOON.0]);
+        assert_eq!(order, [PassId::BLOOD_MOON.0, 8]);
         // A High-priority storm still sorts below the water pass.
         let mut storm = Sandstorm::new();
         storm.force_severity(0.8);
@@ -1748,5 +2140,240 @@ mod tests {
                 .is_none()
         );
         assert!(driver.output.is_none());
+    }
+
+    #[test]
+    fn visible_tint_filters_stack_in_active_list_order() {
+        // c0090 — `FilterManager.EndCapture` (`FilterManager.cs:154-200`)
+        // applies EVERY visible filter in sequence; tints do not compete for
+        // one slot.
+        //
+        // (1) BloodMoon + Sandstorm both visible on the skip frame. Activation
+        // order is `SceneState.cs`: BloodMoon (`:116`) before Sandstorm
+        // (`:121`). BloodMoon (Medium) is first; Sandstorm (High) does not
+        // match `High <= Medium`, so it appends: [BloodMoon, Sandstorm].
+        let mut metrics = SceneMetrics::new();
+        metrics.zone_desert = true;
+        metrics.zone_sandstorm = true;
+        metrics.surface_atmospherics = true;
+        let mut state = SceneState::new();
+        let mut storm = Sandstorm::new();
+        storm.force_severity(0.8);
+        let mut inputs = inputs_with(&storm);
+        inputs.bg_style = 2;
+        inputs.skip_transitions = true;
+        state.blood_moon = true;
+        state.outside_weather_effect_intensity = 1.0;
+        let mut driver = FilterDriver::new();
+        let params = driver
+            .apply_visuals(&metrics, &mut state, &inputs)
+            .expect("tint chain");
+        // `output` is the last applied tint in list order.
+        assert_eq!(params.pass_index, tr_render::PassId::SANDSTORM_FOREGROUND.0);
+        let chain: Vec<(u32, f32)> = driver
+            .chain(false)
+            .iter()
+            .map(|p| (p.pass.0, p.params.opacity))
+            .collect();
+        assert_eq!(
+            chain.iter().map(|&(pass, _)| pass).collect::<Vec<_>>(),
+            vec![
+                tr_render::PassId::BLOOD_MOON.0,
+                tr_render::PassId::SANDSTORM_FOREGROUND.0
+            ],
+            "both visible tints run, in list order"
+        );
+        assert!(
+            (chain[0].1 - 0.75).abs() < 1e-6,
+            "blood moon depth opacity"
+        );
+        assert!((chain[1].1 - 1.0).abs() < 1e-6, "storm foreground");
+
+        // (2) Graveyard + Sandstorm on the skip frame: Sandstorm (`SceneState.cs:121`)
+        // activates before Graveyard (`:124`); Graveyard (Medium <= Sandstorm
+        // High) inserts AFTER Sandstorm: [Sandstorm, Graveyard]
+        // (`FilterManager.OnActivate`, `FilterManager.cs:71-79`).
+        let mut state = SceneState::new();
+        state.graveyard_visual_intensity = 1.0;
+        state.outside_weather_effect_intensity = 1.0;
+        let mut driver = FilterDriver::new();
+        driver.use_storm_effects = true;
+        let params = driver
+            .apply_visuals(&metrics, &mut state, &inputs)
+            .expect("tint chain");
+        assert_eq!(params.pass_index, tr_render::PassId::GRAVEYARD.0);
+        let passes: Vec<u32> = driver.chain(false).iter().map(|p| p.pass.0).collect();
+        assert_eq!(
+            passes,
+            [
+                tr_render::PassId::SANDSTORM_FOREGROUND.0,
+                tr_render::PassId::GRAVEYARD.0
+            ],
+            "graveyard inserts after the first node with priority >= Medium"
+        );
+    }
+
+    #[test]
+    fn tower_rows_crossfade_and_keep_initializer_colour_while_fading() {
+        // c0091 — `Filter.Deactivate` only clears `Active` (`Filter.cs:44-47`);
+        // `FilterManager.Update` drains `Opacity` at 1/s (`FilterManager.cs:109-116`)
+        // and `EndCapture` keeps applying every `IsVisible` filter (`:164`).
+        // The row keeps its initializer `UseColor`/`UseOpacity` and its last
+        // `UseTargetPosition` anchor through the fade.
+        let mut metrics = SceneMetrics::new();
+        metrics.center = [1600.0, 400.0];
+        metrics.closest_npc_position[493] = [1600.0, 300.0]; // Stardust pillar
+        let mut state = SceneState::new();
+        let storm = Sandstorm::new();
+        let mut inputs = inputs_with(&storm);
+        inputs.skip_transitions = true;
+        let mut driver = FilterDriver::new();
+        driver.use_heat_distortion = false;
+        driver.wave_quality = 0;
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        assert!(driver.tower.is_some(), "pillar row visible after snap");
+        inputs.skip_transitions = false;
+
+        // The pillar leaves range: the deactivation frame still renders the
+        // row at full strength with the stored anchor.
+        metrics.closest_npc_position[493] = [0.0, 0.0];
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        let tower = driver.tower.expect("still visible on the deactivation frame");
+        assert_eq!(tower.color, [0.0, 0.5, 1.0, 0.0], "Stardust initializer :16");
+        assert!((tower.opacity - 0.5).abs() < 1e-6, "1.0 * UseOpacity 0.5");
+        assert_eq!(tower.target_pos, [1600.0, 290.0], "stored anchor persists");
+
+        // The fade drains 1/s: visible while opacity > 0, gone once drained.
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        let fading = driver.tower.expect("fading row still renders");
+        let drained = fading.opacity;
+        assert!(drained < 0.5 && drained > 0.4, "one tick of 1/s drain: {drained}");
+        let mut last = drained;
+        for _ in 0..70 {
+            driver.apply_visuals(&metrics, &mut state, &inputs);
+            if let Some(p) = driver.tower {
+                assert!(p.opacity <= last + 1e-6, "monotone 1/s drain");
+                assert_eq!(p.color, [0.0, 0.5, 1.0, 0.0], "colour stays fixed");
+                assert_eq!(p.target_pos, [1600.0, 290.0], "anchor stays fixed");
+                last = p.opacity;
+            } else {
+                break;
+            }
+        }
+        assert!(driver.tower.is_none(), "row drained out of the list");
+        assert_eq!(
+            driver
+                .chain(false)
+                .iter()
+                .filter(|p| p.pass == tr_render::PassId::TOWER)
+                .count(),
+            0,
+            "no tower pass once drained"
+        );
+
+        // (2) Monolith mini-tower cross-fade: type 2 (Stardust) is superseded
+        // by type 3 (Solar) — two separate `Filters.Scene` rows
+        // (`SceneState.cs:111-114`), so the old row drains while the new one
+        // fades in, both drawn in list order.
+        let mut metrics = SceneMetrics::new();
+        metrics.center = [1600.0, 400.0];
+        metrics.active_monolith_type = 2;
+        inputs.skip_transitions = true;
+        let mut driver = FilterDriver::new();
+        driver.use_heat_distortion = false;
+        driver.wave_quality = 0;
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        assert_eq!(driver.minitower.expect("stardust row").color, [0.0, 0.5, 1.0, 0.0]);
+        inputs.skip_transitions = false;
+
+        metrics.active_monolith_type = 3; // Solar
+        driver.apply_visuals(&metrics, &mut state, &inputs); // deactivation/activation frame
+        driver.apply_visuals(&metrics, &mut state, &inputs); // fade tick
+        let passes: Vec<(u32, [f32; 4], f32)> = driver
+            .chain(false)
+            .iter()
+            .filter(|p| p.pass == tr_render::PassId::MINI_TOWER)
+            .map(|p| (p.pass.0, p.params.color, p.params.opacity))
+            .collect();
+        assert_eq!(passes.len(), 2, "both monolith rows render mid-crossfade");
+        assert_eq!(passes[0].1, [0.0, 0.5, 1.0, 0.0], "old Stardust row drains");
+        assert_eq!(passes[1].1, [1.0, 0.7, 0.0, 0.0], "new Solar row fades in");
+        assert!(
+            passes[0].2 < 0.5 && passes[0].2 > 0.4,
+            "stardust draining: {}",
+            passes[0].2
+        );
+        assert!(
+            passes[1].2 > 0.0 && passes[1].2 < 0.02,
+            "solar ramping from 0: {}",
+            passes[1].2
+        );
+
+        // After the 1 s cross-fade only the Solar row remains at full opacity.
+        for _ in 0..80 {
+            driver.apply_visuals(&metrics, &mut state, &inputs);
+        }
+        let mini = driver.minitower.expect("Solar row");
+        assert_eq!(mini.color, [1.0, 0.7, 0.0, 0.0]);
+        assert!((mini.opacity - 0.3).abs() < 1e-6, "Solar UseOpacity 0.3");
+        assert_eq!(
+            driver
+                .chain(false)
+                .iter()
+                .filter(|p| p.pass == tr_render::PassId::MINI_TOWER)
+                .count(),
+            1,
+            "only the live monolith row remains"
+        );
+    }
+
+    #[test]
+    fn tower_rows_insert_after_first_equal_not_call_order_rev() {
+        // c0087 — C# `FilterManager.OnActivate` (`FilterManager.cs:71-79`)
+        // inserts an equal-priority filter AFTER THE FIRST equal node, so the
+        // list for the call order Nebula(`:106`), Vortex(`:107`),
+        // Solar(`:108`) (all High) is:
+        //   Nebula -> [Nebula]
+        //   Vortex -> [Nebula, Vortex]   (after the first equal)
+        //   Solar  -> [Nebula, Solar, Vortex] (after the same first equal)
+        // EndCapture applies them in that order; the old call-order `rev()`
+        // picked Solar as the single winner instead of the list's last row
+        // (Vortex).
+        let mut metrics = SceneMetrics::new();
+        metrics.center = [1600.0, 400.0];
+        metrics.closest_npc_position[507] = [1500.0, 300.0]; // Nebula
+        metrics.closest_npc_position[422] = [1700.0, 300.0]; // Vortex
+        metrics.closest_npc_position[517] = [1600.0, 500.0]; // Solar
+        let mut state = SceneState::new();
+        let storm = Sandstorm::new();
+        let mut inputs = inputs_with(&storm);
+        inputs.skip_transitions = true;
+        let mut driver = FilterDriver::new();
+        driver.use_heat_distortion = false;
+        driver.wave_quality = 0;
+        assert!(
+            driver
+                .apply_visuals(&metrics, &mut state, &inputs)
+                .is_none(),
+            "pillar rows never claim the tint slot"
+        );
+        let tower_passes: Vec<([f32; 4], f32, [f32; 2])> = driver
+            .chain(false)
+            .iter()
+            .filter(|p| p.pass == tr_render::PassId::TOWER)
+            .map(|p| (p.params.color, p.params.opacity, p.params.target_pos))
+            .collect();
+        assert_eq!(
+            tower_passes,
+            vec![
+                ([1.0, 0.0, 0.9, 0.0], 0.35, [1490.0, 290.0]), // Nebula first
+                ([1.0, 0.7, 0.0, 0.0], 0.3, [1600.0, 490.0]),  // Solar second
+                ([0.0, 0.7, 0.7, 0.0], 0.5, [1700.0, 290.0]),  // Vortex last (top)
+            ],
+            "insert-after-first-equal list order"
+        );
+        let top = driver.tower.expect("topmost tower row");
+        assert_eq!(top.color, [0.0, 0.7, 0.7, 0.0], "Vortex is the list's last");
+        assert_eq!(top.target_pos, [1700.0, 290.0]);
     }
 }
