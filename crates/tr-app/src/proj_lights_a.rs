@@ -65,10 +65,11 @@
 //! **Round 5 (the phaseblade pair, sites 35/36):** the 18 light-carrying
 //! `IsAPhaseblade` kinds (1059-1076, 1101/1102) now emit their centre +
 //! tile-above pair (`phase_blade_color`); the 1074 stays dark by the C#
-//! `type != 1074` gate. Accounting: **63 ported sites (59 in this feed +
-//! 4 rand-armed in the sim) / 67 light contributions, 2 audit-landed, 2
-//! absent** (731; 756). The 1101/1102 rainbow reads the palette at phase
-//! 0 until the feed carries `misc_counter` (the `draw.rs` follow-up).
+//! `type != 1074` gate. Accounting: **63 ported sites (58 in this feed +
+//! 1 draw-side 855 graft + 4 rand-armed in the sim) / 67 light
+//! contributions, 2 audit-landed, 2 absent** (731; 756). The 1101/1102
+//! rainbow reads the palette at phase 0 until the feed carries
+//! `misc_counter` (the `draw.rs` follow-up).
 //!
 //! **The site register (all 67, in line order):**
 //!
@@ -209,9 +210,11 @@
 //!   `AddLight(Center, GetLightningColor·num9)` (AI_203, types
 //!   1091/1117/1122). PORTED — 1091/1117 rowed by W4-d21, 1122 by
 //!   `ARC_SURGE` (`data.rs:5511`, the red (255,60,60), `num = 240`); the
-//!   1091's `moreLightning && noLightning` seed-green folds to the teal
-//!   default (the feed carries no micro-seed flags; ANALYSIS records the
-//!   fold).
+//!   1091's `moreLightningSeed && noLightningSeed` green (80,220,80,
+//!   `Projectile.cs:40539-40546` in 1.4.6.2) reads the two flags on
+//!   `proj_lights_a_seeded`; the plain `proj_lights_a` keeps the classic
+//!   teal default until the draw-side caller threads `world.micro_seeds`
+//!   (cross-file, audit 3 c1514).
 //! * `:40038` — site 38, the 1078 MeteorOre's `AddLight(Center, 1,0,0)`
 //!   (AI_199). PORTED — rowed by W4-d20.
 //! * `:40046` — site 39, the 567/568 SporeTrap's
@@ -259,8 +262,11 @@
 //! * `:46588` — site 53, the 856 SparkleGuitar's
 //!   `AddLight(Center, HotPink.ToVector3()·0.3)` (AI_167's 856 arm). PORTED.
 //! * `:47569` — site 54, the 855 ReleaseLantern's
-//!   `AddLight(Center, (1,0.6,0.1)·(1-alpha/255))` (AI_166). PORTED — rowed
-//!   by W4-d17.
+//!   `AddLight(Center, (1,0.6,0.1)·(1-alpha/255))` (AI_166,
+//!   `Projectile.cs:48413-48417` in 1.4.6.2). PORTED — rowed by W4-d17;
+//!   the single source is the draw-side W4-c39 graft
+//!   (`app/frame/draw.rs:2121-2130`). This feed's duplicate arm was removed
+//!   (audit 3 c1512: C# has one `Lighting.AddLight`).
 //! * `:47649` — site 55, the 1127 ChlorophyteSaberStab's
 //!   `AddLight(Center, (32,108,0))` (AI_161). PORTED — rowed by W4-d17.
 //! * `:47846` — site 56, the 849 ScytheWhip's
@@ -400,18 +406,34 @@ pub(crate) fn chillet_mount_light(
     let (cx, cy) = centre_tile(p);
     let style = proj_data(p.kind).map_or(0, |d| d.ai_style);
     if style == 190 || style == 191 {
-        // `:17299-17305` — the big-sword swings emit at TWO rotated rects
-        // (`num = -π/4` then `+π/4`); each rect's centre is
-        // `Center + (rotation + num).ToRotationVector2() * 70 * scale`, and
-        // `EmitEnchantmentVisualsAt(r.TopLeft, r.Width, r.Height)` anchors at
-        // `r.TopLeft + (r.Width/2, r.Height/2)` = that centre. The slot's
-        // `rot`/`scale` are the spawn state until the sword AI arms land (the
-        // state-driven deviation, ANALYSIS).
+        // `Projectile.cs:17310-17316` — the big-sword swings emit at TWO
+        // rotated rects (`num = -π/4` then `+π/4`):
+        // `r = Utils.CenteredRectangle(Center + (rotation + num).ToRotationVector2()
+        // * 70f * scale, new Vector2(60f * scale, 60f * scale))`, then
+        // `EmitEnchantmentVisualsAt(r.TopLeft(), r.Width, r.Height)`. The
+        // mount light (`:17355`) anchors at `boxPosition + (boxWidth/2f,
+        // boxHeight/2f)` — the INTEGER Rectangle's centre, not the float
+        // ellipse centre:
+        //   `CenteredRectangle` (`Utils.cs:961-964`) =
+        //   `new Rectangle((int)(center.X - size.X/2f), (int)(center.Y -
+        //   size.Y/2f), (int)size.X, (int)size.Y)`;
+        //   `TopLeft()` (`Utils.cs:1494-1497`) = `new Vector2(r.X, r.Y)`;
+        //   `AddLight(Vector2, Vector3)` (`Lighting.cs:139-142`) =
+        //   `AddLight((int)(position.X / 16f), (int)(position.Y / 16f), ...)`.
+        // The slot's `rot`/`scale` are the spawn state until the sword AI
+        // arms land (the state-driven deviation, ANALYSIS).
         let centre = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+        let size = 60.0 * p.scale;
         for num in [-std::f32::consts::FRAC_PI_4, std::f32::consts::FRAC_PI_4] {
             let (s, c) = (p.rot + num).sin_cos();
-            let anchor = centre + Vec2::new(c, s) * 70.0 * p.scale;
-            out.push(((anchor.x / 16.0) as i32, (anchor.y / 16.0) as i32, rgb));
+            let raw = centre + Vec2::new(c, s) * 70.0 * p.scale;
+            let rx = (raw.x - size * 0.5) as i32;
+            let ry = (raw.y - size * 0.5) as i32;
+            let rw = size as i32;
+            let rh = size as i32;
+            let ax = rx as f32 + rw as f32 / 2.0;
+            let ay = ry as f32 + rh as f32 / 2.0;
+            out.push(((ax / 16.0) as i32, (ay / 16.0) as i32, rgb));
         }
     } else {
         // `:17316` — the general box: `boxPosition + (boxWidth/2, boxHeight/2)`
@@ -437,6 +459,24 @@ pub(crate) fn proj_lights_a(
     p: &Projectile,
     mounted_center: Option<Vec2>,
     disco: [u8; 3],
+) -> Vec<(i32, i32, [f32; 3])> {
+    proj_lights_a_seeded(p, mounted_center, disco, false, false)
+}
+
+/// [`proj_lights_a`] with the two storm-lightning micro-seed flags
+/// (`Main.moreLightningSeed` / `Main.noLightningSeed`, the
+/// `world.micro_seeds` `MORE_LIGHTNING` / `NO_LIGHTNING` bits): the 1091
+/// StormLightning trap's `GetLightningColor` green arm reads
+/// `moreLightningSeed && noLightningSeed` (`Projectile.cs:40539-40546` in
+/// 1.4.6.2). `proj_lights_a` passes `(false, false)` (the teal default,
+/// faithful for every classic world) until the draw-side caller
+/// (`app/frame/draw.rs:2108`, cross-file) threads the flags — audit 3 c1514.
+pub(crate) fn proj_lights_a_seeded(
+    p: &Projectile,
+    mounted_center: Option<Vec2>,
+    disco: [u8; 3],
+    more_lightning: bool,
+    no_lightning: bool,
 ) -> Vec<(i32, i32, [f32; 3])> {
     let mut out = Vec::new();
     let (cx, cy) = centre_tile(p);
@@ -697,14 +737,14 @@ pub(crate) fn proj_lights_a(
         // (`:10175-10185` / `:10427-10436`) and by `ARC_SURGE`
         // (`data.rs:5511`, red (255,60,60), timeLeft 1); its
         // `ai_storm_lightning` runs the ai[1] age counter. The 1091's
-        // `moreLightning && noLightning` green (`:39871-39874`) reads two
-        // micro-seed flags the feed does not carry — folded to the teal
-        // default (faithful for every classic world; ANALYSIS records it).
+        // `moreLightningSeed && noLightningSeed` green (`Projectile.cs:40539-40546`)
+        // rides the two flags of `proj_lights_a_seeded` (both required; the
+        // plain `proj_lights_a` passes false/false → teal default).
         let num = if p.kind == 1117 { 30.0 } else { 240.0 };
         let num7 = p.ai[1] / num;
         let num8 = remap(num7, 0.0, 0.5, 0.0, 1.0);
         let num9 = (1.0 - (num8 - 1.0) * (num8 - 1.0)).sqrt() * 0.3;
-        let c = lightning_color(p.kind);
+        let c = lightning_color(p.kind, more_lightning, no_lightning);
         out.push((
             cx,
             cy,
@@ -866,15 +906,10 @@ pub(crate) fn proj_lights_a(
             ],
         ));
     } else if p.kind == 855 {
-        // `:47566-47569` — AI_166_Dove's 855 ReleaseLantern arm:
-        // `(1, 0.6, 0.1) * (1 - alpha/255)` at the centre, unconditional
-        // inside the lantern flag. Rowed by W4-d17 (`:8197-8205`); its
-        // `ai_dove` runs the +3 fade after timeLeft < 90. The C# light
-        // precedes its own `alpha += 3` (`:47602-47605`); this feed reads
-        // the post-step alpha, a one-tick-ahead fade (the file's post-step
-        // convention, B4).
-        let num2 = 1.0 - p.alpha as f32 / 255.0;
-        out.push((cx, cy, [num2, 0.6 * num2, 0.1 * num2]));
+        // `Projectile.cs:48413-48417` — the 855 ReleaseLantern's single
+        // `Lighting.AddLight(Center, (1, 0.6, 0.1) * (1 - alpha/255))` is
+        // emitted by the draw-side W4-c39 graft (`app/frame/draw.rs:2121-2130`),
+        // not this feed: the duplicate feed arm was removed (audit 3 c1512).
     } else if p.kind == 1127 {
         // `:47646-47649` — AI_161_RapierStabs' 1127 ChlorophyteSaberStab
         // arm: `new Color(32, 108, 0, 0)` at the centre (the A=0 does not
@@ -1055,16 +1090,16 @@ fn portal_color(portal: i32) -> [u8; 3] {
     [c[0], c[1], c[2]]
 }
 
-/// `Projectile.GetLightningColor(type)` (`Projectile.cs:39862-39878`): the
+/// `Projectile.GetLightningColor(type)` (`Projectile.cs:40531-40547`): the
 /// 1117 LightningStrikeShot is (60, 120, 255), the 1122 ArcSurge (255, 60, 60),
 /// the 1091 StormLightning trap (80, 220, 80) ONLY under
-/// `moreLightningSeed && noLightningSeed` else the (80, 220, 220) teal default.
-/// The feed carries no micro-seed flags, so the 1091's seed-green folds to the
-/// teal default (faithful for every classic world; ANALYSIS records the fold).
-fn lightning_color(kind: u16) -> [u8; 3] {
+/// `Main.moreLightningSeed && Main.noLightningSeed` (`:40539-40543`), else the
+/// (80, 220, 220) teal default.
+fn lightning_color(kind: u16, more_lightning: bool, no_lightning: bool) -> [u8; 3] {
     match kind {
         1117 => [60, 120, 255],
         1122 => [255, 60, 60],
+        1091 if more_lightning && no_lightning => [80, 220, 80],
         _ => [80, 220, 220],
     }
 }
@@ -1432,11 +1467,14 @@ mod tests {
 
     #[test]
     fn the_chillet_sword_swings_emit_two_rotated_rects() {
-        // `:17299-17305` — aiStyle 190/191 emit at num = −π/4 then +π/4;
-        // each anchor = Center + (rot + num).ToRotationVector2()·70·scale.
+        // `Projectile.cs:17310-17316` — aiStyle 190/191 emit at num = −π/4 then
+        // +π/4; each rect centre is Center + (rot + num).ToRotationVector2()·70·scale
+        // and the light anchors at the truncated `CenteredRectangle`'s centre
+        // (`rx = (int)(cx - 30·scale)`, `rw = (int)(60·scale)`, `rx + rw/2`).
         // The 984 TerraBlade2 (aiStyle 190) at (160,176) 16x16, rot 0,
-        // scale 1: centre (168,184); the −π/4 anchor (217.497, 134.503) →
-        // tile (13,8); the +π/4 anchor (217.497, 233.497) → tile (13,14).
+        // scale 1: centre (168,184), size 60; the −π/4 rect centre
+        // (217.497, 134.503) → rx 187 → anchor x 217 → tile (13,8); the +π/4
+        // one (217.497, 233.497) → ry 203 → anchor y 233 → tile (13,14).
         // The sword branch reads the row's ai_style, so it is live only once
         // d19's 984 row merges (the conditional d12 precedent); until then the
         // kind resolves no row and the general-box half is the no-op below.
@@ -1457,6 +1495,29 @@ mod tests {
             // arm when the row lands).
             assert_eq!(chillet_mount_light(&p, Some(62)), vec![(10, 11, [0.25, 0.05, 0.3])]);
         }
+    }
+
+    #[test]
+    fn the_chillet_sword_anchor_uses_the_truncated_centered_rectangle() {
+        // `Projectile.cs:17310-17316` + `:17355` — each swing light anchors at
+        // the INTEGER `Utils.CenteredRectangle` centre (`Utils.cs:961-964`):
+        // rx = (int)(cx - 30*scale), rw = (int)(60*scale), anchor =
+        // (rx + rw/2, ry + rh/2), then `Lighting.cs:139-142` divides by 16.
+        // The 984 (aiStyle 190) at (147,176) 16x16 (centre (155,184)), rot 0,
+        // scale 0.75: size = 45, half = 22.5. The -π/4 float centre is
+        // (192.123, 146.877) → rx = (int)(169.623) = 169, rw/2 = 22.5 → anchor
+        // (191.5, 146.5) → tile (11, 9) (the old float-centre quotient gave
+        // 192.123/16 = 12); the +π/4 twin is (192.123, 221.123) → ry = 198 →
+        // anchor (191.5, 220.5) → tile (11, 13).
+        let mut p = slot(984);
+        p.melee = true;
+        p.pos = Vec2::new(147.0, 176.0);
+        p.rot = 0.0;
+        p.scale = 0.75;
+        assert_eq!(
+            chillet_mount_light(&p, Some(62)),
+            vec![(11, 9, [0.25, 0.05, 0.3]), (11, 13, [0.25, 0.05, 0.3])]
+        );
     }
 
     #[test]
@@ -1656,12 +1717,15 @@ mod tests {
         assert_eq!(proj_lights_a(&p, None, DISCO), vec![(10, 11, [0.5, 0.5, 0.5])]);
         p.alpha = 8;
         assert!(proj_lights_a(&p, None, DISCO).is_empty());
-        // Site 54 (`:47569`) — the 855 lantern: (1,0.6,0.1)·(1-alpha/255).
+        // Site 54 (`Projectile.cs:48413-48417`) — the 855 lantern's
+        // (1,0.6,0.1)·(1-alpha/255) has ONE C# `Lighting.AddLight` and is
+        // emitted by the draw-side W4-c39 graft (`app/frame/draw.rs:2121-2130`),
+        // not this feed: the duplicate feed arm was removed (audit 3 c1512).
         let mut p = slot(855);
         p.alpha = 0;
-        assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [1.0, 0.6, 0.1]);
+        assert!(proj_lights_a(&p, None, DISCO).is_empty());
         p.alpha = 255;
-        assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.0, 0.0, 0.0]);
+        assert!(proj_lights_a(&p, None, DISCO).is_empty());
         // Site 55 (`:47649`) — the 1127 saber: (32,108,0)/255.
         assert_eq!(
             proj_lights_a(&slot(1127), None, DISCO)[0].2,
@@ -1802,12 +1866,38 @@ mod tests {
             proj_lights_a(&p, None, DISCO)[0].2,
             [60.0 / 255.0 * n9, 120.0 / 255.0 * n9, 255.0 / 255.0 * n9]
         );
-        // The 1091 trap: num = 240, the teal default (80,220,220).
+        // The 1091 trap: num = 240, the teal default (80,220,220) through the
+        // folded `proj_lights_a` flags; the seeded green is pinned below.
         let mut p = slot(1091);
         p.ai[1] = 60.0; // num7 = 0.25 → num8 = 0.5
         assert_eq!(
             proj_lights_a(&p, None, DISCO)[0].2,
             [80.0 / 255.0 * n9, 220.0 / 255.0 * n9, 220.0 / 255.0 * n9]
+        );
+    }
+
+    #[test]
+    fn the_1091_storm_lightning_green_reads_both_micro_seed_flags() {
+        // `Projectile.cs:40539-40546` — `Projectile.GetLightningColor(1091)`
+        // returns (80,220,80) ONLY under `Main.moreLightningSeed &&
+        // Main.noLightningSeed`, else the (80,220,220) default. ai[1] = 60 →
+        // num7 = 0.25 → num8 = 0.5 → num9 = sqrt(0.75)·0.3.
+        let mut p = slot(1091);
+        p.ai[1] = 60.0;
+        let n9 = (0.75f32).sqrt() * 0.3;
+        let green = [80.0 / 255.0 * n9, 220.0 / 255.0 * n9, 80.0 / 255.0 * n9];
+        let teal = [80.0 / 255.0 * n9, 220.0 / 255.0 * n9, 220.0 / 255.0 * n9];
+        assert_eq!(proj_lights_a_seeded(&p, None, DISCO, true, true)[0].2, green);
+        assert_eq!(proj_lights_a_seeded(&p, None, DISCO, true, false)[0].2, teal);
+        assert_eq!(proj_lights_a_seeded(&p, None, DISCO, false, true)[0].2, teal);
+        assert_eq!(proj_lights_a_seeded(&p, None, DISCO, false, false)[0].2, teal);
+        assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, teal);
+        // The 1117 arm ignores the flags: 1117 stays (60,120,255)·num9.
+        let mut p = slot(1117);
+        p.ai[1] = 7.5;
+        assert_eq!(
+            proj_lights_a_seeded(&p, None, DISCO, true, true)[0].2,
+            [60.0 / 255.0 * n9, 120.0 / 255.0 * n9, 255.0 / 255.0 * n9]
         );
     }
 
