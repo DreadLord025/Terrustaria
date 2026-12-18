@@ -1765,12 +1765,13 @@ impl App {
             // `case 59` тАФ a tripped switch: apply and relay to the others
             // (`MessageBuffer.cs:2682-2693`).
             C2s::HitSwitch(hs) => {
-                // `MessageBuffer.cs:2764-2775`: `SetCurrentUser(whoAmI)` wraps
-                // the trip, then clears (a14-g04-8).
+                // `MessageBuffer.cs:2768-2770`: `SetCurrentUser(whoAmI)` wraps
+                // the trip, then the trailing no-arg `SetCurrentUser()` lands
+                // the net-mode sentinel 255 (`Wiring.cs:77-88`, a18-278).
                 self.wiring.set_current_user(id as i32);
                 self.wiring
                     .hit_switch(&mut self.world, hs.x as i32, hs.y as i32); // `:2687`
-                self.wiring.set_current_user(0);
+                self.wiring.set_current_user(255);
                 // S1-E-21i тАФ the click plays on the host's stream shape
                 // (the bare `Main.rand`; the handler runs outside every
                 // swap). The netMode-2 gate refuses it, draw-free.
@@ -2701,6 +2702,7 @@ impl App {
                 // a14-g19-1: the 41 body's trailing `(short)itemAnimationMax`.
                 entry.item_animation_max = a.animation_max;
                 entry.channel = Self::peer_channel(entry); // `:2283`
+                entry.reuse_delay = Self::peer_reuse_delay(entry); // `:2356`
                 server.broadcast_except(&S2c::ItemAnim(a), id); // `:2286`
             }
             // `case 43` тАФ a client's mana-restore amount
@@ -6844,6 +6846,29 @@ impl App {
         }
     }
 
+    /// `Player.FindSpawn` (`Player.cs:55315-55332`): the saved spawn record
+    /// whose world name + id match the incoming header (`Main.worldName` /
+    /// `Main.ActiveWorldFileData.WorldId`, `MessageBuffer.cs:516-517`). The
+    /// port stores the `.plr`'s `spN/spI/spX/spY` rows as
+    /// `PlayerFile::spawn_points` `(spX, spY, spI, spN)`; the first match
+    /// wins and a missing file or record answers (-1, -1), the "world spawn"
+    /// pair `Netplay.cs:767-768` sends as the two `i32`s of `8 SpawnRequest`
+    /// (`NetMessage.cs:417-421`; a18-252).
+    fn find_saved_spawn(&self, world_name: &str, world_id: i32) -> (i32, i32) {
+        let Some(path) = self.play_player.as_deref() else {
+            return (-1, -1);
+        };
+        let Ok(file) = crate::player_file::read_player_file(path) else {
+            return (-1, -1);
+        };
+        for (x, y, id, name) in file.spawn_points.iter().take(200) {
+            if *name == world_name && *id == world_id {
+                return (*x, *y);
+            }
+        }
+        (-1, -1)
+    }
+
     /// `MessageBuffer.cs:2283` тАФ `player.channel =
     /// player.inventory[player.selectedItem].channel`: the `41` reader
     /// re-derives the channel flag from the peer's selected item. The peer's
@@ -6856,6 +6881,22 @@ impl App {
             .get(&(slot as i16))
             .and_then(|it| crate::registry::get(it.kind.max(0) as u16))
             .is_some_and(|def| def.channel)
+    }
+
+    /// `MessageBuffer.cs:2356` тАФ `player.reuseDelay =
+    /// player.inventory[player.selectedItem].reuseDelay`: the prefixed
+    /// instance's value (`Item.cs:579` scales it with `spd`). An unknown
+    /// slot/kind reads 0 (the C#'s empty `Item` has `reuseDelay = 0`).
+    fn peer_reuse_delay(p: &net::PlayerNet) -> i16 {
+        let slot = (p.selected as u8).min(58);
+        let Some(it) = p.inventory.get(&(slot as i16)) else {
+            return 0;
+        };
+        if it.kind <= 0 {
+            return 0;
+        }
+        crate::prefix::prefixed_stats(it.kind as u16, it.prefix as u16)
+            .map_or(0, |s| s.reuse_delay.clamp(0, i16::MAX as i32) as i16)
     }
 
     /// `Player.ManaEffect` (`Player.cs:4520-4527`) on a peer: the HealMana
@@ -7487,6 +7528,12 @@ impl App {
             return;
         };
         self.net_last_recv = Instant::now();
+        // `MessageBuffer.cs:145-148`: `GetData` counts EVERY decoded message
+        // while `StatusMax > 0`, before the switch (the port used to count only
+        // `10 TileBlock`; a18-135).
+        if self.net_status_max > 0 {
+            self.net_status_count += 1;
+        }
         match msg {
             // `163 ServerInfo` (`MessageBuffer.cs:4594-4618`): the C# client
             // stores `Main.maxNetPlayers` + the `ServerHasRemoteIP`/
@@ -7558,8 +7605,9 @@ impl App {
             // `case 7` тАФ the world header (`MessageBuffer.cs:473-658`), then the
             // state walk continues: 4 тЖТ 5 (`Netplay.cs:484-505`, the port has
             // no `clearWorld` arm to run first) тЖТ `FindSpawn` + `8
-            // SpawnRequest` (`Netplay.cs:511-516`). The spawn is the header's
-            // spawn tile тАФ what `FindSpawn` computes on the cleared world.
+            // SpawnRequest` (`Netplay.cs:766-768`). The spawn is the player's
+            // saved record for the incoming world name/id (`Player.cs:55315-
+            // 55332`), not the old world's `bed_spawn` (a18-252).
             S2c::WorldInfo(info) => {
                 // W4-g52 audit тАФ the C# reader applies the header fields at
                 // ANY state and only walks 3 тЖТ 4 inside the `State == 3`
@@ -7582,20 +7630,19 @@ impl App {
                 // it would wipe what the burst already rebuilt.
                 self.npcs.clear();
                 self.items.clear();
-                // `Netplay.cs:766-768`: the client sends `FindSpawn()`
-                // (the bed spawn, or -1/-1 for "around the world spawn") and
-                // its own team, not the header's world spawn + team 0
-                // (a14-g13-5).
-                let (rx, ry) = self
-                    .world
-                    .bed_spawn
-                    .map_or((-1i16, -1i16), |(bx, by)| (bx as i16, by as i16));
+                // `Netplay.cs:766-768`: the client runs `FindSpawn()`
+                // (`Player.cs:55315-55332`) against the incoming
+                // `Main.worldName` / `Main.worldID` (`MessageBuffer.cs:516-517`):
+                // the selected saved spawn (`SpawnX`/`SpawnY`) or -1/-1 for
+                // "around the world spawn"; the old world's `bed_spawn` is not
+                // this world's record (a18-252, a14-g13-5).
+                let (rx, ry) = self.find_saved_spawn(&info.world_name, info.world_id);
                 let team = self.player.as_ref().map_or(0u8, |p| p.team as u8);
                 self.net_info = Some(*info);
                 self.net_state = net::client_state::WORLD_INFO;
                 client.send(&C2s::SpawnRequest(net::SpawnRequest {
-                    x: rx as i32,
-                    y: ry as i32,
+                    x: rx,
+                    y: ry,
                     team,
                 }));
                 self.net_state = net::client_state::SPAWN_REQUESTED;
@@ -7629,9 +7676,6 @@ impl App {
                     self.world_key = None;
                 } else {
                     self.net_pending_sections.push(*block);
-                }
-                if self.net_status_max > 0 {
-                    self.net_status_count += 1;
                 }
             }
             // `case 20` тАФ a rectangle of tile changes; applied straight into
@@ -7920,19 +7964,62 @@ impl App {
                     return;
                 }
                 // `MessageBuffer.cs:1797-1800`: a `flag20` key miss breaks.
+                let pre_generations: Vec<u16> = if ps.force_new {
+                    self.projectiles
+                        .slots()
+                        .iter()
+                        .map(|p| p.generation)
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 if !self.projectiles.upsert_remote(&ps) {
                     return;
                 }
-                // `MessageBuffer.cs:1835-1838`: a client that applied a
-                // `flag21` (`force_new`) packet relays it back to the host
-                // with `number5 = 2`, so the host sets the projectile up too.
+                // `MessageBuffer.cs:1801-1805`/`:1835-1838`: a client that
+                // applied a `flag21` (`force_new`) packet relays it back to
+                // the host with `number5 = 2`. `NewProjectileSetup(default)`
+                // (`Projectile.cs:10879-10926`) gives the new projectile a NEW
+                // local key `(Main.myPlayer, num, ++slotGenerations[num])`
+                // (`:10919-10922`) and `owner = key.Spawner`
+                // (`MessageBuffer.cs:1815`), and the relay writes THAT key;
+                // reusing the incoming key kept the foreign spawner the host
+                // refuses (`:1785`, a18-134).
                 if ps.force_new {
-                    if let crate::app::NetRole::Client(client) = &self.net {
-                        let mut resend = *ps;
-                        resend.force_new = true;
-                        resend.update_active_only = false;
-                        client.send(&C2s::Projectile(Box::new(resend)));
-                    }
+                    let mut resend = *ps;
+                    resend.force_new = true;
+                    resend.update_active_only = false;
+                    let (wire_owner, wire_slot, wire_generation) =
+                        net::projectile_key_parts(ps.key);
+                    let local = self.local_id as u8;
+                    let kind = ps.kind.max(0) as u16;
+                    // The `NewProjectileSetup(default)` slot: the fresh active
+                    // occupant matching the applied body.
+                    let slot = self.projectiles.slots().iter().position(|p| {
+                        p.active
+                            && p.owner == wire_owner
+                            && p.generation == wire_generation
+                            && p.kind == kind
+                            && p.pos.x == ps.x
+                            && p.pos.y == ps.y
+                    });
+                    resend.key = if let Some(slot) = slot {
+                        let next_gen = pre_generations
+                            .get(slot)
+                            .copied()
+                            .unwrap_or(wire_generation)
+                            .wrapping_add(1);
+                        if let Some(p) = self.projectiles.slots_mut().get_mut(slot) {
+                            p.owner = local;
+                            p.generation = next_gen;
+                        }
+                        net::projectile_key(local, slot, next_gen)
+                    } else {
+                        // Fallback when the payload is not uniquely
+                        // identifiable (NaN position): still a local key.
+                        net::projectile_key(local, wire_slot, wire_generation.wrapping_add(1))
+                    };
+                    client.send(&C2s::Projectile(Box::new(resend)));
                 }
             }
             // `case 29` тАФ the projectile is gone (`MessageBuffer.cs:1825-
@@ -8675,9 +8762,11 @@ impl App {
                     }
                 }
                 // `MessageBuffer.cs:2022`/`:2030`: `ItemSlot.SetGlowForChest(
-                // Main.chest[idx])` on both the first-open and the switch
-                // branches (a14-g16-7).
-                if idx >= 0 {
+                // Main.chest[idx])` runs ONLY in the open branch (cue 10,
+                // idx != -1) and the switch branch (cue 12); the close branch
+                // (11) and the same-chest re-announce (cue 0) never glow
+                // (a18-253, a14-g16-7).
+                if idx >= 0 && (cue == 10 || cue == 12) {
                     if let Some(c) = self.world_chests.get(idx as usize) {
                         self.slot_glow.set_glow_for_chest(c.max_items);
                     }
@@ -8973,13 +9062,14 @@ impl App {
             // `case 59` тАФ a peer tripped a switch: replay it locally
             // (`MessageBuffer.cs:2682-2693`).
             S2c::HitSwitch(hs) => {
-                // `MessageBuffer.cs:2764-2775`: the client's `whoAmI` is the
-                // local player, so the replay's cannon owner is `local_id`
-                // (a14-g04-8).
+                // `MessageBuffer.cs:2768-2770`: the replay's cannon owner is
+                // `local_id` (a14-g04-8); the trailing no-arg
+                // `SetCurrentUser()` lands the net-mode sentinel 255
+                // (`Wiring.cs:77-88`, a18-278).
                 self.wiring.set_current_user(self.local_id as i32);
                 self.wiring
                     .hit_switch(&mut self.world, hs.x as i32, hs.y as i32);
-                self.wiring.set_current_user(0);
+                self.wiring.set_current_user(255);
                 // S1-E-21i тАФ the client's click replay: the message handler
                 // runs outside every swap (`Main.cs:16895`'s NpcStrike
                 // precedent), so the pitch draws ride the bare stream.
@@ -8990,13 +9080,22 @@ impl App {
                 self.world_key = None;
             }
             // `case 80` тАФ which chest a player has open
-            // (`MessageBuffer.cs:3216-3227`): the range gate is `-3..8000`.
+            // (`MessageBuffer.cs:3308-3317`): the range gate is `-3..8000`.
             S2c::PlayerChestIndex(ci) => {
-                let Some(entry) = self.remote_players.get_mut(&(ci.player_id as u32)) else {
-                    return;
-                };
                 if (-3..8000).contains(&ci.chest) {
-                    entry.chest = Some(ci.chest);
+                    // `Main.player[num164].chest = num165` covers the local
+                    // player (`Main.myPlayer`) too, not only the peer map
+                    // (a18-254).
+                    if ci.player_id as u32 == self.local_id {
+                        if let Some(p) = self.player.as_mut() {
+                            p.chest = ci.chest as i32;
+                        }
+                    } else {
+                        self.remote_players
+                            .entry(ci.player_id as u32)
+                            .or_default()
+                            .chest = Some(ci.chest);
+                    }
                 }
             }
             // `case 155` тАФ a chest's `maxItems` (`MessageBuffer.cs:4429-4438`):
@@ -9748,6 +9847,7 @@ impl App {
                 // a14-g19-1: the 41 body's trailing `(short)itemAnimationMax`.
                 entry.item_animation_max = a.animation_max;
                 entry.channel = Self::peer_channel(entry); // `:2283`
+                entry.reuse_delay = Self::peer_reuse_delay(entry); // `:2356`
             }
             // `case 43` тАФ a peer's mana-restore amount
             // (`MessageBuffer.cs:2307-2324`): the HealMana text spawns for
@@ -31182,6 +31282,481 @@ mod f315_fix_tests {
             "Y uses (int)400.9 = 400, got {} vs {}",
             t.position[1],
             ey
+        );
+    }
+}
+
+#[cfg(test)]
+mod f316_fix_tests {
+    use super::handshake_tests::{in_world_pair, pump};
+    use super::*;
+
+    /// Deliver one synthetic server frame to the client without the wire.
+    fn client_frame(client_app: &mut App, msg: S2c) {
+        let role = std::mem::replace(&mut client_app.net, NetRole::Off);
+        if let NetRole::Client(client) = &role {
+            client_app.client_event(client, net::ClientEvent::Frame(msg));
+        }
+        client_app.net = role;
+    }
+
+    fn host_event_direct(host: &mut App, id: u32, msg: C2s) {
+        let role = std::mem::replace(&mut host.net, NetRole::Off);
+        if let NetRole::Host(server) = &role {
+            host.host_event(server, net::ServerEvent::Frame { id, msg });
+        }
+        host.net = role;
+    }
+
+    // c0297: `Netplay.cs:766-768` runs `FindSpawn()` (`Player.cs:55315-55332`)
+    // against the INCOMING `Main.worldName`/`Main.worldID` (`MessageBuffer.cs:
+    // 516-517`) before the `8 SpawnRequest`; the port used the old world's
+    // `bed_spawn` (a18-252).
+    #[test]
+    fn f316_c0297_spawn_request_uses_the_saved_spawn_for_the_incoming_world() {
+        let (mut host_app, mut client_app) = in_world_pair();
+        let info = host_app.world_info();
+        let world_name = info.world_name.clone();
+        let world_id = info.world_id;
+        let dir = crate::test_world_helpers::test_scratch("netglue-f316-c0297");
+        let path = dir.join("F316.plr");
+        let write = crate::player_file::PlayerFileWrite {
+            name: "F316".into(),
+            spawn_points: vec![
+                (120, 45, world_id, world_name.clone()),
+                (300, 80, world_id + 1, "OtherWorld".into()),
+            ],
+            ..Default::default()
+        };
+        crate::player_file::write_player_file(&path, &write).expect("the .plr writes");
+        client_app.play_player = Some(path);
+        // The old world's bed spawn must not leak into the request.
+        client_app.world.bed_spawn = Some((999, 999));
+        // Drop any handshake leftovers so the spawn request is the first frame.
+        if let NetRole::Host(server) = &host_app.net {
+            while server.events.try_recv().is_ok() {}
+        }
+        let role = std::mem::replace(&mut client_app.net, NetRole::Off);
+        if let NetRole::Client(client) = &role {
+            client_app.net_state = net::client_state::WORLD_REQUESTED;
+            client_app.client_event(
+                client,
+                net::ClientEvent::Frame(S2c::WorldInfo(Box::new(info))),
+            );
+        }
+        client_app.net = role;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut got: Option<(i32, i32, u8)> = None;
+        if let NetRole::Host(server) = &host_app.net {
+            while got.is_none() && std::time::Instant::now() < deadline {
+                while let Ok(ev) = server.events.try_recv() {
+                    if let net::ServerEvent::Frame {
+                        msg: C2s::SpawnRequest(s),
+                        ..
+                    } = ev
+                    {
+                        got = Some((s.x, s.y, s.team));
+                        break;
+                    }
+                }
+                if got.is_none() {
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+            }
+        }
+        assert_eq!(
+            got,
+            Some((120, 45, 0)),
+            "8 SpawnRequest carries the FindSpawn record for the incoming world, not the old bed_spawn (Netplay.cs:767-768)"
+        );
+        // The helper itself: name+id must both match; a miss answers -1/-1.
+        assert_eq!(client_app.find_saved_spawn("OtherWorld", world_id), (-1, -1));
+        assert_eq!(client_app.find_saved_spawn(&world_name, world_id + 2), (-1, -1));
+        assert_eq!(client_app.find_saved_spawn(&world_name, world_id), (120, 45));
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    // c0298: `MessageBuffer.cs:145-148` increments `StatusCount` for EVERY
+    // decoded message while `StatusMax > 0`, before the switch (a18-135).
+    #[test]
+    fn f316_c0298_status_count_counts_every_message() {
+        let (_host_app, mut client_app) = in_world_pair();
+        client_app.net_status_max = 0;
+        client_app.net_status_count = 0;
+        client_frame(
+            &mut client_app,
+            S2c::Time {
+                time: 1.0,
+                day: true,
+            },
+        );
+        assert_eq!(client_app.net_status_count, 0, "StatusMax == 0 counts nothing");
+        // The 9 that RAISES StatusMax was read while it was 0, so it does not
+        // count itself (`MessageBuffer.cs:145-148` runs before case 9).
+        client_frame(
+            &mut client_app,
+            S2c::Status {
+                text: "Load".into(),
+                max: 5,
+            },
+        );
+        assert_eq!(client_app.net_status_max, 5);
+        assert_eq!(client_app.net_status_count, 0);
+        // Non-TileBlock messages now count (a18-135).
+        client_frame(
+            &mut client_app,
+            S2c::Time {
+                time: 2.0,
+                day: true,
+            },
+        );
+        client_frame(
+            &mut client_app,
+            S2c::Time {
+                time: 3.0,
+                day: true,
+            },
+        );
+        assert_eq!(client_app.net_status_count, 2, "every frame advances the count");
+        // Even a second Status counts itself while StatusMax > 0.
+        client_frame(
+            &mut client_app,
+            S2c::Status {
+                text: "Load2".into(),
+                max: 0,
+            },
+        );
+        assert_eq!(client_app.net_status_count, 3);
+        client_app.net_status_max = 0;
+        client_frame(
+            &mut client_app,
+            S2c::Time {
+                time: 4.0,
+                day: true,
+            },
+        );
+        assert_eq!(client_app.net_status_count, 3, "StatusMax == 0 stops counting");
+    }
+
+    // c0300: `MessageBuffer.cs:1801-1805` `flag21` (force_new) builds the
+    // projectile via `NewProjectileSetup(default(ProjectileKey))`
+    // (`Projectile.cs:10919-10922`: a NEW local key with Spawner =
+    // `Main.myPlayer`), and the `:1835-1838` relay (`number5 = 2`) writes that
+    // key; reusing the incoming key left the foreign spawner the host refuses
+    // (`:1785`; a18-134).
+    #[test]
+    fn f316_c0300_force_new_resend_uses_a_new_local_projectile_key() {
+        let (mut host_app, mut client_app) = in_world_pair();
+        let client_id = client_app.local_id as u8;
+        let ps = net::ProjectileState {
+            key: net::projectile_key(0, 3, 1),
+            x: 100.0,
+            y: 100.0,
+            vx: 2.0,
+            vy: 0.0,
+            kind: 1,
+            ai0: None,
+            ai1: None,
+            banner_id: 0,
+            damage: 10,
+            knock_back: 2.0,
+            original_damage: 0,
+            ai2: None,
+            update_active_only: false,
+            force_new: true,
+        };
+        client_frame(&mut client_app, S2c::Projectile(Box::new(ps)));
+        pump(&mut host_app, &mut client_app, 15);
+        // The client's own copy is now local-owned under the new local key.
+        let cslot = client_app
+            .projectiles
+            .slots()
+            .iter()
+            .position(|p| p.active && p.kind == 1)
+            .expect("the flag21 projectile landed on the client");
+        assert_eq!(
+            client_app.projectiles.slots()[cslot].owner, client_id,
+            "proj2.owner = proj2.key.Spawner = Main.myPlayer (MessageBuffer.cs:1815)"
+        );
+        let (spawner, _, _) =
+            net::projectile_key_parts(client_app.projectiles.key_of(cslot));
+        assert_eq!(
+            spawner, client_id,
+            "the new local key's Spawner is Main.myPlayer (Projectile.cs:10921)"
+        );
+        // The host accepted the resend: the key's spawner is the sender, not
+        // the original host spawner (MessageBuffer.cs:1785 gate).
+        let host_slot = host_app
+            .projectiles
+            .slots()
+            .iter()
+            .position(|p| p.active && p.kind == 1 && p.owner == client_id)
+            .expect("the host applied the client's force_new resend");
+        assert!(host_app.projectiles.slots()[host_slot].active);
+        assert!(
+            (host_app.projectiles.slots()[host_slot].pos.x - 100.0).abs() < 0.01,
+            "the resend carried the applied position"
+        );
+    }
+
+    // c0303: `MessageBuffer.cs:2022`/`:2030` calls `ItemSlot.SetGlowForChest`
+    // only in the open branch (`p.chest == -1 && idx != -1`) and the switch
+    // branch (`p.chest != idx && idx != -1`); the same-chest re-announce and
+    // the close branch never touch the glow (a18-253).
+    #[test]
+    fn f316_c0303_chest_glow_only_on_open_and_switch() {
+        let (_host_app, mut client_app) = in_world_pair();
+        client_app.player = Some(player::Player::spawn(&client_app.world));
+        let max_items = 40;
+        client_app.world_chests = vec![
+            crate::chest::WorldChest {
+                tile: (3, 5),
+                max_items,
+                ..Default::default()
+            },
+            crate::chest::WorldChest {
+                tile: (6, 5),
+                max_items,
+                ..Default::default()
+            },
+        ];
+        // Same chest re-announced (`p.chest == idx`): C# takes no glow branch.
+        client_app.player.as_mut().unwrap().chest = 0;
+        client_app.slot_glow.set_glow(0, 0.5, true);
+        client_frame(
+            &mut client_app,
+            S2c::PlayerChest(net::PlayerChest {
+                chest: 0,
+                x: 3,
+                y: 5,
+                name_len: 0,
+                name: String::new(),
+            }),
+        );
+        assert_eq!(
+            client_app.slot_glow.chest_time_at(0),
+            300,
+            "a same-chest 33 must not call SetGlowForChest (MessageBuffer.cs:2016-2030)"
+        );
+        assert_eq!(client_app.slot_glow.chest_hue_at(0), 0.5);
+        // Switching to another chest (`p.chest != idx && idx != -1`) glows.
+        client_frame(
+            &mut client_app,
+            S2c::PlayerChest(net::PlayerChest {
+                chest: 1,
+                x: 6,
+                y: 5,
+                name_len: 0,
+                name: String::new(),
+            }),
+        );
+        assert_eq!(client_app.player.as_ref().unwrap().chest, 1);
+        assert_eq!(
+            client_app.slot_glow.chest_time_at(0),
+            0,
+            "the switch branch clears the chest glow (MessageBuffer.cs:2030)"
+        );
+        assert!(client_app.inventory_open);
+        // First open from closed (`p.chest == -1`, idx != -1) glows too.
+        client_app.player.as_mut().unwrap().chest = -1;
+        client_app.slot_glow.set_glow(0, 0.5, true);
+        client_frame(
+            &mut client_app,
+            S2c::PlayerChest(net::PlayerChest {
+                chest: 0,
+                x: 3,
+                y: 5,
+                name_len: 0,
+                name: String::new(),
+            }),
+        );
+        assert_eq!(
+            client_app.slot_glow.chest_time_at(0),
+            0,
+            "the open branch clears the chest glow (MessageBuffer.cs:2022)"
+        );
+        // Closing (`idx == -1`) keeps the glow untouched: no SetGlowForChest.
+        client_app.player.as_mut().unwrap().chest = 1;
+        client_app.slot_glow.set_glow(0, 0.5, true);
+        client_frame(
+            &mut client_app,
+            S2c::PlayerChest(net::PlayerChest {
+                chest: -1,
+                x: 0,
+                y: 0,
+                name_len: 0,
+                name: String::new(),
+            }),
+        );
+        assert_eq!(client_app.player.as_ref().unwrap().chest, -1);
+        assert_eq!(
+            client_app.slot_glow.chest_time_at(0),
+            300,
+            "the close branch (cue 11) does not call SetGlowForChest"
+        );
+    }
+
+    // c0305: `case 80` (`MessageBuffer.cs:3308-3317`) writes
+    // `Main.player[num164].chest = num165` for ANY player slot - the local
+    // player included; the old remote-only `get_mut` lost it (a18-254).
+    #[test]
+    fn f316_c0305_player_chest_index_writes_the_local_player_too() {
+        let (_host_app, mut client_app) = in_world_pair();
+        client_app.player = Some(player::Player::spawn(&client_app.world));
+        let me = client_app.local_id as u8;
+        client_app.player.as_mut().unwrap().chest = -1;
+        client_frame(
+            &mut client_app,
+            S2c::PlayerChestIndex(net::PlayerChestIndex {
+                player_id: me,
+                chest: 7,
+            }),
+        );
+        assert_eq!(
+            client_app.player.as_ref().unwrap().chest,
+            7,
+            "Main.player[Main.myPlayer].chest = num165 (MessageBuffer.cs:3315)"
+        );
+        // A peer slot not yet in the map is still written (or_default).
+        client_frame(
+            &mut client_app,
+            S2c::PlayerChestIndex(net::PlayerChestIndex {
+                player_id: 9,
+                chest: 3,
+            }),
+        );
+        assert_eq!(
+            client_app.remote_players.get(&9).and_then(|p| p.chest),
+            Some(3),
+            "an unknown peer slot is created and written"
+        );
+        // The -3..8000 gate rejects both ends.
+        client_frame(
+            &mut client_app,
+            S2c::PlayerChestIndex(net::PlayerChestIndex {
+                player_id: me,
+                chest: 8000,
+            }),
+        );
+        client_frame(
+            &mut client_app,
+            S2c::PlayerChestIndex(net::PlayerChestIndex {
+                player_id: 9,
+                chest: -4,
+            }),
+        );
+        assert_eq!(client_app.player.as_ref().unwrap().chest, 7);
+        assert_eq!(
+            client_app.remote_players.get(&9).and_then(|p| p.chest),
+            Some(3)
+        );
+        // -3 is inside the gate (`num165 >= -3`).
+        client_frame(
+            &mut client_app,
+            S2c::PlayerChestIndex(net::PlayerChestIndex {
+                player_id: me,
+                chest: -3,
+            }),
+        );
+        assert_eq!(client_app.player.as_ref().unwrap().chest, -3);
+    }
+
+    // c0309: `case 41` (`MessageBuffer.cs:2355-2356`) re-derives BOTH
+    // `channel` and `reuseDelay` from the selected inventory item; the port
+    // only wrote `channel` (a18-138).
+    #[test]
+    fn f316_c0309_item_anim_reuses_the_selected_items_reuse_delay() {
+        let (mut host_app, mut client_app) = in_world_pair();
+        let item = net::NetItem {
+            kind: 3787, // Sky Fracture: reuseDelay 18 (`Item.cs`, registry test)
+            stack: 1,
+            prefix: 0,
+            favorited: false,
+            blocked: false,
+        };
+        host_event_direct(
+            &mut host_app,
+            1,
+            C2s::ItemAnim(net::ItemAnim {
+                player_id: 200, // spoofed: the host forces it to 1
+                rotation: 0.75,
+                animation: 12,
+                animation_max: 24,
+            }),
+        );
+        let stored = host_app.remote_players.get(&1).expect("peer stored");
+        assert_eq!(stored.reuse_delay, 0, "no inventory yet: reuseDelay 0");
+        host_app.remote_players.get_mut(&1).unwrap().selected = 0;
+        host_app
+            .remote_players
+            .get_mut(&1)
+            .unwrap()
+            .inventory
+            .insert(0, item);
+        host_event_direct(
+            &mut host_app,
+            1,
+            C2s::ItemAnim(net::ItemAnim {
+                player_id: 200,
+                rotation: 0.5,
+                animation: 6,
+                animation_max: 12,
+            }),
+        );
+        assert_eq!(
+            host_app.remote_players.get(&1).unwrap().reuse_delay, 18,
+            "player.reuseDelay = inventory[selectedItem].reuseDelay (MessageBuffer.cs:2356)"
+        );
+        // The prefixed instance scales reuseDelay (`Item.cs:579`: prefix 58
+        // has spd 0.85 -> 18 * 0.85 = 15.3 -> banker's 15).
+        host_app
+            .remote_players
+            .get_mut(&1)
+            .unwrap()
+            .inventory
+            .get_mut(&0)
+            .unwrap()
+            .prefix = 58;
+        host_event_direct(
+            &mut host_app,
+            1,
+            C2s::ItemAnim(net::ItemAnim {
+                player_id: 200,
+                rotation: 0.5,
+                animation: 6,
+                animation_max: 12,
+            }),
+        );
+        assert_eq!(host_app.remote_players.get(&1).unwrap().reuse_delay, 15);
+        // The client receive arm re-derives from the peer record the same way.
+        let mut peer = net::PlayerNet {
+            id: 7,
+            selected: 0,
+            ..Default::default()
+        };
+        peer.inventory.insert(
+            0,
+            net::NetItem {
+                kind: 3787,
+                stack: 1,
+                prefix: 0,
+                favorited: false,
+                blocked: false,
+            },
+        );
+        client_app.remote_players.insert(7, peer);
+        client_frame(
+            &mut client_app,
+            S2c::ItemAnim(net::ItemAnim {
+                player_id: 7,
+                rotation: 0.25,
+                animation: 4,
+                animation_max: 8,
+            }),
+        );
+        assert_eq!(
+            client_app.remote_players.get(&7).unwrap().reuse_delay, 18,
+            "the client's 41 reader stores reuseDelay too"
         );
     }
 }
