@@ -98,7 +98,14 @@
 //! `CanSpawnSandstormHostile` are draw-free); the trail dusts (per dust:
 //! the `NewDust` internals then TWO `NextDouble`) — on the volley tick
 //! the freshly spawned marks are already in the list (`:40711` scans
-//! after `:40697`), so that tick draws their dusts too. `TargetClosest` is
+//! after `:40697`), so that tick draws their dusts too. ORDERING NOTE
+//! (a09-040, documented deviation): the port prepends the volley marks
+//! ahead of the pre-step snapshot, while C# spawns them into the first
+//! FREE `Main.projectile` slots (`:40699`) and then scans slots 0..999
+//! in slot order (`:40711-40719`) — a pre-existing 658 in a lower slot
+//! precedes the fresh marks in C#. Fixing the interleave needs the
+//! caller (`npc.rs` + `world_sim/npcs.rs`) to carry slot indices; the
+//! pure module only sees centres. `TargetClosest` is
 //! RNG-free (`NPC.cs:77652-77781`); the probes, the stuck block, the
 //! bounces and the accel arms draw NOTHING.
 //!
@@ -179,8 +186,11 @@ pub struct Style102Env<'a> {
     /// The active type-658 marks' centres in `Main.projectile` slot
     /// order (`:40270-40277` scans the 1000 slots) — the wiring caller
     /// gathers them; the pure module never touches the projectile pool.
-    /// This is the PRE-step snapshot: the step re-adds its own volley's
-    /// marks (`Style102Outcome::shots`) as `NPC.cs:40711-40719` does.
+    /// This is the PRE-step snapshot: the step re-prepends its own
+    /// volley's marks (`Style102Outcome::shots`) ahead of it — a
+    /// documented ordering deviation from the C# post-spawn slot scan
+    /// (`:40711-40719`, see `sandnado_trail`; an interleave needs the
+    /// caller's pool slots).
     pub marks: &'a [Vec2],
     /// `Main.netMode` — the placement fires on `!= 1` (`:40223`); the
     /// trail runs on clients too.
@@ -320,6 +330,16 @@ fn place_sandnados(npc: &mut Npc, env: &mut Style102Env<'_>, out: &mut Style102O
 /// active 658 centres PLUS this tick's fresh volley marks (`:40711-40719`
 /// rebuilds `list2` by scanning `Main.projectile` AFTER `:40697` spawns
 /// the volley, so the same-tick marks are already in it).
+///
+/// ORDERING DEVIATION (a09-040): the caller builds the merged slice as
+/// `[fresh shots..., env.marks...]`. C# spawns each fresh mark into the
+/// first FREE `Main.projectile` slot (`:40699`) and then scans slots
+/// 0..999 in slot order (`:40712-40719`), so an existing 658 in a slot
+/// lower than the first free slot comes BEFORE the fresh marks. When
+/// `env.marks` is non-empty on the volley tick the order (and thus the
+/// dust ownership and `RandomVector2` draw pairing) can differ. The
+/// pure module only sees centres, not slots; strict parity needs the
+/// caller (`npc.rs` / `world_sim/npcs.rs`) to pass slot indices.
 fn sandnado_trail(npc: &Npc, env: &mut Style102Env<'_>, mouth: Vec2, marks: &[Vec2]) {
     // `:40278-40279` — the spline's vertical handle + the phase.
     let handle = Vec2::new(0.0, 1500.0);
@@ -495,7 +515,11 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
                 // fresh requests are folded in here, ahead of the
                 // caller's pre-gathered snapshot. `Center` is position
                 // + (7, 7): the type-658 row is 14x14
-                // (`Projectile.cs:7115-7116`).
+                // (`Projectile.cs:7115-7116`). ORDERING DEVIATION
+                // (a09-040): C# uses the post-spawn slot order, where a
+                // pre-existing 658 in a slot lower than the first free
+                // slot precedes the fresh marks; the pure module has no
+                // slot indices (see `sandnado_trail`).
                 let mut marks: Vec<Vec2> =
                     Vec::with_capacity(out.shots.len() + env.marks.len());
                 marks.extend(out.shots.iter().map(|s| Vec2::new(s.x + 7.0, s.y + 7.0)));

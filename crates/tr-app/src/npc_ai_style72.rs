@@ -44,15 +44,22 @@
 //! inside the AI arm (`:35455`), which is RNG-free.
 //!
 //! The draws that DO exist around the arm: `HitEffect` on hit/pop. The
-//! 384 arm (`NPC.cs:85453-85472`) spawns dust 226 only — the hit half's
-//! `dmg/lifeMax*50.0` loop and the death half's flat 70 — and every draw
-//! is inside `Dust.NewDust` itself (the arm has no explicit `Next`). The
-//! dust system is unported (S1-E-2/S1-E-3, other branches), so the arm
-//! is skipped wholesale — the `npc_lights.rs` precedent: skipping an arm
-//! whole leaves the `Main.rand` stream untouched.
-//! [`bubble_hit_dust_plan`] ports the branch structure and counts only
-//! (no RNG parameter, no draws); the wiring wave must draw the
-//! `Dust.NewDust` internals in C# order when the dust pass lands.
+//! 384 arm (`NPC.cs:85453-85472`, 1.4.6.2) spawns dust 226 only — the hit
+//! half's `dmg/lifeMax*50.0` loop and the death half's flat 70 — and
+//! every draw is inside `Dust.NewDust` itself (the arm has no explicit
+//! `Next`). The POP's `HitEffect()` (`:35460`) is paid on the
+//! death-retain path: `world_sim/npcs.rs` runs
+//! `npc_death_dust::death_dust_feed`, whose 384 arm calls
+//! `burst226(70, 2.5)` (70× type-226, scale 0.5) on the `UpdateNPCs`
+//! stream (the feed's 1.4.5.8 anchor `NPC.cs:84353-84360` is
+//! `:85453-85472` in 1.4.6.2). C# calls the argument-less `HitEffect()`
+//! — signature `HitEffect(int hitDirection = 0, double dmg = 10.0)`
+//! (`NPC.cs:82647`) — so `hitDirection == 0` and the death arm's X speed
+//! `-2.5f * (float)hitDirection` (`:85468`) is 0; the pop branch clears
+//! `npc.last_hit_dir = 0` so the feed's `hit_dir` matches. The HIT half
+//! stays uncovered by the live path: [`bubble_hit_dust_plan`] ports the
+//! branch structure and counts only (no RNG parameter, no draws) and has
+//! no production caller.
 //!
 //! ## Lifecycle context (the officer's shield — AI_003, NOT this arm)
 //!
@@ -104,6 +111,20 @@
 //! * The officer's spawn + shield (`AI_003_Fighters`, `NPC.cs:56867-56896`)
 //!   is wired through `Npc::martian_officer_bubble` (the request) + the
 //!   world-sim drain (the spawn, the `carrier_uid` two-way link).
+//! * Execution order (accepted deviation, a09-089 / c1122): C# runs this
+//!   arm at the bubble's own `Main.UpdateNPCs` slot (`NPC.cs:35443-35464`),
+//!   so when the officer's slot precedes the bubble's, the snap/light/pop
+//!   read the officer's SAME-TICK state (new `Centre`/`gfxOffY`, and a
+//!   same-tick officer death pops in the same tick). The port runs
+//!   `ai_style72` in the tick-start pre-pass (`world_sim/npcs.rs`; the
+//!   `BubbleHost` view is built from tick-start state): the snap reads the
+//!   officer's previous-tick Centre/gfxOffY and a same-tick officer death
+//!   pops one tick later. Kept as the documented deviation
+//!   (docs/ANALYSIS.md "The small-kinds wiring wave"); the arm is RNG-free,
+//!   so no stream shifts. Correct 1.4.6.2 anchors are `NPC.cs:35443-35464`
+//!   and `:56867-56896` (stale `:35080-35101` / `:56222-56251` citations
+//!   remain in `npc.rs` / `world_sim/npcs.rs` comments — cross-file doc
+//!   follow-up).
 //! * `FindFrame` (`NPC.cs:67548-78323`) has NO case 384 — the switch
 //!   falls through and the post-switch tail is aiStyle-39 only
 //!   (`:78245`), so the frame NEVER advances: the bubble is single-frame
@@ -257,6 +278,12 @@ pub fn ai_style72(npc: &mut Npc, npcs: &[BubbleHost], npc_type: i32) -> Style72O
             _ => {
                 // `:35459-35461` — life = 0; HitEffect(); active = false.
                 npc.hp = 0;
+                // `:35460` — the argument-less `HitEffect()`: hitDirection
+                // defaults to 0 (`NPC.cs:82647`). The death feed reads
+                // `npc.last_hit_dir` for the 384 arm's `-2.5f * (float)
+                // hitDirection` X speed (`:85468`), so clear it — a bubble
+                // struck before the pop would otherwise carry ±1.
+                npc.last_hit_dir = 0;
                 // `active = false` (`:35461`) BYPASSES `checkDead` in the
                 // C#, so the pop must not run the checkDead tail (the death
                 // cue, `NPCLoot`, the bestiary credit). The
@@ -285,10 +312,11 @@ pub fn ai_style72(npc: &mut Npc, npcs: &[BubbleHost], npc_type: i32) -> Style72O
 }
 
 /// The `HitEffect` dust arm's branch structure — counts and kinds only,
-/// the documented visual skip (module docs): no dust is spawned and NO
-/// RNG is drawn (every draw is inside `Dust.NewDust`, skipped wholesale
-/// with the whole arm — the `npc_lights.rs` precedent, the stream stays
-/// untouched).
+/// the count-only witness: no dust is spawned and NO RNG is drawn here
+/// (every draw is inside `Dust.NewDust`). The POP's death-half burst IS
+/// paid in production through `npc_death_dust::death_dust_feed`'s 384
+/// arm (`burst226(70, 2.5)`), not through this plan; the hit half has no
+/// production caller yet.
 ///
 /// The generic `HitEffect` prologue (`NPC.cs:82647-85368`) is inert for
 /// the bubble: the `!active` gate is the caller's, the party-hat block
@@ -389,6 +417,7 @@ mod tests {
         n.ai[0] = 3.0; // the officer's slot
         n.vx = 5.0;
         n.vy = -2.0;
+        n.last_hit_dir = -1; // preserved on the attached branch
         let hosts = [
             officer((0.0, 0.0), 0.0),
             officer((0.0, 0.0), 0.0),
@@ -404,6 +433,7 @@ mod tests {
         // The centre lands exactly on the officer's centre.
         assert_eq!(n.center(), (1000.0, 800.0));
         assert_eq!(out.gfx_off_y, Some(4.0), ":35454");
+        assert_eq!(n.last_hit_dir, -1, "the attached branch leaves the hit dir");
     }
 
     /// `NPC.cs:35455` — the constant light at the truncated centre tile
@@ -427,11 +457,17 @@ mod tests {
     fn the_bubble_pops_when_the_officer_is_inactive() {
         let mut n = bubble(100.0, 100.0);
         n.ai[0] = 0.0;
+        n.last_hit_dir = 1; // a bubble struck before the pop
         let mut hosts = [officer((500.0, 500.0), 2.0)];
         hosts[0].active = false;
         let out = ai_style72(&mut n, &hosts, 384);
         assert!(out.died);
         assert_eq!(n.hp, 0, ":35459");
+        // `:35460` — `HitEffect()` is argument-less: hitDirection defaults
+        // to 0 (`NPC.cs:82647`), so the 384 death arm's `-2.5f * (float)
+        // hitDirection` X speed (`:85468`) is 0 and the death feed's
+        // `last_hit_dir` read must see 0.
+        assert_eq!(n.last_hit_dir, 0, "HitEffect() default hitDirection = 0");
         // a04-s122-2: the C# pop is `active = false` (`:35461`), which
         // bypasses `checkDead` — the port marks it so the death retain
         // skips the checkDead tail.

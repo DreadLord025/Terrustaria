@@ -22,7 +22,10 @@
 //! (`ai[0] = -1`, `ai[1] = 0`, `netUpdate`) and RETURNS. The dissolve
 //! (`:40000-40011`): velocity zeroed, `oldPosition` snap, `ai[1]++`;
 //! at 5 the `HitEffect(0, 9999.0)` + `active = false` pair, RETURN.
-//! The tilt (`:40012`): rotation = `velocity.ToRotation() - π/2`.
+//! The tilt (`:40012` / 1.4.6.2 `:40449`): rotation =
+//! `velocity.ToRotation() - (float)Math.PI / 2f`, where XNA
+//! `ToRotation()` is `(float)Math.Atan2((double)Y, (double)X)` — an f64
+//! atan2 narrowed to f32, not the f32 `atan2`.
 //!
 //! The 522-only body (`:40013-40065`): the first tick
 //! (`localAI[0] == 0`) latches, RESTORES the launch velocity from
@@ -230,8 +233,11 @@ pub fn style100_step(
         }
         return out;
     }
-    // `:40012` — the velocity-aligned tilt.
-    npc.rotation = npc.vy.atan2(npc.vx) - std::f32::consts::FRAC_PI_2;
+    // `:40012` (1.4.6.2 `:40449`) — the velocity-aligned tilt:
+    // `rotation = velocity.ToRotation() - (float)Math.PI / 2f`, and XNA's
+    // `Vector2.ToRotation()` is `(float)Math.Atan2((double)Y, (double)X)`
+    // — f64 atan2 narrowed to f32, then the f32 `π/2` subtract.
+    npc.rotation = (npc.vy as f64).atan2(npc.vx as f64) as f32 - std::f32::consts::FRAC_PI_2;
     // `:40013-40016` — only the 522 body.
     if npc_type != 522 {
         return out;
@@ -411,6 +417,27 @@ mod tests {
         assert_eq!(n.ai[1], 0.0);
         assert!(n.net_update);
         assert!(!out.died);
+    }
+
+    /// `NPC.cs:40449` — `rotation = velocity.ToRotation() - (float)Math.PI
+    /// / 2f`; XNA `ToRotation()` is `(float)Math.Atan2((double)Y,
+    /// (double)X)` (f64 atan2 narrowed to f32), NOT the f32 `atan2`.
+    #[test]
+    fn w4_d33_s100_the_rotation_uses_the_f64_atan2() {
+        let w = air();
+        let mut pool = DustPool::new();
+        let c = menu_ctx();
+        let mut rng = UnifiedRandom::new(100);
+        let mut n = light(100.0, 100.0);
+        n.ai[0] = -2.0; // past the latch, not the dissolve
+        n.vx = 0.3;
+        n.vy = 0.7;
+        let mut env = Style100Env { world: &w, dust: &mut pool, dust_ctx: &c, rng: &mut rng };
+        // npc_type != 522 returns right after the tilt (no dust draws).
+        let _ = style100_step(&mut n, 0, &mut env);
+        let want = (0.7f32 as f64).atan2(0.3f32 as f64) as f32
+            - std::f32::consts::FRAC_PI_2;
+        assert_eq!(n.rotation.to_bits(), want.to_bits());
     }
 
     /// `:40000-40011` — the dissolve snaps to oldPosition and dies at
