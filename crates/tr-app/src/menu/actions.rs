@@ -243,7 +243,7 @@ impl Menu {
                 //    have no `PlaySound`) — EXCEPT the IP Accept, below;
                 //  * the input screens' Back rows play 11 in vanilla
                 //    (`:50862`/`:50957`, `CanceledGivingServerPassword`
-                //    `:51952`, `ExitServerPasswordMenu` `:52020-52031` is
+                //    `:51952`, `ExitServerPasswordMenu` `:53419-53430` is
                 //    SILENT) — the port's Back targets are documented
                 //    deviations but the cue follows the vanilla row.
                 // W4-g23 union — the IP Accept row (`:50865-50868`,
@@ -267,7 +267,7 @@ impl Menu {
                         | (Page::JoinPassword, Page::JoinIp)
                 );
                 // The host-password Back (`ExitServerPasswordMenu`,
-                // `:52020-52031`) plays NOTHING; the port's Back row targets
+                // `:53419-53430`) plays NOTHING; the port's Back row targets
                 // the multiplayer page (deviation) and stays silent.
                 let host_password_back =
                     self.page == Page::HostPassword && *page == Page::Multiplayer;
@@ -474,6 +474,16 @@ impl Menu {
                 let culture = crate::lang::culture_from_legacy_id(*legacy_id);
                 crate::lang::set_language(culture);
                 self.settings.language = culture.name().to_string();
+                // C# `SaveSettings` reads the live graphics state
+                // (`Main.cs:4383-4401`), not the pre-edit clone: mirror the
+                // menu's `display` snapshot over the four display fields
+                // before persisting, the same step `toggle()` takes
+                // (`:656-658`), so a language pick after
+                // `Action::ApplyDisplay` cannot resurrect a stale
+                // Fullscreen/Borderless/DisplayWidth/DisplayHeight block
+                // (AUDIT 3 c0751).
+                let d = self.display;
+                d.write_to(&mut self.settings);
                 if self.persist {
                     let _ = self.settings.save();
                 }
@@ -625,8 +635,8 @@ impl Menu {
                 s.flashy_effects_interface = !s.flashy_effects_interface
             }
             // The menuMode 889 Lobby row XORs `Main.MenuServerMode & Lobby`
-            // (`Main.cs:48784-48787`) — a `Main` static, not a config value,
-            // so nothing is persisted.
+            // (`Main.cs:50127-50132`, `:1462`) — a `Main` static, not a config
+            // value, so nothing is persisted.
             Toggle::ServerLobby => {
                 self.server_lobby = !self.server_lobby;
                 return;
@@ -757,8 +767,15 @@ impl Menu {
                 if let Some(parent) = Self::parent(self.page) {
                     // W4-g22 — Escape stands in for the gamepad Back
                     // (`flag5`, `Main.cs:48439`): every Back arm it ORs into
-                    // plays 11 (`:48516`/`:49702`/`:49770`/`:50085`/...).
-                    self.pending_cue = Some("Menu_Close");
+                    // plays 11 (`:48516`/`:49702`/`:49770`/`:50085`/...) —
+                    // EXCEPT HostPassword, whose menuMode 30 Back/`flag5` arm
+                    // calls `ExitServerPasswordMenu` (`Main.cs:50061-50065`
+                    // -> `:53419-53430`) with NO `PlaySound` (AUDIT 3 c0752;
+                    // the same silent row as the click arm's
+                    // `host_password_back`).
+                    if self.page != Page::HostPassword {
+                        self.pending_cue = Some("Menu_Close");
+                    }
                     self.page = parent;
                     self.selected = 0;
                     self.hint = None;

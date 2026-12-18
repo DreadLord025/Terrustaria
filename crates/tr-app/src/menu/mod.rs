@@ -466,9 +466,12 @@ pub struct Menu {
     /// `Main.textBlinkerState` (`Main.cs:2289`): `1` draws the `|` cursor and
     /// nudges the row one pixel right (`array5[1] = 1`).
     pub blink_on: bool,
-    /// `Main.MenuServerMode & ServerMode.Lobby` (`Main.cs:48747`; the static
-    /// itself is `:1361`): the one menuMode 889 flag the non-Steam screen
-    /// shows. A plain `Main` static, not a `config.json` setting.
+    /// `Main.MenuServerMode & ServerMode.Lobby` (`Main.cs:50085`; the static
+    /// itself is `:1462`, `ServerMode.Lobby | ServerMode.FriendsCanJoin`)
+    /// — the one menuMode 889 flag the non-Steam screen shows. A plain
+    /// `Main` static, not a `config.json` setting. Seeded `true` like the
+    /// C# static's Lobby bit (AUDIT 3 c0754); the FriendsCanJoin /
+    /// FriendsOfFriends bits are not modelled yet (F184 c0767).
     pub server_lobby: bool,
     pub error: Option<String>,
     pub connecting: bool,
@@ -642,7 +645,7 @@ impl Menu {
             join_password: String::new(),
             blink_timer: 0,
             blink_on: false,
-            server_lobby: false,
+            server_lobby: true, // `Main.cs:1462`: Lobby | FriendsCanJoin
             error: None,
             connecting: false,
             load_failed_path: None,
@@ -2819,6 +2822,32 @@ mod tests {
     }
 
     #[test]
+    fn language_pick_mirrors_the_live_display_into_the_settings_clone() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        // C# `SaveSettings` reads the live graphics state (`Main.cs:4383-
+        // 4401`), and the language arms call it at `:49836`/`:49869`: a
+        // language pick after `Action::ApplyDisplay` must persist the
+        // pending display mode, not the settings clone's stale
+        // Fullscreen/Borderless/DisplayWidth/DisplayHeight block (AUDIT 3
+        // c0751). `menu()` sets `persist = false`, so the mirror is observed
+        // on the clone without touching `config.json`.
+        let before = crate::lang::active_culture();
+        let mut m = menu(Page::Language);
+        let want_fullscreen = !m.settings.fullscreen;
+        let want_borderless = !m.settings.window_borderless;
+        m.display.fullscreen = want_fullscreen;
+        m.display.borderless = want_borderless;
+        m.display.width = 1280;
+        m.display.height = 720;
+        m.activate(1);
+        assert_eq!(m.settings.fullscreen, want_fullscreen);
+        assert_eq!(m.settings.window_borderless, want_borderless);
+        assert_eq!(m.settings.display_width, 1280);
+        assert_eq!(m.settings.display_height, 720);
+        crate::lang::set_language(before);
+    }
+
+    #[test]
     fn video_and_settings_rows_navigate_to_the_task_4_screens() {
         // Video row 0 opens 111 (`Main.cs:49992-49996`), row 9 opens 2008
         // (`:50072-50077`); the Settings "Language" row opens 1213
@@ -3215,7 +3244,9 @@ mod tests {
         assert_eq!(m.get_port, "7777");
         assert!(m.server_password.is_empty() && m.join_password.is_empty());
         assert!(!m.blink_on && m.blink_timer == 0);
-        assert!(!m.server_lobby);
+        // `Main.MenuServerMode = ServerMode.Lobby | ServerMode.FriendsCanJoin`
+        // (`Main.cs:1462`): the Lobby bit starts set (AUDIT 3 c0754).
+        assert!(m.server_lobby);
     }
 
     #[test]
@@ -3633,6 +3664,10 @@ mod tests {
         let mut m = menu(Page::HostPassword);
         m.key(winit::keyboard::KeyCode::Escape);
         assert_eq!(m.page, Page::Multiplayer);
+        // `ExitServerPasswordMenu` (`Main.cs:50061-50065` ->
+        // `:53419-53430`) has NO `PlaySound`: Escape is silent here, like
+        // the click Back row (AUDIT 3 c0752).
+        assert_eq!(m.take_cue(), None, "ExitServerPasswordMenu is silent");
         // The password screen's Back row targets the IP screen (`pages.rs`),
         // so Escape lands there too (a11-mact-01-2). Vanilla's
         // `CanceledGivingServerPassword` goes to `menuMode = 0`
@@ -3641,24 +3676,32 @@ mod tests {
         let mut m = menu(Page::JoinPassword);
         m.key(winit::keyboard::KeyCode::Escape);
         assert_eq!(m.page, Page::JoinIp);
+        // `CanceledGivingServerPassword`'s `:51952` plays 11, so this Escape
+        // is NOT silenced by the HostPassword exception.
+        assert_eq!(m.take_cue(), Some("Menu_Close"));
         let mut m = menu(Page::ServerSettings);
         m.key(winit::keyboard::KeyCode::Escape);
         assert_eq!(m.page, Page::Multiplayer);
+        assert_eq!(m.take_cue(), Some("Menu_Close"));
     }
 
     #[test]
     fn server_settings_screen_matches_the_vanilla_rows() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:48726-48809`: `num2 = 200`, `num4 = 60` (`:48728-48729`),
-        // `array4 = [_, 30, 30, 30, 70, 70]` (`:48730-48734`); the [135]
-        // header, the Lobby toggle, two blank non-clickable rows without
-        // Steam (`:48743-48747`), [144] Start and Back.
+        // `Main.cs:50071-50154` (menuMode 889 branch, 1.4.6.2 lines):
+        // `num2`/`num4` = 200/60; `array4 = [_, 30, 30, 30, 70, 70]`; the [135]
+        // header, the Lobby toggle seeded ENABLED by the `Main.cs:1462`
+        // default `Lobby | FriendsCanJoin` (AUDIT 3 c0754), the two
+        // Allowed-Users rows that stay blank until the friend bits are
+        // modelled (F184 c0767 residual; C# would show [139]/[142]), [144]
+        // Start and Back.
         let mut m = menu(Page::ServerSettings);
+        assert!(m.server_lobby, "default MenuServerMode has the Lobby bit");
         let items = m.items();
         let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
         let expected = [
             crate::lang::menu(135),
-            crate::lang::menu(136),
+            crate::lang::menu(137),
             "".to_string(),
             "".to_string(),
             crate::lang::menu(144),
@@ -3675,15 +3718,17 @@ mod tests {
         assert_eq!((draw_y(0), draw_y(1), draw_y(2)), (200.0, 290.0, 350.0));
         assert_eq!((draw_y(3), draw_y(4), draw_y(5)), (410.0, 510.0, 570.0));
         // The Lobby row XORs `Main.MenuServerMode & Lobby`
-        // (`:48784-48787`) and shows [137] while set.
+        // (`Main.cs:50127-50132`): turning the bit OFF shows [136], turning
+        // it back ON shows [137].
+        m.activate(1);
+        assert!(!m.server_lobby);
+        assert_eq!(m.items()[1].label, crate::lang::menu(136));
         m.activate(1);
         assert!(m.server_lobby);
         assert_eq!(m.items()[1].label, crate::lang::menu(137));
-        m.activate(1);
-        assert!(!m.server_lobby);
         // Start clears the password and opens the host password screen
-        // (`:48796-48802`); Back returns to the multiplayer menu (vanilla
-        // opens the world select, `:48804-48806` — plan deviation).
+        // (`Main.cs:50141-50148`); Back returns to the multiplayer menu
+        // (vanilla sets menuMode 6, `:50149-50152` — plan deviation).
         m.server_password = "leak".into();
         m.activate(4);
         assert_eq!(m.page, Page::HostPassword);
@@ -4189,7 +4234,7 @@ mod tests {
         let mut m = menu(Page::General);
         m.activate(0);
         assert_eq!(m.take_cue(), Some("Menu_Tick"));
-        // The 889 lobby XOR: `:48786` plays 12.
+        // The 889 lobby XOR: `Main.cs:50131` plays 12.
         let mut m = menu(Page::ServerSettings);
         m.activate(1);
         assert_eq!(m.take_cue(), Some("Menu_Tick"));
