@@ -46,7 +46,13 @@
 //!   (`:46455`) is an NPC-index skip list; the shared port helper's
 //!   `immune` parameter is the per-slot local-immunity row instead, so
 //!   this module carries its own scan wrapper (the `:46448-46476` body
-//!   with the index-list skip, reusing `chaseable`/`npc_center`/`can_hit`).
+//!   with the index-list skip AND the `targeter is Projectile` guard's
+//!   `localNPCImmunity[i] != 0` skip `:46461-46464`, reusing
+//!   `chaseable`/`npc_center`/`can_hit`). The melee site's targeter is
+//!   the Player (`Player.cs:44783`) — `projectile == null`, so the row is
+//!   empty there; the PVE sites' targeter is the firing Projectile
+//!   (`Projectile.cs:13368/13372/13376`), so the slot's immunity row
+//!   rides [`try_making_snapping_stone_strike_with_immunity`].
 //! * The particle VISUALS are the documented skip; the RNG draws are kept
 //!   (the census below). `Dust.NewDust`'s pool-pressure / off-screen early
 //!   outs (`Dust.cs:102-158`) are assumed not to fire (the `prefix.rs`
@@ -112,6 +118,14 @@ pub(crate) struct StrikeSound {
 /// `victim` the struck NPC's index, `dmg` the pre-`DamageVar` damage the
 /// bonus adds to (`ref int dmg`), `snapping_type` 0/1/2.
 ///
+/// This is the player-targeter entry (`Player.cs:44783`): C#
+/// `targeter is Projectile` (`:46452`) is false there, so
+/// `projectile == null` and the scan skips no NPC for local immunity. The
+/// PVE sites pass a Projectile as the targeter
+/// (`Projectile.cs:13368/13372/13376`) and go through
+/// [`try_making_snapping_stone_strike_with_immunity`] with the slot's
+/// `localNPCImmunity` row.
+///
 /// The `owner != Main.myPlayer` half of the `:14280` gate folds into the
 /// callers (local-only hits); the cooldown half is here. The sounds the
 /// C# plays inline (the particle bodies' Item72/PyroclasticStone/
@@ -128,6 +142,30 @@ pub(crate) fn try_making_snapping_stone_strike<R: StrikeRng + ?Sized>(
     player: &mut Player,
     owner: u8,
     targeter: (f32, f32, f32, f32),
+    victim: usize,
+    dmg: &mut i32,
+    snapping_type: u8,
+    rng: &mut R,
+) {
+    try_making_snapping_stone_strike_with_immunity(
+        pool, world, npcs, player, owner, targeter, &[], victim, dmg, snapping_type, rng,
+    );
+}
+
+/// [`try_making_snapping_stone_strike`] with the targeter projectile's
+/// `localNPCImmunity` row (`Projectile.cs:46452/46461-46464`):
+/// `targeter_immunity` is the slot's row
+/// ([`ProjectilePool::local_immunity_slice`]); an empty slice is the C#
+/// `projectile == null`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn try_making_snapping_stone_strike_with_immunity<R: StrikeRng + ?Sized>(
+    pool: &mut ProjectilePool,
+    world: &World,
+    npcs: &mut [Npc],
+    player: &mut Player,
+    owner: u8,
+    targeter: (f32, f32, f32, f32),
+    targeter_immunity: &[i32],
     victim: usize,
     dmg: &mut i32,
     snapping_type: u8,
@@ -174,7 +212,7 @@ pub(crate) fn try_making_snapping_stone_strike<R: StrikeRng + ?Sized>(
     let mut struck = 0usize;
     for _ in 0..max_strikes {
         // `:14329` — FindTargetWithLineOfSight(targeter, maxRange, skip).
-        let found = find_target_skipping(world, npcs, targeter, max_range, &skip);
+        let found = find_target_skipping(world, npcs, targeter, max_range, &skip, targeter_immunity);
         let Some(idx) = found else { break };
         let (ncx, ncy) = npcs[idx].center();
         let (nw, nh) = npcs[idx].size();
@@ -277,12 +315,17 @@ pub(crate) fn try_making_snapping_stone_strike<R: StrikeRng + ?Sized>(
 /// `immune` slice is the local-immunity row, not this list (module doc).
 /// The body is the C#'s: nearest chaseable NPC inside `max_range` with a
 /// clear `Collision.CanHit` line, distance-strict (`num2 < num`).
+/// `targeter_immunity` is the targeter projectile's `localNPCImmunity`
+/// row (`:46452` `projectile != null`): an NPC with a non-zero entry is
+/// flagged false (`:46461-46464`). The player-targeter site passes an
+/// empty slice.
 fn find_target_skipping(
     world: &World,
     npcs: &[Npc],
     targeter: (f32, f32, f32, f32),
     max_range: f32,
     skip: &[usize],
+    targeter_immunity: &[i32],
 ) -> Option<usize> {
     let (x, y, w, h) = targeter;
     let center = Vec2::new(x + w * 0.5, y + h * 0.5);
@@ -294,6 +337,9 @@ fn find_target_skipping(
         }
         if !chaseable(n) {
             continue; // :46460
+        }
+        if targeter_immunity.get(i).is_some_and(|v| *v != 0) {
+            continue; // :46461-46464
         }
         let distance = center.distance(npc_center(n)); // :46467
         if distance < best && can_hit(world, x, y, w, h, n.x, n.y, n.size().0, n.size().1) {
@@ -619,6 +665,77 @@ mod tests {
         assert_eq!(p.acc_snapping_stone_cooldown, 360, "the setter (:14311-14312)");
         assert_eq!(dmg, 70, "40 + 10×2 missed slots, ×1 ranged (:14364-14369)");
         assert!(pool.slots().iter().all(|s| !s.active), "no extra target → no spawn");
+    }
+
+    /// F614 c2312 — the extra-target scan honours the targeter projectile's
+    /// `localNPCImmunity` row: C# `FindTargetWithLineOfSight` nulls
+    /// `projectile` when `targeter` is not a Projectile (`:46452`) and
+    /// clears `flag` when `projectile.localNPCImmunity[i] != 0`
+    /// (`:46461-46464`). The PVE sites pass `this` (the firing Projectile,
+    /// `:13368/13372/13376`), so their slot's row rides the immunity
+    /// entry; the melee site passes the Player (`Player.cs:44783`) and its
+    /// wrapper passes the empty row.
+    #[test]
+    fn f614_the_strike_scan_skips_immune_extras_for_a_projectile_targeter() {
+        let w = air();
+        // Victim (index 0, always skipped), a NEAR extra (1) and a FAR
+        // extra (2), both inside the ranged 120-px range.
+        let layout = || {
+            vec![
+                zombie(1620.0, 810.0),
+                zombie(1660.0, 810.0),
+                zombie(1700.0, 810.0),
+            ]
+        };
+        // Immune `[0, 1, 0]`: the near extra is skipped, the far one is
+        // struck; the second scan finds nothing → one miss → bonus
+        // 40 + 10 = 50.
+        let mut p = player(&w);
+        let mut npcs = layout();
+        let mut pool = ProjectilePool::new();
+        let mut rng = UnifiedRandom::new(7);
+        let mut dmg = 10;
+        let hitbox = (p.x, p.y, p.width, p.height);
+        try_making_snapping_stone_strike_with_immunity(
+            &mut pool, &w, &mut npcs, &mut p, 0,
+            hitbox, &[0, 1, 0], 0, &mut dmg, 0, &mut rng,
+        );
+        let spawned: Vec<_> = pool.slots().iter().filter(|s| s.active).collect();
+        assert_eq!(spawned.len(), 1, "only the non-immune far extra (:46461-46464)");
+        assert_eq!(spawned[0].kind, SNAPPING_STONE_EFFECT);
+        let (fx, fy) = npcs[2].center();
+        assert_eq!(spawned[0].pos, Vec2::new(fx - 5.0, fy - 5.0), "at the FAR NPC (:14335)");
+        assert_eq!(dmg, 60, "10 + (40 + 10×1 missed) (:14364-14369)");
+        // Control `[0, 0, 0]`: the near extra wins the first scan, the far
+        // one the second → two strikes, bonus 40.
+        let mut p = player(&w);
+        let mut npcs = layout();
+        let mut pool = ProjectilePool::new();
+        let mut rng = UnifiedRandom::new(7);
+        let mut dmg = 10;
+        try_making_snapping_stone_strike_with_immunity(
+            &mut pool, &w, &mut npcs, &mut p, 0,
+            hitbox, &[0, 0, 0], 0, &mut dmg, 0, &mut rng,
+        );
+        let spawned: Vec<_> = pool.slots().iter().filter(|s| s.active).collect();
+        assert_eq!(spawned.len(), 2, "both extras struck");
+        let (nx, ny) = npcs[1].center();
+        assert_eq!(spawned[0].pos, Vec2::new(nx - 5.0, ny - 5.0), "nearest first (:46467-46471)");
+        assert_eq!(spawned[1].pos, Vec2::new(fx - 5.0, fy - 5.0), "then the far extra (:14356)");
+        assert_eq!(dmg, 50, "10 + 40 (:14364-14369)");
+        // All extras immune `[0, 1, 1]`: no extra target → both slots miss
+        // → the full bonus 40 + 10×2 = 60.
+        let mut p = player(&w);
+        let mut npcs = layout();
+        let mut pool = ProjectilePool::new();
+        let mut rng = UnifiedRandom::new(7);
+        let mut dmg = 10;
+        try_making_snapping_stone_strike_with_immunity(
+            &mut pool, &w, &mut npcs, &mut p, 0,
+            hitbox, &[0, 1, 1], 0, &mut dmg, 0, &mut rng,
+        );
+        assert!(pool.slots().iter().all(|s| !s.active), "all extras immune → no spawn");
+        assert_eq!(dmg, 70, "10 + (40 + 10×2) (:14364-14369)");
     }
 
     /// The melee strike's class flip + Hellfire: an extra target in range
