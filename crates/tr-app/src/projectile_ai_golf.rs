@@ -85,6 +85,17 @@
 //! - the dust/gore bodies, the chat colour's byte-255 alpha, the
 //!   `Main.blockMouse`/`mouseInterface` UI flags (`:52513-52514`) — no
 //!   ported layers; the cancel's item-timer writes DO land.
+//! - the tee placement ordering (F416 c1935): C#
+//!   `AI_150_GolfClubHelper` calls
+//!   `player.TryPlacingAGolfBallNearANearbyTee(...)` synchronously at
+//!   `Projectile.cs:53342-53345`, BEFORE the release scan (`:53346-53379`),
+//!   so a ball placed on the tee can be struck that same tick. The arm
+//!   here cannot borrow the pool/world/inventory, so it only queues
+//!   [`GolfClubTick::wants_tee_place`] and the world-sim pass drains
+//!   `GolfEffect::TeePlace` after `update` — the fresh tee ball joins the
+//!   pool one pass later and is not seen by this tick's strike scan.
+//!   Resolving it in order needs a pool/world/inventory seam at the
+//!   `projectile.rs` call site.
 
 use glam::Vec2;
 use tr_core::ball::{BallBody, BallState};
@@ -232,14 +243,15 @@ pub(crate) fn ai_golf_ball(
     p.pos = body.position;
     p.vel = body.velocity;
     p.local_ai[0] = angular;
-    // `:20348-20355` — Resting zeroes the damage; the client netUpdate on
-    // the state CHANGE is the `netMode == 1` arm (single-player port: the
-    // flag write is kept, the send cadence is the pool's).
+    // `Projectile.cs:20369-20376` — Resting zeroes the damage; the
+    // `netUpdate` write on the state CHANGE is gated on
+    // `Main.netMode == 1 && owner == Main.myPlayer && localAI[1] !=
+    // (float)ballStepResult.State`. The port simulates single-player
+    // (`Main.netMode == 0`), so that gate folds false and the flag write is
+    // omitted (F416 c1934); the client-only arm would need a net-mode input
+    // threaded into `GolfContext` / `ai_golf_ball`.
     if result.state == BallState::Resting {
         p.damage = 0;
-        if p.owner == local_owner && p.local_ai[1] != ball_state_f32(BallState::Resting) {
-            p.net_update = true;
-        }
     }
     // `:20356-20361` — the state latch, then the spin: the angular velocity
     // every tick, plus the velocity term while airborne and moving.
@@ -328,8 +340,10 @@ fn ball_state_f32(state: BallState) -> f32 {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct GolfClubTick {
     /// `TryPlacingAGolfBallNearANearbyTee(player.Center)`
-    /// (`Projectile.cs:52442-52445`) — the pool resolves it (it needs the
-    /// player + the inventory + the pool itself).
+    /// (`Projectile.cs:53342-53345`) — the pool resolves it (it needs the
+    /// player + the inventory + the pool itself). C# calls it synchronously
+    /// BEFORE the release scan (`:53346-53379`); here it is only requested
+    /// and drained after `update` (F416 c1935, module doc).
     pub wants_tee_place: bool,
     /// The struck balls, in the C#'s scan order: `(slot, velocity,
     /// rough_land_resistance)` — the pool applies `HitGolfBall`'s
@@ -431,6 +445,12 @@ pub(crate) fn ai_golf_club_helper(
             }
         }
     }
+    // `Projectile.cs:53342-53345` — `if (!flag && owner == Main.myPlayer &&
+    // ai[0] == 0f) player.TryPlacingAGolfBallNearANearbyTee(Main.player
+    // [owner].Center);` The arm cannot spawn synchronously here (no pool /
+    // world / inventory handle), so the placement is queued for the
+    // world-sim pass after `update`: the fresh tee ball is not in `slots`
+    // for the `:53346-53379` release scan below (F416 c1935, module doc).
     if !near_ball && p.owner == local_owner && p.ai[0] == 0.0 {
         tick.wants_tee_place = true;
     }
@@ -893,10 +913,16 @@ pub(crate) fn put_ball_in_cup(
             ai1: ball.ai[1],
             local_ai1: ball.local_ai[1],
         };
-        // `Main.gameTimeCache.TotalGameTime.TotalSeconds` — the port has
-        // no monotonic game-time clock at this seam; 0.0 keeps the
-        // recorded-time field written (the 2 s camera window is the
-        // unported consumer, `GolfState.cs:63`).
+        // `GolfState.cs:136-143` — `RecordBallInfo` stamps
+        // `_lastRecordedBallTime = Main.gameTimeCache.TotalGameTime.TotalSeconds`.
+        // The port has no game-time clock at this seam (`Main.gameTimeCache`
+        // — `Main.cs:423`, `:17106` — is unported), so the recorded time is
+        // the explicit 0.0 fold (F416 c1936). The only consumer is
+        // `GolfState.TryGetCameraTrackingPosition` (`GolfState.cs:60`:
+        // `_lastRecordedBallTime + 2.0 >= Main.gameTimeCache.TotalGameTime
+        // .TotalSeconds`, ported as `GolfState::try_get_camera_tracking_position`);
+        // it is not wired into the app yet. Threading the real seconds
+        // needs the clock in `GolfContext` + `projectile.rs`'s call site.
         golf_state.record_ball_info(&snap, Some(&snap), local_owner as i32, 0.0);
         golf_state.land_ball(&snap);
         let score = golf_state.get_golf_ball_score(&snap);
@@ -1169,11 +1195,17 @@ mod tests {
         let mut p = ball(GOLF_BALL, 500.0, 1592.9);
         p.vel = Vec2::new(0.0, -0.1);
         p.damage = 10;
+        // The previous latch was Moving: the state change is the exact
+        // condition C# gates on `Main.netMode == 1` (`Projectile.cs:20372`).
+        p.local_ai[1] = 1.0;
         let mats = default_materials();
         let mut rng = UnifiedRandom::new(0);
         let _ = ai_golf_ball(&mut p, &w, &mats, 0, &mut rng);
         assert_eq!(p.damage, 0, "Resting zeroes the damage");
         assert_eq!(p.local_ai[1], 0.0, "the Resting latch");
+        // F416 c1934 — single-player `Main.netMode == 0` folds the
+        // client-only `netUpdate` write false (`:20372-20375`).
+        assert!(!p.net_update, "no netUpdate in netMode 0");
     }
 
     /// `GolfHelper.cs:434-457` — the strike writes: timeLeft 18000, the
@@ -1311,6 +1343,124 @@ mod tests {
         cull_extra_golf_balls(&mut pool, 0, GOLF_BALL, 5);
         assert!(pool.slots()[s2].active);
         assert_eq!(pool.slots().iter().filter(|q| q.active).count(), 11);
+    }
+
+    /// F416 c1935 — `Projectile.cs:53342-53345`: the tee request fires only
+    /// when the 500×500 nearby-ball scan finds no active local-owned golf
+    /// ball, the helper is local-owned and `ai[0] == 0`. The placement
+    /// itself is queued (`wants_tee_place`) and drained after the pass, so
+    /// the fresh tee ball is not seen by this tick's release scan.
+    #[test]
+    fn the_tee_request_fires_only_without_a_nearby_owned_ball() {
+        let player = GolfClubPlayer {
+            active: true,
+            center: Vec2::new(500.0, 521.0),
+            bottom: Vec2::new(500.0, 542.0),
+            direction: 1,
+            channel: true,
+            use_animation: 12,
+            held_item_type: 4039,
+            mounted_center: Vec2::new(500.0, 521.0),
+            item_rotation: 0.0,
+        };
+        let mut rng = UnifiedRandom::new(0);
+        let mut helper = ball(GOLF_CLUB_HELPER, 500.0, 500.0);
+        let tick = ai_golf_club_helper(
+            &mut helper,
+            &[],
+            player,
+            Vec2::new(500.0, 500.0),
+            false,
+            false,
+            0,
+            &mut rng,
+        );
+        assert!(tick.wants_tee_place, "empty 500x500 scan queues the tee request");
+
+        // A nearby active local-owned golf ball suppresses the request.
+        let near = ball(GOLF_BALL, 506.5, 536.5);
+        let slots = vec![near];
+        let mut helper = ball(GOLF_CLUB_HELPER, 500.0, 500.0);
+        let tick = ai_golf_club_helper(
+            &mut helper,
+            &slots,
+            player,
+            Vec2::new(500.0, 500.0),
+            false,
+            false,
+            0,
+            &mut rng,
+        );
+        assert!(!tick.wants_tee_place, "a nearby owned ball suppresses the request");
+
+        // A foreign-owned helper never requests (owner == Main.myPlayer gate).
+        let mut foreign = ball(GOLF_CLUB_HELPER, 500.0, 500.0);
+        foreign.owner = 1;
+        let tick = ai_golf_club_helper(
+            &mut foreign,
+            &[],
+            player,
+            Vec2::new(500.0, 500.0),
+            false,
+            false,
+            0,
+            &mut rng,
+        );
+        assert!(!tick.wants_tee_place, "the local-owner gate refuses a foreign helper");
+
+        // `ai[0] != 0` (the follow-through) skips the tee block.
+        let mut swung = ball(GOLF_CLUB_HELPER, 500.0, 500.0);
+        swung.ai[0] = 1.0;
+        let tick = ai_golf_club_helper(
+            &mut swung,
+            &[],
+            player,
+            Vec2::new(500.0, 500.0),
+            false,
+            false,
+            0,
+            &mut rng,
+        );
+        assert!(!tick.wants_tee_place, "only the charge tail (ai[0] == 0) requests");
+    }
+
+    /// F416 c1936 — `GolfState.RecordBallInfo` (`GolfState.cs:136-143`)
+    /// stamps `_lastRecordedBallTime = Main.gameTimeCache.TotalGameTime
+    /// .TotalSeconds`. The port threads the explicit 0.0 fold; the named
+    /// consumer `TryGetCameraTrackingPosition` (`GolfState.cs:60`) sees the
+    /// recorded centre only inside the +2.0 s window around that fold.
+    #[test]
+    fn the_cup_record_uses_the_documented_zero_time_fold() {
+        let mut state = GolfState::new();
+        let mut q = ball(GOLF_BALL, 500.0, 500.0);
+        q.ai[1] = 2.0;
+        let mats = default_materials();
+        let w = world(64, 64);
+        strike_golf_ball(&mut q, 4, Vec2::new(10.0, 0.0), 0.0, &w, &mats, &mut state);
+        // Pin the 90-tick delay WITHOUT clearing `waiting_for_ball_to_settle`
+        // (a live-ball `update` keeps the flag; `set_score_time` pins the
+        // timer, `GolfState.cs:47-50`).
+        state.set_score_time();
+        let mut score = 0;
+        let mut rng = UnifiedRandom::new(0);
+        let (text, _cue, wire) = put_ball_in_cup(
+            &mut q, 4, (31, 31), &mut state, &mut score, "Tester", 0, &mut rng,
+        );
+        assert!(text.is_some(), "the plural line prints");
+        assert_eq!(wire, Some((31, 31)));
+        assert!(!q.active);
+        // The recorded centre is the C# `_lastRecordedBallLocation`
+        // (`GolfBall.Center` = (503.5, 503.5)), time 0.0.
+        assert_eq!(
+            state.try_get_camera_tracking_position(None, 0, 1.0),
+            Some(Vec2::new(503.5, 503.5)),
+            "0.0 + 2.0 >= 1.0"
+        );
+        assert_eq!(
+            state.try_get_camera_tracking_position(None, 0, 2.5),
+            None,
+            "past the +2.0 s window of the 0.0 fold"
+        );
     }
 
     /// `GolfHelper.cs:154-214` — the explosion's draw count, pinned by a
