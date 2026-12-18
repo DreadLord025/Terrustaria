@@ -21,6 +21,26 @@ use glam::Vec2;
 use crate::app::App;
 use tr_core::{UnifiedRandom, TILE_PX};
 
+/// `Main.atmo` for the rain/thunder inputs: the
+/// `UpdateAtmosphereTransparencyToSkyColor` formula (`Main.cs:64901-64913`)
+/// plus the `if (gameMenu || netMode == 2) atmo = 1f` override
+/// (`Main.cs:64914-64917`). `netMode == 2` is the port's `NetRole::Host`
+/// role; `gameMenu` is the same `menu || front` predicate the other weather
+/// gates read (`weather.rs:75`).
+fn weather_atmo(app: &App) -> f32 {
+    let game_menu = app.menu.is_some() || app.front.is_some();
+    let is_host = matches!(app.net, crate::app::NetRole::Host(_));
+    if game_menu || is_host {
+        1.0
+    } else {
+        crate::render::sky::atmosphere_factor(
+            app.camera.y,
+            app.world.world_surface,
+            app.world.width,
+        )
+    }
+}
+
 /// Rain runs on its own 60 Hz accumulator; drops are simulated at the original
 /// per-tick velocity regardless of frame rate. The visual ramps scale by
 /// `max(1, day_rate)` (`Main.cs:61902-61906`).
@@ -41,11 +61,7 @@ pub(crate) fn update_rain(app: &mut App, dt: f32, screen: Vec2) {
             .as_ref()
             .map_or(Vec2::ZERO, |p| Vec2::new(p.vx, p.vy)),
         shimmer_alpha: app.scene_state.shimmer_alpha,
-        atmo: crate::render::sky::atmosphere_factor(
-            app.camera.y,
-            app.world.world_surface,
-            app.world.width,
-        ),
+        atmo: weather_atmo(app),
         snow_tile_count: app.scene_metrics.snow_tile_count,
         // The skyblock low-tiles flag (`WorldGen.Skyblock.lowTiles` — the
         // `SnowTileThreshold` arm, g67 `f8c4b659` fold).
@@ -101,11 +117,7 @@ fn thunder_inputs(app: &App) -> crate::rain::ThunderInputs {
         storming: app.wind.storming,
         wind_target: app.wind.speed_target,
         max_raining: app.rain.max_raining(),
-        atmo: crate::render::sky::atmosphere_factor(
-            app.camera.y,
-            app.world.world_surface,
-            app.world.width,
-        ),
+        atmo: weather_atmo(app),
         above_rock_layer: (app.scene_metrics.tile_center.1 as f64) < app.world.rock_layer,
         graveyard_intensity: app.scene_state.graveyard_visual_intensity,
         shimmer_alpha: app.scene_state.shimmer_alpha,
@@ -196,6 +208,19 @@ fn thunder_chain_runs(is_host: bool, day_rate: i32) -> bool {
 #[inline]
 fn star_fall_allowed(any_secret_seed: bool, star_game: bool) -> bool {
     !any_secret_seed || star_game
+}
+
+/// `LanternNight.UpdateTime`'s sky edge (`LanternNight.cs:133-150`): on the
+/// edge a non-host (`netMode != 2`) activates/deactivates the local
+/// `LanternSky` (`Some(up)`); a host sends `NetMessage.SendData(7)` instead
+/// (counted by the caller) and leaves its sky alone (`None`).
+#[inline]
+fn lantern_sky_edge(is_host: bool, edge: Option<bool>) -> Option<bool> {
+    if is_host {
+        None
+    } else {
+        edge
+    }
 }
 
 /// The `Main.time` value the clock will hold after `time_phase` runs this
@@ -508,6 +533,14 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
     // [`weather_day_rate`]: the slime clock, `Rain::update_time` and every
     // `27000/dayRate` roll below read `Main.dayRate` (0 under FreezeTime).
     let day_rate = weather_day_rate(app);
+    // `App::world_difficulty()` (`Main.Difficulty`, `Main.cs:2901-2923`): the
+    // travel-shop expert gate (`Chest.cs:1295-1298`) reads the live difficulty
+    // including the Journey override, so capture it before the field borrows.
+    let travel_difficulty = app.world_difficulty();
+    // `NetMessage.SendData(7)` re-pushes raised inside the tick (slime-rain
+    // start/stop, the maxRaining change, the party farewell, the LanternNight
+    // edge) — emitted after the destructured field borrows end.
+    let mut world_repushes = 0u32;
     {
         let App {
             world,
@@ -542,9 +575,14 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 world.slime_rain_time -= day_rate as f64;
                 if world.slime_rain_time <= 0.0 {
                     // The expiry's `StopSlimeRain` runs inside
-                    // `Main.UpdateTime`'s slime clock (`Main.cs:64853`) —
-                    // the `UpdateTime` stream.
+                    // `Main.UpdateTime`'s slime clock (`Main.cs:66689`) —
+                    // the `UpdateTime` stream. On a host the C# `StopSlimeRain`
+                    // sends `NetMessage.SendData(7)` (`Main.cs:66651-66655`).
+                    let was_up = world.slime_rain;
                     stop_slime_rain(world, app.rngs.stream(crate::app::RngKey::UpdateTime));
+                    if was_up && !world.slime_rain && is_host {
+                        world_repushes += 1;
+                    }
                 }
             } else if world.slime_rain_time < 0.0 {
                 world.slime_rain_time += day_rate as f64;
@@ -714,13 +752,15 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         );
         // `:213`: the `SendData(7)` after the farewell broadcast — the port's
         // host-only re-push (`App::net_world_repush`) broadcasts the live
-        // `WorldInfo` header to the host's peers.
+        // `WorldInfo` header to the host's peers. Collected as a count and
+        // emitted after the destructured field borrows (`app.net_world_repush`
+        // takes `&self`, so it cannot run while `world`/`rain`/… are borrowed).
         if not_client
             && celebrating_before > 0
             && app.world_events.celebrating_npcs.is_empty()
             && !manual_party
         {
-            app.net_world_repush();
+            world_repushes += 1;
         }
         // `LanternNight.UpdateTime`'s persistence gate: the lanterns ride
         // the night (`LanternsCanPersist` = `!dayTime && LanternsCanStart()`,
@@ -766,8 +806,13 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         // `SkyManager.Activate/Deactivate("Lantern")`; the port drives the
         // sky's own activate/deactivate. The activate reads the live view
         // band (`Main.screenPosition.Y`/`screenHeight`, `LanternSky.cs:93`).
+        // A host (`netMode == 2`) does NOT drive its local sky — it sends
+        // `NetMessage.SendData(7)` instead (`LanternNight.cs:135-149`).
         let (_sw, sh) = (scr_w, scr_h);
-        match lantern_edge {
+        if is_host && lantern_edge.is_some() {
+            world_repushes += 1;
+        }
+        match lantern_sky_edge(is_host, lantern_edge) {
             Some(true) => app.lantern_sky.activate(
                 world.width,
                 world.height,
@@ -827,11 +872,16 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 day_rate,
                 app.rngs.stream(crate::app::RngKey::UpdateTime),
             ) {
-                start_slime_rain(
+                let started = start_slime_rain(
                     world,
                     rain.is_raining(),
                     app.rngs.stream(crate::app::RngKey::UpdateTime),
                 );
+                // `Main.cs:66615-66619`: `StartSlimeRain`'s non-SP announce arm
+                // sends `NetMessage.SendData(7)` on a host (`netMode == 2`).
+                if started && is_host {
+                    world_repushes += 1;
+                }
             }
         }
         // (5b) `Main.cs:64966`: `Sandstorm.UpdateTime` — the LAST of the event
@@ -843,11 +893,16 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         if scene_state.forced_severity.is_none() {
             // W4-c40: the hardMode start-delay denominator
             // (`Sandstorm.cs:58-59`) reads the live world flag.
-            sandstorm.update_time(
+            // `Sandstorm.cs:34`: `if (Main.netMode != 1) { ... }` — a client
+            // skips the whole state machine and its `Main.rand` draws, only
+            // `UpdateSeverity()` (`:76`) runs (`tr-core scene.rs
+            // update_time_for_net`; F134 c3138 caller wiring).
+            sandstorm.update_time_for_net(
                 day_rate,
                 app.rngs.stream(crate::app::RngKey::UpdateTime),
                 wind.speed_current,
                 world.hard_mode,
+                !not_client,
             );
         }
         // `Main.UpdateSlimeRainWarning` (`Main.cs:67345-67363`'s body, called
@@ -898,6 +953,7 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                         app.rngs.stream(crate::app::RngKey::UpdateTime),
                         app.player.as_ref(),
                         &mut app.chat,
+                        travel_difficulty,
                     );
                 }
             }
@@ -985,10 +1041,15 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         && night_pre
         && crossed_boundary(app.world.time, post, 16200.0)
         && night_raining;
-    // W4-g52 audit — the maxRaining-change `SendData(7)` (`Main.cs:64954-64957`,
+    // W4-g52 audit — the maxRaining-change `SendData(7)` (`Main.cs:66789-66796`,
     // `netMode == 2`): one header re-push per changed tick batch (after the
-    // destructured `world` borrow's last read above).
+    // destructured `world` borrow's last read above). The slime-rain
+    // start/stop, party-farewell and LanternNight-edge pushes share the same
+    // host-only path (`App::net_world_repush`; SP/client is a no-op).
     if max_raining_changed {
+        world_repushes += 1;
+    }
+    for _ in 0..world_repushes {
         app.net_world_repush();
     }
     if crossed {
@@ -1420,9 +1481,22 @@ fn player_overlaps_safe_box(
     px < bx + bw && bx < px + pw && py < by + bh && by < py + ph
 }
 
+/// `WorldGen.cs:5269`'s floor test of `SpawnTravelNPC`'s surface scan:
+/// `!Main.tile[num7, num8].nactive() || !Main.tileSolid[type]` continues the
+/// walk. `nactive()` is `active() && !inActive` (`Tile.cs:240-246`), so an
+/// actuated tile is not a standable floor (the roofline walks at
+/// `WorldGen.cs:5061`/`:5435` read the same predicate).
+fn travel_floor_solid(world: &tr_core::World, x: i32, y: i32) -> bool {
+    world.tile(x, y).is_some_and(|t| {
+        t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind)
+    })
+}
+
 /// `WorldGen.SpawnTravelNPC` (`WorldGen.cs:5251-5407`): the merchant's
 /// arrival — the gates, the stock regeneration, the home pick and the
-/// surface scan.
+/// surface scan. `difficulty` is the live `Main.Difficulty`
+/// (`App::world_difficulty`), the `Main.expertMode` input of the stock's
+/// `Chest.cs:1295-1298` roll.
 pub(crate) fn spawn_travel_npc(
     world: &mut tr_core::World,
     npcs: &mut Vec<crate::npc::Npc>,
@@ -1430,6 +1504,7 @@ pub(crate) fn spawn_travel_npc(
     rng: &mut UnifiedRandom,
     player: Option<&crate::player::Player>,
     chat: &mut crate::chat::ChatMonitor,
+    difficulty: f32,
 ) {
     // `:5253-5256`'s gates: the eclipse, the daylight, and an invasion that
     // has actually started (`invasionDelay == 0 && invasionSize > 0`).
@@ -1450,9 +1525,13 @@ pub(crate) fn spawn_travel_npc(
         return;
     }
     // `:5264-5265`: the stock roll + the shop sync (the port has no network
-    // layer for it — the World's array rides the same tick).
+    // layer for it — the World's array rides the same tick). The expert roll
+    // (`Chest.cs:1295-1298`) reads `Main.expertMode` = `Main.Difficulty >= 2`
+    // (`Main.cs:2899`), which the caller resolves from the live App
+    // (`App::world_difficulty`, including the Journey override).
     let luck = player.map_or(0.0, |p| p.luck());
-    world.travel_shop = crate::shop::setup_travel_shop(world, luck, rng);
+    world.travel_shop =
+        crate::shop::setup_travel_shop_with_difficulty(world, difficulty, luck, rng);
     // `:5267-5279` (`WorldGen.cs:5181`): the anchored homes of the resident
     // town NPCs (the port carries the home on `Npc.home`) —
     // `nPC.townNPC && nPC.type != 37 && !nPC.homeless`: the Old Man (37) is
@@ -1497,11 +1576,6 @@ pub(crate) fn spawn_travel_npc(
     // three cells above are each `!active || !tileSolid || tileSolidTop`.
     // The branch's inline `solid(x, y-1..3)` OR-chain was inverted; reuse the
     // already-correct `town_spawn::roofline_span` (zero draws).
-    let solid = |x: i32, y: i32| {
-        world
-            .tile(x, y)
-            .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
-    };
     let (min_x, max_x) = crate::town_spawn::roofline_span(world, best_x, best_y);
     // `:5319-5335`: the 30-attempt pick inside that span — the first 20
     // attempts reject the ±1 band around the home tile, the last 10 accept
@@ -1545,7 +1619,7 @@ pub(crate) fn spawn_travel_npc(
                 let mut y = top;
                 while y < bottom {
                     spawn_y = y;
-                    if !solid(cand_x, y) {
+                    if !travel_floor_solid(world, cand_x, y) {
                         y += 1;
                         continue;
                     }
@@ -1700,7 +1774,10 @@ mod tests {
     /// (`Main.cs:64966`, after the slime roll): the `Next(18000)` severity
     /// gate and, on a hit, `ChangeSeverityIntentions`' tail. scene_1509 moved
     /// the sandstorm onto the shared stream, so every tick consumes this
-    /// baseline between the slime roll and the travel roll. A fresh sandstorm
+    /// baseline between the slime roll and the travel roll. A client skips
+    /// the whole state machine and its draws (`Sandstorm.cs:34`
+    /// `if (Main.netMode != 1)`; `update_time_for_net(..., is_client)`), so
+    /// the twin is a non-client baseline only. A fresh sandstorm
     /// is exact for these fixtures — none lets a storm run
     /// (`windSpeedCurrent` stays below `HasSufficientWind`'s 0.6).
     fn twin_sandstorm(app: &App, twin: &mut UnifiedRandom) {
@@ -1929,6 +2006,7 @@ mod tests {
         app.npcs.push(first);
         app.npcs.push(second);
         let mut rng = UnifiedRandom::new(12345);
+        let difficulty = app.world_difficulty();
         super::spawn_travel_npc(
             &mut app.world,
             &mut app.npcs,
@@ -1936,6 +2014,7 @@ mod tests {
             &mut rng,
             app.player.as_ref(),
             &mut app.chat,
+            difficulty,
         );
         assert!(
             app.npcs
@@ -1984,6 +2063,7 @@ mod tests {
         );
         // A second call is the vanilla's 368-alive early return.
         let count = app.npcs.len();
+        let difficulty = app.world_difficulty();
         super::spawn_travel_npc(
             &mut app.world,
             &mut app.npcs,
@@ -1991,6 +2071,7 @@ mod tests {
             &mut rng,
             app.player.as_ref(),
             &mut app.chat,
+            difficulty,
         );
         assert_eq!(app.npcs.len(), count, "no second merchant");
     }
@@ -2041,6 +2122,7 @@ mod tests {
         app.world.eclipse = true;
         let stock_before = app.world.travel_shop;
         let mut rng = UnifiedRandom::new(12345);
+        let difficulty = app.world_difficulty();
         super::spawn_travel_npc(
             &mut app.world,
             &mut app.npcs,
@@ -2048,6 +2130,7 @@ mod tests {
             &mut rng,
             app.player.as_ref(),
             &mut app.chat,
+            difficulty,
         );
         assert!(
             !app.npcs
@@ -2059,6 +2142,7 @@ mod tests {
         // The same fixture with the eclipse clear: he arrives (the gate is
         // the ONLY thing that changed).
         app.world.eclipse = false;
+        let difficulty = app.world_difficulty();
         super::spawn_travel_npc(
             &mut app.world,
             &mut app.npcs,
@@ -2066,6 +2150,7 @@ mod tests {
             &mut rng,
             app.player.as_ref(),
             &mut app.chat,
+            difficulty,
         );
         assert!(
             app.npcs
@@ -3526,6 +3611,11 @@ mod tests {
     /// LIVE — and the `:64890` arm never runs while raining); a live
     /// `slimeRain` closes the rain START arms in turn (`:64890`'s first
     /// term). The two events are mutually exclusive through the ladder.
+    /// a14-188: the start-arm roll (`rand.Next((int)(num2 * 5.75))`,
+    /// `Main.cs:66749`) draws from the named `UpdateTime` stream
+    /// (`SwapRandom("UpdateTime")`, `Main.cs:18075-18077`), NOT from Rain's
+    /// private splitmix — the fire seed is installed on
+    /// `RngKey::UpdateTime`, where `Next(496800)` is evaluated.
     #[test]
     fn the_f39_rain_and_slime_rain_are_mutually_exclusive() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -3544,23 +3634,49 @@ mod tests {
             update_world_tick(&mut app, STEP);
         }
         assert!(!app.world.slime_rain, "the live rain blocks the slime roll");
-        // The reverse: a live slime rain closes the rain start arms — a
-        // fire-seeded Rain stream stays put (`:64890`'s !slimeRain term).
-        let fire = (1..8_000_000u64)
-            .find(|&s| {
-                let mut r = (s ^ 0x2545_F491_4F6C_DD1D).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-                r = r.wrapping_add(0x9E37_79B9_7F4A_7C15);
-                let mut z = r;
-                z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-                z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-                (z ^ (z >> 31)) % 496_800 == 0
-            })
-            .expect("a fire seed exists");
-        app.rain = Rain::with_forced(fire, None, false);
+        // The reverse: a live slime rain closes the rain start arms
+        // (`:64890`'s `!Main.slimeRain` term). The fire seed's FIRST draw on
+        // the named `UpdateTime` stream is a ×5.75 hit (`Next((int)(86400 *
+        // 5.75)) == 0` at dayRate 1), so on a dry, slime-free tick it starts
+        // the rain.
+        let fire = 224_892i32;
+        assert_eq!(
+            UnifiedRandom::new(fire).next_max(496_800),
+            0,
+            "the fire seed hits the start-arm bound on its first UpdateTime draw"
+        );
+        // Positive control: the same seed starts the rain when the gate is
+        // open — proves the witness below is not vacuous (a14-188).
+        {
+            let mut open = flow_app(None, vec![], vec![]);
+            open.world.world_surface = 200.0;
+            open.world.day_time = true;
+            open.world.time = 1000.0;
+            let mut player = crate::player::Player::spawn(&open.world);
+            player.max_hp = 200;
+            open.player = Some(player);
+            *open.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(fire);
+            open.rain = Rain::with_forced(9, None, false);
+            update_world_tick(&mut open, STEP);
+            assert!(open.rain.is_raining(), "the fire seed fires the start arm");
+        }
+        // The gate: with `Main.slimeRain` up the same seed starts nothing.
+        // Rain stays on its own drop-stream splitmix — `Rain::with_forced(9,
+        // None, false)` as before; the `UpdateTime` stream holds the fire.
+        *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(fire);
+        app.rain = Rain::with_forced(9, None, false);
         app.world.slime_rain = true;
         app.world.slime_rain_time = 40_000.0;
         update_world_tick(&mut app, STEP);
-        assert!(!app.rain.is_raining(), "the live slime rain blocks the start arms");
+        assert!(
+            !app.rain.is_raining(),
+            "the live slime rain blocks the start arms"
+        );
+        assert_ne!(
+            *app.rngs.stream(crate::app::RngKey::UpdateTime),
+            UnifiedRandom::new(fire),
+            "the tick still consumed its non-start-arm UpdateTime draws"
+        );
     }
 
     /// S1-E-37: `Main.UpdateSlimeRainWarning` (`Main.cs:65504-65522`) — the
@@ -3986,6 +4102,7 @@ mod tests {
         old.home = Some((4, 4));
         app.npcs.push(old);
         let mut rng = UnifiedRandom::new(12345);
+        let difficulty = app.world_difficulty();
         super::spawn_travel_npc(
             &mut app.world,
             &mut app.npcs,
@@ -3993,6 +4110,7 @@ mod tests {
             &mut rng,
             app.player.as_ref(),
             &mut app.chat,
+            difficulty,
         );
         assert!(
             app.npcs
@@ -4030,9 +4148,11 @@ mod tests {
         // `Main.cs:67331-67342` on a client: the flag clears, `dropMeteor`
         // returns false at `WorldGen.cs:6188-6191` before any RNG, and the
         // failed-pick `Next(3) == 0` (`:67338`) still draws; a hit runs
-        // `StartMeteorShower`'s `Next(650, 751)`.
+        // `StartMeteorShower`'s `Next(650, 751)`. The client also skips
+        // `Sandstorm.UpdateTime`'s state machine/RNG (`Sandstorm.cs:34`
+        // `if (Main.netMode != 1)`, wired through `update_time_for_net`), so
+        // the stream holds only the meteor draws.
         let mut twin = UnifiedRandom::new(client.world.seed as i32);
-        twin_sandstorm(&client, &mut twin);
         if twin.next_max(3) == 0 {
             let _ = twin.next_range(650, 751);
         }
@@ -4048,7 +4168,118 @@ mod tests {
         assert_eq!(
             *client.rngs.stream(crate::app::RngKey::UpdateTime),
             twin,
-            "the client consumed only the failed-pick Next(3) and the shower arm"
+            "the client consumed only the failed-pick Next(3) and the shower arm (no sandstorm draw on netMode 1)"
         );
+    }
+
+    // --- AUDIT3 F248: atmo override, host SendData(7) repushes + lantern
+    // sky non-host gate, nactive floor scan, UpdateTime start-arm seed. ---
+
+    /// c2912 — `Main.cs:64914-64917`: after the clamp,
+    /// `if (gameMenu || netMode == 2) atmo = 1f;` overrides the formula.
+    #[test]
+    fn c2912_weather_atmo_override_in_menu_and_on_host() {
+        let mut sp = flow_app(None, vec![], vec![]);
+        sp.camera.y = 0.0;
+        sp.world.world_surface = 300.0;
+        assert_eq!(
+            crate::render::sky::atmosphere_factor(
+                sp.camera.y,
+                sp.world.world_surface,
+                sp.world.width
+            ),
+            0.0,
+            "the bare formula bottoms out at 0"
+        );
+        assert_eq!(super::weather_atmo(&sp), 0.0, "in-world SP keeps the formula");
+        // gameMenu overrides to 1.
+        sp.menu = Some(crate::menu::Menu::new(sp.settings.clone(), "p".into()));
+        assert_eq!(super::weather_atmo(&sp), 1.0, "gameMenu forces atmo = 1");
+        // Host (`netMode == 2`) overrides to 1 with no menu.
+        let mut host = host_role_app();
+        host.camera.y = 0.0;
+        host.world.world_surface = 300.0;
+        assert_eq!(super::weather_atmo(&host), 1.0, "host forces atmo = 1");
+    }
+
+    /// c2919 — `LanternNight.cs:133-150`: the sky edge runs on
+    /// `netMode != 2`; a host sends `NetMessage.SendData(7)` instead
+    /// (`:146-149`), and `StartSlimeRain`/`StopSlimeRain` send it on the
+    /// non-SP announce arm (`Main.cs:66615-66619`/`:66651-66655`).
+    #[test]
+    fn c2919_host_slime_start_stop_and_lantern_edge_repush_paths() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        assert_eq!(super::lantern_sky_edge(true, Some(true)), None, "host skips the sky");
+        assert_eq!(super::lantern_sky_edge(true, Some(false)), None);
+        assert_eq!(super::lantern_sky_edge(true, None), None);
+        assert_eq!(super::lantern_sky_edge(false, Some(true)), Some(true), "SP activates");
+        assert_eq!(super::lantern_sky_edge(false, Some(false)), Some(false), "SP deactivates");
+        assert_eq!(super::lantern_sky_edge(false, None), None);
+
+        let mut host = host_role_app();
+        host.world.world_surface = 200.0;
+        host.world.day_time = true;
+        host.world.time = 1000.0;
+        host.world.downed_slime_king = true;
+        let mut player = crate::player::Player::spawn(&host.world);
+        player.max_hp = 200;
+        player.stat_defense = 10;
+        host.player = Some(player);
+        // Seed 224892's first `UpdateTime` draw hits `Next(450000) == 0`
+        // (the morning roll); a calm rain scheduler consumes nothing.
+        assert_eq!(UnifiedRandom::new(224_892).next_max(450_000), 0);
+        *host.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(224_892);
+        host.rain = Rain::with_forced(9, None, true);
+        update_world_tick(&mut host, STEP);
+        assert!(host.world.slime_rain, "the host started the slime rain");
+        assert_eq!(
+            host.world.slime_warning_time,
+            super::SLIME_WARNING_DELAY - 1,
+            "the announce arm armed the 420-tick warning; the same tick's \
+             UpdateSlimeRainWarning decrements it to 419 (`Main.cs:66842-66845`)"
+        );
+        // Expire the clock next tick → `StopSlimeRain`'s host re-push path.
+        host.world.slime_rain_time = 0.5;
+        update_world_tick(&mut host, STEP);
+        assert!(!host.world.slime_rain, "the host stopped the slime rain");
+        assert_eq!(
+            host.world.slime_warning_time,
+            super::SLIME_WARNING_DELAY - 1,
+            "StopSlimeRain re-armed the warning on the host (420 → 419 in the same tick)"
+        );
+        // Lantern edge on the host: the edge is consumed without a local sky
+        // flip, and the host counts a header re-push.
+        host.world_events.manual_lanterns = true;
+        update_world_tick(&mut host, STEP);
+        // `_wasLanternNight = LanternsUp` (`LanternNight.cs:151`): a follow-up
+        // `UpdateTime` with the same lantern state is edge-free.
+        assert_eq!(
+            crate::world_events::update_time_lanterns(&mut host.world_events, true),
+            None,
+            "the host tick consumed the lantern edge (`_wasLanternNight` latched)"
+        );
+    }
+
+    /// c2922 — `WorldGen.cs:5269`: `!Main.tile[x, y].nactive() ||
+    /// !Main.tileSolid[type]` continues the surface scan; `nactive()` is
+    /// `active() && !inActive` (`Tile.cs:240-246`), so an actuated tile is
+    /// not a standable floor.
+    #[test]
+    fn c2922_travel_floor_scan_uses_nactive() {
+        let mut w = tr_core::World::new("t".into(), 16, 16);
+        let i = w.index(4, 4);
+        w.tiles[i] = tr_core::Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        assert!(super::travel_floor_solid(&w, 4, 4), "an active solid tile is floor");
+        w.tiles[i].flags |= tr_core::tile::FLAG_INACTIVE;
+        assert!(
+            !super::travel_floor_solid(&w, 4, 4),
+            "an actuated (`inActive`) tile is not floor (`nactive() == false`)"
+        );
+        assert!(!super::travel_floor_solid(&w, 500, 500), "out of bounds is not floor");
     }
 }
