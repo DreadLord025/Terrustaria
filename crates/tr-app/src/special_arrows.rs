@@ -1,9 +1,9 @@
 //! S1-P-i17 — the special arrows' shoot/hit effects: `AI_001`'s per-type
-//! arrow arms (`Projectile.cs:54002-57798`), `StatusNPC`'s per-type debuff
-//! arms (`:11173-11725`), `Damage_PVE_Inner`'s arrow hits (`:13252-13255`),
-//! the `Kill()` death spawns (`:75212-75248` Holy Arrow star, `:76308-76341`
-//! Hellfire blast, `:76407-76429` Bee Arrow swarm) and the Chlorophyte
-//! bounce (`HandleMovement` `:18539-18561`).
+//! arrow arms (`Projectile.cs:54933-58760`), `StatusNPC`'s per-type debuff
+//! arms (`:11107-11665`), `Damage_PVE_Inner`'s arrow hits (`:13213-13216`),
+//! the `Kill()` death spawns (`:76763-76802` Holy Arrow star, `:77959-77997`
+//! Hellfire blast, `:78072-78097` Bee Arrow swarm) and the Chlorophyte
+//! bounce (`HandleMovement` `:18556-18579`).
 //!
 //! Kind set ([`ARROW_KINDS`]): 4 Unholy / 5 Jester's / 41 Hellfire / 91 Holy /
 //! 103 Cursed / 117 Bone / 120 Frost / 172 Frostburn / 225 Chlorophyte /
@@ -18,23 +18,23 @@
 //! access, wired at the dispatch).
 //!
 //! Structure mirrors `AI_001`'s own order (the ai001_b/c precedent):
-//! 1. the hook group above the counter (469's fade `:55197-55208`),
-//! 2. the `flag3` counter switch (`:55945-56041` — 5 `:55949` and 469
-//!    `:56002` REST; 1006 sets `flag4` `:56034-56036`),
+//! 1. the hook group above the counter (469's fade `:56146-56157`),
+//! 2. the `flag3` counter switch (`:56908-57004` — 5 `:56912` and 469
+//!    `:56965` REST; 1006 sets `flag4` `:56997-56999`),
 //! 3. the gravity else-if chain: 91 joins 81's 20-tick/+0.07 arm
-//!    (`:56888-56895`), 172's 17/+0.085 (`:57233-57240`), 117's
-//!    35/+0.06 (`:57241-57248` — the chain names ONLY 117; the 474
+//!    (`:57852-57859`), 172's 17/+0.085 (`:58197-58204`), 117's
+//!    35/+0.06 (`:58205-58212` — the chain names ONLY 117; the 474
 //!    falls to the generic 15/+0.1 tail), 120's 30/+0.05
-//!    (`:57249-57259`), 495's 30/+0.04 (`:57479-57489`),
-//!    the generic 15/+0.1 with the `flag4` inversion (`:57568-57579`),
-//! 4. the rotation tail (469's spriteDirection arm `:57671-57683`, the
-//!    rest the default `:57750`),
-//! 5. the `flag8` clamp (`:57753-57768` — the C#'s exact bounds: −16 only
+//!    (`:58213-58223`), 495's 30/+0.04 (`:58444-58454`),
+//!    the generic 15/+0.1 with the `flag4` inversion (`:58533-58544`),
+//! 4. the rotation tail (469's spriteDirection arm `:58636-58648`, the
+//!    rest the default `:58715`),
+//! 5. the `flag8` clamp (`:58718-58734` — the C#'s exact bounds: −16 only
 //!    for `flag4` kinds, +16 for all), then the movement stand-in.
 //!
 //! RNG: the flight body takes no rng parameter, so the scratch-pool
 //! [`step`] wrapper is stream-free; the `UpdateProjectiles` stream
-//! (`Main.cs:17775-17777`) reaches the live machine only through
+//! (`Main.cs:18055-18058`) reaches the live machine only through
 //! [`step_dust`]. The per-tick AI dusts re-armed there: 41's two dusts,
 //! 282's `Next(1,10)` scale, 120's gravity-arm trail, 1006's 1/8 sparkle,
 //! and — F486 c2340 — 225's 1/2 gate (`Projectile.cs:55974-55980`), 91's
@@ -42,26 +42,30 @@
 //! gravity arm (`:58444-58454`). Remaining `Main.rand` draws in these
 //! kinds' C# AI blocks feed dust/gore only and stay SKIPPED with the dust
 //! layer (the ai001_a/b/c convention, cited at each point):
-//! - 5's rainbow dust `Next(3)` type pick (`:17071-17076`, the Update
-//!   chain), 4's 1/5 dust gate (`:17064`),
-//!   103's 1/2 dust gate (`:17047`), 278's 1/2 dust gate (`:17056`),
+//! - 5's rainbow dust `Next(3)` type pick (`:17081-17087`, the Update
+//!   chain), 4's 1/5 dust gate (`:17074`),
+//!   103's 1/2 dust gate (`:17057`), 278's 1/2 dust gate (`:17066`),
 //!   819 keeps the generic flight (its own arm
-//!   `:56388-56422` is dust/alpha/light only — ANALYSIS records the
+//!   `:57351-57385` is dust/alpha/light only — ANALYSIS records the
 //!   deferral; the Blood Rain Bow's rain is a SHOOT-side effect,
-//!   `Player.cs:47466-47499`).
+//!   `Player.cs:47967-48001`).
 //! The STATUS (hit-time) and KILL (death-time) halves DO draw — their
 //! rolls are gameplay (debuff durations, spawn positions, bee counts) and
 //! ride the caller's `UpdateProjectiles` stream in the C#'s exact order;
 //! each function's doc lists its draws.
 //!
 //! Movement is the port's documented kill-on-tile stand-in
-//! (`HandleMovement`'s default arm `:19843-19855`): a blocked move takes
+//! (`HandleMovement`'s default arm `:19869-19873`): a blocked move takes
 //! one last full-velocity step and kills (`kill_step`, projectile.rs).
-//! The 225 Chlorophyte bounce substitutes the C#'s `TileCollision`
-//! blocked-axis detection with the port's per-axis destination probe
-//! (the same stand-in every arrow arm uses); the bounce STATE machine
-//! (ai[1] counter, ×0.66 first-bounce damage, 4-bounce kill, retarget
-//! lead) is verbatim.
+//! The falling star (F396 c2345) resolves its blocked step through
+//! `TileCollision` + `SlopeCollision` (`:17865`/`:17904`) and spends the
+//! `:17964` tile-cut `Next(3)` before the kill. The 225 Chlorophyte bounce
+//! substitutes the C#'s `TileCollision` blocked-axis detection with the
+//! port's per-axis destination probe (the same stand-in every arrow arm
+//! uses) and threads the slot's `immune` row into the retarget
+//! (`FindTargetWithLineOfSight` skips `localNPCImmunity[i] != 0`,
+//! `:46461-46464`, F396 c2341); the bounce STATE machine (ai[1] counter,
+//! ×0.66 first-bounce damage, 4-bounce kill, retarget lead) is verbatim.
 //!
 //! CODE-ONLY MODE (S1-P-i17): the witness tests at the bottom are WRITTEN
 //! NOT RUN (no compiler invoked on this branch); they were verified by
@@ -106,27 +110,27 @@ pub(crate) fn covers(kind: u16) -> bool {
     ARROW_KINDS.contains(&kind)
 }
 
-/// The per-kind gravity arm of the `:56888-57580` else-if chain.
+/// The per-kind gravity arm of the `:57852-58544` else-if chain.
 enum Gravity {
-    /// `flag3 = false` (`:55949` the Jester's 5, `:56002` the Bee 469):
+    /// `flag3 = false` (`:56912` the Jester's 5, `:56965` the Bee 469):
     /// the counter rests at 0, no gravity arm fires — straight flight.
     Rest,
-    /// `:56888-56895` — the 81/91 arm: `if (ai[0] >= 20f) { ai[0] = 20f;
+    /// `:57852-57859` — the 81/91 arm: `if (ai[0] >= 20f) { ai[0] = 20f;
     /// velocity.Y += 0.07f; }` (the Holy Arrow shares the hostile wooden
     /// arrow's softer gravity).
     Holy,
-    /// `:57233-57240` — the Frostburn 172: pin 17, +0.085.
+    /// `:58197-58204` — the Frostburn 172: pin 17, +0.085.
     Frostburn,
-    /// `:57241-57248` — the Bone 117: pin 35, +0.06.
+    /// `:58205-58212` — the Bone 117: pin 35, +0.06.
     Bone,
-    /// `:57249-57259` — the Frost 120: pin 30, +0.05 (its dust-67 trail
-    /// `:57251-57253` is the documented skip).
+    /// `:58213-58223` — the Frost 120: pin 30, +0.05 (its dust-67 trail
+    /// `:58215-58217` is the documented skip).
     Frost,
-    /// `:57479-57489` — the Shadowflame 495: pin 30, +0.04 (the dust-27
-    /// trail `:57481-57483` skipped).
+    /// `:58444-58454` — the Shadowflame 495: pin 30, +0.04 (the dust-27
+    /// trail `:58446-58448` skipped).
     Shadowflame,
-    /// `:57568-57579` — the generic arrow tail: pin 15, +0.1; `flag4`
-    /// (the Shimmer 1006, `:56034-56036`) INVERTS it to −0.1.
+    /// `:58533-58544` — the generic arrow tail: pin 15, +0.1; `flag4`
+    /// (the Shimmer 1006, `:56997-56999`) INVERTS it to −0.1.
     Generic { inverted: bool },
 }
 
@@ -140,7 +144,7 @@ fn gravity_of(kind: u16) -> Gravity {
         SHADOWFLAME_ARROW => Gravity::Shadowflame,
         SHIMMER_ARROW => Gravity::Generic { inverted: true },
         // 4/41/103/225/278/282/474 — no own arm in the C# chain, the
-        // generic tail serves them (474 is NOT named at `:57241` — only
+        // generic tail serves them (474 is NOT named at `:58205` — only
         // 117 is).
         _ => Gravity::Generic { inverted: false },
     }
@@ -149,7 +153,7 @@ fn gravity_of(kind: u16) -> Gravity {
 /// `AI_001` for one special-arrow kind, in the C#'s own block order.
 /// The 225's bounce needs the NPC scan, so the whole step takes `npcs`
 /// (the ai001_c precedent); no other kind reads it. W4-f20 F7: `immune`
-/// feeds the Harpy-charm tail (`:57769-57793`) — the special arrows ARE
+/// feeds the Harpy-charm tail (`:58735-58759`) — the special arrows ARE
 /// charm-eligible (the producer's `arrow` gate).
 pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i32]) {
     // W4-g63 — the dust-free scratch entry (the `ProjectilePool::update`
@@ -172,10 +176,10 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
 }
 
 /// W4-g63 — the full step with the caller's `UpdateProjectiles` stream +
-/// the live dust pool: the 41/282 per-tick dusts (`:55483-55489` /
-/// `:55003-55011`) and the 120's gravity-arm trail (`:57251-57253`) are
+/// the live dust pool: the 41/282 per-tick dusts (`:56432-56438` /
+/// `:55952-55960`) and the 120's gravity-arm trail (`:58215-58217`) are
 /// RE-ARMED at their C# statement positions; F2-S1 W5 adds the
-/// `AI_001_Features` PhoenixQuivered dust gate (`:54005-54010`) at the
+/// `AI_001_Features` PhoenixQuivered dust gate (`:54945-54951`) at the
 /// head. F486 c2340 adds the 225 1/2 gate (`Projectile.cs:55974-55980`),
 /// the 91 1/2 + 1/2 pair (`:56536-56540`) and the 495 dust-27
 /// (`:58444-58454`). Every other kind's stream stays untouched (no emitter
@@ -189,9 +193,9 @@ pub(crate) fn step_dust(
     dust_ctx: &tr_core::particles::SpawnCtx,
     immune: &[i32],
 ) {
-    // W4-f20 F7 — `immune` feeds the Harpy-charm tail (`:57769-57793`):
+    // W4-f20 F7 — `immune` feeds the Harpy-charm tail (`:58735-58759`):
     // the special arrows ARE charm-eligible (the producer's `arrow` gate).
-    // `:54004-54011` — the `AI_001_Features` head ABOVE the type switch
+    // `:54944-54951` — the `AI_001_Features` head ABOVE the type switch
     // (F2-S1 W5): once `ai[2]` carries PhoenixQuivered (the 6181
     // producer), EVERY tick draws `Next(3)`. The taken branch is the dust-6
     // sparkle at `Center` with a `NextVector2Circular(3, 3)` velocity (2
@@ -218,9 +222,9 @@ pub(crate) fn step_dust(
         d.velocity += p.vel * 0.1;
     }
     // ---- 1. The hook group above the counter ------------------------------
-    // `:55003-55011` — W4-g63: the 282 Venom Arrow's per-tick dust 171
+    // `:55952-55960` — W4-g63: the 282 Venom Arrow's per-tick dust 171
     // RE-ARMED (the `Next(1,10)` scale draw rides the pass's stream).
-    // The C# block sits ABOVE the 469 hook (`:55197`) — order kept.
+    // The C# block sits ABOVE the 469 hook (`:56146`) — order kept.
     if p.kind == VENOM_ARROW {
         crate::projectile_trail_dust::venom_arrow_dust(
             &crate::projectile_trail_dust::TrailSlot::of(p),
@@ -253,9 +257,9 @@ pub(crate) fn step_dust(
         d.scale = 1.3; // `:55978`
         d.velocity *= 0.5; // `:55979`
     }
-    // `:55197-55208` — the Bee Arrow (469): `localAI[1]++`, then from the
+    // `:56146-56157` — the Bee Arrow (469): `localAI[1]++`, then from the
     // 3rd sub-step the alpha loses 50 with the 0 floor (the row seeds
-    // alpha 255, `:5437`).
+    // alpha 255, `:5474`).
     if p.kind == BEE_ARROW {
         p.local_ai[1] += 1.0;
         if p.local_ai[1] > 2.0 {
@@ -265,7 +269,7 @@ pub(crate) fn step_dust(
             }
         }
     }
-    // `:55483-55489` — W4-g63: the 41 Hellfire Arrow's per-tick dust
+    // `:56432-56438` — W4-g63: the 41 Hellfire Arrow's per-tick dust
     // 31 + dust 6 pair RE-ARMED (no explicit draws).
     if p.kind == HELLFIRE_ARROW {
         crate::projectile_trail_dust::hellfire_arrow_dust(
@@ -303,12 +307,12 @@ pub(crate) fn step_dust(
     // — the AI_001 head (the PhoenixQuivered `Next(3)`) precedes it, and the
     // C# `Kill()` only flips `active` while the rest of the arm still runs.
 
-    // ---- 2. The flight counter (`:55945-56041`) ---------------------------
+    // ---- 2. The flight counter (`:56908-57004`) ---------------------------
     let count_flight = !matches!(p.kind, JESTERS_ARROW | BEE_ARROW);
     if count_flight {
         p.ai[0] += 1.0;
     }
-    // W4-e3 — `:56042-56055`: the 1006's Next(8)-gated rainbow sparkle +
+    // W4-e3 — `:57005-57018`: the 1006's Next(8)-gated rainbow sparkle +
     // CloneDust twin, on the pass's stream (the emitter kind-gates; every
     // other arrow draws nothing and consumes nothing).
     {
@@ -342,7 +346,7 @@ pub(crate) fn step_dust(
             }
         }
         Gravity::Frost => {
-            // `:57251-57253` — W4-g63: the 120's dust-67 trail RE-ARMED
+            // `:58215-58217` — W4-g63: the 120's dust-67 trail RE-ARMED
             // (it runs EVERY tick inside the gravity arm, before the pin).
             crate::projectile_trail_dust::frost_arrow_trail(
                 &crate::projectile_trail_dust::TrailSlot::of(p),
@@ -393,20 +397,20 @@ pub(crate) fn step_dust(
         }
     }
 
-    // ---- 4. The rotation tail (`:57582-57752`) ----------------------------
+    // ---- 4. The rotation tail (`:58547-58716`) ----------------------------
     let angle = p.vel.y.atan2(p.vel.x);
     if p.kind == BEE_ARROW {
-        // `:57671-57683` — both branches compute the SAME rotation; only
+        // `:58636-58648` — both branches compute the SAME rotation; only
         // the spriteDirection differs (the C# spells both arms out).
         p.sprite_direction = if p.vel.x > 0.0 { -1 } else { 1 };
         p.rot = angle + 1.57;
     } else {
-        // `:57748-57751` — the default: `Atan2(vy, vx) + 1.57f` (the
+        // `:58713-58716` — the default: `Atan2(vy, vx) + 1.57f` (the
         // literal 1.57, not π/2 — the C# spells the constant).
         p.rot = angle + 1.57;
     }
 
-    // ---- 5. The `flag8` clamp (`:57753-57768`) ----------------------------
+    // ---- 5. The `flag8` clamp (`:58718-58734`) ----------------------------
     // The C#'s exact bounds: the −16 clamp fires ONLY for `flag4` kinds
     // (the 1006); the +16 clamp fires for every kind. The legacy generic
     // flight's symmetric ±16 (projectile.rs `ai_style1_flight`) is NOT
@@ -419,15 +423,15 @@ pub(crate) fn step_dust(
         p.vel.y = 16.0;
     }
 
-    // ---- 5b. The Harpy-charm tail (`:57769-57793`, W4-f20 F7) -----------
+    // ---- 5b. The Harpy-charm tail (`:58735-58759`, W4-f20 F7) -----------
     // After the clamp, before the movement — the C#'s own slot.
     crate::projectile_harpy_charm::charm_tail(p, world, npcs, immune);
 
     // ---- 6. Movement -------------------------------------------------------
     if p.kind == CHLOROPHYTE_ARROW {
-        chlorophyte_move(p, world, npcs);
+        chlorophyte_move(p, world, npcs, immune);
     } else {
-        // The `HandleMovement` default arm (`:19843-19855`): free move
+        // The `HandleMovement` default arm (`:19869-19873`): free move
         // steps forward; a blocked move takes one last full-velocity step
         // and kills (the port's `kill_step` shape, replicated so the
         // module keeps the ai001 modules' no-pool-dependency convention).
@@ -437,9 +441,9 @@ pub(crate) fn step_dust(
                 crate::player::collides_rect(world, p.pos.x + last.x, p.pos.y, p.w, p.h);
             let hit_y =
                 crate::player::collides_rect(world, p.pos.x, p.pos.y + last.y, p.w, p.h);
-            // S1-P-i57 swap point 3 (the default-arm half) — `:19851`'s last
-            // step + `:19858`'s `UpdatePosition`: wet adds `wetVelocity`
-            // (`:20441` via `wet_velocity` — the `:17612-17655` drag), dry
+            // S1-P-i57 swap point 3 (the default-arm half) — `:19871`'s last
+            // step + `:19878`'s `UpdatePosition`: wet adds `wetVelocity`
+            // (`:20462` via `wet_velocity` — the `:17626-17669` drag), dry
             // `velocity`; the kill still fires on the port's own probe.
             p.pos += crate::projectile_wet::wet_velocity(p, world);
             if hit_x || hit_y {
@@ -453,7 +457,7 @@ pub(crate) fn step_dust(
     }
 }
 
-/// The Bee Arrow's water kill (`Projectile.cs:54012-54015`): `type == 469
+/// The Bee Arrow's water kill (`Projectile.cs:54952-54955`): `type == 469
 /// && base.wet && !base.honeyWet && !base.shimmerWet` → `Kill()`. The
 /// port has no `wet`/`honeyWet`/`shimmerWet` fields, so it replays
 /// `Collision.WetCollision`'s exact geometry (`Collision.cs:1575-1655`):
@@ -549,16 +553,19 @@ pub(crate) fn bee_water_kill(p: &Projectile, world: &World) -> bool {
     false
 }
 
-/// The Chlorophyte Arrow's bounce (`HandleMovement` `:18539-18561`): on a
+/// The Chlorophyte Arrow's bounce (`HandleMovement` `:18556-18579`): on a
 /// blocked move, `ai[1]++`; the FIRST bounce scales the damage ×0.66
 /// (`(int)((float)damage * 0.66f)`), the FOURTH kills; the velocity
 /// reverses (`0f - lastVelocity`), then `FindTargetWithLineOfSight`
-/// (default range 800, `:45627-45660`) retargets: the aim leads ABOVE the
+/// (default range 800, `:46448-46475`) retargets: the C# instance call
+/// passes `this` as targeter, so the static scan skips NPCs with
+/// `localNPCImmunity[i] != 0` (`:46461-46464`) — the port threads the slot's
+/// `immune` row for that. The aim leads ABOVE the
 /// NPC's centre by `-UnitY * Lerp(h*0.1, h*0.5, GetLerpValue(0, 300,
 /// dist, clamped))` — the near target gets the low lead, the far one the
 /// high — normalized (`SafeNormalize(-UnitY)`) to the reversed speed.
 /// A free move integrates normally.
-fn chlorophyte_move(p: &mut Projectile, world: &World, npcs: &[Npc]) {
+fn chlorophyte_move(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i32]) {
     if !p.tile_collide {
         p.pos += p.vel;
         return;
@@ -567,12 +574,12 @@ fn chlorophyte_move(p: &mut Projectile, world: &World, npcs: &[Npc]) {
     let hit_x = crate::player::collides_rect(world, p.pos.x + last.x, p.pos.y, p.w, p.h);
     let hit_y = crate::player::collides_rect(world, p.pos.x, p.pos.y + last.y, p.w, p.h);
     if !hit_x && !hit_y {
-        // S1-P-i57 — the unblocked move rides `:20441`'s wet swap
-        // (`wet_velocity`: the `:17612-17655` drag while wet).
+        // S1-P-i57 — the unblocked move rides `:20462`'s wet swap
+        // (`wet_velocity`: the `:17626-17669` drag while wet).
         p.pos += crate::projectile_wet::wet_velocity(p, world);
         return;
     }
-    // `:18541-18550` — the bounce counter, the first-bounce damage cut,
+    // `:18558-18567` — the bounce counter, the first-bounce damage cut,
     // the 4-bounce kill.
     p.ai[1] += 1.0;
     if p.ai[1] == 1.0 {
@@ -584,21 +591,21 @@ fn chlorophyte_move(p: &mut Projectile, world: &World, npcs: &[Npc]) {
         p.time_left = 0;
         return;
     }
-    // S1-P-i57 swap point 3 (the bounce half) — the C# wet arm (`:17612-
-    // 17655`) computes `wetVelocity` from the POST-`TileCollision` velocity
-    // BEFORE the `:18551-18560` bounce chain rewrites it, so the capture
+    // S1-P-i57 swap point 3 (the bounce half) — the C# wet arm (`:17626-
+    // 17669`) computes `wetVelocity` from the POST-`TileCollision` velocity
+    // BEFORE the `:18568-18578` bounce chain rewrites it, so the capture
     // happens HERE (the pre-reversal slot state; `wet_velocity` also applies
     // the collision rewrite the port's probe stands in for). The dry arm
-    // integrates the post-bounce velocity below (`:20445`).
+    // integrates the post-bounce velocity below (`:20466`).
     let wet_step = crate::projectile_wet::wet_velocity(p, world);
-    // `:18551-18552` — the full reversal (the C# writes `0f - last`, not
+    // `:18568-18569` — the full reversal (the C# writes `0f - last`, not
     // a per-axis conditional — both axes flip unconditionally).
     p.vel = -last;
-    // `:18553-18560` — the retarget. The port's blocked-axis probe stands
+    // `:18570-18578` — the retarget. The port's blocked-axis probe stands
     // in for `TileCollision`'s velocity rewrite, so `last` is the
     // pre-collision velocity (the same stand-in the movement arms use).
     let target = crate::projectile::find_target_with_line_of_sight_pub(
-        world, npcs, p.pos, p.w, p.h, 800.0, &[],
+        world, npcs, p.pos, p.w, p.h, 800.0, immune,
     );
     if target != -1 {
         let n = &npcs[target as usize];
@@ -606,7 +613,7 @@ fn chlorophyte_move(p: &mut Projectile, world: &World, npcs: &[Npc]) {
         let nc = Vec2::new(n.x + nw * 0.5, n.y + nh * 0.5);
         let center = p.pos + Vec2::new(p.w * 0.5, p.h * 0.5);
         let t = center.distance(nc);
-        // `Utils.GetLerpValue(0f, 300f, t)` (`:18558`) — the C# omits the
+        // `Utils.GetLerpValue(0f, 300f, t)` (`:18575`) — the C# omits the
         // optional `clamped` argument and it defaults to FALSE
         // (`Utils.cs:315`), so the ramp is the RAW `(t - 0) / (300 - 0)`
         // and keeps growing past 300 px (up to ~1.17× the NPC height at
@@ -627,22 +634,22 @@ fn chlorophyte_move(p: &mut Projectile, world: &World, npcs: &[Npc]) {
         // update so the client sees the new velocity (`a07-arrows-01-3`).
         p.net_update = true;
     }
-    // `UpdatePosition(wetVelocity)` (`:19858` → `:20433-20446`) runs
+    // `UpdatePosition(wetVelocity)` (`:19878` → `:20454-20467`) runs
     // UNCONDITIONALLY after the collision chain: `base.wet ? wetVelocity :
-    // velocity` (`:20439-20446`). The DRY arm (`:20445`) integrates
+    // velocity` (`:20460-20467`). The DRY arm (`:20466`) integrates
     // `base.velocity` — the POST-bounce reversed/retargeted velocity, so
     // the bounce tick steps the NEW direction immediately. The WET arm
-    // (`:20441`) integrates the PRE-bounce capture taken above (the
-    // `:17612-17655` dragged `wetVelocity` — the chain's reversal never
-    // feeds it; only the aiStyle-15 flail refreshes it, `:43715`).
+    // (`:20462`) integrates the PRE-bounce capture taken above (the
+    // `:17626-17669` dragged `wetVelocity` — the chain's reversal never
+    // feeds it; only the aiStyle-15 flail refreshes it, `:44488-44491`).
     p.pos += if p.wet { wet_step } else { p.vel };
 }
 
 // ---------------------------------------------------------------------------
-// StatusNPC — the hit-time debuffs (`Projectile.cs:11173-11725`)
+// StatusNPC — the hit-time debuffs (`Projectile.cs:11107-11665`)
 // ---------------------------------------------------------------------------
 
-/// `new AI_001_Features(ai[2]).PhoenixQuivered` (`Projectile.cs:267-277`):
+/// `new AI_001_Features(ai[2]).PhoenixQuivered` (`Projectile.cs:270-280`):
 /// bit 2 of the `FloatIntUnion` read of `ai[2]`. The 6181 producer is
 /// `ApplyHarpyCharm` (`projectile_harpy_charm::apply_harpy_charm`).
 fn phoenix_quivered(p: &Projectile) -> bool {
@@ -652,7 +659,7 @@ fn phoenix_quivered(p: &Projectile) -> bool {
 /// The `Main.player[owner]` half of `StatusNPC` (`Projectile.cs:11107`): the
 /// accessory/set flags the C# reads off the owning player on EVERY hit.
 /// `Player.frostBurn` (`ArmorSetBonuses.cs:271`), `Player.catalystBand`
-/// (`Player.cs:14618`) and `Player.accPoisonBarb` (`Player.cs:1158`, the
+/// (`Player.cs:14711`) and `Player.accPoisonBarb` (`Player.cs:1226`, the
 /// Poison Barb 6165) are all ported fields; the live damage path fills
 /// `acc_poison_barb` + `catalyst_band` (a07-arrows-02-3); `frost_burn` is
 /// still passed as false by the live callers (`projectile.rs:34214-34225`
@@ -731,7 +738,7 @@ pub(crate) fn status_npc_projectile_flags(
 
 /// The arrow-family arms of `StatusNPC`, in the C#'s own statement order.
 /// Called from `damage_pve`'s landed block at the `StatusNPC(victimIndex)`
-/// site (`:13580`) — AFTER the strike, BEFORE the penetrate decrement.
+/// site (`:13561`) — AFTER the strike, BEFORE the penetrate decrement.
 /// Only the arms whose kinds the port rows are ported; the per-hit accessory
 /// heads ride [`PlayerHitFlags`] (`accPoisonBarb` `:11114`, `catalystBand`
 /// `:11123`, `frostBurn` `:11456`), and the `meleeEnchant` `:11128` /
@@ -740,16 +747,16 @@ pub(crate) fn status_npc_projectile_flags(
 ///
 /// RNG draws, in order (all on the caller's `UpdateProjectiles` stream):
 /// 1. 495 Shadowflame: `Next(120, 300)` — the ShadowFlame duration
-///    (`:11460`).
-/// 2. 2 FlameArrow: `Next(3)` — the 1/3 OnFire roll (`:11552`).
-/// 3. 172 Frostburn: `Next(3)` — the 1/3 Frostburn roll (`:11558`).
-///    NOTE the C# shape: the 172 test OPENS an else-if chain (`:11556-
-///    11677`) whose later arms include 103/278/282 — so for those three
+///    (`:11398`).
+/// 2. 2 FlameArrow: `Next(3)` — the 1/3 OnFire roll (`:11490`).
+/// 3. 172 Frostburn: `Next(3)` — the 1/3 Frostburn roll (`:11496`).
+///    NOTE the C# shape: the 172 test OPENS an else-if chain (`:11494-
+///    11664`) whose later arms include 103/278/282 — so for those three
 ///    kinds the 172/15/253/… tests all evaluate FALSE without drawing,
 ///    and their own arm's fixed-duration AddBuff runs draw-free.
-/// 4. 282 Venom: no draw (the fixed 600/120 pair, `:11673-11677`).
+/// 4. 282 Venom: no draw (the fixed 600/120 pair, `:11613-11617`).
 /// The flame arrow's roll is INDEPENDENT of the 172 chain (a separate
-/// `if`, `:11552`), so a FlameArrow hit draws `Next(3)` once; a Frostburn
+/// `if`, `:11490`), so a FlameArrow hit draws `Next(3)` once; a Frostburn
 /// hit draws `Next(3)` once; Cursed/Ichor/Venom hits draw nothing.
 ///
 /// The owner-flag arms (the [`PlayerHitFlags`] snapshot) add, in position:
@@ -782,7 +789,7 @@ pub(crate) fn status_npc_flags(
     if kind == 23 {
         npc.buffs.add_buff(30, 60 * rng.next_range(8, 13));
     }
-    // `:11458-11461` — the Shadowflame Arrow: ShadowFlame (153) for
+    // `:11396-11399` — the Shadowflame Arrow: ShadowFlame (153) for
     // `Next(120, 300)` ticks.
     if kind == SHADOWFLAME_ARROW {
         let time = rng.next_range(120, 300);
@@ -796,26 +803,26 @@ pub(crate) fn status_npc_flags(
         let time = 60 * rng.next_range(5, 15);
         npc.buffs.add_buff(324, time);
     }
-    // `:11552-11555` — the FlameArrow (2, the Flaming Arrow item's shot
+    // `:11490-11493` — the FlameArrow (2, the Flaming Arrow item's shot
     // and the Molten Fury/Molten Quiver conversion): 1/3 OnFire (24) 180.
     if kind == FLAME_ARROW && rng.next_range(0, 3) == 0 {
         npc.buffs.add_buff(24, 180);
     }
-    // `:11556-11677` — the else-if chain. The ported arms:
+    // `:11494-11664` — the else-if chain. The ported arms:
     if kind == FROSTBURN_ARROW {
-        // `:11556-11562` — 1/3 Frostburn (44) 180.
+        // `:11494-11500` — 1/3 Frostburn (44) 180.
         if rng.next_range(0, 3) == 0 {
             npc.buffs.add_buff(44, 180);
         }
     } else if kind == CURSED_ARROW {
-        // `:11665-11668` — the 95/103/104/482 group: CursedInferno (39)
+        // `:11605-11608` — the 95/103/104/482 group: CursedInferno (39)
         // 420, unconditional.
         npc.buffs.add_buff(39, 420);
     } else if kind == ICHOR_ARROW {
-        // `:11669-11672` — the 278/279/280 group: Ichor (69) 600.
+        // `:11609-11612` — the 278/279/280 group: Ichor (69) 600.
         npc.buffs.add_buff(69, 600);
     } else if kind == VENOM_ARROW {
-        // `:11673-11677` — the 282/283 group: Venom (70) 600 AND
+        // `:11613-11617` — the 282/283 group: Venom (70) 600 AND
         // PotentAcid (395) 120.
         npc.buffs.add_buff(70, 600);
         npc.buffs.add_buff(395, 120);
@@ -825,11 +832,11 @@ pub(crate) fn status_npc_flags(
     // counts (rows), the death spawns (below) and the flight quirks.
 }
 
-/// `Damage_PVE_Inner`'s Hellfire clamp (`Projectile.cs:13252-13255`):
+/// `Damage_PVE_Inner`'s Hellfire clamp (`Projectile.cs:13213-13216`):
 /// `if (type == 41 && timeLeft > 1) timeLeft = 1` — the FIRST landed hit
 /// arms the arrow to die at the next lifetime decrement, which fires the
 /// Kill() blast. Runs BEFORE the strike (the C# site sits above the
-/// `StrikeNPC` call at `:13649`).
+/// `StrikeNPC` call at `:13630`).
 pub(crate) fn hellfire_hit_clamp(p: &mut Projectile) {
     if p.kind == HELLFIRE_ARROW && p.time_left > 1 {
         p.time_left = 1;
@@ -843,7 +850,7 @@ pub(crate) fn hellfire_hit_clamp(p: &mut Projectile) {
 /// `Kill()`'s 91/92 dust+gore prefix (`Projectile.cs:76765-76773`), drawn
 /// BEFORE the star spawn's positional rolls (`:76776-76777`; F486 c2343):
 /// 10 × `Dust.NewDust(position, width, height, 58, velocity.X * 0.1f,
-/// velocity.Y * 0.1f, 150, default, 1.2f)` (the 6 `Dust.cs:153-193`
+/// velocity.Y * 0.1f, 150, default, 1.2f)` (the 6 `Dust.cs:177-197`
 /// default-block internals per dust: X/Y position jitter, the two velocity
 /// jitters, the frame row and the scale roll) and 3 × `Gore.NewGore(position,
 /// new Vector2(velocity.X * 0.05f, velocity.Y * 0.05f), Main.rand.Next(16,
@@ -939,12 +946,12 @@ pub(crate) fn falling_star_kill(
     Some((x, y, dx, dy, p.damage, 0.0, p.pos.y))
 }
 
-/// The Hellfire Arrow's `Kill()` blast resize (`Projectile.cs:76331-
-/// 76340`): `penetrate = -1`, the box grows to 64×64 centred on the old
+/// The Hellfire Arrow's `Kill()` blast resize (`Projectile.cs:77986-
+/// 77996`): `penetrate = -1`, the box grows to 64×64 centred on the old
 /// centre, then `Damage()` runs through the resized box (the pool's
 /// `damage_pve_boxed` seam, the gem-bolt AoE precedent). Returns `true`
 /// when the resize fired so the pool runs the box walk. The dust/gore
-/// burst (`:76311-76330`, 2× `Next(61, 64)` gore types + the NewGore
+/// burst (`:77962-77985`, 2× `Next(61, 64)` gore types + the NewGore
 /// kicks) and the `SoundID.Item14` cue are the documented skips.
 /// The C# gates the resize on `owner == Main.myPlayer` — the pool only
 /// simulates local-owned slots, so the gate folds true at the seam.
@@ -973,23 +980,23 @@ pub(crate) struct BeeSpawn {
     pub kb: f32,
 }
 
-/// The Bee Arrow's `Kill()` swarm (`Projectile.cs:76407-76429`): 6 bee
+/// The Bee Arrow's `Kill()` swarm (`Projectile.cs:78072-78097`): 6 bee
 /// slots, the odd-indexed ones spawn only on `Next(3) == 0`; each bee
 /// spawns at `position - normalize(oldVelocity)*8 * i` (the trail behind
 /// the arrow), velocity `Next(-35,36)*0.01 + oldVelocity/6` per axis,
 /// kind `beeType()` (the strong-bee coin flip), damage
 /// `beeDamage(damage/3)`, knockback `beeKB(0f)`; the pool writes
-/// `penetrate = 2` after the spawn (`:76426`).
+/// `penetrate = 2` after the spawn (`:78093`).
 ///
 /// RNG per spawned bee, in the C#'s named-argument evaluation order
-/// (`:76423` — SpeedX, SpeedY, then Type, Damage, KnockBack): the odd
+/// (`:78090` — SpeedX, SpeedY, then Type, Damage, KnockBack): the odd
 /// gate `Next(3)` FIRST (only for i = 1/3/5), then `Next(-35,36)` ×2
 /// (the velocity jitters), then `beeType`'s `Next(2)` (only when
-/// `strongBees`, `Player.cs:12419`), then `beeDamage`'s `Next(1,4)` or
-/// `Next(2)` (`:12432`/`:12434`).
+/// `strongBees`, `Player.cs:12495`), then `beeDamage`'s `Next(1,4)` or
+/// `Next(2)` (`:12508`/`:12510`).
 ///
 /// `old_velocity` is the slot's velocity at the START of the update tick
-/// (`base.oldVelocity = base.velocity`, `:16766`) — the pool passes it.
+/// (`base.oldVelocity = base.velocity`, `:16776`) — the pool passes it.
 pub(crate) fn bee_arrow_kill(
     p: &Projectile,
     old_velocity: Vec2,
@@ -1007,7 +1014,7 @@ pub(crate) fn bee_arrow_kill(
     }
     lead *= 8.0;
     for i in 0..6 {
-        // `:76414` — `num825 % 2 != 1 || Main.rand.Next(3) == 0`: the
+        // `:78079` — `num825 % 2 != 1 || Main.rand.Next(3) == 0`: the
         // even indices always spawn (no draw), the odd ones roll.
         if i % 2 == 1 && rng.next_range(0, 3) != 0 {
             continue;
@@ -1015,10 +1022,10 @@ pub(crate) fn bee_arrow_kill(
         let pos = p.pos - lead * i as f32;
         let vx = rng.next_range(-35, 36) as f32 * 0.01 + old_velocity.x / 6.0;
         let vy = rng.next_range(-35, 36) as f32 * 0.01 + old_velocity.y / 6.0;
-        // `Player.beeType` (`Player.cs:12417-12426`).
+        // `Player.beeType` (`Player.cs:12493-12502`).
         let strong = strong_bees && rng.next_range(0, 2) == 0;
         let kind = if strong { GIANT_BEE } else { BEE };
-        // `Player.beeDamage(this.damage / 3)` (`:12428-12435`) — the
+        // `Player.beeDamage(this.damage / 3)` (`:12504-12511`) — the
         // integer /3 BEFORE the bee roll.
         let base = p.damage / 3;
         let damage = if strong {
@@ -1026,21 +1033,21 @@ pub(crate) fn bee_arrow_kill(
         } else {
             base + rng.next_range(0, 2)
         };
-        // `Player.beeKB(0f)` (`:12437-12444`): strong → 0.5, plain → 0.
+        // `Player.beeKB(0f)` (`:12513-12520`): strong → 0.5, plain → 0.
         let kb = if strong { 0.5 } else { 0.0 };
         out.push(BeeSpawn { kind, x: pos.x, y: pos.y, vx, vy, damage, kb });
     }
 }
 
 /// `AI()`'s aiStyle-5 block for the falling star 92 (`Projectile.cs:
-/// 23830-24065`): the `position.Y > ai[1]` tile-collision arm (`:23858-
-/// 23864`), the alpha pulse (`:23928-23945` — the generic else arm: the
+/// 24020-24303`): the `position.Y > ai[1]` tile-collision arm (`:24048-
+/// 24054`), the alpha pulse (`:24118-24135` — the generic else arm: the
 /// localAI[0] latch, `alpha += (int)(25 * localAI[0])` with the 200/0
-/// bounce), the spin (`:23952` — `rotation += (|vx|+|vy|) * 0.01 *
-/// direction`), the light 0.9 (`:24053`). The star's `soundDelay` arm
-/// (`:23881-23885`, `20 + Next(40)`) is ported (S1-E-21h d75): the re-arm
+/// bounce), the spin (`:24142` — `rotation += (|vx|+|vy|) * 0.01 *
+/// direction`), the light 0.9 (`:24249`). The star's `soundDelay` arm
+/// (`:24071-24075`, `20 + Next(40)`) is ported (S1-E-21h d75): the re-arm
 /// roll rides the arm's rng seam, the Item9 cue queues draw-free.
-/// W4-g63: the 1/10 dust + 1/20 gore gates (`:24054-24061`) are RE-ARMED
+/// W4-g63: the 1/10 dust + 1/20 gore gates (`:24250-24257`) are RE-ARMED
 /// on the live pool (the `type == 92` arm runs them EVERY tick — the
 /// `||` right operand is always true for the 92). PP1: the gore half is
 /// now the live `projectile_gore_a::ai_style2_gore` call (one gate, the
@@ -1051,18 +1058,18 @@ pub(crate) fn falling_star_step(
     rng: &mut dyn DropRng,
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
-    // PP1: the `:24058-24061` gore half. `None` keeps the four
+    // PP1: the `:24254-24257` gore half. `None` keeps the four
     // gate/type/NewGore draws on the stream (the scratch-pool convention), so
     // a missing live pool never desyncs the RNG.
     gore: Option<&mut tr_core::gore::GorePool>,
 ) {
-    // `:23858-23864` — the 92 arm: below the spawn floor the star
+    // `:24048-24054` — the 92 arm: below the spawn floor the star
     // collides with tiles (above it, it falls through — the Holy Arrow
     // spawns it 600-900 px up with ai[1] = the arrow's death Y).
     if p.pos.y > p.ai[1] {
         p.tile_collide = true;
     }
-    // S1-E-21h d75 — `:23881-23885`: the hum cooldown (the 92 is neither
+    // S1-E-21h d75 — `:24071-24075`: the hum cooldown (the 92 is neither
     // 1037 nor 1049 — the gate is unconditional over this row). The
     // `20 + Main.rand.Next(40)` re-arm rolls on the UpdateProjectiles
     // stream BEFORE the Item9 cue queues at `base.position`.
@@ -1070,7 +1077,7 @@ pub(crate) fn falling_star_step(
         p.sound_delay = 20 + rng.next_range(0, 40);
         p.wants_sound = Some((2, 9, p.pos.x, p.pos.y, 0.0, 1.0));
     }
-    // `:23928-23945` — the generic alpha pulse (the 92 is not on any of
+    // `:24118-24135` — the generic alpha pulse (the 92 is not on any of
     // the special-case lists above it).
     if p.local_ai[0] == 0.0 {
         p.local_ai[0] = 1.0;
@@ -1084,9 +1091,9 @@ pub(crate) fn falling_star_step(
         p.alpha = 0;
         p.local_ai[0] = 1.0;
     }
-    // `:23952` — the spin (the 92 is not 503/1037/1049).
+    // `:24142` — the spin (the 92 is not 503/1037/1049).
     p.rot += (p.vel.x.abs() + p.vel.y.abs()) * 0.01 * p.direction as f32;
-    // `:24051-24061` — the `ai[1] == 1 || type == 92` arm: light 0.9,
+    // `:24247-24257` — the `ai[1] == 1 || type == 92` arm: light 0.9,
     // then W4-g63's re-armed 1/10 dust + 1/20 gore gates (the 92 takes
     // the arm every tick — the `||` right operand).
     p.light = 0.9;
@@ -1094,7 +1101,7 @@ pub(crate) fn falling_star_step(
         &crate::projectile_trail_dust::TrailSlot::of(p),
         rng, dust, dust_ctx, world,
     );
-    // `:24058-24061` — the gore half, AFTER the dust gate (the exact C#
+    // `:24254-24257` — the gore half, AFTER the dust gate (the exact C#
     // order). `ai_style2_gore` owns the `Next(20)` gate + `Next(16,18)`
     // type + the NewGore body, so the gate is drawn once, never twice.
     if let Some(g) = gore {
@@ -1109,18 +1116,60 @@ pub(crate) fn falling_star_step(
     }
     // Movement: the star keeps the generic `HandleMovement` default —
     // free fall until tileCollide arms, then kill-on-contact
-    // (`:19843-19855`). S1-P-i57 swap point 3 (the star half): the last
-    // step rides `:20441`'s wet swap (`wet_velocity` — the `:17612-17655`
-    // drag while wet; the kill still fires on the port's own probe).
+    // (`:19869-19873`). F396 c2345: on the collision tick the C#
+    // `TileCollision` (`:17865`) + `SlopeCollision` (`:17904`) rewrite the
+    // velocity and position BEFORE the terminal `position += velocity;
+    // Kill()` (`:19869-19873`), and the blocked-move `flag` block draws the
+    // tile-cut `Next(3)` (`:17964`) ahead of the `Kill()` spawn (the chained
+    // star's `ai[1]` and spawn point read that Kill-time position). The port
+    // probes `pos + vel` for the blocked move (the `kill_step` stand-in) and
+    // resolves the last step with the swept collision.
     if p.tile_collide {
         let last = p.vel;
         let hit_x = crate::player::collides_rect(world, p.pos.x + last.x, p.pos.y, p.w, p.h);
         let hit_y = crate::player::collides_rect(world, p.pos.x, p.pos.y + last.y, p.w, p.h);
-        p.pos += crate::projectile_wet::wet_velocity(p, world);
         if hit_x || hit_y {
+            // `:17964` — `Main.rand.Next(3) == 0 && owner == Main.myPlayer
+            // && CanCutTiles() && (friendly || hostile) && damage > 0`: the
+            // `Next(3)` is the first `&&` operand, so it draws whenever the
+            // rest of the gate passes (the star's aiStyle 5 is not on the
+            // `CanCutTiles` refusal list, `:15336-15347`; the port's local
+            // player id is 0). The tile-cut bodies are the world-mutating
+            // layer, not this step's seam.
+            if p.owner == 0 && (p.friendly || p.hostile) && p.damage > 0 {
+                let _ = rng.next_range(0, 3);
+            }
+            // `:17865`/`:17904` — the dry TileCollision + SlopeCollision
+            // result the terminal `position += velocity; Kill()` integrates
+            // (the star's default collision box: `flag6` true, no slope
+            // exemption, `:19887-19930`). `wet_velocity` only computes the
+            // WET drag (`:17626-17669`), so it is not the dry post-collision
+            // velocity; the Kill-time position is `sc.pos + post`.
+            let tc = crate::collision::tile_collision(
+                world,
+                [p.pos.x, p.pos.y],
+                [last.x, last.y],
+                p.w,
+                p.h,
+                true,
+                true,
+            );
+            let sc = crate::collision::slope_collision(
+                world,
+                [p.pos.x, p.pos.y],
+                tc.vel,
+                p.w,
+                p.h,
+                true,
+            );
+            let post = Vec2::new(sc.vel[0], sc.vel[1]);
+            p.vel = post;
+            p.pos = Vec2::new(sc.pos[0], sc.pos[1]) + post;
             p.kill_time_left = p.time_left;
             p.active = false;
             p.time_left = 0;
+        } else {
+            p.pos += p.vel;
         }
     } else {
         p.pos += p.vel;
@@ -1214,7 +1263,7 @@ mod tests {
     /// The rows are the verbatim `SetDefaults` slices.
     #[test]
     fn the_rows_are_verbatim() {
-        // `:837-848` — the Unholy Arrow: penetrate 5, 1200 life.
+        // `:852-863` — the Unholy Arrow: penetrate 5, 1200 life.
         let u = proj_data(UNHOLY_ARROW).unwrap();
         assert_eq!((u.w, u.h), (10.0, 10.0));
         assert_eq!(u.ai_style, 1);
@@ -1222,7 +1271,7 @@ mod tests {
         assert_eq!(u.time_left, 1200);
         assert!(u.arrow);
         assert_eq!(u.light, 0.35);
-        // `:849-863` — the Jester's: infinite pierce, 120 life,
+        // `:864-878` — the Jester's: infinite pierce, 120 life,
         // extraUpdates 1, alpha 100, ignoreWater, light 0.4.
         let j = proj_data(JESTERS_ARROW).unwrap();
         assert_eq!(j.penetrate, -1);
@@ -1231,12 +1280,12 @@ mod tests {
         assert_eq!(j.alpha, 100);
         assert!(j.ignore_water);
         assert_eq!(j.light, 0.4);
-        // `:1237-1247` — the Hellfire: infinite pierce, STOCK 3600 life.
+        // `:1267-1277` — the Hellfire: infinite pierce, STOCK 3600 life.
         let h = proj_data(HELLFIRE_ARROW).unwrap();
         assert_eq!(h.penetrate, -1);
         assert_eq!(h.time_left, 3600);
         assert_eq!(h.light, 0.3);
-        // `:1743-1752` — the Holy: stock pierce 1, 1200 life.
+        // `:1774-1783` — the Holy: stock pierce 1, 1200 life.
         let ho = proj_data(HOLY_ARROW).unwrap();
         assert_eq!(ho.penetrate, 1);
         assert_eq!(ho.time_left, 1200);
@@ -1250,7 +1299,7 @@ mod tests {
         assert_eq!(s.alpha, 50);
         assert_eq!(s.scale, 0.8);
         assert!(!s.tile_collide);
-        // `:1904-1914` / `:2579-2590` / `:3638-3649` — the debuff trio's
+        // `:1935-1945` / `:2613-2624` / `:3672-3683` — the debuff trio's
         // lights and updates.
         assert_eq!(proj_data(CURSED_ARROW).unwrap().light, 1.0);
         assert_eq!(proj_data(FROSTBURN_ARROW).unwrap().light, 1.0);
@@ -1258,21 +1307,21 @@ mod tests {
         assert_eq!(ic.light, 1.0);
         assert_eq!(ic.extra_updates, 1);
         assert_eq!(proj_data(VENOM_ARROW).unwrap().extra_updates, 1);
-        // `:2093-2104` / `:3100-3110` — Frost/Chlorophyte extraUpdates 1.
+        // `:2124-2135` / `:3134-3144` — Frost/Chlorophyte extraUpdates 1.
         assert_eq!(proj_data(FROST_ARROW).unwrap().extra_updates, 1);
         assert_eq!(proj_data(CHLOROPHYTE_ARROW).unwrap().extra_updates, 1);
-        // `:5474-5484` — the merchant bone: penetrate 2.
+        // `:5512-5522` — the merchant bone: penetrate 2.
         assert_eq!(proj_data(BONE_ARROW_MERCHANT).unwrap().penetrate, 2);
-        // `:9570-9579` — the Shimmer: stock values.
+        // `:9624-9633` — the Shimmer: stock values.
         let sh = proj_data(SHIMMER_ARROW).unwrap();
         assert_eq!(sh.penetrate, 1);
         assert_eq!(sh.time_left, 1200);
-        // `:5435-5445` — the Bee Arrow's alpha 255 (the fade seeds it).
+        // `:5472-5482` — the Bee Arrow's alpha 255 (the fade seeds it).
         assert_eq!(proj_data(BEE_ARROW).unwrap().alpha, 255);
     }
 
-    /// The Jester's and the Bee rest their flight counters (`:55949`,
-    /// `:56002`) — 30 straight ticks, no gravity, `ai[0]` stays 0.
+    /// The Jester's and the Bee rest their flight counters (`:56912`,
+    /// `:56965`) — 30 straight ticks, no gravity, `ai[0]` stays 0.
     #[test]
     fn the_resting_arrows_fly_straight() {
         let w = air();
@@ -1288,7 +1337,7 @@ mod tests {
     }
 
     /// The Holy Arrow shares the hostile wooden arrow's 20-tick/+0.07
-    /// gravity (`:56888-56895`), NOT the generic 15/+0.1.
+    /// gravity (`:57852-57859`), NOT the generic 15/+0.1.
     #[test]
     fn the_holy_arrow_takes_the_soft_gravity() {
         let w = air();
@@ -1305,9 +1354,9 @@ mod tests {
         assert!((p.vel.y - 0.14).abs() < 1e-6);
     }
 
-    /// The per-kind gravity pins: Frostburn 17/+0.085 (`:57235`), Bone
-    /// 35/+0.06 (`:57243`), Frost 30/+0.05 (`:57254`), Shadowflame
-    /// 30/+0.04 (`:57484`), the merchant Bone 474 the GENERIC 15/+0.1
+    /// The per-kind gravity pins: Frostburn 17/+0.085 (`:58199`), Bone
+    /// 35/+0.06 (`:58207`), Frost 30/+0.05 (`:58218`), Shadowflame
+    /// 30/+0.04 (`:58449`), the merchant Bone 474 the GENERIC 15/+0.1
     /// (the C# chain names only 117).
     #[test]
     fn the_gravity_pins_are_per_kind() {
@@ -1332,8 +1381,8 @@ mod tests {
         }
     }
 
-    /// The Shimmer Arrow's gravity INVERTS (`flag4`, `:56034-56036` +
-    /// `:57571-57574`) and the −16 clamp arms for it alone (`:57760`).
+    /// The Shimmer Arrow's gravity INVERTS (`flag4`, `:56997-56999` +
+    /// `:58536-58543`) and the −16 clamp arms for it alone (`:58726`).
     #[test]
     fn the_shimmer_arrow_falls_up() {
         let w = air();
@@ -1348,7 +1397,7 @@ mod tests {
         }
         assert!(p.vel.y >= -16.0, "the flag4 −16 clamp holds");
         // A NON-flag4 arrow keeps the C#'s +16-only clamp — its upward
-        // velocity is never clamped at −16 by AI_001 (`:57760` gates on
+        // velocity is never clamped at −16 by AI_001 (`:58726` gates on
         // flag4).
         let mut q = shot(UNHOLY_ARROW);
         q.vel.y = -20.0;
@@ -1357,7 +1406,7 @@ mod tests {
         assert_eq!(q.vel.y, -20.0, "no −16 clamp without flag4");
     }
 
-    /// The Bee Arrow's fade (`:55197-55208`): localAI[1] counts every
+    /// The Bee Arrow's fade (`:56146-56157`): localAI[1] counts every
     /// tick; from the 3rd the alpha loses 50/tick with the 0 floor.
     #[test]
     fn the_bee_arrow_fades_from_the_third_tick() {
@@ -1373,7 +1422,7 @@ mod tests {
             step(&mut p, &w, &[], &[]);
         }
         assert_eq!(p.alpha, 0, "the floor holds");
-        // `:57671-57683` — the spriteDirection flips by the velocity sign.
+        // `:58636-58648` — the spriteDirection flips by the velocity sign.
         assert_eq!(p.sprite_direction, -1, "flying right → −1");
         p.vel.x = -10.0;
         step(&mut p, &w, &[], &[]);
@@ -1585,7 +1634,7 @@ mod tests {
         assert!(n.buffs.find_buff_index(324).is_none());
     }
 
-    /// The Hellfire clamp (`:13252-13255`): the first hit pins timeLeft
+    /// The Hellfire clamp (`:13213-13216`): the first hit pins timeLeft
     /// to 1; a timeLeft already ≤ 1 stays; other kinds untouched.
     #[test]
     fn the_hellfire_hit_clamps_the_life() {
@@ -1600,7 +1649,7 @@ mod tests {
         assert_eq!(q.time_left, 1200, "only the 41 clamps");
     }
 
-    /// The Hellfire blast resize (`:76331-76340`): 64×64 centred, the
+    /// The Hellfire blast resize (`:77986-77996`): 64×64 centred, the
     /// penetrate opens to −1.
     #[test]
     fn the_hellfire_blast_resizes_centred() {
@@ -1689,7 +1738,7 @@ mod tests {
         );
     }
 
-    /// PP1 — the falling star's `:24058-24061` gore half is connected to
+    /// PP1 — the falling star's `:24254-24257` gore half is connected to
     /// the live pool AFTER the dust gate, exactly once: the scripted
     /// stream is then `(0,40)` hum, `(0,10)` dust, `(0,20)` gore,
     /// `(16,18)` type, then the two `NewGore` kicks. The old dust-lane
@@ -1723,7 +1772,7 @@ mod tests {
         assert_eq!(g.light, 1.0, "type 17 arms the gore light");
     }
 
-    /// The Bee Arrow's swarm (`:76407-76429`): the odd-slot gates, the
+    /// The Bee Arrow's swarm (`:78072-78097`): the odd-slot gates, the
     /// trail positions, the velocity jitters + oldVelocity/6, the
     /// beeType/beeDamage/beeKB draw order, the /3 base.
     #[test]
@@ -1786,7 +1835,7 @@ mod tests {
         assert_eq!(out.len(), 3, "i0/i2/i4 — the odd gates failed");
     }
 
-    /// The Chlorophyte bounce (`:18539-18561`): first bounce ×0.66, the
+    /// The Chlorophyte bounce (`:18556-18579`): first bounce ×0.66, the
     /// reversal, the retarget lead, the 4-bounce kill.
     #[test]
     fn the_chlorophyte_bounce_machine() {
@@ -1806,10 +1855,10 @@ mod tests {
         assert!(p.active);
         assert!(p.vel.x < 0.0 || p.vel.y < 0.0, "reversed/retargeted");
         // The bounce tick integrates the POST-bounce velocity: the C#
-        // `UpdatePosition` dry arm (`:20443-20445`) steps `base.velocity`
+        // `UpdatePosition` dry arm (`:20464-20467`) steps `base.velocity`
         // (the reversed/retargeted value), NOT the pre-collision
-        // `wetVelocity` (only the `base.wet` arm reads that, `:20439-
-        // 20441`). The retarget aims up-left at the NPC, so the arrow
+        // `wetVelocity` (only the `base.wet` arm reads that, `:20460-
+        // 20463`). The retarget aims up-left at the NPC, so the arrow
         // moves BACK (x decreases), not forward into the tile.
         assert!(p.pos.x < 1600.0, "the bounce steps the retargeted velocity");
         // The retarget aims at the NPC (within 800 px, clear line).
@@ -1824,6 +1873,52 @@ mod tests {
         }
         assert!(!p.active, "the 4th bounce kills");
         assert_eq!(p.ai[1], 4.0);
+    }
+
+    /// F396 c2341 — the Chlorophyte bounce retarget honours the slot's
+    /// `localNPCImmunity` row: C# `FindTargetWithLineOfSight` is an
+    /// instance call (`targeter = this`), so the static scan skips every
+    /// NPC with `projectile.localNPCImmunity[i] != 0` (`:46461-46464`).
+    #[test]
+    fn f396_the_chlorophyte_bounce_retarget_honours_local_immunity() {
+        let mut w = air();
+        let t = w.tile_mut(101, 50).unwrap();
+        t.kind = 1; // dirt
+        t.flags |= tr_core::tile::FLAG_ACTIVE;
+        // Two NPCs: a NEAR one straight left (immune) and a FAR one
+        // up-left (clear). The far aim has a strong upward component; the
+        // near aim is almost horizontal.
+        let near = || npc_at(1450.0, 800.0);
+        let far = || npc_at(1100.0, 300.0);
+        // Immune row `[1, 0]`: the near NPC is skipped, the far NPC taken.
+        let mut p = shot(CHLOROPHYTE_ARROW);
+        p.damage = 100;
+        step(&mut p, &w, &[near(), far()], &[1, 0]);
+        assert_eq!(p.ai[1], 1.0, "first bounce");
+        assert!(p.active);
+        assert!(
+            p.vel.x < -5.0 && p.vel.y < -5.0,
+            "retargets the far non-immune NPC (up-left), got {:?}",
+            p.vel
+        );
+        // Control, immune row `[0, 0]`: the nearer NPC wins the scan.
+        let mut q = shot(CHLOROPHYTE_ARROW);
+        q.damage = 100;
+        step(&mut q, &w, &[near(), far()], &[0, 0]);
+        assert_eq!(q.ai[1], 1.0, "first bounce");
+        assert!(
+            q.vel.x < -9.0 && q.vel.y.abs() < 2.0,
+            "without immunity the near NPC is targeted, got {:?}",
+            q.vel
+        );
+        // All NPCs immune: no retarget; the pure reversal `-last` is kept
+        // and `netUpdate` is not flagged.
+        let mut r = shot(CHLOROPHYTE_ARROW);
+        r.damage = 100;
+        step(&mut r, &w, &[near()], &[1]);
+        assert_eq!(r.ai[1], 1.0, "first bounce");
+        assert_eq!(r.vel, Vec2::new(-10.0, 0.0), "reversed, no retarget");
+        assert!(!r.net_update, "no retarget → no netUpdate");
     }
 
     /// The falling star's AI_005 slice: the ai[1] floor arms tileCollide,
@@ -1864,7 +1959,7 @@ mod tests {
         // steps `p.pos` to y 822): the C# queues at `base.position`.
         assert_eq!(p.wants_sound, Some((2, 9, 1600.0, 800.0, 0.0, 1.0)));
         // The C# draw order on this tick: the hum re-arm (0,40) first, then
-        // the re-armed dust (0,10) + gore (0,20) gates (`:24054-24061`).
+        // the re-armed dust (0,10) + gore (0,20) gates (`:24250-24257`).
         assert_eq!(rng.ranges, vec![(0, 40), (0, 10), (0, 20)]);
         p.wants_sound = None;
         p.pos.y = 950.0;
@@ -1884,6 +1979,69 @@ mod tests {
         assert_eq!(q.local_ai[0], -1.0, "the cap flips the pulse");
         falling_star_step(&mut q, &w, &mut rng, &mut dust, &dctx, None);
         assert_eq!(q.alpha, 175, "200 − 25");
+    }
+
+    /// F396 c2345 — the falling star's blocked move follows C#
+    /// `HandleMovement`: `TileCollision` + `SlopeCollision` clip the last
+    /// step before the terminal `position += velocity; Kill()`
+    /// (`:19869-19873`), and the `flag` block draws the tile-cut `Next(3)`
+    /// (`:17964`) ahead of the `Kill()` spawn.
+    #[test]
+    fn f396_the_falling_star_collision_steps_post_collision_and_draws_next3() {
+        let mut w = air();
+        let t = w.tile_mut(101, 50).unwrap();
+        t.kind = 1; // dirt
+        t.flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut dust = tr_core::particles::DustPool::new();
+        let dctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * tr_core::TILE_PX, w.height as f32 * tr_core::TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        // The 19×19 star sits at y 780 (bottom 799, 1 px above the tile row
+        // 50 = y 800) falling at 22 px/tick: TileCollision clips the step to
+        // 1 px, so the terminal else leaves it at y 781 (flush on the tile),
+        // NOT the unclipped 802 inside the tile.
+        let mut p = shot(FALLING_STAR);
+        p.ai[0] = 1.0;
+        p.ai[1] = 700.0; // the floor arms tileCollide
+        p.pos = Vec2::new(1600.0, 780.0);
+        p.vel = Vec2::new(0.0, 22.0);
+        p.damage = 10;
+        p.friendly = true;
+        p.owner = 0;
+        let tl = p.time_left;
+        let mut rng = ScriptRng::new(vec![7, 1, 1, 0]);
+        falling_star_step(&mut p, &w, &mut rng, &mut dust, &dctx, None);
+        assert_eq!(
+            rng.ranges,
+            vec![(0, 40), (0, 10), (0, 20), (0, 3)],
+            "hum, dust gate, gore gate, then the :17964 tile-cut Next(3)"
+        );
+        assert!(!p.active, "the star dies on the blocked move");
+        assert_eq!(p.time_left, 0);
+        assert_eq!(p.kill_time_left, tl, "kill_time_left captures the pre-zero life");
+        assert_eq!(p.vel, Vec2::new(0.0, 1.0), "post-collision velocity");
+        assert_eq!(
+            p.pos,
+            Vec2::new(1600.0, 781.0),
+            "the Kill-time position stops flush on the tile face"
+        );
+        // `damage > 0` fails: the rest of the gate still holds but the
+        // `Next(3)` first-operand draw is skipped.
+        let mut p0 = shot(FALLING_STAR);
+        p0.ai[0] = 1.0;
+        p0.ai[1] = 700.0;
+        p0.pos = Vec2::new(1600.0, 780.0);
+        p0.vel = Vec2::new(0.0, 22.0);
+        p0.damage = 0;
+        let mut rng0 = ScriptRng::new(vec![7, 1, 1]);
+        falling_star_step(&mut p0, &w, &mut rng0, &mut dust, &dctx, None);
+        assert_eq!(rng0.ranges, vec![(0, 40), (0, 10), (0, 20)], "no :17964 draw");
+        assert!(!p0.active, "the kill itself is not gated on damage");
     }
 
     /// The pool seam end-to-end: a Holy Arrow killed by the lifetime
@@ -1926,7 +2084,7 @@ mod tests {
 
     /// The pool seam: a Bee Arrow's death spawns the swarm through the
     /// death hook — the bees carry the row's box/extraUpdates and the
-    /// `penetrate = 2` override (`:76426`).
+    /// `penetrate = 2` override (`:78093`).
     #[test]
     fn the_pool_death_hook_spawns_the_bee_swarm() {
         let mut w = air();
@@ -1955,7 +2113,7 @@ mod tests {
             .collect();
         assert!((3..=6).contains(&bees.len()), "the even slots + the odd gates");
         for b in &bees {
-            assert_eq!(b.penetrate, 2, "the :76426 override");
+            assert_eq!(b.penetrate, 2, "the :78093 override");
             assert!(b.damage >= 10, "the /3 base 10 + the bee roll");
             assert_eq!(b.extra_updates, 3, "the bee row's extraUpdates");
         }
