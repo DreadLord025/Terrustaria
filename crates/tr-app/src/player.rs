@@ -84,15 +84,13 @@ const MAX_FALL: f32 = 10.0;
 /// reach different heights.
 const JUMP_SPEED: f32 = 5.01;
 
-/// The base minecart's mount data (`Mount.SetAsMinecart` via the `mounts[6]`
-/// registration, `Mount.cs:918-931`): `runSpeed = dashSpeed = 13`,
-/// `acceleration = 0.04`, `jumpHeight = 15`, `jumpSpeed = 5.15` — the C#
-/// `JumpHeight`/`JumpSpeed` cases (`Mount.cs:2810-2858`) list no cart, so the
-/// stats are fixed (no |vx| scaling). The run/dash/acceleration values are
-/// read from the mount row (`MountState::run_speed`/`dash_speed`/
-/// `acceleration`, including the Super Cart override) — the old base-cart
-/// constants are gone (c1318).
+/// The base minecart's row-6 jump stats for the witness test (`JumpHeight`/
+/// `JumpSpeed` cases, `Mount.cs:2810-2858` list no cart, so row 6 is 15/5.15).
+/// The live tick reads the active mount row (`mount.jump_height`/
+/// `jump_speed` including the Super Cart override) — c1309.
+#[cfg(test)]
 const CART_JUMP_HEIGHT: i32 = 15;
+#[cfg(test)]
 const CART_JUMP_SPEED: f32 = 5.15;
 /// `mountData.buff` for the minecart (`Mount.cs:920`) — `AddBuff(buff, 3600)`
 /// on mount (`Mount.cs:6226`), cleared on dismount (`:6151`).
@@ -1329,6 +1327,27 @@ impl WingFrameDust {
             blind: p.blind,
         }
     }
+}
+
+/// `Player.movementAbilitiesCache` (`Player.cs:3088`, `:26221-26228`;
+/// `DataStructures/PlayerMovementAccsCache.cs:3-73`): the mount flight /
+/// extra-jump snapshot. While a mount is active the first tick copies the
+/// wing/rocket budgets and the six `canJumpAgain_*` flags (`Cloud`..
+/// `Unicorn`); the first unmounted tick restores them when the mount
+/// prevented flight (`!mount.CanUseWings`) / extra jumps
+/// (`mount.BlockExtraJumps`). c1310.
+#[derive(Clone, Copy, Debug, Default)]
+struct MovementAbilitiesCache {
+    ready_to_paste: bool,
+    mount_prevented_flight: bool,
+    mount_prevented_extra_jumps: bool,
+    rocket_time: i32,
+    wing_time: f32,
+    rocket_delay: i32,
+    rocket_delay2: i32,
+    /// The six C#-cached flags (`PlayerMovementAccsCache.cs:19-29`):
+    /// `Cloud`, `Sandstorm`, `Blizzard`, `Fart`, `Sail`, `Unicorn`.
+    jump_again: [bool; 6],
 }
 
 #[derive(Clone, Debug)]
@@ -3380,6 +3399,10 @@ pub struct Player {
     rocket_time_max: i32,
     pub rocket_delay: i32,
     rocket_delay2: i32,
+    /// `Player.movementAbilitiesCache` (`Player.cs:3088`, `:26221-26228`;
+    /// `PlayerMovementAccsCache.cs:3-73`): the mount flight/extra-jump
+    /// snapshot the first unmounted tick pastes back (c1310).
+    movement_abilities_cache: MovementAbilitiesCache,
     /// W4-c14 - `Player.rocketSoundDelay` (`Player.cs:2752`): the rocket
     /// cue's own cadence (`:26884-26896` arms it 30/15 per vanity tier,
     /// `:26903-26905` ticks it down once per flight tick).
@@ -4520,7 +4543,7 @@ pub struct Player {
     // (`ArmorSetBonuses.Benefits`, the `armor_sets.rs` seam grants them at
     // the `UpdateArmorSets` position, `Player.cs:25685`).
     /// `Player.shadowArmor` (`ArmorSetBonuses.cs:312-315`): the Shadow Scale
-    /// set's movement boost (`Player.cs:26511-26517`). `ResetEffects` clears
+    /// set's movement boost (`Player.cs:26695-26701`). `ResetEffects` clears
     /// it (`:18458`).
     pub shadow_armor: bool,
     /// `Player.crimsonRegen` (`ArmorSetBonuses.cs:248-251`): the Crimson
@@ -4575,7 +4598,7 @@ pub struct Player {
     /// seed's sun-scorch flag — the gate on the Molten set's
     /// `buffImmune[24]` (`ArmorSetBonuses.cs:285-288`). The granter is
     /// `sun_scorch.rs::update_sun_scorch` (`VampireSeedSunlightExposure`,
-    /// `:28672-28719`, W4-f30); `ResetEffects` clears it (`:18730`).
+    /// `:28904-28951`, W4-f30); `ResetEffects` clears it (`:18730`).
     pub vampire_burning_in_sunlight: bool,
     /// `Player.sunScorchCounter` (`Player.cs:28588`): the vampire seed's
     /// sun-scorch ramp — `Clamp(counter + (burning ? 1 : -num), 0, 300)`,
@@ -4596,7 +4619,7 @@ pub struct Player {
     /// player reference to a `Send` closure). `None` while no loop plays.
     pub(crate) sizzle_alive: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// `Player.ZoneGraveyard` (`Player.cs:16709` copies `SceneMetrics`):
-    /// the sun-scorch exposure gate (`:28681`). Fed from the scene scan
+    /// the sun-scorch exposure gate (`:28913`). Fed from the scene scan
     /// beside `zones` (the `craft::Zones` precedent).
     pub zone_graveyard: bool,
     /// `Player.ZoneDesert` / `Player.ZoneSnow` (the `SceneMetrics` copies,
@@ -6109,6 +6132,7 @@ impl Player {
             rocket_time_max: 7,
             rocket_delay: 0,
             rocket_delay2: 0,
+            movement_abilities_cache: MovementAbilitiesCache::default(),
             rocket_boots: 0,
             vanity_rocket_boots: 0,
             sail_dash: false,
@@ -7849,7 +7873,7 @@ impl Player {
     }
 
     /// S1-C-12 wave D — the run-acceleration/slowdown inspection reads (the
-    /// Shadow Scale boost's witnesses, `Player.cs:26511-26517`).
+    /// Shadow Scale boost's witnesses, `Player.cs:26695-26701`).
     pub(crate) fn run_acceleration_value(&self) -> f32 {
         self.run_acceleration
     }
@@ -8403,8 +8427,15 @@ impl Player {
             // sits after the tail so the counter still decays.
             return false;
         }
+        // c1384 — `Main.cs:46539-46543`: the death-screen skip press calls
+        // `LocalPlayer.SkipRespawnTime()` (`Player.cs:39404-39407`), which
+        // ONLY sets `respawnTimer = 1`. The revive (`Spawn(ReviveFromDeath)`,
+        // `Player.cs:17160-17167`) happens on the NEXT `UpdateDead` tick, when
+        // the decrement takes the timer 1 -> 0. Never revive on the same tick
+        // the jump edge fires.
         if can_skip && jump_edge && self.respawn_timer > 0 {
-            return true;
+            self.respawn_timer = 1;
+            return false;
         }
         self.respawn_timer <= 0
     }
@@ -8543,9 +8574,9 @@ impl Player {
         tr_core::scene::get_lerp_value(0.0, 120.0, self.sun_scorch_counter as f32, true)
     }
 
-    /// `Player.VampireSeedSunlightExposure` (`Player.cs:28672-28719`) — the
+    /// `Player.VampireSeedSunlightExposure` (`Player.cs:28904-28951`) - the
     /// vampire seed's sun-burning flag granter, called by `UpdateSunScorch`
-    /// (`:28632`) BEFORE the counter tick. W4-d80 (the deferred granter the
+    /// (`:28863`) BEFORE the counter tick. W4-d80 (the deferred granter the
     /// sizzle loop's ensure reads). ZERO draws.
     ///
     /// The gate chain: the seed off returns; the surface/day/dry/no-eclipse/
@@ -8560,17 +8591,17 @@ impl Player {
     /// `Player.cs:27749`/`:27850`) — the port's four wet flags' union;
     /// `Main.raining` is the live `Rain::is_raining()` (the `raining` arg).
     pub fn vampire_seed_sunlight_exposure(&mut self, world: &World, raining: bool) {
-        // `:28674-28675` — the scan anchors: `(int)Center.X / 16` and
+        // `:28906-28907` — the scan anchors: `(int)Center.X / 16` and
         // `(int)(Bottom.Y - 1f) / 16` (the live width/height, i41).
         let (cx, _) = self.center();
         let num = cx as i32 / 16;
         let mut num2 = (self.y + self.height - 1.0) as i32 / 16;
-        // `:28676-28679` — the seed gate (`Main.vampireSeed`, the port's
+        // `:28908-28911` — the seed gate (`Main.vampireSeed`, the port's
         // `vampirism` mirror seeded from the world's micro-seed at spawn).
         if !self.vampirism {
             return;
         }
-        // `:28680-28681` — the exposure flag: below the surface, day, dry,
+        // `:28912-28913` — the exposure flag: below the surface, day, dry,
         // no eclipse, no graveyard, no glowshroom.
         let flag = (num2 as f64) < world.world_surface
             && world.day_time
@@ -8578,14 +8609,14 @@ impl Player {
             && !world.eclipse
             && !self.zones.graveyard
             && !self.zones.glowshroom;
-        // `:28682-28685` — the Moon Lord sky-shade override (> 0.5 cancels).
+        // `:28914-28917` — the Moon Lord sky-shade override (> 0.5 cancels).
         // `MoonLordSkyIntensity` is unported (`None`), so the gate is vacuous.
-        // `:28686-28689` — the flag-off / wet refusal (`base.wet` = any liquid).
+        // `:28918-28921` — the flag-off / wet refusal (`base.wet` = any liquid).
         let any_wet = self.wet || self.lava_wet || self.honey_wet || self.shimmer_wet;
         if !flag || any_wet {
             return;
         }
-        // `:28690-28698` — the umbrella refusal; the bat mount (56) cancels it.
+        // `:28922-28930` — the umbrella refusal; the bat mount (56) cancels it.
         let mut flag2 = self.held_item_kind == 946 || self.held_item_kind == 4707;
         if self.mount.is_active() && self.mount.kind() == 56 {
             flag2 = false;
@@ -8593,17 +8624,17 @@ impl Player {
         if flag2 {
             return;
         }
-        // `:28699-28718` — the 15-tile upward wall scan.
+        // `:28931-28950` — the 15-tile upward wall scan.
         let mut num4 = 15;
         while num4 > 0 {
-            // `:28702-28706` — the current cell; a null tile breaks.
+            // `:28934-28938` — the current cell; a null tile breaks.
             let Some(tile) = world.tile(num, num2) else {
                 break;
             };
             let old_row = num2;
             let old_kind = tile.kind;
             let old_wall = tile.wall;
-            // `:28707-28711` — an open wall sets the burning flag. The
+            // `:28939-28943` — an open wall sets the burning flag. The
             // `ShouldShowInvisibleBlocksAndWalls` override reads false, so the
             // echo-invisible-wall term is unconditional.
             if old_wall == 0
@@ -8614,10 +8645,10 @@ impl Player {
                 self.vampire_burning_in_sunlight = true;
                 break;
             }
-            // `:28712-28713` — step up one tile.
+            // `:28944-28945` — step up one tile.
             num4 -= 1;
             num2 -= 1;
-            // `:28714-28717` — the roof stop. The C# quirk: `SolidTile3` reads
+            // `:28946-28949` — the roof stop. The C# quirk: `SolidTile3` reads
             // the NEW (upper) cell, but `tile.type`/`invisibleBlock` still read
             // the OLD cell. `ShouldShowInvisibleBlocksAndWalls` false folds the
             // two `|| ShouldShow` terms to the plain tests.
@@ -10917,7 +10948,7 @@ impl Player {
         self.available_advanced_shadows_count = 0;
     }
 
-    /// `Player.VampireSeedSunlightExposure` (`Player.cs:28672-28719`): the
+    /// `Player.VampireSeedSunlightExposure` (`Player.cs:28904-28951`): the
     /// vampire seed's column probe — 15 tiles up from the feet, burning
     /// while the sky is open (no wall, or the 21/318 glass walls). The
     /// `raining`/`zone_graveyard`/`zone_glowshroom` gates read the scene
@@ -12707,7 +12738,7 @@ impl Player {
             // arm `pStone` — the Potion Sickness durations ×0.75
             // (`Player.cs:25481-25486`).
             535 | 860 => self.p_stone = true,
-            // The Ice Skates (`:15089-15092`).
+            // The Ice Skates (`:15189-15191`).
             950 => self.ice_skate = true,
             // W4-g66 gap-fill — the wall-cling family: the Magic Carpet 934
             // (`:15034-15037`), the Climbing Claws 953 / Shoe Spikes 975
@@ -14970,7 +15001,7 @@ impl Player {
                 // `:10015-10017` — `BuffID.Sharpened` (159): the melee-only
                 // +12 armor penetration.
                 159 => self.melee_armor_penetration += 12,
-                // W4-f34 — `:9935-9939` — Sugar Rush (192, the Slice of
+                // W4-f34 — `:10010-10014` — Sugar Rush (192, the Slice of
                 // Cake): `pickSpeed -= 0.2f; moveSpeed += 0.2f`. F4-3 — the
                 // ONE reader is the buff-frame wiring's booster arm
                 // (`buff_effects_boosters.rs`); this inline copy double-
@@ -15122,7 +15153,7 @@ impl Player {
                 // `buff_effects_accessory.rs`.
                 // `:9932-9934`: the Star in a Bottle's mana-regen add.
                 158 => self.mana_regen_bonus += 10,
-                // W4-e10/W4-f34 — `:9935-9938`: Sugar Rush (192, the Slice
+                // W4-e10/W4-f34 — `:10010-10014`: Sugar Rush (192, the Slice
                 // of Cake 621's buff): `pickSpeed -= 0.2f` (the port's
                 // positive bonus convention) + `moveSpeed += 0.2f`. F4-3 —
                 // the ONE reader is the buff-frame wiring's booster arm
@@ -15816,15 +15847,15 @@ impl Player {
         // per-tick clear runs after this update). The C# call sits after
         // `UpdateEquips` (`:25814`) and the equipment-flag clears
         // (`ResetEffects` `:25672`), matching this position.
-        // W4-d80 — `Player.UpdateSunScorch` (`Player.cs:25815` →
-        // `:28626-28670`): the burning flag's granter
-        // (`VampireSeedSunlightExposure` `:28632`) runs BEFORE the counter
-        // tick (`:28634`), exactly the C#'s order. The sizzle play/follow
+        // `Player.cs:28857-28902`: `UpdateSunScorch` (`Player.cs:25815` ->
+        // `:28857-28902`): the burning flag's granter
+        // (`VampireSeedSunlightExposure` `:28863`) runs BEFORE the counter
+        // tick (`:28864`), exactly the C#'s order. The sizzle play/follow
         // half rides the sim drain (`update_sizzle_audio`). The C# call sits
         // just before `UpdateArmorSets` (`:25685`), matching this position.
-        // The `whoAmI != Main.myPlayer` gate (`:28628`) folds to the port's
+        // The `whoAmI != Main.myPlayer` gate (`:28859`) folds to the port's
         // single local player. The post-120-counter scorch effects
-        // (`:28635-28669`: the buff-immunity wipe, the OnFire/Dazed/Cursed
+        // (`:28866-28902`: the buff-immunity wipe, the OnFire/Dazed/Cursed
         // grants, the mount dismount, the wings/rocket strip) are the
         // vampire seed's damage half — deferred with the seed's combat wave.
         //
@@ -15845,6 +15876,28 @@ impl Player {
         // (`:25825`), but BEFORE `UpdateArmorSets` (`:25866`) — the C# order.
         // The Torch God event's draws ride the same UpdatePlayers stream.
         self.update_luck(world, rng);
+        // `Player.cs:25837-25840`: `if (mount.Active) mount.UpdateEffects(this)`
+        // sits after `UpdateLuck` (`:25826`) and BEFORE `UpdateArmorSets`
+        // (`:25866`) / `UpdateLifeRegen` (`:26161`). c1311: moved here from
+        // after `update_survival` (which owns the `:26161` regen) so the
+        // Super Cart flag / mount jump options / damage adds (and the
+        // Scutlix/Santank auto-fire RNG, `Mount.cs:4879-4947`) land at the
+        // C# slot and before the jump maintenance (`:26229-26283`).
+        if self.mount.is_active() {
+            self.update_mount_effects(world, raining, wind);
+            // a08-w08-2 — `Mount.UpdateEffects`' Scutlix/Santank auto-fire
+            // (`Mount.cs:4879-4947`) rides this `Player.cs:25837-25840` slot:
+            // after `UpdateEquips`/`UpdateLuck` (`:25814`/`:25826`) and before
+            // the movement block's `AbilityRecovery` (`:26664`), so the fire's
+            // draws follow the buffs/equips/luck draws and it reads the
+            // pre-recovery cooldown. The live stream is the `UpdatePlayers`
+            // `UnifiedRandom`; scripted test streams (`None`) skip the scan.
+            if let Some(unified) = rng.as_unified_random() {
+                if let Some(pool) = projectiles.as_deref_mut() {
+                    self.update_mount_ability(world, npcs, pool, unified);
+                }
+            }
+        }
         // W4-f30 — the Molten `buffImmune[24]` gate reads the sun-scorch
         // flag, which the port's `UpdateSunScorch` seam arms AFTER this
         // fold (the world_sim call site, `Player.cs:25815` precedes
@@ -16202,6 +16255,18 @@ impl Player {
         self.run_acceleration *= self.move_speed;
         self.max_run_speed *= self.move_speed;
         self.acc_run_speed *= self.strongest_move_speed_debuff;
+        // `Player.cs:26221-26228` — the mount movement-ability cache:
+        // `if (mount.Active) movementAbilitiesCache.CopyFrom(this); else
+        // movementAbilitiesCache.PasteInto(this);` (`PlayerMovementAccsCache.cs:
+        // 31-72`). c1310.
+        self.sync_movement_abilities_cache();
+        // `Player.cs:26229-26283` — the per-tick extra-jump maintenance
+        // (`mount.BlockExtraJumps` clears every can-flag; a rest/slide tick
+        // runs `RefreshDoubleJumps`; an airborne tick clears the can-flag of
+        // any option that vanished). c1313: runs BEFORE the rope/pulley
+        // (`:26300`) and `JumpMovement` (`:26929`), matching the C# slot so a
+        // stale can-flag is cleared before the jump pick consumes it.
+        self.clear_stale_jumps();
         // `Player.cs:25256-25287`: the hover latches — a down press edge
         // latches hover-down, an up edge swaps to hover-up; landing clears
         // both. The vanilla default is `Settings.HoverControl == Hold`
@@ -16243,18 +16308,13 @@ impl Player {
         // block is bypassed while grappling — `GrappleMovement` replaces the
         // velocity below.
         let grappling = self.grappling_active;
-        let dir = input.right as i32 - input.left as i32;
-        // `Player.cs:26688` calls `HorizontalMovement()` unconditioned, so its
-        // direction block (`:19835-19843`) applies even on the ticks the
-        // port's grapple gate bypasses the call — the facing update for those
-        // ticks stays here (the pull replaces the velocity afterwards, the
-        // facing keeps following, with the cart lock intact).
-        if grappling && dir != 0 {
-            let roll = (self.vx > 0.0) as i32 - (self.vx < 0.0) as i32;
-            if !self.cart_mount_active() || roll == dir {
-                self.facing = dir;
-            }
-        }
+        // c1308 — the facing while grappling is decided ONLY by
+        // `GrappleMovement` (`Player.cs:22860-22874`: `if (itemAnimation == 0)
+        // { ... ChangeDir(velocity.X > 0 ? 1 : -1) }`) and the pull's
+        // preferred direction. `HorizontalMovement` (`:26873`) lives inside the
+        // `else if (grappling[0] == -1 && !tongued)` arm (`:26678`), so arrow
+        // keys never turn the hooked player directly (the old block that set
+        // `facing = dir` on grapple ticks was removed).
         // W4-f3 folded host — the carpet re-arm (`Player.cs:26284-26294`,
         // the C# re-arm before ropeCount/FindPulley): without the accessory
         // the launch gate + pose clear; resting or sliding re-arms `canCarpet`
@@ -16337,7 +16397,7 @@ impl Player {
                 self.acc_run_speed *= 1.15;
                 self.run_slowdown *= 1.75;
             }
-            // `Player.cs:26511-26517` -- the Shadow Scale set's movement boost
+            // `Player.cs:26695-26701` -- the Shadow Scale set's movement boost
             // (S1-C-12 wave D): acceleration x1.75, max/acc run speed x1.15,
             // slowdown x1.75. Inside the same `:26494` movement arm.
             if self.shadow_armor {
@@ -16346,7 +16406,7 @@ impl Player {
                 self.acc_run_speed *= 1.15;
                 self.run_slowdown *= 1.75;
             }
-            // `Player.cs:26522-26579`: the floor-tile modifiers, one else-if chain.
+            // `Player.cs:26706-26756`: the floor-tile modifiers, one else-if chain.
             // The flags come from the previous tick's `FloorVisuals` sample -- one
             // tick stale, like the original's call order. (The empress-brooch /
             // Magiluminescence / shadow-armor boosts landed above.)
@@ -16380,7 +16440,7 @@ impl Player {
                     self.run_slowdown *= 0.1;
                 }
             }
-            // `Player.cs:26573-26577`: the Sandstorm-in-a-Bottle dash's run
+            // `Player.cs:26757-26761`: the Sandstorm-in-a-Bottle dash's run
             // boost -- `sandStorm -> runAcceleration x1.5, maxRunSpeed x2`.
             // W4-c40: reuses the LANDED i12 `sand_storm` field (the `:19837`
             // direction lock and the `:36298` leg pose already read it); the
@@ -16389,7 +16449,7 @@ impl Player {
                 self.run_acceleration *= 1.5;
                 self.max_run_speed *= 2.0;
             }
-            // `Player.cs:26578-26612` -- the per-extra-jump run boosts (F1-10).
+            // `Player.cs:26762-26796` -- the per-extra-jump run boosts (F1-10).
             // Fart's max is x1.75; Sail's pair is x1.5/x1.25; the other six are
             // x3/x1.5.
             for (kind, acc, max) in [
@@ -16414,7 +16474,7 @@ impl Player {
                 self.run_acceleration *= 1.25;
                 self.max_run_speed *= 1.5;
             }
-            // `Player.cs:26618-26622` -- the Psycho Knife (3106) stealth run cut
+            // `Player.cs:26802-26807` -- the Psycho Knife (3106) stealth run cut
             // (F1-11): a held knife with stealth < 1 slows the run by half the
             // missing stealth and pins accRunSpeed to the new max.
             if self.held_item_kind == 3106 && self.stealth < 1.0 {
@@ -16422,7 +16482,7 @@ impl Player {
                 self.acc_run_speed = self.max_run_speed;
             }
             // W4-f42 duplicate of the sand-storm boost was dropped (the C#
-            // applies `:26573-26577` ONCE; the duplicated arm doubled the run
+            // applies `:26757-26761` ONCE; the duplicated arm doubled the run
             // stats on every boost tick).
             // `Player.cs:26808-26872` (the mount block): the base cart is not
             // additive and cannot use wings (`MovementStatsAreAdditive` false,
@@ -16440,19 +16500,25 @@ impl Player {
                 self.max_run_speed = self.mount.run_speed(); // `:26836` mount.RunSpeed
                 self.acc_run_speed = self.mount.dash_speed(); // `:26837` mount.DashSpeed
                 self.run_acceleration = self.mount.acceleration(); // `:26838` mount.Acceleration
-                // `Player.cs:19628-19629` + `UpdateJumpHeight`: the cart is in no
-                // `JumpHeight`/`JumpSpeed` case (`Mount.cs:2810-2858`) -- fixed
-                // 15/5.15, no |vx| scaling.
-                self.jump_height = CART_JUMP_HEIGHT;
-                self.jump_speed = CART_JUMP_SPEED;
+                // `Player.cs:26195` -> `UpdateJumpHeight` `:19740-19741`:
+                // `jumpHeight = mount.JumpHeight(velocity.X); jumpSpeed =
+                // mount.JumpSpeed(velocity.X)`. The cart block runs inside the
+                // movement arm, and `update_mount` is skipped on the gated
+                // ticks, so read the active row here (row 13 MinecartWood
+                // 12/5.15, `Mount.cs:1609-1610`; the Super Cart override 15 /
+                // 5.15, `Mount.cs:2834-2837`/`:2858-2861`). c1309.
+                self.jump_height = self.mount.jump_height(self.vx);
+                self.jump_speed = self.mount.jump_speed(self.vx);
                 // `Player.cs:26850-26867`: the on-track check while resting -- the
                 // friction switch and the dismount-on-direction-press edge.
                 if self.vy == 0.0 {
+                    // `Player.cs:26852` passes the LIVE `height` (the mounted
+                    // box: 42 + heightBoost; the Mech cart 11 is 54). c1317.
                     if !minecart::on_track(
                         world,
                         Vec2::new(self.x, self.y),
                         WIDTH as i32,
-                        CART_MOUNT_HEIGHT as i32,
+                        self.height as i32,
                     ) {
                         self.full_rotation = 0.0; // `:26854`
                         self.on_wrong_ground = true; // `:26855`
@@ -16471,36 +16537,18 @@ impl Player {
                 }
             }
         }
-        // `Player.cs:25654-25659`: `mount.UpdateEffects` runs in
-        // `UpdateEquips`, BEFORE the `:26494` movement gate — a grappling,
-        // tongued or roped player still gets it.
-        if self.mount.is_active() {
-            self.update_mount_effects(world, raining, wind);
-            // a08-w08-2 — `Mount.UpdateEffects`' Scutlix/Santank auto-fire
-            // (`Mount.cs:4879-4947`) rides this `Player.cs:25837-25840` slot:
-            // after `UpdateEquips`/`UpdateLuck` (`:25814`/`:25826`) and before
-            // the movement block's `AbilityRecovery` (`:26664`), so the fire's
-            // draws follow the buffs/equips/luck draws and it reads the
-            // pre-recovery cooldown. The live stream is the `UpdatePlayers`
-            // `UnifiedRandom`; scripted test streams (`None`) skip the scan.
-            if let Some(unified) = rng.as_unified_random() {
-                if let Some(pool) = projectiles.as_deref_mut() {
-                    self.update_mount_ability(world, npcs, pool, unified);
-                }
-            }
-        }
         // `Player.cs:26494` — the whole movement arm is `grappling[0] == -1 &&
         // !tongued`; a WoF-tongued player neither runs nor wing-tweaks (F1-8).
         if !grappling && !pulley_ride && !self.tongued {
             // `Player.cs:26623-26688`/`:26808-26872`: the per-tick mount
-            // block (with the `UpdateEffects` head and the `UpdateJumpHeight`
-            // merge — vanilla runs those at `:25656`/`:26011`, both earlier in
-            // the same tick). A no-op without a mount; the cart ride's own stat
-            // block (the same C# lines, `cart_mounted`-gated) sits inside the
-            // movement arm above — the two never fire together (no cart row in
-            // the mount table; M2-MOUNT-3 bridges them).
+            // block (with the `UpdateJumpHeight` merge — vanilla runs that at
+            // `:26195`, and the `UpdateEffects` head moved to its `:25837`
+            // slot above, both earlier in the same tick). A no-op without a
+            // mount; the cart ride's own stat block (the same C# lines,
+            // `mount.Cart`-gated) sits inside the movement arm above — the two
+            // never fire together (no non-cart mount is in the Cart set).
             self.update_mount(world, raining, wind);
-            // W4-e1 — `Player.cs:20176-20179`: the Lawn Mower (4049) swing
+            // W4-e1 - `Player.cs:20307-20310`: the Lawn Mower (4049) swing
             // puff fires at the HorizontalMovement tail (the mount-collision
             // block). The swing phase reads the frame inputs the world_sim
             // seam fed before the tick.
@@ -16508,7 +16556,7 @@ impl Player {
                 self.mow_the_lawn(self.frame_inputs.swing_anim, self.frame_inputs.swing_anim_max);
             }
             // W4-c40: the Strong Wind push reads `Main.windSpeedCurrent`
-            // (`Player.cs:19797`); the calm default (no wind model) is 0.0.
+            // (`Player.cs:19908`); the calm default (no wind model) is 0.0.
             let wind_speed_current = wind.map(|w| w.speed_current).unwrap_or(0.0);
             self.horizontal_movement(world, input, wind_speed_current);
         }
@@ -16826,9 +16874,6 @@ impl Player {
             self.rocket_release = true;
         }
 
-        // `Player.cs:26061-26099`: the stale option clear while airborne.
-        self.clear_stale_jumps();
-
         // `Player.cs:26938-26941`'s `jump == 0` cancel lives INSIDE the
         // `grappling[0] == -1 && !tongued` movement block: a tongued (or
         // grappling) player skips the cancel entirely. The C# passes
@@ -17040,7 +17085,7 @@ impl Player {
         // the port has no gravity flip. The clamp capped the flipper/merman
         // swim ascent (−6.01) to −3.33; it is removed with the swim port.
 
-        // `Player.cs:28093-28161`: the `Minecart.TrackCollision` slot — it runs
+        // `Player.cs:28265-28371`: the `Minecart.TrackCollision` slot — it runs
         // before the integration because it snaps Y itself and rewrites the
         // velocity (pitfall §10.3: X moves in the integration below).
         // `Player.cs:28265` — `oldPosition = position` BEFORE
@@ -17048,8 +17093,8 @@ impl Player {
         // compares the pre-snap position (a08-p33-2).
         self.old_x = self.x;
         self.old_y = self.y;
-        let was_on_track = self.on_track; // `:28093` `flag32` - the off-rail JumpingSound delegate (the fart carts' Item16, see below)
-        self.on_track = false; // `:28092`
+        let was_on_track = self.on_track; // `:28287` `flag32` - the off-rail JumpingSound delegate (the fart carts' Item16, see below)
+        self.on_track = false; // `:28288`
         let mut hit_switch_flag = false; // `flag33`
         // c1316 — `Player.cs:28290`: the TrackCollision block is gated on
         // `mount.Active && mount.AnyTrackRider` (carts AND the roller skates
@@ -17072,8 +17117,10 @@ impl Player {
             } else {
                 0.5
             };
-            let body_h = self.body_height() as i32;
-            // `Player.cs:28110-28111` + `Minecart.cs:809-813`: the landing
+            // `Player.cs:28315` passes the LIVE `height` (the mounted box,
+            // `42 + heightBoost`). c1317.
+            let body_h = self.height as i32;
+            // `Player.cs:28310-28315` + `Minecart.cs:809-813`: the landing
             // event fires mid-call with the pre-resolve `Position` and the
             // rotation the caller set before the call — both captured here.
             let pre_pos = Vec2::new(self.x, self.y);
@@ -17082,7 +17129,7 @@ impl Player {
             let mut pos = Vec2::new(self.x, self.y);
             let mut vel = Vec2::new(self.vx, self.vy);
             vel *= scale;
-            // `:28109-28110` — `controlDown`/`controlUp` are the follow flags
+            // `:28315` — `controlDown`/`controlUp` are the follow flags
             // (the port's input has no up bit; single-rail rides never read it).
             let flags = minecart::track_collision(
                 world,
@@ -17109,11 +17156,11 @@ impl Player {
                 pos = pre_pos;
                 vel = pre_vel;
             }
-            // `:28116-28119` — the non-cart position restore never fires for
+            // `:28317-28321` — the non-cart position restore never fires for
             // carts (`!this.mount.Cart` gate).
             if flags.on_track() {
-                self.on_track = true; // `:28113`
-                // `:28114-28115` — the rail-slope visual correction.
+                self.on_track = true; // `:28324`
+                // `:28325-28326` — the rail-slope visual correction.
                 let (gfx, rot) = minecart::track_rotation(
                     world,
                     pos + vel,
@@ -17126,7 +17173,7 @@ impl Player {
                 self.full_rotation = rot;
                 self.full_rotation_origin = ((WIDTH / 2.0), body_h as f32);
             }
-            // `:28117-28119`: the riding-off-rail `MinecartJumpingSound`
+            // `:28328-28330`: the riding-off-rail `MinecartJumpingSound`
             // delegate - EMPTY for the base cart (`DelegateMethods.cs:244-
             // 246`); W4-c14: the Fart/Terra-Fart carts (51/53) play Item16
             // (`JumpingSoundFart`, `:308-312`) at the POST-call position.
@@ -17523,7 +17570,7 @@ impl Player {
         self.umbrella_hold_slow_fall();
 
         // The immune purge (`Player.cs:26012-26018`) sits AFTER
-        // `UpdateLifeRegen`/`UpdateManaRegen` (`:25977`/`:25995`) in the
+        // `UpdateLifeRegen`/`UpdateManaRegen` (`:26161`/`:26179`) in the
         // C#. The lifted `update_survival` owns the regen seam, so the
         // purge moved to its tail — running it here (before the regen read)
         // deleted the OnFire entry ahead of the one verbatim drain frame.
@@ -19187,16 +19234,53 @@ impl Player {
         }
     }
 
-    /// `Player.cs:26045-26099`: the per-tick extra-jump maintenance. W4-f3:
-    /// the `:26057-26059` rest arm covers the wall-cling too (`velocity.Y ==
+    /// `Player.cs:26221-26228` — the mount movement-ability cache
+    /// (`PlayerMovementAccsCache.cs:31-72`). `mount.Active` snapshots the
+    /// flight budgets + six extra-jump can-flags once (`CopyFrom`); the first
+    /// unmounted tick restores them when the mount blocked wings
+    /// (`!mount.CanUseWings`) / extra jumps (`mount.BlockExtraJumps`)
+    /// (`PasteInto`). c1310.
+    fn sync_movement_abilities_cache(&mut self) {
+        if self.mount.is_active() {
+            if !self.movement_abilities_cache.ready_to_paste {
+                self.movement_abilities_cache.ready_to_paste = true;
+                self.movement_abilities_cache.mount_prevented_flight = !self.mount.can_use_wings();
+                self.movement_abilities_cache.mount_prevented_extra_jumps =
+                    self.mount.block_extra_jumps();
+                self.movement_abilities_cache.rocket_time = self.rocket_time;
+                self.movement_abilities_cache.rocket_delay = self.rocket_delay;
+                self.movement_abilities_cache.rocket_delay2 = self.rocket_delay2;
+                self.movement_abilities_cache.wing_time = self.wing_time;
+                let mut jump_again = [false; 6];
+                jump_again.copy_from_slice(&self.can_jump_again[..6]);
+                self.movement_abilities_cache.jump_again = jump_again;
+            }
+        } else if self.movement_abilities_cache.ready_to_paste {
+            self.movement_abilities_cache.ready_to_paste = false;
+            if self.movement_abilities_cache.mount_prevented_flight {
+                self.rocket_time = self.movement_abilities_cache.rocket_time;
+                self.rocket_delay = self.movement_abilities_cache.rocket_delay;
+                self.rocket_delay2 = self.movement_abilities_cache.rocket_delay2;
+                self.wing_time = self.movement_abilities_cache.wing_time;
+            }
+            if self.movement_abilities_cache.mount_prevented_extra_jumps {
+                let cached = self.movement_abilities_cache.jump_again;
+                self.can_jump_again[..6].copy_from_slice(&cached);
+            }
+        }
+    }
+
+    /// `Player.cs:26229-26283`: the per-tick extra-jump maintenance. W4-f3:
+    /// the `:26241-26244` rest arm covers the wall-cling too (`velocity.Y ==
     /// 0f || this.sliding` → `RefreshDoubleJumps`) — the C# reads the PREVIOUS
     /// tick's `sliding` here (the wall machines run later in the same tick),
     /// and so does this call site. While airborne, an extra jump whose option
-    /// vanished (an accessory swap) force-clears (`:26061-26099`). The
+    /// vanished (an accessory swap) force-clears (`:26247-26282`). The
     /// `mount.BlockExtraJumps` arm (`:26229-26240`) is tested FIRST; the
-    /// port's minecart rows do set it. The post-collision rest block carries the `vy == 0` refresh
-    /// for the fall-damage lane (the port's documented placement); the
-    /// double-refresh on a rest tick is idempotent.
+    /// port's minecart rows do set it. c1313 moved the call to the
+    /// `:26229` slot (right after the cache, before the rope/pulley and
+    /// `JumpMovement`); the post-collision rest block carries the `vy == 0`
+    /// refresh for the fall-damage lane (the port's documented placement).
     fn clear_stale_jumps(&mut self) {
         // `Player.cs:26229-26244` — the minecart row's `BlockExtraJumps`
         // clears every option FIRST (before the grounded early return).
@@ -23743,7 +23827,7 @@ impl Player {
         }
     }
 
-    /// `Player.GrappleMovement` (`Player.cs:22613-22740`): the pull replaces
+    /// `Player.GrappleMovement` (`Player.cs:22780-22907`): the pull replaces
     /// the velocity; the jump-off detaches. `hook` is `(center, type)` of the
     /// attached hook (the param already filters to the attached state).
     /// `Player.GrappleMovement`'s Track Hook hand-over (`Player.cs:22659-22693`):
@@ -25326,13 +25410,13 @@ impl Player {
         self.refresh_wet_state();
         let dots = self.derive_dot_inputs(self.buffs.expert_mode);
 
-        // `Player.cs:25977/25995` → `:27655`: `CheckDrowning` runs AFTER
+        // `Player.cs:26161/26179` → `:27655`: `CheckDrowning` runs AFTER
         // `UpdateLifeRegen`/`UpdateManaRegen`; the call sits below the regen
         // block (the breath-zero `-2` hp and `lifeRegenTime = 0` reset then
         // land after the regen pass).
 
         // `Player.Update` → `UpdateLifeRegen` / `UpdateManaRegen`
-        // (`Player.cs:25977,25995`). The aura/item/grapple inputs stay at their
+        // (`Player.cs:26161,26179`). The aura/item/grapple inputs stay at their
         // defaults until those systems land (`regen.rs`); the hp gate stands in
         // for the original's dead-player check (M2-DEATH).
         if self.hp > 0 {
@@ -25584,7 +25668,7 @@ impl Player {
         // step early, so the drain probe read the PRE-move position.
 
         // The lava hit and the water extinguish both trail `UpdateLifeRegen` in
-        // the original frame (`Player.cs:27630-27761` > `:25977`): a DoT kill
+        // the original frame (`Player.cs:27630-27761` > `:26161`): a DoT kill
         // this tick wins over the lava hit.
         // `Player.cs:27673-27722`: the lava timer. W4-c46 — the C#'s `flag26`
         // starts TRUE and clears ONLY on the `flag25 && !lavaImmune` entry
@@ -25677,7 +25761,7 @@ impl Player {
             }
         }
         // The end-of-update immune purge (`Player.cs:26012-26018`): after
-        // the regen reads (`:25977`/`:25995`), so an immune-held fire buff
+        // the regen reads (`:26161`/`:26179`), so an immune-held fire buff
         // still feeds its one verbatim drain frame. The no-rescan quirk
         // (a buff compacted into a just-deleted slot is skipped) is
         // `BuffSlots::purge_immune_buffs`' own contract.
@@ -29543,7 +29627,7 @@ mod tests {
         assert_eq!(p.mana_max_base, 20);
     }
 
-    /// W4-f34 — the SugarRush arm verbatim (`Player.cs:9935-9939`): the
+    /// W4-f34 — the SugarRush arm verbatim (`Player.cs:10010-10014`): the
     /// Slice of Cake's buff 192 draws `pickSpeed -= 0.2f; moveSpeed +=
     /// 0.2f` (the positive pick_speed_bonus convention, the Mining-104
     /// row's shape), and the grant expires normally — 192 is NOT in
@@ -29567,7 +29651,7 @@ mod tests {
     }
 
     /// W4-f41 — SugarRush (192, the cake slice's buff): `pickSpeed -= 0.2f;
-    /// moveSpeed += 0.2f` (`Player.cs:9935-9939`), rebased every tick like
+    /// moveSpeed += 0.2f` (`Player.cs:10010-10014`), rebased every tick like
     /// every buff row (no accumulation), and gone when the buff expires.
     /// The arm itself is W4-f34's byte-identical copy (research/70 §1e —
     /// the merge keeps ONE `192 =>` arm); this witness covers the disjoint
@@ -30150,7 +30234,7 @@ mod tests {
         // (1.0 -> 1.21); `:9932-9934`: the 158 slot — `manaRegenBonus += 10`.
         let mut p = Player::spawn(&World::new("t".into(), 64, 800));
         // 146's `moveSpeed` tier comes from the buff-frame wiring, which the
-        // production tick runs BEFORE the run-speed merge (`:26004`); only the
+        // production tick runs BEFORE the run-speed merge (`:26188`); only the
         // pooled tick reproduces that order, so `max_run_speed` sees the 1.21.
         let w = World::new("t".into(), 64, 800);
         p.buffs.add_buff(146, 60);
@@ -30215,7 +30299,7 @@ mod tests {
         assert!((p.max_run_speed - 3.0 * 1.25).abs() < 1e-3);
     }
 
-    /// W4-c39 — Sugar Rush (192, the Slice of Cake's buff, `Player.cs:9935-9939`):
+    /// W4-c39 — Sugar Rush (192, the Slice of Cake's buff, `Player.cs:10010-10014`):
     /// `pickSpeed -= 0.2f; moveSpeed += 0.2f`. The port's positive pick-bonus
     /// convention mirrors the Mining (104) arm. KEPT in the witness union
     /// (research/114 §1h): a third disjoint rig — the full `Player::update`
@@ -30539,7 +30623,7 @@ mod tests {
 
     #[test]
     fn w4_e28_the_clairvoyance_buff_arm_is_verbatim() {
-        // `Player.cs:11886-11892` — the Crystal Ball's buff 29: magicCrit
+        // `Player.cs:11961-11967` - the Crystal Ball's buff 29: magicCrit
         // +2, magicDamage +0.05, statManaMax2 +20, manaCost −0.02.
         let w = World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
@@ -30559,7 +30643,7 @@ mod tests {
 
     #[test]
     fn w4_f34_the_sugar_rush_buff_arm_is_verbatim_union_b() {
-        // `Player.cs:9935-9939` — the Slice of Cake's buff 192:
+        // `Player.cs:10010-10014` — the Slice of Cake's buff 192:
         // `pickSpeed -= 0.2f; moveSpeed += 0.2f`. The port's positive
         // pick_speed_bonus convention mirrors the Mining-104 row.
         let w = World::new("t".into(), 64, 800);
@@ -30831,7 +30915,7 @@ mod tests {
 
     #[test]
     fn respawn_timer_clamps_at_3600() {
-        // Player.respawnTimerMax = 3600 (Player.cs:57109): a boss-near expert
+        // Player.respawnTimerMax = 3600 (Player.cs:1622): a boss-near expert
         // death (1800) halved by nothing still clamps; the clamp matters for
         // the >3600 totals (the FTW x2 stays out). A forced high timer holds.
         let w = World::new("t".into(), 64, 800);
@@ -30839,11 +30923,11 @@ mod tests {
         p.start_death(&w, true, true);
         p.respawn_timer = 4000; // the save-load can exceed the cap
         p.update_dead(false, false, false, false, false);
-        // The clamp catches the decrement result (Player.cs:17049).
+        // The clamp catches the decrement result (Player.cs:17159).
         assert_eq!(p.respawn_timer, 3600);
     }
 
-    /// S1-P-i43 — `Player.UpdateDead`'s `this.chest = -1` (`Player.cs:17020`):
+    /// S1-P-i43 - `Player.UpdateDead`'s `this.chest = -1` (`Player.cs:17121`):
     /// the dead tick force-closes the open container silently (no sound 11),
     /// `chestX/Y` stay. The world chest AND the banks both close.
     #[test]
@@ -30855,7 +30939,7 @@ mod tests {
         p.chest_y = 10;
         p.start_death(&w, false, false);
         p.update_dead(false, false, false, false, false);
-        assert_eq!(p.chest, -1, "the world chest closes (:17020)");
+        assert_eq!(p.chest, -1, "the world chest closes (:17121)");
         assert_eq!((p.chest_x, p.chest_y), (20, 10), "the origin stays");
         // A bank closes too (the C# writes -1 unconditionally).
         p.chest = -4;
@@ -31208,7 +31292,8 @@ mod tests {
         assert!(!p.near_any_npcs_that_block_respawn(&[goblin.clone()], false));
         // A commoner NPC is not an invasion group member.
         assert!(!p.near_any_npcs_that_block_respawn(&[slime], true));
-        // Out of the inflated view rect (1920x1080 + 320 px): no block.
+        // Out of the inflated view rect (1920x1200 + 320 px): no block. The
+        // view size is `Main.MaxWorldViewSize` (`Main.cs:758-762`).
         let far = crate::npc::Npc::new(crate::npc::NpcKind::GoblinWarrior, px + 4000.0, py, 1, 0.0);
         assert!(!p.near_any_npcs_that_block_respawn(&[far], true));
         // The gate itself: a nearby danger NPC vetoes the skip.
@@ -31231,7 +31316,13 @@ mod tests {
         // and a new press do.
         assert!(!p.update_dead(true, false, false, false, false));
         assert!(!p.update_dead(false, false, false, false, false));
-        assert!(p.update_dead(true, false, false, false, false));
+        // c1384 — `Main.cs:46539-46543` + `Player.cs:39404-39407`
+        // (`SkipRespawnTime`): the skip press ONLY sets `respawnTimer = 1`.
+        assert!(!p.update_dead(true, false, false, false, false));
+        assert_eq!(p.respawn_timer, 1, "SkipRespawnTime sets respawnTimer = 1");
+        // The next `UpdateDead` tick decrements 1 -> 0 and revives
+        // (`Player.cs:17160-17167`).
+        assert!(p.update_dead(false, false, false, false, false));
     }
 
     #[test]
@@ -31425,7 +31516,11 @@ mod tests {
         assert!(!p.update_dead(true, false, false, false, false));
         // ...release and press again: the edge fires.
         p.update_dead(false, false, false, false, false);
-        assert!(p.update_dead(true, false, false, false, false));
+        // c1384 — the skip press arms `respawnTimer = 1`
+        // (`Player.cs:39404-39407`); the revive lands on the next tick.
+        assert!(!p.update_dead(true, false, false, false, false));
+        assert_eq!(p.respawn_timer, 1, "SkipRespawnTime sets respawnTimer = 1");
+        assert!(p.update_dead(false, false, false, false, false));
     }
 
     use super::*;
@@ -31471,7 +31566,7 @@ mod tests {
     /// The PRODUCTION tick order (`world_sim/player.rs`): the pooled path, so
     /// the `UpdateBuffs` arms (`buff_frame_wiring` at `Player.cs:25566`, e.g.
     /// 146's `moveSpeed`) land BEFORE `UpdateEquips` and the run-speed merge
-    /// (`:25633`/`:26004`). `Player::update` is the no-pool wrapper and skips
+    /// (`:25814`/`:26188`). `Player::update` is the no-pool wrapper and skips
     /// that seam, so a wiring-owned stat is never consumed by the same tick's
     /// movement maths there.
     fn update_with_pool(p: &mut Player, w: &World) {
@@ -31564,7 +31659,7 @@ mod tests {
     #[test]
     fn f4_armor_piece_rows_grant_crit_damage_and_speed() {
         let w = ground_world();
-        // Solar Flare Helmet (2763): +26 melee crit (`:13885`).
+        // Solar Flare Helmet (2763): +26 melee crit (`:13969-13974`).
         let mut p = Player::spawn(&w);
         p.update(&w, PlayerInput::default());
         let crit0 = p.melee_crit;
@@ -31635,7 +31730,7 @@ mod tests {
         );
     }
 
-    // ---- W4-d80: VampireSeedSunlightExposure (Player.cs:28672-28719) ----
+    // ---- W4-d80: VampireSeedSunlightExposure (Player.cs:28904-28951) ----
     // WRITTEN NOT RUN (code-only mode). The granter's gate chain + the
     // 15-tile wall scan; zero draws (the method takes no rng).
 
@@ -31663,7 +31758,7 @@ mod tests {
         p
     }
 
-    /// The seed gate (`:28676-28679`): no vampire seed → the flag never sets.
+    /// The seed gate (`:28908-28911`): no vampire seed → the flag never sets.
     #[test]
     fn w4_d80_the_sun_exposure_needs_the_vampire_seed() {
         let mut w = vampire_world();
@@ -31673,7 +31768,7 @@ mod tests {
         assert!(!p.vampire_burning_in_sunlight, "the seed gate refuses");
     }
 
-    /// The happy path (`:28681`/`:28707-28710`): below-surface false (the
+    /// The happy path (`:28913`/`:28939-28943`): below-surface false (the
     /// player is ABOVE the surface row 60), day, dry, no eclipse/graveyard/
     /// glowshroom, no umbrella, open air (wall 0) → the burning flag sets.
     #[test]
@@ -31684,7 +31779,7 @@ mod tests {
         assert!(p.vampire_burning_in_sunlight, "open daylight burns");
     }
 
-    /// The surface gate (`:28681`): at/below the surface row → no burn.
+    /// The surface gate (`:28913`): at/below the surface row → no burn.
     #[test]
     fn w4_d80_the_sun_exposure_refuses_below_the_surface() {
         let w = vampire_world();
@@ -31693,7 +31788,7 @@ mod tests {
         assert!(!p.vampire_burning_in_sunlight, "below the surface");
     }
 
-    /// The night / rain / eclipse gates (`:28681`): each refuses the burn.
+    /// The night / rain / eclipse gates (`:28913`): each refuses the burn.
     #[test]
     fn w4_d80_the_sun_exposure_refuses_night_rain_eclipse() {
         let mut w = vampire_world();
@@ -31709,7 +31804,7 @@ mod tests {
         assert!(!p.vampire_burning_in_sunlight, "eclipse");
     }
 
-    /// The graveyard / glowshroom zone gates (`:28681`): each refuses.
+    /// The graveyard / glowshroom zone gates (`:28913`): each refuses.
     #[test]
     fn w4_d80_the_sun_exposure_refuses_graveyard_and_glowshroom() {
         let w = vampire_world();
@@ -31723,7 +31818,7 @@ mod tests {
         assert!(!p.vampire_burning_in_sunlight, "glowshroom");
     }
 
-    /// The wet gate (`:28686`): any liquid (the four-flag union) refuses.
+    /// The wet gate (`:28918`): any liquid (the four-flag union) refuses.
     #[test]
     fn w4_d80_the_sun_exposure_refuses_any_liquid() {
         let w = vampire_world();
@@ -31740,7 +31835,7 @@ mod tests {
         }
     }
 
-    /// The umbrella gate (`:28690-28698`): 946/4707 held refuses; the bat
+    /// The umbrella gate (`:28922-28930`): 946/4707 held refuses; the bat
     /// mount (56) cancels the umbrella so the burn lands.
     #[test]
     fn w4_d80_the_sun_exposure_umbrella_and_bat_mount() {
@@ -31752,13 +31847,13 @@ mod tests {
         p.held_item_kind = 4707; // Tragic Umbrella
         p.vampire_seed_sunlight_exposure(&w, false);
         assert!(!p.vampire_burning_in_sunlight, "the tragic umbrella shades");
-        // The bat mount (56) cancels the umbrella (`:28691-28694`).
+        // The bat mount (56) cancels the umbrella (`:28923-28926`).
         p.mount.set_mount(56, false);
         p.vampire_seed_sunlight_exposure(&w, false);
         assert!(p.vampire_burning_in_sunlight, "the bat mount cancels the umbrella");
     }
 
-    /// The wall scan (`:28707-28711`): a solid roof (wall != 0/21/318) above
+    /// The wall scan (`:28931-28950`): a solid roof (wall != 0/21/318) above
     /// the player stops the scan before it reaches open air → no burn. The
     /// C# quirk: `SolidTile3` reads the UPPER cell, `tile.type` the current.
     #[test]
@@ -31780,7 +31875,7 @@ mod tests {
         assert!(!p.vampire_burning_in_sunlight, "the roof stops the scan");
     }
 
-    /// The wall scan's open-wall ids (`:28707`): wall 21 and 318 burn like 0.
+    /// The wall scan's open-wall ids (`:28939`): wall 21 and 318 burn like 0.
     #[test]
     fn w4_d80_the_sun_exposure_open_wall_ids_burn() {
         for wall in [0u16, 21, 318] {
@@ -31866,7 +31961,7 @@ mod tests {
         p.vx
     }
 
-    /// `Player.cs:26560-26570`: plain ice multiplies `runSlowdown` by 0.1 when
+    /// `Player.cs:26744-26756`: plain ice multiplies `runSlowdown` by 0.1 when
     /// nobody skates — releasing the key, the player slides ten times further
     /// than on dirt.
     #[test]
@@ -31896,14 +31991,14 @@ mod tests {
         assert!(on_dirt < 0.05, "dirt friction stops the player: {on_dirt}");
     }
 
-    /// `Player.cs:26562-26565`: with `iceSkate` the ice multiplies
+    /// `Player.cs:26747-26751`: with `iceSkate` the ice multiplies
     /// `runAcceleration` by 3.5 and `maxRunSpeed` by 1.25 — the top speed on
     /// ice exceeds the dirt one (3.0).
     #[test]
     fn ice_skates_raise_the_top_speed() {
         let ice = floor_world(161);
         let mut p = Player::spawn(&ice);
-        p.equipped[3] = 950; // the Ice Skates (`Player.cs:15089-15092`)
+        p.equipped[3] = 950; // the Ice Skates (`Player.cs:15189-15191`)
         let input = PlayerInput {
             right: true,
             ..Default::default()
@@ -31917,7 +32012,7 @@ mod tests {
             p.vx
         );
         let dirt_top = walk(&ground_world(), 120);
-        // The input arm has no post-add clamp (`Player.cs:19904-19914`): the
+        // The input arm has no post-add clamp (`Player.cs:20018-20032`): the
         // acceleration overshoots 3 then the next tick's friction pulls it
         // back, so a fixed tick count lands anywhere in the 2.8..3.08 cycle.
         assert!(
@@ -31926,7 +32021,7 @@ mod tests {
         );
     }
 
-    /// `Player.cs:26522-26534`: the cobweb multiplies speed 0.25x, slowdown
+    /// `Player.cs:26706-26718`: the cobweb multiplies speed 0.25x, slowdown
     /// 2x, and hard-clamps the current velocity to the reduced max.
     #[test]
     fn cobweb_slow_and_clamps() {
@@ -31945,7 +32040,7 @@ mod tests {
         assert!(p.vx < 1.0, "web clamps and drags: vx={}", p.vx);
     }
 
-    /// `Player.cs:23436-23451`: in water the free axes integrate at 0.5, in
+    /// `Player.cs:23607-23622`: in water the free axes integrate at 0.5, in
     /// honey at 0.25 — momentum (vx) is untouched, the stride halves.
     #[test]
     fn water_halves_the_stride() {
@@ -31985,7 +32080,7 @@ mod tests {
         assert!(p.vx > 2.0, "vx preserved in water: {}", p.vx);
     }
 
-    /// `Player.cs:20059-20087`: no input decays by `runSlowdown` on the ground
+    /// `Player.cs:20172-20201`: no input decays by `runSlowdown` on the ground
     /// and half of it in the air (0.2 vs 0.1 per tick).
     #[test]
     fn air_friction_is_half_the_ground_friction() {
@@ -32131,17 +32226,22 @@ mod tests {
     }
 
     /// `Player.cs:21414-21417`: a solid tile ahead halves the launch speed.
+    /// c1386 — the wall sits at tile column 11, the two probe cells
+    /// `solid_ahead` reads (`tx = (168 + 10 + 2) / 16 = 11`, rows 57/58); an
+    /// exact-vx assert proves the `/= 2` branch fired (friction alone would
+    /// leave 14.3 * 0.985 = 14.0855).
     #[test]
     fn wall_halves_the_launch() {
         let mut w = ground_world();
-        for y in 55..62 {
-            for x in [12, 13] {
-                let i = w.index(x, y);
-                w.tiles[i].kind = 1;
-                w.tiles[i].flags |= FLAG_ACTIVE;
-            }
-        }
+        // Spawn first (the wall sits in the spawn-area 3x3 probe columns and
+        // would otherwise shift the spawn one column left); the player then
+        // stands at column 10, centre x = 168.
         let mut p = Player::spawn(&w);
+        for y in 55..62 {
+            let i = w.index(11, y);
+            w.tiles[i].kind = 1;
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
         p.pinned_dash = 2;
         let held = PlayerInput {
             right: true,
@@ -32154,9 +32254,12 @@ mod tests {
         }
         p.update(&w, held);
         p.update(&w, PlayerInput::default());
+        // `Player.cs:21604` launch 14.5 -> `:21607-21609` `/= 2` -> 7.25;
+        // the next tick's ground friction (7.25 - 0.2) * 0.985 = 6.94425.
+        let expected = (14.5 / 2.0 - 0.2) * 0.985;
         assert!(
-            p.vx.abs() < 14.5,
-            "the launch halved against the wall: vx={}",
+            (p.vx - expected).abs() < 1e-4,
+            "the launch halved against the wall: vx={} expected {expected}",
             p.vx
         );
     }
@@ -32277,7 +32380,7 @@ mod tests {
         assert_eq!(p.wing_time, 42.0, "7 fuel ticks x 6 = 42 wing ticks");
     }
 
-    /// `Player.GrappleMovement` (`Player.cs:22613-22740`): while a hook is
+    /// `Player.GrappleMovement` (`Player.cs:22780-22907`): while a hook is
     /// attached the pull replaces the velocity — the vector to the hook
     /// center clamped to the pull speed.
     #[test]
@@ -33090,7 +33193,7 @@ mod tests {
     /// `update_buff_frame`, not present in this tree) derives the tier,
     /// `fold_orb`'s bridge ASSIGN lands it on `Player.nebula_level_mana`,
     /// and the LIFTED `update_survival` (now after the wiring seam in
-    /// `world_sim/player.rs`, the C# `:25977`/`:25995` position) feeds
+    /// `world_sim/player.rs`, the C# `:26161`/`:26179` position) feeds
     /// `ApplyNebulaBuffMana` (`:19421`) — SIX ticks at tier 1 yield ONE
     /// mana point (`:19570-19574`). The rig drives the bridge per tick
     /// exactly as the merged frame would. WRITTEN NOT RUN.
@@ -33320,7 +33423,7 @@ mod tests {
     }
 
     /// S1-C-12 wave A — the debuff multiply runs AFTER the equip grants
-    /// (`Player.cs:26004-26009` follows UpdateEquips' `:25633`).
+    /// (`Player.cs:26188-26194` follows UpdateEquips' `:25814`).
     #[test]
     fn the_slow_debuff_damps_the_accessory_speeds() {
         let w = ground_world();
@@ -34652,7 +34755,7 @@ mod tests {
     #[test]
     fn w4_f48_raised_shield_caps_the_move_speed_at_one_third() {
         // `Player.cs:25955-25957`: `strongestMoveSpeedDebuff = min(1/3)` —
-        // the strongest debuff wins, and the run-speed merge (`:26004-26009`)
+        // the strongest debuff wins, and the run-speed merge (`:26188-26194`)
         // multiplies the accessory moveSpeed adds by it too.
         let w = ground_world();
         let mut p = Player::spawn(&w);
@@ -34969,7 +35072,7 @@ mod tests {
 
     #[test]
     fn the_ice_skates_and_the_boots_feed_the_floor_modifiers() {
-        // `Player.cs:15089-15092` (iceSkate) — the consumer at the port's
+        // `Player.cs:15189-15191` (iceSkate) — the consumer at the port's
         // HorizontalMovement (player.rs's `if self.ice_skate`).
         let p = player_with_accessory(950);
         assert!(p.ice_skate);
@@ -35461,7 +35564,7 @@ mod tests {
         );
     }
 
-    /// W4-f42 — `Player.cs:26573-26577`: the sandStorm run boost —
+    /// W4-f42 — `Player.cs:26757-26761`: the sandStorm run boost —
     /// acceleration ×1.5, top speed ×2 — reads the flag at the stat slot
     /// (before the `:26743` clear). One rightward tick from rest: the
     /// boosted acceleration integrates a larger vx than the plain tick.
@@ -44026,7 +44129,7 @@ mod s1_player_composite_tests {
 
     /// W4-d79 — the full-mana refill trigger queues ONCE at the fill
     /// (`Player.cs:19550-19560`): the payload is the live
-    /// `position`/`width`/`height` at the regen point (`:25995`), the
+    /// `position`/`width`/`height` at the regen point (`:26179`), the
     /// idling full bar never re-queues (flag4), and the ManaV2 animation
     /// gate (`:19542-19545`) suppresses the queue while the point lands.
     #[test]
@@ -45928,7 +46031,7 @@ mod w4_f3_wall_stealth_tests {
         assert_eq!(rng_a.draws, rng_b.draws, "the draw sequence is identical");
     }
 
-    /// W4-c40 — `Player.cs:26573-26577`: the i12 `sand_storm` field's run
+    /// W4-c40 — `Player.cs:26757-26761`: the i12 `sand_storm` field's run
     /// boost — `runAcceleration ×1.5, maxRunSpeed ×2`, applied right after
     /// the floor-modifier chain. Probed through the movement seam: with
     /// the flag set, the input accel and the over-max band both scale.
@@ -48430,6 +48533,148 @@ mod audit3_f131_tests {
         assert!(
             (g.item_rotation + 1.2).abs() < 1e-6,
             "grapple mirrors itemRotation"
+        );
+    }
+
+    /// c1308 — `Player.cs:26873` `HorizontalMovement` lives inside the
+    /// `else if (grappling[0] == -1 && !tongued)` arm (`:26678`), so an arrow
+    /// key never turns a hooked player directly; while grappling the facing
+    /// changes only in `GrappleMovement` (`:22860-22874`, gated on
+    /// `itemAnimation == 0`).
+    #[test]
+    fn audit3_c1308_arrow_keys_do_not_turn_a_grappling_player() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.facing = 1;
+        let hook_center = Vec2::new(p.x + 80.0, p.y - 60.0);
+        let grapple: &[(u16, Vec2, f32)] = &[(crate::projectile::HOOK, hook_center, 0.0)];
+        p.update_with_grapple(
+            &w,
+            PlayerInput {
+                left: true,
+                ..Default::default()
+            },
+            grapple,
+            true, // item in use: GrappleMovement's facing block is skipped
+            false,
+            false,
+            None,
+            &mut tr_core::UnifiedRandom::default(),
+            &[],
+            None,
+            true,
+        );
+        assert!(p.grappling_active, "the hook is attached");
+        assert_eq!(p.facing, 1, "arrow keys do not turn the hooked player");
+    }
+
+    /// c1309 — `Mount.cs:1606-1610` row 13 MinecartWood is run/dash 10,
+    /// acceleration 0.03, jumpHeight 12, jumpSpeed 5.15. The cart block
+    /// (`Player.cs:26808-26872`) + `UpdateJumpHeight` (`:19740-19741`) read
+    /// the active mount row (Super Cart override 15 / 5.15,
+    /// `Mount.cs:2834-2837` / `:2858-2861`), not the base-cart 15.
+    #[test]
+    fn audit3_c1309_cart_block_reads_the_active_cart_rows_jump_stats() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        assert!(p.set_mount(13, false), "MinecartWood");
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.jump_height, 12, "row 13 jumpHeight, not the base cart 15");
+        assert!(
+            (p.jump_speed - 5.15).abs() < 1e-5,
+            "row 13 jumpSpeed 5.15: {}",
+            p.jump_speed
+        );
+        // Super Cart: the should-super-cart override wins.
+        p.unlocked_super_cart = true;
+        p.enabled_super_cart = true;
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.jump_height, 15, "Super Cart jump height");
+    }
+
+    /// c1310 — `Player.cs:26221-26228` + `PlayerMovementAccsCache.cs:31-72`:
+    /// the first mounted tick snapshots the flight budgets and the six
+    /// `canJumpAgain_*` flags; the first unmounted tick pastes them back when
+    /// the mount blocked wings (`!CanUseWings`) / extra jumps
+    /// (`BlockExtraJumps`). A cart row blocks both.
+    #[test]
+    fn audit3_c1310_movement_abilities_cache_snapshots_and_pastes() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.wing_time = 77.0;
+        p.rocket_time = 5;
+        p.rocket_delay = 3;
+        p.rocket_delay2 = 2;
+        p.can_jump_again[ExtraJump::Cloud.index()] = true;
+        p.can_jump_again[ExtraJump::Unicorn.index()] = true;
+        p.can_jump_again[ExtraJump::Santank.index()] = true; // index 6: not cached
+        // Base cart row 6: CanUseWings false, BlockExtraJumps true.
+        assert!(p.set_mount(6, false));
+        p.sync_movement_abilities_cache();
+        assert!(p.movement_abilities_cache.ready_to_paste, "CopyFrom armed");
+        assert_eq!(p.movement_abilities_cache.wing_time, 77.0);
+        assert!(p.movement_abilities_cache.mount_prevented_flight);
+        assert!(p.movement_abilities_cache.mount_prevented_extra_jumps);
+        // The copy is guarded by `!_readyToPaste` (`PlayerMovementAccsCache.cs:33`).
+        p.wing_time = 123.0;
+        p.sync_movement_abilities_cache();
+        assert_eq!(p.movement_abilities_cache.wing_time, 77.0, "copy once");
+        // While mounted the tick clears the budgets/can-flags (BlockExtraJumps).
+        p.wing_time = 0.0;
+        p.rocket_time = 0;
+        p.rocket_delay = 0;
+        p.rocket_delay2 = 0;
+        p.can_jump_again = [false; 9];
+        assert!(p.dismount(&w, true));
+        p.sync_movement_abilities_cache();
+        assert!(!p.movement_abilities_cache.ready_to_paste, "PasteInto consumed");
+        assert_eq!(p.wing_time, 77.0, "wingTime restored");
+        assert_eq!(p.rocket_time, 5, "rocketTime restored");
+        assert_eq!(p.rocket_delay, 3, "rocketDelay restored");
+        assert_eq!(p.rocket_delay2, 2, "rocketDelay2 restored");
+        assert!(p.can_jump_again[ExtraJump::Cloud.index()], "Cloud restored");
+        assert!(p.can_jump_again[ExtraJump::Unicorn.index()], "Unicorn restored");
+        assert!(
+            !p.can_jump_again[ExtraJump::Santank.index()],
+            "only the six C#-cached flags restore"
+        );
+        // A second unmounted sync is a no-op.
+        p.wing_time = 11.0;
+        p.sync_movement_abilities_cache();
+        assert_eq!(p.wing_time, 11.0, "paste once");
+    }
+
+    /// c1313 — the extra-jump maintenance (`Player.cs:26229-26283`) runs
+    /// BEFORE `JumpMovement` (`:26929`): an airborne `canJumpAgain_*` flag
+    /// whose `hasJumpOption_*` vanished is force-cleared before the pick, so
+    /// the jump chain never consumes it.
+    #[test]
+    fn audit3_c1313_stale_extra_jump_is_cleared_before_jump_movement() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        for _ in 0..120 {
+            p.update(&w, PlayerInput::default());
+        }
+        p.vy = -3.0;
+        p.on_ground = false;
+        p.jump = 0;
+        p.release_jump = true;
+        p.can_jump_again[ExtraJump::Cloud.index()] = true;
+        p.has_jump_options[ExtraJump::Cloud.index()] = false;
+        p.update(
+            &w,
+            PlayerInput {
+                jump: true,
+                ..Default::default()
+            },
+        );
+        assert!(
+            !p.can_jump_again[ExtraJump::Cloud.index()],
+            "the stale can-flag cleared at the :26229 slot"
+        );
+        assert_eq!(
+            p.performing_jump, None,
+            "JumpMovement never consumed the cleared jump"
         );
     }
 }
