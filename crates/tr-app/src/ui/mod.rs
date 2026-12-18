@@ -816,12 +816,15 @@ fn half(rgb: [u8; 3]) -> [f32; 4] {
 }
 
 /// One `MagicPixel` fill of the invasion bar: `new Rectangle(0, 0, 1, 1)` of the
-/// 1x1 sheet stretched to `size`.
+/// 1x1 sheet stretched to `size`. C# draws these fills on the same UI
+/// `spriteBatch` as the `ColorBar` and `DrawInvBG` (`Main.cs:49137-49139`, after
+/// the `ColorBar` at `:49135`), so they ride the UI batch (`push_ui_rect`), not
+/// the world-fx range that draws under the panel.
 fn push_inv_fill(r: &mut SpriteRenderer, pos: [f32; 2], size: [f32; 2], color: [f32; 4]) {
     if size[0] <= 0.0 || size[1] <= 0.0 {
         return;
     }
-    r.push_fx_rect(pos, size, color);
+    r.push_ui_rect(pos, size, color);
 }
 
 /// `Utils.DrawBorderString` (`Utils.cs:2510-2518`) with a fractional anchor:
@@ -1166,14 +1169,13 @@ pub fn draw_hud(
     death: Option<DeathScreen<'_>>,
 ) {
     let zoom = zoom / ui_scale.max(1e-6);
-    // `Main.LocalPlayer.hasRainbowCursor` (`Player.cs:36993-36996`, item 5075
-    // in the equipment arrays): the cursor colour override (`Main.cs:47994-
-    // 47997`). K10-29.
-    let rainbow_cursor = equip
-        .armor
-        .iter()
-        .chain(equip.misc_equips.iter())
-        .any(|s| s.kind == 5075 && s.count > 0);
+    // `Main.LocalPlayer.hasRainbowCursor` (`Player.cs:2002`, cleared in
+    // `ResetEffects` `:17088`, set in `UpdateVisibleAccessory` `:37333-37336`
+    // only for the slots `UpdateVisibleAccessories` `:37092-37144` walks):
+    // slots 3..9 need the unlock/usable gate AND `!hideVisibleAccessory[i]`,
+    // slots 13..19 always; the item is read through `GetEffectiveArmor`.
+    // K10-29.
+    let rainbow_cursor = has_rainbow_cursor(player, equip, hide_visible_accessory);
     // `DrawInterface`'s head (`Main.cs:63334-63339`): the player chat
     // overheads draw under `UIScaleMatrix` before the combat text — the
     // port's local-player half (`ui::chat_overhead`, W4-d121).
@@ -1252,6 +1254,64 @@ pub fn draw_hud(
             pulse,
         );
     }
+    // `DrawInterface_23_NPCSignsDialog` (`Main.cs:45713-45716`) →
+    // `GUIChatDraw` (`:46709-46716`: `(npcChatText != "" || sign != -1) &&
+    // !editChest`) → `NPCChatPanel.Draw` (`NPCChatPanel.cs:52-86`): the
+    // dialogue panel while `CanHoldConversation` holds — `talkNPC >= 0`
+    // OR a sign is open (`:276-283`). W4-f22: the sign half draws through
+    // the same panel — the read display, the Edit/Save interaction and
+    // the edit caret. Layer 23 precedes layer 25 (Resource Bars) in
+    // `SetupDrawInterfaceLayers` (`Main.cs:45983-45997`), so the resources /
+    // buffs paint OVER the dialogue panel; the panel gate is after the
+    // layer-11 options stop, so the window skips it.
+    if !options_window_open && (talk_npc.is_some() || sign_open) && !chest_editing {
+        // `GUIChatDraw` → `NPCChatPanel.Draw` (`NPCChatPanel.cs:52-86`): the
+        // dialogue panel while `talkNPC >= 0` OR a sign is open
+        // (`CanHoldConversation`, `:276-283`). The union spliced three
+        // per-feature copies of this call (dryad-status / sign / happiness);
+        // the g58/JFL/f22/p49 union's single `draw_panel` takes ALL of their
+        // gates, so one call carries every mechanic.
+        npc_chat::draw_panel(
+            r,
+            lookups,
+            screen,
+            npc_chat_text,
+            happiness_button,
+            pulse,
+            mouse_pos,
+            sign_open,
+            edit_sign,
+            sign_blinker,
+            stardew_button,
+            // `PetAnimal.Condition` (`NPCInteractions.cs:155-158`):
+            // `NPCID.Sets.IsTownPet[TalkNPCType]`.
+            npc_chat::is_town_pet_interaction(npcs, talk_npc),
+        );
+        // `NPCChatPanel.cs:79` — `Main.DrawNPCPortrait(color,
+        // rectangle.TopLeft())` right after the text, before the buttons
+        // (the port draws the buttons inside `draw_panel`; the portrait
+        // overlays the panel's top-left corner either way — it sits
+        // OUTSIDE the 500-wide box at x−62). The Detailed arm ports;
+        // CloseUp/FullBodyRetro/Disabled gate inside (`chat_portrait`).
+        if let Some(n) = talk_npc.and_then(|i| npcs.get(i)) {
+            // The live interaction count: CloseChat + the Happiness button.
+            let panel = npc_chat::panel_rect(
+                lookups,
+                screen,
+                npc_chat_text,
+                1 + usize::from(happiness_button),
+            );
+            chat_portrait::draw_portrait(
+                r,
+                lookups,
+                n,
+                Vec2::new(panel[0], panel[1]),
+                portrait_frame_counter,
+                portrait_preference,
+                portrait_lycanthrope,
+            );
+        }
+    }
     // `DrawInterface_25_...` (`Main.cs:43181`): the classic life / mana / breath
     // resources are the first interface layer AFTER the world-anchored bubbles
     // (1_1/2/19), before the inventory (27) and the hotbar (30). The breath
@@ -1322,63 +1382,6 @@ pub fn draw_hud(
             }
         }
     }
-    // `DrawInterface_23_NPCSignsDialog` (`Main.cs:45713-45716`) →
-    // `GUIChatDraw` (`:46709-46716`: `(npcChatText != "" || sign != -1) &&
-    // !editChest`) → `NPCChatPanel.Draw` (`NPCChatPanel.cs:52-86`): the
-    // dialogue panel while `CanHoldConversation` holds — `talkNPC >= 0`
-    // OR a sign is open (`:276-283`). W4-f22: the sign half draws through
-    // the same panel — the read display, the Edit/Save interaction and
-    // the edit caret. Layer 23 is after the layer-11 options stop, so the
-    // window skips it.
-    if !options_window_open && (talk_npc.is_some() || sign_open) && !chest_editing {
-        // `GUIChatDraw` → `NPCChatPanel.Draw` (`NPCChatPanel.cs:52-86`): the
-        // dialogue panel while `talkNPC >= 0` OR a sign is open
-        // (`CanHoldConversation`, `:276-283`). The union spliced three
-        // per-feature copies of this call (dryad-status / sign / happiness);
-        // the g58/JFL/f22/p49 union's single `draw_panel` takes ALL of their
-        // gates, so one call carries every mechanic.
-        npc_chat::draw_panel(
-            r,
-            lookups,
-            screen,
-            npc_chat_text,
-            happiness_button,
-            pulse,
-            mouse_pos,
-            sign_open,
-            edit_sign,
-            sign_blinker,
-            stardew_button,
-            // `PetAnimal.Condition` (`NPCInteractions.cs:155-158`):
-            // `NPCID.Sets.IsTownPet[TalkNPCType]`.
-            npc_chat::is_town_pet_interaction(npcs, talk_npc),
-        );
-        // `NPCChatPanel.cs:79` — `Main.DrawNPCPortrait(color,
-        // rectangle.TopLeft())` right after the text, before the buttons
-        // (the port draws the buttons inside `draw_panel`; the portrait
-        // overlays the panel's top-left corner either way — it sits
-        // OUTSIDE the 500-wide box at x−62). The Detailed arm ports;
-        // CloseUp/FullBodyRetro/Disabled gate inside (`chat_portrait`).
-        if let Some(n) = talk_npc.and_then(|i| npcs.get(i)) {
-            // The live interaction count: CloseChat + the Happiness button.
-            let panel = npc_chat::panel_rect(
-                lookups,
-                screen,
-                npc_chat_text,
-                1 + usize::from(happiness_button),
-            );
-            chat_portrait::draw_portrait(
-                r,
-                lookups,
-                n,
-                Vec2::new(panel[0], panel[1]),
-                portrait_frame_counter,
-                portrait_preference,
-                portrait_lycanthrope,
-            );
-        }
-    }
-
     // `Main.DrawBestiaryIcon(num, num2)` (`Main.cs:41013`): the button rides
     // the open inventory's top row, before the slots.
     // K1-1: both buttons follow `Main.ChestOrShopUIVisible` (`:42434-42444`,
@@ -1405,24 +1408,6 @@ pub fn draw_hud(
             chest_or_shop_ui_visible,
             edit_chest,
         );
-    }
-
-    // `Main.DrawSettingButton` (`Main.cs:45532-45580`): the Settings button
-    // rides the open inventory's row beside the bestiary/emote buttons.
-    // `IngameOptions.Draw` is layer 11 and returns `false` (`Main.cs:46160-46173`),
-    // so with the window open the later Settings-button layer (29) never draws
-    // and `IngameOptions.Open` has already cleared `Main.playerInventory`.
-    // The C#'s gate includes the death screen (`:45527`: `... || dead`).
-    if let Some((_settings, options)) = ingame_options {
-        let dead = player.is_some_and(|p| p.dead);
-        if (inventory_open || dead) && !options.open {
-            ingame_options::draw_settings_button(
-                r,
-                lookups,
-                &options.button_layout,
-                options.button_scale,
-            );
-        }
     }
 
     // `IngameFancyUI.OpenUIState(Main.BestiaryUI)` (`Main.cs:42459`): the
@@ -1493,6 +1478,13 @@ pub fn draw_hud(
     // through the pending-mouse-text layer; it also sets `mouseInterface`
     // (`:42162`), so it suppresses the slot tooltip under the shield.
     let mut defense_hover_text: Option<String> = None;
+    // c2533 — the crafting filter tab label and the recipe tooltip are pending
+    // mouse texts in C#: `HoverOverCraftingItemButton` only sets `HoverItem` +
+    // `MouseHover(22)` (`Main.cs:43380-43388`), and `DrawPendingMouseText`
+    // (`:46103` → `:46190-46196`) draws them AFTER layers 36/38/39/40. Capture
+    // them while the crafting panel draws, then emit with the pending text.
+    let mut craft_filter_text: Option<String> = None;
+    let mut craft_hover_item: Option<ItemSlot> = None;
     if inventory_open {
         // `GetEffectiveArmor`/`GetEffectiveDye` (`Player.cs:5690-5764`): the
         // shared item + its source loadout for each AIR equip slot (the ghost
@@ -1939,18 +1931,19 @@ pub fn draw_hud(
             // `MouseTextNoOverride(Language.GetTextValue(GetDisplayNameKey()))`.
             // It runs on the tab's `OnUpdate`, before the recipe tooltip below,
             // and the two can never overlap (a tab is outside the grid).
+            // c2533: recorded here and drawn after the layer-40 interact icon
+            // (the C# `DrawPendingMouseText` pass, `Main.cs:46103`).
             if let Some(i) = crafting::filter_hit(screen, mouse_pos) {
-                tooltip::draw_mouse_text(
-                    r,
-                    lookups,
-                    mouse_pos,
-                    &crate::lang::text(crate::craft_filter::FILTERS[i].display_name_key()),
-                    screen,
-                    pulse,
-                );
+                craft_filter_text = Some(crate::lang::text(
+                    crate::craft_filter::FILTERS[i].display_name_key(),
+                ));
             }
             // Hovering a recipe shows the crafted item's tooltip
-            // (`Main.HoverOverCraftingItemButton`, `Main.cs:42250`).
+            // (`Main.HoverOverCraftingItemButton`, `Main.cs:42250`). The C#
+            // only stamps `HoverItem` + `MouseHover(22)` (`:43380-43388`); the
+            // drawn tooltip is the pending mouse text (`:46103`), so feed the
+            // hover item into the shared tooltip pass below instead of drawing
+            // it inline ahead of layers 38/40.
             if let Some(idx) = crafting::hit_test(
                 screen,
                 lookups,
@@ -1960,41 +1953,12 @@ pub fn draw_hud(
                 craft_filter,
             ) {
                 let (kind, count) = crate::craft::RECIPES[idx].create;
-                let hover = crate::item::ItemSlot {
+                craft_hover_item = Some(crate::item::ItemSlot {
                     kind,
                     name: crate::registry::name(kind),
                     count,
                     prefix: 0,
-                };
-                tooltip::draw_item_tooltip(
-                    r,
-                    lookups,
-                    mouse_pos,
-                    Some(&hover),
-                    screen,
-                    pulse,
-                    tooltip::TooltipContext {
-                        player,
-                        // `ItemSlot.MouseHover(22)` (`Main.cs:42258`): the
-                        // crafting-material context (the e16 map, research/128
-                        // §4.3) - the Journey sacrifice row whitelists 22
-                        // (`Main.cs:21318`, W4-c24c).
-                        flags: tooltip_lines2::HoverFlags {
-                            context: 22,
-                            ..Default::default()
-                        },
-                        world: tooltip_lines2::TooltipWorld {
-                            npc_shop: shop.is_some(),
-                            ..tooltip_world
-                        },
-                        difficulty: journey.map_or(0, |_| 3),
-                        research: journey.map(|(_, t, _, _)| t),
-                        ..Default::default()
-                    },
-                    // `Main.SettingsEnabled_OpaqueBoxBehindTooltips` — the
-                    // options window's "Hover Text Boxes" row.
-                    ingame_options.map_or(true, |(s, _)| s.opaque_tooltip_box),
-                );
+                });
             }
         } else if reforge.is_none()
             && !journey.is_some_and(|(menu, _, _, _)| menu.enabled)
@@ -2124,6 +2088,27 @@ pub fn draw_hud(
                     hotbar,
                 );
             }
+        }
+    }
+    // `Main.DrawSettingButton` (`Main.cs:45532-45580`): layer 29 of
+    // `SetupDrawInterfaceLayers` (`Main.cs:46013-46017`), AFTER the inventory
+    // layer 27 (the port's inventory block also holds the closed-hotbar
+    // layer-30 arm, so the call sits after the whole block) — the button
+    // paints over the equipment columns it is pushed into on a short screen
+    // (`RefreshSettingsButtonStatus`, `:46730-46746`), not under them.
+    // `IngameOptions.Draw` is layer 11 and returns `false`
+    // (`Main.cs:46160-46173`), so with the window open the layer never draws
+    // and `IngameOptions.Open` has already cleared `Main.playerInventory`.
+    // The C#'s gate includes the death screen (`:45527`: `... || dead`).
+    if let Some((_settings, options)) = ingame_options {
+        let dead = player.is_some_and(|p| p.dead);
+        if (inventory_open || dead) && !options.open {
+            ingame_options::draw_settings_button(
+                r,
+                lookups,
+                &options.button_layout,
+                options.button_scale,
+            );
         }
     }
     // `Main.DrawInterface`'s chat tail (`Main.cs:40928-40997`): layer 34, after
@@ -2278,6 +2263,15 @@ pub fn draw_hud(
         );
     }
 
+    // c2533 — the crafting filter tab's `ShowButtonName` mouse text
+    // (`UICreativeItemsInfiniteFilteringOptions.cs:125-132`), deferred from the
+    // crafting panel draw to the pending-mouse-text tail after the layer-40
+    // interact icon (`Main.cs:46103`). The recipe tooltip rides `hover_item`
+    // below (context 22).
+    if let Some(text) = craft_filter_text.as_deref() {
+        tooltip::draw_mouse_text(r, lookups, mouse_pos, text, screen, pulse);
+    }
+
     // Boss bar: moved to `DrawInterface_15` in `app/frame/draw.rs` (before the
     // minimap layer). The `boss` parameter stays for the caller's layer-15 pass.
     let _ = boss;
@@ -2346,10 +2340,15 @@ pub fn draw_hud(
     // NOT the item tooltip (the layer-33 `MouseText(hoverItemName, rare, 0)`,
     // `Main.cs:46583-46594`, with `Main.HoverItem` cleared every frame by
     // `ClearHoverItem`). The ghost early-return (`:44733`) skips the row, so
-    // its slots are not hoverable either. `:44762` also refuses the hit while
-    // the hotbar is locked, the player channels or the torch control is held
-    // (`a11-mod-03-6`); `PlayerInput.IgnoreMouseInterface` has no port field.
-    let closed_hotbar_hover: Option<usize> = if player.is_some_and(|p| p.ghost)
+    // its slots are not hoverable either; the SAME early-return gates the
+    // whole function on `playerInventory` (`:44733`: `if (playerInventory ||
+    // LocalPlayer.ghost || LocalPlayer.spectating >= 0) return;`), so with the
+    // inventory open the closed hotbar must not be hoverable at all (c2535).
+    // `:44762` also refuses the hit while the hotbar is locked, the player
+    // channels or the torch control is held (`a11-mod-03-6`);
+    // `PlayerInput.IgnoreMouseInterface` has no port field.
+    let closed_hotbar_hover: Option<usize> = if inventory_open
+        || player.is_some_and(|p| p.ghost)
         || hb_locked
         || player.is_some_and(|p| p.channel || p.control_torch)
     {
@@ -2483,6 +2482,7 @@ pub fn draw_hud(
             let ctx = journey_hover.as_ref().map_or(34, |h| h.context);
             (ctx, item)
         })
+        .or(craft_hover_item.as_ref().map(|item| (22, item)))
         .or(hover_item)
         // F4 — a hovered chat item snippet (`ItemTagHandler.cs:29-33`) is
         // `Main.HoverItem`; context 0 (the plain inventory tooltip chain).
@@ -2537,9 +2537,14 @@ pub fn draw_hud(
                 Some(inventory::HoverRef::Trash) => f.context = 6,
                 // `ChestUI.cs:331-355`: the void vault (`player.chest == -5`)
                 // is slot context 32, the other banks context 4
-                // (`a11-mod-04-2`).
-                Some(inventory::HoverRef::Bank(_)) => {
-                    f.context = if open_chest == -5 { 32 } else { 4 }
+                // (`a11-mod-04-2`). `ItemSlot.MouseHover` clones the item
+                // including its `favorited` bit (`ItemSlot.cs:3195`), so the
+                // vault's per-slot favourite (`bank_favorites`, context 32's
+                // `canFavoriteAt[32]`) reaches the tooltip's `Lang.tip[56]/[57]`
+                // rows (`Main.cs:21054-21065`) (c2538).
+                Some(inventory::HoverRef::Bank(i)) => {
+                    f.context = if open_chest == -5 { 32 } else { 4 };
+                    f.favorited = bank_hover_favorited(open_chest, i, bank_favorites);
                 }
                 _ => {}
             }
@@ -2629,8 +2634,15 @@ pub fn draw_hud(
     // then layer 33 draws `MouseText(hoverItemName, rare, 0)` (`:46583-46594`).
     // Name only: the C# never raises `Main.HoverItem` here, so no stat rows.
     // `MouseTextInner` still skips the whole pass while a housing head rides
-    // the cursor (`:20192`).
-    let hotbar_name = closed_hotbar_hover.filter(|_| !mouse_npc.carried());
+    // the cursor (`:20192`). An empty slot's `AffixName()` is `""`, which the
+    // layer-33 gate (`hoverItemName != "" && MouseDisplayItem.IsAir`,
+    // `Main.cs:46583`) refuses — and only when the tooltip item itself is
+    // absent (`c2535`). The inventory-open early-return above already clears
+    // `closed_hotbar_hover` (`:44733`); the `hover_item.is_none()` gate covers
+    // the remaining hover sources (journey/crafting/chat).
+    let hotbar_name = closed_hotbar_hover.filter(|&i| {
+        !mouse_npc.carried() && slot_non_empty(&inventory[i]) && hover_item.is_none()
+    });
     if let Some(i) = hotbar_name {
         let slot = &inventory[i];
         if slot.count > 0 {
@@ -2705,16 +2717,34 @@ pub fn draw_hud(
     // claimants (`:46353`'s carried item sets it too), so this pass only
     // runs when none of them drew. The emote/bestiary overlays own the
     // pointer while open (their own MouseText rides their draw).
-    let earlier_text = hover_item.is_some()
+    // c2540 — `Main.mouseText` is only raised by a NON-EMPTY hovered item:
+    // `MouseHover` stamps `HoverItem` when `!item.IsAir` (`ItemSlot.cs:3187-3196`),
+    // and the layer-33 hover name requires `hoverItemName != ""` (`Main.cs:46583-
+    // 46594`), so an empty hovered cell must not suppress the world-hover text
+    // below (`if (!mouseText)` at `Main.cs:44017`, `:44226`). The loadout and
+    // reforge hover labels DO set `mouseText = true` in C# (`DrawLoadoutButtons`
+    // `Main.cs:43068-43071`; reforge `hoverItemName` at `:42745` + the layer-33
+    // gate), so they take part in the earlier-text test too.
+    let hover_item_nonempty = hover_item.is_some_and(|(_, h)| slot_non_empty(h));
+    let earlier_text = hover_item_nonempty
         || hotbar_name.is_some()
         || pvp_hover_text.is_some()
         || defense_hover_text.is_some()
         || housing_hover_text.is_some()
+        || loadout_hover_text.is_some()
+        || reforge_hover_text.is_some()
+        // c2533 — the crafting filter tab label is a pending mouse text and
+        // owns the hover text when it shows.
+        || craft_filter_text.is_some()
         || mouse_item.count > 0
         || mouse_npc.carried()
         // `MinimapFrame.MouseTextNoOverride("")` (`:162-164`) blocks every
         // later `MouseText`, including this world-hover pass. K10-20.
         || mouse_text_no_override;
+    // c2541 — both `DrawMouseOver` world-hover arms set `MouseText = true`
+    // (drop `Main.cs:44042-44043`, NPC `:44239-44240`), which the sign arm's
+    // `!mouseText` gate (`Main.cs:44074`) reads. Remember that this pass drew.
+    let mut world_hover_drawn = false;
     if !earlier_text && !bestiary_open && !emotes_state.menu_open {
         let mouse_world =
             world_hover::mouse_world_point(mouse_pos, camera, zoom, screen);
@@ -2725,6 +2755,7 @@ pub fn draw_hud(
             world_hover::draw_hover_text(
                 r, lookups, mouse_pos, false, &label, color, screen, pulse,
             );
+            world_hover_drawn = true;
         } else if let Some(i) =
             world_hover::hovered_npc_with_lookups(npcs, mouse_world, lookups)
         {
@@ -2732,6 +2763,7 @@ pub fn draw_hud(
             world_hover::draw_hover_text(
                 r, lookups, mouse_pos, false, &label, [1.0; 4], screen, pulse,
             );
+            world_hover_drawn = true;
         }
     }
 
@@ -2743,18 +2775,24 @@ pub fn draw_hud(
     // (`:44074`): no earlier mouse text (`!Main.mouseText` — the port's
     // hover-text producers above), a live hovered record, and
     // `!mouseInterface` (the pointer over a UI panel suppresses it). The
-    // port's `mouseInterface` stand-in is the pointer-over-panel test: the
-    // open inventory grid / shop grid / chest panel / dialog box under the
-    // cursor, plus the fullscreen bestiary (the C# sets the flag from the
-    // per-cell `ItemSlot.Handle` hits, `Main.cs:41811-41813`; the port
-    // folds it to the panel rects). W4-f22.
-    let mouse_text_drawn = hover_item.is_some_and(|(_, h)| h.count > 0)
+    // port's `mouseInterface` stand-in is the per-cell hover `inventory::draw`
+    // returned (`open_hover` — the C# sets the flag from every per-cell
+    // `ItemSlot.Handle` hit, `Main.cs:41811-41813`, and the coin/ammo/equip
+    // arms, c2542) plus the panel rect tests: open inventory grid / shop grid
+    // / chest panel / dialog box under the cursor, and the fullscreen bestiary.
+    // W4-f22.
+    let mouse_text_drawn = hover_item_nonempty
         || hotbar_name.is_some()
         || pvp_hover_text.is_some()
         || defense_hover_text.is_some()
         || housing_hover_text.is_some()
         || loadout_hover_text.is_some()
-        || reforge_hover_text.is_some();
+        || reforge_hover_text.is_some()
+        || craft_filter_text.is_some()
+        // c2541 — the drop/NPC world hover sets `Main.mouseText = true`
+        // (`Main.cs:44042-44043`, `:44239-44240`), so the sign arm's
+        // `!mouseText` gate (`:44074`) must stay shut.
+        || world_hover_drawn;
     let panel_w = lookups.ui_back.map_or(52.0, |b| b.width as f32);
     // `mouseX > 20 && mouseX < (int)(20f + 560f * inventoryScale) && mouseY >
     // 20 && mouseY < (int)(20f + 280f * inventoryScale)` (`Main.cs:42104`) —
@@ -2789,7 +2827,16 @@ pub fn draw_hud(
     let over_reforge = reforge.is_some()
         && (inventory::reforge_slot_hit(mouse_pos, panel_w)
             || inventory::reforge_button_hit(mouse_pos));
-    let mouse_interface = over_inventory_grid
+    // c2542 — `player.mouseInterface = true` is set by the per-cell
+    // `ItemSlot.Handle` hits for EVERY inventory surface, not just the 10x5
+    // grid: coins (x>=497, `Main.cs:42853-42856`), ammo (x>=534, `:42871-42874`),
+    // armour (`:42539-42543`), vanity (`:42580-42584`), dyes (`:42608-42612`),
+    // misc equips (`:42370-42374`) and the accessory ticks (`:42525-42527`).
+    // `open_hover` is exactly the per-cell hit `inventory::draw` produced for
+    // this frame (grid/coin/ammo/armour/vanity/dye/misc/ticks/trash/bank),
+    // so any live occurrence means the pointer is over an inventory cell.
+    let mouse_interface = open_hover.is_some()
+        || over_inventory_grid
         || over_shop_grid
         || over_chest_panel
         || bestiary_open
@@ -2900,6 +2947,77 @@ fn has_coin_gun(inventory: &[ItemSlot; INV], equip: &inv::EquipSlots) -> bool {
     inventory.iter().any(carries)
         || equip.coins.iter().any(carries)
         || equip.ammo.iter().any(carries)
+}
+
+/// `!Item.IsAir` (`Item.cs:385`: `type > 0 && stack > 0`). The pending-mouse-
+/// text gates read `HoverItem.type > 0` and the non-empty `hoverItemName`
+/// (`Main.cs:46583-46594`), so an empty slot never claims the hover text.
+fn slot_non_empty(slot: &ItemSlot) -> bool {
+    slot.kind > 0 && slot.count > 0
+}
+
+/// `Player.hasRainbowCursor` (`Player.cs:2002`, cleared in `ResetEffects`
+/// `:17088`): the item 5075 check. `UpdateVisibleAccessories`
+/// (`Player.cs:37092-37144`) walks armour slots 3..9 under the
+/// `IsItemSlotUnlockedAndUsable` gate and `!hideVisibleAccessory[i]`
+/// (`:37096-37132`), then vanity slots 13..19 unconditionally (`:37134-37143`),
+/// each through `GetEffectiveArmor(i)` (`:5712`) and `UpdateVisibleAccessory`
+/// (`:37333-37336`). `ItemIsVisuallyIncompatible`'s visual arms are not
+/// modelled in the port (they never reject item 5075: its five gates read
+/// shield/back/shoe/balloon slots and the held food/composite arm).
+pub(crate) fn has_rainbow_cursor(
+    player: Option<&Player>,
+    equip: &inv::EquipSlots,
+    hide_visible_accessory: &[bool; 10],
+) -> bool {
+    let is_rainbow = |slot: &ItemSlot| slot.kind == 5075 && slot_non_empty(slot);
+    // `GetEffectiveArmor`: the live slot when non-air, else the first shared
+    // favourited loadout item (read off the Player), else the live slot.
+    let effective = |i: usize| -> ItemSlot {
+        let live = equip.armor.get(i).copied().unwrap_or(EMPTY_SLOT);
+        if slot_non_empty(&live) {
+            live
+        } else if let Some(p) = player {
+            p.get_effective_armor(i).0
+        } else {
+            live
+        }
+    };
+    for i in 3..10 {
+        if hide_visible_accessory.get(i).copied().unwrap_or(false) {
+            continue;
+        }
+        if player.is_some_and(|p| !p.is_item_slot_unlocked_and_usable(i)) {
+            continue;
+        }
+        if is_rainbow(&effective(i)) {
+            return true;
+        }
+    }
+    for i in 13..20 {
+        if player.is_some_and(|p| !p.is_item_slot_unlocked_and_usable(i)) {
+            continue;
+        }
+        if is_rainbow(&effective(i)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// c2538 — the void vault's favourite bit for the hovered bank slot.
+/// `ItemSlot.MouseHover` clones the item including `favorited`
+/// (`ItemSlot.cs:3195`), and context 32 (`player.chest == -5`) is the only
+/// bank context whose items can favorite (`canFavoriteAt[32]`, `ItemSlot.cs:361`),
+/// so `bank_favorites` feeds `HoverFlags.favorited` and the `Lang.tip[56]/[57]`
+/// rows (`Main.cs:21054-21065`). Other banks keep `false`.
+fn bank_hover_favorited(
+    open_chest: i32,
+    index: usize,
+    bank_favorites: Option<&[bool; crate::bank::BANK_SLOTS]>,
+) -> bool {
+    open_chest == -5
+        && bank_favorites.is_some_and(|bits| bits.get(index).copied().unwrap_or(false))
 }
 
 /// W4-f28 — the shop price row's session inputs (`draw_hud`'s
@@ -3433,6 +3551,90 @@ mod tests {
         assert_eq!(invasion_bar_alpha(50, 0.4), Some(0.4));
         assert_eq!(invasion_bar_alpha(0, 1.0), Some(1.0), "a zero-point bar still draws");
     }
+
+    /// c2529 — `hasRainbowCursor` (`Player.cs:2002`) is only set for the slots
+    /// `UpdateVisibleAccessories` (`Player.cs:37092-37144`) walks: 3..9 need
+    /// `!hideVisibleAccessory[i]`, 13..19 always, and `miscEquips` is never
+    /// scanned (`UpdateVisibleAccessory`'s 5075 arm `:37333-37336`). The old
+    /// inline scan covered every armor slot (hidden included) plus misc equips.
+    #[test]
+    fn c2529_the_rainbow_cursor_skips_hidden_accessories_and_misc_equips() {
+        let mut equip = inv::EquipSlots::empty();
+        let mut hide = [false; 10];
+        let rainbow = ItemSlot { kind: 5075, name: "", count: 1, prefix: 0 };
+        equip.armor[3] = rainbow;
+        assert!(has_rainbow_cursor(None, &equip, &hide), "visible functional accessory");
+        hide[3] = true;
+        assert!(
+            !has_rainbow_cursor(None, &equip, &hide),
+            "`!hideVisibleAccessory[i]` gate (`Player.cs:37129-37132`)"
+        );
+        hide[3] = false;
+        // Vanity accessory slot 13 has no hide gate (`:37134-37143`).
+        equip.armor[3] = EMPTY_SLOT;
+        equip.armor[13] = rainbow;
+        hide[9] = true;
+        assert!(has_rainbow_cursor(None, &equip, &hide), "vanity 13 always counts");
+        // miscEquips is a separate C# array; it never fed UpdateVisibleAccessory.
+        equip.armor[13] = EMPTY_SLOT;
+        equip.misc_equips[0] = rainbow;
+        assert!(!has_rainbow_cursor(None, &equip, &hide), "misc_equips is not armor[]");
+        // An empty stack is `IsAir` (`Item.cs:385`).
+        equip.misc_equips[0] = EMPTY_SLOT;
+        equip.armor[3] = ItemSlot { count: 0, ..rainbow };
+        assert!(!has_rainbow_cursor(None, &equip, &hide));
+    }
+
+    /// c2538 — the void vault (`player.chest == -5`, context 32) is the only
+    /// bank context that can favorite (`ItemSlot.cs:361`), and `MouseHover`
+    /// clones the item including `favorited` (`ItemSlot.cs:3195`), so the
+    /// `bank_favorites` bit reaches `HoverFlags.favorited` (`Main.cs:21054-21065`).
+    #[test]
+    fn c2538_the_vault_favourite_bit_reaches_the_hover_flags() {
+        let mut fav = [false; crate::bank::BANK_SLOTS];
+        fav[7] = true;
+        assert!(bank_hover_favorited(-5, 7, Some(&fav)));
+        assert!(!bank_hover_favorited(-5, 6, Some(&fav)), "unset slot");
+        assert!(!bank_hover_favorited(-2, 7, Some(&fav)), "piggy bank cannot favorite");
+        assert!(!bank_hover_favorited(-5, 7, None), "no favourite table");
+        assert!(!bank_hover_favorited(-5, crate::bank::BANK_SLOTS, Some(&fav)));
+    }
+
+    /// c2540/c2535 — an empty slot is `IsAir` (`Item.cs:385`) and must not
+    /// claim the hover text; only `kind > 0 && count > 0` suppresses the
+    /// world-hover / hotbar-name passes (`Main.cs:44017`, `:44226`, `:46583`).
+    #[test]
+    fn c2540_slot_non_empty_is_the_is_air_inverse() {
+        assert!(!slot_non_empty(&EMPTY_SLOT));
+        assert!(!slot_non_empty(&ItemSlot { kind: 2, name: "", count: 0, prefix: 0 }));
+        assert!(!slot_non_empty(&ItemSlot { kind: 0, name: "", count: 1, prefix: 0 }));
+        assert!(slot_non_empty(&ItemSlot { kind: 2, name: "", count: 1, prefix: 0 }));
+    }
+
+    /// c2545 — `[i:...]`/`[item:...]` spans carry the raw tag in `text_original`;
+    /// `chat::item_from_tag` round-trips the item and stack for the 24 px icon
+    /// (`ItemTagHandler.cs:35-51`, `ChatManager.cs:230-233`). The `[item` alias
+    /// is normalised in `draw_chat_item_icon`.
+    #[test]
+    fn c2545_chat_item_spans_round_trip_to_the_item_slot() {
+        let spans = crate::chat::parse_message("[i:2]", [255, 255, 255]);
+        assert!(spans.iter().any(|s| s.kind == crate::chat::ChatSnippetKind::Item));
+        let tag = spans.iter().find(|s| s.kind == crate::chat::ChatSnippetKind::Item).unwrap();
+        let item = crate::chat::item_from_tag(&tag.text_original).unwrap();
+        assert_eq!((item.kind, item.count), (2, 1));
+        let stacked = crate::chat::parse_message("[i/s5:2]", [255, 255, 255]);
+        let tag = stacked
+            .iter()
+            .find(|s| s.kind == crate::chat::ChatSnippetKind::Item)
+            .unwrap();
+        let item = crate::chat::item_from_tag(&tag.text_original).unwrap();
+        assert_eq!((item.kind, item.count), (2, 5));
+        // `[item:2]` normalises to `[i:2]` for the tag parser.
+        let alias = crate::chat::parse_message("[item:2]", [255, 255, 255]);
+        let tag = alias.iter().find(|s| s.kind == crate::chat::ChatSnippetKind::Item).unwrap();
+        let normalized = tag.text_original.replacen("[item", "[i", 1);
+        assert_eq!(crate::chat::item_from_tag(&normalized).unwrap().kind, 2);
+    }
 }
 
 /// `RemadeChatMonitor.DrawChat`'s row anchor (`RemadeChatMonitor.cs:83`):
@@ -3494,6 +3696,119 @@ pub fn draw_chat(
         });
     }
     chat.prepare_wrap(lookups.ui_font.as_ref(), width_limit);
+    // c2544 — C# `DrawPlayerChat` draws the `Text_Back` strip and the input
+    // line first (`Main.cs:42037-42073`) and only then calls
+    // `chatMonitor.DrawChat(drawingPlayerChat)` (`:42083`), so the log rows
+    // paint LAST, over the strip and input (`RemadeChatMonitor.cs:84`).
+    if chat.open {
+        // The `Text_Back` strip (`:40947-40976`): a head piece (the sheet minus
+        // 100 px), 300 px middle tiles, then the trimmed tail — the source runs
+        // the same three-piece loop for `screenWidth > 800`.
+        if let Some(sheet) = lookups.ui_text_back {
+            let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
+            let y = screen.y - 36.0;
+            let h = sheet.height as f32;
+            let w = sheet.width as f32;
+            let head = (w - 100.0).max(0.0);
+            let mut draw_piece = |x: f32, piece_w: f32, src_x: f32, src_w: f32| {
+                if piece_w <= 0.0 || src_w <= 0.0 {
+                    return;
+                }
+                let x0 = sheet.x as f32 + src_x;
+                let uv = [x0 / aw, sheet.y as f32 / ah, (x0 + src_w) / aw, (sheet.y as f32 + h) / ah];
+                r.push_ui_sprite([x, y], [piece_w, h], uv, [100.0 / 255.0, 100.0 / 255.0, 100.0 / 255.0, 100.0 / 255.0]);
+            };
+            // `num = screenWidth - 300` paces the loop; the tail consumes the
+            // remainder.
+            let mut num = screen.x - 300.0;
+            let mut x = 78.0;
+            draw_piece(x, head, 0.0, head);
+            x += head;
+            num -= 400.0;
+            while num > 0.0 {
+                if num > 300.0 {
+                    draw_piece(x, 300.0, 100.0, w - 200.0);
+                    x += 300.0;
+                    num -= 300.0;
+                } else {
+                    let tail = num;
+                    draw_piece(x, tail, w - tail, tail);
+                    num = 0.0;
+                }
+            }
+        }
+        // The input text (`Main.cs:42060-42073`): the C# runs
+        // `ChatManager.ParseMessage(Main.chatText, Color.White)`, appends the
+        // blinker snippet, then draws with `DrawColorCodedStringWithShadow` — so
+        // typed `[c/HEX:]`/`[i:]`/`[a:]` previews colour-coded instead of raw
+        // markup (F3). The four ±2 shadow passes stay (K8-14).
+        //
+        // MISSING (`a11-mod-04-4`): the IME composition arm — the C# calls
+        // `SetIMEPanelAnchor(...)` and appends the live
+        // `Platform.Get<IImeService>().CompositionString` as a text snippet in
+        // `imeCompositionStringColor` before the blinker (`Main.cs:42064-42070`).
+        // Remaining action: add `ime_composition: String` to
+        // `crate::chat::ChatMonitor` (crates/tr-app/src/chat.rs) fed from the
+        // winit `Ime::Preedit`/`Commit` events (crates/tr-app/src/app/loop.rs),
+        // then push that span here after `parse_message` and before the blinker.
+        let mut input_spans = crate::chat::parse_message(&chat.text, [255, 255, 255]);
+        if chat.blink_on {
+            input_spans.push(crate::chat::ChatSpan {
+                text: "|".into(),
+                color: [255, 255, 255],
+                kind: crate::chat::ChatSnippetKind::Text,
+                delete_whole: false,
+                text_original: "|".into(),
+            });
+        }
+        for [dx, dy] in CHAT_SHADOW {
+            let mut x = 88.0;
+            for span in &input_spans {
+                match span.kind {
+                    crate::chat::ChatSnippetKind::Glyph(_) => x += 26.0,
+                    // c2545: shadow pass skips the item icon (`Color.Black`) but
+                    // keeps the 24 px box (`ItemTagHandler.cs:42-49`).
+                    crate::chat::ChatSnippetKind::Item => x += 24.0,
+                    _ => {
+                        x += text::hud_text_run(
+                            r,
+                            lookups,
+                            x + dx,
+                            screen.y - 30.0 + dy,
+                            1.0,
+                            [0.0, 0.0, 0.0, 1.0],
+                            &span.text,
+                        );
+                    }
+                }
+            }
+        }
+        let m = if chat.wave_color == 0 { 255 } else { chat.wave_color };
+        let f = m as f32 / 255.0;
+        let mut x = 88.0;
+        for span in &input_spans {
+            match span.kind {
+                crate::chat::ChatSnippetKind::Glyph(_) => {
+                    x += 26.0;
+                    continue;
+                }
+                crate::chat::ChatSnippetKind::Item => {
+                    draw_chat_item_icon(r, lookups, span, x, screen.y - 30.0);
+                    x += 24.0;
+                    continue;
+                }
+                _ => {}
+            }
+            // `ChatManager.WaveColor` over the default-White input snippet.
+            let c = [
+                span.color[0] as f32 / 255.0 * f,
+                span.color[1] as f32 / 255.0 * f,
+                span.color[2] as f32 / 255.0 * f,
+                f,
+            ];
+            x += text::hud_text_run(r, lookups, x, screen.y - 30.0, 1.0, c, &span.text);
+        }
+    }
     for (i, line) in chat.visible_lines(chat.open).enumerate() {
         let anchor = chat_row_anchor(screen.y, i);
         // `RemadeChatMonitor.DrawChat` (`:83`) feeds each row's
@@ -3526,137 +3841,87 @@ pub fn draw_chat(
                 f,
             ]
         };
-        let is_glyph = |span: &crate::chat::ChatSpan| {
-            matches!(span.kind, crate::chat::ChatSnippetKind::Glyph(_))
-        };
         for [dx, dy] in CHAT_SHADOW {
             let mut x = anchor.x;
             for span in spans {
-                if is_glyph(span) {
+                match span.kind {
                     // `ChatManager.cs:138-148`: the glyph's `UniqueDraw` is
                     // 26*scale; the row advance must match the wrap (F12).
-                    x += 26.0;
-                } else {
-                    x += text::hud_text_run(
-                        r,
-                        lookups,
-                        x + dx,
-                        anchor.y + dy,
-                        1.0,
-                        [0.0, 0.0, 0.0, 1.0],
-                        &span.text,
-                    );
+                    crate::chat::ChatSnippetKind::Glyph(_) => x += 26.0,
+                    // c2545: the shadow pass passes `Color.Black`, so
+                    // `ItemSnippet.UniqueDraw` skips the icon (`color !=
+                    // Color.Black`, `ItemTagHandler.cs:42`) but keeps the
+                    // 24 px box (`:49`, `32 * 0.75`).
+                    crate::chat::ChatSnippetKind::Item => x += 24.0,
+                    _ => {
+                        x += text::hud_text_run(
+                            r,
+                            lookups,
+                            x + dx,
+                            anchor.y + dy,
+                            1.0,
+                            [0.0, 0.0, 0.0, 1.0],
+                            &span.text,
+                        );
+                    }
                 }
             }
         }
         let mut x = anchor.x;
         for span in spans {
-            if is_glyph(span) {
-                x += 26.0;
-                continue;
+            match span.kind {
+                crate::chat::ChatSnippetKind::Glyph(_) => {
+                    x += 26.0;
+                    continue;
+                }
+                crate::chat::ChatSnippetKind::Item => {
+                    draw_chat_item_icon(r, lookups, span, x, anchor.y);
+                    x += 24.0;
+                    continue;
+                }
+                _ => {}
             }
             x += text::hud_text_run(r, lookups, x, anchor.y, 1.0, wave(span.color), &span.text);
         }
     }
-    if !chat.open {
+
+}
+
+/// c2545 — `ItemTagHandler.ItemSnippet.UniqueDraw` (`ItemTagHandler.cs:35-51`):
+/// `[i:...]` draws the item through `ItemSlot.Draw(spriteBatch, ref _item,
+/// context: 14, position - new Vector2(10f) * Main.inventoryScale,
+/// Color.White)` with `scale = Main.inventoryScale = 0.75` — a 24 px icon
+/// (`32 * 0.75`) with no slot background (context 14's `flag3`,
+/// `ItemSlot.cs:2225-2229`) and `ChatManager` skips the snippet text
+/// (`ChatManager.cs:230-233`). The tag is parsed back through
+/// `chat::item_from_tag` (`[item...]` normalised to `[i...]`).
+fn draw_chat_item_icon(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    span: &crate::chat::ChatSpan,
+    x: f32,
+    y: f32,
+) {
+    let tag = span.text_original.replacen("[item", "[i", 1);
+    let Some(item) = crate::chat::item_from_tag(&tag) else {
         return;
-    }
-    // The `Text_Back` strip (`:40947-40976`): a head piece (the sheet minus
-    // 100 px), 300 px middle tiles, then the trimmed tail — the source runs
-    // the same three-piece loop for `screenWidth > 800`.
-    if let Some(sheet) = lookups.ui_text_back {
-        let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
-        let y = screen.y - 36.0;
-        let h = sheet.height as f32;
-        let w = sheet.width as f32;
-        let head = (w - 100.0).max(0.0);
-        let mut draw_piece = |x: f32, piece_w: f32, src_x: f32, src_w: f32| {
-            if piece_w <= 0.0 || src_w <= 0.0 {
-                return;
-            }
-            let x0 = sheet.x as f32 + src_x;
-            let uv = [x0 / aw, sheet.y as f32 / ah, (x0 + src_w) / aw, (sheet.y as f32 + h) / ah];
-            r.push_ui_sprite([x, y], [piece_w, h], uv, [100.0 / 255.0, 100.0 / 255.0, 100.0 / 255.0, 100.0 / 255.0]);
-        };
-        // `num = screenWidth - 300` paces the loop; the tail consumes the
-        // remainder.
-        let mut num = screen.x - 300.0;
-        let mut x = 78.0;
-        draw_piece(x, head, 0.0, head);
-        x += head;
-        num -= 400.0;
-        while num > 0.0 {
-            if num > 300.0 {
-                draw_piece(x, 300.0, 100.0, w - 200.0);
-                x += 300.0;
-                num -= 300.0;
-            } else {
-                let tail = num;
-                draw_piece(x, tail, w - tail, tail);
-                num = 0.0;
-            }
-        }
-    }
-    // The input text (`Main.cs:42060-42073`): the C# runs
-    // `ChatManager.ParseMessage(Main.chatText, Color.White)`, appends the
-    // blinker snippet, then draws with `DrawColorCodedStringWithShadow` — so
-    // typed `[c/HEX:]`/`[i:]`/`[a:]` previews colour-coded instead of raw
-    // markup (F3). The four ±2 shadow passes stay (K8-14).
-    //
-    // MISSING (`a11-mod-04-4`): the IME composition arm — the C# calls
-    // `SetIMEPanelAnchor(...)` and appends the live
-    // `Platform.Get<IImeService>().CompositionString` as a text snippet in
-    // `imeCompositionStringColor` before the blinker (`Main.cs:42064-42070`).
-    // Remaining action: add `ime_composition: String` to
-    // `crate::chat::ChatMonitor` (crates/tr-app/src/chat.rs) fed from the
-    // winit `Ime::Preedit`/`Commit` events (crates/tr-app/src/app/loop.rs),
-    // then push that span here after `parse_message` and before the blinker.
-    let mut input_spans = crate::chat::parse_message(&chat.text, [255, 255, 255]);
-    if chat.blink_on {
-        input_spans.push(crate::chat::ChatSpan {
-            text: "|".into(),
-            color: [255, 255, 255],
-            kind: crate::chat::ChatSnippetKind::Text,
-            delete_whole: false,
-            text_original: "|".into(),
-        });
-    }
-    let is_glyph = |span: &crate::chat::ChatSpan| {
-        matches!(span.kind, crate::chat::ChatSnippetKind::Glyph(_))
     };
-    for [dx, dy] in CHAT_SHADOW {
-        let mut x = 88.0;
-        for span in &input_spans {
-            if is_glyph(span) {
-                x += 26.0;
-            } else {
-                x += text::hud_text_run(
-                    r,
-                    lookups,
-                    x + dx,
-                    screen.y - 30.0 + dy,
-                    1.0,
-                    [0.0, 0.0, 0.0, 1.0],
-                    &span.text,
-                );
-            }
-        }
-    }
-    let m = if chat.wave_color == 0 { 255 } else { chat.wave_color };
-    let f = m as f32 / 255.0;
-    let mut x = 88.0;
-    for span in &input_spans {
-        if is_glyph(span) {
-            x += 26.0;
-            continue;
-        }
-        // `ChatManager.WaveColor` over the default-White input snippet.
-        let c = [
-            span.color[0] as f32 / 255.0 * f,
-            span.color[1] as f32 / 255.0 * f,
-            span.color[2] as f32 / 255.0 * f,
-            f,
-        ];
-        x += text::hud_text_run(r, lookups, x, screen.y - 30.0, 1.0, c, &span.text);
-    }
+    const SCALE: f32 = 0.75;
+    slot::draw_slot(
+        r,
+        lookups,
+        &item,
+        x - 10.0 * SCALE,
+        y - 10.0 * SCALE,
+        14,
+        0,
+        false,
+        SCALE,
+        [1.0; 4],
+        UiPulse::default(),
+        None,
+        0,
+        true,
+        false,
+    );
 }
