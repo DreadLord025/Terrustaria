@@ -164,7 +164,10 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// v25 narrows the v23 `numClouds` world-tail field to the C# `short`
 /// (`WorldFile.cs:1344` `writer.Write((short)Main.numClouds)`, read
 /// `:2171` `ReadInt16`); a v24 file keeps the old 4-byte `i32`.
-pub const VERSION: u32 = 25;
+/// v26 widens the town-NPC `variation_index` per-record field to the C#
+/// full `int32` (`WorldFile.cs:1758` `writer.Write(nPC.townNpcVariationIndex)`);
+/// a pre-v26 record keeps the port's original clamped byte.
+pub const VERSION: u32 = 26;
 
 /// The v7+ sections' payload — the world chests, the banner kill counts, the
 /// bestiary kill counts and the town NPCs. New sections grow this struct
@@ -200,7 +203,8 @@ pub struct WorldSide {
 /// the homeless-despawn trigger (`WorldGen.cs:5097/5119/5131`). The port's
 /// `Npc` carries the live field but this record does not persist it yet —
 /// restoring it needs a field here plus the app-side record build/load loop
-/// (`BLOCKED-CROSSFILE: tr-app/src/app/saveglue.rs, tr-app/src/app/mod.rs`).
+/// (`BLOCKED-CROSSFILE: tr-app/src/app/saveglue.rs, tr-app/src/app/mod.rs,
+/// tr-app/src/app/worldgen_job.rs, tr-app/src/ui/world_creation.rs`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct NpcRecord {
     /// The port's internal `NpcKind` id (`npc::NpcKind::to_u16`) — the
@@ -218,11 +222,12 @@ pub struct NpcRecord {
     /// `NPC.homeTileX/Y` while housed.
     pub home_x: i32,
     pub home_y: i32,
-    /// `NPC.townNpcVariationIndex` — the restored C# writes it as a full
-    /// `int32` after a `BitsByte` whose bit 0 is the `townNPC` flag
-    /// (`WorldFile.cs:1753-1759`), not as a bits 0-2 payload. The port stores
-    /// and clamps it to one port-native byte on the v18 per-record tail; the
-    /// license pets' rolled variant survives the reload.
+    /// `NPC.townNpcVariationIndex` — the C# writes it as a full `int32`
+    /// after a `BitsByte` whose bit 0 is the `townNPC` flag
+    /// (`WorldFile.cs:1753-1759`), not as a bits 0-2 payload. v26 stores the
+    /// full `i32`; a pre-v26 record carries the port's original clamped byte
+    /// on the per-record tail, so the license pets' rolled variant survives
+    /// the reload.
     pub variation_index: i32,
 }
 
@@ -604,15 +609,20 @@ pub fn downgrade_trwld_header(bytes: &mut Vec<u8>, version: u32) {
     let mut rebased = false;
     // v24 changed the tile body (and dropped the v18 dense variants block).
     // The old-version readers below only know the pre-v24 layout, so re-encode
-    // before patching the version. A complete buffer is re-serialised at v23
-    // (which restores the variants block a v18..v23 reader expects); a v24
-    // target is re-serialised at v24 itself (the same header/tails, the
-    // 4-byte `numClouds` the v25 writer narrowed). The older-version tests
-    // truncate their tails first, so their buffer is not parseable — those
-    // fall back to the in-place tile-body rebase only for a pre-v18 target,
-    // whose reader never looks at the v18+ trailers.
+    // before patching the version. A complete buffer is re-serialised at the
+    // requested v25/v24 layout (which restores the variants block for a
+    // v18..v23 target); the older-version tests truncate their tails first, so
+    // their buffer is not parseable — those fall back to the in-place tile-body
+    // rebase only for a pre-v18 target, whose reader never looks at the v18+
+    // trailers.
     if current >= 24 && version < current {
-        let target = if version >= 24 { 24 } else { 23 };
+        let target = if version >= 25 {
+            25
+        } else if version >= 24 {
+            24
+        } else {
+            23
+        };
         let mut reserialised = false;
         if version >= 18
             && let Ok((world, side)) = parse(bytes)
@@ -628,7 +638,7 @@ pub fn downgrade_trwld_header(bytes: &mut Vec<u8>, version: u32) {
             // A v18..v23 reader consumes the dense `World::variants` block the
             // rebase never appends, and its `LoadWorldTiles` cannot parse the
             // pre-v24 body without a real v23 footer. Refuse to fake a
-            // downgrade: leave the (still v24/v25) buffer untouched.
+            // downgrade: leave the (still v24/v25/v26) buffer untouched.
             if version >= 18 {
                 return;
             }
@@ -810,6 +820,10 @@ pub fn save(path: &Path, world: &World, side: &WorldSide) -> Result<()> {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
+    // `FileUtilities.Write` clears the destination's ReadOnly attribute before
+    // overwriting (`FileUtilities.cs:145` -> `RemoveReadOnlyAttribute:156-174`);
+    // Windows refuses the rename over a read-only target.
+    remove_read_only(path);
     let mut last_err = None;
     for attempt in 0..10 {
         match std::fs::rename(&tmp, path) {
@@ -825,6 +839,23 @@ pub fn save(path: &Path, world: &World, side: &WorldSide) -> Result<()> {
     let _ = std::fs::remove_file(&tmp);
     let err = last_err.expect("the rename loop runs at least once");
     Err::<(), _>(err).with_context(|| format!("replacing {}", path.display()))
+}
+
+/// `FileUtilities.RemoveReadOnlyAttribute` (`FileUtilities.cs:156-174`):
+/// clears the destination's `ReadOnly` attribute before the replace, ignoring a
+/// missing file and swallowing an attribute failure like the C# does. Windows
+/// `MoveFileEx` fails with ACCESS_DENIED over a read-only target, and
+/// `FileUtilities.Write` clears it at `:145` before `File.Open(path,
+/// FileMode.Create)` at `:146`.
+fn remove_read_only(path: &Path) {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return;
+    };
+    let mut perms = meta.permissions();
+    if perms.readonly() {
+        perms.set_readonly(false);
+        let _ = std::fs::set_permissions(path, perms);
+    }
 }
 
 /// Writes the full `.trwld` payload to `tmp` and syncs it to disk — the
@@ -1049,8 +1080,11 @@ fn write_world_at(
     // v10: the town NPCs — `SaveNPCs`'s block-B record shape
     // (`WorldFile.cs:1740-1761`): the kind, the given name, the pixel
     // position, the homeless flag and the home tile. The block-A shimmer
-    // list and block-C `SavesAndLoads` passives ride the C#'s arrays the port
-    // does not model (documented in ANALYSIS).
+    // list (`:1731-1739`) and the block-C `SavesAndLoads` passives
+    // (`:1763-1774`) are not carried here yet: they need new `WorldSide`
+    // fields plus the app-side fill/restore (`BLOCKED-CROSSFILE:
+    // tr-app/src/app/saveglue.rs, tr-app/src/app/mod.rs`), while the `.wld`
+    // codec already models both (`wld/sections/npcs.rs`).
     w.write_all(&(side.npcs.len() as u32).to_le_bytes())?;
     for npc in &side.npcs {
         w.write_all(&npc.kind.to_le_bytes())?;
@@ -1062,10 +1096,15 @@ fn write_world_at(
         w.write_all(&[u8::from(npc.homeless)])?;
         w.write_all(&npc.home_x.to_le_bytes())?;
         w.write_all(&npc.home_y.to_le_bytes())?;
-        // v18: the variation byte (the writer is always current; the reader
-        // gates on the file's version). W4-f43b — the license pet's rolled
-        // variant survives the save/load.
-        w.write_all(&[npc.variation_index.clamp(0, 255) as u8])?;
+        // v26: `SaveNPCs` writes the full `int32` `townNpcVariationIndex`
+        // (`WorldFile.cs:1758`); the original v10 per-record tail clamped it
+        // to one byte and stays the pre-v26 encoding. W4-f43b — the license
+        // pet's rolled variant survives the save/load.
+        if version >= 26 {
+            w.write_all(&npc.variation_index.to_le_bytes())?;
+        } else {
+            w.write_all(&[npc.variation_index.clamp(0, 255) as u8])?;
+        }
     }
     // v11: the saved ore tiers — the seven `i32` tiers in the `SavedOreTiers`
     // field order (the C# rides them in the world-flags block,
@@ -1835,8 +1874,12 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
         world.tile_entities = tes;
         // v7: the world chests (`LoadChests`'s shape `WorldFile.cs:2754-2860` —
         // the port keeps the store's implicit-air compression instead of the
-        // vanilla fixed `maxItems`, and drops the vanilla's pre-count validity
-        // sweep: the anchors are re-checked by the app when the store is built).
+        // vanilla fixed `maxItems`). The `LoadWorld_LastMinuteFixes` ->
+        // `FixAgainstExploits` -> `Chest.FixLoadedData` -> `Item.
+        // FixAgainstExploit` banned `ItemsThatShouldNotBeInInventory` arm
+        // (`WorldFile.cs:1877-1904`, `Chest.cs:3698-3705`, `Item.cs:41680-41686`)
+        // runs inside `read_chests_v7`; the maxStack clamp and prefix reset need
+        // the tr-app item tables and stay the app-side follow-up.
         side.chests = read_chests_v7(&mut r)?;
     }
     // v8: the banner kill counts (`BannerSystem.Save`'s `int32` per banner id,
@@ -2254,11 +2297,13 @@ fn read_bestiary_v9(r: &mut Reader<'_>) -> Result<Vec<BestiaryKill>> {
 }
 
 /// The v10 NPC reader — the exact inverse of the v10 write. The per-record
-/// variation byte is read **unconditionally**: the writer has always emitted it
-/// (`SaveNPCs` writes the BitsByte + `townNpcVariationIndex`,
+/// variation field is read **unconditionally**: the writer has always emitted
+/// it (`SaveNPCs` writes the BitsByte + `townNpcVariationIndex`,
 /// `WorldFile.cs:1753-1759`) and `downgrade_trwld_header` never strips it
 /// (W4-f43b — a pre-v18 record written by an older build still carries it).
-fn read_npcs_v10(r: &mut Reader<'_>, _version: u32) -> Result<Vec<NpcRecord>> {
+/// v26 widens it to the C# full `int32`; a pre-v26 record carries the
+/// original single clamped byte.
+fn read_npcs_v10(r: &mut Reader<'_>, version: u32) -> Result<Vec<NpcRecord>> {
     let count = r.u32()? as usize;
     let mut out = Vec::with_capacity(count.min(1024));
     for _ in 0..count {
@@ -2271,7 +2316,7 @@ fn read_npcs_v10(r: &mut Reader<'_>, _version: u32) -> Result<Vec<NpcRecord>> {
         let homeless = r.u8()? != 0;
         let home_x = r.i32()?;
         let home_y = r.i32()?;
-        let variation_index = r.u8()? as i32;
+        let variation_index = if version >= 26 { r.i32()? } else { r.u8()? as i32 };
         out.push(NpcRecord {
             kind,
             given_name,
@@ -2314,13 +2359,32 @@ fn read_chests_v7(r: &mut Reader<'_>) -> Result<Vec<ChestRecord>> {
                 });
                 continue;
             }
+            let kind = r.u16()?;
+            let prefix = r.u8()?;
+            // `LoadWorld_LastMinuteFixes` -> `FixAgainstExploits`
+            // (`WorldFile.cs:1877-1904`) -> `Chest.FixLoadedData`
+            // (`Chest.cs:3698-3705`) -> `Item.FixAgainstExploit`
+            // (`Item.cs:41680-41686`): the banned
+            // `ItemsThatShouldNotBeInInventory` arm calls `TurnToAir();
+            // return;`. That table is the one item set reachable from tr-core
+            // (`wiring::ITEMS_THAT_SHOULD_NOT_BE_IN_INVENTORY`); the maxStack
+            // clamp (`:41687-41690`) and the prefix reset (`:41691-41694`) need
+            // the tr-app item tables and stay the app-side follow-up.
+            if crate::wiring::ITEMS_THAT_SHOULD_NOT_BE_IN_INVENTORY.contains(&kind) {
+                items.push(ChestItem {
+                    stack: 0,
+                    kind: 0,
+                    prefix: 0,
+                });
+                continue;
+            }
             items.push(ChestItem {
                 // `WorldFile.cs:2797-2802`: a negative stack (a corrupt or
                 // pre-clamp record) still carries the type/prefix and becomes
                 // stack 1, exactly like the C# `item.stack = 1`.
                 stack: stack.max(1),
-                kind: r.u16()?,
-                prefix: r.u8()?,
+                kind,
+                prefix,
             });
         }
         if seen.insert((x, y)) {
@@ -3013,6 +3077,22 @@ mod tests {
         u32::from_le_bytes(buf[buf.len() - V23_LEN_FOOTER..].try_into().unwrap()) as usize
     }
 
+    /// Bytes the current writer appends after the v11 ore section: the v12
+    /// seed masks (u16 + u64 = 10), the v13..v18 empty tails (`EMPTY_V16_TAIL`
+    /// covers signs/plates, rain, v15, v16, v17, the 115-byte v18 head and the
+    /// dungeon pair), then the v18 claimable, v20 creative, v21 angler, v22
+    /// flags and the v23 length-footered world tail. The truncation witnesses
+    /// below write an empty `WorldSide` except the section under test, so these
+    /// are the exact widths to peel before cutting inside that section.
+    fn tail_after_ore_section(buf: &[u8]) -> usize {
+        10 + EMPTY_V16_TAIL
+            + EMPTY_CLAIMABLE_TRAILER
+            + EMPTY_CREATIVE_TRAILER
+            + EMPTY_ANGLER_TRAILER
+            + V22_FLAGS_LEN
+            + v23_tail_len(buf)
+    }
+
     fn back_flags(buf: &[u8]) -> u16 {
         let end = buf.len()
             - EMPTY_V16_TAIL
@@ -3387,9 +3467,11 @@ mod tests {
         w.tile_entities.place_unchecked(TeKind::ItemFrame, 2, 2);
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
-        // Inside the TE record: the v18 cave-bg block (31) rides the stream
-        // end now, so the cut offsets by it (W4-g72).
-        buf.truncate(buf.len() - 2 - 31);
+        // Peel the empty chest/banner/bestiary/npc counts (4 * 4), the ore
+        // presence byte and the v12..v23 tail, then cut 2 bytes off the TE
+        // record (the old `- 31` offset predated the consolidated v18 head).
+        let after = tail_after_ore_section(&buf) + 4 + 4 + 4 + 4 + 1;
+        buf.truncate(buf.len() - after - 2); // inside the TE record
         assert!(parse(&buf).is_err());
     }
 
@@ -3464,6 +3546,51 @@ mod tests {
     }
 
     #[test]
+    fn c3128_the_chest_reader_turns_a_banned_item_to_air() {
+        // `LoadWorld_LastMinuteFixes` -> `FixAgainstExploits` (`WorldFile.cs:
+        // 1877-1904`) -> `Chest.FixLoadedData` (`Chest.cs:3698-3705`) ->
+        // `Item.FixAgainstExploit` (`Item.cs:41680-41686`): the
+        // `ItemsThatShouldNotBeInInventory` arm calls `TurnToAir(); return;`.
+        // 58 is a Heart (`ItemID.Sets.ItemsThatShouldNotBeInInventory`), the
+        // tr-core reachable arm (`wiring::ITEMS_THAT_SHOULD_NOT_BE_IN_INVENTORY`);
+        // the maxStack clamp and the prefix reset need the tr-app item tables.
+        let w = World::new("Test".into(), 32, 32);
+        let chests = vec![ChestRecord {
+            x: 3,
+            y: 4,
+            name: "Wooden Chest".into(),
+            slots: vec![
+                ChestItem {
+                    stack: 5,
+                    kind: 58,
+                    prefix: 0,
+                },
+                ChestItem {
+                    stack: 3,
+                    kind: 9,
+                    prefix: 0,
+                },
+            ],
+        }];
+        let mut buf = Vec::new();
+        write_world(&mut buf, &w, &chest_side(&chests)).unwrap();
+        let (_, side) = parse(&buf).unwrap();
+        assert_eq!(
+            side.chests[0].slots[0],
+            ChestItem {
+                stack: 0,
+                kind: 0,
+                prefix: 0,
+            },
+            "`TurnToAir()` on the banned slot"
+        );
+        assert_eq!(
+            side.chests[0].slots[1], chests[0].slots[1],
+            "an ordinary item is untouched"
+        );
+    }
+
+    #[test]
     fn dw_2_2_a_v6_payload_loads_no_chests() {
         // DW-2.2: a v6 payload (the version field patched) parses with no chests —
         // the v7 tail sits unread, the same back-compat contract as the earlier
@@ -3505,7 +3632,11 @@ mod tests {
         }];
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &chest_side(&chests)).unwrap();
-        buf.truncate(buf.len() - 3 - 31); // inside the item record (+31: v18 tail)
+        // Cut inside the item record: peel the empty sections after the chest
+        // section (banners 4 + bestiary 4 + npcs 4 + ore presence 1) followed
+        // by the v12..v23 tail, then 3 bytes off the record's last slot.
+        let after = tail_after_ore_section(&buf) + 4 + 4 + 4 + 1;
+        buf.truncate(buf.len() - after - 3); // inside the item record
         assert!(parse(&buf).is_err());
     }
 
@@ -3631,7 +3762,10 @@ mod tests {
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
-        buf.truncate(buf.len() - 2 - 31); // inside the banner record (+31: v18 tail)
+        // Peel the empty bestiary/npc counts (4 + 4), the ore presence byte and
+        // the v12..v23 tail, then cut 2 bytes off the banner record.
+        let after = tail_after_ore_section(&buf) + 4 + 4 + 1;
+        buf.truncate(buf.len() - after - 2); // inside the banner record
         assert!(parse(&buf).is_err());
     }
 
@@ -3754,7 +3888,10 @@ mod tests {
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
-        buf.truncate(buf.len() - 2 - 31); // inside the record (+31: v18 tail)
+        // Peel the empty npc count (4), the ore presence byte and the v12..v23
+        // tail, then cut 2 bytes off the bestiary record.
+        let after = tail_after_ore_section(&buf) + 4 + 1;
+        buf.truncate(buf.len() - after - 2); // inside the record
         assert!(parse(&buf).is_err());
     }
 
@@ -3893,7 +4030,10 @@ mod tests {
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
-        buf.truncate(buf.len() - 2 - 31); // inside the record (+31: v18 tail)
+        // Peel the ore presence byte and the v12..v23 tail, then cut 2 bytes
+        // off the NPC record's trailing variation index.
+        let after = tail_after_ore_section(&buf) + 1;
+        buf.truncate(buf.len() - after - 2); // inside the record
         assert!(parse(&buf).is_err());
     }
 
@@ -3936,6 +4076,46 @@ mod tests {
         write_world(&mut a, &w, &side).unwrap();
         write_world(&mut b, &w, &side).unwrap();
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn c3123_the_npc_variation_index_round_trips_full_i32_in_v26() {
+        // `SaveNPCs` writes `writer.Write(nPC.townNpcVariationIndex)` as a
+        // full `int32` (`WorldFile.cs:1758`), not a clamped byte. v26 widened
+        // the port's per-record field; a pre-v26 record keeps the original
+        // single clamped byte.
+        let w = World::new("Test".into(), 32, 32);
+        let side_with = |variation_index: i32| WorldSide {
+            npcs: vec![NpcRecord {
+                kind: 5,
+                given_name: "Andrew".into(),
+                x: 96.0,
+                y: 64.0,
+                homeless: false,
+                home_x: 1,
+                home_y: 1,
+                variation_index,
+            }],
+            ..Default::default()
+        };
+        // 0x0102_0304 exceeds both a byte and a u16: the old clamp lost it.
+        let mut buf = Vec::new();
+        write_world_at(&mut buf, &w, &side_with(0x0102_0304), 26).unwrap();
+        assert_eq!(&buf[8..12], 26u32.to_le_bytes());
+        let (_, back) = parse(&buf).unwrap();
+        assert_eq!(back.npcs[0].variation_index, 0x0102_0304);
+        // A v25 record still reads its original clamped byte.
+        let mut old = Vec::new();
+        write_world_at(&mut old, &w, &side_with(200), 25).unwrap();
+        assert_eq!(&old[8..12], 25u32.to_le_bytes());
+        let (_, old_back) = parse(&old).unwrap();
+        assert_eq!(old_back.npcs[0].variation_index, 200);
+        // Downgrading a current file to v25 keeps the older layout too.
+        let mut downgraded = buf.clone();
+        downgrade_trwld_header(&mut downgraded, 25);
+        assert_eq!(&downgraded[8..12], 25u32.to_le_bytes());
+        let (_, down_back) = parse(&downgraded).unwrap();
+        assert_eq!(down_back.npcs[0].variation_index, 0x0102_0304 & 0xff);
     }
 
     #[test]
@@ -4004,7 +4184,9 @@ mod tests {
         };
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &side).unwrap();
-        buf.truncate(buf.len() - 3 - 31); // inside the tiers (+31: v18 tail)
+        // Peel the v12..v23 tail, then cut 3 bytes off the last ore tier.
+        let after = tail_after_ore_section(&buf);
+        buf.truncate(buf.len() - after - 3); // inside the tiers
         assert!(parse(&buf).is_err());
     }
 
@@ -4746,5 +4928,29 @@ mod tests {
         assert!(!old.force_halloween_for_today);
         assert!(!old.force_xmas_for_today);
         assert!(old.manifest_json.is_empty());
+    }
+
+    #[test]
+    fn c3121_save_clears_the_read_only_attribute_on_the_target() {
+        // `FileUtilities.Write` calls `RemoveReadOnlyAttribute(path)` before
+        // `File.Open(path, FileMode.Create)` (`FileUtilities.cs:145-146`);
+        // `RemoveReadOnlyAttribute` (`:156-174`) clears `FileAttributes.
+        // ReadOnly`. Windows `MoveFileEx` fails with ACCESS_DENIED over a
+        // read-only destination, so the port's tmp+rename must clear it too.
+        let dir = player_path_scratch("readonly");
+        let path = dir.join("world.trwld");
+        std::fs::write(&path, b"old bytes").unwrap();
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&path, perms).unwrap();
+        let w = World::new("Test".into(), 32, 32);
+        save(&path, &w, &WorldSide::default()).expect("save replaces a read-only target");
+        let (back, _) = load(&path).expect("the replaced file parses");
+        assert_eq!(back.name, "Test");
+        assert!(
+            !std::fs::metadata(&path).unwrap().permissions().readonly(),
+            "the replaced file is writable again"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
