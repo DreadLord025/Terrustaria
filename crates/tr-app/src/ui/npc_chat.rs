@@ -287,10 +287,13 @@ pub(crate) fn happiness_button_rect(
 
 /// W4-f30 — the interaction row's button rects (`NPCChatPanel.DrawButtons`,
 /// `NPCChatPanel.cs:93-135`): the row origin is the Close rect's origin; the
-/// buttons lay left-to-right, each `width + 30` apart (`:135`). When the
-/// Dryad's Stardew bit shows (`stardew` true), the "Purify" button is index 0
-/// and Close index 1; otherwise Close is index 0. Returns
-/// `(stardew_rect, close_rect)` — the stardew rect is zero-width when absent.
+/// buttons lay left-to-right, each `width + 30` apart (`:135`). CloseChat is
+/// registered first (`NPCInteractions.cs:516`) and StardewValleyBit second
+/// (`:518`), so Close is index 0; when the Dryad's Stardew bit shows
+/// (`stardew` true), the "Purify" button is index 1, shifted right by
+/// Close's width + 30 (`:135` — `rectangle.X += rectangle.Width + 30`).
+/// Returns `(stardew_rect, close_rect)` — the stardew rect is zero-width
+/// when absent.
 #[allow(dead_code)] // the f30 Purify+Close pair; `interaction_rects` lays the live row
 pub(crate) fn button_rects(
     lookups: &Lookups,
@@ -307,11 +310,10 @@ pub(crate) fn button_rects(
         .unwrap_or(label.chars().count() as f32 * 8.0 * 0.9);
     let shrink = if w0 > 260.0 { 260.0 / w0 } else { 1.0 };
     let sw = (w0 * shrink).trunc();
-    // The Purify button sits at the row origin; Close shifts right by its
-    // width + 30 (`:135` — `rectangle.X += rectangle.Width + 30`).
-    let purify = [close[0], close[1], sw, 22.0];
-    let close_shifted = [close[0] + sw + 30.0, close[1], close[2], close[3]];
-    (purify, close_shifted)
+    // Close stays at the row origin (index 0); Purify follows at Close's
+    // right edge + 30 (`:135`).
+    let purify = [close[0] + close[2] + 30.0, close[1], sw, 22.0];
+    (purify, close)
 }
 
 /// One crop of a sheet pushed at 1:1 — the panel's `ChatBack` splices draw
@@ -947,6 +949,30 @@ mod tests {
         assert!(app.npc_chat_text.is_empty(), "npcChatText = \"\" (`:40685`)");
         assert!(!app.ui_left_press, "the press is consumed (`NPCChatPanel.cs:152`)");
         assert_eq!(app.npc_chat_last_hovered, -1, "Close resets _lastHovered (`:267`)");
+    }
+
+    /// c2549 (`NPCInteractions.cs:516`/`:518`, `NPCChatPanel.cs:135`):
+    /// CloseChat is registered before StardewValleyBit, so Close is index 0
+    /// at the row origin and Purify follows at Close's width + 30.
+    #[test]
+    fn the_purify_button_follows_close_in_the_button_rects_helper() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let lookups = assets::Lookups::default();
+        let screen = Vec2::new(1920.0, 1080.0);
+        let close = close_button_rect(&lookups, screen, "Hello there");
+        // No Stardew bit: no Purify rect, Close at the row origin.
+        assert_eq!(
+            button_rects(&lookups, screen, "Hello there", false),
+            ([0.0; 4], close)
+        );
+        // The Dryad's Purify row: Close stays first, Purify second (`:135`).
+        let (purify, close_row) = button_rects(&lookups, screen, "Hello there", true);
+        assert_eq!(close_row, close, "Close is index 0 at the row origin");
+        assert_eq!(purify[0], close[0] + close[2] + 30.0, "`:135`");
+        assert_eq!(purify[1], close[1]);
+        assert_eq!(purify[3], 22.0);
+        assert!(purify[2] > 0.0);
     }
 
     /// W4-f22 — the sign interaction row (`NPCInteractions.cs:15-42`,

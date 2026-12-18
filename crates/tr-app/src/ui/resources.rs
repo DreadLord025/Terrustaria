@@ -130,6 +130,34 @@ pub(crate) fn gold_heart_count(life_max: i32) -> i32 {
     ((life_max - 400) / 5).max(0)
 }
 
+/// `ClassicPlayerResourcesDisplaySet.DrawLife`'s heart layout (`:38-60`):
+/// `UIDisplay_LifePerHeart` (starts at 20; the Life-Fruit gold row replaces
+/// it with `statLifeMax / 20f`, then `statLifeMax2 - statLifeMax` divided by
+/// the integer `num` is added — integer division, `:54-55`), the unclamped
+/// heart count `(int)(statLifeMax2 / perHeart)` (the loop bound `:56-68`),
+/// the text-centre count `num4` clamped at 10 (`:57-60`) and the gold
+/// `Heart2` count `num2` (`:44-48`). Returns
+/// `(life_per_heart, hearts, label_hearts, gold)`.
+pub(crate) fn life_heart_layout(base_max: i32, eff_max: i32) -> (f32, i32, usize, i32) {
+    let mut num = base_max / 20; // `:43`
+    let num2 = gold_heart_count(base_max); // `:44-48`
+    let mut per_heart = 20.0f32; // `UIDisplay_LifePerHeart` (`:38`)
+    if num2 > 0 {
+        num = base_max / (20 + num2 / 4); // `:51`
+        per_heart = base_max as f32 / 20.0; // `:52`
+    }
+    let delta = eff_max - base_max; // `:54`
+    if num > 0 {
+        // `UIDisplay_LifePerHeart += num3 / num;` (`:55`) — int division.
+        // The guard only keeps an impossible `statLifeMax < 20` from
+        // dividing by zero (the C# would throw there).
+        per_heart += (delta / num) as f32;
+    }
+    let hearts = (eff_max as f32 / per_heart) as i32; // `:56`
+    let label_hearts = hearts.min(10) as usize; // `:57-60`
+    (per_heart, hearts, label_hearts, num2)
+}
+
 /// `ClassicPlayerResourcesDisplaySet.DrawLife` (lines 33-123).
 fn draw_life(
     r: &mut SpriteRenderer,
@@ -161,24 +189,19 @@ fn draw_life(
     let t = pulse.text;
     let color = [t, t, t, t];
 
-    // `statLifeMax` and `statLifeMax2` both map to `p.max_hp` (the port has no separate
-    // base/bonus max). Lines 43-59:
-    let life_max = p.max_hp;
-    let mut num2 = gold_heart_count(life_max);
-    let mut life_per_heart = 20.0f32; // UIDisplay_LifePerHeart (line 38)
-    if num2 > 0 {
-        // `num` (line 51) only feeds the `(statLifeMax2-statLifeMax)/num` term, which is
-        // 0 while both maxima are `p.max_hp`; only the per-heart value matters here.
-        life_per_heart = life_max as f32 / 20.0;
-    }
-    // `+= (statLifeMax2 - statLifeMax)/num` is 0 here (both are `max_hp`).
-    let hearts = (life_max as f32 / life_per_heart) as i32;
-    let num3 = hearts.min(10) as usize;
+    // `statLifeMax` is the base `p.max_hp`; `statLifeMax2` is the effective
+    // cap `p.stat_life_max2` (ResetEffects rebases it to `max_hp` and the
+    // Lifeforce buff adds `stat_life_max/5/20*20`, `Player.cs:10275`).
+    // `ClassicPlayerResourcesDisplaySet.cs:43-60`:
+    let base_max = p.max_hp;
+    let eff_max = p.stat_life_max2;
+    let (life_per_heart, hearts, num3, mut num2) = life_heart_layout(base_max, eff_max);
 
-    // Lines 60-65: the text is measured as "Life <max>/<max>" regardless of current hp.
+    // Lines 60-66: the text is measured as "Life <max>/<max>" regardless of
+    // current hp and prints `statLife/statLifeMax2` (`:61-66`).
     let label = crate::lang::inter(0); // `Lang.inter[0]` — "Life"
-    let value = format!("{}/{}", p.hp, life_max);
-    let measured = format!("{label} {life_max}/{life_max}");
+    let value = format!("{}/{}", p.hp, eff_max);
+    let measured = format!("{label} {eff_max}/{eff_max}");
     let total_text_w = hud_text_width(r, lookups, &measured, 1.0);
     let (label_pos, value_pos) = life_text_positions(num3, total_text_w, screen.x);
     hud_text(
@@ -501,6 +524,29 @@ mod tests {
             40,
             "600 HP leaves 20 gold available after the 20 drawn hearts"
         );
+    }
+
+    /// c2570 (`ClassicPlayerResourcesDisplaySet.cs:43-66`): `statLifeMax2`
+    /// (the effective cap, Lifeforce-buffed in `p.stat_life_max2`,
+    /// `Player.cs:10275`) drives the per-heart HP, the heart count and the
+    /// "Life x/max" text, while the gold `Heart2` row still keys on the base
+    /// `statLifeMax`.
+    #[test]
+    fn lifeforce_raises_the_effective_max_and_per_heart() {
+        // Plain 100 HP: num = 5, perHeart 20, 5 hearts.
+        assert_eq!(life_heart_layout(100, 100), (20.0, 5, 5, 0));
+        // Lifeforce 20% (`100/5/20*20 = 20`): delta 20, num = 5 ->
+        // perHeart 20 + 20/5 = 24, 120/24 = 5 hearts, text 120/120.
+        assert_eq!(life_heart_layout(100, 120), (24.0, 5, 5, 0));
+        // The delta term is the C# integer division `num3 / num` (`:55`):
+        // 33 / 5 = 6 (not 6.6) -> perHeart 26, 133 / 26 = 5.
+        assert_eq!(life_heart_layout(100, 133), (26.0, 5, 5, 0));
+        // 500 HP (400 base + 100 Life Fruit, num2 = 20): num = 500/25 = 20,
+        // perHeart 25, 20 hearts; the text count clamps to 10 (`:57-60`).
+        assert_eq!(life_heart_layout(500, 500), (25.0, 20, 10, 20));
+        // The same with Lifeforce 20% (`500/5/20*20 = 100`): delta 100 / 20
+        // = 5 -> perHeart 30, 600 / 30 = 20 hearts, text 600/600.
+        assert_eq!(life_heart_layout(500, 600), (30.0, 20, 10, 20));
     }
 }
 
