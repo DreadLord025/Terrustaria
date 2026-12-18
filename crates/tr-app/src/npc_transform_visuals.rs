@@ -153,7 +153,8 @@ pub struct DustSpawn {
     /// `Main.screenWidth/Height` — the unscaled screen box.
     pub screen_width: i32,
     pub screen_height: i32,
-    /// `Dust.dCount` — the live pool-pressure fraction (`:102`).
+    /// `Dust.dCount` — the live pool-pressure fraction (`:102`). The
+    /// low-slot admission arm clears it to 0 (`:156-159`).
     pub d_count: f32,
 }
 
@@ -194,9 +195,15 @@ fn new_dust_draws(rng: &mut UnifiedRandom, width: i32, height: i32) {
 /// `Next(…)` roll on the caller's stream for the scanned first-free slot,
 /// `false` for the C# `return 6000` refusal (the six internals are then
 /// skipped). An exhausted scan (`i >= DUST_SENTINEL`) refuses with zero
-/// draws (`Dust.cs:109-116`); the `else` arm's `dCount = 0`
-/// (`:156-159`) belongs to the caller's pool, so it is not modelled here.
-fn new_dust_admitted(rng: &mut UnifiedRandom, slot: usize, max_dust_to_draw: i32) -> bool {
+/// draws (`Dust.cs:109-116`). The low-slot `else` arm's `dCount = 0`
+/// (`:156-159`) lands on the caller's live [`DustSpawn`] when one is
+/// threaded through, so the NEXT call's cull margin (`:102`) reads 0.
+fn new_dust_admitted(
+    rng: &mut UnifiedRandom,
+    slot: usize,
+    max_dust_to_draw: i32,
+    spawn: Option<&mut DustSpawn>,
+) -> bool {
     if slot >= DUST_SENTINEL {
         return false;
     }
@@ -213,6 +220,9 @@ fn new_dust_admitted(rng: &mut UnifiedRandom, slot: usize, max_dust_to_draw: i32
     } else if i > max * 0.5 {
         rng.next_max(5) != 0 // `:149-155`
     } else {
+        if let Some(spawn) = spawn {
+            spawn.d_count = 0.0; // `:156-159` `dCount = 0f`
+        }
         true
     }
 }
@@ -233,9 +243,9 @@ fn census_new_dust(
     origin: (f32, f32),
     slot: &mut usize,
     pressure: Option<DustPressure>,
-    spawn: Option<DustSpawn>,
+    spawn: Option<&mut DustSpawn>,
 ) -> bool {
-    if let Some(spawn) = spawn {
+    if let Some(spawn) = spawn.as_deref() {
         if !spawn.admits(origin.0, origin.1) {
             return false; // `:105-108` — 6000 with ZERO draws (before the scan)
         }
@@ -244,7 +254,7 @@ fn census_new_dust(
         new_dust_draws(rng, width, height);
         return true;
     };
-    if !new_dust_admitted(rng, *slot, p.max_dust_to_draw) {
+    if !new_dust_admitted(rng, *slot, p.max_dust_to_draw, spawn) {
         return false;
     }
     new_dust_draws(rng, width, height);
@@ -315,6 +325,11 @@ pub fn transform_visuals_with_pool(
     spawn: Option<DustSpawn>,
 ) -> Option<TransformCue> {
     let mut slot = pressure.map_or(0, |p| p.first_free_slot);
+    // The live `DustSpawn` is threaded by `&mut` through the dust calls: the
+    // C# `dCount` is a global the low-slot admission arm clears to 0
+    // (`Dust.cs:156-159`), so later calls in this synchronous loop read the
+    // cleared value in their cull margin (`:102`).
+    let mut spawn = spawn;
     // The C# `Dust.NewDust` box origin (`Dust.cs:104`): the NPC `position`
     // for every arm except the stardust ring, which passes `Center`
     // (`NPC.cs:81978`) — that arm offsets by `width/2`, `height/2`.
@@ -335,7 +350,7 @@ pub fn transform_visuals_with_pool(
                 position_origin,
                 &mut slot,
                 pressure,
-                spawn,
+                spawn.as_mut(),
             );
             let _ = rng.next_max(2); // :81961 noGravity gate
         }
@@ -361,7 +376,15 @@ pub fn transform_visuals_with_pool(
         });
         for _ in 0..count {
             // `:81978` — NewDust(Center, 0, 0, 229): w/h clamp to 5.
-            let _ = census_new_dust(rng, 0, 0, center_origin, &mut slot, pressure, spawn);
+            let _ = census_new_dust(
+                rng,
+                0,
+                0,
+                center_origin,
+                &mut slot,
+                pressure,
+                spawn.as_mut(),
+            );
             let _ = rng.next_float(); // :81983 scale
             let _ = rng.next_float(); // :81985 fadeIn
         }
@@ -379,7 +402,7 @@ pub fn transform_visuals_with_pool(
                 position_origin,
                 &mut slot,
                 pressure,
-                spawn,
+                spawn.as_mut(),
             );
             let _ = rng.next_float(); // :81995 scale
         }
@@ -395,7 +418,7 @@ pub fn transform_visuals_with_pool(
                 position_origin,
                 &mut slot,
                 pressure,
-                spawn,
+                spawn.as_mut(),
             );
             let _ = rng.next_float(); // :82007 scale
         }
@@ -698,5 +721,60 @@ mod tests {
         // Center.x = -450 + 22 = -428: the centre box [-428, -418] is
         // outside the margin too, so the six internals are skipped.
         check(-450.0, false);
+    }
+
+    /// `Dust.cs:156-159` — the low-slot admission arm (`i <= max * 0.5`)
+    /// clears the global `dCount` to 0, so the NEXT `Dust.NewDust` in the
+    /// same synchronous loop computes its cull margin (`:102`) from 0.
+    #[test]
+    fn the_low_slot_admission_resets_d_count_for_the_next_call() {
+        let mut rng = UnifiedRandom::new(13);
+        let mut slot = 0usize;
+        let mut spawn = spawn_at(-35.0, 16.0, 0.9); // margin = (int)(400*0.1) = 40
+        assert!(census_new_dust(
+            &mut rng,
+            30,
+            30,
+            (-35.0, 16.0),
+            &mut slot,
+            Some(empty_pool()),
+            Some(&mut spawn),
+        ));
+        assert_eq!(slot, 1);
+        assert_eq!(spawn.d_count, 0.0, "the low-slot arm cleared dCount");
+        // x = -300 is outside the stale 40-px margin but inside the 400-px
+        // margin the cleared dCount now yields.
+        assert!(census_new_dust(
+            &mut rng,
+            30,
+            30,
+            (-300.0, 16.0),
+            &mut slot,
+            Some(empty_pool()),
+            Some(&mut spawn),
+        ));
+        assert_eq!(slot, 2);
+    }
+
+    /// A high-band slot (`i > max * 0.5`) must NOT clear `dCount`.
+    #[test]
+    fn the_high_band_admission_keeps_d_count() {
+        let mut rng = UnifiedRandom::new(13);
+        let mut spawn = spawn_at(-35.0, 16.0, 0.9);
+        // max = 10 -> slot 6 sits in the `> 0.5` band (`Next(5) != 0`): try
+        // seeds until that band admits, then verify dCount is untouched.
+        let mut admitted = false;
+        for seed in 0..64 {
+            let mut r = UnifiedRandom::new(seed);
+            if new_dust_admitted(&mut r, 6, 10, Some(&mut spawn)) {
+                admitted = true;
+                break;
+            }
+        }
+        assert!(admitted, "one of the seeds admits the 0.5 band");
+        assert_eq!(spawn.d_count, 0.9, "a high-band admit leaves dCount alone");
+        // Slot 0 with the same pool is in the low band and clears it.
+        assert!(new_dust_admitted(&mut rng, 0, 10, Some(&mut spawn)));
+        assert_eq!(spawn.d_count, 0.0);
     }
 }

@@ -48,6 +48,21 @@ fn from_rectangle(rng: &mut UnifiedRandom, x: f32, y: f32, w: f32, h: f32) -> Ve
     Vec2::new(x + rng.next_float() * w, y + rng.next_float() * h)
 }
 
+/// `Gore.NewGore`'s two velocity kicks (`Gore.cs:1401-1402`): Y
+/// `Next(10, 31)` then X `Next(-20, 21)`. NewGore returns 600 BEFORE the
+/// kicks on the paused/generating guards (`:1366-1373`) — the
+/// `netMode == 2` guard (`:1362-1365`) is the single-player port's
+/// documented drop. The pool-full refusal (`:1382-1394`) reads the live
+/// `Main.gore` scan, which this dust-orchestrator seam does not carry
+/// (the gore writes are dropped here) — documented cross-file deviation.
+fn gore_kicks(rng: &mut UnifiedRandom, ctx: &SpawnCtx) {
+    if ctx.game_paused || ctx.generating {
+        return;
+    }
+    rng.next_range(10, 31);
+    rng.next_range(-20, 21);
+}
+
 /// `Spawn_DeadCellsDownDashExplosion` (`:2120-2213`, site 2144). `info`
 /// is `settings.UniqueInfoPiece` (1 = the empowered dash). Forty
 /// iterations: circular(5,3) velocity (Y flipped, ×1.5 when empowered),
@@ -140,9 +155,9 @@ pub(crate) fn dead_cells_down_dash_explosion(
                 // `:2189-2209` — the gore sibling + sparkle (g17's).
                 let _num9 = (num - j).abs() as f32 / (num6 / 2.0);
                 let _gore_type = 61 + rng.next_max(3);
-                // `Gore.cs:1327-1328` — the two `Gore.NewGore` velocity kicks.
-                rng.next_range(10, 31);
-                rng.next_range(-20, 21);
+                // `Gore.cs:1401-1402` — the two `Gore.NewGore` velocity kicks
+                // (skipped on the paused/generating early return, `:1366-1373`).
+                gore_kicks(rng, ctx);
                 let _gore_vel = rng.next_float();
                 let _num10 = rng.next_range(20, 40);
                 let _hue_t = rng.next_float();
@@ -219,9 +234,9 @@ pub(crate) fn digestion(
     }
     if rng.next_max(30) == 0 {
         let _gore_type = rng.next_range(580, 583);
-        // `Gore.cs:1327-1328` — the two `Gore.NewGore` velocity kicks.
-        rng.next_range(10, 31);
-        rng.next_range(-20, 21);
+        // `Gore.cs:1401-1402` — the two `Gore.NewGore` velocity kicks
+        // (skipped on the paused/generating early return, `:1366-1373`).
+        gore_kicks(rng, ctx);
     }
 }
 
@@ -396,9 +411,9 @@ pub(crate) fn elder_slime_effect(
         rng.next_double();
         rng.next_double();
         let _gore_type = 61 + rng.next_max(3);
-        // `Gore.cs:1327-1328` — the two `Gore.NewGore` velocity kicks.
-        rng.next_range(10, 31);
-        rng.next_range(-20, 21);
+        // `Gore.cs:1401-1402` — the two `Gore.NewGore` velocity kicks
+        // (skipped on the paused/generating early return, `:1366-1373`).
+        gore_kicks(rng, ctx);
     }
 }
 
@@ -523,7 +538,7 @@ mod tests {
             }
             if probe.next_max(30) == 0 {
                 probe.next_range(580, 583);
-                // `Gore.NewGore`'s two velocity kicks (`Gore.cs:1327-1328`).
+                // `Gore.NewGore`'s two velocity kicks (`Gore.cs:1401-1402`).
                 probe.next_range(10, 31);
                 probe.next_range(-20, 21);
             }
@@ -663,6 +678,68 @@ mod tests {
             assert_eq!(rng.peek(), probe.peek(), "copper stream @{i}");
             drain(&mut dust);
             drain(&mut mirror);
+        }
+    }
+
+    /// `Gore.cs:1366-1373`/`:1401-1402` — `Gore.NewGore` early-returns 600
+    /// before the two velocity kicks while `Main.gamePaused` or
+    /// `WorldGen.isGeneratingOrLoadingWorld` is set. The orchestrator's
+    /// argument/type draws still land; the kick pair does not.
+    #[test]
+    fn w4_d54_gore_kicks_follow_the_new_gore_guards() {
+        let w = World::new("t".into(), 10, 100);
+        for (paused, generating, expect) in [
+            (false, false, true),
+            (true, false, false),
+            (false, true, false),
+        ] {
+            let mut ctx = dust_ctx(&w);
+            ctx.game_paused = paused;
+            ctx.generating = generating;
+            let mut a = UnifiedRandom::new(77);
+            let mut b = UnifiedRandom::new(77);
+            gore_kicks(&mut a, &ctx);
+            if expect {
+                b.next_range(10, 31);
+                b.next_range(-20, 21);
+            }
+            assert_eq!(a, b, "paused {paused} generating {generating}");
+        }
+    }
+
+    /// Same guards end-to-end through `digestion`: `Dust.NewDust` returns
+    /// 6000 with zero draws (`Dust.cs:86-93`) and `Gore.NewGore` skips its
+    /// kicks (`Gore.cs:1366-1373`) — only the `Next(4)`, the `Next(30)`
+    /// gate and the `Next(580,583)` type argument roll.
+    #[test]
+    fn w4_d54_digestion_guarded_pool_skips_dust_and_gore_kicks() {
+        let w = World::new("t".into(), 200, 200);
+        let pos = Vec2::new(1600.0, 1600.0);
+        for (paused, generating) in [(true, false), (false, true)] {
+            let mut ctx = dust_ctx(&w);
+            ctx.game_paused = paused;
+            ctx.generating = generating;
+            let mut saw_gore = false;
+            for seed in 0..64 {
+                let mut rng = UnifiedRandom::new(seed);
+                let mut probe = UnifiedRandom::new(seed);
+                let mut dust = DustPool::new();
+                for i in 0..60 {
+                    digestion(&mut rng, &mut dust, &ctx, &w, pos, -3.0);
+                    let _n = probe.next_max(4);
+                    if probe.next_max(30) == 0 {
+                        saw_gore = true;
+                        probe.next_range(580, 583);
+                    }
+                    assert_eq!(
+                        rng.peek(),
+                        probe.peek(),
+                        "paused {paused} generating {generating} seed {seed} @{i}"
+                    );
+                    drain(&mut dust);
+                }
+            }
+            assert!(saw_gore, "the Next(30) gore gate fired at least once");
         }
     }
 }

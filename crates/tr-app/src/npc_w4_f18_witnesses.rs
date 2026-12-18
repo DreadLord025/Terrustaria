@@ -249,9 +249,30 @@ fn w4_f18_cultist_archer_blue_379_full_row() {
     assert_eq!(NpcKind::CultistArcherBlue.cs_id(), 379);
     let shell = Npc::new(NpcKind::CultistArcherBlue, 0.0, 0.0, 1, 0.0);
     assert!(!shell.chaseable, "the chaseable = false row");
-    // The 379/380 arm is EXCLUDED from the shared num107 walker
-    // (`NPC.cs:58336`), so it has no ai3 walk cap.
-    assert_eq!(NpcKind::CultistArcherBlue.ai3_walk_speed(), None, "the bespoke archer arm");
+    // `NPC.cs:59759` puts 379/380 in the AI_003 shooter block, whose
+    // movement tail defaults `num181 = 1f` (`:60409-60411`; no 379/380
+    // override in the `:60412-60448` ladder) and clamps `velocity.X` to
+    // `±num181` (`:60460-60482`) — the pair DOES have a 1f AI_003 walk
+    // cap. The port's `ai3_walk_speed` table omits 379/380 (they are not
+    // in the `num107` walker), and `update_cultist_archer` supplies the
+    // 1f cap through `ai3_walk_speed().unwrap_or(1.0)` — pin the
+    // EFFECTIVE cap through a live walk tick.
+    assert_eq!(
+        NpcKind::CultistArcherBlue.ai3_walk_speed().unwrap_or(1.0),
+        1.0,
+        "the AI_003 shooter default walk cap (num181 = 1f)"
+    );
+    let w = tr_core::World::new("w".into(), 100, 100);
+    let mut player = crate::player::Player::spawn(&w);
+    player.x = 400.0;
+    player.y = 300.0;
+    player.stealth = 0.0;
+    player.item_animation_active = false;
+    let mut archer = Npc::new(NpcKind::CultistArcherBlue, 100.0, 100.0, 1, 0.0);
+    archer.hp = archer.max_hp;
+    let mut rng = tr_core::UnifiedRandom::new(0);
+    archer.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+    assert_eq!(archer.vx, 1.0, "the walk tick caps at ±1f");
 }
 
 #[test]
