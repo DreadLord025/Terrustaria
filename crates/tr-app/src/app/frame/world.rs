@@ -491,7 +491,7 @@ impl App {
     /// ladder's `Main.rand.Next(2)` alternates draw BEFORE every player/NPC
     /// `Main.rand` draw of the frame (the old players-phase slot inverted that
     /// order, shifting the shared stream by a whole phase).
-    fn music_phase(&mut self, screen: Vec2) {
+    pub(super) fn music_phase(&mut self, screen: Vec2) {
     // `Main.UpdateAudio_DecideOnNewMusic` reads the scene centre, not the
     // player: underground once the view centre passes the world surface
     // (`Main.cs:13080`).
@@ -984,7 +984,7 @@ impl App {
     /// `DoUpdate_AnimateWaterfalls` (`Main.cs:19545-19566`): the pre-gate
     /// Animate cluster — it ticks while paused. E6-12: only
     /// `WaterfallManager.UpdateFrame` here; the scan moved to the draw half.
-    fn waterfalls_phase(&mut self, dt: f32) {
+    pub(super) fn waterfalls_phase(&mut self, dt: f32) {
     self.phase("waterfalls");
     self.update_waterfalls(dt);
     }
@@ -998,7 +998,7 @@ impl App {
     /// the same stream the ambience scheduler draws; the
     /// `WorldGen.isGeneratingOrLoadingWorld` gate is false in the frame
     /// loop (the port's worldgen completes before it starts).
-    fn animate_tiles_phase(&mut self, dt: f32) {
+    pub(super) fn animate_tiles_phase(&mut self, dt: f32) {
         self.phase("animate_tiles");
         let wind = self.wind.speed_current;
         let rng = self.rngs.global();
@@ -1165,7 +1165,7 @@ impl App {
     /// The lantern sky is f40's `render/lantern_sky.rs` (dropped from this
     /// half at the merge, research/114 §1b). The activation edges ride the
     /// schedulers' UpdateTime (weather.rs).
-    fn event_skies_phase(&mut self, dt: f32) {
+    pub(super) fn event_skies_phase(&mut self, dt: f32) {
         self.phase("event_skies");
         let wind = self.wind.speed_current;
         // `SkyManager.Update` (`SkyManager.cs:26`: `int num = Main.dayRate;`)

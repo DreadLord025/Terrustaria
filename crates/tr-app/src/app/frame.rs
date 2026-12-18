@@ -973,6 +973,18 @@ impl App {
         // capture gate returns at `:16886-16890`, ahead of all of them, so a
         // capturing frame runs none.
         if !in_world_branch && !self.capture.is_capturing() {
+            // c0161/a13-237: `Main.UpdateAudio()` (`Main.cs:17319`) sits above
+            // the focus return (`:17402-17413`) and `DoUpdate_AnimateBackgrounds`
+            // (`:17327`). A focus-paused in-world frame runs this pre-return
+            // block but never enters `update_world_frame`, so the music ladder
+            // runs here too (no `phase(...)` trace entry; in-world frames call
+            // it at the same slot inside `update_world_frame`).
+            if focus_paused
+                && self.menu.is_none()
+                && (self.front.is_none() || in_world_keyboard)
+            {
+                self.music_phase(screen);
+            }
             self.animate_backgrounds_phase();
             self.phase("gfx_quality");
             let mut gfx = std::mem::take(&mut self.gfx_quality);
@@ -991,6 +1003,18 @@ impl App {
         // (`:16886-16890`) freezes it like the rest of the update. S1-E-26.
         if !self.capture.is_capturing() {
             self.notifications.update();
+        }
+
+        // c0121/a13-038: under `gameMenu` the C# runs
+        // `SkyManager.Instance.Update` (`Main.cs:17414`),
+        // `DoUpdate_AnimateWaterfalls` (`:17423`) and `AnimateTiles`
+        // (`:17425`) above the `UpdateMenu` / `gameMenu` return
+        // (`:17441-17447`); the focus-paused arm returns earlier at
+        // `:17402-17413` and the capture gate at `:16886-16890`.
+        if !in_world_branch && !focus_paused && !self.capture.is_capturing() {
+            self.event_skies_phase(dt);
+            self.waterfalls_phase(dt);
+            self.animate_tiles_phase(dt);
         }
 
         if in_world_branch {
@@ -1506,25 +1530,36 @@ mod tests {
             (delta - 3.0 * super::draw::MENU_DAY_RATE).abs() < 1e-6,
             "the menu clock advances at the fast rate, not the world branch ({delta})"
         );
-        // c0116/a13-040: every accepted update — the front screens included —
-        // runs `DoUpdate_AnimateBackgrounds` (`Main.cs:17327`), the gfx-quality
-        // budgets (`:17329-17388`) and `reforgeCooldown--` (`:17396-17399`)
-        // above the `gameMenu` return (`:17441-17447`); the world branch
-        // still never runs.
+        // c0116/a13-040 + c0121/a13-038: every accepted update — the front
+        // screens included — runs `DoUpdate_AnimateBackgrounds` (`Main.cs:17327`),
+        // the gfx-quality budgets (`:17329-17388`), `reforgeCooldown--`
+        // (`:17396-17399`), then the pre-menu cluster `SkyManager.Update`
+        // (`:17414`), `DoUpdate_AnimateWaterfalls` (`:17423`) and
+        // `AnimateTiles` (`:17425`) above the `gameMenu` return
+        // (`:17441-17447`); the world branch still never runs.
         assert_eq!(
             phase_trace::take(),
             [
                 "animate_backgrounds",
                 "gfx_quality",
                 "reforge_cooldown",
+                "event_skies",
+                "waterfalls",
+                "animate_tiles",
                 "animate_backgrounds",
                 "gfx_quality",
                 "reforge_cooldown",
+                "event_skies",
+                "waterfalls",
+                "animate_tiles",
                 "animate_backgrounds",
                 "gfx_quality",
                 "reforge_cooldown",
+                "event_skies",
+                "waterfalls",
+                "animate_tiles",
             ],
-            "the world branch did not run on the front end, only the pre-return work"
+            "the world branch did not run on the front end, only the pre-menu work"
         );
     }
 
@@ -2766,8 +2801,15 @@ mod tests {
         app.frame();
         assert_eq!(
             phase_trace::take(),
-            ["animate_backgrounds", "gfx_quality", "reforge_cooldown"],
-            "a front-end frame runs no world phase, only the pre-return work (Main.cs:17327-17399)"
+            [
+                "animate_backgrounds",
+                "gfx_quality",
+                "reforge_cooldown",
+                "event_skies",
+                "waterfalls",
+                "animate_tiles",
+            ],
+            "a front-end frame runs the pre-menu work, never the world branch (Main.cs:17327-17425)"
         );
     }
 
@@ -2851,8 +2893,8 @@ mod tests {
 
     /// S1-B-8 phase 3 (behavioural) — the draw half runs on every drawn frame,
     /// the front end included: a front-screen frame reaches the `DoDraw` tail
-    /// (`Main.cs:62478` marks `DrawnThisUpdate`) without running any world
-    /// update phase.
+    /// (`Main.cs:62478` marks `DrawnThisUpdate`) without running the in-world
+    /// branch (only the pre-menu work runs, `Main.cs:17327-17425`).
     #[test]
     fn s1_b_8_phase3_the_draw_half_still_marks_a_front_end_frame() {
         let mut app = in_world_app();
@@ -2865,8 +2907,15 @@ mod tests {
         );
         assert_eq!(
             phase_trace::take(),
-            ["animate_backgrounds", "gfx_quality", "reforge_cooldown"],
-            "the front-end frame runs no world phase, only the pre-return work"
+            [
+                "animate_backgrounds",
+                "gfx_quality",
+                "reforge_cooldown",
+                "event_skies",
+                "waterfalls",
+                "animate_tiles",
+            ],
+            "the front-end frame runs the pre-menu work (Main.cs:17327-17425), never the world branch"
         );
     }
 
@@ -2889,21 +2938,27 @@ mod tests {
         assert!(app.stepper.drawn_this_update, "one DoDraw tail per frame()");
     }
 
-    /// W4-f14 (behavioural) — `Main.AnimateTiles_CritterCages()` rides the
-    /// `AnimateTiles` tail of the in-world frame (`Main.cs:19303`, the same
-    /// global stream): the animator advances only inside a world-update frame,
-    /// never behind a front-end frame.
+    /// W4-f14 + c0121/a13-038 (behavioural) — `Main.AnimateTiles_CritterCages()`
+    /// rides the `AnimateTiles` tail (`Main.cs:19303`), and `DoUpdate` runs
+    /// `AnimateTiles()` at `:17425` BEFORE the `gameMenu` return
+    /// (`:17441-17447`), so the animator advances behind a front-end screen too
+    /// (the capture gate and the focus return `:17402-17413` are the only exits).
     #[test]
     fn w4_f14_the_cage_tick_rides_the_animate_tiles_tail() {
         let mut app = in_world_app();
         app.cages.critter_cage = true;
         let key0 = app.cages.anim_key();
         app.front = Some(FrontScreen::CharSelect);
+        // A real 1/60 wall step, so the shared `tile_anim_step` accumulator
+        // fires its per-tick closure on this front-screen frame.
+        app.last_frame =
+            std::time::Instant::now() - std::time::Duration::from_secs_f64(1.0 / 60.0);
         app.frame();
-        assert_eq!(
-            app.cages.anim_key(),
+        let key1 = app.cages.anim_key();
+        assert_ne!(
+            key1,
             key0,
-            "no world update walks AnimateTiles behind a front screen"
+            "AnimateTiles (Main.cs:17425) runs before the gameMenu return (:17441-17447)"
         );
         app.front = None;
         // The front frame's draw clears the proximity flag (`TileDrawing.cs:474`).
@@ -2915,7 +2970,7 @@ mod tests {
         app.frame();
         assert_ne!(
             app.cages.anim_key(),
-            key0,
+            key1,
             "the in-world frame's AnimateTiles tail ticks the cage animator"
         );
     }
@@ -3216,8 +3271,15 @@ mod tests {
         app.frame();
         assert_eq!(
             phase_trace::take(),
-            ["animate_backgrounds", "gfx_quality", "reforge_cooldown"],
-            "the menu frame runs the pre-return work (Main.cs:17327-17399)"
+            [
+                "animate_backgrounds",
+                "gfx_quality",
+                "reforge_cooldown",
+                "event_skies",
+                "waterfalls",
+                "animate_tiles",
+            ],
+            "the menu frame runs the pre-return and pre-menu work (Main.cs:17327-17425)"
         );
         assert_eq!(app.gfx_quality.render_phases, 4, "gfx budgets applied (quality 1.0)");
         assert_eq!(app.gfx_quality.gore_time, 600, "Gore.goreTime (Main.cs:17350)");
@@ -3260,6 +3322,188 @@ mod tests {
         assert!(
             app.stepper.drawn_this_update,
             "the normal draw tail marks DrawnThisUpdate"
+        );
+    }
+
+    // ---- AUDIT 3 F270: c0121, c0123, c0161 (F207 cross-file patch) ----
+
+    /// c0123/a13-037 - `SplitmixRand::next_range`/`next_max` must follow
+    /// `UnifiedRandom.Next(minValue, maxValue)` (`UnifiedRandom.cs:121-133`)
+    /// and `Next(maxValue)` (`:135-142`): the guards, the i64 span and the
+    /// two-draw `GetSampleForLargeRange` arm (`:111-119`).
+    #[test]
+    fn fix_f270_c0123_splitmix_next_range_matches_the_unified_random_contract() {
+        use tr_core::particles::DustRng;
+        // A normal range pays one Sample() draw and stays in [min, max).
+        let mut state = 7u64;
+        let mut expected = 7u64;
+        super::next_rand(&mut expected);
+        let v = {
+            let mut rng = super::SplitmixRand(&mut state);
+            rng.next_range(10, 20)
+        };
+        assert!((10..20).contains(&v), "Next(10, 20) in range ({v})");
+        assert_eq!(state, expected, "a span <= i32::MAX pays one draw");
+        // min == max: C# still draws `Sample() * 0 + min` (`:130`).
+        let mut state = 7u64;
+        let mut expected = 7u64;
+        super::next_rand(&mut expected);
+        let v = {
+            let mut rng = super::SplitmixRand(&mut state);
+            rng.next_range(5, 5)
+        };
+        assert_eq!(v, 5);
+        assert_eq!(state, expected, "the empty range still advances the stream");
+        // A span wider than i32::MAX (min = i32::MIN, max = i32::MAX): the old
+        // i32 `max - min` overflowed; C# takes the large-range arm (2 draws).
+        let mut expected = 7u64;
+        let d1 = {
+            let first = super::next_rand(&mut expected);
+            (first >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let d2 = {
+            let second = super::next_rand(&mut expected);
+            (second >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut num = (d1 * i32::MAX as f64) as i32;
+        if ((d2 * i32::MAX as f64) as i32) % 2 == 0 {
+            num = -num;
+        }
+        let frac = (num as f64 + 2147483646.0) / 4294967293.0;
+        let span = i32::MAX as i64 - i32::MIN as i64;
+        let want = ((frac * span as f64) as i64 + i32::MIN as i64) as i32;
+        let mut state = 7u64;
+        let v = {
+            let mut rng = super::SplitmixRand(&mut state);
+            rng.next_range(i32::MIN, i32::MAX)
+        };
+        assert_eq!(state, expected, "the large-range arm pays two draws");
+        assert_eq!(
+            v, want,
+            "GetSampleForLargeRange branch (UnifiedRandom.cs:132)"
+        );
+        assert!(v < i32::MAX, "the result stays below max");
+        // next_max scales one Sample() draw like C# `Next(maxValue)` (:141)
+        // and rejects a negative max (:137-140).
+        let mut state = 7u64;
+        let mut expected = 7u64;
+        super::next_rand(&mut expected);
+        let v = {
+            let mut rng = super::SplitmixRand(&mut state);
+            rng.next_max(i32::MAX)
+        };
+        assert_eq!(
+            v,
+            (d1 * i32::MAX as f64) as i32,
+            "next_max scales the Sample() draw"
+        );
+        assert_eq!(state, expected, "next_max pays one draw");
+    }
+
+    #[test]
+    #[should_panic(expected = "minValue must be less than maxValue")]
+    fn fix_f270_c0123_next_range_rejects_min_above_max() {
+        use tr_core::particles::DustRng;
+        let mut state = 1u64;
+        let mut rng = super::SplitmixRand(&mut state);
+        let _ = rng.next_range(10, 9);
+    }
+
+    #[test]
+    #[should_panic(expected = "maxValue must be positive.")]
+    fn fix_f270_c0123_next_max_rejects_negative_max() {
+        use tr_core::particles::DustRng;
+        let mut state = 1u64;
+        let mut rng = super::SplitmixRand(&mut state);
+        let _ = rng.next_max(-1);
+    }
+
+    /// c0161/a13-237 (F207 cross-file patch) - `Main.UpdateAudio()`
+    /// (`Main.cs:17319`) runs above the focus return (`:17402-17413`), so a
+    /// focus-paused frame still updates the music (and pays the ladder's
+    /// `Main.rand` draws) BEFORE `AnimateBackgrounds` (`:17327`).
+    #[test]
+    fn fix_f270_c0161_focus_paused_frame_runs_the_music_ladder() {
+        let mut app = in_world_app();
+        app.window_focused = false;
+        assert_eq!(app.music.cur_music, 0, "the boot state is silent");
+        app.frame();
+        assert!(
+            app.game_paused,
+            "the unfocused window latched the focus pause (Main.cs:17138)"
+        );
+        assert_ne!(
+            app.music.cur_music, 0,
+            "UpdateAudio ran on the focus-paused frame (Main.cs:17319 < :17402-17413)"
+        );
+        phase_trace::take(); // keep the thread-local trace clean
+        // The call order: music_phase sits inside the pre-return block BEFORE
+        // animate_backgrounds_phase (C# `UpdateAudio` :17319 < AnimateBackgrounds
+        // :17327). The needles are assembled at run time so this test's own
+        // source never matches the scan.
+        let src = include_str!("frame.rs");
+        let frame_fn = &src[src.find("pub(crate) fn frame(").expect("frame()")..];
+        let music_needle = ["self.music_phase", "(screen);"].concat();
+        let backgrounds_needle = ["self.animate_backgrounds_phase", "();"].concat();
+        let music = frame_fn
+            .find(music_needle.as_str())
+            .expect("frame() calls music_phase");
+        let backgrounds = frame_fn
+            .find(backgrounds_needle.as_str())
+            .expect("frame() calls animate_backgrounds_phase");
+        assert!(
+            music < backgrounds,
+            "Main.cs:17319 UpdateAudio precedes :17327 AnimateBackgrounds"
+        );
+    }
+
+    /// c0121/a13-038 - under `gameMenu` C# `DoUpdate` runs the pre-menu
+    /// cluster (`SkyManager.Update` `Main.cs:17414`, `DoUpdate_AnimateWaterfalls`
+    /// `:17423`, `AnimateTiles` `:17425`) above the `gameMenu` return
+    /// (`:17441-17447`), while the focus return (`:17402-17413`) and the capture
+    /// gate (`:16886-16890`) precede it.
+    #[test]
+    fn fix_f270_c0121_front_frames_run_the_pre_menu_animate_cluster() {
+        // Focused front screen: the cluster runs in C# order after the
+        // pre-return work.
+        let mut app = in_world_app();
+        app.front = Some(FrontScreen::CharSelect);
+        app.frame();
+        assert_eq!(
+            phase_trace::take(),
+            [
+                "animate_backgrounds",
+                "gfx_quality",
+                "reforge_cooldown",
+                "event_skies",
+                "waterfalls",
+                "animate_tiles",
+            ],
+            "SkyManager.Update/waterfalls/AnimateTiles run before the gameMenu return"
+        );
+        // Focus-paused front frame: the focus arm returns at :17412 BEFORE
+        // SkyManager (`:17414`), so only the pre-return work runs.
+        let mut app = in_world_app();
+        app.front = Some(FrontScreen::CharSelect);
+        app.window_focused = false;
+        app.frame();
+        assert_eq!(
+            phase_trace::take(),
+            ["animate_backgrounds", "gfx_quality", "reforge_cooldown"],
+            "the focus return (:17402-17413) precedes SkyManager/AnimateTiles"
+        );
+        // Capture gate: returns at :16886-16890 before everything.
+        let mut app = in_world_app();
+        app.front = Some(FrontScreen::CharSelect);
+        let settings = crate::capture::CaptureSettings {
+            area: crate::capture::CaptureRect::new(0, 0, 300, 300),
+            ..Default::default()
+        };
+        app.capture.capture(settings).unwrap();
+        app.frame();
+        assert!(
+            phase_trace::take().is_empty(),
+            "the capture gate precedes the pre-menu cluster"
         );
     }
 }
@@ -3306,8 +3550,9 @@ pub(crate) fn next_rand(state: &mut u64) -> u64 {
 /// subtractive generator (`UnifiedRandom.cs:28-88`). One splitmix step per
 /// draw yields a 53-bit fraction that the `next_max`/`next_range` arms scale
 /// like the C# `(int)(Sample() * max)` conversions (`UnifiedRandom.cs:120-141`);
-/// the C# `Sample()` itself is 31-bit and `Next(min, max)` has a
-/// large-range arm this seam does not carry.
+/// the C# `Sample()` itself is 31-bit, while the `Next(min, max)` range
+/// guards and the two-draw `GetSampleForLargeRange` arm are carried here
+/// (`UnifiedRandom.cs:111-141`, c0123/a13-037).
 pub(crate) struct SplitmixRand<'a>(pub(crate) &'a mut u64);
 
 impl SplitmixRand<'_> {
@@ -3315,14 +3560,47 @@ impl SplitmixRand<'_> {
     fn sample(&mut self) -> f64 {
         (next_rand(self.0) >> 11) as f64 / (1u64 << 53) as f64
     }
+
+    /// `InternalSample()` (`UnifiedRandom.cs:68-89`) stand-in for the
+    /// large-range branch: one draw in `[0, i32::MAX)`.
+    fn internal_sample(&mut self) -> i32 {
+        (self.sample() * i32::MAX as f64) as i32
+    }
+
+    /// `GetSampleForLargeRange` (`UnifiedRandom.cs:111-119`): two draws,
+    /// the second's parity flips the first's sign.
+    fn sample_for_large_range(&mut self) -> f64 {
+        // :113
+        let mut num = self.internal_sample();
+        // :114-117 - the second draw decides the sign.
+        if self.internal_sample() % 2 == 0 {
+            num = -num;
+        }
+        // :118
+        (num as f64 + 2147483646.0) / 4294967293.0
+    }
 }
 
 impl tr_core::particles::DustRng for SplitmixRand<'_> {
     fn next_max(&mut self, max: i32) -> i32 {
+        // `UnifiedRandom.cs:137-140`: throw on a negative max.
+        assert!(max >= 0, "maxValue must be positive.");
+        // :141
         (self.sample() * max as f64) as i32
     }
     fn next_range(&mut self, min: i32, max: i32) -> i32 {
-        (self.sample() * (max - min) as f64) as i32 + min
+        // `UnifiedRandom.cs:123-126`: throw when min > max.
+        assert!(min <= max, "minValue must be less than maxValue");
+        // :127 `long num = (long)maxValue - (long)minValue;` - i64, so a
+        // span wider than `i32::MAX` no longer overflows the subtraction.
+        let num = max as i64 - min as i64;
+        // :128-131
+        if num <= i32::MAX as i64 {
+            (self.sample() * num as f64) as i32 + min
+        } else {
+            // :132 `(int)((long)(GetSampleForLargeRange() * (double)num) + minValue)`.
+            ((self.sample_for_large_range() * num as f64) as i64 + min as i64) as i32
+        }
     }
     fn next_float(&mut self) -> f32 {
         self.sample() as f32
