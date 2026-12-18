@@ -4283,8 +4283,8 @@ mod tests {
         // The factors ride the recalculation: +0.2 gnome +0.3 lanterns
         // +0.03 clover −0.1 feather = 0.43 (f32 order per the C#).
         let mut want = 0.0_f32; // ladybug 0 + torch 0
-        want += 0.3; // lantern night (`:29146-29149`)
-        want += 0.2; // gnome (`:29150-29153`)
+        want += 0.3; // lantern night (`:29389-29392`)
+        want += 0.2; // gnome (`:29393-29396`)
         let mut equip = 0.0_f32;
         equip += 0.03; // clover tail
         equip -= 0.1; // feather tail
@@ -7460,7 +7460,11 @@ mod tests {
     /// value it had when it opened — equipping or unequipping the Discount
     /// Card mid-shop never changes the open shop's prices (the vanilla
     /// re-reads only after the shop closes).
-    #[ignore = "stage 5: the union restored the live post-pet tick (pet/mana/stoned/revolver tails); re-derive this witness against the now-running tail"]
+    ///
+    /// Re-derived against the live tick: it snapshots `app.equip.armor` into
+    /// `p.equipped` before `UpdateEquips` (`Player.cs:13002-13013`), so the
+    /// rig drives the equipped rows through `app.equip.armor`, not the
+    /// overwritten `p.equipped` cache.
     #[test]
     fn the_discount_available_refresh_latches_while_the_shop_is_open() {
         let mut app = ammo_app();
@@ -7469,13 +7473,13 @@ mod tests {
         assert!(!app.discount_available);
         // Equip the Discount Card (854) with the shop closed: the refresh
         // copies `discountEquipped` into the App mirror.
-        app.player.as_mut().unwrap().equipped[3] = 854;
+        app.equip.armor[3] = slot(854);
         tick_ammo(&mut app);
         assert!(app.player.as_ref().unwrap().discount_equipped);
         assert!(app.discount_available, "the closed-shop tick mirrors");
         // Open a shop, then UNEQUIP: the open shop keeps the latch.
         app.shop_npc = Some(0);
-        app.player.as_mut().unwrap().equipped[3] = 0;
+        app.equip.armor[3] = EMPTY_SLOT;
         tick_ammo(&mut app);
         assert!(!app.player.as_ref().unwrap().discount_equipped);
         assert!(app.discount_available, "the open shop latches true");
@@ -7486,15 +7490,16 @@ mod tests {
         // The reverse latch: open WITHOUT the card, equip mid-shop — the
         // open shop keeps false until it closes.
         app.shop_npc = Some(0);
-        app.player.as_mut().unwrap().equipped[3] = 854;
+        app.equip.armor[3] = slot(854);
         tick_ammo(&mut app);
         assert!(app.player.as_ref().unwrap().discount_equipped);
         assert!(!app.discount_available, "the open shop latches false");
         app.shop_npc = None;
         tick_ammo(&mut app);
         assert!(app.discount_available);
+    }
 
-        }    // ---- W4-e10 gap census: the pet-grant arms (WRITTEN NOT RUN) ------------
+    // ---- W4-e10 gap census: the pet-grant arms (WRITTEN NOT RUN) ------------
 
     /// A slot helper for the pet rigs.
     fn pet_slot(kind: u16) -> crate::item::ItemSlot {
@@ -7685,12 +7690,17 @@ mod tests {
         assert_eq!(app.audio.played_count(), mid, "no cue while hidden");
     }
 
-    // ---- W4-a5: the QuickBuff B-key edge (WRITTEN NOT RUN) ------------------
+    // ---- W4-a5: the QuickBuff B-key hold (WRITTEN NOT RUN) ------------------
 
     /// W4-a5 — `TriggersSet.CopyInto` (`GameInput/TriggersSet.cs:801-804`)
-    /// fires `Player.QuickBuff` on the QuickBuff trigger; the port keeps
-    /// the press-edge latch (`quick_buff_prev`, the `quick_mana_prev`
-    /// precedent). Holding B does not re-buff; release + re-press does.
+    /// calls `Player.QuickBuff()` on EVERY tick the QuickBuff trigger is
+    /// held (`if (QuickBuff) { p.QuickBuff(); }`) — a level-trigger, not a
+    /// press-edge latch (only QuickHeal/QuickMana keep press latches:
+    /// `quick_heal_prev`/`quick_mana_prev`, `Player.cs:25000-25023`).
+    /// `QuickBuff` itself is idempotent while the buff stands
+    /// (`QuickBuff_ShouldBotherUsingThisBuff`, `Player.cs:5976-5980`), so
+    /// holding B does not consume a second potion; once the buff lapses
+    /// while B is still held, the next held tick uses one.
     #[test]
     fn w4_a5_the_quick_buff_key_buffs_once_per_press() {
         let mut app = ammo_app();
@@ -7722,20 +7732,18 @@ mod tests {
             "the press granted Ironskin"
         );
         assert_eq!(app.inventory[4].count, 4);
-        // Held: the latch dropped — no second consume (the standing buff
-        // would refuse anyway, so witness the STACK, not the buff).
+        // Held: QuickBuff runs every tick, but the standing buff refuses
+        // (`QuickBuff_ShouldBotherUsingThisBuff`, `Player.cs:5976-5980`),
+        // so witness the STACK, not the buff.
         for _ in 0..30 {
             tick_ammo(&mut app);
         }
-        assert_eq!(app.inventory[4].count, 4, "one use per press edge");
-        // Release + re-press: the latch re-arms. The buff still stands, so
-        // ShouldBother refuses — clear it first to see the second consume.
-        app.keys.remove(&KeyCode::KeyB);
-        tick_ammo(&mut app);
+        assert_eq!(app.inventory[4].count, 4, "one use while the buff stands");
+        // Clear the standing buff while B is STILL held: the level-trigger
+        // fires QuickBuff again on the next held tick — no release edge.
         app.player.as_mut().unwrap().buffs.clear_buff(5);
-        app.keys.insert(KeyCode::KeyB);
         tick_ammo(&mut app);
-        assert_eq!(app.inventory[4].count, 3, "the re-press buffed again");
+        assert_eq!(app.inventory[4].count, 3, "the held key buffs once the buff lapses");
         assert!(app
             .player
             .as_ref()
@@ -7888,7 +7896,7 @@ mod w4_d80_vampire_sizzle_tests {
     use crate::app::flow::front_flow_tests::flow_app;
     use tr_core::slot::SlotId;
 
-    /// The counter ramp (`Player.cs:28582-28589`): burning +1, alive −6,
+    /// The counter ramp (`Player.cs:28813-28819`): burning +1, alive −6,
     /// dead −2 (the dead tick clears the burning flag), clamped 0..300.
     #[test]
     fn w4_d80_the_scorch_counter_ramps_and_clamps() {
@@ -7914,7 +7922,7 @@ mod w4_d80_vampire_sizzle_tests {
         assert_eq!(p.sun_scorch_counter, 298);
     }
 
-    /// The lerp (`Player.cs:28589`): `GetLerpValue(0, 120, counter,
+    /// The lerp (`Player.cs:28820`): `GetLerpValue(0, 120, counter,
     /// clamped)` — 0 at 0, 0.5 at 60, 1 at 120+.
     #[test]
     fn w4_d80_the_scorch_lerp_matches_get_lerp_value() {
@@ -7946,7 +7954,7 @@ mod w4_d80_vampire_sizzle_tests {
 
     /// The ensure plays once into the handle with the lerp volume; the
     /// follow re-points the live loop; a zero lerp never ensures
-    /// (`Player.cs:28590-28603`).
+    /// (`Player.cs:28821-28834`).
     #[test]
     fn w4_d80_the_sizzle_ensures_follows_and_gates_on_lerp() {
         let mut app = rig();
@@ -8019,7 +8027,7 @@ mod w4_d80_vampire_sizzle_tests {
     }
 
     /// The style row: `VampireSizzle` resolves with volume 1, one
-    /// variation, uncapped (`SoundID.cs:1708`'s
+    /// variation, uncapped (`SoundID.cs:1064`'s
     /// `CreateTrackable("sizzle").WithVolume(1f)`).
     #[test]
     fn w4_d80_the_sizzle_style_resolves() {
@@ -8032,7 +8040,7 @@ mod w4_d80_vampire_sizzle_tests {
 
     // ---- W4-f30: the per-tick armor achievement tail (38 / 41) ------------
 
-    /// A rig for `UpdateArmorSets`' local-player tail (`Player.cs:25686-25704`):
+    /// A rig for `UpdateArmorSets`' local-player tail (`Player.cs:25867-25885`):
     /// a standing player above the surface, day clock inside the ON_FLEEK
     /// window, no rain. The equipped kinds ride `app.equip.armor` (the tick
     /// snapshots them into `p.equipped`).
@@ -8056,7 +8064,7 @@ mod w4_d80_vampire_sizzle_tests {
         app.achievements.list.iter().find(|a| a.name == name).unwrap().completed
     }
 
-    /// ON_FLEEK (38, `Player.cs:25691-25694`): Sunglasses (head slot 12) in
+    /// ON_FLEEK (38, `Player.cs:25872-25875`): Sunglasses (head slot 12) in
     /// the day window above the surface fires; rain / night / below-surface
     /// each refuse.
     #[test]
@@ -8088,7 +8096,7 @@ mod w4_d80_vampire_sizzle_tests {
         assert!(!row_completed(&deep, "ON_FLEEK"), "below the surface refuses");
     }
 
-    /// MINI_ME (41, `Player.cs:25699-25702`): the full Moon Lord vanity set
+    /// MINI_ME (41, `Player.cs:25880-25883`): the full Moon Lord vanity set
     /// (mask head 187 / body 249 / legs 217) fires; a missing piece refuses.
     /// The vanity slots 10/11/12 carry the set (the effective-armor fold).
     #[test]
@@ -8109,7 +8117,7 @@ mod w4_d80_vampire_sizzle_tests {
     }
 
     /// W4-f40 — `Player.RecalculateLuck`'s lantern-night term
-    /// (`Player.cs:29146-29149`): while `LanternNight.LanternsUp` the player's
+    /// (`Player.cs:29389-29392`): while `LanternNight.LanternsUp` the player's
     /// luck carries +0.3. The port snapshots the flag beside the auras/zones
     /// each tick, so `update_luck`'s recalculation reads it. The contrast arm
     /// (lanterns down) keeps the base luck, and the genuine/manual flags both
