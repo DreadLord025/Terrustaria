@@ -1,7 +1,7 @@
 //! The broadsword (useStyle 1) melee swing interaction — the hitbox half of
-//! `Player.ItemCheck` (`Player.cs:43644-43686`), the arc half of
-//! `ItemCheck_ApplyUseStyle` (`:50686-50864`) and the per-NPC hit cooldowns
-//! (`:44212-44239`). S1-P-i04 landed the module UNWIRED (the
+//! `Player.ItemCheck` (`Player.cs:44063-44105`), the arc half of
+//! `ItemCheck_ApplyUseStyle` (`:51382-51573`, the useStyle-1 arm) and the
+//! per-NPC hit cooldowns (`:44651-44678`). S1-P-i04 landed the module UNWIRED (the
 //! `npc_ai_town.rs` precedent); W4-a1 phase 1 wired the hitbox half into
 //! `world_sim/editing.rs::melee_swing_tick` — the useStyle-1 swing-rect
 //! scan that replaced the cursor-point stand-in (the cooldown/`attack_cd`
@@ -16,13 +16,14 @@
 //! nudges, the `UsesBetterMeleeItemLocation` offset and the gravDir mirror.
 //!
 //! RNG: nothing in this module draws. The C# hit path's draws
-//! (`Main.rand.Next(1, 101)` crit `:44298`, `Main.DamageVar` `:44342`) stay
+//! (`Main.rand.Next(1, 101)` crit `Player.cs:44740`, `Main.DamageVar`
+//! `Player.cs:44785`, defined `Main.cs:67959-67986`) stay
 //! with the caller in C# order — the witness tests mirror them on
 //! `UnifiedRandom` clones.
 #![allow(dead_code)] // the arc/particle halves still await their render/pacing seams (W4-a1 phase 2)
 
 /// A C# `Rectangle` — the melee `itemRectangle` is integer arithmetic
-/// throughout (`(int)` truncation toward zero, `Player.cs:45102-45159`).
+/// throughout (`(int)` truncation toward zero, `Player.cs:45574-45631`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct MeleeRect {
     pub x: i32,
@@ -42,7 +43,7 @@ impl MeleeRect {
     }
 
     /// `Rectangle.TopLeft/TopRight/BottomLeft/BottomRight` as f32 corners —
-    /// `Utils.LineRectangleDistance` (`Utils.cs:829-832`) reads the exclusive
+    /// `Utils.LineRectangleDistance` (`Utils.cs:839-842`) reads the exclusive
     /// right/bottom edges.
     fn corners(&self) -> [[f32; 2]; 4] {
         let (x, y) = (self.x as f32, self.y as f32);
@@ -51,21 +52,21 @@ impl MeleeRect {
     }
 }
 
-/// `ItemID.Sets.UsesBetterMeleeItemLocation` (`ItemID.cs:80`, `:348`):
+/// `ItemID.Sets.UsesBetterMeleeItemLocation` (`ItemID.cs:76`):
 /// `Factory.CreateBoolSet(false, 426)` — the Breaker Blade alone.
 pub(crate) fn uses_better_melee_item_location(item_type: i32) -> bool {
     item_type == 426
 }
 
-/// `Item.claw` — allocated empty (`Item.cs:49976`), the single writer is
-/// `Main.cs:6793-6795`: `case 1827: Item.claw[item.type] = true` (the Bladed
+/// `Item.claw` — allocated empty (`Item.cs:104`), the single writer is
+/// `Main.cs:7079-7081`: `case 1827: Item.claw[item.type] = true` (the Bladed
 /// Glove).
 pub(crate) fn is_claw(item_type: i32) -> bool {
     item_type == 1827
 }
 
-/// `Player.GetAdjustedItemScale` (`Player.cs:42566-42574`) +
-/// `ApplyMeleeScale` (`:42576-42582`): `item.scale`, times 1.1 only when the
+/// `Player.GetAdjustedItemScale` (`Player.cs:42970-42978`) +
+/// `ApplyMeleeScale` (`:42980-42986`): `item.scale`, times 1.1 only when the
 /// item is melee AND `meleeScaleGlove` (the port has no glove flag owner —
 /// `accessory_combat.rs` documents it unported — so the caller passes the
 /// flag through).
@@ -77,7 +78,7 @@ pub(crate) fn adjusted_item_scale(scale: f32, melee: bool, melee_scale_glove: bo
     scale
 }
 
-/// The useStyle-1 swing rotation (`Player.cs:50858`, also `:50691`/`:50710`):
+/// The useStyle-1 swing rotation (`Player.cs:51566`, also `:51394`/`:51418`):
 /// `itemRotation = (itemAnimation / itemAnimationMax - 0.5) * (-direction) *
 /// 3.5 - direction * 0.3`. A 3.5 rad sweep: -2.05*dir at the swing start
 /// (`itemAnimation == itemAnimationMax`), +1.45*dir at the end.
@@ -87,7 +88,7 @@ pub(crate) fn swing_rotation(item_animation: i32, item_animation_max: i32, direc
 }
 
 /// The per-third width-offset `num` cascades of the generic useStyle-1 arm
-/// (`Player.cs:50712-50853`). `third` is 0 = swing END
+/// (`Player.cs:51420-51561`). `third` is 0 = swing END
 /// (`itemAnimation < max * 0.333`), 1 = middle (`< max * 0.666`), 2 = start.
 /// The C# threshold comparisons run in DOUBLE (`(double)itemAnimation <
 /// (double)itemAnimationMax * 0.333`), so the boundary ticks (e.g. anim 6.66
@@ -104,8 +105,8 @@ pub(crate) fn swing_third(item_animation: i32, item_animation_max: i32) -> u8 {
     }
 }
 
-/// The generic arm's per-third width cascade (`Player.cs:50717-50741`,
-/// `:50748-50772`, `:50800-50828`): `third` 0 = swing END
+/// The generic arm's per-third width cascade (`Player.cs:51425-51449`,
+/// `:51456-51480`, `:51508-51536`): `third` 0 = swing END
 /// (`10 / >32:14 / >=52:24 / >=64:28 / >=92:38`, hammers +8, Keybrand +12),
 /// 1 = middle (`10 / >32:18 / ...`, +4/+6), 2 = start (`6 / >32:14 /
 /// >=48:18 / ...`, +4/+8). Shared with the draw's `item_location`
@@ -186,9 +187,9 @@ pub(crate) fn swing_width_num(third: u8, frame_w: f32, item_type: i32) -> f32 {
     }
 }
 
-/// The generic arm's per-third height cascade (`Player.cs:50774-50794` for
-/// the middle, `:50830-50850` for the start; the end third's Y is the fixed
-/// `position.Y + 24`, `:50743`). Middle: `10 / >32:8 / >52:12 / >64:14`,
+/// The generic arm's per-third height cascade (`Player.cs:51482-51502` for
+/// the middle, `:51538-51558` for the start; the end third's Y is the fixed
+/// `position.Y + 24`, `:51451`). Middle: `10 / >32:8 / >52:12 / >64:14`,
 /// hammers +4, Keybrand +10. Start: `10 / >32:10 / >52:12 / >64:14`,
 /// hammers +4, Keybrand +8.
 pub(crate) fn swing_height_num(third: u8, frame_h: f32, item_type: i32) -> f32 {
@@ -214,10 +215,10 @@ pub(crate) fn swing_height_num(third: u8, frame_h: f32, item_type: i32) -> f32 {
 }
 
 /// The generic arm's `itemLocation` + `itemRotation`
-/// (`Player.cs:50712-50864`), the claw arm (`:50693-50711`) and the gravDir
-/// mirror (`:50860-50864`). `pos` is `base.position`, `player_w`/`player_h`
+/// (`Player.cs:51420-51572`), the claw arm (`:51396-51419`) and the gravDir
+/// mirror (`:51568-51572`). `pos` is `base.position`, `player_w`/`player_h`
 /// the player hitbox (20x42), `frame_w`/`frame_h` the held item's
-/// `Item.GetDrawHitbox` frame (`Item.cs:49595-49632` — the texture frame, NOT
+/// `Item.GetDrawHitbox` frame (`Item.cs:41787-41824` — the texture frame, NOT
 /// `Item.width/height`), `mount_offset` the mount's Y offset (0 unmounted).
 /// Returns `(itemLocation, itemRotation)`.
 #[allow(clippy::too_many_arguments)]
@@ -238,7 +239,7 @@ pub(crate) fn swing_item_placement(
     let third = swing_third(item_animation, item_animation_max);
     let mut loc;
     if is_claw(item_type) {
-        // `:50695-50709`: the claw's three hand positions.
+        // `:51398-51417`: the claw's three hand positions.
         loc = match third {
             0 => [
                 pos[0] + player_w * 0.5 + (frame_w * 0.5 - 10.0) * dir,
@@ -254,13 +255,13 @@ pub(crate) fn swing_item_placement(
             ],
         };
     } else {
-        // The `zero` nudge of `UsesBetterMeleeItemLocation` (`:50744`,
-        // `:50796`, `:50852`), applied at `:50854-50857` scaled by
-        // `Directions` = `(direction, gravDir)` (`Player.cs:3849`).
+        // The `zero` nudge of `UsesBetterMeleeItemLocation` (`:51452`,
+        // `:51504`, `:51560`), applied at `:51562-51565` scaled by
+        // `Directions` = `(direction, gravDir)` (`Player.cs:3836`).
         let zero;
         match third {
             0 => {
-                // `:50715-50745`: the swing END.
+                // `:51423-51453`: the swing END.
                 let num = swing_width_num(0, frame_w, item_type);
                 loc = [
                     pos[0] + player_w * 0.5 + (frame_w * 0.5 - num) * dir,
@@ -269,7 +270,7 @@ pub(crate) fn swing_item_placement(
                 zero = [-4.0f32, 1.0f32];
             }
             1 => {
-                // `:50746-50797`: the middle third.
+                // `:51454-51505`: the middle third.
                 let num2 = swing_width_num(1, frame_w, item_type);
                 let x = pos[0] + player_w * 0.5 + (frame_w * 0.5 - num2) * dir;
                 let num_y = swing_height_num(1, frame_h, item_type);
@@ -277,7 +278,7 @@ pub(crate) fn swing_item_placement(
                 zero = [-6.0f32, -4.0f32];
             }
             _ => {
-                // `:50798-50853`: the swing START — X SUBTRACTS the offset.
+                // `:51506-51561`: the swing START — X SUBTRACTS the offset.
                 let num3 = swing_width_num(2, frame_w, item_type);
                 let x = pos[0] + player_w * 0.5 - (frame_w * 0.5 - num3) * dir;
                 let num_y = swing_height_num(2, frame_h, item_type);
@@ -286,28 +287,28 @@ pub(crate) fn swing_item_placement(
             }
         }
         if uses_better_melee_item_location(item_type) {
-            // `:50854-50857`: `itemLocation += zero * this.Directions`.
+            // `:51562-51565`: `itemLocation += zero * this.Directions`.
             loc[0] += zero[0] * dir;
             loc[1] += zero[1] * grav_dir;
         }
     }
-    // `:50858` (also the claw's `:50710`): the arc rotation.
+    // `:51566` (also the claw's `:51418`): the arc rotation.
     let mut rotation = swing_rotation(item_animation, item_animation_max, direction);
     if grav_dir == -1.0 {
-        // `:50860-50864`: the upside-down mirror.
+        // `:51568-51572`: the upside-down mirror.
         rotation = 0.0 - rotation;
         loc[1] = pos[1] + player_h + (pos[1] - loc[1]);
     }
     (loc, rotation)
 }
 
-/// `Player.ItemCheck_GetMeleeHitbox` (`Player.cs:45099-45190`), the
+/// `Player.ItemCheck_GetMeleeHitbox` (`Player.cs:45571-45662`), the
 /// useStyle-1 path verbatim. The base rect is the held item's draw frame at
-/// the truncated `itemLocation` (`:45102/:45126` — the dedServ 32x32 fallback
-/// at `:45102` is overwritten by the client branch at `:45126`; the port is
-/// the client), shrunk for the four DST melee frames (`:45107-45125`), scaled
-/// by `GetAdjustedItemScale` (`:45128-45130`), flipped to the facing/gravity
-/// side (`:45131-45138`), then grown per swing third (`:45139-45161`):
+/// the truncated `itemLocation` (`:45574/:45598` — the dedServ 32x32 fallback
+/// at `:45574` is overwritten by the client branch at `:45598`; the port is
+/// the client), shrunk for the four DST melee frames (`:45579-45597`), scaled
+/// by `GetAdjustedItemScale` (`:45600-45602`), flipped to the facing/gravity
+/// side (`:45603-45610`), then grown per swing third (`:45611-45633`):
 ///
 /// * END third (`anim < max*0.333`): X pulled back `(int)(w*1.4 - w)` when
 ///   facing left, `w = (int)(w*1.4)`, `y += (int)(h*0.5*gravDir)`,
@@ -321,7 +322,7 @@ pub(crate) fn swing_item_placement(
 /// is that truncation, in the C#'s statement order (the END third's Y shift
 /// reads the PRE-growth height, the START third's reads it too).
 /// `dontAttack` is only ever set by the useStyle-3 (spear) branch
-/// (`:45168-45171`) — for useStyle 1 it is always false, so this fn returns
+/// (`:45640-45643`) — for useStyle 1 it is always false, so this fn returns
 /// the rect alone.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn melee_hitbox(
@@ -335,28 +336,28 @@ pub(crate) fn melee_hitbox(
     frame_h: i32,
     adjusted_scale: f32,
 ) -> MeleeRect {
-    // `:45105-45125`: the frame shrinks (the DST crossover weapons).
+    // `:45577-45597`: the frame shrinks (the DST crossover weapons).
     let (num, num2) = match item_type {
         5094 | 5095 => (frame_w - 10, frame_h - 10),
         5096 => (frame_w - 12, frame_h - 12),
         5097 => (frame_w - 8, frame_h - 8),
         _ => (frame_w, frame_h),
     };
-    // `:45126-45130`: the truncated location + the scaled size.
+    // `:45598-45602`: the truncated location + the scaled size.
     let mut rect = MeleeRect {
         x: item_location[0] as i32,
         y: item_location[1] as i32,
         width: (num as f32 * adjusted_scale) as i32,
         height: (num2 as f32 * adjusted_scale) as i32,
     };
-    // `:45131-45138`: the side flips.
+    // `:45603-45610`: the side flips.
     if direction == -1 {
         rect.x -= rect.width;
     }
     if grav_dir == 1.0 {
         rect.y -= rect.height;
     }
-    // `:45139-45161`: the useStyle-1 thirds.
+    // `:45611-45633`: the useStyle-1 thirds.
     match swing_third(item_animation, item_animation_max) {
         0 => {
             if direction == -1 {
@@ -379,12 +380,12 @@ pub(crate) fn melee_hitbox(
     rect
 }
 
-/// `Utils.Vector2.Between` (`Utils.cs:1718-1725`): the inclusive box test.
+/// `Utils.Vector2.Between` (`Utils.cs:1798-1805`): the inclusive box test.
 fn between(p: [f32; 2], min: [f32; 2], max: [f32; 2]) -> bool {
     p[0] >= min[0] && p[0] <= max[0] && p[1] >= min[1] && p[1] <= max[1]
 }
 
-/// `Utils.ClosestPointOnLine` (`Utils.cs:1860-1875`): the clamped segment
+/// `Utils.ClosestPointOnLine` (`Utils.cs:1956-1971`): the clamped segment
 /// projection (degenerate segments project onto A via the NaN comparisons —
 /// both `< 0` and `> 1` are false on NaN, so `A + vector * NaN` returns NaN;
 /// the C# has the same hole, kept verbatim).
@@ -402,7 +403,7 @@ fn closest_point_on_line(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
     [a[0] + seg[0] * t, a[1] + seg[1] * t]
 }
 
-/// `Utils.LineRectangleDistance` (`Utils.cs:827-838`): 0 when either endpoint
+/// `Utils.LineRectangleDistance` (`Utils.cs:837-852`): 0 when either endpoint
 /// is inside the corner box, else the min over the four corners of each
 /// corner's distance to its closest point on the segment.
 pub(crate) fn line_rectangle_distance(rect: &MeleeRect, start: [f32; 2], end: [f32; 2]) -> f32 {
@@ -419,13 +420,13 @@ pub(crate) fn line_rectangle_distance(rect: &MeleeRect, start: [f32; 2], end: [f
     dist(c[0]).min(dist(c[1])).min(dist(c[2])).min(dist(c[3]))
 }
 
-/// `Player.GetPointOnSwungItemPath` (`Player.cs:44742-44752`): a point along
+/// `Player.GetPointOnSwungItemPath` (`Player.cs:45205-45215`): a point along
 /// the swung blade. `num = sqrt(w² + h²)`, `num2 = (direction == 1) * PI/2`
 /// (+ `PI/2 * direction` when gravDir is -1), the outward direction is
 /// `itemRotation.ToRotationVector2().RotatedBy(3.926991f + num2)` and the
 /// location `RotatedRelativePoint(itemLocation + outward * num * t * scale)`.
 /// The port has no `fullRotation` outside sleep and no sit offset in the sim
-/// (`RotatedRelativePoint`, `:4225-4251`, is the identity plus `gfxOffY` at
+/// (`RotatedRelativePoint`, `:4212-4239`, is the identity plus `gfxOffY` at
 /// rest), so the caller passes `gfx_off_y` and the identity holds.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn point_on_swung_item_path(
@@ -439,7 +440,10 @@ pub(crate) fn point_on_swung_item_path(
     grav_dir: f32,
     gfx_off_y: f32,
 ) -> ([f32; 2], [f32; 2]) {
-    let num = (sprite_w * sprite_w + sprite_h * sprite_h).sqrt();
+    // `(float)Math.Sqrt(spriteWidth * spriteWidth + spriteHeight * spriteHeight)`
+    // (`Player.cs:45207`): the float squares add in float, `Math.Sqrt`
+    // widens to double and the result truncates to float.
+    let num = ((sprite_w * sprite_w + sprite_h * sprite_h) as f64).sqrt() as f32;
     let mut num2 = if direction == 1 {
         std::f32::consts::FRAC_PI_2
     } else {
@@ -448,20 +452,26 @@ pub(crate) fn point_on_swung_item_path(
     if grav_dir == -1.0 {
         num2 += std::f32::consts::FRAC_PI_2 * direction as f32;
     }
-    // `ToRotationVector2` = (cos, sin); `RotatedBy` the XNA matrix.
-    let ang = item_rotation + 3.926991 + num2;
-    let outward = [ang.cos(), ang.sin()];
+    // `itemRotation.ToRotationVector2()` (`Utils.cs:1733-1736`) then
+    // `.RotatedBy(3.926991f + num2)` (`Utils.cs:1744-1753`): the float angle
+    // sum widens to the double `radians`, each `Math.Cos`/`Math.Sin` casts
+    // to float, and the matrix product runs per axis — NOT one f32 sum.
+    let rot = item_rotation as f64;
+    let (sx, sy) = (rot.cos() as f32, rot.sin() as f32);
+    let radians = (3.926991f32 + num2) as f64;
+    let (c, s) = (radians.cos() as f32, radians.sin() as f32);
+    let outward = [sx * c - sy * s, sx * s + sy * c];
     let mut loc = [
         item_location[0] + outward[0] * num * normalized_point_on_path * item_scale,
         item_location[1] + outward[1] * num * normalized_point_on_path * item_scale,
     ];
-    // `RotatedRelativePoint`'s `addGfxOffY` (`:4235-4238`) — identity rotation
+    // `RotatedRelativePoint`'s `addGfxOffY` (`:4223-4226`) — identity rotation
     // at rest (`fullRotation == 0`, no mount offset, no sit/sleep offset).
     loc[1] += gfx_off_y;
     (loc, outward)
 }
 
-/// `Player.ApplyAttackCooldown()` (`Player.cs:44428-44431`):
+/// `Player.ApplyAttackCooldown()` (`Player.cs:44880-44883`):
 /// `attackCD = Math.Max(1, (int)(itemAnimationMax * 0.33))` — the double
 /// product truncated once. (The C# `meleeNPCHitCooldown` array is the
 /// player's uid-keyed `melee_npc_hit_cooldown` map; this module only owns
@@ -475,7 +485,7 @@ pub(crate) fn attack_cooldown_frames(item_animation_max: i32) -> i32 {
 // Every expected value is derived by hand from the cited C# lines. The RNG
 // witness mirrors the C# hit-path draws on `UnifiedRandom` CLONES: the module
 // itself draws nothing, so a clone replay of `Next(1,101)` (crit,
-// `Player.cs:44298`) then `DamageVar`'s draws proves the caller-side order is
+// `Player.cs:44740`) then `DamageVar`'s draws proves the caller-side order is
 // the only order — the hitbox/cooldown math never touches the stream.
 // ---------------------------------------------------------------------------
 #[cfg(test)]
@@ -509,7 +519,7 @@ mod tests {
 
     #[test]
     fn the_third_boundaries_compare_in_double() {
-        // `Player.cs:50715/:50746`: `(double)itemAnimation <
+        // `Player.cs:51423/:51454`: `(double)itemAnimation <
         // (double)itemAnimationMax * 0.333`. Max 20: 20*0.333 = 6.66,
         // 20*0.666 = 13.32 — anim 6 is the END third, 7 the middle, 13 the
         // middle, 14 the start.
@@ -531,7 +541,7 @@ mod tests {
 
     #[test]
     fn the_rotation_sweeps_3_5_radians() {
-        // `Player.cs:50858`: (anim/max - 0.5) * -dir * 3.5 - dir * 0.3.
+        // `Player.cs:51566`: (anim/max - 0.5) * -dir * 3.5 - dir * 0.3.
         // Start (20/20, dir 1): 0.5 * -3.5 - 0.3 = -2.05.
         let r = swing_rotation(20, 20, 1);
         assert!((r - -2.05).abs() < 1e-6, "{r}");
@@ -550,17 +560,17 @@ mod tests {
     fn the_generic_thirds_place_the_item_per_cascade() {
         // Iron Broadsword 24x28 (`itemdata.rs` id 4 — the draw frame here is
         // the fixture's 24x28), position (100, 200), width 20, dir 1.
-        // END third (`Player.cs:50715-50744`): num 10 (W <= 32), X = 100 + 10
+        // END third (`Player.cs:51423-51453`): num 10 (W <= 32), X = 100 + 10
         // + (12 - 10) = 112, Y = 224.
         let (loc, _) = placement(4, 2, 20, 1, 24.0, 28.0);
         assert!((loc[0] - 112.0).abs() < 1e-6, "{loc:?}");
         assert!((loc[1] - 224.0).abs() < 1e-6, "{loc:?}");
-        // MIDDLE (`:50746-50796`): num2 10, X = 112; height 28 <= 32 → 10,
+        // MIDDLE (`:51454-51505`): num2 10, X = 112; height 28 <= 32 → 10,
         // Y = 210.
         let (loc, _) = placement(4, 10, 20, 1, 24.0, 28.0);
         assert!((loc[0] - 112.0).abs() < 1e-6, "{loc:?}");
         assert!((loc[1] - 210.0).abs() < 1e-6, "{loc:?}");
-        // START (`:50798-50852`): num3 6, X = 100 + 10 - (12 - 6) = 104,
+        // START (`:51506-51561`): num3 6, X = 100 + 10 - (12 - 6) = 104,
         // Y = 210.
         let (loc, _) = placement(4, 18, 20, 1, 24.0, 28.0);
         assert!((loc[0] - 104.0).abs() < 1e-6, "{loc:?}");
@@ -575,24 +585,24 @@ mod tests {
 
     #[test]
     fn the_width_cascades_step_at_the_csharp_thresholds() {
-        // END third (`Player.cs:50717-50733`): 32 → 10, 33 → 14, 52 → 24,
+        // END third (`Player.cs:51425-51441`): 32 → 10, 33 → 14, 52 → 24,
         // 64 → 28, 92 → 38. X = 110 + (W/2 - num).
         for (w, num) in [(32.0, 10.0), (33.0, 14.0), (52.0, 24.0), (64.0, 28.0), (92.0, 38.0)] {
             let (loc, _) = placement(4, 2, 20, 1, w, 28.0);
             let expect = 110.0 + (w * 0.5 - num);
             assert!((loc[0] - expect).abs() < 1e-6, "W {w}: {loc:?}");
         }
-        // MIDDLE (`:50748-50764`): 33 → 18 (not 14).
+        // MIDDLE (`:51456-51472`): 33 → 18 (not 14).
         let (loc, _) = placement(4, 10, 20, 1, 33.0, 28.0);
         assert!((loc[0] - (110.0 + 16.5 - 18.0)).abs() < 1e-6, "{loc:?}");
-        // START (`:50800-50820`): the extra >=48 step — 48 → 18. X = 110 -
+        // START (`:51508-51528`): the extra >=48 step — 48 → 18. X = 110 -
         // (W/2 - num).
         let (loc, _) = placement(4, 18, 20, 1, 48.0, 28.0);
         assert!((loc[0] - (110.0 - (24.0 - 18.0))).abs() < 1e-6, "{loc:?}");
         // START 33 → 14 (no >=48 yet).
         let (loc, _) = placement(4, 18, 20, 1, 33.0, 28.0);
         assert!((loc[0] - (110.0 - (16.5 - 14.0))).abs() < 1e-6, "{loc:?}");
-        // The height cascades: MIDDLE (`:50774-50786`) H 33 → 8, 53 → 12,
+        // The height cascades: MIDDLE (`:51482-51494`) H 33 → 8, 53 → 12,
         // 65 → 14; Y = 200 + num.
         for (h, num) in [(32.0, 10.0), (33.0, 8.0), (53.0, 12.0), (65.0, 14.0)] {
             let (loc, _) = placement(4, 10, 20, 1, 24.0, h);
@@ -602,9 +612,9 @@ mod tests {
 
     #[test]
     fn the_per_item_nudges_join_the_cascades() {
-        // The fishing hammers (`Player.cs:50734-50737/:50765-50768/:50821-
-        // 50824`): +8 end / +4 middle / +4 start on the width num; the
-        // Keybrand (671, `:50738-50741` etc.): +12 / +6 / +8.
+        // The fishing hammers (`Player.cs:51442-51445/:51473-51476/:51529-
+        // 51532`): +8 end / +4 middle / +4 start on the width num; the
+        // Keybrand (671, `:51446-51449` etc.): +12 / +6 / +8.
         // Reaver Shark 2341, 24x28: end num 10+8=18 → X = 110 + (12-18) = 104.
         let (loc, _) = placement(2341, 2, 20, 1, 24.0, 28.0);
         assert!((loc[0] - 104.0).abs() < 1e-6, "{loc:?}");
@@ -624,8 +634,8 @@ mod tests {
 
     #[test]
     fn the_breaker_blade_rides_the_better_location_nudge() {
-        // `ItemID.cs:348`: only 426 is in `UsesBetterMeleeItemLocation`.
-        // `Player.cs:50854-50857`: `itemLocation += zero * Directions`.
+        // `ItemID.cs:76`: only 426 is in `UsesBetterMeleeItemLocation`.
+        // `Player.cs:51562-51565`: `itemLocation += zero * Directions`.
         // 60x70 frame: END num 24 (>=52, not >=64), X = 110 + (30-24) = 116,
         // Y = 224; zero (-4, 1) → (112, 225).
         let (loc, _) = placement(426, 3, 35, 1, 60.0, 70.0);
@@ -653,10 +663,10 @@ mod tests {
 
     #[test]
     fn the_bladed_glove_takes_the_claw_arm() {
-        // `Main.cs:6793-6795`: 1827 alone is `Item.claw`.
-        // `Player.cs:50695-50710`: END X = 110 + (12-10) = 112, Y = 226;
+        // `Main.cs:7079-7081`: 1827 alone is `Item.claw`.
+        // `Player.cs:51398-51418`: END X = 110 + (12-10) = 112, Y = 226;
         // MIDDLE X = 110 + (12-8) = 114, Y = 224; START X = 110 - (12-6) =
-        // 104, Y = 220. The rotation is the same arc (`:50710`).
+        // 104, Y = 220. The rotation is the same arc (`:51418`).
         assert!(is_claw(1827));
         let (loc, rot) = placement(1827, 2, 8, 1, 24.0, 28.0);
         assert!((loc[0] - 112.0).abs() < 1e-6, "{loc:?}");
@@ -669,13 +679,13 @@ mod tests {
         assert!((loc[0] - 104.0).abs() < 1e-6, "{loc:?}");
         assert!((loc[1] - 220.0).abs() < 1e-6, "{loc:?}");
         // The claw arm ignores the BetterMeleeItemLocation nudge — only the
-        // generic else branch applies it (`:50854` sits inside the else).
+        // generic else branch applies it (`:51562` sits inside the else).
         assert!(!uses_better_melee_item_location(1827));
     }
 
     #[test]
     fn the_gravity_mirror_flips_both_outputs() {
-        // `Player.cs:50860-50864`: rotation negated, Y mirrored around
+        // `Player.cs:51568-51572`: rotation negated, Y mirrored around
         // position.Y + height: Y' = 200 + 42 + (200 - Y).
         let (loc, rot) = swing_item_placement(
             4, 18, 20, 1, -1.0, [100.0, 200.0], 20.0, 42.0, 24.0, 28.0, 0.0,
@@ -694,8 +704,8 @@ mod tests {
 
     #[test]
     fn the_mount_offset_rides_every_y_row() {
-        // `mountOffset` joins the Y assignments (`Player.cs:50743/:50795/
-        // :50851`); the mirror at `:50863` has no mount term (verbatim).
+        // `mountOffset` joins the Y assignments (`Player.cs:51451/:51503/
+        // :51559`); the mirror at `:51571` has no mount term (verbatim).
         let (loc, _) = swing_item_placement(
             4, 2, 20, 1, 1.0, [100.0, 200.0], 20.0, 42.0, 24.0, 28.0, 6.0,
         );
@@ -704,7 +714,7 @@ mod tests {
 
     #[test]
     fn the_hitbox_base_rect_truncates_and_flips() {
-        // `Player.cs:45126-45138`: location truncated, size scaled, X flipped
+        // `Player.cs:45598-45610`: location truncated, size scaled, X flipped
         // by width when facing left, Y flipped by height when gravDir 1.
         // MIDDLE third (no growth): 24x28 at (112.7, 210.2), scale 1 →
         // (112, 210-28, 24, 28) = (112, 182, 24, 28) facing right.
@@ -713,19 +723,19 @@ mod tests {
         // Facing left: X = 112 - 24 = 88.
         let r = melee_hitbox(4, 10, 20, -1, 1.0, [112.7, 210.2], 24, 28, 1.0);
         assert_eq!(r.x, 88);
-        // gravDir -1: no Y flip (`:45135` only fires at 1).
+        // gravDir -1: no Y flip (`:45607` only fires at 1).
         let r = melee_hitbox(4, 10, 20, 1, -1.0, [112.7, 210.2], 24, 28, 1.0);
         assert_eq!(r.y, 210);
         // The scale truncates the product: 24 * 1.15 = 27.6 → 27
-        // (the Reaver Shark's scale, `:45129`).
+        // (the Reaver Shark's scale, `:45601`).
         let r = melee_hitbox(2341, 10, 22, 1, 1.0, [112.0, 210.0], 24, 28, 1.15);
         assert_eq!((r.width, r.height), (27, 32));
     }
 
     #[test]
     fn the_dst_frames_shrink_before_the_scale() {
-        // `Player.cs:45107-45125`: 5094/5095 -10, 5096 -12, 5097 -8 — applied
-        // to the frame BEFORE the scale multiply (`:45129`). Tentacle Spike
+        // `Player.cs:45579-45597`: 5094/5095 -10, 5096 -12, 5097 -8 — applied
+        // to the frame BEFORE the scale multiply (`:45601`). Tentacle Spike
         // 5094: frame 24x28 → 14x18, scale 1.2 → (16.8, 21.6) → (16, 21).
         let r = melee_hitbox(5094, 10, 21, 1, 1.0, [112.0, 210.0], 24, 28, 1.2);
         assert_eq!((r.width, r.height), (16, 21));
@@ -739,7 +749,7 @@ mod tests {
 
     #[test]
     fn the_end_third_grows_the_hitbox_down_and_wide() {
-        // `Player.cs:45141-45149`. Base 24x28 at loc (112, 224) facing right:
+        // `Player.cs:45613-45621`. Base 24x28 at loc (112, 224) facing right:
         // rect (112, 196, 24, 28). No X pull (dir 1); w = (int)(24*1.4) = 33;
         // y += (int)(28*0.5*1) = 14 → 210; h = (int)(28*1.1) = 30.
         let r = melee_hitbox(4, 2, 20, 1, 1.0, [112.0, 224.0], 24, 28, 1.0);
@@ -757,7 +767,7 @@ mod tests {
 
     #[test]
     fn the_start_third_doubles_the_width_and_lifts_the_box() {
-        // `Player.cs:45151-45159`. Base 24x28 at loc (104, 210) facing right:
+        // `Player.cs:45623-45631`. Base 24x28 at loc (104, 210) facing right:
         // rect (104, 182, 24, 28). X -= (int)(24*1.2) = 28 → 76; w *= 2 → 48;
         // y -= (int)((28*1.4-28)*1) = (int)11.2 = 11 → 171; h = (int)(28*1.4)
         // = 39.
@@ -774,7 +784,7 @@ mod tests {
 
     #[test]
     fn the_middle_third_leaves_the_base_rect() {
-        // `Player.cs:45139-45161`: neither branch fires between the
+        // `Player.cs:45611-45633`: neither branch fires between the
         // thresholds — the rect is the base.
         let r = melee_hitbox(4, 7, 20, 1, 1.0, [112.0, 210.0], 24, 28, 1.0);
         assert_eq!(r, MeleeRect { x: 112, y: 182, width: 24, height: 28 });
@@ -784,8 +794,8 @@ mod tests {
 
     #[test]
     fn the_full_swing_hitbox_follows_the_placement() {
-        // The composition the ItemCheck runs (`Player.cs:42846` →
-        // `:43380` → `:43650`): placement first, hitbox from its output.
+        // The composition the ItemCheck runs (`Player.cs:43256` →
+        // `:43791` → `:44065`): placement first, hitbox from its output.
         // Iron Broadsword, 20-tick swing, dir 1: the START rect reaches
         // BACK over the player (X 76 < player X 100), the END rect reaches
         // FORWARD (X 112..145).
@@ -815,7 +825,7 @@ mod tests {
 
     #[test]
     fn the_attack_cooldown_is_a_third_of_the_animation() {
-        // `Player.cs:44430`: Math.Max(1, (int)(itemAnimationMax * 0.33)).
+        // `Player.cs:44882`: Math.Max(1, (int)(itemAnimationMax * 0.33)).
         assert_eq!(attack_cooldown_frames(20), 6);
         assert_eq!(attack_cooldown_frames(35), 11);
         assert_eq!(attack_cooldown_frames(8), 2);
@@ -826,7 +836,7 @@ mod tests {
 
     #[test]
     fn the_adjusted_scale_only_gloves_melee_items() {
-        // `Player.cs:42566-42582`.
+        // `Player.cs:42970-42986`.
         assert!((adjusted_item_scale(1.15, true, false) - 1.15).abs() < 1e-6);
         assert!((adjusted_item_scale(1.0, true, true) - 1.1).abs() < 1e-6);
         assert!((adjusted_item_scale(1.0, false, true) - 1.0).abs() < 1e-6);
@@ -834,8 +844,8 @@ mod tests {
 
     #[test]
     fn the_swung_path_points_ride_the_arc() {
-        // `Player.cs:44742-44752`, the Fiery Greatsword's hit probe
-        // (`:44282-44283`): 70x70 sprite, num = sqrt(9800) ≈ 98.99495.
+        // `Player.cs:45205-45215`, the Fiery Greatsword's hit probe
+        // (`:44723-44724`): 70x70 sprite, num = sqrt(9800) ≈ 98.99495.
         // At t = 0 the location is itemLocation (+gfxOffY); at t = 0.9 it
         // sits 0.9*num*scale along the outward direction.
         let rot = swing_rotation(10, 20, 1); // -0.3 mid-swing
@@ -844,20 +854,28 @@ mod tests {
         assert!((p0[0] - 112.0).abs() < 1e-4 && (p0[1] - 210.0).abs() < 1e-4);
         let (p1, out1) =
             point_on_swung_item_path(70.0, 70.0, 0.9, 1.0, rot, [112.0, 210.0], 1, 1.0, 0.0);
-        // outward = (rot + 3.926991 + PI/2).ToRotationVector2().
-        let ang = rot + 3.926991 + std::f32::consts::FRAC_PI_2;
-        assert!((out1[0] - ang.cos()).abs() < 1e-6);
+        // C#: `itemRotation.ToRotationVector2().RotatedBy(3.926991f + num2)`
+        // (`Player.cs:45213`; `Utils.cs:1733-1736`, `:1744-1753`): the float
+        // angle sum widens to the double `radians`; the two cosine/sine pairs
+        // are each cast to float and the direction is their per-axis matrix
+        // product.
+        let (sx, sy) = ((rot as f64).cos() as f32, (rot as f64).sin() as f32);
+        let radians = (3.926991f32 + std::f32::consts::FRAC_PI_2) as f64;
+        let (c, s) = (radians.cos() as f32, radians.sin() as f32);
+        assert!((out1[0] - (sx * c - sy * s)).abs() < 1e-6);
+        assert!((out1[1] - (sx * s + sy * c)).abs() < 1e-6);
         assert!((out0[0] - out1[0]).abs() < 1e-6);
-        let num = (70.0f32 * 70.0 + 70.0 * 70.0).sqrt();
+        let num = ((70.0f32 * 70.0 + 70.0 * 70.0) as f64).sqrt() as f32;
         assert!((p1[0] - (112.0 + out1[0] * num * 0.9)).abs() < 1e-3);
         assert!((p1[1] - (210.0 + out1[1] * num * 0.9)).abs() < 1e-3);
-        // Facing left drops the PI/2 term (`:44745` — (direction == 1) only).
+        // Facing left drops the PI/2 term (`Player.cs:45208` — (direction == 1) only).
         let (_, outl) =
             point_on_swung_item_path(70.0, 70.0, 0.9, 1.0, rot, [112.0, 210.0], -1, 1.0, 0.0);
-        let angl = rot + 3.926991;
-        assert!((outl[0] - angl.cos()).abs() < 1e-6);
-        // gfxOffY joins the location, not the direction (`:44751` →
-        // RotatedRelativePoint `:4237`).
+        let radians_l = 3.926991f32 as f64;
+        let (cl, sl) = (radians_l.cos() as f32, radians_l.sin() as f32);
+        assert!((outl[0] - (sx * cl - sy * sl)).abs() < 1e-6);
+        // gfxOffY joins the location, not the direction (`:45214` →
+        // RotatedRelativePoint `:4225`).
         let (pg, _) =
             point_on_swung_item_path(70.0, 70.0, 0.0, 1.0, rot, [112.0, 210.0], 1, 1.0, 3.0);
         assert!((pg[1] - 213.0).abs() < 1e-4);
@@ -865,13 +883,13 @@ mod tests {
 
     #[test]
     fn the_line_rectangle_distance_matches_the_utils_geometry() {
-        // `Utils.cs:827-838`. A 10x10 box at (0,0); a horizontal segment
+        // `Utils.cs:837-852`. A 10x10 box at (0,0); a horizontal segment
         // y = 20 from x -10 to 20 passes 10 below the bottom corners →
         // distance 10 (the bottom corners project inside the segment).
         let r = MeleeRect { x: 0, y: 0, width: 10, height: 10 };
         let d = line_rectangle_distance(&r, [-10.0, 20.0], [20.0, 20.0]);
         assert!((d - 10.0).abs() < 1e-4, "{d}");
-        // An endpoint inside the corner box → 0 (`:833-836`).
+        // An endpoint inside the corner box → 0 (`:843-846`).
         let d = line_rectangle_distance(&r, [5.0, 5.0], [50.0, 50.0]);
         assert_eq!(d, 0.0);
         // A segment fully right of the box: the nearest corners are the
@@ -879,14 +897,14 @@ mod tests {
         // distance 20.
         let d = line_rectangle_distance(&r, [30.0, -10.0], [30.0, 20.0]);
         assert!((d - 20.0).abs() < 1e-4, "{d}");
-        // The Fiery Greatsword gate (`Player.cs:44284`): distance <= 16
+        // The Fiery Greatsword gate (`Player.cs:44725`): distance <= 16
         // counts as a hit even without rect intersection.
         assert!(line_rectangle_distance(&r, [26.0, -10.0], [26.0, 20.0]) <= 16.0);
         assert!(line_rectangle_distance(&r, [27.0, -10.0], [27.0, 20.0]) > 16.0);
     }
 
     /// The RNG-order witness: the module draws NOTHING, so the C# hit path's
-    /// stream (`Player.cs:44298` crit `Next(1, 101)`, then `:44342`
+    /// stream (`Player.cs:44740` crit `Next(1, 101)`, then `:44785`
     /// `Main.DamageVar`) is replayed on two CLONES of one seeded
     /// `UnifiedRandom` — one through the port's `crit_roll`/`damage_var`
     /// (the editing.rs call order), one raw. Equal end states prove the
@@ -897,13 +915,13 @@ mod tests {
         use tr_core::loot::DropRng;
         let base = tr_core::UnifiedRandom::new(12345);
         // Lane A: the port's helpers in the editing.rs order (crit first,
-        // DamageVar second — `world_sim/editing.rs:1232-1233`).
+        // DamageVar second — `world_sim/editing.rs:16236`/`:16321`).
         let mut a = base.clone();
         let crit_a = tr_core::damage::crit_roll(&mut a, 4);
         let dmg_a = tr_core::damage::damage_var(&mut a, 12.0, 0.0);
         // Lane B: the raw C# draws. Crit: `Main.rand.Next(1, 101) <= crit`
-        // (`Player.cs:44298`). Then `Main.DamageVar(dmg, 0f)`
-        // (`Main.cs:66118-66134`): ONE `Next(-15, 16)` percent draw (luck 0
+        // (`Player.cs:44740`). Then `Main.DamageVar(dmg, 0f)`
+        // (`Main.cs:67959-67986`): ONE `Next(-15, 16)` percent draw (luck 0
         // takes neither reroll arm), `dmg * (1 + pct * 0.01)` rounded
         // banker's (`(int)Math.Round`).
         let mut b = base.clone();
