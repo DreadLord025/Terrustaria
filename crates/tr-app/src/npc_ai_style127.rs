@@ -7,9 +7,9 @@
 //!
 //! The family has TWO vanilla members: the PalworldCattivaDistressed
 //! 695 / PalworldFoxsparksDistressed 696 (`ID/NPCID.cs:12067-12069`;
-//! `SetDefaults` rows `NPC.cs:17752-17779`). The census of
-//! `this.aiStyle = 127;` returns exactly those two hits (`:17757`,
-//! `:17771`) — no projectile-space user. The port's roster carries both
+//! `SetDefaults` rows `NPC.cs:17796-17823`). The census of
+//! `this.aiStyle = 127;` returns exactly those two hits (`:17801`,
+//! `:17815`) — no projectile-space user. The port's roster carries both
 //! kinds (`NpcKind::PalworldCattivaDistressed` /
 //! `NpcKind::PalworldFoxsparksDistressed`): the aiStyle axis dispatches
 //! here (`npc.rs`'s `127 => axis_style127`) and the pooled
@@ -73,7 +73,7 @@ use tr_core::tiledata::{SET_PLATFORMS, TILE_SOLID, TILE_SOLID_TOP};
 use tr_core::{UnifiedRandom, World};
 
 /// The shared type-695/696 `SetDefaults` rows
-/// (`NPC.cs:17752-17779`), verbatim — only the sound names differ.
+/// (`NPC.cs:17796-17823`), verbatim — only the sound names differ.
 pub struct PalDefaults {
     pub width: i32,
     pub height: i32,
@@ -86,13 +86,14 @@ pub struct PalDefaults {
     pub friendly: bool,
 }
 
-/// `NPC.cs:17752-17779` — the two rows (the stats are identical).
+/// `NPC.cs:17796-17823` — the two rows (the stats are identical; both
+/// rows set `defense = 0`, `:17803`/`:17817`).
 pub const PAL: PalDefaults = PalDefaults {
     width: 18,
     height: 18,
     ai_style: 127,
     damage: 0,
-    defense: 15,
+    defense: 0,
     life_max: 250,
     knock_back_resist: 0.5,
     rarity: 1,
@@ -537,13 +538,13 @@ mod tests {
         World::new("t".into(), 400, 300)
     }
 
-    /// `NPC.cs:17752-17779` — the shared row, field by field.
+    /// `NPC.cs:17796-17823` — the shared row, field by field.
     #[test]
     fn w4_d33_s127_the_defaults_row() {
         let d = &PAL;
         assert_eq!((d.width, d.height), (18, 18));
         assert_eq!(d.ai_style, 127);
-        assert_eq!((d.damage, d.defense, d.life_max), (0, 15, 250));
+        assert_eq!((d.damage, d.defense, d.life_max), (0, 0, 250));
         assert_eq!(d.knock_back_resist, 0.5);
         assert_eq!(d.rarity, 1);
         assert!(d.friendly);

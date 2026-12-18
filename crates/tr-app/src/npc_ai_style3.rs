@@ -211,9 +211,13 @@ pub(crate) fn fighter_core_step(
         // `:58053-58080` — the discouraged arm.
         // `:58055-58058` — the daytime flee-despawn (624/631 exempt;
         // neither is claimed).
+        // `Main.IsItDay()` (`Main.cs:64539-64546`) is `dayTime` gated by
+        // `if (remixWorld) return false;` — so a remix world never arms
+        // the flee-despawn, even at midday above the surface.
         // The C# divides in f32 then widens (`(double)(position.Y / 16f)`,
         // `NPC.cs:58055`) — keep the f32 divide before the f64 compare.
         if world.day_time
+            && !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)
             && ((npc.y / 16.0) as f64) < world.world_surface
             && t != 624
             && t != 631
@@ -540,6 +544,43 @@ mod tests {
         fighter_core_step(&mut n, &w, &p, &mut tr_core::UnifiedRandom::new(0));
         assert_eq!(n.facing, -1, "the 2-tick flip");
         assert_eq!(n.ai[0], 0.0, "the counter resets");
+    }
+
+    /// `NPC.cs:58055` + `Main.cs:64539-64546` — the flee-despawn gates on
+    /// `Main.IsItDay()`, which is `false` whenever `remixWorld` is set
+    /// (`if (remixWorld) return false; return dayTime;`): a midday remix
+    /// world above the surface must NOT call EncourageDespawn, while the
+    /// non-remix control arms the 10-tick timer.
+    #[test]
+    fn the_remix_world_is_not_day_for_the_flee_despawn() {
+        let mut w = ground();
+        w.day_time = true;
+        w.world_surface = 40.0; // the skeleton at y 440 (row 27) is above
+        w.seeds |= tr_core::seeds::SeedFlags::REMIX;
+        let mut n = skeleton_at(&w, 20);
+        n.vx = 0.0;
+        n.vy = 0.0;
+        let mut p = crate::player::Player::spawn(&w);
+        p.x = 30.0 * TILE_PX;
+        p.y = 440.0 - crate::player::HEIGHT;
+        fighter_core_step(&mut n, &w, &p, &mut tr_core::UnifiedRandom::new(0));
+        assert!(
+            n.despawn_timer < 0,
+            "remix world: IsItDay() is false, EncourageDespawn must not run"
+        );
+        // The non-remix control: the same midday-above-surface fixture
+        // arms the 10-tick flee timer (`:58055-58058`).
+        let mut w2 = ground();
+        w2.day_time = true;
+        w2.world_surface = 40.0;
+        let mut n2 = skeleton_at(&w2, 20);
+        n2.vx = 0.0;
+        n2.vy = 0.0;
+        let mut p2 = crate::player::Player::spawn(&w2);
+        p2.x = 30.0 * TILE_PX;
+        p2.y = 440.0 - crate::player::HEIGHT;
+        fighter_core_step(&mut n2, &w2, &p2, &mut tr_core::UnifiedRandom::new(0));
+        assert_eq!(n2.despawn_timer, 10, "the day control arms EncourageDespawn(10)");
     }
 
     /// The core draws ZERO rand for the claimed set OUTSIDE a graveyard:
