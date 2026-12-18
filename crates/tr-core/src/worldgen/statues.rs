@@ -6,9 +6,11 @@
 //!
 //! Deviations: the `Main.starGame` count multiplier (`:16977-16980`) is an
 //! unported mode; the `dualDungeons` arm of the ocean re-draw loop
-//! (`:17008`, `DungeonUtils.InAnyPotentialDungeonBounds`) is skipped — the
-//! port has no potential-dungeon-bounds ledger (the dungeon is fixed
-//! Right); the skyblock count halving / budget-10 arms (`:16981-16986`)
+//! (`:17008`, `DungeonUtils.InAnyPotentialDungeonBounds`) reads both
+//! dungeons' outer potential bounds from the published world anchors (a
+//! dual world's `GenVars.dungeonGenVars` has one left and one right dungeon,
+//! so the union is the two `CreatePotentialDungeonBounds` rects); the
+//! skyblock count halving / budget-10 arms (`:16981-16986`)
 //! key on `world.seeds`' SKYBLOCK flag here, because the C# pass gate is
 //! `!Skyblock.denySomeGeneration` (`:16963`) rather than plain
 //! `skyblockWorldGen` — the step calls the faithful
@@ -73,6 +75,33 @@ fn ocean_depths(world: &World, x: i32, y: i32, ocean_level: f64) -> bool {
         return false;
     }
     x < BEACH_DISTANCE || x > world.width - BEACH_DISTANCE
+}
+
+/// `DungeonUtils.InAnyPotentialDungeonBounds(x, y)` (`DungeonUtils.cs:2135-
+/// 2154`) on a `dualDungeons` world: the point against every dungeon's
+/// outer potential-bounds rect (`GenVars.dungeonGenVars`). A dual world
+/// holds one left and one right dungeon with the same entrance-aware
+/// top/bottom bands (`CreatePotentialDungeonBounds`, `DungeonUtils.cs:2113-
+/// 2133`, called from `DungeonCrawler.cs:109` with 0.1 middle / 0.05
+/// edges), so the union is the two side rects built from the published
+/// world anchors. `DungeonBounds.Contains` is the XNA half-open test.
+fn dual_in_any_potential_dungeon_bounds(world: &World, x: i32, y: i32) -> bool {
+    let entrance_underground = world.seeds.contains(crate::seeds::SeedFlags::DRUNK)
+        || world
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE);
+    [true, false].iter().any(|&left_dungeon| {
+        let (_inner, outer) = super::dungeon_genvars::create_potential_dungeon_bounds(
+            world.width,
+            world.height,
+            world.world_surface,
+            world.surface_high,
+            world.height - 200,
+            left_dungeon,
+            entrance_underground,
+        );
+        outer.contains(x, y)
+    })
 }
 
 /// `Tile.Clear(TileDataType.Tile | TileDataType.TilePaint | TileDataType.Slope)`
@@ -250,6 +279,9 @@ pub(crate) fn pass_statues(
     }
     let list = statue_list();
     let skyblock = world.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK);
+    let dual_dungeons = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS);
     // `:16966-16976` — the count: `statueList.Length * 2 * width/4200`,
     // the no-traps ×15 (÷5 under anniversary/bees), which the C# also
     // requires to be a non-skyblock world (`:16969`).
@@ -286,10 +318,13 @@ pub(crate) fn pass_statues(
             if remix {
                 let _ = rng.range(world_surface as i32, world.height - 400);
             }
-            // `:17006-17020` — the ocean re-draw loop (budget 100; the
-            // dualDungeons arm is unported — the module note).
+            // `:17006-17020` — the ocean re-draw loop (budget 100; a
+            // dualDungeons point inside any potential dungeon bound re-rolls
+            // too, `:17008`).
             let mut num8 = 100;
-            while ocean_depths(world, num6, num7, ocean_level) {
+            while ocean_depths(world, num6, num7, ocean_level)
+                || (dual_dungeons && dual_in_any_potential_dungeon_bounds(world, num6, num7))
+            {
                 num8 -= 1;
                 if num8 <= 0 {
                     break;
@@ -504,5 +539,29 @@ mod tests {
         let mut rng = Rng(0x5EED);
         pass_statues(&mut world, 20.0, 50.0, false, false, false, false, &mut rng);
         assert_eq!(rng.0, Rng(0x5EED).0, "the size guard draws nothing");
+    }
+
+    /// c3379 / `WorldGen.cs:17008`: a dualDungeons point inside either
+    /// dungeon's outer potential bounds (`DungeonUtils.InAnyPotentialDungeonBounds`
+    /// — one left and one right rect, `CreatePotentialDungeonBounds`) is
+    /// re-rolled by the ocean redraw loop. The entrance-aware top band uses
+    /// `GenVars.worldSurfaceHigh` when the entrance is underground (drunk or
+    /// noSurface, `SpecialSeedFeatures.DungeonEntranceIsUnderground`).
+    #[test]
+    fn c3379_dual_dungeons_checks_both_potential_dungeon_bounds() {
+        let mut world = World::new("dual".into(), 500, 800);
+        world.seeds = crate::seeds::SeedFlags::from(crate::seeds::SeedFlags::DRUNK);
+        world.micro_seeds =
+            crate::seeds::MicroSeedFlags::from(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS);
+        world.world_surface = 20.0;
+        world.surface_high = 30.0;
+        // Left rect x [25, 224), right rect x [275, 475), y [40, 590).
+        assert!(dual_in_any_potential_dungeon_bounds(&world, 50, 100), "left dungeon bound");
+        assert!(dual_in_any_potential_dungeon_bounds(&world, 300, 100), "right dungeon bound");
+        assert!(!dual_in_any_potential_dungeon_bounds(&world, 250, 100), "centre gap");
+        assert!(!dual_in_any_potential_dungeon_bounds(&world, 10, 100), "outside the edge");
+        assert!(!dual_in_any_potential_dungeon_bounds(&world, 50, 35), "above the top band");
+        assert!(!dual_in_any_potential_dungeon_bounds(&world, 300, 600), "below the bottom");
+        assert!(dual_in_any_potential_dungeon_bounds(&world, 300, 500), "bottom inside");
     }
 }
