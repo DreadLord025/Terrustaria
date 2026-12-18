@@ -2997,16 +2997,32 @@ pub(crate) fn set_defaults_light(kind: u16) -> f32 {
         93 => 0.15,
         263 | 274 => 0.5,
         302 => 0.3,
+        // F455 c1864 — `Projectile.cs:3026-3037`: the Wisp 211's `light = 1f`
+        // (`:3035`). Its ProjLight arm (`:16625-16638`) already rides
+        // `proj_lights.rs` (F027).
+        WISP => 1.0,
         _ => 0.0,
     }
 }
 
-/// `Projectile.hostile`'s `SetDefaults` slice (W4-c19, the `:17341`
+/// `Projectile.hostile`'s `SetDefaults` slice (W4-c19, the `:17352`
 /// enchantment gate census): the reset false (`Projectile.cs:764`) and the
-/// per-type `this.hostile = true` writes — the FULL 179-kind list, frozen
-/// verbatim from the `SetDefaults` ladder (the multi-type arms' every kind
-/// included: the 99/727/1013/1014/1053-1055/1057 boulder family `:1833`,
-/// the 578/579/813 ritual trio `:6282`, the 673/674 pair `:7207`).
+/// per-type `this.hostile = true` writes — the 174-kind unconditional list
+/// (the default-world value), frozen verbatim from the `SetDefaults` ladder
+/// (`Projectile.cs:712-10730`, the multi-type arms' every kind included: the
+/// 99/727/1013/1014/1053-1055/1057 boulder family `:1833`, the 578/579/813
+/// ritual trio `:6322-6333`, the 673/674 pair `:7250-7262`, the 326..=328
+/// falling range arm `:4227-4248` and the 1.4.6.2 TrapBomb 1136
+/// `:1130-1140`).
+///
+/// F455 c1855 — the seed-gated writes are NOT in this kind-only predicate:
+/// 12 is hostile only under `Main.remixWorld` (`:939-953`) and 43 / 201-205
+/// (`:1288-1300` / `:2906-2970`) plus the omitted 527-531 (`:6011-6023`) only
+/// under `Main.getGoodWorld`, so in the default world they read false (the
+/// same value the init-time `Main.projHostile` table stamps,
+/// `Main.cs:6897-6904`). 526 (`:6002-6010`) never sets hostile. A world-aware
+/// caller needs the remix/FTW flags threaded from the consumer (cross-file,
+/// `proj_lights_a.rs:387`).
 ///
 /// The only RUNTIME writes are the two bomb-death flips — aiStyle 49's
 /// `ai[0] == -2` (`:28247`) and the 281's `ai[0] == -2` (`:75798`) — and
@@ -3016,21 +3032,21 @@ pub(crate) fn set_defaults_light(kind: u16) -> f32 {
 pub(crate) fn set_defaults_hostile(kind: u16) -> bool {
     matches!(
         kind,
-        12 | 31 | 38 | 39 | 40 | 43 | 44 | 55 | 56 | 67 | 71 | 75 | 81 | 82 | 83 | 84
+        31 | 38 | 39 | 40 | 44 | 55 | 56 | 67 | 71 | 75 | 81 | 82 | 83 | 84
             | 96 | 98 | 99 | 100 | 101 | 102 | 108 | 109 | 110 | 115 | 128 | 129 | 164
-            | 174 | 176 | 177 | 179 | 180 | 184 | 185 | 186 | 188 | 201 | 202 | 203
-            | 204 | 205 | 240 | 241 | 257 | 258 | 259 | 264 | 270 | 275 | 276 | 277
-            | 288 | 290 | 291 | 292 | 293 | 299 | 300 | 302 | 303 | 325 | 327 | 329
-            | 345 | 346 | 347 | 348 | 349 | 350 | 351 | 352 | 384 | 385 | 386 | 435
-            | 436 | 437 | 438 | 447 | 448 | 449 | 450 | 452 | 454 | 455 | 456 | 462
-            | 464 | 465 | 466 | 467 | 468 | 471 | 472 | 490 | 498 | 501 | 508 | 526
-            | 537 | 538 | 539 | 540 | 572 | 573 | 574 | 575 | 576 | 577 | 578 | 579
-            | 580 | 581 | 592 | 593 | 596 | 605 | 629 | 654 | 655 | 657 | 658 | 662
-            | 670 | 671 | 672 | 673 | 674 | 675 | 676 | 681 | 682 | 683 | 685 | 686
-            | 687 | 713 | 719 | 727 | 763 | 811 | 812 | 813 | 814 | 836 | 871 | 872
-            | 873 | 874 | 909 | 919 | 920 | 921 | 922 | 923 | 926 | 961 | 962 | 965
-            | 980 | 1001 | 1002 | 1005 | 1007 | 1013 | 1014 | 1021 | 1048 | 1049
-            | 1053 | 1054 | 1055 | 1057 | 1073 | 1078 | 1091 | 1092
+            | 174 | 176 | 177 | 179 | 180 | 184 | 185 | 186 | 188 | 240 | 241 | 257
+            | 258 | 259 | 264 | 270 | 275 | 276 | 277 | 288 | 290 | 291 | 292 | 293
+            | 299 | 300 | 302 | 303 | 325 | 326 | 327 | 328 | 329 | 345 | 346 | 347
+            | 348 | 349 | 350 | 351 | 352 | 384 | 385 | 386 | 435 | 436 | 437 | 438
+            | 447 | 448 | 449 | 450 | 452 | 454 | 455 | 456 | 462 | 464 | 465 | 466
+            | 467 | 468 | 471 | 472 | 490 | 498 | 501 | 508 | 537 | 538 | 539 | 540
+            | 572 | 573 | 574 | 575 | 576 | 577 | 578 | 579 | 580 | 581 | 592 | 593
+            | 596 | 605 | 629 | 654 | 655 | 657 | 658 | 662 | 670 | 671 | 672 | 673
+            | 674 | 675 | 676 | 681 | 682 | 683 | 685 | 686 | 687 | 713 | 719 | 727
+            | 763 | 811 | 812 | 813 | 814 | 836 | 871 | 872 | 873 | 874 | 909 | 919
+            | 920 | 921 | 922 | 923 | 926 | 961 | 962 | 965 | 980 | 1001 | 1002 | 1005
+            | 1007 | 1013 | 1014 | 1021 | 1048 | 1049 | 1053 | 1054 | 1055 | 1057
+            | 1073 | 1078 | 1091 | 1092 | 1136
     )
 }
 
@@ -4245,20 +4261,25 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 (false, -2, false, -1, 255, 1.0),
             ),
             // S1-P-i18 — the special bullets' `SetDefaults` rows. Every one is
-            // a 4×4 aiStyle-1 friendly ranged shot with `alpha = 255` and
+            // an aiStyle-1 friendly ranged shot with `alpha = 255` and
             // `timeLeft = 600`; the per-kind slice is the penetrate /
-            // extraUpdates / scale / immunity pair, cited per row.
-            // `Projectile.cs:1182-1197` — MeteorShot 36: penetrate 2,
+            // extraUpdates / scale / immunity pair, cited per row. F455 c1857:
+            // the box is stored POST-SCALE — `SetDefaults`' tail
+            // `width = (int)((float)width * scale); height = (int)((float)height * scale);`
+            // (`Projectile.cs:10727-10728`) — so 36 is (int)(4*1.4)=5x5,
+            // 90 is (int)(6*1.2)=7x7, and the 4x4*1.25/1.3 rows are 5x5.
+            // `Projectile.cs:1211-1226` — MeteorShot 36: penetrate 2,
             // extraUpdates 1, scale 1.4, the LOCAL-immunity 7 pair (the
             // one-bounce shot, `HandleMovement` `:19278-19298`).
-            METEOR_SHOT => (4.0, 4.0, 1, 2, 600, 1, true, false, false, (true, 7, false, -1, 255, 1.4)),
-            // `Projectile.cs:1715-1728` — CrystalBullet 89: penetrate 1,
+            METEOR_SHOT => (5.0, 5.0, 1, 2, 600, 1, true, false, false, (true, 7, false, -1, 255, 1.4)),
+            // `Projectile.cs:1746-1759` — CrystalBullet 89: penetrate 1,
             // extraUpdates 1, scale 1.2 (the death split spawns the 90 shards).
             CRYSTAL_BULLET => (4.0, 4.0, 1, 1, 600, 1, true, false, false, (false, -2, false, -1, 255, 1.2)),
-            // `Projectile.cs:1729-1742` — CrystalShard 90: 6×6, aiStyle **24**,
+            // `Projectile.cs:1760-1773` — CrystalShard 90: 6x6 pre-scale,
+            // (int)(6*1.2) = 7x7 post-scale, aiStyle **24**,
             // penetrate 1, alpha 50, scale 1.2, `tileCollide = false` (the
             // existing `ai_crystal_storm` arm flies it).
-            CRYSTAL_SHARD => (6.0, 6.0, 24, 1, 600, 0, false, false, false, (false, -2, false, -1, 50, 1.2)),
+            CRYSTAL_SHARD => (7.0, 7.0, 24, 1, 600, 0, false, false, false, (false, -2, false, -1, 50, 1.2)),
             // `Projectile.cs:1915-1928` — CursedBullet 104: penetrate 1,
             // extraUpdates 2, scale 1.2 (CursedInferno on hit).
             CURSED_BULLET => (4.0, 4.0, 1, 1, 600, 2, true, false, false, (false, -2, false, -1, 255, 1.2)),
@@ -4269,29 +4290,35 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // extraUpdates 7, scale 1.18, `ignoreWater`, the LOCAL-immunity −1
             // pair (the speed-fade pierce shot).
             HIGH_VELOCITY_BULLET => (4.0, 4.0, 1, 3, 600, 7, true, false, false, (true, -1, false, -1, 255, 1.18)),
-            // `Projectile.cs:3650-3663` — IchorBullet 279: penetrate 1,
-            // extraUpdates 2, scale 1.25 (Ichor on hit).
-            ICHOR_BULLET => (4.0, 4.0, 1, 1, 600, 2, true, false, false, (false, -2, false, -1, 255, 1.25)),
-            // `Projectile.cs:3699-3712` — VenomBullet 283: penetrate 1,
-            // extraUpdates 2, scale 1.25 (Venom + PotentAcid on hit, the
+            // `Projectile.cs:3684-3697` — IchorBullet 279: penetrate 1,
+            // extraUpdates 2, scale 1.25, (int)(4*1.25) = 5x5 post-scale
+            // (`:10727-10728`), (Ichor on hit).
+            ICHOR_BULLET => (5.0, 5.0, 1, 1, 600, 2, true, false, false, (false, -2, false, -1, 255, 1.25)),
+            // `Projectile.cs:3733-3746` — VenomBullet 283: penetrate 1,
+            // extraUpdates 2, scale 1.25, (int)(4*1.25) = 5x5 post-scale
+            // (`:10727-10728`), (Venom + PotentAcid on hit, the
             // debuff-spread death burst).
-            VENOM_BULLET => (4.0, 4.0, 1, 1, 600, 2, true, false, false, (false, -2, false, -1, 255, 1.25)),
-            // `Projectile.cs:3713-3726` — PartyBullet 284: penetrate 1,
-            // extraUpdates 2, scale 1.3 (the confetti death burst).
-            PARTY_BULLET => (4.0, 4.0, 1, 1, 600, 2, true, false, false, (false, -2, false, -1, 255, 1.3)),
-            // `Projectile.cs:3727-3740` — NanoBullet 285: penetrate 1,
-            // extraUpdates 2, scale 1.3 (Confused on hit, the bounce +
+            VENOM_BULLET => (5.0, 5.0, 1, 1, 600, 2, true, false, false, (false, -2, false, -1, 255, 1.25)),
+            // `Projectile.cs:3747-3760` — PartyBullet 284: penetrate 1,
+            // extraUpdates 2, scale 1.3, (int)(4*1.3) = 5x5 post-scale
+            // (`:10727-10728`), (the confetti death burst).
+            PARTY_BULLET => (5.0, 5.0, 1, 1, 600, 2, true, false, false, (false, -2, false, -1, 255, 1.3)),
+            // `Projectile.cs:3761-3774` — NanoBullet 285: penetrate 1,
+            // extraUpdates 2, scale 1.3, (int)(4*1.3) = 5x5 post-scale
+            // (`:10727-10728`), (Confused on hit, the bounce +
             // re-target, the `PickAmmo` ×1.25).
-            NANO_BULLET => (4.0, 4.0, 1, 1, 600, 2, true, false, false, (false, -2, false, -1, 255, 1.3)),
-            // `Projectile.cs:3741-3757` — ExplosiveBullet 286: penetrate 1,
-            // extraUpdates 2, scale 1.3, the ID-STATIC-immunity 60 pair +
+            NANO_BULLET => (5.0, 5.0, 1, 1, 600, 2, true, false, false, (false, -2, false, -1, 255, 1.3)),
+            // `Projectile.cs:3775-3791` — ExplosiveBullet 286: penetrate 1,
+            // extraUpdates 2, scale 1.3, (int)(4*1.3) = 5x5 post-scale
+            // (`:10727-10728`), the ID-STATIC-immunity 60 pair +
             // `appliesImmunityTimeOnSingleHits` (the AoE death burst). The
             // override flag has no `ProjData` field; the burst arms it through
             // the `max_penetrate` stand-in (see `exploding_bullet_burst`).
-            EXPLODING_BULLET => (4.0, 4.0, 1, 1, 600, 2, true, false, false, (false, -2, true, 60, 255, 1.3)),
-            // `Projectile.cs:3758-3771` — GoldenBullet 287: penetrate 1,
-            // extraUpdates 2, scale 1.3 (Midas on hit).
-            GOLDEN_BULLET => (4.0, 4.0, 1, 1, 600, 2, true, false, false, (false, -2, false, -1, 255, 1.3)),
+            EXPLODING_BULLET => (5.0, 5.0, 1, 1, 600, 2, true, false, false, (false, -2, true, 60, 255, 1.3)),
+            // `Projectile.cs:3792-3805` — GoldenBullet 287: penetrate 1,
+            // extraUpdates 2, scale 1.3, (int)(4*1.3) = 5x5 post-scale
+            // (`:10727-10728`), (Midas on hit).
+            GOLDEN_BULLET => (5.0, 5.0, 1, 1, 600, 2, true, false, false, (false, -2, false, -1, 255, 1.3)),
             // W4-g2d — `Projectile.cs:9340-9353`: the Silver Bullet 981:
             // 4x4, aiStyle 1, friendly, penetrate 1, alpha 255, scale 1.2,
             // timeLeft 600, extraUpdates 1 (NOT the hardmode bullets' 2),
@@ -4707,12 +4734,13 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             NEBULA_LASER => {
                 (4.0, 4.0, 1, -1, 600, 2, true, false, false, (false, -2, false, -1, 255, 1.2))
             }
-            // W4-d11 — `Projectile.cs:6161-6171` (565, the
-            // BrainOfConfusion): 28x28, aiStyle 104, penetrate -1,
+            // W4-d11 — `Projectile.cs:6201-6211` (565, the
+            // BrainOfConfusion): 28x28 pre-scale, (int)(28*0.8) = 22x22
+            // post-scale (`:10727-10728`), aiStyle 104, penetrate -1,
             // tileCollide false, alpha 255, scale 0.8. The stock
             // friendly/hostile false — the burst is a visual marker.
             BRAIN_OF_CONFUSION => {
-                (28.0, 28.0, 104, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 255, 0.8))
+                (22.0, 22.0, 104, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 255, 0.8))
             }
             // W4-d11 — `Projectile.cs:6185-6205` (567/568, the Spore
             // Sac traps): 14x14 / 16x16, aiStyle 105, penetrate 1,
@@ -5908,10 +5936,14 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             134 | 135 | 137 | 138 | 140 | 141 | 143 | 144 => {
                 (14.0, 14.0, 16, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE)
             }
-            // The Snowman Cannon's four rockets (`:4308-4320`) — the same row;
-            // their `scale = 0.9f` is dropped (no consumer), so the port keeps
-            // the full 14x14 box.
-            338..=341 => (14.0, 14.0, 16, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
+            // The Snowman Cannon's four rockets (`Projectile.cs:4342-4351`) —
+            // the same row PLUS `scale = 0.9f`; the post-scale box is
+            // (int)(14*0.9) = 12x12 (`:10727-10728`), so the scale is
+            // carried (F455 c1862).
+            338..=341 => (
+                12.0, 12.0, 16, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
+                (false, -2, false, -1, 0, 0.9),
+            ),
             // The 1.4.4 rocket family (`:7939-7952`) — the eight rockets each
             // of the Grenade/Rocket/Proximity launchers resolves to (776-801)
             // plus the Snowman Cannon's 803-810. 779/783 are the CLUSTER
@@ -6112,12 +6144,13 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // penetrate 1, `timeLeft = 1200`. Its Kill() spawns the falling
             // star 92 (`:75212-75248`).
             HOLY_ARROW => (10.0, 10.0, 1, 1, 1200, 0, true, true, false, RESET_STATE),
-            // `Projectile.cs:1753-1764` — the falling star (92): 24x24,
+            // `Projectile.cs:1784-1795` — the falling star (92): 24x24
+            // pre-scale, (int)(24*0.8) = 19x19 post-scale (`:10727-10728`),
             // aiStyle 5, penetrate 1, `alpha = 50`, `scale = 0.8f`,
             // `tileCollide = false` (the AI_005 arm turns it on below the
-            // `ai[1]` floor), stock 3600 life.
+            // `ai[1]` floor), stock 3600 life. F455 c1862.
             FALLING_STAR => (
-                24.0, 24.0, 5, 1, TIME_LEFT_DEFAULT, 0, false, false, false,
+                19.0, 19.0, 5, 1, TIME_LEFT_DEFAULT, 0, false, false, false,
                 (false, -2, false, -1, 50, 0.8),
             ),
             // `Projectile.cs:924-938` — the natural falling star (12):
@@ -6181,14 +6214,15 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // old 1200 was a row deviation; `hide` has no port field):
             // 10x10 aiStyle-1 arrows (485's 24x24 box aside).
             117 => (10.0, 10.0, 1, 1, 1200, 2, true, true, false, RESET_STATE),
-            // W4-d78 batch 2 — `Projectile.cs:10514-10527` the Bone Shard
-            // (1124): 6x6, aiStyle 1, friendly, `penetrate = 1`,
+            // W4-d78 batch 2 — `Projectile.cs:10570-10583` the Bone Shard
+            // (1124): 6x6 pre-scale, (int)(6*0.95) = 5x5 post-scale
+            // (`:10727-10728`), aiStyle 1, friendly, `penetrate = 1`,
             // `timeLeft = 600`, ranged, tileCollide true, `extraUpdates = 1`.
-            // The arm writes `scale = 1.2f` (`:10521`) then OVERWRITES it
-            // with `scale = 0.95f` (`:10525`) — the row keeps the LAST write
+            // The arm writes `scale = 1.2f` (`:10577`) then OVERWRITES it
+            // with `scale = 0.95f` (`:10581`) — the row keeps the LAST write
             // (the double-set quirk, verbatim). The 2-frame sheet is
             // `Main.cs:8562`; the 117 Kill arm (`:74748`) spawns it.
-            BONE_SHARD => (6.0, 6.0, 1, 1, 600, 1, true, false, false, (false, -2, false, -1, 0, 0.95)),
+            BONE_SHARD => (5.0, 5.0, 1, 1, 600, 1, true, false, false, (false, -2, false, -1, 0, 0.95)),
             469 => (
                 10.0, 10.0, 1, 1, 1200, 0, true, true, false,
                 (false, -2, false, -1, 255, 1.0),
@@ -6218,11 +6252,12 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // 60 * 5 = 300`, the LOCAL immunity pair with cooldown -1, alpha
             // 255, `ignoreWater` (the overlay below).
             710 => (10.0, 10.0, 1, 1, 300, 1, true, true, false, (true, -1, false, -1, 255, 1.0)),
-            // 323 the Stake (`Projectile.cs:4160-4171`): the Stake Launcher
-            // 1835's `Item.shoot` (useAmmo Stake), 14x14, penetrate 10,
+            // 323 the Stake (`Projectile.cs:4194-4205`): the Stake Launcher
+            // 1835's `Item.shoot` (useAmmo Stake), 14x14 pre-scale,
+            // (int)(14*0.8) = 11x11 post-scale (`:10727-10728`), penetrate 10,
             // extraUpdates 3, alpha 255, scale 0.8. NOT `arrow` (the C# block
-            // sets no `this.arrow`); the stock timeLeft 3600.
-            323 => (14.0, 14.0, 1, 10, TIME_LEFT_DEFAULT, 3, true, false, false, (false, -2, false, -1, 255, 0.8)),
+            // sets no `this.arrow`); the stock timeLeft 3600. F455 c1862.
+            323 => (11.0, 11.0, 1, 10, TIME_LEFT_DEFAULT, 3, true, false, false, (false, -2, false, -1, 255, 0.8)),
             // The spray/ball ammo the not-consume windows resolve — the
             // Flamethrower's Flames (`:1660-1670`: 6x6, aiStyle 193, pen 4,
             // extraUpdates 2, `armorPenetration = 15` dropped; its immunity
@@ -6307,23 +6342,26 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // the idStatic-10 pair and the manual fall-through decision.
             VAMPIRE_FROG => (20.0, 30.0, 67, -1, 18000, 0, true, false, false, RESET_STATE),
             // The aiStyle-67 pets, slice B (S1-D-4b-12): the Crimson Heart
-            // (`Projectile.cs:5413-5424`) — 20x20, `scale = 0.8f`,
+            // (`Projectile.cs:5450-5461`) — 20x20 pre-scale, (int)(20*0.8) =
+            // 16x16 post-scale (`:10727-10728`), `scale = 0.8f`,
             // `ignoreWater`, the stock tileCollide true and no immunity pair;
             // the Dirtiest Block (`:9637-9647`) — 16x16; the Boulder Pet
             // (`:9987-9997`) — 32x32. All three: `penetrate = -1`,
             // `netImportant`, `timeLeft *= 5`, `friendly = true` (the arm
             // re-pins it false per tick, `:49562`), no minion slice.
-            CRIMSON_HEART => (20.0, 20.0, 67, -1, 18000, 0, true, false, false, (false, -2, false, -1, 0, 0.8)),
+            CRIMSON_HEART => (16.0, 16.0, 67, -1, 18000, 0, true, false, false, (false, -2, false, -1, 0, 0.8)),
             DIRTIEST_BLOCK => (16.0, 16.0, 67, -1, 18000, 0, true, false, false, RESET_STATE),
             BOULDER_PET => (32.0, 32.0, 67, -1, 18000, 0, true, false, false, RESET_STATE),
             // W4-d7 F3 — the deferred aiStyle-67 pets' rows: the Companion
-            // Cube (`Projectile.cs:7012-7023`: 30x30, penetrate -1,
+            // Cube (`Projectile.cs:7054-7065`: 30x30 pre-scale, (int)(30*0.8)
+            // = 24x24 post-scale (`:10727-10728`), penetrate -1,
             // netImportant, timeLeft *= 5, friendly, ignoreWater, scale 0.8)
-            // and the Rainbow Boulder Pet (`:10163-10174`: 32x32, the same
+            // and the Rainbow Boulder Pet (`:10218-10229`: 32x32 pre-scale,
+            // (int)(32*0.5) = 16x16 post-scale, the same
             // slice but scale 0.5). Both re-pin friendly false per tick
             // (`:49562`), no minion slice (the slice-B pets' convention).
-            COMPANION_CUBE => (30.0, 30.0, 67, -1, 18000, 0, true, false, false, (false, -2, false, -1, 0, 0.8)),
-            RAINBOW_BOULDER_PET => (32.0, 32.0, 67, -1, 18000, 0, true, false, false, (false, -2, false, -1, 0, 0.5)),
+            COMPANION_CUBE => (24.0, 24.0, 67, -1, 18000, 0, true, false, false, (false, -2, false, -1, 0, 0.8)),
+            RAINBOW_BOULDER_PET => (16.0, 16.0, 67, -1, 18000, 0, true, false, false, (false, -2, false, -1, 0, 0.5)),
             // W4-d7 F3 — the Cob Whip's spider (`Projectile.cs:9767-9779`):
             // 18x10, aiStyle 67, friendly, penetrate -1, netImportant, the
             // LOCAL immunity pair (20), armorPenetration 30 (dropped — no
@@ -6393,13 +6431,15 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // rows were absent, so the staves' spawns declined and the
             // budget never booked them. The AI machines stay the documented
             // deferrals (the aiStyle-26/54/156/164/169/206 dispatch no-ops).
-            // `Projectile.cs:2791-2813` (191-194, the Pygmy Staff's four):
-            // 18x18, aiStyle 26, penetrate -1, `timeLeft *= 5`, a full slot;
-            // the 192/193/194 scale ladder (1.025/1.05/1.075).
+            // `Projectile.cs:2825-2847` (191-194, the Pygmy Staff's four):
+            // 18x18 pre-scale, aiStyle 26, penetrate -1, `timeLeft *= 5`, a
+            // full slot; the 192/193/194 scale ladder (1.025/1.05/1.075).
+            // 192/193 keep 18x18 post-scale ((int)18.45 = 18, (int)18.9 = 18);
+            // 194 is (int)(18*1.075) = 19x19 (`:10727-10728`, F455 c1862).
             191 => (18.0, 18.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
             192 => (18.0, 18.0, 26, -1, 18000, 0, true, false, false, (false, -2, false, -1, 0, 1.025)),
             193 => (18.0, 18.0, 26, -1, 18000, 0, true, false, false, (false, -2, false, -1, 0, 1.05)),
-            194 => (18.0, 18.0, 26, -1, 18000, 0, true, false, false, (false, -2, false, -1, 0, 1.075)),
+            194 => (19.0, 19.0, 26, -1, 18000, 0, true, false, false, (false, -2, false, -1, 0, 1.075)),
             // `Projectile.cs:4099-4111` (317, the Raven Staff): 28x28,
             // aiStyle 54, penetrate 1, `timeLeft *= 5`, a full slot, the
             // LOCAL pair (10).
@@ -6421,11 +6461,13 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // false, ignoreWater, the LOCAL pair (10), armorPenetration 25
             // (no port field — dropped).
             864 => (10.0, 10.0, 169, -1, 60, 0, false, false, false, (true, 10, false, -1, 0, 1.0)),
-            // `Projectile.cs:8922-8940` (946, the Empress Blade): 10x10,
+            // `Projectile.cs:8976-8994` (946, the Empress Blade): 10x10
+            // pre-scale, (int)(10*0.75) = 7x7 post-scale (`:10727-10728`),
             // aiStyle 156, penetrate -1, `timeLeft *= 5`, a full slot,
             // tileCollide false, ignoreWater, the LOCAL pair (-1), scale
             // 0.75, manualDirectionChange/drawLayer (render-side, dropped).
-            946 => (10.0, 10.0, 156, -1, 18000, 0, false, false, false, (true, -1, false, -1, 0, 0.75)),
+            // F455 c1862.
+            946 => (7.0, 7.0, 156, -1, 18000, 0, false, false, false, (true, -1, false, -1, 0, 0.75)),
             // `Projectile.cs:8969-8983` (951, the Flinx Staff): 26x26,
             // aiStyle 67, penetrate -1, `timeLeft *= 5`, a full slot, the
             // idStatic pair (10), decidesManualFallThrough.
@@ -6499,8 +6541,8 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             BABY_HORNET => (26.0, 26.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
             // `Projectile.cs:2851-2861` (199 TikiSpirit): 28x28, ignoreWater.
             TIKI_SPIRIT => (28.0, 28.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
-            // `Projectile.cs:2992-3003` (211 Wisp): 24x24, `light = 1f`
-            // (no port consumer), ignoreWater.
+            // `Projectile.cs:3026-3037` (211 Wisp): 24x24, `light = 1f` at
+            // `:3035` (rides `set_defaults_light`, F455 c1864), ignoreWater.
             WISP => (24.0, 24.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
             // `Projectile.cs:4645-4654` (380 ZephyrFish): 26x26.
             ZEPHYR_FISH => (26.0, 26.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
@@ -6611,11 +6653,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             FROST_BLAST_FRIENDLY => (14.0, 14.0, 28, 3, 3600, 3, true, false, false,
                 (false, -2, false, -1, 255, 1.0)),
             QUEEN_SPIDER => (66.0, 50.0, 53, 1, 36000, 0, true, false, false, RESET_STATE),
-            // `Projectile.cs:4625` - the Queen Spider's egg: 16x16, aiStyle 14,
-            // `penetrate = -1`, `timeLeft = 60`.
-            // `Projectile.cs:4625-4634` - the Spider Egg (378): 16x16,
+            // `Projectile.cs:4659-4668` - the Spider Egg (378): 16x16
+            // pre-scale, (int)(16*0.9) = 14x14 post-scale (`:10727-10728`),
             // aiStyle 14, friendly, pen -1, timeLeft 60, `scale = 0.9f`.
-            SPIDER_EGG => (16.0, 16.0, 14, -1, 60, 0, true, false, false, (false, -2, false, -1, 0, 0.9)),
+            // F455 c1862.
+            SPIDER_EGG => (14.0, 14.0, 14, -1, 60, 0, true, false, false, (false, -2, false, -1, 0, 0.9)),
             // W4-d7 wiring — `Projectile.cs:4635-4644` (379 BabySpider): 14x10,
             // aiStyle 63, friendly, `timeLeft = 300`, `penetrate = 1`,
             // `decidesManualFallThrough` (the overlay below). The stock
@@ -7244,14 +7286,16 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 (true, -1, false, -1, 255, 1.0),
             ),
             // ===== W4-d18 tail: the residual armed-but-unrowed kinds =====
-            // `Projectile.cs:9127-9142` — the friendly Insanity shadow (964):
-            // 40x40, aiStyle 187, `alpha = 255`, `penetrate = 3`, friendly,
-            // local-immunity (true, -1), `ignoreWater = true`,
+            // `Projectile.cs:9181-9196` — the friendly Insanity shadow (964):
+            // 40x40 pre-scale, (int)(40*0.7) = 28x28 post-scale
+            // (`:10727-10728`), aiStyle 187, `alpha = 255`, `penetrate = 3`,
+            // friendly, local-immunity (true, -1), `ignoreWater = true`,
             // `tileCollide = false`, `extraUpdates = 1`, `scale = 0.7`.
             // `armorPenetration = 20` is damage-side (no port field). The
             // stock 3600 life (the AI's variation machine kills it).
+            // F455 c1866.
             INSANITY_SHADOW_FRIENDLY => (
-                40.0, 40.0, 187, 3, TIME_LEFT_DEFAULT, 1, false, false, false,
+                28.0, 28.0, 187, 3, TIME_LEFT_DEFAULT, 1, false, false, false,
                 (true, -1, false, -1, 255, 0.7),
             ),
             // PROJ-171 retire (978 dup, keep-d12c): the `VOLCANO => (...)`
@@ -9453,16 +9497,16 @@ pub fn can_run_whip_hit_effects(minion: bool, sentry: bool, kind: u16) -> bool {
     minion || sentry || MINION_SHOT.contains(&kind) || SENTRY_SHOT.contains(&kind)
 }
 
-/// `Main.projHostile` (`Main.cs:6612-6619`): the init loop stamps every kind
-/// whose `SetDefaults(i).hostile` is true (`Projectile.cs:697-10673`, the
+/// `Main.projHostile` (`Main.cs:6897-6904`): the init loop stamps every kind
+/// whose `SetDefaults(i).hostile` is true (`Projectile.cs:712-10730`, the
 /// `hostile = false` reset `:764`). The loop runs in
-/// `Initialize_AlmostEverything` BEFORE any world load, with the seed flags
-/// still false (`Main.cs:66532-66536`'s static-ctor defaults), so the
-/// seed-gated writes — 12's `Main.remixWorld` (`Projectile.cs:929-932`), 43 /
-/// 201-205 / 527-531's `Main.getGoodWorld` (`:1265-1269`, `:2879-2936`,
-/// `:5978-5982`) — never land in the table. The 173 kinds below are the
-/// unconditional `this.hostile = true` arms, verbatim (S1-I-1 W4-d93: the
-/// `27` host read gate, `MessageBuffer.cs:1725-1728`).
+/// `Initialize_TileAndNPCData` BEFORE any world load, with the seed flags
+/// still false, so the seed-gated writes — 12's `Main.remixWorld`
+/// (`Projectile.cs:939-953`), 43 / 201-205 / 527-531's `Main.getGoodWorld`
+/// (`:1288-1300`, `:2906-2970`, `:6011-6023`) — never land in the table. The
+/// 174 kinds below are the unconditional `this.hostile = true` arms, verbatim
+/// (S1-I-1 W4-d93: the `27` host read gate, `MessageBuffer.cs:1725-1728`).
+/// F455 c1855 adds the 1.4.6.2 TrapBomb 1136 (`Projectile.cs:1130-1140`).
 pub const PROJ_HOSTILE: &[u16] = &[
     31, 38, 39, 40, 44, 55, 56, 67, 71, 75, 81, 82,
     83, 84, 96, 98, 99, 100, 101, 102, 108, 109, 110, 115,
@@ -9478,7 +9522,7 @@ pub const PROJ_HOSTILE: &[u16] = &[
     713, 719, 727, 763, 811, 812, 813, 814, 836, 871, 872, 873,
     874, 909, 919, 920, 921, 922, 923, 926, 961, 962, 965, 980,
     1001, 1002, 1005, 1007, 1013, 1014, 1021, 1048, 1049, 1053, 1054, 1055,
-    1057, 1073, 1078, 1091, 1092,
+    1057, 1073, 1078, 1091, 1092, 1136,
 ];
 
 /// `Main.projHostile[type]` — the `27` host gate's hostile-kind test
@@ -10144,20 +10188,21 @@ mod tests {
         assert!(!d.arrow && !d.trap, "no arrow/trap override");
     }
 
-    /// S1-I-1 W4-d93: the `Main.projHostile` census pin — the 173 kinds are
+    /// S1-I-1 W4-d93: the `Main.projHostile` census pin — the 174 kinds are
     /// the unconditional `this.hostile = true` arms of `SetDefaults`
-    /// (`Projectile.cs:697-10673`) plus the 326..328 range arm (`:4193-4212`);
-    /// the seed-gated writes (12 remix `:929-932`, 43 / 201-205 / 527-531
-    /// getGoodWorld `:1265-1269`, `:2872-2936`, `:5978-5982`) never land in
-    /// the table because the init loop (`Main.cs:6612-6619`) runs before any
-    /// world load with the seed flags false (`Main.cs:66531-66536`).
+    /// (`Projectile.cs:712-10730`) including the 326..328 range arm
+    /// (`:4227-4248`) and the 1.4.6.2 TrapBomb 1136 (`:1130-1140`);
+    /// the seed-gated writes (12 remix `:939-953`, 43 / 201-205 / 527-531
+    /// getGoodWorld `:1288-1300`, `:2906-2970`, `:6011-6023`) never land in
+    /// the table because the init loop (`Main.cs:6897-6904`) runs before any
+    /// world load with the seed flags false.
     #[test]
     fn the_proj_hostile_table_matches_the_set_defaults_census() {
-        assert_eq!(PROJ_HOSTILE.len(), 173);
+        assert_eq!(PROJ_HOSTILE.len(), 174);
         let mut sorted = PROJ_HOSTILE.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
-        assert_eq!(sorted.len(), 173, "no duplicate kinds");
+        assert_eq!(sorted.len(), 174, "no duplicate kinds");
         assert_eq!(sorted, PROJ_HOSTILE, "the table is ascending");
         // The seed-gated kinds read false — the table's whole point.
         for k in [12, 43, 201, 202, 203, 204, 205, 527, 528, 529, 530, 531] {
@@ -10166,7 +10211,12 @@ mod tests {
                 "seed-gated kind {k} is not hostile at init"
             );
         }
-        // The range arm's three kinds all land (`:4193` covers 326..=328).
+        // F455 c1855 — 526 never sets hostile (`Projectile.cs:6002-6010`);
+        // 1136 TrapBomb sets `friendly = true; hostile = true; trap = true`
+        // (`:1130-1140`).
+        assert!(!proj_hostile(526), "526 sets no hostile");
+        assert!(proj_hostile(1136), "1136 TrapBomb hostile");
+        // The range arm's three kinds all land (`:4227` covers 326..=328).
         for k in [326, 327, 328] {
             assert!(proj_hostile(k), "range-arm kind {k}");
         }
@@ -10628,11 +10678,15 @@ mod tests {
         assert!(d.tile_collide);
         assert_eq!(d.alpha, 255);
         assert_eq!((d.melee, d.ranged, d.magic), (false, false, true));
-        // The Bone Shard (1124, `:10514-10527`): 6x6 aiStyle 1, ranged,
-        // penetrate 1, timeLeft 600, extraUpdates 1, scale 0.95 (the LAST
-        // write wins over the 1.2 double-set), alpha at the 0 reset.
+        // The Bone Shard (1124, `:10570-10583`): 6x6 pre-scale aiStyle 1,
+        // ranged, penetrate 1, timeLeft 600, extraUpdates 1, scale 0.95 (the
+        // LAST write wins over the 1.2 double-set), alpha at the 0 reset.
+        // F455 c1862: the `SetDefaults` tail
+        // `width = (int)((float)width * scale); height = (int)((float)height * scale);`
+        // (`Projectile.cs:10727-10728`) stores the post-scale box:
+        // (int)(6*0.95) = 5x5.
         let d = proj_data(BONE_SHARD).expect("the 1124 row");
-        assert_eq!((d.w, d.h, d.ai_style), (6.0, 6.0, 1));
+        assert_eq!((d.w, d.h, d.ai_style), (5.0, 5.0, 1));
         assert_eq!((d.penetrate, d.time_left, d.extra_updates), (1, 600, 1));
         assert!(d.tile_collide);
         assert_eq!(d.alpha, 0);
@@ -11239,5 +11293,123 @@ mod tests {
         ] {
             assert_eq!(proj_frames(k), n, "kind {k}");
         }
+    }
+
+    /// F455 c1857/c1859/c1862/c1866 — the `SetDefaults` post-scale box tail:
+    /// `Projectile.cs:10727-10728`:
+    /// ```csharp
+    /// width = (int)((float)width * scale);
+    /// height = (int)((float)height * scale);
+    /// ```
+    /// Every row below stores `(int)(base * scale)` x `(int)(base * scale)`
+    /// and keeps its `scale`. The sibling bullets (89/207/242/981) truncate to
+    /// 4x4 and are pinned unchanged.
+    #[test]
+    fn f455_post_scale_boxes_match_the_csharp_tail() {
+        // (kind, base_side_w, base_side_h, scale, expected_sides)
+        let cases: &[(u16, f32, f32, f32, f32)] = &[
+            // c1857 — special bullets (C# `:1211-1226`, `:1760-1773`,
+            // `:3684-3697`, `:3733-3746`, `:3747-3760`, `:3761-3774`,
+            // `:3775-3791`, `:3792-3805`).
+            (METEOR_SHOT, 4.0, 4.0, 1.4, 5.0),
+            (CRYSTAL_SHARD, 6.0, 6.0, 1.2, 7.0),
+            (ICHOR_BULLET, 4.0, 4.0, 1.25, 5.0),
+            (VENOM_BULLET, 4.0, 4.0, 1.25, 5.0),
+            (PARTY_BULLET, 4.0, 4.0, 1.3, 5.0),
+            (NANO_BULLET, 4.0, 4.0, 1.3, 5.0),
+            (EXPLODING_BULLET, 4.0, 4.0, 1.3, 5.0),
+            (GOLDEN_BULLET, 4.0, 4.0, 1.3, 5.0),
+            // c1859 — Brain of Confusion 565 (`:6201-6211`).
+            (BRAIN_OF_CONFUSION, 28.0, 28.0, 0.8, 22.0),
+            // c1862 — the ten pre-scale rows.
+            (92, 24.0, 24.0, 0.8, 19.0),
+            (BONE_SHARD, 6.0, 6.0, 0.95, 5.0),
+            (STAKE, 14.0, 14.0, 0.8, 11.0),
+            (CRIMSON_HEART, 20.0, 20.0, 0.8, 16.0),
+            (COMPANION_CUBE, 30.0, 30.0, 0.8, 24.0),
+            (RAINBOW_BOULDER_PET, 32.0, 32.0, 0.5, 16.0),
+            (194, 18.0, 18.0, 1.075, 19.0),
+            (946, 10.0, 10.0, 0.75, 7.0),
+            (SPIDER_EGG, 16.0, 16.0, 0.9, 14.0),
+            // c1866 — the friendly Insanity shadow 964 (`:9181-9196`).
+            (INSANITY_SHADOW_FRIENDLY, 40.0, 40.0, 0.7, 28.0),
+        ];
+        for &(kind, bw, bh, scale, side) in cases {
+            let d = proj_data(kind).unwrap_or_else(|| panic!("kind {kind} rowed"));
+            assert_eq!((d.w, d.h), (side, side), "kind {kind} post-scale box");
+            assert_eq!(d.scale, scale, "kind {kind} scale");
+            // The C# tail rule itself: the stored box is the truncated
+            // product of the arm's pre-scale width/height and the scale.
+            assert_eq!(
+                d.w,
+                (bw * scale) as i32 as f32,
+                "kind {kind} width = (int)({bw} * {scale})"
+            );
+            assert_eq!(
+                d.h,
+                (bh * scale) as i32 as f32,
+                "kind {kind} height = (int)({bh} * {scale})"
+            );
+        }
+        // c1862 — the Snowman Cannon's four rockets (338-341, `:4342-4351`):
+        // 14x14 pre-scale, scale 0.9 carried, (int)(14*0.9) = 12x12.
+        for kind in 338..=341u16 {
+            let d = proj_data(kind).unwrap();
+            assert_eq!((d.w, d.h), (12.0, 12.0), "kind {kind}");
+            assert_eq!(d.scale, 0.9, "kind {kind} scale 0.9 (`:4350`)");
+            assert_eq!(d.w, (14.0f32 * 0.9) as i32 as f32, "kind {kind}");
+        }
+        // The siblings that truncate to 4x4 keep the post-scale box already
+        // stored (89: 4*1.2; 207: 4*1.2; 242: 4*1.18; 981: 4*1.2) — F455's
+        // "sibling rows are right" half.
+        for (kind, scale) in [
+            (CRYSTAL_BULLET, 1.2f32),
+            (CHLOROPHYTE_BULLET, 1.2),
+            (HIGH_VELOCITY_BULLET, 1.18),
+            (SILVER_BULLET, 1.2),
+        ] {
+            let d = proj_data(kind).unwrap();
+            assert_eq!((d.w, d.h), (4.0, 4.0), "kind {kind} stays 4x4");
+            assert_eq!(d.w, (4.0f32 * scale) as i32 as f32, "kind {kind}");
+        }
+        // 191-193 stay 18x18 ((int)18.45 = 18, (int)18.9 = 18); only 194
+        // rounds up to 19x19 (`:2825-2847`).
+        for kind in 191..=193u16 {
+            let d = proj_data(kind).unwrap();
+            assert_eq!((d.w, d.h), (18.0, 18.0), "kind {kind}");
+        }
+    }
+
+    /// F455 c1855/c1864 — the hostile predicate and the Wisp light:
+    /// * C# `SetDefaults` `hostile = true` under the default world flags:
+    ///   the unconditional 174-kind set, including the 326..=328 range arm
+    ///   (`:4227-4248`) and the 1.4.6.2 TrapBomb 1136 (`:1130-1140`);
+    ///   excluded are 526 (`:6002-6010`, no hostile write) and the
+    ///   seed-gated 12 (`Main.remixWorld`, `:939-953`) / 43 / 201-205 /
+    ///   527-531 (`Main.getGoodWorld`, `:1288-1300`, `:2906-2970`,
+    ///   `:6011-6023`);
+    /// * `Main.projHostile` (`Main.cs:6897-6904`) stamps the same set, so
+    ///   `set_defaults_hostile` and `proj_hostile` agree for every kind;
+    /// * the Wisp 211 sets `light = 1f` (`:3035`).
+    #[test]
+    fn f455_hostile_predicate_and_wisp_light_match_the_csharp() {
+        for k in [526u16, 12, 43, 201, 202, 203, 204, 205, 527, 528, 529, 530, 531] {
+            assert!(!set_defaults_hostile(k), "kind {k}: default-world hostile false");
+            assert!(!proj_hostile(k), "kind {k}: projHostile false");
+        }
+        for k in [326u16, 327, 328, 1136, 31, 346, 658, 1078, 1091, 1092] {
+            assert!(set_defaults_hostile(k), "kind {k}: unconditional hostile");
+        }
+        for k in 0..=1200u16 {
+            assert_eq!(
+                set_defaults_hostile(k),
+                proj_hostile(k),
+                "kind {k}: the kind predicate and the projHostile table agree"
+            );
+        }
+        assert_eq!(set_defaults_light(WISP), 1.0, "Projectile.cs:3035");
+        let wisp = proj_data(WISP).expect("the 211 row");
+        assert_eq!(wisp.light, 1.0, "the spawn copies 1f onto the slot");
+        assert_eq!((wisp.w, wisp.h), (24.0, 24.0), "24x24 unscaled box");
     }
 }
