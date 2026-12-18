@@ -411,8 +411,50 @@ fn fog_power(cloud_alpha: f32, graveyard: f32) -> f32 {
     cloud_alpha.max(graveyard * 0.92)
 }
 
-/// `Background_0`'s sheet height (`Main.cs:62057`'s `Background` asset).
+/// `Background_0`'s sheet height (`Main.cs:63763`'s `val3.Height()`).
 const SKY_SHEET_H: f32 = 1400.0;
+
+/// `Background_0`'s sheet width (`Main.cs:63763`'s `val3.Width()`,
+/// `atlas.rs`'s 48x1400 sheet): the sky gradient is a 48 px vertical strip
+/// tiled across the screen (`Main.cs:63779-63783`).
+const SKY_SHEET_W: f32 = 48.0;
+
+/// `Main.screenWidth`/`screenHeight` in the background pass after
+/// `PlayerInput.SetZoom_Background` (`Main.cs:63736`; `PlayerInput.cs:2542-2545`,
+/// `:2579-2587`): `(int)((float)original * (1f / RenderZoom.X))`, where `zoom`
+/// is the 1/128-quantized `BackgroundViewMatrix.RenderZoom`
+/// (`SpriteViewMatrix.cs:98`, `:149`; `draw.rs`'s `bg_zoom`). C# truncates
+/// both to int and those ints feed `SceneArea.totalWidth/totalHeight`
+/// (`Main.cs:63750-63754`), `ComputeScAdj`'s `screenHeight` (`:65699`), the
+/// cloud `screenHeight / 600` scale (`:61333`, `:61353`), the sky-gradient
+/// `bgLoops` (`:63742`) and the fog `bgLoops` (`:61287`).
+fn logical_screen(screen: Vec2, zoom: f32) -> Vec2 {
+    let scale = 1.0 / zoom;
+    Vec2::new(
+        (screen.x * scale) as i32 as f32,
+        (screen.y * scale) as i32 as f32,
+    )
+}
+
+/// `Main.cs:63742`'s `bgLoops = screenWidth / backgroundWidth[background] + 2`
+/// with `background = 0` and `backgroundWidth[0] = 48` (`Background_0`,
+/// `AssetInitializer.cs:727`; `LoadBackground`, `Main.cs:60679-60685`).
+fn sky_sheet_loops(logical_w: f32) -> i32 {
+    (logical_w as i32) / SKY_SHEET_W as i32 + 2
+}
+
+/// `Main.cs:63740-63741`: `bgParallax = 0.1; bgStartX = (int)(0 -
+/// IEEERemainder(screenPosition.X * bgParallax, backgroundWidth[0]) -
+/// backgroundWidth[0] / 2)` — the phase of the tiled `Background_0` strips.
+fn sky_sheet_bg_start_x(logical_left: f32) -> f32 {
+    super::bg::tiled_start_x(
+        logical_left,
+        0.1,
+        SKY_SHEET_W,
+        (SKY_SHEET_W as i32 / 2) as f64,
+        0.0,
+    )
+}
 
 /// `Main.cs:62057-62070`: the whole sheet hangs from `bgTopY` at its natural
 /// height, stretched only on a screen taller than the sheet, then extended so
@@ -1395,6 +1437,48 @@ fn celestial_body_device(
     body
 }
 
+/// `DrawStar`'s design-space position (`Main.cs:64828-64853`): the star maps
+/// onto the background pass' LOGICAL `SceneArea.totalWidth/totalHeight`, the
+/// wrap runs on those logical sizes, and the background matrix scales the
+/// result to the device px `push_screen_rot` expects (`BackgroundViewMatrix`,
+/// `Main.cs:63703`, `:63738-63739`). `star_top` is the logical
+/// `sceneArea.bgTopY` (`:64829-64834`), unscaled until the same `zoom`.
+fn star_screen_pos(
+    pos: [f32; 2],
+    star_top: f32,
+    logical: Vec2,
+    zoom: f32,
+    falling: bool,
+) -> [f32; 2] {
+    let mut x = pos[0] / 1920.0 * logical.x;
+    let mut y = pos[1] / 1200.0 * logical.y + star_top;
+    if !falling {
+        if x < 0.0 {
+            x += logical.x;
+        }
+        if x > logical.x {
+            x -= logical.x;
+        }
+        if y < 0.0 {
+            y += logical.y;
+        }
+        if y > logical.y {
+            y -= logical.y;
+        }
+    }
+    [x * zoom, y * zoom]
+}
+
+/// `DrawStar`'s falling trail (`Main.cs:64867`, `:64872`):
+/// `theStar.fallSpeed * j * 0.4f` is a LOGICAL offset under the background
+/// matrix, so the device px it moves `star_screen_pos` by is `* zoom`.
+fn star_trail_offset(fall_speed: [f32; 2], j: f32, zoom: f32) -> [f32; 2] {
+    [
+        fall_speed[0] * j * 0.4 * zoom,
+        fall_speed[1] * j * 0.4 * zoom,
+    ]
+}
+
 pub(crate) fn draw_sky(
     r: &mut SpriteRenderer,
     camera: Vec2,
@@ -1537,14 +1621,19 @@ pub(crate) fn draw_sky(
     // (`compensate_back_projection`); remember where this pass starts.
     let back_start = r.back.len();
     // `Background_0` is the game's own 48x1400 sky sheet: deep blue at the top,
-    // pale near the horizon. `Main.cs:63762-63768` draws the WHOLE sheet at
-    // `(bgStartX, bgTopY)` with height `max(screenHeight, sheetHeight)` — it is
-    // NOT anchored to the world-space surface line; the sheet slides with
-    // `bgTopY` (≈ -200 px at the surface), so the blue upper half is on screen.
+    // pale near the horizon. `Main.cs:63740-63743`, `:63762-63784` tiles the
+    // strip at `(bgStartX + 48 * k, bgTopY)` — `bgLoops = screenWidth / 48 + 2`
+    // copies — each at the sheet's own width and height `max(screenHeight,
+    // sheetHeight)` clamped to the sheet bottom. It is NOT anchored to the
+    // world-space surface line; the sheet slides with `bgTopY` (≈ -200 px at
+    // the surface), so the blue upper half is on screen.
     let half = screen * 0.5 / zoom;
     let origin = camera - half;
     let white = r.white_uv();
     let width = screen.x / zoom;
+    // `PlayerInput.SetZoom_Background`'s logical screen
+    // (`Main.cs:63734-63736`, `PlayerInput.cs:2542-2545`, `:2579-2587`).
+    let screen_logical = logical_screen(screen, zoom);
 
     // The vertical anchor of the sky/star/sun plane (`Main.cs:62040-62041`):
     // `bgTopY = (-screenPosition.Y) / (worldSurface*16 - 600) * 200`. It slides
@@ -1561,16 +1650,26 @@ pub(crate) fn draw_sky(
 
     if let Some(uv) = sky_uv {
         if sky_pass {
-            // `:62057-62070`: destination `(bgStartX, bgTopY, width,
-            // max(screenHeight, sheetHeight))`. The sheet is stretched only on
-            // a screen taller than 1400 px (the `max` arm), exactly like C#.
-            let (top_off, dest_h) = sky_sheet_dest(bg_top_y, screen.y / zoom);
-            r.push_back_sprite(
-                [origin.x, origin.y + top_off],
-                [width, dest_h],
-                uv,
-                [tint[0], tint[1], tint[2], 1.0],
-            );
+            // `Main.cs:63741-63768`, `:63779-63784`: the 48 px strip tiled in
+            // LOGICAL px from the `bgStartX` phase (`bgParallax = 0.1`, the
+            // double `IEEERemainder`, int half-stride), each copy
+            // `val3.Width()` wide and `max(screenHeight, val3.Height())` tall
+            // with the bottom clamped to the 1400 px sheet. The background
+            // matrix scales the logical layout by `zoom` (`:63703`,
+            // `:63738-63739`); `push_back_sprite` takes logical px.
+            let (top_off, dest_h) = sky_sheet_dest(bg_top_y, screen_logical.y);
+            let start_x = sky_sheet_bg_start_x(origin.x);
+            for k in 0..sky_sheet_loops(screen_logical.x) {
+                r.push_back_sprite(
+                    [
+                        origin.x + start_x + SKY_SHEET_W * k as f32,
+                        origin.y + top_off,
+                    ],
+                    [SKY_SHEET_W, dest_h],
+                    uv,
+                    [tint[0], tint[1], tint[2], 1.0],
+                );
+            }
         }
     } else {
         r.push_back_sprite(
@@ -1685,25 +1784,17 @@ pub(crate) fn draw_sky(
                 let dim = 1.0 - shimmer_alpha;
                 color = color.map(|c| (c as f32 * dim) as u8);
             }
-            // `Main.cs:63112-63137`: the design-space position mapped onto
-            // the screen and shifted by `sceneArea.bgTopY`; the wrap applies
-            // only to NON-falling stars (`:63119`).
-            let mut px = s.x / 1920.0 * screen.x;
-            let mut py = s.y / 1200.0 * screen.y + star_top;
-            if !s.falling {
-                if px < 0.0 {
-                    px += screen.x;
-                }
-                if px > screen.x {
-                    px -= screen.x;
-                }
-                if py < 0.0 {
-                    py += screen.y;
-                }
-                if py > screen.y {
-                    py -= screen.y;
-                }
-            }
+            // `Main.cs:63112-63137` + `DrawStar` `:64828-64853`: the
+            // design-space position mapped onto the LOGICAL `sceneArea` and
+            // shifted by its `bgTopY`; the wrap applies only to NON-falling
+            // stars (`:63119`); the background matrix scales it by `zoom`.
+            let [px, py] = star_screen_pos(
+                [s.x, s.y],
+                star_top,
+                screen_logical,
+                zoom,
+                s.falling,
+            );
             let colorf = color.map(|c| c as f32 / 255.0);
             // `:63140-63157`: the falling trail — up to 29 ghosts behind
             // the head at `fallSpeed * j * 0.4`, scale and colour fading
@@ -1715,12 +1806,15 @@ pub(crate) fn draw_sky(
                     let fade = 1.0 - jf / 30.0;
                     let k = s.scale * fade;
                     let ghost = color.map(|c| (c as f32 * fade) as u8);
+                    // `:64867`/`:64872`: `fallSpeed * j * 0.4f` is logical,
+                    // so the trail offset is lifted by `zoom` to device px.
+                    let [ox, oy] = star_trail_offset([s.fall_speed_x, s.fall_speed_y], jf, zoom);
                     push_screen_rot(
                         r,
                         camera,
                         zoom,
                         screen,
-                        [px - s.fall_speed_x * jf * 0.4, py - s.fall_speed_y * jf * 0.4],
+                        [px - ox, py - oy],
                         [st.w * k * s.twinkle * zoom, st.h * k * s.twinkle * zoom],
                         st.uv,
                         ghost.map(|c| c as f32 / 255.0),
@@ -2150,6 +2244,9 @@ fn surface_background_top_hack(
 /// Hallow `:62472-62534`, Jungle `:62622-62684`, Desert `:62714-62768`,
 /// Corrupt `:62806-62879`, Mushroom `:61726-61854`). `tops`/`shifts` are the
 /// row-0/1/2 values (Desert and the GoodEvilDesert fallback use 320/480/480).
+/// The `bgTopY` write is a direct override that discards the
+/// `backgroundTopMagicNumber * k` term the row carried in, so `row.k` is
+/// zeroed too (c2070; `forest_layers` does the same for the forest chains).
 fn menu_front_rows(
     rows: &mut [FrontLayer; 3],
     game_menu: bool,
@@ -2162,6 +2259,7 @@ fn menu_front_rows(
     }
     for (i, row) in rows.iter_mut().enumerate() {
         row.top = tops[i] + hack;
+        row.k = 0.0;
         row.x_shift = shifts[i];
     }
 }
@@ -2178,14 +2276,54 @@ fn jungle_row_scale(id: i32, scale: f32) -> f32 {
     }
 }
 
-/// `Main.backgroundWidth[background]` — the width of the frame's LAST
-/// `LoadBackground` call (`Main.cs:60679-60685`), which the fog pass reads
-/// for its copy count (`bgLoops = screenWidth / backgroundWidth[background]
-/// + 2`, `Main.cs:61287`) while the per-copy stride stays the fog sheet's own
-/// width (`:61297`). Each chain loads its rows in order, so the last
-/// non-skipped row's sheet is the live value.
-fn last_loaded_bg_width(rows: &[FrontLayer; 3]) -> Option<f32> {
-    rows.iter().rev().find_map(|r| r.tex.map(|t| t.w))
+/// `DrawSurfaceBG_GoodEvilDesert`'s variant-or-fallback arm (`Main.cs:62550-62608`,
+/// dispatched from the front loop `:59573-59577`): the Corrupt/Crimson/Hallow
+/// set delegates to `DrawSurfaceBG_Desert` verbatim (`:62554`/`:62559`/`:62564`),
+/// so the variant rows inherit the desert front-end layout
+/// (`:62714`/`:62738`/`:62765`) AND row 0's FLOAT stride/phase
+/// (`:62711-62713`, `:62723`); the `26/27` fallback keeps the classic magic
+/// numbers, the 320/480 menu layout (`:62575-62599`) and the int
+/// `bgWidthScaled` stride (`:62570`).
+fn good_evil_desert_layers(
+    rows: [i32; 3],
+    has_variant: bool,
+    variant_texs: [Option<BgTex>; 3],
+    fallback_texs: [Option<BgTex>; 2],
+    hack: f32,
+    game_menu: bool,
+) -> [FrontLayer; 3] {
+    let (ids, texs) = if has_variant {
+        (rows, variant_texs)
+    } else {
+        ([26, 27, -1], [fallback_texs[0], fallback_texs[1], None])
+    };
+    let mut d = front_layers(
+        ids,
+        [
+            (1.25, 0.37, 1800.0, 1750.0),
+            (1.34, 0.49, 2100.0, 2150.0),
+            (1.34, 0.49, 2100.0, 2150.0),
+        ],
+        texs,
+        hack,
+    );
+    // `DrawSurfaceBG_Desert` row 0: `num = (float)backgroundWidth[id] *
+    // bgScale` stays FLOAT for the phase, half-stride and step
+    // (`Main.cs:62711-62713`, `:62723`); rows 1/2 truncate via `bgWidthScaled`
+    // (`:62735`, `:62762`).
+    if has_variant {
+        d[0].float_stride = true;
+    }
+    // The variant arm inherits `:62714`/`:62738`/`:62765` (320/480/480);
+    // the 26/27 fallback uses `:62575-62599` (row 0 at 320, row 1 at 480 −120).
+    menu_front_rows(
+        &mut d,
+        game_menu,
+        hack,
+        [320.0, 480.0, 480.0],
+        [0.0, -120.0, -120.0],
+    );
+    d
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2258,6 +2396,11 @@ pub(crate) fn draw_surface_bg(
     let world_surface_px = (world.world_surface as f32 * TILE_PX).max(1.0);
     let view_top = camera.y - screen.y * 0.5 / zoom;
     let origin = camera - screen * 0.5 / zoom;
+    // `PlayerInput.SetZoom_Background`'s logical `screenWidth/screenHeight`
+    // (`Main.cs:63736`; `PlayerInput.cs:2542-2545`, `:2579-2587`): the ints
+    // `ComputeScAdj`, the cloud `screenHeight / 600` scale and the fog
+    // `bgLoops` read — not the physical `screen`.
+    let screen_logical = logical_screen(screen, zoom);
     // `Main.bgAlphaFrontLayer`/`bgAlphaFarBackLayer`: each biome layer is drawn with
     // `ColorOfSurfaceBackgroundsBase * alpha`, so two biomes blend while the style
     // cross-fades (`backgroundLayerTransitionSpeed = 0.05`). Index tables:
@@ -2280,7 +2423,9 @@ pub(crate) fn draw_surface_bg(
     let sc_adj = if game_menu {
         0.0
     } else {
-        bg_scale_adjust(world, view_top, screen.y)
+        // `Main.cs:65699`: `ComputeScAdj(screenPosition.Y, screenHeight)` with
+        // the logical (zoom-scaled, int-truncated) `screenHeight`.
+        bg_scale_adjust(world, view_top, screen_logical.y)
     };
     // `Main.DrawSurfaceBG`'s `pushBGTopHack` (`Main.cs:59302-59321`,
     // `:59346`, `:59353`, `:59525`): start 30, then the drunk-family seed
@@ -2764,7 +2909,7 @@ pub(crate) fn draw_surface_bg(
             lookups,
             sky_color,
             2,
-            |c| cloud_closer_cy(c.position.y, screen.y, closer_bg_top),
+            |c| cloud_closer_cy(c.position.y, screen_logical.y, closer_bg_top),
             atmo,
             global_cloud_alpha,
         );
@@ -3018,7 +3163,7 @@ pub(crate) fn draw_surface_bg(
             lookups,
             sky_color,
             3,
-            |c| cloud_closest_cy(c.position.y, screen.y, closest_bg_top),
+            |c| cloud_closest_cy(c.position.y, screen_logical.y, closest_bg_top),
             atmo,
             global_cloud_alpha,
         );
@@ -3057,21 +3202,10 @@ pub(crate) fn draw_surface_bg(
         lantern_last: &mut lantern_last,
         global_time,
     });
-    let mut last_bg_w = 0.0f32;
     if front_block {
         // `pushBGTopHack` for the front loop is `top_hack - 180`
         // (`Main.cs:59302`, `:59346`, `:59525`); the seed overrides ride it.
         let hack = front_hack;
-        // `Main.backgroundWidth[background]` for the fog pass: the last chain
-        // whose alpha is live leaves it (`a17-sky-08-7`).
-        let mut note_bg = |alpha: f32, rows: &[FrontLayer; 3]| {
-            if alpha <= 0.0 {
-                return; // the C# chain (and its `LoadBackground`) is alpha-gated
-            }
-            if let Some(w) = last_loaded_bg_width(rows) {
-                last_bg_w = w;
-            }
-        };
         // Dispatch order is the C# `l` loop's (`Main.cs:59529-59597`).
 
         // `DrawSurfaceBG_Forest` (`Main.cs:61273-61519`) for tree set 1
@@ -3082,7 +3216,6 @@ pub(crate) fn draw_surface_bg(
         let forest_ids = world.forest_bg(0).1;
         let frame_173 = sky.forest_173_frames[(forest_173_frame_id(counter) - 251) as usize];
         let forest = forest_layers(forest_ids, sky.forest_sets[0], hack, frame_173, game_menu);
-        note_bg(front_forest, &forest);
         draw_front_trees(
             r,
             camera,
@@ -3131,7 +3264,6 @@ pub(crate) fn draw_surface_bg(
             flip: i == 1,
             ..corrupt[i]
         });
-        note_bg(bg_alpha_front[1], &corrupt);
         draw_front_trees(
             r,
             camera,
@@ -3189,7 +3321,6 @@ pub(crate) fn draw_surface_bg(
             [320.0, 480.0, 480.0],
             [0.0, -120.0, -120.0],
         );
-        note_bg(front_desert, &desert);
         draw_front_trees(
             r,
             camera,
@@ -3247,7 +3378,6 @@ pub(crate) fn draw_surface_bg(
                 ..jungle[i]
             }
         });
-        note_bg(bg_alpha_front[3], &jungle);
         draw_front_trees(
             r,
             camera,
@@ -3289,42 +3419,18 @@ pub(crate) fn draw_surface_bg(
                 continue;
             }
             let rows = desert_set[variant];
-            let (ids, texs) = if tr_core::world::desert_variant_has_any(rows) {
-                (
-                    rows,
-                    [
-                        sky.desert_variants[variant - 1][0],
-                        sky.desert_variants[variant - 1][1],
-                        sky.desert_variants[variant - 1][2],
-                    ],
-                )
-            } else {
-                (
-                    [26, 27, -1],
-                    [sky.desert_fallback[0], sky.desert_fallback[1], None],
-                )
-            };
-            let mut d = front_layers(
-                ids,
+            let d = good_evil_desert_layers(
+                rows,
+                tr_core::world::desert_variant_has_any(rows),
                 [
-                    (1.25, 0.37, 1800.0, 1750.0),
-                    (1.34, 0.49, 2100.0, 2150.0),
-                    (1.34, 0.49, 2100.0, 2150.0),
+                    sky.desert_variants[variant - 1][0],
+                    sky.desert_variants[variant - 1][1],
+                    sky.desert_variants[variant - 1][2],
                 ],
-                texs,
+                [sky.desert_fallback[0], sky.desert_fallback[1]],
                 hack,
-            );
-            // The variant arm is `DrawSurfaceBG_Desert`, so it inherits the
-            // desert front-end layout (`:62714`/`:62738`/`:62765`); the 26/27
-            // fallback uses `:62575-62599` (row 0 at 320, row 1 at 480 −120).
-            menu_front_rows(
-                &mut d,
                 game_menu,
-                hack,
-                [320.0, 480.0, 480.0],
-                [0.0, -120.0, -120.0],
             );
-            note_bg(alpha, &d);
             draw_front_trees(
                 r,
                 camera,
@@ -3377,7 +3483,6 @@ pub(crate) fn draw_surface_bg(
             hallow[1],
             hallow[2],
         ];
-        note_bg(bg_alpha_front[6], &hallow);
         draw_front_trees(
             r,
             camera,
@@ -3428,7 +3533,6 @@ pub(crate) fn draw_surface_bg(
             top: snow[i].top + layer_y_offset(snow_ids[i]),
             ..snow[i]
         });
-        note_bg(front_snow, &snow);
         draw_front_trees(
             r,
             camera,
@@ -3463,7 +3567,8 @@ pub(crate) fn draw_surface_bg(
             hack,
         );
         let crimson: [FrontLayer; 3] = std::array::from_fn(|i| {
-            let (mut top, mut x_shift, mut extra) = (crimson[i].top, 0.0, 0);
+            let (mut top, mut k, mut x_shift, mut extra) =
+                (crimson[i].top, crimson[i].k, 0.0, 0);
             // `:61888-61895`: the `105`/`174` nudges run BEFORE the front-end
             // rewrite, which then REPLACES `bgTopY` wholesale.
             match (i, crimson_ids[i]) {
@@ -3472,12 +3577,14 @@ pub(crate) fn draw_surface_bg(
                 _ => {}
             }
             // `:61896-61899`, `:61928-61932`, `:61959-61963`: `if (gameMenu)`
-            // sets `bgTopY = 320/400/480 + pushBGTopHack` and shifts
-            // `bgStartX` by 0/-80/-120 (`a17-sky-07-1`).
+            // sets `bgTopY = 320/400/480 + pushBGTopHack` (discarding the
+            // `backgroundTopMagicNumber * k` term, so `k` is zeroed: c2070)
+            // and shifts `bgStartX` by 0/-80/-120 (`a17-sky-07-1`).
             if game_menu {
                 const TOPS: [f32; 3] = [320.0, 400.0, 480.0];
                 const SHIFTS: [f32; 3] = [0.0, -80.0, -120.0];
                 top = TOPS[i] + hack;
+                k = 0.0;
                 x_shift = SHIFTS[i];
             }
             // `:61969-61974`: the `175` row's `-1000`/`-400`/`bgLoops++` lands
@@ -3489,12 +3596,12 @@ pub(crate) fn draw_surface_bg(
             }
             FrontLayer {
                 top,
+                k,
                 x_shift,
                 extra,
                 ..crimson[i]
             }
         });
-        note_bg(bg_alpha_front[8], &crimson);
         draw_front_trees(
             r,
             camera,
@@ -3555,7 +3662,6 @@ pub(crate) fn draw_surface_bg(
             let rgb = [rgb[0] * 3.0, rgb[1] * 3.0, rgb[2] * 3.0];
             mushroom[i].tint = Some(mushroom_tint(tint, mushroom_alpha, mul, rgb, num5));
         }
-        note_bg(mushroom_alpha, &mushroom);
         draw_front_trees(
             r,
             camera,
@@ -3583,7 +3689,6 @@ pub(crate) fn draw_surface_bg(
             let ids = world.forest_bg(n).1;
             let rows = forest_layers(ids, sky.forest_sets[n], hack, frame_173, game_menu);
             let alpha = bg_alpha_front[forest_far_slot(n)];
-            note_bg(alpha, &rows);
             draw_front_trees(
                 r,
                 camera,
@@ -3612,42 +3717,18 @@ pub(crate) fn draw_surface_bg(
                 continue;
             }
             let rows = desert_set[variant];
-            let (ids, texs) = if tr_core::world::desert_variant_has_any(rows) {
-                (
-                    rows,
-                    [
-                        sky.desert_variants[variant - 1][0],
-                        sky.desert_variants[variant - 1][1],
-                        sky.desert_variants[variant - 1][2],
-                    ],
-                )
-            } else {
-                (
-                    [26, 27, -1],
-                    [sky.desert_fallback[0], sky.desert_fallback[1], None],
-                )
-            };
-            let mut d = front_layers(
-                ids,
+            let d = good_evil_desert_layers(
+                rows,
+                tr_core::world::desert_variant_has_any(rows),
                 [
-                    (1.25, 0.37, 1800.0, 1750.0),
-                    (1.34, 0.49, 2100.0, 2150.0),
-                    (1.34, 0.49, 2100.0, 2150.0),
+                    sky.desert_variants[variant - 1][0],
+                    sky.desert_variants[variant - 1][1],
+                    sky.desert_variants[variant - 1][2],
                 ],
-                texs,
+                [sky.desert_fallback[0], sky.desert_fallback[1]],
                 hack,
-            );
-            // The variant arm is `DrawSurfaceBG_Desert`, so it inherits the
-            // desert front-end layout (`:62714`/`:62738`/`:62765`); the 26/27
-            // fallback uses `:62575-62599` (row 0 at 320, row 1 at 480 −120).
-            menu_front_rows(
-                &mut d,
                 game_menu,
-                hack,
-                [320.0, 480.0, 480.0],
-                [0.0, -120.0, -120.0],
             );
-            note_bg(alpha, &d);
             draw_front_trees(
                 r,
                 camera,
@@ -3682,10 +3763,10 @@ pub(crate) fn draw_surface_bg(
     // port drew it on front screens too (`a17-sky-03-1`).
     if !game_menu && should_draw_surface && fog_power > 0.0 && view_top < world_surface_px + TILE_PX {
         if let Some(fog) = sky.fog {
-            // `Main.screenHeight + 210` / `backgroundHeight` are logical px; the
-            // `210` margin and the sheet height are lifted to the framebuffer
-            // class `push_screen` expects (B2).
-            let height = (screen.y + 210.0 * zoom).max(fog.h * zoom);
+            // `Main.cs:61296` `Math.Max(screenHeight + 210, value.Height)`:
+            // both operands are logical px (int `screenHeight`, the sheet
+            // height), lifted to the framebuffer class `push_screen` expects (B2).
+            let height = (screen_logical.y + 210.0).max(fog.h) * zoom;
             // `:61290`: the fog re-derives the same `bgTopY` as the head.
             let fog_top = sky_plane_top_y(view_top, world.world_surface, game_menu) as f32;
             let sky_bytes = [
@@ -3695,13 +3776,14 @@ pub(crate) fn draw_surface_bg(
                 255,
             ];
             let fog_tint = to_tint(mul_byte(mul_byte(sky_bytes, fog_power), atmo));
-            // `Main.cs:61287`: `bgLoops = screenWidth / backgroundWidth[background] + 2`
-            // — the count uses the LAST-loaded background's width, while the
-            // per-copy stride stays the fog sheet's own width (`:61297`); the
-            // two coincide only when the last biome sheet is as wide as
-            // `Background_49` (`a17-sky-08-7`).
-            let bg_w = if last_bg_w > 0.0 { last_bg_w } else { fog.w };
-            let loops = ((screen.x / zoom) / bg_w.max(1.0)) as i32 + 2;
+            // `Main.cs:61287`: `bgLoops = screenWidth / backgroundWidth[background] + 2`.
+            // `background` is declared default 0 and reset `background = 0`
+            // (`:49598`) with no other write, so this reads `backgroundWidth[0]`
+            // = `Background_0`'s 48 px (`AssetInitializer.cs:727`,
+            // `LoadBackground` `:60679-60685`), NOT the last biome sheet's
+            // width (`a17-sky-08-7`); the per-copy stride stays the fog sheet's
+            // own width (`:61297`).
+            let loops = sky_sheet_loops(screen_logical.x);
             for m in 0..loops {
                 let x = fog.w * m as f32 * zoom;
                 push_screen(
@@ -3995,6 +4077,99 @@ mod w4_g71_surface_variant_tests {
         // Row 0 (302) is a 2x2 animated sheet at 15 ticks.
         assert_eq!(rows[0].frame_step, 15);
     }
+
+    #[test]
+    fn good_evil_desert_variant_rows_keep_float_stride_and_menu_zeroes_k() {
+        // `DrawSurfaceBG_GoodEvilDesert` calls `DrawSurfaceBG_Desert` verbatim
+        // for the Corrupt/Crimson/Hallow set (`Main.cs:62554`/`:62559`/`:62564`),
+        // whose row 0 keeps the FLOAT `num = backgroundWidth * bgScale`
+        // (`:62711-62713`); the 26/27 fallback uses the int `bgWidthScaled`
+        // (`:62570`) — c2198.
+        let variant = good_evil_desert_layers(
+            [310, 307, -1],
+            true,
+            [Some(sheet()); 3],
+            [Some(sheet()), Some(sheet())],
+            -150.0,
+            false,
+        );
+        assert!(variant[0].float_stride);
+        assert!(!variant[1].float_stride && !variant[2].float_stride);
+        // `SetBackgroundOffsets` 310: k 1800/top 1700; 307: k 2400/top 1900.
+        assert_eq!((variant[0].k, variant[0].top), (1800.0, 1550.0));
+        assert_eq!((variant[1].k, variant[1].top), (2400.0, 1750.0));
+        let fallback = good_evil_desert_layers(
+            [310, 307, -1],
+            false,
+            [Some(sheet()); 3],
+            [Some(sheet()), Some(sheet())],
+            -150.0,
+            false,
+        );
+        assert!(!fallback[0].float_stride);
+        assert_eq!((fallback[0].k, fallback[0].top), (1800.0, 1600.0));
+        assert!(fallback[2].tex.is_none());
+        // `gameMenu` rewrites the desert rows (`:62714`/`:62738`/`:62765`) and
+        // discards the `backgroundTopMagicNumber * k` term (c2070).
+        let menu = good_evil_desert_layers(
+            [310, 307, -1],
+            true,
+            [Some(sheet()); 3],
+            [Some(sheet()), Some(sheet())],
+            0.0,
+            true,
+        );
+        assert_eq!((menu[0].k, menu[0].top, menu[0].x_shift), (0.0, 320.0, 0.0));
+        assert_eq!(
+            (menu[1].k, menu[1].top, menu[1].x_shift),
+            (0.0, 480.0, -120.0)
+        );
+        assert_eq!(
+            (menu[2].k, menu[2].top, menu[2].x_shift),
+            (0.0, 480.0, -120.0)
+        );
+        assert!(menu[0].float_stride);
+    }
+
+    #[test]
+    fn menu_front_rows_zeroes_k_for_non_forest_chains() {
+        let mut rows = front_layers(
+            [26, 27, -1],
+            [
+                (1.25, 0.37, 1800.0, 1750.0),
+                (1.34, 0.49, 2100.0, 2150.0),
+                (1.34, 0.49, 2100.0, 2150.0),
+            ],
+            [Some(sheet()); 3],
+            -150.0,
+        );
+        // Not the front end: the rows keep their magic k.
+        menu_front_rows(
+            &mut rows,
+            false,
+            -150.0,
+            [320.0, 400.0, 480.0],
+            [0.0, -80.0, -120.0],
+        );
+        assert_eq!((rows[0].k, rows[0].top), (1800.0, 1600.0));
+        // Front end: direct bgTopY override, magic k discarded (c2070).
+        menu_front_rows(
+            &mut rows,
+            true,
+            0.0,
+            [320.0, 400.0, 480.0],
+            [0.0, -80.0, -120.0],
+        );
+        assert_eq!((rows[0].k, rows[0].top, rows[0].x_shift), (0.0, 320.0, 0.0));
+        assert_eq!(
+            (rows[1].k, rows[1].top, rows[1].x_shift),
+            (0.0, 400.0, -80.0)
+        );
+        assert_eq!(
+            (rows[2].k, rows[2].top, rows[2].x_shift),
+            (0.0, 480.0, -120.0)
+        );
+    }
 }
 
 #[cfg(test)]
@@ -4188,6 +4363,60 @@ mod cloud_star_tests {
         assert!((closest - want).abs() < 1e-2, "closest {closest} vs {want}");
         // At the 600 px reference screen the scale term is identity.
         assert_eq!(cloud_closer_cy(-100.0, 600.0, 1000.0), -100.0 + 1150.0);
+    }
+
+    /// a17-091/a17-023/a17-024 witnesses (c2194/c2196/c2197): the star field,
+    /// the falling-star trail and the cloud cY scale use the LOGICAL
+    /// `sceneArea`/`screenHeight` from `PlayerInput.SetZoom_Background`
+    /// (`Main.cs:63736`; `PlayerInput.cs:2542-2545`, `:2579-2587`), not the
+    /// physical backbuffer, and the background matrix lifts the logical stars
+    /// by `zoom` (`Main.cs:64828-64872`).
+    #[test]
+    fn a17_star_and_cloud_use_logical_scene_area() {
+        let screen = Vec2::new(2560.0, 1440.0);
+        let zoom = 171.0f32 / 128.0;
+        let logical = logical_screen(screen, zoom);
+        assert_eq!(logical, Vec2::new(1916.0, 1077.0));
+        assert_eq!(
+            logical_screen(Vec2::new(1920.0, 1080.0), 1.0),
+            Vec2::new(1920.0, 1080.0)
+        );
+        assert_eq!(
+            logical_screen(Vec2::new(3840.0, 2160.0), 2.0),
+            Vec2::new(1920.0, 1080.0)
+        );
+        // `DrawStar` (`Main.cs:64828-64834`): design-space map onto the logical
+        // `sceneArea` + logical `bgTopY`, then the matrix scales by `zoom`.
+        let p = star_screen_pos([960.0, 600.0], -203.0, logical, zoom, true);
+        let want = [
+            960.0 / 1920.0 * 1916.0 * zoom,
+            (600.0 / 1200.0 * 1077.0 - 203.0) * zoom,
+        ];
+        assert!(
+            (p[0] - want[0]).abs() < 1e-2 && (p[1] - want[1]).abs() < 1e-2,
+            "star {p:?} vs {want:?}"
+        );
+        // The pre-fix form added the logical anchor to device y unscaled.
+        let old_y = 600.0 / 1200.0 * screen.y - 203.0;
+        assert!((p[1] - old_y).abs() > 50.0, "anchor scales by zoom: {p:?}");
+        // The non-falling wrap runs in logical px against totalWidth/Height.
+        let wrapped = star_screen_pos([0.0, 0.0], -200.0, logical, zoom, false);
+        assert!(
+            (wrapped[1] - (-200.0 + 1077.0) * zoom).abs() < 1e-2,
+            "wrapped {wrapped:?}"
+        );
+        // Trail `fallSpeed * j * 0.4f` is logical → device `* zoom`.
+        let off = star_trail_offset([-12.0, 30.0], 5.0, zoom);
+        assert!((off[0] - (-12.0 * 5.0 * 0.4 * zoom)).abs() < 1e-4);
+        assert!((off[1] - (30.0 * 5.0 * 0.4 * zoom)).abs() < 1e-4);
+        // `DrawClouds_Closer/Closest` (`Main.cs:61333`, `:61353`): logical
+        // `screenHeight / 600`.
+        let closer = cloud_closer_cy(-100.0, logical.y, 1000.0);
+        let closer_want = -100.0 * (1077.0 / 600.0) + (1000.0 - 50.0) + 200.0;
+        assert!((closer - closer_want).abs() < 1e-3, "closer {closer}");
+        let closest = cloud_closest_cy(-100.0, logical.y, 1000.0);
+        let closest_want = -100.0 * (1077.0 / 600.0) - 100.0 + (1000.0 * 1.01 - 150.0);
+        assert!((closest - closest_want).abs() < 1e-3, "closest {closest}");
     }
 
     #[test]
@@ -4391,6 +4620,53 @@ mod j5_sky_fix_tests {
         assert!((fog_power(0.0, 0.5) - 0.46).abs() < 1e-6);
         assert_eq!(fog_power(0.3, 0.9), 0.9 * 0.92);
         assert_eq!(fog_power(0.95, 0.9), 0.95);
+    }
+
+    /// c2193/c2199 witnesses: `Background_0` is the 48x1400 strip tiled in
+    /// logical px (`Main.cs:63741-63742`, `:63762-63784`) — `bgLoops =
+    /// screenWidth / backgroundWidth[0] + 2` copies from the `bgStartX`
+    /// phase — and the fog `bgLoops` (`:61287`) reads the same
+    /// `backgroundWidth[0]` (`background` is always 0), not the last biome
+    /// sheet's width.
+    #[test]
+    fn sky_gradient_and_fog_tile_counts_follow_background_0() {
+        assert_eq!(SKY_SHEET_W, 48.0);
+        assert_eq!(sky_sheet_loops(1920.0), 42);
+        // 2560x1440 has logical width 1916 (bg_zoom 171/128).
+        assert_eq!(sky_sheet_loops(1916.0), 41);
+        // bgStartX: `(int)(0 - IEEERemainder(screenPosition.X * 0.1, 48) - 24)`.
+        assert_eq!(sky_sheet_bg_start_x(0.0), -24.0);
+        assert_eq!(sky_sheet_bg_start_x(100.0), -34.0);
+        // The copies cover the logical screen from the left edge.
+        let logical_w = 1916.0f32;
+        let loops = sky_sheet_loops(logical_w);
+        let start = sky_sheet_bg_start_x(-37.0);
+        assert!(start <= 0.0, "left edge uncovered: {start}");
+        assert!(
+            start + SKY_SHEET_W * loops as f32 >= logical_w,
+            "right edge uncovered: start {start} loops {loops}"
+        );
+    }
+
+    /// c2196 witness: `ComputeScAdj` (`Main.cs:65699`) receives the LOGICAL
+    /// `screenHeight` (int-truncated by `PlayerInput.SetZoom_Background`),
+    /// not the physical backbuffer height.
+    #[test]
+    fn background_sc_adj_uses_logical_screen_height() {
+        let mut w = World::new("t".into(), 4200, 1200);
+        w.world_surface = 300.0;
+        // y = 0, screenHeight = 1077: num = 4800/1077, alt = 2880*0.00025 =
+        // 0.72, scAdj = num * (0.45 - 0.72^2) * -500 ≈ 152.4234 (maxTilesY ≤ 1200).
+        let logical_h = logical_screen(Vec2::new(2560.0, 1440.0), 171.0 / 128.0).y;
+        assert_eq!(logical_h, 1077.0);
+        let got = bg_scale_adjust(&w, 0.0, logical_h);
+        assert!((got - 152.4234).abs() < 0.01, "scAdj {got}");
+        // The pre-fix physical height (1440) lands at ≈ 114.0.
+        let physical = bg_scale_adjust(&w, 0.0, 1440.0);
+        assert!(
+            (got - physical).abs() > 30.0,
+            "logical {got} vs physical {physical}"
+        );
     }
 
     /// J5-3: the 13 `SunGradients.BackgroundDrawers` and their sheet-id checks.
