@@ -20,8 +20,11 @@
 //! * `Main.hideUI` has no port field — the caller's `no_hud` gate stands
 //!   in (the frame already skips the whole HUD branch);
 //! * `PlayerInput.IgnoreMouseInterface` is false (no gamepad);
-//! * `UILinkPointNavigator.SetPosition` / `DoStatefulTickSound` /
-//!   `Shortcuts.BUILDERACCCOUNT` are gamepad/audit seams — not ported;
+//! * `UILinkPointNavigator.SetPosition` / `Shortcuts.BUILDERACCCOUNT` are
+//!   gamepad/audit seams — not ported; `DoStatefulTickSound(ref
+//!   toggleAccMouseOver, state)` (`Main.cs:3461-3470`, call at `:48914`) is
+//!   ported as [`acc_hover_state`] + [`draw_builder_acc_toggles_with_latch`]
+//!   (the cross-file caller wiring is pending, c2424);
 //! * the hover `MouseTextNoOverride` rides the port's `draw_mouse_text`
 //!   (the tooltip seam the buff bar uses).
 
@@ -155,27 +158,77 @@ fn on_off_keys(num3: usize) -> (&'static str, &'static str) {
     }
 }
 
+/// `Main.DrawBuilderAccToggles`' `state` fed to `DoStatefulTickSound(ref
+/// toggleAccMouseOver, state)` (`Main.cs:48914`, body `:3461-3470`): `-1`
+/// when nothing is hovered (`:48671`), the visible-row ordinal `num` for a
+/// hovered column row (`:48895-48898`), then `num` for the block-replace side
+/// icon (`:48901-48904`, `num++`) and `num + 1` for the torch-swap icon
+/// (`:48906-48912`, only while `unlockedBiomeTorches`). Later hover arms
+/// override earlier ones in the C#'s write order.
+pub fn acc_hover_state(
+    visible_rows: usize,
+    hovered_row: Option<usize>,
+    block_hovered: bool,
+    torch_hovered: bool,
+    torch_unlocked: bool,
+) -> i32 {
+    let mut state = -1;
+    if let Some(row) = hovered_row {
+        state = row as i32;
+    }
+    if block_hovered {
+        state = visible_rows as i32;
+    }
+    if torch_unlocked && torch_hovered {
+        state = visible_rows as i32 + 1;
+    }
+    state
+}
+
 /// `Main.DrawBuilderAccToggles` (`Main.cs:47353-47590`). Returns
 /// `(hovered, clicked)`: `hovered` is the `Main.mouseInterface` latch the C#
 /// sets in every hover arm (`:47405`, `:47447`, `:47566` and the two side
 /// icons) so the same press cannot also fire the held item; `clicked` is the
-/// `DoStatefulTickSound` cue the caller plays. The click writes ride
-/// `p.builder_acc_status` in place.
+/// per-click `SoundEngine.PlaySound(12)` cue (`:47413` etc.). The click
+/// writes ride `p.builder_acc_status` in place.
+///
+/// Keeps the old call-site shape (a per-call discard latch). The C# end-of-draw
+/// `DoStatefulTickSound(ref toggleAccMouseOver, state)` needs the persistent
+/// latch, which [`draw_builder_acc_toggles_with_latch`] exposes (c2424).
 pub fn draw_builder_acc_toggles(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     p: &mut Player,
     inp: &ToggleInputs,
 ) -> (bool, Option<bool>) {
+    let mut discard = -1;
+    let (hovered, clicked, _) =
+        draw_builder_acc_toggles_with_latch(r, lookups, p, inp, &mut discard);
+    (hovered, clicked)
+}
+
+/// [`draw_builder_acc_toggles`] with the persistent `Main.toggleAccMouseOver`
+/// latch (`Main.cs:48671` initialises `state = -1` each draw; the end-of-draw
+/// `DoStatefulTickSound(ref toggleAccMouseOver, state)` at `:48914` →
+/// `:3461-3470` plays sound 12 whenever the hovered icon changes onto any
+/// icon, and leaves silently). Returns `(hovered, clicked, play_tick)` — the
+/// caller plays `Menu_Tick` on `play_tick` (in addition to `clicked`).
+pub fn draw_builder_acc_toggles_with_latch(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    p: &mut Player,
+    inp: &ToggleInputs,
+    latch: &mut i32,
+) -> (bool, Option<bool>, bool) {
     if !inp.inventory_open {
-        return (false, None);
+        return (false, None, false);
     }
     // `:47361-47364` — the sign gate (the port's sign field stays -1).
     if p.sign >= 0 {
-        return (false, None);
+        return (false, None, false);
     }
     let Some(sheet) = lookups.builder_acc else {
-        return (false, None);
+        return (false, None, false);
     };
     let (_, torch_god, total) = counts_to_show(p);
     let mut start = Vec2::new(10.0, 77.0);
@@ -185,6 +238,7 @@ pub fn draw_builder_acc_toggles(
     let mut clicked = false;
     let mut hovered_any = false;
     let mut hover_text: Option<String> = None;
+    let mut hovered_row: Option<usize> = None;
     for i in 0..10usize {
         let num3 = row_status_index(i);
         if !row_visible(p, num3) {
@@ -207,6 +261,8 @@ pub fn draw_builder_acc_toggles(
         // the click frame still draws the OLD status's tint.
         let c = row_color(num3, status);
         if hover {
+            // `:48895-48898`: `if (flag2) state = num;`.
+            hovered_row = Some(num as usize);
             // `:47405` et al. — every hover arm sets `mouseInterface`.
             hovered_any = true;
             let text = if matches!(num3, 4 | 5 | 6 | 7 | 9) {
@@ -258,14 +314,30 @@ pub fn draw_builder_acc_toggles(
     // quad + hover ring draw once, in `chrome`'s `draw_hud` pass; these calls
     // keep the C# hover arm's tooltip + `mouseInterface` (and must not push a
     // second copy — `a12-s20-1`).
-    hovered_any |= block_replace_icon_hover(r, lookups, p, inp, push_up);
+    // `:48901-48913`: the block icon is state `num`, `num++`; the torch icon
+    // (only while `unlockedBiomeTorches`) is state `num` after that `num++`.
+    let block_hover = block_replace_icon_hover(r, lookups, p, inp, push_up);
+    hovered_any |= block_hover;
+    let mut torch_hover = false;
     if p.unlocked_biome_torches {
-        hovered_any |= torch_biome_icon_hover(r, lookups, p, inp, push_up);
+        torch_hover = torch_biome_icon_hover(r, lookups, p, inp, push_up);
+        hovered_any |= torch_hover;
     }
     if let Some(t) = hover_text {
         tooltip::draw_mouse_text(r, lookups, inp.mouse, &t, inp.screen, inp.pulse);
     }
-    (hovered_any, if clicked { Some(true) } else { None })
+    // `:48914` `DoStatefulTickSound(ref toggleAccMouseOver, state)`:
+    // `Main.cs:3461-3470` plays sound 12 when the state changes onto any
+    // icon (not -1); leaving is silent.
+    let state = acc_hover_state(
+        num as usize,
+        hovered_row,
+        block_hover,
+        torch_hover,
+        p.unlocked_biome_torches,
+    );
+    let tick = crate::ui::chrome::stateful_tick_i32(latch, state);
+    (hovered_any, if clicked { Some(true) } else { None }, tick)
 }
 
 /// `Main.DrawBuilderAccToggles`' `player.mouseInterface` claim (`Main.cs:48718`,
@@ -546,5 +618,44 @@ mod tests {
         assert!(!builder_toggle_hit(&p, Vec2::new(20.0, 75.0)), "moved up");
         // The column rows still hit: first row (num3 8) at x 3..17, y 70..84.
         assert!(builder_toggle_hit(&p, Vec2::new(5.0, 80.0)));
+    }
+
+    /// c2424 — `Main.cs:48671` starts `state = -1`, every hovered visible row
+    /// sets `state = num` (`:48895-48898`), the block-replace icon is `num`
+    /// and the torch icon `num + 1` after the `num++` (`:48901-48913`), then
+    /// `DoStatefulTickSound(ref toggleAccMouseOver, state)` (`:48914` →
+    /// `:3461-3470`) plays sound 12 whenever the state changes onto an icon
+    /// (leaving to -1 is silent).
+    #[test]
+    fn c2424_the_stateful_tick_latch_walks_rows_then_side_icons() {
+        use crate::ui::chrome::stateful_tick_i32;
+        let mut latch = -1;
+        let idle = acc_hover_state(7, None, false, false, false);
+        assert_eq!(idle, -1);
+        assert!(!stateful_tick_i32(&mut latch, idle), "leave/idle is silent");
+        // Row 0 of 7 visible rows (fresh world: wires*6 + no grants).
+        let row0 = acc_hover_state(7, Some(0), false, false, false);
+        assert_eq!(row0, 0);
+        assert!(stateful_tick_i32(&mut latch, row0), "enter row 0 sounds");
+        assert!(!stateful_tick_i32(&mut latch, row0), "held hover is silent");
+        // Moving to another visible row re-ticks; the ordinal counts only
+        // visible rows (hidden rows never increment `num`, `Main.cs:48899`).
+        let row2 = acc_hover_state(3, Some(2), false, false, false);
+        assert_eq!(row2, 2);
+        assert!(stateful_tick_i32(&mut latch, row2));
+        // Side icons: block = visible_rows, torch = +1 while unlocked.
+        assert_eq!(acc_hover_state(7, None, true, false, false), 7);
+        assert_eq!(acc_hover_state(7, None, false, true, false), -1, "locked torch");
+        assert_eq!(acc_hover_state(7, None, false, true, true), 8);
+        assert_eq!(
+            acc_hover_state(3, None, true, true, true),
+            4,
+            "torch arm writes after the block arm"
+        );
+        // Leave is silent and re-arms the latch.
+        let idle = acc_hover_state(7, None, false, false, false);
+        assert!(!stateful_tick_i32(&mut latch, idle));
+        let block = acc_hover_state(7, None, true, false, false);
+        assert!(stateful_tick_i32(&mut latch, block), "re-enter sounds again");
     }
 }

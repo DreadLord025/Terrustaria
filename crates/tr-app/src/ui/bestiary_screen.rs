@@ -57,6 +57,14 @@ pub struct BestiaryUi {
     /// The wrapped search bar (`:103-112`) — the Blue theme, the
     /// `UI.PlayerNameSlot` placeholder (`UIWrappedSearchBar.cs:80`).
     pub search: WrappedSearchBar,
+    /// The filter-availability snapshot `UIBestiaryFilteringOptionsGrid.
+    /// UpdateAvailability` computes (`UIBestiaryFilteringOptionsGrid.cs:80-150`)
+    /// and only refreshes from `UpdateBestiaryContents` (`UIBestiaryTest.cs:438`):
+    /// available filters get `OptionValue = i` + `OnLeftClick += ClickOption`
+    /// (`:94-105`), unavailable ones a `-2` button with no handler (`:119-147`).
+    /// The draw and the click test must read this snapshot, not the live
+    /// tracker (c2419).
+    pub filter_available: [bool; bf::FILTER_COUNT],
     /// Whether `OnOpenPage` has built the working set for the current open
     /// (the env-driven `TR_BESTIARY` open and any future open path rebuild
     /// through the frame gate; the click-open calls `on_open` directly).
@@ -64,7 +72,9 @@ pub struct BestiaryUi {
     /// The screen size the working set was last built for. `UIBestiaryTest.
     /// Recalculate` → `FillBestiarySpaceWithEntries` re-clamps the page (and
     /// deselects) whenever the layout changes, so the open frame compares
-    /// against this and re-runs `update_contents` on a resize (K6-19).
+    /// against this and re-runs the resize arm on a layout change (K6-19);
+    /// that arm does NOT rebuild the working set or the filter snapshot
+    /// (c2417).
     pub last_screen: Option<Vec2>,
     /// The info-page scrollbar's `ViewPosition`
     /// (`UIBestiaryEntryInfoPage._scrollbar`, `UIScrollbar.cs:17`) — the
@@ -106,6 +116,7 @@ impl Default for BestiaryUi {
             options: OptionsGrid::None,
             sort_selected: -1, // `:18`
             search: WrappedSearchBar::new(&crate::lang::text("UI.PlayerNameSlot"), SearchTheme::Blue),
+            filter_available: [false; bf::FILTER_COUNT],
             opened: false,
             last_screen: None,
             info_scroll: 0.0,
@@ -128,12 +139,16 @@ impl BestiaryUi {
     /// runs `FixBestiaryRange(0, capacity)`).
     pub fn update_contents(&mut self, tracker: &WorldBestiary, screen: Vec2) {
         // `UpdateBestiaryContents` (`UIBestiaryTest.cs:432-444`) runs
-        // `_filteringGrid.UpdateAvailability()` first; that pass removes every
-        // unavailable filter from `ActiveFilters` (`UIBestiaryFilteringOptionsGrid.
-        // cs:118-120`) — K6-21.
-        self.filterer
-            .active
-            .retain(|&i| bf::filter_available(i, tracker));
+        // `_filteringGrid.UpdateAvailability()` first; that pass snapshots
+        // every filter's availability once (`UIBestiaryFilteringOptionsGrid.
+        // cs:80-150`) and removes every unavailable filter from `ActiveFilters`
+        // (`:118-120`) — K6-21. The draw and the click hit-test read the
+        // snapshot (c2419), not the live tracker.
+        for i in 0..bf::FILTER_COUNT {
+            self.filter_available[i] = bf::filter_available(i, tracker);
+        }
+        let available = self.filter_available;
+        self.filterer.active.retain(|&i| available.get(i).copied().unwrap_or(false));
         self.working = bf::working_set(tracker, &self.filterer, &self.sorter, self.expert);
         let capacity = grid_capacity(screen);
         self.at = layout::fix_grid_range(self.at, 0, capacity, self.working.len());
@@ -161,17 +176,32 @@ impl BestiaryUi {
         self.update_contents(tracker, screen);
     }
 
-    /// `UIBestiaryTest.Recalculate` (`:350-354`) → `FillBestiarySpaceWithEntries`
-    /// (`:335-343`) → `FixBestiaryRange(0, capacity)` + `DeselectEntryButton`:
-    /// a window resize re-clamps the page and clears the selection (K6-19).
+    /// `UIBestiaryTest.Recalculate` (`:353-357`) → `base.Recalculate()` +
+    /// `FillBestiarySpaceWithEntries` (`:338-346`) → `FixBestiaryRange(0,
+    /// capacity)` + `DeselectEntryButton`: a window resize re-clamps the page
+    /// and clears the selection (K6-19). It does NOT call
+    /// `UpdateBestiaryContents` (`:436-448`): `_filteringGrid.
+    /// UpdateAvailability` is not re-run, the working set stays, and the
+    /// filter-grid/info-row `_soundedHover` latches are not reset (c2417).
+    /// Only the grid's card buttons are rebuilt, so only `card_slot` re-arms
+    /// (`UIBestiaryEntryGrid.FillBestiarySpaceWithEntries:37-71`, K6-25).
     /// Returns `true` when the layout changed (the caller deselects).
     pub fn on_resize(&mut self, tracker: &WorldBestiary, screen: Vec2) -> bool {
+        let _ = tracker; // `UpdateBestiaryContents` is NOT re-run on resize (c2417)
         if !self.opened || self.last_screen == Some(screen) {
             return false;
         }
         self.last_screen = Some(screen);
-        self.update_contents(tracker, screen);
+        let capacity = grid_capacity(screen);
+        self.at = layout::fix_grid_range(self.at, 0, capacity, self.working.len());
+        self.hover_sounds.card_slot = None;
         true
+    }
+
+    /// The filter-availability snapshot from the last `UpdateBestiaryContents`
+    /// (`UIBestiaryFilteringOptionsGrid.UpdateAvailability`, `:80-150`).
+    pub fn filter_available(&self, i: usize) -> bool {
+        self.filter_available.get(i).copied().unwrap_or(false)
     }
 
     /// `OnSearchContentsChanged` (`:308-312`): the filterer takes the raw
@@ -449,9 +479,27 @@ pub fn sort_step_at(screen: Vec2, mouse: Vec2) -> Option<usize> {
     })
 }
 
-/// The filter under the cursor, as its `AvailableFilters` index. Only
-/// AVAILABLE filters carry a click handler (`UpdateAvailability:104` —
-/// the unavailable `-2` buttons never append `ClickOption`).
+/// The filter under the cursor, as its `AvailableFilters` index, read from
+/// the last `UpdateAvailability` snapshot (`ui.filter_available`, c2419);
+/// only AVAILABLE filters carry a click handler (`UpdateAvailability:94-105`
+/// — the unavailable `-2` buttons never append `ClickOption`, `:119-147`).
+///
+/// The Back/Forward click path in `app/clicks.rs` still calls the live
+/// [`filter_at_cursor`] below; it must switch to this snapshot helper (a
+/// cross-file change outside F539's files).
+#[allow(dead_code)] // the clicks.rs call-site switch is the cross-file half of c2419
+pub fn filter_at_cursor_cached(screen: Vec2, mouse: Vec2, ui: &BestiaryUi) -> Option<usize> {
+    (0..bf::FILTER_COUNT).find(|&i| {
+        super::in_rect(mouse, filter_button_rect(screen, i)) && ui.filter_available(i)
+    })
+}
+
+/// The filter under the cursor, as its `AvailableFilters` index, tested
+/// against the LIVE tracker. NOTE (c2419): the C# `UpdateAvailability`
+/// (`UIBestiaryFilteringOptionsGrid.cs:80-150`, called only from
+/// `UpdateBestiaryContents`, `UIBestiaryTest.cs:438`) decides availability
+/// from the snapshot; prefer [`filter_at_cursor_cached`]. Kept for the
+/// unmigrated `app/clicks.rs:3315` call site.
 pub fn filter_at_cursor(screen: Vec2, mouse: Vec2, tracker: &WorldBestiary) -> Option<usize> {
     (0..bf::FILTER_COUNT).find(|&i| {
         super::in_rect(mouse, filter_button_rect(screen, i)) && bf::filter_available(i, tracker)
@@ -533,22 +581,64 @@ mod tests {
 
     #[test]
     fn the_resize_reclamps_the_page_and_only_once() {
-        // `UIBestiaryTest.Recalculate` → `FillBestiarySpaceWithEntries` →
-        // `FixBestiaryRange(0, capacity)` on every layout change (K6-19).
+        // `UIBestiaryTest.Recalculate` (`:353-357`) → `FillBestiarySpaceWithEntries`
+        // → `FixBestiaryRange(0, capacity)` on every layout change (K6-19).
         let mut ui = BestiaryUi::default();
         let tracker = WorldBestiary::new();
         ui.on_open(&tracker, SCREEN);
         ui.page(1000, SCREEN);
         let at_end = ui.at;
         assert!(at_end > 0);
+        // c2417 — Recalculate does NOT run UpdateBestiaryContents: the
+        // filter snapshot/active prune, the working set and the filter/info
+        // hover latches must survive the resize; only the card buttons are
+        // rebuilt (`card_slot` re-arms).
+        ui.filterer.active.push(1); // Boss unavailable in a fresh world
+        ui.filterer.set_search("zombie");
+        let working_before = ui.working.clone();
+        ui.hover_sounds.filter_sounded = vec![true; bf::FILTER_COUNT];
+        ui.hover_sounds.info_row = Some(3);
+        ui.hover_sounds.card_slot = Some(5);
         // A smaller screen has a smaller capacity, so the page start must come
         // back to the new last page.
         let small = Vec2::new(900.0, 600.0);
         let new_cap = grid_capacity(small);
         assert!(ui.on_resize(&tracker, small));
         assert_eq!(ui.at, layout::fix_grid_range(at_end, 0, new_cap, ui.working.len()));
+        assert_eq!(ui.working, working_before, "resize keeps the working set");
+        assert!(ui.filterer.is_active(1), "resize does not prune ActiveFilters");
+        assert!(ui.hover_sounds.filter_sounded.iter().all(|&b| b));
+        assert_eq!(ui.hover_sounds.info_row, Some(3));
+        assert_eq!(ui.hover_sounds.card_slot, None, "the card buttons rebuild");
         // The same size is a no-op (no per-frame rebuild/deselect).
         assert!(!ui.on_resize(&tracker, small));
+    }
+
+    #[test]
+    fn the_filter_availability_is_the_update_contents_snapshot() {
+        // c2419 — `UpdateAvailability` runs only from `UpdateBestiaryContents`
+        // (`UIBestiaryTest.cs:438`; `UIBestiaryFilteringOptionsGrid.cs:80-150`):
+        // the available list is a snapshot, not a live tracker test.
+        let _lang = lang_ready();
+        let mut ui = BestiaryUi::default();
+        let mut tracker = WorldBestiary::new();
+        ui.on_open(&tracker, SCREEN);
+        assert!(ui.filter_available(0), "forced unlock filter (ForcedDisplay=true)");
+        assert!(!ui.filter_available(1), "Boss unavailable in a fresh world");
+        let f1 = filter_button_rect(SCREEN, 1);
+        let f1_center = Vec2::new(f1[0] + 16.0, f1[1] + 16.0);
+        assert_eq!(filter_at_cursor_cached(SCREEN, f1_center, &ui), None);
+        // A new kill makes Boss available LIVE, but the snapshot only changes
+        // on the next UpdateBestiaryContents (open/search/option/close/resize
+        // are the rebuild sites; update_contents is the model).
+        let eoc = ENTRIES.iter().find(|e| e.net_id == 4).expect("the EoC entry");
+        tracker.kills.register_kill(eoc.credit_id);
+        assert!(bf::filter_available(1, &tracker), "live tracker now says available");
+        assert!(!ui.filter_available(1), "snapshot is stale until UpdateBestiaryContents");
+        assert_eq!(filter_at_cursor_cached(SCREEN, f1_center, &ui), None);
+        ui.update_contents(&tracker, SCREEN);
+        assert!(ui.filter_available(1));
+        assert_eq!(filter_at_cursor_cached(SCREEN, f1_center, &ui), Some(1));
     }
 
     #[test]
@@ -562,10 +652,12 @@ mod tests {
         ui.filterer.active.push(1);
         ui.update_contents(&tracker, SCREEN);
         assert!(!ui.filterer.is_active(1));
-        // The forced unlock filter survives.
+        assert!(!ui.filter_available(1));
+        // The forced unlock filter survives (and is in the snapshot).
         ui.filterer.active.push(0);
         ui.update_contents(&tracker, SCREEN);
         assert!(ui.filterer.is_active(0));
+        assert!(ui.filter_available(0));
     }
 
     #[test]
@@ -672,9 +764,17 @@ mod tests {
         assert!(options_panel_hit(SCREEN, Vec2::new(space[0] + 1.0, space[1] + 1.0), ui.options));
         let f0 = filter_button_rect(SCREEN, 0);
         assert_eq!(filter_at_cursor(SCREEN, Vec2::new(f0[0] + 16.0, f0[1] + 16.0), &tracker), Some(0));
+        assert_eq!(
+            filter_at_cursor_cached(SCREEN, Vec2::new(f0[0] + 16.0, f0[1] + 16.0), &ui),
+            Some(0)
+        );
         // An unavailable filter (Boss in a fresh world) has no handler.
         let f1 = filter_button_rect(SCREEN, 1);
         assert_eq!(filter_at_cursor(SCREEN, Vec2::new(f1[0] + 16.0, f1[1] + 16.0), &tracker), None);
+        assert_eq!(
+            filter_at_cursor_cached(SCREEN, Vec2::new(f1[0] + 16.0, f1[1] + 16.0), &ui),
+            None
+        );
     }
 
     #[test]
