@@ -44513,12 +44513,17 @@ mod tests {
     }
 
     #[test]
-    fn the_painter_arrives_with_two_neighbors() {
-        // The town-count rule: at least 2 OTHER town NPCs present.
+    fn the_painter_arrives_with_eight_neighbors() {
+        // `Main.cs:67721-67724` — the town-count rule: at least 8 OTHER town
+        // NPCs present (F194 c1006; the old 2 was a misread wiki count).
         use crate::spawner::spawn_allowed_painter;
-        assert!(!spawn_allowed_painter(0));
-        assert!(!spawn_allowed_painter(1));
-        assert!(spawn_allowed_painter(2), "two neighbors open the gate");
+        for n in 0..8usize {
+            assert!(!spawn_allowed_painter(n), "{n} town NPCs still close the gate");
+        }
+        assert!(
+            spawn_allowed_painter(8),
+            "eight neighbors open the gate"
+        );
     }
 
     #[test]

@@ -29147,12 +29147,11 @@ mod worm_tests {
         let mut rng = UnifiedRandom::new(7);
         n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
         assert!(n.wants_stardust_mark, "the mark fires at the 570th tick");
-        let speed = (n.vx * n.vx + n.vy * n.vy).sqrt();
-        assert!(
-            (speed - 6.0).abs() < 0.1,
-            "the velocity re-normalises to 6: {}",
-            speed
-        );
+        // F031 c0950 (+ C# NPC.cs:51636-51679 before :52466-52471 /
+        // :52608-52812): the cycle runs first — `SafeNormalize(Zero) * 6`
+        // keeps zero from rest, then the quantized steering gives 0.33/-0.3.
+        assert!((n.vx - 0.33).abs() < 1e-4, "the steering vx {}", n.vx);
+        assert!((n.vy - (-0.3)).abs() < 1e-4, "the steering vy {}", n.vy);
         // The cycle resets at 600.
         n.ai[2] = 599.0;
         n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
@@ -31378,16 +31377,20 @@ mod tower_mob_tests {
         let mut saw = 0usize;
         for _ in 0..120 {
             n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
-            if !n.wants_sphere.is_empty() {
-                saw = n.wants_sphere.len();
+            if !n.wants_npc_spawn.is_empty() {
+                saw = n.wants_npc_spawn.len();
+                // F041 c0944: the 410 spawn is an `NpcSpawnRequest` carrying
+                // the aim velocity, not a `wants_sphere` entry.
                 break;
             }
         }
         assert!(saw > 0, "the small spider spawns");
-        let (kind, _sx, _sy, _ai3) = n.wants_sphere[0];
-        assert_eq!(kind, NpcKind::StardustSpiderSmall, "the 410 spawn");
+        let req = &n.wants_npc_spawn[0];
+        assert_eq!(req.kind, NpcKind::StardustSpiderSmall, "the 410 spawn");
+        assert!(req.vx.is_finite() && req.vy.is_finite(), "the aim velocity lands");
         // It fires no projectile.
         assert!(n.wants_hostile_shot.is_empty(), "no projectile");
+        assert!(n.wants_hostile_shot_ai.is_empty(), "no AI projectile");
     }
 
     #[test]
@@ -31452,14 +31455,16 @@ mod tower_mob_tests {
         let mut shot = None;
         for _ in 0..200 {
             n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
-            if let Some(s) = n.wants_hostile_shot.last().copied() {
+            if let Some(s) = n.wants_hostile_shot_ai.last().copied() {
                 shot = Some(s);
                 break;
             }
         }
         let s = shot.expect("the laser fires");
-        assert_eq!(s.0, 537, "the stardust soldier laser");
-        assert_eq!(s.5, 60, "the classic damage constant");
+        assert_eq!(s.kind, 537, "the stardust soldier laser");
+        assert_eq!(s.damage, 60, "the classic damage constant");
+        assert_eq!(s.ai0, 0.0, "the 537 ai0 (Projectile.cs / NPC.cs:60268)");
+        assert_eq!(s.ai1, n.slot as f32, "the 537 ai1 = whoAmI (the slot)");
     }
 
     #[test]
