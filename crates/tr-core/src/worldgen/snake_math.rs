@@ -145,10 +145,16 @@ impl std::ops::Mul<Vec2> for Vec2 {
     }
 }
 
+/// `Vector2D.operator /(Vector2D, double)` (`Vector2D.cs:416-422`) — the
+/// C# multiplies by the reciprocal (`double num = 1.0 / divider;
+/// value1.X *= num; value1.Y *= num;`), the same pattern as
+/// `Divide(Vector2D, double)` (`Vector2D.cs:183-189`), not a direct
+/// division: the two differ by 1 ulp for non-power-of-two divisors.
 impl std::ops::Div<f64> for Vec2 {
     type Output = Vec2;
     fn div(self, s: f64) -> Vec2 {
-        Vec2::new(self.x / s, self.y / s)
+        let n = 1.0 / s;
+        Vec2::new(self.x * n, self.y * n)
     }
 }
 
@@ -263,5 +269,25 @@ mod tests {
         assert_eq!(Vec2::new(-1.9, 2.9).to_point(), (-1, 2));
         // Component-wise product (DitherSnakePass.cs:89).
         assert_eq!(Vec2::new(2.0, 3.0) * Vec2::new(4.0, 5.0), Vec2::new(8.0, 15.0));
+    }
+
+    /// F432 c3371 — `Vector2D.operator /(Vector2D, double)` multiplies by
+    /// the reciprocal (`Vector2D.cs:416-422`: `double num = 1.0 / divider;
+    /// value1.X *= num; value1.Y *= num;`; `Divide(Vector2D, double)`
+    /// `:183-189` is the same pattern), so `Div<f64>` must match the
+    /// reciprocal product bit-for-bit, not direct division (5.0 / 3.0 is
+    /// `0x1.aaaaaaaaaaaabp+0` while 5.0 * (1.0 / 3.0) is
+    /// `0x1.aaaaaaaaaaaaap+0` — the pre-fix drift).
+    #[test]
+    fn f432_c3371_vec2_div_uses_the_reciprocal_multiply() {
+        let d = Vec2::new(5.0, 7.0) / 3.0;
+        let inv = 1.0 / 3.0;
+        assert_eq!(d.x.to_bits(), (5.0 * inv).to_bits());
+        assert_eq!(d.y.to_bits(), (7.0 * inv).to_bits());
+        // Direct division lands one ulp higher on both components.
+        assert_ne!(d.x, 5.0 / 3.0);
+        assert_ne!(d.y, 7.0 / 3.0);
+        // A power-of-two divisor is exact either way.
+        assert_eq!(Vec2::new(5.0, 7.0) / 4.0, Vec2::new(1.25, 1.75));
     }
 }

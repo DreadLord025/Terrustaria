@@ -35,9 +35,18 @@
 //!   `GenVars.shimmer_position` seam (`None` until d102's step writes it —
 //!   the C# `Vector2D.Zero` reset, `WorldGen.cs:7039`, makes the arm a
 //!   corner no-op on a classic world either way).
-//! - `Main.tileSolid[484] = false` (`:16303`) is the Gems-pass sand-slide
-//!   exemption made permanent; the port's static tile tables do not model
-//!   load-order pokes (the `desert.rs` precedent) — recorded, not applied.
+//! - `Main.tileSolid[484] = false` (`WorldGen.cs:16303`, F432 c3367):
+//!   the C# pass tail clears RollingCactus 484's solidity right after
+//!   `worldGenTilesIgnoreWater(ignoreSolids: false)` (`:16302`) and it stays
+//!   non-solid until a later `SetBoulderSolidity(true)`
+//!   (`WorldGen.cs:11035-11046`; e.g. the PotsGraveyardsAndBoulderPiles
+//!   noTraps arm `:18140`, the Traps pass `:18911`, `:19619`), affecting
+//!   any `tileSolid[484]` query in between. The port's generated static
+//!   `TILE_SOLID` table keeps 484 solid and has no mutable per-pass
+//!   `tileSolid` state, so the poke is recorded (there and in
+//!   docs/ANALYSIS.md "The Settle Liquids pass (W4-f25)"), not applied —
+//!   the `desert.rs` / `biome_detail.rs` precedent. A witness test pins the
+//!   current table state.
 //!
 //! W4-f25 g46 liquid-union (2026-11-21, research/70 carried on
 //! `task/W4-g46-liquid-evaporation` @ 9bc722e5f): at the liquid merge this
@@ -171,8 +180,9 @@ pub(crate) fn settle_liquids(world: &mut World, gv: &GenVars, remix: bool) {
     sys.gen_settle_loop(world, &mut gen_rng.0);
 
     sys.world_gen_tiles_ignore_water(false);
-    // `Main.tileSolid[484] = false` (`:16303`) — the load-order poke the port's static
-    // tables do not model (module doc / desert.rs precedent).
+    // `Main.tileSolid[484] = false` (`WorldGen.cs:16303`) — the load-order
+    // poke the static `TILE_SOLID` table does not model (module doc, F432
+    // c3367); the C# restore sites are `SetBoulderSolidity` (`:11035-11046`).
 }
 
 /// `SecretSeed.DoExtraLiquidAddLiquid` (`WorldGen.cs:1591-1637`): the
@@ -778,5 +788,22 @@ mod tests {
         let e = extra.tiles[extra.index(40, 40)];
         assert_eq!(e.liquid, 255, "extraLiquid filled the cavity");
         assert_eq!(e.liquid_kind(), LiquidKind::Honey, "wall-86 cavity is honey");
+    }
+
+    /// F432 c3367 — `Main.tileSolid[484] = false` (`WorldGen.cs:16303`) is a
+    /// recorded deviation: C# clears RollingCactus 484's solidity after the
+    /// settle tail (`worldGenTilesIgnoreWater(false)` `:16302`, then the
+    /// poke `:16303`) until `SetBoulderSolidity(true)`
+    /// (`WorldGen.cs:11035-11046`, `Main.tileSolid[484] = solid;` `:11038`),
+    /// while the port's generated static `TILE_SOLID` table keeps 484 solid
+    /// (no mutable per-pass `tileSolid` state — module doc / docs/ANALYSIS.md).
+    /// Pinning the table state keeps the deviation visible until a mutable
+    /// `tileSolid` table lands.
+    #[test]
+    fn f432_c3367_boulder_484_solidity_poke_is_a_recorded_deviation() {
+        assert!(
+            crate::tiledata::TILE_SOLID.has(484),
+            "static TILE_SOLID keeps RollingCactus 484 solid; C# WorldGen.cs:16303 clears it"
+        );
     }
 }
