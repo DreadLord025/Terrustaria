@@ -498,7 +498,7 @@ pub fn critter_legacy_voice(
             Some(voice(109, 0.3, roll(-10, 11)))
         }
         // W4-f2 closeout (e9b tail union, research/94 §10) — case 65
-        // (`:1382-1402`): the Queen Slime's idle moan (`NPC.cs:45759`'s
+        // (`LegacySoundPlayer.cs:1393-1413`): the Queen Slime's idle moan (`NPC.cs:45759`'s
         // `Next(360) == 0` site — the 657 kind is unported on f2, d33's
         // machine owns it; the arm lands table-complete). The 115/116/117
         // playing guards refuse BEFORE any draw; `Next(115, 118)` picks
@@ -718,7 +718,7 @@ pub(crate) fn zombie_asset(slot: usize) -> &'static str {
         101 => "Zombie_101",
         102 => "Zombie_102",
         // W4-f2 closeout (e9b tail union) — the Queen Slime moan's case-65
-        // slots (`LegacySoundPlayer.cs:1396`'s `Next(115, 118)`).
+        // slots (`LegacySoundPlayer.cs:1407`'s `Next(115, 118)`).
         115 => "Zombie_115",
         116 => "Zombie_116",
         117 => "Zombie_117",
@@ -1485,26 +1485,29 @@ pub struct WaterWetState {
 /// exit-WATER gate (`:94533` vs `:94435`, the reconcile finding,
 /// research/94 §6) — the C# quirks kept verbatim.
 ///
-/// RNG: the pass itself draws NOTHING — the case-19 pitch draw rides the
-/// caller's `play` closure (`Audio::play_splash_sound`, wired to the
-/// `npcs_rng` `UpdateNPCs` stream at `world_sim/npcs.rs:9620-9622`),
-/// which runs the attenuation gate FIRST (`audio.rs:3646` `return None`
-/// on `play_sound(19, …).is_none()`), then the playing guard
-/// (`splash_case19` returns `None` before any draw, `sound.rs:552-555`),
-/// then the pitch draw (`sound.rs:564/567`). That is exactly the C#
-/// gate-then-draw order (`LegacySoundPlayer.cs:411-436`, then `:872-874`,
-/// then `:884/888`) with NO extra draw on an out-of-range/muted or
-/// playing-slot refusal.
-/// The dust bursts (`:94379-94401` etc.) are the documented visual skip
-/// (the dust lanes' territory, the E21f player-splash precedent). RNG
-/// consequence (a19-asound-water-12): the C# runs the burst BEFORE each
-/// `PlaySound` — `Dust.NewDust` plus, on the shimmer arms, one
-/// `Main.rand.Next(6)` per particle (`:94386`/`:94484`), i.e. dozens of
-/// `npcs_rng` draws per water-touch tick — so the port's per-tick stream
-/// diverges from vanilla on those ticks; among the SOUND draws the
-/// relative order is preserved. Replaying the burst needs the dust lane
-/// (and the `npcs_rng` handle in this signature); the divergence is
-/// recorded in research/94 §4. The
+/// RNG: [`water_collision_sounds`] is the sound-only wrapper — it draws
+/// NOTHING itself, and the case-19 pitch draw rides the caller's `play`
+/// closure (`Audio::play_splash_sound`, wired to the `npcs_rng`
+/// `UpdateNPCs` stream at `world_sim/npcs.rs:9620-9622`), which runs the
+/// attenuation gate FIRST (`audio.rs:3646` `return None` on
+/// `play_sound(19, …).is_none()`), then the playing guard (`splash_case19`
+/// returns `None` before any draw, `sound.rs:552-555`), then the pitch draw
+/// (`sound.rs:564/567`). That is exactly the C# gate-then-draw order
+/// (`LegacySoundPlayer.cs:411-436`, then `:872-874`, then `:884/888`) with
+/// NO extra draw on an out-of-range/muted or playing-slot refusal.
+///
+/// [`water_collision_sounds_with_effects`] is the full C# body
+/// (`NPC.cs:94364-94555`): it adds the two pieces this sound-only wrapper
+/// omits — the `TryRemovingWaterPerishableEffects(lavaWet)` strip
+/// (`:94364-94367`, helper `:94560-94584`) and the `Dust.NewDust` bursts
+/// BEFORE each `PlaySound` (30 shimmer 308 + one `Main.rand.Next(6)` colour
+/// per particle `:94379-94401`/`:94477-94499`, 10 honey 152
+/// `:94410-94418`, 30 water `Dust.dustWater()` `:94426-94434`, 10 lava 35
+/// `:94443-94451`; exit mirrors `:94508-94549`). The dust draws ride the
+/// caller's `UpdateNPCs` stream in the C# per-particle order; the `play`
+/// callback receives that same stream for the case-19 pitch draw. The
+/// production caller swap (`world_sim/npcs.rs`'s water collision block) is
+/// the remaining cross-file wiring (F135 c0013 PARTIAL). The
 /// exit velocity.X halving (`:94462`) rides [`WaterWetState::vx`] (the
 /// e9b union, research/94 §9); the type-620 exit jump (`:94464-94467`) is
 /// [`water_exit_jump`], applied by the sim caller at the exit edge (the
@@ -1540,6 +1543,263 @@ pub fn water_collision_sounds(
     shimmer_now: bool,
     lava: bool,
     play: &mut dyn FnMut(i32),
+) {
+    let mut sink = SoundOnlySink { play };
+    water_collision_core(
+        npc_type, ai_style, ai0, no_gravity, state, wet_now, honey_now, shimmer_now, lava,
+        &mut sink,
+    );
+}
+
+/// `NPC.TryRemovingWaterPerishableEffects` (`NPC.cs:94560-94584`), called
+/// from `Collision_WaterCollision` for every colliding NPC
+/// (`if (flag) TryRemovingWaterPerishableEffects(lavaWet);`, `:94364-94367`).
+/// Removes the two fire debuffs (24 On Fire / 323 Hellfire) when the NPC is
+/// not in lava and 120 Stinky regardless of lava, on both sides of the
+/// `Main.netMode != 1` gate. The per-slot `DelBuff` loop mirrors the C#
+/// shift-left scan; a removal latches `expired_send` (the port's host `54`
+/// drain, the `del_buff_loud` contract).
+#[allow(dead_code)]
+pub fn try_removing_water_perishable_effects(
+    buffs: &mut crate::npc_buffs::NpcBuffs,
+    is_in_lava: bool,
+    net_mode: i32,
+) {
+    if net_mode == 1 {
+        return;
+    }
+    if !is_in_lava {
+        for i in 0..buffs.buff_type.len() {
+            let t = buffs.buff_type[i];
+            if buffs.buff_time[i] > 0 && (t == 24 || t == 323) {
+                buffs.del_buff(i);
+                buffs.expired_send = true;
+            }
+        }
+    }
+    for j in 0..buffs.buff_type.len() {
+        if buffs.buff_time[j] > 0 && buffs.buff_type[j] == 120 {
+            buffs.del_buff(j);
+            buffs.expired_send = true;
+        }
+    }
+}
+
+/// The NPC-side environment the full C# `Collision_WaterCollision` body
+/// reads beyond the [`WaterWetState`] snapshot: the `Dust.NewDust` lane
+/// (`Main.dust` + the spawn ctx + the tile grid), the `UpdateNPCs` stream
+/// the dust and the case-19 pitch roll share, `Main.waterStyle`
+/// (`Dust.dustWater()`), the body box and position used by the burst
+/// anchors, and the NPC buffs + `Main.netMode` for the water-perishable
+/// strip.
+#[allow(dead_code)]
+pub struct WaterCollisionEnv<'a> {
+    pub dust: &'a mut tr_core::particles::DustPool,
+    pub ctx: &'a tr_core::particles::SpawnCtx,
+    pub world: &'a tr_core::World,
+    pub rng: &'a mut tr_core::UnifiedRandom,
+    pub water_style: i32,
+    pub x: f32,
+    pub y: f32,
+    pub width: i32,
+    pub height: i32,
+    pub buffs: &'a mut crate::npc_buffs::NpcBuffs,
+    pub net_mode: i32,
+}
+
+#[allow(dead_code)]
+impl WaterCollisionEnv<'_> {
+    /// One `Dust.NewDust(new Vector2(position.X - 6f, position.Y +
+    /// (float)(height / 2) - 8f), width + 12, 24, type)` (`NPC.cs:94381`
+    /// etc) on the caller's stream. The pool's own guards/cull/bands and
+    /// the `Dust.cs:153-252` default block + tweak chain run inside
+    /// [`tr_core::particles::DustPool::new_dust`].
+    fn spawn_dust(&mut self, dust_type: i32) -> usize {
+        use tr_core::particles::Color;
+        let anchor = glam::Vec2::new(
+            self.x - 6.0,
+            self.y + (self.height / 2) as f32 - 8.0,
+        );
+        let rng = &mut *self.rng;
+        self.dust.new_dust(
+            rng,
+            self.ctx,
+            self.world,
+            anchor,
+            self.width + 12,
+            24,
+            dust_type,
+            0.0,
+            0.0,
+            0,
+            Color::default(),
+            1.0,
+        )
+    }
+
+    /// One shimmer burst particle (`NPC.cs:94379-94401` / `:94477-94499`):
+    /// type 308, `velocity.Y -= 4`, `velocity.X *= 2.5`, `scale = 0.8`,
+    /// `noGravity`, then the `Main.rand.Next(6)` colour pick.
+    fn shimmer_particle(&mut self) {
+        let i = self.spawn_dust(308);
+        {
+            let d = self.dust.slot_mut(i);
+            d.velocity.y -= 4.0;
+            d.velocity.x *= 2.5;
+            d.scale = 0.8;
+            d.no_gravity = true;
+        }
+        let roll = self.rng.next_max(6);
+        let color = match roll {
+            0 => tr_core::particles::Color::new(255, 255, 210, 255),
+            1 => tr_core::particles::Color::new(190, 245, 255, 255),
+            2 => tr_core::particles::Color::new(255, 150, 255, 255),
+            _ => tr_core::particles::Color::new(190, 175, 255, 255),
+        };
+        self.dust.slot_mut(i).color = color;
+    }
+
+    /// One honey burst particle (`NPC.cs:94410-94418` / `:94508-94516`):
+    /// type 152, `velocity.Y--`, `velocity.X *= 2.5`, `scale = 1.3`,
+    /// `alpha = 100`, `noGravity`.
+    fn honey_particle(&mut self) {
+        let i = self.spawn_dust(152);
+        let d = self.dust.slot_mut(i);
+        d.velocity.y -= 1.0;
+        d.velocity.x *= 2.5;
+        d.scale = 1.3;
+        d.alpha = 100;
+        d.no_gravity = true;
+    }
+
+    /// One water burst particle (`NPC.cs:94426-94434` / `:94524-94532`):
+    /// type `Dust.dustWater()`, `velocity.Y -= 4`, `velocity.X *= 2.5`,
+    /// `scale *= 0.8`, `alpha = 100`, `noGravity`.
+    fn water_particle(&mut self) {
+        let dust_type = tr_core::particles::dust_water(self.water_style);
+        let i = self.spawn_dust(dust_type);
+        let d = self.dust.slot_mut(i);
+        d.velocity.y -= 4.0;
+        d.velocity.x *= 2.5;
+        d.scale *= 0.8;
+        d.alpha = 100;
+        d.no_gravity = true;
+    }
+
+    /// One lava burst particle (`NPC.cs:94443-94451` / `:94541-94549`):
+    /// type 35, `velocity.Y -= 1.5`, `velocity.X *= 2.5`, `scale = 1.3`,
+    /// `alpha = 100`, `noGravity`.
+    fn lava_particle(&mut self) {
+        let i = self.spawn_dust(35);
+        let d = self.dust.slot_mut(i);
+        d.velocity.y -= 1.5;
+        d.velocity.x *= 2.5;
+        d.scale = 1.3;
+        d.alpha = 100;
+        d.no_gravity = true;
+    }
+}
+
+/// The per-arm effects of `Collision_WaterCollision`'s wet edges in C#
+/// statement order: the dust-burst bodies interleaved with the shimmer
+/// colour picks, the water-perishable strip, and the case-19 play.
+trait WaterCollisionSink {
+    fn shimmer_dust(&mut self);
+    fn honey_dust(&mut self);
+    fn water_dust(&mut self);
+    fn lava_dust(&mut self);
+    fn remove_perishable(&mut self, is_in_lava: bool);
+    fn play(&mut self, style: i32);
+}
+
+/// The sound-only sink of the legacy [`water_collision_sounds`] wrapper.
+struct SoundOnlySink<'a> {
+    play: &'a mut dyn FnMut(i32),
+}
+
+impl WaterCollisionSink for SoundOnlySink<'_> {
+    fn shimmer_dust(&mut self) {}
+    fn honey_dust(&mut self) {}
+    fn water_dust(&mut self) {}
+    fn lava_dust(&mut self) {}
+    fn remove_perishable(&mut self, _is_in_lava: bool) {}
+    fn play(&mut self, style: i32) {
+        (self.play)(style);
+    }
+}
+
+#[allow(dead_code)]
+struct EnvSink<'a, 'b> {
+    env: &'a mut WaterCollisionEnv<'b>,
+    play: &'a mut dyn FnMut(i32, &mut tr_core::UnifiedRandom),
+}
+
+#[allow(dead_code)]
+impl WaterCollisionSink for EnvSink<'_, '_> {
+    fn shimmer_dust(&mut self) {
+        self.env.shimmer_particle();
+    }
+    fn honey_dust(&mut self) {
+        self.env.honey_particle();
+    }
+    fn water_dust(&mut self) {
+        self.env.water_particle();
+    }
+    fn lava_dust(&mut self) {
+        self.env.lava_particle();
+    }
+    fn remove_perishable(&mut self, is_in_lava: bool) {
+        let net_mode = self.env.net_mode;
+        let buffs = &mut *self.env.buffs;
+        try_removing_water_perishable_effects(buffs, is_in_lava, net_mode);
+    }
+    fn play(&mut self, style: i32) {
+        let rng: &mut tr_core::UnifiedRandom = &mut *self.env.rng;
+        (self.play)(style, rng);
+    }
+}
+
+/// The full `NPC.Collision_WaterCollision` body (`NPC.cs:94335-94558`):
+/// the [`water_collision_sounds`] wet-edge decision plus the
+/// water-perishable buff strip (`:94364-94367`) and the per-liquid dust
+/// bursts BEFORE each `PlaySound` (`:94379-94404` etc). All draws ride the
+/// caller's `UpdateNPCs` stream (`env.rng` and the same stream handed to
+/// `play` for the case-19 pitch draw). `env.width`/`env.height` are the
+/// integer body box the burst anchors use (`(float)(height / 2)`).
+#[allow(dead_code)]
+#[allow(clippy::too_many_arguments)]
+pub fn water_collision_sounds_with_effects(
+    npc_type: i32,
+    ai_style: i32,
+    ai0: f32,
+    no_gravity: bool,
+    state: &mut WaterWetState,
+    wet_now: bool,
+    honey_now: bool,
+    shimmer_now: bool,
+    lava: bool,
+    env: &mut WaterCollisionEnv<'_>,
+    play: &mut dyn FnMut(i32, &mut tr_core::UnifiedRandom),
+) {
+    let mut sink = EnvSink { env, play };
+    water_collision_core(
+        npc_type, ai_style, ai0, no_gravity, state, wet_now, honey_now, shimmer_now, lava,
+        &mut sink,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn water_collision_core(
+    npc_type: i32,
+    ai_style: i32,
+    ai0: f32,
+    no_gravity: bool,
+    state: &mut WaterWetState,
+    wet_now: bool,
+    honey_now: bool,
+    shimmer_now: bool,
+    lava: bool,
+    sink: &mut dyn WaterCollisionSink,
 ) {
     // `:94338-94343` - the never-wet head gate.
     let never_wet = never_wet(npc_type, ai_style, ai0);
@@ -1594,7 +1854,7 @@ pub fn water_collision_sounds(
     // W4-f2 reconcile (research/94 §6) — the exit-WATER gate (`:94533`)
     // DROPS the `type != 147` term its entry twin (`:94435`) carries —
     // the SECOND 147-quirk (both e9 and the original f2 pass reused the
-    // entry gate here). Latent in practice (147 Pinky is aiStyle 1,
+    // entry gate here). Latent in practice (147 IceSlime is aiStyle 1,
     // excluded everywhere) but kept verbatim like the lava twin.
     let water_exit_gate = (npc_type != 376
         && npc_type != 579
@@ -1628,6 +1888,10 @@ pub fn water_collision_sounds(
         && npc_type != 300
         && ai_style != 39
         && !no_gravity;
+    // `:94364-94367` — `if (flag) TryRemovingWaterPerishableEffects(lavaWet);`.
+    if flag {
+        sink.remove_perishable(state.lava_wet);
+    }
     if flag {
         // `:94368-94458` — the entry edge.
         if !state.wet && state.wet_count == 0 {
@@ -1635,21 +1899,35 @@ pub fn water_collision_sounds(
             if !lava {
                 if state.shimmer_wet {
                     if npc_type != 617 && npc_type != 616 && npc_type != 625 {
+                        for _ in 0..30 {
+                            sink.shimmer_dust(); // `:94379-94401`
+                        }
                         if water_gate {
-                            play(4); // `:94404`
+                            sink.play(4); // `:94404`
                         }
                     }
                 } else if state.honey_wet {
+                    for _ in 0..10 {
+                        sink.honey_dust(); // `:94410-94418`
+                    }
                     if honey_gate {
-                        play(1); // `:94421` — the default Style 1
+                        sink.play(1); // `:94421` — the default Style 1
                     }
                 } else if npc_type != 617 && npc_type != 616 && npc_type != 625 {
+                    for _ in 0..30 {
+                        sink.water_dust(); // `:94426-94434`
+                    }
                     if water_gate {
-                        play(0); // `:94437`
+                        sink.play(0); // `:94437`
                     }
                 }
-            } else if lava_entry_gate {
-                play(1); // `:94454` — the lava arm, default Style 1
+            } else {
+                for _ in 0..10 {
+                    sink.lava_dust(); // `:94443-94451`
+                }
+                if lava_entry_gate {
+                    sink.play(1); // `:94454` — the lava arm, default Style 1
+                }
             }
         }
         state.wet = true; // `:94458`
@@ -1666,21 +1944,35 @@ pub fn water_collision_sounds(
             if !state.lava_wet {
                 if state.shimmer_wet {
                     if npc_type != 617 && npc_type != 616 && npc_type != 625 {
+                        for _ in 0..30 {
+                            sink.shimmer_dust(); // `:94477-94499`
+                        }
                         if water_gate {
-                            play(5); // `:94502`
+                            sink.play(5); // `:94502`
                         }
                     }
                 } else if state.honey_wet {
+                    for _ in 0..10 {
+                        sink.honey_dust(); // `:94508-94516`
+                    }
                     if honey_gate {
-                        play(1); // `:94519`
+                        sink.play(1); // `:94519`
                     }
                 } else if npc_type != 617 && npc_type != 616 && npc_type != 625 {
+                    for _ in 0..30 {
+                        sink.water_dust(); // `:94524-94532`
+                    }
                     if water_exit_gate {
-                        play(0); // `:94535` — the gate at `:94533` drops 147
+                        sink.play(0); // `:94535` — the gate at `:94533` drops 147
                     }
                 }
-            } else if lava_exit_gate {
-                play(1); // `:94552`
+            } else {
+                for _ in 0..10 {
+                    sink.lava_dust(); // `:94541-94549`
+                }
+                if lava_exit_gate {
+                    sink.play(1); // `:94552`
+                }
             }
         }
     }
@@ -1708,18 +2000,18 @@ pub fn water_exit_jump(npc_type: i32, target_center_y: f32, center_y: f32) -> f3
 }
 
 /// W4-f2 — `UpdateCollision`'s post-water-collision tail
-/// (`NPC.cs:92527-92536`): the dry clear of the three per-liquid latches
+/// (`NPC.cs:93810-93819`): the dry clear of the three per-liquid latches
 /// and the `wetCount` decrement. Runs AFTER [`water_collision_sounds`]
 /// (the C#'s order — the exit arms read the OLD latches before the
 /// clear). The sim calls it once per NPC at the collision position.
 pub fn water_collision_tail(state: &mut WaterWetState) {
-    // `:92527-92532` — `if (!base.wet)` clears the latches.
+    // `:93810-93815` — `if (!base.wet)` clears the latches.
     if !state.wet {
         state.lava_wet = false;
         state.honey_wet = false;
         state.shimmer_wet = false;
     }
-    // `:92533-92536` — the cooldown ticks down.
+    // `:93816-93819` — the cooldown ticks down.
     if state.wet_count > 0 {
         state.wet_count -= 1;
     }
@@ -1751,12 +2043,14 @@ pub fn thunder_strike(
         flip_left,
         world_surface_px,
     );
-    // The gate is `FocusHelper.UpdateBackgroundThunder && !thunderSkipSound`
-    // (`Main.cs:60393`); the port's unfocused-window handling is pinned off
-    // (BG-20's deviation), so the focus half reduces to the focused default
-    // (`FocusHelper.UpdateBackgroundThunder` is `true` while focused,
-    // `FocusHelper.cs:77-81`).
-    if !thunder_plays_when_focused(true, weather.thunder_skip_sound) {
+    // The gate is `updateBackgroundThunder && !thunderSkipSound`
+    // (`Main.cs:60375`/`:60393`); `weather.update_background_thunder` is the
+    // caller's `FocusHelper.UpdateBackgroundThunder` mirror (`rain.rs:198`,
+    // wired at `rain.rs:847-849`).
+    if !thunder_plays_when_focused(
+        weather.update_background_thunder,
+        weather.thunder_skip_sound,
+    ) {
         return None;
     }
     Some((x, y))
@@ -1764,7 +2058,7 @@ pub fn thunder_strike(
 
 /// One `Main.Ambience` liquid-loop decision (`Main.cs:13739-13782` +
 /// `LegacySoundPlayer.PlaySound`'s `:360-435` head + cases 34/35
-/// `:1256-1307`). The caller runs it every ¼ s (`Main.ambientCounter`'s
+/// `:1256-1319`). The caller runs it every ¼ s (`Main.ambientCounter`'s
 /// 15-tick gate, `Main.cs:13741-13746`) and feeds the result to
 /// `Audio::set_liquid_loop`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1781,8 +2075,8 @@ pub struct LiquidLoopUpdate {
     /// `LegacySoundPlayer.cs:392-397`, so the `if (flag)` at `:415` never
     /// runs and the live loop keeps its last volume) or stops the slot.
     pub volume_pan: Option<(f32, f32)>,
-    /// The case-34 re-volume arm's `Pitch = -0.2f` (`:1268`); case 35 sets
-    /// `-0f` (`:1298`) — the fresh-create arms set no pitch at all.
+    /// The case-34 re-volume arm's `Pitch = -0.2f` (`:1277`); case 35 sets
+    /// `-0f` (`:1309`) — the fresh-create arms set no pitch at all.
     pub pitch: Option<f32>,
 }
 
@@ -1928,7 +2222,7 @@ mod tests {
         assert!(u.volume_pan.is_some(), "in range");
         // Fresh create: no pitch write (`:1272-1275`).
         assert_eq!(u.pitch, None);
-        // The re-volume arm sets Pitch = -0.2 (`:1268`).
+        // The re-volume arm sets Pitch = -0.2 (`:1277`).
         let again = liquid_loop_update(
             0,
             (30.9, 168.7, 168.2),
@@ -1963,7 +2257,7 @@ mod tests {
         assert_eq!(dead.volume_pan, None);
     }
 
-    /// `Main.cs:13475-13486`: strength 0 takes the else arm — the stop
+    /// `Main.cs:13754-13759`: strength 0 takes the else arm — the stop
     /// record (`_isWaterfallMusicPlaying`'s zero-strength PlaySound).
     #[test]
     fn zero_strength_stops_the_waterfall_loop() {
@@ -2003,10 +2297,10 @@ mod tests {
         );
     }
 
-    /// `Main.cs:13488-13497`: the lavafall arm picks the position by the
+    /// `Main.cs:13761-13770`: the lavafall arm picks the position by the
     /// MANHATTAN distance to the screen centre and sums the strengths —
     /// the pooled-lava triple wins the position when nearer, but the
-    /// lavafall strength alone gates the play (`:13498`).
+    /// lavafall strength alone gates the play (`:13771`).
     #[test]
     fn the_lavafall_arm_picks_the_nearer_position_and_sums_strength() {
         // Lavafall at (1000, 0), pooled lava at (100, 0), screen centre 0:
@@ -2038,7 +2332,7 @@ mod tests {
         );
         assert_eq!((v.x, v.y, v.strength), (100, 0, 50));
         // Pooled lava alone (lavafall strength 0) never plays — the gate
-        // is `ambientLavafallStrength > 0` (`:13498`), not the sum.
+        // is `ambientLavafallStrength > 0` (`:13771`), not the sum.
         let w = liquid_loop_update(
             1,
             (0.0, -1.0, -1.0),
@@ -2052,9 +2346,9 @@ mod tests {
         );
         assert!(!w.playing);
         assert_eq!(w.volume_pan, None);
-        // The case-35 re-volume arm's pitch is -0f (`:1298`). The play
-        // position must clear the `:1257` sentinel, so keep the pooled-lava
-        // triple farther than the lavafall (`:13488-13496`).
+        // The case-35 re-volume arm's pitch is -0f (`:1309`). The play
+        // position must clear the `:1298` sentinel, so keep the pooled-lava
+        // triple farther than the lavafall (`:13761-13769`).
         let again = liquid_loop_update(
             1,
             (20.0, 100.0, 0.0),
@@ -2317,6 +2611,21 @@ mod tests {
         );
         assert_eq!(delay, 0);
         assert_eq!(rolls.calls, 1, "the skip gate runs after the flip roll");
+        // `updateBackgroundThunder` (`Main.cs:60375/60393`): an unfocused
+        // window with `play_when_unfocused` off still spends the flip roll
+        // but suppresses the cue.
+        let unfocused = crate::rain::ThunderInputs {
+            update_background_thunder: false,
+            ..Default::default()
+        };
+        let mut delay = 1;
+        let mut rolls = Rolls::new();
+        assert_eq!(
+            thunder_strike(&mut delay, 2, (0.0, 0.0), 5000.0, &unfocused, &mut roll(&mut rolls)),
+            None
+        );
+        assert_eq!(delay, 0);
+        assert_eq!(rolls.calls, 1, "the updateBackgroundThunder gate runs after the flip roll");
         // A fractional centre is truncated: 10.7 + 30 = 40.7 → 40, 20.9 → 20.
         let mut delay = 1;
         let mut rolls = Rolls::new();
@@ -3339,27 +3648,57 @@ mod tests {
             (253, false, 700, Some((81, 84)), 82),
             (82, false, 700, Some((81, 84)), 82),
             // Batch 4 — arms 31-32 (`:91463-91470`), the chain's tail.
+            // The 498-506 C# range (`type >= 498 && type <= 506`, NPC.cs:91463)
+            // is rowed for every type, interior included.
             (498, false, 600, Some((84, 86)), 85),
+            (499, false, 600, Some((84, 86)), 85),
+            (500, false, 600, Some((84, 86)), 85),
+            (501, false, 600, Some((84, 86)), 85),
+            (502, false, 600, Some((84, 86)), 85),
+            (503, false, 600, Some((84, 86)), 85),
+            (504, false, 600, Some((84, 86)), 85),
+            (505, false, 600, Some((84, 86)), 85),
             (506, false, 600, Some((84, 86)), 85),
             (391, false, 700, Some((86, 87)), 86),
         ];
+        // Seed set pinning every gate constant and style-range edge
+        // (`NPC.cs:91343-91467`):
+        // * 146 passes every gate (first sample 0.000339) and lands mid-style
+        //   (second sample 0.656);
+        // * 6166/1350 pass every gate with second samples 0.037 / 0.932 —
+        //   the low/high edges of every `Next(lo, hi)` range;
+        // * 0 fails every gate (0.726);
+        // * 592/4583/2175/971/10982 sit between the gate thresholds
+        //   1/400, 1/600, 1/700, 1/800, 1/900 and 1/1000, so a changed
+        //   modulus flips the gate outcome against the witness.
+        const SEEDS: [i32; 9] = [146, 6166, 1350, 0, 592, 4583, 2175, 971, 10982];
         for &(ty, wet, gate, style_roll, style) in arms {
-            let mut rng = UnifiedRandom::new(146);
-            let mut witness = UnifiedRandom::new(146);
-            let _gate = witness.next_max(gate);
-            if let Some((lo, hi)) = style_roll {
-                let _style = witness.next_range(lo, hi);
+            for seed in SEEDS {
+                let mut rng = UnifiedRandom::new(seed);
+                let mut witness = UnifiedRandom::new(seed);
+                let gate_roll = witness.next_max(gate);
+                let expected: Vec<(u32, i32)> = if gate_roll == 0 {
+                    let expected_style = match style_roll {
+                        Some((lo, hi)) => witness.next_range(lo, hi),
+                        None => style,
+                    };
+                    // The case-29 play's one pitch draw (the guard is free
+                    // headless — the fresh-slot table, the E21e precedent).
+                    let _ = witness.next_range(-10, 11);
+                    vec![(29, expected_style)]
+                } else {
+                    Vec::new()
+                };
+                let mut plays: Vec<(u32, i32)> = Vec::new();
+                idle_sounds(ty, wet, 0.0, &mut rng, &mut |case, st, r| {
+                    plays.push((case, st));
+                    // The case-29 play's one pitch draw (the guard is free
+                    // headless — the fresh-slot table, the E21e precedent).
+                    let _ = r.next_range(-10, 11);
+                });
+                assert_eq!(plays, expected, "type {ty} seed {seed}: gate {gate}");
+                assert_eq!(rng.peek(), witness.peek(), "type {ty} seed {seed}: gate+style+pitch");
             }
-            let _pitch = witness.next_range(-10, 11);
-            let mut plays: Vec<(u32, i32)> = Vec::new();
-            idle_sounds(ty, wet, 0.0, &mut rng, &mut |case, st, r| {
-                plays.push((case, st));
-                // The case-29 play's one pitch draw (the guard is free
-                // headless — the fresh-slot table, the E21e precedent).
-                let _ = r.next_range(-10, 11);
-            });
-            assert_eq!(plays, vec![(29, style)], "type {ty}");
-            assert_eq!(rng.peek(), witness.peek(), "type {ty}: gate+style+pitch");
         }
     }
 
@@ -3539,13 +3878,21 @@ mod tests {
         let mut plays: Vec<i32> = Vec::new();
         water_collision_sounds(615, 0, 0.0, true, &mut st, true, false, false, false, &mut |s| plays.push(s));
         assert_eq!(plays, vec![0], "the 615 override plays water");
-        // The lava quirk: type 147 (the pinky slime) — the ENTRY lava gate
-        // carries `type != 147` (blocks), the EXIT lava gate drops it
-        // (plays). Entry: lava overlap, dry→wet.
+        // The lava quirk: type 147 (`NPCID.IceSlime`, NPCID.cs:11365) —
+        // the ENTRY lava gate (`NPC.cs:94452`) carries `type != 147`
+        // (blocks), the EXIT lava gate (`:94550`) drops it (plays).
+        // Entry: lava overlap, dry→wet, aiStyle 0 so ONLY the 147 term
+        // differs (aiStyle 1 is excluded by every gate).
         let mut st = WaterWetState::default();
         let mut plays: Vec<i32> = Vec::new();
-        water_collision_sounds(147, 1, 0.0, false, &mut st, true, false, false, true, &mut |s| plays.push(s));
-        assert!(plays.is_empty(), "the entry lava gate blocks type 147 (aiStyle 1 too)");
+        water_collision_sounds(147, 0, 0.0, false, &mut st, true, false, false, true, &mut |s| plays.push(s));
+        assert!(plays.is_empty(), "the entry lava gate blocks type 147 at aiStyle 0");
+        // Control: a plain kind (type 3) at aiStyle 0 plays the lava cue,
+        // so the refusal above is the `type != 147` term alone.
+        let mut st = WaterWetState::default();
+        let mut plays: Vec<i32> = Vec::new();
+        water_collision_sounds(3, 0, 0.0, false, &mut st, true, false, false, true, &mut |s| plays.push(s));
+        assert_eq!(plays, vec![1], "the aiStyle-0 control plays the lava entry");
         // Exit: type 147 with aiStyle 0 (so only the 147 term differs),
         // lavaWet latched — the exit gate plays.
         let mut st = WaterWetState { wet: true, lava_wet: true, ..Default::default() };
@@ -3591,7 +3938,7 @@ mod tests {
     }
 
     /// W4-f2 closeout (e9b tail union, research/94 §10) — case 65
-    /// (`LegacySoundPlayer.cs:1382-1402`): the Queen Slime moan's slot
+    /// (`LegacySoundPlayer.cs:1393-1413`): the Queen Slime moan's slot
     /// pick is `Next(115, 118)` behind the 115/116/117 playing guards;
     /// ×0.5, NO pitch draw. The guards refuse BEFORE the slot draw.
     #[test]
@@ -3629,6 +3976,174 @@ mod tests {
             );
             assert!(v.is_none(), "slot {busy} playing refuses");
             assert_eq!(calls, 0, "the guard precedes the draw");
+        }
+    }
+
+    /// F135 c0013 — `NPC.TryRemovingWaterPerishableEffects`
+    /// (`NPC.cs:94560-94584`, called at `:94364-94367`): the fire debuffs
+    /// 24/323 drop only outside lava, 120 Stinky always, both only when
+    /// `Main.netMode != 1`.
+    #[test]
+    fn water_collision_effects_strip_the_water_perishable_buffs() {
+        use crate::npc_buffs::NpcBuffs;
+        // Not in lava: 24 / 323 / 120 are all removed.
+        for buff in [24, 323, 120] {
+            let mut b = NpcBuffs::default();
+            b.add_buff(buff, 100);
+            assert!(b.has_buff(buff));
+            try_removing_water_perishable_effects(&mut b, false, 0);
+            assert!(!b.has_buff(buff), "buff {buff} removed out of lava");
+        }
+        // In lava: the fire pair survives, Stinky still goes.
+        for buff in [24, 323] {
+            let mut b = NpcBuffs::default();
+            b.add_buff(buff, 100);
+            try_removing_water_perishable_effects(&mut b, true, 0);
+            assert!(b.has_buff(buff), "buff {buff} kept in lava");
+        }
+        let mut b = NpcBuffs::default();
+        b.add_buff(120, 100);
+        try_removing_water_perishable_effects(&mut b, true, 0);
+        assert!(!b.has_buff(120), "Stinky removed even in lava");
+        // Client (`netMode == 1`): both blocks return early.
+        for buff in [24, 323, 120] {
+            let mut b = NpcBuffs::default();
+            b.add_buff(buff, 100);
+            try_removing_water_perishable_effects(&mut b, false, 1);
+            assert!(b.has_buff(buff), "buff {buff} kept on the client");
+        }
+    }
+
+    /// F135 c0013 — the full `Collision_WaterCollision` body
+    /// (`NPC.cs:94379-94555`): every wet-edge arm spawns its `Dust.NewDust`
+    /// burst (with the shimmer `Main.rand.Next(6)` colour pick per particle)
+    /// BEFORE the case-19 play on the same stream, and the colliding flag
+    /// runs the water-perishable strip.
+    #[test]
+    fn water_collision_effects_replay_the_dust_bursts_on_the_shared_stream() {
+        use tr_core::particles::{dust_water, Color, DustPool, SpawnCtx};
+        use tr_core::UnifiedRandom;
+        let world = tr_core::World::new("wc".into(), 80, 80);
+        let ctx = SpawnCtx {
+            screen_position: glam::Vec2::ZERO,
+            screen_size: glam::Vec2::new(1920.0, 1080.0),
+            max_dust_to_draw: 6000,
+            ..Default::default()
+        };
+        // (label, shimmer, honey, lava, exit, expected style, expected dust
+        //  type, count, shimmer colour draws) — the four liquids on both
+        // edges (`NPC.cs:94373-94555`); `water_style = 0` ->
+        // `Dust.dustWater() == 33`.
+        let rows: &[(&str, bool, bool, bool, bool, i32, i32, usize, bool)] = &[
+            ("entry_water", false, false, false, false, 0, 33, 30, false),
+            ("exit_water", false, false, false, true, 0, 33, 30, false),
+            ("entry_honey", false, true, false, false, 1, 152, 10, false),
+            ("exit_honey", false, true, false, true, 1, 152, 10, false),
+            ("entry_shimmer", true, false, false, false, 4, 308, 30, true),
+            ("exit_shimmer", true, false, false, true, 5, 308, 30, true),
+            ("entry_lava", false, false, true, false, 1, 35, 10, false),
+            ("exit_lava", false, false, true, true, 1, 35, 10, false),
+        ];
+        for &(label, shimmer, honey, lava, exit, style, dtype, count, shimmer_col) in rows {
+            let mut state = if exit {
+                WaterWetState {
+                    wet: true,
+                    lava_wet: lava,
+                    honey_wet: honey,
+                    shimmer_wet: shimmer,
+                    wet_count: 0,
+                    vx: 4.0,
+                }
+            } else {
+                WaterWetState {
+                    lava_wet: lava,
+                    ..Default::default()
+                }
+            };
+            let mut pool = DustPool::with_slots(64);
+            let mut buffs = crate::npc_buffs::NpcBuffs::default();
+            buffs.add_buff(24, 100); // the strip also rides the full body
+            let mut rng = UnifiedRandom::new(99);
+            let mut plays: Vec<i32> = Vec::new();
+            {
+                let mut env = WaterCollisionEnv {
+                    dust: &mut pool,
+                    ctx: &ctx,
+                    world: &world,
+                    rng: &mut rng,
+                    water_style: 0,
+                    x: 100.0,
+                    y: 100.0,
+                    width: 20,
+                    height: 30,
+                    buffs: &mut buffs,
+                    net_mode: 0,
+                };
+                water_collision_sounds_with_effects(
+                    3, 0, 0.0, false, &mut state,
+                    !exit, honey, shimmer, lava,
+                    &mut env,
+                    &mut |style, r| {
+                        plays.push(style);
+                        // The case-19 pitch draw rides the same stream
+                        // after the burst (the caller's play contract).
+                        let _ = r.next_range(-10, 11);
+                    },
+                );
+            }
+            assert_eq!(plays, vec![style], "{label}: cue style");
+            if !exit {
+                if lava {
+                    assert!(buffs.has_buff(24), "{label}: in lava On Fire stays");
+                } else {
+                    assert!(!buffs.has_buff(24), "{label}: the wet strip removed On Fire");
+                }
+            } else {
+                assert!(buffs.has_buff(24), "{label}: no flag on the exit edge");
+            }
+            // The dust burst: `count` active particles of `dtype`.
+            let active: Vec<_> = pool.slots().iter().filter(|d| d.active).collect();
+            assert_eq!(active.len(), count, "{label}: burst size");
+            assert!(active.iter().all(|d| d.dust_type == dtype), "{label}: dust type");
+            assert!(active.iter().all(|d| d.no_gravity), "{label}: noGravity");
+            assert!(
+                active.iter().all(|d| d.alpha == if shimmer { 0 } else { 100 }),
+                "{label}: alpha"
+            );
+            assert_eq!(dust_water(0), 33);
+            if matches!(label, "entry_lava" | "exit_lava") {
+                assert_eq!(active[0].velocity.y, -2.0, "{label}: -0.5 NewDust pin then -1.5");
+            }
+            // The stream replay: per particle the `Dust.NewDust` draws
+            // (`width + 12 - 4` and `24 - 4` position picks, two velocity
+            // rolls, the frame-row `Next(3)`, the scale roll), then the
+            // shimmer `Next(6)` colour; finally the pitch draw.
+            let mut witness = UnifiedRandom::new(99);
+            let mut colors = Vec::new();
+            for _ in 0..count {
+                witness.next_max(20 + 12 - 4); // width + 12 - 4 = 28
+                witness.next_max(24 - 4); // height 24 - 4 = 20
+                witness.next_range(-20, 21);
+                witness.next_range(-20, 21);
+                witness.next_max(3);
+                witness.next_range(-20, 21);
+                if shimmer_col {
+                    let roll = witness.next_max(6);
+                    colors.push(match roll {
+                        0 => Color::new(255, 255, 210, 255),
+                        1 => Color::new(190, 245, 255, 255),
+                        2 => Color::new(255, 150, 255, 255),
+                        _ => Color::new(190, 175, 255, 255),
+                    });
+                }
+            }
+            let _ = witness.next_range(-10, 11);
+            if shimmer_col {
+                for (i, want) in colors.iter().enumerate() {
+                    assert_eq!(pool.slot(i).color, *want, "{label}: particle {i} colour");
+                }
+            }
+            assert_eq!(rng, witness, "{label}: dust burst + colour + pitch stream");
         }
     }
 }
