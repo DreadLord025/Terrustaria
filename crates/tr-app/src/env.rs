@@ -653,10 +653,19 @@ pin_str! {
     "TR_POSE"
 }
 
-pin_bool! {
-    /// `TR_THROW`: the dev throw-arm fixture.
-    dev_throw,
-    "TR_THROW"
+/// `TR_THROW`: the legacy shuriken throw-arm fixture (presence-only). A
+/// NUMERIC `TR_THROW=<kind>` pins [`throw_kind`] instead and must not also arm
+/// this shuriken (c0626: the shared key double-spawned a SHURIKEN beside the
+/// pinned kind, and `TR_THROW=3` spawned it twice).
+pub(crate) fn dev_throw() -> bool {
+    static V: OnceLock<bool> = OnceLock::new();
+    *V.get_or_init(|| legacy_dev_throw(std::env::var_os("TR_THROW").is_some(), throw_kind()))
+}
+
+/// The shuriken fixture gate: `TR_THROW` is present but did not parse as a
+/// projectile id. A numeric pin arms [`throw_kind`] alone.
+fn legacy_dev_throw(present: bool, pinned_kind: Option<u16>) -> bool {
+    present && pinned_kind.is_none()
 }
 
 pin_bool! {
@@ -888,23 +897,47 @@ pin_num! {
 
 // --- load_world pins ---------------------------------------------------------
 
-/// `TR_DAY=<0..1>` overrides the time of day (0 = midnight, 1 = noon): the
-/// sky colour and the world clock follow the same pinned half.
+/// Parse a finite `f32` env pin: `NaN`/`±inf` are rejected (a13-193 —
+/// `f32::clamp` passes `NaN` straight through, poisoning world state).
+fn parse_finite_f32(raw: &str) -> Option<f32> {
+    raw.parse::<f32>().ok().filter(|v| v.is_finite())
+}
+
+/// Parse + clamp `TR_DAY` to `0..=1`; non-finite values are ignored.
+fn parse_day_override(raw: &str) -> Option<f32> {
+    parse_finite_f32(raw).map(|v| v.clamp(0.0, 1.0))
+}
+
+/// `TR_DAY=<0..1>` overrides the time of day: `>= 0.5` is the day half,
+/// `< 0.5` the night half (the world clock and the sky colour follow the same
+/// pinned half; non-finite values are rejected, the rest clamps to `0..=1`).
+/// The load-time world clock (`app/mod.rs`) and the sky clock
+/// (`app/frame/draw.rs`) still derive their tick values from `d` separately —
+/// c0629's single shared mapping helper is a cross-file follow-up.
 pub(crate) fn day_override() -> Option<f32> {
     static V: OnceLock<Option<f32>> = OnceLock::new();
     *V.get_or_init(|| {
         std::env::var("TR_DAY")
             .ok()
-            .and_then(|v| v.parse::<f32>().ok())
-            .map(|v| v.clamp(0.0, 1.0))
+            .and_then(|v| parse_day_override(&v))
     })
 }
 
-pin_num! {
-    /// `TR_MOON=<0..7>` pins `Main.moonPhase` (the night light floor follows it).
-    moon_phase,
-    "TR_MOON",
-    u8
+/// Parse `TR_MOON`: only the `Main.moonPhase` domain `0..=7` is accepted
+/// (out-of-range values are rejected, never masked — a13-196).
+fn parse_moon_phase(raw: &str) -> Option<u8> {
+    raw.parse::<u8>().ok().filter(|p| *p <= 7)
+}
+
+/// `TR_MOON=<0..7>` pins `Main.moonPhase` (the night light floor follows it);
+/// values outside `0..=7` are ignored.
+pub(crate) fn moon_phase() -> Option<u8> {
+    static V: OnceLock<Option<u8>> = OnceLock::new();
+    *V.get_or_init(|| {
+        std::env::var("TR_MOON")
+            .ok()
+            .and_then(|v| parse_moon_phase(&v))
+    })
 }
 
 pin_num! {
@@ -1079,12 +1112,15 @@ pin_bool! {
     "TR_NO_WIND"
 }
 
-pin_num! {
-    /// `TR_WIND_FORCE=<speed>`: pins `windSpeedCurrent` (the sway and leaf
-    /// frequency strength).
-    wind_force,
-    "TR_WIND_FORCE",
-    f32
+/// `TR_WIND_FORCE=<speed>`: pins `windSpeedCurrent` (the sway and leaf
+/// frequency strength); non-finite values are rejected (a13-193).
+pub(crate) fn wind_force() -> Option<f32> {
+    static V: OnceLock<Option<f32>> = OnceLock::new();
+    *V.get_or_init(|| {
+        std::env::var("TR_WIND_FORCE")
+            .ok()
+            .and_then(|v| parse_finite_f32(&v))
+    })
 }
 
 /// `TR_HOLD=right,jump`: the deterministic held input pair (presence of the
@@ -1233,11 +1269,15 @@ pin_str! {
     "TR_NPC"
 }
 
-pin_num! {
-    /// `TR_RAIN=<0..1.75>`: the forced rain strength at session start.
-    rain_forced,
-    "TR_RAIN",
-    f32
+/// `TR_RAIN=<0..1.75>`: the forced rain strength at session start;
+/// non-finite values are rejected (a13-193).
+pub(crate) fn rain_forced() -> Option<f32> {
+    static V: OnceLock<Option<f32>> = OnceLock::new();
+    *V.get_or_init(|| {
+        std::env::var("TR_RAIN")
+            .ok()
+            .and_then(|v| parse_finite_f32(&v))
+    })
 }
 
 pin_bool! {
@@ -1264,4 +1304,58 @@ pin_str! {
 /// Keyed at runtime, so it keeps a live read.
 pub(crate) fn fake_count(key: &str) -> usize {
     var_raw(key).and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn c0626_numeric_tr_throw_pin_does_not_also_arm_the_legacy_shuriken() {
+        // c0626 / a13-200: `TR_THROW=<kind>` pins `throw_kind` only; a numeric
+        // value must not also set `dev_throw` (which would spawn a SHURIKEN
+        // beside the pinned projectile, twice for `TR_THROW=3`).
+        assert!(
+            legacy_dev_throw(true, None),
+            "legacy presence-only TR_THROW keeps the shuriken fixture"
+        );
+        assert!(
+            !legacy_dev_throw(true, Some(974)),
+            "numeric pin: only the pinned projectile kind spawns"
+        );
+        assert!(
+            !legacy_dev_throw(true, Some(3)),
+            "TR_THROW=3 spawns the shuriken once, not twice"
+        );
+        assert!(!legacy_dev_throw(false, None), "unset pin is off");
+        assert!(!legacy_dev_throw(false, Some(206)));
+    }
+
+    #[test]
+    fn c0629_float_pins_reject_non_finite_and_day_clamps() {
+        // a13-193: `NaN`/`±inf` are rejected before any clamp can pass them on.
+        assert_eq!(parse_finite_f32("NaN"), None);
+        assert_eq!(parse_finite_f32("inf"), None);
+        assert_eq!(parse_finite_f32("-inf"), None);
+        assert_eq!(parse_finite_f32("1.25"), Some(1.25));
+        assert_eq!(parse_day_override("NaN"), None);
+        assert_eq!(parse_day_override("inf"), None);
+        assert_eq!(parse_day_override("2.5"), Some(1.0));
+        assert_eq!(parse_day_override("-1"), Some(0.0));
+        assert_eq!(parse_day_override("0.25"), Some(0.25));
+        assert_eq!(parse_day_override("abc"), None);
+    }
+
+    #[test]
+    fn c0629_moon_phase_is_range_checked_to_zero_through_seven() {
+        // a13-196: 0..=7 is the whole `Main.moonPhase` domain; 8..=255 are
+        // rejected instead of silently masked (`p & 7`).
+        assert_eq!(parse_moon_phase("0"), Some(0));
+        assert_eq!(parse_moon_phase("7"), Some(7));
+        assert_eq!(parse_moon_phase("8"), None);
+        assert_eq!(parse_moon_phase("255"), None);
+        assert_eq!(parse_moon_phase("256"), None);
+        assert_eq!(parse_moon_phase("-1"), None);
+        assert_eq!(parse_moon_phase("x"), None);
+    }
 }

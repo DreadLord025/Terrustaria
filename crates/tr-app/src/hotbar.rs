@@ -60,6 +60,34 @@ impl SelectionState {
         self.buffered >= 0
     }
 
+    /// The slot C# holds as `selectedItem` AFTER applying buffered/overridden
+    /// and the air-hold fallback, i.e. the input `PickItemSelectionOverride`
+    /// sees (`Player.cs:508-527`: buffered/overridden → `:520-523` air
+    /// fallback → `:524` `PickItemSelectionOverride`, whose
+    /// `PickToolForStrategy` starts from this slot, `:17575`). The caller must
+    /// feed the result to `smart_select_lookup` instead of the pre-update
+    /// `selected`. A carry index the 50-slot `inv` seam cannot index falls to
+    /// `hotbar`, exactly like [`Self::update`]'s clamp.
+    pub(crate) fn candidate_selected(&self, selected: usize, inv: &[ItemSlot; INV]) -> usize {
+        let mut sel = if self.has_buffered_change() {
+            self.buffered as usize
+        } else if self.has_active_override() {
+            self.overridden as usize
+        } else {
+            selected
+        };
+        // `Player.cs:520-523`: an air hold at 10+ falls back to the hotbar slot.
+        if sel >= 10 && (sel >= INV || inv[sel].is_air()) {
+            sel = self.hotbar;
+        }
+        // A carry/out-of-grid index can never be read off `inv`; fall to the
+        // latch (the `update` clamp's pre-override twin).
+        if sel >= INV {
+            sel = self.hotbar;
+        }
+        sel
+    }
+
     /// `Select` (`Player.cs:486-518`), local-player half. Returns whether
     /// the tick cue plays (`SoundEngine.PlaySound(12)`, `:506` — suppressed
     /// when the request lands on the override/buffer slot). The remote
@@ -108,22 +136,11 @@ impl SelectionState {
         }
         let old = selected;
         let had_buffered = self.has_buffered_change();
-        let mut sel = selected;
-        if had_buffered {
-            sel = self.buffered as usize;
-        } else if self.has_active_override() {
-            sel = self.overridden as usize;
-        }
+        // `Player.cs:508-523`: buffered/overridden + the air-hold fallback run
+        // BEFORE `PickItemSelectionOverride` (`:524`).
+        let mut sel = self.candidate_selected(selected, inv);
         self.buffered = -1;
         self.overridden = -1;
-        // `:536-539`: an air hold at 10+ falls back to the hotbar slot.
-        // `sel` may be a coins/ammo carry index (50..57) that this seam
-        // cannot read (`inv` is the 50-slot grid only) — treat it as air so
-        // the fallback always runs and a carry index is never returned to
-        // the unchecked `App.selected` readers.
-        if sel >= 10 && (sel >= INV || inv[sel].is_air()) {
-            sel = self.hotbar;
-        }
         // `:540-543` -> `OverrideSelection` (`:464-484`): the override
         // re-arms `overridden` with the CURRENT selection (post-buffer /
         // post-air-fallback `sel` — the C# reads `this.selected` at this
@@ -819,5 +836,54 @@ mod tests {
         inv[3] = slot(424, 5);
         let c2 = ctx(&w, &inv, &coins, &ammo, (11.0 * 16.0 + 8.0, 10.0 * 16.0 + 8.0), false);
         assert_eq!(smart_select_lookup(&c2, true, 0), Some(3));
+    }
+
+    // ---------------- c0650: candidate slot before the override lookup ----
+
+    #[test]
+    fn c0650_candidate_selected_applies_buffered_and_override_before_the_lookup() {
+        // `Player.cs:508-527`: buffered/overridden and the air-hold fallback
+        // apply BEFORE `PickItemSelectionOverride`; `PickToolForStrategy`
+        // starts from the resulting `selectedItem` (`Player.cs:17575`).
+        let mut inv = [EMPTY_SLOT; INV];
+        inv[5] = slot(8, 10);
+        inv[12] = slot(9, 5);
+        let mut s = SelectionState::new();
+        assert_eq!(s.candidate_selected(3, &inv), 3, "no buffer/override");
+        s.select(0, 5, false);
+        assert_eq!(s.candidate_selected(0, &inv), 5, "buffered replaces the stale live slot");
+        s.overridden = 2;
+        assert_eq!(s.candidate_selected(7, &inv), 5, "buffered beats the override restore");
+        s.buffered = -1;
+        assert_eq!(s.candidate_selected(7, &inv), 2, "override restore applies");
+        // `Player.cs:520-523`: an air hold at 10+ falls back to the hotbar latch.
+        inv[12] = EMPTY_SLOT;
+        s.overridden = -1;
+        s.buffered = 12;
+        s.hotbar = 3;
+        assert_eq!(s.candidate_selected(0, &inv), 3);
+        // A carry index outside the 50-slot grid falls back too.
+        s.buffered = 50;
+        assert_eq!(s.candidate_selected(0, &inv), 3);
+    }
+
+    #[test]
+    fn c0650_smart_select_lookup_reads_the_candidate_as_its_default() {
+        // `SmartSelect_PickToolForStrategy` starts `int result = selectedItem`
+        // (`Player.cs:17575`): with no strategy match the post-buffer/override
+        // candidate itself must come back, not the stale pre-update slot.
+        let mut w = tr_core::World::new("ss".into(), 40, 40);
+        let i = w.index(11, 10);
+        w.tiles[i].liquid = 255; // wet tile, no active tile -> strategy 4
+        let mut inv = [EMPTY_SLOT; INV];
+        inv[5] = slot(1, 1); // pickaxe: matches no strategy-4 torch arm
+        let (coins, ammo) = empty_carry();
+        let c = ctx(&w, &inv, &coins, &ammo, (11.0 * 16.0 + 8.0, 10.0 * 16.0 + 8.0), true);
+        let mut s = SelectionState::new();
+        s.select(0, 5, false);
+        let candidate = s.candidate_selected(0, &inv);
+        assert_eq!(candidate, 5);
+        assert_eq!(smart_select_lookup(&c, true, candidate), Some(5));
+        assert_eq!(smart_select_lookup(&c, true, 0), Some(0), "the stale live slot");
     }
 }
