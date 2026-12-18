@@ -22,9 +22,13 @@
 //! (`:42091-42116`) so the composite-arm / itemRotation / itemLocation
 //! mirror (`:42112-42115`) lands with the facing write; its pulley-2
 //! snap is unreachable (the pulley gate kills the kite first,
-//! `:48435-48438`); `GetArmPosition`'s hand offset
-//! folds to `RotatedRelativePoint(MountedCenter)` (the spear anchor
-//! precedent, `Projectile.cs:45860`); `ApplyBuffTo`'s trap +
+//! `:48435-48438`); the anchor is `player.GetArmPosition()`
+//! (`Player.cs:51298-51318`, 1.4.6.2 — the `OffsetsPlayerOnhand` row, the
+//! 40x56 `bodyFrame` terms, the mount-52 hitbox shift and the mount-54
+//! kite nudge); the wet velocity scale branches on the latched
+//! `shimmer_wet` / `honey_wet` flags (`Projectile.cs:17628-17668`,
+//! 1.4.6.2); the blocked move runs the `BreaksFromToyBreaker` sweep
+//! against tile 740 (`:17922`, 1.4.6.2); `ApplyBuffTo`'s trap +
 //! deadMansSweater halving (`:12393-12396`) is moot (kites are not
 //! traps). The Item192 cue's `Projectile.kiteSoundPitch` static
 //! (`:48505`, `LegacySoundPlayer.cs:628-630`) rides the `wants_sound`
@@ -48,6 +52,66 @@ pub const KITE_KINDS: [u16; 24] = [
     766, 767, 768, 769, 770, 771, 822, 823, 824, 826, 827, 828, 829, 830, 838,
     839, 840, 843, 844, 845, 846, 850, 852, 853,
 ];
+
+/// `Main.OffsetsPlayerOnhand` (`Main.cs:510-531`, 1.4.6.2) — the 20-row
+/// hand offset table `Player.GetArmPosition` reads (`bodyFrame.Y / 56`;
+/// the port's `body_frame` IS the row, the aiStyle-100 precedent).
+const OFFSETS_PLAYER_ONHAND: [(f32, f32); 20] = [
+    (6.0, 19.0), (5.0, 10.0), (12.0, 10.0), (13.0, 17.0), (12.0, 19.0),
+    (5.0, 10.0), (7.0, 17.0), (6.0, 16.0), (6.0, 16.0), (6.0, 16.0),
+    (6.0, 17.0), (7.0, 17.0), (7.0, 17.0), (7.0, 17.0), (8.0, 17.0),
+    (9.0, 16.0), (9.0, 12.0), (8.0, 17.0), (7.0, 17.0), (7.0, 17.0),
+];
+
+/// `ItemID.Sets.IsAKite` (`ItemID.cs:155`, 1.4.6.2) — the 24 kite item ids
+/// the mount-54 `ApplyItemPositionOffsetFromMount` arm checks.
+const IS_A_KITE_ITEMS: [u16; 24] = [
+    4367, 4368, 4369, 4370, 4371, 4379, 4610, 4611, 4612, 4613, 4648, 4649,
+    4650, 4651, 4669, 4670, 4671, 4674, 4675, 4676, 4677, 4681, 4683, 4684,
+];
+
+/// `Player.GetArmPosition` (`Player.cs:51298-51318`, 1.4.6.2) — the kite
+/// anchor (`AI_160_Kites` `:49325`). `bodyFrame` is the 40x56 sheet
+/// (`body_frame` is the `bodyFrame.Y / 56` row) and `gravDir` stays 1 in
+/// the port (the flip at `:51305-51308` never fires). `item_animation` is
+/// the raw `player.itemAnimation > 0` state the mount-54
+/// `ApplyItemPositionOffsetFromMount` (`:52109-52278`) kite arm
+/// (`:52192-52195`) reads.
+fn get_arm_position(pl: &crate::player::Player, item_animation: i32) -> Vec2 {
+    let row = OFFSETS_PLAYER_ONHAND[(pl.body_frame as usize).min(19)];
+    let mut vector = Vec2::new(row.0, row.1) * 2.0;
+    // `:51301-51304` — the facing mirror to `bodyFrame.Width` (40).
+    if pl.facing != 1 {
+        vector.x = 40.0 - vector.x;
+    }
+    // `:51305-51308` — the gravDir flip never fires (gravDir = 1).
+    // `:51309` — the body frame vs hitbox delta (`bodyFrame.Height` = 56).
+    vector -= Vec2::new(40.0 - pl.width, 56.0 - pl.base_height()) / 2.0;
+    // `:51310` — MountedCenter - (width, BaseHeight)/2 + vector.
+    let (mcx, mcy) = pl.mounted_center();
+    let mut pos = Vec2::new(mcx, mcy) - Vec2::new(pl.width, pl.base_height()) / 2.0 + vector;
+    if pl.mount.is_active() && pl.mount.kind() == 52 {
+        // `:51311-51315` — the mount-52 hitbox shift + the (12*dir, -12) nudge.
+        pos.y -= pl.mount.player_offset_hitbox() as f32;
+        pos += Vec2::new(12.0 * pl.facing as f32, -12.0);
+    }
+    // `:51316` — `ApplyItemPositionOffsetFromMount(ref pos)`: only mount 54
+    // shifts the point. A kite item is useStyle 1 / holdStyle 0 / IsAKite,
+    // so it falls to the `:52192-52195` arm: (4, -4) * Directions when the
+    // swing is active (`itemAnimation > 0`; a holdStyle row would also arm
+    // `flag2`).
+    let hold = item_animation <= 0
+        && crate::registry::get(pl.held_item_kind).map_or(0, |d| d.hold_style) > 0;
+    if pl.mount.is_active()
+        && pl.mount.kind() == 54
+        && (item_animation > 0 || hold)
+        && IS_A_KITE_ITEMS.contains(&pl.held_item_kind)
+    {
+        pos += Vec2::new(4.0 * pl.facing as f32, -4.0);
+    }
+    // `:51317` — RotatedRelativePoint(pos).
+    pl.rotated_relative_point(pos, 0)
+}
 
 /// The app-level per-tick reads `AI_160_Kites`/`KiteLogic` take from
 /// `Main.player[owner]`'s item state (the pool cannot borrow the App).
@@ -139,7 +203,8 @@ fn kill(p: &mut Projectile) {
 /// Movement: the arm owns its `HandleMovement` half (the flail
 /// precedent — the slot never integrates twice). The blocked-move
 /// chain EXCLUDES aiStyle 160 (`:18398`), so a kite slides on tiles
-/// (the `TileCollision` axis zeroing) and never dies on contact.
+/// (the `TileCollision` axis zeroing) and never dies on contact except
+/// the `BreaksFromToyBreaker` tile-740 arm (`:17922`, 1.4.6.2).
 pub(crate) fn kite_step(
     p: &mut Projectile,
     world: &World,
@@ -151,20 +216,34 @@ pub(crate) fn kite_step(
     num_updates: i32,
     who_am_i: i32,
 ) {
-    // The C# reads `Main.player[owner]` unconditionally; an unresolved
-    // owner folds the generic owner-inactive kill (`:16782-16785`).
-    // `HandleMovement` still runs after it (`:17015` precedes the
-    // `!active` return `:17027`).
-    let Some(pl) = player else {
+    // `Projectile.cs:49288` (1.4.6.2) — `Player player = Main.player[owner]`.
+    // The pool's `&mut Player` link is the LOCAL player (`app.player`), so it
+    // is the owner's player ONLY for a locally owned slot
+    // (`p.owner == local_owner`). A foreign owner's state lives in
+    // `App::remote_players` and is not threaded here (the out-of-world
+    // guard's BLOCKED-CROSSFILE note in `projectile.rs`), so the owner is
+    // unresolved (the medusa-ray `player.filter` precedent). The local
+    // inventory snapshot `ctx` (`selected_shoot`/`control_use_item`/
+    // `item_animation`) is `Main.player[owner]`'s for the same reason and
+    // is only consulted on the resolved path below.
+    let local = p.owner == local_owner;
+    let owner_pl = player.filter(|_| local);
+    // `:49290` — the life refresh runs for EVERY owner ahead of the kill
+    // gates and ahead of the generic owner-inactive kill (`:16792`, which
+    // in the C# runs AFTER `AI()`). The unresolved-owner kill below thus
+    // latches `kill_time_left = 60` (the C# `Kill_Inner` captures
+    // `timeLeft` after this pin).
+    p.time_left = 60;
+    let Some(pl) = owner_pl else {
+        // Unresolved owner: the generic owner-inactive kill (`:16792`).
+        // `HandleMovement` still runs (`:17015` precedes the `!active`
+        // return `:17027`) — the dying kite integrates one final step.
         kill(p);
         kite_move(p, world, rng, local_owner);
         return;
     };
-    // `:48424-48425` — the held-proj pin + the life refresh (EVERY
-    // sub-step, ahead of the kill gates).
+    // `:49289` — the held-proj pin (the resolved owner's player only).
     pl.held_proj = who_am_i;
-    p.time_left = 60;
-    let local = p.owner == local_owner;
     // `:48426-48446` — the kill gates (the else-if chain all set the
     // same flag — the OR form is equivalent; the distance gate runs
     // only when none fired).
@@ -190,11 +269,11 @@ pub(crate) fn kite_step(
         kite_move(p, world, rng, local_owner);
         return;
     }
-    // `:48452-48459` — the KiteFlyingInfo: BobOffset 0, WindForVisuals,
-    // cloudAlpha, GlobalTimeWrappedHourly, CanReelThroughBlocks true;
-    // the anchor is `player.GetArmPosition()` (the module-doc stand-in).
-    let (mcx, mcy) = pl.mounted_center();
-    let anchor = pl.rotated_relative_point(Vec2::new(mcx, mcy), 0);
+    // `:49317-49325` (1.4.6.2) — the KiteFlyingInfo: BobOffset 0,
+    // WindInWorld, CloudAlpha, GlobalTimeWrappedHourly, CanReelThroughBlocks
+    // true; the anchor is `player.GetArmPosition()` (`:51298-51318`), not
+    // the bare `MountedCenter`.
+    let anchor = get_arm_position(pl, ctx.item_animation);
     kite_logic(p, world, pl, ctx, scene, anchor, rng, local, num_updates);
     // `:48460-48463` — the kite-luck buff gate (runs even on the
     // early-return sub-steps — the C# `return` is KiteLogic's, not
@@ -435,15 +514,19 @@ fn kite_logic(
 /// sub-steps plus a final slope pass (`:17702-17845`), else one pass
 /// (`:17849`). A blocked move — the post-move velocity differs from
 /// `lastVelocity` (`:17896-17899`) OR any slope pass shifted the box or the
-/// velocity (`flag`, `:17485`) — consumes the `Next(3)` cut roll (`:17948`)
-/// — the FIRST `&&` operand, so it is drawn even when the kite's
-/// `damage == -1` skips the cut body. The `Collision.SwitchTiles` pair
+/// velocity (`flag`, `:17485`) — first runs the `BreaksFromToyBreaker`
+/// sweep against `TileID.Sets.BreaksToys` (tile 740) and kills on a changed
+/// result (`Projectile.cs:17922-17925`, 1.4.6.2), then consumes the
+/// `Next(3)` cut roll (`:17964`, 1.4.6.2) — the FIRST `&&` operand, so it
+/// is drawn even when the toy kill just fired or the kite's `damage == -1`
+/// skips the cut body. The `Collision.SwitchTiles` pair
 /// (objType 4: `:17805` per hoik step, `:19883` the tail) parks on the
 /// boulder slot for the world-sim drain (the boulder precedent). The
 /// per-type bounce chain
-/// EXCLUDES aiStyle 160 (`:18398`) — no bounce, no kill. The wet factor
-/// is the centre-cell liquid stand-in (the `flail_wet_factor` idiom,
-/// ANALYSIS).
+/// EXCLUDES aiStyle 160 (`:18398`) — no bounce; the toy-breaker arm is the
+/// only blocked-move kill. The wet velocity scale branches on the latched
+/// `shimmer_wet` / `honey_wet` flags (`:17628-17668`, 1.4.6.2:
+/// 0.375 / 0.25 / 0.5).
 fn kite_move(p: &mut Projectile, world: &World, rng: &mut dyn DropRng, local_owner: u8) {
     let last = p.vel;
     // `:17023-17025` — `oldPosition` latches immediately before
@@ -478,17 +561,18 @@ fn kite_move(p: &mut Projectile, world: &World, rng: &mut dyn DropRng, local_own
                 true,
             );
             p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
-            let cx = (p.pos.x + p.w * 0.5) / 16.0;
-            let cy = (p.pos.y + p.h * 0.5) / 16.0;
-            let f = world
-                .tile(cx as i32, cy as i32)
-                .filter(|t| t.liquid > 0)
-                .map(|t| match t.liquid_kind() {
-                    tr_core::tile::LiquidKind::Shimmer => 0.375,
-                    tr_core::tile::LiquidKind::Honey => 0.25,
-                    _ => 0.5,
-                })
-                .unwrap_or(0.5);
+            // `:17628-17668` (1.4.6.2) — the wet scale branches on the
+            // LATCHED `shimmerWet` / `honeyWet` flags (the projectile_wet
+            // writer): 0.375 / 0.25 / else 0.5. The blocked axes keep the
+            // resolved velocity (`:17633-17640`, `:17647-17654`,
+            // `:17661-17668`).
+            let f = if p.shimmer_wet {
+                0.375
+            } else if p.honey_wet {
+                0.25
+            } else {
+                0.5
+            };
             wet_vel = p.vel * f;
             if p.vel.x != last.x {
                 wet_vel.x = p.vel.x;
@@ -512,7 +596,12 @@ fn kite_move(p: &mut Projectile, world: &World, rng: &mut dyn DropRng, local_own
             {
                 blocked = true;
             }
-            p.pos = Vec2::new(sc.pos[0], sc.pos[1]) + (p.pos - vector);
+            // `:17706-17710` — the box snaps to the slope result; the delta
+            // keeps the position offset. `vector` carries the post-pass box
+            // for the `:17922` toy-breaker sweep.
+            let delta = p.pos - vector;
+            vector = Vec2::new(sc.pos[0], sc.pos[1]);
+            p.pos = vector + delta;
             p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
         } else {
             // `:17702-17710` — the sub-step size: min(colW,colH) clamped
@@ -654,17 +743,40 @@ fn kite_move(p: &mut Projectile, world: &World, rng: &mut dyn DropRng, local_own
                 {
                     blocked = true;
                 }
-                p.pos = Vec2::new(sc.pos[0], sc.pos[1]) + (p.pos - vector);
+                // `:17902-17906` — the box snaps to the slope result; the
+                // delta keeps the position offset. `vector` carries the
+                // post-pass box for the `:17922` toy-breaker sweep.
+                let delta = p.pos - vector;
+                vector = Vec2::new(sc.pos[0], sc.pos[1]);
+                p.pos = vector + delta;
                 p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
             }
         }
     }
     // `:17912-17919` — a changed post-move velocity marks the move blocked;
     // so does any slope pass that shifted the box or the velocity (`flag`,
-    // `:17485`). `:17964` draws the `Next(3)` cut roll on `flag`, and the
-    // roll is the FIRST `&&` operand — consumed regardless of the trailing
-    // owner/damage gates (the cut body stays unported).
+    // `:17485`). `:17922-17925` (1.4.6.2) kills a toy-breaking projectile
+    // whose swept box meets `TileID.Sets.BreaksToys` (`TileID.cs:145` —
+    // tile 740); every kite kind is in `ProjectileID.Sets.BreaksFromToyBreaker`
+    // (`ProjectileID.cs:27`). `:17964` then draws the `Next(3)` cut roll
+    // (the FIRST `&&` operand — consumed even when the toy kill just fired
+    // or the trailing owner/damage gates skip the cut body, which stays
+    // unported).
     if blocked || p.vel != last {
+        if KITE_KINDS.contains(&p.kind) {
+            let toy_hit = crate::collision::any_collision_with_specific_tiles(
+                world,
+                [vector.x, vector.y],
+                [last.x, last.y],
+                col_w,
+                col_h,
+                |kind| kind == 740,
+                false,
+            );
+            if toy_hit != [last.x, last.y] {
+                kill(p);
+            }
+        }
         let _ = rng.next_range(0, 3);
     }
     // `UpdatePosition` (`:20439-20446`): wet integrates the scaled
@@ -1102,5 +1214,208 @@ mod w4_d16_160_tests {
         assert_eq!(pl.held_proj, slot as i32, "the heldProj pin");
         // The reel counter ran on the settled sub-steps: ai[0] 0 → 250.
         assert_eq!(pool.slots()[slot].ai[0], 250.0, "the 250 default string");
+    }
+
+    /// c1942 — owner resolution (`Projectile.cs:49288`, 1.4.6.2): the pool
+    /// threads the LOCAL player only (`app.player`), so it is
+    /// `Main.player[owner]` only when `p.owner == local_owner`. An
+    /// unresolved or foreign owner folds to the generic owner-inactive kill
+    /// (`:16792`), which in the C# runs AFTER `AI()` — the `:49290`
+    /// `timeLeft = 60` pin therefore lands first (the C# `Kill_Inner`
+    /// captures `timeLeft` = 60), and `HandleMovement` still integrates
+    /// that tick (`:17015` precedes `!active` `:17027`).
+    #[test]
+    fn w4_d16_160_owner_resolution_and_unresolved_time_pin() {
+        let w = world();
+        // Unresolved owner (no player link): the timeLeft=60 pin precedes
+        // the kill, so kill_time_left latches 60.
+        let pl = crate::player::Player::spawn(&w);
+        let mut p = kite(&w, &pl);
+        p.time_left = 3600;
+        kite_step(&mut p, &w, None, &ctx(), (0.0, 0.0, 0.0, 0.0), &mut census(), 0, 3, 3);
+        assert!(!p.active, "the unresolved-owner kill");
+        assert_eq!(
+            p.kill_time_left, 60,
+            "the timeLeft=60 pin precedes the kill (`:49290` -> `:16792`)"
+        );
+
+        // A foreign owner (p.owner != local_owner) must NOT read or write
+        // the LOCAL player: heldProj / facing / buffs stay untouched, and
+        // the kite takes the unresolved path (`:16792`).
+        let mut pl2 = crate::player::Player::spawn(&w);
+        pl2.held_proj = -1;
+        pl2.facing = 1;
+        let mut pf = kite(&w, &pl2);
+        pf.owner = 1;
+        pf.time_left = 3600;
+        let before = pf.pos;
+        kite_step(&mut pf, &w, Some(&mut pl2), &ctx(), (0.0, 0.0, 0.0, 0.0), &mut census(), 0, 3, 3);
+        assert!(!pf.active, "the foreign owner folds to the owner-inactive kill");
+        assert_eq!(pf.kill_time_left, 60, "the timeLeft pin runs for every owner");
+        assert_eq!(pl2.held_proj, -1, "no local heldProj write for a foreign kite");
+        assert_eq!(pl2.facing, 1, "no local ChangeDir for a foreign kite");
+        assert!(pl2.buffs.find_buff_index(383).is_none(), "no local buff for a foreign kite");
+        assert_eq!(pf.pos, before, "HandleMovement still runs (zero velocity)");
+
+        // The local owner still resolves: the heldProj pin lands.
+        let mut pl3 = crate::player::Player::spawn(&w);
+        pl3.held_proj = -1;
+        let mut p3 = kite(&w, &pl3);
+        kite_step(&mut p3, &w, Some(&mut pl3), &ctx(), (0.0, 0.0, 0.0, 0.0), &mut census(), 0, 3, 3);
+        assert!(p3.active, "the local kite survives");
+        assert_eq!(pl3.held_proj, 3, "the heldProj pin (who_am_i)");
+    }
+
+    /// c1943 — the anchor is `Player.GetArmPosition()`
+    /// (`Player.cs:51298-51318`, 1.4.6.2), not the bare `MountedCenter`:
+    /// `OffsetsPlayerOnhand[bodyFrame.Y/56] * 2`, the facing mirror to
+    /// `bodyFrame.Width` 40, minus `(40 - width, 56 - BaseHeight)/2`, then
+    /// `MountedCenter - (width, BaseHeight)/2 + vector` through
+    /// `RotatedRelativePoint`. Standing row 0 = (6, 19): 20x42 facing right
+    /// → `MountedCenter + (-8, +10)`, facing left → `(+8, +10)`.
+    #[test]
+    fn w4_d16_160_the_anchor_is_get_arm_position() {
+        let w = world();
+        let mut pl = crate::player::Player::spawn(&w);
+        assert_eq!((pl.width, pl.base_height()), (20.0, 42.0));
+        assert_eq!((pl.body_frame, pl.facing), (0, 1));
+        let (mcx, mcy) = pl.mounted_center();
+        let mc = Vec2::new(mcx, mcy);
+        assert_eq!(
+            get_arm_position(&pl, 0),
+            mc + Vec2::new(-8.0, 10.0),
+            "standing, facing right (`:51300-51310`)"
+        );
+        pl.facing = -1;
+        assert_eq!(
+            get_arm_position(&pl, 0),
+            mc + Vec2::new(8.0, 10.0),
+            "standing, facing left (the `:51303` mirror)"
+        );
+        pl.facing = 1;
+        // Row 3 = (13, 17) → (26, 34) - (10, 7) = (16, 27);
+        // MC - (10, 21) + (16, 27) = MC + (6, 6).
+        pl.body_frame = 3;
+        assert_eq!(
+            get_arm_position(&pl, 0),
+            mc + Vec2::new(6.0, 6.0),
+            "body-frame row 3 (`bodyFrame.Y / 56`)"
+        );
+        pl.body_frame = 0;
+
+        // The reel measures to the arm anchor: a 105-px string exceeds the
+        // 100-px MountedCenter distance but not the ~110.3-px hand-anchor
+        // distance, so the reel fires toward the hand (the old MC anchor
+        // would not reel).
+        let mut p = kite(&w, &pl);
+        p.ai[0] = 105.0;
+        p.local_ai[2] = 105.0;
+        let (pcx, pcy) = pl.center();
+        let anchor = get_arm_position(&pl, 0);
+        let center0 = Vec2::new(pcx, pcy - 100.0);
+        assert_eq!(p.center(), (center0.x, center0.y));
+        assert!(center0.distance(Vec2::new(pcx, pcy)) < 105.0);
+        assert!(center0.distance(anchor) > 105.0, "the arm anchor is past the string");
+        let pos0 = p.pos;
+        kite_step(&mut p, &w, Some(&mut pl), &ctx(), (0.0, 0.0, 0.0, 0.0), &mut census(), 0, 3, 3);
+        assert!(p.active, "a reel (not the full-reel kill)");
+        let (cx, cy) = p.center();
+        let c = Vec2::new(cx, cy);
+        assert!(
+            (c.distance(anchor) - 105.0).abs() < 0.2,
+            "the reel snapped the string to the arm anchor: {}",
+            c.distance(anchor)
+        );
+        assert!(c.y > center0.y + 5.0, "the kite moved toward the hand (+Y)");
+        assert!(c.x < center0.x - 0.3, "the kite moved toward the hand (-X)");
+        assert!(p.pos != pos0);
+    }
+
+    /// c1944 — the wet velocity scale follows the latched `shimmerWet` /
+    /// `honeyWet` flags (`Projectile.cs:17628-17668`, 1.4.6.2): 0.375 /
+    /// 0.25 / else 0.5 — NOT the centre cell's liquid kind.
+    #[test]
+    fn w4_d16_160_the_wet_scale_uses_the_latched_flags() {
+        let mut w = world();
+        let pl = crate::player::Player::spawn(&w);
+        let run = |p: &mut Projectile, w: &World| {
+            let x0 = p.pos.x;
+            let mut rng = census();
+            kite_move(p, w, &mut rng, 0);
+            assert_eq!(rng.ranges, Vec::new(), "the open-air wet move draws nothing");
+            p.pos.x - x0
+        };
+        let base = |w: &World, flags: (bool, bool)| {
+            let mut p = kite(w, &pl);
+            p.pos = Vec2::new(100.0, 40.0);
+            p.vel = Vec2::new(2.0, 0.0);
+            p.wet = true;
+            p.shimmer_wet = flags.0;
+            p.honey_wet = flags.1;
+            p
+        };
+        let mut p = base(&w, (false, false));
+        assert_eq!(run(&mut p, &w), 1.0, "plain 0.5 (`:17660`)");
+        let mut ps = base(&w, (true, false));
+        assert_eq!(run(&mut ps, &w), 0.75, "shimmer 0.375 (`:17632`)");
+        let mut ph = base(&w, (false, true));
+        assert_eq!(run(&mut ph, &w), 0.5, "honey 0.25 (`:17646`)");
+        let mut psh = base(&w, (true, true));
+        assert_eq!(run(&mut psh, &w), 0.75, "shimmer wins over honey (if/else-if)");
+        // The centre-cell probe is gone: a shimmer cell under the centre
+        // with no latched flag keeps the plain 0.5 scale.
+        let (tx, ty) = ((100.0 + 2.0) as i32 / 16, (40.0 + 2.0) as i32 / 16);
+        let i = w.index(tx, ty);
+        w.tiles[i].liquid = 255;
+        w.tiles[i].set_liquid_kind(tr_core::tile::LiquidKind::Shimmer);
+        let mut pc = base(&w, (false, false));
+        assert_eq!(run(&mut pc, &w), 1.0, "the latched flag wins over the cell");
+    }
+
+    /// c1945 — `BreaksFromToyBreaker` (`Projectile.cs:17922-17925`, 1.4.6.2):
+    /// a blocked kite move sweeps the collision box with `lastVelocity`
+    /// against `TileID.Sets.BreaksToys` (tile 740, `TileID.cs:145`; every
+    /// kite kind is in `ProjectileID.Sets.BreaksFromToyBreaker`,
+    /// `ProjectileID.cs:27`); a changed result kills the kite. The `Next(3)`
+    /// cut roll (`:17964`) is still consumed, kill or not.
+    #[test]
+    fn w4_d16_160_the_toy_breaker_kill_on_blocked_move() {
+        let mut w = world();
+        let pl = crate::player::Player::spawn(&w);
+        fn place(w: &mut World, x: i32, y: i32, kind: u16) {
+            let i = w.index(x, y);
+            w.tiles[i] = tr_core::tile::Tile { kind, ..Default::default() };
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        // The 4x4 kite (766, stock collision box) at (27, 100) moving +2 px
+        // into the solid cell (2, 6) [32..48 x 96..112]: TileCollision
+        // resolves the x velocity to 1.0, so `p.vel != last` opens the
+        // blocked arm.
+        let setup = |w: &World| {
+            let mut p = kite(w, &pl);
+            p.pos = Vec2::new(27.0, 100.0);
+            p.vel = Vec2::new(2.0, 0.0);
+            p
+        };
+        // Tile 740 (ToyBreakerBlock, solid): the toy-breaker kill, then the
+        // Next(3) roll is still consumed.
+        place(&mut w, 2, 6, 740);
+        let mut p = setup(&w);
+        let mut rng = census();
+        kite_move(&mut p, &w, &mut rng, 0);
+        assert!(!p.active, "the toy-breaker kill (`:17922`)");
+        assert_eq!(p.time_left, 0, "the kill zeroes the life");
+        assert_eq!(rng.ranges, vec![(0, 3)], "the Next(3) roll (`:17964`)");
+
+        // A plain solid tile blocks the same way without the toy set: the
+        // kite survives, integrates the resolved 1-px move, and still rolls.
+        let mut w2 = world();
+        place(&mut w2, 2, 6, 1);
+        let mut p2 = setup(&w2);
+        let mut rng2 = census();
+        kite_move(&mut p2, &w2, &mut rng2, 0);
+        assert!(p2.active, "a non-toy block does not kill the kite");
+        assert_eq!(p2.pos.x, 28.0, "the resolved 1-px x move");
+        assert_eq!(rng2.ranges, vec![(0, 3)], "the blocked move's Next(3) roll");
     }
 }
