@@ -12,33 +12,33 @@
 //! * `Player.ItemCheck_GetMeleeHitbox` (`Player.cs:45099-45190`) over the
 //!   useStyle-1 `itemLocation` thirds (`Player.cs:50715-50852`) — the catch
 //!   radius is the swung item's frame rectangle, NOT a cursor circle.
-//! * `Player.ItemCheck_CatchCritters` (`Player.cs:44712-44740`) — per-NPC
+//! * `Player.ItemCheck_CatchCritters` (`Player.cs:45170-45203`) — per-NPC
 //!   verdicts in slot order; the plain net burns on lava bait
 //!   (`ItemID.Sets.IsLavaBait`, `ItemID.cs:1306`), the 583/584/585
 //!   firefly family refuses `ai[2] > 1` (a released, still-glowing critter).
-//! * `NPC.CatchNPC` (`NPC.cs:79891-79927`) — the conversion: client `70`,
+//! * `NPC.CatchNPC` (`NPC.cs:80863-80899`) — the conversion: client `70`,
 //!   mystic frog 687 teleport, statue poof, else `Item.NewItem` of
 //!   `NPC.catchItem` at the player's centre under
 //!   `Item.DefaultAssignNewItemsToPlayer` (`Item.cs:49634-49637`,
 //!   `:49753-49765` → `ReserveForLocalPlayer`).
 //! * The `catchItem` rows: `NPC.SetDefaults` (per-type cites at
 //!   [`catch_item`]); the butterfly 356 re-derives it from `ai[2]` every
-//!   AI tick (`NPC.cs:45104-45107`).
-//! * `Main.npcCatchable` (`Main.cs:9326-9418`) — the RELEASE whitelist
+//!   AI tick (`NPC.cs:45658-45661`).
+//! * `Main.npcCatchable` (`Main.cs:9612-9704`) — the RELEASE whitelist
 //!   (distinct from `catchItem > 0`: the bunny variants 303/337/540, the
 //!   walker goldfish 230 and the mystic frog 687 carry a catch item but
 //!   are not release-catchable).
-//! * `Player.ItemCheck_ReleaseCritter` (`Player.cs:44057-44074`) +
-//!   `NPC.ReleaseNPC` (`NPC.cs:80106-80167`) + `NPC.CanReleaseNPCs`
-//!   (`NPC.cs:80070-80104`) — the makeNPC items' LMB use; the consumable
+//! * `Player.ItemCheck_ReleaseCritter` (`Player.cs:44486-44505`) +
+//!   `NPC.ReleaseNPC` (`NPC.cs:81078-81142`) + `NPC.CanReleaseNPCs`
+//!   (`NPC.cs:81042-81076`) — the makeNPC items' LMB use; the consumable
 //!   stack drains on the release tick (`Player.cs:43280-43322`,
 //!   `itemTime == itemTimeMax`).
 //! * `NPC.SubAI_HandleTemporaryCatchableNPCPlayerInvulnerability`
-//!   (`NPC.cs:90534-90556`) + the `SetDefaults` arm (`NPC.cs:17851-17855`):
+//!   (`NPC.cs:91773-91796`) + the `SetDefaults` arm (`NPC.cs:17895-17899`):
 //!   a wild catchable NPC is `friendly` for its first 90 ticks; a released
 //!   or statue-spawned one never is.
 //!
-//! RNG order (the `UpdatePlayers` swap, `Main.cs:17754` — `ItemCheck` runs
+//! RNG order (the `UpdatePlayers` swap, `Main.cs:18034` — `ItemCheck` runs
 //! under it): `ItemCheck_GetMeleeHitboxParticles` (`Player.cs:45048-45097`,
 //! only the 1450 Drill Containment Unit / 3779 Zenith arms — neither is a
 //! net) and `ItemCheck_EmitUseVisuals` (`Player.cs:44754-45046`) consume
@@ -52,7 +52,7 @@
 //! `spawn_item_drop_px` seam keeps its pinned velocity/phase-triplet draw
 //! order, the recorded deviation), then the golden/fireproof tile cut's
 //! `KillTile` draws (the port's `break_tile` seam, its own pinned order).
-//! The release's 148 penguin variant roll (`NPC.cs:80133`, `Next(2)`) draws
+//! The release's 148 penguin variant roll (`NPC.cs:81106`, `Next(2)`) draws
 //! on the same stream. The statue-poof/frog `Utils.PoofOfSmoke` draws
 //! (`Utils.cs:1105-1120`) join it through the g61 module's
 //! `poof_of_smoke` at `Center - (20,20)` (`:80855`/`:80884`) — the
@@ -131,14 +131,14 @@ pub(crate) fn is_bug_net(kind: u16) -> bool {
 }
 
 /// `ItemID.Sets.IsLavaBait` (`ItemID.cs:1306`): the three underworld
-/// critters' items — the plain net burns on them (`Player.cs:44721-44727`).
+/// critters' items — the plain net burns on them (`Player.cs:45184-45190`).
 pub(crate) fn is_lava_bait(item: i32) -> bool {
     matches!(item, 4845 | 4847 | 4849)
 }
 
 /// `NPC.catchItem` — the `SetDefaults` rows, verbatim. 0 = not catchable
-/// (the `SetDefaults` reset, `NPC.cs:8446`). The butterfly 356 row reads
-/// `ai[2]` (the colour style): `NPC.cs:45104-45107` re-derives
+/// (the `SetDefaults` reset, `NPC.cs:8486`). The butterfly 356 row reads
+/// `ai[2]` (the colour style): `NPC.cs:45658-45661` re-derives
 /// `(short)(1994f + ai[2] - 1f)` every AI tick, so the catch converts the
 /// LIVE style, not the spawn default.
 pub(crate) fn catch_item(npc_type: i32, ai2: f32) -> i32 {
@@ -148,16 +148,16 @@ pub(crate) fn catch_item(npc_type: i32, ai2: f32) -> i32 {
         46 | 303 | 337 | 540 => 2019,
         55 => 261,   // Goldfish (`NPC.cs:9460-9473`)
         230 => 261,  // the walker goldfish (`NPC.cs:11977`)
-        74 => 2015,  // Bird (`NPC.cs:9760`)
-        297 => 2016, // Blue Jay (`NPC.cs:9764`)
-        298 => 2017, // Cardinal (`NPC.cs:9768`)
+        74 => 2015,  // Bird (`NPC.cs:9800`)
+        297 => 2016, // Blue Jay (`NPC.cs:9804`)
+        298 => 2017, // Cardinal (`NPC.cs:9808`)
         299 => 2018, // Squirrel (`NPC.cs:12874`)
         300 => 2003, // Bunny (the `NPC.cs:12887` row)
         148 | 149 => 2205, // Penguin pair (`NPC.cs:10871`/`:10883`)
         355 => 1992, // Firefly (`NPC.cs:13529`)
-        // Butterfly (`NPC.cs:13543` + the per-tick `:45106` re-derive).
+        // Butterfly (`NPC.cs:13583` + the per-tick `:45660` re-derive).
         356 => 1994 + ai2 as i32 - 1,
-        357 => 2002, // Worm (`NPC.cs:13556`)
+        357 => 2002, // Worm (`NPC.cs:13596`)
         358 => 2004, // Lightning Bug (`NPC.cs:13571`)
         359 => 2006, // Snail (`NPC.cs:13585`)
         360 => 2007, // (`NPC.cs:13599`)
@@ -166,15 +166,15 @@ pub(crate) fn catch_item(npc_type: i32, ai2: f32) -> i32 {
         364 | 365 => 2123, // (`NPC.cs:13647`/`:13659`)
         // Scorpion pair (`NPC.cs:13671`): `2156 + type - 366`.
         366 | 367 => 2156 + npc_type - 366,
-        374 | 375 => 2673, // (`NPC.cs:13773`/`:13792`)
+        374 | 375 => 2673, // (`NPC.cs:13813`/`:13832`)
         377 => 2740,       // (`NPC.cs:13822`)
-        // The gold critter row 442..448 (`NPC.cs:14258-14343`).
+        // The gold critter row 442..448 (`NPC.cs:14298-14383`).
         442..=448 => 2889 + npc_type - 442,
-        // Grubby/Sluggy/Buggy 484..487 (`NPC.cs:14587`): `3191 + type - 484`.
+        // Grubby/Sluggy/Buggy 484..487 (`NPC.cs:14627`): `3191 + type - 484`.
         484..=487 => 3191 + npc_type - 484,
         538 => 3563, // (`NPC.cs:15883`)
         539 => 3564, // (`NPC.cs:15895`)
-        // The 583/584/585 firefly family (`NPC.cs:16583-16607`).
+        // The 583/584/585 firefly family (`NPC.cs:16623-16647`).
         583 => 4068,
         584 => 4069,
         585 => 4070,
@@ -184,11 +184,11 @@ pub(crate) fn catch_item(npc_type: i32, ai2: f32) -> i32 {
         602 | 603 => 4359, // (`NPC.cs:16749`/`:16761`)
         // 604/605 (`NPC.cs:16779`): `type - 604 + 4361`.
         604 | 605 => npc_type - 604 + 4361,
-        606 => 4363, // (`NPC.cs:16792`)
+        606 => 4363, // (`NPC.cs:16834`)
         607 => 4373, // (`NPC.cs:16807`)
         608 | 609 => 4374, // (`NPC.cs:16819`/`:16831`)
         610 => 4375,       // (`NPC.cs:16844`)
-        611 => 4395,       // Owl (`NPC.cs:16857`)
+        611 => 4395,       // Owl (`NPC.cs:16899`)
         // 612/613 (`NPC.cs:16875`): `type - 612 + 4418`.
         612 | 613 => npc_type - 612 + 4418,
         614 => 1338, // Explosive Bunny (`NPC.cs:16890`)
@@ -205,11 +205,11 @@ pub(crate) fn catch_item(npc_type: i32, ai2: f32) -> i32 {
         655 => 4849, // (`NPC.cs:17293`) — lava bait
         661 => 4961, // (`NPC.cs:17364`)
         669 => 5132, // (`NPC.cs:17479`)
-        671 => 5212, // (`NPC.cs:17507`)
-        672 => 5300, // (`NPC.cs:17521`)
-        673 => 5311, // (`NPC.cs:17535`)
-        674 => 5312, // (`NPC.cs:17549`)
-        675 => 5313, // (`NPC.cs:17563`)
+        671 => 5212, // (`NPC.cs:17551`)
+        672 => 5300, // (`NPC.cs:17565`)
+        673 => 5311, // (`NPC.cs:17579`)
+        674 => 5312, // (`NPC.cs:17593`)
+        675 => 5313, // (`NPC.cs:17607`)
         677 => 5350, // (`NPC.cs:17591`)
         687 => 2121, // Mystic Frog (`NPC.cs:17651`)
         688 => 5511, // (`NPC.cs:17665`)
@@ -217,10 +217,10 @@ pub(crate) fn catch_item(npc_type: i32, ai2: f32) -> i32 {
     }
 }
 
-/// `Main.npcCatchable` (`Main.cs:9326-9418`) — the release whitelist.
+/// `Main.npcCatchable` (`Main.cs:9612-9704`) — the release whitelist.
 /// NOTE the asymmetry with [`catch_item`]: 303/337/540/230/687 carry a
 /// catch item but are NOT in this set (the C# lists every id explicitly;
-/// the 442..=448 loop is `:9415-9418`).
+/// the 442..=448 loop is `:9701-9704`).
 pub(crate) fn npc_catchable(npc_type: i32) -> bool {
     matches!(
         npc_type,
@@ -427,19 +427,19 @@ pub(crate) fn net_swing_rect(
 }
 
 /// One NPC's verdict inside `ItemCheck_CatchCritters`
-/// (`Player.cs:44712-44740`), in the C#'s branch order. The caller has
+/// (`Player.cs:45170-45203`), in the C#'s branch order. The caller has
 /// already filtered `active && catchItem > 0 && rect.Intersects`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CatchVerdict {
     /// The plain net on lava bait: `Hurt(ByNPC, 1, dir)` then buff 24/300
-    /// when the hit lands and the player lives (`Player.cs:44721-44727`).
+    /// when the hit lands and the player lives (`Player.cs:45184-45190`).
     /// `hit_dir` is `(npc.Center.X < player.Center.X) ? 1 : -1`; `npc_kind`
     /// is the `ByNPC` source the shimmer gate (`Player.cs:38764`) reads.
     LavaHurt { hit_dir: i32, npc_kind: i32 },
-    /// `NPC.CatchNPC(i)` (`Player.cs:44732`/`:44737`).
+    /// `NPC.CatchNPC(i)` (`Player.cs:45195`/`:45200`).
     Catch,
     /// The 583/584/585 family with `ai[2] > 1` — a released, still-glowing
-    /// critter refuses the net (`Player.cs:44728-44734`).
+    /// critter refuses the net (`Player.cs:45191-45197`).
     Skip,
 }
 
@@ -451,7 +451,7 @@ pub(crate) fn catch_verdict(
     npc_cx: f32,
     player_cx: f32,
 ) -> CatchVerdict {
-    // `:44714` — the golden/fireproof flag.
+    // `:45172` — the golden/fireproof flag.
     let lavaproof = net_kind == 3183 || net_kind == 4821;
     if !lavaproof && is_lava_bait(catch_item_id) {
         CatchVerdict::LavaHurt {
@@ -459,7 +459,7 @@ pub(crate) fn catch_verdict(
             npc_kind: npc_type,
         }
     } else if npc_type == 585 || npc_type == 583 || npc_type == 584 {
-        // `:44730` — `ai[2] <= 1f` catches, else nothing.
+        // `:45193` — `ai[2] <= 1f` catches, else nothing.
         if ai2 <= 1.0 {
             CatchVerdict::Catch
         } else {
@@ -470,25 +470,25 @@ pub(crate) fn catch_verdict(
     }
 }
 
-/// `NPC.CatchNPC`'s branch decision (`NPC.cs:79891-79927`), free of the
+/// `NPC.CatchNPC`'s branch decision (`NPC.cs:80863-80899`), free of the
 /// world so the order is unit-testable. `net_mode`: 0 SP, 1 client, 2 host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CatchOutcome {
-    /// `!active || catchItem <= 0` (`NPC.cs:79893-79896`).
+    /// `!active || catchItem <= 0` (`NPC.cs:80865-80868`).
     Nothing,
-    /// `netMode == 1`: deactivate + `70` (`NPC.cs:79901-79905`) — the
+    /// `netMode == 1`: deactivate + `70` (`NPC.cs:80873-80877`) — the
     /// client spawns no item; the host's `CatchNPC(i, who)` converts.
     ClientSend,
-    /// Type 687: `TryTeleportingCaughtMysticFrog` (`NPC.cs:79906-79909`,
-    /// `:79864-79889`) — teleport on a found spot, else the statue-style
+    /// Type 687: `TryTeleportingCaughtMysticFrog` (`NPC.cs:80878-80881`,
+    /// `:80836-80861`) — teleport on a found spot, else the statue-style
     /// poof. The port has no kind 687 (roster gap), so this arm is coded
     /// for parity and unreachable today.
     MysticFrog,
     /// `SpawnedFromStatue`: poof + deactivate, NO item
-    /// (`NPC.cs:79910-79917`).
+    /// (`NPC.cs:80882-80889`).
     StatuePoof,
     /// The conversion: `Item.NewItem(catchItem)` at the player's centre
-    /// under `DefaultAssignNewItemsToPlayer(who)` (`NPC.cs:79918-79926`).
+    /// under `DefaultAssignNewItemsToPlayer(who)` (`NPC.cs:80890-80898`).
     Convert,
 }
 
@@ -514,7 +514,7 @@ pub(crate) fn catch_outcome(
     CatchOutcome::Convert
 }
 
-/// `NPC.CanReleaseNPCs` (`NPC.cs:80070-80104`): the 0.7 (client) / 0.75
+/// `NPC.CanReleaseNPCs` (`NPC.cs:81042-81076`): the 0.7 (client) / 0.75
 /// (SP/host) population fraction, the per-player share
 /// `(int)(maxNPCs * num / activePlayers)`, and the two strict `<` gates.
 /// `Main.maxNPCs = 200` (`InitData.cs:9`).
@@ -528,14 +528,14 @@ pub(crate) fn can_release_npcs(
     if net_mode != 1 {
         num += 0.05;
     }
-    // `:80098` — the integer truncation of the per-player share.
+    // `:81070` — the integer truncation of the per-player share.
     let per_player = (200.0 * num / active_players.max(1) as f32) as i32;
     (live_npcs as f32) < 200.0 * num && owned_by_who < per_player
 }
 
-/// `NPC.ReleaseNPC`'s spawn-type roll (`NPC.cs:80115-80164`): the switch
+/// `NPC.ReleaseNPC`'s spawn-type roll (`NPC.cs:81087-81139`): the switch
 /// over the released type. Returns the type to spawn (the 148 penguin
-/// variant draws ONE `Next(2)` — `NPC.cs:80133`) and the post-spawn writes
+/// variant draws ONE `Next(2)` — `NPC.cs:81106`) and the post-spawn writes
 /// the caller applies. Free of the world; the RNG comes in for the 148 arm.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ReleasePlan {
@@ -544,17 +544,17 @@ pub(crate) struct ReleasePlan {
     /// `NPC.cs:81080-81085`) lives in `release_npc_impl`; `-1` never
     /// reaches this field.
     pub spawn_type: i32,
-    /// `ai[2]` write: the 583/584/585 family sets 2 (`NPC.cs:80122`), the
-    /// butterfly 356 sets the item's `placeStyle` (`:80129`).
+    /// `ai[2]` write: the 583/584/585 family sets 2 (`NPC.cs:81094`), the
+    /// butterfly 356 sets the item's `placeStyle` (`:81101`).
     pub ai2: Option<f32>,
     /// The 583/584/585 family runs `TargetClosest()` then `ai[3] = 0`
-    /// (`NPC.cs:80123-80124`).
+    /// (`NPC.cs:81095-81096`).
     pub target_closest: bool,
-    /// The 614 explosive bunny's direction override (`NPC.cs:80140-80156`):
+    /// The 614 explosive bunny's direction override (`NPC.cs:81115-81131`):
     /// `Some(dir)` writes direction + spriteDirection.
     pub direction: Option<i32>,
     /// 614 with `Style > 2`: `SpawnedFromStatue` + `CanBeReplacedByOtherNPCs`
-    /// (`NPC.cs:80141-80146`).
+    /// (`NPC.cs:81116-81121`).
     pub statue_form: bool,
 }
 
@@ -569,7 +569,7 @@ pub(crate) fn release_plan(
 
 /// `ReleaseNPC`'s switch with the 148 variant already resolved by the
 /// caller (the shimmer path pre-draws `Next(2)` on its own stream): the
-/// 148 arm keeps the resolved type and draws nothing (`NPC.cs:80132-80135`).
+/// 148 arm keeps the resolved type and draws nothing (`NPC.cs:81104-81110`).
 fn release_plan_resolved(npc_type: i32, style: i32, player_dir: i32) -> ReleasePlan {
     release_plan_core(npc_type, style, player_dir, None)
 }
@@ -589,23 +589,23 @@ fn release_plan_core(
     };
     match npc_type {
         583 | 584 | 585 => {
-            // `NPC.cs:80117-80126`.
+            // `NPC.cs:81089-81098`.
             plan.ai2 = Some(2.0);
             plan.target_closest = true;
         }
         356 => {
-            // `NPC.cs:80127-80131` — the butterfly keeps the item's colour.
+            // `NPC.cs:81099-81103` — the butterfly keeps the item's colour.
             plan.ai2 = Some(style as f32);
         }
         148 => {
-            // `NPC.cs:80132-80135` — `Type + Main.rand.Next(2)`. The
+            // `NPC.cs:81104-81110` — `Type + Main.rand.Next(2)`. The
             // resolved entry point has already drawn the roll.
             if let Some(rng) = rng {
                 plan.spawn_type = npc_type + rng.next_range(0, 2);
             }
         }
         614 => {
-            // `NPC.cs:80136-80159`.
+            // `NPC.cs:81111-81134`.
             let mut style = style;
             let mut dir = player_dir;
             if style > 2 {
@@ -620,13 +620,13 @@ fn release_plan_core(
             }
             plan.direction = Some(dir);
         }
-        _ => {} // `NPC.cs:80160-80163` — the default arm: spawn + owner only.
+        _ => {} // `NPC.cs:81135-81138` — the default arm: spawn + owner only.
     }
     plan
 }
 
 /// `Player.ItemCheck_ReleaseCritter`'s position decision
-/// (`Player.cs:44057-44074`): the explosive bunny 614 releases at the
+/// (`Player.cs:44486-44505`): the explosive bunny 614 releases at the
 /// player's `(Center.X, Bottom.Y)` with NO reach/solid gate; every other
 /// makeNPC item needs the tile-interaction reach AND a non-solid cursor
 /// cell, and releases at the truncated mouse world point.
@@ -744,7 +744,7 @@ pub(crate) fn update_bug_net(app: &mut App) -> bool {
         actions.push((i, catch_verdict(held.kind, ci, ty, n.ai[2], ncx, pcx)));
     }
     // Apply in slot order. Removals collect indices; the item spawns ride
-    // the `UpdatePlayers` stream (`Main.cs:17754`).
+    // the `UpdatePlayers` stream (`Main.cs:18034`).
     let mut removed: Vec<usize> = Vec::new();
     for (i, verdict) in actions {
         match verdict {
@@ -790,9 +790,9 @@ pub(crate) fn update_bug_net(app: &mut App) -> bool {
                 }
             }
             CatchVerdict::Catch => {
-                // `NPC.CatchNPC(i)` (`Player.cs:44732`/`:44737`) — the
+                // `NPC.CatchNPC(i)` (`Player.cs:45195`/`:45200`) — the
                 // local player is the catcher (`who = Main.myPlayer`,
-                // `NPC.cs:79897-79900`).
+                // `NPC.cs:80869-80872`).
                 if catch_npc(app, i, app.local_id as u8) {
                     removed.push(i);
                 }
@@ -826,7 +826,7 @@ fn poof_of_smoke_packet(poof_at: Vec2) -> crate::net::PoofOfSmoke {
     }
 }
 
-/// `NPC.CatchNPC(i, who)` (`NPC.cs:79891-79927`) — the conversion itself,
+/// `NPC.CatchNPC(i, who)` (`NPC.cs:80863-80899`) — the conversion itself,
 /// shared by the local swing pass and the host's `70` handler
 /// (`MessageBuffer.cs:3102-3110`). Returns `true` when the NPC
 /// deactivates (the caller's Vec compaction / the host's slot removal).
@@ -850,19 +850,19 @@ pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
     match outcome {
         CatchOutcome::Nothing => false,
         CatchOutcome::ClientSend => {
-            // `NPC.cs:79901-79905`: deactivate locally + `70`.
+            // `NPC.cs:80873-80877`: deactivate locally + `70`.
             app.send_catch_npc(i);
             true
         }
         CatchOutcome::MysticFrog | CatchOutcome::StatuePoof => {
-            // `NPC.cs:79906-79917`: the frog teleports when a spot is
+            // `NPC.cs:80878-80889`: the frog teleports when a spot is
             // found (`AI_AttemptToFindTeleportSpot` is unported — kind
             // 687 has no roster row), else both arms poof + deactivate
             // with NO item. W4-g61 wiring: the `Utils.PoofOfSmoke`
             // visuals (`Utils.cs:1105-1120`) drain through the g61
             // module at `Center - (20,20)` (`:80855`/`:80884`) on the
             // `UpdatePlayers` stream — the catch runs inside
-            // `Player.ItemCheck` under the `Main.cs:17754` swap (the
+            // `Player.ItemCheck` under the `Main.cs:18034` swap (the
             // Convert arm's item spawn rides the same stream). The
             // `23` despawn rides the net cadence's gone-diff; the host
             // broadcasts the `106` smoke poof below (c0522, `NPC.cs:80888`).
@@ -893,7 +893,7 @@ pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
             true
         }
         CatchOutcome::Convert => {
-            // `NPC.cs:79918-79926`: `Item.NewItem` of `catchItem` at
+            // `NPC.cs:80890-80898`: `Item.NewItem` of `catchItem` at
             // `(int)player[who].Center.X/Y` under
             // `DefaultAssignNewItemsToPlayer(who)` (`Item.cs:49753-49765`
             // → `ReserveForLocalPlayer`). The port's `Item.NewItem` seam
@@ -1221,7 +1221,7 @@ fn solid_tile(world: &tr_core::World, x: i32, y: i32) -> bool {
         && !t.inactive()
 }
 
-/// `NPC.ReleaseNPC`'s host/SP body (`NPC.cs:80113-80165`): the catchable
+/// `NPC.ReleaseNPC`'s host/SP body (`NPC.cs:81078-81142`): the catchable
 /// gate, the switch's spawn + writes, `releaseOwner`. The port's roster
 /// gap: a type with no `NpcKind` spawns nothing (the
 /// `spawn_shimmer_release` precedent) — the use accounting still ran.
@@ -1234,7 +1234,7 @@ pub(crate) fn release_npc(app: &mut App, x: i32, y: i32, ty: i32, style: i32, wh
 /// `NPC.ReleaseNPC`'s host/SP body for a type whose 148 variant roll was
 /// already drawn by the caller (the shimmer release's `UpdateItems`
 /// pre-draw, `world_sim/npcs.rs`): identical to [`release_npc`] except
-/// the `release_plan` 148 arm does not draw again (`NPC.cs:80132-80135`).
+/// the `release_plan` 148 arm does not draw again (`NPC.cs:81104-81110`).
 pub(crate) fn release_npc_resolved(
     app: &mut App,
     x: i32,
@@ -1255,7 +1255,7 @@ fn release_npc_impl(
     who: u8,
     already_resolved: bool,
 ) {
-    // `NPC.cs:80113` — `Type >= 0 && Type < NPCID.Count &&
+    // `NPC.cs:81085` — `Type >= 0 && Type < NPCID.Count &&
     // (npcCatchable[Type] || who == Main.myPlayer)`: the local player
     // bypasses the whitelist in SP/host-local use; a REMOTE release
     // (the `71` handler) must pass it. `NPCID.Count = 697`
@@ -1277,7 +1277,7 @@ fn release_npc_impl(
     if !can_release_npcs(net_mode, live, owned, active_players) {
         return;
     }
-    // `NPC.cs:80140` reads `Main.player[who].direction` — the local
+    // `NPC.cs:81115` reads `Main.player[who].direction` — the local
     // player on the SP/host-local path, the net-synced peer on `71`.
     let player_dir = if who == app.local_id as u8 {
         app.player.as_ref().map_or(1, |p| p.facing)
@@ -1346,8 +1346,8 @@ fn release_npc_impl(
         npc.ai[2] = ai2;
     }
     if plan.target_closest {
-        // `NPC.cs:80123-80124`: TargetClosest() then ai[3] = 0. The
-        // 583/584/585 family's aiStyle is 112 (`NPC.cs:16587`); the
+        // `NPC.cs:81095-81096`: TargetClosest() then ai[3] = 0. The
+        // 583/584/585 family's aiStyle is 112 (`NPC.cs:16627`); the
         // ticker is the port's 0 stand-in (the zombie convention).
         // `TargetClosest` scans every `Main.player` slot
         // (`NPC.cs:77652-77664`): the local player plus each synced peer
@@ -1406,7 +1406,7 @@ fn release_npc_impl(
 }
 
 /// `NPC.SubAI_HandleTemporaryCatchableNPCPlayerInvulnerability`
-/// (`NPC.cs:90534-90556`), called from `UpdateNPC` (`NPC.cs:90424`): the
+/// (`NPC.cs:91773-91796`), called from `UpdateNPC` (`NPC.cs:91658`): the
 /// 90-tick wild-critter friendly window, zeroed for released/statue
 /// spawns. The port runs it as a per-tick pass over the catchable kinds.
 pub(crate) fn tick_catchable_immunity(n: &mut Npc) {
@@ -1466,7 +1466,7 @@ mod tests {
         assert_eq!(catch_item(540, 0.0), 2019);
         assert_eq!(catch_item(55, 0.0), 261); // NPC.cs:9472
         assert_eq!(catch_item(230, 0.0), 261); // NPC.cs:11977
-        assert_eq!(catch_item(74, 0.0), 2015); // NPC.cs:9760
+        assert_eq!(catch_item(74, 0.0), 2015); // NPC.cs:9800
         assert_eq!(catch_item(297, 0.0), 2016);
         assert_eq!(catch_item(298, 0.0), 2017);
         assert_eq!(catch_item(299, 0.0), 2018); // NPC.cs:12874
@@ -1474,7 +1474,7 @@ mod tests {
         assert_eq!(catch_item(148, 0.0), 2205); // NPC.cs:10871
         assert_eq!(catch_item(149, 0.0), 2205);
         assert_eq!(catch_item(355, 0.0), 1992); // NPC.cs:13529
-        assert_eq!(catch_item(357, 0.0), 2002); // NPC.cs:13556
+        assert_eq!(catch_item(357, 0.0), 2002); // NPC.cs:13596
         assert_eq!(catch_item(358, 0.0), 2004);
         assert_eq!(catch_item(359, 0.0), 2006);
         assert_eq!(catch_item(360, 0.0), 2007);
@@ -1521,10 +1521,10 @@ mod tests {
         assert_eq!(catch_item(688, 0.0), 5511);
         // The range rows.
         for t in 442..=448 {
-            assert_eq!(catch_item(t, 0.0), 2889 + t - 442); // NPC.cs:14258-14343
+            assert_eq!(catch_item(t, 0.0), 2889 + t - 442); // NPC.cs:14298-14383
         }
         for t in 484..=487 {
-            assert_eq!(catch_item(t, 0.0), 3191 + t - 484); // NPC.cs:14587
+            assert_eq!(catch_item(t, 0.0), 3191 + t - 484); // NPC.cs:14627
         }
         for t in 595..=601 {
             assert_eq!(catch_item(t, 0.0), t - 595 + 4334); // NPC.cs:16737
@@ -1541,7 +1541,7 @@ mod tests {
         for t in 646..=652 {
             assert_eq!(catch_item(t, 0.0), 4838 + t - 646); // NPC.cs:17248
         }
-        // The butterfly's live-style re-derive (NPC.cs:45106).
+        // The butterfly's live-style re-derive (NPC.cs:45660).
         assert_eq!(catch_item(356, 1.0), 1994);
         assert_eq!(catch_item(356, 8.0), 2001);
         // A non-catchable kind converts to nothing.
@@ -1551,7 +1551,7 @@ mod tests {
 
     #[test]
     fn s1_p_i36_the_release_whitelist_is_not_the_catch_list() {
-        // Main.cs:9330-9418 — the catchItem carriers OUTSIDE npcCatchable.
+        // Main.cs:9616-9704 — the catchItem carriers OUTSIDE npcCatchable.
         for t in [303, 337, 540, 230, 687] {
             assert!(catch_item(t, 0.0) > 0, "{t} carries a catch item");
             assert!(!npc_catchable(t), "{t} is NOT release-catchable");
@@ -1561,10 +1561,10 @@ mod tests {
             assert!(npc_catchable(t), "{t} is release-catchable");
         }
         for t in 442..=448 {
-            assert!(npc_catchable(t)); // Main.cs:9415-9418
+            assert!(npc_catchable(t)); // Main.cs:9701-9704
         }
         for t in 639..=655 {
-            assert!(npc_catchable(t)); // Main.cs:9394-9410
+            assert!(npc_catchable(t)); // Main.cs:9680-9696
         }
         assert!(!npc_catchable(22));
         assert!(!npc_catchable(1));
@@ -1574,9 +1574,9 @@ mod tests {
     /// the two C# catch surfaces. `NPC.SetDefaults`' `catchItem` rows:
     /// ONLY the GoldGoldfish 592 (`NPC.cs:16691` → 4274), the Pupfish 607
     /// (`:16807` → 4373) and the Pufferfish 688 (`:17665` → 5511) carry
-    /// one; the Dolphin 615 (`:16892-16904`) and the Orca 692
-    /// (`:17709-17722`) write NO catchItem row (the `:8446` reset's 0),
-    /// and neither is in `Main.npcCatchable` (`Main.cs:9326-9418` — the
+    /// one; the Dolphin 615 (`:16935-16947`) and the Orca 692
+    /// (`:17753-17766`) write NO catchItem row (the `:8486` reset's 0),
+    /// and neither is in `Main.npcCatchable` (`Main.cs:9612-9704` — the
     /// list jumps 614 → 616, and 692 never appears). The five enemies
     /// (57/157/241/465) carry none either. The fishing side never spawns
     /// them: `FishingCheck_RollEnemySpawns` (`Projectile.cs:20804-20835`)
@@ -1603,7 +1603,7 @@ mod tests {
         // The release round-trip: the three critters' kinds resolve
         // through the bestiary net ids (the W4-c4 entries), so
         // `release_npc`'s roster gap no longer eats them; the release
-        // plan is the default arm (spawn + owner only, `NPC.cs:80160`).
+        // plan is the default arm (spawn + owner only, `NPC.cs:81135`).
         let mut rng = UnifiedRandom::new(3);
         for t in [592, 607, 688] {
             let plan = release_plan(t, 0, 1, &mut rng);
@@ -1642,7 +1642,7 @@ mod tests {
         assert!(!is_lava_bait(4068));
     }
 
-    // ---- The catch verdicts (Player.cs:44712-44740) ----
+    // ---- The catch verdicts (Player.cs:45170-45203) ----
 
     #[test]
     fn s1_p_i36_the_plain_net_burns_on_lava_bait() {
@@ -1670,7 +1670,7 @@ mod tests {
 
     #[test]
     fn s1_p_i36_the_firefly_family_refuses_a_glowing_release() {
-        // Player.cs:44728-44734 — 583/584/585 with ai[2] > 1 skip.
+        // Player.cs:45191-45197 — 583/584/585 with ai[2] > 1 skip.
         for t in [583, 584, 585] {
             assert_eq!(catch_verdict(1991, 4068, t, 0.0, 0.0, 0.0), CatchVerdict::Catch);
             assert_eq!(catch_verdict(1991, 4068, t, 1.0, 0.0, 0.0), CatchVerdict::Catch);
@@ -1682,7 +1682,7 @@ mod tests {
 
     #[test]
     fn s1_p_i36_the_catch_outcome_order_matches_catch_npc() {
-        // NPC.cs:79891-79927 — the branch order: inactive → client →
+        // NPC.cs:80863-80899 — the branch order: inactive → client →
         // frog → statue → convert.
         assert_eq!(catch_outcome(0, false, 2015, 74, false), CatchOutcome::Nothing);
         assert_eq!(catch_outcome(0, true, 0, 74, false), CatchOutcome::Nothing);
@@ -1755,7 +1755,7 @@ mod tests {
         assert_eq!((x, y, w, h), (956, 1952, 80, 58));
     }
 
-    // ---- CanReleaseNPCs (NPC.cs:80070-80104) ----
+    // ---- CanReleaseNPCs (NPC.cs:81042-81076) ----
 
     #[test]
     fn s1_p_i36_the_release_budget_gates() {
@@ -1772,7 +1772,7 @@ mod tests {
         assert!(!can_release_npcs(0, 10, 75, 2));
     }
 
-    // ---- ReleaseNPC's switch (NPC.cs:80115-80164) ----
+    // ---- ReleaseNPC's switch (NPC.cs:81087-81139) ----
 
     #[test]
     fn s1_p_i36_the_firefly_release_glows_and_targets() {
@@ -1780,8 +1780,8 @@ mod tests {
         for t in [583, 584, 585] {
             let plan = release_plan(t, 0, 1, &mut rng);
             assert_eq!(plan.spawn_type, t);
-            assert_eq!(plan.ai2, Some(2.0)); // NPC.cs:80122
-            assert!(plan.target_closest); // NPC.cs:80123
+            assert_eq!(plan.ai2, Some(2.0)); // NPC.cs:81094
+            assert!(plan.target_closest); // NPC.cs:81095
         }
     }
 
@@ -1789,16 +1789,16 @@ mod tests {
     fn s1_p_i36_the_butterfly_release_keeps_its_colour() {
         let mut rng = UnifiedRandom::new(1);
         let plan = release_plan(356, 5, 1, &mut rng);
-        assert_eq!(plan.ai2, Some(5.0)); // NPC.cs:80129 — the placeStyle
+        assert_eq!(plan.ai2, Some(5.0)); // NPC.cs:81101 — the placeStyle
         assert!(!plan.target_closest);
         // And the released style converts back to the same item
-        // (NPC.cs:45106): 1994 + 5 - 1 = 1998.
+        // (NPC.cs:45660): 1994 + 5 - 1 = 1998.
         assert_eq!(catch_item(356, 5.0), 1998);
     }
 
     #[test]
     fn s1_p_i36_the_penguin_release_draws_one_next2() {
-        // NPC.cs:80133 — `Type + Main.rand.Next(2)`: exactly one draw.
+        // NPC.cs:81106 — `Type + Main.rand.Next(2)`: exactly one draw.
         let mut rng = UnifiedRandom::new(7);
         let witness = rng.clone();
         let plan = release_plan(148, 0, 1, &mut rng);
@@ -1817,10 +1817,10 @@ mod tests {
         let plan = release_plan(614, 0, -1, &mut rng);
         assert_eq!(plan.direction, Some(-1));
         assert!(!plan.statue_form);
-        // Style 1/2 force the direction (NPC.cs:80147-80154).
+        // Style 1/2 force the direction (NPC.cs:81122-81129).
         assert_eq!(release_plan(614, 1, -1, &mut rng).direction, Some(1));
         assert_eq!(release_plan(614, 2, 1, &mut rng).direction, Some(-1));
-        // Style > 2: the statue form, style -= 2 (NPC.cs:80141-80146).
+        // Style > 2: the statue form, style -= 2 (NPC.cs:81116-81121).
         let plan = release_plan(614, 3, 1, &mut rng);
         assert!(plan.statue_form);
         assert_eq!(plan.direction, Some(1)); // 3-2=1 → dir 1
@@ -1833,7 +1833,7 @@ mod tests {
     /// catchItem rows (already pinned in the i36 matrix — re-pinned here
     /// per kind against the SetDefaults citations), the release
     /// whitelist (375 the ONE non-member — the digger has a catchItem
-    /// but is NOT in `Main.npcCatchable`, `Main.cs:9326-9418` has no
+    /// but is NOT in `Main.npcCatchable`, `Main.cs:9612-9704` has no
     /// 375 row), the verdict (none is lava bait or the 583-family —
     /// every net catches), the release plan (the default arm — spawn +
     /// owner only, NO draws) and the cage-item round trip (the item's
@@ -1843,9 +1843,9 @@ mod tests {
     fn w4_c8_the_nine_crawlers_ride_the_catch_chain() {
         use crate::npc::{NpcKind, kind_from_net_id};
         // (vanilla type, catchItem, NpcKind, release-catchable) —
-        // NPC.cs:13556 (357→2002), :13773/:13792 (374/375→2673),
-        // :14343 (448→2895), :14587 (484-487→3191+type-484),
-        // :16792 (606→4363).
+        // NPC.cs:13596 (357→2002), :13813/:13832 (374/375→2673),
+        // :14383 (448→2895), :14627 (484-487→3191+type-484),
+        // :16834 (606→4363).
         let rows: [(i32, i32, NpcKind, bool); 9] = [
             (357, 2002, NpcKind::Worm, true),
             (374, 2673, NpcKind::TruffleWorm, true),
@@ -1861,11 +1861,11 @@ mod tests {
         for (ty, item, kind, catchable) in rows {
             // The catch conversion row.
             assert_eq!(catch_item(ty, 0.0), item, "{ty} catchItem");
-            // The release whitelist (Main.cs:9341/:9352/:9361-9364/
-            // :9381 + the 442..=448 loop :9415-9418; NO 375 row).
+            // The release whitelist (Main.cs:9627/:9638/:9647-9650/
+            // :9667 + the 442..=448 loop :9701-9704; NO 375 row).
             assert_eq!(npc_catchable(ty), catchable, "{ty} npcCatchable");
             // The verdict: all three nets catch (no lava bait, no
-            // 583-family gate — Player.cs:44714-44738).
+            // 583-family gate — Player.cs:45184-45201).
             for net in [1991u16, 3183, 4821] {
                 assert_eq!(
                     catch_verdict(net, item, ty, 0.0, 100.0, 200.0),
@@ -1877,7 +1877,7 @@ mod tests {
             // SpawnedFromStatue arm, not a kind gate).
             assert_eq!(catch_outcome(0, true, item, ty, false), CatchOutcome::Convert);
             assert_eq!(catch_outcome(0, true, item, ty, true), CatchOutcome::StatuePoof);
-            // The release plan: the default arm (NPC.cs:80160-80163) —
+            // The release plan: the default arm (NPC.cs:81135-81138) —
             // spawn + owner only, no ai2/target/direction/statue, and
             // NO RNG draw.
             let witness = rng.clone();
@@ -1904,7 +1904,7 @@ mod tests {
 
     #[test]
     fn s1_p_i36_the_release_position_gates() {
-        // Player.cs:44059-44063 — the 614 arm ignores reach/solid.
+        // Player.cs:44486-44505 — the 614 arm ignores reach/solid.
         let p = release_position(614, false, true, 100.0, 2042.0, Vec2::new(500.0, 500.0));
         assert_eq!(p, Some((100, 2042)));
         // The generic arm: reach + non-solid, truncated mouse.
@@ -1914,12 +1914,12 @@ mod tests {
         assert_eq!(release_position(583, true, true, 100.0, 2042.0, Vec2::ZERO), None);
     }
 
-    // ---- The temporary catchable immunity (NPC.cs:90534-90556) ----
+    // ---- The temporary catchable immunity (NPC.cs:91773-91796) ----
 
     #[test]
     fn s1_p_i36_the_wild_critter_friendliness_lasts_90_ticks() {
         // A wild goldfish (55, npcCatchable) starts friendly with the
-        // 90-tick counter (NPC.cs:17851-17855); each tick decrements and
+        // 90-tick counter (NPC.cs:17895-17899); each tick decrements and
         // keeps friendly true until the counter empties.
         let mut n = Npc::new(crate::npc::NpcKind::Goldfish, 0.0, 0.0, 1, 0.0);
         assert_eq!(n.catchable_immunity, 90);
@@ -1931,12 +1931,13 @@ mod tests {
         assert_eq!(n.catchable_immunity, 0);
         tick_catchable_immunity(&mut n);
         assert!(!n.friendly, "the 91st tick flips friendly off");
-        assert!(n.net_update, "the flip arms netUpdate (NPC.cs:90552-90554)");
+        assert!(n.net_update, "the flip arms netUpdate (NPC.cs:91791-91794)");
     }
 
     #[test]
     fn s1_p_i36_a_released_critter_is_never_friendly() {
-        // NPC.cs:90538-90541 — releaseOwner != 255 zeroes the counter.
+        // NPC.cs:91777-91780 — releaseOwner != 255 || SpawnedFromStatue
+        // zeroes the counter.
         let mut n = Npc::new(crate::npc::NpcKind::Goldfish, 0.0, 0.0, 1, 0.0);
         n.release_owner = 0;
         tick_catchable_immunity(&mut n);
@@ -1956,9 +1957,9 @@ mod tests {
 
     // ---- W4-g61 wiring: the statue-poof / frog-poof visuals ----
 
-    /// `NPC.cs:79910-79917` — the statue-spawned critter catch poofs at
+    /// `NPC.cs:80882-80889` — the statue-spawned critter catch poofs at
     /// `Center - (20,20)` through the g61 module on the `UpdatePlayers`
-    /// stream (the catch runs inside `Player.ItemCheck`, `Main.cs:17754`),
+    /// stream (the catch runs inside `Player.ItemCheck`, `Main.cs:18034`),
     /// deactivates with NO item. Stream parity: the live catch's
     /// `UpdatePlayers` stream ends exactly where a scratch-pool replay of
     /// `poof_of_smoke` at the same anchor ends (the gore/dust allocator
@@ -1968,7 +1969,7 @@ mod tests {
         use crate::app::flow::front_flow_tests::flow_app;
         let mut app = flow_app(None, vec![], vec![]);
         // A world big enough that the poof's gores stay in-world (the
-        // gore allocator deactivates out-of-world spawns, Gore.cs:1457).
+        // gore allocator deactivates out-of-world spawns, Gore.cs:1531).
         app.world = tr_core::World::new("poof".into(), 40, 40);
         app.world.compute_column_surface();
         // The live-frame dust gate: a fresh fixture's `maxDustToDraw` is 0
@@ -2030,13 +2031,13 @@ mod tests {
     /// the C# SetDefaults citation; the produced item exists in
     /// `itemdata::ITEMS` with `make_npc` pointing BACK at the same
     /// type (the release round-trip); the release whitelist agrees
-    /// (`Main.cs:9326-9418` — the mimic 689 is NOT catchable, its
+    /// (`Main.cs:9612-9704` — the mimic 689 is NOT catchable, its
     /// reveal is the Transform, chain item 1). WRITTEN NOT RUN.
     #[test]
     fn the_bird_catch_rows_round_trip_through_the_item_table() {
-        // (type, catchItem, C# citation) — NPC.cs:9760/:9764/:9768,
-        // :14258 (the 442..448 gold row), :16857, :17507/:17521/
-        // :17535/:17549/:17563.
+        // (type, catchItem, C# citation) — NPC.cs:9800/:9804/:9808,
+        // :14298 (the 442..448 gold row), :16899, :17551/:17565/
+        // :17579/:17593/:17607.
         let rows = [
             (74, 2015), (297, 2016), (298, 2017), (442, 2889), (611, 4395),
             (671, 5212), (672, 5300), (673, 5311), (674, 5312), (675, 5313),
@@ -2058,7 +2059,7 @@ mod tests {
             assert_eq!(def.make_npc, ty, "item {item} releases type {ty}");
             assert_eq!(def.tile, Some(724), "the critter-release use places via tile 724");
         }
-        // The mimic: NO catchItem (NPC.cs:17667-17679 writes none),
+        // The mimic: NO catchItem (NPC.cs:17711-17723 writes none),
         // NOT in the whitelist — the catch chain does not apply.
         assert_eq!(catch_item(689, 0.0), 0);
         assert!(!npc_catchable(689));
@@ -2232,7 +2233,7 @@ mod tests {
         p.x = 160.0;
         p.y = 160.0;
         app.player = Some(p);
-        // 150 live in SP hits the strict-`<` cap (`NPC.cs:80098`: 150 < 150
+        // 150 live in SP hits the strict-`<` cap (`NPC.cs:81070`: 150 < 150
         // false).
         for i in 0..150 {
             let mut n = Npc::new(NpcKind::Goldfish, 10.0 * (i + 1) as f32, 10.0, 1, 0.0);
