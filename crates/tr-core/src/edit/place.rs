@@ -761,6 +761,32 @@ fn place_item_tile_impl(
     // single-tile write never carried (S1-P-i42) — and 129 (crystal shard),
     // 137 (trap) and 227 (dye plant) have their own C# arms.
     if crate::tileobject::tile_alch(kind) {
+        // AUDIT 3 c3010 — `:60070-60079` (`WorldGen.cs:60070-60079`, the
+        // `Clear(Tile | TilePaint | Slope)` / active-cell reset ahead of the
+        // arm dispatch) mutates the LIVE cell before the `Main.tileAlch`
+        // dispatch (`:60774-60777` → `PlaceAlch`, `:45818-45917`): an empty
+        // cell is cleared (`Tile.cs:744-790`) and an active occupant takes
+        // the `ResetsHalfBrickPlacementAttempt` reset. A `PlaceAlch` refusal
+        // (`:45906-45916`) keeps that mutation, exactly like the torch arm.
+        if let Some(prev) = world.tile(x, y).copied() {
+            let i = world.index(x, y);
+            let mut tile = prev;
+            let changed;
+            if !prev.active() {
+                let had_echo = world.invisible_block(x, y);
+                clear_place_tile_cell(world, x, y, &mut tile);
+                changed = had_echo || tile != prev;
+            } else {
+                reset_active_place_tile_cell(world, &prev, kind, &mut tile);
+                changed = tile != prev;
+            }
+            if tile != prev {
+                world.tiles[i] = tile;
+            }
+            if changed {
+                touch(world, x, y);
+            }
+        }
         return place_alch(world, x, y, style);
     }
     if kind == 380 {
@@ -1241,10 +1267,14 @@ fn abigail_ground_below(world: &World, x: i32, y: i32) -> bool {
     crate::edit::solid_tile_allow_bottom_slope(world, x, y + 1)
 }
 
-/// `WorldGen.PlaceAlch` (`WorldGen.cs:45380-45479`): the seed write — plants
+/// `WorldGen.PlaceAlch` (`WorldGen.cs:45818-45917`): the seed write — plants
 /// tile 82 (`frameX = 18 * style, frameY = 0`) on the style's soil, judged
 /// 1:1 with the C# soil/liquid rules. `style` is the seed's `placeStyle`
-/// (0 Daybloom … 6 Shiverthorn). `false` = refused, the world is unchanged.
+/// (0 Daybloom … 6 Shiverthorn). `false` = refused, this function leaves the
+/// cell as it found it. The `WorldGen.PlaceTile` `:60070-60079` pre-arm
+/// Clear/reset is the dispatcher's (`place_item_tile_impl`'s `Main.tileAlch`
+/// arm); direct `PlaceAlch` callers (e.g. `PlaceSuitableHerbHere`) skip it,
+/// exactly like the C#.
 pub fn place_alch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     // :45383-45388 — the C# null-creates both cells; the port requires them
     // in-world (an out-of-world write would be lost anyway).
@@ -2273,6 +2303,61 @@ mod tests {
         assert!(!place_item_tile(&mut w, 10, 19, 82, 4, 1));
         assert_eq!(before, w.tiles, "world unchanged");
         assert!(w.tile(10, 19).unwrap().liquid == 200, "liquid untouched");
+    }
+
+    /// AUDIT 3 c3010 — `WorldGen.PlaceTile`'s pre-arm `Clear(Tile | TilePaint |
+    /// Slope)` (`WorldGen.cs:60070-60073`, `Tile.cs:744-790`) runs on the
+    /// empty target cell BEFORE the `Main.tileAlch` dispatch
+    /// (`:60774-60777`) to `PlaceAlch` (`:45818-45917`): a seed refusal
+    /// (`:45906-45916`) leaves the cleared cell behind (frames/paint/coating/
+    /// slope gone, the wall and liquid kept). The active-occupant arm takes
+    /// the `:60074-60079` reset instead (`ResetsHalfBrickPlacementAttempt[82]`
+    /// is true, `TileID.cs:181`, and the occupant `1` is not frame-important).
+    #[test]
+    fn c3010_place_alch_refusal_keeps_the_place_tile_pre_clear() {
+        // Style 0 refuses stone (1) (`:45836-45839`).
+        let mut w = soil_world(1);
+        let i = w.index(10, 19);
+        w.tiles[i].set_paint(5);
+        w.tiles[i].set_slope(2);
+        w.tiles[i].frame_x = 36;
+        w.tiles[i].frame_y = 18;
+        w.tiles[i].flags |= crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT;
+        w.set_invisible_block(10, 19, true);
+        w.tiles[i].wall = 4;
+        assert!(
+            !place_item_tile(&mut w, 10, 19, 82, 0, 1),
+            "stone refuses the style-0 seed"
+        );
+        let t = *w.tile(10, 19).unwrap();
+        assert!(!t.active(), "no herb landed");
+        assert_eq!((t.frame_x, t.frame_y), (0, 0), "the Clear zeroed the frames");
+        assert_eq!((t.paint(), t.slope()), (0, 0), "paint + slope wiped");
+        assert!(!t.half_brick(), "half-brick wiped");
+        assert_eq!(
+            t.flags & crate::tile::FLAG_FULLBRIGHT,
+            0,
+            "fullbright wiped"
+        );
+        assert!(!w.invisible_block(10, 19), "Echo coating wiped");
+        assert_eq!(t.wall, 4, "the wall survives the Clear");
+
+        // Active non-frame-important occupant + refused seed: the
+        // `:60074-60079` reset still runs (half-brick + frames only; the
+        // paint/coating of an active cell survives).
+        let mut w = soil_world(1);
+        set_active(&mut w, 10, 19, 1);
+        let i = w.index(10, 19);
+        w.tiles[i].flags |= crate::tile::FLAG_HALF_BRICK;
+        w.tiles[i].frame_x = 36;
+        w.tiles[i].frame_y = 18;
+        w.tiles[i].set_paint(5);
+        assert!(!place_item_tile(&mut w, 10, 19, 82, 0, 1));
+        let t = *w.tile(10, 19).unwrap();
+        assert!(t.active() && t.kind == 1, "occupant stays");
+        assert!(!t.half_brick(), "the active reset cleared the half-brick");
+        assert_eq!((t.frame_x, t.frame_y), (0, 0));
+        assert_eq!(t.paint(), 5, "an active cell keeps its paint");
     }
 
     /// The dials ARE registry objects: `D_356`/`D_663` are 2x3 `Style2xX`

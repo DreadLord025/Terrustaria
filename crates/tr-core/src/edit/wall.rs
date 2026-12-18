@@ -681,7 +681,28 @@ pub fn place_wall(world: &mut World, x: i32, y: i32, wall: u16) -> bool {
 /// OLD wall id so the caller can play its break sound and drop its item
 /// (`KillWall_PlaySounds`/`KillWall_DropItems`, `:63159-63160`); the 10-dust
 /// burst is app-side. `None` = refused.
+///
+/// AUDIT 3 c3015 — the C# order is TEN `KillWall_MakeWallDust` calls
+/// (`:63154-63158`), then sounds/drops (`:63159-63160`), then the wall write
+/// (`:63161`), `ClearWallPaintAndCoating` (`:63162`) and `SquareWallFrame`
+/// (`:63163`). `KillWall_MakeWallDust`'s ladder draws `WorldGen.genRand`
+/// (`:62050-62052` for wall 3/246 etc.) and `genRand == Main.rand` (`:4349`)
+/// — the same stream as `WallFrame`'s reset roll (`framing.rs`, the port's
+/// `world.frame_rng`). The one-shot wrapper below keeps the reframe in-line;
+/// a caller that runs the ten-body dust burst must use
+/// [`replace_wall_deferred`] → 10 dust bodies → [`reframe_replaced_wall`].
 pub fn replace_wall(world: &mut World, x: i32, y: i32, target: u16) -> Option<u16> {
+    let old = replace_wall_deferred(world, x, y, target)?;
+    reframe_replaced_wall(world, x, y);
+    Some(old)
+}
+
+/// The `WorldGen.ReplaceWall` write head (`WorldGen.cs:63141-63162`) WITHOUT
+/// the `SquareWallFrame(x, y)` variant roll (`:63163`): the guards, the
+/// `tile.wall = targetWall` write and `ClearWallPaintAndCoating`. Returns
+/// the OLD wall id; draws nothing from `world.frame_rng`. See
+/// [`replace_wall`] / [`reframe_replaced_wall`] for the c3015 order.
+pub fn replace_wall_deferred(world: &mut World, x: i32, y: i32, target: u16) -> Option<u16> {
     if target >= WALL_COUNT {
         return None;
     }
@@ -696,8 +717,14 @@ pub fn replace_wall(world: &mut World, x: i32, y: i32, target: u16) -> Option<u1
     let i = world.index(x, y);
     world.tiles[i].wall = target;
     clear_wall_paint_and_coating(world, x, y);
-    after_wall_edit(world, x, y);
     Some(old)
+}
+
+/// The deferred `WorldGen.ReplaceWall` tail (`WorldGen.cs:63163`): the 3×3
+/// `SquareWallFrame(x, y)` with the centre reset roll. Runs AFTER the ten
+/// `KillWall_MakeWallDust` bodies — see [`replace_wall_deferred`].
+pub fn reframe_replaced_wall(world: &mut World, x: i32, y: i32) {
+    let _ = after_wall_edit(world, x, y);
 }
 
 fn after_wall_edit(world: &mut World, x: i32, y: i32) -> Vec<crate::torch::TorchKill> {
@@ -1193,6 +1220,40 @@ mod tests {
         }
         let rolled = expected.next_range(0, 3) as u8;
         reframe_failed_wall(&mut w, 10, 10);
+        assert_eq!(w.frame_rng, expected, "the reset roll follows the dust draws");
+        assert_eq!(w.wall_frame_number(w.index(10, 10)), rolled);
+    }
+
+    /// AUDIT 3 c3015 — `WorldGen.ReplaceWall`'s order
+    /// (`WorldGen.cs:63154-63163`): ten `KillWall_MakeWallDust` calls
+    /// (`:63154-63158`) run BEFORE the wall write (`:63161`),
+    /// `ClearWallPaintAndCoating` (`:63162`) and `SquareWallFrame(x, y)`
+    /// (`:63163`). `KillWall_MakeWallDust`'s ladder draws `WorldGen.genRand`
+    /// (`:62050-62052` for wall 3/246: `genRand.Next(2)` once per body) and
+    /// `genRand == Main.rand` (`:4349`) — the same stream as `WallFrame`'s
+    /// reset roll (`world.frame_rng`) — so the roll must follow the ten dust
+    /// draws. The new seam splits the write so the app can order them.
+    #[test]
+    fn c3015_replace_wall_frame_roll_follows_the_ten_dust_draws() {
+        let mut w = ground_world();
+        let i = w.index(10, 10);
+        // Wall 3: the dust ladder's `3 | 246` arm draws `genRand.Next(2)`
+        // once per dust body (`:62050-62052`).
+        w.tiles[i].wall = 3;
+        w.set_wall_paint(10, 10, 7);
+        w.frame_rng = crate::UnifiedRandom::new(123);
+        let mut expected = crate::UnifiedRandom::new(123);
+        // The deferred head writes the new wall and clears the paint, no draw.
+        assert_eq!(replace_wall_deferred(&mut w, 10, 10, 16), Some(3));
+        assert_eq!(w.frame_rng, expected, "the deferred write draws nothing");
+        assert_eq!(w.tile(10, 10).unwrap().wall, 16);
+        assert_eq!(w.wall_paint(10, 10), 0, "the paint cleared");
+        // The ten `KillWall_MakeWallDust` bodies draw before the roll.
+        for _ in 0..10 {
+            assert_eq!(w.frame_rng.next_max(2), expected.next_max(2));
+        }
+        let rolled = expected.next_range(0, 3) as u8;
+        reframe_replaced_wall(&mut w, 10, 10);
         assert_eq!(w.frame_rng, expected, "the reset roll follows the dust draws");
         assert_eq!(w.wall_frame_number(w.index(10, 10)), rolled);
     }
