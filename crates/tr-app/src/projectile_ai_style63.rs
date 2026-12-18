@@ -48,15 +48,23 @@
 //!
 //! Movement: `HandleMovement`'s dry pass runs `TileCollision` with
 //! `flag6 = shouldFallThrough` (`decidesManualFallThrough`, `:17583`) and
-//! the `!correctSlopeCollision` slope pass (`:17850-17892`); a blocked
-//! move reaches the type-379 arm [`spider_bounce`] (the `:18398` gate
-//! admits it); `UpdatePosition`'s shared integrate (`:20445`, 63 is not
-//! in the `:20435` skip list) is the wiring caller's.
+//! the `!correctSlopeCollision` slope pass (`:17670-17712`/`:17850-17907`);
+//! above the `min(colWidth, colHeight)` step cap (`:17709-17724`) it
+//! chunks the move (`:17725-17845`); a flagged move draws
+//! `Main.rand.Next(3)` (`:17964`) and reaches the type-379 arm
+//! [`spider_bounce`] (`:18470-18480`, the `:18414` gate admits it);
+//! `UpdatePosition`'s shared integrate (`:20445`, 63 is not in the
+//! `:20435` skip list) is the wiring caller's.
 //!
 //! ## RNG contract
 //!
 //! The AI arm draws ZERO `Main.rand`. The kept draws, all on the
 //! `UpdateProjectiles` stream (`Main.cs:17775-17777`):
+//! - `HandleMovement`'s flagged-move tile-cut gate (`:17964`): ONE
+//!   `Next(3)` on every flagged move — the draw is the first short-circuit
+//!   operand, so it runs even though `CanCutTiles()` excludes 379
+//!   (`:15329`) and the crack-break body behind it is dead. Order: after
+//!   the collision/slope pass, before the type-379 bounce.
 //! - `StatusNPC` (`:11492`): ONE `Next(2,5)` — Venom 70, `60 *` the roll.
 //! - `Kill()` (`:75526-75532`): 5× dust 171. Each `Dust.NewDust` body
 //!   spends the six `Dust.cs:170-190` draws, then the C# line's explicit
@@ -222,62 +230,240 @@ pub fn spider_step(p: &mut Projectile, world: &World, npcs: &[Npc], owner_active
     }
 }
 
-/// `HandleMovement`'s type-379 blocked-move arm (`Projectile.cs:18453-
-/// 18463`), verbatim: X reflects × −0.6 on ANY X-block; Y reflects × −0.6
-/// only when the pre-collision `lastVelocity.Y > 2f`. The wiring caller
-/// invokes it when the move was blocked (the `:18398` gate admits 379 —
-/// `correctSlopeCollision` false), with the pre-collision velocity; the
-/// free move stays `UpdatePosition`'s generic tail.
-pub fn spider_bounce(p: &mut Projectile, last_vel: Vec2) {
-    if p.vel.x != last_vel.x {
-        p.vel.x = last_vel.x * -0.6;
+/// The type-379 bounce arm's velocity write (`Projectile.cs:18470-18480`):
+/// X reflects × −0.6 on ANY X-block; Y reflects × −0.6 only when the
+/// pre-collision `lastVelocity.Y > 2f`.
+fn bounce_velocity(velocity: &mut Vec2, last_velocity: Vec2) {
+    if velocity.x != last_velocity.x {
+        velocity.x = last_velocity.x * -0.6;
     }
-    if p.vel.y != last_vel.y && last_vel.y > 2.0 {
-        p.vel.y = last_vel.y * -0.6;
+    if velocity.y != last_velocity.y && last_velocity.y > 2.0 {
+        velocity.y = last_velocity.y * -0.6;
     }
 }
 
-/// `HandleMovement`'s half for the BabySpider (379): the dry collision pass
-/// (`Collision.TileCollision` with `flag6 = shouldFallThrough`,
-/// `decidesManualFallThrough` `:17583-17586`), the blocked-move type-379
-/// bounce ([`spider_bounce`], `:18453-18463`, reached through the
-/// `!correctSlopeCollision` gate `:18398` — 379 is not `projPet`), then
-/// `UpdatePosition`'s `position += velocity` (`:19858`/`:20445`, 63 is not in
-/// the `:20435` skip list). The `gfxOffY` decay (`:16740-16764`) does NOT
-/// live here: the C# runs it in `Update` before `AI()`, so it belongs to
-/// [`spider_step`]'s preamble (ahead of the StepUp that lifts the value).
-/// SKIPPED (ANALYSIS, the `pirate_movement`/sentry precedents): the
-/// `!correctSlopeCollision` slope
-/// passes (`:17656-17698`/`:17850-17892` — the port's `tile_collision` is
-/// slope-aware in one pass), the `SwitchTiles` plate presses, the
-/// `ignoreDoors`/hoik parameters, and the blocked-move tile-cut prologue
-/// (`CanCutTiles` excludes 379, `:15329`, so it draws nothing there).
-pub fn spider_movement(p: &mut Projectile, world: &World) {
+/// `HandleMovement`'s type-379 blocked-move arm (`Projectile.cs:18470-
+/// 18480`), verbatim: X reflects × −0.6 on ANY X-block; Y reflects × −0.6
+/// only when the pre-collision `lastVelocity.Y > 2f`. `spider_movement_rng`
+/// applies the same write to its local velocity before the integrate; this
+/// entry stays for the witness tests.
+pub fn spider_bounce(p: &mut Projectile, last_vel: Vec2) {
+    bounce_velocity(&mut p.vel, last_vel);
+}
+
+/// `correctSlopeCollision` (`Projectile.cs:461`) for the movement pass:
+/// 379 is not `Main.projPet` (`Main.cs` projPet block) and is not one of
+/// the explicit 1098/1105/1123 overrides, so the slope post-pass always
+/// runs.
+fn correct_slope_collision(kind: u16) -> bool {
+    crate::projectile::proj_pet(kind) || matches!(kind, 1098 | 1105 | 1123)
+}
+
+/// `Collision.SlopeCollision(vector, velocity, colWidth, colHeight, 0f,
+/// fall: true)` plus the `!correctSlopeCollision` general-arm write-back
+/// (`Projectile.cs:17670-17712`, `:17850-17907`, `:17796-17812`): flag on
+/// any position/velocity change, then `position = vector + (position -
+/// vector)` and the slope's velocity. The aiStyle-137 Y-only arm does not
+/// apply to 379 (aiStyle 63).
+fn slope_apply(
+    world: &World,
+    cw: f32,
+    ch: f32,
+    vector: &mut Vec2,
+    velocity: &mut Vec2,
+    position: &mut Vec2,
+    flag: &mut bool,
+) {
+    let sc = crate::collision::slope_collision(
+        world,
+        [vector.x, vector.y],
+        [velocity.x, velocity.y],
+        cw,
+        ch,
+        true,
+    );
+    let offset = *position - *vector;
+    if vector.x != sc.pos[0] || vector.y != sc.pos[1] {
+        *flag = true;
+    }
+    if velocity.x != sc.vel[0] || velocity.y != sc.vel[1] {
+        *flag = true;
+    }
+    *vector = Vec2::new(sc.pos[0], sc.pos[1]);
+    *position = *vector + offset;
+    *velocity = Vec2::new(sc.vel[0], sc.vel[1]);
+}
+
+/// `HandleMovement`'s dry half for the BabySpider (379), verbatim: the
+/// `TileCollision` pass with `flag6 = shouldFallThrough`
+/// (`decidesManualFallThrough` `:17583-17586`), the `min(colWidth,
+/// colHeight)` step cap (`:17709-17724`), the chunked sub-step loop with
+/// per-chunk `SlopeCollision` for `|velocity| > num2` (`:17725-17845`),
+/// the single-pass `SlopeCollision` otherwise (`:17861-17907`), the
+/// flagged-move `Main.rand.Next(3)` draw (`:17964`, see the module RNG
+/// contract), the type-379 bounce ([`spider_bounce`], `:18470-18480`), and
+/// `UpdatePosition`'s dry `position += velocity` (`:20445-20466`; 63 is
+/// not in the `:20456` skip list). `SwitchTiles` and the tile-cut loops
+/// are omitted (`CanCutTiles` excludes 379, `:15329`, so neither body
+/// runs; the `Next(3)` draw still does).
+pub fn spider_movement_rng(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
     if !p.tile_collide {
         // `:17476`'s gate — no tile pass, just the integrate.
         p.pos += p.vel;
         return;
     }
+    // `GetCollisionParams` (`:19887`): 379 keeps the row box (14×10,
+    // anchor (0.5, 0.5)) and `vector = Center - (colW, colH)*anchor` is the
+    // slot position.
+    let (cw, ch, ox, oy) = p.collision_params();
+    let mut position = p.pos;
+    let mut vector = Vec2::new(p.pos.x + ox, p.pos.y + oy);
     let last_velocity = p.vel;
+    let mut velocity = p.vel;
+    // `:17583-17586` — `decidesManualFallThrough`: `flag6 = shouldFallThrough`.
     let fall = p.should_fall_through;
-    // `:17609` — the generic single `TileCollision` pass (379's speed stays
-    // under the 16 px/tick hoik clamp, the `pirate_movement` convention).
-    let tc = crate::collision::tile_collision(
-        world,
-        [p.pos.x, p.pos.y],
-        [p.vel.x, p.vel.y],
-        p.w,
-        p.h,
-        fall,
-        fall,
-    );
-    p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
-    // `:17896-17898` + `:18398`/`:18453-18463` — a blocked move bounces.
-    if p.vel != last_velocity {
-        spider_bounce(p, last_velocity);
+    let mut flag = false;
+    // `:17709-17724` — `num2 = Math.Min(colWidth, colHeight)`, clamped 3..16.
+    let mut num2 = (cw as i32).min(ch as i32);
+    if num2 < 3 {
+        num2 = 3;
     }
-    // `UpdatePosition` (`:20445`) — the dry integrate.
-    p.pos += p.vel;
+    if num2 > 16 {
+        num2 = 16;
+    }
+    let num2 = num2 as f32;
+    if velocity.length() > num2 {
+        // `:17725-17845` — the sub-step loop.
+        let first = crate::collision::tile_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            cw,
+            ch,
+            fall,
+            fall,
+        );
+        let mut num3 = velocity.length();
+        let num4 = num2;
+        let mut dir = crate::bow_launch::safe_normalize(velocity, Vec2::ZERO);
+        // `:17732-17735` — a zeroed Y from the full-velocity probe kills
+        // the chunk direction's Y.
+        if first.vel[1] == 0.0 {
+            dir.y = 0.0;
+        }
+        let mut zero = Vec2::ZERO;
+        let mut steps = 0;
+        while num3 > 0.0 {
+            steps += 1;
+            if steps > 300 {
+                break;
+            }
+            let mut num6 = num3;
+            if num6 > num4 {
+                num6 = num4;
+            }
+            num3 -= num6;
+            let chunk = dir * num6;
+            let tc = crate::collision::tile_collision(
+                world,
+                [vector.x, vector.y],
+                [chunk.x, chunk.y],
+                cw,
+                ch,
+                fall,
+                fall,
+            );
+            vector += Vec2::new(tc.vel[0], tc.vel[1]);
+            velocity = Vec2::new(tc.vel[0], tc.vel[1]);
+            if !correct_slope_collision(p.kind) {
+                slope_apply(
+                    world,
+                    cw,
+                    ch,
+                    &mut vector,
+                    &mut velocity,
+                    &mut position,
+                    &mut flag,
+                );
+            }
+            // `flag2 = true` (`:17813`): SwitchTiles only (the `:19879`
+            // gate); no port seam, and 379 cannot cut tiles.
+            zero += velocity;
+        }
+        velocity = zero;
+        // `:17817-17826` — the near-equal snap back to the last velocity.
+        if (velocity.x - last_velocity.x).abs() < 0.0001 {
+            velocity.x = last_velocity.x;
+        }
+        if (velocity.y - last_velocity.y).abs() < 0.0001 {
+            velocity.y = last_velocity.y;
+        }
+        if !correct_slope_collision(p.kind) {
+            slope_apply(
+                world,
+                cw,
+                ch,
+                &mut vector,
+                &mut velocity,
+                &mut position,
+                &mut flag,
+            );
+        }
+    } else {
+        // `:17861-17907` — the single `TileCollision` + slope pass.
+        let tc = crate::collision::tile_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            cw,
+            ch,
+            fall,
+            fall,
+        );
+        velocity = Vec2::new(tc.vel[0], tc.vel[1]);
+        if !correct_slope_collision(p.kind) {
+            slope_apply(
+                world,
+                cw,
+                ch,
+                &mut vector,
+                &mut velocity,
+                &mut position,
+                &mut flag,
+            );
+        }
+    }
+    // `:17912-17915` — `if (lastVelocity != velocity) flag = true;`.
+    if last_velocity != velocity {
+        flag = true;
+    }
+    if flag {
+        // `:17964` — `if (Main.rand.Next(3) == 0 && owner == Main.myPlayer
+        // && CanCutTiles() && ...)`: the draw is the FIRST operand and runs
+        // on every flagged move (short-circuit order); the body is dead for
+        // 379 (`CanCutTiles` false, `:15329`).
+        let _ = rng.next_range(0, 3);
+        // `:18414`/`:18470-18480` — 379 matches no earlier arm of the flag
+        // chain, `!correctSlopeCollision` holds, and 379 is not in the
+        // exclusion list: the bounce applies to the local velocity.
+        bounce_velocity(&mut velocity, last_velocity);
+    }
+    // `UpdatePosition` (`:20445-20466`, dry) — `position += velocity`.
+    position += velocity;
+    p.pos = position;
+    p.vel = velocity;
+}
+
+/// Legacy two-argument entry used by `projectile.rs`'s aiStyle-63 arm
+/// (`projectile.rs:42966`): the caller does not thread `rng` yet (a
+/// cross-file edit outside F055's files), so the blocked-move `Next(3)`
+/// draw lands on a throwaway stream. The draw changes no observable state
+/// for 379 (`CanCutTiles()` is false, `Projectile.cs:15329`); the pass
+/// stream slot is restored once the caller switches to
+/// [`spider_movement_rng`] with the `UpdateProjectiles` rng.
+pub fn spider_movement(p: &mut Projectile, world: &World) {
+    let mut scratch = tr_core::UnifiedRandom::new(0);
+    spider_movement_rng(p, world, &mut scratch);
 }
 
 /// `StatusNPC`'s type-379 arm (`Projectile.cs:11490-11493`): Venom (70)
@@ -519,6 +705,67 @@ mod tests {
         spider_movement(&mut p, &w);
         assert_eq!(p.pos, Vec2::new(103.0, 101.0));
         assert_eq!(p.vel, Vec2::new(3.0, 1.0), "no tile pass — velocity holds");
+    }
+
+    /// F055/c1974 — `HandleMovement`'s flagged-move draw (`:17964`) +
+    /// type-379 bounce (`:18470-18480`): a wall at tile x=11 blocks the
+    /// 6 px/tick move at px 176 (`TileCollision` returns 2 = 176−174); the
+    /// flag is set at `:17912-17915`, `Next(3)` is drawn FIRST (the
+    /// short-circuit head), then the bounce reflects 6 × −0.6 = −3.6 and
+    /// `UpdatePosition` adds the post-bounce velocity: 160 − 3.6 = 156.4.
+    #[test]
+    fn w4_d7_s63_the_blocked_move_draws_next3_then_bounces() {
+        let mut w = world();
+        for ty in [19, 20] {
+            let idx = w.index(11, ty);
+            w.tiles[idx].kind = 1;
+            w.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut p = spider(Vec2::new(160.0, 304.0), Vec2::new(6.0, 0.0));
+        let mut rng = ScriptRng::with_rolls(&[0]);
+        spider_movement_rng(&mut p, &w, &mut rng);
+        assert_eq!(rng.draws, vec![(0, 3)], "one Next(3) on the flagged move");
+        assert!((p.vel.x - (-3.6)).abs() < 1e-6, "6 × −0.6");
+        assert_eq!(p.vel.y, 0.0);
+        assert!((p.pos.x - 156.4).abs() < 1e-5, "160 + (−3.6)");
+        assert_eq!(p.pos.y, 304.0);
+    }
+
+    /// F055/c1974 — the `!correctSlopeCollision` slope pass
+    /// (`:17861-17907`): a slope-1 tile at (10, 20) (px x 160, y 320) with
+    /// the 14×10 box's feet one px inside (pos.y 311 → feet 321) is pulled
+    /// up to the ramp line (feet 320 → pos.y 310), the change sets `flag`,
+    /// the flagged move draws `Next(3)`, and the zero velocity does not
+    /// bounce.
+    #[test]
+    fn w4_d7_s63_the_slope_pass_pulls_to_the_ramp_and_draws() {
+        let mut w = world();
+        let idx = w.index(10, 20);
+        w.tiles[idx].kind = 1;
+        w.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        w.tiles[idx].set_slope(1);
+        let mut p = spider(Vec2::new(160.0, 311.0), Vec2::ZERO);
+        let mut rng = ScriptRng::with_rolls(&[0]);
+        spider_movement_rng(&mut p, &w, &mut rng);
+        assert_eq!(rng.draws, vec![(0, 3)], "the slope shift flags the move");
+        assert_eq!(p.pos, Vec2::new(160.0, 310.0), "pulled onto the ramp");
+        assert_eq!(p.vel, Vec2::ZERO);
+    }
+
+    /// F055/c1974 — the `|velocity| > min(colWidth, colHeight)` sub-step
+    /// loop (`:17709-17845`): a 12 px/tick free move (over the 10 px cap)
+    /// runs two chunks (10 + 2), accumulates to the same 12 px velocity,
+    /// snaps to `lastVelocity`, leaves `flag` false, draws nothing, and
+    /// integrates 160 → 172.
+    #[test]
+    fn w4_d7_s63_the_fast_move_takes_the_substep_loop() {
+        let w = world();
+        let mut p = spider(Vec2::new(160.0, 304.0), Vec2::new(12.0, 0.0));
+        let mut rng = ScriptRng::with_rolls(&[]);
+        spider_movement_rng(&mut p, &w, &mut rng);
+        assert!(rng.draws.is_empty(), "a free move is not flagged");
+        assert_eq!(p.pos, Vec2::new(172.0, 304.0), "10 + 2 chunk sum");
+        assert_eq!(p.vel, Vec2::new(12.0, 0.0), "the snap restores the exact 12");
     }
 
     /// `:11492` — the Venom roll: ONE Next(2,5), buff 70 at 60× the roll.
