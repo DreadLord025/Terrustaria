@@ -130,6 +130,14 @@ pub fn separator_srcs(sheet_w: f32, sheet_h: f32) -> [[f32; 4]; 3] {
     ]
 }
 
+/// `UIHorizontalSeparator.DrawSelf`'s position (`UIHorizontalSeparator.cs:33-34`):
+/// `dimensions.Position().Floor()` — the x/y truncate toward −∞ before
+/// `Utils.DrawPanel` (`Utils.cs:2774-2779`); `dimensions.Width` is passed
+/// unfloored.
+fn horizontal_separator_rects(x: f32, y: f32, width: f32) -> [[f32; 4]; 3] {
+    separator_rects(x.floor(), y.floor(), width)
+}
+
 /// `UIHorizontalSeparator.DrawSelf` (`UIHorizontalSeparator.cs:31-35`): three pieces
 /// of `ui_separator` (`Images/UI/CharCreation/Separator1`). Missing sheet draws
 /// nothing.
@@ -144,7 +152,7 @@ pub fn draw_horizontal_separator(
     let Some(sheet) = lookups.ui_separator else {
         return;
     };
-    let rects = separator_rects(x, y, width);
+    let rects = horizontal_separator_rects(x, y, width);
     let srcs = separator_srcs(sheet.width as f32, sheet.height as f32);
     let sh = sheet.height as f32;
     for i in 0..3 {
@@ -353,11 +361,15 @@ pub fn scrollbar_handle_tint(dragging: bool, hovering: bool) -> [f32; 4] {
     }
 }
 
-/// `UIScrollbar.DrawSelf` (`UIScrollbar.cs:103-124`): the cyan track
-/// (`ui_scrollbar`, `Scrollbar2`) and the handle (`ui_scrollbar_inner`,
+/// `UIScrollbar.DrawSelf` (`UIScrollbar.cs:103-124`) at the ctor's default
+/// **Blue** theme (`new UIScrollbar()`, `:56-66`: `Images/UI/Scrollbar` =
+/// `ui_scrollbar_blue`) and the handle (`ui_scrollbar_inner`,
 /// `ScrollbarInner`). Draws nothing when `auto_hide && !can_scroll` (`:105`).
-/// The callers without a hover model pin the idle 0.85 handle; the
-/// achievements overlay draws through [`draw_scrollbar_handle_tint`] instead.
+/// The Cyan theme (`Images/UI/Scrollbar2` = `ui_scrollbar`) is the explicit
+/// `new UIScrollbar(ColorTheme.Cyan)` (NewCraftingUI.cs:378) — pass
+/// `lookups.ui_scrollbar` to [`draw_scrollbar_themed`]. The callers without
+/// a hover model pin the idle 0.85 handle; the achievements overlay draws
+/// through [`draw_scrollbar_handle_tint`] instead.
 pub fn draw_scrollbar(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -367,17 +379,29 @@ pub fn draw_scrollbar(
     pos: f32,
     auto_hide: bool,
 ) {
-    draw_scrollbar_themed(r, lookups, rect, view, max_view, pos, auto_hide, lookups.ui_scrollbar, 0.85);
+    draw_scrollbar_themed(
+        r,
+        lookups,
+        rect,
+        view,
+        max_view,
+        pos,
+        auto_hide,
+        lookups.ui_scrollbar_blue,
+        0.85,
+    );
 }
 
 /// [`draw_scrollbar`] with an explicit track sheet — the `UIScrollbar`
 /// ctor's `ColorTheme` (`UIScrollbar.cs:56-66`): the default **Blue** theme
-/// reads `Images/UI/Scrollbar`, the Cyan theme `Images/UI/Scrollbar2`. The
-/// bestiary info page's bar is `new UIScrollbar()` — Blue
-/// (`UIBestiaryEntryInfoPage.cs:47`); the character-creation hair list and
-/// the crafting grid also construct a default `UIScrollbar` (Blue) and must
-/// pass `ui_scrollbar_blue`, not [`draw_scrollbar`]'s Cyan default. The
-/// handle is `ScrollbarInner` either way (`:67`).
+/// reads `Images/UI/Scrollbar` (`ui_scrollbar_blue`), the Cyan theme
+/// `Images/UI/Scrollbar2` (`ui_scrollbar`). The bestiary info page's bar is
+/// `new UIScrollbar()` — Blue (`UIBestiaryEntryInfoPage.cs:47`); the
+/// character-creation hair list and the world/secret-seed/report lists also
+/// construct a default `UIScrollbar` (Blue) and pass `ui_scrollbar_blue`.
+/// The one explicit `new UIScrollbar(ColorTheme.Cyan)` is the crafting
+/// grid's own bar (NewCraftingUI.cs:378). The handle is `ScrollbarInner`
+/// either way (`:67`).
 pub fn draw_scrollbar_themed(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -404,12 +428,18 @@ pub fn draw_scrollbar_themed(
     }
 }
 
-/// [`draw_scrollbar`] with the handle's live alpha — `Color.White *
+/// [`draw_scrollbar_themed`] with the handle's live alpha — `Color.White *
 /// ((_isDragging || _isHoveringOverHandle) ? 1f : 0.85f)`
-/// (`UIScrollbar.cs:122`). The crafting grid's bar tracks the hover latch
-/// (`App.craft_scroll_hover`); the character-select screen feeds its drag/hover
-/// state through [`draw_scrollbar_themed`] (Blue track), while the world-select
-/// screen still keeps the resting 0.85.
+/// (`UIScrollbar.cs:122`) — on the explicit **Cyan** track (`ui_scrollbar`,
+/// `Scrollbar2`): the crafting grid's bar is the one `new
+/// UIScrollbar(ColorTheme.Cyan)` in the 1.4.6.2 source
+/// (NewCraftingUI.cs:378) and tracks the hover latch
+/// (`App.craft_scroll_hover`). Blue callers with a live handle alpha (the
+/// debug command list, `UIDebugCommandsList.cs:77` `new UIScrollbar()`) call
+/// [`draw_scrollbar_themed`] with `lookups.ui_scrollbar_blue`; the
+/// character-select screen feeds its drag/hover state through
+/// [`draw_scrollbar_themed`] (Blue track) too, while the world-select screen
+/// still keeps the resting 0.85.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_scrollbar_handle_alpha(
     r: &mut SpriteRenderer,
@@ -421,17 +451,17 @@ pub fn draw_scrollbar_handle_alpha(
     auto_hide: bool,
     handle_alpha: f32,
 ) {
-    if auto_hide && !scrollbar_can_scroll(view, max_view) {
-        return;
-    }
-    let (bar, handle) = scrollbar_rects_at(rect, view, max_view, pos);
-    if let Some(sheet) = lookups.ui_scrollbar {
-        draw_scrollbar_bar(r, lookups, &sheet, bar, [1.0; 4]);
-    }
-    if let Some(sheet) = lookups.ui_scrollbar_inner {
-        let c = color::tint(color::mul([255, 255, 255, 255], handle_alpha));
-        draw_scrollbar_bar(r, lookups, &sheet, handle, c);
-    }
+    draw_scrollbar_themed(
+        r,
+        lookups,
+        rect,
+        view,
+        max_view,
+        pos,
+        auto_hide,
+        lookups.ui_scrollbar,
+        handle_alpha,
+    );
 }
 
 #[cfg(test)]
@@ -490,6 +520,20 @@ mod tests {
         assert_eq!(s[0], [0.0, 0.0, 2.0, 4.0]);
         assert_eq!(s[1], [2.0, 0.0, 2.0, 4.0]);
         assert_eq!(s[2], [4.0, 0.0, 2.0, 4.0]);
+    }
+
+    /// c2551 (`UIHorizontalSeparator.cs:33-34`): `DrawSelf` floors the
+    /// position (`dimensions.Position().Floor()`) before `Utils.DrawPanel`;
+    /// the width rides unfloored (`dimensions.Width`), and a negative
+    /// fraction floors toward −∞ (`Math.Floor`), not toward zero.
+    #[test]
+    fn horizontal_separator_floors_the_position() {
+        let r = horizontal_separator_rects(36.7, 439.9, 462.4);
+        assert_eq!([r[0][0], r[0][1], r[0][2]], [36.0, 439.0, 2.0]);
+        assert_eq!([r[1][0], r[1][1], r[1][2]], [38.0, 439.0, 462.4 - 4.0]);
+        assert_eq!(r[2][0], 36.0 + 462.4 - 2.0, "width is not floored");
+        let n = horizontal_separator_rects(1.9, -0.1, 10.0);
+        assert_eq!([n[0][0], n[0][1]], [1.0, -1.0], "floor, not trunc");
     }
 
     #[test]
