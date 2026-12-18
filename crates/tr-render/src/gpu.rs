@@ -52,9 +52,19 @@ impl Gpu {
             info.driver
         );
 
-        // `MapRenderer.CheckMapTargets` (`MapRenderer.cs:357-378`) sizes the map
-        // texture to the world (up to 8400 px for a large world). 8192 truncates
-        // it, so take the adapter's real limit capped at the vanilla max.
+        // The port's multi-page atlas packs each page up to the device's real
+        // `max_texture_dimension_2d`, capped at the port's own 16384 page
+        // bound (`atlas.rs:38-56`). That 16384 is not a vanilla map-texture
+        // constant: vanilla tiles its map into fixed 2000x1800
+        // `RenderTarget2D` chunks (`MapRenderer.cs:62-65` `textureMaxWidth =
+        // 2000`, `textureMaxHeight = 1800`, `numTargetsX = 5`, `numTargetsY =
+        // 2`; `:81-106` `checkMap` creates each with a 400 px last column
+        // (`i == numTargetsX - 1`) and a 600 px last row (`j == numTargetsY -
+        // 1`) — the 5x2 tiles sum to 8400x2400 for a large world, but no
+        // single vanilla map texture exceeds 2000x1800). `CheckMapTargets`
+        // (`:370-391`) sizes nothing; it only maps `IsContentLost` to
+        // `Main.refreshMap`/`Main.clearMap`. The adapter's limit decides what
+        // the device can create; the cap guards the port's atlas packing.
         let max_texture = adapter.limits().max_texture_dimension_2d.min(16384);
         // The multi-page atlas packs at the device's real page bound. The boot
         // atlas is built before this device exists (it uses the adapter probe

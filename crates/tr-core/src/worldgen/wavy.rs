@@ -19,15 +19,22 @@
 //!   `TerrainPass.cs:208-210`), and `gv.layers()` carries the same values, so
 //!   both passes read the real layer anchors (this module's older claim that
 //!   they still held the `World::new` defaults was fixed in a later wave).
-//! - **`GenVars.waterLine` is re-derived exactly.** The LavaLayer seam reads
-//!   no `GenVars` line, so [`lava_layer_caverer`] re-draws it from the same
-//!   seed-keyed `pass_rng()` stream the terrain step used
-//!   (`pipeline.rs:2418-2434`: `(rockLayer + maxTilesY) / 2 +
-//!   Next(-100, 20)`) — the identical value, no extra draw on the live
-//!   stream (the corridor itself runs on the stream handed to
-//!   [`lava_layer_caverer_from`]; the current seam still supplies a fresh
-//!   seed-keyed one — drain a01-s68-1's remaining half is to pass the
-//!   Dungeon pass's advanced `genRand` here instead).
+//! - **`GenVars.waterLine` is the terrain step's post-walk line.** C# draws
+//!   it after TerrainPass's head pair (`TerrainPass.cs:63,65`) and the
+//!   per-column feature walk (`:88-205`): `:214` `(int)(Main.rockLayer +
+//!   (double)Main.maxTilesY) / 2 + GenBase._random.Next(-100, 20)` with
+//!   `GenBase._random => WorldGen.genRand` (`GenBase.cs:9`), stored as
+//!   `GenVars.waterLine = num13` (`:238`), and `LavaLayerCaverer` reads it
+//!   directly (`WorldGen.cs:74777-74779`). The port's terrain fill step
+//!   already draws and stores that same value as `gv.water_line`
+//!   (`pipeline.rs:2829-2870`), so [`lava_layer_caverer_at`] takes it as a
+//!   parameter. SEAM GAP (c3426): `pipeline.rs`'s
+//!   `step_constant_lava_layer` still calls the
+//!   [`lava_layer_caverer_from`]/[`lava_layer_caverer`] wrappers, which
+//!   re-derive the line from the FIRST draw of a fresh seed-keyed
+//!   `pass_rng()` — not the post-walk draw; handing `gv.water_line` to
+//!   [`lava_layer_caverer_at`] there is a `pipeline.rs` edit outside this
+//!   file's mandate.
 
 use crate::seeds::SeedFlags;
 use crate::tile::{FLAG_ACTIVE, LiquidKind, Tile};
@@ -240,38 +247,71 @@ fn wavy_caverer(
     }
 }
 
-/// `WorldGen.LavaLayerCaverer` (`WorldGen.cs:73950-74086`) — the Dungeon
+/// `WorldGen.LavaLayerCaverer` (`WorldGen.cs:74771-74907`) — the Dungeon
 /// tail's horizontal lava caver, the Constant's dungeon cleanup: a wandering
 /// two-to-eight-row band around the water line that kills its tiles, spills
 /// lava into the gaps with a 1-in-15 roll, unifies the dungeon walls the band
 /// crosses and fills lava into the wet column below them.
+///
+/// The fallback wrapper for a skipped Dungeon tail: a fresh seed-keyed
+/// stream and the legacy re-derived water line (see
+/// [`lava_layer_caverer_from`]). `pipeline.rs`'s `step_constant_lava_layer`
+/// calls this when `gv.dungeon_tail_rng` is empty; the fallback line is NOT
+/// the C# `GenVars.waterLine` (c3426) — the seam must call
+/// [`lava_layer_caverer_at`] with `gv.water_line` instead.
 pub(crate) fn lava_layer_caverer(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
-    // The fallback seam (a skipped Dungeon step): a fresh seed-keyed stream.
-    // The live chain goes through `lava_layer_caverer_from` with the Dungeon
-    // pass's post-walk `genRand` (`pipeline.rs`'s `dungeon_tail_rng`), as the
-    // C# calls `LavaLayerCaverer()` at the Dungeon pass tail
-    // (`WorldGen.cs:14939`).
     let mut rng = streams.pass_rng();
     lava_layer_caverer_from(world, &mut rng, streams, opts);
 }
 
-/// The body of [`lava_layer_caverer`] with the corridor's `genRand`
-/// supplied by the caller — the C# single-pass tail call: `LavaLayerCaverer()`
-/// runs inside the Dungeon pass (`WorldGen.cs:14939`), so its corridor draws
-/// continue that pass's `genRand`, already advanced by
-/// `SetupDungeonDataVariables` (`:14835`) and the whole `MakeDungeon` walk.
-/// `pipeline.rs`'s `step_dungeon` parks the post-walk stream in
-/// `GenVars.dungeon_tail_rng` and `step_constant_lava_layer` hands it here.
+/// The corridor's `genRand` supplied by the caller, with the legacy
+/// fallback water line.
+///
+/// SEAM GAP (c3426): `pipeline.rs`'s `step_constant_lava_layer` still calls
+/// this wrapper without `gv.water_line`, so the line is re-derived from the
+/// FIRST draw of a fresh seed-keyed `pass_rng()` — NOT the C#
+/// `GenVars.waterLine`, which TerrainPass draws after its two head draws
+/// (`TerrainPass.cs:63,65`) and the whole per-column walk (`:88-205`) at
+/// `:214` (`(int)(Main.rockLayer + (double)Main.maxTilesY) / 2 +
+/// GenBase._random.Next(-100, 20)`, `GenBase._random => WorldGen.genRand`
+/// `GenBase.cs:9`) and stores at `:238` (`GenVars.waterLine = num13`);
+/// `LavaLayerCaverer` reads that static (`WorldGen.cs:74777-74779`). The
+/// pipeline's terrain step already publishes the drawn value as
+/// `gv.water_line` (`pipeline.rs:2829-2870`); once the step hands it to
+/// [`lava_layer_caverer_at`] this wrapper can be deleted.
 pub(crate) fn lava_layer_caverer_from(
     world: &mut World,
     rng: &mut Rng,
     streams: &mut Streams,
     opts: &GenOptions,
 ) {
-    // The Dungeon-tail guard (`WorldGen.cs:14868-14870`): a Constant that is
+    let water_line = {
+        let mut trng = streams.pass_rng();
+        ((world.rock_layer + world.height as f64) as i32) / 2 + trng.range(-100, 20)
+    };
+    lava_layer_caverer_at(world, rng, water_line, opts);
+}
+
+/// The body of [`lava_layer_caverer`] with the corridor's `genRand` and the
+/// C# `GenVars.waterLine` supplied by the caller: `LavaLayerCaverer()`
+/// (`WorldGen.cs:74771-74907`) runs inside the Dungeon pass
+/// (`WorldGen.cs:14937-14940`), so its corridor draws continue that pass's
+/// `genRand`, already advanced by `SetupDungeonDataVariables` and the whole
+/// `MakeDungeon` walk (`pipeline.rs`'s `step_dungeon` parks the post-walk
+/// stream in `GenVars.dungeon_tail_rng`). `water_line` is the Terrain step's
+/// post-walk line (`TerrainPass.cs:214`, stored `:238`), the port's
+/// `gv.water_line` (`pipeline.rs:2870`) — C# reads it directly at
+/// `WorldGen.cs:74777-74779` (`GenVars.waterLine - 1`, `+ 1`, `- num3`).
+pub(crate) fn lava_layer_caverer_at(
+    world: &mut World,
+    rng: &mut Rng,
+    water_line: i32,
+    opts: &GenOptions,
+) {
+    // The Dungeon-tail guard (`WorldGen.cs:14937-14940`): a Constant that is
     // not also the anniversary or remix world, nested inside the Dungeon
-    // pass body's own `if (!Skyblock.denyAllGeneration)` (`:14829`). The
-    // pipeline seam gates the call on the Constant alone (`pipeline.rs`'s
+    // pass body's own `if (!Skyblock.denyAllGeneration)`. The pipeline seam
+    // gates the call on the Constant alone (`pipeline.rs`'s
     // `step_constant_lava_layer`), so the C#'s negations live here — the only
     // place the call-site condition can still be honoured. A skyblock world
     // never runs the Dungeon pass, so it never reaches the caverer.
@@ -282,15 +322,6 @@ pub(crate) fn lava_layer_caverer_from(
     {
         return;
     }
-    // The port's re-derivation of `GenVars.waterLine` (`TerrainPass.cs:211-236`
-    // via `pipeline.rs:2418-2434`): a fresh seed-keyed `pass_rng()` stream
-    // whose first draw is the offset — the identical value the terrain step
-    // stored (`world.rock_layer` is published there too), no draw on the
-    // live stream. See the module doc.
-    let water_line = {
-        let mut trng = streams.pass_rng();
-        ((world.rock_layer + world.height as f64) as i32) / 2 + trng.range(-100, 20)
-    };
     // `num` / `num2` / `num3` (`:73952-73954`): the two-row minimum, the
     // half-width 8, the 30-row wander clamp.
     let (num, num2, num3) = (2, 8, 30);
@@ -443,13 +474,6 @@ mod tests {
         }
     }
 
-    /// The port's water line (`pipeline.rs:1331-1337`) for a `World::new`
-    /// world of this height — the derivation `lava_layer_caverer` re-runs.
-    fn water_line(streams: &Streams, height: i32) -> i32 {
-        let mut trng = streams.pass_rng();
-        ((height as f64 * 0.45 + height as f64) as i32) / 2 + trng.range(-100, 20)
-    }
-
     fn carved(world: &World) -> usize {
         world.tiles.iter().filter(|t| !t.active()).count()
     }
@@ -513,18 +537,19 @@ mod tests {
     }
 
     /// The Constant's LavaLayerCaverer cuts the two-row band around the
-    /// re-derived water line — a contiguous 4..=16 row span in every column
-    /// of the sweep, lava spilling into the gaps, the column tail turning
-    /// the wet cells and the thin ice below the band into lava and stone —
-    /// and the anniversary/remix variants of the Constant draw nothing
-    /// (`WorldGen.cs:14868-14870`), as does a skyblock world (the Dungeon
-    /// pass body's own `!Skyblock.denyAllGeneration` nest, `:14829`).
+    /// supplied `GenVars.waterLine` (`TerrainPass.cs:214`, stored `:238`;
+    /// the C# reads it at `WorldGen.cs:74777-74779`) — a contiguous span in
+    /// every column of the sweep, lava spilling into the gaps, the column
+    /// tail turning the wet cells and the thin ice below the band into lava
+    /// and stone — and the anniversary/remix variants of the Constant draw
+    /// nothing (`WorldGen.cs:14937-14940`), as does a skyblock world (the
+    /// Dungeon pass body's own `!Skyblock.denyAllGeneration` nest).
     #[test]
     fn lava_layer_caverer_cuts_the_two_row_band() {
         let (w, h) = (400, 600);
         let seed = 0x5EED;
-        let streams = Streams::new(seed);
-        let line = water_line(&streams, h);
+        // `GenVars.waterLine` from the terrain step (`TerrainPass.cs:214`).
+        let line = 250;
 
         let mut world = stone(w, h);
         // A wet cell well below the corridor and ice/snow cells the column
@@ -548,9 +573,10 @@ mod tests {
                 world.tiles[i].liquid = 100;
             }
         }
-        lava_layer_caverer(&mut world, &mut Streams::new(seed), &opts(CONSTANT));
+        let mut rng = Streams::new(seed).pass_rng();
+        lava_layer_caverer_at(&mut world, &mut rng, line, &opts(CONSTANT));
 
-        // Determinism: the pass draws only from its own two streams.
+        // Determinism: the corridor reads only the supplied RNG stream.
         let mut replay = stone(w, h);
         for &(x, y) in &[
             (200, ice_below),
@@ -569,7 +595,8 @@ mod tests {
                 replay.tiles[i].liquid = 100;
             }
         }
-        lava_layer_caverer(&mut replay, &mut Streams::new(seed), &opts(CONSTANT));
+        let mut rng = Streams::new(seed).pass_rng();
+        lava_layer_caverer_at(&mut replay, &mut rng, line, &opts(CONSTANT));
         assert_eq!(
             super::super::world_hash::world_hash(&world),
             super::super::world_hash::world_hash(&replay),
@@ -633,17 +660,58 @@ mod tests {
         assert_eq!(at(210, snow_below).kind, TILE_DIRT, "snow block → dirt");
         assert_eq!(at(230, ice_above).kind, TILE_ICE, "the ice above the band survives");
 
-        // The call-site guard (`:14868-14870` + the `:14829` skyblock nest):
-        // a Constant that is also the anniversary or remix world does not run
-        // the caver, and neither does a skyblock Constant (256).
+        // The call-site guard (`WorldGen.cs:14937-14940` + the skyblock
+        // nest): a Constant that is also the anniversary or remix world does
+        // not run the caver, and neither does a skyblock Constant (256).
         for flags in [CONSTANT | 8, CONSTANT | 32, CONSTANT | 256] {
             let mut other = stone(w, h);
-            lava_layer_caverer(&mut other, &mut Streams::new(seed), &opts(flags));
+            let mut rng = Streams::new(seed).pass_rng();
+            lava_layer_caverer_at(&mut other, &mut rng, line, &opts(flags));
             assert_eq!(carved(&other), 0, "flags {flags} draw no lava caver");
         }
         // A classic world is untouched.
         let mut classic = stone(w, h);
-        lava_layer_caverer(&mut classic, &mut Streams::new(seed), &opts(0));
+        let mut rng = Streams::new(seed).pass_rng();
+        lava_layer_caverer_at(&mut classic, &mut rng, line, &opts(0));
         assert_eq!(carved(&classic), 0, "a classic world draws no lava caver");
+    }
+
+    /// `lava_layer_caverer_at` centres the corridor on the supplied
+    /// `GenVars.waterLine` (`TerrainPass.cs:214`, stored `:238`;
+    /// `WorldGen.cs:74777-74779` reads the static directly) and never
+    /// re-draws it: two different lines on the same stone world carve bands
+    /// around their own line, and the corridor RNG stream starts at its
+    /// first `genRand.Next(4)` draw either way (same map for the same
+    /// stream, different position for a different line).
+    #[test]
+    fn lava_layer_caverer_at_uses_the_supplied_water_line() {
+        let (w, h) = (400, 600);
+        let seed = 0xA11CE;
+        let mut carved_at = Vec::new();
+        for line in [150, 400] {
+            let mut world = stone(w, h);
+            let mut rng = Streams::new(seed).pass_rng();
+            lava_layer_caverer_at(&mut world, &mut rng, line, &opts(CONSTANT));
+            let cells = carved(&world);
+            carved_at.push(cells);
+            assert!(cells > 0, "line {line}: the corridor carves");
+            for y in 0..h {
+                for x in 0..w {
+                    if !world.tiles[world.index(x, y)].active() {
+                        // The corridor reaches `waterLine - 68 .. waterLine + 8`
+                        // (`wander` in `waterLine - 60 .. waterLine`, `top` in
+                        // `wander - 8 .. wander - 2` or the initial `- 1`,
+                        // `bottom` in `wander + 2 .. wander + 8` or `+ 1`).
+                        assert!(
+                            (line - 80..=line + 80).contains(&y),
+                            "line {line}: carve at ({x}, {y}) outside the corridor reach"
+                        );
+                    }
+                }
+            }
+        }
+        // The same seed draws the same corridor shape either way (the line
+        // only shifts it), so the carved counts agree.
+        assert_eq!(carved_at[0], carved_at[1], "same seed, same corridor shape");
     }
 }
