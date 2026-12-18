@@ -9351,7 +9351,13 @@ impl Npc {
         // `UpdateNPCs` stream and pool as the frame machine. This is the
         // LIVE tail; `find_frame_dust` is the separate (style-75) seam.
         self.find_frame_bat_dust(rng, dust, dust_ctx, world);
+        let prev_frame = self.frame;
         self.find_frame_world_player(world, player, rng);
+        // F204 c0888 — `NPC.cs:68794-68846`: the DD2 Kobold Flyers' FindFrame
+        // dust (row-9 ignition burst + the ai[0] < 3 trail) rides right after
+        // the frame machine and BEFORE `UpdateNPC_UpdateTrails` shifts
+        // `oldPos` (`:91750-91751`). No-op for every other kind.
+        self.find_frame_kobold_flyer_dust(world, rng, dust, dust_ctx, prev_frame);
         // `NPC.cs:90512` — `UpdateNPC_UpdateTrails` runs for every NPC after
         // FindFrame; the mode table decides which kinds shift (I1-9).
         self.update_trails();
@@ -9445,6 +9451,121 @@ impl Npc {
         }
     }
 
+    /// `FindFrame`'s case 574/575 dust block (`NPC.cs:68794-68846`) for the
+    /// DD2 Kobold Flyers (T2 574 / T3 575). Runs right after the C#'s frame
+    /// machine (same tick, before `UpdateNPC_UpdateTrails` shifts `oldPos` —
+    /// `:91750-91751`), so it reads the post-FindFrame `sprite_dir` /
+    /// `rotation` / `frame` / `frame_counter` and `oldPos[3]`:
+    /// * `:68794` — `vector4 = Center + (56 * spriteDirection, -30).RotatedBy(rotation)`;
+    /// * `:68799-68810` — the row-8 -> 9 ignition burst: 8 type-6 dusts at
+    ///   `vector4` (alpha 100, `velocity *= 3`, scale 0.6, fadeIn 1.2,
+    ///   noGravity, noLight);
+    /// * `:68813-68846` — past row 9 with `ai[0] < 3`, the two
+    ///   `Main.rand.Next(maxValue)` trail rolls (maxValue 5 -> 1 at
+    ///   frameCounter > 60/180/300/600), each a type-6 dust at
+    ///   `Lerp(vector4 + (oldPos[3] - position), vector4, n/10 + 0.1)`
+    ///   (alpha 50, scale 0.3, fadeIn 1.5, noGravity, noLight).
+    ///
+    /// `prev_frame` is the row BEFORE this tick's `FindFrame` (captured by
+    /// the caller): the burst fires only on the transition tick, matching
+    /// the C#'s `if (frame.Y == num * 9)` inside the `frame.Y += num` arm.
+    /// No-op for every other kind (zero RNG draws).
+    fn find_frame_kobold_flyer_dust(
+        &self,
+        world: &World,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        prev_frame: u32,
+    ) {
+        if !matches!(
+            self.kind,
+            NpcKind::DD2KoboldFlyerT2 | NpcKind::DD2KoboldFlyerT3
+        ) {
+            return;
+        }
+        if self.ai[0] == 0.0 {
+            return;
+        }
+        let (w, h) = self.size();
+        let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
+        let (rx, ry) = rot(56.0 * self.sprite_dir as f32, -30.0, self.rotation);
+        let vector4 = Vec2::new(cx + rx, cy + ry);
+        if prev_frame == 8 && self.frame == 9 {
+            for _ in 0..8 {
+                let idx = dust.new_dust_direct(
+                    rng,
+                    dust_ctx,
+                    world,
+                    vector4,
+                    0,
+                    0,
+                    6,
+                    0.0,
+                    0.0,
+                    100,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+                let d = dust.slot_mut(idx);
+                d.velocity *= 3.0;
+                d.scale = 0.6;
+                d.fade_in = 1.2;
+                d.no_gravity = true;
+                d.no_light = true;
+            }
+        }
+        if self.frame < 9 || !(self.ai[0] < 3.0) {
+            return;
+        }
+        let value = vector4;
+        let value2 = Vec2::new(
+            vector4.x + self.old_pos[3].x - self.x,
+            vector4.y + self.old_pos[3].y - self.y,
+        );
+        let mut max_value: i32 = 5;
+        if self.frame_counter > 60.0 {
+            max_value = 4;
+        }
+        if self.frame_counter > 180.0 {
+            max_value = 3;
+        }
+        if self.frame_counter > 300.0 {
+            max_value = 2;
+        }
+        if self.frame_counter > 600.0 {
+            max_value = 1;
+        }
+        for n in 0..2 {
+            if rng.next_max(max_value) == 0 {
+                let t = n as f32 / 10.0 + 0.1;
+                let pos = Vec2::new(
+                    value2.x + (value.x - value2.x) * t,
+                    value2.y + (value.y - value2.y) * t,
+                );
+                let idx = dust.new_dust_direct(
+                    rng,
+                    dust_ctx,
+                    world,
+                    pos,
+                    0,
+                    0,
+                    6,
+                    0.0,
+                    0.0,
+                    50,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+                let d = dust.slot_mut(idx);
+                d.scale = 0.3;
+                d.fade_in = 1.5;
+                d.no_gravity = true;
+                d.no_light = true;
+            }
+        }
+    }
+
     pub(crate) fn find_frame_dust(
         &mut self,
         world: &World,
@@ -9460,7 +9581,9 @@ impl Npc {
         // `NPC.cs:74786-74802` — the bat group's `FindFrame` dust spawns,
         // before the frame machine (which draws nothing for these kinds).
         self.find_frame_bat_dust(rng, dust, dust_ctx, world);
+        let prev_frame = self.frame;
         self.find_frame_with_rng(rng);
+        self.find_frame_kobold_flyer_dust(world, rng, dust, dust_ctx, prev_frame);
     }
 
     /// The SOLO aiStyle-83 step (`NPC.cs:37155` onward) for a bare
@@ -18701,13 +18824,14 @@ impl Npc {
                 self.find_frame_crawler_slope_tail(self.frame_slope as i32);
             }
             // The Wizard/Mechanic: `FindFrame`'s humanoid-group case list
-            // carries them (`NPC.cs:68554`/`:68556`) with no arm of their
-            // own — the shared town body's rows stand.
-            NpcKind::Wizard | NpcKind::Mechanic => {}
-            NpcKind::Stylist | NpcKind::TaxCollector => {}
-            NpcKind::Golfer => {}
-            NpcKind::Zoologist | NpcKind::Princess => {}
-            NpcKind::DyeTrader | NpcKind::PartyGirl => {}
+            // carries them (`NPC.cs:69443`/`:69445`, `:69513`) with no arm of
+            // their own — they ride the shared town body like Guide/Merchant.
+            // F204 c0887: the empty arms left them frozen on row 0.
+            NpcKind::Wizard | NpcKind::Mechanic => self.humanoid_town_frame(),
+            NpcKind::Stylist | NpcKind::TaxCollector => self.humanoid_town_frame(),
+            NpcKind::Golfer => self.humanoid_town_frame(),
+            NpcKind::Zoologist | NpcKind::Princess => self.humanoid_town_frame(),
+            NpcKind::DyeTrader | NpcKind::PartyGirl => self.humanoid_town_frame(),
             // The Prime's limbs: `Main.npcFrameCount` 128 = 1, 129 = 2,
             // 130 = 2, 131 = 1 (`Main.cs:67082`) — the cannon and the
             // laser have NO `FindFrame` case at all (row 0 forever), while
@@ -18719,11 +18843,11 @@ impl Npc {
                 // — `frame.Y` never leaves its `SetFrameSize` 0.
                 self.frame = 0;
             }
-            // The Angler has no `FindFrame` case of his own — `case 369`
-            // is the shared town-NPC body (`NPC.cs:68608`, the
-            // `ai[0]` walk/attack/sit states the town machine ports), so
-            // the row the town machine wrote stands.
-            NpcKind::Angler => {}
+            // The Angler has no arm of his own — `case 369`
+            // (`NPC.cs:69487`) is the shared town-NPC body (`:69513`, the
+            // `ai[0]` walk/attack/sit states the town machine ports).
+            // F204 c0887: the empty arm left him frozen on row 0.
+            NpcKind::Angler => self.humanoid_town_frame(),
             NpcKind::PrimeSaw => {
                 // `case 129`: `spriteDirection = direction` while grounded
                 // (the AI's own `-ai[0]` write stands otherwise); the row
@@ -19125,8 +19249,26 @@ impl Npc {
                 )
             }
             NpcKind::DD2KoboldFlyerT2 | NpcKind::DD2KoboldFlyerT3 => {
-                // `:67887-67900`: while flying the strip altimeter-walks
-                // (4 ticks a row to row 5, then 8), landing on row 9.
+                // `NPC.cs:68768-68781` — spriteDirection from velocity.X and
+                // the 0.02/tick AngleTowards turn toward the velocity heading
+                // (+π while moving left); `velocity.ToRotation()` is atan2.
+                if self.vx > 0.0 {
+                    self.sprite_dir = 1;
+                }
+                if self.vx < 0.0 {
+                    self.sprite_dir = -1;
+                }
+                let mut num188 = self.vy.atan2(self.vx);
+                if self.vx < 0.0 {
+                    num188 += std::f32::consts::PI;
+                }
+                self.rotation = angle_towards(self.rotation, num188, 0.02);
+                // `:68782-68847`: while flying the strip altimeter-walks
+                // (4 ticks a row to row 5, then 8), landing on row 9. The
+                // row-9 ignition burst + the ai[0] < 3 trail dust
+                // (`:68799-68846`) need the dust pool/ctx the frame arm does
+                // not hold — they ride `find_frame_kobold_flyer_dust` at the
+                // update tail (same tick, before `UpdateNPC_UpdateTrails`).
                 if self.ai[0] != 0.0 {
                     if self.frame < 2 {
                         self.frame = 2;
@@ -19137,14 +19279,9 @@ impl Npc {
                     if self.frame_counter >= step && self.frame < 9 {
                         self.frame_counter = 0.0;
                         self.frame += 1;
-                        if self.frame == 9 {
-                            // The row-9 ignition burst (8 dusts) — the port
-                            // carries the latch through `caster_counter`.
-                            self.caster_counter = 1;
-                        }
                     }
                 } else {
-                    // `:67969-67977` — the grounded 6-tick two-row cycle
+                    // `:68848-68856` — the grounded 6-tick two-row cycle
                     // (rows 0/1), NOT a pinned row 0.
                     self.frame_counter += 1.0;
                     if self.frame_counter >= 6.0 {
@@ -19779,11 +19916,18 @@ impl Npc {
                 self.frame = ((self.frame_counter / 7.0) as u32).min(3);
             }
             NpcKind::MoonLordCore => {
-                self.frame_counter += 1.0;
-                if self.frame_counter >= 30.0 {
-                    self.frame_counter = 6.0;
+                // `NPC.cs:72866-72870` — while `ai[0] <= 0` the closed core
+                // pins row 0 and breaks BEFORE the counter increment: the
+                // counter stays put and the 30/6 band machine never runs.
+                if self.ai[0] <= 0.0 {
+                    self.frame = 0;
+                } else {
+                    self.frame_counter += 1.0;
+                    if self.frame_counter >= 30.0 {
+                        self.frame_counter = 6.0;
+                    }
+                    self.frame = ((self.frame_counter as i32 % 30) / 6) as u32;
                 }
-                self.frame = ((self.frame_counter as i32 % 30) / 6) as u32;
             }
             NpcKind::MoonLordFreeEye => {
                 self.frame_counter += 1.0;
@@ -19924,14 +20068,17 @@ impl Npc {
                 self.frame = row;
             }
             NpcKind::ServantOfCthulhu => {
-                self.frame_counter += 1.0 + (num2 > 0) as i32 as f32 + (num2 == 4) as i32 as f32;
+                // `NPC.cs:77883-77894` case 5 — a plain `frameCounter++`
+                // (the motion-class `num2` boost belongs to the slimes only),
+                // the 8-tick row advance, and the `>= npcFrameCount[5]` (2)
+                // wrap to row 0 every tick.
+                self.frame_counter += 1.0;
                 if self.frame_counter >= 8.0 {
+                    self.frame += 1;
                     self.frame_counter = 0.0;
-                    self.frame = if self.frame + 1 >= 2 {
-                        0
-                    } else {
-                        self.frame + 1
-                    };
+                }
+                if self.frame >= 2 {
+                    self.frame = 0;
                 }
             }
             // Case 50 — King Slime (`NPC.cs:73380-73414`): airborne snaps to
@@ -20396,17 +20543,42 @@ impl Npc {
                 // sounds at the 4/9 rows ride the audio pass and are the
                 // follow-up.
                 let cell = match self.ai[0] as i32 {
+                    // `NPC.cs:67655-67661` / `:67681-67686` — the attack-1
+                    // states sync `spriteDirection = direction` and
+                    // `frameCounter = ai[1]` before reading the sequence.
                     1 | 4 => {
-                        Self::seq_cell(&Self::DEERCLOPS_ATTACK_1, (self.ai[1] as i32 / 4) as usize)
+                        self.sprite_dir = self.facing;
+                        self.frame_counter = self.ai[1];
+                        Self::seq_cell(
+                            &Self::DEERCLOPS_ATTACK_1,
+                            (self.frame_counter as i32 / 4) as usize,
+                        )
                     }
+                    // `:67662-67669` — attack 2.
                     2 => {
-                        Self::seq_cell(&Self::DEERCLOPS_ATTACK_2, (self.ai[1] as i32 / 4) as usize)
+                        self.sprite_dir = self.facing;
+                        self.frame_counter = self.ai[1];
+                        Self::seq_cell(
+                            &Self::DEERCLOPS_ATTACK_2,
+                            (self.frame_counter as i32 / 4) as usize,
+                        )
                     }
+                    // `:67670-67680` — attack 3 (+ the redundant cell-21
+                    // re-write).
                     3 | 5 | 7 | 8 => {
-                        Self::seq_cell(&Self::DEERCLOPS_ATTACK_3, (self.ai[1] as i32 / 4) as usize)
+                        self.sprite_dir = self.facing;
+                        self.frame_counter = self.ai[1];
+                        let cell = Self::seq_cell(
+                            &Self::DEERCLOPS_ATTACK_3,
+                            (self.frame_counter as i32 / 4) as usize,
+                        );
+                        if cell == 21 {
+                            self.sprite_dir = self.facing;
+                        }
+                        cell
                     }
                     _ => {
-                        // The walk (`:66817-66838`): the grounded flip, the
+                        // The walk (`:67688-67720`): the grounded flip, the
                         // air frame while falling (`velocity.Y > 0`) or the
                         // hop latch (`localAI[0] == 1`), the idle at
                         // `vx == 0`, the 2..11 stride otherwise.
@@ -20414,6 +20586,8 @@ impl Npc {
                             self.sprite_dir = self.facing;
                         }
                         if self.vy > 0.0 || self.local_ai[0] == 1.0 {
+                            // `:67696` — `frameCounter = 0.0` in the air arm.
+                            self.frame_counter = 0.0;
                             1
                         } else if self.vx == 0.0 {
                             self.frame_counter = 0.0;
@@ -48991,23 +49165,41 @@ mod tests {
         assert_eq!(s.frame, 0, "the wrap back to the asleep row");
     }
 
-    /// The Angler rides the town walker's frame machine (`AI_007`'s shared
-    /// town body, `NPC.cs:68608`): a walking Angler cycles the town rows and
-    /// a still one sits on the idle row.
+    /// The Angler rides the town walker's frame machine (`case 369`,
+    /// `NPC.cs:69487`, the shared humanoid-group body at `:69513`): still row
+    /// 0, walking rows 2..14 (`Main.npcFrameCount[369]` 23 minus
+    /// `ExtraFramesCount[369]` 9), air row 1.
     #[test]
     fn the_angler_rides_the_town_walker_frames() {
-        let w = ground();
-        let mut a = Npc::new(NpcKind::Angler, 32.0, 100.0, 1, 0.0);
-        a.hp = a.max_hp;
-        for _ in 0..10 {
-            a.update(&w, &mut Player::spawn(&w), 1.0 / 60.0);
-        }
+        // F204 c0887: the old test ran 10 `update` ticks on a falling spawn
+        // and only ever saw row 0 because the Angler's FindFrame arm was
+        // empty. Drive the frame machine directly, like the Guide witness.
+        let mut a = bare(NpcKind::Angler);
+        a.vx = 0.0;
+        a.vy = 0.0;
+        a.find_frame();
         assert_eq!(a.frame, 0, "the idle row");
         a.vx = 2.0;
+        a.frame = 0;
+        a.frame_counter = 0.0;
+        a.find_frame();
+        assert_eq!(a.frame, 2, "the walk snaps up to row 2");
         for _ in 0..8 {
-            a.update(&w, &mut Player::spawn(&w), 1.0 / 60.0);
+            a.find_frame();
         }
-        assert!(a.frame <= 2, "the town rows: {}", a.frame);
+        assert!((3..14).contains(&a.frame), "the town rows: {}", a.frame);
+        a.vx = 0.5;
+        a.frame = 13;
+        a.frame_counter = 6.1;
+        a.find_frame();
+        assert_eq!(a.frame, 2, "the wrap at 23 - 9 = 14, not at the sheet's 23");
+        a.vx = 0.5;
+        a.vy = -4.0;
+        a.frame = 7;
+        a.frame_counter = 3.0;
+        a.find_frame();
+        assert_eq!(a.frame, 1, "the airborne row");
+        assert_eq!(a.frame_counter, 0.0, "the airborne counter resets");
     }
 
     #[test]
@@ -68996,5 +69188,412 @@ mod f034_tests {
         let s = pound.expect("the ogre pound");
         assert_eq!(s.0, 683, "the pound");
         assert_eq!(s.5, 40, "Expert GetAttackDamage_ForProjectiles(60, 40) = 40");
+    }
+}
+
+#[cfg(test)]
+mod f204_tests {
+    //! AUDIT 3 F204 — the 6 MED clusters of `crates/tr-app/src/npc.rs`
+    //! (C# 1.4.6.2 citations on each fix; c0894 was already closed by
+    //! F093 `110a12c34b`, verified against `NPC.cs:74967-74978`).
+    use super::*;
+
+    fn bare(kind: NpcKind) -> Npc {
+        Npc::new(kind, 100.0, 100.0, 1, 0.0)
+    }
+
+    fn dust_world() -> World {
+        let mut w = World::new("f204".into(), 300, 200);
+        w.day_time = false;
+        w.compute_column_surface();
+        w.compute_chunks();
+        w
+    }
+
+    /// c0887 — `NPC.cs:69443-69504`'s case list + the shared `:69513`
+    /// humanoid-group body: Wizard 108, Mechanic 124, Stylist 353,
+    /// TaxCollector 441, Golfer 588, Zoologist 633, Princess 663,
+    /// DyeTrader 207, PartyGirl 208 and Angler 369 all leave row 0 now:
+    /// idle pins 0, walking rides rows 2..(npcFrameCount - ExtraFramesCount),
+    /// the wrap returns to 2 and the air holds row 1.
+    #[test]
+    fn f204_c0887_town_npcs_ride_the_humanoid_group_frame() {
+        let kinds = [
+            NpcKind::Wizard,
+            NpcKind::Mechanic,
+            NpcKind::Stylist,
+            NpcKind::TaxCollector,
+            NpcKind::Golfer,
+            NpcKind::Zoologist,
+            NpcKind::Princess,
+            NpcKind::DyeTrader,
+            NpcKind::PartyGirl,
+            NpcKind::Angler,
+        ];
+        for kind in kinds {
+            let mut n = bare(kind);
+            n.vx = 0.0;
+            n.vy = 0.0;
+            n.frame = 5;
+            n.frame_counter = 4.0;
+            n.find_frame();
+            assert_eq!(n.frame, 0, "{kind:?}: the idle row 0");
+            assert_eq!(n.frame_counter, 0.0, "{kind:?}: idle zeroes the counter");
+            // Walking: the |vx|*2 + 1 accumulator and the floor row 2.
+            n.vx = 0.5;
+            n.frame = 0;
+            n.frame_counter = 0.0;
+            n.find_frame();
+            assert_eq!(n.frame, 2, "{kind:?}: the walk snaps up to row 2");
+            assert!(n.frame_counter > 0.0, "{kind:?}: the walk accrues |vx|*2+1");
+            // The walk band wraps at npcFrameCount - ExtraFramesCount.
+            let band = kind.humanoid_frame_count() - kind.extra_frames_count();
+            n.frame = band - 1;
+            n.frame_counter = 6.1;
+            n.find_frame();
+            assert_eq!(n.frame, 2, "{kind:?}: the wrap at {band}");
+            // Airborne holds row 1 (none is in the `:69647` pin list).
+            n.vx = 0.0;
+            n.vy = -2.0;
+            n.frame = 9;
+            n.frame_counter = 3.0;
+            n.find_frame();
+            assert_eq!(n.frame, 1, "{kind:?}: the air row 1");
+            assert_eq!(n.frame_counter, 0.0, "{kind:?}: the air reset");
+            // The vanilla tables: `Main.npcFrameCount` (`Main.cs:2047`,
+            // 108/124/353/369/633/663/208 = 23, 207/441/588 = 25) and
+            // `NPCID.Sets.ExtraFramesCount` (`NPCID.cs:4837`).
+            let (rows, extra) = match kind {
+                NpcKind::Wizard => (23, 7),
+                NpcKind::Mechanic => (23, 9),
+                NpcKind::Stylist => (23, 9),
+                NpcKind::TaxCollector => (25, 9),
+                NpcKind::Golfer => (25, 9),
+                NpcKind::Zoologist => (23, 9),
+                NpcKind::Princess => (23, 7),
+                NpcKind::DyeTrader => (25, 9),
+                NpcKind::PartyGirl => (23, 9),
+                NpcKind::Angler => (23, 9),
+                _ => unreachable!(),
+            };
+            assert_eq!(kind.humanoid_frame_count(), rows, "{kind:?}: npcFrameCount");
+            assert_eq!(kind.extra_frames_count(), extra, "{kind:?}: ExtraFramesCount");
+        }
+    }
+
+    /// c0888 — `NPC.cs:68768-68781`: the DD2 Kobold Flyers (574/575) write
+    /// `spriteDirection` from `velocity.X` and turn `rotation` toward
+    /// `velocity.ToRotation()` (+π while moving left) at 0.02/tick through
+    /// `AngleTowards`. `velocity.X == 0` leaves the sprite direction alone.
+    #[test]
+    fn f204_c0888_kobold_flyer_rotation_and_sprite_direction() {
+        let mut f = bare(NpcKind::DD2KoboldFlyerT2);
+        f.ai[0] = 3.0; // flying state; avoids the frame-0 ground cycle
+        f.vx = 2.0;
+        f.vy = 0.0;
+        f.sprite_dir = -7;
+        f.rotation = 0.5;
+        f.find_frame();
+        assert_eq!(f.sprite_dir, 1, "velocity.X > 0 → spriteDirection 1");
+        let want = angle_towards(0.5, 0.0, 0.02);
+        assert!(
+            (f.rotation - want).abs() < 1e-5,
+            "0.02 AngleTowards the heading: {} vs {want}",
+            f.rotation
+        );
+        assert!((f.rotation - 0.48).abs() < 1e-5, "the 0.02 clamp: {}", f.rotation);
+
+        // Moving left: spriteDirection -1, target = atan2(vy, vx) + π
+        // (wrapped by AngleTowards).
+        f.vx = -2.0;
+        f.vy = 2.0;
+        f.rotation = 0.0;
+        f.sprite_dir = 9;
+        f.find_frame();
+        assert_eq!(f.sprite_dir, -1, "velocity.X < 0 → spriteDirection -1");
+        let target = 2.0f32.atan2(-2.0) + std::f32::consts::PI;
+        let want_left = angle_towards(0.0, target, 0.02);
+        assert!(
+            (f.rotation - want_left).abs() < 1e-5,
+            "the +π heading: {} vs {want_left}",
+            f.rotation
+        );
+
+        // vx == 0: neither one-sided `if` fires, the sprite keeps its dir;
+        // the rotation still eases toward atan2(vy, 0) = ±π/2.
+        f.vx = 0.0;
+        f.vy = 2.0;
+        f.sprite_dir = 4;
+        f.rotation = 0.0;
+        f.find_frame();
+        assert_eq!(f.sprite_dir, 4, "vx == 0 keeps spriteDirection");
+        let want_zero = angle_towards(0.0, std::f32::consts::FRAC_PI_2, 0.02);
+        assert!(
+            (f.rotation - want_zero).abs() < 1e-5,
+            "atan2(vy, 0) = π/2: {} vs {want_zero}",
+            f.rotation
+        );
+    }
+
+    /// c0888 — `NPC.cs:68794-68846`: the row-8 -> 9 ignition burst (8 type-6
+    /// dusts at `vector4`, alpha 100, velocity *= 3, scale 0.6, fadeIn 1.2,
+    /// noGravity, noLight) fires only on the transition tick; the ai[0] < 3
+    /// trail block draws two `Next(maxValue)` rolls per tick; ai[0] >= 3
+    /// and rows < 9 draw nothing (the stream stays untouched).
+    #[test]
+    fn f204_c0888_kobold_flyer_dust_burst_and_trail_gate() {
+        let w = dust_world();
+        let ctx = permissive_dust_ctx(&w);
+        let mut gore = tr_core::gore::GorePool::new();
+
+        // --- Tick 1: frame 8 -> 9 transitions; ai[0] = 3 stops the trail. ---
+        let mut f = bare(NpcKind::DD2KoboldFlyerT2);
+        f.ai[0] = 3.0;
+        f.vx = 2.0;
+        f.vy = 0.0;
+        f.sprite_dir = 1;
+        f.rotation = 0.0;
+        f.frame = 8;
+        f.frame_counter = 7.0; // step 8 at row >= 5: 7 + 1 = 8 -> advance
+        let mut rng = UnifiedRandom::new(11);
+        let mut dust = tr_core::particles::DustPool::new();
+        f.find_frame_dust(&w, &mut rng, &mut dust, &ctx, &mut gore);
+        assert_eq!(f.frame, 9, "the row-9 landing");
+        assert_eq!(f.frame_counter, 0.0, "the advance zeroes the counter");
+        let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(live.len(), 8, "the 8-dust ignition burst `:68801-68810`");
+        for d in &live {
+            assert_eq!(d.dust_type, 6, "type 6");
+            assert!(d.no_gravity, "noGravity `:68808`");
+            assert!(d.no_light, "noLight `:68809`");
+            assert_eq!(d.fade_in, 1.2, "fadeIn 1.2 `:68807`");
+            assert!((d.scale - 0.6).abs() < 1e-5, "scale 0.6 `:68806`");
+            assert_eq!(d.alpha, 100, "alpha 100 `:68803`");
+            // vector4 = Center (119,119) + rot(56, -30, 0) = (175, 89); the
+            // 0x0 NewDustDirect box lands the position at +4/+4.
+            assert!((d.position.x - 179.0).abs() < 1e-4, "x {}", d.position.x);
+            assert!((d.position.y - 93.0).abs() < 1e-4, "y {}", d.position.y);
+        }
+
+        // --- Tick 2: still row 9, no transition, ai[0] >= 3: zero draws. ---
+        let before = rng.clone();
+        f.frame_counter = 0.0;
+        f.find_frame_dust(&w, &mut rng, &mut dust, &ctx, &mut gore);
+        assert_eq!(f.frame, 9, "row 9 holds: the counter cannot advance past 9");
+        assert_eq!(rng, before, "ai[0] >= 3 skips the trail with zero draws");
+        let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(live.len(), 8, "no second burst off the transition tick");
+
+        // --- Trail: ai[0] = 1, row 9, frameCounter 0 -> maxValue 5: two
+        // `Next(5)` rolls per tick, collecting type-6 alpha-50 trail dusts.
+        let mut t = bare(NpcKind::DD2KoboldFlyerT3);
+        t.ai[0] = 1.0;
+        t.vx = 1.0;
+        t.vy = 0.0;
+        t.sprite_dir = 1;
+        t.rotation = 0.0;
+        t.frame = 9;
+        t.frame_counter = 0.0;
+        t.old_pos[3] = Vec2::new(t.x - 2.0, t.y + 1.0);
+        let mut rng_t = UnifiedRandom::new(29);
+        let mut dust_t = tr_core::particles::DustPool::new();
+        let before_t = rng_t.clone();
+        for _ in 0..200 {
+            t.find_frame_dust(&w, &mut rng_t, &mut dust_t, &ctx, &mut gore);
+            assert_eq!(t.frame, 9, "the trail ticks hold row 9");
+        }
+        // `:68795` — `++frameCounter` still runs at row 9; only the `frame.Y
+        // < num * 9` second conjunct gates the advance, so the maxValue
+        // bands climb 5 -> 4 -> 3.
+        assert_eq!(t.frame_counter, 200.0, "the counter runs past row 9");
+        assert_ne!(rng_t, before_t, "the trail rolls Main.rand.Next");
+        let trail: Vec<_> = dust_t.slots().iter().filter(|d| d.active).collect();
+        assert!(
+            !trail.is_empty() && trail.len() <= 400,
+            "the 2-roll trail spawns bounded dust: {}",
+            trail.len()
+        );
+        for d in &trail {
+            assert_eq!(d.dust_type, 6, "type 6");
+            assert!(d.no_gravity && d.no_light, "noGravity + noLight");
+            assert_eq!(d.fade_in, 1.5, "fadeIn 1.5 `:68842`");
+            assert!((d.scale - 0.3).abs() < 1e-5, "scale 0.3 `:68841`");
+            assert_eq!(d.alpha, 50, "alpha 50 `:68840`");
+        }
+
+        // --- Rows < 9 in flight draw nothing (`:68813` gate). ---
+        let mut low = bare(NpcKind::DD2KoboldFlyerT2);
+        low.ai[0] = 1.0;
+        low.vx = 1.0;
+        low.vy = 0.0;
+        low.frame = 8;
+        low.frame_counter = 0.0;
+        let mut rng_l = UnifiedRandom::new(5);
+        let before_l = rng_l.clone();
+        let mut dust_l = tr_core::particles::DustPool::new();
+        low.find_frame_dust(&w, &mut rng_l, &mut dust_l, &ctx, &mut gore);
+        assert!(low.frame < 9, "the row is still below 9");
+        assert_eq!(rng_l, before_l, "rows < 9 skip the trail block");
+        assert_eq!(
+            dust_l.slots().iter().filter(|d| d.active).count(),
+            0,
+            "no dust below row 9"
+        );
+
+        // --- Grounded (ai[0] == 0): the 6-tick two-row walk, no dust. ---
+        let mut g = bare(NpcKind::DD2KoboldFlyerT2);
+        g.ai[0] = 0.0;
+        g.frame = 0;
+        g.frame_counter = 0.0;
+        let mut rng_g = UnifiedRandom::new(5);
+        let before_g = rng_g.clone();
+        let mut dust_g = tr_core::particles::DustPool::new();
+        g.find_frame_dust(&w, &mut rng_g, &mut dust_g, &ctx, &mut gore);
+        assert_eq!(g.frame_counter, 1.0, "the ground 6-tick cycle");
+        assert_eq!(rng_g, before_g, "grounded draws nothing");
+        assert_eq!(dust_g.slots().iter().filter(|d| d.active).count(), 0);
+    }
+
+    /// c0891 — `NPC.cs:72866-72870`: `if (ai[0] <= 0f) { frame.Y = 0; break; }`
+    /// runs BEFORE the increment: the closed core pins row 0 and the counter
+    /// stands still; `ai[0] > 0` resumes the 30-clamp / 6-band machine.
+    #[test]
+    fn f204_c0891_moon_lord_core_closed_pins_row_zero() {
+        let mut c = bare(NpcKind::MoonLordCore);
+        c.ai[0] = 0.0;
+        c.frame = 5;
+        c.frame_counter = 29.0;
+        c.find_frame();
+        assert_eq!(c.frame, 0, "the closed core pins row 0");
+        assert_eq!(c.frame_counter, 29.0, "no increment while ai[0] <= 0");
+        c.ai[0] = -1.0;
+        c.frame = 4;
+        c.find_frame();
+        assert_eq!(c.frame, 0, "the negative state takes the same early break");
+        assert_eq!(c.frame_counter, 29.0);
+        // `ai[0] > 0`: 29 + 1 = 30 -> clamp 6 -> row (6 % 30) / 6 = 1.
+        c.ai[0] = 1.0;
+        c.find_frame();
+        assert_eq!(c.frame_counter, 6.0, "the 30 clamp resets to 6");
+        assert_eq!(c.frame, 1, "(6 % 30) / 6");
+        for _ in 0..5 {
+            c.find_frame();
+        }
+        assert_eq!(c.frame_counter, 11.0);
+        assert_eq!(c.frame, 1, "(11 % 30) / 6");
+        for _ in 0..7 {
+            c.find_frame();
+        }
+        assert_eq!(c.frame_counter, 18.0);
+        assert_eq!(c.frame, 3, "(18 % 30) / 6");
+    }
+
+    /// c0893 — `NPC.cs:77883-77894` case 5: `frameCounter++` is a plain +1
+    /// (no slime `num2` motion-class boost), `>= 8` advances the row, and
+    /// the `frame.Y >= num * npcFrameCount[5]` (2) wrap to row 0 runs every
+    /// tick.
+    #[test]
+    fn f204_c0893_servant_of_cthulhu_plain_eight_tick_counter() {
+        let mut s = bare(NpcKind::ServantOfCthulhu);
+        s.vx = 1.0; // num2 = 1: the old formula added an extra +1
+        s.vy = 0.0;
+        s.frame = 0;
+        s.frame_counter = 0.0;
+        for tick in 1..8 {
+            s.find_frame();
+            assert_eq!(s.frame, 0, "tick {tick}: still row 0");
+            assert_eq!(s.frame_counter, tick as f32, "tick {tick}: plain +1");
+        }
+        s.find_frame();
+        assert_eq!(s.frame, 1, "the 8th tick advances");
+        assert_eq!(s.frame_counter, 0.0, "the advance zeroes the counter");
+        // aiAction == 1 (num2 == 4) adds nothing either: jumping up
+        // (vy < 0, num2 = 2) and the attack class both tick +1.
+        let mut j = bare(NpcKind::ServantOfCthulhu);
+        j.ai_action = 1;
+        j.vx = 0.0;
+        j.vy = -1.0;
+        j.frame = 0;
+        j.frame_counter = 0.0;
+        for _ in 0..7 {
+            j.find_frame();
+        }
+        assert_eq!(j.frame_counter, 7.0, "no num2 == 4 boost");
+        assert_eq!(j.frame, 0);
+        j.find_frame();
+        assert_eq!(j.frame, 1, "8 ticks per row");
+        // The wrap runs every tick after the advance: a stale row >= 2 snaps
+        // to 0 (`npcFrameCount[5]` = 2, `Main.cs:2049`).
+        let mut w = bare(NpcKind::ServantOfCthulhu);
+        w.vx = 0.0;
+        w.vy = 0.0;
+        w.frame = 2;
+        w.frame_counter = 0.0;
+        w.find_frame();
+        assert_eq!(w.frame, 0, "frame >= npcFrameCount[5] wraps to 0");
+    }
+
+    /// c0896 — `NPC.cs:67655-67687` case 668: the Deerclops attack states
+    /// write `spriteDirection = direction` and `frameCounter = ai[1]`
+    /// (states 1/4 attack 1, 2 attack 2, 3/5/7/8 attack 3 with the cell-21
+    /// re-write); the falling walk arm also zeroes the counter (`:67696`).
+    #[test]
+    fn f204_c0896_deerclops_attack_syncs_sprite_dir_and_frame_counter() {
+        let mut d = bare(NpcKind::Deerclops);
+        d.facing = -1;
+        d.vx = 0.0;
+        d.vy = 0.0;
+        // State 1: attack 1.
+        d.ai[0] = 1.0;
+        d.ai[1] = 8.0;
+        d.sprite_dir = 1;
+        d.frame_counter = 0.0;
+        d.find_frame();
+        assert_eq!(d.frame, Npc::DEERCLOPS_ATTACK_1[2], "attack-1 cell at ai[1] 8");
+        assert_eq!(d.frame_counter, 8.0, "frameCounter = ai[1]");
+        assert_eq!(d.sprite_dir, -1, "spriteDirection = direction");
+        // State 2: attack 2.
+        d.ai[0] = 2.0;
+        d.ai[1] = 12.0;
+        d.sprite_dir = 1;
+        d.frame_counter = 0.0;
+        d.find_frame();
+        assert_eq!(d.frame, Npc::DEERCLOPS_ATTACK_2[3]);
+        assert_eq!(d.frame_counter, 12.0);
+        assert_eq!(d.sprite_dir, -1);
+        // State 5: attack 3 at sequence index 2 -> cell 21 (re-pins dir).
+        d.ai[0] = 5.0;
+        d.ai[1] = 8.0;
+        d.sprite_dir = 1;
+        d.frame_counter = 0.0;
+        d.find_frame();
+        assert_eq!(d.frame, 21, "the attack-3 sequence index 2 is cell 21");
+        assert_eq!(d.frame_counter, 8.0);
+        assert_eq!(d.sprite_dir, -1);
+        // State 4 shares attack 1 (`:67681-67686`).
+        d.ai[0] = 4.0;
+        d.ai[1] = 20.0;
+        d.sprite_dir = 1;
+        d.frame_counter = 0.0;
+        d.find_frame();
+        assert_eq!(d.frame, Npc::DEERCLOPS_ATTACK_1[5]);
+        assert_eq!(d.frame_counter, 20.0);
+        assert_eq!(d.sprite_dir, -1);
+        // The falling walk arm zeroes the counter (`:67694-67698`).
+        d.ai[0] = 0.0;
+        d.vy = 4.0;
+        d.vx = 0.0;
+        d.sprite_dir = 1;
+        d.frame_counter = 9.0;
+        d.find_frame();
+        assert_eq!(d.frame, 1, "the falling row");
+        assert_eq!(d.frame_counter, 0.0, "the air arm resets frameCounter");
+        // The grounded walk flips with the facing and idles on cell 0.
+        d.vy = 0.0;
+        d.facing = 1;
+        d.sprite_dir = -5;
+        d.find_frame();
+        assert_eq!(d.sprite_dir, 1, "the grounded flip");
+        assert_eq!(d.frame, 0, "the idle cell");
     }
 }
