@@ -307,7 +307,7 @@ pub enum Toggle {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cycle {
     /// `Lang.menu[123] + " " + Lang.menu[124 + Main.invasionProgressMode]`
-    /// (`:702-714`) → `event_progress`, `(mode + 1) % 3`.
+    /// (`:702-714`) → `event_progress`; `++` then `>= 3 => 0` (`:719-723`).
     EventProgress,
     /// `Lang.menu[247 + Main.FrameSkipMode]` (`:946-954`) → `frame_skip`.
     FrameSkip,
@@ -788,10 +788,11 @@ impl Default for IngameOptions {
             ui_scale_applied: None,
             live_zoom: None,
             color_state_synced: false,
-            // `leftScale`/`rightScale` start at their `minscale` (`:157-199`,
-            // `:333-380` subtract then clamp).
+            // `leftScale`/`rightScale` static initialisers start at `0.7f`
+            // (`IngameOptions.cs:22`, `:24-28`); `Open` zeroes both arrays for
+            // the slide-in (`:76-83`).
             left_scale: [LEFT_SCALE_MIN; LEFT_SLOTS],
-            right_scale: [0.0; 20],
+            right_scale: [0.7; 20],
             button_scale: BUTTON_SCALE_MIN,
             button_mouse_over: false,
             button_pushed_to_side: false,
@@ -1061,9 +1062,36 @@ pub fn sync_display(app: &mut crate::app::App) {
     }
     let snapshot = *d;
     snapshot.write_to(&mut app.settings);
-    // `Main.screenMaximized` (`Main.cs:4112`): a windowed, non-borderless
-    // maximised window persists the flag.
-    app.settings.window_maximized = maximized;
+    // c2490 — `Main.SaveSettings` persists `screenMaximized` (`Main.cs:4384`),
+    // which `SetDisplayMode` only ever sets from the form state and clears for
+    // a borderless windowed form (`:68124-68135`): never overwrite it from
+    // winit's maximized flag while fullscreen or for a borderless window.
+    if let Some(screen_maximized) =
+        screen_maximized_readback(winit_fullscreen.is_some(), decorated, maximized)
+    {
+        app.settings.window_maximized = screen_maximized;
+    }
+}
+
+/// c2490 — the `Main.screenMaximized` readback `SaveSettings` persists
+/// (`Main.cs:4384`), refreshed only by `SetDisplayMode` (`:68124-68135`): on
+/// Windows it reads `form.WindowState == Maximized`, then a borderless
+/// windowed form (`screenBorderless && screenMaximized && !IsFullScreen`) is
+/// forced back to `Normal` (`:68125-68129`), and non-Windows clears it
+/// (`:68132-68135`). The port's windowed form is `!winit_fullscreen`: a
+/// decorated window reads `is_maximized()`, a decoration-free (borderless)
+/// window persists `false`; fullscreen leaves the windowed flag untouched
+/// (`None`).
+fn screen_maximized_readback(
+    winit_fullscreen: bool,
+    decorated: bool,
+    maximized: bool,
+) -> Option<bool> {
+    if winit_fullscreen {
+        None
+    } else {
+        Some(decorated && maximized)
+    }
 }
 
 /// The live `Main.screenBorderless` readback: fullscreen (XNA exclusive in
@@ -1145,29 +1173,36 @@ fn clamp_proportional(mut width: i32, mut height: i32, max_screen: (u32, u32)) -
     (width, height)
 }
 
-/// The monitor's supported modes, in the adapter's enumeration order —
-/// `CollectDisplayResolutionsFromAdapter` (`Main.cs:10978-10987`): every
-/// `adapter.SupportedDisplayModes` entry inside `minScreenW/H..maxScreenW/H`
-/// (the live profile ceiling, `max_screen`) that no earlier adapter registered,
-/// with no sort. `CacheSupportedDisplaySizes` (`:10972-10975`) registers the
-/// `minScreenW/H` fallback (800x600) only when the whole walk found nothing.
-/// winit exposes one monitor's modes per call, so the port's adapter list is
-/// the current monitor's.
-fn display_modes(window: &winit::window::Window, max_screen: (u32, u32)) -> Vec<(u32, u32)> {
+/// c2491 — `CacheSupportedDisplaySizes`/`CollectDisplayResolutionsFromAdapter`
+/// (`Main.cs:10961-10987`) + `IsModeOfSameResolutionRegistered`
+/// (`:11001-11011`): walk each adapter (monitor) in turn — the primary first,
+/// then the rest (`:10964-10971`) — keep the modes inside the
+/// `minScreenW/H..maxScreenW/H` window (`:10982`), register a resolution only
+/// the first time it is seen, and fall back to `minScreenW/H` (800x600) when
+/// the whole walk found nothing (`:10972-10975`). Each monitor's modes are
+/// sorted ascending by `(width, height)`: winit yields its `BTreeSet` of modes
+/// in descending resolution order (`winit-0.30.13/src/monitor.rs:35-47`) while
+/// the C# driver enumeration (`SupportedDisplayModes`) runs ascending.
+fn collect_display_modes(
+    monitors: impl IntoIterator<Item = impl IntoIterator<Item = (u32, u32)>>,
+    max_screen: (u32, u32),
+) -> Vec<(u32, u32)> {
     let mut modes: Vec<(u32, u32)> = Vec::new();
-    if let Some(monitor) = window.current_monitor() {
-        for mode in monitor.video_modes() {
-            let size = mode.size();
-            let (w, h) = (size.width, size.height);
-            // `:10982`: the adapter window, then the same-resolution skip
-            // (`IsModeOfSameResolutionRegistered`, `:11001-11011`).
-            if w >= MODE_MIN_W
-                && w <= max_screen.0
-                && h >= MODE_MIN_H
-                && h <= max_screen.1
-                && !modes.contains(&(w, h))
-            {
-                modes.push((w, h));
+    for sizes in monitors {
+        let mut sizes: Vec<(u32, u32)> = sizes
+            .into_iter()
+            .filter(|&(w, h)| {
+                w >= MODE_MIN_W
+                    && w <= max_screen.0
+                    && h >= MODE_MIN_H
+                    && h <= max_screen.1
+            })
+            .collect();
+        sizes.sort_unstable();
+        sizes.dedup();
+        for size in sizes {
+            if !modes.contains(&size) {
+                modes.push(size);
             }
         }
     }
@@ -1175,6 +1210,43 @@ fn display_modes(window: &winit::window::Window, max_screen: (u32, u32)) -> Vec<
         modes.push((MODE_MIN_W, MODE_MIN_H));
     }
     modes
+}
+
+/// The window's supported modes across every monitor in the adapter order
+/// `CacheSupportedDisplaySizes` uses (`Main.cs:10961-10987`): the primary
+/// monitor first, then the remaining monitors (`window.available_monitors`),
+/// each fed through [`collect_display_modes`]. The C# walks every graphics
+/// adapter's `SupportedDisplayModes` (`DefaultAdapter`, then the rest); winit
+/// exposes one monitor's modes per call, so the port's adapter list is the
+/// monitor list.
+fn display_modes(window: &winit::window::Window, max_screen: (u32, u32)) -> Vec<(u32, u32)> {
+    let mut monitors: Vec<winit::monitor::MonitorHandle> = Vec::new();
+    if let Some(primary) = window.primary_monitor() {
+        monitors.push(primary);
+    }
+    if let Some(current) = window.current_monitor() {
+        if !monitors.contains(&current) {
+            monitors.push(current);
+        }
+    }
+    for monitor in window.available_monitors() {
+        if !monitors.contains(&monitor) {
+            monitors.push(monitor);
+        }
+    }
+    let per_monitor: Vec<Vec<(u32, u32)>> = monitors
+        .iter()
+        .map(|monitor| {
+            monitor
+                .video_modes()
+                .map(|mode| {
+                    let size = mode.size();
+                    (size.width, size.height)
+                })
+                .collect()
+        })
+        .collect();
+    collect_display_modes(per_monitor, max_screen)
 }
 
 /// `Main.SetResolution(width, height)` (`Main.cs:68112-68115`):
@@ -1185,6 +1257,20 @@ fn display_modes(window: &winit::window::Window, max_screen: (u32, u32)) -> Vec<
 /// it in both states (the fullscreen `ApplyChanges`, `:68239-68241`).
 pub fn set_resolution(app: &mut crate::app::App, width: u32, height: u32) {
     set_display_mode(app, width, height, false);
+}
+
+/// c2493 — `SetDisplayMode`'s `Platform.IsWindows` form read
+/// (`Main.cs:68121-68135`): on Windows `screenMaximized = form.WindowState ==
+/// Maximized` (`:68124`) and `flag = form.FormBorderStyle ==
+/// FormBorderStyle.None` (`:68130`); on other platforms `screenMaximized =
+/// false` (`:68132-68135`) and the borderless-style reset (`:68191-68198`)
+/// never runs. Returns `(screenMaximized, flag)`.
+fn display_form_flags(on_windows: bool, is_maximized: bool, is_decorated: bool) -> (bool, bool) {
+    if on_windows {
+        (is_maximized, !is_decorated)
+    } else {
+        (false, false)
+    }
 }
 
 /// `Main.SetDisplayMode(width, height, fullscreen)`'s clamp and window
@@ -1214,10 +1300,14 @@ fn set_display_mode(app: &mut crate::app::App, width: u32, height: u32, borderle
     };
     // `fullscreen` argument = `graphics.IsFullScreen` (`Main.cs:68114`).
     let exclusive = d.fullscreen;
-    // `flag = form.FormBorderStyle == FormBorderStyle.None` (`:68130`) and
-    // `screenMaximized = form.WindowState == Maximized` (`:68124`).
-    let maximized = window.as_ref().is_some_and(|w| w.is_maximized());
-    let form_none = window.as_ref().is_some_and(|w| !w.is_decorated());
+    // `Platform.IsWindows` (`:68121`/`:68191`): only Windows reads the form
+    // state; other platforms force `screenMaximized = false` (`:68132-68135`)
+    // and never take the `flag` borderless-style reset (`:68191-68198`).
+    let (maximized, form_none) = display_form_flags(
+        cfg!(windows),
+        window.as_ref().is_some_and(|w| w.is_maximized()),
+        window.as_ref().is_some_and(|w| !w.is_decorated()),
+    );
     // `Screen.FromPoint(form.Location).Bounds` (`:53722`/`:53734`): the monitor
     // the form currently sits on; `primary_monitor` is the boot fallback.
     let monitor = window
@@ -1257,10 +1347,14 @@ fn set_display_mode(app: &mut crate::app::App, width: u32, height: u32, borderle
         w = w.min(max_screen.0 as i32);
         h = h.min(max_screen.1 as i32);
     }
-    // `:68206-68218` (the Windows `form.ClientSize < PreferredBackBuffer` guard)
-    // compares the client rect with the PREVIOUSLY APPLIED backbuffer; a
-    // windowed port backbuffer IS the client rect (`App::sync_surface_size`),
-    // so the guard can never fire here.
+    // `:68206-68218` (the Windows `form.ClientSize < PreferredBackBuffer`
+    // guard, gated by `Platform.IsWindows && !fullscreen && !flag2` where
+    // `flag2` is `:68204`'s `PreferredBackBuffer != Viewport`): a windowed port
+    // backbuffer IS the client rect (`App::sync_surface_size`), so
+    // `PreferredBackBuffer == Viewport` and `ClientSize < PreferredBackBuffer`
+    // can never hold — the guard can never fire here. The windowed-borderless
+    // `flag` reset (`:68194-68198`, the `:68130` `FormBorderStyle.None` arm) is
+    // the `form_none` branch above.
     // `:68219-68222`: even mask, then the min-screen floor.
     let new_width = (w & !1).max(MODE_MIN_W as i32) as u32;
     let new_height = (h & !1).max(MODE_MIN_H as i32) as u32;
@@ -2054,12 +2148,17 @@ pub fn toggle_label(settings: &Settings, t: Toggle) -> String {
 pub fn cycle_label(settings: &Settings, c: Cycle) -> String {
     match c {
         // `Lang.menu[123] + " " + Lang.menu[124 + Main.invasionProgressMode]`
-        // (`:702`): Off / Timed / On.
-        Cycle::EventProgress => format!(
-            "{} {}",
-            crate::lang::menu(123),
-            crate::lang::menu(124 + settings.event_progress.min(2) as usize)
-        ),
+        // (`:702-714`): the C# index is unchecked, so a stored 3 reads
+        // `menu[127]` and -1 reads `menu[123]` (no `.min(2)` clamp; a value
+        // below the table, which the C# would throw on, falls back to 0).
+        Cycle::EventProgress => {
+            let idx = 124i32.wrapping_add(settings.event_progress);
+            format!(
+                "{} {}",
+                crate::lang::menu(123),
+                crate::lang::menu(if idx < 0 { 0 } else { idx as usize })
+            )
+        }
         // `Lang.menu[(int)(247 + Main.FrameSkipMode)]` (`:946`).
         Cycle::FrameSkip => crate::lang::menu(247 + settings.frame_skip as usize),
         // `"UI.LightMode_" + Lighting.Mode` (`:955`) — the enum's **name**
@@ -2069,10 +2168,13 @@ pub fn cycle_label(settings: &Settings, c: Cycle) -> String {
             "UI.LightMode_{}",
             tr_core::lighting::LightMode::ALL[(settings.light_mode as usize).min(3)].label()
         )),
-        // `Lang.menu[59 + Main.qaStyle]` (`:964`). The C# index is unchecked
-        // (a hand-edited 4+ would throw); the port clamps the lookup to the
-        // table's four rows.
-        Cycle::Quality => crate::lang::menu(59 + settings.quality.clamp(0, 3) as usize),
+        // `Lang.menu[59 + Main.qaStyle]` (`:964-976`): the C# index is
+        // unchecked (stored 4 reads `menu[63]`, -1 reads `menu[58]`); only a
+        // value below the table, which the C# would throw on, falls back to 0.
+        Cycle::Quality => {
+            let idx = 59i32.wrapping_add(settings.quality);
+            crate::lang::menu(if idx < 0 { 0 } else { idx as usize })
+        }
         // `GameUI.WaveQuality` with the level's own word (`:1022-1028`):
         // 1 Low, 2 Medium, 3 High, anything else Off.
         Cycle::WaveQuality => crate::lang::text_args(
@@ -2172,11 +2274,23 @@ pub fn cycle_label(settings: &Settings, c: Cycle) -> String {
 /// Advance a cycle row to its next state (the C#'s click arms).
 pub fn advance_cycle(settings: &mut Settings, c: Cycle) {
     match c {
-        // `Main.invasionProgressMode++; if (>= 3) = 0` (`:707-711`).
-        Cycle::EventProgress => settings.event_progress = (settings.event_progress + 1) % 3,
+        // `Main.invasionProgressMode++; if (>= 3) invasionProgressMode = 0;`
+        // (`:719-723`): stored 3 increments to 4 then wraps to 0.
+        Cycle::EventProgress => {
+            settings.event_progress = settings.event_progress.wrapping_add(1);
+            if settings.event_progress >= 3 {
+                settings.event_progress = 0;
+            }
+        }
         Cycle::FrameSkip => settings.frame_skip = (settings.frame_skip + 1) % 3,
         Cycle::LightMode => settings.light_mode = (settings.light_mode + 1) % 4,
-        Cycle::Quality => settings.quality = (settings.quality + 1) % 4,
+        // `Main.qaStyle++; if (qaStyle > 3) qaStyle = 0;` (`:995-999`).
+        Cycle::Quality => {
+            settings.quality = settings.quality.wrapping_add(1);
+            if settings.quality > 3 {
+                settings.quality = 0;
+            }
+        }
         // `Main.WaveQuality = (Main.WaveQuality + 1) % 4` (`:1033`).
         Cycle::WaveQuality => settings.wave_quality = (settings.wave_quality + 1) % 4,
         Cycle::QuickTrash => {
@@ -2687,10 +2801,12 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
     // The live values the scale rows print (`:525`, `:567`): `Main.UIScale` is
     // the *applied* (screen-clamped) scale, sampled from the real screen like
     // `PlayerInput.RealScreenWidth/Height`, and `Main.GameViewMatrix.Zoom.X`
-    // rides `App::zoom` (`apply_settings` copies the target into it).
+    // (`Main.cs:63704`: `ForcedMinimumZoom * Clamp(GameZoomTarget, 1f, 2f)`) is
+    // the port's `App::render_zoom`, not the bare target `App.zoom`.
     let (pw, ph) = app.screen_size();
     app.ingame_options.ui_scale_applied = Some(app.settings.applied_ui_scale(pw, ph));
-    app.ingame_options.live_zoom = Some(app.zoom);
+    let live_zoom = app.render_zoom(Vec2::new(pw, ph));
+    app.ingame_options.live_zoom = Some(live_zoom);
     cue.map(|c| match c {
         Cue::Tick => "Menu_Tick",
         Cue::Open => "Menu_Open",
@@ -3899,6 +4015,80 @@ mod tests {
         assert!((rspeed - 0.001).abs() < 1e-6);
     }
 
+    /// c2487 (a04-127) — `IngameOptions.rightScale`'s static initialiser is
+    /// twenty `0.7f`s (`IngameOptions.cs:24-28`), like `leftScale` (`:22`);
+    /// `Open` zeroes both (`:76-83`).
+    #[test]
+    fn c2487_right_scale_starts_at_the_static_initialiser() {
+        let st = IngameOptions::default();
+        assert_eq!(st.left_scale, [LEFT_SCALE_MIN; LEFT_SLOTS]);
+        assert_eq!(st.right_scale, [0.7; 20]);
+        let mut opened = st;
+        opened.open();
+        assert_eq!(opened.left_scale, [0.0; LEFT_SLOTS]);
+        assert_eq!(
+            opened.right_scale, [0.0; 20],
+            "`Open` zeroes every `rightScale` slot (`:80-83`)"
+        );
+    }
+
+    /// c2490 (a04-130) — `Main.screenMaximized` is persisted by `SaveSettings`
+    /// (`Main.cs:4384`) and refreshed only by `SetDisplayMode` (`:68124-68135`):
+    /// a maximised decorated window reads `true`, a borderless windowed form is
+    /// forced back to `Normal` (`:68125-68129`), and fullscreen leaves the
+    /// windowed flag alone.
+    #[test]
+    fn c2490_screen_maximized_readback_skips_fullscreen_and_borderless() {
+        assert_eq!(screen_maximized_readback(false, true, true), Some(true));
+        assert_eq!(screen_maximized_readback(false, true, false), Some(false));
+        assert_eq!(
+            screen_maximized_readback(false, false, true),
+            Some(false),
+            "`screenBorderless && screenMaximized && !IsFullScreen` forces Normal (`:68125-68129`)"
+        );
+        assert_eq!(
+            screen_maximized_readback(true, true, true),
+            None,
+            "fullscreen does not rewrite the windowed flag"
+        );
+        assert_eq!(screen_maximized_readback(true, false, true), None);
+    }
+
+    /// c2491 (a04-216) — `display_modes` collects every monitor's modes like
+    /// `CacheSupportedDisplaySizes` (`Main.cs:10961-10987`): the primary monitor
+    /// first then the rest, each ascending by width/height like the driver
+    /// enumeration, filtered to `minScreenW/H..maxScreenW/H` (`:10982`),
+    /// deduplicated by resolution (`IsModeOfSameResolutionRegistered`,
+    /// `:11001-11011`), with the 800x600 fallback only when empty.
+    #[test]
+    fn c2491_collect_display_modes_walks_primary_then_others_in_order() {
+        // winit hands each monitor its modes largest-first (its BTreeSet runs
+        // descending); the helper restores the C# driver order (ascending).
+        let primary: Vec<(u32, u32)> = vec![(1920, 1080), (1600, 900), (1920, 1080), (1280, 720)];
+        let secondary: Vec<(u32, u32)> = vec![(2560, 1440), (1680, 1050), (1280, 720)];
+        assert_eq!(
+            collect_display_modes(vec![primary, secondary], (1920, 1200)),
+            vec![(1280, 720), (1600, 900), (1920, 1080), (1680, 1050)],
+            "primary first, secondary modes appended after it, duplicates dropped"
+        );
+        // `:10982`: modes outside the min..max window are skipped.
+        let bounded: Vec<Vec<(u32, u32)>> = vec![vec![(640, 480), (1920, 1080), (2560, 1440)]];
+        assert_eq!(
+            collect_display_modes(bounded, (1920, 1200)),
+            vec![(1920, 1080)]
+        );
+        // `:10972-10975`: the 800x600 fallback only when the walk is empty.
+        assert_eq!(
+            collect_display_modes(Vec::<Vec<(u32, u32)>>::new(), (1920, 1200)),
+            vec![(800, 600)]
+        );
+        let tiny: Vec<Vec<(u32, u32)>> = vec![vec![(640, 480)]];
+        assert_eq!(
+            collect_display_modes(tiny, (1920, 1200)),
+            vec![(800, 600)]
+        );
+    }
+
     /// `Open`/`Close` (`:56-101`): the close clears the sticky grab.
     #[test]
     fn the_window_toggles_and_resets_on_close() {
@@ -4140,10 +4330,26 @@ mod tests {
         s.wave_quality = 0;
         advance_cycle(&mut s, Cycle::WaveQuality);
         assert_eq!(s.wave_quality, 1, "Off -> Low, not Off -> Off");
-        // `Main.invasionProgressMode++` wraps at 3 (`:707-711`).
+        // `Main.invasionProgressMode++` wraps at 3 (`:719-723`).
         s.event_progress = 2;
         advance_cycle(&mut s, Cycle::EventProgress);
         assert_eq!(s.event_progress, 0);
+        // c2495: stored 3 increments to 4, `>= 3` wraps to 0 (the old
+        // `% 3` left 1); -1 increments to 0 (`0 >= 3` is false).
+        s.event_progress = 3;
+        advance_cycle(&mut s, Cycle::EventProgress);
+        assert_eq!(s.event_progress, 0, "stored 3 -> ++ -> 4 >= 3 -> 0");
+        s.event_progress = -1;
+        advance_cycle(&mut s, Cycle::EventProgress);
+        assert_eq!(s.event_progress, 0, "-1 -> ++ -> 0");
+        // `Main.qaStyle++; if (qaStyle > 3) qaStyle = 0;` (`:995-999`):
+        // stored 3 and 4 both wrap to 0 (the old `% 4` left 4 -> 1).
+        s.quality = 3;
+        advance_cycle(&mut s, Cycle::Quality);
+        assert_eq!(s.quality, 0);
+        s.quality = 4;
+        advance_cycle(&mut s, Cycle::Quality);
+        assert_eq!(s.quality, 0, "stored 4 -> ++ -> 5 > 3 -> 0");
 
         // The three boolean cycles are two-state rows.
         s.smart_blocks = true;
@@ -4183,6 +4389,23 @@ mod tests {
                 crate::lang::menu(59 + qa as usize)
             );
         }
+        // c2495 — the C# indexes are unchecked (`:714`, `:990`): stored 3
+        // reads `menu[127]`, 4 reads `menu[63]`, and -1 reads `menu[123]` /
+        // `menu[58]` instead of clamping or casting to usize.
+        s.event_progress = 3;
+        assert_eq!(
+            cycle_label(&s, Cycle::EventProgress),
+            format!("{} {}", crate::lang::menu(123), crate::lang::menu(127))
+        );
+        s.event_progress = -1;
+        assert_eq!(
+            cycle_label(&s, Cycle::EventProgress),
+            format!("{} {}", crate::lang::menu(123), crate::lang::menu(123))
+        );
+        s.quality = 4;
+        assert_eq!(cycle_label(&s, Cycle::Quality), crate::lang::menu(63));
+        s.quality = -1;
+        assert_eq!(cycle_label(&s, Cycle::Quality), crate::lang::menu(58));
         for mode in 0..4u8 {
             s.light_mode = mode;
             // `"UI.LightMode_" + Lighting.Mode` — the enum name, not the
@@ -4261,6 +4484,54 @@ mod tests {
         );
         // ... while the bar's own fraction is still `zoom - 1` (`:529`).
         assert_eq!(bar_value(&s, Bar::Zoom), 0.5);
+    }
+
+    /// c2496 (a04-131) — the zoom row's live readout is
+    /// `Main.GameViewMatrix.Zoom.X` (`IngameOptions.cs:525`), which
+    /// `Main.cs:63694-63704` sets to `ForcedMinimumZoom * Clamp(GameZoomTarget,
+    /// 1f, 2f)` — [`App::render_zoom`] — not the bare target `App.zoom`.
+    #[test]
+    fn c2496_live_zoom_readout_is_the_view_matrix_zoom() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(GameCulture::English);
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.zoom = 1.5;
+        // 2560x1440: `ForcedMinimumZoom = 2560 / 1920 = 4/3`
+        // (`Main.cs:63694-63696`), so the matrix zoom is `4/3 * 1.5 = 2.0`.
+        let live = app.render_zoom(Vec2::new(2560.0, 1440.0));
+        assert!(
+            (live - 2.0).abs() < 1e-5,
+            "ForcedMinimumZoom 4/3 * 1.5 = 2.0, not the bare 1.5: {live}"
+        );
+        assert!(
+            live > app.zoom + 0.1,
+            "above 1920x1200 the matrix zoom differs from the target"
+        );
+        // At or under the 1920x1200 design size the floor is 1 and the
+        // readout equals the target zoom.
+        let at_design = app.render_zoom(Vec2::new(1920.0, 1200.0));
+        assert!((at_design - 1.5).abs() < 1e-6);
+        // The label prints the target and the sampled live matrix zoom
+        // (`Math.Round(GameZoomTarget * 100f), Math.Round(Zoom.X * 100f)`).
+        let mut s = Settings::default();
+        s.zoom = app.zoom;
+        let live_row = RowLive {
+            zoom_applied: Some(live),
+            ..RowLive::default()
+        };
+        let label = row_label_live(
+            &page(0)[6],
+            &s,
+            DisplayState::default(),
+            &Lookups::default(),
+            live_row,
+        );
+        assert!(
+            label.contains("150") && label.contains("200"),
+            "the target percent is 150 and the live one is 200: {label}"
+        );
     }
 
     /// A category click resets the right scales, the C#'s `:307-311`.
@@ -5182,6 +5453,68 @@ mod tests {
             ),
             (800, 600)
         );
+    }
+
+    /// c2493 (a04-129) — `SetDisplayMode`'s plain windowed arm
+    /// (`Main.cs:68188-68222`) clamps each axis independently with `Math.Min`
+    /// (`:68200-68201`), not the borderless/fullscreen proportional clamp
+    /// (`:68160-68171`), and still applies the even mask and the 800x600 floor
+    /// (`:68219-68222`). The windowed-borderless `flag` reset (`:68194-68198`)
+    /// is the `form_none` branch (needs a real window); the `ClientSize` guard
+    /// (`:68206-68218`) cannot fire in the port (see [`set_display_mode`]).
+    #[test]
+    fn c2493_plain_windowed_arm_clamps_each_axis_independently() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.ingame_options.display.borderless = false;
+        app.ingame_options.display.fullscreen = false;
+        set_resolution(&mut app, 2560, 1440);
+        assert_eq!(
+            (
+                app.ingame_options.display.width,
+                app.ingame_options.display.height
+            ),
+            (1920, 1200),
+            "plain windowed arm caps each axis with Math.Min (`:68200-68201`)"
+        );
+        set_resolution(&mut app, 1600, 2000);
+        assert_eq!(
+            (
+                app.ingame_options.display.width,
+                app.ingame_options.display.height
+            ),
+            (1600, 1200)
+        );
+        set_resolution(&mut app, 1001, 701);
+        assert_eq!(
+            (
+                app.ingame_options.display.width,
+                app.ingame_options.display.height
+            ),
+            (1000, 700),
+            "even mask (`:68219-68220`)"
+        );
+        set_resolution(&mut app, 400, 300);
+        assert_eq!(
+            (
+                app.ingame_options.display.width,
+                app.ingame_options.display.height
+            ),
+            (800, 600),
+            "minScreenW/H floor (`:68221-68222`)"
+        );
+    }
+
+    /// c2493 — the `Platform.IsWindows` form read (`Main.cs:68121-68135`,
+    /// `:68191-68198`): Windows reads the maximized state and the
+    /// `FormBorderStyle.None` flag; other platforms force `screenMaximized =
+    /// false` and never reset through `displayWidth[0]`.
+    #[test]
+    fn c2493_display_form_flags_follow_platform_is_windows() {
+        // `(screenMaximized, flag)`.
+        assert_eq!(display_form_flags(true, true, false), (true, true));
+        assert_eq!(display_form_flags(true, true, true), (true, false));
+        assert_eq!(display_form_flags(true, false, true), (false, false));
+        assert_eq!(display_form_flags(false, true, false), (false, false));
     }
 
     /// c2489 (a04-128) — `sync_display` reads the borderless pending pair from
