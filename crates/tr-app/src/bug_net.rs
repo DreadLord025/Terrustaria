@@ -75,8 +75,13 @@
 //! (`Item.DefaultAssignNewItemsToPlayer`) arms the drop's `enemyGrabDelayTime`
 //! and, on the host's own swing, records the hold + broadcasts the
 //! `22 ItemOwner`; the remote `70`→`CatchNPC` host-dispatch path still lacks
-//! its `22` wire frame (cross-file `netglue.rs`, c0523 PARTIAL); the release
-//! reach gate is the port's circular `IsInTileInteractionRange` stand-in.
+//! its `22` wire frame (cross-file `netglue.rs`, c0523 PARTIAL). The
+//! release reach gate is the `TileReachCheckSettings.Simple` rectangle
+//! (c0526), the statue/frog poof broadcasts `106` on the host (c0522), the
+//! release swing scales with `tileSpeed` and the census gates the use start
+//! only (c0525), `NewNPC`'s For-the-Worthy roll swaps 46→614 / 62→66
+//! (c0527); `CanBeReplacedByOtherNPCs` still has no `Npc` field (cross-file
+//! `npc.rs`, c0528 PARTIAL).
 
 use glam::Vec2;
 use tr_core::{TILE_PX, UnifiedRandom};
@@ -534,7 +539,10 @@ pub(crate) fn can_release_npcs(
 /// the caller applies. Free of the world; the RNG comes in for the 148 arm.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ReleasePlan {
-    /// The `NewNPC` type after the switch (`-1` = the gate refused).
+    /// The `NewNPC` type after the switch. The refusal gate (`Type`
+    /// range, `npcCatchable` / local-player bypass, `CanReleaseNPCs` —
+    /// `NPC.cs:81080-81085`) lives in `release_npc_impl`; `-1` never
+    /// reaches this field.
     pub spawn_type: i32,
     /// `ai[2]` write: the 583/584/585 family sets 2 (`NPC.cs:80122`), the
     /// butterfly 356 sets the item's `placeStyle` (`:80129`).
@@ -622,8 +630,8 @@ fn release_plan_core(
 /// player's `(Center.X, Bottom.Y)` with NO reach/solid gate; every other
 /// makeNPC item needs the tile-interaction reach AND a non-solid cursor
 /// cell, and releases at the truncated mouse world point.
-/// `in_reach` is the caller's `IsInTileInteractionRange` verdict (the
-/// port's circular reach stand-in — `editing.rs`'s documented gate).
+/// `in_reach` is the caller's `IsInTileInteractionRange` verdict
+/// (`TileReachCheckSettings.Simple`, the rectangle the caller computes).
 pub(crate) fn release_position(
     make_npc: i32,
     in_reach: bool,
@@ -807,6 +815,17 @@ pub(crate) fn update_bug_net(app: &mut App) -> bool {
     true
 }
 
+/// `NetMessage.SendData(106, -1, -1, null, (int)vector.X, vector.Y)`
+/// (`NPC.cs:80888` statue arm, `:80858` frog-poof arm): the `106 PoofOfSmoke`
+/// body (`NetMessage.cs:1430-1431`) writes
+/// `new HalfVector2(number, number2).PackedValue` — the `int number` field
+/// truncates X toward zero, `number2` keeps the raw float Y.
+fn poof_of_smoke_packet(poof_at: Vec2) -> crate::net::PoofOfSmoke {
+    crate::net::PoofOfSmoke {
+        packed: crate::net::pack_half_vector2(poof_at.x as i32 as f32, poof_at.y),
+    }
+}
+
 /// `NPC.CatchNPC(i, who)` (`NPC.cs:79891-79927`) — the conversion itself,
 /// shared by the local swing pass and the host's `70` handler
 /// (`MessageBuffer.cs:3102-3110`). Returns `true` when the NPC
@@ -845,8 +864,8 @@ pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
             // `UpdatePlayers` stream — the catch runs inside
             // `Player.ItemCheck` under the `Main.cs:17754` swap (the
             // Convert arm's item spawn rides the same stream). The
-            // `23` despawn rides the net cadence's gone-diff, the
-            // `106` smoke broadcast has no port message.
+            // `23` despawn rides the net cadence's gone-diff; the host
+            // broadcasts the `106` smoke poof below (c0522, `NPC.cs:80888`).
             let poof_at = Vec2::new(cx - 20.0, cy - 20.0);
             let ctx = app.spawn_ctx();
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
@@ -860,6 +879,17 @@ pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
                 play_sound: &mut |_, _, _, _, _| {},
             };
             crate::npc_spawn_visuals::poof_of_smoke(&mut env, poof_at);
+            // `NPC.cs:80888` (statue arm; the frog poof `:80858` is the
+            // same `SendData(106)`): the host re-broadcasts the poof at
+            // the same anchor so the remote clients replay
+            // `Utils.PoofOfSmoke` (`MessageBuffer.cs:3742-3751`). The
+            // client arm never reaches here (`netMode == 1` sends `70`
+            // first, `NPC.cs:80873-80877`) and SP has no server.
+            if let crate::app::NetRole::Host(server) = &app.net {
+                server.broadcast(&crate::net::S2c::PoofOfSmoke(
+                    poof_of_smoke_packet(poof_at),
+                ));
+            }
             true
         }
         CatchOutcome::Convert => {
@@ -1008,20 +1038,69 @@ fn cut_tiles(app: &mut App, rx: i32, ry: i32, rw: i32, rh: i32) {
     }
 }
 
+/// `Player.ApplyItemAnimation`'s `createTile >= 0` arm
+/// (`Player.cs:4473-4476`): `SetItemAnimation(sItem.useAnimation, tileSpeed)`
+/// → `SetItemAnimation(int, float)` (`Player.cs:4441-4449`: `(int)(baseFrames
+/// * multiplier)` truncation, floored at 1 when `baseFrames > 0`). The
+/// critter items all carry `createTile = 724` (`Item.cs:40217-40228`), so
+/// the release swing rides `tileSpeed` (`:25913-25917`). The full branch
+/// chain is `world_sim::editing::apply_item_animation_secs` (private to
+/// `world_sim`); this module mirrors the tile arm (c0525).
+fn critter_swing_secs(app: &App, held: crate::item::ItemSlot) -> f32 {
+    let Some(def) = registry::get(held.kind) else {
+        return crate::item::use_animation_secs_of(held.kind, held.prefix);
+    };
+    let fx = crate::prefix::prefixed_stats(held.kind, held.prefix);
+    let use_anim = fx.map_or(def.use_animation as i32, |s| s.use_animation);
+    let mult = app
+        .player
+        .as_ref()
+        .map_or(1.0, |p| p.tile_speed_multiplier());
+    let mut val = (use_anim as f32 * mult) as i32;
+    if use_anim > 0 {
+        val = val.max(1);
+    }
+    val as f32 * ONE_TICK_SECS
+}
+
+/// `Player.IsInTileInteractionRange` (`Player.cs:32320-32324`) over
+/// `TileReachCheckSettings.Simple` (`TileReachCheckSettings.cs:16-20`:
+/// multiplier 1, `TileReachLimit = 20`) → `GetTileRegion`
+/// (`TileReachCheckSettings.cs:53-62`) → `Collision.InTileBounds`
+/// (`Collision.cs:3792-3799`): the inclusive tile rectangle, NOT a circle
+/// (c0526). Mirrors `world_sim::editing::tile_in_reach_rect` (private to
+/// `world_sim`).
+fn tile_in_reach_rect(
+    p: &crate::player::Player,
+    tx: i32,
+    ty: i32,
+    range_x: i32,
+    range_y: i32,
+    tb: i32,
+) -> bool {
+    let x = range_x.min(20) + tb;
+    let y = range_y.min(20) + tb;
+    let lx = (p.x / TILE_PX) as i32 - x;
+    let hx = ((p.x + crate::player::WIDTH) / TILE_PX).ceil() as i32 - 1 + x;
+    let ly = (p.y / TILE_PX) as i32 - y;
+    let hy = ((p.y + p.height) / TILE_PX).ceil() as i32 - 1 + y;
+    tx >= lx && tx <= hx && ty >= ly && ty <= hy
+}
+
 /// The makeNPC release arm — `Player.ItemCheck`'s `sItem.makeNPC > 0`
-/// block (`Player.cs:43614-43625`) → `ItemCheck_ReleaseCritter`
-/// (`:44057-44074`). Called from `update_editing` after the HUD gates,
-/// BEFORE the cursor-reach gate (the C# starts the swing regardless of
-/// reach; only the release itself is reach-gated, `:44064`). Returns
+/// block (`Player.cs:44028-44039`) → `ItemCheck_ReleaseCritter`
+/// (`Player.cs:44486-44505`). Called from `update_editing` after the HUD
+/// gates, BEFORE the cursor-reach gate (the C# starts the swing regardless
+/// of reach; only the release itself is reach-gated, `:44493`). Returns
 /// `true` when the held item releases critters AND LMB is down (the use
 /// is consumed — the C# `PlaceTileOnAltUse` items, `ItemID.cs:412`,
 /// release on LMB and place their cage/anchor on RMB; the RMB placement
 /// keeps riding the generic place path).
 ///
 /// The use gate is `CanUseItem`'s `makeNPC > 0 && !CanReleaseNPCs`
-/// refusal (`Player.cs:52116-52119`); the release itself fires at
-/// `ItemTimeIsZero && itemAnimation > 0 && controlUseItem &&
-/// altFunctionUse == 0` (`:43621` — the port's `!place_down` stands in
+/// refusal (`Player.cs:52777`) — it gates the use START only; the release
+/// itself fires at `ItemTimeIsZero && itemAnimation > 0 && controlUseItem
+/// && altFunctionUse == 0` (`:44035` — the port's `!place_down` stands in
 /// for the alt-use suppression). The consumable stack drains on the
 /// release tick (`Player.cs:43280-43322` — `itemTime == itemTimeMax`
 /// right after `ApplyItemTime`).
@@ -1034,22 +1113,29 @@ pub(crate) fn update_critter_release(app: &mut App, world_pos: Vec2) -> bool {
     if !app.mine_down || app.inventory_open || app.place_down {
         return false;
     }
-    // `NPC.CanReleaseNPCs` census: the live pool + this player's releases.
-    let who = app.local_id as u8;
-    let live = app.npcs.iter().filter(|n| n.hp > 0).count() as i32;
-    let owned = app
-        .npcs
-        .iter()
-        .filter(|n| n.hp > 0 && n.release_owner == who)
-        .count() as i32;
-    let active_players = 1 + app.remote_players.len() as i32;
-    let net_mode = app_net_mode(app);
-    if !can_release_npcs(net_mode, live, owned, active_players) {
-        // The C# refuses the whole use (`CanUseItem` false) — no swing.
-        return true;
-    }
     if app.swing <= 0.0 && app.attack_cd <= 0.0 && app.reuse_delay <= 0.0 {
-        let secs = crate::item::use_animation_secs_of(held.kind, held.prefix);
+        // `Player.cs:52777` (`CanUseItem`): `makeNPC > 0 &&
+        // !CanReleaseNPCs` refuses the USE START only — the census is the
+        // live pool + this player's releases. An ongoing swing is never
+        // re-gated (`:44035`); the release's own `ReleaseNPC` gate
+        // (`:81080-81085`) re-refuses later, after the C# `ApplyItemTime`.
+        let who = app.local_id as u8;
+        let live = app.npcs.iter().filter(|n| n.hp > 0).count() as i32;
+        let owned = app
+            .npcs
+            .iter()
+            .filter(|n| n.hp > 0 && n.release_owner == who)
+            .count() as i32;
+        let active_players = 1 + app.remote_players.len() as i32;
+        let net_mode = app_net_mode(app);
+        if !can_release_npcs(net_mode, live, owned, active_players) {
+            // The C# refuses the whole use (`CanUseItem` false) — no swing.
+            return true;
+        }
+        // `ApplyItemAnimation`'s createTile arm (`Player.cs:4473-4476`):
+        // the critter items are `createTile = 724`, so the swing length
+        // scales with `tileSpeed` (c0525).
+        let secs = critter_swing_secs(app, held);
         app.swing_max = secs;
         app.swing = secs;
         crate::world_sim::editing::start_swing_extras(app, held.kind);
@@ -1058,20 +1144,24 @@ pub(crate) fn update_critter_release(app: &mut App, world_pos: Vec2) -> bool {
     if app.swing <= 0.0 || app.item_time > 0.0 {
         return true;
     }
-    // `ItemCheck_ReleaseCritter`'s position decision. The reach verdict
-    // is the port's circular `IsInTileInteractionRange` stand-in (the
-    // `update_editing` gate, `editing.rs`'s documented deviation) over
-    // the cursor CELL centre; `tileBoost` is 0 for every critter item.
-    // `(int)Main.MouseWorld.X / 16` (`Player.cs:44066-44068`): truncate
+    // `ItemCheck_ReleaseCritter`'s position decision (`Player.cs:44486-44505`):
+    // the reach verdict is `IsInTileInteractionRange(tileTargetX, tileTargetY,
+    // Simple, tileBoost)` — the `TileReachCheckSettings.Simple` rectangle
+    // (`Player.cs:32320-32324`), NOT a circle (c0526). `tileBoost` is 0 for
+    // every critter item (`Item.tileBoost` row).
+    // `(int)Main.MouseWorld.X / 16` (`Player.cs:44495-44498`): truncate
     // toward zero, then the integer divide truncates again.
     let tx = (world_pos.x as i32) / (TILE_PX as i32);
     let ty = (world_pos.y as i32) / (TILE_PX as i32);
     let in_reach = app.player.as_ref().is_some_and(|p| {
-        let (pcx, pcy) = p.center();
-        let dx = tx as f32 * TILE_PX + 8.0 - pcx;
-        let dy = ty as f32 * TILE_PX + 8.0 - pcy;
-        let reach = (p.tile_range_x() + 1.0) * TILE_PX;
-        dx * dx + dy * dy <= reach * reach
+        tile_in_reach_rect(
+            p,
+            tx,
+            ty,
+            p.tile_range_x() as i32,
+            p.tile_range_y() as i32,
+            0,
+        )
     });
     let cursor_solid = solid_tile(&app.world, tx, ty);
     let (pcx, pcy) = app
@@ -1088,12 +1178,14 @@ pub(crate) fn update_critter_release(app: &mut App, world_pos: Vec2) -> bool {
     else {
         return true;
     };
-    // `ApplyItemTime` (`Player.cs:44061`/`:44070`) BEFORE the release.
+    // `ApplyItemTime` (`Player.cs:44490`/`:44501`) BEFORE the release.
     let use_secs = crate::prefix::prefixed_stats(held.kind, held.prefix)
         .map_or(0.0, |s| s.use_time as f32 / 60.0);
     app.item_time = use_secs;
+    let who = app.local_id as u8;
+    let net_mode = app_net_mode(app);
     if net_mode == 1 {
-        // `NPC.cs:80109-80112`: the client only sends `71`.
+        // `NPC.cs:81081-81084`: the client only sends `71`.
         app.send_release_npc(x, y, make_npc, registry::place_style(held.kind));
     } else {
         release_npc(app, x, y, make_npc, registry::place_style(held.kind), who);
@@ -1200,7 +1292,33 @@ fn release_npc_impl(
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         release_plan(ty, style, player_dir, rng)
     };
-    let Some((kind, slime)) = crate::npc::kind_from_net_id(plan.spawn_type) else {
+    // `NPC.NewNPC`'s For-the-Worthy variant roll (`NPC.cs:81731-81741`):
+    // `if (Main.getGoodWorld && Main.rand.Next(3) != 0) { if (Type == 46)
+    // Type = 614; if (Type == 62) Type = 66; }`. The draw rides the
+    // caller's `Main.rand` stream: the use path runs under `UpdatePlayers`
+    // (`Main.cs:18034`), the shimmer release (`already_resolved`, the
+    // pre-drawn 148) under `UpdateItems` (`Main.cs:18059`).
+    let mut spawn_type = plan.spawn_type;
+    if app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+    {
+        let key = if already_resolved {
+            crate::app::RngKey::UpdateItems
+        } else {
+            crate::app::RngKey::UpdatePlayers
+        };
+        let rng = app.rngs.stream(key);
+        if rng.next_max(3) != 0 {
+            match spawn_type {
+                46 => spawn_type = 614,
+                62 => spawn_type = 66,
+                _ => {}
+            }
+        }
+    }
+    let Some((kind, slime)) = crate::npc::kind_from_net_id(spawn_type) else {
         // The roster gap: a type with no `NpcKind` spawns nothing (the
         // C# spawns; the port has no model — ANALYSIS). The W4-c4
         // style-16 wave closed the fish holes: 592/607/688 (the
@@ -1277,8 +1395,11 @@ fn release_npc_impl(
     }
     if plan.statue_form {
         npc.spawned_from_statue = true;
-        // `CanBeReplacedByOtherNPCs` has no port field (the wiring.rs
-        // statue note) — the loot gate rides spawned_from_statue.
+        // `NPC.cs:81119-81121`: `Style > 2` also sets
+        // `CanBeReplacedByOtherNPCs = true` (read by `GetAvailableNPCSlot`,
+        // `NPC.cs:81801-81804`). The port's `Npc` has no field for it
+        // (cross-file `npc.rs`, c0528 PARTIAL) — the loot gate rides
+        // spawned_from_statue.
     }
     npc.net_update = true;
     app.npcs.push(npc);
@@ -2031,6 +2152,207 @@ mod tests {
             app.net_reserved.get(&0),
             Some(&(1u8, crate::item::DEFAULT_GRAB_DELAY as u32)),
             "ReserveFor(who, DefaultGrabDelay) (`WorldItem.cs:282-294`)"
+        );
+    }
+
+    // ---- c0522: the statue-poof `106` broadcast ----
+
+    /// `NPC.cs:80888`: `NetMessage.SendData(106, -1, -1, null,
+    /// (int)vector.X, vector.Y)` → `new HalfVector2(number, number2)`
+    /// (`NetMessage.cs:1430-1431`): the int `number` field truncates X
+    /// toward zero, `number2` keeps the raw float Y.
+    #[test]
+    fn c0522_statue_poof_packet_truncates_x_only() {
+        let pkt = poof_of_smoke_packet(Vec2::new(100.75, 50.25));
+        let (x, y) = crate::net::unpack_half_vector2(pkt.packed);
+        assert_eq!(x, 100.0, "X truncates through the int `number` field");
+        assert_eq!(y, 50.25, "Y keeps its fraction");
+        assert_eq!(pkt.packed, crate::net::pack_half_vector2(100.0, 50.25));
+    }
+
+    /// c0522 host path: the statue poof still poofs locally, spawns NO item
+    /// and now re-broadcasts the `106` (`S2c::PoofOfSmoke`) — with no
+    /// clients attached the broadcast is a no-op and the catch deactivates.
+    #[test]
+    fn c0522_statue_poof_broadcasts_on_the_host() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = tr_core::World::new("poof".into(), 40, 40);
+        app.world.compute_column_surface();
+        app.gfx_quality.max_dust_to_draw = 6000;
+        app.net = crate::app::NetRole::Host(
+            crate::net::Server::start(0, String::new()).unwrap(),
+        );
+        let mut n = Npc::new(crate::npc::NpcKind::Goldfish, 100.0, 100.0, 1, 0.0);
+        n.spawned_from_statue = true;
+        n.hp = n.max_hp;
+        app.npcs.push(n);
+        assert!(catch_npc(&mut app, 0, 0), "the statue arm deactivates");
+        assert!(app.items.is_empty(), "the statue poof spawns NO item");
+    }
+
+    // ---- c0525: the critter swing's tileSpeed arm + the census gate ----
+
+    /// `Player.ApplyItemAnimation`'s `createTile >= 0` arm
+    /// (`Player.cs:4473-4476`): the critter items are `createTile = 724`
+    /// (`Item.cs:40217-40228`), so `SetItemAnimation(useAnimation, tileSpeed)`
+    /// scales the swing — the Builder buff's `+0.25` (`:15229`) turns the
+    /// Goldfish item's 15-frame swing into `(int)(15 * 1/1.25) = 12`.
+    #[test]
+    fn c0525_critter_swing_scales_with_tile_speed() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = tr_core::World::new("critter".into(), 64, 64);
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.tile_speed_bonus = 0.25;
+        app.player = Some(p);
+        let held = crate::item::ItemSlot {
+            kind: 261,
+            name: "",
+            count: 1,
+            prefix: 0,
+        };
+        let ticks = |s: f32| (s * 60.0).round() as i32;
+        assert_eq!(ticks(critter_swing_secs(&app, held)), 12);
+        app.player.as_mut().unwrap().tile_speed_bonus = 0.0;
+        assert_eq!(ticks(critter_swing_secs(&app, held)), 15);
+    }
+
+    /// `CanReleaseNPCs` gates the use START only (`Player.cs:52777`
+    /// `CanUseItem`): an ongoing swing is not re-gated (`:44035`) — the
+    /// release runs `ApplyItemTime` (`:44501`) and then `NPC.ReleaseNPC`'s
+    /// own gate (`:81085`) refuses the spawn at the full 150 census.
+    #[test]
+    fn c0525_census_gates_the_use_start_not_an_ongoing_swing() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        use crate::npc::NpcKind;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = tr_core::World::new("critter".into(), 64, 64);
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 160.0;
+        p.y = 160.0;
+        app.player = Some(p);
+        // 150 live in SP hits the strict-`<` cap (`NPC.cs:80098`: 150 < 150
+        // false).
+        for i in 0..150 {
+            let mut n = Npc::new(NpcKind::Goldfish, 10.0 * (i + 1) as f32, 10.0, 1, 0.0);
+            n.hp = n.max_hp;
+            app.npcs.push(n);
+        }
+        app.inventory[app.selected] = crate::item::ItemSlot {
+            kind: 261,
+            name: "",
+            count: 2,
+            prefix: 0,
+        };
+        app.mine_down = true;
+        app.swing = 0.0;
+        app.attack_cd = 0.0;
+        app.reuse_delay = 0.0;
+        app.item_time = 0.0;
+        // 1. No swing running: the census refuses the use start → no swing,
+        // no consumption.
+        assert!(update_critter_release(&mut app, Vec2::new(170.0, 181.0)));
+        assert_eq!(app.swing, 0.0, "the census refusal starts no swing");
+        assert_eq!(app.inventory[app.selected].count, 2, "the use was not consumed");
+        assert_eq!(app.npcs.len(), 150);
+        // 2. A swing already running: the release still fires — the item
+        // time arms before ReleaseNPC's own census refusal.
+        app.swing = 0.25;
+        app.swing_max = 0.25;
+        assert!(update_critter_release(&mut app, Vec2::new(170.0, 181.0)));
+        assert!(
+            app.item_time > 0.0,
+            "ApplyItemTime ran before ReleaseNPC's refusal"
+        );
+        assert_eq!(app.npcs.len(), 150, "ReleaseNPC's own gate refused the spawn");
+        assert_eq!(app.inventory[app.selected].count, 1, "the stack drained");
+    }
+
+    // ---- c0526: the Simple tile-reach rectangle ----
+
+    /// `Player.IsInTileInteractionRange` (`Player.cs:32320-32324`) over
+    /// `TileReachCheckSettings.Simple` (`TileReachCheckSettings.cs:16-20`,
+    /// `:53-62`) → `Collision.InTileBounds` (`Collision.cs:3792-3799`):
+    /// the player's tile box ± `tileRangeX/Y` (clamped at 20), inclusive.
+    #[test]
+    fn c0526_critter_release_reach_is_the_simple_rectangle() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = tr_core::World::new("critter".into(), 64, 64);
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 160.0;
+        p.y = 160.0;
+        assert_eq!((p.tile_range_x() as i32, p.tile_range_y() as i32), (5, 3));
+        // LX = (160/16) - 5 = 5; HX = ceil(180/16) - 1 + 5 = 16;
+        // LY = 10 - 3 = 7; HY = ceil((160+42)/16) - 1 + 3 = 15.
+        assert!(tile_in_reach_rect(&p, 5, 7, 5, 3, 0));
+        assert!(tile_in_reach_rect(&p, 16, 15, 5, 3, 0));
+        assert!(!tile_in_reach_rect(&p, 4, 7, 5, 3, 0));
+        assert!(!tile_in_reach_rect(&p, 17, 15, 5, 3, 0));
+        assert!(!tile_in_reach_rect(&p, 5, 6, 5, 3, 0));
+        assert!(!tile_in_reach_rect(&p, 16, 16, 5, 3, 0));
+        // The far corner (16, 15) is ~115 px from the centre (170, 181) —
+        // outside the old circle radius (6*16 = 96) yet inside the Simple
+        // rectangle (c0526).
+        let (cx, cy) = p.center();
+        let dx = 16.0 * TILE_PX + 8.0 - cx;
+        let dy = 15.0 * TILE_PX + 8.0 - cy;
+        assert!(dx * dx + dy * dy > (6.0 * TILE_PX).powi(2));
+    }
+
+    // ---- c0527: NewNPC's For-the-Worthy variant roll ----
+
+    /// `NPC.cs:81731-81741`: `if (Main.getGoodWorld && Main.rand.Next(3)
+    /// != 0) { if (Type == 46) Type = 614; if (Type == 62) Type = 66; }` —
+    /// one `Next(3)` on the caller's stream per release, only on a
+    /// For-the-Worthy world.
+    #[test]
+    fn c0527_ftw_new_npc_roll_swaps_bunny_and_demon() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        use crate::npc::NpcKind;
+        let ftw_app = || {
+            let mut app = flow_app(None, vec![], vec![]);
+            app.world
+                .seeds
+                .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+            app
+        };
+        let nonzero = (0..64)
+            .find(|&s| UnifiedRandom::new(s).next_max(3) != 0)
+            .expect("a seed with a non-zero Next(3)");
+        let zero = (0..64)
+            .find(|&s| UnifiedRandom::new(s).next_max(3) == 0)
+            .expect("a seed with a zero Next(3)");
+        let who = ftw_app().local_id as u8;
+        for (ty, swapped) in [(46, NpcKind::ExplosiveBunny), (62, NpcKind::VoodooDemon)] {
+            let mut app = ftw_app();
+            *app.rngs.stream(crate::app::RngKey::UpdatePlayers) = UnifiedRandom::new(nonzero);
+            release_npc(&mut app, 1000, 1000, ty, 0, who);
+            let n = app.npcs.last().expect("the swapped kind spawns");
+            assert_eq!(n.kind, swapped, "type {ty} FTW swap");
+            assert_eq!(n.release_owner, who);
+            let mut replay = UnifiedRandom::new(nonzero);
+            let _ = replay.next_max(3);
+            assert_eq!(
+                *app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                replay,
+                "exactly one Next(3) per NewNPC"
+            );
+        }
+        // The zero roll keeps the original type and still spends the draw.
+        let mut app = ftw_app();
+        *app.rngs.stream(crate::app::RngKey::UpdatePlayers) = UnifiedRandom::new(zero);
+        release_npc(&mut app, 1000, 1000, 46, 0, who);
+        assert_eq!(app.npcs.last().unwrap().kind, NpcKind::Bunny);
+        // Non-FTW: no draw at all.
+        let mut app = flow_app(None, vec![], vec![]);
+        *app.rngs.stream(crate::app::RngKey::UpdatePlayers) = UnifiedRandom::new(nonzero);
+        release_npc(&mut app, 1000, 1000, 46, 0, who);
+        assert_eq!(app.npcs.last().unwrap().kind, NpcKind::Bunny);
+        assert_eq!(
+            *app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            UnifiedRandom::new(nonzero),
+            "no FOR_THE_WORTHY → no NewNPC variant draw"
         );
     }
 }
