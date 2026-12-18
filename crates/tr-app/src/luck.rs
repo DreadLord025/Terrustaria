@@ -1,74 +1,78 @@
-//! The player luck value — `Player.RecalculateLuck` (`Player.cs:29137-29164`),
-//! the three `Main.dayRate` decay timers (`Player.cs:18103-18110` coinLuck,
-//! `:18836-18854` ladyBugLuckTimeLeft, `:29166-29182` brokenMirrorBadLuckTime),
-//! the coin-tier / ladybug-window helpers (`:18115-18153`,
-//! `:18156-18167`, `NPC.cs:81566-81652`) and the torch-luck scan
-//! (`Player.cs:17731-18088`).
+//! The player luck value — `Player.RecalculateLuck` (`Player.cs:29380-29407`),
+//! the three `Main.dayRate` decay timers (`Player.cs:18204-18214` coinLuck,
+//! `:18937-18955` ladyBugLuckTimeLeft, `:29409-29429` brokenMirrorBadLuckTime),
+//! the coin-tier / ladybug-window helpers (`:18216-18255`,
+//! `:18257-18268`, `NPC.cs:82558-82645`) and the torch-luck scan
+//! (`Player.cs:17832-18189`).
 //!
-//! The only input still on a neutral default is `coin_luck` (no shimmer
-//! writer yet). The rest are mirrored per tick: the lantern-night flag copies
-//! `world_events::lanterns_up` (`world_sim/player.rs:936`), the garden-gnome
-//! flag copies the SceneMetrics tile-567 marker (`world_sim/player.rs:931`),
+//! `coin_luck` starts at 0 and is fed by the shimmer-coin absorption
+//! (`shimmer.rs:547` -> `Player::add_coin_luck`, `player.rs:24656`). The rest
+//! are mirrored per tick: the lantern-night flag copies
+//! `world_events::lanterns_up` (`world_sim/player.rs:1402`), the garden-gnome
+//! flag copies the SceneMetrics tile-567 marker (`world_sim/player.rs:1397`),
 //! `used_galaxy_pearl` mirrors `Player.used_galaxy_pearl` before every
-//! recalculation (`update_luck`, `player.rs:23284`), the equipment bonus
-//! accumulates the clover/horseshoe/lucky-coin tail (`Player.cs:13050-13069`),
+//! recalculation (`update_luck`, `player.rs:24572`), the equipment bonus
+//! accumulates the clover/horseshoe/lucky-coin tail (`Player.cs:13136-13155`),
 //! and the ladybug kill/nearby/town-death setters ride the fishing-bait, NPC
 //! and death passes. The formula applies them in the original order — the
 //! M2-BUFF-2 pattern.
 //!
 //! The value is **never clamped** — the −0.7/1.0 caps are UI-only
-//! (`NormalizedLuck`, `Player.cs:4107-4122`); only `torchLuck` floors at 0
-//! (`:18062-18065`). The multiplayer sync (`luckNeedsSync`, packet 134,
-//! `NetMessage.cs:1557-1568`) is net-only and not ported.
+//! (`NormalizedLuck`, `Player.cs:4094-4109`); only `torchLuck` floors at 0
+//! (`:18163-18166`). The multiplayer sync (`luckNeedsSync`, packet 134,
+//! `NetMessage.cs:1588-1601`) is net-only and not ported.
 
 use tr_core::scene::{ocean_depths, Zones};
 use tr_core::tile::LiquidKind;
 use tr_core::world::World;
 
-/// `TorchID.Count` (`TorchID.cs:185`) — the size of `Player.nearbyTorch`.
+/// `TorchID.Count` (`TorchID.cs:132`) — the size of `Player.nearbyTorch`.
 pub const TORCH_ID_COUNT: usize = 24;
 
-/// `NPC.ladyBugGoodLuckTime` (`NPC.cs:95298`).
+/// `NPC.ladyBugGoodLuckTime` (`NPC.cs:6650`).
 pub const LADYBUG_GOOD_LUCK_TIME: i32 = 43_200;
-/// `NPC.ladyBugBadLuckTime` (`NPC.cs:95299`) — negative on purpose.
+/// `NPC.ladyBugBadLuckTime` (`NPC.cs:6652`) — negative on purpose.
 pub const LADYBUG_BAD_LUCK_TIME: i32 = -10_800;
-/// `NPC.ladyBugRainTime` (`NPC.cs:95300`) — what a kill adds to
-/// `Main.ladyBugRainBoost`; `rain.rs` owns that field, so the kill setter
-/// returns this add for its future writer.
+/// `NPC.ladyBugRainTime` (`NPC.cs:6654`) — what a kill adds to
+/// `Main.ladyBugRainBoost`; `rain.rs` owns that field
+/// (`add_lady_bug_rain_boost`, `rain.rs:479-482`), and the kill setter returns
+/// this add for its callers to feed (`world_sim/npcs.rs:13178-13179`,
+/// `world_sim/editing.rs:4735-4736`).
 pub const LADYBUG_RAIN_TIME: i32 = 1_800;
-/// `NPC.maximumAmountOfTimesLadyBugRainCanStack` (`NPC.cs:95301`).
+/// `NPC.maximumAmountOfTimesLadyBugRainCanStack` (`NPC.cs:6656`).
 pub const LADYBUG_RAIN_CAP: i32 = 10 * LADYBUG_RAIN_TIME;
 
-/// Every term of `Player.RecalculateLuck` (`Player.cs:29137-29164`) plus its
-/// decay timers (`:18103-18110`, `:18836-18854`, `:29166-29182`).
+/// Every term of `Player.RecalculateLuck` (`Player.cs:29380-29407`) plus its
+/// decay timers (`:18204-18214`, `:18937-18955`, `:29409-29429`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LuckState {
-    /// `Player.luck` (`Player.cs:3086`) — rebuilt from scratch every tick,
+    /// `Player.luck` (`Player.cs:3070`) — rebuilt from scratch every tick,
     /// never clamped.
     pub luck: f32,
-    /// `Player.coinLuck` (`Player.cs:3092`) — copper-coin equivalents
-    /// (`WorldItem.cs:1692-1716` shimmer absorption; no writer in the port yet).
+    /// `Player.coinLuck` (`Player.cs:3076`) — copper-coin equivalents
+    /// (`WorldItem.cs:1723-1751` shimmer absorption; fed by
+    /// `Player::add_coin_luck`, `player.rs:24656`, from `shimmer.rs:547`).
     pub coin_luck: f32,
-    /// `Player.ladyBugLuckTimeLeft` (`Player.cs:3084`).
+    /// `Player.ladyBugLuckTimeLeft` (`Player.cs:3068`).
     pub lady_bug_luck_time_left: i32,
-    /// `Player.torchLuck` (`Player.cs:3062`) — the Phase-2 scan fills it;
-    /// floors at 0 (`:18062-18065`).
+    /// `Player.torchLuck` (`Player.cs:3046`) — the Phase-2 scan fills it;
+    /// floors at 0 (`:18163-18166`).
     pub torch_luck: f32,
-    /// `Player.luckPotion` (`Player.cs:1134`) — the buff-257 tier by
-    /// *remaining* time (`:10285-10301`); cleared by ResetEffects (`:18814`).
+    /// `Player.luckPotion` (`Player.cs:1120`) — the buff-257 tier by
+    /// *remaining* time (`:10360-10377`); cleared by ResetEffects (`:18915`).
     pub luck_potion: u8,
-    /// `Player.kiteLuckLevel` (`Player.cs:3094`) — the buff-383 tier
-    /// (`buffTime / 10800` clamp 0..3, `:9920-9924`). The C# has **no** reset:
+    /// `Player.kiteLuckLevel` (`Player.cs:3078`) — the buff-383 tier
+    /// (`buffTime / 10800` clamp 0..3, `:9995-10000`). The C# has **no** reset:
     /// the field is assigned only inside the buff-383 branch, so it stays
     /// stale after the buff expires.
     pub kite_luck_level: u8,
-    /// `Player.stinky` (`Player.cs:1146`) — buff 120 (`:10276-10280`);
-    /// cleared by ResetEffects (`:18732`).
+    /// `Player.stinky` (`Player.cs:1132`) — buff 120 (`:10351-10355`);
+    /// cleared by ResetEffects (`:18833`).
     pub stinky: bool,
-    /// `Player.brokenMirrorBadLuck` (`Player.cs:2078`) — the −0.25 term
-    /// while the timer runs (`:29166-29182`).
+    /// `Player.brokenMirrorBadLuck` (`Player.cs:2062`) — the −0.25 term
+    /// while the timer runs (`:29409-29429`).
     pub broken_mirror_bad_luck: bool,
-    /// `Player.brokenMirrorBadLuckTime` (`Player.cs:2078`) — set to 25200 by
+    /// `Player.brokenMirrorBadLuckTime` (`Player.cs:2064`) — set to 25200 by
     /// the PrettyMirror (type 1085) shatter: the projectile rect inflated by
     /// 150 px must intersect the local player's rect, under `Main.netMode != 2`
     /// (`Projectile.cs:72078-72084`; the gate folds true in the single-player
@@ -76,50 +80,50 @@ pub struct LuckState {
     /// `kind == PRETTY_MIRROR` beside `kill_tail_cue`) — the field's only
     /// writer, matching the C# `Main.player[Main.myPlayer]` target.
     pub broken_mirror_bad_luck_time: i32,
-    /// `Player.equipmentBasedLuckBonus` (`Player.cs:2774`) — ResetEffects
-    /// zeroes it (`:18812`), `UpdateEquips` accumulates the clover/horseshoe/
-    /// lucky-coin adds in the C# order (`:13050-13069`, W4-e26).
+    /// `Player.equipmentBasedLuckBonus` (`Player.cs:2758`) — ResetEffects
+    /// zeroes it (`:18914`), `UpdateEquips` accumulates the clover/horseshoe/
+    /// lucky-coin adds in the C# order (`:13136-13155`, W4-e26).
     pub equipment_based_luck_bonus: f32,
-    /// `Player.usedGalaxyPearl` (`Player.cs:858`) — the +0.03 term
-    /// (`RecalculateLuck` `:29142-29145`). W4-a6: the persistence owner is
+    /// `Player.usedGalaxyPearl` (`Player.cs:844`) — the +0.03 term
+    /// (`RecalculateLuck` `:29385-29388`). W4-a6: the persistence owner is
     /// `Player.used_galaxy_pearl` (the 5340 use path, the `.plr` slot
-    /// `:54784`/`:55258`); the player's `update_luck` mirrors it here
+    /// `:55507`/`:55982`); the player's `update_luck` mirrors it here
     /// before every recalculation (the g90 lane-7 consumer split).
-    /// `Player.usedGalaxyPearl` (`Player.cs:858`) — the C# persists it to the
-    /// player file (`:54784/:55258`). W4-g88 v10 fold: the persistence owner
+    /// `Player.usedGalaxyPearl` (`Player.cs:844`) — the C# persists it to the
+    /// player file (`:55507/:55982`). W4-g88 v10 fold: the persistence owner
     /// is `Player.used_galaxy_pearl` (the sidecar unlock line's token 6,
     /// g90b `e76ee133`'s shape); `update_luck` mirrors it here before every
-    /// recalculation (`:29142-29145`). The 5340 use arm is a6's
+    /// recalculation (`:29385-29388`). The 5340 use arm is a6's
     /// (`powerups::use_shimmer_permanent` sets this field directly — the
     /// merger reconciles per research/138).
     pub used_galaxy_pearl: bool,
     /// `LanternNight.LanternsUp` (`LanternNight.cs:17-27`) — W4-f40 wires it:
     /// `world_sim/player.rs` snapshots the event flag each tick beside the
-    /// auras/zones (`Player.cs:29146-29149`'s live read).
+    /// auras/zones (`Player.cs:29389-29392`'s live read).
     pub lantern_night: bool,
-    /// `Player.HasGardenGnomeNearby` (`Player.cs:2076`) — copied from the
-    /// SceneMetrics tile-567 count (`SceneMetrics.cs:591`,
-    /// `Player.cs:16726-16730`; W4-e26).
+    /// `Player.HasGardenGnomeNearby` (`Player.cs:2060`) — copied from the
+    /// SceneMetrics tile-567 count (`SceneMetrics.cs:597`,
+    /// `Player.cs:16828-16832`; W4-e26).
     pub has_garden_gnome_nearby: bool,
-    // — the torch-luck scan state (`Player.cs:3054-3064`) —
-    /// `Player.luckyTorchCounter` (`:3058`): the window's row cursor — one
+    // — the torch-luck scan state (`Player.cs:3038-3048`) —
+    /// `Player.luckyTorchCounter` (`:3042`): the window's row cursor — one
     /// row per tick, 81 rows per recalculation.
     pub lucky_torch_counter: i32,
-    /// `Player.nearbyTorch[TorchID.Count]` (`:3054`): the torch styles seen
+    /// `Player.nearbyTorch[TorchID.Count]` (`:3038`): the torch styles seen
     /// in the current window (cleared on every consume).
     pub nearby_torch: [bool; TORCH_ID_COUNT],
-    /// `Player.nearbyTorches` (`:3054`): the unsnuffed-torch count — the
+    /// `Player.nearbyTorches` (`:3044`): the unsnuffed-torch count — the
     /// Torch God trigger's input (the event rides `torch_god.rs`, W4-f33).
     pub nearby_torches: i32,
-    /// `Player.dryCoralTorch` (`:3060`): a coral torch seen out of water.
+    /// `Player.dryCoralTorch` (`:3040`): a coral torch seen out of water.
     pub dry_coral_torch: bool,
-    /// `Player._nextTorchLuckCheckCenter` (`:3064`): where the next 81-row
+    /// `Player._nextTorchLuckCheckCenter` (`:3048`): where the next 81-row
     /// window starts (reset to the player center on every consume).
     pub next_torch_luck_check_center: (f32, f32),
 }
 
 impl LuckState {
-    /// `Player.GetLadyBugLuck` (`Player.cs:18156-18167`): the timer over its
+    /// `Player.GetLadyBugLuck` (`Player.cs:18257-18268`): the timer over its
     /// nominal window — `t/43200` while positive, `(0 − t)/−10800` while
     /// negative (the negative constant keeps the term negative).
     pub fn get_lady_bug_luck(&self) -> f32 {
@@ -132,8 +136,8 @@ impl LuckState {
         }
     }
 
-    /// `Player.CalculateCoinLuck` (`Player.cs:18115-18153`), verbatim including
-    /// the duplicated unreachable `> 24900 → 0.175` branch (`:18125-18132`) —
+    /// `Player.CalculateCoinLuck` (`Player.cs:18216-18255`), verbatim including
+    /// the duplicated unreachable `> 24900 → 0.175` branch (`:18230-18233`) —
     /// kept 1:1, the second test can never fire.
     pub fn calculate_coin_luck(&self) -> f32 {
         if self.coin_luck == 0.0 {
@@ -146,7 +150,7 @@ impl LuckState {
             return 0.175;
         }
         if self.coin_luck > 24_900.0 {
-            // `Player.cs:18129-18132`: duplicated, unreachable — kept verbatim.
+            // `Player.cs:18230-18233`: duplicated, unreachable — kept verbatim.
             return 0.175;
         }
         if self.coin_luck > 2_490.0 {
@@ -167,7 +171,7 @@ impl LuckState {
         0.025
     }
 
-    /// `Player.UpdateCoinLuck` (`Player.cs:18103-18110`): only a positive
+    /// `Player.UpdateCoinLuck` (`Player.cs:18204-18214`): only a positive
     /// balance decays, ×`0.9999^dayRate` per tick (the C# does
     /// `(float)Math.Pow(0.9999, Main.dayRate)` — f64 pow, then f32), floored
     /// to 0 below 0.25 (a `(double)` compare).
@@ -181,7 +185,7 @@ impl LuckState {
         }
     }
 
-    /// `Player.UpdateLadyBugLuckTime` (`Player.cs:18836-18854`): the good
+    /// `Player.UpdateLadyBugLuckTime` (`Player.cs:18937-18955`): the good
     /// timer drains down to 0, the bad timer drains up to 0 — never sign-flips.
     pub fn update_lady_bug_decay(&mut self, day_rate: i32) {
         if self.lady_bug_luck_time_left > 0 {
@@ -197,7 +201,7 @@ impl LuckState {
         }
     }
 
-    /// `Player.UpdateBrokenMirrorLuck` (`Player.cs:29166-29182`): while the
+    /// `Player.UpdateBrokenMirrorLuck` (`Player.cs:29409-29429`): while the
     /// timer runs it drains (clamped at 0) and drives the flag; without a
     /// timer the flag clears. The diff→sync tail is net-only.
     pub fn update_broken_mirror_decay(&mut self, day_rate: i32) {
@@ -212,7 +216,7 @@ impl LuckState {
         }
     }
 
-    /// `Player.RecalculateLuck` (`Player.cs:29137-29164`), verbatim: rebuilt
+    /// `Player.RecalculateLuck` (`Player.cs:29380-29407`), verbatim: rebuilt
     /// from scratch every tick, never clamped.
     pub fn recalculate_luck(&mut self) {
         self.luck = self.get_lady_bug_luck() * 0.2 + self.torch_luck * 0.2;
@@ -238,20 +242,20 @@ impl LuckState {
     }
 }
 
-/// `Player.TryRecalculatingTorchLuck` (`Player.cs:17731-17795`): the scan
+/// `Player.TryRecalculatingTorchLuck` (`Player.cs:17832-17896`): the scan
 /// processes **one tile row per player tick** across an 81-row window (X ±40,
 /// clamped 10..maxTilesX−10) starting at
 /// [`LuckState::next_torch_luck_check_center`]; when the cursor reaches the
 /// window's bottom row the counters are consumed and `torch_luck` is
 /// recalculated. Above the world surface or dead → consume immediately
-/// (`:17750-17755`) — the field starts at (0,0), so the very first tick
+/// (`:17845-17849`) — the field starts at (0,0), so the very first tick
 /// consumes and anchors the window, exactly like the C# default. A `null`
-/// tile returns without walking on (`:17761-17763`).
+/// tile returns without walking on (`:17867-17870`).
 ///
 /// The no-event entry point (the tests + any caller without the player
 /// context): delegates to [`torch_scan_step_event`] with no event — the
-/// `happyFunTorchTime` / `torchGodCooldown` head (`:17734-17741`) and the
-/// trigger tail (`:18066-18086`) are the W4-f33 seam, live only through
+/// `happyFunTorchTime` / `torchGodCooldown` head (`:17834-17843`) and the
+/// trigger tail (`:18167-18187`) are the W4-f33 seam, live only through
 /// the event-carrying entry.
 pub fn torch_scan_step(
     luck: &mut LuckState,
@@ -266,9 +270,9 @@ pub fn torch_scan_step(
 }
 
 /// The event-carrying scan entry (W4-f33) — `Player.Update`'s call site
-/// (`player.rs::update_luck`): the C# head (`:17733-17742`) runs FIRST
+/// (`player.rs::update_luck`): the C# head (`:17834-17843`) runs FIRST
 /// (the event consumes the tick instead of the scan), the trigger tail
-/// (`:18066-18086`) runs inside every consume BEFORE `nearbyTorches = 0`.
+/// (`:18167-18187`) runs inside every consume BEFORE `nearbyTorches = 0`.
 /// Returns the tick's deferred Torch God writes (the `pending_*`
 /// convention — all RNG already consumed on `rng`, the UpdatePlayers
 /// stream).
@@ -304,7 +308,7 @@ fn torch_scan_step_impl(
     mut event: Option<&mut crate::torch_god::TorchGodEventCtx<'_>>,
     rng: &mut dyn tr_core::loot::DropRng,
 ) -> crate::torch_god::TorchGodPending {
-    // The event head (`Player.cs:17733-17742`): while happyFunTorchTime
+    // The event head (`Player.cs:17834-17843`): while happyFunTorchTime
     // runs, the cursor zeroes and TorchAttack replaces the whole scan;
     // otherwise the cooldown decrements once per call.
     if let Some(ctx) = event.as_deref_mut() {
@@ -358,7 +362,7 @@ fn torch_scan_step_impl(
         if (style as usize) < TORCH_ID_COUNT {
             luck.nearby_torch[style as usize] = true;
             // The coral gate: a torch sitting in water (liquidType 0) is not
-            // "dry" (`:17772-17775`).
+            // "dry" (`:17883-17886`).
             if style == 17 && (tile.liquid == 0 || tile.liquid_kind() != LiquidKind::Water) {
                 luck.dry_coral_torch = true;
             }
@@ -373,10 +377,10 @@ fn torch_scan_step_impl(
 }
 
 /// `Player.UpdateTorchLuck_ConsumeCountersAndCalculate`
-/// (`Player.cs:17912-18088`): zeroes the cursor, resets `torchLuck`, anchors
+/// (`Player.cs:18013-18189`): zeroes the cursor, resets `torchLuck`, anchors
 /// the next window at the current center, feeds the held torch's own style
 /// in, then runs the 12-verdict biome table and the five ladders. The Torch
-/// God trigger tail (`:18066-18086`) runs through the W4-f33 event seam
+/// God trigger tail (`:18167-18187`) runs through the W4-f33 event seam
 /// (when the context is present) AFTER the clamp, BEFORE the
 /// `nearbyTorches = 0` reset — the C#'s exact order.
 fn torch_consume_and_calculate(
@@ -400,16 +404,16 @@ fn torch_consume_impl(
     luck.lucky_torch_counter = 0;
     luck.torch_luck = 0.0;
     luck.next_torch_luck_check_center = center;
-    // The held torch counts as nearby (`:17917-17920`).
+    // The held torch counts as nearby (`:18018-18021`).
     if let Some(style) = held_torch_style {
         if (style as usize) < TORCH_ID_COUNT {
             luck.nearby_torch[style as usize] = true;
         }
     }
     // `num` = the wrong-biome penalty accumulator, `num2` = the correct-biome
-    // bonus (`:17921-17922`). The gate `!ZoneDungeon && !ZoneLihzhardTemple`
-    // (`:17923`) runs verbatim since W4-e27: `Zones.temple` rides
-    // `SceneMetrics.zone_lihzhard_temple` (wall 87, `SceneMetrics.cs:694`).
+    // bonus (`:18022-18023`). The gate `!ZoneDungeon && !ZoneLihzhardTemple`
+    // (`:18024`) runs verbatim since W4-e27: `Zones.temple` rides
+    // `SceneMetrics.zone_lihzhard_temple` (wall 87, `SceneMetrics.cs:693`).
     let mut num = 0.0_f32;
     let mut num2 = 0.0_f32;
     if !zones.dungeon && !zones.temple {
@@ -423,7 +427,7 @@ fn torch_consume_impl(
         }
         if luck.nearby_torch[17] {
             // Coral torch: in the ocean depths it is correct, dry elsewhere
-            // it penalizes (`:17938-17946`).
+            // it penalizes (`:18048-18058`).
             if ocean_depths(
                 world.world_surface,
                 world.rock_layer,
@@ -500,11 +504,11 @@ fn torch_consume_impl(
     for flag in &mut luck.nearby_torch {
         *flag = false;
     }
-    // `torchLuck` is the ONLY clamped component in the system (`:18062-18065`).
+    // `torchLuck` is the ONLY clamped component in the system (`:18163-18166`).
     if luck.torch_luck < 0.0 {
         luck.torch_luck = 0.0;
     }
-    // The Torch God trigger tail (`:18066-18086`, W4-f33) — AFTER the
+    // The Torch God trigger tail (`:18167-18187`, W4-f33) — AFTER the
     // clamp, BEFORE the `nearbyTorches = 0` reset, the C#'s exact order.
     if let Some(ctx) = event {
         crate::torch_god::torch_god_trigger_check(ctx, luck, world.world_surface);
@@ -512,7 +516,7 @@ fn torch_consume_impl(
     luck.nearby_torches = 0;
 }
 
-/// The player-side part of `NPC.LadyBugKilled` (`NPC.cs:81566-81598`): the
+/// The player-side part of `NPC.LadyBugKilled` (`NPC.cs:82558-82590`): the
 /// bad-luck window — radius 400 px, linear weight `1 − d/400` (full under
 /// 100 px), the negative value ×2 for a gold ladybug, keeping the **most
 /// negative** timer. Returns the raw `ladyBugRainTime` add the kill contributes
@@ -527,7 +531,7 @@ pub fn on_lady_bug_killed(
     gold: bool,
 ) -> i32 {
     // `Main.ladyBugRainBoost += NPC.ladyBugRainTime; if > cap → cap`
-    // (`NPC.cs:81568-81572`) — the cap check rides the rain writer.
+    // (`NPC.cs:82560-82564`) — the cap check rides the rain writer.
     let rain_add = LADYBUG_RAIN_TIME;
     if player_dead {
         return rain_add;
@@ -552,7 +556,7 @@ pub fn on_lady_bug_killed(
     rain_add
 }
 
-/// The player-side part of `NPC.LadyBugLuck` (`NPC.cs:81600-81626`): the good
+/// The player-side part of `NPC.LadyBugLuck` (`NPC.cs:82592-82619`): the good
 /// window for a nearby (released, wild) ladybug — radius 800 px, weight
 /// `(1 − d/800)^6` (full under 30 px), the positive value ×2 for gold, keeping
 /// the **largest** timer, and never overwriting existing bad luck. The
@@ -585,7 +589,7 @@ pub fn on_lady_bug_nearby(
     }
 }
 
-/// `NPC.NPCLuck` (`NPC.cs:81628-81652`): a town-NPC death moves the timer in
+/// `NPC.NPCLuck` (`NPC.cs:82621-82645`): a town-NPC death moves the timer in
 /// thirds — the Guide's death is worth `+43200/3`, any other town NPC's
 /// `−10800/3` (Clothier 54 exempt), each keeping the extreme value, and the
 /// good half never overwrites bad luck. The `type != 37 && type != 453`
@@ -611,7 +615,7 @@ pub fn on_town_npc_death(luck: &mut LuckState, npc_type: i32, player_dead: bool)
     }
 }
 
-/// `Player.TryToPoop` (`Player.cs:18896-18940`, W4-f32): the toilet-sitting
+/// `Player.TryToPoop` (`Player.cs:18997-19041`, W4-f32): the toilet-sitting
 /// digestion roll. `wellFed` gates the whole fn; `Next(600)` (200 tipsy)
 /// gates the tick; the fed-tier ladder 207→3 / 206→2 / 26→1 picks the
 /// stack multiplier; `DelBuff` removes the tier; `Utils.Clamp(buffTime /
@@ -620,7 +624,7 @@ pub fn on_town_npc_death(luck: &mut LuckState, npc_type: i32, player_dead: bool)
 /// on a gate hit) boosts it ×1.2. Returns the Poop Block (5395) stack to
 /// spawn at the player's `MountedCenter` (`RequestNewItem`,
 /// `GrabDelayForAllPlayers`), or `None` when no roll fires. The caller
-/// owns the sitting gate (`UpdateLifeRegen`'s toilet arm, `:19237-19240`)
+/// owns the sitting gate (`UpdateLifeRegen`'s toilet arm, `:19341-19344`)
 /// and the buff-slot mutation: `fed_slot` is the `FindBuffIndex` result
 /// the caller resolved (the tier ladder order 207/206/26), `buff_time`
 /// that slot's remaining ticks. RNG slots: `Next(num)` FIRST, then the
@@ -630,10 +634,11 @@ pub fn on_town_npc_death(luck: &mut LuckState, npc_type: i32, player_dead: bool)
 /// The C# also requests the `ParticleOrchestraType.Digestion` burst at the
 /// player's `MountedCenter` BEFORE `Item.RequestNewItem`
 /// (`Player.cs:19034-19038`, `MovementVector = new Vector2(-direction, 0)`,
-/// spending `Main.rand.Next(4)` + `Next(30)` plus the gore arm) — unported:
-/// neither this fn nor its `player.rs` caller emits the DIGESTION (id 29)
-/// request, so the arm exists (`orch_dispatch.rs`, `orch_dust_town.rs`) but
-/// nothing requests it.
+/// spending `Main.rand.Next(4)` + `Next(30)` plus the gore arm): the `player.rs`
+/// caller queues it as `pending_digestion` (`player.rs:25567-25572`), and the
+/// `world_sim/player.rs` drain (`:3276-3287`) calls
+/// `orch_dust_town::digestion` (DIGESTION id 29) before the two item-velocity
+/// draws.
 pub fn try_to_poop_stack(
     rng: &mut dyn tr_core::loot::DropRng,
     luck: f32,
@@ -642,39 +647,39 @@ pub fn try_to_poop_stack(
     fed_tier: Option<(i32, i32)>, // (buff id 207/206/26, buffTime)
 ) -> Option<i32> {
     if !well_fed {
-        return None; // `:18898-18901`
+        return None; // `:18999-19002`
     }
-    let num = if tipsy { 600 / 3 } else { 600 }; // `:18902-18906`
+    let num = if tipsy { 600 / 3 } else { 600 }; // `:19003-19007`
     if rng.next_range(0, num) != 0 {
-        return None; // `:18907-18910`
+        return None; // `:19008-19011`
     }
-    // `:18911-18922`: the tier ladder — 207 → 3, else 206 → 2, else 26 → 1.
+    // `:19012-19023`: the tier ladder — 207 → 3, else 206 → 2, else 26 → 1.
     let (mult, buff_time) = match fed_tier {
         Some((207, t)) => (3, t),
         Some((206, t)) => (2, t),
         Some((26, t)) => (1, t),
         _ => return None, // `num3 == -1` — no fed buff, no drop
     };
-    // `:18925-18927`: DelBuff (the caller's slot clear), then
+    // `:19026-19028`: DelBuff (the caller's slot clear), then
     // `Utils.Clamp(num4 / 3600 * num2, num2, 999)` — integer division
     // first, the max-first clamp fold (`Utils.cs`, the e27 pin).
     let v = buff_time / 3600 * mult;
     let mut stack = if v > 999 { 999 } else if v < mult { mult } else { v };
-    // `:18928-18931`: RollOnlyBadLuckExtreme(10) — at luck >= 0 the roll
+    // `:19029-19032`: RollOnlyBadLuckExtreme(10) — at luck >= 0 the roll
     // returns -1 with NO draw; negative luck draws the NextFloat gate,
     // and a hit rolls Next(1) = 0 → the ×1.2 boost always lands.
     if tr_core::loot::roll_only_bad_luck_extreme(rng, luck, 10) == 0 {
         stack = (stack as f64 * 1.2) as i32;
     }
-    Some(stack) // `:18938` — RequestNewItem(5395, stack)
+    Some(stack) // `:19039` — RequestNewItem(5395, stack)
 }
 
-/// `Player.PlayGuitarChord` (`Player.cs:46671-46703`, W4-f32): the
+/// `Player.PlayGuitarChord` (`Player.cs:47162-47195`, W4-f32): the
 /// Carbon/Ivy/Sparkle Guitar's chord cue by cursor distance. The luck
-/// roll runs FIRST (`RollOnlyBadLuckExtreme(10)`, `:46675`): at luck >= 0
+/// roll runs FIRST (`RollOnlyBadLuckExtreme(10)`, `:47167`): at luck >= 0
 /// no draw; a negative-luck gate hit rolls `Next(1)` = 0 and then the
-/// pitch offset `Next(-50, 51) * 0.01` (`:46677`). The cue ladder
-/// (`:46679-46702`): range > 5/6 → Item49, > 4/6 → Item48, > 3/6 →
+/// pitch offset `Next(-50, 51) * 0.01` (`:47169`). The cue ladder
+/// (`:47171-47194`): range > 5/6 → Item49, > 4/6 → Item48, > 3/6 →
 /// Item47, > 2/6 → Item51, > 1/6 → Item52, else Item50. Those four-digit
 /// names are the **legacy sound INT ids** the C# passes to
 /// `SoundEngine.PlaySound(47..52, ...)`, NOT `SoundID.Item47..52` — the
@@ -739,11 +744,11 @@ mod tests {
     }
 
     #[test]
-    fn torch_verdict_matrix_matches_player_cs_17924() {
+    fn torch_verdict_matrix_matches_player_cs_18024() {
         // DW-2.1 — each style's verdict fed straight through
         // `torch_consume_and_calculate` (styles pre-set as if walked). The
         // wrong-biome ladders exist in the C# but the `torchLuck < 0 → 0`
-        // clamp (`:18062-18065`) hides any purely-negative outcome, so the
+        // clamp (`:18163-18166`) hides any purely-negative outcome, so the
         // observable values are 1.0 / 0.5 / 0.0.
         let w = torch_world();
         let forest = (640.0, 6400.0);
@@ -868,7 +873,7 @@ mod tests {
         torch_consume_and_calculate(&mut s, forest, None, dz, &w);
         assert_eq!(s.torch_luck, 0.0, "dungeon skip");
 
-        // The held torch feeds its own style in (`:17917-17920`).
+        // The held torch feeds its own style in (`:18018-18021`).
         let mut s = LuckState::default();
         torch_consume_and_calculate(&mut s, forest, Some(9), snow_zones(), &w);
         assert_eq!(s.torch_luck, 1.0, "held ice torch in snow");
@@ -909,7 +914,7 @@ mod tests {
 
     #[test]
     fn torch_scan_consumes_above_surface_and_while_dead() {
-        // DW-2.2 — `:17750-17755`: the (0,0)-anchored / dead player consumes
+        // DW-2.2 — `:17845-17849`: the (0,0)-anchored / dead player consumes
         // immediately and never walks a window.
         let mut w = torch_world();
         place(&mut w, 20, 370, 4, 0, 9 * 22);
@@ -955,7 +960,7 @@ mod tests {
 
     #[test]
     fn torch_luck_floors_at_zero_and_feeds_the_luck_term() {
-        // DW-2.3 — the only clamp in the system (`:18062-18065`); the luck
+        // DW-2.3 — the only clamp in the system (`:18163-18166`); the luck
         // term `torchLuck · 0.2` then reflects the floored value.
         let mut s = LuckState::default();
         s.nearby_torch[9] = true;
@@ -970,7 +975,7 @@ mod tests {
 
     #[test]
     fn recalculate_terms_match_their_csharp_weights() {
-        // Each term verified solo at its `Player.cs:29139-29163` weight.
+        // Each term verified solo at its `Player.cs:29382-29406` weight.
         let mut s = LuckState::default();
         s.recalculate_luck();
         assert_eq!(s.luck, 0.0, "all-neutral state stays 0");
@@ -1050,14 +1055,14 @@ mod tests {
         s.lady_bug_luck_time_left = 0;
         assert_eq!(s.get_lady_bug_luck(), 0.0);
         // A gold ladybug kill can push the timer past the nominal window —
-        // the term keeps scaling (`Player.cs:18156-18167` has no clamp).
+        // the term keeps scaling (`Player.cs:18257-18268` has no clamp).
         s.lady_bug_luck_time_left = -21_600;
         assert_eq!(s.get_lady_bug_luck(), -2.0);
     }
 
     #[test]
-    fn coin_luck_tier_matrix_matches_player_cs_18115() {
-        // Boundaries from `CalculateCoinLuck` (`Player.cs:18115-18153`); the
+    fn coin_luck_tier_matrix_matches_player_cs_18216() {
+        // Boundaries from `CalculateCoinLuck` (`Player.cs:18216-18255`); the
         // duplicated `> 24900 → 0.175` branch stays unreachable (DW-1.1).
         let rows: &[(f32, f32)] = &[
             (0.0, 0.0),
@@ -1074,7 +1079,7 @@ mod tests {
             (2.5, 0.075),
             // 2.49f32 widens to 2.49000000953…, which IS `> 2.49` as f64 —
             // the C# `(double)this.coinLuck > 2.49` compares the widened
-            // float, so the C# too returns 0.075 here (`:18137-18140`).
+            // float, so the C# too returns 0.075 here (`:18246-18249`).
             (2.49, 0.075),
             (2.489, 0.05),
             (0.25, 0.05),
@@ -1092,7 +1097,7 @@ mod tests {
 
     #[test]
     fn coin_decay_is_the_dayrate_power_with_the_0_25_floor() {
-        // `UpdateCoinLuck` (`Player.cs:18103-18110`): one tick at dayRate 1
+        // `UpdateCoinLuck` (`Player.cs:18204-18214`): one tick at dayRate 1
         // multiplies by 0.9999 exactly; the floor zeroes below 0.25.
         let mut s = LuckState::default();
         s.coin_luck = 1_000_000.0;
@@ -1180,9 +1185,9 @@ mod tests {
 
     #[test]
     fn lady_bug_kill_sets_the_most_negative_timer_and_returns_the_rain_add() {
-        // `NPC.LadyBugKilled` (`NPC.cs:81566-81598`): linear weight over 400 px,
-        // full under 100 px, gold ×2, keep most negative; the rain add comes
-        // back for the future `rain.rs` writer.
+        // `NPC.LadyBugKilled` (`NPC.cs:82558-82590`): linear weight over 400 px,
+        // full under 100 px, gold ×2, keep most negative; the rain add is fed
+        // to `rain.rs::add_lady_bug_rain_boost` by the caller.
         let mut s = LuckState::default();
         let add = on_lady_bug_killed(&mut s, (200.0, 0.0), (0.0, 0.0), false, false);
         assert_eq!(add, LADYBUG_RAIN_TIME);
@@ -1226,7 +1231,7 @@ mod tests {
 
     #[test]
     fn lady_bug_nearby_sets_the_largest_good_timer_pow6_weight() {
-        // `NPC.LadyBugLuck` (`NPC.cs:81600-81626`): (1 − d/800)^6 over 800 px,
+        // `NPC.LadyBugLuck` (`NPC.cs:82592-82619`): (1 − d/800)^6 over 800 px,
         // full under 30 px, gold ×2, keep largest, never overwrites bad luck.
         let mut s = LuckState::default();
         on_lady_bug_nearby(&mut s, (20.0, 0.0), (0.0, 0.0), false);
@@ -1261,7 +1266,7 @@ mod tests {
 
     #[test]
     fn town_npc_death_moves_the_timer_in_thirds() {
-        // `NPC.NPCLuck` (`NPC.cs:81628-81652`): Guide +14400, other town NPCs
+        // `NPC.NPCLuck` (`NPC.cs:82621-82645`): Guide +14400, other town NPCs
         // −3600, Clothier (54) exempt; extremes win; dead player bails.
         let mut s = LuckState::default();
         on_town_npc_death(&mut s, 22, false);
@@ -1307,8 +1312,8 @@ mod tests {
 
     #[test]
     fn e27_temple_zone_skips_the_whole_verdict_table() {
-        // `Player.cs:17923`: `!ZoneDungeon && !ZoneLihzhardTemple` — the
-        // temple flag (wall 87, `SceneMetrics.cs:694`) zeroes the table
+        // `Player.cs:18024`: `!ZoneDungeon && !ZoneLihzhardTemple` — the
+        // temple flag (wall 87, `SceneMetrics.cs:693`) zeroes the table
         // exactly like the dungeon flag, even in a matching biome.
         let w = torch_world();
         let forest = (640.0, 6400.0);
@@ -1324,8 +1329,8 @@ mod tests {
         torch_consume_and_calculate(&mut s, forest, None, both, &w);
         assert_eq!(s.torch_luck, 0.0, "dungeon+temple skip");
         // The held torch still feeds its flag in on a skipped consume
-        // (`:17917-17920` runs BEFORE the gate) — but the table never reads
-        // it, and the flag clears at the tail (`:18058-18061`).
+        // (`:18018-18021` runs BEFORE the gate) — but the table never reads
+        // it, and the flag clears at the tail (`:18159-18162`).
         let mut s = LuckState::default();
         torch_consume_and_calculate(&mut s, forest, Some(9), tz, &w);
         assert_eq!(s.torch_luck, 0.0);
@@ -1334,10 +1339,10 @@ mod tests {
 
     #[test]
     fn e27_wrong_torch_penalty_ladders_are_the_csharp_steps() {
-        // `Player.cs:18037-18056`: bonus `num2 ≥ 1 → +1`, `> 0 → +0.5`
+        // `Player.cs:18138-18157`: bonus `num2 ≥ 1 → +1`, `> 0 → +0.5`
         // (a SINGLE +1 no matter how many correct torches); penalty
         // `num ≥ 2 → −1.5`, `≥ 1 → −1`, `> 0 → −0.5`. The `< 0 → 0` clamp
-        // (`:18062-18065`) hides purely-negative outcomes, so the ladders
+        // (`:18163-18166`) hides purely-negative outcomes, so the ladders
         // are witnessed through mixed correct+wrong stacks.
         let w = torch_world();
         let forest = (640.0, 6400.0);
@@ -1366,16 +1371,16 @@ mod tests {
         let j = Zones { jungle: true, ..Default::default() };
         torch_consume_and_calculate(&mut s, forest, None, j, &w);
         assert_eq!(s.torch_luck, 0.0, "+1 − 1.5 → clamped");
-        // Bone in the corruption: the neutrality test (`:18021`) includes
+        // Bone in the corruption: the neutrality test (`:18122`) includes
         // ZoneCorrupt, so bone gives NOTHING; the plain torch's −0.5
-        // (`:18031`) then clamps to 0.
+        // (`:18132-18135`) then clamps to 0.
         let mut s = LuckState::default();
         s.nearby_torch[13] = true;
         s.nearby_torch[0] = true;
         let c = Zones { corrupt: true, ..Default::default() };
         torch_consume_and_calculate(&mut s, forest, None, c, &w);
         assert_eq!(s.torch_luck, 0.0, "bone is not neutral in the corruption");
-        // The plain torch's snow penalty is 2, not 0.5 (`:18027-18030`):
+        // The plain torch's snow penalty is 2, not 0.5 (`:18128-18131`):
         // ice-in-snow +1 with plain-in-snow num 2 → −1.5 → clamped 0.
         let mut s = LuckState::default();
         s.nearby_torch[9] = true;
@@ -1386,9 +1391,9 @@ mod tests {
 
     #[test]
     fn e27_shimmer_and_color_torches_have_no_verdict() {
-        // The luck table reads only the 12 arms of `:17925-18035`; the
-        // shimmer torch (23, `TorchID.cs:131`) IS in `Sets.IsABiomeTorch`
-        // (`TorchID.cs:17`) but has NO luck verdict — nor do the colour
+        // The luck table reads only the 12 arms of `:18026-18136`; the
+        // shimmer torch (23, `TorchID.cs:130`) IS in `Sets.IsABiomeTorch`
+        // (`TorchID.cs:12`) but has NO luck verdict — nor do the colour
         // torches 1-6/10/12/14/15 or the demon torch 7.
         let w = torch_world();
         let forest = (640.0, 6400.0);
@@ -1402,9 +1407,9 @@ mod tests {
 
     #[test]
     fn e27_scan_counts_only_unsnuffed_torches_and_resets_on_consume() {
-        // `Player.cs:17774-17786`: `frameX < 66` bumps `nearbyTorches`
+        // `Player.cs:17875-17887`: `frameX < 66` bumps `nearbyTorches`
         // BEFORE the `TorchID.Count` gate; the style flag sets for any
-        // in-range style, snuffed or not. `:18087` zeroes the count on
+        // in-range style, snuffed or not. `:18188` zeroes the count on
         // every consume (the Torch God trigger tail is f33's lane).
         let mut w = torch_world();
         place(&mut w, 20, 370, 4, 0, 9 * 22); // unsnuffed ice
@@ -1424,8 +1429,8 @@ mod tests {
         for _ in 0..70 {
             torch_scan_step(&mut s, &w, center, false, None, Zones::default());
         }
-        assert_eq!(s.nearby_torches, 0, "consume zeroes the count (`:18087`)");
-        // 101 unsnuffed torches (the Torch God trigger threshold, `:18066`)
+        assert_eq!(s.nearby_torches, 0, "consume zeroes the count (`:18188`)");
+        // 101 unsnuffed torches (the Torch God trigger threshold, `:18167`)
         // change NOTHING in the luck factor: the count is not a verdict
         // input, and the event itself is f33's separate lane. The ±40
         // window is 81 columns wide, so the 101 ride two rows.
@@ -1451,10 +1456,10 @@ mod tests {
 
     #[test]
     fn e27_dry_coral_gate_is_liquid_zero_or_non_water() {
-        // `Player.cs:17782-17785`: `num5 == 17 && (tile.liquid == 0 ||
+        // `Player.cs:17883-17886`: `num5 == 17 && (tile.liquid == 0 ||
         // tile.liquidType() != 0)` — water (type 0) with liquid > 0 is the
         // ONLY wet case; lava/honey/shimmer (`Tile.cs:235-238` types 1/2/3)
-        // all read dry. The flag clears on consume (`:18057`).
+        // all read dry. The flag clears on consume (`:18158`).
         let center = (32.0 * 16.0, 400.0 * 16.0);
         for (kind, want_dry) in [
             (None, true), // liquid == 0
@@ -1485,10 +1490,10 @@ mod tests {
 
     #[test]
     fn e27_coral_verdict_uses_the_ocean_depths_boundaries() {
-        // `WorldGen.oceanDepths` (`WorldGen.cs:10963-10974`): `y >
+        // `WorldGen.oceanDepths` (`WorldGen.cs:10989-11000`): `y >
         // oceanLevel` → false (STRICT >), else `x < 380 || x >
-        // maxTilesX − 380` (`beachDistance` 380, `:86914`; `oceanLevel =
-        // (worldSurface + rockLayer)/2 + 40`, `:4447`).
+        // maxTilesX − 380` (`beachDistance` 380, `:4058`; `oceanLevel =
+        // (worldSurface + rockLayer)/2 + 40`, `:4351`).
         let mut w = World::new("t".into(), 800, 800);
         w.world_surface = 200.0;
         w.rock_layer = 360.0; // ocean level 320
@@ -1514,7 +1519,7 @@ mod tests {
 
     #[test]
     fn e27_window_geometry_is_verbatim_40_40_one_row_81_ticks() {
-        // `Player.cs:17749-17758`: `num = 1` row per tick, `num2 = 40`
+        // `Player.cs:17850-17852,17889-17893`: `num = 1` row per tick, `num2 = 40`
         // half-window → 81 rows, consume on the bottom row INCLUSIVE.
         let mut w = torch_world();
         place(&mut w, 20, 359, 4, 0, 13 * 22); // one row ABOVE the window
@@ -1527,11 +1532,12 @@ mod tests {
         }
         assert_eq!(s.torch_luck, 0.5, "only the bottom-row bone torch counted");
         assert_eq!(s.lucky_torch_counter, 0);
-        // The consume re-anchors at the CURRENT center (`:17916`), so a
+        // The consume re-anchors at the CURRENT center (`:18017`), so a
         // moving player drags the next window with them.
         let moved = (33.0 * 16.0, 401.0 * 16.0);
         torch_scan_step(&mut s, &w, moved, false, None, Zones::default());
-        // (the first post-consume tick walks row top = 401−40 = 361)
+        // (the first post-consume tick still reads the consume-tick center
+        // 400, so its top row is 400−40 = 360, not 401−40 = 361; `:17844`/`:17852`)
         assert_eq!(s.next_torch_luck_check_center, center, "anchor set at consume");
         for _ in 0..80 {
             torch_scan_step(&mut s, &w, moved, false, None, Zones::default());
@@ -1552,7 +1558,7 @@ mod tests {
             torch_scan_step(&mut s, &w, center, false, None, Zones::default());
         }
         assert_eq!(s.torch_luck, 0.0, "the folded range never walks a tile");
-        // `Player.cs:17759-17762`: rows outside 10..maxTilesY−10 `continue`
+        // `Player.cs:17860-17863`: rows outside 10..maxTilesY−10 `continue`
         // — the counter still bumps but the bottom-row consume check is
         // SKIPPED, so a window whose bottom lies past the bound never
         // consumes (the verbatim quirk; the port's early return matches).
@@ -1572,7 +1578,7 @@ mod tests {
 
     #[test]
     fn e27_held_torch_style_out_of_range_is_ignored() {
-        // `Player.cs:17917-17920`: `placeStyle < TorchID.Count` gates the
+        // `Player.cs:18018-18021`: `placeStyle < TorchID.Count` gates the
         // held-torch feed; the sim's `held_torch_style` builder applies the
         // same gate (`world_sim/player.rs`), and the consume re-checks it.
         let w = torch_world();
@@ -1584,7 +1590,7 @@ mod tests {
 
     #[test]
     fn luck_stays_unclamped_at_extremes() {
-        // The −0.7/1.0 caps are UI-only (`Player.cs:4107-4122`); the value
+        // The −0.7/1.0 caps are UI-only (`Player.cs:4094-4109`); the value
         // itself passes raw (DW-1.1 edge).
         let mut s = LuckState::default();
         s.lady_bug_luck_time_left = -21_600; // −2.0 → −0.4
@@ -1606,7 +1612,7 @@ mod tests {
 
     #[test]
     fn f32_try_to_poop_gates_and_stack_clamp() {
-        // `Player.cs:18896-18940`: wellFed off → no draw; the Next(600)
+        // `Player.cs:18997-19041`: wellFed off → no draw; the Next(600)
         // gate misses → no luck draw; a hit with tier 207 and buffTime
         // 7200 → clamp(7200/3600*3, 3, 999) = 6.
         let mut rng = tr_core::UnifiedRandom::new(1);
@@ -1628,7 +1634,7 @@ mod tests {
         let mut b = tr_core::UnifiedRandom::new(seed);
         let _ = b.next_max(600);
         assert_eq!(a, b, "luck 0 consumes only the Next(600)");
-        // Tipsy thirds the gate (`:18903-18906`): Next(200).
+        // Tipsy thirds the gate (`:19004-19007`): Next(200).
         let mut hit200 = None;
         for seed in 0..5000i32 {
             let mut probe = tr_core::UnifiedRandom::new(seed);
@@ -1663,7 +1669,7 @@ mod tests {
 
     #[test]
     fn f32_try_to_poop_bad_luck_boosts_the_stack() {
-        // `:18928-18931`: RollOnlyBadLuckExtreme(10) — luck -1.0 always
+        // `:19029-19032`: RollOnlyBadLuckExtreme(10) — luck -1.0 always
         // hits the gate, Next(10/10) = Next(1) = 0 → the ×1.2 boost
         // (f64 truncation). 6 → (6*1.2) = 7.
         let mut hit = None;
@@ -1697,7 +1703,7 @@ mod tests {
 
     #[test]
     fn f32_guitar_chord_ladder_and_luck_pitch() {
-        // `Player.cs:46671-46703`: the six-range cue ladder, the luck roll
+        // `Player.cs:47162-47195`: the six-range cue ladder, the luck roll
         // FIRST (no draw at luck >= 0), the pitch Next(-50,51)*0.01 on a
         // bad-luck gate hit.
         let mut rng = tr_core::UnifiedRandom::new(1);
