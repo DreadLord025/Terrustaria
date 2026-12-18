@@ -23,9 +23,10 @@
 //! `npc.rs::find_frame_wave_extra8`, which copies `row`/`counter`/
 //! `sprite_dir`/`rotation`/`localAI[0]` out, runs one tick and copies
 //! them back (the `Npc::find_frame_wave_a` bridge precedent). No arm
-//! here draws `Main.rand` — the humanoid group's town pose zones with
-//! their chat-bubble draws are the documented skip — so the wiring
-//! cannot move a stream.
+//! here draws `Main.rand`: the humanoid group's town pose chain is a
+//! frame-only port (the `npc_findframe_extra3`/`extra11` precedent) — the
+//! `ai[0] == 6` dust burst and the `16/17` partner emote loop are
+//! skipped, so the wiring cannot move a stream.
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
@@ -44,13 +45,16 @@
 //!   arms that own those cases; [`FrameInput::slope`] is still carried
 //!   because the dead `npc.rs::find_frame_extra8_world` bridge supplies
 //!   it;
-//! * the humanoid group's town `ai[0]` sit/talk/attack pose zones
-//!   (`NPC.cs:69422-69512`) — 460/462 are aiStyle-3 fighters
-//!   (`NPC.cs:15538`/`:15564`, no `townNPC`), the wave-B
-//!   `humanoid_fighter_frame` keep-one precedent; 453 IS
-//!   `isLikeATownNPC` (`NPC.cs:6887` — the hard-coded type gate), so
-//!   its walk wraps at count − `ExtraFramesCount[453]` = 26 − 9 = 17
-//!   (`NPCID.cs:4837`), the extra-3 Cyborg precedent.
+//! * the humanoid group's town `ai[0]` pose chain (`NPC.cs:69541-70403`)
+//!   is carried for 453 (the Skeleton Merchant, c1180) through
+//!   `npc_findframe_mid1::humanoid_town_pose_full`; 460/462 are aiStyle-3
+//!   fighters (`NPC.cs:15538`/`:15564`, no `townNPC`), the wave-B
+//!   `humanoid_fighter_frame` keep-one precedent, so their zones are
+//!   inert. 453 IS `isLikeATownNPC` (`NPC.cs:6887` — the hard-coded type
+//!   gate), so its walk wraps at count − `ExtraFramesCount[453]` =
+//!   26 − 9 = 17 (`NPCID.cs:4837`), the extra-3 Cyborg precedent. The
+//!   pose chain's RNG/dust/emote side effects stay skipped (the
+//!   `npc_findframe_extra3`/`extra11` precedent).
 
 // The dead-code gate covers the reserved variants + the seam that the
 // cross-file (zero-call-site) `npc.rs::find_frame_extra8_world` bridge
@@ -288,11 +292,15 @@ pub fn find_frame_extra8(kind: FindFrameExtra8Kind, s: &mut FrameState, i: &Fram
         // the extra-3 Cyborg precedent). He is not a town slime
         // (`num111` = 6, `num112` = row 2), not the 140/489
         // idle-row-1 pair (idle snaps to row 0), and NOT in the
-        // `:70562` air pin list (the air holds row 1). The town
-        // `ai[0]` sit/talk/attack pose zones (`:69422-69512`, with
-        // their chat-bubble `Main.rand` draws) are the documented
-        // skip — the `npc.rs::humanoid_town_frame` / extra-3 Cyborg
-        // precedent.
+        // `:70562` air pin list (the air holds row 1). The full town
+        // `ai[0]` pose chain (`NPC.cs:69541-70403`, c1180) is carried
+        // through `npc_findframe_mid1::humanoid_town_pose_full`:
+        // `num60` = 26 − AttackFrameCount[453] 4 = 22
+        // (`NPCID.cs:4839`), AttackTime[453] = 34 (`NPCID.cs:4851`)
+        // and `CanTalk` true (`isLikeATownNPC && aiStyle == 7 &&
+        // velocity.Y == 0 && !IsTownPet[453]`, `NPC.cs:6664-6674`).
+        // The RNG/dust/emote side effects are the frame-only skip
+        // (the `npc_findframe_extra3`/`extra11` precedent).
         FindFrameExtra8Kind::SkeletonMerchant => {
             if i.vy == 0.0 {
                 // `:69528-69535` — only direction ±1 writes.
@@ -302,7 +310,23 @@ pub fn find_frame_extra8(kind: FindFrameExtra8Kind, s: &mut FrameState, i: &Fram
                 if i.direction == -1 {
                     s.sprite_dir = -1;
                 }
-                if i.vx == 0.0 {
+                if let Some((row, counter)) =
+                    crate::npc_findframe_mid1::humanoid_town_pose_full(
+                        i.ai[0],
+                        i.ai[1],
+                        i.ai[2],
+                        s.row,
+                        s.counter,
+                        kind.frame_count(),
+                        4,
+                        34,
+                        true,
+                        &crate::npc_findframe_extra3::FrameEnv::default(),
+                    )
+                {
+                    s.row = row;
+                    s.counter = counter;
+                } else if i.vx == 0.0 {
                     // `:70430-70434`.
                     s.row = 0;
                     s.counter = 0.0;
@@ -486,6 +510,106 @@ mod tests {
         let mut s = FrameState { row: 5, counter: 4.0, ..Default::default() };
         find_frame_extra8(FindFrameExtra8Kind::SkeletonMerchant, &mut s, &input(1.0, -2.0));
         assert_eq!((s.row, s.counter), (1, 0.0), "the air holds row 1");
+    }
+
+    /// S12 c1180 — the Skeleton Merchant (453) town pose chain
+    /// (`NPC.cs:69541-70403`, `num60` = 26 − AttackFrameCount[453] 4 =
+    /// 22, AttackTime[453] = 34): the previously skipped sit/talk/attack
+    /// states now write their C# rows and counters (host arms).
+    #[test]
+    fn f27s8_merchant_town_pose_chain_covers_the_ai0_states() {
+        let pose = |ai0: f32, ai1: f32, ai2: f32| FrameInput {
+            ai: [ai0, ai1, ai2, 0.0],
+            ..input(0.0, 0.0)
+        };
+        let tick = |s: &mut FrameState, i: FrameInput| {
+            find_frame_extra8(FindFrameExtra8Kind::SkeletonMerchant, s, &i);
+        };
+
+        // ai[0] == 2 (`:69797-69815`): the 40-tick bow toggle.
+        let mut s = FrameState { row: 0, counter: 39.0, ..Default::default() };
+        tick(&mut s, pose(2.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (21, 0.0), "40 ticks -> num60 - 1");
+
+        // ai[0] == 3 (`:70095-70194`): talker [10,16) -> num60 - 5.
+        let mut s = FrameState { row: 0, counter: 9.0, ..Default::default() };
+        tick(&mut s, pose(3.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (17, 10.0));
+
+        // ai[0] == 5 (`:69858-69866`): seat row num60 - 3 = 19.
+        let mut s = FrameState { row: 0, counter: 9.0, ..Default::default() };
+        tick(&mut s, pose(5.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (19, 0.0));
+
+        // ai[0] == 6 (`:69867-69899`): wave table at counter 16.
+        let mut s = FrameState { row: 17, counter: 15.0, ..Default::default() };
+        tick(&mut s, pose(6.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (18, 16.0), "counter 16 -> num60 - 4");
+
+        // ai[0] == 7 (`:69900-69940`): blink at the 16/17 ticks.
+        let mut s = FrameState { row: 0, counter: 15.0, ..Default::default() };
+        tick(&mut s, pose(7.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 16.0), "emote tick stays 0");
+        tick(&mut s, pose(7.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (20, 17.0), "17 % 16 < 8 -> num60 - 2");
+
+        // ai[0] == 9 (`:69941-69962`): [10,16) -> num60 - 5.
+        let mut s = FrameState { row: 0, counter: 9.0, ..Default::default() };
+        tick(&mut s, pose(9.0, 20.0, 0.0));
+        assert_eq!((s.row, s.counter), (17, 10.0));
+
+        // ai[0] == 10 / 13 (`:69997-70017`): [10,16) -> num60.
+        let mut s = FrameState { row: 0, counter: 9.0, ..Default::default() };
+        tick(&mut s, pose(10.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (22, 10.0));
+        let mut s = FrameState { row: 0, counter: 15.0, ..Default::default() };
+        tick(&mut s, pose(13.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (23, 16.0), "[16,22) -> num60 + 1");
+
+        // ai[0] == 12 (`:70048-70060`): num60 + GetShootingFrame(ai[2]).
+        let mut s = FrameState::default();
+        tick(&mut s, pose(12.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (18, 1.0), "ai[2] 0 -> num60 - 4");
+        let mut s = FrameState::default();
+        tick(&mut s, pose(12.0, 0.0, 0.4));
+        assert_eq!(s.row, 25, "ai[2] 0.4 -> num60 + 3");
+
+        // ai[0] == 15 (`:70018-70043`): AttackTime[453] = 34.
+        let mut s = FrameState::default();
+        tick(&mut s, pose(15.0, 34.0, 0.0));
+        assert_eq!((s.row, s.counter), (22, 1.0), "34/34 > 0.65 -> num60");
+        let mut s = FrameState::default();
+        tick(&mut s, pose(15.0, 17.0, 0.0));
+        assert_eq!(s.row, 24, "17/34 = 0.5 -> num60 + 2");
+
+        // ai[0] == 18 (`:69963-69996`): the count - 2 override (24).
+        let mut s = FrameState::default();
+        tick(&mut s, pose(18.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (24, 1.0));
+
+        // ai[0] == 24 (`:70061-70089`): >= 240 snaps to row 0.
+        let mut s = FrameState { row: 0, counter: 239.0, ..Default::default() };
+        tick(&mut s, pose(24.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 240.0));
+
+        // ai[0] == 25 (`:70044-70047`): row 1, counter untouched.
+        let mut s = FrameState { row: 5, counter: 7.0, ..Default::default() };
+        tick(&mut s, pose(25.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (1, 7.0));
+
+        // ai[0] == 1001 (`:70090-70094`): bow frame, counter zeroed.
+        let mut s = FrameState { row: 5, counter: 7.0, ..Default::default() };
+        tick(&mut s, pose(1001.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (21, 0.0));
+
+        // CanTalk 16/17 (`:70195-70398`): nod [10,16) -> num60 - 5.
+        let mut s = FrameState { row: 0, counter: 9.0, ..Default::default() };
+        tick(&mut s, pose(16.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (17, 10.0));
+        // ai[0] == 23 (`:69541-69557`): ai[1] == 0 pins num60 - 5.
+        let mut s = FrameState::default();
+        tick(&mut s, pose(23.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (17, 1.0));
     }
 
     /// 460 Butcher: the wave-B fighter delegate — the |vx|*2+1

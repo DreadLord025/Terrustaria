@@ -70,11 +70,17 @@
 //! draws; an IceBat 1 gate draw + 6 `NewDust` draws on a hit). They stay
 //! OUT of the pure machines here (which remain RNG-free): the live
 //! `update_style_axis` tail runs the seam before `find_frame`, on the same
-//! `UpdateNPCs` stream. The humanoid arm's town `ai[0]` pose zones
-//! (`NPC.cs:69541-69940`) are carried by [`humanoid_town_pose`] for the
-//! states the port's town machines assign — 23, 20-22, 2, 11 (its
-//! deterministic prefix), 5 and 7/19 (`npc_ai_town.rs:4007-4077`) — while
-//! the unported talk/attack byte-blocks (6/9/10/12-18/24/25) stay skipped.
+//! `UpdateNPCs` stream. The humanoid arm's full town `ai[0]` pose chain
+//! (`NPC.cs:69541-70403`) is carried by [`humanoid_town_pose_full`]:
+//! 23, 20-22, 2, 11, 5, 6, 7/19, 9, 18, 10/13, 15, 25, 12, 14/24, 1001,
+//! the `CanTalk` 3/4 talk table and the `CanTalk` 16/17 nod table (the
+//! Truffle is the town member; the Vampire/Frankenstein keep `CanTalk`
+//! false so their `ai[0]` stays 0/1; S12 c1184). The RNG side effects
+//! stay skipped (the `npc_findframe_extra3`/`extra11` precedent): the
+//! `Main.netMode` client arms, the `ai[0] == 11` `Next(20)` roll and the
+//! `ai[0] == 6` dust / `16/17` partner emote picks arrive pre-resolved
+//! through [`FrameEnv`] — the live bridge uses the single-player
+//! no-roll default.
 //! The Vampire/Frankenstein are aiStyle-3 fighters whose turn counter
 //! leaves `ai[0]` at 0/1 (`NPC.cs:57381-57397`), so the zones are inert
 //! for them. The disabled profile-texture block (`NPC.cs:69516`,
@@ -86,6 +92,8 @@
 // eleven kinds are dispatched); the allow stays for the helper surface the
 // bridge does not call directly (the `npc_findframe_b.rs` precedent).
 #![allow(dead_code)]
+
+use crate::npc_findframe_extra3::FrameEnv;
 
 /// The wave mid-1 kinds, keyed by their VANILLA `NPC.type`
 /// (`ID/NPCID.cs`'s `public const short` rows — the ids
@@ -201,8 +209,8 @@ pub struct FrameState {
 /// (`npc.rs::find_frame_wave_mid1`) but no mid-1 arm reads it — the
 /// Arapaima's dry double-increment gate (`NPC.cs:75086`) lives in
 /// `npc_ai_style16::style16_find_frame`; `ai` feeds the humanoid arm's
-/// town pose zones ([`humanoid_town_pose`]) and the bat group leaves it
-/// unread.
+/// town pose chain ([`humanoid_town_pose_full`]) and the bat group
+/// leaves it unread.
 #[derive(Clone, Copy, Debug)]
 pub struct FrameInput {
     pub vx: f32,
@@ -289,8 +297,25 @@ pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInp
             // the non-town fighters default to 0 — `num58` in the pose
             // zones (`NPC.cs:69540`).
             let attack = if kind == FindFrameMid1Kind::Truffle { 2 } else { 0 };
+            // `NPCID.Sets.AttackTime` (`NPCID.cs:4851`): 160 = 60; the
+            // fighters default to -1 (their `ai[0]` stays 0/1).
+            let attack_time = if kind == FindFrameMid1Kind::Truffle { 60 } else { -1 };
             let air_row0 = kind == FindFrameMid1Kind::Vampire;
-            humanoid_frame_mid1(s, i, kind.frame_count(), extra, attack, air_row0);
+            // `CanTalk` (`NPC.cs:6664-6674`): `isLikeATownNPC && aiStyle == 7
+            // && velocity.Y == 0 && !IsTownPet[type]` — only the Truffle is
+            // town-like and aiStyle 7 (`NPC.cs:11043-11056`); the grounded
+            // call satisfies the `vy == 0` half.
+            let can_talk = kind == FindFrameMid1Kind::Truffle;
+            humanoid_frame_mid1(
+                s,
+                i,
+                kind.frame_count(),
+                extra,
+                attack,
+                attack_time,
+                can_talk,
+                air_row0,
+            );
         }
         // `case 163` (`NPC.cs:74175-74215`): the BlackRecluse. The air
         // pins the counter to -12 and the row to 5 (rising) / 6
@@ -367,62 +392,104 @@ pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInp
     }
 }
 
-/// The humanoid-group `ai[0]` pose zones (`NPC.cs:69541-69857`,
-/// `:69900-69940`). Returns `None` when the tick falls through to the
+/// `NPC.GetShootingFrame` (`NPC.cs:67314-67345`) for the 142/160/453
+/// town kinds: the post-shift block (`:67333-67343`) lists types
+/// 228/229/209/22/368 only, so these kinds return the raw four-threshold
+/// value (`-4` inside `[-0.1, 0.1]`; the two `< -0.3` / `< -0.1` ifs
+/// are sequential, so any circle below `-0.1` ends on 0).
+fn town_shooting_frame(circle_y: f32) -> i32 {
+    let mut num: i32 = -4;
+    if circle_y < -0.3 {
+        num = 1;
+    }
+    if circle_y < -0.1 {
+        num = 0;
+    }
+    if circle_y > 0.1 {
+        num = 2;
+    }
+    if circle_y > 0.3 {
+        num = 3;
+    }
+    num
+}
+
+/// The humanoid-group `ai[0]` pose chain (`NPC.cs:69541-70403`) for the
+/// town members of the group — the FULL branch ladder, in C# order:
+/// 23 (`:69541-69558`), 20-22 (`:69559-69796`, hold for these kinds),
+/// 2 (`:69797-69815`), 11 (`:69816-69857`), 5 (`:69858-69866`), 6
+/// (`:69867-69899`), 7/19 (`:69900-69940`), 9 (`:69941-69962`), 18
+/// (`:69963-69996`, the `count - 2` override at `:69994`), 10/13
+/// (`:69997-70017`), 15 (`:70018-70043`, `ai[1] / AttackTime[type]`),
+/// 25 (`:70044-70047`), 12 (`:70048-70060`, `GetShootingFrame(ai[2])`),
+/// 14/24 (`:70061-70089`), 1001 (`:70090-70094`), the `CanTalk` 3/4 talk
+/// table (`:70095-70194`) and the `CanTalk` 16/17 nod table
+/// (`:70195-70403`). Returns `None` when the tick falls through to the
 /// walk/idle tail, or `Some((row, counter))` when a zone owns the tick.
-/// `num58` is `Main.npcFrameCount[type] - NPCID.Sets.AttackFrameCount[type]`
-/// (`NPC.cs:69540`) — 160 → 21, 178 → 19.
 ///
-/// Carried: 23 (`:69541-69558`), 20-22 (`:69559-69796` — none of the
-/// mid-band kinds is 637/638/656, so the switch's per-type sub-blocks do
-/// not apply and the row simply HOLDS while the walk is suppressed), 2
-/// (`:69797-69815`), 11 (`:69816-69857`), 5 (`:69858-69866`) and 7/19
-/// (`:69900-69940`). The 11 arm's `Next(4)`/`Next(30)` dust+gore block
-/// (`:69823-69838`) and its `Next(20)`-gated reset (`:69840`) are an
-/// RNG-only skip: 11 is never assigned to a mid-band kind by the port's
-/// town AI (only the Tax Collector 229, `npc_ai_town.rs:4012-4016`), and
-/// this machine is RNG-free by construction. The `== 16`/`== 160` emote
-/// bubbles write no row (the C# leaves `num71` at its 0 init).
-pub(crate) fn humanoid_town_pose(
+/// `count` is `Main.npcFrameCount[type]`, `attack` is
+/// `NPCID.Sets.AttackFrameCount[type]` (`num60 = count - attack`,
+/// `:69540`), `attack_time` is `NPCID.Sets.AttackTime[type]` and
+/// `can_talk` is `NPC.CanTalk` (`:6664-6674`; the caller only invokes
+/// this on the grounded tick, so it is the kind's town-like/aiStyle-7
+/// half). The RNG/dust/emote side effects are skipped (the
+/// `npc_findframe_extra3`/`extra11` precedent): the `Main.netMode == 1`
+/// client arms (`:70130`/`:70142`/`:70154`, `:70232`/`:70260`/`:70288`)
+/// and the `ai[0] == 11` `Main.rand.Next(20) == 0` reset (`:69840`)
+/// arrive pre-resolved through `env`; the `ai[0] == 6` eight-dust burst
+/// (`:69879-69893`) and the `16/17` partner emote loop (`:70296-70397`)
+/// are not taken.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn humanoid_town_pose_full(
     ai0: f32,
     ai1: f32,
+    ai2: f32,
     row: u32,
     counter: f32,
-    num58: u32,
+    count: u32,
+    attack: u32,
+    attack_time: i32,
+    can_talk: bool,
+    env: &FrameEnv,
 ) -> Option<(u32, f32)> {
-    let last = num58.saturating_sub(1);
-    // `(uint)(num58 - row - 1) > 1u && (uint)(num58 - row - 4) > 1u &&
-    // row != 0` (`:69546`/`:69641`/`:69905`): the row must be one of
-    // 0, num58-5, num58-4, num58-1; anything else resets to row 0.
-    let off_band = |row: u32| {
-        let num60 = num58 as i32 - row as i32;
-        ((num60 - 1) as u32) > 1 && ((num60 - 4) as u32) > 1 && row != 0
-    };
+    // `:69540` — `num60 = npcFrameCount[type] - AttackFrameCount[type]`.
+    let num60 = count.saturating_sub(attack);
     let mut row = row;
     let mut counter = counter;
+    let client = env.net_mode == 1;
+    // `(uint)(num60 - row - 1) > 1u && (uint)(num60 - row - 4) > 1u &&
+    // row != 0` (`:69546` and its repeats): a non-zero row must sit on
+    // one of `num60-1`, `num60-2`, `num60-4`, `num60-5`.
+    let off_band = |row: u32| -> bool {
+        let d = num60.wrapping_sub(row);
+        d.wrapping_sub(1) > 1 && d.wrapping_sub(4) > 1 && row != 0
+    };
     if ai0 == 23.0 {
-        // `:69542-69556` — the face-the-player wind-up.
+        // `:69541-69557` — the two-frame raise; `ai[1] < 6` pins the
+        // first frame.
         counter += 1.0;
         if off_band(row) {
             row = 0;
             counter = 0.0;
         }
-        let mut num61 =
-            if counter < 6.0 { last.saturating_sub(4) } else { last.saturating_sub(3) };
+        let mut num63 = if counter < 6.0 { num60 - 5 } else { num60 - 4 };
         if ai1 < 6.0 {
-            num61 = last.saturating_sub(4);
+            num63 = num60 - 5;
         }
-        row = num61;
+        row = num63;
         return Some((row, counter));
     }
     if (20.0..=22.0).contains(&ai0) {
-        // `:69559-69796` — the town-pet idle bank; for these kinds every
-        // per-type arm breaks without writing `num62`, so the row holds.
+        // `:69559-69796` — the town-pet idle bank; none of the kinds
+        // routed here is 637/638/656 or a town slime, so every per-type
+        // arm breaks without writing `num64` and the row HOLDS while
+        // the walk is suppressed.
         return Some((row, counter));
     }
     if ai0 == 2.0 {
-        // `:69797-69814` — the small-talk look-around (0 ↔ last).
+        // `:69797-69814` — the small-talk look-around (0 <-> last).
         counter += 1.0;
+        let last = num60 - 1;
         if row == last && counter >= 5.0 {
             row = 0;
             counter = 0.0;
@@ -436,12 +503,17 @@ pub(crate) fn humanoid_town_pose(
         return Some((row, counter));
     }
     if ai0 == 11.0 {
-        // `:69816-69854` — the Tax Collector grumble. The dust/gore draws
-        // at the 50-tick mark and the `Next(20)` reset are skipped (see
-        // the doc above).
+        // `:69816-69856` — the Tax Collector grumble. The counter-50
+        // dust/gore block (`:69821-69838`) and the `:69850` emote are
+        // skipped; the `Next(20)` reset (`:69840`) arrives pre-resolved
+        // in `env.rand_next20_zero`.
         counter += 1.0;
+        let last = num60 - 1;
         if row == last && counter >= 50.0 {
-            // `:69823-69838` dust/gore + `:69840` `Next(20)` reset: RNG.
+            if counter >= 100.0 && env.rand_next20_zero {
+                row = 0;
+                counter = 0.0;
+            }
         } else if row == 0 && counter >= 20.0 {
             row = last;
             counter = 0.0;
@@ -452,37 +524,228 @@ pub(crate) fn humanoid_town_pose(
         return Some((row, counter));
     }
     if ai0 == 5.0 {
-        // `:69860-69865` — the seat row.
-        row = num58.saturating_sub(3);
+        // `:69858-69866` — the seat row (`:69863`'s type-637 override
+        // does not apply).
+        row = num60 - 3;
         counter = 0.0;
         return Some((row, counter));
     }
-    if ai0 == 7.0 || ai0 == 19.0 {
-        // `:69902-69939` — the player-facing talk blink cycle.
+    if ai0 == 6.0 {
+        // `:69867-69899` — the party-talk wave ladder. The eight-dust
+        // burst on the `num60-4`/`num60-5` edge (`:69879-69893`) is
+        // RNG-only and skipped (see the doc above).
         counter += 1.0;
         if off_band(row) {
             row = 0;
             counter = 0.0;
         }
-        let num71 = if counter < 16.0 {
+        row = crate::npc_findframe_extra3::humanoid_wave_row(counter, num60);
+        if counter >= 300.0 {
+            counter = 0.0;
+        }
+        return Some((row, counter));
+    }
+    if ai0 == 7.0 || ai0 == 19.0 {
+        // `:69900-69939` — the player-facing blink cycle. None of the
+        // kinds routed here is a town pet, so the `!IsTownPet[type]`
+        // gate passes; the `:69917`/`:69933` emote bubbles write no
+        // row.
+        counter += 1.0;
+        if off_band(row) {
+            row = 0;
+            counter = 0.0;
+        }
+        let c = counter;
+        row = if c < 16.0 {
             0
-        } else if counter == 16.0 {
-            // `:69917` EmoteBubble only; `num71` stays 0.
+        } else if c == 16.0 {
             0
-        } else if counter < 128.0 {
-            if counter % 16.0 < 8.0 { last.saturating_sub(1) } else { 0 }
-        } else if counter < 160.0 {
+        } else if c < 128.0 {
+            if c % 16.0 < 8.0 {
+                num60 - 2
+            } else {
+                0
+            }
+        } else if c < 160.0 {
             0
-        } else if counter == 160.0 {
-            // `:69933` EmoteBubble only.
+        } else if c == 160.0 {
             0
-        } else if counter < 220.0 {
-            if counter % 12.0 < 6.0 { last.saturating_sub(1) } else { 0 }
+        } else if c < 220.0 {
+            if c % 12.0 < 6.0 {
+                num60 - 2
+            } else {
+                0
+            }
         } else {
             0
         };
-        row = num71;
         if counter >= 220.0 {
+            counter = 0.0;
+        }
+        return Some((row, counter));
+    }
+    if ai0 == 9.0 {
+        // `:69941-69962` — the `ai[1]`-gated look-down pose.
+        counter += 1.0;
+        if off_band(row) {
+            row = 0;
+            counter = 0.0;
+        }
+        let mut num76 = if counter < 10.0 {
+            0
+        } else if counter < 16.0 {
+            num60 - 5
+        } else {
+            num60 - 4
+        };
+        if ai1 < 16.0 {
+            num76 = num60 - 5;
+        }
+        if ai1 < 10.0 {
+            num76 = 0;
+        }
+        row = num76;
+        return Some((row, counter));
+    }
+    if ai0 == 18.0 {
+        // `:69963-69995` — the three-band ladder is then overwritten at
+        // `:69994` by `num78 = Main.npcFrameCount[type] - 2`, so the row
+        // is the fixed `count - 2` (the counter/off-band writes still
+        // run first).
+        counter += 1.0;
+        if off_band(row) {
+            row = 0;
+            counter = 0.0;
+        }
+        row = count - 2;
+        return Some((row, counter));
+    }
+    if ai0 == 10.0 || ai0 == 13.0 {
+        // `:69997-70017` — a 10-tick lead-in then the 6-tick sweep over
+        // `num60..=num60 + 3` (the type-633 0/2 override is not these
+        // kinds).
+        counter += 1.0;
+        if row != 0 {
+            let d = row.wrapping_sub(num60);
+            if d > 3 {
+                row = 0;
+                counter = 0.0;
+            }
+        }
+        let c = counter;
+        row = if c < 10.0 {
+            0
+        } else if c < 16.0 {
+            num60
+        } else if c < 22.0 {
+            num60 + 1
+        } else if c < 28.0 {
+            num60 + 2
+        } else if c < 34.0 {
+            num60 + 3
+        } else {
+            0
+        };
+        return Some((row, counter));
+    }
+    if ai0 == 15.0 {
+        // `:70018-70043` — `ai[1] / AttackTime[type]` picks the four
+        // attack frames (160 -> 60, 142/453 -> 34, `NPCID.cs:4851`).
+        counter += 1.0;
+        if row != 0 {
+            let d = row.wrapping_sub(num60);
+            if d > 3 {
+                row = 0;
+                counter = 0.0;
+            }
+        }
+        let num84 = ai1 / attack_time as f32;
+        row = if num84 > 0.65 {
+            num60
+        } else if num84 > 0.5 {
+            num60 + 1
+        } else if num84 > 0.35 {
+            num60 + 2
+        } else if num84 > 0.0 {
+            num60 + 3
+        } else {
+            0
+        };
+        return Some((row, counter));
+    }
+    if ai0 == 25.0 {
+        // `:70044-70047` — frame.Y = num (row 1), counter untouched.
+        return Some((1, counter));
+    }
+    if ai0 == 12.0 {
+        // `:70048-70060` — `num60 + GetShootingFrame(ai[2])`.
+        counter += 1.0;
+        if row != 0 {
+            let d = row.wrapping_sub(num60);
+            if d > 4 {
+                row = 0;
+                counter = 0.0;
+            }
+        }
+        row = (num60 as i32 + town_shooting_frame(ai2)) as u32;
+        return Some((row, counter));
+    }
+    if ai0 == 14.0 || ai0 == 24.0 {
+        // `:70061-70089` — the 12-tick alternation over
+        // `num60`/`num60 + 1`; the `ai[0] == 24` emote bubbles
+        // (`:70078`/`:70082`) write no row, and counter >= 240 snaps
+        // the row to 0.
+        counter += 1.0;
+        if row != 0 {
+            let d = row.wrapping_sub(num60);
+            if d > 1 {
+                row = 0;
+                counter = 0.0;
+            }
+        }
+        row = if (counter % 12.0) * 2.0 < 12.0 { num60 } else { num60 + 1 };
+        if ai0 == 24.0 && counter >= 240.0 {
+            row = 0;
+        }
+        return Some((row, counter));
+    }
+    if ai0 == 1001.0 {
+        // `:70090-70094` — the bow frame, counter zeroed.
+        row = num60 - 1;
+        counter = 0.0;
+        return Some((row, counter));
+    }
+    if can_talk && (ai0 == 3.0 || ai0 == 4.0) {
+        // `:70095-70194` — the talk pair; the `:70182`/`:70186` emote
+        // bubbles are skipped (the strips only differ at the emote
+        // ticks, handled inside `humanoid_talk_row`).
+        counter += 1.0;
+        if off_band(row) {
+            row = 0;
+            counter = 0.0;
+        }
+        row = crate::npc_findframe_extra3::humanoid_talk_row(
+            counter,
+            num60,
+            ai0 == 3.0,
+            client,
+        );
+        if counter >= 420.0 {
+            counter = 0.0;
+        }
+        return Some((row, counter));
+    }
+    if can_talk && (ai0 == 16.0 || ai0 == 17.0) {
+        // `:70195-70403` — both halves write the same nod strip
+        // (`flag6 ? num97 : num97`); the partner emote pick and its
+        // `Main.rand` loop (`:70296-70397`) are skipped.
+        counter += 1.0;
+        if off_band(row) {
+            row = 0;
+            counter = 0.0;
+        }
+        row = crate::npc_findframe_extra3::humanoid_nod_row(counter, num60, client);
+        if counter >= 420.0 {
             counter = 0.0;
         }
         return Some((row, counter));
@@ -490,20 +753,52 @@ pub(crate) fn humanoid_town_pose(
     None
 }
 
+/// The legacy five-argument shape kept for `npc_findframe_low1::OldMan`
+/// (37): delegates to [`humanoid_town_pose_full`] with the Old Man's
+/// land defaults — `AttackFrameCount[37]` = 0 (`NPCID.cs:4839`),
+/// `AttackTime[37]` = the default -1 (`NPCID.cs:4851`), `CanTalk` true
+/// (`townNPC = true`, aiStyle 7, `NPC.cs` SetDefaults 37) and the
+/// single-player no-roll [`FrameEnv::default`]. `num58` is the C#
+/// `num60` (`npcFrameCount - attack`).
+pub(crate) fn humanoid_town_pose(
+    ai0: f32,
+    ai1: f32,
+    row: u32,
+    counter: f32,
+    num58: u32,
+) -> Option<(u32, f32)> {
+    humanoid_town_pose_full(
+        ai0,
+        ai1,
+        0.0,
+        row,
+        counter,
+        num58,
+        0,
+        -1,
+        true,
+        &FrameEnv::default(),
+    )
+}
+
 /// The humanoid-group walk (`NPC.cs:69513-70570`) for the mid-1
 /// members: the grounded flip (`:69528-69535` — only `direction` ±1
-/// writes), the pose zones ([`humanoid_town_pose`] — carried, B5), the
-/// idle snap to row 0 (`:70404-70434` — none of these is the 140/489
-/// idle-row-1 quirk), the `|vx| * 2 + 1` accumulator (`:70467-70468`)
-/// stepping every > 6 (`num108` = 6) over rows 2..count-1-extra
-/// (`num109` = row 2, the wrap at `npcFrameCount - num57`, `:70496`), and
-/// the airborne row 1 → pin-0 tail (`:70559-70565`).
+/// writes), the full pose chain ([`humanoid_town_pose_full`] — c1184),
+/// the idle snap to row 0 (`:70404-70434` — none of these is the
+/// 140/489 idle-row-1 quirk), the `|vx| * 2 + 1` accumulator
+/// (`:70467-70468`) stepping every > 6 (`num108` = 6) over rows
+/// 2..count-1-extra (`num109` = row 2, the wrap at
+/// `npcFrameCount - num57`, `:70496`), and the airborne row 1 → pin-0
+/// tail (`:70559-70565`).
+#[allow(clippy::too_many_arguments)]
 fn humanoid_frame_mid1(
     s: &mut FrameState,
     i: &FrameInput,
     count: u32,
     extra: u32,
     attack: u32,
+    attack_time: i32,
+    can_talk: bool,
     air_row0: bool,
 ) {
     if i.vy == 0.0 {
@@ -513,15 +808,20 @@ fn humanoid_frame_mid1(
         if i.direction == -1 {
             s.sprite_dir = -1;
         }
-        // `:69540` — `num58`; the pose chain sits BETWEEN the flip and
-        // the walk/idle tail (`:69541-70434`), so a pose tick skips the
+        // `:69540` — `num60`; the pose chain sits BETWEEN the flip and
+        // the walk/idle tail (`:69541-70403`), so a pose tick skips the
         // walk entirely.
-        if let Some((row, counter)) = humanoid_town_pose(
+        if let Some((row, counter)) = humanoid_town_pose_full(
             i.ai[0],
             i.ai[1],
+            i.ai[2],
             s.row,
             s.counter,
-            count.saturating_sub(attack),
+            count,
+            attack,
+            attack_time,
+            can_talk,
+            &FrameEnv::default(),
         ) {
             s.row = row;
             s.counter = counter;
@@ -826,5 +1126,191 @@ mod tests {
         assert_eq!(rows, [0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3, 0]);
         assert_eq!(s.sprite_dir, -1, "no flip write");
         assert_eq!(s.rotation, 0.5, "no rotation write");
+    }
+
+    /// S12 c1184 — the Truffle (160) town pose chain
+    /// (`NPC.cs:69541-70403`, `num60` = 23 − AttackFrameCount[160] 2 =
+    /// 21, AttackTime[160] = 60): the previously unported 6/9/10/13/
+    /// 12/14/15/18/24/25/1001 and 3/4/16/17 states write their C# rows
+    /// and counters (the host, `Main.netMode != 1` arms).
+    #[test]
+    fn the_truffle_town_pose_chain_covers_the_remaining_states() {
+        let pose = |ai0: f32, ai1: f32, ai2: f32| FrameInput {
+            ai: [ai0, ai1, ai2, 0.0],
+            ..input(0.0, 0.0)
+        };
+        let tick = |s: &mut FrameState, i: FrameInput| {
+            find_frame_mid1(FindFrameMid1Kind::Truffle, s, &i);
+        };
+
+        // ai[0] == 6 (`:69867-69899`): the wave table row at counter 16,
+        // the off-band reset before the table, and the >= 300 wrap.
+        let mut s = FrameState { row: 17, counter: 15.0, ..Default::default() };
+        tick(&mut s, pose(6.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (17, 16.0), "counter 16 -> num60 - 4");
+        let mut s = FrameState { row: 5, counter: 10.0, ..Default::default() };
+        tick(&mut s, pose(6.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 0.0), "off-band row resets first");
+        let mut s = FrameState { row: 17, counter: 299.0, ..Default::default() };
+        tick(&mut s, pose(6.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 0.0), ">= 300 resets the counter");
+
+        // ai[0] == 9 (`:69941-69962`): the ai[1]-gated reach bands.
+        let mut s = FrameState { row: 0, counter: 9.0, ..Default::default() };
+        tick(&mut s, pose(9.0, 20.0, 0.0));
+        assert_eq!((s.row, s.counter), (16, 10.0), "[10,16) -> num60 - 5");
+        let mut s = FrameState { row: 0, counter: 4.0, ..Default::default() };
+        tick(&mut s, pose(9.0, 12.0, 0.0));
+        assert_eq!((s.row, s.counter), (16, 5.0), "ai[1] < 16 overrides to num60 - 5");
+        let mut s = FrameState { row: 0, counter: 4.0, ..Default::default() };
+        tick(&mut s, pose(9.0, 5.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 5.0), "ai[1] < 10 overrides to 0");
+
+        // ai[0] == 18 (`:69963-69996`): the `count - 2` override at the
+        // tail; the off-band reset still zeroes the counter.
+        let mut s = FrameState { row: 20, counter: 3.0, ..Default::default() };
+        tick(&mut s, pose(18.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (21, 4.0), "count 23 - 2 = 21, counter kept");
+        let mut s = FrameState { row: 5, counter: 3.0, ..Default::default() };
+        tick(&mut s, pose(18.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (21, 0.0), "off-band zeroes the counter");
+
+        // ai[0] == 10 / 13 (`:69997-70017`): the 10/6/6/6/6 sweep over
+        // num60..num60 + 3 (the type-633 override is not 160).
+        let mut s = FrameState { row: 0, counter: 9.0, ..Default::default() };
+        tick(&mut s, pose(10.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (21, 10.0), "[10,16) -> num60");
+        let mut s = FrameState { row: 0, counter: 15.0, ..Default::default() };
+        tick(&mut s, pose(13.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (22, 16.0), "[16,22) -> num60 + 1");
+        let mut s = FrameState { row: 23, counter: 15.0, ..Default::default() };
+        tick(&mut s, pose(10.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (22, 16.0), "in-band row kept into the next band");
+        let mut s = FrameState { row: 0, counter: 33.0, ..Default::default() };
+        tick(&mut s, pose(10.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 34.0), ">= 34 falls back to 0");
+        let mut s = FrameState { row: 5, counter: 9.0, ..Default::default() };
+        tick(&mut s, pose(10.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 0.0), "off-band resets counter and row");
+
+        // ai[0] == 15 (`:70018-70043`): AttackTime[160] = 60 picks the
+        // four attack rows.
+        let mut s = FrameState::default();
+        tick(&mut s, pose(15.0, 40.0, 0.0));
+        assert_eq!((s.row, s.counter), (21, 1.0), "40/60 > 0.65 -> num60");
+        let mut s = FrameState::default();
+        tick(&mut s, pose(15.0, 30.0, 0.0));
+        assert_eq!(s.row, 23, "30/60 = 0.5 -> num60 + 2");
+        let mut s = FrameState::default();
+        tick(&mut s, pose(15.0, 21.0, 0.0));
+        assert_eq!(s.row, 24, "21/60 = 0.35 -> num60 + 3");
+        let mut s = FrameState::default();
+        tick(&mut s, pose(15.0, 0.0, 0.0));
+        assert_eq!(s.row, 0, "ai[1] == 0 -> 0");
+
+        // ai[0] == 25 (`:70044-70047`): row 1, counter untouched.
+        let mut s = FrameState { row: 5, counter: 7.0, ..Default::default() };
+        tick(&mut s, pose(25.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (1, 7.0));
+
+        // ai[0] == 12 (`:70048-70060`): num60 + GetShootingFrame(ai[2]).
+        for (ai2, row) in [(0.0f32, 17u32), (0.2, 23), (0.4, 24), (-0.5, 21)] {
+            let mut s = FrameState::default();
+            tick(&mut s, pose(12.0, 0.0, ai2));
+            assert_eq!((s.row, s.counter), (row, 1.0), "ai[2] = {ai2}");
+        }
+        let mut s = FrameState { row: 5, counter: 9.0, ..Default::default() };
+        tick(&mut s, pose(12.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (17, 0.0), "off-band resets the counter");
+
+        // ai[0] == 14 / 24 (`:70061-70089`): 12-tick alternation and the
+        // ai[0] == 24 >= 240 row-0 snap.
+        let mut s = FrameState { row: 0, counter: 11.0, ..Default::default() };
+        tick(&mut s, pose(14.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (21, 12.0), "12 % 12 * 2 < 12 -> num60");
+        let mut s = FrameState { row: 0, counter: 17.0, ..Default::default() };
+        tick(&mut s, pose(14.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (22, 18.0), "num60 + 1");
+        let mut s = FrameState { row: 0, counter: 239.0, ..Default::default() };
+        tick(&mut s, pose(24.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 240.0), "ai[0] == 24 snap at 240");
+
+        // ai[0] == 1001 (`:70090-70094`): bow frame, counter zeroed.
+        let mut s = FrameState { row: 5, counter: 7.0, ..Default::default() };
+        tick(&mut s, pose(1001.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (20, 0.0));
+
+        // CanTalk 3/4 (`:70095-70194`): the host arms at the exact
+        // emote counters (216 talker / 320 talker / 70 listener) stay 0.
+        let mut s = FrameState { row: 0, counter: 9.0, ..Default::default() };
+        tick(&mut s, pose(3.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (16, 10.0), "talker [10,16) -> num60 - 5");
+        let mut s = FrameState { row: 0, counter: 215.0, ..Default::default() };
+        tick(&mut s, pose(3.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 216.0), "talker 216 emote arm");
+        tick(&mut s, pose(3.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (19, 217.0), "talker 217 -> num60 - 2");
+        let mut s = FrameState { row: 0, counter: 319.0, ..Default::default() };
+        tick(&mut s, pose(3.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 320.0), "talker 320 emote arm");
+        tick(&mut s, pose(3.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (19, 321.0), "321 % 16 < 8 -> num60 - 2");
+        let mut s = FrameState { row: 0, counter: 69.0, ..Default::default() };
+        tick(&mut s, pose(4.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 70.0), "listener 70 emote arm");
+        tick(&mut s, pose(4.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (19, 71.0), "71 % 16 < 8 -> num60 - 2");
+        let mut s = FrameState { row: 0, counter: 165.0, ..Default::default() };
+        tick(&mut s, pose(4.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (17, 166.0), "[166,186) -> num60 - 4");
+        let mut s = FrameState { row: 0, counter: 324.0, ..Default::default() };
+        tick(&mut s, pose(4.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (20, 325.0), "[320,326) -> num60 - 1");
+        let mut s = FrameState { row: 0, counter: 419.0, ..Default::default() };
+        tick(&mut s, pose(4.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 0.0), "420-tick wrap");
+
+        // CanTalk 16/17 (`:70195-70398`): both halves share the nod
+        // strip; 40/100/160 host emote arms stay 0.
+        let mut s = FrameState { row: 0, counter: 9.0, ..Default::default() };
+        tick(&mut s, pose(16.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (16, 10.0), "nod [10,16) -> num60 - 5");
+        let mut s = FrameState { row: 0, counter: 39.0, ..Default::default() };
+        tick(&mut s, pose(17.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 40.0), "nod 40 emote arm");
+        tick(&mut s, pose(17.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (17, 41.0), "[40,70) -> num60 - 4");
+        let mut s = FrameState { row: 0, counter: 99.0, ..Default::default() };
+        tick(&mut s, pose(16.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 100.0), "nod 100 emote arm");
+        let mut s = FrameState { row: 0, counter: 159.0, ..Default::default() };
+        tick(&mut s, pose(16.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 160.0), "nod 160 emote arm");
+        let mut s = FrameState { row: 0, counter: 219.0, ..Default::default() };
+        tick(&mut s, pose(16.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (16, 220.0), "[220,226) -> num60 - 5");
+        let mut s = FrameState { row: 0, counter: 225.0, ..Default::default() };
+        tick(&mut s, pose(16.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 226.0), ">= 226 -> 0");
+        let mut s = FrameState { row: 0, counter: 419.0, ..Default::default() };
+        tick(&mut s, pose(16.0, 0.0, 0.0));
+        assert_eq!((s.row, s.counter), (0, 0.0), "420-tick wrap");
+
+        // CanTalk is false for the Vampire/Frankenstein (aiStyle 3, no
+        // townNPC): the 3/4 and 16/17 tables must NOT run.
+        let mut s = FrameState { row: 17, counter: 5.0, ..Default::default() };
+        find_frame_mid1(
+            FindFrameMid1Kind::Vampire,
+            &mut s,
+            &FrameInput { ai: [3.0, 0.0, 0.0, 0.0], ..input(0.0, 0.0) },
+        );
+        assert_eq!((s.row, s.counter), (0, 0.0), "CanTalk false falls to idle");
+        let mut s = FrameState { row: 0, counter: 9.0, ..Default::default() };
+        find_frame_mid1(
+            FindFrameMid1Kind::Frankenstein,
+            &mut s,
+            &FrameInput { ai: [16.0, 0.0, 0.0, 0.0], ..input(0.0, 0.0) },
+        );
+        assert_eq!((s.row, s.counter), (0, 0.0), "CanTalk false skips the nod table");
     }
 }
