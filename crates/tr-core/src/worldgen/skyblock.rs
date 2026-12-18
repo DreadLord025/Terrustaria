@@ -23,7 +23,7 @@
 //! both classic world-hash pins stay; `a == b` untouched.
 
 use crate::seeds::{MicroSeedFlags, SeedFlags};
-use crate::tile::FLAG_ACTIVE;
+use crate::tile::{FLAG_ACTIVE, FLAG_FULLBRIGHT, FLAG_HALF_BRICK};
 use crate::tiledata::{TILE_COUNT, WALL_COUNT};
 use crate::world::World;
 
@@ -1105,15 +1105,21 @@ pub(crate) fn skyblock_island(
 /// `WorldGen.PlaceTile`'s object arm for the skyblock objects — the
 /// solidifier 220 (`Place3x3`, `WorldGen.cs:59967-59970`), the shimmer
 /// monolith 658 (`Place2xX`, `:60093-60098`) and the music box 139
-/// (`:59923`). The port routes through the `tileobject` registry (the
+/// (`:59923`). 220 and 139 route through the `tileobject` registry (the
 /// faithful `TileObject.CanPlace`/`Place` seam, the temple buried-chest
-/// convention); `style` is the C# `style` argument. The placement RNG is the
+/// convention); 658 is dispatched to [`place_2xx_monolith`] because
+/// `Place2xX`'s left-column anchor ignores the registry's `TileObjectData`
+/// origin (1,2). `style` is the C# `style` argument. The placement RNG is the
 /// world's `place_rng`. `WorldGen.genRand` IS `Main.rand`
 /// (`WorldGen.cs:4445`), so the pass stream and this one are the same stream in
 /// the C#; the three target placements (`Place3x3` 220, `Place2xX` 658,
 /// `PlaceMB` 139) draw no rand, so routing through `place_rng` writes identical
 /// tiles. A future `PlaceTile` path that DOES draw must use the pass `rng`.
 fn place_object(world: &mut World, _rng: &mut super::Rng, x: i32, y: i32, kind: u16, style: i32) {
+    if kind == 658 {
+        place_2xx_monolith(world, x, y);
+        return;
+    }
     let Some(def) = crate::tileobject::def_for_tile(kind) else {
         return;
     };
@@ -1132,6 +1138,59 @@ fn place_object(world: &mut World, _rng: &mut super::Rng, x: i32, y: i32, kind: 
     world.place_rng = rand;
     if let Some(instance) = instance {
         crate::tileobject::place(world, &instance);
+    }
+}
+
+/// `WorldGen.Place2xX` (`WorldGen.cs:40098-40157`) for the shimmer monolith
+/// 658 (style 0), reached through `PlaceTile`'s 2xX arm (`:60690-60695`): the
+/// 3×2 clearance box at cols `x..x+1`, rows `y-2..y`, the `SolidTile2` floor
+/// under both columns, then the six writes with `frameX` 0/18 and `frameY`
+/// `row*18`. `Place2xX` ignores `Origin`, so the port must not use the
+/// registry's `TileObjectData` origin (1,2) — that anchors the right column
+/// and shifts the monolith one tile west. `PlaceTile`'s clear of the inactive
+/// target cell (`:60070-60073`) runs first, as in the C#.
+fn place_2xx_monolith(world: &mut World, x: i32, y: i32) {
+    // `:60070-60073` — `tile.Clear(Tile | TilePaint | Slope)` on the inactive
+    // target cell (the monolith's bottom-left), before the dispatch.
+    // `ClearBlockPaintAndCoating` (`Tile.cs:904-909`) carries the invisible
+    // block bit in the world side table.
+    if !world.tile(x, y).is_some_and(|t| t.active()) {
+        world.set_invisible_block(x, y, false);
+        if let Some(t) = world.tile_mut(x, y) {
+            t.kind = 0;
+            t.frame_x = 0;
+            t.frame_y = 0;
+            t.set_paint(0);
+            t.flags &= !FLAG_FULLBRIGHT; // `fullbrightBlock(false)`
+            t.set_slope(0);
+            t.flags &= !FLAG_HALF_BRICK;
+        }
+    }
+    let num3 = 3;
+    // `:40123-40142` — the 3×2 clearance.
+    let mut flag = true;
+    for row in (y - num3 + 1)..(y + 1) {
+        for col in x..x + 2 {
+            if world.tile(col, row).is_some_and(|t| t.active()) {
+                flag = false;
+            }
+        }
+    }
+    // `:40143-40155` — the floor gate and the writes.
+    if flag
+        && crate::edit::solid_tile2(world, x, y + 1)
+        && crate::edit::solid_tile2(world, x + 1, y + 1)
+    {
+        for j in 0..num3 {
+            for (col, fx) in [(x, 0i16), (x + 1, 18)] {
+                if let Some(t) = world.tile_mut(col, y - num3 + 1 + j) {
+                    t.flags |= FLAG_ACTIVE;
+                    t.frame_y = (j * 18) as i16;
+                    t.frame_x = fx;
+                    t.kind = 658;
+                }
+            }
+        }
     }
 }
 
@@ -1753,5 +1812,53 @@ mod tests {
         );
         assert!(!ok);
         assert!(landmass.is_empty());
+    }
+
+    /// `WorldGen.Place2xX` (`WorldGen.cs:40098-40157`) anchors the LEFT
+    /// column (cols `x..x+1`, rows `y-2..y`), unlike the `TileObjectData`
+    /// origin (1,2) the registry path used (the monolith landed one tile
+    /// west): the 658 write is at cols 30..=31, never col 29, with frameX
+    /// 0/18 and frameY 0/18/36, and `SwitchMonolith(x, y)` on the bottom-left
+    /// cell flips all six cells (`WorldGen.cs:23740-23744`).
+    #[test]
+    fn w4_f24_monolith_658_uses_place2xx_left_anchor() {
+        let mut w = crate::world::World::new("sky".into(), 64, 64);
+        for x in 0..64 {
+            let i = w.index(x, 40);
+            w.tiles[i] = crate::tile::Tile {
+                kind: 1,
+                flags: FLAG_ACTIVE,
+                ..Default::default()
+            };
+        }
+        let mut rng = crate::worldgen::noise::Rng::from_seed(7);
+        place_object(&mut w, &mut rng, 30, 39, 658, 0);
+        for (j, fy) in [(0i16, 0i16), (1, 18), (2, 36)] {
+            for (col, fx) in [(30i32, 0i16), (31, 18)] {
+                let t = w.tile(col, 37 + j as i32).unwrap();
+                assert!(t.active(), "cell ({col}, {}) inactive", 37 + j);
+                assert_eq!(t.kind, 658);
+                assert_eq!((t.frame_x, t.frame_y), (fx, fy));
+            }
+        }
+        // Nothing at the old registry-origin column 29 nor above the box.
+        for row in 35..=41 {
+            assert!(!w.tile(29, row).unwrap().active(), "col 29 row {row}");
+        }
+        assert!(!w.tile(30, 36).unwrap().active());
+        assert!(!w.tile(31, 36).unwrap().active());
+        // `WorldGen.cs:23743` — `SwitchMonolith(x, y)` on the C# cell.
+        switch_monolith(&mut w, 30, 39);
+        assert_eq!(w.tile_frame_y(30, 39), 90);
+        assert_eq!(w.tile_frame_y(31, 37), 54);
+        assert_eq!(w.tile_frame_y(30, 37), 54);
+        // The `SolidTile2` floor gate: with no floor, nothing is written.
+        let mut w2 = crate::world::World::new("sky".into(), 64, 64);
+        let mut rng2 = crate::worldgen::noise::Rng::from_seed(7);
+        place_object(&mut w2, &mut rng2, 30, 39, 658, 0);
+        assert!(
+            w2.tiles.iter().all(|t| !t.active()),
+            "no floor, nothing placed"
+        );
     }
 }
