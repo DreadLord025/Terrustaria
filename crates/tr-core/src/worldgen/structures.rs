@@ -1630,8 +1630,8 @@ fn place_larva(world: &mut World, x: i32, y: i32) {
 }
 
 /// `AddHellHouses`'s fort scan (`WorldGen.cs:32447-32481`) + the faithful
-/// `HellFort` room grid (`:32995-33402`, [`hell_fort`]): the outer-quarter
-/// column band (the middle band on drunk/remix), the per-column floor drop
+/// `HellFort` room grid (`:32995-33402`, [`hell_fort`]): the middle column
+/// band (the outer quarters on drunk/remix), the per-column floor drop
 /// from `height - 40`, the `Next(75,77)` / `Next(5)` tile+wall pick (76 on
 /// the get-good seed), and the `Next(30,130)` / `Next(10)` / `Next(0,200)`
 /// column skips. `HellFort` itself places **no chest** and draws no extra
@@ -1656,13 +1656,16 @@ pub(crate) fn pass_hell_forts(
     let mut x = 100;
     // `:32447`: `for (i = 100; i < maxTilesX - 100; i++)`.
     while x < world.width - 100 {
-        // `:32449`: the outer bands, or the middle band on drunk/remix.
-        let in_band = if drunk || remix {
+        // `:32449-32452`: the `continue` skips the middle band on
+        // drunk/remix (`i > num && i < maxTilesX - num`) and the outer
+        // quarters on a normal world (`i < num || i > maxTilesX - num`);
+        // the boundaries stay in the scanned span (`i == num`, `i == max - num`).
+        let skip = if drunk || remix {
             x > band && x < world.width - band
         } else {
             x < band || x > world.width - band
         };
-        if !in_band {
+        if skip {
             x += 1;
             continue;
         }
@@ -6421,8 +6424,8 @@ mod hell_fort_tests {
     #[test]
     fn w5_chest_order_the_hell_house_chest_resolves_to_the_hell_family() {
         // Half 1: `HellFort` places no chest — the pass hands the stock
-        // seam no event at all. A wide classic world keeps the outer-quarter
-        // band inside the `x < width - 100` scan, so forts really place.
+        // seam no event at all. A wide classic world keeps the middle band
+        // inside the `x < width - 100` scan, so forts really place.
         let mut w = World::new("hell".into(), 1200, 600);
         w.world_surface = 100.0;
         w.rock_layer = 200.0;
@@ -6659,5 +6662,48 @@ mod hell_fort_tests {
         }
         // Outside the bite the brick + its half-brick flag survive.
         assert!(w.tile(100, 20).is_some_and(|t| t.active()));
+    }
+
+    /// `AddHellHouses`'s column filter (`WorldGen.cs:32449-32452`): the
+    /// `continue` skips the MIDDLE band on drunk/remix (`i > num && i <
+    /// maxTilesX - num`) and the OUTER quarters on a normal world (`i < num ||
+    /// i > maxTilesX - num`). The scan starts at 100 (`:32447`) and the kept
+    /// span keeps its boundary columns (`i == num`, `i == maxTilesX - num`).
+    #[test]
+    fn w5_hell_fort_band_filter_matches_add_hell_houses() {
+        use crate::seeds::SeedFlags;
+        let place = |seeds: SeedFlags, x0: i32, x1: i32| -> u32 {
+            let mut w = World::new("hell".into(), 1200, 600);
+            w.world_surface = 100.0;
+            w.rock_layer = 200.0;
+            w.frame_important = vec![false; TILE_COUNT];
+            w.seeds = seeds;
+            for x in x0..x1 {
+                for y in 300..600 {
+                    let i = w.index(x, y);
+                    w.tiles[i] = Tile {
+                        kind: 1,
+                        flags: FLAG_ACTIVE,
+                        ..Default::default()
+                    };
+                }
+            }
+            pass_hell_forts(&mut w, 300, &mut super::super::Rng(0x1234), None)
+        };
+        // band = (int)(1200 * 0.25) = 300; the scan covers x in [100, 1100).
+        let classic = SeedFlags::none();
+        assert_eq!(place(classic, 100, 300), 0, "classic skips the outer left");
+        assert_eq!(place(classic, 901, 1100), 0, "classic skips the outer right");
+        assert_eq!(place(classic, 299, 300), 0, "classic skips i < num");
+        assert_eq!(place(classic, 901, 902), 0, "classic skips i > max - num");
+        assert!(place(classic, 300, 900) > 0, "classic scans the middle");
+        assert!(place(classic, 300, 301) > 0, "classic keeps i == num");
+        assert!(place(classic, 900, 901) > 0, "classic keeps i == max - num");
+        let drunk = SeedFlags::from(SeedFlags::DRUNK);
+        assert_eq!(place(drunk, 301, 899), 0, "drunk skips the middle");
+        assert!(place(drunk, 100, 300) > 0, "drunk scans the outer left");
+        assert!(place(drunk, 900, 1100) > 0, "drunk scans the outer right");
+        assert!(place(drunk, 300, 301) > 0, "drunk keeps i == num");
+        assert!(place(drunk, 900, 901) > 0, "drunk keeps i == max - num");
     }
 }
