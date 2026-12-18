@@ -6,10 +6,14 @@
 //! kind's `WriteExtraData`. **The stored ids are discarded on load** and
 //! reassigned sequentially (`WorldFile.cs:3385`), which is why the record
 //! carries an `id` the loader throws away; the writer emits the live book's
-//! ids in ascending slot order. (The C# walks `ByID` dictionary-slot order,
-//! which equals ascending id order only for insertion-only histories; a
-//! remove + re-place reuses a freed slot. The port's ascending walk is the
-//! documented approximation — see `tile_entities.rs`'s `live_entities`.)
+//! ids in ascending slot order. **Documented deviation:** the C# walks `ByID`
+//! dictionary-slot order (`foreach (KeyValuePair<int, TileEntity> item in
+//! TileEntity.ByID)`, `WorldFile.cs:3369-3372`), where `Remove` frees a slot
+//! and the next `Add` reuses it (`TileEntity.cs:82`, `:118-133`). Slot order
+//! equals ascending id order only for insertion-only histories; the port's
+//! `by_id` book is a dense `Vec` with no free list (`tile_entities.rs`'s
+//! `live_entities`), so a remove + re-place still writes ascending ids (see
+//! `from_world_emits_ascending_ids_not_dictionary_slot_order`).
 //!
 //! The payload shapes (`TEItemFrame.cs:47-56`, `TEHatRack.cs:59-80`,
 //! `TETrainingDummy.cs`, `TELogicSensor.cs`,
@@ -31,7 +35,11 @@
 //! `GenerateInstance` returns null and the read dies) or a short read anywhere
 //! in a payload is refused rather than trusted, and nothing pre-allocates from
 //! the file's count. A negative count runs zero iterations, exactly like the
-//! C# `for (int i = 0; i < num; i++)`.
+//! C# `for (int i = 0; i < num; i++)`. **Documented deviation:** the C# then
+//! stores that negative count in `TileEntities.TileEntitiesNextID = num`
+//! (`WorldFile.cs:3392`), while the port's unsigned `next_id` stays 0 (the
+//! wire shape carries no next-id and `read` returns only the records; see
+//! `a_negative_count_reads_as_no_entities`).
 
 use super::{SectionData, SectionPayload};
 use crate::binio::{Reader, Writer};
@@ -74,7 +82,7 @@ pub enum WldTeExtra {
     /// Kite/critter anchor: the held item type
     /// (`TELeashedEntityAnchorWithItem.cs:12-21`, a bare `short`).
     Anchor { item_type: i16 },
-    /// `TEDisplayDoll` (`TEDisplayDoll.cs:157-213`): the nine equip slots,
+    /// `TEDisplayDoll` (`TEDisplayDoll.cs:157-215`): the nine equip slots,
     /// the nine dye slots, the misc slot and the pose byte.
     DisplayDoll {
         equip: [Option<WldTeItem>; 9],
@@ -87,8 +95,8 @@ pub enum WldTeExtra {
 /// One entity record head (`TileEntity.Write`, `SaveTileEntities:3371`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WldTileEntity {
-    /// `TileEntity.ID` (`WriteInner:186-189`) — discarded by the load, which
-    /// reassigns 0..count-1.
+    /// `TileEntity.ID` (`WriteInner:188-197`, the id write at `:190-193`) —
+    /// discarded by the load, which reassigns 0..count-1.
     pub id: i32,
     /// `TileEntity.type`, the `TileEntitiesManager.cs:26-40` registration
     /// order.
@@ -112,9 +120,10 @@ pub fn read(r: &mut Reader, version: i32) -> Option<Vec<WldTileEntity>> {
         return read_dummies(r);
     }
     let count = r.i32()?;
-    // `for (int i = 0; i < num; i++)` (`LoadTileEntities:3380`): a negative
+    // `for (int i = 0; i < num; i++)` (`LoadTileEntities:3382`): a negative
     // count runs zero iterations and the load continues (the C# then stores
-    // the negative value in `TileEntitiesNextID`).
+    // the negative value in `TileEntitiesNextID`, `WorldFile.cs:3392`; the
+    // port's unsigned `next_id` cannot hold it — documented deviation).
     let mut entities: Vec<WldTileEntity> = Vec::new();
     for _ in 0..count.max(0) {
         entities.push(read_entity(r, version)?);
@@ -138,7 +147,7 @@ fn read_dummies(r: &mut Reader) -> Option<Vec<WldTileEntity>> {
 }
 
 /// One record: the head, then the kind's extra data
-/// (`TileEntity.Read:178-185` → `ReadInner:196-201` → `ReadExtraData`).
+/// (`TileEntity.Read:179-186` → `ReadInner:199-207` → `ReadExtraData`).
 fn read_entity(r: &mut Reader, version: i32) -> Option<WldTileEntity> {
     let ty = r.u8()?;
     let id = r.i32()?;
@@ -191,17 +200,17 @@ fn read_extra(r: &mut Reader, ty: u8, version: i32) -> Option<WldTeExtra> {
         },
         // The pylon carries no extra bytes at all.
         TeKind::TeleportationPylon => WldTeExtra::None,
-        // `TEDisplayDoll.ReadExtraData` (`:185-213`): the shape and the
+        // `TEDisplayDoll.ReadExtraData` (`:217-278`): the shape and the
         // contents are both kept.
         TeKind::DisplayDoll => read_display_doll(r, version)?,
     })
 }
 
-/// `TEDisplayDoll.ReadExtraData` verbatim (`TEDisplayDoll.cs:185-213`): two
+/// `TEDisplayDoll.ReadExtraData` verbatim (`TEDisplayDoll.cs:217-278`): two
 /// presence bitsBytes, the pose byte (`>= 307`), a third bitsByte (`>= 308`),
 /// then the present slots of the nine-slot equip and dye arrays, the single
 /// misc slot and — for version 311 exactly — the equip slot the third
-/// bitsByte's bit 1 displaced to the tail (`:170-173`, `:208-213`).
+/// bitsByte's bit 1 displaced to the tail (`:230-235`, `:271-277`).
 fn read_display_doll(r: &mut Reader, version: i32) -> Option<WldTeExtra> {
     let equip_bits = r.u8()?;
     let dye_bits = r.u8()?;
@@ -338,7 +347,7 @@ fn write_extra(w: &mut Writer, extra: &WldTeExtra) {
             w.boolean(*on);
         }
         WldTeExtra::Anchor { item_type } => w.i16(*item_type),
-        // `TEDisplayDoll.WriteExtraData` (`TEDisplayDoll.cs:157-213`): the
+        // `TEDisplayDoll.WriteExtraData` (`TEDisplayDoll.cs:157-215`): the
         // two presence bitsBytes over the equip and dye rows, the pose byte
         // and the third bitsByte (the C# writer takes no gameVersion, so both
         // are unconditional); then the non-air items in the equip, dye and
@@ -439,6 +448,38 @@ fn in_world(world: &World, x: i16, y: i16) -> bool {
     x >= 1 && y >= 1 && x < world.width - 1 && y < world.height - 1
 }
 
+/// The raw out-of-range logic-check save byte 255: the C# casts the byte
+/// straight to the enum with no range check (`logicCheck =
+/// (LogicCheckType)reader.ReadByte()`, `TELogicSensor.cs:394`) and writes it
+/// back verbatim (`writer.Write((byte)logicCheck)`, `:385`). `SENSOR_NONE`
+/// is `u8::MAX`, the port's sentinel for the valid wire byte 0 (`None`), so
+/// raw 255 cannot share it. It rides the otherwise-unused internal index 7
+/// so the two wire bytes stay distinct across a `.wld` load/save (the shared
+/// `sensor_check_to_wire` maps both 7 and `SENSOR_NONE` to 0; only this
+/// section's boundary keeps them apart — a crate-wide fix belongs beside the
+/// shared helpers in `tile_entities.rs`).
+const SENSOR_RAW_255: u8 = 7;
+
+/// The save byte → the stored check index, keeping raw 255 distinct from
+/// wire 0 (`None` → `SENSOR_NONE`). Every other byte follows the shared
+/// [`crate::tile_entities::sensor_check_from_wire`] table.
+fn store_check(byte: u8) -> u8 {
+    if byte == u8::MAX {
+        SENSOR_RAW_255
+    } else {
+        crate::tile_entities::sensor_check_from_wire(byte)
+    }
+}
+
+/// The stored check index → the save byte: the inverse of [`store_check`].
+fn wire_check(check: u8) -> u8 {
+    if check == SENSOR_RAW_255 {
+        u8::MAX
+    } else {
+        crate::tile_entities::sensor_check_to_wire(check)
+    }
+}
+
 /// The wire payload → the stored payload. The one-slot item holders' triple is
 /// unconditional on the wire, so an all-zero triple is the port's air
 /// (`TeData::Item(None)`) and every other triple is stored verbatim — a
@@ -469,8 +510,9 @@ fn store_data(extra: &WldTeExtra) -> TeData {
         WldTeExtra::Logic { check, on } => TeData::Logic {
             // The wire byte is the C# `LogicCheckType` enum value (1..=7 for
             // Day..Liquid, 0 = None); the store's index is `frameY / 18`
-            // (0..=6), so remap at the boundary.
-            check: crate::tile_entities::sensor_check_from_wire(*check),
+            // (0..=6), so remap at the boundary. Raw 255 is kept distinct
+            // from wire 0 (see [`store_check`]).
+            check: store_check(*check),
             on: *on,
             // `TELogicSensor`'s liquid grace is runtime state, reset on load.
             counted: 0,
@@ -551,8 +593,9 @@ fn wire_data(data: &TeData) -> WldTeExtra {
         },
         TeData::Dummy(npc) => WldTeExtra::Dummy { npc: *npc },
         TeData::Logic { check, on, .. } => WldTeExtra::Logic {
-            // Store index (`frameY / 18`) → the C# enum byte.
-            check: crate::tile_entities::sensor_check_to_wire(*check),
+            // Store index (`frameY / 18`) → the C# enum byte, restoring raw
+            // 255 from its internal sentinel (see [`wire_check`]).
+            check: wire_check(*check),
             on: *on,
         },
         TeData::Anchor(item_type) => WldTeExtra::Anchor {
@@ -582,7 +625,7 @@ fn wire_item(item: &TeItem) -> WldTeItem {
 
 /// The store's hat-rack/doll arrays → the wire's, one record per non-air slot.
 /// `Item.IsAir` slots carry neither a presence bit nor a triple in the C#
-/// (`TEHatRack.cs:59-83`, `TEDisplayDoll.cs:157-213`), so they fold to `None`.
+/// (`TEHatRack.cs:59-83`, `TEDisplayDoll.cs:157-215`), so they fold to `None`.
 fn wire_slots_from<const N: usize>(slots: &[Option<TeItem>; N]) -> [Option<WldTeItem>; N] {
     let mut out: [Option<WldTeItem>; N] = std::array::from_fn(|_| None);
     for (i, slot) in slots.iter().enumerate() {
@@ -809,8 +852,8 @@ mod tests {
     }
 
     /// S1-L-7a — the display doll's payload survives the `.wld`
-    /// (`TEDisplayDoll.WriteExtraData` `TEDisplayDoll.cs:157-213` /
-    /// `ReadExtraData` `:185-213`): the nine equip slots, the nine dye slots,
+    /// (`TEDisplayDoll.WriteExtraData` `TEDisplayDoll.cs:157-215` /
+    /// `ReadExtraData` `:217-278`): the nine equip slots, the nine dye slots,
     /// the misc slot and the pose byte.
     #[test]
     fn the_display_doll_payload_round_trips() {
@@ -890,7 +933,7 @@ mod tests {
 
     #[test]
     fn test_DW_5_3_a_record_head_is_hand_computed() {
-        // `TileEntity.Write` + `WriteInner` (`TileEntity.cs:173-191`): type,
+        // `TileEntity.Write` + `WriteInner` (`TileEntity.cs:173-197`): type,
         // id, x, y — then the kind's payload. The head is 9 bytes.
         let want = [
             &[1u8][..],
@@ -1189,11 +1232,40 @@ mod tests {
         assert_eq!(pos, bytes.len());
     }
 
+    /// Documented deviation: `SaveTileEntities:3369-3372` walks
+    /// `Dictionary<int, TileEntity> ByID` in slot order; a `Remove` frees a
+    /// slot and the next `Add` reuses it (`TileEntity.cs:82`, `:118-133`).
+    /// The port's `by_id` is a dense `Vec` indexed by id, so `live_entities`
+    /// (and hence `from_world`) emits ascending ids even after a remove +
+    /// re-place. This pins the order so the deviation stays explicit: the
+    /// live ids are 1 and 2, emitted [1, 2], where the C# would enumerate
+    /// [2, 1] (id 2 in the freed slot of id 0).
+    #[test]
+    fn from_world_emits_ascending_ids_not_dictionary_slot_order() {
+        let mut world = frame_world();
+        apply_loaded(
+            &mut world,
+            &[
+                entity(1, 0, 10, 10, WldTeExtra::Item { item: item(0, 0, 0) }),
+                entity(1, 1, 10, 11, WldTeExtra::Item { item: item(0, 0, 0) }),
+            ],
+        );
+        // Free id 0's slot, then re-place at the same position: the next id
+        // is 2 (`AssignNewID`), the freed slot is not reused by the port.
+        assert!(world.tile_entities.remove_at(10, 10).is_some());
+        let new_id = world
+            .tile_entities
+            .place_unchecked(TeKind::ItemFrame, 10, 10);
+        assert_eq!(new_id, 2);
+        let ids: Vec<i32> = from_world(&world).iter().map(|r| r.id).collect();
+        assert_eq!(ids, vec![1, 2], "ascending id order, not ByID slot order");
+    }
+
     // --- DW-5.4: the parse-and-discard skip-reads -------------------------
 
     #[test]
     fn test_DW_5_4_a_display_doll_record_is_skipped_and_the_cursor_lands_on_the_next_record() {
-        // A hand-coded `TEDisplayDoll` record (`ReadExtraData:185-213`) with a
+        // A hand-coded `TEDisplayDoll` record (`ReadExtraData:217-278`) with a
         // trailer behind it: the reader consumes exactly the doll's bytes, so
         // the cursor lands on the next record — the byte-offset assertion the
         // `tile_entities.rs:726` precedent sets.
@@ -1250,7 +1322,7 @@ mod tests {
     #[test]
     fn test_DW_5_4_the_doll_skip_is_version_gated() {
         // `gameVersion >= 307` reads the pose byte and `>= 308` the third
-        // bitsByte (`TEDisplayDoll.cs:195-201`), so an older file's record is
+        // bitsByte (`TEDisplayDoll.cs:221-229`), so an older file's record is
         // shorter by exactly those bytes — the skip must follow the same gates.
         fn doll_stream(version: i32) -> Vec<u8> {
             let mut v = Vec::new();
@@ -1292,7 +1364,7 @@ mod tests {
     }
 
     /// `gameVersion == 311`'s displaced ninth equip slot
-    /// (`TEDisplayDoll.cs:230-236`: `flag = bitsByte3[1]; bitsByte3[1] = false;`
+    /// (`TEDisplayDoll.cs:230-235`: `flag = bitsByte3[1]; bitsByte3[1] = false;`
     /// and `:271-277`: the tail read of `_equip[8]`). The same bytes mean the
     /// other thing on 326, where bit 1 is equip slot 8 read in the equip loop —
     /// so this pins the version gate, not just the payload length.
@@ -1398,10 +1470,44 @@ mod tests {
         assert_eq!(&stream[pos..], trailer);
     }
 
+    /// A raw out-of-range logic-check save byte 255 survives a `.wld`
+    /// load/save round trip: the C# casts the byte straight to the enum and
+    /// writes it back with no range check (`logicCheck =
+    /// (LogicCheckType)reader.ReadByte()`, `TELogicSensor.cs:394`;
+    /// `writer.Write((byte)logicCheck)`, `:385`). Wire 0 (`None`) must stay 0
+    /// and must not collapse into 255 or vice versa.
+    #[test]
+    fn a_raw_255_logic_check_survives_a_wld_resave() {
+        let mut world = World::new("t".into(), 32, 32);
+        for x in [5i32, 6] {
+            let i = world.index(x, 5);
+            world.tiles[i] = Tile {
+                kind: 423,
+                ..Default::default()
+            };
+            world.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let records = vec![
+            entity(2, 0, 5, 5, WldTeExtra::Logic { check: 255, on: true }),
+            entity(2, 1, 6, 5, WldTeExtra::Logic { check: 0, on: false }),
+        ];
+        apply_loaded(&mut world, &records);
+        let saved = from_world(&world);
+        assert_eq!(saved, records, "both check bytes round-trip through the books");
+        let bytes = section(&saved);
+        // Count (4) + first record head (9) → the first payload's check byte.
+        assert_eq!(bytes[13], 255, "raw 255 is written back verbatim");
+        // Second record: 4 + 9 + check/on (2) + head (9) = its payload byte.
+        assert_eq!(bytes[24], 0, "wire 0 (None) stays 0");
+        let (back, pos) = read_at(&bytes, VER);
+        assert_eq!(back, Some(saved));
+        assert_eq!(pos, bytes.len());
+    }
+
     #[test]
     fn test_DW_5_4_the_skipped_doll_leaves_the_books_on_load() {
         // S1-L-7a: the doll's entity is kept — the C# writes the doll with
-        // its contents (`TEDisplayDoll.WriteExtraData` `:157-213`).
+        // its contents (`TEDisplayDoll.WriteExtraData` `:157-215`).
         let mut world = doll_world();
         let mut equip: [Option<WldTeItem>; 9] = std::array::from_fn(|_| None);
         equip[0] = Some(item(75, 0, 1));
@@ -1491,11 +1597,18 @@ mod tests {
 
     #[test]
     fn a_negative_count_reads_as_no_entities() {
-        // `for (int i = 0; i < num; i++)` (`WorldFile.cs:3380`) runs zero times
-        // for a negative count; the C# then stores the negative value in
-        // `TileEntitiesNextID` and the load continues (c1291 B4). The wire
-        // payload carries no next-id, so the port reads an empty list.
+        // `for (int i = 0; i < num; i++)` (`WorldFile.cs:3382`) runs zero times
+        // for a negative count, and the load continues. The C# then stores the
+        // negative value itself in `TileEntity.TileEntitiesNextID = num`
+        // (`WorldFile.cs:3392`), so its next `AssignNewID()` returns -1.
+        // Documented deviation: the port's `TileEntities::next_id` is an
+        // unsigned counter and the count is not carried past `read`, so
+        // `apply_loaded` leaves `next_id` at 0. The zero iterations and the
+        // continued load match the C#; the counter value does not.
         assert_eq!(read_at(&(-1i32).to_le_bytes(), VER).0, Some(Vec::new()));
+        let mut world = World::new("t".into(), 32, 32);
+        apply_loaded(&mut world, &[]);
+        assert_eq!(world.tile_entities.next_id(), 0, "the port's u32 counter stays 0");
     }
 
     /// The item triple's five wire bytes (`short type, byte prefix, short stack`).
@@ -1740,7 +1853,7 @@ mod tests {
             "// `LoadTileEntities:3393-3404`",
             "// `LoadTileEntities:3396`",
             "// `TileEntity.Write` (`TileEntity.cs:173-175`)",
-            "// `TEDisplayDoll.ReadExtraData` (`:185-213`)",
+            "// `TEDisplayDoll.ReadExtraData` (`:217-278`)",
         ] {
             assert!(src.contains(anchor), "missing {anchor}");
         }
