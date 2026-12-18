@@ -9962,6 +9962,25 @@ impl Npc {
         // WalkDownSlopes and the dry/wet MoveNormal. The old
         // apply_depth_gravity + flyer-collision pair skipped the town move.
         self.integrate_town_collision(world, true);
+        // c0995 — `NPC.cs:91594-91597` applies to every aiStyle-7 NPC, not
+        // only the town-family arm: the critter subset takes the same kill.
+        self.ai_style7_underworld_kill(world);
+    }
+
+    /// `NPC.cs:91594-91597` — the aiStyle-7 underworld kill: any aiStyle-7
+    /// NPC (town resident or `TownCritter`) that falls past
+    /// `Main.bottomWorld - 640f + height` takes
+    /// `StrikeNPCNoInteraction(9999, 0f, 0)` (`Main.netMode != 1` folds to the
+    /// host constant; the port's `hp = 0` is the `:81237` 9999-owner-255
+    /// fold the town-family arm already used).
+    fn ai_style7_underworld_kill(&mut self, world: &World) {
+        if self.kind.ai_style() != 7 {
+            return;
+        }
+        let (_, h) = self.size();
+        if self.y > world.height as f32 * TILE_PX - 640.0 + h {
+            self.hp = 0;
+        }
     }
 
     /// W4-d26: the aiStyle-32 family arm — the Skeletron Prime head
@@ -17500,6 +17519,8 @@ impl Npc {
                 let (w, h) = self.size();
                 self.stamp_wet(world, w, h);
                 crate::npc_ai_critter::critter_ai(self, world, player, rng);
+                // c0995 — the aiStyle-7 underworld kill (`NPC.cs:91594-91597`).
+                self.ai_style7_underworld_kill(world);
             }
             // W4-c10 roster tail — the GoldGrasshopper (446, aiStyle 1):
             // the port's aiStyle-1 hop stand-in (the d40 routing — the
@@ -28768,6 +28789,8 @@ impl Npc {
     /// The idle/walk durations draw on the caller stream (module docs).
     fn update_critter(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         crate::npc_ai_critter::critter_ai(self, world, player, rng);
+        // c0995 — the aiStyle-7 underworld kill (`NPC.cs:91594-91597`).
+        self.ai_style7_underworld_kill(world);
     }
 
     /// W4-d38 — the Ghost (316) through `npc_ai_ghost::ghost_ai` (the
@@ -38148,6 +38171,15 @@ impl Npc {
                 player.give_immune_time_for_collision_attack(4);
                 return;
             }
+            // `Player.cs:31654-31659` — the bonus blue slime
+            // (`type == 1 && ai[1] == 1125f`) grants Slimed (48, 1800) and
+            // skips the contact arms (`continue` in the NPC loop). The
+            // C# pre-hit gate `:31644` (`General && immune` -> continue)
+            // is `flag4` here (General is the blue slime's cooldown lane).
+            if flag4 && cs == 1 && self.ai[1] == 1125.0 {
+                player.buffs.add_buff(48, 1800);
+                return;
+            }
             // The town NPCs never hurt the player (`aiStyle 7`'s no-contact);
             // the 0-damage kinds (the Goldfish) never hurt either (the
             // vanilla `damage > 0` gate).
@@ -39165,7 +39197,11 @@ pub fn to_wld(npcs: &[Npc]) -> tr_core::wld::sections::WldNpcs {
         if npc.kind.is_town_npc_flag() && net_id != tr_core::wld::sections::npcs::TRAVELLING_MERCHANT {
             // `SaveNPCs:1727`'s bit 0 is `townNPC`, which is what the filter
             // above has already established — always set on the write side.
-            let (home_x, home_y) = npc.home.unwrap_or((0, 0));
+            // `SaveNPCs:1750-1752` writes the raw `homeTileX/homeTileY` pair;
+            // a homeless NPC's `SetDefaults` default is `(-1, -1)`
+            // (`NPC.cs:8556-8557`), the sentinel the `homeTileX == -1` gates
+            // expect (`npc_ai_town.rs:2124`/`npc_ai_critter.rs:181`).
+            let (home_x, home_y) = npc.home.unwrap_or((-1, -1));
             out.town.push(tr_core::wld::sections::WldTownNpc {
                 net_id,
                 legacy_name: None,
@@ -39236,22 +39272,6 @@ fn linear_curve_sample(keys: &[(f32, f32)], value: f32) -> f32 {
         return key.1;
     }
     (value - key.0) * num2 / num + key.1
-}
-
-/// `NPC.GetNPCInvasionGroup` (`NPC.cs:78297-78412`) — the invasion-group
-/// id the tweaks tail reads (`:18450`): 1 goblins, 2 frost legion, 3
-/// pirates, 4 martians, -1 frost moon, -2 pumpkin moon, -3 DD2, 0 none.
-fn invasion_group(npc_id: u16) -> i32 {
-    match npc_id {
-        26..=29 | 111 | 471 | 472 => 1,
-        143..=145 => 2,
-        212..=216 | 252 | 491 | 492 | 662 => 3,
-        381..=383 | 385..=391 | 394 | 395 | 520 => 4,
-        338..=352 => -1,
-        305..=315 | 325..=327 | 329 | 330 => -2,
-        547..=578 => -3,
-        _ => 0,
-    }
 }
 
 /// a04-s011-1 — the state-8 523 tile view over the live `&World`
@@ -39672,14 +39692,11 @@ impl Npc {
         self.town_views = views;
         self.town_blocked = blocked;
         self.integrate_town_collision(world, true);
-        // `NPC.cs:91594-91597` — the aiStyle-7 underworld kill: a town NPC
-        // that falls past `bottomWorld - 640` takes the instant kill
-        // (`StrikeNPCNoInteraction(9999, 0f, 0)`; the port folds it to
-        // `hp = 0`, the `:81237` 9999-owner-255 arm). `Main.netMode != 1`
-        // folds to the host constant.
-        if self.kind.ai_style() == 7 && self.y > world.height as f32 * TILE_PX - 640.0 + h as f32 {
-            self.hp = 0;
-        }
+        // c0995 — `NPC.cs:91594-91597` — the aiStyle-7 underworld kill runs
+        // for every aiStyle-7 kind (the full tail, shared with the critter
+        // arm; the `:91594` gate is the shared `UpdateNPC` tail, not a
+        // town-family-only arm).
+        self.ai_style7_underworld_kill(world);
     }
 
     /// W4-d44 wire (f26 slice 5) — the bridge into
@@ -40499,10 +40516,11 @@ impl Npc {
     /// (`ai_069_fishron`): RNG on the caller's `UpdateNPCs` stream (the
     /// module consumes EVERY draw in C# order — the dust trails, the
     /// bolt fans, the discarded case-7 `NextFloat`); the `TargetClosest`
-    /// requests resolve AHEAD of the step (the fishron pre-resolution
-    /// precedent — the pick is RNG-free and writes target/facing only,
-    /// so with the one session player the pre-pass is behaviour-
-    /// identical), the request itself drains to a no-op. The projectile
+    /// requests resolve only at the four C# call sites (`NPC.cs:46635`,
+    /// `:46649`, `:46796`, `:47426`) when the drain below replays them
+    /// through `npc_target::target_closest` (the pick is RNG-free but
+    /// rewrites target/facing/directionY/targetRect and the `net_update`
+    /// flag). The projectile
     /// spawns ride `wants_hostile_shot_ai` (the C# `Owner: Main.myPlayer`
     /// + the ai0/ai1 payload); the despawn (`out.active == false`, the
     /// case-13 alpha-255 tail-skip `:46904-46911`) maps to
@@ -40521,14 +40539,11 @@ impl Npc {
         // `GetTargetData().Center` - the RAW (0,0) default when invalid
         // (the module's :6901-6912 note). The single-player fold: any
         // valid target IS the session player (slot 0).
-        // `:46632-46635` (the materialize end), `:46647-46649` (the case-1
-        // entry `ai[1] == 0`) and `:47426` (every case-13 tick) call
-        // TargetClosest UNCONDITIONALLY; the single-candidate pick is
-        // RNG-free and writes target/facing/directionY/targetRect only, so
-        // the port resolves it every tick AHEAD of the step (the fishron
-        // adapter's pre-resolution precedent) and the drained request stays
-        // a no-op (a04-s160-1).
-        crate::npc_target::target_closest(self, world, &[cand], true, 120, 0);
+        // c0997 — `TargetClosest` is NOT resolved ahead of the step: the
+        // C# AI_120 calls it only at `:46635` (end of case 0), `:46649`
+        // (case 1, `ai[1] == 0`), `:46796` (after the pattern pick) and
+        // `:47426` (each case-13 tick); those sites emit the module's
+        // `EmpressRequest::TargetClosest`, resolved in the drain below.
         let target_invalid = !(self.target >= 0 && self.target < 255) || player.dead;
         let (tcx, tcy) = if target_invalid { (0.0, 0.0) } else { (pcx, pcy) };
         let env = EmpressEnv {
@@ -40688,9 +40703,13 @@ impl Npc {
                         scale: None,
                     });
                 }
-                // Resolved AHEAD of the step (the pre-pass above — the
-                // fishron adapter's documented fold).
-                EmpressRequest::TargetClosest => {}
+                // c0997 — `NPC.TargetClosest()` only at the C# call sites
+                // (`NPC.cs:46635`, `:46649`, `:46796`, `:47426`): resolving
+                // it here keeps the facing/directionY/targetRect rewrites
+                // and the `net_update` latch off every other tick.
+                EmpressRequest::TargetClosest => {
+                    crate::npc_target::target_closest(self, world, &[cand], true, 120, 0);
+                }
             }
         }
                 }
@@ -43471,11 +43490,16 @@ mod tests {
                         dcx > 70.0 || dcy > 70.0,
                         "the telefrag gate held ({dcx}x{dcy})"
                     );
-                    // The feet rest on a solid floor.
+                    // The feet rest on a solid floor. `NPC.cs:21002-21003`
+                    // places the body at `ai[2]*16 - width/2 + 8` (`x = 16*tx - 1`
+                    // for the 18-wide Tim), so the teleport tile's column is the
+                    // body CENTRE column; the old `x / 16` read the tx - 1
+                    // neighbour and passed only on a flat floor too.
+                    let (tw, th) = tim.size();
                     let floor = w
                         .tile(
-                            (tim.x / 16.0) as i32,
-                            ((tim.y + tim.size().1) / 16.0) as i32,
+                            ((tim.x + tw * 0.5) / 16.0) as i32,
+                            ((tim.y + th) / 16.0) as i32,
                         )
                         .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind));
                     assert!(floor, "the teleport landed the feet on a solid floor");
@@ -51174,8 +51198,8 @@ mod tests {
                 x: 100.0,
                 y: 200.0,
                 homeless: home.is_none(),
-                home_x: home.map_or(0, |h| h.0),
-                home_y: home.map_or(0, |h| h.1),
+                home_x: home.map_or(-1, |h| h.0),
+                home_y: home.map_or(-1, |h| h.1),
                 town_npc: true,
                 variation_index: 2,
                 homeless_despawn: false,
@@ -51485,13 +51509,15 @@ mod tests {
 
         #[test]
         fn a_homeless_npc_writes_no_home() {
-            // `homeless = true` with the zeroed home pair
-            // (`SaveNPCs:1724-1726`): the port keeps no home for a homeless
-            // NPC, so nothing stale is written back.
+            // c0992 — `SaveNPCs:1750-1752` writes the raw `homeTileX/Y`
+            // fields beside `homeless`; `NPC.SetDefaults` defaults them to
+            // the `(-1, -1)` sentinel (`NPC.cs:8556-8557`), which the
+            // `homeTileX == -1` gates expect. The port's `home == None` is a
+            // homeless NPC, so it writes the sentinel pair, not zeroes.
             let written = to_wld(&[live_npc(NpcKind::Nurse, None)]);
             let npc = &written.town[0];
             assert!(npc.homeless);
-            assert_eq!((npc.home_x, npc.home_y), (0, 0));
+            assert_eq!((npc.home_x, npc.home_y), (-1, -1));
         }
 
         #[test]
@@ -53053,6 +53079,115 @@ mod tests {
         assert!(n2.wants_hostile_shot.is_empty(), "invalid target: no stinger");
         assert_eq!(n2.ai[1], 0.0, "the Type != None gate resets ai[1]");
         assert_eq!(rng2, mirror2, "no jitter draws on NPCTargetType.None");
+    }
+
+    /// c0984 — `Player.cs:31654-31659`: the bonus blue slime
+    /// (`type == 1 && ai[1] == 1125f`) grants Slimed (48, 1800) and skips the
+    /// rest of the contact arms; the `:31644` `General && immune` pre-hit
+    /// gate (`flag4`) suppresses both the buff and the damage.
+    #[test]
+    fn f507_c0984_blue_slime_ai1_1125_adds_slimed_and_skips_contact() {
+        let w = ground();
+        let mut slime = Npc::new(NpcKind::Slime, 32.0, 16.0, 1, 0.0);
+        slime.ai[1] = 1125.0;
+        let mut player = Player::spawn(&w);
+        player.x = slime.x;
+        player.y = slime.y;
+        player.hurt_cd = 0.0;
+        let hp0 = player.hp;
+        let mut rng = UnifiedRandom::new(3);
+        slime.contact(&mut player, &mut rng);
+        assert_eq!(player.hp, hp0, "the 1125 blue slime deals no damage");
+        let idx = player
+            .buffs
+            .find_buff_index(48)
+            .expect("Slimed (48) granted");
+        assert_eq!(player.buffs.buff_time[idx], 1800, "AddBuff(48, 1800)");
+
+        // A plain blue slime (`ai[1] != 1125`) still hurts and grants no buff.
+        let mut normal = Npc::new(NpcKind::Slime, 32.0, 16.0, 1, 0.0);
+        let mut p2 = Player::spawn(&w);
+        p2.x = normal.x;
+        p2.y = normal.y;
+        p2.hurt_cd = 0.0;
+        let hp1 = p2.hp;
+        normal.contact(&mut p2, &mut rng);
+        assert!(p2.hp < hp1, "a plain blue slime still deals contact damage");
+        assert!(
+            p2.buffs.find_buff_index(48).is_none(),
+            "no Slimed from a plain blue slime"
+        );
+
+        // `:31644` — an immune player is skipped before the 1125 arm.
+        let mut blocked = Npc::new(NpcKind::Slime, 32.0, 16.0, 1, 0.0);
+        blocked.ai[1] = 1125.0;
+        let mut p3 = Player::spawn(&w);
+        p3.x = blocked.x;
+        p3.y = blocked.y;
+        p3.hurt_cd = 0.0;
+        p3.immune = true;
+        blocked.contact(&mut p3, &mut rng);
+        assert!(
+            p3.buffs.find_buff_index(48).is_none(),
+            "immune skips the 1125 buff"
+        );
+    }
+
+    /// c0995 — `NPC.cs:91594-91597`: the `aiStyle == 7 && position.Y >
+    /// bottomWorld - 640f + height` instant kill is in the shared UpdateNPC
+    /// tail, so the `TownCritter` subset (`ai_007_town_critter`) dies too,
+    /// not only the town-family arm.
+    #[test]
+    fn f507_c0995_ai_style7_critter_below_bottom_world_dies() {
+        let w = ground();
+        let mut player = Player::spawn(&w);
+        player.x = 20.0 * TILE_PX;
+        player.y = 10.0 * TILE_PX;
+        let (_, fh) = NpcKind::Frog.size();
+        let threshold = w.height as f32 * TILE_PX - 640.0 + fh;
+        let mut frog = Npc::new(NpcKind::Frog, 20.0 * TILE_PX, threshold + 1.0, 1, 0.0);
+        frog.hp = frog.max_hp;
+        assert_eq!(frog.kind.ai_style(), 7, "Frog is aiStyle 7");
+        let mut rng = UnifiedRandom::new(5);
+        frog.ai_007_town_critter(&w, &player, &mut rng);
+        assert_eq!(frog.hp, 0, "the Frog past bottomWorld - 640 + height dies");
+
+        let mut ok = Npc::new(NpcKind::Frog, 20.0 * TILE_PX, 100.0, 1, 0.0);
+        ok.hp = ok.max_hp;
+        let mut rng2 = UnifiedRandom::new(5);
+        ok.ai_007_town_critter(&w, &player, &mut rng2);
+        assert!(ok.hp > 0, "a Frog above the threshold survives");
+    }
+
+    /// c0997 — `NPC.cs:46635`/`:46649`/`:46796`/`:47426`: `AI_120` calls
+    /// `TargetClosest` only at those four sites, so the adapter must not
+    /// rewrite facing/targetRect on the other ticks (a materialize tick with
+    /// `ai[1] == 0` does not call it; the end-of-materialize tick does).
+    #[test]
+    fn f507_c0997_empress_target_closest_only_at_request_sites() {
+        let mut w = ground_air();
+        w.day_time = false;
+        let mut player = Player::spawn(&w);
+        player.x = 100.0;
+        player.y = 300.0; // left of the boss -> TargetClosest faces -1
+        let mut boss = Npc::new(NpcKind::EmpressOfLight, 500.0, 300.0, 1, 0.0);
+        boss.hp = boss.max_hp;
+        boss.facing = 1;
+        boss.old_direction = 1;
+        boss.ai = [0.0, 0.0, 0.0, 0.0];
+        let mut rng = UnifiedRandom::new(3);
+        // Materialize tick 0: no TargetClosest in the C# arm before `:46635`.
+        boss.ai_120_empress(&w, &player, &mut rng);
+        assert_eq!(boss.facing, 1, "no TargetClosest on the materialize head");
+        assert_eq!(boss.target, 255, "target stays the spawn sentinel");
+        // The materialize end (`:46635`) IS a call site.
+        boss.x = 500.0;
+        boss.y = 300.0;
+        boss.ai = [0.0, 179.0, 0.0, 0.0];
+        boss.ai_120_empress(&w, &player, &mut rng);
+        assert_eq!(boss.ai[0], 1.0, "the materialize handed off to case 1");
+        assert_eq!(boss.target, 0, "the end-of-materialize TargetClosest ran");
+        assert_eq!(boss.facing, -1, "facing follows the player on the left");
     }
 
 }
