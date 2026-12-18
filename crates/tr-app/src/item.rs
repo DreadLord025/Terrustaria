@@ -3710,22 +3710,34 @@ mod tests {
         assert_eq!(inv[1].kind, 12);
         assert_eq!(inv[1].name, "Copper Ore");
         assert_eq!(inv[1].count, 1);
-        // A full inventory: every slot holds a full unrelated kind. C#
-        // emptiness is `type == 0` (`GetItem_FillEmptyInventorySlot` refuses
-        // `inventory[i].type != 0`, `Player.cs:39943-39946`), so a `kind == 0`
-        // slot is empty even if its stack were non-zero; fill real kinds.
-        for slot in &mut inv {
+        // A full inventory: every slot holds a full unrelated kind with a
+        // non-matching prefix. C# emptiness is `type == 0`
+        // (`GetItem_FillEmptyInventorySlot` refuses `inventory[i].type != 0`,
+        // `Player.cs:39943-39946`), so a `kind == 0` slot is empty even if its
+        // stack were non-zero; fill real kinds.
+        for (i, slot) in inv.iter_mut().enumerate() {
+            let kind = if i % 2 == 0 { 2 } else { 3 };
             *slot = ItemSlot {
-                kind: 2,
-                name: registry::name(2),
-                count: registry::max_stack(2),
-                prefix: 0,
+                kind,
+                name: registry::name(kind),
+                count: registry::max_stack(kind),
+                prefix: if i % 2 == 0 { 1 } else { 2 },
             };
         }
         assert_eq!(
             slot_for_pickup(&mut inv, &mut coins, &mut ammo, 53, 0),
             None,
             "full inventory must refuse"
+        );
+        // A `kind == 0` slot with a non-zero stack is still an EMPTY
+        // destination: C# gates only on `inventory[i].type != 0`
+        // (`Player.cs:39943`), so the reverse scan fills slot 49.
+        let mut inv2 = inv;
+        inv2[INV - 1] = ItemSlot { kind: 0, name: "", count: 1, prefix: 0 };
+        assert_eq!(
+            slot_for_pickup(&mut inv2, &mut coins, &mut ammo, 53, 0),
+            Some(PickupSlot::Inventory(INV - 1)),
+            "type==0 stack 1 is empty per GetItem_FillEmptyInventorySlot"
         );
         // A useStyle-0 kind (the Lens 38) skips the hotbar arm and lands on
         // the LAST empty grid slot (`:39387-39394`'s reverse scan).
@@ -4538,7 +4550,9 @@ mod s1_p_i47_tests {
         assert_eq!(left, 0);
         assert_eq!(ammo[1].count, 9999, "the ammo partial took 9");
         assert_eq!(ammo[0].count, 16, "the overflow claimed the empty ammo row");
-        assert!(inv.iter().all(|s| s.count == 0), "the grid stayed out");
+        // C# empty-destination gate is `type == 0` (`Player.cs:39943`), not
+        // `count == 0`; an untouched slot is the canonical air `EMPTY_SLOT`.
+        assert!(inv.iter().all(|s| *s == EMPTY_SLOT), "the grid stayed out");
         assert_eq!(fills, vec![9, 16], "one notify per accepted slot");
         // With NO empty ammo row left, the overflow falls to the grid —
         // the arrow's useStyle is 0 (`Item.cs` case 40), so the hotbar arm
@@ -4548,7 +4562,7 @@ mod s1_p_i47_tests {
         let left = deposit_pickup(&mut inv, &mut ammo, 40, 0, 25, |_| false, &mut |_| {});
         assert_eq!(left, 0);
         assert_eq!(ammo[1].count, 9999);
-        assert_eq!(inv[0].count, 0, "the useStyle-0 kind skips the hotbar");
+        assert_eq!(inv[0], EMPTY_SLOT, "the useStyle-0 kind skips the hotbar");
         assert_eq!(inv[INV - 1].kind, 40);
         assert_eq!(inv[INV - 1].count, 16);
         // An empty ammo slot takes a whole arrow stack when no partial
@@ -4558,13 +4572,13 @@ mod s1_p_i47_tests {
         let left = deposit_pickup(&mut inv, &mut ammo, 40, 0, 7, |_| false, &mut |_| {});
         assert_eq!(left, 0);
         assert_eq!(ammo[0].count, 7, "the first empty ammo row");
-        assert!(inv.iter().all(|s| s.count == 0));
+        assert!(inv.iter().all(|s| *s == EMPTY_SLOT));
         // The gel never claims an ammo row — it rides the grid.
         let mut inv = empty_inv();
         let mut ammo = [EMPTY_SLOT; 4];
         let left = deposit_pickup(&mut inv, &mut ammo, 23, 0, 5, |_| false, &mut |_| {});
         assert_eq!(left, 0);
-        assert!(ammo.iter().all(|s| s.count == 0));
+        assert!(ammo.iter().all(|s| *s == EMPTY_SLOT));
         assert_eq!(inv[INV - 1].kind, 23, "the useStyle-0 gel goes REVERSE");
         // A usable kind (the stone 3, useStyle 1) takes the empty hotbar.
         let mut inv = empty_inv();
@@ -4578,7 +4592,7 @@ mod s1_p_i47_tests {
         let left = deposit_pickup(&mut inv, &mut [EMPTY_SLOT; 4], 3, 0, 5, |_| false, &mut |_| {});
         assert_eq!(left, 0);
         assert_eq!(inv[30].count, 105);
-        assert_eq!(inv[0].count, 0);
+        assert_eq!(inv[0], EMPTY_SLOT);
         // A favorited CONSUMABLE stack still merges — the guard only fires
         // for `OnlyNeedOneInInventory` kinds (`:39226-39229`; the Work
         // Bench 36 is consumable, `Item.cs:1183`).
