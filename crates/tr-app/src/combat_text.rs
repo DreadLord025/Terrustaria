@@ -3,8 +3,8 @@
 //!
 //! The spawn and update rules are pure functions so they test without a GPU:
 //! [`spawn`] is `CombatText.NewText` (`CombatText.cs:59-121`), [`update`] is
-//! `CombatText.Update` (`:131-206`), and the palette is the static ctor
-//! (`:219-231`). The draw helpers at the bottom mirror the vanilla passes.
+//! `CombatText.Update` (`:131-206`), and the palette is the static fields
+//! (`CombatText.cs:8-26`). The draw helpers at the bottom mirror the vanilla passes.
 
 use tr_core::UnifiedRandom;
 
@@ -21,36 +21,42 @@ pub const CRIT_LIFE_TICKS: i32 = LIFE_TICKS * 2;
 pub const DOT_LIFE_TICKS: i32 = 40;
 
 /// `CombatText.DamagedHostile` — `new Color(255, 160, 80, 255)`
-/// (`CombatText.cs:223`).
+/// (`CombatText.cs:12`).
 pub const DAMAGED_HOSTILE: [u8; 4] = [255, 160, 80, 255];
 /// `CombatText.DamagedHostileCrit` — `new Color(255, 100, 30, 255)`
-/// (`CombatText.cs:224`).
+/// (`CombatText.cs:14`).
 pub const DAMAGED_HOSTILE_CRIT: [u8; 4] = [255, 100, 30, 255];
 /// `CombatText.DamagedFriendly` — `new Color(255, 80, 90, 255)`
-/// (`CombatText.cs:221`).
+/// (`CombatText.cs:8`).
 pub const DAMAGED_FRIENDLY: [u8; 4] = [255, 80, 90, 255];
 /// `CombatText.DamagedFriendlyCrit` — `new Color(255, 100, 30, 255)`
-/// (`CombatText.cs:222`).
+/// (`CombatText.cs:10`).
 pub const DAMAGED_FRIENDLY_CRIT: [u8; 4] = [255, 100, 30, 255];
 /// `CombatText.OthersDamagedHostile = DamagedHostile * 0.4f`
-/// (`CombatText.cs:225`).
+/// (`CombatText.cs:16`).
 pub const OTHERS_DAMAGED_HOSTILE: [u8; 4] = [102, 64, 32, 102];
 /// `CombatText.OthersDamagedHostileCrit = DamagedHostileCrit * 0.4f`
-/// (`CombatText.cs:226`).
+/// (`CombatText.cs:18`).
 pub const OTHERS_DAMAGED_HOSTILE_CRIT: [u8; 4] = [102, 40, 12, 102];
 /// `CombatText.HealMana` — `new Color(100, 100, 255, 255)`
-/// (`CombatText.cs:228`); `Player.ManaEffect` spawns with it
+/// (`CombatText.cs:22`); `Player.ManaEffect` spawns with it
 /// (`Player.cs:4533`).
 pub const HEAL_MANA: [u8; 4] = [100, 100, 255, 255];
 /// `CombatText.HealLife` — `new Color(100, 255, 100, 255)`
-/// (`CombatText.cs:227`); `Player.HealEffect` spawns with it
+/// (`CombatText.cs:20`); `Player.HealEffect` spawns with it
 /// (`Player.cs:4524`, S1-P-i37's potion heals + S1-P-i52's heart pickup text
 /// + S1-P-i54's QuickHeal).
 pub const HEAL_LIFE: [u8; 4] = [100, 255, 100, 255];
 
+/// `CombatText.LifeRegen` — `new Color(255, 60, 70, 255)` (`CombatText.cs:24`);
+/// `Player.HurtLifeRegen` spawns the DoT text with it
+/// (`Player.cs:19494-19500`:
+/// `CombatText.NewText(..., CombatText.LifeRegen, dmg, dramatic: false, dot: true)`).
+pub const LIFE_REGEN: [u8; 4] = [255, 60, 70, 255];
+
 /// `CombatText.LifeRegenNegative` — `new Color(255, 140, 40, 255)`
-/// (`CombatText.cs:230`); `NPC.GetHurtByDebuff`'s DoT text spawns with it
-/// (`NPC.cs:91879`, the `153 NPCDebuffDamage` net arm).
+/// (`CombatText.cs:26`); `NPC.GetHurtByDebuff`'s DoT text spawns with it
+/// (`NPC.cs:93141`, the `153 NPCDebuffDamage` net arm).
 pub const LIFE_REGEN_NEGATIVE: [u8; 4] = [255, 140, 40, 255];
 
 /// The bar sheets decode at their retail 36x12 size
@@ -655,6 +661,35 @@ mod tests {
         assert_eq!(damage_text_color(false, true, false), [255, 80, 90, 255]);
         assert_eq!(damage_text_color(true, true, false), [255, 100, 30, 255]);
         assert_eq!(damage_text_color(false, false, true), OTHERS_DAMAGED_HOSTILE);
+    }
+
+    /// `CombatText.LifeRegen` (`CombatText.cs:24`) — the palette entry
+    /// `Player.HurtLifeRegen` passes with `dot: true` (`Player.cs:19494-19500`).
+    #[test]
+    fn life_regen_spawns_a_dot_text_with_the_life_regen_palette() {
+        assert_eq!(LIFE_REGEN, [255, 60, 70, 255]);
+        assert_eq!(LIFE_REGEN_NEGATIVE, [255, 140, 40, 255]);
+        let mut pool = Vec::new();
+        let mut r = rng(12345);
+        let loc = Rect { x: 100.0, y: 100.0, width: 32.0, height: 48.0 };
+        let i = spawn_amount(
+            &mut pool,
+            loc,
+            LIFE_REGEN,
+            5,
+            false,
+            true,
+            [12.0, 10.0],
+            1.0,
+            &mut r,
+        )
+        .expect("spawn");
+        let t = &pool[i];
+        assert_eq!(t.color, LIFE_REGEN);
+        assert!(t.dot, "HurtLifeRegen passes dot: true (Player.cs:19498)");
+        assert!(!t.crit, "dramatic: false");
+        assert_eq!(t.lifetime, DOT_LIFE_TICKS, "dot resets lifeTime to 40 (:116)");
+        assert_eq!(t.velocity[1], -4.0, "dot sets velocity.Y = -4f (:115)");
     }
 
     /// `CombatText.cs:138-147`: ±0.05 per tick in `[0.6, 1.0]`, reversing at

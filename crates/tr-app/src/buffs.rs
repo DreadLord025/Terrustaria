@@ -3,26 +3,26 @@
 //! immune purge).
 //!
 //! Source map (all line numbers into `decompiled/Terraria/`):
-//! - `Player.AddBuff` / helpers: `Player.cs:5263-5447`
-//! - `Player.DelBuff`: `Player.cs:5451-5468`, `Player.ClearBuff`: `Player.cs:5474`
-//! - `Player.FindBuffIndex`: `Player.cs:5250-5262`
-//! - `UpdateBuffs` timer head: `Player.cs:9855-9876`
-//! - end-of-update immune purge: `Player.cs:26012-26018`
-//! - `Player.maxBuffs = 44`: `Player.cs:57106`; `BuffID.Count = 401`: `BuffID.cs:997`
+//! - `Player.AddBuff` / helpers: `Player.cs:5258-5444`
+//! - `Player.DelBuff`: `Player.cs:5446-5465`, `Player.ClearBuff`: `Player.cs:5467-5476`
+//! - `Player.FindBuffIndex`: `Player.cs:5242-5256`
+//! - `UpdateBuffs` timer head: `Player.cs:9940-9949`
+//! - end-of-update immune purge: `Player.cs:26196-26202`
+//! - `Player.maxBuffs = 44`: `Player.cs:1492`; `BuffID.Count = 401`: `BuffID.cs:973`
 //! - the `Main.debuff` / `lightPet` / `vanityPet` / `meleeBuff` / `pvpBuff` tables are
-//!   extracted verbatim from `Main.cs` (`debuff[20]` at `Main.cs:8867`, `pvpBuff[20]`
-//!   at `:8941`, `meleeBuff[71]` at `:8961`, `vanityPet[40]` at `:9214`, `lightPet[19]`
-//!   at `:9288`).
+//!   extracted verbatim from `Main.cs` (`debuff[20]` at `Main.cs:9151-9226`, `pvpBuff[20]`
+//!   at `:9227-9246`, `meleeBuff[71]` at `:9247-9254`, `vanityPet[40]` at `:9500-9573`,
+//!   `lightPet[19]` at `:9574-9585`).
 //!
-//! Per-buff *effects* (the long `UpdateBuffs` chain, `Player.cs:9875-12000`) are NOT
+//! Per-buff *effects* (the long `UpdateBuffs` chain, `Player.cs:9950-12144`) are NOT
 //! here — they land with M2-BUFF-3/4. This module is only the slot engine.
 
-/// `Player.maxBuffs` (`Player.cs:57106`).
+/// `Player.maxBuffs` (`Player.cs:1492`).
 pub const MAX_BUFFS: usize = 44;
-/// `BuffID.Count` (`BuffID.cs:997`) — the size of `Player.buffImmune`.
+/// `BuffID.Count` (`BuffID.cs:973`) — the size of `Player.buffImmune`.
 pub const BUFF_ID_COUNT: usize = 401;
 
-/// `Main.debuff` — 76 entries, verbatim from `Main.cs:8867+`. Drives the
+/// `Main.debuff` — 76 entries, verbatim from `Main.cs:9151-9226`. Drives the
 /// "first non-debuff slot" scan of `AddBuff_ActuallyTryToAddTheBuff`
 /// (`Player.cs:5325-5337`); the empty slot id 0 is not in the set.
 const DEBUFF_IDS: [i32; 76] = [
@@ -32,14 +32,14 @@ const DEBUFF_IDS: [i32; 76] = [
     320, 321, 323, 324, 332, 333, 334, 344, 350, 353, 395, 397, 398, 399, 400,
 ];
 
-/// `Main.lightPet` — 12 entries, verbatim from `Main.cs:9288+`.
+/// `Main.lightPet` — 12 entries, verbatim from `Main.cs:9574-9585`.
 const LIGHT_PET_IDS: [i32; 12] = [19, 27, 57, 101, 102, 152, 155, 190, 201, 294, 298, 299];
 
-/// `Main.buffNoTimeDisplay` (`Main.cs:9074-9197`'s writes plus the
-/// `BuffID.Sets.MountType` loop at `:9206-9212`) — the duration text hides
-/// for these (`Main.TryGetBuffTime`, `Main.cs:43290-43305`). The last 66 ids
+/// `Main.buffNoTimeDisplay` (`Main.cs:9360-9483`'s writes plus the
+/// `BuffID.Sets.MountType` loop at `:9492-9499`) — the duration text hides
+/// for these (`Main.TryGetBuffTime`, `Main.cs:44436-44450`). The last 66 ids
 /// are the `CreateIntSet` keys of `BuffID.Sets.MountType`
-/// (`ID/BuffID.cs:169`), where every mount buff is `!= -1`.
+/// (`ID/BuffID.cs:152`), where every mount buff is `!= -1`.
 const BUFF_NO_TIME_DISPLAY: [i32; 190] = [
     19, 27, 28, 29, 34, 37, 38, 40, 41, 42, 43, 45, 49, 60, 62, 64, 68, 81, 82, 83, 90, 93, 95, 96,
     97, 98, 99, 100, 101, 102, 118, 125, 126, 128, 129, 130, 131, 132, 133, 134, 135, 136, 139,
@@ -58,9 +58,9 @@ pub fn is_no_time_display(buff_type: i32) -> bool {
     in_set(&BUFF_NO_TIME_DISPLAY, buff_type)
 }
 
-/// `Main.persistentBuff[b]` (`Main.cs:9094-9101`): the eight rows vanilla
+/// `Main.persistentBuff[b]` (`Main.cs:9484-9491`): the eight rows vanilla
 /// marks persistent (71 and 73..79). The dead tick keeps only these buffs;
-/// every other slot is wiped (`Player.cs:16993-17001`).
+/// every other slot is wiped (`Player.cs:17097-17104`).
 const PERSISTENT_BUFF_IDS: [i32; 8] = [71, 73, 74, 75, 76, 77, 78, 79];
 
 /// `Main.persistentBuff[b]` — see [`PERSISTENT_BUFF_IDS`].
@@ -68,9 +68,9 @@ pub fn is_persistent_buff(buff_type: i32) -> bool {
     in_set(&PERSISTENT_BUFF_IDS, buff_type)
 }
 
-/// `BuffID.Sets.NurseCannotRemoveDebuff` (`BuffID.cs:52`): the debuffs the
+/// `BuffID.Sets.NurseCannotRemoveDebuff` (`BuffID.cs:32`): the debuffs the
 /// Nurse refuses to remove — they neither clear at the heal nor count in
-/// `GetNurseHealCost`'s price (`Main.cs:40061-40064`/`:40147`).
+/// `GetNurseHealCost`'s price (`Main.cs:41122-41132`/`:41128`).
 // Sorted for `in_set`'s binary search — the C# `CreateBoolSet` order is
 // preserved in the comment below.
 const NURSE_CANNOT_REMOVE_DEBUFF: [i32; 20] = [
@@ -85,7 +85,7 @@ pub fn nurse_cannot_remove(buff_type: i32) -> bool {
     in_set(&NURSE_CANNOT_REMOVE_DEBUFF, buff_type)
 }
 
-/// `Main.vanityPet` — 74 entries, verbatim from `Main.cs:9214+`.
+/// `Main.vanityPet` — 74 entries, verbatim from `Main.cs:9500-9573`.
 const VANITY_PET_IDS: [i32; 74] = [
     40, 41, 42, 45, 50, 51, 52, 53, 54, 55, 56, 61, 65, 66, 81, 82, 84, 85, 91, 92, 127, 136,
     154, 191, 200, 202, 217, 218, 219, 258, 259, 260, 261, 262, 264, 266, 267, 268, 274, 284,
@@ -93,11 +93,11 @@ const VANITY_PET_IDS: [i32; 74] = [
     327, 328, 329, 330, 331, 341, 345, 349, 351, 352, 354, 356, 371, 372, 373, 382,
 ];
 
-/// `Main.meleeBuff` — 8 entries, verbatim from `Main.cs:8961+` (the flask buffs).
+/// `Main.meleeBuff` — 8 entries, verbatim from `Main.cs:9247-9254` (the flask buffs).
 const MELEE_BUFF_IDS: [i32; 8] = [71, 73, 74, 75, 76, 77, 78, 79];
 
-/// `Main.pvpBuff` — 20 entries, verbatim from `Main.cs:8941+`. Consulted by
-/// the multiplayer remote-peer branch of `AddBuff` (`Player.cs:5269-5275`,
+/// `Main.pvpBuff` — 20 entries, verbatim from `Main.cs:9227-9246`. Consulted by
+/// the multiplayer remote-peer branch of `AddBuff` (`Player.cs:5264-5271`,
 /// the `55 AddPlayerBuffPvP` send — `net_player_sync::add_buff_remote_pvp`).
 const PVP_BUFF_IDS: [i32; 20] = [
     20, 24, 30, 31, 36, 39, 44, 69, 70, 103, 119, 120, 137, 320, 323, 324, 397, 398, 399, 400,
@@ -123,10 +123,10 @@ pub fn is_melee_buff(buff_type: i32) -> bool {
     in_set(&MELEE_BUFF_IDS, buff_type)
 }
 
-/// `BuffID.Sets.IsWellFed` (`ID/BuffID.cs:43`, `CreateBoolSet(26, 206, 207)`)
+/// `BuffID.Sets.IsWellFed` (`ID/BuffID.cs:14`, `CreateBoolSet(26, 206, 207)`)
 /// — the three Well Fed tiers. `QuickBuff_ShouldBotherUsingThisBuff`
-/// (`Player.cs:5986-5990`) refuses a second well-fed buff while any tier
-/// stands; the food-priority ladder (`Player.cs:5965-5974`) ranks the same
+/// (`Player.cs:5971-5975`) refuses a second well-fed buff while any tier
+/// stands; the food-priority ladder (`Player.cs:5950-5959`) ranks the same
 /// three ids. Distinct from [`is_fed_state`] (`IsFedState` adds the three
 /// Exquisitely Stuffed ids 332-334).
 pub fn is_well_fed(buff_type: i32) -> bool {
@@ -141,17 +141,17 @@ pub fn is_pvp_buff(buff_type: i32) -> bool {
     in_set(&PVP_BUFF_IDS, buff_type)
 }
 
-/// `BuffID.Sets.IsFedState` (`BuffID.cs:44`).
+/// `BuffID.Sets.IsFedState` (`BuffID.cs:16`).
 fn is_fed_state(buff_type: i32) -> bool {
     matches!(buff_type, 26 | 206 | 207 | 332 | 333 | 334)
 }
 
-/// `BuffID.Sets.TimeLeftDoesNotDecrease` (`BuffID.cs:47`).
+/// `BuffID.Sets.TimeLeftDoesNotDecrease` (`BuffID.cs:22`).
 fn time_left_does_not_decrease(buff_type: i32) -> bool {
     matches!(buff_type, 28 | 334 | 29 | 159 | 150 | 93 | 348 | 366)
 }
 
-/// `BuffID.Sets.BuffTimeIsExtendedWithGameDifficulty` (`BuffID.cs:50`).
+/// `BuffID.Sets.BuffTimeIsExtendedWithGameDifficulty` (`BuffID.cs:28`).
 fn buff_time_is_extended_with_game_difficulty(buff_type: i32) -> bool {
     matches!(
         buff_type,
@@ -160,14 +160,14 @@ fn buff_time_is_extended_with_game_difficulty(buff_type: i32) -> bool {
     )
 }
 
-/// `BuffID.Sets.BuffTimeIsExtendedByDeadCellsPotionStationBuff` (`BuffID.cs:51`).
+/// `BuffID.Sets.BuffTimeIsExtendedByDeadCellsPotionStationBuff` (`BuffID.cs:30`).
 fn buff_time_is_extended_by_dead_cells_potion_station(buff_type: i32) -> bool {
     (1..=18).contains(&buff_type)
         || (104..=117).contains(&buff_type)
         || matches!(buff_type, 121 | 122 | 123 | 124 | 257 | 343)
 }
 
-/// `BuffID.Sets.AddBuffTimeAdditivelyToCap` (`BuffID.cs:53`,
+/// `BuffID.Sets.AddBuffTimeAdditivelyToCap` (`BuffID.cs:34`,
 /// `CreateIntSet(0, 94, 600, 383, 43200)`): returns the additive cap, 0 = none.
 fn add_buff_time_additively_to_cap(buff_type: i32) -> i32 {
     match buff_type {
@@ -181,10 +181,10 @@ fn add_buff_time_additively_to_cap(buff_type: i32) -> i32 {
 ///
 /// `resist_cold` / `dead_cells_potion_station` / `expert_mode` /
 /// `master_mode` mirror `Player.resistCold`, `Player.deadCellsPotionStation`
-/// and `Main.expertMode` / `Main.masterMode` (`Player.cs:5424-5447`,
-/// `Main.cs:2698-2700`). `buff_frame_wiring` ORs the per-tick buff grants
-/// into `resist_cold`/`dead_cells_potion_station` (`buff_frame_wiring.rs:588`,
-/// `:595`); both difficulty flags are stamped from the world difficulty every
+/// and `Main.expertMode` / `Main.masterMode` (`Player.cs:1134`, `:2632`,
+/// `Main.cs:2897-2899`). `buff_frame_wiring` ORs the per-tick buff grants
+/// into `resist_cold`/`dead_cells_potion_station` (`buff_frame_wiring.rs:605`,
+/// `:612`); both difficulty flags are stamped from the world difficulty every
 /// tick — `expert_mode` in `world_sim/player.rs` (`update_player`,
 /// `app.expert_mode()`) and `master_mode` in `world_sim/npcs.rs`'s NPC tick
 /// (`npc_master_mode(world)`), matching the live `Main.expertMode`/
@@ -197,9 +197,9 @@ pub struct BuffSlots {
     pub buff_type: [i32; MAX_BUFFS],
     /// `Player.buffTime[44]`, in ticks.
     pub buff_time: [i32; MAX_BUFFS],
-    /// `Player.buffImmune[BuffID.Count]` (`Player.cs:1514`, `BuffID.cs:997`).
+    /// `Player.buffImmune[BuffID.Count]` (`Player.cs:1498`, `BuffID.cs:973`).
     pub buff_immune: [bool; BUFF_ID_COUNT],
-    /// `Player.resistCold` — set by the Warmth buff (124, `Player.cs:10281-10284`)
+    /// `Player.resistCold` — set by the Warmth buff (124, `Player.cs:10356-10359`)
     /// and cleared every tick by `ResetEffects`' `resistCold = false;`
     /// (`Player.cs:18835`, also `UpdateDead` `:17067`). NOTE: that per-tick clear
     /// lives in `player.rs` `reset_effects` and is still missing there, so the
@@ -207,9 +207,9 @@ pub struct BuffSlots {
     /// a08-b01-1 — cross-file fix).
     pub resist_cold: bool,
     pub dead_cells_potion_station: bool,
-    /// `Main.expertMode` (`Main.cs:2700`): `Main.Difficulty >= Expert`.
+    /// `Main.expertMode` (`Main.cs:2899`): `Main.Difficulty >= Expert`.
     pub expert_mode: bool,
-    /// `Main.masterMode` (`Main.cs:2698`): `Main.Difficulty >= Master`. A
+    /// `Main.masterMode` (`Main.cs:2897`): `Main.Difficulty >= Master`. A
     /// Master world is also an Expert one, so
     /// `add_buff_determine_buff_time_to_add` reads `expert_mode` as the gate
     /// and this flag only picks 2.5 over 2.0 (`GameDifficultyData.cs:75`).
@@ -231,8 +231,8 @@ impl Default for BuffSlots {
 }
 
 impl BuffSlots {
-    /// `Player.AddBuff` (`Player.cs:5263-5295`) — the LOCAL apply path. The
-    /// `Main.netMode == 1` remote-peer branch (`:5269-5275`, msg 55 +
+    /// `Player.AddBuff` (`Player.cs:5258-5293`) — the LOCAL apply path. The
+    /// `Main.netMode == 1` remote-peer branch (`:5264-5271`, msg 55 +
     /// `Main.pvpBuff`) is the caller's gate (`net_player_sync::
     /// add_buff_remote_pvp`): a non-local target never reaches this apply.
     /// The port's `BuffSlots` has no whoAmI/netMode, so the remote gate lives
@@ -241,9 +241,9 @@ impl BuffSlots {
         self.add_buff_inner(buff_type, time, false);
     }
 
-    /// `Player.AddBuff(type, time, fromNetPvP: true)` (`Player.cs:5263`,
-    /// `:5287-5290`): the `55 AddPlayerBuffPvP` reader's call
-    /// (`MessageBuffer.cs:2607`) — the wire time is already final, so
+    /// `Player.AddBuff(type, time, fromNetPvP: true)` (`Player.cs:5258`,
+    /// `:5282-5285`): the `55 AddPlayerBuffPvP` reader's call
+    /// (`MessageBuffer.cs:2676-2689`) — the wire time is already final, so
     /// `AddBuff_DetermineBuffTimeToAdd` is skipped. W4-c27.
     pub fn add_buff_from_net_pvp(&mut self, buff_type: i32, time: i32) {
         self.add_buff_inner(buff_type, time, true);
@@ -254,10 +254,13 @@ impl BuffSlots {
         // unguarded in the C# — `type` is trusted there (`AddBuff` callers pass
         // a table id), so an out-of-range id throws. The port's ids can arrive
         // off the wire instead: `PlayerBuffPvp.buff_type` is a `u16` and the
-        // msg-55 reader (`AddPlayerBuffPvP`) calls straight through, so any
-        // 401..=65535 would index past `buffImmune[BuffID.Count]`. Drop the
-        // malformed id (same guard as `find_buff_index`, `Player.cs:5250`);
-        // in-range ids keep the C# semantics bit for bit.
+        // msg-55 reader (`AddPlayerBuffPvP`, `MessageBuffer.cs:2676-2689`)
+        // calls straight through, so any 401..=65535 would index past
+        // `buffImmune[BuffID.Count]`. Drop the malformed id; this zero/range
+        // guard is a PORT-ONLY defensive check — the C# `FindBuffIndex`
+        // (`Player.cs:5242-5256`) and `AddBuff` have no such guard (they just
+        // index `buffImmune[type]`). In-range ids keep the C# semantics bit
+        // for bit.
         if buff_type <= 0 || buff_type as usize >= BUFF_ID_COUNT {
             return;
         }
@@ -271,7 +274,7 @@ impl BuffSlots {
                 }
             }
         }
-        // `:5287-5290` — `if (!fromNetPvP)` gates the time extension.
+        // `:5282-5285` — `if (!fromNetPvP)` gates the time extension.
         let time = if from_net_pvp {
             time
         } else {
@@ -285,7 +288,7 @@ impl BuffSlots {
         }
     }
 
-    /// `Player.AddBuff_DetermineBuffTimeToAdd` (`Player.cs:5428-5449`). The
+    /// `Player.AddBuff_DetermineBuffTimeToAdd` (`Player.cs:5423-5444`). The
     /// C# is three *sequential* `if`s over one mutable `time`, so the stages
     /// compose (dead-cells × expert × resist-cold); they are not exclusive.
     fn add_buff_determine_buff_time_to_add(&self, buff_type: i32, time: i32) -> i32 {
@@ -318,7 +321,7 @@ impl BuffSlots {
         time
     }
 
-    /// `Player.AddBuff_TryUpdatingExistingBuffTime` (`Player.cs:5399-5416`).
+    /// `Player.AddBuff_TryUpdatingExistingBuffTime` (`Player.cs:5397-5421`).
     fn add_buff_try_updating_existing_buff_time(&mut self, buff_type: i32, time: i32) -> bool {
         for i in 0..MAX_BUFFS {
             if self.buff_type[i] != buff_type {
@@ -338,7 +341,7 @@ impl BuffSlots {
         false
     }
 
-    /// `Player.AddBuff_RemoveOldPetBuffsOfMatchingType` (`Player.cs:5377-5397`).
+    /// `Player.AddBuff_RemoveOldPetBuffsOfMatchingType` (`Player.cs:5372-5395`).
     /// Unlike the melee loop below, the C# `for` here has **no** `i--`: after
     /// `DelBuff` compacts, the pet shifted into slot `i` is skipped.
     fn add_buff_remove_old_pet_buffs_of_matching_type(&mut self, buff_type: i32) {
@@ -359,7 +362,7 @@ impl BuffSlots {
         }
     }
 
-    /// `Player.AddBuff_RemoveOldMeleeBuffsOfMatchingType` (`Player.cs:5347-5360`).
+    /// `Player.AddBuff_RemoveOldMeleeBuffsOfMatchingType` (`Player.cs:5356-5370`).
     /// The C# `i--` after `DelBuff` rescans the index the compaction just filled.
     fn add_buff_remove_old_melee_buffs_of_matching_type(&mut self, buff_type: i32) {
         if !is_melee_buff(buff_type) {
@@ -375,7 +378,7 @@ impl BuffSlots {
         }
     }
 
-    /// `Player.AddBuff_ReduceTimeOfRelatedBuffs` (`Player.cs:5298-5317`): Warmth
+    /// `Player.AddBuff_ReduceTimeOfRelatedBuffs` (`Player.cs:5295-5318`): Warmth
     /// (124) shortens Chilled (46) to `max(5, t/4)` and Frozen (47) to
     /// `max(5, t/2)`, only when the time is above 5.
     fn add_buff_reduce_time_of_related_buffs(&mut self, buff_type: i32) {
@@ -393,7 +396,7 @@ impl BuffSlots {
         }
     }
 
-    /// `Player.AddBuff_ActuallyTryToAddTheBuff` (`Player.cs:5325-5345`): find the
+    /// `Player.AddBuff_ActuallyTryToAddTheBuff` (`Player.cs:5320-5354`): find the
     /// first non-debuff slot, then the first empty slot from there; when the tail
     /// has no empty slot, evict the first non-debuff buff and retry. A bar of 44
     /// debuffs rejects everything (the first scan finds no non-debuff slot).
@@ -425,7 +428,7 @@ impl BuffSlots {
         true
     }
 
-    /// `Player.DelBuff` (`Player.cs:5451-5468`). The compaction loop runs to
+    /// `Player.DelBuff` (`Player.cs:5446-5465`). The compaction loop runs to
     /// `maxBuffs - 1`, so the last slot is never scanned: deleting from a
     /// completely full bar leaves a hole at 42 while slot 43 keeps its buff.
     /// Reproduced verbatim — it is observable through where `AddBuff` places the
@@ -447,7 +450,7 @@ impl BuffSlots {
         }
     }
 
-    /// `Player.ClearBuff` (`Player.cs:5470-5480`).
+    /// `Player.ClearBuff` (`Player.cs:5467-5476`).
     pub fn clear_buff(&mut self, buff_type: i32) {
         for i in 0..MAX_BUFFS {
             if self.buff_type[i] == buff_type {
@@ -456,12 +459,12 @@ impl BuffSlots {
         }
     }
 
-    /// `Player.CountBuffs` (`Player.cs:5483-5494`). Faithful quirk: the C#
+    /// `Player.CountBuffs` (`Player.cs:5478-5489`). Faithful quirk: the C#
     /// loop reads `buffType[num]` — the RUNNING COUNT, not the loop index
     /// (`for (i = 0; i < maxBuffs; i++) if (buffType[num] > 0) num++;`) —
     /// so it counts the LEADING RUN of non-empty slots and stops advancing
-    /// at the first hole. `QuickBuff`'s full-bar gates (`Player.cs:5773`,
-    /// `:5800`, `:5814`, `:5821`, `:5835`) read this, not a plain census.
+    /// at the first hole. `QuickBuff`'s full-bar gates (`Player.cs:5770`,
+    /// `:5797`, `:5811`, `:5818`, `:5832`) read this, not a plain census.
     pub fn count_buffs(&self) -> i32 {
         let mut num = 0usize;
         for _ in 0..MAX_BUFFS {
@@ -474,7 +477,11 @@ impl BuffSlots {
         num as i32
     }
 
-    /// `Player.FindBuffIndex` (`Player.cs:5250-5262`).
+    /// `Player.FindBuffIndex` (`Player.cs:5242-5256`). The C# reads
+    /// `buffImmune[type]` and loops `buffTime[i] >= 1 && buffType[i] == type`
+    /// with no zero/range guard (an out-of-range id throws there); the port's
+    /// `buff_type <= 0 || >= BUFF_ID_COUNT` check is a defensive PORT-ONLY
+    /// guard for wire-sourced ids — in-range ids match the C# bit for bit.
     pub fn find_buff_index(&self, buff_type: i32) -> Option<usize> {
         if buff_type <= 0 || buff_type as usize >= BUFF_ID_COUNT || self.buff_immune[buff_type as usize]
         {
@@ -485,8 +492,9 @@ impl BuffSlots {
 
     /// [`BuffSlots::find_buff_index`] without the live-time gate: the C# buff
     /// switch reads the slot it just decremented, so an expiry-tick entry
-    /// (`buffTime == 0`, `buffType` still set, `Player.cs:9940-9950`) still
-    /// runs its arm with time 0 (a08-po03-1).
+    /// (`buffTime == 0`, `buffType` still set, `Player.cs:9946-9950`) still
+    /// runs its arm with time 0 (a08-po03-1). The same port-only range guard
+    /// applies here.
     pub fn find_buff_slot_including_expired(&self, buff_type: i32) -> Option<usize> {
         if buff_type <= 0 || buff_type as usize >= BUFF_ID_COUNT {
             return None;
@@ -494,11 +502,11 @@ impl BuffSlots {
         (0..MAX_BUFFS).find(|&i| self.buff_type[i] == buff_type)
     }
 
-    /// The timer head of `Player.UpdateBuffs` (`Player.cs:9869-9876`): expired and
+    /// The timer head of `Player.UpdateBuffs` (`Player.cs:9940-9949`): expired and
     /// empty slots are skipped, `TimeLeftDoesNotDecrease` ids never tick. The
     /// `whoAmI == Main.myPlayer` guard always holds in the single-player port.
-    /// The mount refresh (`buffTime = 10`, `:9881-9884`) and the per-buff effect
-    /// chain (`:9875-12000`) land with M2-MOUNT / M2-BUFF-3/4.
+    /// The mount refresh (`buffTime = 10`, `:9956-9959`) and the per-buff effect
+    /// chain (`:9950-12144`) land with M2-MOUNT / M2-BUFF-3/4.
     pub fn update_buffs_tick(&mut self) {
         for j in 0..MAX_BUFFS {
             if self.buff_type[j] <= 0 || self.buff_time[j] <= 0 {
@@ -510,15 +518,15 @@ impl BuffSlots {
         }
     }
 
-    /// The per-frame `buffImmune` reset (`Player.cs:25562-25565`): every entry
+    /// The per-frame `buffImmune` reset (`Player.cs:25742-25745`): every entry
     /// clears at the head of `Player.Update`, before `UpdateBuffs` re-grants this
-    /// frame's immunities (Wet: 24/323/67, `Player.cs:11740-11751`) and long
+    /// frame's immunities (Wet: 24/323/67, `Player.cs:11823-11825`) and long
     /// before the end-of-update purge consumes them.
     pub fn reset_buff_immune(&mut self) {
         self.buff_immune = [false; BUFF_ID_COUNT];
     }
 
-    /// The end-of-update immune purge (`Player.cs:26012-26018`). Like the C#, the
+    /// The end-of-update immune purge (`Player.cs:26196-26202`). Like the C#, the
     /// loop does not rescan after `DelBuff`: the buff compacted into slot `i` is
     /// skipped for this frame.
     pub fn purge_immune_buffs(&mut self) {
@@ -551,7 +559,7 @@ mod tests {
 
     /// Valid buff ids that are in none of the exclusion sets, ascending. Tests must
     /// use real ids: `buffImmune[type]` is a `BuffID.Count`-sized array in the C# too
-    /// (`BuffID.cs:997`), so an out-of-range id would throw there as well.
+    /// (`BuffID.cs:973`), so an out-of-range id would throw there as well.
     fn safe_ids() -> Vec<i32> {
         (1..BUFF_ID_COUNT as i32)
             .filter(|&id| {
@@ -598,7 +606,7 @@ mod tests {
     #[test]
     fn additive_caps_94_and_383() {
         let mut b = BuffSlots::default();
-        b.add_buff(94, 500); // Mana Sickness cap 600 (BuffID.cs:53)
+        b.add_buff(94, 500); // Mana Sickness cap 600 (BuffID.cs:34)
         b.add_buff(94, 500);
         assert_eq!(b.buff_time[0], 600);
         b.add_buff(383, 43_000); // luck kite cap 43200
@@ -611,7 +619,7 @@ mod tests {
         let mut b = BuffSlots::default();
         b.add_buff(206, 1000); // WellFed2
         b.add_buff(2, 1000); // a positive buff that must survive the wipe
-        b.add_buff(26, 100); // WellFed — all IsFedState wiped first (Player.cs:5277-5286)
+        b.add_buff(26, 100); // WellFed — all IsFedState wiped first (Player.cs:5272-5281)
         assert!(!b.active_types().contains(&206));
         assert!(b.active_types().contains(&2));
         assert!(b.active_types().contains(&26));
@@ -636,7 +644,7 @@ mod tests {
         let mut b = BuffSlots::default();
         b.add_buff(73, 1000);
         b.add_buff(2, 1000); // a positive buff survives melee exclusivity
-        b.add_buff(74, 1000); // removes 73 (Player.cs:5347-5360)
+        b.add_buff(74, 1000); // removes 73 (Player.cs:5356-5370)
         let types = b.active_types();
         assert!(types.contains(&74) && types.contains(&2) && !types.contains(&73));
         b.add_buff(71, 1000); // weapon-imbue flask removes 74
@@ -650,14 +658,14 @@ mod tests {
         let mut b = BuffSlots::default();
         b.add_buff(46, 100);
         b.add_buff(47, 100);
-        b.add_buff(124, 60); // Warmth (Player.cs:5298-5317)
+        b.add_buff(124, 60); // Warmth (Player.cs:5295-5318)
         let chilled = b.find_buff_index(46).unwrap();
         let frozen = b.find_buff_index(47).unwrap();
         assert_eq!(b.buff_time[chilled], 25); // max(5, 100/4)
         assert_eq!(b.buff_time[frozen], 50); // max(5, 100/2)
         // A second Warmth while already active only refreshes its timer —
         // `try_updating_existing_buff_time` short-circuits before the reduction
-        // (Player.cs:5290-5293).
+        // (Player.cs:5286-5292).
         b.add_buff(124, 60);
         assert_eq!(b.buff_time[b.find_buff_index(46).unwrap()], 25);
         // Fresh Warmth on a small Chilled time clamps to the floor of 5.
@@ -672,7 +680,7 @@ mod tests {
         let mut b = BuffSlots::default();
         b.resist_cold = true;
         b.add_buff(46, 100);
-        assert_eq!(b.buff_time[0], 25); // Player.cs:5438-5447
+        assert_eq!(b.buff_time[0], 25); // Player.cs:5433-5444
         b.add_buff(47, 100);
         assert_eq!(b.buff_time[1], 50);
         b.resist_cold = false;
@@ -683,14 +691,14 @@ mod tests {
     /// W4-f12 closeout item 3 — the stack-count SOURCE census
     /// (research/W4-f12-closeout.md): the HUD xN is NEVER a buff-stack
     /// count — `AddBuff` has no stack field at all. The full per-buff
-    /// re-grant semantics: DEFAULT = refresh-to-max (`:5419-5421`, never
+    /// re-grant semantics: DEFAULT = refresh-to-max (`:5414-5418`, never
     /// additive, never a second slot); the ONLY additive ids are 94
-    /// (cap 600) and 383 (cap 43200) (`BuffID.cs:53`); the tier families
-    /// "stack" by REPLACING the id (fed wipe `:5277-5286`, pet/melee
+    /// (cap 600) and 383 (cap 43200) (`BuffID.cs:34`); the tier families
+    /// "stack" by REPLACING the id (fed wipe `:5272-5281`, pet/melee
     /// exclusivity, the orb/nebula ladders' clear+regrant) — one slot per
     /// id always. The xN text source is the 28-handler
     /// `ownedProjectileCounts` sum (ui/resources.rs `buff_text`), which
-    /// beats the timer (`Main.cs:43317-43324`).
+    /// beats the timer (`Main.cs:44462-44468`).
     #[test]
     fn w4_f12_closeout_regrant_is_refresh_except_the_two_additive_ids() {
         let mut b = BuffSlots::default();
@@ -698,7 +706,7 @@ mod tests {
         // one raises, and NO second slot ever appears for the same id.
         b.add_buff(2, 600);
         b.add_buff(2, 60);
-        assert_eq!(b.buff_time[0], 600, "max, not additive (:5419)");
+        assert_eq!(b.buff_time[0], 600, "max, not additive (:5414)");
         b.add_buff(2, 900);
         assert_eq!(b.buff_time[0], 900);
         assert_eq!(b.active_count(), 1, "one slot per id");
@@ -707,9 +715,9 @@ mod tests {
         let mut m = BuffSlots::default();
         m.add_buff(94, 300);
         m.add_buff(94, 300);
-        assert_eq!(m.buff_time[0], 600, "additive (:5410-5417)");
+        assert_eq!(m.buff_time[0], 600, "additive (:5406-5413)");
         m.add_buff(94, 300);
-        assert_eq!(m.buff_time[0], 600, "capped (BuffID.cs:53)");
+        assert_eq!(m.buff_time[0], 600, "capped (BuffID.cs:34)");
         // 383 Kite: additive to 43200 — the second additive id.
         let mut k = BuffSlots::default();
         k.add_buff(383, 43_000);
@@ -720,7 +728,7 @@ mod tests {
         let mut f = BuffSlots::default();
         f.add_buff(26, 1000);
         f.add_buff(206, 1000);
-        assert_eq!(f.active_count(), 1, "the fed wipe (:5277-5286)");
+        assert_eq!(f.active_count(), 1, "the fed wipe (:5272-5281)");
         assert!(f.active_types().contains(&206));
     }
 
@@ -743,7 +751,7 @@ mod tests {
         let extra = safe_ids()[MAX_BUFFS]; // a 45th distinct positive id
         b.add_buff(extra, 100);
         // DelBuff(0) compacts 1..=42 → 0..=41 and leaves a hole at 42 (the
-        // `i < maxBuffs - 1` bound, Player.cs:5457); slot 43 keeps its buff.
+        // `i < maxBuffs - 1` bound, Player.cs:5451); slot 43 keeps its buff.
         // The next AddBuff scan finds that hole, so the new buff lands at 42.
         assert_eq!(b.active_count(), MAX_BUFFS);
         assert!(b.active_types().contains(&extra));
@@ -784,7 +792,7 @@ mod tests {
             b.buff_time[i] = 100;
         }
         b.add_buff(400, 100); // debuff not already present — no slot to evict
-        b.add_buff(2, 100); // positive — same rejection (Player.cs:5331-5334)
+        b.add_buff(2, 100); // positive — same rejection (Player.cs:5334-5337)
         // Neither requested id may appear, and the bar is untouched: 400 is a
         // debuff (no non-debuff slot to find) and 2 would need one too.
         assert!(!b.active_types().contains(&400));
@@ -826,7 +834,7 @@ mod tests {
     fn tick_decrements_and_honors_time_left_does_not_decrease() {
         let mut b = BuffSlots::default();
         b.add_buff(2, 3);
-        b.add_buff(28, 100); // TimeLeftDoesNotDecrease (BuffID.cs:47)
+        b.add_buff(28, 100); // TimeLeftDoesNotDecrease (BuffID.cs:22)
         b.add_buff(159, 100); // also frozen
         for _ in 0..5 {
             b.update_buffs_tick();
@@ -840,11 +848,11 @@ mod tests {
     fn immune_blocks_add_and_purge_removes_active() {
         let mut b = BuffSlots::default();
         b.buff_immune[24] = true; // OnFire immunity (Obsidian Skin sets this)
-        b.add_buff(24, 100); // blocked by the first guard (Player.cs:5265)
+        b.add_buff(24, 100); // blocked by the first guard (Player.cs:5260)
         assert_eq!(b.active_count(), 0);
         b.add_buff(20, 100);
         b.buff_immune[20] = true;
-        b.purge_immune_buffs(); // Player.cs:26012-26018
+        b.purge_immune_buffs(); // Player.cs:26196-26202
         assert_eq!(b.active_count(), 0);
     }
 
@@ -857,7 +865,7 @@ mod tests {
         let idx = b.find_buff_index(3).unwrap();
         assert_eq!(b.buff_type[idx], 3);
         b.buff_immune[2] = true;
-        assert_eq!(b.find_buff_index(2), None); // immune hides the buff (Player.cs:5252)
+        assert_eq!(b.find_buff_index(2), None); // immune hides the buff (Player.cs:5244)
         b.clear_buff(3);
         assert!(!b.active_types().contains(&3));
         assert!(b.active_types().contains(&2));
@@ -872,5 +880,24 @@ mod tests {
         assert!(is_vanity_pet(40) && !is_vanity_pet(19));
         assert!(is_melee_buff(71) && is_melee_buff(79) && !is_melee_buff(72));
         assert!(is_pvp_buff(20) && is_pvp_buff(400));
+    }
+
+    /// Port-only defensive guard (NOT in C# `FindBuffIndex`/`AddBuff`, which
+    /// index `buffImmune[type]` unguarded — `Player.cs:5242-5256`, `:5260`):
+    /// zero, negative and >= `BuffID.Count` ids are dropped instead of
+    /// indexing out of range.
+    #[test]
+    fn port_only_range_guard_drops_zero_negative_and_out_of_range_ids() {
+        let mut b = BuffSlots::default();
+        for id in [-1, 0, BUFF_ID_COUNT as i32, 65535] {
+            assert_eq!(b.find_buff_index(id), None);
+            assert_eq!(b.find_buff_slot_including_expired(id), None);
+            b.add_buff(id, 60);
+        }
+        assert_eq!(b.active_count(), 0);
+        // A zero id must not resolve to an empty slot either.
+        b.buff_type[0] = 2;
+        b.buff_time[0] = 60;
+        assert_eq!(b.find_buff_slot_including_expired(0), None);
     }
 }
