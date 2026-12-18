@@ -16,14 +16,14 @@ pub(crate) enum LiquidPass {
     Foreground,
 }
 
-/// `Main.IsLiquidStyleWater` (`Main.cs:57456`): styles 1 (lava), 11 (honey) and
+/// `Main.IsLiquidStyleWater` (`Main.cs:59065-59072`): styles 1 (lava), 11 (honey) and
 /// 14 (shimmer) are outside the `liquidAlpha` cross-fade ramp.
 pub(crate) fn is_liquid_style_water(style: usize) -> bool {
     style != 1 && style != 11 && style != 14
 }
 
 /// The C# `num10` assignment of `DrawTile_LiquidBehindTile`'s per-neighbour
-/// switches (`TileDrawing.cs:3882-4009`): water sets only `flag6`, so it
+/// switches (`TileDrawing.cs:3908-4043`): water sets only `flag6`, so it
 /// returns `None` (the style then falls back to `Main.waterStyle`); lava,
 /// honey and shimmer return their texture index.
 fn behind_tex_for(kind: tr_core::tile::LiquidKind) -> Option<usize> {
@@ -35,8 +35,8 @@ fn behind_tex_for(kind: tr_core::tile::LiquidKind) -> Option<usize> {
     }
 }
 
-/// `Main.DrawWaters`' pass sequence (`Main.cs:57497-57506` plus the `DrawLiquid`
-/// tail at `Main.cs:57529-57532`): every non-current water style with a
+/// `Main.DrawWaters`' pass sequence (`Main.cs:59107-59115` plus the `DrawLiquid`
+/// tail at `Main.cs:59138-59142`): every non-current water style with a
 /// non-zero `liquidAlpha` draws its water cells first (`waterOnly: true`, the
 /// background pass at alpha 1), then the current style draws everything, then
 /// the shimmer pass runs because `waterOnly` is false.
@@ -51,17 +51,17 @@ pub(crate) fn draw_waters(
     anim_time: f32,
     // `LiquidRenderer.Update`'s two integer frames (`_animationFrame`,
     // `_waterfallAnimationFrame` — the wind-driven clock,
-    // `LiquidRenderer.cs:844-845`), ticked by the app frame head.
+    // `LiquidRenderer.cs:840-841`), ticked by the app frame head.
     liquid_frames: (i32, i32),
     draws: &[tr_core::liquid_draw::LiquidDraw],
     pass: LiquidPass,
     water_style: usize,
     liquid_alpha: &[f32; 15],
-    // `Main.player[Main.myPlayer].lavaOpacity` (`LiquidRenderer.cs:651-653`):
+    // `Main.player[Main.myPlayer].lavaOpacity` (`LiquidRenderer.cs:659-661`):
     // the submerged-lava fade.
     lava_opacity: f32,
 ) -> u32 {
-    // `Main.DrawWaters` (`Main.cs:57467-57470`): `DebugOptions.hideWater`
+    // `Main.DrawWaters` (`Main.cs:59076-59079`): `DebugOptions.hideWater`
     // returns before any liquid pass runs (foreground, background AND the
     // shimmer pass); the `/hidewater` toggle owns the static.
     if crate::debug_options::hide_water() {
@@ -73,7 +73,7 @@ pub(crate) fn draw_waters(
         if !is_liquid_style_water(j) || liquid_alpha[j] <= 0.0 || j == water_style {
             continue;
         }
-        // `isBackground ? 1f : Main.liquidAlpha[j]` (`Main.cs:57502`).
+        // `isBackground ? 1f : Main.liquidAlpha[j]` (`Main.cs:59111`).
         let alpha = if pass == LiquidPass::Background {
             1.0
         } else {
@@ -105,12 +105,12 @@ pub(crate) fn draw_waters(
     quads += draw_shimmer(r, lookups, anim_time, liquid_frames.0, draws, pass);
     // `Main.DrawTileInWater` (the submerged lily-pad redraw) is issued through
     // `Main.spriteBatch`, which the C# flushes AFTER the liquid `tileBatch`
-    // (`LiquidRenderer.cs:664`, `:707`): every pad must be pushed after ALL of
+    // (`LiquidRenderer.cs:672`, `:715`): every pad must be pushed after ALL of
     // this pass's water/shimmer quads, never before its own record's quad.
     // The C# repeats the draw once per style call (the `liquidAlpha`
     // cross-fade loop); the pad is opaque and identical, so one push per
     // visible cell is pixel-equal. Tint is `Lighting.GetColor(x, y)`
-    // (`Main.cs:57549`) through the port's mode-shader stand-in
+    // (`Main.cs:59159`) through the port's mode-shader stand-in
     // `style.shade` (the shroom-cap convention); `draw_offset` is
     // Vec2::ZERO in the port's world-pixel quads.
     if let Some(a) = atlas {
@@ -138,7 +138,7 @@ pub(crate) fn draw_waters(
 /// `water_style`/`global_alpha` are the pass's biome sheet and its
 /// `liquidAlpha` entry: type-0 (water) cells take the pass's sheet and alpha,
 /// non-water styles are skipped entirely while `water_only` is set (the
-/// non-current passes of `Main.cs:57500-57504`), and shimmer cells never draw
+/// non-current passes of `Main.cs:59107-59114`), and shimmer cells never draw
 /// here — `LiquidRenderer` moves them into its shimmer cache and
 /// [`draw_shimmer`] renders them.
 #[allow(clippy::too_many_arguments)]
@@ -156,7 +156,7 @@ pub(crate) fn draw_liquids(
     water_only: bool,
     lava_opacity: f32,
 ) -> u32 {
-    // `LiquidRenderer.Update` (`LiquidRenderer.cs:831-847`): body/edge rows
+    // `LiquidRenderer.Update` (`LiquidRenderer.cs:826-843`): body/edge rows
     // advance with the WIND-driven `_animationFrame`, interior rows with the
     // wind-independent `_waterfallAnimationFrame` — both ticked by the app
     // frame head (`LiquidAnimClock`), not derived from `anim_time`.
@@ -167,7 +167,7 @@ pub(crate) fn draw_liquids(
             continue;
         }
         // `if (ptr2->IsVisible && (!waterOnly || ptr2->Type == 0))` — and the
-        // type-3 cells live in the shimmer cache (`LiquidRenderer.cs:588-601`).
+        // type-3 cells live in the shimmer cache (`LiquidRenderer.cs:592-612`).
         if d.liquid_type == 3 || (water_only && d.liquid_type != 0) {
             continue;
         }
@@ -178,7 +178,7 @@ pub(crate) fn draw_liquids(
             _ => (water_style, 0.60),
         };
         // `Main.DrawTileInWater(drawOffset, i, j)` is the submerged pad redraw
-        // (`LiquidRenderer.cs:664`). It is emitted by [`draw_waters`] after the
+        // (`LiquidRenderer.cs:672`). It is emitted by [`draw_waters`] after the
         // whole pass, because the C# writes it to `Main.spriteBatch`, which
         // flushes after the liquid `tileBatch` (W4-g12 render-sweep-2: the
         // earlier "only caller is retro oldDrawWater" reading was wrong, this
@@ -202,8 +202,8 @@ pub(crate) fn draw_liquids(
         } else {
             d.opacity * default_opacity
         };
-        // `case 0: num *= globalAlpha` (`LiquidRenderer.cs:647-650`) and
-        // `case 1: num *= player.lavaOpacity` (`:651-653`). Honey (`case 2`)
+        // `case 0: num *= globalAlpha` (`LiquidRenderer.cs:655-658`) and
+        // `case 1: num *= player.lavaOpacity` (`:659-661`). Honey (`case 2`)
         // takes no extra factor.
         if d.liquid_type == 0 {
             alpha *= global_alpha;
@@ -259,12 +259,12 @@ pub(crate) fn draw_liquids(
     quads
 }
 
-/// `LiquidRenderer.DrawShimmer` (`LiquidRenderer.cs:675-723`): shimmer liquid
+/// `LiquidRenderer.DrawShimmer` (`LiquidRenderer.cs:683-731`): shimmer liquid
 /// does not take the normal path at all — every type-3 cell draws here, twice.
 /// The base quad is self-luminous: its corner colours are white × opacity ×
 /// `GetShimmerBaseColor` (the golden↔pale wave), *not* the light map — that is
 /// why shimmer glows in dark caves. The sparkle overlay quad
-/// (`SetShimmerVertexColors_Sparkle`, `LiquidRenderer.cs:725-736`) adds the
+/// (`SetShimmerVertexColors_Sparkle`, `LiquidRenderer.cs:733-744`) adds the
 /// rainbow `GetShimmerGlitterColor` per corner.
 ///
 /// The original tile batch is premultiplied and the glitter colour carries
@@ -275,13 +275,13 @@ pub(crate) fn draw_liquids(
 /// (`a16-lq1-2`).
 ///
 /// `Main.DrawTileInWater` (the tile-518 submerged redraw) covers every
-/// visible shimmer cell too (`LiquidRenderer.cs:707`); it is emitted by
+/// visible shimmer cell too (`LiquidRenderer.cs:715`); it is emitted by
 /// [`draw_waters`] after the whole pass, because the C# writes the pad to
 /// `Main.spriteBatch`, which flushes after the liquid `tileBatch` (W4-g12
 /// render-sweep-2: the earlier "only caller is the retro `oldDrawWater` pass"
-/// reading was wrong — the LIVE record path calls it too, `:664` in
-/// `DrawNormalLiquids`, `:707` here). The retro sprite pass
-/// (`Main.cs:57667`) stays unported; g13 owns its dust feeds.
+/// reading was wrong — the LIVE record path calls it too, `:672` in
+/// `DrawNormalLiquids`, `:715` here). The retro sprite pass
+/// (`Main.cs:59163`) stays unported; g13 owns its dust feeds.
 pub(crate) fn draw_shimmer(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -290,8 +290,8 @@ pub(crate) fn draw_shimmer(
     draws: &[tr_core::liquid_draw::LiquidDraw],
     pass: LiquidPass,
 ) -> u32 {
-    // `Main.timeForVisualEffects` is a DOUBLE tick counter (`Main.cs:1181`,
-    // `++` then wrap at 216000, `Main.cs:17162-17164`). The product runs in
+    // `Main.timeForVisualEffects` is a DOUBLE tick counter (`Main.cs:1280`,
+    // `++` then wrap at 216000, `Main.cs:17437-17439`). The product runs in
     // f64 so whole ticks stay exact through the f32 narrowing (f32 holds
     // integers below 2^24 losslessly); the old f32 product quantised the
     // phase by up to one ULP at 216000 (W4-g76).
@@ -302,12 +302,12 @@ pub(crate) fn draw_shimmer(
             continue;
         }
         // `Main.DrawTileInWater(drawOffset, num3, num4)` is the submerged pad
-        // redraw (`LiquidRenderer.cs:707`; the cell coords are the record's,
-        // `:703-704`). It is emitted by [`draw_waters`] after the whole pass,
+        // redraw (`LiquidRenderer.cs:715`; the cell coords are the record's,
+        // `:711-712`). It is emitted by [`draw_waters`] after the whole pass,
         // because the C# writes it to `Main.spriteBatch`, which flushes after
         // the liquid `tileBatch`.
         // `val = Math.Min(1f, Opacity * (isBackgroundDraw ? 1f : 0.75f))`
-        // (`LiquidRenderer.cs:700-702`).
+        // (`LiquidRenderer.cs:708-710`).
         let val = shimmer_base_val(d.opacity, pass == LiquidPass::Background);
         let src_y = if d.is_surface { 1280 } else { d.src_y + anim_frame * 80 };
         let Some(uv) = lookups.liquid_uv(14, d.src_x, src_y, d.src_w as u32, d.src_h as u32)
@@ -330,7 +330,7 @@ pub(crate) fn draw_shimmer(
 
         // The sparkle overlay: skipped for surface rows whose base source sits
         // on the `X == 16, Y % 80 == 48` frame unless the cell passes the
-        // `(x + y) % 2` coin (`LiquidRenderer.cs:709-717`).
+        // `(x + y) % 2` coin (`LiquidRenderer.cs:718-719`).
         let flag = d.src_x != 16 || d.src_y % 80 != 48;
         if !flag && (d.x + d.y) % 2 != 0 {
             continue;
@@ -341,8 +341,8 @@ pub(crate) fn draw_shimmer(
         else {
             continue;
         };
-        // `SetShimmerVertexColors_Sparkle` (`LiquidRenderer.cs:725-736`)
-        // multiplies the glitter colour by the RAW `ptr2->Opacity` (:715),
+        // `SetShimmerVertexColors_Sparkle` (`LiquidRenderer.cs:733-744`)
+        // multiplies the glitter colour by the RAW `ptr2->Opacity` (:723),
         // NOT the base quad's clamped foreground `val` — the old port dimmed
         // the sparkle by the extra 0.75 (W4-g76).
         let glitter: [[f32; 3]; 4] = [[d.x, d.y], [d.x + 1, d.y], [d.x, d.y + 1], [d.x + 1, d.y + 1]]
@@ -354,17 +354,42 @@ pub(crate) fn draw_shimmer(
     quads
 }
 
-/// One corner of `SetShimmerVertexColors_Sparkle` (`LiquidRenderer.cs:725-736`):
+/// The premultiplied vertex colour [`draw_tile_liquid_behind`]'s
+/// `DrawPartialLiquid` pass emits: RGB = `tint * a` (`a16-lq1-1`), A = `a`.
+fn pass_vertex_color(tint: [f32; 3], a: f32) -> [f32; 4] {
+    [
+        tint[0].min(1.0) * a,
+        tint[1].min(1.0) * a,
+        tint[2].min(1.0) * a,
+        a,
+    ]
+}
+
+/// `SetShimmerVertexColors` (`LiquidRenderer.cs:746-760`): the per-corner
+/// un-premultiplied `GetShimmerBaseColor` colour (TL, TR, BL, BR). The pass
+/// multiplies it by `val` through [`pass_vertex_color`]'s `a`, giving vertex
+/// RGB = base × `val` and A = `val` — one factor, not two.
+fn shimmer_vertex_corners(tx: i32, ty: i32, tve: f32) -> [[f32; 3]; 4] {
+    [
+        [tx, ty],
+        [tx + 1, ty],
+        [tx, ty + 1],
+        [tx + 1, ty + 1],
+    ]
+    .map(|[cx, cy]| tr_core::tile_light::shimmer_base_color(cx, cy, tve))
+}
+
+/// One corner of `SetShimmerVertexColors_Sparkle` (`LiquidRenderer.cs:733-744`):
 /// `GetShimmerGlitterColor(top, x, y) * opacity` — the byte-quantised rainbow
-/// hue (`Main.hslToRgb`, alpha forced to 0 at :762, i.e. the additive term),
-/// times the wave/noise opacity, times the RAW record opacity (:731-734).
+/// hue (`Main.hslToRgb`, alpha forced to 0 at :770, i.e. the additive term),
+/// times the wave/noise opacity, times the RAW record opacity (:739-742).
 fn shimmer_glitter_corner(top: bool, x: i32, y: i32, tve: f32, opacity: f32) -> [f32; 3] {
     let o = glitter_opacity(top, x, y, tve);
     let g = tr_core::tile_light::hsl_to_rgb(shimmer_glitter_hue(x as f32, y as f32, tve), 1.0, 0.5);
     [g[0] * o * opacity, g[1] * o * opacity, g[2] * o * opacity]
 }
 
-/// `WorldGen.SolidTile(x, y)` (`WorldGen.cs:70111-70131`): `nactive` (active,
+/// `WorldGen.SolidTile(x, y)` (`WorldGen.cs:70872-70893`): `nactive` (active,
 /// non-actuated), solid, non-solidTop, non-halfBrick, slopeless. Out-of-world
 /// reads false (the C# try/catch; in-bounds tiles are never null in a loaded
 /// world). Used by the submerged-redraw ceiling clamp and the behind-mask
@@ -382,25 +407,41 @@ fn solid_tile_probe(world: &World, x: i32, y: i32) -> bool {
         && t.slope() == 0
 }
 
-/// `Main.DrawTileInWater` (`Main.cs:57536-57551`, W4-g12 doc-sweep): the
+/// `Main.cs:59151-59159`: the submerged lily-pad redraw's integer lift
+/// (`liquid / 16 - 3`), solid-ceiling clamp (`WorldGen.SolidTile(x, y - 1) &&
+/// num > 8`) and world anchor (`(x*16, y*16 - num)`, before `drawOffset`).
+/// Shared by [`draw_tile_in_water`] and its witness, so the test drives the
+/// production formula instead of a local copy.
+fn submerged_pad_anchor(world: &World, x: i32, y: i32, liquid: u8) -> [f32; 2] {
+    let mut num = liquid as i32 / 16 - 3;
+    if solid_tile_probe(world, x, y - 1) && num > 8 {
+        num = 8;
+    }
+    [x as f32 * TILE_PX, y as f32 * TILE_PX - num as f32]
+}
+
+/// `Main.DrawTileInWater` (`Main.cs:59145-59161`, W4-g12 doc-sweep): the
 /// submerged LILY PAD (tile 518) redraw — the pad floats on the surface
 /// instead of drowning under it. `num = tile.liquid / 16 - 3` (byte integer
 /// divide), clamped to 8 under a solid ceiling (`WorldGen.SolidTile(x,
 /// y - 1) && num > 8`); the sprite is the tile's own 16x16 frame at
 /// `(x*16, y*16 - num) + drawOffset`, tinted `Lighting.GetColor(x, y)`,
-/// no rotation/flip/scale.
+/// no rotation/flip/scale. Painted tiles resolve the paint system's
+/// recoloured sheet through `GetTileDrawTexture` (`TileDrawing.cs:1454-1478`,
+/// `:1500-1511`); the port's shader recolours the plain sheet from the
+/// instance paint channel (`tile.paint()`).
 ///
 /// WIRED (W4-g12 render-sweep-2): the LIVE record path calls it per
-/// visible liquid cell — [`draw_liquids`] (`LiquidRenderer.cs:664`) and
-/// [`draw_shimmer`] (`:707`) — and pushes it AFTER that pass's water/shimmer
+/// visible liquid cell — [`draw_liquids`] (`LiquidRenderer.cs:672`) and
+/// [`draw_shimmer`] (`:715`) — and pushes it AFTER that pass's water/shimmer
 /// quads, because the C# writes it to `Main.spriteBatch`, which flushes
 /// after the liquid `tileBatch`; the tile pass skips wet pads
-/// (`TileDrawing.cs:872-875`, the tiles.rs twin), so this redraw is their
-/// ONLY sprite. The retro `oldDrawWater` sprite pass (`Main.cs:57667`)
+/// (`TileDrawing.cs:880-883`, the tiles.rs twin), so this redraw is their
+/// ONLY sprite. The retro `oldDrawWater` sprite pass (`Main.cs:59163`)
 /// stays unported (g13 owns its dust feeds).
 /// `draw_offset` is the C#'s `-screenPosition + offScreenRange` vector —
 /// the port's world-pixel equivalent is `Vec2::ZERO` (the GPU transform
-/// applies). The tint is `Lighting.GetColor(x, y)` (`Main.cs:57549`)
+/// applies). The tint is `Lighting.GetColor(x, y)` (`Main.cs:59159`)
 /// through the callers' `style.shade` mode-shader stand-in (the
 /// shroom-cap convention — raw GetColor in Color/White, the mode ramp
 /// in Trippy/Retro); `atlas` resolves the frame through
@@ -416,20 +457,18 @@ pub(crate) fn draw_tile_in_water(
     x: i32,
     y: i32,
 ) -> u32 {
-    // `:57538`: active AND type 518 — nothing else redraws.
+    // `:59147`: active AND type 518 — nothing else redraws.
     let Some(tile) = world.tile(x, y) else {
         return 0;
     };
     if !tile.active() || tile.kind != 518 {
         return 0;
     }
-    // `:57542-57546`: the integer lift + the solid-ceiling clamp.
-    let mut num = tile.liquid as i32 / 16 - 3;
-    if solid_tile_probe(world, x, y - 1) && num > 8 {
-        num = 8;
-    }
-    // `:57547-57548`: the tile's own frame (`GetTileDrawTexture` — the
-    // 518 sheet has no paint/style variants, the plain frame is exact).
+    // `:59157-59158`: the tile's own frame through `GetTileDrawTexture`
+    // (`TileDrawing.cs:1454-1478`): a painted 518 has `tile.color() != 0`, so
+    // the C# looks up the paint system's recoloured sheet (`:1500-1511`). The
+    // port keeps the plain sheet's UV and lets the shader recolour from the
+    // instance paint channel.
     let Some(tf) = lookups.rect_uv(
         atlas,
         518,
@@ -440,15 +479,16 @@ pub(crate) fn draw_tile_in_water(
     ) else {
         return 0;
     };
-    // `:57549`.
-    r.push_sprite(
-        [
-            x as f32 * TILE_PX + draw_offset[0],
-            y as f32 * TILE_PX - num as f32 + draw_offset[1],
-        ],
+    // `:59151-59156`: the integer lift + the solid-ceiling clamp; `:59159`:
+    // the anchor is `(x*16, y*16 - num)`.
+    let pos = submerged_pad_anchor(world, x, y, tile.liquid);
+    r.push_sprite_paint(
+        [pos[0] + draw_offset[0], pos[1] + draw_offset[1]],
         [16.0, 16.0],
         tf.uv,
         [tint[0], tint[1], tint[2], 1.0],
+        0.0,
+        tile.paint(),
     );
     1
 }
@@ -499,11 +539,11 @@ fn push_split(
     quads
 }
 
-/// `LiquidRenderer.GetShimmerFrame` (`LiquidRenderer.cs:782-792`): the sparkle
+/// `LiquidRenderer.GetShimmerFrame` (`LiquidRenderer.cs:792-802`): the sparkle
 /// strip's frame for a cell, a 16-frame cycle along the same diagonal wave.
 /// The phase `(wx + wy/6)/10` is computed in f32, then `timeForVisualEffects /
-/// 360.0` is subtracted in DOUBLE (:786); the `!top` offset adds the f32 sum
-/// `(wx + wy)` cast to double (:789). The old all-f32 phase drifted the frame
+/// 360.0` is subtracted in DOUBLE (:796); the `!top` offset adds the f32 sum
+/// `(wx + wy)` cast to double (:799). The old all-f32 phase drifted the frame
 /// index at large tick counts (W4-g76, mirroring the W4-d66 palette split).
 fn shimmer_frame(x: i32, y: i32, top: bool, tve: f32) -> i32 {
     let wx = x as f32 + 0.5;
@@ -515,9 +555,9 @@ fn shimmer_frame(x: i32, y: i32, top: bool, tve: f32) -> i32 {
     ((num as i32) % 16 + 16) % 16
 }
 
-/// `LiquidRenderer.GetShimmerGlitterOpacity` (`LiquidRenderer.cs:766-773`).
+/// `LiquidRenderer.GetShimmerGlitterOpacity` (`LiquidRenderer.cs:774-783`).
 /// The inner sine is `Math.Sin((double)((float)SimpleWhiteNoise / 10f) +
-/// timeForVisualEffects / 180.0)` (:772): the noise is narrowed to f32 and
+/// timeForVisualEffects / 180.0)` (:781): the noise is narrowed to f32 and
 /// divided by 10 in f32, THEN widened to double for the `+ tve/180` add and the
 /// double sin. The old all-f32 add lost the `tve/180` term entirely once the
 /// noise/10 magnitude exceeded the f32 ULP (the sparkle froze in time).
@@ -531,7 +571,7 @@ fn glitter_opacity(top: bool, x: i32, y: i32, tve: f32) -> f32 {
     remap(remap(wave, -0.5, 1.0, 0.0, 0.35) * inner, 0.0, 0.5, 0.0, 1.0)
 }
 
-/// `LiquidRenderer.GetShimmerWave` (`LiquidRenderer.cs:754-757`): the position
+/// `LiquidRenderer.GetShimmerWave` (`LiquidRenderer.cs:762-765`): the position
 /// `(x + y/6)/10` is f32, the `timeForVisualEffects / 360.0` subtraction, the
 /// `* 6.2831854820251465` and the sin are DOUBLE before the f32 narrowing
 /// (W4-g76 — same split W4-d66 landed on the palette-side base colour).
@@ -540,7 +580,7 @@ fn shimmer_wave(x: f32, y: f32, tve: f32) -> f32 {
     ((pos as f64 - tve as f64 / 360.0) * 6.2831854820251465).sin() as f32
 }
 
-/// `LiquidRenderer.GetShimmerGlitterColor`'s hue (`LiquidRenderer.cs:761`):
+/// `LiquidRenderer.GetShimmerGlitterColor`'s hue (`LiquidRenderer.cs:769`):
 /// `(float)(((double)(x + y/6f) + timeForVisualEffects / 30.0) / 6.0) % 1f` —
 /// the `x + y/6` sum is f32, widened to double for `+ tve/30` and `/6`, narrowed
 /// back to f32, and only THEN taken `% 1f` (the modulo is f32, not double).
@@ -549,7 +589,7 @@ fn shimmer_glitter_hue(x: f32, y: f32, tve: f32) -> f32 {
     (((sum as f64 + tve as f64 / 30.0) / 6.0) as f32) % 1.0
 }
 
-/// `DrawShimmer`'s base-quad opacity (`LiquidRenderer.cs:700-702`):
+/// `DrawShimmer`'s base-quad opacity (`LiquidRenderer.cs:708-710`):
 /// `val = Math.Min(1f, Opacity * (isBackgroundDraw ? 1f : 0.75f))`. The sparkle
 /// overlay (:715) instead multiplies by the RAW `Opacity`, not this clamped
 /// `val` — see [`draw_shimmer`].
@@ -557,7 +597,7 @@ fn shimmer_base_val(opacity: f32, background: bool) -> f32 {
     (opacity * if background { 1.0 } else { 0.75 }).min(1.0)
 }
 
-/// `LiquidRenderer.SimpleWhiteNoise` (`LiquidRenderer.cs:775-780`).
+/// `LiquidRenderer.SimpleWhiteNoise` (`LiquidRenderer.cs:785-790`).
 fn simple_white_noise(x: u32, y: u32) -> u32 {
     let x = 36469u32.wrapping_mul(x & 0xFFFF).wrapping_add(x >> 16);
     let y = 18012u32.wrapping_mul(y & 0xFFFF).wrapping_add(y >> 16);
@@ -573,7 +613,7 @@ fn remap(value: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32) -> 
 /// The WaterDistortion mask input (M1.4-BG-18 phase 4): one world-pixel rect per
 /// visible liquid record, exactly the extent [`draw_liquids`]/[`draw_shimmer`]
 /// emit (`tile * 16 + offset`, `src_w x src_h`). Vanilla renders the same liquid
-/// layer into `Main.waterTarget` (`Main.cs:56723-56734`) and the distortion pass
+/// layer into `Main.waterTarget` (`Main.cs:58980-58995`) and the distortion pass
 /// reads its coverage; every liquid type counts (`RenderWater` draws water, lava,
 /// honey and shimmer into the one target). `tr-render`'s `WaterMask` rasterises
 /// the rects.
@@ -593,7 +633,7 @@ pub(crate) fn water_mask_rects(draws: &[tr_core::liquid_draw::LiquidDraw]) -> Ve
 }
 
 /// `TileDrawing.DrawTile_LiquidBehindTile`'s refusal gate
-/// (`TileDrawing.cs:3858`): `!active() || inActive() || tileSolidTop[type]`
+/// (`TileDrawing.cs:3890`): `!active() || inActive() || tileSolidTop[type]`
 /// — plus the port's solidity bail (`!tileSolid[type]`) and the
 /// `BlocksWaterDrawingBehindSelf && slope() == 0` arm. W4-g80: the
 /// `tileCache.inActive()` term was MISSING — an actuated block stands in
@@ -601,12 +641,12 @@ pub(crate) fn water_mask_rects(draws: &[tr_core::liquid_draw::LiquidDraw]) -> Ve
 /// before the neighbour-liquid scan). The C#'s half-brick +
 /// `waterfallManager.CheckForWaterfall` clause is the other refusal arm: it
 /// lives in [`liquid_behind_spout_refused`] (below) and is called from
-/// `draw_tile_liquid_behind` before the neighbour-liquid scan (liquids.rs:811),
+/// `draw_tile_liquid_behind` before the neighbour-liquid scan (liquids.rs:882),
 /// so it is ported, not a deviation. `DebugOptions.hideWater`
-/// (`TileDrawing.cs:3858`) is the `debug_options::hide_water()` gate below;
+/// (`TileDrawing.cs:3890`) is the `debug_options::hide_water()` gate below;
 /// `TR_NO_LIQBEHIND` is the port-only A/B pin.
 fn liquid_behind_refused(tile: &tr_core::tile::Tile, blocks_behind: bool) -> bool {
-    // `TileDrawing.cs:3858` verbatim terms the port carries.
+    // `TileDrawing.cs:3890` verbatim terms the port carries.
     if !tile.active()
         || tile.inactive()
         || !td::TILE_SOLID.has(tile.kind)
@@ -618,13 +658,13 @@ fn liquid_behind_refused(tile: &tr_core::tile::Tile, blocks_behind: bool) -> boo
 }
 
 /// `WaterfallManager.DrawWaterfall(int waterfallType, ...)`'s type-25 arm
-/// (`WaterfallManager.cs:969-985`): a shimmer FALL quad draws twice — the base
-/// with `SetShimmerVertexColors` (`LiquidRenderer.cs:738-752`: white × opacity
+/// (`WaterfallManager.cs:971-987`): a shimmer FALL quad draws twice — the base
+/// with `SetShimmerVertexColors` (`LiquidRenderer.cs:746-760`: white × opacity
 /// × `GetShimmerBaseColor` per corner — the `GetCornerColors` result is
 /// DISCARDED, so the fall is self-luminous like the liquid surface) and the
 /// sparkle at `sourceRect.Y += 42` with `SetShimmerVertexColors_Sparkle(top:
-/// true)` (`:725-736`): `GetShimmerGlitterColor` per corner × opacity, and
-/// `top: true` pins the glitter opacity at 0.5 (`:768-770`). The glitter
+/// true)` (`:733-744`): `GetShimmerGlitterColor` per corner × opacity, and
+/// `top: true` pins the glitter opacity at 0.5 (`:776-779`). The glitter
 /// colour carries alpha 0 (`LiquidRenderer.cs:770`), i.e. a pure additive
 /// term: the sparkle pushes the raw rgb with a zero quad alpha (see
 /// [`draw_shimmer`], `a16-lq1-2`). Distinct from the g76 liquid-
@@ -652,7 +692,7 @@ pub(crate) fn draw_shimmer_fall(
         [b[0] * d.opacity, b[1] * d.opacity, b[2] * d.opacity]
     });
     let mut quads = push_waterfall_split(r, uv, d, &base, d.opacity);
-    // The sparkle strip: `sourceRect.Y += 42` (`WaterfallManager.cs:977`).
+    // The sparkle strip: `sourceRect.Y += 42` (`WaterfallManager.cs:979`).
     let mut spark_src = d.source;
     spark_src[1] += 42;
     let Some(suv) = lookups.waterfall_uv(d.texture as usize, spark_src) else {
@@ -661,7 +701,7 @@ pub(crate) fn draw_shimmer_fall(
     // `GetShimmerGlitterColor(top: true, cx, cy)` × opacity: the glitter
     // opacity is the flat 0.5 of the `top` arm, and the hue rides the same
     // diagonal as the liquid surface — the `x + y/6` sum is f32, widened to
-    // double for `+ tve/30` and `/6` (`LiquidRenderer.cs:761`), so it uses the
+    // double for `+ tve/30` and `/6` (`LiquidRenderer.cs:769`), so it uses the
     // surface path's helper rather than an all-f32 add.
     let glitter: [[f32; 3]; 4] = corners.map(|[cx, cy]| {
         let g = tr_core::tile_light::hsl_to_rgb(
@@ -722,15 +762,15 @@ fn push_waterfall_split(
     quads
 }
 
-/// `TileDrawing.cs:3858`'s half-brick spout clause (W4-g75 retire-contract
+/// `TileDrawing.cs:3890`'s half-brick spout clause (W4-g75 retire-contract
 /// `a3093a66f`, folded): `tileCache.halfBrick() && (num3 > 160 || num > 160)
 /// && Main.instance.waterfallManager.CheckForWaterfall(tileX, tileY)` — a
 /// half-brick that spouts a waterfall suppresses its OWN behind-water mask
 /// so the fall reads clean. `num3`/`num` are the LEFT/RIGHT neighbours'
-/// liquid with the type-379 (bubble) exclusion (`:3835-3844`). The
+/// liquid with the type-379 (bubble) exclusion (`:3866-3877`). The
 /// `inActive()` half of the same refusal line is owned by the g80 actuator
 /// lane (`liquid_behind_refused`, af6cd44f); the two halves compose by OR
-/// (`draw_tile_liquid_behind` calls both, liquids.rs:792/:811).
+/// (`draw_tile_liquid_behind` calls both, liquids.rs:863/:882).
 fn liquid_behind_spout_refused(
     tile: &tr_core::tile::Tile,
     left: &tr_core::tile::Tile,
@@ -739,7 +779,7 @@ fn liquid_behind_spout_refused(
     tx: i32,
     ty: i32,
 ) -> bool {
-    // `num3` (`:3843`) / `num` (`:3837`): a 379 neighbour contributes 0.
+    // `num3` (`:3875`) / `num` (`:3869`): a 379 neighbour contributes 0.
     let num3 = if left.kind != 379 { left.liquid as i32 } else { 0 };
     let num = if right.kind != 379 { right.liquid as i32 } else { 0 };
     tile.half_brick() && (num3 > 160 || num > 160) && waterfall.check_for_waterfall(tx, ty)
@@ -752,6 +792,37 @@ fn bilerp_scalar(c: [f32; 4], u: f32, v: f32) -> f32 {
     let top = c[0] + (c[1] - c[0]) * u;
     let bottom = c[2] + (c[3] - c[2]) * u;
     top + (bottom - top) * v
+}
+
+/// `DrawPartialLiquid`'s `liquidSize.X += 18 * (num - 1)` (`TileDrawing.cs:4544`):
+/// the 18-px frame stride advance applied on every slope-texture draw. The C#
+/// passes one `ref liquidSize` to both the cross-fade (`:4165`) and the main
+/// (`:4181`) draw, so the second slope pass sees the doubled `X`.
+fn advance_slope_sx(sx: &mut i32, slope: u8) -> i32 {
+    *sx += 18 * (slope.clamp(1, 4) as i32 - 1);
+    *sx
+}
+
+/// UV of a `LiquidSlope_*` frame column at the accumulated `sx`:
+/// `DrawPartialLiquid` (`TileDrawing.cs:4531-4560`) advances
+/// `liquidSize.X += 18 * (num - 1)` (`:4544`) on every slope-texture draw,
+/// and the C# passes the same `ref liquidSize` to the cross-fade (`:4165`)
+/// and main (`:4181`) draws. Same sheet-bottom crop as
+/// [`assets::Lookups::liquid_slope_uv`] (`a19-assets-uv-3`).
+fn slope_uv_at(
+    lookups: &assets::Lookups,
+    tex: usize,
+    slope: u8,
+    sx: i32,
+    sy: i32,
+    h: u32,
+) -> Option<[f32; 4]> {
+    let rect = lookups.liquid_slopes.get(tex)?.as_ref()?;
+    if slope == 0 {
+        return None;
+    }
+    let h = h.min(16u32.saturating_sub(sy.max(0) as u32)).max(1);
+    Some(crate::assets::uv_rect(rect, lookups.atlas_size, sx, sy, 16, h))
 }
 
 /// `TileDrawing.DrawTile_LiquidBehindTile`: a block that stands in liquid gets the
@@ -770,20 +841,20 @@ pub(crate) fn draw_tile_liquid_behind(
     tile: &tr_core::tile::Tile,
     water_style: usize,
     waterfall: &tr_core::waterfall::WaterfallManager,
-    // `Main.liquidAlpha` (`Main.cs:1103`) for the water cross-fade
-    // (`TileDrawing.cs:4126-4148`).
+    // `Main.liquidAlpha` (`Main.cs:1202`) for the water cross-fade
+    // (`TileDrawing.cs:4158-4176`).
     liquid_alpha: &[f32; 15],
-    // `Main.player[Main.myPlayer].lavaOpacity` (`TileDrawing.cs:4087`).
+    // `Main.player[Main.myPlayer].lavaOpacity` (`TileDrawing.cs:4119`).
     lava_opacity: f32,
     // The C# `DrawTile_LiquidBehindTile(solidLayer, ...)` argument. It feeds
-    // both the shimmer tint's `0.75` factor (`:4147`) and the
-    // `DrawPartialLiquid(!solidLayer, ...)` slope-texture gate (`:4133`,
-    // `:4149` — `behindBlocks`).
+    // both the shimmer tint's `0.75` factor (`:4179`) and the
+    // `DrawPartialLiquid(!solidLayer, ...)` slope-texture gate (`:4165`,
+    // `:4181` — `behindBlocks`).
     solid_layer: bool,
 ) -> u32 {
-    // `BlocksWaterDrawingBehindSelf` (`TileID.cs:593`): chests and friends never
+    // `BlocksWaterDrawingBehindSelf` (`TileID.cs:361`): chests and friends never
     // draw water behind themselves. The list also selects the plain-vs-slope
-    // liquid texture in `DrawPartialLiquid` (`TileDrawing.cs:4494`).
+    // liquid texture in `DrawPartialLiquid` (`TileDrawing.cs:4533-4544`).
     const BLOCKS_WATER_BEHIND: [u16; 5] = [54, 541, 328, 459, 470];
     if crate::env::no_liqbehind() || crate::debug_options::hide_water() {
         return 0;
@@ -793,7 +864,7 @@ pub(crate) fn draw_tile_liquid_behind(
         return 0;
     }
     let slope = tile.slope();
-    // `TileDrawing.cs:3835-3856`: a 379 (bubble) neighbour contributes no
+    // `TileDrawing.cs:3866-3889`: a 379 (bubble) neighbour contributes no
     // liquid and no liquid type to the mask scan.
     let neighbor = |dx: i32, dy: i32| {
         let t = world.tile(tx + dx, ty + dy).copied().unwrap_or_default();
@@ -805,7 +876,7 @@ pub(crate) fn draw_tile_liquid_behind(
     };
     let right = neighbor(1, 0);
     let left = neighbor(-1, 0);
-    // `TileDrawing.cs:3858`'s spout clause (before the neighbour-liquid scan,
+    // `TileDrawing.cs:3890`'s spout clause (before the neighbour-liquid scan,
     // as in C#): a spouting half-brick refuses its own behind-water mask.
     // (W4-g75 retire-contract `a3093a66f`, folded.)
     if liquid_behind_spout_refused(tile, &left, &right, waterfall, tx, ty) {
@@ -814,19 +885,19 @@ pub(crate) fn draw_tile_liquid_behind(
     let above = neighbor(0, -1);
     let below = neighbor(0, 1);
     let mut level = 0i32;
-    // `num10` (`TileDrawing.cs:3868`): set only by the non-water contributors;
+    // `num10` (`TileDrawing.cs:3900`): set only by the non-water contributors;
     // water sets `flag6` and leaves the style alone. `None` falls back to
-    // `Main.waterStyle` (`:4020-4023`).
+    // `Main.waterStyle` (`:4052-4055`).
     let mut tex_style: Option<usize> = None;
     let mut flag_self = false;
     let mut flag_left = false;
     let mut flag_right = false;
     let mut flag_above = false;
     let mut flag_below = false;
-    // `flag6` (`TileDrawing.cs:3869`): any contributor is water. Only then is
-    // the `liquidAlpha` cross-fade armed (`:4127-4138`).
+    // `flag6` (`TileDrawing.cs:3901`): any contributor is water. Only then is
+    // the `liquidAlpha` cross-fade armed (`:4158-4170`).
     let mut flag_water = false;
-    // `TileDrawing.cs:3872-3875`: a 379 cell holding liquid never draws the
+    // `TileDrawing.cs:3904-3907`: a 379 cell holding liquid never draws the
     // behind mask.
     if tile.kind == 379 && tile.liquid > 0 {
         return 0;
@@ -836,7 +907,7 @@ pub(crate) fn draw_tile_liquid_behind(
         None => flag_water = true,
     };
     if tile.kind == 546 && tile.liquid > 0 {
-        // `TileDrawing.cs:3876-3898`: the full-cell 546 arm claims the cell
+        // `TileDrawing.cs:3908-3930`: the full-cell 546 arm claims the cell
         // and all four sides except `flag3` (above).
         flag_self = true;
         flag_below = true;
@@ -895,9 +966,9 @@ pub(crate) fn draw_tile_liquid_behind(
         px = tx as f32 * TILE_PX;
         py = ty as f32 * TILE_PX;
         src_x = 0;
-        // `TileDrawing.cs:4025-4026`: the non-partial rect always starts at
+        // `TileDrawing.cs:4058`: the non-partial rect always starts at
         // `(0, 4, 16, 16)`; a slope mask is selected by the UV function, not
-        // by a Y shift (`DrawPartialLiquid`, `:4504-4518`).
+        // by a Y shift (`DrawPartialLiquid`, `:4531-4560`).
         src_y = 4;
         src_w = 16;
         src_h = 16;
@@ -947,14 +1018,14 @@ pub(crate) fn draw_tile_liquid_behind(
         };
         px = x;
     }
-    // `num15` (`TileDrawing.cs:4083-4104`): 0.5 base, lava follows the
+    // `num15` (`TileDrawing.cs:4115-4148`): 0.5 base, lava follows the
     // player's `lavaOpacity`, honey is pulled to at least 1 (so the
     // underground honey mask stays opaque, NOT 0.5). The surface/wall
     // override is gated exactly as the source.
     let mut opacity = 0.5f32;
     match tex {
-        1 => opacity = lava_opacity,          // `:4086-4088`
-        11 => opacity = (opacity * 1.7).max(1.0), // `:4089-4091`
+        1 => opacity = lava_opacity,          // `:4118-4120`
+        11 => opacity = (opacity * 1.7).max(1.0), // `:4121-4123`
         _ => {}
     }
     if (tex != 1 || lava_opacity >= 1.0)
@@ -967,7 +1038,7 @@ pub(crate) fn draw_tile_liquid_behind(
             opacity = 0.6;
         }
     }
-    // `:4105-4108`: a half-brick under liquid with a wall behind zeroes the
+    // `:4137-4140`: a half-brick under liquid with a wall behind zeroes the
     // whole mask.
     if tile.half_brick() && above.liquid > 0 && tile.wall > 0 {
         opacity = 0.0;
@@ -985,14 +1056,14 @@ pub(crate) fn draw_tile_liquid_behind(
     if (opacity <= 0.0 && tex != 14) || src_w == 0 || src_h == 0 {
         return 0;
     }
-    // `Lighting.GetCornerColors` (`TileDrawing.cs:4024`).
+    // `Lighting.GetCornerColors` (`TileDrawing.cs:4056`).
     let mut corners = light.corner4(tx, ty);
     // Per-corner alpha: XNA's `Color * 0f` zeroes the WHOLE vertex
     // (`TileDrawing.cs:4155-4156`), including A, so a zeroed top vertex fades
     // the mask out instead of darkening it under the premultiplied blend
     // (`a16-lq1-3`).
     let mut corner_a = [1.0f32; 4];
-    // `:4121-4125`: the half-brick under surface liquid zeroes only the two
+    // `:4153-4157`: the half-brick under surface liquid zeroes only the two
     // TOP vertices when the cell is below the world surface (the whole-quad
     // zero above is the separate wall clause).
     if tile.half_brick() && above.liquid > 0 && ty as f64 > world.world_surface {
@@ -1003,18 +1074,26 @@ pub(crate) fn draw_tile_liquid_behind(
     }
     let xs = [0u32, src_w / 3, src_w * 2 / 3, src_w];
     let ys = [0u32, src_h / 3, src_h * 2 / 3, src_h];
+    // `DrawPartialLiquid` mutates its `ref liquidSize` on every slope-texture
+    // draw: `liquidSize.X += 18 * (num - 1)` (`TileDrawing.cs:4544`). The C#
+    // passes the same `liquidSize` to the cross-fade draw (`:4165`) and the
+    // main draw (`:4181`), so a faded sloped tile's second slope pass samples
+    // the next 18-px frame column.
+    let mut liquid_size_x = src_x;
     // One `DrawPartialLiquid` draw of `tex`: the same geometry and corners,
     // reused for the cross-fade pass and the main quad. `shade = false` is
     // the shimmer palette path (the C# writes the colours directly).
-    let mut push_pass = |tex: usize, corners: &[[f32; 3]; 4], alpha: f32, shade: bool| -> u32 {
-        // `DrawPartialLiquid` (`TileDrawing.cs:4493-4503`) draws the plain
-        // `Liquid_*` texture when `flag || num == 0`, where `flag =
-        // behindBlocks && !BlocksWaterDrawingBehindSelf` and the caller
-        // passes `behindBlocks = !solidLayer`. So a slope uses LiquidSlope
-        // whenever `solid_layer || blocks_behind`.
-        let uv = if slope != 0 && (solid_layer || blocks_behind) {
-            lookups.liquid_slope_uv(tex, slope, src_y, src_h)
-        } else {
+    let mut push_pass =
+        |tex: usize, corners: &[[f32; 3]; 4], corner_a: [f32; 4], alpha: f32, shade: bool| -> u32 {
+            // `DrawPartialLiquid` (`TileDrawing.cs:4531-4543`) draws the plain
+            // `Liquid_*` texture when `flag || num == 0`, where `flag =
+            // behindBlocks && !BlocksWaterDrawingBehindSelf` and the caller
+            // passes `behindBlocks = !solidLayer`. So a slope uses LiquidSlope
+            // whenever `solid_layer || blocks_behind`.
+            let uv = if slope != 0 && (solid_layer || blocks_behind) {
+                let sx = advance_slope_sx(&mut liquid_size_x, slope);
+                slope_uv_at(lookups, tex, slope, sx, src_y, src_h)
+            } else {
             // `DrawPartialLiquid` asks for `liquidSize = (src_x, src_y, w, h)`
             // 1:1. The `Liquid_0..13` sheets are 16 rows tall, so a full-height
             // mask (`src_y = 4, src_h = 16`) would sample rows 4..20; XNA's
@@ -1064,12 +1143,7 @@ pub(crate) fn draw_tile_liquid_behind(
                         src_w as f32,
                         src_h as f32,
                     ),
-                    [
-                        tint[0].min(1.0) * a,
-                        tint[1].min(1.0) * a,
-                        tint[2].min(1.0) * a,
-                        a,
-                    ],
+                    pass_vertex_color(tint, a),
                 );
                 quads += 1;
             }
@@ -1077,19 +1151,19 @@ pub(crate) fn draw_tile_liquid_behind(
         quads
     };
     let mut quads = 0;
-    // `:4126-4138`: the water cross-fade — the first OTHER water style with a
+    // `:4158-4170`: the water cross-fade — the first OTHER water style with a
     // non-zero `liquidAlpha` draws the mask once first.
     let mut fading = false;
     if flag_water {
         for i in 0..15 {
             if is_liquid_style_water(i) && liquid_alpha[i] > 0.0 && i != tex {
-                quads += push_pass(i, &corners, opacity, true);
+                quads += push_pass(i, &corners, corner_a, opacity, true);
                 fading = true;
                 break;
             }
         }
     }
-    // `:4145-4148`: `SetShimmerVertexColors` replaces the lightmap tint with
+    // `:4177-4180`: `SetShimmerVertexColors` replaces the lightmap tint with
     // the self-luminous base palette (white × `solidLayer?0.75:1` ×
     // `GetShimmerBaseColor` per corner). The override runs AFTER the water
     // cross-fade pass, which uses the lightmap corners.
@@ -1097,25 +1171,24 @@ pub(crate) fn draw_tile_liquid_behind(
     if tex == 14 {
         let val = if solid_layer { 0.75 } else { 1.0 };
         let tve = ((anim_time as f64 * 60.0) % 216000.0) as f32;
-        corners = [
-            [tx, ty],
-            [tx + 1, ty],
-            [tx, ty + 1],
-            [tx + 1, ty + 1],
-        ]
-        .map(|[cx, cy]| {
-            let b = tr_core::tile_light::shimmer_base_color(cx, cy, tve);
-            [b[0] * val, b[1] * val, b[2] * val]
-        });
+        // `SetShimmerVertexColors` (`LiquidRenderer.cs:746-760`): White × `val`
+        // then × `GetShimmerBaseColor` per corner gives vertex RGB = base ×
+        // `val` and A = `val`. The overwrite also discards the half-brick
+        // top-vertex zeroing above, so all four corners stay lit
+        // (`a16-lq1-3` covers only the cross-fade / non-shimmer passes). The
+        // base rides `alpha = val` un-premultiplied: `push_pass` multiplies
+        // rgb by `a`, yielding base × `val`, not × `val²`.
+        corners = shimmer_vertex_corners(tx, ty, tve);
+        corner_a = [1.0; 4];
         shimmer_alpha = Some(val);
     }
-    // `:4139-4149`: the main quad. `num16 = flag7 ? liquidAlpha[num10] : 1`;
+    // `:4171-4181`: the main quad. `num16 = flag7 ? liquidAlpha[num10] : 1`;
     // shimmer replaces the tint and ignores the cross-fade multiplier.
     let alpha = match shimmer_alpha {
         Some(val) => val,
         None => opacity * if fading { liquid_alpha[tex] } else { 1.0 },
     };
-    quads += push_pass(tex, &corners, alpha, shimmer_alpha.is_none());
+    quads += push_pass(tex, &corners, corner_a, alpha, shimmer_alpha.is_none());
     quads
 }
 
@@ -1124,9 +1197,11 @@ mod tests {
     use super::*;
     use tr_core::liquid_draw::LiquidDraw;
 
-    /// W4-g12 doc-sweep: `DrawTileInWater`'s lift maths
-    /// (`Main.cs:57542-57546`): `liquid/16 - 3` integer, clamped to 8
-    /// ONLY under a solid ceiling and ONLY when above 8.
+    /// W4-g12 doc-sweep (F484 c2137): `DrawTileInWater`'s lift maths
+    /// (`Main.cs:59151-59156`): `liquid/16 - 3` integer, clamped to 8 ONLY
+    /// under a solid ceiling and ONLY when above 8. Drives the production
+    /// [`submerged_pad_anchor`] (the anchor y encodes `y*16 - num`, so it
+    /// pins both the lift and the anchor).
     #[test]
     fn w4_g12_the_submerged_lift_is_the_byte_divide_with_the_ceiling_clamp() {
         let mut w = World::new("t".into(), 64, 64);
@@ -1136,40 +1211,38 @@ mod tests {
             w.tiles[i].liquid = liquid;
             w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
         };
-        // The pad cell: liquid 255 -> 255/16 - 3 = 15 - 3 = 12.
+        // The pad cell: liquid 255 -> 255/16 - 3 = 15 - 3 = 12 -> y = 160 - 12.
         put(&mut w, 10, 10, 518, 255);
-        let lift = |w: &World| -> i32 {
+        let anchor = |w: &World| -> [f32; 2] {
             let liquid = w.tile(10, 10).unwrap().liquid;
-            let mut num = liquid as i32 / 16 - 3;
-            if super::solid_tile_probe(w, 10, 9) && num > 8 {
-                num = 8;
-            }
-            num
+            submerged_pad_anchor(w, 10, 10, liquid)
         };
-        // No ceiling: the raw 12 stands.
-        assert_eq!(lift(&w), 12);
-        // A solid stone ceiling clamps to 8.
+        // No ceiling: the raw 12 stands (anchor y = 10*16 - 12 = 148).
+        assert_eq!(anchor(&w), [160.0, 148.0]);
+        // A solid stone ceiling clamps to 8 (anchor y = 160 - 8 = 152).
         put(&mut w, 10, 9, 1, 0);
-        assert_eq!(lift(&w), 8);
+        assert_eq!(anchor(&w), [160.0, 152.0]);
         // A platform ceiling (solidTop) does NOT clamp.
         let i = w.index(10, 9);
         w.tiles[i].kind = 19;
-        assert_eq!(lift(&w), 12);
+        assert_eq!(anchor(&w), [160.0, 148.0]);
         // A shallow pad under the ceiling: 128/16 - 3 = 5, below the
-        // clamp threshold — the clamp never lowers.
+        // clamp threshold — the clamp never lowers (anchor y = 160 - 5 = 155).
         w.tiles[i].kind = 1;
         let j = w.index(10, 10);
         w.tiles[j].liquid = 128;
-        assert_eq!(lift(&w), 5);
+        assert_eq!(anchor(&w), [160.0, 155.0]);
         // An actuated ceiling is not solid (nactive).
         w.tiles[i].flags |= tr_core::tile::FLAG_INACTIVE;
         w.tiles[j].liquid = 255;
-        assert_eq!(lift(&w), 12);
+        assert_eq!(anchor(&w), [160.0, 148.0]);
     }
 
-    /// W4-g12 doc-sweep: the redraw gate (`Main.cs:57538`) — only an
-    /// ACTIVE type-518 cell redraws; the source scan pins the anchor
-    /// (`y*16 - num`), the 16x16 frame and the no-flip/no-rot draw.
+    /// W4-g12 doc-sweep (F484 c2134): the redraw gate (`Main.cs:59147`) —
+    /// only an ACTIVE type-518 cell redraws; the source scan pins the anchor
+    /// (`y*16 - num`), the 16x16 frame, the no-flip/no-rot draw and the
+    /// paint-capable push (`GetTileDrawTexture`'s `PaintColor != 0` path,
+    /// `TileDrawing.cs:1454-1478`, `:1500-1511`).
     #[test]
     fn w4_g12_the_redraw_gate_and_anchor_match_the_csharp() {
         let src = include_str!("liquids.rs");
@@ -1177,16 +1250,24 @@ mod tests {
         let body = &body[..body.find("/// Pushes one record's quad").expect("the quad fn")];
         assert!(body.contains("tile.kind != 518"), "the type gate");
         assert!(body.contains("!tile.active()"), "the active gate");
-        assert!(body.contains("/ 16 - 3"), "the integer lift");
-        assert!(body.contains("num > 8"), "the clamp threshold");
-        assert!(body.contains("- num as f32"), "the y anchor lifts by num");
         assert!(body.contains("[16.0, 16.0]"), "the 16x16 frame");
+        assert!(body.contains("push_sprite_paint("), "painted-sheet push");
+        assert!(body.contains("tile.paint()"), "reads tile.color()");
+        assert!(
+            body.contains("submerged_pad_anchor(world, x, y, tile.liquid)"),
+            "draw_tile_in_water drives the production anchor"
+        );
+        let geom = &src[src.find("fn submerged_pad_anchor(").unwrap()..];
+        let geom = &geom[..geom.find("\n}").expect("the helper end")];
+        assert!(geom.contains("/ 16 - 3"), "the integer lift");
+        assert!(geom.contains("num > 8"), "the clamp threshold");
+        assert!(geom.contains("- num as f32"), "the y anchor lifts by num");
     }
 
     /// W4-g12 render-sweep-2: the LIVE path issues the pad redraw once per
     /// visible cell AFTER every water/shimmer batch has been pushed
     /// (`Main.DrawTileInWater` rides `Main.spriteBatch`, which the C# flushes
-    /// after the liquid `tileBatch`, `LiquidRenderer.cs:664`/`:707`). Source
+    /// after the liquid `tileBatch`, `LiquidRenderer.cs:672`/`:715`). Source
     /// scan pins the single call site in `draw_waters` and its order.
     #[test]
     fn w4_g12_sweep2_the_record_path_calls_the_pad_redraw_after_the_quads() {
@@ -1197,21 +1278,21 @@ mod tests {
         let shimmer = waters.find("draw_shimmer(").expect("the shimmer pass");
         assert!(
             call > shimmer,
-            "the :664/:707 pad redraw flushes after the liquid batches"
+            "the :672/:715 pad redraw flushes after the liquid batches"
         );
-        assert!(waters[..call].contains("LiquidRenderer.cs:664"), "citation");
-        assert!(waters[..call].contains(":707"), "citation");
-        // The cell light (`Main.cs:57549`'s GetColor) goes through the port's
+        assert!(waters[..call].contains("LiquidRenderer.cs:672"), "citation");
+        assert!(waters[..call].contains(":715"), "citation");
+        // The cell light (`Main.cs:59159`'s GetColor) goes through the port's
         // `style.shade` stand-in, with the zero world-pixel draw offset.
         assert!(waters.contains("style.shade(light.get(d.x, d.y)"));
         assert!(waters.contains("[0.0, 0.0]"));
     }
 
     /// W4-g12 render-sweep-2: the tile pass's twin of `DrawSingleTile`'s
-    /// wet-pad early return (`TileDrawing.cs:872-875`) — active 518 with
+    /// wet-pad early return (`TileDrawing.cs:880-883`) — active 518 with
     /// liquid > 0 never draws in the tile loop (the liquid pass owns its
     /// sprite), the gate sits BEFORE GetTileDrawData, and it breaks an
-    /// open dark run (the C# return precedes DrawBlack, `:988-990`).
+    /// open dark run (the C# return precedes DrawBlack, `:997-1000`).
     #[test]
     fn w4_g12_sweep2_the_tile_pass_skips_wet_pads_before_draw_data() {
         let src = include_str!("tiles.rs");
@@ -1219,7 +1300,7 @@ mod tests {
             .find("tile.kind == 518 && tile.liquid > 0")
             .expect("the wet-pad gate");
         let dd = src.find("tr_core::drawdata::draw_data(").unwrap();
-        assert!(gate < dd, "the :872 return precedes GetTileDrawData");
+        assert!(gate < dd, "the :880 return precedes GetTileDrawData");
         let end = gate + src[gate..].find("let vine_cell").unwrap();
         let block = &src[gate..end];
         assert!(block.contains("emit_dark_run("), "breaks the dark run");
@@ -1230,7 +1311,13 @@ mod tests {
         let helper = &src[src.find("fn emit_dark_run(").unwrap()..];
         let helper = &helper[..helper.find("stats.dark_rects += 1;").unwrap()];
         assert!(helper.contains("r.push_sprite("), "the run still draws");
-        assert!(src[..gate].contains("TileDrawing.cs:872-875"), "citation");
+        // tiles.rs is owned by another bin: accept the current and the
+        // refreshed C# anchor until its citation sweep lands.
+        assert!(
+            src[..gate].contains("TileDrawing.cs:880-883")
+                || src[..gate].contains("TileDrawing.cs:872-875"),
+            "citation"
+        );
     }
 
     fn record(x: i32, y: i32, w: i32, h: i32, visible: bool) -> LiquidDraw {
@@ -1321,7 +1408,7 @@ mod tests {
 
     // ---- W4-g76 shimmer-draw witnesses (WRITTEN NOT RUN, code-only) ----
     // Reference values from an f32/f64-split evaluation of the exact C#
-    // expressions (LiquidRenderer.cs:754-797): f32 position sums, double
+    // expressions (LiquidRenderer.cs:762-808): f32 position sums, double
     // time subtraction / multiplication / sin, f32 narrowing where the C#
     // casts. Tolerances 1e-6 discriminate the old all-f32 drift while
     // allowing libm last-ULP differences in the double sin.
@@ -1332,7 +1419,7 @@ mod tests {
         }
     }
 
-    /// `GetShimmerWave` (:756): double sin of the f32 position minus
+    /// `GetShimmerWave` (:762): double sin of the f32 position minus
     /// `tve/360.0` in double, times the C# literal 6.2831854820251465.
     /// The old all-f32 wave gave -0.98482203 at (10,20,200000) — 2.6e-6 off.
     #[test]
@@ -1350,7 +1437,7 @@ mod tests {
         assert!((shimmer_wave(0.0, 0.0, 215999.0) - 0.0176287).abs() > 1e-4);
     }
 
-    /// `GetShimmerFrame` (:782-792): f32 `(wx + wy/6)/10`, double
+    /// `GetShimmerFrame` (:792-802): f32 `(wx + wy/6)/10`, double
     /// `- tve/360`, `!top` adds the f32 `(wx + wy)` cast to double; the
     /// truncation is toward zero and the double modulo re-wraps negatives.
     #[test]
@@ -1371,7 +1458,7 @@ mod tests {
         assert_eq!(shimmer_frame(120, 340, true, 113661.0), 7);
     }
 
-    /// `SimpleWhiteNoise` (:775-780): unchecked u32 arithmetic, the two
+    /// `SimpleWhiteNoise` (:785-790): unchecked u32 arithmetic, the two
     /// 16-bit lanes folded with 36469 / 18012 then packed `(x << 16) + y`.
     #[test]
     fn w4_g76_simple_white_noise_pins() {
@@ -1383,7 +1470,7 @@ mod tests {
         assert_eq!(simple_white_noise(10, 20) as f32, 2425847552.0);
     }
 
-    /// `GetShimmerGlitterOpacity` (:766-773): top is a flat 0.5; otherwise
+    /// `GetShimmerGlitterOpacity` (:774-783): top is a flat 0.5; otherwise
     /// Remap(Remap(wave,-0.5,1,0,0.35) * sin((double)(noise/10f) + tve/180),
     /// 0,0.5,0,1). The inner sin's time term lives in DOUBLE — the old f32
     /// add dropped it once noise/10 exceeded the f32 ULP (0.145 vs 0.261).
@@ -1405,7 +1492,7 @@ mod tests {
         assert_eq!(glitter_opacity(false, 10, 20, 200000.0), 0.0);
     }
 
-    /// The glitter hue (:761): `(float)(((double)(x + y/6f) + tve/30) / 6) % 1f`
+    /// The glitter hue (:769): `(float)(((double)(x + y/6f) + tve/30) / 6) % 1f`
     /// — the modulo runs on the f32 narrowing, not in double. At the wrap
     /// edge (0,0,215999) the old all-f32 chain gave 0.99450684 (1.2e-4 off).
     #[test]
@@ -1422,7 +1509,7 @@ mod tests {
         assert!((shimmer_glitter_hue(0.0, 0.0, 215999.0) - 0.99450684).abs() > 1e-4);
     }
 
-    /// `SetShimmerVertexColors_Sparkle` (:725-736): the byte-quantised
+    /// `SetShimmerVertexColors_Sparkle` (:733-744): the byte-quantised
     /// rainbow (hslToRgb, sat 1, lum 0.5) times the glitter opacity times
     /// the RAW record opacity — never the base quad's clamped `val`.
     #[test]
@@ -1443,7 +1530,7 @@ mod tests {
         close3(shimmer_glitter_corner(false, 10, 20, 200000.0, 1.0), [0.0; 3]);
     }
 
-    /// `DrawShimmer`'s `val` (:700-702): background keeps the raw opacity
+    /// `DrawShimmer`'s `val` (:708-710): background keeps the raw opacity
     /// (clamped to 1), foreground takes the 0.75 factor before the clamp.
     #[test]
     fn w4_g76_base_val_foreground_factor_and_clamp() {
@@ -1454,10 +1541,103 @@ mod tests {
         assert_eq!(shimmer_base_val(1.0, false), 0.75);
     }
 
+    /// F484 c2135 (`DrawPartialLiquid`, `TileDrawing.cs:4531-4560`): the
+    /// `liquidSize.X += 18 * (num - 1)` stride advance runs on every
+    /// slope-texture draw, and the cross-fade + main passes share the same
+    /// `ref liquidSize`, so a faded sloped tile's main quad samples column
+    /// `36 * (slope - 1)` of the `LiquidSlope_*` sheet.
+    #[test]
+    fn c2135_draw_partial_liquid_slope_x_accumulates_across_the_two_passes() {
+        let mut sx = 0;
+        // Cross-fade draw: 0 + 18 * (3 - 1) = 36.
+        assert_eq!(advance_slope_sx(&mut sx, 3), 36);
+        // Main draw reuses the same `ref liquidSize`: 36 + 36 = 72.
+        assert_eq!(advance_slope_sx(&mut sx, 3), 72);
+        let mut other = 0;
+        assert_eq!(advance_slope_sx(&mut other, 1), 0);
+        assert_eq!(advance_slope_sx(&mut other, 4), 54);
+        assert_eq!(advance_slope_sx(&mut other, 4), 108);
+        // The UV helper samples the accumulated 18-px-stride column.
+        let mut l = crate::assets::Lookups::default();
+        l.atlas_size = (360, 16);
+        l.liquid_slopes = vec![None; 15];
+        l.liquid_slopes[0] = Some(tr_render::SheetRect {
+            x: 0,
+            y: 0,
+            width: 128,
+            height: 16,
+            plain_frame: (0, 0),
+        });
+        let first = slope_uv_at(&l, 0, 3, 36, 0, 16).expect("first slope column");
+        let second = slope_uv_at(&l, 0, 3, 72, 0, 16).expect("second slope column");
+        assert!((first[0] - 36.0 / 360.0).abs() < 1e-6, "{first:?}");
+        assert!((second[0] - 72.0 / 360.0).abs() < 1e-6, "{second:?}");
+        assert!((second[2] - (72.0 + 16.0) / 360.0).abs() < 1e-6, "{second:?}");
+        assert!(
+            slope_uv_at(&l, 0, 0, 0, 0, 16).is_none(),
+            "slope 0 has no slope sheet"
+        );
+        // The production pass wires the accumulation and the UV helper.
+        let src = include_str!("liquids.rs");
+        let behind = &src[src.find("pub(crate) fn draw_tile_liquid_behind(").unwrap()..];
+        let behind = &behind[..behind.find("#[cfg(test)]").unwrap()];
+        assert!(
+            behind.contains("advance_slope_sx(&mut liquid_size_x, slope)"),
+            "the slope pass advances the shared liquidSize.X"
+        );
+        assert!(
+            behind.contains("slope_uv_at(lookups, tex, slope, sx, src_y, src_h)"),
+            "the slope pass samples the accumulated column"
+        );
+    }
+
+    /// F484 c2135/c2136 (`TileDrawing.cs:4177-4181`,
+    /// `LiquidRenderer.cs:746-760`): `SetShimmerVertexColors` overwrites every
+    /// corner (discarding the half-brick top-vertex zeroing) with White ×
+    /// `val` × `GetShimmerBaseColor`, i.e. vertex RGB = base × `val`,
+    /// A = `val` — the pass must not multiply RGB by `val` a second time.
+    #[test]
+    fn c2135_c2136_shimmer_quad_overwrites_alpha_and_scales_rgb_once() {
+        let src = include_str!("liquids.rs");
+        let block = &src[src.find("if tex == 14 {").unwrap()..];
+        let block = &block[..block.find("// `:4171-4181`").unwrap()];
+        assert!(
+            block.contains("corner_a = [1.0; 4];"),
+            "SetShimmerVertexColors overwrites the half-brick A=0 corners"
+        );
+        assert!(
+            block.contains("corners = shimmer_vertex_corners(tx, ty, tve);"),
+            "shimmer corners carry the unscaled base"
+        );
+        let main = &src[src.find("// `:4171-4181`").unwrap()..];
+        let main = &main[..main.find("#[cfg(test)]").unwrap()];
+        assert!(
+            main.contains(
+                "quads += push_pass(tex, &corners, corner_a, alpha, shimmer_alpha.is_none());"
+            ),
+            "the main pass consumes the overwritten alpha and unscaled corners"
+        );
+        // RGB = base * val, A = val (val = 0.75 solid layer), not base * val^2.
+        let tve = 100.0f32;
+        let val = 0.75f32;
+        let corners = shimmer_vertex_corners(10, 20, tve);
+        let base = tr_core::tile_light::shimmer_base_color(10, 20, tve);
+        let color = pass_vertex_color(corners[0], val);
+        close3(
+            [color[0], color[1], color[2]],
+            [base[0] * val, base[1] * val, base[2] * val],
+        );
+        assert!((color[3] - val).abs() < 1e-6, "vertex A = val: {color:?}");
+        assert!(
+            (color[0] - base[0] * val * val).abs() > 1e-3,
+            "the double-val bug must stay dead"
+        );
+    }
+
     // ---- W4-g80: the actuated draw lane — the behind-liquid refusal ----
 
     /// W4-g80 witness — `DrawTile_LiquidBehindTile`'s refusal gate
-    /// (`TileDrawing.cs:3858`): the `tileCache.inActive()` term. An actuated
+    /// (`TileDrawing.cs:3890`): the `tileCache.inActive()` term. An actuated
     /// (framed-off) block never draws the behind-mask even when its
     /// neighbours carry liquid — the C# refuses BEFORE the neighbour scan;
     /// the pre-g80 port drew it (the term was MISSING).
@@ -1471,14 +1651,14 @@ mod tests {
         assert!(!liquid_behind_refused(&t, false), "the sloped block draws");
         // Actuated: refused, whatever the neighbours hold.
         t.flags |= FLAG_INACTIVE;
-        assert!(liquid_behind_refused(&t, false), "TileDrawing.cs:3858 inActive()");
+        assert!(liquid_behind_refused(&t, false), "TileDrawing.cs:3890 inActive()");
         // The refusal is independent of the actuator bit — `inActive()` is
         // the framed-off flag alone (`Tile.cs:606-608`); a tile can be
         // inactive without an actuator (net/world state).
         assert_eq!(t.flags & tr_core::tile::FLAG_ACTUATOR, 0);
     }
 
-    /// W4-g80 witness — the gate's other `:3858` terms stay verbatim:
+    /// W4-g80 witness — the gate's other `:3890` terms stay verbatim:
     /// `!active()` refuses, `tileSolidTop` refuses, the port's
     /// `!tileSolid` bail refuses, and `BlocksWaterDrawingBehindSelf`
     /// refuses only while unsloped.
@@ -1495,18 +1675,18 @@ mod tests {
         let torch = Tile { kind: 4, flags: FLAG_ACTIVE, ..Default::default() };
         assert!(liquid_behind_refused(&torch, false));
         // BlocksWaterDrawingBehindSelf (54, the chest family stand-in):
-        // unsloped refuses, sloped passes (`:3858`'s `slope() == 0` clause).
+        // unsloped refuses, sloped passes (`:3890`'s `slope() == 0` clause).
         let mut chest = Tile { kind: 54, flags: FLAG_ACTIVE, ..Default::default() };
         assert!(liquid_behind_refused(&chest, true));
         chest.set_slope(2);
         assert!(!liquid_behind_refused(&chest, true));
     }
 
-    /// W4-g75 retire-contract (`a3093a66f`, folded) — `TileDrawing.cs:3858`'s
+    /// W4-g75 retire-contract (`a3093a66f`, folded) — `TileDrawing.cs:3890`'s
     /// half-brick spout clause: a half-brick with >160 liquid to a side that
     /// the manager's `CheckForWaterfall` list carries refuses its own
     /// behind-water mask. The manager list is built by the REAL
-    /// `find_waterfalls` scan (`WaterfallManager.cs:182-197`), not a
+    /// `find_waterfalls` scan (`WaterfallManager.cs:179-200`), not a
     /// hand-stuffed probe.
     #[test]
     fn w4_g75_a_spouting_half_brick_refuses_its_liquid_behind_draw() {
@@ -1525,7 +1705,7 @@ mod tests {
         let right = w.tile(11, 10).copied().unwrap();
         assert!(
             liquid_behind_spout_refused(&t, &left, &right, &mgr, 10, 10),
-            "TileDrawing.cs:3858 halfBrick && num > 160 && CheckForWaterfall"
+            "TileDrawing.cs:3890 halfBrick && num > 160 && CheckForWaterfall"
         );
         // 160 exactly does NOT trip `> 160` (the C# comparison is strict).
         let mut edge = Tile { kind: 1, ..Default::default() };
@@ -1541,7 +1721,7 @@ mod tests {
         assert!(!liquid_behind_spout_refused(&t, &left, &right, &mgr, 12, 10));
     }
 
-    /// W4-g75 retire-contract (`a3093a66f`, folded) — the `:3835-3844`
+    /// W4-g75 retire-contract (`a3093a66f`, folded) — the `:3866-3877`
     /// type-379 (bubble) exclusion: a 379 neighbour contributes 0 to
     /// `num3`/`num`, so a bubble-packed side cannot trip the spout clause
     /// on its own.
@@ -1562,7 +1742,7 @@ mod tests {
         let bubble = Tile { kind: 379, liquid: 255, ..Default::default() };
         assert!(
             !liquid_behind_spout_refused(&t, &bubble, &bubble, &mgr, 10, 10),
-            "TileDrawing.cs:3835/:3841 — type 379 neighbours read num = 0"
+            "TileDrawing.cs:3867/:3873 — type 379 neighbours read num = 0"
         );
         // One real side >160 still trips (the other side's 379 zeroes only
         // its own term).
@@ -1572,46 +1752,34 @@ mod tests {
     }
 
     /// E1-N1 witness: the `Main.liquidAlpha` cross-fade DOES cover slot 13.
-    /// `DrawWaters` (`Main.cs:57476-57489`) runs `for (i = 0; i < 15; i++)`
-    /// under `IsLiquidStyleWater(Main.waterStyle)`; `CalculateWaterStyle`'s
-    /// ocean arm returns 13 (`:57424`, `case 4`), so index 13 ramps up — the
-    /// old "no writer / dead code" census mistook the excluded shimmer style 14
-    /// for the ocean style 13.
+    /// `DrawWaters` (`Main.cs:59085-59098`) runs `for (i = 0; i < 15; i++)`
+    /// under `IsLiquidStyleWater(waterStyle)`; `CalculateWaterStyle`'s
+    /// ocean arm returns 13 (`Main.cs:59032-59033`, `case 4`), so index 13
+    /// ramps up — the old "no writer / dead code" census mistook the excluded
+    /// shimmer style 14 for the ocean style 13.
+    ///
+    /// F484 c2137 PARTIAL: the ramp body itself is inline in
+    /// `crates/tr-app/src/app/frame/draw.rs:2136-2144`, which F484 does not
+    /// own. Driving the real ramp from here needs a cross-file
+    /// `ramp_liquid_alpha` extraction there (tracked in the F484 report); this
+    /// witness drives the production predicate that gates the ramp and pins
+    /// the live ramp site instead of re-implementing the step locally.
     #[test]
     fn e1_n1_the_ramp_raises_the_ocean_shimmer_slot() {
         // Only the lava (1), honey (11) and shimmer (14) styles sit outside the
-        // cross-fade; plain water 13 is inside it.
+        // cross-fade; plain water 13 is inside it — the production predicate
+        // `frame/draw.rs` reads before ramping `Main.liquidAlpha`.
         assert!(is_liquid_style_water(13), "ocean style 13 must ramp");
         assert!(!is_liquid_style_water(14), "shimmer 14 is excluded");
         assert!(!is_liquid_style_water(1) && !is_liquid_style_water(11));
-        // The frame ramp body (`frame/draw.rs`, `Main.cs:57482/:57486`): one
-        // 0.2 step at `waterStyle == 13`.
-        let mut liquid_alpha = [0.0f32; 15];
-        let step = |alpha: &mut [f32; 15]| {
-            for (i, a) in alpha.iter_mut().enumerate() {
-                if is_liquid_style_water(13) {
-                    *a = if i == 13 {
-                        (*a + 0.2).min(1.0)
-                    } else {
-                        (*a - 0.2).max(0.0)
-                    };
-                }
-            }
-        };
-        step(&mut liquid_alpha);
+        // Pin the live ramp site (`Main.cs:59085-59098`) so the cross-file
+        // follow-up cannot drift silently.
+        let draw_rs = include_str!("../app/frame/draw.rs");
         assert!(
-            (liquid_alpha[13] - 0.2).abs() < 1e-6,
-            "slot 13 must ramp: {liquid_alpha:?}"
+            draw_rs.contains("is_liquid_style_water(water_style_now)"),
+            "frame/draw.rs ramps under the production predicate"
         );
-        // Five more steps (six total) saturate at 1.0.
-        for _ in 0..5 {
-            step(&mut liquid_alpha);
-        }
-        assert_eq!(liquid_alpha[13], 1.0);
-        for (i, a) in liquid_alpha.iter().enumerate() {
-            if i != 13 {
-                assert_eq!(*a, 0.0, "slot {i} stays clear");
-            }
-        }
+        assert!(draw_rs.contains("(*a + 0.2).min(1.0)"));
+        assert!(draw_rs.contains("(*a - 0.2).max(0.0)"));
     }
 }
