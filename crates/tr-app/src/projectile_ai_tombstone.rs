@@ -20,7 +20,11 @@
 //!   cast; the tile-85
 //!   style — 201-205 → type−200, 527-531 → type−527+6, every other kind
 //!   (the plain 43) keeps style 0; `TileObject.CanPlace(x, y, 85,
-//!   style, direction)` + `TileObject.Place`, then the Dig thud
+//!   style, direction)` + `TileObject.Place` directly through the
+//!   tileobject seam — NO `SquareTileFrame`/`CheckTorch` sweep (the AI arm
+//!   has none; `Projectile.cs:25609-25612`); the cut-tile `KillTile`
+//!   drop records are collected but not yet forwarded (the pool has no
+//!   `TileKill` drop channel; F394 c1998 PARTIAL); then the Dig thud
 //!   (`PlaySound(0, x*16, y*16)`), the sign read
 //!   (`Sign.ReadSign` — the tombstone tile 85 IS a `tileSign` kind, so
 //!   the epitaph lands through `Sign.TextSign(miscText)`) and `Kill()`.
@@ -160,21 +164,48 @@ pub(crate) fn tombstone_step(
         // out-of-world cell; the port's `tile()` None).
         if world.tile(tx, ty).is_some() {
             let style = tomb_style(p.kind);
-            // `:25348-25353` — `TileObject.CanPlace(85, style, direction)` +
-            // `Place`, through the SAME `edit::place_item_tile` seam the
-            // Tombstone item (`Item.cs:5186-5195`) and `WorldGen.PlaceTile`
-            // use. Tile 85 is the `TileObjectData` 2×2 `Style2x2` with
-            // origin (0,1) (`TileObjectData.cs:3942-3947`), so the anchor
-            // cell `ty` lands the object's bottom row on the ground and the
-            // tile is written with `frameX = 36·style + 18·col`, `frameY =
-            // 18·row` — the exact frames the tile pass already draws for
-            // item-placed graves (`TileObject.cs:60-109`). Routing the death
-            // drop through this one seam (instead of a second inline
-            // `can_place`/`place`) is what keeps the grave a real tile
-            // instead of a free sprite; it draws ZERO `place_rng` (tile 85
-            // carries no random styles).
-            let placed =
-                tr_core::edit::place_item_tile(world, tx, ty, 85, style, p.direction);
+            // `:25607-25612` — `TileObject.CanPlace(num147, num148, 85,
+            // style, direction, out objectData)` then `flag7 =
+            // TileObject.Place(objectData)` directly: the AI arm runs NO
+            // `SquareTileFrame`/`CheckTorch` sweep (unlike the item-use route
+            // `Player.cs:40517-40518`), so it must NOT ride the
+            // `edit::place_item_tile` item seam (which appends a framing pass
+            // whose `check_torch` side effects the C# never runs here).
+            // Tile 85 is the `TileObjectData` 2×2 `Style2x2` with origin (0,1)
+            // (`TileObjectData.cs:3942-3947`), so the anchor cell `ty` lands
+            // the object's bottom row on the ground and the tile is written
+            // with `frameX = 36·style + 18·col`, `frameY = 18·row` — the exact
+            // frames the tile pass already draws for item-placed graves
+            // (`TileObject.cs:60-109`). The CanPlace call draws ZERO
+            // `place_rng` (tile 85 carries no random styles).
+            // `TileObject.Place`'s cut/breakable-cell loop (`TileObject.cs:79-
+            // 93`) runs the full `WorldGen.KillTile(..., noItem=false)`, whose
+            // drops spawn inline in the C#. The port's pending-drop seam has
+            // no `TileKill` channel on `Projectile`/`ProjectilePool` yet, so
+            // the records are collected and not forwarded (F394 c1998 PARTIAL
+            // — needs the cross-file pool intent + world_sim drain); the
+            // framing sweep itself is gone.
+            let mut placed = false;
+            if let Some(def) = tr_core::tileobject::def_for_tile(85) {
+                let mut rand = std::mem::take(&mut world.place_rng);
+                let instance = tr_core::tileobject::can_place(
+                    world,
+                    tx,
+                    ty,
+                    def,
+                    style,
+                    p.direction,
+                    None,
+                    &mut rand,
+                    world.tile_object_random_cache,
+                );
+                world.place_rng = rand;
+                if let Some(instance) = instance {
+                    let mut kills: Vec<tr_core::edit::TileKill> = Vec::new();
+                    placed = tr_core::tileobject::place_collect(world, &instance, &mut kills);
+                    let _ = kills;
+                }
+            }
             if placed {
                 // `:25356-25357` — the SendObjectPlacement wire is the
                 // SP no-op; the Dig thud plays at the TILE corner.
@@ -917,6 +948,29 @@ mod tests {
         assert_eq!(w.place_rng.peek(), rng_before.peek(),
             "the place_rng stream is untouched");
         assert!(rng.draws.is_empty(), "the placement tick drew no Next(3) — the probe cell is air");
+    }
+
+    /// c1998 — the AI arm's `TileObject.CanPlace`/`Place` pair
+    /// (`Projectile.cs:25609-25612`) runs NO `SquareTileFrame`/`CheckTorch`
+    /// sweep: an inactive neighbour's stale paint survives the placement
+    /// (the old `edit::place_item_tile` seam's reframe pass would have
+    /// wiped it through `clear_inactive_tile_frame`).
+    #[test]
+    fn the_placement_runs_no_reframe_or_check_torch_sweep() {
+        let mut w = floor_world();
+        let i = w.index(19, 29);
+        w.tiles[i] = Tile::default();
+        w.tiles[i].set_paint(7);
+        let mut p = tomb(203);
+        p.pos = Vec2::new(320.0, 450.0);
+        p.vel = Vec2::ZERO;
+        let mut rng = Recorder { draws: Vec::new(), next: 1 };
+        tombstone_step(&mut p, &mut w, &mut rng, 0, false);
+        assert!(!p.active, "the placement kills");
+        assert!(w.tile(20, 29).is_some_and(|t| t.active() && t.kind == 85));
+        let n = w.tile(19, 29).unwrap();
+        assert!(!n.active());
+        assert_eq!(n.paint(), 7, "no reframe sweep clears the neighbour");
     }
 
     #[test]

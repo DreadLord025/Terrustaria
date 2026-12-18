@@ -44,13 +44,14 @@
 //! and skips the hook — the pool's `died_out_of_world` gate carries that.
 //!
 //! Movement is NOT in the arm — `HandleMovement`'s type-1080 branch
-//! (`Projectile.cs:18940-18947`): after the tile collision, `if
-//! (velocity != lastVelocity) { position += velocity; Kill(); }` — the
-//! drop splats on the first blocked step. The port's stand-in is the
-//! `kill_step` shape (`projectile.rs`, the frost-shot `move_tile_collide`
-//! precedent): the blocked-axis probe, the integrate-then-kill on a hit.
-//! `ignoreWater = true` (`Projectile.cs:10139`) keeps the wet slowdown
-//! out (`NewProjectile`'s `wet = false` write, `:10953-10956`).
+//! (`Projectile.cs:18940-18946`): `Collision.TileCollision` zeroes the
+//! blocked axes, then `if (velocity != lastVelocity) { position +=
+//! velocity; Kill(); }` — the drop splats on the first blocked step with
+//! the blocked axis ZEROED before the integrate (not a full raw step into
+//! the tile). The port's stand-in is the live `kill_step` shape
+//! (`projectile.rs`): the per-axis blocked probe, the zero-before-integrate
+//! and the kill on a hit. `ignoreWater = true` (`Projectile.cs:10139`) keeps
+//! the wet slowdown out (`NewProjectile`'s `wet = false` write, `:10953-10956`).
 //!
 //! CODE-ONLY MODE (W4-c10): the witness tests at the bottom are WRITTEN
 //! NOT RUN (no compiler invoked); every expected value is hand-derived
@@ -59,8 +60,9 @@
 //! Dead-shard note (a07-bird-01-1): the LIVE aiStyle-200 dispatch calls
 //! `projectile_ai_misc::ai_bird_droppings`; this copy is kept only because
 //! `anchors.txt` pins the `bird_droppings_step` marker (the anchor file may
-//! not be edited). Both bodies are line-identical in behaviour, so there is
-//! no gameplay delta — retiring the duplicate needs the anchors row removed
+//! not be edited). The tile-splat stand-in below now mirrors the live
+//! `kill_step` zero-before-integrate (c2003), so the movement half has no
+//! gameplay delta; retiring the duplicate needs the anchors row removed
 //! first.
 
 use tr_core::loot::DropRng;
@@ -122,17 +124,23 @@ pub(crate) fn bird_droppings_step(
             return;
         }
     }
-    // `HandleMovement`'s type-1080 branch (`:18940-18947`): the tile
-    // collision zeroes the blocked axes; `velocity != lastVelocity` →
-    // `position += velocity; Kill()`. The port's blocked-axis probe
-    // stand-in (the frost-shot `move_tile_collide` shape): a blocked
-    // step integrates then kills; a free step integrates and lives.
+    // `HandleMovement`'s type-1080 branch (`Projectile.cs:18940-18946`):
+    // `Collision.TileCollision` zeroes the blocked axes and then
+    // `if (velocity != lastVelocity) { position += velocity; Kill(); }`.
+    // The port's blocked-axis probe stand-in (the live `kill_step` shape):
+    // the blocked axis is zeroed BEFORE the integrate, so a splat into a
+    // floor does not advance into the tile; a free step integrates and lives.
     let nx = p.pos.x + p.vel.x;
     let ny = p.pos.y + p.vel.y;
     let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
     let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
-    p.pos.x = nx;
-    p.pos.y = ny;
+    if hit_x {
+        p.vel.x = 0.0;
+    }
+    if hit_y {
+        p.vel.y = 0.0;
+    }
+    p.pos += p.vel;
     if hit_x || hit_y {
         p.kill_time_left = p.time_left;
         p.active = false;
@@ -267,30 +275,40 @@ mod tests {
         assert!(p3.active);
     }
 
-    /// `Projectile.cs:18940-18947` — the HandleMovement tail: a blocked
-    /// step integrates the (collision-zeroed) velocity then kills; the
-    /// port's probe stand-in integrates the full step then kills (the
-    /// frost-shot `move_tile_collide` granularity, documented).
+    /// `Projectile.cs:18940-18946` — the HandleMovement tail: a blocked
+    /// step zeroes the blocked axis BEFORE the integrate and kills
+    /// (`Collision.TileCollision` zeroes the blocked velocity axis, then
+    /// `if (velocity != lastVelocity) { position += velocity; Kill(); }`).
+    /// c2003: the stand-in now matches the live `kill_step` and no longer
+    /// advances the raw step into the tile.
     #[test]
     fn the_drop_splats_on_a_blocked_step() {
         let mut w = world();
-        // A solid floor at row 64 (y 1024): the drop at (1000, 1016)
-        // with vy 1.3 steps to 1017.3 — its 10-px box reaches 1027.3,
-        // inside the floor → the blocked-Y kill.
+        // A solid floor at row 64 (y 1024): the drop at (1000, 1013) with
+        // vy 1.0 + 0.3 gravity steps to 1014.3 — its 10-px box bottom
+        // 1024.3 crosses row 64 → the blocked-Y kill. The X probe at
+        // y 1013 (box bottom 1023) stays clear.
         for x in 60..68 {
             let i = w.index(x, 64);
             w.tiles[i] = Tile { kind: 1, ..Default::default() };
             w.tiles[i].flags |= FLAG_ACTIVE;
         }
-        let mut p = drop_shot(1000.0, 1016.0, 1.0);
+        let mut p = drop_shot(1000.0, 1013.0, 1.0);
         bird_droppings_step(&mut p, &w, None, &mut Recorder::new(0));
         assert!(!p.active, "the blocked step kills (:18945)");
         assert_eq!(p.time_left, 0);
+        assert_eq!(p.vel, Vec2::new(0.0, 0.0), "the blocked Y axis is zeroed");
+        assert_eq!(
+            p.pos,
+            Vec2::new(1000.0, 1013.0),
+            "zero-before-integrate: the drop does not advance into the floor"
+        );
         // The free air above keeps flying.
         let mut p2 = drop_shot(1000.0, 900.0, 1.0);
         bird_droppings_step(&mut p2, &w, None, &mut Recorder::new(0));
         assert!(p2.active);
         assert_eq!(p2.pos.y, 901.3);
+        assert_eq!(p2.vel.y, 1.3, "a free step keeps the velocity");
     }
 
     /// `Projectile.cs:72086-72096` + `:12337-12343` — the pool's death
