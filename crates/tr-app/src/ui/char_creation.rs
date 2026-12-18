@@ -1546,12 +1546,14 @@ pub fn get_pitch_slider(draft: &NewPlayerDraft) -> f32 {
 /// W4-e10 — `GetVoicePitchColorAt` (`:703-708`): the per-blip colour —
 /// `fromValue = (x*4 + 0.5) % 1`, `num = Remap(fromValue, 0, .5, 0, 1) *
 /// Remap(fromValue, .5, 1, 1, 0)`, `Color.Lerp((90,90,120), White, num^5)`.
+/// The lerp is XNA's byte-space `Color.Lerp` (`color::lerp`), not the
+/// vector-space `lerp_rgb` (c2438: `t = 0.5925925` gives blue 200, not 199).
 pub fn voice_pitch_color_at(x: f32) -> [u8; 4] {
     let from_value = (x * 4.0 + 0.5) % 1.0;
     let num = pitch_remap(from_value, 0.0, 0.5, 0.0, 1.0)
         * pitch_remap(from_value, 0.5, 1.0, 1.0, 0.0);
     let t = num * num * num * num * num;
-    lerp_rgb([90, 90, 120, 255], [255, 255, 255, 255], t)
+    color::lerp([90, 90, 120, 255], [255, 255, 255, 255], t)
 }
 
 /// `_defaultHairstylesForClothStyle` (`:60-72`) — `TryAutoAssigningHair`'s map
@@ -6422,6 +6424,12 @@ mod tests {
         assert_eq!(voice_pitch_color_at(0.0), [255, 255, 255, 255]);
         // At x=0.125, fromValue=(0.5+0.5)%1=0 -> num=0 -> (90,90,120).
         assert_eq!(voice_pitch_color_at(0.125), [90, 90, 120, 255]);
+        // c2438 — `Color.Lerp(new Color(90, 90, 120), Color.White, amount)`
+        // (`UICharacterCreation.cs:709`) is XNA's byte-space lerp:
+        // `(byte)(a + (b - a) * amount)`. At x=0.26242, amount = 0.592592537,
+        // blue = 120 + 135 * amount = 200, where the old vector-space
+        // `lerp_rgb` came back one ulp low at 199.
+        assert_eq!(voice_pitch_color_at(0.26242), [187, 187, 200, 255]);
     }
 
     #[test]

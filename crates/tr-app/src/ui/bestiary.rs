@@ -1876,6 +1876,31 @@ fn draw_portrait(
         r.push_ui_sprite(dst, [size[0] * scale, size[1] * scale], uv, tint);
         return;
     }
+    // c2396 — `Main.cs:24374-24454`: the Dark Mage pair (564/565) has its own
+    // `DrawNPCDirect` arm: `value.Frame(5, 9, frame.Y / 9, frame.Y % 9)` (the
+    // 120x108 cell of the 600x972 sheet — `FindFrame`'s 80x80 `frame` rect is
+    // not what the arm samples), anchored on `NPC.Bottom` with
+    // `origin = (52 | width - 52, height - 10)` and `spriteEffects ^
+    // FlipHorizontally` (the icon's default `spriteDirection == -1` flips).
+    // The `localAI[3] < 60` first glow pass (`:24397-24419`) is alpha 0 for the
+    // ctor-zeroed cache (`num115 == 1`), invisible; the unconditional 4-copy
+    // halo (`:24420-24433`) rides `GlobalTimeWrappedHourly`, which this pure
+    // portrait draw does not own (documented deviation, follow-up).
+    if matches!(entry.net_id, 564 | 565) {
+        let sprite_direction = mods
+            .and_then(|m| m.sprite_direction.or(m.direction))
+            .unwrap_or(-1);
+        let (uv, size, origin) =
+            dark_mage_portrait_cell(sheet, lookups.atlas_size, frame, sprite_direction);
+        let uv = crate::render::entities::flip_uv(uv, sprite_direction != 1);
+        let bottom = [x + hit_w * 0.5, y + hit_h];
+        let dst = [
+            bottom[0] - origin[0] * scale,
+            bottom[1] - origin[1] * scale,
+        ];
+        r.push_ui_sprite(dst, [size[0] * scale, size[1] * scale], uv, tint);
+        return;
+    }
     // `NPC.SetFrameSize` (`NPC.cs:67530`, run at the top of `DrawNPCDirect`,
     // `Main.cs:22939`): `frame = new Rectangle(0, 0,
     // TextureAssets.Npc[type].Width(), TextureAssets.Npc[type].Height() /
@@ -2022,6 +2047,38 @@ fn deerclops_portrait_cell(
         w - 106.0
     };
     (uv, [w, h], [origin_x, h - 4.0])
+}
+
+/// `Main.cs:24374-24389` — the Dark Mage pair's dedicated `DrawNPCDirect` arm
+/// (`type == 564 || type == 565`): `rectangle10 = value.Frame(5, 9, frame.Y /
+/// 9, frame.Y % 9)` — `Utils.Frame` INTEGER-divides the 600x972 sheet into
+/// 120x108 cells — with `origin = rect.Size() * (0.5, 1)`, `origin.Y -= 10`
+/// and `origin.X = spriteDirection == 1 ? 52 : rect.Width - 52`. `cell` is
+/// `npc.frame.Y` (the FindFrame 564/565 `y3` ladder, 0 at rest for the icon).
+fn dark_mage_portrait_cell(
+    sheet: &tr_render::SheetRect,
+    atlas: (u32, u32),
+    cell: usize,
+    sprite_direction: i32,
+) -> ([f32; 4], [f32; 2], [f32; 2]) {
+    let cw = sheet.width / 5;
+    let ch = sheet.height / 9;
+    let col = (cell / 9) as u32;
+    let row = (cell % 9) as u32;
+    let x0 = sheet.x + cw * col;
+    let y0 = sheet.y + ch * row;
+    let uv = [
+        x0 as f32 / atlas.0 as f32,
+        y0 as f32 / atlas.1 as f32,
+        (x0 + cw) as f32 / atlas.0 as f32,
+        (y0 + ch) as f32 / atlas.1 as f32,
+    ];
+    let origin_x = if sprite_direction == 1 {
+        52.0
+    } else {
+        cw as f32 - 52.0
+    };
+    (uv, [cw as f32, ch as f32], [origin_x, ch as f32 - 10.0])
 }
 
 /// The portrait parameters — the `NpcAssets` table's sizes
@@ -2517,12 +2574,14 @@ fn portrait_data(
                 .unwrap_or(52.0);
             (sheet_i, h, 26.0, h, white)
         }
-        // The Dark Mage: the 20-frame NPC_564 strip over the 34x62 frames.
+        // The Dark Mage pair: `NPC_564/565` are 600x972 sheets. `NPC.SetFrameSize`
+        // gives 600 x `972 / 9 = 108`; `FindFrame` case 564/565 (`NPC.cs:68877-
+        // 68882`) overrides `frame` to 80x80, and the dedicated `DrawNPCDirect`
+        // arm (`Main.cs:24374-24434`) then draws the 5x9 grid cell 120x108
+        // (`Frame(5, 9, frame.Y / 9, frame.Y % 9)`) — see `dark_mage_portrait_cell`.
         (NpcKind::DD2DarkMage, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 20) as f32)
-                .unwrap_or(62.0);
-            (sheet_i, h, 34.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (600.0, 108.0));
+            (sheet_i, h, w, h, white)
         }
         // Betsy: the 11-frame NPC_551 strip over the 190x90 frames.
         (NpcKind::DD2Betsy, _) => {
@@ -2606,11 +2665,12 @@ fn portrait_data(
                 .unwrap_or(38.0);
             (sheet_i, h, 38.0, h, white)
         }
+        // The Dark Mage T3 shares `FindFrame` case 564/565 and the dedicated
+        // `DrawNPCDirect` arm (`Main.cs:24374-24434`): cell 120x108 on the
+        // 600x972 sheet, origin `(68 | 52, 98)`, anchored on the icon bottom.
         (NpcKind::DD2DarkMageT3, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 20) as f32)
-                .unwrap_or(62.0);
-            (sheet_i, h, 34.0, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (600.0, 108.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::DD2WitherBeastT3, _) => {
             let h = entry_sheet(lookups, entry)
@@ -7048,6 +7108,71 @@ fn stat_row(
                 722.0 / 8192.0
             ]
         );
+    }
+
+    /// c2396 (a04-084) — the Dark Mage pair (564/565) does not draw its
+    /// `FindFrame` 80x80 `frame` rect: `DrawNPCDirect`'s dedicated arm
+    /// (`Main.cs:24374-24389`) samples the 5x9 grid cell 120x108 of the
+    /// 600x972 sheet (`Frame(5, 9, frame.Y / 9, frame.Y % 9)`, `Utils.Frame`
+    /// integer-divides), anchored on `NPC.Bottom` with origin
+    /// `(52 | width - 52, height - 10)`. The old portrait_data arms gave a
+    /// 34x48.6 frame.
+    #[test]
+    fn the_dark_mage_pair_draws_the_5x9_grid_cell() {
+        let sheet = tr_render::SheetRect {
+            x: 0,
+            y: 0,
+            width: 600,
+            height: 972,
+            plain_frame: (0, 0),
+        };
+        let (uv, size, origin) = dark_mage_portrait_cell(&sheet, (8192, 8192), 0, -1);
+        assert_eq!(size, [120.0, 108.0]);
+        assert_eq!(origin, [68.0, 98.0]);
+        assert_eq!(uv, [0.0, 0.0, 120.0 / 8192.0, 108.0 / 8192.0]);
+        // Cell 10 is column 1 (`frame.Y / 9`) and row 1 (`frame.Y % 9`).
+        let (uv, _, origin) = dark_mage_portrait_cell(&sheet, (8192, 8192), 10, 1);
+        assert_eq!(origin, [52.0, 98.0]);
+        assert_eq!(
+            uv,
+            [
+                120.0 / 8192.0,
+                108.0 / 8192.0,
+                240.0 / 8192.0,
+                216.0 / 8192.0
+            ]
+        );
+        // The arm draws `spriteEffects ^ FlipHorizontally`: the icon's default
+        // `spriteDirection == -1` flips, direction 1 cancels the flip.
+        let flipped = crate::render::entities::flip_uv(uv, -1 != 1);
+        assert_eq!(
+            flipped,
+            [
+                240.0 / 8192.0,
+                108.0 / 8192.0,
+                120.0 / 8192.0,
+                216.0 / 8192.0
+            ]
+        );
+        // portrait_data now reports `SetFrameSize` (600x972 / 9 = 600x108),
+        // not the stale 34x48.6.
+        let mut lk = full_bestiary_lookups();
+        for net in [564i32, 565] {
+            let slot = lk.bestiary_sheet_index(net as u16).expect("sheet slot");
+            lk.bestiary_npc_sheets[slot] = Some(sheet);
+        }
+        for (net, kind) in [(564i32, NpcKind::DD2DarkMage), (565, NpcKind::DD2DarkMageT3)] {
+            let entry = crate::bestiary::BestiaryEntryDef {
+                credit_id: "",
+                net_id: net,
+                kind,
+                variant: None,
+                quick_unlock: false,
+                name: "",
+            };
+            let (_i, frame_h, w, h, _tint) = portrait_data(&entry, &lk);
+            assert_eq!((frame_h, w, h), (108.0, 600.0, 108.0), "net {net}");
+        }
     }
 
     /// c2395/c2400/c2401/c2404/c2405 — `NPC.SetFrameSize`
