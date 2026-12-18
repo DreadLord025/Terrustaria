@@ -7,16 +7,24 @@
 //!   `:11338` and `RandomizeBackgrounds` `:11340`, BEFORE `RandomizeMoonState`
 //!   `:11341`'s `Next(9)`) — the port draws it in `step_world_tail` on the
 //!   tail's one per-pass Knuth stream (`pipeline.rs`), ahead of the moon draw;
-//! * the boot roll's CAVE leg (`Main.cs:6603`, `Initialize_AlmostEverything`)
+//! * the boot roll's CAVE leg (`Main.cs:6888`, `Initialize_AlmostEverything`)
 //!   — runs ONCE per process after content load (the splash path `:52572`,
 //!   dedServ `:6499`), NOT per world load; at that point no world file is
-//!   loaded yet, so `Main.maxTilesX` is still its static 0 (`Main.cs:1011` —
-//!   the first writes are `autoCreate` `:4886-4896` / the dedServ size prompt
-//!   `:5301`, both after Initialize, and `LoadWorldHeader`
-//!   `WorldFile.cs:1976`). The boot roll therefore ALWAYS takes the else arm
-//!   with `maxTilesX == 0`. The port fires THIS cave leg in `App::new`
-//!   (`tr-app/src/app/mod.rs:7260-7263`); the surface leg of the boot roll
-//!   (`Main.cs:6594-6601`) is NOT wired (A9-5, see `bg_rolls.rs`).
+//!   loaded yet, and `Main.maxTilesX` still holds its static field
+//!   initialiser `(int)rightWorld / 16 + 1 = 8401` (`rightWorld = 134400f`,
+//!   `Main.cs:1088`, `:1094`; the first writes are `autoCreate`
+//!   `:4886-4896` / the dedServ size prompt `:5301`, both after Initialize,
+//!   and `LoadWorldHeader` `WorldFile.cs:1976`). The boot roll therefore
+//!   takes the ELSE arm (`WorldGen.cs:8172-8179`) with `maxTilesX == 8401`:
+//!   the 8401-based bands truncate to the same three ranges as 8400 —
+//!   `(840, 3360)`, `(2940, 5460)`, `(5040, 7560)` (`8401 * 0.25 =
+//!   2100.25 ± 1260.15`, `* 0.5 ± …`, `* 0.75 ± …`) — followed by the four
+//!   style rolls and the ice/hell/jungle tail. The port fires THIS cave leg
+//!   in `App::new` (`tr-app/src/app/mod.rs:8037-8040`), which currently
+//!   passes width `0` (a synthetic empty-range arm, NOT the C# boot width;
+//!   the one-line 8401 fix is cross-file and tracked in the F254 report).
+//!   The surface leg of the boot roll (`Main.cs:6594-6601`) is NOT wired
+//!   (A9-5, see `bg_rolls.rs`).
 //!
 //! Stream note (research/64 §3): `WorldGen.genRand => Main.rand`
 //! (`WorldGen.cs:4445`) is the C# Knuth `UnifiedRandom`. Since the A1-1 rework
@@ -128,9 +136,10 @@ pub fn randomize_cave_backgrounds<R: CaveRoll>(
     };
     for (i, &(lo, hi)) in bands.iter().enumerate() {
         // Only the arm's DRAWN bands roll; the trailing ones are the direct
-        // `maxTilesX` assignments (`:8198-8199`/`:8211`). The boot roll's
-        // width-0 arm draws all three (0, 0) bands — the C# `Next(0, 0)`
-        // still draws one Sample() on the Knuth stream
+        // `maxTilesX` assignments (`:8198-8199`/`:8211`). The C# boot width
+        // is 8401 (Main.cs:1088/1094) and draws all three bands above; a
+        // synthetic width-0 call draws three empty (0, 0) bands — C#
+        // `Next(0, 0)` still spends one Sample() on the Knuth stream
         // (UnifiedRandom.cs:126-130); xorshift's range() draws nothing on an
         // empty band (rng.rs contract) — the documented stream difference,
         // each faithful to its own generator.
@@ -196,7 +205,11 @@ mod tests {
         assert_eq!(b[2], (6400, 6400));
         let (c, n, d) = width_arm(8400);
         assert_eq!((c[0], c[1], c[2], n, d), ((840, 3360), (2940, 5460), (5040, 7560), 4, 3));
-        // The boot roll's width-0 arm (Main.cs:1011 static default).
+        // The C# boot width is `Main.maxTilesX`'s static initialiser 8401
+        // (`Main.cs:1088`, `:1094`) — the else arm, bands identical to 8400.
+        let (e, n, d) = width_arm(8401);
+        assert_eq!((e[0], e[1], e[2], n, d), ((840, 3360), (2940, 5460), (5040, 7560), 4, 3));
+        // A synthetic width-0 arm (NOT the C# boot width) gives empty bands.
         let (z, n, d) = width_arm(0);
         assert_eq!((z[0], z[1], z[2], n, d), ((0, 0), (0, 0), (0, 0), 4, 3));
     }
@@ -256,7 +269,8 @@ mod tests {
         let u1 = randomize_cave_backgrounds(&mut UnifiedRandom::new(7), 0, [0; 4]);
         let u2 = randomize_cave_backgrounds(&mut UnifiedRandom::new(7), 0, [0; 4]);
         assert_eq!(u1, u2);
-        // The boot arm rolls four styles on width 0 and zeroes the bands.
+        // A synthetic width-0 arm rolls four styles and zeroes the bands
+        // (the real boot width is 8401; see the witness below).
         assert_eq!(u1.cave_back_x, [0; 4]);
         for i in 0..4 {
             for j in 0..i {
@@ -265,9 +279,10 @@ mod tests {
         }
     }
 
-    /// The Knuth empty-range draw semantics: `Next(0, 0)` still advances the
-    /// stream (UnifiedRandom.cs:126-130), so the boot roll consumes draws
-    /// for its three zero bands — the next style draw differs from a
+    /// Synthetic width-0 empty-range draw semantics (NOT the C# boot width
+    /// 8401): `Next(0, 0)` still advances the Knuth stream
+    /// (UnifiedRandom.cs:126-130), so a zero-width roll consumes draws for
+    /// its three zero bands — the next style draw differs from a
     /// no-band-draw replay.
     #[test]
     fn w4_g72_boot_zero_bands_still_draw_on_knuth() {
@@ -278,5 +293,25 @@ mod tests {
             assert_eq!(b.next_range(0, 0), 0); // the three (0,0) band draws
         }
         assert_eq!(r.cave_back_style[0], b.next_max(8));
+    }
+
+    /// The C# boot roll runs at `Main.maxTilesX == 8401` (`Main.cs:1088`
+    /// `rightWorld = 134400f`, `:1094` `(int)rightWorld / 16 + 1`; `:6888`
+    /// is the first `RandomizeCaveBackgrounds` call), so it takes the ELSE
+    /// arm (`WorldGen.cs:8172-8179`): three bands in the 8401-based ranges
+    /// (identical truncation to 8400), then the style draws.
+    #[test]
+    fn w4_g72_boot_width_8401_rolls_the_else_arm() {
+        let mut r = UnifiedRandom::new(99);
+        let out = randomize_cave_backgrounds(&mut r, 8401, [0; 4]);
+        let mut m = UnifiedRandom::new(99);
+        assert_eq!(out.cave_back_x[0], m.next_range(840, 3360));
+        assert_eq!(out.cave_back_x[1], m.next_range(2940, 5460));
+        assert_eq!(out.cave_back_x[2], m.next_range(5040, 7560));
+        assert_eq!(out.cave_back_style[0], m.next_max(8));
+        assert!((840..3360).contains(&out.cave_back_x[0]));
+        assert!((2940..5460).contains(&out.cave_back_x[1]));
+        assert!((5040..7560).contains(&out.cave_back_x[2]));
+        assert_eq!(out.cave_back_x[3], 0);
     }
 }
