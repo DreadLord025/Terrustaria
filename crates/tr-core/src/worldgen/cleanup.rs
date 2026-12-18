@@ -24,11 +24,15 @@
 //!
 //! Deviations (the `finish_seeds.rs` discipline — documented stand-ins, not
 //! inventions):
-//! - **No chest inventories at generation.** The `BasicChest` style override
-//!   reads `Chest.FindChest(...).item[0].type` (`:21790-21811`); the port
-//!   generates chests as tiles without a chest registry, so `FindChest`
-//!   answers −1 and the frame-derived style stands (the same gap
-//!   `finish_seeds.rs` records for its `Main.chest` loops).
+//! - **Chest style override reads `World.chests`.** The `BasicChest` style
+//!   override reads `Chest.FindChest(num39, num40).item[0].type`
+//!   (`:21790-21811`); the port's chest ledger is `World.chests` (the record's
+//!   anchor `(x, y)` is the C# `chest.x/y`), so the anchor lookup and the
+//!   `slots[0].kind` switch are modelled here. A hook-less `generate()`
+//!   leaves `World.chests` empty (the a02-FS1-3 limitation `finish_seeds.rs`
+//!   records for its `Main.chest` loops) — production installs the stock
+//!   hook (`app/worldgen_job.rs` / `app/mod.rs`), so the override fires
+//!   there; without a hook the frame-derived style stands.
 //! - `Main.tileSolid[379]` is `false` for the whole Tile Cleanup pass
 //!   (`:21524`, restored `:21940`); the local [`solid_tile`] reads the
 //!   bubble as non-solid accordingly (the stock table has it solid,
@@ -360,9 +364,8 @@ fn object_cleanup(world: &mut World, k: i32, l: i32, opts: &GenOptions, drunk: b
         normalize_2x2_with_floor(world, k, l, 639);
     }
     // `:21773-21833` — the basic chests: normalise the 2×2 frame; the style
-    // override reads the chest's first item (`Chest.FindChest`) — the port
-    // has no chest registry at generation, so the frame-derived style
-    // stands (documented stand-in).
+    // override reads the chest's first item at the found anchor
+    // (`Chest.FindChest` → `World.chests`, `:21790-21811`).
     let kind = world.tile(k, l).map_or(0, |t| t.kind);
     if td::SET_BASIC_CHEST.has(kind) {
         let (fx, fy) = world.tile(k, l).map_or((0, 0), |t| (t.frame_x, t.frame_y));
@@ -376,8 +379,23 @@ fn object_cleanup(world: &mut World, k: i32, l: i32, opts: &GenOptions, drunk: b
             num36 -= 2;
         }
         num38 -= num36;
-        // `:21790-21811` — FindChest == −1 in the port (no chest registry):
-        // the 1156/1571/1569/1260/1572 → style 23..27 overrides never fire.
+        // `:21790-21811` — `int num41 = Chest.FindChest(num39, num40); if
+        // (num41 != -1) switch (Main.chest[num41].item[0].type) { ... }`: the
+        // anchor lookup on the chest ledger and the 23..27 style rows.
+        let item0 = world
+            .chests
+            .iter()
+            .find(|c| c.x == num38 && c.y == num39)
+            .and_then(|c| c.slots.first())
+            .map_or(0, |it| it.kind);
+        num37 = match item0 {
+            1156 => 23,
+            1571 => 24,
+            1569 => 25,
+            1260 => 26,
+            1572 => 27,
+            _ => num37,
+        };
         for num41 in 0..2 {
             for num42 in 0..2 {
                 if let Some(t) = world.tile_mut(num38 + num41, num39 + num42) {
@@ -1773,5 +1791,62 @@ mod tests {
             }
         }
         assert_eq!(swept.tiles, replay.tiles, "the sweep == the y-outer/x-inner replay");
+    }
+
+    /// c3237: the `BasicChest` style override (`WorldGen.cs:21790-21811`) —
+    /// `Chest.FindChest(num39, num40)` answers the record at the anchor and
+    /// `item[0].type` 1156/1571/1569/1260/1572 selects style rows 23..27.
+    #[test]
+    fn c3237_basic_chest_style_override_reads_the_chest_item0() {
+        use crate::save::ChestItem;
+        let build = |item: Option<u16>| {
+            let mut w = World::new("chest".into(), 200, 200);
+            for (dx, dy, fx, fy) in [(0, 0, 0i16, 0i16), (1, 0, 18, 0), (0, 1, 0, 18), (1, 1, 18, 18)] {
+                let i = w.index(100 + dx, 100 + dy);
+                w.tiles[i] = Tile {
+                    kind: 21,
+                    frame_x: fx,
+                    frame_y: fy,
+                    flags: FLAG_ACTIVE,
+                    ..Default::default()
+                };
+            }
+            for dx in 0..2 {
+                let i = w.index(100 + dx, 102);
+                w.tiles[i] = Tile { kind: 1, flags: FLAG_ACTIVE, ..Default::default() };
+            }
+            if let Some(kind) = item {
+                w.chests.push(crate::save::ChestRecord {
+                    x: 100,
+                    y: 100,
+                    name: String::new(),
+                    slots: vec![ChestItem { stack: 1, kind, prefix: 0 }],
+                });
+            }
+            w
+        };
+        for (item, style) in [
+            (1156u16, 23i16),
+            (1571, 24),
+            (1569, 25),
+            (1260, 26),
+            (1572, 27),
+        ] {
+            let mut w = build(Some(item));
+            tile_cleanup(&mut w, &mut Rng(42), &opts());
+            assert_eq!(
+                w.tile(100, 100).unwrap().frame_x,
+                36 * style,
+                "item {item} → style {style}"
+            );
+            assert_eq!(w.tile(101, 100).unwrap().frame_x, 18 + 36 * style);
+            assert_eq!(w.tile(100, 100).unwrap().frame_y, 0);
+            assert_eq!(w.tile(100, 101).unwrap().frame_y, 18);
+        }
+        // No chest record (hook-less generate): the frame-derived style stands.
+        let mut w = build(None);
+        tile_cleanup(&mut w, &mut Rng(42), &opts());
+        assert_eq!(w.tile(100, 100).unwrap().frame_x, 0);
+        assert_eq!(w.tile(101, 100).unwrap().frame_x, 18);
     }
 }

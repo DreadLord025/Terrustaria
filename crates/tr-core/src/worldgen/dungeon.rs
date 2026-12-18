@@ -2596,6 +2596,9 @@ pub fn generate_dungeon_with_setup(
     let surface_is_in_space = world
         .micro_seeds
         .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_IN_SPACE);
+    let surface_is_desert = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_DESERT);
 
     // `SetupDungeonGenVarVariables` (`DungeonCrawler.cs:54-213`) now runs on the
     // Dunes pass stream (`WorldGen.cs:11519`, before the `Count` roll) and its
@@ -2699,16 +2702,26 @@ pub fn generate_dungeon_with_setup(
     };
     // `:436-437` — `double num2 = (flag ? dungeonEntrancePosition
     // .Distance(currentPos) : 0.0); int amountPassed = (int)num2;`: only the
-    // precalculated arm carries a distance, the Legacy walk runs with 0.
+    // precalculated arm carries a distance (kept as f64 for the `:556` Lerp),
+    // the Legacy walk runs with 0.
     let dist = if entrance_pos.is_some() {
         let dist_x = (entrance_anchor.0 - gen_x) as f64;
         let dist_y = (entrance_anchor.1 - gen_y) as f64;
-        (dist_x * dist_x + dist_y * dist_y).sqrt() as i32
+        (dist_x * dist_x + dist_y * dist_y).sqrt()
     } else {
-        0
+        0.0
     };
-    let mut amount_passed = dist;
-    let mut created_on_surface = drunk || no_surface;
+    let mut amount_passed = dist as i32;
+    // `:423-434` — `createdDungeonEntranceOnSurface` starts false, then the
+    // precalculated-entrance + surfaceIsDesert + DualDungeon promotion
+    // (`:427-430`) and the drunk/noSurface arm (`:431-434`).
+    let mut created_on_surface = entrance_starts_on_surface(
+        entrance_pos.is_some(),
+        surface_is_desert,
+        dual,
+        drunk,
+        no_surface,
+    );
     let mut current = (gen_x as f64, gen_y as f64);
     // `LegacyEntranceDungeonHall.cs:146` — every entrance-hall step unions its
     // shell rect into the shared `data.dungeonBounds` (see B12).
@@ -2820,9 +2833,6 @@ pub fn generate_dungeon_with_setup(
     let good_world = world
         .seeds
         .contains(crate::seeds::SeedFlags::FOR_THE_WORTHY);
-    let surface_is_desert = world
-        .micro_seeds
-        .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_DESERT);
     let entrance_world_surface = world.world_surface;
     // `Main.dungeonY` at the `:497` EarlyDual pass: set by the entrance's
     // `SetOldManSpawnAndSpawnOldManIfDefaultDungeon` (`:474` →
@@ -3503,23 +3513,37 @@ fn generate_entrance_hall(
     }
 }
 
+/// `DungeonCrawler.cs:423-434` — the initial `createdDungeonEntranceOnSurface`:
+/// the precalculated entrance + `surfaceIsDesert` + `DualDungeon` promotion
+/// (`:427-430`) OR the drunk/noSurface arm (`:431-434`).
+fn entrance_starts_on_surface(
+    entrance_precalculated: bool,
+    surface_is_desert: bool,
+    dual: bool,
+    drunk: bool,
+    no_surface: bool,
+) -> bool {
+    (entrance_precalculated && surface_is_desert && dual) || drunk || no_surface
+}
+
 /// `DungeonCrawler.MakeDungeon_GenerateNextEntranceHall_Precalculated`
-/// (`DungeonCrawler.cs:520-553`): the entrance hall toward the surface
-/// entrance. `:522` draws the segment budget `Next(10, 30)` from the pass
-/// stream and clamps it to the walk's remaining distance (`Math.Max(1,
-/// (int)dist - amountPassed)`); `:532` then draws the segment's
+/// (`DungeonCrawler.cs:541-578`): the entrance hall toward the surface
+/// entrance. `:551` draws the segment budget `Next(10, 30)` from the pass
+/// stream and `:552` compares it with the remaining `dist - amountPassed`
+/// (`dist` stays the C#'s `double`), clamping to `Math.Max(1, (int)dist -
+/// amountPassed)` (`:554`); `:561` then draws the segment's
 /// `RandomSeed = genRand.Next()`, so the hall geometry runs on a fresh
 /// `UnifiedRandom` and never consumes the pass stream. The hall's end point is
-/// the `Vector2D.Lerp(currentPos, entrancePos, amountPassed / dist)`, and the
-/// walk ends (`createdDungeonEntranceOnSurface`) when the budget runs out. The
-/// precalculated path skips the C#'s surface-detection arm (the
-/// `!UsePrecalculatedEntrance` guard, :164-176). Returns whether the entrance
-/// reached the surface.
+/// the `Vector2D.Lerp(currentPos, entrancePos, (double)amountPassed / dist)`
+/// (`:556`, `:573`), and the walk ends (`createdDungeonEntranceOnSurface`)
+/// when the budget runs out. The precalculated path skips the C#'s
+/// surface-detection arm (the `!UsePrecalculatedEntrance` guard, :164-176).
+/// Returns whether the entrance reached the surface.
 fn walk_entrance_hall(
     world: &mut World,
     current: (f64, f64),
     entrance: (f64, f64),
-    dist: i32,
+    dist: f64,
     amount_passed: &mut i32,
     _strength: i32,
     brick: u16,
@@ -3530,10 +3554,10 @@ fn walk_entrance_hall(
     gen_rand: &mut HallSeed,
 ) -> ((f64, f64), bool) {
     let mut num = gen_rand.range(10, 30) as i32;
-    if num > dist - *amount_passed {
-        num = (dist - *amount_passed).max(1);
+    if num as f64 > dist - (*amount_passed) as f64 {
+        num = ((dist as i32) - *amount_passed).max(1);
     }
-    let t = if dist > 0 { *amount_passed as f64 / dist as f64 } else { 1.0 };
+    let t = if dist > 0.0 { (*amount_passed) as f64 / dist } else { 1.0 };
     let end = (
         current.0 + (entrance.0 - current.0) * t,
         current.1 + (entrance.1 - current.1) * t,
@@ -5044,7 +5068,7 @@ mod tests {
             &mut w,
             (100.0, 300.0),
             (100.0, 100.0),
-            40,
+            40.0,
             &mut amount,
             25,
             41,
@@ -5084,7 +5108,7 @@ mod tests {
             &mut w,
             (100.0, 200.0),
             (100.0, 200.0),
-            1,
+            1.0,
             &mut amount,
             10,
             41,
@@ -5470,7 +5494,7 @@ mod tests {
             &mut w,
             (200.0, 300.0),
             (200.0, 100.0),
-            1,
+            1.0,
             &mut amount,
             25,
             41,
@@ -5828,5 +5852,63 @@ mod tests {
         assert!(w.tile(49, 62).is_some_and(|t| t.active() && t.kind == 21));
         assert_eq!(w.chests.len(), 1, "one chest record");
         assert_eq!((w.chests[0].x, w.chests[0].y), (49, 62));
+    }
+
+    /// c3248 / a19-033: `DungeonCrawler.cs:423-434` — the initial
+    /// `createdDungeonEntranceOnSurface` is set by the precalculated entrance +
+    /// `surfaceIsDesert` + `DualDungeon` promotion (`:427-430`) before the
+    /// drunk/noSurface arm (`:431-434`).
+    #[test]
+    fn c3248_entrance_starts_on_surface_promotion() {
+        // Precalculated entrance + surfaceIsDesert + DualDungeon promotes.
+        assert!(entrance_starts_on_surface(true, true, true, false, false));
+        // Each leg of the `:427` conjunction is required.
+        assert!(!entrance_starts_on_surface(false, true, true, false, false));
+        assert!(!entrance_starts_on_surface(true, false, true, false, false));
+        assert!(!entrance_starts_on_surface(true, true, false, false, false));
+        // The `:431` drunk / noSurface arm is independent of the promotion.
+        assert!(entrance_starts_on_surface(false, false, false, true, false));
+        assert!(entrance_starts_on_surface(false, false, false, false, true));
+        // A classic world starts underground.
+        assert!(!entrance_starts_on_surface(false, false, false, false, false));
+    }
+
+    /// c3252 / a19-035: `DungeonCrawler.cs:552-556` — the precalculated `dist`
+    /// stays a `double`; with `amountPassed = (int)dist`, the Lerp stops short
+    /// of the entrance by the fractional remainder instead of snapping to it.
+    #[test]
+    fn c3252_walk_entrance_hall_keeps_the_fractional_dist() {
+        let mut w = flat_world(200, 400, 100);
+        let mut r = HallSeed::new(0xE171);
+        let dist = 200.5_f64;
+        let mut amount = dist as i32;
+        assert_eq!(amount, 200);
+        let (end, surface) = walk_entrance_hall(
+            &mut w,
+            (100.0, 300.0),
+            (100.0, 100.0),
+            dist,
+            &mut amount,
+            25,
+            41,
+            481,
+            7,
+            400,
+            &mut None,
+            &mut r,
+        );
+        // `num = Next(10, 30) > dist - amountPassed = 0.5` -> clamp
+        // `Max(1, (int)dist - amountPassed) = 1`; t = 200 / 200.5.
+        let t = 200.0 / dist;
+        let expect_y = 300.0 + (100.0 - 300.0) * t;
+        assert_eq!(amount, 199);
+        assert!(!surface);
+        assert!((end.0 - 100.0).abs() < 1e-9);
+        assert!(
+            (end.1 - expect_y).abs() < 1e-9,
+            "the Lerp uses the fractional dist ({})",
+            end.1
+        );
+        assert!(end.1 > 100.0, "the entry does not snap to entrancePos");
     }
 }
