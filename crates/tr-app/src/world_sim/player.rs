@@ -2503,8 +2503,9 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // frame wiring / accessory arms AND the summon keep-alive pass all
             // run INSIDE `update_with_grapple_pooled` at the `:25747`
             // UpdateBuffs position (before UpdateEquips and movement). The
-            // C# `numMinions = slotsMinions = 0` (`:28489`) keeps its
-            // later ItemCheck slot, here.
+            // C# `numMinions = 0` (`:28489`) keeps its later ItemCheck slot,
+            // here. The port's `slots_minions` is a PORT-ONLY legacy field
+            // with no C# 1.4.6.2 counterpart (see `player.rs:1418-1426`).
             p.reset_minion_counts();
             {
                 // Drain the frame's emote / Hungry-sound requests onto the
@@ -6432,7 +6433,7 @@ mod tests {
         // Park one tick above the surface with a falling velocity: the
         // move integrates onto the hive, the collision zeroes vy, the
         // falling latch (pre-move vy > gravity) is up. The hive itself
-        // zeroes the fall-damage counter (`Player.cs:25337`), and the
+        // zeroes the fall-damage counter (`Player.cs:25520-25522`), and the
         // fall_start pin keeps the grace honest.
         p.y = 120.0 * 16.0 - p.height - 6.0;
         p.vy = 6.0;
@@ -6492,7 +6493,7 @@ mod tests {
 
     #[test]
     fn the_revive_revalidates_the_bed_spawn() {
-        // DW-3.3 — `Player.Spawn`'s bed re-validation (`Player.cs:37571-37575`):
+        // DW-3.3 — `Player.Spawn`'s bed re-validation (`Player.cs:37918-37923`):
         // an intact bed survives the revive, a destroyed one reverts the
         // spawn to the world spawn and clears the port's `bed_spawn`.
         let mut app = flow_app(None, vec![], vec![]);
@@ -6593,8 +6594,8 @@ mod tests {
 
     #[test]
     fn s1_p_i54_a_digit_buffers_and_the_idle_tick_applies_it() {
-        // `Player.cs:25095-25134` (the digit latches num7) + `:25174-25177`
-        // (`Select`) + `:25218` (`Update` applies when idle).
+        // `Player.cs:25270-25355` (the digits latch num7 + `Select`) +
+        // `:25397` (`selectedItemState.Update()` applies when idle).
         let mut app = switch_app();
         app.inventory[3] = stocked(9, 5);
         app.world_key(KeyCode::Digit4);
@@ -6607,8 +6608,8 @@ mod tests {
 
     #[test]
     fn s1_p_i54_a_mid_swing_switch_defers_until_the_swing_ends() {
-        // `Player.cs:428-438` — `CanChangeSelectedItemImmediately` is false
-        // while `UsingOrReusingItem` (`:4068-4078`: itemAnimation > 0).
+        // `Player.cs:412-422` — `CanChangeSelectedItemImmediately` is false
+        // while `UsingOrReusingItem` (`:4055-4065`: itemAnimation > 0).
         let mut app = switch_app();
         app.inventory[1] = stocked(9, 5);
         app.swing = 0.5; // a live swing
@@ -6626,7 +6627,7 @@ mod tests {
 
     /// W4-f48 parry wave — the ShieldRaise wiring
     /// (`ItemCheck_ManageRightClickFeatures_ShieldRaise`, `Player.cs:
-    /// 31706-31738` at the `:28283` seam): the general check + the held
+    /// 32000-32034` at the `:28494-28497` seam): the general check + the held
     /// 3823/4760 + `hasRaisableShield` + idle raise the shield and arm the
     /// parry window; the release lowers it, locks 15 and floors
     /// `attack_cd` at 20 ticks. The countdowns run every tick. WRITTEN
@@ -6651,8 +6652,8 @@ mod tests {
         {
             let p = app.player.as_ref().unwrap();
             assert!(p.shield_raised, "the general check raises the shield");
-            // The countdowns run BEFORE the toggle (`:31719` precedes
-            // `:31738`): the raise arms window 1, the ++ lands next tick.
+            // The countdowns run BEFORE the toggle (`:32014` precedes
+            // `:32033`): the raise arms window 1, the ++ lands next tick.
             assert_eq!(p.shield_parry_time_left, 1, "the raise arms window 1");
         }
         // The release: the guard lowers, cooldown 15, attack_cd >= 20/60.
@@ -6680,7 +6681,7 @@ mod tests {
     }
 
     /// W4-f48 parry wave — the ready-burst drain's draw order
-    /// (`Player.cs:31725-31731`): per dust the `Next(10,16) * 0.1` scale
+    /// (`Player.cs:32020-32026`): per dust the `Next(10,16) * 0.1` scale
     /// ARGUMENT evaluates before `Dust.NewDust`'s internal rolls, all ten
     /// on the `UpdatePlayers` stream (the ShieldRaise call runs inside
     /// `Player.Update`). WRITTEN NOT RUN (code-only mode).
@@ -6711,10 +6712,10 @@ mod tests {
 
     #[test]
     fn s1_p_i54_a_buffered_switch_interrupts_the_channel_the_same_tick() {
-        // `Player.cs:42800-42807` — `HasBufferedChange` forces flag5 false
+        // `Player.cs:43210-43217` — `HasBufferedChange` forces flag5 false
         // and `!flag5` clears `channel` the SAME tick; the switch itself
         // lands the next tick (`CanChangeSelectedItemImmediately` reads
-        // the now-off channel, `:4072`). The interrupt clears MAIN's
+        // the now-off channel, `:4055-4065`). The interrupt clears MAIN's
         // channel seam (channel/channel_item/channel_target), not the
         // i20 branch's future channel_shoot field.
         let mut app = switch_app();
@@ -6736,13 +6737,13 @@ mod tests {
         assert_eq!(app.selected, 0, "the switch itself waits one tick");
         update_player(&mut app, 1.0 / 60.0);
         assert_eq!(app.selected, 2, "the switch lands once idle");
-        assert_eq!(app.item_time, 0.0, "OnSelectionChanged :553");
+        assert_eq!(app.item_time, 0.0, "OnSelectionChanged :537");
     }
 
     #[test]
     fn s1_p_i54_the_wheel_cycles_the_hotbar_latch_backward() {
-        // `Player.cs:31790` (`ScrollWheelDelta / -120`: wheel-up steps
-        // BACK) + `:31794` (the cycle base is the latched Hotbar, not the
+        // `Player.cs:32085` (`ScrollWheelDelta / -120`: wheel-up steps
+        // BACK) + `:32089` (the cycle base is the latched Hotbar, not the
         // live/overridden slot).
         let mut app = switch_app();
         app.selection.hotbar = 7;
@@ -6755,7 +6756,7 @@ mod tests {
         assert_eq!(app.selected, 6);
         assert_eq!(app.selection.hotbar, 6);
         // The wrap: notch up from 0 lands on 9 (`ClampHotbarOffset`,
-        // `:31895-31906`).
+        // `:32190-32201`).
         app.selection.hotbar = 0;
         let target = crate::hotbar::clamp_hotbar_offset(-1);
         assert!(app.selection.select(app.selected, target, false));
@@ -6765,8 +6766,8 @@ mod tests {
 
     #[test]
     fn s1_p_i54_smart_select_overrides_to_the_pickaxe_and_restores() {
-        // `Player.cs:17417-17419` (the override arm) + `:17434-17460` (the
-        // lookup) + `:464-484` (the restore). LeftShift (`cTorch`) held
+        // `Player.cs:17511-17533` (the override arm) + `:17535-17722` (the
+        // lookup) + `:504-533` (the restore). LeftShift (`cTorch`) held
         // over a stone tile picks the pickaxe; releasing restores.
         let mut app = switch_app();
         app.world = World::new("ss".into(), 40, 40);
@@ -6801,8 +6802,8 @@ mod tests {
 
     #[test]
     fn s1_p_i54_quick_heal_drinks_the_best_potion_and_arms_the_sickness() {
-        // `Player.cs:5501-5547`: the H press heals, decrements, arms buff
-        // 21 at 3600 (`Item.potionDelay`, `Item.cs:49968`) and spawns the
+        // `Player.cs:5496-5542`: the H press heals, decrements, arms buff
+        // 21 at 3600 (`Item.potionDelay`, `Item.cs:86`) and spawns the
         // green number; NO swing (ItemCheck_TryStartUse only gates).
         let mut app = switch_app();
         app.inventory[4] = stocked(188, 3); // the Healing Potion, heal 100
@@ -6810,7 +6811,7 @@ mod tests {
             let p = app.player.as_mut().unwrap();
             p.hp = 50;
             p.max_hp = 200;
-            // `Player.cs:18388` — ResetEffects sets `statLifeMax2 = statLifeMax`
+            // `Player.cs:18489` — ResetEffects sets `statLifeMax2 = statLifeMax`
             // each tick; the rig bypasses ResetEffects, so mirror it or the
             // heal clamps to the field's default.
             p.stat_life_max2 = 200;
@@ -6820,20 +6821,19 @@ mod tests {
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.hp, 150, "the 100 heal landed");
         let sick = p.buffs.find_buff_index(21).expect("the sickness armed");
-        // The port runs the quick action BEFORE the tick's `UpdateBuffs`
-        // head (the quick-mount convention), so the first decrement lands
-        // the same tick: 3600 - 1. The C# runs UpdateBuffs (`:24535`)
-        // before QuickHeal (`:24826`) — the one-tick offset is recorded
-        // in ANALYSIS "Hotbar/quick-switch (S1-P-i54)".
+        // The quick action runs before the tick's `UpdateBuffs` head (the
+        // C# `controlQuickHeal` block, `:25000-25011`, precedes the
+        // `UpdateBuffs` call at `:25747`), so the first decrement lands
+        // the same tick: 3600 - 1.
         assert_eq!(p.buffs.buff_time[sick], 3599);
         assert_eq!(app.inventory[4].count, 2, "the stack decremented");
         assert_eq!(app.swing, 0.0, "no item animation on the quick drink");
         assert!(
             app.combat_texts.iter().any(|t| t.active),
-            "the HealEffect number spawned (:51929-51932)"
+            "the HealEffect number spawned (:52588-52591)"
         );
         // The held key does not re-fire (the releaseQuickHeal latch,
-        // `:24822-24833`) — and the sickness gates it anyway (`:5503`).
+        // `:25000-25011`) — and the sickness gates it anyway (`:5498`).
         let hp = p.hp;
         update_player(&mut app, 1.0 / 60.0);
         assert_eq!(app.player.as_ref().unwrap().hp, hp);
@@ -6842,7 +6842,7 @@ mod tests {
 
     #[test]
     fn s1_p_i54_quick_heal_gates_on_full_life_and_sickness() {
-        // `Player.cs:5503` — the gate chain.
+        // `Player.cs:5498` — the gate chain.
         let mut app = switch_app();
         app.inventory[0] = stocked(188, 3);
         app.keys.insert(KeyCode::KeyH);
@@ -6865,15 +6865,15 @@ mod tests {
 
     #[test]
     fn s1_p_i54_quick_heal_mushroom_uses_the_1800_delay() {
-        // `ApplyPotionDelay` (`Player.cs:51875-51880`): the Mushroom (5)
-        // arms `mushroomDelayTime` = 1800 (`Item.cs:49971`), not 3600.
+        // `ApplyPotionDelay` (`Player.cs:52508-52543`): the Mushroom (5)
+        // arms `mushroomDelayTime` = 1800 (`Item.cs:92`), not 3600.
         let mut app = switch_app();
         app.inventory[0] = stocked(5, 2);
         {
             let p = app.player.as_mut().unwrap();
             p.hp = 100;
             p.max_hp = 200;
-            // `Player.cs:18388` — the ResetEffects mirror (see the 3600 test).
+            // `Player.cs:18489` — the ResetEffects mirror (see the 3600 test).
             p.stat_life_max2 = 200;
         }
         app.keys.insert(KeyCode::KeyH);
@@ -6888,9 +6888,9 @@ mod tests {
     #[ignore = "stage 5: the union restored the live post-pet tick (pet/mana/stoned/revolver tails); re-derive this witness against the now-running tail"]
     #[test]
     fn s1_p_i54_quick_heal_strange_brew_draws_sound_delay_heal_iframe() {
-        // RNG order (`UpdatePlayers`): the UseSound's case-2 draws FIRST
-        // (`Player.cs:5516`), then `Next(2400, 4201)` (`:52514`), then
-        // `Next(healLife, 121)` (`:52553`), then `NextFloat` (`:52556`).
+        // RNG order (`UpdatePlayers`): the single UseSound play's case-2
+        // draw FIRST (`Player.cs:5511`), then `Next(2400, 4201)` (`:52514`),
+        // then `Next(healLife, 121)` (`:52553`), then `NextFloat` (`:52556`).
         // The witness mirrors the draws on a CLONE of the pristine stream.
         let mut app = switch_app();
         app.inventory[0] = stocked(3001, 2); // the Strange Brew, healLife 70
@@ -6898,13 +6898,17 @@ mod tests {
             let p = app.player.as_mut().unwrap();
             p.hp = 10;
             p.max_hp = 200;
+            // `Player.cs:18489` — ResetEffects sets `statLifeMax2 = statLifeMax`
+            // each tick; the quick action runs before the tick head's reset, so
+            // mirror it (the 3600 witness / C# pre-tick state) or the heal
+            // clamps to the field's default 100.
+            p.stat_life_max2 = 200;
         }
         let mut expect = app.rngs.stream(RngKey::UpdatePlayers).clone();
-        // Mirror `play_use_sound`'s case-2 rolls for the 3001 row's style.
+        // Mirror `play_use_sound`'s single case-2 roll for the 3001 row's style.
         let style = crate::soundid::SOUND_STYLES
             [crate::item::initial_use_sound(3001).unwrap().0 as usize];
         let mut roll = |lo: i32, hi: i32| expect.next_range(lo, hi);
-        let _ = crate::sound::item_use_case2(style.style, app.music_pitch, &mut roll);
         let _ = crate::sound::item_use_case2(style.style, app.music_pitch, &mut roll);
         let expected_delay = expect.next_range(2400, 4201);
         let expected_heal = expect.next_range(70, 121);
@@ -6936,10 +6940,51 @@ mod tests {
         }
     }
 
+    /// c2875 — the LIVE `potions::quick_heal` Strange Brew draw order:
+    /// `Player.cs:5511` plays the UseSound ONCE (a single case-2
+    /// `Next(-6, 7)` draw), then `Next(2400, 4201)` (`:52514`),
+    /// `Next(healLife, 121)` (`:52553`) and `NextFloat` (`:52556`). Exercises
+    /// the drink directly so the now-running tick tail cannot mask a shifted
+    /// mirror.
+    #[test]
+    fn s1_p_i54_quick_heal_strange_brew_live_draw_order_matches_one_sound() {
+        let mut app = switch_app();
+        app.inventory[0] = stocked(3001, 2); // the Strange Brew, healLife 70
+        {
+            let p = app.player.as_mut().unwrap();
+            p.hp = 10;
+            p.max_hp = 200;
+            p.stat_life_max2 = 200; // `Player.cs:18489` ResetEffects mirror
+        }
+        let mut expect = app.rngs.stream(RngKey::UpdatePlayers).clone();
+        let style = crate::soundid::SOUND_STYLES
+            [crate::item::initial_use_sound(3001).unwrap().0 as usize];
+        let mut roll = |lo: i32, hi: i32| expect.next_range(lo, hi);
+        let _ = crate::sound::item_use_case2(style.style, app.music_pitch, &mut roll);
+        let expected_delay = expect.next_range(2400, 4201);
+        let expected_heal = expect.next_range(70, 121);
+        let expected_iframe_roll = expect.next_float();
+        assert!(crate::potions::quick_heal(&mut app), "the brew was drunk");
+        let p = app.player.as_ref().unwrap();
+        let sick = p.buffs.find_buff_index(21).expect("the sickness armed");
+        assert_eq!(p.buffs.buff_time[sick], expected_delay, "the delay roll");
+        assert_eq!(p.hp, 10 + expected_heal, "the heal roll");
+        let expected_immune = if expected_iframe_roll <= 0.1 {
+            240
+        } else if expected_iframe_roll <= 0.3 {
+            120
+        } else if expected_iframe_roll <= 0.6 {
+            60
+        } else {
+            0
+        };
+        assert_eq!(p.immune_time, expected_immune, "the i-frame ladder");
+    }
+
     #[test]
     fn s1_p_i54_quick_mount_plays_the_use_sound_without_a_swing() {
-        // `Player.cs:6086-6093` — the UseSound at base.Center after
-        // SetMount; `Mount.cs:6196-6305` never animates. The port's old
+        // `Player.cs:6073-6077` — the UseSound at base.Center after
+        // SetMount; `Mount.cs:6269-6379` never animates. The port's old
         // swing/attack_cd arming was an invention (S1-P-i54 removed it).
         let mut app = switch_app();
         app.inventory[0] = stocked(2430, 1); // the Slimy Saddle
@@ -6956,8 +7001,8 @@ mod tests {
     }
 
     /// M4-PROJ-8 phase 2 — the summon seam's tick-level behaviour: the recount
-    /// (`Player.cs:25565`), the dead-path recount (`:24752-24753`) and the
-    /// `UpdateEquips` cap rows (`:13258-13948`/`:15324-15329`).
+    /// (`Player.cs:25746`), the dead-path recount (`:24929-24931`) and the
+    /// `UpdateEquips` cap rows (`:13189-14038`/`:15421-15431`).
     mod summon_tests {
         use super::*;
         use crate::projectile::ProjectilePool;
@@ -6998,8 +7043,10 @@ mod tests {
         /// DW-2.1 — the reset→recount order leaves every counter equal to the
         /// live pool after each tick, no drift over 600 ticks (with mid-run
         /// spawns and kills churning the pool). The budgets stay at the 1/1
-        /// base with no cap sources, and `numMinions`/`slotsMinions` zero every
-        /// tick (`:28489`) until Phase 3's pool pass accumulates them.
+        /// base with no cap sources, and `numMinions` zeroes every tick
+        /// (`:28489`) until Phase 3's pool pass accumulates it. The port's
+        /// `slots_minions` is a PORT-ONLY legacy field — C# 1.4.6.2 has no
+        /// `slotsMinions` (see `player.rs:1418-1426`) — kept zeroed only.
         #[test]
         fn test_DW_2_1_the_recount_tracks_the_pool_over_600_ticks() {
             let mut app = ammo_app();
@@ -7105,14 +7152,17 @@ mod tests {
                     "tick {tick}"
                 );
                 assert_eq!(p.num_minions, 0, "tick {tick}: the per-tick reset");
-                assert_eq!(p.slots_minions, 0.0);
+                // PORT-INTERNAL (c2877): C# 1.4.6.2 has no `slotsMinions`
+                // (`Player.cs:28489` zeroes only `numMinions`); the port's
+                // legacy field stays zeroed by the reset.
+                assert_eq!(p.slots_minions, 0.0, "port-only legacy field reset");
                 assert_eq!((p.max_minions, p.max_turrets), (1, 1), "tick {tick}");
             }
         }
 
         /// DW-2.1 dirty variant — death mid-tick: the counters reset
-        /// (`Player.cs:17009-17010`) while the pool stays intact and the
-        /// dead-path recount still runs (`:24752-24753`); the buff arms do not.
+        /// (`Player.cs:17111`) while the pool stays intact and the
+        /// dead-path recount still runs (`:24929-24931`); the buff arms do not.
         #[test]
         fn test_DW_2_1_dead_player_resets_counters_and_keeps_the_pool() {
             let mut app = ammo_app();
@@ -7123,6 +7173,7 @@ mod tests {
                 let p = app.player.as_mut().unwrap();
                 assert_eq!(p.owned_projectile_counts[373], 1);
                 p.num_minions = 3;
+                // PORT-ONLY legacy field (no C# `slotsMinions` in 1.4.6.2).
                 p.slots_minions = 2.5;
                 p.buffs.add_buff(64, 100);
                 p.start_death(&app.world, false, false);
@@ -7130,25 +7181,27 @@ mod tests {
             tick_ammo(&mut app);
             let p = app.player.as_ref().unwrap();
             assert!(p.dead);
-            assert_eq!(p.num_minions, 0, "UpdateDead zeroes it (:17009)");
-            assert_eq!(p.slots_minions, 0.0);
+            assert_eq!(p.num_minions, 0, "UpdateDead zeroes it (:17111)");
+            // PORT-INTERNAL (c2877): no C# `slotsMinions`; kept zeroed by the
+            // port's dead-path cache reset.
+            assert_eq!(p.slots_minions, 0.0, "port-only legacy field reset");
             assert_eq!(
                 p.owned_projectile_counts[373], 1,
-                "the dead path still recounts (:24752-24753)"
+                "the dead path still recounts (:24929-24931)"
             );
             assert_eq!(app.projectiles.active_count(), 1, "the pool is intact");
             // The C# dead tick wipes every non-persistent buff
-            // (`Player.cs:16993-17001`), so buff 64 is gone rather than
+            // (`Player.cs:17097-17104`), so buff 64 is gone rather than
             // frozen; the dead path still returns before `UpdateBuffs`.
             assert!(
                 p.buffs.find_buff_index(64).is_none(),
-                "the death wipe clears non-persistent buffs (:16993-17001)"
+                "the death wipe clears non-persistent buffs (:17097-17104)"
             );
             assert!(!p.slime);
         }
 
         /// DW-2.3 — the cap buffs move the budgets by the verbatim deltas
-        /// (`Player.cs:10175-10183`) and expiry returns to the 1/1 base; 150/348
+        /// (`Player.cs:10248-10258`) and expiry returns to the 1/1 base; 150/348
         /// never tick down (`BuffID.Sets.TimeLeftDoesNotDecrease`).
         #[test]
         fn test_DW_2_3_cap_buffs_move_the_budgets_and_expire_to_base() {
@@ -7191,15 +7244,15 @@ mod tests {
             assert_eq!((p.max_minions, p.max_turrets), (1, 1));
         }
 
-        /// DW-2.3 — the armor rows (`Player.cs:13258-13948`) and the held items
-        /// (`:15324-15329`) move the budgets by the verbatim deltas; unequipping
+        /// DW-2.3 — the armor rows (`Player.cs:13189-14038`) and the held items
+        /// (`:15421-15431`) move the budgets by the verbatim deltas; unequipping
         /// returns to the base. 3777 +1, 3381 +1/+1, 3382/3383 +2, the
         /// 1158-1161 range +1, the held 1864/1845 +1, 1167 no delta.
         #[test]
         fn test_DW_2_3_the_armor_and_held_rows_move_the_budgets() {
             // c0561 B3: `grant_summon_caps` now applies the C# slot gates —
             // slots 0/1/2 need `head_slot`/`body_slot`/`leg_slot` and 3..10
-            // need `accessory` (`Player.cs:12869-12890`). Each row must sit
+            // need `accessory` (`Player.cs:12952-12973`). Each row must sit
             // in its matching slot; check each delta in isolation.
             for (kind, idx, want_minions, want_turrets, label) in [
                 (3777u16, 1usize, 2i32, 1i32, "3777 body: +1"),
@@ -7248,8 +7301,8 @@ mod tests {
 
         /// F4-11 — the DD2 per-piece `maxTurrets` rows: the T2 heads
         /// (3797/3800/3803/3806) +1, the T3 heads (3871/3874/3877/3880) +2
-        /// (`GrantArmorBenefits` `:13133`/`:13147`/`:13173`/`:13160` and
-        /// `:13186`/`:13200`/`:13215`/`:13230`). A single head does not
+        /// (`GrantArmorBenefits` `:13218`/`:13232`/`:13258`/`:13245` and
+        /// `:13271`/`:13285`/`:13300`/`:13315`). A single head does not
         /// complete a set, so the set +1 is NOT in play here.
         #[test]
         fn f4_11_dd2_pieces_raise_max_turrets_per_piece() {
@@ -7277,7 +7330,7 @@ mod tests {
 
         /// [review P1] F4-12 — the FULL fixed step (`update_with_grapple`'s
         /// per-piece `ARMOR_STATS` fold → `grant_ammo_mastery`) grants the
-        /// Shroomite helmet stat half EXACTLY ONCE (`Player.cs:13696-13710`):
+        /// Shroomite helmet stat half EXACTLY ONCE (`Player.cs:13783-13791`):
         /// +5 ranged crit and `arrowDamage *= 1.12`, never +10/×1.2544.
         #[test]
         fn f4_review_shroomite_stats_are_granted_once_on_the_full_tick() {
@@ -7302,7 +7355,7 @@ mod tests {
         }
 
         /// Review fix — the 238 row's +1 minion sits behind the C#'s
-        /// `Main.tenthAnniversaryWorld` gate (`Player.cs:13256-13259`): a
+        /// `Main.tenthAnniversaryWorld` gate (`Player.cs:13339-13346`): a
         /// normal world grants nothing, the anniversary seed flag grants
         /// +1, and dropping the flag returns the base on the next tick. The
         /// port reads the gate from `World.seeds` (the
@@ -7331,9 +7384,9 @@ mod tests {
 
     // ---- S1-P-i37: the QuickMana key edge (WRITTEN NOT RUN) ----------------
 
-    /// S1-P-i37 — `Player.cs:24834-24845`: the `controlQuickMana` press edge
+    /// S1-P-i37 — `Player.cs:25012-25023`: the `controlQuickMana` press edge
     /// fires `QuickMana` once (the `releaseQuickMana` latch); holding the
-    /// key does not re-drink. The QuickHeal twin (`:24822-24833`) is the
+    /// key does not re-drink. The QuickHeal twin (`:25000-25011`) is the
     /// i54 hotbar worker's seam — not duplicated here.
     #[test]
     fn s1_p_i37_the_quick_mana_key_drinks_once_per_press() {
@@ -7348,7 +7401,7 @@ mod tests {
             let p = app.player.as_mut().unwrap();
             p.mana = 0;
             p.mana_max = 200;
-            // S1-P-i49's per-tick rebase (`Player.cs:18389` statManaMax2 =
+            // S1-P-i49's per-tick rebase (`Player.cs:18490` statManaMax2 =
             // statManaMax): the PERMANENT cap must carry the fixture's 200
             // too, or ResetEffects rebases to the spawn default 20 and the
             // second drink clamps away (gate V4 witness fix).
@@ -7452,9 +7505,9 @@ mod tests {
             prefix: 0,
         }
     }
-    /// W4-e10 — `Player.UpdatePet` (`Player.cs:17298-17309`): an equipped
+    /// W4-e10 — `Player.UpdatePet` (`Player.cs:17399-17410`): an equipped
     /// pet with no live buff re-grants it at 3600 ticks and plays the
-    /// item's UseSound once (`:17305-17306`); a live buff refuses both;
+    /// item's UseSound once (`:17406-17407`); a live buff refuses both;
     /// `hideMisc[0]` refuses the whole arm. The Carrot 603 grants (the CE
     /// gate folds true — the retail copy ships the CE content).
     #[test]
@@ -7464,17 +7517,17 @@ mod tests {
         let before = app.audio.played_count();
         tick_ammo(&mut app);
         let p = app.player.as_ref().unwrap();
-        assert!(p.buffs.find_buff_index(40).is_some(), "`:17305` AddBuff");
+        assert!(p.buffs.find_buff_index(40).is_some(), "`:17406` AddBuff");
         assert!(
             (3590..=3600).contains(&p.buffs.buff_time[p.buffs.find_buff_index(40).unwrap()]),
             "the 3600 grant (the tick's timers may spend a few)"
         );
-        assert_eq!(app.audio.played_count(), before + 1, "`:17306` once");
+        assert_eq!(app.audio.played_count(), before + 1, "`:17407` once");
         // A live buff: no re-grant, no second cue.
         let mid = app.audio.played_count();
         tick_ammo(&mut app);
         assert_eq!(app.audio.played_count(), mid, "`FindBuffIndex != -1`");
-        // The hide refusal (`:17303` !hideMisc[0]): clear the buff, hide,
+        // The hide refusal (`:17404` !hideMisc[0]): clear the buff, hide,
         // and the arm stays silent.
         app.player.as_mut().unwrap().buffs.clear_buff(40);
         app.player.as_mut().unwrap().hide_misc[0] = true;
@@ -7484,12 +7537,12 @@ mod tests {
         assert_eq!(app.audio.played_count(), mid, "no cue while hidden");
     }
 
-    /// W4-e10 — `Player.UpdatePetLight`'s fairy pick (`Player.cs:17322-
-    /// 17338`) at the FUNCTION level: one `Next(3)` maps {27, 102, 101}
-    /// (`:17335` Utils.SelectRandom), the UseSound style comes back for
+    /// W4-e10 — `Player.UpdatePetLight`'s fairy pick (`Player.cs:17412-
+    /// 17441`) at the FUNCTION level: one `Next(3)` maps {27, 102, 101}
+    /// (`:17436` Utils.SelectRandom), the UseSound style comes back for
     /// the caller's façade; a live 102 OR 101 fairy satisfies the alias
-    /// ladder (`:17323-17330`) — refused, DRAW-FREE; a plain non-27 buff
-    /// (152) grants with NO pick draw (`:17333` is the 27-only arm).
+    /// ladder (`:17424-17431`) — refused, DRAW-FREE; a plain non-27 buff
+    /// (152) grants with NO pick draw (`:17434` is the 27-only arm).
     #[test]
     fn w4_e10_the_fairy_pick_is_one_next3_and_the_alias_is_draw_free() {
         let w = World::new("pet".into(), 8, 8);
@@ -7536,8 +7589,8 @@ mod tests {
         assert_eq!(rng.peek(), peek, "UpdatePet draws nothing itself");
     }
 
-    /// W4-e10 — the fairy grant through the TICK (`Player.cs:25574` →
-    /// `:17338`): one of the trio lands, ONE cue plays, and the stream
+    /// W4-e10 — the fairy grant through the TICK (`Player.cs:25755` →
+    /// `:17439`): one of the trio lands, ONE cue plays, and the stream
     /// replay is exact — the standing rig's only unconditional
     /// `UpdatePlayers` draw is the tick-tail Revolver decay (the i14
     /// census), so the grant tick spends pick `Next(3)` → the façade's
@@ -7616,7 +7669,7 @@ mod tests {
         let before = app.audio.played_count();
         tick_ammo(&mut app);
         assert!(app.player.as_ref().unwrap().buffs.find_buff_index(152).is_some());
-        assert_eq!(app.audio.played_count(), before + 1, "`:17338` once");
+        assert_eq!(app.audio.played_count(), before + 1, "`:17439` once");
         let mid = app.audio.played_count();
         tick_ammo(&mut app);
         assert_eq!(app.audio.played_count(), mid, "the live buff refuses");
@@ -7627,7 +7680,7 @@ mod tests {
         assert_eq!(
             app.player.as_ref().unwrap().buffs.find_buff_index(152),
             None,
-            "the hide refused (`:17318`)"
+            "the hide refused (`:17419`)"
         );
         assert_eq!(app.audio.played_count(), mid, "no cue while hidden");
     }
@@ -7691,7 +7744,7 @@ mod tests {
             .find_buff_index(5)
             .is_some());
     }
-    /// W4-c39 — the lantern-night luck term wires live (`Player.cs:29146-29149`):
+    /// W4-c39 — the lantern-night luck term wires live (`Player.cs:29389-29392`):
     /// `LanternNight.LanternsUp` feeds `luck_state.lantern_night` before the
     /// tick's `recalculate_luck`, adding 0.3 luck; the lanterns-down tick
     /// clears it.
@@ -7738,8 +7791,8 @@ mod tests {
     }
 
     /// The Jumino pet item 5276 (`DefaultToVanitypet(994, 345)`,
-    /// `Item.cs:41867-41872`): equipped in misc[0] with NO buff present,
-    /// `UpdatePet` (`Player.cs:17298-17309`) re-grants `AddBuff(345, 3600)`
+    /// `Item.cs:35399-35402`): equipped in misc[0] with NO buff present,
+    /// `UpdatePet` (`Player.cs:17399-17410`) re-grants `AddBuff(345, 3600)`
     /// and plays the UseSound. The use-path's `buffTime = 0` grant expires
     /// the same tick — this is the mechanism that keeps the pet alive.
     #[test]
@@ -7766,7 +7819,7 @@ mod tests {
         assert_eq!(p.buffs.buff_time[idx], 100, "the live buff is untouched");
     }
 
-    /// `hideMisc[0]` blocks the re-grant (`!this.hideMisc[0]`, `:17303`):
+    /// `hideMisc[0]` blocks the re-grant (`!this.hideMisc[0]`, `:17404`):
     /// a hidden pet stays hidden until un-hidden.
     #[test]
     fn w4_d20_t4b_the_hidden_pet_does_not_regrant() {
@@ -7779,7 +7832,7 @@ mod tests {
     }
 
     /// The Carrot (603) gate (`type != 603 || runningCollectorsEdition`,
-    /// `:17303`): the retail copy ships the CE content, so
+    /// `:17404`): the retail copy ships the CE content, so
     /// `Main.runningCollectorsEdition` folds TRUE (F5-7 unified the old
     /// FALSE fold) and the Carrot DOES re-grant its vanity-pet buff.
     #[test]
@@ -7795,7 +7848,7 @@ mod tests {
         );
     }
 
-    /// The light-pet fairy trio (`UpdatePetLight`, `:17322-17336`): the
+    /// The light-pet fairy trio (`UpdatePetLight`, `:17412-17441`): the
     /// Fairy Bell (425, buff 27) with no 27/102/101 present picks one via
     /// `SelectRandom(Main.rand, 27, 102, 101)` — one `Next(3)` draw — and
     /// grants it 3600. A live 102 alias blocks the re-grant (no draw).
