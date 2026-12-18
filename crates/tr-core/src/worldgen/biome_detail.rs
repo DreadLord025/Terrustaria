@@ -27,8 +27,8 @@ use super::biomes::{TILE_JUNGLE_GRASS, TILE_MUSHROOM_GRASS};
 use super::Rng;
 use super::TILE_GRASS;
 use crate::tile::{
-    FLAG_ACTIVE, FLAG_HALF_BRICK, FLAG_INACTIVE, FLAG_LIQUID_HONEY, FLAG_LIQUID_LAVA,
-    FLAG_LIQUID_SHIMMER, Tile,
+    FLAG_ACTIVE, FLAG_FULLBRIGHT, FLAG_HALF_BRICK, FLAG_INACTIVE, FLAG_LIQUID_HONEY,
+    FLAG_LIQUID_LAVA, FLAG_LIQUID_SHIMMER, Tile,
 };
 use crate::tiledata::{SET_BOULDERS, TILE_SOLID, TILE_SOLID_TOP};
 use crate::world::World;
@@ -1480,15 +1480,18 @@ fn gem_anchor_dir(world: &World, x: i32, y: i32) -> Option<u8> {
 }
 
 /// The gem arm's `SquareTileFrame` (`:60297`) — the 3×3 `TileFrame` walk in
-/// the C# call order (`:81694-81705`). `TileFrame`'s border and inactive
-/// early-outs (`:82841`, `:82859`) draw nothing. A 178 draws its `Next(3)`
-/// frame row again only for the just-placed centre (`resetFrame: true`,
-/// `:86620`); a neighbour framed with the default `resetFrame: false` reuses
-/// `frameY % 54` and draws nothing. A gate failure kills the gem (`:86653`).
-/// A 184 draws `Next(3)` (`:86686`), picks its colour column from the first
-/// moss neighbour (below, above, left, right) and re-rolls/frames inside that
-/// band, or dies with no moss neighbour (`:86719-86722`). Other kinds draw
-/// nothing in their `TileFrame` arm.
+/// the C# call order (`:81694-81705`). `TileFrame`'s border early-out
+/// (`:82839-82842`) draws nothing, and an inactive cell still runs the
+/// `halfBrick(false)` / `ClearBlockPaintAndCoating()` / `slope(0)` head
+/// (`:82847-82852`) before returning. A 178 draws its `Next(3)` frame row
+/// again only for the just-placed centre (`resetFrame: true`, `:86620`); a
+/// neighbour framed with the default `resetFrame: false` reuses `frameY % 54`
+/// and draws nothing. A gate failure kills the gem (`KillTile(i, j)`,
+/// `:86653-86657`). A 184 draws `Next(3)` (`:86686`), picks its colour column
+/// from the first moss neighbour (below, above, left, right) and
+/// re-rolls/frames inside that band, or dies with no moss neighbour
+/// (`KillTile(i, j)`, `:86719-86722`). Other kinds draw nothing in their
+/// `TileFrame` arm.
 fn gem_square_frame(world: &mut World, cx: i32, cy: i32, rng: &mut Rng) {
     for (dx, dy) in [
         (-1, -1),
@@ -1510,18 +1513,28 @@ fn gem_square_frame(world: &mut World, cx: i32, cy: i32, rng: &mut Rng) {
         let Some(t) = world.tile(x, y) else {
             continue;
         };
-        // `TileFrame`'s inactive early-out (`:82859`).
-        if !t.active() {
+        let (active, kind) = (t.active(), t.kind);
+        // `TileFrame`'s inactive head (`:82847-82852`): `halfBrick(false);
+        // ClearBlockPaintAndCoating(); slope(0);` before the `:82859` return.
+        if !active {
+            let idx = world.index(x, y);
+            {
+                let t = &mut world.tiles[idx];
+                t.flags &= !FLAG_HALF_BRICK;
+                t.set_paint(0);
+                t.flags &= !FLAG_FULLBRIGHT;
+                t.set_slope(0);
+            }
+            world.set_invisible_block(x, y, false);
             continue;
         }
         let reset_frame = dx == 0 && dy == 0;
-        match t.kind {
+        match kind {
             178 => {
                 let Some(dir) = gem_anchor_dir(world, x, y) else {
-                    // The failed gate kills the gem (`:86653`).
-                    let idx = world.index(x, y);
-                    world.tiles[idx].kind = 0;
-                    world.tiles[idx].flags &= !FLAG_ACTIVE;
+                    // The failed gate kills the gem (`:86653-86657`):
+                    // `KillTile(i, j)`.
+                    gem_kill_tile(world, x, y, rng);
                     continue;
                 };
                 // The band by direction (`:86621-86647`): 0 below the anchor,
@@ -1596,14 +1609,39 @@ fn gem_square_frame(world: &mut World, cx: i32, cy: i32, rng: &mut Rng) {
                     None => {
                         // `:86719-86722` — no moss-coloured neighbour:
                         // `KillTile(i, j)`.
-                        world.tiles[idx].kind = 0;
-                        world.tiles[idx].flags &= !FLAG_ACTIVE;
+                        gem_kill_tile(world, x, y, rng);
                     }
                 }
             }
             _ => {}
         }
     }
+}
+
+/// `WorldGen.KillTile(i, j)`'s worldgen tail (`WorldGen.cs:64514-64548`) for
+/// the gem tiles: `active(false)`, `halfBrick(false)`, `frameX = frameY =
+/// -1`, `ClearBlockPaintAndCoating()`, `frameNumber(0)`, `type = 0`,
+/// `inActive(false)`, then the recursive `SquareTileFrame(i, j)` (`:64548`,
+/// default `resetFrame: true`). The recursion re-walks the 3×3 (an active
+/// 178/184 neighbour is framed — and draws `Next(3)` — again; the killed
+/// centre takes the `TileFrame` inactive head). During worldgen
+/// `isGeneratingOrLoadingWorld` forces `noItem`, the dust/sound path spends
+/// no `genRand`, and 178/184 match none of the type-specific arms
+/// (`:64522-64545`).
+fn gem_kill_tile(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
+    let idx = world.index(x, y);
+    {
+        let t = &mut world.tiles[idx];
+        t.kind = 0;
+        t.flags &= !(FLAG_ACTIVE | FLAG_HALF_BRICK | FLAG_INACTIVE);
+        t.frame_x = -1;
+        t.frame_y = -1;
+        t.set_paint(0);
+        t.flags &= !FLAG_FULLBRIGHT;
+    }
+    world.set_invisible_block(x, y, false);
+    world.set_frame_number(idx, 0);
+    gem_square_frame(world, x, y, rng);
 }
 
 #[cfg(test)]
@@ -2814,5 +2852,75 @@ mod tests {
         let mut replay = Rng(7);
         let _ = replay.range(0, 3);
         assert_eq!(rng.0, replay.0, "the kill still spends the arm's Next(3)");
+    }
+
+    /// c3222 / a19-005 + a19-006: `TileFrameImportant` case 178's failed
+    /// `CheckAndAdjustMultiDirectionalTile` gate calls `KillTile(i, j)`
+    /// (`WorldGen.cs:86653-86657`); the worldgen `KillTile` tail
+    /// (`:64514-64548`) clears `active`/`halfBrick`, sets `frameX = frameY =
+    /// -1`, `ClearBlockPaintAndCoating()`, `frameNumber(0)`, `type = 0`,
+    /// `inActive(false)` and runs the recursive `SquareTileFrame(i, j)`
+    /// (`:64548`, `resetFrame: true`). `TileFrame`'s inactive head
+    /// (`:82847-82852`) clears `halfBrick`, paint/coatings and slope on an
+    /// empty cell before the shallow return. The live 184 at (29, 30) survives
+    /// its first framing (moss 180 below) and is framed again by the kill's
+    /// recursive 3x3, so it spends a second `Next(3)`.
+    #[test]
+    fn gem_square_frame_failed_anchor_178_kills_through_the_kill_tile_tail() {
+        let mut w = World::new("t".into(), 64, 64);
+        // A live 184 with moss below (colour 1): survives and stays 184.
+        set_kind(&mut w, 29, 30, 184, true);
+        set_kind(&mut w, 29, 31, 180, true);
+        // The gem with no solid anchor around it: the gate fails.
+        set_kind(&mut w, 30, 30, 178, true);
+        {
+            let t = tile_mut(&mut w, 30, 30);
+            t.frame_x = 36;
+            t.frame_y = 18;
+            t.flags |= FLAG_HALF_BRICK | FLAG_INACTIVE | FLAG_FULLBRIGHT;
+            t.set_paint(7);
+            t.set_slope(2);
+        }
+        let gem_idx = w.index(30, 30);
+        w.set_frame_number(gem_idx, 3);
+        w.set_invisible_block(30, 30, true);
+        // An inactive neighbour with stale half-brick/paint/coating/slope.
+        {
+            let t = tile_mut(&mut w, 30, 29);
+            t.flags |= FLAG_HALF_BRICK | FLAG_FULLBRIGHT;
+            t.set_paint(9);
+            t.set_slope(3);
+        }
+        w.set_invisible_block(30, 29, true);
+
+        let mut rng = Rng(7);
+        gem_square_frame(&mut w, 30, 30, &mut rng);
+
+        let killed = *w.tile(30, 30).unwrap();
+        assert!(!killed.active(), "the gated 178 is killed");
+        assert_eq!(killed.kind, 0, "KillTile clears the type");
+        assert_eq!((killed.frame_x, killed.frame_y), (-1, -1), "frameX/frameY = -1");
+        assert!(!killed.half_brick(), "halfBrick(false)");
+        assert_eq!(killed.paint(), 0, "ClearBlockPaintAndCoating paint");
+        assert!(!killed.fullbright_block(), "Glow coating cleared");
+        assert_eq!(killed.slope(), 0, "TileFrame inactive head slope(0)");
+        assert!(!w.invisible_block(30, 30), "Echo coating cleared");
+        assert!(!killed.inactive(), "inActive(false)");
+        assert_eq!(w.frame_number(w.index(30, 30)), 0, "frameNumber(0)");
+
+        let stale = *w.tile(30, 29).unwrap();
+        assert!(!stale.half_brick() && stale.paint() == 0 && stale.slope() == 0);
+        assert!(!stale.fullbright_block() && !w.invisible_block(30, 29));
+
+        let moss = *w.tile(29, 30).unwrap();
+        assert!(moss.active() && moss.kind == 184, "the moss neighbour survives");
+        assert_eq!(moss.frame_x, 22, "re-framed to the below moss colour column");
+
+        // Two `Next(3)` draws: the outer 3x3 framing of the 184 and the
+        // killed gem's recursive `SquareTileFrame` framing it again.
+        let mut replay = Rng(7);
+        let _ = replay.range(0, 3);
+        let _ = replay.range(0, 3);
+        assert_eq!(rng.0, replay.0, "the recursive square framed the 184 again");
     }
 }

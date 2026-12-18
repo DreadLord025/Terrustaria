@@ -513,7 +513,8 @@ fn ocean_depths(world: &World, x: i32, y: i32, ocean_level: f64) -> bool {
 /// The `Surface Chests` pass (`WorldGen.cs:17240-17321`): `width * 0.005`
 /// chests in the surface band, the wall-2/59/244 gate (remix bypasses),
 /// the ±50 living-tree search over active origins, the 2000-failure
-/// budget. The skyblock/noSurface gates live in the step adapter.
+/// budget (100 on a skyblock world, `:17245-17249`). The skyblock/noSurface
+/// gates live in the step adapter.
 /// Sub-vanilla size guard: the x bands need > 600 wide (the ocean re-draw
 /// is `Next(300, maxTilesX - 300)`, `:17268-17269`) and the y band needs
 /// `worldSurfaceLow <= worldSurface` — the C# `Next(min, max)` throws only
@@ -534,6 +535,15 @@ pub(crate) fn pass_surface_chests(
     if world.width <= 600 || (world_surface_low as i32) > world_surface as i32 {
         return;
     }
+    // `:17245-17249` — `int num = 2000; if (skyblockWorldGen) { num = 100; }`.
+    // The step adapter writes `opts.flags` to `world.seeds` before the passes
+    // run, so the skyblock bit is the C# `skyblockWorldGen` without adding a
+    // parameter to the caller (`pipeline.rs` is outside this fix job).
+    let failure_budget = if world.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK) {
+        100
+    } else {
+        2000
+    };
     let ocean_level = (world_surface + rock_layer) / 2.0 + 40.0;
     let count = (world.width as f64 * 0.005) as i32;
     for _ in 0..count {
@@ -611,7 +621,7 @@ pub(crate) fn pass_surface_chests(
                 flag = true;
             } else {
                 num2 += 1;
-                if num2 >= 2000 {
+                if num2 >= failure_budget {
                     flag = true;
                 }
             }
@@ -946,5 +956,30 @@ mod tests {
         assert_eq!(p.style, 12, "wall 244 keeps the style-12 chest");
         assert_eq!(p.main_item, 832, "wall 244 keeps the living-tree main");
         assert!(!p.plain_wood, "wall 244 does not arm the plain-wood gate");
+    }
+
+    /// c3231 / a19-016: `SurfaceChests`' retry budget is 2000 failures, or
+    /// 100 on a skyblock world (`WorldGen.cs:17245-17249`: `int num = 2000;
+    /// if (skyblockWorldGen) { num = 100; }`). An all-active-stone world never
+    /// passes the wall gate, so every attempt draws just `(num3, num4)` and
+    /// fails; `width * 0.005 = 4` outer loops spend `4 * 100 * 2 = 800` draws
+    /// instead of `4 * 2000 * 2 = 16000`.
+    #[test]
+    fn c3231_surface_chests_skyblock_budget_is_100_failures() {
+        let mut world = World::new("sky".into(), 800, 100);
+        world.seeds |= crate::seeds::SeedFlags::SKYBLOCK;
+        for t in world.tiles.iter_mut() {
+            t.kind = 1; // stone: the active arm never takes a wall gate
+            t.flags |= FLAG_ACTIVE;
+            t.wall = 1;
+        }
+        let mut gv = super::super::pipeline::GenVars::default();
+        let mut rng = Rng(42);
+        pass_surface_chests(&mut world, &mut gv, 10.0, 20.0, 50.0, flags(), &mut rng, None);
+        let mut replay = Rng(42);
+        for _ in 0..(4 * 100 * 2) {
+            let _ = replay.range(200, 600);
+        }
+        assert_eq!(rng.0, replay.0, "4 loops x 100 failed attempts x 2 draws");
     }
 }
