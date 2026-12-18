@@ -176,6 +176,13 @@ const MINITOWER_ROWS: [([f32; 3], f32); 4] = [
     ([1.0, 0.7, 0.0], 0.3),  // MonolithSolar    (`:19`)
 ];
 
+/// The two `FilterMoonLord` rows (`ScreenEffectInitializer.cs:22,24`,
+/// `SceneState.cs:109,115`): the VeryHigh boss `MoonLord` filter
+/// (`aimAtPlayer:false`) and the separate Medium `MonolithMoonLord` filter
+/// (`aimAtPlayer:true`).
+const MOON_LORD_ROW_BOSS: usize = 0;
+const MOON_LORD_ROW_MONOLITH: usize = 1;
+
 /// One `Filters.Scene` row's own state (`Filter.cs:8,44-47`,
 /// `FilterManager.cs:109-116`): `Active`, the 1/s `Opacity` fade (the
 /// shader's `UseGlobalOpacity`, `Filter.cs:20-24`) and the last
@@ -190,14 +197,15 @@ struct RowState {
 
 /// One node of the port's `FilterManager._activeFilters` list
 /// (`FilterManager.cs:13,44-81`): an ordinary `Filters.Scene` entry or a
-/// per-row tower/mini-tower entry (those rows keep their own state rather
-/// than sharing the coarse [`FilterId::Tower`]/[`FilterId::MiniTower`] board
-/// slots, which only feed the `can_capture` proxy).
+/// per-row tower/mini-tower/`FilterMoonLord` entry (those rows keep their own
+/// state rather than sharing the coarse [`FilterId::Tower`]/[`FilterId::MiniTower`]/
+/// [`FilterId::MoonLord`] board slots, which only feed the `can_capture` proxy).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ActiveEntry {
     Filter(FilterId),
     TowerRow(usize),
     MiniTowerRow(usize),
+    MoonLordRow(usize),
 }
 
 impl ActiveEntry {
@@ -209,6 +217,14 @@ impl ActiveEntry {
             ActiveEntry::TowerRow(_) => EffectPriority::High,
             // `:18-21`: each FilterMiniTower row is Medium.
             ActiveEntry::MiniTowerRow(_) => EffectPriority::Medium,
+            // `:22,24`: `MoonLord` is VeryHigh, `MonolithMoonLord` Medium.
+            ActiveEntry::MoonLordRow(i) => {
+                if i == MOON_LORD_ROW_MONOLITH {
+                    EffectPriority::Medium
+                } else {
+                    EffectPriority::VeryHigh
+                }
+            }
         }
     }
 }
@@ -309,6 +325,10 @@ pub(crate) struct FilterDriver {
     tower_rows: [RowState; 4],
     /// The four monolith mini-tower rows' own state (`SceneState.cs:111-114`).
     minitower_rows: [RowState; 4],
+    /// The two `FilterMoonLord` rows' own state (`SceneState.cs:109,115`):
+    /// [`MOON_LORD_ROW_BOSS`] (`MoonLord`, VeryHigh) and
+    /// [`MOON_LORD_ROW_MONOLITH`] (`MonolithMoonLord`, Medium).
+    moon_lord_rows: [RowState; 2],
     /// Every visible tint filter's uniform this frame (`FilterId::FILTERS`),
     /// in `active_order` order: one pass each, never collapsed to a winner.
     tint: Vec<(FilterId, FilterParams)>,
@@ -316,6 +336,8 @@ pub(crate) struct FilterDriver {
     tower_row_params: [Option<FilterParams>; 4],
     /// Per-row monolith mini-tower uniforms while each row's `IsVisible` holds.
     minitower_row_params: [Option<FilterParams>; 4],
+    /// Per-row `FilterMoonLord` uniforms while each row's `IsVisible` holds.
+    moon_lord_row_params: [Option<FilterParams>; 2],
     /// HeatDistortion's uniform while its filter is visible.
     pub(crate) heat: Option<FilterParams>,
     /// WaterDistortion's uniform while its filter is visible.
@@ -346,14 +368,21 @@ pub(crate) struct FilterDriver {
     /// block, so after the deactivate edge vanilla keeps the values frozen
     /// while only the 1 s board fade drains (`FilterManager.cs:109-116`).
     sandstorm_freeze: Option<(f32, f32, f32)>,
+    /// The last storm `(UseIntensity, foreground UseOpacity, background
+    /// UseOpacity)` the Blizzard writes produced while the
+    /// `ZoneRain && ZoneSnow` `flag` held (`SceneState.cs:102,212-227`): the
+    /// writes sit inside `if (flag)`, so after the zone clears vanilla keeps
+    /// the values frozen while only the 1 s board fade drains
+    /// (`FilterManager.cs:109-116`; c0092).
+    blizzard_freeze: Option<(f32, f32, f32)>,
     /// The last visible celestial-pillar row uniform this frame (the topmost
     /// in `active_order`); the passes come from [`FilterDriver::chain`].
     pub(crate) tower: Option<FilterParams>,
     /// The last visible monolith mini-tower row uniform this frame
     /// (`SceneState.cs:111-114`).
     pub(crate) minitower: Option<FilterParams>,
-    /// The `MoonLord`/`MonolithMoonLord` uniform while `MoonLord` is visible
-    /// (`SceneState.cs:85,91`).
+    /// The last visible `MoonLord`/`MonolithMoonLord` row uniform this frame
+    /// (the topmost in `active_order`; `SceneState.cs:109,115`).
     pub(crate) moon_lord: Option<FilterParams>,
     /// W4-c40: the `SceneState.cs:97` condition
     /// (`Main.UseStormEffects && Sandstorm.ShowSandstormVisuals()`) — the
@@ -393,9 +422,11 @@ impl FilterDriver {
             active_order: Vec::new(),
             tower_rows: [RowState::default(); 4],
             minitower_rows: [RowState::default(); 4],
+            moon_lord_rows: [RowState::default(); 2],
             tint: Vec::new(),
             tower_row_params: [None; 4],
             minitower_row_params: [None; 4],
+            moon_lord_row_params: [None; 2],
             heat: None,
             moon_lord_shake_intensity: None,
             moon_lord_shake_wanted: false,
@@ -403,6 +434,7 @@ impl FilterDriver {
             sandstorm_overlay: None,
             blizzard_overlay: None,
             sandstorm_freeze: None,
+            blizzard_freeze: None,
             tower: None,
             minitower: None,
             moon_lord: None,
@@ -448,8 +480,9 @@ impl FilterDriver {
     }
 
     /// The per-row half of `FilterManager.Update` (`FilterManager.cs:90-127`):
-    /// each pillar/monolith row drains or fills its own 1/s `Opacity`, and a
-    /// list entry drops once `!Active && Opacity == 0` (`:117-124`).
+    /// each pillar/monolith/`FilterMoonLord` row drains or fills its own 1/s
+    /// `Opacity`, and a list entry drops once `!Active && Opacity == 0`
+    /// (`:117-124`).
     fn step_rows_and_prune(&mut self, dt: f32) {
         // `Main.ClearVisualPostProcessEffects` deactivates the board slots
         // directly (`saveglue.rs`); mirror that onto the per-row `Active` flags
@@ -465,10 +498,19 @@ impl FilterDriver {
                 row.active = false;
             }
         }
+        // The coarse `FilterId::MoonLord` board slot is the proxy for both
+        // `FilterMoonLord` rows; `ClearVisualPostProcessEffects`'s sweep
+        // (`saveglue.rs`) deactivates it, so mirror that onto the rows.
+        if !self.board.is_active(FilterId::MoonLord) {
+            for row in &mut self.moon_lord_rows {
+                row.active = false;
+            }
+        }
         for row in self
             .tower_rows
             .iter_mut()
             .chain(self.minitower_rows.iter_mut())
+            .chain(self.moon_lord_rows.iter_mut())
         {
             if row.active {
                 row.opacity = (row.opacity + dt).min(1.0);
@@ -479,11 +521,15 @@ impl FilterDriver {
         let board = &self.board;
         let tower_rows = &self.tower_rows;
         let minitower_rows = &self.minitower_rows;
+        let moon_lord_rows = &self.moon_lord_rows;
         self.active_order.retain(|entry| match *entry {
             ActiveEntry::Filter(id) => board.is_active(id) || board.opacity(id) > 0.0,
             ActiveEntry::TowerRow(i) => tower_rows[i].active || tower_rows[i].opacity > 0.0,
             ActiveEntry::MiniTowerRow(i) => {
                 minitower_rows[i].active || minitower_rows[i].opacity > 0.0
+            }
+            ActiveEntry::MoonLordRow(i) => {
+                moon_lord_rows[i].active || moon_lord_rows[i].opacity > 0.0
             }
         });
     }
@@ -586,6 +632,15 @@ impl FilterDriver {
                         passes.push(FilterPass {
                             params: p,
                             pass: PassId::MINI_TOWER,
+                        });
+                    }
+                }
+                ActiveEntry::MoonLordRow(i) => {
+                    emitted_moon_lord = true;
+                    if let Some(p) = self.moon_lord_row_params[i] {
+                        passes.push(FilterPass {
+                            params: p,
+                            pass: PassId(p.pass_index),
                         });
                     }
                 }
@@ -756,21 +811,23 @@ impl FilterDriver {
         // `can_capture` (`draw.rs:6739-6741`); the passes come from the rows.
         self.board
             .manage(FilterId::Tower, tower_close, inputs.skip_transitions);
-        // `:85`: `ClosestNPCPosition[398] != Vector2.Zero` — the Moon Lord tint.
-        // `:91`/`:115`'s `MonolithMoonLord` shares the same `FilterMoonLord`
-        // pass; the single `FilterId::MoonLord` slot covers both rows. The
-        // `|| perspectivePlayer.moonLordMonolithShader` term of
-        // `SceneState.cs:115` is not ported (no player monolith-shader state —
-        // c0089, ANALYSIS).
+        // `SceneState.cs:109`: `ManageSpecialBiomeVisuals("MoonLord",
+        // ClosestNPCPosition[398] != Vector2.Zero)` — the boss row
+        // (`ScreenEffectInitializer.cs:22`, aimAtPlayer:false, VeryHigh), with
+        // its own fade and `_activeFilters` entry (`Filter.cs:44-47`). The
+        // `MonolithMoonLord` row (`:115`) is a separate Medium filter below
+        // (c0088/c0094).
         let moon_lord_seen = metrics
             .closest_npc_position
             .get(398)
             .map_or(false, |&p| p != [0.0, 0.0]);
-        let monolith_moon_lord = !tower_close && metrics.active_monolith_type == 4;
-        self.manage(
-            FilterId::MoonLord,
-            moon_lord_seen || monolith_moon_lord,
+        manage_row(
+            &mut self.active_order,
+            ActiveEntry::MoonLordRow(MOON_LORD_ROW_BOSS),
+            &mut self.moon_lord_rows[MOON_LORD_ROW_BOSS],
+            moon_lord_seen,
             inputs.skip_transitions,
+            [0.0, 0.0],
         );
         // `SceneState.cs:111-114`: the four monolith mini-tower tints
         // (`FilterMiniTower`, Medium), gated on `ActiveMonolithType` and
@@ -793,6 +850,29 @@ impl FilterDriver {
         }
         self.board
             .manage(FilterId::MiniTower, minitower_on, inputs.skip_transitions);
+        // `SceneState.cs:115`: `ManageSpecialBiomeVisuals("MonolithMoonLord",
+        // !flag4 && ActiveMonolithType == 4)` — its own `Filters.Scene` row
+        // (`ScreenEffectInitializer.cs:24`, aimAtPlayer:true, Medium), separate
+        // from the VeryHigh `MoonLord` row (`:22`). The
+        // `|| perspectivePlayer.moonLordMonolithShader` term of `:115` is not
+        // ported (no player monolith-shader state — c0089, ANALYSIS).
+        let monolith_moon_lord = !tower_close && metrics.active_monolith_type == 4;
+        manage_row(
+            &mut self.active_order,
+            ActiveEntry::MoonLordRow(MOON_LORD_ROW_MONOLITH),
+            &mut self.moon_lord_rows[MOON_LORD_ROW_MONOLITH],
+            monolith_moon_lord,
+            inputs.skip_transitions,
+            [0.0, 0.0],
+        );
+        // Coarse board slot: both `FilterMoonLord` rows feed `can_capture`
+        // (`draw.rs` `FilterId::ALL`) and `ClearVisualPostProcessEffects`'s
+        // deactivation sweep (`saveglue.rs`); the passes come from the rows.
+        self.board.manage(
+            FilterId::MoonLord,
+            moon_lord_seen || monolith_moon_lord,
+            inputs.skip_transitions,
+        );
         // `SceneState.cs:116`: `Main.bloodMoon || BloodMoonMonolith ||
         // perspectivePlayer.bloodMoonMonolithShader`. The player
         // monolith-shader term is not ported (no player monolith-shader state
@@ -806,6 +886,21 @@ impl FilterDriver {
         // and its overlay twin are one manage call in vanilla.
         let blizzard_zone = metrics.zone_rain && metrics.zone_snow;
         let blizzard_on = self.use_storm_effects && blizzard_zone;
+        // `SceneState.cs:102,212-227`: the Blizzard `UseIntensity`/`UseOpacity`
+        // writes sit inside `if (flag)` with `flag = ZoneRain && ZoneSnow` —
+        // not on the filter's active state — so after the zone clears the
+        // shader keeps the last flag-true values while the board fade drains
+        // (`FilterManager.cs:109-116`, `Filter.cs:63-70`). Cache that triple;
+        // when the flag is false the frozen values replay (c0092).
+        if blizzard_zone {
+            let weather = state.outside_weather_effect_intensity;
+            let cloud_alpha = if inputs.remix { 0.4 } else { inputs.cloud_alpha };
+            self.blizzard_freeze = Some(blizzard_foreground_params(
+                cloud_alpha,
+                weather,
+                inputs.deerclops_smoothed,
+            ));
+        }
         self.manage(FilterId::Blizzard, blizzard_on, inputs.skip_transitions);
         self.board.manage(
             FilterId::BlizzardOverlay,
@@ -976,17 +1071,35 @@ impl FilterDriver {
                 _ => {}
             }
         }
-        let moon_lord_visible =
-            self.combined_opacity(FilterId::MoonLord, weather, inputs) > 0.0;
         let sandstorm_overlay_visible =
             self.combined_opacity(FilterId::SandstormOverlay, weather, inputs) > 0.0;
         let blizzard_overlay_visible =
             self.combined_opacity(FilterId::BlizzardOverlay, weather, inputs) > 0.0;
-        self.moon_lord = if moon_lord_visible {
-            Some(self.build_params(FilterId::MoonLord, metrics, state, inputs))
-        } else {
-            None
-        };
+        // The two `FilterMoonLord` rows (`SceneState.cs:109,115`) keep their
+        // own fades; `Filter.IsVisible` folds in the shader's `UseOpacity`
+        // (default 1 — no `UseOpacity` call on this shader, `Filter.cs:63-70`),
+        // so a row renders while its own fade is non-zero. Build in
+        // `_activeFilters` order: `Apply` publishes `LatestFilterStrength`, so
+        // the last visible `FilterMoonLord` row in the list wins
+        // (`FilterManager.cs:157-195`).
+        let moon_lord_rows: Vec<usize> = self
+            .active_order
+            .iter()
+            .filter_map(|entry| match *entry {
+                ActiveEntry::MoonLordRow(i) => Some(i),
+                _ => None,
+            })
+            .collect();
+        self.moon_lord_row_params = [None; 2];
+        self.moon_lord = None;
+        for i in moon_lord_rows {
+            if self.moon_lord_rows[i].opacity > 0.0 {
+                let (params, strength) = self.moon_lord_row_params_at(i, metrics, inputs);
+                self.latest_filter_strength = strength;
+                self.moon_lord_row_params[i] = Some(params);
+                self.moon_lord = Some(params);
+            }
+        }
         // The `Overlays.Scene` storm twins keep their own slot: the background
         // side fades in as the foreground `UseOpacity` drains behind a backwall
         // (`SceneState.cs:140,169-178`, `Filter.cs:63-70`), and it renders in
@@ -1085,6 +1198,18 @@ impl FilterDriver {
         )
     }
 
+    /// `SceneState.cs:212-227`: the last `(UseIntensity, foreground
+    /// UseOpacity, background UseOpacity)` the Blizzard writes produced while
+    /// the `ZoneRain && ZoneSnow` `flag` held (`:102`). Once the flag clears
+    /// vanilla stops writing the shader values, so the frozen triple replays
+    /// through the board fade (`FilterManager.cs:109-116`, `Filter.cs:63-70`);
+    /// before the first write the initializer defaults stand
+    /// (`ScreenEffectInitializer.cs:34-39`: `UseIntensity(0.4f)`, default
+    /// `UseOpacity` 1).
+    fn blizzard_shader_values(&self) -> (f32, f32, f32) {
+        self.blizzard_freeze.unwrap_or((0.4, 1.0, 1.0))
+    }
+
     /// `ScreenShaderData.CombinedOpacity` (`:84`) of a filter this frame: the
     /// board fade times the shader's `UseOpacity` value
     /// (`SceneState.cs:136-188`). A storm reports only its own side — the
@@ -1127,23 +1252,14 @@ impl FilterDriver {
                 bg * fade(FilterId::SandstormOverlay)
             }
             // `SceneState.cs:169-178`: remix pins cloudAlpha to 0.4 and the
-            // Deerclops fade scales both terms.
+            // Deerclops fade scales both terms. The `Use*` values are frozen
+            // once the rain+snow `flag` clears (`:212-227`; c0092).
             FilterId::Blizzard => {
-                let cloud_alpha = if inputs.remix { 0.4 } else { inputs.cloud_alpha };
-                let (_, fg, _) = blizzard_foreground_params(
-                    cloud_alpha,
-                    weather,
-                    inputs.deerclops_smoothed,
-                );
+                let (_, fg, _) = self.blizzard_shader_values();
                 fg * fade(FilterId::Blizzard)
             }
             FilterId::BlizzardOverlay => {
-                let cloud_alpha = if inputs.remix { 0.4 } else { inputs.cloud_alpha };
-                let (_, _, bg) = blizzard_foreground_params(
-                    cloud_alpha,
-                    weather,
-                    inputs.deerclops_smoothed,
-                );
+                let (_, _, bg) = self.blizzard_shader_values();
                 bg * fade(FilterId::BlizzardOverlay)
             }
             _ => fade(id),
@@ -1260,13 +1376,7 @@ impl FilterDriver {
                 params.color = [1.0, 1.0, 1.0, 0.0];
                 params.secondary_color = [0.7, 0.7, 1.0, 0.0];
                 params.image_scale = [3.0, 0.75];
-                let weather = state.outside_weather_effect_intensity;
-                let cloud_alpha = if inputs.remix { 0.4 } else { inputs.cloud_alpha };
-                let (fg_intensity, fg_shader, bg_shader) = blizzard_foreground_params(
-                    cloud_alpha,
-                    weather,
-                    inputs.deerclops_smoothed,
-                );
+                let (fg_intensity, fg_shader, bg_shader) = self.blizzard_shader_values();
                 if id == FilterId::Blizzard {
                     params.pass_index = tr_render::PassId::BLIZZARD_FOREGROUND.0;
                     params.intensity = fg_intensity;
@@ -1282,30 +1392,20 @@ impl FilterDriver {
                 params.direction = self.blizzard_fx.direction();
             }
             FilterId::MoonLord => {
-                // `SceneState.cs:85`/`:91`: `Filters.Scene["MoonLord"]`
-                // (`MoonLordScreenShaderData`, aimAtPlayer:false) and
-                // `["MonolithMoonLord"]` (aimAtPlayer:true), both `FilterMoonLord`
-                // (`ScreenEffectInitializer.cs:22-24`). No `UseColor`/`UseOpacity`
-                // row: `uColor` stays One (the pass carries its own tint) and the
-                // pass fades by the anchor distance.
+                // `SceneState.cs:109` `Filters.Scene["MoonLord"]`
+                // (`MoonLordScreenShaderData`, aimAtPlayer:false,
+                // `ScreenEffectInitializer.cs:22`). The driver builds the two
+                // `FilterMoonLord` rows per row in `moon_lord_row_params_at`;
+                // this arm keeps the direct path on the boss Apply branch:
+                // `UpdateMoonLordIndex` over the live NPC list, and with no
+                // NPCs the target is Zero and the strength is the distance
+                // remap (`MoonLordScreenShaderData.cs:84-93`; c0094).
                 params.pass_index = tr_render::PassId::MOON_LORD.0;
-                let moon_lord_seen = metrics
-                    .closest_npc_position
-                    .get(398)
-                    .map_or(false, |&p| p != [0.0, 0.0]);
-                let (target, strength) = if moon_lord_seen {
-                    // The boss row tracks the `UpdateMoonLordIndex` anchor
-                    // (`MoonLordScreenShaderData.cs:20-79`).
-                    tr_core::scene::moon_lord_shader_apply(
-                        false,
-                        metrics.center,
-                        inputs.moon_lord_npcs,
-                    )
-                } else {
-                    // `MonolithMoonLord` — aimAtPlayer:true targets the scene
-                    // centre with full strength (`MoonLordScreenShaderData.cs:83-87`).
-                    (metrics.center, 1.0)
-                };
+                let (target, strength) = tr_core::scene::moon_lord_shader_apply(
+                    false,
+                    metrics.center,
+                    inputs.moon_lord_npcs,
+                );
                 params.target_pos = target;
                 self.latest_filter_strength = strength;
             }
@@ -1352,6 +1452,35 @@ impl FilterDriver {
         params.opacity = row.opacity * use_opacity;
         params.target_pos = [0.0, 0.0];
         params
+    }
+
+    /// One `FilterMoonLord` row's uniform (`ScreenEffectInitializer.cs:22,24`):
+    /// row 0 `MoonLord` (aimAtPlayer:false) runs `UpdateMoonLordIndex` over the
+    /// live NPC list — with no NPCs (e.g. while the filter fades out after the
+    /// boss despawned) the target is Zero and the strength is
+    /// `Remap(|Zero - Center|, 4000, 8000, 1, 0)` (`MoonLordScreenShaderData.cs:84-93`,
+    /// c0094); row 1 `MonolithMoonLord` (aimAtPlayer:true) targets the scene
+    /// centre with strength 1 (`:85-88`). Both passes are `FilterMoonLord`;
+    /// no `UseColor`/`UseOpacity` call means `uColor` stays One and the
+    /// uniform fades by the row's own `UseGlobalOpacity`. Returns
+    /// `(uniform, LatestFilterStrength)`.
+    fn moon_lord_row_params_at(
+        &self,
+        row: usize,
+        metrics: &SceneMetrics,
+        inputs: &SceneVisualInputs<'_>,
+    ) -> (FilterParams, f32) {
+        let mut params = Self::base_params(inputs);
+        params.pass_index = tr_render::PassId::MOON_LORD.0;
+        params.opacity = self.moon_lord_rows[row].opacity;
+        let aim_at_player = row == MOON_LORD_ROW_MONOLITH;
+        let (target, strength) = tr_core::scene::moon_lord_shader_apply(
+            aim_at_player,
+            metrics.center,
+            inputs.moon_lord_npcs,
+        );
+        params.target_pos = target;
+        (params, strength)
     }
 }
 
@@ -2375,5 +2504,217 @@ mod tests {
         let top = driver.tower.expect("topmost tower row");
         assert_eq!(top.color, [0.0, 0.7, 0.7, 0.0], "Vortex is the list's last");
         assert_eq!(top.target_pos, [1700.0, 290.0]);
+    }
+
+    #[test]
+    fn c0088_monolith_moon_lord_is_a_separate_medium_row() {
+        // `ScreenEffectInitializer.cs:22,24`: `MoonLord` (aimAtPlayer:false) is
+        // VeryHigh; `MonolithMoonLord` (aimAtPlayer:true) is its own Medium
+        // `Filters.Scene` entry. `SceneState.cs:109,115` manage them as two
+        // separate rows, so they keep separate fades and list entries.
+        assert_eq!(
+            ActiveEntry::MoonLordRow(MOON_LORD_ROW_BOSS).priority(),
+            EffectPriority::VeryHigh
+        );
+        assert_eq!(
+            ActiveEntry::MoonLordRow(MOON_LORD_ROW_MONOLITH).priority(),
+            EffectPriority::Medium
+        );
+
+        // Build `[Sandstorm(High), Graveyard(Medium)]` (`SceneState.cs:121,124`),
+        // then activate the monolith (`:115`). `FilterManager.OnActivate`
+        // (`FilterManager.cs:71-79`) inserts Medium after the first node with
+        // priority >= Medium — the High Sandstorm — giving
+        // `[Sandstorm, MonolithMoonLord, Graveyard]`; the old merged VeryHigh
+        // slot appended at the tail (`[Sandstorm, Graveyard, MoonLord]`).
+        let mut metrics = SceneMetrics::new();
+        metrics.center = [1600.0, 400.0];
+        metrics.zone_desert = true;
+        metrics.zone_sandstorm = true;
+        metrics.surface_atmospherics = true;
+        let mut state = SceneState::new();
+        state.graveyard_visual_intensity = 1.0;
+        state.outside_weather_effect_intensity = 1.0;
+        let mut storm = Sandstorm::new();
+        storm.force_severity(0.8);
+        let mut inputs = inputs_with(&storm);
+        inputs.bg_style = 2;
+        inputs.skip_transitions = true;
+        let mut driver = FilterDriver::new();
+        driver.use_storm_effects = true;
+        driver.use_heat_distortion = false;
+        driver.wave_quality = 0;
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        inputs.skip_transitions = false;
+
+        metrics.active_monolith_type = 4; // MonolithMoonLord
+        // Activation frame: Opacity starts at 0 (`FilterManager.cs:60`, Update
+        // already ran); the next frame ramps it to 1/60.
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+
+        let passes: Vec<PassId> = driver.chain(false).iter().map(|p| p.pass).collect();
+        assert_eq!(
+            passes,
+            vec![
+                PassId::SANDSTORM_FOREGROUND,
+                PassId::MOON_LORD,
+                PassId::GRAVEYARD
+            ],
+            "MonolithMoonLord (Medium) sits after Sandstorm (High), before Graveyard"
+        );
+        let ml = driver.moon_lord.expect("monolith row visible");
+        assert_eq!(ml.pass_index, PassId::MOON_LORD.0);
+        assert_eq!(
+            ml.target_pos,
+            [1600.0, 400.0],
+            "aimAtPlayer:true targets SceneMetrics.Center (`MoonLordScreenShaderData.cs:85-88`)"
+        );
+        assert!((ml.opacity - 1.0 / 60.0).abs() < 1e-6, "own 1/s fade-in");
+        assert!((driver.latest_filter_strength - 1.0).abs() < 1e-6);
+        assert!(
+            !driver.moon_lord_rows[MOON_LORD_ROW_BOSS].active
+                && driver.moon_lord_rows[MOON_LORD_ROW_BOSS].opacity == 0.0,
+            "the boss row stays off"
+        );
+        assert!(driver.board.is_active(FilterId::MoonLord), "coarse proxy active");
+    }
+
+    #[test]
+    fn c0092_blizzard_shader_values_freeze_when_zone_flag_clears() {
+        // `SceneState.cs:102,212-227`: the Blizzard `UseIntensity`/`UseOpacity`
+        // writes sit inside `if (flag)` (`flag = ZoneRain && ZoneSnow`), so a
+        // cleared zone leaves the shader on its last flag-true values while the
+        // filter and overlay fades drain (`FilterManager.cs:109-116`).
+        let mut metrics = SceneMetrics::new();
+        metrics.zone_rain = true;
+        metrics.zone_snow = true;
+        let mut state = SceneState::new();
+        state.outside_weather_effect_intensity = 1.0;
+        let storm = Sandstorm::new();
+        let mut inputs = inputs_with(&storm);
+        inputs.cloud_alpha = 0.5;
+        inputs.skip_transitions = true; // world-load snap
+        let mut driver = FilterDriver::new();
+        driver.use_storm_effects = true;
+        driver.use_heat_distortion = false;
+        driver.wave_quality = 0;
+
+        let params = driver
+            .apply_visuals(&metrics, &mut state, &inputs)
+            .expect("blizzard active");
+        let (want_intensity, want_fg, _) = blizzard_foreground_params(0.5, 1.0, 0.0);
+        assert_eq!(params.pass_index, PassId::BLIZZARD_FOREGROUND.0);
+        assert!((params.intensity - want_intensity).abs() < 1e-6);
+        assert!((params.opacity - want_fg).abs() < 1e-6);
+        inputs.skip_transitions = false;
+
+        // The snow stops (`flag` false) and the live weather inputs swing hard.
+        metrics.zone_snow = false;
+        inputs.cloud_alpha = 0.0;
+        state.outside_weather_effect_intensity = 0.0;
+        // Deactivation frame: the board fade is still 1.0 and the shader keeps
+        // the frozen flag-true values. Recomputing from the live zeros would
+        // drop the foreground to opacity 0 and show the `1 - num9` overlay.
+        let fading = driver
+            .apply_visuals(&metrics, &mut state, &inputs)
+            .expect("blizzard still fading");
+        assert_eq!(fading.pass_index, PassId::BLIZZARD_FOREGROUND.0);
+        assert!(
+            (fading.intensity - want_intensity).abs() < 1e-6,
+            "frozen UseIntensity"
+        );
+        assert!(
+            (fading.opacity - want_fg).abs() < 1e-6,
+            "frozen UseOpacity × board fade"
+        );
+        assert!(
+            driver.blizzard_overlay.is_none(),
+            "frozen background UseOpacity is 0"
+        );
+
+        // A later fade frame keeps the frozen values; only the board fade drains.
+        let draining = driver
+            .apply_visuals(&metrics, &mut state, &inputs)
+            .expect("still fading");
+        assert!((draining.intensity - want_intensity).abs() < 1e-6);
+        let board_opacity = driver.board.opacity(FilterId::Blizzard);
+        assert!(board_opacity < 1.0 && board_opacity > 0.9);
+        assert!((draining.opacity - want_fg * board_opacity).abs() < 1e-5);
+    }
+
+    #[test]
+    fn c0094_fading_boss_moon_lord_keeps_boss_apply_branch() {
+        // `MoonLordScreenShaderData.cs:84-93`: the `MoonLord` row
+        // (aimAtPlayer:false) runs Apply with the live NPC list. Once the boss
+        // is gone the list is empty, `_targetPositionInWorld` is Zero and
+        // `LatestFilterStrength = Remap(|Zero - Center|, 4000, 8000, 1, 0)`.
+        // The fading filter must not flip to the `MonolithMoonLord` variant
+        // (scene centre, strength 1).
+        let mut metrics = SceneMetrics::new();
+        metrics.center = [6000.0, 0.0];
+        metrics.closest_npc_position[398] = [6000.0, 0.0];
+        let mut state = SceneState::new();
+        let storm = Sandstorm::new();
+        let npcs = [tr_core::scene::MoonLordShaderNpc {
+            npc_type: 398,
+            center: [6000.0, 0.0],
+            ai0: 0.0,
+            ai1: 0.0,
+        }];
+        let mut inputs = inputs_with(&storm);
+        inputs.moon_lord_npcs = &npcs;
+        inputs.skip_transitions = true;
+        let mut driver = FilterDriver::new();
+        driver.use_heat_distortion = false;
+        driver.wave_quality = 0;
+        assert!(
+            driver
+                .apply_visuals(&metrics, &mut state, &inputs)
+                .is_none(),
+            "MoonLord never claims the tint slot"
+        );
+        let active = driver.moon_lord.expect("boss row visible");
+        assert_eq!(active.pass_index, PassId::MOON_LORD.0);
+        assert_eq!(active.target_pos, [6000.0, 0.0], "tracks the NPC anchor");
+        assert!((driver.latest_filter_strength - 1.0).abs() < 1e-6);
+        inputs.skip_transitions = false;
+
+        // Boss despawns: the row deactivates but stays visible through the
+        // 1 s fade (`Filter.cs:44-47,63-70`, `FilterManager.cs:109-116`).
+        metrics.closest_npc_position[398] = [0.0, 0.0];
+        inputs.moon_lord_npcs = &[];
+        assert!(driver
+            .apply_visuals(&metrics, &mut state, &inputs)
+            .is_none());
+        let fading = driver.moon_lord.expect("boss row still fading");
+        assert_eq!(fading.pass_index, PassId::MOON_LORD.0);
+        assert_eq!(
+            fading.target_pos, [0.0, 0.0],
+            "empty NPC list -> target Zero (`MoonLordScreenShaderData.cs:92-93`)"
+        );
+        assert!(
+            (fading.opacity - 1.0).abs() < 1e-6,
+            "deactivation frame stays at full fade"
+        );
+        assert!(
+            (driver.latest_filter_strength - 0.5).abs() < 1e-6,
+            "Remap(|Zero - (6000,0)|, 4000, 8000, 1, 0) = 0.5, got {}",
+            driver.latest_filter_strength
+        );
+        assert!(
+            !driver.moon_lord_rows[MOON_LORD_ROW_MONOLITH].active
+                && driver.moon_lord_rows[MOON_LORD_ROW_MONOLITH].opacity == 0.0,
+            "the monolith row never activates"
+        );
+
+        // The next fade frame still uses the boss branch, not the centre.
+        assert!(driver
+            .apply_visuals(&metrics, &mut state, &inputs)
+            .is_none());
+        let later = driver.moon_lord.expect("still fading");
+        assert_eq!(later.target_pos, [0.0, 0.0]);
+        assert!(later.opacity < 1.0 && later.opacity > 0.9);
+        assert!((driver.latest_filter_strength - 0.5).abs() < 1e-6);
     }
 }
