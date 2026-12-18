@@ -29,8 +29,15 @@ use wgpu::util::DeviceExt;
 
 use crate::gpu::{Gpu, offscreen_target_on};
 
-/// Uniform mirror of the `ScreenShaderData.Apply` parameters
-/// (`ScreenShaderData.cs:139-187`), plus the WGSL pass selector. Field order is the
+/// The subset of the `ScreenShaderData.Apply` parameters
+/// (`ScreenShaderData.cs:139-187`) the port's filter passes read, plus the WGSL
+/// pass selector. Deliberately not mirrored: `uSceneSize`/`uSceneOffset`
+/// (`:151-152`), `uZoom` (`:156`), `uMultiChunkScene` (`:157`), `uImageSize[0]`
+/// (`:158`; `CheckCachedParameters` caches all four at `:125-135`) and the
+/// per-slot image sizes/samplers of the `_uAssetImages`/`_uCustomImages` loop
+/// (`:159-185`): the port sends only the noise image's dims as `image_size`
+/// (`uImageSize[1]`), and binds the water mask at image slot 1 without a
+/// `uImageSize[2]` or sampler (see [`FilterImages`]). Field order is the
 /// WGSL layout in `post.wgsl` — do not reorder one without the other.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
@@ -125,24 +132,24 @@ impl PassId {
     /// ([`FilterImages::water_mask`]) covers the pixel.
     pub const WATER_DISTORTION: PassId = PassId(9);
     /// `FilterMoonLordShake` (S1-G-6): the Moon Lord ritual's screen shake —
-    /// the whole view wobbles by `uIntensity` (the `Main.cs:64977-64979`
+    /// the whole view wobbles by `uIntensity` (the `Main.cs:66810-66818`
     /// countdown formula the tick driver feeds).
     pub const MOON_LORD_SHAKE: PassId = PassId(10);
     /// `FilterTower` (post_140): the celestial-pillar screen tints — Nebula
     /// `(1, 0, 0.9)`/0.35, Solar `(1, 0.7, 0)`/0.3, Stardust `(0, 0.5, 1)`/0.5,
     /// Vortex `(0, 0.7, 0.7)`/0.5 (`ScreenEffectInitializer.cs:14-17`), active
-    /// while the player is near the matching pillar (`SceneState.cs:81-84`).
+    /// while the player is near the matching pillar (`SceneState.cs:105-108`).
     /// The body is the `post.wgsl` arm; until it lands the index runs the
     /// passthrough (an unknown `pass_index` falls to `fs_main`'s `default`).
     pub const TOWER: PassId = PassId(11);
     /// `FilterMiniTower` (post_140): the four monolith tints, same colours and
     /// opacities as the towers (`ScreenEffectInitializer.cs:18-21`), active off
-    /// `ActiveMonolithType` (`SceneState.cs:87-91`). Body in `post.wgsl`.
+    /// `ActiveMonolithType` (`SceneState.cs:111-115`). Body in `post.wgsl`.
     pub const MINI_TOWER: PassId = PassId(12);
     /// `FilterMoonLord` (post_140): the `MoonLordScreenShaderData` red tint —
     /// rows `MoonLord`/`MonolithMoonLord` (`ScreenEffectInitializer.cs:22-24`),
     /// active off `ClosestNPCPosition[398]`/`ActiveMonolithType`
-    /// (`SceneState.cs:85`/`:91`). Body in `post.wgsl`.
+    /// (`SceneState.cs:109`/`:115`). Body in `post.wgsl`.
     pub const MOON_LORD: PassId = PassId(13);
 }
 
