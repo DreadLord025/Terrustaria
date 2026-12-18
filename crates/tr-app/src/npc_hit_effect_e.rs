@@ -231,8 +231,9 @@ pub fn betsy_sweep_cell_gore(
 /// - One*10` — the INTEGER products cast to f32, X draw before Y, then
 /// the type `Next(61,64)`; velocity default ZERO, scale default 1f.
 /// Post-writes: position = `Center + UnitY.RotatedByRandom(π) *
-/// (NextDouble() * width / 2f)` (two NextDouble for the spin, THEN the
-/// radius NextDouble), `velocity *= 0.3`, then the X and Y
+/// (NextDouble() * width / 2f)` — left-associative, so
+/// `((spin * (float)NextDouble()) * width) / 2f` (two NextDouble for the
+/// spin, THEN the radius NextDouble), `velocity *= 0.3`, then the X and Y
 /// `Next(-10,11)*0.05` jitters in that order. The 4+20×2+6+12 dust loops
 /// draw BEFORE this arm (the caller's).
 pub fn kobold_explosion_gores(
@@ -253,9 +254,11 @@ pub fn kobold_explosion_gores(
         // `:63248` / `:65775` — the spin (2 draws) then the radius (1).
         // The C# literal is the FLOAT π widened to double.
         let spin = rotated_by_random(Vec2::Y, 3.1415927410125732, rng);
-        let radius = rng.next_double() as f32 * w / 2.0;
+        // `:63248` / `:65775` — `Center + spin * (float)NextDouble() * width / 2f`,
+        // evaluated left to right (`((spin * nd) * width) / 2f`).
+        let p = spin * (rng.next_double() as f32) * w / 2.0;
         let g = gore.slot_mut(idx);
-        g.position = c + spin * radius;
+        g.position = c + p;
         // `:63249-63251` / `:65776-65778`.
         g.velocity *= 0.3;
         g.velocity.x += rng.next_range(-10, 11) as f32 * 0.05;
@@ -348,9 +351,12 @@ pub fn moon_lord_core_open_gores(
 /// `StrikeNPC_Inner`): the crossing gate
 /// `life >= lifeMax*0.5 && life - num < lifeMax*0.5` — all three compares
 /// in DOUBLE (the `(double)` casts) — then ONE gore 517 at
-/// `base.position`, velocity `base.velocity`, default scale 1f. `life`
-/// is the POST-strike hp and `num` the final damage int (`:81239`); the
-/// caller hands both. Returns whether the crossing fired.
+/// `base.position`, velocity `base.velocity`, default scale 1f. At the
+/// check (`:82336`) `life`/`npc.hp` is the PRE-strike hp and `life - num`
+/// the projected post-strike hp: call BEFORE the damage is applied (the
+/// `life -= num` is at `:82368`, the realLife branch at `:82361-82362`);
+/// `num` is the final damage int (`:81239`). Returns whether the crossing
+/// fired.
 pub fn santa_nk1_half_hp_gore(
     npc: &Npc,
     gore: &mut GorePool,
@@ -586,18 +592,22 @@ mod tests {
     /// type) then the kicks, then the post spin (2 NextDouble) + radius
     /// (1 NextDouble) + the X/Y jitters — 10 draws ×5; the position lands
     /// on the UnitY spin around Center, velocity ×0.3 + the jitters.
+    /// Width 30 (not a power of two) keeps the C# left-associative grouping
+    /// `((spin * (float)nd) * width) / 2f` distinguishable from
+    /// `spin * (nd * width / 2f)` in f32.
     #[test]
     fn w4_f4_e_the_kobold_quintet_draws_ten_per_gore_in_order() {
         let w = air();
-        let n = boss(100.0, 100.0, 32.0, 32.0);
+        let n = boss(100.0, 100.0, 30.0, 30.0);
         let mut gore = GorePool::new();
         let mut rng = UnifiedRandom::new(9);
         kobold_explosion_gores(&n, &mut gore, &mut rng, &w);
         let mut twin = UnifiedRandom::new(9);
-        let c = Vec2::new(116.0, 116.0);
+        let c = Vec2::new(115.0, 115.0);
+        let mut grouping_witnessed = false;
         for k in 0..5 {
-            let px = 100.0 + (32 * twin.next_max(100)) as f32 / 100.0 - 10.0;
-            let py = 100.0 + (32 * twin.next_max(100)) as f32 / 100.0 - 10.0;
+            let px = 100.0 + (30 * twin.next_max(100)) as f32 / 100.0 - 10.0;
+            let py = 100.0 + (30 * twin.next_max(100)) as f32 / 100.0 - 10.0;
             let ty = twin.next_range(61, 64);
             let ky = twin.next_range(10, 31);
             let kx = twin.next_range(-20, 21);
@@ -605,7 +615,9 @@ mod tests {
                 - twin.next_double() * 3.1415927410125732;
             let (s, co) = (a.sin() as f32, a.cos() as f32);
             let spin = Vec2::new(0.0 * co - 1.0 * s, 0.0 * s + 1.0 * co);
-            let radius = twin.next_double() as f32 * 32.0 / 2.0;
+            let nd = twin.next_double() as f32;
+            let p = spin * nd * 30.0 / 2.0;
+            let old_grouping = spin * (nd * 30.0 / 2.0);
             let jx = twin.next_range(-10, 11);
             let jy = twin.next_range(-10, 11);
             let g = gore.slot(k);
@@ -613,7 +625,10 @@ mod tests {
             assert_eq!(g.scale, 1.0);
             // The allocator's argument position is overwritten by the spin.
             let _ = (px, py);
-            assert_eq!(g.position, c + spin * radius);
+            assert_eq!(g.position, c + p);
+            if c + p != c + old_grouping {
+                grouping_witnessed = true;
+            }
             assert_eq!(
                 g.velocity,
                 Vec2::new(
@@ -622,6 +637,10 @@ mod tests {
                 )
             );
         }
+        assert!(
+            grouping_witnessed,
+            "seed 9 / width 30 must distinguish the C# grouping from spin*(radius)"
+        );
         assert_eq!(rng.peek(), twin.peek(), "50 draws, the cited order");
         // The 61-63 types are sticky-exempt (`Gore.cs:1341`).
         assert!(!gore.slot(0).sticky);

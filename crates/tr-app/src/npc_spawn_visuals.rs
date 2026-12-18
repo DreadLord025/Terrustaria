@@ -112,15 +112,20 @@
 //!
 //! Drops (single-player port, cited at the sites): the `netMode == 2`
 //! server arms (`BigMimicSpawnSmoke`'s `SendData(51, .., 4)` relay
-//! `:78449-78453`, the `Transform` `SendData(23/54)` pair) and the
-//! `SoundEngine` pitch draws — the sounds ride the [`SpawnVisualsEnv::
-//! play_sound`] callback AT the C# call position WITH the caller's
-//! stream, so the wiring round rolls the case-2 `Next(-6,7)` pitch
-//! (`LegacySoundPlayer.cs:632`, the style75 convention) on the same
-//! stream without re-ordering. The style-5 arm's `PlaySound(19, .., 0)`
-//! is the raw-type INT overload (`Main.cs:13621`) and draws no pitch;
-//! the callback's leading `2`/`19` field discriminates the two
-//! encodings (see the `play_sound` field doc).
+//! `:78449-78453`, the `Transform` `SendData(23/54)` pair) — the sounds
+//! ride the [`SpawnVisualsEnv::play_sound`] callback AT the C# call
+//! position WITH the caller's stream, so the wiring rolls the pitch draws
+//! on the same stream without re-ordering. The style-5 arm's
+//! `PlaySound(19, .., 0)` (`Main.cs:13621`) resolves through
+//! `SoundEngine.PlaySound(int, Vector2, int style)` (`SoundEngine.cs:83-86`)
+//! to `LegacySoundPlayer.PlaySound(19, x, y, Style: 0, ...)`
+//! (`SoundEngine.cs:102-108`; `int num = Style` `:362`): `case 19`
+//! (`LegacySoundPlayer.cs:871-888`) with `num == 0` passes the
+//! `SoundInstanceSplash[0]` playing guard (`:872-874`) and takes the
+//! `else` arm `:888`, rolling ONE `Next(-10, 11) * 0.01f` pitch on the
+//! caller's stream — only the attenuation/volume gates (`:369-414`) or
+//! that guard refuse with zero draws. The callback's leading `2`/`19`
+//! field discriminates the two encodings (see the `play_sound` field doc).
 //!
 //! Witnesses: the tests below record EVERY stream call through a
 //! `RecordingRng` and pin the exact slot sequence per site (WRITTEN
@@ -171,12 +176,19 @@ pub struct SpawnVisualsEnv<'a, R: DustRng + GoreRng> {
     /// (`LegacySoundPlayer.cs:632`, the style75 `play_use_sound` seam);
     /// `19` = the raw-type int overload `(19, 0)`
     /// (`SoundEngine.PlaySound(19, center, 0)`, `Main.cs:13621`, the
-    /// style-5 water column — that path draws NO pitch). The pure module
-    /// only records the request, so a wiring must branch on `sound_id`
-    /// exactly as the façade does. The caller's stream is handed THROUGH
-    /// the callback (a disjoint-field reborrow of [`Self::rng`]) so the
-    /// case-2 pitch lands at the C# position between the dust draws — a
-    /// deferred `out.sounds` vec would re-order the stream.
+    /// style-5 water column). It reaches `LegacySoundPlayer.PlaySound(19,
+    /// x, y, Style: 0, ...)` (`SoundEngine.cs:83-86`, `:102-108`), whose
+    /// `case 19` (`LegacySoundPlayer.cs:871-888`) with `num = Style = 0`
+    /// runs the `else` arm `:888`: ONE `Next(-10, 11) * 0.01f` pitch draw
+    /// on the caller's stream after the attenuation/volume gates
+    /// (`:369-414`) and the `SoundInstanceSplash[0]` playing guard
+    /// (`:872-874`); only a refusal draws nothing. The pure module only
+    /// records the request, so a wiring must branch on `sound_id` exactly
+    /// as the façade does and roll that pitch through the callback. The
+    /// caller's stream is handed THROUGH the callback (a disjoint-field
+    /// reborrow of [`Self::rng`]) so the pitch lands at the C# position
+    /// between the dust draws — a deferred `out.sounds` vec would re-order
+    /// the stream.
     pub play_sound: &'a mut dyn FnMut(i32, i32, f32, f32, &mut R),
 }
 
@@ -711,7 +723,8 @@ pub fn teleport_effect<R: DustRng + GoreRng>(
             let cx = (rect.0 + rect.2 / 2) as f32;
             let cy = (rect.1 + rect.3 / 2) as f32;
             if style == 5 {
-                (env.play_sound)(19, 0, cx, cy, env.rng); // raw-type `PlaySound(19, .., 0)` — the 19 discriminator, no pitch draw
+                // `case 19` Style 0: `Next(-10, 11) * 0.01f` pitch draw (`LegacySoundPlayer.cs:888`)
+                (env.play_sound)(19, 0, cx, cy, env.rng);
             } else {
                 (env.play_sound)(2, 8, cx, cy, env.rng);
             }
@@ -2025,13 +2038,15 @@ mod tests {
         let w = air();
         let mut npc = Npc::new(NpcKind::Creeper, 100.0, 100.0, 1, 0.0);
         npc.size_override = Some((20.0, 20.0));
-        // Style 0 at time 0.001: the gate bound is 0.2 — only a 0 roll
-        // opens; either way NO in-arm decrement, then the −0.005 tail.
+        // Style 0 at time 0.001: the gate bound is 100f*0.001f*2f = 0.2 —
+        // seed 146's first Next(100) is 0, so the gate OPENS and the arm's
+        // dust is observed unconditionally (`NPC.cs:93464-93470`). Either
+        // way NO in-arm decrement, then the −0.005 tail.
         {
             let mut dust = DustPool::new();
             let mut gore = GorePool::new();
             let c = ctx();
-            let mut rng = RecordingRng::new(59);
+            let mut rng = RecordingRng::new(146);
             let mut tp = (0.001f32, 0i32, 0i32);
             let mut env = SpawnVisualsEnv {
                 world: &w,
@@ -2042,21 +2057,32 @@ mod tests {
                 play_sound: &mut |_, _, _, _, _| {},
             };
             update_npc_teleport_visuals(&mut env, &npc, &mut tp, 0.0);
-            let gate = UnifiedRandom::new(59).next_max(100);
+            let gate = UnifiedRandom::new(146).next_max(100);
+            assert_eq!(gate, 0, "seed 146 opens the style-0 gate");
+            assert!((gate as f32) <= 100.0 * 0.001f32 * 2.0);
             let mut expected = vec![Draw::Max(100)];
-            if (gate as f32) <= 0.2 {
-                expected.extend(dust_block(20, 20));
-            }
+            expected.extend(dust_block(20, 20));
             assert_eq!(rng.log, expected);
+            // `NPC.cs:93466-93469`: one dust 159 in the 20×20 getRect box,
+            // scale = teleportTime * 1.5, noGravity, velocity *= 1.1. The
+            // NewDust default block rolls (10, 13, 9, -15, 0, -7).
+            let d = dust.slot(0);
+            assert_eq!(d.dust_type, 159);
+            assert_eq!(d.position, Vec2::new(114.0, 117.0));
+            assert_eq!(d.velocity, Vec2::new(9.0f32 * 0.1 * 1.1, -15.0f32 * 0.1 * 1.1));
+            assert_eq!(d.scale, 0.001f32 * 1.5);
+            assert!(d.no_gravity);
             assert_eq!(tp.0, 0.0, "0.001 − 0.005 floors at 0");
         }
-        // Style 4 at time 0.5: −0.02 first → gate bound 48; tail →
-        // 0.475. The dust colour keeps alpha 66 (no overwrite).
+        // Style 4 at time 0.5: −0.02 first → 0.48 → gate bound 48; seed 1's
+        // first Next(100) is 24, so the gate OPENS and the arm's dust is
+        // observed unconditionally (`NPC.cs:93475-93483`). Tail → 0.475.
+        // The dust colour keeps alpha 66 (no overwrite).
         {
             let mut dust = DustPool::new();
             let mut gore = GorePool::new();
             let c = ctx();
-            let mut rng = RecordingRng::new(61);
+            let mut rng = RecordingRng::new(1);
             let mut tp = (0.5f32, 4i32, 1i32);
             let mut env = SpawnVisualsEnv {
                 world: &w,
@@ -2067,17 +2093,25 @@ mod tests {
                 play_sound: &mut |_, _, _, _, _| {},
             };
             update_npc_teleport_visuals(&mut env, &npc, &mut tp, 0.0);
-            let gate = UnifiedRandom::new(61).next_max(100);
+            let gate = UnifiedRandom::new(1).next_max(100);
+            assert_eq!(gate, 24, "seed 1 opens the style-4 gate");
+            assert!((gate as f32) <= 100.0 * (0.5f32 - 0.02));
             let mut expected = vec![Draw::Max(100)];
-            if (gate as f32) <= 48.0 {
-                expected.extend(dust_block(20, 20));
-                let d = dust.slot(0);
-                assert_eq!(d.dust_type, 263);
-                assert_eq!(d.color.a, 66, "the fade keeps the portal alpha");
-                assert_eq!(d.scale, 1.2);
-                assert_eq!(d.fade_in, 0.4);
-            }
+            expected.extend(dust_block(20, 20));
             assert_eq!(rng.log, expected);
+            // `NPC.cs:93477-93482`: one dust 263 at `position` (20×20 box),
+            // portal colour (alpha 66), noLight, noGravity, scale 1.2,
+            // fadeIn 0.4. The NewDust default block rolls (1, 7, 11, 6, 1, -6).
+            let d = dust.slot(0);
+            assert_eq!(d.dust_type, 263);
+            assert_eq!(d.position, Vec2::new(105.0, 111.0));
+            assert_eq!(d.velocity, Vec2::new(11.0f32 * 0.1, 6.0f32 * 0.1));
+            assert_eq!(d.color, portal_color(1));
+            assert_eq!(d.color.a, 66, "the fade keeps the portal alpha");
+            assert!(d.no_light);
+            assert!(d.no_gravity);
+            assert_eq!(d.scale, 1.2);
+            assert_eq!(d.fade_in, 0.4);
             assert_eq!(tp.0, 0.5 - 0.02 - 0.005);
         }
         // Style 13: instant clear, zero draws, the tail keeps 0.
