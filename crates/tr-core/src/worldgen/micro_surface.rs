@@ -367,7 +367,15 @@ fn surface_is_in_space(world: &mut World) {
 /// the port's `kind_at` matches). The two `Convert(k, l, 3, 0)` calls (the
 /// 60-tile and wall-15 arms) ride the mushroom conversion cell
 /// ([`crate::spread::convert_cell_mushroom`], G7): 60 → 70 (NOT the old 59
-/// stand-in) and the wall-15 → 80 arm. The noSurface arm (`:2094-2116`)
+/// stand-in) and the wall-15 → 80 arm. c3289: the 4-arg `Convert(k, l, 3, 0)`
+/// is the `size = 0` loop of `WorldGen.cs:55621-55637` and its type-3 cell
+/// reaches `Convert_ActuallyConvertTile` (`:56866-56881`) ->
+/// `TryConvertingOrKillingTreesAboveIfTheyWouldBecomeInvalid` (`:54802-54899`)
+/// and the thorn `KillTile` (`:55352-55357`), which draw from the LIVE
+/// `WorldGen.genRand` — so the port threads the pass stream via
+/// [`crate::spread::convert_sized_mushroom_rng`] with `size = 0` and
+/// `Some(&mut rng.0)` (the single-cell `convert_cell_mushroom_rng` is private
+/// to `spread.rs`; the size-0 loop is the exact same one-cell walk). The noSurface arm (`:2094-2116`)
 /// stays the documented M5-SEED-2 skip; the skyblock early-out (`:2089-2092`)
 /// reads the classic flag the port carries.
 pub(crate) fn surface_is_mushrooms(world: &mut World, rng: &mut super::Rng) {
@@ -385,14 +393,18 @@ pub(crate) fn surface_is_mushrooms(world: &mut World, rng: &mut super::Rng) {
         {
             let kind = kind_at(world, x, y);
             let wall = wall_at(world, x, y);
-            // `if (type == 60) Convert(k, l, 3, 0)` (`:2122-2125`).
+            // `if (type == 60) Convert(k, l, 3, 0)` (`:2122-2125`): the
+            // type-3 cell rides the pass `genRand` (`:55639`'s cell ->
+            // `:56866` -> the tree cross-kill `:54802-54899` / thorn
+            // `KillTile` `:55352-55357` draws, c3289). `size = 0` is the
+            // 4-arg `Convert(k, l, 3, 0)`'s one-cell loop (`:55627-55636`).
             if kind == 60 {
-                spread::convert_cell_mushroom(world, x, y);
+                spread::convert_sized_mushroom_rng(world, x, y, 0, Some(&mut rng.0));
             }
             // `if (wall == 15) Convert(k, l, 3, 0)` (`:2126-2129`) — the
             // wall re-read: the first Convert may have changed it.
             if wall_at(world, x, y) == 15 {
-                spread::convert_cell_mushroom(world, x, y);
+                spread::convert_sized_mushroom_rng(world, x, y, 0, Some(&mut rng.0));
             }
             // The direct writes (`:2130-2169`) — the kind re-read per arm
             // (the C# reads `Main.tile[k, l].type` fresh each `if`).
@@ -831,6 +843,52 @@ mod tests {
         surface_is_mushrooms(&mut w, &mut rng);
         assert_eq!(rng.0, before, "no draws on skyblock");
         assert_eq!(w.tile(5, 3).unwrap().kind, 60, "no writes on skyblock");
+    }
+
+    /// c3289 (`a19-079`): `DoSurfaceIsMushrooms`'s `Convert(k, l, 3, 0)`
+    /// (`WorldGen.cs:2118-2125`) rides the live `WorldGen.genRand` stream
+    /// through `Convert_ActuallyConvertTile` (`:56866-56881`) ->
+    /// `TryConvertingOrKillingTreesAboveIfTheyWouldBecomeInvalid`
+    /// (`:54802-54899`) -> `ConvertTreeAndGround` (`:54960-55000`, the base
+    /// frame lottery). A palm (323) standing on a 60 -> 70 converted floor
+    /// re-rolls to tree 5 and draws the frame roll from the PASS stream —
+    /// the streamless wrapper would seed `UnifiedRandom::new(world.seed)`
+    /// and leave the pass stream at the condition-draw ledger.
+    #[test]
+    fn c3289_mushroom_convert_threads_the_pass_rng_into_the_tree_cross_kill() {
+        let mut w = World::new("t".into(), 40, 60);
+        w.world_surface = 10.0;
+        let put = |w: &mut World, x: i32, y: i32, kind: u16| {
+            let i = w.index(x, y);
+            w.tiles[i] = crate::tile::Tile { kind, ..Default::default() };
+            w.tiles[i].flags |= crate::tile::FLAG_ACTIVE;
+        };
+        // Trunk 323 at (5,5) on jungle grass 60 at (5,6): inside the surface
+        // band and inside `ConvertTreeAndGround`'s `InWorld(5)` guard
+        // (`:54904-54907`), and the ground row is active (`:54908-54912`).
+        put(&mut w, 5, 5, 323);
+        put(&mut w, 5, 6, 60);
+        let mut rng = super::super::Rng(0x5EED);
+        surface_is_mushrooms(&mut w, &mut rng);
+        assert_eq!(w.tile(5, 6).unwrap().kind, 70, "the floor converts 60 -> 70");
+        assert_eq!(
+            w.tile(5, 5).unwrap().kind,
+            5,
+            "the palm 323 re-rolls to tree 5 (`:54884-54895`)"
+        );
+        // The condition-draw ledger alone (no Convert draws) would leave the
+        // pass stream here; the tree frame lottery must have advanced it.
+        let mut replay = super::super::Rng(0x5EED);
+        for _x in 0..40 {
+            let mut y = 0i32;
+            while (y as f64) < 10.0 + replay.range(0, 3) as f64 && y < 60 {
+                y += 1;
+            }
+        }
+        assert_ne!(
+            rng.0, replay.0,
+            "the Convert tree cross-kill draws ride the live pass stream"
+        );
     }
 
     /// `surfaceIsDesert` sands the surface band (`:2517-2592`) and the

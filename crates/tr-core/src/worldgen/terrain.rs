@@ -5,8 +5,12 @@
 //! [`fill_terrain`] paints the dirt/sand/stone/ash columns under it and derives
 //! the `world_surface` / `rock_layer` anchors from `TerrainPass.ApplyPass`.
 //!
-//! M5-SEED-2: [`fill_terrain`] carries the `surfaceIsInSpace` terrain
-//! parameters (see the `space_*` bindings there for the C# band mapping).
+//! M5-SEED-2: [`fill_terrain`] carries the `surfaceIsInSpace` fill headroom
+//! (`FillColumn(i, num3 - H * 0.08, num4)`, `TerrainPass.cs:190-194`) and the
+//! world-aware [`surface_height_map_for_world`] carries the `noSurface` flat
+//! map and the `surfaceIsInSpace` band ceiling (`num11 = 0.2199999988079071`,
+//! `TerrainPass.cs:117-122`); the flag-free [`surface_height_map`] stays the
+//! classic 0.26 band.
 
 use super::noise::Noise;
 use super::{
@@ -81,10 +85,11 @@ pub(crate) struct Layers {
 /// ends come from the Reset draws (`WorldGen.cs:11415-11440`, via the terrain
 /// step's GenVars).
 ///
-/// This is the flag-free entry the terrain step still calls (`pipeline.rs::
-/// step_terrain_height_map`); [`surface_height_map_for_world`] adds the
-/// `MicroSeedFlags::NO_SURFACE` arm (`c3418`) — the step must switch to it
-/// (cross-file one-liner, see the report) for `gv.map.heights` to be flat.
+/// This is the flag-free classic entry (`pipeline.rs::step_terrain_height_map`
+/// calls [`surface_height_map_for_world`]): the band ceiling is `0.26 H`.
+/// [`surface_height_map_for_world`] adds the `MicroSeedFlags::NO_SURFACE` arm
+/// (`c3418`) and the `MicroSeedFlags::SURFACE_IS_IN_SPACE` ceiling
+/// (`TerrainPass.cs:119-122`: `num11 = 0.2199999988079071`; c3417).
 pub(crate) fn surface_height_map(
     width: i32,
     height: i32,
@@ -104,6 +109,7 @@ pub(crate) fn surface_height_map(
         right_beach_start,
         flat_beach_padding,
         false,
+        false,
     )
 }
 
@@ -114,6 +120,12 @@ pub(crate) fn surface_height_map(
 /// (`:113-116` skips `GenerateWorldSurfaceOffset`, `:132-148` skips the band
 /// clamp) and `FillColumn(i, 25, num4)` (`:195`) fills from row 25;
 /// `Main.worldSurface = 25.0` (`:207-210`).
+///
+/// It also carries the `surfaceIsInSpace` band ceiling (c3417,
+/// `TerrainPass.cs:119-122, 143-147`): `num11 = 0.2199999988079071`, so the
+/// per-column clamp cuts the height map at `H * 0.2199999988079071`, not
+/// `0.26 H`. `noSurface` takes precedence (its early return above skips the
+/// band clamp in the C# too, `:132`).
 pub(crate) fn surface_height_map_for_world(
     world: &World,
     width: i32,
@@ -131,6 +143,7 @@ pub(crate) fn surface_height_map_for_world(
         right_beach_start,
         flat_beach_padding,
         world.micro_seeds.contains(MicroSeedFlags::NO_SURFACE),
+        world.micro_seeds.contains(MicroSeedFlags::SURFACE_IS_IN_SPACE),
     )
 }
 
@@ -142,6 +155,7 @@ fn surface_height_map_impl(
     right_beach_start: i32,
     flat_beach_padding: i32,
     no_surface: bool,
+    surface_is_in_space: bool,
 ) -> SurfaceMap {
     let spawn_center = width / 2;
     let sea_level = height * 21 / 100;
@@ -173,15 +187,23 @@ fn surface_height_map_impl(
     // `WorldGen.cs:6507-6510`). The seeded value is dead under that clamp, so
     // the base row is the band floor directly and no RNG draw is added (the
     // classic stream stays byte-identical). The band is `[num10 H, num11 H]`;
-    // the old flat 0.30 H base sat *below* every row the C# can produce
-    // (audit a01-s01-1). The drunk-world arm (`num10 = 0.15`, `num11 = 0.28`,
-    // `:123-127`) is not read here — this function sees no seed flags — so a
-    // drunk world keeps the classic band (pre-existing compact-model scope).
+    // `num11 = 0.26` (`TerrainPass.cs:118`) or `0.2199999988079071` under
+    // `surfaceIsInSpace` (`:119-122`), applied by the clamp at `:143-147`
+    // (c3417). The old flat 0.30 H base sat *below* every row the C# can
+    // produce (audit a01-s01-1). The drunk-world arm (`num10 = 0.15`,
+    // `num11 = 0.28`, `:123-127`) is not read here — this function sees no
+    // seed flags — so a drunk world keeps the classic band (pre-existing
+    // compact-model scope).
     let band_floor = if width <= 4200 { 0.19 } else { 0.17 };
-    let band_ceiling = 0.26;
-    // `(int)`-style truncation, as the C# casts `num3` in `FillColumn`.
+    // `(int)`-style truncation, as the C# casts `num3` in `FillColumn`; the
+    // space ceiling uses the C# f64 double (`num3 = (double)H * num11`) so
+    // `H = 800` truncates to 175 like the C# (not the f32-rounded 176).
     let band_low = (height as f32 * band_floor) as i32;
-    let band_high = (height as f32 * band_ceiling) as i32;
+    let band_high = if surface_is_in_space {
+        (height as f64 * 0.2199999988079071_f64) as i32
+    } else {
+        (height as f32 * 0.26_f32) as i32
+    };
     let avg = band_low as f32;
     // An inland desert west of spawn (small worlds skip it). The band is kept clear
     // of the spawn plateau and the lake.
@@ -343,49 +365,35 @@ pub(crate) fn fill_terrain(
     } else {
         surface.iter().sum::<i32>() as f64 / width as f64
     };
-    // --- M5-SEED-2 `surfaceIsInSpace` (TerrainPass.cs:116-119, :187-191) ----
+    // --- M5-SEED-2 `surfaceIsInSpace` (TerrainPass.cs:119-122, :143-147, :187-191)
     //
     // The C# shapes the surface row `num3` with the clamp band
     // `[maxTilesY * num10, maxTilesY * num11]` — `num10 = 0.17`,
-    // `num11 = 0.26` — and the seed takes two arms:
+    // `num11 = 0.26`, and under `surfaceIsInSpace` `num11 = 0.2199999988079071`:
     //
     //   double num11 = 0.26;
     //   if (WorldGen.SecretSeed.surfaceIsInSpace.Enabled) num11 = 0.2199999988079071;
-    //   ...                                              // :116-119
+    //   ...                                              // :117-122
     //   else if (num3 > (double)Main.maxTilesY * num11) { num3 = ...; num2 = 0; }
-    //   ...
+    //                                                    // :143-147
     //   if (surfaceIsInSpace.Enabled && !noSurface.Enabled)
     //       TerrainPass.FillColumn(i, num3 - (double)Main.maxTilesY * 0.08, num4);
     //   else
-    //       TerrainPass.FillColumn(i, num3, num4);      // :187-191
+    //       TerrainPass.FillColumn(i, num3, num4);      // :190-195
     //
-    // so the surface row is allowed 0.04 * height higher and the solid column
-    // starts 0.08 * height above that row. `DoSurfaceIsInSpace`
+    // c3417: the 0.22 H ceiling now lives in the height map
+    // (`surface_height_map_for_world` clamps `heights[x]` to
+    // `H * 0.2199999988079071`), so the fill only raises the top by the 8 %
+    // headroom: `top = heights[x] - (int)(0.08 * H)`. The former compact
+    // `space_band = height - 340 - 0.04 H` cap was a fictitious ceiling (not
+    // in the C# `FillColumn`) and has been removed. `DoSurfaceIsInSpace`
     // (`WorldGen.cs:2069-2085`, the cloud-wall wipe above `Main.worldSurface`)
     // lives in `micro_surface.rs` — this is the terrain half only.
-    //
-    // Mapping onto the port's compact parameters: the surface row now lives in
-    // the C# band `[num10 H, num11 H]` (`surface_height_map`,
-    // `TerrainPass.cs:117-147`), while `height - 340` stays the model's
-    // `num11 * maxTilesY` analogue (a flat offset that keeps the underground
-    // deep enough for the compact cave/ore bands, NOT a fraction of the
-    // height), and the C#'s 0.26 → 0.22 delta — 0.04 of the world height — is
-    // subtracted from it below. Because the model's surface (≤ 0.26 H) never
-    // reaches that ceiling on any supported size, the ceiling arm does not bind
-    // in practice: the load-bearing arm is the 8 % headroom, which raises the
-    // terrain top to `heights[x] - 0.08 * height` (96 rows on a default
-    // 1200-tall world, whose surface sits at 0.19-0.26 * height). Recorded as a
-    // compact-model deviation (ANALYSIS).
     let space = world.micro_seeds.contains(MicroSeedFlags::SURFACE_IS_IN_SPACE);
     let space_headroom = if space {
         (height as f64 * 0.08) as i32
     } else {
         0
-    };
-    let space_band = if space {
-        (height - 340 - (height as f64 * 0.04) as i32).max(8)
-    } else {
-        height - 340
     };
     // `TerrainPass.ApplyPass`: `Main.worldSurface = (int)(max(surfaceY) + 25.0)` — the
     // *deepest* column of the pre-carve surface, 25 tiles below it, not the mean. The
@@ -449,11 +457,13 @@ pub(crate) fn fill_terrain(
         // `num3` (the surface row the anchors and the layer bands derive
         // from). `top` is the fill's first solid row: `FillColumn`'s first
         // argument, which `surfaceIsInSpace` raises by the 8 % headroom
-        // (`TerrainPass.cs:187-191`). A classic world has
-        // `headroom == 0` and a non-binding band, so `top == recorded` and the
-        // column is painted exactly as before. Under noSurface `num3` is 25
-        // for the whole walk (`:79-84`, no offset, no clamp) and the
-        // `surfaceIsInSpace` headroom is skipped (`:190`'s `&& !noSurface`).
+        // (`TerrainPass.cs:190-194`). A classic world has `headroom == 0`, so
+        // `top == recorded` and the column is painted exactly as before. Under
+        // noSurface `num3` is 25 for the whole walk (`:79-84`, no offset, no
+        // clamp) and the `surfaceIsInSpace` headroom is skipped (`:193`'s
+        // `&& !noSurface`). The 0.22 H ceiling itself is already in `recorded`
+        // (`surface_height_map_for_world`, c3417); `FillColumn` applies no
+        // extra cap (the old `space_band` was a compact-model invention).
         let recorded = if no_surface {
             NO_SURFACE_TOP
         } else {
@@ -462,7 +472,7 @@ pub(crate) fn fill_terrain(
         let top = if no_surface {
             NO_SURFACE_TOP
         } else {
-            (recorded - space_headroom).min(space_band).max(2)
+            (recorded - space_headroom).max(2)
         };
         // `TerrainPass.cs:64-65,178-188`: the rock line `num4` is seeded at
         // `num3 + 0.2 H` (× `Next(90,110) * 0.01` = 0.9..1.09), walked by
@@ -645,18 +655,19 @@ mod tests {
         assert_eq!(layers.hell_top, 600);
     }
 
-    /// M5-SEED-2 `surfaceIsInSpace` (`TerrainPass.cs:187-191`): the fill gains
+    /// M5-SEED-2 `surfaceIsInSpace` (`TerrainPass.cs:190-194`): the fill gains
     /// 8 % of the world height of headroom above the surface row — the terrain
     /// top rises, the layers stay on the anchor row, and the classic fill is
-    /// unchanged.
+    /// unchanged. The height map now comes from `surface_height_map_for_world`
+    /// so the 0.22 H band ceiling (c3417, `:119-122`) is exercised too.
     #[test]
     fn surface_is_in_space_raises_the_fill_by_eight_percent_of_the_height() {
         let (width, height) = (400, 800);
         let noise = Noise { seed: 42 };
         let mut classic = World::new("t".into(), width, height);
         classic.micro_seeds = MicroSeedFlags::none();
-        let map = surface_height_map(width, height, &noise, 140, width - 140, 0);
-        let layers = fill_terrain(&mut classic, width, height, &noise, &map);
+        let map = surface_height_map_for_world(&classic, width, height, &noise, 140, width - 140, 0);
+        let _layers = fill_terrain(&mut classic, width, height, &noise, &map);
         // The classic column starts exactly at the height-map row, as DIRT
         // (`Spreading Grass` converts it later, after Living Trees).
         let top = map.heights[200];
@@ -666,32 +677,105 @@ mod tests {
 
         let mut space = World::new("t".into(), width, height);
         space.micro_seeds = crate::seeds::MicroSeedFlags::from(MicroSeedFlags::SURFACE_IS_IN_SPACE);
-        let layers_space = fill_terrain(&mut space, width, height, &noise, &map);
+        let space_map =
+            surface_height_map_for_world(&space, width, height, &noise, 140, width - 140, 0);
+        // `TerrainPass.cs:119-122, 143-147`: the space band ceiling is
+        // `H * 0.2199999988079071` (800 -> 175, the C# double truncation).
+        let ceiling = (height as f64 * 0.2199999988079071_f64) as i32;
+        assert_eq!(ceiling, 175, "0.2199999988079071 * 800 truncates to 175");
+        assert!(
+            space_map.heights.iter().all(|&h| h <= ceiling),
+            "every space height is capped at the 0.22 H ceiling"
+        );
+        let top_space = space_map.heights[200];
+        let layers_space = fill_terrain(&mut space, width, height, &noise, &space_map);
         let headroom = (height as f64 * 0.08) as i32;
         assert_eq!(headroom, 64, "8 % of a 800-tall world");
         // The dirt row now sits a full headroom above the anchor.
         assert!(ground_classic, "the classic column starts at the anchor");
         assert!(
             space
-                .tile(200, top - headroom)
+                .tile(200, top_space - headroom)
                 .is_some_and(|t| t.active() && t.kind == TILE_DIRT),
             "the flagged column's dirt row is a headroom higher"
         );
         assert!(
-            space.tile(200, top).is_some_and(|t| t.active()),
+            space.tile(200, top_space).is_some_and(|t| t.active()),
             "the rows between the two are solid fill"
         );
         assert!(
-            space.tile(200, top - headroom - 1).is_some_and(|t| !t.active()),
+            space.tile(200, top_space - headroom - 1).is_some_and(|t| !t.active()),
             "nothing above the new top row"
         );
         // The layer anchors stay on the height-map row (the C#'s `num5`/`num6`
         // read `num3`, not the shifted fill top).
-        assert_eq!(layers_space.world_surface, layers.world_surface);
-        assert_eq!(layers_space.rock_high, layers.rock_high);
-        // The band ceiling arm does not bind here: the model's surface never
-        // approaches `height - 340`.
-        assert!(top < height - 340 - (height as f64 * 0.04) as i32);
+        assert_eq!(layers_space.world_surface, space_map.heights.iter().copied().max().unwrap() as f64 + 25.0);
+        assert_eq!(
+            layers_space.surface_high,
+            space_map.heights.iter().copied().max().unwrap() as f64
+        );
+    }
+
+    /// c3417 (`a19-217`): the `surfaceIsInSpace` band ceiling really cuts the
+    /// height map at `0.2199999988079071 H` (`TerrainPass.cs:119-122`, the
+    /// `else if (num3 > maxTilesY * num11)` clamp `:143-147`), and the fill
+    /// has no extra compact-model cap (`FillColumn(i, num3 - H*0.08, num4)`,
+    /// `:190-194`). Seed 19 / 1000×800 / anchors 140,860 produces a classic
+    /// map whose hills cross 175 (max 183, >150 columns) — the space map
+    /// clips them to 175; the small 400×400 space map's top exceeds the old
+    /// fictitious `height - 340 - 0.04 H = 44` cap.
+    #[test]
+    fn c3417_surface_in_space_ceiling_clamps_the_height_map() {
+        let (width, height) = (1000, 800);
+        let noise = Noise { seed: 19 };
+        let classic = surface_height_map(width, height, &noise, 140, 860, 0);
+        assert!(
+            classic.heights.iter().copied().max().unwrap() > 175,
+            "the classic 0.26 H map climbs past the space ceiling"
+        );
+        let over = classic.heights.iter().filter(|&&h| h > 175).count();
+        assert!(over > 0);
+        let mut w = World::new("sp".into(), width, height);
+        w.micro_seeds = MicroSeedFlags::from(MicroSeedFlags::SURFACE_IS_IN_SPACE);
+        let space = surface_height_map_for_world(&w, width, height, &noise, 140, 860, 0);
+        assert!(
+            space.heights.iter().all(|&h| h <= 175),
+            "no column exceeds the 0.2199999988079071 H ceiling"
+        );
+        assert!(
+            space.heights.iter().any(|&h| h == 175),
+            "the clamp binds: some classic columns land exactly on 175"
+        );
+
+        // Small world (H = 400, seed 42): the old `space_band = H - 340 -
+        // 0.04 H = 44` would have clipped the fill top; the C# fill only
+        // raises the (already clamped) row by 0.08 H = 32.
+        let (w2, h2) = (400, 400);
+        let noise2 = Noise { seed: 42 };
+        let mut small = World::new("sp2".into(), w2, h2);
+        small.micro_seeds = MicroSeedFlags::from(MicroSeedFlags::SURFACE_IS_IN_SPACE);
+        let map2 = surface_height_map_for_world(&small, w2, h2, &noise2, 140, w2 - 140, 0);
+        let headroom = (h2 as f64 * 0.08) as i32;
+        assert_eq!(headroom, 32);
+        let mut x = 0usize;
+        for (i, &h) in map2.heights.iter().enumerate() {
+            if h > map2.heights[x] {
+                x = i;
+            }
+        }
+        let top = map2.heights[x] - headroom;
+        assert!(top > 44, "the removed space_band would have capped this at 44");
+        fill_terrain(&mut small, w2, h2, &noise2, &map2);
+        assert!(
+            small
+                .tile(x as i32, top)
+                .is_some_and(|t| t.active() && t.kind == TILE_DIRT),
+            "the dirt top sits at heights[x] - 0.08 H (no fictitious cap)"
+        );
+        assert!(
+            small.tile(x as i32, top - 1).is_some_and(|t| !t.active()),
+            "open sky above the top row"
+        );
     }
 
     /// The classic fill is byte-identical: the same map over two worlds (one

@@ -33,17 +33,26 @@
 //!   `GenVars.underground_desert` (`desert.rs:1018`, `DesertBiome.cs:50`) into
 //!   every mud-59 caller: `pass_jungle` (`biomes.rs`), `pass_dirt_to_mud` and
 //!   `pass_mushroom`'s patch runner. Drain `a01-s59-2`.
-//! * the `CanBeClearedDuringGeneration` dual-dungeon veto (`:81677-81684`) is
-//!   still unported: the state exists as `GenVars.dual_dungeons`
-//!   (`pipeline.rs:439`), but evaluating the guard needs the dungeon tile sets
-//!   (`dungeon_room_content::is_considered_dungeon_tile`) and the potential
-//!   bounds (`structures::in_any_potential_dungeon_bounds`, private) from other
-//!   modules, so this pass reads only the static
-//!   `SET_CAN_BE_CLEARED_DURING_GENERATION` set.
+//! * the `CanBeClearedDuringGeneration` dual-dungeon veto (`:81677-81684`,
+//!   c3420): the guard reads the world's `DUAL_DUNGEONS` micro seed, rebuilds
+//!   the two potential-dungeon outer bounds (`dungeon_genvars::
+//!   create_potential_dungeon_bounds`, the same inputs the Dunes pass feeds
+//!   `SetupDungeonGenVarVariables`) and the two `allDungeons` tile sets
+//!   (`dungeon_room_content::DungeonTileSets`), and refuses a considered
+//!   dungeon tile inside either rect before the static
+//!   `SET_CAN_BE_CLEARED_DURING_GENERATION` set is read. This mirrors
+//!   `passes2::DualDungeonVeto` (F161/c3335); kept local so this file's
+//!   guard is self-contained (de-dup follow-up).
 
+use super::dungeon_bounds::DungeonBounds;
+use super::dungeon_genvars::create_potential_dungeon_bounds;
+use super::dungeon_room_content::{
+    is_considered_dungeon_tile, DungeonTileSets, CAVERN, CORRUPTION, CRIMSON, DESERT, HALLOW,
+    JUNGLE, SNOW, TEMPLE,
+};
 use super::noise::Rng;
 use super::{TILE_ASH, TILE_SAND, WALL_DIRT, WALL_SANDSTONE, WALL_STONE};
-use crate::seeds::SeedFlags;
+use crate::seeds::{MicroSeedFlags, SeedFlags};
 use crate::tile::{LiquidKind, Tile, FLAG_ACTIVE, FLAG_HALF_BRICK, FLAG_LIQUID_LAVA};
 use crate::tiledata::{SET_CAN_BE_CLEARED_DURING_GENERATION, SET_ORE, TILE_SOLID, TILE_STONE};
 use crate::tileobject::tile_cut;
@@ -210,6 +219,77 @@ fn place_mud_arm_wall(world: &mut World, k: i32, l: i32, wall: u16) {
     }
 }
 
+/// `WorldGen.CanBeClearedDuringGeneration`'s `dualDungeons` state
+/// (`WorldGen.cs:81677-81684`): the outer potential-bounds rects of both
+/// dungeons (`DungeonUtils.InAnyPotentialDungeonBounds`) and the
+/// `allDungeons: true` tile set (`GenVars.dungeonGenVars`). Mirrors
+/// `passes2::DualDungeonVeto`.
+struct DualDungeonVeto {
+    sets: [DungeonTileSets; 2],
+    outer: [DungeonBounds; 2],
+}
+
+impl DualDungeonVeto {
+    fn for_world(world: &World) -> Option<Self> {
+        if !world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS) {
+            return None;
+        }
+        let entrance_underground = world.seeds.contains(SeedFlags::DRUNK)
+            || world.micro_seeds.contains(MicroSeedFlags::NO_SURFACE);
+        let bounds = |left: bool| {
+            let (_inner, outer) = create_potential_dungeon_bounds(
+                world.width,
+                world.height,
+                world.world_surface,
+                world.surface_high,
+                world.height - 200,
+                left,
+                entrance_underground,
+            );
+            outer
+        };
+        let evil = if world.crimson { CRIMSON } else { CORRUPTION };
+        let sets = [
+            DungeonTileSets::build(&[CAVERN, evil, JUNGLE], true),
+            DungeonTileSets::build(&[SNOW, DESERT, HALLOW, TEMPLE], true),
+        ];
+        Some(DualDungeonVeto {
+            sets,
+            outer: [bounds(true), bounds(false)],
+        })
+    }
+
+    /// `DungeonUtils.InAnyPotentialDungeonBounds(x, y)` (`DungeonUtils.cs:2141-2154`).
+    fn in_any_potential_dungeon_bounds(&self, x: i32, y: i32) -> bool {
+        self.outer.iter().any(|b| b.contains(x, y))
+    }
+
+    /// `DungeonUtils.IsConsideredDungeonTile(type, allDungeons: true)`
+    /// (`DungeonUtils.cs:1851-1872`).
+    fn is_considered_dungeon_tile(&self, kind: u16) -> bool {
+        is_considered_dungeon_tile(&self.sets, 0, kind, true)
+    }
+}
+
+/// `WorldGen.CanBeClearedDuringGeneration(tileType, x, y)` (`WorldGen.cs:81677-81684`)
+/// with `isGeneratingOrLoadingWorld` true and `skipDualDungeonCheck` false:
+/// on a dual-dungeons world a considered dungeon tile inside either potential
+/// dungeon's outer bounds is never clearable; otherwise the static
+/// `TileID.Sets.CanBeClearedDuringGeneration` set decides.
+fn can_be_cleared_during_generation(
+    dual: Option<&DualDungeonVeto>,
+    kind: u16,
+    x: i32,
+    y: i32,
+) -> bool {
+    if let Some(dual) = dual {
+        if dual.in_any_potential_dungeon_bounds(x, y) && dual.is_considered_dungeon_tile(kind) {
+            return false;
+        }
+    }
+    SET_CAN_BE_CLEARED_DURING_GENERATION.has(kind)
+}
+
 /// One `TileRunner` call. `strength`/`steps` are the C# blob size and step
 /// count, `world_surface` is `Main.worldSurface` (read by the sand protection,
 /// the `no_y_change` dirt-wall lining, the mud-wall arm and the kind-59 stone
@@ -226,6 +306,9 @@ pub(crate) fn tile_runner(
     opts: &TileRunnerOpts,
 ) {
     let flags = opts.flags;
+    // c3420: the dual-dungeon half of `CanBeClearedDuringGeneration`
+    // (`:81677-81684`); `None` on a classic world, so the guard is inert.
+    let dual = DualDungeonVeto::for_world(world);
     // The `!GenVars.mudWall` strength/steps modifiers (`WorldGen.cs:76772-76788`):
     // an `if`/`else if` chain, so exactly one branch fires (or none) and its
     // draws precede every other use of `strength`/`steps`. The C# mutates the
@@ -486,7 +569,7 @@ pub(crate) fn tile_runner(
                     if protected_stone_family(existing) {
                         protected = true;
                     }
-                    if !SET_CAN_BE_CLEARED_DURING_GENERATION.has(existing) {
+                    if !can_be_cleared_during_generation(dual.as_ref(), existing, k, l) {
                         protected = true;
                     }
                     match existing {
@@ -852,6 +935,51 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// c3420 (`a19-219`): `WorldGen.TileRunner`'s protection chain calls
+    /// `CanBeClearedDuringGeneration(tile2.type, k, l)` (`WorldGen.cs:78055`),
+    /// which on a dual-dungeons world returns false for a considered dungeon
+    /// tile inside either potential dungeon's outer bounds (`:81677-81684`,
+    /// `DungeonUtils.InAnyPotentialDungeonBounds` `:2141-2154`,
+    /// `IsConsideredDungeonTile(allDungeons: true)` `:1851-1872`). Cavern brick
+    /// 38 is in the static `CanBeClearedDuringGeneration` set, so only the
+    /// dual-dungeon bounds veto keeps the runner out of the dungeon.
+    #[test]
+    fn c3420_dual_dungeon_veto_protects_dungeon_tiles_in_bounds() {
+        let run = |dual_dungeons: bool, x: i32, y: i32| -> u16 {
+            let mut w = stone_world_sized(600, 600);
+            if dual_dungeons {
+                w.micro_seeds = MicroSeedFlags::from(MicroSeedFlags::DUAL_DUNGEONS);
+            }
+            put(&mut w, x, y, 38, 0);
+            let flags = w.seeds;
+            let mut rng = Rng(0x5EED);
+            tile_runner(
+                &mut w,
+                &mut rng,
+                x,
+                y,
+                4.0,
+                1,
+                7,
+                200.0,
+                &TileRunnerOpts { flags, ..TileRunnerOpts::default() },
+            );
+            w.tile(x, y).unwrap().kind
+        };
+        assert!(
+            SET_CAN_BE_CLEARED_DURING_GENERATION.has(38),
+            "38 is statically clearable; only the dual guard protects it"
+        );
+        // 600×600, worldSurface/worldSurfaceHigh 150: left bounds
+        // [30, 269) × [160, 390), right [330, 570) × [160, 390).
+        assert_eq!(run(true, 200, 200), 38, "left-dungeon bounds veto the ore");
+        assert_eq!(run(true, 400, 200), 38, "right-dungeon bounds veto the ore");
+        assert_eq!(run(true, 450, 380), 38, "inside the right bounds, low row");
+        assert_eq!(run(true, 300, 200), 7, "the centre gap stays clearable");
+        assert_eq!(run(true, 200, 400), 7, "below the bounds stays clearable");
+        assert_eq!(run(false, 200, 200), 7, "classic has no bounds veto");
     }
 
     /// The defaults keep every new branch inert: the wall arm gates on
