@@ -76,10 +76,20 @@ fn use_golem_altar(app: &mut App) -> bool {
                     .map(|p| (p.x, p.y))
                     .unwrap_or((0.0, 0.0));
                 app.audio.play_roar(0, plx, ply);
-                // `Player.cs:32782` — `PlaySound(15, (int)position.X,
-                // (int)position.Y, 0)`: Style 0 → Roar_0, top-left,
-                // draw-free (case 15's slot guard rides play_roar).
-                spawn_golem_on_altar(app);
+                // `Player.cs:33094-33102` — the roar is local on both roles;
+                // the spawn is local off-client (`netMode != 1`) and the
+                // `61 SpawnBossInvader` request on a client (`whoAmI, 245`),
+                // the host spawning through `NPC.SpawnOnPlayer`.
+                if matches!(app.net, crate::app::NetRole::Client(_)) {
+                    let player = app.local_id as i16;
+                    if let crate::app::NetRole::Client(client) = &app.net {
+                        client.send(&crate::net::C2s::SpawnBossEvent(
+                            crate::net::SpawnBossEvent { player, event: 245 },
+                        ));
+                    }
+                } else {
+                    spawn_golem_on_altar(app);
+                }
                 break;
             }
         }
@@ -132,6 +142,18 @@ fn fire_unlock_door(app: &mut App, tx: i32, ty: i32) {
         }
     }
     let _ = app.notify_progression_net(22); // `:37627`
+    // `Player.cs:33123-33126`/`:33142-33145` — after `WorldGen.UnlockDoor`
+    // a client (`netMode == 1`) reports the unlock to the host with
+    // `NetMessage.SendData(52, -1, -1, null, whoAmI, 2f, myX, myY)`; the
+    // host runs `UnlockDoor` + the effects and relays (`MessageBuffer.cs:
+    // 2545-2552`). The clicked cell rides `x`/`y` (the walk finds the top).
+    if let crate::app::NetRole::Client(client) = &app.net {
+        client.send(&crate::net::C2s::LockAndUnlock(crate::net::LockAndUnlock {
+            action: 2,
+            x: tx as i16,
+            y: ty as i16,
+        }));
+    }
     app.world_key = None;
 }
 
@@ -251,8 +273,8 @@ fn spawn_golem_on_altar(app: &mut App) -> bool {
 /// fires progression 22 → TEMPLE_RAIDER. The `!flag9 && useVoidBag()`
 /// fallback scans bank4 with the same pay/unlock shape. The dust burst
 /// (4× Dust 11 per cell, `:37621-37624`) has no port layer here — the
-/// standing tile-edit dust deviation; the MP `52` client send (`:32812`)
-/// rides the same unported door-sync gap as the chest key walks.
+/// standing tile-edit dust deviation; the MP `52` client send
+/// (`:33123-33126`/`:33142-33145`) rides `fire_unlock_door`.
 fn unlock_temple_door(app: &mut App, tx: i32, ty: i32) {
     // `:32799-32813` — the inventory key scan. The pay lands first, the
     // unlock after the slot borrow releases (`unlock_door` takes the app).
@@ -312,6 +334,111 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
     {
         return false;
     }
+    // `TileInteractionsUse`'s type-212 Snowball Launcher arm
+    // (`Player.cs:32426-32469`): the first arm, independent of the release
+    // flag. A click on an active launcher (tile 212) while the 7-tick
+    // interaction cooldown is spent sets the cooldown, plays the
+    // `SoundID.Item11` style façade at the player's top-left, then fires a
+    // Snowball 166 (damage 35, knockback 3.5) from the launcher's 3×3
+    // frame anchor. `flag2 = true` consumes the click;
+    // `originatedFromActivableTile` (`:32468`) has no reader in 1.4.6.2.
+    if app
+        .world
+        .tile(tx, ty)
+        .is_some_and(|t| t.active() && t.kind == 212)
+        && app
+            .player
+            .as_ref()
+            .is_some_and(|p| p.snow_ball_launcher_interaction_cooldown <= 0)
+    {
+        let tile = app.world.tile(tx, ty).copied().unwrap_or_default();
+        if let Some(p) = app.player.as_mut() {
+            p.snow_ball_launcher_interaction_cooldown = 7; // `:32429`
+        }
+        let (plx, ply) = app
+            .player
+            .as_ref()
+            .map(|p| (p.x, p.y))
+            .unwrap_or((0.0, 0.0));
+        // `:32430` — `SoundEngine.PlaySound(SoundID.Item11, position)`: the
+        // style façade at the player's TOP-LEFT (the GetRandomPitch
+        // NextFloat is audio-only; case 2's `Next(-6, 7)` pitch draw rides
+        // `UpdatePlayers` after the attenuation gate).
+        if let Some(idx) = crate::soundid::SOUND_STYLES
+            .iter()
+            .position(|s| s.name == "Item11")
+        {
+            app.audio.play_use_sound(
+                idx as u16,
+                plx,
+                ply,
+                0.0,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            );
+        }
+        // `:32431-32443` — the 3×3 frame anchor: `num2` is the column
+        // (`(frameX/18)/3`) that picks the launch side; `num`/`num3` are the
+        // origin cell (`myX - frameX/18 % 3`, `myY - frameY/18 % 3`).
+        let fx = tile.frame_x as i32 / 18;
+        let mut num = fx;
+        let mut num2 = 0;
+        while num >= 3 {
+            num2 += 1;
+            num -= 3;
+        }
+        let origin_x = tx - num;
+        let mut num3 = tile.frame_y as i32 / 18;
+        while num3 >= 3 {
+            num3 -= 3;
+        }
+        let origin_y = ty - num3;
+        // `:32444-32446` — the three velocity draws, in the C# order:
+        // `Next(450)` (speed 12..16.5), `Next(85, 105)`, `Next(-35, 11)`.
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        let speed = 12.0f32 + rng.next_max(450) as f32 * 0.01f32;
+        let mut num5 = rng.next_range(85, 105) as f32;
+        let num6 = rng.next_range(-35, 11) as f32;
+        // `:32450-32460` — `(num + 2) * 16 - 8`, `(num3 + 2) * 16 - 8 - 4`;
+        // column 0 flips the X speed and pulls X left 14 + 2, the other
+        // columns push it right 14.
+        let mut cx = ((origin_x + 2) * 16 - 8) as f32;
+        let cy = ((origin_y + 2) * 16 - 8 - 4) as f32;
+        if num2 == 0 {
+            num5 = -num5;
+            cx -= 14.0;
+            cx -= 2.0;
+        } else {
+            cx += 14.0;
+        }
+        // `:32461-32466` — normalise then scale by the speed magnitude.
+        let mut vx = num5;
+        let mut vy = num6;
+        let len = (vx * vx + vy * vy).sqrt();
+        let k = speed / len;
+        vx *= k;
+        vy *= k;
+        // `:32467` — `NewProjectile(..., 166, 35, 3.5f, Main.myPlayer,
+        // -Main.rand.Next(0, 16))`: the X/Y arguments are the CENTRE
+        // (`Projectile.cs:10943-10944` subtracts half the box), so the
+        // port's top-left seam subtracts the Snowball half-box; the
+        // `Next(0, 16)` ai0 draw runs at the call, after the three draws.
+        let ai0 = -(rng.next_range(0, 16) as f32);
+        let (hw, hh) = crate::projectile::proj_data(crate::projectile::SNOWBALL)
+            .map_or((7.0, 7.0), |d| (d.w * 0.5, d.h * 0.5));
+        app.projectiles.spawn_with_data_ai_owned(
+            crate::projectile::SNOWBALL,
+            app.local_id as u8,
+            cx - hw,
+            cy - hh,
+            vx,
+            vy,
+            35,
+            3.5,
+            ai0,
+            0.0,
+        );
+        return true;
+    }
     // `Player.TileInteractionsUse`'s Eternia Crystal Stand arm
     // (`Player.cs:32401-32446`): a click on tile 466 always consumes the
     // press (`flag2 = true`) and arms the quick-grapple lock (`:32404`);
@@ -347,11 +474,16 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                     if let Some(hold) =
                         tr_core::dd2_victory::attempt_skip_wait_time(app.world.dd2_spawn_hold)
                     {
-                        app.audio.play_at(
-                            "NPC_Killed_7",
+                        // `DD2Event.cs:1785` — `PlaySound(SoundID.NPCDeath7,
+                        // x * 16 + 8, y * 16 + 8)`: the LegacySoundStyle(4,7)
+                        // style façade, not a raw cue — the audio-only
+                        // GetRandomPitch NextFloat plus case 4's ONE
+                        // `Next(-10, 11)` pitch draw on `UpdatePlayers`.
+                        app.audio.play_npc_death_style(
+                            7,
                             tx as f32 * 16.0 + 8.0,
                             ty as f32 * 16.0 + 8.0,
-                            1.0,
+                            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                         );
                         app.world.dd2_spawn_hold = hold;
                     }
@@ -602,13 +734,13 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                 m.pylon_tile = anchor;
                 let (pos, scale) =
                     crate::map::pylon_view_fit(anchor, &revealed, screen, m.scale);
-                m.pos = pos;
+                // `Player.cs:32500-32503` — `PanTargetMapFullscreen = false;
+                // resetMapFull = false; mapFullscreenPos = rect.Center`: the
+                // `recentre` seam clears the pan target AND disarms the open's
+                // `reset_pos` (`map.rs:1430-1434`) before the fit writes the
+                // centre, so the next `prepare` cannot recentre over the fit.
+                m.recentre(pos);
                 m.scale = scale;
-                // The fit overrides the helper's recentre arm: disarm it
-                // and keep the pan clear (`recentre` already cleared it).
-                m.pan_target = None;
-                // `WorldMap::reset_pos` is private (map.rs owns it); `recentre`
-                // already disarmed it above (map.rs:1280), so the fit needs no write.
             }
         }
         return true;
@@ -1438,7 +1570,7 @@ pub(crate) fn bed_spawn_valid(
 }
 
 /// The `CheckSpawn` failure kinds — the chat wrapper maps them to the
-/// `Game.Bed*` texts (`Player.cs:54566`/`:54573-54587`).
+/// `Game.Bed*` texts (`Player.cs:55289`/`:55297-55309`).
 pub(crate) enum BedSpawnFailure {
     Bounds,
     Gone,
@@ -1459,25 +1591,35 @@ pub(crate) fn check_bed_spawn(
     match bed_spawn_valid(world, x, y) {
         Ok(()) => true,
         Err(BedSpawnFailure::Obstructed) => {
-            chat.new_text("The bed is obstructed.", crate::chat::COLOR_SERVER_MESSAGE);
+            // `Player.cs:55289` — `Main.NewText(Language.GetTextValue(
+            // "Game.BedObstructed"), ChatColors.ServerMessage)`.
+            chat.new_text(
+                crate::lang::text("Game.BedObstructed"),
+                crate::chat::COLOR_SERVER_MESSAGE,
+            );
             false
         }
         Err(BedSpawnFailure::Room(reason)) => {
-            let text = match reason {
+            // `Player.cs:55297-55309` — the failure-reason key ladder, then
+            // the non-empty `Language.GetTextValue` print.
+            let key = match reason {
                 tr_core::housing::RoomFailure::TooCloseToWorldEdge => {
-                    "This bed is too close to the edge of the world."
+                    "Game.BedTooCloseToWorldEdge"
                 }
-                tr_core::housing::RoomFailure::RoomIsTooBig => "This room is too big.",
-                tr_core::housing::RoomFailure::RoomIsTooSmall => "This room is too small.",
+                tr_core::housing::RoomFailure::RoomIsTooBig => "Game.BedRoomIsTooBig",
+                tr_core::housing::RoomFailure::RoomIsTooSmall => "Game.BedRoomIsTooSmall",
                 tr_core::housing::RoomFailure::HoleInWallIsTooBig => {
-                    "This room has holes in its walls."
+                    "Game.BedRoomHasHolesInWall"
                 }
                 tr_core::housing::RoomFailure::TooManyUnsafeWalls => {
-                    "This room has too many unsafe walls."
+                    "Game.BedRoomHasUnsafeWalls"
                 }
-                _ => "This room is not valid housing.",
+                _ => "Game.BedRoomIsNotValid",
             };
-            chat.new_text(text, crate::chat::COLOR_SERVER_MESSAGE);
+            let text = crate::lang::text(key);
+            if !text.is_empty() {
+                chat.new_text(text, crate::chat::COLOR_SERVER_MESSAGE);
+            }
             false
         }
         Err(_) => false,
@@ -2182,6 +2324,10 @@ mod tests {
         // is solid for the whole check — one hovering inside the 3x3 box
         // above the spawn cell obstructs it (the generated `TILE_SOLID`
         // already carries that base state).
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
         let mut app = bed_app();
         // The spawn cell for the bottom-half click (40, 59): column
         // `39 + 2 = 41`, row `60`. The open-air room check fails on its own,
@@ -2189,6 +2335,9 @@ mod tests {
         let mut chat = crate::chat::ChatMonitor::default();
         let _ = check_bed_spawn(&app.world, 41, 60, &mut chat);
         let open_air = chat.messages.last().unwrap().text.clone();
+        // No side walls -> `HoleInWallIsTooBig` -> `Game.BedRoomHasHolesInWall`
+        // (`Player.cs:55302`; en-US `"Your bedroom is missing a wall!"`).
+        assert_eq!(open_air, "Your bedroom is missing a wall!");
         // The candelabra at (40, 57) — inside the scan box (40..=42,
         // 57..=59), above the bed's top row.
         let i = app.world.index(40, 57);
@@ -2199,8 +2348,10 @@ mod tests {
         app.world.tiles[i].flags |= FLAG_ACTIVE;
         let mut chat = crate::chat::ChatMonitor::default();
         assert!(!check_bed_spawn(&app.world, 41, 60, &mut chat));
-        assert_eq!(chat.messages.last().unwrap().text, "The bed is obstructed.");
-        assert_ne!(open_air, "The bed is obstructed.");
+        // `Player.cs:55289` — `Language.GetTextValue("Game.BedObstructed")`
+        // (en-US `"Your bed is obstructed."`, en-US.json:810).
+        assert_eq!(chat.messages.last().unwrap().text, "Your bed is obstructed.");
+        assert_ne!(open_air, "Your bed is obstructed.");
     }
 
     // ---- Phase 4 (DW-4.1/DW-4.3): the interaction hook ---------------------
@@ -3422,8 +3573,23 @@ mod tests {
         app.npcs.push(crystal);
         app.world.dd2_event_ongoing = true;
         app.world.dd2_spawn_hold = 500;
+        // `DD2Event.cs:1785` — the NPCDeath7 style cue: case 4's ONE
+        // `Next(-10, 11)` pitch draw rides `UpdatePlayers` after the
+        // attenuation gate (the old raw `play_at` was draw-free).
+        let mut witness = app
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .clone();
+        let _ = witness.next_range(-10, 11);
+        let played0 = app.audio.played_count();
         assert!(interact_tile(&mut app, 5, 5), "the stand consumes the press");
         assert_eq!(app.world.dd2_spawn_hold, 60, "the break was shortened");
+        assert_eq!(app.audio.played_count(), played0 + 1, "the NPCDeath7 cue");
+        assert_eq!(
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers).peek(),
+            witness.peek(),
+            "exactly one case-4 pitch draw on UpdatePlayers"
+        );
         // The strict `> 60` gate refuses at exactly 60.
         app.world.dd2_spawn_hold = 60;
         assert!(interact_tile(&mut app, 5, 5));
@@ -3433,5 +3599,239 @@ mod tests {
         app.world.dd2_spawn_hold = 500;
         assert!(interact_tile(&mut app, 5, 5));
         assert_eq!(app.world.dd2_spawn_hold, 500);
+    }
+
+    /// A raw loopback host that accepts the first framed `C2s` packet a
+    /// `NetRole::Client` app sends and hands back its decoded message (10 s
+    /// read timeout). Used by the MP-client witnesses below so the wire
+    /// request itself is observed, not just the local side effects.
+    fn client_frame_capture(app: &mut App) -> std::sync::mpsc::Receiver<crate::net::C2s> {
+        use std::io::Read;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("ephemeral bind");
+        let addr = listener.local_addr().expect("listener addr").to_string();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+            let mut header = [0u8; 2];
+            if stream.read_exact(&mut header).is_err() {
+                return;
+            }
+            let len = u16::from_le_bytes(header) as usize;
+            if len < crate::net::MIN_PACKET {
+                return;
+            }
+            let mut body = vec![0u8; len - 2];
+            if stream.read_exact(&mut body).is_err() {
+                return;
+            }
+            if let Some(msg) =
+                crate::net::C2s::decode(body[0], &mut crate::net::NetReader::new(&body[1..]))
+            {
+                let _ = tx.send(msg);
+            }
+        });
+        app.net = crate::app::NetRole::Client(
+            crate::net::Client::connect(&addr).expect("loopback connect"),
+        );
+        rx
+    }
+
+    /// c2766 — `Player.cs:33094-33102`: the Lihzahrd Altar arm on a
+    /// `netMode == 1` client plays the roar, consumes the Power Cell and
+    /// sends `61 SpawnBossInvader` (`whoAmI, 245`) instead of spawning a
+    /// local Golem (the host runs `NPC.SpawnOnPlayer`).
+    #[test]
+    fn c2766_the_golem_altar_client_sends_61_instead_of_spawning_locally() {
+        let mut w = object_world();
+        set_tile(&mut w, 12, 19, 237);
+        w.tiles[w.index(12, 19)].frame_x = 18;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        app.world.hard_mode = true;
+        app.world.downed_plant_boss = true;
+        let mut player = Player::spawn(&app.world);
+        player.x = 10.0 * TILE_PX;
+        player.y = 17.0 * TILE_PX;
+        app.player = Some(player);
+        app.inventory[0] = ItemSlot {
+            kind: 1293,
+            name: "Lihzahrd Power Cell".into(),
+            count: 1,
+            prefix: 0,
+        };
+        let rx = client_frame_capture(&mut app);
+        app.local_id = 3;
+        let before = app.audio.played_count();
+        assert!(use_golem_altar(&mut app), "the altar consumes the click");
+        assert_eq!(app.inventory[0].count, 0, "the cell was paid");
+        assert!(
+            app.npcs.iter().all(|n| n.kind != NpcKind::Golem),
+            "a client never spawns the Golem locally"
+        );
+        assert_eq!(app.audio.played_count(), before + 1, "the roar still plays");
+        let msg = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the client sent 61");
+        assert_eq!(
+            msg,
+            crate::net::C2s::SpawnBossEvent(crate::net::SpawnBossEvent {
+                player: 3,
+                event: 245,
+            }),
+            "61 carries whoAmI and the Golem type 245"
+        );
+    }
+
+    /// c2768 — `Player.cs:33123-33126`/`:33142-33145`: after
+    /// `WorldGen.UnlockDoor` the netMode-1 client reports
+    /// `52 LockAndUnlock` action 2 at the CLICKED cell (`myX, myY`); the
+    /// local unlock still runs first.
+    #[test]
+    fn c2768_the_temple_unlock_client_sends_52_action_2() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut w = World::new("t".into(), 80, 200);
+        w.frame_important = vec![false; tr_core::tiledata::TILE_COUNT];
+        for (dy, fy) in [(0, 594i16), (1, 612), (2, 630)] {
+            let i = w.index(40, 30 + dy);
+            w.tiles[i] = Tile { kind: 10, frame_x: 0, frame_y: fy, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        w.frame_important[10] = true;
+        w.compute_column_surface();
+        app.world = w;
+        let mut p = Player::spawn(&app.world);
+        p.x = 40.0 * 16.0;
+        p.y = 31.0 * 16.0;
+        app.player = Some(p);
+        app.inventory[3] = ItemSlot { kind: 1141, name: "Temple Key", count: 1, prefix: 0 };
+        let rx = client_frame_capture(&mut app);
+        assert!(interact_tile(&mut app, 40, 31), "the locked door consumes the click");
+        assert_eq!(app.inventory[3].count, 0, "the key was paid locally");
+        assert_eq!(
+            app.world.tile(40, 30).unwrap().frame_y,
+            648,
+            "the client unlocked locally (`WorldGen.UnlockDoor` first)"
+        );
+        let msg = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the client sent 52");
+        assert_eq!(
+            msg,
+            crate::net::C2s::LockAndUnlock(crate::net::LockAndUnlock {
+                action: 2,
+                x: 40,
+                y: 31,
+            }),
+            "52 action 2 carries the clicked cell (`myX, myY`)"
+        );
+    }
+
+    /// c2768 — `Player.cs:32426-32469`: the type-212 Snowball Launcher
+    /// arm — cooldown 7, `SoundID.Item11` style cue at the player top-left
+    /// (case-2 `Next(-6, 7)` on `UpdatePlayers`), then the three velocity
+    /// draws and the Snowball 166 spawn (`ai0 = -Next(0, 16)`), with the
+    /// centre->top-left half-box fold and the 3×3 frame anchor decode.
+    #[test]
+    fn c2768_the_snowball_launcher_arm_fires_a_snowball_and_sets_cooldown() {
+        let mut w = object_world();
+        // A launcher at (12, 18) with frameX 18 (col 0, anchor x 11) and
+        // frameY 36 (row offset 2, anchor y 16).
+        set_tile(&mut w, 12, 18, 212);
+        {
+            let i = w.index(12, 18);
+            w.tiles[i].frame_x = 18;
+            w.tiles[i].frame_y = 36;
+        }
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        app.player = Some(Player::spawn(&app.world));
+        app.local_id = 2;
+        let mut witness = app
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .clone();
+        let _ = witness.next_range(-6, 7); // `:32430` Item11 case-2 pitch draw
+        let speed = 12.0f32 + witness.next_max(450) as f32 * 0.01f32;
+        let num5 = witness.next_range(85, 105) as f32;
+        let num6 = witness.next_range(-35, 11) as f32;
+        let ai0_draw = witness.next_range(0, 16);
+        let played0 = app.audio.played_count();
+        assert!(interact_tile(&mut app, 12, 18), "the launcher consumes the click");
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.snow_ball_launcher_interaction_cooldown, 7, "`:32429`");
+        assert_eq!(app.audio.played_count(), played0 + 1, "the Item11 cue");
+        assert_eq!(
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers).peek(),
+            witness.peek(),
+            "the pitch + three velocity draws + the ai0 draw"
+        );
+        let ball = app
+            .projectiles
+            .slots()
+            .iter()
+            .find(|q| q.active && q.kind == crate::projectile::SNOWBALL)
+            .expect("a Snowball 166 spawned");
+        // col 0: `num5 *= -1; x -= 14; x -= 2`; anchor (11, 16):
+        // centre = ((11+2)*16 - 8 - 16, (16+2)*16 - 8 - 4) = (184, 276);
+        // the port seam takes the top-left = centre - half-box (7, 7).
+        let mut vx = -num5;
+        let vy = num6;
+        let k = speed / (vx * vx + vy * vy).sqrt();
+        vx *= k;
+        let vy = vy * k;
+        assert_eq!(ball.owner, 2, "Main.myPlayer");
+        assert_eq!(ball.damage, 35);
+        assert!((ball.knock_back - 3.5).abs() < 1e-6);
+        assert!((ball.pos.x - (184.0 - 7.0)).abs() < 1e-4, "x {:?}", ball.pos);
+        assert!((ball.pos.y - (276.0 - 7.0)).abs() < 1e-4, "y {:?}", ball.pos);
+        assert!((ball.vel.x - vx).abs() < 1e-5, "vx {:?} vs {vx}", ball.vel);
+        assert!((ball.vel.y - vy).abs() < 1e-5, "vy {:?} vs {vy}", ball.vel);
+        assert_eq!(ball.ai[0], -(ai0_draw as f32), "ai0 = -Next(0, 16)");
+        // The cooldown gate: an immediate re-click is not consumed (falls
+        // through to the place path) and spawns nothing.
+        let snowballs = |app: &App| {
+            app.projectiles
+                .slots()
+                .iter()
+                .filter(|q| q.active && q.kind == crate::projectile::SNOWBALL)
+                .count()
+        };
+        let count = snowballs(&app);
+        assert!(!interact_tile(&mut app, 12, 18), "the 7-tick cooldown gate");
+        assert_eq!(snowballs(&app), count, "no second snowball");
+    }
+
+    /// c2771 — `Player.cs:32500-32503`: the type-597 pylon arm calls
+    /// `TryOpeningFullscreenMap` (which arms `reset_pos`/`pan_target`) and
+    /// then clears the pan and the recentre (`PanTargetMapFullscreen =
+    /// false; resetMapFull = false`) before writing `rect.Center`; the
+    /// `recentre` seam does both (`map.rs`'s w4_f46 test pins the flag
+    /// disarm), so the next `prepare` keeps the fit.
+    #[test]
+    fn c2771_the_pylon_arm_disarms_the_recentre_and_centres_the_fit() {
+        let mut w = object_world();
+        set_tile(&mut w, 12, 18, 597);
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = w;
+        let map = crate::map::WorldMap::new(&app.world);
+        app.map = Some(map);
+        app.player = Some(Player::spawn(&app.world));
+        if let Some(m) = app.map.as_mut() {
+            m.set_open(true);
+            m.pan_target = Some([99.0, 99.0]);
+            m.pos = [1.0, 1.0];
+        }
+        assert!(interact_tile(&mut app, 12, 18), "the pylon consumes the click");
+        let m = app.map.as_ref().expect("map present");
+        assert!(m.open, "the map opened");
+        assert_eq!(m.pylon_tile, (12, 18), "`Main.MapPylonTile` = the anchor");
+        // No revealed pylons in `tile_entities` -> the inflated rect is the
+        // anchor ±20, centre (12, 18); the default screen keeps scale 2.5.
+        assert_eq!(m.pos, [12.0, 18.0], "`rect.Center`");
+        assert_eq!(m.scale, crate::map::MAP_FULLSCREEN_SCALE_DEFAULT);
+        assert_eq!(m.pan_target, None, "`PanTargetMapFullscreen = false`");
     }
 }
