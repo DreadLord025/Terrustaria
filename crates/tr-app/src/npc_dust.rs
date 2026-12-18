@@ -84,8 +84,9 @@
 //!   type-92 aiStyle-22 ambient drips (`:24848-24852`/`:24864-24869`,
 //!   STAGED — no `NpcKind` yet).
 //! - 35157/35162 — the Martian Turret 387's materialize ring pair
-//!   (`:35133-35166`, the `npc_ai_style73` plan seam's 8 placements —
-//!   STAGED, the style-73 machine is unwired).
+//!   (`:35133-35166`) RETIRED to `npc_ai_style73.rs` (W4-c11): the live
+//!   emitter + plan tests own the 8 placements; the e2 STAGED duplicate
+//!   copy was dropped here.
 //! - 37289/37307 — the Shadowflame Apparition 472's aiStyle-86 spawn-in
 //!   20×27 ring + the fade drip (`:37279-37297`/`:37302-37314`, STAGED).
 //! - 37337/37464 — the Squidhead 521's aiStyle-86 spawn-in 2×228 ring +
@@ -359,8 +360,12 @@ pub fn dutchman_trail(
 /// velocity = Normalize(Center - point) * 1.5 * (10 - num1319*2) / 10,
 /// noGravity, scale. `customData = this` drops with the field (the
 /// S1-E-1 record note). Runs at the arm's END — after the 300-tick
-/// Transform early-return (`:39394-39401`), so a transform tick draws
-/// nothing. `Vector2.Normalize` of a zero vector stays zero (XNA).
+/// Transform early-return (`:39394-39401`; 1.4.6.2 `NPC.cs:39820-39827`),
+/// so a transform tick draws nothing. The `ai[0] > 20f` gate
+/// (`NPC.cs:39829-39832`) returns before ANY draw: `ai[0] <= 20` rolls no
+/// `Next(2)` at all. `Vector2.Normalize` of a zero vector stays zero
+/// (XNA). The velocity follows the C# left-to-right f32 order
+/// (`NPC.cs:39850`: `((norm * 1.5f) * (10f - num*2f)) / 10f`).
 pub fn stardust_cell_ring(
     cx: f32,
     cy: f32,
@@ -372,6 +377,16 @@ pub fn stardust_cell_ring(
     ctx: &SpawnCtx,
     world: &World,
 ) {
+    // `NPC.cs:39820-39827`: the 300-tick Transform early-return (`ai[0]
+    // >= 300f`) draws nothing; `:39829-39832`: `if (!(ai[0] > 20f))
+    // return;` — the ring neither rolls its `Next(2)` gates nor spawns
+    // while `ai0 <= 20`.
+    if ai0 >= 300.0 {
+        return;
+    }
+    if !(ai0 > 20.0) {
+        return;
+    }
     let num1319 = (ai0 / (300.0 / 2.0)) as i32;
     for i in 0..num1319 + 1 {
         if rng.next_max(2) == 0 {
@@ -396,8 +411,11 @@ pub fn stardust_cell_ring(
                 nx /= len;
                 ny /= len;
             }
-            let k = 1.5 * (10.0 - (num1319 * 2) as f32) / 10.0;
-            d.velocity = Vec2::new(nx * k, ny * k);
+            // `NPC.cs:39850`: left-to-right f32 evaluation —
+            // `Normalize(center - point) * 1.5f * (10f - num*2f) / 10f`.
+            let v = Vec2::new(nx, ny) * 1.5;
+            let v = v * (10.0 - (num1319 * 2) as f32);
+            d.velocity = v / 10.0;
             d.no_gravity = true;
             d.scale = scale;
         }
@@ -1050,37 +1068,6 @@ pub fn ice_elemental_ambient_drip(
     d.no_gravity = true;
 }
 
-/// Sites 35157/35162 — the Martian Turret (387)'s materialize ring
-/// (`NPC.cs:35133-35166`, aiStyle 73). The `npc_ai_style73` plan seam
-/// (`turret_materialize_dust_plan`) computes the 8 placements: for each
-/// of the four offsets ((0,-15)×0.15, (0,-5)×0.3, (0,5)×0.6, (0,20)×0.45)
-/// a MIRRORED pair — first at `Center + spin*scale + offset`, then
-/// `spin *= -1` and the twin. Every dust is type-226 `NewDust(Center, 0,
-/// 0, 226, 0, 0, 100, default, 0.5)`; post noGravity, position = the
-/// placement, velocity = Zero. The plan's `placements` array is in C#
-/// order (the pair interleaving). STAGED — the style-73 machine is
-/// unwired (the kind arm is a stand-in hold).
-pub fn turret_materialize_ring(
-    cx: f32,
-    cy: f32,
-    placements: &[(f32, f32); 8],
-    rng: &mut UnifiedRandom,
-    dust: &mut DustPool,
-    ctx: &SpawnCtx,
-    world: &World,
-) {
-    for &(px, py) in placements.iter() {
-        let idx = dust.new_dust(
-            rng, ctx, world, Vec2::new(cx, cy), 0, 0, 226,
-            0.0, 0.0, 100, Color::default(), 0.5,
-        );
-        let d = dust.slot_mut(idx);
-        d.no_gravity = true;
-        d.position = Vec2::new(px, py);
-        d.velocity = Vec2::ZERO;
-    }
-}
-
 /// Sites 37289/37307 — the Shadowflame Apparition (472)'s aiStyle-86
 /// spawn-in ring + fade drip (`NPC.cs:37279-37314`). The `localAI[0]==0`
 /// one-shot fires the 20×27 ring: per dust the position is `Center -
@@ -1437,6 +1424,68 @@ mod tests {
             let v = d.velocity.length();
             assert!((v - 1.2).abs() < 1e-4, "inward speed 1.2, got {v}");
         }
+    }
+
+    /// c1166 — `NPC.cs:39829-39832`: `if (!(ai[0] > 20f)) return;` runs
+    /// BEFORE the ring's `Next(2)` gates (`:39835-39837`), and
+    /// `:39820-39827` returns at `ai[0] >= 300f` (the Transform tick).
+    /// Neither guard may spawn a dust or advance the RNG stream.
+    #[test]
+    fn stardust_ring_guards_ai0_twenty_and_transform_tick() {
+        let w = world();
+        let c = ctx();
+        for ai0 in [0.0f32, 1.0, 20.0, 300.0, 420.0] {
+            let mut pool = DustPool::new();
+            let mut rng = UnifiedRandom::new(41);
+            let mut probe = UnifiedRandom::new(41);
+            stardust_cell_ring(1000.0, 1000.0, 1.0, -1.0, ai0, &mut rng, &mut pool, &c, &w);
+            assert!(active(&pool).is_empty(), "ai0 = {ai0}: guard spawns nothing");
+            assert_eq!(
+                rng.next_range(0, 1000),
+                probe.next_range(0, 1000),
+                "ai0 = {ai0}: guard consumes no RNG"
+            );
+        }
+        // Just past the gate (`ai0 = 21`): num1319 = 0, ONE iteration.
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(51);
+        stardust_cell_ring(1000.0, 1000.0, 1.0, -1.0, 21.0, &mut rng, &mut pool, &c, &w);
+        assert!(active(&pool).len() <= 1, "num1319 + 1 = 1 iteration");
+    }
+
+    /// c1167 — `NPC.cs:39850` evaluates the inward velocity left-to-right
+    /// in f32: `Normalize(center - point) * 1.5f * (10f - num*2f) / 10f`.
+    /// At `ai[0] = 200` (`num1319 = 1`) that is `((norm * 1.5) * 8) / 10`,
+    /// not the folded scalar `norm * (1.5 * 8 / 10)`.
+    #[test]
+    fn stardust_ring_velocity_follows_csharp_f32_order() {
+        let w = world();
+        let c = ctx();
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(51);
+        stardust_cell_ring(1000.0, 1000.0, 1.0, -1.0, 200.0, &mut rng, &mut pool, &c, &w);
+        let act = active(&pool);
+        assert_eq!(act.len(), 1, "seed 51: only iteration 1 passes the gate");
+        // Re-derive iteration 1's ring point from a twin stream (seed 51):
+        // iteration 0's gate misses (`next_max(2) == 0`), iteration 1
+        // draws its passing `Next(2)` then the angle `NextFloat`.
+        let mut probe = UnifiedRandom::new(51);
+        assert_eq!(probe.next_max(2), 0, "iteration 0 gate misses");
+        assert_ne!(probe.next_max(2), 0, "iteration 1 gate passes");
+        let ang = (probe.next_float() * (std::f32::consts::PI * 2.0)) as f64;
+        let radius = 12.0 - 2.0f32;
+        let px = 1000.0 + ang.cos() as f32 * radius;
+        let py = 1000.0 + ang.sin() as f32 * radius;
+        let (mut nx, mut ny) = (1000.0 - px, 1000.0 - py);
+        let len = (nx * nx + ny * ny).sqrt();
+        if len > 0.0 {
+            nx /= len;
+            ny /= len;
+        }
+        let v = Vec2::new(nx, ny) * 1.5;
+        let v = v * (10.0 - 2.0);
+        let expected = v / 10.0;
+        assert_eq!(pool.slot(act[0]).velocity, expected);
     }
 
     /// W4-e2 — sites 36741/36750: nine dusts (6 + 3), all type 229,
@@ -1951,41 +2000,6 @@ mod tests {
         assert!(pool2.slot(0).no_gravity);
         assert_eq!(pool2.slot(0).velocity, mpool2.slot(0).velocity);
         assert_eq!(rng2.next_range(0, 1000), mirror2.next_range(0, 1000));
-    }
-
-    /// W4-e2 batch 6 — sites 35157/35162: the turret materialize ring's 8
-    /// placements (the npc_ai_style73 plan seam). Every dust is type-226
-    /// at Center, 0×0 box, alpha 100, scale 0.5; post noGravity, position
-    /// = the placement, velocity = Zero. The mirror replays the 8 pool
-    /// internals + the position overwrites in C# pair order.
-    #[test]
-    fn w4_e2_turret_materialize_ring_eight_placements() {
-        let w = world();
-        let c = ctx();
-        let mut pool = DustPool::new();
-        let mut mpool = DustPool::new();
-        let mut rng = UnifiedRandom::new(171);
-        let mut mirror = UnifiedRandom::new(171);
-        let plan = crate::npc_ai_style73::turret_materialize_dust_plan(60.0, (1000.0, 1000.0));
-        turret_materialize_ring(1000.0, 1000.0, &plan.placements, &mut rng, &mut pool, &c, &w);
-        for &(px, py) in plan.placements.iter() {
-            let idx = mpool.new_dust(
-                &mut mirror, &c, &w, Vec2::new(1000.0, 1000.0), 0, 0, 226,
-                0.0, 0.0, 100, Color::default(), 0.5,
-            );
-            let d = mpool.slot_mut(idx);
-            d.no_gravity = true;
-            d.position = Vec2::new(px, py);
-            d.velocity = Vec2::ZERO;
-        }
-        assert_eq!(active(&pool).len(), 8);
-        for i in 0..8 {
-            assert_eq!(pool.slot(i).dust_type, 226);
-            assert!(pool.slot(i).no_gravity);
-            assert_eq!(pool.slot(i).velocity, Vec2::ZERO);
-            assert_eq!(pool.slot(i).position, mpool.slot(i).position);
-        }
-        assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
     /// W4-e2 batch 6 — sites 37337/37464: the Squidhead's 228 ring. The
