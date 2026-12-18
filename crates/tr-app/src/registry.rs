@@ -577,6 +577,9 @@ pub fn object_drop(tile: u16, style: i32) -> Option<u16> {
         172 => st::get_item_drop_sinks(style),
         // `GetItemDrop_Beds(style)` (`WorldGen.cs:39905`).
         79 => st::item_drop_beds(style),
+        // `GetItemDrop_Benches(style)` (`WorldGen.cs:40604-40678`, `Check3x2`
+        // `case 89`, `:50219-50221`).
+        89 => item_drop_benches(style),
         // `GetItemDrop_Bathtubs(style)` (`WorldGen.cs:42280-42444`).
         90 => item_drop_bathtubs(style),
         // `GetItemDrop_Toilet` (`:42773-42884`).
@@ -588,6 +591,64 @@ pub fn object_drop(tile: u16, style: i32) -> Option<u16> {
         _ => return tile_drop(tile, 0),
     };
     (item != 0).then_some(item)
+}
+
+/// `WorldGen.GetItemDrop_Benches` (`WorldGen.cs:40604-40678`), verbatim:
+/// default (style 0 or 69+) 335; 1-20 → `2396 + style` (`1 => 2397` …
+/// `20 => 2416`), then the per-style tail 21..=68.
+fn item_drop_benches(style: i32) -> u16 {
+    match style {
+        1..=20 => (2396 + style) as u16,
+        21 => 2521,
+        22 => 2527,
+        23 => 2539,
+        24 => 858,
+        25 => 2582,
+        26 => 2634,
+        27 => 2635,
+        28 => 2636,
+        29 => 2823,
+        30 => 3150,
+        31 => 3152,
+        32 => 3151,
+        33 => 3918,
+        34 => 3919,
+        35 => 3947,
+        36 => 3973,
+        37 => 4161,
+        38 => 4182,
+        39 => 4203,
+        40 => 4224,
+        41 => 4313,
+        42 => 4582,
+        43 => 4993,
+        44 => 5164,
+        45 => 5185,
+        46 => 5206,
+        47 => 5564,
+        48 => 5617,
+        49 => 5705,
+        50 => 5728,
+        51 => 5753,
+        52 => 5772,
+        53 => 5793,
+        54 => 5814,
+        55 => 5835,
+        56 => 5854,
+        57 => 5874,
+        58 => 5893,
+        59 => 5914,
+        60 => 5948,
+        61 => 5970,
+        62 => 5991,
+        63 => 6014,
+        64 => 6037,
+        65 => 6060,
+        66 => 6083,
+        67 => 6105,
+        68 => 6127,
+        _ => 335,
+    }
 }
 
 /// `WorldGen.GetItemDrop_Bathtubs` (`WorldGen.cs:42280-42444`), verbatim:
@@ -754,13 +815,17 @@ fn legacy_wall_item(kind: u16) -> u16 {
     }
 }
 
-/// Migrates a version-1/2 slot kind (tile kind, wall/weapon/coin ranges) to `ItemID`.
+/// Migrates a version-1/2 slot kind (tile kind, wall/weapon/coin ranges) to
+/// `ItemID`. Only the four coin kinds `30_000..=30_003` map to the coin
+/// items (71..=74); the gaps (1 000..9 999) and everything past the coin
+/// range map to air 0 instead of underflowing / clamping to Platinum.
 pub fn migrate_kind(old: u16) -> u16 {
     match old {
         0..=999 => by_tile(old).unwrap_or(0),
         10_000..=19_999 => legacy_wall_item(old - 10_000),
         20_000..=29_999 => 42,
-        _ => coin_id((old - 30_000) as usize),
+        30_000..=30_003 => coin_id((old - 30_000) as usize),
+        _ => 0,
     }
 }
 
@@ -920,7 +985,11 @@ mod tests {
 
     #[test]
     fn unregistered_kinds_fall_back_to_the_vanilla_default() {
-        assert!((crate::item::use_animation_secs(9999) - 0.25).abs() < 1e-6);
+        // `Item.cs:41218-41219` (`ResetStats`: `useTime = 100;
+        // useAnimation = 100;`), `:40853-40878` (`SetDefaults`: an id past
+        // `ItemID.Count` clamps to 0, no case arm runs) — the 100-tick
+        // fallback (F616), not the old 15-tick `SetDefaults1` value.
+        assert!((crate::item::use_animation_secs(9999) - 100.0 / 60.0).abs() < 1e-6);
         assert_eq!(crate::item::hold_style(9999), 0);
         assert!((crate::item::use_animation_secs(8) - 0.25).abs() < 1e-6);
     }
@@ -1014,7 +1083,8 @@ mod tests {
         assert_eq!(name(6196), "Item");
         assert_eq!(max_stack(6196), 9999);
         assert_eq!(crate::item::hold_style(6196), 0);
-        assert!((crate::item::use_animation_secs(6196) - 0.25).abs() < 1e-6);
+        // `Item.cs:41218-41219` (`ResetStats`: `useAnimation = 100`) — F616.
+        assert!((crate::item::use_animation_secs(6196) - 100.0 / 60.0).abs() < 1e-6);
         assert_eq!(place_style(6196), 0);
         // id 0 is the faithful row: SetDefaults(0) leaves stack 0
         // (Item.cs:48685-48688)
@@ -1292,6 +1362,10 @@ mod tests {
     /// effective rows are the id-0 air row, so none of the seven has a live
     /// weapon/accessory row (no chainsaw axe, no Sharp Barb/Timer Crit values,
     /// no Bejeweled Staff staff).
+    /// c2058 — the lunar chainsaw case 2773 branch's `value = sellPrice(0, 6)`
+    /// (= 300000, `Item.cs:22314`) is discarded by that same `TurnToAir()`:
+    /// `ResetStats` sets `value = 0` (`Item.cs:41220`) and no case arm runs
+    /// for type 0, so the effective value of 2773/2778/2783/3463 is 0.
     #[test]
     fn c2059_deprecated_items_are_the_id_zero_air_row() {
         let air = ITEMS[0];
@@ -1349,6 +1423,43 @@ mod tests {
         // The fixed kinds still resolve through the by-tile fallback.
         assert_eq!(object_drop(94, 0), Some(352));
         assert_eq!(object_drop(173, 0), Some(714));
+    }
+
+    /// c2062 — `object_drop(89, style)` routes to `GetItemDrop_Benches`
+    /// (`WorldGen.cs:40604-40678`, `Check3x2` case 89 `:50219-50221`):
+    /// default 335, 1-20 → 2396 + style, then the per-style tail 21..=68.
+    #[test]
+    fn c2062_object_drop_benches_style_table() {
+        assert_eq!(object_drop(89, 0), Some(335)); // default (`_ => 335`)
+        assert_eq!(object_drop(89, 1), Some(2397));
+        assert_eq!(object_drop(89, 20), Some(2416));
+        assert_eq!(object_drop(89, 21), Some(2521));
+        assert_eq!(object_drop(89, 24), Some(858));
+        assert_eq!(object_drop(89, 32), Some(3151));
+        assert_eq!(object_drop(89, 68), Some(6127));
+        assert_eq!(object_drop(89, 69), Some(335));
+        assert_eq!(object_drop(89, -1), Some(335));
+    }
+
+    /// c2065 — `migrate_kind` maps only the four coin kinds `30_000..=30_003`
+    /// to the coin items (71..=74) and everything in the gaps / past the coin
+    /// range to air 0, with no `u16` underflow and no clamp to Platinum 74.
+    #[test]
+    fn c2065_migrate_kind_rejects_legacy_and_out_of_range_kinds() {
+        // The four coin denoms survive.
+        assert_eq!(migrate_kind(30_000), 71);
+        assert_eq!(migrate_kind(30_001), 72);
+        assert_eq!(migrate_kind(30_002), 73);
+        assert_eq!(migrate_kind(30_003), 74);
+        // 1 000..=9 999 used to hit the coin arm's `old - 30_000` (underflow)
+        // and 30 004+ clamped to Platinum 74.
+        for old in [1_000u16, 5_000, 9_999, 30_004, 40_000, u16::MAX] {
+            assert_eq!(migrate_kind(old), 0, "kind {old}");
+        }
+        // The valid ranges are unchanged.
+        assert_eq!(migrate_kind(0), 2);
+        assert_eq!(migrate_kind(10_002), 30);
+        assert_eq!(migrate_kind(20_001), 42);
     }
 
     /// ED-01/02/03/04 — the hand-written `tile_drop` override table.
