@@ -2677,11 +2677,11 @@ mod tests {
     }
 
     /// W4-e26 — the Luck Potion factor end to end: the three items
-    /// (`Item.cs:37773-37811` — 4477/4478/4479, buff 257 at
+    /// (`Item.cs:31947-31979` — 4477/4478/4479, buff 257 at
     /// 18000/36000/54000) drink through the shared seam, the `UpdateBuffs`
-    /// arm (`Player.cs:10285-10301`) tiers by REMAINING time (>36000 → 3,
+    /// arm (`Player.cs:10360-10376`) tiers by REMAINING time (>36000 → 3,
     /// >18000 → 2, else 1), and `RecalculateLuck` weights the tier ×0.1
-    /// (`:29140`). No new RNG draws — the buff grant itself is draw-free.
+    /// (`:29383`). No new RNG draws — the buff grant itself is draw-free.
     #[test]
     fn w4_e26_the_luck_potions_feed_the_tiered_luck_factor() {
         for (kind, time, tier) in [(4477u16, 18000i32, 1u8), (4478, 36000, 2), (4479, 54000, 3)] {
@@ -2706,9 +2706,9 @@ mod tests {
                 p.luck()
             );
         }
-        // The strict `>` boundaries (`:10289`/`:10293`): exactly 36000
+        // The strict `>` boundaries (`:10364`/`:10368`): exactly 36000
         // tiers 2, exactly 18000 tiers 1 — the C# tests are strict. The
-        // timer head (`:9869-9876`) decrements BEFORE the effect chain
+        // timer head (`:9940-9949`) decrements BEFORE the effect chain
         // reads, so seed time+1 to probe the exact boundary value.
         let w = crate::test_world_helpers::ground();
         for (time, tier) in [(36001, 3u8), (36000, 2), (18001, 2), (18000, 1), (60, 1)] {
@@ -2717,7 +2717,7 @@ mod tests {
             p.update(&w, PlayerInput::default());
             assert_eq!(p.luck_state.luck_potion, tier, "remaining {time}");
         }
-        // Expiry: `ResetEffects` zeroes `luckPotion` (`:18814`) and the
+        // Expiry: `ResetEffects` zeroes `luckPotion` (`:18915`) and the
         // gone buff grants no tier — the factor drops to 0 next tick.
         let mut p = Player::spawn(&w);
         p.buffs.add_buff(257, 54000);
@@ -2780,7 +2780,8 @@ mod tests {
     fn strange_brew_use_draws_delay_pitch_particles_heal_float_jitter_in_order() {
         // AUDIBLE listener pinned on the player: the Item3 pitch draw
         // `Next(-6,7)` sits BETWEEN the delay roll and the press-tick mouth
-        // particle (`:42758` -> `:51680` -> `:43260` -> `:43279`). Seed 0
+        // particle (`Player.cs:43168` -> `:52514` -> `:52420` ->
+        // `LegacySoundPlayer.cs:632` -> `:43261` -> `:43279`). Seed 0
         // (mirror-derived): delay 3707, pitch 4, the drink emitter's 11
         // draws (row 3001), heal 93, i-frame float 0.982 (NO arm), jitters
         // -10 / 16.
@@ -2803,7 +2804,7 @@ mod tests {
         let p = app.player.as_mut().unwrap();
         p.hp = 10;
         p.max_hp = 400; // headroom: the rolled heal must not clamp
-        // `Player.cs:18388` — the ResetEffects mirror (see the seed-9 test).
+        // `Player.cs:18489` — the ResetEffects mirror (see the seed-9 test).
         p.stat_life_max2 = p.max_hp;
         let held = app.inventory[0];
         assert!(use_potion_item(&mut app, held));
@@ -2826,7 +2827,7 @@ mod tests {
 
     #[test]
     fn bottled_water_while_drowning_completes_the_achievement() {
-        // `:42871-42874` -> HandleSpecialEvent(25) -> the "Use" flag
+        // `:43281-43284` -> HandleSpecialEvent(25) -> the "Use" flag
         // (`AchievementsHelper.cs:370-372`).
         let mut app = drink_app();
         app.inventory[0] = slot(126, 2);
@@ -2836,7 +2837,7 @@ mod tests {
         p.breath = 0;
         let held = app.inventory[0];
         assert!(use_potion_item(&mut app, held));
-        // The "Use" flag is shared (`AchievementsHelper.cs:347`'s
+        // The "Use" flag is shared (`AchievementsHelper.cs:368-371`'s
         // GetCondition(row, "Use")) — several rows complete; the pin is the
         // drowning row's membership, not an exclusive queue.
         let events = app.achievements.take_completed_events();
@@ -2866,14 +2867,14 @@ mod tests {
         assert_eq!(app.inventory[0].count, 2);
     }
 
-    // ---- QuickHeal_GetItemToUse (Player.cs:5549-5596) ----------------------
+    // ---- QuickHeal_GetItemToUse (Player.cs:5544-5591) ----------------------
 
     #[test]
     fn quick_heal_chooser_prefers_the_smallest_overheal() {
         let mut app = drink_app();
         let p = app.player.as_mut().unwrap();
         p.max_hp = 400;
-        // `Player.cs:18388` — ResetEffects sets `statLifeMax2 = statLifeMax`;
+        // `Player.cs:18489` — ResetEffects sets `statLifeMax2 = statLifeMax`;
         // the headless rig bypasses it (the chooser reads `stat_life_max2`).
         p.stat_life_max2 = p.max_hp;
         p.hp = 300; // missing 100
@@ -2889,7 +2890,7 @@ mod tests {
         let mut app = drink_app();
         let p = app.player.as_mut().unwrap();
         p.max_hp = 400;
-        // `Player.cs:18388` — the ResetEffects mirror (see the
+        // `Player.cs:18489` — the ResetEffects mirror (see the
         // smallest-overheal test).
         p.stat_life_max2 = p.max_hp;
         p.hp = 100; // missing 300 — nothing covers it
@@ -2916,7 +2917,7 @@ mod tests {
             Some(QuickSlot::Ammo(2)),
             "the 58-slot loop must still span the ammo row (unreachable via UI)"
         );
-        // The void bag only when enabled (`useVoidBag`, `:23171-23181`).
+        // The void bag only when enabled (`useVoidBag`, `:23341-23351`).
         let mut app2 = drink_app();
         let p2 = app2.player.as_mut().unwrap();
         p2.hp = 50;
@@ -2949,7 +2950,7 @@ mod tests {
 
     #[test]
     fn quick_heal_gates_full_life_sickness_dead_and_cursed() {
-        // Full life (`:5503`).
+        // Full life (`:5498`).
         let mut app = drink_app();
         app.inventory[0] = slot(188, 1);
         assert!(!quick_heal(&mut app), "hp == max_hp blocks");
@@ -2982,7 +2983,7 @@ mod tests {
         assert!(!quick_heal(&mut app5));
     }
 
-    // ---- QuickMana (Player.cs:5598-5649) -----------------------------------
+    // ---- QuickMana (Player.cs:5593-5644) -----------------------------------
 
     #[test]
     fn quick_mana_chooser_takes_the_first_heal_mana_item() {
@@ -2994,7 +2995,7 @@ mod tests {
             Some(QuickSlot::Inventory(2)),
             "slot order, no best-fit"
         );
-        // While sick, potion-flagged healMana items are skipped (`:5633`) —
+        // While sick, potion-flagged healMana items are skipped (`:5628`) —
         // the mana potions are not potion-flagged, so they stay eligible.
         app.player.as_mut().unwrap().potion_delay = 100;
         assert_eq!(
@@ -3005,8 +3006,8 @@ mod tests {
 
     #[test]
     fn quick_mana_drinks_at_full_mana_under_the_shipped_mana_v2() {
-        // `:5600`: `!ManaV2 && statMana == statManaMax2` — ManaV2 TRUE
-        // (`DebugOptions.cs:85`), so the full-mana arm does NOT block.
+        // `:5595`: `!ManaV2 && statMana == statManaMax2` — ManaV2 TRUE
+        // (`Testing/DebugOptions.cs:26`), so the full-mana arm does NOT block.
         let mut app = drink_app();
         app.inventory[0] = slot(110, 2);
         let p = app.player.as_mut().unwrap();
@@ -3034,7 +3035,7 @@ mod tests {
         assert!(!quick_mana(&mut app3), "the gate stays for structure");
     }
 
-    // ---- the hunger reset (Player.cs:12081-12150) --------------------------
+    // ---- the hunger reset (Player.cs:12157-12226) --------------------------
 
     #[test]
     fn mushroom_and_eggnog_zero_the_hunger_timers() {
@@ -3053,17 +3054,17 @@ mod tests {
                 false,
             );
             // The reset zeroes the live hunger slot; the follow-up
-            // UpdateHungerBuffs skips zeroed slots (`:12102-12105`), so no
+            // UpdateHungerBuffs skips zeroed slots (`:12178-12181`), so no
             // 333 is granted — exactly the C# observable.
             assert!(p.buffs.find_buff_index(332).is_none(), "kind {kind}");
             assert!(p.buffs.find_buff_index(333).is_none());
         }
     }
 
-    // ---- QuickBuff phase 1 (W4-a5, Player.cs:5766-5870) ----
+    // ---- QuickBuff phase 1 (W4-a5, Player.cs:5763-5843) ----
 
     /// The food floor: a live tier blocks equal/lower foods, only a
-    /// strictly higher tier re-feeds (`:5922-5932` num = priority + 1).
+    /// strictly higher tier re-feeds (`:5907-5917` num = priority + 1).
     #[test]
     fn quick_buff_food_pick_respects_the_live_tier_floor() {
         let mut app = drink_app();
@@ -3085,7 +3086,7 @@ mod tests {
         assert_eq!(quick_buff_pick_best_food_item(&app), None);
     }
 
-    /// Among equal-priority foods the longer buffTime wins (`:5939`).
+    /// Among equal-priority foods the longer buffTime wins (`:5924`).
     #[test]
     fn quick_buff_food_pick_prefers_the_longer_buff_time_at_equal_tier() {
         let mut app = drink_app();
@@ -3098,7 +3099,7 @@ mod tests {
         );
     }
 
-    /// The void bag joins the food scan only while enabled (`:5946-5961`).
+    /// The void bag joins the food scan only while enabled (`:5931-5946`).
     #[test]
     fn quick_buff_food_pick_scans_the_void_bag_when_enabled() {
         let mut app = drink_app();
@@ -3133,9 +3134,9 @@ mod tests {
         assert_eq!(app.swing, 0.0);
     }
 
-    /// The buffTime 0 → 3600 fallback (`:5785-5789`/`:5850-5854`). No
+    /// The buffTime 0 → 3600 fallback (`:5782-5786`/`:5847-5851`). No
     /// shipped NON-pet buff item carries buffTime 0 (the fairy/pet rows do,
-    /// but `:5891-5894` refuses those), so the fallback's live witness is
+    /// but `:5876-5879` refuses those), so the fallback's live witness is
     /// the well-fed tier's row value passing through unchanged; the 0-arm
     /// stays cited for structure.
     #[test]
@@ -3164,7 +3165,7 @@ mod tests {
         assert_eq!(app.inventory[0].count, 0);
     }
 
-    /// The gates (`:5768-5776`): dead / cursed / CCed / cursor stack /
+    /// The gates (`:5765-5775`): dead / cursed / CCed / cursor stack /
     /// the full buff bar (CountBuffs' leading-run quirk included).
     #[test]
     fn quick_buff_gates_dead_cursed_cced_cursor_and_the_full_bar() {
@@ -3198,9 +3199,9 @@ mod tests {
         assert_eq!(app5.inventory[0].count, 1);
     }
 
-    // ---- QuickBuff phase 2 (W4-a5, Player.cs:5866-6017) ----
+    // ---- QuickBuff phase 2 (W4-a5, Player.cs:5863-6002) ----
 
-    /// The ShouldBother exclusions (`:5976-6017`): the exact-id refusal,
+    /// The ShouldBother exclusions (`:5964-6000`): the exact-id refusal,
     /// the well-fed family, the melee-flask family, the fairy trio and the
     /// two pet classes — each against a live bar slot.
     #[test]
@@ -3210,18 +3211,18 @@ mod tests {
         assert!(quick_buff_should_bother_using_this_buff(&p, 5));
         p.buffs.add_buff(5, 1000);
         assert!(!quick_buff_should_bother_using_this_buff(&p, 5), "exact id");
-        // Well-fed family: any tier refuses any (`:5986-5990`).
+        // Well-fed family: any tier refuses any (`:5971-5975`).
         let mut q = Player::spawn(&w);
         q.buffs.add_buff(26, 1000);
         assert!(!quick_buff_should_bother_using_this_buff(&q, 207));
         assert!(!quick_buff_should_bother_using_this_buff(&q, 26));
         assert!(quick_buff_should_bother_using_this_buff(&q, 5), "non-food passes");
-        // Melee family: any flask refuses any (`:5996-6000`).
+        // Melee family: any flask refuses any (`:5981-5985`).
         let mut r = Player::spawn(&w);
         r.buffs.add_buff(71, 1000);
         assert!(!quick_buff_should_bother_using_this_buff(&r, 76));
         assert!(quick_buff_should_bother_using_this_buff(&r, 5));
-        // Fairy trio: 27 refuses while 27/101/102 stands (`:5981-5985`).
+        // Fairy trio: 27 refuses while 27/101/102 stands (`:5966-5970`).
         for trio in [27, 101, 102] {
             let mut s = Player::spawn(&w);
             s.buffs.buff_type[0] = trio;
@@ -3229,7 +3230,7 @@ mod tests {
             assert!(!quick_buff_should_bother_using_this_buff(&s, 27));
         }
         // Light pets refuse light pets, vanity pets refuse vanity pets —
-        // but NOT across classes (`:6002-6015`).
+        // but NOT across classes (`:5987-6000`).
         let mut t = Player::spawn(&w);
         t.buffs.buff_type[0] = 19; // Shadow Orb light pet
         t.buffs.buff_time[0] = 1000;
@@ -3242,7 +3243,7 @@ mod tests {
         assert!(quick_buff_should_bother_using_this_buff(&u, 19), "light passes");
     }
 
-    /// The scan reads `buffType` with NO time gate (`:5979-6001` — not
+    /// The scan reads `buffType` with NO time gate (`:5964-5986` — not
     /// FindBuffIndex): an expired-but-unpurged slot still refuses.
     #[test]
     fn quick_buff_should_bother_scans_type_without_the_time_gate() {
@@ -3264,7 +3265,7 @@ mod tests {
         assert_eq!(app.inventory[0].count, 2, "no consume on the refusal");
     }
 
-    /// The flask family: a live Venom refuses the Ichor flask (`:5996`).
+    /// The flask family: a live Venom refuses the Ichor flask (`:5981-5985`).
     #[test]
     fn quick_buff_ladder_refuses_a_second_flask() {
         let mut app = drink_app();
@@ -3280,7 +3281,7 @@ mod tests {
         assert_eq!(app2.inventory[0].count, 0);
     }
 
-    /// The pet refusal (`:5891-5894`): light/vanity pets never quick-buff,
+    /// The pet refusal (`:5876-5879`): light/vanity pets never quick-buff,
     /// even with an empty bar; the fairy bell rolls its trio draw anyway.
     #[test]
     fn quick_buff_refuses_pets_but_still_rolls_the_fairy_trio() {
@@ -3295,7 +3296,7 @@ mod tests {
             before,
             "no 27 roll for a non-fairy pet"
         );
-        // The Fairy Bell (425, buff 27): refused, but the `:5899-5914` roll
+        // The Fairy Bell (425, buff 27): refused, but the `:5884-5899` roll
         // runs unconditionally — exactly ONE Next(3) on UpdatePlayers.
         let mut app2 = drink_app();
         app2.inventory[0] = slot(425, 1);
@@ -3310,8 +3311,8 @@ mod tests {
         assert_eq!(app2.inventory[0].count, 1, "not consumable, not used");
     }
 
-    /// The Carrot 603 refuses without the Collector's Edition (`:52120`,
-    /// `:5895-5898` — the port's runningCollectorsEdition is false).
+    /// The Carrot 603 refuses without the Collector's Edition (`:5880-5883`
+    /// / `:52781-52784` — the port's runningCollectorsEdition is false).
     #[test]
     fn quick_buff_refuses_the_carrot_without_collectors() {
         let mut app = drink_app();
@@ -3354,7 +3355,7 @@ mod tests {
     }
 
     /// Silence refuses a mana-carrying buff item inside TryStartUse
-    /// (`:52221-52224`) — constants-off on retail data (no shipped item
+    /// (`:52882-52885`) — constants-off on retail data (no shipped item
     /// carries both mana and buffType), witnessed through the gate order.
     #[test]
     fn quick_buff_silenced_mana_item_refuses_before_the_pay() {
@@ -3380,7 +3381,7 @@ mod tests {
         assert_eq!(app.inventory[1].count, 1);
     }
 
-    /// `CountBuffs`' verbatim quirk (`Player.cs:5483-5494`): the read index
+    /// `CountBuffs`' verbatim quirk (`Player.cs:5478-5489`): the read index
     /// is the RUNNING COUNT, so a hole mid-bar stops the count — a plain
     /// census would say 44, the C# says 22.
     #[test]
@@ -3400,8 +3401,8 @@ mod tests {
     #[test]
     fn hunger_expiry_grants_the_next_tier_with_the_remix_row() {
         // `UpdateHungerBuffs` direct: a 332 at time 2 expires into 333 —
-        // 18000 normally (`:12116`), 28800 under remix+dontStarve (`:12112`).
-        // NOTE: `AddBuff(333)`'s IsFedState cleanup (`:5277-5286`, 332/333/334
+        // 18000 normally (`:12192`), 28800 under remix+dontStarve (`:12188`).
+        // NOTE: `AddBuff(333)`'s IsFedState cleanup (`:5272-5281`, 332/333/334
         // are all fed-state) deletes the expiring 332 as it grants the 333,
         // so only the 333 survives — the dontStarve flag gates the blind
         // `buffTime[i] = 0` write, not the fed-state deletion.
@@ -3419,17 +3420,17 @@ mod tests {
         assert_eq!(q.buffs.buff_time[i], 28800, "the remix+dontStarve row");
     }
 
-    // ---- W4-e10: the Hungry cue (Player.cs:12138) --------------------------
+    // ---- W4-e10: the Hungry cue (Player.cs:12214) --------------------------
 
     /// W4-e10 — the 333-expiry flag: true ONLY on the `time <= 2` arm
-    /// (`Player.cs:12127-12139`), false on a fresh 333 and on the 332 tier.
+    /// (`Player.cs:12201-12215`), false on a fresh 333 and on the 332 tier.
     #[test]
     fn w4_e10_the_hungry_flag_rides_only_the_333_expiry() {
         let w = crate::test_world_helpers::ground();
         let mut p = Player::spawn(&w);
         p.buffs.add_buff(333, 2);
         assert!(update_hunger_buffs(&mut p, false, false), "the expiry arm");
-        assert!(p.buffs.find_buff_index(334).is_some(), "334 granted (:12135)");
+        assert!(p.buffs.find_buff_index(334).is_some(), "334 granted (:12207)");
         let mut q = Player::spawn(&w);
         q.buffs.add_buff(333, 1000);
         assert!(!update_hunger_buffs(&mut q, false, false), "a fresh 333");
@@ -3438,11 +3439,11 @@ mod tests {
         assert!(!update_hunger_buffs(&mut r, false, false), "the 332 tier is silent");
     }
 
-    /// W4-e10 — the Eggnog drink's reset is SILENT (`Player.cs:12081-12096`
-    /// + `:12102-12105`): `TryToResetHungerToNeutral` zeroes the 333 timer
-    /// (`:12088`) BEFORE its `UpdateHungerBuffs` call, so the ladder's
+    /// W4-e10 — the Eggnog drink's reset is SILENT (`Player.cs:12157-12172`
+    /// + `:12178-12181`): `TryToResetHungerToNeutral` zeroes the 333 timer
+    /// (`:12164`) BEFORE its `UpdateHungerBuffs` call, so the ladder's
     /// `buffTime <= 0` skip expires nothing — no 334 grant, no
-    /// `SoundID.Hungry` (`:12138`). The audible listener hears only the
+    /// `SoundID.Hungry` (`:12214`). The audible listener hears only the
     /// Item3 use sound; the gameplay stream sees the use-sound pitch draw +
     /// the heal jitter pair. (The chime is the per-tick frame ladder's —
     /// `buff_effects_frame::update_hunger_buffs_frame`.) The silent twin
@@ -3474,8 +3475,9 @@ mod tests {
         // The Eggnog delay is a constant (2400, no roll) and its heal is
         // the fixed 80 (`ApplyLifeAndOrMana` rolls ONLY for the Strange
         // Brew 3001) — the gameplay draws are the Item128 use-sound's
-        // case-2 default pitch (`:51680`), the folded press-tick drink
-        // particle (`:43261`, row 1912), then the heal text's jitter pair.
+        // case-2 default pitch (`LegacySoundPlayer.cs:632`, played via
+        // `Player.cs:52420`), the folded press-tick drink particle
+        // (`:43261`, row 1912), then the heal text's jitter pair.
         // The silent reset adds NOTHING.
         let held = app.inventory[0];
         assert!(use_potion_item(&mut app, held));
@@ -3486,9 +3488,9 @@ mod tests {
         );
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.potion_delay, EGGNOG_DELAY);
-        // `:12088`: the live 333's timer is zeroed in place — the slot keeps
+        // `:12164`: the live 333's timer is zeroed in place — the slot keeps
         // its type, but `FindBuffIndex`'s `buffTime >= 1` read misses it
-        // (`:12102-12105`); the reset grants NO 334.
+        // (`:12178-12181`); the reset grants NO 334.
         let zeroed = p
             .buffs
             .buff_type
@@ -3535,11 +3537,11 @@ mod tests {
         );
     }
 
-    /// W4-e10 — the QuickHeal Mushroom path (`Player.cs:5517-5525` →
-    /// `TryToResetHungerToNeutral` → `UpdateHungerBuffs` `:12138`) is
-    /// SILENT: both reset calls (`:5519` via `ApplyPotionDelay` `:51879` and
-    /// the explicit `:5524`) zero the 333 timer first (`:12088`), so the
-    /// ladder's `buffTime <= 0` skip (`:12102-12105`) grants no 334 and
+    /// W4-e10 — the QuickHeal Mushroom path (`Player.cs:5517-5520` →
+    /// `TryToResetHungerToNeutral` → `UpdateHungerBuffs` `:12214`) is
+    /// SILENT: both reset calls (`ApplyPotionDelay` `:52536` and the
+    /// explicit `:5519`) zero the 333 timer first (`:12164`), so the
+    /// ladder's `buffTime <= 0` skip (`:12178-12181`) grants no 334 and
     /// plays no chime. Only the Mushroom use sound plays. (The chime is the
     /// per-tick `buff_effects_frame` ladder's.)
     #[test]
@@ -3571,8 +3573,8 @@ mod tests {
         );
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.potion_delay, 1800, "the mushroom delay row");
-        // The reset zeroed the live 333 in place (`:12088`) and granted no
-        // 334 (`:12102-12105` skips the zeroed slot).
+        // The reset zeroed the live 333 in place (`:12164`) and granted no
+        // 334 (`:12178-12181` skips the zeroed slot).
         let zeroed = p
             .buffs
             .buff_type
@@ -3585,12 +3587,12 @@ mod tests {
 
     // ---- W4-f49: the mana-flower auto-drink lane + the sickness stacking ----
 
-    /// `Player.CheckMana`'s flower lane (`Player.cs:52588-52609`): a short
+    /// `Player.CheckMana`'s flower lane (`Player.cs:53249-53269`): a short
     /// bar with the Mana Flower armed drinks the FIRST healMana potion
-    /// (`QuickMana` `:52592`) and re-pays the scaled cost (`:52594-52601`).
+    /// (`QuickMana` `:53253`) and re-pays the scaled cost (`:53255-53262`).
     /// The Lesser Mana Potion 110 restores 50 capped at the 20 max; the
     /// Ruby Staff's 9-mana pay then leaves 11. The drink grants Mana
-    /// Sickness 94 for 300 (`ApplyLifeAndOrMana` `:51938`) and consumes one.
+    /// Sickness 94 for 300 (`ApplyLifeAndOrMana` `:52597`) and consumes one.
     #[test]
     fn w4_f49_the_flower_drinks_and_repays_on_a_short_bar() {
         let mut app = drink_app();
@@ -3611,7 +3613,7 @@ mod tests {
     }
 
     /// The flower lane with NO potion available: the failed drink falls to
-    /// the SAME ManaV2 empty arm as the plain lane (`:52602-52606`) — drain
+    /// the SAME ManaV2 empty arm as the plain lane (`:53263-53268`) — drain
     /// to 0, arm the slow cast, return true (never refuse).
     #[test]
     fn w4_f49_the_flower_without_a_potion_keeps_the_v2_empty_arm() {
@@ -3629,9 +3631,14 @@ mod tests {
         assert!(p.buffs.find_buff_index(MANA_SICKNESS).is_none(), "no drink, no 94");
     }
 
-    /// `blockQuickMana = true` (CheckMana's third arg, `:52576`): the flower
-    /// lane is skipped entirely — the plain V2 empty arm runs with NO drink
-    /// even though the flower is armed and a potion sits in the inventory.
+    /// `block_quick_mana = true` is a PORT-ONLY guard (C# 1.4.6.2
+    /// `CheckMana(int amount, bool pay = false)` has two args, `:53237`, and
+    /// the flower lane's `if (true)` is unconditional, `:53249-53254`; no
+    /// `blockQuickMana` exists in the source): the flower lane is skipped
+    /// entirely — the plain V2 empty arm runs with NO drink even though the
+    /// flower is armed and a potion sits in the inventory. Kept as a legacy
+    /// guard while the cross-file callers pass it (editing.rs, projectiles.rs
+    /// both pass false).
     #[test]
     fn w4_f49_block_quick_mana_skips_the_flower_drink() {
         let mut app = drink_app();
@@ -3649,9 +3656,9 @@ mod tests {
         assert_eq!(app.inventory[0].count, 3, "the blocked lane drinks nothing");
     }
 
-    /// The enough-mana arm (`:52580-52586`) returns BEFORE the flower gate:
+    /// The enough-mana arm (`:53240-53247`) returns BEFORE the flower gate:
     /// a full bar pays the scaled cost and never drinks, even with the
-    /// flower armed. The entry clear (`:52578`) drops a stale slowMagicUse.
+    /// flower armed. The entry clear (`:53239`) drops a stale slowMagicUse.
     #[test]
     fn w4_f49_the_enough_mana_arm_never_drinks() {
         let mut app = drink_app();
@@ -3666,13 +3673,13 @@ mod tests {
         assert!(check_mana_with_flower(&mut app, 9, true, false));
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.mana, 11, "20 − 9, no drink");
-        assert!(!p.slow_magic_use, "the entry clear (:52578)");
+        assert!(!p.slow_magic_use, "the entry clear (:53239)");
         assert_eq!(app.inventory[0].count, 3, "no consume");
         assert!(p.buffs.find_buff_index(MANA_SICKNESS).is_none());
     }
 
-    /// The mana-flower drink's `UndoSlowMagicUse` gate (`:51946`) sees
-    /// `slowMagicUse == false`: CheckMana's entry clear (`:52578`) runs
+    /// The mana-flower drink's `UndoSlowMagicUse` gate (`:52606`) sees
+    /// `slowMagicUse == false`: CheckMana's entry clear (`:53239`) runs
     /// BEFORE the flower lane, so the mid-swing timer shrink never fires on
     /// the flower path (the C# order). A stale armed flag + a running swing
     /// must NOT shrink the timers through the flower drink.
@@ -3692,7 +3699,7 @@ mod tests {
         }
         assert!(check_mana_with_flower(&mut app, 9, true, false));
         // The entry clear dropped the flag before the drink, so
-        // UndoSlowMagicUse's gate (`:51946`) refused — the timers are intact.
+        // UndoSlowMagicUse's gate (`:52606`) refused — the timers are intact.
         assert!((app.swing - 0.5).abs() < 1e-6, "no 1/2.5 shrink");
         assert!((app.item_time - 0.5).abs() < 1e-6);
     }
@@ -3717,10 +3724,10 @@ mod tests {
     }
 
     /// W4-f49 stacking census: the Mana Sickness grant stacks ADDITIVELY to
-    /// the 600 cap (`AddBuff_TryUpdatingExistingBuffTime` `:5410-5418`,
-    /// `BuffID.Sets.AddBuffTimeAdditivelyToCap[94] = 600`, `BuffID.cs:53`).
+    /// the 600 cap (`AddBuff_TryUpdatingExistingBuffTime` `:5405-5413`,
+    /// `BuffID.Sets.AddBuffTimeAdditivelyToCap[94] = 600`, `ID/BuffID.cs:34`).
     /// Two drinks inside the window lift the timer 300 → 600; a third caps.
-    /// The reduction is one ASSIGN per scan (`:10326`), so it can exceed
+    /// The reduction is one ASSIGN per scan (`:10401`), so it can exceed
     /// 0.25 (up to 0.5 at the cap) but never compounds across ticks.
     #[test]
     fn w4_f49_mana_sickness_stacks_additively_to_the_six_hundred_cap() {
@@ -3750,15 +3757,15 @@ mod tests {
 
     /// W4-f49 lane 12 drink-while-sick census — the FULL interaction: mana
     /// potions are NOT `potion`-flagged (`Item.cs`'s 110 row sets no
-    /// `potion`), so the Potion Sickness clock (`:52217-52220`) never gates
+    /// `potion`), so the Potion Sickness clock (`:52878-52881`) never gates
     /// them, and Mana Sickness itself has NO use gate anywhere in
     /// `ItemCheck` — a sick player drinks freely. Each drink's `AddBuff(94,
-    /// 300)` (`:51938`) stacks ADDITIVELY to the 600 cap
-    /// (`AddBuff_TryUpdatingExistingBuffTime` `:5410-5418`,
-    /// `BuffID.cs:53`), the next buff scan assigns `0.25 × time/300`
-    /// (`:10326` — up to 0.5 at the cap), and the recalc tail multiplies
-    /// `magicDamage` by `1 − reduction` ONCE per tick (`:25900-25903`).
-    /// The `manaPotionDelay = 0` write (`:51937`) keeps the QuickMana gate
+    /// 300)` (`:52597`) stacks ADDITIVELY to the 600 cap
+    /// (`AddBuff_TryUpdatingExistingBuffTime` `:5405-5413`,
+    /// `ID/BuffID.cs:34`), the next buff scan assigns `0.25 × time/300`
+    /// (`:10401` — up to 0.5 at the cap), and the recalc tail multiplies
+    /// `magicDamage` by `1 − reduction` ONCE per tick (`:26082-26085`).
+    /// The `manaPotionDelay = 0` write (`:52596`) keeps the QuickMana gate
     /// open (the retail `ManaPotionDelay` debug flag is false).
     #[test]
     fn w4_f49_drinking_while_mana_sick_stacks_the_timer_and_deepens_the_cut() {
@@ -3771,7 +3778,7 @@ mod tests {
             p.mana_max = 200;
         }
         // Drink 1 — grants 94 @ 300 even with a Potion Sickness clock up
-        // (the mana potion is not potion-flagged, `:52217` never fires).
+        // (the mana potion is not potion-flagged, `:52878` never fires).
         app.player.as_mut().unwrap().potion_delay = 3000;
         let held = app.inventory[0];
         assert!(use_potion_item(&mut app, held));
@@ -3780,7 +3787,7 @@ mod tests {
             let i = p.buffs.find_buff_index(MANA_SICKNESS).unwrap();
             assert_eq!(p.buffs.buff_time[i], 300);
             assert_eq!(p.mana, 50);
-            assert_eq!(p.mana_potion_delay, 0, ":51937 keeps QuickMana open");
+            assert_eq!(p.mana_potion_delay, 0, ":52596 keeps QuickMana open");
         }
         // Drink 2 WHILE SICK — no gate refuses; the timer stacks to 600.
         app.swing = 0.0;
@@ -3805,7 +3812,7 @@ mod tests {
         }
         // The scan + recalc: the stacked timer halves magic damage (0.5 at
         // the cap), ONE multiply per tick — not compounded. The 601 grant
-        // leaves 600 after the tick-head decrement (`:9871-9873`), the
+        // leaves 600 after the tick-head decrement (`:9948`), the
         // editing.rs i19 witness convention.
         let w = crate::test_world_helpers::ground();
         {
@@ -3852,11 +3859,14 @@ mod tests {
 
     /// The flower drink's draws ride the PASSED stream key: the weapon path
     /// uses UpdatePlayers, the Last Prism interval pay uses UpdateProjectiles
-    /// (`Main.cs:17775`). A pure mana potion (healLife 0) spawns only the
-    /// ManaEffect text INLINE (`Player.cs:52610` — two `CombatText.NewText`
-    /// position jitters, `CombatText.cs:88-89`) and the silent listener
-    /// spends no use-sound pitch — so the drink draws exactly those two, on
-    /// the PASSED key only.
+    /// (`Main.cs:18055`; its `CheckMana` call is `Projectile.cs:67651`).
+    /// A pure mana potion (healLife 0) spawns only the ManaEffect text
+    /// INLINE (`Player.cs:52610` — two `CombatText.NewText` position
+    /// jitters, `CombatText.cs:88-89`). The use sound's `GetRandomPitch`
+    /// roll always advances the AUDIO-ONLY `sound_style_random` stream
+    /// before the attenuation gate (`SoundEngine.cs:99`, mirrored in
+    /// `audio.rs`), even for the silent listener, so the PASSED gameplay
+    /// key receives only those two jitters.
     #[test]
     fn w4_f49_the_flower_drink_rides_the_passed_stream_key() {
         let mut app = drink_app();
@@ -3874,8 +3884,10 @@ mod tests {
             false,
             crate::app::RngKey::UpdateProjectiles,
         ));
-        // healLife 0 → no HealEffect text; silent listener → no pitch draw.
-        // The ManaEffect text's two jitters land on the PASSED key.
+        // healLife 0 → no HealEffect text; the use-sound pitch roll rides
+        // the audio-only `sound_style_random` stream (`SoundEngine.cs:99`),
+        // not the passed key. The ManaEffect text's two jitters land on the
+        // PASSED key.
         let (pw, ph) = {
             let p = app.player.as_ref().unwrap();
             (p.width, p.height)
@@ -3904,14 +3916,14 @@ mod tests {
     }
 
     /// W4-f49 residuals — the mana-potion TIER census: the four rows'
-    /// healMana against the C# `SetDefaults` arms (ItemID.cs:1903/2061/
-    /// 2683/6101 → Item.cs:2680-2691/3701-3713/7336-7348/22346-22358):
+    /// healMana against the C# `SetDefaults` arms (ItemID.cs:1764/1922/
+    /// 2544/5962 → Item.cs:2465-2474/3328-3338/6349-6359/18753-18763):
     /// 110 Lesser 50, 189 Mana 100, 500 Greater 200, 2209 Super 400. All
     /// four are useStyle 9 / consumable / useTurn, NONE `potion`-flagged
-    /// (no Potion Sickness — only Mana Sickness 94 via `:51938`), and the
+    /// (no Potion Sickness — only Mana Sickness 94 via `:52597`), and the
     /// drink through `ApplyLifeAndOrMana` restores the RAW amount capped
-    /// at `statManaMax2` (`:51920-51928`), queues the RAW ManaEffect
-    /// (`:51950`) and keeps `manaPotionDelay = 0` (`:51937`).
+    /// at `statManaMax2` (`:52584-52587`), calls the RAW ManaEffect
+    /// inline (`:52610`) and keeps `manaPotionDelay = 0` (`:52596`).
     #[test]
     fn w4_f49_the_mana_potion_tiers_match_the_csharp_rows() {
         // (id, C# healMana, Item.cs SetDefaults line).
@@ -3939,11 +3951,11 @@ mod tests {
             let i = p.buffs.find_buff_index(MANA_SICKNESS).expect("94 granted");
             assert_eq!(p.buffs.buff_time[i], MANA_SICK_TIME);
             assert!(p.buffs.find_buff_index(POTION_SICKNESS).is_none());
-            assert_eq!(p.mana_potion_delay, 0, ":51937");
+            assert_eq!(p.mana_potion_delay, 0, ":52596");
             assert!(drinkable(def), "item {id}: rides the drink seam");
         }
         // The chooser takes the FIRST healMana row in slot order — a Super
-        // behind a Lesser does NOT win (QuickMana_GetItemToUse :5629-5649
+        // behind a Lesser does NOT win (QuickMana_GetItemToUse :5624-5644
         // is first-fit, not best-fit).
         let mut app = drink_app();
         app.inventory[0] = slot(110, 1);
@@ -3975,21 +3987,21 @@ mod tests {
     fn w4_f49_the_five_checkmana_sites_pay_through_the_shared_machine() {
         // The four held-row sites: (item id, the constants-copy pin).
         let rows = [
-            (2795u16, LASER_MACHINEGUN_MANA), // 439 holder, AI_075 :66204
-            (6153, GLACIER_FANG_MANA),        // 1115, AI_208 :36943 (d21)
-            (3006, SOUL_DRAIN_MANA),          // 476, AI_185 :42662 (d19)
-            (3269, MEDUSA_HEAD_MANA),         // 535, AI_100 :44567 (d10)
+            (2795u16, LASER_MACHINEGUN_MANA), // 439 holder, AI_075 :67235
+            (6153, GLACIER_FANG_MANA),        // 1115, AI_208 :37558 (d21)
+            (3006, SOUL_DRAIN_MANA),          // 476, AI_185 :43397 (d19)
+            (3269, MEDUSA_HEAD_MANA),         // 535, AI_100 :45356 (d10)
         ];
         for (id, pin) in rows {
             let def = registry::get(id).expect("the generated row exists");
             assert_eq!(def.mana, pin, "item {id}: the constants-copy pin");
-            // The enough-mana pay scales by manaCost (`:52579`).
+            // The enough-mana pay scales by manaCost (`:53240`).
             let mut mana = 100;
             let mut slow = false;
             assert!(crate::regen::check_mana(&mut mana, &mut slow, pin, 0.5, true));
             assert_eq!(mana, 100 - (pin as f32 * 0.5) as i32, "item {id}: scaled");
             assert!(!slow, "the exact pay never arms the slow cast");
-            // The short bar takes the ManaV2 empty arm (`:52610-52614`):
+            // The short bar takes the ManaV2 empty arm (`:53271-53276`):
             // drain to 0, arm the slow cast, return true (never refuse).
             let mut mana = 1;
             let mut slow = false;
@@ -4019,9 +4031,9 @@ mod tests {
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.mana, 10, "50 capped at 20, then the 10-mana pay");
         assert!(!p.slow_magic_use, "the drink covered the cost");
-        // CommandForbiddenStorm's FLAT 20 pay (`Player.cs:56870`) — NOT a
+        // CommandForbiddenStorm's FLAT 20 pay (`Player.cs:57624`) — NOT a
         // held-row read — plus the ApplyManaRegenerationDelay follow-up
-        // (`:56873`). The storm command's lane owns the spawn; this pins
+        // (`:57627`). The storm command's lane owns the spawn; this pins
         // the pay + the delay reset the constants-copy carries.
         let mut mana = 100;
         let mut slow = false;
@@ -4035,6 +4047,6 @@ mod tests {
         assert_eq!(mana, 80, "the flat 20 pay");
         let mut st = crate::regen::RegenState::default();
         crate::regen::apply_mana_regen_delay(&mut st, 200, mana, false);
-        assert_eq!(st.mana_regen_delay, 4.0, "the V2 pin after the pay (:56873)");
+        assert_eq!(st.mana_regen_delay, 4.0, "the V2 pin after the pay (:57627)");
     }
 }
