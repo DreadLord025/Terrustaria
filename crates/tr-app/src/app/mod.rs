@@ -2657,20 +2657,24 @@ fn starter_npc_name(net_id: u16, roll: u32) -> String {
     crate::lang::random_from_category(category, idx.min(size - 1))
 }
 
-/// One `Player.inventory` record from the `.plr` (`Player.cs:55340-55362`):
-/// `(type, stack, prefix)`, where a non-positive type is the C#
-/// `netDefaults(0)` air arm. The port's `App.inventory` is the 10x5 grid, so
-/// only the file's first 50 records land here (coins/ammo live in
-/// `inv::EquipSlots`).
+/// One `Player.inventory` record from the `.plr` (`Player.cs:56065-56089`):
+/// `(type, stack, prefix)`. C# air is only the out-of-range
+/// `num7 >= ItemID.Count` branch (`:56070-56079`, `netDefaults(0)`) or a
+/// non-positive type; a `type > 0` record keeps its raw
+/// `stack = fileIO.ReadInt32()` even when `stack <= 0` (`:56082-56084`, no
+/// stack check — `Item.IsAir` still reports the slot as air at read sites,
+/// `Item.cs:379-389`, but the type/prefix/favorite stay on the slot). The
+/// port's `App.inventory` is the 10x5 grid, so only the file's first 50
+/// records land here (coins/ammo live in `inv::EquipSlots`).
 fn plr_inventory_slot(kind: i32, stack: i32, prefix: u8) -> ItemSlot {
-    if kind <= 0 || stack <= 0 {
+    if kind <= 0 {
         return EMPTY_SLOT;
     }
     let kind = kind as u16;
     ItemSlot {
         kind,
         name: registry::name(kind),
-        count: stack as u32,
+        count: stack.max(0) as u32,
         prefix: prefix as u16,
     }
 }
@@ -11977,5 +11981,29 @@ mod f092_audit3_tests {
             "a started rain activates the slime sky"
         );
         crate::test_world_helpers::remove_scratch(&dir);
+    }
+}
+
+/// Audit 3 F616 tests (`c0200`, `13/a13-163`).
+#[cfg(test)]
+mod f616_audit3_tests {
+    use super::*;
+
+    /// c0200: `Player.cs:56070-56084` — `.plr` inventory air is only the
+    /// `num7 >= ItemID.Count` / `netDefaults(0)` arm; otherwise
+    /// `inventory[num6].stack = fileIO.ReadInt32()` is stored raw, so a
+    /// `type > 0` slot with `stack <= 0` keeps its type/prefix.
+    #[test]
+    fn c0200_plr_inventory_slot_keeps_positive_type_with_nonpositive_stack() {
+        let zero = super::plr_inventory_slot(9, 0, 12);
+        assert_eq!(zero.kind, 9, "type > 0 survives stack == 0 (:56082-56083)");
+        assert_eq!(zero.count, 0);
+        assert_eq!(zero.prefix, 12, "the prefix stays on the slot (:56084)");
+        let neg = super::plr_inventory_slot(9, -5, 0);
+        assert_eq!((neg.kind, neg.count), (9, 0), "negative stack clamps to 0");
+        assert_eq!(super::plr_inventory_slot(0, 5, 0), EMPTY_SLOT, "type 0 is air");
+        assert_eq!(super::plr_inventory_slot(-1, 5, 0), EMPTY_SLOT);
+        let ok = super::plr_inventory_slot(3507, 1, 65);
+        assert_eq!((ok.kind, ok.count, ok.prefix), (3507, 1, 65));
     }
 }

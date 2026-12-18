@@ -20,14 +20,23 @@ pub(crate) const HOTBAR: usize = 10;
 /// `Player.inventory` length: hotbar plus the four storage rows of the open grid.
 pub(crate) const INV: usize = 50;
 /// `Player.SetItemAnimation` fallback for kinds outside [`registry::ITEMS`]:
-/// 15 ticks — the `SetDefaults1` block default (`Item.cs:1405-1415`; the raw
-/// `ResetStats` default is 100, `Item.cs:49020-49022`, which no live kind
-/// reaches).
-pub(crate) const DEFAULT_USE_ANIMATION_TICKS: u16 = 15;
+/// 100 ticks — `Item.ResetStats`'s default (`Item.cs:41218-41219`: `useTime
+/// = 100; useAnimation = 100;`). `Item.SetDefaults` clamps a type at or past
+/// `ItemID.Count` to 0 (`Item.cs:40861-40864`) and the `type == 0` arm only
+/// writes `stack = 0` (`:40875-40878`), so no `SetDefaults1..5` case runs
+/// and the ResetStats 100 stands. (The old 15 was a `SetDefaults1` block
+/// value — torches etc. — not the default.)
+pub(crate) const DEFAULT_USE_ANIMATION_TICKS: u16 = 100;
 
-/// The held item's swing duration in seconds — `useAnimation` ticks at the
-/// 60 Hz simulation rate (`Player.ApplyItemAnimation`, `Player.cs:4449-4451`:
-/// `itemAnimation = itemAnimationMax = useAnimation`, one tick per frame).
+/// The held item's raw `useAnimation` in seconds — `itemAnimation =
+/// itemAnimationMax = useAnimation` at the 60 Hz simulation rate
+/// (`Item.useAnimation`, default 100 at `Item.cs:41219`; `Player.cs:4451`
+/// `ApplyItemAnimation` reads the instance's `useAnimation`). NOTE
+/// (c0666): this is the RAW duration only; `ApplyItemAnimation`'s branch
+/// multipliers (melee/summon/tile/wall/slow-magic) and the `+num` frame bump
+/// (`Player.cs:4451-4486`) are `world_sim::editing::apply_item_animation_secs`,
+/// not this helper. The raw helper's callers (the potion/teleport/bug-net
+/// `swing_max` timers) still use the unscaled value — a recorded deviation.
 pub(crate) fn use_animation_secs(kind: u16) -> f32 {
     let ticks = registry::get(kind)
         .map(|d| d.use_animation as u16)
@@ -36,9 +45,12 @@ pub(crate) fn use_animation_secs(kind: u16) -> f32 {
     ticks as f32 / 60.0
 }
 
-/// The prefix-aware variant: `Item.Prefix` scales `useAnimation` (`spd`),
-/// and the swing paces off the prefixed value (`Player.cs:4449-4451` reads
-/// the instance). Falls back to the raw kind when the prefix is absent.
+/// The prefix-aware variant: `Item.Prefix` scales `useAnimation` (`spd`,
+/// `Item.cs:572`), and the swing paces off the prefixed value
+/// (`Player.cs:4451` reads the instance). Falls back to the raw kind when
+/// the prefix is absent. Like [`use_animation_secs`], this is the raw
+/// prefixed `useAnimation` without `ApplyItemAnimation`'s multipliers/`+num`
+/// (c0666 deviation).
 pub(crate) fn use_animation_secs_of(kind: u16, prefix: u16) -> f32 {
     if prefix == 0 {
         return use_animation_secs(kind);
@@ -2926,6 +2938,35 @@ pub fn render_key(items: &[ItemDrop], anim_step: u32, anim_time: f32) -> u32 {
 mod tests {
     use super::*;
     use tr_core::tile::{Tile, FLAG_ACTIVE};
+
+    /// Audit 3 F616 c0666 (`12/a12-059`/`12/a12-062`): the unknown-kind
+    /// fallback is `Item.ResetStats`'s 100 ticks (`Item.cs:41218-41219`),
+    /// not a `SetDefaults1` block value: `Item.SetDefaults` clamps an
+    /// out-of-range type to 0 (`:40861-40864`) and the `type == 0` arm only
+    /// zeroes the stack (`:40875-40878`), leaving the ResetStats values.
+    ///
+    /// CROSS-FILE WITNESS: `crates/tr-app/src/registry.rs`'s
+    /// `unregistered_kinds_fall_back_to_the_vanilla_default` (asserts 0.25
+    /// for 9999) and `test_dw_2_3_out_of_range_fallbacks_unchanged` (asserts
+    /// 0.25 for 6196) still pin the old 15 ticks and must move to 100/60
+    /// (100.0 / 60.0).
+    #[test]
+    fn c0666_unknown_kind_falls_back_to_the_reset_stats_100_ticks() {
+        assert_eq!(DEFAULT_USE_ANIMATION_TICKS, 100);
+        assert!(
+            (use_animation_secs(9999) - 100.0 / 60.0).abs() < 1e-6,
+            "out-of-range kind → ResetStats useAnimation = 100"
+        );
+        assert!(
+            (use_animation_secs(6196) - 100.0 / 60.0).abs() < 1e-6,
+            "type >= ItemID.Count clamps to type 0, keeping 100"
+        );
+        // A live row still reads its own useAnimation (Iron Pickaxe 1 = 20).
+        let pick = registry::get(1).expect("Iron Pickaxe row").use_animation as f32 / 60.0;
+        assert!((use_animation_secs(1) - pick).abs() < 1e-6);
+        // Torch 8 is a live SetDefaults1 row (useAnimation 15, not fallback).
+        assert!((use_animation_secs(8) - 15.0 / 60.0).abs() < 1e-6);
+    }
 
     /// G3-9: the held-item draw gate reads the generated `no_use_graphic`
     /// column, so the drills/chainsaws that inherit the 2773/2774 template are
