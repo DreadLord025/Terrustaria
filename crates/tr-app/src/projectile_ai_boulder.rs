@@ -334,6 +334,16 @@ fn factor_acceleration(vel: Vec2, time: f32, descend: Vec2, lenience: i32) -> Ve
 /// change inside this slot's sub-step: only THIS slot dies, and it is
 /// excluded). `>= 7` same-owner same-kind boulders inside the 6000×6000
 /// centre box kills the shot. Returns `true` when the slot survives.
+///
+/// BLOCKED-CROSSFILE (c1911/a07-073): the C# reads `Center` at each call
+/// (`Projectile.cs:20048`) — from the AI's smart-bounce gates and from
+/// `RainbowBoulder_CheckBounce` after `HandleMovement`'s collision
+/// (`:19099`/`:20134`). The pool precomputes this bool at the tick head
+/// (before `boulder_step`), so a 1047 that moved/collided this tick boxes
+/// the siblings around the pre-move centre (boundary-only difference).
+/// Recomputing at call time needs the sibling slots inside the arm or a
+/// post-movement pool call — both in `projectile.rs`, outside this job's
+/// file.
 pub(crate) fn rainbow_spam_survives(siblings: &[Projectile], me: usize) -> bool {
     let p = &siblings[me];
     let (l, t, r, b) = centered_rect(center(p), Vec2::new(6000.0, 6000.0));
@@ -527,7 +537,13 @@ fn rainbow_smart_bounce(
     }
     rainbow_highlight_treasure(p, world, rng);
     let (cp, play, close) = rainbow_areas(p, player);
-    let mut nearest: Option<Vec2> = None;
+    // `:20156`/`:20164-20167` — the C# keeps the chosen `NPC nPC` reference
+    // and `RainbowBoulder_JumpToEnemy` (`:20206-20209`) reads that NPC's
+    // `Center` AND `velocity`: carry the centre + velocity pair together
+    // (never re-resolve the velocity by centre equality — an earlier NPC
+    // with a coincident centre that failed `CanBeChasedBy`/the play-area
+    // gate must not supply the lead).
+    let mut nearest: Option<(Vec2, Vec2)> = None;
     let mut best_dist = f32::INFINITY;
     let mut near_outside_dist = f32::INFINITY;
     let mut near_outside = false;
@@ -546,21 +562,16 @@ fn rainbow_smart_bounce(
             continue;
         }
         best_dist = dist;
-        nearest = Some(nc);
+        nearest = Some((nc, Vec2::new(n.vx, n.vy)));
         if !rect_hits_box(close, n.x, n.y, nw, nh) && near_outside_dist > dist {
             near_outside_dist = dist;
             near_outside = true;
         }
     }
     let _ = near_outside; // nPC2 only gates the branch; the jump reads nPC.
-    if let Some(nc) = nearest {
-        // `RainbowBoulder_JumpToEnemy` (`:20206-20209`): the NPC's velocity
-        // is the intercept lead — the port's Npc carries (vx, vy).
-        let lead = npcs
-            .iter()
-            .find(|n| npc_center(n) == nc)
-            .map(|n| Vec2::new(n.vx, n.vy))
-            .unwrap_or(Vec2::ZERO);
+    if let Some((nc, lead)) = nearest {
+        // `RainbowBoulder_JumpToEnemy` (`:20206-20209`): the chosen NPC's
+        // velocity is the intercept lead (`npcProj.velocity`, `:20208`).
         rainbow_jump_to(p, nc, lead, local_owner);
         return;
     }
@@ -1039,6 +1050,137 @@ fn can_cut_tile(world: &World, x: i32, y: i32) -> bool {
     true
 }
 
+/// The `app.disco` stand-in for the tile-cut dust (`WorldGen.KillTile`'s
+/// `MakeTileDust` disco arms, `WorldGen.cs:69087-69160`): the module has no
+/// `ProjectilePool::disco` access, so the pool's initial `Main.Initialize`
+/// value (`[255, 0, 0]`, `projectile.rs`'s `disco` default) is used. The cut
+/// kinds (484/481-483) and the SpreadTile plant/slope kinds never reach a
+/// disco arm; the value only colours a rare sloped 627/628/184/160/692/4
+/// cell.
+const BOULDER_DISCO: [u8; 3] = [255, 0, 0];
+
+/// `WorldGen.KillTile`'s dust loop (`WorldGen.cs:64328-64332`):
+/// `KillTile_GetTileDustAmount(fail, tile)` calls of
+/// `KillTile_MakeTileDust` on the passed tile snapshot. Production streams
+/// (a concrete `UnifiedRandom`, `DropRng::as_unified_random`) run the full
+/// body through [`crate::world_dust_tile::tile_break_burst`] with the
+/// `WorldGen.genRand` mirror on `gen_rng` (the `editing::break_tile` /
+/// `world_sim/projectiles.rs` dd2-shake convention: `rng` = the
+/// `UpdateProjectiles` stream, `gen_rng` = the `frame_rng` snapshot).
+/// Scripted test streams replay the `genRand` type-pick draws only.
+#[allow(clippy::too_many_arguments)]
+fn kill_tile_dust(
+    x: i32,
+    y: i32,
+    tile: &tr_core::tile::Tile,
+    fail: bool,
+    rng: &mut dyn DropRng,
+    gen_rng: &mut tr_core::UnifiedRandom,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    world: &World,
+) {
+    if let Some(ur) = rng.as_unified_random() {
+        crate::world_dust_tile::tile_break_burst(
+            ur, gen_rng, BOULDER_DISCO, dust, dust_ctx, world, x, y, tile, fail,
+        );
+    } else {
+        let amount = crate::collision::tile_dust_amount(tile.kind, fail, tile.frame_x);
+        for _ in 0..amount {
+            crate::projectile_ai_misc::kill_tile_make_tile_dust_draws(tile.kind, rng);
+        }
+    }
+}
+
+/// `WorldGen.KillTile(x, y)` (`WorldGen.cs:63517`) for one boulder-cut cell
+/// (`Projectile.cs:17955`/`:17993`), in C# order: the dust loop
+/// (`:64328-64332`, amount 0 for 484, 3 per 481-483 cell) then the full
+/// kill on the active `genRand` stream (`WorldGen.genRand == Main.rand`
+/// during `UpdateProjectiles`). The debris spawns:
+/// * 484 -> 727 RollingCactus at `(x*16 + 15.5, y*16 + 16)`, damage 35,
+///   knockback 10 (`WorldGen.cs:49235-49237` `KillTile_DropItems`'s switch);
+/// * 481-483 -> the 736-738 dungeon shards the port's `kill_tile` records
+///   in `brick_debris` for the hit cell and every cascaded neighbour
+///   (`WorldGen.cs:63789-63851`/`:64418-64479`), at `(i*16+8, j*16+8)`
+///   velocity `(0, 0.41)`, damage 20 (`40` = the 57-thorn shard, 15).
+/// `Projectile.NewProjectile`'s `SetDefaults` half-box subtract
+/// (`Projectile.cs:10937-10938`) is applied here because the port's spawn
+/// seam takes the top-left. The requests park on the slot's generic
+/// `wants_dart_spawns` queue, drained by the pool right after the slot's
+/// sub-steps (`projectile.rs` `update_dust`).
+#[allow(clippy::too_many_arguments)]
+fn cut_tile_kill(
+    p: &mut Projectile,
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut dyn DropRng,
+    gen_rng: &mut tr_core::UnifiedRandom,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+) {
+    let Some(tile) = world.tile(x, y).copied() else {
+        return;
+    };
+    if !tile.active() {
+        return;
+    }
+    kill_tile_dust(x, y, &tile, false, rng, gen_rng, dust, dust_ctx, &*world);
+    let kill = if let Some(ur) = rng.as_unified_random() {
+        tr_core::edit::kill_tile(world, x, y, false, ur)
+    } else {
+        tr_core::edit::kill_tile_legacy(world, x, y, false)
+    };
+    let Some(kill) = kill else {
+        return;
+    };
+    // `KillTile_DropItems` (`WorldGen.cs:49235-49237`): the 484 boulder trap
+    // spawns the 727 RollingCactus (`Projectile.NewProjectile(..., 727, 35,
+    // 10f, Main.myPlayer)`); the new box is the 727 row (31x31).
+    if tile.kind == 484 {
+        let (bw, bh) = proj_data(ROLLING_CACTUS).map_or((0.0, 0.0), |d| (d.w, d.h));
+        p.wants_dart_spawns.push((
+            ROLLING_CACTUS,
+            x as f32 * 16.0 + 15.5 - bw * 0.5,
+            y as f32 * 16.0 + 16.0 - bh * 0.5,
+            0.0,
+            0.0,
+            35,
+            10.0,
+            0.0,
+            0.0,
+            0,
+            0.0,
+        ));
+    }
+    // `:64418-64479`: the cracked-dungeon-brick debris shards (hit cell +
+    // the 481-483 chain's cascaded neighbours).
+    for (bx, by, ptype) in kill.brick_debris {
+        let damage = if ptype == 40 { 15 } else { 20 };
+        let (bw, bh) = proj_data(ptype).map_or((0.0, 0.0), |d| (d.w, d.h));
+        p.wants_dart_spawns.push((
+            ptype,
+            bx as f32 * 16.0 + 8.0 - bw * 0.5,
+            by as f32 * 16.0 + 8.0 - bh * 0.5,
+            0.0,
+            0.41,
+            damage,
+            0.0,
+            0.0,
+            0.0,
+            0,
+            0.0,
+        ));
+    }
+    // BLOCKED-CROSSFILE (c1914/a07-102): the captured `TileKill`'s
+    // `object_drops` / `cell_kills` (a support-popped torch or furniture
+    // from the kill's 3x3 `SquareTileFrame` cascade) need the app's
+    // `break_drop_events` item lane, which this module cannot borrow (the
+    // pool calls `boulder_step` with only the slot). The 484/481-483 item
+    // table itself is empty (`KillTile_GetItemDrops` has no 481-484 arm).
+    let _ = (kill.object_drops, kill.cell_kills);
+}
+
 /// The blocked-move tile-cut prologue (`Projectile.cs:17910-17984`): the
 /// 484 enchanted-sword cut (unconditional) then the `Next(3)`-gated
 /// cracked-brick cut. The boulder gate folds: `CanCutTiles()` true (no
@@ -1046,18 +1188,26 @@ fn can_cut_tile(world: &World, x: i32, y: i32) -> bool {
 /// `GetTileCutIgnorance(false, trap)` = the None set for the traps
 /// (`Player.cs:44632-44644` — `fromTrap` skips the dontHurtNature arm; the
 /// 1021/1047 non-traps keep the port's no-accessory stand-in). The owner
-/// gate and `damage > 0` stay live.
+/// gate and `damage > 0` stay live. Each cut runs the C# `WorldGen.KillTile`
+/// (`cut_tile_kill`): the dust loop + full kill on the passed stream and
+/// the 727 / 736-738 debris spawn intent.
 fn tile_cut_prologue(
-    p: &Projectile,
+    p: &mut Projectile,
     world: &mut World,
     rng: &mut dyn DropRng,
     local_owner: u8,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
 ) {
     let x0 = (((p.pos.x + p.vel.x - 1.0) / 16.0) as i32).max(0);
     let x1 = ((((p.pos.x + p.w + p.vel.x + 1.0) / 16.0) as i32) + 1).min(world.width);
     let y0 = (((p.pos.y + p.vel.y - 1.0) / 16.0) as i32).max(0);
     let y1 = ((((p.pos.y + p.h + p.vel.y + 1.0) / 16.0) as i32) + 1).min(world.height);
     let gate = p.owner == local_owner && p.damage > 0;
+    // `WorldGen.genRand`'s port mirror (`World::frame_rng`): snapshot before
+    // the cascade and write the advanced state back before every return
+    // (the `editing::break_tile` convention).
+    let mut gen_rng = world.frame_rng.clone();
     // `:17910-17946` — the 484 cut (the gate precedes the scan).
     if gate {
         for i in x0..x1 {
@@ -1066,7 +1216,7 @@ fn tile_cut_prologue(
                     .tile(i, j)
                     .is_some_and(|t| t.kind == 484 && can_cut_tile(world, i, j));
                 if cut {
-                    let _ = tr_core::edit::kill_tile_legacy(world, i, j, false);
+                    cut_tile_kill(p, world, i, j, rng, &mut gen_rng, dust, dust_ctx);
                 }
             }
         }
@@ -1076,6 +1226,7 @@ fn tile_cut_prologue(
     // blocked move, even for a non-local owner or a zero-damage boulder.
     let roll = rng.next_range(0, 3);
     if roll != 0 || p.owner != local_owner || p.damage <= 0 {
+        world.frame_rng = gen_rng;
         return;
     }
     for i in x0..x1 {
@@ -1086,10 +1237,11 @@ fn tile_cut_prologue(
                     && can_cut_tile(world, i, j)
             });
             if cut {
-                let _ = tr_core::edit::kill_tile_legacy(world, i, j, false);
+                cut_tile_kill(p, world, i, j, rng, &mut gen_rng, dust, dust_ctx);
             }
         }
     }
+    world.frame_rng = gen_rng;
 }
 
 /// The per-kind bounce ladder (`Projectile.cs:18941-19277`) — runs on a
@@ -1584,7 +1736,7 @@ fn boulder_movement(
         }
         if blocked {
             // `:17910-17984` — the tile-cut prologue, then the ladder.
-            tile_cut_prologue(p, world, rng, local_owner);
+            tile_cut_prologue(p, world, rng, local_owner, dust, dust_ctx);
             spikes = bounce_ladder(
                 p, last, world, npcs, player, rng, local_owner, spam_survives, dust, dust_ctx,
             );
@@ -1937,14 +2089,26 @@ pub(crate) fn lava_boulder_explosion(p: &Projectile, world: &mut World) {
 /// [`poulder_death_spread`].
 #[allow(dead_code)] // the death path uses [`poulder_death_spread`]; this stays the dust-free witness entry
 pub(crate) fn poulder_spread(p: &Projectile, world: &mut World) {
-    poulder_spread_cells(p, world, |_, _, _| {});
+    let mut rng = tr_core::UnifiedRandom::new(world.seed as i32);
+    let mut dust = DustPool::new();
+    let dust_ctx = SpawnCtx::default();
+    poulder_spread_cells(
+        p,
+        world,
+        &mut rng,
+        &mut dust,
+        &dust_ctx,
+        |_, _, _, _, _, _| {},
+    );
 }
 
 /// [`poulder_spread`] with `SpreadTile`'s place-success dust body
-/// (`DelegateMethods.cs:520-530`): per placed 666 cell, three iterations of a
+/// (`DelegateMethods.cs:520-530`) and the post-PlaceTile tail
+/// (`DelegateMethods.cs:531-578`): per placed 666 cell, three iterations of a
 /// type-322 at scale 2.2 (`noGravity`, `velocity.y -= 1.2`, `velocity *= 4`)
 /// followed by a type-322 at scale 1.3 (`velocity.y -= 1.2`,
-/// `velocity *= 2`). Each
+/// `velocity *= 2`), then the y+1/y-1 slope flattens and the 3x3
+/// embedded-plant `KillTile(fail: true)` loop. Each
 /// `Dust.NewDustDirect(position, 16, 16, 322, 0, 0, 100, Transparent, scale)`
 /// is six `Main.rand` draws (the g64 seam's box X/Y, the two velocity kicks,
 /// `frame.Y` and the scale), so a visible death adds 36 draws per placed cell
@@ -1959,9 +2123,16 @@ pub(crate) fn poulder_death_spread(
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
 ) {
-    poulder_spread_cells(p, world, |w, x, y| {
-        spread_tile_dust(w, x, y, rng, dust, dust_ctx);
-    });
+    poulder_spread_cells(
+        p,
+        world,
+        rng,
+        dust,
+        dust_ctx,
+        |w, x, y, rng, dust, dust_ctx| {
+            spread_tile_dust(w, x, y, rng, dust, dust_ctx);
+        },
+    );
 }
 
 /// `SpreadTile`'s place-success dust block (`DelegateMethods.cs:520-530`): the
@@ -2001,12 +2172,54 @@ fn spread_tile_dust(
     }
 }
 
+/// `WorldGen.SlopeTile(i, j, slope: 0)` (`WorldGen.cs:82277-82312`) at the
+/// `SpreadTile` tail (`DelegateMethods.cs:531-544`): the `CanPoundTile` gate,
+/// the `KillTile(fail: true, effectOnly: true)` fail-dust loop
+/// (`WorldGen.cs:82286-82289` → `:64328-64336`), then the flatten
+/// (`halfBrick(false); slope(0)`) + `SquareTileFrame(i, j)`. The Dig 0 sound
+/// (the arm holds no `&mut Projectile`) and the player push (`:82294-82305`)
+/// stay app-side; the reframe's object drops are discarded (the port's
+/// `hammer::slope_tile` convention).
+#[allow(clippy::too_many_arguments)]
+fn spread_slope_flatten(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut dyn DropRng,
+    gen_rng: &mut tr_core::UnifiedRandom,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+) {
+    if !tr_core::edit::can_pound_tile(world, x, y, false, |_, _| false) {
+        return;
+    }
+    let tile = world.tile(x, y).copied();
+    if let Some(tile) = tile {
+        kill_tile_dust(x, y, &tile, true, rng, gen_rng, dust, dust_ctx, &*world);
+    }
+    let _ = tr_core::edit::slope_tile(world, x, y, 0, false, |_, _| false, gen_rng);
+}
+
 /// The shared `FloodFillTile` BFS behind [`poulder_spread`] /
 /// [`poulder_death_spread`]: `on_placed` fires per cell whose `PlaceTile(666)`
-/// succeeded (the C# dust block's own gate, `DelegateMethods.cs:501`).
-fn poulder_spread_cells<F>(p: &Projectile, world: &mut World, mut on_placed: F)
-where
-    F: FnMut(&World, i32, i32),
+/// succeeded (the C# dust block's own gate, `DelegateMethods.cs:501`), then
+/// the `SpreadTile` post-PlaceTile tail (`DelegateMethods.cs:531-578`) runs:
+/// the y+1 / y-1 `SlopeTile` flattens for non-platform slopes, then the 3x3
+/// embedded-plant `KillTile(fail: true)` loop (kinds 2/23/60/70/109/199/477/
+/// 492 ringed by nine `WorldGen.SolidTile`s). `rng` / `dust` / `dust_ctx`
+/// are the live `UpdateProjectiles` stream + dust pool; the `WorldGen.genRand`
+/// type-pick draws ride the `frame_rng` mirror (`gen_rng` snapshot, written
+/// back at the end — the `editing::break_tile` convention).
+#[allow(clippy::too_many_arguments)]
+fn poulder_spread_cells<F>(
+    p: &Projectile,
+    world: &mut World,
+    rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    mut on_placed: F,
+) where
+    F: FnMut(&World, i32, i32, &mut dyn DropRng, &mut DustPool, &SpawnCtx),
 {
     let c = center(p);
     let mut px = (c.x / 16.0) as i32;
@@ -2041,6 +2254,7 @@ where
     let radius = size.ceil() as i32 + 1;
     let mut visited = std::collections::HashSet::new();
     let mut queue = std::collections::VecDeque::new();
+    let mut gen_rng = world.frame_rng.clone();
     visited.insert((px, py));
     queue.push_back((px, py));
     while let Some((x, y)) = queue.pop_front() {
@@ -2060,14 +2274,90 @@ where
                 .tile(x, y + 1)
                 .is_some_and(|t| !matches!(t.kind, 78 | 380 | 579));
             if below_ok {
-                let _ = tr_core::edit::kill_tile_legacy(world, x, y, false);
+                // `WorldGen.TryKillingReplaceableTile` → `KillTile(x, y)`
+                // (`WorldGen.cs:59925`): the fail: false dust loop then the
+                // full kill on the active stream.
+                let tile = world.tile(x, y).copied();
+                if let Some(tile) = tile {
+                    kill_tile_dust(
+                        x, y, &tile, false, &mut *rng, &mut gen_rng, &mut *dust, &*dust_ctx,
+                        &*world,
+                    );
+                }
+                // BLOCKED-CROSSFILE (c1916/a07-057): the replaceable cell's
+                // item drop (`KillTile_DropItems`, `WorldGen.cs:64489-64493`)
+                // rides the app's `break_drop_events` / item pool, which this
+                // module cannot reach (`boulder_kill` hands it `&Projectile`);
+                // the `TileKill` record is captured here but its drops stay
+                // undrained until the pool threads an item-intent channel.
+                let _kill = if let Some(ur) = rng.as_unified_random() {
+                    tr_core::edit::kill_tile(world, x, y, false, ur)
+                } else {
+                    tr_core::edit::kill_tile_legacy(world, x, y, false)
+                };
             }
         }
         // `DelegateMethods.cs:501-530` — the dust body sits inside the
         // `if (PlaceTile(...))` success arm.
         let placed = tr_core::edit::place_tile(world, x, y, 666);
         if placed {
-            on_placed(&*world, x, y);
+            on_placed(&*world, x, y, &mut *rng, &mut *dust, &*dust_ctx);
+            // `DelegateMethods.cs:531-578` — the SpreadTile tail.
+            let below_slope = world.tile(x, y + 1).is_some_and(|t| {
+                !td::SET_PLATFORMS.has(t.kind) && (t.top_slope() || t.half_brick())
+            });
+            if below_slope {
+                spread_slope_flatten(
+                    world, x, y + 1, &mut *rng, &mut gen_rng, &mut *dust, &*dust_ctx,
+                );
+            }
+            let above_slope = world.tile(x, y - 1).is_some_and(|t| {
+                !td::SET_PLATFORMS.has(t.kind) && t.bottom_slope()
+            });
+            if above_slope {
+                spread_slope_flatten(
+                    world, x, y - 1, &mut *rng, &mut gen_rng, &mut *dust, &*dust_ctx,
+                );
+            }
+            for j in (x - 1)..=(x + 1) {
+                for k in (y - 1)..=(y + 1) {
+                    let Some(tile) = world.tile(j, k).copied() else {
+                        continue;
+                    };
+                    if !tile.active()
+                        || tile.kind == 666
+                        || !matches!(tile.kind, 2 | 23 | 60 | 70 | 109 | 199 | 477 | 492)
+                    {
+                        continue;
+                    }
+                    let mut solid_ring = true;
+                    for l in (j - 1)..=(j + 1) {
+                        for m in (k - 1)..=(k + 1) {
+                            if !tr_core::edit::solid_tile(world, l, m) {
+                                solid_ring = false;
+                            }
+                        }
+                    }
+                    if !solid_ring {
+                        continue;
+                    }
+                    // `WorldGen.KillTile(j, k, fail: true)` (`WorldGen.cs:64328-
+                    // 64343`): the fail-dust loop (amount 3) BEFORE the fail
+                    // branch's kind rewrite and `SquareTileFrame(j, k)`.
+                    kill_tile_dust(
+                        j, k, &tile, true, &mut *rng, &mut gen_rng, &mut *dust, &*dust_ctx,
+                        &*world,
+                    );
+                    let fail_kind = match tile.kind {
+                        60 | 70 => 59,
+                        _ => 0,
+                    };
+                    if let Some(t) = world.tile_mut(j, k) {
+                        t.kind = fail_kind;
+                    }
+                    let _ = tr_core::edit::square_tile_frame_default(world, j, k, &mut gen_rng);
+                }
+            }
         }
         // `DelegateMethods.cs:586-600` — SpreadTile's tail return value:
         // a failed placement on a solid non-platform tile refuses (380
@@ -2100,6 +2390,7 @@ where
             }
         }
     }
+    world.frame_rng = gen_rng;
 }
 
 /// The 655 bee-hive death's bee payload (`Projectile.cs:75100-75121`): the
@@ -2249,10 +2540,15 @@ pub(crate) fn spider_boulder_spawn(p: &Projectile, world: &World) -> (u16, f32, 
         .tile((c.x / 16.0) as i32, (bottom_y / 16.0) as i32)
         .is_some_and(|t| t.wall > 0);
     let (num, num2) = if wall { (36, 36) } else { (50, 20) };
+    // `Entity.Hitbox` (`Entity.cs:171-176`) is `new Rectangle((int)position.X,
+    // (int)position.Y, width, height)`; `Collision.TryChangingSizeFromBottomCenter`
+    // (`Collision.cs:2486`) probes that integer box (`Projectile.cs:71727`).
+    let hitbox_pos = [(p.pos.x as i32) as f32, (p.pos.y as i32) as f32];
+    let hitbox_size = [p.w as i32 as f32, p.h as i32 as f32];
     if let Some(top_left) = crate::collision::try_changing_size_from_bottom_center(
         world,
-        [p.pos.x, p.pos.y],
-        [p.w, p.h],
+        hitbox_pos,
+        hitbox_size,
         [num as f32, num2 as f32],
     ) {
         x = top_left[0] as i32 + num / 2;
@@ -2701,6 +2997,43 @@ mod tests {
         pool[7].active = true;
         pool[7].owner = 1;
         assert!(rainbow_spam_survives(&pool, 0), "another owner's boulder");
+    }
+
+    /// `RainbowBoulder_PerformSmartBounce` / `RainbowBoulder_JumpToEnemy`
+    /// (`:20148-20167`, `:20206-20209`): the chosen `NPC nPC` reference
+    /// carries BOTH its `Center` and its `velocity` into `JumpToPosition`.
+    /// An earlier same-centre NPC that fails `CanBeChasedBy` must not supply
+    /// the intercept lead (the old centre-equality re-find returned its
+    /// zero velocity instead of the chosen NPC's (8, 0)).
+    #[test]
+    fn w4_d3_the_rainbow_boulder_chosen_npc_identity() {
+        let w = world();
+        let c = ctx();
+        let mut dust = DustPool::new();
+        let mut p = proj(RAINBOW_BOULDER);
+        p.pos = Vec2::new(1600.0, 1600.0);
+        let mut bad = Npc::new(crate::npc::NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+        bad.friendly = true; // `CanBeChasedBy` refuses (`NPC.cs:90030-90041`)
+        let mut good = Npc::new(crate::npc::NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+        good.vx = 8.0;
+        good.vy = 0.0;
+        let npcs = [bad, good];
+        // The oracle: the chosen (second) NPC's centre + velocity through
+        // the same `rainbow_jump_to` solve.
+        let nc = npc_center(&npcs[1]);
+        let mut expected = proj(RAINBOW_BOULDER);
+        expected.pos = p.pos;
+        rainbow_jump_to(&mut expected, nc, Vec2::new(8.0, 0.0), 0);
+        let mut rng = ScriptRng::new(&[], &[]);
+        rainbow_smart_bounce(&mut p, &w, &npcs, None, &mut rng, 0, true, &mut dust, &c);
+        assert_eq!(p.vel, expected.vel, "the chosen NPC's velocity is the lead");
+        assert_eq!(p.ai[1], expected.ai[1]);
+        assert!(p.net_update);
+        // Sanity: the zero-velocity lead differs from the chosen one.
+        let mut zero = proj(RAINBOW_BOULDER);
+        zero.pos = p.pos;
+        rainbow_jump_to(&mut zero, nc, Vec2::ZERO, 0);
+        assert!(zero.ai[1] != expected.ai[1], "the lead actually changes the solve");
     }
 
     /// The 1047 AI gates (`:26087-26109`): ai[1] > 0 counts down and pins
@@ -3235,5 +3568,175 @@ mod tests {
         for _ in 0..8 {
             assert_eq!(rng.next_range(0, 1000), mirror.next_max(1000));
         }
+    }
+
+    /// The blocked-move 484 cut (`Projectile.cs:17948-17956`): each cut
+    /// cell runs the C# `WorldGen.KillTile(i, j)` — the 484 dust amount is
+    /// 0 (`WorldGen.cs:66626-66663`) and `KillTile_DropItems`
+    /// (`:49235-49237`) spawns the 727 RollingCactus at
+    /// `(i*16 + 15.5, j*16 + 16)`, damage 35, knockback 10, owner
+    /// `Main.myPlayer`. `NewProjectile` centres the 31×31 727 box
+    /// (`Projectile.cs:10937-10938`), so the parked top-left spawn is
+    /// `(1600.0, 1600.5)`.
+    #[test]
+    fn w4_d3_the_tile_cut_484_spawns_the_rolling_cactus() {
+        let mut w = world();
+        let idx = w.index(100, 100);
+        w.tiles[idx].kind = 484;
+        w.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut p = proj(BOULDER);
+        p.damage = 10;
+        p.pos = Vec2::new(1600.0, 1600.0);
+        p.vel = Vec2::ZERO;
+        let c = ctx();
+        let mut dust = DustPool::new();
+        let mut rng = tr_core::UnifiedRandom::new(3);
+        tile_cut_prologue(&mut p, &mut w, &mut rng, 0, &mut dust, &c);
+        assert!(!w.tile(100, 100).unwrap().active(), "the 484 cell is cut");
+        let dust_active = (0..6000).filter(|&i| dust.slot(i).active).count();
+        assert_eq!(dust_active, 0, "484 KillTile_GetTileDustAmount is 0");
+        assert_eq!(p.wants_dart_spawns.len(), 1, "one 727 spawn request");
+        let (kind, x, y, vx, vy, damage, kb, ai0, ai1, tl, ai2) = p.wants_dart_spawns[0];
+        assert_eq!(kind, ROLLING_CACTUS);
+        assert_eq!((x, y), (1600.0, 1600.5));
+        assert_eq!((vx, vy), (0.0, 0.0));
+        assert_eq!(damage, 35);
+        assert_eq!(kb, 10.0);
+        assert_eq!((ai0, ai1, tl, ai2), (0.0, 0.0, 0, 0.0));
+    }
+
+    /// The blocked-move cracked-brick cut (`Projectile.cs:17948-17993`):
+    /// the `Next(3)` gate draws first, then each 481-483 cell runs its
+    /// `WorldGen.KillTile` — the fail: false dust loop (amount 3,
+    /// `WorldGen.cs:66618-66621` + `:64328-64332`, on the passed
+    /// `UpdateProjectiles` stream / dust pool) and the 736-738 debris
+    /// shard `(i*16 + 8, j*16 + 8)`, velocity `(0, 0.41)`, damage 20
+    /// (`WorldGen.cs:64418-64479`), centred through the 10×10 box
+    /// (`Projectile.cs:10937-10938`) -> top-left `(1603.0, 1603.0)`.
+    #[test]
+    fn w4_d3_the_tile_cut_cracked_brick_dust_and_shards() {
+        let c = ctx();
+        // The scripted draw order: the Next(3) gate only (the 481 dust's
+        // explicit pick is the fallback draw-only path; the kill's cascade
+        // has no active neighbour).
+        let mut w = world();
+        let idx = w.index(100, 100);
+        w.tiles[idx].kind = 481;
+        w.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut p = proj(BOULDER);
+        p.damage = 10;
+        p.pos = Vec2::new(1600.0, 1600.0);
+        p.vel = Vec2::ZERO;
+        let mut dust = DustPool::new();
+        let mut rng = ScriptRng::new(&[0], &[]);
+        tile_cut_prologue(&mut p, &mut w, &mut rng, 0, &mut dust, &c);
+        assert_eq!(rng.draws, vec![(0, 3)], "the Next(3) gate");
+        assert!(!w.tile(100, 100).unwrap().active(), "the 481 cell is cut");
+        let reqs: Vec<_> = p
+            .wants_dart_spawns
+            .iter()
+            .map(|r| (r.0, r.1, r.2, r.3, r.4, r.5, r.6))
+            .collect();
+        assert_eq!(reqs, vec![(736, 1603.0, 1603.0, 0.0, 0.41, 20, 0.0)]);
+        // The concrete stream: the three 481 dust bodies land in the pool
+        // and advance the passed rng before the kill.
+        let mut w2 = world();
+        let idx2 = w2.index(100, 100);
+        w2.tiles[idx2].kind = 481;
+        w2.tiles[idx2].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut q = proj(BOULDER);
+        q.damage = 10;
+        q.pos = Vec2::new(1600.0, 1600.0);
+        q.vel = Vec2::ZERO;
+        let mut dust2 = DustPool::new();
+        let mut rng2 = tr_core::UnifiedRandom::new(9);
+        tile_cut_prologue(&mut q, &mut w2, &mut rng2, 0, &mut dust2, &c);
+        let dust_active = (0..6000).filter(|&i| dust2.slot(i).active).count();
+        assert_eq!(dust_active, 3, "three 481 kill-dust bodies");
+        assert_eq!(q.wants_dart_spawns.len(), 1, "the 736 shard request");
+        assert_eq!(q.wants_dart_spawns[0].0, 736);
+        assert_eq!((q.wants_dart_spawns[0].1, q.wants_dart_spawns[0].2), (1603.0, 1603.0));
+    }
+
+    /// `SpreadTile`'s post-PlaceTile tail (`DelegateMethods.cs:531-578`,
+    /// c1916/a07-056): a successful 666 placement flattens the y+1
+    /// top-slope / half-brick cell (`WorldGen.SlopeTile`, `WorldGen.cs:
+    /// 82277-82312`, with its fail-dust loop) and runs the 3x3
+    /// `KillTile(j, k, fail: true)` on the embedded 2/23/60/70/109/199/
+    /// 477/492 plant ringed by nine `WorldGen.SolidTile`s (the fail branch
+    /// rewrites 2/23/109/199/477/492 -> 0 and 60/70 -> 59 after its
+    /// fail-dust loop, `WorldGen.cs:64328-64343`).
+    #[test]
+    fn w4_d3_the_poulder_spread_tile_tail() {
+        let mut w = world();
+        // Solid prefill outside the size-2 pyramid (rows 101..103 around the
+        // plant at (102,102)), plus the plant and the y+1 slope at
+        // (100,103) below the placed (100,102) cell.
+        for (tx, ty) in [(103, 101), (103, 102), (101, 103), (102, 103), (103, 103)] {
+            let i = w.index(tx, ty);
+            w.tiles[i].kind = 1;
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let plant = w.index(102, 102);
+        w.tiles[plant].kind = 2;
+        w.tiles[plant].flags |= tr_core::tile::FLAG_ACTIVE;
+        let slope = w.index(100, 103);
+        w.tiles[slope].kind = 1;
+        w.tiles[slope].flags |= tr_core::tile::FLAG_ACTIVE;
+        w.tiles[slope].set_slope(1); // topSlope
+
+        let mut p = proj(POULDER);
+        p.pos = Vec2::new(1600.0, 1600.0);
+        let c = ctx();
+        let mut dust = DustPool::new();
+        let mut rng = tr_core::UnifiedRandom::new(61);
+        poulder_death_spread(&p, &mut w, &mut rng, &mut dust, &c);
+
+        // 12 pyramid cells placed (1 + 3 + 5 + 3).
+        let placed = (0..200)
+            .flat_map(|x| (0..200).map(move |y| (x, y)))
+            .filter(|&(x, y)| w.tile(x, y).is_some_and(|t| t.active() && t.kind == 666))
+            .count();
+        assert_eq!(placed, 12);
+        // The y+1 top-slope cell is flattened (kind kept, slope/half-brick
+        // cleared).
+        let sc = w.tile(100, 103).unwrap();
+        assert_eq!(sc.kind, 1);
+        assert_eq!(sc.slope(), 0, "SlopeTile flatten");
+        assert!(!sc.half_brick());
+        // The embedded plant at (102,102) in the nine-solid ring is
+        // fail-killed: kind 2 -> 0.
+        assert_eq!(w.tile(102, 102).unwrap().kind, 0, "fail branch type 0");
+        // 12 placed × 6 spread dust + 3 slope fail-dust + 3 plant fail-dust.
+        let dust_active = (0..6000).filter(|&i| dust.slot(i).active).count();
+        assert_eq!(dust_active, 78);
+    }
+
+    /// `Kill_SpiderBoulder_SpawnSpider` (`Projectile.cs:71727`): the
+    /// `Collision.TryChangingSizeFromBottomCenter` probe receives
+    /// `Entity.Hitbox` (`Entity.cs:171-176` = `Rectangle((int)position.X,
+    /// (int)position.Y, width, height)`), so a fractional death position
+    /// spawns at the same pixel-snapped point as its truncated twin.
+    #[test]
+    fn w4_d3_the_spider_boulder_spawn_truncates_the_hitbox() {
+        let w = world();
+        let mut p = proj(SPIDER_BOULDER);
+        p.pos = Vec2::new(1600.1, 1600.1);
+        p.vel = Vec2::ZERO;
+        let mut q = proj(SPIDER_BOULDER);
+        q.pos = Vec2::new(1600.0, 1600.0);
+        q.vel = Vec2::ZERO;
+        let a = spider_boulder_spawn(&p, &w);
+        let b = spider_boulder_spawn(&q, &w);
+        assert_eq!(a, b, "Entity.Hitbox truncates the position");
+        assert_eq!(a, (164, 1615.0, 1631.0), "open-ground 50x20 resize");
+        // A wall cell at the centre/bottom tile flips the 36x36 branch.
+        let mut ww = world();
+        let idx = ww.index(100, 101);
+        ww.tiles[idx].wall = 1;
+        let c = spider_boulder_spawn(&p, &ww);
+        let d = spider_boulder_spawn(&q, &ww);
+        assert_eq!(c, d);
+        assert_eq!(c, (165, 1615.0, 1631.0), "wall 36x36 resize");
     }
 }
