@@ -97,22 +97,32 @@ fn active_at(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| t.active())
 }
 
+/// `HouseBuilder.PlaceEmptyRooms`'s interior chain (`HouseBuilder.cs:417`):
+/// `Actions.ClearTile` → `WorldUtils.ClearTile` → `Tile.ClearTile`
+/// (`Actions.cs:155-169`, `Tile.cs:123-128`: slope/half-brick cleared,
+/// active/inActive off — the stale kind, frames, paint, coating, wall, wall
+/// frames and liquid survive), then `Actions.PlaceWall(WallType)`
+/// (`Actions.cs:524-549`: the wall write; `SquareWallFrame` rides the
+/// deferred wall framer like every micro pass).
 fn clear(world: &mut World, x: i32, y: i32, wall: u16) {
     if x < 2 || y < 2 || x >= world.width - 2 || y >= world.height - 2 {
         return;
     }
     let i = world.index(x, y);
-    world.tiles[i] = Tile::default();
-    world.tiles[i].wall = wall;
+    let t = &mut world.tiles[i];
+    t.clear_tile();
+    t.wall = wall;
 }
 
 /// `Actions.SetTileKeepWall` (`Actions.cs:272-307`) and `WorldGen.PlaceTile`'s
 /// default arm (`WorldGen.cs:60070-60073`): both wipe the tile's OWN state
 /// before the kind write — `Tile.Clear(Tile | TilePaint | Slope)` zeroes the
 /// frames, the paint, the slope and the half-brick — and both keep the wall
-/// (`SetTileKeepWall` restores it, `PlaceTile` never clears it). The liquid is
-/// drained too (`SetTileKeepWall`'s `Clear(~(Wiring | Actuator))`); `PlaceTile`
-/// keeps it, but every `PlaceTile`/`ActionGrass` site here writes a cell an
+/// (`SetTileKeepWall` restores it, `PlaceTile` never clears it).
+/// `SetTileKeepWall`'s `Clear(~(Wiring | Actuator))` (`Tile.cs:744-790`) also
+/// clears the Glow coating (`fullbrightBlock`), the liquid kind and the wall
+/// frames when the saved wall is 0 (`Actions.cs:289-300`). `PlaceTile` keeps
+/// the liquid, but every `PlaceTile`/`ActionGrass` site here writes a cell an
 /// earlier shape already drained; the one other site (`ActionVines`,
 /// `ActionVines.cs:21-29`) writes into a cell already found inactive. The
 /// `Actions.SetTile` sites do NOT ride this helper — they go through
@@ -123,12 +133,23 @@ fn put(world: &mut World, x: i32, y: i32, kind: u16) {
     }
     let i = world.index(x, y);
     let t = &mut world.tiles[i];
+    // `Tile.Clear(~(TileDataType.Wiring | TileDataType.Actuator))`
+    // (`Actions.cs:292`, `Tile.cs:744-790`): Slope clears the half-brick and
+    // the slope (`:773-777`), TilePaint clears the block paint and the Glow
+    // coating (`:759-762`), Liquid clears the liquid and its kind (`:767-772`),
+    // Wall zeroes the wall frames (`:753-758`) and they are restored only
+    // when the saved wall is non-zero (`Actions.cs:295-300`).
+    t.flags &= !(crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
+    t.clear_liquid_kind();
     t.kind = kind;
     t.flags |= FLAG_ACTIVE;
     t.frame_x = 0;
     t.frame_y = 0;
     t.meta = 0;
     t.liquid = 0;
+    if t.wall == 0 {
+        t.wall_frame = 0;
+    }
 }
 
 /// `Actions.SetTileKeepWall` (`Actions.cs:272-307`): saves the wall and the
@@ -914,13 +935,17 @@ fn find_room_big(
 }
 
 /// `HouseUtils.GetRoomSolidPrecentage` (`HouseUtils.cs:212-218`): the
-/// `Shapes.Rectangle` + `IsSolid` + `Count` ratio over the room.
+/// `Shapes.Rectangle` + `Modifiers.IsSolid` + `Actions.Count` ratio over the
+/// room. `Modifiers.IsSolid` (`Modifiers.cs:551-561`) is `active &&
+/// WorldGen.SolidOrSlopedTile` (`WorldGen.cs:70745-70770`) — `tileSolid`
+/// minus `tileSolidTop` and the actuated-inactive tiles — not the raw
+/// `Conditions.IsSolid` table.
 fn room_solid_percentage(world: &World, room: (i32, i32, i32, i32)) -> f64 {
     let (rx, ry, rw, rh) = room;
     let mut n = 0i32;
     for x in rx..(rx + rw) {
         for y in ry..(ry + rh) {
-            if is_solid_condition(world, x, y) {
+            if solid_or_sloped(world, x, y) {
                 n += 1;
             }
         }
@@ -1011,9 +1036,15 @@ fn sort_rooms_by_top(rooms: &mut [(i32, i32, i32, i32)]) {
 /// every tile passes except these eleven.
 const HOUSE_BLACKLISTED: [u16; 11] = [225, 41, 43, 44, 226, 203, 112, 25, 151, 21, 467];
 
-/// `StructureMap.CanPlace(room, BlacklistedTiles, 5)` (`StructureMap.cs:24-56`)
-/// — the bounds gate, the padding-5 protected-rect scan and the blacklisted
-/// tile sweep over the same padded box.
+/// `HouseUtils.BeelistedTiles` (`HouseUtils.cs:13`):
+/// `CreateBoolSet(true, 41, 43, 44, 226, 203, 112, 25, 151, 21, 467)` — the
+/// same ten-entry veto list WITHOUT the hive 225 (`WorldGen.notTheBees`).
+const HOUSE_BEELISTED: [u16; 10] = [41, 43, 44, 226, 203, 112, 25, 151, 21, 467];
+
+/// `StructureMap.CanPlace(room, BlacklistedTiles | BeelistedTiles, 5)`
+/// (`HouseUtils.cs:272-282`, `StructureMap.cs:24-56`) — the bounds gate, the
+/// padding-5 protected-rect scan and the blacklisted tile sweep over the same
+/// padded box. `WorldGen.notTheBees` selects `BeelistedTiles` (225 allowed).
 fn house_room_can_place(
     world: &World,
     room: (i32, i32, i32, i32),
@@ -1029,11 +1060,20 @@ fn house_room_can_place(
             return false;
         }
     }
+    // `HouseUtils.cs:272-282`: `WorldGen.notTheBees ? BeelistedTiles : BlacklistedTiles`.
+    let blacklisted: &[u16] = if world
+        .seeds
+        .contains(crate::seeds::SeedFlags::NOT_THE_BEES)
+    {
+        &HOUSE_BEELISTED
+    } else {
+        &HOUSE_BLACKLISTED
+    };
     for x in bx..(bx + bw) {
         for y in by..(by + bh) {
             if world
                 .tile(x, y)
-                .is_some_and(|t| t.active() && HOUSE_BLACKLISTED.contains(&t.kind))
+                .is_some_and(|t| t.active() && blacklisted.contains(&t.kind))
             {
                 return false;
             }
@@ -2539,12 +2579,94 @@ fn place_and_stock_chest(
     true
 }
 
+/// One `HouseBuilder.PlaceChests` fallback try (`HouseBuilder.cs:740-751`):
+/// `WorldGen.AddBuriedChest(i2, num3, 0, notNearOtherChests: false,
+/// chestStyle3, trySlope: false, chestTileType3)` through the ported core —
+/// the unbounded `for (k = j; k < maxTilesY - 10; k++)` `SolidTile` down-scan
+/// with its per-row vetoes (anyShimmer, active 231, 5×5 boulder/26/237,
+/// `WorldGen.cs:36305-36379`), the style/kind dispatch and
+/// `PlaceChest(i - 1, num7 - 1)` (`:36622`), then the stocking hook.
+#[allow(clippy::too_many_arguments)]
+fn fallback_buried_chest(
+    world: &mut World,
+    gv: &mut super::pipeline::GenVars,
+    flags: super::buried_chest::ChestSeedFlags,
+    cx: i32,
+    cy: i32,
+    chest_kind: u16,
+    style: i32,
+    mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
+    rng: &mut super::Rng,
+) -> bool {
+    let world_surface = world.world_surface;
+    let rock_layer = world.rock_layer;
+    let hive_high = gv.desert_hive_high;
+    let hive_low = gv.desert_hive_low;
+    let Some(place) = super::buried_chest::add_buried_chest(
+        world,
+        cx,
+        cy,
+        0,
+        false,
+        style,
+        false,
+        chest_kind,
+        world_surface,
+        rock_layer,
+        flags,
+        hive_high,
+        hive_low,
+        &mut gv.hell_chest,
+        &gv.hell_chest_item,
+        rng,
+    ) else {
+        return false;
+    };
+    super::chest_stock::stock_placed_chest(
+        world,
+        stock.as_deref_mut(),
+        rng,
+        place.x,
+        place.y,
+        style,
+        place.kind,
+        place.main_item,
+        false,
+    );
+    true
+}
+
+/// `CaveHouseBiome.Place`'s 25-tile exclusion (`CaveHouseBiome.cs:40-54`): any
+/// red wire (`Tile.wire()`, `Tile.cs:622-625`) OR any `TileID.Sets.BasicChest`
+/// {21, 467} `type` cell vetoes the site. The C#
+/// `TileID.Sets.BasicChest[Main.tile[i, j].type]` test (`CaveHouseBiome.cs:49`)
+/// reads the stored type with no `active()` gate, so an inactive
+/// chest-typed cell (hammered / actuated-inactive) vetoes too.
+fn cave_house_site_clear(world: &World, x: i32, y: i32) -> bool {
+    for dx in -25..=25i32 {
+        for dy in -25..=25i32 {
+            if world
+                .wires
+                .get(x + dx, y + dy, crate::wiring::WireColor::Red)
+                || world
+                    .tile(x + dx, y + dy)
+                    .is_some_and(|t| t.kind == 21 || t.kind == 467)
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// `CaveHouseBiome.Place` (`CaveHouseBiome.cs:34-63`) + `HouseUtils`
 /// (`HouseUtils.cs:15-38`) — the per-origin half of the underground houses:
 /// the `InWorld`/25-tile gates, the room gates and the builder's `Place`
 /// chain up to the tool/paint tail. [`pass_cave_houses`] owns the pass head
-/// (the four config counts, the y bands and the retry budgets). Returns the
-/// C# bool.
+/// (the four config counts, the y bands and the retry budgets). `gv` carries
+/// the shared structure map + the `GenVars` fields the chest core reads
+/// (`desert_hive_high/low`, `hellChest`/`hellChestItem`); `flags` are the
+/// pass's resolved `ChestSeedFlags`. Returns the C# bool.
 ///
 /// Ported: `FindRoom`/`FindRoom_BigAbandonedHouses` (`:118-210`),
 /// `CreateRooms`/`CreateRooms_BigAbandonedHouses` (`:59-116`),
@@ -2560,12 +2682,14 @@ fn place_and_stock_chest(
 /// `PlaceBiomeSpecificTool`, `PaintSeedHouses`, Wood's rainbowify) and the
 /// seven `*HouseBuilder.AgeRoom` implementations. The depth clamp rides the
 /// y band in [`pass_cave_houses`]. The sword item drop is the follow-up.
+#[allow(clippy::too_many_arguments)]
 fn place_cave_house(
     world: &mut World,
     x: i32,
     y: i32,
     rng: &mut super::Rng,
-    protected: &mut Vec<(i32, i32, i32, i32)>,
+    gv: &mut super::pipeline::GenVars,
+    flags: super::buried_chest::ChestSeedFlags,
     chances: HouseChestChances,
     mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
     ctx: &mut HouseContext,
@@ -2574,21 +2698,10 @@ fn place_cave_house(
     if x < 30 || x >= world.width - 30 || y < 30 || y >= world.height - 30 {
         return false;
     }
-    // `CaveHouseBiome.cs:40-54`: the 25-tile exclusion. Any `Tile.wire()`
-    // (the red channel, `Tile.cs:622-625`) OR a `TileID.Sets.BasicChest`
-    // {21, 467} cell vetoes the site.
-    for dx in -25..=25i32 {
-        for dy in -25..=25i32 {
-            if world
-                .wires
-                .get(x + dx, y + dy, crate::wiring::WireColor::Red)
-                || world
-                    .tile(x + dx, y + dy)
-                    .is_some_and(|t| t.active() && (t.kind == 21 || t.kind == 467))
-            {
-                return false;
-            }
-        }
+    // `CaveHouseBiome.cs:40-54`: the 25-tile exclusion (red wire OR any
+    // `TileID.Sets.BasicChest` type, inactive included).
+    if !cave_house_site_clear(world, x, y) {
+        return false;
     }
     // `HouseUtils.cs:88`: `CreateRooms` reads `GenerateBiggerAbandonedHouses`
     // afresh, so the `errorWorld` arm spends its own `Next(3)` here.
@@ -2652,7 +2765,7 @@ fn place_cave_house(
                 }
             }
         }
-        if !house_room_can_place(world, room, protected) {
+        if !house_room_can_place(world, room, &gv.protected_structures) {
             return false;
         }
     }
@@ -2679,7 +2792,7 @@ fn place_cave_house(
                 clear(world, px, py, mats.wall_type);
             }
         }
-        protected.push((rx - 8, ry - 8, rw + 16, rh + 16));
+        gv.protected_structures.push((rx - 8, ry - 8, rw + 16, rh + 16));
     }
     // `HouseBuilder.cs:397-402`: the Place chain between PlaceEmptyRooms and
     // AgeRoom, in C# order — PlaceStairs, PlaceDoors, PlacePlatforms,
@@ -2811,6 +2924,12 @@ fn place_cave_house(
         }
     }
     if !placed {
+        // `HouseBuilder.cs:740-751`: the ±30 / 1000-try sweep around the first
+        // room — a direct `WorldGen.AddBuriedChest(i2, num3, 0,
+        // notNearOtherChests: false, chestStyle3, trySlope: false,
+        // chestTileType3)` per try, routed through the ported core (the
+        // unbounded `SolidTile` scan + per-row vetoes, the style/kind
+        // dispatch and `PlaceChest(i - 1, num7 - 1)`).
         for _ in 0..1000 {
             let cx = rng.range(rooms[0].0 - 30, rooms[0].0 + 30);
             let cy = rng.range(rooms[0].1 - 30, rooms[0].1 + 30);
@@ -2820,14 +2939,18 @@ fn place_cave_house(
                 mats.chest_style,
                 mats.uses_containers2,
             );
-            if let Some(fy) = find_down_solid(world, cx, cy, 200) {
-                // `HouseBuilder.cs:747`: `AddBuriedChest(cx, cy)` — `fy` is
-                // its `num7`, so `PlaceChest(i - 1, num7 - 1)`'s bottom row is
-                // `fy - 1`.
-                if place_and_stock_chest(world, cx - 1, fy - 1, chest_kind, style, &mut stock, rng)
-                {
-                    break;
-                }
+            if fallback_buried_chest(
+                world,
+                gv,
+                flags,
+                cx,
+                cy,
+                chest_kind,
+                style,
+                stock.as_deref_mut(),
+                rng,
+            ) {
+                break;
             }
         }
     }
@@ -3119,7 +3242,8 @@ pub(crate) fn pass_cave_houses(
             x,
             y,
             rng,
-            &mut gv.protected_structures,
+            gv,
+            flags,
             chances,
             stock.as_deref_mut(),
             &mut ctx,
@@ -3156,7 +3280,8 @@ pub(crate) fn pass_cave_houses(
                     x,
                     y,
                     rng,
-                    &mut gv.protected_structures,
+                    gv,
+                    flags,
                     chances,
                     stock.as_deref_mut(),
                     &mut ctx,
@@ -4612,9 +4737,9 @@ fn set_tile_clear(world: &mut World, x: i32, y: i32, kind: u16) {
 
 /// `WorldUtils.ClearTile` (`WorldUtils.cs:53-63` → `Tile.ClearTile`,
 /// `Tile.cs:123-128`): slope/half-brick cleared, active + inactive off —
-/// the kind, wall, frames and liquid survive (unlike the micro passes'
-/// whole-tile `clear`). The `frameNeighbors` re-framing rides the deferred
-/// framing seam.
+/// the kind, wall, frames and liquid survive (the cave-house interior
+/// `clear` above rides the same `Tile.clear_tile`). The `frameNeighbors`
+/// re-framing rides the deferred framing seam.
 pub(crate) fn clear_tile_keep(world: &mut World, x: i32, y: i32) {
     let Some(t) = world.tile_mut(x, y) else {
         return;
@@ -8501,5 +8626,267 @@ mod tests {
         let mut rng3 = Rng::from_seed(7);
         assert!(place_honey_patch(&mut w3, 100, 100, &mut protected3, &mut rng3));
         assert_eq!(protected3.len(), 1);
+    }
+
+    /// c3293: `HouseBuilder.PlaceEmptyRooms`'s interior chain (`HouseBuilder.cs:417`)
+    /// is `Actions.ClearTile` → `Tile.ClearTile` (`Tile.cs:123-128`: slope and
+    /// half-brick cleared, active/inActive off) followed by
+    /// `Actions.PlaceWall(WallType)` (`Actions.cs:524-549`): the stale kind,
+    /// frames, paint, wall frames and liquid survive (not a whole-tile reset).
+    #[test]
+    fn the_house_clear_keeps_the_tile_clear_tile_survivors() {
+        let mut w = World::new("ch".into(), 40, 40);
+        let i = w.index(20, 20);
+        let t = &mut w.tiles[i];
+        t.kind = 53;
+        t.wall = 2;
+        t.frame_x = 18;
+        t.frame_y = 36;
+        t.set_paint(5);
+        t.set_slope(3);
+        t.set_wall_frame(4, 2);
+        t.liquid = 128;
+        t.set_liquid_kind(crate::tile::LiquidKind::Lava);
+        t.flags |= FLAG_ACTIVE
+            | crate::tile::FLAG_INACTIVE
+            | crate::tile::FLAG_HALF_BRICK
+            | crate::tile::FLAG_ACTUATOR;
+        clear(&mut w, 20, 20, 27);
+        let t = &w.tiles[i];
+        assert_eq!(t.wall, 27, "PlaceWall writes the interior wall");
+        assert_eq!(t.kind, 53, "the stale kind survives ClearTile");
+        assert_eq!((t.frame_x, t.frame_y), (18, 36), "the frames survive");
+        assert_eq!(t.paint(), 5, "the block paint survives");
+        assert_eq!(t.slope(), 0, "ClearSlope zeroes the slope");
+        assert!(!t.half_brick(), "ClearSlope clears the half-brick");
+        assert!(!t.active() && !t.inactive(), "ClearTile clears active/inActive");
+        assert!(t.actuator(), "the actuator bit survives");
+        assert_eq!(t.liquid, 128, "the liquid survives ClearTile");
+        assert_eq!(
+            t.liquid_kind(),
+            crate::tile::LiquidKind::Lava,
+            "the liquid kind survives"
+        );
+        assert_eq!(t.wall_frame, 4 | (2 << 4), "wall frames survive until the framer");
+    }
+
+    /// c3294: `put()` mirrors `Actions.SetTileKeepWall` (`Actions.cs:287-307`):
+    /// `Tile.Clear(~(Wiring | Actuator))` (`Tile.cs:744-790`) clears the
+    /// half-brick, the Glow coating (`fullbrightBlock`), the block paint, the
+    /// liquid kind and the wall frames, restoring wall + frames only when the
+    /// saved wall is non-zero; the actuator/inActive bits survive.
+    #[test]
+    fn the_house_put_clears_half_brick_fullbright_and_zero_wall_frames() {
+        let mut w = World::new("ch".into(), 40, 40);
+        // A stale wall-0 cell carrying every bit Clear resets.
+        let i = w.index(20, 20);
+        let t = &mut w.tiles[i];
+        t.kind = 53;
+        t.frame_x = 18;
+        t.frame_y = 36;
+        t.set_paint(5);
+        t.set_slope(2);
+        t.set_wall_frame(4, 2);
+        t.liquid = 100;
+        t.set_liquid_kind(crate::tile::LiquidKind::Lava);
+        t.flags |= FLAG_ACTIVE
+            | crate::tile::FLAG_HALF_BRICK
+            | crate::tile::FLAG_FULLBRIGHT
+            | crate::tile::FLAG_ACTUATOR
+            | FLAG_INACTIVE;
+        put(&mut w, 20, 20, 30);
+        let t = &w.tiles[i];
+        assert!(t.active() && t.kind == 30, "SetTileKeepWall writes the kind active");
+        assert!(!t.half_brick(), "Clear(Slope) clears the half-brick");
+        assert_eq!(t.slope(), 0);
+        assert_eq!(t.paint(), 0, "Clear(TilePaint) clears the block paint");
+        assert!(
+            !t.fullbright_block(),
+            "Clear(TilePaint) clears the Glow coating"
+        );
+        assert_eq!((t.frame_x, t.frame_y), (0, 0), "Clear(Tile) zeroes the frames");
+        assert_eq!(t.liquid, 0);
+        assert_eq!(
+            t.liquid_kind(),
+            crate::tile::LiquidKind::Water,
+            "Clear(Liquid) clears the liquid kind"
+        );
+        assert_eq!(t.wall, 0);
+        assert_eq!(t.wall_frame, 0, "Clear(Wall) zeroes the frames when wall == 0");
+        assert!(t.actuator(), "Clear excludes Actuator (actuator)");
+        assert!(t.inactive(), "Clear excludes Actuator (inActive)");
+
+        // A saved non-zero wall: the wall and its frames are restored.
+        let j = w.index(21, 20);
+        let t = &mut w.tiles[j];
+        t.wall = 27;
+        t.set_wall_frame(4, 2);
+        t.flags |= crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT;
+        put(&mut w, 21, 20, 30);
+        let t = &w.tiles[j];
+        assert_eq!(t.wall, 27, "the wall survives");
+        assert_eq!(t.wall_frame, 4 | (2 << 4), "the wall frames are restored");
+        assert!(!t.half_brick() && !t.fullbright_block());
+    }
+
+    /// c3295: `GetRoomSolidPrecentage` counts `Modifiers.IsSolid`
+    /// (`HouseUtils.cs:216`) = `active && WorldGen.SolidOrSlopedTile`
+    /// (`Modifiers.cs:551-561`, `WorldGen.cs:70745-70770`): a solid-top kind
+    /// (19) and an actuated-inactive tile are NOT solid; a sloped solid tile
+    /// IS.
+    #[test]
+    fn the_room_solid_percentage_uses_solid_or_sloped() {
+        let mut w = World::new("rs".into(), 60, 60);
+        let room = (20, 20, 10, 10); // 100 cells
+        for x in 20..25 {
+            for y in 20..22 {
+                let i = w.index(x, y);
+                w.tiles[i].kind = 1;
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        // Platform 19: tileSolid AND tileSolidTop -> not SolidOrSlopedTile.
+        let i = w.index(26, 20);
+        w.tiles[i].kind = 19;
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        // Actuated-inactive stone: not SolidOrSlopedTile.
+        let i = w.index(27, 20);
+        w.tiles[i].kind = 1;
+        w.tiles[i].flags |= FLAG_ACTIVE | crate::tile::FLAG_INACTIVE;
+        // A sloped solid stone IS solid (`SolidOrSlopedTile` ignores slope).
+        let i = w.index(28, 20);
+        w.tiles[i].kind = 1;
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        w.tiles[i].set_slope(1);
+        assert_eq!(room_solid_percentage(&w, room), 11.0 / 100.0);
+    }
+
+    /// c3297: `HouseUtils.AreRoomsValid` (`HouseUtils.cs:272-282`) checks
+    /// `BeelistedTiles` (no 225) when `WorldGen.notTheBees` is set and
+    /// `BlacklistedTiles` (225 vetoes) otherwise.
+    #[test]
+    fn the_house_can_place_uses_beelisted_tiles_under_not_the_bees() {
+        let mut w = World::new("hb".into(), 80, 80);
+        let i = w.index(40, 40);
+        w.tiles[i].kind = 225;
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        let room = (30, 30, 15, 8);
+        assert!(
+            !house_room_can_place(&w, room, &[]),
+            "225 vetoes in a classic world"
+        );
+        w.seeds.insert(crate::seeds::SeedFlags::NOT_THE_BEES);
+        assert!(
+            house_room_can_place(&w, room, &[]),
+            "BeelistedTiles allows the hive 225"
+        );
+        // A shared blacklisted entry still vetoes under notTheBees.
+        let j = w.index(41, 40);
+        w.tiles[j].kind = 21;
+        w.tiles[j].flags |= FLAG_ACTIVE;
+        assert!(!house_room_can_place(&w, room, &[]), "21 stays blacklisted");
+    }
+
+    /// c3299: `CaveHouseBiome.cs:49` tests `TileID.Sets.BasicChest[type]`
+    /// unconditionally — an INACTIVE chest-typed cell (hammered / actuated)
+    /// vetoes the 25-tile exclusion in C# (the old port required `active()`).
+    #[test]
+    fn the_cave_house_site_exclusion_vetoes_inactive_chest_types() {
+        let mut w = World::new("cs".into(), 200, 200);
+        assert!(cave_house_site_clear(&w, 100, 100));
+        let i = w.index(120, 80); // inside the ±25 box, inactive
+        w.tiles[i].kind = 21;
+        assert!(
+            !cave_house_site_clear(&w, 100, 100),
+            "inactive chest type 21 vetoes"
+        );
+        w.tiles[i].kind = 467;
+        assert!(
+            !cave_house_site_clear(&w, 100, 100),
+            "inactive chest type 467 vetoes"
+        );
+        w.tiles[i].kind = 0;
+        assert!(cave_house_site_clear(&w, 100, 100), "type 0 passes");
+        // Outside the ±25 box the same type does not veto.
+        let j = w.index(126, 100);
+        w.tiles[j].kind = 21;
+        assert!(cave_house_site_clear(&w, 100, 100));
+    }
+
+    /// c3304: the `HouseBuilder.PlaceChests` fallback (`HouseBuilder.cs:740-751`)
+    /// calls `WorldGen.AddBuriedChest` directly: the unbounded `SolidTile` scan
+    /// (`WorldGen.cs:36305`), the per-row shimmer/231/5×5-boulder vetoes
+    /// (`:36322-36329`, `:36365-36375`) and `PlaceChest(i - 1, num7 - 1)`
+    /// (`:36622`).
+    #[test]
+    fn the_house_fallback_chest_routes_through_add_buried_chest() {
+        fn make_world() -> World {
+            // 700 tall: the floor at 300 sits above `height - 205` (the hell
+            // arm boundary) and 260 rows below the origin `cy = 40`.
+            let mut w = World::new("fc".into(), 400, 700);
+            for x in 195..=205 {
+                let i = w.index(x, 300);
+                w.tiles[i].kind = 1;
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+            w.world_surface = 50.0;
+            w.rock_layer = 200.0;
+            w
+        }
+        let flags = super::super::buried_chest::ChestSeedFlags::default();
+        let mut gv = cave_gv();
+        // A floor 260 rows below the origin: beyond the old `Down(200)` cap.
+        let mut w = make_world();
+        let mut rng = Rng(5);
+        assert!(fallback_buried_chest(
+            &mut w, &mut gv, flags, 200, 40, 21, 1, None, &mut rng
+        ));
+        // C# `PlaceChest(i - 1, num7 - 1)` = bottom row 299 -> top-left 298.
+        for (x, y, fx, fy) in [
+            (199, 298, 36, 0),
+            (200, 298, 54, 0),
+            (199, 299, 36, 18),
+            (200, 299, 54, 18),
+        ] {
+            let t = w.tile(x, y).expect("chest cell");
+            assert!(t.active() && t.kind == 21, "chest cell ({x},{y})");
+            assert_eq!((t.frame_x, t.frame_y), (fx, fy), "style-1 frame");
+        }
+
+        // `WorldGen.cs:36326-36329`: an active tile 231 on the scan row aborts.
+        let mut w231 = make_world();
+        let i = w231.index(200, 100);
+        w231.tiles[i].kind = 231;
+        w231.tiles[i].flags |= FLAG_ACTIVE;
+        let mut rng = Rng(5);
+        assert!(!fallback_buried_chest(
+            &mut w231, &mut gv, flags, 200, 40, 21, 1, None, &mut rng
+        ));
+        assert!(
+            !w231.tiles.iter().any(|t| t.active() && t.kind == 21),
+            "the 231 row veto aborts before placement"
+        );
+
+        // `WorldGen.cs:36322-36325`: anyShimmer on the scan row aborts.
+        let mut wsh = make_world();
+        let i = wsh.index(200, 100);
+        wsh.tiles[i].liquid = 128;
+        wsh.tiles[i].set_liquid_kind(crate::tile::LiquidKind::Shimmer);
+        let mut rng = Rng(5);
+        assert!(!fallback_buried_chest(
+            &mut wsh, &mut gv, flags, 200, 40, 21, 1, None, &mut rng
+        ));
+        assert!(!wsh.tiles.iter().any(|t| t.active() && t.kind == 21));
+
+        // `WorldGen.cs:36365-36375`: a boulder in the 5×5 box around a scan row.
+        let mut wb = make_world();
+        let i = wb.index(201, 100);
+        wb.tiles[i].kind = 138;
+        wb.tiles[i].flags |= FLAG_ACTIVE;
+        let mut rng = Rng(5);
+        assert!(!fallback_buried_chest(
+            &mut wb, &mut gv, flags, 200, 40, 21, 1, None, &mut rng
+        ));
+        assert!(!wb.tiles.iter().any(|t| t.active() && t.kind == 21));
     }
 }
