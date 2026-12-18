@@ -2036,10 +2036,12 @@ pub fn spawn_allowed_demolitionist(inventory_ids: &[u16]) -> bool {
 }
 
 /// The Painter's arrival: the vanilla `CheckForNPCsToSpawn`'s town-count
-/// rule — at least 2 OTHER town NPCs present (the wiki-standard count; the
-/// exact roll cadence rides the arrival work).
+/// rule — `num40 >= 8 && num19 < 1` (`Main.cs:67721-67724`; the ladder arm
+/// `:67875-67878` repeats it), where `num40` counts every active `townNPC`
+/// (`Main.cs:67450`/`:67608`) and `num19` counts the Painter (227). The
+/// pre-fix threshold was 2 (a misread wiki count).
 pub fn spawn_allowed_painter(town_count_excluding: usize) -> bool {
-    town_count_excluding >= 2
+    town_count_excluding >= 8
 }
 
 /// The Witch Doctor's arrival gate: the vanilla rides `NPC.downedQueenBee`
@@ -2437,6 +2439,16 @@ fn try_spawn_devourer(
     ))
 }
 
+/// `NPC.cs:1294`: `bool flag = (double)Main.windSpeedTarget < -0.45 ||
+/// (double)Main.windSpeedTarget > 0.45;` — the high-wind gate the mud
+/// water-strider arm (`:1965`) and the sand beach-striders arm (`:2039`)
+/// read. Reads `World.wind_speed_target` (`Main.windSpeedTarget`'s world
+/// mirror, `tr-core/src/world.rs:1119`; F465 report notes the live feed).
+fn wind_flag(world: &World) -> bool {
+    let wind = world.wind_speed_target as f64;
+    wind < -0.45 || wind > 0.45
+}
+
 /// `Spawner.SpawnAnNPC`'s selection ladders (`NPC.cs:4348-4870`) for the
 /// port's enemy set. The roll ORDER is vanilla — every conditional roll the
 /// source makes consumes the stream exactly where it does, including the
@@ -2521,10 +2533,14 @@ fn spawn_npc_at_raw(
         // 8, spawnTileY * 16, 388)`). The ground-table's num8 >= 4 arm (the
         // `invasion_spawn_pick` side) is the second channel.
         if ctx.invaders && ctx.invasion_type == 4 {
+            // `SpawnNPC(spawnTileX * 16 + 8, spawnTileY * 16, 388)` →
+            // `NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:81749`): the 40×30
+            // Drone's top-left is centred on the tile and raised by h.
+            let (nw, nh) = NpcKind::MartianDrone.size();
             let mut n = Npc::new(
                 NpcKind::MartianDrone,
-                x as f32 * TILE_PX + 8.0,
-                y as f32,
+                x as f32 * TILE_PX + 8.0 - nw * 0.5,
+                y as f32 - nh,
                 0,
                 0.0,
             );
@@ -2960,13 +2976,12 @@ fn spawn_npc_at_raw(
                     if rng.next_max(4) == 0 {
                         return Npc::spawn_caster(ctx.world, x, num22, NpcKind::TurtleJungle);
                     }
-                    // `:1969-1979`: `!flag && !raining` spawns `Next(1, 4)`
-                    // gold/plain water striders at `num22 * 16 - 16`. The
-                    // port's single-`Npc` return cannot place the 1..3
-                    // critters, so only the exact draw order is kept here
-                    // (recorded deviation).
-                    let flag = ctx.flags.zone_evil && !ctx.flags.infected_seed;
-                    if !flag && !ctx.world.raining {
+                    // `:1965-1979`: `!flag && !raining` (`flag` is the wind
+                    // gate, `:1294`) spawns `Next(1, 4)` gold/plain water
+                    // striders at `num22 * 16 - 16`. The port's single-`Npc`
+                    // return cannot place the 1..3 critters, so only the
+                    // exact draw order is kept here (recorded deviation).
+                    if !wind_flag(ctx.world) && !ctx.world.raining {
                         let num24 = rng.next_max(3) + 1; // `Next(1, 4)`
                         for _ in 0..num24 {
                             let _ = tr_core::loot::roll_luck(rng, ctx.luck, 400);
@@ -2977,14 +2992,15 @@ fn spawn_npc_at_raw(
                     return None;
                 }
             }
-            // `:1932-1945`: the hardmode `Next(3) > 0` Green Jellyfish (103),
-            // else the Piranha (58). The pre-fix port dropped the split.
+            // `:1983-1993` (`!flag9`): the hardmode `Next(3) > 0` Angler Fish
+            // (102), else the Piranha (58). The pre-fix port returned the
+            // Green Jellyfish (103), which belongs to the `:1997-1999` arm.
             if ctx.flags.hard_mode && rng.next_max(3) > 0 {
-                return Npc::spawn_swimmer(ctx.world, x, y / 16, NpcKind::GreenJellyfish);
+                return Npc::spawn_swimmer(ctx.world, x, y / 16, NpcKind::AnglerFish);
             }
             return Npc::spawn_swimmer(ctx.world, x, y / 16, NpcKind::Piranha);
         }
-        // The underground fish (`:1985`): `!spawnFriendly && waterTile &&
+        // The underground fish (`:1995-2004`): `!spawnFriendly && waterTile &&
         // spawnTileY > worldSurface && Next(3) == 0`; the hit splits
         // `hardMode && Next(3) > 0` → the Green Jellyfish (103), else the
         // Blue Jellyfish (63). The pre-fix port dropped the `!spawnFriendly`
@@ -2998,11 +3014,14 @@ fn spawn_npc_at_raw(
             }
             return Npc::spawn_swimmer(ctx.world, x, y / 16, NpcKind::BlueJellyfish);
         }
-        // The water critter arm (`:1996`): `Next(4) == 0 && (x outside the
-        // ocean || y > worldSurface + 50)`; then corrupt 57 / crimson 465 /
-        // the day critter ladder (`Next(3)!=0` near the surface, `Next(2)`
-        // pick 362/364) / gold 592 else 55. The pre-fix port skipped the
-        // corrupt/crimson kinds and the `Next(3)`/`Next(2)` draws.
+        // The water critter arm (`NPC.cs:2006-2092`): `waterTile &&
+        // Next(4) == 0 && (inland x || y > worldSurface + 50)`; then corrupt
+        // 57 / crimson 465, the surface critter ladder (`:2016-2080` —
+        // `Next(3) != 0` BEFORE the `Main.dayTime` term, the air-pocket scan
+        // and the 616 / 613|612 / 608 / 362|364 branches) and the
+        // `:2068-2092` fallback chain (beach 607 / `RollLuck(goldCritterChance)`
+        // 592 else 55). The pre-fix port tested dayTime before Next(3), drew
+        // only Next(2) for the ducks and never spawned the Gold Goldfish (592).
         if rng.next_max(4) == 0
             && ((x > 250 && x < ctx.world.width - 250)
                 || (y as f64 / 16.0) > ctx.world.world_surface + 50.0)
@@ -3013,17 +3032,88 @@ fn spawn_npc_at_raw(
             if ctx.flags.zone_crimson {
                 return Npc::spawn_swimmer(ctx.world, x, y / 16, NpcKind::CrimsonGoldfish);
             }
-            if (y as f64 / 16.0) < ctx.world.world_surface
-                && y / 16 > 50
-                && ctx.day_time
+            let spawn_ty = y / 16;
+            // `:2016`: the `Next(3)` draw sits BEFORE the `Main.dayTime`
+            // operand (the C# short-circuit order; a night surface water
+            // tile still consumes the draw).
+            if (spawn_ty as f64) < ctx.world.world_surface
+                && spawn_ty > 50
                 && rng.next_max(3) != 0
+                && ctx.day_time
             {
-                if rng.next_max(2) == 0 {
-                    return Npc::spawn_swimmer(ctx.world, x, y / 16, NpcKind::Duck);
+                let solid = |ty: i32| {
+                    ctx.world.tile(x, ty).is_some_and(|t| {
+                        t.active()
+                            && !t.inactive()
+                            && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                    })
+                };
+                // `:2018-2030`: the first air pocket within 50 tiles above.
+                let mut num25 = -1;
+                let mut num26 = spawn_ty - 1;
+                while num26 > spawn_ty - 50 {
+                    let no_liquid = ctx.world.tile(x, num26).is_some_and(|t| t.liquid == 0);
+                    if no_liquid && !solid(num26) && !solid(num26 + 1) && !solid(num26 + 2) {
+                        num25 = num26 + 2;
+                        break;
+                    }
+                    num26 -= 1;
                 }
-                return Npc::spawn_swimmer(ctx.world, x, y / 16, NpcKind::DuckWhite);
+                if num25 > spawn_ty {
+                    num25 = spawn_ty;
+                }
+                let (_, safe_area) = get_spawn_area(ctx);
+                let x_range = x >= safe_area.left && x < safe_area.right;
+                if num25 > 0 && !x_range {
+                    // `:2033-2036`: `Next(5)` then the grass/hallow tile pair.
+                    if rng.next_max(5) == 0 && matches!(tile_kind, 2 | 477) {
+                        return Npc::spawn_caster(ctx.world, x, num25, NpcKind::Turtle);
+                    }
+                    if tile_kind == 53 {
+                        // `:2037-2058`: the beach sand arm — `Next(2) == 0`
+                        // with the wind/rain gate, then the 1..3 striders
+                        // (`GoldWaterStrider` 613 / `WaterStrider` 612), else
+                        // the Grebe (608). The port's single-`Npc` return
+                        // cannot place the 1..3 critters, so the loop keeps
+                        // the exact draw order (`RollLuck(400)` then
+                        // `Next(-16,17)`) and spawns nothing (recorded
+                        // deviation, the `:1965-1979` precedent).
+                        if rng.next_max(2) == 0
+                            && !wind_flag(ctx.world)
+                            && !ctx.world.raining
+                        {
+                            let num27 = rng.next_max(3) + 1; // `Next(1, 4)`
+                            for _ in 0..num27 {
+                                let _ = tr_core::loot::roll_luck(rng, ctx.luck, 400);
+                                let _ = rng.next_max(33); // `Next(-16, 17)`
+                            }
+                            return None;
+                        }
+                        return Npc::spawn_caster(ctx.world, x, num25, NpcKind::Grebe);
+                    }
+                    // `:2059-2066`: the 362/364 waterfowl pick.
+                    if rng.next_max(2) == 0 {
+                        return Npc::spawn_swimmer(ctx.world, x, num25, NpcKind::Duck);
+                    }
+                    return Npc::spawn_swimmer(ctx.world, x, num25, NpcKind::DuckWhite);
+                }
+                // `:2068-2079`: the fallback chain (void pocket / xRange).
+                if tile_kind == 53 && x > 380 && x < ctx.world.width - 380 {
+                    return Npc::spawn_swimmer(ctx.world, x, spawn_ty, NpcKind::Pupfish);
+                }
+                if tr_core::loot::roll_luck(rng, ctx.luck, 400) == 0 {
+                    return Npc::spawn_swimmer(ctx.world, x, spawn_ty, NpcKind::GoldGoldfish);
+                }
+                return Npc::spawn_swimmer(ctx.world, x, spawn_ty, NpcKind::Goldfish);
             }
-            return Npc::spawn_swimmer(ctx.world, x, y / 16, NpcKind::Goldfish);
+            // `:2081-2092`: the non-critter tail.
+            if tile_kind == 53 && x > 380 && x < ctx.world.width - 380 {
+                return Npc::spawn_swimmer(ctx.world, x, spawn_ty, NpcKind::Pupfish);
+            }
+            if tr_core::loot::roll_luck(rng, ctx.luck, 400) == 0 {
+                return Npc::spawn_swimmer(ctx.world, x, spawn_ty, NpcKind::GoldGoldfish);
+            }
+            return Npc::spawn_swimmer(ctx.world, x, spawn_ty, NpcKind::Goldfish);
         }
         // The missed water rolls fall through to the dry ladder (the
         // vanilla's remaining water arms — the sand-crab/beach chains —
@@ -3070,10 +3160,12 @@ fn spawn_npc_at_raw(
             return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::BoundWizard);
         }
     }
-    // `:2102`: the bound Town Slime (685) — `downedBoss3 &&
-    // RollLuck(20) == 0` then the same water/depth gates, once per save
-    // (`unlockedSlimeOldSpawn`). The pre-fix port duplicated the Dungeon
-    // Mechanic here instead (its C# arm is the ZoneDungeon band above).
+    // `:2102-2104`: the bound Town Slime (685) — `downedBoss3 &&
+    // RollLuck(20) == 0` then `!waterTile`, the deeper-than-rock and
+    // `< maxTilesY - 210` depth gates, `!unlockedSlimeOldSpawn` and
+    // `!AnyNPCs(685)`. The pre-fix port duplicated the Dungeon Mechanic
+    // here instead (its C# arm is the ZoneDungeon band above) and dropped
+    // the unlock/roster gates.
     if ctx.flags.downed_boss3 {
         let slime_hit = tr_core::loot::roll_luck(rng, ctx.luck, 20) == 0;
         if slime_hit
@@ -3081,6 +3173,10 @@ fn spawn_npc_at_raw(
             && (y as f64 / 16.0) > ctx.world.rock_layer
             && (y as f64 / 16.0) < ctx.world.height as f64 - 210.0
             && !(water_tile_probe())
+            && !ctx.world.unlocked_slime_old_spawn
+            && !ctx
+                .moon_npc_counts
+                .contains(&NpcKind::BoundTownSlimeOld.cs_id())
         {
             return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::BoundTownSlimeOld);
         }
@@ -8649,6 +8745,14 @@ mod tests {
             let n = spawn_npc_at(&c, &mut rng, 210, 295 * 16, true, false, false)
                 .expect("the drone arm fires");
             assert_eq!(n.kind, NpcKind::MartianDrone, "seed {seed}");
+            // `SpawnNPC(x*16+8, y*16, 388)` → `NewNPC`'s `Bottom = (X, Y)`
+            // (`NPC.cs:1399`/`:81749`), not the pre-fix top-left anchor.
+            let (dw, dh) = NpcKind::MartianDrone.size();
+            assert_eq!(
+                (n.x, n.y),
+                (210.0 * TILE_PX + 8.0 - dw * 0.5, 295.0 * 16.0 - dh),
+                "seed {seed}: the Drone rides the Bottom anchor"
+            );
         }
         // The unlatched candidate: the ground ladder's kinds run (a ground
         // kind at least once across the sweep — the Drone itself can also
@@ -10227,5 +10331,252 @@ mod tests {
         let _ = mirror.next_float();
         let inner = mirror.next_range(400, 800);
         assert_eq!(roll_luck(-1.0, 400, &mut rng), mirror.next_max(inner));
+    }
+
+    // ---- F465: painter threshold / wind gate / mud + surface water arms ----
+    // ---- / bound Town Slime Old gates (`NPC.cs:1294`, `:1983-1993`,
+    // ---- `:2006-2092`, `:2102-2104`; `Main.cs:67721-67724`) ----
+
+    /// F465 c2322 — `Main.cs:67721-67724` (`num40 >= 8 && num19 < 1`;
+    /// the ladder arm `:67875-67878` repeats it): the Painter needs
+    /// eight active town NPCs, not two.
+    #[test]
+    fn the_painter_threshold_is_eight_town_npcs() {
+        for n in 0..8usize {
+            assert!(!spawn_allowed_painter(n), "{n} town NPCs still close the gate");
+        }
+        assert!(spawn_allowed_painter(8), "eight town NPCs open the gate");
+    }
+
+    /// F465 c2324 — `NPC.cs:1294`:
+    /// `bool flag = (double)Main.windSpeedTarget < -0.45 || > 0.45;`
+    #[test]
+    fn the_wind_flag_threshold_matches_the_csharp() {
+        let mut w = ground();
+        for (speed, want) in [
+            (0.0f32, false),
+            (0.45, false),
+            (-0.45, false),
+            (0.46, true),
+            (-0.46, true),
+            (0.8, true),
+            (-0.8, true),
+        ] {
+            w.wind_speed_target = speed;
+            assert_eq!(wind_flag(&w), want, "windSpeedTarget {speed}");
+        }
+    }
+
+    /// F465 c2325 — `NPC.cs:1983-1993`: the `!flag9` tail of the tile-60
+    /// mud arm is `hardMode && Next(3) > 0` → Angler Fish (102), else the
+    /// Piranha (58); the Green Jellyfish (103) belongs to `:1997-1999`.
+    #[test]
+    fn the_mud_floor_hardmode_arm_is_the_angler_fish() {
+        let w = piranha_pool();
+        let mut c = ctx(&w, 330.0 * 16.0, false);
+        c.flags.hard_mode = true;
+        let mut anglers = 0;
+        let mut piranhas = 0;
+        for seed in 1..3000u64 {
+            match outcome_at(&c, seed, 340 * 16) {
+                Some((NpcKind::AnglerFish, _)) => anglers += 1,
+                Some((NpcKind::Piranha, _)) => piranhas += 1,
+                Some((NpcKind::GreenJellyfish, _)) => {
+                    panic!("seed {seed}: the tile-60 hardmode arm must spawn 102, not 103")
+                }
+                _ => {}
+            }
+        }
+        assert!(anglers > 0, "the hardmode Next(3) > 0 arm never fired");
+        assert!(piranhas > 0, "the Piranha else arm never fired");
+    }
+
+    /// F465 c2327 — `NPC.cs:2102-2104`: the bound Town Slime Old arm needs
+    /// `!unlockedSlimeOldSpawn && !AnyNPCs(685)` in addition to the depth
+    /// gates.
+    #[test]
+    fn the_bound_old_slime_respects_the_unlock_and_roster_gates() {
+        let w = ground();
+        let mut c = ctx(&w, 100.0 * 16.0, true);
+        c.flags.downed_boss3 = true;
+        fn count(c: &SpawnContext<'_>) -> usize {
+            (1..3000u64)
+                .filter(|&seed| {
+                    let mut rng = UnifiedRandom::new(seed as i32);
+                    matches!(
+                        spawn_npc_at(c, &mut rng, 30, 100 * 16, false, false, false)
+                            .map(|n| n.kind),
+                        Some(NpcKind::BoundTownSlimeOld)
+                    )
+                })
+                .count()
+        }
+        assert!(count(&c) > 0, "the base gate still spawns the old slime");
+        let mut unlocked = w.clone();
+        unlocked.unlocked_slime_old_spawn = true;
+        let mut c_unlocked = ctx(&unlocked, 100.0 * 16.0, true);
+        c_unlocked.flags.downed_boss3 = true;
+        assert_eq!(count(&c_unlocked), 0, "unlockedSlimeOldSpawn closes the arm");
+        let roster = [NpcKind::BoundTownSlimeOld.cs_id()];
+        let mut c_alive = c;
+        c_alive.moon_npc_counts = &roster;
+        assert_eq!(count(&c_alive), 0, "AnyNPCs(685) closes the arm");
+    }
+
+    /// F465 c2326 — a surface pool world (800×700: an inland column can
+    /// sit inside `(oceanDistance, maxTilesX - oceanDistance)` = (250, 550))
+    /// with the water rows 90..99 over the `floor_kind` row 100 at columns
+    /// 395..406 (the `x = 400` spawn column).
+    fn surface_water_pool(floor_kind: u16) -> World {
+        let mut w = World::new("t".into(), 800, 700);
+        for x in 0..800 {
+            for y in 300..700 {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        w.world_surface = 310.0;
+        w.rock_layer = 320.0;
+        w.spawn_x = 400;
+        w.spawn_y = 296;
+        w.compute_column_surface();
+        for cx in 395..406 {
+            for y in 90..100 {
+                let i = w.index(cx, y);
+                w.tiles[i] = Tile::default();
+                w.tiles[i].liquid = 255;
+            }
+            let i = w.index(cx, 100);
+            w.tiles[i] = Tile::default();
+            w.tiles[i].kind = floor_kind;
+        }
+        w
+    }
+
+    /// F465 c2326 — `NPC.cs:2016-2080`: the surface water critter ladder
+    /// (`Next(3) != 0` BEFORE `dayTime`, the air-pocket scan, `Next(5)` →
+    /// 616 on tiles 2/477, else `Next(2)` → 362/364).
+    #[test]
+    fn the_surface_water_critter_arm_picks_turtle_and_waterfowl() {
+        let w = surface_water_pool(2);
+        let c = ctx(&w, 100.0 * 16.0, true);
+        let (mut turtles, mut ducks, mut white) = (0, 0, 0);
+        for seed in 1..3000u64 {
+            match outcome_at(&c, seed, 100 * 16) {
+                Some((NpcKind::Turtle, _)) => turtles += 1,
+                Some((NpcKind::Duck, _)) => ducks += 1,
+                Some((NpcKind::DuckWhite, _)) => white += 1,
+                _ => {}
+            }
+        }
+        assert!(turtles > 0, "the 616 Turtle arm never fired");
+        assert!(ducks > 0, "the 362 Duck arm never fired");
+        assert!(white > 0, "the 364 DuckWhite arm never fired");
+    }
+
+    /// F465 c2326 — `NPC.cs:2068-2092`: the `xRange`/void-pocket fallback
+    /// is `RollLuck(goldCritterChance = 400) == 0` → Gold Goldfish (592),
+    /// else the common Goldfish (55). The pre-fix port never spawned 592.
+    #[test]
+    fn the_surface_water_fallback_spawns_the_gold_goldfish() {
+        let w = surface_water_pool(2);
+        let mut c = ctx(&w, 100.0 * 16.0, true);
+        // Put the player over the pool column so `xRange` is true (the
+        // C# `safeArea.Contains(spawnTileX)` read) and the fallback runs.
+        c.player_center = (400.0 * TILE_PX, 100.0 * TILE_PX);
+        c.player_pos = (400.0 * TILE_PX, 100.0 * TILE_PX);
+        c.luck = 1.0; // widens the RollLuck(400) hit band
+        let (mut gold_goldfish, mut goldfish) = (0, 0);
+        for seed in 1..30000u64 {
+            match outcome_at(&c, seed, 100 * 16) {
+                Some((NpcKind::GoldGoldfish, _)) => gold_goldfish += 1,
+                Some((NpcKind::Goldfish, _)) => goldfish += 1,
+                _ => {}
+            }
+        }
+        assert!(
+            gold_goldfish > 0,
+            "the RollLuck(goldCritterChance) 592 arm never fired"
+        );
+        assert!(goldfish > 0, "the 55 else arm never fired");
+    }
+
+    /// F465 c2324 — `NPC.cs:1965-1979`: the mud water-strider draws are
+    /// gated by the wind flag (`:1294`), NOT by `zone_evil`. Same-seed
+    /// stream equality: zone_evil changes nothing; high wind skips the
+    /// `Next(1,4)`+striders draws while the returned kind is unchanged.
+    #[test]
+    fn the_mud_water_strider_draws_ride_the_wind_gate() {
+        let w = surface_water_pool(60);
+        let c_calm = ctx(&w, 100.0 * 16.0, true);
+        let mut c_evil = c_calm;
+        c_evil.flags.zone_evil = true;
+        let mut w_wind = w.clone();
+        w_wind.wind_speed_target = 0.8;
+        let c_wind = ctx(&w_wind, 100.0 * 16.0, true);
+        fn run(c: &SpawnContext<'_>, seed: u64) -> (Option<NpcKind>, UnifiedRandom) {
+            let mut rng = UnifiedRandom::new(seed as i32);
+            let kind = spawn_npc_at(c, &mut rng, 400, 100 * 16, false, false, false)
+                .map(|n| n.kind);
+            (kind, rng)
+        }
+        let mut differed = 0;
+        for seed in 1..400u64 {
+            let (k_calm, r_calm) = run(&c_calm, seed);
+            let (k_evil, r_evil) = run(&c_evil, seed);
+            let (k_wind, r_wind) = run(&c_wind, seed);
+            assert_eq!(
+                r_calm, r_evil,
+                "seed {seed}: zone_evil must not move the wind gate"
+            );
+            assert_eq!(
+                k_calm, k_evil,
+                "seed {seed}: zone_evil must not change the kind"
+            );
+            assert_eq!(
+                k_calm, k_wind,
+                "seed {seed}: the wind gate only skips draws"
+            );
+            if r_calm != r_wind {
+                differed += 1;
+            }
+        }
+        assert!(
+            differed > 20,
+            "high wind must skip the strider draws (differed {differed}/399)"
+        );
+    }
+
+    /// F465 c2324/c2326 — `NPC.cs:2037-2058`: the tile-53 beach arm's
+    /// `Next(2) == 0 && !flag && !raining` gate reads the wind flag; with
+    /// high wind the strider branch is skipped and the Grebe (608) lands.
+    #[test]
+    fn the_sand_critter_arm_uses_the_wind_gate() {
+        let w = surface_water_pool(53);
+        let c_calm = ctx(&w, 100.0 * 16.0, true);
+        let mut w_wind = w.clone();
+        w_wind.wind_speed_target = 0.8;
+        let c_wind = ctx(&w_wind, 100.0 * 16.0, true);
+        let mut flips = 0;
+        let mut grebes = 0;
+        for seed in 1..3000u64 {
+            let calm = outcome_at(&c_calm, seed, 100 * 16).map(|(k, _)| k);
+            let wind = outcome_at(&c_wind, seed, 100 * 16).map(|(k, _)| k);
+            if wind == Some(NpcKind::Grebe) {
+                grebes += 1;
+            }
+            if calm.is_none() && wind == Some(NpcKind::Grebe) {
+                flips += 1;
+            }
+            if let Some(k) = calm {
+                assert_eq!(Some(k), wind, "seed {seed}");
+            }
+        }
+        assert!(grebes > 0, "the tile-53 Grebe arm never fired");
+        assert!(flips > 20, "high wind skipped the striders (flips {flips})");
     }
 }
