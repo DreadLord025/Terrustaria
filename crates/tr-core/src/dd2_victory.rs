@@ -116,16 +116,19 @@ pub fn victory_scene<'a>(crystal: Option<usize>, portals: &'a [usize]) -> Victor
     }
 }
 
-/// `DD2Event.IsStandActive` (`:1765-1777`) — the click lands near a live
+/// `DD2Event.IsStandActive` (`:1767-1779`) — the click lands near a live
 /// Eternia Crystal: `nPC.Bottom.Distance(target) < 36f` with
-/// `target = (x*16+8, y*16+8)`. Squared-compare keeps the f32 maths exact
-/// (`36f * 36f = 1296`); the C# returns on the FIRST active 548.
+/// `target = (x*16+8, y*16+8)`. `Vector2.Distance` is the f32
+/// `(float)Math.Sqrt(dx*dx + dy*dy)`, so the sqrt stays in the compare
+/// (c2973: the squared compare disagreed at the f32 sum
+/// `1295.9998779296875`, whose f32 sqrt rounds to `36.0`); the C# returns
+/// on the FIRST active 548.
 pub fn is_stand_active(stand_bottom: (f32, f32), click_tile: (i32, i32)) -> bool {
     let tx = (click_tile.0 * 16 + 8) as f32;
     let ty = (click_tile.1 * 16 + 8) as f32;
     let dx = stand_bottom.0 - tx;
     let dy = stand_bottom.1 - ty;
-    dx * dx + dy * dy < 36.0 * 36.0
+    (dx * dx + dy * dy).sqrt() < 36.0
 }
 
 /// `DD2Event.AttemptToSkipWaitTime` (`:1795-1801`) — the wave-break skip:
@@ -346,6 +349,16 @@ mod tests {
             "strict <"
         );
         assert!(!is_stand_active((168.0 + 30.0, 168.0 + 30.0), (10, 10)));
+        // c2973: `nPC.Bottom.Distance(target) < 36f` is the f32 sqrt of the
+        // f32 sum (`DD2Event.cs:1775`). At the largest f32 below 36^2
+        // (sum = 1295.9998779296875) the f32 sqrt rounds to 36.0, so the
+        // C# returns false where `sum < 1296` returned true. Target for
+        // tile (-1, -1) = (-8, -8): dx = 24, dy = 26.8328133 (f32 sum
+        // 1295.9998779296875, f32 sqrt 36.0).
+        assert!(
+            !is_stand_active((16.0, 18.8328133), (-1, -1)),
+            "the f32 sqrt boundary agrees with Distance"
+        );
     }
 
     // --- crystal budget --------------------------------------------------
