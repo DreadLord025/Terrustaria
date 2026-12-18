@@ -539,21 +539,31 @@ pub fn update_life_regen(
     // drain lanes (`:19418-19419`): a dead player still runs the fast /
     // starving / generic chunk loops, whose `statLife <= 0` arm fires `KillMe`
     // on every chunk (`:19425-19439`, `:19456-19459`, `:19468-19490`). The
-    // port keeps its one-death-per-tick deviation (the first hp ≤ 0 crossing
-    // returns the lane reason and clamps hp to 0) but no longer skips the
-    // drain itself (c2056).
+    // port keeps its one-death-per-tick DELIBERATE DEVIATION (docs/ANALYSIS.md,
+    // Phase 4: the first hp ≤ 0 crossing returns the lane reason and clamps
+    // hp to 0, while the C# `while` loops have no break and keep chunking
+    // with `statLife` negative), but no longer skips the drain itself (c2056).
     // The fast drain lane (`:19419-19442`): burned || suffocating ||
     // (tongued && expert) — −600 counter chunks of 5 dmg, then an early
-    // return that keeps the generic lane out of this tick. Death resolves
+    // return that keeps the generic lane out of this tick. C#
+    // (`Player.cs:19421-19440`):
+    //   while (lifeRegenCount <= -600) {
+    //       lifeRegenCount += 600;
+    //       HurtLifeRegen(5);
+    //       if (statLife <= 0 && whoAmI == Main.myPlayer) { ... KillMe(...); }
+    //   }
+    // — no break: a deep counter keeps chunking and calls `KillMe` on every
+    // chunk with `statLife` driven negative (−2, −7, ...). Death resolves
     // `KillMe(ByOther(dot_death_fast))` (`:19425-19439`).
     if in_.dot_fast_lane {
         while state.life_regen_count <= -FAST_LANE_CHUNK {
             state.life_regen_count += FAST_LANE_CHUNK;
             *life -= 5; // `HurtLifeRegen(5)` (`:19424`) — no iframes.
             if *life <= 0 {
-                // Deviation: the C# loop keeps chunking a dead player; the
-                // port stops at the first hp ≤ 0 crossing — one death per
-                // tick (docs/ANALYSIS.md, Phase 4).
+                // DELIBERATE DEVIATION from `Player.cs:19421-19440`: the C#
+                // loop keeps chunking a dead player; the port stops at the
+                // first hp ≤ 0 crossing — one death per tick
+                // (docs/ANALYSIS.md, Phase 4).
                 *life = 0;
                 return Some(in_.dot_death_fast);
             }
@@ -578,7 +588,11 @@ pub fn update_life_regen(
             state.life_regen_count += num13;
             *life -= dmg; // `HurtLifeRegen(dmg)` (`:19455`)
             if *life <= 0 {
-                // Deviation: see the fast lane — one death per tick.
+                // DELIBERATE DEVIATION from `Player.cs:19452-19460`: the C#
+                // `while (lifeRegenCount <= -num13)` has no break and keeps
+                // calling `KillMe(ByOther(18), 10, 0)` on every chunk with
+                // `statLife` negative; the port clamps to 0 and returns one
+                // reason per tick (docs/ANALYSIS.md, Phase 4).
                 *life = 0;
                 return Some(DotDeath::Starved);
             }
@@ -593,7 +607,11 @@ pub fn update_life_regen(
         state.life_regen_count += LIFE_CHUNK * num11;
         *life -= num11;
         if *life <= 0 {
-            // Deviation: see the fast lane — stop at the first kill.
+            // DELIBERATE DEVIATION from `Player.cs:19463-19490`: the C#
+            // `while (lifeRegenCount <= -120)` has no break and keeps
+            // chunking (`HurtLifeRegen(num14)`) with `statLife` negative; the
+            // port clamps to 0 and returns one reason per tick
+            // (docs/ANALYSIS.md, Phase 4).
             *life = 0;
             return Some(in_.dot_death_generic);
         }
@@ -1142,6 +1160,8 @@ mod tests {
         let mut life = 3;
         let death = update_life_regen(&mut st, &in_, &mut life);
         assert_eq!(death, Some(DotDeath::Starved));
+        // Deviation: C# `:19452-19460` leaves statLife at −1 (3 − 4) before
+        // the loop exits; the port clamps it to 0 (docs/ANALYSIS.md, Phase 4).
         assert_eq!(life, 0);
         // `DeathText.Starved_1..3` (`Lang.cs:1142`).
         let (key, variants) = crate::death::death_text_key(DotDeath::Starved);
@@ -1634,9 +1654,10 @@ mod tests {
 
     #[test]
     fn counter_minus_2000_yields_several_chunks_and_one_reason() {
-        // DW-1.4 (dirty) — Player.cs:19421/19463: a deeply negative counter
-        // chunks repeatedly in one tick; at most one death reason comes out.
-        // Generic: −2000 on the counter → four capped 4-hp chunks.
+        // c2057 — `Player.cs:19421/19463`: a deeply negative counter chunks
+        // repeatedly in one tick; at most one death reason comes out.
+        // Generic lane (`:19463-19490`): −2000 on the counter → four capped
+        // 4-hp chunks (hp 100 → 84, counter −2000 + 480×4 = −80).
         let mut st = RegenState::default();
         let mut hp = 100;
         let mut in_ = inputs(400, 20);
@@ -1645,16 +1666,19 @@ mod tests {
         assert_eq!(hp, 84); // 4 × 4 hp
         assert_eq!(st.life_regen_count, -80); // −2000 + 480×4
         assert_eq!(death, None);
-        // Fast lane killing mid-way: hp 12 → chunks 7 / 2 / dead — the loop
-        // stops at the kill and returns exactly one reason.
+        // Fast lane killing mid-way (`:19421-19440`): −2000 → three 600
+        // chunks to −200; hp 12 → 7 → 2 → −3. C# leaves statLife at −3 and
+        // calls KillMe on the third chunk; the port clamps hp to 0 —
+        // DELIBERATE DEVIATION (docs/ANALYSIS.md, Phase 4) — and returns
+        // exactly one reason.
         let mut st2 = RegenState::default();
         let mut hp2 = 12;
         in_.dot_fast_lane = true;
         in_.dot_death_fast = DotDeath::Suffocation;
         let death2 = update_life_regen(&mut st2, &in_, &mut hp2);
-        assert_eq!(hp2, 0);
+        assert_eq!(hp2, 0, "deviation: C# statLife is −3 here");
         assert_eq!(death2, Some(DotDeath::Suffocation));
-        assert_eq!(st2.life_regen_count, -200); // three 600-chunks, then stop
+        assert_eq!(st2.life_regen_count, -200); // three 600-chunks
     }
 
     #[test]
@@ -1674,7 +1698,9 @@ mod tests {
         in_.dot_fast_lane = true;
         let death = update_life_regen(&mut st, &in_, &mut hp);
         assert_eq!(death, Some(DotDeath::Burned)); // `ByOther(8)` `:19437`
-        assert_eq!(hp, 0); // HurtLifeRegen(5) then the clamp (`:19424-19425`)
+        // Deviation (c2057): C# `:19424-19425` leaves statLife at −5 after
+        // the first chunk and keeps chunking; the port clamps hp to 0.
+        assert_eq!(hp, 0);
         assert_eq!(st.life_regen_count, -1400); // −2000 + 600
         // The generic lane has no early exit either (`:19463-19491`): −120 at
         // hp 0 drains the chunk and returns the generic reason.
@@ -1685,13 +1711,22 @@ mod tests {
         let mut hp2 = 0;
         let death2 = update_life_regen(&mut st2, &inputs(400, 20), &mut hp2);
         assert_eq!(death2, Some(DotDeath::Burned));
-        assert_eq!(hp2, 0);
+        assert_eq!(hp2, 0, "deviation: C# statLife is −1 here");
         assert_eq!(st2.life_regen_count, 0);
     }
 
+    /// c2057 — DELIBERATE DEVIATION (docs/ANALYSIS.md, Phase 4), NOT a C#
+    /// match: the C# drain loops have NO break (`Player.cs:19421-19440`
+    /// `while (lifeRegenCount <= -600)`, `:19452-19460`, `:19463-19490`),
+    /// so a deep counter keeps chunking and calls `KillMe` on every chunk
+    /// with `statLife` driven negative (−1300 → −700 → −100, statLife −7).
+    /// The port stops the loop at the first hp ≤ 0 crossing, clamps hp to 0
+    /// and returns one reason per tick. These witnesses pin the port's
+    /// documented deviation; they are not evidence of C# parity.
     #[test]
-    fn no_second_chunk_after_death() {
-        // Plan dirty — hp ≤ 0 mid-loop: no further chunk after the kill.
+    fn dot_chunk_loop_stops_at_first_kill_deviation() {
+        // Generic lane (`:19463-19490`): hp 1 dies on the single −120
+        // chunk (count → 0); hp clamps to 0.
         let mut st = RegenState {
             life_regen_count: -120,
             ..Default::default()
@@ -1699,10 +1734,12 @@ mod tests {
         let mut hp = 1;
         let death = update_life_regen(&mut st, &inputs(400, 20), &mut hp);
         assert_eq!(death, Some(DotDeath::Burned)); // the default generic reason
-        assert_eq!(hp, 0);
+        assert_eq!(hp, 0, "1 hp − 1 = 0 (the C# also leaves 0 here)");
         assert_eq!(st.life_regen_count, 0); // the killing chunk already added 120
-                                            // The stop is visible with a deeper counter: one 600-chunk kills hp 3
-                                            // and the loop quits with the remainder in the counter.
+        // The stop is visible with a deeper counter (`:19421-19440`): C#
+        // runs −1300 → −700 → −100 and leaves hp at −7 with two KillMe
+        // calls; the port quits after the first 600-chunk with the
+        // remainder −700 in the counter and hp clamped to 0.
         let mut st2 = RegenState {
             life_regen_count: -1300,
             ..Default::default()
@@ -1712,8 +1749,8 @@ mod tests {
         in2.dot_fast_lane = true;
         let death2 = update_life_regen(&mut st2, &in2, &mut hp2);
         assert_eq!(death2, Some(DotDeath::Burned));
-        assert_eq!(hp2, 0);
-        assert_eq!(st2.life_regen_count, -700); // one chunk, then stop
+        assert_eq!(hp2, 0, "deviation: C# statLife is −7 here");
+        assert_eq!(st2.life_regen_count, -700, "one chunk, then the port stops (C#: −100)");
     }
 
     /// W4-g89i — the Aegis Crystal's permanent +0.2 lifeRegenTime

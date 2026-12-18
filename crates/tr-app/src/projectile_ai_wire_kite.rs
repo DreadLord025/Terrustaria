@@ -1,12 +1,12 @@
 //! W4-d13 — `AI()`'s `else if (this.aiStyle == 125)` arm
-//! (`Projectile.cs:35697-35833`): the Wire Kite (651, the Grand Design's
+//! (`Projectile.cs:36291-36427`): the Wire Kite (651, the Grand Design's
 //! channel projectile — `ProjectileID.WireKite`, `ProjectileID.cs:1856`;
 //! the item 3611's `projectile: Some(651)` row). The `SetDefaults` row is
 //! `:6990-7000` (10x10, friendly, ignoreWater, tileCollide false,
 //! penetrate -1, drawLayer 5 — a draw-side field with no pool consumer).
 //!
 //! **RNG census: ZERO draws.** The arm reads no `Main.rand` anywhere; the
-//! two L-shaped tile scans (`:35746-35823`) are NO-OPS in the source — the
+//! two L-shaped tile scans (`:36340-36417`) are NO-OPS in the source — the
 //! `flag69` break flag is seeded false and never set, and the loop bodies
 //! only bind an unused `Tile tile4` read behind `WorldGen.InWorld` (the
 //! decompiler kept the reads, dropped nothing observable). The port cites
@@ -14,26 +14,47 @@
 //!
 //! Deviations (the standing pool precedents, ANALYSIS): `gravDir` folds to
 //! 1 (no flipped gravity in the port — the bow-launch precedent), so the
-//! `:35727-35730` mouse-Y flip never fires; `player.mouseInterface = true`
-//! (`:35713`) has no port field — the use-input gates fold it (the
+//! `:36321-36324` mouse-Y flip never fires; `player.mouseInterface = true`
+//! (`:36307`) has no port field — the use-input gates fold it (the
 //! S1-P-i09 `use_input_live` precedent); `Main.blockMouse = true`
-//! (`:35714`) rides the pool's `take_block_mouse` drain; the
-//! `SetDummyItemTime(2)` tail (`:35831`) rides `take_kite_hold` (the
-//! `pending_spear_hold` pattern). `ChangeDir` (`:35828`) folds to the
+//! (`:36308`) rides the pool's `take_block_mouse` drain; the
+//! `SetDummyItemTime(2)` tail (`:36425`) rides `take_kite_hold` (the
+//! `pending_spear_hold` pattern). `ChangeDir` (`:36422`) folds to the
 //! facing write (the golf `PlayerWrites` precedent — the pulley arm and
 //! the composite-arm flips are unported; the `itemRotation *= -1` half is
-//! unobservable, the `:35832` zero follows it).
+//! unobservable, the `:36426` zero follows it).
 //!
-//! The `Kill()` hook's `Wiring.MassWireOperation` (`Projectile.cs:72051-
-//! 72067`, the `localAI[0] == 1` release latch this arm sets at `:35720`)
-//! is WIRED end to end: the pool's death hook queues the tile pair
+//! **c2002 owner-tail deferral** (`Projectile.cs:36419-36426`): the tail
+//! runs for EVERY owner — `Player player14 = Main.player[owner]`
+//! (`:36293`), no `myPlayer` gate — while the live dispatcher passes only
+//! the single LOCAL player (`app.player`). A foreign-owned kite therefore
+//! leaves its tail unwritten until remote player slots exist; writing the
+//! local player would corrupt the host. The local gate is the documented
+//! deferral.
+//!
+//! **c2002 MassWireOperation ordering deferral**: `Kill()` (`:36316`) is
+//! synchronous in the C#, so `Kill_Inner`'s type-651 arm (`:73330-73346`)
+//! runs `Wiring.MassWireOperation(ps, pe, master)` (`:73343`) with
+//! `master.direction == 1` (`Wiring.cs:436`) read BEFORE the arm's tail
+//! `ChangeDir(Math.Sign(player.velocity.X))` (`:36419-36423`). The port
+//! queues the op from the pool death hook (`kill_hooks_a`) and applies it
+//! in the world-sim pass tail (`world_sim/projectiles.rs`), AFTER this
+//! arm already wrote the tail facing — so `mass_wire_operation` reads the
+//! post-`ChangeDir` facing when the sign differs. Fixing needs the
+//! pre-tail facing captured in the queued op tuple (pool hook +
+//! `world_sim` drain + `wiring::mass_wire_operation` direction input):
+//! cross-file, documented deferral (F394 c2002 PARTIAL).
+//!
+//! The `Kill()` hook's `Wiring.MassWireOperation` (`Projectile.cs:73330-
+//! 73346`, the `localAI[0] == 1` release latch this arm sets at `:36312-
+//! 36315`) is WIRED end to end: the pool's death hook queues the tile pair
 //! (`drain_mass_wire_ops`) and the world-sim pass applies it AT THE DRAIN
 //! SITE (`world_sim/projectiles.rs`, `mass_wire_operation(app, ps, pe,
 //! app.wire_tool_mode, RngKey::UpdateProjectiles)` — the 58-slot stock
 //! census + the core L-walk + the ConsumeItem bill + the cut-cache drops on
 //! the CALLER's stage stream), matching the C# `else` arm; on a client
 //! (`Main.netMode == 1`) the drain sends msg 109 instead and applies
-//! nothing locally (`Projectile.cs:73330-73345`). The activation contract:
+//! nothing locally (`Projectile.cs:73337-73340`). The activation contract:
 //! the raw `WiresUI.Settings.ToolMode` (the kite does NOT strip the Actuator
 //! bit, `Wiring.cs:3241`), no cooldown gate, `drop_rng =
 //! RngKey::UpdateProjectiles`.
@@ -45,7 +66,7 @@ use crate::projectile::{Projectile, csign};
 
 /// The per-tick mouse snapshot the arm reads off `Main` (the pool cannot
 /// borrow the App): `Main.mouseRight` / `Main.mouseRightRelease`
-/// (`Projectile.cs:35710`). The release flag lags one frame in the C#
+/// (`Projectile.cs:36304`). The release flag lags one frame in the C#
 /// (`Main.cs:62458-62465` runs after Draw), so the pair's `true && true`
 /// is the PRESS tick — the world sim feeds `place_down && !place_prev_down`
 /// (the golf context's same-edge convention). `mouse_world` is the raw
@@ -79,9 +100,9 @@ pub(crate) struct WireKiteInputs {
 /// kite are gated to keep them off the host's own player.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct WireKiteTick {
-    /// `Main.blockMouse = true` (`:35714`) — the right-click release kill.
+    /// `Main.blockMouse = true` (`:36308`) - the right-click release kill.
     pub block_mouse: bool,
-    /// `player.SetDummyItemTime(2)` (`:35831`) — the per-tick item hold.
+    /// `player.SetDummyItemTime(2)` (`:36425`) - the per-tick item hold.
     pub dummy_hold: bool,
 }
 
@@ -94,7 +115,7 @@ fn kill(p: &mut Projectile) {
 }
 
 impl Projectile {
-    /// `AI()`'s aiStyle-125 arm (`Projectile.cs:35697-35833`). `whoami` is
+    /// `AI()`'s aiStyle-125 arm (`Projectile.cs:36291-36427`). `whoami` is
     /// the C# `base.whoAmI` the `heldProj` write stamps. `aim` is the raw
     /// mouse WORLD point (`Center = Main.screenPosition + mouse`,
     /// `:36320`), not a direction. A `None` player
@@ -113,25 +134,25 @@ impl Projectile {
         let Some(pl) = player else {
             return tick;
         };
-        // `:35700` — `Main.myPlayer == this.owner`: the pool only simulates
+        // `:36294` — `Main.myPlayer == this.owner`: the pool only simulates
         // local-owned slots, so the gate folds true for every simulated
         // kite; kept explicit for the owner-255 shape.
         if self.owner == local_owner {
-            // `:35702-35705` — the move cooldown ticks down.
+            // `:36296-36299` — the move cooldown ticks down.
             if self.local_ai[1] > 0.0 {
                 self.local_ai[1] -= 1.0;
             }
-            // `:35706-35709` — the noItems/CCed/dead kill.
+            // `:36300-36303` — the noItems/CCed/dead kill.
             if pl.no_items || pl.cced() || pl.dead {
                 kill(self);
             } else if mouse_right && mouse_right_release {
-                // `:35710-35715` — the right-click press kill: the
+                // `:36304-36309` — the right-click press kill: the
                 // mouseInterface write folds into the use-input gates (the
                 // module doc); blockMouse rides the tick out.
                 kill(self);
                 tick.block_mouse = true;
             } else if !pl.channel {
-                // `:35716-35723` — the channel release: the localAI[0]
+                // `:36310-36316` — the channel release: the localAI[0]
                 // latch arms the Kill hook's MassWireOperation (the
                 // wiring deferral, the module doc), then the kill.
                 if self.local_ai[0] == 0.0 {
@@ -139,9 +160,9 @@ impl Projectile {
                 }
                 kill(self);
             } else if self.local_ai[1] == 0.0 {
-                // `:35724-35744` — the mouse follow. `vector155 =
+                // `:36318-36338` - the mouse follow. `vector150 =
                 // screenPosition + (mouseX, mouseY)`; the gravDir == -1
-                // Y-flip (`:35727-35730`) folds away (gravDir = 1).
+                // Y-flip (`:36321-36324`) folds away (gravDir = 1).
                 if let Some(point) = aim {
                     let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
                     if point != center {
@@ -149,7 +170,7 @@ impl Projectile {
                         self.pos = point - Vec2::new(self.w * 0.5, self.h * 0.5);
                         self.local_ai[1] = 1.0;
                     }
-                    // `:35737-35743` — the first-move tile anchor: the
+                    // `:36331-36337` - the first-move tile anchor: the
                     // `(int)Center / 16` truncation pair, the velocity pin.
                     if self.ai[0] == 0.0 && self.ai[1] == 0.0 {
                         let center =
@@ -161,31 +182,35 @@ impl Projectile {
                     }
                 }
             }
-            // `:35745` — the velocity pin (every local tick, even a kill).
+            // `:36339` - the velocity pin (every local tick, even a kill).
             self.vel = Vec2::ZERO;
-            // `:35746-35823` — the two L-shaped tile scans are NO-OPS in
+            // `:36340-36417` - the two L-shaped tile scans are NO-OPS in
             // the source: `flag69` never sets, the bodies only bind an
             // unused tile read behind `InWorld` (the module doc's census).
             // Skipped — zero state, zero draws either way.
         }
-        // `:35825-35832` — the owner tail (runs for every owner, dead
-        // slots included — the C# has no return after the kills). It writes
-        // `Main.player[owner]`; the dispatcher always passes the LOCAL
-        // player, so a foreign-owned kite must not write the host's own
-        // player here. `PlayerNet` carries `facing` only — heldProj /
-        // itemRotation / itemTime have no peer-draw field yet, so the
-        // foreign tail is left unwritten until it lands.
+        // `:36419-36426` — the owner tail (runs for every owner, dead
+        // slots included — the C# has no return after the kills:
+        // `Player player14 = Main.player[owner]` `:36293`). It writes
+        // `Main.player[owner]`; the dispatcher supplies the LOCAL player, so
+        // a foreign-owned kite must not write the host's own player here.
+        // c2002 documented deferral: remote player slots do not exist yet
+        // (`PlayerNet` carries `facing` only — heldProj / itemRotation /
+        // itemTime have no peer-draw field), so the foreign tail stays
+        // unwritten until they land.
         if self.owner == local_owner {
-            let num937 = csign(pl.vx);
-            if num937 != 0.0 {
-                // `player.ChangeDir(num937)` — the facing write (the golf
-                // precedent; the pulley/composite halves are unported, the
-                // itemRotation flip is zeroed below anyway).
-                pl.facing = num937 as i32;
+            let num972 = csign(pl.vx);
+            if num972 != 0.0 {
+                // `player14.ChangeDir(num972)` (`:36422`; `Player.cs:42491-
+                // 42515`: early return when dir == direction, else writes
+                // `direction = dir` and flips itemRotation, which `:36426`
+                // zeroes below). The pulley/composite halves are unported
+                // (the golf precedent).
+                pl.facing = num972 as i32;
             }
             pl.held_proj = whoami as i32;
-            // `SetDummyItemTime(2)` (`Player.cs:4432-4441`) — the item
-            // timers live on the App; the hold rides the tick out.
+            // `SetDummyItemTime(2)` (`:36425`, `Player.cs:4420-4429`) — the
+            // item timers live on the App; the hold rides the tick out.
             tick.dummy_hold = true;
             pl.item_rotation = 0.0;
         }
@@ -235,7 +260,7 @@ mod w4_d13_style125_tests {
         assert!(!d.trap);
     }
 
-    /// `:35724-35744` — the first move snaps the Centre to the mouse, arms
+    /// `:36318-36338` - the first move snaps the Centre to the mouse, arms
     /// the 1-tick cooldown and latches the tile anchor; the next tick (the
     /// cooldown still up) holds position.
     #[test]
@@ -264,7 +289,7 @@ mod w4_d13_style125_tests {
         assert_eq!(p.pos, Vec2::new(195.0, 295.0), "no move on the same point");
     }
 
-    /// `:35706-35723` — the three kill gates: dead, the right-click press
+    /// `:36300-36316` - the three kill gates: dead, the right-click press
     /// (blockMouse rides out), and the channel release (the localAI[0]
     /// latch arms the Kill hook).
     #[test]
@@ -299,8 +324,8 @@ mod w4_d13_style125_tests {
         assert!(p.active, "the press edge only");
     }
 
-    /// `:35825-35829` — the velocity-sign facing write; a zero velocity
-    /// keeps the facing.
+    /// `:36419-36423` — the velocity-sign facing write (`ChangeDir`,
+    /// `Player.cs:42491-42515`); a zero velocity keeps the facing.
     #[test]
     fn w4_d13_the_tail_faces_the_owner_velocity() {
         let w = world();
@@ -314,11 +339,13 @@ mod w4_d13_style125_tests {
         assert_eq!(pl.facing, -1, "a zero velocity keeps the facing");
     }
 
-    /// `:35825-35832` — the owner tail writes `Main.player[owner]`, which the
-    /// dispatcher supplies as the LOCAL player. A foreign-owned kite on the
-    /// host must leave the host's own player untouched (the local-owned path
-    /// only; `heldProj`/`itemRotation`/`itemTime` have no `PlayerNet` peer
-    /// field yet, so the foreign tail is unwritten here).
+    /// `:36419-36426` (c2002) — `Player player14 = Main.player[owner]`
+    /// (`:36293`): the owner tail runs for EVERY owner, dead slots
+    /// included. The dispatcher supplies only the LOCAL player, so a
+    /// foreign-owned kite on the host must leave the host's own player
+    /// untouched; the remote player slot does not exist yet, so the
+    /// foreign tail is a documented deferral (heldProj / itemRotation /
+    /// itemTime have no `PlayerNet` peer field).
     #[test]
     fn w4_d13_the_tail_skips_the_local_player_for_a_foreign_owner() {
         let w = world();
@@ -336,7 +363,35 @@ mod w4_d13_style125_tests {
         assert!(!tick.dummy_hold, "no local SetDummyItemTime(2) hold");
     }
 
-    /// `Kill()`'s type-651 arm (`Projectile.cs:72051-72067`): the
+    /// `:36310-36316` + `:36419-36426` (c2002) — C#'s `Kill()` is
+    /// synchronous: `Kill_Inner`'s type-651 arm (`:73330-73346`) reads
+    /// `master.direction` (`Wiring.cs:436`) BEFORE the tail
+    /// `ChangeDir(Math.Sign(player.velocity.X))` (`:36419-36423`) runs.
+    /// The port's tail still runs on the kill tick (the C# has no return
+    /// after `Kill()`), so facing changes; the deferred MassWireOperation
+    /// drain reads that post-tail facing — the documented cross-file
+    /// ordering deferral (the queued op tuple carries no facing).
+    #[test]
+    fn w4_d13_the_kill_tick_still_runs_the_owner_tail_change_dir() {
+        let w = world();
+        let mut pl = player(&w);
+        pl.facing = 1;
+        pl.vx = -2.0;
+        pl.channel = false; // the release latch + Kill
+        let mut p = kite(Vec2::new(100.0, 100.0));
+        let tick = p.ai_wire_kite(Some(&mut pl), None, false, false, 0, 12);
+        assert!(!p.active, "the channel release kills");
+        assert_eq!(p.local_ai[0], 1.0, "the Kill hook latch");
+        assert_eq!(pl.facing, -1, "the tail ChangeDir still runs after Kill");
+        assert_eq!(pl.held_proj, 12, "heldProj = whoAmI");
+        assert_eq!(pl.item_rotation, 0.0);
+        assert!(tick.dummy_hold, "SetDummyItemTime(2) still runs");
+        // C# ORDER: `master.direction` was 1 when MassWireOperation ran
+        // (`:36316` -> `:73343`), THEN ChangeDir flipped facing to -1
+        // (`:36422`). The port's drain sees the post-tail -1 (deferral).
+    }
+
+    /// `Kill()`'s type-651 arm (`Projectile.cs:73330-73346`): the
     /// `localAI[0] == 1` release latch queues the MassWireOperation
     /// request — `ps = (ai[0], ai[1])`, `pe = Center.ToTileCoordinates()`
     /// (`(int)X >> 4`). A latch-free death queues nothing; the drain
