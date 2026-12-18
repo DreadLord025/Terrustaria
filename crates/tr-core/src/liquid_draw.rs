@@ -585,10 +585,13 @@ pub fn wave_mask(draws: &[LiquidDraw], width: usize, height: usize) -> Vec<WaveM
     out
 }
 
-/// `LiquidRenderer.HasFullWater` (`LiquidRenderer.cs:799-813`) over the
+/// `LiquidRenderer.HasFullWater` (`LiquidRenderer.cs:810-824`) over the
 /// prepared records: a cell covered by a visible NON-surface liquid record
 /// is "full water" (the background-coverage probe `Main.DrawBlack`'s
-/// `:58008` run-break reads). NOTE: the `Main.DrawBlack` pass itself
+/// `:58008` run-break reads). Shimmer (`Type == 3`) is moved to
+/// `_drawCacheForShimmer` with `IsVisible = false` left in `_drawCache`
+/// (`:596-607`), so a visible shimmer cell answers `false` here. NOTE: the
+/// `Main.DrawBlack` pass itself
 /// early-returns under `TileDrawingBase.DrawOwnBlacks` (static ctor
 /// `TileDrawingBase.cs:54` sets it true; the only writer is the dev
 /// `TimeLogger.ABTestFlag`, `TimeLogger.cs:443-453/:712`) — the port's merged
@@ -622,8 +625,13 @@ pub fn has_full_water(
     let len = width * height + 1;
     if num >= 0 && num < len {
         // `_drawCache[num].IsVisible` → `!IsSurfaceLiquid`; the sentinel
-        // index `Width*Height` (`:167`) is unwritten, i.e. invisible.
-        matches!(draws.get(num as usize), Some(d) if d.visible && !d.is_surface)
+        // index `Width*Height` (`:167`) is unwritten, i.e. invisible. The
+        // shimmer transfer clears `IsVisible` on the `_drawCache` copy
+        // (`:596-607`), so `Type == 3` never answers full water.
+        matches!(
+            draws.get(num as usize),
+            Some(d) if d.visible && !d.is_surface && d.liquid_type != 3
+        )
     } else {
         true
     }
@@ -662,7 +670,7 @@ impl LiquidAnimClock {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tile::FLAG_ACTIVE;
+    use crate::tile::{FLAG_ACTIVE, LiquidKind};
 
     fn block(x: i32, y: i32) -> World {
         let mut w = World::new("liquid-draw".into(), x + 20, y + 20);
@@ -806,9 +814,10 @@ mod tests {
         }
     }
 
-    /// W4-g47 retire — `HasFullWater` (`LiquidRenderer.cs:799-813`): a
+    /// W4-g47 retire — `HasFullWater` (`LiquidRenderer.cs:810-824`): a
     /// visible non-surface record answers true, a surface/invisible record
-    /// false, out-of-area true (the C#'s out-of-cache arm).
+    /// false, out-of-area true (the C#'s out-of-cache arm); shimmer
+    /// (`Type == 3`) is `IsVisible = false` in `_drawCache` (`:596-607`).
     #[test]
     fn has_full_water_reads_the_visible_non_surface_records() {
         let mut w = block(10, 12);
@@ -843,6 +852,31 @@ mod tests {
         // build() emits a record for every cell, so the miss cannot happen.
         let dry = build(&World::new("dry".into(), 30, 30), 2, 2, 8, 8);
         assert!(!has_full_water(&dry, 5, 5, 2, 2, 8, 8), "dry cell: not visible");
+        // Shimmer (`Type == 3`) is a visible non-surface record in `build`,
+        // but C# moves it to `_drawCacheForShimmer` and clears `IsVisible`
+        // (`LiquidRenderer.cs:596-607`), so HasFullWater answers false.
+        let mut w3 = block(10, 12);
+        for x in 0..10 {
+            set(&mut w3, x, 10, 1, 0);
+            for y in 3..10 {
+                let i = w3.index(x, y);
+                w3.tiles[i].liquid = 255;
+                w3.tiles[i].set_liquid_kind(LiquidKind::Shimmer);
+            }
+        }
+        let out3 = build(&w3, 2, 2, 8, 8);
+        let shimmer = out3
+            .iter()
+            .find(|d| d.x == 5 && d.y == 6)
+            .expect("interior shimmer record");
+        assert!(
+            shimmer.visible && !shimmer.is_surface && shimmer.liquid_type == 3,
+            "precondition: visible non-surface shimmer"
+        );
+        assert!(
+            !has_full_water(&out3, 5, 6, 2, 2, 8, 8),
+            "shimmer is not full water"
+        );
     }
 
     /// W4-g47 retire — the wind-driven animation clock

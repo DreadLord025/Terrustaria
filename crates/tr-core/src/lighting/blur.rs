@@ -21,16 +21,13 @@ const NON_VISIBLE_PADDING: i32 = 18;
 /// (`LightingEngine.cs:150-185`): an unlisted `Main.waterStyle` keeps the
 /// vector already stored in the working map, it does not reset to this one.
 ///
-/// a17-blur-01-3 deviation (cross-file, still open): C# keeps TWO `LightMap`s
-/// and swaps them on `Present` (`Utils.Swap(ref _activeLightMap,
-/// ref _workingLightMap)`, `LightingEngine.cs:140`, method `:138-142`), so an
-/// unlisted style leaves the working buffer at the value it carried as the
-/// ACTIVE map two blurs earlier. The port persists the single
-/// `LightMap::water_decay` slot (`lighting/mod.rs:128`, initialised at `:181`)
-/// and re-stores the working value every `blur()`, i.e. the unlisted-style
-/// vector lags one frame instead of two. The faithful two-slot
-/// `[[f32; 3]; 2]` + parity bit needs that struct in `lighting/mod.rs`, which
-/// this drain pass may not edit, so the deviation stands.
+/// a17-blur-01-3 (closed): C# keeps TWO `LightMap`s and swaps them on
+/// `Present` (`Utils.Swap(ref _activeLightMap, ref _workingLightMap)`,
+/// `LightingEngine.cs:138-142`), so an unlisted style leaves the working
+/// buffer at the value it carried as the ACTIVE map two blurs earlier. The
+/// port mirrors that with the two-slot `LightMap::water_decay: [[f32; 3]; 2]`
+/// plus `water_decay_parity` (`lighting/mod.rs:130-133,186-187`), read/written
+/// and flipped in [`blur`] below (`:148-156`).
 pub(super) const DEFAULT_WATER_DECAY: [f32; 3] = [0.88 * 0.91, 0.96 * 0.91, 1.015 * 0.91];
 
 /// Light carried through a tile; matches `LightMaskMode`.
