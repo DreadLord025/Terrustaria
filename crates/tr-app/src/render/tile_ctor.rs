@@ -1,14 +1,14 @@
 //! W4-g31 attach phase — the `TileDrawing` static-ctor DRAW residual
-//! (`TileDrawing.cs:789-862`): the `noise[256]` table (`System.Random(0)`,
-//! `:796-801`), `LinearNoise` (`:804-817`), the two hash mixers (`:819-837`),
-//! `DistToWanderingCircle` (`:839-849`), `SmoothStep` (`:784-787`) and
-//! `LavaLightA` (`:851-862`) — the type-717 lava-block glowmask colour
-//! (`DrawSingleTile`'s `case 717`, `:1193-1197`:
-//! `new Color(num12, num12, num12, num12 / 2f)`).
+//! (`decompiled/Terraria/GameContent/Drawing/TileDrawing.cs:790-870`):
+//! the `noise[256]` table (`System.Random(0)`, `:795-808`), `LinearNoise`
+//! (`:810-823`), the two hash mixers (`:825-843`), `DistToWanderingCircle`
+//! (`:845-855`), `SmoothStep` (`:790-793`) and `LavaLightA` (`:857-870`) —
+//! the type-717 lava-block glowmask colour (`DrawSingleTile`'s `case 717`,
+//! `:1211-1216`: `new Color(num13, num13, num13, num13 / 2f)`).
 //!
 //! Census (the attach phase, UNION-CONTRACT §8): the static ctor's other
 //! draws are covered — the four `Layer_*` constants are `tile_pass.rs`'s
-//! (`:791-794` ≡ `LAYER_*`), `_zero` is the `[0.0, 0.0]` origin literal the
+//! (`:797-800` ≡ `LAYER_*`), `_zero` is the `[0.0, 0.0]` origin literal the
 //! sprite pushes already pass, and the instance ctor's `_rand`/9000-slot
 //! buckets are `special_points.rs`'s registry + the caller-owned streams.
 //! This module closes the LAST ctor draw: the noise table and its only
@@ -16,12 +16,12 @@
 //!
 //! The 717 bind (TILEPASS final, EXECUTED as a shadow PLAN): the `case
 //! 717` glowmask arm lives in the `Main.tileGlowMask` TABLE pass
-//! (`:1178-1342`) which the f15 co-lane (`8ca19097`) explicitly scopes
-//! OUT (its seam is the SECOND-switch record bind, `:1343-1403`) — so
+//! (`:1196-1360`) which the f15 co-lane (`8ca19097`) explicitly scopes
+//! OUT (its seam is the SECOND-switch record bind, `:1361`+) — so
 //! `tile_attach.rs::classify_and_draw_cell` plans the bind per drawn 717
-//! cell (`lava_glows`): mask 362 (`Main.cs:10056`), `Color(v, v, v, v/2)`
+//! cell (`lava_glows`): mask 362 (`Main.cs:10342`), `Color(v, v, v, v/2)`
 //! per-channel truncation, stream-free. The PIXEL push (the `Glow_362`
-//! sheet rect at the cell's `vector`, behind the `:971` gate coupling —
+//! sheet rect at the cell's `vector`, behind the `:980` gate coupling —
 //! d56 `tile_draw_gate(glow_mask_id: 362)` keeps a dark 717 cell out of
 //! the black merge) lands with the table-pass lane / family merge;
 //! the bind-contract is `docs/research/136-tilepass-d-hunks.md` §3.
@@ -37,7 +37,7 @@
 use std::sync::OnceLock;
 use tr_core::{UnifiedRandom, World};
 
-/// `TileDrawing.noise` (`TileDrawing.cs:154`, built `:796-801`): 256
+/// `TileDrawing.noise` (`TileDrawing.cs:154`, built `:795-808`): 256
 /// `(float)(random.NextDouble() * 2.0 - 1.0)` draws from
 /// `new Random(0)` — ONE shared table for the whole process (the C#
 /// static ctor runs once; the `OnceLock` is the same semantics).
@@ -49,7 +49,7 @@ pub(crate) fn noise_table() -> &'static [f32; 256] {
     })
 }
 
-/// `TileDrawing.LinearNoise` (`TileDrawing.cs:804-817`): the negative-arm
+/// `TileDrawing.LinearNoise` (`TileDrawing.cs:810-823`): the negative-arm
 /// `num--` makes `(int)x` a FLOOR (not Rust's truncating `as i32`), the
 /// table index wraps `& 0xFF`, and the blend is `n0*(1-t) + n1*t` in f32.
 pub(crate) fn linear_noise(x: f32) -> f32 {
@@ -65,7 +65,7 @@ pub(crate) fn linear_noise(x: f32) -> f32 {
     num4 * (1.0 - num3) + num5 * num3
 }
 
-/// `TileDrawing.Hash` (`TileDrawing.cs:819-827`): the 16/15/16 xor-shift
+/// `TileDrawing.Hash` (`TileDrawing.cs:825-833`): the 16/15/16 xor-shift
 /// mixer with the two odd multipliers, u32 wrapping throughout.
 pub(crate) fn hash(mut x: u32) -> u32 {
     x ^= x >> 16;
@@ -76,7 +76,7 @@ pub(crate) fn hash(mut x: u32) -> u32 {
     x
 }
 
-/// `TileDrawing.Hash2` (`TileDrawing.cs:829-837`): the 15/15/15 twin.
+/// `TileDrawing.Hash2` (`TileDrawing.cs:835-843`): the 15/15/15 twin.
 pub(crate) fn hash2(mut x: u32) -> u32 {
     x ^= x >> 15;
     x = x.wrapping_mul(3513297581);
@@ -86,7 +86,7 @@ pub(crate) fn hash2(mut x: u32) -> u32 {
     x
 }
 
-/// `TileDrawing.DistToWanderingCircle` (`TileDrawing.cs:839-849`): the
+/// `TileDrawing.DistToWanderingCircle` (`TileDrawing.cs:845-855`): the
 /// grid-cell centre wanders by two `LinearNoise` draws keyed on the
 /// XORed hashes (masked `& 0xFFFFFF` BEFORE the float add), clocked by
 /// `(float)Main.timeForVisualEffects` (the port feeds the wrapped tick
@@ -100,28 +100,28 @@ pub(crate) fn dist_to_wandering_circle(
     seed: u32,
     time_for_visual_effects: f32,
 ) -> f32 {
-    // `:840` — integer division truncates toward zero (C# `/` on ints).
+    // `:847` — integer division truncates toward zero (C# `/` on ints).
     let point = (pos.0 / grid_size, pos.1 / grid_size);
-    // `:841` — the cell centre in world pixels.
+    // `:848` — the cell centre in world pixels.
     let mut value = [
         (point.0 as f32 + 0.5) * grid_size as f32,
         (point.1 as f32 + 0.5) * grid_size as f32,
     ];
     let num = time_for_visual_effects;
-    // `:844-845` — the u32 casts of possibly-negative grid coords wrap.
+    // `:850-851` — the u32 casts of possibly-negative grid coords wrap.
     let (px, py) = (point.0 as u32, point.1 as u32);
     let num2 = (hash(px) ^ hash2(py) ^ seed) & 0xFF_FFFF;
     let num3 = (hash2(px) ^ hash(py) ^ seed) & 0xFF_FFFF;
-    // `:846-847` — the noise arguments are f32 sums THEN the multiply.
+    // `:852-853` — the noise arguments are f32 sums THEN the multiply.
     value[0] += linear_noise((num2 as f32 + num) * cycles_per_tick) * wander_dist;
     value[1] += linear_noise((num3 as f32 + num) * cycles_per_tick) * wander_dist;
-    // `:848` — Vector2.Distance(pos.ToVector2(), value).
+    // `:854` — Vector2.Distance(pos.ToVector2(), value).
     let dx = pos.0 as f32 - value[0];
     let dy = pos.1 as f32 - value[1];
     (dx * dx + dy * dy).sqrt()
 }
 
-/// `TileDrawing.SmoothStep` (`TileDrawing.cs:784-787`): the CUBIC Hermite
+/// `TileDrawing.SmoothStep` (`TileDrawing.cs:790-793`): the CUBIC Hermite
 /// `x*x*(3-2x)` — NOT `Utils.SmoothStep` (`Utils.cs:126-129`, a clamped
 /// inverse lerp; `scene.rs:1877`'s copy). No clamp here: the caller's
 /// `GetLerpValue(clamped: true)` already bounds x to 0..1.
@@ -139,12 +139,12 @@ fn remap(value: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32) -> 
     to_min + (to_max - to_min) * t
 }
 
-/// `TileDrawing.LavaLightA` (`TileDrawing.cs:851-862`): the 717 lava
+/// `TileDrawing.LavaLightA` (`TileDrawing.cs:857-870`): the 717 lava
 /// block's glow intensity — four wandering circles (grid 7, wander 2,
 /// 0.025 cycles/tick, the four literal seeds), the min-pair SmoothStep,
 /// then `Remap(0.7, 1, toMin, 1)` where `toMin = 0.8` when the cell
-/// ABOVE is not `WorldGen.SolidTile` (`:857-860`). The draw-side
-/// consumer builds `Color(num12, num12, num12, num12 / 2f)` (`:1196`).
+/// ABOVE is not `WorldGen.SolidTile` (`:864-868`). The draw-side
+/// consumer builds `Color(num13, num13, num13, num13 / 2f)` (`:1214`).
 pub(crate) fn lava_light_a(
     world: &World,
     tile_x: i32,
@@ -156,11 +156,15 @@ pub(crate) fn lava_light_a(
     };
     let val = circle(tile_x, tile_y, 2221713035);
     let val2 = circle(tile_x + 3, tile_y, 657044585);
-    // `:855` — min(min(y+3 pair), min(val, val2)), GetLerpValue 0..3.5.
+    // `:862-863` — min(min(y+3 pair), min(val, val2)), GetLerpValue 0..3.5.
     let lower = circle(tile_x, tile_y + 3, 741521833).min(circle(tile_x + 3, tile_y + 3, 56936621));
     let from_value = smooth_step(1.0 - tr_core::scene::get_lerp_value(0.0, 3.5, lower.min(val.min(val2)), true));
-    // `:856-860` — the SolidTile probe on the cell above (null ⇒ true,
-    // the WorldGen.cs:70115-70117 arm).
+    // `:864-868` — the `WorldGen.SolidTile(tileX, tileY - 1)` probe on the
+    // cell above. At the world top (`tile_y == 0`) the probe is `(x, -1)`:
+    // out of `Main.tile`'s bounds, so C# throws in `Main.tile[i, j]`, the
+    // bare `catch {}` swallows it and returns false (`WorldGen.cs:70889-70892`)
+    // -> `toMin = 0.8` (c2217). Only an IN-bounds null entry returns true
+    // (`WorldGen.cs:70876-70879`).
     let mut to_min = 0.0f32;
     if !solid_tile(world, tile_x, tile_y - 1) {
         to_min = 0.8;
@@ -168,13 +172,27 @@ pub(crate) fn lava_light_a(
     remap(from_value, 0.7, 1.0, to_min, 1.0)
 }
 
-/// `WorldGen.SolidTile` (`WorldGen.cs:70111-70132`): active, in
-/// `Main.tileSolid`, not `tileSolidTop`, not half-brick, slope 0, not
-/// actuated; a NULL tile is `true` (`:70115-70117`). Same shape as
-/// `drawdata_cases_a.rs:129`'s private copy (the family merge keep-ones).
+/// `WorldGen.SolidTile(int i, int j, bool noDoors = false)`
+/// (`WorldGen.cs:70872-70893`; the `Tile` overload
+/// `WorldGen.SolidTile(Tile testTile)` at `:70717-70734` carries the
+/// same null->true check but `LavaLightA` calls the int overload): active,
+/// in `Main.tileSolid`, not `tileSolidTop`, not half-brick, slope 0, not
+/// actuated; a NULL in-bounds tile is `true` (`:70876-70879`). An
+/// out-of-range index throws `IndexOutOfRangeException` in `Main.tile[i, j]`,
+/// the bare `catch {}` swallows it and returns `false` (`:70889-70892`).
+/// Same shape as `drawdata_cases_a.rs:129`'s private copy (the family merge
+/// keep-ones).
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     use tr_core::tiledata::{TILE_SOLID, TILE_SOLID_TOP};
+    // C# `WorldGen.cs:70872-70893`: `Main.tile[i, j]` is indexed inside
+    // `try`; out-of-bounds (e.g. y = -1 at the world top) throws into the
+    // bare `catch {}` -> `false`.
+    if !world.in_bounds(x, y) {
+        return false;
+    }
     let Some(t) = world.tile(x, y) else {
+        // In-bounds null entry (`Main.tile[i, j] == null`, `:70876-70879`):
+        // the port's dense `World` never produces one; kept for the arm.
         return true;
     };
     t.active()
@@ -191,7 +209,7 @@ mod tests {
     use tr_core::tile::FLAG_ACTIVE;
 
     /// The ctor draw: the 256-entry table through the oracle-pinned
-    /// `UnifiedRandom` seed-0 stream (`TileDrawing.cs:796-801`). The
+    /// `UnifiedRandom` seed-0 stream (`TileDrawing.cs:795-808`). The
     /// f32 bit patterns were re-derived from the .NET Framework Knuth
     /// subtractive algorithm (the same oracle `unified_random.rs`'s
     /// golden tests pin) — index 0/4/100/128/200/255 + the range.
@@ -209,7 +227,7 @@ mod tests {
         assert_eq!(t[0], 0.4524865399359197f64 as f32);
     }
 
-    /// `LinearNoise` (`:804-817`): the integer knots return the table
+    /// `LinearNoise` (`:810-823`): the integer knots return the table
     /// entry exactly; the negative arm floors (`(int)(-0.5) = 0` then
     /// `num-- = -1`, so the blend runs table[255]→table[0] with t=0.5);
     /// the index wraps at 256.
@@ -229,7 +247,7 @@ mod tests {
         assert_eq!(linear_noise(0.25).to_bits(), 0x3EFEFD79);
     }
 
-    /// The two hash mixers (`:819-837`) — u32 wrapping, golden vectors
+    /// The two hash mixers (`:825-843`) — u32 wrapping, golden vectors
     /// re-derived from the shift/multiply chains (independent evaluation
     /// of the same integer ops, not the Rust body).
     #[test]
@@ -241,11 +259,11 @@ mod tests {
         assert_eq!(hash2(1), 0xCEEC_30FF);
         assert_eq!(hash(0xDEAD_BEEF), 0xE628_C683);
         assert_eq!(hash2(0xDEAD_BEEF), 0x6273_F4F2);
-        // Negative grid coords cast to u32 wrap (the :844 (uint) cast).
+        // Negative grid coords cast to u32 wrap (the :850 (uint) cast).
         assert_eq!(hash((-1i32) as u32), hash(u32::MAX));
     }
 
-    /// `DistToWanderingCircle` (`:839-849`): at a cell centre with the
+    /// `DistToWanderingCircle` (`:845-855`): at a cell centre with the
     /// noise draws pinned by construction the distance is the wander
     /// offset's magnitude; the grid division truncates toward zero and
     /// the hash mask is 24-bit.
@@ -276,7 +294,7 @@ mod tests {
         );
     }
 
-    /// `SmoothStep` is the CUBIC Hermite (`:784-787`), not Utils'
+    /// `SmoothStep` is the CUBIC Hermite (`:790-793`), not Utils'
     /// inverse lerp: S(0.5) = 0.5, S(0.25) = 0.15625, S(1) = 1.
     #[test]
     fn w4_g31_smooth_step_is_the_cubic_hermite() {
@@ -286,12 +304,16 @@ mod tests {
         assert_eq!(smooth_step(1.0), 1.0);
     }
 
-    /// `LavaLightA` (`:851-862`): the remap band is [0,1] when the cell
-    /// above is solid and [0.8,1] when it is not (the `:857-860` arm);
+    /// `LavaLightA` (`:857-870`): the remap band is [0,1] when the cell
+    /// above is solid and [0.8,1] when it is not (the `:864-868` arm);
     /// the four-circle min feeds the clamped 0..3.5 lerp so the output
-    /// never leaves the band. A null cell above counts as SolidTile
-    /// true (`WorldGen.cs:70115-70117`) — the world-edge row keeps the
-    /// [0,1] band.
+    /// never leaves the band. At the world edge (`tile_y == 0`) the probe
+    /// `SolidTile(tileX, -1)` is OUT OF BOUNDS: C#
+    /// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70893`) indexes
+    /// `Main.tile[i, j]` inside `try`, the throw is swallowed by the bare
+    /// `catch {}` and it returns `false` (`:70889-70892`), so `toMin`
+    /// becomes 0.8 -> the [0.8,1] band (c2217). Only an in-bounds null
+    /// entry returns true (`:70876-70879`).
     #[test]
     fn w4_g31_lava_light_bands_follow_the_solid_above_arm() {
         let mut world = World::new("t".into(), 64, 64);
@@ -308,9 +330,18 @@ mod tests {
             let v = lava_light_a(&world, 20, 12, t);
             assert!((0.8..=1.0).contains(&v), "open-above band [0.8,1]");
         }
-        // The world-edge null-above arm: SolidTile(null) = true ⇒ [0,1].
+        // The world-edge arm: at tile_y = 0 the probe is (10, -1), outside
+        // `Main.tile`'s bounds — C# `WorldGen.SolidTile(int, int)`
+        // (`WorldGen.cs:70872-70893`) throws in `Main.tile[i, j]`, the bare
+        // `catch {}` swallows it and returns false (`:70889-70892`), so
+        // `LavaLightA` (`TileDrawing.cs:864-868`) sets `toMin = 0.8f` ->
+        // the [0.8, 1] band.
+        assert!(!solid_tile(&world, 10, -1), "out-of-bounds SolidTile -> catch -> false");
+        assert!(!solid_tile(&world, -1, 0), "out-of-bounds SolidTile -> catch -> false");
+        assert!(solid_tile(&world, 10, 11), "in-bounds solid stone is true");
+        assert!(!solid_tile(&world, 20, 11), "in-bounds air is false");
         let v = lava_light_a(&world, 10, 0, 50.0);
-        assert!((0.0..=1.0).contains(&v));
+        assert!((0.8..=1.0).contains(&v), "OOB-above probe sets toMin = 0.8");
         // Determinism: same inputs, same output (the table is shared).
         assert_eq!(
             lava_light_a(&world, 10, 12, 37.0),

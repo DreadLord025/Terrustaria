@@ -24,7 +24,10 @@
 //!   `UnifiedRandom` shared across the ten nature passes (the C# `_rand`
 //!   convention) — the stream is seeded from the frame's sparkle seed
 //!   and is SEPARATE from the fused pass's `leaf_rng`, so no existing
-//!   roll moves.
+//!   roll moves. The drains' `tile_frame_seed` slot is `Main.TileFrameSeed`
+//!   (`TileDrawing.cs:1901`), fed from the port's canonical
+//!   `tr_core::flame::tile_frame_seed_at(anim_time)` stand-in (c2212) —
+//!   `sparkle_seed` only seeds the shadow `_rand`.
 //!
 //! PLAN-ONLY (default OFF, `crate::env::tilepass_shadow`): the shadow
 //! pushes NO sprites and mutates NO shared state — the per-cell
@@ -58,6 +61,14 @@
 //!   greedy merge until the family merge (§2.2: gate = d56, coalescer
 //!   = g29).
 //! * The section-framing flags feed false (the framing family's seam).
+//! * `layer_inputs` hardcodes `draw_to_screen: false` / `off_screen_range:
+//!   192` (the target path). C# sets `Main.drawToScreen =
+//!   Lighting.UpdateEveryFrame` (`Main.cs:63436-63443`) — true in
+//!   Retro/Trippy (`Lighting.cs:77-87`), where `drawOffSet =
+//!   Vector2.Zero` (`TileDrawing.cs:6676`). Threading the fused pass's
+//!   `LightMode::Retro | Trippy` predicate needs a `draw_to_screen` field
+//!   on `ShadowInputs` and a one-line bind in `tiles.rs` (c2211,
+//!   cross-file follow-up).
 
 use crate::render::special_points::{
     self, SpecialPoints,
@@ -230,9 +241,16 @@ impl<'a> ShadowSeams<'a> {
             // `Main.martianLight` (`TileDrawing.cs:498-499`): the live value
             // the fused pass reads, threaded through `ShadowInputs`.
             martian_light: self.inputs.martian_light,
-            // TileDrawing.cs:501 `GetScreenDrawArea(!Main.drawToScreen, ...)`;
-            // the in-world render-target path has `drawToScreen == false`
-            // (`Main.cs:63438-63442`), so the 192 px offscreen pad applies.
+            // TileDrawing.cs:501 `GetScreenDrawArea(!Main.drawToScreen, ...)`.
+            // c2211 (PARTIAL, cross-file): C# sets `Main.drawToScreen =
+            // Lighting.UpdateEveryFrame` (`Main.cs:63436-63443`), true in
+            // Retro/Trippy (`Lighting.cs:77-87`) where `drawOffSet =
+            // Vector2.Zero` (`TileDrawing.cs:6676`). The shadow still feeds
+            // the target-path `drawToScreen == false` (192 px pad) — the
+            // fused pass's `style.mode` predicate lives in `tiles.rs`
+            // (`tiles.rs:929-932`) and the `ShadowInputs` literal is there
+            // too (`tiles.rs:3748`), so the flag cannot be threaded from
+            // this file alone.
             draw_to_screen: false,
             off_screen_range: 192,
             scaled_position: [min.x, min.y],
@@ -326,7 +344,7 @@ impl TilePassSeams for ShadowSeams<'_> {
             // runs at CAD step 14 (AFTER DrawBasicTile's flames tail :1723,
             // BEFORE f15's :1343 record bind). PLAN-ONLY: the colour is the
             // exact XNA `Color(v, v, v, v/2)` truncation of `lava_light_a`
-            // (mask 362, Main.cs:10056); the pixel push lands with the
+            // (mask 362, Main.cs:10342); the pixel push lands with the
             // table-pass lane / family merge. `time_for_visual_effects` =
             // `(anim_time * 60) % 216000` (the frame/draw.rs:374 convention).
             // Streams: NONE (the noise table is the seed-0 OnceLock).
@@ -399,7 +417,14 @@ impl TilePassSeams for ShadowSeams<'_> {
             // `Main.masterColor` — the live `App.master_color` the caller
             // threads through `ShadowInputs` (a16-ta1-1).
             self.inputs.master_color,
-            self.inputs.sparkle_seed,
+            // c2212: `Main.TileFrameSeed` (`TileDrawing.cs:1901`
+            // `flameSeed = Main.TileFrameSeed ^ ((long)tileX << 32 |
+            // (uint)tileY)`), advanced every fifth drawn frame
+            // (`Main.cs:63404-63408`). The port's canonical stand-in is
+            // `tile_frame_seed_at(anim_time)` (flame.rs:96-118, the fused
+            // pass's convention at tiles.rs:2146); `sparkle_seed` seeds only
+            // the shadow `_rand` (`ShadowSeams::new`).
+            tr_core::flame::tile_frame_seed_at(self.inputs.anim_time),
             self.inputs.anim_time % 3600.0,
             &self.reg.buckets,
             &mut self.sprites,
@@ -537,8 +562,10 @@ mod tests {
 
     /// `layer_inputs` camera mapping (`Camera.cs:8`/`:12`): the scaled pair
     /// is the zoomed view rect, the unscaled pair is `Main.screenPosition`
-    /// (centre - `UnscaledSize * 0.5`, `Main.cs:64280`, no zoom), and the
-    /// pass rides the in-world `drawToScreen == false` arm (the 192 px pad).
+    /// (centre - `UnscaledSize * 0.5`, `Main.cs:64280`, no zoom). The shadow
+    /// currently feeds the target-path `drawToScreen == false` arm (the
+    /// 192 px pad); c2211's Retro/Trippy `drawToScreen == true` arm needs the
+    /// `draw_to_screen` flag threaded from `tiles.rs` (cross-file follow-up).
     #[test]
     fn w4_g31_attach_layer_inputs_split_scaled_and_unscaled_camera() {
         let w = world(128, 128);
@@ -554,7 +581,8 @@ mod tests {
         // Scaled: centre - screen / (2 * zoom).
         assert_eq!(li.scaled_position, [400.0, 400.0]);
         assert_eq!(li.scaled_size, [160.0, 160.0]);
-        // TileDrawing.cs:501 + Main.cs:63438-63442.
+        // TileDrawing.cs:501 + Main.cs:63436-63443 (shadow hardcodes the
+        // target-path false arm: c2211 cross-file follow-up).
         assert!(!li.draw_to_screen);
         assert_eq!(li.off_screen_range, 192);
     }
@@ -703,5 +731,76 @@ mod tests {
         // The shadow block never touches the fused pass's RNG.
         let block = &body[gate..npcs];
         assert!(!block.contains("leaf_rng"), "the shadow stream is separate");
+    }
+
+    /// c2212: the drain flame seed is `Main.TileFrameSeed`
+    /// (`TileDrawing.cs:1901` `flameSeed = Main.TileFrameSeed ^ ((long)tileX
+    /// << 32 | (uint)tileY)`), advanced every fifth drawn frame
+    /// (`Main.cs:63404-63408`) — the port's canonical
+    /// `tile_frame_seed_at(anim_time)` stand-in (flame.rs:96-118, the fused
+    /// pass's convention at tiles.rs:2146), NOT the frame `sparkle_seed`
+    /// that seeds only the shadow `_rand` (`ShadowSeams::new`).
+    #[test]
+    fn w4_g31_attach_drain_flames_use_the_frame_seed_not_sparkle_seed() {
+        let mut w = world(128, 128);
+        // A 42 hanging-candle anchor (1x2; sheet-13 `frameY / 36 == 1` =
+        // 7 flames for the top cell, with a real per-cell seed from
+        // `frame_seed_for`). Its bottom row stays air, so exactly one cell
+        // contributes.
+        put(&mut w, 40, 40, 42, 0, 36);
+        let wind = Wind::new(7);
+        let light = LightMap::default();
+        let mut inp = inputs();
+        inp.anim_time = 10.0;
+        inp.sparkle_seed = 42;
+        let a = run_shadow(&w, &wind, &light, &inp);
+        assert_eq!(a.flames.len(), 7, "the 42 candle drains 7 flame quads");
+
+        // Replay the flame offsets from `tile_frame_seed_at(anim_time)`:
+        // `random_int(seed, rx)` / `random_int(seed, ry)` scaled by
+        // `mx`/`my` (tile_drains.rs:1500-1508), with the per-cell seed
+        // `frame_seed_for(seed, 40, 40)` (flame.rs:80-82,
+        // `TileDrawing.cs:1901`).
+        let tfs = tr_core::flame::tile_frame_seed_at(inp.anim_time);
+        let fd = tr_core::flame::tile_flame_data(
+            40,
+            40,
+            42,
+            0,
+            36,
+            tfs,
+            inp.anim_time % 3600.0,
+            inp.disco,
+        );
+        assert_eq!(fd.count, 7);
+        let mut seed = tr_core::flame::frame_seed_for(tfs, 40, 40);
+        let mut anchor: Option<[f32; 2]> = None;
+        for k in 0..7 {
+            let x2 = tr_core::flame::random_int(&mut seed, fd.rx.0, fd.rx.1) as f32 * fd.mx;
+            let y2 = tr_core::flame::random_int(&mut seed, fd.ry.0, fd.ry.1) as f32 * fd.my;
+            let base = *anchor.get_or_insert([
+                a.flames[0].pos[0] - x2,
+                a.flames[0].pos[1] - y2,
+            ]);
+            assert!(
+                (a.flames[k].pos[0] - (base[0] + x2)).abs() < 1e-3,
+                "flame {k} X from the TileFrameSeed chain"
+            );
+            assert!(
+                (a.flames[k].pos[1] - (base[1] + y2)).abs() < 1e-3,
+                "flame {k} Y from the TileFrameSeed chain"
+            );
+        }
+
+        // Changing only the sparkle seed (the shadow `_rand` stream) must
+        // not move the flame quads.
+        inp.sparkle_seed = 4242;
+        let b = run_shadow(&w, &wind, &light, &inp);
+        assert_eq!(a.flames.len(), b.flames.len());
+        for (x, y) in a.flames.iter().zip(&b.flames) {
+            assert_eq!(x.pos, y.pos);
+            assert_eq!(x.rot, y.rot);
+            assert_eq!(x.color, y.color);
+        }
     }
 }
