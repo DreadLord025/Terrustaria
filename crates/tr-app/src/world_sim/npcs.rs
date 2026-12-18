@@ -2244,9 +2244,12 @@ fn try_open_town_shop_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
         // (`BirthdayParty.PartyIsUp`, `Chest.cs:1435`/:2345) and her
         // Release Lantern row (`LanternNight.LanternsUp`, `:2309`).
         party_up: crate::world_events::party_is_up(&app.world_events),
-        downed_mech_any: app.world.downed_mech_boss1
-            || app.world.downed_mech_boss2
-            || app.world.downed_mech_boss3,
+        // `Chest.cs:2109`/`:2688`/`:2768`/`:2938`/`:2961` read
+        // `NPC.downedMechBossAny` — the separate saved static
+        // (`WorldFile.cs:1306`/`:2114`), NOT the per-boss OR (c2801 /
+        // a12-092); the same stored byte `get_travel_item` reads
+        // (`shop.rs:2632` → `World::downed_mech_boss_any`, `world.rs:2190`).
+        downed_mech_any: app.world.downed_mech_boss_any(),
         downed_mech_1: app.world.downed_mech_boss1,
         downed_mech_2: app.world.downed_mech_boss2,
         downed_mech_3: app.world.downed_mech_boss3,
@@ -6359,8 +6362,18 @@ fn dd2_betsy_hp_ratio(app: &App) -> Option<f32> {
     Some(betsy.hp as f32 / betsy.max_hp as f32)
 }
 
-/// The event's tier (`DD2Event.FindProperDifficulty`, `:358-370`): the
+/// The event's tier (`DD2Event.FindProperDifficulty`, `:350-361`): the
 /// hardmode mech/golem gates pick the wave budgets and the kill worth.
+///
+/// c2812 (BLOCKED — cross-file): the C# runs `FindProperDifficulty` ONCE in
+/// `StartInvasion` (`:263`, override at `:264-267`) and every later read
+/// (`GetInvasionStatus` `:523`, `GetEnemiesForWave` `:539`,
+/// `GetMonsterPointsWorth` `:549`, `SpawnMonsterFromGate` `:559`,
+/// `ShouldDropCrystals` `:827-875`, `WinInvasionInternal` `:317-341`) reads
+/// the latched `OngoingDifficulty`. Latching it here needs a `World` field
+/// (`tr-core/src/world.rs`) written by the two `StartInvasion` sites
+/// (`world_sim/editing.rs` `use_etherian_crystal`, `app/netglue.rs`
+/// `summon_crystal_direct`) — outside F545's file. Until then this recomputes.
 fn dd2_tier(app: &App) -> i32 {
     tr_core::dd2::find_tier(
         app.world.hard_mode,
@@ -6730,7 +6743,12 @@ fn dd2_summon_betsy(app: &mut App) {
         .as_ref()
         .map(|p| p.center())
         .unwrap_or((0.0, 0.0));
-    let mut betsy = Npc::new(NpcKind::DD2Betsy, px, py, 1, 0.0);
+    // `NPC.SpawnOnPlayer(..., 551)` (`DD2Event.cs:926`) → `NPC.NewNPC`, whose
+    // `Bottom = (X, Y)` (`NPC.cs:81749`): the spawn point is the player's
+    // centre, so the top-left is `(px - w/2, py - h)` (c2814 / a11-057; the
+    // gate-spawn anchor convention, `spawn_dd2_from_gate`).
+    let (w, h) = NpcKind::DD2Betsy.size();
+    let mut betsy = Npc::new(NpcKind::DD2Betsy, px - w * 0.5, py - h, 1, 0.0);
     betsy.hp = betsy.max_hp;
     app.npcs.push(betsy);
     app.world.dd2_betsy_spawned = true; // `:925`
@@ -6783,7 +6801,9 @@ fn nid_of(id: u16) -> Option<NpcKind> {
 
 /// `DD2Event.LaneSpawnRate` (`DD2Event.cs:60`) — the lane gate's spawn
 /// interval, set from the wave's roster (`enemies_for_wave`'s second
-/// element) at the wave start.
+/// element) at the wave start. c2812 (BLOCKED — cross-file): the tier here
+/// is the same recompute as [`dd2_tier`] until `OngoingDifficulty` is
+/// latched on `World` by the `StartInvasion` sites.
 pub(crate) fn lane_spawn_rate(world: &tr_core::World) -> i32 {
     let tier = tr_core::dd2::find_tier(
         world.hard_mode,
@@ -6955,6 +6975,10 @@ pub(crate) fn update_dd2_event(app: &mut App, _dt: f32) {
             &mut app.world.dd2_wave,
             &mut app.world.dd2_wave_kills,
         ) {
+            // `DD2Event.StopInvasion` (`:304-308`): `NPC.totalInvasionPoints
+            // = 0f` beside `waveKills`/`waveNumber` (c2817 / a11-055) — the
+            // helper in `tr-core` owns only the three shared fields.
+            app.world.total_invasion_points = 0.0;
             app.world.dd2_crystal_alive = false;
             wipe_dd2_entities(app, true);
         }
@@ -7142,6 +7166,9 @@ pub(crate) fn update_dd2_event(app: &mut App, _dt: f32) {
             &mut app.world.dd2_wave,
             &mut app.world.dd2_wave_kills,
         ) {
+            // `DD2Event.StopInvasion` (`:304-308`): `NPC.totalInvasionPoints
+            // = 0f` here too (c2817 / a11-055).
+            app.world.total_invasion_points = 0.0;
             app.world.dd2_spawn_hold = 0;
             app.npcs
                 .retain(|n| !(n.kind == NpcKind::DD2EterniaCrystal && n.wants_event_stop));
@@ -12824,8 +12851,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         .min(24);
         let is_check = rate > 0
             && app.town_arrival.check_for_spawns + 1 >= 7200 / rate;
-        let party_roll =
-            is_check && app.rngs.stream(RngKey::UpdateTime).next_max(40) == 0;
+        // The Party Girl's roll is drawn AFTER the Old Man's `NPC.NewNPC`
+        // (`Main.cs:67621` before `:67627`; c2829 / a11-050) — its draw sits
+        // below, past the spawn block.
         // W4-d119 — the home-LOSS half of mid-game relocation: on the same
         // 7200-tick check boundary, `Main.UpdateTime_SpawnTownNPCs` runs
         // `WorldGen.QuickFindHome(k)` on every housed resident that is not the
@@ -12919,8 +12947,22 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 old_man.home = Some((app.world.dungeon_x, app.world.dungeon_y));
                 old_man.stamp_new_npc_window();
                 app.npcs.push(old_man);
+                // `NPC.NewNPC`'s For-the-Worthy variant roll (`NPC.cs:81731-
+                // 81741`, `Main.getGoodWorld && Main.rand.Next(3)`): the C#
+                // Old Man spawn (`Main.cs:67621`) precedes the Party Girl's
+                // roll (`:67627`), so this draw lands first on the same
+                // `UpdateTime` stream (c2829 / a11-050).
+                let get_good_world = app
+                    .world
+                    .seeds
+                    .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+                ftw_new_npc_draw(app.rngs.stream(RngKey::UpdateTime), get_good_world);
             }
         }
+        // `Main.cs:67627`: `rand.Next(40) == 0`, drawn ONCE per check after
+        // the Old Man's `NewNPC` (c2829 / a11-050).
+        let party_roll =
+            is_check && app.rngs.stream(RngKey::UpdateTime).next_max(40) == 0;
         let max_hp = app.player.as_ref().map_or(0, |p| p.max_hp);
         let residents = app
             .npcs
@@ -14271,11 +14313,15 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             lanes.push((n.x + nw * 0.5, n.y + nh, n.ai[2] == 0.0));
         }
     }
-    let mut lane_spawns = Vec::new();
+    // `DD2Event.SpawnMonsterFromGate` runs inside each portal's AI
+    // (`NPC.cs:41463`) and `NPC.NewNPC` is live at once, so the second
+    // gate's `NPC.CountNPCS` snapshot reads include the bodies the first
+    // gate spawned this tick (c2815 / a11-058). Append each gate's spawns
+    // before the next gate computes its counts.
     for (sx, sy, left_gate) in lanes {
-        lane_spawns.append(&mut spawn_dd2_from_gate(app, sx, sy, left_gate));
+        let mut spawned = spawn_dd2_from_gate(app, sx, sy, left_gate);
+        app.npcs.append(&mut spawned);
     }
-    app.npcs.append(&mut lane_spawns);
     // W4-d31 style83 wiring — the ritual spawn/link resolve pass (the d10
     // activation contract): the pooled arm queued the `Style83Out` on
     // `wants_ritual`; this allocates the ritual-four/boss spawns, hands out
@@ -41110,5 +41156,235 @@ mod f094_audit3_tests {
             .find(|n| n.kind == NpcKind::Zombie)
             .expect("the active-band zombie survives");
         assert_eq!(live.despawn_timer, Npc::NEW_NPC_TIME_LEFT - 1);
+    }
+}
+
+/// AUDIT 3 — job F545 witnesses (written, not run: the fixer phase forbids
+/// cargo). Covers the fixed clusters: c2801, c2814, c2815, c2817, c2829.
+/// c2812 is BLOCKED (cross-file: a `World` latch + the two `StartInvasion`
+/// sites).
+#[cfg(test)]
+mod f545_audit3_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+    use crate::player::Player;
+
+    fn surface_world() -> World {
+        let mut w = World::new("t".into(), 300, 200);
+        w.world_surface = 120.0;
+        for x in 0..w.width {
+            for y in 120..w.height {
+                let i = w.index(x, y);
+                w.tiles[i] = tr_core::Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        w.compute_column_surface();
+        w
+    }
+
+    // ---- c2801: shop feed downed_mech_any is the stored byte ----
+    #[test]
+    fn c2801_pirate_mech_row_reads_the_stored_mech_any_byte() {
+        // `Chest.cs:2688` (`:2692`): `Main.hardMode && NPC.downedMechBossAny
+        // && NPC.AnyNPCs(208)` — the separate saved byte (`WorldFile.cs:1306`),
+        // NOT the per-boss OR (c2801 / a12-092).
+        for (boss1, any_byte, present) in [
+            (true, false, false),
+            (true, true, true),
+            (false, true, true),
+            (false, false, false),
+        ] {
+            let mut app = flow_app(None, vec![], vec![]);
+            let mut player = Player::spawn(&app.world);
+            player.x = 100.0;
+            player.y = 100.0;
+            app.player = Some(player);
+            app.world.hard_mode = true;
+            app.world.downed_mech_boss1 = boss1;
+            app.world.downed_mech_boss_any = any_byte;
+            app.npcs
+                .push(Npc::new(NpcKind::Pirate, 100.0, 100.0, 1, 0.0));
+            // `NPC.AnyNPCs(208)` — a live Party Girl.
+            app.npcs
+                .push(Npc::new(NpcKind::PartyGirl, 140.0, 100.0, 1, 0.0));
+            let (w, h) = app.npcs[0].size();
+            assert!(try_open_town_shop_at_cursor(
+                &mut app,
+                Vec2::new(100.0 + w * 0.5, 100.0 + h * 0.5)
+            ));
+            let ids: Vec<u16> = app.shop_stock.iter().map(|e| e.item).collect();
+            assert_eq!(
+                ids.contains(&1337),
+                present,
+                "boss1={boss1} any={any_byte}: NPC.downedMechBossAny is the stored byte"
+            );
+        }
+    }
+
+    // ---- c2814: Betsy spawn anchors the bottom-centre at the player ----
+    #[test]
+    fn c2814_betsy_spawn_anchors_her_bottom_at_the_player_centre() {
+        // `NPC.SpawnOnPlayer(..., 551)` (`DD2Event.cs:926`) → `NPC.NewNPC`
+        // sets `Bottom = (X, Y)` (`NPC.cs:81749`): top-left = (cx - w/2, cy - h).
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut player = Player::spawn(&app.world);
+        player.x = 150.0 * TILE_PX;
+        player.y = 110.0 * TILE_PX;
+        let (cx, cy) = player.center();
+        app.player = Some(player);
+        dd2_summon_betsy(&mut app);
+        let betsy = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::DD2Betsy)
+            .expect("SummonBetsy spawns");
+        let (w, h) = NpcKind::DD2Betsy.size();
+        assert_eq!(betsy.x, cx - w * 0.5, "centred on the player's X");
+        assert_eq!(betsy.y, cy - h, "Bottom = (X, Y)");
+        assert!((betsy.x + w * 0.5 - cx).abs() < 1e-3);
+        assert!((betsy.y + h - cy).abs() < 1e-3);
+        assert!(app.world.dd2_betsy_spawned, "`:925`'s latch");
+    }
+
+    // ---- c2815: second gate counts the first gate's same-tick spawn ----
+    #[test]
+    fn c2815_lane_gate_counts_include_the_earlier_gates_same_tick_spawn() {
+        // `DD2Event.SpawnMonsterFromGate` runs inside each portal's AI
+        // (`NPC.cs:41463`) with live `NPC.NewNPC`; the wave-1 cap is
+        // `CountNPCS(552) + CountNPCS(555) < 50` (`DD2Event.cs:1042`).
+        let mut world = surface_world();
+        world.dd2_spawn_hold = 0;
+        world.dd2_crystal_alive = false;
+        world.dd2_event_ongoing = true;
+        world.dd2_wave = 1;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = world;
+        let (gx, gy) = (150.0 * TILE_PX, 118.0 * TILE_PX);
+        app.npcs
+            .push(Npc::new(NpcKind::DD2EterniaCrystal, gx, gy, 1, 0.0));
+        for i in 0..49 {
+            let mut g = Npc::new(
+                NpcKind::DD2GoblinT1,
+                100.0 * TILE_PX + (i as f32) * 4.0,
+                120.0 * TILE_PX - 40.0,
+                1,
+                0.0,
+            );
+            g.hp = g.max_hp;
+            app.npcs.push(g);
+        }
+        for right in [false, true] {
+            let mut gate = Npc::new(NpcKind::DD2LanePortal, gx, gy, 1, 0.0);
+            if right {
+                gate.ai[2] = 1.0;
+            }
+            gate.wants_dd2_spawn = true;
+            app.npcs.push(gate);
+        }
+        update_npcs(&mut app, 1.0 / 60.0);
+        let goblins = app
+            .npcs
+            .iter()
+            .filter(|n| n.kind == NpcKind::DD2GoblinT1)
+            .count();
+        assert_eq!(
+            goblins, 50,
+            "the second gate reads 50 after the first gate's spawn and refuses"
+        );
+    }
+
+    // ---- c2817: StopInvasion clears total_invasion_points ----
+    #[test]
+    fn c2817_stop_invasion_resets_total_invasion_points() {
+        // `DD2Event.StopInvasion` (`DD2Event.cs:304-308`):
+        // `NPC.totalInvasionPoints = 0f` beside `waveKills`/`waveNumber`.
+        // (a) the crystal-less stop (`UpdateTime`, `:203-205`).
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = surface_world();
+        app.world.dd2_event_ongoing = true;
+        app.world.dd2_wave = 3;
+        app.world.dd2_wave_kills = 40.0;
+        app.world.dd2_spawn_hold = 0;
+        app.world.total_invasion_points = 40.0;
+        update_dd2_event(&mut app, 1.0 / 60.0);
+        assert!(!app.world.dd2_event_ongoing, "no 548 stops the event");
+        assert_eq!(app.world.dd2_wave, 0);
+        assert_eq!(app.world.dd2_wave_kills, 0.0);
+        assert_eq!(
+            app.world.total_invasion_points, 0.0,
+            "StopInvasion `:306`: totalInvasionPoints = 0f"
+        );
+
+        // (b) the scene-end stop (`NPC.cs:41245`'s win `StopInvasion`).
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = surface_world();
+        let mut player = Player::spawn(&app.world);
+        player.x = 160.0 * TILE_PX;
+        player.y = 118.0 * TILE_PX;
+        app.player = Some(player);
+        let mut crystal = Npc::new(
+            NpcKind::DD2EterniaCrystal,
+            150.0 * TILE_PX,
+            112.0 * TILE_PX,
+            1,
+            0.0,
+        );
+        crystal.hp = crystal.max_hp;
+        crystal.ai[1] = 2.0;
+        crystal.ai[0] = 599.0;
+        app.npcs.push(crystal);
+        app.world.dd2_event_ongoing = true;
+        app.world.dd2_won = true;
+        app.world.dd2_spawn_hold = 0;
+        app.world.dd2_wave = 6;
+        app.world.total_invasion_points = 123.0;
+        update_npcs(&mut app, 1.0 / 60.0);
+        assert!(!app.world.dd2_event_ongoing, "the win stop runs");
+        assert_eq!(app.world.dd2_wave, 0, "waveNumber = 0");
+        assert_eq!(
+            app.world.total_invasion_points, 0.0,
+            "StopInvasion `:306`: totalInvasionPoints = 0f"
+        );
+    }
+
+    // ---- c2829: party roll draws after the Old Man's NewNPC roll ----
+    #[test]
+    fn c2829_party_roll_follows_the_old_man_get_good_world_draw() {
+        // `Main.cs:67621` (Old Man `NPC.NewNPC`) precedes `:67627`
+        // (`rand.Next(40)`); with `getGoodWorld` the `NewNPC` draws
+        // `Main.rand.Next(3)` first (`NPC.cs:81731-81741`).
+        let mut world = crate::test_world_helpers::ground();
+        world.dungeon_x = 100;
+        world.dungeon_y = 119;
+        world
+            .seeds
+            .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = world;
+        let mut player = Player::spawn(&app.world);
+        player.x = 100.0 * TILE_PX;
+        player.y = 118.0 * TILE_PX;
+        app.player = Some(player);
+        // Skip the sleeping-angler/golfer UpdateTime draws (not reset this tick).
+        app.town_look_timer = 0.5;
+        app.town_arrival.check_for_spawns = 7199;
+        *app.rngs.stream(RngKey::UpdateTime) = UnifiedRandom::new(0x2829);
+        let mut twin = app.rngs.stream(RngKey::UpdateTime).clone();
+        let _ = twin.next_max(3); // NPC.NewNPC getGoodWorld
+        let _ = twin.next_max(40); // rand.Next(40)
+        update_npcs(&mut app, 1.0 / 60.0);
+        assert!(
+            app.npcs.iter().any(|n| n.kind == NpcKind::OldMan),
+            "the Old Man spawns (`Main.cs:67621`)"
+        );
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdateTime),
+            twin,
+            "Next(3) then Next(40) on the UpdateTime stream (c2829)"
+        );
     }
 }
