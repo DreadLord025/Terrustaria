@@ -203,6 +203,17 @@ pub(crate) fn update_pressure_plate_wakeup(app: &mut App) {
     }
 }
 
+/// One deferred teleport replay entry (`c2929`). The C# `Wiring.Teleport`
+/// walk (`Wiring.cs:3218-3257`) replays **per pad**: inside each pad's
+/// iteration the player loop (`:3227-3243`) runs before the NPC loop
+/// (`:3245-3256`), so the effect order is pair → pad → player → NPCs. The
+/// statue teleports (`Wiring.cs:2437`/`:2465`) ride the same `NPC.Teleport`
+/// seam. One insertion-ordered list preserves that sequence across the drain.
+enum TeleportReplay {
+    Player(crate::main_dust::PlayerTeleportReq),
+    Npc(crate::main_dust::NpcTeleportReq),
+}
+
 /// Fixed 60 Hz wiring stepping: the mech queue's timers/traps plus the
 /// teleporter events computed by the last `TripWire` (`Wiring.cs:651-661`).
 /// The engine half (`Wiring::update` + the pad pairs) lives in
@@ -231,10 +242,10 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
     // the movement cores ran inline (the C# order — the player first, then
     // the NPC pool walk); the Entry/Exit `TeleportEffect` pairs + the grants
     // drain after the step on the `UpdateWorldGen` stream (the same `&mut App`
-    // constraint as the party credits). The stream order is the C#'s: the
-    // player's pair, then each NPC's, in pool order.
-    let mut teleport_replays: Vec<crate::main_dust::PlayerTeleportReq> = Vec::new();
-    let mut npc_teleports: Vec<crate::main_dust::NpcTeleportReq> = Vec::new();
+    // constraint as the party credits). c2929 — one ordered list keeps the
+    // C# `Wiring.Teleport` sequence (`Wiring.cs:3218-3257`): per pad, the
+    // player(s) hit first, then the NPC pool in index order.
+    let mut teleport_replays: Vec<TeleportReplay> = Vec::new();
     app.wiring_step.tick(dt.min(0.25), |_| {
         // The §8.1 stamp: the timer re-trips inside `update` can shift
         // trapdoors/gates — the entity gate reads the live boxes.
@@ -243,11 +254,14 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         let boxes = collect_entity_boxes(app.player.as_ref(), &app.npcs, &app.remote_players);
         app.wiring.set_entity_boxes(boxes);
         // `BirthdayParty.PartyIsUp` at the `HitWireSingle` site
-        // (`Wiring.cs:2304`): the statue style-9 arm reads the live party
-        // state — mirror the app's `WorldEvents` book in before the step.
-        // This is the PRE-step snapshot; a party-centre toggle on this same
-        // trip (`:2033`) is applied just below and the statue drain
-        // re-resolves from the post-toggle state.
+        // (`Wiring.cs:2376-2388`): the statue style-9 arm reads the live
+        // party state — mirror the app's `WorldEvents` book in before the
+        // step. This is the PRE-step snapshot. c2927 known gap (cross-file:
+        // `tr-core/src/wiring.rs` must evaluate the party pick at the
+        // statue's hit position in the wire flood — `ToggleManualParty`
+        // runs inline at `Wiring.cs:2106-2108` — or tag the request with
+        // the party state at hit time): the core only counts toggles, so
+        // this drain can only re-resolve from the FINAL trip state below.
         let party_up_before_step = crate::world_events::party_is_up(&app.world_events);
         app.wiring.set_party_is_up(party_up_before_step);
         app.wiring.update(&mut app.world);
@@ -265,8 +279,9 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                 party_credits += 1;
             }
         }
-        // The party state the statues' C# sites see: this trip's toggles have
-        // applied, so the style-9 bunny pick re-resolves against it.
+        // The party state after this trip's toggles: the style-9 bunny pick
+        // re-resolves against it (c2927 known gap above — the C# evaluates
+        // `PartyIsUp` at the statue's hit inside the wire flood).
         let party_up = crate::world_events::party_is_up(&app.world_events);
         // `HitWireSingle`'s statue case (105): the engine parses the style,
         // runs `CheckMech(30/600/300/900)` and emits the spawn request; the app
@@ -281,11 +296,17 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                     npc_id,
                     cap_ids,
                 } => {
-                    // `Wiring.cs:2301-2313`: the bunny statue resolves 46 →
-                    // 540 while `BirthdayParty.PartyIsUp`. The engine picked
-                    // the id from its pre-step mirror; re-resolve both ways
-                    // from the post-toggle state so a party centre flipped
-                    // earlier in this same trip is seen here (`:2033`→`:2304`).
+                    // `Wiring.cs:2376-2388`: the bunny statue resolves 46 →
+                    // 540 while `BirthdayParty.PartyIsUp` (`:2378-2382`),
+                    // evaluated at the hit inside the flood. c2927 known gap
+                    // (cross-file): the engine picked the id from its
+                    // pre-step mirror and the request carries no hit-order
+                    // tag, so this drain can only re-resolve from the FINAL
+                    // post-toggle state — when a party centre and the statue
+                    // sit in the same trip the result depends on the wire
+                    // hit order (`Wiring.cs:2107` inline toggle), which the
+                    // core must carry. Kept so the common cases (no toggle,
+                    // or toggle before the statue) stay right.
                     let npc_id = if npc_id == 46 || npc_id == 540 {
                         if party_up {
                             540
@@ -444,14 +465,16 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                         .next_max(candidates.len() as i32) as usize;
                     let slot = candidates[roll];
                     let (w, h) = app.npcs[slot].size();
-                    npc_teleports.push(crate::main_dust::NpcTeleportReq {
-                        index: slot,
-                        new_x: x as f32 - w * 0.5,
-                        new_y: y as f32 - h - 1.0,
-                        style: 14,
-                        extra_info: 0,
-                        key: crate::app::RngKey::UpdateWorldGen,
-                    });
+                    teleport_replays.push(TeleportReplay::Npc(
+                        crate::main_dust::NpcTeleportReq {
+                            index: slot,
+                            new_x: x as f32 - w * 0.5,
+                            new_y: y as f32 - h - 1.0,
+                            style: 14,
+                            extra_info: 0,
+                            key: crate::app::RngKey::UpdateWorldGen,
+                        },
+                    ));
                 }
                 // W4-d3 — the boulder statue's projectile 99 (`Wiring.cs:2002-
                 // 2010`): `NewProjectile((num89+1)*16, num90*16+28, 0, 0, 99,
@@ -591,17 +614,19 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                             if let Some((ox2, oy2, nx, ny, style, e2, ei, mult)) =
                                 p.take_teleport_effect()
                             {
-                                teleport_replays.push(crate::main_dust::PlayerTeleportReq {
-                                    old_x: ox2,
-                                    old_y: oy2,
-                                    new_x: nx,
-                                    new_y: ny,
-                                    style,
-                                    extra_info2: e2,
-                                    extra_info: ei,
-                                    mult,
-                                    key: crate::app::RngKey::UpdateWorldGen,
-                                });
+                                teleport_replays.push(TeleportReplay::Player(
+                                    crate::main_dust::PlayerTeleportReq {
+                                        old_x: ox2,
+                                        old_y: oy2,
+                                        new_x: nx,
+                                        new_y: ny,
+                                        style,
+                                        extra_info2: e2,
+                                        extra_info: ei,
+                                        mult,
+                                        key: crate::app::RngKey::UpdateWorldGen,
+                                    },
+                                ));
                             }
                         }
                     }
@@ -626,14 +651,16 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                         let (w, h) = n.size();
                         if hits(n.x, n.y, w, h) {
                             npc_done.push(idx);
-                            npc_teleports.push(crate::main_dust::NpcTeleportReq {
-                                index: idx,
-                                new_x: n.x + dx,
-                                new_y: n.y + dy,
-                                style: 0,
-                                extra_info: 0,
-                                key: crate::app::RngKey::UpdateWorldGen,
-                            });
+                            teleport_replays.push(TeleportReplay::Npc(
+                                crate::main_dust::NpcTeleportReq {
+                                    index: idx,
+                                    new_x: n.x + dx,
+                                    new_y: n.y + dy,
+                                    style: 0,
+                                    extra_info: 0,
+                                    key: crate::app::RngKey::UpdateWorldGen,
+                                },
+                            ));
                         }
                     }
                 }
@@ -672,16 +699,17 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
             door_echoes.push((n as u8, x, y, d));
         }
     });
-    // W4-g11 — the pad teleports' effect replays: the player's pair first,
-    // then each NPC's in pool order (the C#'s `j`-then-`k` walk,
-    // `Wiring.cs:3144-3173`), all on the `UpdateWorldGen` stream. The moves
-    // DEFER to the replays (the C# order Entry-at-OLD, move, Exit-at-NEW);
-    // nothing between the trip and this drain probes the entity positions.
+    // W4-g11 — the pad teleports' effect replays in insertion order:
+    // c2929 keeps the C# `Wiring.Teleport` sequence (`Wiring.cs:3218-3257`),
+    // per pad the player first, then the NPC pool in index order, all on the
+    // `UpdateWorldGen` stream. The moves DEFER to the replays (the C# order
+    // Entry-at-OLD, move, Exit-at-NEW); nothing between the trip and this
+    // drain probes the entity positions.
     for req in teleport_replays {
-        crate::main_dust::player_teleport(app, req);
-    }
-    for req in npc_teleports {
-        crate::main_dust::npc_teleport(app, req);
+        match req {
+            TeleportReplay::Player(req) => crate::main_dust::player_teleport(app, req),
+            TeleportReplay::Npc(req) => crate::main_dust::npc_teleport(app, req),
+        }
     }
     for (n, x, y, d) in door_echoes {
         app.send_door_toggle(n, x, y, d);
@@ -899,35 +927,15 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
 
 /// The C#'s `NPC.NewNPC` (`NPC.cs:80750-80780`): the entity is constructed at
 /// the request's anchor as its **bottom-center** (`nPC.Bottom = (X, Y)`), with
-/// `SetDefaults` standing in for the port's `Npc::new`. The statue-spawnable
-/// kinds map through their C# ids; the kinds without a port row drop (the C#
-/// would spawn them — the roster gap is the ANALYSIS subset note).
+/// `SetDefaults` standing in for the port's `Npc::new`. c2931: every C# statue
+/// id resolves through the same vanilla-type table the save/net `SetDefaults`
+/// seam reads (`kind_from_net_id`, `npc/data.rs` — built from every ported
+/// kind's `cs_id` and `WIRE_IDS`), so the whole `Wiring.cs:2227-2430` id set
+/// spawns instead of the old 15-id match silently dropping the rest after the
+/// core had spent its rolls. An id with no ported kind still drops (the
+/// roster gap is the ANALYSIS subset note).
 fn statue_npc(npc_id: i16, x: i32, y: i32) -> Option<Npc> {
-    let kind = match npc_id {
-        1 => NpcKind::Slime,
-        2 => NpcKind::DemonEye,
-        6 => NpcKind::EaterOfSouls,
-        21 => NpcKind::Zombie,
-        24 => NpcKind::FireImp,
-        42 => NpcKind::Hornet,
-        // The bunny statue's pair (`Wiring.cs:2301-2313`): 46 plain, 540
-        // while `BirthdayParty.PartyIsUp` — the engine picks the id.
-        46 => NpcKind::Bunny,
-        540 => NpcKind::PartyBunny,
-        49 => NpcKind::CaveBat,
-        55 => NpcKind::Goldfish,
-        58 => NpcKind::Piranha,
-        65 => NpcKind::Shark,
-        // Style 66 (`Wiring.cs:2288-2290`: `num145 = 82`, `NPCID.Wraith`).
-        82 => NpcKind::Wraith,
-        // The style-28 `Utils.SelectRandom({74,297,298})` trio
-        // (`Wiring.cs:2354`): `NPCID.Bird`/`BirdBlue`/`BirdRed`
-        // (`NPCID.cs:10825/11271/11273`).
-        74 => NpcKind::Bird,
-        297 => NpcKind::BirdBlue,
-        298 => NpcKind::BirdRed,
-        _ => return None,
-    };
+    let (kind, _) = crate::npc::kind_from_net_id(npc_id as i32)?;
     let (w, h) = kind.size();
     Some(Npc::new(kind, x as f32 - w * 0.5, y as f32 - h, 1, 0.0))
 }
@@ -1431,15 +1439,21 @@ fn spawn_device_kind(
     let slot = app
         .projectiles
         .spawn_with_data_ai(kind, x, y, vx, vy, damage, knock_back, ai0, ai1);
-    // W4-d13 — the geyser (654) is a trap that hurts the player: the C#
-    // row sets friendly AND hostile (`Projectile.cs:7033-7034`); the
-    // port's `!friendly` hostile proxy needs friendly=false so the
-    // aiStyle-126 column's contact damage reaches the player (the
-    // `damage_player` gate). The row shape carries neither flag (the
-    // data-row deviation census).
+    // c2936 — `Projectile.cs:7066-7079` (type 654, Geyser Trap): `friendly =
+    // true; hostile = true;` (`:7075-7076`), alongside `trap = true` and
+    // `penetrate = -1` (`:7077-7078`). The data row carries neither flag
+    // (`projectile/data.rs` row census), so the spawn seam writes the C#
+    // pair here (replacing the old `friendly = false` hostile-proxy flip).
+    // Cross-file note: the port's `Damage()` player-contact dispatch
+    // (`projectile.rs:48748`) still keys on `!friendly` plus its kind sets,
+    // and `spawn_with_data_ai_owned`'s `hostile` set (`projectile.rs:27331`)
+    // does not list 654 — routing the friendly+hostile row through the
+    // `hostile` EVP lane needs `projectile.rs` (not this file).
     if kind == crate::projectile::GEYSER_TRAP {
         if let Some(s) = slot {
-            app.projectiles.slots_mut()[s].friendly = false;
+            let p = &mut app.projectiles.slots_mut()[s];
+            p.friendly = true;
+            p.hostile = true;
         }
     }
     slot
@@ -1540,8 +1554,16 @@ pub(crate) fn mass_wire_operation(
     }
     let (num, num2) = (wire_count, actuator_count);
     // `:436` — `master.Center` is the drop point, `master.direction == 1`
-    // the walk direction.
-    let drop_point = app.player.as_ref().map_or((0.0, 0.0), |p| p.center());
+    // the walk direction. c2932 — `Item.DropCache` feeds the obsolete rect
+    // overload `NewItem(reason, (int)pos.X, (int)pos.Y, (int)spread.X,
+    // (int)spread.Y, t, num2)` (`Item.cs:467`, `:41841-41843`), so the
+    // spawn centre is the INT-truncated player centre (`(int)pos.X/Y`), not
+    // the fractional `Vector2` (`master.Center` keeps the f32 pair only
+    // until that cast).
+    let drop_point = app.player.as_ref().map_or((0.0, 0.0), |p| {
+        let (cx, cy) = p.center();
+        ((cx as i32) as f32, (cy as i32) as f32)
+    });
     let dir = app.player.as_ref().is_some_and(|p| p.facing == 1);
     let mut cut_cache = (0i32, 0i32);
     tr_core::wiring::mass_wire_operation_inner(
@@ -1564,10 +1586,12 @@ pub(crate) fn mass_wire_operation(
         consume_one(&mut app.inventory, &mut app.equip, 849);
     }
     // `Item.DropCache(reason, dropPoint, Vector2.Zero, 530/849)`
-    // (`:3325-3326`): the cached kills drop in `maxStack` chunks
-    // (`Item.cs:466-475`). The port's `spawn_item_drop_px` carries the
-    // `Item.NewItem` velocity rolls (the zero-spread C# call still draws
-    // them) on the caller's `drop_rng` stage stream (f11 §8.4(a)).
+    // (`Wiring.cs:3407-3409` → `Item.cs:450-469`): the cached kills drop in
+    // `maxStack` chunks; the spawn centre is the truncated `drop_point`
+    // above (`NewItem`'s `X + 0/2, Y + 0/2`, `Item.cs:41843`). The port's
+    // `spawn_item_drop_centre` carries the `Item.NewItem` velocity rolls
+    // (the zero-spread C# call still draws them) on the caller's `drop_rng`
+    // stage stream (f11 §8.4(a)).
     for (kind, total) in [(530u16, cut_cache.0), (849u16, cut_cache.1)] {
         let mut left = total;
         while left > 0 {
@@ -2083,15 +2107,58 @@ mod tests {
         assert!(npc.spawned_from_statue, "Wiring.cs:2475");
     }
 
+    /// c2931 — style 60 (`Wiring.cs:2268-2270`: `case 60: num145 = 148;`,
+    /// `NPCID.Penguin`, `NPCID.cs:11367`) spawns the Penguin through the
+    /// generic C# id resolution instead of dropping. The first table's spawn
+    /// anchor (`NewNPC(..., num142, num143, 148)`, `Wiring.cs:2341-2346`) is
+    /// the bottom-center with no `-12` offset. Replaces F311's placeholder
+    /// witness (`style 60` was treated as unrostered before c2931).
     #[test]
-    fn dw_4_3_a_truly_unrostered_statue_kind_still_drops() {
-        // The roster gap: a style whose C# id has no ported kind emits its
-        // request and the app drops it (the ANALYSIS subset note) — no NPC,
-        // no panic. Style 60's first-table id is 148 (`Wiring.cs:2268-2270`),
-        // which has no `statue_npc` row.
+    fn c2931_the_style_60_statue_spawns_the_penguin() {
         let mut app = app_with(105, 60 * 36, 0);
         trip_and_tick(&mut app);
-        assert!(app.npcs.is_empty(), "an unported kind still drops");
+        assert_eq!(app.npcs.len(), 1, "the Penguin spawns instead of dropping");
+        let npc = &app.npcs[0];
+        assert_eq!(npc.kind, NpcKind::Penguin);
+        assert_eq!(npc.kind.cs_id(), 148);
+        let (w, h) = npc.kind.size();
+        let anchor_x = 10.0 * 16.0 + 16.0;
+        let anchor_y = (20.0 + 3.0) * 16.0;
+        assert!(
+            (npc.x - (anchor_x - w * 0.5)).abs() < 0.01,
+            "bottom-center x: {} vs {}",
+            npc.x,
+            anchor_x - w * 0.5
+        );
+        assert!(
+            (npc.y - (anchor_y - h)).abs() < 0.01,
+            "bottom-center y: {} vs {}",
+            npc.y,
+            anchor_y - h
+        );
+        assert!(npc.spawned_from_statue, "Wiring.cs:2475");
+    }
+
+    /// c2931 — the extended statue map: ids the old 15-arm match dropped now
+    /// resolve to their ported C# kinds (`Wiring.cs:2227-2430`): style 5 →
+    /// 73 GoblinScout (`:2229-2231`), style 13 → 24 FireImp (`:2232-2234`),
+    /// style 58 → 300 Mouse (`:2262-2264`), style 18 → 67 Crab
+    /// (`:2408-2413`), style 23 → 63 BlueJellyfish (`:2414-2419`).
+    #[test]
+    fn c2931_the_extended_statue_ids_spawn_their_kinds() {
+        for (style, kind_id, want) in [
+            (5i16, 73u16, NpcKind::GoblinScout),
+            (13, 24, NpcKind::FireImp),
+            (18, 67, NpcKind::Crab),
+            (23, 63, NpcKind::BlueJellyfish),
+            (58, 300, NpcKind::Mouse),
+        ] {
+            let mut app = app_with(105, style * 36, 0);
+            trip_and_tick(&mut app);
+            assert_eq!(app.npcs.len(), 1, "style {style} (id {kind_id}) spawns");
+            assert_eq!(app.npcs[0].kind, want, "style {style}");
+            assert_eq!(app.npcs[0].kind.cs_id(), kind_id, "style {style}");
+        }
     }
 
     #[test]
@@ -2601,6 +2668,74 @@ mod tests {
         assert_eq!(p.teleport_time, 1.0);
     }
 
+    /// c2929 — the W4-g11 pad replay order. C# `Wiring.Teleport` loops the
+    /// two pads (`Wiring.cs:3218-3257`): within each pad `i` the players
+    /// (`:3227-3243`) run before the NPC pool (`:3245-3256`). A pair with
+    /// the player on pad B and the NPC on pad A therefore replays the NPC's
+    /// pad-A teleport FIRST, then the player's pad-B teleport — the old
+    /// all-players-then-all-NPCs drain produced the reverse order. The
+    /// first dust slots record the replay order: the NPC's Entry effect
+    /// (pad A, x < 300) precedes the player's (pad B, x >= 480).
+    #[test]
+    fn c2929_the_pad_replays_keep_the_per_pad_player_then_npc_order() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut w = world();
+        let put_pad = |w: &mut tr_core::world::World, x: i32, y: i32| {
+            let i = w.index(x, y);
+            w.tiles[i] = Tile { kind: 235, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+            w.wires.set(x, y, tr_core::wiring::WireColor::Red, true);
+        };
+        put_pad(&mut w, 10, 20);
+        put_pad(&mut w, 30, 24);
+        let i = w.index(9, 20);
+        w.tiles[i] = Tile { kind: 135, ..Default::default() };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        w.wires.set(9, 20, tr_core::wiring::WireColor::Red, true);
+        for x in 10..=30 {
+            w.wires.set(x, 20, tr_core::wiring::WireColor::Red, true);
+        }
+        for y in 21..=24 {
+            w.wires.set(30, y, tr_core::wiring::WireColor::Red, true);
+        }
+        app.world = w;
+        app.gfx_quality.max_dust_to_draw = 6000;
+        app.camera = Vec2::new(330.0, 310.0);
+        // The player stands on pad B ([480,528]×[336,384]), the NPC on
+        // pad A ([160,208]×[272,320]).
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 490.0;
+        p.y = 342.0;
+        app.player = Some(p);
+        app.npcs.push(npc_of(crate::npc::NpcKind::Nurse, 170.0, 278.0));
+        app.wiring.trip_wire(&mut app.world, 9, 20, 1, 1);
+        let events = app.wiring.take_teleport_events();
+        assert_eq!(events.len(), 1, "both pads registered → one teleport");
+        app.wiring.push_teleport_event_for_test(events[0]);
+        update_wiring(&mut app, 1.0 / 60.0);
+        // Both entities swapped pads by the delta (±320, ±64).
+        let p = app.player.as_ref().unwrap();
+        assert_eq!((p.x, p.y), (170.0, 278.0), "the player moved to pad A");
+        assert_eq!(
+            (app.npcs[0].x, app.npcs[0].y),
+            (490.0, 342.0),
+            "the NPC moved to pad B"
+        );
+        // The first live dust slot is the NPC's Entry effect at the OLD
+        // pad-A position (x in [160,208]) — it replayed before the player's.
+        let first = app
+            .dust
+            .slots()
+            .iter()
+            .find(|d| d.active)
+            .expect("the teleports drew dust");
+        assert!(
+            first.position.x < 300.0,
+            "the pad-A NPC Entry effect replays before the pad-B player (first dust x = {})",
+            first.position.x
+        );
+    }
+
     #[test]
     fn dw_4_2_the_ceiling_spiky_ball_cap_counts_kind_185() {
         // `Wiring.cs:1945-1953`: the ceiling arm's cap counts live SpikyBallTrap
@@ -2660,7 +2795,9 @@ mod tests {
     #[test]
     fn dw_4_2_the_ceiling_spiky_ball_fires_twice_when_clear() {
         // F2: with a clear pool the ceiling arm's two identical requests both
-        // spawn (the shared cap decision) — five live 185s after the drain.
+        // spawn — two live 185s after the drain (the inner NewProjectile at
+        // `Wiring.cs:2035` plus the shared `num96 != 0` tail at `:2051-2054`),
+        // under the one shared cap decision (c2934).
         let mut app = app_with(137, 18, -7 * 18);
         trip_and_tick(&mut app);
         let live = app
@@ -2774,10 +2911,14 @@ mod tests {
 
     #[test]
     fn dw_4_2_the_fountain_dedupe_blocks_the_anchor() {
-        // `Wiring.cs:1526-1539`: the dedupe reads the pool's active fountains
-        // for the same `ai[0]/ai[1]` anchor. The aiStyle-73 fountain family
-        // (419-422) is ported now (W4-d8), so the wired device spawns ONE
-        // live fountain and the anchored predicate sees it.
+        // `Wiring.cs:1525-1548`: the dedupe scans the pool for an active
+        // `aiStyle == 73` projectile with the same `ai[0]/ai[1]` anchor
+        // (`:1538`: `ai[0] == (float)num70 && ai[1] == (float)num69`) and
+        // skips the shot when found (`if (!flag5)` `:1544-1548`, including
+        // the `419 + Main.rand.Next(4)` roll). The wired fountain (tile 338,
+        // anchor (10, 20)) spawns ONE live 419-422 fountain; after the
+        // 30-tick `CheckMech(30)` cooldown expires a second trip is still
+        // blocked by the dedupe, leaving the active count unchanged (c2935).
         let mut app = app_with(338, 0, 0);
         assert!(!fountain_anchored(&app, 10.0, 20.0), "an empty pool anchors nothing");
         trip_and_tick(&mut app);
@@ -2786,14 +2927,42 @@ mod tests {
             1,
             "the ported fountain family spawns once"
         );
-    }
-
-    /// The dedupe predicate over a bare pool (the helper reads `App`).
-    fn fountain_anchored_pool(pool: &crate::projectile::ProjectilePool, x: f32, y: f32) -> bool {
-        pool.slots()
+        assert!(
+            fountain_anchored(&app, 10.0, 20.0),
+            "the spawned fountain carries the tile anchor ai[0]/ai[1]"
+        );
+        let anchored = app
+            .projectiles
+            .slots()
             .iter()
-            .filter(|p| p.active)
-            .any(|p| (419..=422).contains(&p.kind) && p.ai[0] == x && p.ai[1] == y)
+            .filter(|p| p.active && (419..=422).contains(&p.kind))
+            .count();
+        assert_eq!(anchored, 1, "one active 419-422 fountain");
+        // Drain the CheckMech(30) cooldown, then trip again: the C# pool
+        // scan (`flag5`) must block the second shot.
+        for _ in 0..60 {
+            update_wiring(&mut app, 1.0 / 60.0);
+        }
+        trip_and_tick(&mut app);
+        assert!(
+            fountain_anchored(&app, 10.0, 20.0),
+            "the anchor still reads the live fountain"
+        );
+        let anchored_after = app
+            .projectiles
+            .slots()
+            .iter()
+            .filter(|p| p.active && (419..=422).contains(&p.kind))
+            .count();
+        assert_eq!(
+            anchored_after, anchored,
+            "the dedupe blocks the re-trip (active 419-422 count unchanged)"
+        );
+        assert_eq!(
+            app.projectiles.slots().iter().filter(|p| p.active).count(),
+            1,
+            "no second fountain projectile spawned"
+        );
     }
 
     /// A chest at `(x, y)` holding the given slots (the hopper/extractinator
@@ -3233,12 +3402,14 @@ mod tests {
     }
 
     /// W4-d13 — the geyser device-shot chain end to end (`Wiring.cs:3084-
-    /// 3120` → the 654 row `Projectile.cs:7024-7037`): the trip fires the
+    /// 3120` → the 654 row `Projectile.cs:7066-7079`): the trip fires the
     /// column with the C#'s 20 dmg / 2 knockback / ±8 velocity, the spawn
     /// carries the aiStyle-126 row (30x30, penetrate -1, trap, alpha 255),
-    /// and the hostile proxy flips `friendly = false` so the column's
-    /// contact damage reaches the player (the C# row is friendly AND
-    /// hostile; the port's `!friendly` gate needs the flip).
+    /// and the stock `friendly = true; hostile = true;` pair (`:7075-7076`)
+    /// is written by the spawn seam (c2936; the old witness pinned
+    /// `friendly = false`). Cross-file note: the `Damage()` player-contact
+    /// dispatch (`projectile.rs:48748`) must still route friendly+hostile
+    /// rows by `hostile` for the EVP hurt to land.
     #[test]
     fn w4_d13_the_geyser_trip_spawns_the_hostile_column() {
         // The up variant (frameX 0 → column 0 < 2): the jet at
@@ -3260,7 +3431,8 @@ mod tests {
         assert_eq!(c.penetrate, -1, "the column pierces");
         assert!(c.trap, "the trap flag");
         assert_eq!(c.alpha, 255);
-        assert!(!c.friendly, "the hostile proxy — the player hurt gate");
+        assert!(c.friendly, "C# type 654 sets friendly = true (Projectile.cs:7075)");
+        assert!(c.hostile, "C# type 654 sets hostile = true (Projectile.cs:7076)");
         // The down variant (frameX 72 → column 2): vy +8, one row lower.
         let mut down = app_with(443, 72, 0);
         trip_and_tick(&mut down);
@@ -3271,7 +3443,10 @@ mod tests {
             .find(|p| p.active && p.kind == crate::projectile::GEYSER_TRAP)
             .expect("the down column");
         assert_eq!(d.vel, glam::Vec2::new(0.0, 8.0), "the down jet");
-        assert!(!d.friendly, "the proxy holds for the down variant");
+        assert!(
+            d.friendly && d.hostile,
+            "the C# friendly+hostile pair holds for the down variant"
+        );
     }
 }
     /// W4-f11 (4) (fold-133) — `ConsumeItem`'s forward scan
@@ -3321,6 +3496,44 @@ mod tests {
         assert!(app.world.wires.get(10, 19, tr_core::wiring::WireColor::Red));
         assert!(app.world.wires.get(10, 19, tr_core::wiring::WireColor::Blue));
         assert_eq!(app.inventory[0].count, 8, "two channels billed two wires");
+    }
+
+    /// c2932 — `Item.DropCache` casts its position to int before the
+    /// obsolete `NewItem` rect overload (`Item.cs:450-469`: `NewItem(reason,
+    /// (int)pos.X, (int)pos.Y, (int)spread.X, (int)spread.Y, t, num2)` →
+    /// `new Vector2(X + Width / 2, Y + Height / 2)`, `:41843`; `Wiring.cs:3407-
+    /// 3409` passes `master.Center`). The wire drop's centre is the TRUNCATED
+    /// player centre, not the fractional f32 one.
+    #[test]
+    fn c2932_drop_cache_truncates_the_centre_to_int() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        use tr_core::tile::{Tile, FLAG_ACTIVE};
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = tr_core::world::World::new("t".into(), 40, 40);
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 100.6;
+        p.y = 200.7;
+        app.player = Some(p);
+        let (cx, cy) = app.player.as_ref().unwrap().center();
+        assert_ne!(cx.fract(), 0.0, "the fixture centre is fractional");
+        assert_ne!(cy.fract(), 0.0, "the fixture centre is fractional");
+        let i = app.world.index(10, 19);
+        app.world.tiles[i] = Tile { kind: 1, ..Default::default() };
+        app.world.tiles[i].flags |= FLAG_ACTIVE;
+        app.world.wires.set(10, 19, tr_core::wiring::WireColor::Red, true);
+        let mode = tr_core::smart_cursor::multi_tool_mode::RED
+            | tr_core::smart_cursor::multi_tool_mode::CUTTER;
+        mass_wire_operation(&mut app, (10, 19), (10, 19), mode, crate::app::RngKey::UpdatePlayers);
+        let drop = app
+            .items
+            .iter()
+            .find(|d| d.kind == 530)
+            .expect("the cut wire drops");
+        assert_eq!(
+            drop.center(),
+            Vec2::new((cx as i32) as f32, (cy as i32) as f32),
+            "the C# DropCache truncates (int)pos.X / (int)pos.Y"
+        );
     }
 
 
