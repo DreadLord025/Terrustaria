@@ -100,8 +100,9 @@ pub(crate) fn text_sign(world: &mut World, idx: usize, x: i32, y: i32, text: Str
 /// `IngameUIWindows.CloseAll(quiet: true)` (`IngameUIWindows.cs:10-70`) —
 /// the port's live windows, ALL quiet (no cue): the fullscreen map
 /// (`:12-19`), the fancy-UI bestiary (`:28-31`), the talk latch + the chat
-/// text (`:33-43`), the chest (`:50-57`), the inventory (`:58-65`), the
-/// shop index + the crafting panel (`:66-68`). The hair/clothes/building/
+/// text (`:33-41`), the sign close (`:43` — `Main.LocalPlayer.CloseSign
+/// (quiet)`), the chest (`:50-57`), the inventory (`:58-65`), the shop
+/// index + the crafting panel (`:66-68`). The hair/clothes/building/
 /// capture/tile-entity windows have no port state.
 pub(crate) fn close_all_windows_quiet(app: &mut App) {
     if let Some(m) = app.map.as_mut() {
@@ -110,6 +111,9 @@ pub(crate) fn close_all_windows_quiet(app: &mut App) {
     app.bestiary_open = false;
     app.talk_npc = None;
     app.npc_chat_text.clear();
+    // `:43` — `Main.LocalPlayer.CloseSign(quiet)`: the open sign clears
+    // (index, editor latch, chat text) with NO sound 11 under quiet.
+    close_sign(app, true);
     // The chest arm (`:50-57`): the C# sets `chest = -1` BARE (no
     // stackSplit, no cue under quiet) — the sync snapshot catches up on
     // the next `tick_open`.
@@ -128,21 +132,23 @@ pub(crate) fn kill_sign(signs: &mut Vec<WldSign>, x: i32, y: i32) {
 }
 
 /// The lazy kill-on-break record sweep (`WorldGen.CheckSign`'s destroy
-/// tail, `WorldGen.cs:43686-43689` — `if (type != 395) Sign.KillSign(num7,
+/// tail, `WorldGen.cs:44124-44127` — `if (type != 395) Sign.KillSign(num7,
 /// num8)`): a broken sign tile loses its record at the object's ORIGIN.
-/// The port has no `CheckSign` cascade arm (the remaining cells float —
-/// the pre-existing deviation), so the sweep is LAZY: the hit cell's
-/// pre-kill frames decode the origin (`WorldGen.cs:43573-43578` —
-/// `frameX/18 % 2`, `frameY/18 % 2`, the same decode `Sign.ReadSign`
-/// uses for the 2x2 sign) and `Sign.KillSign` runs there. The 395 item
-/// frame shares `CheckSign` but is not a `tileSign` kind, so it never
-/// reaches this sweep (`type != 395`, `:43686`).
+/// `CheckSign` is the break handler for 55/85/395/425/510/511/573
+/// (`WorldGen.cs:87355-87362`): the arrow signs 510/511 share it (and the
+/// `type != 395` kill) even though they are not `tileSign` kinds, while the
+/// 395 item frame skips `KillSign`. The port has no `CheckSign` cascade arm
+/// (the remaining cells float — the pre-existing deviation), so the sweep is
+/// LAZY: the hit cell's pre-kill frames decode the origin
+/// (`WorldGen.cs:44011-44016` — `frameX/18 % 2`, `frameY/18 % 2`, the same
+/// decode `Sign.ReadSign` uses for the 2x2 sign) and `Sign.KillSign` runs
+/// there.
 ///
 /// The C# nulls the slot in place; the port's dense store SPLICES, which
 /// shifts every later index — so the open `Player.sign` and `signHover`
 /// indices are remapped through the surviving records (the C# indices
 /// are stable; the port keeps the same record open). The editor close
-/// itself is the lazy `sign_tick` (`Player.cs:27509-27513` — `sign ==
+/// itself is the lazy `sign_tick` (`Player.cs:27697-27711` — `sign ==
 /// null -> CloseSign`), which also kills the keyboard through the
 /// `Main.editSign` gate (`Main.cs:17389-17394`); the remap keeps a
 /// DIFFERENT open sign's index valid across the splice.
@@ -154,7 +160,15 @@ pub(crate) fn kill_broken_sign_record(
     frame_x: i16,
     frame_y: i16,
 ) {
-    if !is_sign_tile(kind) {
+    // `WorldGen.cs:87355-87362` — the `CheckSign` caller set: 55/85/395/
+    // 425/510/511/573. The arrow signs 510/511 share the handler (and the
+    // destroy tail's kill) even though they are not `tileSign` kinds.
+    if !matches!(kind, 55 | 85 | 395 | 425 | 510 | 511 | 573) {
+        return;
+    }
+    // The 395 item frame shares `CheckSign` but `type != 395` skips
+    // `Sign.KillSign` (`WorldGen.cs:44124-44127`).
+    if kind == 395 {
         return;
     }
     let ox = x - i32::from(frame_x) / 18 % 2;
@@ -175,27 +189,30 @@ pub(crate) fn kill_broken_sign_record(
     } else {
         None
     };
-    kill_sign(&mut app.world.signs, ox, oy); // `:43688`
+    kill_sign(&mut app.world.signs, ox, oy); // `:44126`
+    let null_slot = app.world.signs.len() as i32;
     // The dense-store index remap. A SURVIVING open/hovered record keeps
     // its identity (the C# slot index is stable; the splice shifts it).
     // A KILLED open record becomes a NULL SLOT — an index past the store,
     // the module's `Main.sign[i] == null` convention — so the lazy
-    // `sign_tick` (`Player.cs:27509-27513`) sees the missing record and
+    // `sign_tick` (`Player.cs:27697-27711`) sees the missing record and
     // runs `CloseSign()` (sound 11, the dialog clear, the editor gate),
-    // exactly like the C# null-in-place + next-tick close. A killed hover
-    // clears to -1 (`MouseOversClear` re-derives it every update anyway).
-    let remap = |key: Option<(i32, i32)>, null_slot: i32| -> i32 {
+    // exactly like the C# null-in-place + next-tick close. A key that was
+    // ALREADY a null slot (`None`, a second break before the tick) keeps
+    // the same missing index — `p.sign` stays `>= 0` so the close still
+    // fires. A killed hover clears to -1 (`MouseOversClear` re-derives it
+    // every update anyway).
+    let remap = |key: Option<(i32, i32)>, missing: i32| -> i32 {
         match key {
             Some((x, y)) => app
                 .world
                 .signs
                 .iter()
                 .position(|s| s.x == x && s.y == y)
-                .map_or(null_slot, |i| i as i32),
-            None => -1,
+                .map_or(missing, |i| i as i32),
+            None => missing,
         }
     };
-    let null_slot = app.world.signs.len() as i32;
     let new_open = if open >= 0 {
         remap(open_key, null_slot)
     } else {
@@ -313,12 +330,15 @@ pub(crate) fn tick_sign_range_close(app: &mut App) {
     }
 }
 
-/// The `Main.tileSign` right-click arm (`Player.cs:32693-32724`): every
-/// `Main.tileSign` tile consumes the click (`flag2 = true`, `:32695`) — the
-/// C# never tests `.active()`. A
-/// re-click on the OPEN sign closes it (`:32697-32701`); otherwise single
-/// player opens `Sign.ReadSign`'s record (`:32704-32707`) and the MP client
-/// asks the host with `46` at the frame-decoded origin (`:32710-32721`).
+/// The `Main.tileSign` right-click arm (`Player.cs:33003-33034`, inside
+/// `TileInteractionsUse`): every active `Main.tileSign` tile in
+/// `TileReachCheckSettings.Simple` reach consumes the click (`flag2 = true`,
+/// `:33005`) — the arm is reached only through `LookForTileInteractions`'
+/// `IsInTileInteractionRange(..., Simple)` (`:32257-32261`) and
+/// `TileInteractionsCheck`'s `.active()` gate (`:32332-32336`). A
+/// re-click on the OPEN sign closes it (`:33007-33011`); otherwise single
+/// player opens `Sign.ReadSign`'s record (`:33016`) and the MP client
+/// asks the host with `46` at the frame-decoded origin (`:33020-33031`).
 /// The host resolves locally — the C#'s `46 -> 47` buffer-256 loopback's
 /// net effect (the port has no self-loopback, the chest `31` precedent).
 pub(crate) fn try_open_sign_at_cursor(app: &mut App, world_pos: glam::Vec2) -> bool {
@@ -327,30 +347,42 @@ pub(crate) fn try_open_sign_at_cursor(app: &mut App, world_pos: glam::Vec2) -> b
     let Some(t) = app.world.tile(x, y) else {
         return false;
     };
-    if !is_sign_tile(t.kind) {
-        return false; // `:32693` — `Main.tileSign[type]`, no `.active()` gate
+    // `TileInteractionsCheck` (`:32332-32336`): the sign arm runs only for
+    // an ACTIVE tile; `:33003` then gates on `Main.tileSign[type]`.
+    if !t.active() || !is_sign_tile(t.kind) {
+        return false;
     }
     // The frame decode copies out before the mutable `read_sign` borrow.
     let (fx, fy) = (t.frame_x / 18, t.frame_y / 18);
+    // `LookForTileInteractions` (`:32257-32261`): the arm runs only inside
+    // `IsInTileInteractionRange(..., TileReachCheckSettings.Simple)`.
+    if !app
+        .player
+        .as_ref()
+        .is_some_and(|p| in_simple_tile_reach(p, x, y))
+    {
+        return false;
+    }
     let current = app.player.as_ref().map_or(-1, |p| p.sign);
     if current >= 0 && read_sign(&mut app.world, x, y, false) == current {
-        close_sign(app, false); // `:32699`
+        close_sign(app, false); // `:33009`
         return true;
     }
     if let crate::app::NetRole::Client(client) = &app.net {
-        // `:32710-32720` — the origin decode (the `while num40 > 1` loop is
+        // `:33020-33031` — the origin decode (the `while num40 > 1` loop is
         // `fx % 2`) and the `46` request.
         let (ox, oy) = (x - (fx % 2) as i32, y - fy as i32);
-        // `:32718` — `Main.tileSign[type]` only (no `.active()` gate).
+        // `:33028` — `Main.tileSign[type]` only (no `.active()` gate on the
+        // origin cell itself).
         if app.world.tile(ox, oy).is_some_and(|o| is_sign_tile(o.kind)) {
             client.send(&crate::net::C2s::SignRequest(crate::net::SignRequest {
                 x: ox as i16,
                 y: oy as i16,
-            })); // `:32720`
+            })); // `:33030`
         }
         return true;
     }
-    let idx = read_sign(&mut app.world, x, y, true); // `:32706`
+    let idx = read_sign(&mut app.world, x, y, true); // `:33016`
     open_sign(app, idx);
     true
 }
@@ -479,15 +511,29 @@ pub(crate) fn mouse_overs_clear(app: &mut App) {
     app.sign_bubble = false;
 }
 
+/// `IsInTileInteractionRange(targetX, targetY, TileReachCheckSettings.Simple)`
+/// (`Player.cs:32320-32324`): `Simple.GetTileRegion` (`TileReachCheckSettings
+/// .cs:53-62`) then `Collision.InTileBounds` — the same tile box `sign_tick`
+/// and `chest::tile_in_simple_reach` use.
+fn in_simple_tile_reach(p: &crate::player::Player, tx: i32, ty: i32) -> bool {
+    let (reach_x, reach_y) = p.tile_interaction_reach();
+    let lx = (p.x / 16.0) as i32 - reach_x;
+    let ly = (p.y / 16.0) as i32 - reach_y;
+    let hx = ((p.x + p.width) / 16.0).ceil() as i32 - 1 + reach_x;
+    let hy = ((p.y + p.height) / 16.0).ceil() as i32 - 1 + reach_y;
+    (lx..=hx).contains(&tx) && (ly..=hy).contains(&ty)
+}
+
 /// The sign half of `Player.TileInteractionsCheckLongDistance`
-/// (`Player.cs:32098-32115`, reached from `LookForTileInteractions`
-/// `:31962-31970` — the long-distance arm runs even OUT of reach): a
-/// hovered sign tile latches `noThrow = 2` (`:32100`), the bubble anchor
-/// `signX/signY` at the frame-decoded origin (`:32101-32107` —
-/// `frameX/18 % 2`, `frameY/18`, the 2x2 sign's top-left), and
-/// `Sign.ReadSign(CreateIfMissing: false)` (`:32108`) answers the record
-/// index. The `signHover` latch (`:32109-32114`) additionally needs the
-/// cursor INSIDE the origin's 2x2 box (`tileTargetX/Y` within
+/// (`Player.cs:32339-32412`, reached from `LookForTileInteractions`
+/// `:32257-32265` — the long-distance arm runs even OUT of reach): its head
+/// rejects `!WorldGen.InWorld(myX, myY, 10)`, a null tile and `!active()`
+/// (`:32341`), then a hovered sign tile latches `noThrow = 2` (`:32395`),
+/// the bubble anchor `signX/signY` at the frame-decoded origin
+/// (`:32396-32403` — `frameX/18 % 2`, `frameY/18`, the 2x2 sign's
+/// top-left), and `Sign.ReadSign(CreateIfMissing: false)` (`:32404`) answers
+/// the record index. The `signHover` latch (`:32405-32407`) additionally
+/// needs the cursor INSIDE the origin's 2x2 box (`tileTargetX/Y` within
 /// `[num5, num5+1] x [num6, num6+1]`).
 ///
 /// The C# `cursorItemIconEnabled = false` / `cursorItemIconID = -1`
@@ -510,23 +556,30 @@ pub(crate) fn sign_hover_scan(app: &mut App, world_pos: glam::Vec2) {
     }
     let x = (world_pos.x / tr_core::TILE_PX).floor() as i32;
     let y = (world_pos.y / tr_core::TILE_PX).floor() as i32;
-    let Some(t) = app.world.tile(x, y) else {
-        return; // `!WorldGen.InWorld` (`:32046`)
-    };
-    // `:32098` — `Main.tileSign[type]` only; the C# has no `.active()` gate.
-    if !is_sign_tile(t.kind) {
+    // `TileInteractionsCheckLongDistance` (`Player.cs:32341`):
+    // `!WorldGen.InWorld(myX, myY, 10)` — `x < fluff || x >= maxTilesX -
+    // fluff || y < fluff || y >= maxTilesY - fluff` (`WorldGen.cs` InWorld).
+    if x < 10 || y < 10 || x >= app.world.width - 10 || y >= app.world.height - 10 {
         return;
     }
-    app.no_throw = 2; // `:32100`
+    let Some(t) = app.world.tile(x, y) else {
+        return; // `Main.tile[myX, myY] == null` (`:32341`)
+    };
+    // `:32341` — `!Main.tile[myX, myY].active()` returns; `:32393` —
+    // `Main.tileSign[type]`.
+    if !t.active() || !is_sign_tile(t.kind) {
+        return;
+    }
+    app.no_throw = 2; // `:32395`
     let (fx, fy) = (t.frame_x / 18, t.frame_y / 18);
     let ox = x - (fx % 2) as i32;
     let oy = y - fy as i32;
-    app.sign_bubble = true; // `:32105`
-    app.sign_x = ox * 16 + 16; // `:32106`
-    app.sign_y = oy * 16; // `:32107`
-    let idx = read_sign(&mut app.world, x, y, false); // `:32108`
+    app.sign_bubble = true; // `:32401`
+    app.sign_x = ox * 16 + 16; // `:32402`
+    app.sign_y = oy * 16; // `:32403`
+    let idx = read_sign(&mut app.world, x, y, false); // `:32404`
     if idx != -1 && x >= ox && y >= oy && x <= ox + 1 && y <= oy + 1 {
-        app.sign_hover = idx; // `:32111`
+        app.sign_hover = idx; // `:32407`
     }
 }
 
@@ -666,12 +719,33 @@ mod tests {
         assert_eq!(app.talk_npc, None, "CloseAll's talk arm (quiet)");
         assert!(!app.inventory_open, "CloseAll's inventory arm (quiet)");
         assert_eq!(app.npc_chat_text, "hello", "`:33549`");
-        // The negative index: windows close, no cue, no latch.
+        // The negative index: windows close, no cue, no latch — and
+        // `CloseAll(quiet: true)`'s `LocalPlayer.CloseSign(quiet)`
+        // (`IngameUIWindows.cs:43`) still clears the previously open sign.
         app.player.as_mut().unwrap().chest = 2;
         let mid = app.audio.played_count();
         open_sign(&mut app, -1);
         assert_eq!(app.audio.played_count(), mid, "no cue for s < 0");
         assert_eq!(app.player.as_ref().unwrap().chest, -1);
+        assert_eq!(app.player.as_ref().unwrap().sign, -1, "CloseSign(quiet)");
+        assert!(app.npc_chat_text.is_empty(), "CloseSign cleared the text");
+    }
+
+    /// c2301 — `IngameUIWindows.CloseAll(quiet)` (`IngameUIWindows.cs:43`)
+    /// calls `Main.LocalPlayer.CloseSign(quiet)`: the open sign closes
+    /// (index, editor latch, `npcChatText`) with NO sound 11 under quiet.
+    #[test]
+    fn close_all_windows_quiet_closes_the_sign_without_a_cue() {
+        let mut app = sign_app_with_record();
+        open_sign(&mut app, 0);
+        open_sign_keyboard(&mut app);
+        assert!(app.sign_editing());
+        let before = app.audio.played_count();
+        close_all_windows_quiet(&mut app);
+        assert_eq!(app.player.as_ref().unwrap().sign, -1, "`:43` CloseSign(quiet)");
+        assert!(app.npc_chat_text.is_empty(), "`:33854` npcChatText cleared");
+        assert!(!app.sign_editing(), "`:33853` Main.editSign = false");
+        assert_eq!(app.audio.played_count(), before, "quiet: no sound 11");
     }
 
     /// W4-e10 — `Player.CloseSign` (`Player.cs:33528-33540`): a live latch
@@ -766,6 +840,48 @@ mod tests {
         assert_eq!(app.npc_chat_text, "hello", "OpenSign re-read the record");
         // A non-sign tile does not consume the click.
         assert!(!try_open_sign_at_cursor(&mut app, click(5, 5)));
+    }
+
+    /// c2304 — the sign arm sits in `TileInteractionsUse`, reached only
+    /// through `LookForTileInteractions`' `IsInTileInteractionRange(Simple)`
+    /// (`Player.cs:32257-32261`) and `TileInteractionsCheck`'s `.active()`
+    /// gate (`:32332-32336`): an inactive tile or an out-of-reach click does
+    /// not consume the right click.
+    #[test]
+    fn the_right_click_needs_an_active_sign_tile_in_reach() {
+        let mut app = sign_app();
+        for x in [19, 20] {
+            if let Some(c) = app.world.tile_mut(x, 30) {
+                c.flags &= !FLAG_ACTIVE;
+            }
+        }
+        assert!(
+            !try_open_sign_at_cursor(&mut app, click(20, 30)),
+            "inactive sign tile: TileInteractionsCheck never calls Use"
+        );
+        assert_eq!(app.player.as_ref().unwrap().sign, -1);
+        for x in [19, 20] {
+            if let Some(c) = app.world.tile_mut(x, 30) {
+                c.flags |= FLAG_ACTIVE;
+            }
+        }
+        // Active again, but the player walks far away (outside Simple reach).
+        if let Some(p) = app.player.as_mut() {
+            p.x = 60.0 * 16.0;
+            p.y = 60.0 * 16.0;
+        }
+        assert!(
+            !try_open_sign_at_cursor(&mut app, click(20, 30)),
+            "out-of-reach sign tile: LookForTileInteractions skips Use"
+        );
+        assert_eq!(app.player.as_ref().unwrap().sign, -1);
+        // Back in reach: opens.
+        if let Some(p) = app.player.as_mut() {
+            p.x = 19.0 * 16.0;
+            p.y = 28.0 * 16.0;
+        }
+        assert!(try_open_sign_at_cursor(&mut app, click(20, 30)));
+        assert_eq!(app.player.as_ref().unwrap().sign, 0);
     }
 
     /// W4-f22 — `IngameFancyUI.OpenVirtualKeyboard(1)` (`IngameFancyUI.cs:
@@ -942,6 +1058,41 @@ mod tests {
         assert_eq!(app.no_throw, 0);
     }
 
+    /// c2305 — `TileInteractionsCheckLongDistance` opens with
+    /// `if (!WorldGen.InWorld(myX, myY, 10) || Main.tile[myX, myY] == null ||
+    /// !Main.tile[myX, myY].active()) return;` (`Player.cs:32341`): an
+    /// inactive sign tile and a tile within 10 of the world edge never latch
+    /// the bubble/hover.
+    #[test]
+    fn the_hover_scan_needs_an_active_tile_and_in_world_fluff_10() {
+        // Inactive sign tile at the usual spot.
+        let mut app = sign_app();
+        let idx = find_or_create(&mut app.world.signs, 19, 30).unwrap();
+        text_sign(&mut app.world, idx, 19, 30, "hello".into());
+        for x in [19, 20] {
+            if let Some(c) = app.world.tile_mut(x, 30) {
+                c.flags &= !FLAG_ACTIVE;
+            }
+        }
+        sign_hover_scan(&mut app, click(20, 30));
+        assert!(!app.sign_bubble, "`:32341` inactive tile returns");
+        assert_eq!(app.sign_hover, -1);
+        assert_eq!(app.no_throw, 0);
+        // An active sign tile near the world edge (x = 5 < fluff 10).
+        let mut app = sign_app();
+        for x in [5, 6] {
+            if let Some(c) = app.world.tile_mut(x, 5) {
+                c.kind = 55;
+                c.flags |= FLAG_ACTIVE;
+                c.frame_x = if x == 5 { 0 } else { 18 };
+            }
+        }
+        sign_hover_scan(&mut app, click(5, 5));
+        assert!(!app.sign_bubble, "`:32341` InWorld(..., 10) fails at x=5");
+        assert_eq!(app.sign_hover, -1);
+        assert_eq!(app.no_throw, 0);
+    }
+
     /// W4-f22 — the lazy kill-on-break (`WorldGen.cs:43686-43689`): breaking
     /// a sign tile kills its record at the frame-decoded origin; the open
     /// index becomes a NULL SLOT (past the store) so the lazy `sign_tick`
@@ -1004,9 +1155,10 @@ mod tests {
         assert_eq!(app.npc_chat_text, "keep", "the dialog keeps reading");
     }
 
-    /// W4-f22 — the 395 item frame shares `CheckSign` but is NOT a
-    /// `tileSign` kind, so the sweep never touches it (`type != 395`,
-    /// `WorldGen.cs:43686`).
+    /// W4-f22 — the 395 item frame shares `CheckSign` but is NOT swept
+    /// (`type != 395`, `WorldGen.cs:44124-44127`). The arrow signs 510/511
+    /// DO reach `CheckSign` (`WorldGen.cs:87355-87362`) and run
+    /// `Sign.KillSign` (c2302).
     #[test]
     fn the_item_frame_kind_is_not_swept() {
         let mut app = sign_app();
@@ -1014,6 +1166,55 @@ mod tests {
         text_sign(&mut app.world, idx, 19, 30, "kept".into());
         kill_broken_sign_record(&mut app, 395, 20, 30, 18, 0);
         assert_eq!(app.world.signs.len(), 1, "395 is not a tileSign kind");
+    }
+
+    /// c2302 — `WorldGen.cs:87355-87362` routes 510/511 to `CheckSign`, and
+    /// its destroy tail runs `if (type != 395) Sign.KillSign(num7, num8)`
+    /// (`WorldGen.cs:44124-44127`) even though the arrow signs are not
+    /// `tileSign` kinds (they carry no record of their own, but a broken
+    /// arrow sign still sweeps the origin's record like the C#).
+    #[test]
+    fn the_arrow_sign_kinds_sweep_the_origin_record() {
+        for kind in [510u16, 511] {
+            let mut app = sign_app();
+            let idx = find_or_create(&mut app.world.signs, 19, 30).unwrap();
+            text_sign(&mut app.world, idx, 19, 30, "stale".into());
+            // Break the right half (20, 30): frame_x 18 -> origin (19, 30).
+            kill_broken_sign_record(&mut app, kind, 20, 30, 18, 0);
+            assert!(app.world.signs.is_empty(), "Sign.KillSign ran for {kind}");
+        }
+        // A tile kind outside the `CheckSign` caller set never sweeps.
+        let mut app = sign_app();
+        let idx = find_or_create(&mut app.world.signs, 19, 30).unwrap();
+        text_sign(&mut app.world, idx, 19, 30, "kept".into());
+        kill_broken_sign_record(&mut app, 1, 20, 30, 18, 0);
+        assert_eq!(app.world.signs.len(), 1, "kind 1 is not a CheckSign caller");
+    }
+
+    /// c2303 — a second break while `player.sign` is ALREADY a null slot
+    /// must keep the missing-record index (`sign >= 0`), so the next tick
+    /// still sees `Main.sign[this.sign] == null` and runs `CloseSign()`
+    /// (`Player.cs:27697-27711`: sound 11, dialog clear, editor gate).
+    #[test]
+    fn a_second_break_keeps_the_null_slot_and_sign_tick_closes() {
+        let mut app = sign_app();
+        assert!(try_open_sign_at_cursor(&mut app, click(20, 30)));
+        text_sign(&mut app.world, 0, 19, 30, "stored".into());
+        app.npc_chat_text = "stored".into();
+        open_sign_keyboard(&mut app);
+        assert!(app.sign_editing());
+        kill_broken_sign_record(&mut app, 55, 20, 30, 18, 0);
+        assert!(app.player.as_ref().unwrap().sign >= 0, "null slot, not -1");
+        // Second break before the tick: the record is already a null slot.
+        kill_broken_sign_record(&mut app, 55, 20, 30, 18, 0);
+        let open = app.player.as_ref().unwrap().sign;
+        assert!(open >= app.world.signs.len() as i32, "still the null slot");
+        let before = app.audio.played_count();
+        sign_tick(&mut app);
+        assert_eq!(app.player.as_ref().unwrap().sign, -1, "CloseSign ran");
+        assert_eq!(app.audio.played_count(), before + 1, "sound 11");
+        assert!(app.npc_chat_text.is_empty(), "npcChatText cleared");
+        assert!(!app.sign_editing(), "the editSign gate cleared the editor");
     }
 
     /// W4-f22 — the tombstone epitaph DISPLAY (deviation 4; the d2 sweep
@@ -1114,7 +1315,8 @@ mod tests {
             );
         }
         // The `tileSign` set is exactly 55/85/425/573 (`Main.cs:10081-10084`)
-        // — the arrow signs 510/511 place but never carry a sign record.
+        // — the arrow signs 510/511 place but never carry a sign record (their
+        // break still sweeps the origin's record via `CheckSign`, c2302).
         for kind in [55u16, 85, 425, 573] {
             assert!(is_sign_tile(kind));
         }
