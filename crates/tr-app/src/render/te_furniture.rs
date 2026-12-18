@@ -35,12 +35,17 @@
 //!   (`TileDrawing.cs:8123`).
 //! * `TeItem` carries only the wire triple (kind/prefix/stack): `item.alpha`
 //!   resolves through the generated `ItemDef` (`a16-f01-2`), and `item.color`
-//!   comes from `te_item_color` — the ten `Item.SetDefaults` colour arms raw,
-//!   so `[0,0,0,0]` (never set = `Color.Transparent`) skips the second pass
-//!   and every other row runs it — until `ItemDef` grows the column
-//!   (`a16-f01-3`; `ItemSlot.cs:2889-2896`,
-//!   `Item.GetColor` `Item.cs:41535-41541`). The icon scale resolves the
-//!   prefix multiplier through `prefix::prefixed_stats` (`Item.cs:582`).
+//!   comes from `te_item_color` — the ten static + six dynamic
+//!   `Item.SetDefaults` colour arms raw, so `[0,0,0,0]` (never set =
+//!   `Color.Transparent`) skips the second pass and every other row runs it —
+//!   until `ItemDef` grows the column (`a16-f01-3`; `ItemSlot.cs:2889-2896`,
+//!   `Item.GetColor` `Item.cs:41535-41541`). The dynamic player-colour rows
+//!   (269/270/271/5104-5106/5136/5305) read `Main.player[Main.myPlayer]`'s
+//!   shirt/pants/hair/skin at `SetDefaults` time (`Item.cs:4008/4014/4020`,
+//!   `:34619/34843/35638`); `TeDrawCtx` carries no local-player palette yet,
+//!   so the stock `Player` colours (`Player.cs:2538-2548`) stand in (a16-150,
+//!   recorded deviation). The icon scale resolves the prefix multiplier
+//!   through `prefix::prefixed_stats` (`Item.cs:582`).
 //! * The `DrawItemIcon` glowmask / TrapSigned / DrawUnsafeIndicator tails
 //!   (`ItemSlot.cs:2891-2950`) need the glowmask atlas + the wire sheet —
 //!   the base + `item.color` second pass are ported here.
@@ -57,6 +62,13 @@
 //!   reproduces the transparent body/head by keeping only the helmet layer.
 //! * The anchor tile's paint/fullbright set (`TEDisplayDoll.cs:491-492`) has
 //!   no port paint shader or `Player.isFullbright` field (ANALYSIS).
+//! * The dummy projectile `ai[]` writes inside `AI_DisplayDoll` (the 301
+//!   `ai[0] = -1000f`, `Projectile.cs:22869-22872`; the Zenith `ai[0] =
+//!   1000f`, `:23097-23099`; the Laser Drill 445 `ai[2] = -1000f`,
+//!   `:23114-23117`) have no reader on the preview path — `Main.DrawProjDirect`
+//!   for type 445 reads only `position`/`rotation`/`scale`/`GetAlpha`/
+//!   `localAI[0]` (`Main.cs:35011-35095`) — and the pure [`ai_display_doll`]
+//!   keep no dummy `ai` state (a16-228).
 
 #![allow(dead_code)] // the doll dye chain keeps its decision ports.
 
@@ -349,9 +361,21 @@ pub(crate) fn item_get_alpha(
     }
 }
 
+/// The stock `Player` colour fields the dynamic `Item.SetDefaults` arms
+/// copy (`Player.cs:2538-2548`, XNA's 3-arg ctor alpha 255):
+/// `Main.player[Main.myPlayer]`'s shirt, pants, hair and skin. `TeDrawCtx`
+/// carries no local-player palette, so these stand in for a custom-coloured
+/// character (recorded deviation; the `ItemDef.color` column is `a16-f01-3`).
+const PLAYER_COLOR_SHIRT: [u8; 4] = [175, 165, 140, 255];
+const PLAYER_COLOR_PANTS: [u8; 4] = [255, 230, 175, 255];
+const PLAYER_COLOR_HAIR: [u8; 4] = [215, 90, 55, 255];
+const PLAYER_COLOR_SKIN: [u8; 4] = [255, 125, 90, 255];
+
 /// The `Item.SetDefaults` `color = new Color(...)` arms (`Item.cs:1600`,
 /// `:1614`, `:2028`, `:4164`, `:4204`, `:4546`, `:9438`, `:23336`, `:24285`,
-/// `:33220`), raw. `[0, 0, 0, 0]` is the `Item.ResetStats` `color = default`
+/// `:33220`) plus the dynamic player-colour arms (269/270/271 at `:4008/4014/
+/// 4020`, 5104-5106 at `:34619`, 5136 at `:34843`, 5305 at `:35638`), raw.
+/// `[0, 0, 0, 0]` is the `Item.ResetStats` `color = default`
 /// (`Item.cs:41195`) — XNA's `Color.Transparent` — so every consumer skips it:
 /// `ItemSlot.DrawItemIcon`'s `!= Color.Transparent` (`UI/ItemSlot.cs:2889`)
 /// and the 520/334 arms' `!= default(Color)` (`TileDrawing.cs:8101`, `:8137`).
@@ -372,6 +396,15 @@ fn te_item_color(kind: u16) -> [u8; 4] {
         // `Color.Transparent` (that is `(0,0,0,0)`): the second pass adds the
         // alpha-0 env-light copy of the icon.
         282 | 286 | 823 | 3002 | 3112 | 4776 => [255, 255, 255, 0],
+        // The dynamic `Main.player[Main.myPlayer]` arms: familiar clothes 269
+        // (shirt, `Item.cs:4008`), 270 (pants, `:4014`), 271 (hair, `:4020`);
+        // the three beards 5104-5106 (hair, `:34619`); the two hairstyles
+        // 5136/5305 (skin, `:34843`/`:35638`). All are non-transparent, so
+        // the `item.color` second pass fires like the C#.
+        269 => PLAYER_COLOR_SHIRT,
+        270 => PLAYER_COLOR_PANTS,
+        271 | 5104..=5106 => PLAYER_COLOR_HAIR,
+        5136 | 5305 => PLAYER_COLOR_SKIN,
         _ => [0; 4],
     }
 }
@@ -1055,15 +1088,19 @@ pub(crate) fn doll_proj_defaults(kind: u16) -> Option<DollProjDefaults> {
         497 => (30.0, 30.0, 2, 1.0, 0, 0),
         // :5770-5778 — the Javelin 507.
         507 => (16.0, 16.0, 1, 1.0, 0, 0),
-        // :5796-5804 — the Bone Javelin 510, scale 1.1.
-        510 => (18.0, 18.0, 2, 1.1, 0, 0),
+        // :5833-5841 — the Bone Javelin 510: box 18x18, aiStyle 2; no `scale`
+        // write — `SetDefaults` reset it to 1f (`:800`) and the 1.1f at `:5849`
+        // belongs to type 511 (`:5842-5853`).
+        510 => (18.0, 18.0, 2, 1.0, 0, 0),
         // :6094-6102 — the Magic Dagger 535 (drawLayer 8).
         535 => (18.0, 18.0, 100, 1.0, 0, 8),
         // :6437-6445 — the Magnet Sphere 595 (drawLayer 7).
         595 => (68.0, 64.0, 75, 1.0, 0, 7),
-        // :6481-6489 — the Snowball 599… the box 22x22, aiStyle 2,
-        // drawLayer 8 (the :6481 arm).
-        599 => (22.0, 22.0, 2, 1.0, 0, 8),
+        // :6834-6845 — the Last Prism 633: box 14x18, aiStyle 75, drawLayer 7.
+        633 => (14.0, 18.0, 75, 1.0, 0, 7),
+        // :6522-6530 — the Snowball 599: box 22x22, aiStyle 2; no
+        // `drawLayer` write (drawLayer stays 0).
+        599 => (22.0, 22.0, 2, 1.0, 0, 0),
         // :6620-6628 — the Pirate minion 615 (drawLayer 7).
         615 => (22.0, 22.0, 75, 1.0, 0, 7),
         // :7366-7374 — the Meowmere 697, scale 1.35, alpha 255, layer 7.
@@ -1082,8 +1119,10 @@ pub(crate) fn doll_proj_defaults(kind: u16) -> Option<DollProjDefaults> {
         902 => (20.0, 20.0, 3, 1.0, 0, 0),
         // :8781-8789 — the Terrarian 927 (drawLayer 7).
         927 => (40.0, 40.0, 75, 1.0, 0, 7),
-        // :8896-8904 — the Amarok 936, alpha 255.
-        936 => (14.0, 14.0, 2, 1.0, 255, 0),
+        // :8950-8957 — the Amarok 936: box 14x14, aiStyle 2, `Opacity = 0.6f`;
+        // no `alpha` write — `SetDefaults` reset it to 0 (`:794`), and the
+        // aiStyle-2 arm clears it anyway (`:22861`).
+        936 => (14.0, 14.0, 2, 1.0, 0, 0),
         // :9458-9466 — the Cascade 996.
         996 => (18.0, 18.0, 2, 1.0, 0, 0),
         // :10125-10133 — the Kraken 1085.
@@ -1539,6 +1578,11 @@ pub(crate) fn ai_display_doll(
         // :22968-23053 — aiStyle 75/161: the minion/summon previews. The
         // C# writes base.position += spin over the :22577 reset position
         // (MountedCenter - halfbox); the Centre nudges below add to it.
+        // The C# `if (type == 445) ai[2] = -1000f` (`:23114-23117`) writes
+        // the dummy projectile's persistent `ai[]`; this resolve is pure and
+        // no preview reader touches `ai[2]` (`Main.DrawProjDirect` for 445,
+        // `Main.cs:35011-35095`, reads position/rotation/scale/GetAlpha/
+        // localAI[0]) — listed in the module deferrals (a16-228).
         75 | 161 => {
             sprite_dir = env.direction;
             let mut spin = mul([1.0, 0.0], weapon_shoot_speed * defaults.scale);
@@ -1556,8 +1600,16 @@ pub(crate) fn ai_display_doll(
             match kind {
                 439 => frame = calculate_frame_from_misc_counter(env.misc_counter, 4, 0, 6),
                 // `Main.projFrames[633] = 5` (`Main.cs:8498`); the port's
-                // `proj_frames` table has no 633 row (`_ => 1`).
-                633 => frame = calculate_frame_from_misc_counter(env.misc_counter, 4, 0, 5),
+                // `proj_frames` table carries the same row
+                // (`projectile/data.rs` LAST_PRISM => 5).
+                633 => {
+                    frame = calculate_frame_from_misc_counter(
+                        env.misc_counter,
+                        4,
+                        0,
+                        proj_frames(kind) as i32,
+                    );
+                }
                 615 => frame = calculate_frame_from_misc_counter(env.misc_counter, 3, 0, 7),
                 714 => frame = calculate_frame_from_misc_counter(env.misc_counter, 5, 0, 7),
                 _ => {}
@@ -1853,9 +1905,15 @@ pub(crate) struct TeFrame {
 /// One `collect_te_points` scan shared by both draw halves (the C# caches the
 /// anchors once per tile pass, `TileDrawing.cs:4152-4247`).
 pub(crate) fn plan_frame(cx: &TeDrawCtx<'_>) -> TeFrame {
+    plan_frame_with(None, cx)
+}
+
+/// [`plan_frame`] with the live renderer whose sheet table resolves the
+/// display-doll variant-10 body sheets (`TEDisplayDoll.cs:118-121`).
+fn plan_frame_with(r: Option<&SpriteRenderer>, cx: &TeDrawCtx<'_>) -> TeFrame {
     let (x0, x1, y0, y1) = view_range(cx.camera, cx.zoom, cx.screen);
     let points = collect_te_points(cx.world, x0, x1, y0, y1);
-    let (dolls, proj) = doll_layers_at(cx, &points);
+    let (dolls, proj) = doll_layers_at(r, cx, &points);
     TeFrame {
         icons: plan_icons_at(cx, &points),
         proj,
@@ -2103,25 +2161,33 @@ fn p_reset_doll(
     // `TEDisplayDoll.cs:119`: the ctor's hair style 15 (the stock
     // `Player::spawn` default is 0, `player.rs:5372`).
     p.hair = 15;
-    // `TEDisplayDoll.cs:356-359`: the womannequin column sets `Male = false`.
-    // The port derives `Player::male()` from `skin_variant` (`player.rs:6709`),
-    // so pick a female variant (4) for that column — the C# keeps
-    // `skinVariant = 10` and flips only `Male` (recorded deviation).
+    // `TEDisplayDoll.cs:121`: the ctor's `skinVariant = 10`; `:356-359`: the
+    // womannequin column flips only `Male = false`. The port derives
+    // `Player::male()` from `skin_variant` (`player.rs:7152-7154`), so the
+    // field keeps that proxy (10 male / 4 female) for the gender gates while
+    // the body sheets come from the variant-10 mannequin set unconditionally
+    // ([`doll_player_assets`]).
     p.skin_variant = if doll.male { 10 } else { 4 };
     p.invis = false;
     // `:406-452` — the pose velocity `PlayerFrame` walks/falls on.
     p.vx = doll.velocity[0];
     p.vy = doll.velocity[1];
     p.item_rotation = doll.item_rotation;
-    // `TEDisplayDoll.cs:342-346`: `armor[0..8] = _equip[0..8]` and the same
-    // for `dye`. Slots 0..3 are handed to the layer builder separately; the
-    // accessory slots 3..8 feed `visible_accessory_slots` (`Player.cs:36753-
-    // 37001`) so wings/boots/shields draw.
-    for i in 3..8 {
+    // `TEDisplayDoll.cs:342-348`: `for (int i = 0; i < 8; i++) {
+    // dollPlayer.armor[i] = _equip[i]; dollPlayer.dye[i] = _dyes[i]; }` and
+    // `dollPlayer.inventory[0] = item;`. All eight equip slots (not only the
+    // accessories 3..8) feed `visible_accessory_slots`' incompatibility gates
+    // (`Player.cs:37175-37198` reads body/legs = `armor[1..3]` and
+    // `HeldItem.type` = `inventory[0]` -> `held_item_kind`), so copy 0..8 and
+    // the held misc kind.
+    for i in 0..8 {
         p.equipped[i] = slot_kind(&equip[i]);
         p.equipped_prefix[i] = equip[i].as_ref().map_or(0, |it| it.prefix as u16);
         p.dye_slots[i] = slot_kind(&dye[i]);
     }
+    // `TEDisplayDoll.cs:347-348`: `dollPlayer.inventory[0] = item`
+    // (`_misc[0]`; air -> 0, the `Player.spawn` default).
+    p.held_item_kind = misc.filter(|i| !i.is_air()).map_or(0, |i| i.kind);
     let misc_def = misc
         .filter(|i| !i.is_air())
         .and_then(|i| crate::registry::get(i.kind));
@@ -2192,6 +2258,74 @@ fn p_reset_hat(p: &mut Player, pos: [f32; 2], direction: i32, _skip: bool) {
     p.frame_inputs.item_type = 0;
 }
 
+/// `TEDisplayDoll`'s body-sheet set: `_dollPlayer.skinVariant = 10`
+/// (`TEDisplayDoll.cs:118-121`), so `PlayerDrawLayers` reads
+/// `TextureAssets.Players[10, part]` — the mannequin sheets
+/// (`PlayerDataInitializer.LoadDisplayDollMale`, `:111-125`, including the
+/// `Players[10, 2]` aliases the asset loader packs; variant 11 is the same
+/// art with `Male = false` on the womannequin column). Merge the variant body
+/// parts over the base set like `draw_player` (`entities.rs:4585-4617`):
+/// armor/accessory/mount tables and the hair strips stay the shared base.
+fn merge_doll_variant(base: &PlayerAssets, v: &PlayerAssets) -> PlayerAssets {
+    let mut m = base.clone();
+    m.head = v.head.or(m.head);
+    m.eye_whites = v.eye_whites.or(m.eye_whites);
+    m.eyes = v.eyes.or(m.eyes);
+    // The base `torso` is the 80x224 crop (the two columns `torso_cell`
+    // reaches); the variant sheet needs the same pixel crop on its own uv rect.
+    m.torso = crop_doll_sheet(v.torso, 0.0, 0.0, 80.0, 224.0).or(m.torso);
+    m.torso_undershirt = v.torso_undershirt.or(m.torso_undershirt);
+    m.undershirt = v.undershirt.or(m.undershirt);
+    m.shirt = v.shirt.or(m.shirt);
+    m.arm = v.arm.or(m.arm);
+    m.under_arm = v.under_arm.or(m.under_arm);
+    m.arm_shirt = v.arm_shirt.or(m.arm_shirt);
+    m.arm_hand = v.arm_hand.or(m.arm_hand);
+    m.legs = v.legs.or(m.legs);
+    m.pants = v.pants.or(m.pants);
+    m.shoes = v.shoes.or(m.shoes);
+    m.hair = v.hair.or(m.hair);
+    m.hair_alt = v.hair_alt.or(m.hair_alt);
+    m
+}
+
+/// Resolve the variant-10 `Players[10, part]` set through the same
+/// draw-time resolver `draw_player` uses (`ui::char_creation::
+/// variant_player_assets`, the `CopyVariant` + alias chain). `hair` is the
+/// doll's style 15 (`TEDisplayDoll.cs:119`).
+fn doll_player_assets(r: &SpriteRenderer, base: &PlayerAssets, hair: i32) -> PlayerAssets {
+    merge_doll_variant(
+        base,
+        &crate::ui::char_creation::variant_player_assets(r, 10, hair),
+    )
+}
+
+/// Crop a packed sheet handle to a source-pixel rect (the `sky_tex` `crop`
+/// argument's arithmetic, applied to an already-resolved handle — the
+/// te_furniture twin of `entities::crop_sheet`).
+fn crop_doll_sheet(
+    t: Option<crate::render::BgTex>,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+) -> Option<crate::render::BgTex> {
+    t.map(|t| {
+        let du = (t.uv[2] - t.uv[0]) / t.w.max(1.0);
+        let dv = (t.uv[3] - t.uv[1]) / t.h.max(1.0);
+        crate::render::BgTex {
+            uv: [
+                t.uv[0] + x * du,
+                t.uv[1] + y * dv,
+                t.uv[0] + (x + w) * du,
+                t.uv[1] + (y + h) * dv,
+            ],
+            w,
+            h,
+        }
+    })
+}
+
 /// The display-doll / hat-rack player draws (`DrawEntities_DisplayDolls` /
 /// `DrawEntities_HatRacks`, `TileDrawing.cs:8026-8050`): each entity builds a
 /// synthetic [`Player`] from its TE payload + the pose decision, and the
@@ -2205,13 +2339,17 @@ fn p_reset_hat(p: &mut Player, pos: [f32; 2], direction: i32, _skip: bool) {
 /// (`PlayerDrawSet.cs:901-909`), reproduced by keeping only the helmet layer.
 pub(crate) fn doll_layers(cx: &TeDrawCtx<'_>) -> Vec<LayerSprite> {
     let (x0, x1, y0, y1) = view_range(cx.camera, cx.zoom, cx.screen);
-    let (layers, _proj) = doll_layers_at(cx, &collect_te_points(cx.world, x0, x1, y0, y1));
+    let (layers, _proj) =
+        doll_layers_at(None, cx, &collect_te_points(cx.world, x0, x1, y0, y1));
     layers
 }
 
 /// The doll/hat player layers plus the display dolls' held-projectile preview
-/// quads (`TEDisplayDoll.cs:462-493`).
+/// quads (`TEDisplayDoll.cs:462-493`). `r` is the live renderer the variant-10
+/// sheet lookup needs ([`doll_player_assets`]); `None` (the pure `doll_layers`/
+/// `plan_frame` seam, tests) keeps the base `cx.player_assets` set.
 fn doll_layers_at(
+    r: Option<&SpriteRenderer>,
     cx: &TeDrawCtx<'_>,
     points: &[(TeKind, i32, i32)],
 ) -> (Vec<LayerSprite>, Vec<TeQuad>) {
@@ -2224,6 +2362,11 @@ fn doll_layers_at(
     let mut out = Vec::with_capacity(points.len() * 4);
     let mut quads = Vec::new();
     let mut base: Option<Player> = None;
+    // `TEDisplayDoll.cs:118-121`: the doll's synthetic player is `skinVariant
+    // = 10` (the mannequin sheets), resolved once per frame for every doll.
+    let doll_assets = r
+        .filter(|_| points.iter().any(|p| p.0 == TeKind::DisplayDoll))
+        .map(|r| doll_player_assets(r, cx.player_assets, 15));
     // `TileDrawing.cs:438-439`: two separate passes — every hat rack before
     // every display doll (a doll's sprite always covers an overlapping rack).
     for pass in [TeKind::HatRack, TeKind::DisplayDoll] {
@@ -2292,7 +2435,7 @@ fn doll_layers_at(
                 });
                 p_reset_doll(base, &doll, misc.as_ref(), equip, dye, cx.world);
                 out.extend(player_draw_layers(
-                    cx.player_assets,
+                    doll_assets.as_ref().unwrap_or(cx.player_assets),
                     cx.lookups,
                     base,
                     held,
@@ -2462,7 +2605,7 @@ fn doll_layers_at(
 /// tiles (the dolls then sit above the port's fused player pass — recorded
 /// deviation in ANALYSIS "The TE furniture draw").
 pub(crate) fn draw(r: &mut SpriteRenderer, cx: &TeDrawCtx<'_>) {
-    let frame = plan_frame(cx);
+    let frame = plan_frame_with(Some(&*r), cx);
     for q in frame.icons {
         r.push_fx_sprite_rot(q.pos, q.size, q.uv, q.color, q.rotation);
     }
@@ -2739,6 +2882,32 @@ mod tests {
         // `GetColor((255,255,255,0), White)` — RGB keeps the light, A stays 0
         // (`Item.cs:41535-41573`); the premultiplied blend adds it.
         assert_eq!(clear.second, Some([255, 255, 255, 0]));
+    }
+
+    #[test]
+    fn dynamic_player_colour_arms_reach_the_second_pass() {
+        // `Item.cs:4008/4014/4020` (269 shirt / 270 pants / 271 hair),
+        // `:34619` (5104-5106 beards, hair), `:34843`/`:35638` (5136/5305
+        // hairstyles, skin): `Main.player[Main.myPlayer]`'s colour. The port
+        // stands in the stock `Player` defaults (`Player.cs:2538-2548`):
+        // shirt (175,165,140), pants (255,230,175), hair (215,90,55),
+        // skin (255,125,90), alpha 255.
+        assert_eq!(te_item_color(269), PLAYER_COLOR_SHIRT);
+        assert_eq!(te_item_color(270), PLAYER_COLOR_PANTS);
+        assert_eq!(te_item_color(271), PLAYER_COLOR_HAIR);
+        for kind in [5104, 5105, 5106] {
+            assert_eq!(te_item_color(kind), PLAYER_COLOR_HAIR);
+        }
+        assert_eq!(te_item_color(5136), PLAYER_COLOR_SKIN);
+        assert_eq!(te_item_color(5305), PLAYER_COLOR_SKIN);
+        // Non-transparent -> `UI/ItemSlot.cs:2889` runs `Item.GetColor`.
+        let fam = item_frame_icon(
+            &item(269), 1.0, 0, te_item_color(269), 0, [200, 200, 200, 255], 16, 16, 1.0,
+            [0; 3], 0, 0, [0.0; 2],
+        )
+        .unwrap();
+        // c = ic - (255 - env): 175-55, 165-55, 140-55, 255-55.
+        assert_eq!(fam.second, Some([120, 110, 85, 200]));
     }
 
     #[test]
@@ -3113,6 +3282,43 @@ mod tests {
         assert!(ai_display_doll(1, &d42, &env, &use1(), 10.0, 1.0).is_none());
     }
 
+    #[test]
+    fn doll_proj_defaults_match_the_setdefaults_rows() {
+        // `Projectile.cs:5833-5841` — type 510 sets box 18x18 + aiStyle 2 but
+        // no `scale`; `SetDefaults` reset it to 1f (`:800`) and the 1.1f at
+        // `:5849` belongs to type 511 (`:5842-5853`).
+        assert_eq!(
+            doll_proj_defaults(510),
+            Some(DollProjDefaults {
+                w: 18.0, h: 18.0, ai_style: 2, scale: 1.0, alpha: 0, draw_layer: 0,
+            })
+        );
+        // `Projectile.cs:6522-6530` — type 599 sets box 22x22 + aiStyle 2 but
+        // no `drawLayer` (it stays 0).
+        assert_eq!(
+            doll_proj_defaults(599),
+            Some(DollProjDefaults {
+                w: 22.0, h: 22.0, ai_style: 2, scale: 1.0, alpha: 0, draw_layer: 0,
+            })
+        );
+        // `Projectile.cs:8950-8957` — type 936 sets box 14x14 + aiStyle 2 +
+        // `Opacity = 0.6f`, no `alpha`; `SetDefaults` reset `alpha = 0` (`:794`).
+        assert_eq!(
+            doll_proj_defaults(936),
+            Some(DollProjDefaults {
+                w: 14.0, h: 14.0, ai_style: 2, scale: 1.0, alpha: 0, draw_layer: 0,
+            })
+        );
+        // `Projectile.cs:6834-6845` — type 633 (Last Prism): box 14x18,
+        // aiStyle 75, drawLayer 7.
+        assert_eq!(
+            doll_proj_defaults(633),
+            Some(DollProjDefaults {
+                w: 14.0, h: 18.0, ai_style: 75, scale: 1.0, alpha: 0, draw_layer: 7,
+            })
+        );
+    }
+
     // -- J9-2/J9-14/J9-15/J9-17: the live draw seam ---------------------------
 
     use crate::render::BgTex;
@@ -3282,6 +3488,77 @@ mod tests {
         assert_eq!(q.len(), 1);
         // Centre (184, 344) → projected (816, 466), origin (8, 8).
         assert_eq!(q[0].pos, [808.0, 458.0]);
+    }
+
+    #[test]
+    fn merge_doll_variant_takes_the_mannequin_sheets_over_the_base_set() {
+        // `TEDisplayDoll.cs:118-121`: `skinVariant = 10` -> `Players[10, part]`
+        // (`PlayerDataInitializer.LoadDisplayDollMale`, `:111-125`). Missing
+        // variant sheets fall back to base; the torso is cropped to the two
+        // columns `torso_cell` reaches (80x224, the `draw_player` crop).
+        let tex = |u: f32| BgTex { uv: [u, 0.0, u + 0.05, 0.1], w: 40.0, h: 56.0 };
+        let a = tex(0.5);
+        let mut base = PlayerAssets::default();
+        base.head = Some(tex(0.0));
+        base.legs = Some(tex(0.1));
+        base.eyes = Some(tex(0.2));
+        base.armor_head = vec![Some(a)];
+        let mut v = PlayerAssets::default();
+        v.head = Some(tex(0.3));
+        v.legs = Some(tex(0.4));
+        v.torso = Some(BgTex { uv: [0.0, 0.0, 1.0, 1.0], w: 360.0, h: 224.0 });
+        let m = merge_doll_variant(&base, &v);
+        assert_eq!(m.head, Some(tex(0.3)), "the variant head overrides the base");
+        assert_eq!(m.legs, Some(tex(0.4)), "the variant legs override the base");
+        assert_eq!(m.eyes, Some(tex(0.2)), "a missing variant sheet keeps the base");
+        let torso = m.torso.expect("the variant torso");
+        assert_eq!((torso.w, torso.h), (80.0, 224.0));
+        assert!((torso.uv[2] - 80.0 / 360.0).abs() < 1e-6, "the 80/360 uv crop");
+        // The shared tables stay the base set's.
+        assert_eq!(m.armor_head, base.armor_head);
+    }
+
+    #[test]
+    fn the_doll_copies_all_eight_equip_slots_and_the_held_item_kind() {
+        // `TEDisplayDoll.cs:342-348`: `for (int i = 0; i < 8; i++) {
+        // dollPlayer.armor[i] = _equip[i]; dollPlayer.dye[i] = _dyes[i]; }`
+        // and `dollPlayer.inventory[0] = item;` — the incompatibility gates
+        // (`Player.cs:37175-37198`) read `armor[1..3]` (body/legs) and
+        // `HeldItem.type`, so slots 0..3 and the held misc kind must be set.
+        let (w, _id) = te_world(470, TeKind::DisplayDoll, 0);
+        let doll = display_doll_draw(0, 0, -1, None, 20.0, 42.0, 10, 20);
+        let mut equip: [Option<TeItem>; 9] = Default::default();
+        equip[0] = Some(TeItem { kind: 89, prefix: 3, stack: 1 }); // head
+        equip[1] = Some(TeItem { kind: 80, prefix: 0, stack: 1 }); // body
+        equip[2] = Some(TeItem { kind: 76, prefix: 0, stack: 1 }); // legs
+        equip[3] = Some(TeItem { kind: 1, prefix: 0, stack: 1 }); // accessory
+        equip[7] = Some(TeItem { kind: 2, prefix: 0, stack: 1 }); // accessory
+        let mut dye: [Option<TeItem>; 9] = Default::default();
+        dye[0] = Some(TeItem { kind: 12, prefix: 0, stack: 1 });
+        dye[3] = Some(TeItem { kind: 13, prefix: 0, stack: 1 });
+        let misc = TeItem { kind: 1, prefix: 0, stack: 1 };
+        let mut p = Player::spawn(&w);
+        p_reset_doll(&mut p, &doll, Some(&misc), &equip, &dye, &w);
+        assert_eq!(p.equipped[0..8], [89u16, 80, 76, 1, 0, 0, 0, 2]);
+        assert_eq!(p.equipped_prefix[0..8], [3u16, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(p.dye_slots[0..4], [12u16, 0, 0, 13]);
+        assert_eq!(p.held_item_kind, 1, "inventory[0] = item");
+        // `TEDisplayDoll.cs:119-121`: hair 15, skinColor White, skinVariant 10
+        // (the port keeps 4 for the womannequin as the `Male = false` proxy).
+        assert_eq!(p.hair, 15);
+        assert_eq!(p.skin_color, [255, 255, 255]);
+        assert_eq!(p.skin_variant, 10);
+        // An air/absent misc slot leaves the held kind at 0.
+        p_reset_doll(&mut p, &doll, None, &equip, &dye, &w);
+        assert_eq!(p.held_item_kind, 0);
+        // The womannequin column (`frameX / 72 == 1`) keeps the same sheets
+        // (`doll_player_assets` is variant 10 unconditionally) and only the
+        // `male()` proxy flips (`TEDisplayDoll.cs:356-359`).
+        let woman = display_doll_draw(0, 72, -1, None, 20.0, 42.0, 10, 20);
+        assert!(!woman.male);
+        p_reset_doll(&mut p, &woman, None, &equip, &dye, &w);
+        assert_eq!(p.skin_variant, 4);
+        assert!(!p.male());
     }
 
     #[test]
