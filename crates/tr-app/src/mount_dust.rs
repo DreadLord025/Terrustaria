@@ -64,7 +64,7 @@
 #![allow(dead_code)]
 
 use glam::Vec2;
-use tr_core::gore::{GorePool, GORE_SENTINEL};
+use tr_core::gore::GorePool;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 use crate::bow_launch::{rotated_by, safe_normalize};
@@ -2563,13 +2563,15 @@ pub fn generic_spawn_dust(
                 let idx = gore.new_gore(
                     rng, world, Vec2::new(pos.x - 20.0, pos.y), Vec2::ZERO, gore_type, 1.0,
                 );
-                if idx != GORE_SENTINEL {
-                    let g = gore.slot_mut(idx);
-                    g.alpha = 100; // `:6467`
-                    // `:6468` — Transform((1,0), CreateRotationZ(NextDouble*2π)).
-                    let angle = rng.next_double() as f32 * 6.2831854820251465;
-                    g.velocity = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32);
-                }
+                // `:6545-6546` — the C# writes `Main.gore[num5]` even when
+                // `NewGore` returned the full-pool sentinel 600 (`Main.gore`
+                // is `new Gore[601]`, `Main.cs:1726`) and always spends the
+                // `NextDouble` angle roll.
+                let g = gore.slot_mut(idx);
+                g.alpha = 100; // `:6545`
+                // `:6546` — Transform((1,0), CreateRotationZ((float)(NextDouble * 2π))).
+                let angle = (rng.next_double() * 6.2831854820251465) as f32;
+                g.velocity = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32);
             }
             continue;
         }
@@ -2644,13 +2646,13 @@ pub fn generic_spawn_dust(
                 type2 = rng.next_range(11, 14); // `:6547-6550`
             }
             let idx = gore.new_gore(rng, world, tail, Vec2::ZERO, type2, 1.0);
-            if idx != GORE_SENTINEL {
-                let g = gore.slot_mut(idx);
-                g.alpha = 100; // `:6552`
-                // `:6553` — Transform((1,0), CreateRotationZ(NextDouble*2π)) * 1.4.
-                let angle = rng.next_double() as f32 * 6.2831854820251465;
-                g.velocity = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32) * 1.4;
-            }
+            // `:6630-6631` — unconditional write (sentinel 600 included) and
+            // the double product cast to f32 after the multiply.
+            let g = gore.slot_mut(idx);
+            g.alpha = 100; // `:6630`
+            // `:6631` — Transform((1,0), CreateRotationZ((float)(NextDouble * 2π))) * 1.4.
+            let angle = (rng.next_double() * 6.2831854820251465) as f32;
+            g.velocity = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32) * 1.4;
         }
     }
     if kind == 23 {
@@ -2658,13 +2660,12 @@ pub fn generic_spawn_dust(
         for _ in 0..4 {
             let gore_type = rng.next_range(61, 64); // `:6560`
             let idx = gore.new_gore(rng, world, anchor, Vec2::ZERO, gore_type, 1.0);
-            if idx != GORE_SENTINEL {
-                let g = gore.slot_mut(idx);
-                g.alpha = 100; // `:6561`
-                // `:6562` — the same rotation transform, no 1.4 scale.
-                let angle = rng.next_double() as f32 * 6.2831854820251465;
-                g.velocity = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32);
-            }
+            // `:6640-6641` — unconditional write (sentinel 600 included).
+            let g = gore.slot_mut(idx);
+            g.alpha = 100; // `:6640`
+            // `:6641` — the same rotation transform, no 1.4 scale.
+            let angle = (rng.next_double() * 6.2831854820251465) as f32;
+            g.velocity = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32);
         }
     }
 }
@@ -4391,5 +4392,68 @@ mod tests_union_b {
             assert_eq!(dpool.slot(i).dust_type, 278);
         }
         assert_eq!(rng.next(), drng.next(), "the drain changes no draws");
+    }
+
+    /// c0804 (C# `Mount.cs:6544-6546`, `:6629-6631`, `:6639-6641`): a refused
+    /// `Gore.NewGore` (full pool -> sentinel 600) still spends the angle
+    /// `NextDouble` draw and writes `Main.gore[600]` (`Main.gore` is
+    /// `new Gore[601]`, `Main.cs:1726`); the angle is cast to f32 AFTER the
+    /// double product: `(float)(Main.rand.NextDouble() * 6.2831854820251465)`.
+    #[test]
+    fn w4_f6_gore_angle_draws_and_writes_on_a_full_pool_in_csharp_order() {
+        let w = world();
+        let c = ctx();
+        let tl = Vec2::new(480.0, 480.0);
+        let vel = Vec2::new(2.0, 0.0);
+        let center = Vec2::new(500.0, 500.0);
+        let mut gore = GorePool::new();
+        // Fill all 600 real slots so every `new_gore` below returns 600.
+        for i in 0..tr_core::gore::GORE_SENTINEL {
+            let mut fill = UnifiedRandom::new(i as i32 + 1);
+            let idx = gore.new_gore(
+                &mut fill,
+                &w,
+                Vec2::new(480.0, 480.0),
+                Vec2::ZERO,
+                61,
+                1.0,
+            );
+            assert_eq!(idx, i, "slot {i} is free");
+        }
+        let mut dust = DustPool::new();
+        for seed in 0..16i32 {
+            let mut rng = UnifiedRandom::new(seed + 1);
+            generic_spawn_dust(
+                6, 213, false, true, false, tl, 1, tl, 60, 42, vel, "Player", center,
+                &mut gore, &mut rng, &mut dust, &c, &w,
+            );
+            // The mirror: the full pool makes NewGore return 600 before its
+            // two velocity kicks (`Gore.cs:1308-1320`), so each of the 10
+            // cart gore iterations spends only Next(61,64) + the angle
+            // NextDouble the C# still evaluates (`Mount.cs:6545-6546`).
+            let mut probe = UnifiedRandom::new(seed + 1);
+            let mut last_angle = 0.0f32;
+            for _ in 0..10 {
+                let _ = probe.next_range(61, 64);
+                last_angle = (probe.next_double() * 6.2831854820251465) as f32;
+            }
+            assert_eq!(
+                rng.next(),
+                probe.next(),
+                "seed {}: the full-pool gore still spends the NextDouble",
+                seed + 1
+            );
+            let sentinel = gore.slot(tr_core::gore::GORE_SENTINEL);
+            assert_eq!(sentinel.alpha, 100, "seed {}: sentinel slot write", seed + 1);
+            let want = Vec2::new(
+                (last_angle as f64).cos() as f32,
+                (last_angle as f64).sin() as f32,
+            );
+            assert_eq!(
+                sentinel.velocity, want,
+                "seed {}: the double product is cast to f32 after the multiply",
+                seed + 1
+            );
+        }
     }
 }

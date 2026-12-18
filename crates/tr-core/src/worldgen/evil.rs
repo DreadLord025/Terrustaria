@@ -705,9 +705,14 @@ fn evil_band_retry_with_desert(
                 start = max_x - 400;
             }
         }
-        // The dungeon-overlap retry (`:14062-14065` / `:14388-14391`).
+        // The dungeon-overlap retry (`:14062-14065` / `:14388-14391`): the
+        // C# only sets `flag2 = false` (resp. `flag5 = false`) and falls
+        // through the `if (!remixWorldGen)` block, so the snow/jungle bands
+        // still shrink in this retry iteration (`:14095-14106` /
+        // `:14421-14432`).
+        let mut retry = false;
         if start < dungeon_location + num9 && end > dungeon_location - num9 {
-            continue;
+            retry = true;
         }
         // The centre/desert/snow/jungle block (`:14066-14106`, A3-8): the whole
         // block is gated on `!remixWorldGen`, and the centre trio additionally
@@ -719,7 +724,6 @@ fn evil_band_retry_with_desert(
         let dont_starve = world.seeds.contains(SeedFlags::DONT_STARVE);
         let not_the_bees = world.seeds.contains(SeedFlags::NOT_THE_BEES);
         let (lo, hi) = (num18 - num19, num18 + num19);
-        let mut retry = false;
         if !remix {
             if !tenth_anniversary || dont_starve {
                 if centre > lo && centre < hi {
@@ -3108,6 +3112,114 @@ mod tests {
             break;
         }
         ((centre, start, end), rep.0)
+    }
+
+    /// The C# classic band transcription (`WorldGen.cs:14022-14107`) WITH the
+    /// snow/jungle shrink arms and the dungeon-overlap fallthrough: the C#
+    /// only sets `flag2 = false` at `:14064` and still runs the `!remixWorldGen`
+    /// block (`:14066-14107`), shrinking `num11/num12` / `num13/num14`.
+    /// `legacy_continue` reproduces the pre-fix Rust `continue` bug for the
+    /// contrast check.
+    fn shrinking_band_transcription(
+        seed: u64,
+        max_x: i32,
+        dungeon_location: i32,
+        snow: (i32, i32),
+        jungle: (i32, i32),
+        legacy_continue: bool,
+    ) -> ((i32, i32, i32), crate::UnifiedRandom, bool) {
+        let mut rep = Rng(seed);
+        let (mut snow, mut jungle) = (snow, jungle);
+        let (mut centre, mut start, mut end) = (0, 0, 0);
+        let mut dungeon_and_shrink = false;
+        loop {
+            centre = rep.range(500, max_x - 500);
+            start = centre - rep.range(0, 200) - 100;
+            end = centre + rep.range(0, 200) + 100;
+            if start < 380 {
+                start = 380;
+            }
+            if end > max_x - 380 {
+                end = max_x - 380;
+            }
+            if centre < start + 50 {
+                centre = start + 50;
+            }
+            if centre > end - 50 {
+                centre = end - 50;
+            }
+            let dungeon_overlap = start < dungeon_location + 100 && end > dungeon_location - 100;
+            if dungeon_overlap && legacy_continue {
+                continue;
+            }
+            let mut retry = dungeon_overlap;
+            let (lo, hi) = (max_x / 2 - 200, max_x / 2 + 200);
+            if centre > lo && centre < hi {
+                retry = true;
+            }
+            if start > lo && start < hi {
+                retry = true;
+            }
+            if end > lo && end < hi {
+                retry = true;
+            }
+            if start < snow.1 && end > snow.0 {
+                snow.0 += 1;
+                snow.1 -= 1;
+                if dungeon_overlap {
+                    dungeon_and_shrink = true;
+                }
+                retry = true;
+            }
+            if start < jungle.1 && end > jungle.0 {
+                jungle.0 += 1;
+                jungle.1 -= 1;
+                retry = true;
+            }
+            if !retry {
+                return ((centre, start, end), rep.0, dungeon_and_shrink);
+            }
+        }
+    }
+
+    /// c3268 (C# WorldGen.cs:14062-14106 crimson / 14388-14432 corruption):
+    /// a dungeon-overlap retry still falls through the `!remixWorldGen`
+    /// snow/jungle band shrink in the same retry iteration. The pre-fix
+    /// `continue` skipped that shrink and diverged from the C# ledger.
+    #[test]
+    fn dungeon_overlap_retry_still_shrinks_the_snow_and_jungle_bands() {
+        let (world, _surface, _rock) = flat_world(60, 1800, 300);
+        let mut hits = 0;
+        let mut diverged = 0;
+        for seed in 0..64u64 {
+            let mut rng = Rng(seed);
+            let got = evil_band_retry(
+                &world,
+                &mut rng,
+                (0, 1800),
+                (0, 1800),
+                900,
+                false,
+                false,
+                false,
+                false,
+            )
+            .expect("the retry terminated");
+            let (want, want_state, hit) =
+                shrinking_band_transcription(seed, 1800, 900, (0, 1800), (0, 1800), false);
+            assert_eq!(got, want, "seed {seed}: settled band");
+            assert_eq!(rng.0, want_state, "seed {seed}: final stream state");
+            let (legacy, legacy_state, _) =
+                shrinking_band_transcription(seed, 1800, 900, (0, 1800), (0, 1800), true);
+            if hit {
+                hits += 1;
+            }
+            if got != legacy || rng.0 != legacy_state {
+                diverged += 1;
+            }
+        }
+        assert!(hits > 0, "the scenario exercised a dungeon overlap + snow shrink");
+        assert!(diverged > 0, "the pre-fix continue diverges from the C# ledger");
     }
 
     /// DW-4.3: the band-retry ledger — the draw sequence replayed from the

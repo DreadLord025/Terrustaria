@@ -48,24 +48,20 @@
 //!
 //! Deviations (the census pins them all):
 //!
-//! - **`Liquid.QuickWater(-2)` ×3** (`:26586`/`:26622`/`:26759`) is a
-//!   documented no-op UNTIL the g47d settle drivers land — the `-2` is the
-//!   C# `verbose` parameter (`Liquid.cs:104`, progress display only), so
-//!   the activation call is `sys.quick_water(world, -1, -1)` (minY/maxY
-//!   default −1 → rows `3..=height-3`, `:116-123`) on the gen settle
-//!   driver's `LiquidSystem` (g47 `d222af69` base, research/70 step 6's
-//!   recommended unification). The context is armed ONCE at the driver
-//!   head: `set_gen_settle_context(gv.water_line, gv.lava_line, true)`
-//!   (the remix band, `Liquid.cs:182`) + `set_gen_shimmer_position`
-//!   (g36-A1's `gv.shimmer_position`) + `set_gen_dungeon_context` (the
-//!   f24/c30 producer); the noTraps `SetBoulderSolidity` window
-//!   (`:109-112`/`:139-142`) is subsumed by g47's pass-scoped
-//!   `tilesIgnoreWater(true)`. The spawn-box loop then regains its
-//!   `while flag` shape (the re-flood recheck reads the SETTLED box).
-//!   Until then the recheck reads the cleared box and the loop runs
-//!   ONCE: no settle means the state cannot change between iterations.
-//!   Wire contract: `docs/research/95-finish-no-traps-remix-census.md`
-//!   §"QuickWater activation addendum".
+//! - **`Liquid.QuickWater(-2)` ×3** (`:26860`/`:26896`/`:27034`) is wired to
+//!   the shared `LiquidSystem::quick_water` on the pass stream (`rng.0`,
+//!   `WorldGen.genRand`) with the gen-settle context armed ONCE at the driver
+//!   head: `set_gen_settle_context(gv.water_line, gv.lava_line, true)` (the
+//!   remix band, `Liquid.cs:182`) + `set_gen_shimmer_position`
+//!   (`gv.shimmer_position`) + `set_gen_dungeon_context` (the f24/c30
+//!   producer). `-2` is the C# `verbose` parameter (`Liquid.cs:104`, progress
+//!   display only), so each call is `sys.quick_water(world, -1, -1)` (minY/maxY
+//!   default −1 → rows `3..=height-3`, `:116-123`) followed by the
+//!   `LiquidInteractionsCleanup` tail (`Liquid.cs:144-147`,
+//!   `generatingWorld && !skyblock`). The spawn-box clear keeps the C#
+//!   `while (flag)` shape: the cleared box is settled by QuickWater and the
+//!   spawn column (`Main.spawnTileX`, rows `spawnTileY-14..=spawnTileY+10`)
+//!   re-checked for `liquid > 0`, repeating while wet.
 //! - **The tree calls thread the pass stream**: `AddTrees`' two density
 //!   rolls and every `TryGrowingTreeByType`/`GrowTree` draw ride the ONE
 //!   pass stream (`genRand == Main.rand`, `:4445`), so the ash-plants
@@ -96,6 +92,7 @@ use super::pipeline::{GenVars, Streams};
 use super::GenOptions;
 use crate::edit::{kill_tile, kill_tile_legacy};
 use crate::growth::{grow_tree, try_growing_tree_by_type};
+use crate::liquid::LiquidSystem;
 use crate::seeds::{MicroSeedFlags, SeedFlags};
 use crate::spread::{convert_cell_flavor_rng, ConversionFlavor};
 use crate::tile::{LiquidKind, FLAG_ACTIVE, FLAG_HALF_BRICK};
@@ -199,6 +196,16 @@ fn set_kind(world: &mut World, x: i32, y: i32, kind: u16) {
     }
 }
 
+/// `Liquid.QuickWater(-2)` (`Liquid.cs:104-148`) on the shared `genRand`
+/// stream, with the `WorldGen.LiquidInteractionsCleanup` tail (`:144-147`,
+/// gated on `generatingWorld && !Main.skyblockWorld`).
+fn remix_quick_water(sys: &mut LiquidSystem, world: &mut World, rng: &mut Rng) {
+    sys.quick_water(world, &mut rng.0, -1, -1);
+    if !world.seeds.contains(SeedFlags::SKYBLOCK) {
+        super::settle_liquids::liquid_interactions_cleanup(world);
+    }
+}
+
 // --- the pass body ----------------------------------------------------------
 
 /// `WorldGen.FinishRemixWorld` (`WorldGen.cs:26350-26770`): the remix
@@ -218,6 +225,14 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
     let ntb = flags.contains(SeedFlags::NOT_THE_BEES);
     let no_surface = micro.contains(MicroSeedFlags::NO_SURFACE);
     let crimson_left = gv.crimson_left;
+
+    // `:26860`/`:26896`/`:27034` — `Liquid.QuickWater(-2)` ×3. One
+    // `LiquidSystem` instance stands in for the C# `Liquid` statics; the
+    // gen-settle context is armed ONCE at the driver head.
+    let mut liquid_sys = LiquidSystem::new(world);
+    liquid_sys.set_gen_settle_context(gv.water_line, gv.lava_line, true);
+    liquid_sys.set_gen_shimmer_position(gv.shimmer_position);
+    liquid_sys.set_gen_dungeon_context(Some(super::settle_liquids::dungeon_context(world)));
 
     // `:26352-26432` — the cloud/sunplate sweep (records the deepest row).
     let mut num = 0i32;
@@ -378,15 +393,15 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
         }
     }
 
-    // `:26586` — Liquid.QuickWater(-2): the documented no-op (module note).
-    // g47d ACTIVATION SEAM 1/3: `sys.quick_water(world, -1, -1)` here once
-    // the settle drivers land (`-2` is the C# verbose param; the gen
-    // context is armed at the driver head — research/95 addendum).
+    // `:26860` — Liquid.QuickWater(-2): settle the conversion sweep's liquids.
+    remix_quick_water(&mut liquid_sys, world, rng);
 
-    // `:26587-26632` — the spawn-box liquid clear. The randomSpawn micro
-    // seed vetoes the whole loop; without a settle engine the re-flood
-    // recheck reads the cleared box, so the loop runs ONCE (module note).
-    if !micro.contains(MicroSeedFlags::RANDOM_SPAWN) {
+    // `:26861-26906` — the spawn-box liquid clear. The randomSpawn micro seed
+    // vetoes the whole loop; otherwise the C# `while (flag)` shape: clear the
+    // box, QuickWater, then re-check the spawn column (`Main.spawnTileX`,
+    // rows `spawnTileY-14..=spawnTileY+10`) for liquid and repeat while wet.
+    let mut flag = !micro.contains(MicroSeedFlags::RANDOM_SPAWN);
+    while flag {
         let x0 = (width as f64 * 0.38) as i32;
         let x1 = (width as f64 * 0.62) as i32 + 15;
         for x in x0..x1 {
@@ -403,13 +418,19 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
                 }
             }
         }
-        // QuickWater(-2) + the spawn-column recheck: no settle, no state
-        // change — the C# loop would exit here on the cleared box.
-        // g47d ACTIVATION SEAM 2/3: `sys.quick_water(world, -1, -1)` then
-        // the `:26624-26631` recheck loop (spawn_x column, spawn_y-14..
-        // spawn_y+10: `liquid > 0` re-arms `flag`) — restore the C#
-        // `while flag` shape when the settle drivers land (research/95
-        // addendum; the module note carries the exact contract).
+        // `:26896` — Liquid.QuickWater(-2) inside the loop.
+        remix_quick_water(&mut liquid_sys, world, rng);
+        // `:26897-26905` — the spawn-column recheck.
+        flag = false;
+        for k in -10..15 {
+            if world
+                .tile(world.spawn_x, world.spawn_y - k)
+                .is_some_and(|t| t.liquid > 0)
+            {
+                flag = true;
+                break;
+            }
+        }
     }
 
     // `:26633` — AddTrees(undergroundOnly: true) (`:31365-31447`).
@@ -444,9 +465,8 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
         hive_wall_strip(world);
     }
 
-    // `:26759` — QuickWater(-2): the documented no-op.
-    // g47d ACTIVATION SEAM 3/3: `sys.quick_water(world, -1, -1)` here
-    // once the settle drivers land (research/95 addendum).
+    // `:27034` — Liquid.QuickWater(-2) before the full-map lily-pad sweep.
+    remix_quick_water(&mut liquid_sys, world, rng);
 
     // `:26760-26769` — the full-map lily-pad sweep.
     for x in 0..width {
@@ -942,6 +962,74 @@ mod tests {
         let t = w.tile(450, 520).unwrap();
         assert_eq!(t.kind, TILE_ASH);
         assert_eq!(t.liquid, 0);
+    }
+
+    /// c3271 (C# `WorldGen.cs:26860`, `Liquid.cs:104-148`): the
+    /// `Liquid.QuickWater(-2)` call after the conversion sweep now runs the
+    /// shared gen settle driver, so suspended liquid is settled instead of
+    /// surviving the pass.
+    #[test]
+    fn quick_water_settles_the_conversion_sweep_liquids() {
+        let mut w = air(900, 700, 200.0, 300.0);
+        {
+            let t = w.tile_mut(450, 250).unwrap();
+            t.liquid = 50;
+            t.set_liquid_kind(LiquidKind::Water);
+        }
+        finish_remix_world(
+            &mut w,
+            &gv(),
+            &mut Streams::new(7).pass_rng(),
+            &opts(SeedFlags::REMIX, false),
+        );
+        assert_eq!(
+            w.tile(450, 250).unwrap().liquid,
+            0,
+            "QuickWater settles the suspended cell"
+        );
+    }
+
+    /// c3271 (C# `WorldGen.cs:26860-26906`): the spawn-box clear is a
+    /// `while (flag)` loop — after clearing the box inside the loop,
+    /// `Liquid.QuickWater(-2)` settles it and the spawn column
+    /// (`Main.spawnTileX`, rows `spawnTileY-14..=spawnTileY+10`) is re-checked;
+    /// water refilling it from a deactivated 230 plug is cleared on the next
+    /// iteration.
+    #[test]
+    fn the_spawn_box_loop_rechecks_the_spawn_column_after_quick_water() {
+        let mut w = air(900, 700, 200.0, 300.0);
+        w.spawn_x = 450;
+        w.spawn_y = 540;
+        // A stone basin with 20 water above a crispy-honey 230 plug at the
+        // box top (y=500) on the spawn column; the box clear deactivates the
+        // plug and the shaft walls keep the falling water on x=450.
+        for y in 499..=551 {
+            put(&mut w, 449, y, 1);
+            put(&mut w, 451, y, 1);
+        }
+        put(&mut w, 450, 500, TILE_CRISPY_HONEY);
+        put(&mut w, 450, 551, 1);
+        w.tile_mut(450, 499).unwrap().liquid = 20;
+        finish_remix_world(
+            &mut w,
+            &gv(),
+            &mut Streams::new(7).pass_rng(),
+            &opts(SeedFlags::REMIX, false),
+        );
+        assert!(
+            !w.tile(450, 500).unwrap().active(),
+            "the box clear deactivates the 230 plug"
+        );
+        assert_eq!(
+            w.tile(450, 499).unwrap().liquid,
+            0,
+            "QuickWater drained the basin through the deactivated plug"
+        );
+        assert_eq!(
+            w.tile(450, 550).unwrap().liquid,
+            0,
+            "the recheck re-ran the loop and cleared the refilled spawn row"
+        );
     }
 
     /// The dungeon repaint (`:26655-26666`): the bricks paint 22 and the
