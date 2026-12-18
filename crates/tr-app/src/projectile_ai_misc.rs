@@ -123,12 +123,14 @@ pub(crate) fn ai_spray(
         1017 => 7,
         _ => 0,
     };
-    // `:26826-26835` — owner-gated conversion at Center.ToTileCoordinates,
-    // size 2 (3 for the solution). `gen_rng` is the active UpdateProjectiles
+    // `:26826-26835` — owner-gated conversion at Center.ToTileCoordinates
+    // (`Projectile.cs:27146`; `Utils.cs:1891-1894`: `(int)vec.X >> 4`), size
+    // 2 (3 for the solution). `gen_rng` is the active UpdateProjectiles
     // genRand stream (W4-g83); cleanse framing may draw from it.
     if p.owner == local_owner {
-        let tx = ((p.pos.x + p.w * 0.5) / 16.0) as i32;
-        let ty = ((p.pos.y + p.h * 0.5) / 16.0) as i32;
+        let (cx, cy) = p.center();
+        let tx = to_tile_coord(cx);
+        let ty = to_tile_coord(cy);
         let size = if solution { 3 } else { 2 };
         // H2-1: the live `UpdateProjectiles` stream IS `WorldGen.genRand`
         // (`WorldGen.cs:4445` `genRand => Main.rand` under the pass's
@@ -290,8 +292,9 @@ pub(crate) fn ai_fairy_queen_shot(p: &mut Projectile, rng: &mut dyn DropRng) {
     // the truncating cast.
     let t = get_lerp_value(0.0, 10.0, p.ai[0]);
     p.alpha = (255.0f32 + (0.0f32 - 255.0f32) * t) as i32;
-    // `:43182` тАФ `rotation = velocity.ToRotation()`.
-    p.rot = p.vel.y.atan2(p.vel.x);
+    // `:43182` (`:43953` 1.4.6.2) тАФ `rotation = velocity.ToRotation()`
+    // (`Utils.cs:1721-1724`: `(float)Math.Atan2(Y, X)`).
+    p.rot = to_rotation(p.vel);
     // `:43183-43192` тАФ the 1-in-6 dust gate.
     if rng.next_range(0, 6) == 0 {
         // `:43189` тАФ the colour's lerpToWhite argument draw.
@@ -319,11 +322,12 @@ pub(crate) fn ai_celeb2_rocket(
     npcs: &[Npc],
     rng: &mut dyn DropRng,
 ) {
-    // `:52886-52888` тАФ the age counter, the alpha pin, the rotation
-    // (`velocity.ToRotation() + ╧А/2`).
+    // `:52886-52888` (`:53798-53800` 1.4.6.2) тАФ the age counter, the alpha
+    // pin, the rotation (`velocity.ToRotation() + (float)Math.PI / 2f`;
+    // `Utils.cs:1721-1724` double atan2 cast to f32).
     p.local_ai[0] += 1.0;
     p.alpha = 0;
-    p.rot = p.vel.y.atan2(p.vel.x) + std::f32::consts::FRAC_PI_2;
+    p.rot = to_rotation(p.vel) + std::f32::consts::FRAC_PI_2;
     let state = p.ai[0] as i32;
     match state {
         0 => {
@@ -383,12 +387,12 @@ pub(crate) fn ai_celeb2_rocket(
             }
         }
         3 => {
-            // `:52966-52972` тАФ the speed latch: `localAI[1]` holds the
-            // first-seen `velocity.Length()` (the f32 sqrt seam, the W92
-            // G5 class тАФ the C# casts `Math.Sqrt`'s double).
+            // `:52966-52972` (`:53880-53886` 1.4.6.2) тАФ the speed latch:
+            // `localAI[1]` holds the first-seen `velocity.Length()` (XNA
+            // `(float)Math.Sqrt(X*X + Y*Y)` тАФ the f32 sum + double sqrt).
             let mut speed = p.local_ai[1];
             if speed == 0.0 {
-                speed = p.vel.length();
+                speed = vector_length(p.vel);
                 p.local_ai[1] = speed;
             }
             // `:52973-52983` тАФ the no-lock fall (the inner `>= 20` is
@@ -462,7 +466,7 @@ pub(crate) fn ai_celeb2_rocket(
                     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
                     let mut dx = target.x - center.x;
                     let mut dy = target.y - center.y;
-                    let k = speed / (dx * dx + dy * dy).sqrt();
+                    let k = speed / vector_length(Vec2::new(dx, dy));
                     dx *= k;
                     dy *= k;
                     p.vel.x = (p.vel.x * 7.0 + dx) / 8.0;
@@ -475,12 +479,15 @@ pub(crate) fn ai_celeb2_rocket(
             if p.local_ai[0] == 1.0 && p.ai[1] == 1.0 {
                 p.local_ai[0] += 45.0;
             }
-            // `:53058-53059` тАФ the swirl: the phase angle
-            // `localAI[0] ┬╖ (╧А/45)`, the perpendicular step at the C#'s
-            // 1.5707963705062866 literal (the double-cast seam).
-            let dir = safe_normalize(p.vel);
-            let x = rotate(dir, p.local_ai[0] * (std::f32::consts::PI / 45.0)).x;
-            p.pos += rotate(dir, 1.5707963705062866f32) * x * 3.0;
+            // `:53058-53059` (`:53973-53975` 1.4.6.2) тАФ the swirl: the phase
+            // angle `localAI[0] ┬╖ (╧А/45)` (an f32 product widened to the
+            // double `RotatedBy`), the `SafeNormalize(Vector2.Zero)` and the
+            // 1.5707963705062866 double literal тАФ the bow_launch exact
+            // helpers (double Math.Cos/Sin cast to f32).
+            let dir = crate::bow_launch::safe_normalize(p.vel, Vec2::ZERO);
+            let phase = (p.local_ai[0] * (std::f32::consts::PI / 45.0)) as f64;
+            let x = crate::bow_launch::rotated_by(dir, phase).x;
+            p.pos += crate::bow_launch::rotated_by(dir, 1.5707963705062866) * x * 3.0;
             // `:53060-53068` тАФ the scale pin, the 10-tick fall, the clamp.
             p.scale = 2.0;
             if p.local_ai[0] >= 10.0 {
@@ -1764,7 +1771,7 @@ pub(crate) fn ai_fountain(p: &mut Projectile, world: &World, rng: &mut dyn DropR
 //
 // CODE-ONLY MODE (W4-d16): the witness tests are WRITTEN NOT RUN.
 
-/// `AI_151_SuperStar` (`Projectile.cs:22138-22168`) тАФ the Super Star
+/// `AI_151_SuperStar` (`Projectile.cs:22261-22292` 1.4.6.2) тАФ the Super Star
 /// Cannon's star (728). The тИТ10 alpha ramp to the 100 floor, the Item9
 /// cue's `20 + Next(40)` re-arm, the `(|vx|+|vy|)┬╖0.005┬╖direction` spin,
 /// the on-screen 1-in-6 gore gate (the `SelectRandom(16,17,17,17)` pick +
@@ -1775,8 +1782,10 @@ pub(crate) fn ai_fountain(p: &mut Projectile, world: &World, rng: &mut dyn DropR
 /// (`:22275-22276`); `None` folds the hitbox test false (the C#'s
 /// off-screen short-circuit spends NO `Next(6)`).
 ///
-/// `direction` is the velocity-sign stand-in (`AutomaticallyChangesDirection`
-/// is true for style 151, `:17283` тАФ the `ai_spray` precedent).
+/// `direction` is the projectile's own `Entity.direction` field (`:20`
+/// starts at 1): `AI()` runs before `HandleMovement` and the post-move
+/// `AutomaticallyChangesDirection` write (`:17026-17035`), which the pool
+/// applies for style 151, so the spin reads the PREVIOUS tick's facing.
 pub(crate) fn ai_super_star(
     p: &mut Projectile,
     rng: &mut dyn DropRng,
@@ -1793,9 +1802,10 @@ pub(crate) fn ai_super_star(
         p.sound_delay = 20 + rng.next_range(0, 40);
         p.wants_sound = Some((2, 9, p.pos.x, p.pos.y, 0.0, 1.0));
     }
-    // `:22151` тАФ the spin.
-    let direction = if p.vel.x < 0.0 { -1.0 } else { 1.0 };
-    p.rot += (p.vel.x.abs() + p.vel.y.abs()) * 0.005 * direction;
+    // `:22274` тАФ the spin reads `base.direction` (`Entity.cs:20` starts at 1;
+    // the post-move `AutomaticallyChangesDirection` write, `:17026-17035`,
+    // lands after this AI, matching `AI()` before `HandleMovement`).
+    p.rot += (p.vel.x.abs() + p.vel.y.abs()) * 0.005 * p.direction as f32;
     // `:22275-22276` тАФ the on-screen gore gate: the hitbox against the
     // screen rect grown 400 px (`Utils.CenteredRectangle`), THEN the
     // `Next(6)` (the `&&` order тАФ off-screen spends nothing).
@@ -2572,10 +2582,11 @@ pub(crate) fn ai_paper_airplanes(
     local_owner: u8,
     old_vel_x: f32,
 ) {
-    // `:48697-48704` тАФ the launch latch.
+    // `:48697-48704` (`:49565-49572` 1.4.6.2) тАФ the launch latch
+    // (`rotation = velocity.ToRotation()`, `Utils.cs:1721-1724`).
     if p.ai[1] == 0.0 {
         p.direction = if p.vel.x > 0.0 { 1 } else { -1 };
-        p.rot = p.vel.y.atan2(p.vel.x);
+        p.rot = to_rotation(p.vel);
         p.ai[1] = 1.0;
         p.ai[0] = -rng.next_range(30, 80) as f32;
         p.net_update = true;
@@ -2589,17 +2600,19 @@ pub(crate) fn ai_paper_airplanes(
     }
     // `:48709` тАФ the glide counter.
     p.ai[0] += 1.0;
-    // `:48710-48712` тАФ the wind-borne bob. `vector` is the rotation unit
-    // ├Ч8; `v` adds the wind X and the sine Y (`direction ┬╖ WindForVisuals`).
-    // The C# association: the double `% 90 / 90` casts to float, the
-    // `(float)╧А * 2f * phase` is float math, `Math.Sin` widens to double
-    // and the result casts back (`:48711`).
-    let vector = Vec2::new(p.rot.cos(), p.rot.sin()) * 8.0;
+    // `:48710-48712` (`:49578-49580` 1.4.6.2) тАФ the wind-borne bob.
+    // `vector` is `rotation.ToRotationVector2() * 8f` (`Utils.cs:1733-1736`:
+    // double Cos/Sin cast to f32); `v` adds the wind X and the sine Y
+    // (`direction ┬╖ WindForVisuals`). The C# association: the double
+    // `% 90 / 90` casts to float, the `(float)╧А * 2f * phase` is float math,
+    // `Math.Sin` widens to double and the result casts back (`:49579`).
+    let vector = to_rotation_vector2(p.rot) * 8.0;
     let phase = ((visual_time % 90.0) / 90.0) as f32;
     let bob = ((std::f32::consts::PI * 2.0 * phase) as f64).sin() as f32;
     let mut v = vector + Vec2::new(wind, bob * p.direction as f32 * wind);
-    // `:48713-48714` тАФ the downwind flag and the loop window.
-    let flag = p.direction as f32 == csign(wind) && p.vel.length() > 3.0;
+    // `:48713-48714` (`:49582-49583` 1.4.6.2) тАФ the downwind flag and the
+    // loop window (`velocity.Length()` is the XNA double sqrt).
+    let flag = p.direction as f32 == csign(wind) && vector_length(p.vel) > 3.0;
     let num = p.ai[0] >= 20.0 && p.ai[0] <= 69.0;
     // `:48715-48718` тАФ the 70 re-arm.
     if p.ai[0] == 70.0 {
@@ -2610,11 +2623,19 @@ pub(crate) fn ai_paper_airplanes(
     let num2 = num && flag;
     if num2 {
         let lerp_value = get_lerp_value(0.0, 30.0, p.ai[0]);
-        v = rotate(vector, -p.direction as f32 * std::f32::consts::TAU * 0.02 * lerp_value);
+        // `:49592` тАФ the angle is an f32 product widened to the double
+        // `Utils.RotatedBy` (double Cos/Sin; the bow_launch exact helper).
+        let bank = (-(p.direction as f32))
+            * (std::f32::consts::PI * 2.0)
+            * 0.02
+            * lerp_value;
+        v = crate::bow_launch::rotated_by(vector, bank as f64);
     }
-    // `:48725` тАФ the speed-preserving steer (`SafeNormalize(UnitY)`).
-    let speed = p.vel.length();
-    p.vel = if v == Vec2::ZERO || v.is_nan() { Vec2::Y } else { v.normalize() } * speed;
+    // `:48725` (`:49594` 1.4.6.2) тАФ the speed-preserving steer:
+    // `SafeNormalize(UnitY)` (XNA's exact double-sqrt normalize, the
+    // bow_launch helper) times `velocity.Length()`.
+    let speed = vector_length(p.vel);
+    p.vel = crate::bow_launch::safe_normalize(v, Vec2::Y) * speed;
     // `:48726-48752` тАФ the non-loop float.
     if !num2 {
         let num3 = 0.15 + (0.05 - 0.15) * wind.abs();
@@ -2632,8 +2653,9 @@ pub(crate) fn ai_paper_airplanes(
             p.net_update = true;
         }
     }
-    // `:48753-48754` тАФ the rotation and the sprite facing.
-    p.rot = p.vel.y.atan2(p.vel.x);
+    // `:48753-48754` (`:49622-49623` 1.4.6.2) тАФ the rotation
+    // (`velocity.ToRotation()`) and the sprite facing.
+    p.rot = to_rotation(p.vel);
     p.sprite_direction = p.direction;
 }
 
@@ -4321,6 +4343,24 @@ mod tests {
         assert_eq!(w3.tile(103, 52).unwrap().kind, 2, "the size-3 disc");
     }
 
+    /// c1949 / a07-080: `Center.ToTileCoordinates()` (`Projectile.cs:27146`)
+    /// is `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`): `(int)vec.X >> 4`.
+    /// For negative non-multiples of 16 the truncating cast followed by the
+    /// arithmetic shift floors to the previous tile; the old `/ 16.0 as i32`
+    /// gave 0 for -1..-15 and converted the wrong left/top edge tile.
+    #[test]
+    fn s1_d_4_unarmed_the_tile_coordinate_floors_negatives() {
+        assert_eq!(to_tile_coord(-1.0), -1, "(int)-1.0 >> 4");
+        assert_eq!(to_tile_coord(-15.9), -1, "(int)-15.9 >> 4");
+        assert_eq!(to_tile_coord(-16.0), -1, "(int)-16.0 >> 4");
+        assert_eq!(to_tile_coord(-16.1), -1, "(int)-16.1 = -16 >> 4");
+        assert_eq!(to_tile_coord(-17.0), -2, "(int)-17.0 >> 4");
+        assert_eq!(to_tile_coord(0.0), 0);
+        assert_eq!(to_tile_coord(15.9), 0);
+        assert_eq!(to_tile_coord(16.0), 1);
+        assert_eq!(to_tile_coord(1603.0), 100, "the spray centre 100.1875 * 16");
+    }
+
     /// W4-d1 retire (the spray compose) — the 147 Corrupt / 149 Red
     /// solutions ACTIVATED: their conversion types 1/4 (`:26797-26800`/
     /// `:26809-26812`) dispatch through d1's own `spread::convert_sized`
@@ -4658,13 +4698,12 @@ mod tests {
         ai_celeb2_rocket(&mut p, &w, &[], &mut rng);
         assert_eq!(p.local_ai[0], 46.0, "1 + 45 (`:52886` + `:53054-53057`)");
         assert_eq!(p.scale, 2.0, "the pin (`:53060`)");
+        let dir = crate::bow_launch::safe_normalize(Vec2::new(8.0, 0.0), Vec2::ZERO);
         let phase = 46.0f32 * (std::f32::consts::PI / 45.0);
-        let expect_y = rotate(Vec2::new(1.0, 0.0), 1.5707963705062866f32).y
-            * phase.cos()
-            * 3.0;
-        let expect_x = rotate(Vec2::new(1.0, 0.0), 1.5707963705062866f32).x
-            * phase.cos()
-            * 3.0;
+        let perp = crate::bow_launch::rotated_by(dir, 1.5707963705062866);
+        let x = crate::bow_launch::rotated_by(dir, phase as f64).x;
+        let expect_y = perp.y * x * 3.0;
+        let expect_x = perp.x * x * 3.0;
         assert!(
             (p.pos.x - before.x - expect_x).abs() < 1e-3,
             "the along-flight residue: {} vs {expect_x}",
@@ -6529,12 +6568,23 @@ mod w4_d16_151_tests {
         ai_super_star(&mut p, &mut rng2, None);
         assert_eq!(p.alpha, 100, "the floor");
         assert_eq!(rng2.ranges, Vec::new(), "the latch spends no Next(40) and no dust gate");
-        // The negative-velocity spin mirrors (`direction = -1`).
+        // `direction` is the projectile's own field (`Entity.cs:20` starts
+        // at 1): a fresh star flying left still spins + on the first tick
+        // because `AI()` (`:22274`) runs BEFORE `HandleMovement` and the
+        // post-move `AutomaticallyChangesDirection` write (`:17026-17035`).
         let mut p3 = star();
+        assert_eq!(p3.direction, 1, "Entity.cs:20");
         p3.vel = Vec2::new(-3.0, 4.0);
         p3.sound_delay = -1;
         ai_super_star(&mut p3, &mut census(), None);
-        assert!((p3.rot + 0.035).abs() < 1e-6, "the mirrored spin");
+        assert!((p3.rot - 0.035).abs() < 1e-6, "the fresh-direction spin: {}", p3.rot);
+        // Once the post-move write has set direction = -1 (vel.X < 0,
+        // `:17028-17030`), the next tick mirrors the spin.
+        p3.rot = 0.0;
+        p3.alpha = 255;
+        p3.direction = -1;
+        ai_super_star(&mut p3, &mut census(), None);
+        assert!((p3.rot + 0.035).abs() < 1e-6, "the mirrored spin: {}", p3.rot);
     }
 
     /// The on-screen gore gate (`:22275-22276`): the hitbox inside the
@@ -7474,7 +7524,11 @@ mod w4_d16_159_tests {
         // The launch latch writes `rotation = velocity.ToRotation()` = 0, but
         // the tail overwrites it from the POST-bob velocity each tick
         // (`:48751`): atan2(-0.15, 5).
-        assert!((p.rot - (-0.15f32).atan2(5.0)).abs() < 1e-6, "the tail rotation: {}", p.rot);
+        assert!(
+            (p.rot - ((-0.15f64).atan2(5.0) as f32)).abs() < 1e-6,
+            "the tail rotation (ToRotation): {}",
+            p.rot
+        );
         assert_eq!(p.ai[1], 1.0);
         assert_eq!(p.ai[0], -29.0, "-Next(30,80) + the counter++");
         assert!(p.net_update);
@@ -7518,12 +7572,15 @@ mod w4_d16_159_tests {
         let mut rng = census();
         ai_paper_airplanes(&mut p, &mut rng, 0.5, 0.0, 0, 5.0);
         // ai[0] 31 ╤В╨Ц╨в GetLerpValue(0,30,31) clamps to 1 ╤В╨Ц╨в the full bank.
-        let banked = rotate(Vec2::new(8.0, 0.0), -std::f32::consts::TAU * 0.02);
-        let want = banked.normalize() * 5.0;
+        let banked = crate::bow_launch::rotated_by(
+            Vec2::new(8.0, 0.0),
+            (-(std::f32::consts::PI * 2.0) * 0.02) as f64,
+        );
+        let want = crate::bow_launch::safe_normalize(banked, Vec2::Y) * 5.0;
         assert!((p.vel - want).length() < 1e-4, "the banked steer: {:?} vs {:?}", p.vel, want);
         assert_eq!(rng.ranges, Vec::new(), "the loop arm draws nothing");
-        // The rotation follows the banked velocity.
-        assert_eq!(p.rot, p.vel.y.atan2(p.vel.x));
+        // The rotation follows the banked velocity (`ToRotation`: double atan2).
+        assert_eq!(p.rot, (p.vel.y as f64).atan2(p.vel.x as f64) as f32);
     }
 
     /// The X-flip re-arm (`:48746-48751`): a leftward drift crosses zero
@@ -7902,15 +7959,31 @@ fn angle_to(from: Vec2, to: Vec2) -> f32 {
     ((to.y - from.y) as f64).atan2((to.x - from.x) as f64) as f32
 }
 
-/// `Utils.ToRotation` (`Utils.cs:1655-1658`): `(float)Math.Atan2(Y, X)`.
+/// `Utils.ToRotation` (`Utils.cs:1721-1724`): `(float)Math.Atan2(Y, X)`.
 fn to_rotation(v: Vec2) -> f32 {
     (v.y as f64).atan2(v.x as f64) as f32
 }
 
-/// `Utils.ToRotationVector2` (`Utils.cs:1665-1668`): `(cos f, sin f)` in
+/// `Utils.ToRotationVector2` (`Utils.cs:1733-1736`): `(cos f, sin f)` in
 /// double, cast to f32 (the `npc_ai_style75` helper's shape).
 fn to_rotation_vector2(f: f32) -> Vec2 {
     Vec2::new((f as f64).cos() as f32, (f as f64).sin() as f32)
+}
+
+/// `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`): `(int)vec.X >> 4`. The
+/// truncating cast THEN the arithmetic shift, so a negative non-multiple
+/// of 16 floors to the previous tile (a `/ 16.0 as i32` truncates -1..-15
+/// to 0 instead of -1).
+fn to_tile_coord(v: f32) -> i32 {
+    (v as i32) >> 4
+}
+
+/// XNA `Vector2.Length`: `(float)Math.Sqrt(X * X + Y * Y)` — the sum of
+/// squares in f32, the sqrt in double, cast back to f32 (the same sequence
+/// as `bow_launch::safe_normalize`; glam's `length()` takes an f32 sqrt,
+/// which is <=1 ulp off).
+fn vector_length(v: Vec2) -> f32 {
+    ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32
 }
 
 /// `AI_174_MultisegmentPet` (`Projectile.cs:45345-45427`) ╤В╨Р╨д the three
