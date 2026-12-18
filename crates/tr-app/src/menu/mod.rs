@@ -12,9 +12,10 @@
 //!   dimmer, and the focused item is tinted `(255, 215, 0)`;
 //! * each item is drawn five times — four black copies offset by ±2 px and the coloured
 //!   pass — which is the original's drop shadow;
-//! * the logo sits at `(screenWidth / 2, 100)` with its centre as origin and the
-//!   `logoScale`/`logoRotation` easing, and the version string is the bottom-left
-//!   `Mouse_Text` line (`Main.DrawVersionNumber`).
+//! * the logo sits at `(screenWidth / 2, 100)` with its centre as origin, the
+//!   `logoScale`/`logoRotation` easing and the `LogoA`/`LogoB` day-night
+//!   crossfade tint (`Main.cs:49717-49764`), and the version string is the
+//!   bottom-left `Mouse_Text` line (`Main.DrawVersionNumber`).
 //!
 //! The world backdrop behind the menu is ours (the original renders the world at the
 //! surface); everything above it is the original layout.
@@ -53,6 +54,19 @@ pub enum Page {
     General,
     Interface,
     Video,
+    /// menuMode 12 — the pre-1.4.6.2 multiplayer screen.
+    ///
+    /// DEVIATION (AUDIT 3 c0753): C# 1.4.6.2 has no `DrawMenu` arm for mode
+    /// 12. `else if (menuMode == 12) { LoadPlayers(); menuMultiplayer = true;
+    /// ClearPendingPlayerSelectCallbacks(); _pendingCharacterSelect =
+    /// OpenMPLobbyUI_SetJoinPage; menuMode = 1; }` (`Main.cs:52047-52054`)
+    /// redirects straight into the character select (`menuMode = 1`); picking
+    /// a player then runs the pending callback (`SelectPlayer`,
+    /// `Main.cs:68058-68063`), i.e. `OpenMPLobbyUI_SetJoinPage`
+    /// (`Main.cs:53754-53759`). The port still renders the removed 4-row
+    /// `multiplayer_items()` screen (`pages.rs`); routing mode 12 into
+    /// `FrontScreen::CharSelect` with the pending join page needs
+    /// `actions.rs`/`pages.rs`/`app/clicks.rs` (not F015-assigned files).
     Multiplayer,
     // The P5 settings sub-screens, keyed by their vanilla `menuMode` (the tasks
     // fill their rows in; Task 1 registers the pages so `TR_PAGE=<menuMode>`
@@ -85,11 +99,21 @@ pub enum Page {
     JoinIp,
     /// menuMode 131 (`Main.cs:50884`).
     JoinPort,
-    /// menuMode 30 (`Main.cs:48660`).
+    /// menuMode 30 (`Main.cs:50005-50070`). DEVIATION (AUDIT 3 c0762): its
+    /// Back/Escape runs `ExitServerPasswordMenu` (`Main.cs:50061-50065` ->
+    /// `Main.cs:53419-53430`): `menuMode = 889` when `SocialAPI.Network !=
+    /// null` (retail Steam), else `menuMode = 6` — not the multiplayer page.
+    /// The port still returns to `Page::Multiplayer` (`actions.rs::parent` +
+    /// `pages.rs::host_password_items`; cross-file residual).
     HostPassword,
-    /// menuMode 31 (`Main.cs:48536`).
+    /// menuMode 31 (`Main.cs:49882-49947`). DEVIATION (AUDIT 3 c0762): its
+    /// Back/Escape runs `CanceledGivingServerPassword` (`Main.cs:49938-49942`
+    /// -> `Main.cs:53337-53343`): `menuMode = 0`, disconnect and clear the
+    /// password — not the IP screen. The port still returns to `Page::JoinIp`
+    /// (`actions.rs::parent` + `pages.rs::join_password_items`; cross-file
+    /// residual).
     JoinPassword,
-    /// menuMode 889 (`Main.cs:48726`).
+    /// menuMode 889 (`Main.cs:50071-50154`).
     ServerSettings,
     // The P6 legacy modes — the confirms and the credits Back row that
     // `Main.DrawMenu` still renders as rows when the modern 888 front-end is
@@ -132,8 +156,10 @@ impl Page {
             Page::General => Layout { y0: 250.0, row: 52.0, scale: 0.78 },
             Page::Interface => Layout { y0: 210.0, row: 28.0, scale: 0.6 },
             Page::Video => Layout { y0: 186.0, row: 30.0, scale: 0.6 },
-            // menuMode 12 keeps the vanilla `num2`/`num4` defaults of 250/80
-            // (`Main.cs:50699` falls through to `:48419-48421`).
+            // DEVIATION (AUDIT 3 c0753): C# 1.4.6.2 has no menuMode 12
+            // DrawMenu arm — the mode redirects to the character select
+            // (`Main.cs:52047-52054`). The port's removed 4-row screen keeps
+            // the vanilla `num2`/`num4` defaults of 250/80 (`Main.cs:48419-48421`).
             Page::Multiplayer => Layout { y0: 250.0, row: 80.0, scale: 1.0 },
             // menuMode 26 (`Main.cs:50362-50365`).
             Page::Volume => Layout { y0: 200.0, row: 10.0, scale: 1.0 },
@@ -274,6 +300,12 @@ fn parallax_label(scroll: i32) -> String {
     format!("{}: {}", crate::lang::menu(52), scroll)
 }
 
+/// `byte b = (byte)((255 + Main.tileColor.R * 2) / 3)` — the backdrop grey
+/// from `Main.cs:49599-49600` (the same fold as `:48253`).
+fn backdrop_grey(backdrop_r: u8) -> u8 {
+    ((255u32 + 2 * backdrop_r as u32) / 3) as u8
+}
+
 /// The volume/parallax label colour (`Main.cs:48253-48254` + `:51515-51525`):
 /// `b = (255 + 2 * tileColor.R) / 3` of the backdrop grey, then the draw-site
 /// `R = (255 + b) / 2`; the final
@@ -282,11 +314,23 @@ fn parallax_label(scroll: i32) -> String {
 /// `:51516-51518` are dead stores (the parallax twin: `:51596-51606`).
 pub fn slider_label_color(backdrop_r: u8) -> [u8; 4] {
     // `byte b = (byte)((255 + Main.tileColor.R * 2) / 3)` (`Main.cs:48253`).
-    let b = ((255u32 + 2 * backdrop_r as u32) / 3) as u8;
+    let b = backdrop_grey(backdrop_r);
     // `color10.R = (byte)((255 + color10.R) / 2)` (`Main.cs:51515-51516`); the
     // G/B twins at `:51516-51518` are overwritten before anything is drawn.
     let r = ((255u32 + b as u32) / 2) as u8;
     [r, r, r, 255]
+}
+
+/// One logo layer's tint (`Main.cs:49717-49718`): `color2`/`color3` are the
+/// backdrop grey `color = (b, b, b, 255)` (`Main.cs:49599-49600`) multiplied
+/// by `LogoA`/`LogoB` as `(byte)((float)(int)color.X * ((float)Logo / 255f))`
+/// — the `f32` product is truncated to a byte like the C# cast.
+pub fn logo_layer_color(backdrop_r: u8, logo_alpha: u8) -> [f32; 4] {
+    let b = backdrop_grey(backdrop_r) as f32;
+    let k = logo_alpha as f32 / 255.0;
+    let c = (b * k) as u8;
+    let a = (255.0f32 * k) as u8;
+    color::tint([c, c, c, a])
 }
 
 pub struct Menu {
@@ -308,6 +352,12 @@ pub struct Menu {
     /// front end's `Main.tileColor` stock. Set once per drawn frame from
     /// `app/frame/draw.rs` before [`Menu::draw`].
     pub backdrop_r: u8,
+    /// `Main.dayTime` (`Main.cs:1276`; boot seed `true`, `Main.cs:66823`):
+    /// the day arm of the logo crossfade (`Main.cs:49738`). C# flips it on the
+    /// fast menu clock (`Main.cs:20243-20273`); the host should mirror the
+    /// backdrop world's `world.day_time` here (wiring in `app/frame/draw.rs`
+    /// is a cross-file residual — AUDIT 3 c0756). `true` is the static default.
+    pub day_time: bool,
     /// True once the player used the mouse or the arrow keys: until then no row is
     /// focused, which is how `Main.DrawMenu` starts (every item at 0.8).
     focus_keyboard: bool,
@@ -476,6 +526,11 @@ pub struct Menu {
     logo_rot: f32,
     rot_dir: f32,
     rot_speed: f32,
+    /// `Main.LogoA` / `Main.LogoB` (`Main.cs:1248-1250`): the day/night logo
+    /// crossfade alphas, seeded 255/0 and stepped ±2 per drawn frame
+    /// (`Main.cs:49738-49764`).
+    logo_a: u8,
+    logo_b: u8,
 }
 
 impl Menu {
@@ -497,6 +552,7 @@ impl Menu {
             selected: 0,
             hover: None,
             backdrop_r: 255,
+            day_time: true,
             focus_keyboard: false,
             item_scale: [0.8; MAX_ITEMS],
             boxes: Vec::new(),
@@ -548,6 +604,8 @@ impl Menu {
             logo_rot: 0.0,
             rot_dir: -1.0,
             rot_speed: 1.0,
+            logo_a: 255,
+            logo_b: 0,
         };
         // `TR_PAGE=settings|general|interface|video|multiplayer` or the numeric
         // `menuMode` names: open a screen directly so the layout can be
@@ -587,6 +645,10 @@ impl Menu {
             "1127" => Page::Controls,
             "27" => Page::Keybindings,
             "272727" => Page::MapKeys,
+            // DEVIATION (AUDIT 3 c0753): C# 1.4.6.2 redirects mode 12 to
+            // menuMode 1 + `OpenMPLobbyUI_SetJoinPage` (`Main.cs:52047-52054`);
+            // the alias stays so the port's removed 4-row screen remains
+            // screenshot-able.
             "12" => Page::Multiplayer,
             "13" => Page::JoinIp,
             "131" => Page::JoinPort,
@@ -825,6 +887,23 @@ impl Menu {
         }
     }
 
+    /// `Main.cs:49738-49764`: the logo day/night crossfade, stepped AFTER the
+    /// logo draws and ±2 per drawn frame (not dt-scaled). Day arms pull
+    /// `LogoA` up to 255 and `LogoB` down to 0; the else arm reverses. The C#
+    /// clamps at 255/0 are `saturating_*` on the u8 pair (which starts 255/0,
+    /// `Main.cs:1248-1250`). C# gates the day arm on
+    /// `dayTime && !WorldGen.remixWorldGen`; the menu has no world handle, so
+    /// only `day_time` is read here.
+    fn step_logo_crossfade(&mut self) {
+        if self.day_time {
+            self.logo_a = self.logo_a.saturating_add(2);
+            self.logo_b = self.logo_b.saturating_sub(2);
+        } else {
+            self.logo_b = self.logo_b.saturating_add(2);
+            self.logo_a = self.logo_a.saturating_sub(2);
+        }
+    }
+
     /// Draws the menu over the paused world.
     pub fn draw(
         &mut self,
@@ -862,6 +941,12 @@ impl Menu {
         // the Back row; the credits roll itself is a `SkyManager` background
         // drawn behind the UI. So `Page::Credits` keeps the logo too
         // (AUDIT a11-menu-02-1).
+        //
+        // `Main.cs:49717-49718`: `color2 = color * LogoA/255` and
+        // `color3 = color * LogoB/255`, where `color` is the backdrop grey
+        // `(b, b, b, 255)` (`Main.cs:49599-49600`); `:49735-49736` draws
+        // `TextureAssets.Logo` with `color2` and `TextureAssets.Logo2` with
+        // `color3`.
         if let Some((uv, w, h)) = lookups.logo {
             let scale = self.logo_scale;
             let (dw, dh) = (w * scale, h * scale);
@@ -874,8 +959,20 @@ impl Menu {
                 screen.x * 0.5 - (ox * cs - oy * sn),
                 100.0 - (ox * sn + oy * cs),
             ];
-            r.push_ui_sprite_rot(pos, [dw, dh], uv, [1.0; 4], self.logo_rot);
+            // `color2` (`Main.cs:49717`, `:49735`): `Logo` tinted by `LogoA`.
+            let color2 = logo_layer_color(self.backdrop_r, self.logo_a);
+            r.push_ui_sprite_rot(pos, [dw, dh], uv, color2, self.logo_rot);
         }
+        // Cross-file residual (AUDIT 3 c0756): `TextureAssets.Logo2` with
+        // `color3 = logo_layer_color(self.backdrop_r, self.logo_b)`
+        // (`Main.cs:49718`, `:49736`) cannot draw from this file — the
+        // `Lookups` struct (`assets.rs`) carries only `logo`, with no `Logo2`
+        // sheet/UV yet.
+        //
+        // `Main.cs:49738-49764`: the crossfade ramps after the draws, ±2 per
+        // drawn frame. The `!WorldGen.remixWorldGen` gate is not visible from
+        // the menu (see `step_logo_crossfade`).
+        self.step_logo_crossfade();
 
         // menuMode 3000 (`Main.cs:49693-49704`): `DrawMenu` only draws the
         // Back row here; the credits themselves are the `CreditsRoll`
@@ -982,7 +1079,7 @@ impl Menu {
             // from that channel (`num105 = color12.R - (255 - num104)`,
             // clamped at 0, `:53084-53098`), so `base = (b - (255 - a)) / 255`
             // — with `b = 255` this is the old `alpha / 255`.
-            let b = ((255u32 + 2 * self.backdrop_r as u32) / 3) as f32;
+            let b = backdrop_grey(self.backdrop_r) as f32;
             // `Main.cs:53075-53078`: the final pass starts from the backdrop
             // grey and lifts every channel halfway to white
             // (`color12.R = (255 + color12.R) / 2`) BEFORE the alpha dim
@@ -1974,12 +2071,21 @@ mod tests {
         assert_eq!(Menu::parent(Page::JoinIp), Some(Page::Multiplayer));
         assert_eq!(Menu::parent(Page::JoinPort), Some(Page::JoinIp));
         assert_eq!(Menu::parent(Page::HostPassword), Some(Page::Multiplayer));
+        // DEVIATION (AUDIT 3 c0762): C# 1.4.6.2's HostPassword Back is
+        // `ExitServerPasswordMenu` (`Main.cs:50061-50065` -> `:53419-53430`)
+        // -> menuMode 889 when `SocialAPI.Network != null` (retail Steam),
+        // else menuMode 6; JoinPassword Back is
+        // `CanceledGivingServerPassword` (`Main.cs:49938-49942` ->
+        // `:53337-53343`) -> menuMode 0. The port keeps Multiplayer/JoinIp
+        // until `actions.rs::parent` and the `pages.rs` Back rows are
+        // retargeted (cross-file residual).
+        //
         // The password screen's visible Back row targets `Page::JoinIp`
         // (`pages.rs` `join_password_items`), and the Escape walk must land on
-        // the page that row names (a11-mact-01-2). Vanilla's own arm is
-        // `CanceledGivingServerPassword` -> `menuMode = 0` (`Main.cs:53337-
-        // 53343`), so both targets are the port's documented deviation; only
-        // their agreement is pinned here.
+        // the page that row names (a11-mact-01-2). So both targets are the
+        // port's documented deviation; only their agreement is pinned here.
+        // (The anchor `Main.cs:53337-53343` is the 1.4.6.2
+        // `CanceledGivingServerPassword` body.)
         assert_eq!(Menu::parent(Page::JoinPassword), Some(Page::JoinIp));
         assert_eq!(Menu::parent(Page::ServerSettings), Some(Page::Multiplayer));
     }
@@ -3031,10 +3137,59 @@ mod tests {
     }
 
     #[test]
+    fn logo_crossfade_state_and_tint_follow_main_cs_49717() {
+        // `Main.cs:49717-49718`: `color2 = color * LogoA/255` and
+        // `color3 = color * LogoB/255`, where `color` is the backdrop grey
+        // `b = (255 + 2*tileColor.R)/3` (`Main.cs:49599-49600`).
+        // `Main.LogoA = 255`, `Main.LogoB = 0` (`Main.cs:1248-1250`) and the
+        // boot `dayTime = true` (`Main.cs:66823`).
+        let mut m = Menu::new(Settings::default(), "Test".into());
+        assert_eq!((m.logo_a, m.logo_b), (255, 0));
+        assert!(m.day_time);
+        // White backdrop (`tileColor.R = 255`): b = 255, so color2 is white at
+        // LogoA 255 and color3 is black at LogoB 0.
+        assert_eq!(logo_layer_color(255, 255), [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(logo_layer_color(255, 0), [0.0, 0.0, 0.0, 0.0]);
+        // Dark backdrop (`tileColor.R = 0`): b = (255 + 0)/3 = 85.
+        assert_eq!(
+            logo_layer_color(0, 255),
+            [85.0 / 255.0, 85.0 / 255.0, 85.0 / 255.0, 1.0]
+        );
+        // `Main.cs:49738-49764`: ±2 per drawn frame (day arm: LogoA up to 255,
+        // LogoB down to 0; else arm reverses), clamped at 255/0.
+        m.step_logo_crossfade(); // day: 255/0 holds
+        assert_eq!((m.logo_a, m.logo_b), (255, 0));
+        m.day_time = false;
+        m.step_logo_crossfade();
+        assert_eq!((m.logo_a, m.logo_b), (253, 2));
+        for _ in 0..127 {
+            m.step_logo_crossfade();
+        }
+        assert_eq!((m.logo_a, m.logo_b), (0, 255), "clamped after 128 night frames");
+        for _ in 0..200 {
+            m.step_logo_crossfade();
+        }
+        assert_eq!((m.logo_a, m.logo_b), (0, 255), "the night clamp holds");
+        m.day_time = true;
+        for _ in 0..128 {
+            m.step_logo_crossfade();
+        }
+        assert_eq!((m.logo_a, m.logo_b), (255, 0), "day returns to LogoA 255 / LogoB 0");
+    }
+
+    #[test]
     fn multiplayer_screen_shows_the_four_steam_rows() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:50699-50736` with `num41 = 1` (the retail PC build ships
-        // Steam, so `SocialAPI.Network != null`):
+        // DEVIATION (AUDIT 3 c0753): C# 1.4.6.2 has no DrawMenu arm for
+        // menuMode 12 — `else if (menuMode == 12) { LoadPlayers();
+        // menuMultiplayer = true; ClearPendingPlayerSelectCallbacks();
+        // _pendingCharacterSelect = OpenMPLobbyUI_SetJoinPage; menuMode = 1; }`
+        // (`Main.cs:52047-52054`) redirects into the character select. The four
+        // Steam rows this test pins are the port's removed 1.4.5.8 screen;
+        // routing mode 12 into `FrontScreen::CharSelect` with the pending join
+        // callback needs `actions.rs`/`pages.rs`/`app/clicks.rs` (not
+        // F015-assigned files). The historical row table (`num41 = 1`, retail
+        // PC build):
         //   0         `Lang.menu[146]` "Join via IP"
         //   1         `Lang.menu[145]` "Join via Steam"
         //   1 + num41 `Lang.menu[88]`  "Host & Play"
@@ -3380,9 +3535,13 @@ mod tests {
 
     #[test]
     fn escape_from_the_input_screens_walks_the_parents() {
-        // The documented deviation: vanilla's Back rows return to the
-        // character/world selects (`Main.cs:50859-50864`, `:50954-50959`,
-        // `:52018-52028`); the port walks its own page chain, pinned here.
+        // The documented deviation: vanilla's Back rows run
+        // `CanceledGivingServerPassword` -> menuMode 0 (mode 31,
+        // `Main.cs:49938-49942` -> `:53337-53343`) and
+        // `ExitServerPasswordMenu` -> menuMode 889 on the retail Steam build
+        // (mode 30, `Main.cs:50061-50065` -> `:53419-53430`; else menuMode 6);
+        // the port walks its own page chain, pinned here (AUDIT 3 c0762 — the
+        // cross-file fix in `actions.rs`/`pages.rs` is pending).
         let mut m = menu(Page::JoinIp);
         m.key(winit::keyboard::KeyCode::Escape);
         assert_eq!(m.page, Page::Multiplayer);
@@ -3836,6 +3995,9 @@ mod tests {
         assert_eq!(m.page, Page::JoinIp);
         assert_eq!(m.take_cue(), Some("Menu_Close"), "`:53339`");
         // Escape (g22's parent walk) queues the flag5 arm's 11.
+        // `CanceledGivingServerPassword` (`Main.cs:53337-53343`) plays 11; the
+        // mode 31 Back arm is `Main.cs:49938-49942`. The port's JoinIp target
+        // is the AUDIT 3 c0762 deviation; only the cue is pinned here.
         let mut m = menu(Page::JoinPassword);
         m.key(winit::keyboard::KeyCode::Escape);
         assert_eq!(m.page, Page::JoinIp);
@@ -3899,13 +4061,15 @@ mod tests {
         assert_eq!(m.page, Page::JoinPassword);
         assert_eq!(m.take_cue(), None);
         // HostPassword Back -> Multiplayer: `ExitServerPasswordMenu`
-        // (`:52020-52031`) is SILENT.
+        // (`Main.cs:50061-50065` -> `:53419-53430`) is SILENT. (The port's
+        // target is the AUDIT 3 c0762 deviation.)
         let mut m = menu(Page::HostPassword);
         m.activate(3);
         assert_eq!(m.take_cue(), None);
         // JoinPassword Back -> JoinIp: `CanceledGivingServerPassword`
-        // (`:51952`) plays 11 despite the deviated target (the union fix —
-        // g22's tuple named JoinPort, which no row produces).
+        // (`Main.cs:49938-49942` -> `:53337-53343`) plays 11 despite the
+        // deviated target (the union fix — g22's tuple named JoinPort, which
+        // no row produces).
         let mut m = menu(Page::JoinPassword);
         m.activate(3);
         assert_eq!(m.page, Page::JoinIp);
