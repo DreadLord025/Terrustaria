@@ -2403,6 +2403,43 @@ pub struct NetItem {
     pub blocked: bool,
 }
 
+/// `5 SyncEquipment`'s shared writer body (`NetMessage.cs:205-223`): the
+/// writer canonicalises an empty item BEFORE the write —
+/// `if (item5.Name == "" || item5.stack == 0 || item5.type == 0)
+/// { item5.SetDefaults(0); }` (`:206-209`). `SetDefaults(0)` runs
+/// `ResetStats(0)` (zeroes `prefix`, `favorited`, `type` — `Item.cs:41134-41241`)
+/// and drops the stack to 0 for air (`Item.cs:40875-40878`), so the wire
+/// carries `stack 0, prefix 0, type 0, favorited false`. The port's `NetItem`
+/// has no name; `kind == 0` is the air item whose name is empty, so the gate
+/// is `kind == 0 || stack == 0`. A NEGATIVE stack does NOT take the gate in
+/// C# — only the `num15 < 0 -> 0` write clamp (`:210-215`). The `blocked`
+/// bit is the caller's `number3 != 0f` argument (`:222`), not an item field,
+/// so `SetDefaults(0)` leaves it set.
+fn write_synced_inventory(w: NetWriter, player_id: u8, slot: i16, item: &NetItem) -> NetWriter {
+    let item = if item.kind == 0 || item.stack == 0 {
+        NetItem {
+            kind: 0,
+            stack: 0,
+            prefix: 0,
+            favorited: false,
+            blocked: item.blocked,
+        }
+    } else {
+        *item
+    };
+    w.u8(player_id)
+        .i16(slot)
+        .i16(item.stack.max(0))
+        .u8(item.prefix)
+        .i16(item.kind)
+        .bitsbyte({
+            let mut b = BitsByte::new();
+            b.set(0, item.favorited);
+            b.set(1, item.blocked);
+            b
+        })
+}
+
 /// `msg 4 PlayerInfo`'s body (`NetMessage.cs:147-197`; the field order and the
 /// BitsByte groups are 1:1, including the write-side clamps). Appearance
 /// fields the port has no home for yet are carried and defaulted (see
@@ -5076,7 +5113,14 @@ pub enum S2c {
     /// (`NetMessage.cs:1759-1779`).
     PlayerPlatformInfo(PlayerPlatformInfo),
     /// `165 CustomServerAck` — the custom-server handshake's 7-bit int
-    /// (`NetMessage.cs:1712-1713`).
+    /// (`NetMessage.cs:1712-1713`). C# `MessageBuffer.cs:4585-4593`:
+    /// `case 165: { int number4 = reader.Read7BitEncodedInt(); if (Main.netMode == 1) {
+    /// NetMessage.TrySendData(165, -1, -1, null, number4); } break; }` — the
+    /// client mirrors the ack back to the host, which reads and drops it.
+    /// Port gap (AUDIT 18/a18-269, c0823): `C2s` has no `CustomServerAck`
+    /// arm and the client's S2c handler is a no-op (`app/netglue.rs`), so
+    /// the mirror send is not wired; the host-side variant/arms land with
+    /// that cross-file relay.
     CustomServerAck { ack: u32 },
     /// `15 Unknown15` — deprecated (`MessageID.cs:38-39`), no body; the
     /// reader's ignore group (`MessageBuffer.cs:4483-4490`).
@@ -5298,26 +5342,13 @@ impl C2s {
             Self::Connect(v) => w.str(v),
             Self::Password(v) => w.str(v),
             Self::PlayerInfo(pi) => pi.write_to(w),
-            // `NetMessage.cs:199-222`: (byte)number leads the slot body.
+            // `NetMessage.cs:199-222`: (byte)number leads the slot body; the
+            // empty-item canonicalisation is shared with the S2c relay.
             Self::Inventory {
                 player_id,
                 slot,
                 item,
-            } => w
-                .u8(*player_id)
-                .i16(*slot)
-                // `NetMessage.cs:208-213`: the C# floors the stack on the
-                // WRITER (`num11 < 0 -> 0`); the reader stores it raw
-                // (`MessageBuffer.cs:403`).
-                .i16(item.stack.max(0))
-                .u8(item.prefix)
-                .i16(item.kind)
-                .bitsbyte({
-                    let mut b = BitsByte::new();
-                    b.set(0, item.favorited);
-                    b.set(1, item.blocked);
-                    b
-                }),
+            } => write_synced_inventory(w, *player_id, *slot, item),
             Self::WorldRequest => w,
             Self::Ping => w,
             Self::PlayLegacySound(s) => s.write_to(w),
@@ -5363,15 +5394,10 @@ impl C2s {
             }
             Self::HitSwitch(h) => w.i16(h.x).i16(h.y),
             Self::AddNpcBuff(a) => w.i16(a.npc).u16(a.buff_type).i16(a.time),
-            // `NetMessage.cs:1046-1053`: (short)npc; the name + variation
-            // ride only the host's answer (the client sends the bare slot).
-            Self::UniqueTownNpcInfo(t) => {
-                let w = w.i16(t.npc);
-                match &t.info {
-                    Some((name, variation)) => w.str(name).i32(*variation),
-                    None => w,
-                }
-            }
+            // `NetMessage.cs:1055-1063`: (short)npc; the name + variation
+            // tail rides only `if (Main.netMode == 2)` — the host's answer
+            // (`S2c`) — so the client's request is the bare slot.
+            Self::UniqueTownNpcInfo(t) => w.i16(t.npc),
             // `NetMessage.cs:1073-1076`: (short)player + (short)event.
             Self::SpawnBossEvent(e) => w.i16(e.player).i16(e.event),
             // `NetMessage.cs:1081-1087`: short x + short y + byte paint +
@@ -6803,25 +6829,13 @@ impl S2c {
             Self::PasswordRequest => w,
             Self::PlayerId { player_id } => w.u8(*player_id).bool(false),
             Self::PlayerInfo(pi) => pi.write_to(w),
+            // `NetMessage.cs:205-223`: the S2c relay reuses the same writer
+            // arm as the client sync (empty-item canonicalisation included).
             Self::Inventory {
                 player_id,
                 slot,
                 item,
-            } => w
-                .u8(*player_id)
-                .i16(*slot)
-                // `NetMessage.cs:208-213`: the C# floors the stack on the
-                // WRITER (`num11 < 0 -> 0`); the reader stores it raw
-                // (`MessageBuffer.cs:403`).
-                .i16(item.stack.max(0))
-                .u8(item.prefix)
-                .i16(item.kind)
-                .bitsbyte({
-                    let mut b = BitsByte::new();
-                    b.set(0, item.favorited);
-                    b.set(1, item.blocked);
-                    b
-                }),
+            } => write_synced_inventory(w, *player_id, *slot, item),
             Self::WorldInfo(wi) => wi.write_to(w),
             Self::Status { text, max } => NetText(text.clone()).write_to(w.i32(*max)).u8(0),
             // `NetMessage.cs:427-432` — four (short)s, verbatim order.
@@ -6959,8 +6973,8 @@ impl S2c {
                 }
                 w.u16(0)
             }
-            // `NetMessage.cs:1046-1053`: (short)npc, then the netMode == 2
-            // answer's string + (int) variation.
+            // `NetMessage.cs:1055-1063`: (short)npc, then the
+            // `Main.netMode == 2` answer's string + (int) variation.
             Self::UniqueTownNpcInfo(t) => {
                 let w = w.i16(t.npc);
                 match &t.info {
@@ -12976,6 +12990,28 @@ mod tests {
         assert!(S2c::decode(56, &mut NetReader::new(&[17, 0])).is_none());
     }
 
+    /// `NetMessage.cs:1055-1063`: `case 56: writer.Write((short)number);
+    /// if (Main.netMode == 2) { writer.Write(givenName); writer.Write(variation); }`
+    /// — the name/variation tail is the HOST's answer (`netMode == 2`), so a
+    /// client request (`netMode == 1`) is the bare slot even when the port's
+    /// shared `UniqueTownNpcInfo` carries `Some(..)` (AUDIT 18/a18-212).
+    #[test]
+    fn c2s_unique_town_npc_info_encode_is_the_bare_slot() {
+        let req = UniqueTownNpcInfo {
+            npc: 17,
+            info: Some(("Andrew".into(), 1)),
+        };
+        let c = C2s::UniqueTownNpcInfo(req).encode();
+        assert_eq!(c, vec![5, 0, 56, 17, 0]);
+        match C2s::decode(c[2], &mut NetReader::new(&c[3..])).expect("decode") {
+            C2s::UniqueTownNpcInfo(d) => {
+                assert_eq!(d.npc, 17);
+                assert_eq!(d.info, None);
+            }
+            other => panic!("expected 56, got {:?}", other.msg_id()),
+        }
+    }
+
     /// W4-g49 `61 SpawnBossInvader` (`NetMessage.cs:1073-1076`): (short)player
     /// + (short)selector. Positive = an NPCID boss; negative = the event
     /// ladder — pin -19 (slime rain) so the sign bit survives the i16 round
@@ -15443,6 +15479,90 @@ mod tests {
             C2s::Inventory { item: d, .. } => assert_eq!(d.stack, -5),
             other => panic!("expected 5, got {:?}", other.msg_id()),
         }
+    }
+
+    /// `5 SyncEquipment` (`NetMessage.cs:205-223`): the writer canonicalises
+    /// an empty item first — `if (item5.Name == "" || item5.stack == 0 ||
+    /// item5.type == 0) item5.SetDefaults(0);` (`:206-209`) — so air writes
+    /// `stack 0, prefix 0, type 0, favorited false`. A NEGATIVE stack does
+    /// NOT trigger the gate: only the `num15 < 0 -> 0` clamp applies
+    /// (`:210-215`), prefix/type/favorited ride verbatim.
+    #[test]
+    fn sync_equipment_canonicalises_an_empty_item() {
+        let empty = NetItem {
+            kind: 0,
+            stack: 1,
+            prefix: 81,
+            favorited: true,
+            blocked: false,
+        };
+        let mut air = vec![4];
+        air.extend_from_slice(&12i16.to_le_bytes());
+        air.extend_from_slice(&0i16.to_le_bytes()); // stack -> 0
+        air.push(0); // prefix -> 0
+        air.extend_from_slice(&0i16.to_le_bytes()); // type -> 0
+        air.push(0); // favorited -> false
+        let c = C2s::Inventory {
+            player_id: 4,
+            slot: 12,
+            item: empty,
+        }
+        .encode();
+        assert_eq!(c[2], 5);
+        assert_eq!(&c[3..], &air);
+        let f = S2c::Inventory {
+            player_id: 4,
+            slot: 12,
+            item: empty,
+        }
+        .encode();
+        assert_eq!(f[2], 5);
+        assert_eq!(&f[3..], &air);
+
+        // `stack == 0` with a real type also canonicalises (type -> 0);
+        // bit 1 is the caller's `number3 != 0f`, not an item field.
+        let zero_stack = NetItem {
+            kind: 757,
+            stack: 0,
+            prefix: 81,
+            favorited: true,
+            blocked: true,
+        };
+        let mut zero = vec![4];
+        zero.extend_from_slice(&12i16.to_le_bytes());
+        zero.extend_from_slice(&0i16.to_le_bytes());
+        zero.push(0);
+        zero.extend_from_slice(&0i16.to_le_bytes());
+        zero.push(2);
+        let c = C2s::Inventory {
+            player_id: 4,
+            slot: 12,
+            item: zero_stack,
+        }
+        .encode();
+        assert_eq!(&c[3..], &zero);
+
+        // A negative stack is not `stack == 0`: clamp only, verbatim rest.
+        let neg = NetItem {
+            kind: 757,
+            stack: -5,
+            prefix: 81,
+            favorited: true,
+            blocked: false,
+        };
+        let mut negb = vec![4];
+        negb.extend_from_slice(&12i16.to_le_bytes());
+        negb.extend_from_slice(&0i16.to_le_bytes());
+        negb.push(81);
+        negb.extend_from_slice(&757i16.to_le_bytes());
+        negb.push(1);
+        let f = S2c::Inventory {
+            player_id: 4,
+            slot: 12,
+            item: neg,
+        }
+        .encode();
+        assert_eq!(&f[3..], &negb);
     }
 
     /// `14 PlayerActive` (`NetMessage.cs:515-518`): `(byte)number +
