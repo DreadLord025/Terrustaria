@@ -11,10 +11,10 @@
 //! context id; the port's callers (`app/clicks.rs`'s equip ladder) pass the
 //! same ids.
 //!
-//! Deviations (recorded in docs/ANALYSIS.md "Achievement notify sites
-//! (W4-c36)"): the `OnItemPickup` inventory/armor/dye/bank sweeps of
-//! `OnPlayerEnteredWorld` (`:96-147`) fire only for the arrays the port
-//! carries — the `Loadouts` walk (`:134-146`) has no loadout system. The
+//! The `OnItemPickup` inventory/armor/dye/bank/loadout sweeps of
+//! `OnPlayerEnteredWorld` (`:96-147`) cover every array the port carries,
+//! including the three stored `EquipmentLoadout` sets' Armor/Dye walk
+//! (`:134-146`, `Player.loadouts`). The
 //! tail calls `WorldGen.CheckAchievement_RealEstateAndTownSlimes` (`:196`)
 //! and `TryGrantingBestiary100PercentAchievement` (`:197`) fire here, on the
 //! world-entry sweep, exactly as the C# does.
@@ -100,8 +100,7 @@ pub(crate) fn on_player_entered_world(app: &mut App) {
     // `:98-133`: inventory 0..57 (grid + coins + ammo), armor, dye,
     // miscEquips, miscDyes, bank..bank4. The C# loop stops at `i < 58`
     // (`AchievementsHelper.cs:100`), so the trash slot (inventory[58],
-    // `Player.cs:1576`) is deliberately NOT swept. The `Loadouts` walk
-    // (`:134-146`) has no port system — recorded deviation.
+    // `Player.cs:1576`) is deliberately NOT swept.
     let mut kinds: Vec<u16> = Vec::new();
     kinds.extend(app.inventory.iter().map(|s| s.kind));
     kinds.extend(app.equip.coins.iter().map(|s| s.kind));
@@ -114,6 +113,12 @@ pub(crate) fn on_player_entered_world(app: &mut App) {
         for bank in &p.banks {
             kinds.extend(bank.iter().map(|s| s.kind));
         }
+        // `:134-146`: every stored loadout set's Armor (`:136-140`) and
+        // Dye (`:141-145`) arrays, set by set, after the banks.
+        for loadout in &p.loadouts {
+            kinds.extend(loadout.armor.iter().map(|s| s.kind));
+            kinds.extend(loadout.dye.iter().map(|s| s.kind));
+        }
     }
     for kind in kinds {
         // The C# fires the event for air slots too (`(short)item.type` = 0);
@@ -125,8 +130,10 @@ pub(crate) fn on_player_entered_world(app: &mut App) {
     if p.mana_max_base > 20 {
         let _ = app.achievements.complete_condition("STAR_POWER", "Use");
     }
-    // `:152-155`: TOPPED_OFF at the 500/200 caps.
-    if p.max_hp == 500 && p.mana_max_base == 200 {
+    // `:152-155`: TOPPED_OFF at the 500/200 permanent caps — C# reads
+    // `player.statLifeMax` (`life_max_base`) and `player.statManaMax`
+    // (`mana_max_base`), NOT the effective `statLifeMax2` (`max_hp`).
+    if p.life_max_base == 500 && p.mana_max_base == 200 {
         let _ = app.achievements.complete_condition("TOPPED_OFF", "Use");
     }
     // `:156-163`: the grapple/mount slots.
@@ -184,27 +191,20 @@ pub(crate) fn on_player_entered_world(app: &mut App) {
 }
 
 /// W4-c36 DOC-SWEEP — `WorldGen.CheckAchievement_RealEstateAndTownSlimes`
-/// (`WorldGen.cs:5659-5677`): the roster scan marks every active, non-homeless
+/// (`WorldGen.cs:5568-5586`): the roster scan marks every active, non-homeless
 /// NPC's type (no `townNPC` filter — the C# array is `NPCID.Count` wide), then
 /// the 25-id housed roster fires progression 17 (REAL_ESTATE_AGENT) and the
 /// 8 town slimes fire 26 (ALL_TOWN_SLIMES). Both tests are independent `if`s.
-/// The port's roster is partial: Truffle 160, Steampunker 178, Cyborg 209 and
-/// Pirate 229 (four kinds) plus all eight town slimes (670/678-684) have no
-/// NpcKind rows ON THIS BASE, so both rows are unreachable in play until
-/// those kinds land — the wire is the faithful check, cited like the
-/// blood-moon no-op wires. NOTIFY-SYNC (4): all four town kinds ARE on
-/// pushed tips now — 160/178/209 on d120 `4b17a2cf1` (proto 242/243/244,
-/// bestiary net ids vanilla), 229 on d37 `08f7d25cf` (proto 361, bestiary
-/// net_id 229); the eight slimes remain unported on EVERY tip (d43 =
-/// main, f43's census is id-keyed pure fns with no kinds).
-/// DD2 Bartender 550 IS ported (`NpcKind::DD2Bartender`, bestiary `net_id:
-/// 550`), so it is NOT a missing roster id (the W4-c36 re-probe corrected the
-/// earlier "five missing kinds" census). The scan reads `n.kind.net_id()`,
-/// which resolves through `bestiary::ENTRIES` (`npc/data.rs:1186`) — there is
-/// NO hardcoded id list, so the check activates automatically the moment the
-/// d120/d37 kind rows merge (the slimes wait for d43/f43's kind lane).
-/// `npc.home.is_none()`
-/// is the port's `homeless` flag (`world_sim/npcs.rs`'s arrival writes it).
+/// The scan reads `n.kind.net_id()`, which resolves through
+/// `bestiary::ENTRIES` (`npc/data.rs:3070-3091`) — there is NO hardcoded id
+/// list. Every roster kind now has an `NpcKind` row and a bestiary net id:
+/// Truffle 160 / Steampunker 178 / Cyborg 209 (`npc.rs:2348-2363`,
+/// `bestiary_roster.rs:145/161/191`), Pirate 229 (`npc.rs:1417-1420`,
+/// `bestiary_roster.rs:211`), DD2 Bartender 550 (`NpcKind::DD2Bartender`),
+/// and the eight town slimes 670/678-684 (`npc.rs:2992-3021`,
+/// `bestiary_roster.rs:540/548-554`). Both rows are therefore reachable in
+/// play. `npc.home.is_none()` is the port's `homeless` flag
+/// (`world_sim/npcs.rs`'s arrival writes it).
 pub(crate) fn check_real_estate_and_town_slimes(app: &mut App) {
     let mut housed: Vec<i32> = app
         .npcs
@@ -214,19 +214,19 @@ pub(crate) fn check_real_estate_and_town_slimes(app: &mut App) {
         .collect();
     housed.sort_unstable();
     housed.dedup();
-    // `:5668` — the 25-id roster, in the C#'s array-test order.
+    // `:5578` — the 25-id roster, in the C#'s array-test order.
     const ROSTER: [i32; 25] = [
         38, 17, 107, 19, 22, 124, 228, 178, 18, 229, 209, 54, 108, 160, 20, 369, 207, 227, 208,
         441, 353, 550, 588, 633, 663,
     ];
     if ROSTER.iter().all(|id| housed.contains(id)) {
-        // `:5671` — REAL_ESTATE_AGENT.
+        // `:5580` — REAL_ESTATE_AGENT.
         let _ = app.notify_progression_net(17);
     }
-    // `:5673` — the eight town slimes.
+    // `:5582` — the eight town slimes.
     const SLIMES: [i32; 8] = [670, 678, 679, 680, 681, 682, 683, 684];
     if SLIMES.iter().all(|id| housed.contains(id)) {
-        // `:5675` — ALL_TOWN_SLIMES.
+        // `:5584` — ALL_TOWN_SLIMES.
         let _ = app.notify_progression_net(26);
     }
 }
@@ -318,6 +318,18 @@ mod tests {
 
     fn done(app: &App, name: &str) -> bool {
         app.achievements.list.iter().any(|a| a.name == name && a.completed)
+    }
+
+    /// Push one live, housed NPC per kind (`Main.npc[i].active` + `hp > 0`
+    /// and `!homeless` — the two predicates `CheckAchievement_...` reads).
+    fn push_housed(app: &mut App, kinds: &[crate::npc::NpcKind], base: i32) {
+        use crate::npc::Npc;
+        for (i, kind) in kinds.iter().enumerate() {
+            let mut n = Npc::new(*kind, 32.0, 100.0, 1, 0.0);
+            n.hp = n.max_hp;
+            n.home = Some((base + i as i32, 6));
+            app.npcs.push(n);
+        }
     }
 
     /// `AchievementsHelper.cs:241-248` — the grapple/mount contexts complete
@@ -449,20 +461,20 @@ mod tests {
     }
 
     /// W4-c36 DOC-SWEEP — `WorldGen.CheckAchievement_RealEstateAndTownSlimes`
-    /// (`WorldGen.cs:5659-5677`): every ported town kind housed still leaves
-    /// REAL_ESTATE_AGENT open (Truffle/Steampunker/Cyborg/Pirate have no
-    /// NpcKind rows ON THIS BASE — four kinds; DD2 Bartender 550 IS ported),
-    /// a homeless resident does not count, and the town-slime row never
-    /// fires without the eight slime kinds. NOTIFY-SYNC (4): the four kinds
-    /// are on d120 `4b17a2cf1` (160/178/209) + d37 `08f7d25cf` (229) — the
-    /// roster arm activates at their merge with zero c36 edits (the
-    /// bestiary-resolved scan); the slimes stay unported on every tip.
-    /// WRITTEN NOT RUN (code-only mode).
+    /// (`WorldGen.cs:5568-5586`): the 25-id housed roster fires progression
+    /// 17 (REAL_ESTATE_AGENT, `:5580`) and the 8 town slimes fire 26
+    /// (ALL_TOWN_SLIMES, `:5584`). Every roster kind and every town slime
+    /// now has an `NpcKind` row whose bestiary `net_id` resolves to the
+    /// vanilla id (`npc.rs:1417-1420/2348-2363/2992-3021`;
+    /// `bestiary_roster.rs:145/161/191/211/540/548-554`), so both rows are
+    /// reachable in play: the full housed roster completes them, a missing
+    /// kind or a homeless/dead NPC does not count (`Main.npc[i].active`,
+    /// `!Main.npc[i].homeless`, `WorldGen.cs:5573`). WRITTEN NOT RUN
+    /// (code-only mode).
     #[test]
     fn w4_c36_the_real_estate_check_needs_the_full_roster() {
-        use crate::npc::{Npc, NpcKind};
-        let mut app = app_with_player();
-        let ported = [
+        use crate::npc::NpcKind;
+        let roster = [
             NpcKind::Guide,
             NpcKind::Merchant,
             NpcKind::Nurse,
@@ -486,42 +498,105 @@ mod tests {
             // W4-c36 re-probe: the Bartender IS ported (DD2Bartender, the
             // bestiary row's net_id 550) — he counts toward the roster.
             NpcKind::DD2Bartender,
+            // DOC-SWEEP: the four kinds that now have NpcKind rows and
+            // bestiary net ids 160/178/209/229 complete the 25-id roster.
+            NpcKind::Truffle,
+            NpcKind::Steampunker,
+            NpcKind::Cyborg,
+            NpcKind::Pirate,
+        ];
+        let slimes = [
+            NpcKind::TownSlimeBlue,
+            NpcKind::TownSlimeGreen,
+            NpcKind::TownSlimeOld,
+            NpcKind::TownSlimePurple,
+            NpcKind::TownSlimeRainbow,
+            NpcKind::TownSlimeRed,
+            NpcKind::TownSlimeYellow,
+            NpcKind::TownSlimeCopper,
         ];
         // The scan reads `kind.net_id()` (bestiary-resolved, no hardcoded
-        // list) — pin the Bartender's id so the roster arm stays live when
-        // the d120/d37 kind rows merge (NOTIFY-SYNC (4): 160/178/209 on
-        // d120, 229 on d37 — all four now on pushed tips).
-        assert_eq!(NpcKind::DD2Bartender.net_id(), 550);
-        for (i, kind) in ported.iter().enumerate() {
-            let mut n = Npc::new(*kind, 32.0, 100.0, 1, 0.0);
-            n.hp = n.max_hp;
-            n.home = Some((2 + i as i32, 6));
-            app.npcs.push(n);
+        // list) — pin the returned ids against the C# array literals.
+        for (kind, id) in [
+            (NpcKind::Truffle, 160),
+            (NpcKind::Steampunker, 178),
+            (NpcKind::Cyborg, 209),
+            (NpcKind::Pirate, 229),
+            (NpcKind::DD2Bartender, 550),
+            (NpcKind::TownSlimeBlue, 670),
+            (NpcKind::TownSlimeGreen, 678),
+            (NpcKind::TownSlimeOld, 679),
+            (NpcKind::TownSlimePurple, 680),
+            (NpcKind::TownSlimeRainbow, 681),
+            (NpcKind::TownSlimeRed, 682),
+            (NpcKind::TownSlimeYellow, 683),
+            (NpcKind::TownSlimeCopper, 684),
+        ] {
+            assert_eq!(kind.net_id(), id, "{kind:?}");
         }
+
+        let mut app = app_with_player();
+        push_housed(&mut app, &roster, 2);
+        push_housed(&mut app, &slimes, 40);
         check_real_estate_and_town_slimes(&mut app);
-        assert!(!done(&app, "REAL_ESTATE_AGENT"), "the four missing-on-base kinds keep it open");
-        assert!(!done(&app, "ALL_TOWN_SLIMES"), "no slime kinds exist");
-        // A homeless resident is not housed: clearing one home changes
-        // nothing observable here (the row was already open), but the
-        // predicate itself is the C#'s `!homeless` read.
-        app.npcs[0].home = None;
-        check_real_estate_and_town_slimes(&mut app);
-        assert!(!done(&app, "REAL_ESTATE_AGENT"));
+        assert!(done(&app, "REAL_ESTATE_AGENT"), "the full 25-id roster is housed");
+        assert!(done(&app, "ALL_TOWN_SLIMES"), "all eight town slimes are housed");
+
+        // Each of the four once-missing roster kinds is individually
+        // required: dropping it keeps REAL_ESTATE_AGENT open.
+        for missing in [
+            NpcKind::Truffle,
+            NpcKind::Steampunker,
+            NpcKind::Cyborg,
+            NpcKind::Pirate,
+        ] {
+            let mut partial = app_with_player();
+            let subset: Vec<NpcKind> = roster
+                .iter()
+                .copied()
+                .filter(|k| *k != missing)
+                .collect();
+            push_housed(&mut partial, &subset, 2);
+            check_real_estate_and_town_slimes(&mut partial);
+            assert!(!done(&partial, "REAL_ESTATE_AGENT"), "{missing:?}");
+        }
+        // Each of the eight town slimes is individually required:
+        // dropping it keeps ALL_TOWN_SLIMES open.
+        for missing in slimes {
+            let mut partial = app_with_player();
+            let subset: Vec<NpcKind> =
+                slimes.iter().copied().filter(|k| *k != missing).collect();
+            push_housed(&mut partial, &subset, 2);
+            check_real_estate_and_town_slimes(&mut partial);
+            assert!(!done(&partial, "ALL_TOWN_SLIMES"), "{missing:?}");
+        }
+        // A homeless resident is not housed (`!Main.npc[i].homeless`).
+        let mut edge = app_with_player();
+        push_housed(&mut edge, &roster, 2);
+        push_housed(&mut edge, &slimes, 40);
+        edge.npcs[0].home = None;
+        check_real_estate_and_town_slimes(&mut edge);
+        assert!(!done(&edge, "REAL_ESTATE_AGENT"));
         // A dead NPC does not count either (`Main.npc[i].active`).
-        app.npcs[0].home = Some((2, 6));
-        app.npcs[0].hp = 0;
-        check_real_estate_and_town_slimes(&mut app);
-        assert!(!done(&app, "REAL_ESTATE_AGENT"));
+        edge.npcs[0].home = Some((2, 6));
+        edge.npcs[0].hp = 0;
+        check_real_estate_and_town_slimes(&mut edge);
+        assert!(!done(&edge, "REAL_ESTATE_AGENT"));
+        // The slimes still count while the roster is one NPC short.
+        assert!(done(&edge, "ALL_TOWN_SLIMES"));
     }
 
     /// `:148-195` — the enter-world sweep completes the stat/equip rows off
-    /// the loaded player, and the inventory fan-out feeds the pickup rows.
+    /// the loaded player, and the inventory/loadout fan-out feeds the pickup
+    /// rows. `:152` reads the permanent `statLifeMax` (`life_max_base`), not
+    /// the effective `statLifeMax2` (`max_hp`).
     #[test]
     fn the_enter_world_sweep_completes_the_loaded_rows() {
         let mut app = app_with_player();
         {
             let p = app.player.as_mut().unwrap();
             p.mana_max_base = 200;
+            p.life_max_base = 500;
             p.max_hp = 500;
             p.unlocked_biome_torches = true;
         }
@@ -545,6 +620,28 @@ mod tests {
         on_player_entered_world(&mut fresh);
         assert!(!done(&fresh, "STAR_POWER"));
         assert!(!done(&fresh, "TOPPED_OFF"));
+        // `AchievementsHelper.cs:152` reads `player.statLifeMax` (the
+        // permanent base), not the effective `statLifeMax2`: a boosted
+        // 500 max_hp over a 100 base does not complete TOPPED_OFF.
+        let mut boosted = app_with_player();
+        {
+            let p = boosted.player.as_mut().unwrap();
+            p.mana_max_base = 200;
+            p.max_hp = 500;
+        }
+        on_player_entered_world(&mut boosted);
+        assert!(done(&boosted, "STAR_POWER"));
+        assert!(!done(&boosted, "TOPPED_OFF"));
+        // `:134-146`: a wood stored only in a loadout set still rides the
+        // OnItemPickup sweep (armor `:136-140`, dye `:141-145`).
+        let mut stored_armor = app_with_player();
+        stored_armor.player.as_mut().unwrap().loadouts[1].armor[0] = slot(9);
+        on_player_entered_world(&mut stored_armor);
+        assert!(done(&stored_armor, "TIMBER"), "loadout armor sweep");
+        let mut stored_dye = app_with_player();
+        stored_dye.player.as_mut().unwrap().loadouts[2].dye[0] = slot(9);
+        on_player_entered_world(&mut stored_dye);
+        assert!(done(&stored_dye, "TIMBER"), "loadout dye sweep");
     }
 
     /// W4-c36 NOTIFY-SYNC (1) — the TRAINING_DAY keep-one contract: g90b
