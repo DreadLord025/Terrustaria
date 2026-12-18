@@ -526,6 +526,41 @@ pub fn kill_wall_with_drops(
     })
 }
 
+/// `WorldGen.KillWall`'s failure head (`WorldGen.cs:60965-60981`) WITHOUT
+/// the fail-arm `SquareWallFrame(i, j)` (`:60994`): returns the kept wall id
+/// when the tick fails (the caller's `fail` flag or `KillWall_CheckFailure`),
+/// `None` when the cell has no wall or the attempt would succeed.
+///
+/// The C# fail order is the sound (`:60982`), then the three
+/// `KillWall_MakeWallDust` calls (`:60983-60991`), then `SquareWallFrame`
+/// (`:60994`). `KillWall_MakeWallDust`'s type ladder draws `WorldGen.genRand`
+/// (`:62050-62052` etc.) and `WorldGen.genRand == Main.rand` (`:4349`) — the
+/// same stream as `WallFrame`'s reset roll. The port splits them onto
+/// `world.frame_rng`, so a caller that runs the dust burst must call
+/// `kill_wall_fail_deferred` first, draw the three dust bodies, and only
+/// THEN call [`reframe_failed_wall`]; the one-shot [`kill_wall`] keeps the
+/// reframe-before-dust order for callers without a dust burst. c3013.
+pub fn kill_wall_fail_deferred(world: &mut World, x: i32, y: i32, fail: bool) -> Option<u16> {
+    let t = *world.tile(x, y)?;
+    if t.wall == 0 {
+        return None;
+    }
+    // `:60981` — the incoming fail flag ORs with the progression refusal.
+    if fail || kill_wall_check_failure(world, t.wall) {
+        Some(t.wall)
+    } else {
+        None
+    }
+}
+
+/// The deferred fail-arm `SquareWallFrame(i, j)` (`WorldGen.cs:60994`,
+/// default `resetFrame: true`): the 3×3 wall re-frame with the centre reset
+/// roll. Runs AFTER the three fail-dust bodies — see
+/// [`kill_wall_fail_deferred`].
+pub fn reframe_failed_wall(world: &mut World, x: i32, y: i32) {
+    framing::reframe_walls_area(world, x, y, 1, true);
+}
+
 /// Shared body of [`kill_wall`] and [`kill_wall_with_drops`]: the guards, the
 /// fail arm's `SquareWallFrame`, the success clear + re-frame, then the
 /// `FramesOnKillWall` tail. `tail` receives the world so each entry picks the
@@ -551,7 +586,7 @@ fn kill_wall_apply(
         // B3-14 - `WorldGen.cs:60994-60995`: the failed tick still runs
         // `SquareWallFrame(i, j)` before returning; the wall keeps its id
         // but its 3x3 neighbourhood re-frames.
-        framing::reframe_walls_area(world, x, y, 1, true);
+        reframe_failed_wall(world, x, y);
         return Some((WallBreak::Failed(t.wall), TileKill::default()));
     }
     let wall = t.wall;
@@ -578,6 +613,12 @@ fn kill_wall_apply(
     // `active()` test (W5 F2): the kind survives `active(false)` and
     // `TileFrame` takes its own inactive branch; `TileSet::has` already
     // bounds-checks `type < TileID.Count`.
+    //
+    // AUDIT 3 c3014 (BLOCKED cross-file): the C# `TileFrame(i, j)` is ONE
+    // cell (resetFrame false, no 3x3 ring, no radius-2 tail), but
+    // `kill::tile_frame_single` is private to `edit/kill.rs`; the tail stays
+    // the `square_tile_frame_record` walk until that file exposes a
+    // single-cell record (`pub(crate) fn tile_frame_single_record`).
     if let Some(cur) = world.tile(x, y).copied() {
         if crate::tiledata::SET_FRAMES_ON_KILL_WALL.has(cur.kind) {
             let r = tail(world);
@@ -1124,5 +1165,35 @@ mod tests {
             let got = kill_wall_drop(wall as u16);
             assert_eq!(got, expected, "wall {wall}: port {got}, C# {expected}");
         }
+    }
+
+    /// AUDIT 3 c3013 — `WorldGen.KillWall`'s fail order
+    /// (`WorldGen.cs:60983-60995`): three `KillWall_MakeWallDust` calls
+    /// (`:60988-60991`) run BEFORE the fail-arm `SquareWallFrame(i, j)`
+    /// (`:60994`). `KillWall_MakeWallDust` draws `WorldGen.genRand`
+    /// (`:61453-61456` etc.) and `genRand == Main.rand` (`:4349`) — the same
+    /// stream as `WallFrame`'s reset roll — so the roll must follow the dust
+    /// draws. The new seam splits the fail arm so the app can order them.
+    #[test]
+    fn c3013_fail_reframe_roll_follows_the_three_dust_draws() {
+        let mut w = ground_world();
+        let i = w.index(10, 10);
+        // Wall 3: the dust ladder's `3 | 246` arm draws `genRand.Next(2)`
+        // once per dust body (`:61453-61456`).
+        w.tiles[i].wall = 3;
+        w.frame_rng = crate::UnifiedRandom::new(123);
+        let mut expected = crate::UnifiedRandom::new(123);
+        // The deferred fail head decides only: no re-frame, no draw.
+        assert_eq!(kill_wall_fail_deferred(&mut w, 10, 10, true), Some(3));
+        assert_eq!(w.frame_rng, expected, "the deferred head draws nothing");
+        assert_eq!(w.tile(10, 10).unwrap().wall, 3);
+        // The three `KillWall_MakeWallDust` bodies draw before the roll.
+        for _ in 0..3 {
+            assert_eq!(w.frame_rng.next_max(2), expected.next_max(2));
+        }
+        let rolled = expected.next_range(0, 3) as u8;
+        reframe_failed_wall(&mut w, 10, 10);
+        assert_eq!(w.frame_rng, expected, "the reset roll follows the dust draws");
+        assert_eq!(w.wall_frame_number(w.index(10, 10)), rolled);
     }
 }

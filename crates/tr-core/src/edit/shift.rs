@@ -59,6 +59,25 @@ fn clear_tile(t: &mut Tile) {
     t.flags &= !(FLAG_HALF_BRICK | FLAG_ACTIVE | FLAG_INACTIVE);
 }
 
+/// Folds the torches `CheckTorch` removed during the trailing `TileFrame`
+/// loops into the `ObjectDrop` list (`WorldGen.cs:52015-52021`,
+/// `:52054-52060`, `:52116-52122`, `:52299-52305`: `TileFrame` → the
+/// frame-important `CheckTorch` → `KillTile`, which drops the torch item).
+/// The caller resolves `tile_kind` 4 through `registry::object_drop(4,
+/// frame_y / 22)` — the same fold [`super::kill::actuation_square_frame`]
+/// uses (`edit/kill.rs:566-577`).
+fn fold_torch_kills(drops: &mut Vec<ObjectDrop>, kills: Vec<crate::torch::TorchKill>) {
+    for tk in kills {
+        drops.push(ObjectDrop {
+            tile_kind: tk.kind,
+            x: tk.x,
+            y: tk.y,
+            item: None,
+            style: i32::from(tk.frame_y) / 22,
+        });
+    }
+}
+
 /// `WorldGen.ShiftTrapdoor(x, y, playerAbove, onlyCloseOrOpen = -1)`
 /// (`WorldGen.cs:51447-51596`): the trapdoor pair 386 (closed) / 387 (open).
 /// The wired caller (`Wiring.cs:1443-1446`) tries `playerAbove: true` first,
@@ -124,9 +143,9 @@ pub fn shift_trapdoor(
                     touch(world, x + j, y + 1);
                 }
             }
-            // The trailing TileFrame 4×3 loop (:51486-51492).
+            // The trailing TileFrame 4×3 loop (:51486-51492 / :52015-52021).
             ensure_frame_important(world, 387);
-            framing::reframe_tiles_area(world, x, y + 1, 2, false);
+            fold_torch_kills(drops, framing::reframe_tiles_area(world, x, y + 1, 2, false));
             return true;
         }
         if style_x == 1 {
@@ -160,9 +179,9 @@ pub fn shift_trapdoor(
                     touch(world, x + n, y);
                 }
             }
-            // The trailing TileFrame 4×3 loop (:51524-51530).
+            // The trailing TileFrame 4×3 loop (:51524-51530 / :52054-52060).
             ensure_frame_important(world, 387);
-            framing::reframe_tiles_area(world, x, y, 2, false);
+            fold_torch_kills(drops, framing::reframe_tiles_area(world, x, y, 2, false));
             return true;
         }
     }
@@ -246,9 +265,12 @@ pub fn shift_trapdoor(
                 }
             }
         }
-        // The trailing TileFrame 4×4 loop (:51585-51591).
+        // The trailing TileFrame 4×4 loop (:51585-51591 / :52116-52122).
         ensure_frame_important(world, 386);
-        framing::reframe_tiles_area(world, x, y + 1 - i32::from(!player_above) * 2, 2, false);
+        fold_torch_kills(
+            drops,
+            framing::reframe_tiles_area(world, x, y + 1 - i32::from(!player_above) * 2, 2, false),
+        );
         return true;
     }
     // :51594-51595 — the fallback thud (the adjusted anchor, the C# locals).
@@ -348,10 +370,151 @@ pub fn shift_tall_gate(
             touch(world, x, y + l);
         }
     }
-    // The trailing TileFrame 3×(height+2) loop (:51767-51773) — rows
-    // y−1..y+height (7 rows for the 5-tall gate); centred at y+height/2 the
-    // farthest row is 3 away, so radius 4 keeps the documented superset.
+    // The trailing TileFrame 3×(height+2) loop (:51767-51773 / :52299-52305) —
+    // rows y−1..y+height (7 rows for the 5-tall gate); centred at y+height/2
+    // the farthest row is 3 away, so radius 4 keeps the documented superset.
     ensure_frame_important(world, kind);
-    framing::reframe_tiles_area(world, x, y + height / 2, 4, false);
+    fold_torch_kills(
+        drops,
+        framing::reframe_tiles_area(world, x, y + height / 2, 4, false),
+    );
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tile::FLAG_ACTIVE;
+
+    fn test_world() -> World {
+        let mut w = World::new("shift".into(), 32, 32);
+        w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        w
+    }
+
+    fn set_cell(world: &mut World, x: i32, y: i32, kind: u16, frame_x: i16, frame_y: i16) {
+        let i = world.index(x, y);
+        world.tiles[i] = Tile {
+            kind,
+            frame_x,
+            frame_y,
+            ..Default::default()
+        };
+        world.tiles[i].flags |= FLAG_ACTIVE;
+        if world.frame_important.len() <= kind as usize {
+            world.frame_important.resize(crate::tiledata::TILE_COUNT, false);
+        }
+        world.frame_important[kind as usize] = true;
+    }
+
+    #[test]
+    fn c3012_shift_tall_gate_folds_the_trailing_torch_kill_into_the_drops() {
+        // `WorldGen.cs:52299-52305`: the trailing `TileFrame` loop runs
+        // `CheckTorch`; an unsupported torch dies through `KillTile` with its
+        // full drop (`:86178`). The shift must surface that `TorchKill` as an
+        // `ObjectDrop` (style = `frame_y / 22`).
+        let mut w = test_world();
+        for (row, fy) in [0i16, 20, 38, 56, 74].iter().enumerate() {
+            set_cell(&mut w, 10, 14 + row as i32, 388, 0, *fy);
+        }
+        // An unsupported torch in the trailing reframe area (radius 4 around
+        // the gate centre `(10, 16)`), clear of the gate column.
+        set_cell(&mut w, 13, 15, 4, 0, 22);
+        let mut drops = Vec::new();
+        let mut cues = Vec::new();
+        let free = |_: i32, _: i32| false;
+        assert!(shift_tall_gate(
+            &mut w,
+            10,
+            14,
+            false,
+            false,
+            &free,
+            &mut drops,
+            None,
+            &mut cues,
+        ));
+        assert!(!w.tile(13, 15).unwrap().active(), "the torch popped");
+        assert_eq!(
+            drops,
+            vec![ObjectDrop {
+                tile_kind: 4,
+                x: 13,
+                y: 15,
+                item: None,
+                style: 1,
+            }],
+            "the trailing TileFrame torch kill rides the drops"
+        );
+    }
+
+    #[test]
+    fn c3012_shift_trapdoor_open_and_close_fold_the_trailing_torch_kills() {
+        // Open arm (`WorldGen.cs:52015-52021`).
+        let mut w = test_world();
+        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            set_cell(&mut w, 10 + dx, 18 + dy, 386, (dx * 18) as i16, (dy * 18) as i16);
+        }
+        // The open arm's trailing reframe is centred at `(10, 19)` radius 2.
+        set_cell(&mut w, 12, 17, 4, 0, 44);
+        let mut drops = Vec::new();
+        let mut cues = Vec::new();
+        let free = |_: i32, _: i32| false;
+        let can_kill = |_: &World, _: i32, _: i32| true;
+        assert!(shift_trapdoor(
+            &mut w,
+            10,
+            18,
+            true,
+            -1,
+            &free,
+            &can_kill,
+            &mut drops,
+            None,
+            &mut cues,
+        ));
+        assert_eq!(
+            drops,
+            vec![ObjectDrop {
+                tile_kind: 4,
+                x: 12,
+                y: 17,
+                item: None,
+                style: 2,
+            }],
+            "the open arm's trailing torch kill rides the drops"
+        );
+
+        // Close arm (`WorldGen.cs:52116-52122`): closed 2×1 pair at (10, 19).
+        let mut w = test_world();
+        set_cell(&mut w, 10, 19, 387, 0, 0);
+        set_cell(&mut w, 11, 19, 387, 18, 0);
+        // The close arm's trailing reframe is centred at `(10, 20)` radius 2.
+        set_cell(&mut w, 12, 18, 4, 0, 0);
+        let mut drops = Vec::new();
+        let mut cues = Vec::new();
+        assert!(shift_trapdoor(
+            &mut w,
+            10,
+            19,
+            true,
+            -1,
+            &free,
+            &can_kill,
+            &mut drops,
+            None,
+            &mut cues,
+        ));
+        assert_eq!(
+            drops,
+            vec![ObjectDrop {
+                tile_kind: 4,
+                x: 12,
+                y: 18,
+                item: None,
+                style: 0,
+            }],
+            "the close arm's trailing torch kill rides the drops"
+        );
+    }
 }
