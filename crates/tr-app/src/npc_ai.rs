@@ -24,18 +24,22 @@ pub struct WalkerParams {
     /// S1-D-3z / a04-s001-4: the old `-6.2` literal has no C# source (the
     /// only -6.28x in `NPC.cs` is `-6.2831` at `:40120`).
     pub jump: f32,
-    /// The aggro radius in pixels (`AI_003`'s 80-tile × 40-tile window for
-    /// the zombie; the skeletons see further).
+    /// The legacy aggro radius in pixels (the retired `AI_003` 80-tile ×
+    /// 40-tile stand-in window). Kept for the call-site field syntax;
+    /// neither [`walker_step`] nor [`walker_step_ladder`] reads it — the C#
+    /// chase gate has no distance term (`NPC.cs:58014`, F119 c1045).
+    #[allow(dead_code)] // constructed by the callers, never read
     pub aggro_x: f32,
+    #[allow(dead_code)] // constructed by the callers, never read
     pub aggro_y: f32,
 }
 
 impl WalkerParams {
     /// The zombie's numbers (`AI_003_Fighters`, `NPC.cs:56496`).
     /// S1-D-3z / a04-s001-4: the jump is the C#'s `-6f` (`NPC.cs:60820`),
-    /// not -6.2. The 0.6 speed is the legacy direct-write tunable; the 80×40
-    /// box is read only by `walker_step_ladder`'s chase-gate stand-in (the
-    /// faithful `AI_003` path is `walker_step_fighter`'s `TargetClosest`).
+    /// not -6.2. The 0.6 speed is the legacy direct-write tunable; the
+    /// 80×40 box fields are unread (F119 c1045: the faithful `AI_003` path
+    /// is `walker_step_fighter`'s `TargetClosest`).
     pub const ZOMBIE: Self = Self {
         speed: 0.6,
         jump: -6.0,
@@ -43,7 +47,7 @@ impl WalkerParams {
         aggro_y: 40.0 * TILE_PX,
     };
     /// The town-NPC wander archetype: the slower pace with a zero aggro
-    /// radius (no live caller; `walker_step` no longer reads the box).
+    /// radius (no live caller; neither walker reads the box).
     pub const WANDER: Self = Self {
         speed: 0.5,
         jump: -6.0,
@@ -299,9 +303,24 @@ pub(crate) fn walker_integrate(
     }
 }
 
+/// `NPC.DespawnEncouragement_AIStyle3_Fighters_CanBeBusyWithAction`
+/// (`NPC.cs:61027-61034`): true for the busy-action roster and 520. The
+/// `AI_003_Fighters` discouraged arm runs only when `!(ai[2] > 0f) ||
+/// !CanBeBusyWithAction(type)` (`:58053`, F119 c1046).
+fn fighter_can_be_busy_with_action(id: u16) -> bool {
+    id == 520
+        || matches!(
+            id,
+            110 | 111 | 206 | 216 | 214 | 215 | 291 | 292 | 293 | 350 | 381 | 382 | 383 | 385
+                | 386 | 389 | 391 | 469 | 166 | 466 | 471 | 411 | 409 | 424 | 425 | 426 | 415 | 419
+        )
+}
+
 /// `AI_003`'s discouraged/wander arm (`NPC.cs:58053-58079`) — the `else`
 /// of the chase gate in both [`walker_step_ladder`] and
-/// [`walker_step_fighter`]. By day above the surface it arms
+/// [`walker_step_fighter`] (behind the `:58053` `!(ai[2] > 0f) ||
+/// !CanBeBusyWithAction(type)` guard, [`fighter_can_be_busy_with_action`]).
+/// By day above the surface it arms
 /// `EncourageDespawn(10)` (`:58055-58058`), then runs the stationary
 /// `ai[0]` two-tick facing flip (`:58059-58075`) and the
 /// `direction == 0 → 1` fixup (`:58076-58079`).
@@ -339,11 +358,14 @@ fn fighter_discouraged_wander(npc: &mut Npc, world: &World) {
 /// S1-D-3 (speed table) — [`walker_step`] with the `AI_003_Fighters`
 /// per-type velocity ladder (`npc_ai3_speeds.rs`, `NPC.cs:57403-58401`)
 /// replacing the direct `vx = facing * speed` write for the aiStyle-3
-/// kinds. The facing/sprite writes, the legacy aggro gate, the gravity and
-/// the integration mirror [`walker_step`]; a kind the ladder
-/// declines (sibling-owned frost ids, the shooter-block exclusions) or a
-/// non-aiStyle-3 kind falls back to the direct write, so every existing
-/// caller's behaviour is preserved unless the C# ladder names its type.
+/// kinds. The facing/sprite writes, the gravity and the integration mirror
+/// [`walker_step`]; a kind the ladder declines (sibling-owned frost ids, the
+/// shooter-block exclusions) or a non-aiStyle-3 kind falls back to the
+/// direct write. The chase gate is the C#'s `ai[3] < num58` +
+/// [`fighters_not_discouraged`] (`NPC.cs:58014`), with NO distance window
+/// (F119 c1045 replaced the invented 80×40-tile aggro box); the discouraged
+/// arm runs [`fighter_discouraged_wander`] behind the C#'s `:58053`
+/// `!(ai[2] > 0f) || !CanBeBusyWithAction(type)` guard (F119 c1046).
 pub fn walker_step_ladder(
     npc: &mut Npc,
     world: &World,
@@ -354,12 +376,14 @@ pub fn walker_step_ladder(
     max_fall: f32,
     target_dead: bool,
 ) {
-    let (w, h) = (npc_size_w(npc), npc_size_h(npc));
-    let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
+    let w = npc_size_w(npc);
+    let cx = npc.x + w * 0.5;
     let dx = target_x - cx;
-    let dy = target_y - cy;
-    let aggro = dx.abs() < params.aggro_x && dy.abs() < params.aggro_y;
-    if aggro {
+    // `NPC.cs:57711-57714` — num58 (the 120 teleport arm's 180).
+    let num58 = if npc.kind.cs_id() == 120 { 180.0 } else { 60.0 };
+    // `:58014` — the chase gate has no distance test: `ai[3] < num58` and
+    // the despawn-discouragement check only.
+    if npc.ai[3] < num58 && fighters_not_discouraged(npc, world) {
         npc.facing = if dx >= 0.0 { 1 } else { -1 };
         // W4-g4 lane 15 — the Confused (31) walk-direction reversal
         // (`NPC.cs:78728-78731`, the 1.4.6.2 `SetTargetTrackingValues`
@@ -372,7 +396,10 @@ pub fn walker_step_ladder(
         if run_ai3_ladder(npc, world, target_x, target_y, gravity, target_dead).is_none() {
             npc.vx = npc.facing as f32 * params.speed;
         }
-    } else {
+    } else if !(npc.ai[2] > 0.0)
+        || !fighter_can_be_busy_with_action(npc.kind.cs_id())
+    {
+        // `:58053` — `else if (!(ai[2] > 0f) || !CanBeBusyWithAction(type))`.
         fighter_discouraged_wander(npc, world);
     }
     walker_integrate(npc, world, params, gravity, max_fall);
@@ -567,9 +594,10 @@ pub fn fighters_not_discouraged(npc: &Npc, world: &World) -> bool {
 /// re-check, then the SAME velocity write (the `npc_ai3_speeds` ladder,
 /// the direct `facing * speed` fallback) and the SAME [`walker_integrate`]
 /// choreography. The discouraged arm ports the C# wander
-/// (`NPC.cs:58053-58079`): the day-above-surface `EncourageDespawn(10)`, the
-/// stationary two-tick facing flip and the `direction == 0 → 1` fixup
-/// ([`fighter_discouraged_wander`]).
+/// (`NPC.cs:58053-58079`) behind the `:58053` `!(ai[2] > 0f) ||
+/// !CanBeBusyWithAction(type)` guard (F119 c1046): the day-above-surface
+/// `EncourageDespawn(10)`, the stationary two-tick facing flip and the
+/// `direction == 0 → 1` fixup ([`fighter_discouraged_wander`]).
 ///
 /// Equivalence (BEHAVIOUR FROZEN, tests-as-code below): inside the chase
 /// gate, for integer-aligned positions the helper's int-centre facing
@@ -630,7 +658,10 @@ pub fn walker_step_fighter(
         if run_ai3_ladder(npc, world, pcx, pcy, gravity, player.dead).is_none() {
             npc.vx = npc.facing as f32 * params.speed;
         }
-    } else {
+    } else if !(npc.ai[2] > 0.0)
+        || !fighter_can_be_busy_with_action(npc.kind.cs_id())
+    {
+        // `:58053` — `else if (!(ai[2] > 0f) || !CanBeBusyWithAction(type))`.
         fighter_discouraged_wander(npc, world);
     }
     walker_integrate(npc, world, params, gravity, max_fall);
@@ -1214,17 +1245,24 @@ fn parrot_pair(npc: &Npc, world: &World, w: f32, h: f32) -> (f32, f32) {
 }
 
 /// `NPC.cs:50901-50913` — the type 6/173 world-mode overlay on the base
-/// 4 / 0.02 pair: the Eater of Souls takes the expert `num2 = 0.035`, and
-/// the Remix world overrides BOTH (`num = 5f; num2 = 0.06f`) for the
-/// 6/173 pair. `Main.expertMode` is true for Expert AND Master (the
-/// `world.game_mode` 1/2 convention `run_ai3_ladder` uses).
+/// 4 / 0.02 pair: the Eater of Souls takes the expert `num2 = 0.035`
+/// whenever `Main.expertMode` holds (`Main.cs:2899`, `Difficulty >= Expert`;
+/// `Main.Difficulty` `:2905-2923` maps GameMode 1/2 and adds one under
+/// `getGoodWorld`, so a Classic For The Worthy world is Expert too — F119
+/// c1047), and the Remix world overrides BOTH (`num = 5f; num2 = 0.06f`)
+/// for the 6/173 pair (`Main.remixWorld`).
 fn eos_world_pair(id: i32, world: &World, max_speed: f32, accel: f32) -> (f32, f32) {
     if id != 6 && id != 173 {
         return (max_speed, accel);
     }
     let mut max_speed = max_speed;
     let mut accel = accel;
-    if id == 6 && matches!(world.game_mode, 1 | 2) {
+    // `:50905-50908` — `if (type == 6 && Main.expertMode) num2 = 0.035f;`
+    // with the `Main.Difficulty` mapping above (`Main.cs:2905-2923`).
+    if id == 6
+        && (matches!(world.game_mode, 1 | 2)
+            || world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY))
+    {
         accel = 0.035;
     }
     if world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
@@ -1577,8 +1615,7 @@ pub fn hover_flee(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
     // → `velocity.Y -= num2 * 2` + `EncourageDespawn(10)`. The exemption
     // list holds 6/23/42/94/173/176/205/210/211/231-235/252/619 (every
     // ported kind but the servant — the servant climbs away at dawn,
-    // `num2 * 2 = 0.06`). `IsItDay()` folds
-    // to `day_time` (remixWorld is constants-off, the classic solo env).
+    // `num2 * 2 = 0.06`).
     let accel = if npc.kind.cs_id() == 252 {
         // The Parrot's `num2` is the per-tick `Collision.CanHit` pair
         // (`NPC.cs:50925-50936`), not the chase constant.
@@ -1592,7 +1629,11 @@ pub fn hover_flee(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
     // fly core applies to `num2` (the C# computes the pair once, so the
     // flee's `num2 * 2` reads the overlaid value).
     let accel = eos_world_pair(npc.kind.cs_id() as i32, world, params.max_speed, accel).1;
-    if (world.day_time && !params.dawn_exempt) || target.dead {
+    // `Main.IsItDay()` is `!remixWorld && dayTime` (`Main.cs:64539-64546`),
+    // so a Remix world is never "day" for the flee even at `day_time`
+    // (F119 c1048).
+    let is_day = world.day_time && !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+    if (is_day && !params.dawn_exempt) || target.dead {
         npc.vy -= accel * 2.0;
         npc.encourage_despawn(10);
     }
@@ -1762,7 +1803,7 @@ mod tests {
     fn s1_d_3_the_ladder_walker_keeps_the_direct_write_for_declined_kinds() {
         // A non-aiStyle-3 kind (the DemonEye, style 2) keeps the old
         // direct write byte-for-byte — the ladder only claims style 3.
-        let w = ground();
+        let mut w = ground();
         let mut npc = Npc::new(NpcKind::DemonEye, 90.0 * 16.0, 118.0 * 16.0 - 40.0, 1, 0.0);
         npc.on_ground = true;
         let params = WalkerParams {
@@ -1773,11 +1814,16 @@ mod tests {
         };
         walker_step_ladder(&mut npc, &w, 60.0 * 16.0, 119.0 * 16.0, params, 0.4, 10.0, false);
         assert_eq!(npc.vx, -2.0, "the declined kind keeps the direct write");
-        // Outside the legacy aggro gate the C# wander arm runs
-        // (`NPC.cs:58053-58079`): a moving walker keeps its velocity (the
-        // invented `vx *= 0.9` decay is gone — a04-s001-2).
+        // By day above the surface the C# chase gate fails (`NPC.cs:58014`
+        // via `:60995-61024`) and the wander arm runs (`NPC.cs:58053-58079`):
+        // a moving walker keeps its velocity (the invented `vx *= 0.9`
+        // decay is gone — a04-s001-2) and the day-above-surface arm arms
+        // `EncourageDespawn(10)` (`:58055-58057`). The old 80×40-tile box
+        // no longer gates the chase (F119 c1045/c1046).
+        w.world_surface = 130.0; // the NPC at y 1848 is above it
         walker_step_ladder(&mut npc, &w, 5000.0, 119.0 * 16.0, params, 0.4, 10.0, false);
         assert_eq!(npc.vx, -2.0, "the wander arm does not decay a moving walker");
+        assert_eq!(npc.despawn_timer, 10, "`:58057` EncourageDespawn(10) at day");
     }
 
     #[test]
@@ -1841,9 +1887,10 @@ mod tests {
         );
     }
 
-    /// The twin-seed A/B over one kind: the old ladder step (the 80×40
-    /// box, the ad-hoc dx-sign facing) vs the new fighter step, 240
-    /// ticks on the flat night ground, the player parked 30 tiles left.
+    /// The twin-seed A/B over one kind: the old ladder step (the ad-hoc
+    /// dx-sign facing; its chase gate is the same C# `:58014` gate after
+    /// F119 c1045) vs the new fighter step, 240 ticks on the flat night
+    /// ground, the player parked 30 tiles left.
     /// Every kind's width is even, so the helper's int-centre facing
     /// (`NPC.cs:78707-78716`) equals the old float-centre dx sign on the
     /// integer-aligned fixture; the ladder/direct velocity write reads
@@ -2149,7 +2196,8 @@ mod tests {
     fn s1_d_3p_the_non_fighter_stand_in_keeps_the_legacy_step() {
         // The Present Mimic (aiStyle 25) rides update_skeleton as a
         // documented stand-in — walker_step_fighter must keep its legacy
-        // ladder step (the 80×40 box included) byte-for-byte.
+        // ladder step byte-for-byte (now behind the shared C# `:58014`
+        // chase gate instead of the retired 80×40 box — F119 c1045).
         // a04-s003-7: a NON-default gravity/max_fall pair (the live
         // defaults are 0.3/10.0; the fixtures used 0.4/8.0) plus a concrete
         // first-tick facing/velocity assert, so the forwarding is exercised
@@ -2179,6 +2227,110 @@ mod tests {
             }
         }
         assert_eq!(new.target, 255, "the stand-in never runs the selection");
+    }
+
+    /// c1045 — `walker_step_ladder`'s chase gate is the C#'s
+    /// `ai[3] < num58 && DespawnEncouragement_AIStyle3_Fighters_NotDiscouraged`
+    /// (`NPC.cs:58014`), not the retired invented 80×40-tile aggro window:
+    /// the VortexHeadcrab (428) live entry (`update_vortex_headcrab`) faces
+    /// and accelerates toward a target far beyond 80 tiles.
+    #[test]
+    fn c1045_the_ladder_chase_gate_has_no_distance_box() {
+        let w = ground(); // underground (y 1862 > worldSurface 800): encouraged
+        let mut npc =
+            Npc::new(NpcKind::VortexHeadcrab, 90.0 * 16.0, 118.0 * 16.0 - 26.0, 1, 0.0);
+        npc.on_ground = true;
+        let params = WalkerParams {
+            speed: 1.0,
+            jump: -6.0,
+            aggro_x: 80.0 * TILE_PX,
+            aggro_y: 40.0 * TILE_PX,
+        };
+        // 90 tiles left — outside the old 80×40-tile window.
+        walker_step_ladder(&mut npc, &w, 0.0, 119.0 * 16.0, params, 0.4, 10.0, false);
+        assert_eq!(npc.facing, -1, "no range window: the far target is faced");
+        assert!(
+            npc.vx < 0.0,
+            "the 428 slow arm accelerates toward the far target (vx {})",
+            npc.vx
+        );
+        assert_eq!(npc.ai[0], 0.0, "the chase branch ran, not the wander arm");
+    }
+
+    /// c1046 — `NPC.cs:58053`: the discouraged/wander arm is gated on
+    /// `!(ai[2] > 0f) || !DespawnEncouragement_AIStyle3_Fighters_CanBeBusyWithAction(type)`
+    /// (`NPC.cs:61027-61034`). A day-discouraged busy fighter (411 with
+    /// `ai[1]` in the `:60995-61024` 411 window) with `ai[2] = 3` keeps the
+    /// whole wander block skipped; `ai[2] = 0` still wanders. Both the
+    /// fighter core and the ladder entry carry the gate.
+    #[test]
+    fn c1046_the_wander_arm_is_gated_on_ai2_and_can_be_busy_with_action() {
+        let mut w = ground(); // day
+        w.world_surface = 130.0; // the NPC at y 1832 is above the surface
+        let player = parked_player(&w, 60.0 * 16.0, 118.0 * 16.0 - 42.0);
+        let params = WalkerParams {
+            speed: 2.0,
+            jump: -6.2,
+            aggro_x: 0.0,
+            aggro_y: 0.0,
+        };
+        let make = |ai2: f32| {
+            let mut n = Npc::new(
+                NpcKind::StardustSoldier,
+                90.0 * 16.0,
+                118.0 * 16.0 - 56.0,
+                1,
+                0.0,
+            );
+            n.on_ground = true;
+            n.vx = 0.0;
+            n.vy = 0.0;
+            n.ai[1] = 100.0; // the `:60997` 411 mid-cooldown term holds
+            n.ai[2] = ai2;
+            n
+        };
+        // ai[2] = 3 (the live 411 busy state, npc.rs:30249/30372): skipped.
+        let mut busy = make(3.0);
+        walker_step_fighter(&mut busy, &w, &player, params, 0.4, 8.0);
+        assert_eq!(busy.despawn_timer, -1, "wander skipped by the `:58053` guard");
+        assert_eq!(busy.ai[0], 0.0, "no stationary flip counter");
+        assert_eq!(busy.facing, 1, "no direction fixup ran");
+        assert_eq!(busy.target, 255, "no selection ran");
+        // ai[2] = 0: the C# enters the wander arm (`:58053` first clause).
+        let mut idle = make(0.0);
+        walker_step_fighter(&mut idle, &w, &player, params, 0.4, 8.0);
+        assert_eq!(idle.despawn_timer, 10, "`:58057` EncourageDespawn(10)");
+        assert_eq!(idle.ai[0], 1.0, "the stationary counter advances");
+        // The ladder entry carries the same `:58053` guard.
+        let mut ladder_busy = make(3.0);
+        walker_step_ladder(
+            &mut ladder_busy,
+            &w,
+            60.0 * 16.0,
+            119.0 * 16.0,
+            params,
+            0.4,
+            8.0,
+            false,
+        );
+        assert_eq!(
+            ladder_busy.despawn_timer, -1,
+            "the ladder skips the wander arm too"
+        );
+        assert_eq!(ladder_busy.ai[0], 0.0);
+        let mut ladder_idle = make(0.0);
+        walker_step_ladder(
+            &mut ladder_idle,
+            &w,
+            60.0 * 16.0,
+            119.0 * 16.0,
+            params,
+            0.4,
+            8.0,
+            false,
+        );
+        assert_eq!(ladder_idle.despawn_timer, 10, "the ladder wanders when idle");
+        assert_eq!(ladder_idle.ai[0], 1.0);
     }
 
     // a04-s003-2 — 1.4.6.2 re-base: `AI_005_EaterOfSouls` is
@@ -2283,7 +2435,10 @@ mod tests {
     /// rewrites `num2 = 0.035f` for the Eater of Souls under
     /// `Main.expertMode` and `num = 5f; num2 = 0.06f` for BOTH 6 and 173 in
     /// a Remix world. The Remix override wins over the expert one (the C#
-    /// statement order). WRITTEN NOT RUN (code-only).
+    /// statement order). F119 c1047: `Main.expertMode` is `Difficulty >=
+    /// Expert` (`Main.cs:2899`) and `Difficulty` adds one under
+    /// `getGoodWorld` (`Main.cs:2905-2923`), so a Classic For The Worthy
+    /// world counts as Expert (Classic 1 + 1 = 2). WRITTEN NOT RUN (code-only).
     #[test]
     fn w4_d22_the_hover_world_overlay_pairs() {
         let mut w = ground();
@@ -2293,6 +2448,20 @@ mod tests {
             (4.0, 0.02),
             "classic keeps the base pair"
         );
+        // Classic + For The Worthy: `Difficulty` bumps Classic→Expert, so
+        // `Main.expertMode` holds (`Main.cs:2920-2923`).
+        w.seeds.insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        assert_eq!(
+            eos_world_pair(6, &w, 4.0, 0.02),
+            (4.0, 0.035),
+            "For The Worthy classic EOS is expert (`:50905`)"
+        );
+        assert_eq!(
+            eos_world_pair(173, &w, 4.0, 0.02),
+            (4.0, 0.02),
+            "the Crimera keeps 0.02 under FTW (type == 6 only)"
+        );
+        w.seeds = tr_core::seeds::SeedFlags::none();
         // Expert: only the Eater of Souls' accel moves (`:50905`).
         w.game_mode = 1;
         assert_eq!(eos_world_pair(6, &w, 4.0, 0.02), (4.0, 0.035), "expert EOS");
@@ -2558,6 +2727,38 @@ mod tests {
         hover_flee(&mut parrot, &w, dead, HoverParams::PARROT);
         assert!((parrot.vy - (-0.2)).abs() < 1e-6, "0.1 × 2 = 0.2 (`:51514`)");
         assert_eq!(parrot.despawn_timer, 10);
+    }
+
+    /// c1048 — `Main.IsItDay()` is `!Main.remixWorld && Main.dayTime`
+    /// (`Main.cs:64539-64546`); the `:51512` day-flee reads it, so a Remix
+    /// world at `day_time` is NOT "day" for the flee. A dead target still
+    /// flees through the `| flag` arm.
+    #[test]
+    fn c1048_the_dawn_flee_uses_is_it_day_remix_rule() {
+        let live = HoverTarget {
+            center_x: 0.0,
+            center_y: 0.0,
+            top_y: 0.0,
+            dead: false,
+        };
+        let dead = HoverTarget { dead: true, ..live };
+        let mut w = ground();
+        assert!(w.day_time, "the ground fixture is a day world");
+        w.seeds.insert(tr_core::seeds::SeedFlags::REMIX);
+        let mut n = Npc::new(NpcKind::ServantOfCthulhu, 100.0, 60.0, 1, 0.0);
+        n.vy = 1.0;
+        hover_flee(&mut n, &w, live, HoverParams::SERVANT_OF_CTHULHU);
+        assert_eq!(n.vy, 1.0, "remixWorld is never day (`Main.cs:64541-64544`)");
+        assert_eq!(n.despawn_timer, -1, "no EncourageDespawn on a remix day");
+        let mut d = Npc::new(NpcKind::ServantOfCthulhu, 100.0, 60.0, 1, 0.0);
+        d.vy = 1.0;
+        hover_flee(&mut d, &w, dead, HoverParams::SERVANT_OF_CTHULHU);
+        assert!(
+            (d.vy - 0.94).abs() < 1e-6,
+            "the dead-target arm still flees (`:51512` `| flag`): {}",
+            d.vy
+        );
+        assert_eq!(d.despawn_timer, 10);
     }
 
     /// W4-d22: the per-kind drift / wet / dust-gate / dawn-exemption rows
