@@ -8791,9 +8791,10 @@ impl Npc {
             // `npc_ai_style33.rs` arm (the S1-D-3 module, wired at
             // W4-d26) claims the axis; the v1 tether stand-in is retired
             // (deleted by c1001; the cannon/vice/laser precedent below).
-            // RNG-free by construction — the arm draws
-            // no `Main.rand` (the module's census; the despawn's gore is
-            // the cosmetic skip).
+            // RNG-free by construction — the arm draws no `Main.rand`;
+            // the despawn's `HitEffect` gore (`NPC.cs:90700`-`:90715`, the
+            // 128..=131 arm) is paid by the death pass (`npc_hit_effect_d`),
+            // not by this arm (F617 c1002).
             33 => self.ai_033_prime_saw_family(world, player),
             // `else if (this.aiStyle == 34/35/36)` (`NPC.cs:28245-28521` /
             // `:28522-28756` / `:28757-28990`) — the Prime Vice (130),
@@ -9787,9 +9788,10 @@ impl Npc {
     /// `ai_prime_limb_family` feed shape) and owns the post-AI
     /// integration the pure fn leaves to the caller (`UpdateNPC`,
     /// `NPC.cs:90498` — the saw is noGravity/noTileCollide,
-    /// `SetDefaults` `:10588-10602`). RNG: the arm draws nothing
-    /// (the module's census — the despawn's `HitEffect` gore is the
-    /// cosmetic skip), so no stream parameter.
+    /// `SetDefaults` `:10588-10602`). RNG: the arm draws nothing; the
+    /// despawn's `HitEffect` gore (4x Next(61,64) + kicks, `NPC.cs:90700`-
+    /// `:90715`) is paid by the death pass (`npc_hit_effect_d`'s 128..=131
+    /// arm), not by this arm, so no stream parameter (F617 c1002).
     fn ai_033_prime_saw_family(&mut self, world: &World, player: &Player) {
         let ctx = crate::npc_ai_style33::Style33Context {
             head_active: world.prime_present,
@@ -16481,14 +16483,42 @@ impl Npc {
             self.hp = 0;
         }
         if let Some((x, y, rgb)) = out.light {
-            self.wants_ai_light.push((x as i32, y as i32, rgb));
+            // `NPC.cs:43505` `Lighting.AddLight(Center, 0.5f, 0.3f, 0.1f)`: the
+            // Vector2 overload truncates the quotient (`Lighting.cs:146`
+            // `(int)(position.X / 16f)`), while `wants_ai_light` carries TILE
+            // cells (the `npc_lights_a::queen_slime_light` twin precedent).
+            self.wants_ai_light
+                .push(((x / TILE_PX) as i32, (y / TILE_PX) as i32, rgb));
+        }
+        // `NPC.cs:43466-43491` - the pain / joy trackable cues forward to the
+        // sim's tracked-cue drain (`world_sim/npcs.rs`'s pooled 127 arm).
+        for (name, x, y) in out.sounds {
+            self.wants_sound.push(NpcSoundRequest {
+                cue: NpcSoundCue::Trackable(name),
+                x,
+                y,
+            });
+        }
+        // `NPC.cs:43492-43502` -> `AI_127_Pal_GiveRewerd` (`:43514-43522`,
+        // `Item.NewItem(GetItemSource_Loot(), Center, num, 1, -1)` at
+        // `:43521`): the Vector2 overload writes `worldItem.Center = center`
+        // (`Item.cs:41929`), queued as a zero-size box centred there for the
+        // sim's item drain (`wants_item_drop`).
+        if let Some((item_type, x, y)) = out.reward {
+            self.wants_item_drop.push(NpcItemDropRequest {
+                item_type,
+                x: x as i32,
+                y: y as i32,
+                width: 0,
+                height: 0,
+                vx: 0.0,
+                vy: 0.0,
+            });
         }
         // `hit_effect` is the `NPC.cs:89194-89202` generic 25x dust-31 arm
         // for 695/696; the canonical HitEffect lane (`npc_hit_effect_d`'s
         // town-pet arm, `:6407`) pays it in the death pass, so this seam
         // (no dust pool) leaves it to the caller (a04-s068-3).
-        let _ = out.sounds;
-        let _ = out.reward;
         self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
     }
 
@@ -42258,6 +42288,16 @@ mod tests {
     /// (`net_mode != 2`) kills on the FIRST tick (`NPC.cs:28263-28272`)
     /// — the stand-in also killed at once, but via `prime_present`
     /// alone; the faithful gate is `!active || aiStyle != 32`.
+    ///
+    /// F617 c1002: the AI arm itself draws NOTHING, but the despawn is NOT
+    /// cosmetic — C# calls `HitEffect()` (`NPC.cs:28165-28166` ->
+    /// `:90678-90720`), whose 128..=131 arm spends FOUR
+    /// `Gore.NewGore(..., Main.rand.Next(61, 64))` smoke gores
+    /// (`:90700`/`:90705`/`:90710`/`:90715`), each NewGore drawing its two
+    /// `Next(10, 31)`/`Next(-20, 21)` velocity kicks (`Gore.cs:1401-1402`).
+    /// The death pass pays that via `npc_hit_effect_d`'s 128..=131 arm
+    /// (`skeletron_prime_limb_death`), so the test models it on the dead
+    /// limb instead of calling the gore a skip.
     #[test]
     fn the_wired_limbs_despawn_when_the_head_is_gone() {
         let mut w = prime_wired_world();
@@ -42275,7 +42315,46 @@ mod tests {
             n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
             assert_eq!(n.hp, 0, "{kind:?} dies on the first head-gone tick");
             assert_eq!(n.ai[2], 10.0, "ai[2] += 10 (:28265)");
-            assert_eq!(rng, before, "the despawn's gore is the cosmetic skip");
+            assert_eq!(rng, before, "the limb AI arm itself draws nothing");
+            // The despawn's `HitEffect` (the death pass's 128..=131 arm):
+            // 147/148 first (`:89437-89438`), then the four `Next(61, 64)`
+            // smoke gores (`:90700`/`:90705`/`:90710`/`:90715`).
+            assert_eq!(kind.cs_id(), match kind {
+                NpcKind::PrimeCannon => 128,
+                NpcKind::PrimeVice => 130,
+                NpcKind::PrimeLaser => 131,
+                _ => unreachable!(),
+            });
+            let mut gore = tr_core::gore::GorePool::new();
+            let mut dust = tr_core::particles::DustPool::new();
+            let mut hit_rng = UnifiedRandom::new(77);
+            let _ = crate::npc_hit_effect_d::hit_effect_d(
+                &n,
+                kind.cs_id() as i32,
+                0.0,
+                10.0,
+                &mut gore,
+                &mut dust,
+                &permissive_dust_ctx(&w),
+                &mut hit_rng,
+                &w,
+            );
+            let types: Vec<i32> = gore
+                .slots()
+                .iter()
+                .filter(|g| g.active)
+                .map(|g| g.gore_type)
+                .collect();
+            assert_eq!(&types[..2], &[147, 148], "{kind:?}: the 147/148 pair");
+            assert_eq!(types.len(), 6, "{kind:?}: 147/148 + four smoke gores");
+            assert!(
+                types[2..].iter().all(|t| (61..64).contains(t)),
+                "{kind:?}: the 4x Next(61,64) smoke types: {types:?}"
+            );
+            assert_ne!(
+                hit_rng, before,
+                "{kind:?}: the despawn HitEffect spends Main.rand draws"
+            );
         }
     }
 
@@ -69595,5 +69674,116 @@ mod f204_tests {
         d.find_frame();
         assert_eq!(d.sprite_dir, 1, "the grounded flip");
         assert_eq!(d.frame, 0, "the idle cell");
+    }
+}
+
+#[cfg(test)]
+mod f617_tests {
+    //! AUDIT 3 F617 - the npc.rs clusters: c0881 (the solo aiStyle-127 Pal
+    //! drain: sounds / reward / tile-unit light) and c1002 (the limb-despawn
+    //! `HitEffect` witness above).
+    use super::*;
+    use crate::player::Player;
+
+    /// F617 c0881 — the solo `axis_style127` drains the machine outcome:
+    /// * the pain cue queues as `Trackable("pal_foxparks_pain")`
+    ///   (`NPC.cs:43466-43477`);
+    /// * the 696 light lands on TILE cells `(int)(Center.X / 16f)` /
+    ///   `(int)(Center.Y / 16f)` (`NPC.cs:43505`, `Lighting.cs:146`);
+    /// * the cheer joy cue (`NPC.cs:43478-43491`) and the 120th-tick reward
+    ///   (`NPC.cs:43492-43502` -> `AI_127_Pal_GiveRewerd` `:43514-43522`)
+    ///   queue instead of being dropped.
+    #[test]
+    fn f617_c0881_the_pal_axis_drains_sounds_reward_and_tile_light() {
+        // The `ground_air` fixture shape: the y >= 120 surface row under a
+        // 200x200 air sky, so the centre tile (100, 116) floor scan finds
+        // the two captor spots at columns 94/106.
+        let mut w = World::new("f617".into(), 200, 200);
+        for x in 0..w.width {
+            for y in 120..w.height {
+                let i = w.index(x, y);
+                w.tiles[i] = tr_core::Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        w.compute_column_surface();
+        let mut player = Player::spawn(&w);
+        player.x = 100.0;
+        player.y = 100.0;
+        // Center (1594 + 9, 1850 + 9) = (1603, 1859): the quotient truncates
+        // to tile (100, 116) — the old pixel push queued (1603, 1859). The
+        // floor scan reads the centre tile (100, 116): the two spots at
+        // columns 94/106 land on the y = 120 surface row.
+        let mut n = Npc::new(NpcKind::PalworldFoxsparksDistressed, 1594.0, 1850.0, 1, 0.0);
+        n.hp = n.max_hp;
+        let mut rng = UnifiedRandom::new(77);
+        let before = rng.clone();
+        n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(n.wants_sphere.len(), 2, "the two GoblinArcher captor spawns");
+        assert_eq!(n.local_ai[0], 1.0, "the spawn latch (:42933-42936)");
+        assert_eq!(n.despawn_timer, 750, "timeLeft = activeTime (:42964)");
+        assert_eq!(n.ai[0], 0.0, "the captor wait keeps state 0");
+        // The pain cue + the single Next(600, 1800) draw (`:43466-43477`).
+        assert_eq!(n.wants_sound.len(), 1);
+        assert_eq!(
+            n.wants_sound[0].cue,
+            NpcSoundCue::Trackable("pal_foxparks_pain")
+        );
+        assert_eq!((n.wants_sound[0].x, n.wants_sound[0].y), (1603.0, 1859.0));
+        let mut witness = before;
+        let _ = witness.next_range(600, 1800);
+        assert_eq!(rng, witness, "one Next(600,1800) pain-cry draw");
+        // The 696 light: TILE cells, not pixels (`Lighting.cs:146`).
+        assert_eq!(n.wants_ai_light.len(), 1);
+        assert_eq!(
+            n.wants_ai_light[0],
+            (100, 116, [0.5, 0.3, 0.1]),
+            "AddLight((int)(Center.X/16f), (int)(Center.Y/16f), 0.5, 0.3, 0.1)"
+        );
+        // The cheer's 120th tick: joy cue + GiveRewerd (5664), no light
+        // (the `:43500` return precedes `:43503-43506`).
+        n.ai[0] = 2.0;
+        n.ai[1] = 119.0;
+        n.sound_delay = 0;
+        n.wants_sound.clear();
+        n.wants_ai_light.clear();
+        let mut rng2 = UnifiedRandom::new(11);
+        n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng2);
+        assert_eq!(n.ai[1], 120.0, "++ai[1] >= 120 (:43492)");
+        assert_eq!(n.hp, 0, "life = 0 + active = false (:43498-43499)");
+        assert_eq!(n.wants_sound.len(), 1);
+        assert_eq!(
+            n.wants_sound[0].cue,
+            NpcSoundCue::Trackable("pal_foxparks_joy")
+        );
+        assert_eq!(n.wants_item_drop.len(), 1, "AI_127_Pal_GiveRewerd");
+        let drop = n.wants_item_drop[0];
+        assert_eq!(drop.item_type, 5664, "696 -> 5664 (:43516-43520)");
+        assert_eq!((drop.x, drop.y), (1603, 1859), "Center truncated");
+        assert_eq!((drop.width, drop.height), (0, 0));
+        assert!(
+            n.wants_ai_light.is_empty(),
+            "the :43500 return precedes the light"
+        );
+        // 695: the Cattiva joy name + reward 5663.
+        let mut c = Npc::new(NpcKind::PalworldCattivaDistressed, 1594.0, 1850.0, 1, 0.0);
+        c.hp = c.max_hp;
+        c.local_ai[0] = 1.0; // past the spawn head (no floor scan)
+        c.ai[0] = 2.0;
+        c.ai[1] = 119.0;
+        c.sound_delay = 0;
+        let mut rng3 = UnifiedRandom::new(11);
+        c.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng3);
+        assert_eq!(c.wants_sound.len(), 1);
+        assert_eq!(
+            c.wants_sound[0].cue,
+            NpcSoundCue::Trackable("pal_cattiva_joy")
+        );
+        assert_eq!(c.wants_item_drop.len(), 1);
+        assert_eq!(c.wants_item_drop[0].item_type, 5663);
+        assert!(c.wants_ai_light.is_empty(), "695 emits no light (:43503)");
     }
 }

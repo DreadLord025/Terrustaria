@@ -1593,14 +1593,17 @@ fn to_direction_int(b: bool) -> i32 {
     }
 }
 
-/// `Entity.DirectionTo` — the normalized vector toward the point;
-/// (0,0) when coincident (`Vector2.Normalize` of zero stays zero).
+/// `Entity.DirectionTo` (`Entity.cs:203-206`) — `Vector2.Normalize(Destination - Center)`:
+/// XNA's `1f / (float)Math.Sqrt(x*x + y*y)` on a zero delta is `0 * +inf` =
+/// `(NaN, NaN)`, which is the exact arm the aim guards test (`aim_guard`
+/// `:55123-55126`, the Nurse's heal bolt `:55430-55459`); only a genuine
+/// non-zero delta yields the unit vector.
 fn direction_to(ax: f32, ay: f32, bx: f32, by: f32) -> (f32, f32) {
     let dx = bx - ax;
     let dy = by - ay;
     let len = (dx * dx + dy * dy).sqrt();
     if len == 0.0 {
-        (0.0, 0.0)
+        (f32::NAN, f32::NAN)
     } else {
         (dx / len, dy / len)
     }
@@ -6520,5 +6523,26 @@ mod tests {
         let (keep1, _) =
             get_walk_prediction(&w, &n, &[(1usize, tv)], 60, 60, false, false, 61, 119);
         assert!(keep1, "the truncated hitbox intersects at 997");
+    }
+
+    /// F617 c1143 — `Entity.DirectionTo` is `Vector2.Normalize(Destination -
+    /// Center)` (`Entity.cs:203-206`): XNA computes `1f / (float)Math.Sqrt(x*x
+    /// + y*y)`, so a zero delta is `0 * +inf` = `(NaN, NaN)`. The aim guards
+    /// (`aim_guard` `:55123-55126`, the Nurse's heal-bolt `is_nan` arm in
+    /// `:55430-55459`) key on that NaN; returning `(0, 0)` disarmed them.
+    #[test]
+    fn f617_c1143_direction_to_coincident_is_nan() {
+        let (dx, dy) = direction_to(160.0, 160.0, 160.0, 160.0);
+        assert!(
+            dx.is_nan() && dy.is_nan(),
+            "Vector2.Normalize(0) is (NaN, NaN)"
+        );
+        // The NaN arm selects the guard fallback (the sprite-side aim).
+        assert_eq!(aim_guard((dx, dy), 1, -1.0), (1.0, -1.0));
+        assert_eq!(aim_guard((dx, dy), -1, 0.0), (-1.0, 0.0));
+        // A non-zero delta still normalises.
+        let (ux, uy) = direction_to(0.0, 0.0, 3.0, 4.0);
+        assert_eq!((ux, uy), (0.6, 0.8));
+        assert_eq!(aim_guard((ux, uy), 1, 0.0), (ux, uy));
     }
 }
