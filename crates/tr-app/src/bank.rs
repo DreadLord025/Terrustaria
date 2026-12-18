@@ -568,6 +568,11 @@ pub(crate) fn deposit_all(
                     cs.count += moved;
                     inventory[num].count -= moved;
                     audio.play_pickup_sound(false, rng); // `:490`/`:525`
+                    if inventory[num].count == 0 {
+                        // `SetDefaults(0)` + break (`:522-525` local, `:487-494` world).
+                        inventory[num] = EMPTY_SLOT;
+                        break;
+                    }
                 }
             }
         }
@@ -1109,8 +1114,10 @@ mod tests {
         assert_eq!(container[0].count, 700);
         assert_eq!(container[1].count, 1099, "the 9999 cap takes the whole 999");
         assert!(container.iter().any(|sl| sl.kind == 41), "the leftover parked in the free slot");
-        assert_eq!(inventory[20].count, 0);
-        assert_eq!(inventory[21].count, 0);
+        // `:522-525` / `:487-494`: a fully merged source is `SetDefaults(0)` —
+        // EMPTY_SLOT (air), not a zero-count phantom of its old kind.
+        assert_eq!(inventory[20], EMPTY_SLOT, "fully merged row resets to air");
+        assert_eq!(inventory[21], EMPTY_SLOT, "fully merged row resets to air");
         assert_eq!(inventory[0].count, 50, "the hotbar untouched");
     }
 
