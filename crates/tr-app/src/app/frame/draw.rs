@@ -470,6 +470,28 @@ fn minimap_scaled_pos(raw: [f32; 2], map_scale: f32) -> [f32; 2] {
     [raw[0] * map_scale, raw[1] * map_scale]
 }
 
+/// `Main.Difficulty` (`Main.cs:2905-2925`): `GameDifficultyLevel.Classic` 1,
+/// Expert 2, Master 3; the Journey difficulty-slider override
+/// `Main._gameModeDifficultyOverride` (`UpdateCreativeGameModeOverride`,
+/// `:17569-17580`) replaces the GameMode base as-is; then +1 for For the
+/// Worthy (`getGoodWorld`, the legendary 4) (`c0148`).
+fn hud_difficulty(
+    game_mode: i32,
+    difficulty_override: Option<f32>,
+    for_the_worthy: bool,
+) -> f32 {
+    let base = difficulty_override.unwrap_or(match game_mode {
+        1 => 2.0,
+        2 => 3.0,
+        _ => 1.0,
+    });
+    if for_the_worthy {
+        base + 1.0
+    } else {
+        base
+    }
+}
+
 /// `Main.cs:47342-47358`: the layer-14 remote-player health-bar gate and
 /// anchor — `k != myPlayer && active && !ghost && !dead && !invis &&
 /// statLife != statLifeMax2`, drawn at `Bottom + netOffset + (0, gfxOffY)`
@@ -4810,8 +4832,16 @@ impl App {
                                     &t,
                                 );
                             }
-                            // `:55778`: no death hover → the revenge
-                            // marker's UseMouseOver money row.
+                            // `Main.cs:57301`: no death hover (`num19 == -1`)
+                            // → `revengeMarker?.UseMouseOver(spriteBatch, ref
+                            // text)` with the default `drawScale = 1f`
+                            // (`CoinLossRevengeSystem.cs:292-297`). The minimap
+                            // branch already divided `mouseX/Y` by `MapScale`
+                            // (`Main.cs:57028-57029`, `num16 = 1f / MapScale` at
+                            // `:56815-56816`), so the money row sits at
+                            // `ui_mouse / map_scale - 24` under `UIScaleMatrix`
+                            // (`:57293`); `num46` is the marker icon scale and
+                            // never enters `UseMouseOver` (c0145, F010-c0743).
                             if !death_hovered {
                                 if let Some(i) = revenge_hover {
                                     crate::map_player_icons::draw_revenge_mouse_over(
@@ -4819,7 +4849,7 @@ impl App {
                                         lookups,
                                         self.revenge_markers[i].coins_value,
                                         ui_mouse,
-                                        num46 * map_scale,
+                                        map_scale,
                                     );
                                 }
                             }
@@ -5248,11 +5278,15 @@ impl App {
                             );
                         }
                     } else if menu.is_none() && !crate::env::no_hud() && !fullscreen_map
-                        // `DrawInterface_8_CheckF11UIHideToggle` (`Main.cs:46175-46183`):
-                        // `Main.hideUI` returns false, so every interface layer
-                        // after the toggle stands down (W4-g21 batch 2). The
-                        // pre-toggle layers (emote bubbles 1.1, entity markers)
-                        // are fused into this call — the recorded deviation.
+                        // `Main.cs:64039-64155`: the whole `DrawInterface` call
+                        // (with the chat bubbles, combat text, item popups, FPS
+                        // and stepper HUD) sits inside `if (!hideUI)`, so F11
+                        // skips every interface layer — cursor, mouse text and
+                        // the layer-1_1 emote/NPC bubbles — not only the layers
+                        // after the layer-8 stop
+                        // (`DrawInterface_8_CheckF11UIHideToggle`, `:47408-47416`).
+                        // The `hide_ui` argument below is therefore always
+                        // false at this sole call site (c0151).
                         && !self.hide_ui
                         // `Main.inFancyUI` (`IngameFancyUI.cs:64-72`) stops the
                         // layer walk at 12, before the HUD's 25/27/30 — the
@@ -5614,25 +5648,19 @@ impl App {
                                 skip_frames: self.respawn_skip_frames,
                                 immune_alpha: p.immune_alpha,
                             });
-                        // `Main.Difficulty` (`Main.cs:2901-2923`):
+                        // `Main.Difficulty` (`Main.cs:2905-2925`):
                         // `GameDifficultyLevel.Classic` 1, Expert 2, Master 3,
-                        // the override as-is, +1 for `getGoodWorld` (FTW) —
-                        // the legendary 4. K10-31.
-                        let difficulty = {
-                            let base = match world.game_mode {
-                                1 => 2.0,
-                                2 => 3.0,
-                                _ => 1.0,
-                            };
-                            if world
+                        // the Journey override `_gameModeDifficultyOverride`
+                        // as-is (`UpdateCreativeGameModeOverride`,
+                        // `:17569-17580`), +1 for `getGoodWorld` (FTW) — the
+                        // legendary 4. K10-31, c0148.
+                        let difficulty = hud_difficulty(
+                            world.game_mode,
+                            self.game_mode_difficulty_override,
+                            world
                                 .seeds
-                                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
-                            {
-                                base + 1.0
-                            } else {
-                                base
-                            }
-                        };
+                                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+                        );
                         // S1-W4-g81 residuals — `Main.ItemIconCacheVerification`
                         // (`Main.cs:45062`, the head of `DrawInterface_40`): the
                         // linger's per-draw decay runs BEFORE the icon pass reads
@@ -6124,7 +6152,10 @@ impl App {
                             ),
                             // `Main.item[]` — the world-hover item walk.
                             items,
-                            // `Main.hideUI` — the F11 layer-8 stop.
+                            // `Main.hideUI` — always false at this sole call
+                            // site (the enclosing branch is gated
+                            // `!self.hide_ui`, `Main.cs:64039`); kept for the
+                            // `draw_hud` seam (c0151).
                             self.hide_ui,
                             self.cursor_item_icon_enabled,
                             // W4-g86 research/244 phase 1 — the layer-40 ID
@@ -7971,15 +8002,22 @@ mod fix15_order_tests {
 
     /// The cursor is drawn twice, like vanilla: layer 36 under the carried
     /// item (K10-2) and again at `DrawPendingMouseText`'s tail
-    /// (`Main.cs:45029-45032`), over the tooltips/boss bar; the F11 arm also
-    /// keeps a cursor (`:45021` runs after the layer-8 stop).
+    /// (`Main.cs:46190-46196`), after the pending mouse text. In C# that
+    /// tail cursor runs only inside `if (instance._mouseTextCache.isValid)`
+    /// and `if (!mapFullscreen)` (valid set by `MouseText`, `:20451-20454`,
+    /// cleared every update by `MouseOversClear`, `:47742-47745`); the port's
+    /// tail pass is still unconditional — cross-file residual in `ui/mod.rs`
+    /// (c0159). The F11 hide is not an arm here: `Main.cs:64039-64155`
+    /// wraps the whole `DrawInterface` call in `if (!hideUI)` (and
+    /// `DrawInterface_8_CheckF11UIHideToggle`, `:47408-47416`, returns
+    /// false), so no cursor draws under `hideUI` (c2530, F296).
     #[test]
     fn the_hud_draws_the_cursor_at_layer_36_and_at_the_pending_tail() {
         let ui_src = include_str!("../../ui/mod.rs");
         let override_sites = ui_src.matches("if !cursor::draw_override(").count();
         assert_eq!(
-            override_sites, 3,
-            "expected the F11 arm, the layer-36 cursor and the pending tail"
+            override_sites, 2,
+            "expected the layer-36 cursor and the pending tail"
         );
         let layer36 = ui_src
             .find("K10-2: the cursor is interface layer 36")
@@ -8593,5 +8631,88 @@ mod audit3_f196_tests {
         assert_eq!(src.matches(borders.as_str()).count(), 3);
         let dead_gate = ["if rp.dead", "\n"].concat();
         assert!(src.matches(dead_gate.as_str()).count() >= 3);
+    }
+}
+
+#[cfg(test)]
+mod audit3_f210_tests {
+    use super::hud_difficulty;
+
+    /// c0145 (and the F010-c0743 minimap half) — `Main.cs:57301` calls
+    /// `revengeMarker?.UseMouseOver(spriteBatch, ref text)` with the default
+    /// `drawScale = 1f` (`CoinLossRevengeSystem.cs:292-297`); the minimap
+    /// branch already divided `mouseX/Y` by `MapScale` (`Main.cs:57028-57029`,
+    /// `num16 = 1f / MapScale` at `:56815-56816`), and `num46` is the marker
+    /// icon scale — it never enters `UseMouseOver`.
+    #[test]
+    fn c0145_minimap_revenge_mouse_over_uses_map_scale() {
+        let src = include_str!("draw.rs");
+        let call = ["crate::map_player_icons::draw_revenge_mouse_over", "("].concat();
+        let at = src.find(call.as_str()).expect("minimap revenge UseMouseOver call");
+        let end = at + src[at..].find(");").expect("call end");
+        let minimap_call = &src[at..end];
+        assert!(minimap_call.contains("ui_mouse,"), "minimap mouse stays logical");
+        assert!(
+            minimap_call.contains("map_scale,") && !minimap_call.contains("num46"),
+            "drawScale must be map_scale, not num46 * map_scale: {minimap_call}"
+        );
+        assert_eq!(
+            src.matches(call.as_str()).count(),
+            3,
+            "minimap, overlay and fullscreen call sites"
+        );
+    }
+
+    /// c0148 — `Main.Difficulty` (`Main.cs:2905-2925`): the Journey
+    /// difficulty-slider override `_gameModeDifficultyOverride`
+    /// (`UpdateCreativeGameModeOverride`, `:17569-17580`) replaces the
+    /// GameMode base as-is, then For the Worthy (`getGoodWorld`) adds +1.
+    #[test]
+    fn c0148_hud_difficulty_uses_the_journey_override_and_ftw() {
+        assert_eq!(hud_difficulty(0, None, false), 1.0);
+        assert_eq!(hud_difficulty(1, None, false), 2.0);
+        assert_eq!(hud_difficulty(2, None, false), 3.0);
+        assert_eq!(hud_difficulty(2, None, true), 4.0);
+        // Journey slider: default 0.5, maximum 3.0.
+        assert_eq!(hud_difficulty(0, Some(0.5), false), 0.5);
+        assert_eq!(hud_difficulty(2, Some(3.0), false), 3.0);
+        // The override replaces the GameMode base (`Main.cs:2908-2919`).
+        assert_eq!(hud_difficulty(2, Some(1.25), false), 1.25);
+        // For the Worthy still adds +1 after the override.
+        assert_eq!(hud_difficulty(0, Some(1.25), true), 2.25);
+        let src = include_str!("draw.rs");
+        let call = ["let difficulty = hud_difficulty", "("].concat();
+        let at = src.find(call.as_str()).expect("the HUD difficulty call");
+        let call_src = &src[at..at + 320];
+        assert!(call_src.contains("world.game_mode,"));
+        assert!(call_src.contains("self.game_mode_difficulty_override,"));
+    }
+
+    /// c0151 — `Main.cs:64039-64155` wraps the whole `DrawInterface` call in
+    /// `if (!hideUI)`: F11 skips the cursor, mouse text and the layer-1_1
+    /// emote/NPC bubbles. The port's sole `ui::draw_hud` call lives in the
+    /// branch gated on `!self.hide_ui`, and draw.rs draws no emotes or NPC
+    /// bubbles outside it.
+    #[test]
+    fn c0151_hide_ui_stops_the_whole_interface_block() {
+        let src = include_str!("draw.rs");
+        let call = ["ui::draw_hud", "("].concat();
+        let hud = src.find(call.as_str()).expect("the HUD call");
+        let branch = src[..hud]
+            .rfind("else if menu.is_none()")
+            .expect("the HUD branch");
+        let hide = ["&& !self.", "hide_ui"].concat();
+        assert!(
+            src[branch..hud].contains(hide.as_str()),
+            "the HUD branch is gated on !self.hide_ui"
+        );
+        let emotes = ["emotes::", "draw("].concat();
+        assert!(!src.contains(emotes.as_str()), "no emote draw in draw.rs");
+        let bubble = ["npc_chat::", "draw_bubble("].concat();
+        assert!(!src.contains(bubble.as_str()), "no NPC bubble draw in draw.rs");
+        assert!(
+            src[hud..].contains("self.hide_ui,"),
+            "draw_hud still receives the hide_ui seam argument"
+        );
     }
 }
