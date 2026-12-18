@@ -665,15 +665,19 @@ fn tile_ladder_frames2(t: &Tile, num: i32) -> i32 {
 /// out-of-bounds index and the walk stops there - a deliberate safe
 /// deviation that only differs out of bounds (never in normal play).
 ///
-/// The bubble 379 is NON-solid here: `Main.cs:18033` clears
-/// `tileSolid[379]` for the whole entity half of the tick (restored at
-/// `:18079` right before the WorldGen half), and `KillTile_MakeTileDust`
-/// only ever runs in that window, so the type-5/323 ground walks
-/// (`WorldGen.cs:68883`/`:68929`) walk THROUGH a bubble tile.
+/// The bubble 379 is SOLID here, as `Main.tileSolid[379]` is `true`
+/// in the WorldGen half of the tick: `Main.cs:18079` restores it right
+/// before `UpdateWorld` (`Main.cs:18388`), and `Liquid.Update` forces
+/// it true (`Liquid.cs:453`). The type-5/323 ground walks
+/// (`WorldGen.cs:68883`/`:68929`) run from `KillTile` in that half
+/// (`CheckTree`/`CheckPalmTree` at `WorldGen.cs:87478`/`:87504`, plus
+/// generation), so they stop on a bubble tile like any other solid.
+/// (The entity-window `tileSolid[379] = false` at `Main.cs:18033` is
+/// not modelled: the port has a static `TILE_SOLID`.)
 fn walk_stops(world: &World, x: i32, y: i32) -> bool {
     match world.tile(x, y) {
         None => true,
-        Some(t) => t.active() && t.kind != 379 && td::TILE_SOLID.has(t.kind),
+        Some(t) => t.active() && td::TILE_SOLID.has(t.kind),
     }
 }
 
@@ -2113,6 +2117,28 @@ mod tests {
         );
         assert_eq!(pool2.slot(idx2).dust_type, if roll != 0 { 1 } else { 14 });
         streams_agree(&mut gen2, &mut gtail2);
+    }
+
+    /// F479 c3428 — the type-5/323 walk stops on a bubble (379):
+    /// `Main.tileSolid[379]` is `true` in the WorldGen half
+    /// (`Main.cs:18079`, `Liquid.cs:453`), so `WorldGen.cs:68883`
+    /// stops on the bubble and never sees the corrupt grass below.
+    #[test]
+    fn f479_walk_stops_on_bubble_379() {
+        let mut w = world();
+        for (kind, y) in [(5u16, 100), (379, 101), (23, 102)] {
+            *w.tile_mut(400, y).unwrap() = tile(kind, 0, 0);
+        }
+        assert!(walk_stops(&w, 400, 101));
+        let c = ctx();
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(3);
+        let mut gen_rng = UnifiedRandom::new(5);
+        let t = tile(5, 0, 0);
+        let idx = kill_tile_make_tile_dust(
+            400, 100, &t, (0, 0, 0), &mut rng, &mut gen_rng, &mut pool, &c, &w,
+        );
+        assert_eq!(pool.slot(idx).dust_type, 7);
     }
 }
 

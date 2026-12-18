@@ -149,6 +149,15 @@ pub enum BlendMode {
     /// `BlendState.AlphaBlend` (`Main.cs:22193`, `:28182`) — the default
     /// batch; the premultiplied-source convention documented at the pipeline
     /// (`sprite.rs`'s alpha factors, research/41 D-2).
+    ///
+    /// S1-G-4 deviation (F479 c3445): XNA's targets are plain `Color` (no
+    /// sRGB decode), so its `One, OneMinusSrcAlpha` blend runs on the
+    /// gamma-encoded bytes (`dst_byte*(1-a) + src_byte*a`); the port's
+    /// atlas view and render targets are `Rgba8UnormSrgb`, so the GPU
+    /// decodes src/dst to linear light, blends there and re-encodes on
+    /// store. The opaque `tex*tint` product is byte-exact (S1-G-4), but
+    /// partial-alpha sprites differ by the documented linear-blend delta
+    /// (`f479_alpha_blend_linear_vs_gamma_delta`).
     #[default]
     AlphaBlend = 0,
     /// `BlendState.Additive` (`Main.cs:28178`, the Lightsbane magenta glow):
@@ -260,6 +269,72 @@ pub struct RenderStats {
 /// them, and an all-zero-key range uploads byte-identically to before.
 pub const PASS_BUFFERS: usize = 6;
 
+/// The port's `TileBatch` pass state (`TileBatch.cs:105-119`, `:235-255`,
+/// `:538-555`, `:672-725`): the one-shot layer cursor, the pass epoch and
+/// the count of world sprites queued in the current pass.
+///
+/// `TileBatch.End` flushes its queued buckets and resets the state
+/// (`TileBatch.cs:538-555`, `:717-724`), so a following pass always draws
+/// after it — its layer numbering restarts at 0. The fused `world` range
+/// sorts all passes together, so the epoch rides the free top 16 bits of
+/// the u64 sort key (bits 48..63; [`crate::batch::sort_key`] uses bits
+/// 0..47): pass N's keys sort after every pass < N's, preserving the End
+/// boundaries while the epoch-0 first pass keeps the exact old keys.
+#[derive(Default, Clone, Copy, Debug)]
+struct TileBatchState {
+    cursor: Option<crate::batch::BatchCursor>,
+    epoch: u16,
+    queued: usize,
+}
+
+impl TileBatchState {
+    /// `TileBatch.SetLayer` + `SetLayerStack` (`TileBatch.cs:235-255`):
+    /// the runtime `layer < 2^24` bound (`ArgumentOutOfRangeException`,
+    /// `:237-240`) and the first-layer-after-sprites check
+    /// (`InvalidOperationException`, `:246-250`), both panics in the port.
+    fn set_layer(&mut self, layer: u32, stack: u8) {
+        assert!(layer < 1 << 24, "Max Layer Exceeded");
+        if self.cursor.is_none() {
+            assert!(
+                self.queued == 0,
+                "Sprites have already been added before setting the first layer"
+            );
+        }
+        let stack = crate::batch::layer_stack(layer, stack);
+        self.cursor
+            .get_or_insert_with(Default::default)
+            .set_layer(stack);
+    }
+
+    /// One world push's sort key (u64): counts the queued sprite, then
+    /// resolves the epoch-prefixed key. Unlayered pushes keep key 0 in
+    /// pass 0 (the frozen byte-identical default); after an `End` the
+    /// pass epoch lifts them past every earlier pass.
+    fn next_key(&mut self, tex: u32) -> u64 {
+        self.queued = self.queued.saturating_add(1);
+        let epoch = (self.epoch as u64) << 48;
+        match self.cursor.as_mut() {
+            Some(cursor) => crate::batch::sort_key(cursor.take_layer(tex), tex) | epoch,
+            None => epoch,
+        }
+    }
+
+    /// `TileBatch.End` (`TileBatch.cs:538-555`, `:717-725`): close the
+    /// pass — drop the armed cursor, clear the queued count and bump the
+    /// epoch so the next pass draws after this one.
+    fn end_batch(&mut self) {
+        self.cursor = None;
+        self.queued = 0;
+        self.epoch = self.epoch.saturating_add(1);
+    }
+
+    /// Start of a fresh range: the pass epoch restarts at 0 so a frame's
+    /// keys do not depend on session history (the range is empty).
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
 pub struct SpriteRenderer {
     /// One pipeline per [`BlendMode`], indexed by the mode's discriminant
     /// (S1-G-3): alpha-blend (the default), additive, reverse-subtract
@@ -348,13 +423,14 @@ pub struct SpriteRenderer {
     /// `(normalized rect, id)`. Consecutive tile draws ride the same sheet,
     /// so the linear scan almost never runs.
     last_sheet: Option<([f32; 4], u32)>,
-    /// The world range's `TileBatch` cursor (`TileBatch.cs:117-119`):
-    /// `None` = layered sorting never armed — every world instance keeps
-    /// sort key 0 and the upload is the frozen push-order copy. The first
-    /// [`Self::set_tile_layer`] enables it (`SetLayerStack`'s
-    /// `_layeredSortingEnabled` latch, `:246-253`); [`Self::end_tile_batch`]
-    /// resets it (`End`/`FlushLayered`, `:717-724`).
-    world_cursor: Option<crate::batch::BatchCursor>,
+    /// The world range's `TileBatch` pass state (`TileBatch.cs:117-119`):
+    /// `cursor` is `None` until layered sorting is armed — every world
+    /// instance then keeps sort key 0 and the upload is the frozen
+    /// push-order copy. The first [`Self::set_tile_layer`] enables it
+    /// (`SetLayerStack`'s `_layeredSortingEnabled` latch, `:246-253`);
+    /// [`Self::end_tile_batch`] closes the pass (`End`/`FlushLayered`,
+    /// `:538-555`, `:717-724`) and bumps the pass epoch.
+    tile_batch: TileBatchState,
     /// The virtual atlas size (grid dimensions = the uv denominator).
     pub atlas_size: (u32, u32),
     /// One uploaded page's pixel size (all layers share it).
@@ -849,7 +925,7 @@ impl SpriteRenderer {
             sheets,
             sheet_ids,
             last_sheet: None,
-            world_cursor: None,
+            tile_batch: TileBatchState::default(),
             atlas_size: (atlas.width, atlas.height),
             page_size: (atlas.page_width, atlas.page_height),
             page_grid: (atlas.page_cols.max(1), atlas.page_rows.max(1)),
@@ -1156,35 +1232,36 @@ impl SpriteRenderer {
 
     /// `TileBatch.SetLayer` (`TileBatch.cs:235-242`) on the world range:
     /// arm the layer for the next world push. The first call enables
-    /// layered sorting (`SetLayerStack`'s latch, `:246-253`); until then
-    /// every world instance keeps sort key 0 — the frozen push-order
-    /// composite. Layer constants: [`crate::batch`]'s `LAYER_*`.
+    /// layered sorting (`SetLayerStack`'s latch, `:246-253`) and enforces
+    /// the C# runtime guards (layer bound, no queued sprites before the
+    /// first layer); until then every world instance keeps sort key 0 —
+    /// the frozen push-order composite. Layer constants:
+    /// [`crate::batch`]'s `LAYER_*`.
     pub fn set_tile_layer(&mut self, layer: u32, stack: u8) {
-        let stack = crate::batch::layer_stack(layer, stack);
-        self.world_cursor
-            .get_or_insert_with(Default::default)
-            .set_layer(stack);
+        self.tile_batch.set_layer(layer, stack);
     }
 
-    /// `TileBatch.End`'s state reset (`TileBatch.cs:540`, `:717-724`):
-    /// disarm layered sorting; subsequent world pushes are unlayered again.
+    /// `TileBatch.End`'s flush boundary and state reset
+    /// (`TileBatch.cs:538-555`, `:717-724`): close this pass (disarm the
+    /// cursor, bump the epoch) so the next pass's sprites draw after these.
     /// The instances already pushed keep their keys — the flush itself is
     /// `draw_ranges`' stable reorder.
     pub fn end_tile_batch(&mut self) {
-        self.world_cursor = None;
+        self.tile_batch.end_batch();
     }
 
     /// The sort key a world push lands on (`GetNextSpriteIndex`,
-    /// `TileBatch.cs:421-439`): unlayered ranges stay 0; otherwise the
-    /// cursor resolves the armed layer / texture-change auto-increment and
-    /// the key composes with the sheet's stable id.
+    /// `TileBatch.cs:421-439`): unlayered ranges stay 0 in pass 0;
+    /// otherwise the cursor resolves the armed layer / texture-change
+    /// auto-increment and the key composes with the sheet's stable id and
+    /// the pass epoch.
     fn world_sort(&mut self, uv: [f32; 4]) -> [u32; 2] {
-        if self.world_cursor.is_none() {
-            return [0, 0];
-        }
-        let tex = self.sheet_id_at([uv[0], uv[1]]);
-        let cursor = self.world_cursor.as_mut().expect("checked above");
-        let key = crate::batch::sort_key(cursor.take_layer(tex), tex);
+        let tex = if self.tile_batch.cursor.is_some() {
+            self.sheet_id_at([uv[0], uv[1]])
+        } else {
+            0
+        };
+        let key = self.tile_batch.next_key(tex);
         [key as u32, (key >> 32) as u32]
     }
 
@@ -1890,9 +1967,9 @@ impl SpriteRenderer {
     pub fn begin_frame(&mut self) {
         self.clear_ranges(&FRAME_CLEARED);
         self.clip.clear();
-        // TileBatch.End's state reset (TileBatch.cs:717-724): the cursor
-        // never carries across passes.
-        self.world_cursor = None;
+        // TileBatch.End's state reset (TileBatch.cs:538-555, 717-724):
+        // the cursor and the pass epoch never carry across frames.
+        self.tile_batch.reset();
     }
 
     /// S1-G-13 consumers: clear ONLY the world range — one per-layer render
@@ -1902,11 +1979,11 @@ impl SpriteRenderer {
     /// calls this.
     pub fn begin_world_batch(&mut self) {
         self.world.clear();
-        // `TileBatch.End` resets the pass state (`TileBatch.cs:538-547`,
+        // `TileBatch.End` resets the pass state (`TileBatch.cs:538-555`,
         // `:717-724`): a new per-callback batch cannot inherit the previous
-        // pass's armed layer stack, so the next unarmed push starts at layer 0
-        // instead of `previous + 1`.
-        self.world_cursor = None;
+        // pass's armed layer stack or epoch, so the next unarmed push starts
+        // at layer 0 of pass 0 instead of `previous + 1`.
+        self.tile_batch.reset();
     }
 
     /// S1-G-13 consumers: clear ONLY the background range — the
@@ -3250,5 +3327,119 @@ mod tests {
                 }
             }
         }
+    }
+
+    // ---- F479 c3445: the alpha-blend colour-space deviation ----
+
+    /// F479 c3445 — the deliberate S1-G-4 deviation for partial-alpha
+    /// sprites: XNA's targets are plain `Color` (no sRGB decode), so
+    /// `SpriteBatch.Begin(..., BlendState.AlphaBlend, ...)` (`Main.cs:28182`)
+    /// blends the gamma-encoded bytes (`dst*(1-a) + src*a`); the port's
+    /// `Rgba8UnormSrgb` atlas and targets decode src/dst to linear light,
+    /// blend with `One, OneMinusSrcAlpha`, and re-encode on store. The opaque
+    /// `tex*tint` product is byte-exact (S1-G-4, `tint_parity_*`); a
+    /// half-alpha composite drifts by the documented linear-blend delta.
+    #[test]
+    fn f479_alpha_blend_linear_vs_gamma_delta() {
+        let a = 0.5f32;
+        let src = 200.0f32 / 255.0;
+        let dst = 50.0f32 / 255.0;
+        // XNA: gamma-space blend of the stored bytes.
+        let gamma = (dst * (1.0 - a) + src * a) * 255.0;
+        // Port: linear-light blend on the sRGB target, re-encoded on store.
+        let linear = srgb_encode(srgb_decode(dst) * (1.0 - a) + srgb_decode(src) * a) * 255.0;
+        let delta = (linear - gamma).abs();
+        assert!((gamma - 125.0).abs() < 1e-3, "gamma blend is 125");
+        assert!(
+            delta > 10.0,
+            "the documented linear-blend delta is {delta} LSB"
+        );
+    }
+
+    // ---- F479 c3446: TileBatch.End pass boundary + SetLayer guards ----
+
+    /// F479 c3446 — `TileBatch.End` closes a pass (`TileBatch.cs:538-555`,
+    /// `:672-725`): the next pass restarts its layer numbering at 0
+    /// (`TileDrawing.cs:8053`/`:8062` `SetLayer(0u, 0)`), and its keys must
+    /// sort AFTER the finished pass (epoch in bits 48..63), never ahead of it.
+    #[test]
+    fn f479_tile_batch_end_boundary_keeps_next_pass_after_previous() {
+        let key = |k: u64| [k as u32, (k >> 32) as u32];
+        let inst = |id: f32, k: u64| SpriteInstance {
+            pos: [id, 0.0],
+            size: [0.0; 2],
+            uv0: [0.0; 2],
+            uv1: [0.0; 2],
+            color: [1.0; 4],
+            corners: [[1.0; 4]; 4],
+            rot: 0.0,
+            paint: 0.0,
+            dye: 0,
+            layer: 0,
+            clip: crate::clip::NO_CLIP,
+            blend: 0,
+            sort: key(k),
+        };
+        let mut tb = TileBatchState::default();
+        // Pass 0: layer 3 pushed before layer 2 (needs an in-pass sort).
+        tb.set_layer(3, 0);
+        let p0_hi = tb.next_key(1);
+        tb.set_layer(2, 0);
+        let p0_lo = tb.next_key(1);
+        // TileBatch.End, then pass 1's layer-0 specials.
+        tb.end_batch();
+        tb.set_layer(0, 0);
+        let p1_a = tb.next_key(2);
+        let p1_b = tb.next_key(2);
+        assert!(
+            p1_a > p0_hi,
+            "pass 1 layer-0 key {p1_a:#x} must sort after pass 0 layer-3 key {p0_hi:#x}"
+        );
+        assert_eq!(p1_a, p1_b, "same layer + texture inside pass 1");
+        let mut range = vec![
+            inst(0.0, p0_hi),
+            inst(1.0, p0_lo),
+            inst(2.0, p1_a),
+            inst(3.0, p1_b),
+        ];
+        reorder_layered(&mut range);
+        let ids: Vec<f32> = range.iter().map(|i| i.pos[0]).collect();
+        assert_eq!(ids, vec![1.0, 0.0, 2.0, 3.0]);
+        // A texture change in pass 1 auto-increments its layer but stays in
+        // epoch 1; after the next End an unlayered push also lands past pass 0.
+        assert!(tb.next_key(0) > p0_hi);
+        tb.end_batch();
+        let unlayered = tb.next_key(0);
+        assert!(unlayered > p1_a);
+    }
+
+    /// F479 c3446 — `SetLayer` (`TileBatch.cs:237-240`) rejects
+    /// `layer >= 2^24` at runtime (C# `ArgumentOutOfRangeException`).
+    #[test]
+    #[should_panic(expected = "Max Layer Exceeded")]
+    fn f479_set_tile_layer_rejects_layer_at_2_pow_24() {
+        let mut tb = TileBatchState::default();
+        tb.set_layer(1 << 24, 0);
+    }
+
+    /// F479 c3446 — `SetLayerStack` (`TileBatch.cs:246-250`) rejects arming
+    /// the first layer after sprites were already queued in the pass.
+    #[test]
+    #[should_panic(expected = "Sprites have already been added before setting the first layer")]
+    fn f479_set_tile_layer_rejects_first_layer_after_queued_sprites() {
+        let mut tb = TileBatchState::default();
+        let _ = tb.next_key(0);
+        tb.set_layer(0, 0);
+    }
+
+    /// F479 c3446 — `TileBatch.End` clears the queued count (`:718`), so the
+    /// next pass may arm its first layer, now in epoch 1.
+    #[test]
+    fn f479_set_tile_layer_allowed_after_end_clears_queue() {
+        let mut tb = TileBatchState::default();
+        let _ = tb.next_key(0);
+        tb.end_batch();
+        tb.set_layer(0, 0);
+        assert_eq!(tb.next_key(0), 1u64 << 48);
     }
 }
