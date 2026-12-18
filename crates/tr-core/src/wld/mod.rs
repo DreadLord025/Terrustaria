@@ -1,8 +1,9 @@
-//! Parser + writer for Terraria `.wld` files (format version 88+, sections-based
-//! v2).
+//! Parser + writer for Terraria `.wld` files.
 //!
-//! Mirrors `Terraria.IO.WorldFile.LoadWorld_Version2` / `LoadWorldTiles` from the
-//! original sources. The header+flags and tile sections are decoded in full;
+//! The modern sections-based v2 format (version 88+, `LoadWorld_Version2`) and
+//! the legacy sequential pre-release-88 format (`LoadWorld_Version1_Old_BeforeRelease88`,
+//! `WorldFile.cs:3485-4018`) are both read; the writer always emits 1.4.6.2's
+//! v329 v2 shape. The header+flags and tile sections are decoded in full;
 //! the eight remaining sections live in [`sections`], whose registry drives both
 //! the pointer verification on load and the prologue/sections/footer assembly
 //! on save (`SaveWorld_Version2:1150`).
@@ -176,13 +177,18 @@ impl<'a> SectionTable<'a> {
 
         // --- file format header ---------------------------------------------
         let version = r.i32()?;
-        // W4-f45 final census: the C# dispatch is `num2 > 87 -> Version2`
-        // (`WorldFile.cs:721`), so Version2 starts at 88; version 1..87 route
-        // to `LoadWorld_Version1_Old_BeforeRelease88` (`:3423`), which the port
-        // does not carry — bail the whole old-loader range. The old `< 87`
-        // boundary let a v87 file into the Version2 walk (off-by-one).
-        if version < 88 {
-            bail!("unsupported world format {version} (expected >= 88)");
+        // `WorldFile.cs:715-727`: the loader dispatches on the version —
+        // `num2 <= 0 -> StatusID.UnknownError`, `num2 > 329 ->
+        // StatusID.LaterVersion`, `num2 > 87 -> LoadWorld_Version2`, else
+        // `LoadWorld_Version1_Old_BeforeRelease88` (the pre-88 stream has no
+        // metadata block and no section table, so `parse_with_created` routes
+        // it to `load_old_world` BEFORE this v2 prologue reader). A direct
+        // caller of `SectionTable::open` on an old-format stream is refused.
+        if version <= 0 {
+            bail!("unsupported world format {version} (UnknownError)");
+        }
+        if version <= 87 {
+            bail!("world format {version} is pre-release-88 (no v2 section table)");
         }
         // `WorldFile.cs:721`: a later-version file is rejected outright
         // (`num2 > 329` -> `StatusID.LaterVersion`; `GetAllMetadata:198` and
@@ -288,6 +294,24 @@ pub fn parse_with_sections(data: &[u8]) -> Result<LoadedWorld> {
 }
 
 fn parse_with_created(data: &[u8], created: Option<i64>) -> Result<LoadedWorld> {
+    if data.len() < 4 {
+        bail!("unexpected end of file at offset 0");
+    }
+    let version = i32::from_le_bytes(data[0..4].try_into().unwrap());
+    // `WorldFile.LoadWorld:715-728`: the version dispatch.
+    //   num2 <= 0  -> StatusID.UnknownError
+    //   num2 > 329 -> StatusID.LaterVersion
+    //   num2 > 87  -> LoadWorld_Version2
+    //   else       -> LoadWorld_Version1_Old_BeforeRelease88 (`:3423`)
+    if version <= 0 {
+        bail!("unsupported world format {version} (UnknownError)");
+    }
+    if version > FORMAT_VERSION {
+        bail!("world format {version} is from a later version (max {FORMAT_VERSION})");
+    }
+    if version <= 87 {
+        return load_old_world(data, version, created);
+    }
     let mut table = SectionTable::open(data)?;
     parse_table(&mut table, created)
 }
@@ -438,6 +462,707 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
         sections,
         version,
     })
+}
+
+/// `WorldFile.LoadWorld_Version1_Old_BeforeRelease88` (`WorldFile.cs:3485-4018`):
+/// the pre-release-88 serial format — one sequential stream with no metadata
+/// block and no section table (header, flags, raw column-major tiles, chests,
+/// signs, NPCs, the v31..83 legacy NPC-name strings and the v7+ footer
+/// confirmation). The C# dispatches here when `1 <= version <= 87` (`:727`).
+/// The port returns the same `World` plus the chest/sign/NPC records in
+/// `SectionData`; the old format has no tile-entity, pressure-plate,
+/// town-room, bestiary or creative-powers sections.
+///
+/// RNG stand-in: the pre-63 moon roll, pre-60 cave rolls, pre-60 cloud
+/// countdown, pre-62 weather roll and pre-67 sunflower frame roll come from
+/// the process-global `WorldGen.genRand` in C# (not reproducible run to run;
+/// the old format stores no seed). The port feeds one deterministic
+/// `UnifiedRandom::new(0)` through those branches in the same C# order.
+///
+/// Legacy approximations (none changes the stream cursor):
+/// - pre-38 chest items use `ItemID.FromLegacyName` — its generated dictionary
+///   lives in the tr-app item table, so the name is consumed and the slot
+///   loads as air (`kind = 0`);
+/// - the v31..83 `NPC.setNPCName` strings are consumed but not stored (the
+///   port's NPC names come from localization);
+/// - `WorldGen.tileCounts` / `AddUpAlignmentCounts` are recomputed on demand
+///   (`scene_scan.rs`, B7) instead of accumulated here.
+fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<LoadedWorld> {
+    let mut r = Reader::new(data);
+    r.seek(4)?; // the dispatcher already read the version i32
+
+    // `:3493-3500`: the world head.
+    let world_name = r.string()?;
+    let world_id = r.i32()?;
+    let left = r.i32()?;
+    let right = r.i32()?;
+    let top = r.i32()?;
+    let bottom = r.i32()?;
+    let height = r.i32()?; // maxTilesY
+    let width = r.i32()?; // maxTilesX
+    if width <= 0 || height <= 0 || width > 20_000 || height > 20_000 {
+        bail!("implausible world size {width}x{height}");
+    }
+    // `:3501-3508`: GameMode bool from 112 (expert = 1, else classic).
+    let game_mode = if version >= 112 {
+        i32::from(r.bool()?)
+    } else {
+        0
+    };
+    // The process-global `WorldGen.genRand` stand-in (see the doc comment).
+    let mut gen_rand = crate::unified_random::UnifiedRandom::new(0);
+    // `:3509-3516`: moonType byte from 63, else RandomizeMoonState (Next(9)).
+    let moon_type = if version >= 63 {
+        r.u8()?
+    } else {
+        gen_rand.next_max(9) as u8
+    };
+
+    let mut world = World::new(world_name.clone(), width, height);
+    world.world_id = world_id;
+    world.bounds = Some([left, right, top, bottom]);
+    world.game_mode = game_mode;
+    world.moon_type = moon_type;
+    // `WorldFile.cs:729-739`: a pre-141 file takes the OS creation time (Utc
+    // stand-in); old-format files store no seed/GUID/generator version, and
+    // `GetAllMetadata:223-235` leaves them `SetSeedToEmpty` + `Guid.Empty` +
+    // 0 (the old loader does not run `LoadHeader`'s `Guid.NewGuid`).
+    world.creation_time = created.unwrap_or_else(crate::clock::utc_now_binary);
+    world.set_seed_text("");
+
+    // `:3518-3527`: treeX/treeStyle from 44 (WorldGen.clearWorld runs before).
+    if version >= 44 {
+        for slot in &mut world.tree_x {
+            *slot = r.i32()?;
+        }
+        for slot in &mut world.tree_style {
+            *slot = r.i32()?;
+        }
+    }
+    // `:3528-3547`: cave backgrounds from 60 (jungle/hell from 61), else
+    // WorldGen.RandomizeCaveBackgrounds().
+    if version >= 60 {
+        for slot in &mut world.cave_back_x[..3] {
+            *slot = r.i32()?;
+        }
+        for slot in &mut world.cave_back_style {
+            *slot = r.i32()?;
+        }
+        world.ice_back_style = r.i32()? as u8;
+        if version >= 61 {
+            world.jungle_back_style = r.i32()? as u8;
+            world.hell_back_style = r.i32()? as u8;
+        }
+    } else {
+        let rolled = crate::worldgen::cave_bg::randomize_cave_backgrounds(
+            &mut gen_rand,
+            width,
+            world.cave_back_style,
+        );
+        world.cave_back_x = rolled.cave_back_x;
+        world.cave_back_style = rolled.cave_back_style;
+        world.ice_back_style = rolled.ice_back_style;
+        world.jungle_back_style = rolled.jungle_back_style;
+        world.hell_back_style = rolled.hell_back_style;
+    }
+
+    // `:3548-3560`: spawn/layers/time/moon snapshot; eclipse from 70.
+    world.spawn_x = r.i32()?;
+    world.spawn_y = r.i32()?;
+    world.world_surface = r.f64()?;
+    world.rock_layer = r.f64()?;
+    world.time = r.f64()?;
+    world.day_time = r.bool()?;
+    world.moon_phase = r.i32()? as u8;
+    world.blood_moon = r.bool()?;
+    if version >= 70 {
+        world.eclipse = r.bool()?;
+    }
+    // `:3561-3570`: dungeon anchor; crimson from 56.
+    world.dungeon_x = r.i32()?;
+    world.dungeon_y = r.i32()?;
+    world.crimson = if version >= 56 { r.bool()? } else { false };
+
+    // `:3571-3623`: the downed/saved flag block, each gate as the C# reads it.
+    world.downed_eoc = r.bool()?; // downedBoss1
+    world.downed_eow = r.bool()?; // downedBoss2
+    world.downed_skeletron = r.bool()?; // downedBoss3
+    if version >= 66 {
+        world.downed_queen_bee = r.bool()?;
+    }
+    if version >= 44 {
+        world.downed_mech_boss1 = r.bool()?;
+        world.downed_mech_boss2 = r.bool()?;
+        world.downed_mech_boss3 = r.bool()?;
+        world.downed_mech_boss_any = r.bool()?;
+    }
+    if version >= 64 {
+        world.downed_plant_boss = r.bool()?;
+        world.downed_golem = r.bool()?;
+    }
+    if version >= 29 {
+        world.saved_goblin = r.bool()?;
+        world.saved_wizard = r.bool()?;
+        if version >= 34 {
+            world.saved_mech = r.bool()?;
+            if version >= 80 {
+                world.saved_stylist = r.bool()?;
+            }
+        }
+        if version >= 129 {
+            world.saved_tax_collector = r.bool()?;
+        }
+        if version >= 201 {
+            world.saved_golfer = r.bool()?;
+        }
+        world.downed_goblins = r.bool()?;
+    }
+    if version >= 32 {
+        world.downed_clown = r.bool()?;
+    }
+    if version >= 37 {
+        world.downed_frost = r.bool()?;
+    }
+    if version >= 56 {
+        world.downed_pirates = r.bool()?;
+    }
+
+    // `:3624-3635`: orbs/meteor/count; altar + hardMode from 23; invasion.
+    world.shadow_orb_smashed = r.bool()?;
+    world.spawn_meteor = r.bool()?;
+    world.shadow_orb_count = r.u8()? as i32;
+    if version >= 23 {
+        world.altars_smashed = r.i32()?;
+        world.hard_mode = r.bool()?;
+    }
+    world.invasion_delay = r.i32()?;
+    world.invasion_size = r.i32()?;
+    world.invasion_type = r.i32()?;
+    world.invasion_x = r.f64()?;
+    // `:3636-3645`: sundial from 113; rain triple from 53.
+    if version >= 113 {
+        world.sundial_cooldown = r.u8()?;
+    }
+    if version >= 53 {
+        world.raining = r.bool()?;
+        world.rain_time = r.i32()?;
+        world.max_raining = r.f32()?;
+    }
+    // `:3646-3663`: the hardmode ore trio (>=54), or the legacy fallbacks.
+    if version >= 54 {
+        world.ore_tiers.cobalt = r.i32()?;
+        world.ore_tiers.mythril = r.i32()?;
+        world.ore_tiers.adamantite = r.i32()?;
+    } else if version >= 23 && world.altars_smashed == 0 {
+        world.ore_tiers.cobalt = -1;
+        world.ore_tiers.mythril = -1;
+        world.ore_tiers.adamantite = -1;
+    } else {
+        world.ore_tiers.cobalt = 107;
+        world.ore_tiers.mythril = 108;
+        world.ore_tiers.adamantite = 111;
+    }
+
+    // `:3664-3700`: the legacy style bytes (>=55: style..style3, >=60:
+    // style4..style8) then the thirteen setBG assignments.
+    let mut style = 0i32;
+    let mut style2 = 0i32;
+    let mut style3 = 0i32;
+    let mut style4 = 0i32;
+    let mut style5 = 0i32;
+    let mut style6 = 0i32;
+    let mut style7 = 0i32;
+    let mut style8 = 0i32;
+    let style9 = 0i32;
+    let style10 = 0i32;
+    if version >= 55 {
+        style = r.u8()? as i32;
+        style2 = r.u8()? as i32;
+        style3 = r.u8()? as i32;
+    }
+    if version >= 60 {
+        style4 = r.u8()? as i32;
+        style5 = r.u8()? as i32;
+        style6 = r.u8()? as i32;
+        style7 = r.u8()? as i32;
+        style8 = r.u8()? as i32;
+    }
+    // setBG(0, style), setBG(1, style2) .. setBG(9, style10), then
+    // setBG(10..12, style) — treeBG1..4 all take `style`.
+    world.forest_bg_styles = [style as u8; 4];
+    world.corrupt_bg_style = style2 as u8;
+    world.jungle_bg_style = style3 as u8;
+    world.snow_bg_style = style4 as u8;
+    world.hallow_bg_style = style5 as u8;
+    world.crimson_bg_style = style6 as u8;
+    world.desert_bg_style = style7 as u8;
+    world.ocean_bg_style = style8 as u8;
+    world.mushroom_bg_style = style9 as u8;
+    world.underworld_bg_style = style10 as u8;
+
+    // `:3701-3726`: cloud countdown (>=60, else -genRand.Next(8640, 86400)),
+    // clouds/wind (>=62, else RandomizeWeather()).
+    if version >= 60 {
+        world.cloud_bg_active = r.i32()?;
+    } else {
+        world.cloud_bg_active = -gen_rand.next_range(8640, 86400);
+    }
+    if version >= 62 {
+        world.num_clouds = r.i16()? as i32;
+        world.wind_speed_target = r.f32()?;
+    } else {
+        let (num_clouds, wind) = crate::worldgen::randomize_weather(&mut gen_rand);
+        world.num_clouds = num_clouds;
+        world.wind_speed_target = wind;
+    }
+
+    // `:3727-3875`: the raw column-major tile stream. Every record is a full
+    // tile description (not the v2 header chain), followed — from 25 — by an
+    // i16 run count whose rows copy the origin tile (`Tile.CopyFrom`).
+    let tile_count = crate::tiledata::TILE_COUNT;
+    for x in 0..width {
+        let mut y = 0;
+        while y < height {
+            let mut tile = Tile::default();
+            let mut extras = 0u8;
+            let mut wires = sections::tiles::WireBits::default();
+
+            // `:3735-3785`: the active block.
+            if r.bool()? {
+                tile.flags |= FLAG_ACTIVE;
+                let kind = if version <= 77 { r.u8()? as u16 } else { r.u16()? };
+                tile.kind = kind;
+                if tile.kind == 127 || tile.kind == 504 {
+                    tile.flags &= !FLAG_ACTIVE;
+                }
+                if version < 72 && matches!(tile.kind, 35 | 36 | 170 | 171 | 172) {
+                    tile.frame_x = r.i16()?;
+                    tile.frame_y = r.i16()?;
+                } else {
+                    if kind as usize >= tile_count {
+                        bail!("tile {kind} outside the frame-important table at ({x}, {y})");
+                    }
+                    if crate::tileobject::frame_important(kind) {
+                        if version < 28 && kind == 4 {
+                            tile.frame_x = 0;
+                            tile.frame_y = 0;
+                        } else if version < 40 && kind == 19 {
+                            tile.frame_x = 0;
+                            tile.frame_y = 0;
+                        } else if version < 195 && kind == 49 {
+                            tile.frame_x = 0;
+                            tile.frame_y = 0;
+                        } else {
+                            tile.frame_x = r.i16()?;
+                            tile.frame_y = r.i16()?;
+                            if tile.kind == 144 {
+                                tile.frame_y = 0;
+                            }
+                        }
+                    } else {
+                        tile.frame_x = -1;
+                        tile.frame_y = -1;
+                    }
+                }
+                if version >= 48 && r.bool()? {
+                    let paint = r.u8()?;
+                    tile.set_paint(paint);
+                }
+            }
+            if version <= 25 {
+                let _ = r.bool()?; // `:3786-3789`: an unused legacy bool
+            }
+            // `:3790-3801`: the wall + wall paint.
+            if r.bool()? {
+                tile.wall = r.u8()? as u16;
+                if tile.wall as usize >= WALL_COUNT {
+                    tile.wall = 0;
+                }
+                if version >= 48 && r.bool()? {
+                    extras |= r.u8()?;
+                }
+            }
+            // `:3802-3810`: liquid amount + lava/honey kind flags (the C#
+            // honey(true) overwrites the lava kind bits, `Tile.cs:350-377`).
+            if r.bool()? {
+                tile.liquid = r.u8()?;
+                if r.bool()? {
+                    tile.set_liquid_kind(LiquidKind::Lava);
+                }
+                if version >= 51 && r.bool()? {
+                    tile.set_liquid_kind(LiquidKind::Honey);
+                }
+            }
+            // `:3811-3819`: wires.
+            if version >= 33 && r.bool()? {
+                wires.red = true;
+            }
+            if version >= 43 {
+                if r.bool()? {
+                    wires.blue = true;
+                }
+                if r.bool()? {
+                    wires.green = true;
+                }
+            }
+            // `:3820-3835`: half brick (>=41) + slope (>=49), both only kept
+            // for `TileID.Sets.SaveSlopes[type]`.
+            if version >= 41 {
+                let half_brick = r.bool()?;
+                if half_brick && crate::worldgen::save_slopes(tile.kind as i32) {
+                    tile.flags |= FLAG_HALF_BRICK;
+                }
+                if version >= 49 {
+                    let slope = r.u8()?;
+                    if crate::worldgen::save_slopes(tile.kind as i32) {
+                        tile.set_slope(slope);
+                    }
+                }
+            }
+            // `:3836-3840`: actuator + inactive.
+            if version >= 42 {
+                if r.bool()? {
+                    tile.flags |= FLAG_ACTUATOR;
+                }
+                if r.bool()? {
+                    tile.flags |= FLAG_INACTIVE;
+                }
+            }
+            // `:3841-3845`: the run count (zero before 25).
+            let num3 = if version >= 25 {
+                r.i16()? as i32
+            } else {
+                0
+            };
+            // `:3846-3865` folds the record into `WorldGen.tileCounts`; the
+            // port recomputes scene counts on demand (B7), so there is no
+            // stored table to feed here.
+            let copies = if num3 > 0 {
+                if y + num3 >= height {
+                    bail!("tile run at ({x}, {y}) overflows the column (height {height})");
+                }
+                num3
+            } else {
+                0
+            };
+            // `:3866-3873`: the origin tile and its CopyFrom run (the port's
+            // extras byte and wire table travel with the copy, like
+            // `load_tiles` does for the v2 run).
+            for k in 0..=copies {
+                let idx = world.index(x, y + k);
+                world.tiles[idx] = tile;
+                if extras != 0 {
+                    world.set_extras_at(idx, extras);
+                }
+                wires.apply_to(world, x, y + k);
+            }
+            y += copies + 1;
+        }
+    }
+    // `:3876-3884`: the legacy tile fix-ups (the tile counts are the B7
+    // recompute noted above).
+    if version < 67 {
+        fix_old_sunflowers(&mut world, &mut gen_rand);
+    }
+    if version < 72 {
+        fix_old_chands(&mut world);
+    }
+
+    // `:3885-3930`: 1000 chest slots. C# reads only the first 20 items below
+    // v58 (`num6`); the rest of the 40-slot chest stays air.
+    let chest_cap = sections::chests::DEFAULT_MAX_ITEMS as usize;
+    let mut chests: Vec<sections::WldChest> = Vec::new();
+    for _ in 0..1000 {
+        if !r.bool()? {
+            continue;
+        }
+        let x = r.i32()?;
+        let y = r.i32()?;
+        let name = if version >= 85 {
+            trim_user_string(&r.string()?, 20)
+        } else {
+            String::new()
+        };
+        let read_slots = if version < 58 { 20usize } else { chest_cap };
+        let mut slots = vec![sections::WldChestSlot::default(); chest_cap];
+        for m in 0..read_slots {
+            let stack = if version < 59 {
+                r.u8()? as i16
+            } else {
+                r.i16()?
+            };
+            if stack <= 0 {
+                continue;
+            }
+            let mut kind = 0i32;
+            if version >= 38 {
+                kind = r.i32()?;
+            } else {
+                // `ItemID.FromLegacyName` (`ID/ItemID.cs:14654-14718`): the
+                // generated legacy-name dictionary lives in the tr-app item
+                // table; consume the name, load the slot as air (see the doc).
+                let _legacy_name = r.string()?;
+            }
+            let prefix = if version >= 36 { r.u8()? } else { 0 };
+            slots[m] = sections::WldChestSlot {
+                stack,
+                kind,
+                prefix,
+            };
+        }
+        chests.push(sections::WldChest {
+            x,
+            y,
+            name,
+            max_items: sections::chests::DEFAULT_MAX_ITEMS,
+            slots,
+        });
+    }
+
+    // `:3931-3946`: 1000 sign slots; a record survives only on an active
+    // 55/85 tile (the C# writes `Main.sign[n]` only in that arm).
+    let mut signs: Vec<sections::WldSign> = Vec::new();
+    for _ in 0..1000 {
+        if !r.bool()? {
+            continue;
+        }
+        let text = r.string()?;
+        let x = r.i32()?;
+        let y = r.i32()?;
+        let is_sign = match world.tile(x, y) {
+            Some(t) => t.active() && (t.kind == 55 || t.kind == 85),
+            None => false,
+        };
+        if is_sign {
+            signs.push(sections::WldSign { text, x, y });
+        }
+    }
+
+    // `:3947-3970`: the terminator-delimited NPC list. Below 190 the id is a
+    // legacy name; `GivenName` exists from 83; all other fields are
+    // unconditional. `Main.npc` has 201 slots (the C# throws past them).
+    let mut npcs = sections::WldNpcs::default();
+    let mut flag = r.bool()?;
+    while flag {
+        if npcs.town.len() >= sections::npcs::MAX_NPC_SLOTS {
+            bail!("too many NPCs in the old-format world");
+        }
+        let (net_id, legacy_name) = if version >= 190 {
+            (r.i32()?, None)
+        } else {
+            (0, Some(r.string()?))
+        };
+        let given_name = if version >= 83 {
+            r.string()?
+        } else {
+            String::new()
+        };
+        let x = r.f32()?;
+        let y = r.f32()?;
+        let homeless = r.bool()?;
+        let home_x = r.i32()?;
+        let home_y = r.i32()?;
+        flag = r.bool()?;
+        npcs.town.push(sections::WldTownNpc {
+            net_id,
+            legacy_name,
+            given_name,
+            x,
+            y,
+            homeless,
+            home_x,
+            home_y,
+            // The old stream folds every live NPC into one list; the modern
+            // wire shape's town bit is always set by the write side.
+            town_npc: true,
+            variation_index: 0,
+            homeless_despawn: false,
+        });
+    }
+    // `:3971-4001`: the v31..83 legacy NPC-name strings (17, 18, 19, 20, 22,
+    // 54, 38, 107, 108; >=35: 124; >=65: 160, 178, 207, 208, 209, 227, 228,
+    // 229; >=79: 353). Consumed; see the doc comment.
+    if (31..=83).contains(&version) {
+        let mut names = 9usize;
+        if version >= 35 {
+            names += 1;
+            if version >= 65 {
+                names += 8;
+                if version >= 79 {
+                    names += 1;
+                }
+            }
+        }
+        for _ in 0..names {
+            let _ = r.string()?;
+        }
+    }
+    // `:4002-4005`: a live invasion re-derives `invasionSizeStart`.
+    if world.invasion_type > 0 && world.invasion_size > 0 {
+        fake_load_invasion_start(&mut world);
+    }
+    // `:4006-4017`: the v7+ footer confirmation.
+    if version >= 7 {
+        let flag2 = r.bool()?;
+        let text2 = r.string()?;
+        let num12 = r.i32()?;
+        if !(flag2 && (text2 == world_name || num12 == world_id)) {
+            bail!("world load failed with status: UnknownError");
+        }
+    }
+
+    // Port bookkeeping mirrored from `parse_table`: the compiled frame table,
+    // then the post-load fix-ups `LoadWorld` runs for both loaders
+    // (`CheckSavedOreTiers`, `ConvertOldTileEntities`, `ClearTempTiles`,
+    // `WorldFile.cs:746-748`). `LoadWorld_LastMinuteFixes` (the <258
+    // illuminant paint conversion) is called only by Version2 (`:1877`).
+    world.frame_important = (0..crate::tiledata::TILE_COUNT)
+        .map(|kind| crate::tileobject::frame_important(kind as u16))
+        .collect();
+    check_saved_ore_tiers(&mut world);
+    convert_old_tile_entities(&mut world);
+    clear_temp_tiles(&mut world);
+
+    let mut sections = SectionData::default();
+    sections.chests = chests;
+    sections.signs = signs;
+    sections.npcs = npcs;
+    Ok(LoadedWorld {
+        world,
+        sections,
+        version,
+    })
+}
+
+/// `Utils.TrimUserString` (`Utils.cs:3002-3013`): cut to `max` UTF-16 code
+/// units, dropping a trailing lone high surrogate at the cut.
+fn trim_user_string(s: &str, max: usize) -> String {
+    let units: Vec<u16> = s.encode_utf16().collect();
+    if units.len() <= max {
+        return s.to_string();
+    }
+    let mut n = max;
+    if n > 0 && (0xD800..=0xDBFF).contains(&units[n - 1]) {
+        n -= 1;
+    }
+    String::from_utf16_lossy(&units[..n])
+}
+
+/// `Main.FakeLoadInvasionStart` (`Main.cs:66307-66333`): re-derive the
+/// pre-107 `invasionSizeStart` from the live invasion pair.
+fn fake_load_invasion_start(world: &mut World) {
+    let (base, step) = match world.invasion_type {
+        1 | 2 => (80i32, 40i32),
+        3 => (120, 60),
+        4 => (160, 40),
+        _ => (0, 0),
+    };
+    world.invasion_size_start = base;
+    if step > 0 {
+        let n = ((world.invasion_size - base) as f32 / step as f32).ceil() as i32;
+        if n > 0 {
+            world.invasion_size_start += n * step;
+        }
+    }
+}
+
+/// `WorldGen.FixSunflowers` / `FixSunflower` (`WorldGen.cs:54228-54268`): a
+/// pre-67 world's sunflowers (type 27) are re-framed in 2x4 blocks with one
+/// `genRand.Next(3) * 36` style roll per sunflower.
+fn fix_old_sunflowers(world: &mut World, gen_rand: &mut crate::unified_random::UnifiedRandom) {
+    let width = world.width;
+    let height = world.height;
+    let surface = world.world_surface;
+    for i in 5..width - 5 {
+        let mut j = 5;
+        while (j as f64) < surface && j < height {
+            let idx = world.index(i, j);
+            let t = world.tiles[idx];
+            if t.active() && t.kind == 27 {
+                fix_old_sunflower(world, i, j, gen_rand);
+            }
+            j += 1;
+        }
+    }
+}
+
+fn fix_old_sunflower(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    gen_rand: &mut crate::unified_random::UnifiedRandom,
+) {
+    let idx = world.index(i, j);
+    let t = world.tiles[idx];
+    if t.kind != 27 {
+        return;
+    }
+    let mut num = i32::from(t.frame_x) / 18;
+    let num2 = j - i32::from(t.frame_y) / 18;
+    while num > 1 {
+        num -= 2;
+    }
+    num *= -1;
+    let start_x = i + num;
+    let style = gen_rand.next_max(3) * 36;
+    let width = world.width;
+    let height = world.height;
+    for k in start_x..start_x + 2 {
+        let mut frame = style;
+        for l in num2..num2 + 4 {
+            if k >= 0 && l >= 0 && k < width && l < height {
+                let idx = world.index(k, l);
+                world.tiles[idx].frame_x = frame as i16;
+            }
+            frame += 18;
+        }
+    }
+}
+
+/// `WorldGen.FixChands` / `FixChand` (`WorldGen.cs:53183-53258`): a pre-72
+/// world's legacy chandeliers (35, 36, 170, 171, 172) become type 34 in their
+/// 3x3 block, shifting `frameY` by `style * 54`.
+fn fix_old_chands(world: &mut World) {
+    let width = world.width;
+    let height = world.height;
+    for i in 5..width - 5 {
+        for j in 5..height - 5 {
+            let idx = world.index(i, j);
+            let t = world.tiles[idx];
+            if !t.active() {
+                continue;
+            }
+            let style = match t.kind {
+                35 => 1i32,
+                36 => 2,
+                170 => 3,
+                171 => 4,
+                172 => 5,
+                _ => continue,
+            };
+            let mut rem = i32::from(t.frame_x) / 18;
+            while rem >= 3 {
+                rem -= 3;
+            }
+            let start_x = i - rem;
+            let start_y = j - i32::from(t.frame_y) / 18;
+            for k in start_x..start_x + 3 {
+                for l in start_y..start_y + 3 {
+                    if k < 0 || l < 0 || k >= width || l >= height {
+                        continue;
+                    }
+                    let idx = world.index(k, l);
+                    let mut target = world.tiles[idx];
+                    if target.active() && target.kind == t.kind {
+                        target.kind = 34;
+                        target.frame_y =
+                            (i32::from(target.frame_y) + style * 54) as i16;
+                        world.tiles[idx] = target;
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// `WorldFile.ConvertIlluminantPaintToNewField` (`WorldFile.cs:2807-2825`):
@@ -1363,8 +2088,8 @@ mod tests {
     use super::*;
 
     /// Fixture version: the synthetic files model the 1.4.5.8-era v326 shape
-    /// (the C# golden fixtures in `tools/WldFixtureHarness/Program.cs` stamp
-    /// 326). The port's writer stamps `FORMAT_VERSION` = 329
+    /// (the stale C# golden harness `tools/WldFixtureHarness/Program.cs`
+    /// stamps 326; c3193). The port's writer stamps `FORMAT_VERSION` = 329
     /// (`SaveFileFormatHeader:1191`).
     const VER: i32 = 326;
 
@@ -1948,15 +2673,16 @@ mod tests {
 
     #[test]
     fn rejects_old_versions_and_broken_reads() {
-        // Version below 88 is a hard bail (the C# Version2 dispatch is `> 87`,
-        // `WorldFile.cs:721`; the old-loader range 1..87 is unported). v87 is
-        // the boundary case the old `< 87` guard let through (W4-f45 final).
+        // `WorldFile.LoadWorld:715-728`: `num2 <= 0 -> StatusID.UnknownError`;
+        // the old-format range 1..=87 is NO LONGER rejected — it dispatches to
+        // `load_old_world` (`LoadWorld_Version1_Old_BeforeRelease88`, `:727`),
+        // covered by `old_before_release_88_worlds_dispatch_to_the_old_loader`.
         let mut data = fixture();
-        data[0..4].copy_from_slice(&87i32.to_le_bytes());
-        assert!(parse(&data).is_err(), "v87 routes to the unported old loader");
+        data[0..4].copy_from_slice(&0i32.to_le_bytes());
+        assert!(parse(&data).is_err(), "v0 is UnknownError");
         let mut data = fixture();
-        data[0..4].copy_from_slice(&86i32.to_le_bytes());
-        assert!(parse(&data).is_err());
+        data[0..4].copy_from_slice(&(-7i32).to_le_bytes());
+        assert!(parse(&data).is_err(), "a negative version is UnknownError");
         // A truncated file never panics: it bails on the short read.
         let data = fixture();
         assert!(parse(&data[..80]).is_err());
@@ -1976,6 +2702,288 @@ mod tests {
         let world = parse(&data).expect("a negative run is valid (0 copies)");
         assert_eq!((world.width, world.height), (8, 6));
         assert_eq!(world.tiles.len(), 8 * 6, "every column still fills");
+    }
+
+    /// A pre-release-88 old-format world (`LoadWorld_Version1_Old_BeforeRelease88`,
+    /// `WorldFile.cs:3485-4018`): a 2x2 air grid, no chests, no signs, no NPCs,
+    /// every header/flags gate written for `version` (v87 or v1).
+    fn old_world_fixture(version: i32) -> Vec<u8> {
+        let mut b = Vec::new();
+        b.extend_from_slice(&version.to_le_bytes());
+        b.extend_from_slice(&cs_string("OldWorld"));
+        // worldId, left/right/top/bottom, maxTilesY, maxTilesX (`:3494-3500`)
+        for v in [424242i32, -10, 100, -20, 80, 2, 2] {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        if version >= 112 {
+            b.push(0); // GameMode bool (`:3503`)
+        }
+        if version >= 63 {
+            b.push(2); // moonType (`:3511`)
+        }
+        if version >= 44 {
+            // treeX[3] + treeStyle[4] (`:3520-3526`)
+            for v in [1i32, 2, 3, 4, 5, 6, 7] {
+                b.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        if version >= 60 {
+            // caveBackX[3], caveBackStyle[4], iceBackStyle (`:3530-3537`)
+            for v in [11i32, 22, 33, 1, 2, 3, 4, 1] {
+                b.extend_from_slice(&v.to_le_bytes());
+            }
+            if version >= 61 {
+                for v in [2i32, 3] {
+                    b.extend_from_slice(&v.to_le_bytes()); // jungle, hell
+                }
+            }
+        }
+        // spawn, surface, rock, time, dayTime, moonPhase, bloodMoon (`:3548-3555`)
+        b.extend_from_slice(&10i32.to_le_bytes());
+        b.extend_from_slice(&12i32.to_le_bytes());
+        b.extend_from_slice(&50.5f64.to_le_bytes());
+        b.extend_from_slice(&100.25f64.to_le_bytes());
+        b.extend_from_slice(&1234.5f64.to_le_bytes());
+        b.push(1);
+        b.extend_from_slice(&3i32.to_le_bytes());
+        b.push(1);
+        if version >= 70 {
+            b.push(0); // eclipse (`:3558`)
+        }
+        b.extend_from_slice(&77i32.to_le_bytes()); // dungeonX (`:3561`)
+        b.extend_from_slice(&88i32.to_le_bytes()); // dungeonY
+        if version >= 56 {
+            b.push(1); // crimson (`:3565`)
+        }
+        // downed/saved block (`:3571-3623`)
+        b.extend_from_slice(&[1, 0, 1]); // downedBoss1..3
+        if version >= 66 {
+            b.push(0); // downedQueenBee
+        }
+        if version >= 44 {
+            b.extend_from_slice(&[1, 0, 1, 0]); // mech1/2/3/any
+        }
+        if version >= 64 {
+            b.extend_from_slice(&[1, 0]); // plant, golem
+        }
+        if version >= 29 {
+            b.extend_from_slice(&[1, 0]); // savedGoblin, savedWizard
+            if version >= 34 {
+                b.push(0); // savedMech
+                if version >= 80 {
+                    b.push(1); // savedStylist
+                }
+            }
+            if version >= 129 {
+                b.push(0); // savedTaxCollector
+            }
+            if version >= 201 {
+                b.push(0); // savedGolfer
+            }
+            b.push(1); // downedGoblins
+        }
+        if version >= 32 {
+            b.push(0); // downedClown
+        }
+        if version >= 37 {
+            b.push(1); // downedFrost
+        }
+        if version >= 56 {
+            b.push(0); // downedPirates
+        }
+        // orbs/meteor/count (`:3624-3626`), altar/hardMode (`:3627-3631`), invasion
+        b.extend_from_slice(&[1, 0, 2]);
+        if version >= 23 {
+            b.extend_from_slice(&3i32.to_le_bytes());
+            b.push(1);
+        }
+        b.extend_from_slice(&4i32.to_le_bytes());
+        b.extend_from_slice(&60i32.to_le_bytes());
+        b.extend_from_slice(&1i32.to_le_bytes());
+        b.extend_from_slice(&99.5f64.to_le_bytes());
+        if version >= 113 {
+            b.push(7); // sundialCooldown (`:3638`)
+        }
+        if version >= 53 {
+            b.push(1); // raining
+            b.extend_from_slice(&500i32.to_le_bytes());
+            b.extend_from_slice(&0.5f32.to_le_bytes());
+        }
+        if version >= 54 {
+            for v in [221i32, 222, 223] {
+                b.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        if version >= 55 {
+            b.extend_from_slice(&[1, 2, 3]);
+        }
+        if version >= 60 {
+            b.extend_from_slice(&[4, 5, 6, 7, 8]);
+            b.extend_from_slice(&1234i32.to_le_bytes()); // cloudBGActive
+        }
+        if version >= 62 {
+            b.extend_from_slice(&150i16.to_le_bytes());
+            b.extend_from_slice(&0.4f32.to_le_bytes());
+        }
+        // 4 air tiles (2x2): active, the <=25 spare bool, wall, liquid, and the
+        // version-gated wire/slope/actuator/run bytes (`:3727-3875`).
+        for _ in 0..4 {
+            b.push(0); // active
+            if version <= 25 {
+                b.push(0);
+            }
+            b.push(0); // wall
+            b.push(0); // liquid
+            if version >= 33 {
+                b.push(0); // wire
+            }
+            if version >= 43 {
+                b.extend_from_slice(&[0, 0]); // wire2, wire3
+            }
+            if version >= 41 {
+                b.push(0); // halfBrick
+                if version >= 49 {
+                    b.push(0); // slope
+                }
+            }
+            if version >= 42 {
+                b.extend_from_slice(&[0, 0]); // actuator, inActive
+            }
+            if version >= 25 {
+                b.extend_from_slice(&0i16.to_le_bytes()); // run
+            }
+        }
+        b.extend_from_slice(&vec![0u8; 1000]); // 1000 chest slots, absent
+        b.extend_from_slice(&vec![0u8; 1000]); // 1000 sign slots, absent
+        b.push(0); // NPC list terminator
+        if (31..=83).contains(&version) {
+            let mut names = 9usize;
+            if version >= 35 {
+                names += 1;
+                if version >= 65 {
+                    names += 8;
+                    if version >= 79 {
+                        names += 1;
+                    }
+                }
+            }
+            for _ in 0..names {
+                b.extend_from_slice(&cs_string("")); // v31..83 NPC names
+            }
+        }
+        if version >= 7 {
+            b.push(1); // footer confirmation (`:4006-4017`)
+            b.extend_from_slice(&cs_string("OldWorld"));
+            b.extend_from_slice(&424242i32.to_le_bytes());
+        }
+        b
+    }
+
+    /// c3181 / a20-083 — `WorldFile.cs:727`:
+    /// `num2 > 87 ? LoadWorld_Version2 : LoadWorld_Version1_Old_BeforeRelease88`.
+    /// v87 is the boundary (old loader), v1 the earliest serial format. Both
+    /// parse through the ported legacy loader with the C# field order/gates;
+    /// version <= 0 stays UnknownError (pinned in
+    /// `rejects_old_versions_and_broken_reads`).
+    #[test]
+    fn old_before_release_88_worlds_dispatch_to_the_old_loader() {
+        let loaded = parse_with_sections(&old_world_fixture(87))
+            .expect("a v87 old-format world loads");
+        let w = &loaded.world;
+        assert_eq!(loaded.version, 87);
+        assert_eq!(w.name, "OldWorld");
+        assert_eq!(w.world_id, 424242);
+        assert_eq!(w.bounds, Some([-10, 100, -20, 80]));
+        assert_eq!((w.width, w.height), (2, 2));
+        assert_eq!(w.game_mode, 0, "v87 < 112: GameMode is classic");
+        assert_eq!(w.moon_type, 2);
+        assert_eq!(w.tree_x, [1, 2, 3]);
+        assert_eq!(w.tree_style, [4, 5, 6, 7]);
+        assert_eq!(w.cave_back_x, [11, 22, 33, 0]);
+        assert_eq!(w.cave_back_style, [1, 2, 3, 4]);
+        assert_eq!(w.ice_back_style, 1);
+        assert_eq!(w.jungle_back_style, 2);
+        assert_eq!(w.hell_back_style, 3);
+        assert_eq!((w.spawn_x, w.spawn_y), (10, 12));
+        assert_eq!(w.world_surface, 50.5);
+        assert_eq!(w.rock_layer, 100.25);
+        assert_eq!(w.time, 1234.5);
+        assert!(w.day_time);
+        assert_eq!(w.moon_phase, 3);
+        assert!(w.blood_moon);
+        assert!(!w.eclipse);
+        assert_eq!((w.dungeon_x, w.dungeon_y), (77, 88));
+        assert!(w.crimson);
+        assert!(w.downed_eoc && !w.downed_eow && w.downed_skeletron);
+        assert!(!w.downed_queen_bee);
+        assert!(
+            w.downed_mech_boss1
+                && !w.downed_mech_boss2
+                && w.downed_mech_boss3
+                && !w.downed_mech_boss_any
+        );
+        assert!(w.downed_plant_boss && !w.downed_golem);
+        assert!(w.saved_goblin && !w.saved_wizard && !w.saved_mech && w.saved_stylist);
+        assert!(w.downed_goblins && !w.downed_clown && w.downed_frost && !w.downed_pirates);
+        assert!(w.shadow_orb_smashed && !w.spawn_meteor);
+        assert_eq!(w.shadow_orb_count, 2);
+        assert_eq!(w.altars_smashed, 3);
+        assert!(w.hard_mode);
+        assert_eq!(
+            (w.invasion_delay, w.invasion_size, w.invasion_type),
+            (4, 60, 1)
+        );
+        assert_eq!(w.invasion_x, 99.5);
+        assert_eq!(
+            w.invasion_size_start, 80,
+            "FakeLoadInvasionStart: 80 + ceil((60-80)/40)*40"
+        );
+        assert!(w.raining);
+        assert_eq!(w.rain_time, 500);
+        assert_eq!(w.max_raining, 0.5);
+        assert_eq!(w.ore_tiers.cobalt, 221);
+        assert_eq!(w.ore_tiers.mythril, 222);
+        assert_eq!(w.ore_tiers.adamantite, 223);
+        assert_eq!(w.ore_tiers.copper, 7, "the classic quartet keeps the C# defaults");
+        assert_eq!(w.forest_bg_styles, [1, 1, 1, 1], "setBG(0) and setBG(10..12) share style");
+        assert_eq!(w.corrupt_bg_style, 2);
+        assert_eq!(w.jungle_bg_style, 3);
+        assert_eq!(w.snow_bg_style, 4);
+        assert_eq!(w.hallow_bg_style, 5);
+        assert_eq!(w.crimson_bg_style, 6);
+        assert_eq!(w.desert_bg_style, 7);
+        assert_eq!(w.ocean_bg_style, 8);
+        assert_eq!(w.cloud_bg_active, 1234);
+        assert_eq!(w.num_clouds, 150);
+        assert_eq!(w.wind_speed_target, 0.4);
+        assert!(w.tiles.iter().all(|t| !t.active()));
+        assert_eq!(w.frame_important.len(), crate::tiledata::TILE_COUNT);
+        assert!(w.seed_text.is_empty() && w.seed_text_known);
+        assert_eq!(w.unique_id, [0u8; 16], "a pre-181 old world has Guid.Empty");
+        assert_eq!(w.generator_version, 0);
+        assert!(loaded.sections.chests.is_empty());
+        assert!(loaded.sections.signs.is_empty());
+        assert!(loaded.sections.npcs.town.is_empty());
+
+        // v1: the earliest serial format (no game mode/moon/tree/cave styles/
+        // ore tiers/rain/eclipse/crimson gates, no footer). The deterministic
+        // genRand stand-ins fill the RNG-gated fields; the rest follows C#.
+        let loaded = parse_with_sections(&old_world_fixture(1))
+            .expect("a v1 old-format world loads");
+        let w = &loaded.world;
+        assert_eq!(loaded.version, 1);
+        assert_eq!(w.name, "OldWorld");
+        assert_eq!((w.width, w.height), (2, 2));
+        assert_eq!(w.game_mode, 0);
+        assert!(!w.crimson);
+        assert_eq!(w.ore_tiers.cobalt, 107);
+        assert_eq!(w.ore_tiers.mythril, 108);
+        assert_eq!(w.ore_tiers.adamantite, 111);
+        assert_eq!(w.ore_tiers.copper, 7);
+        assert_eq!((w.spawn_x, w.spawn_y), (10, 12));
+        assert_eq!(w.moon_phase, 3);
+        assert!(w.blood_moon);
+        assert!(w.tiles.iter().all(|t| !t.active()));
     }
 
     // --- DW-1.1: the split changed no behavior ------------------------------
@@ -4608,22 +5616,33 @@ mod tests {
 
     // --- S1-J-3: the C#-written golden fixture -------------------------------
     //
-    // `assets/test/golden.wld` is written by the REAL decompiled save path
-    // (`WorldFile.SetTempToOngoing` + `SaveWorld_Version2`, the eleven sections)
-    // through `tools/WldFixtureHarness` — a `dotnet` harness that extracts the
-    // verbatim method bodies from `decompiled/` and shims only the global
-    // statics (the S1-J-1 / S1-A-1 oracle pattern). The tile array is a small
-    // hand-built deterministic scene (no worldgen RNG); the only substitution in
-    // the extracted bodies is `DateTime.UtcNow` -> a pinned instant, because a
-    // reproducible fixture cannot carry the wall clock. See the harness README
-    // and ANALYSIS "The C#-written golden fixture (S1-J-3)".
+    // `assets/test/golden.wld` was written by the `tools/WldFixtureHarness`
+    // save path (`WorldFile.SetTempToOngoing` + `SaveWorld_Version2`), whose
+    // `Generated/*.cs` are a STALE 1.4.5.8-era extraction — not verbatim
+    // current `decompiled/` bodies (c3193 / a20-095): `Generated/WorldFileSave.cs`
+    // hardcodes `writer.Write(326);` and its flags tail omits `noSpidersSeed`,
+    // while `decompiled/Terraria/IO/WorldFile.cs:1191`/`:1228` write `329` and
+    // `:1446` writes `Main.noSpidersSeed`; `Program.cs:65` stamps
+    // `WorldGeneratorVersion = 1400159338497UL`, while decompiled `:607` writes
+    // `1413044240385uL`. `extract.ps1` only substitutes `DateTime.UtcNow`, so
+    // re-running it over the current `decompiled/` produces different
+    // `Generated/*.cs` and a different `golden.wld` (v329 + noSpidersSeed +
+    // generatorVersion 1413044240385). Refreshing the harness/fixture is a
+    // cross-file change outside this file's scope; until then these tests pin
+    // the port against that historical v326 artifact and their expectations
+    // record the 1.4.5.8-vs-1.4.6.2 skew explicitly instead of calling it
+    // "verbatim decompiled".
     //
-    // These tests pin the port against that real C# output: every section the
-    // port models re-writes byte-for-byte; the header/flags block's unowned
-    // fields are the documented divergences (not faked).
+    // The tile array is a small hand-built deterministic scene (no worldgen
+    // RNG); the only substitution in the old extracted bodies was
+    // `DateTime.UtcNow` -> a pinned instant, because a reproducible fixture
+    // cannot carry the wall clock.
 
-    /// The C#-written `.wld` fixture (`tools/WldFixtureHarness`, regen with
-    /// `dotnet run --project tools/WldFixtureHarness -- assets/test`).
+    /// The C#-written `.wld` fixture (`tools/WldFixtureHarness`). STALE v326
+    /// 1.4.5.8-era output (see the section comment): regen with
+    /// `dotnet run --project tools/WldFixtureHarness -- assets/test` AFTER the
+    /// harness's `Generated/*.cs`/`Program.cs` are refreshed from the current
+    /// `decompiled/` (c3193 follow-up).
     const GOLDEN_WLD: &[u8] = include_bytes!("../../../../assets/test/golden.wld");
 
     /// Load the fixture the way the app does (`app/mod.rs:3511-3522`): the
@@ -4665,6 +5684,10 @@ mod tests {
         // The world head (SaveWorldHeader) — the identity fields S1-J-2 owns.
         assert_eq!(w.name, "S1J3Golden");
         assert_eq!(w.seed, 12345);
+        // STALE-FIXTURE marker (c3193 / a20-095): the fixture is the
+        // 1.4.5.8-era Program.cs:65 value. 1.4.6.2's CreateMetadata
+        // (`WorldFile.cs:607`) writes `1413044240385uL`; a refreshed fixture
+        // must expect that value instead.
         assert_eq!(w.generator_version, 1400159338497);
         assert_eq!(w.world_id, 123456789);
         assert_eq!(
@@ -4756,7 +5779,8 @@ mod tests {
 
     #[test]
     fn s1_j_3_the_modeled_sections_rewrite_byte_identical_to_the_csharp() {
-        // The core S1-J-3 contract: the port reads the real C# file and re-writes
+        // The core S1-J-3 contract: the port reads the C#-written golden file
+        // (the stale v326 1.4.5.8-era harness output, c3193) and re-writes
         // every section it models byte-for-byte. Sections 2..10 (tiles, chests,
         // signs, NPCs, tile entities, plates, town rooms, bestiary, creative
         // powers) and the footer are byte-identical; the prologue's pointer table
@@ -4777,9 +5801,10 @@ mod tests {
         assert_eq!(ffooter, rfooter, "the footer must re-write byte-identical");
         // The prologue's framing (version, metadata, count, tile-count+bitmap)
         // matches; the version differs by design (the golden fixture is the
-        // 1.4.5.8-era v326 harness output, the port now writes 1.4.6.2's 329
-        // at `SaveFileFormatHeader:1191`), so it is masked along with the
-        // pointer table's backfilled offsets before the framing compare.
+        // stale 1.4.5.8-era v326 harness output — `Generated/WorldFileSave.cs`
+        // still hardcodes 326, c3193 — while the port writes 1.4.6.2's 329 at
+        // `SaveFileFormatHeader:1191`), so it is masked along with the pointer
+        // table's backfilled offsets before the framing compare.
         assert_eq!(&f[0][0..4], &326i32.to_le_bytes(), "golden fixture version");
         assert_eq!(&r[0][0..4], &FORMAT_VERSION.to_le_bytes(), "port version");
         let mut fp = f[0].to_vec();
@@ -4906,9 +5931,10 @@ mod tests {
         // The port writes v329 (`SaveFileFormatHeader:1191`), so its flags
         // block carries the `noSpidersSeed` byte between noLightningSeed and
         // the manifest (`SaveWorldFlags:1446`; read gated `>= 328` at
-        // `LoadWorldFlags:2537`). The golden fixture is the v326 harness
-        // output (`tools/WldFixtureHarness/Program.cs:359`) and has no such
-        // byte, so it is read on the rewritten side only.
+        // `LoadWorldFlags:2537`). The golden fixture is the stale v326 harness
+        // output (`tools/WldFixtureHarness/Generated/WorldFileSave.cs` still
+        // writes 326 and omits noSpidersSeed; `Program.cs:359`; c3193) and has
+        // no such byte, so it is read on the rewritten side only.
         assert!(
             !rr.boolean().unwrap(),
             "noSpidersSeed is false for the golden world"
@@ -6667,6 +7693,14 @@ mod tests {
             - 4 * world.extra_spawn_points.len();
         let d = 4 * world.party_celebrants.len();
         let tail_at = flags_at + prefix_len;
+        // c3197 / a20-100: anchor like the big block test — the owned world's
+        // two celebrants shift the tail by `d`. C# `WorldFile.cs:1423-1424`
+        // writes `unlockedPrincessSpawn` (base 2035+d) then
+        // `combatBookVolumeTwoWasUsed` (2036+d), then `peddlersSatchelWasUsed`
+        // (2037+d) and the slime run at 2038..2044+d (`:1425-1432`). The old
+        // `ptr1 - flags_tail(VER).len()` anchor landed 8 bytes late on
+        // `unlockedSlimeCopperSpawn` (2044+d), which the owned world also
+        // sets, so it passed by accident; keep the `+d` tail anchor.
         assert_eq!(
             buf[tail_at + 2036 + d], 1,
             "combatBookVolumeTwoWasUsed at tail 2036+d"
