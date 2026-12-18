@@ -1099,14 +1099,16 @@ pub const BANNER_DAMAGE_DEALT: f32 = 1.5;
 pub const BANNER_DAMAGE_RECEIVED: f32 = 0.75;
 
 /// `ItemID.Sets.BannerStrength`'s `BannerEffect.Reduced` (`BannerEffect(0.2f)`,
-/// `ItemID.cs:15,44,1301-1302`) sampled at the Classic difficulty: the ten DD2
+/// `ItemID.cs:15,44,1068-1070`) sampled at the Classic difficulty: the ten DD2
 /// banners (items 3837-3846) deal `1 + 0.2*0.5 = 1.1` and receive
 /// `(1 + 1/(0.2+1))/2 = 0.9166..` instead of the 1.5/0.75 default
-/// (`ItemID.cs:23-31`, the `BannerEffect(float)` ctor).
+/// (`ItemID.cs:23-31`, the `BannerEffect(float)` ctor: `float num = 1f /
+/// (strength + 1f); float output3 = (1f + num) / 2f;` evaluates in f32 to
+/// `0x3f6aaaaa`, so the const must be that exact bit pattern).
 pub const BANNER_DAMAGE_DEALT_DD2: f32 = 1.1;
-pub const BANNER_DAMAGE_RECEIVED_DD2: f32 = 0.916_666_7;
+pub const BANNER_DAMAGE_RECEIVED_DD2: f32 = 0.916_666_6;
 
-/// `ItemID.Sets.BannerStrength` (`ItemID.cs:1301-1302`) sampled at the Classic
+/// `ItemID.Sets.BannerStrength` (`ItemID.cs:1068-1070`) sampled at the Classic
 /// difficulty for a placed banner: the DD2 bands (banner 257-266 → items
 /// 3837-3846 via [`banner_to_item`]) carry `BannerEffect.Reduced`, every other
 /// banner the default `BannerEffect(1f)`. The Expert/Master `LinearCurve` arms
@@ -1483,6 +1485,25 @@ mod tests {
         // frameX 396, frameY 0 is the first real cell: num 22, num3 1 —
         // the first banner index of the `NPCtoBanner` space.
         assert_eq!(banner_num_from_frame(396, 0), Some(1));
+    }
+
+    /// c2965 — `BannerEffect(0.2f)` Classic `DamageReceived` (`ItemID.cs:28-30`):
+    /// `float num = 1f / (strength + 1f); float output3 = (1f + num) / 2f;`
+    /// evaluates in f32 to `0x3f6aaaaa` = 0.9166666269302368. The DD2 const
+    /// and the dynamic `banner_effect` arm must agree bit-for-bit (was one ULP
+    /// high at `0x3f6aaaab`).
+    #[test]
+    fn c2965_dd2_banner_classic_received_is_the_banner_effect_f32() {
+        assert_eq!(BANNER_DAMAGE_RECEIVED_DD2.to_bits(), 0x3f6a_aaaa);
+        assert_eq!(BANNER_DAMAGE_RECEIVED_DD2.to_bits(), 0.916_666_6f32.to_bits());
+        // Banner 258 -> item 3838 (`DD2BannerEffect`, `ItemID.cs:1068-1070`).
+        let (dealt, received) = banner_effect_classic(258);
+        assert_eq!(dealt.to_bits(), BANNER_DAMAGE_DEALT_DD2.to_bits());
+        assert_eq!(received.to_bits(), BANNER_DAMAGE_RECEIVED_DD2.to_bits());
+        assert_eq!(received.to_bits(), banner_effect(258, false).1.to_bits());
+        // A non-DD2 banner keeps the `BannerEffect(1f)` Classic pair.
+        let (dealt, received) = banner_effect_classic(69);
+        assert_eq!((dealt, received), (BANNER_DAMAGE_DEALT, BANNER_DAMAGE_RECEIVED));
     }
 
 }
