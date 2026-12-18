@@ -218,7 +218,7 @@ pub fn get_map_tile_color(t: MapTile, _i: i32, _j: i32) -> [u8; 3] {
     old
 }
 
-/// `MapHelper.CreateMapTile` (`MapHelper.cs:1900-1923`).
+/// `MapHelper.CreateMapTile` (`MapHelper.cs:1901-1924`).
 pub fn create_map_tile(
     world: &World,
     map: &[MapTile],
@@ -422,7 +422,7 @@ pub fn section_rect(world: &World, sx: i32, sy: i32) -> (i32, i32, i32, i32) {
     )
 }
 
-/// `WorldMap.UnlockMapSection` (`WorldMap.cs:109-133`): the 200x150 section
+/// `WorldMap.UnlockMapSection` (`WorldMap.cs:110-139`): the 200x150 section
 /// clamped into the world inset 40 — the `DebugOptions.unlockMap == 2`
 /// pretty walk or the full `UpdateLighting(255)` sweep. The debug-option
 /// read rides the caller.
@@ -461,7 +461,7 @@ pub fn unlock_map_section_with_scene(
     }
 }
 
-/// `WorldMap.UnlockMapTilePretty` (`WorldMap.cs:135-174`): the 11x11
+/// `WorldMap.UnlockMapTilePretty` (`WorldMap.cs:141-175`): the 11x11
 /// Manhattan falloff reveal — solid tiles and non-lava liquid cells skip,
 /// a wall multiplies the light 0.8 and underground 0.7.
 ///
@@ -524,35 +524,49 @@ pub fn unlock_map_tile_pretty_with_scene(
     }
 }
 
-/// `WorldMap.ClearEdges` (`WorldMap.cs:260-285`): the 40-tile world border
-/// bands clear after a map load (`:210`).
+/// `WorldMap.ClearEdges` (`WorldMap.cs:261-291`): the 40-tile world border
+/// bands clear after a map load (`:211`).
+///
+/// The C# walks the literal 0..40 bands (`:265`, `:272`, `:277`, `:284`) and
+/// indexes `_tiles[i, j]`, so a map narrower/shorter than the border throws
+/// `IndexOutOfRangeException`, caught by `WorldMap.Load` (`:218-231`). The
+/// bounds `assert!` in `clear` mirrors that throw instead of silently
+/// narrowing a band; where the C# inner loop is empty (e.g. `MaxHeight <= 80`
+/// for the left/right columns) the body never runs and neither side throws.
 pub fn clear_edges(map: &mut [MapTile], width: i32, height: i32) {
     let w = width as usize;
     let h = height as usize;
-    let clear = |map: &mut [MapTile], x: usize, y: usize| map[y * w + x].clear();
+    let clear = |map: &mut [MapTile], x: usize, y: usize| {
+        assert!(x < w && y < h, "clear_edges: ({x}, {y}) outside {w}x{h}");
+        map[y * w + x].clear();
+    };
+    // `:263-269`: the top 40 rows, every column.
     for i in 0..w {
-        for j in 0..40.min(h) {
+        for j in 0..40 {
             clear(map, i, j);
         }
-        if h > 40 {
-            for j in (h - 40)..h {
-                clear(map, i, j);
-            }
+    }
+    // `:270-276`: the bottom 40 rows, every column.
+    for k in 0..w {
+        for l in h.saturating_sub(40)..h {
+            clear(map, k, l);
         }
     }
-    if w > 40 {
-        for m in 0..40 {
-            for n in 40..h.saturating_sub(40) {
-                clear(map, m, n);
-            }
-            for n in 40..h.saturating_sub(40) {
-                clear(map, w - 40 + m, n);
-            }
+    // `:277-283`: the left 40 columns, rows 40..MaxHeight - 40.
+    for m in 0..40 {
+        for n in 40..h.saturating_sub(40) {
+            clear(map, m, n);
+        }
+    }
+    // `:284-290`: the right 40 columns, rows 40..MaxHeight - 40.
+    for num in w.saturating_sub(40)..w {
+        for num2 in 40..h.saturating_sub(40) {
+            clear(map, num, num2);
         }
     }
 }
 
-/// `LightingEngine.ExportToMiniMap` (`LightingEngine.cs:246-270`): sample the
+/// `LightingEngine.ExportToMiniMap` (`LightingEngine.cs:249-276`): sample the
 /// light map per tile with `light = min(255, max(r, g, b) * 255)` and reveal only
 /// the tiles whose pixels changed (Task 6 uploads exactly these). Tiles outside
 /// the computed light rect read `[0, 0, 0]` and stay dark. The rect is
@@ -574,7 +588,7 @@ pub fn reveal_rect(
 
 /// [`reveal_rect`] with `Main.SceneMetrics` — the live driver captures it
 /// into `MapHelper.sceneArea`/`sceneSnowiness` before `ExportToMiniMap`
-/// (`MapHelper.cs:1817-1821`, `LightingEngine.cs:252-256`).
+/// (`MapHelper.cs:1818-1822`, `LightingEngine.cs:253-261`).
 pub fn reveal_rect_with_scene(
     world: &World,
     map: &mut [MapTile],
@@ -589,7 +603,7 @@ pub fn reveal_rect_with_scene(
     for x in x0..x1 {
         for y in y0..y1 {
             let [r, g, b] = light.get(x, y);
-            // LightingEngine.cs:264: `(byte)Math.Min(255, (int)(max * 255f))`.
+            // LightingEngine.cs:270: `(byte)Math.Min(255, (int)(max * 255f))`.
             let l = ((r.max(g).max(b) * 255.0) as i32).clamp(0, 255) as u8;
             if update_map_lighting_with_scene(world, map, x, y, l, scene) {
                 changed.push((x, y));
@@ -683,7 +697,7 @@ mod tests {
         let expected =
             color_table().sky_position + (255.0 * (j as f64 / world.world_surface)) as u8 as u16;
         assert_eq!(mt.ty, expected);
-        // The surface branch sets newLight = 255 (MapHelper.cs:2036).
+        // The surface branch sets newLight = 255 (MapHelper.cs:2037).
         assert_eq!(mt.light, 255);
     }
 
@@ -693,21 +707,15 @@ mod tests {
         let map = blank_map(&world);
         let table = color_table();
 
+        // `MapHelper.cs:2070-2074`: scene=None and a blank map leave the snow
+        // byte b = 0, so the gradient is exactly dirtPosition / rockPosition.
         let dirt = create_map_tile(&world, &map, 5, 600, 255, 0);
-        assert!(
-            dirt.ty >= table.dirt_position && dirt.ty < table.dirt_position + 256,
-            "dirt ty {}",
-            dirt.ty
-        );
+        assert_eq!(dirt.ty, table.dirt_position);
 
         let rock = create_map_tile(&world, &map, 5, 1000, 255, 0);
-        assert!(
-            rock.ty >= table.rock_position && rock.ty < table.rock_position + 256,
-            "rock ty {}",
-            rock.ty
-        );
+        assert_eq!(rock.ty, table.rock_position);
 
-        // UnderworldLayer == height - 200 (Main.cs:2790), so j == 1900 >= 1800.
+        // UnderworldLayer == height - 200 (Main.cs:3000), so j == 1900 >= 1800.
         let hell = create_map_tile(&world, &map, 5, 1900, 255, 0);
         assert_eq!(hell.ty, table.hell_position);
     }
@@ -755,7 +763,7 @@ mod tests {
     #[test]
     fn map_color_uses_the_exact_paint_color_bytes() {
         // The C# `WorldGen.paintColor` builds a `Color` from these exact bytes
-        // (`WorldGen.cs:43921-44033`); `MapHelper.MapColor` multiplies them
+        // (`WorldGen.cs:44359-44472`); `MapHelper.MapColor` multiplies them
         // (`MapHelper.cs:1844-1871`). The byte table itself is pinned here and
         // `map_color` reads it directly — no float re-quantisation in between.
         let c = crate::tile_light::paint_color_bytes;
@@ -786,7 +794,7 @@ mod tests {
     use crate::lighting::{LightMap, LightParams};
 
     /// A 64x400 world whose whole column is below the surface (so
-    /// `create_map_tile` never forces light 255, `MapHelper.cs:1064`) but still
+    /// `create_map_tile` never forces light 255, `MapHelper.cs:2037`) but still
     /// above the underworld (`height - 200`). The width must exceed
     /// `2 * NON_VISIBLE_PADDING` (36) so the blur's horizontal sweeps span the
     /// interior — a 20-wide map only sweeps the two edge cells (S1-G-10's fixed
@@ -909,5 +917,57 @@ mod tests {
         // An empty (or inverted) window walks nothing.
         assert!(reveal_rect(&world, &mut map, &light, 5, 5, 5, 9).is_empty());
         assert!(reveal_rect(&world, &mut map, &light, 6, 5, 2, 9).is_empty());
+    }
+
+    // ---- ClearEdges (WorldMap.cs:261-291) ----
+
+    #[test]
+    fn clear_edges_clears_the_left_band_at_width_40() {
+        // `WorldMap.cs:277-283` clears columns 0..40 unconditionally; an
+        // earlier `w > 40` gate skipped that band on a 40-wide map.
+        let mut map = vec![MapTile::create(1, 255, 0); 40 * 100];
+        clear_edges(&mut map, 40, 100);
+        for y in 40..60 {
+            for x in 0..40 {
+                assert_eq!(map[y * 40 + x].light, 0, "({x},{y}) must clear");
+            }
+        }
+        assert_eq!(map[39 * 40 + 39].light, 0, "the top band `:265`");
+        assert_eq!(map[60 * 40].light, 0, "the bottom band `:272`");
+    }
+
+    #[test]
+    fn clear_edges_keeps_the_interior_and_clears_both_side_bands() {
+        // A 100x120 map: the right band (`:284-290`) starts at w - 40 = 60.
+        let mut map = vec![MapTile::create(1, 255, 0); 100 * 120];
+        clear_edges(&mut map, 100, 120);
+        // Left 40 columns (`:277-283`), rows 40..80.
+        assert_eq!(map[50 * 100].light, 0);
+        assert_eq!(map[50 * 100 + 39].light, 0);
+        // Right 40 columns (`:284-290`), rows 40..80.
+        assert_eq!(map[50 * 100 + 60].light, 0);
+        assert_eq!(map[50 * 100 + 99].light, 0);
+        // The 20-wide interior column stays.
+        assert_eq!(map[50 * 100 + 50].light, 255);
+    }
+
+    #[test]
+    #[should_panic(expected = "clear_edges:")]
+    fn clear_edges_panics_on_a_map_shorter_than_the_border() {
+        // C# `ClearEdges` indexes `_tiles[i, 39]` on a MaxHeight < 40 map and
+        // throws IndexOutOfRangeException (`WorldMap.cs:265`, caught by
+        // `WorldMap.Load` at `:218-231`); the port panics instead of silently
+        // skipping the band.
+        let mut map = vec![MapTile::default(); 20 * 20];
+        clear_edges(&mut map, 20, 20);
+    }
+
+    #[test]
+    #[should_panic(expected = "clear_edges:")]
+    fn clear_edges_panics_on_a_map_narrower_than_the_border() {
+        // C# `:277-283` indexes `_tiles[39, n]` on a MaxWidth < 40 map with
+        // MaxHeight > 80 and throws the same exception.
+        let mut map = vec![MapTile::default(); 20 * 100];
+        clear_edges(&mut map, 20, 100);
     }
 }
