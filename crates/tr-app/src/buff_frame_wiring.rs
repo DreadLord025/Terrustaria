@@ -1,5 +1,5 @@
 //! W4-f12 -- the `Player.UpdateBuffs` frame WIRING: one slot-ordered pass over
-//! the buff bar in the EXACT C# `else if` chain order (`Player.cs:9865-12045`),
+//! the buff bar in the EXACT C# `else if` chain order (`Player.cs:9930-12143`),
 //! driving the gathered wave modules + the canonical g27 orb module and
 //! folding their accumulators onto the live `Player` fields.
 //!
@@ -14,20 +14,20 @@
 //!   * `update_summon_buff_arms` owns the 29 summon keep-alives + the
 //!     110/150/348 cap rows + the 216 respawn;
 //!   * `update_accessory_buff_arms` owns the accessory/pet/imbue block
-//!     (`:10977-11405` + `:12013-12044`) incl. the pets 40/41/152/91/92/341.
+//!     (`:11052-11480` + `:12006-12053`) incl. the pets 40/41/152/91/92/341.
 //! This pass dispatches ONLY the genuinely-missing ids at their C# positions:
-//!   - `:9935-9946` Sugar Rush 192 / Brain buff 321 (d73 stragglers)
-//!   - `:10049-10317` the DEBUFF ids the inline match does NOT own (wave B)
-//!   - `:10328-10341` Mana Heat 396 (d73)
-//!   - `:10342-10461` the 18 orb ids (canonical g27)
-//!   - `:10462-10485` Ice Barrier 62 completion (d73 -- the inline endurance
+//!   - `:10010-10022` Sugar Rush 192 / Brain buff 321 (d73 stragglers)
+//!   - `:10132-10392` the DEBUFF ids the inline match does NOT own (wave B)
+//!   - `:10403-10416` Mana Heat 396 (d73)
+//!   - `:10417-10536` the 18 orb ids (canonical g27)
+//!   - `:10537-10560` Ice Barrier 62 completion (d73 -- the inline endurance
 //!     half is folded out of the wave-A match so it is not applied twice)
-//!   - `:11406-12012` the late-pet / status / hunger ids the inline match and
+//!   - `:11481-12068` the late-pet / status / hunger ids the inline match and
 //!     the accessory pass do NOT own (wave E), plus the wave-D misc ids wave E
 //!     does not own (the DoT flags 70/397/20/24/137/67/68/39/323/44/324; Wet
 //!     103 stays with `refresh_wet_state`, Tipsy 25's COMPLETE arm is
 //!     inline-owned — gap-1 keep-one, no second grant here).
-//! The frame head/tails (`:9857-9864`, `:12046-12067`) ride
+//! The frame head/tails (`:9932-9939`, `:12121-12142`) ride
 //! `buff_effects_frame.rs::run_buff_frame` around this pass.
 //!
 //! RNG census: this pass draws NOTHING -- the only draw in the wired blocks is
@@ -53,14 +53,14 @@ use tr_core::World;
 
 /// The per-tick inputs the wiring reads besides the `Player` itself.
 pub struct BuffFrameInputs<'a> {
-    /// `Main.dayTime` -- the Werewolf gate (`Player.cs:11895`).
+    /// `Main.dayTime` -- the Werewolf gate (`Player.cs:11970`).
     pub day_time: bool,
     /// `Main.dontStarveWorld` / `Main.remixWorld` -- the frame's seed gates.
     pub dont_starve: bool,
     pub remix: bool,
-    /// `WorldGen.SolidTile3` -- Shimmering's box scan (`:11811`).
+    /// `WorldGen.SolidTile3` -- Shimmering's box scan (`:11886`).
     pub solid3: &'a dyn Fn(i32, i32) -> bool,
-    /// `HeldItem.type` -- Tipsy's Ale branch (`:11925`).
+    /// `HeldItem.type` -- Tipsy's Ale branch (`:12000`).
     pub held_item_type: i32,
 }
 
@@ -103,13 +103,13 @@ const MISC_DISPATCH: &[i32] = &[
 
 /// The wave-B debuff ids this pass dispatches (the block minus the ids the
 /// inline match owns and the 110/150/348 cap rows the summon pass owns).
-/// W4-f12 sweep gap 2: Stoned 156 (`:10057-10060`) was in NO dispatch set --
+/// W4-f12 sweep gap 2: Stoned 156 (`:10132-10135`) was in NO dispatch set --
 /// the module's arm existed but never fired; it joins here (the flag feeds
 /// the `CCed`/control-lock readers through `Player.stoned`).
 /// 165 (Dryad's Ward) is NOT here: the inline match owns its defense/thorns
 /// halves and the equip pass owns its +6 regen (`accessory_life_regen`), so
 /// the debuff module's copy is not dispatched (no double grant); the sweep
-/// completes its missing `dryadWard` flag half INLINE (`:10307`).
+/// completes its missing `dryadWard` flag half INLINE (`:10382`).
 const DEBUFF_DISPATCH: &[i32] = &[
     36, 48, 58, 88, 93, 106, 108, 109, 111, 112, 113, 115, 116, 117, 119, 124,
     144, 156, 306, 366, 398, 399, 400,
@@ -134,13 +134,24 @@ pub fn update_buff_frame(
         lava_vision: p.lava_vision,
         lava_wet: p.lava_wet,
     };
-    // The frame HEAD (`Player.cs:9857-9864`), BEFORE the arm chain: the
-    // soulDrain 151 grant + the DontStarve 332 re-grant.
+    // The frame HEAD (`Player.cs:9932-9939`), BEFORE the arm chain: the
+    // soulDrain 151 grant (`:9932-9935`) + the DontStarve 332 re-grant
+    // (`:9936-9939`).
     let mut frame_e = FrameEffects::default();
     let soul_drain_granted = frame_ctx.soul_drain > 0;
     if soul_drain_granted {
-        p.buffs.add_buff(151, 2); // `:9859`
+        p.buffs.add_buff(151, 2); // `:9934`
     }
+    // c0509 — C# runs `UpdateStarvingState` (`:9936-9938`, body `:12228-12258`)
+    // BEFORE the loop's `:9946-9949` decrement, so its fed scan
+    // (`buffTime[i] > 0 && IsFedState[buffType[i]]`, `:12237`) reads the
+    // PRE-decrement timers. The live timer head (`buffs.rs::
+    // update_buffs_tick`) already ran earlier in the tick, so the slots reach
+    // this call one tick lower; the merged c0498 guard inside
+    // `buff_effects_frame::update_starving_state` recovers that pre-decrement
+    // liveness (`t >= 0` for the decrementable fed ids, `t > 0` for the
+    // TimeLeftDoesNotDecrease 334). Witness:
+    // `c0509_starving_head_reads_the_pre_decrement_fed_timer_through_the_wiring`.
     let starving_granted = if frame_ctx.dont_starve {
         update_starving_state(
             &mut p.buffs,
@@ -148,20 +159,20 @@ pub fn update_buff_frame(
             frame_ctx.dont_starve,
             frame_ctx.remix,
             true,
-        ) // `:9863`
+        ) // `:9938`
     } else {
         false
     };
-    // C# `:9865-9874`: the SAME `UpdateBuffs` runs the timer loop right after
+    // C# `:9940-9949`: the SAME `UpdateBuffs` runs the timer loop right after
     // this head, so the slots it just granted are decremented once on their
     // grant tick. The live timer head (`buffs.rs::update_buffs_tick`) already
     // ran earlier in the tick, so apply that owed tick to the head grants now.
     tick_new_head_grants(&mut p.buffs, soul_drain_granted, starving_granted);
 
-    // The live set flags (`beetleDefense`/`beetleOffense`/`setSolar`, armed
-    // by `UpdateArmorSets` before this scan, `Player.cs:16499-16532`,
-    // `:16366-16369`): the C# orb arms gate the orb counts/buffs on them
-    // (`:10366`/`:10401`/`:10433`).
+    // The live set flags (`beetleDefense`/`beetleOffense`/`setSolar`, set by
+    // the armor-set pass, `Player.cs:16405-16414` / `:16470` setSolar /
+    // `:16603` beetleDefense / `:16634` beetleOffense): the C# orb arms gate
+    // the orb counts/buffs on them (`:10441`/`:10476`/`:10508`).
     let orb_ctx = OrbContext {
         beetle_defense: p.beetle_defense,
         beetle_offense: p.beetle_offense,
@@ -177,8 +188,8 @@ pub fn update_buff_frame(
         ..Default::default()
     };
     let mut booster_e = BoosterEffects::default();
-    // `:10200` writes `statLifeMax2` inside the same slot pass; the Ice
-    // Barrier gate (`:10464`) reads the live value, so track the running cap
+    // `:10275` writes `statLifeMax2` inside the same slot pass; the Ice
+    // Barrier gate (`:10539`) reads the live value, so track the running cap
     // instead of the pre-loop snapshot.
     let mut live_stat_life_max2 = booster_ctx.stat_life_max2;
     // The ice frame pair persists across ticks -- seed it from the live fields.
@@ -205,10 +216,10 @@ pub fn update_buff_frame(
     let status_ctx = StatusEffectContext {
         owned_projectile_counts: &owned_counts,
         day_time: inputs.day_time,
-        // `wolfAcc` (`Player.cs:2346`): the Moon Charm / Moon Shell /
-        // Celestial Shell grant (`:15182-15189`/`:15134-15143`/`:15402-15411`,
+        // `wolfAcc` (`Player.cs:2330`): the Moon Charm / Moon Shell /
+        // Celestial Shell grant (`:15283-15290`/`:15235-15244`/`:15503-15512`,
         // W4-f12 gap 3). The equip pass arms it before this frame; the
-        // `:25605` clear runs at the merman-derivation tail AFTER the buff
+        // `:25786` clear runs at the merman-derivation tail AFTER the buff
         // scan, so the flag is live here (the Werewolf 28 gate reads it).
         wolf_acc: p.wolf_acc,
         merman: p.merman,
@@ -270,11 +281,11 @@ pub fn update_buff_frame(
     let mut j = 0usize;
     while j < MAX_BUFFS {
         let buff = p.buffs.buff_type[j];
-        // F4-6 — the C# `buffTime <= 0` skip (`:9867-9870`) runs BEFORE the
+        // F4-6 — the C# `buffTime <= 0` skip (`:9942-9945`) runs BEFORE the
         // decrement, so a buff that reached 0 this tick still runs its arm;
-        // the purge moved to `:25608`. Allow `time == 0` here.
+        // the purge moved to `:25791-25797`. Allow `time == 0` here.
         if buff <= 0 || p.buffs.buff_time[j] < 0 {
-            j += 1; // `:9867-9870`
+            j += 1; // `:9942-9945`
             continue;
         }
         let time = p.buffs.buff_time[j];
@@ -304,18 +315,18 @@ pub fn update_buff_frame(
 
         let mut next = j as i32 + 1;
         if is_orb_id(buff) {
-            // `:10342-10461` -- the canonical g27 orb module (keep-one).
+            // `:10417-10536` -- the canonical g27 orb module (keep-one).
             if let OrbArmResult::NextSlot(n) =
                 apply_orb_arm(&mut orb_e, &mut p.orb_scan, &mut p.buffs, &orb_ctx, j)
             {
                 next = n;
             }
         } else if matches!(buff, 192 | 321 | 396 | 62) {
-            // `:10464` reads the LIVE `statLifeMax2`: the Lifeforce arm
-            // (`:10199-10200`) may have raised it earlier in this same slot
+            // `:10539` reads the LIVE `statLifeMax2`: the Lifeforce arm
+            // (`:10275`) may have raised it earlier in this same slot
             // pass, so refresh the snapshot before the booster arm.
             booster_ctx.stat_life_max2 = live_stat_life_max2;
-            // `:9935-9946` / `:10328-10341` / `:10462-10485` -- d73 non-orb ids.
+            // `:10010-10022` / `:10403-10416` / `:10537-10560` -- d73 non-orb ids.
             if let BoosterArmResult::NextSlot(n) = apply_booster_effect_arm(
                 &mut booster_e,
                 &mut booster_s,
@@ -345,13 +356,13 @@ pub fn update_buff_frame(
             // `a08-be01-2`); 63 is no longer in `DEBUFF_DISPATCH`.
             p.move_speed += 1.0;
         } else if DEBUFF_DISPATCH.contains(&buff) {
-            // `:10049-10317` -- the wave-B debuff ids the inline match lacks.
+            // `:10132-10392` -- the wave-B debuff ids the inline match lacks.
             // 110/150/348 are NOT here: the live summon pass owns the cap rows
             // (`update_summon_buff_arms`), so the debuff module's copy is not
             // dispatched (no double grant).
             let before = debuff_e.stat_life_max2;
             if apply_debuff_effect_arm(&mut debuff_e, buff, time, &debuff_ctx) {
-                // `:10199-10200` writes the cap immediately (the debuff fold
+                // `:10275` writes the cap immediately (the debuff fold
                 // runs after the loop); carry the delta so a later Ice Barrier
                 // slot sees it, like the C# chain.
                 live_stat_life_max2 += debuff_e.stat_life_max2 - before;
@@ -382,9 +393,9 @@ pub fn update_buff_frame(
     fold_booster(p, &booster_e, &booster_s);
     fold_debuff(p, &debuff_e);
 
-    // The frame TAILS (`:12046-12067`), AFTER the arm chain: the per-tick
+    // The frame TAILS (`:12121-12142`), AFTER the arm chain: the per-tick
     // hunger ladder, the luckPotion diff, the lavaOpacity fade. The luck diff
-    // reads the POST-chain luckPotion (the `:10285-10302` arm may have set it).
+    // reads the POST-chain luckPotion (the `:10360-10377` arm may have set it).
     update_hunger_buffs_frame(&mut p.buffs, &mut frame_e, inputs.dont_starve, inputs.remix);
     let luck_ctx = FrameContext {
         luck_potion: p.luck_state.luck_potion,
@@ -394,8 +405,8 @@ pub fn update_buff_frame(
     lava_opacity_ladder(&frame_ctx, &mut p.frame_state);
     p.pending_frame_emotes.extend(frame_e.emotes.iter().copied());
     p.pending_hungry_sounds += frame_e.hungry_sounds;
-    // `:12049`'s `luckNeedsSync` latch (the inline Kite arm sets the same
-    // flag). Consumer chain: `Player::update_luck`'s tail (`:29288-29292`)
+    // `:12124`'s `luckNeedsSync` latch (the inline Kite arm at `:9999` sets
+    // the same flag). Consumer chain: `Player::update_luck`'s tail (`:29288-29292`)
     // reads it, clears it and folds it into `pending_luck_sync`; the 134
     // `UpdatePlayerLuckFactors` body (`net.rs:3545+`) is sent from that latch
     // by `app/netglue.rs` (the a14-g27b-1 sender) -- this file only raises it.
@@ -432,7 +443,7 @@ fn apply_status_slot(p: &mut Player, pool: &mut ProjectilePool, e: &StatusEffect
             p.pet_flags[usize::from(proj)] = true;
         }
     }
-    // The pet spawn requests (`:11417` etc.) -- only when the owned count is 0
+    // The pet spawn requests (`:11492` etc.) -- only when the owned count is 0
     // (the arm already gated). C# `NewProjectile` sets the projectile's
     // top-left from the passed position, so the position is the player's
     // CENTRE (`base.position + width/2, height/2`) -- not a centred sprite.
@@ -442,7 +453,7 @@ fn apply_status_slot(p: &mut Player, pool: &mut ProjectilePool, e: &StatusEffect
         // H2-7 — use the `SetDefaults` row when one exists (the 226 CrystalLeaf
         // needs its 22×42 box + aiStyle 42); the raw `spawn` left it 0×0.
         // `Projectile.NewProjectile` treats `X`/`Y` as the CENTRE and stores
-        // `position = (X - width/2, Y - height/2)` (`Projectile.cs:10876-10877`),
+        // `position = (X - width/2, Y - height/2)` (`Projectile.cs:10943-10944`),
         // so the half is subtracted here; `spawn*` take the top-left.
         if let Some(data) = crate::projectile::proj_data(proj) {
             pool.spawn_with_data(
@@ -459,7 +470,7 @@ fn apply_status_slot(p: &mut Player, pool: &mut ProjectilePool, e: &StatusEffect
         }
     }
     if e.crystal_leaf_dedupe {
-        // `:11663-11673`: kill every owned 226 beyond the first.
+        // `:11738-11748`: kill every owned 226 beyond the first.
         let mut seen = false;
         for i in 0..pool.slots().len() {
             let (active, owner, kind) = {
@@ -475,7 +486,7 @@ fn apply_status_slot(p: &mut Player, pool: &mut ProjectilePool, e: &StatusEffect
         }
     }
     if e.fall_start_set.is_some() {
-        // `:11788` Shimmering's `fallStart` reset. The C# writes `fallStart`
+        // `:11863` Shimmering's `fallStart` reset. The C# writes `fallStart`
         // ONLY; `reset_fall_damage` writes `fallStart2` too, so the second
         // field is restored around the call to keep that mechanic intact.
         let fall_start2 = p.fall_start2;
@@ -489,9 +500,9 @@ fn apply_status_slot(p: &mut Player, pool: &mut ProjectilePool, e: &StatusEffect
     p.frozen |= e.frozen;
     p.headcovered |= e.headcovered;
     p.bleed |= e.bleed;
-    // `:11831-11834` — buff 164 (`vortexDebuff`) sets the `Player.vortexDebuff`
-    // field, cleared by `ResetEffects` (`:18738`) and read by the wet statics
-    // rebase's gravity pin (`:24433`).
+    // `:11906-11909` — buff 164 (`vortexDebuff`) sets the `Player.vortexDebuff`
+    // field, cleared by `ResetEffects` (`:18839`) and read by the wet statics
+    // rebase's gravity pin (`:24612-24615`).
     p.vortex_debuff |= e.vortex_debuff;
     p.wind_pushed |= e.wind_pushed;
     p.withered_armor |= e.withered_armor;
@@ -548,7 +559,7 @@ fn apply_misc_slot(p: &mut Player, _pool: &mut ProjectilePool, e: &MiscEffects, 
     if let Some(t) = e.buff_time_set {
         p.buffs.buff_time[j] = t;
     }
-    // The DoT / status flags (`:11707-11783`).
+    // The DoT / status flags (`:11782-11858`).
     p.venom |= e.venom;
     p.chlorophyte_spore |= e.chlorophyte_spore;
     p.poisoned |= e.poisoned;
@@ -579,12 +590,13 @@ fn fold_orb(p: &mut Player, e: &OrbEffects) {
     // F4-5 — the nebula tier bridge: the g27 writer stores the tiers on
     // `orb_scan` (zeroed in `ResetEffects`); the `Player` fields the regen /
     // mana consumers read are the ASSIGN copies the C# scan writes
-    // (`Player.cs:10446-10456`). The `0.15 * level` damage add is `e` above.
+    // (`Player.cs:10519-10536`, helper `:12145-12155`). The `0.15 * level`
+    // damage add is `e` above.
     p.nebula_level_mana = p.orb_scan.nebula_level_mana;
     p.nebula_level_life = p.orb_scan.nebula_level_life;
     p.nebula_level_damage = p.orb_scan.nebula_level_damage;
-    // The scan's `beetleOrbs`/`solarShields` ASSIGNs (`Player.cs:10365`,
-    // `:10400`, `:10430`) — the `Player` fields the armor-set machines and
+    // The scan's `beetleOrbs`/`solarShields` ASSIGNs (`Player.cs:10440`,
+    // `:10475`, `:10505`) — the `Player` fields the armor-set machines and
     // `Hurt`/`ConsumeSolarFlare` read.
     p.beetle_orbs = p.orb_scan.beetle_orbs;
     p.solar_shields = p.orb_scan.solar_shields;
@@ -712,7 +724,7 @@ mod tests {
     fn w4_f12_orb_ids_route_to_the_canonical_module() {
         // The 18 orb ids are dispatched to `apply_orb_arm` (keep-one): with
         // the set flags false (the armor-set lane unported) the arms zero +
-        // delete exactly like the C# without the set (`:10366-10371`).
+        // delete exactly like the C# without the set (`:10441-10446`).
         let mut p = player();
         let mut pool = ProjectilePool::default();
         p.buffs.add_buff(95, 5);
@@ -768,7 +780,7 @@ mod tests {
     /// arms, so the merge hunk is PUBLISHED, not applied (the Player field
     /// exists only on their tree). This witness pins the hunk's premise:
     /// `OrbScanState.nebula_level_mana` is ASSIGN-shaped — the per-tick
-    /// reset + `nebula_buffs`'s `:12072` derivation mean a buff-less frame
+    /// reset + `nebula_buffs`'s `:12148` derivation mean a buff-less frame
     /// leaves 0 (a `p.nebula_level_mana = p.orb_scan.nebula_level_mana`
     /// bridge can never carry a stale tier), and ONE dispatch steps the
     /// time-2 edge exactly once.
@@ -781,7 +793,7 @@ mod tests {
         run(&mut p, &mut pool);
         assert_eq!(p.orb_scan.nebula_level_mana, 1, "the ONE step-down");
         assert_eq!(p.buffs.buff_type[0], 176, "tier 1 after the step");
-        assert_eq!(p.buffs.buff_time[0], 480, "re-armed once (:12077)");
+        assert_eq!(p.buffs.buff_time[0], 480, "re-armed once (:12153)");
         // The next tick: the head reset (player.rs `orb_scan.reset_effects`)
         // + no buff in the bar -> the assign-derivation leaves 0.
         p.buffs.del_buff(0);
@@ -802,7 +814,7 @@ mod tests {
     /// after the `beetle_buff |=` line (their RT1 both-forms note; the
     /// three field reads evaluate before the `&mut p` call — borrow-clean).
     /// This witness pins the scan-side premise on THIS tree: all three
-    /// tiers are ASSIGN-derived (`:12072`), the time-2 edge steps ONCE per
+    /// tiers are ASSIGN-derived (`:12148`), the time-2 edge steps ONCE per
     /// family, and the head reset + buff-less frame leaves all three 0 (a
     /// stale tier cannot cross the bridge).
     #[test]
@@ -824,10 +836,10 @@ mod tests {
         assert_eq!(p.buffs.buff_type[1], 173);
         assert_eq!(p.buffs.buff_type[2], 179);
         for j in 0..3 {
-            assert_eq!(p.buffs.buff_time[j], 480, "re-armed once (:12077)");
+            assert_eq!(p.buffs.buff_time[j], 480, "re-armed once (:12153)");
         }
         // The regen feed the bridge rides beside: the Life tier-1 add is
-        // +6 (`:10451`), folded onto `buff_life_regen` — the extra_regen
+        // +6 (`:10526`), folded onto `buff_life_regen` — the extra_regen
         // sum (player.rs:11492) carries it to the LIFTED regen read.
         assert_eq!(p.buff_life_regen, 6, "the Life regen add lands once");
         // The next tick: head reset + empty bar -> all three scan tiers 0
@@ -844,7 +856,7 @@ mod tests {
 
     #[test]
     fn w4_f12_nebula_life_steps_down_and_adds_regen() {
-        // `:10448-10452` + `:12070-12079`: tier 2 at time 2 steps to tier 1,
+        // `:10523-10527` + `:12145-12155`: tier 2 at time 2 steps to tier 1,
         // re-arms at 480, +6 regen (the canonical module's arm core).
         let mut p = player();
         let mut pool = ProjectilePool::default();
@@ -861,7 +873,7 @@ mod tests {
 
     #[test]
     fn w4_f12_sugar_rush_pick_and_move() {
-        // `:9935-9939`: pickSpeed -= 0.2 (the positive-bonus convention +0.2),
+        // `:10010-10014`: pickSpeed -= 0.2 (the positive-bonus convention +0.2),
         // moveSpeed += 0.2.
         let mut p = player();
         let mut pool = ProjectilePool::default();
@@ -874,7 +886,7 @@ mod tests {
 
     #[test]
     fn w4_f12_brain_buff_crits_and_minion_damage() {
-        // `:9940-9947`: +10 melee/ranged/magic crit, minionDamage += 0.1.
+        // `:10015-10022`: +10 melee/ranged/magic crit, minionDamage += 0.1.
         let mut p = player();
         let mut pool = ProjectilePool::default();
         let base_minion = p.minion_damage;
@@ -888,7 +900,7 @@ mod tests {
 
     #[test]
     fn w4_f12_mana_heat_decays_the_bonus() {
-        // `:10328-10341`: bonus 0.2, duration 120, time 60 -> manaHeat += 0.1.
+        // `:10403-10416`: bonus 0.2, duration 120, time 60 -> manaHeat += 0.1.
         let mut p = player();
         let mut pool = ProjectilePool::default();
         p.latest_mana_potion_damage_bonus = 0.2;
@@ -901,7 +913,7 @@ mod tests {
 
     #[test]
     fn w4_f12_ice_barrier_whole_arm_below_half_life() {
-        // `:10462-10485`: at/below half life the flag + endurance +0.25 + the
+        // `:10537-10560`: at/below half life the flag + endurance +0.25 + the
         // frame advance; the inline endurance half is folded out (keep-one).
         let mut p = player();
         let mut pool = ProjectilePool::default();
@@ -916,7 +928,7 @@ mod tests {
 
     #[test]
     fn w4_f12_ice_barrier_above_half_life_deletes_and_rescans() {
-        // `:10482-10483`: above half life DelBuff(j); j-- (the slot rescans).
+        // `:10557-10558`: above half life DelBuff(j); j-- (the slot rescans).
         let mut p = player();
         let mut pool = ProjectilePool::default();
         p.stat_life_max2 = p.max_hp; // the ResetEffects rebase (the direct call skips it)
@@ -929,15 +941,16 @@ mod tests {
 
     /// W4-f12 closeout item 2 — the buff-ANIMATION census (research/
     /// W4-f12-closeout.md): `Main.buffFrame`/`buffFrameCounter` DO NOT EXIST
-    /// in the C# — the :43300 region (`DrawBuffIcon` :43315) draws the FULL
-    /// `Buff_<id>` sheet, all 400 icons static. The ONE buff-driven frame
-    /// animation is the Ice Barrier BODY overlay (62): `:10469-10478` steps
+    /// in the C# — `Main.DrawBuffIcon` (`Main.cs:44452`) draws the FULL
+    /// `Buff_<id>` sheet (`:44460`), all 400 icons static. The ONE buff-driven
+    /// frame animation is the Ice Barrier BODY overlay (62): `:10544-10553` steps
     /// the counter every tick, the frame advances on tick 3 (counter++
     /// BEFORE the >2 check), 12 frames wrap; the pair PERSISTS across ticks
     /// (no ResetEffects clear — only the `iceBarrier` flag resets) and the
     /// arm pauses above half life (the delete arm never touches the pair).
-    /// Consumer: `PlayerDrawLayers.DrawPlayer_35_IceBarrier` :3918-3923
-    /// (`sourceRect.Y = height/12 * iceBarrierFrame`) — the player-draw
+    /// Consumer: `PlayerDrawLayers.DrawPlayer_35_IceBarrier`
+    /// (`PlayerDrawLayers.cs:4040-4049`, `new Rectangle(0, num *
+    /// drawPlayer.iceBarrierFrame, ...)` at `:4046`) — the player-draw
     /// layer, unported (recorded remainder). This witness pins the sim
     /// half across wiring frames.
     #[test]
@@ -952,7 +965,7 @@ mod tests {
         for _ in 0..36 {
             run(&mut p, &mut pool);
         }
-        assert_eq!(p.ice_barrier_frame, 0, "12 frames wrap (:10474-10477)");
+        assert_eq!(p.ice_barrier_frame, 0, "12 frames wrap (:10547-10552)");
         assert_eq!(p.ice_barrier_frame_counter, 0);
         // Tick 37: the pair persisted (seeded from the live fields) — the
         // counter resumes at 1, NOT reset by the frame head.
@@ -974,7 +987,7 @@ mod tests {
     /// tips (research/W4-f12-closeout.md): f50 (ff56e6e51) adds an INLINE
     /// Panic-63 `move_speed += 1.0` reader in `player.rs`' effect match
     /// while OUR wiring dispatches 63 through DEBUFF_DISPATCH
-    /// (`buff_effects.rs:149`, the same `:10130-10133` write). Merged as-is
+    /// (`buff_effects.rs:149`, the same `:10205-10208` write). Merged as-is
     /// that is +2 moveSpeed per tick — a NEW dup-grant, the sweep's 321
     /// pattern recurring. Keep-one ruling: the wiring's SLOT arm is canonical
     /// (this witness pins the single +1); f50's inline copy folds out at
@@ -991,7 +1004,7 @@ mod tests {
         run(&mut p, &mut pool);
         assert!(
             (p.move_speed - (base + 1.0)).abs() < 1e-6,
-            "ONE +1 (:10130-10133) — an inline twin would make it +2"
+            "ONE +1 (:10205-10208) — an inline twin would make it +2"
         );
         assert!(!DEBUFF_DISPATCH.contains(&63), "the slot arm owns the read");
         assert!(!INLINE_OWNED.contains(&63), "not inline-owned on this tree");
@@ -999,7 +1012,7 @@ mod tests {
 
     /// Drain `a08-be01-2` — Panic (63) is added at its slot, BEFORE the
     /// Sunflower (146) multiplier when it holds an earlier slot:
-    /// `(m + 1 + 0.1) * 1.1` (`Player.cs:10207`, then `:11000-11003`), not
+    /// `(m + 1 + 0.1) * 1.1` (`Player.cs:10207`, then `:11076-11077`), not
     /// the deferred fold's `(m + 0.1) * 1.1 + 1`.
     #[test]
     fn a08_be01_2_panic_add_precedes_the_sunflower_multiply_in_slot_order() {
@@ -1061,7 +1074,7 @@ mod tests {
 
     #[test]
     fn w4_f12_lifeforce_raises_stat_life_max2() {
-        // `:10197-10201`: statLifeMax2 += statLifeMax / 5 / 20 * 20.
+        // `:10272-10276`: statLifeMax2 += statLifeMax / 5 / 20 * 20.
         let mut p = player();
         let mut pool = ProjectilePool::default();
         let base = p.stat_life_max2;
@@ -1073,7 +1086,7 @@ mod tests {
 
     #[test]
     fn w4_f12_rage_adds_crit_to_three_classes() {
-        // `:10206-10211`: +10 melee/ranged/magic crit (NOT minion).
+        // `:10281-10286`: +10 melee/ranged/magic crit (NOT minion).
         let mut p = player();
         let mut pool = ProjectilePool::default();
         p.buffs.add_buff(115, 600);
@@ -1083,7 +1096,7 @@ mod tests {
         assert_eq!(p.magic_crit, 4 + 10);
     }
 
-    /// W4-f12 sweep gap 2 — Stoned (156, `:10057-10060`) joins
+    /// W4-f12 sweep gap 2 — Stoned (156, `:10132-10135`) joins
     /// DEBUFF_DISPATCH: the module's arm existed but no dispatch set carried
     /// the id, so `Player.stoned` never armed (the `CCed` readers only saw
     /// the raw slot). One grant: the inline match has no 156 arm.
@@ -1101,7 +1114,7 @@ mod tests {
 
     #[test]
     fn w4_f12_hungry_subtracts_the_fed_block() {
-        // `:11979-11993`: Hungry (333) subtracts the fed-tier stat block.
+        // `:12054-12068`: Hungry (333) subtracts the fed-tier stat block.
         let mut p = player();
         let mut pool = ProjectilePool::default();
         p.buffs.add_buff(333, 600);
@@ -1113,7 +1126,7 @@ mod tests {
 
     #[test]
     fn w4_f12_werewolf_day_deletes_and_rescans() {
-        // `:11893-11910`: dayTime -> the buff dies AND the slot rescans.
+        // `:11968-11985`: dayTime -> the buff dies AND the slot rescans.
         let mut p = player();
         let mut pool = ProjectilePool::default();
         p.buffs.add_buff(28, 60);
@@ -1124,7 +1137,7 @@ mod tests {
 
     #[test]
     fn w4_f12_late_pet_pins_and_spawns() {
-        // `:11406-11419`: Black Cat (84) pins 18000, sets the flag, spawns 319
+        // `:11481-11494`: Black Cat (84) pins 18000, sets the flag, spawns 319
         // when the owned count is 0.
         let mut p = player();
         let mut pool = ProjectilePool::default();
@@ -1140,7 +1153,7 @@ mod tests {
 
     #[test]
     fn w4_f12_dot_flags_arm() {
-        // `:11707-11783`: the DoT flag arms set the C# bools.
+        // `:11782-11858`: the DoT flag arms set the C# bools.
         let mut p = player();
         let mut pool = ProjectilePool::default();
         p.buffs.add_buff(20, 600); // Poisoned
@@ -1154,7 +1167,7 @@ mod tests {
 
     #[test]
     fn w4_f12_dont_starve_grants_well_fed() {
-        // `:9861-9864` + `:12152-12182`: the DontStarve head re-grants 332.
+        // `:9936-9939` + `:12228-12258`: the DontStarve head re-grants 332.
         let mut p = player();
         let mut pool = ProjectilePool::default();
         let w = world();
@@ -1163,6 +1176,52 @@ mod tests {
         update_buff_frame(&mut p, &mut pool, &w, &inp);
         assert!(p.buffs.find_buff_index(332).is_some(), "the 332 re-grant");
         assert!(p.pending_frame_emotes.contains(&146), "the starving emote");
+    }
+
+    /// c0509 — `UpdateStarvingState` (`Player.cs:9936-9939`, scan
+    /// `:12235-12242`) runs at the `UpdateBuffs` HEAD, BEFORE the loop's
+    /// `:9946-9949` timer decrement, so `buffTime[i] > 0` (`:12237`) reads the
+    /// PRE-decrement timers. The live wiring ticks the timer head earlier in
+    /// the tick, so a fed-state slot at timer 1 arrives here at 0; the merged
+    /// c0498 guard inside `buff_effects_frame::update_starving_state` recovers
+    /// the pre-decrement liveness, so 332 and emote 146 are NOT granted one
+    /// tick early.
+    #[test]
+    fn c0509_starving_head_reads_the_pre_decrement_fed_timer_through_the_wiring() {
+        let mut p = player();
+        let mut pool = ProjectilePool::default();
+        let w = world();
+        let mut inp = inputs();
+        inp.dont_starve = true;
+        p.buffs.add_buff(26, 1); // Well Fed, one tick left before the head
+        p.buffs.update_buffs_tick(); // the live timer head (`:9946-9949`): 1 -> 0
+        update_buff_frame(&mut p, &mut pool, &w, &inp);
+        assert!(
+            p.buffs.find_buff_index(332).is_none(),
+            "pre-decrement timer 1 > 0 blocks the :12237 re-grant"
+        );
+        assert!(
+            p.pending_frame_emotes.is_empty(),
+            "no early emote 146 (:12255)"
+        );
+        // The end-of-update purge (`Player.cs:25791-25797`) removes the
+        // expired slot; on the next tick the head is truly fed-less and grants
+        // 332 (18000) + emote 146, then the grant is ticked once (`:9948`).
+        let i = p
+            .buffs
+            .find_buff_slot_including_expired(26)
+            .expect("the expired slot stays until the purge");
+        p.buffs.del_buff(i);
+        update_buff_frame(&mut p, &mut pool, &w, &inp);
+        let j = p.buffs.find_buff_index(332).expect("the 332 re-grant");
+        assert_eq!(
+            p.buffs.buff_time[j], 17_999,
+            "18000 - 1 on the grant tick (:9948)"
+        );
+        assert!(
+            p.pending_frame_emotes.contains(&146),
+            "the starving emote (:12255)"
+        );
     }
 
     #[test]
