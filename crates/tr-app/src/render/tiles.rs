@@ -2692,6 +2692,20 @@ pub(crate) fn draw_tiles(
                     tile.kind,
                     tile.frame_x,
                 ) {
+                    // F557 c2141: C# `Draw` skips `DrawSingleTile` for EVERY
+                    // 519 cell (`TileDrawing.cs:687-692` `continue`) and
+                    // registers the MultiTileGrass special only at a base cell
+                    // (`frameX / 18 <= 4`); `DrawMultiTileGrass` draws the
+                    // climbed stem (`:8983-8987` `ClimbCatTail`; a zero height
+                    // makes the `:9144` loop draw nothing). The port draws each
+                    // cell inline, so it skips every 519 cell with no registered
+                    // base / zero climb — including the `_rand.Next(4)` roll
+                    // (no object, no roll).
+                    if tile.kind == 519
+                        && !crate::render::multi_tile_grass::cattail_should_draw(world, tx, ty)
+                    {
+                        continue;
+                    }
                     // W4-g84: the MultiTileGrass 2×2 / 3×2 family does not draw
                     // through `DrawSingleTile` — C# registers the object's
                     // top-left as a MultiTileGrass special
@@ -2777,17 +2791,15 @@ pub(crate) fn draw_tiles(
                     // `DrawAnimatedTile_AdjustForVisionChangers` (`:8976`) +
                     // `DrawTiles_GetLightOverride` (`:8977`) chain, gated by
                     // `canDoDust = _rand.Next(4) == 0` (`:8974`), and applies
-                    // NO `GetFinalLight` actuation ghost. The port draws this
-                    // pass inline in the row-major cell loop, so it reuses the
-                    // cell's already-computed post-vision / post-override
-                    // bytes (`override_bytes`) instead of re-running the chain;
-                    // the extra `Next(4)` gate and its dust are a recorded
-                    // deviation (ANALYSIS "The J1 wire-up").
-                    let bulb_l = [
-                        override_bytes[0] as f32 / 255.0,
-                        override_bytes[1] as f32 / 255.0,
-                        override_bytes[2] as f32 / 255.0,
-                    ];
+                    // NO `GetFinalLight` actuation ghost (F537 c2243 follow-up:
+                    // the bulb family shares the sunflower's chain, so it takes
+                    // the pre-final override bytes, never the ghosted
+                    // `override_bytes`). The port draws this pass inline in the
+                    // row-major cell loop, so it reuses the cell's already
+                    // computed pre-final bytes (`raw_light_bytes`) instead of
+                    // re-running the chain; the extra `Next(4)` gate and its
+                    // dust are a recorded deviation (ANALYSIS "The J1 wire-up").
+                    let bulb_l = tile_light_floats(raw_light_bytes);
                     let tint = style.shade(bulb_l, tx, ty, anim_time);
                     // `DrawNature(vector + (0, vector3.Y), …, tileLight,
                     // windCycle * num * num3, origin, …)` (`:9024`) — the
@@ -2831,9 +2843,11 @@ pub(crate) fn draw_tiles(
                     // special pass runs its own vision-changer chain (`:9487`)
                     // + `DrawTiles_GetLightOverride` (`:9488`), gated by
                     // `canDoDust = _rand.Next(4) == 0` (`:9485`), and applies
-                    // no actuation ghost. The port's inline special draw
-                    // reuses the cell's post-vision / post-override bytes
-                    // (`override_bytes`); the extra `Next(4)` gate and dust are
+                    // no `GetFinalLight` actuation ghost (F537 c2243 follow-up:
+                    // the same pre-final chain as the sunflower/bulb arms, so
+                    // never the ghosted `override_bytes`). The port's inline
+                    // special draw reuses the cell's pre-final bytes
+                    // (`raw_light_bytes`); the extra `Next(4)` gate and dust are
                     // a recorded deviation (ANALYSIS "The J1 wire-up").
                     // DrawMultiTileVines' `_rand.Next(4)` (`:9485`).
                     let _ = leaf_rng.next(4);
@@ -2864,11 +2878,7 @@ pub(crate) fn draw_tiles(
                     if !anchor_ok {
                         continue;
                     }
-                    let vine_l = [
-                        override_bytes[0] as f32 / 255.0,
-                        override_bytes[1] as f32 / 255.0,
-                        override_bytes[2] as f32 / 255.0,
-                    ];
+                    let vine_l = tile_light_floats(raw_light_bytes);
                     let tint = style.shade(vine_l, tx, ty, anim_time);
                     // J7-8: the shared flame seed (`:9457`, latch at
                     // `:9793-9798`) is the first VISIBLE cell with a non-zero
@@ -3044,11 +3054,15 @@ pub(crate) fn draw_tiles(
                             push_slope(r, pos, tf.uv, l, style, tx, ty, anim_time, tile.slope(), color_override);
                     }
                 } else if let Some(join) = half_brick_join(world, tile, tx, ty) {
-                    // The half-brick neighbour joins (`TileDrawing.cs:1586-1629`):
+                    // The half-brick neighbour joins (`TileDrawing.cs:1586-1647`):
                     // a full solid block beside half bricks rebuilds its top
-                    // strip from the sheet's join columns (126/90/144/148/156).
+                    // strip from the sheet's join columns (126/90/144/148/156),
+                    // every quad carrying `drawData.finalColor` — so the
+                    // 160/692 disco (and 129 fixed) `color_override` threads
+                    // through like `push_lit`/`push_slope` (c2252).
                     stats.quads += push_half_brick_join(
                         r, lookups, atlas, tile, &dd, pos, l, style, tx, ty, anim_time, &join,
+                        color_override,
                     );
                 } else if tile.half_brick() {
                     // `TileDrawing.cs:1635-1645`: a half brick over an open,
@@ -4124,11 +4138,16 @@ fn wall_anim_frame(wall: u16, ticks: i32, x: i32, y: i32) -> i32 {
         225 => simple(5, 2),
         // `:121-126`: the disco walls use their counter plus the cell offsets.
         242 | 243 => ((t + x * 11 + y * 27).rem_euclid(160)) / 20,
-        // `:144`'s replay ladder; `counter` wraps past 180 (`:19819-19822`),
-        // so the period is 181 ticks and `c = 181` falls into the frame-0
-        // tail (61 frame-0 ticks including the `c/5 == 0` head).
+        // `:144`'s replay ladder (`Main.cs:19735-19822`): the counter is
+        // incremented BEFORE the checks, so the k-th update tests
+        // `counter(k) = ((k - 1) mod 181) + 1` (the reset `> 5 * (16 + 10*2)`
+        // at `:19819-19822` keeps c = 181 in the frame-0 tail, then the next
+        // update restarts at c = 1). `1 + (t - 1).rem_euclid(181)` yields
+        // c = 181 (frame 0) at t = 0, c = 1 at t = 1, c = 5 (frame 2) at
+        // t = 5; 61 of the 181 ticks are frame 0 (c = 1..4 via the `c/5 == 0`
+        // head, and 125..181 via the `_ => 0` tail).
         144 => {
-            let c = 1 + t.rem_euclid(181);
+            let c = 1 + (t - 1).rem_euclid(181);
             match c / 5 {
                 0 => 0,
                 1 => 2,
@@ -5247,9 +5266,11 @@ fn half_brick_join_rects(
     rects
 }
 
-/// Push the half-brick join rects: all draws carry `finalColor` (the shaded
-/// light with `light_scale`/`src_alpha`), the painted `drawTexture` and
-/// `tileSpriteEffect`. Returns the quad count.
+/// Push the half-brick join rects: all draws carry `drawData.finalColor`
+/// (`TileDrawing.cs:1610`, `:1616`, `:1625-1630`, `:1640-1645`) — the 160/692
+/// disco / 129 fixed `final_override` verbatim when set, else the shaded light
+/// with `light_scale`/`src_alpha` — the painted `drawTexture` and
+/// `tileSpriteEffect`. Returns the quad count (c2252).
 #[allow(clippy::too_many_arguments)]
 fn push_half_brick_join(
     r: &mut SpriteRenderer,
@@ -5264,13 +5285,22 @@ fn push_half_brick_join(
     ty: i32,
     time: f32,
     join: &HalfBrickJoin,
+    final_override: Option<[f32; 4]>,
 ) -> u32 {
     let Some(a) = atlas else {
         return 0;
     };
-    let c = style.shade(light, tx, ty, time);
-    let k = dd.light_scale;
-    let color = [c[0] * k, c[1] * k, c[2] * k, dd.src_alpha];
+    // `drawData.finalColor` override (160/692 `TileDrawing.cs:1090-1100`,
+    // 129 `:1101-1103`): the C# draws the colour verbatim, no light scale or
+    // shard alpha (the `push_lit` / `push_slope` pattern).
+    let color = match final_override {
+        Some(c) => c,
+        None => {
+            let c = style.shade(light, tx, ty, time);
+            let k = dd.light_scale;
+            [c[0] * k, c[1] * k, c[2] * k, dd.src_alpha]
+        }
+    };
     let paint = tile.paint();
     let mut quads = 0u32;
     for (dx, dy, sx, sy, w, h) in half_brick_join_rects(tile, dd, join) {
@@ -5587,15 +5617,17 @@ fn push_sliced(
     quads
 }
 
-/// XNA's `SpriteBatch` blends premultiplied (`TileBatch.Begin` passes a null
-/// blend state → `BlendState.AlphaBlend`, `TileBatch.cs:217`): with a tint
-/// alpha of 0 the flame colour is added to the destination in full
-/// (`out.rgb = tex.rgb * tint + dst`). The renderer's single alpha blend
-/// cannot express `src = One`, so alpha-zero tints are pushed with alpha 1 —
-/// on the flame art's opaque texels the two blend equations agree exactly,
-/// and the transparent texels are discarded in both. The partial-alpha tints
-/// (the furniture/jar colours with `a > 0`) keep their alpha, which dims the
-/// flame slightly against vanilla's full add.
+/// XNA's `SpriteBatch`/`TileBatch` blends premultiplied (`TileBatch.Begin`
+/// passes a null blend state → `BlendState.AlphaBlend`: rgb source factor
+/// `One`, destination factor `OneMinusSrcAlpha`). The renderer's sprite
+/// pipeline uses the same factors (`sprite.rs` `BlendMode::AlphaBlend`;
+/// `sprite.wgsl` returns straight-alpha texels without premultiplying rgb),
+/// so the flame tints are pushed with the alpha they carry (`g.color` /
+/// `q.color`, `tr_core::flame::col` keeps `a / 255`): an alpha-zero tint
+/// (`Color(200, 200, 200, 0)`) is a pure rgb add, and a partial-alpha tint
+/// blends `tex.rgb * tint + dst * (1 - a)` like XNA's `color * intensity`
+/// (`TileDrawing.cs:2707-2847`) — not dimmed, no alpha lift to 1 needed
+/// (`tile_glow.rs` module doc).
 #[inline]
 /// `DrawSingleTile_Flames` (`TileDrawing.cs:2684-3491`): the tile-flame
 /// spread (`Main.tileFlame` types — torches, candles, chandeliers...) and the
@@ -5955,8 +5987,8 @@ mod tests {
     /// `DrawMultiTileGrass` roster order (`TileDrawing.cs:8947-8951`, 27
     /// first `:8943-8946`, 236/238/702 next). The transform rides the sunflower counter
     /// (`_sunflowerWindCounter`, `:9109`) and the cell's post-vision /
-    /// post-`DrawTiles_GetLightOverride` light (`override_bytes`, `:9166-9168`,
-    /// pre-actuation-ghost), never the ghosted `l`. The follow-up
+    /// post-`DrawTiles_GetLightOverride` light (`raw_light_bytes`,
+    /// `:9166-9168`, pre-`GetFinalLight`), never the ghosted `l`. The follow-up
     /// folds the Life Fruit siblings 236/702 into the same arm (the shared
     /// `236/238/702` registration `:611-618` and size arm `:8947-8951`).
     #[test]
@@ -5986,9 +6018,9 @@ mod tests {
             "the pass rides _sunflowerWindCounter (:9109)"
         );
         assert!(
-            arm.contains("override_bytes")
+            arm.contains("let bulb_l = tile_light_floats(raw_light_bytes);")
                 && !arm.contains("let bulb_l = if tile.fullbright_block()"),
-            "the special pass reuses the cell's post-vision/post-override light (J1)"
+            "the special pass reuses the cell's pre-final override light (J1, c2243)"
         );
         assert!(
             arm.contains("push_sprite_origin_rot_paint"),
@@ -6013,7 +6045,7 @@ mod tests {
     /// `DrawMultiTileGrass` (`:427`) — a real bucket split the port does not
     /// have; recorded deviation). The arm rides the sunflower counter
     /// (`:9436`), the cell's post-vision / post-override light
-    /// (`override_bytes`, `:9685-9687`, pre-ghost), and skips the inline
+    /// (`raw_light_bytes`, `:9686-9688`, pre-`GetFinalLight`), and skips the inline
     /// `draw_tile_flames` (the bucket draws its own flame tail, `:9793-9804`).
     #[test]
     fn w4_g84_the_vine_arm_draws_before_the_generic_raised_arm() {
@@ -6059,9 +6091,9 @@ mod tests {
             "the pass rides _sunflowerWindCounter (:9436)"
         );
         assert!(
-            arm.contains("override_bytes")
+            arm.contains("let vine_l = tile_light_floats(raw_light_bytes);")
                 && !arm.contains("let vine_l = if tile.fullbright_block()"),
-            "the special pass reuses the cell's post-vision/post-override light (J1, :9685-9687)"
+            "the special pass reuses the cell's pre-final override light (J1, :9686-9688)"
         );
         // The inline flame overlay is gated off for the bucket (no double-draw).
         let flame_gate = body
@@ -8394,5 +8426,138 @@ mod audit3_fix_tests {
         assert!(body.contains("advance_sun_circle(&mut scratch.sun_circle);"));
         assert!(body.contains("scratch.sun_circle,"));
         assert!(!body.contains("params.time_for_visuals * 0.01"));
+    }
+}
+
+#[cfg(test)]
+mod f576_audit3_tests {
+    use super::*;
+
+    /// c2249 — `Main.DoUpdate_AnimateWalls` (`Main.cs:19735-19822`) increments
+    /// `wallFrameCounter[144]` BEFORE the ladder, so the k-th update tests
+    /// `counter(k) = ((k - 1) mod 181) + 1` (the reset past 180 at `:19819-19822`
+    /// leaves c = 181 on frame 0 and restarts at c = 1 next update). The old
+    /// `1 + t % 181` was one tick ahead at the ladder boundaries (t = 4 gave
+    /// frame 2 instead of 0). `1 + (t - 1).rem_euclid(181)` maps t = 0 to
+    /// c = 181 (frame 0).
+    #[test]
+    fn c2249_wall_144_frame_counter_keeps_csharp_tick_phase() {
+        assert_eq!(wall_anim_frame(144, 0, 0, 0), 0, "before the first update c = 0 -> 0");
+        assert_eq!(wall_anim_frame(144, 1, 0, 0), 0, "c = 1 < 5 -> 0");
+        assert_eq!(wall_anim_frame(144, 4, 0, 0), 0, "c = 4 < 5 -> 0");
+        assert_eq!(wall_anim_frame(144, 5, 0, 0), 2, "c = 5 < 10 -> 2");
+        assert_eq!(wall_anim_frame(144, 9, 0, 0), 2);
+        assert_eq!(wall_anim_frame(144, 10, 0, 0), 3);
+        assert_eq!(wall_anim_frame(144, 34, 0, 0), 7);
+        assert_eq!(wall_anim_frame(144, 35, 0, 0), 8);
+        assert_eq!(wall_anim_frame(144, 89, 0, 0), 8);
+        assert_eq!(wall_anim_frame(144, 90, 0, 0), 7);
+        assert_eq!(wall_anim_frame(144, 124, 0, 0), 1);
+        assert_eq!(wall_anim_frame(144, 125, 0, 0), 0);
+        assert_eq!(wall_anim_frame(144, 181, 0, 0), 0, "c = 181 -> frame 0, then reset");
+        assert_eq!(wall_anim_frame(144, 182, 0, 0), 0, "restart c = 1");
+        assert_eq!(wall_anim_frame(144, 186, 0, 0), 2, "c = 5 again");
+        for t in 0..181 {
+            assert_eq!(
+                wall_anim_frame(144, t + 181, 0, 0),
+                wall_anim_frame(144, t, 0, 0),
+                "181-tick period at t {t}"
+            );
+        }
+    }
+
+    /// c2252 — the half-brick join arm draws `drawData.finalColor` on every
+    /// quad (`TileDrawing.cs:1610`, `:1616`, `:1625-1630`, `:1640-1645`), so
+    /// the 160/692 disco override (`:1090-1100`) and the 129 fixed colour
+    /// (`:1101-1103`) reach it verbatim via `color_override` (the
+    /// `push_lit` / `push_slope` pattern).
+    #[test]
+    fn c2252_half_brick_join_consumes_the_final_color_override() {
+        let raw = include_str!("tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
+        let body = &body[..body.find("#[cfg(test)]").unwrap()];
+        let call = body.find("push_half_brick_join(").expect("half-brick join call");
+        let call = &body[call..call + body[call..].find(");").unwrap()];
+        assert!(call.contains("color_override,"), "caller threads color_override");
+        let f = &src[src.find("fn push_half_brick_join(").unwrap()..];
+        let f = &f[..f.find("fn sliced_light(").unwrap()];
+        assert!(f.contains("final_override: Option<[f32; 4]>,"));
+        let ov = f.find("Some(c) => c").expect("override arm");
+        let shade = f.find("style.shade").expect("shade arm");
+        assert!(ov < shade, "override replaces the shaded light");
+    }
+
+    /// c2254 — the flame tints are pushed with the alpha they carry
+    /// (`g.color` / `q.color`, `tr_core::flame::col` keeps `a / 255`);
+    /// `sprite.rs`'s `BlendMode::AlphaBlend` and `sprite.wgsl` implement
+    /// XNA's premultiplied `(One, OneMinusSrcAlpha)`, so a = 0 is a pure rgb
+    /// add and partial alpha is not dimmed. The old "alpha 1 lift" / "dims
+    /// the flame" doc claims are gone.
+    #[test]
+    fn c2254_flame_tints_keep_their_alpha_without_lift() {
+        let raw = include_str!("tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        assert!(!src.contains("pushed with alpha 1"), "stale alpha-lift claim");
+        assert!(!src.contains("dims the flame"), "stale dim claim");
+        let f = &src[src.find("fn draw_tile_flames(").unwrap()..];
+        let f = &f[..f.find("#[cfg(test)]").unwrap()];
+        assert!(f.contains("g.color,"), "glow quads push the flame colour as-is");
+        assert!(f.contains("q.color,"), "flame quads push the flame colour as-is");
+        assert!(src.contains("BlendMode::AlphaBlend"));
+    }
+
+    /// F557 c2141 — `Draw` `continue`s every 519 cell (`TileDrawing.cs:687-692`)
+    /// and registers a MultiTileGrass special only at a base cell
+    /// (`frameX / 18 <= 4`); `DrawMultiTileGrass` draws the climbed stem
+    /// (`:8983-8987` `ClimbCatTail`; sizeY = 0 -> the `:9144` loop is empty).
+    /// The inline 519 arm must gate on `cattail_should_draw` before its
+    /// `_rand.Next(4)` roll and push.
+    #[test]
+    fn f557_c2141_cattail_arm_gates_on_cattail_should_draw() {
+        let raw = include_str!("tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
+        let body = &body[..body.find("#[cfg(test)]").unwrap()];
+        let arm = body
+            .find("236 | 238 | 702 | 485 | 490 | 652")
+            .expect("MultiTileGrass family arm");
+        let arm = &body[arm
+            ..arm + body[arm..].find("} else if crate::render::multi_tile_vines").unwrap()];
+        let gate = arm.find("if tile.kind == 519").expect("519 gate");
+        let gate_end = gate + arm[gate..].find("continue;").expect("gate continue");
+        assert!(arm[gate..gate_end].contains("cattail_should_draw(world, tx, ty)"));
+        let roll = arm.find("let _ = leaf_rng.next(4);").expect("roll");
+        let sway = arm.find("cattail_sway(").expect("sway");
+        assert!(gate < roll && gate < sway, "gate precedes the roll and push");
+    }
+
+    /// F537 c2243 follow-up — the bulb / MultiTileGrass family and the
+    /// MultiTileVine arms share the sunflower's `Lighting.GetColor` -> vision
+    /// changers -> `DrawTiles_GetLightOverride` chain with NO `GetFinalLight`
+    /// (`TileDrawing.cs:9166-9168`, `:9686-9688`), so they tint from the
+    /// pre-final override bytes (`raw_light_bytes`), never the ghosted
+    /// `override_bytes`.
+    #[test]
+    fn f537_c2243_bulb_and_vine_arms_use_pre_final_override_light() {
+        let raw = include_str!("tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
+        let body = &body[..body.find("#[cfg(test)]").unwrap()];
+        let grass = body
+            .find("236 | 238 | 702 | 485 | 490 | 652")
+            .expect("MultiTileGrass family arm");
+        let grass = &body[grass
+            ..grass + body[grass..].find("} else if crate::render::multi_tile_vines").unwrap()];
+        assert!(
+            grass.contains("let bulb_l = tile_light_floats(raw_light_bytes);"),
+            "bulb arm uses the pre-final override bytes (TileDrawing.cs:9166-9168)"
+        );
+        assert!(!grass.contains("override_bytes["), "no ghosted final bytes");
+        assert!(
+            body.contains("let vine_l = tile_light_floats(raw_light_bytes);"),
+            "vine arm uses the pre-final override bytes (TileDrawing.cs:9686-9688)"
+        );
+        assert!(!body.contains("override_bytes[0] as f32 / 255.0"));
     }
 }
