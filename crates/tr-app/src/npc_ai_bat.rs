@@ -238,7 +238,10 @@ pub fn attempt_find_teleport_spot(
             }
             let mut ok = true;
             // `:18960-18970` — the dungeon-wall gate for 32/281-286/693
-            // (else the lava check on the tile ABOVE the floor).
+            // (else the lava check on the tile ABOVE the floor: C#'s
+            // `Tile.lava()` tests ONLY the liquid-kind bits
+            // `(bTileHeader & 0x60) == 32` (`Tile.cs:345-348`), never the
+            // liquid amount — a drained lava tile still reads true).
             if dungeon_wall_gated(kind)
                 && !world
                     .tile(x, i - 1)
@@ -247,9 +250,10 @@ pub fn attempt_find_teleport_spot(
                 if !skeletron_alive {
                     ok = false;
                 }
-            } else if world.tile(x, i - 1).is_some_and(|t| {
-                t.liquid > 0 && t.liquid_kind() == tr_core::tile::LiquidKind::Lava
-            }) {
+            } else if world
+                .tile(x, i - 1)
+                .is_some_and(|t| t.liquid_kind() == tr_core::tile::LiquidKind::Lava)
+            {
                 ok = false;
             }
             // `:18971-18974` — the gate/solid rejection CONTINUES the scan
@@ -1825,6 +1829,51 @@ mod tests {
         assert!(spot2.is_some(), "AnyNPCs(35) opens the gate");
     }
 
+    /// `Tile.cs:345-348` — `Tile.lava()` is `(bTileHeader & 0x60) == 32`:
+    /// the liquid-kind bits ONLY, never the amount. The teleport-spot gate
+    /// (`NPC.cs:19015` `else if (Main.tile[num5, i - 1].lava())`) rejects
+    /// a drained lava tile (`liquid = 0`, kind bits kept — the drain paths
+    /// `Liquid.cs:165`/`:1255` clear only the amount).
+    #[test]
+    fn the_teleport_spot_lava_gate_reads_the_kind_bits_only() {
+        let mut w = ground_air();
+        let p = player_at(10.0 * 16.0, 116.0 * 16.0);
+        let tp = TelefragPlayer::from_player(&p);
+        // The control: the flat ground at row 120 offers a spot.
+        let mut rng = UnifiedRandom::new(7);
+        let spot = attempt_find_teleport_spot(
+            &w,
+            &mut rng,
+            NpcKind::Tim,
+            (40.0 * 16.0, 110.0 * 16.0),
+            (100, 121),
+            1,
+            &tp,
+            false,
+        );
+        let (_, sy) = spot.expect("flat ground offers a spot");
+        assert_eq!(sy, 120);
+        // Drained lava across the radius-1 box: `liquid = 0` but the lava
+        // kind bits survive, and C#'s `lava()` still fires.
+        for x in 98..=102 {
+            let t = w.tile_mut(x, 119).expect("in bounds");
+            t.liquid = 0;
+            t.set_liquid_kind(tr_core::tile::LiquidKind::Lava);
+        }
+        let mut rng2 = UnifiedRandom::new(7);
+        let spot2 = attempt_find_teleport_spot(
+            &w,
+            &mut rng2,
+            NpcKind::Tim,
+            (40.0 * 16.0, 110.0 * 16.0),
+            (100, 121),
+            1,
+            &tp,
+            false,
+        );
+        assert!(spot2.is_none(), "drained lava still rejects (Tile.lava())");
+    }
+
     /// `NPC.cs:55835-55841` — the firing rect: the target centre ±(960,600)
     /// deflated 50 → ±(910,550); the boundary points truncate first.
     #[test]
@@ -1907,9 +1956,10 @@ mod tests {
     }
 
     /// W4-d52 — one `NewDust` default block on an empty pool under the
-    /// 50 % band (`Dust.cs:153-193`): the two position rolls, the
-    /// velocity pair, the frame `Next(3)`, the scale roll; the type-6
-    /// tweak adds one `Next(-10,6)` (`Dust.cs:214-220`), 27/172 none.
+    /// 50 % band (`Dust.cs:153-199`): the two position rolls, the
+    /// velocity pair, the frame `Next(3)`, the scale roll. The per-type
+    /// tweak (`Dust.cs:221-226`) adds one `Next(-10,6)` for the listed
+    /// kinds (`6`, `269`, ...); 27/172/106 none.
     fn burst_block(r: &mut UnifiedRandom, dust_type: i32, box_w: i32, box_h: i32) {
         r.next_max(box_w.max(5) - 4);
         r.next_max(box_h.max(5) - 4);
@@ -1917,7 +1967,13 @@ mod tests {
         r.next_range(-20, 21);
         r.next_max(3);
         r.next_range(-20, 21);
-        if dust_type == 6 {
+        // `Dust.cs:221-226` — the full type list (mirrors the ported
+        // `DustPool::new_dust` tweak chain).
+        if matches!(
+            dust_type,
+            228 | 279 | 269 | 135 | 6 | 242 | 75 | 169 | 29 | 59..=65 | 158
+                | 293..=298 | 302 | 307 | 310
+        ) {
             r.next_range(-10, 6);
         }
     }
@@ -1992,6 +2048,51 @@ mod tests {
                     assert!(d.no_gravity);
                 }
             }
+        }
+    }
+
+    /// W4-d52 — the `burst_block` oracle must match the live `DustPool`'s
+    /// default block for every kind the port can pass; `Dust.cs:221-226`
+    /// lists type 269 (the 693's teleport dust, `NPC.cs:20954`) alongside
+    /// type 6 for the `Next(-10,6)` tweak.
+    #[test]
+    fn w4_d52_burst_block_matches_new_dust_for_the_tweak_list() {
+        let w = ground_air();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: glam::Vec2::ZERO,
+            screen_size: glam::Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        let pos = glam::Vec2::new(40.0 * 16.0, 110.0 * 16.0);
+        for (ty, bw, bh) in [
+            (27, 30, 40),
+            (6, 30, 40),
+            (106, 30, 40),
+            (172, 30, 40),
+            (269, 44, 56),
+        ] {
+            let mut rng = UnifiedRandom::new(52);
+            let mut probe = UnifiedRandom::new(52);
+            let mut dust = tr_core::particles::DustPool::new();
+            dust.new_dust(
+                &mut rng,
+                &ctx,
+                &w,
+                pos,
+                bw,
+                bh,
+                ty,
+                0.0,
+                0.0,
+                100,
+                tr_core::particles::Color::default(),
+                1.5,
+            );
+            burst_block(&mut probe, ty, bw, bh);
+            assert_eq!(rng, probe, "type {ty} oracle parity");
         }
     }
 
@@ -2306,11 +2407,22 @@ mod tests {
         let mut n = Npc::new(NpcKind::RuneWizard, 96.0 * 16.0, 120.0 * 16.0 - 40.0, 1, 0.0);
         n.hp = n.max_hp;
         n.ai[0] = 10.0;
-        n.alpha = 100; // below 255: 1 iteration
+        n.alpha = 100; // below 255: 1 iteration (the ramp ++ lands 101)
+        let (bw, bh) = n.size();
+        let (bw, bh) = (bw as i32, bh as i32);
         let mut rng = UnifiedRandom::new(7);
         ai_style_8_step_draws(&mut n, &w, &p, &mut rng);
+        assert_eq!(n.alpha, 101, "the :20844-20854 ramp");
         let mut mirror = UnifiedRandom::new(7);
-        let _ = mirror.next_max(255); // 1 iteration
+        // The single gate iteration at alpha 101: `Next(255) > 154` runs
+        // the type-106 NewDust internals + the two Next(30) scales + the
+        // Next(6) bump (`NPC.cs:21404-21420`).
+        if mirror.next_max(255) as i32 > 255 - 101 {
+            burst_block(&mut mirror, 106, bw, bh);
+            let _ = mirror.next_max(30);
+            let _ = mirror.next_max(30);
+            let _ = mirror.next_max(6);
+        }
         assert_eq!(rng, mirror, "1 Next(255) below alpha 255");
         // At alpha 255: 2 iterations.
         let mut n2 = Npc::new(NpcKind::RuneWizard, 96.0 * 16.0, 120.0 * 16.0 - 40.0, 1, 0.0);
