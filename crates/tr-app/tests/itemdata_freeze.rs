@@ -28,10 +28,14 @@ use std::path::PathBuf;
 // `ItemDef` rows — every field the freeze exists to protect — are byte-identical
 // to the previous pin; the only fingerprinted delta is the `#[cfg(test)]` module
 // the generator emits into this file: `emit_test_module` dropped the no-op
-// `if id != 4010 {` wrapper (the loop already `continue`s on 4010) and stopped
-// freezing 6160/6170/6171 as `TurnToAir` rows (they have real `SetDefaults`
-// cases — `decompiled/Terraria/Item.cs:39719`, `:39786`, `:39794` — that the
-// generator does not yet emit; `registry.rs`'s `ITEM_CORRECTIONS` supplies them).
+// `if id != 4010 {` wrapper (the loop already `continue`s on 4010) and dropped
+// the exception that left 6160/6170/6171 out of the deprecated-sweep loop.
+// The frozen zero rows for 6160/6170/6171 are the canonical C# 1.4.6.2 rows:
+// `ItemID.Sets.Deprecated` (`ItemID.cs:1098`) lists 6171/6160/6170, and the
+// `Item.SetDefaults` epilogue calls `TurnToAir()` (`Item.cs:41112-41115`) ->
+// `SetDefaults(0)` (`Item.cs:42076-42082`), which overwrites the
+// `Item.cs:39719-39722` / `:39786-39789` / `:39794-39798` switch arms. The
+// port's old `ITEM_CORRECTIONS` overrides were removed in F054 for that reason.
 // Old value 0xaa04_bf6c_d667_2126 was verified to be the exact FNV1A64 of the
 // pre-change file, so this is a template-only re-pin, not a data drift.
 //
@@ -94,6 +98,29 @@ fn the_generated_item_table_is_frozen() {
         text.contains("pub static NAMES: [&str; 6196] = ["),
         "the NAMES array declaration is gone"
     );
+
+    // c2939: 6160/6170/6171 are in `ItemID.Sets.Deprecated` (`ItemID.cs:1098`),
+    // so `SetDefaults`'s epilogue `TurnToAir()` (`Item.cs:41112-41115`) ->
+    // `SetDefaults(0)` (`Item.cs:42076-42082`) makes them the id-0 air row.
+    // The freeze pins that canonical shape explicitly (the `Item.cs:39719-39722`,
+    // `:39786-39789`, `:39794-39798` switch arms are dead: the epilogue
+    // overwrites every one of them).
+    let air_row = |id: u16| -> String {
+        let needle = format!("ItemDef {{ id: {id},");
+        text.lines()
+            .map(str::trim)
+            .find(|l| l.starts_with(&needle))
+            .unwrap_or_else(|| panic!("no `ItemDef` row for id {id}"))
+            .replace(&needle, "ItemDef { id: 0,")
+    };
+    let air = air_row(0);
+    for id in [6160u16, 6170, 6171] {
+        assert_eq!(
+            air_row(id),
+            air,
+            "deprecated id {id} must be the SetDefaults(0) air row (ItemID.cs:1098)"
+        );
+    }
 
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in blob.as_bytes() {

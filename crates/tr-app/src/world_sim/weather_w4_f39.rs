@@ -202,26 +202,44 @@ fn w4_f39_a_rain_ending_this_tick_does_not_open_the_slime_roll() {
 fn w4_f39_the_slime_rain_flag_gates_the_rain_start_arms() {
     // `Main.cs:64890`: `!Main.slimeRain` gates the start arms — while the
     // event is up, no rain can start (and the slime roll is closed too).
-    // A fire-seeded Rain stream would start rain on a dry tick; with the
-    // slime flag up the same seed draws NOTHING from the Rain stream.
-    let fire = (1..2_000_000u64)
-        .find(|&s| {
-            let mut r = (s ^ 0x2545_F491_4F6C_DD1D).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-            r = r.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = r;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            (z ^ (z >> 31)) % 496_800 == 0
-        })
-        .expect("a fire seed exists");
+    // The arms draw `rand.Next((int)(num2 * 5.75))` from `Main.rand` under
+    // `SwapRandom("UpdateTime")` (`Main.cs:66749`) — the `UpdateTime` stream,
+    // NOT Rain's private splitmix (`Rain::with_forced` only seeds the drops'
+    // stream), so seed `UpdateTime` with a fire seed whose FIRST arm draw is
+    // 0. With the slime flag up the tick must consume no arm draw; the same
+    // seed starts rain when the flag is down (the control below).
     let mut app = ready_app();
-    app.rain = Rain::with_forced(fire, None, false);
+    let day_rate = weather_day_rate(&app);
+    let num2 = 86400 / if day_rate == 0 { 1 } else { day_rate };
+    let arm_bound = ((num2 as f64) * 5.75) as i32;
+    let fire = (1..2_000_000i32)
+        .find(|&s| UnifiedRandom::new(s).next_max(arm_bound) == 0)
+        .expect("a fire seed exists");
+    *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(fire);
+    app.rain = Rain::with_forced(0, None, false);
     app.world.slime_rain = true;
     app.world.slime_rain_time = 30000.0;
-    let rain_state = app.rain.rng_state_for_test();
     update_world_tick(&mut app, STEP);
     assert!(!app.rain.is_raining(), "the slime flag gated the start arms");
-    assert_eq!(app.rain.rng_state_for_test(), rain_state, "no start-arm draw was consumed");
+    // The only `UpdateTime` draws are the `Sandstorm.UpdateTime` baseline
+    // (`Main.cs:66803`) and the travel + homeless rolls (`:66864`, `:66896`) —
+    // the fire seed's first arm draw was never reached.
+    let mut twin = UnifiedRandom::new(fire);
+    twin_sandstorm(&app, &mut twin);
+    let _travel = twin.next_max(27000 * 4);
+    let _homeless = twin.next_max(27000);
+    assert_eq!(
+        *app.rngs.stream(crate::app::RngKey::UpdateTime),
+        twin,
+        "the slime flag suppressed the 5.75 start-arm draw"
+    );
+    // Control: the same fire seed with the slime flag down fires the arm and
+    // starts rain (a removed gate would flip the assertions above).
+    let mut open = ready_app();
+    *open.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(fire);
+    open.rain = Rain::with_forced(0, None, false);
+    update_world_tick(&mut open, STEP);
+    assert!(open.rain.is_raining(), "the fire seed's arm hit starts rain");
 }
 
 #[test]
@@ -241,24 +259,30 @@ fn w4_f39_lanterns_up_stops_the_rain_and_gates_the_arms() {
     assert_eq!(app.rain.rain_time_for_test(), 0, "StopRain pins rainTime (`:64648`)");
     assert_eq!(app.rain.rng_state_for_test(), rain_state, "the stop arm draws nothing");
     // The next-night flag alone (lanterns NOT up) gates the start arms:
-    // the same fire seed that would start rain stays dry.
-    let fire = (1..2_000_000u64)
-        .find(|&s| {
-            let mut r = (s ^ 0x2545_F491_4F6C_DD1D).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-            r = r.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = r;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            (z ^ (z >> 31)) % 496_800 == 0
-        })
-        .expect("a fire seed exists");
+    // the same `UpdateTime` fire seed that starts rain stays dry here.
     let mut app = ready_app();
-    app.rain = Rain::with_forced(fire, None, false);
+    let day_rate = weather_day_rate(&app);
+    let num2 = 86400 / if day_rate == 0 { 1 } else { day_rate };
+    let arm_bound = ((num2 as f64) * 5.75) as i32;
+    let fire = (1..2_000_000i32)
+        .find(|&s| UnifiedRandom::new(s).next_max(arm_bound) == 0)
+        .expect("a fire seed exists");
+    *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(fire);
+    app.rain = Rain::with_forced(0, None, false);
     app.world_events.next_night_is_lantern_night = true;
-    let rain_state = app.rain.rng_state_for_test();
     update_world_tick(&mut app, STEP);
     assert!(!app.rain.is_raining(), "the next-night flag gated the arms");
-    assert_eq!(app.rain.rng_state_for_test(), rain_state, "no draw under the gate");
+    // No arm draw was reached: only the sandstorm baseline (`Main.cs:66803`)
+    // and the travel + homeless rolls (`:66864`, `:66896`) consumed the stream.
+    let mut twin = UnifiedRandom::new(fire);
+    twin_sandstorm(&app, &mut twin);
+    let _travel = twin.next_max(27000 * 4);
+    let _homeless = twin.next_max(27000);
+    assert_eq!(
+        *app.rngs.stream(crate::app::RngKey::UpdateTime),
+        twin,
+        "no start-arm draw under the next-night gate"
+    );
 }
 
 #[test]
