@@ -303,9 +303,10 @@ impl Layout {
 /// The point-in-rect test (`UIElement`'s `ContainsPoint` shape, `x/y/w/h`):
 /// both the rect and the point truncate to ints first, then the comparison is
 /// inclusive on the left/top edges and exclusive on the right/bottom, exactly
-/// like XNA `Rectangle.Contains(Point)` (`UIElement.cs:354-357`,
-/// `CalculatedStyle.cs:15-18`). A duplicate of `tr_app::ui::in_rect` — the
-/// host is a binary crate, so this one cannot depend on it.
+/// like XNA `Rectangle.Contains(Point)` (`UIElement.cs:360-363`
+/// `ContainsPoint`, `CalculatedStyle.cs:15-18`). A duplicate of
+/// `tr_app::ui::in_rect` — the host is a binary crate, so this one cannot
+/// depend on it.
 pub fn in_rect(p: Vec2, r: [f32; 4]) -> bool {
     let x = r[0].trunc();
     let y = r[1].trunc();

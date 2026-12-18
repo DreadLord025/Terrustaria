@@ -1,10 +1,10 @@
 //! W4-d56 (animated tiles draw pass, draw-side): the per-tile light chain
 //! every animated tile passes through in `TileDrawing` — the vision-changer
 //! floors (`DrawAnimatedTile_AdjustForVisionChangers`,
-//! `TileDrawing.cs:8481-8552`, also `DrawSingleTile` :897-963), its three
-//! predicates (`IsTileDangerous` :4435-4467, `Main.IsTileSpelunkable`
-//! `Main.cs:21783-21798`, `Main.IsTileBiomeSightable` `Main.cs:21800-21818`)
-//! and `DrawTiles_GetLightOverride` (`TileDrawing.cs:6624-6686`).
+//! `TileDrawing.cs:8664-8736`, also `DrawSingleTile` :905-978), its three
+//! predicates (`IsTileDangerous` :4473-4487, `Main.IsTileSpelunkable`
+//! `Main.cs:22197-22217`, `Main.IsTileBiomeSightable` `Main.cs:22219-22237`)
+//! and `DrawTiles_GetLightOverride` (`TileDrawing.cs:6747-6812`).
 //!
 //! The torch/candle flame quads (`tr-core/flame.rs`, TILE-DRAW-2) and the
 //! waterfall/lavafall fall-block rows (`tr-core/drawdata.rs` case-326 group +
@@ -18,23 +18,23 @@
 //! a parameter). Intended call sites, in `DrawSingleTile` order:
 //! * [`is_tile_dangerous`] / [`is_tile_spelunkable`] / [`is_tile_biome_sightable`]
 //!   + [`vision_changer_light`] — after `GetTileDrawData` and before the
-//!   `flag` light test (`TileDrawing.cs:897-963`); the grass/vine deferred
-//!   passes call the same chain (`DrawGrass` :8348, `DrawMultiTileVines`
-//!   :8976). Note the static `DrawSingleTile` copies' dust gates
-//!   (`:911/:930/:955`) have NO `canDoDust` term — unlike the animated
-//!   `DrawAnimatedTile_AdjustForVisionChangers` path (`:8497/:8516/:8543`)
+//!   `flag` light test (`TileDrawing.cs:905-978`); the grass/vine deferred
+//!   passes call the same chain (`DrawGrass` :8507, `DrawMultiTileVines`
+//!   :9016). Note the static `DrawSingleTile` copies' dust gates
+//!   (`:919/:938/:963`) have NO `canDoDust` term — unlike the animated
+//!   `DrawAnimatedTile_AdjustForVisionChangers` path (`:8680/:8699/:8726`)
 //!   that [`vision_changer_light`] models — so a static-tile caller must
 //!   pass `can_do_dust = true`. The dust rolls are returned as [`VisionDust`]
 //!   requests in RNG order — the caller owns the `_rand` stream (the d60
 //!   particles convention); this module never rolls RNG.
 //! * [`light_override`] — right after the vision floors, before the light
-//!   test (`:969`), and in `DrawGrass` (:8349).
+//!   test (`:979`), and in `DrawGrass` (:8530).
 //! * [`tile_draw_gate`] — the `flag` light test + `IsVisible` + the
-//!   `DrawBlack` decision (`:970-991`), consuming the override's output.
-//! * [`final_light`] — `GetFinalLight` (`:4358-4389`): the tint multiply,
+//!   `DrawBlack` decision (`:979-1000`), consuming the override's output.
+//! * [`final_light`] — `GetFinalLight` (`:4394-4427`): the tint multiply,
 //!   the fullbright white, the actuation ghost (`Tile.actColor`,
 //!   `Tile.cs:272-280`) and the [`shine_color`] arm (`Main.shine`,
-//!   `Main.cs:21557-21660`) gated by [`should_tile_shine`] (`:4404-4432`).
+//!   `Main.cs:21976-22078`) gated by [`should_tile_shine`] (`:4442-4471`).
 //!   The torch/candle flame quads (`tr-core/flame.rs`) never consume this
 //!   colour — they draw self-lit (`DrawSingleTile_Flames` uses its own
 //!   per-style colours); the fall-block sprites (drawdata case-326 group)
@@ -53,20 +53,20 @@
 //!   (the `xna_scale_color` convention, W4-d58's `special_tiles.rs`); the
 //!   481-483 arm's alpha restore matches the C# byte copy.
 
-/// `TileID.Sets.Boulders` (`TileID.cs:504`):
+/// `TileID.Sets.Boulders` (`TileID.cs:195`):
 /// `CreateBoolSet(138, 484, 664, 665, 711, 712, 713, 714, 715, 716)`.
 const BOULDERS: [u16; 10] = [138, 484, 664, 665, 711, 712, 713, 714, 715, 716];
 
-/// `TileID.Sets.TouchDamageImmediate[type] > 0` (`TileID.cs:609`):
+/// `TileID.Sets.TouchDamageImmediate[type] > 0` (`TileID.cs:393`):
 /// `CreateIntSet(0, 32,10, 69,17, 80,6, 352,10, 655,100, 48,60, 232,80,
 /// 484,25, 750,70)` — the positive rows only.
 const TOUCH_DAMAGE_IMMEDIATE: [u16; 9] = [32, 48, 69, 80, 232, 352, 484, 655, 750];
 
-/// `TileID.Sets.TouchDamageHot` (`TileID.cs:607`):
+/// `TileID.Sets.TouchDamageHot` (`TileID.cs:389`):
 /// `CreateBoolSet(37, 58, 76, 684, 230)`.
 const TOUCH_DAMAGE_HOT: [u16; 5] = [37, 58, 76, 684, 230];
 
-/// `Main.tileSpelunker[type]` (`Main.cs:9420-9467` + `:9651`): the 49 true
+/// `Main.tileSpelunker[type]` (`Main.cs:9706-9753` + `:9937`): the 49 true
 /// rows, in source order (the order is immaterial to the lookup; kept for
 /// the census witness).
 const TILE_SPELUNKER: [u16; 49] = [
@@ -75,19 +75,19 @@ const TILE_SPELUNKER: [u16; 49] = [
     105, 349, 337, 531, 506, 751, 752, 639,
 ];
 
-/// `TileID.Sets.CorruptBiomeSight` (`TileID.cs:578`):
+/// `TileID.Sets.CorruptBiomeSight` (`TileID.cs:331`):
 /// `CreateBoolSet(23, 661, 25, 112, 163, 398, 400, 636, 24, 32)`.
 const CORRUPT_BIOME_SIGHT: [u16; 10] = [23, 661, 25, 112, 163, 398, 400, 636, 24, 32];
 
-/// `TileID.Sets.CrimsonBiomeSight` (`TileID.cs:587`):
+/// `TileID.Sets.CrimsonBiomeSight` (`TileID.cs:349`):
 /// `CreateBoolSet(199, 662, 203, 234, 200, 399, 401, 205, 201, 352)`.
 const CRIMSON_BIOME_SIGHT: [u16; 10] = [199, 662, 203, 234, 200, 399, 401, 205, 201, 352];
 
-/// `TileID.Sets.HallowBiomeSight` (`TileID.cs:582`):
+/// `TileID.Sets.HallowBiomeSight` (`TileID.cs:339`):
 /// `CreateBoolSet(109, 492, 117, 116, 164, 402, 403, 115, 110, 113)`.
 const HALLOW_BIOME_SIGHT: [u16; 10] = [109, 492, 117, 116, 164, 402, 403, 115, 110, 113];
 
-/// `IsTileDangerous_CheckTouchDamage` (`TileDrawing.cs:4449-4457`): the
+/// `IsTileDangerous_CheckTouchDamage` (`TileDrawing.cs:4489-4497`): the
 /// immediate-touch-damage rows, minus cactus 80 outside the Don't Starve
 /// world (`!Main.dontStarveWorld` clears it).
 fn touch_damage(type_cache: u16, dont_starve_world: bool) -> bool {
@@ -98,7 +98,7 @@ fn touch_damage(type_cache: u16, dont_starve_world: bool) -> bool {
     flag
 }
 
-/// `IsTileDangerous_CheckHot` (`TileDrawing.cs:4459-4467`): the hot rows,
+/// `IsTileDangerous_CheckHot` (`TileDrawing.cs:4499-4507`): the hot rows,
 /// cleared wholesale by the Obsidian Skin / Lava Waders `fireWalk` flag.
 fn touch_hot(type_cache: u16, fire_walk: bool) -> bool {
     if fire_walk {
@@ -116,7 +116,7 @@ fn is_pressure_plate_track(frame_x: i16) -> bool {
     frame_x == 20 || frame_x == 21
 }
 
-/// `TileDrawing.IsTileDangerous` (`TileDrawing.cs:4435-4447`): the Dangersense
+/// `TileDrawing.IsTileDangerous` (`TileDrawing.cs:4473-4487`): the Dangersense
 /// highlight predicate. The first flag list applies to every tile; the
 /// second group only when the tile is flat (`slope == 0`) and not actuated
 /// (`!inActive`), with the thin-ice 162 exception gated on `!iceSkate`.
@@ -131,7 +131,7 @@ pub fn is_tile_dangerous(
     good_world: bool,
     dont_starve_world: bool,
 ) -> bool {
-    // `TileDrawing.cs:4437` — the unconditional list.
+    // `TileDrawing.cs:4475` — the unconditional list.
     let mut flag = type_cache == 135
         || type_cache == 137
         || BOULDERS.contains(&type_cache)
@@ -146,7 +146,7 @@ pub fn is_tile_dangerous(
         || type_cache == 654
         || (type_cache == 314 && is_pressure_plate_track(frame_x));
     flag = flag || (good_world && type_cache == 230) || type_cache == 58;
-    // `TileDrawing.cs:4438-4445` — the flat-and-active group.
+    // `TileDrawing.cs:4478-4485` — the flat-and-active group.
     if slope == 0 && !inactive {
         flag = flag
             || touch_damage(type_cache, dont_starve_world)
@@ -163,7 +163,7 @@ pub fn is_tile_dangerous(
     flag
 }
 
-/// `Main.IsTileSpelunkable` (`Main.cs:21783-21798`): the Spelunker highlight
+/// `Main.IsTileSpelunkable` (`Main.cs:22197-22217`): the Spelunker highlight
 /// predicate — the `tileSpelunker` table plus the two 185/186 frame windows
 /// (the grave-marker and statue treasure rows).
 pub fn is_tile_spelunkable(type_cache: u16, frame_x: i16, frame_y: i16) -> bool {
@@ -179,7 +179,7 @@ pub fn is_tile_spelunkable(type_cache: u16, frame_x: i16, frame_y: i16) -> bool 
     false
 }
 
-/// `Main.IsTileBiomeSightable` (`Main.cs:21800-21818`): the Biome Sight
+/// `Main.IsTileBiomeSightable` (`Main.cs:22219-22237`): the Biome Sight
 /// highlight predicate. Returns the sight colour bytes (RGB; the C# writes
 /// a `Color` whose alpha defaults to 255) or `None`. The `remixWorld`
 /// exceptions: 474 counts corrupt, 195 crimson.
@@ -197,15 +197,15 @@ pub fn is_tile_biome_sightable(type_cache: u16, remix_world: bool) -> Option<[u8
 }
 
 /// One `Dust.NewDust` request the vision floors emit
-/// (`TileDrawing.cs:8497-8550`), in RNG-consumption order. The caller owns
+/// (`TileDrawing.cs:8664-8736`), in RNG-consumption order. The caller owns
 /// the `_rand` stream and must reproduce the per-arm roll conditions
 /// exactly:
-/// * danger (:8497): `(_isActiveAndNotPaused & canDoDust) && Next(30) == 0`
+/// * danger (:8680): `(_isActiveAndNotPaused & canDoDust) && Next(30) == 0`
 ///   — the roll runs ONLY when active AND dust-allowed;
-/// * spelunker (:8516): `_isActiveAndNotPaused && ((Next(60) == 0) &
+/// * spelunker (:8699): `_isActiveAndNotPaused && ((Next(60) == 0) &
 ///   canDoDust)` — the bitwise `&` means the roll runs whenever active,
 ///   EVEN when dust is suppressed (the RNG consumption is the effect);
-/// * biome (:8543): `(_isActiveAndNotPaused & canDoDust) && Next(480) == 0`
+/// * biome (:8726): `(_isActiveAndNotPaused & canDoDust) && Next(480) == 0`
 ///   — like danger.
 /// The hit results feed [`vision_changer_light`]; this module never rolls
 /// RNG itself.
@@ -234,7 +234,7 @@ pub struct VisionDust {
 }
 
 /// The `_rand.Next(n)` gate denominators of the three vision arms
-/// (`TileDrawing.cs:8497`/`:8516`/`:8543`) — the caller rolls these in
+/// (`TileDrawing.cs:8680`/`:8699`/`:8726`) — the caller rolls these in
 /// order on its own stream, then feeds the hits back through
 /// [`vision_changer_light`]'s dust outputs.
 pub const DANGER_DUST_GATE: i32 = 30;
@@ -251,17 +251,17 @@ pub struct VisionLight {
     pub dust: [Option<VisionDust>; 3],
 }
 
-/// `DrawAnimatedTile_AdjustForVisionChangers` (`TileDrawing.cs:8481-8552`),
+/// `DrawAnimatedTile_AdjustForVisionChangers` (`TileDrawing.cs:8664-8736`),
 /// the byte floors only: Dangersense lifts R to 255 / G,B to 50; Spelunker
 /// lifts R to 200 / G to 170 (B untouched); Biome Sight lifts each channel
 /// to the sight colour's byte. Each floor is a `max`, applied in that
 /// order. `danger_hit`/`spelunker_hit`/`biome_hit` are the caller's
 /// `Next(30)/Next(60)/Next(480) == 0` results, only consumed when
 /// `active_and_not_paused && can_do_dust` (the C# `_isActiveAndNotPaused &
-/// canDoDust` gates, :8497/:8516/:8543 — the spelunker arm's bitwise `&`
+/// canDoDust` gates, :8680/:8699/:8726 — the spelunker arm's bitwise `&`
 /// still ROLLS its gate whenever active even with dust suppressed; see
 /// [`VisionDust`] for the exact per-arm roll conditions). The static
-/// `DrawSingleTile` copies (`:911/:930/:955`) have no `canDoDust` term at
+/// `DrawSingleTile` copies (`:919/:938/:963`) have no `canDoDust` term at
 /// all, so a static-tile caller passes `true`.
 #[allow(clippy::too_many_arguments)]
 pub fn vision_changer_light(
@@ -278,7 +278,7 @@ pub fn vision_changer_light(
     let mut l = light;
     let mut dust = [None; 3];
     let dust_ok = active_and_not_paused && can_do_dust;
-    // `TileDrawing.cs:8483-8505` — the Dangersense floor.
+    // `TileDrawing.cs:8666-8688` — the Dangersense floor.
     if danger {
         l[0] = l[0].max(255);
         l[1] = l[1].max(50);
@@ -297,7 +297,7 @@ pub fn vision_changer_light(
             });
         }
     }
-    // `TileDrawing.cs:8506-8523` — the Spelunker floor.
+    // `TileDrawing.cs:8689-8706` — the Spelunker floor.
     if spelunkable {
         l[0] = l[0].max(200);
         l[1] = l[1].max(170);
@@ -315,7 +315,7 @@ pub fn vision_changer_light(
             });
         }
     }
-    // `TileDrawing.cs:8524-8551` — the Biome Sight floor.
+    // `TileDrawing.cs:8707-8735` — the Biome Sight floor.
     if let Some(sc) = sight_color {
         l[0] = l[0].max(sc[0]);
         l[1] = l[1].max(sc[1]);
@@ -344,9 +344,9 @@ fn xna_scale_color(c: [u8; 4], scale: f32) -> [u8; 4] {
     [s(c[0]), s(c[1]), s(c[2]), s(c[3])]
 }
 
-/// `DrawTiles_GetLightOverride` (`TileDrawing.cs:6624-6686`): the per-type
+/// `DrawTiles_GetLightOverride` (`TileDrawing.cs:6747-6812`): the per-type
 /// light rewrites applied AFTER the vision floors and BEFORE the draw's
-/// light test (`DrawSingleTile` :969, `DrawGrass` :8349).
+/// light test (`DrawSingleTile` :979, `DrawGrass` :8530).
 ///
 /// Inputs: the light bytes (RGBA), the tile's frame pair, `fullbright`
 /// (`tileCache.fullbrightBlock()`), `mouse_text_color`
@@ -365,22 +365,22 @@ pub fn light_override(
     global_time: f32,
     herb_harvestable: bool,
 ) -> [u8; 4] {
-    // `TileDrawing.cs:6626-6629`.
+    // `TileDrawing.cs:6749-6752`.
     if fullbright {
         return [255, 255, 255, 255];
     }
     let mut l = light;
     let m = mouse_text_color as i32;
     match kind {
-        // `:6632-6634` — the echo block and the luminite brick draw white.
+        // `:6755-6757` — the echo block and the luminite brick draw white.
         541 | 631 => return [255, 255, 255, 255],
-        // `:6635-6640` — the martian-conduit platform row 48 draws white.
+        // `:6758-6763` — the martian-conduit platform row 48 draws white.
         19 => {
             if frame_y / 18 == 48 {
                 return [255, 255, 255, 255];
             }
         }
-        // `:6641-6651` — a harvestable fireblossom (style 5) glows with the
+        // `:6764-6774` — a harvestable fireblossom (style 5) glows with the
         // UI text pulse: A = mouseTextColor/2, G = B = mouseTextColor.
         83 => {
             let style = frame_x as i32 / 18;
@@ -390,7 +390,7 @@ pub fn light_override(
                 l[2] = mouse_text_color;
             }
         }
-        // `:6652-6666` — the grown fireblossom 84 column 6 blends the pulse
+        // `:6775-6789` — the grown fireblossom 84 column 6 blends the pulse
         // into G/B: `(mouseTextColor + channel*2)/3`, kept only if brighter.
         84 => {
             if frame_x as i32 / 18 == 6 {
@@ -404,7 +404,7 @@ pub fn light_override(
                 }
             }
         }
-        // `:6667-6673` — the lily 61 / pink lily 703 frameX 144 column
+        // `:6790-6799` — the lily 61 / pink lily 703 frameX 144 column
         // repaints every channel with `245 - mouseTextColor*1.5`. The C#
         // `(byte)` cast of the (negative for mouseTextColor >= 164) float
         // truncates toward zero to int then wraps unchecked — Rust's
@@ -416,13 +416,13 @@ pub fn light_override(
                 l = [v, v, v, v];
             }
         }
-        // `:6674-6683` — the cracked dungeon bricks 481/482/483 breathe:
+        // `:6800-6809` — the cracked dungeon bricks 481/482/483 breathe:
         // `1 + sin(GlobalTimeWrappedHourly / 1.5 * 2π) * 0.15`, RGB scaled
         // with the per-channel truncation, alpha restored.
         481 | 482 | 483 => {
             // The C# widens this f32 product to `double` for `Math.Sin` and
             // narrows the correctly-rounded double sine back to `float`
-            // (`TileDrawing.cs:6678`); `f32::sin` is not guaranteed correctly
+            // (`TileDrawing.cs:6804`); `f32::sin` is not guaranteed correctly
             // rounded, so evaluate in f64 and truncate to match C# exactly.
             let arg = (global_time / 1.5 * std::f32::consts::TAU) as f64;
             let num = 1.0 + arg.sin() as f32 * 0.15;
@@ -435,31 +435,31 @@ pub fn light_override(
     l
 }
 
-/// `Main.tileFlame` (`Main.cs:9300-9312`): the 13 flame-overlay types. The
-/// `flag` light test (`TileDrawing.cs:971`) draws these even in pitch black —
+/// `Main.tileFlame` (`Main.cs:9586-9598`): the 13 flame-overlay types. The
+/// `flag` light test (`TileDrawing.cs:980`) draws these even in pitch black —
 /// the flame quad is self-lit (`DrawSingleTile_Flames`). Inlined verbatim
 /// (the `tr-render` crate cannot read `tr-core::flame`); the census witness
 /// pins it against the C# assignments.
 const TILE_FLAME: [u16; 13] = [4, 33, 34, 35, 42, 49, 93, 98, 100, 173, 174, 372, 646];
 
-/// `TileID.Sets.IgnoreDrawLightConditions` (`TileID.cs:623`):
+/// `TileID.Sets.IgnoreDrawLightConditions` (`TileID.cs:421`):
 /// `CreateBoolSet(144, 300, 303, 306)` — the timer / candle-family glows that
-/// draw regardless of light (`TileDrawing.cs:975`).
+/// draw regardless of light (`TileDrawing.cs:984`).
 const IGNORE_DRAW_LIGHT_CONDITIONS: [u16; 4] = [144, 300, 303, 306];
 
-/// The `flag` light test's output (`TileDrawing.cs:970-991`).
+/// The `flag` light test's output (`TileDrawing.cs:979-1000`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DrawGate {
     /// `flag` after the `IsVisible` veto — whether the cell's sprite draws.
     pub draw: bool,
-    /// `(!flag & flag2) && TileDrawingBase.DrawOwnBlacks` (`:988-990`): the
+    /// `(!flag & flag2) && TileDrawingBase.DrawOwnBlacks` (`:997-1000`): the
     /// cell emits a `DrawBlack` coverage quad instead of a sprite. The C#
     /// bitwise `&` on two bools has no side effect, so it is the same as `&&`.
     pub draw_black: bool,
 }
 
 /// `DrawSingleTile`'s `flag` light test + `IsVisible` + the `DrawBlack`
-/// decision (`TileDrawing.cs:970-991`, `IsVisible` `:1411-1432`), consuming
+/// decision (`TileDrawing.cs:979-1000`, `IsVisible` `:1431-1452`), consuming
 /// the [`light_override`] output. Every animated tile (torch/candle flame
 /// families, waterfall/lavafall fall blocks) passes through it.
 ///
@@ -484,19 +484,19 @@ pub fn tile_draw_gate(
     show_invisible_blocks: bool,
     draw_own_blacks: bool,
 ) -> DrawGate {
-    // `TileDrawing.cs:971-974` — glow/flame types always draw.
+    // `TileDrawing.cs:980-983` — glow/flame types always draw.
     let mut flag = has_glow_texture || glow_mask_id != -1 || TILE_FLAME.contains(&kind);
-    // `:975-978` — any lit channel, or the ignore-light set.
+    // `:984-987` — any lit channel, or the ignore-light set.
     flag = flag
         || light[0] >= 1
         || light[1] >= 1
         || light[2] >= 1
         || IGNORE_DRAW_LIGHT_CONDITIONS.contains(&kind);
-    // `:979-982` — the echo wall (318) or a fullbright wall lifts a dark cell.
+    // `:988-991` — the echo wall (318) or a fullbright wall lifts a dark cell.
     if wall > 0 && (wall == 318 || fullbright_wall) {
         flag = true;
     }
-    // `IsVisible` (`:1411-1432`): an Echo-coated cell hides unless sight is
+    // `IsVisible` (`:1431-1452`): an Echo-coated cell hides unless sight is
     // granted; the martian-conduit platform row 48 and the echo/luminite
     // blocks (541/631) are ALWAYS sight-gated.
     let mut hidden = invisible_block;
@@ -507,19 +507,18 @@ pub fn tile_draw_gate(
         hidden = true;
     }
     let visible = if hidden { show_invisible_blocks } else { true };
-    // `:983-987` — the visibility veto clears the draw flag.
+    // `:992-996` — the visibility veto clears the draw flag.
     if !visible {
         flag = false;
     }
-    // `:988-991` — a visible-but-undrawn cell paints black coverage.
+    // `:997-1000` — a visible-but-undrawn cell paints black coverage.
     let draw_black = !flag && visible && draw_own_blacks;
     DrawGate { draw: flag, draw_black }
 }
 
-/// `Main.tileShine2` (`Main.cs:7137-7187`, `:7517`, `:9653`, `:10002-10292`,
-/// the `262..=268` loop `:10334-10342`): the static true rows, in source
-/// order. The two DYNAMIC rows 185/186 are written per-draw by
-/// `GetTileDrawData` (`TileDrawing.cs:5150-5173`) — see [`tile_shine2`].
+/// `Main.tileShine2` (`Main.cs:7423-10626`): the static true rows, in
+/// source order. The two DYNAMIC rows 185/186 are written per-draw by
+/// `GetTileDrawData` (`TileDrawing.cs:5228-5258`) — see [`tile_shine2`].
 const TILE_SHINE2_STATIC: [u16; 59] = [
     221, 222, 223, 6, 7, 8, 9, 166, 167, 168, 169, 12, 21, 467, 441, 468, 22, 25, 45, 46, 47, 63,
     64, 65, 66, 67, 68, 566, 107, 108, 111, 121, 122, 117, 211, 682, 681, 680, 685, 686, 178, 639,
@@ -528,7 +527,7 @@ const TILE_SHINE2_STATIC: [u16; 59] = [
 
 /// `Main.tileShine2[type]` including the two dynamic rows. The C# writes
 /// `tileShine2[185]`/`[186]` inside `GetTileDrawData`
-/// (`TileDrawing.cs:5150-5173`) as a GLOBAL last-write-wins flag, then reads
+/// (`TileDrawing.cs:5228-5258`) as a GLOBAL last-write-wins flag, then reads
 /// it in `ShouldTileShine`/`Main.shine`. The port evaluates the same frame
 /// window PER TILE (the common single-tile case is identical); the
 /// last-write-wins cross-tile quirk is a recorded deviation (ANALYSIS "The
@@ -536,17 +535,17 @@ const TILE_SHINE2_STATIC: [u16; 59] = [
 /// highlight windows (`Main.IsTileSpelunkable`).
 pub fn tile_shine2(kind: u16, frame_x: i16, frame_y: i16) -> bool {
     if kind == 185 {
-        // `TileDrawing.cs:5150-5157`.
+        // `TileDrawing.cs:5234-5249`.
         return frame_y == 18 && (576..=882).contains(&frame_x);
     }
     if kind == 186 {
-        // `TileDrawing.cs:5166-5173`.
+        // `TileDrawing.cs:5250-5259`.
         return (864..=1170).contains(&frame_x);
     }
     TILE_SHINE2_STATIC.contains(&kind)
 }
 
-/// `TileDrawing.ShouldTileShine` (`TileDrawing.cs:4404-4432`): the
+/// `TileDrawing.ShouldTileShine` (`TileDrawing.cs:4442-4471`): the
 /// `GetFinalLight` shine gate. `tile_solid` is the caller's
 /// `Main.tileSolid[type]` probe; `shimmer_alpha` is `Main.shimmerAlpha`.
 /// `frame_y` rides the dynamic 185/186 window (see [`tile_shine2`]).
@@ -557,15 +556,15 @@ pub fn should_tile_shine(
     shimmer_alpha: f32,
     tile_solid: bool,
 ) -> bool {
-    // `:4406-4409` — shimmer over any solid, plus the three unconditional ids.
+    // `:4444-4447` — shimmer over any solid, plus the three unconditional ids.
     if (shimmer_alpha > 0.0 && tile_solid) || kind == 165 || kind == 693 || kind == 694 {
         return true;
     }
-    // `:4410-4413`.
+    // `:4448-4451`.
     if !tile_shine2(kind, frame_x, frame_y) {
         return false;
     }
-    // `:4414-4432` — the two frame-windowed gem/sparkle families.
+    // `:4452-4470` — the two frame-windowed gem/sparkle families.
     match kind {
         467 | 468 => (144..178).contains(&frame_x),
         21 | 441 => (36..178).contains(&frame_x),
@@ -573,7 +572,7 @@ pub fn should_tile_shine(
     }
 }
 
-/// `Main.shine(Color, int)` (`Main.cs:21557-21660`): the per-type sparkle
+/// `Main.shine(Color, int)` (`Main.cs:21976-22078`): the per-type sparkle
 /// tint applied by `GetFinalLight` when [`should_tile_shine`] holds. Pure
 /// byte maths — the float arms truncate toward zero, the `B` arms marked
 /// `double` in the C# multiply in f64 (the literal `1.1`/`1.2`/`1.15` are
@@ -590,22 +589,22 @@ pub fn shine_color(
     shimmer_shine: [f32; 3],
 ) -> [u8; 4] {
     let (mut r, mut g, mut b) = (light[0] as i32, light[1] as i32, light[2] as i32);
-    // `Main.cs:21562` — the default multiplier base.
+    // `Main.cs:21981` — the default multiplier base.
     let mut num4 = 0.6f32;
     match kind {
-        // `:21565-21569` — B is a double multiply.
+        // `:21984-21988` — B is a double multiply.
         25 => {
             r = (light[0] as f32 * 0.95) as i32;
             g = (light[1] as f32 * 0.85) as i32;
             b = (light[2] as f64 * 1.1) as i32;
         }
-        // `:21570-21574`.
+        // `:21989-21993`.
         117 => {
             r = (light[0] as f32 * 1.1) as i32;
             g = (light[1] as f32 * 1.0) as i32;
             b = (light[2] as f64 * 1.2) as i32;
         }
-        // `:21575-21582` — the pulse arm early-returns (alpha 255, no shimmer).
+        // `:21994-22001` — the pulse arm early-returns (alpha 255, no shimmer).
         204 => {
             num4 = 0.3 + mouse_text_color as f32 / 300.0;
             r = (light[0] as f32 * (1.3 * num4)) as i32;
@@ -614,51 +613,51 @@ pub fn shine_color(
             }
             return [r as u8, g as u8, b as u8, 255];
         }
-        // `:21583-21587`.
+        // `:22002-22006`.
         211 => {
             num4 = 0.3 + mouse_text_color as f32 / 300.0;
             g = (light[1] as f32 * (1.5 * num4)) as i32;
             b = (light[2] as f32 * (1.1 * num4)) as i32;
         }
-        // `:21588-21593`.
+        // `:22007-22012`.
         147 | 161 => {
             r = (light[0] as f32 * 1.1) as i32;
             g = (light[1] as f32 * 1.12) as i32;
             b = (light[2] as f64 * 1.15) as i32;
         }
-        // `:21594-21598`.
+        // `:22013-22017`.
         163 => {
             r = (light[0] as f32 * 1.05) as i32;
             g = (light[1] as f32 * 1.1) as i32;
             b = (light[2] as f64 * 1.15) as i32;
         }
-        // `:21599-21603`.
+        // `:22018-22022`.
         164 => {
             r = (light[0] as f32 * 1.1) as i32;
             g = (light[1] as f32 * 1.1) as i32;
             b = (light[2] as f64 * 1.2) as i32;
         }
-        // `:21604-21609`.
+        // `:22023-22028`.
         178 => {
             num4 = 0.5;
             r = (light[0] as f32 * (1.0 + num4)) as i32;
             g = (light[1] as f32 * (1.0 + num4)) as i32;
             b = (light[2] as f32 * (1.0 + num4)) as i32;
         }
-        // `:21610-21616`.
+        // `:22029-22035`.
         185 | 186 => {
             num4 = 0.3;
             r = (light[0] as f32 * (1.0 + num4)) as i32;
             g = (light[1] as f32 * (1.0 + num4)) as i32;
             b = (light[2] as f32 * (1.0 + num4)) as i32;
         }
-        // `:21617-21627` — the glow-mushroom family adds a flat 100.
+        // `:22036-22046` — the glow-mushroom family adds a flat 100.
         262..=268 => {
             r += 100;
             g += 100;
             b += 100;
         }
-        // `:21628-21635` — the default sparkle lift, gated on tileShine2.
+        // `:22047-22055` — the default sparkle lift, gated on tileShine2.
         _ => {
             if tile_shine2 {
                 r = (light[0] as f32 * (1.0 + num4)) as i32;
@@ -667,13 +666,13 @@ pub fn shine_color(
             }
         }
     }
-    // `:21637-21643` — the shimmer blend (per-channel truncation).
+    // `:22056-22062` — the shimmer blend (per-channel truncation).
     if shimmer_alpha > 0.0 {
         r = (r as f32 * (1.0 - shimmer_alpha) + r as f32 * shimmer_shine[0] * shimmer_alpha) as i32;
         g = (g as f32 * (1.0 - shimmer_alpha) + g as f32 * shimmer_shine[1] * shimmer_alpha) as i32;
         b = (b as f32 * (1.0 - shimmer_alpha) + b as f32 * shimmer_shine[2] * shimmer_alpha) as i32;
     }
-    // `:21644-21659` — clamp, keep the incoming alpha.
+    // `:22063-22074` — clamp, keep the incoming alpha.
     [r.min(255) as u8, g.min(255) as u8, b.min(255) as u8, light[3]]
 }
 
@@ -686,9 +685,9 @@ fn act_color(c: [u8; 4]) -> [u8; 4] {
 }
 
 /// `TileDrawing.GetFinalLight(Tile, ushort, Color, Color)`
-/// (`TileDrawing.cs:4358-4389`): the sprite's final colour. The tint multiply
+/// (`TileDrawing.cs:4394-4427`): the sprite's final colour. The tint multiply
 /// truncates `(int)((float)(R*tint.R)/255f)` and clamps to 255, alpha is
-/// forced to 255 (`PackedValue | -16777216`, `:4375`); then fullbright →
+/// forced to 255 (`PackedValue | -16777216`, `:4413`); then fullbright →
 /// white, actuated → [`act_color`], else the [`shine_color`] arm gated by
 /// [`should_tile_shine`]. `tile_solid` rides the shimmer-solid probe;
 /// `shimmer_shine` is `Main.shimmerShine`.
@@ -706,16 +705,16 @@ pub fn final_light(
     shimmer_alpha: f32,
     shimmer_shine: [f32; 3],
 ) -> [u8; 4] {
-    // `:4360-4375` — the tint multiply + clamp, alpha 255.
+    // `:4396-4413` — the tint multiply + clamp, alpha 255.
     let mul = |l: u8, t: u8| (((l as i32 * t as i32) as f32 / 255.0) as i32).min(255) as u8;
     let mut l = [mul(light[0], tint[0]), mul(light[1], tint[1]), mul(light[2], tint[2]), 255];
-    // `:4376-4379` — fullbright repaints white but does NOT return: the
+    // `:4414-4417` — fullbright repaints white but does NOT return: the
     // actuation/shine arm below still runs on the white (an actuated
     // fullbright block ghosts to 102).
     if fullbright_block {
         l = [255, 255, 255, 255];
     }
-    // `:4380-4387` — actuation beats shine (the `else if`).
+    // `:4418-4425` — actuation beats shine (the `else if`).
     if inactive {
         l = act_color(l);
     } else if should_tile_shine(kind, frame_x, frame_y, shimmer_alpha, tile_solid) {
@@ -737,7 +736,7 @@ mod tests {
 
     /// W4-d56 census witness: the inlined `TileID.Sets.Boulders` /
     /// `TouchDamageHot` / `TouchDamageImmediate` rows match the C# factory
-    /// lists (`TileID.cs:504/:607/:609`) — every listed id is dangerous on
+    /// lists (`TileID.cs:195/:389/:393`) — every listed id is dangerous on
     /// a flat active tile, and a control id outside every list is not.
     #[test]
     fn danger_tables_match_the_csharp_sets() {
@@ -748,7 +747,7 @@ mod tests {
             assert!(is_tile_dangerous(k, 0, 0, false, true, false, false, false), "hot {k}");
         }
         for k in TOUCH_DAMAGE_IMMEDIATE {
-            // Cactus 80 needs the Don't Starve world (the :4452 carve-out).
+            // Cactus 80 needs the Don't Starve world (the :4492 carve-out).
             let ds = k == 80;
             assert!(is_tile_dangerous(k, 0, 0, false, true, true, false, ds), "touch {k}");
         }
@@ -757,8 +756,8 @@ mod tests {
         assert!(!is_tile_dangerous(1, 0, 0, false, false, false, false, false));
     }
 
-    /// `TileDrawing.cs:4437` — the unconditional list fires even on a
-    /// sloped or actuated tile; the flat-and-active group (:4438-4445)
+    /// `TileDrawing.cs:4475` — the unconditional list fires even on a
+    /// sloped or actuated tile; the flat-and-active group (:4478-4485)
     /// does not. The pressure-plate track 314 keys on frameX 20/21
     /// (`Minecart.cs:549-560`).
     #[test]
@@ -779,7 +778,7 @@ mod tests {
         assert!(!is_tile_dangerous(314, 22, 0, false, true, true, false, false));
     }
 
-    /// `TileDrawing.cs:4441-4444/:4459-4466/:4452-4455` + `:4437` — the
+    /// `TileDrawing.cs:4481-4484/:4502-4505/:4492` + `:4475` — the
     /// three accessory/world gates: iceSkate clears thin ice 162, fireWalk
     /// clears the whole hot set, getGoodWorld adds 230, dontStarveWorld
     /// keeps cactus 80 dangerous.
@@ -788,7 +787,7 @@ mod tests {
         assert!(!is_tile_dangerous(162, 0, 0, false, true, false, false, false));
         assert!(is_tile_dangerous(162, 0, 0, false, false, false, false, false));
         for k in TOUCH_DAMAGE_HOT {
-            // Meteorite 58 is ALSO in the unconditional list (:4437) —
+            // Meteorite 58 is ALSO in the unconditional list (:4475) —
             // fireWalk clears only the hot-set contribution.
             if k == 58 {
                 assert!(is_tile_dangerous(k, 0, 0, false, true, true, false, false), "58 unconditional");
@@ -802,7 +801,7 @@ mod tests {
         assert!(!is_tile_dangerous(80, 0, 0, false, true, true, false, false));
     }
 
-    /// `Main.cs:9420-9467` + `:9651` — the 49-row tileSpelunker census:
+    /// `Main.cs:9706-9753` + `:9937` — the 49-row tileSpelunker census:
     /// every row highlights, a control id does not.
     #[test]
     fn spelunker_table_census() {
@@ -815,7 +814,7 @@ mod tests {
         assert!(!is_tile_spelunkable(185, 0, 0));
     }
 
-    /// `Main.cs:21789-21796` — the 185/186 frame windows are inclusive on
+    /// `Main.cs:22208-22215` — the 185/186 frame windows are inclusive on
     /// both ends; 185 also needs frameY == 18, 186 does not read frameY.
     #[test]
     fn spelunker_frame_windows_are_inclusive() {
@@ -830,7 +829,7 @@ mod tests {
         assert!(!is_tile_spelunkable(186, 1171, 0));
     }
 
-    /// `Main.cs:21800-21818` — the three biome colours verbatim, the
+    /// `Main.cs:22219-22237` — the three biome colours verbatim, the
     /// corrupt-before-crimson-before-hallow check order, and the remix
     /// exceptions (474 corrupt, 195 crimson) gated on remixWorld.
     #[test]
@@ -851,7 +850,7 @@ mod tests {
         assert_eq!(is_tile_biome_sightable(195, true), Some([255, 100, 100]));
     }
 
-    /// `TileDrawing.cs:8483-8551` — the floors are per-channel maxima
+    /// `TileDrawing.cs:8666-8734` — the floors are per-channel maxima
     /// applied in danger → spelunker → biome order; a channel already
     /// above the floor keeps its value. The combined walk pins the order:
     /// spelunker's G 170 lifts danger's G 50, and the crimson sight's B
@@ -880,7 +879,7 @@ mod tests {
         assert_eq!(n.dust, [None; 3]);
     }
 
-    /// `TileDrawing.cs:8497/:8516/:8543` — the dust requests carry the
+    /// `TileDrawing.cs:8680/:8699/:8726` — the dust requests carry the
     /// per-arm NewDust arguments and flags verbatim, and only emit when
     /// the gate hit AND `_isActiveAndNotPaused & canDoDust`.
     #[test]
@@ -916,7 +915,7 @@ mod tests {
         assert_eq!((DANGER_DUST_GATE, SPELUNKER_DUST_GATE, BIOME_DUST_GATE), (30, 60, 480));
     }
 
-    /// `TileDrawing.cs:6626-6640` — fullbrightBlock wins over every case;
+    /// `TileDrawing.cs:6749-6763` — fullbrightBlock wins over every case;
     /// 541/631 draw white; the platform 19 only on row 48 (frameY/18).
     #[test]
     fn light_override_white_arms() {
@@ -930,7 +929,7 @@ mod tests {
         assert_eq!(light_override(1, 0, 0, false, dim, 225, 0.0, false), dim);
     }
 
-    /// `TileDrawing.cs:6641-6666` — the fireblossom pair: 83 needs BOTH
+    /// `TileDrawing.cs:6764-6789` — the fireblossom pair: 83 needs BOTH
     /// the harvestable probe and style 5 (A = mouse/2, G = B = mouse, R
     /// untouched); 84 column 6 blends `(mouse + ch*2)/3` into G/B and
     /// keeps the channel when the blend is not brighter.
@@ -950,7 +949,7 @@ mod tests {
         assert_eq!(light_override(84, 90, 0, false, l, 225, 0.0, false), l);
     }
 
-    /// `TileDrawing.cs:6667-6673` — the lily column repaints all four
+    /// `TileDrawing.cs:6790-6799` — the lily column repaints all four
     /// channels with the unchecked byte cast of `245 - mouse*1.5`: the
     /// negative float truncates toward zero to int then wraps (225 →
     /// -92.5 → -92 → 164), it does NOT clamp to 0.
@@ -967,7 +966,7 @@ mod tests {
         }
     }
 
-    /// `TileDrawing.cs:6674-6683` — the cracked-brick breathe scales RGB
+    /// `TileDrawing.cs:6800-6809` — the cracked-brick breathe scales RGB
     /// by `1 + sin(t/1.5*2π)*0.15` with per-channel truncation and
     /// restores alpha; at t=0 the factor is exactly 1 (identity).
     #[test]
@@ -985,11 +984,11 @@ mod tests {
     }
 
     /// W4-d56 frame witness (draw-chain order, `DrawSingleTile`
-    /// `TileDrawing.cs:897-969`): the vision floors run FIRST and
+    /// `TileDrawing.cs:905-978`): the vision floors run FIRST and
     /// `DrawTiles_GetLightOverride` consumes their OUTPUT — a cracked
     /// brick 481 under a Spelunker floor gets R200/G170 and then the
     /// breathe scale on the floored bytes (200*1.15→230, 170*1.15→195),
-    /// not on the raw light. fullbrightBlock still wins (:6626).
+    /// not on the raw light. fullbrightBlock still wins (:6749).
     #[test]
     fn the_light_chain_floors_then_overrides() {
         let raw = [0u8, 0, 0, 255];
@@ -1036,8 +1035,8 @@ mod tests {
     // ------------------------------------------------------------------
 
     /// W4-d56 census witness: the inlined `Main.tileFlame` rows match the C#
-    /// assignments (`Main.cs:9300-9312`) and `IgnoreDrawLightConditions`
-    /// matches `TileID.cs:623`.
+    /// assignments (`Main.cs:9586-9598`) and `IgnoreDrawLightConditions`
+    /// matches `TileID.cs:421`.
     #[test]
     fn gate_tables_match_the_csharp_sets() {
         assert_eq!(TILE_FLAME.len(), 13);
@@ -1050,7 +1049,7 @@ mod tests {
         assert!(!IGNORE_DRAW_LIGHT_CONDITIONS.contains(&302));
     }
 
-    /// `TileDrawing.cs:971-978` — a flame type (torch 4 / candle 42) draws
+    /// `TileDrawing.cs:979-987` — a flame type (torch 4 / candle 42) draws
     /// even in pitch black; a plain dark block does not. The ignore-light
     /// set draws dark too.
     #[test]
@@ -1072,7 +1071,7 @@ mod tests {
         assert!(g.draw && !g.draw_black);
     }
 
-    /// `TileDrawing.cs:971/:979-982` — a glow texture or a non-(-1) glow-mask
+    /// `TileDrawing.cs:980-991` — a glow texture or a non-(-1) glow-mask
     /// id lifts a dark cell; the echo wall 318 and a fullbright wall do too.
     #[test]
     fn gate_glow_and_wall_arms() {
@@ -1086,7 +1085,7 @@ mod tests {
         assert!(!tile_draw_gate(1, 0, 0, dark, false, -1, true, false, false, true).draw);
     }
 
-    /// `TileDrawing.cs:983-991` + `IsVisible` `:1411-1432` — an Echo-coated
+    /// `TileDrawing.cs:992-1000` + `IsVisible` `:1431-1452` — an Echo-coated
     /// cell hides (no sprite, no black) unless sight is granted; the
     /// platform row 48 and 541/631 are always sight-gated. The `DrawBlack`
     /// arm needs `DrawOwnBlacks`.
@@ -1114,8 +1113,8 @@ mod tests {
         assert!(!g.draw && !g.draw_black);
     }
 
-    /// `Main.cs:7137-10342` — the static tileShine2 census (59 rows) plus the
-    /// two dynamic 185/186 frame windows (`TileDrawing.cs:5150-5173`).
+    /// `Main.cs:7423-10626` — the static tileShine2 census (59 rows) plus the
+    /// two dynamic 185/186 frame windows (`TileDrawing.cs:5228-5258`).
     #[test]
     fn shine2_static_census_and_dynamic_windows() {
         assert_eq!(TILE_SHINE2_STATIC.len(), 59);
@@ -1137,7 +1136,7 @@ mod tests {
         assert!(!tile_shine2(186, 1171, 0));
     }
 
-    /// `TileDrawing.cs:4404-4432` — the shine gate: shimmer over a solid,
+    /// `TileDrawing.cs:4442-4471` — the shine gate: shimmer over a solid,
     /// the three unconditional ids, the tileShine2 requirement, and the two
     /// frame-windowed families.
     #[test]
@@ -1165,7 +1164,7 @@ mod tests {
         assert!(should_tile_shine(441, 177, 0, 0.0, false));
     }
 
-    /// `Main.cs:21557-21660` — the shine byte maths: the default 1.6 lift,
+    /// `Main.cs:21976-22078` — the shine byte maths: the default 1.6 lift,
     /// the per-type arms, the flat +100 mushroom family, the 204 early
     /// return (alpha 255, no shimmer), and the 255 clamp.
     #[test]
@@ -1194,7 +1193,7 @@ mod tests {
         assert_eq!(shine_color([250, 0, 0, 9], 204, true, 225, 0.0, [0.0; 3])[0], 255);
     }
 
-    /// `Main.cs:21637-21643` — the shimmer blend truncates per channel and
+    /// `Main.cs:22056-22062` — the shimmer blend truncates per channel and
     /// runs AFTER the type arm (except the 204 early return).
     #[test]
     fn shine_shimmer_blend() {
@@ -1206,7 +1205,7 @@ mod tests {
         assert_eq!(shine_color([100, 100, 100, 9], 178, true, 225, 1.0, [2.0; 3]), [255, 255, 255, 9]);
     }
 
-    /// `TileDrawing.cs:4358-4389` — the final-colour chain order: tint
+    /// `TileDrawing.cs:4394-4427` — the final-colour chain order: tint
     /// multiply (alpha 255) → fullbright white → actuation ghost → shine.
     /// The animated families (torch/candle/fall blocks) are not shine2 and
     /// not solid-shimmer, so with white tint they pass the light through.
@@ -1220,7 +1219,7 @@ mod tests {
         let got = final_light(1, 0, 0, [100, 100, 100, 40], [128, 128, 128, 255], false, false, true, 225, 0.0, [0.0; 3]);
         assert_eq!(got, [50, 50, 50, 255]);
         // fullbright repaints white, but the actuation arm STILL runs on it
-        // (`:4376-4387` is not an early return): 255*0.4=102.
+        // (`:4414-4425` is not an early return): 255*0.4=102.
         assert_eq!(final_light(1, 0, 0, [10, 10, 10, 40], white, true, true, true, 225, 0.5, [1.0; 3]), [102, 102, 102, 255]);
         // fullbright + active + no shine: pure white.
         assert_eq!(final_light(1, 0, 0, [10, 10, 10, 40], white, true, false, true, 225, 0.0, [0.0; 3]), [255; 4]);

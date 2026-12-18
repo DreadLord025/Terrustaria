@@ -657,10 +657,25 @@ fn trap_boulder(
     true
 }
 
-/// `PlaceTile(x, y, 1, mute: true)` — the plain stone write (the
-/// `PlaceTile` default arm `:60234-60249`: active + type, no frames).
+/// `PlaceTile(x, y, 1, mute: true)` (`WorldGen.cs:9263-9264`, `:9325`) — the
+/// plain stone write. The `:59970` gate enters the body only when
+/// `forced || Collision.EmptyTile(i, j) || !Main.tileSolid[1] || ...`; with
+/// `forced = false` and `tileSolid[1]` true an active cell is refused (the
+/// shaft carve skips Bubble 379, `:9246`, so that cell survives untouched).
+/// On an inactive cell `PlaceTile`'s pre-step (`:60070-60073`) runs
+/// `tile.Clear(Tile | TilePaint | Slope)` (`Tile.cs:744-777`: type 0, active
+/// false, frameX/frameY 0, block paint cleared, slope 0, halfBrick false),
+/// then the default arm (`:60831-60833`) writes `active(true)` + `type = 1`.
 fn place_stone(world: &mut World, x: i32, y: i32) {
     if let Some(t) = world.tile_mut(x, y) {
+        if t.active() {
+            return;
+        }
+        t.set_paint(0);
+        t.set_slope(0);
+        t.flags &= !FLAG_HALF_BRICK;
+        t.frame_x = 0;
+        t.frame_y = 0;
         t.flags |= FLAG_ACTIVE;
         t.kind = 1;
     }
@@ -1334,5 +1349,57 @@ mod tests {
             })
             .expect("the right-wall dart");
         assert_eq!((rx, rf), (470, (0, 0)), "right wall frameX = 0 at ({rx},{ry})");
+    }
+
+    /// c3425 — `WorldGen.cs:9263-9264`/`:9325` `PlaceTile(..., 1, mute: true)`:
+    /// the `:59970` gate admits an active cell only when `forced` or
+    /// `Collision.EmptyTile(i, j)` (`Collision.cs:1364`: `active() &&
+    /// !ignoreTiles` returns false) or `!Main.tileSolid[1]` — none hold —
+    /// so an active cell (e.g. the Bubble 379 the shaft carve deliberately
+    /// skips, `:9246`) is left untouched, frames and all.
+    #[test]
+    fn place_stone_leaves_an_active_cell_untouched() {
+        let mut w = trap_world();
+        let i = w.index(450, 110);
+        w.tiles[i].kind = 379;
+        w.tiles[i].frame_x = 54;
+        w.tiles[i].frame_y = 36;
+        w.tiles[i].set_paint(9);
+        w.tiles[i].set_slope(2);
+        w.tiles[i].flags |= FLAG_HALF_BRICK;
+        place_stone(&mut w, 450, 110);
+        let t = w.tiles[i];
+        assert!(t.active(), "the cell stays active");
+        assert_eq!(t.kind, 379, "the active Bubble survives PlaceTile");
+        assert_eq!((t.frame_x, t.frame_y), (54, 36), "frames untouched");
+        assert_eq!(t.paint(), 9, "paint untouched");
+        assert_eq!(t.slope(), 2, "slope untouched");
+        assert!(t.half_brick(), "halfBrick untouched");
+    }
+
+    /// c3425 — on an inactive cell `PlaceTile`'s pre-step `Clear(Tile |
+    /// TilePaint | Slope)` (`WorldGen.cs:60070-60073`, `Tile.cs:744-777`:
+    /// frames 0, paint 0, slope 0, halfBrick false) runs before the default
+    /// arm's active + type 1 (`:60831-60833`), so a cell killed to
+    /// `frameX = frameY = -1` (`edit/kill.rs` `remove_tile`) comes out
+    /// framed at 0, never the stale `-1`.
+    #[test]
+    fn place_stone_resets_an_inactive_cell_like_place_tile() {
+        let mut w = trap_world();
+        let i = w.index(450, 110);
+        w.tiles[i].flags &= !FLAG_ACTIVE;
+        w.tiles[i].kind = 0;
+        w.tiles[i].frame_x = -1;
+        w.tiles[i].frame_y = -1;
+        w.tiles[i].set_slope(3);
+        w.tiles[i].set_paint(17);
+        w.tiles[i].flags |= FLAG_HALF_BRICK;
+        place_stone(&mut w, 450, 110);
+        let t = w.tiles[i];
+        assert!(t.active() && t.kind == 1, "active stone");
+        assert_eq!((t.frame_x, t.frame_y), (0, 0), "Clear sets frames to 0, not -1");
+        assert_eq!(t.slope(), 0, "slope cleared");
+        assert!(!t.half_brick(), "halfBrick cleared");
+        assert_eq!(t.paint(), 0, "paint cleared");
     }
 }
