@@ -232,12 +232,31 @@ pub fn apply_rect(root: &[f32; 4]) -> [f32; 4] {
 
 // --- The description text -----------------------------------------------------
 
+/// What the pointer is over this frame — the C# `_lastElementHover` element
+/// identity (`UserInterface.Update`, `UserInterface.cs:209-216`): a change
+/// fires the old element's `MouseOut` (`ClearOptionDescription`, `:397-400`)
+/// before the new element's `MouseOver` (`ShowOptionDescription`, `:363-395`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HoverTarget {
+    Option(usize),
+    Secret,
+    SeedPlate,
+    Randomize,
+}
+
 /// The hovered element's (title, description) pair
-/// (`ShowOptionDescription`/`ClearOptionDescription`, `:360-397`): an
+/// (`ShowOptionDescription`/`ClearOptionDescription`, `:360-400`): an
 /// option's own keys, the seed plate's `UI.WorldDescriptionSeed`, the
 /// randomize icon's `UI.WorldCreationRandomizeSeedDescription`, the
 /// secret button's joined-seed string under
 /// `UI.WorldDescriptionSecretSeeds_Title`, else the default pair.
+///
+/// `ShowOptionDescription` writes the title only when the hovered element's
+/// `Key + "_Title"` exists (`:374-376`, `:388-395`): the seed plate's
+/// `UI.WorldDescriptionSeed` has no `_Title` key, so hovering it changes the
+/// body only and the title stays as before (c2620). Moving off any element
+/// fires its `MouseOut` -> `ClearOptionDescription` first
+/// (`UserInterface.cs:209-216`).
 pub fn hover_description(
     secret_shows: bool,
     root: &[f32; 4],
@@ -248,50 +267,62 @@ pub fn hover_description(
     let panel = panel_rect(root);
     let info = info_rect(&panel);
     let list = list_rect(&info);
-    for i in 0..OPTION_TABLE.len() {
-        if in_rect(mouse, option_rect(&list, i)) {
+    let target = if let Some(i) = (0..OPTION_TABLE.len())
+        .find(|&i| in_rect(mouse, option_rect(&list, i)))
+    {
+        Some(HoverTarget::Option(i))
+    } else if secret_shows && in_rect(mouse, secret_rect(&list, OPTION_TABLE.len())) {
+        Some(HoverTarget::Secret)
+    } else if in_rect(mouse, seed_plate_rect(&info)) {
+        Some(HoverTarget::SeedPlate)
+    } else if in_rect(mouse, random_rect(&info)) {
+        Some(HoverTarget::Randomize)
+    } else {
+        None
+    };
+    // `UserInterface.Update` (`UserInterface.cs:209-216`): a hovered-element
+    // change runs the previous element's MouseOut (`ClearOptionDescription`,
+    // `:397-400`) before the new one's MouseOver.
+    latch.advance_hover(target);
+    match target {
+        Some(HoverTarget::Option(i)) => {
             // OnMouseOver of the element: `ShowOptionDescription`
-            // (`UIWorldCreationAdvanced.cs:201-204`) sets its title; the
-            // latch records that an element is hovered so the later
-            // MouseOut (`ClearOptionDescription`, `:191/:275/:425/:439` ->
-            // `:397-400`) flips the fallback title.
-            latch.description_title(true);
-            return (lang::text(&title_key(i)), lang::text(&description_key(i)));
+            // (`UIWorldCreationAdvanced.cs:201-204`) sets its title.
+            let title = latch.show_option_title(&title_key(i));
+            (title, lang::text(&description_key(i)))
         }
-    }
-    if secret_shows && in_rect(mouse, secret_rect(&list, OPTION_TABLE.len())) {
-        latch.description_title(true);
-        return (
-            lang::text("UI.WorldDescriptionSecretSeeds_Title"),
-            joined_seeds.to_string(),
-        );
-    }
-    if in_rect(mouse, seed_plate_rect(&info)) {
-        latch.description_title(true);
-        return (
-            lang::text("UI.WorldDescriptionDefault_Title"),
-            lang::text("UI.WorldDescriptionSeed"),
-        );
-    }
-    if in_rect(mouse, random_rect(&info)) {
-        latch.description_title(true);
-        return (
+        Some(HoverTarget::Secret) => {
+            // `ShowSecretSeedDescription` (`:380-386`) sets the title and
+            // body unconditionally.
+            let title = latch.set_current_title("UI.WorldDescriptionSecretSeeds_Title");
+            (title, joined_seeds.to_string())
+        }
+        Some(HoverTarget::SeedPlate) => {
+            // The plate's `Description` is `UI.WorldDescriptionSeed` (`:429`);
+            // `ShowOptionDescription` (`:376`) looks for its `_Title` key, and
+            // no `UI.WorldDescriptionSeed_Title` ships in the localization —
+            // only the body changes.
+            let title = latch.show_option_title("UI.WorldDescriptionSeed_Title");
+            (title, lang::text("UI.WorldDescriptionSeed"))
+        }
+        Some(HoverTarget::Randomize) => {
             // `Language.GetText(Description.Key + "_Title")` (`:373`):
             // `UI.WorldCreationRandomizeSeedDescription_Title` = "Randomize"
             // (`en-US.json:322`).
-            lang::text("UI.WorldCreationRandomizeSeedDescription_Title"),
-            lang::text("UI.WorldCreationRandomizeSeedDescription"),
-        );
+            let title =
+                latch.show_option_title("UI.WorldCreationRandomizeSeedDescription_Title");
+            (title, lang::text("UI.WorldCreationRandomizeSeedDescription"))
+        }
+        None => {
+            // No element hovered: the panel keeps its ctor title
+            // `UI.WorldDescriptionDefault` until the first hover-out, when
+            // `ClearOptionDescription` switches it to
+            // `UI.WorldDescriptionDefault_Title` (`UIWorldCreationAdvanced.cs:
+            // 397-400`, the `:326` ctor default).
+            let title = latch.current_title();
+            (title, lang::text("UI.WorldDescriptionDefault"))
+        }
     }
-    // No element hovered: the panel keeps its ctor title
-    // `UI.WorldDescriptionDefault` until the first hover→idle transition, when
-    // `ClearOptionDescription` switches it to `UI.WorldDescriptionDefault_Title`
-    // (`UIWorldCreationAdvanced.cs:397-400`, the `:326` ctor default).
-    let fallback = latch.description_title(false);
-    (
-        lang::text(fallback),
-        lang::text("UI.WorldDescriptionDefault"),
-    )
 }
 
 /// The Advanced screen's two persisted hover latches (the `NewWorldDraft::
@@ -308,12 +339,18 @@ pub fn hover_description(
 ///   `ClearOptionDescription`'s first hover-out swaps it to
 ///   `UI.WorldDescriptionDefault_Title` (`:397-400`).
 ///
+/// C# `_titleText` is a persisted `UIText` (`:326`): `ShowOptionDescription`
+/// (`:388-395`) rewrites it only when the hovered element's `Key + "_Title"`
+/// exists (`:376`), so the latch also carries the current title text
+/// (`title`) that a seed-plate hover (no `UI.WorldDescriptionSeed_Title` key)
+/// must leave untouched (c2620).
+///
 /// The port keeps both latches on the shared [`NewWorldDraft`]
 /// (`advanced_hover`, `world_creation.rs`): [`HoverLatch::apply_bg`] feeds
 /// `draw_screen`'s Apply background and [`HoverLatch::description_title`]
 /// the description fallback; the draft rides the tab hops, so the C#
 /// state-object lifetime is preserved.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct HoverLatch {
     /// The Apply panel has been hovered at least once (`apply_hovered_ever`).
     pub apply_hovered_ever: bool,
@@ -322,6 +359,14 @@ pub struct HoverLatch {
     /// The first hover→idle transition has been seen
     /// (`ClearOptionDescription`'s effect is now sticky, `:397-400`).
     pub description_defaulted: bool,
+    /// The element the pointer was over last frame (`_lastElementHover`,
+    /// `UserInterface.cs:209-216`): a change runs the old element's MouseOut
+    /// (`ClearOptionDescription`) before the new element's MouseOver.
+    hovered: Option<HoverTarget>,
+    /// The `_titleText` string currently shown. `None` until the first write
+    /// — the ctor's `Language.GetText("UI.WorldDescriptionDefault")`
+    /// (`:326`) still stands.
+    title: Option<String>,
 }
 
 #[allow(dead_code)] // `apply_bg`/`description_title` are read by `draw_screen`
@@ -353,6 +398,63 @@ impl HoverLatch {
             "UI.WorldDescriptionDefault_Title"
         } else {
             "UI.WorldDescriptionDefault"
+        }
+    }
+
+    /// `UserInterface.Update`'s hovered-element transition (`UserInterface.cs:
+    /// 209-216`): when the element under the pointer changes, the old
+    /// element's `MouseOut` (`ClearOptionDescription`, `UIWorldCreationAdvanced.
+    /// cs:397-400` -> `ShowOptionDescription(Default, Default_Title)`) runs
+    /// BEFORE the new element's `MouseOver`. A change between two elements
+    /// counts, not only element → idle.
+    fn advance_hover(&mut self, hover: Option<HoverTarget>) {
+        if self.hovered != hover {
+            if self.hovered.is_some() {
+                // `ClearOptionDescription` (`:397-400`): title =
+                // `UI.WorldDescriptionDefault_Title`, body = default (the
+                // new element's body replaces the body right after).
+                self.set_current_title("UI.WorldDescriptionDefault_Title");
+                self.description_defaulted = true;
+            }
+            self.hovered = hover;
+        }
+        // Keep the public `description_title` state machine in step.
+        if hover.is_some() {
+            self.element_hovered = true;
+        } else if self.element_hovered {
+            self.element_hovered = false;
+            self.description_defaulted = true;
+        }
+    }
+
+    /// The `_titleText` string currently shown (`:326`): the ctor's
+    /// `UI.WorldDescriptionDefault` text until some title is written.
+    fn current_title(&self) -> String {
+        match &self.title {
+            Some(title) => title.clone(),
+            None => lang::text("UI.WorldDescriptionDefault"),
+        }
+    }
+
+    /// `_titleText.SetText(Language.GetText(key))` — an unconditional title
+    /// write (`ShowSecretSeedDescription` `:385`, `ClearOptionDescription`
+    /// `:399`). Stores the translated string as the current title.
+    fn set_current_title(&mut self, title_key: &str) -> String {
+        let title = lang::text(title_key);
+        self.title = Some(title.clone());
+        title
+    }
+
+    /// `ShowOptionDescription(description, Language.Exists(Key + "_Title") ?
+    /// Language.GetText(Key + "_Title") : null)` (`:374-376`, `:388-395`):
+    /// the title is written only when `title_key` exists, otherwise the
+    /// current title carries over (the seed plate's
+    /// `UI.WorldDescriptionSeed_Title` has no key).
+    fn show_option_title(&mut self, title_key: &str) -> String {
+        if lang::exists(title_key) {
+            self.set_current_title(title_key)
+        } else {
+            self.current_title()
         }
     }
 }
@@ -599,13 +701,21 @@ pub fn draw_screen_with_tracker(
         hover_description(secret_shows, &root, mouse, &joined, &mut draft.advanced_hover);
     // `UIText.DrawSelf` (`UIText.cs:131-155`): the title is non-large, so it
     // rides `2 * 0.82` up and its measured block centres in the padded width.
+    // `DrawSelf` (`:156-159`) paints
+    // `ChatManager.DrawColorCodedStringShadow(..., shadowColor = _shadowColor *
+    // (_color.A / 255), ..., spread: 1.5f)` first — `_color` is White and
+    // `_shadowColor` Black (`:23-25`), so four opaque ±1.5 px black passes
+    // (`ChatManager.cs:30-36`, `:202-208`) — then the colour pass. Same
+    // `BORDER_STRING_SHADOW` ring as the base screen (`world_creation.rs`).
     let title_w = text::hud_text_width(r, lookups, &title, 0.82);
-    text::hud_text(
+    text::draw_border_string(
         r,
         lookups,
+        text::BorderFont::Ui,
         desc[0] + 20.0 + (desc[2] - 40.0 - title_w) * 0.5,
         desc[1] + 6.0 - 2.0 * 0.82,
         0.82,
+        &text::BORDER_STRING_SHADOW,
         [1.0; 4],
         &title,
     );
@@ -628,7 +738,19 @@ pub fn draw_screen_with_tracker(
     let body_x = desc[0] + 20.0 + (desc[2] - 40.0 - body_w) * 0.5;
     let mut y = desc[1] + 25.0 + 6.0 - 2.0 * 0.7;
     for line in &lines {
-        text::hud_text(r, lookups, body_x, y, 0.7, [1.0; 4], line);
+        // The body `UIText` draws the same 4x1.5 black shadow
+        // (`UIText.cs:156-159`), line by line at the centred block origin.
+        text::draw_border_string(
+            r,
+            lookups,
+            text::BorderFont::Ui,
+            body_x,
+            y,
+            0.7,
+            &text::BORDER_STRING_SHADOW,
+            [1.0; 4],
+            line,
+        );
         y += text::line_height(lookups) * 0.7;
     }
 
@@ -1066,6 +1188,8 @@ mod tests {
     /// `UI.WorldDescriptionDefault_Title` from the first mouse-out on.
     #[test]
     fn the_description_title_flips_after_hover_then_idle() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
         let screen = Vec2::new(1600.0, 900.0);
         let root = root_rect(screen);
         let info = info_rect(&panel_rect(&root));
@@ -1091,6 +1215,85 @@ mod tests {
         let _ = hover_description(false, &root, over_opt0, "-", &mut latch);
         let (title, _) = hover_description(false, &root, idle, "-", &mut latch);
         assert_eq!(title, lang::text("UI.WorldDescriptionDefault_Title"));
+    }
+
+    /// c2620 — `ShowOptionDescription` writes the title only when
+    /// `Language.Exists(Key + "_Title")` (`UIWorldCreationAdvanced.cs:374-376`,
+    /// `:388-395`: `ShowOptionDescription(description, title)` does
+    /// `if (title != null) _titleText.SetText(title)`). The seed plate's
+    /// `Description` is `UI.WorldDescriptionSeed` (`:429`), whose `_Title` key
+    /// ships in no culture, so hovering it changes only the body and keeps the
+    /// title already showing: the ctor's `UI.WorldDescriptionDefault` (`:326`)
+    /// on the first hover, and `ClearOptionDescription`'s
+    /// `UI.WorldDescriptionDefault_Title` after any element's `MouseOut`
+    /// (`UserInterface.cs:209-216`, `:397-400`).
+    #[test]
+    fn c2620_seed_plate_hover_keeps_the_current_title() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        assert!(
+            !lang::exists("UI.WorldDescriptionSeed_Title"),
+            "the seed plate has no _Title key in the shipped localization"
+        );
+        let screen = Vec2::new(1600.0, 900.0);
+        let root = root_rect(screen);
+        let info = info_rect(&panel_rect(&root));
+        let list = list_rect(&info);
+        let opt0 = option_rect(&list, 0);
+        let over_opt0 = Vec2::new(opt0[0] + 30.0, opt0[1] + 30.0);
+        let plate = seed_plate_rect(&info);
+        let over_plate = Vec2::new(plate[0] + 30.0, plate[1] + 20.0);
+        let rand = random_rect(&info);
+        let over_rand = Vec2::new(rand[0] + 20.0, rand[1] + 20.0);
+        let secret = secret_rect(&list, OPTION_TABLE.len());
+        let over_secret = Vec2::new(secret[0] + 30.0, secret[1] + 30.0);
+        let idle = Vec2::new(0.0, 0.0);
+        let mut latch = HoverLatch::default();
+        // Idle: the ctor title/body pair (`:326`, `:347`).
+        let (title, body) = hover_description(false, &root, idle, "-", &mut latch);
+        assert_eq!(title, lang::text("UI.WorldDescriptionDefault"));
+        assert_eq!(body, lang::text("UI.WorldDescriptionDefault"));
+        // First hover ever is the seed plate: `_lastElementHover` was null,
+        // so no `ClearOptionDescription` ran; the ctor title
+        // (`UI.WorldDescriptionDefault` text) stays, only the body changes.
+        let (title, body) = hover_description(false, &root, over_plate, "-", &mut latch);
+        assert_eq!(title, lang::text("UI.WorldDescriptionDefault"));
+        assert_eq!(body, lang::text("UI.WorldDescriptionSeed"));
+        // Staying on the plate: still the same title.
+        let (title, _) = hover_description(false, &root, over_plate, "-", &mut latch);
+        assert_eq!(title, lang::text("UI.WorldDescriptionDefault"));
+        // Option 0 has `UI.Seed_Normal_Title` -> the title becomes its text
+        // (the plate's MouseOut runs ClearOptionDescription first, then the
+        // option's ShowOptionDescription overwrites the title).
+        let (title, body) = hover_description(false, &root, over_opt0, "-", &mut latch);
+        assert_eq!(title, lang::text(&title_key(0)));
+        assert_eq!(body, lang::text(&description_key(0)));
+        // Seed plate straight after the option: the option's MouseOut runs
+        // `ClearOptionDescription` -> title `UI.WorldDescriptionDefault_Title`
+        // (`UserInterface.cs:209-216`), then the plate's ShowOptionDescription
+        // finds no `_Title` key and keeps it; only the body changes.
+        let (title, body) = hover_description(false, &root, over_plate, "-", &mut latch);
+        assert_eq!(title, lang::text("UI.WorldDescriptionDefault_Title"));
+        assert_eq!(body, lang::text("UI.WorldDescriptionSeed"));
+        // The randomize icon's key has a `_Title` (`:322`) -> title swaps.
+        let (title, body) = hover_description(false, &root, over_rand, "-", &mut latch);
+        assert_eq!(
+            title,
+            lang::text("UI.WorldCreationRandomizeSeedDescription_Title")
+        );
+        assert_eq!(body, lang::text("UI.WorldCreationRandomizeSeedDescription"));
+        // The secret cell's ShowSecretSeedDescription sets both texts.
+        let (title, body) = hover_description(true, &root, over_secret, "a|b", &mut latch);
+        assert_eq!(title, lang::text("UI.WorldDescriptionSecretSeeds_Title"));
+        assert_eq!(body, "a|b");
+        // Idle -> `ClearOptionDescription` writes the default pair.
+        let (title, body) = hover_description(false, &root, idle, "-", &mut latch);
+        assert_eq!(title, lang::text("UI.WorldDescriptionDefault_Title"));
+        assert_eq!(body, lang::text("UI.WorldDescriptionDefault"));
+        // Seed plate after the clear: keeps "Info" (`_Title` text).
+        let (title, body) = hover_description(false, &root, over_plate, "-", &mut latch);
+        assert_eq!(title, lang::text("UI.WorldDescriptionDefault_Title"));
+        assert_eq!(body, lang::text("UI.WorldDescriptionSeed"));
     }
 
     /// c2619 — `RefreshSecretSeedButton`'s flag is

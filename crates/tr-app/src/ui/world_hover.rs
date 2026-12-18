@@ -32,7 +32,7 @@ use tr_render::SpriteRenderer;
 use crate::assets;
 use crate::item::ItemDrop;
 use crate::npc::Npc;
-use crate::ui::{text, tooltip, UiPulse};
+use crate::ui::{text, tooltip, tooltip_lines2, UiPulse};
 
 /// `Main.cs:42874-42875`: the 1x1 world-pixel mouse rect
 /// (`Main.MouseScreen + Main.screenPosition` under the world zoom); the
@@ -108,8 +108,30 @@ pub const DISCO_RARE_COLOR: [f32; 4] = [-12.0, -12.0, -12.0, -12.0];
 /// `" (stack)"` above one, and the rare colour. The expert override is
 /// `rare = inner.rare; if (inner.expert) rare = -12;` (`:44037-44041`); -12
 /// is the animated `Main.DiscoR/G/B` (`:20542-20545`), so it comes back as
-/// [`DISCO_RARE_COLOR`] for the draw pass to resolve.
+/// [`DISCO_RARE_COLOR`] for the draw pass to resolve. `rare == -13` is the
+/// master-rarity pulse `(255, masterColor * 200, 0)` (`:20538-20541`, the
+/// `tooltip_lines2::tooltip_name_color` `-13` arm); [`drop_hover_text`] reads
+/// the stock `masterColor = 1` (`TooltipWorld::STOCK`), while
+/// [`drop_hover_text_with_world`] takes the live clock (c2624).
 pub fn drop_hover_text(drop: &ItemDrop) -> (String, [f32; 4]) {
+    drop_hover_text_with_world(drop, &tooltip_lines2::TooltipWorld::STOCK)
+}
+
+/// [`drop_hover_text`] with the live world clocks: `world.master_color` is
+/// `Main.masterColor` (`Main.cs:1334`, `:18505-18515`), read by
+/// `MouseTextInner`'s `num == -13` arm `(byte)(255f * num3),
+/// (byte)(masterColor * 200f * num3), 0, mouseTextColor` (`:20538-20541`).
+/// `world.disco` is `Main.DiscoR/G/B`; the expert `-12` arm keeps returning
+/// the [`DISCO_RARE_COLOR`] sentinel (`draw_hover_text` resolves it from
+/// `UiPulse::disco`).
+///
+/// c2624: the live draw call (`ui/mod.rs:2839`) passes only `ItemDrop`; it
+/// must pass its `tooltip_world` here for the pulsing master colour
+/// (cross-file follow-up — `TooltipWorld::STOCK` yields masterColor = 1).
+pub fn drop_hover_text_with_world(
+    drop: &ItemDrop,
+    world: &tooltip_lines2::TooltipWorld,
+) -> (String, [f32; 4]) {
     let mut name = crate::lang::prefixed_item_name(drop.kind, drop.prefix);
     if drop.count > 1 {
         name = format!("{name} ({})", drop.count);
@@ -122,6 +144,11 @@ pub fn drop_hover_text(drop: &ItemDrop) -> (String, [f32; 4]) {
     };
     let color = if rare == -12 {
         DISCO_RARE_COLOR
+    } else if rare == -13 {
+        // `Main.cs:20538-20541`: `(255, masterColor * 200, 0)` base colour
+        // (`tooltip_lines2.rs`'s `-13` arm); `draw_hover_text` applies the
+        // `mouseTextColor / 255` pulse (`num3`).
+        tooltip_lines2::tooltip_name_color(rare, false, 0, world)
     } else {
         tooltip::item_name_color(rare)
     };
@@ -464,6 +491,29 @@ mod tests {
         // `expert: true`).
         let expert = ItemDrop::new(1131, 1, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
         assert_eq!(drop_hover_text(&expert).1, DISCO_RARE_COLOR);
+        // c2624 — master rarity `rare == -13` (4792 Pirate Ship Mount Item,
+        // `itemdata.rs` rare -13) is `MouseTextInner`'s master arm
+        // (`Main.cs:20538-20541`): `(255, masterColor * 200, 0)`, not white.
+        let master = ItemDrop::new(4792, 1, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        let (_, color) = drop_hover_text(&master);
+        assert_eq!(
+            color,
+            [1.0, 200.0 / 255.0, 0.0, 1.0],
+            "stock TooltipWorld::STOCK masterColor = 1"
+        );
+        let dim = drop_hover_text_with_world(
+            &master,
+            &tooltip_lines2::TooltipWorld {
+                master_color: 0.5,
+                ..Default::default()
+            },
+        )
+        .1;
+        assert_eq!(
+            dim,
+            [1.0, 100.0 / 255.0, 0.0, 1.0],
+            "the -13 colour follows the live masterColor pulse"
+        );
     }
 
     /// `Main.cs:43090-43099`: the NPC text is `GivenOrTypeName` plus the

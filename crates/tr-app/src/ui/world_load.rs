@@ -80,19 +80,55 @@ pub(crate) fn squiggle_offset(global_time_wrapped_hourly: f32) -> [f32; 2] {
 }
 
 /// The link point the squiggle drives — `UIWorldLoad.cs:126`:
-/// `new Vector2(Main.screenWidth, Main.screenHeight) / 2f + vector`.
+/// `new Vector2(Main.screenWidth, Main.screenHeight) / 2f + vector`. This is
+/// the LOGICAL point (`Main.screenWidth/Height` under `SetZoom_UI`); the
+/// navigator stores it multiplied by `Main.UIScale`
+/// ([`squiggle_point_physical`]).
 pub(crate) fn squiggle_point(global_time_wrapped_hourly: f32, screen: [f32; 2]) -> [f32; 2] {
     let offset = squiggle_offset(global_time_wrapped_hourly);
     [screen[0] / 2.0 + offset[0], screen[1] / 2.0 + offset[1]]
 }
 
+/// The link point in PHYSICAL pixels — `UILinkPointNavigator.SetPosition`
+/// (`UILinkPointNavigator.cs:477-480`): `Points[ID].Position = Position *
+/// Main.UIScale` applied to [`squiggle_point`] (`UIWorldLoad.cs:126`);
+/// `Main.UIScale = max(1, screenHeight / 900)` in `Main.PreDrawMenu`
+/// (`Main.cs:53686-53697`). `UILinkPointNavigator.Update` chases this in the
+/// unscaled space (`Main.cs:18657-18658`), so the 5 px snap is physical
+/// (c2626).
+pub(crate) fn squiggle_point_physical(
+    global_time_wrapped_hourly: f32,
+    screen: [f32; 2],
+    ui_scale: f32,
+) -> [f32; 2] {
+    let point = squiggle_point(global_time_wrapped_hourly, screen);
+    [point[0] * ui_scale, point[1] * ui_scale]
+}
+
+/// `SetZoom_UI` / `SetZoom_Scaled(1 / UIScale)` (`PlayerInput.cs:2537-2540`,
+/// `:2579-2587`): the menu draw reads `Main.mouseX/Y = (int)(_originalMouse *
+/// (1 / UIScale))` where `_originalMouse` is the physical `PlayerInput.
+/// MouseX/Y` cached at `PlayerInput.cs:905,923-926,936-941` — the logical
+/// cursor `Main.DrawCursor` paints on the `UIScaleMatrix` grid (`Main.cs:
+/// 53697`). `(int)` truncation matches `SetZoom_Scaled`'s cast.
+pub(crate) fn cursor_logical(cursor: [f32; 2], ui_scale: f32) -> [f32; 2] {
+    let inv = 1.0 / ui_scale.max(1e-6);
+    [
+        (cursor[0] * inv) as i32 as f32,
+        (cursor[1] * inv) as i32 as f32,
+    ]
+}
+
 /// `UILinkPointNavigator.Update`'s cursor chase (`UILinkPointNavigator.cs:
-/// 423-446`), reached whenever a movement key is used:
+/// 394-417`), reached whenever `UsedMovementKey` is set:
 /// `amount = 0.3f` (the port has no `InvisibleGamepadInMenus` arm — no
 /// gamepad surface), `Vector2.Lerp(mouse, point, amount)`, then in the menu
 /// (`Main.gameMenu`) each axis within 5 px snaps onto the point, and the
 /// result is stored through the `(int)` truncation into `PlayerInput.MouseX/
 /// MouseY` (`PlayerInput.cs:915-916` copies those into `Main.mouseX/Y`).
+/// The update runs under `SetZoom_Unscaled` (`Main.cs:18657-18658`), so
+/// every term here is a PHYSICAL pixel (the link point arrives from
+/// [`squiggle_point_physical`]).
 ///
 /// The first step seeds the cursor at the mouse, mirroring
 /// `PlayerInput.MouseX/Y`'s last mouse-mode position before the gamepad
@@ -224,16 +260,34 @@ pub(crate) struct WorldLoadState {
     pub evil_crimson: bool,
     /// `WorldGen.generatingRandomEvil` (`UIGenProgressBar.cs:62`).
     pub random_evil: bool,
-    /// The gamepad cursor's position (`PlayerInput.MouseX/MouseY`, copied to
-    /// `Main.mouseX/mouseY` at `PlayerInput.cs:915-916` and drawn by
-    /// `Main.DrawCursor`, `Main.cs:48039-48041`). The lemniscate link point
-    /// chases it every frame while `cursor_active`
-    /// (`UILinkPointNavigator.cs:423-446`).
+    /// The gamepad cursor's position in PHYSICAL pixels — `PlayerInput.
+    /// MouseX/MouseY`, the unscaled space `UILinkPointNavigator.Update`
+    /// chases in (`PlayerInput.cs:915-916` copies those into `Main.mouseX/Y`,
+    /// drawn by `Main.DrawCursor`, `Main.cs:49320-49387`, as the logical
+    /// `cursor_logical` of the current `ui_scale`). The lemniscate link point
+    /// chases it every frame while `used_movement_key` (c2625/c2626).
     pub cursor: [f32; 2],
     /// A movement key has set `UsedMovementKey` (`KeyConfiguration.cs:41-44`),
     /// so the cursor follows the link point. The key arm only arms this; the
-    /// per-frame [`WorldLoadState::tick_cursor`] runs the lerp/chase.
+    /// per-frame [`WorldLoadState::tick_cursor`] runs the lerp/chase. Legacy
+    /// held-key flag: the key-up seam (`App::front_release_key`, `loop.rs`)
+    /// clears it, but the C# latch is [`Self::used_movement_key`] (c2625 —
+    /// cross-file follow-up drops that clear).
     pub cursor_active: bool,
+    /// `PlayerInput.Triggers.Current.UsedMovementKey` (`TriggersSet.cs:13`,
+    /// `KeyConfiguration.cs:41-44`): the STICKY latch. `TriggersSet.Reset`
+    /// (`:741-748`) clears only `KeyStatus`; the flag is cleared only by
+    /// mouse input (`PlayerInput.cs:1424-1464`), the revert-to-mouse mode
+    /// (`:124-133`) or the rebind lock (`:886-889`), never by a movement-key
+    /// release (c2625).
+    pub used_movement_key: bool,
+    /// `Main.UIScale` (`Main.cs:53686-53697`: `max(1, screenHeight / 900)`),
+    /// fed from the physical screen height by [`Self::update_layout`]. The
+    /// link point is stored physical (`SetPosition` multiplies by UIScale,
+    /// `UILinkPointNavigator.cs:477-480`) and the chase runs in physical px
+    /// (`:394-417`, `Main.cs:18657-18658`); `draw_cursor` converts back to
+    /// the logical grid (`PlayerInput.cs:2537-2540`, `:2579-2587`) (c2626).
+    pub ui_scale: f32,
     /// `Main.cursorScale` (`Main.cs:52491`) captured from `App.cursor` when the
     /// cursor is armed; the gamepad draw uses it (`Main.cs:48041`).
     pub cursor_scale: f32,
@@ -267,6 +321,9 @@ impl WorldLoadState {
         Self {
             bar_top: 270.0,
             message_top: 200.0,
+            // `Main.UIScale` identity until `update_layout` derives it from
+            // the physical screen height (`Main.cs:53686-53697`).
+            ui_scale: 1.0,
             // `Main.cursorScale` at the source's post-first-`CursorColor`
             // 0.6 alpha floor: `0.6 * 0.3 + 0.7 + 0.1` (`Main.cs:52487`,
             // `:52491`). Replaced with the live `App.cursor.scale()` when the
@@ -278,46 +335,97 @@ impl WorldLoadState {
         }
     }
 
+    /// `Main.UIScale` with the 1.0 identity guard for a `Default`-built
+    /// state (the real ctor always runs [`Self::new`]).
+    fn ui_scale_or_one(&self) -> f32 {
+        if self.ui_scale > 0.0 {
+            self.ui_scale
+        } else {
+            1.0
+        }
+    }
+
     /// The key arm's half — `KeyConfiguration.cs:41-44` sets
     /// `UsedMovementKey`, and `PlayerInput.MouseX/Y` seeds at the mouse's last
     /// position (`UILinkPointNavigator.cs:426`). Only arms the cursor; the
     /// per-frame [`Self::tick_cursor`] owns the chase.
+    ///
+    /// `PlayerInput.MouseX/Y` is physical (`MouseInput` stores
+    /// `MouseInfo * RawMouseScale`, `PlayerInput.cs:1424-1427`), so the
+    /// logical `mouse` is multiplied by `ui_scale` here (c2626). Only the
+    /// first arming seeds: the `UsedMovementKey` latch is sticky
+    /// (`TriggersSet.cs:13`, `:741-748`), so a later press never teleports
+    /// the cursor back to the mouse.
     pub(crate) fn activate_cursor(
         &mut self,
         mouse: [f32; 2],
         scale: f32,
         mouse_border_color: [u8; 4],
     ) {
-        if !self.cursor_active {
-            self.cursor = [mouse[0] as i32 as f32, mouse[1] as i32 as f32];
-            self.cursor_active = true;
+        if !self.used_movement_key {
+            let uis = self.ui_scale_or_one();
+            self.cursor = [
+                (mouse[0] * uis) as i32 as f32,
+                (mouse[1] * uis) as i32 as f32,
+            ];
+            self.used_movement_key = true;
         }
+        self.cursor_active = true;
         self.cursor_scale = scale;
         self.mouse_border_color = mouse_border_color;
     }
 
+    /// Clears the sticky `UsedMovementKey` latch — `PlayerInput.cs:1460-1464`
+    /// (mouse input), `:124-133` (revert-to-mouse mode) and `:886-889` (the
+    /// rebind lock). Cross-file follow-up: the mouse-motion/click arms and
+    /// the mode revert call this; `App::front_release_key` must stop clearing
+    /// the cursor on key-up (c2625).
+    #[allow(dead_code)]
+    pub(crate) fn clear_used_movement_key(&mut self) {
+        self.used_movement_key = false;
+        self.cursor_active = false;
+    }
+
     /// The per-frame chase — `UILinkPointNavigator.Update`
-    /// (`UILinkPointNavigator.cs:423-446`) toward the link point
-    /// `UIWorldLoad.UpdateGamepadSquiggle` sets (`UIWorldLoad.cs:122-127`).
-    /// Runs every frame while armed (the C# chases on every tick whose
-    /// `UsedMovementKey` is set; the window/key seam re-arms it).
+    /// (`UILinkPointNavigator.cs:394-417`) toward the link point
+    /// `UIWorldLoad.UpdateGamepadSquiggle` sets (`UIWorldLoad.cs:122-127`,
+    /// `UILinkPointNavigator.SetPosition`: `Position * Main.UIScale`,
+    /// `:477-480`).
+    ///
+    /// `screen` is the logical `Main.screenWidth/Height` (after
+    /// `SetZoom_UI`), so the squiggle point is logical and is scaled by
+    /// `ui_scale` here; the lerp/5 px snap/`(int)` then run in physical px
+    /// against the physical `PlayerInput.MouseX/Y` (`Main.cs:18657-18658`
+    /// runs the update under `SetZoom_Unscaled`). Runs every tick while the
+    /// sticky `used_movement_key` latch is set — a movement-key release does
+    /// not clear it (c2625/c2626).
     pub(crate) fn tick_cursor(&mut self, global_time_wrapped_hourly: f32, screen: [f32; 2]) {
-        if !self.cursor_active {
+        if !self.used_movement_key && !self.cursor_active {
             return;
         }
         self.cursor = chase_cursor(
             self.cursor,
-            squiggle_point(global_time_wrapped_hourly, screen),
+            squiggle_point_physical(
+                global_time_wrapped_hourly,
+                screen,
+                self.ui_scale_or_one(),
+            ),
         );
     }
 
     /// `Update`'s screen-height lerp (`UIWorldLoad.cs:60-61`):
     /// `MathHelper.Lerp(270, 370, Utils.GetLerpValue(600, 700,
     /// Main.screenHeight, clamped: true))`, message 70 px above.
+    /// `screen_height` is the physical screen height (`Main.screenHeight`
+    /// under `SetZoom_Unscaled` during `Update`, `Main.cs:18657`); it also
+    /// derives `Main.UIScale = max(1, screenHeight / 900)` (`Main.cs:
+    /// 53686-53697`, `uistate::menu_ui_scale`) for the physical link-point
+    /// chase (c2626).
     pub(crate) fn update_layout(&mut self, screen_height: f32) {
         let t = get_lerp_value(600.0, 700.0, screen_height, true);
         self.bar_top = 270.0 + (370.0 - 270.0) * t;
         self.message_top = self.bar_top - 70.0;
+        self.ui_scale = uistate::menu_ui_scale(screen_height);
     }
 
     /// `Draw`'s progress latch (`UIWorldLoad.cs:69`): `_progress =
@@ -625,22 +733,26 @@ fn draw_header(
 }
 
 /// `Main.DrawMenu`'s cursor tail (`Main.cs:51887`) for the loading screen: the
-/// gamepad cursor (`Main.DrawCursor`'s gamepad branch, `Main.cs:48039-48041`)
+/// gamepad cursor (`Main.DrawCursor`'s gamepad branch, `Main.cs:49320-49387`)
 /// at the position the lemniscate chase holds in the state. Drawn only after
-/// a movement key has armed it, matching `PlayerInput.MouseX/Y` staying at the
-/// mouse until then.
+/// the sticky `UsedMovementKey` latch has armed it, matching
+/// `PlayerInput.MouseX/Y` staying at the mouse until then. The state cursor
+/// is physical (`PlayerInput.MouseX/Y`); `SetZoom_UI`'s
+/// `SetZoom_Scaled(1 / UIScale)` (`PlayerInput.cs:2537-2540`, `:2579-2587`)
+/// truncates it back onto the logical draw grid (c2626).
 pub(crate) fn draw_cursor(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     state: &WorldLoadState,
 ) {
-    if !state.cursor_active {
+    if !state.used_movement_key && !state.cursor_active {
         return;
     }
+    let pos = cursor_logical(state.cursor, state.ui_scale_or_one());
     super::cursor::draw_gamepad(
         r,
         lookups,
-        glam::Vec2::new(state.cursor[0], state.cursor[1]),
+        glam::Vec2::new(pos[0], pos[1]),
         state.cursor_scale,
         state.mouse_border_color,
     );
@@ -916,7 +1028,7 @@ mod tests {
         assert_eq!(state.cursor_scale, 1.1);
     }
 
-    /// The per-frame chase (`UILinkPointNavigator.cs:423-446`): consecutive
+    /// The per-frame chase (`UILinkPointNavigator.cs:394-417`): consecutive
     /// ticks with no new input keep lerping at 0.3 toward the last link point,
     /// then the 5 px snap lands on it.
     #[test]
@@ -948,5 +1060,84 @@ mod tests {
             state.cursor,
             chase_cursor([430.0, 320.0], squiggle_point(0.5, [800.0, 600.0]))
         );
+    }
+
+    /// c2625 — `UsedMovementKey` is sticky (`TriggersSet.cs:13`;
+    /// `TriggersSet.Reset` `:741-748` clears only `KeyStatus`). The C# clears
+    /// it only on mouse input (`PlayerInput.cs:1424-1464`), the
+    /// revert-to-mouse mode (`:124-133`) or the rebind lock (`:886-889`) —
+    /// never on a movement-key release, so `UILinkPointNavigator.Update`
+    /// chases every tick after one press (`UILinkPointNavigator.cs:394-417`).
+    /// The port's key-up seam (`App::front_release_key`, `loop.rs`) only
+    /// clears the legacy `cursor_active` flag; the sticky latch must keep the
+    /// chase running.
+    #[test]
+    fn c2625_the_cursor_latch_survives_the_movement_key_release_seam() {
+        let mut state = WorldLoadState::new();
+        state.activate_cursor([0.0, 0.0], 1.0, [64, 64, 64, 64]);
+        assert!(state.used_movement_key);
+        state.tick_cursor(0.0, [800.0, 600.0]);
+        assert_eq!(state.cursor, [129.0, 96.0]);
+        // The release seam clears only the legacy held-key flag.
+        state.cursor_active = false;
+        state.tick_cursor(0.0, [800.0, 600.0]);
+        assert_eq!(state.cursor, chase_cursor([129.0, 96.0], [430.0, 320.0]));
+        assert_ne!(state.cursor, [129.0, 96.0], "kept chasing after key release");
+        // A later movement key re-arms without teleporting to the mouse
+        // (`KeyConfiguration.Processkey` only sets the flag, `:41-44`).
+        state.activate_cursor([700.0, 500.0], 1.0, [64, 64, 64, 64]);
+        assert_ne!(state.cursor, [700.0, 500.0]);
+        // Mouse input / revert-to-mouse clears the latch (`PlayerInput.cs:
+        // 1463`): the chase stops where it was.
+        state.clear_used_movement_key();
+        let frozen = state.cursor;
+        state.tick_cursor(0.0, [800.0, 600.0]);
+        assert_eq!(state.cursor, frozen);
+        assert!(!state.cursor_active);
+        assert!(!state.used_movement_key);
+    }
+
+    /// c2626 — `UILinkPointNavigator.SetPosition` stores the link point in
+    /// physical pixels (`Position * Main.UIScale`, `UILinkPointNavigator.cs:
+    /// 477-480`; `Main.UIScale = max(1, screenHeight / 900)`, `Main.cs:
+    /// 53686-53697`) and `Update` runs under `SetZoom_Unscaled`
+    /// (`Main.cs:18657-18658`), so the 0.3 lerp, the 5 px snap and the
+    /// `(int)` are physical (`:394-417`). `SetZoom_UI` truncates the physical
+    /// `PlayerInput.MouseX/Y` back to the logical grid for `DrawCursor`
+    /// (`PlayerInput.cs:2537-2540`, `:2579-2587`).
+    #[test]
+    fn c2626_the_chase_runs_in_physical_pixels_at_ui_scale() {
+        let mut state = WorldLoadState::new();
+        // 1800 px tall -> Main.UIScale = max(1, 1800 / 900) = 2.
+        state.update_layout(1800.0);
+        assert_eq!(state.ui_scale, 2.0);
+        // 800x450 logical screen: t=0 squiggle is (430, 245) logical.
+        close(squiggle_point(0.0, [800.0, 450.0]), [430.0, 245.0]);
+        // SetPosition multiplies the whole point by UIScale: (860, 490).
+        close(
+            squiggle_point_physical(0.0, [800.0, 450.0], 2.0),
+            [860.0, 490.0],
+        );
+        state.cursor = [850.0, 480.0];
+        state.used_movement_key = true;
+        state.tick_cursor(0.0, [800.0, 450.0]);
+        // Physical lerp: (850 + 0.3*10, 480 + 0.3*10) = (853, 483); 7 px from
+        // the point is > 5 physical px, so no snap. (A logical-space chase
+        // saw 2 logical px = 4 physical px and snapped to (860, 490).)
+        assert_eq!(state.cursor, [853.0, 483.0]);
+        assert_ne!(state.cursor, [860.0, 490.0]);
+        // Inside 5 physical px -> snaps onto the physical point.
+        state.cursor = [856.0, 486.0];
+        state.tick_cursor(0.0, [800.0, 450.0]);
+        assert_eq!(state.cursor, [860.0, 490.0]);
+        // DrawCursor's logical grid: (int)(physical * (1 / UIScale)).
+        assert_eq!(cursor_logical([860.0, 490.0], 2.0), [430.0, 245.0]);
+        assert_eq!(cursor_logical([853.0, 483.0], 2.0), [426.0, 241.0]);
+        // First arming scales the logical mouse into physical px:
+        // [640, 450] -> [1280, 900].
+        let mut fresh = WorldLoadState::new();
+        fresh.update_layout(1800.0);
+        fresh.activate_cursor([640.0, 450.0], 1.0, [64, 64, 64, 64]);
+        assert_eq!(fresh.cursor, [1280.0, 900.0]);
     }
 }
