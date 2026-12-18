@@ -2,10 +2,10 @@
 //!
 //! C# `Lighting.AddLight` funnels every overload into
 //! `Lighting.AddLight(int i, int j, float r, float g, float b)`
-//! (`Lighting.cs:157-163`), which appends to the active engine's per-frame
+//! (`Lighting.cs:161-167`), which appends to the active engine's per-frame
 //! list behind `!Main.gamePaused && Main.netMode != 2`
-//! (`LightingEngine.cs:51-54`). The engine then max-merges that list onto the
-//! working light map (`LightingEngine.cs:208-235`), one frame late. There is
+//! (`LightingEngine.cs:51-57`). The engine then max-merges that list onto the
+//! working light map (`LightingEngine.cs:211-238`), one frame late. There is
 //! ONE list pair per engine — [`crate::entity_lights::EntityLights`] — and
 //! this family feeds the same pair as the item family
 //! (`entity_lights.rs::item_light`) and the NPC family
@@ -13,9 +13,9 @@
 //! there too.
 //!
 //! Ported here: the RNG-free `AddLight` arms of `Dust.UpdateDust`'s FIRST
-//! ladder — the standalone per-type statements between the `:477` move and
-//! the `:822` torch-family chain, the torch/fire family itself
-//! (`Dust.cs:822-1023`) and the Sandnado arm (`:1037-1047`). 42 of the dust
+//! ladder — the standalone per-type statements between the `:485` move and
+//! the `:895` torch-family chain, the torch/fire family itself
+//! (`Dust.cs:895-1097`) and the Sandnado arm (`:1111-1127`). 42 of the dust
 //! family's 94 call sites. Every dust arm anchors on the dust's own
 //! `position` — `(int)(dust.position.X / 16f)` per axis, i.e. the
 //! [`XAnchor::Center`] form with a zero box (a dust has no width/height).
@@ -23,12 +23,12 @@
 //! # What stays dropped, exactly
 //!
 //! * **No arm here draws RNG and none mutates the dust.** The `Main.rand`
-//!   arms (235's `Next(-100,101)` pair `:817`, 159's `Next(2)` tail `:1068`,
+//!   arms (235's `Next(-100,101)` pair `:890`, 159's `Next(2)` tail `:1142`,
 //!   and every rand-bearing arm of the second chain) are skipped wholesale,
 //!   so the stream position is untouched — the same rule the item/NPC
 //!   families follow. The scale/velocity mutations that share an arm with a
-//!   light (206's `scale -= 0.1f` `:766`, 174's `scale -= 0.01f` `:807`, the
-//!   family's `velocity.Y += 0.05f` `:826`) belong to the per-type chain
+//!   light (206's `scale -= 0.1f` `:815`, 174's `scale -= 0.01f` `:880`, the
+//!   family's `velocity.Y += 0.05f` `:899`) belong to the per-type chain
 //!   (`tr_core::dust_physics::type_chain`, WIRED as the `type_arm` hook at
 //!   W4-d50): the feed reads the POST-update pool record, so each arm undoes
 //!   only what the chain did AFTER its C# `AddLight`. Every first-ladder
@@ -38,29 +38,29 @@
 //!   so [`pre_ramp_scale`] inverts both steps once and each arm adds its own
 //!   order: 206/174 read it directly (the chain's decrement matches the C#
 //!   arm's), 230 recovers the PRE-increment value (the C# light reads it
-//!   before `:639`), 309 recovers the PRE-shrink (`/ 0.97`, the light
-//!   precedes `:486`), 261 additionally undoes the drift (`:695-704`:
+//!   before `:658`), 309 recovers the PRE-shrink (`/ 0.97`, the light
+//!   precedes `:497`), 261 additionally undoes the drift (`:726-735`:
 //!   -0.0025, the fadeIn-gated +0.0025).
 //! * **`customData` is dropped** (`particles.rs`'s `Dust` record): the 75
-//!   (CursedTorch) arm's `customData is float` branch (`:867-870`,
+//!   (CursedTorch) arm's `customData is float` branch (`:940-943`,
 //!   `num30 * (float)customData`) cannot fire, so the arm always takes its
-//!   `else` (`:873`). The follower halves (325/86-92/263/264/182/261/230's
+//!   `else` (`:946`). The follower halves (325/86-92/263/264/182/261/230's
 //!   `position += owner delta`) are position mutations, not lights — S1-E-3.
-//! * **The second chain's lights (`Dust.cs:1099-2312`, 52 sites)** — the
+//! * **The second chain's lights (`Dust.cs:1128-2389`, 52 sites)** — the
 //!   147/156-family glow sticks, the moon-lord/boss dusts, the 213/260
 //!   fadeIn ramp's neighbours — interleave their `AddLight` with
 //!   velocity/scale mutations, `Main.rand` draws and `customData` reads;
-//!   they land with S1-E-3's chain port. (213/260's own light at `:757` is
+//!   they land with S1-E-3's chain port. (213/260's own light at `:800` is
 //!   in the FIRST ladder and IS ported — the minecart wheel sparks glow.)
 //!
 //! The feed runs in the frame pass (`app/frame/draw.rs`) beside the item and
 //! NPC feeds, after the step, in `Main.dust` slot order — the same order
-//! `UpdateDust` walks (`Dust.cs:431`). Slots past `maxDustToDraw` were
-//! already deactivated by the update pass (`Dust.cs:2393-2395`,
+//! `UpdateDust` walks (`Dust.cs:439`). Slots past `maxDustToDraw` were
+//! already deactivated by the update pass (`Dust.cs:2470-2473`,
 //! `particles.rs`), so for those the active check agrees. For the
 //! `i < maxDustToDraw` branch it does NOT: the C# body has no `continue`
-//! after its in-body kills (`:441-444` `scale > 10`, `:464` ChildSafety,
-//! `:2343-2346` below the screen, `:2388-2391` the `num86` floor), so a dust
+//! after its in-body kills (`:449-452` `scale > 10`, `:453` ChildSafety,
+//! `:2420-2423` below the screen, `:2465-2468` the `num117` floor), so a dust
 //! that dies during the tick still runs its light arm once. The post-update
 //! record carries no pre-kill flag — an inference from `!active` +
 //! scale/position would re-light long-dead slots every tick — so this feed
@@ -81,7 +81,7 @@ fn cap(v: f32, m: f32) -> f32 {
     if v > m { m } else { v }
 }
 
-/// The `Dust.UpdateDust` generic fadeIn tail (`Dust.cs:2083-2128`, the chain's
+/// The `Dust.UpdateDust` generic fadeIn tail (`Dust.cs:2158-2206`, the chain's
 /// `dust_physics::type_chain` blocks at `dust_physics.rs:902-941`): every
 /// first-ladder `AddLight` fires BEFORE it, so the POST-update pool record the
 /// feed reads has already been offset by one step. Invert that step here:
@@ -116,7 +116,7 @@ fn pre_ramp_scale(d: &Dust) -> f32 {
 }
 
 /// `Lighting.AddLight(int i, int j, int torchID, float lightAmount)`
-/// (`Lighting.cs:145-149`): `TorchID.TorchColor(torchID)` scaled per channel
+/// (`Lighting.cs:149-153`): `TorchID.TorchColor(torchID)` scaled per channel
 /// by `lightAmount`.
 #[inline]
 fn torch_rgb(id: i32, amount: f32, p: &LightParams) -> [f32; 3] {
@@ -124,121 +124,121 @@ fn torch_rgb(id: i32, amount: f32, p: &LightParams) -> [f32; 3] {
     [c[0] * amount, c[1] * amount, c[2] * amount]
 }
 
-/// The torch/fire family chain (`Dust.cs:822-1023`): the shared
+/// The torch/fire family chain (`Dust.cs:895-1097`): the shared
 /// `!noLight && !noLightEmittance` gate, `num30 = scale * 1.4f`, then the
-/// per-type cap + colour. The `velocity.Y += 0.05f` gravity half (`:826`)
-/// and the 228/229/279 follower half (`:828-849`) are mutations — S1-E-3's.
+/// per-type cap + colour. The `velocity.Y += 0.05f` gravity half (`:899`)
+/// and the 228/229/279 follower half (`:901-922`) are mutations — S1-E-3's.
 /// `pre` is [`pre_ramp_scale`]'s PRE-tail scale — the family light precedes
-/// the `:2083-2128` tail.
+/// the `:2158-2206` tail.
 fn torch_family_light(d: &Dust, pre: f32, p: &LightParams) -> Option<[f32; 3]> {
-    // `:850` — the gate wraps the whole light block.
+    // `:923` — the gate wraps the whole light block.
     if d.no_light || d.no_light_emittance {
         return None;
     }
-    let mut num30 = pre * 1.4; // `:852`
+    let mut num30 = pre * 1.4; // `:925`
     let rgb = match d.dust_type {
-        // `:853-860` — WaterCandle: cap 1, (0.1, 0.4, 1).
+        // `:926-933` — WaterCandle: cap 1, (0.1, 0.4, 1).
         29 => {
             num30 = cap(num30, 1.0);
             [num30 * 0.1, num30 * 0.4, num30]
         }
-        // `:861-875` — CursedTorch: cap 1, torch id 8. The `customData is
-        // float` branch (`:869`) is dropped with the field (module docs);
-        // the `else` (`:873`) always runs.
+        // `:934-948` — CursedTorch: cap 1, torch id 8. The `customData is
+        // float` branch (`:940-943`) is dropped with the field (module docs);
+        // the `else` (`:946`) always runs.
         75 => {
             num30 = cap(num30, 1.0);
             torch_rgb(8, num30, p)
         }
-        // `:876-883` — IchorTorch: torch id 11.
+        // `:949-956` — IchorTorch: torch id 11.
         169 => {
             num30 = cap(num30, 1.0);
             torch_rgb(11, num30, p)
         }
-        // `:884-891` — IceTorch: torch id 9.
+        // `:957-964` — IceTorch: torch id 9.
         135 => {
             num30 = cap(num30, 1.0);
             torch_rgb(9, num30, p)
         }
-        // `:892-899` — OrangeTorch: torch id 10.
+        // `:965-972` — OrangeTorch: torch id 10.
         158 => {
             num30 = cap(num30, 1.0);
             torch_rgb(10, num30, p)
         }
-        // `:900-907` — GoldFlame: (0.7, 0.65, 0.3).
+        // `:973-980` — GoldFlame: (0.7, 0.65, 0.3).
         228 => {
             num30 = cap(num30, 1.0);
             [num30 * 0.7, num30 * 0.65, num30 * 0.3]
         }
-        // `:908-915` — Vortex: (0.3, 0.65, 0.7).
+        // `:981-988` — Vortex: (0.3, 0.65, 0.7).
         229 => {
             num30 = cap(num30, 1.0);
             [num30 * 0.3, num30 * 0.65, num30 * 0.7]
         }
-        // `:916-923` — PinkTorch: torch id 15.
+        // `:989-996` — PinkTorch: torch id 15.
         242 => {
             num30 = cap(num30, 1.0);
             torch_rgb(15, num30, p)
         }
-        // `:924-931` — DesertTorch: torch id 16, amount * 0.95.
+        // `:997-1005` — DesertTorch: torch id 16, amount * 0.95.
         293 => {
             num30 = cap(num30, 1.0);
             torch_rgb(16, num30 * 0.95, p)
         }
-        // `:932-939` — CoralTorch: torch id 17.
+        // `:1006-1013` — CoralTorch: torch id 17.
         294 => {
             num30 = cap(num30, 1.0);
             torch_rgb(17, num30, p)
         }
-        // `:940-947` — the seven basic torches 59-65: cap 0.8 (not 1),
+        // `:1014-1021` — the seven basic torches 59-65: cap 0.8 (not 1),
         // torch id `1 + type - 59`.
         59..=65 => {
             num30 = cap(num30, 0.8);
             torch_rgb(1 + d.dust_type - 59, num30, p)
         }
-        // `:948-956` — Flare: *1.3 THEN cap 1, (1, 0.45, 0.2).
+        // `:1022-1030` — Flare: *1.3 THEN cap 1, (1, 0.45, 0.2).
         127 => {
             num30 *= 1.3;
             num30 = cap(num30, 1.0);
             [num30, num30 * 0.45, num30 * 0.2]
         }
-        // `:957-965` — BlueFlare: *1.3 THEN cap 1, (0.2, 0.45, 1).
+        // `:1031-1039` — BlueFlare: *1.3 THEN cap 1, (0.2, 0.45, 1).
         187 => {
             num30 *= 1.3;
             num30 = cap(num30, 1.0);
             [num30 * 0.2, num30 * 0.45, num30]
         }
-        // `:966-973` — CorruptTorch: torch id 18.
+        // `:1040-1047` — CorruptTorch: torch id 18.
         295 => {
             num30 = cap(num30, 1.0);
             torch_rgb(18, num30, p)
         }
-        // `:974-981` — CrimsonTorch: torch id 19.
+        // `:1048-1055` — CrimsonTorch: torch id 19.
         296 => {
             num30 = cap(num30, 1.0);
             torch_rgb(19, num30, p)
         }
-        // `:982-989` — HallowedTorch: torch id 20.
+        // `:1056-1063` — HallowedTorch: torch id 20.
         297 => {
             num30 = cap(num30, 1.0);
             torch_rgb(20, num30, p)
         }
-        // `:990-997` — JungleTorch: torch id 21.
+        // `:1064-1071` — JungleTorch: torch id 21.
         298 => {
             num30 = cap(num30, 1.0);
             torch_rgb(21, num30, p)
         }
-        // `:998-1005` — MushroomTorch: torch id 22.
+        // `:1072-1079` — MushroomTorch: torch id 22.
         307 => {
             num30 = cap(num30, 1.0);
             torch_rgb(22, num30, p)
         }
-        // `:1006-1013` — ShimmerTorch: torch id 23 (animated, rides
+        // `:1080-1087` — ShimmerTorch: torch id 23 (animated, rides
         // `LightParams::mouse_text_color`).
         310 => {
             num30 = cap(num30, 1.0);
             torch_rgb(23, num30, p)
         }
-        // `:1014-1021` — the else arm (Torch 6, SilverFlame 279, Terragrim
+        // `:1088-1095` — the else arm (Torch 6, SilverFlame 279, Terragrim
         // 302): cap 0.6, (1, 0.65, 0.4).
         _ => {
             num30 = cap(num30, 0.6);
@@ -254,18 +254,18 @@ fn torch_family_light(d: &Dust, pre: f32, p: &LightParams) -> Option<[f32; 3]> {
 /// family's torch arm does.
 pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3])> {
     // The standalone arms of the FIRST ladder, in source order
-    // (`Dust.cs:483-820`). Each type matches at most one arm, so the match
-    // is the ladder's dispatch; the family chain (`:822`) and the Sandnado
-    // arm (`:1037`) follow it in the C#'s else-if order.
+    // (`Dust.cs:491-887`). Each type matches at most one arm, so the match
+    // is the ladder's dispatch; the family chain (`:895`) and the Sandnado
+    // arm (`:1111`) follow it in the C#'s else-if order.
     // Every first-ladder arm's `AddLight` precedes the generic fadeIn
-    // ramp/burn-out (`Dust.cs:2083-2128`), so the pool record is already
+    // ramp/burn-out (`Dust.cs:2158-2206`), so the pool record is already
     // offset by it: recover the PRE-tail scale once and let each arm add
     // only its own C# order (see [`pre_ramp_scale`]).
     let pre = pre_ramp_scale(d);
     let rgb: [f32; 3] = match d.dust_type {
-        // `:483-487` — ShimmerSpark: `color/255 * scale` per channel, the
-        // `AddLight(Vector2, r, g, b)` overload (`Lighting.cs:140-143`).
-        // The light reads the PRE-shrink scale (`:485` precedes `:486`'s
+        // `:491-498` — ShimmerSpark: `color/255 * scale` per channel, the
+        // `AddLight(Vector2, r, g, b)` overload (`Lighting.cs:144-147`).
+        // The light reads the PRE-shrink scale (`:496` precedes `:497`'s
         // `scale *= 0.97f`, now the chain's): recover it from the
         // PRE-tail scale.
         309 => {
@@ -276,7 +276,7 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
                 d.color.b as f32 / 255.0 * shrink,
             ]
         }
-        // `:488-498` — PinkPhaseblade: gate both flags, `scale*0.6` cap 1,
+        // `:499-515` — PinkPhaseblade: gate both flags, `scale*0.6` cap 1,
         // quadratic (1.05, 0.1, 0.4).
         325 => {
             if d.no_light || d.no_light_emittance {
@@ -289,7 +289,7 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
                 num4 * (num4 * 0.4),
             ]
         }
-        // `:513-557` — the gem dusts 86-92 + OrangeStainedGlass 286: gate
+        // `:530-575` — the gem dusts 86-92 + OrangeStainedGlass 286: gate
         // both flags, `scale*0.6` cap 1, then the `type - 85` switch. The
         // switch has no case 7 (GemDiamond is 91 = case 6; the unnamed 92
         // falls through) and no case 201 (286), so both keep the
@@ -301,37 +301,37 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
             let num5 = cap(pre * 0.6, 1.0);
             let (mut num7, mut num8, mut num9) = (num5, num5, num5);
             match d.dust_type - 85 {
-                // `:526-530` — Sapphire (88): (0, 0.1, 1.3).
+                // `:543-547` — Sapphire (88): (0, 0.1, 1.3).
                 3 => {
                     num7 *= 0.0;
                     num8 *= 0.1;
                     num9 *= 1.3;
                 }
-                // `:531-535` — Ruby (90): (1, 0.1, 0.1).
+                // `:548-552` — Ruby (90): (1, 0.1, 0.1).
                 5 => {
                     num7 *= 1.0;
                     num8 *= 0.1;
                     num9 *= 0.1;
                 }
-                // `:536-540` — Emerald (89): (0, 1, 0.1).
+                // `:553-557` — Emerald (89): (0, 1, 0.1).
                 4 => {
                     num7 *= 0.0;
                     num8 *= 1.0;
                     num9 *= 0.1;
                 }
-                // `:541-545` — Amethyst (86): (0.9, 0, 0.9).
+                // `:558-562` — Amethyst (86): (0.9, 0, 0.9).
                 1 => {
                     num7 *= 0.9;
                     num8 *= 0.0;
                     num9 *= 0.9;
                 }
-                // `:546-550` — Diamond (91): (1.3, 1.3, 1.3).
+                // `:563-567` — Diamond (91): (1.3, 1.3, 1.3).
                 6 => {
                     num7 *= 1.3;
                     num8 *= 1.3;
                     num9 *= 1.3;
                 }
-                // `:551-555` — Topaz (87): (0.9, 0.9, 0).
+                // `:568-572` — Topaz (87): (0.9, 0.9, 0).
                 2 => {
                     num7 *= 0.9;
                     num8 *= 0.9;
@@ -341,7 +341,7 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
             }
             [num5 * num7, num5 * num8, num5 * num9]
         }
-        // `:575-578` — AmberBolt: gate `!noLight` ONLY (no emittance gate),
+        // `:592-596` — AmberBolt: gate `!noLight` ONLY (no emittance gate),
         // `(0.9, 0.6, 0) * scale * 0.6`, the Vector2 overload.
         262 => {
             if d.no_light {
@@ -353,7 +353,7 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
                 0.0 * pre * 0.6,
             ]
         }
-        // `:612-617` — PortalBolt/Trail: gate `!noLight` only,
+        // `:630-636` — PortalBolt/Trail: gate `!noLight` only,
         // `color.ToVector3() * scale * 0.4`.
         263 | 264 => {
             if d.no_light {
@@ -365,21 +365,21 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
                 d.color.b as f32 / 255.0 * pre * 0.4,
             ]
         }
-        // `:630-640` — type 230: NO gate, NO cap; `num10 = scale*0.6`,
+        // `:649-659` — type 230: NO gate, NO cap; `num10 = scale*0.6`,
         // multipliers (0.5, 0.9, 1). The colour is computed BEFORE the
-        // `scale += 0.02f` (`:639`, now the chain's): the record carries the
+        // `scale += 0.02f` (`:658`, now the chain's): the record carries the
         // incremented scale, so recover the PRE-increment value from the
         // PRE-tail scale (`pre - 0.02`).
         230 => {
             let num10 = (pre - 0.02) * 0.6;
             [num10 * (num10 * 0.5), num10 * (num10 * 0.9), num10 * num10]
         }
-        // `:656-664` — type 172: `scale*0.5` cap 1, (0, 0.25, 1).
+        // `:675-689` — type 172: `scale*0.5` cap 1, (0, 0.25, 1).
         172 => {
             let num15 = cap(pre * 0.5, 1.0);
             [num15 * (num15 * 0.0), num15 * (num15 * 0.25), num15 * num15]
         }
-        // `:665-676` — type 182: gate `!noLight` only, `scale*0.25` cap 1,
+        // `:690-707` — type 182: gate `!noLight` only, `scale*0.25` cap 1,
         // (1, 0.2, 0.1). The `rotation++` is S1-E-3's.
         182 => {
             if d.no_light {
@@ -388,14 +388,14 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
             let num16 = cap(pre * 0.25, 1.0);
             [num16 * num16, num16 * (num16 * 0.2), num16 * (num16 * 0.1)]
         }
-        // `:684-694` — AncientLight: gate both flags, `scale*0.3` cap 1,
+        // `:715-725` — AncientLight: gate both flags, `scale*0.3` cap 1,
         // `(0.4, 0.6, 0.7) * num17`, the Vector2 overload. The light reads
-        // the PRE-drift scale (`:693` precedes the `:695-704` noGravity
+        // the PRE-drift scale (`:724` precedes the `:726-735` noGravity
         // grow + the −0.0025 shrink, now the chain's): undo the net drift
         // on the POST-update record (research/69 §5 retire, the 261 key).
-        // The generic tail (`:2083-2128`) runs AFTER the light too: a live
-        // `fadeIn` in (0,100) takes the ramp's +0.03 (`:2110-2113`); a
-        // `fadeIn` of 0 or >= 100 takes the burn-out's -0.01 (`:2125-2128`).
+        // The generic tail (`:2158-2206`) runs AFTER the light too: a live
+        // `fadeIn` in (0,100) takes the ramp's +0.03 (`:2187-2190`); a
+        // `fadeIn` of 0 or >= 100 takes the burn-out's -0.01 (`:2202-2205`).
         // (`dust_physics`'s `w4_d50_the_261_ancient_light_drift_and_damp`
         // pins both post values: 0.99 and 1.0275 from a pre-light 1.0.)
         // Only the POST `fadeIn` survives on the record, so invert by it:
@@ -419,7 +419,7 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
             let num17 = cap(pre * 0.3, 1.0);
             [0.4 * num17, 0.6 * num17, 0.7 * num17]
         }
-        // `:711-719` — CrystalPulse: `scale*0.35` cap 1, (0.9, 0.1, 0.75).
+        // `:742-756` — CrystalPulse: `scale*0.35` cap 1, (0.9, 0.1, 0.75).
         254 => {
             let num18 = cap(pre * 0.35, 1.0);
             [
@@ -428,7 +428,7 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
                 num18 * (num18 * 0.75),
             ]
         }
-        // `:720-728` — CrystalPulse2: `scale*0.25` cap 1, same colour.
+        // `:757-771` — CrystalPulse2: `scale*0.25` cap 1, same colour.
         255 => {
             let num19 = cap(pre * 0.25, 1.0);
             [
@@ -437,7 +437,7 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
                 num19 * (num19 * 0.75),
             ]
         }
-        // `:737-757` — the minecart Sparks (213) and SparksMech (260):
+        // `:780-801` — the minecart Sparks (213) and SparksMech (260):
         // `num20 = scale / 2.5 * 0.2`, the base vector /255 THEN cap num20
         // at 1 THEN multiply. 213 = (255, 217, 48), 260 = (255, 48, 48).
         // The `rotation = 0f` is S1-E-3's (the port's 213 arm already
@@ -456,20 +456,20 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
                 base[2] / 255.0 * num20,
             ]
         }
-        // `:759-763` — Chlorophyte: `scale*0.2`, NO cap, (0.25, 1, 0.5).
+        // `:802-812` — Chlorophyte: `scale*0.2`, NO cap, (0.25, 1, 0.5).
         157 => {
             let num21 = pre * 0.2;
             [num21 * (num21 * 0.25), num21 * num21, num21 * (num21 * 0.5)]
         }
-        // `:764-769` — type 206: the C# decrements `scale -= 0.1f` FIRST
-        // (`:766`), then lights from the new scale. The decrement is the
+        // `:813-824` — type 206: the C# decrements `scale -= 0.1f` FIRST
+        // (`:815`), then lights from the new scale. The decrement is the
         // chain's now (W4-d50 wiring), so the arm reads the PRE-tail scale
         // directly — the C# order (decrement, then light) already holds.
         206 => {
             let num22 = pre * 0.4;
             [num22 * (num22 * 0.1), num22 * (num22 * 0.6), num22 * num22]
         }
-        // `:770-774` — type 163: `scale*0.25`, (0.25, 1, 0.05).
+        // `:825-835` — type 163: `scale*0.25`, (0.25, 1, 0.05).
         163 => {
             let num23 = pre * 0.25;
             [
@@ -478,21 +478,21 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
                 num23 * (num23 * 0.05),
             ]
         }
-        // `:775-779` — type 205: `scale*0.25`, (1, 0.05, 1).
+        // `:836-846` — type 205: `scale*0.25`, (1, 0.05, 1).
         205 => {
             let num24 = pre * 0.25;
             [num24 * num24, num24 * (num24 * 0.05), num24 * num24]
         }
-        // `:780-784` — IchorSplash: `scale*0.5`, (1, 1, 0.05).
+        // `:847-857` — IchorSplash: `scale*0.5`, (1, 1, 0.05).
         170 => {
             let num25 = pre * 0.5;
             [num25 * num25, num25 * num25, num25 * (num25 * 0.05)]
         }
-        // `:785-794` — UltraBrightTorch: torch id 12 at `scale*0.6`, NO
-        // cap. `num27`/`num28` (`:789-792`) are computed and unused in the
+        // `:858-867` — UltraBrightTorch: torch id 12 at `scale*0.6`, NO
+        // cap. `num57`/`num58` (`:862-865`) are computed and unused in the
         // C# — dead, not ported.
         156 => torch_rgb(12, pre * 0.6, p),
-        // `:795-800` — BoneTorch: gate `!noLightEmittance` ONLY (no noLight
+        // `:868-873` — BoneTorch: gate `!noLightEmittance` ONLY (no noLight
         // gate), torch id 13 at `scale*0.6`, NO cap.
         234 => {
             if d.no_light_emittance {
@@ -500,7 +500,7 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
             }
             torch_rgb(13, pre * 0.6, p)
         }
-        // `:805-814` — InfernoFlame: `scale -= 0.01f` FIRST (`:807`), then
+        // `:878-887` — InfernoFlame: `scale -= 0.01f` FIRST (`:880`), then
         // `num29 = scale*1` cap 0.6, (1, 0.4, 0). The decrement is the
         // chain's now (W4-d50 wiring), so the arm reads the PRE-tail scale
         // directly — the C# order already holds.
@@ -508,7 +508,7 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
             let num29 = cap(pre, 0.6);
             [num29, num29 * 0.4, 0.0]
         }
-        // `:822-1023` — the torch/fire family (its own else-if chain after
+        // `:895-1097` — the torch/fire family (its own else-if chain after
         // the rand-drawing 235 arm, which is skipped wholesale).
         228
         | 279
@@ -530,9 +530,9 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
             Some(rgb) => rgb,
             None => return None,
         },
-        // `:1037-1047` — Sandnado: gate `!noLight` only, `scale*1.4` cap 1,
+        // `:1111-1121` — Sandnado: gate `!noLight` only, `scale*1.4` cap 1,
         // `(0.7, 0.65, 0.3) * num31`, the Vector2 overload. The customData
-        // velocity half (`:1048-1052`) is dropped with the field.
+        // velocity half (`:1122-1126`) is dropped with the field.
         269 => {
             if d.no_light {
                 return None;
@@ -552,7 +552,7 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
 }
 
 /// The dust family's feed: walk the pool in `Main.dust` slot order
-/// (`Dust.cs:431`) and append every active dust's contribution to the shared
+/// (`Dust.cs:439`) and append every active dust's contribution to the shared
 /// [`EntityLights`] pair. Pure over the pool — no RNG parameter exists, so
 /// the feed cannot move any stream (the witness test pins the pool update's
 /// draws around it).
@@ -593,7 +593,7 @@ mod tests {
 
     #[test]
     fn a_plain_torch_dust_takes_the_else_arm_cap_06() {
-        // `:1014-1021` — type 6 at scale 1: num30 = 1.4 -> cap 0.6,
+        // `:1088-1095` — type 6 at scale 1: num30 = 1.4 -> cap 0.6,
         // (0.6, 0.39, 0.24). Position (160, 176) -> tile (10, 11).
         let (x, y, rgb) =
             dust_light(&dust(6, 1.0, Vec2::new(160.0, 176.0)), &params()).expect("torch 6 lights");
@@ -603,7 +603,7 @@ mod tests {
 
     #[test]
     fn the_basic_torch_dusts_cap_at_08_and_ride_the_torch_table() {
-        // `:940-947` — 59 (BlueTorch) -> torch id 1, cap 0.8:
+        // `:1014-1021` — 59 (BlueTorch) -> torch id 1, cap 0.8:
         // TORCH_LIGHT[1] = [0, 0.1, 1.3] * 0.8.
         let p = params();
         let got = dust_light(&dust(59, 1.0, Vec2::ZERO), &p).unwrap().2;
@@ -625,7 +625,7 @@ mod tests {
 
     #[test]
     fn the_cursed_torch_dust_always_takes_the_no_custom_data_branch() {
-        // `:861-875` — 75: cap 1, torch id 8 = [1.0, 1.6, 0.5]. The
+        // `:934-948` — 75: cap 1, torch id 8 = [1.0, 1.6, 0.5]. The
         // `customData is float` branch is dropped with the field.
         let got = dust_light(&dust(75, 1.0, Vec2::ZERO), &params()).unwrap().2;
         assert_eq!(got, [1.0, 1.6, 0.5]);
@@ -638,7 +638,7 @@ mod tests {
 
     #[test]
     fn the_flare_arms_multiply_13_before_capping() {
-        // `:948-965` — 127/187: num30 = scale*1.4*1.3 THEN cap 1. Record 0.6
+        // `:1022-1039` — 127/187: num30 = scale*1.4*1.3 THEN cap 1. Record 0.6
         // (the burn-out took the pre-light 0.61) gives 0.61*1.4 = 0.854,
         // *1.3 = 1.1102 -> cap 1.
         let p = params();
@@ -656,7 +656,7 @@ mod tests {
 
     #[test]
     fn the_family_gate_is_both_flags() {
-        // `:850` — either flag kills the family light.
+        // `:923` — either flag kills the family light.
         let p = params();
         let mut d = dust(6, 1.0, Vec2::ZERO);
         d.no_light = true;
@@ -669,7 +669,7 @@ mod tests {
     #[test]
     fn the_single_flag_gates_differ_per_arm() {
         let p = params();
-        // 262 (AmberBolt, `:575`) gates `!noLight` only — emittance alone
+        // 262 (AmberBolt, `:592`) gates `!noLight` only — emittance alone
         // does NOT mute it. The record 1.0 carries the burn-out tail's
         // −0.01, so the light reads 1.01.
         let mut d = dust(262, 1.0, Vec2::ZERO);
@@ -681,7 +681,7 @@ mod tests {
         );
         d.no_light = true;
         assert!(dust_light(&d, &p).is_none());
-        // 234 (BoneTorch, `:795`) gates `!noLightEmittance` only — noLight
+        // 234 (BoneTorch, `:868`) gates `!noLightEmittance` only — noLight
         // alone does NOT mute it. Torch id 13 = [0.95, 0.75, 1.3], amount
         // scale*0.6 with NO cap; record 2.0 -> pre 2.01 -> 1.206.
         let mut d = dust(234, 2.0, Vec2::ZERO);
@@ -697,7 +697,7 @@ mod tests {
 
     #[test]
     fn the_minecart_spark_lights_its_own_tile() {
-        // `:737-757` — 213: the record 2.5 carries the burn-out's −0.2, so the
+        // `:780-801` — 213: the record 2.5 carries the burn-out's −0.2, so the
         // PRE-tail scale is 2.7: num20 = 2.7/2.5*0.2 = 0.216,
         // (255, 217, 48)/255 * 0.216. This is the port's live dust type
         // (`minecart.rs::spawn_spark`).
@@ -760,7 +760,7 @@ mod tests {
     #[test]
     fn the_uncapped_arms_stay_uncapped() {
         let p = params();
-        // 230 (`:630-640`): no gate, no cap. POST-update record 2.01 (the
+        // 230 (`:649-659`): no gate, no cap. POST-update record 2.01 (the
         // chain's +0.02 then the tail's −0.01 from 2.0) -> pre-tail 2.02 ->
         // pre-increment 2.0 -> num10 = 1.2.
         let n = (2.01f32 + 0.01 - 0.02) * 0.6;
@@ -768,9 +768,9 @@ mod tests {
             dust_light(&dust(230, 2.01, Vec2::ZERO), &p).unwrap().2,
             [n * (n * 0.5), n * (n * 0.9), n * n]
         );
-        // 156 (`:785-794`): torch 12 at scale*0.6, no cap. Record 2.0 ->
+        // 156 (`:858-867`): torch 12 at scale*0.6, no cap. Record 2.0 ->
         // pre-tail 2.01 -> amount 1.206.
-        // `TorchID.cs:150` seeds Ultra Bright green at 1.3499999f (one f32
+        // `TorchID.cs:149` seeds Ultra Bright green at 1.3499999f (one f32
         // ULP below 1.35, the palette's W4-d66 witness) - read the table.
         let torch = tr_core::tile_light::torch_color(12, &p);
         let amount = (2.0f32 + 0.01) * 0.6;
@@ -778,7 +778,7 @@ mod tests {
             dust_light(&dust(156, 2.0, Vec2::ZERO), &p).unwrap().2,
             [torch[0] * amount, torch[1] * amount, torch[2] * amount]
         );
-        // 325 (`:488-498`) DOES cap: record 2.0 -> pre 2.01 -> num4 = 1.
+        // 325 (`:499-515`) DOES cap: record 2.0 -> pre 2.01 -> num4 = 1.
         assert_eq!(
             dust_light(&dust(325, 2.0, Vec2::ZERO), &p).unwrap().2,
             [1.05, 0.1, 0.4]
@@ -790,10 +790,10 @@ mod tests {
         // The records below are the real POST-tick values the wired
         // `dust_physics::type_chain` leaves (its `w4_d50_the_standalone_arms_*`
         // witness pins them): each arm's own decrement already matches the
-        // C# order, but the generic fadeIn tail (`:2083-2128`) still has to
+        // C# order, but the generic fadeIn tail (`:2158-2206`) still has to
         // be undone by [`pre_ramp_scale`].
         let p = params();
-        // 206 (`:764-769`): the record 0.89 is 1.0 − 0.1 (the C# arm's
+        // 206 (`:813-824`): the record 0.89 is 1.0 − 0.1 (the C# arm's
         // decrement) − 0.01 (the burn-out); the light reads 0.9 ->
         // num22 = 0.36.
         let n = (0.89f32 + 0.01) * 0.4;
@@ -801,7 +801,7 @@ mod tests {
             dust_light(&dust(206, 0.89, Vec2::ZERO), &p).unwrap().2,
             [n * (n * 0.1), n * (n * 0.6), n * n]
         );
-        // 174 (`:805-814`): record 0.98 = 1.0 − 0.01 − 0.01 -> pre-light
+        // 174 (`:878-887`): record 0.98 = 1.0 − 0.01 − 0.01 -> pre-light
         // 0.99 -> cap 0.6.
         assert_eq!(
             dust_light(&dust(174, 0.98, Vec2::ZERO), &p).unwrap().2,
@@ -818,8 +818,8 @@ mod tests {
     #[test]
     fn a_real_206_record_from_type_chain_feeds_the_csharp_colour() {
         // Cross-pin (a18-dl1-1): run the wired `dust_physics::type_chain` on a
-        // 206 spawned at scale 1.0 — its C# arm's `scale -= 0.1f` (`:766`)
-        // plus the `:2125` burn-out −0.01 land 0.89 on the record — then feed
+        // 206 spawned at scale 1.0 — its C# arm's `scale -= 0.1f` (`:815`)
+        // plus the `:2204` burn-out −0.01 land 0.89 on the record — then feed
         // that POST-tick record: the light must read the arm's pre-tail 0.9.
         let mut d = dust(206, 1.0, Vec2::ZERO);
         let mut rng = UnifiedRandom::new(7);
@@ -855,7 +855,7 @@ mod tests {
 
     #[test]
     fn w4_d50_the_230_recovers_the_pre_increment_scale() {
-        // `:630-640`: the C# light reads the scale BEFORE `+= 0.02` (`:639`).
+        // `:649-659`: the C# light reads the scale BEFORE `+= 0.02` (`:658`).
         // The real POST-tick record 1.01 (the chain grew 1.0 by +0.02, the
         // tail took −0.01) recovers num10 = 1.0 * 0.6.
         let n = (1.01f32 + 0.01 - 0.02) * 0.6;
@@ -867,8 +867,8 @@ mod tests {
 
     #[test]
     fn w4_d50_the_261_recovers_the_pre_drift_scale() {
-        // `:684-704`: the light precedes the noGravity grow (+0.0025 when
-        // fadeIn == 0), the −0.0025 shrink and the `:2083-2128` tail.
+        // `:715-735`: the light precedes the noGravity grow (+0.0025 when
+        // fadeIn == 0), the −0.0025 shrink and the `:2158-2206` tail.
         // The pool record is POST-update; `dust_physics`'s
         // `w4_d50_the_261_ancient_light_drift_and_damp` pins the post values
         // from a pre-light 1.0, so feed those records (pre = post + undo):
@@ -940,7 +940,7 @@ mod tests {
             dust_light(&d, &p).unwrap().2,
             [n * n, n * (n * 0.2), n * (n * 0.1)]
         );
-        // 206 (`:764-769`): arm −0.1, burn-out −0.01, tail −0.04: record 0.84
+        // 206 (`:813-824`): arm −0.1, burn-out −0.01, tail −0.04: record 0.84
         // recovers the 0.9 pre-decrement scale → num22 = 0.9*0.4.
         let mut d = dust(206, 0.84, Vec2::ZERO);
         d.no_gravity = true;
@@ -951,7 +951,7 @@ mod tests {
             dust_light(&d, &p).unwrap().2,
             [n * (n * 0.1), n * (n * 0.6), n * n]
         );
-        // 213 (`:737-757`): arm −0.2, tail −0.04: record 0.76 recovers 1.0 →
+        // 213 (`:780-801`): arm −0.2, tail −0.04: record 0.76 recovers 1.0 →
         // num20 = 1.0 / 2.5 * 0.2.
         let mut d = dust(213, 0.76, Vec2::ZERO);
         d.no_gravity = true;
@@ -966,8 +966,8 @@ mod tests {
 
     #[test]
     fn the_shimmer_spark_rides_its_own_colour() {
-        // 309 (`:483-487`): color/255 * the PRE-shrink scale — the light
-        // precedes `*= 0.97` (`:486`). The real POST-tick record 0.475
+        // 309 (`:491-498`): color/255 * the PRE-shrink scale — the light
+        // precedes `*= 0.97` (`:497`). The real POST-tick record 0.475
         // (= 0.5 * 0.97 − 0.01, the burn-out) recovers 0.5.
         let mut d = dust(309, 0.5 * 0.97 - 0.01, Vec2::ZERO);
         d.color = Color::new(200, 100, 50, 255);

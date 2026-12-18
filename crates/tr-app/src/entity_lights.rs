@@ -5,13 +5,13 @@
 //! (`Lighting.cs:161-167`), which appends to the active engine's per-frame list
 //! behind `!Main.gamePaused && Main.netMode != 2` (`Lighting.cs:163`).
 //! `LightingEngine.ApplyPerFrameLights` then max-merges that list onto the
-//! working light map (`LightingEngine.cs:211-236`) **in the same update it was
+//! working light map (`LightingEngine.cs:211-238`) **in the same update it was
 //! filled** — the swap runs inside that pass, at its end. [`EntityLights`] is
 //! that pair of lists.
 //!
 //! Ported here: `WorldItem.UpdateItem_VisualEffects`'s RNG-free `AddLight`
 //! arms (`WorldItem.cs:1295-1648`) and `UpdateShimmer`'s shimmered glow
-//! (`WorldItem.cs:482`, W4-g20 — [`shimmer_light`]). The `Main.rand`-drawing flicker arms and
+//! (`WorldItem.cs:491`, W4-g20 — [`shimmer_light`]). The `Main.rand`-drawing flicker arms and
 //! the `Main.essScale` fragment arms (`:1206-1293`) live in
 //! [`crate::item_lights`] and feed the same list from the fixed step (their
 //! draws ride the `UpdateItems` stream); the dust-gated arms (116, 501 and
@@ -145,7 +145,7 @@ pub(crate) enum XAnchor {
     CenterTruncated,
     /// `base.Top` (`Entity.cs:86-91`): `(position.X + width / 2f,
     /// position.Y)`, then the `Lighting.AddLight(Vector2, ...)` overload's
-    /// `(int)(v / 16f)` per axis (`Lighting.cs:140-143`) — centre x, top y,
+    /// `(int)(v / 16f)` per axis (`Lighting.cs:144-147`) — centre x, top y,
     /// truncate the quotient.
     Top,
 }
@@ -173,20 +173,30 @@ pub(crate) fn tile_y(pos: Vec2, size: f32, anchor: XAnchor) -> i32 {
 /// height / 2) / 16, 0.8f, 0.95f, 1f)` while buff 11 is held. The C# truncates
 /// the centre coordinate to int BEFORE the /16 (`XAnchor::CenterTruncated`);
 /// `Player.Center` is `position + size/2` per axis.
+///
+/// The slot lookup includes the expiry tick: `UpdateBuffs` skips only slots
+/// whose `buffTime <= 0` BEFORE the decrement (`Player.cs:9940-9949`), so the
+/// 1 → 0 tick still runs the Shine arm (`find_buff_index` requires
+/// `buff_time >= 1` and drops it). A live slot with `buff_type <= 0` is still
+/// rejected (c0622).
 pub(crate) fn shine_light(p: &crate::player::Player) -> Option<(i32, i32, [f32; 3])> {
-    if p.buffs.find_buff_index(11).is_none() {
+    let slot = p.buffs.find_buff_slot_including_expired(11)?;
+    if p.buffs.buff_type[slot] <= 0 {
         return None;
     }
     let (cx, cy) = p.center();
     Some((cx as i32 / 16, cy as i32 / 16, [0.8, 0.95, 1.0]))
 }
 
-/// `WorldItem.UpdateShimmer`'s shimmered glow (`WorldItem.cs:482`, W4-g20):
+/// `WorldItem.UpdateShimmer`'s shimmered glow (`WorldItem.cs:491`, W4-g20):
 /// `Lighting.AddLight(base.Center, (1f - shimmerTime) * 0.8f, …)` — a white
-/// light that fades as the transformed drop's ramp dries back to 0. The
+/// light that fades as the transformed drop's ramp dries back to 0. The C#
+/// reads `shimmerTime` BEFORE the `:527-553` ramp update; the frame feed
+/// passes the post-tick value, so the port's ramp runs one tick ahead (c0622,
+/// cross-file — the pre-tick snapshot needs the item step/draw caller). The
 /// `AddLight(Vector2, …)` overload truncates the quotient per axis
-/// (`Lighting.cs:140-143`, `XAnchor::Center`). RNG-free *here*: the `Next(30)`
-/// dust branch ahead of it (`:459-481`) rides the fixed step as
+/// (`Lighting.cs:144-147`, `XAnchor::Center`). RNG-free *here*: the `Next(30)`
+/// dust branch ahead of it (`:468-490`) rides the fixed step as
 /// [`crate::item_dust::shimmered_sparkle`] (`world_sim/items.rs:931-939`,
 /// inside the `!was_grabbed && shimmered` arm), so this light half feeds from
 /// the frame pass beside [`item_light`] without touching the `UpdateItems`
@@ -271,7 +281,7 @@ pub(crate) fn item_light(
     } else if def.tile == Some(TILE_TORCHES) {
         // `:1375-1382` — `(!wet && Torches[type]) || WaterTorches[type]`,
         // coloured by `Lighting.AddLight(base.Center, placeStyle)`
-        // (`Lighting.cs:151-155`): `TorchID.TorchColor(placeStyle)` at full
+        // (`Lighting.cs:155-158`): `TorchID.TorchColor(placeStyle)` at full
         // amount, positioned by `(int)Center.X / 16` — truncate, then divide.
         let torch = TORCHES.contains(&kind);
         let water = WATER_TORCHES.contains(&kind);
@@ -505,6 +515,28 @@ mod tests {
     }
 
     #[test]
+    fn shine_keeps_the_expiry_tick_slot() {
+        // `Player.cs:9942-9949`: the `buffTime <= 0` skip runs BEFORE the
+        // decrement, so the 1 → 0 tick still holds the slot and runs the
+        // Shine arm (`:10068-10071`). `find_buff_index` (time >= 1) drops
+        // that tick; the slot-including-expired lookup keeps it (c0622).
+        let w = tr_core::World::new("t".into(), 64, 800);
+        let mut p = crate::player::Player::spawn(&w);
+        p.buffs.add_buff(11, 1);
+        p.buffs.update_buffs_tick();
+        assert_eq!(p.buffs.buff_type[0], 11);
+        assert_eq!(p.buffs.buff_time[0], 0);
+        assert!(p.buffs.find_buff_index(11).is_none());
+        let (x, y, rgb) = shine_light(&p).expect("the expiry tick still emits");
+        let (cx, cy) = p.center();
+        assert_eq!((x, y), (cx as i32 / 16, cy as i32 / 16));
+        assert_eq!(rgb, [0.8, 0.95, 1.0]);
+        // A cleared slot (type 0) still emits nothing.
+        p.buffs.del_buff(0);
+        assert!(shine_light(&p).is_none());
+    }
+
+    #[test]
     fn a_dry_torch_item_lights_its_center_tile() {
         // Id 1970 at world (160, 176) with the 16 px box: center x = 168,
         // 168 / 16 = 10.5 -> tile 10; center y = 184, / 16 = 11.5 -> tile 11.
@@ -544,7 +576,7 @@ mod tests {
         // 433 has its own `type == 433` arm at `:1397-1403`, but it is
         // **shadowed** by the `createTile == 4` arm at `:1375` — the item lights
         // through `TorchID.TorchColor(placeStyle 7)`. The two formulas are the
-        // same expression (`TorchID.cs:165`'s demon row), so the ramp shows
+        // same expression (`TorchID.cs:144`'s demon row), so the ramp shows
         // either way; this pins the value.
         let mut p = params();
         p.demon_torch = 1.0;
@@ -607,14 +639,15 @@ mod tests {
         assert_eq!(xr, -1);
     }
 
-    /// W4-g20 — `WorldItem.UpdateShimmer`'s `:482` glow: only a shimmered
+    /// W4-g20 — `WorldItem.UpdateShimmer`'s `:491` glow: only a shimmered
     /// drop emits, the white amount is `(1 - shimmerTime) * 0.8` and the
     /// anchor is the `AddLight(Vector2, …)` quotient truncation.
     #[test]
     fn w4_g20_the_shimmered_glow_fades_with_the_ramp() {
         // Not shimmered → no light, whatever the ramp says.
         assert!(shimmer_light(false, 0.5, Vec2::ZERO, 14.0).is_none());
-        // Fresh transform (`shimmerTime = 1`, `:632`/`:1837`) → fully dark.
+        // Fresh transform (`shimmerTime = 1`, `:1869`; `SpawnShimmeredItem`
+        // `:643`) → fully dark.
         let (x, y, rgb) = shimmer_light(true, 1.0, Vec2::new(160.0, 176.0), 14.0)
             .expect("a shimmered drop always emits");
         assert_eq!((x, y), (10, 11)); // center (167, 183), `(int)(v/16f)`
@@ -627,9 +660,9 @@ mod tests {
         assert_eq!(rgb, [(1.0 - 0.5f32) * 0.8; 3]);
     }
 
-    /// W4-g20 — the glow's anchor truncates the QUOTIENT (`Lighting.cs:142`),
+    /// W4-g20 — the glow's anchor truncates the QUOTIENT (`Lighting.cs:146`),
     /// not the coordinate: a negative centre floors, unlike the torch arm's
-    /// `(int)Center.X / 16` (`:154`).
+    /// `(int)Center.X / 16` (`:158`).
     #[test]
     fn w4_g20_the_shimmered_glow_floors_negative_centres() {
         // pos -20 + 7 = centre -13; `(int)(-13/16f)` = 0 (trunc toward zero).
