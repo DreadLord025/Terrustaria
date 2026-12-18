@@ -336,8 +336,16 @@ impl BestiaryKill {
             kill_count: kill_count.max(0) as u32,
         }
     }
+    /// `SerializeKillCount` (`:16-23`) writes the 7-bit count; the
+    /// `SerializeSight`/`SerializeChat` writers (`:25-39`) stop after the
+    /// kind byte + net id (AUDIT a18-189).
     pub fn write_to(&self, w: net::NetWriter) -> net::NetWriter {
-        w.u8(self.kind).i16(self.npc_net_id).u7(self.kill_count)
+        let w = w.u8(self.kind).i16(self.npc_net_id);
+        if self.kind == 0 {
+            w.u7(self.kill_count)
+        } else {
+            w
+        }
     }
     /// `Deserialize`'s three arms (`:47-71`): every kind reads the tag byte
     /// then the net id; only Kill carries the 7-bit count.
@@ -614,20 +622,48 @@ impl UnbreakableWall {
 // Dispatch
 // ---------------------------------------------------------------------------
 
+/// The registered command ids handled by the generic arm
+/// (`ChatInitializer.cs:19-28`): `Say` is the default command
+/// (`AddDefaultCommand<SayChatCommand>`) and `Party` has its own team
+/// fan-out arm. A wire id outside this set falls back to `Say`
+/// (`ChatCommandProcessor.cs:99-111`).
+const REGISTERED_COMMANDS: [&str; 11] = [
+    "Roll",
+    "Emote",
+    "Playing",
+    "RPS",
+    "Emoji",
+    "Help",
+    "Death",
+    "PVPDeath",
+    "AllDeath",
+    "AllPVPDeath",
+    "BossDamage",
+];
+
 impl App {
-    /// Sends a module envelope to the host (the client-side send).
+    /// Sends a module envelope to the host (the client-side send) or, on a
+    /// host, to every client (the server's own outgoing module packet, e.g.
+    /// `Main.TriggerPing`'s `NetPingModule` relay, `Main.cs:58146-58156`).
     pub(crate) fn send_module(&self, module: u16, body: &[u8]) {
-        if let NetRole::Client(client) = &self.net {
-            client.send(&C2s::NetModule {
+        match &self.net {
+            NetRole::Client(client) => client.send(&C2s::NetModule {
                 module,
                 body: body.to_vec(),
-            });
+            }),
+            NetRole::Host(server) => server.broadcast(&S2c::NetModule {
+                module,
+                body: body.to_vec(),
+            }),
+            NetRole::Off => {}
         }
     }
 
     /// Host side: a client's module arrives (`NetManager.Read` on the server).
-    /// Text runs the chat command on the host and relays the result, Ping is
-    /// added to a listen host's map pool (a dedicated server relays it),
+    /// Text runs the chat command on the host and relays the result from a
+    /// scratch monitor (broadcast lines to every client, targeted replies to
+    /// the requester only — `ChatHelper.SendChatMessageToClient`), Ping is
+    /// relayed to every other client (and added to a listen host's map pool),
     /// Particles rebroadcast, Ambience is refused like the C#'s
     /// `Deserialize` (`NetAmbienceModule.cs:36-39`), unknown ids are ignored
     /// (`NetManager.cs:55-58`).
@@ -649,33 +685,10 @@ impl App {
                 match command.as_str() {
                     // `ChatCommandProcessor.cs:100-110` — an unknown/blank id
                     // falls back to the default `Say`. `SayChatCommand`
-                    // (`SayChatCommand.cs:9-18`) broadcasts the BARE text with
-                    // the author byte; each receiver prepends the name tag
-                    // (`ChatHelper.cs:86-88`, F2/F3).
-                    "" | "Say" => {
-                        // `PlayerNet` carries no difficulty, so the sender's
-                        // `Player.ChatColor()` is unknowable here; classic
-                        // White is the stand-in (the port used to fold this
-                        // through the host's own colour). Colour is not what
-                        // F2/F3 fix.
-                        let color = crate::chat::chat_color(0);
-                        // The host shows the prefixed line locally, exactly
-                        // like `ChatHelper.DisplayMessage`'s main-player arm.
-                        self.chat.new_text_wire(
-                            format!("<{name}> {text}"),
-                            text.clone(),
-                            color,
-                        );
-                        server.broadcast(&S2c::NetModule {
-                            module: module_id::TEXT,
-                            body: ServerMessage {
-                                author: from as u8,
-                                text,
-                                color: net::Rgb(color[0], color[1], color[2]),
-                            }
-                            .encode(),
-                        });
-                    }
+                    // (`SayChatCommand.cs:9-18`) broadcasts the BARE text AS
+                    // the sender with `Player.ChatColor()`; each receiver
+                    // prepends the name tag (`ChatHelper.cs:86-88`, F2/F3).
+                    "" | "Say" => self.host_relay_say(server, from, &name, text),
                     // `PartyChatCommand.ProcessIncomingMessage`
                     // (`PartyChatCommand.cs:11-33`): team 0 -> the no-team
                     // error to the sender only; otherwise fan out to every
@@ -737,12 +750,17 @@ impl App {
                             }
                         }
                     }
-                    // Every other command: `ProcessIncomingMessage` runs it
-                    // on the host with the sender's name
-                    // (`ChatCommandProcessor.cs:99-111`); the lines it
-                    // produces broadcast as the server (author 255), like the
-                    // C#'s own Broadcast calls.
+                    // Every registered command id: `ProcessIncomingMessage`
+                    // runs it on the host with the sender's name
+                    // (`ChatCommandProcessor.cs:99-111`); an UNKNOWN id falls
+                    // back to `_defaultCommand`, `SayChatCommand`
+                    // (`ChatInitializer.cs:28`), which broadcasts as the
+                    // SENDER (author = clientId, not 255 — AUDIT a18-265).
                     other => {
+                        if !REGISTERED_COMMANDS.contains(&other) {
+                            self.host_relay_say(server, from, &name, text);
+                            return;
+                        }
                         // `RPS`/`Emoji` have an empty `ProcessIncomingMessage`
                         // (`RockPaperScissorsCommand.cs:8-10`,
                         // `EmojiCommand.cs:42-44`): the outgoing side already
@@ -751,7 +769,19 @@ impl App {
                         if crate::chat::command_runs_on_outgoing_side(other) {
                             return;
                         }
-                        let before = self.chat.messages.len();
+                        // The command runs into a SCRATCH monitor: the C#
+                        // server (`Main.dedServ`, Host&Play included) writes
+                        // broadcast lines to the clients (`BroadcastChatMessage`)
+                        // and targeted replies (`/help`, `/playing` ->
+                        // `SendChatMessageToClient`, `ChatHelper.cs:28-44`) only
+                        // to the requester — nothing lands in a server chat log,
+                        // and the host's 500-line `RemadeChatMonitor` cap cannot
+                        // swallow the relay (AUDIT a18-081/a18-194).
+                        let deaths = self
+                            .remote_players
+                            .get(&from)
+                            .map(|p| (p.deaths_pve, p.deaths_pvp));
+                        let mut scratch = crate::chat::ChatMonitor::default();
                         // The relayed commands draw the bare-`Main.rand`
                         // stand-in (outside every swap — `app/rng.rs`'s
                         // `global`).
@@ -759,11 +789,7 @@ impl App {
                         // counters (`DeathCommand.cs:11`, `PVPDeathCommand.cs:11`,
                         // `AllDeathCommand.cs:12-26`), carried on the peer's
                         // `net::PlayerNet` snapshot — not the host's player.
-                        let deaths = self
-                            .remote_players
-                            .get(&from)
-                            .map(|p| (p.deaths_pve, p.deaths_pvp));
-                        self.chat.execute_command_with_deaths(
+                        scratch.execute_command_with_deaths(
                             other,
                             &text,
                             &name,
@@ -775,22 +801,17 @@ impl App {
                         // `chat.messages` is newest-first (`chat.rs:789-791`,
                         // insert at 0), but the C# broadcasts each produced
                         // line in call order (`AllDeathCommand.cs:14-25`), so
-                        // walk the new head back to front.
-                        let new_lines: Vec<(String, [u8; 3], bool)> = self
-                            .chat
+                        // walk the scratch log back to front.
+                        let new_lines: Vec<(String, [u8; 3], bool)> = scratch
                             .messages
                             .iter()
-                            .take(self.chat.messages.len().saturating_sub(before).max(0))
                             .rev()
                             .map(|l| (l.original.clone(), l.color, l.broadcast))
                             .collect();
-                        // `ChatHelper.BroadcastChatMessageAs` fans out; a
-                        // targeted command's line (`new_text_local`, F10) goes
-                        // only to the caller (`SendChatMessageToClient`).
                         for (text, color, broadcast) in new_lines {
                             let sm = ServerMessage {
                                 author: 255,
-                                text,
+                                text: text.clone(),
                                 color: net::Rgb(color[0], color[1], color[2]),
                             };
                             let msg = S2c::NetModule {
@@ -798,8 +819,16 @@ impl App {
                                 body: sm.encode(),
                             };
                             if broadcast {
+                                // `ChatHelper.BroadcastChatMessage`
+                                // (`ChatHelper.cs:46-63`): every client (the
+                                // Host&Play host's own player is a client of
+                                // its server, so its log shows the line).
+                                self.chat.new_text(text, color);
                                 server.broadcast(&msg);
                             } else {
+                                // `ChatHelper.SendChatMessageToClient`
+                                // (`ChatHelper.cs:28-44`): the requester only;
+                                // the host's own log stays clean.
                                 server.send(from, &msg);
                             }
                         }
@@ -807,27 +836,27 @@ impl App {
                 }
             }
             module_id::PING => {
-                // `NetPingModule.Deserialize` (`NetPingModule.cs:16-25`):
-                // `Main.dedServ` relays the marker to everyone but the sender;
-                // otherwise (`Main.dedServ == false`, a listen host) the
-                // marker is added to the host's own map pool and not relayed.
-                // The port has no dedicated-server binary, so a host with a
-                // local player is the listen case.
+                // `NetPingModule.Deserialize` (`NetPingModule.cs:16-28`): on a
+                // server (`Main.dedServ`, which includes the Host&Play server
+                // — `Main.cs:5479`) the marker is broadcast to every client
+                // but the sender; a client adds it to `Main.Pings`. The port's
+                // listen host with a local player is both: relay ALWAYS, and
+                // add the marker to the host's own map pool (the host client
+                // receives its own server's broadcast; AUDIT a18-080).
                 let Some(p) = Ping::read_from(&mut r) else {
                     return;
                 };
+                server.broadcast_except(
+                    &S2c::NetModule {
+                        module,
+                        body: Ping { x: p.x, y: p.y }.encode(),
+                    },
+                    from,
+                );
                 if self.player.is_some() {
                     if let Some(m) = self.map.as_mut() {
                         m.add_ping([p.x, p.y]);
                     }
-                } else {
-                    server.broadcast_except(
-                        &S2c::NetModule {
-                            module,
-                            body: Ping { x: p.x, y: p.y }.encode(),
-                        },
-                        from,
-                    );
                 }
             }
             module_id::PARTICLES => {
@@ -922,6 +951,41 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// `SayChatCommand.ProcessIncomingMessage` (`SayChatCommand.cs:9-18`) on
+    /// the server: `ChatHelper.BroadcastChatMessageAs(clientId,
+    /// NetworkText.FromLiteral(text), Main.player[clientId].ChatColor())` —
+    /// the BARE text with the SENDER's slot as the author and colour, so each
+    /// receiver prepends the name tag (`ChatHelper.cs:84-88`). The host's own
+    /// player shows the prefixed line locally (`ChatHelper.DisplayMessage`).
+    fn host_relay_say(&mut self, server: &net::Server, from: u32, name: &str, text: String) {
+        let color = self.sender_chat_color(from);
+        // The host shows the prefixed line locally, exactly like
+        // `ChatHelper.DisplayMessage`'s main-player arm.
+        self.chat
+            .new_text_wire(format!("<{name}> {text}"), text.clone(), color);
+        server.broadcast(&S2c::NetModule {
+            module: module_id::TEXT,
+            body: ServerMessage {
+                author: from as u8,
+                text,
+                color: net::Rgb(color[0], color[1], color[2]),
+            }
+            .encode(),
+        });
+    }
+
+    /// `Player.ChatColor()` (`Player.cs:35074-35082`): difficulty 1 →
+    /// `Main.mcColor`, 2 → `Main.hcColor`, else `Color.White`. The sender's
+    /// `difficulty` rides `net::PlayerNet` (the `4 PlayerInfo` decode,
+    /// `MessageBuffer.cs:348-366`).
+    fn sender_chat_color(&self, from: u32) -> [u8; 3] {
+        let difficulty = self
+            .remote_players
+            .get(&from)
+            .map_or(0, |p| p.difficulty.clamp(0, u8::MAX as i32) as u8);
+        crate::chat::chat_color(difficulty)
     }
 
     /// Client side: a module arrives from the host.
@@ -1465,69 +1529,83 @@ pub(crate) trait ModuleBody {
     fn encode(&self) -> Vec<u8>;
 }
 
+/// Strips the 3-byte frame header (`[u16 len][u8 id]`) off a module writer.
+/// [`net::NetWriter::finish`] returns an EMPTY `Vec` for an oversize frame
+/// (the `Maximum packet length exceeded` throw caught, `NetMessage.cs:1782-
+/// 1786`), so slicing `[3..]` unconditionally would panic (AUDIT a18-281);
+/// the dropped frame stays an empty body.
+fn module_body(w: net::NetWriter) -> Vec<u8> {
+    let frame = w.finish();
+    if frame.len() < 3 {
+        Vec::new()
+    } else {
+        frame[3..].to_vec()
+    }
+}
+
 impl ModuleBody for ChatMessage {
     fn encode(&self) -> Vec<u8> {
-        self.write_to(net::NetWriter::open(0)).finish()[3..].to_vec()
+        module_body(self.write_to(net::NetWriter::open(0)))
     }
 }
 
 impl ModuleBody for ServerMessage {
     fn encode(&self) -> Vec<u8> {
-        self.write_to(net::NetWriter::open(0)).finish()[3..].to_vec()
+        module_body(self.write_to(net::NetWriter::open(0)))
     }
 }
 
 impl ModuleBody for Ping {
     fn encode(&self) -> Vec<u8> {
-        self.write_to(net::NetWriter::open(0)).finish()[3..].to_vec()
+        module_body(self.write_to(net::NetWriter::open(0)))
     }
 }
 
 impl ModuleBody for AmbienceSpawn {
     fn encode(&self) -> Vec<u8> {
-        self.write_to(net::NetWriter::open(0)).finish()[3..].to_vec()
+        module_body(self.write_to(net::NetWriter::open(0)))
     }
 }
 
 impl ModuleBody for Particles {
     fn encode(&self) -> Vec<u8> {
-        self.write_to(net::NetWriter::open(0)).finish()[3..].to_vec()
+        module_body(self.write_to(net::NetWriter::open(0)))
     }
 }
 
 impl ModuleBody for BestiaryKill {
     fn encode(&self) -> Vec<u8> {
-        self.write_to(net::NetWriter::open(0)).finish()[3..].to_vec()
+        module_body(self.write_to(net::NetWriter::open(0)))
     }
 }
 
 impl ModuleBody for BannerMessage {
     fn encode(&self) -> Vec<u8> {
-        self.write_to(net::NetWriter::open(0)).finish()[3..].to_vec()
+        module_body(self.write_to(net::NetWriter::open(0)))
     }
 }
 
 impl ModuleBody for CraftingRequest {
     fn encode(&self) -> Vec<u8> {
-        self.write_to(net::NetWriter::open(0)).finish()[3..].to_vec()
+        module_body(self.write_to(net::NetWriter::open(0)))
     }
 }
 
 impl ModuleBody for CraftingResponse {
     fn encode(&self) -> Vec<u8> {
-        self.write_to(net::NetWriter::open(0)).finish()[3..].to_vec()
+        module_body(self.write_to(net::NetWriter::open(0)))
     }
 }
 
 impl ModuleBody for LeashedMessage {
     fn encode(&self) -> Vec<u8> {
-        self.write_to(net::NetWriter::open(0)).finish()[3..].to_vec()
+        module_body(self.write_to(net::NetWriter::open(0)))
     }
 }
 
 impl ModuleBody for UnbreakableWall {
     fn encode(&self) -> Vec<u8> {
-        self.write_to(net::NetWriter::open(0)).finish()[3..].to_vec()
+        module_body(self.write_to(net::NetWriter::open(0)))
     }
 }
 
@@ -1548,32 +1626,60 @@ mod tests {
         assert_eq!(module_id::UNBREAKABLE_WALL, 14);
     }
 
+    /// AUDIT a18-266 — the bodies are pinned to the C# wire bytes, not just
+    /// self-round-tripped: `BinaryWriter` little-endian primitives, `bool` =
+    /// one byte (`BannerSystem.cs:24-67`, `Save` `:172-186`).
     #[test]
     fn banner_bodies_round_trip() {
-        for msg in [
-            BannerMessage::FullState {
-                kill_counts: vec![1, 2, 50],
-                claimable: vec![0, 3],
-            },
-            BannerMessage::KillCount {
-                banner: 7,
-                count: 42,
-            },
-            BannerMessage::ClaimCount {
-                banner: 7,
-                count: 2,
-            },
-            BannerMessage::ClaimRequest {
-                banner: 7,
-                amount: 1,
-            },
-            BannerMessage::ClaimResponse {
-                banner: 7,
-                amount: 1,
-                granted: true,
-            },
-        ] {
+        let cases: [(BannerMessage, Vec<u8>); 5] = [
+            (
+                BannerMessage::FullState {
+                    kill_counts: vec![1, 2, 50],
+                    claimable: vec![0, 3],
+                },
+                // `Write((byte)0)`, `Save`: (short)3 + 3×(int), (short)2 +
+                // 2×(ushort).
+                vec![
+                    0, 3, 0, 1, 0, 0, 0, 2, 0, 0, 0, 50, 0, 0, 0, 2, 0, 0, 0, 3, 0,
+                ],
+            ),
+            (
+                BannerMessage::KillCount {
+                    banner: 7,
+                    count: 42,
+                },
+                // `Write((byte)1)`, (short)7, (int)42.
+                vec![1, 7, 0, 42, 0, 0, 0],
+            ),
+            (
+                BannerMessage::ClaimCount {
+                    banner: 7,
+                    count: 2,
+                },
+                // `Write((byte)2)`, (short)7, (ushort)2.
+                vec![2, 7, 0, 2, 0],
+            ),
+            (
+                BannerMessage::ClaimRequest {
+                    banner: 7,
+                    amount: 1,
+                },
+                // `Write((byte)3)`, (short)7, (ushort)1.
+                vec![3, 7, 0, 1, 0],
+            ),
+            (
+                BannerMessage::ClaimResponse {
+                    banner: 7,
+                    amount: 1,
+                    granted: true,
+                },
+                // `Write((byte)4)`, (short)7, (ushort)1, bool true = 1.
+                vec![4, 7, 0, 1, 0, 1],
+            ),
+        ];
+        for (msg, expected) in cases {
             let body = msg.encode();
+            assert_eq!(body, expected, "C# wire bytes for {msg:?}");
             let back = BannerMessage::read_from(&mut net::NetReader::new(&body))
                 .expect("banner body");
             assert_eq!(back, msg);
@@ -1587,12 +1693,21 @@ mod tests {
             chests: vec![0, 4],
         };
         let body = req.encode();
+        // `WriteRequest` (`CraftingRequests.cs:29-43`): 7-bit count 2,
+        // (int)22 + 7-bit 1, (int)704 = C0 02 00 00 + 7-bit 3, 7-bit chest
+        // count 2, 7-bit 0, 7-bit 4.
+        assert_eq!(
+            body,
+            vec![2, 22, 0, 0, 0, 1, 0xC0, 0x02, 0, 0, 3, 2, 0, 4]
+        );
         assert_eq!(
             CraftingRequest::read_from(&mut net::NetReader::new(&body)),
             Some(req)
         );
         for granted in [false, true] {
             let body = CraftingResponse(granted).encode();
+            // `WriteResponse` (`:45-50`): one `Write(bool)` byte.
+            assert_eq!(body, vec![u8::from(granted)]);
             assert_eq!(
                 CraftingResponse::read_from(&mut net::NetReader::new(&body)),
                 Some(CraftingResponse(granted))
@@ -1602,22 +1717,34 @@ mod tests {
 
     #[test]
     fn leashed_bodies_round_trip() {
-        for msg in [
-            LeashedMessage::Remove { slot: 3 },
-            LeashedMessage::FullSync {
-                slot: 3,
-                kind: 2,
-                anchor_x: 10,
-                anchor_y: -4,
-                payload: vec![1, 2, 3],
-            },
-            LeashedMessage::PartialSync {
-                slot: 3,
-                kind: 2,
-                payload: vec![9],
-            },
-        ] {
+        let cases: [(LeashedMessage, Vec<u8>); 3] = [
+            // `Remove` (`LeashedEntity.cs:48-54`): byte 0 + 7-bit slot.
+            (LeashedMessage::Remove { slot: 3 }, vec![0, 3]),
+            // `Sync(full: true)` (`:56-74`): byte 1, 7-bit slot, 7-bit kind,
+            // Point16 (int16, int16), then the raw NetSend payload.
+            (
+                LeashedMessage::FullSync {
+                    slot: 3,
+                    kind: 2,
+                    anchor_x: 10,
+                    anchor_y: -4,
+                    payload: vec![1, 2, 3],
+                },
+                vec![1, 3, 2, 10, 0, 0xFC, 0xFF, 1, 2, 3],
+            ),
+            // `Sync(full: false)`: byte 2, 7-bit slot, 7-bit kind, payload.
+            (
+                LeashedMessage::PartialSync {
+                    slot: 3,
+                    kind: 2,
+                    payload: vec![9],
+                },
+                vec![2, 3, 2, 9],
+            ),
+        ];
+        for (msg, expected) in cases {
             let body = msg.encode();
+            assert_eq!(body, expected, "C# wire bytes for {msg:?}");
             let back = LeashedMessage::read_from(&mut net::NetReader::new(&body))
                 .expect("leashed body");
             assert_eq!(back, msg);
@@ -1631,10 +1758,355 @@ mod tests {
             inside: true,
         };
         let body = msg.encode();
+        // `BroadcastChange` (`UnbreakableWallScan.cs:22-27`): (byte)whoAmI,
+        // bool inside = 1.
+        assert_eq!(body, vec![4, 1]);
         assert_eq!(
             UnbreakableWall::read_from(&mut net::NetReader::new(&body)),
             Some(msg)
         );
+    }
+
+    /// AUDIT a18-189 — `SerializeKillCount` writes the 7-bit count;
+    /// `SerializeSight` / `SerializeChat` (`NetBestiaryModule.cs:25-39`) write
+    /// only the kind byte + (short)net id. The reader (`:47-71`) matches.
+    #[test]
+    fn bestiary_bodies_match_serialize_kill_sight_chat() {
+        let kill = BestiaryKill {
+            kind: 0,
+            npc_net_id: 42,
+            kill_count: 300,
+        };
+        let body = kill.encode();
+        // byte 0, (short)42 = 2A 00, 7-bit 300 = AC 02.
+        assert_eq!(body, vec![0, 42, 0, 0xAC, 0x02]);
+        assert_eq!(
+            BestiaryKill::read_from(&mut net::NetReader::new(&body)),
+            Some(kill)
+        );
+        for (kind, expected) in [
+            (1u8, vec![1, 42, 0]),
+            (2u8, vec![2, 42, 0]),
+        ] {
+            let msg = BestiaryKill {
+                kind,
+                npc_net_id: 42,
+                kill_count: 0,
+            };
+            let body = msg.encode();
+            assert_eq!(body, expected, "kind {kind}: no 7-bit count on the wire");
+            assert_eq!(
+                BestiaryKill::read_from(&mut net::NetReader::new(&body)),
+                Some(msg)
+            );
+        }
+    }
+
+    /// AUDIT a18-266 — fixed C# byte vectors for the remaining module bodies
+    /// (`ChatMessage.cs:29-37`, `NetTextModule.cs:24-31`,
+    /// `NetPingModule.cs:9-14`, `NetAmbienceModule.cs:10-16`,
+    /// `NetParticlesModule.cs:9-15` + `ParticleOrchestraSettings.cs:18-25`).
+    #[test]
+    fn module_bodies_match_the_csharp_wire_vectors() {
+        assert_eq!(
+            ChatMessage {
+                command: "Say".into(),
+                text: "hi".into(),
+            }
+            .encode(),
+            vec![3, b'S', b'a', b'y', 2, b'h', b'i'],
+            "ChatCommandId string + Text string"
+        );
+        assert_eq!(
+            ServerMessage {
+                author: 7,
+                text: "hi".into(),
+                color: net::Rgb(1, 2, 3),
+            }
+            .encode(),
+            vec![7, 0, 2, b'h', b'i', 1, 2, 3],
+            "author, NetworkText Literal (0 + string), RGB"
+        );
+        assert_eq!(
+            Ping { x: 1.5, y: -2.25 }.encode(),
+            vec![0, 0, 0xC0, 0x3F, 0, 0, 0x10, 0xC0],
+            "WriteVector2 x/y f32 LE"
+        );
+        assert_eq!(
+            AmbienceSpawn {
+                player: 2,
+                seed: -1,
+                kind: 5,
+            }
+            .encode(),
+            vec![2, 0xFF, 0xFF, 0xFF, 0xFF, 5],
+            "(byte)player, (int)seed, (byte)type"
+        );
+        assert_eq!(
+            Particles {
+                kind: 3,
+                x: 1.0,
+                y: 2.0,
+                vx: 0.5,
+                vy: -0.5,
+                info: 42,
+                invoker: 9,
+            }
+            .encode(),
+            vec![
+                3, 0, 0, 0x80, 0x3F, 0, 0, 0, 0x40, 0, 0, 0, 0x3F, 0, 0, 0, 0xBF, 42, 0,
+                0, 0, 9,
+            ],
+            "(byte)type, PositionInWorld, MovementVector, (int)info, (byte)invoker"
+        );
+    }
+
+    /// AUDIT a18-281 — `NetWriter::finish` returns an empty `Vec` for an
+    /// oversize frame (`Maximum packet length exceeded`, `NetMessage.cs:1782-
+    /// 1786`); `ModuleBody::encode` must drop it to an empty body instead of
+    /// panicking on `[3..]`.
+    #[test]
+    fn module_body_encode_drops_an_oversize_frame_without_panicking() {
+        let big = LeashedMessage::FullSync {
+            slot: 1,
+            kind: 1,
+            anchor_x: 0,
+            anchor_y: 0,
+            payload: vec![0u8; net::MAX_PACKET + 64],
+        };
+        assert!(big.encode().is_empty(), "the oversize module frame is dropped");
+        let big_text = ChatMessage {
+            command: "Say".into(),
+            text: "x".repeat(net::MAX_PACKET + 64),
+        };
+        assert!(big_text.encode().is_empty(), "the oversize chat frame is dropped");
+    }
+
+    use crate::ui::save_list::{PlayerEntry, WorldEntry};
+
+    /// A loopback server with `n` raw `net::Client` peers in-world (slots
+    /// `1..=n` in connect order with the broadcast latch open) plus their
+    /// decoded frames. Each connect is accepted before the next one starts so
+    /// `clients[i]` is slot `ids[i]`.
+    fn server_with_clients(n: usize) -> (net::Server, Vec<net::Client>, Vec<u32>) {
+        let server = net::Server::start(0, String::new()).expect("server");
+        let addr = server.addr().to_string();
+        let mut clients = Vec::new();
+        for expected in 1..=n {
+            clients.push(net::Client::connect(&addr).expect("connect"));
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while server.client_count() < expected
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            assert_eq!(server.client_count(), expected, "peer {expected} connected");
+        }
+        let ids = server.slot_ids();
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        assert_eq!(
+            sorted,
+            (1..=n as u32).collect::<Vec<_>>(),
+            "fresh slots are 1..=n in accept order"
+        );
+        for (i, &id) in sorted.iter().enumerate() {
+            server.set_slot_name(id, format!("client{}", i + 1));
+            server.set_state(id, net::slot_state::IN_WORLD);
+        }
+        (server, clients, sorted)
+    }
+
+    fn host_app() -> App {
+        crate::app::flow::front_flow_tests::flow_app(
+            None,
+            Vec::<PlayerEntry>::new(),
+            Vec::<WorldEntry>::new(),
+        )
+    }
+
+    fn drain_text_frames(client: &net::Client, wait: std::time::Duration) -> Vec<ServerMessage> {
+        let mut out = Vec::new();
+        let deadline = std::time::Instant::now() + wait;
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return out;
+            }
+            match client.events.recv_timeout(left) {
+                Ok(net::ClientEvent::Frame(S2c::NetModule { module, body }))
+                    if module == module_id::TEXT =>
+                {
+                    if let Some(sm) = ServerMessage::read_from(&mut net::NetReader::new(&body)) {
+                        out.push(sm);
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => return out,
+            }
+        }
+    }
+
+    fn drain_ping_frames(client: &net::Client, wait: std::time::Duration) -> Vec<Ping> {
+        let mut out = Vec::new();
+        let deadline = std::time::Instant::now() + wait;
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return out;
+            }
+            match client.events.recv_timeout(left) {
+                Ok(net::ClientEvent::Frame(S2c::NetModule { module, body }))
+                    if module == module_id::PING =>
+                {
+                    if let Some(p) = Ping::read_from(&mut net::NetReader::new(&body)) {
+                        out.push(p);
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => return out,
+            }
+        }
+    }
+
+    /// AUDIT a18-081 / a18-194 / a18-265 — the host chat-command relay:
+    /// - the command runs into a scratch monitor, so the host's 500-line
+    ///   `RemadeChatMonitor` cap cannot swallow the relayed lines;
+    /// - targeted replies (`/playing` -> `SendChatMessageToClient`,
+    ///   `ChatHelper.cs:28-44`) go only to the requester and never enter the
+    ///   host's own chat log;
+    /// - an unknown command id falls back to `_defaultCommand` = `Say`
+    ///   (`ChatCommandProcessor.cs:106`), broadcast AS the sender
+    ///   (`SayChatCommand.cs:11`) in its `Player.ChatColor()`.
+    #[test]
+    fn host_command_relay_uses_a_scratch_log_targeted_replies_and_authors_default_say() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let (server, clients, ids) = server_with_clients(2);
+        let (from, _other) = (ids[0], ids[1]);
+        let mut host = host_app();
+        // Fill the host's log to the 500-line cap.
+        for _ in 0..500 {
+            host.chat.new_text("old line", [255, 255, 255]);
+        }
+        let send = |host: &mut App, command: &str, text: &str| {
+            host.host_module(
+                &server,
+                from,
+                module_id::TEXT,
+                &ChatMessage {
+                    command: command.into(),
+                    text: text.into(),
+                }
+                .encode(),
+            );
+        };
+        // 1. A broadcast command (Roll) relays with the full host log.
+        send(&mut host, "Roll", "");
+        let to_peer = drain_text_frames(&clients[1], std::time::Duration::from_millis(500));
+        let roll = to_peer
+            .iter()
+            .find(|m| m.text.contains("rolls a"))
+            .expect("the roll reached the other client despite the 500-line cap");
+        assert_eq!(roll.author, 255, "BroadcastChatMessage default author");
+        assert_eq!(
+            roll.color,
+            net::Rgb(255, 240, 20),
+            "ChatColors.ServerMessage"
+        );
+        assert!(
+            host.chat.messages[0].text.contains("rolls a"),
+            "the host's own log shows the broadcast line"
+        );
+        // 2. Playing is targeted (`SendChatMessageToClient`): only the
+        // requester gets it, the host log stays untouched.
+        let host_len_before = host.chat.messages.len();
+        send(&mut host, "Playing", "");
+        let to_from = drain_text_frames(&clients[0], std::time::Duration::from_millis(500));
+        let playing = to_from
+            .iter()
+            .find(|m| m.text == "client1")
+            .expect("the targeted reply reached the requester");
+        assert_eq!(playing.author, 255);
+        assert!(
+            drain_text_frames(&clients[1], std::time::Duration::from_millis(150)).is_empty(),
+            "the other client got no targeted reply"
+        );
+        assert!(
+            !host
+                .chat
+                .messages
+                .iter()
+                .any(|m| m.original == "client1" || m.text == "client1"),
+            "the targeted reply must not enter the host's own chat log"
+        );
+        assert_eq!(
+            host.chat.messages.len(),
+            host_len_before,
+            "the host log did not grow"
+        );
+        // 3. An unknown command id -> default Say, sent AS the sender in the
+        // sender's ChatColor (mediumcore = Main.mcColor (255,153,0),
+        // `Player.cs:35074-35082`).
+        host.remote_players.entry(from).or_default().difficulty = 1;
+        send(&mut host, "NoSuchCommand", "hi there");
+        let to_peer = drain_text_frames(&clients[1], std::time::Duration::from_millis(500));
+        let say = to_peer
+            .iter()
+            .find(|m| m.text == "hi there")
+            .expect("the default Say reached the peer");
+        assert_eq!(say.author, from as u8, "SayChatCommand broadcasts AS the client");
+        assert_eq!(
+            say.color,
+            net::Rgb(255, 153, 0),
+            "Player.ChatColor() for difficulty 1"
+        );
+        assert!(
+            host.chat.messages[0].text.contains("<client1> hi there"),
+            "the host shows the name-tag line: {}",
+            host.chat.messages[0].text
+        );
+    }
+
+    /// AUDIT a18-080 — `NetPingModule.Deserialize` relays on a server
+    /// (`Main.dedServ`, Host&Play included — `Main.cs:5479`, `NetPingModule.cs:
+    /// 19-22`), so a listen host with a local player relays a client's ping
+    /// to the other clients AND adds it to its own map pool (the host's
+    /// client receives the broadcast, `:25`). The host's own `TriggerPing`
+    /// outbox is broadcast to every client (`send_module` host arm,
+    /// `Main.cs:58146-58156`).
+    #[test]
+    fn listen_host_relays_client_pings_and_broadcasts_its_own() {
+        let (server, clients, ids) = server_with_clients(2);
+        let (from, _other) = (ids[0], ids[1]);
+        let mut host = host_app();
+        let spawn_world = tr_core::World::new("ping".into(), 64, 800);
+        host.player = Some(crate::player::Player::spawn(&spawn_world));
+        host.map = Some(crate::map::WorldMap::new(&host.world));
+        host.host_module(
+            &server,
+            from,
+            module_id::PING,
+            &Ping { x: 120.0, y: 45.0 }.encode(),
+        );
+        let relayed = drain_ping_frames(&clients[1], std::time::Duration::from_millis(500));
+        assert_eq!(relayed.len(), 1, "relayed to the other client");
+        assert_eq!((relayed[0].x, relayed[0].y), (120.0, 45.0));
+        assert!(
+            drain_ping_frames(&clients[0], std::time::Duration::from_millis(150)).is_empty(),
+            "not echoed to the sender"
+        );
+        let map = host.map.as_ref().expect("host map");
+        assert_eq!(map.pings.len(), 1, "the host's own pool took the marker");
+        assert_eq!(map.pings[0].0, [120.0, 45.0]);
+        // The host's own ping outbox path: `send_module` broadcasts on Host.
+        host.net = NetRole::Host(server);
+        host.send_module(module_id::PING, &Ping { x: 7.0, y: 8.0 }.encode());
+        for client in &clients {
+            let got = drain_ping_frames(client, std::time::Duration::from_millis(500));
+            assert_eq!(got.len(), 1, "the host's ping reaches every client");
+            assert_eq!((got[0].x, got[0].y), (7.0, 8.0));
+        }
     }
 
     /// `NetTextModule.DeserializeAsClient` (`NetTextModule.cs:33-40`): the
