@@ -139,10 +139,20 @@ pub fn update_world_grass_growth(
                 if !n.active() {
                     continue;
                 }
+                // `WorldGen.cs:75223-75238`: after the nested `SpreadGrass`
+                // the caller runs its OWN `SquareTileFrame(k, l)` when the
+                // cell took the target grass (the SpreadGrass-internal
+                // `:76056` frame is separate — the C# frames the cell twice).
                 if n.kind == soil as u16 {
                     spread_grass_colored(world, k, l, soil as u16, grass as u16, color, rng);
+                    if world.tile(k, l).is_some_and(|t| t.kind == grass as u16) {
+                        crate::framing::reframe_tiles_area(world, k, l, 1, true);
+                    }
                 } else if soil2 > -1 && grass2 > -1 && n.kind == soil2 as u16 {
                     spread_grass_colored(world, k, l, soil2 as u16, grass2 as u16, color, rng);
+                    if world.tile(k, l).is_some_and(|t| t.kind == grass2 as u16) {
+                        crate::framing::reframe_tiles_area(world, k, l, 1, true);
+                    }
                 }
             }
         }
@@ -233,12 +243,13 @@ fn rainbow_sand_walls() -> bool {
     false
 }
 
-/// `WorldGen.SpreadGrass` (`WorldGen.cs:75146-75257`), the worldgen/legacy
-/// entry: no `color` cache (so `UseBlockColors` is skipped on the top cell,
-/// the `default(TileColorCache)` of a worldgen caller) while the
+/// `WorldGen.SpreadGrass` (`WorldGen.cs:75978-76085`), the worldgen/legacy
+/// entry: the `color` parameter defaults to `default(TileColorCache)` (an
+/// all-zero cache) and `UseBlockColors` (`:76058-76061`) runs
+/// unconditionally, so the top cell's paint/Glow/Echo are cleared; the
 /// `SquareTileFrame` re-frame and the recursive `UseBlockColors` runs are
-/// unconditional, as in the C# (the worldgen passes and the frozen unit
-/// fixtures call this; the runtime growth path uses
+/// likewise unconditional, as in the C# (the worldgen passes and the frozen
+/// unit fixtures call this; the runtime growth path uses
 /// [`spread_grass_colored`]).
 pub fn spread_grass(world: &mut World, i: i32, j: i32, dirt: u16, grass: u16) {
     // The C# default `repeat: true` and the generation-time flag: the two
@@ -253,7 +264,8 @@ pub fn spread_grass(world: &mut World, i: i32, j: i32, dirt: u16, grass: u16) {
         j,
         dirt,
         grass,
-        None,
+        // `TileColorCache color = default(TileColorCache)` (`:75978`).
+        Some(BlockColor::default()),
         true,
         true,
         &mut grass_spread,
@@ -660,9 +672,11 @@ fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_
             let converted = moss_conversion(this_type, neighbour.kind);
             spread_grass_colored(world, m, n, neighbour.kind, converted, color, rng);
             if world.tile(m, n).is_some_and(|t| t.kind == converted) {
-                // `SquareTileFrame(num17, num18)` (`:72396-72398` /
-                // `:73714`) — the converted cell's frames re-derive.
-                crate::framing::reframe_area(world, m, n, 1, true);
+                // `SquareTileFrame(num17, num18)` (`WorldGen.cs:73192-73196` /
+                // `:74533-74537` = nine `TileFrame`s, `:81694-81705`): the
+                // tile frames re-derive; `Framing.WallFrame` is NOT called, so
+                // the converted cell's wall frame/paint stays as-is.
+                crate::framing::reframe_tiles_area(world, m, n, 1, true);
             }
         }
     }
@@ -1138,9 +1152,11 @@ pub fn spread_grass_walls(
     };
     let idx = world.index(x, y);
     world.tiles[idx].wall = new;
-    // `Convert_ActuallyConvertWall` ends with `WorldGen.SquareWallFrame(x, y)`
-    // (`:56340`) — the port's wall reframe superset.
-    crate::framing::reframe_area(world, x, y, 1, false);
+    // `Convert_ActuallyConvertWall` (`WorldGen.cs:56883-56896`) ends with
+    // `SquareWallFrame(x, y)` (`:56894`), whose default `resetFrame: true`
+    // (`:81707-81718`, `Framing.cs:388-395`) re-rolls the centre wall variant;
+    // the tiles are NOT framed (`Convert(..., tiles: false)`).
+    crate::framing::reframe_walls_area(world, x, y, 1, true);
 }
 
 /// `WorldGen.SpreadDesertWalls` (`WorldGen.cs:74984-75123`): the desert walls
@@ -1231,8 +1247,9 @@ pub fn spread_desert_walls(
     let idx = world.index(x, y);
     world.tiles[idx].wall = new;
     // `Convert_ActuallyConvertWall`'s `WorldGen.SquareWallFrame(x, y)`
-    // (`:56340`), via `Convert(..., tiles:false)`.
-    crate::framing::reframe_area(world, x, y, 1, false);
+    // (`WorldGen.cs:56894`), via `Convert(..., tiles: false)` — `resetFrame`
+    // defaults true (`:81707-81718`), and the tiles are untouched.
+    crate::framing::reframe_walls_area(world, x, y, 1, true);
 }
 
 #[cfg(test)]
@@ -2051,10 +2068,10 @@ mod tests {
             "SquareTileFrame re-derived the stale frame"
         );
 
-        // The LEGACY/worldgen entry (`spread_grass`, no colour cache) still
-        // re-frames: the C# `SquareTileFrame(i, j)` (`:76056`) is
-        // unconditional, only `UseBlockColors` (`:76058-76061`) carries a gate,
-        // so the port must not gate the re-frame on `color.is_some()`.
+        // The LEGACY/worldgen entry (`spread_grass`, the default all-zero
+        // colour cache) still re-frames: the C# `SquareTileFrame(i, j)`
+        // (`:76056`) is unconditional, only `UseBlockColors` (`:76058-76061`)
+        // carries a gate, so the port must not gate the re-frame on `color`.
         let mut w = World::new("c2_14_legacy".into(), 200, 200);
         w.world_surface = 150.0;
         let below = w.index(100, 101);
@@ -2083,7 +2100,8 @@ mod tests {
     /// a03-G1-3 (`WorldGen.cs:76073-76078`): the recursive `SpreadGrass` call
     /// passes the default `TileColorCache`, so a cell the recursion converts
     /// runs `UseBlockColors` (clearing whatever paint/Glow/Echo it carried) and
-    /// the unconditional `SquareTileFrame` — not the legacy entry's `None`.
+    /// the unconditional `SquareTileFrame` — the same all-zero cache the
+    /// legacy entry now passes (`:75978`).
     #[test]
     fn a03_g1_3_the_recursive_spread_clears_the_child_colours() {
         let mut w = World::new("g13".into(), 200, 200);
@@ -2181,5 +2199,228 @@ mod tests {
         w.grow_grass_underground = true;
         spread_grass(&mut w, 20, 40, 0, 2);
         assert_eq!(w.tile(20, 40).unwrap().kind, 2, "the raised flag opens the rule");
+    }
+
+    /// c3050 (`WorldGen.cs:75223-75238`): the 3×3 soil scan runs its OWN
+    /// `SquareTileFrame(k, l)` after the nested `SpreadGrass` when the cell
+    /// took the target grass — on top of the `:76056` frame inside
+    /// `SpreadGrass`. The converted cell therefore rolls its frame twice from
+    /// `world.frame_rng`; the caller's rng stream is untouched.
+    #[test]
+    fn c3050_soil_scan_reframes_the_converted_cell_after_spread_grass() {
+        let mut w = World::new("c3050".into(), 200, 200);
+        w.world_surface = 150.0;
+        let src = w.index(100, 100);
+        w.tiles[src] = Tile { kind: 23, flags: FLAG_ACTIVE, ..Default::default() };
+        let dst = w.index(101, 100);
+        w.tiles[dst] = Tile { kind: 0, flags: FLAG_ACTIVE, ..Default::default() };
+        // Block the plant-above roll cell (i, min_j) so the scan's only
+        // frame_rng draws are the converted cell's two SquareTileFrame calls.
+        let above = w.index(100, 99);
+        w.tiles[above] = Tile { kind: 1, flags: FLAG_ACTIVE, ..Default::default() };
+        let mut rng = UnifiedRandom::new(7);
+        let mut mirror = w.frame_rng.clone();
+        let _inner = mirror.next_range(0, 3); // SpreadGrass `:76056`
+        let outer = mirror.next_range(0, 3); // caller `:75226`
+        update_world_grass_growth(
+            &mut w,
+            100,
+            100,
+            99,
+            102,
+            99,
+            102,
+            true,
+            &mut rng,
+            &crate::growth::GrowthFxCtx::default(),
+            &mut Vec::new(),
+        );
+        assert_eq!(w.tile(101, 100).unwrap().kind, 23, "the soil-scan neighbour converted");
+        assert_eq!(
+            w.frame_number(dst),
+            outer as u8,
+            "the caller-side SquareTileFrame re-rolled the converted cell's frame"
+        );
+        assert_eq!(
+            w.frame_rng, mirror,
+            "exactly two centre rolls: SpreadGrass's own and the caller's"
+        );
+    }
+
+    /// c3051 (`WorldGen.cs:75978`, `:76058-76061`): the legacy `spread_grass`
+    /// entry's `color` parameter defaults to `default(TileColorCache)` — an
+    /// all-zero cache — and `UseBlockColors` runs unconditionally, so the top
+    /// cell's paint/Glow/Echo are cleared, not preserved.
+    #[test]
+    fn c3051_spread_grass_default_cache_clears_the_top_cell_colours() {
+        let mut w = World::new("c3051".into(), 200, 200);
+        w.world_surface = 150.0;
+        let below = w.index(100, 101);
+        w.tiles[below] = Tile { kind: 1, flags: FLAG_ACTIVE, ..Default::default() };
+        let i = w.index(100, 100);
+        w.tiles[i] = Tile {
+            kind: 0,
+            flags: FLAG_ACTIVE | FLAG_FULLBRIGHT,
+            ..Default::default()
+        };
+        w.tiles[i].set_paint(9);
+        w.set_invisible_block(100, 100, true);
+        spread_grass(&mut w, 100, 100, 0, 2);
+        let t = *w.tile(100, 100).unwrap();
+        assert_eq!(t.kind, 2, "the dirt converted");
+        assert_eq!(t.paint(), 0, "the default TileColorCache clears the paint");
+        assert!(!t.fullbright_block(), "the default cache clears the Glow coating");
+        assert!(!w.invisible_block(100, 100), "the default cache clears the Echo coating");
+    }
+
+    /// c3052 (`WorldGen.cs:73192-73196` / `:74533-74537`): the moss arm's
+    /// post-conversion `SquareTileFrame(num17, num18)` (`:81694-81705`) frames
+    /// tiles only — it never calls `Framing.WallFrame`, so the converted
+    /// cell's wall paint/coating survive (the earlier `reframe_area` ran the
+    /// wall head over the 3×3 and cleared them).
+    #[test]
+    fn c3052_moss_arm_reframe_is_tiles_only_and_keeps_the_wall_coatings() {
+        let mut w = World::new("c3052".into(), 64, 64);
+        w.world_surface = 30.0;
+        let midx = w.index(10, 20);
+        w.tiles[midx] = Tile { kind: 179, flags: FLAG_ACTIVE, ..Default::default() };
+        for &(x, y) in &[(9, 20), (10, 19), (11, 20), (10, 21)] {
+            let idx = w.index(x, y);
+            w.tiles[idx] = Tile {
+                kind: 1,
+                frame_x: 1,
+                frame_y: 1,
+                flags: FLAG_ACTIVE,
+                ..Default::default()
+            };
+            w.set_wall_paint(x, y, 5);
+            w.set_invisible_wall(x, y, true);
+        }
+        let mut rng = UnifiedRandom::new(7);
+        grow_moss_arm_underground(&mut w, 10, 20, 9, 11, 19, 21, &mut rng);
+        let t = *w.tile(9, 20).unwrap();
+        assert_eq!(t.kind, 179, "the moss guard converted the dirt neighbour");
+        assert!(
+            t.frame_x != 1 || t.frame_y != 1,
+            "the post-conversion SquareTileFrame re-derived the tile frame"
+        );
+        assert_eq!(w.wall_paint(9, 20), 5, "SquareTileFrame leaves the wall paint");
+        assert!(w.invisible_wall(9, 20), "SquareTileFrame leaves the wall coating");
+    }
+
+    /// c3053 (`WorldGen.cs:56883-56896`, `:56894`): `SpreadGrassWalls`'s
+    /// `Convert(..., tiles: false)` reaches `Convert_ActuallyConvertWall`'s
+    /// `SquareWallFrame(x, y)` — `resetFrame` defaults true (`:81707-81718`,
+    /// `Framing.cs:388-395`), so the centre wall variant re-rolls from
+    /// `world.frame_rng`, while the tiles are never framed.
+    #[test]
+    fn c3053_grass_wall_arm_reframes_with_square_wall_frame_reset() {
+        let mut w = world();
+        for dx in 0..10 {
+            for dy in 200..205 {
+                put(&mut w, 100 + dx, dy, 1, 1);
+                let idx = w.index(100 + dx, dy);
+                w.tiles[idx].frame_y = 1;
+                set_wall(&mut w, 100 + dx, dy, 63);
+            }
+        }
+        let src = w.index(102, 203);
+        put(&mut w, 102, 203, 23, 1);
+        w.tiles[src].frame_y = 1;
+        set_wall(&mut w, 102, 203, 69);
+        let mut converted: Option<(i32, i32)> = None;
+        for seed in 1..64u64 {
+            let mut rng = UnifiedRandom::new(seed as i32);
+            let before = w.frame_rng.clone();
+            spread_grass_walls(&mut w, 3, 102, 203, &mut rng);
+            for x in 100..105 {
+                for y in 201..205 {
+                    if (x, y) != (102, 203) && w.tile(x, y).is_some_and(|t| t.wall == 69) {
+                        let mut mirror = before.clone();
+                        let variant = mirror.next_range(0, 3) as u8;
+                        assert_eq!(
+                            w.frame_rng, mirror,
+                            "SquareWallFrame(resetFrame: true) rolls once at the centre"
+                        );
+                        let idx = w.index(x, y);
+                        assert_eq!(
+                            w.wall_frame_number(idx),
+                            variant,
+                            "the centre wall variant re-rolled"
+                        );
+                        let t = *w.tile(x, y).unwrap();
+                        assert_eq!(
+                            (t.frame_x, t.frame_y),
+                            (1, 1),
+                            "SquareWallFrame never frames the tiles"
+                        );
+                        converted = Some((x, y));
+                    }
+                }
+            }
+            if converted.is_some() {
+                break;
+            }
+        }
+        assert!(converted.is_some(), "the corruption arm converts a natural wall");
+    }
+
+    /// c3053 (`WorldGen.cs:56894`): the desert twin `SpreadDesertWalls` also
+    /// reaches `SquareWallFrame(x, y)` with the default `resetFrame: true`
+    /// through `Convert(..., tiles: false)` — one wall-variant roll, no tile
+    /// frame.
+    #[test]
+    fn c3053_desert_wall_arm_reframes_with_square_wall_frame_reset() {
+        let mut w = world();
+        for dx in 0..6 {
+            for dy in 201..=205 {
+                let x = 100 + dx;
+                put(&mut w, x, dy, 1, 1);
+                let idx = w.index(x, dy);
+                w.tiles[idx].frame_y = 1;
+                set_wall(&mut w, x, dy, 187); // sandstone wall
+            }
+        }
+        // Corruption source: active corrupt grass 23 over a sandstone wall
+        // (entry via the wall, flavour via the tile).
+        let src = w.index(102, 203);
+        put(&mut w, 102, 203, 23, 1);
+        w.tiles[src].frame_y = 1;
+        set_wall(&mut w, 102, 203, 187);
+        let mut converted: Option<(i32, i32)> = None;
+        for seed in 1..64u64 {
+            let mut rng = UnifiedRandom::new(seed as i32);
+            let before = w.frame_rng.clone();
+            spread_desert_walls(&mut w, 3, 102, 203, &mut rng);
+            for x in 100..106 {
+                for y in 201..=205 {
+                    if w.tile(x, y).is_some_and(|t| t.wall == 220) {
+                        let mut mirror = before.clone();
+                        let variant = mirror.next_range(0, 3) as u8;
+                        assert_eq!(
+                            w.frame_rng, mirror,
+                            "SquareWallFrame(resetFrame: true) rolls once at the centre"
+                        );
+                        let idx = w.index(x, y);
+                        assert_eq!(
+                            w.wall_frame_number(idx),
+                            variant,
+                            "the centre wall variant re-rolled"
+                        );
+                        let t = *w.tile(x, y).unwrap();
+                        assert_eq!(
+                            (t.frame_x, t.frame_y),
+                            (1, 1),
+                            "SquareWallFrame never frames the tiles"
+                        );
+                        converted = Some((x, y));
+                    }
+                }
+            }
+            if converted.is_some() {
+                break;
+            }
+        }
+        assert!(converted.is_some(), "the desert corruption arm converts the sandstone wall");
     }
 }
