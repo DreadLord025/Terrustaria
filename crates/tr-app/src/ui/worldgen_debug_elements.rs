@@ -30,22 +30,35 @@ use super::color;
 pub const TOOLTIP_IGNORES_MOUSE: bool = true; // `:38`
 
 /// `TooltipElement.DrawSelf` (`:41-56`): nothing unless
-/// `base.Parent.IsMouseHovering` (`:43`); then the title is the provider's
-/// string, the description is `provider?.Invoke() ?? string.Empty`
-/// (`:46-51` — a null description becomes "", never stays null), and the
-/// fake item is rarity `ItemRarityColor.StrongRed10` (= 10,
-/// `Enums/ItemRarityColor.cs:17`) via `Main.DisplayAndGetFakeItem` (`:52`).
-/// Returns `(name_override, tooltip_text)` when the tooltip publishes.
+/// `base.Parent.IsMouseHovering` (`:43`); then `nameOverride = _getTitle()`
+/// (`:46`) — the provider may return null — the description is
+/// `provider?.Invoke() ?? string.Empty` (`:46-51` — a null description
+/// becomes "", never stays null), and the fake item is rarity
+/// `ItemRarityColor.StrongRed10` (= 10, `Enums/ItemRarityColor.cs:17`) via
+/// `Main.DisplayAndGetFakeItem` (`:52`, fake item type 1 `Main.cs:20426`).
+/// `item.SetNameOverride(nameOverride)` (`:53`) stores the raw title, and
+/// `Item.Name` is `_nameOverride ?? Lang.GetItemNameValue(type)`
+/// (`Item.cs:331`): a null title therefore resolves to item 1's name.
+/// Returns `(item_name, tooltip_text)` when the tooltip publishes.
 pub fn tooltip_publish(
     parent_hovering: bool,
-    title: &str,
+    title: Option<&str>,
     description: Option<&str>,
 ) -> Option<(String, String)> {
     if !parent_hovering {
         return None; // `:43`
     }
-    Some((title.to_string(), description.unwrap_or("").to_string()))
+    // `Item.Name => _nameOverride ?? Lang.GetItemNameValue(type)`
+    // (`Item.cs:331`) with the fake item type 1 (`Main.cs:20426`).
+    let name = title
+        .map(str::to_string)
+        .unwrap_or_else(|| crate::lang::item_name(FAKE_ITEM_TYPE));
+    Some((name, description.unwrap_or("").to_string()))
 }
+
+/// The fake item's type (`Main.cs:20426`: `_mouseTextFakeItem.type = 1`), the
+/// `Lang.GetItemNameValue` fallback when the title provider returns null.
+pub const FAKE_ITEM_TYPE: u16 = 1;
 
 /// The fake item's rarity (`:52`, `ItemRarityColor.StrongRed10`).
 pub const TOOLTIP_ITEM_RARITY: i32 = 10;
@@ -608,19 +621,29 @@ mod tests {
     use super::*;
 
     /// `TooltipElement.DrawSelf` (`:41-56`): parent-hover gate, null
-    /// description → empty string, StrongRed10 rarity pin.
+    /// description → empty string, null title → item 1's name
+    /// (`Item.cs:331`), StrongRed10 rarity pin.
     #[test]
     fn the_tooltip_publishes_only_under_the_parent_hover() {
-        assert_eq!(tooltip_publish(false, "T", Some("D")), None);
+        assert_eq!(tooltip_publish(false, Some("T"), Some("D")), None);
         assert_eq!(
-            tooltip_publish(true, "T", Some("D")),
+            tooltip_publish(true, Some("T"), Some("D")),
             Some(("T".to_string(), "D".to_string()))
         );
         assert_eq!(
-            tooltip_publish(true, "T", None),
+            tooltip_publish(true, Some("T"), None),
             Some(("T".to_string(), String::new())),
             "null description becomes \"\" (`:48-51`)"
         );
+        // c2638: a null nameOverride keeps `Item.Name = _nameOverride ??
+        // Lang.GetItemNameValue(type)` (`Item.cs:331`) with the fake item
+        // type 1 (`Main.cs:20426`).
+        assert_eq!(
+            tooltip_publish(true, None, None),
+            Some((crate::lang::item_name(FAKE_ITEM_TYPE), String::new())),
+            "null nameOverride falls back to item 1's name (`Item.cs:331`)"
+        );
+        assert_eq!(FAKE_ITEM_TYPE, 1);
         assert!(TOOLTIP_IGNORES_MOUSE);
         assert_eq!(TOOLTIP_ITEM_RARITY, 10);
     }
