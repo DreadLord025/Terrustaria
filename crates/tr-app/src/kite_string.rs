@@ -1,23 +1,23 @@
 //! W4-d16 — the kite string + tail geometry (`Main.DrawKite`,
-//! `Main.cs:37134-37569`, the `DrawProjDirect` aiStyle-160 arm
-//! `:28054-28058`). The pure-math half of the draw (the `yoyo_string.rs`
-//! precedent): the per-kind tail parameter table (`:37161-37341`), the
-//! 12-px string walk with the velocity-swap sag (`:37356-37453`) and the
+//! `Main.cs:38135-38590`, the `DrawProjDirect` aiStyle-160 arm
+//! `:28767-28771`). The pure-math half of the draw (the `yoyo_string.rs`
+//! precedent): the per-kind tail parameter table (`:38162-38342`), the
+//! 12-px string walk with the velocity-swap sag (`:38358-38467`) and the
 //! per-tail ribbon point chains over the `oldPos` history ring
-//! (`:37454-37534`). The sprite emission lives in
+//! (`:38468-38553`). The sprite emission lives in
 //! `Projectile::draw_kite` (`projectile.rs`).
 //!
 //! W4-d16 residual 6: the trail-depth deviation is CLOSED — the C# kites
-//! carry `TrailCacheLength` 60/65/80 (`ProjectileID.cs:522`; `SetDefaults`
-//! resizes `oldPos/oldRot/oldSpriteDirection`, `Projectile.cs:718-728`)
+//! carry `TrailCacheLength` 60/65/80 (`ProjectileID.cs:387`; `SetDefaults`
+//! resizes `oldPos/oldRot/oldSpriteDirection`, `Projectile.cs:733-743`)
 //! and the port's rings now carry the per-kind depth
 //! (`Projectile::trail_len`, `trail_cache_length`); `draw_kite` slices
 //! `..trail_len` so the walk reads the full history. Unwritten entries
 //! still read as zeros (the tail collapses to the head on the first
 //! frames, exactly like the C#). The `num18` wind-remap's first two assignments
-//! (`:37157-37158`) are dead stores — the final `Remap(localAI[0], 0,
-//! 300, 0, 1)` (`:37159`) is the live value; the no-tail kinds' `num6`
-//! spin (`:37331`) is zeroed on the next line (`:37332`) — both fold to
+//! (`:38158-38159`) are dead stores — the final `Remap(localAI[0], 0,
+//! 300, 0, 1)` (`:38160`) is the live value; the no-tail kinds' `num6`
+//! spin (`:38332`) is zeroed on the next line (`:38333`) — both fold to
 //! their final values. CODE-ONLY MODE: the witnesses are WRITTEN NOT RUN.
 
 use glam::Vec2;
@@ -29,7 +29,11 @@ fn remap(value: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32) -> 
     to_min + (to_max - to_min) * get_lerp_value(from_min, from_max, value)
 }
 
-/// The per-kind tail parameters (`Main.cs:37138-37341`'s locals + switch).
+/// The C# tail-bob phase literal `6.2831854820251465` (`Main.cs:38481`):
+/// the widened `float` 2π (`(double)MathF.Tau`), not the f64 `TAU`.
+const KITE_BOB_TWO_PI: f64 = 6.2831854820251465;
+
+/// The per-kind tail parameters (`Main.cs:38138-38342`'s locals + switch).
 /// Field names carry the C# local numbers for the citation walk.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct KiteTailParams {
@@ -73,10 +77,10 @@ pub(crate) struct KiteTailParams {
     pub calm_rot: f32,
 }
 
-/// The switch (`Main.cs:37161-37341`) over the stock defaults
-/// (`:37138-37155`). `None` for non-kite kinds.
+/// The switch (`Main.cs:38162-38342`) over the stock defaults
+/// (`:38138-38156`). `None` for non-kite kinds.
 pub(crate) fn kite_tail_params(kind: u16) -> Option<KiteTailParams> {
-    // The stock locals (`:37138-37155`): Extra[103], 15 frames, 10 segs,
+    // The stock locals (`:38138-38156`): Extra[103], 15 frames, 10 segs,
     // stride 5, len 10, (−14, −2), no switch, extent 8, 1 tail, no adds,
     // link on, no wrap-minus, no calm rot.
     let mut p = KiteTailParams {
@@ -165,10 +169,10 @@ pub(crate) fn kite_tail_params(kind: u16) -> Option<KiteTailParams> {
             p.sway = std::f32::consts::PI / 12.0;
             p.extent = 30.0; p.y_off = -8.0; p.x_off2 = -10.0;
         }
-        // `:37325-37333` — the no-tail five: num13 = 0; the num6 spin
+        // `:38326-38334` — the no-tail five: num13 = 0; the num6 spin
         // is zeroed on the next line (the dead-store fold, module doc).
         824 | 826 | 839 | 840 | 853 => p.tails = 0,
-        // `:37334-37340` — the five colour kites keep the stock tail;
+        // `:38335-38341` — the five colour kites keep the stock tail;
         // only the wrap column moves ((type − 766)·3 + 3).
         766..=770 => p.wrap_start = (kind as i32 - 766) * 3 + 3,
         _ => return None,
@@ -176,7 +180,7 @@ pub(crate) fn kite_tail_params(kind: u16) -> Option<KiteTailParams> {
     Some(p)
 }
 
-/// One FishingLine string segment (`Main.cs:37447-37452`): the world
+/// One FishingLine string segment (`Main.cs:38456-38466`): the world
 /// anchor, the rotation (`ToRotation() − π/2`), the source height
 /// (0 = the full sheet — only the FINAL segment takes `(int)num24`)
 /// and the distance shade (`Remap(1 − d/num21, 0, 1, 0.5, 1)`).
@@ -189,9 +193,9 @@ pub(crate) struct KiteStringSeg {
     pub shade: f32,
 }
 
-/// The string walk (`Main.cs:37356-37453`). Returns the segments and the
-/// FINAL `vector2` (the tail loop's `num30` gate reads its Y, `:37457`).
-/// The velocity swap (`:37362-37365`) feeds the sag only.
+/// The string walk (`Main.cs:38358-38467`). Returns the segments and the
+/// FINAL `vector2` (the tail loop's `num30` gate reads its Y, `:38471`).
+/// The velocity swap (`:38364-38368`) feeds the sag only.
 pub(crate) fn kite_string_walk(
     center: Vec2,
     anchor: Vec2,
@@ -231,7 +235,7 @@ pub(crate) fn kite_string_walk(
             vector += vector2 * (12.0 / num25);
             vector2 = center - vector;
             if num26 > 12.0 {
-                // `:37407-37444` — the sag: the speed-damped 0.3 base,
+                // `:38411-38454` — the sag: the speed-damped 0.3 base,
                 // the distance ramp, the below/above split.
                 let mut num27 = 0.3f32;
                 let mut num28 = velocity.x.abs() + velocity.y.abs();
@@ -280,16 +284,16 @@ pub(crate) fn kite_string_walk(
     (segs, vector2)
 }
 
-/// The tail ribbon point chains (`Main.cs:37454-37534`): one `Vec<Vec2>`
+/// The tail ribbon point chains (`Main.cs:38468-38553`): one `Vec<Vec2>`
 /// per tail (`num13`), each `segs + 1` points (the head + the history
 /// walk). `frame_w` is the kite sprite frame's width (`rectangle.Width`),
 /// `box_half` is `proj.Size / 2` (`vector3`). The mutable locals
 /// (`num5/6/8/10/14/15`) persist ACROSS the tail iterations — the C#
-/// switch mutates them in place (`:37489-37502`). The slices carry the
+/// switch mutates them in place (`:38503-38519`). The slices carry the
 /// slot's per-kind `TrailCacheLength` depth (`trail_len`); an index past
 /// the FILLED history reads as the unwritten zero (the C#'s first-frames
 /// collapse). Returns the chains and the FINAL `num6` (the sprite's
-/// rotation add, `:37568`).
+/// rotation add, `:38589`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn kite_tail_chains(
     p: &KiteTailParams,
@@ -308,7 +312,7 @@ pub(crate) fn kite_tail_chains(
     old_dir: &[i32],
 ) -> (Vec<Vec<Vec2>>, f32) {
     let num17 = wind.abs();
-    // `:37157-37159` — the dead-store fold: the live num18 is the
+    // `:38158-38160` — the dead-store fold: the live num18 is the
     // localAI[0] remap.
     let num18 = remap(local_ai0, 0.0, 300.0, 0.0, 1.0);
     let num19 = local_ai1;
@@ -325,8 +329,8 @@ pub(crate) fn kite_tail_chains(
     let mut num15 = p.y_off2;
     let mut chains = Vec::new();
     for i in 0..p.tails {
-        // `:37467-37488` — the per-tail wind vector + offset shifts.
-        let bob = (visual_time / 300.0 * std::f64::consts::TAU).sin() as f32;
+        // `:38481-38502` — the per-tail wind vector + offset shifts.
+        let bob = (visual_time / 300.0 * KITE_BOB_TWO_PI).sin() as f32;
         let extra = match i {
             1 => 0.5 * (1.0 - num18),
             2 => 1.0 * (1.0 - num18),
@@ -414,7 +418,7 @@ mod w4_d16_kite_draw_tests {
     use super::*;
     use crate::projectile::trail_cache_length;
 
-    /// The per-kind table (`Main.cs:37161-37341`): the wyvern's 12-frame
+    /// The per-kind table (`Main.cs:38162-38342`): the wyvern's 12-frame
     /// Extra[104], the colour kites' wrap columns, the no-tail five, the
     /// jellyfish trio's 3 tails, the 852's 4.
     #[test]
@@ -446,9 +450,18 @@ mod w4_d16_kite_draw_tests {
         assert!(kite_tail_params(999).is_none());
     }
 
-    /// The string walk (`:37384-37453`): a 100-px vertical string from
+    /// The bob phase literal is the C# widened-float 2π
+    /// (`Main.cs:38481`: `timeForVisualEffects / 300.0 * 6.2831854820251465`),
+    /// not the f64 `TAU` (AUDIT-3 c0689).
+    #[test]
+    fn w4_d16_kite_draw_the_bob_literal_is_the_widened_f32_two_pi() {
+        assert_eq!(KITE_BOB_TWO_PI, std::f32::consts::TAU as f64);
+        assert_ne!(KITE_BOB_TWO_PI, std::f64::consts::TAU);
+    }
+
+    /// The string walk (`:38388-38467`): a 100-px vertical string from
     /// the anchor BELOW the kite walks 12-px steps; the first step backs
-    /// off 12 (`:37381`), the final partial segment carries the
+    /// off 12 (`:38385`), the final partial segment carries the
     /// `(int)num24` height; the shade ramps 0.5 → 1 toward the kite.
     #[test]
     fn w4_d16_kite_draw_the_string_walk() {
@@ -466,22 +479,22 @@ mod w4_d16_kite_draw_tests {
         assert!(end.length() < 20.0);
         // The shade is monotone toward the kite (the distance remap).
         assert!(segs.first().unwrap().shade <= last.shade + 1e-4);
-        // The zero-distance refusal (`:37375-37378`).
+        // The zero-distance refusal (`:38378-38381`).
         let (none, end0) = kite_string_walk(center, center, Vec2::ZERO);
         assert!(none.is_empty());
         assert_eq!(end0, Vec2::ZERO);
     }
 
-    /// The tail chains (`:37463-37534`): one chain per tail, each
+    /// The tail chains (`:38477-38553`): one chain per tail, each
     /// `segs + 1` points; an EMPTY history ring collapses every point to
-    /// the head anchor (the C# zero-entry arm, `:37514-37517`). The
+    /// the head anchor (the C# zero-entry arm, `:38531-38534`). The
     /// slices carry the kind's full `TrailCacheLength` depth (766 → 60).
     #[test]
     fn w4_d16_kite_draw_the_tail_chains() {
         let p = kite_tail_params(766).unwrap();
         let center = Vec2::new(100.0, 100.0);
         let depth = trail_cache_length(766);
-        assert_eq!(depth, 60, "the colour kites' ring (`ProjectileID.cs:522`)");
+        assert_eq!(depth, 60, "the colour kites' ring (`ProjectileID.cs:387`)");
         let old_pos = vec![Vec2::ZERO; depth];
         let old_rot = vec![0.0; depth];
         let old_dir = vec![0; depth];
@@ -512,7 +525,7 @@ mod w4_d16_kite_draw_tests {
     }
 
     /// A filled ring walks the history: the second point sits within
-    /// `max_len` of the head (the `:37524-37527` clamp).
+    /// `max_len` of the head (the `:38543-38546` clamp).
     #[test]
     fn w4_d16_kite_draw_the_history_clamp() {
         let p = kite_tail_params(766).unwrap();
@@ -532,10 +545,10 @@ mod w4_d16_kite_draw_tests {
         assert!(d <= p.max_len + 1e-3, "the segment clamp: {d}");
     }
 
-    /// Residual 6 — the per-kind depth census (`ProjectileID.cs:522`):
+    /// Residual 6 — the per-kind depth census (`ProjectileID.cs:387`):
     /// 766-770/824/826/828/829/839/840/843/852/853 → 60, 827/844 → 65,
     /// 771/822/823/830/838/845/846/850 → 80. The C# tail walk's LAST
-    /// index is `segs × stride` (`num37 < (num3+1)*num4`, `:37507`):
+    /// index is `segs × stride` (`num37 < (num3+1)*num4`, `:38524`):
     /// stock 50 < 60, the 827/844 16×4 = 64 < 65, the wyvern 12×5 = 60
     /// < 80 — every walk stays inside its kind's ring.
     #[test]
@@ -570,7 +583,7 @@ mod w4_d16_kite_draw_tests {
         let center = Vec2::new(100.0, 100.0);
         let depth = trail_cache_length(766);
         // Every entry far left of the head — each segment clamps to
-        // max_len 10 toward it (the `:37524-37527` arm).
+        // max_len 10 toward it (the `:38543-38546` arm).
         let old_pos = vec![Vec2::new(-400.0, 100.0); depth];
         let old_rot = vec![0.0; depth];
         let old_dir = vec![1; depth];

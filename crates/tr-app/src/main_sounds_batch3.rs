@@ -30,14 +30,14 @@
 //!    not exist in 1.4.6.2 were removed).
 //!
 //! 2. **The rest of `DrawMenu`** — the colour focus/button and volume hover
-//!    ticks (`:51274`/`:51386`/`:51573`), the menu-row hover tick (`:51835`)
-//!    and the password/IP arms (`:51952`/`:52059`) all sit INSIDE
+//!    ticks (`:52660`/`:52772`/`:52959`), the menu-row hover tick (`:53221`)
+//!    and the password/IP arms (`:53339`/`:53460`) all sit INSIDE
 //!    `:49547`-`:53674`, not outside it. The menu-row hover tick is landed
 //!    (`app/loop.rs`'s `m.hover != before`); the rest are ported here as
 //!    their *pure* cue-decision halves, unwired behind witnesses (the
 //!    `npc_ai_style59` precedent).
 //!
-//! 3. **The tail after `DrawMenu`** (`:53675`+): Thunder (`:58761`) is landed
+//! 3. **The tail after `DrawMenu`** (`:53675`+): Thunder (`:60395`) is landed
 //!    (`rain.rs::thunder_step` + `ambient_sound::thunder_cue_pick`); the
 //!    star-game hit pair, the click-pan toggle, the unity-potion map hover,
 //!    the fullscreen-map close, the chat `NewText` tail and the
@@ -45,7 +45,7 @@
 //!    halves.
 //!
 //! RNG: the only gameplay draws in this window are the star-game hit pair
-//! (`:63168` case 38 then `:63169` case 37). Both ride `Main.rand` in the
+//! (`:64884` case 38 then `:64885` case 37). Both ride `Main.rand` in the
 //! `DrawStar` statement order (the sky draw pass), slot first then pitch, and
 //! only past the audibility gate (`LegacySoundPlayer.cs:369` —
 //! `soundVolume == 0` returns null for type > 35). Every other g23 site is a
@@ -178,100 +178,100 @@ pub fn draw_menu_cue(line: u32) -> Option<&'static DrawMenuCueSite> {
     DRAW_MENU_CUE_CENSUS.iter().find(|s| s.line == line)
 }
 
-/// The colour-screen focus-change tick (`Main.cs:51274-51277`): after the four
-/// HSL bars run, `if (num51 != Main.focusColor) SoundEngine.PlaySound(12)`.
-/// `num51` is the focus captured at the block head; the tick fires once when
+/// The colour-screen focus-change tick (`Main.cs:52660-52663`): after the four
+/// HSL bars run, `if (num52 != Main.focusColor) SoundEngine.PlaySound(12)`.
+/// `num52` is the focus captured at the block head; the tick fires once when
 /// the focused slider/bar changed this frame (enter AND leave). Draw-free
 /// legacy id 12. **W4-g23: WIRED** — `menu/mod.rs::draw_color_screen_chrome`
-/// runs the capture/reset (`:51117-51118`), maps the highlight flags to the
-/// focus ids (`:51149`/`:51181`/`:51218`/`:51255`) and queues through
+/// runs the capture/reset (`:52496-52497`), maps the highlight flags to the
+/// focus ids (`:52528`/`:52562`/`:52601`/`:52640`) and queues through
 /// `Menu::pending_ticks`; the frame loop drains after `Menu::draw`.
 pub fn color_focus_tick(focus_before: i32, focus_after: i32) -> bool {
-    focus_before != focus_after // `:51274`
+    focus_before != focus_after // `:52660`
 }
 
-/// The colour +/- button hover tick (`Main.cs:51386-51389`): inside a button's
-/// hover rect, `if (Main.focusColor != (num70 + 1) * (num71 + 10))
-/// SoundEngine.PlaySound(12)` before `focusColor` is set to that id. `num70`
-/// is the row (0 = minus, 1 = plus), `num71` the channel (0 R, 1 G, 2 B), so
+/// The colour +/- button hover tick (`Main.cs:52772-52776`): inside a button's
+/// hover rect, `if (Main.focusColor != (num72 + 1) * (num73 + 10))
+/// SoundEngine.PlaySound(12)` before `focusColor` is set to that id. `num72`
+/// is the row (0 = minus, 1 = plus), `num73` the channel (0 R, 1 G, 2 B), so
 /// the ids are 10/11/12 (minus) and 20/22/24 (plus). Fires once on the
 /// hover-enter edge. Draw-free id 12.
 ///
 /// **W4-g23 wiring census: DEAD ARM — stays unwired.** The RGB block's
-/// `else if (flag)` at `:51284` follows the HSL block's `if (flag)` at
-/// `:51110` — the same `flag`, so the branch is unreachable in vanilla
-/// (the `:51285-51477` RGB labels/buttons/`colorDelay` machine never runs).
+/// `else if (flag)` at `:52670` follows the HSL block's `if (flag)` at
+/// `:52489` — the same `flag`, so the branch is unreachable in vanilla
+/// (the `:52671-52863` RGB labels/buttons/`colorDelay` machine never runs).
 /// The port must NOT wire this cue: there is no live C# call position.
 pub fn color_button_hover_tick(focus_color: i32, row: i32, channel: i32) -> bool {
-    let id = (row + 1) * (channel + 10); // `:51386`/`:51390`
+    let id = (row + 1) * (channel + 10); // `:52772`/`:52776`
     focus_color != id
 }
 
-/// The volume value-bar hover tick (`Main.cs:51573-51576`): after the
+/// The volume value-bar hover tick (`Main.cs:52959-52962`): after the
 /// three bars run and `rightLock` latches, `if (IngameOptions.rightHover !=
 /// rightHover) SoundEngine.PlaySound(12)`. `right_hover_before` is the
-/// persistent static captured at the block head (`:51527`, `-1` when none);
+/// persistent static captured at the block head (`:52913`, `-1` when none);
 /// `right_hover_after` is this frame's hovered bar. Fires once when the
 /// hovered bar changed — ENTER, bar-to-bar moves AND LEAVE (the comparison
 /// is `!=`, not `!= -1`). Draw-free id 12.
 ///
-/// **W4-g23 wiring census correction:** the parallax block (`:51578-51653`)
+/// **W4-g23 wiring census correction:** the parallax block (`:52964-53036`)
 /// has NO `PlaySound` of its own — the earlier "same shape covers parallax"
 /// note was wrong. Only the menuMode 26 volume block ticks. Wired in
 /// `menu/mod.rs::volume_drag_pass` (the `Menu::pending_ticks` drain).
 pub fn value_bar_hover_tick(right_hover_before: i32, right_hover_after: i32) -> bool {
-    right_hover_before != right_hover_after // `:51573`
+    right_hover_before != right_hover_after // `:52959`
 }
 
-/// `Main.CanceledGivingServerPassword` (`Main.cs:51950-51956`): the join
-/// password screen's cancel plays id 11 (`:51952`) then drops to menuMode 0
+/// `Main.CanceledGivingServerPassword` (`Main.cs:53337-53343`): the join
+/// password screen's cancel plays id 11 (`:53339`) then drops to menuMode 0
 /// and disconnects. **W4-g23: WIRED (g22 union)** — the JoinPassword Back
-/// row (`:48592-48596`, `selectedMenu == 3`) rides g22's `pending_cue`
+/// row (`:49938-49942`, `selectedMenu == 3`) rides g22's `pending_cue`
 /// `password_back` arm in `menu/actions.rs` (the union fixed g22's tuple to
 /// the row's actual `JoinIp` target); the port's Back deviates from the
 /// vanilla disconnect, the cue id is the C#'s. This helper pins the id.
 pub fn canceled_giving_server_password_cue() -> u32 {
-    11 // `:51952`
+    11 // `:53339`
 }
 
-/// `Main.OnSubmitServerIP` (`Main.cs:52056-52062`): submitting the join IP
-/// plays id 12 (`:52059`) then opens menuMode 131. **W4-g23: WIRED (g22
+/// `Main.OnSubmitServerIP` (`Main.cs:53457-53463`): submitting the join IP
+/// plays id 12 (`:53460`) then opens menuMode 131. **W4-g23: WIRED (g22
 /// union)** — both the Accept row (`menu/actions.rs`'s `Act::Nav`
-/// `ip_submit` arm, `:50865-50868`) and the Enter path
+/// `ip_submit` arm, `:52188-52191`) and the Enter path
 /// (`Menu::submit_join_ip`) queue `"Menu_Tick"` on g22's `pending_cue`;
 /// the event loop's single activation drain plays it. This helper pins
 /// the id.
 ///
-/// The sibling text-change ticks (`:50796` getIP, `:50901` getPort,
-/// `:48551`/`:48675` the password screens — `GetInputText`'s per-frame
+/// The sibling text-change ticks (`:52117` getIP, `:52280` getPort,
+/// `:49897`/`:50020` the password screens — `GetInputText`'s per-frame
 /// string compare) ride g22's `character`/backspace change-diff arms on
 /// the same queue (the union census replay confirmed the ids match).
 pub fn on_submit_server_ip_cue() -> u32 {
-    12 // `:52059`
+    12 // `:53460`
 }
 
-/// The fullscreen-map unity-potion hover tick (`Main.cs:55960-55967`): while
+/// The fullscreen-map unity-potion hover tick (`Main.cs:57491-57498`): while
 /// the pointer is over a same-team player's head icon and the local player
 /// holds a Unity Potion (netMode 1, not already hovering, wormhole not
-/// cancelled), `if (!this.unityMouseOver) SoundEngine.PlaySound(12)` then
+/// cancelled), `if (!unityMouseOver) SoundEngine.PlaySound(12)` then
 /// `unityMouseOver = true`. Fires once on the hover-enter edge. `eligible`
-/// folds the team/potion/netMode/wormhole gates (`:55960`); `was_hovering` is
+/// folds the team/potion/netMode/wormhole gates (`:57491`); `was_hovering` is
 /// `unityMouseOver`. Draw-free id 12.
 ///
 /// **W4-g23 wiring census: DEFERRED — no live consumer.** The port's
 /// fullscreen map draws only the LOCAL player's head icon
 /// (`app/frame/draw.rs`'s `draw_player_map_icon`); the remote-player head
-/// loop (`Main.cs:55917-55976`), `HasUnityPotion` and `cancelWormHole` are
+/// loop (`Main.cs:57461-57507`), `HasUnityPotion` and `cancelWormHole` are
 /// unported. Wiring the cue would invent a call position; the machine
 /// stays unwired behind witnesses until the remote heads land.
 pub fn unity_map_hover_tick(eligible: bool, was_hovering: bool) -> bool {
-    eligible && !was_hovering // `:55960` + `:55963`
+    eligible && !was_hovering // `:57491` + `:57494`
 }
 
-/// The fullscreen-map close-icon click (`Main.cs:56024-56033`): the bottom-left
+/// The fullscreen-map close-icon click (`Main.cs:57556-57564`): the bottom-left
 /// `MapIcon` button, on `mouseLeft && mouseLeftRelease`, plays id 10
-/// (`:56031`) then `mapFullscreen = false`. `hovered` is the inclusive rect
-/// test (`:56024`), `click_edge` the press. Returns the cue id when the close
+/// (`:57563`) then `mapFullscreen = false`. `hovered` is the inclusive rect
+/// test (`:57556`), `click_edge` the press. Returns the cue id when the close
 /// fires.
 ///
 /// **W4-g23 wiring census: DEFERRED — no live consumer.** The port's
@@ -282,20 +282,20 @@ pub fn unity_map_hover_tick(eligible: bool, was_hovering: bool) -> bool {
 /// the icon lands.
 pub fn fullscreen_map_close_cue(hovered: bool, click_edge: bool) -> Option<u32> {
     if hovered && click_edge {
-        Some(10) // `:56031`
+        Some(10) // `:57563`
     } else {
         None
     }
 }
 
-/// The click-pan control toggle (`Main.cs:62796-62800`, inside
+/// The click-pan control toggle (`Main.cs:64510-64513`, inside
 /// `GetPlayerControlledCameraPan`): when the pan button mode is `Click`, the
 /// player can toggle pan-with-interact, and the right button just became true
 /// (`flag`), `SoundEngine.PlaySound(12)` then `hasClickPanOn = !hasClickPanOn`.
 /// Returns the new `hasClickPanOn` when the toggle fires (cue 12), `None`
 /// otherwise. `mode_is_click` folds `buttonControlMode == Click`,
 /// `can_toggle` is `CanTogglePanControlModeWithInteract()`, `right_just_pressed`
-/// is the `Utils.JustBecameTrue(Main.mouseRight, ...)` edge (`:62752`).
+/// is the `Utils.JustBecameTrue(Main.mouseRight, ...)` edge (`:64464`).
 ///
 /// **W4-g23 wiring census: WIRED (E6-9).** The port's
 /// `world_sim/camera.rs::get_player_controlled_camera_pan` reads the
@@ -309,21 +309,21 @@ pub fn click_pan_toggle(
     has_click_pan_on: bool,
 ) -> Option<bool> {
     if mode_is_click && can_toggle && right_just_pressed {
-        Some(!has_click_pan_on) // `:62799`, cue 12 at `:62798`
+        Some(!has_click_pan_on) // `:64513`, cue 12 at `:64512`
     } else {
         None
     }
 }
 
-/// `Main.NewText` / `NewTextMultiline`'s cue tail (`Main.cs:64632-64642`):
+/// `Main.NewText` / `NewTextMultiline`'s cue tail (`Main.cs:66451-66461`):
 /// both overloads push the line to `chatMonitor` then `SoundEngine.PlaySound(12)`
-/// (`:64635` / `:64641`). **W4-g23: WIRED** — centralized in
+/// (`:66454` / `:66460`). **W4-g23: WIRED** — centralized in
 /// `chat.rs::ChatMonitor::new_text` (the `pending_cues` queue); the frame
 /// loop drains once per frame (`app/frame.rs`) and the achievement
 /// subscriber drains its own lines inline (`app/mod.rs`), so every append
 /// plays exactly one 12, in append order.
 pub fn new_text_cue() -> u32 {
-    12 // `:64635` / `:64641`
+    12 // `:66454` / `:66460`
 }
 
 /// `Main.SelectPlayer`'s cue arms (`Main.cs:68049-68100`): with no pending
@@ -339,44 +339,44 @@ pub fn select_player_cue(multiplayer: bool) -> u32 {
 }
 
 /// One star-game hit's case-38 (coin) decisions
-/// (`LegacySoundPlayer.cs:1337-1350`): `Main.starGame` cuts the volume ×0.15
-/// (`:1339-1342`), `Main.rand.Next(5)` (`:1343`) picks the `SoundCoin[0..4]`
-/// slot, `Main.rand.Next(-40, 41) * 0.002` (`:1347`) rolls the pitch — TWO
+/// (`LegacySoundPlayer.cs:1348-1361`): `Main.starGame` cuts the volume ×0.15
+/// (`:1350-1353`), `Main.rand.Next(5)` (`:1354`) picks the `SoundCoin[0..4]`
+/// slot, `Main.rand.Next(-40, 41) * 0.002` (`:1358`) rolls the pitch — TWO
 /// draws, slot first. This is the SAME case the landed
 /// `sound::coin_pickup_case38` models; the star hit reaches it through
-/// `PlaySound(38)` (`Main.cs:63168`). Re-exported as a thin wrapper so the
+/// `PlaySound(38)` (`Main.cs:64884`). Re-exported as a thin wrapper so the
 /// star pair reads as one unit; the draw order is slot then pitch.
 pub fn star_hit_case38(rng: &mut dyn FnMut(i32, i32) -> i32) -> (i32, f32, f32) {
     crate::sound::coin_pickup_case38(true, rng) // starGame is always on here
 }
 
 /// One star-game hit's case-37 (item) decisions
-/// (`LegacySoundPlayer.cs:1326-1335`): `Main.rand.Next(57, 59)` (`:1328`)
+/// (`LegacySoundPlayer.cs:1337-1347`): `Main.rand.Next(57, 59)` (`:1339`)
 /// picks the `SoundItem[57..58]` slot, the volume is cut ×0.15 while
-/// `Main.starGame` (`:1329` — the star hit always has it on), then
-/// `Main.rand.Next(-40, 41) * 0.01` (`:1333`) rolls the pitch — TWO draws,
+/// `Main.starGame` (`:1340` — the star hit always has it on), then
+/// `Main.rand.Next(-40, 41) * 0.01` (`:1344`) rolls the pitch — TWO draws,
 /// slot first. NOT the case-2 item family (`sound::legacy_family_pitch`'s
 /// `Item(_)` default is `Next(-6,7)*0.01`); case 37 is its own arm with the
 /// wider ±0.40 window at ×0.01. The caller gates on audibility BEFORE drawing.
 pub fn star_hit_case37(rng: &mut dyn FnMut(i32, i32) -> i32) -> (i32, f32, f32) {
-    let slot = rng(57, 59); // `:1328`
-    let tweak = 0.15; // `:1329`, starGame on
-    let pitch = rng(-40, 41) as f32 * 0.01; // `:1333`
+    let slot = rng(57, 59); // `:1339`
+    let tweak = 0.15; // `:1340`, starGame on
+    let pitch = rng(-40, 41) as f32 * 0.01; // `:1344`
     (slot, tweak, pitch)
 }
 
-/// The star-game hit's `fallSpeed` reflection (`Main.cs:63158-63167`): when
+/// The star-game hit's `fallSpeed` reflection (`Main.cs:64874-64883`): when
 /// `Main.starGame`, the star is falling (`fallSpeed.Y > 0`) and the pointer is
 /// within 70 px, `starsHit++`, then `fallSpeed = (starPos - mouse).Normalize()
 /// * 10`, and if the result still points down (`Y > 0`) it is flipped up
 /// (`Y *= -1`). Returns the reflected velocity; the caller bumps `starsHit`
-/// and plays the case-38 then case-37 pair (`:63168-63169`). `within_70` is
-/// the `Vector2.Distance(mouse, starPos) < 70f` gate (`:63158`).
+/// and plays the case-38 then case-37 pair (`:64884-64885`). `within_70` is
+/// the `Vector2.Distance(mouse, starPos) < 70f` gate (`:64874`).
 ///
 /// **W4-g23 wiring census: DEFERRED — no live consumer.** `Main.starGame`
 /// is set only by `WorldGen.Reset`'s everything-seed arm
-/// (`WorldGen.cs:11212-11215`) and cleared outside worldgen
-/// (`Main.cs:62899-62902`); the port's sky pass (`render/sky.rs`) draws
+/// (`WorldGen.cs:11238-11241`) and cleared outside worldgen
+/// (`Main.cs:64615`); the port's sky pass (`render/sky.rs`) draws
 /// static twinkling stars with no `Star.falling`/`fallSpeed`/`Update`
 /// (`Star.cs:165-176`) and no `starsHit`. The hit pair's exact RNG slots
 /// (case 38 then 37, audibility-gated, bare `Main.rand`) are pinned by the
@@ -389,25 +389,25 @@ pub fn star_hit_reflect(
     star_game: bool,
 ) -> Option<[f32; 2]> {
     if !(star_game && fall_speed_y > 0.0 && within_70) {
-        return None; // `:63158`
+        return None; // `:64874`
     }
-    let dx = star_pos[0] - mouse[0]; // `:63161`
+    let dx = star_pos[0] - mouse[0]; // `:64877`
     let dy = star_pos[1] - mouse[1];
-    let len = (dx * dx + dy * dy).sqrt(); // `:63162` Normalize
+    let len = (dx * dx + dy * dy).sqrt(); // `:64878` Normalize
     // XNA's `Vector2.Normalize` on a zero-length vector yields NaN (0 * inf), not
     // zero. Returning (0,0) is a deliberate divergence: the port keeps the NaN out
     // of `fallSpeed` (C# would leave the star with a NaN velocity).
     let (mut nx, mut ny) = if len > 0.0 { (dx / len, dy / len) } else { (0.0, 0.0) };
-    nx *= 10.0; // `:63163`
+    nx *= 10.0; // `:64879`
     ny *= 10.0;
     if ny > 0.0 {
-        ny *= -1.0; // `:63164-63167`
+        ny *= -1.0; // `:64880-64883`
     }
     Some([nx, ny])
 }
 
 /// The full star-game hit sound pair, in C# statement order
-/// (`Main.cs:63168-63169`): case 38 FIRST, then case 37. Both draw on
+/// (`Main.cs:64884-64885`): case 38 FIRST, then case 37. Both draw on
 /// `Main.rand` (the `DrawStar` sky pass), slot then pitch, and only when
 /// audible (`sound_volume > 0`, the `LegacySoundPlayer.cs:369` guard for
 /// type > 35). Returns `None` when silent (no draws), else the two
@@ -420,8 +420,8 @@ pub fn star_hit_sound_pair(
     if sound_volume <= 0.0 {
         return None; // `:369` — type 38/37 > 35, silent returns null, NO draws
     }
-    let c38 = star_hit_case38(rng); // `:63168`
-    let c37 = star_hit_case37(rng); // `:63169`
+    let c38 = star_hit_case38(rng); // `:64884`
+    let c37 = star_hit_case37(rng); // `:64885`
     Some((c38, c37))
 }
 
@@ -490,19 +490,19 @@ mod tests {
         assert_eq!(DRAW_MENU_CUE_CENSUS.iter().filter(|s| !s.ported).count(), 5);
     }
 
-    // ---- colour/volume hover ticks (Main.cs:51276/51388/51575) -----------
+    // ---- colour/volume hover ticks (Main.cs:52662/52774/52961) -----------
 
     #[test]
     fn g23_the_color_focus_tick_fires_on_the_change_edge() {
-        assert!(color_focus_tick(0, 1)); // :51274 num51 != focusColor
+        assert!(color_focus_tick(0, 1)); // :52660 num52 != focusColor
         assert!(!color_focus_tick(2, 2)); // unchanged, no tick
         assert!(color_focus_tick(-1, 0)); // first focus
     }
 
     #[test]
     fn g23_the_color_button_ids_are_row_times_channel_plus_ten() {
-        // :51386/:51390 — (num70+1)*(num71+10): minus row 10/11/12, plus
-        // row 20/22/24 (num71 is the 0..2 channel index, not a 0..2 addend).
+        // :52772/:52776 — (num72+1)*(num73+10): minus row 10/11/12, plus
+        // row 20/22/24 (num73 is the 0..2 channel index, not a 0..2 addend).
         // The tick fires only when the id differs.
         assert!(color_button_hover_tick(0, 0, 0)); // id 10, was 0
         assert!(!color_button_hover_tick(10, 0, 0)); // already focused 10
@@ -512,25 +512,25 @@ mod tests {
 
     #[test]
     fn g23_the_value_bar_hover_tick_fires_on_the_change_edge() {
-        assert!(value_bar_hover_tick(-1, 0)); // :51573 first hover
+        assert!(value_bar_hover_tick(-1, 0)); // :52959 first hover
         assert!(!value_bar_hover_tick(1, 1)); // same bar
         assert!(value_bar_hover_tick(0, 2)); // moved bars
         assert!(value_bar_hover_tick(1, -1)); // left the bars
     }
 
-    // ---- password/IP cue arms (Main.cs:51952/52059) ----------------------
+    // ---- password/IP cue arms (Main.cs:53339/53460) ----------------------
 
     #[test]
     fn g23_the_password_cancel_closes_and_the_ip_submit_ticks() {
-        assert_eq!(canceled_giving_server_password_cue(), 11); // :51952
-        assert_eq!(on_submit_server_ip_cue(), 12); // :52059
+        assert_eq!(canceled_giving_server_password_cue(), 11); // :53339
+        assert_eq!(on_submit_server_ip_cue(), 12); // :53460
     }
 
-    // ---- unity-map hover + fullscreen close (Main.cs:55965/56031) --------
+    // ---- unity-map hover + fullscreen close (Main.cs:57496/57563) --------
 
     #[test]
     fn g23_the_unity_hover_ticks_once_on_entry() {
-        assert!(unity_map_hover_tick(true, false)); // :55963 enter edge
+        assert!(unity_map_hover_tick(true, false)); // :57494 enter edge
         assert!(!unity_map_hover_tick(true, true)); // already hovering
         assert!(!unity_map_hover_tick(false, false)); // not eligible
         assert!(!unity_map_hover_tick(false, true));
@@ -538,12 +538,12 @@ mod tests {
 
     #[test]
     fn g23_the_fullscreen_close_needs_hover_and_the_click_edge() {
-        assert_eq!(fullscreen_map_close_cue(true, true), Some(10)); // :56031
+        assert_eq!(fullscreen_map_close_cue(true, true), Some(10)); // :57563
         assert_eq!(fullscreen_map_close_cue(true, false), None); // no press
         assert_eq!(fullscreen_map_close_cue(false, true), None); // off-icon
     }
 
-    // ---- click-pan toggle (Main.cs:62798) --------------------------------
+    // ---- click-pan toggle (Main.cs:64512) --------------------------------
 
     #[test]
     fn g23_the_click_pan_toggles_only_on_the_right_press_edge() {
@@ -557,16 +557,16 @@ mod tests {
         assert_eq!(click_pan_toggle(true, false, true, false), None);
     }
 
-    // ---- NewText + SelectPlayer (Main.cs:64635/68066/68097) --------------
+    // ---- NewText + SelectPlayer (Main.cs:66454/68066/68097) --------------
 
     #[test]
     fn g23_the_new_text_tail_ticks_and_select_player_opens() {
-        assert_eq!(new_text_cue(), 12); // :64635/:64641
+        assert_eq!(new_text_cue(), 12); // :66454/:66460
         assert_eq!(select_player_cue(true), 10); // :68066 multiplayer
         assert_eq!(select_player_cue(false), 10); // :68097 single-player
     }
 
-    // ---- star-game hit pair (Main.cs:63168-63169) ------------------------
+    // ---- star-game hit pair (Main.cs:64884-64885) ------------------------
 
     #[test]
     fn g23_the_star_hit_case38_draws_slot_then_pitch() {

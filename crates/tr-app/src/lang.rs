@@ -10,8 +10,9 @@
 //! accessors mirror `Language.GetTextValue`, `Lang.menu[N]`
 //! (= `LegacyMenu.N`, `Lang.cs:481`) and `Lang.GetItemNameValue`.
 //!
-//! Sources are found under `TR_LOCALE`, the content dir's `../decompiled`
-//! sibling (the repo layout), or the working directory; without any of them
+//! Sources are found under `TR_LOCALE`, the repo root's `decompiled/`
+//! beside the content dir (`<repo>/assets/Content` → `<repo>/decompiled`),
+//! or the working directory; without any of them
 //! the manager keeps the English defaults baked into [`crate::itemdata`] and
 //! the hardcoded menu rows degrade to their keys (the vanilla
 //! `unknown_key_becomes_its_own_placeholder_text` behaviour).
@@ -25,15 +26,20 @@ use tr_core::localization::{CULTURES, GameCulture, LanguageManager, Substitution
 /// `Terraria.Localization.Content.<culture>[.<group>].json` in
 /// `Terraria.csproj` (`EmbeddedResource` declarations, `:133-219`), which
 /// `Assembly.GetManifestResourceNames()` preserves:
-/// `LanguageManager.GetLanguageFilesForCulture` (`LanguageManager.cs:85-89`)
-/// filters that list and `LoadFilesForCulture` (`:127-155`) loads it in order.
+/// `LanguageManager.GetLanguageFilesForCulture` (`LanguageManager.cs:87-91`)
+/// filters that list and `LoadFilesForCulture` (`:129-157`) loads it in order.
 ///
 /// The order is observable: `BuffDescription` spans TWO files per culture
-/// (`en-US.Game.json` + `en-US.Items.json`), so `category_grouped_keys` /
-/// `IndexedFromCategory` (`LanguageManager.cs:422`) maps index 0 to the
-/// Game-file rows for en-US (Items is declared first, `csproj:135`) but to the
-/// Items-file rows for the other nine 1.4.4 cultures (base is declared first,
-/// e.g. `de-DE.json` `csproj:133` before `de-DE.Items.json` `:152`). Registering
+/// (`<culture>.Game.json` + `<culture>.Items.json`), and
+/// `category_grouped_keys` / `IndexedFromCategory` (`LanguageManager.cs:434-442`)
+/// records each key on its FIRST load. Index 0 therefore maps to the
+/// Items-file rows (`WellFed_Expert`, ...) for the nine 1.4.4 cultures —
+/// en-US declares Items first (`csproj:135`), while the other eight declare
+/// base first (e.g. `de-DE.json` `csproj:133`) but still load Items (`:152-159`)
+/// before Game (`:187-195`) — and to the Game-file rows (`ObsidianSkin`, ...)
+/// for
+/// ja-JP/ko-KR/zh-Hant, which declare Game first (`csproj:199`/`:206`/`:213`)
+/// before Items (`:200`/`:207`/`:214`). Registering
 /// in `read_dir` order (or a blanket alphabetical sort — Game sorts before
 /// Items) diverges from the C# for at least one culture either way; the
 /// manifest rank below is the exact load order (S1-L-12c, re-pinned by
@@ -90,6 +96,15 @@ fn manager() -> &'static Mutex<LanguageManager> {
     MANAGER.get_or_init(|| Mutex::new(LanguageManager::new()))
 }
 
+/// The repo-root `decompiled/` directory for a `<repo>/assets/Content` content
+/// dir (`content_dir.parent().parent().join("decompiled")`; AUDIT-3 c0690).
+fn content_decompiled_root(content: &std::path::Path) -> Option<PathBuf> {
+    content
+        .parent()
+        .and_then(|parent| parent.parent())
+        .map(|root| root.join("decompiled"))
+}
+
 /// The directories that may hold the extracted `Terraria.Localization.Content`
 /// json resources, in probe order.
 fn source_dirs() -> Vec<PathBuf> {
@@ -97,10 +112,11 @@ fn source_dirs() -> Vec<PathBuf> {
     if let Some(dir) = crate::env::locale_dir() {
         out.push(dir);
     }
-    // The repo layout: `assets/Content` + `decompiled/` side by side.
+    // The repo layout: `<repo>/assets/Content`, with `decompiled/` at the
+    // repo root (the grandparent of the content dir, next to `assets/`).
     if let Some(content) = crate::assets::content_dir() {
-        if let Some(parent) = content.parent() {
-            out.push(parent.join("decompiled"));
+        if let Some(root) = content_decompiled_root(content) {
+            out.push(root);
         }
     }
     out.push(PathBuf::from("decompiled"));
@@ -121,7 +137,10 @@ pub(crate) fn test_lock() -> &'static Mutex<()> {
 
 /// Registers every shipped resource file and applies `culture`. Called once
 /// at startup (`main`), after the content dir is resolved; later calls reload
-/// `SetLanguage`-style (idempotent for the same culture).
+/// `SetLanguage`-style (idempotent for the same culture once sources exist).
+/// A re-init after an earlier empty scan registers the files and forces a
+/// reload even when the active culture is unchanged (`LanguageManager.cs:93-101`;
+/// AUDIT-3 c0691).
 pub fn init(culture: GameCulture) {
     let mut m = manager().lock().unwrap();
     if !m.sources().is_empty() {
@@ -173,10 +192,29 @@ pub fn init(culture: GameCulture) {
     } else {
         log::info!("localization: {loaded} resource files, culture {}", culture.name());
     }
-    m.set_language(culture);
+    apply_init_culture(&mut m, culture, loaded);
+}
+
+/// Applies the culture after [`init`]'s scan. When files were just registered
+/// the reload must be forced: an earlier empty scan already set the active
+/// culture, so `set_language` would no-op and leave the texts on their keys
+/// (`LanguageManager.cs:93-101`; AUDIT-3 c0691).
+fn apply_init_culture(m: &mut LanguageManager, culture: GameCulture, loaded: usize) {
+    if loaded == 0 {
+        m.set_language(culture);
+    } else {
+        m.reload_language(culture);
+    }
 }
 
 /// `LanguageManager.SetLanguage` (the language-menu click, `Main.cs:48520`).
+///
+/// Documented deviation (AUDIT-3 c0691): the C# also assigns
+/// `Thread.CurrentThread.CurrentCulture` / `CurrentUICulture` to the culture's
+/// `CultureInfo` (`LanguageManager.cs:95-98`). The port formats its numbers
+/// and durations with the invariant culture by design
+/// (`tr-core/src/localization/format.rs`), so there is no per-thread .NET
+/// culture side effect to mirror.
 pub fn set_language(culture: GameCulture) {
     manager().lock().unwrap().set_language(culture);
 }
@@ -707,7 +745,7 @@ mod s1_l12b_tests {
 
 #[cfg(test)]
 mod s1_l12c_tests {
-    use super::manifest_rank;
+    use super::*;
 
     #[test]
     fn resource_registration_follows_the_csharp_manifest_order() {
@@ -749,6 +787,38 @@ mod s1_l12c_tests {
             manifest_rank("Terraria.Localization.Content.xx-XX.json")
                 > manifest_rank("Terraria.Localization.Content.zh-Hant.Town.json")
         );
+    }
+
+    /// AUDIT-3 c0690: the repo layout puts `decompiled/` beside `assets/`,
+    /// not inside it: `<repo>/assets/Content` → `<repo>/decompiled`.
+    #[test]
+    fn source_dirs_probe_the_repo_root_decompiled() {
+        let content = std::path::Path::new("repo").join("assets").join("Content");
+        assert_eq!(
+            content_decompiled_root(&content),
+            Some(std::path::Path::new("repo").join("decompiled"))
+        );
+        assert_ne!(
+            content_decompiled_root(&content),
+            Some(std::path::Path::new("repo").join("assets").join("decompiled"))
+        );
+    }
+
+    /// AUDIT-3 c0691: an empty first scan sets the active culture; a later
+    /// init that registers sources must force a reload or the texts stay on
+    /// their keys (`set_language` no-ops for the same culture,
+    /// `LanguageManager.cs:93-101`).
+    #[test]
+    fn reinit_after_an_empty_scan_loads_the_new_sources() {
+        let mut m = LanguageManager::new();
+        m.set_language(GameCulture::English);
+        assert_eq!(m.get_text_value("A.K"), "A.K");
+        m.add_source(
+            "Terraria.Localization.Content.en-US.json",
+            r#"{"A":{"K":"late"}}"#,
+        );
+        apply_init_culture(&mut m, GameCulture::English, 1);
+        assert_eq!(m.get_text_value("A.K"), "late");
     }
 }
 
