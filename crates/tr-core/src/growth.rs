@@ -966,15 +966,16 @@ pub(crate) fn grow_vine_arm(world: &mut World, i: i32, j: i32, rng: &mut Unified
 
 /// `AnchorValid(tile, AnchorType.SolidTile)` (`WorldGen.cs:52378`) — the
 /// 444 arm's anchor probe: an `nactive` solid block that is not a solid-top,
-/// not `tileNoAttach` and a full block (the port has no `tileNoAttach`/
-/// `blockType()` tables for this path: the slope/half-brick test stands in
-/// for `blockType() == 0`).
+/// not `tileNoAttach` (`Main.tileNoAttach` -> [`crate::torch::no_attach_pub`])
+/// and a full block (the slope/half-brick test stands in for
+/// `blockType() == 0`).
 fn anchor_solid_tile(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
         t.active()
             && !t.inactive()
             && crate::tiledata::TILE_SOLID.has(t.kind)
             && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
+            && !crate::torch::no_attach_pub(t.kind)
             && !t.half_brick()
             && t.slope() == 0
     })
@@ -1477,6 +1478,9 @@ pub fn update_world_overground_tile_ts(
             return;
         }
     }
+    // `:72951`/`:72959`: the C# re-reads `Main.tile[i, j].type` live; the
+    // beach shell arm above may have written 81/324 on this cell (c3037).
+    let kind = world.tile(x, y).map(|t| t.kind).unwrap_or(kind);
     // `:72951-72958`: the sakura/willow sapling or its grown tile standing on
     // evil grass is killed (the TYPE-only below-gate — an actuated evil grass
     // still kills). C# does NOT return; a killed cell is inactive below.
@@ -1681,6 +1685,13 @@ pub fn update_world_overground_tile_ts(
                                     // hand write pinned frameX to 0 and drew
                                     // nothing (`A03-GR4-1`).
                                     let fx = (26 * rng.next_max(6)) as i16;
+                                    // `PlaceTile`'s prologue `Clear(Tile |
+                                    // TilePaint | Slope)` on the inactive target
+                                    // (`:60070-60073`): resets the stale slope/
+                                    // half-brick/frameY AND the block paint/Glow/
+                                    // Echo coating (`Tile.cs:744-790`,
+                                    // `:904-909`), then `case 81` sets frameX/
+                                    // active/type (`:60813-60817`).
                                     if let Some(t) = world.tile_mut(x, num3) {
                                         t.flags |= FLAG_ACTIVE;
                                         t.flags &= !FLAG_HALF_BRICK;
@@ -1688,11 +1699,17 @@ pub fn update_world_overground_tile_ts(
                                         t.frame_x = fx;
                                         t.frame_y = 0;
                                         t.set_slope(0);
+                                        t.set_paint(0);
+                                        t.flags &= !FLAG_FULLBRIGHT;
                                     }
+                                    world.set_invisible_block(x, num3, false);
                                     // `WorldGen.SquareTileFrame(i, num3)`
-                                    // (`:60858`) — the same 3×3 reframe seam
-                                    // the cactus writes use.
-                                    crate::edit::square_tile_frame_gen_legacy(world, x, num3);
+                                    // (`:60858`) — the 3×3 reframe runs on the
+                                    // active `genRand` (`Main.rand`, `:4349`),
+                                    // not the fresh-seed legacy stream.
+                                    crate::edit::square_tile_frame_default(
+                                        world, x, num3, rng,
+                                    );
                                 }
                             }
                         }
@@ -2767,27 +2784,67 @@ fn grow_shell_pile_outcome(
     if num8 >= num6 {
         return ShellPile::NotPlaced;
     }
-    // The coral on the deep water, the seashell otherwise (`:72111-72130`).
+    // The coral on the deep water, the seashell otherwise (`:72888-72947`).
     let coral = rng.next_max(2) == 0 && world.tile(i, k).is_some_and(|t| t.liquid >= 230);
-    let idx = world.index(i, k);
-    let t = &mut world.tiles[idx];
-    t.flags |= crate::tile::FLAG_ACTIVE;
     if coral {
-        // `PlaceTile(..., 81)` (`:60217`): `frameX = 26 ? Next(6)`, then the
-        // active/type write. The port set no frame (B3).
-        t.kind = 81;
-        t.frame_x = (26 * rng.next_max(6)) as i16;
-    } else {
-        // `PlaceTile(..., 324, ..., RollRandomSeaShellStyle())` → `Place1x1`
-        // (`:45210-45211`): `frameX = 22 ? Next(3)` and the rolled style goes in
-        // `frameY`, not `frameX` (B3).
-        let style = roll_sea_shell_style(rng);
-        t.kind = 324;
-        t.frame_x = (22 * rng.next_max(3)) as i16;
-        t.frame_y = (22 * style) as i16;
+        // `PlaceTile(i, k, 81, mute: true)`'s 81 gate (`:60038-60045`): the
+        // cell above must be inactive and the cell below an active flat,
+        // non-half-brick solid. The gate precedes `Next(6)` (`:60813-60814`).
+        let gate_ok = world.tile(i, k - 1).is_none_or(|t| !t.active())
+            && world.tile(i, k + 1).is_some_and(|t| {
+                t.active()
+                    && crate::tiledata::TILE_SOLID.has(t.kind)
+                    && !t.half_brick()
+                    && t.slope() == 0
+            });
+        if !gate_ok {
+            return ShellPile::NotPlaced;
+        }
+        // `:72919-72925` + `:60813-60817`: `frameX = 26 * Next(6)`, then the
+        // active/type write.
+        let frame_x = (26 * rng.next_max(6)) as i16;
+        let idx = world.index(i, k);
+        if let Some(t) = world.tile_mut(i, k) {
+            // `PlaceTile`'s prologue `Clear(Tile | TilePaint | Slope)` on the
+            // inactive target (`:60070-60073`), then `case 81`.
+            t.flags |= crate::tile::FLAG_ACTIVE;
+            t.flags &= !FLAG_HALF_BRICK;
+            t.kind = 81;
+            t.frame_x = frame_x;
+            t.frame_y = 0;
+            t.set_slope(0);
+        }
+        // `:72922-72924` — `CopyPaintAndCoating(other)` with `other` = the sand.
+        copy_paint_and_coating(world, idx, sand_idx);
+        return ShellPile::Placed;
     }
-    // `:72119`/`:72134` — `CopyPaintAndCoating(other)` with `other` = the sand
-    // cell the scan stopped on (both branches).
+    // `:72934` — `RollRandomSeaShellStyle()` is evaluated at the call site
+    // BEFORE `PlaceTile`, so its draws precede the 324 gate.
+    let style = roll_sea_shell_style(rng);
+    // `Place1x1(324)`'s gate (`:45642-45650`): `SolidTile2(x, y + 1) ||
+    // (tile2.nactive() && Main.tileTable[tile2.type])`. The gate precedes the
+    // `Next(3)` frame roll.
+    let gate_ok = crate::edit::solid_tile2(world, i, k + 1)
+        || world.tile(i, k + 1).is_some_and(|t| {
+            crate::tileobject::nactive(t) && crate::tileobject::is_tile_table(t.kind)
+        });
+    if !gate_ok {
+        return ShellPile::NotPlaced;
+    }
+    // `Place1x1` (`:45644-45650`): `frameX = 22 * Next(3)`, `frameY = 22 * style`.
+    let frame_x = (22 * rng.next_max(3)) as i16;
+    let idx = world.index(i, k);
+    if let Some(t) = world.tile_mut(i, k) {
+        // `PlaceTile`'s prologue `Clear(Tile | TilePaint | Slope)` on the
+        // inactive target (`:60070-60073`).
+        t.flags |= crate::tile::FLAG_ACTIVE;
+        t.flags &= !FLAG_HALF_BRICK;
+        t.kind = 324;
+        t.frame_x = frame_x;
+        t.frame_y = (22 * style) as i16;
+        t.set_slope(0);
+    }
+    // `:72935-72939` — `CopyPaintAndCoating(other)` with `other` = the sand.
     copy_paint_and_coating(world, idx, sand_idx);
     ShellPile::Placed
 }
@@ -4878,6 +4935,304 @@ pub(super) mod tests {
         assert!(
             !w2.tile(100, 99).is_some_and(|t| t.active() && t.kind == 485),
             "PlayerLOS blocks the 396 placement body"
+        );
+    }
+
+    /// c3035 — `AnchorValid(SolidTile)`'s `!Main.tileNoAttach[type]` clause
+    /// (`WorldGen.cs:52378`): 387 is `tileSolid` (`Main.cs:8658`) and
+    /// `tileNoAttach` (`Main.cs:8660`), so it is refused while plain stone
+    /// anchors.
+    #[test]
+    fn c3035_anchor_solid_tile_refuses_tile_no_attach() {
+        let mut w = World::new("t".into(), 200, 200);
+        put(&mut w, 100, 100, 1, 0);
+        put(&mut w, 101, 100, 387, 0);
+        assert!(anchor_solid_tile(&w, 100, 100), "plain solid stone anchors");
+        assert!(
+            !anchor_solid_tile(&w, 101, 100),
+            "tileNoAttach 387 is refused even though tileSolid"
+        );
+        w.tile_mut(100, 100).unwrap().set_slope(1);
+        assert!(
+            !anchor_solid_tile(&w, 100, 100),
+            "a sloped solid is not blockType 0"
+        );
+    }
+
+    /// c3037 — after the beach shell arm the kill/bamboo arms read the LIVE
+    /// `Main.tile[i, j].type` (`WorldGen.cs:72951`, `:72959`), not the type
+    /// cached before the arm: a stale 571 must not consume a `Next(5)` (and a
+    /// `PlaceBamboo` roll) once the shell has replaced the cell.
+    #[test]
+    fn c3037_shell_arm_stale_kind_does_not_feed_the_bamboo_arm() {
+        let build = |stale: u16| {
+            let mut w = world();
+            w.world_surface = 100.0;
+            put(&mut w, 5, 101, 53, 0); // the sand the scan stops on
+            // The pick cell is inactive with a stale kind and no liquid.
+            let i = w.index(5, 100);
+            w.tiles[i] = Tile {
+                kind: stale,
+                ..Default::default()
+            };
+            w
+        };
+        let seed = (0..200_000i32)
+            .find(|&seed| {
+                let mut probe = UnifiedRandom::new(seed);
+                probe.next_max(3000) == 0
+            })
+            .expect("a seed hits the 1/3000 shell-pile roll");
+        let mut stale = build(571);
+        let mut stale_rng = UnifiedRandom::new(seed);
+        update_world_overground_tile(&mut stale, 5, 100, true, false, 0.0, 0.0, &mut stale_rng);
+        let mut control = build(0);
+        let mut control_rng = UnifiedRandom::new(seed);
+        update_world_overground_tile(&mut control, 5, 100, true, false, 0.0, 0.0, &mut control_rng);
+        assert!(
+            stale
+                .tile(5, 100)
+                .is_some_and(|t| t.active() && matches!(t.kind, 81 | 324)),
+            "the shell arm placed on the pick cell"
+        );
+        assert_eq!(
+            stale_rng, control_rng,
+            "live type is 81/324 in both: no stale 571 Next(5)/PlaceBamboo draw"
+        );
+        assert!(
+            !stale.tile(5, 99).is_some_and(|t| t.active()),
+            "no bamboo stalk above the new shell"
+        );
+    }
+
+    /// c3038 — the sand arm's 81 placement reframes through the active
+    /// `genRand` (`WorldGen.cs:60858` -> `SquareTileFrame`, `:4349`) and
+    /// clears the block paint/Glow/Echo on the inactive target (`:60070-60073`
+    /// `Clear(Tile | TilePaint | Slope)`).
+    #[test]
+    fn c3038_sand_arm_81_resets_coating_and_reframes_on_genrand() {
+        let build = |with_plants: bool| {
+            let mut w = world();
+            w.world_surface = 250.0;
+            // Pick cell: active sand (Conversion.Sand) at (100, 200).
+            put(&mut w, 100, 200, 53, 0);
+            // Target (100, 199): inactive, stale paint + Glow + Echo, deep
+            // water for the 5-cell full-water gate (the placement clears the
+            // coating, the water stays).
+            let ti = w.index(100, 199);
+            w.tiles[ti] = Tile {
+                kind: 0,
+                ..Default::default()
+            };
+            w.tiles[ti].set_paint(7);
+            w.tiles[ti].flags |= FLAG_FULLBRIGHT;
+            w.tiles[ti].liquid = 255;
+            w.set_invisible_block(100, 199, true);
+            for y in 195..=199 {
+                w.tiles[w.index(100, y)].liquid = 255;
+            }
+            // Shared 549 support column at x = 101; only the two 549 cells
+            // differ between the hit and control fixtures.
+            for y in 196..=199 {
+                w.tiles[w.index(101, y)].liquid = 255;
+            }
+            put(&mut w, 101, 200, 53, 0);
+            if with_plants {
+                // Two stacked 549s in the reframe 3×3: (101, 198) hits the
+                // below-same arm Next(7,13) and (101, 199) the above-same arm
+                // Next(1,8) (`WorldGen.cs:59193`, `:59204`).
+                for y in 198..=199 {
+                    let i = w.index(101, y);
+                    w.tiles[i] = Tile {
+                        kind: 549,
+                        ..Default::default()
+                    };
+                    w.tiles[i].flags |= FLAG_ACTIVE;
+                }
+                for y in 196..=199 {
+                    w.tiles[w.index(101, y)].liquid = 255;
+                }
+            }
+            w
+        };
+        // The dispatcher draws before the sand arm: dye Next(3000), then the
+        // arm's Next(25), Next(20), Next(500) and Next(6). Pick a seed with
+        // Next(3000)!=0, Next(25)!=0 and Next(500)==0.
+        let mut seed = None;
+        for s in 0..200_000i32 {
+            let mut probe = UnifiedRandom::new(s);
+            if probe.next_max(3000) == 0 {
+                continue;
+            }
+            if probe.next_max(25) == 0 {
+                continue;
+            }
+            let _ = probe.next_max(20);
+            if probe.next_max(500) == 0 {
+                seed = Some(s);
+                break;
+            }
+        }
+        let seed = seed.expect("a seed hits the 1/500 coral roll after Next(3000)/Next(25)");
+        let mut hit = build(true);
+        let mut hit_rng = UnifiedRandom::new(seed);
+        update_world_overground_tile(&mut hit, 100, 200, true, false, 0.0, 0.0, &mut hit_rng);
+        assert!(
+            hit.tile(100, 199).is_some_and(|t| t.active() && t.kind == 81),
+            "the sand arm placed the coral at y-1"
+        );
+        let coral = hit.tile(100, 199).copied().unwrap();
+        assert_eq!(coral.paint(), 0, "Clear(TilePaint) resets the block paint");
+        assert!(
+            !coral.fullbright_block(),
+            "Clear(TilePaint) resets the Glow bit"
+        );
+        assert!(
+            !hit.invisible_block(100, 199),
+            "Clear(TilePaint) resets the Echo bit"
+        );
+        // The control strips the 549 neighbours: its stream differs from the
+        // hit only by the two CheckUnderwaterPlant re-rolls.
+        let mut control = build(false);
+        let mut control_rng = UnifiedRandom::new(seed);
+        update_world_overground_tile(
+            &mut control,
+            100,
+            200,
+            true,
+            false,
+            0.0,
+            0.0,
+            &mut control_rng,
+        );
+        assert!(
+            control
+                .tile(100, 199)
+                .is_some_and(|t| t.active() && t.kind == 81),
+            "the control also places the coral"
+        );
+        let mut twin = control_rng;
+        let _ = twin.next_range(7, 13);
+        let _ = twin.next_range(1, 8);
+        assert_eq!(
+            hit_rng, twin,
+            "SquareTileFrame's 549 re-rolls drew the caller's genRand"
+        );
+        let below_fx = hit.tile(101, 198).map(|t| t.frame_x).unwrap_or(0);
+        let above_fx = hit.tile(101, 199).map(|t| t.frame_x).unwrap_or(0);
+        assert!(
+            (7..=12).contains(&(below_fx / 18)),
+            "the 549's below-same re-roll Next(7,13) landed (got {below_fx})"
+        );
+        assert!(
+            (1..=7).contains(&(above_fx / 18)),
+            "the 549's above-same re-roll Next(1,8) landed (got {above_fx})"
+        );
+    }
+
+    /// c3041 — the shell-pile writes repeat `PlaceTile(81)`'s support gate
+    /// (`WorldGen.cs:60038-60045`) and `Place1x1(324)`'s `SolidTile2`/table
+    /// gate (`:45642-45650`); `Next(6)`/`Next(3)` are drawn only after the
+    /// gate, while `RollRandomSeaShellStyle()` still draws at the call site
+    /// before the 324 gate (`:72919-72934`).
+    #[test]
+    fn c3041_shell_pile_gates_refuse_and_keep_the_csharp_rng_order() {
+        // (a) coral 81: an occupied cell above refuses the write.
+        let coral_world = |above_active: bool, liquid: u8| {
+            let mut w = world();
+            w.world_surface = 100.0;
+            put(&mut w, 5, 101, 53, 0);
+            let ti = w.index(5, 100);
+            w.tiles[ti].liquid = liquid;
+            if above_active {
+                put(&mut w, 5, 99, 1, 0);
+            }
+            w
+        };
+        // A seed whose draws land on the coral branch:
+        // Next(3000)==0, Next(2,5), Next(8,11), Next(2)==0.
+        let coral_seed = (0..300_000i32)
+            .find(|&seed| {
+                let mut probe = UnifiedRandom::new(seed);
+                probe.next_max(3000) == 0
+                    && {
+                        let _ = probe.next_range(2, 5);
+                        let _ = probe.next_range(8, 11);
+                        probe.next_max(2) == 0
+                    }
+            })
+            .expect("a seed takes the coral branch");
+        let mut blocked = coral_world(true, 255);
+        let mut rng = UnifiedRandom::new(coral_seed);
+        assert!(!grow_shell_pile(
+            &mut blocked,
+            5,
+            100,
+            0.0,
+            0.0,
+            false,
+            &mut rng
+        ));
+        assert!(
+            !blocked.tile(5, 100).is_some_and(|t| t.active()),
+            "an active cell above refuses the 81 placement"
+        );
+        let mut twin = UnifiedRandom::new(coral_seed);
+        let _ = twin.next_max(3000);
+        let _ = twin.next_range(2, 5);
+        let _ = twin.next_range(8, 11);
+        let _ = twin.next_max(2);
+        assert_eq!(
+            rng, twin,
+            "the refused 81 gate draws no Next(6) (coral Next(2) consumed)"
+        );
+        // The same seed with the cell above free places the coral.
+        let mut open = coral_world(false, 255);
+        let mut rng2 = UnifiedRandom::new(coral_seed);
+        assert!(grow_shell_pile(
+            &mut open,
+            5,
+            100,
+            0.0,
+            0.0,
+            false,
+            &mut rng2
+        ));
+        assert!(
+            open.tile(5, 100)
+                .is_some_and(|t| t.active() && t.kind == 81),
+            "the open coral gate places 81"
+        );
+
+        // (b) 324: a bottom-sloped sand (slope 3) passes
+        // SolidTileAllowBottomSlope (`!topSlope`, `:70928-70950`) but fails
+        // SolidTile2's `slope() == 0` (`:71261`); the style roll still draws
+        // before the gate and the refused gate draws no Next(3).
+        let mut sloped = world();
+        sloped.world_surface = 100.0;
+        put(&mut sloped, 5, 101, 53, 0);
+        sloped.tile_mut(5, 101).unwrap().set_slope(3);
+        let seed = (0..100_000i32)
+            .find(|&seed| {
+                let mut probe = UnifiedRandom::new(seed);
+                probe.next_max(3000) == 0
+            })
+            .expect("a seed hits the 1/3000 shell-pile roll");
+        let mut rng3 = UnifiedRandom::new(seed);
+        assert!(
+            !grow_shell_pile(&mut sloped, 5, 100, 0.0, 0.0, false, &mut rng3),
+            "the sloped sand fails the 324 SolidTile2 gate"
+        );
+        assert!(!sloped.tile(5, 100).is_some_and(|t| t.active()));
+        let mut twin3 = UnifiedRandom::new(seed);
+        let _ = twin3.next_max(3000);
+        let _ = twin3.next_range(2, 5);
+        let _ = twin3.next_range(8, 11);
+        let _ = twin3.next_max(2);
+        let _ = roll_sea_shell_style(&mut twin3);
+        assert_eq!(
+            rng3, twin3,
+            "the 324 style roll precedes the gate; Next(3) follows it"
         );
     }
 }
