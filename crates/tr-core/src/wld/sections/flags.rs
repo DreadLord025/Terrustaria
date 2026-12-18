@@ -15,10 +15,10 @@ use crate::binio::Writer;
 use crate::wld::Reader;
 use crate::world::World;
 
-/// `BannerSystem.MaxBannerTypes` (`BannerSystem.cs:1453`): both banner arrays
+/// `BannerSystem.MaxBannerTypes` (`BannerSystem.cs:124`): both banner arrays
 /// are this long, so the section carries two `i16 293` counts.
 const MAX_BANNER_TYPES: i16 = 293;
-/// `TreeTopsInfo.AreaId.Count` (`TreeTopsInfo.cs:22-45`): the tree-top
+/// `TreeTopsInfo.AreaId.Count` (`TreeTopsInfo.cs:9-38`): the tree-top
 /// variations array length.
 const TREE_TOP_VARIATIONS: i32 = 13;
 
@@ -33,7 +33,7 @@ pub fn implemented() -> bool {
 pub fn write(w: &mut Writer, world: &World) {
     write_world_flavour(w, world);
     write_times(w, world);
-    // WorldFile.cs:1252-1269: the moon type, tree/cave backgrounds, the
+    // WorldFile.cs:1269-1286: the moon type, tree/cave backgrounds, the
     // ice/jungle/hell back styles. W4-g71 wiring: the tree/cave arrays and the
     // ice/jungle/hell back styles are owned now (the wired tail rolls them).
     // The g70 treeStyle×forest_bg_styles conflation is corrected here per the
@@ -41,22 +41,22 @@ pub fn write(w: &mut Writer, world: &World) {
     // `tree_style: [i32; 4]`; `forest_bg_styles` keeps ONLY the setBG seats.
     w.u8(world.moon_type);
     for x in world.tree_x {
-        w.i32(x); // treeX (`:1253-1255`)
+        w.i32(x); // treeX (`:1270-1272`)
     }
     for s in world.tree_style {
-        w.i32(s); // treeStyle (`:1256-1259`)
+        w.i32(s); // treeStyle (`:1273-1276`)
     }
     for &x in &world.cave_back_x[..3] {
-        // caveBackX (:1260-1262, W4-g72) — [3] is never persisted
+        // caveBackX (:1277-1279, W4-g72) — [3] is never persisted
         w.i32(x);
     }
     for s in world.cave_back_style {
-        w.i32(s); // caveBackStyle (`:1263-1266`)
+        w.i32(s); // caveBackStyle (`:1280-1283`)
     }
-    w.i32(world.ice_back_style as i32); // iceBackStyle (`:1267`)
-    w.i32(world.jungle_back_style as i32); // jungleBackStyle (`:1268`)
-    w.i32(world.hell_back_style as i32); // hellBackStyle (`:1269`)
-    // WorldFile.cs:1270-1281: spawn, layer heights, the time snapshot, the
+    w.i32(world.ice_back_style as i32); // iceBackStyle (`:1284`)
+    w.i32(world.jungle_back_style as i32); // jungleBackStyle (`:1285`)
+    w.i32(world.hell_back_style as i32); // hellBackStyle (`:1286`)
+    // WorldFile.cs:1287-1298: spawn, layer heights, the time snapshot, the
     // moon phase, the blood moon/eclipse, the dungeon anchor. W4-f45 claims
     // the dungeon anchor + the evil flavour (the generator stamps them).
     w.i32(world.spawn_x);
@@ -71,34 +71,34 @@ pub fn write(w: &mut Writer, world: &World) {
     // W4-c31 / W4-f45: the dungeon entrance anchor is live state. Keep ONE
     // row per C# field — the pre-merge placeholder rows were retired (the
     // duplicate live rows would double-book the flags block).
-    w.i32(world.dungeon_x); // dungeonX (`Main.cs:1115`, W4-c31)
+    w.i32(world.dungeon_x); // dungeonX (`Main.cs:1214`, W4-c31)
     w.i32(world.dungeon_y); // dungeonY
-    w.boolean(world.crimson); // WorldGen.crimson (`WorldFile.cs:1281`) — W4-g69
+    w.boolean(world.crimson); // WorldGen.crimson (`WorldFile.cs:1298`) — W4-g69
     write_downed_flags(w, world);
-    // WorldFile.cs:1299-1305: the orbs, the meteor, the altar count, the
+    // WorldFile.cs:1317-1322: the orbs, the meteor, the altar count, the
     // hardmode switch and the post-plantera party.
     w.boolean(world.shadow_orb_smashed);
     w.boolean(world.spawn_meteor);
     w.u8(world.shadow_orb_count as u8); // C# truncates to a byte
     w.i32(world.altars_smashed);
     w.boolean(world.hard_mode);
-    w.boolean(world.after_party_of_doom); // afterPartyOfDoom (W4-f45, `:1305`)
-                      // WorldFile.cs:1306-1312: the invasion block.
+    w.boolean(world.after_party_of_doom); // afterPartyOfDoom (W4-f45, `:1322`)
+                      // WorldFile.cs:1323-1328: the invasion block.
     w.i32(world.invasion_delay);
     w.i32(world.invasion_size);
     w.i32(world.invasion_type);
     w.f64(world.invasion_x);
     w.f64(world.slime_rain_time);
     w.u8(world.sundial_cooldown);
-    // WorldFile.cs:1312-1314: the rain snapshot. `SetTempToOngoing:1057-1059`
+    // WorldFile.cs:1329-1331: the rain snapshot. `SetTempToOngoing:1073-1075`
     // copies `Main.raining`/`rainTime`/`maxRaining` into the three temps before
     // the write (the port syncs them from `App.rain`, S1-J-7), and
-    // `SetOngoingToTemps:159-162` restores them on load — `Main.cloudAlpha`
+    // `SetOngoingToTemps:160-162` restores them on load — `Main.cloudAlpha`
     // comes back as `maxRaining`.
     w.boolean(world.raining); // _tempRaining
     w.i32(world.rain_time); // _tempRainTime
     w.f32(world.max_raining); // _tempMaxRain
-    // WorldFile.cs:1315-1317: the hardmode ore tiers — `World.ore_tiers`
+    // WorldFile.cs:1332-1334: the hardmode ore tiers — `World.ore_tiers`
     // owns them (M5-HARDFORCE-ores / M5-ORES-1); the eight background styles
     // follow. W4-g71 wiring: all eight `setBG` 0..7 styles ride their byte slots
     // (0 treeBG1, 1 corrupt, 2 jungle, 3 snow, 4 hallow, 5 crimson, 6 desert,
@@ -114,13 +114,13 @@ pub fn write(w: &mut Writer, world: &World) {
     w.u8(world.crimson_bg_style); // setBG(5) crimsonBG
     w.u8(world.desert_bg_style); // setBG(6) desertBG
     w.u8(world.ocean_bg_style); // setBG(7) oceanBG
-    // WorldFile.cs:1326-1332: clouds and wind — W4-f45 claims the cloud pair
+    // WorldFile.cs:1343-1345: clouds and wind — W4-f45 claims the cloud pair
     // (the g69 CloudField lane's consumers) beside the wind target
     // (`App.wind.speed_target` snapshots into `World.wind_speed_target`).
-    w.i32(world.cloud_bg_active); // cloudBGActive (`:1326`)
-    w.i16(world.num_clouds as i16); // numClouds (`:1327`, the C# short cast)
+    w.i32(world.cloud_bg_active); // cloudBGActive (`:1343`)
+    w.i16(world.num_clouds as i16); // numClouds (`:1344`, the C# short cast)
     w.f32(world.wind_speed_target); // windSpeedTarget (W4-f45)
-    // WorldFile.cs:1329-1338: today's fisherman list — W4-f45 claims the name
+    // WorldFile.cs:1346-1355: today's fisherman list — W4-f45 claims the name
     // list (`Main.anglerWhoFinishedToday`); the port's single player collapses
     // its MEANING to the bool `angler_quest_turned_in`, but the file carries
     // the real names. Then the saved-NPC flags and the quest index.
@@ -135,7 +135,7 @@ pub fn write(w: &mut Writer, world: &World) {
     w.boolean(world.saved_golfer); // savedGolfer
     w.i32(world.invasion_size_start);
     w.i32(world.cultist_delay); // _tempCultistDelay (W4-f45; App.world_events snapshots it)
-    // WorldFile.cs:1341: `BannerSystem.Save` — `App.banners` densifies both
+    // WorldFile.cs:1358: `BannerSystem.Save` — `App.banners` densifies both
     // arrays into `World.banner_kill_counts` (i32) and `World.banner_claimable`
     // (u16) at save (`BannerSystem.cs:172-186`).
     w.i16(MAX_BANNER_TYPES);
@@ -146,19 +146,19 @@ pub fn write(w: &mut Writer, world: &World) {
     for i in 0..MAX_BANNER_TYPES as usize {
         w.u16(world.banner_claimable.get(i).copied().unwrap_or(0)); // claimableBanners
     }
-    // WorldFile.cs:1342-1362: the dial fast-forward, the event bosses and
+    // WorldFile.cs:1359-1377: the dial fast-forward, the event bosses and
     // the lunar towers. `downedMartians`, the cultist/Moon Lord kills, the
     // four tower downeds/actives and the apocalypse phase are World-owned.
     // S1-D-3 W-9: `downedFishron` is World-owned now (the case-370 death
     // flag); W4-c39 exec: the five seasonal bosses are World-owned too
-    // (the `NPC.cs:79210-79238` death arms, research/114 §0.2).
+    // (the `NPC.cs:80162-80196` death arms, research/114 §0.2).
     w.boolean(world.fast_forward_to_dawn);
     w.boolean(world.downed_fishron); // downedFishron
     w.boolean(world.downed_martians);
     w.boolean(world.downed_ancient_cultist); // downedAncientCultist
     w.boolean(world.downed_moon_lord); // downedMoonlord
     // W4-f45: the five seasonal bosses — the moon-event-gated kills
-    // (`NPC.cs:79210-79239`); the death arms raise them in world_sim/npcs.rs.
+    // (`NPC.cs:80162-80196`); the death arms raise them in world_sim/npcs.rs.
     w.boolean(world.downed_halloween_king); // downedHalloweenKing
     w.boolean(world.downed_halloween_tree); // downedHalloweenTree
     w.boolean(world.downed_christmas_ice_queen); // downedChristmasIceQueen
@@ -173,9 +173,9 @@ pub fn write(w: &mut Writer, world: &World) {
     w.boolean(world.tower_active_nebula); // TowerActiveNebula
     w.boolean(world.tower_active_stardust); // TowerActiveStardust
     w.boolean(world.lunar_apocalypse_is_up); // LunarApocalypseIsUp
-    // WorldFile.cs:1363-1368: the party snapshot — W4-f45 claims it: the
+    // WorldFile.cs:1378-1385: the party snapshot — W4-f45 claims it: the
     // birthday party state (`App.world_events`) snapshots into the World
-    // fields at save (`SetTempToOngoing:1048-1052`). The celebrant list
+    // fields at save (`SetTempToOngoing:1064-1068`). The celebrant list
     // carries the C#'s stable `Main.npc` slots (the port's live list indexes
     // the compacted vec — the recorded `world_events.rs` deviation).
     w.boolean(world.party_manual); // _tempPartyManual
@@ -185,15 +185,15 @@ pub fn write(w: &mut Writer, world: &World) {
     for &slot in &world.party_celebrants {
         w.i32(slot);
     }
-              // WorldFile.cs:1369-1372: the sandstorm snapshot. `SetTempToOngoing:1053-1056`
+              // WorldFile.cs:1386-1389: the sandstorm snapshot. `SetTempToOngoing:1069-1072`
               // copies `Sandstorm.Happening`/`TimeLeft`/`Severity`/`IntendedSeverity`
-              // in before the write and `SetOngoingToTemps:169-172` restores them.
+              // in before the write and `SetOngoingToTemps:170-173` restores them.
     w.boolean(world.sandstorm_happening); // _tempSandstormHappening
     w.i32(world.sandstorm_time_left); // _tempSandstormTimeLeft
     w.f32(world.sandstorm_severity); // _tempSandstormSeverity
     w.f32(world.sandstorm_intended_severity); // _tempSandstormIntendedSeverity
-    // WorldFile.cs:1373-1375: `NPC.savedBartender` + `DD2Event.Save`'s three
-    // tier flags (`DD2Event.cs:151-156`). The tiers are `World::dd2_downed_t*`
+    // WorldFile.cs:1390-1391: `NPC.savedBartender` + `DD2Event.Save`'s three
+    // tier flags (`DD2Event.cs:152-157`). The tiers are `World::dd2_downed_t*`
     // (S1-E-12c: the victory latches persist); W4-f45 claims `savedBartender`
     // (the rescue path is unported, the file round-trips the latch);
     // `dd2_latches` is the wave-boss death latches (never saved by the C#
@@ -202,7 +202,7 @@ pub fn write(w: &mut Writer, world: &World) {
     w.boolean(world.dd2_downed_t1); // DownedInvasionT1
     w.boolean(world.dd2_downed_t2); // DownedInvasionT2
     w.boolean(world.dd2_downed_t3); // DownedInvasionT3
-                      // WorldFile.cs:1376-1379: the remaining background styles and the
+                      // WorldFile.cs:1392-1397: the remaining background styles and the
                       // combat book. W4-g71 wiring: `setBG(8) mushroomBG`, `setBG(9)
                       // underworldBG` and `setBG(10..12) treeBG2..4` are port-owned now.
     w.u8(world.mushroom_bg_style); // mushroomBG
@@ -211,24 +211,24 @@ pub fn write(w: &mut Writer, world: &World) {
     w.u8(world.forest_bg_styles[2]); // treeBG3
     w.u8(world.forest_bg_styles[3]); // treeBG4
     w.boolean(world.combat_book_was_used); // combatBookWasUsed
-    // WorldFile.cs:1380-1384: the lantern night snapshot — W4-f45 claims it
+    // WorldFile.cs:1398-1401: the lantern night snapshot — W4-f45 claims it
     // (`App.world_events` snapshots into the World fields at save,
-    // `SetTempToOngoing:1060-1063`).
+    // `SetTempToOngoing:1076-1079`).
     w.i32(world.lantern_night_cooldown); // _tempLanternNightCooldown
     w.boolean(world.lantern_night_genuine); // _tempLanternNightGenuine
     w.boolean(world.lantern_night_manual); // _tempLanternNightManual
     w.boolean(world.lantern_night_next_night_is_genuine); // _tempLanternNightNextNightIsGenuine
-    // WorldFile.cs:1385: `WorldGen.TreeTops.Save` (`TreeTopsInfo.cs:47-54`) —
+    // WorldFile.cs:1402: `WorldGen.TreeTops.Save` (`TreeTopsInfo.cs:42-49`) —
     // the 13 `_variations` `i32` entries. `World.tree_tops` owns the values
     // (it was added by the R-L7-2 network tail; D5-4 now persists it).
     w.i32(TREE_TOP_VARIATIONS);
     for &variation in &world.tree_tops {
         w.i32(i32::from(variation)); // _variations
     }
-    // WorldFile.cs:1386-1391: the forced seasonal events, the four
-    // pre-hardmode ore tiers (`World.ore_tiers`, `:1388-1391`) and the pets
+    // WorldFile.cs:1403-1408: the forced seasonal events, the four
+    // pre-hardmode ore tiers (`World.ore_tiers`, `:1405-1408`) and the pets
     // (unowned). W4-f39: the `*ForToday` pair is World-owned (the moon-event
-    // temporary season, `Main.cs:10901-10937`); the C# saves it, so a `.wld`
+    // temporary season, `Main.cs:11204-11240`); the C# saves it, so a `.wld`
     // round trip keeps it.
     w.boolean(world.force_halloween_for_today); // forceHalloweenForToday
     w.boolean(world.force_xmas_for_today); // forceXMasForToday
@@ -236,19 +236,19 @@ pub fn write(w: &mut Writer, world: &World) {
     w.i32(world.ore_tiers.iron); // Iron
     w.i32(world.ore_tiers.silver); // Silver
     w.i32(world.ore_tiers.gold); // Gold
-    w.boolean(world.bought_cat); // boughtCat (W4-g87 + W4-f45, `:1392`; the f43 license lane)
-    w.boolean(world.bought_dog); // boughtDog (W4-g87 + W4-f45, `:1393`)
-    w.boolean(world.bought_bunny); // boughtBunny (W4-g87 + W4-f45, `:1394`)
-    // WorldFile.cs:1395-1397: the three post-1.4 bosses; all owned since
-    // W4-d125 (the Empress's case-636 death flag, `NPC.cs:79351-79353`).
+    w.boolean(world.bought_cat); // boughtCat (W4-g87 + W4-f45, `:1409`; the f43 license lane)
+    w.boolean(world.bought_dog); // boughtDog (W4-g87 + W4-f45, `:1410`)
+    w.boolean(world.bought_bunny); // boughtBunny (W4-g87 + W4-f45, `:1411`)
+    // WorldFile.cs:1412-1414: the three post-1.4 bosses; all owned since
+    // W4-d125 (the Empress's case-636 death flag, `NPC.cs:80308-80310`).
     // W4-f45 claims `downedEmpressOfLight` too (the HallowBoss kind is
     // unported, so the file round-trips the latch).
     w.boolean(world.downed_empress_of_light); // downedEmpressOfLight
     w.boolean(world.downed_queen_slime); // downedQueenSlime
     w.boolean(world.downed_deerclops);
-    // WorldFile.cs:1398-1415: the unlocked town-NPC spawns — set on the NPC's
-    // arrival (`WorldGen.cs:5577-5604`), read at the spawn gates
-    // (`Main.cs:65785-65799` party girl, `:65949-65952` princess). All are
+    // WorldFile.cs:1415-1432: the unlocked town-NPC spawns — set on the NPC's
+    // arrival (`WorldGen.cs:5486-5517`), read at the spawn gates
+    // (`Main.cs:67632-67635` party girl, `:67790-67793` princess). All are
     // owned now (W4-f43b/W4-f45); the merge union had stacked four timeline
     // halves here, writing 22 extra bytes — this is the C# order, once each.
     w.boolean(world.unlocked_slime_blue_spawn); // unlockedSlimeBlueSpawn
@@ -260,60 +260,60 @@ pub fn write(w: &mut Writer, world: &World) {
     w.boolean(world.unlocked_arms_dealer_spawn); // unlockedArmsDealerSpawn
     w.boolean(world.unlocked_nurse_spawn); // unlockedNurseSpawn
     w.boolean(world.unlocked_princess); // unlockedPrincessSpawn
-    w.boolean(world.combat_book_volume_two_was_used); // combatBookVolumeTwoWasUsed (`:1407`)
-    w.boolean(world.peddlers_satchel_was_used); // peddlersSatchelWasUsed (`:1408`)
-    w.boolean(world.unlocked_slime_green_spawn); // unlockedSlimeGreenSpawn (`:1409`)
-    w.boolean(world.unlocked_slime_old_spawn); // unlockedSlimeOldSpawn (`:1410`)
-    w.boolean(world.unlocked_slime_purple_spawn); // unlockedSlimePurpleSpawn (`:1411`)
-    w.boolean(world.unlocked_slime_rainbow_spawn); // unlockedSlimeRainbowSpawn (`:1412`)
-    w.boolean(world.unlocked_slime_red_spawn); // unlockedSlimeRedSpawn (`:1413`)
-    w.boolean(world.unlocked_slime_yellow_spawn); // unlockedSlimeYellowSpawn (`:1414`)
-    w.boolean(world.unlocked_slime_copper_spawn); // unlockedSlimeCopperSpawn (`:1415`)
-    // WorldFile.cs:1416-1423: the moondial, the forced seasons and the secret
+    w.boolean(world.combat_book_volume_two_was_used); // combatBookVolumeTwoWasUsed (`:1424`)
+    w.boolean(world.peddlers_satchel_was_used); // peddlersSatchelWasUsed (`:1425`)
+    w.boolean(world.unlocked_slime_green_spawn); // unlockedSlimeGreenSpawn (`:1426`)
+    w.boolean(world.unlocked_slime_old_spawn); // unlockedSlimeOldSpawn (`:1427`)
+    w.boolean(world.unlocked_slime_purple_spawn); // unlockedSlimePurpleSpawn (`:1428`)
+    w.boolean(world.unlocked_slime_rainbow_spawn); // unlockedSlimeRainbowSpawn (`:1429`)
+    w.boolean(world.unlocked_slime_red_spawn); // unlockedSlimeRedSpawn (`:1430`)
+    w.boolean(world.unlocked_slime_yellow_spawn); // unlockedSlimeYellowSpawn (`:1431`)
+    w.boolean(world.unlocked_slime_copper_spawn); // unlockedSlimeCopperSpawn (`:1432`)
+    // WorldFile.cs:1433-1440: the moondial, the forced seasons and the secret
     // seeds — W4-f45 claims the eight `Main.*` seed bytes: they are the
     // `InitializeSecretSeeds` mirrors of `World.micro_seeds` (`WorldGen.cs:
-    // 553-587`), the same bits the `.trwld` v12 tail carries (`save.rs:388-390`).
-    // W4-f45 also claims the two starfall counters (`:1422-1423`).
+    // 536-574`), the same bits the `.trwld` v12 tail carries (`save.rs:388-390`).
+    // W4-f45 also claims the two starfall counters (`:1439-1440`).
     w.boolean(world.fast_forward_to_dusk);
     w.u8(world.moondial_cooldown);
-    w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::ENDLESS_HALLOWEEN)); // forceHalloweenForever (`WorldGen.cs:571-574`)
-    w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS)); // forceXMasForever (`:575-578`)
-    w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::VAMPIRISM)); // vampireSeed (`:555-558`)
-    w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::WORLD_IS_INFECTED)); // infectedSeed (`:559-562`)
-    w.i32(world.meteor_shower_count); // _tempMeteorShowerCount (W4-f45, `:1422`)
-    w.i32(world.coin_rain); // _tempCoinRain (W4-f45, `:1423`)
-              // WorldFile.cs:1424-1426: team-based spawns plus the extra spawn point
+    w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::ENDLESS_HALLOWEEN)); // forceHalloweenForever (`WorldGen.cs:554-557`)
+    w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS)); // forceXMasForever (`:558-561`)
+    w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::VAMPIRISM)); // vampireSeed (`:538-541`)
+    w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::WORLD_IS_INFECTED)); // infectedSeed (`:542-545`)
+    w.i32(world.meteor_shower_count); // _tempMeteorShowerCount (W4-f45, `:1439`)
+    w.i32(world.coin_rain); // _tempCoinRain (W4-f45, `:1440`)
+              // WorldFile.cs:1441-1442: team-based spawns plus the extra spawn point
               // list (`ExtraSpawnPointManager.Write`) — W4-f45 claims the list (the
               // c46 respawn lane); the seed byte is the micro-seed mirror.
-    w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS)); // teamBasedSpawnsSeed (`:563-566`)
-    // `ExtraSpawnPointManager.Write` (`ExtraSpawnPointManager.cs:448-456`): a
+    w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS)); // teamBasedSpawnsSeed (`:546-549`)
+    // `ExtraSpawnPointManager.Write` (`ExtraSpawnPointManager.cs:449-457`): a
     // count byte then that many (i16 X, i16 Y) pairs (W4-f45, the c46 lane).
-    w.u8(world.extra_spawn_points.len() as u8); // extraSpawnPoints.Length (`:1425`)
+    w.u8(world.extra_spawn_points.len() as u8); // extraSpawnPoints.Length (`:1442`)
     for &(x, y) in &world.extra_spawn_points {
         w.i16(x);
         w.i16(y);
     }
-             // WorldFile.cs:1427-1429: the remaining secret seeds.
-    w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS)); // dualDungeonsSeed (`:567-570`)
-    w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::MORE_LIGHTNING)); // moreLightningSeed (`:579-582`)
-    w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::NO_LIGHTNING)); // noLightningSeed (`:583-586`)
+             // WorldFile.cs:1443-1445: the remaining secret seeds.
+    w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS)); // dualDungeonsSeed (`:550-553`)
+    w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::MORE_LIGHTNING)); // moreLightningSeed (`:562-565`)
+    w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::NO_LIGHTNING)); // noLightningSeed (`:566-569`)
     // `WorldFile.cs:1446`: `writer.Write(Main.noSpidersSeed)` — SaveWorldFlags
     // writes the current 329 format unconditionally (the read side gates it
     // on `version >= 328`, `:2537`). `World::no_spiders_seed` is that mirror.
     w.boolean(world.no_spiders_seed);
-    // WorldFile.cs:1429: `WorldGen.Manifest.Serialize()` (`WorldManifest.cs:
-    // 31-50`) as a .NET string. A port-generated world has no manifest (empty
+    // WorldFile.cs:1447: `WorldGen.Manifest.Serialize()` (`WorldManifest.cs:
+    // 50-53`) as a .NET string. A port-generated world has no manifest (empty
     // string, the fresh-world arm); a retail `.wld`'s JSON survives the
     // import/re-save via `World.manifest_json` (D5-6).
     // Documented deviation (a20-109): C# always serializes the JSON object
     // (empty manifest -> `{"GenPassResults":[],"Version":null,"GitSHA":null,
-    // "FinalHash":null}`, `WorldManifest.cs:51-54`); emitting that here for an
+    // "FinalHash":null}`, `WorldManifest.cs:11-32,50-53`); emitting that here for an
     // empty `manifest_json` would change the v329 flags byte tables and the
     // `save -> load -> save` byte-stability witnesses in `wld/mod.rs`.
     w.cs_string(&world.manifest_json);
 }
 
-/// WorldFile.cs:1240-1249: the game mode and the nine world-flavour bools
+/// WorldFile.cs:1257-1266: the game mode and the nine world-flavour bools
 /// (drunk / get-good / tenth anniversary / don't starve / not the bees / remix /
 /// no traps / zenith / skyblock) — `World.seeds` owns them (M5-SEED), each at its
 /// introduction version (`SaveWorldFlags:1257-1266` / `LoadWorldFlags:2011-2050`);
@@ -338,7 +338,7 @@ fn write_world_flavour(w: &mut Writer, world: &World) {
     }
 }
 
-/// `SaveWorldFlags:1250-1251` / `:1267-1268`: the creation time and the
+/// `SaveWorldFlags:1267-1268`: the creation time and the
 /// last-played time as `DateTime.ToBinary` longs.
 ///
 /// c3204 contract: C# writes `writer.Write(DateTime.UtcNow.ToBinary())` for
@@ -356,7 +356,7 @@ fn write_times(w: &mut Writer, world: &World) {
     w.u64(world.last_played as u64);
 }
 
-/// `SaveWorldFlags:1282-1298`: the boss flags. `downedBoss1/2/3` are the Eye,
+/// `SaveWorldFlags:1299-1316`: the boss flags. `downedBoss1/2/3` are the Eye,
 /// the Eater/Brain and Skeletron Prime's predecessor; `downedMechBossAny` is
 /// the derived any-of-three (C# raises it with the individual kills).
 fn write_downed_flags(w: &mut Writer, world: &World) {
@@ -367,7 +367,7 @@ fn write_downed_flags(w: &mut Writer, world: &World) {
     w.boolean(world.downed_mech_boss1);
     w.boolean(world.downed_mech_boss2);
     w.boolean(world.downed_mech_boss3);
-    w.boolean(world.downed_mech_boss_any); // downedMechBossAny (`:1289`) - stored (D5-8)
+    w.boolean(world.downed_mech_boss_any); // downedMechBossAny (`:1306`) - stored (D5-8)
     w.boolean(world.downed_plant_boss);
     w.boolean(world.downed_golem);
     w.boolean(world.downed_slime_king);
@@ -386,9 +386,9 @@ fn write_downed_flags(w: &mut Writer, world: &World) {
 /// C# does (its `version < X` guards), so an old-version block ends where C#
 /// would end it.
 pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()> {
-    // WorldFile.cs:1982-2012 — game mode and the nine flavour bools.
+    // WorldFile.cs:2009-2052 — game mode and the nine flavour bools.
     if version >= 209 {
-        world.game_mode = r.i32()?; // GameMode (W4-f45, `:1985`)
+        world.game_mode = r.i32()?; // GameMode (W4-f45, `:2011`)
         for (min_version, flag) in [
             (222, crate::seeds::SeedFlags::DRUNK),
             (227, crate::seeds::SeedFlags::FOR_THE_WORTHY),
@@ -422,7 +422,7 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
             world.seeds.insert(crate::seeds::SeedFlags::ZENITH);
         }
     } else {
-        // WorldFile.cs:2029-2040 — the pre-209 game mode: a bool (expert) from
+        // WorldFile.cs:2053-2067 — the pre-209 game mode: a bool (expert) from
         // 112, else classic; the v208 master byte upgrades it to 2.
         if version >= 112 {
             world.game_mode = if r.u8()? != 0 { 1 } else { 0 };
@@ -433,35 +433,38 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
             world.game_mode = 2;
         }
     }
-    // WorldFile.cs:2042-2049 — the two creation-time longs.
+    // WorldFile.cs:2068-2075 — the two creation-time longs.
     if version >= 141 {
         world.creation_time = r.u64()? as i64; // CreationTime (`DateTime.FromBinary`)
     }
     if version >= 284 {
         world.last_played = r.u64()? as i64; // LastPlayed (`DateTime.ToBinary`)
     }
-    // WorldFile.cs:2021-2068 — moon type, the tree/cave arrays, the back styles.
+    // WorldFile.cs:2076-2093 — moon type, the tree/cave arrays, the back styles.
     // W4-g71 wiring: the moon type, the tree/cave arrays and the ice/jungle/hell
     // back styles are owned now (the wired tail rolls them). The g70
     // treeStyle×forest_bg_styles conflation corrected per the f45 fix-hunk
     // pair (research/279 §3.3): treeStyle reads the merged `tree_style`.
-    world.moon_type = r.u8()?; // `:2050` stores the raw byte (D5-14)
+    world.moon_type = r.u8()?; // `:2076` stores the raw byte (D5-14)
     for x in &mut world.tree_x {
-        *x = r.i32()?; // treeX (`:2051-2053`)
+        *x = r.i32()?; // treeX (`:2077-2079`)
     }
     for s in &mut world.tree_style {
-        *s = r.i32()?; // treeStyle (`:2054-2057`)
+        *s = r.i32()?; // treeStyle (`:2080-2083`)
     }
     for x in &mut world.cave_back_x[..3] {
-        *x = r.i32()?; // caveBackX (`:2058-2060` — [3] keeps its new int[4] zero)
+        *x = r.i32()?; // caveBackX (`:2084-2086` — [3] keeps its new int[4] zero)
     }
     for s in &mut world.cave_back_style {
-        *s = r.i32()?; // caveBackStyle (`:2061-2064`)
+        *s = r.i32()?; // caveBackStyle (`:2087-2090`)
     }
-    world.ice_back_style = r.i32()? as u8; // iceBackStyle (`:2065`)
-    world.jungle_back_style = r.i32()? as u8; // jungleBackStyle (`:2066`)
-    world.hell_back_style = r.i32()? as u8; // hellBackStyle (`:2067`)
-    // WorldFile.cs:2069-2083 — spawn, layers, time snapshot, moon phase, blood moon,
+    // c3207: C# keeps these as `int` (`WorldFile.cs:2091-2093`); the port's
+    // World fields are `u8`, so the read truncates to the low byte (recorded
+    // deviation; widening the fields is cross-file in `world.rs`/`net.rs`).
+    world.ice_back_style = r.i32()? as u8; // iceBackStyle (`:2091`)
+    world.jungle_back_style = r.i32()? as u8; // jungleBackStyle (`:2092`)
+    world.hell_back_style = r.i32()? as u8; // hellBackStyle (`:2093`)
+    // WorldFile.cs:2094-2106 — spawn, layers, time snapshot, moon phase, blood moon,
     // eclipse, dungeon.
     world.spawn_x = r.i32()?;
     world.spawn_y = r.i32()?;
@@ -469,14 +472,16 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     world.rock_layer = r.f64()?;
     world.time = r.f64()?;
     world.day_time = r.u8()? != 0;
-    // `_tempMoonPhase` follows `_tempDayTime` (`WorldFile.cs:2074`).
-    world.moon_phase = r.i32()? as u8; // `:2074` stores the raw int (D5-14; u8 field)
+    // `_tempMoonPhase` follows `_tempDayTime` (`WorldFile.cs:2100`).
+    // c3207: C# `_tempMoonPhase` is an `int` (`:2100`); the port's World field
+    // is `u8`, so the read keeps the low byte (D5-14, recorded deviation).
+    world.moon_phase = r.i32()? as u8; // `:2100` stores the raw int (D5-14; u8 field)
     world.blood_moon = r.u8()? != 0;
     world.eclipse = r.u8()? != 0;
-    world.dungeon_x = r.i32()?; // dungeonX (`Main.cs:1115`, W4-c31)
+    world.dungeon_x = r.i32()?; // dungeonX (`Main.cs:1214`, W4-c31)
     world.dungeon_y = r.i32()?; // dungeonY
-    world.crimson = r.bool()?; // WorldGen.crimson (`WorldFile.cs:2080`) — W4-g69
-                // WorldFile.cs:2084-2102 — the boss flags (with `downedSlimeKing` gated at 118).
+    world.crimson = r.bool()?; // WorldGen.crimson (`WorldFile.cs:2106`) — W4-g69
+                // WorldFile.cs:2107-2127 — the boss flags (with `downedSlimeKing` gated at 118).
     world.downed_eoc = r.bool()?; // downedBoss1
     world.downed_eow = r.bool()?; // downedBoss2
     world.downed_skeletron = r.bool()?; // downedBoss3
@@ -484,7 +489,7 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     world.downed_mech_boss1 = r.bool()?;
     world.downed_mech_boss2 = r.bool()?;
     world.downed_mech_boss3 = r.bool()?;
-    world.downed_mech_boss_any = r.bool()?; // downedMechBossAny (`:2088`, D5-8)
+    world.downed_mech_boss_any = r.bool()?; // downedMechBossAny (`:2114`, D5-8)
     world.downed_plant_boss = r.bool()?;
     world.downed_golem = r.bool()?;
     if version >= 118 {
@@ -497,14 +502,14 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     world.downed_clown = r.bool()?; // downedClown (W4-f45)
     world.downed_frost = r.bool()?;
     world.downed_pirates = r.bool()?;
-    // WorldFile.cs:2103-2117 — orbs, meteor, altars, hardmode, invasion.
+    // WorldFile.cs:2128-2152 — orbs, meteor, altars, hardmode, invasion.
     world.shadow_orb_smashed = r.bool()?;
     world.spawn_meteor = r.bool()?;
     world.shadow_orb_count = r.u8()? as i32;
     world.altars_smashed = r.i32()?;
     world.hard_mode = r.bool()?;
     if version >= 257 {
-        world.after_party_of_doom = r.bool()?; // afterPartyOfDoom (W4-f45, `:2109`)
+        world.after_party_of_doom = r.bool()?; // afterPartyOfDoom (W4-f45, `:2135`)
     }
     world.invasion_delay = r.i32()?;
     world.invasion_size = r.i32()?;
@@ -516,17 +521,17 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     if version >= 113 {
         world.sundial_cooldown = r.u8()?;
     }
-    // WorldFile.cs:2127-2129: the rain snapshot, into `Main.raining` /
+    // WorldFile.cs:2153-2155: the rain snapshot, into `Main.raining` /
     // `rainTime` / `maxRaining` through `_temp*` (restored by
-    // `SetOngoingToTemps:159-162`).
+    // `SetOngoingToTemps:160-162`).
     world.raining = r.bool()?; // _tempRaining
     world.rain_time = r.i32()?; // _tempRainTime
     world.max_raining = r.f32()?; // _tempMaxRain
-    // WorldFile.cs:2131-2133 — the hardmode ore tiers into `World.ore_tiers`.
+    // WorldFile.cs:2157-2159 — the hardmode ore tiers into `World.ore_tiers`.
     world.ore_tiers.cobalt = r.i32()?;
     world.ore_tiers.mythril = r.i32()?;
     world.ore_tiers.adamantite = r.i32()?;
-    // `setBG` slots 0..7 (`WorldFile.cs:2211-2218`): W4-g71 wiring — all eight
+    // `setBG` slots 0..7 (`WorldFile.cs:2160-2167`): W4-g71 wiring — all eight
     // styles are port-owned now (slot 0 treeBG1 included).
     world.forest_bg_styles[0] = r.u8()?; // setBG(0) treeBG1
     world.corrupt_bg_style = r.u8()?; // setBG(1) corruptBG
@@ -557,7 +562,7 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     if version < 95 {
         return Ok(());
     }
-    // WorldFile.cs:2152-2156 — today's angler list: a count then that many
+    // WorldFile.cs:2178-2182 — today's angler list: a count then that many
     // names (W4-f45 claims the list; the C# clears it first).
     let anglers = r.i32()?;
     world.angler_who_finished_today.clear();
@@ -582,10 +587,10 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     if version >= 201 {
         world.saved_golfer = r.bool()?; // savedGolfer
     }
-    // WorldFile.cs:2180-2198 — the invasion-start + cultist-delay gates the
+    // WorldFile.cs:2206-2224 — the invasion-start + cultist-delay gates the
     // S1-J-3b walk flattened: below 107 `invasionSizeStart` is not read at
     // all (`FakeLoadInvasionStart` re-derives it from the invasion pair,
-    // `Main.cs:64488-64514`); below 108 the cultist delay defaults to 86400
+    // `Main.cs:66307-66333`); below 108 the cultist delay defaults to 86400
     // (`CultistRitual.delayStart`). W4-f45 restores both gates.
     if version < 107 {
         if world.invasion_type > 0 && world.invasion_size > 0 {
@@ -595,14 +600,14 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
         world.invasion_size_start = r.i32()?;
     }
     if version < 108 {
-        world.cultist_delay = 86400; // `CultistRitual.delayStart` (`:2193`)
+        world.cultist_delay = 86400; // `CultistRitual.delayStart` (`:2219`)
     } else {
-        world.cultist_delay = r.i32()?; // _tempCultistDelay (`:2197`, W4-f45)
+        world.cultist_delay = r.i32()?; // _tempCultistDelay (`:2223`, W4-f45)
     }
     if version < 109 {
         return Ok(());
     }
-    // WorldFile.cs:2203 — `BannerSystem.Load` (`BannerSystem.cs:188-212`):
+    // WorldFile.cs:2229 — `BannerSystem.Load` (`BannerSystem.cs:188-212`):
     // both dense arrays land (only the entries the arrays carry, `i <
     // Length`); the claimable half is read from `version >= 289` on.
     let kill_counts = r.i16()? as i32;
@@ -634,7 +639,7 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     world.downed_moon_lord = r.bool()?; // downedMoonlord
     // W4-c39 exec: the seasonal bosses are World-owned now (the death
     // arms landed, research/114 §0.2) — the five rows read back.
-    // W4-f45: the five seasonal bosses (`LoadWorldFlags:2217-2221`, v131+).
+    // W4-f45: the five seasonal bosses (`LoadWorldFlags:2243-2247`, v131+).
     world.downed_halloween_king = r.bool()?; // downedHalloweenKing
     world.downed_halloween_tree = r.bool()?; // downedHalloweenTree
     world.downed_christmas_ice_queen = r.bool()?; // downedChristmasIceQueen
@@ -652,8 +657,8 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     world.tower_active_nebula = r.bool()?;
     world.tower_active_stardust = r.bool()?;
     world.lunar_apocalypse_is_up = r.bool()?;
-    // WorldFile.cs:2235-2250: an active tower comes back at full shield —
-    // `ShieldStrengthTowerMax` (`NPC.cs:6795-6806`: the normal power, halved
+    // WorldFile.cs:2261-2276: an active tower comes back at full shield —
+    // `ShieldStrengthTowerMax` (`NPC.cs:6826-6837`: the normal power, halved
     // once the Moon Lord is downed), the tr-app `tower_shield_max` twin.
     let shield_max = if world.downed_moon_lord {
         world.lunar_shield_power_normal / 2
@@ -672,8 +677,8 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     if world.tower_active_stardust {
         world.tower_shield_stardust = shield_max;
     }
-    // WorldFile.cs:2251-2269 — the party snapshot (W4-f45): below 170 the
-    // four temps reset (`:2253-2256` — the World defaults already match),
+    // WorldFile.cs:2277-2295 — the party snapshot (W4-f45): below 170 the
+    // four temps reset (`:2279-2282` — the World defaults already match),
     // else manual/genuine/cooldown + a counted i32 slot list.
     if version >= 170 {
         world.party_manual = r.bool()?; // _tempPartyManual
@@ -685,16 +690,16 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
             world.party_celebrants.push(r.i32()?);
         }
     }
-    // WorldFile.cs:2277-2283 — the sandstorm snapshot: below 174 the four
-    // temps are zeroed (`:2272-2275`), else read back.
+    // WorldFile.cs:2296-2309 — the sandstorm snapshot: below 174 the four
+    // temps are zeroed (`:2298-2301`), else read back.
     if version >= 174 {
         world.sandstorm_happening = r.bool()?; // happening
         world.sandstorm_time_left = r.i32()?; // timeLeft
         world.sandstorm_severity = r.f32()?; // severity
         world.sandstorm_intended_severity = r.f32()?; // intendedSeverity
     }
-    // WorldFile.cs:2214-2218 — `DD2Event.Load`: below 178 nothing is read at all
-    // (the C# clears the tiers below the gate, `DD2Event.cs:174` — the World
+    // WorldFile.cs:2310 — `DD2Event.Load`: below 178 nothing is read at all
+    // (the C# clears the tiers below the gate, `DD2Event.cs:159-171`, `ResetProgressEntirely` `:173-181` — the World
     // defaults already false).
     if version >= 178 {
         world.saved_bartender = r.bool()?; // savedBartender (W4-f45)
@@ -702,7 +707,7 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
         world.dd2_downed_t2 = r.bool()?; // DownedInvasionT2
         world.dd2_downed_t3 = r.bool()?; // DownedInvasionT3
     }
-    // WorldFile.cs:2219-2233 — the remaining background styles. W4-g71 wiring:
+    // WorldFile.cs:2311-2338 — the remaining background styles. W4-g71 wiring:
     // the underworld + treeBG2..4 styles are port-owned now.
     if version > 194 {
         world.mushroom_bg_style = r.u8()?; // setBG(8) mushroomBG
@@ -715,7 +720,7 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
             *s = r.u8()?; // setBG(10..12) treeBG2..4
         }
     } else {
-        // `WorldFile.cs:2307-2312`: a pre-196 file carries no treeBG2..4 bytes;
+        // `WorldFile.cs:2333-2338`: a pre-196 file carries no treeBG2..4 bytes;
         // the C# copies treeBG1 into all three slots (D5-10).
         let tree_bg1 = world.forest_bg_styles[0];
         world.forest_bg_styles[1..].fill(tree_bg1);
@@ -723,40 +728,42 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     if version >= 204 {
         world.combat_book_was_used = r.bool()?; // combatBookWasUsed
     }
-    // WorldFile.cs:2317-2330 — the lantern night snapshot (W4-f45): below
-    // 207 the four temps reset (`:2319-2322` — the World defaults match).
+    // WorldFile.cs:2343-2356 — the lantern night snapshot (W4-f45): below
+    // 207 the four temps reset (`:2345-2348` — the World defaults match).
     if version >= 207 {
         world.lantern_night_cooldown = r.i32()?; // _tempLanternNightCooldown
         world.lantern_night_genuine = r.bool()?; // _tempLanternNightGenuine
         world.lantern_night_manual = r.bool()?; // _tempLanternNightManual
         world.lantern_night_next_night_is_genuine = r.bool()?; // _tempLanternNightNextNightIsGenuine
     }
-    // WorldFile.cs:2240-2243 / `TreeTops.Load` (`TreeTopsInfo.cs:56-68`): the
+    // WorldFile.cs:2357 / `TreeTops.Load` (`TreeTopsInfo.cs:51-63`): the
     // `>=211` arm reads `min(count, 13)` entries; the pre-211 arm seeds the 13
     // variations from the world's own styles (B1).
     if version >= 211 {
-        // `TreeTopsInfo.Load` (`:56-68`): the count then `min(count, 13)`
+        // `TreeTopsInfo.Load` (`:51-63`): the count then `min(count, 13)`
         // i32 variations; a negative count reads none (D5-4/D5-5).
         let tops = r.i32()?;
-        // `TreeTopsInfo.cs:63-67`: `for (i = 0; i < num && i < 13; i++)` — the
+        // `TreeTopsInfo.cs:58-62`: `for (i = 0; i < num && i < 13; i++)` — the
         // C# consumes only `min(count, 13)` ints; it does NOT skip an excess
         // count (D5-5), so the cursor must stay exactly here too.
         let count = tops.clamp(0, TREE_TOP_VARIATIONS) as usize;
         for i in 0..count {
             // The C# `_variations[i] = reader.ReadInt32()` (`TreeTopsInfo.cs:58-62`)
-            // is an int; the port's `World::tree_tops` is `[u8; 13]`, so an
-            // out-of-range wire value is an error instead of a silent wrap.
+            // is an `int` (`_variations` is `int[13]`, `:40`) with no range
+            // check (c3207). The port's `World::tree_tops` is `[u8; 13]`, so
+            // clamp to 0..=255 instead of failing the whole load (recorded
+            // deviation, same as the `.trwld` reader in `save.rs`).
             let v = r.i32()?;
-            world.tree_tops[i] = u8::try_from(v).map_err(|_| {
-                anyhow::anyhow!("tree-top variation {v} outside u8 (TreeTopsInfo.cs:61)")
-            })?;
+            world.tree_tops[i] = v.clamp(0, 255) as u8;
         }
     } else {
-        // `TreeTopsInfo.cs:58-62` carries no tree-top block for a pre-211 file;
-        // `CopyExistingWorldInfo` (`:222-236`) seeds the 13 variations from the
+        // `TreeTopsInfo.cs:53-57` carries no tree-top block for a pre-211 file;
+        // `CopyExistingWorldInfo` (`:217-232`) seeds the 13 variations from the
         // styles read just above — `Main.treeStyle[0..3]` then corrupt/jungle/
         // snow/hallow/crimson/desert/ocean/mushroom/underworld. Without this
         // the loader leaves zeros that a re-save would persist (B1).
+        // c3207: the C# `_variations` is `int[]`; the port stores `u8`, so the
+        // `int` styles truncate to the low byte (recorded deviation).
         for i in 0..world.tree_style.len() {
             world.tree_tops[i] = world.tree_style[i] as u8;
         }
@@ -770,32 +777,32 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
         world.tree_tops[11] = world.mushroom_bg_style;
         world.tree_tops[12] = world.underworld_bg_style;
     }
-    // WorldFile.cs:2244-2278 — forced seasons, ore tiers, pets, post-1.4 bosses, the
+    // WorldFile.cs:2358-2477 — forced seasons, ore tiers, pets, post-1.4 bosses, the
     // unlocked spawns and the combat books.
     if version >= 212 {
-        // W4-f39: the moon-event temporary season (`Main.cs:10901-10937`).
+        // W4-f39: the moon-event temporary season (`Main.cs:11204-11240`).
         world.force_halloween_for_today = r.bool()?; // forceHalloweenForToday
         world.force_xmas_for_today = r.bool()?; // forceXMasForToday
     }
     if version >= 216 {
-        // WorldFile.cs:2344-2347 — the pre-hardmode quartet.
+        // WorldFile.cs:2368-2374 — the pre-hardmode quartet.
         world.ore_tiers.copper = r.i32()?;
         world.ore_tiers.iron = r.i32()?;
         world.ore_tiers.silver = r.i32()?;
         world.ore_tiers.gold = r.i32()?;
     } else {
-        // WorldFile.cs:2351-2354 — the pre-216 reset arm; the post-load
-        // `CheckSavedOreTiers` (`:730`) then re-derives them from the tiles.
+        // WorldFile.cs:2375-2381 — the pre-216 reset arm; the post-load
+        // `CheckSavedOreTiers` (`:810`) then re-derives them from the tiles.
         world.ore_tiers.copper = -1;
         world.ore_tiers.iron = -1;
         world.ore_tiers.silver = -1;
         world.ore_tiers.gold = -1;
     }
     if version >= 217 {
-        // WorldFile.cs:2358-2360 — the three town-pet licenses (a6/g87,
+        // WorldFile.cs:2382-2387 — the three town-pet licenses (a6/g87,
         // deduped at the batch-L merge).
-        // WorldFile.cs:2358-2360 — the three town-pet licenses (W4-g87).
-        // W4-f45: the pet-license trio lands (`:2358-2360`); the f43 lane's
+        // WorldFile.cs:2382-2387 — the three town-pet licenses (W4-g87).
+        // W4-f45: the pet-license trio lands (`:2382-2387`); the f43 lane's
         // `TailFlags.bought_*` consumers read them.
         world.bought_cat = r.bool()?; // boughtCat
         world.bought_dog = r.bool()?; // boughtDog
@@ -809,13 +816,13 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
         world.downed_deerclops = r.bool()?;
     }
     if version >= 250 {
-        // WorldFile.cs:2386-2389 — W4-f43b: owned for the blue slime's
-        // arrival gate (`Main.cs:65912-65915`); W4-f45 keeps the same single
+        // WorldFile.cs:2412-2419 — W4-f43b: owned for the blue slime's
+        // arrival gate (`Main.cs:67753-67756`); W4-f45 keeps the same single
         // byte (the merge union had doubled it).
         world.unlocked_slime_blue_spawn = r.bool()?; // unlockedSlimeBlueSpawn
     }
     if version >= 251 {
-        // WorldFile.cs:2396-2403 — the eight unlocks in write order; W4-f45
+        // WorldFile.cs:2420-2441 — the eight unlocks in write order; W4-f45
         // claims the six arrival unlocks beside the party girl/princess.
         world.unlocked_merchant_spawn = r.bool()?; // unlockedMerchantSpawn
         world.unlocked_demolitionist_spawn = r.bool()?; // unlockedDemolitionistSpawn
@@ -826,7 +833,7 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
         world.unlocked_nurse_spawn = r.bool()?; // unlockedNurseSpawn
         world.unlocked_princess = r.bool()?; // unlockedPrincessSpawn
     }
-    // WorldFile.cs:2416-2440 — the vol-two/satchel pair and the seven slime
+    // WorldFile.cs:2442-2477 — the vol-two/satchel pair and the seven slime
     // unlocks, one byte each in the C# order. The merge union had stacked the
     // W4-g89e / W4-g90 / W4-f43b / W4-f45 halves on top of each other,
     // over-reading 15 bytes; this is the exact C# walk.
@@ -845,7 +852,7 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
         world.unlocked_slime_yellow_spawn = r.bool()?; // unlockedSlimeYellowSpawn
         world.unlocked_slime_copper_spawn = r.bool()?; // unlockedSlimeCopperSpawn
     }
-    // WorldFile.cs:2306-2319 — the moondial, the forced seasons, the secret seeds, the
+    // WorldFile.cs:2478-2533 — the moondial, the forced seasons, the secret seeds, the
     // meteor shower, the team spawns and the extra spawn points.
     if version >= 264 {
         world.fast_forward_to_dusk = r.bool()?;
@@ -853,7 +860,7 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     }
     if version >= 287 {
         // W4-f45: the two forced-season bytes are the endlessHalloween/
-        // endlessChristmas micro-seed mirrors (`WorldGen.cs:571-578`).
+        // endlessChristmas micro-seed mirrors (`WorldGen.cs:554-561`).
         if r.bool()? {
             world.micro_seeds.insert(crate::seeds::MicroSeedFlags::ENDLESS_HALLOWEEN);
         }
@@ -872,16 +879,16 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
         }
     }
     if version >= 291 {
-        // W4-f45: the starfall pair lands (`SetOngoingToTemps:177-178` restores
+        // W4-f45: the starfall pair lands (`SetOngoingToTemps:178-179` restores
         // them to `WorldGen.meteorShowerCount` / `Main.coinRain`).
-        world.meteor_shower_count = r.i32()?; // _tempMeteorShowerCount (`:2490`)
-        world.coin_rain = r.i32()?; // _tempCoinRain (`:2491`)
+        world.meteor_shower_count = r.i32()?; // _tempMeteorShowerCount (`:2516`)
+        world.coin_rain = r.i32()?; // _tempCoinRain (`:2517`)
     }
     if version >= 297 {
         if r.bool()? {
             world.micro_seeds.insert(crate::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS); // teamBasedSpawnsSeed
         }
-        // `ExtraSpawnPointManager.Read` (`ExtraSpawnPointManager.cs:436-446`):
+        // `ExtraSpawnPointManager.Read` (`ExtraSpawnPointManager.cs:437-447`):
         // a count byte then that many (i16 X, i16 Y) pairs (W4-f45).
         let extra = r.u8()? as i32;
         world.extra_spawn_points.clear();
@@ -917,11 +924,11 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     if version <= 328 {
         fix_no_spiders_worlds(world);
     }
-    // WorldFile.cs:2499-2501 — the legacy u32 only 299..312 read.
+    // WorldFile.cs:2540-2543 — the legacy u32 only 299..312 read.
     if (299..313).contains(&version) {
         r.skip(4)?;
     }
-    // WorldFile.cs:2503 — `WorldGen.Manifest` as a .NET string (D5-6: keep the
+    // WorldFile.cs:2544 — `WorldGen.Manifest` as a .NET string (D5-6: keep the
     // retail JSON so an import/re-save does not blank it).
     if version >= 299 {
         // `.NET` string; the reader's `string()` already bails on a bad prefix.
@@ -978,10 +985,10 @@ fn fix_no_spiders_worlds(world: &mut World) {
     world.seed = crate::seeds::translate_seed(&rewritten) as u32 as u64;
 }
 
-/// `Main.FakeLoadInvasionStart` (`Main.cs:64488-64514`): the pre-107 load's
+/// `Main.FakeLoadInvasionStart` (`Main.cs:66307-66333`): the pre-107 load's
 /// `invasionSizeStart` re-derivation from the invasion pair — the per-type
 /// (base, step) ladder, then `base + ceil((size - base) / step) * step` when
-/// the ceiling is positive. W4-f45 (the `LoadWorldFlags:2180-2186` gate).
+/// the ceiling is positive. W4-f45 (the `LoadWorldFlags:2206-2216` gate).
 fn fake_load_invasion_start(world: &mut World) {
     let (base, step) = match world.invasion_type {
         1 | 2 => (80, 40),
@@ -1146,5 +1153,58 @@ mod tests {
         let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
         let back = parse(&buf).expect("parses");
         assert_eq!(back.last_played, world.last_played);
+    }
+
+    /// c3207 / a20-114: `TreeTopsInfo.Load` reads `int` variations into
+    /// `int[13]` with no range check (`TreeTopsInfo.cs:40`, `:58-62`), so any
+    /// i32 from the file must be accepted. The port stores `World::tree_tops`
+    /// as `[u8; 13]`, so out-of-range values clamp to 0..=255 instead of
+    /// aborting the whole flags read (recorded deviation, same as `save.rs`).
+    #[test]
+    fn c3207_tree_top_variations_clamp_instead_of_aborting_the_load() {
+        let mut world = World::new("TreeTops".into(), 8, 6);
+        world.tree_tops = std::array::from_fn(|i| i as u8 + 1);
+        let mut w = crate::binio::Writer::new();
+        write(&mut w, &world);
+        let mut bytes = w.into_inner();
+        let pattern: Vec<u8> = world
+            .tree_tops
+            .iter()
+            .flat_map(|&v| i32::from(v).to_le_bytes())
+            .collect();
+        let at = bytes
+            .windows(pattern.len())
+            .position(|b| b == pattern.as_slice())
+            .expect("the 13-variation tree-top table");
+        bytes[at..at + 4].copy_from_slice(&300i32.to_le_bytes());
+        bytes[at + 4..at + 8].copy_from_slice(&(-5i32).to_le_bytes());
+        let mut r = crate::wld::Reader::new(&bytes);
+        let mut back = World::new("TreeTops".into(), 8, 6);
+        read(&mut r, &mut back, 329).expect("out-of-range tree-top values do not fail the load");
+        assert_eq!(back.tree_tops[0], 255, "300 clamps to the u8 ceiling");
+        assert_eq!(back.tree_tops[1], 0, "-5 clamps to 0");
+        assert_eq!(&back.tree_tops[2..], &world.tree_tops[2..]);
+    }
+
+    /// c3209 / a20-113: `WorldFileData.SetSeed` (`WorldFileData.cs:383-387`)
+    /// stores `_seed = TranslateSeed(text)`, an `int` (`Crc32.Calculate`,
+    /// `:389-400`, can be negative). The header parser zero-extends that int to
+    /// `u64` (`wld/mod.rs` `as u32 as u64`), so the `FixNoSpidersWorlds` rewrite
+    /// must zero-extend too: the old `as i64 as u64` sign-extended a negative
+    /// CRC into `0xFFFF_FFFF_xxxxxxxx`.
+    #[test]
+    fn c3209_rewritten_seed_zero_extends_a_negative_crc() {
+        let text = "Arachnophobia|Pumpkin Season|pumpkinseason|ARACHNOPHOBIA";
+        let expected = "creepy crawlies|Pumpkin Season|pumpkinseason|creepy crawlies";
+        let crc = crate::seeds::translate_seed(expected);
+        assert!(crc < 0, "the rewritten seed text hashes to a negative i32 CRC");
+        let w = parse_at_version(text, 328);
+        assert_eq!(w.seed_text, expected, "FixNoSpidersWorlds rewrote the tokens");
+        assert_eq!(
+            w.seed,
+            crc as u32 as u64,
+            "SetSeed stores the int zero-extended like the header reader"
+        );
+        assert_eq!(w.seed >> 32, 0, "the high word stays zero (no sign extension)");
     }
 }
