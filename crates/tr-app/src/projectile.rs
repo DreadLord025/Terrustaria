@@ -93,9 +93,64 @@ const SIZE: f32 = 6.0;
 /// `Projectile.cs:12601`).
 const ROTTEN_EGG: u16 = 318;
 
-/// `ProjectileID.GoldenShowerHostile` (288) вЂ” the hostile twin of the
-/// friendly 280 (`Projectile.cs:24503-24518`); it has no `proj_data` row.
+/// `ProjectileID.GoldenShowerHostile` (288) — the hostile twin of the
+/// friendly 280 (`Projectile.cs:24503-24518`) and the `SetDefaults` row
+/// `Projectile.cs:3806-3817` supplied by the local [`proj_data`] seam below.
 const GOLDEN_SHOWER_HOSTILE: u16 = 288;
+
+/// The `proj_data` seam: the data module's table plus the hostile Golden
+/// Shower (288) row, which the table predates (a06-305 / F294 c1788).
+///
+/// `Projectile.cs:3806-3817` (`else if (type == 288)`): `width = 32;
+/// height = 32; aiStyle = 12; hostile = true; alpha = 255; penetrate = -1;
+/// extraUpdates = 2; ignoreWater = true; magic = true;` over the stock
+/// `SetDefaults` reset (`Projectile.cs:789-803`: penetrate 1, tileCollide
+/// true, timeLeft 3600, friendly false; alpha 0, scale 1f, light 0,
+/// glowMask -1). The explicit item shadows the glob
+/// re-export of `data::proj_data`, so every pool reader — the spawn seam's
+/// `proj_data(kind)?`, the NPC drain's centre conversion
+/// (`world_sim/npcs.rs::new_projectile_pos`) and the dispatch — resolves the
+/// row; the live spawner is the NPC 268's `wants_hostile_shot_ai` drain
+/// (`NPC.cs:25118-25120`, damage 40, `spawn_hostile_ai` sets
+/// friendly/hostile).
+pub fn proj_data(kind: u16) -> Option<ProjData> {
+    if kind == GOLDEN_SHOWER_HOSTILE {
+        return Some(ProjData {
+            w: 32.0,
+            h: 32.0,
+            ai_style: 12,
+            penetrate: -1,
+            time_left: TIME_LEFT_DEFAULT,
+            extra_updates: 2,
+            tile_collide: true,
+            arrow: false,
+            trap: false,
+            uses_local_immunity: false,
+            local_hit_cooldown: -2,
+            uses_id_static_immunity: false,
+            id_static_hit_cooldown: -1,
+            immunity_identity: 0,
+            alpha: 255,
+            scale: 1.0,
+            light: 0.0,
+            minion: false,
+            sentry: false,
+            minion_slots: 0.0,
+            net_important: false,
+            ignore_water: true,
+            decides_manual_fall_through: false,
+            manual_direction_change: false,
+            melee: false,
+            ranged: false,
+            magic: true,
+            applies_immunity_time_on_single_hits: false,
+            glow_mask: -1,
+            uses_owner_melee_hit_cd: false,
+            stops_dealing_damage_after_penetrate_hits: false,
+        });
+    }
+    data::proj_data(kind)
+}
 
 /// `Projectile.coldDamage` (`Projectile.cs:443`) — every kind whose
 /// `SetDefaults` arm writes `coldDamage = true`. `Damage_EVP`'s
@@ -5094,8 +5149,13 @@ impl Projectile {
         }
         match self.kind {
             PHANTASMAL_DEATHRAY => {
-                // `:31392-31399`: the ellipse (27, 59) head / (30, 30) eye,
-                // scaled by the host's open factor.
+                // `:31886-31892`: `Utils.Vector2FromElipse(elipseSizes:
+                // new Vector2(27f, 59f) * localAI[1], angleVector:
+                // localAI[0].ToRotationVector2())` (the (30, 30) eye pair at
+                // `:31891`), `Utils.cs:980-996`: the ellipse point divides by
+                // 2 (`return angleVector * elipseSizes / 2f`) — an open eye
+                // at angle 0 anchors 15 px along +X, not 30 — and the
+                // position subtracts the half box (`:31887`/`:31892`).
                 let (rx, ry) = if host_kind == NpcKind::MoonLordHead {
                     (27.0, 59.0)
                 } else {
@@ -5103,9 +5163,12 @@ impl Projectile {
                 };
                 let open = host.moon_local[1];
                 let ang = host.moon_local[0];
+                let dir = Vec2::new(ang.cos(), ang.sin()).normalize();
+                let (ox, oy) =
+                    crate::npc::moon_ellipse_point(dir.x, dir.y, rx * open, ry * open);
                 self.pos = Vec2::new(
-                    hcx + ang.cos() * rx * open - self.w * 0.5,
-                    hcy + ang.sin() * ry * open - self.h * 0.5,
+                    hcx + ox - self.w * 0.5,
+                    hcy + oy - self.h * 0.5,
                 );
             }
             _ => {}
@@ -12749,7 +12812,7 @@ impl Projectile {
                 if chaseable(npc) {
                     let center = npc_center(npc);
                     aim = Some(center);
-                    // `:43292-43295`: the distance-ramped blend вЂ” the C#
+                    // `:44068-44070`: the distance-ramped blend вЂ” the C#
                     // wraps the ramp in `MathHelper.Lerp(0f, 0.2f, ...)`, so
                     // the blend never exceeds 0.2. `t = base.Distance(
                     // vector.Value)` is the projectile CENTRE to the target
@@ -12776,14 +12839,14 @@ impl Projectile {
             if target.distance(Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5))
                 >= 64.0
             {
-                // `:43306-43320`: the far case вЂ” the capped approach vector,
+                // `:44087-44102`: the far case вЂ” the capped approach vector,
                 // the 4f min-boost, the `amount`-lerped velocity.
                 spin = true;
                 let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
                 let delta = target - center;
                 let approach = safe_normalize(delta) * CRUISE.min(delta.length());
                 if self.vel.length() < 4.0 {
-                    // `:43313-43314`: `velocity.SafeNormalize(Zero).RotatedBy
+                    // `:44094-44097`: `velocity.SafeNormalize(Zero).RotatedBy
                     // (PI/4).SafeNormalize(Zero) * 4f` вЂ” the zero vector keeps
                     // its own direction (0, 0).
                     let boost = if self.vel == Vec2::ZERO {
@@ -12798,28 +12861,28 @@ impl Projectile {
                     self.vel += boost;
                 }
                 if self.vel.is_nan() {
-                    // `:43316-43317`: the NaN guard's `Kill()`.
+                    // `:44098-44101`: the NaN guard's `Kill()`.
                     self.active = false;
                     self.time_left = 0;
                     return;
                 }
-                // `:43319`: `Vector2.Lerp(velocity, value2, amount)`.
+                // `:44102`: `Vector2.Lerp(velocity, value2, amount)`.
                 self.vel += (approach - self.vel) * amount;
             } else {
-                // `:43321-43327`: the close case вЂ” the direct pull and the
+                // `:44104-44109`: the close case вЂ” the direct pull and the
                 // 2f speed requirement.
                 self.vel *= 0.3;
                 let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
                 self.vel += (target - center) * 0.3;
                 spin = self.vel.length() >= 2.0;
             }
-            // `:43328-43331`: the survival floor.
+            // `:44110-44113`: the survival floor.
             if self.time_left < 60 {
                 self.time_left = 60;
             }
         }
         if released && self.ai[1] < 0.0 {
-            // `:43332-43338`: the lost target вЂ” the 32f fly-out and the cap.
+            // `:44115-44125`: the lost target вЂ” the 32f fly-out and the cap.
             if self.vel.length() != CRUISE {
                 // `MoveTowards(velocity.SafeNormalize(UnitY) * num, 4f)` вЂ” the
                 // zero vector walks to (0, 32) in 4f steps.
@@ -13365,7 +13428,7 @@ impl Projectile {
     /// stream down. The three-dust trail and the `Next(8)` sparkle roll
     /// (`:24522-24540`) are dust-only вЂ” SKIPPED with their draws (the pool's
     /// dust convention, ANALYSIS). The 288 hostile twin's sound/`ai[0]=4`
-    /// latch is not a ported kind.
+    /// latch rides the same arm (`:24503-24507`/`:24515-24517`, F294 c1788).
     fn ai_golden_shower(&mut self, world: &World, rng: &mut dyn DropRng) {
         // `:24503-24507` — the hostile 288's one-shot Item17 head: latch the
         // counter FIRST, then play at the pre-scale-decay position.
@@ -28312,7 +28375,10 @@ impl ProjectilePool {
         // them at the call, in C# order, and passes the result as `ai0/ai1`:
         //   206 Leaf Blower — editing.rs generic item tail: ai0/ai1 =
         //       Next(-100,101)*0.0005 after the pointPosition jitter
-        //       (`:10972-10975`, `Player.cs:50036-50039`);
+        //       (`:10972-10975`, `Player.cs:50036-50039`); AI_040 adds the
+        //       pair to velocity on the first tick (`:38671-38672`) before
+        //       the `localAI[1] == 1` 6E-05 re-roll (`:38680-38681`). The
+        //       style-40 fixtures pass the same pair through `ai0/ai1`;
         //   358 / 406 Water Gun / Slime Gun — editing.rs generic item tail:
         //       ai1 = Next(10,31)*0.1 / Next(10,21)*0.1 (`:10979-10984`);
         //   335 Ornament shard — `ai_ornament_star` + this dispatch below:
@@ -66092,9 +66158,14 @@ mod whip_tests {
             "the budget roll is 1..3"
         );
         // The three arms spawn while `ai[0]/timeToFlyOut*3 > ai[2]` and carry
-        // the ai[2] counter and the arms' settings override (`30 * MaxUpdates`)
-        // вЂ” each lives 60 sub-steps of its own, so count the concurrency peak.
+        // the ai[2] counter and the arms' settings override (`30 * MaxUpdates`,
+        // `Projectile.cs:49278-49281`) — each lives 60 sub-steps of its own
+        // (`:48529-48533` kills at `ai[0] >= timeToFlyOut`) and dies ~30 ticks
+        // after its spawn (ticks 1/11/21), so the alive set is empty by the end
+        // of the 61-update loop: capture every arm's override + tag the moment
+        // it is first observed.
         let mut peak_arms = 0;
+        let mut seen_arms: Vec<(usize, f32)> = Vec::new();
         for _ in 0..60 {
             pool.update(
                 &mut w,
@@ -66108,6 +66179,17 @@ mod whip_tests {
                 0,
                 true,
             );
+            for (idx, p) in pool.slots().iter().enumerate() {
+                if p.active
+                    && p.ai[2] >= 10.0
+                    && !seen_arms.iter().any(|&(s, a)| s == idx && a == p.ai[2])
+                {
+                    let settings = p.whip_settings.expect("the arm's settings");
+                    assert_eq!(settings.time_fly_out, 60.0, "the arm lives 30*MaxUpdates");
+                    assert_eq!(p.tag_effect_type, 0);
+                    seen_arms.push((idx, p.ai[2]));
+                }
+            }
             let arms = pool
                 .slots()
                 .iter()
@@ -66116,17 +66198,18 @@ mod whip_tests {
             peak_arms = peak_arms.max(arms);
         }
         assert_eq!(peak_arms, 3, "the Moon Lord whip throws its three arms");
-        // The arms that are still alive carry the override.
-        let alive: Vec<_> = pool
-            .slots()
-            .iter()
-            .filter(|p| p.active && p.ai[2] >= 10.0)
-            .collect();
-        for p in alive {
-            let settings = p.whip_settings.expect("the arm's settings");
-            assert_eq!(settings.time_fly_out, 60.0, "the arm lives 30*MaxUpdates");
-            assert_eq!(p.tag_effect_type, 0);
-        }
+        // The three spawns carry `ai[2] = 10 + parent ai[2]` (`:48561`) for
+        // the parent's 1/2/3 increments — 11/12/13 — and each one carried the
+        // settings override above.
+        let mut ai2s: Vec<f32> = seen_arms.iter().map(|&(_, a)| a).collect();
+        ai2s.sort_by(f32::total_cmp);
+        assert_eq!(ai2s, vec![11.0, 12.0, 13.0], "the three arm spawns");
+        // The arms do not outlive the swing: `ai[0]` hits 60 sub-steps ~30
+        // ticks after each spawn, so none is alive after the 61st update.
+        assert!(
+            pool.slots().iter().all(|p| !(p.active && p.ai[2] >= 10.0)),
+            "the arms die within their 60 sub-steps (before the loop ends)"
+        );
     }
 
     /// `ProjectileID.Sets.IsAWhip` (`ProjectileID.cs:35`) does NOT list the
@@ -67453,16 +67536,42 @@ mod phasmal_projectile_tests {
     /// play THEN latch; the shared block's `ai[0] = 4` write
     /// (`:24515-24517`) arcs the hostile stream from tick one (no count-up
     /// phase); the friendly 280 keeps its counter and plays nothing at the
-    /// head. The 288 row is unrowed — the slot is built by hand.
+    /// head. The 288 row (`Projectile.cs:3806-3817`: 32x32, aiStyle 12,
+    /// hostile, alpha 255, penetrate -1, extraUpdates 2, ignoreWater, magic)
+    /// rides the `proj_data` seam; the live spawner is the 268's shot
+    /// (`NPC.cs:25118-25120`, damage 40) through the hostile spawn path.
     #[test]
     fn s1_e_21h_d75_p4_the_hostile_golden_shower_latches_item17_and_arcs() {
         let w = surface_world();
         let mut rng = tr_core::tile_light::FastRandom::new(7);
-        let mut p = spawn(288, 300.0, 150.0);
-        p.tile_collide = false; // the C# row's stock true — the free-move
-        // probe keeps the fixture off the tiles (the cue reads no box).
-        p.scale = 1.0;
-        p.ai_aqua_scepter(&w, &mut rng);
+        let d = proj_data(288).expect("the 288 row (`Projectile.cs:3806-3817`)");
+        assert_eq!((d.w, d.h), (32.0, 32.0), "width/height = 32");
+        assert_eq!(d.ai_style, 12, "aiStyle = 12");
+        assert_eq!(d.penetrate, -1, "penetrate = -1");
+        assert_eq!(d.extra_updates, 2, "extraUpdates = 2");
+        assert_eq!(d.alpha, 255, "alpha = 255");
+        assert!(d.ignore_water, "ignoreWater = true");
+        assert!(d.magic, "magic = true");
+        assert!(d.tile_collide, "the stock tileCollide = true");
+        assert_eq!(d.time_left, TIME_LEFT_DEFAULT, "the stock timeLeft");
+        assert!(d.scale == 1.0 && d.local_hit_cooldown == -2 && d.id_static_hit_cooldown == -1);
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_hostile_ai(288, Vec2::new(300.0, 150.0), Vec2::ZERO, 40, 0.0, 0.0, 0.0)
+            .expect("the hostile 288 spawns through the row");
+        {
+            let p = &pool.slots()[slot];
+            assert!(!p.friendly && p.hostile, "the hostile seam (`:3811`)");
+            assert_eq!((p.w, p.h), (32.0, 32.0), "the row's 32x32 box");
+            assert_eq!(
+                (p.alpha, p.extra_updates, p.penetrate),
+                (255, 2, -1),
+                "the row lands on the slot"
+            );
+            assert!(p.ignore_water && p.magic && p.tile_collide);
+        }
+        pool.slots_mut()[slot].ai_aqua_scepter(&w, &mut rng);
+        let p = &pool.slots()[slot];
         assert_eq!(
             p.wants_sound,
             Some((2, 17, 300.0, 150.0, 0.0, 1.0)),
@@ -67475,15 +67584,18 @@ mod phasmal_projectile_tests {
             "the arc starts on tick one (`:24520`)"
         );
         // Tick 2: the latch spent — no second cue, the arc keeps falling.
-        p.wants_sound = None;
-        p.ai_aqua_scepter(&w, &mut rng);
+        pool.slots_mut()[slot].wants_sound = None;
+        pool.slots_mut()[slot].ai_aqua_scepter(&w, &mut rng);
+        let p = &pool.slots()[slot];
         assert_eq!(p.wants_sound, None, "one cue per life");
         assert!((p.vel.y - 0.15).abs() < 1e-6);
         // The friendly 280: no head cue, the counter counts (no arc yet).
-        let mut q = spawn(GOLDEN_SHOWER, 300.0, 150.0);
-        q.tile_collide = false;
-        q.scale = 1.0;
-        q.ai_aqua_scepter(&w, &mut rng);
+        let mut pool2 = ProjectilePool::new();
+        let qslot = pool2
+            .spawn_with_data(GOLDEN_SHOWER, 300.0, 150.0, 0.0, 0.0, 30, 0.0)
+            .expect("the 280 row");
+        pool2.slots_mut()[qslot].ai_aqua_scepter(&w, &mut rng);
+        let q = &pool2.slots()[qslot];
         assert_eq!(q.wants_sound, None, "the 280 plays nothing at the head");
         assert_eq!(q.ai[0], 1.0, "the friendly counter counts");
         assert_eq!(q.vel.y, 0.0);
@@ -71670,10 +71782,12 @@ mod magic_ai_tests {
     fn test_fix_4b_the_released_spell_blends_at_most_0p2() {
         let mut rng = tr_core::tile_light::FastRandom::new(7);
 
-        // `:43292-43295`: the aim blend wraps the ramp in
-        // `MathHelper.Lerp(0f, 0.2f, ...)`, so the velocity never snaps the
-        // whole way to the approach vector. A released spell with a target
-        // ahead keeps most of its own flight.
+        // `:44068-44070` + `:44087-44102`: the far-branch aim blend wraps the
+        // ramp in `MathHelper.Lerp(0f, 0.2f, ...)`, so the velocity never
+        // snaps the whole way to the approach vector. The target must sit
+        // past the 64 px `Distance(value) >= 64f` gate or the close branch
+        // (`:44104-44109`, `velocity *= 0.3f; velocity += (value - Center) *
+        // 0.3f`) runs instead.
         let mut pool = ProjectilePool::new();
         let slot = pool
             .spawn_with_data_ai(
@@ -71681,24 +71795,35 @@ mod magic_ai_tests {
             )
             .unwrap();
         let mut w = world();
+        // +200 puts the slime centre ~196 px away (>= 64): the far branch.
         let mut npcs = vec![Npc::spawn_slime_sky(
-            10.0 * TILE_PX + 64.0,
+            10.0 * TILE_PX + 200.0,
             10.0 * TILE_PX,
             SlimeVariant::Blue,
         )];
         pool.update(&mut w, &mut npcs, None, None, None, YoyoInputs::default(), FlailInputs::default(), &mut rng, 0, false);
         let spell = &pool.slots()[slot];
-        // The blend cap: the flight stays in the approach direction but only
-        // 20% toward it, so |v| is at most 32 * 1.2 = 38.4 and the direction
-        // keeps a large share of the original +x.
+        // Exact C# arithmetic on the far branch: the centre (176, 176) to the
+        // Blue slime's centre (372, 169) is `v = (196, -7)`, |v| = 196.12496;
+        // `value2 = v.SafeNormalize * min(32, |v|)` = (31.97961, -1.14213);
+        // `amount = Lerp(0, 0.2, GetLerpValue(200, 20, 1 - 1))` = 0.2
+        // (`t = 196.12` clamps both GetLerpValue factors to 1); and
+        // `velocity = Vector2.Lerp((4, 0), value2, 0.2)` =
+        // (9.59592, -0.22843). A full snap would be ~(31.98, -1.14); the
+        // unbounded `Lerp(4, 32, amount)` would be ~32 at amount 1.
         assert!(
-            spell.vel.x > 3.0,
+            (spell.vel.x - 9.59592).abs() < 1e-3,
             "the 0.2 blend keeps the flight (vx={})",
             spell.vel.x
         );
         assert!(
-            spell.vel.length() < 38.5,
-            "the blend caps the approach (|v|={})",
+            (spell.vel.y - (-0.22843)).abs() < 1e-3,
+            "the 0.2 blend toward the offset target (vy={})",
+            spell.vel.y
+        );
+        assert!(
+            spell.vel.length() < 16.0,
+            "the blend caps the approach at 20% (|v|={})",
             spell.vel.length()
         );
     }
@@ -71767,37 +71892,71 @@ mod magic_ai_tests {
     // range; the seeded rolls replay the arm's draw order off the update's
     // rng вЂ” a fresh `FastRandom::new(7)`, the same stream the `step` fixture
     // threads (S1-A-11 P4: the leaf and the hook arms ride it too).
+    //
+    // The leaf fixtures carry the C# `NewProjectile` `case 206` spawn seed
+    // (`Projectile.cs:10972-10975`: `ai[0]`/`ai[1] = Next(-100, 101) *
+    // 0.0005f`, two draws inside the spawn call). The live caller is the
+    // editing pass's generic item tail (`world_sim/editing.rs`, the
+    // `test_dw_5_1_the_leaf_blower_jitter_spends_four_draws` witness); the
+    // spawn seam itself carries no rng (a06-p028-4), so these fixtures roll
+    // the pair off a twin stream and pass it through `spawn_with_data_ai`.
+
+    /// Spawn a Leaf Blower petal with the C# `case 206` spawn seed rolled off
+    /// `seed` (`Projectile.cs:10972-10975`): returns `(slot, ai0, ai1)`.
+    fn spawn_leaf(pool: &mut ProjectilePool, vx: f32, seed: u64) -> (usize, f32, f32) {
+        let mut r = tr_core::tile_light::FastRandom::new(seed);
+        let ai0 = r.next_range(-100, 101) as f32 * 0.0005;
+        let ai1 = r.next_range(-100, 101) as f32 * 0.0005;
+        let slot = pool
+            .spawn_with_data_ai(
+                LEAF,
+                10.0 * TILE_PX,
+                10.0 * TILE_PX,
+                vx,
+                0.0,
+                20,
+                0.0,
+                ai0,
+                ai1,
+            )
+            .expect("the 206 row");
+        (slot, ai0, ai1)
+    }
 
     #[test]
     fn test_dw_3_1_style_40_the_leaf_rolls_its_seeded_deltas_at_local_ai_1() {
-        // `:38034-38039`: exactly one `Next(-100, 101)` pair per projectile,
-        // at `localAI[1] == 1`, scaled by `6E-05f`. The velocity add
-        // (`:38029-38030`) runs before the roll, so the deltas apply from the
-        // second tick on. The stream is the update's rng (the `step`
-        // fixture's `FastRandom::new(7)`, the pass's threaded
-        // `UpdateProjectiles` stream shape).
+        // `:38671-38681`: the spawn-tick `velocity += ai` adds the
+        // `NewProjectile` case-206 seed (`:10972-10975`, 0.0005 scale); the
+        // re-roll at `localAI[1] == 1` spends one `Next(-100, 101)` pair per
+        // projectile scaled by `6E-05f`, which applies from the second tick
+        // on. The stream is the update's rng (the `step` fixture's
+        // `FastRandom::new(7)`, the pass's threaded `UpdateProjectiles` stream
+        // shape).
         let mut pool = ProjectilePool::new();
-        pool.spawn_with_data(LEAF, 10.0 * TILE_PX, 10.0 * TILE_PX, 13.0, 0.0, 20, 0.0);
+        let (slot, s0, s1) = spawn_leaf(&mut pool, 13.0, 11);
         // The twin: the same two draws replayed off the fixture's stream.
         let mut st = tr_core::tile_light::FastRandom::new(7);
         let e0 = st.next_range(-100, 101) as f32 * 6.0e-5;
         let e1 = st.next_range(-100, 101) as f32 * 6.0e-5;
         let mut w = world();
         step(&mut pool, &mut w);
-        let p = &pool.slots()[0];
+        let p = &pool.slots()[slot];
         assert_eq!(p.ai[0], e0, "the stream's first draw is ai[0]'s drift");
         assert_eq!(p.ai[1], e1, "the second draw is ai[1]'s drift");
         assert!(
-            (p.vel.x - 13.0).abs() < 1e-9 && p.vel.y == 0.0,
-            "the spawn tick adds the pre-roll ai (still zeros)"
+            (p.vel.x - (13.0 + s0)).abs() < 1e-9 && (p.vel.y - s1).abs() < 1e-9,
+            "the spawn seed's ai applies on the first tick (`:38671-38672`)"
         );
         step(&mut pool, &mut w);
-        let p = &pool.slots()[0];
+        let p = &pool.slots()[slot];
         assert!(
-            (p.vel.x - (13.0 + e0)).abs() < 1e-9,
-            "the rolled deltas apply from the second tick"
+            (p.vel.x - (13.0 + s0 + e0)).abs() < 1e-9,
+            "the rolled 6E-05 deltas apply from the second tick"
         );
-        assert!((p.vel.y - e1).abs() < 1e-9, "the y drift rides ai[1]");
+        assert!(
+            (p.vel.y - (s1 + e1)).abs() < 1e-9,
+            "the y drift rides ai[1]"
+        );
     }
 
     #[test]
@@ -71806,23 +71965,23 @@ mod magic_ai_tests {
         // ticks 4..50 pull 50 per tick to the 0 floor, past 50 the +2 walk
         // kills at alpha >= 255 вЂ” and the kill's `return` skips the tail.
         let mut pool = ProjectilePool::new();
-        pool.spawn_with_data(LEAF, 10.0 * TILE_PX, 10.0 * TILE_PX, 13.0, 0.0, 20, 0.0);
+        let (slot, _s0, _s1) = spawn_leaf(&mut pool, 13.0, 11);
         let mut w = world();
         for _ in 0..3 {
             step(&mut pool, &mut w);
         }
-        assert_eq!(pool.slots()[0].alpha, 255, "`localAI[0] > 3f` gates the fade");
+        assert_eq!(pool.slots()[slot].alpha, 255, "`localAI[0] > 3f` gates the fade");
         step(&mut pool, &mut w);
-        assert_eq!(pool.slots()[0].alpha, 205, "the first 50-step fade");
+        assert_eq!(pool.slots()[slot].alpha, 205, "the first 50-step fade");
         for _ in 0..5 {
             step(&mut pool, &mut w);
         }
-        assert_eq!(pool.slots()[0].alpha, 0, "the fade clamps at the 0 floor");
-        assert_eq!(pool.slots()[0].frame, 3, "nine ticks advanced three frames");
-        pool.slots_mut()[0].local_ai[0] = 50.0;
-        pool.slots_mut()[0].alpha = 253;
+        assert_eq!(pool.slots()[slot].alpha, 0, "the fade clamps at the 0 floor");
+        assert_eq!(pool.slots()[slot].frame, 3, "nine ticks advanced three frames");
+        pool.slots_mut()[slot].local_ai[0] = 50.0;
+        pool.slots_mut()[slot].alpha = 253;
         step(&mut pool, &mut w);
-        let p = &pool.slots()[0];
+        let p = &pool.slots()[slot];
         assert_eq!(p.alpha, 255, "the +2 walk reaches 255");
         assert!(!p.active, "alpha >= 255 kills (`:38011-38013`)");
         assert_eq!(p.frame, 3, "the kill's return skips the anim");
@@ -71835,39 +71994,72 @@ mod magic_ai_tests {
         // grows with the tick count) then shrinks 0.97; the Manhattan band
         // pulls 0.95 over 16 and pushes 1.05 under 12.
         let mut pool = ProjectilePool::new();
-        pool.spawn_with_data(LEAF, 10.0 * TILE_PX, 10.0 * TILE_PX, 16.0, 0.0, 20, 0.0);
+        let (slot, s0, s1) = spawn_leaf(&mut pool, 16.0, 11);
         let mut w = world();
         step(&mut pool, &mut w);
+        // Tick 1 adds the case-206 spawn seed (`:10972-10975` -> `:38671`) and
+        // runs the speed band (`:38063-38070`); `localAI[2]` latches -1 off
+        // the positive flight (`:38036-38037`).
+        let mut v = Vec2::new(16.0 + s0, s1);
+        if v.x.abs() + v.y.abs() > 16.0 {
+            v *= 0.95;
+        }
+        if v.x.abs() + v.y.abs() < 12.0 {
+            v *= 1.05;
+        }
+        let p = &pool.slots()[slot];
+        assert!(
+            (p.vel.x - v.x).abs() < 1e-6 && (p.vel.y - v.y).abs() < 1e-6,
+            "the tick-1 banded flight (got {:?}, want {:?})",
+            p.vel,
+            v
+        );
         // The drift preset: the arm re-rolls only at `localAI[1] == 1`, so the
         // test's values survive; the counter jumps past the spin gate.
-        pool.slots_mut()[0].ai[0] = 0.006;
-        pool.slots_mut()[0].ai[1] = 0.0;
-        pool.slots_mut()[0].local_ai[1] = 10.0;
+        pool.slots_mut()[slot].ai[0] = 0.006;
+        pool.slots_mut()[slot].ai[1] = 0.0;
+        pool.slots_mut()[slot].local_ai[1] = 10.0;
         step(&mut pool, &mut w);
-        let p = &pool.slots()[0];
+        let p = &pool.slots()[slot];
         let angle = -1.0 * 0.006 * 11.0 * 0.35;
-        let spun = rotate(Vec2::new(16.0 + 0.006, 0.0), angle) * 0.97;
+        let mut spun = rotate(Vec2::new(v.x + 0.006, v.y), angle) * 0.97;
+        if spun.x.abs() + spun.y.abs() > 16.0 {
+            spun *= 0.95;
+        }
+        if spun.x.abs() + spun.y.abs() < 12.0 {
+            spun *= 1.05;
+        }
         assert!(
             (p.vel.x - spun.x).abs() < 1e-4 && (p.vel.y - spun.y).abs() < 1e-4,
             "the spin angle grows with the tick count, then 0.97"
         );
         // The over-16 pull with the spin gate closed (`localAI[1]` stays low).
         let mut pool = ProjectilePool::new();
-        pool.spawn_with_data(LEAF, 10.0 * TILE_PX, 10.0 * TILE_PX, 20.0, 0.0, 20, 0.0);
+        let (slot, s0, s1) = spawn_leaf(&mut pool, 20.0, 11);
         let mut w = world();
         step(&mut pool, &mut w);
+        let p = &pool.slots()[slot];
         assert!(
-            (pool.slots()[0].vel.x - 19.0).abs() < 1e-6,
-            "20 pulls to 19 (`:38062-38065`)"
+            (p.vel.x - (20.0 + s0) * 0.95).abs() < 1e-6,
+            "20 + seed pulls to 19 (`:38062-38065`)"
+        );
+        assert!(
+            (p.vel.y - s1 * 0.95).abs() < 1e-6,
+            "the band scales both axes"
         );
         // The under-12 push.
         let mut pool = ProjectilePool::new();
-        pool.spawn_with_data(LEAF, 10.0 * TILE_PX, 10.0 * TILE_PX, 10.0, 0.0, 20, 0.0);
+        let (slot, s0, s1) = spawn_leaf(&mut pool, 10.0, 11);
         let mut w = world();
         step(&mut pool, &mut w);
+        let p = &pool.slots()[slot];
         assert!(
-            (pool.slots()[0].vel.x - 10.5).abs() < 1e-6,
-            "10 pushes to 10.5 (`:38066-38070`)"
+            (p.vel.x - (10.0 + s0) * 1.05).abs() < 1e-6,
+            "10 + seed pushes to 10.5 (`:38066-38070`)"
+        );
+        assert!(
+            (p.vel.y - s1 * 1.05).abs() < 1e-6,
+            "the band scales both axes"
         );
     }
 
@@ -71877,20 +72069,20 @@ mod magic_ai_tests {
         // latch runs only while `localAI[1] == 0`, so a later sign flip of the
         // velocity never re-latches.
         let mut pool = ProjectilePool::new();
-        pool.spawn_with_data(LEAF, 10.0 * TILE_PX, 10.0 * TILE_PX, -13.0, 0.0, 20, 0.0);
+        let (slot, _s0, _s1) = spawn_leaf(&mut pool, -13.0, 11);
         let mut w = world();
         step(&mut pool, &mut w);
-        assert_eq!(pool.slots()[0].local_ai[2], 1.0, "a -X flight spins positive");
-        pool.slots_mut()[0].vel.x = 5.0;
+        assert_eq!(pool.slots()[slot].local_ai[2], 1.0, "a -X flight spins positive");
+        pool.slots_mut()[slot].vel.x = 5.0;
         step(&mut pool, &mut w);
-        assert_eq!(pool.slots()[0].local_ai[2], 1.0, "the latch holds");
+        assert_eq!(pool.slots()[slot].local_ai[2], 1.0, "the latch holds");
     }
 
     #[test]
     fn test_dw_3_1_style_40_the_leaf_anim_cycles_5_frames_at_rate_3() {
         // `:38018-38027`: `frameCounter` ticks 3 per frame, 5 frames wrap to 0.
         let mut pool = ProjectilePool::new();
-        pool.spawn_with_data(LEAF, 10.0 * TILE_PX, 10.0 * TILE_PX, 13.0, 0.0, 20, 0.0);
+        let (slot, _s0, _s1) = spawn_leaf(&mut pool, 13.0, 11);
         let mut w = world();
         for t in 1..=15u32 {
             step(&mut pool, &mut w);
@@ -71902,7 +72094,7 @@ mod magic_ai_tests {
                 15 => 0, // frame 5 wraps to 0
                 _ => continue,
             };
-            assert_eq!(pool.slots()[0].frame, expected, "tick {t}");
+            assert_eq!(pool.slots()[slot].frame, expected, "tick {t}");
         }
     }
 
@@ -73026,7 +73218,10 @@ mod magic_ai_tests {
         assert!(!pool.slots()[0].active, "no host → the ray dies (`:31422-31427`)");
 
         // A True Eye of Cthulhu (400) host at slot 0: the (30, 30) ellipse
-        // anchor and the lifetime counter pin the deathray arm.
+        // anchor and the lifetime counter pin the deathray arm. With
+        // `localAI[0] = 0` and `localAI[1] = 1`, `Utils.Vector2FromElipse`
+        // (`Utils.cs:980-996`: `return angleVector * elipseSizes / 2f`)
+        // returns (15, 0) — the half-size, not 30 (`Projectile.cs:31889-31892`).
         let mut pool = ProjectilePool::new();
         pool.spawn_with_data_ai(PHANTASMAL_DEATHRAY, 200.0, 100.0, 1.0, 0.0, 50, 0.0, 0.0, 0.0)
             .unwrap();
@@ -73040,7 +73235,7 @@ mod magic_ai_tests {
         assert!(p.active, "the deathray follows a live eye");
         assert_eq!(p.local_ai[0], 1.0, "the deathray lifetime counter ran");
         let (hw, hh) = host.size();
-        let want_center = Vec2::new(200.0 + hw * 0.5 + 30.0, 100.0 + hh * 0.5);
+        let want_center = Vec2::new(200.0 + hw * 0.5 + 15.0, 100.0 + hh * 0.5);
         let want = want_center - Vec2::new(p.w * 0.5, p.h * 0.5);
         assert!(
             (p.pos - want).length() < 1e-3,
