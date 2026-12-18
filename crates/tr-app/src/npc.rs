@@ -71,7 +71,11 @@ pub(crate) fn npc_master_mode(world: &World) -> bool {
 
 /// The aiStyle-7 critters the focused `npc_ai_town_critter` machine claims
 /// (the axis guard's set, `NPC.AI()` `:20882-20886`). Every OTHER
-/// aiStyle-7 kind rides the full `AI_007_TownEntities` arm.
+/// aiStyle-7 kind — including the other `NPCID.Sets.TownCritter` kinds
+/// (Bunny 46, GoldMouse 447, Seagull/Grebe 602/608, Turtles 616/617/625,
+/// Squirrels/Mouse 299/300/538/539, Rat 610, the gem critters …) — rides
+/// the full `AI_007_TownEntities` arm (`ai_007_town_family`), where
+/// `town_critter_head_prepass` runs the `NPC.cs:53891-53908` critter head.
 pub(crate) fn is_town_critter_kind(kind: NpcKind) -> bool {
     matches!(
         kind,
@@ -4063,6 +4067,23 @@ pub struct NpcSpawnRequest {
     pub backref_slot: Option<usize>,
 }
 
+/// One `Item.NewItem` request an NPC AI arm queues for the sim's post-tick
+/// drain (`Npc::wants_item_drop`). The fields mirror the C#
+/// `Item.NewItem(source, X, Y, Width, Height, type, 1, ..., velocity)`
+/// argument list (`Item.cs:41841-41843`: the box centre is
+/// `X + Width/2, Y + Height/2`; an explicit velocity skips the scatter
+/// draws): the aiStyle-87 stuff-cannon burst (`NPC.cs:45359`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NpcItemDropRequest {
+    pub item_type: i32,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub vx: f32,
+    pub vy: f32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Npc {
     /// `NPC.shimmerTransparency` (`NPC.cs`'s field) — the 1.0 of a
@@ -4866,6 +4887,12 @@ pub struct Npc {
     /// on the `UpdateNPCs` stream at the C# call position, and this queue
     /// is the fallback drain (the `wants_hostile_shot` pattern).
     pub wants_item_sounds: Vec<(i32, f32, f32)>,
+    /// The sim-drained `Item.NewItem` requests (the aiStyle-87 stuff-cannon
+    /// burst, `NPC.cs:45334-45360` / `:45359`): the AI arm cannot reach the
+    /// live item pool, so each request is queued for the post-tick drain
+    /// (the `wants_hostile_shot` shape). NOTE: the drain lives in
+    /// `world_sim/npcs.rs` (cross-file; queued here, drained by the sim).
+    pub wants_item_drop: Vec<NpcItemDropRequest>,
     /// The aiStyle-64 glow tail's `Lighting.AddLight(i2, j2, r, g, b)`
     /// request (`NPC.cs:34162`/`:34166`/`:34170`) — `(tile_x, tile_y,
     /// [r, g, b])`, the colours already scaled by `this.scale` and the
@@ -7396,6 +7423,7 @@ impl Npc {
             live_lava_immune: kind.lava_immune(),
             reflects_projectiles: false,
             wants_item_sounds: Vec::new(),
+            wants_item_drop: Vec::new(),
             wants_ai_light: Vec::new(),
             pending_dummy_deactivate: None,
             hit_sound_override: None,
@@ -7820,13 +7848,17 @@ impl Npc {
     pub(crate) fn apply_depth_gravity(&mut self, world: &World) {
         let ty = self.kind.cs_id() as i32;
         // The per-type vy clamps (the rows the shared ladder cannot express
-        // because they mutate velocity): 258 >3, 576/577 >32, 427 >4.
+        // because they mutate velocity): 258 >3, 576/577 >32, 427 >4, 426 >3.
         if ty == 258 && self.vy > 3.0 {
             self.vy = 3.0;
         } else if (ty == 576 || ty == 577) && self.ai[0] > 0.0 && self.ai[1] == 2.0 && self.vy > 32.0 {
             self.vy = 32.0;
         } else if ty == 427 && self.ai[2] == 1.0 && self.vy > 4.0 {
             self.vy = 4.0;
+        } else if ty == 426 && self.vy > 3.0 {
+            // `NPC.cs:92166-92173` — VortexHornetQueen: `gravity = 0.1f;
+            // if (velocity.Y > 3f) velocity.Y = 3f;`
+            self.vy = 3.0;
         }
         // ONE shared ladder (`depth_gravity`) - the former duplicate body.
         let gravity = self.depth_gravity(world);
@@ -8255,10 +8287,15 @@ impl Npc {
             // scorpions 366/367) ride the focused
             // `npc_ai_town_critter::town_critter_step` (the TownCritter
             // subset). The kind guard keeps this arm scoped to the
-            // critters; the town NPCs + the waterfowl walkers + the
-            // TownCritter golds fall through to the unguarded 7 arm
-            // below (the merge moved the guard FIRST — the keep-both
-            // splice had it after the unguarded arm, where it was dead).
+            // critters; the town NPCs + the other TownCritter kinds
+            // (Bunny/PartyBunny, GoldMouse, Seagull/Grebe, the Turtles, the
+            // Squirrels/Mouse, Rat, the gem critters …) fall through to the
+            // full 7 arm below, where `town_critter_head_prepass` runs the
+            // `NPC.cs:53891-53908` critter head and `town_npc_ai` owns the
+            // full `AI_007` state machine (including the `:53793-53797`
+            // waterfowl takeoff). The merge moved the guard FIRST — the
+            // keep-both splice had it after the unguarded arm, where it was
+            // dead.
             7 if is_town_critter_kind(self.kind) => {
                 self.ai_007_town_critter(world, player, rng);
             }
@@ -9964,11 +10001,13 @@ impl Npc {
     /// `:59292-59295`).
     ///
     /// Deviations (documented, the `update_martian_shooter` precedent): the
-    /// player's `stealth`/`itemAnimation` gate (`:59641`) is constants-off;
-    /// the `ai[3] < 0` cultist-retreat block (`:56181-56220`, the sibling
+    /// `ai[3] < 0` cultist-retreat block (`:56181-56220`, the sibling
     /// `Main.npc[num10]` read) is unported (the port has no cultist-leader
     /// link seam); the walk's obstacle-jump scan rides the walker's
-    /// collision stand-in.
+    /// collision stand-in. The stop-and-fire gate carries the C#
+    /// `stealth`/`itemAnimation` pair (`NPC.cs:60333-60336`: `if
+    /// (stealth == 0f && itemAnimation == 0) flag22 = false;`) via the live
+    /// `player.stealth`/`player.item_animation_active` fields.
     fn update_cultist_archer(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
@@ -10053,11 +10092,15 @@ impl Npc {
             }
         } else {
             // `:59634-59713` — the aggression/stop entry: grounded +
-            // ai[1] <= 0 + the player alive + CanHit + the aim under 700 px
-            // → the stop with the 80-tick timer + the octant.
+            // ai[1] <= 0 + the player alive + the stealth/itemAnimation
+            // gate + CanHit + the aim under 700 px → the stop with the
+            // 80-tick timer + the octant.
+            // `NPC.cs:60333-60336`: `if (Main.player[target].stealth == 0f
+            // && Main.player[target].itemAnimation == 0) flag22 = false;`
             if self.vy == 0.0
                 && self.ai[1] <= 0.0
                 && player.hp > 0
+                && (player.stealth != 0.0 || player.item_animation_active)
                 && crate::projectile::can_hit(
                     world,
                     self.x,
@@ -14858,9 +14901,10 @@ impl Npc {
             dust,
             dust_ctx,
             rng,
-            // The port is single-difficulty classic until the difficulty
-            // system lands (`GameDifficultyLevel.cs:18`, the module's seam).
-            difficulty: 1.0,
+            // `NPC.difficulty` (`NPC.cs:6549`, latched by `ScaleStats` from
+            // `Main.Difficulty`): the live field the difficulty curves read
+            // (`:35677`/`:35832`); 1.0 on a fresh Classic shell.
+            difficulty: self.difficulty,
         };
         let out = crate::npc_ai_style74::style74_step(self, &mut env);
         // `:35310`/`:35358`/`:35394` — the difficulty-scaled kb write rides
@@ -15093,7 +15137,21 @@ impl Npc {
         self.reflects_projectiles = out.reflects_projectiles;
         let _ = out.reflect_request;
         let _ = out.despawn_stats;
-        let _ = out.stuff_cannon_items;
+        // `NPC.cs:45359` — `Item.NewItem(..., itemID, 1, false, -1,
+        // GrabDelayForAllPlayers, new Vector2(num2, num3))`: the burst's
+        // spawn requests queue for the sim's item drain (the `Item.NewItem`
+        // box is the NPC's position + size, `:41841-41843`).
+        for item in out.stuff_cannon_items {
+            self.wants_item_drop.push(NpcItemDropRequest {
+                item_type: item.item_type,
+                x: item.x,
+                y: item.y,
+                width: item.width,
+                height: item.height,
+                vx: item.vx,
+                vy: item.vy,
+            });
+        }
         self.axis_band_integrate_fall(
             world,
             out.no_tile_collide,
@@ -15365,7 +15423,12 @@ impl Npc {
         };
         let out = crate::npc_ai_style101::style101_step(self, &mut env);
         if out.died {
-            self.hp = 0;
+            // `NPC.cs:40582-40586` — `HitEffect(0, 9999.0); active = false;`
+            // (no `life = 0`, so no checkDead / loot / death cue): the silent
+            // `active = false` is the despawn request + zero contact damage
+            // (the style-99/100/104 convention, `npc.rs:15296-15301`).
+            self.despawn_timer = 0;
+            self.damage_override = Some(0);
         }
         for s in out.shots {
             self.wants_hostile_shot
@@ -15761,7 +15824,9 @@ impl Npc {
 
     /// The aiStyle-113 outcome drain: the spawn request queues on
     /// `wants_balloon_slave`; the ride/pop side effects queue for the sim's
-    /// slave pass. The pop's NPCDeath63 is played once by the death retain.
+    /// slave pass. The pop's NPCDeath63 cue is queued on `wants_sound` (the
+    /// C# plays it inline at `:48531`/`:48642`) and the pop is flagged as
+    /// the silent `active = false` bypass (`moon_despawn_kill`).
     fn drain_style113_out(&mut self, out: crate::npc_ai_style113::Style113Outcome) {
         if let Some(spawn) = out.spawn {
             self.wants_balloon_slave = Some((spawn.x as f32, spawn.y as f32, spawn.variant));
@@ -15769,8 +15834,26 @@ impl Npc {
         self.balloon_slave_ride = out.slave_ride;
         self.balloon_pop_rewind = out.pop_rewind;
         self.balloon_slave_release = out.slave_release;
-        let _ = out.sounds; // the death retain owns the NPCDeath63 play
+        for (_kind, style, x, y) in out.sounds {
+            if style == 63 {
+                // `:48531`/`:48642` — `SoundEngine.PlaySound(DeathSound,
+                // position)` = NPCDeath63 `(4, 63)` (case 4's pitch draw).
+                self.wants_sound.push(NpcSoundRequest {
+                    cue: NpcSoundCue::NpcDeath63,
+                    x,
+                    y,
+                });
+            }
+        }
         if out.died {
+            // `NPC.cs:48527-48531`/`:48638-48642` — the pop sets `life = -1;
+            // HitEffect(); active = false; netUpdate = true; PlaySound(
+            // DeathSound, position)` and returns BEFORE `checkDead`: no
+            // bestiary, banner, loot or death-event tail. The port's
+            // `active = false` bypass is `moon_despawn_kill`; the death
+            // pre-pass still runs `HitEffect` once (the 594 canonical arm
+            // skips its copy on the `balloon_pop_rewind` marker, S12 c1188).
+            self.moon_despawn_kill = true;
             self.damage_override = Some(0);
         }
     }
@@ -16911,10 +16994,11 @@ impl Npc {
                 unreachable!("aiStyle 56 rides the style axis (S1-D-3-wire-smallkinds)")
             }
             // W4-c10 — the waterfowl WALKERS (362/364/602/608, aiStyle 7):
-            // the axis' guarded 7 arm routes the Duck pair to the f18
-            // town-critter machine; the Seagull/Grebe pair falls through
-            // the town arm to here — the town-walk stand-in plus the
-            // `AI_007` head's takeoff gate (`NPC.cs:53180-53184`).
+            // the axis' 7 arm intercepts every aiStyle-7 kind first (the
+            // Duck pair → `town_critter_step`, the Seagull/Grebe pair →
+            // the full `ai_007_town_family`, whose `town_npc_ai` owns the
+            // takeoff at `NPC.cs:53793-53797`), so this arm is unreachable
+            // through `update_rng` (direct kind-dispatch fallback only).
             NpcKind::Duck | NpcKind::DuckWhite | NpcKind::Seagull | NpcKind::Grebe => {
                 self.waterfowl_walker_step(world, player, dt, rng);
             }
@@ -16944,10 +17028,11 @@ impl Npc {
                 unreachable!("aiStyle 65 rides the style axis (W4-c10 roster tail)")
             }
             // W4-c10 roster tail — the TownCritter golds (443/445/447,
-            // aiStyle 7): the `AI_007_TownEntities` wander/hop subset
-            // (`npc_ai_critter::critter_ai`, the d38 module — the GoldFrog's
-            // wet swim tail rides along). The full town machine is
-            // `npc_ai_town.rs`'s wiring step (the waterfowl walkers' note).
+            // aiStyle 7): the axis' 7 arm intercepts every aiStyle-7 kind
+            // first (GoldBunny/GoldFrog → `town_critter_step`, GoldMouse →
+            // the full `ai_007_town_family` with the critter head prepass),
+            // so this `critter_ai` arm is unreachable through `update_rng`
+            // (direct kind-dispatch fallback only).
             NpcKind::GoldBunny | NpcKind::GoldFrog | NpcKind::GoldMouse => {
                 let (w, h) = self.size();
                 self.wet = is_wet(world, self.x, self.y, w, h);
@@ -17038,10 +17123,19 @@ impl Npc {
             NpcKind::CultistArcherBlue | NpcKind::CultistArcherWhite => {
                 self.update_cultist_archer(world, player, rng)
             }
-            // The ArmedZombie 430: the aiStyle-3 charge family
-            // (`npc_ai3_speeds::apply_ladder`'s 430-436 arm) via the
-            // fighter walker (the chase gate + the ladder + integration).
-            NpcKind::ArmedZombie => {
+            // The ArmedZombie 430-436: the aiStyle-3 charge family
+            // (`npc_ai3_speeds::apply_ladder`'s 430-436 arm, `NPC.cs:58940-59000`)
+            // via the fighter walker (the chase gate + the ladder + integration).
+            // The six variant kinds (431-436) were missing from the match and
+            // fell to the `_ => {}` no-op, freezing them; the C# groups
+            // 430-436 into one arm (`:58940`).
+            NpcKind::ArmedZombie
+            | NpcKind::ArmedZombieEskimo
+            | NpcKind::ArmedZombiePincussion
+            | NpcKind::ArmedZombieSlimed
+            | NpcKind::ArmedZombieSwamp
+            | NpcKind::ArmedZombieTwiggy
+            | NpcKind::ArmedZombieCenx => {
                 crate::npc_ai::walker_step_fighter(
                     self,
                     world,
@@ -37349,6 +37443,46 @@ impl Npc {
         self.cultist_deferred_state = out.deferred_state;
     }
 
+    /// `NPC.cs:53891-53908` — the `NPCID.Sets.TownCritter` head for the kinds
+    /// that ride the full `AI_007_TownEntities` arm (`!is_town_critter_kind`):
+    /// `TargetClosest()`, the left/right facing by the player's X, and the
+    /// first-tick `UpdateHomeTileState(homeless, (int)((X + width/2) / 16),
+    /// homeTileY)` (`homeTileY` stays -1 exactly like the C# field default).
+    /// Skipped on the two early-return paths `town_npc_ai` owns: the
+    /// waterfowl takeoff (`:53793-53797`) and the shimmer state 25
+    /// (`:53800-53890`). RNG-free (`TargetClosest` draws nothing).
+    fn town_critter_head_prepass(&mut self, world: &World, player: &Player) {
+        let net_id = self.kind.net_id();
+        if !crate::npc_ai_town::town_critter(net_id) || self.target != 255 {
+            return;
+        }
+        if self.ai[0] == 25.0
+            || (matches!(net_id, 362 | 364 | 602 | 608)
+                && (self.vy > 4.0 || self.vy < -4.0 || self.wet))
+        {
+            return;
+        }
+        let cand = crate::npc_target::session_candidate(player);
+        let players = [cand];
+        crate::npc_target::target_closest(self, world, &players, true, 7, 0);
+        let p = players
+            .get(self.target as usize)
+            .unwrap_or(&crate::npc_target::NO_TARGET);
+        if self.x < p.x {
+            self.facing = 1;
+            self.sprite_dir = self.facing;
+        }
+        if self.x > p.x {
+            self.facing = -1;
+            self.sprite_dir = self.facing;
+        }
+        if self.home.is_none() {
+            let (w, _) = self.size();
+            let hx = ((self.x + w / 2.0) / 16.0) as i32;
+            self.home = Some((hx, -1));
+        }
+    }
+
     /// The aiStyle-7 family arm: `NPC.AI()`'s `if (this.aiStyle == 7)`
     /// block (`NPC.cs:20882-20886`) through the faithful
     /// `npc_ai_town::town_npc_ai` (`AI_007_TownEntities`,
@@ -37371,9 +37505,20 @@ impl Npc {
     /// drain; every DRAW already ran on the caller's stream.
     fn ai_007_town_family(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
-        // `Entity.wet` — the port latches it pre-AI (the eye convention);
+        // `Entity.wet` - the port latches it pre-AI (the eye convention);
         // the wet flee/drown tails read it (`:53644`/`:53725`).
         self.wet = is_wet(world, self.x, self.y, w, h);
+        // F194 c0864/c0882 — the C# `AI_007_TownEntities` critter head
+        // (`NPC.cs:53891-53908`) sits inside `town_npc_ai` but its block was
+        // an empty stub; the kinds outside `is_town_critter_kind` (Bunny 46,
+        // Penguin 148/149, Squirrel 299/538/539, Mouse 300, Rat 610,
+        // GoldMouse 447, Turtle 616/617, SeaTurtle 625, Seagull 602, Grebe
+        // 608, the 639-652 gem critters …) reach the full town machine and
+        // must run TargetClosest + facing + the first-tick home stamp there.
+        // The helper mirrors the C# order/gates: `town_npc_ai` returns early
+        // on the waterfowl takeoff (`:53793-53797`) and the shimmer state 25
+        // (`:53800-53890`), so the head is skipped on those paths.
+        self.town_critter_head_prepass(world, player);
         // The live sibling views + the door-gate entity snapshot are
         // stamped at the NPC's own slot turn by the sim; taken here
         // because the arm borrows `&mut self` (`town_npc_ai`).
@@ -38362,6 +38507,12 @@ impl Npc {
             // (this boss) is the current single-Empress behaviour.
             remix_scan_center: None,
         };
+        // `NPC.cs:18209`/`:18222` — `ScaleStats_ByDifficulty`
+        // overwrites `damage` with the difficulty-scaled row, then
+        // `defDamage = damage` latches it (`:18209`); the AI tail rewrites
+        // `damage = (int)((float)defDamage * num16)` (`:47495`). The port's
+        // scaled base is `difficulty_damage` (None on Classic = the 80 row).
+        let scaled_def_damage = self.difficulty_damage.unwrap_or(EMPRESS_DEF_DAMAGE);
         let mut s = EmpressState {
             ai0: self.ai[0],
             ai1: self.ai[1],
@@ -38373,11 +38524,11 @@ impl Npc {
             vx: self.vx,
             vy: self.vy,
             alpha: self.alpha as i32,
-            damage: self.damage_override.unwrap_or(EMPRESS_DEF_DAMAGE),
+            damage: self.damage_override.unwrap_or(scaled_def_damage),
             defense: self.defense(),
             life: self.hp,
             life_max: self.max_hp,
-            def_damage: EMPRESS_DEF_DAMAGE,
+            def_damage: scaled_def_damage,
             def_defense: EMPRESS_DEF_DEFENSE,
             target: self.target,
             // `base.whoAmI` — the port's compacting list rides the
@@ -39410,8 +39561,10 @@ mod tests {
             Some("dd2_goblin_death_0")
         );
         // The C#'s `null` hit guard (`NPC.cs:8537`): the Brain Scrambler (381)
-        // and the Ray Gunner (382) carry no hit row — no hit sound at all.
-        assert_eq!(NpcKind::BrainScrambler.hit_sound(), None);
+        // and the Ray Gunner (382) carry the shared hit row (`NPC.cs:13904`
+        // `else if (type >= 381 && type <= 382) { ... HitSound = SoundID.NPCHit39; }`).
+        assert_eq!(NpcKind::BrainScrambler.hit_sound(), Some("NPC_Hit_39"));
+        assert_eq!(NpcKind::RayGunner.hit_sound(), Some("NPC_Hit_39"));
         // a05-S05-031-1 — the pair's shared death row (`NPC.cs:13896-13905`
         // sets `DeathSound = SoundID.NPCDeath57` at `:13905`).
         assert_eq!(NpcKind::RayGunner.death_sound(), Some("NPC_Killed_57"));
@@ -58792,7 +58945,9 @@ mod w4_d35_a_tests {
         assert_eq!(NpcKind::GoblinScout.behind_tiles(), false, "GoblinScout behindTiles");
         assert_eq!(NpcKind::GoblinScout.no_gravity(), false, "GoblinScout noGravity");
         assert_eq!(NpcKind::Bird.behind_tiles(), false, "Bird behindTiles");
-        assert_eq!(NpcKind::Bird.no_gravity(), false, "Bird noGravity");
+        // F098 c1031 — `NPC.cs:25495` aiStyle 24 sets `noGravity = true;`
+        // (bird rows 74/297/298 `:9787-9791`; Owl 611 `:16888-16892`).
+        assert_eq!(NpcKind::Bird.no_gravity(), true, "Bird noGravity");
         assert_eq!(NpcKind::Pixie.behind_tiles(), false, "Pixie behindTiles");
         assert_eq!(NpcKind::Pixie.no_gravity(), true, "Pixie noGravity");
         assert_eq!(NpcKind::ArmoredSkeleton.behind_tiles(), false, "ArmoredSkeleton behindTiles");
@@ -59359,7 +59514,9 @@ mod w4_d35_f_tests {
         assert!(NpcKind::VileSpit.no_gravity(), "VileSpit noGravity");
         assert!(NpcKind::VileSpit.no_tile_collide(), "VileSpit noTileCollide");
         assert_eq!(NpcKind::TheHungryII.behind_tiles(), false, "TheHungryII behindTiles");
-        assert_eq!(NpcKind::TheHungryII.no_gravity(), false, "TheHungryII noGravity");
+        // F098 c1031 — `NPC.cs:52891` `AI_002_FloatingEye` sets
+        // `noGravity = true;` (F098 data.rs `no_gravity` eye group).
+        assert_eq!(NpcKind::TheHungryII.no_gravity(), true, "TheHungryII noGravity");
         assert_eq!(NpcKind::ChaosElemental.behind_tiles(), false, "ChaosElemental behindTiles");
         assert_eq!(NpcKind::ChaosElemental.no_gravity(), false, "ChaosElemental noGravity");
         assert_eq!(NpcKind::Slimer.behind_tiles(), false, "Slimer behindTiles");
@@ -64116,5 +64273,324 @@ mod f047_tests {
         }
         let _ = witness.next_max(120); // the retreat's `60 + Next(120)` timer
         assert_eq!(rng, witness, "the retreat burst's C# roll order");
+    }
+}
+
+#[cfg(test)]
+mod f194_tests {
+    //! F194 witness tests (C# 1.4.6.2; each cites its line).
+    use super::*;
+
+    fn flat_world() -> World {
+        let mut w = World::new("f194".into(), 200, 120);
+        for x in 0..w.width {
+            for y in 80..w.height {
+                let i = w.index(x, y);
+                w.tiles[i] = tr_core::Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        w.spawn_x = 20;
+        w.spawn_y = 20;
+        w.compute_column_surface();
+        w.compute_chunks();
+        w
+    }
+
+    /// c0998 [HIGH] — `NPC.cs:18222` scales `damage` by difficulty and
+    /// `:18209` latches `defDamage = damage`; the AI tail (`:47495`) rewrites
+    /// `damage = (int)((float)defDamage * num16)`. The adapter must feed the
+    /// scaled defDamage, not the classic 80, into `EmpressState`.
+    #[test]
+    fn f194_c0998_empress_contact_damage_scales_by_difficulty() {
+        let mut w = flat_world();
+        w.day_time = false; // no daylight one-shot enrage row
+        w.hard_mode = false;
+        let mut player = Player::spawn(&w);
+        player.x = 600.0;
+        player.y = 400.0;
+
+        // Classic: `difficulty_damage` None -> the 80 SetDefaults row.
+        w.game_mode = 0;
+        let mut classic = Npc::new(NpcKind::EmpressOfLight, 500.0, 400.0, 1, 0.0);
+        classic.hp = classic.max_hp;
+        classic.apply_scale_stats(&w, None, &[]);
+        assert_eq!(classic.difficulty_damage, None, "classic keeps the 80 row");
+        let mut rng = UnifiedRandom::new(7);
+        classic.ai_120_empress(&w, &player, &mut rng);
+        assert_eq!(classic.damage_override, Some(80), "classic contact 80");
+
+        // Expert: ScaleStats latches 160 (`80 x 2`, `:18222`); the old
+        // adapter pinned def_damage to 80 and overwrote the scaled 160.
+        w.game_mode = 1;
+        let mut expert = Npc::new(NpcKind::EmpressOfLight, 500.0, 400.0, 1, 0.0);
+        expert.hp = expert.max_hp;
+        expert.apply_scale_stats(&w, None, &[]);
+        assert_eq!(expert.difficulty_damage, Some(160), "Expert scaled damage x2");
+        let mut rng = UnifiedRandom::new(7);
+        expert.ai_120_empress(&w, &player, &mut rng);
+        assert_eq!(expert.damage_override, Some(160), "Expert contact 160");
+    }
+
+    /// c0862 — `NPC.cs:92166-92173`: VortexHornetQueen (426) `gravity = 0.1f;
+    /// if (velocity.Y > 3f) velocity.Y = 3f;` inside the same else-if chain
+    /// as the 258/576/577/427 clamps.
+    #[test]
+    fn f194_c0862_vortex_hornet_queen_vy_clamps_at_three() {
+        let w = flat_world();
+        let mut n = Npc::new(NpcKind::VortexHunter, 200.0, 200.0, 1, 0.0);
+        assert_eq!(n.kind.cs_id(), 426, "VortexHunter is type 426");
+        let g = n.depth_gravity(&w);
+        n.vy = 5.0;
+        n.apply_depth_gravity(&w);
+        assert_eq!(n.vy, 3.0 + g, "426 clamps vy > 3 to 3 before gravity");
+        n.vy = 2.0;
+        n.apply_depth_gravity(&w);
+        assert_eq!(n.vy, 2.0 + g, "under the cap: untouched");
+
+        // Another kind keeps the unclamped fall.
+        let mut z = Npc::new(NpcKind::Zombie, 200.0, 200.0, 1, 0.0);
+        let zg = z.depth_gravity(&w);
+        z.vy = 5.0;
+        z.apply_depth_gravity(&w);
+        assert_eq!(z.vy, 5.0 + zg, "only 426 clamps");
+    }
+
+    /// c0866 — `NPC.cs:60333-60336`: `if (Main.player[target].stealth == 0f
+    /// && Main.player[target].itemAnimation == 0) flag22 = false;` — the
+    /// stealthy + idle player cannot arm the stop-and-fire cycle.
+    #[test]
+    fn f194_c0866_cultist_archer_stop_gate_reads_stealth_and_item_animation() {
+        let w = flat_world();
+        let floor_y = 80.0 * TILE_PX;
+        let cases = [
+            (0.0f32, false, false), // stealthed + idle -> blocked
+            (0.0, true, true),      // stealthed but swinging -> arms
+            (0.5, false, true),     // partially visible -> arms
+            (1.0, false, true),     // stock visible idle -> arms
+        ];
+        for (stealth, swinging, arms) in cases {
+            let mut archer =
+                Npc::new(NpcKind::CultistArcherBlue, 100.0, floor_y - 40.0, 1, 0.0);
+            archer.hp = archer.max_hp;
+            archer.target = 0;
+            archer.ai = [0.0, 0.0, 0.0, 0.0];
+            archer.vy = 0.0;
+            let mut player = Player::spawn(&w);
+            player.x = 160.0;
+            player.y = floor_y - crate::player::HEIGHT;
+            player.stealth = stealth;
+            player.item_animation_active = swinging;
+            let mut rng = UnifiedRandom::new(11);
+            archer.update_cultist_archer(&w, &player, &mut rng);
+            assert_eq!(
+                archer.ai[1] == 80.0,
+                arms,
+                "stealth {stealth} swinging {swinging}: ai[1] {}",
+                archer.ai[1]
+            );
+        }
+    }
+
+    /// c0874 — `NPC.cs:35677`/`:35832`: style 74 reads `NPC.difficulty` for
+    /// the kb (`GetKnockbackMultiplier_ScaledByDifficulty`: 1->1, 3->0.8)
+    /// and the scaled 80 implosion damage; the adapter hardcoded 1.0.
+    #[test]
+    fn f194_c0874_drone_hover_kb_uses_live_difficulty() {
+        let w = flat_world();
+        let player = Player::spawn(&w);
+        let ctx = permissive_dust_ctx(&w);
+        for (difficulty, want) in [(1.0f32, 0.3f32), (2.0, 0.27), (3.0, 0.24)] {
+            let mut drone = Npc::new(NpcKind::MartianDrone, 300.0, 200.0, 1, 0.0);
+            drone.hp = drone.max_hp;
+            drone.difficulty = difficulty;
+            let mut dust = tr_core::particles::DustPool::new();
+            let mut rng = UnifiedRandom::new(5);
+            drone.ai_074_hover_charge(&w, &player, &mut rng, &mut dust, &ctx);
+            let kb = drone.kb_resist_override.expect("state 0 writes kb");
+            assert!(
+                (kb - want).abs() < 1e-4,
+                "difficulty {difficulty}: kb {kb} want {want}"
+            );
+        }
+    }
+
+    /// c0877 — `NPC.cs:45334-45360`: the tenth-anniversary state-8 stuff
+    /// cannon fires 10 items every 20 ticks; each `Item.NewItem(..., X, Y,
+    /// width, height, itemID, 1, ..., velocity)` queues on `wants_item_drop`
+    /// for the sim's item drain.
+    #[test]
+    fn f194_c0877_big_mimic_stuff_cannon_queues_item_drops() {
+        let mut w = flat_world();
+        w.seeds.insert(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        let mut player = Player::spawn(&w);
+        player.x = 400.0;
+        player.y = 300.0;
+        let mut mimic = Npc::new(NpcKind::BigMimicCorruption, 100.0, 100.0, 1, 0.0);
+        mimic.hp = mimic.max_hp;
+        mimic.ai = [8.0, 19.0, 0.0, 0.0]; // the bump makes 20 -> burst
+        mimic.target = 0;
+        let mut rng = UnifiedRandom::new(476);
+        mimic.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(mimic.wants_item_drop.len(), 10, "ten cannon shots");
+        for req in &mimic.wants_item_drop {
+            assert!(
+                crate::npc_ai_style87::ITEMS_FOR_STUFF_CANNON.contains(&req.item_type),
+                "roster item {}",
+                req.item_type
+            );
+            assert_eq!((req.x, req.y, req.width, req.height), (100, 100, 28, 44));
+            assert!(req.vx.is_finite() && req.vy.is_finite());
+        }
+    }
+
+    /// c0878 — `NPC.cs:40582-40586`: the Ancient Doom's fuse ends with
+    /// `HitEffect(0, 9999.0); active = false;` — no `life = 0`, so no
+    /// checkDead / loot / death cue. The port's silent removal is
+    /// `despawn_timer = 0` + zero contact damage (the 100/104 pattern).
+    #[test]
+    fn f194_c0878_ancient_doom_fuse_is_a_silent_despawn() {
+        let w = flat_world();
+        let mut player = Player::spawn(&w);
+        player.x = 400.0;
+        player.y = 300.0;
+        let mut doom = Npc::new(NpcKind::AncientDoom, 100.0, 100.0, 1, 0.0);
+        doom.hp = doom.max_hp;
+        doom.ai = [0.0, 420.0, 0.0, 0.0]; // ai[1] >= fuse after the +1 step
+        let mut rng = UnifiedRandom::new(7);
+        doom.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert!(doom.hp > 0, "active=false is not a kill (no hp=0)");
+        assert_eq!(doom.despawn_timer, 0, "the silent despawn request");
+        assert_eq!(doom.damage_override, Some(0), "no contact damage");
+        assert_eq!(doom.wants_hostile_shot.len(), 4, "the fuse's four bolts");
+    }
+
+    /// c0879 — `NPC.cs:48631-48642`: the Windy Balloon pop sets `life = -1;
+    /// HitEffect(); active = false; netUpdate = true; PlaySound(DeathSound,
+    /// position)` and returns BEFORE checkDead. The port flags the silent
+    /// bypass (`moon_despawn_kill`) and queues the NPCDeath63 cue (which the
+    /// death retain would otherwise play through checkDead).
+    #[test]
+    fn f194_c0879_windy_balloon_pop_is_a_silent_bypass() {
+        let w = flat_world();
+        let player = Player::spawn(&w);
+        let mut balloon = Npc::new(NpcKind::WindyBalloon, 100.0, 100.0, 1, 0.0);
+        balloon.hp = 1;
+        balloon.max_hp = 1;
+        balloon.local_ai[0] = 1.0; // past the first-tick init
+        balloon.ai[1] = 1.0; // the balloon scale
+        balloon.ai[2] = 1.0; // colour 1 (gore base 1125)
+        balloon.collide_x = true; // the free-drift pop gate
+        balloon.balloon_slave_view = None;
+        let mut rng = UnifiedRandom::new(9);
+        balloon.ai_113_balloon(&w, &player, &mut rng);
+        assert_eq!(balloon.hp, -1, "life = -1 (:48638)");
+        assert!(balloon.moon_despawn_kill, "active=false bypass (no checkDead)");
+        assert_eq!(balloon.damage_override, Some(0));
+        assert!(balloon.balloon_pop_rewind.is_some(), "the pop marker");
+        assert!(
+            balloon
+                .wants_sound
+                .iter()
+                .any(|s| matches!(s.cue, NpcSoundCue::NpcDeath63)),
+            "the pop's NPCDeath63 cue is queued"
+        );
+    }
+
+    /// c0864/c0882 — `NPC.cs:53891-53908`: a targetless TownCritter in the
+    /// full `AI_007_TownEntities` arm runs `TargetClosest()`, faces the
+    /// player by X and stamps `UpdateHomeTileState(homeless, (int)((X +
+    /// width/2)/16), homeTileY=-1)`; the takeoff early return
+    /// (`:53793-53797`) skips the head.
+    #[test]
+    fn f194_c0864_town_critter_head_prepass_faces_and_stamps_home() {
+        let w = flat_world();
+        for kind in [
+            NpcKind::Bunny,
+            NpcKind::GoldMouse,
+            NpcKind::Seagull,
+            NpcKind::Grebe,
+            NpcKind::Rat,
+            NpcKind::Turtle,
+            NpcKind::SeaTurtle,
+            NpcKind::SquirrelRed,
+        ] {
+            let mut n = Npc::new(kind, 1000.0, 700.0, 1, 0.0);
+            n.target = 255;
+            n.home = None;
+            let mut p = Player::spawn(&w);
+            p.x = 1200.0;
+            p.y = 700.0;
+            n.town_critter_head_prepass(&w, &p);
+            assert_eq!(n.target, 0, "{kind:?}: TargetClosest targets slot 0");
+            assert_eq!(n.facing, 1, "{kind:?}: player is to the right");
+            assert_eq!(n.sprite_dir, 1, "{kind:?}: sprite direction");
+            let (cw, _) = n.size();
+            let want_home = ((1000.0 + cw / 2.0) / 16.0) as i32;
+            assert_eq!(n.home, Some((want_home, -1)), "{kind:?}: home stamp");
+
+            // Player to the left flips the facing.
+            let mut n2 = Npc::new(kind, 1000.0, 700.0, 1, 0.0);
+            n2.target = 255;
+            n2.home = None;
+            p.x = 800.0;
+            n2.town_critter_head_prepass(&w, &p);
+            assert_eq!(n2.facing, -1, "{kind:?}: player is to the left");
+            assert_eq!(n2.target, 0, "{kind:?}: TargetClosest slot 0");
+        }
+
+        // A wet Seagull takes the `:53793-53797` takeoff early return in
+        // `town_npc_ai`, so the head must not run.
+        let mut wet = Npc::new(NpcKind::Seagull, 1000.0, 700.0, -1, 0.0);
+        wet.target = 255;
+        wet.home = None;
+        wet.wet = true;
+        wet.vy = 0.0;
+        let mut p = Player::spawn(&w);
+        p.x = 1200.0;
+        p.y = 700.0;
+        wet.town_critter_head_prepass(&w, &p);
+        assert_eq!(wet.target, 255, "takeoff tick skips the head");
+        assert_eq!(wet.home, None, "takeoff tick stamps no home");
+    }
+
+    /// c0883 — `NPC.cs:58940-59000`: ArmedZombie 430-436 share one
+    /// `AI_003_Fighters` arm (the charge family ladder); the six variants
+    /// 431-436 were missing from `update_kind_ai` and hit `_ => {}`.
+    #[test]
+    fn f194_c0883_armed_zombie_variants_are_dispatched() {
+        let mut w = flat_world();
+        w.day_time = false; // night: not the day-discouraged branch
+        for kind in [
+            NpcKind::ArmedZombie,
+            NpcKind::ArmedZombieEskimo,
+            NpcKind::ArmedZombiePincussion,
+            NpcKind::ArmedZombieSlimed,
+            NpcKind::ArmedZombieSwamp,
+            NpcKind::ArmedZombieTwiggy,
+            NpcKind::ArmedZombieCenx,
+        ] {
+            let mut n = Npc::new(kind, 100.0, 80.0 * TILE_PX - 40.0, 1, 0.0);
+            n.hp = n.max_hp;
+            let start_x = n.x;
+            let mut player = Player::spawn(&w);
+            player.x = 200.0;
+            player.y = 80.0 * TILE_PX - crate::player::HEIGHT;
+            let mut rng = UnifiedRandom::new(13);
+            n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+            assert!(
+                n.vx > 0.0,
+                "{kind:?}: the charge ladder accelerates (vx {})",
+                n.vx
+            );
+            assert!(
+                n.x > start_x,
+                "{kind:?}: the walker integrates (dx {})",
+                n.x - start_x
+            );
+        }
     }
 }
