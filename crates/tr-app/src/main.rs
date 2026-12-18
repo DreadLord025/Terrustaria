@@ -1036,9 +1036,9 @@ fn main() -> Result<()> {
     // in a native dialog instead of discarding the write result.
     std::panic::set_hook(Box::new(|info| {
         let backtrace = std::backtrace::Backtrace::force_capture();
-        let msg = format!("panic: {info}
-{backtrace}
-");
+        // `Program.cs:252`: `string text = e.ToString();` — no trailing newline;
+        // `DisplayException` appends the line breaks (`:265-267`).
+        let msg = format!("panic: {info}\n{backtrace}");
         write_crash_log(&msg);
         eprintln!("{msg}");
         show_crash_dialog(&msg);
@@ -1207,34 +1207,83 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// The disk half of `Program.DisplayException` (`Program.cs:263-268`): the crash
-/// text must survive even when the process has no console, so try the vanilla
-/// location (the CWD) first, then the game's own folder (a `Program Files`
-/// install may not be writable, a user copy usually is) and finally the temp
-/// dir, which always is. Failures are reported instead of discarded.
+/// The disk half of `Program.DisplayException` (`Program.cs:263-268`): the
+/// crash text must survive even when the process has no console, so append one
+/// entry — the `DateTime.Now` line, the text and a blank line — to the vanilla
+/// `client-crashlog.txt` in the CWD first, then the game's own folder (a
+/// `Program Files` install may not be writable, a user copy usually is) and
+/// finally the temp dir, which always is. Failures are reported instead of
+/// discarded.
 #[allow(dead_code)]
 fn write_crash_log(msg: &str) {
+    let entry = crash_log_entry(crash_log_now_unix_secs(), msg);
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("crash.log"));
+        candidates.push(cwd.join("client-crashlog.txt"));
     }
     if let Some(dir) = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
     {
-        candidates.push(dir.join("crash.log"));
+        candidates.push(dir.join("client-crashlog.txt"));
     }
-    candidates.push(std::env::temp_dir().join("crash.log"));
+    candidates.push(std::env::temp_dir().join("client-crashlog.txt"));
     for path in &candidates {
-        match std::fs::write(path, msg) {
+        match append_crash_log(path, &entry) {
             Ok(()) => return,
-            Err(e) => eprintln!("crash.log: {}: {e}", path.display()),
+            Err(e) => eprintln!("client-crashlog.txt: {}: {e}", path.display()),
         }
     }
     eprintln!(
-        "crash.log: no writable location (tried {} paths)",
+        "client-crashlog.txt: no writable location (tried {} paths)",
         candidates.len()
     );
+}
+
+/// `new StreamWriter("client-crashlog.txt", append: true)` (`Program.cs:263`):
+/// create the file when missing and append the UTF-8 bytes without a BOM (the
+/// .NET `StreamWriter` default), never truncate the previous crash records.
+fn append_crash_log(path: &std::path::Path, entry: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    file.write_all(entry.as_bytes())
+}
+
+fn crash_log_now_unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// `streamWriter.WriteLine(DateTime.Now); WriteLine(text); WriteLine("");`
+/// (`Program.cs:265-267`): the timestamp line, the message, then a blank line.
+/// The port owns no time-zone database (`tr_core::clock`'s module doc), so the
+/// stamp is the host's UTC now — the documented `DateTime.Now` deviation.
+fn crash_log_entry(unix_secs: u64, msg: &str) -> String {
+    format!("{}\n{msg}\n\n", crash_log_timestamp(unix_secs))
+}
+
+/// `DateTime.Now` rendered `YYYY-MM-DD HH:MM:SS UTC` (Hinnant's
+/// `civil_from_days`, the `capture.rs`/`death.rs` twin).
+fn crash_log_timestamp(unix_secs: u64) -> String {
+    let days = (unix_secs / 86_400) as i64;
+    let rem = unix_secs % 86_400;
+    let (hour, minute, second) = (rem / 3_600, (rem / 60) % 60, rem % 60);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
 }
 
 /// `MessageBox.Show(text, "Terraria: Error", MessageBoxButtons.OK,
@@ -1321,5 +1370,41 @@ mod boot_tests {
             tr_core::localization::GameCulture::Russian,
             "LoadSettings applies configuration.Get(\"Language\", ...) (Main.cs:4593)"
         );
+    }
+}
+
+#[cfg(test)]
+mod crash_log_tests {
+    use super::*;
+
+    #[test]
+    fn c0718_the_crash_timestamp_is_the_utc_civil_stamp() {
+        // 2026-11-18T00:00:00Z = Unix 1_794_960_000 (clock.rs fixture).
+        assert_eq!(crash_log_timestamp(1_794_960_000), "2026-11-18 00:00:00 UTC");
+        assert_eq!(crash_log_timestamp(0), "1970-01-01 00:00:00 UTC");
+    }
+
+    #[test]
+    fn c0718_the_crash_entry_is_timestamp_text_and_a_blank_line() {
+        // Program.cs:265-267: WriteLine(DateTime.Now); WriteLine(text); WriteLine("");
+        let entry = crash_log_entry(1_794_960_000, "panic: boom\nbacktrace");
+        assert_eq!(entry, "2026-11-18 00:00:00 UTC\npanic: boom\nbacktrace\n\n");
+    }
+
+    #[test]
+    fn c0718_the_crash_log_appends_instead_of_truncating() {
+        // Program.cs:263: new StreamWriter("client-crashlog.txt", append: true)
+        let path = std::env::temp_dir().join(format!(
+            "tr_c0718_client-crashlog-{}.txt",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        append_crash_log(&path, &crash_log_entry(1, "first")).unwrap();
+        append_crash_log(&path, &crash_log_entry(2, "second")).unwrap();
+        let got = std::fs::read_to_string(&path).unwrap();
+        assert!(got.starts_with("1970-01-01 00:00:01 UTC\nfirst\n\n"));
+        assert!(got.ends_with("1970-01-01 00:00:02 UTC\nsecond\n\n"));
+        assert_eq!(got.matches("first").count(), 1, "the first entry survives");
+        let _ = std::fs::remove_file(&path);
     }
 }

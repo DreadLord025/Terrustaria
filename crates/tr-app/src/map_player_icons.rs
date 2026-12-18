@@ -42,10 +42,11 @@ pub(crate) const TEAM_COLORS: [[f32; 4]; 6] = [
     [224.0 / 255.0, 100.0 / 255.0, 242.0 / 255.0, 1.0],
 ];
 
-/// `Main.GetPlayerHeadBordersColor` (`Main.cs:56610-56629`). `net_mode` is
-/// 0 singleplayer / 1 client / 2 host; the port's remote peers carry no
-/// team/hostile sync (`PlayerNet`), so they read as team 0, not hostile —
-/// the same values the world draw gives them.
+/// `Main.GetPlayerHeadBordersColor` (`Main.cs:58215-58234`). `net_mode` is
+/// 0 singleplayer / 1 client / 2 host; `dead`, `team` and `hostile` are the
+/// peer's own synced values (`PlayerNet.dead`/`team`/`hostile`, net.rs). The
+/// map callers gate `!dead` before drawing the head, so the dead row here is
+/// the shared default's Transparent arm (`:58217-58220`).
 pub(crate) fn player_head_borders_color(
     dead: bool,
     team: i32,
@@ -73,10 +74,12 @@ pub(crate) fn player_head_borders_color(
     TEAM_COLORS[t]
 }
 
-/// `Main.DrawPlayerMapIcon_CanBeSeen` (`Main.cs:56076-56097`): the local
+/// `Main.DrawPlayerMapIcon_CanBeSeen` (`Main.cs:57608-57629`): the local
 /// player always; a peer needs `active && !ShouldNotDraw` (the port's
 /// snapshots are active by construction and carry no `ShouldNotDraw`),
-/// then the hostile/team gates.
+/// then the hostile/team gates. Callers pass the peer's synced
+/// `PlayerNet.hostile`/`team` and skip `rp.dead` before drawing
+/// (`Main.cs:57247` minimap, `:57177` overlay, `:57463-57466` fullscreen).
 pub(crate) fn player_map_icon_can_be_seen(
     is_local: bool,
     hostile: bool,
@@ -625,7 +628,7 @@ pub(crate) fn draw_revenge_mouse_over(
 mod tests {
     use super::*;
 
-    /// `Main.cs:56610-56629`: the border colour chain.
+    /// `Main.cs:58215-58234`: the border colour chain.
     #[test]
     fn w4_e17_head_borders_follow_the_team_chain() {
         // Singleplayer: White regardless of team.
@@ -649,7 +652,7 @@ mod tests {
         );
     }
 
-    /// `Main.cs:56076-56097`: the visibility gates.
+    /// `Main.cs:57608-57629`: the visibility gates.
     #[test]
     fn w4_e17_can_be_seen_gates() {
         assert!(player_map_icon_can_be_seen(true, true, 0, true, 0));
