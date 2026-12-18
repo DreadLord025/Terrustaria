@@ -9523,7 +9523,39 @@ fn item_use_arms(
     // cadence (tileSpeed for the brush/scraper-tile, wallSpeed for the roller/
     // scraper-wall) and returns whether the held item IS a paint tool (the
     // place route below must not run under it).
-    if use_paint_tool(app, tx, ty, starting, inside_swing) {
+    // c2753 — `PlaceThing_ItemInExtractinator` gates on `controlUseItem`
+    // (`Player.cs:42068`), which `MouseLeft` sets (`TriggersSet.cs:837-842`):
+    // the extractinator trade is a LEFT-button action, NOT the right-button
+    // `controlUseTile`. The port routes the whole `PlaceThing` family through
+    // the RMB `place_down` deviation (the `else if` below); run the trade on
+    // the C# left-button path as well (the RMB arm stays as the documented
+    // family deviation witness). Paint tools are never extractinator items,
+    // so probing before `use_paint_tool` is observationally identical to C#'s
+    // paint-then-extractinator order (`Player.cs:39976-39981`). The trade's
+    // own tile/trader/reach gates live in `use_extractinator`, and `starting
+    // || inside_swing` stands in for `itemAnimation > 0 && ItemTimeIsZero`.
+    let mut lmb_extracted = false;
+    if app.mine_down
+        && !app.place_down
+        && !app.mouse_interface_now()
+        && (starting || inside_swing)
+    {
+        if let Some(secs) = crate::world_sim::extract::use_extractinator(app, tx, ty, world_pos) {
+            // `ApplyItemTime` re-arms the action cadence only (`Player.cs:42081`/
+            // `:42092`, ×0.33 on tile 642 — applied inside `use_extractinator`);
+            // the swing is the use start's `ApplyItemAnimation` (useAnimation 15).
+            app.item_time = secs;
+            if starting {
+                start_use_timers(app, held);
+            }
+            lmb_extracted = true;
+        }
+    }
+    if lmb_extracted {
+        // The trade consumed the tick; the C# PlaceThing tail's tile/wall
+        // routes are the port's RMB-deviated place route below (not run for
+        // the left-button path).
+    } else if use_paint_tool(app, tx, ty, starting, inside_swing) {
         // The paint arm owns the timers; nothing below re-arms them.
     } else if app.place_down && !app.mouse_interface_now() && (starting || inside_swing) {
     // W4-a8 — the placement arm takes the reach gate HERE (the C#
@@ -33524,10 +33556,15 @@ mod use_loop_tests {
     /// W4-d9 wiring — the MagicLantern 3043 USE path (`Player.cs:53242-
     /// 53245`'s `ItemCheck_ApplyPetBuffs` grant + the generic `:49437`
     /// shoot tail): the use grants buff 152 at 3600 ticks and spawns the
-    /// 492 light pet at the player centre + aim*10 with zero velocity
-    /// (shootSpeed 0), damage 0. The buff-152 arm's keep-alive + the
-    /// aiStyle-90 machine ride `buff_effects_accessory.rs` /
-    /// `projectile_ai_style90.rs`. WRITTEN, NOT RUN (code-only mode).
+    /// 492 light pet with zero velocity (shootSpeed 0), damage 0. The
+    /// generic tail's origin in C# is `pointPosition = RotatedRelativePoint
+    /// (MountedCenter)` (`Player.cs:47692-47693`) — the plain player centre,
+    /// with NO `+ aim * 10` shift (`:50047` passes `pointPosition`
+    /// verbatim). The port's generic arm carries the recorded M4-PROJ-3
+    /// `+ aim*10` lead (docs/ANALYSIS.md), so the spawn pin below is a
+    /// DEVIATION witness, not a C# contract (c2748). The buff-152 arm's
+    /// keep-alive + the aiStyle-90 machine ride `buff_effects_accessory.rs`
+    /// / `projectile_ai_style90.rs`. WRITTEN, NOT RUN (code-only mode).
     #[test]
     fn w4_d9_the_magic_lantern_use_grants_the_buff_and_spawns() {
         let mut app = app_with_staff(3043); // the Magic Lantern — shoot 492, buff 152
@@ -33542,7 +33579,11 @@ mod use_loop_tests {
         let i = p.buffs.find_buff_index(152).expect("the 152 grant");
         assert_eq!(p.buffs.buff_time[i], 3600, "the ApplyPetBuffs 3600 grant");
         // The generic shoot tail's 492 spawn: zero velocity (shootSpeed 0),
-        // damage 0, the row's box, the player-centre + aim*10 spawn point.
+        // damage 0, the row's box, the spawn point. DEVIATION (M4-PROJ-3):
+        // the port's generic arm adds the `+ aim*10` lead to the C#
+        // `pointPosition = RotatedRelativePoint(MountedCenter)`
+        // (`Player.cs:47692-47693`, passed to `NewProjectile` at `:50047`),
+        // which is the plain centre for a normal player.
         let slot = app.projectiles.slots().iter().find(|s| s.active && s.kind == 492)
             .expect("the lantern spawned");
         assert_eq!((slot.vel.x, slot.vel.y), (0.0, 0.0), "shootSpeed 0");
@@ -33551,9 +33592,16 @@ mod use_loop_tests {
         assert_eq!(slot.owner, 0, "the local owner");
         let (cx, cy) = p.center();
         // The cursor sits left of the player (the fixture's camera column
-        // 30 vs the player column 33) — the aim is (-1, 0), so the spawn
-        // point is the centre + (-10, 0).
-        assert_eq!((slot.pos.x, slot.pos.y), (cx - 10.0 - 9.0, cy - 16.0));
+        // 30 vs the player column 33) — the aim is (-1, 0). DEVIATION
+        // (M4-PROJ-3): the port spawns 10 px left of the centre; the C#
+        // origin `(cx, cy)` centres the 18x32 box at `(cx - 9, cy - 16)`
+        // top-left (`Projectile.cs:10876-10877`). Removing the generic
+        // +10 lead (docs/ANALYSIS.md, M4-PROJ-3) must update this line.
+        assert_eq!(
+            (slot.pos.x, slot.pos.y),
+            (cx - 10.0 - 9.0, cy - 16.0),
+            "the M4-PROJ-3 +aim*10 deviated spawn (C# centre = (cx - 9, cy - 16))"
+        );
     }
 
     /// W4-d9 wiring — the ClingerStaff 3014 USE path (`Player.cs:48591-
@@ -34448,14 +34496,15 @@ mod item_mechanics {
     }
 
     /// W4-g21 batch 5 host 73 — `PlaceThing_Tiles_PlaceIt`'s biome-torch
-    /// conversion (`Player.cs:40129-40132`) gates on `UsingBiomeTorches`
-    /// (`:3950-3958`: the unlock AND `builderAccStatus[11] == 0`): with the
-    /// `DrawTorchBiomeSwapIcon` toggle OFF (`Main.cs:42585`) the placed torch
-    /// stays plain (style 0 → `frameY = 22*0`); with it ON in a snow zone the
-    /// style becomes 9 (`BiomeTorchPlaceStyle`, `:40272-40275` →
+    /// conversion (`Player.cs:40526-40529`, 1.4.6.2 re-anchor) gates on
+    /// `UsingBiomeTorches` (`Player.cs:3937-3946`: `unlockedBiomeTorches &&
+    /// builderAccStatus[11] == 0`): with the `DrawTorchBiomeSwapIcon` toggle
+    /// OFF (`builderAccStatus[11] = 1`) the placed torch stays plain (style 0
+    /// → `frameY = 22*0`); with it ON in a snow zone the style becomes 9
+    /// (`BiomeTorchPlaceStyle`, `Player.cs:40635`/`:40669-40672` →
     /// `frameY = 22*9`). The world is 240 tall so the underworld arm
-    /// (`:40252`, `(height-200)*16 = 640`) stays below the player — the
-    /// 40-tall `flat_world` would invert it. WRITTEN NOT RUN (code-only).
+    /// (`(height-200)*16 = 640`) stays below the player — the 40-tall
+    /// `flat_world` would invert it. WRITTEN NOT RUN (code-only).
     #[test]
     fn batch5_the_biome_swap_toggle_gates_the_placed_torch_style() {
         let mut app = flat_app();
@@ -34469,6 +34518,22 @@ mod item_mechanics {
         w.compute_column_surface();
         w.compute_chunks();
         app.world = w;
+        app.inventory[app.selected] = slot(8, 5);
+        let p = app.player.as_mut().unwrap();
+        p.unlocked_biome_torches = true;
+        p.zones.snow = true;
+        // Toggle OFF (`builderAccStatus[11] = 1`): `UsingBiomeTorches` reads
+        // false -> the torch stays plain (`frameY = 22*0`).
+        p.builder_acc_status[11] = 1;
+        assert!(use_tile_item(&mut app, 15, 19), "the placement succeeds");
+        assert_eq!(app.world.tile(15, 19).unwrap().frame_y, 0, "plain style 0");
+        // Toggle ON: the snow biome's style 9 (`Player.cs:40669-40672`), the
+        // placement writes `frameY = 22*9 = 198` (`Player.cs:40526-40529`).
+        app.player.as_mut().unwrap().builder_acc_status[11] = 0;
+        assert!(use_tile_item(&mut app, 16, 19), "the second placement succeeds");
+        let t = *app.world.tile(16, 19).unwrap();
+        assert!(t.active() && t.kind == 4, "a torch stands on the floor");
+        assert_eq!(t.frame_y, 22 * 9, "the snow torch style 9 (frameY 198)");
     }
 
     // ---- W4-f33: the biome-torch conversion census -------------------------
@@ -35482,9 +35547,18 @@ mod s1_p_i08_throw_tests {
         let p = app.player.as_ref().unwrap();
         assert_eq!(app.inventory[app.selected].count, 29, "ONE drink per press");
         assert_eq!(p.hp, 100);
-        assert!(p.potion_delay > 3500, "the 3600 clock barely decayed");
+        // c2750 — the exact untouched 3600 values: `update_editing` does NOT
+        // run the `Player.Update` clock decay (the player pass owns it:
+        // `potionDelay--` `Player.cs:24896-24899`, `buffTime--` `:9946-9949`).
+        // Under a real `Player.Update` 120 ticks would leave BOTH at 3480;
+        // the pin is the absence of a per-tick re-arm (unchanged 3600), not
+        // decayed clocks.
+        assert_eq!(p.potion_delay, 3600, "the 3600 clock is untouched (C# 120-tick decay -> 3480)");
         let i = p.buffs.find_buff_index(21).expect("buff 21 granted once");
-        assert!(p.buffs.buff_time[i] > 3500, "no per-tick re-arm");
+        assert_eq!(
+            p.buffs.buff_time[i], 3600,
+            "no per-tick re-arm: the buff-21 clock stays untouched (C# 120-tick decay -> 3480)"
+        );
     }
 
     #[test]
@@ -37806,14 +37880,34 @@ mod extractinator_use_gate_tests {
 
     /// Over the Chlorophyte Extractinator (642) the use passes the gate: the
     /// trader arm fires (Shadow Scale → Tissue Sample), the swing starts and
-    /// the stack decrements. The port routes the extractinator through the
-    /// place path (`PlaceThing_ItemInExtractinator`, `use_extractinator`), so
-    /// the witness presses `place_down`.
+    /// the stack decrements. C# `PlaceThing_ItemInExtractinator`
+    /// (`Player.cs:42068`) requires `controlUseItem` = the LEFT button
+    /// (`TriggersSet.cs:837-842`); the port routes the whole `PlaceThing`
+    /// family through `place_down` (the documented RMB family deviation,
+    /// `editing.rs:8623`/`loop.rs`), so this witness pins the DEVIATED RMB
+    /// path. The C# left-button witness is
+    /// `c2753_the_consumable_trades_on_lmb_over_the_chlorophyte_extractinator`
+    /// below.
     #[test]
     fn w4_f47_the_consumable_uses_over_the_extractinator() {
         let mut app = gate_app(86, Some(642)); // Shadow Scale over 642
         app.place_down = true;
         app.place_prev_down = false;
+        crate::world_sim::editing::update_editing(&mut app, 1.0 / 60.0, Vec2::new(800.0, 600.0));
+        assert!(app.swing > 0.0, "the swing started over the extractinator");
+        assert_eq!(app.inventory[app.selected].count, 4, "one traded");
+        assert!(app.items.iter().any(|d| d.kind == 1329), "the Tissue Sample dropped");
+    }
+
+    /// c2753 — the C# extractinator button is LMB: `PlaceThing_ItemInExtractinator`
+    /// (`Player.cs:42068`) gates on `controlUseItem`, which `MouseLeft` sets
+    /// (`TriggersSet.cs:837-842`). Pressing the left button (`mine_down`)
+    /// over the 642 executes the same trade as the deviated RMB path above.
+    #[test]
+    fn c2753_the_consumable_trades_on_lmb_over_the_chlorophyte_extractinator() {
+        let mut app = gate_app(86, Some(642)); // Shadow Scale over 642
+        app.mine_down = true;
+        app.mine_prev_down = false;
         crate::world_sim::editing::update_editing(&mut app, 1.0 / 60.0, Vec2::new(800.0, 600.0));
         assert!(app.swing > 0.0, "the swing started over the extractinator");
         assert_eq!(app.inventory[app.selected].count, 4, "one traded");
