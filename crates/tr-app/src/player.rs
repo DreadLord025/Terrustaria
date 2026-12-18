@@ -3491,6 +3491,14 @@ pub struct Player {
     /// no `GetFlexibleTileWand` row). The up double-tap (`:25041`) reads it
     /// when the up-cardinal command lane lands.
     release_up: bool,
+    /// M1 keep-one — `releaseUp` snapshot before the tick-end
+    /// `UpdateControlHolds` refresh: the cardinal double-tap loop runs BEFORE
+    /// `UpdateControlHolds` in C# (`:25219` vs `:26676`/`:26927`/`:27584`),
+    /// while the port calls `update_minion_rest_command` after
+    /// `update_with_grapple_pooled` (which already refreshed `release_up`).
+    /// Holding the pre-refresh latch here restores the `controlUp && releaseUp`
+    /// press edge.
+    release_up_prev: bool,
     /// `Player.hasJumpOption_*` / `canJumpAgain_*` / `isPerformingJump_*`
     /// (`Player.cs:2664-2716`), indexed by [`ExtraJump::index`]. The has
     /// flags re-derive per tick from the equipment; the can flags re-arm on
@@ -3912,6 +3920,17 @@ pub struct Player {
     /// is the world-sim's — see `world_sim/player.rs`'s `a08-l01-2` note.
     #[allow(dead_code)] // the world-sim Digestion drain's read seam (a08-l01-2)
     pub pending_digestion: Option<Vec2>,
+    /// `Player.cs:26162-26177` — the Chlorophyte Spore block between
+    /// `UpdateLifeRegen` and `UpdateManaRegen`: when `chlorophyte_spore` is set
+    /// and `Main.rand.Next(60) == 0`, a SporeCloud particle request at a point
+    /// in the inflated `getRect()` (two `NextFloat` draws) with movement
+    /// `velocity * 0.5` clamped to length 5. `(position, movement)` queued here;
+    /// the render particle pool (`ParticleSystem_World_OverPlayers` /
+    /// `Spawn_Chlorophyte`, `ParticleOrchestrator.cs:3798`) and its world-sim
+    /// drain are not ported yet (cross-file), so the request is recorded but
+    /// not yet spawned.
+    #[allow(dead_code)]
+    pub pending_spore_cloud: Option<(Vec2, Vec2)>,
     /// W4-f32 — `PlayerSittingHelper.GetSittingTargetInfo`'s `IsAToilet`
     /// extra info (`GameContent/PlayerSittingHelper.cs:166-180`): the seat is a toilet
     /// (tile 497, or chair 15's frameY/40 == 1/20 styles). `sit_down`'s
@@ -6123,6 +6142,7 @@ impl Player {
             release_down: false,
             // `:1756` — no C# initializer, the bool default is false.
             release_up: false,
+            release_up_prev: false,
             has_jump_options: [false; 9],
             can_jump_again: [false; 9],
             has_dead_cells_down_dash: false,
@@ -6226,6 +6246,7 @@ impl Player {
             pending_golf_club_kill: false,
             pending_poop: None,
             pending_digestion: None,
+            pending_spore_cloud: None,
             sitting_on_toilet: false,
             pending_dismount: false,
             pending_dodge_sends: Vec::new(),
@@ -6993,6 +7014,27 @@ impl Player {
         self.mount
             .data()
             .is_some_and(|d| d.minecart || d.can_ride_minecart_tracks)
+    }
+
+    /// `Mount.Cart` (`Mount.cs:534-544`): an active cart-row mount.
+    fn cart_mount_active(&self) -> bool {
+        self.mount.is_active() && crate::mount::is_cart(self.mount.kind())
+    }
+
+    /// `Mount.CanGrindRails` (`Mount.cs:546-556`): an active mount that may
+    /// ride minecart tracks (the roller skates 57-60).
+    fn can_grind_rails(&self) -> bool {
+        self.mount
+            .data()
+            .is_some_and(|d| d.can_ride_minecart_tracks)
+    }
+
+    /// `Player.IsRidingTracks` (`Player.cs:4139-4157`):
+    /// `mount.Active && (mount.Cart || (mount.CanGrindRails && onTrack))`.
+    fn is_riding_tracks(&self) -> bool {
+        self.mount.is_active()
+            && (crate::mount::is_cart(self.mount.kind())
+                || (self.can_grind_rails() && self.on_track))
     }
 
     /// `Mount.CanDismountWithResult` (`Mount.cs:6611-6624`): the cart is not in
@@ -14025,8 +14067,8 @@ impl Player {
         self.shield = -1;
         // `Player.cs:24371-24374`: a mounted cart keeps `onWrongGround` across
         // the tick (the on-track check below rewrites it); everyone else
-        // clears it at the defaults.
-        if !self.cart_mounted {
+        // clears it at the defaults. `!mount.Cart` (live active cart rows).
+        if !self.cart_mount_active() {
             self.on_wrong_ground = false;
         }
         // `Player.ResetEffects` + `UpdateBuffs`' slot scan (`Player.cs:18640/
@@ -16233,7 +16275,7 @@ impl Player {
         // facing keeps following, with the cart lock intact).
         if grappling && dir != 0 {
             let roll = (self.vx > 0.0) as i32 - (self.vx < 0.0) as i32;
-            if !self.cart_mounted || roll == dir {
+            if !self.cart_mount_active() || roll == dir {
                 self.facing = dir;
             }
         }
@@ -16409,8 +16451,9 @@ impl Player {
             // `Player.cs:26808-26872` (the mount block): the base cart is not
             // additive and cannot use wings (`MovementStatsAreAdditive` false,
             // `CanUseWings` false), so the stats are replaced outright and the
-            // wing/rocket gear is stripped for the tick.
-            if self.cart_mounted {
+            // wing/rocket gear is stripped for the tick. `mount.Active && mount.Cart`
+            // (`:26850`), not the legacy `cart_mounted` latch.
+            if self.cart_mount_active() {
                 self.run_slowdown = 0.2; // `:26812`
                 self.rocket_boots = 0; // `:26814`
                 self.vanity_rocket_boots = 0; // `:26815` (W4-c14 doc-sweep)
@@ -16611,10 +16654,10 @@ impl Player {
                     || (slime_extra && self.jump == 0 && released)
                     || (self.auto_jump && (self.on_ground || self.sliding)))
             {
-                // `Player.cs:20671-20675`: the cart nudge — the mount jump
-                // lifts the magnet a hair off the rail line so the ride state
-                // machine cannot re-catch the jump.
-                if self.cart_mounted {
+                // `Player.cs:20832-20834`: `mount.Active && MountID.Sets.Cart[mount.Type]`
+                // — the cart nudge lifts the magnet a hair off the rail line so
+                // the ride state machine cannot re-catch the jump.
+                if self.cart_mount_active() {
                     self.y -= 0.001;
                 }
                 // `Player.cs:20752-20754`: leaving the rail levels the tilt.
@@ -22055,8 +22098,11 @@ impl Player {
         }
         self.rocket_boots = 0;
         self.vanity_rocket_boots = 0; // `:26630` (W4-c14 doc-sweep)
+        // `Player.cs:26816-26820`: `if (!mount.CanUseWings) { wings = 0;
+        // wingsLogic = 0; }` — `hasWings` is NOT cleared here (it stays set by
+        // the equipped wing grant `:15703` and feeds the fall-damage gate
+        // `:25541`; only ResetEffects `:18803` clears it).
         if !self.mount.can_use_wings() {
-            self.has_wings = false;
             self.wings_logic = 0;
         }
         // `:26636` + `:26637-26654`: the three-way run-stat merge.
@@ -24100,7 +24146,9 @@ impl Player {
             let mut allow = (!input.item_in_use || input.held_use_turn)
                 && self.mount.allow_direction_change()
                 && !self.sand_storm;
-            if self.cart_mounted {
+            // `Player.cs:19951-19954`: `mount.Active && mount.Cart` (not the
+            // legacy `cart_mounted` latch, which item-set cart mounts never set).
+            if self.cart_mount_active() {
                 let roll = (self.vx > 0.0) as i32 - (self.vx < 0.0) as i32;
                 allow &= roll == dir_keys;
             }
@@ -24109,9 +24157,9 @@ impl Player {
             }
         }
         if self.control_left && self.vx > -self.max_run_speed {
-            // `:19848-19857`: the cart accel gate — airborne carts get no
-            // input accel that tick.
-            if !self.cart_mounted || self.vy == 0.0 {
+            // `:19962`: `!mount.Active || !mount.Cart || velocity.Y == 0f` —
+            // the cart accel gate: airborne carts get no input accel that tick.
+            if !self.cart_mount_active() || self.vy == 0.0 {
                 if self.vx > self.run_slowdown {
                     self.vx -= self.run_slowdown;
                 }
@@ -24125,12 +24173,13 @@ impl Player {
                     self.vx = 0.0;
                 }
             }
-            // `Player.cs:19868-19902`: the rolling wheel sparks + Item55 —
+            // `Player.cs:19981-20016`: the rolling wheel sparks + Item55 —
             // the arm's gate is the direction-OPPOSITE sign (`velocity.X >=
             // 0f`): the sound + sparks fire while braking a rightward roll or
             // at rest, not while accelerating left. The C# also requires
-            // `itemAnimation == 0` (`:19868`).
-            if self.cart_mounted
+            // `itemAnimation == 0` (`:19981`) and the live
+            // `mount.Active && mount.AnyTrackRider` gate (not `cart_mounted`).
+            if self.any_track_rider()
                 && !self.item_animation_active
                 && !self.on_wrong_ground
                 && self.on_track
@@ -24156,8 +24205,8 @@ impl Player {
                 );
             }
         } else if self.control_right && self.vx < self.max_run_speed {
-            // `:19904-19916`: the mirror arm.
-            if !self.cart_mounted || self.vy == 0.0 {
+            // `:20020`: the mirror accel gate.
+            if !self.cart_mount_active() || self.vy == 0.0 {
                 if self.vx < -self.run_slowdown {
                     self.vx += self.run_slowdown;
                 }
@@ -24171,10 +24220,10 @@ impl Player {
                     self.vx = 0.0;
                 }
             }
-            // `Player.cs:19926-19958`: the mirror arm — the gate is
+            // `Player.cs:20039-20074`: the mirror arm — the gate is
             // `velocity.X <= 0f` (braking a leftward roll or at rest) plus
-            // `itemAnimation == 0`.
-            if self.cart_mounted
+            // `itemAnimation == 0` and `mount.Active && mount.AnyTrackRider`.
+            if self.any_track_rider()
                 && !self.item_animation_active
                 && !self.on_wrong_ground
                 && self.on_track
@@ -24249,8 +24298,9 @@ impl Player {
             if self.vx > fast_run_threshold && self.vy == 0.0 && !self.mount.is_active() {
                 self.spawn_fast_run_particles();
             }
-        } else if self.cart_mounted && self.vx.abs() >= 1.0 {
-            // `:20023-20058`: the cart coast — friction only off-track (rails
+        } else if self.cart_mount_active() && self.vx.abs() >= 1.0 {
+            // `:20136`: `mount.Active && mount.Cart && Math.Abs(velocity.X) >= 1f`
+            // — the cart coast: friction only off-track (rails
             // have no rolling resistance; the on-track 0.04 applies below
             // 1 px/tick through the `velocity.Y == 0` arm), then the clamp.
             if self.on_wrong_ground {
@@ -24868,14 +24918,26 @@ impl Player {
     /// `doubleTapCardinalTimer[0..1]`/`holdDownCardinalTimer[0..1]`. a08-p50-3:
     /// the UP cardinal (keyDir 1) owns the set-bonus command when
     /// `Main.ReversedUpDownArmorSetBonuses` is set.
+    ///
+    /// c1359 — the arguments are kept for the caller signature, but the loop
+    /// reads the post-Confused fields `self.control_down`/`self.control_up`
+    /// (`:25215`/`:25219`, remapped at `:25174-25182`) and the UP edge reads
+    /// `release_up_prev` (the pre-`UpdateControlHolds` latch, since the C#
+    /// cardinal loop runs before the `:26676`/`:26927`/`:27584` refreshes).
     pub fn update_minion_rest_command(
         &mut self,
         world: &World,
         mouse_world: Vec2,
-        control_down: bool,
-        control_up: bool,
+        _control_down: bool,
+        _control_up: bool,
         reversed: bool,
     ) {
+        // `Player.cs:25174-25182`: the Confused swap already remapped the
+        // controls onto `self.control_down`/`self.control_up` (and CCed zeroed
+        // them) inside `update_with_grapple_pooled`; the C# loop reads those
+        // fields, not the raw input (`:25215`/`:25219`).
+        let control_down = self.control_down;
+        let control_up = self.control_up;
         // `:25024-25028` — the double-tap timer decays toward 0.
         self.double_tap_down_timer -= 1;
         if self.double_tap_down_timer < 0 {
@@ -24902,7 +24964,11 @@ impl Player {
         if self.double_tap_up_timer < 0 {
             self.double_tap_up_timer = 0;
         }
-        if control_up && self.release_up {
+        // `:25219`: `flag5 = controlUp && releaseUp` — the C# loop runs BEFORE
+        // `UpdateControlHolds` (`:26676`/`:26927`/`:27584`), so read the
+        // pre-refresh latch (`release_up_prev`), not the already-updated
+        // `release_up`.
+        if control_up && self.release_up_prev {
             if self.double_tap_up_timer > 0 {
                 self.key_double_tap_down(world, mouse_world, reversed, 1);
             } else {
@@ -24915,7 +24981,7 @@ impl Player {
         } else {
             self.hold_up_timer = 0;
         }
-        // `Player.releaseDown = !controlDown` (the per-tick latch refresh).
+        // `Player.releaseDown = !controlDown` (`:27830`, post-Confused field).
         self.release_down = !control_down;
     }
 
@@ -24931,6 +24997,9 @@ impl Player {
     /// identical for the (folded) consumers.
     pub fn update_control_holds(&mut self) {
         // `:29093-29100`: holding up clears the latch, releasing arms it.
+        // Keep the pre-refresh value for the cardinal double-tap loop, which
+        // C# evaluates before these `UpdateControlHolds` calls.
+        self.release_up_prev = self.release_up;
         self.release_up = !self.control_up;
     }
 
@@ -25347,13 +25416,15 @@ impl Player {
                     + if self.holding(48) { 2.0 } else { 0.0 },
                 extra_ramp_scale: if self.crimson_regen { 1.5 } else { 1.0 },
                 // W4-e1 — the second-batch dust gates: the shiny-stone still
-                // sparkle (`:18945`, site 19273) and the crimson heal burst
-                // (`:19292`, site 19296). `itemAnimation == 0` is the port's
-                // `mana_regen_item_in_use` stand-in (the swing/reuse timers).
+                // sparkle (`:19273`), the crimson heal burst (`:19292`, site
+                // 19296). `Player.cs:19046` gates on `itemAnimation == 0` ONLY
+                // (reuseDelay is not part of the Shiny Stone gate), so read the
+                // swing-only `item_animation_active` here and keep
+                // `mana_regen_item_in_use` for the mana-regen flag below.
                 shiny_stone_still: self.shiny_stone
                     && self.vx.abs() < 0.05
                     && self.vy.abs() < 0.05
-                    && !self.mana_regen_item_in_use,
+                    && !self.item_animation_active,
                 // F3 — the owned Shiny Stone gates the rabid `×0.75` arm
                 // (`:19258-19261`); the per-tick still flag is above.
                 shiny_stone: self.shiny_stone,
@@ -25437,6 +25508,34 @@ impl Player {
                     self.pending_digestion = Some(Vec2::new(-(self.facing as f32), 0.0));
                     self.pending_poop = Some((stack, mcx, mcy));
                 }
+            }
+            // `Player.cs:26162-26177`: Chlorophyte Spore cloud (between
+            // `UpdateLifeRegen` and `soulDrain = 0`/`UpdateManaRegen`):
+            // `chlorophyteSpore && Main.rand.Next(60) == 0`; `rect = getRect();
+            // rect.Inflate(-2, -2); Main.rand.NextVector2FromRectangle(rect)`;
+            // `velocity * 0.5` clamped by `SafeNormalize * 5` when longer than
+            // 5; `RequestParticleSpawn(clientOnly: true, SporeCloud, ...)`.
+            self.pending_spore_cloud = None;
+            if self.chlorophyte_spore && rng.next_range(0, 60) == 0 {
+                // getRect() = (int)position.X/Y, width, height; Inflate(-2,-2)
+                // moves the origin by +2 and shrinks each side by 4.
+                let rect_x = self.x as i32 + 2;
+                let rect_y = self.y as i32 + 2;
+                let rect_w = self.width as i32 - 4;
+                let rect_h = self.height as i32 - 4;
+                // Utils.NextVector2FromRectangle (`Utils.cs:1283-1286`):
+                // X + NextFloat() * Width, Y + NextFloat() * Height.
+                let position = Vec2::new(
+                    rect_x as f32 + rng.next_float() * rect_w as f32,
+                    rect_y as f32 + rng.next_float() * rect_h as f32,
+                );
+                let mut movement = Vec2::new(self.vx, self.vy) * 0.5;
+                if movement.length() > 5.0 {
+                    let inv_len = 1.0 / movement.length();
+                    movement *= inv_len;
+                    movement *= 5.0;
+                }
+                self.pending_spore_cloud = Some((position, movement));
             }
             // `Player.cs:26178` — `soulDrain = 0` between `UpdateLifeRegen`
             // (`:26161`) and `UpdateManaRegen` (`:26179`): the Spirit Flame
@@ -25693,8 +25792,11 @@ impl Player {
         }
     }
 
-    /// `Player.SlopingCollision` (`Player.cs:23677-23705`): the `stairFall`
-    /// latch, the ramp slide and the `gfxOffY` pop-hide.
+    /// `Player.SlopingCollision` (`Player.cs:23853-23882`): the `stairFall`
+    /// latch, the ramp slide and the `gfxOffY` pop-hide. The first bool is the
+    /// effective `fallThrough` (controlDown forced true by the cart/mount/
+    /// pulley/down-grapple arm, `:28280-28286`); the second is `ignorePlats`
+    /// (`flag31`); `down` is `controlDown`.
     fn sloping_collision(
         &mut self,
         world: &World,
@@ -25702,25 +25804,27 @@ impl Player {
         vel: &mut [f32; 2],
         body_w: f32,
         body_h: f32,
-        fall2: bool,
+        fall_through: bool,
+        ignore_plats: bool,
         down: bool,
     ) {
-        // `:23679-23682`: `ignorePlats || controlDown || grappling[0] >= 0 ||
+        // `:23855-23858`: `ignorePlats || controlDown || grappling[0] >= 0 ||
         // gravDir == -1` arms the latch; the port keeps `gravDir = 1`.
-        if fall2 || down || self.grappling_active {
+        if ignore_plats || down || self.grappling_active {
             self.stair_fall = true;
         }
         let sc = collision::slope_collision(world, *pos, *vel, body_w, body_h, self.stair_fall);
-        // F1-17 — `Player.cs:23684-23691`: `Collision.stairFall` sets the
+        // F1-17 — `Player.cs:23860-23867`: `Collision.stairFall` sets the
         // latch sticky-true; only a clear probe on a non-fall-through tick
-        // clears it. The old unconditional assignment dropped the latch on
-        // every fall-through (down/pulley/down-grapple) tick.
+        // (`!fallThrough` — the effective value, not bare controlDown) clears
+        // it. The old unconditional assignment dropped the latch on every
+        // fall-through (down/pulley/down-grapple) tick.
         if sc.stair_fall {
             self.stair_fall = true;
-        } else if !down {
+        } else if !fall_through {
             self.stair_fall = false;
         }
-        // `:23692-23696`.
+        // `:23868-23872`.
         if sc.stair && (sc.pos[1] - pos[1]).abs() > 8.0 + vel[0].abs() {
             self.gfx_off_y -= sc.pos[1] - pos[1];
             self.step_speed = 4.0;
@@ -25851,8 +25955,9 @@ impl Player {
             let mount_skip_up = mount_active0 && matches!(mount_kind0, 7 | 8 | 12 | 44 | 49);
             // `:28249-28251` — MoveVanilla's outer StepDown: NO wet term (the
             // step helpers run in every arm, wet included). This block is
-            // MoveVanilla's, not DryCollision's.
-            if vel[1] == gravity && !self.cart_mounted && !self.on_track && !mount_skip0 {
+            // MoveVanilla's, not DryCollision's. `!IsRidingTracks` =
+            // `!(mount.Active && (mount.Cart || (mount.CanGrindRails && onTrack)))`.
+            if vel[1] == gravity && !self.is_riding_tracks() && !mount_skip0 {
                 collision::step_down(
                     world,
                     &mut pos,
@@ -25876,8 +25981,7 @@ impl Player {
             // !flag29 && grappling[0] == -1`. Again no wet term.
             if (self.carpet_frame != -1 || vel[1] >= gravity)
                 && !down
-                && !self.cart_mounted
-                && !self.on_track
+                && !self.is_riding_tracks()
                 && !mount_skip_up
                 && !self.grappling_active
             {
@@ -26052,7 +26156,7 @@ impl Player {
                     if mount_flag
                         || ((self.carpet_frame != -1 || vel[1] >= gravity)
                             && !down
-                            && !self.cart_mounted)
+                            && !self.cart_mount_active())
                     {
                         collision::step_up(
                             world,
@@ -26104,8 +26208,10 @@ impl Player {
                     self.update_touching_tiles_at(world, pos, vel, body_w, body_h);
                     self.try_bouncing_blocks_at(world, &mut pos, &mut vel, falling);
                     self.try_landing_on_detonator_at(world, pos, vel, body_w, body_h);
-                    // `:23569` `SlopingCollision`.
-                    self.sloping_collision(world, &mut pos, &mut vel, body_w, body_h, fall2, down);
+                    // `:23569` `SlopingCollision(fallThrough, ignorePlats)`.
+                    self.sloping_collision(
+                        world, &mut pos, &mut vel, body_w, body_h, fall_through, fall2, down,
+                    );
                     // `:23570` `StepConveyorBelt`.
                     self.conveyor_belt_step(world, &mut pos, body_w, body_h);
                     zero[0] += vel[0];
@@ -26199,7 +26305,9 @@ impl Player {
         // `StepConveyorBelt` run after the contact pass; skipped while
         // shimmering/tongued (N4).
         if !self.tongued && !self.shimmering {
-            self.sloping_collision(world, &mut pos, &mut vel, body_w, body_h, fall2, down);
+            self.sloping_collision(
+                world, &mut pos, &mut vel, body_w, body_h, fall_through, fall2, down,
+            );
             self.conveyor_belt_step(world, &mut pos, body_w, body_h);
         }
         // `Player.cs:28242-28252`: the slide direction — the pre-movement
@@ -26296,7 +26404,7 @@ impl Player {
                 if mount_flag
                     || ((self.carpet_frame != -1 || vel[1] >= gravity)
                         && !down
-                        && !self.cart_mounted)
+                        && !self.cart_mount_active())
                 {
                     collision::step_up(
                         world,
@@ -26339,7 +26447,9 @@ impl Player {
                 self.update_touching_tiles_at(world, *pos, *vel, body_w, body_h);
                 self.try_bouncing_blocks_at(world, pos, vel, falling);
                 self.try_landing_on_detonator_at(world, *pos, *vel, body_w, body_h);
-                self.sloping_collision(world, pos, vel, body_w, body_h, fall2, down);
+                self.sloping_collision(
+                    world, pos, vel, body_w, body_h, fall_through, fall2, down,
+                );
                 self.conveyor_belt_step(world, pos, body_w, body_h);
                 zero[0] += vel[0];
                 zero[1] += vel[1];
@@ -26373,9 +26483,12 @@ impl Player {
         }
     }
 
-    /// `Player.UpdateTouchingTiles` (`Player.cs:57061-57092`): the union of
-    /// the contact tiles at `position + velocity` and at `position`, via the
-    /// shared `Collision.BuildTileContacts` port (F1-23).
+    /// `Player.UpdateTouchingTiles` (`Player.cs:57815-57846`): the union of
+    /// the `Collision.FindCollisionTile` sweeps at `position + velocity`
+    /// (16 px magnitude, checkCardinals true / checkSlopes false, `:57822`)
+    /// and at `position` (`|velocity.Y|` magnitude, checkCardinals true /
+    /// checkSlopes true, `:57826`), each gated by the `Collision.IsClearSpotTest`
+    /// probes (`checkCardinals: true, checkSlopes: true`, `:57820`/`:57824`).
     fn update_touching_tiles_at(
         &mut self,
         world: &World,
@@ -26385,38 +26498,48 @@ impl Player {
         h: f32,
     ) {
         self.touched_tiles.clear();
-        // `Player.cs:57061-57092`: `Collision.FindCollisionTile` reports only
-        // the row above the head or below the feet. The shared AABB enumerator
-        // also returns the Left/Right faces (and their diagonal corners), so
-        // keep only the vertical contacts — a side-wall bouncy tile must not
-        // bounce the player (AUDIT a08-p53-1).
-        let vertical = |c: &collision::TileContact| {
-            matches!(
-                c.side,
-                collision::TileContactSide::Top | collision::TileContactSide::Bottom
-            )
-        };
-        let mut contacts = Vec::new();
-        collision::build_tile_contacts(
-            world,
-            [pos[0] + vel[0], pos[1] + vel[1]],
-            w as i32,
-            h as i32,
-            &mut contacts,
-        );
-        for c in contacts.iter().filter(|c| vertical(c)) {
-            let cell = (c.x, c.y);
-            if !self.touched_tiles.contains(&cell) {
-                self.touched_tiles.push(cell);
+        let width = w as i32;
+        let height = h as i32;
+        // `(Math.Sign(velocity.Y) == 1) ? 2 : 3`.
+        let direction = if vel[1] > 0.0 { 2 } else { 3 };
+        let shifted = [pos[0] + vel[0], pos[1] + vel[1]];
+        let mut list: Vec<(i32, i32)> = Vec::new();
+        if !player_clear_spot_test_slopes(world, shifted, 16.0, width, height) {
+            list = find_collision_tile_vertical(
+                world,
+                direction,
+                shifted,
+                16.0,
+                width,
+                height,
+                true,
+                false,
+            );
+        }
+        let mut list2: Vec<(i32, i32)> = Vec::new();
+        if !player_clear_spot_test_slopes(world, pos, vel[1].abs(), width, height) {
+            list2 = find_collision_tile_vertical(
+                world,
+                direction,
+                pos,
+                vel[1].abs(),
+                width,
+                height,
+                true,
+                true,
+            );
+        }
+        if !list.is_empty() && !list2.is_empty() {
+            for &cell in &list2 {
+                if !list.contains(&cell) {
+                    list.push(cell);
+                }
             }
         }
-        collision::build_tile_contacts(world, pos, w as i32, h as i32, &mut contacts);
-        for c in contacts.iter().filter(|c| vertical(c)) {
-            let cell = (c.x, c.y);
-            if !self.touched_tiles.contains(&cell) {
-                self.touched_tiles.push(cell);
-            }
+        if list.is_empty() && !list2.is_empty() {
+            list = list2;
         }
+        self.touched_tiles = list;
     }
 
     /// `Player.TryBouncingBlocks` (`Player.cs:34829-34889`): a fast vertical
@@ -26663,6 +26786,185 @@ impl Player {
 
 
 
+}
+
+/// `Collision.IsClearSpotTest` (`Collision.cs:2547-2600`) with
+/// `checkCardinals = true, checkSlopes = true, fallThrough = false,
+/// fall2 = false, gravDir = 1` — the `Player.UpdateTouchingTiles` gate
+/// (`Player.cs:57820`/`:57824`).
+fn player_clear_spot_test_slopes(
+    world: &World,
+    position: [f32; 2],
+    test_magnitude: f32,
+    width: i32,
+    height: i32,
+) -> bool {
+    let w = width as f32;
+    let h = height as f32;
+    // `:2549-2571` — the four cardinal sweeps.
+    for vector in [
+        [test_magnitude, 0.0],
+        [-test_magnitude, 0.0],
+        [0.0, test_magnitude],
+        [0.0, -test_magnitude],
+    ] {
+        let start = [position[0] - vector[0], position[1] - vector[1]];
+        let tc = collision::tile_collision(world, start, vector, w, h, false, false);
+        if tc.vel != vector {
+            return false;
+        }
+    }
+    // `:2572-2598` — the four slope sweeps:
+    // `SlopeCollision(position, vector, Width, Height, gravDir, fallThrough)`
+    // must leave both the position and the velocity unchanged.
+    for vector in [
+        [test_magnitude, 0.0],
+        [-test_magnitude, 0.0],
+        [0.0, test_magnitude],
+        [0.0, -test_magnitude],
+    ] {
+        let sc = collision::slope_collision(world, position, vector, w, h, false);
+        if sc.pos != position || sc.vel != vector {
+            return false;
+        }
+    }
+    true
+}
+
+/// `Collision.FindCollisionTile` (`Collision.cs:2602-2681`), the Direction 2/3
+/// (vertical) branch used by `Player.UpdateTouchingTiles` (`Player.cs:57822`/
+/// `:57826`): walks the body width in ≤16-px chunks and reports the column's
+/// tile row when the `TileCollision(position - vector, vector, ...)` sweep is
+/// impeded, falling back to the `SlopeCollision(...).YZW()` slope probe when
+/// `check_slopes` is set and the cardinal probe passed.
+#[allow(clippy::too_many_arguments)]
+fn find_collision_tile_vertical(
+    world: &World,
+    direction: i32,
+    position: [f32; 2],
+    test_magnitude: f32,
+    width: i32,
+    height: i32,
+    check_cardinals: bool,
+    check_slopes: bool,
+) -> Vec<(i32, i32)> {
+    let mut list = Vec::new();
+    if direction != 2 && direction != 3 {
+        return list;
+    }
+    // `:2609`: Direction 2 sweeps +Y, Direction 3 sweeps -Y.
+    let vector = if direction == 2 {
+        [0.0, test_magnitude]
+    } else {
+        [0.0, -test_magnitude]
+    };
+    // `vec.YZW()` = `(position.Y, vector.X, vector.Y)`.
+    let vec_yzw = [position[1], vector[0], vector[1]];
+    // `:2611`: `(int)(position.Y + (Direction == 2 ? Height : 0)) / 16`.
+    let y = ((position[1] + if direction == 2 { height as f32 } else { 0.0 }) as i32) / 16;
+    // `:2612`: `Math.Min(16f - position.X % 16f, Width)`.
+    let num = (16.0 - position[0] % 16.0).min(width as f32);
+    let mut num2 = num;
+    // `:2614-2621`: the leading partial-width chunk.
+    let hit_first = if check_cardinals {
+        let start = [position[0] - vector[0], position[1] - vector[1]];
+        let tc = collision::tile_collision(
+            world,
+            start,
+            vector,
+            (num as i32) as f32,
+            height as f32,
+            false,
+            false,
+        );
+        tc.vel != vector
+    } else {
+        false
+    };
+    if hit_first {
+        list.push(((position[0] as i32) / 16, y));
+    } else if check_slopes {
+        let sc = collision::slope_collision(
+            world,
+            position,
+            vector,
+            (num as i32) as f32,
+            height as f32,
+            false,
+        );
+        if [sc.pos[1], sc.vel[0], sc.vel[1]] != vec_yzw {
+            list.push(((position[0] as i32) / 16, y));
+        }
+    }
+    // `:2622-2632`: the full 16-px chunks.
+    while num2 + 16.0 <= (width - 16) as f32 {
+        let hit = if check_cardinals {
+            let start = [position[0] - vector[0] + num2, position[1] - vector[1]];
+            let tc = collision::tile_collision(
+                world,
+                start,
+                vector,
+                16.0,
+                height as f32,
+                false,
+                false,
+            );
+            tc.vel != vector
+        } else {
+            false
+        };
+        if hit {
+            list.push((((position[0] + num2) as i32) / 16, y));
+        } else if check_slopes {
+            let shifted = [position[0] + num2, position[1]];
+            let sc = collision::slope_collision(
+                world,
+                shifted,
+                vector,
+                16.0,
+                height as f32,
+                false,
+            );
+            if [sc.pos[1], sc.vel[0], sc.vel[1]] != vec_yzw {
+                list.push((((position[0] + num2) as i32) / 16, y));
+            }
+        }
+        num2 += 16.0;
+    }
+    // `:2633-2641`: the trailing partial-width chunk.
+    let last_width = width - (num2 as i32);
+    let hit_last = if check_cardinals {
+        let start = [position[0] - vector[0] + num2, position[1] - vector[1]];
+        let tc = collision::tile_collision(
+            world,
+            start,
+            vector,
+            last_width as f32,
+            height as f32,
+            false,
+            false,
+        );
+        tc.vel != vector
+    } else {
+        false
+    };
+    if hit_last {
+        list.push((((position[0] + num2) as i32) / 16, y));
+    } else if check_slopes {
+        let shifted = [position[0] + num2, position[1]];
+        let sc = collision::slope_collision(
+            world,
+            shifted,
+            vector,
+            last_width as f32,
+            height as f32,
+            false,
+        );
+        if [sc.pos[1], sc.vel[0], sc.vel[1]] != vec_yzw {
+            list.push((((position[0] + num2) as i32) / 16, y));
+        }
+    }
+    list
 }
 
 /// Player movement collision: ground slopes (slope 1/2) are handled by `slope_floor`.
@@ -27190,6 +27492,17 @@ fn spawn_get_position_at_world_spawn(world: &World, spawn_x: i32, spawn_y: i32) 
     spawn_get_position_at_spawn(world, spawn_x, spawn_y)
 }
 
+/// `WorldGen.PlatformProperTopFrame` (`WorldGen.cs:70914-70926`): the
+/// `frameX / 18` column in the 0-7 / 12-16 ranges (or 25-26) is a proper
+/// platform top. App-side copy of the tr-core twin (`torch.rs`).
+fn platform_proper_top_frame(frame_x: i16) -> bool {
+    let n = frame_x as i32 / 18;
+    if (n < 0 || n > 7) && (n < 12 || n > 16) {
+        return n >= 25 && n <= 26;
+    }
+    true
+}
+
 fn collides_filtered(
     world: &World,
     x: f32,
@@ -27212,20 +27525,36 @@ fn collides_filtered(
             if !t.active() {
                 continue;
             }
-            // `Collision.SolidCollision` (`Collision.cs:2715`): actuated
-            // (`inActive`) tiles and Living Wood Leaves (192) are not solid.
-            if t.inactive() || t.kind == 192 {
+            // `Collision.SolidCollision` (`Collision.cs:2748-2788`): actuated
+            // (`inActive`) tiles are not solid; Living Wood Leaves (192) ARE
+            // solid at runtime (`Main.cs:10544` tileSolid[192] = true; no
+            // tile-192 exception exists in SolidCollision).
+            if t.inactive() {
                 continue;
             }
-            if (t.kind as usize) >= td::TILE_COUNT || !td::TILE_SOLID.has(t.kind) {
-                continue;
-            }
-            // a08-p54-1 — `Collision.SolidCollision` also requires
-            // `!Main.tileSolidTop[type]`: platforms (and the team platforms
-            // 435-439) are not solid for the generic AABB path. The
-            // `accept_platforms` caller (the aiStyle-87 descending probe,
-            // `NPC.cs:94291-94294`) opts back in.
-            if solid_collision && !accept_platforms && td::TILE_SOLID_TOP.has(t.kind) {
+            let kind_ok = (t.kind as usize) < td::TILE_COUNT;
+            if solid_collision {
+                // `Collision.cs:2768-2771`: `flag = tileSolid[type] &&
+                // !tileSolidTop[type]`; with `acceptTopSurfaces` a non-platform
+                // tile additionally counts at `tileSolidTop && frameY == 0` and
+                // a platform tile at `PlatformProperTopFrame(frameX)`.
+                let mut flag =
+                    kind_ok && td::TILE_SOLID.has(t.kind) && !td::TILE_SOLID_TOP.has(t.kind);
+                if accept_platforms {
+                    flag = if !(kind_ok && td::SET_PLATFORMS.has(t.kind)) {
+                        flag || (kind_ok
+                            && td::TILE_SOLID_TOP.has(t.kind)
+                            && t.frame_y == 0)
+                    } else {
+                        flag || platform_proper_top_frame(t.frame_x)
+                    };
+                }
+                if !flag {
+                    continue;
+                }
+            } else if !kind_ok || !td::TILE_SOLID.has(t.kind) {
+                // Non-SolidCollision probe (`collides_player_rect`): the
+                // original port's solid-only gate, with tile 192 now admitted.
                 continue;
             }
             // a08-p54-1 — the half-brick cut (`Collision.cs:2733-2737`:
@@ -27504,19 +27833,22 @@ mod tests {
     }
     /// W4-g88 v10 fold (g90b `e76ee133`'s mirror) — the Galaxy Pearl:
     /// `update_luck` seeds `LuckState.used_galaxy_pearl` from the
-    /// player-file flag before `RecalculateLuck` (`Player.cs:29142-
-    /// 29145`), so the +0.03 lands. The persistence owner is the Player
-    /// field (the sidecar's token 6); the 5340 use arm stays a6's.
+    /// player-file flag before `RecalculateLuck` (`Player.cs:29380-29388`:
+    /// `if (usedGalaxyPearl) luck += 0.03f;` at `:29387`), so the +0.03 lands.
+    /// The persistence owner is the Player field (the sidecar's token 6); the
+    /// 5340 use arm stays a6's.
+    #[test]
     fn w4_g88_v10_the_galaxy_pearl_feeds_the_luck_recalculation() {
         let w = World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
         p.update_luck(&w, &mut tr_core::UnifiedRandom::default());
         assert!(p.luck().abs() < 1e-6, "the neutral state stays 0");
         p.used_galaxy_pearl = true;
+        p.update_luck(&w, &mut tr_core::UnifiedRandom::default());
         assert!(p.luck_state.used_galaxy_pearl, "the mirror seeds the state");
-        assert!((p.luck() - 0.03).abs() < 1e-6, "the +0.03 term (`:29144`)");
-}
-    /// W4-d70 DOC-SWEEP — `Player.cs:28580-28604`: the counter ramps +1
+        assert!((p.luck() - 0.03).abs() < 1e-6, "the +0.03 term (`:29387`)");
+    }
+    /// W4-d70 DOC-SWEEP — `Player.cs:28807-28819`: the counter ramps +1
     /// while burning, −6 (−2 dead) otherwise, clamped 0..300.
     #[test]
     fn the_sun_scorch_counter_ramps_and_clamps() {
@@ -27542,7 +27874,7 @@ mod tests {
         assert_eq!(p.sun_scorch_counter, 298);
     }
 
-    /// W4-d70 DOC-SWEEP — `Player.cs:28672-28719`: the exposure probe only
+    /// W4-d70 DOC-SWEEP — `Player.cs:28904-28951`: the exposure probe only
     /// fires on the vampire seed, above the surface, in daylight, with an
     /// open sky column; a wall shelters, the umbrella shields.
     #[test]
@@ -27573,7 +27905,7 @@ mod tests {
         // A wall shelters: the probe starts at the feet tile
         // ((50*16 + 42 - 1)/16 = 52), centre-x tile (512+10)/16 = 32.
         // The 15-tile scan then steps UP, so the shelter needs the roof
-        // stop too (`:28714-28717`: `SolidTile3` on the upper cell).
+        // stop too (`:28946`: `SolidTile3` on the upper cell).
         let i = w.index(32, 52);
         w.tiles[i].wall = 1;
         let roof = w.index(32, 51);
@@ -28675,7 +29007,8 @@ mod tests {
 
     /// W4-g90 lane 7 — the Galaxy Pearl mirror: `update_luck` seeds
     /// `LuckState.used_galaxy_pearl` from the player-file flag before
-    /// `RecalculateLuck` (`Player.cs:29142-29145`), so the +0.03 lands.
+    /// `RecalculateLuck` (`Player.cs:29380-29388`; `luck += 0.03f` at `:29387`),
+    /// so the +0.03 lands.
     #[test]
     fn w4_g90_the_galaxy_pearl_feeds_the_luck_recalculation() {
         let w = World::new("t".into(), 64, 800);
@@ -28685,7 +29018,7 @@ mod tests {
         p.used_galaxy_pearl = true;
         p.update(&w, PlayerInput::default());
         assert!(p.luck_state.used_galaxy_pearl, "the mirror seeds the state");
-        assert!((p.luck() - 0.03).abs() < 1e-6, "the +0.03 term (`:29144`)");
+        assert!((p.luck() - 0.03).abs() < 1e-6, "the +0.03 term (`:29387`)");
     }
 
     /// W4-g90 lane 7 — the Aegis Crystal's +0.2 life-regen ramp
@@ -38475,20 +38808,30 @@ mod tests {
     #[test]
     fn the_mount_replaces_the_run_stats_and_suppresses_the_wings() {
         // DW-2.1/2.2 — the replace mode `Player.cs:26649-26654` and the
-        // wings/rocket suppression `:26625-26635`.
+        // wings/rocket suppression `:26797-26838` (the mount block:
+        // `if (!mount.CanUseWings) { wings = 0; wingsLogic = 0; }` at
+        // `:26816-26820`, with `hasWings` left untouched).
         let w = ground_world();
         let mut p = Player::spawn(&w);
         for _ in 0..60 {
             p.update(&w, PlayerInput::default());
         }
-        p.wings_logic = 22; // pretend wings so the suppression has a target
-        p.has_wings = true;
+        // Equip real wings (`:15700-15703` grants wingsLogic/hasWings in the
+        // equips pass), then drive `update_mount` DIRECTLY so ResetEffects
+        // cannot vacate the suppression assertion.
+        p.equipped[3] = 492; // Demon Wings — `wingSlot` 1
+        p.update(&w, PlayerInput::default());
+        assert_eq!(p.wings_logic, 1, "the equipped wing arms wingsLogic");
+        assert!(p.has_wings, "the equipped wing sets hasWings (:15703)");
         p.rocket_boots = 1;
         p.set_mount(10, false); // Unicorn 4/12/0.3
-        p.update(&w, PlayerInput::default());
+        p.update_mount(&w, false, None);
         assert_eq!(p.max_run_speed_value(), 4.0, "maxRunSpeed replaced");
         assert_eq!(p.acc_run_speed_value(), 12.0, "accRunSpeed = DashSpeed");
-        assert!(!p.has_wings && p.wings_logic == 0, "wings suppressed");
+        // `Player.cs:26816-26820` zeroes wings/wingsLogic only; `hasWings`
+        // is untouched (read by the fall-damage gate `:25541`).
+        assert_eq!(p.wings_logic, 0, "wingsLogic suppressed");
+        assert!(p.has_wings, "hasWings survives the mount block");
         assert_eq!(p.rocket_boots, 0, "rocketBoots zeroed");
     }
 
@@ -38636,8 +38979,10 @@ mod tests {
 
     #[test]
     fn the_slime_extra_fall_lifts_the_threshold() {
-        // `:25301-25304` + `Mount.cs:869` (extraFall 10): a 30-tile fall with
-        // the Slime mount stays under `25 + 10`.
+        // `:25479-25486` (`Player.cs:25481-25486`: `num10 = 25 + extraFall +
+        // mount.ExtraFall`) + `Mount.cs:869-872` (heightBoost 20, fallDamage
+        // 0.5, extraFall 10): a 30-tile fall with the Slime mount stays under
+        // `25 + 10`.
         let w = ground_world();
         let mut p = Player::spawn(&w);
         p.set_mount(3, false);
@@ -38649,7 +38994,25 @@ mod tests {
                 break;
             }
         }
+        // The rest block runs on the tick after the landing collision.
+        p.update(&w, PlayerInput::default());
         assert_eq!(p.hp, 100, "35 threshold eats the 30-tile fall");
+        // Control on the same mount from a 20-row start: the 62 px Slime box
+        // rests on row 56, so `num11 = 56 - 20 = 36`; with the +10 mount
+        // extraFall `(36 - 35) * 10 * 0.5 = 5` (without it, `(36 - 25) * 10 *
+        // 0.5 = 55`). Proves the extraFall row feeds the threshold.
+        let mut q = Player::spawn(&w);
+        q.set_mount(3, false);
+        q.y = 20.0 * TILE_PX;
+        q.fall_start = 20;
+        for _ in 0..600 {
+            q.update(&w, PlayerInput::default());
+            if q.on_ground {
+                break;
+            }
+        }
+        q.update(&w, PlayerInput::default());
+        assert_eq!(q.hp, 95, "36 - 35 = 1 tile * 10 * 0.5 = 5 damage");
     }
 
     #[test]
@@ -43125,66 +43488,73 @@ mod s1_player_composite_tests {
         p.sand_storm = false;
         p.horizontal_movement(PlayerInput::default(), 0.0);
         assert_eq!(p.facing, -1);
-        /// t5 — `Player.GetRespawnTime` (`:39443-39456`) and the
-        /// `UpdateDead` tick (`:17016` `statLife = 0`, `:17055-17058`
-        /// `respawnTimer` clamped 0..3600), then `Spawn`'s revive
-        /// (`:37600-37618`, `:37658-37666`: `max(max/2, 100)` life, 180
-        /// i-frames).
-        #[test]
-        fn respawn_timer_matches() {
-            assert_eq!(Player::get_respawn_time(false, false), 600);
-            assert_eq!(Player::get_respawn_time(true, false), 1200, "boss +600");
-            assert_eq!(Player::get_respawn_time(false, true), 900, "expert x1.5");
-            assert_eq!(Player::get_respawn_time(true, true), 1800);
-            let w = ground_world();
-            let mut p = Player::spawn(&w);
-            p.start_death(&w, false, false);
-            assert!(p.dead);
-            assert_eq!(p.respawn_timer, 600);
-            for _ in 0..599 {
-                assert!(!p.update_dead(false, false, false, false, false));
-            }
-            assert_eq!(p.respawn_timer, 1);
-            assert!(p.update_dead(false, false, false, false, false), "revive on tick 600");
-            // The dead tick zeroes the life (`:17016`).
-            p.hp = 40;
-            p.update_dead(false, false, false, false, false);
-            assert_eq!(p.hp, 0, "UpdateDead sets statLife = 0");
-            p.revive();
-            assert!(!p.dead);
-            assert_eq!(p.hp, 100, "max(max/2, 100)");
-            assert!(p.immune && p.immune_time == 180, "180 revive i-frames");
-        }
+    }
 
-        /// W4-f30 — `Player.UpdateDead`'s hardcore gate (`Player.cs:17045-17055`):
-        /// a permadeath hardcore player's timer expiry sets the ghost, never
-        /// the respawn; the ghost refuses the respawn skip (`:38964`).
-        #[test]
-        fn the_hardcore_ghost_never_respawns() {
-            let w = ground_world();
-            let mut p = Player::spawn(&w);
-            p.start_death(&w, false, false);
-            assert_eq!(p.respawn_timer, 600);
-            for _ in 0..599 {
-                assert!(!p.update_dead(false, false, false, false, true));
-            }
-            assert!(!p.ghost, "no ghost before the expiry");
-            // Tick 600: the expiry ghosts instead of reviving.
-            assert!(!p.update_dead(false, false, false, false, true));
-            assert!(p.ghost, "the expiry sets the ghost");
-            assert!(p.dead, "the ghost stays dead");
-            // The ghost refuses the skip even with a jump press.
-            assert!(!p.allows_respawn_timer_skip(false, false, false));
-            assert!(!p.update_dead(true, false, false, false, true));
-            // A surviving-world hardcore player (gate false) still respawns.
-            let mut q = Player::spawn(&w);
-            q.start_death(&w, false, false);
-            for _ in 0..599 {
-                q.update_dead(false, false, false, false, false);
-            }
-            assert!(q.update_dead(false, false, false, false, false), "the survivor revives");
-            assert!(!q.ghost);
+    /// t5 — `Player.GetRespawnTime` (`:39443-39456`) and the
+    /// `UpdateDead` tick (`:17016` `statLife = 0`, `:17055-17058`
+    /// `respawnTimer` clamped 0..3600), then `Spawn`'s revive
+    /// (`:37600-37618`, `:37658-37666`: `max(max/2, 100)` life, 180
+    /// i-frames).
+    #[test]
+    fn respawn_timer_matches() {
+        assert_eq!(Player::get_respawn_time(false, false), 600);
+        assert_eq!(Player::get_respawn_time(true, false), 1200, "boss +600");
+        assert_eq!(Player::get_respawn_time(false, true), 900, "expert x1.5");
+        assert_eq!(Player::get_respawn_time(true, true), 1800);
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.start_death(&w, false, false);
+        assert!(p.dead);
+        assert_eq!(p.respawn_timer, 600);
+        for _ in 0..599 {
+            assert!(!p.update_dead(false, false, false, false, false));
         }
+        assert_eq!(p.respawn_timer, 1);
+        assert!(p.update_dead(false, false, false, false, false), "revive on tick 600");
+        // The dead tick zeroes the life (`:17016`).
+        p.hp = 40;
+        p.update_dead(false, false, false, false, false);
+        assert_eq!(p.hp, 0, "UpdateDead sets statLife = 0");
+        p.revive();
+        assert!(!p.dead);
+        assert_eq!(p.hp, 100, "max(max/2, 100)");
+        assert!(p.immune && p.immune_time == 180, "180 revive i-frames");
+    }
+
+    /// W4-f30 — `Player.UpdateDead`'s hardcore gate (`Player.cs:17045-17055`):
+    /// a permadeath hardcore player's timer expiry sets the ghost, never
+    /// the respawn; the ghost refuses the respawn skip (`:38964`).
+    #[test]
+    fn the_hardcore_ghost_never_respawns() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.start_death(&w, false, false);
+        assert_eq!(p.respawn_timer, 600);
+        for _ in 0..599 {
+            assert!(!p.update_dead(false, false, false, false, true));
+        }
+        assert!(!p.ghost, "no ghost before the expiry");
+        // `Player.cs:17148-17155`: `if (respawnTimer > 0) respawnTimer =
+        // Clamp(respawnTimer - 1, 0, respawnTimerMax); else if (whoAmI ==
+        // Main.myPlayer || Main.netMode == 2) ghost = true;` — the 600th call
+        // drains 1 -> 0; the ghost latches the next tick's `<= 0` arm.
+        assert!(!p.update_dead(false, false, false, false, true));
+        assert_eq!(p.respawn_timer, 0, "the decrement tick reaches zero");
+        assert!(!p.ghost, "the decrement tick does not ghost yet");
+        assert!(!p.update_dead(false, false, false, false, true));
+        assert!(p.ghost, "the expiry sets the ghost on the next tick");
+        assert!(p.dead, "the ghost stays dead");
+        // The ghost refuses the skip even with a jump press.
+        assert!(!p.allows_respawn_timer_skip(false, false, false));
+        assert!(!p.update_dead(true, false, false, false, true));
+        // A surviving-world hardcore player (gate false) still respawns.
+        let mut q = Player::spawn(&w);
+        q.start_death(&w, false, false);
+        for _ in 0..599 {
+            q.update_dead(false, false, false, false, false);
+        }
+        assert!(q.update_dead(false, false, false, false, false), "the survivor revives");
+        assert!(!q.ghost);
     }
 
     #[test]
@@ -44308,6 +44678,7 @@ mod s1_p_i27_tests {
         p.set_forbidden = true;
         let mouse = Vec2::new(20.0 * 16.0 + 8.0, 56.0 * 16.0 + 4.0);
         let tick = |p: &mut Player, down: bool| {
+            p.control_down = down;
             p.update_minion_rest_command(&w, mouse, down, false, false);
         };
         // `:1780` — releaseDown spawns FALSE (no C# initializer): the very
@@ -44337,6 +44708,65 @@ mod s1_p_i27_tests {
             tick(&mut p, true);
         }
         assert_eq!(p.minion_rest_target_point, Vec2::ZERO, "hold 60 (:56907)");
+    }
+
+    /// c1359 — the UP cardinal double-tap (`Player.cs:25219` case 1:
+    /// `flag5 = controlUp && releaseUp`) must read the pre-refresh `releaseUp`
+    /// latch (the C# loop runs before `UpdateControlHolds`
+    /// `:26676`/`:26927`/`:27584`), and the directions are the post-Confused
+    /// control fields (`:25174-25182`). Drives the production order: the pooled
+    /// tick ends with `update_control_holds`, then `update_minion_rest_command`.
+    #[test]
+    fn the_up_cardinal_double_tap_fires_with_the_post_confused_controls() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        // The Forbidden set arms `setForbidden` every tick (`ArmorSetBonuses`
+        // `:472-474`; ResetEffects clears it at `:14600`).
+        p.equipped[0] = 3776;
+        p.equipped[1] = 3777;
+        p.equipped[2] = 3778;
+        for _ in 0..60 {
+            p.update(&w, PlayerInput::default());
+        }
+        assert!(p.set_forbidden, "the Forbidden set is armed");
+        let mouse = Vec2::new(p.x + 8.0, p.y + 20.0);
+        let tick = |p: &mut Player, up: bool| {
+            // One pooling tick: input assignment + `update_control_holds`
+            // (`Player.cs:26676` slot) runs first in world_sim.
+            p.update(
+                &w,
+                PlayerInput {
+                    up,
+                    ..Default::default()
+                },
+            );
+            p.update_minion_rest_command(&w, mouse, false, up, true);
+        };
+        tick(&mut p, false);
+        tick(&mut p, true); // first press arms the 15-tick window (`:25239`)
+        assert!(!p.has_minion_rest_target(), "the first press only arms");
+        tick(&mut p, false);
+        tick(&mut p, true); // second press inside the window fires keyDir 1
+        assert!(
+            p.has_minion_rest_target(),
+            "the UP double-tap fires keyDir 1 when reversed (:25219)"
+        );
+        // Confused (`:25180`): with `input.left` the C# remap puts the press
+        // on `controlUp`; the driver reads the fields, not the raw input.
+        let mut q = Player::spawn(&w);
+        for _ in 0..60 {
+            q.update(&w, PlayerInput::default());
+        }
+        q.confused = true;
+        q.update(
+            &w,
+            PlayerInput {
+                left: true,
+                ..Default::default()
+            },
+        );
+        assert!(q.control_up, "Confused maps left onto controlUp (:25180)");
+        assert!(!q.control_down, "Confused leaves controlDown from old up");
     }
 
     /// The set-flag grants + the per-tick reset (`Player.cs:18743`/
@@ -45996,8 +46426,10 @@ mod w4_f3_carpet_tests {
         // The first press is swallowed: flag5 = controlDown && releaseDown.
         assert!(!(true && p.release_down), "the fresh press edge is false (:25037)");
         // One unheld refresh arms the latch (`:27636` releaseDown = !controlDown).
+        p.control_down = false;
         p.update_minion_rest_command(&w, Vec2::ZERO, false, false, false);
         assert!(p.release_down, "an unheld key arms the latch (:27636)");
+        p.control_down = true;
         p.update_minion_rest_command(&w, Vec2::ZERO, true, false, false);
         assert!(!p.release_down, "holding down clears it (:27636)");
     }
@@ -47457,5 +47889,227 @@ mod audit3_f085_tests {
         let mut g2 = 0.4f32;
         assert!(p.flight_section(&mut g2, 10.0));
         assert!((g2 - 0.04).abs() < 1e-6, "gravity field /= 10: {}", g2);
+    }
+}
+
+#[cfg(test)]
+mod audit3_f155_tests {
+    use super::tests::ground_world;
+    use super::*;
+
+    struct SporeRng {
+        rolls: Vec<i32>,
+        floats: Vec<f32>,
+        calls: Vec<(i32, i32)>,
+    }
+
+    impl tr_core::loot::DropRng for SporeRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.calls.push((min, max));
+            self.rolls.remove(0)
+        }
+        fn next_float(&mut self) -> f32 {
+            self.floats.remove(0)
+        }
+    }
+
+    /// c1354/c1368 — the movement gates read the live mount predicates
+    /// (`mount.Active && mount.Cart` / `Mount.AnyTrackRider`), NOT the legacy
+    /// `cart_mounted` latch which item-set mounts never set.
+    #[test]
+    fn cart_helpers_use_the_live_mount_state_not_cart_mounted_latch() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        assert!(!p.cart_mounted);
+        assert!(p.set_mount(6, false), "Minecart via the mount framework");
+        assert!(!p.cart_mounted, "set_mount does not set the legacy latch");
+        assert!(p.cart_mount_active(), "mount.Active && mount.Cart (:19951)");
+        assert!(p.is_riding_tracks(), "IsRidingTracks (:4139-4157)");
+        assert!(p.any_track_rider(), "Mount.AnyTrackRider (:558-567)");
+        assert!(p.dismount(&w, false));
+        assert!(!p.cart_mount_active());
+        assert!(!p.is_riding_tracks());
+        // Roller skates (57) are not a Cart mount; IsRidingTracks needs
+        // CanGrindRails && onTrack.
+        assert!(p.set_mount(57, false));
+        assert!(!p.cart_mount_active(), "roller skates are not mount.Cart");
+        p.on_track = false;
+        assert!(!p.is_riding_tracks());
+        p.on_track = true;
+        assert!(p.is_riding_tracks(), "mount.CanGrindRails && onTrack");
+        assert!(p.any_track_rider(), "the roller skates are a track rider");
+    }
+
+    /// c1361 — `Player.cs:19046`: `shinyStone && IsConsideredStandingStill &&
+    /// itemAnimation == 0` — `reuseDelay` (`mana_regen_item_in_use`) is NOT
+    /// part of the Shiny Stone gate.
+    #[test]
+    fn shiny_stone_still_ignores_reuse_delay() {
+        let w = World::new("t".into(), 64, 128);
+        let mut p = Player::spawn(&w);
+        p.x = 32.0;
+        p.y = 32.0;
+        p.vx = 0.0;
+        p.vy = 0.0;
+        p.hp = 50;
+        p.max_hp = 100;
+        p.shiny_stone = true;
+        p.item_animation_active = false; // itemAnimation == 0
+        p.mana_regen_item_in_use = true; // reuseDelay > 0 alone
+        p.update_survival(&w, &mut tr_core::UnifiedRandom::default());
+        assert!(
+            p.pending_shiny_sparkle_dust.is_some(),
+            "the Shiny Stone still flag arms on itemAnimation == 0 only (`:19046`)"
+        );
+        let mut q = Player::spawn(&w);
+        q.x = 32.0;
+        q.y = 32.0;
+        q.vx = 0.0;
+        q.vy = 0.0;
+        q.hp = 50;
+        q.max_hp = 100;
+        q.shiny_stone = true;
+        q.item_animation_active = true; // itemAnimation > 0
+        q.mana_regen_item_in_use = true;
+        q.update_survival(&w, &mut tr_core::UnifiedRandom::default());
+        assert!(
+            q.pending_shiny_sparkle_dust.is_none(),
+            "a live item animation still suppresses the flag"
+        );
+    }
+
+    /// c1363 — `Player.cs:26162-26177`: the chlorophyteSpore block between
+    /// UpdateLifeRegen and UpdateManaRegen draws `Next(60)` and (on 0) the
+    /// two `NextVector2FromRectangle` floats, then queues the SporeCloud
+    /// request at the inflated rect with movement `velocity * 0.5` clamped to 5.
+    #[test]
+    fn chlorophyte_spore_rolls_the_cloud_and_queues_the_request() {
+        let w = World::new("t".into(), 64, 128);
+        let mut p = Player::spawn(&w);
+        p.x = 100.7;
+        p.y = 200.9;
+        p.vx = 20.0;
+        p.vy = 0.0;
+        p.chlorophyte_spore = true;
+        let mut rng = SporeRng {
+            rolls: vec![0],
+            floats: vec![0.25, 0.75],
+            calls: Vec::new(),
+        };
+        p.update_survival(&w, &mut rng);
+        assert_eq!(rng.calls, vec![(0, 60)], "Main.rand.Next(60)");
+        assert!(rng.floats.is_empty(), "NextVector2FromRectangle = two NextFloat");
+        let (pos, mv) = p.pending_spore_cloud.expect("the SporeCloud request");
+        // getRect() = (100, 200, 20, 42); Inflate(-2,-2) = (102, 202, 16, 38).
+        assert!((pos.x - 106.0).abs() < 1e-4, "pos.x = {}", pos.x);
+        assert!((pos.y - 230.5).abs() < 1e-4, "pos.y = {}", pos.y);
+        assert!(
+            (mv.x - 5.0).abs() < 1e-5 && mv.y.abs() < 1e-5,
+            "velocity * 0.5 clamped to length 5: {mv:?}"
+        );
+        // A non-zero roll draws no floats and queues nothing.
+        let mut q = Player::spawn(&w);
+        q.chlorophyte_spore = true;
+        let mut rng2 = SporeRng {
+            rolls: vec![7],
+            floats: Vec::new(),
+            calls: Vec::new(),
+        };
+        q.update_survival(&w, &mut rng2);
+        assert_eq!(rng2.calls, vec![(0, 60)]);
+        assert!(q.pending_spore_cloud.is_none());
+        // The flag off short-circuits `&&`: no Next(60) draw.
+        let mut r = Player::spawn(&w);
+        let mut rng3 = SporeRng {
+            rolls: Vec::new(),
+            floats: Vec::new(),
+            calls: Vec::new(),
+        };
+        r.update_survival(&w, &mut rng3);
+        assert!(rng3.calls.is_empty(), "chlorophyteSpore false draws nothing");
+    }
+
+    /// c1367 — `Player.cs:23860-23867`: the `stairFall` reset tests the
+    /// effective `fallThrough` (`!fallThrough`), not bare `controlDown`.
+    #[test]
+    fn sloping_collision_keeps_the_latch_on_effective_fall_through() {
+        let w = World::new("t".into(), 64, 128);
+        let mut p = Player::spawn(&w);
+        let mut pos = [100.0, 100.0];
+        let mut vel = [0.0, 0.0];
+        p.stair_fall = true;
+        // ignorePlats=false, controlDown=false, effective fallThrough=true
+        // (cart/pulley/down-grapple forced arm).
+        p.sloping_collision(&w, &mut pos, &mut vel, 20.0, 42.0, true, false, false);
+        assert!(p.stair_fall, "!fallThrough is false -> the latch stays armed");
+        // Control: fallThrough=false and a clear slope probe clears it.
+        p.stair_fall = true;
+        p.sloping_collision(&w, &mut pos, &mut vel, 20.0, 42.0, false, false, false);
+        assert!(!p.stair_fall, "a clear non-fallThrough probe clears the latch");
+    }
+
+    /// c1371 — `Player.UpdateTouchingTiles` (`Player.cs:57815-57846`) uses the
+    /// `FindCollisionTile` sweeps, not exact-edge contacts: a body 3 px above
+    /// the floor with vy=4 has no exact 0.1-px edge contact in either probe
+    /// position, yet the 16-px sweep reports the floor row.
+    #[test]
+    fn update_touching_tiles_sweeps_like_find_collision_tile() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.update_touching_tiles_at(&w, [160.0, 915.0], [0.0, 4.0], 20.0, 42.0);
+        assert!(
+            p.touched_tiles.contains(&(10, 60)),
+            "the sweep reports the floor row: {:?}",
+            p.touched_tiles
+        );
+        assert!(
+            p.touched_tiles.contains(&(11, 60)),
+            "the 4-px trailing column chunk also collides: {:?}",
+            p.touched_tiles
+        );
+    }
+
+    /// c1374 — `collides_filtered` matches `Collision.SolidCollision`
+    /// (`Collision.cs:2713-2792`): tile 192 is tileSolid at runtime
+    /// (`Main.cs:10544`) with no exception, and `acceptTopSurfaces` checks
+    /// `PlatformProperTopFrame(frameX)` / solid-top `frameY == 0`.
+    #[test]
+    fn collides_filtered_matches_solid_collision_and_accepts_platform_tops() {
+        use tr_core::tile::{FLAG_ACTIVE, Tile};
+        let mut w = World::new("t".into(), 64, 128);
+        let mut leaf = Tile {
+            kind: 192,
+            ..Default::default()
+        };
+        leaf.flags |= FLAG_ACTIVE;
+        let leaf_cell = w.index(5, 5);
+        w.tiles[leaf_cell] = leaf;
+        assert!(
+            collides_rect(&w, 5.0 * TILE_PX + 4.0, 5.0 * TILE_PX + 4.0, 10.0, 10.0),
+            "tile 192 (Living Wood Leaves) is solid at runtime"
+        );
+
+        let mut w2 = World::new("t".into(), 64, 128);
+        let mut plat = Tile {
+            kind: 19,
+            frame_x: 0,
+            ..Default::default()
+        };
+        plat.flags |= FLAG_ACTIVE;
+        let plat_cell = w2.index(5, 5);
+        w2.tiles[plat_cell] = plat;
+        assert!(
+            !collides_rect(&w2, 5.0 * TILE_PX + 4.0, 5.0 * TILE_PX + 4.0, 10.0, 10.0),
+            "a platform is not solid for the plain SolidCollision path"
+        );
+        assert!(
+            collides_rect_platforms(&w2, 5.0 * TILE_PX + 4.0, 5.0 * TILE_PX + 4.0, 10.0, 10.0),
+            "acceptTopSurfaces: PlatformProperTopFrame(frameX=0) is true"
+        );
+        w2.tiles[plat_cell].frame_x = 18 * 8;
+        assert!(
+            !collides_rect_platforms(&w2, 5.0 * TILE_PX + 4.0, 5.0 * TILE_PX + 4.0, 10.0, 10.0),
+            "acceptTopSurfaces: frameX/18 = 8 is not a proper platform top"
+        );
     }
 }
