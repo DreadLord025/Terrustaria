@@ -745,18 +745,21 @@ impl Rain {
         // `thunder_step`, called from `world_sim::weather::update_world_tick`
         // — not here with the drop sim.
 
-        // `Main.cs:17495-17498`: `if (FocusHelper.AllowRain && cloudAlpha > 0f)
-        // Rain.MakeRain();` — the spawn runs BEFORE the drops' `Update` (which
-        // the C# runs inside `DrawRain`, `Main.cs:39868-39871`). The port keeps
-        // both on this 60 Hz accumulator, spawn-then-update per tick.
+        // `Main.DrawRain` (`Main.cs:39867-39871`) draws each drop at its
+        // current position and only THEN calls `rain.Update()` (`Rain.cs:105`
+        // `position += velocity`), while `Rain.MakeRain()` runs earlier in
+        // `Main.Update` (`Main.cs:17495-17498`). The port's 60 Hz tick owns
+        // both halves: the drops' `Update` runs FIRST so a drop spawned on this
+        // tick is still at its spawn position on its first drawn frame (c2039)
+        // — the C# spawn-draw-move phase; the spawn closes the tick.
         // Both halves sit behind `FocusHelper.AllowRain`
         // (`IsSelectedApplication && !gamePaused`, `FocusHelper.cs:57`), the
         // frame's snapshot in `self.allow_rain` (`a17-rain-02-4`).
-        if self.allow_rain && self.intensity > 0.0 {
-            self.spawn(world, i);
-        }
         if self.allow_rain {
             self.update_drops(world, i, pool);
+        }
+        if self.allow_rain && self.intensity > 0.0 {
+            self.spawn(world, i);
         }
         // The splash particles are `DustPool` slots now (g67's lane,
         // transplanted) — the shared `update_dust` pass ticks them
@@ -827,7 +830,10 @@ impl Rain {
     /// `a17-rain-02-1` closure: vanilla reaches this chain only through
     /// `for (i = 0; i < dayRate; i++) UpdateWeather(...)` (`Main.cs:17503-17505`),
     /// so a frozen `dayRate` (0) skips it — the caller's `if day_rate > 0`
-    /// guard (`world_sim/weather.rs`) is the loop's entry condition.
+    /// guard (`world_sim/weather.rs`) is the loop's entry condition. The same
+    /// `Main.cs:60373` outer gate also requires `netMode != 2`: a host skips
+    /// the delay/flash/NewLightning chain (the caller's `thunder_chain_runs`,
+    /// `world_sim/weather.rs`, owns that half — c2040).
     pub(crate) fn thunder_step_gated(
         &mut self,
         weather: ThunderInputs,
@@ -933,8 +939,11 @@ impl Rain {
                 if self.range(0, num5.max(1.0) as u32) == 0 {
                     self.new_lightning(weather.flashy_effects_world, weather.shimmer_alpha);
                 }
-            } else if weather.graveyard_intensity >= 0.9 && self.range(0, 120) == 0 {
-                // `:60460-60467`: the graveyard lightning.
+            } else if (weather.graveyard_intensity as f64) >= 0.9 && self.range(0, 120) == 0 {
+                // `:60460-60467`: the graveyard lightning. C# compares
+                // `(double)GraveyardVisualIntensity >= 0.9`; the field is f32,
+                // so 0.9f widens to 0.899999976 and does NOT clear the gate —
+                // widen to f64 like the C# (c2041).
                 self.new_lightning(weather.flashy_effects_world, weather.shimmer_alpha);
             }
         }
@@ -1431,7 +1440,10 @@ impl Rain {
         num_clouds: i32,
     ) {
         if let Some(v) = strength_override {
-            self.target = v;
+            // `Main.cs:66551-66554` then `:66567-66570`: the override replaces
+            // the ladder, then the `IsRainingForever` floor still applies
+            // (`val = Math.Max(val, 0.1f)` before `maxRaining = val`).
+            self.target = if self.is_raining_forever() { v.max(0.1) } else { v };
         } else {
             self.change_rain_live_named(ev.as_deref_mut(), cloud_bg_active, num_clouds);
         }
@@ -1488,7 +1500,12 @@ impl Rain {
         spawns: impl IntoIterator<Item = tr_core::waterfall::SparkleSpawn>,
     ) {
         for s in spawns {
-            if self.sparkles.len() >= 256 {
+            // `WaterfallManager.cs:1063` calls `Dust.NewDust(..., 43, ...)`
+            // into the shared 6000-slot `Main.dust` pool (`Main.cs:1106`
+            // `maxDust = 6000`; `Dust.cs:110` scans `0..6000`) with NO separate
+            // sparkle cap — align the port's vec with that pool capacity
+            // (c2045; the old 256 silently dropped extra spawns).
+            if self.sparkles.len() >= tr_core::particles::DUST_SENTINEL {
                 break;
             }
             self.sparkles.push(Sparkle {
@@ -1895,16 +1912,30 @@ impl Rain {
                 byte(raw[2]),
                 255,
             );
-            // `Dust.cs:2508` + the type-43 tenth-rate arm (`:2762-2765`).
-            let num = (255.0 - s.alpha) / 255.0;
-            let num = (num + 9.0) / 10.0;
-            let tint = [
-                (new_color.r as f32 * num) as i32 as u8 as f32 / 255.0,
-                (new_color.g as f32 * num) as i32 as u8 as f32 / 255.0,
-                (new_color.b as f32 * num) as i32 as u8 as f32 / 255.0,
-                // `:2715-2723`: `newColor.A - this.alpha`, clamped 0..255.
-                ((255.0 - s.alpha) as i32).clamp(0, 255) as u8 as f32 / 255.0,
-            ];
+            // `WaterfallManager.cs:1063`: `Dust.NewDust(..., 43, ..., 254,
+            // Color.White, 0.5f)` — the spawn colour is `Color.White` (packed
+            // non-zero), so the generic `DrawDust` path (`Main.cs:40040`
+            // `GetAlpha`, then `:40073-40080` the `GetColor` overlay) draws the
+            // type-43 sparkle TWICE: the base quad and its identical White
+            // overlay (c2046).
+            let d = tr_core::particles::Dust {
+                dust_type: 43,
+                color: tr_core::particles::Color::WHITE,
+                alpha: s.alpha as i32,
+                scale: s.scale,
+                rotation: s.rotation,
+                ..Default::default()
+            };
+            let tint_color = tr_core::dust_table::get_alpha(&d, new_color);
+            let normalise = |c: tr_core::particles::Color| {
+                [
+                    c.r as f32 / 255.0,
+                    c.g as f32 / 255.0,
+                    c.b as f32 / 255.0,
+                    c.a as f32 / 255.0,
+                ]
+            };
+            let tint = normalise(tint_color);
             // The `(4, 4)` origin (`:40072`), same rotated-anchor emulation as
             // the splash pass.
             let anchor = to_screen(s.pos);
@@ -1916,6 +1947,15 @@ impl Rain {
             ];
             let size = [8.0 * s.scale * zoom, 8.0 * s.scale * zoom];
             r.push_fx_sprite_rot(pos, size, uv, tint, s.rotation);
+            // `:40073-40080`: `dust.color.PackedValue != 0` (White) → the
+            // `GetColor(newColor)` overlay pass at the same quad (`Dust.cs`
+            // `GetColor` with White returns `newColor` itself).
+            if d.color != tr_core::particles::Color::default() {
+                let overlay = tr_core::dust_table::get_color(&d, tint_color);
+                if overlay != tr_core::particles::Color::default() {
+                    r.push_fx_sprite_rot(pos, size, uv, normalise(overlay), s.rotation);
+                }
+            }
         }
     }
 }
@@ -2594,16 +2634,29 @@ mod tests {
         }
         assert_eq!(want.len(), 27, "the float attempt loop admits 27");
         assert_eq!(rain.drop_count(), 27);
-        // The drops moved one tick (`Update` runs after the spawn): compare
-        // against pos + vel, and the slot order is the spawn order.
+        // c2039 — `Main.DrawRain` draws each drop at its current position and
+        // only then calls `rain.Update()` (`Main.cs:39867-39871`, `Rain.cs:105`
+        // `position += velocity`), while `Rain.MakeRain()` runs in
+        // `Main.Update` (`Main.cs:17495-17498`). The tick now runs
+        // `update_drops` BEFORE `spawn`, so a drop spawned this tick is still
+        // at its spawn position (its first drawn frame); the slot order is the
+        // spawn order.
         let live: Vec<_> = rain.drops.iter().filter(|d| d.active).collect();
         for (d, (pos, vel, scale, kind)) in live.iter().zip(want.iter()) {
-            assert_eq!(d.pos, *pos + *vel, "position after one Update tick");
+            assert_eq!(d.pos, *pos, "spawn position on the first drawn frame");
             assert_eq!(d.vel, *vel);
             assert_eq!(d.scale, *scale);
             assert_eq!(d.kind, *kind);
         }
         assert_eq!(rain.rng, r.0, "exact stream position after the tick");
+        // The NEXT tick advances the already-spawned drops by `velocity`
+        // (`Rain.cs:105`) before the new spawn batch takes the slots after 26.
+        rain.update(&w, &i, 1.0 / 60.0, None);
+        for (slot, (pos, vel, _, _)) in want.iter().enumerate() {
+            let d = rain.drops[slot];
+            assert!(d.active, "slot {slot} survives the second tick");
+            assert_eq!(d.pos, *pos + *vel, "one `position += velocity` step");
+        }
     }
 
     #[test]
@@ -3341,6 +3394,81 @@ mod tests {
         assert_eq!(floored.max_raining(), 0.1, "Math.Max(val, 0.1f) (`:66569`)");
     }
 
+    /// c2043 — `Main.ChangeRain` (`Main.cs:66548-66576`): the
+    /// `strengthOverride` arm (`:66551-66554`) and the ladder (`:66555-66566`)
+    /// share the trailing `if (IsRainingForever) val = Math.Max(val, 0.1f);`
+    /// (`:66567-66570`) before `maxRaining = val` (`:66571`).
+    #[test]
+    fn c2043_change_rain_strength_override_honours_the_forever_floor() {
+        let mut w = rain_world();
+        let mut rain = Rain::with_forced(7, None, false);
+        rain.rain_time = 5_184_000;
+        rain.set_rain_power(0.05, &mut w, false, 0.0);
+        assert_eq!(rain.max_raining(), 0.1, "forever: Math.Max(0.05, 0.1f)");
+        assert_eq!(
+            rain.intensity, 0.1,
+            "the instant arm snaps cloudAlpha to maxRaining (`:66572-66575`)"
+        );
+        // A non-forever world takes the override verbatim (`:66553`/`:66571`).
+        let mut plain = Rain::with_forced(7, None, false);
+        plain.set_rain_power(0.05, &mut w, false, 0.0);
+        assert_eq!(plain.max_raining(), 0.05, "no floor outside IsRainingForever");
+        assert_eq!(plain.intensity, 0.05);
+    }
+
+    /// c2041 — `Main.UpdateWeather` (`Main.cs:60460`): the graveyard gate is
+    /// `else if ((double)GraveyardVisualIntensity >= 0.9)`, widening the float
+    /// to double; `0.9f` is `0.899999976...` in double, so the gate is FALSE
+    /// at exactly `0.9f` and only arms on the next representable float.
+    #[test]
+    fn c2041_graveyard_lightning_gate_widens_f32_to_f64_like_csharp() {
+        let weather = ThunderInputs {
+            storming: false,
+            atmo: 1.0,
+            above_rock_layer: true,
+            remix_world: false,
+            graveyard_intensity: 0.9,
+            ..Default::default()
+        };
+        assert!((0.9f32 as f64) < 0.9, "0.9f widens to 0.899999976");
+        let mut rain = Rain::with_forced(7, None, false);
+        let state = rain.rng;
+        assert_eq!(rain.thunder_step(weather, &|_| false), None);
+        assert_eq!(rain.flash, 0.0);
+        assert_eq!(
+            rain.rng, state,
+            "gate false at 0.9f: the arm rolls no Next(120) and no strike arms"
+        );
+        // The next representable f32 above 0.9 widens past 0.9 and rolls.
+        let above = ThunderInputs {
+            graveyard_intensity: f32::from_bits(0.9f32.to_bits() + 1),
+            ..weather
+        };
+        assert!((above.graveyard_intensity as f64) > 0.9);
+        let before = rain.rng;
+        let _ = rain.thunder_step(above, &|_| false);
+        assert_ne!(rain.rng, before, "the gate consumes Next(120) above 0.9");
+    }
+
+    /// c2045 — `WaterfallManager.TrySparkling` (`WaterfallManager.cs:1063`)
+    /// spawns `Dust.NewDust(..., 43, ...)` into the shared 6000-slot
+    /// `Main.dust` pool (`Main.cs:1106` `maxDust = 6000`) with no 256 cap;
+    /// `spawn_sparkles` now fills up to the pool capacity.
+    #[test]
+    fn c2045_sparkle_spawns_fill_the_dust_pool_capacity_not_256() {
+        let mut rain = Rain::with_forced(7, None, false);
+        let spawn = tr_core::waterfall::SparkleSpawn {
+            x: 10.0,
+            y: 20.0,
+            frame_y: 0,
+            scale: 0.5,
+        };
+        rain.spawn_sparkles((0..tr_core::particles::DUST_SENTINEL + 1).map(|_| spawn));
+        assert_eq!(rain.sparkles.len(), 6000, "capped at Main.maxDust = 6000");
+        assert_eq!(rain.sparkles.len(), tr_core::particles::DUST_SENTINEL);
+        assert!(rain.sparkles.len() > 256, "the old 256 cap is gone");
+    }
+
     #[test]
     fn test_DW_2_2_start_denominator_8280_at_day_rate_60_vs_496800_at_1() {
         // `Main.cs:66728` + `:66749`: `num2 = 86400 / max(1, dayRate)`; the
@@ -3793,7 +3921,7 @@ mod tests {
     // per draw, the 53-bit sample, the C# `Next` conversions.
 
     /// A TALL ground world: `Collision.SolidCollision`/`WetCollision` clamp
-    /// their scan at `maxTilesY - 40` (`Collision.cs:2708`/`:1594`), so the
+    /// their scan at `maxTilesY - 40` (`Collision.cs:2721-2722`/`:1597-1598`), so the
     /// 64-tall `ground()`'s row-30 floor is invisible to the real probes —
     /// the collision witnesses need rows under `height - 40` (128 − 40 = 88).
     fn tall_ground() -> World {
@@ -3813,7 +3941,7 @@ mod tests {
         w
     }
 
-    /// g67 witness — `Rain.cs:117-131`'s solid-kill splash: the gate roll,
+    /// g67 witness — `Rain.cs:120-135`'s solid-kill splash: the gate roll,
     /// the `NewDust(position - velocity, 2, 2, 33)` defaults and the eight
     /// recipe writes. Hand-derived on seed 7's stream: the gate is
     /// `next_rand % 100`; the default block's six draws are
@@ -3850,10 +3978,10 @@ mod tests {
         let row = sr.next_max(3);
         let sc = 1.0 + sr.next_range(-20, 21) as f32 * 0.01;
         drop(sr);
-        // Type 33's spawn tweak (`Dust.cs:230-235`): alpha 170, vel ×0.5,
+        // Type 33's spawn tweak (`Dust.cs:237-242`): alpha 170, vel ×0.5,
         // vel.Y += 1 — BEFORE the recipe writes.
         let tweak_v = Vec2::new(vx, vy) * 0.5 + Vec2::new(0.0, 1.0);
-        // The eight recipe writes (`Rain.cs:123-130`).
+        // The eight recipe writes (`Rain.cs:125-133`).
         let want_pos = Vec2::new(500.0 + jx as f32 + 4.0 - 2.0, 470.0 + jy as f32 + 4.0 + 2.0);
         let want_vel = tweak_v * 0.1 + -vel * 0.025 - Vec2::new(0.0, 2.0);
         rain.update_drops(&w, &i, Some((&mut pool, &ctx)));
@@ -3871,9 +3999,9 @@ mod tests {
         );
         assert_eq!(d.position, want_pos);
         assert_eq!(d.velocity, want_vel);
-        assert_eq!(d.alpha, 38, "`:125` overwrites the tweak's 170");
-        assert_eq!(d.scale, 0.6, "`:129` overwrites the rolled scale (twin: {sc})");
-        assert!(d.no_gravity, "`:130`");
+        assert_eq!(d.alpha, 38, "`:128` overwrites the tweak's 170");
+        assert_eq!(d.scale, 0.6, "`:132` overwrites the rolled scale (twin: {sc})");
+        assert!(d.no_gravity, "`:133`");
         assert_eq!(d.frame_x, 330);
         assert_eq!(d.frame_y, 10 * row);
         assert_eq!((d.frame_w, d.frame_h), (8, 8));
@@ -3883,7 +4011,7 @@ mod tests {
     /// g67 witness — the gfx gate (`Rain.cs:120`): quality 0 rolls
     /// `Next(100)` and NEVER spawns (the roll still consumes the stream);
     /// the refused sentinel takes the eight writes without a live slot
-    /// when the ctx is paused (`Dust.cs:85`).
+    /// when the ctx is paused (`Dust.cs:86-89`).
     #[test]
     fn w4_g67_the_gfx_gate_rolls_even_when_it_refuses() {
         let w = tall_ground();
@@ -3898,7 +4026,7 @@ mod tests {
         rain.update_drops(&w, &i, Some((&mut pool, &ctx)));
         assert_eq!(rain.rng, twin, "exactly ONE draw: the gate");
         assert_eq!(splash_count(&pool), 0, "quality 0: no splash");
-        // The paused ctx refuses INSIDE NewDust (`Dust.cs:85`) — the gate
+        // The paused ctx refuses INSIDE NewDust (`Dust.cs:86-89`) — the gate
         // passed, the sentinel took the writes, nothing lives.
         let mut rain = Rain::with_forced(7, Some(1.0), false);
         pin_drop(&mut rain, 0, Vec2::new(500.0, 470.0), Vec2::new(0.0, 14.0));
@@ -3919,10 +4047,10 @@ mod tests {
         );
     }
 
-    /// g67 witness — the below-screen kill ALSO spawns (`Rain.cs:117`'s
+    /// g67 witness — the below-screen kill ALSO spawns (`Rain.cs:120`'s
     /// combined branch): a drop past `screenPosition.Y + screenHeight + 100`
     /// rolls the gate and calls NewDust; the off-screen cull
-    /// (`Dust.cs:97-101`, margin 400 at dCount 0) is what drops it.
+    /// (`Dust.cs:102-105`, margin 400 at dCount 0) is what drops it.
     #[test]
     fn w4_g67_below_screen_kill_rolls_the_gate_and_culls_far_dust() {
         let w = ground();
@@ -3950,9 +4078,9 @@ mod tests {
         assert_eq!(splash_count(&pool), 0, "off-screen dust culled");
     }
 
-    /// g67 witness — the wet-kill arm (`Rain.cs:117`'s WetCollision):
+    /// g67 witness — the wet-kill arm (`Rain.cs:120`'s WetCollision):
     /// a drop entering a liquid tile dies and splashes; the probe is the
-    /// 2×2 inset rect (`Collision.cs:1576-1587`), the surface at
+    /// 2×2 inset rect (`Collision.cs:1575-1590`), the surface at
     /// `tileY + (256-liquid)/32*2`.
     #[test]
     fn w4_g67_wet_surface_impact_splashes() {
@@ -3979,9 +4107,10 @@ mod tests {
     /// nothing (open air), the spin +0.5 then the −0.01 nibble, the fade
     /// pair (+2 alpha, −0.005 scale), the sign-picked +0.2 spin, the +0.03
     /// grow, the ×1.05 X stretch and the +0.15 sink. No RNG draws. The chain
-    /// then layers the generic `:2071-2074` drag (vx ×0.99), the
-    /// `:2079-2082` rotation rebuild (`+= vx * 0.5`) and the `:2119-2129`
-    /// burn-out (−0.01 scale) — the values below include them.
+    /// then layers the generic `Dust.cs:2146-2148` drag (vx ×0.99), the
+    /// `Dust.cs:2154-2157` rotation rebuild (`+= vx * 0.5`) and the
+    /// `Dust.cs:2196-2205` burn-out (−0.01 scale) — the values below include
+    /// them.
     #[test]
     fn w4_g67_the_splash_arm_runs_the_1834_chain() {
         let w = World::new("air".into(), 64, 64);
@@ -4142,7 +4271,7 @@ mod tests {
         assert!(d.active);
         assert_eq!(d.position, Vec2::new(500.0, 299.0), "the :477 move first");
         // Arm: alpha 40, scale 0.615, rot 0.7, vel (0, -0.85); then the
-        // fadeIn-0 burn-out `-0.01` (`:2119-2129`, 33 is not 213/260) and
+        // fadeIn-0 burn-out `-0.01` (`Dust.cs:2196-2205`, 33 is not 213/260) and
         // the tail's ×0.92 damp + −0.04 shrink.
         assert_eq!(d.alpha, 40);
         assert!((d.scale - (0.615 - 0.01 - 0.04)).abs() < 1e-6, "arm + tail shrink");
@@ -4211,9 +4340,9 @@ mod tests {
     // re-pinned to the d130 fixed-slot pool + RainInputs shape.
 
     /// g67b witness (d2dd8989) — the `gameMenu` kill-only arm
-    /// (`Rain.cs:103-109`): the drop still MOVES (`:102` runs first), dies
+    /// (`Rain.cs:106-112`): the drop still MOVES (`:105` runs first), dies
     /// only below `screenPosition.Y + screenHeight + 2000`, and NEITHER the
-    /// gfx gate NOR a splash fires (the else-if chain never reaches `:117`).
+    /// gfx gate NOR a splash fires (the else-if chain never reaches `:120`).
     /// view bottom = 400 + 100 = 500 → menu bound 2500.
     #[test]
     fn w4_g67_menu_arm_kills_only_below_plus_2000_without_a_roll() {
