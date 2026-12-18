@@ -2480,6 +2480,9 @@ pub(crate) fn update_worms(app: &mut App) {
     // W4-d127 — the leech entry burst's ctx is captured BEFORE the stream
     // borrow (`spawn_ctx` takes `&self`; the helper borrows `app` immutably).
     let dust_ctx = app.spawn_ctx();
+    // `NPC.cs:51680`: `Main.netMode != 1 && Main.expertMode` — the expert
+    // Eater of Worlds Vile Spit block runs only off-client in expert mode.
+    let eow_expert = !app.is_client() && app.expert_mode();
     // `AI_006_Worms` runs inside each NPC's `Update` — the `UpdateNPCs`
     // swap's stream (`Main.cs:18047-18049`).
     let rng = app.rngs.stream(RngKey::UpdateNpcs);
@@ -2506,7 +2509,7 @@ pub(crate) fn update_worms(app: &mut App) {
     // whole world on-screen) matches the solo/test path (the d52/e2
     // convention, the destroyer precedent).
     let dust_ctx = crate::npc::permissive_dust_ctx(&app.world);
-    update_worms_ctx(world, ctx, &mut app.npcs, rng, &mut app.next_worm_id, Some(&mut app.dust), &dust_ctx);
+    update_worms_ctx(world, ctx, &mut app.npcs, rng, &mut app.next_worm_id, Some(&mut app.dust), &dust_ctx, eow_expert);
     // W4-g59 DOC-SWEEP — the EoW spawn fade (`AI_006_Worms`'s tail,
     // `NPC.cs:52862-52882`) ALREADY ran per link inside `update_worms_ctx`
     // (`eow_fade_tail`, in slot order after the chain movement). The union
@@ -3618,7 +3621,7 @@ pub(crate) fn update_worms_in_dust(
         zone_sandstorm: false,
         zone_underground_desert: false,
     });
-    update_worms_ctx(world, ctx, npcs, rng, next_worm_id, Some(dust), dust_ctx);
+    update_worms_ctx(world, ctx, npcs, rng, next_worm_id, Some(dust), dust_ctx, false);
     // W4-f4: the pass runs ONCE. The old tail repeated
     // `update_worms_ctx(..., None, ...)` "for the dust-free seam" — a
     // duplicated splice that ran the whole head machine a second time per
@@ -3640,6 +3643,98 @@ fn cultist_dragon_child_kind(n: u32) -> NpcKind {
     }
 }
 
+/// `NPC.cs:51680-51715` — `AI_006_Worms`' expert-mode Vile Spit spawn block.
+/// Runs for every live Eater of Worlds link in slot order when
+/// `Main.netMode != 1 && Main.expertMode`:
+///   * body 14, `(position.Y / 16f) < Main.worldSurface || Main.getGoodWorld`:
+///     `WorldGen.InWorld(Center tile) && wall == 0`, then `Next(900)` (FTW:
+///     `Next(450)`), and on 0 spawns NPC 666;
+///   * head 13: `Next(90 + (int)((float)life / lifeMax * 60f * 5f))`, and on 0
+///     spawns NPC 666.
+/// `TargetClosest()` is the single session player; the spawn is gated by
+/// `Collision.CanHitLine(Center, 1, 1, target.Center, 1, 1)` and lands through
+/// `NewNPC(source, (int)(position.X + (float)(width / 2) + velocity.X),
+/// (int)(position.Y + (float)(height / 2) + velocity.Y), 666, 0, 0f, 1f)`
+/// (`Bottom = (X, Y)`; `ai[1] = 1f`).
+fn eow_expert_spit_roll(
+    npcs: &mut Vec<Npc>,
+    i: usize,
+    world: &tr_core::World,
+    ctx: &WormHeadCtx,
+    rng: &mut UnifiedRandom,
+    get_good_world: bool,
+) {
+    let roll_max = match npcs[i].kind {
+        NpcKind::EaterOfWorldsBody => {
+            // `(double)(position.Y / 16f) < Main.worldSurface || Main.getGoodWorld`.
+            let above_surface = (npcs[i].y / 16.0) as f64 < world.world_surface;
+            if !(above_surface || get_good_world) {
+                return;
+            }
+            let (cx, cy) = npcs[i].center();
+            let tx = (cx / 16.0) as i32;
+            let ty = (cy / 16.0) as i32;
+            // `WorldGen.InWorld(num7, num8) && Main.tile[num7, num8].wall == 0`.
+            let Some(tile) = world.tile(tx, ty) else {
+                return;
+            };
+            if tile.wall != 0 {
+                return;
+            }
+            if get_good_world { 450 } else { 900 }
+        }
+        NpcKind::EaterOfWorldsHead => {
+            // `int num10 = 90; num10 += (int)((float)life / (float)lifeMax * 60f * 5f);`
+            let life = npcs[i].hp;
+            let life_max = npcs[i].max_hp;
+            let ratio = life as f32 / life_max as f32;
+            90 + (ratio * 60.0 * 5.0) as i32
+        }
+        _ => return,
+    };
+    if rng.next_max(roll_max) != 0 {
+        return;
+    }
+    // `TargetClosest()` — the single-player target is the session player.
+    let (cx, cy) = npcs[i].center();
+    if !crate::projectile::can_hit_line(
+        world,
+        cx,
+        cy,
+        1.0,
+        1.0,
+        ctx.pcx,
+        ctx.pcy,
+        1.0,
+        1.0,
+    ) {
+        return;
+    }
+    let (w, h) = npcs[i].size();
+    let x = (npcs[i].x + (w as i32 / 2) as f32 + npcs[i].vx) as i32;
+    let y = (npcs[i].y + (h as i32 / 2) as f32 + npcs[i].vy) as i32;
+    // `NewNPC`'s getGoodWorld variant roll (`NPC.cs:81731-81741`) precedes
+    // the slot setup.
+    if get_good_world {
+        let _ = rng.next_max(3);
+    }
+    let (sw, sh) = NpcKind::VileSpitEaterOfWorlds.size();
+    // `NPC()` starts `direction = 0` (`NPC.cs:8390-8394`).
+    let mut spit = Npc::new(
+        NpcKind::VileSpitEaterOfWorlds,
+        x as f32 - sw * 0.5,
+        y as f32 - sh,
+        0,
+        0.0,
+    );
+    spit.hp = spit.max_hp;
+    // `NewNPC(..., 666, 0, 0f, 1f)` — the `ai1` argument.
+    spit.ai[1] = 1.0;
+    // `NewNPC`'s `timeLeft = (int)(activeTime * 1.25)` = 937 (`:81751`).
+    spit.stamp_new_npc_window();
+    npcs.push(spit);
+}
+
 fn update_worms_ctx(
     world: &tr_core::World,
     head_ctx: Option<WormHeadCtx>,
@@ -3652,7 +3747,14 @@ fn update_worms_ctx(
     // the budget witnesses (the W-A2-1 stream pins).
     mut dust: Option<&mut tr_core::particles::DustPool>,
     dust_ctx: &tr_core::particles::SpawnCtx,
+    // `NPC.cs:51680`: `Main.netMode != 1 && Main.expertMode` — the expert
+    // Eater of Worlds Vile Spit block (production passes the live gates; the
+    // standalone test seams keep the classic/draw-free baseline).
+    eow_expert: bool,
 ) {
+    let get_good_world = world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
     // The init loop: the links spawn their children (the chain assembles
     // front to back — the Vec order visits the head, then each child as it
     // lands).
@@ -3909,6 +4011,11 @@ fn update_worms_ctx(
             continue;
         }
         let Some(ctx) = head_ctx else { continue };
+        // `NPC.cs:51680-51715` — the expert-mode Eater of Worlds head roll
+        // (`type == 13`), ahead of the head machine's own draws.
+        if eow_expert && npcs[i].kind == NpcKind::EaterOfWorldsHead {
+            eow_expert_spit_roll(npcs, i, world, &ctx, rng, get_good_world);
+        }
         // The `None` seam (the W-A2-1 dust-free ledger) still rolls the
         // caller's stream: the step draws into a scratch pool.
         // a05-S05-102-2 — the crawltipede's same-type separation push reads
@@ -4133,6 +4240,15 @@ fn update_worms_ctx(
     // draw nothing), and each link's displacement reads its own
     // pre-move stamp.
     for i in 0..npcs.len() {
+        // `NPC.cs:51680-51715` — the expert-mode Eater of Worlds body roll
+        // (`type == 14`), in slot order right before this link's fade tail
+        // (the C# runs the block at the top of each link's AI_006 and the
+        // fade at the bottom of the same call).
+        if eow_expert && npcs[i].kind == NpcKind::EaterOfWorldsBody && npcs[i].hp > 0 {
+            if let Some(ctx) = head_ctx {
+                eow_expert_spit_roll(npcs, i, world, &ctx, rng, get_good_world);
+            }
+        }
         // The `None` seam keeps the draws on a scratch pool (see above).
         let mut scratch = tr_core::particles::DustPool::new();
         let tail_dust = dust.as_deref_mut().unwrap_or(&mut scratch);
@@ -6637,6 +6753,10 @@ fn spawn_dd2_from_gate(app: &mut App, sx: f32, sy: f32, left_gate: bool) -> Vec<
     // closure draws live — the 32-draw pre-buffer (a splitmix-share
     // workaround) dissolves; each pick spends exactly the vanilla's draw
     // count.
+    let get_good_world = app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
     let rng = app.rngs.stream(RngKey::UpdateNpcs);
     let rng_cell = std::cell::RefCell::new(&mut *rng);
     let roll = || rng_cell.borrow_mut().next_float();
@@ -6650,6 +6770,11 @@ fn spawn_dd2_from_gate(app: &mut App, sx: f32, sy: f32, left_gate: bool) -> Vec<
     // independent chains plus the squire arm's `num9` (`DD2Event.cs:1691-1727`).
     for id in [pick.first, pick.second, pick.third].into_iter().flatten() {
         if let Some(kind) = nid_of(id) {
+            // `NPC.NewNPC`'s getGoodWorld variant roll (`NPC.cs:81731-81741`)
+            // — after the lane pick rolls, before the body is created.
+            if get_good_world {
+                let _ = rng_cell.borrow_mut().next_max(3);
+            }
             // `NPC.NewNPC(x, y, id)` anchors `Bottom = (X, Y)` (`NPC.cs:81749`);
             // `sx`/`sy` are the gate's bottom-centre.
             let (w, h) = kind.size();
@@ -6965,6 +7090,47 @@ pub(crate) fn wipe_dd2_entities(app: &mut App, wipe_chest_crystals: bool) {
     }
 }
 
+/// `NPC.checkDead`'s moon-event progress tail (`NPC.cs:79187-79188`,
+/// `CheckProgressFrostMoon` / `CheckProgressPumpkinMoon`), which the C# runs
+/// AFTER `NPCLoot()` (`:79174`/`:79179`) — the wave advance must NOT leak
+/// into `spawn_loot`'s wave-gated drops / RNG (`spawn_loot` reads the live
+/// `wave_number`). Draw-free: the wave text + progression notify + HUD
+/// report are state/broadcast only.
+fn report_moon_kill_progress(app: &mut App, kind: NpcKind) {
+    // W4-c36 — the wave-15 hooks (`NPC.cs:78569-78572` frost → progression
+    // 14 ICE_SCREAM, `:78703-78706` pumpkin → 15 BALEFUL_HARVEST): the
+    // full tick also carries the wave text + the HUD progress payload
+    // (I9-19, `Lang.GetInvasionWaveText` / `ReportInvasionProgress`).
+    let frost = app.world.report_frost_moon_kill_full(kind.to_u16());
+    let pumpkin = app.world.report_pumpkin_moon_kill_full(kind.to_u16());
+    if let Some((wave, ids)) = frost.wave_text {
+        crate::chat::broadcast_death_text(
+            &mut app.chat,
+            &crate::lang::invasion_wave_text(wave, ids),
+            crate::chat::COLOR_BOSS_OR_EVENT,
+        );
+    }
+    if frost.advanced_to_15 {
+        let _ = app.notify_progression_net(14);
+    }
+    if let Some((progress, max, icon, wave)) = frost.report {
+        crate::world_sim::clock::report_invasion_progress(app, progress, max, icon, wave);
+    }
+    if let Some((wave, ids)) = pumpkin.wave_text {
+        crate::chat::broadcast_death_text(
+            &mut app.chat,
+            &crate::lang::invasion_wave_text(wave, ids),
+            crate::chat::COLOR_BOSS_OR_EVENT,
+        );
+    }
+    if pumpkin.advanced_to_15 {
+        let _ = app.notify_progression_net(15);
+    }
+    if let Some((progress, max, icon, wave)) = pumpkin.report {
+        crate::world_sim::clock::report_invasion_progress(app, progress, max, icon, wave);
+    }
+}
+
 fn report_invasion_kill(app: &mut App, kind: NpcKind) {
     // The Old One's Army's wave progress (`DD2Event.CheckProgress`,
     // `DD2Event.cs:362-479`) rides its own counter and self-gates on
@@ -7008,6 +7174,50 @@ fn report_invasion_kill(app: &mut App, kind: NpcKind) {
     app.invasion_progress_icon = group + 3;
     app.invasion_progress_wave = 0;
     app.invasion_progress_display_left = 160;
+}
+
+/// `NPC.netID` (`NPC.cs:17861` `netID = type;`; the negative slime variant
+/// ids from `SetDefaultsFromNetId` `:8373`): the live NPC's OWN net id —
+/// `slime.net_id()` for the Slime family, the kind's own vanilla `type`
+/// (`wire_net_id`) otherwise. NOT the bestiary-entry fold (`cs_id` / the
+/// bestiary `net_id` fold Sharkron2/DetonatingBubble onto Duke Fishron 370).
+fn npc_own_net_id(npc: &Npc) -> i32 {
+    if npc.kind == NpcKind::Slime {
+        npc.slime.net_id()
+    } else {
+        i32::from(crate::npc::wire_net_id(npc.kind))
+    }
+}
+
+/// `NPC.NewNPC`'s For-the-Worthy variant roll (`NPC.cs:81731-81741`):
+/// `if (Main.getGoodWorld && Main.rand.Next(3) != 0) { ... }` — one
+/// `Next(3)` on the caller's `UpdateNPCs` stream per resolved `NewNPC` when
+/// the world carries `FOR_THE_WORTHY`. The non-zero substitution arm
+/// (`Type 46 -> 614`, `62 -> 66`) has no spawn in the NPC pass.
+fn ftw_new_npc_draw(rng: &mut UnifiedRandom, get_good_world: bool) {
+    if get_good_world {
+        let _ = rng.next_max(3);
+    }
+}
+
+/// Batch form of [`ftw_new_npc_draw`] for a drain that resolved `count`
+/// `NewNPC`s in one batch (the C# `Main.rand.Next(3)` per call, on the
+/// `UpdateNPCs` stream).
+fn ftw_new_npc_draws(app: &mut App, count: usize) {
+    if count == 0 {
+        return;
+    }
+    if !app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+    {
+        return;
+    }
+    let rng = app.rngs.stream(RngKey::UpdateNpcs);
+    for _ in 0..count {
+        let _ = rng.next_max(3);
+    }
 }
 
 /// `Spawner.ShouldSpawnInvasionEnemies` (`NPC.cs:443-472`) for the
@@ -7949,6 +8159,20 @@ fn resolve_ritual_requests(app: &mut App) {
         }
     }
     app.next_npc_uid = next_uid;
+    // `NPC.NewNPC`'s getGoodWorld variant roll (`NPC.cs:81731-81741`) per
+    // resolved ritual spawn (tablet archers/devotees/boss), in spawn order.
+    let n_ritual_spawns = spawns.len();
+    if n_ritual_spawns > 0
+        && app
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+    {
+        let rng = app.rngs.stream(RngKey::UpdateNpcs);
+        for _ in 0..n_ritual_spawns {
+            let _ = rng.next_max(3);
+        }
+    }
     app.npcs.append(&mut spawns);
     if tablet_destroyed {
         crate::world_events::tablet_destroyed(&mut app.world_events);
@@ -8838,11 +9062,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // BYPASS checkDead (the orphan guards `:41579-41583`/`:42086-42091`,
     // the lost-part gate `:41267-41272`, the despawn ride `:41504`, the
     // drama/despawn sweeps) — those stay dead.
-    // RNG: the whole pass is draw-free by construction —
-    // `MoonLord_SpawnTrueEyeOfCthulhu` (`:41134-41154`) only counts and
-    // computes; `NewNPC`'s one draw (`:80752`) short-circuits on
-    // `Main.getGoodWorld` (false in the port, the aiStyle-9 precedent);
-    // `SetDefaults` case 400 (`:14141-14158`) draws nothing.
+    // RNG: `MoonLord_SpawnTrueEyeOfCthulhu` (`:41599-41622`) only computes
+    // the phase; its `NewNPC(..., 400, ...)` (`:41621`) draws the one
+    // getGoodWorld `Main.rand.Next(3)` (`:81731`) when `FOR_THE_WORTHY` is
+    // set; `SetDefaults` case 400 (`:14141-14158`) draws nothing.
     {
         let mut eyes: Vec<Npc> = Vec::new();
         let mut next_uid = app.next_npc_uid;
@@ -8859,52 +9082,68 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     if app.npcs[i].ai[0] == -2.0 {
                         continue;
                     }
-                    // `:41136-41153`'s True Eye phase: the head's attack
-                    // timer leads (the hand reads the FIRST living head,
-                    // `FindFirstNPC(396)` `:41143-41147`), the eye count
-                    // offsets it by 400 each, the 1200-tick loop wraps.
-                    let count = app
-                        .npcs
-                        .iter()
-                        .filter(|n| n.kind == NpcKind::MoonLordFreeEye && n.hp > 0)
-                        .count()
-                        + eyes.len();
-                    let timer = if app.npcs[i].kind == NpcKind::MoonLordHand {
-                        app.npcs
+                    // `:79023-79026`: `if (Main.netMode != 1) {
+                    // MoonLord_SpawnTrueEyeOfCthulhu(); }` — the True Eye spawn
+                    // is host-only; the ai/hp/dontTakeDamage writes below stay
+                    // unconditional.
+                    if !app.is_client() {
+                        // `:41136-41153`'s True Eye phase: the head's attack
+                        // timer leads (the hand reads the FIRST living head,
+                        // `FindFirstNPC(396)` `:41143-41147`), the eye count
+                        // offsets it by 400 each, the 1200-tick loop wraps.
+                        let count = app
+                            .npcs
                             .iter()
-                            .find(|n| n.kind == NpcKind::MoonLordHead && n.hp > 0)
-                            .map(|n| n.ai[1])
-                            // `checkDead` zeroes the hand's `ai[1]` BEFORE
-                            // the spawn helper reads it (`NPC.cs:79018-79025`);
-                            // a hand with no living head therefore passes 0.
-                            .unwrap_or(0.0)
-                    } else {
-                        app.npcs[i].ai[1]
-                    };
-                    let mut phase = (timer - (588.0 + 400.0 * count as f32)) % 1200.0;
-                    if phase < 0.0 {
-                        phase += 1200.0;
+                            .filter(|n| n.kind == NpcKind::MoonLordFreeEye && n.hp > 0)
+                            .count()
+                            + eyes.len();
+                        let timer = if app.npcs[i].kind == NpcKind::MoonLordHand {
+                            app.npcs
+                                .iter()
+                                .find(|n| n.kind == NpcKind::MoonLordHead && n.hp > 0)
+                                .map(|n| n.ai[1])
+                                // `checkDead` zeroes the hand's `ai[1]` BEFORE
+                                // the spawn helper reads it (`NPC.cs:79018-79025`);
+                                // a hand with no living head therefore passes 0.
+                                .unwrap_or(0.0)
+                        } else {
+                            app.npcs[i].ai[1]
+                        };
+                        let mut phase = (timer - (588.0 + 400.0 * count as f32)) % 1200.0;
+                        if phase < 0.0 {
+                            phase += 1200.0;
+                        }
+                        let (ecx, ecy) = app.npcs[i].center();
+                        let carrier = app.npcs[i].carrier_uid;
+                        // `NewNPC`'s getGoodWorld variant roll (`NPC.cs:81731-81741`)
+                        // before the `SetDefaults`/slot setup (`:41621`).
+                        if app
+                            .world
+                            .seeds
+                            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+                        {
+                            let rng = app.rngs.stream(RngKey::UpdateNpcs);
+                            let _ = rng.next_max(3);
+                        }
+                        // `:41154`'s `(int)base.Center.X/Y` truncation.
+                        let (ecx, ecy) = ((ecx as i32) as f32, (ecy as i32) as f32);
+                        let mut eye =
+                            Npc::new(NpcKind::MoonLordFreeEye, ecx - 30.0, ecy - 60.0, 1, 0.0);
+                        eye.hp = eye.max_hp;
+                        // `NewNPC`'s `Bottom = (X, Y)` (`:81749`): the 60×60
+                        // eye's bottom-centre sits on the part's centre.
+                        eye.ai[0] = -2.0;
+                        eye.ai[1] = phase;
+                        eye.ai[3] = carrier as f32;
+                        eye.uid = next_uid;
+                        next_uid += 1;
+                        eye.carrier_uid = carrier;
+                        eye.carrier_timer = 1.0;
+                        eye.moon_core_alive = true;
+                        // `SetDefaults` case 400 (`:14155`).
+                        eye.dont_take_damage = true;
+                        eyes.push(eye);
                     }
-                    let (ecx, ecy) = app.npcs[i].center();
-                    let carrier = app.npcs[i].carrier_uid;
-                    // `:41154`'s `(int)base.Center.X/Y` truncation.
-                    let (ecx, ecy) = ((ecx as i32) as f32, (ecy as i32) as f32);
-                    let mut eye =
-                        Npc::new(NpcKind::MoonLordFreeEye, ecx - 30.0, ecy - 60.0, 1, 0.0);
-                    eye.hp = eye.max_hp;
-                    // `NewNPC`'s `Bottom = (X, Y)` (`:81749`): the 60×60
-                    // eye's bottom-centre sits on the part's centre.
-                    eye.ai[0] = -2.0;
-                    eye.ai[1] = phase;
-                    eye.ai[3] = carrier as f32;
-                    eye.uid = next_uid;
-                    next_uid += 1;
-                    eye.carrier_uid = carrier;
-                    eye.carrier_timer = 1.0;
-                    eye.moon_core_alive = true;
-                    // `SetDefaults` case 400 (`:14155`).
-                    eye.dont_take_damage = true;
-                    eyes.push(eye);
                     let n = &mut app.npcs[i];
                     n.ai[0] = -2.0;
                     // `:78065`: `ai[(type != 396) ? 1 : 2] = 0` — the
@@ -10373,16 +10612,14 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         // same pre-AI position); keeping it here would
                         // double-decrement now that every lane runs the
                         // preamble.
-                        // S1-P-i36 — `SubAI_HandleTemporaryCatchableNPC
-                        // PlayerInvulnerability` (`NPC.cs:90424` →
-                        // `:90534-90556`): the wild critter's 90-tick
-                        // friendly window ticks down pre-AI, in slot order.
-                        crate::bug_net::tick_catchable_immunity(n);
                         // W4-c8 sweep — `UpdateNPC_CastLights`'s
                         // IsGoldCritter arm (`NPC.cs:91585` →
                         // `:92345-92368`), BEFORE `AI()` in `UpdateNPC`:
-                        // of the ported roster only the GoldWorm 448 is
-                        // in the set (`NPCID.cs:10126`). The light
+                        // the C# gate is `type >= 0 && NPCID.Sets.
+                        // IsGoldCritter[type]` (`:92345`; the 14-id set at
+                        // `NPCID.cs:10126`) — it covers every ported gold
+                        // critter (442-448, 539, 592/593, 601, 613, 627,
+                        // GoldLadyBug 605), not just the GoldWorm 448. The light
                         // sample is `Lighting.GetColor((int)Center.X/16,
                         // (int)Center.Y/16)` (`:92348`, truncate-before-
                         // divide) on the netOffset-added position; the
@@ -10394,7 +10631,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         // internal draws ride THIS `UpdateNPCs` stream
                         // at the slot turn (the C# order — the gate
                         // first, the spawn only on success).
-                        if n.kind == NpcKind::GoldWorm {
+                        let gold_type = i32::from(crate::npc::wire_net_id(n.kind));
+                        if gold_type >= 0
+                            && crate::npc_ai_style66::is_gold_critter(gold_type)
+                        {
                             let px = n.x + n.net_offset.x;
                             let py = n.y + n.net_offset.y;
                             let (nw, nh) = n.size();
@@ -10476,9 +10716,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                 n.facing,
                                 n.x,
                                 n.old_x,
-                                // `justHit` rides the port's established
-                                // `hurt_cd > 0` stand-in (`npc.rs:13420`).
-                                n.hurt_cd > 0.0,
+                                // `if (justHit) ai[3] = 0f;` (`NPC.cs:57815-57818`);
+                                // `justHit` is the one-tick strike field, cleared
+                                // at `UpdateNPC`'s tail (`NPC.cs:91755`).
+                                n.just_hit,
                                 player_intersects,
                             );
                             // W4-d22 retire (the S1-E-21e moan-position
@@ -11356,6 +11597,13 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         // dust-aware frame seam (the core's open burst).
                         npcs[i].contact(&mut *session_player, npcs_rng);
                     }
+                    // S1-P-i36 — `SubAI_HandleTemporaryCatchableNPC
+                    // PlayerInvulnerability` (`NPC.cs:91658`): the C# calls it
+                    // right AFTER `AI()` (`:91657`) and BEFORE the friendly /
+                    // gravity / `UpdateCollision` blocks; the 90-tick wild
+                    // critter friendly window ticks down here, per slot, in
+                    // slot order (`NPC.cs:91773-91796`).
+                    crate::bug_net::tick_catchable_immunity(&mut npcs[i]);
                     let n = &mut npcs[i];
                     // `TETrainingDummy.Deactivate` (`TETrainingDummy.cs:139-
                     // 156`, called from `NPC.cs:39276-39279`): the style-92
@@ -11424,6 +11672,23 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     for req in std::mem::take(&mut n.wants_sound) {
                         play_npc_sound_request(audio, n, req, npcs_rng);
                     }
+                    // a04-s033-8 — the C# friendly/regen/drown/hostile-hurt block
+                    // runs at EACH slot's own turn (`NPC.cs:91716-91728`, after
+                    // the gravity step, BEFORE `UpdateCollision` `:91729`), not
+                    // after the collision pass: the drowning-dust and hurt-reflect
+                    // draws land on the `UpdateNPCs` stream before the collision
+                    // and the NEXT slot's AI. The siblings are read through the
+                    // live list, so slots before this one are post-update and the
+                    // later ones pre-AI (the C# `Main.npc[]` state).
+                    crate::npc_ai_other::hostile_regen_drown_slot(
+                        &mut *npcs,
+                        i,
+                        &*world,
+                        &mut *dust,
+                        &dust_ctx,
+                        bees_active_at_tick_start,
+                        &mut *npcs_rng,
+                    );
                     // W4-f2 — `Collision_WaterCollision`'s splash cues
                     // (`NPC.cs:94335-94558`, inside `UpdateCollision`
                     // `:93805`, AFTER `AI()`): the entry/exit edges play
@@ -11574,23 +11839,6 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     // seam-4 fold, research/116 §5). The fade's scoped env
                     // borrows end there; this tail resumes the slot's
                     // mutable borrow directly.
-                    // a04-s033-8 — the C# friendly/regen/drown/hostile-hurt block
-                    // runs at EACH slot's own turn (`NPC.cs:91716-91728`, after
-                    // the gravity step, before `UpdateCollision` `:91729`), not
-                    // at the sim tail: the drowning-dust and hurt-reflect draws
-                    // land on the `UpdateNPCs` stream before the NEXT slot's AI.
-                    // The siblings are read through the live list, so slots
-                    // before this one are post-update and the later ones pre-AI
-                    // (the C# `Main.npc[]` state).
-                    crate::npc_ai_other::hostile_regen_drown_slot(
-                        &mut *npcs,
-                        i,
-                        &*world,
-                        &mut *dust,
-                        &dust_ctx,
-                        bees_active_at_tick_start,
-                        &mut *npcs_rng,
-                    );
                     // S1-E-21e — the fighter ambient moans MOVED to the
                     // pre-slot head block (the W4-d22 retire fold: the C#
                     // rolls them at `:57338-57367` BEFORE the machine's
@@ -11844,9 +12092,17 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     .into_iter()
                     .flatten()
                 {
-                    if let Some((name, volume)) = crate::world_sim::editing::kill_cue(cue) {
-                        app.audio.play_at(name, px, py, volume);
-                    }
+                    // `WorldGen.KillTile` -> `KillTile_PlaySounds(fail: false)`
+                    // -> `SoundEngine.PlaySound(0, ...)` (`WorldGen.cs:67184`):
+                    // the full legacy case-0 path (Next(3) variation + the
+                    // Next(-10,11) pitch draw) on the `UpdateNPCs` stream,
+                    // the same route as the failure thud above (`NPC.cs:60745`).
+                    app.audio.play_kill_cue(
+                        cue,
+                        px,
+                        py,
+                        app.rngs.stream(RngKey::UpdateNpcs),
+                    );
                 }
                 if let Some(item) = registry::tile_drop(kill.kind, 0) {
                     crate::world_sim::items::spawn_item_drop(
@@ -12156,35 +12412,83 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // timeout removal is this retain, so the marker is built as the NPC is
     // dropped.
     let revenge_tick = app.revenge_tick;
+    // `NPC.CheckActive`'s `CheckActive_WormSegments` (`NPC.cs:78964-78986`):
+    // an aiStyle-6 link that deactivates walks its `ai[0]` chain and
+    // deactivates every following link (`active = false`, no checkDead, no
+    // CacheEnemy). The port's chain link is `(worm_id, seg_index)`: walk the
+    // downstream segments in order and mark them until the first non-live /
+    // non-aiStyle-6 link (the C# `if (nPC.active && nPC.aiStyle == 6)` break).
+    let mut worm_deactivated: Vec<(u32, u32)> = Vec::new();
+    for n in app.npcs.iter() {
+        if !n.despawn_expired() || n.kind.ai_style() != 6 {
+            continue;
+        }
+        let (wid, seg) = (n.worm_id, n.seg_index);
+        let mut links: Vec<(u32, bool)> = app
+            .npcs
+            .iter()
+            .filter(|m| m.worm_id == wid && m.seg_index > seg)
+            .map(|m| (m.seg_index, m.hp > 0 && m.kind.ai_style() == 6))
+            .collect();
+        links.sort_by_key(|(s, _)| *s);
+        for (s, live_style6) in links {
+            if !live_style6 {
+                break;
+            }
+            worm_deactivated.push((wid, s));
+        }
+    }
     let mut despawn_cached: Vec<crate::revenge::RevengeMarker> = Vec::new();
+    let mut despawned_any = false;
     app.npcs.retain(|n| {
-        if !n.despawn_expired() {
+        let expired = n.despawn_expired();
+        let worm_drop = worm_deactivated
+            .iter()
+            .any(|&(w, s)| n.worm_id == w && n.seg_index == s && n.kind.ai_style() == 6);
+        if !expired && !worm_drop {
             return true;
         }
-        if n.extra_value > 0 && crate::revenge::should_cache(n) {
-            let hp_percent = if n.max_hp > 0 {
-                n.hp as f32 / n.max_hp as f32
-            } else {
-                0.0
-            };
-            let (cx, cy) = n.center();
-            despawn_cached.push(crate::revenge::RevengeMarker {
-                location: Vec2::new(cx, cy),
-                kind: n.kind,
-                npc_type: i32::from(crate::npc::wire_net_id(n.kind)),
-                npc_ai_style: n.kind.ai_style() as i32,
-                hp_percent,
-                base_value: n.value(),
-                coins_value: n.extra_value,
-                expiration_tick: revenge_tick + crate::revenge::expiration_addon(n.extra_value),
-                unique_id: revenge_tick.wrapping_mul(31) + n.extra_value,
-                force_expire: false,
-                spawned_from_statue: n.spawned_from_statue,
-                respawn_locked: false,
-            });
+        if expired {
+            // `NPC.cs:78949`: `noSpawnCycle = true` — one spawn cycle is
+            // skipped after a natural CheckActive deactivation.
+            despawned_any = true;
+            if n.extra_value > 0 && crate::revenge::should_cache(n) {
+                let hp_percent = if n.max_hp > 0 {
+                    n.hp as f32 / n.max_hp as f32
+                } else {
+                    0.0
+                };
+                let (cx, cy) = n.center();
+                // `CoinLossRevengeSystem.CacheEnemy` (`:377-384`):
+                // `int num = npc.netID; if (RespawnEnemyID.TryGetValue(num,
+                // out value)) num = value;` — the marker's `_npcNetID` is the
+                // RespawnEnemyID-folded id (`SpawnEnemy` spawns that net id),
+                // while `_npcTypeAgainstDiscouragement` keeps the live type.
+                let raw_id = crate::npc::wire_net_id(n.kind);
+                let mapped_id = crate::revenge::respawn_enemy_id(raw_id);
+                let mapped_kind =
+                    crate::npc::kind_from_wire_id(mapped_id).unwrap_or(n.kind);
+                despawn_cached.push(crate::revenge::RevengeMarker {
+                    location: Vec2::new(cx, cy),
+                    kind: mapped_kind,
+                    npc_type: i32::from(raw_id),
+                    npc_ai_style: n.kind.ai_style() as i32,
+                    hp_percent,
+                    base_value: n.value(),
+                    coins_value: n.extra_value,
+                    expiration_tick: revenge_tick + crate::revenge::expiration_addon(n.extra_value),
+                    unique_id: revenge_tick.wrapping_mul(31) + n.extra_value,
+                    force_expire: false,
+                    spawned_from_statue: n.spawned_from_statue,
+                    respawn_locked: false,
+                });
+            }
         }
         false
     });
+    if despawned_any {
+        app.spawn_no_cycle = true;
+    }
     app.revenge_markers.extend(despawn_cached);
     // W4-e26 — `NPC.CheckActive`'s ladybug window (`NPC.cs:77930-77938`):
     // when the NPC's screen-size rect (`sWidth/sHeight` = 1920×1200 around
@@ -12650,38 +12954,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 app.rain.add_lady_bug_rain_boost(add);
             }
         }
-        // W4-c36 — the wave-15 hooks (`NPC.cs:78569-78572` frost → progression
-        // 14 ICE_SCREAM, `:78703-78706` pumpkin → 15 BALEFUL_HARVEST): the
-        // full tick also carries the wave text + the HUD progress payload
-        // (I9-19, `Lang.GetInvasionWaveText` / `ReportInvasionProgress`).
-        let frost = app.world.report_frost_moon_kill_full(npc.kind.to_u16());
-        let pumpkin = app.world.report_pumpkin_moon_kill_full(npc.kind.to_u16());
-        if let Some((wave, ids)) = frost.wave_text {
-            crate::chat::broadcast_death_text(
-                &mut app.chat,
-                &crate::lang::invasion_wave_text(wave, ids),
-                crate::chat::COLOR_BOSS_OR_EVENT,
-            );
-        }
-        if frost.advanced_to_15 {
-            let _ = app.notify_progression_net(14);
-        }
-        if let Some((progress, max, icon, wave)) = frost.report {
-            crate::world_sim::clock::report_invasion_progress(app, progress, max, icon, wave);
-        }
-        if let Some((wave, ids)) = pumpkin.wave_text {
-            crate::chat::broadcast_death_text(
-                &mut app.chat,
-                &crate::lang::invasion_wave_text(wave, ids),
-                crate::chat::COLOR_BOSS_OR_EVENT,
-            );
-        }
-        if pumpkin.advanced_to_15 {
-            let _ = app.notify_progression_net(15);
-        }
-        if let Some((progress, max, icon, wave)) = pumpkin.report {
-            crate::world_sim::clock::report_invasion_progress(app, progress, max, icon, wave);
-        }
+        // W4-c36 — the frost/pumpkin moon kill progress (`CheckProgressFrostMoon`
+        // / `CheckProgressPumpkinMoon`, `NPC.cs:79187-79188`) MOVED to loop 2's
+        // `NPCLoot` tail: the C# advances the wave only AFTER `NPCLoot()`
+        // (`:79174`/`:79179`), so `spawn_loot`'s wave-gated drops / RNG read
+        // the pre-advance `wave_number`.
         // `NPC.HitEffect`'s first two statements (`NPC.cs:82656-82750`): the
         // party-hat gore block + the daybreak arm run BEFORE the dust lanes
         // (the C# 588/589 burst is far below at `:89118-89121`).
@@ -12858,7 +13135,13 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             );
             let _ = app.try_grant_bestiary_100_net();
         }
-        let net_id = bestiary.map(|e| e.net_id).unwrap_or_else(|| npc.kind.net_id());
+        // `NPC.netID` (`NPC.cs:17861` `netID = type;`, `:8373` `netID = id`
+        // for the negative slime variant ids): `AchievementsHelper.
+        // NotifyNPCKilled` reads it (`AchievementsHelper.cs:206`/`:214`) and
+        // the `send_npc_killed` wire packet carries it. The bestiary entry's
+        // `net_id` above is the CREDIT fold (`Sharkron2`/`DetonatingBubble`
+        // -> 370) — only the bestiary broadcast uses it.
+        let net_id = npc_own_net_id(npc);
         let notify_kill = |app: &mut App| {
             if npc.player_interaction[app.local_id as usize] {
                 let _ = app
@@ -12982,8 +13265,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 // `NPC.cs:78230-78275`: `checkDead`'s tail (the DD2 wave
                 // progress + the invasion-group drain) runs AFTER NPCLoot
                 // even when NPCLoot's early return refused the drops
-                // (`:78849-78852`).
+                // (`:78849-78852`); the frost/pumpkin progress checks
+                // (`:79187-79188`) follow too.
                 report_invasion_kill(app, npc.kind);
+                report_moon_kill_progress(app, npc.kind);
                 continue;
             }
         };
@@ -13017,6 +13302,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 .is_some_and(|p| p.max_hp > 140 && p.stat_defense > 8);
             if ready && app.rngs.stream(RngKey::UpdateNpcs).next_max(200) == 0 {
                 spawn_on_player(app, app.local_id as u8, 50);
+                // `SpawnOnPlayer` -> `SpawnBoss` -> `NewNPC`: one getGoodWorld
+                // `Next(3)` after the Next(200) roll (`NPC.cs:80158-80161`).
+                ftw_new_npc_draws(app, 1);
             }
         }
         do_death_events_switch(app, loot_npc);
@@ -13033,8 +13321,12 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         // `NPC.checkDead`'s tail (`NPC.cs:78230-78275`), AFTER NPCLoot:
         // `DD2Event.CheckProgress` (the wave report - its medal drops draw
         // the ItemDrop triplet on `UpdateNPCs`) and the invasion group's
-        // match. The frost/pumpkin walks ride loop 1 (draw-free).
+        // match, then the frost/pumpkin moon progress (`NPC.cs:79187-79188`)
+        // — AFTER NPCLoot, so `spawn_loot`'s wave-gated drops / RNG read
+        // the pre-advance `wave_number` (draw-free, so the stream is the
+        // same as the C# `CheckProgress`-before-moon order).
         report_invasion_kill(app, npc.kind);
+        report_moon_kill_progress(app, npc.kind);
     }
     update_tower_shields(app);
     // The per-tick `dontTakeDamage = ShieldStrengthTower<Kind> != 0`
@@ -13100,7 +13392,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             spheres.push(ball);
         }
     }
+    let n_spheres = spheres.len();
     app.npcs.append(&mut spheres);
+    // `NPC.NewNPC`'s getGoodWorld variant roll (`NPC.cs:81731-81741`) per
+    // resolved casters'/Golem-family spawn.
+    ftw_new_npc_draws(app, n_spheres);
     // The full-`NewNPC` requests (F1/F2): the Queen Slime minions'
     // velocity + `ai[0]`, and the Pal captors' `ai[1+i]` back-reference.
     // `NewNPC` places by `Bottom = (X, Y)` (`NPC.cs:81749`), so `x`/`y`
@@ -13134,7 +13430,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             full_spheres.push(ball);
         }
     }
+    let n_full_spheres = full_spheres.len();
     app.npcs.append(&mut full_spheres);
+    ftw_new_npc_draws(app, n_full_spheres);
     app.next_npc_uid = next_uid;
     for (producer_uid, spawned, slot) in backrefs {
         // `:42950` - `this.ai[1 + i] = num2 + 1` (the spawned NPC's STABLE
@@ -13183,7 +13481,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             fishron_spawns.push(bubble);
         }
     }
+    let n_fishron_spawns = fishron_spawns.len();
     app.npcs.append(&mut fishron_spawns);
+    ftw_new_npc_draws(app, n_fishron_spawns);
     // Fishron's sharknado bolts (`Projectile.NewProjectile(..., 385)` —
     // phase 1's pair `NPC.cs:49279-49280`, phase 2's aimed bolt
     // `:49505`): the ai0/ai1 payload rides `spawn_hostile_ai` (the
@@ -13314,7 +13614,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         bee.net_update = true;
         bees.push(bee);
     }
+    let n_bees = bees.len();
     app.npcs.append(&mut bees);
+    ftw_new_npc_draws(app, n_bees);
     // W4-c2 — the Solar pillar's goop request (`NPC.cs:39376-39381`'s
     // `NewNPC(..., 519)` + the launch velocity + netUpdate): the machine
     // drew the arm's five rolls on the UpdateNPCs stream at request time.
@@ -13344,7 +13646,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         spore.despawn_timer = 937;
         bulb_spores.push(spore);
     }
+    let n_bulb_spores = bulb_spores.len();
     app.npcs.append(&mut bulb_spores);
+    ftw_new_npc_draws(app, n_bulb_spores);
     // Plantera's spawn requests (S1-D-3-plantera, `NPC.cs:31736-31742` /
     // `:31983-31994` / `:32054-32073`): S1-D-3-wire-plantera-minions
     // replaces the drain-only stand-in with the real `NewNPC` spawns —
@@ -13407,7 +13711,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             plantera_spawns.push(spore);
         }
     }
+    let n_plantera_spawns = plantera_spawns.len();
     app.npcs.append(&mut plantera_spawns);
+    ftw_new_npc_draws(app, n_plantera_spawns);
     update_brain_state(app);
     // The Skeletron head's anchor write-through (the hands' tether reads
     {
@@ -13476,7 +13782,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     hand.ai[3] = ai3;
                     hands.push(hand);
                 }
+                let n_hands = hands.len();
                 app.npcs.append(&mut hands);
+                ftw_new_npc_draws(app, n_hands);
             }
         }
         // The live hand count (the C#'s LOCAL `num168`, `NPC.cs:21963-
@@ -13602,6 +13910,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 head.worm_left = 65;
                 app.npcs.push(head);
             }
+            // The EoW/Brain `SpawnOnPlayer` -> `NewNPC` getGoodWorld variant
+            // roll (`NPC.cs:81731-81741`).
+            ftw_new_npc_draws(app, 1);
         }
     } else if app.world.shadow_orb_count >= 1
         && app.world.shadow_orb_count < 3
@@ -13693,7 +14004,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             servants.push(Npc::spawn_servant_of_cthulhu(sx, sy, svx, svy));
         }
     }
+    let n_servants = servants.len();
     app.npcs.append(&mut servants);
+    // `NPC.NewNPC(..., 5)` (`AI_004`): the getGoodWorld variant roll per
+    // servant (`NPC.cs:81731-81741`).
+    ftw_new_npc_draws(app, n_servants);
     // B-6c (S1-E-12d): the crystal's lane-portal spawn (`NPC.cs:40744-40755`'s
     // `localAI[0]` one-shot): the update pass set `wants_lane_portals` with
     // `base.Bottom`, this pass runs the arena walker and spawns the two 549s
@@ -13706,6 +14021,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             portal_requests.push(bottom);
         }
     }
+    let mut portal_spawns = 0usize;
     for bottom in portal_requests {
         // `StrayMethods.CheckArenaScore(base.Bottom, out xLeftEnd, out
         // xRightEnd)` (`:40746`, `StrayMethods.cs:83-105`) — pure tile
@@ -13737,11 +14053,13 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 gate.ai[2] = 1.0;
             }
             app.npcs.push(gate);
+            portal_spawns += 1;
         }
         // `DD2Event.FindArenaHitbox()` (`:40754`) — the arena rect feeds
         // only `ShouldBlockBuilding` (`Player.cs:25963-25969`'s noBuilding
         // + buff 199), unported; deferred with that pass (ANALYSIS).
     }
+    ftw_new_npc_draws(app, portal_spawns);
     // The Old One's Army's lane spawns (`DD2Event.cs:556-570`'s
     // `SpawnMonsterFromGate`, whose `Difficulty_N_SpawnMonsterFromGate` picks
     // the wave's bodies): the update pass set `wants_dd2_spawn`, this pass
@@ -14227,7 +14545,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         n.wants_hungry = false;
         n.wants_leech = false;
     }
+    let n_wof_spawns = wof_new.len();
     app.npcs.append(&mut wof_new);
+    // `NPC.NewNPC`'s getGoodWorld variant roll (`NPC.cs:81731-81741`) per WoF
+    // child (leech heads, Hungry respawn, the init's eyes/Hungries).
+    ftw_new_npc_draws(app, n_wof_spawns);
     // The band ease/clamps moved INTO the arm (`style27_step`, the sim
     // write-back above) — the v1's sim-side ease toward `wof_*_target`
     // is retired with the targets. The presence mirror: the update loop
@@ -14284,7 +14606,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             new_carriers.push(c);
         }
     }
+    let n_carriers = new_carriers.len();
     app.npcs.extend(new_carriers);
+    ftw_new_npc_draws(app, n_carriers);
     // The Martian Officer's ForceBubble (`AI_003_Fighters`'s type-383
     // block, `NPC.cs:56222-56230` — the small-kinds wiring wave): the
     // officer's AI raised `wants_force_bubble`; the drain spawns the 384
@@ -14326,8 +14650,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             n.net_update = true;
             new_bubbles.push(b);
         }
+        let n_bubbles = new_bubbles.len();
         app.next_npc_uid = next;
         app.npcs.extend(new_bubbles);
+        ftw_new_npc_draws(app, n_bubbles);
     }
     // W4-d33 restored - the aiStyle-113 balloon's slave spawn + ride/pop
     // drain (`NPC.cs:47895-47912` / `:48044-48045` / `:81805-81811`). The
@@ -14380,8 +14706,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 new_slaves.push(s);
             }
         }
+        let n_slaves = new_slaves.len();
         app.next_npc_uid = next;
         app.npcs.extend(new_slaves);
+        ftw_new_npc_draws(app, n_slaves);
     }
     // The balloon's per-tick slave ride + pop side effects
     // (`NPC.cs:48044-48045` / `:47943` / `:81805-81811`).
@@ -14485,8 +14813,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 new_blades.push(b);
             }
         }
+        let n_blades = new_blades.len();
         app.next_npc_uid = next;
         app.npcs.extend(new_blades);
+        ftw_new_npc_draws(app, n_blades);
     }
     // W4-d41 — the Solar Flare / Solar Goop spawn requests
     // (`NPC.cs:39729`/`:56849`'s 516, `:39378`'s 519): the update pass
@@ -14530,8 +14860,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 new_fragments.push(g);
             }
         }
+        let n_fragments = new_fragments.len();
         app.next_npc_uid = next;
         app.npcs.extend(new_fragments);
+        ftw_new_npc_draws(app, n_fragments);
     }
     // I9-24 — the Vortex 578/579 and Stardust 540 projectile requests the
     // aiStyle-94 arms set (`NPC.cs:39294`/`:39298`/`:43887`): the C#
@@ -14829,9 +15161,13 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         }
         spawned_crew.push(crew);
     }
+    let n_crew: usize = spawned_crew.iter().map(|crew| crew.len()).sum();
     for crew in spawned_crew {
         app.npcs.extend(crew);
     }
+    // `NPC.NewNPC`'s getGoodWorld variant roll (`NPC.cs:81731-81741`) per
+    // saucer/Dutchman crew member.
+    ftw_new_npc_draws(app, n_crew);
     // The Moon Lord's spawn-in (`AI_077`'s `:41209-41232`): the two hands
     // (`ai[2]` 0/1) at the core's centre + seat*800 - 400 / -100 and the
     // head 400 px above, all carrying the core's id in `ai[3]`.
@@ -14899,7 +15235,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         // the parts' ids.
         app.npcs[i].moon_parts = part_uids;
         app.next_npc_uid = next_uid;
+        let n_parts = parts.len();
         app.npcs.extend(parts);
+        // `NPC.NewNPC`'s getGoodWorld variant roll (`NPC.cs:81731-81741`) per
+        // part (two hands + the head).
+        ftw_new_npc_draws(app, n_parts);
         break;
     }
     // `AI_079`'s leech-clot burst (`:42774-42788`): the C# timer arm
@@ -14967,8 +15307,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             clot.net_update = true; // `:42783`
             clots.push(clot);
         }
+        let n_clots = clots.len();
         app.next_npc_uid = next_uid;
         app.npcs.extend(clots);
+        ftw_new_npc_draws(app, n_clots);
     }
     // S1-D-3: the core's drama/despawn sweeps (`AI_077`'s `:41316-41335`
     // at the drama's 60th tick / `:41455-41488` at the despawn's 40th):
@@ -15061,6 +15403,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     let mut dutch_drops: Vec<Npc> = Vec::new();
     // `(Main.rand.NextFloat() - 0.5f) * 5f` rides the AI caller's
     // `UpdateNPCs` stream (`NPC.cs:38898`).
+    let dutch_ftw = app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
     let drop_rng = app.rngs.stream(RngKey::UpdateNpcs);
     for n in app.npcs.iter_mut() {
         if n.kind != NpcKind::FlyingDutchman {
@@ -15070,6 +15416,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             let (pw, ph) = kind.size();
             let mut p = Npc::new(kind, dx - pw * 0.5, dy - ph, 1, 0.0);
             p.hp = p.max_hp;
+            // `NPC.NewNPC`'s getGoodWorld Next(3) (`NPC.cs:81731`) precedes
+            // the velocity jitter (`:39320`, the port's next_float below).
+            ftw_new_npc_draw(drop_rng, dutch_ftw);
             p.vx = (drop_rng.next_float() - 0.5) * 5.0 + n.vx;
             // `new Vector2(jitter, -8.01f) + base.velocity` (`:38898`).
             p.vy = -8.01 + n.vy;
@@ -15110,7 +15459,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             spawned.push(m);
         }
     }
+    let n_minions = spawned.len();
     app.npcs.extend(spawned);
+    // `NPC.NewNPC`'s getGoodWorld variant roll (`NPC.cs:81731-81741`) per
+    // King Slime minion.
+    ftw_new_npc_draws(app, n_minions);
     if let Some(player) = app.player.as_mut() {
         // `Player.KillMe`'s drop half (`Player.cs:38863`) fires once at the
         // death moment; the respawn TIMER then runs in `update_player`
@@ -28717,6 +29070,7 @@ mod worm_tests {
             &mut next_id,
             Some(&mut dust),
             &dust_ctx,
+            false,
         );
         assert_eq!(npcs[0].local_ai[1], 1.0, "the entry latch");
         assert_eq!(rng.next(), oracle.next(), "burst draws precede the budget roll");
@@ -28768,6 +29122,7 @@ mod worm_tests {
             &mut next_id,
             Some(&mut dust),
             &dust_ctx,
+            false,
         );
         assert_eq!(npcs[0].local_ai[1], 1.0, "head A latched");
         assert_eq!(npcs[1].local_ai[1], 1.0, "head B latched (the loop reached it)");
@@ -38823,6 +39178,445 @@ mod i_tail_tests {
         assert!(
             !app.world.pressure_plates.is_empty(),
             "a second wake-up leaves the new entries alone"
+        );
+    }
+}
+
+/// AUDIT 3 — job F062 witnesses for `world_sim/npcs.rs` (written, not run:
+/// fixer phase forbids cargo). One test per fixed cluster where a direct
+/// behavioural witness is cheap; the order/one-line wiring clusters use the
+/// source-position guard the repo already uses (`w5_world_order_f08`).
+#[cfg(test)]
+mod f062_audit3_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+    use crate::app::RngKey;
+    use crate::player::Player;
+
+    fn flat_world(w: i32, h: i32, surface: f64) -> World {
+        let mut world = World::new("t".into(), w, h);
+        world.world_surface = surface;
+        world
+    }
+
+    fn app_with_flat_player(world: World, px: f32, py: f32) -> App {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = world;
+        let mut player = Player::spawn(&app.world);
+        player.x = px;
+        player.y = py;
+        app.player = Some(player);
+        app
+    }
+
+    fn seed_zero_for(max: i32) -> i32 {
+        for seed in 0..100_000 {
+            let mut probe = UnifiedRandom::new(seed);
+            if probe.next_max(max) == 0 {
+                return seed;
+            }
+        }
+        panic!("no seed with Next({max}) == 0");
+    }
+
+    // ---- c2804: Sharkron death feed is emitted exactly once ----
+    #[test]
+    fn c2804_the_sharkron_death_feed_emits_75_dust_and_4_gores_once() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut n = Npc::new(NpcKind::Sharkron, 40.0, 40.0, 1, 0.0);
+        n.hp = 0;
+        n.vx = 2.0;
+        n.vy = -1.0;
+        n.last_hit_dir = 1;
+        app.camera = Vec2::new(60.0, 55.0);
+        app.gfx_quality.max_dust_to_draw = 6000;
+        let world = app.world.clone();
+        let ctx = app.spawn_ctx();
+        let mut twin_rng = app.rngs.stream(RngKey::UpdateNpcs).clone();
+        let mut twin_dust = tr_core::particles::DustPool::new();
+        let mut twin_gore = tr_core::gore::GorePool::new();
+        style74_death_feed(&mut app, &n);
+        let (cx, cy) = n.center();
+        let spawn = Vec2::new(cx - 25.0, cy - 25.0);
+        for _ in 0..75 {
+            let idx = twin_dust.new_dust(
+                &mut twin_rng,
+                &ctx,
+                &world,
+                spawn,
+                50,
+                50,
+                5,
+                2.0,
+                -2.0,
+                0,
+                tr_core::particles::Color::default(),
+                1.0,
+            );
+            twin_dust.slot_mut(idx).velocity /= 2.0;
+        }
+        let c = Vec2::new(cx, cy);
+        let vel = Vec2::new(n.vx, n.vy);
+        twin_gore.new_gore(&mut twin_rng, &world, c, vel * 0.8, 583, 1.0);
+        twin_gore.new_gore(&mut twin_rng, &world, c, vel * 0.8, 577, 1.0);
+        twin_gore.new_gore(&mut twin_rng, &world, c, vel * 0.9, 578, 1.0);
+        twin_gore.new_gore(&mut twin_rng, &world, c, vel, 579, 1.0);
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdateNpcs),
+            twin_rng,
+            "one 75-dust + 4-gore ladder on the UpdateNPCs stream"
+        );
+        let dust_n = app.dust.slots().iter().filter(|d| d.active).count();
+        let gore_types: Vec<i32> = app
+            .gore
+            .slots()
+            .iter()
+            .filter(|g| g.active)
+            .map(|g| g.gore_type)
+            .collect();
+        assert_eq!(dust_n, 75, "the 75-dust burst is emitted once (C# :85328-85333)");
+        assert_eq!(
+            gore_types,
+            vec![583, 577, 578, 579],
+            "the four gores are emitted once (C# :85334-85337)"
+        );
+    }
+
+    // ---- c2806: expert-mode EoW Vile Spit spawn ----
+    #[test]
+    fn c2806_eow_expert_roll_spawns_the_vile_spit() {
+        let world = flat_world(100, 200, 100.0);
+        let ctx = WormHeadCtx {
+            pcx: 200.0,
+            pcy: 80.0,
+            px: 180.0,
+            py: 70.0,
+            dead: false,
+            zone_corrupt: false,
+            zone_crimson: false,
+            zone_sandstorm: false,
+            zone_underground_desert: false,
+        };
+        // Head (13): num10 = 90 + (int)(life / lifeMax * 60 * 5) = 390 at full life.
+        let mut head = Npc::new(NpcKind::EaterOfWorldsHead, 100.0, 100.0, 1, 0.0);
+        head.hp = head.max_hp;
+        let mut npcs = vec![head.clone()];
+        let seed = seed_zero_for(390);
+        let mut rng = UnifiedRandom::new(seed);
+        let mut twin = UnifiedRandom::new(seed);
+        let _ = twin.next_max(390);
+        eow_expert_spit_roll(&mut npcs, 0, &world, &ctx, &mut rng, false);
+        assert_eq!(rng, twin, "exactly one Next(90 + life/lifeMax*300) draw");
+        assert_eq!(npcs.len(), 2, "the spread spawns NPC 666");
+        let spit = &npcs[1];
+        assert_eq!(spit.kind, NpcKind::VileSpitEaterOfWorlds);
+        assert_eq!(spit.ai[1], 1.0, "NewNPC(..., 666, 0, 0f, 1f) ai1");
+        let (w, h) = head.size();
+        let (sw, sh) = NpcKind::VileSpitEaterOfWorlds.size();
+        let ex = (head.x + (w as i32 / 2) as f32 + head.vx) as i32 as f32;
+        let ey = (head.y + (h as i32 / 2) as f32 + head.vy) as i32 as f32;
+        assert_eq!(
+            (spit.x, spit.y),
+            (ex - sw * 0.5, ey - sh),
+            "NewNPC's Bottom = (X, Y) anchor"
+        );
+        // Body (14): above worldSurface + wall == 0 → Next(900), on 0 spawn.
+        let mut body = Npc::new(NpcKind::EaterOfWorldsBody, 100.0, 100.0, 1, 0.0);
+        body.hp = body.max_hp;
+        let mut npcs_b = vec![body];
+        let seed_b = seed_zero_for(900);
+        let mut rng_b = UnifiedRandom::new(seed_b);
+        let mut twin_b = UnifiedRandom::new(seed_b);
+        let _ = twin_b.next_max(900);
+        eow_expert_spit_roll(&mut npcs_b, 0, &world, &ctx, &mut rng_b, false);
+        assert_eq!(rng_b, twin_b, "the body spends one Next(900)");
+        assert_eq!(npcs_b.len(), 2, "the body spread spawns NPC 666");
+        // The wall gate: wall != 0 skips the roll entirely (`:51686`).
+        let mut walled = flat_world(100, 200, 100.0);
+        let (bw, bh) = NpcKind::EaterOfWorldsBody.size();
+        let tx = ((100.0 + bw * 0.5) / 16.0) as i32;
+        let ty = ((100.0 + bh * 0.5) / 16.0) as i32;
+        let idx = walled.index(tx, ty);
+        walled.tiles[idx].wall = 1;
+        let mut npcs_w = vec![Npc::new(NpcKind::EaterOfWorldsBody, 100.0, 100.0, 1, 0.0)];
+        npcs_w[0].hp = npcs_w[0].max_hp;
+        let mut rng_w = UnifiedRandom::new(seed_b);
+        let before_w = rng_w.clone();
+        eow_expert_spit_roll(&mut npcs_w, 0, &walled, &ctx, &mut rng_w, false);
+        assert_eq!(rng_w, before_w, "wall != 0 draws nothing");
+        assert_eq!(npcs_w.len(), 1);
+        // FTW halves the body roll (Next(450)) and opens the surface gate.
+        let mut ftw_body = Npc::new(NpcKind::EaterOfWorldsBody, 100.0, 2000.0, 1, 0.0);
+        ftw_body.hp = ftw_body.max_hp;
+        let mut npcs_f = vec![ftw_body];
+        let seed_f = seed_zero_for(450);
+        let mut rng_f = UnifiedRandom::new(seed_f);
+        let mut twin_f = UnifiedRandom::new(seed_f);
+        let _ = twin_f.next_max(450);
+        let _ = twin_f.next_max(3);
+        eow_expert_spit_roll(&mut npcs_f, 0, &world, &ctx, &mut rng_f, true);
+        assert_eq!(
+            rng_f, twin_f,
+            "FTW body roll is Next(900 / 2) + the NewNPC Next(3)"
+        );
+        assert_eq!(npcs_f.len(), 2, "FTW body spawns below the surface too");
+    }
+
+    // ---- c2822 / c2826: slot order matches NPC.UpdateNPC ----
+    #[test]
+    fn c2822_c2826_the_slot_order_follows_update_npc() {
+        let src = include_str!("npcs.rs");
+        let ai_end = src
+            .find("npcs[i].find_frame_dust(world, npcs_rng, dust, &dust_spawn_ctx, gore);")
+            .expect("the style-75 AI tail");
+        let tick = src
+            .find("crate::bug_net::tick_catchable_immunity(&mut npcs[i]);")
+            .expect("the catchable-immunity tick");
+        assert!(
+            ai_end < tick,
+            "tick_catchable_immunity runs AFTER the AI chain (`NPC.cs:91658`)"
+        );
+        let sound = src
+            .find("play_npc_sound_request(audio, n, req, npcs_rng);")
+            .expect("the AI sound drain");
+        let hostile = src
+            .find("crate::npc_ai_other::hostile_regen_drown_slot(")
+            .expect("the friendly/regen/drown/hostile-hurt block");
+        let collision = src
+            .find("if !npcs[i].kind.no_tile_collide() {")
+            .expect("the UpdateCollision block");
+        assert!(
+            tick < hostile,
+            "the post-AI tail precedes the friendly block"
+        );
+        assert!(
+            sound < hostile && hostile < collision,
+            "friendly/regen/drown runs before UpdateCollision (`NPC.cs:91716-91729`)"
+        );
+    }
+
+    // ---- c2823: gold-critter sparkle gate covers every IsGoldCritter kind ----
+    #[test]
+    fn c2823_gold_critter_gate_covers_every_kind() {
+        for kind in [
+            NpcKind::GoldBird,
+            NpcKind::GoldBunny,
+            NpcKind::GoldButterfly,
+            NpcKind::GoldFrog,
+            NpcKind::GoldGrasshopper,
+            NpcKind::GoldMouse,
+            NpcKind::GoldWorm,
+            NpcKind::SquirrelGold,
+            NpcKind::GoldGoldfish,
+            NpcKind::GoldGoldfishWalker,
+            NpcKind::GoldDragonfly,
+            NpcKind::GoldLadyBug,
+            NpcKind::GoldWaterStrider,
+            NpcKind::GoldSeahorse,
+        ] {
+            let ty = i32::from(crate::npc::wire_net_id(kind));
+            assert!(
+                crate::npc_ai_style66::is_gold_critter(ty),
+                "{kind:?} -> {ty} is in IsGoldCritter"
+            );
+        }
+        let src = include_str!("npcs.rs");
+        assert!(
+            src.contains("crate::npc_ai_style66::is_gold_critter(gold_type)"),
+            "the UpdateNPC_CastLights gate uses the IsGoldCritter predicate"
+        );
+    }
+
+    // ---- c2824: fighter idle counter reads the one-tick just_hit ----
+    #[test]
+    fn c2824_fighter_idle_counter_reads_just_hit() {
+        let src = include_str!("npcs.rs");
+        let call = src
+            .find("crate::ambient_sound::fighter_idle_counter(")
+            .expect("the idle-counter caller");
+        let tail = &src[call..call + 900];
+        assert!(tail.contains("n.just_hit,"), "the caller passes n.just_hit");
+        assert!(
+            !tail.contains("n.hurt_cd > 0.0"),
+            "the hurt_cd stand-in is retired"
+        );
+    }
+
+    // ---- c2827: GoblinPeon door smash uses the legacy kill-cue path ----
+    #[test]
+    fn c2827_goblin_peon_door_smash_plays_via_play_kill_cue() {
+        let src = include_str!("npcs.rs");
+        let peon = src
+            .find("if app.npcs[i].kind == NpcKind::GoblinPeon {")
+            .expect("the Peon door-smash branch");
+        let end = peon + src[peon..].find("continue;").expect("the branch end");
+        let branch = &src[peon..end];
+        assert!(
+            branch.contains("app.audio.play_kill_cue("),
+            "the KillTile_PlaySounds case-0 cue path draws on UpdateNPCs (NPC.cs:60745)"
+        );
+        assert!(
+            !branch.contains("play_at("),
+            "the draw-free play_at shortcut is gone"
+        );
+    }
+
+    // ---- c2828: CheckActive despawn latch / worm chain / folded marker ----
+    #[test]
+    fn c2828_check_active_arms_spawn_cycle_and_folds_the_marker() {
+        let world = flat_world(64, 200, 100.0);
+        let mut app = app_with_flat_player(world, 10.0 * TILE_PX, 10.0 * TILE_PX);
+        app.npc_timer = 10.0;
+        let mut z = Npc::new(NpcKind::Zombie, 50.0 * TILE_PX, 100.0, 1, 0.0);
+        z.hp = z.max_hp;
+        z.extra_value = 2_000;
+        z.despawn_timer = 0;
+        app.npcs.push(z);
+        update_npcs(&mut app, 1.0 / 60.0);
+        assert!(
+            app.spawn_no_cycle,
+            "CheckActive's deactivation arms noSpawnCycle (`NPC.cs:78949`)"
+        );
+        assert_eq!(app.revenge_markers.len(), 1, "the carrier cached");
+        let m = &app.revenge_markers[0];
+        assert_eq!(m.npc_type, 3, "the live type stays raw (Zombie 3)");
+        assert_eq!(m.kind, NpcKind::Zombie, "no RespawnEnemyID row → kind kept");
+        // Folded segment family: DevourerBody 8 → RespawnEnemyID 7 (DevourerHead).
+        let mut app2 =
+            app_with_flat_player(flat_world(64, 200, 100.0), 10.0 * TILE_PX, 10.0 * TILE_PX);
+        app2.npc_timer = 10.0;
+        let mut body = Npc::new(NpcKind::DevourerBody, 50.0 * TILE_PX, 100.0, 1, 0.0);
+        body.hp = body.max_hp;
+        body.extra_value = 2_000;
+        body.despawn_timer = 0;
+        body.worm_inited = true;
+        body.seg_index = 0;
+        app2.npcs.push(body);
+        update_npcs(&mut app2, 1.0 / 60.0);
+        let m2 = app2
+            .revenge_markers
+            .iter()
+            .find(|m| m.npc_type == 8)
+            .expect("the body cached under its live type");
+        assert_eq!(
+            m2.kind,
+            NpcKind::DevourerHead,
+            "RespawnEnemyID folds 8 -> 7 (CoinLossRevengeSystem.cs:377-384)"
+        );
+    }
+
+    #[test]
+    fn c2828_check_active_deactivates_downstream_worm_segments() {
+        let world = flat_world(64, 200, 100.0);
+        let mut app = app_with_flat_player(world, 100.0, 100.0);
+        app.npc_timer = 10.0;
+        let mut head = Npc::new(NpcKind::EaterOfWorldsHead, 300.0, 300.0, 1, 0.0);
+        head.hp = head.max_hp;
+        head.worm_inited = true;
+        head.worm_id = 41;
+        head.seg_index = 0;
+        head.despawn_timer = 0;
+        let mut body = Npc::new(NpcKind::EaterOfWorldsBody, 300.0, 330.0, 1, 0.0);
+        body.hp = body.max_hp;
+        body.worm_inited = true;
+        body.worm_id = 41;
+        body.seg_index = 1;
+        let mut tail = Npc::new(NpcKind::EaterOfWorldsTail, 300.0, 360.0, 1, 0.0);
+        tail.hp = tail.max_hp;
+        tail.worm_inited = true;
+        tail.worm_id = 41;
+        tail.seg_index = 2;
+        app.npcs.push(head);
+        app.npcs.push(body);
+        app.npcs.push(tail);
+        update_npcs(&mut app, 1.0 / 60.0);
+        assert!(
+            app.npcs.is_empty(),
+            "CheckActive_WormSegments deactivates every downstream link (`NPC.cs:78964-78986`)"
+        );
+        assert!(app.spawn_no_cycle, "the head's deactivation arms the latch");
+    }
+
+    // ---- c2831: moon kill progress runs after NPCLoot / not on bypass ----
+    #[test]
+    fn c2831_moon_progress_runs_after_loot_and_not_on_bypass() {
+        let world = flat_world(64, 200, 100.0);
+        let mut app = app_with_flat_player(world, 50.0 * TILE_PX, 80.0 * TILE_PX);
+        app.npc_timer = 10.0;
+        app.world.pumpkin_moon = true;
+        app.world.wave_number = 1;
+        app.world.wave_kills = 0.0;
+        app.world.total_invasion_points = 0.0;
+        let mut king = Npc::new(NpcKind::Pumpking, 55.0 * TILE_PX, 70.0 * TILE_PX, 1, 0.0);
+        king.hp = 0;
+        app.npcs.push(king);
+        update_npcs(&mut app, 1.0 / 60.0);
+        assert!(
+            app.world.total_invasion_points > 0.0,
+            "a real kill advances the pumpkin moon after NPCLoot (`NPC.cs:79187-79188`)"
+        );
+        // The `active = false` bypass kill never reaches checkDead's progress.
+        let mut app2 =
+            app_with_flat_player(flat_world(64, 200, 100.0), 50.0 * TILE_PX, 80.0 * TILE_PX);
+        app2.npc_timer = 10.0;
+        app2.world.pumpkin_moon = true;
+        app2.world.wave_number = 1;
+        app2.world.wave_kills = 0.0;
+        app2.world.total_invasion_points = 0.0;
+        let mut bypass = Npc::new(NpcKind::Pumpking, 55.0 * TILE_PX, 70.0 * TILE_PX, 1, 0.0);
+        bypass.hp = 0;
+        bypass.moon_despawn_kill = true;
+        app2.npcs.push(bypass);
+        update_npcs(&mut app2, 1.0 / 60.0);
+        assert_eq!(
+            app2.world.total_invasion_points, 0.0,
+            "the despawn bypass advances no wave"
+        );
+    }
+
+    // ---- c2833: own NPC.netID, not the bestiary credit fold ----
+    #[test]
+    fn c2833_own_net_id_is_the_live_type_not_the_bestiary_fold() {
+        let sharkron2 = Npc::new(NpcKind::Sharkron2, 0.0, 0.0, 1, 0.0);
+        assert_eq!(
+            npc_own_net_id(&sharkron2),
+            373,
+            "Sharkron2 keeps its own 373 (AchievementsHelper.cs:206)"
+        );
+        let bubble = Npc::new(NpcKind::DetonatingBubble, 0.0, 0.0, 1, 0.0);
+        assert_eq!(npc_own_net_id(&bubble), 371);
+        let armed = Npc::new(NpcKind::ArmedZombie, 0.0, 0.0, 1, 0.0);
+        assert_eq!(npc_own_net_id(&armed), 430, "not the Zombie 3 credit fold");
+        let egg = Npc::new(NpcKind::MothronEgg, 0.0, 0.0, 1, 0.0);
+        assert_eq!(npc_own_net_id(&egg), 478, "not the Mothron 263 credit fold");
+        let mut slime = Npc::new(NpcKind::Slime, 0.0, 0.0, 1, 0.0);
+        slime.slime = SlimeVariant::Green;
+        assert_eq!(npc_own_net_id(&slime), -3, "Green Slime's negative net id");
+    }
+
+    // ---- c2834: getGoodWorld Next(3) per resolved NewNPC ----
+    #[test]
+    fn c2834_ftw_new_npc_roll_draws_once_per_spawn() {
+        let world = flat_world(64, 200, 100.0);
+        let mut app = app_with_flat_player(world, 100.0, 100.0);
+        let before = app.rngs.stream(RngKey::UpdateNpcs).clone();
+        ftw_new_npc_draws(&mut app, 2);
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdateNpcs),
+            before,
+            "no FOR_THE_WORTHY → no NewNPC variant draw"
+        );
+        app.world
+            .seeds
+            .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let mut twin = app.rngs.stream(RngKey::UpdateNpcs).clone();
+        let _ = twin.next_max(3);
+        let _ = twin.next_max(3);
+        ftw_new_npc_draws(&mut app, 2);
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdateNpcs),
+            twin,
+            "one Next(3) per resolved NewNPC (`NPC.cs:81731-81741`)"
         );
     }
 }
