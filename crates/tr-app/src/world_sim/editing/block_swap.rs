@@ -76,9 +76,17 @@ fn platform_solidity_ok(app: &App, target: u16, current: u16, x: i32, y: i32) ->
         let Some(p) = app.player.as_ref() else {
             return true;
         };
-        // `Rectangle.Intersects` — strict `<` on both axes.
-        let (rx, ry) = (x as f32 * 16.0, y as f32 * 16.0);
-        if p.x < rx + 16.0 && rx < p.x + crate::player::WIDTH && p.y < ry + 16.0 && ry < p.y + p.height
+        // `Rectangle.Intersects` — strict `<` on both axes; `Entity.Hitbox`
+        // truncates the position to int first (`Entity.cs:171-176`:
+        // `new Rectangle((int)position.X, (int)position.Y, width, height)`),
+        // so the test reads the truncated integer hitbox
+        // (`Player.cs:40446-40447`, c2758).
+        let (rx, ry) = (x * 16, y * 16);
+        let (px, py) = (p.x as i32, p.y as i32);
+        if px < rx + 16
+            && rx < px + p.width as i32
+            && py < ry + 16
+            && ry < py + p.height as i32
         {
             return false;
         }
@@ -530,6 +538,50 @@ fn play_kill_sounds(app: &mut App, kind: u16, frame_x: i16, fail: bool, px: f32,
     }
 }
 
+/// `GetPickaxeDamage`'s `hitTile.UpdatePosition` calls (`Player.cs:54703`,
+/// `:54717`, `:54723`): the mannequin 128/269 right-half redirect and the
+/// weapon-rack 334 vertical `frameY` 0/36 redirects move the buffer slot.
+/// The rack's horizontal `frameX / 18 % 3` shift (`:54730-54733`) has NO
+/// `UpdatePosition` call and lands AFTER the vertical updates, so only the
+/// y-change moves the book and the x stays the original cell (c2759).
+/// `None` = the C# makes no net position change.
+fn hit_tile_redirect_target(
+    world: &World,
+    tx: i32,
+    ty: i32,
+    tile: tr_core::tile::Tile,
+) -> Option<(i32, i32)> {
+    let fx = i32::from(tile.frame_x);
+    let fy = i32::from(tile.frame_y);
+    if tile.kind == 128 || tile.kind == 269 {
+        // `:54703` — `if (frameX == 18 || frameX == 54) { x--; UpdatePosition(x, y); }`.
+        if fx == 18 || fx == 54 {
+            return Some((tx - 1, ty));
+        }
+        return None;
+    }
+    if tile.kind == 334 {
+        let mut y = ty;
+        let mut cur_fy = fy;
+        // `:54713-54717` — `if (frameY == 0) { y++; tileTarget = Tile[x, y]; UpdatePosition(x, y); }`.
+        if cur_fy == 0 {
+            y += 1;
+            if let Some(t) = world.tile(tx, y) {
+                cur_fy = i32::from(t.frame_y);
+            }
+        }
+        // `:54719-54723` — the re-read tile's `frameY == 36` moves back up
+        // (`y--`, `UpdatePosition(x, y)`).
+        if cur_fy == 36 {
+            y -= 1;
+        }
+        if y != ty {
+            return Some((tx, y));
+        }
+    }
+    None
+}
+
 /// `Player.PlaceThing_TryReplacingTiles` (`Player.cs:39841-39913`).
 /// `can_use` is the wand-usability chain's result (the port's placement
 /// route has no wand items yet — the caller passes true, the
@@ -585,13 +637,15 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
         &w,
         |x, y| app.world.tile(x, y).copied(),
     );
-    let (redir_x, redir_y) = super::pick_redirect_target(&app.world, tx, ty, tile);
-    if (redir_x, redir_y) != (tx, ty) {
-        // The C# QUIRK: `GetPickaxeDamage` updates `this.hitTile`
-        // (`Player.cs:53990`/:54004/:54010) even when the block-swap passes
-        // a `hitReplace` buffer index (`:39857-39858`) — the redirect lands
-        // in the MINING book, bug-for-bug.
-        app.hit_tile.update_position(buffer, redir_x, redir_y);
+    // `GetPickaxeDamage`'s `hitTile.UpdatePosition` calls (`Player.cs:54703`,
+    // `:54717`, `:54723`): the C# QUIRK still moves `this.hitTile` even when
+    // the block-swap passes a `hitReplace` buffer index (`:40251-40252`) —
+    // the redirect lands in the MINING book, bug-for-bug. Only the mannequin
+    // 128/269 right-half redirect and the weapon-rack 334 vertical frameY
+    // 0/36 redirects update the book; the rack's horizontal
+    // `frameX / 18 % 3` shift (`:54730-54733`) does not (c2759).
+    if let Some((ux, uy)) = hit_tile_redirect_target(&app.world, tx, ty, tile) {
+        app.hit_tile.update_position(buffer, ux, uy);
     }
     if w.get_good {
         damage *= 2;
@@ -785,6 +839,10 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
                 glam::Vec2::new(dx, dy),
             );
         }
+        // F355 follow-up (c2715): drain the remix/getGood pot spawns the
+        // extras kill's `break_drop_events` queued, after the item spawns
+        // (the editing-pass break paths' order).
+        super::drain_pot_spawns(app, &ctx);
         app.request_edit(*kx, *ky, 0, 0);
     }
     // `:39905-39908` — canUse = false, the net 17/21: the C#
@@ -933,10 +991,114 @@ mod tests {
     fn the_below_100_hit_keeps_the_tile_and_rearms() {
         let mut app = swapper_app();
         let out = try_replacing_tiles(&mut app, 10, 19, true);
-        assert!(matches!(out, SwapOutcome::Timed(_, _)));
+        let SwapOutcome::Timed(swing_secs, item_secs) = out else {
+            panic!("the below-100 hit returns Timed (Player.cs:40282)");
+        };
+        // c2762 — `Player.cs:40280-40281` (1.4.6.2):
+        // `ApplyItemTime(bestPickaxe, pickSpeed)` (`:4409-4418`:
+        // `val = (int)(useTime * multiplier)`, `Math.Max(val, 1)` when
+        // useTime > 0) and `SetItemAnimation(bestPickaxe.useTime,
+        // pickSpeed)` (`:4441-4449`: the same `val`). The Iron Pickaxe 1 has
+        // useTime 13 and the fixture's pickSpeed is 1.0 -> 13 ticks in BOTH
+        // timers (`SwapOutcome::Timed(swing_secs, item_secs)`).
+        let expected = 13.0 * ONE_TICK_SECS;
+        assert_eq!(
+            swing_secs, expected,
+            "SetItemAnimation(13, 1.0) = 13 ticks (Player.cs:40281)"
+        );
+        assert_eq!(
+            item_secs, expected,
+            "ApplyItemTime(13, 1.0) = 13 ticks (Player.cs:40280)"
+        );
         assert_eq!(app.world.tile(10, 19).unwrap().kind, 1, "still stone");
         assert_eq!(app.inventory[app.selected].count, 10, "nothing burned");
         assert!(app.items.is_empty(), "no drop on the fail tick");
+    }
+
+    /// c2758 — `PlaceThing_CheckPlatformSolidityForBlockSwap` tests the
+    /// truncated int `Entity.Hitbox` (`Entity.cs:171-176`:
+    /// `new Rectangle((int)position.X, (int)position.Y, width, height)`),
+    /// not the fractional player position (`Player.cs:40446-40447`):
+    /// `x = 140.5` truncates to 140, whose 20-wide hitbox ends at 160 —
+    /// touching, not crossing, the cell's left edge (`Rectangle.Intersects`
+    /// is strict `<`), so the swap is allowed.
+    #[test]
+    fn c2758_platform_solidity_check_truncates_the_player_hitbox() {
+        let mut app = swapper_app();
+        {
+            let p = app.player.as_mut().unwrap();
+            p.width = 20.0;
+            p.height = 42.0;
+            p.y = 19.0 * 16.0;
+            p.x = 140.5;
+        }
+        assert!(
+            platform_solidity_ok(&app, 1, 19, 10, 19),
+            "hitbox [140, 160) touches the cell [160, 176) without crossing"
+        );
+        app.player.as_mut().unwrap().x = 141.0;
+        assert!(
+            !platform_solidity_ok(&app, 1, 19, 10, 19),
+            "hitbox [141, 161) crosses into the cell"
+        );
+    }
+
+    /// c2759 — the weapon-rack 334 horizontal `frameX / 18 % 3` shift
+    /// (`Player.cs:54730-54733`) does NOT call `hitTile.UpdatePosition`;
+    /// only the mannequin 128/269 right-half redirect (`:54703`) and the
+    /// rack's vertical `frameY` 0 (`:54717`) / 36 (`:54723`) rows move the
+    /// mining book's buffer slot.
+    #[test]
+    fn c2759_hit_tile_update_is_vertical_only_for_weapon_racks() {
+        let mut app = swapper_app();
+        let rack = |frame_x: i16, frame_y: i16| tr_core::tile::Tile {
+            kind: 334,
+            frame_x,
+            frame_y,
+            ..Default::default()
+        };
+        // Horizontal rack cells: `frameX / 18 % 3` shifts x in the damage
+        // model, but the C# makes no UpdatePosition call.
+        assert_eq!(hit_tile_redirect_target(&app.world, 10, 19, rack(18, 18)), None);
+        assert_eq!(hit_tile_redirect_target(&app.world, 10, 19, rack(36, 18)), None);
+        // frameY 0: `y++`, then UpdatePosition(tx, ty + 1) — x stays put.
+        let below = app.world.index(10, 20);
+        app.world.tiles[below] = tr_core::tile::Tile {
+            kind: 334,
+            frame_y: 18,
+            ..Default::default()
+        };
+        assert_eq!(
+            hit_tile_redirect_target(&app.world, 10, 19, rack(18, 0)),
+            Some((10, 20))
+        );
+        // frameY 0 then the re-read tile's frameY 36: `y--` lands back on
+        // the original cell, so the net update is the original position.
+        app.world.tiles[below].frame_y = 36;
+        assert_eq!(hit_tile_redirect_target(&app.world, 10, 19, rack(0, 0)), None);
+        // frameY 36: `y--`, then UpdatePosition(tx, ty - 1).
+        assert_eq!(
+            hit_tile_redirect_target(&app.world, 10, 19, rack(18, 36)),
+            Some((10, 18))
+        );
+        // Mannequin 128/269 right-half cells redirect left and DO update.
+        let mannequin = |kind: u16, frame_x: i16| tr_core::tile::Tile {
+            kind,
+            frame_x,
+            ..Default::default()
+        };
+        assert_eq!(
+            hit_tile_redirect_target(&app.world, 10, 19, mannequin(128, 18)),
+            Some((9, 19))
+        );
+        assert_eq!(
+            hit_tile_redirect_target(&app.world, 10, 19, mannequin(269, 54)),
+            Some((9, 19))
+        );
+        assert_eq!(
+            hit_tile_redirect_target(&app.world, 10, 19, mannequin(128, 0)),
+            None
+        );
     }
 
     /// No pickaxe in the inventory → the swap refuses outright
