@@ -595,12 +595,16 @@ impl Ambience {
                 if matches!(entity.kind, SkyKind::LostKite) && ctx.is_storming {
                     entity.framing_speed = 4;
                 }
-                // The kite/balloon flip tracks the wind every tick
-                // (`:272`, `:739`).
-                if matches!(entity.kind, SkyKind::LostKite | SkyKind::SlimeBalloons) {
+                // The kite flip tracks the wind BEFORE `base.Update`
+                // (`:280`), while the slime balloon flip is set AFTER it
+                // (`:757-758`). Both run before the abort check.
+                if matches!(entity.kind, SkyKind::LostKite) {
                     entity.flip = !(ctx.wind > 0.0);
                 }
                 entity.update(frame_count, ctx);
+                if matches!(entity.kind, SkyKind::SlimeBalloons) {
+                    entity.flip = !(ctx.wind > 0.0);
+                }
                 if entity.aborts(ctx) {
                     entity.start_fading_out(frame_count);
                 }
@@ -622,7 +626,12 @@ impl Ambience {
     fn update_scheduler(&mut self, ctx: &AmbienceCtx, rng: &mut UnifiedRandom) {
         self.spawn_forced_entities(ctx, rng);
         if self.updates_until_next_attempt > 0 {
-            self.updates_until_next_attempt -= ctx.day_rate.max(1);
+            // `AmbienceServer.cs:99-103`: raw `Main.dayRate` — 0 under
+            // Creative FreezeTime (`Main.cs:6498-6502`) freezes the spawn
+            // countdown. The `max(1, dayRate)` clamp lives only in
+            // `SkyManager.Update` (`SkyManager.cs:24-30`), i.e. the entity
+            // loop above.
+            self.updates_until_next_attempt -= ctx.day_rate;
             return;
         }
         self.reset_spawn_time(ctx, rng);
@@ -1139,6 +1148,10 @@ fn spawn_wyvern(random: &mut FastRandom, ctx: &AmbienceCtx) -> SkyEntity {
 /// `AirshipSkyEntity` (`:1058-1099`): the flip is a coin, not the wind; the
 /// fade window is 0.05/0.95 and the lifetime is shorter.
 fn spawn_airship(random: &mut FastRandom, ctx: &AmbienceCtx) -> SkyEntity {
+    // `:1087`: the flip coin is the ctor's FIRST draw
+    // (`Effects = random.Next(2) != 0`), before the edge X (`:1089-1096`),
+    // Y (`:1097`) and Depth (`:1098`).
+    let flip = random.next(2) != 0;
     let mut e = spawn_flier_prologue(
         random,
         ctx,
@@ -1151,9 +1164,9 @@ fn spawn_airship(random: &mut FastRandom, ctx: &AmbienceCtx) -> SkyEntity {
         4,
         3.0,
     );
-    e.flip = random.next(2) != 0;
-    // The flip decides the edge (`:1063-1072`); C# overwrites BOTH axes in
-    // screen space and then maps the pair once (`:1073-1075`). Recover the
+    e.flip = flip;
+    // The flip decides the edge (`:1089-1096`); C# overwrites BOTH axes in
+    // screen space and then maps the pair once (`:1097-1099`). Recover the
     // screen-space Y the prologue already mapped, then remap both.
     let screen_y = ctx.player_center.y + (e.position.y - ctx.player_center.y) * (3.0 / e.depth);
     let cam = virtual_camera_position(ctx.player_center);
@@ -1658,6 +1671,45 @@ mod tests {
     }
 
     #[test]
+    fn a01_001_airship_draws_the_flip_coin_before_y_and_depth() {
+        // `AmbientSky.cs:1087-1102`: the Airship ctor draws the flip coin
+        // FIRST (`Effects = random.Next(2) != 0`), then `Position.Y`
+        // (`NextFloat`), `Depth` (`NextFloat`) and `LifeTime`
+        // (`Next(40,71)*60`) — the old order drew the coin after Y/depth.
+        let world = test_world();
+        let ctx = ctx(&world, true, SURFACE_Y);
+        let seed = 1234u64;
+        let e = spawn_airship(&mut FastRandom::new(seed), &ctx);
+        let mut r = FastRandom::new(seed);
+        let flip = r.next(2) != 0;
+        let y = r.next_float() * (4800.0 - 1600.0 - 2400.0) + 2400.0;
+        let depth = r.next_float() * 3.0 + 3.0;
+        let life = r.next_range(40, 71) * 60;
+        assert_eq!(e.flip, flip, "coin is the first draw");
+        assert_eq!(e.depth, depth);
+        assert_eq!(e.life_time, life);
+        let cam = virtual_camera_position(ctx.player_center);
+        let raw = Vec2::new(
+            if flip {
+                cam.x + VIRTUAL_CAMERA_SIZE.x + 100.0
+            } else {
+                cam.x - 100.0
+            },
+            y,
+        );
+        let expect = set_position_in_world(raw, depth, ctx.player_center);
+        assert_eq!(e.position.x, expect.x);
+        // The prologue maps Y before the airship's edge remap (a `3/depth`
+        // round-trip), so compare the mapped Y within f32 rounding.
+        assert!(
+            (e.position.y - expect.y).abs() < 1e-2,
+            "{} vs {}",
+            e.position.y,
+            expect.y
+        );
+    }
+
+    #[test]
     fn eoc_branches_split_three_to_one_and_the_chase_clamps() {
         // `:1219-1258`: `Next(4) != 0` -> zigzag (3/4), else the chase.
         let world = test_world();
@@ -2107,6 +2159,77 @@ mod tests {
         assert!(amb.entities.is_empty());
     }
 
+    #[test]
+    fn a01_002_scheduler_subtracts_the_raw_day_rate() {
+        // `AmbienceServer.cs:99-103`: `_updatesUntilNextAttempt -= Main.dayRate`.
+        // Under Creative FreezeTime `Main.dayRate == 0` (`Main.cs:6498-6502`),
+        // so the countdown freezes; the `max(1, dayRate)` clamp exists only in
+        // `SkyManager.Update` (`SkyManager.cs:24-30`) and must not be applied
+        // to the scheduler timer.
+        let world = test_world();
+        let mut amb = Ambience::new();
+        amb.updates_until_next_attempt = 50;
+        let mut rng = UnifiedRandom::new(7);
+
+        let mut frozen = ctx(&world, true, SURFACE_Y);
+        frozen.day_rate = 0;
+        amb.update(1.0 / 60.0, &frozen, &mut rng);
+        assert_eq!(
+            amb.updates_until_next_attempt, 50,
+            "FreezeTime freezes the spawn timer"
+        );
+        assert_eq!(
+            amb.frame_counter, 1,
+            "the entity loop still runs once (max(1, dayRate))"
+        );
+        assert_eq!(rng, UnifiedRandom::new(7), "the frozen timer pays no draws");
+
+        let mut fast = ctx(&world, true, SURFACE_Y);
+        fast.day_rate = 5;
+        amb.update(1.0 / 60.0, &fast, &mut rng);
+        assert_eq!(
+            amb.updates_until_next_attempt, 45,
+            "raw dayRate is subtracted"
+        );
+        assert_eq!(amb.frame_counter, 6, "five entity ticks per step");
+        assert_eq!(rng, UnifiedRandom::new(7), "a positive timer pays no draws");
+    }
+
+    #[test]
+    fn a01_003_slime_balloons_flip_applies_after_base_update() {
+        // `AmbientSky.cs:755-763`: `SlimeBalloonGroupSkyEntity.Update` calls
+        // `base.Update(frameCount)` FIRST (`UpdateVelocity` reads the previous
+        // tick's `Effects`), then sets `Effects = wind <= 0 ?
+        // FlipHorizontally : None` (`:758`) before the abort check. The Lost
+        // Kite keeps the opposite order (`:280-281`).
+        let world = test_world();
+        let mut c = ctx(&world, true, SURFACE_Y);
+        c.happy_windy_day = true;
+        c.wind = -1.0; // wind_flip = true (flipped)
+        let mut amb = Ambience::new();
+        amb.spawn(&c, SlimeBalloons, 4);
+        let e = &mut amb.entities[0];
+        e.flip = false; // previous tick's Effects: unflipped, flies right
+        if let EntityState::Magnet { accel, target, .. } = &mut e.state {
+            *accel = Vec2::ZERO;
+            *target = Vec2::ZERO;
+        }
+        amb.updates_until_next_attempt = i32::MAX;
+        let mut rng = UnifiedRandom::new(1);
+        amb.step_once(&c, &mut rng);
+        let e = &amb.entities[0];
+        // `base.Update` ran with the OLD flip: dir = +1, vx = 1 + |wind| = 2,
+        // rotation = vx * 0.1.
+        assert!(
+            (e.velocity.x - 2.0).abs() < 1e-5,
+            "velocity {:?}",
+            e.velocity
+        );
+        assert!((e.rotation - 0.2).abs() < 1e-5, "rotation {}", e.rotation);
+        // After `base.Update` the flip tracks the wind for the next tick.
+        assert!(e.flip, "flip updated after base.Update");
+    }
+
     // --- Draw colour chain (GetColor overrides, DW-3.4) ---
 
     fn draw_ctx<'a>(bg: &'a [f32; 16], backgrounds: bool) -> SkyDrawCtx<'a> {
@@ -2167,13 +2290,24 @@ mod tests {
             &c,
             GroupKind::HellBats,
         );
-        let e = &entities[0];
+        let e = &mut entities[0];
+        // `FadingSkyEntity` starts at `Opacity = 0` (`:112`) and the colour is
+        // scaled by it (`:871`) — at zero both branches are unobservable, so
+        // set full opacity to make the gate and the grey lerp measurable.
+        e.opacity = 1.0;
         let off = e.draw_color(&draw_ctx(&bg, false));
-        assert_eq!(off[3], 0.0);
+        assert_eq!(
+            off,
+            [0.0, 0.0, 0.0, 0.0],
+            "backgrounds off: helper returns 0 (`:909-916`)"
+        );
         let on = e.draw_color(&draw_ctx(&bg, true));
         let t = e.depth / 15.0;
-        let expect = (1.0 + (128.0 / 255.0 - 1.0) * t) * e.opacity;
-        assert!((on[0] - expect).abs() < 1e-4, "{on:?} vs {expect}");
+        let expect = 1.0 + (128.0 / 255.0 - 1.0) * t;
+        assert!((on[0] - expect).abs() < 1e-5, "{on:?} vs {expect}");
+        assert!((on[1] - expect).abs() < 1e-5, "{on:?} vs {expect}");
+        assert!((on[2] - expect).abs() < 1e-5, "{on:?} vs {expect}");
+        assert!((on[3] - 1.0).abs() < 1e-5, "alpha {on:?}");
     }
 
     #[test]
