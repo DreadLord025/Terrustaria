@@ -40,7 +40,6 @@ pub(crate) struct TileDrawStats {
     pub(crate) world_reused: bool,
 }
 
-#[derive(Default)]
 pub(crate) struct DrawScratch {
     /// The waterfall `AddLight` sources of the previous frame
     /// (`WaterfallManager.AddLight`): vanilla's light engine consumes the
@@ -100,9 +99,41 @@ pub(crate) struct DrawScratch {
     /// cached world range rebuilds while a wall lives.
     pub(crate) wof_draw_frame_index: i32,
     /// `Main.gfxQuality` for the sliced-block tier thresholds
-    /// (`TileDrawing.cs:479-486`). The fused path writes it from the live
-    /// adaptive value; capture/layer callers keep the default.
+    /// (`TileDrawing.cs:479-486`) and the wall blend thresholds
+    /// (`WallDrawing.cs:62-73`). `Main.gfxQuality` defaults to `1f`
+    /// (`Main.cs:1036`); the fused path overwrites this from the live adaptive
+    /// value per frame, the split-layer/capture callers keep the C# default
+    /// (`1.0`, c2235).
     pub(crate) gfx_quality: f32,
+    /// `Main.sunCircle` (`Main.cs:560`): the sun orb's persistent rotation
+    /// clock, advanced `+= 0.01f` per drawn frame and wrapped
+    /// `if ((double)sunCircle > 6.285) sunCircle -= 6.285f;`
+    /// (`Main.cs:63538-63542`, c2247). Independent of `timeForVisualEffects`,
+    /// which resets at 216000 (`Main.cs:17437-17440`).
+    pub(crate) sun_circle: f32,
+}
+
+impl Default for DrawScratch {
+    fn default() -> Self {
+        Self {
+            waterfall_lights: Vec::new(),
+            all_lights: Vec::new(),
+            tree_lights: Vec::new(),
+            waterfall_quads: Vec::new(),
+            water_rects: Vec::new(),
+            vine_roots: Vec::new(),
+            multi_tile_vines: Vec::new(),
+            leaf_rng: None,
+            leaf_rng_shared: false,
+            wof_draw_frame_index: 0,
+            // `public static float gfxQuality = 1f;` (`Main.cs:1036`): the
+            // default is the highest quality tier, not the 0.0 lowest tier a
+            // derived `Default` produced for the split-layer/capture callers.
+            gfx_quality: 1.0,
+            // `public static float sunCircle;` (`Main.cs:560`): zero-seeded.
+            sun_circle: 0.0,
+        }
+    }
 }
 
 /// `WallID.EchoWall` (`WallID.cs:741`). `WallDrawing.DrawWalls` skips it
@@ -139,6 +170,45 @@ pub(crate) fn wall_transparent(wall: u16) -> bool {
 #[inline]
 fn light_is_zero(l: [f32; 3]) -> bool {
     l[0] * 255.0 < 1.0 && l[1] * 255.0 < 1.0 && l[2] * 255.0 < 1.0
+}
+
+/// The pre-`GetFinalLight` `tileLight` bytes (`drawData.tileLight`) as the
+/// raw-space float `style.shade` consumes (which applies `GlobalBrightness`
+/// once). Used by the arms whose C# path passes the override-only `tileLight`
+/// straight to the draw without `GetFinalLight` (c2241/c2243).
+#[inline]
+fn tile_light_floats(bytes: [u8; 4]) -> [f32; 3] {
+    [
+        bytes[0] as f32 / 255.0,
+        bytes[1] as f32 / 255.0,
+        bytes[2] as f32 / 255.0,
+    ]
+}
+
+/// `TileDrawing.ShouldSwayInWind` (`TileDrawing.cs:7855-7870`), the gate
+/// `Draw` uses at `:722` to register a `WindyGrass` special point:
+/// `if (!Main.SettingsEnabled_TilesSwayInWind) return false;` FIRST
+/// (`:7857-7860`), then the `TileID.Sets.SwaysInWindBasic` table (`:7861`),
+/// then the five type-227 frame exceptions (`:7865-7868`). A disabled setting
+/// makes the cell fall through to `DrawSingleTile`, consuming no
+/// `DrawGrass` `_rand.Next(4)` (`:8527`) (c2242).
+#[inline]
+pub(crate) fn should_sway_in_wind(sway_enabled: bool, kind: u16, frame_x: i16) -> bool {
+    sway_enabled
+        && tr_core::wind::SWAYS_IN_WIND_BASIC.has(kind)
+        && !(kind == 227 && matches!(frame_x, 204 | 238 | 408 | 442 | 476))
+}
+
+/// `Main.DoDraw`'s sun-orb clock (`Main.cs:63538-63542`), verbatim:
+/// `sunCircle += 0.01f; if ((double)sunCircle > 6.285) sunCircle -= 6.285f;`.
+/// The comparison widens the f32 to double before the `6.285` check, exactly
+/// like the C# (c2247).
+#[inline]
+pub(crate) fn advance_sun_circle(sun_circle: &mut f32) {
+    *sun_circle += 0.01f;
+    if (*sun_circle) as f64 > 6.285 {
+        *sun_circle -= 6.285f;
+    }
 }
 
 /// `DrawBlackHelper.EndStrip` (`DrawBlackHelper.cs:30-38`): emit one row's
@@ -1011,6 +1081,14 @@ pub(crate) fn draw_tiles(
     // per-channel byte requirements from `Main.gfxQuality`, not fixed floats.
     let quality_tiers =
         tr_render::quality_light::quality_light_tiers(scratch.gfx_quality, false);
+    // `Main.DoDraw` advances the sun orb's rotation clock once per drawn frame
+    // (`Main.cs:63538-63542`), independent of the 216000-tick
+    // `timeForVisualEffects` reset (`Main.cs:17437-17440`). The fused `All`
+    // walk and the split path's `Solid` target each run once per frame; the
+    // other split callbacks reuse the parked angle (c2247).
+    if matches!(tile_filter, TileFilter::All | TileFilter::Solid) {
+        advance_sun_circle(&mut scratch.sun_circle);
+    }
 
     // `LiquidRenderer.InternalPrepareDraw` runs once per frame; both the opaque
     // background pass and the translucent foreground pass consume this record.
@@ -2011,20 +2089,29 @@ pub(crate) fn draw_tiles(
                     params.shimmer_alpha,
                     style.brightness,
                 );
-                // `drawData.tileLight` is `Lighting.GetColor` — the
-                // `GlobalBrightness`-scaled bytes (`Lighting.cs:222-238`), so
-                // the sliced-block tier test compares the BRIGHTNESS-APPLIED
-                // bytes, not the raw pre-1.2 cell light (F5). a16-t07-1: the
-                // C# tier test reads `drawData.tileLight` (`:3524`/`:3553`),
-                // i.e. the PRE-`GetFinalLight` override bytes — the ghosted
-                // `override_bytes` would shift an actuated block a tier down.
-                let tier_light = tr_render::quality_light::tile_light_bytes(
-                    [
-                        raw_light_bytes[0] as f32 / 255.0,
-                        raw_light_bytes[1] as f32 / 255.0,
-                        raw_light_bytes[2] as f32 / 255.0,
-                    ],
+                // `drawData.tileLight` at the sliced-block tier test
+                // (`TileDrawing.cs:3524`/`:3553`) is `Lighting.GetColor`'s
+                // single truncating byte cast on the CONTINUOUS LightMap
+                // float (`Lighting.cs:229-238`), then the vision floors
+                // (`:897-963`) and `DrawTiles_GetLightOverride` (`:978`) in
+                // byte space — not `cell_light`'s post-`GetFinalLight`
+                // `override_bytes` (a ghosted block would shift a tier down).
+                // Feeding the pre-quantised map bytes back through
+                // `tile_light_bytes` re-quantised (raw 0.5 @ 1.2 → 152 vs C#
+                // 153), so compute the byte Colour from the raw float (c2239).
+                let tier_light = tile_light_tier_bytes(
+                    raw_l,
                     style.brightness,
+                    danger,
+                    spelunk,
+                    sight_color,
+                    tile.kind,
+                    eff_frame_x,
+                    eff_frame_y,
+                    tile.fullbright_block(),
+                    params.mouse_text_color,
+                    params.global_time,
+                    herb_harvestable,
                 );
                 // tile_draw_particles_498 — `DrawSingleTile`'s
                 // `DrawTiles_EmitParticles` entry (`TileDrawing.cs:965-968`),
@@ -2452,40 +2539,41 @@ pub(crate) fn draw_tiles(
                 // `continue`s above are those gates. The sheet/paint come from
                 // the rope tile at the column's top end (`:3776-3780`).
                 //
-                // F7-4 — the TINT differs by site. `DrawTile_MinecartTrack`
-                // REPLACES `drawData.tileLight` with `GetFinalLight` BEFORE
-                // the back-rope call (`:3788` → `:3792`), so the minecart
-                // track (314) connector draws the final (actuation-ghosted)
-                // light `l`; the platform/planter gate (`:1511-1514`) runs
-                // BEFORE any GetFinalLight, so those keep the raw light
-                // (`:3781`'s `drawData.tileLight`).
+                // F7-4 — the TINT differs by site. `DrawSingleTile` assigns
+                // `drawData.tileLight = DrawTiles_GetLightOverride(...)`
+                // (`TileDrawing.cs:978`) BEFORE the `DrawBasicTile` gate
+                // (`:1511-1514`), and `DrawTile_BackRope` tints with that
+                // overridden `tileLight` (`:3813`) — the pre-`GetFinalLight`
+                // override bytes (`raw_light_bytes`, brightness applied once
+                // by `style.shade`), never the pre-override `raw_l` (c2241).
+                // Only the minecart track (314) replaces `tileLight` with
+                // `GetFinalLight` before its back-rope call (`:3820` → `:3824`),
+                // so it keeps the final `l`.
                 if crate::render::ropes::wants_back_rope(tile.kind) {
-                    let back_l = if tile.kind == 314 { l } else { raw_l };
+                    let back_l = if tile.kind == 314 {
+                        l
+                    } else {
+                        tile_light_floats(raw_light_bytes)
+                    };
                     stats.quads += crate::render::ropes::draw_back_rope(
                         r, world, lookups, atlas, back_l, style, anim_time, tx, ty, dd.flip,
                     );
                 }
-                // `TileDrawing.DrawGrass` (`TileDrawing.cs:8326-8375`): the
+                // `TileDrawing.DrawGrass` (`TileDrawing.cs:8507-8563`): the
                 // `SwaysInWindBasic` tiles draw with the grass wind counter —
                 // position shifted by `(cycle, |cycle|)` and rotated
-                // `cycle * 0.1` about `(tileWidth / 2, 16 - tileTop)`. The
-                // row-major loop draws them inline instead of deferring them to
-                // a special pass (documented z-order approximation); the
-                // `WindGrid` gust push is not ported. Vanilla's type-227 frame
-                // exceptions apply (`ShouldSwayInWind`, `TileDrawing.cs:7712`).
-                // `TileDrawing.DrawGrass` (`TileDrawing.cs:8326-8375`): the
-                // `SwaysInWindBasic` tiles draw with the grass wind counter —
-                // position shifted by `(cycle, |cycle|)` and rotated
-                // `cycle * 0.1` about `(tileWidth / 2, 16 - tileTop)`. The
-                // row-major loop draws them inline instead of deferring them to
-                // a special pass (documented z-order approximation); the
-                // `WindGrid` gust push is not ported. Vanilla's type-227 frame
-                // exceptions apply (`ShouldSwayInWind`, `TileDrawing.cs:7712`).
-                // J1-11/J4-10: `ShouldSwayInWind` (`TileDrawing.cs:7712`)
-                // gates the five frame exceptions on `type == 227`.
-                let windy_grass = tr_core::wind::SWAYS_IN_WIND_BASIC.has(tile.kind)
-                    && !(tile.kind == 227 && matches!(tile.frame_x, 204 | 238 | 408 | 442 | 476));
-                let sway = if windy_grass && wind.sway_enabled {
+                // `cycle * 0.1` about `(tileWidth / 2, 16 - halfBrickHeight -
+                // tileTop)`. The row-major loop draws them inline instead of
+                // deferring them to a special pass (documented z-order
+                // approximation); the `WindGrid` gust push is folded in below.
+                // `ShouldSwayInWind` (`TileDrawing.cs:7855-7870`) tests the
+                // `SettingsEnabled_TilesSwayInWind` switch FIRST (`:7857-7860`),
+                // then the table, then the five type-227 frame exceptions: with
+                // the setting off the cell takes `DrawSingleTile` and consumes
+                // no `DrawGrass` `_rand.Next(4)` (`:8527`) (c2242).
+                let windy_grass =
+                    should_sway_in_wind(wind.sway_enabled, tile.kind, tile.frame_x);
+                let sway = if windy_grass {
                     let mut num3 = wind.cycle(tx, ty, grass_wind_counter);
                     if !tr_core::wind::wall_allows_wind(tile.wall) {
                         num3 = 0.0;
@@ -2544,7 +2632,19 @@ pub(crate) fn draw_tiles(
                         sunflower_wind_counter,
                     );
                     let (dw, dh) = (dd.width as f32, dd.height as f32);
-                    let tint = style.shade(l, tx, ty, anim_time);
+                    // `DrawMultiTileGrassInWind`'s light chain
+                    // (`TileDrawing.cs:9166-9168`) is `Lighting.GetColor` ->
+                    // vision changers -> `DrawTiles_GetLightOverride`, passed
+                    // straight to `DrawNature` (`:9215`): the actuation ghost /
+                    // `Main.shine` of `GetFinalLight` never runs on the special
+                    // pass, so tint with the pre-final override bytes rather
+                    // than the ghosted `l` (c2243).
+                    let tint = style.shade(
+                        tile_light_floats(raw_light_bytes),
+                        tx,
+                        ty,
+                        anim_time,
+                    );
                     // `vector2 + (0, vector3.Y)` in world pixels — the XNA call
                     // places the pivot `origin` at `vector + (0, vector3.Y)`
                     // (`:8985-9001`), so the sprite's top-left lands at
@@ -2822,7 +2922,15 @@ pub(crate) fn draw_tiles(
                     let (dw, dh) = (dd.width as f32, dd.height as f32);
                     let sprite_pos = [pos[0] - (dw - 16.0) * 0.5, pos[1] + dd.top as f32];
                     let origin = [dw * 0.5, 16.0 - dd.top as f32];
-                    let tint = style.shade(l, tx, ty, anim_time);
+                    // `DrawGrass`'s light chain (`TileDrawing.cs:8527-8530`) is
+                    // the same override-only `tileLight` passed to `DrawNature`
+                    // (`:8556`), with no `GetFinalLight` ghost (c2243).
+                    let tint = style.shade(
+                        tile_light_floats(raw_light_bytes),
+                        tx,
+                        ty,
+                        anim_time,
+                    );
                     let swayed = [sprite_pos[0] + sway, sprite_pos[1] + sway.abs()];
                     r.push_sprite_origin_rot(
                         swayed,
@@ -3106,6 +3214,10 @@ pub(crate) fn draw_tiles(
                         ty,
                         anim_time,
                         quality_tiers,
+                        // `drawData.tileLight`'s brightness-applied byte
+                        // Colour (`TileDrawing.cs:879`, `:978`, `:3524`);
+                        // already quantised once from the raw float (c2239).
+                        tier_light,
                         inactive,
                         tile.fullbright_block(),
                         tile.paint(),
@@ -3380,10 +3492,12 @@ pub(crate) fn draw_tiles(
             &*light,
             &legacy_specials,
             params.mouse_text_color,
-            // `Main.sunCircle` (`Main.cs:560`): `+= 0.01f` per drawn frame and
-            // wrapped past 6.285 (`:63538-63542`); `time_for_visuals` counts
-            // the same frames at 1/60 s, so `ticks * 0.01` is that clock.
-            ((params.time_for_visuals * 0.01) as f32) % 6.285,
+            // `Main.sunCircle` (`Main.cs:560`, `:63538-63542`): the persistent
+            // `+= 0.01f` / `> 6.285 -> -= 6.285f` clock advanced once per
+            // drawn frame above, independent of `timeForVisualEffects`'s
+            // 216000-tick reset (`Main.cs:17437-17440`) that made the old
+            // wrapped derivation snap back to 0 (c2247).
+            scratch.sun_circle,
             params.global_time,
             // `Main.butterflyCageFrame[8, waterAnimalCageFrame]` (`:8165`).
             |row, idx| cage_anim.frame_of(tr_core::drawdata_cages::CageAnim::Butterfly, row, idx),
@@ -3978,9 +4092,11 @@ pub(crate) fn draw_wall_layer(
         light,
         style,
         anim_time,
-        // The split-layer/capture callers have no live `Main.gfxQuality`; the
-        // scratch default (0.0) is the house convention (`DrawScratch`).
-        0.0,
+        // `Main.gfxQuality` defaults to `1f` (`Main.cs:1036`); the split-layer/
+        // capture wrappers carry no live adaptive value, so pass the C#
+        // default (the old hardcoded 0.0 was the lowest tier, not the
+        // default; c2235).
+        1.0,
         x0,
         y0,
         x1,
@@ -4041,7 +4157,8 @@ fn wall_anim_frame(wall: u16, ticks: i32, x: i32, y: i32) -> i32 {
 /// pass `draw_tiles`' live `show_invisible_blocks` without touching the
 /// layer-callback signatures (R-1). `gfx_quality` is `Main.gfxQuality` for the
 /// outline thresholds (`WallDrawing.cs:62-73`); the fused path passes the live
-/// adaptive value, the split-layer/capture wrapper keeps the scratch default.
+/// adaptive value, the split-layer/capture wrapper passes the C# default `1f`
+/// (`Main.cs:1036`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_wall_layer_with_sight(
     r: &mut SpriteRenderer,
@@ -4609,6 +4726,65 @@ fn disco_final_color(disco: [u8; 3], inactive: bool) -> [f32; 4] {
         c[2] as f32 / 255.0,
         c[3] as f32 / 255.0,
     ]
+}
+
+/// `DrawSingleTile_SlicedBlock`'s `drawData.tileLight` tier input
+/// (`TileDrawing.cs:879` → `:897-963` → `:978`, compared at `:3524`/`:3605`).
+/// `Lighting.GetColor` (`Lighting.cs:222-238`) truncates the CONTINUOUS
+/// `LightMap` float to bytes ONCE: `(int)(raw * GlobalBrightness * 255)`.
+/// Feeding the pre-quantised `u8` map bytes (raw × 255 floored) back through
+/// [`tr_render::quality_light::tile_light_bytes`] multiplied the rounding
+/// error by `GlobalBrightness` (raw 0.5 @ 1.2 → C# 153, pre-quantised 127 ×
+/// 1.2 = 152; c2239). The vision floors and `DrawTiles_GetLightOverride`
+/// rewrites then run in byte space, exactly like the C# chain.
+#[allow(clippy::too_many_arguments)]
+fn tile_light_tier_bytes(
+    raw: [f32; 3],
+    brightness: f32,
+    danger: bool,
+    spelunkable: bool,
+    sight_color: Option<[u8; 3]>,
+    kind: u16,
+    frame_x: i16,
+    frame_y: i16,
+    fullbright_block: bool,
+    mouse_text_color: u8,
+    global_time: f32,
+    herb_harvestable: bool,
+) -> [u8; 3] {
+    // `Lighting.GetColor` (`Lighting.cs:229-238`).
+    let mut b = tr_render::quality_light::tile_light_bytes(raw, brightness);
+    // `DrawAnimatedTile_AdjustForVisionChangers` (`TileDrawing.cs:8664-8736`):
+    // danger → R 255 / G,B 50; spelunker → R 200 / G 170; biome sight → the
+    // sight colour's bytes. Byte `max` order is immaterial.
+    if danger {
+        b[0] = u8::MAX;
+        b[1] = b[1].max(50);
+        b[2] = b[2].max(50);
+    }
+    if spelunkable {
+        b[0] = b[0].max(200);
+        b[1] = b[1].max(170);
+    }
+    if let Some(sc) = sight_color {
+        for ch in 0..3 {
+            b[ch] = b[ch].max(sc[ch]);
+        }
+    }
+    // `DrawTiles_GetLightOverride` (`TileDrawing.cs:6747-6812`) on the byte
+    // Colour: fullbright/541/631/19-row-48 white, 83/84 pixel pulses, 61/703
+    // repaint and the 481-483 breathe multiply.
+    let out = tr_render::animated_tiles::light_override(
+        kind,
+        frame_x,
+        frame_y,
+        fullbright_block,
+        [b[0], b[1], b[2], 255],
+        mouse_text_color,
+        global_time,
+        herb_harvestable,
+    );
+    [out[0], out[1], out[2]]
 }
 
 /// The per-cell draw light: `DrawTiles_GetLightOverride`
@@ -5273,6 +5449,10 @@ fn push_sliced(
     ty: i32,
     time: f32,
     tiers: tr_render::quality_light::QualityLightTiers,
+    // `drawData.tileLight`'s C# byte Colour (`Lighting.GetColor` on the raw
+    // float + vision floors + `DrawTiles_GetLightOverride`), computed once by
+    // `tile_light_tier_bytes` (c2239).
+    tier_light: [u8; 3],
     ghost: bool,
     fullbright: bool,
     paint: u8,
@@ -5306,10 +5486,8 @@ fn push_sliced(
     // `tileLight`, so the ghost must not be applied here twice.
     let mut quads = 0;
     // `drawData.tileLight` is `Lighting.GetColor`'s brightness-scaled byte
-    // (`Lighting.cs:222-238`); `own` is the per-cell raw light, so the tier
-    // comparison must run on the ×1.2 bytes or near-threshold cells take the
-    // flat/4-slice arm instead of 9 slices (F5).
-    let tier_light = tr_render::quality_light::tile_light_bytes(own, style.brightness);
+    // (`Lighting.cs:222-238`); the tier comparison runs on the precomputed
+    // C# byte Colour (`tier_light`, quantised once from the raw float, c2239).
     if tier_light[0] > tiers.high[0]
         || tier_light[1] > tiers.high[1]
         || tier_light[2] > tiers.high[2]
@@ -5711,8 +5889,10 @@ mod tests {
     /// (`!flag` return `:1023-1026`, `IsVisible` `:992`, the dark-cell
     /// merge) and BEFORE the cell's own sprite (`DrawBasicTile` draws it
     /// first, `TileDrawing.cs:1531-1534`; `DrawTile_MinecartTrack` before
-    /// the track sprites, `:3824`). The tint argument is the RAW
-    /// `raw_l` (`drawData.tileLight`, `:3813`), never the ghosted `l`.
+    /// the track sprites, `:3824`). Both sites tint with `drawData.tileLight`
+    /// as set at `:978` (`DrawTiles_GetLightOverride`): the pre-`GetFinalLight`
+    /// override bytes (`raw_light_bytes`); only the 314 track replaces it with
+    /// `GetFinalLight` before `:3824` (`:3820`), keeping `l` (c2241).
     #[test]
     fn back_rope_draws_after_the_gates_before_the_cell_sprite() {
         let src = include_str!("tiles.rs");
@@ -5730,13 +5910,31 @@ mod tests {
             cell_sprite > 0,
             "the back rope must draw before the cell's own sprite"
         );
-        // The hook call: the minecart track (314) takes the GetFinalLight
-        // (actuation-ghosted) `l` (`TileDrawing.cs:3820` → `:3824`); the
-        // platform/planter gate keeps the RAW `raw_l` (`:3813`).
-        let call = &body[hook..hook + 500];
+        // The hook call: `DrawSingleTile` sets
+        // `tileDrawInfo.tileLight = DrawTiles_GetLightOverride(...)`
+        // (`TileDrawing.cs:978`) BEFORE the `DrawBasicTile` platform/planter
+        // gate (`:1511-1514`), so `DrawTile_BackRope` (`:3813`) tints with the
+        // overridden pre-`GetFinalLight` bytes (`raw_light_bytes`). The
+        // minecart track (314) replaces `tileLight` with `GetFinalLight`
+        // (`:3820`) before its back-rope call (`:3824`), so it keeps `l`.
+        // C# quote: `tileDrawInfo.tileLight = DrawTiles_GetLightOverride(...)`
+        // (`TileDrawing.cs:978`); `Main.tileBatch.Draw(..., drawData.tileLight,
+        // ...)` (`:3813`).
+        let open = hook
+            + body[hook..]
+                .find("draw_back_rope(")
+                .expect("the back-rope call");
+        let close = open + body[open..].find(");").expect("the back-rope call end") + 2;
+        let chosen = &body[hook..open];
+        let call = &body[hook..close];
         assert!(
-            call.contains("if tile.kind == 314 { l } else { raw_l }"),
-            "the 314 connector must use GetFinalLight, the platforms raw tileLight"
+            chosen.contains("if tile.kind == 314 {")
+                && chosen.contains("tile_light_floats(raw_light_bytes)"),
+            "the 314 connector uses GetFinalLight, the platforms the override tileLight"
+        );
+        assert!(
+            !chosen.contains("else { raw_l }"),
+            "the platform/planter back rope no longer uses the pre-override light"
         );
         assert!(
             call.contains("back_l, style"),
@@ -8002,5 +8200,199 @@ mod audit3_fix_tests {
             262, 0, 0, false, [100, 100, 100, 255], 222, 0.0, false, true, 0.0, 1.2,
         );
         assert_eq!(bytes[0], 40, "actColor(100) = 40, no +100 shine");
+    }
+
+    // ---- F537 clusters (c2235, c2239, c2241, c2242, c2243, c2247) ----------
+
+    /// c2235 — `Main.gfxQuality` defaults to `1f` (`Main.cs:1036`): the
+    /// `DrawScratch::default()` seed and the split-layer/capture wall wrapper
+    /// must match that tier, not the lowest tier 0.0 (whose
+    /// `TileDrawing.cs:484-491` byte tiers wrap: high [255, 24, 50] vs the C#
+    /// default [30, 33, 36]).
+    #[test]
+    fn f537_draw_scratch_gfx_quality_defaults_to_csharp_1() {
+        let scratch = DrawScratch::default();
+        assert_eq!(scratch.gfx_quality, 1.0, "Main.gfxQuality = 1f (Main.cs:1036)");
+        assert_eq!(scratch.sun_circle, 0.0, "Main.sunCircle is zero-seeded (Main.cs:560)");
+        let tiers = tr_render::quality_light::quality_light_tiers(scratch.gfx_quality, false);
+        assert_eq!(tiers.high, [30, 33, 36]);
+        assert_eq!(tiers.medium, [2, 2, 2]);
+        let raw = include_str!("tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        let wall = &src[src.find("pub(crate) fn draw_wall_layer(").unwrap()..];
+        let wall = &wall[..wall.find("pub(crate) fn draw_wall_layer_with_sight(").unwrap()];
+        assert!(
+            wall.contains("1.0,\n        x0,"),
+            "draw_wall_layer passes the C# default 1f, not the lowest tier 0.0"
+        );
+        assert!(!wall.contains("\n        0.0,\n        x0,"));
+    }
+
+    /// c2239 — the sliced-block tier input is `Lighting.GetColor`'s byte cast
+    /// on the CONTINUOUS LightMap float (`Lighting.cs:229-238`), then the
+    /// vision floors (`TileDrawing.cs:897-963`) and `DrawTiles_GetLightOverride`
+    /// (`:978`) in byte space (`:3524`). Re-quantising the raw u8 map bytes
+    /// gave 152 where C# gives 153 for raw 0.5 at GlobalBrightness 1.2.
+    #[test]
+    fn f537_tier_light_bytes_quantise_the_float_lightmap_once() {
+        let plain = tile_light_tier_bytes(
+            [0.5, 0.5, 0.5], 1.2, false, false, None, 1, 0, 0, false, 225, 0.0, false,
+        );
+        assert_eq!(plain, [153, 153, 153], "C# (int)(0.5 * 1.2 * 255) = 153");
+        let blind = tile_light_tier_bytes(
+            [0.5, 0.5, 0.5], 1.0, false, false, None, 1, 0, 0, false, 225, 0.0, false,
+        );
+        assert_eq!(blind, [127, 127, 127], "GlobalBrightness 1.0 -> 127");
+        // Vision floors run on the brightness-applied bytes.
+        let danger = tile_light_tier_bytes(
+            [0.1, 0.1, 0.1], 1.2, true, false, None, 1, 0, 0, false, 225, 0.0, false,
+        );
+        assert_eq!(danger, [255, 50, 50]);
+        let spelunk = tile_light_tier_bytes(
+            [0.1, 0.1, 0.1], 1.2, false, true, None, 1, 0, 0, false, 225, 0.0, false,
+        );
+        assert_eq!(spelunk, [200, 170, 30]);
+        // GetLightOverride byte arms: 541/fullbright white, herb pulse bytes.
+        let white = tile_light_tier_bytes(
+            [0.1, 0.1, 0.1], 1.2, false, false, None, 541, 0, 0, false, 225, 0.0, false,
+        );
+        assert_eq!(white, [255, 255, 255]);
+        let fb = tile_light_tier_bytes(
+            [0.1, 0.1, 0.1], 1.2, false, false, None, 1, 0, 0, true, 225, 0.0, false,
+        );
+        assert_eq!(fb, [255, 255, 255]);
+        let herb = tile_light_tier_bytes(
+            [0.1, 0.1, 0.1], 1.2, false, false, None, 83, 90, 0, false, 200, 0.0, true,
+        );
+        assert_eq!(herb[1], 200);
+        assert_eq!(herb[2], 200);
+        // Source: `draw_tiles` builds the tier bytes from `raw_l` (float), and
+        // `push_sliced` consumes the same byte Colour.
+        let raw = include_str!("tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
+        let body = &body[..body.find("#[cfg(test)]").unwrap()];
+        assert!(body.contains("let tier_light = tile_light_tier_bytes("));
+        assert!(body.contains("tier_light,\n                        inactive,"));
+        let sliced = &src[src.find("fn push_sliced(").unwrap()..];
+        let sliced = &sliced[..sliced.find("#[cfg(test)]").unwrap()];
+        assert!(!sliced.contains("quality_light::tile_light_bytes("));
+    }
+
+    /// c2241/c2243 — `tile_light_floats` converts the pre-`GetFinalLight`
+    /// override bytes back to raw-space floats; an actuated tile's final bytes
+    /// are ghosted (actColor ×0.4) while the override bytes are not. The
+    /// platform/planter back rope and the sunflower / windy-grass special arms
+    /// use the pre-final bytes, never the ghosted `l`.
+    #[test]
+    fn f537_pre_final_override_light_is_used_by_back_rope_and_special_grass() {
+        let (final_bytes, override_bytes, l) = cell_light(
+            27, 0, 0, false, [200, 100, 50, 255], 225, 0.0, false, true, 0.0, 1.2,
+        );
+        assert_eq!(final_bytes, [80, 40, 20, 255], "GetFinalLight actColor ghost");
+        assert_eq!(override_bytes, [200, 100, 50, 255], "pre-GetFinalLight override bytes");
+        assert!((l[0] - 80.0 / 255.0).abs() < 1e-6);
+        assert_eq!(
+            tile_light_floats(override_bytes),
+            [200.0 / 255.0, 100.0 / 255.0, 50.0 / 255.0]
+        );
+        let raw = include_str!("tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
+        let body = &body[..body.find("#[cfg(test)]").unwrap()];
+        // Platform/planter (non-314) back rope: override bytes; 314 keeps `l`.
+        let rope = body.find("ropes::wants_back_rope").expect("back rope hook");
+        let rope = &body[rope..rope + body[rope..].find("draw_back_rope(").unwrap()];
+        assert!(rope.contains("if tile.kind == 314 {"));
+        assert!(rope.contains("tile_light_floats(raw_light_bytes)"));
+        // Sunflower (`:9166-9168`, `:9215`): no GetFinalLight.
+        let sunflower = body.find("} else if tile.kind == 27 {").expect("sunflower arm");
+        let sunflower = &body[sunflower..];
+        let sunflower = &sunflower[..sunflower.find("} else if matches!(").unwrap()];
+        assert!(
+            sunflower.contains("tile_light_floats(raw_light_bytes)"),
+            "sunflower uses the pre-final override bytes (TileDrawing.cs:9166-9168)"
+        );
+        assert!(!sunflower.contains("style.shade(l,"));
+        // Windy grass DrawGrass (`:8528-8530`, `:8556`): no GetFinalLight.
+        let windy = body.find("} else if windy_grass {").expect("windy arm");
+        let windy = &body[windy..windy + body[windy..].find("} else if tile.slope() != 0").unwrap()];
+        assert!(
+            windy.contains("tile_light_floats(raw_light_bytes)"),
+            "DrawGrass uses the pre-final override bytes (TileDrawing.cs:8528-8530)"
+        );
+        assert!(!windy.contains("style.shade(l,"));
+    }
+
+    /// c2242 — `ShouldSwayInWind` (`TileDrawing.cs:7855-7870`) checks
+    /// `Main.SettingsEnabled_TilesSwayInWind` FIRST: disabled, every kind
+    /// returns false (the cell takes DrawSingleTile and consumes no
+    /// `DrawGrass` `_rand.Next(4)`, `:8527`).
+    #[test]
+    fn f537_should_sway_in_wind_honours_the_settings_gate() {
+        assert!(should_sway_in_wind(true, 3, 0), "kind 3 is SwaysInWindBasic");
+        assert!(!should_sway_in_wind(false, 3, 0), "SettingsEnabled_TilesSwayInWind off");
+        assert!(!should_sway_in_wind(false, 227, 0));
+        assert!(!should_sway_in_wind(true, 1, 0), "dirt is not in the table");
+        assert!(should_sway_in_wind(true, 227, 0));
+        for fx in [204i16, 238, 408, 442, 476] {
+            assert!(!should_sway_in_wind(true, 227, fx), "227 frameX {fx} exempt");
+        }
+        assert!(should_sway_in_wind(true, 227, 222));
+        let raw = include_str!("tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
+        let body = &body[..body.find("#[cfg(test)]").unwrap()];
+        assert!(body.contains(
+            "let windy_grass =\n                    should_sway_in_wind(wind.sway_enabled, tile.kind, tile.frame_x);"
+        ));
+        let arm = &body[body.find("} else if windy_grass {").unwrap()..];
+        let arm = &arm[..arm.find("} else if tile.slope() != 0").unwrap()];
+        assert!(
+            arm.contains("let _ = leaf_rng.next(4);"),
+            "the DrawGrass roll lives in the enabled arm"
+        );
+    }
+
+    /// c2247 — `Main.sunCircle` (`Main.cs:560`, `:63538-63542`) is a
+    /// persistent f32 counter: `+= 0.01f`, and `if ((double)sunCircle > 6.285)
+    /// sunCircle -= 6.285f;`. It is not derived from `timeForVisualEffects`,
+    /// which resets at 216000 (`Main.cs:17437-17440`).
+    #[test]
+    fn f537_sun_circle_advances_and_wraps_like_csharp() {
+        let mut c = 0.0f32;
+        for _ in 0..10 {
+            advance_sun_circle(&mut c);
+        }
+        assert!((c - 0.1).abs() < 1e-5, "ten 0.01f steps: {c}");
+        let mut wrap = 6.28f32;
+        advance_sun_circle(&mut wrap);
+        assert!(
+            wrap > 0.0 && wrap < 0.01,
+            "6.28 + 0.01 > 6.285 -> -= 6.285f: {wrap}"
+        );
+        assert!((wrap - (6.29f32 - 6.285)).abs() < 1e-4, "wrap value {wrap}");
+        // 1300 frames (~21.7 s): the clock crosses the wrap twice and never
+        // exceeds 6.285 nor jumps back to 0 by a full cycle.
+        let mut c = 0.0f32;
+        let mut crossed = 0;
+        let mut prev = 0.0f32;
+        for _ in 0..1300 {
+            advance_sun_circle(&mut c);
+            assert!(c >= 0.0 && c <= 6.285, "sunCircle out of range: {c}");
+            if c < prev {
+                crossed += 1;
+                assert!(prev > 6.2 && c < 0.05, "wrap step smooth: {prev} -> {c}");
+            }
+            prev = c;
+        }
+        assert!(crossed >= 2, "two 6.285 wraps in 1300 frames: {crossed}");
+        let raw = include_str!("tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
+        let body = &body[..body.find("#[cfg(test)]").unwrap()];
+        assert!(body.contains("advance_sun_circle(&mut scratch.sun_circle);"));
+        assert!(body.contains("scratch.sun_circle,"));
+        assert!(!body.contains("params.time_for_visuals * 0.01"));
     }
 }
