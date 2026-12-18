@@ -197,35 +197,53 @@ fn cursor_sprite_geometry(
     )
 }
 
-/// The shadow tint (`Main.cs:48047`): `rgb * 0.2` and `alpha * 0.5`.
+/// The shadow tint (`Main.cs:49385`): `new Color((int)((float)(int)color.R * 0.2f),
+/// (int)((float)(int)color.G * 0.2f), (int)((float)(int)color.B * 0.2f),
+/// (int)((float)(int)color.A * 0.5f))` — the source operands are the XNA
+/// `Color` bytes and each `(int)` cast truncates the product. The port carries
+/// unit floats, so recover each byte first (`c * 255` rounded, the inverse of
+/// [`CursorState::color`]'s `quantise`), scale, truncate to a byte and return
+/// the byte's unit float.
 fn shadow_tint(color: [f32; 4]) -> [f32; 4] {
+    let quantised = |c: f32, factor: f32| -> f32 {
+        let byte = (c * 255.0).round() as u8;
+        ((byte as f32 * factor) as u8) as f32 / 255.0
+    };
     [
-        color[0] * 0.2,
-        color[1] * 0.2,
-        color[2] * 0.2,
-        color[3] * 0.5,
+        quantised(color[0], 0.2),
+        quantised(color[1], 0.2),
+        quantised(color[2], 0.2),
+        quantised(color[3], 0.5),
     ]
 }
 
-/// `Main.DrawCursor` non-gamepad branch (`Main.cs:48046-48048`): a shadow at
-/// `mouse + (1, 1)` scaled by `cursorScale * 1.1` with `rgb * 0.2` / `alpha * 0.5`,
-/// then the cursor itself at `cursorScale` in `cursorColor`.
+/// `TextureAssets.Cursors[smart.ToInt()]` (`Main.cs:49384-49386`): the normal
+/// cursor is `Cursor_0` (`cursor[0]`), the smart-select cursor `Cursor_1`
+/// (`cursor[1]`).
+fn cursor_sheet(lookups: &assets::Lookups, smart: bool) -> Option<tr_render::SheetRect> {
+    lookups.cursor[if smart { 1 } else { 0 }]
+}
+
+/// `Main.DrawCursor`'s non-gamepad branch (`Main.cs:49382-49387`): a shadow at
+/// `mouse + bonus + (1, 1)` scaled `cursorScale * 1.1` with byte-truncated
+/// `rgb * 0.2` / `alpha * 0.5` (`:49385`), then `Cursors[smart]` at
+/// `mouse + bonus` scaled `cursorScale` in `color` (`:49386`).
 ///
 /// `rainbow` is `Main.LocalPlayer.hasRainbowCursor` (item 5075, `Player.cs:
 /// 36993-36996`); it replaces the cursor colour with
-/// `hslToRgb(GlobalTimeWrappedHourly*0.25 % 1, 1, 0.5)` (`Main.cs:47993-47997`).
-/// `lookups.cursor[0]` is `Cursor_0`; `[1]` (`Cursor_1`, smart select) is unused
-/// this phase.
-#[allow(dead_code)] // kept as the plain entry; the play paths use `draw_thick_cursor`
-pub fn draw(
+/// `hslToRgb(GlobalTimeWrappedHourly*0.25 % 1, 1, 0.5)` (`Main.cs:49332-49335`).
+#[allow(clippy::too_many_arguments)]
+fn draw_cursor_pair(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     state: &CursorState,
     mouse: Vec2,
+    bonus: Vec2,
     rainbow: bool,
     global_time: f32,
+    smart: bool,
 ) {
-    let rect = match lookups.cursor[0] {
+    let rect = match cursor_sheet(lookups, smart) {
         Some(rect) => rect,
         None => return,
     };
@@ -240,11 +258,34 @@ pub fn draw(
     } else {
         state.color()
     };
-    // `Main.cs:48047-48048`
+    // `Main.cs:49385-49386`
     let (shadow_pos, shadow_size, main_pos, main_size) =
-        cursor_sprite_geometry(mouse, size, scale, Vec2::ZERO);
+        cursor_sprite_geometry(mouse, size, scale, bonus);
     r.push_ui_sprite(shadow_pos, shadow_size, uv, shadow_tint(color));
     r.push_ui_sprite(main_pos, main_size, uv, color);
+}
+
+/// `Main.DrawCursor`'s non-gamepad branch without the thick-cursor bonus
+/// (`Main.cs:49382-49387`): the plain `Cursor_0` arm (`smart = false`).
+#[allow(dead_code)] // kept as the plain entry; the play paths use `draw_thick_cursor`
+pub fn draw(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    state: &CursorState,
+    mouse: Vec2,
+    rainbow: bool,
+    global_time: f32,
+) {
+    draw_cursor_pair(
+        r,
+        lookups,
+        state,
+        mouse,
+        Vec2::ZERO,
+        rainbow,
+        global_time,
+        false,
+    );
 }
 
 /// `Main.cs:46444-46467`: id 2 draws at `cursorScale * 0.7` with the
@@ -367,9 +408,9 @@ pub fn is_thick_mouse(border_color: [u8; 4]) -> bool {
 }
 
 /// `Main.DrawCursor`'s non-gamepad branch with the thick-cursor bonus
-/// (`Main.cs:48046-48048` + the `DrawThickCursor` call at `:56039`): the same
+/// (`Main.cs:49320-49387` + the `DrawThickCursor` call at `:56039`): the same
 /// shadow + sprite as [`draw`], both shifted by the bonus the border pass
-/// returned, with the same `hasRainbowCursor` recolour (`:47993-47997`). The
+/// returned, with the same `hasRainbowCursor` recolour (`:49332-49335`). The
 /// fullscreen map draws through this (`Main.cs:56037-56040`).
 pub fn draw_with_bonus(
     r: &mut SpriteRenderer,
@@ -380,34 +421,44 @@ pub fn draw_with_bonus(
     rainbow: bool,
     global_time: f32,
 ) {
-    let rect = match lookups.cursor[0] {
-        Some(rect) => rect,
-        None => return,
-    };
-    let uv = match lookups.hud_uv(Some(&rect)) {
-        Some(uv) => uv,
-        None => return,
-    };
-    let size = [rect.width as f32, rect.height as f32];
-    let scale = state.scale();
-    let color = if rainbow {
-        hsl_to_rgb((global_time * 0.25) % 1.0, 1.0, 0.5)
-    } else {
-        state.color()
-    };
-    // `Main.cs:48047-48048`: `mouse + bonus (+ Vector2.One)`.
-    let (shadow_pos, shadow_size, main_pos, main_size) =
-        cursor_sprite_geometry(mouse, size, scale, bonus);
-    r.push_ui_sprite(shadow_pos, shadow_size, uv, shadow_tint(color));
-    r.push_ui_sprite(main_pos, main_size, uv, color);
+    draw_with_bonus_smart(r, lookups, state, mouse, bonus, rainbow, global_time, false);
+}
+
+/// [`draw_with_bonus`] with `Main.SmartCursorIsUsed` (`Main.cs:46478-46480`:
+/// `DrawCursor(DrawThickCursor(smart: true), smart: true)`): `smart` picks
+/// `Cursors[1]` (`Cursor_1`, `:49384-49386`) instead of `Cursor_0`.
+///
+/// NOTE c2468 (cross-file): the live call sites (`draw.rs` / `ui/mod.rs`) must
+/// pass `smart_cursor::enabled(app)` (`Main.SmartCursorIsUsed`).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_with_bonus_smart(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    state: &CursorState,
+    mouse: Vec2,
+    bonus: Vec2,
+    rainbow: bool,
+    global_time: f32,
+    smart: bool,
+) {
+    draw_cursor_pair(
+        r,
+        lookups,
+        state,
+        mouse,
+        bonus,
+        rainbow,
+        global_time,
+        smart,
+    );
 }
 
 /// The in-world play arm: `Main.DrawCursor(DrawThickCursor())`
-/// (`Main.cs:46484`, and the two menu/map callers `:53273`/`:63843`). The
-/// border ring (`Main.cs:49402-49473`) draws first and returns the `(2, 2)`
-/// bonus, which then shifts the same shadow + sprite pair as [`draw`]
-/// (`Main.cs:49385-49386`). This is the single entry a play-path call site
-/// needs — [`draw_with_bonus`] remains the already-split map pair.
+/// (`Main.cs:46484`, and the menu/map callers `:53273`/`:63843`). The border
+/// ring (`Main.cs:49402-49473`) draws first and returns the `(2, 2)` bonus,
+/// which then shifts the same shadow + sprite pair (`Main.cs:49385-49386`).
+/// This is the single entry a play-path call site needs — [`draw_with_bonus`]
+/// remains the already-split map pair.
 pub fn draw_thick_cursor(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -417,27 +468,49 @@ pub fn draw_thick_cursor(
     global_time: f32,
     border_color: [u8; 4],
 ) {
+    draw_thick_cursor_smart(
+        r,
+        lookups,
+        state,
+        mouse,
+        rainbow,
+        global_time,
+        border_color,
+        false,
+    );
+}
+
+/// [`draw_thick_cursor`] with the smart-select arm (`Main.cs:46478-46480`):
+/// `smart` switches the sprite to `Cursor_1` (`:49384-49386`) and, in the C#,
+/// the ring to `Cursors[12]` (`num = 11 + smart.ToInt()`, `:49425-49426`).
+///
+/// NOTE c2468 (cross-file): `Lookups` packs only `UI/Cursor_11`
+/// (`assets.rs` `cursor_thick`), so the ring keeps the `Cursor_11` sheet until
+/// `UI/Cursor_12` is added there; the sprite half is already `Cursor_1`. The
+/// live call sites (`draw.rs` / `ui/mod.rs`) must pass
+/// `smart_cursor::enabled(app)` (`Main.SmartCursorIsUsed`).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_thick_cursor_smart(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    state: &CursorState,
+    mouse: Vec2,
+    rainbow: bool,
+    global_time: f32,
+    border_color: [u8; 4],
+    smart: bool,
+) {
     let bonus = draw_thick(r, lookups, state, mouse, border_color);
-    let rect = match lookups.cursor[0] {
-        Some(rect) => rect,
-        None => return,
-    };
-    let uv = match lookups.hud_uv(Some(&rect)) {
-        Some(uv) => uv,
-        None => return,
-    };
-    let size = [rect.width as f32, rect.height as f32];
-    let scale = state.scale();
-    let color = if rainbow {
-        hsl_to_rgb((global_time * 0.25) % 1.0, 1.0, 0.5)
-    } else {
-        state.color()
-    };
-    // `Main.cs:49385-49386`: `mouse + bonus (+ Vector2.One)`.
-    let (shadow_pos, shadow_size, main_pos, main_size) =
-        cursor_sprite_geometry(mouse, size, scale, bonus);
-    r.push_ui_sprite(shadow_pos, shadow_size, uv, shadow_tint(color));
-    r.push_ui_sprite(main_pos, main_size, uv, color);
+    draw_cursor_pair(
+        r,
+        lookups,
+        state,
+        mouse,
+        bonus,
+        rainbow,
+        global_time,
+        smart,
+    );
 }
 
 /// `TextureAssets.Cursors[15]` — the gamepad cursor sheet
@@ -796,10 +869,60 @@ mod tests {
         assert_eq!(m_pos, [100.0, 50.0]);
     }
 
-    /// The shadow tint (`Main.cs:48047`): `rgb * 0.2`, `alpha * 0.5`.
+    /// The shadow tint (`Main.cs:49385`): each channel is the XNA byte scaled
+    /// by 0.2 (RGB) or 0.5 (alpha) and truncated to a byte by the `(int)`
+    /// cast — `(int)(128 * 0.2f) = 25`, `(int)(255 * 0.5f) = 127` — not the
+    /// raw float products.
     #[test]
     fn shadow_tint_darkens_the_rgb_and_halves_the_alpha() {
-        assert_eq!(shadow_tint([1.0, 0.5, 0.25, 0.8]), [0.2, 0.1, 0.05, 0.4]);
+        assert_eq!(
+            shadow_tint([1.0, 0.5, 0.25, 0.8]),
+            [
+                51.0 / 255.0,  // (int)(255 * 0.2f) = 51
+                25.0 / 255.0,  // (int)(128 * 0.2f) = 25 (25.6 truncated)
+                12.0 / 255.0,  // (int)(64 * 0.2f) = 12 (12.8 truncated)
+                102.0 / 255.0, // (int)(204 * 0.5f) = 102
+            ]
+        );
+        // `Main.cursorColor` at full alpha: R=255 -> 51, G=50 -> 10, B=95 -> 19,
+        // A=255 -> 127 (127.5 truncated by the `(int)` cast).
+        let cursor = [1.0, 50.0 / 255.0, 95.0 / 255.0, 1.0];
+        assert_eq!(
+            shadow_tint(cursor),
+            [
+                51.0 / 255.0,
+                10.0 / 255.0,
+                19.0 / 255.0,
+                127.0 / 255.0,
+            ]
+        );
+    }
+
+    /// `TextureAssets.Cursors[smart.ToInt()]` (`Main.cs:49384-49386`): the
+    /// smart-select arm picks `cursor[1]` (`Cursor_1`), the plain arm
+    /// `cursor[0]` (`Cursor_0`); a missing slot draws nothing.
+    #[test]
+    fn the_smart_arm_selects_cursor_1_and_the_plain_arm_cursor_0() {
+        let mut lk = assets::Lookups::default();
+        lk.cursor[0] = Some(tr_render::SheetRect {
+            x: 0,
+            y: 0,
+            width: 20,
+            height: 20,
+            plain_frame: (0, 0),
+        });
+        lk.cursor[1] = Some(tr_render::SheetRect {
+            x: 0,
+            y: 0,
+            width: 14,
+            height: 14,
+            plain_frame: (0, 0),
+        });
+        assert_eq!(cursor_sheet(&lk, false).map(|r| r.width), Some(20));
+        assert_eq!(cursor_sheet(&lk, true).map(|r| r.width), Some(14));
+        lk.cursor[1] = None;
+        assert!(cursor_sheet(&lk, true).is_none());
+        assert!(cursor_sheet(&lk, false).is_some());
     }
 
     /// The cursor-override geometry (`Main.cs:46444-46467`): id 2 at

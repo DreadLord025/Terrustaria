@@ -255,6 +255,18 @@ pub fn search_rect(panel: &[f32; 4]) -> [f32; 4] {
     [inner[0], inner[1] + 20.0, 200.0, 24.0]
 }
 
+/// The `UISearchBar` contents origin (`UITextPanel.TextDrawPosition`,
+/// `UITextPanel.cs:92-109`): the inner `UITextBox` fills the padding-0 box
+/// panel (`UIWrappedSearchBar.cs:110-131`) and keeps `UIPanel`'s 12 px
+/// padding (`UIPanel.cs:32`); `SetText` pins
+/// `MinHeight = 16*0.8 + 12 + 12 = 36.8` (`UITextPanel.cs:132-134`), which
+/// clamps the 24 px field up; `VAlign 0.5` centres it (outer y = box.y - 6.4,
+/// inner top = box.y + 5.6) and the draw lifts `Y -= 2 * 0.8` (`:105`):
+/// `(box.x + 12, box.y + 4.0)` (`HAlign 0`, `UISearchBar.cs:60`).
+pub fn search_text_pos(box: [f32; 4]) -> (f32, f32) {
+    (box[0] + 12.0, box[1] + 4.0)
+}
+
 /// The `UIList`: `Width (-25, 1)`, `Height (-60, 1)`, `VAlign 1`
 /// (`:56-58`), against the panel's inner rect.
 pub fn list_rect(panel: &[f32; 4]) -> [f32; 4] {
@@ -422,7 +434,7 @@ const TITLE_BG: [u8; 4] = [73, 94, 171, 255];
 /// The search box panel — `new Color(35, 40, 83)` both colours
 /// (`UIWrappedSearchBar.cs:117-118`).
 const SEARCH_BG: [u8; 4] = [35, 40, 83, 255];
-/// The magnifier button's width (`Button_Search_2`, 22x22 —
+/// The magnifier button's width (`Button_Search` / `Button_Search_2`, 22x22 —
 /// `UIImageButton` is texture-sized, `UIImageButton.cs:30-33`).
 const SEARCH_BUTTON_W: f32 = 22.0;
 /// The cancel button's size — `UI/SearchCancel` is the 24x24 sheet (`:143`,
@@ -529,7 +541,7 @@ fn draw_search_bar(
 ) {
     let rect = search_rect(panel);
     // The box panel: `Width (-buttonW-3, 1)`, `HAlign 1` (`:110-116`) — the
-    // magnifier is texture-sized 22 (`Button_Search_2`).
+    // magnifier is texture-sized 22 (`Button_Search`).
     let box_rect = [
         rect[0] + SEARCH_BUTTON_W + 3.0,
         rect[1],
@@ -543,16 +555,35 @@ fn draw_search_bar(
     } else {
         (search.to_string(), [1.0; 4])
     };
-    text::hud_text(r, lookups, box_rect[0] + 4.0, box_rect[1] + 5.0, 0.8, tint, &text);
-    // The magnifier (`UIImageButton`, `SetVisibility(1, 1)` — always full).
-    if let Some(sheet) = lookups.ui_search_icon {
-        super::push_whole(
-            r,
-            lookups,
-            &sheet,
-            [rect[0], rect[1] + (rect[3] - 22.0) * 0.5, 22.0, 22.0],
-            [1.0; 4],
-        );
+    // `UISearchBar.SetContents` → `TrimDisplayIfOverElementDimensions(0)`
+    // (`UISearchBar.cs:83, 91-114`): `_text.MinWidth` adds the panel's 12 px
+    // padding on both sides (`UITextPanel.cs:132-134`, `UIPanel.cs:32`), so
+    // the displayed string is trimmed while `box.x + width + 24 > box.right`,
+    // i.e. to `box.width - 24`. The stored/filtering query stays untrimmed.
+    let shown = super::crafting::trim_search_display(
+        &text,
+        (box_rect[2] - 24.0).max(0.0),
+        r,
+        lookups,
+        0.8,
+    );
+    let (tx, ty) = search_text_pos(box_rect);
+    text::hud_text(r, lookups, tx, ty, 0.8, tint, &shown);
+    // The magnifier (`UIImageButton`): `UIWrappedSearchBar`'s theme defaults to
+    // Blue (`UIWrappedSearchBar.cs:77`; `UIDebugCommandsList.cs:46-53` passes
+    // no theme), so the base sheet is `Button_Search` (`:98`), not the Red
+    // `Button_Search_2` (`:101`). `SetVisibility(1f, 1f)` (`:109`) draws it
+    // full White idle and hovered (`UIImageButton.cs:51`); the hovered
+    // `Button_Search_Border` (`:108`) draws OVER the base image
+    // (`UIImageButton.cs:52-55`), not instead of it.
+    let button = [rect[0], rect[1] + (rect[3] - 22.0) * 0.5, 22.0, 22.0];
+    if let Some(sheet) = lookups.ui_search_icon_blue {
+        super::push_whole(r, lookups, &sheet, button, [1.0; 4]);
+    }
+    if in_rect(mouse, button) {
+        if let Some(sheet) = lookups.ui_search_border {
+            super::push_whole(r, lookups, &sheet, button, [1.0; 4]);
+        }
     }
     // The cancel cross (`HAlign 1, Left -2`, `:142-147`). It never calls
     // `SetVisibility`, so idle is `White * _visibilityInactive` (0.4)
@@ -797,5 +828,23 @@ mod tests {
         assert_eq!(click_at(screen, Vec2::new(700.0, 820.0), 0.0, &rows), Click::Back);
         // Outside the list viewport the row is unreachable.
         assert_eq!(click_at(screen, Vec2::new(500.0, 280.0), 0.0, &rows), Click::None);
+    }
+
+    /// `UITextPanel.TextDrawPosition` (`UITextPanel.cs:92-109`): the search
+    /// box's contents draw at `box + (12, 4)` — the 12 px `UIPanel` padding
+    /// plus the `MinHeight` 36.8 field (`box.y - 6.4` outer + 12 inner -
+    /// `2 * 0.8` shift), not the old `box + (4, 5)`.
+    #[test]
+    fn the_search_text_origin_is_the_uitextpanel_inner_origin() {
+        let p = panel_rect(&container_rect(Vec2::new(1600.0, 900.0)));
+        let search = search_rect(&p);
+        let box_rect = [
+            search[0] + SEARCH_BUTTON_W + 3.0,
+            search[1],
+            search[2] - SEARCH_BUTTON_W - 3.0,
+            search[3],
+        ];
+        assert_eq!(box_rect, [437.0, 252.0, 175.0, 24.0]);
+        assert_eq!(search_text_pos(box_rect), (449.0, 256.0));
     }
 }
