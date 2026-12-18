@@ -29336,7 +29336,7 @@ impl ProjectilePool {
         npc_center: Vec2,
         npc_size: Vec2,
         npc_vel: Vec2,
-        calc_damage: i32,
+        _calc_damage: i32,
         arm_anchor: Vec2,
         world: &World,
         rng: &mut dyn tr_core::loot::DropRng,
@@ -29446,15 +29446,18 @@ impl ProjectilePool {
             MOON_LORD_WHIP_PROC => {
                 // `:13942-13947` (a06-p030-1) — `case 1045: if (ai[1] < 2f)
                 // SpawnMoonLordWhipProc(this, targetNPC, damage, (int)ai[1] + 1)`:
-                // the eye proc chains two rungs (ai[1] 0 -> 1 -> 2).
+                // the eye proc chains two rungs (ai[1] 0 -> 1 -> 2). The
+                // third argument is the projectile's FIELD `damage` (20 for
+                // the 1045 row), not the struck damage (`num38`) — c1690.
                 let rung = self.slots[slot].ai[1];
                 if rung < 2.0 {
+                    let proc_damage = self.slots[slot].damage;
                     self.spawn_moonlord_whip_proc(
                         slot,
                         npc_center,
                         npc_size,
                         npc_vel,
-                        calc_damage,
+                        proc_damage,
                         rung as i32 + 1,
                         rng,
                     );
@@ -35555,6 +35558,26 @@ fn colliding_special_arm(
                 }
                 p.ai[0] = 1.0;
             }
+            // `:13095-13108` — the Ale (669) arm of the pre-strike direction
+            // chain (`else if (type == 669)` sits before `else if (aiStyle ==
+            // 68)` at `:13109-13123`): the FIELD `damage` decays ×0.8 for the
+            // following hits (this hit's `dmg` was already rolled at `:12897`
+            // from the old value), `timeLeft = 1`, and `direction` aims off the
+            // OWNER's centre (`Main.player[owner].Center.X`), not the
+            // projectile centre the aiStyle-68 arm reads. `num37 = direction`
+            // (`:13579`) feeds `StrikeNPC`'s hitDirection, so `from_x` is
+            // placed on the chosen side for the port's position-derived sign.
+            if pkind == ALE {
+                let (nw, _) = npcs[idx].size();
+                let npc_cx = npcs[idx].x + nw * 0.5;
+                let p = &mut self.slots[slot];
+                p.damage = (p.damage as f64 * 0.8) as i32;
+                p.time_left = 1;
+                let owner_cx = owner.map_or(p.pos.x + p.w * 0.5, |(x, _)| x);
+                let dir = if npc_cx < owner_cx { -1 } else { 1 };
+                p.direction = dir;
+                from_x = npc_cx - dir as f32 * 1000.0;
+            }
             // `:13579-13584` — `SpawnHitVisuals` + `StatusNPC` (the whip
             // debuffs, `ApplyWhipDebuffs` `:11667-11690`) and the tag
             // application run BEFORE `StrikeNPC` (`:13649`) in the C#. The
@@ -35573,6 +35596,21 @@ fn colliding_special_arm(
             {
                 let p = &mut self.slots[slot];
                 p.damage = hit_time_damage(p.kind, p.damage);
+            }
+            // `:13515-13548` — the 477 Crystal Dart's on-hit retarget:
+            // `type == 477 && penetrate > 1`, the victim excluded, up to nine
+            // chaseable NPCs and one `Next(count)` pick. The C# runs it after
+            // the hit-time damage switch (`:13409-13513`) and BEFORE the 261
+            // halving / parry / StatusNPC / OnHit arms, so its draw leads
+            // Player.OnHit's petal rolls (`:6965-6970`).
+            if self.slots[slot].kind == 477 && self.slots[slot].penetrate > 1 {
+                crate::projectile_ai_darts::retarget(
+                    &mut self.slots[slot],
+                    npcs,
+                    world,
+                    rng,
+                    Some(idx),
+                );
             }
             if is_whip {
                 self.whip_debuffs(slot, &mut npcs[idx], rng);
@@ -35608,57 +35646,6 @@ fn colliding_special_arm(
                     }
                 }
             }
-            // NPC.cs:81189,81239 — apply defense/crit (Main.CalculateDamageNPCsTake)
-            // as StrikeNPC does before the knockback/HP application.
-            // `Damage_PVE_Inner`'s `num5` (`Projectile.cs:12831`): the
-            // owner's `GetArmorPenetration(this.melee)` plus the slot's own
-            // `armorPenetration` (the firing item's prefix `arpen` row,
-            // `ApplyStatsFromSource` `:11128`); `:13630-13633` adds
-            // `checkArmorPenetration(num5, 0f)` to the rolled damage for
-            // every owned non-hostile shot BEFORE the strike. The melee
-            // flag is the slot's live `melee` row (`GetArmorPenetration(this.
-            // melee)`), so Sharpened reaches the flail/yoyo/boomerang
-            // families; the whip sets no class flag and correctly drops out.
-            // W4-a3 half 2: the victim's LIVE debuff table feeds the bonuses
-            // (ichor 69 +15 / broken armor 36 +20 / Betsy's curse 203 +40,
-            // `NPC.cs:81149-81160`; the C# latches them in
-            // `UpdateNPC_BuffSetFlags`, the port derives them fresh).
-            if let Some(pl) = player.as_deref() {
-                let mut num5 = pl.get_armor_penetration(self.slots[slot].melee)
-                    + self.slots[slot].armor_penetration;
-                // `:12786-12791` - the Bee family (189) with `strongBees` adds
-                // +5 armor penetration (`num6 += 5`) on owned hits.
-                if owned_by_someone
-                    && self.slots[slot].kind == 189
-                    && pl.strong_bees
-                {
-                    num5 += 5;
-                }
-                // W4-g3 DOC-SWEEP — `Damage_PVE_Inner`'s `armorPenetrationPercent`
-                // (`Projectile.cs:13232-13235`): the 688/689/690 DD2 Lightning
-                // Aura sentries ignore the target's defense entirely (`= 1f`)
-                // unless the target is the Dungeon Guardian (type 68, unported
-                // — the gate is always true for the ported kinds) or its
-                // defense is ≥ 999. The percent feeds `checkArmorPenetration`'s
-                // `defense * percent` term (`NPC.cs:81166`), so 1.0 adds the
-                // full defense back to the penetration.
-                let armor_pen_percent = if matches!(self.slots[slot].kind,
-                    LIGHTNING_AURA_1 | LIGHTNING_AURA_2 | LIGHTNING_AURA_3)
-                    && npcs[idx].defense() < 999
-                {
-                    1.0
-                } else {
-                    0.0
-                };
-                dmg += tr_core::damage::check_armor_penetration(
-                    num5,
-                    armor_pen_percent,
-                    npcs[idx].defense(),
-                    npcs[idx].buffs.has_buff(69),
-                    npcs[idx].buffs.has_buff(36),
-                    npcs[idx].buffs.has_buff(203),
-                );
-            }
             // The defense read re-borrows the NPC entry (the pre-strike whip
             // debuffs/tag writes above take `&mut npcs[idx]` — S1-P-i24;
             // neither write touches `defense`, the value is unchanged).
@@ -35682,6 +35669,57 @@ fn colliding_special_arm(
                 if let Some(pl) = player.as_deref_mut() {
                     pl.parry_damage_buff = false;
                     pl.buffs.clear_buff(198);
+                }
+            }
+            // `Projectile.cs:13611-13614` — `if (ownedBySomeone && !hostile)
+            // dmg += targetNPC.checkArmorPenetration(num6, armorPenetrationPercent)`.
+            // The C# runs this add AFTER the 261 halving (`:13549-13553`) and
+            // the parry ×5 (`:13554-13559`), so the penetration lift is
+            // neither halved nor multiplied; the gate also skips traps
+            // (`ownedBySomeone` = owner != 255 && !trap, `:12557`) and
+            // hostile shots. `num5` (`:12831`): the owner's
+            // `GetArmorPenetration(this.melee)` plus the slot's own
+            // `armorPenetration` (the firing item's prefix `arpen` row,
+            // `ApplyStatsFromSource` `:11128`). The melee flag is the slot's
+            // live `melee` row, so Sharpened reaches the flail/yoyo/boomerang
+            // families; the whip sets no class flag and correctly drops out.
+            // W4-a3 half 2: the victim's LIVE debuff table feeds the bonuses
+            // (ichor 69 +15 / broken armor 36 +20 / Betsy's curse 203 +40,
+            // `NPC.cs:81149-81160`; the C# latches them in
+            // `UpdateNPC_BuffSetFlags`, the port derives them fresh).
+            if owned_by_someone && !self.slots[slot].hostile {
+                if let Some(pl) = player.as_deref() {
+                    let mut num5 = pl.get_armor_penetration(self.slots[slot].melee)
+                        + self.slots[slot].armor_penetration;
+                    // `:12786-12791` - the Bee family (189) with `strongBees` adds
+                    // +5 armor penetration (`num6 += 5`) on owned hits.
+                    if self.slots[slot].kind == 189 && pl.strong_bees {
+                        num5 += 5;
+                    }
+                    // W4-g3 DOC-SWEEP — `Damage_PVE_Inner`'s `armorPenetrationPercent`
+                    // (`Projectile.cs:13232-13235`): the 688/689/690 DD2 Lightning
+                    // Aura sentries ignore the target's defense entirely (`= 1f`)
+                    // unless the target is the Dungeon Guardian (type 68, unported
+                    // — the gate is always true for the ported kinds) or its
+                    // defense is ≥ 999. The percent feeds `checkArmorPenetration`'s
+                    // `defense * percent` term (`NPC.cs:81166`), so 1.0 adds the
+                    // full defense back to the penetration.
+                    let armor_pen_percent = if matches!(self.slots[slot].kind,
+                        LIGHTNING_AURA_1 | LIGHTNING_AURA_2 | LIGHTNING_AURA_3)
+                        && npcs[idx].defense() < 999
+                    {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    dmg += tr_core::damage::check_armor_penetration(
+                        num5,
+                        armor_pen_percent,
+                        npcs[idx].defense(),
+                        npcs[idx].buffs.has_buff(69),
+                        npcs[idx].buffs.has_buff(36),
+                        npcs[idx].buffs.has_buff(203),
+                    );
                 }
             }
             let strike_dmg =
@@ -35729,6 +35767,65 @@ fn colliding_special_arm(
             if self.slots[slot].kind == CLINGER_STAFF {
                 crate::projectile_ai_style87::clinger_staff_status_npc(&mut npcs[idx]);
             }
+            // S1-P-i16 — `StatusNPC`'s dart debuffs (`Projectile.cs:11573-11583`
+            // the 267 Poison Dart, `:11420-11426` the 478/480 Cursed Flames +
+            // the 479 Ichor). StatusNPC (`:13561`) runs BEFORE the tag
+            // application (`:13562`) and `TryDoingOnHitEffects` (`:13566`), so
+            // these rolls precede Player.OnHit's draws (`:6965-6970` etc.).
+            match self.slots[slot].kind {
+                267 => {
+                    // `:11573-11583` — Next(3): 1/3 the 3600-tick
+                    // Poisoned, else 1800.
+                    if rng.next_range(0, 3) == 0 {
+                        npcs[idx].buffs.add_buff(20, 3600);
+                    } else {
+                        npcs[idx].buffs.add_buff(20, 1800);
+                    }
+                }
+                478 | 480 => {
+                    // `:11422` — Cursed Flames 39, 60 × Next(3, 7).
+                    let t = 60 * rng.next_range(3, 7);
+                    npcs[idx].buffs.add_buff(39, t);
+                }
+                479 => {
+                    // `:11426` — Ichor 69, 60 × Next(7, 15).
+                    let t = 60 * rng.next_range(7, 15);
+                    npcs[idx].buffs.add_buff(69, t);
+                }
+                _ => {}
+            }
+            // S1-P-i42 — `StatusNPC`'s flare arms (`Projectile.cs:11618-11636`):
+            // the 163/310/1008/1010/1011 OnFire roll (Next(3): 600 ticks on 0,
+            // else 300) and the 1009 Cursed Flare's unconditional CursedInferno
+            // (39, 600). The 1011 Shimmer Flare is in the OnFire list (`:11618`)
+            // — the Shimmer buff arm is the documented skip (no shimmer-debuff
+            // layer).
+            let status_kind = self.slots[slot].kind;
+            if matches!(status_kind, FLARE | BLUE_FLARE | SPELUNKER_FLARE | RAINBOW_FLARE | SHIMMER_FLARE)
+            {
+                // `:11680-11687` — the Next(3) is the FIRST operand.
+                if rng.next_range(0, 3) == 0 {
+                    npcs[idx].buffs.add_buff(24, 600);
+                } else {
+                    npcs[idx].buffs.add_buff(24, 300);
+                }
+            }
+            if status_kind == CURSED_FLARE {
+                // `:11633-11636` - CursedInferno, no roll.
+                npcs[idx].buffs.add_buff(39, 600);
+            }
+            // S1-P-i28 — `StatusNPC`'s thrown-consumable debuffs
+            // (`Projectile.cs:13561` → `:11251-11378` / `:11506-11509`): the
+            // Ale's 1/20 Confused, the poisoned knife's 1/2 Poisoned, the
+            // molotov/fire's OnFire, the bone javelin's Daybroken (the stick pin
+            // above already landed). The explicit rolls ride this pass's stream
+            // in C# order, BEFORE TryDoingOnHitEffects.
+            crate::projectile_ai_thrown::thrown_on_hit(
+                &self.slots[slot],
+                &mut npcs[idx],
+                idx as u16,
+                rng,
+            );
             // `:13585-13588` — `TryDoingOnHitEffects`: an owned shot on a
             // life > 5 victim runs `Player.OnHit`'s Hallowed arm (buff 59,
             // 1800) through `Player.on_hit_dodge_grant`; the six kinds skip
@@ -35756,6 +35853,61 @@ fn colliding_special_arm(
                         self.spawn_with_data_ai_owned(
                             908, 0, cx, cy, 0.0, 0.0, 50, 15.0, 0.0, 0.0,
                         );
+                    }
+                    // c1685 — `Player.OnHit`'s `stardustMinion` branch
+                    // (`Player.cs:6936-6953`): every active 613 owned by this
+                    // player (`whoAmI == owner`, `localAI[1] <= 0`) rolls
+                    // `Next(2)`; on 0 it fires a 614 from the Cell's Centre
+                    // toward the victim centre at speed 20 (`damage / 3`,
+                    // zero knockback, ai0 = 0, ai1 = victim.whoAmI) and
+                    // latches `localAI[1] = 30 + Next(4) * 10`. The Next(2)
+                    // gate is short-circuited before the roll, the Next(4)
+                    // always draws once the shot fires (c1685).
+                    if pl.stardust_minion {
+                        let owner_id = self.slots[slot].owner;
+                        for j in 0..MAX_PROJECTILES {
+                            let (eligible, cx, cy, dmg, owner_j) = {
+                                let pr = &self.slots[j];
+                                (
+                                    pr.active
+                                        && pr.kind == STARDUST_CELL
+                                        && pr.owner == owner_id
+                                        && !(pr.local_ai[1] > 0.0),
+                                    pr.pos.x + pr.w * 0.5,
+                                    pr.pos.y + pr.h * 0.5,
+                                    pr.damage,
+                                    pr.owner,
+                                )
+                            };
+                            if !eligible || rng.next_range(0, 2) != 0 {
+                                continue;
+                            }
+                            let mut dir = Vec2::new(px - cx, py - cy);
+                            let len = dir.length();
+                            if len > 0.0 {
+                                dir /= len;
+                            }
+                            dir *= 20.0;
+                            // `NewProjectile` takes the CENTRE and subtracts
+                            // the half-box (`:10943-10944`); this spawn seam
+                            // takes the top-left.
+                            let (hw, hh) = proj_data(STARDUST_CELL_MINION_SHOT)
+                                .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
+                            let _ = self.spawn_with_data_ai_owned(
+                                STARDUST_CELL_MINION_SHOT,
+                                owner_j,
+                                cx - hw,
+                                cy - hh,
+                                dir.x,
+                                dir.y,
+                                dmg / 3,
+                                0.0,
+                                0.0,
+                                idx as f32,
+                            );
+                            self.slots[j].local_ai[1] =
+                                30.0 + rng.next_range(0, 4) as f32 * 10.0;
+                        }
                     }
                     // H6-5 - `Player.OnHit`'s `onHitPetal` arm
                     // (`Player.cs:6964-6982`) runs with the victim centre.
@@ -36256,21 +36408,6 @@ fn colliding_special_arm(
                     let proj_cx = p.pos.x + p.w * 0.5;
                     p.direction = if npc_cx < proj_cx { -1 } else { 1 };
                 }
-                // `Projectile.cs:13095-13108` — the Ale (669) arm, which the
-                // C# chain seats ABOVE the aiStyle-68 block (so only the 669
-                // body runs for the Ale). The hit takes 20 % off the damage,
-                // fuses `timeLeft` to 1 and aims `direction` off the OWNER's
-                // centre (`Main.player[owner].Center.X`), not the projectile
-                // centre the 68 arm reads.
-                if self.slots[slot].kind == ALE {
-                    damage = (damage as f64 * 0.8) as i32;
-                    let (nw, _) = npcs[idx].size();
-                    let npc_cx = npcs[idx].x + nw * 0.5;
-                    let p = &mut self.slots[slot];
-                    p.time_left = 1;
-                    let owner_cx = owner.map_or(p.pos.x + p.w * 0.5, |(x, _)| x);
-                    p.direction = if npc_cx < owner_cx { -1 } else { 1 };
-                }
                 // W4-g3 — `Damage_PVE_Inner`'s aiStyle-50 arm
                 // (`Projectile.cs:13124-13134`): the Inferno Fork bolt/blast
                 // hit points `direction` at the victim's side (NO fuse — the
@@ -36282,85 +36419,18 @@ fn colliding_special_arm(
                     let proj_cx = p.pos.x + p.w * 0.5;
                     p.direction = if npc_cx < proj_cx { -1 } else { 1 };
                 }
-                // S1-P-i16 — `StatusNPC`'s dart debuffs
-                // (`Projectile.cs:11573-11583` the 267 Poison Dart,
-                // `:11420-11426` the 478/480 Cursed Flames + the 479
-                // Ichor), called at `:13580` — BEFORE the tag application.
-                // The rolls ride the pass's `UpdateProjectiles` stream.
-                match self.slots[slot].kind {
-                    267 => {
-                        // `:11573-11583` — Next(3): 1/3 the 3600-tick
-                        // Poisoned, else 1800.
-                        if rng.next_range(0, 3) == 0 {
-                            npcs[idx].buffs.add_buff(20, 3600);
-                        } else {
-                            npcs[idx].buffs.add_buff(20, 1800);
-                        }
-                    }
-                    478 | 480 => {
-                        // `:11422` — Cursed Flames 39, 60 × Next(3, 7).
-                        let t = 60 * rng.next_range(3, 7);
-                        npcs[idx].buffs.add_buff(39, t);
-                    }
-                    479 => {
-                        // `:11426` — Ichor 69, 60 × Next(7, 15).
-                        let t = 60 * rng.next_range(7, 15);
-                        npcs[idx].buffs.add_buff(69, t);
-                    }
-                    _ => {}
-                }
-                // S1-P-i16 — the 477 Crystal Dart's on-hit retarget
-                // (`Projectile.cs:13534-13567`): penetrate > 1, the victim
-                // excluded, one Next(count) pick.
-                if self.slots[slot].kind == 477 && self.slots[slot].penetrate > 1 {
-                    crate::projectile_ai_darts::retarget(
-                        &mut self.slots[slot],
-                        npcs,
-                        world,
-                        rng,
-                        Some(idx),
-                    );
-                }
                 // (Resync keep-one: the whip debuffs + the tag application
                 // moved PRE-strike above — the i24 position, C# :13579-13584
                 // ahead of StrikeNPC :13649. Main's post-strike copies were
-                // dropped: they doubled the ThornWhip poison draw.)
-                // S1-P-i42 — `StatusNPC`'s flare arms (`Projectile.cs:11618-
-                // 11636`): the 163/310/1008/1010/1011 OnFire roll (Next(3):
-                // 600 ticks on 0, else 300) and the 1009 Cursed Flare's
-                // unconditional CursedInferno (39, 600). The 1011 Shimmer
-                // Flare is in the OnFire list (`:11618`) — the Shimmer buff
-                // arm is the documented skip (no shimmer-debuff layer).
-                let fk = self.slots[slot].kind;
-                if matches!(fk, FLARE | BLUE_FLARE | SPELUNKER_FLARE | RAINBOW_FLARE | SHIMMER_FLARE)
-                {
-                    // `:11680-11687` — the Next(3) is the FIRST operand.
-                    if rng.next_range(0, 3) == 0 {
-                        npcs[idx].buffs.add_buff(24, 600);
-                    } else {
-                        npcs[idx].buffs.add_buff(24, 300);
-                    }
-                }
-                if fk == CURSED_FLARE {
-                    // `:11633-11636` - CursedInferno, no roll.
-                    npcs[idx].buffs.add_buff(39, 600);
-
-                }
-                // S1-P-i28 — `StatusNPC`'s thrown-consumable debuffs
-                // (`Projectile.cs:13580`): the poisoned knife's 1/2 Poisoned,
-                // the molotov/fire's OnFire, the bone javelin's Daybroken
-                // (the stick pin above already landed). The explicit rolls
-                // ride this pass's stream in C# order.
-                crate::projectile_ai_thrown::thrown_on_hit(
-                    &self.slots[slot],
-                    &mut npcs[idx],
-                    idx as u16,
-                    rng,
-                );
-                // S1-P-i28 — `KillOldestJavelin` (`Projectile.cs:13979-13990`,
-                // `:15074-15101`): the aiStyle-113 stickers cap the sticks on
+                // dropped: they doubled the ThornWhip poison draw. The 477
+                // retarget and the StatusNPC dart/flare/thrown tails now run
+                // at their pre-OnHit sites above — C# StatusNPC `:13561`
+                // precedes TryDoingOnHitEffects `:13566`.)
+                // S1-P-i28 — `KillOldestJavelin` (`Projectile.cs:13971-13983`,
+                // `:15085-15101`): the aiStyle-113 stickers cap the sticks on
                 // one NPC at 6/8/10 for 598/636/614 (H1-5), killing the oldest
                 // (lowest timeLeft) once the cap fills.
+                let fk = self.slots[slot].kind;
                 match fk {
                     BONE_JAVELIN => {
                         self.kill_oldest_javelin(slot, idx as u16, BONE_JAVELIN, 6)
@@ -36396,6 +36466,47 @@ fn colliding_special_arm(
                     damage,
                     rng,
                 );
+                // `:13666-13679` — `ownedBySomeone & flag8`'s Lucky Coin proc:
+                // `(flag9 || value > 0) && hasLuckyCoin && Next(5) == 0`, then
+                // `Next(10)` silver / `Next(100)` gold upgrades, the discarded
+                // `Next(1,11)` stack roll and the two velocity rolls. The C#
+                // rolls it AFTER TagEffectStack.OnHit (`:13639`) and BEFORE the
+                // yoyo spawns (`:13707-13809`) and the whip per-type switch
+                // (`:13904-13956`), so its draws lead theirs (c1691).
+                if owned_by_someone
+                    && !npcs[idx].immortal
+                    && npcs[idx].value() > 0.0
+                    && player.as_deref().is_some_and(|pl| pl.has_lucky_coin)
+                    && rng.next_range(0, 5) == 0
+                {
+                    let mut coin = 71u16;
+                    if rng.next_range(0, 10) == 0 {
+                        coin = 72;
+                    }
+                    if rng.next_range(0, 100) == 0 {
+                        coin = 73;
+                    }
+                    let _stack = rng.next_range(1, 11);
+                    let (ncx, ncy) = npcs[idx].center();
+                    // `:13579-13610` - `num23`: the slot's direction, overridden
+                    // by the OWNER-centre side for the 697/699/707/708/759/1118
+                    // kinds, aiStyles 188-191, aiStyle 15 and the 22.
+                    let kind = self.slots[slot].kind;
+                    let style = proj_data(kind).map_or(0, |d| d.ai_style);
+                    let owner_side = owner.map(|(ox, _)| if ox < ncx { 1.0 } else { -1.0 });
+                    let dir = if matches!(kind, 697 | 699 | 707 | 708 | 759 | 1118)
+                        || (188..=191).contains(&style)
+                        || style == 15
+                        || kind == 22
+                    {
+                        owner_side.unwrap_or(self.slots[slot].direction as f32)
+                    } else {
+                        self.slots[slot].direction as f32
+                    };
+                    let vx = rng.next_range(10, 31) as f32 * 0.2 * dir;
+                    let vy = rng.next_range(-20, 1) as f32 * 0.2;
+                    self.pending_lucky_coin_drops.push((coin, ncx, ncy, vx, vy));
+                }
                 // `:13673` (`ownedBySomeone & flag8`) + `:13810` (`if (flag10)`):
                 // the whip per-type switch's gate. `flag8 = !immortal`
                 // (`:12815`); `flag10 = num24 > 0 && lifeMax > 5 && friendly &&
@@ -36441,57 +36552,23 @@ fn colliding_special_arm(
                         rng,
                     );
                 }
-                // `:13707-13809`: the yoyo on-hit spawns (M4-PROJ-4b) — the
-                // shared player counter's increment form, exactly the C#
-                // arms: the Cascade's 1125, the Kraken's 3× 1135, the Chik's
-                // 5× 1134 and the Eye-of-Cthulhu's homing 1130.
-                self.yoyo_on_hit(
-                    world,
-                    npcs,
-                    slot,
-                    idx as u16,
-                    Vec2::new(ncx2, ncy2),
-                    player.as_deref_mut(),
-                    rng,
-                );
-            }
-            // `:13673-13698` — `ownedBySomeone & flag8`'s Lucky Coin proc:
-            // `(flag9 || value > 0) && hasLuckyCoin && Next(5) == 0`, then
-            // `Next(10)` silver / `Next(100)` gold upgrades, the discarded
-            // `Next(1,11)` stack roll and the two velocity rolls.
-            if owned_by_someone
-                && !npcs[idx].immortal
-                && npcs[idx].value() > 0.0
-                && player.as_deref().is_some_and(|pl| pl.has_lucky_coin)
-                && rng.next_range(0, 5) == 0
-            {
-                let mut coin = 71u16;
-                if rng.next_range(0, 10) == 0 {
-                    coin = 72;
+                // `:13707-13809` (M4-PROJ-4b) + `:13654` (`ownedBySomeone &
+                // flag8`): the yoyo on-hit spawns run inside the non-immortal
+                // gate (`flag8`, `:12815`), using the shared player counter's
+                // increment form — the Cascade's 1125, the Kraken's 3× 1135,
+                // the Chik's 5× 1134 and the Eye-of-Cthulhu's homing 1130.
+                // c1690: the call previously ran ungated on flag8.
+                if owned_by_someone && !npcs[idx].immortal {
+                    self.yoyo_on_hit(
+                        world,
+                        npcs,
+                        slot,
+                        idx as u16,
+                        Vec2::new(ncx2, ncy2),
+                        player.as_deref_mut(),
+                        rng,
+                    );
                 }
-                if rng.next_range(0, 100) == 0 {
-                    coin = 73;
-                }
-                let _stack = rng.next_range(1, 11);
-                let (ncx, ncy) = npcs[idx].center();
-                // `:13579-13610` - `num23`: the slot's direction, overridden
-                // by the OWNER-centre side for the 697/699/707/708/759/1118
-                // kinds, aiStyles 188-191, aiStyle 15 and the 22.
-                let kind = self.slots[slot].kind;
-                let style = proj_data(kind).map_or(0, |d| d.ai_style);
-                let owner_side = owner.map(|(ox, _)| if ox < ncx { 1.0 } else { -1.0 });
-                let dir = if matches!(kind, 697 | 699 | 707 | 708 | 759 | 1118)
-                    || (188..=191).contains(&style)
-                    || style == 15
-                    || kind == 22
-                {
-                    owner_side.unwrap_or(self.slots[slot].direction as f32)
-                } else {
-                    self.slots[slot].direction as f32
-                };
-                let vx = rng.next_range(10, 31) as f32 * 0.2 * dir;
-                let vy = rng.next_range(-20, 1) as f32 * 0.2;
-                self.pending_lucky_coin_drops.push((coin, ncx, ncy, vx, vy));
             }
             let mut spent_pen = false;
             // The 611 SolarWhipSword's 612 explosion spawn request
@@ -101867,5 +101944,485 @@ mod f156_tests {
         let arrow = &pool.slots[slot];
         assert_ne!(arrow.pos, start, "the arrow integrated movement this tick");
         assert_eq!(arrow.old_position, start, "old_position is the pre-move latch");
+    }
+}
+
+// ===== grafted tests for F290 (c1683, c1685, c1688, c1689, c1690, c1691) =====
+#[cfg(test)]
+mod f290_tests {
+    use super::*;
+    use crate::npc::SlimeVariant;
+    use crate::player::Player;
+    use tr_core::tile::{Tile, FLAG_ACTIVE};
+
+    fn ground() -> World {
+        let mut w = World::new("f290".into(), 64, 64);
+        for x in 0..64 {
+            for y in 30..64 {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile { kind: 1, ..Tile::default() };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        w.compute_column_surface();
+        w.compute_chunks();
+        w
+    }
+
+    /// A slime centred at `(cx, cy)`, defence 0, big life pool.
+    fn slime_at(cx: f32, cy: f32) -> Npc {
+        let mut n = Npc::spawn_slime_sky(cx - 12.0, cy - 9.0, SlimeVariant::Blue);
+        let (w, h) = n.size();
+        n.x = cx - w * 0.5;
+        n.y = cy - h * 0.5;
+        n.hp = 10_000;
+        n.max_hp = 10_000;
+        n.defense_override = Some(0);
+        n
+    }
+
+    #[derive(Debug, PartialEq)]
+    enum Draw {
+        Range(i32, i32),
+        Float,
+        Double,
+    }
+
+    /// Scripted stream: records every draw; `Next(min,max)` replays queued
+    /// rolls when supplied, else returns `min`.
+    struct Script {
+        rolls: std::collections::VecDeque<i32>,
+        log: Vec<Draw>,
+    }
+
+    impl Script {
+        fn new(rolls: &[i32]) -> Self {
+            Self { rolls: rolls.iter().copied().collect(), log: Vec::new() }
+        }
+        fn ranges(&self) -> Vec<(i32, i32)> {
+            self.log
+                .iter()
+                .filter_map(|d| match d {
+                    Draw::Range(a, b) => Some((*a, *b)),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    impl DropRng for Script {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.log.push(Draw::Range(min, max));
+            let r = self.rolls.pop_front().unwrap_or(min);
+            if max > min { r.clamp(min, max - 1) } else { min }
+        }
+        fn next_float(&mut self) -> f32 {
+            self.log.push(Draw::Float);
+            0.0
+        }
+        fn next_double(&mut self) -> f64 {
+            self.log.push(Draw::Double);
+            0.5
+        }
+    }
+
+    /// c1683 — `Projectile.cs:13611-13614`: the armor-pen add runs AFTER the
+    /// 261 halving (`:13549-13553`) and the parry ×5 (`:13554-13559`) and is
+    /// gated `ownedBySomeone && !hostile`.
+    #[test]
+    fn f290_c1683_armor_pen_follows_261_parry_and_the_owned_non_hostile_gate() {
+        let w = ground();
+        let strike = |kind: u16,
+                      raw_spawn: bool,
+                      vel_x: f32,
+                      pen: i32,
+                      parry: bool,
+                      trap: bool,
+                      hostile: bool|
+         -> i32 {
+            let mut npc = slime_at(320.0, 384.0);
+            npc.defense_override = Some(60);
+            let mut player = Player::spawn(&w);
+            player.melee_crit = 0;
+            player.ranged_crit = 0;
+            player.magic_crit = 0;
+            if parry {
+                player.parry_damage_buff = true;
+                player.buffs.add_buff(198, 300);
+            }
+            let mut pool = ProjectilePool::new();
+            let slot = if raw_spawn {
+                // Kind 261 has no proj_data row: raw spawn + a 14×14 box.
+                let s = pool
+                    .spawn(kind, 0, Vec2::new(npc.x, npc.y), Vec2::new(vel_x, 0.0), 100, 0.0, false)
+                    .unwrap();
+                pool.slots_mut()[s].w = 14.0;
+                pool.slots_mut()[s].h = 14.0;
+                s
+            } else {
+                pool.spawn_with_data_ai(kind, npc.x, npc.y, vel_x, 0.0, 100, 0.0, 0.0, 0.0)
+                    .unwrap()
+            };
+            pool.slots_mut()[slot].armor_penetration = pen;
+            pool.slots_mut()[slot].trap = trap;
+            pool.slots_mut()[slot].hostile = hostile;
+            // Owned melee/boomerang draws one crit roll then DamageVar; a
+            // trap (ownedBySomeone false) and the classless 261 draw only
+            // DamageVar. Roll 0 → DamageVar ×1.00, roll 1 → no crit.
+            let mut rng = if trap || raw_spawn {
+                Script::new(&[0])
+            } else {
+                Script::new(&[1, 0])
+            };
+            pool.damage_pve(
+                &w,
+                slot,
+                std::slice::from_mut(&mut npc),
+                None,
+                Some(player.center()),
+                Some(&mut player),
+                &mut rng,
+            );
+            10_000 - npc.hp
+        };
+        // parry ×5 then +pen 12 − defense/2 30 = 482; the pre-fix order
+        // multiplied the pen: (100+12)×5−30 = 530.
+        assert_eq!(strike(WOODEN_BOOMERANG, false, 1.0, 0, true, false, false), 470);
+        assert_eq!(strike(WOODEN_BOOMERANG, false, 1.0, 25, true, false, false), 482);
+        // 261 halving (100→50) then +12 − 30 = 32; the pre-fix order halved
+        // the pen: (100+12)/2−30 = 26.
+        assert_eq!(strike(261, true, 2.0, 0, false, false, false), 20);
+        assert_eq!(strike(261, true, 2.0, 25, false, false, false), 32);
+        // Trap (`ownedBySomeone` false) and hostile shots skip the add
+        // (`:13611`), where the old unconditional arm added +12 → 82.
+        assert_eq!(strike(WOODEN_BOOMERANG, false, 1.0, 25, false, true, false), 70);
+        assert_eq!(strike(WOODEN_BOOMERANG, false, 1.0, 25, false, false, true), 70);
+    }
+
+    /// c1685 — `Player.OnHit`'s `stardustMinion` branch (`Player.cs:6936-6953`):
+    /// an eligible owned 613 rolls `Next(2)`; on 0 it fires a 614 from the
+    /// Cell's centre toward the victim (`damage / 3`, speed 20, ai0=0,
+    /// ai1=victim.whoAmI) and latches `localAI[1] = 30 + Next(4)*10`.
+    #[test]
+    fn f290_c1685_stardust_cell_fires_a_614_on_the_owners_on_hit() {
+        let w = ground();
+        let mut npc = slime_at(320.0, 384.0);
+        let (ncx, ncy) = npc.center();
+        let mut player = Player::spawn(&w);
+        player.stardust_minion = true;
+        let mut pool = ProjectilePool::new();
+        let (cw, ch) = proj_data(STARDUST_CELL).map_or((24.0, 24.0), |d| (d.w, d.h));
+        let cell = pool
+            .spawn_with_data_ai_owned(
+                STARDUST_CELL, 0, ncx - 80.0 - cw * 0.5, ncy - ch * 0.5, 0.0, 0.0, 60, 0.0, 0.0, 0.0,
+            )
+            .unwrap();
+        let latched = pool
+            .spawn_with_data_ai_owned(
+                STARDUST_CELL, 0, ncx - 90.0 - cw * 0.5, ncy - ch * 0.5, 0.0, 0.0, 60, 0.0, 0.0, 0.0,
+            )
+            .unwrap();
+        pool.slots_mut()[latched].local_ai[1] = 30.0;
+        let foreign = pool
+            .spawn_with_data_ai_owned(
+                STARDUST_CELL, 3, ncx - 100.0 - cw * 0.5, ncy - ch * 0.5, 0.0, 0.0, 60, 0.0, 0.0, 0.0,
+            )
+            .unwrap();
+        let slot = pool
+            .spawn_with_data_ai_owned(WOODEN_ARROW, 0, npc.x, npc.y, 0.0, 0.0, 10, 0.0, 0.0, 0.0)
+            .unwrap();
+        // crit 1 (no crit), DamageVar 0 (×1.0), Next(2) 0 (fire), Next(4) 2.
+        let mut rng = Script::new(&[1, 0, 0, 2]);
+        pool.damage_pve(
+            &w, slot, std::slice::from_mut(&mut npc), None, None, Some(&mut player), &mut rng,
+        );
+        assert_eq!(
+            rng.ranges(),
+            vec![(1, 101), (-15, 16), (0, 2), (0, 4)],
+            "one Next(2) per eligible owned 613, then Next(4) after the 614"
+        );
+        let shot = pool
+            .slots
+            .iter()
+            .find(|s| s.active && s.kind == STARDUST_CELL_MINION_SHOT)
+            .expect("the 613 fires a 614");
+        assert_eq!(shot.ai[0], 0.0);
+        assert_eq!(shot.ai[1], 0.0, "victim.whoAmI rides ai1");
+        assert_eq!(shot.damage, 20, "projectile.damage / 3 = 60 / 3");
+        assert_eq!(shot.owner, 0, "projectile.owner");
+        assert!((shot.vel.length() - 20.0).abs() < 1e-4, "speed 20");
+        assert!(
+            shot.vel.x > 0.0 && shot.vel.y.abs() < 1e-3,
+            "vector = (victim - cell).Normalize() * 20: {:?}",
+            shot.vel
+        );
+        assert!(
+            (shot.pos.x + shot.w * 0.5 - (ncx - 80.0)).abs() < 1e-3,
+            "NewProjectile centres on the Cell's Centre.X"
+        );
+        assert!((shot.pos.y + shot.h * 0.5 - ncy).abs() < 1e-3);
+        assert_eq!(pool.slots[cell].local_ai[1], 50.0, "30 + Next(4)*10 = 30 + 20");
+        assert_eq!(pool.slots[latched].local_ai[1], 30.0, "localAI[1] > 0 skips the roll");
+        assert_eq!(pool.slots[foreign].local_ai[1], 0.0, "another owner's Cell is ignored");
+
+        // Control: `stardustMinion` false → no roll, no 614.
+        let mut npc2 = slime_at(320.0, 384.0);
+        let mut player2 = Player::spawn(&w);
+        let mut pool2 = ProjectilePool::new();
+        let cell2 = pool2
+            .spawn_with_data_ai_owned(
+                STARDUST_CELL, 0, ncx - 80.0 - cw * 0.5, ncy - ch * 0.5, 0.0, 0.0, 60, 0.0, 0.0, 0.0,
+            )
+            .unwrap();
+        let slot2 = pool2
+            .spawn_with_data_ai_owned(WOODEN_ARROW, 0, npc2.x, npc2.y, 0.0, 0.0, 10, 0.0, 0.0, 0.0)
+            .unwrap();
+        let mut rng2 = Script::new(&[1, 0]);
+        pool2.damage_pve(
+            &w, slot2, std::slice::from_mut(&mut npc2), None, None, Some(&mut player2), &mut rng2,
+        );
+        assert_eq!(rng2.ranges(), vec![(1, 101), (-15, 16)], "the flag false draws nothing");
+        assert!(!pool2.slots.iter().any(|s| s.active && s.kind == STARDUST_CELL_MINION_SHOT));
+        assert_eq!(pool2.slots[cell2].local_ai[1], 0.0);
+    }
+
+    /// c1688 — the Ale (669) arm (`Projectile.cs:13095-13108`): decays the
+    /// FIELD `damage` ×0.8 for the following hits, fuses `timeLeft = 1`,
+    /// faces from the OWNER's centre, and runs pre-strike so `num37 =
+    /// direction` (`:13579`) reaches `StrikeNPC`'s hitDirection.
+    #[test]
+    fn f290_c1688_ale_decays_the_slot_damage_and_faces_from_the_owner() {
+        let w = ground();
+        let mut npc = slime_at(320.0, 384.0);
+        let (ncx, ncy) = npc.center();
+        let mut player = Player::spawn(&w);
+        player.melee_crit = 0;
+        player.ranged_crit = 0;
+        player.magic_crit = 0;
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(ALE, 0, ncx - 7.0, ncy - 7.0, 0.0, 0.0, 100, 3.0, 0.0, 0.0)
+            .unwrap();
+        // The owner sits to the RIGHT of the victim → direction -1.
+        let owner = (ncx + 200.0, ncy);
+        // crit 1 (no crit), DamageVar 0 (×1.0), StatusNPC Next(20) 1 (miss).
+        let mut rng = Script::new(&[1, 0, 1]);
+        pool.damage_pve(
+            &w, slot, std::slice::from_mut(&mut npc), None, Some(owner), Some(&mut player), &mut rng,
+        );
+        assert_eq!(10_000 - npc.hp, 100, "this hit keeps the pre-decay damage (`:12897`)");
+        let p = &pool.slots[slot];
+        assert_eq!(p.damage, 80, "the FIELD damage decays ×0.8 (`:13097`)");
+        assert_eq!(p.time_left, 1, "timeLeft = 1 (`:13098`)");
+        assert_eq!(p.direction, -1, "direction off the OWNER centre (`:13099-13107`)");
+        assert_eq!(npc.last_hit_dir, -1, "hitDirection = num37 = direction (`:13579`)");
+        // Second contact reads the decayed store (80) and decays it again (64).
+        npc.immune[0] = 0;
+        let mut rng2 = Script::new(&[1, 0, 1]);
+        pool.damage_pve(
+            &w, slot, std::slice::from_mut(&mut npc), None, Some(owner), Some(&mut player), &mut rng2,
+        );
+        assert_eq!(10_000 - npc.hp, 100 + 80);
+        assert_eq!(pool.slots[slot].damage, 64, "second ×0.8 decay");
+    }
+
+    /// c1689 — `StatusNPC` (`:13561`) runs BEFORE `TryDoingOnHitEffects`
+    /// (`:13566`): the Ale's `Next(20)`+`Next(2,6)` and the 477 Crystal
+    /// Dart's `Next(count)` retarget (`:13515-13548`) precede the petal draws.
+    #[test]
+    fn f290_c1689_status_npc_tails_and_dart_retarget_precede_on_hit_draws() {
+        let w = ground();
+        // 1) The Ale's StatusNPC rolls before the Orichalcum petal's four.
+        let mut npc = slime_at(320.0, 384.0);
+        let (ncx, ncy) = npc.center();
+        let mut player = Player::spawn(&w);
+        player.melee_crit = 0;
+        player.ranged_crit = 0;
+        player.magic_crit = 0;
+        player.on_hit_petal = true;
+        player.petal_timer = 0;
+        player.facing = 1;
+        let mut pool = ProjectilePool::new();
+        pool.set_screen_view(Some((Vec2::new(160.0, 120.0), Vec2::new(320.0, 240.0))));
+        let slot = pool
+            .spawn_with_data_ai_owned(ALE, 0, ncx - 7.0, ncy - 7.0, 0.0, 0.0, 100, 3.0, 0.0, 0.0)
+            .unwrap();
+        // crit 1, DamageVar 0, Next(20) 0 (proc), Next(2,6) 2, petal 0,0,0,0.
+        let mut rng = Script::new(&[1, 0, 0, 2, 0, 0, 0, 0]);
+        pool.damage_pve(
+            &w,
+            slot,
+            std::slice::from_mut(&mut npc),
+            None,
+            Some((ncx + 200.0, ncy)),
+            Some(&mut player),
+            &mut rng,
+        );
+        assert_eq!(
+            rng.ranges(),
+            vec![(1, 101), (-15, 16), (0, 20), (2, 6), (0, 240), (-50, 51), (-50, 51), (0, 30)],
+            "StatusNPC (:13561) precedes TryDoingOnHitEffects (:13566)"
+        );
+        assert!(npc.buffs.has_buff(31), "the Ale's Confused proc");
+        assert_eq!(npc.buffs.buff_time_of(31), 120, "60 * Next(2,6) = 60 * 2");
+
+        // 2) The 477 Crystal Dart's retarget pick precedes the petal draws.
+        let victim = slime_at(320.0, 384.0);
+        let other = slime_at(420.0, 384.0);
+        let (vx_c, vy_c) = victim.center();
+        let mut player2 = Player::spawn(&w);
+        player2.melee_crit = 0;
+        player2.ranged_crit = 0;
+        player2.magic_crit = 0;
+        player2.on_hit_petal = true;
+        player2.petal_timer = 0;
+        player2.facing = 1;
+        let mut darts = ProjectilePool::new();
+        darts.set_screen_view(Some((Vec2::new(160.0, 120.0), Vec2::new(320.0, 240.0))));
+        let dart = darts
+            .spawn_with_data_ai_owned(477, 0, vx_c - 7.0, vy_c - 7.0, 0.0, -5.0, 100, 0.0, 0.0, 0.0)
+            .unwrap();
+        let mut npcs = vec![victim, other];
+        let mut rng2 = Script::new(&[1, 0, 0, 0, 0, 0, 0]);
+        darts.damage_pve(&w, dart, &mut npcs, None, None, Some(&mut player2), &mut rng2);
+        assert_eq!(
+            rng2.ranges(),
+            vec![(1, 101), (-15, 16), (0, 1), (0, 240), (-50, 51), (-50, 51), (0, 30)],
+            "the 477 retarget Next(count) leads the OnHit petal draws"
+        );
+        assert!(darts.slots[dart].vel.x > 0.0, "re-aimed at the only other chaseable NPC");
+        assert!(darts.slots[dart].net_update, "retarget sets netUpdate (:13546)");
+    }
+
+    /// c1690 — `case 1045` passes the projectile's FIELD `damage` to
+    /// `SpawnMoonLordWhipProc` (`Projectile.cs:13942-13946`), not the struck
+    /// damage.
+    #[test]
+    fn f290_c1690_1045_rung_uses_the_slot_damage_field() {
+        let w = ground();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(MOON_LORD_WHIP_PROC, 0, 300.0, 300.0, 0.0, 0.0, 20, 0.0, 0.0, 0.0)
+            .unwrap();
+        let mut rng = Script::new(&[]);
+        // The struck damage handed to the switch is 999; the chained rung must
+        // still carry the slot's field damage (20).
+        pool.whip_on_hit(
+            slot,
+            0,
+            true,
+            None,
+            true,
+            Vec2::new(400.0, 300.0),
+            Vec2::new(20.0, 20.0),
+            Vec2::ZERO,
+            999,
+            Vec2::new(100.0, 100.0),
+            &w,
+            &mut rng,
+        );
+        let rung = pool
+            .slots
+            .iter()
+            .find(|s| s.active && s.kind == MOON_LORD_WHIP_PROC && s.ai[1] == 1.0)
+            .expect("the chained 1045 rung");
+        assert_eq!(rung.damage, 20, "SpawnMoonLordWhipProc(..., damage, ...) — the slot field, not num38");
+        assert_eq!(pool.slots[slot].ai[1], 0.0, "the parent's ai[1] is unchanged");
+    }
+
+    /// c1690 — the yoyo on-hit spawns (`:13707-13809`) sit inside
+    /// `if (ownedBySomeone & flag8)` (`:13654`), `flag8 = !immortal`.
+    #[test]
+    fn f290_c1690_yoyo_on_hit_is_gated_by_flag8_immortal() {
+        let w = ground();
+        let run = |immortal: bool| -> (bool, i32) {
+            let mut npc = slime_at(320.0, 384.0);
+            npc.immortal = immortal;
+            let (ncx, ncy) = npc.center();
+            let mut player = Player::spawn(&w);
+            player.melee_crit = 0;
+            player.ranged_crit = 0;
+            player.magic_crit = 0;
+            player.yoyo_hit_counter = 0; // the next hit fires (`EverySomeYoyoHits(2)`)
+            let mut pool = ProjectilePool::new();
+            let slot = pool
+                .spawn_with_data_ai_owned(CASCADE_YOYO, 0, ncx - 8.0, ncy - 8.0, 0.0, 0.0, 20, 4.0, 0.0, 0.0)
+                .unwrap();
+            let mut rng = tr_core::tile_light::FastRandom::new(7);
+            pool.damage_pve(
+                &w,
+                slot,
+                std::slice::from_mut(&mut npc),
+                None,
+                Some(player.center()),
+                Some(&mut player),
+                &mut rng,
+            );
+            let spawned = pool.slots.iter().any(|s| s.active && s.kind == CASCADE_EXPLOSION);
+            (spawned, player.yoyo_hit_counter)
+        };
+        let (alive_spawned, alive_counter) = run(false);
+        assert!(alive_spawned, "the mortal target takes the Cascade 1125 spawn (:13689-13734)");
+        assert_eq!(alive_counter, 1, "EverySomeYoyoHits(2) counted up");
+        let (immortal_spawned, immortal_counter) = run(true);
+        assert!(!immortal_spawned, "flag8 = !immortal gates the yoyo spawn (c1690)");
+        assert_eq!(immortal_counter, 0, "no EverySomeYoyoHits bump on the immortal target");
+    }
+
+    /// c1691 — the Lucky Coin proc (`:13666-13679`) rolls BEFORE the yoyo
+    /// spawn arm draws (`:13707-13734`) and the whip per-type switch.
+    #[test]
+    fn f290_c1691_lucky_coin_rolls_before_the_yoyo_and_whip_procs() {
+        let w = ground();
+        let mut npc = slime_at(320.0, 384.0);
+        npc.value_override = Some(100.0);
+        let (ncx, ncy) = npc.center();
+        let mut player = Player::spawn(&w);
+        player.melee_crit = 0;
+        player.ranged_crit = 0;
+        player.magic_crit = 0;
+        player.has_lucky_coin = true;
+        player.yoyo_hit_counter = 0;
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(CASCADE_YOYO, 0, ncx - 8.0, ncy - 8.0, 0.0, 0.0, 20, 4.0, 0.0, 0.0)
+            .unwrap();
+        // crit 1 (no crit), DamageVar 0 (×1.0); the rest default to `min`:
+        // the six Lucky Coin ranges, then the Cascade's two NextFloat and
+        // NextFloatDirection draws.
+        let mut rng = Script::new(&[1, 0]);
+        pool.damage_pve(
+            &w,
+            slot,
+            std::slice::from_mut(&mut npc),
+            None,
+            Some(player.center()),
+            Some(&mut player),
+            &mut rng,
+        );
+        assert_eq!(
+            rng.log,
+            vec![
+                Draw::Range(1, 101),
+                Draw::Range(-15, 16),
+                Draw::Float, // NextVector2FromRectangle X (:12916)
+                Draw::Float, // NextVector2FromRectangle Y
+                Draw::Range(0, 5),
+                Draw::Range(0, 10),
+                Draw::Range(0, 100),
+                Draw::Range(1, 11),
+                Draw::Range(10, 31),
+                Draw::Range(-20, 1),
+                Draw::Float,  // the Cascade angle
+                Draw::Float,  // the Cascade ai1
+                Draw::Double, // NextFloatDirection jitter
+            ],
+            "Lucky Coin (:13666) rolls before the yoyo spawn arm (:13728)"
+        );
+        assert_eq!(pool.drain_lucky_coin_drops().len(), 1, "the coin proc queued");
+        assert!(
+            pool.slots.iter().any(|s| s.active && s.kind == CASCADE_EXPLOSION),
+            "the yoyo proc still fires after the coin"
+        );
     }
 }
