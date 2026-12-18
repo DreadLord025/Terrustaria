@@ -54,10 +54,7 @@ impl MapOverlayContext<'_> {
         if self.opacity == 0.0 {
             return false; // `:36-39`
         }
-        let pos = [
-            (position[0] - self.map_position[0]) * self.map_scale + self.map_offset[0],
-            (position[1] - self.map_position[1]) * self.map_scale + self.map_offset[1],
-        ];
+        let pos = overlay_screen_pos(position, self.map_position, self.map_offset, self.map_scale);
         if let Some(c) = self.clip {
             // `:46`: `_clippingRect.Contains(position.ToPoint())` — a HALF-OPEN
             // integer test, not a float compare: `position.ToPoint()` truncates
@@ -74,21 +71,18 @@ impl MapOverlayContext<'_> {
                 return false; // `:45-48`: `DrawResult.Culled`
             }
         }
-        let origin = [size[0] * alignment[0], size[1] * alignment[1]];
-        // `:51-54`: XNA's `position -= vector * _drawScale` puts the top-left
-        // at `pos - origin*scale` with the quad sized `size*scale`.
-        let scale = self.draw_scale;
-        let drawn_pos = [pos[0] - origin[0] * scale, pos[1] - origin[1] * scale];
+        let (drawn_pos, drawn_size) =
+            overlay_aligned_quad(pos, size, alignment, self.draw_scale);
         self.r
-            .push_ui_sprite(drawn_pos, [size[0] * scale, size[1] * scale], uv, [self.opacity; 4]);
+            .push_ui_sprite(drawn_pos, drawn_size, uv, [self.opacity; 4]);
         // `:57-58`: the hover rect is the draw box shifted by the aligned
         // origin, sized by the draw scale — `new Rectangle((int)…, (int)…)`
         // then `.Contains(MouseScreen.ToPoint())`, the half-open integer
         // test (W4-f29 fix F2, research/140 §3).
         let hx = drawn_pos[0] as i32;
         let hy = drawn_pos[1] as i32;
-        let hw = (size[0] * scale) as i32;
-        let hh = (size[1] * scale) as i32;
+        let hw = drawn_size[0] as i32;
+        let hh = drawn_size[1] as i32;
         rect_contains_int(self.mouse.x as i32, self.mouse.y as i32, hx, hy, hw, hh)
     }
 
@@ -382,6 +376,42 @@ impl MapOverlayContext<'_> {
 /// (research/140 §3).
 fn rect_contains_int(px: i32, py: i32, rx: i32, ry: i32, rw: i32, rh: i32) -> bool {
     px >= rx && px < rx + rw && py >= ry && py < ry + rh
+}
+
+/// `MapOverlayDrawContext.Draw`'s position transform
+/// (`MapOverlayDrawContext.cs:40`): `(position - mapPosition) * mapScale +
+/// mapOffset`. Pure so the overlay transform can be checked without a
+/// renderer (c0737).
+pub(crate) fn overlay_screen_pos(
+    position: [f32; 2],
+    map_position: [f32; 2],
+    map_offset: [f32; 2],
+    map_scale: f32,
+) -> [f32; 2] {
+    [
+        (position[0] - map_position[0]) * map_scale + map_offset[0],
+        (position[1] - map_position[1]) * map_scale + map_offset[1],
+    ]
+}
+
+/// `MapOverlayDrawContext.Draw`'s aligned quad (`MapOverlayDrawContext.cs:45-49`),
+/// pure: the `Alignment` origin (`sourceRectangle.Size() * alignment`) at
+/// `drawScale` gives `(top_left, size)` from the transformed screen position:
+/// `position -= vector * _drawScale` then `size * _drawScale`.
+pub(crate) fn overlay_aligned_quad(
+    pos: [f32; 2],
+    size: [f32; 2],
+    alignment: [f32; 2],
+    draw_scale: f32,
+) -> ([f32; 2], [f32; 2]) {
+    let origin = [size[0] * alignment[0], size[1] * alignment[1]];
+    (
+        [
+            pos[0] - origin[0] * draw_scale,
+            pos[1] - origin[1] * draw_scale,
+        ],
+        [size[0] * draw_scale, size[1] * draw_scale],
+    )
 }
 
 /// `GetUnclampedDrawRegion` (`MapOverlayDrawContext.cs:60-70`), pure — the
@@ -883,6 +913,15 @@ pub(crate) fn map_layers_draw(
                 if !revealed(p) {
                     continue;
                 }
+                // `TeleportPylonsMapLayer.cs:73-79`: `new SpriteFrame(11, 1,
+                // (byte)info2.TypeOfPylon, 0)` — the column is the raw tile
+                // style byte (`(TeleportPylonType)pylonStyle` is an unchecked
+                // byte cast, `TETeleportationPylon.cs:177-180`). `PylonInfo`
+                // carries only `PylonType`, so an out-of-range style collapses
+                // to `Unknown` (discriminant 11) instead of its raw column
+                // (styles 12, 256->0, …). The fix needs the raw style byte on
+                // `PylonInfo` (`crates/tr-core/src/pylons.rs`) — cross-file,
+                // F504 c0736 BLOCKED.
                 let uv = frame_uv(p.pylon_type.style());
                 let pos = [p.x as f32 + 1.5, p.y as f32 + 2.0];
                 let (hover, on_screen) = if inputs.map_fullscreen {
@@ -1007,26 +1046,61 @@ pub(crate) fn digtoise_marker(
 mod tests {
     use super::*;
 
-    // The context's transform (`MapOverlayDrawContext.cs:44-46`): the world
-    // tile position through `mapScale` + the offset.
+    // c0737 — `MapOverlayDrawContext.Draw` (`MapOverlayDrawContext.cs:40-49`):
+    // the spawn marker goes through the production transform + aligned-quad
+    // helpers (`(position - mapPosition) * mapScale + mapOffset`, the
+    // `Alignment` origin at `drawScale`), and the hover rect is the half-open
+    // integer box compared with the truncated mouse.
     #[test]
     fn overlay_context_transform_maps_tiles_to_screen() {
         let mut world = World::new("t".into(), 200, 128);
         world.spawn_x = 100;
         world.spawn_y = 60;
         world.bed_spawn = Some((42, 30));
-        // The spawn marker's expected screen position: the tile centre
-        // through the scale + the offset — the C# `Draw`'s
-        // `(position - mapPosition) * mapScale + mapOffset`.
+        // `SpawnMapLayer.cs:14-15`: the world spawn is bottom-aligned at
+        // `(spawnTileX + 0.5, spawnTileY)` through `context.Draw`.
         let map_offset = [300.0, 200.0];
         let map_scale = 4.0;
-        let expected = [
-            (world.spawn_x as f32 + 0.5) * map_scale + map_offset[0],
-            world.spawn_y as f32 * map_scale + map_offset[1],
-        ];
-        assert_eq!(expected[0], 702.0);
-        assert_eq!(expected[1], 440.0);
-        let _ = (world.bed_spawn.unwrap(), map_offset, map_scale);
+        let size = [24.0, 32.0];
+        let pos = [world.spawn_x as f32 + 0.5, world.spawn_y as f32];
+        let screen = overlay_screen_pos(pos, [0.0, 0.0], map_offset, map_scale);
+        assert_eq!(screen, [702.0, 440.0]);
+        let (tl, quad) = overlay_aligned_quad(screen, size, ALIGN_BOTTOM, 1.0);
+        assert_eq!(tl, [690.0, 408.0], "pos - (size.x/2, size.y)");
+        assert_eq!(quad, [24.0, 32.0]);
+        // `:49`: `new Rectangle((int)tl.x, (int)tl.y, (int)(w*s), (int)(h*s))`
+        // tested half-open against `MouseScreen.ToPoint()`.
+        let (hx, hy) = (tl[0] as i32, tl[1] as i32);
+        let (hw, hh) = (quad[0] as i32, quad[1] as i32);
+        assert!(rect_contains_int(701, 439, hx, hy, hw, hh), "inside");
+        assert!(!rect_contains_int(702, 440, hx, hy, hw, hh), "far corner excluded");
+        assert!(!rect_contains_int(689, 420, hx, hy, hw, hh), "left of the box");
+        // `drawScale` scales the quad about the aligned origin.
+        let (tl2, quad2) = overlay_aligned_quad(screen, size, ALIGN_BOTTOM, 2.0);
+        assert_eq!(tl2, [678.0, 376.0]);
+        assert_eq!(quad2, [48.0, 64.0]);
+        assert!(rect_contains_int(
+            700,
+            430,
+            tl2[0] as i32,
+            tl2[1] as i32,
+            quad2[0] as i32,
+            quad2[1] as i32
+        ));
+        assert!(!rect_contains_int(
+            726,
+            440,
+            tl2[0] as i32,
+            tl2[1] as i32,
+            quad2[0] as i32,
+            quad2[1] as i32
+        ));
+        // The bed spawn rides the same transform with `mapPosition` subtracted:
+        // ((42.5 - 10) * 4 + 300, (30 - 20) * 4 + 200) = (430, 240).
+        let (bx, by) = world.bed_spawn.unwrap();
+        let bed =
+            overlay_screen_pos([bx as f32 + 0.5, by as f32], [10.0, 20.0], map_offset, map_scale);
+        assert_eq!(bed, [430.0, 240.0]);
     }
 
     #[test]

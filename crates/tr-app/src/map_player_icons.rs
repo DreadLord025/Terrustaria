@@ -106,8 +106,16 @@ pub(crate) fn fullscreen_pin_pos(center_px: [f32; 2], origin: [f32; 2], scale: f
     [x, y]
 }
 
-/// The fullscreen head hover rect (`Main.cs:55945-55948`): the 28×28 box
-/// at `(pos + (4, 2)) - 14 * headScale`.
+/// The fullscreen head hover rect (`Main.cs:57476-57479`; the earlier
+/// `:55945-55948` block): the 28×28 box at `(pos + (4, 2)) - 14 * headScale`.
+///
+/// KNOWN GAP (F504 c0742, PARTIAL cross-file `app/frame/draw.rs`): the
+/// minimap remote-peer call passes the `MapScale`-folded `pin`/`mm_hs` but
+/// still adds the unscaled `4`/`2` constants and the logical mouse; the C#
+/// minimap box is raw (`num49 + 4f - 14f*num48`, `Main.cs:57253-57257`)
+/// compared with the raw-truncated mouse (`Main.cs:57028-57029`), so the
+/// minimap caller must fold `MapScale` into these constants (or compute in
+/// raw space). The fullscreen callers are exact.
 pub(crate) fn head_hover_rect(pos: [f32; 2], head_scale: f32) -> [f32; 4] {
     [
         pos[0] + 4.0 - 14.0 * head_scale,
@@ -157,11 +165,14 @@ pub(crate) fn centered_rect(center: [f32; 2], size: [f32; 2]) -> [f32; 4] {
     ]
 }
 
-/// The minimap head-loop position (`Main.cs:55718-55725`), in the
-/// `MapScale` transform space: `((center)/16 - left/top) * scale +
-/// origin - (6, 6 + (2 - scale/5*2)) + sub`. The caller multiplies by
-/// `MapScale` on the way to the screen (the `minimap_origin_raw`
-/// convention).
+/// The minimap head-loop position (`Main.cs:57238-57246`), in the RAW
+/// transform space (the `Matrix.CreateScale(Main.MapScale)` batch,
+/// `Main.cs:56822`/`:56833-56836`, is applied afterwards by the caller via
+/// `minimap_scaled_pos` in `app/frame/draw.rs`): `((center)/16 - left/top) *
+/// num5 + origin - (6, 6 + (2 - num5/5*2)) + sub`. The `-6` and
+/// `-(2 - num5/5*2)` constants sit INSIDE the raw value, so they are scaled
+/// by `MapScale` along with the rest (c0741): the caller multiplies the
+/// WHOLE result by `MapScale` (the `minimap_origin_raw` convention).
 pub(crate) fn minimap_pin_pos(
     center_px: [f32; 2],
     left_top: [f32; 2],
@@ -200,10 +211,14 @@ pub(crate) fn minimap_death_gate(pos: [f32; 2], panel: [f32; 4]) -> bool {
 }
 
 /// The death-marker position (`Main.DrawPlayerDeathMarker`,
-/// `Main.cs:56448-56453`): `(lastDeath/16 - left/top) * scale + origin -
+/// `Main.cs:58041-58049`): `(lastDeath/16 - left/top) * scale + origin -
 /// (0, 2 - scale/5*2) - 10*scale`. The minimap loop's inline copy
-/// (`:55746-55751`) adds `sub` instead of the `-10*scale` inset pair —
-/// `sub` already carries it there (`num3/num4` are the raw origin).
+/// (`Main.cs:57267-57273`) adds `sub` instead of the `-10*scale` inset pair —
+/// `sub` already carries it there (`num3/num4` are the raw origin) — and,
+/// like [`minimap_pin_pos`], computes in RAW transform space: the `-2`
+/// constant is inside the raw value and the caller multiplies the WHOLE
+/// result by `Main.MapScale` (`minimap_scaled_pos`, `Main.cs:56833-56836`;
+/// c0742).
 pub(crate) fn death_marker_pos(
     death_px: [f32; 2],
     left_top: [f32; 2],
@@ -256,8 +271,15 @@ pub(crate) fn draw_death_marker(
 }
 
 /// The death-marker hover box: fullscreen `pos + (4, 2) - 14*s`
-/// (`Main.cs:56455-56456`), minimap the same minus 4 on both axes
-/// (`:55757-55758`). W4-f29 fix F5.
+/// (`Main.cs:58051-58054`), minimap the same minus 4 on both axes
+/// (`:57277-57280`); the overlay's inline copy passes `minimap = true` too
+/// (`:57193-57204`, identity transform). W4-f29 fix F5.
+///
+/// KNOWN GAP (F504 c0742, PARTIAL cross-file `app/frame/draw.rs`): the
+/// minimap call folds `MapScale` into `pos`/`head_scale` but still uses the
+/// unscaled `4`/`2`/`-4` constants and the logical mouse, while the C# box
+/// is raw (`Main.cs:57277-57282`) compared with the raw-truncated mouse
+/// (`:57028-57029`); the overlay/fullscreen callers are exact.
 pub(crate) fn death_hover_rect(pos: [f32; 2], head_scale: f32, minimap: bool) -> [f32; 4] {
     let shift = if minimap { 4.0 } else { 0.0 };
     [
@@ -833,5 +855,48 @@ mod tests {
         let p = death_marker_pos([160.0, 320.0], [0.0, 0.0], [50.0, 60.0], 2.0, [20.0, 20.0]);
         assert_eq!(p[0], 50.0);
         assert!((p[1] - 78.8).abs() < 1e-4, "{}", p[1]);
+    }
+
+    /// c0741 — `Main.cs:57238-57246`: the minimap pin is computed in raw
+    /// transform space (the `-6` and `-(2 - num5/5*2)` constants inside the
+    /// raw value) and the caller scales the WHOLE result by `Main.MapScale`
+    /// (`Matrix.CreateScale`, `Main.cs:56833-56836`). At MapScale 0.5 the old
+    /// pre-multiplied call gave x 251.25 instead of 254.25.
+    #[test]
+    fn c0741_minimap_pin_folds_map_scale_after_the_raw_constants() {
+        // Centre (320,640) = tile (20,40), left_top (5,10), raw origin
+        // (500,90), sub (-0.5,-0.25), num5 = 1:
+        // x = (20-5)*1 + 500 - 6 - 0.5 = 508.5;
+        // y = (40-10)*1 + 90 - 6 - (2 - 0.4) - 0.25 = 112.15.
+        let raw = minimap_pin_pos([320.0, 640.0], [5.0, 10.0], [500.0, 90.0], [-0.5, -0.25], 1.0);
+        assert_eq!(raw[0], 508.5);
+        assert!((raw[1] - 112.15).abs() < 1e-4, "{}", raw[1]);
+        // The `minimap_scaled_pos` fold (`draw.rs`) multiplies every part.
+        let screen = [raw[0] * 0.5, raw[1] * 0.5];
+        assert_eq!(screen[0], 254.25);
+        assert!((screen[1] - 56.075).abs() < 1e-4, "{}", screen[1]);
+        // The F504 c0741 defect (constants added after the fold) would be
+        // 251.25 here — `-6` unscaled instead of `-6 * 0.5`.
+        assert_ne!(screen[0], 251.25);
+    }
+
+    /// c0742 — `Main.cs:57267-57273`: the minimap death marker's `-(2 - num5/5*2)`
+    /// is raw-space (num5 = mapMinimapScale) and the whole raw value rides
+    /// `Main.MapScale` (`:56833-56836`); the old pre-multiplied call lost
+    /// `2 * (MapScale - 1)` px.
+    #[test]
+    fn c0742_minimap_death_marker_folds_map_scale_after_the_raw_offset() {
+        // lastDeath (160,320) = tile (10,20), left_top (5,10), raw origin
+        // (500,90), sub (-0.5,-0.25) passed as inset (0.5,0.25), num5 = 1:
+        // x = (10-5)*1 + 500 - 0.5 = 504.5;
+        // y = (20-10)*1 + 90 - (2 - 0.4) - 0.25 = 98.15.
+        let raw = death_marker_pos([160.0, 320.0], [5.0, 10.0], [500.0, 90.0], 1.0, [0.5, 0.25]);
+        assert_eq!(raw[0], 504.5);
+        assert!((raw[1] - 98.15).abs() < 1e-4, "{}", raw[1]);
+        let screen = [raw[0] * 0.5, raw[1] * 0.5];
+        assert_eq!(screen[0], 252.25);
+        assert!((screen[1] - 49.075).abs() < 1e-4, "{}", screen[1]);
+        // The defect subtracted `(2 - 0.5/5*2) = 1.8` after the fold (48.075).
+        assert!((screen[1] - 48.075).abs() > 0.5);
     }
 }
