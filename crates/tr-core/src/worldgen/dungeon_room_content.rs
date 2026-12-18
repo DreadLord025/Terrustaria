@@ -46,10 +46,10 @@
 //! dual quads can reach, including style 7 (`GlowingMushroom`) and its
 //! mushroom item rows.
 
-use crate::tile::FLAG_ACTIVE;
+use crate::tile::{Tile, FLAG_ACTIVE};
 use crate::world::World;
 
-use super::dungeon::{DungeonEntranceType, HallSeed};
+use super::dungeon::{DungeonEntranceType, DungeonRoomRecord, HallSeed};
 use super::dungeon_bounds::DungeonBounds;
 use super::dungeon_features::{is_dungeon_wall, DungeonFootprint, FeatureKind, DUNGEON_WALLS};
 use super::noise::Rng;
@@ -1079,6 +1079,213 @@ fn world_size(max_x: i32) -> i32 {
     }
 }
 
+/// `WorldGen.TileFrameImportant`'s platform arm (`WorldGen.cs:86888-87065`),
+/// the branch `WorldGen.TileFrame(num5, num6)` enters for the shelf cell's
+/// tile 19 (`Main.tileFrameImportant[19]`, `Main.cs:7940`;
+/// `TileID.Sets.Platforms`, `TileID.cs:243`) from
+/// `DungeonGlobalBookshelves.cs:130`. Computes and writes `frameX` from the
+/// eight neighbours' kinds, slopes and half-brick flags plus the echo-coating
+/// merge cull (`GetTileMergeCulling`, `WorldGen.cs:86349-86367`).
+///
+/// The `HandleRopeEndFraming(i, j)` tail (`:87063`) is a no-op for a shelf
+/// cell: the shelf's headroom is air and its floor is a non-platform brick,
+/// so `HandleRopeEndFraming_Inner`'s platform/rope-neighbour test
+/// (`:82815-82820`) is false and no recursive `TileFrame` fires.
+fn tile_frame_platform(world: &mut World, x: i32, y: i32) {
+    use crate::tiledata::{SET_PLATFORMS, TILE_SOLID, TILE_STONE};
+    // `TileFrame`'s edge guard (`:82839`) — no framing within 5 tiles of the
+    // world edge.
+    if x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5 {
+        return;
+    }
+    let Some(centre) = world.tile(x, y).copied() else {
+        return;
+    };
+    let kind = centre.kind;
+    if !SET_PLATFORMS.has(kind) {
+        return;
+    }
+    // `:86890-86926` — a null neighbour breaks out of the arm (the port's
+    // dense grid only returns null out of bounds).
+    if world.tile(x, y - 1).is_none()
+        || world.tile(x, y + 1).is_none()
+        || world.tile(x - 1, y).is_none()
+        || world.tile(x + 1, y).is_none()
+        || world.tile(x - 1, y + 1).is_none()
+        || world.tile(x + 1, y + 1).is_none()
+        || world.tile(x - 1, y - 1).is_none()
+        || world.tile(x + 1, y - 1).is_none()
+    {
+        return;
+    }
+    let (t20, t21, t22, t23, t24, t25) = (
+        world.tile(x - 1, y).copied().unwrap(),
+        world.tile(x + 1, y).copied().unwrap(),
+        world.tile(x - 1, y + 1).copied().unwrap(),
+        world.tile(x + 1, y + 1).copied().unwrap(),
+        world.tile(x - 1, y - 1).copied().unwrap(),
+        world.tile(x + 1, y - 1).copied().unwrap(),
+    );
+    // `GetTileMergeCulling` (`:86349-86367`): with echo blocks hidden an
+    // echo-coated neighbour whose `invisibleBlock()` differs from the
+    // centre's is culled from the merge. (The worldgen crawl writes no echo
+    // coating, so every flag is false there; the port keeps the full term.)
+    let centre_hidden = world.invisible_block(x, y);
+    let cull = |nx: i32, ny: i32| {
+        world
+            .tile(nx, ny)
+            .is_some_and(|_| world.invisible_block(nx, ny) != centre_hidden)
+    };
+    let cull_left = cull(x - 1, y);
+    let cull_right = cull(x + 1, y);
+    let cull_bottom_left = cull(x - 1, y + 1);
+    let cull_bottom_right = cull(x + 1, y + 1);
+    let cull_top_left = cull(x - 1, y - 1);
+    let cull_top_right = cull(x + 1, y - 1);
+    // `:86931-86938` — a `Main.tileStone` neighbour reads as type 1; a
+    // platform neighbour folds to the centre's own type; anything else keeps
+    // its type.
+    let neighbour = |t: &Tile| -> i32 {
+        if TILE_STONE.has(t.kind) {
+            1
+        } else if !SET_PLATFORMS.has(t.kind) {
+            t.kind as i32
+        } else {
+            kind as i32
+        }
+    };
+    let t = kind as i32;
+    let mut num8 = -1;
+    let mut num9 = -1;
+    if t20.active() {
+        num9 = neighbour(&t20);
+    }
+    if t21.active() {
+        num8 = neighbour(&t21);
+    }
+    if num8 >= 0 && cull_right {
+        num8 = -1;
+    }
+    if num9 >= 0 && cull_left {
+        num9 = -1;
+    }
+    if num8 >= 0 && !TILE_SOLID.has(num8 as u16) {
+        num8 = -1;
+    }
+    if num9 >= 0 && !TILE_SOLID.has(num9 as u16) {
+        num9 = -1;
+    }
+    if num9 == t && t20.half_brick() != centre.half_brick() {
+        num9 = -1;
+    }
+    if num8 == t && t21.half_brick() != centre.half_brick() {
+        num8 = -1;
+    }
+    if num9 != -1 && num9 != t && centre.half_brick() {
+        num9 = -1;
+    }
+    if num8 != -1 && num8 != t && centre.half_brick() {
+        num8 = -1;
+    }
+    if num9 == -1 && t24.active() && t24.kind == kind && t24.slope() == 1 && !cull_top_left {
+        num9 = t;
+    }
+    if num8 == -1 && t25.active() && t25.kind == kind && t25.slope() == 2 && !cull_top_right {
+        num8 = t;
+    }
+    if num9 == t && t20.slope() == 2 && num8 != t {
+        num8 = -1;
+    }
+    if num8 == t && t21.slope() == 1 && num9 != t {
+        num9 = -1;
+    }
+    // `:86987` — `ForbidsSloping(i, j - 1)` reads the cell ABOVE's type
+    // (`:82254-82275`; the port helper is the kind-only twin).
+    let flag = world
+        .tile(x, y - 1)
+        .is_some_and(|above| crate::edit::forbids_sloping(above.kind));
+    let num10 = if centre.slope() == 1 {
+        if SET_PLATFORMS.has(t21.kind) && t21.slope() == 0 && !t21.half_brick() && !cull_right {
+            468
+        } else if flag {
+            468
+        } else if (!t23.active() || cull_bottom_right)
+            && (!SET_PLATFORMS.has(t23.kind) || t23.slope() == 2 || cull_bottom_right)
+        {
+            if (t20.active() && !cull_left)
+                || (SET_PLATFORMS.has(t24.kind) && t24.slope() == 1 && !cull_top_left)
+            {
+                360
+            } else {
+                432
+            }
+        } else if (t20.active() && !cull_left)
+            || (SET_PLATFORMS.has(t24.kind) && t24.slope() == 1 && !cull_top_left)
+        {
+            180
+        } else {
+            396
+        }
+    } else if centre.slope() == 2 {
+        if SET_PLATFORMS.has(t20.kind) && t20.slope() == 0 && !t20.half_brick() && !cull_left {
+            450
+        } else if flag {
+            450
+        } else if (!t22.active() || cull_bottom_left)
+            && (!SET_PLATFORMS.has(t22.kind) || t22.slope() == 1 || cull_bottom_left)
+        {
+            if (t21.active() && !cull_right)
+                || (SET_PLATFORMS.has(t25.kind) && t25.slope() == 2 && !cull_top_right)
+            {
+                342
+            } else {
+                414
+            }
+        } else if (t21.active() && !cull_right)
+            || (SET_PLATFORMS.has(t25.kind) && t25.slope() == 2 && !cull_top_right)
+        {
+            144
+        } else {
+            378
+        }
+    } else if num9 == t && num8 == t {
+        if t20.slope() == 2 && t21.slope() == 1 {
+            252
+        } else if t20.slope() == 2 {
+            216
+        } else if t21.slope() == 1 {
+            234
+        } else {
+            0
+        }
+    } else if num9 == t && num8 == -1 {
+        if t20.slope() != 2 {
+            18
+        } else {
+            270
+        }
+    } else if num9 == -1 && num8 == t {
+        if t21.slope() != 1 {
+            36
+        } else {
+            288
+        }
+    } else if num9 != t && num8 == t {
+        54
+    } else if num9 == t && num8 != t {
+        72
+    } else if num9 != t && num9 != -1 && num8 == -1 {
+        108
+    } else if num9 != -1 || num8 == t || num8 == -1 {
+        90
+    } else {
+        126
+    };
+    if let Some(cell) = world.tile_mut(x, y) {
+        cell.frame_x = num10 as i16;
+    }
+}
+
 /// The Bookshelves pass's inputs — the `DungeonData` fields it reads.
 /// `bounds` is `data.dungeonBounds`; `wall_variants`/`shelf_styles` are
 /// the `SetupDungeonDataVariables` rolls; `styles` is the dungeon's
@@ -1121,8 +1328,8 @@ pub(crate) struct BookshelfData<'a> {
 /// 7x7 platform-proximity veto, the 3-tall headroom test, the run-length
 /// walk (`k`), the style-0 waterbolt-book flag (`flag3`), the
 /// `GetPlatformStyle`/`GetBookshelfMinMaxSizes` overrides, the
-/// Per-shelf `TileFrame` (`:130`, via
-/// `edit::square_tile_frame_gen_legacy`), the inline waterbolt book (`:131-139`
+/// Per-shelf `TileFrame` (`:130`, the single-cell platform arm via
+/// [`tile_frame_platform`]), the inline waterbolt book (`:131-139`
 /// — its `Next(50)` roll runs AFTER the PlaceTile, unlike the helper's), and
 /// the bottle/candle tail (`:144-196`) with the dual water-candle minimum
 /// (5/10/15 by world size, `:31-38`).
@@ -1286,9 +1493,12 @@ pub(crate) fn bookshelves(world: &mut World, r: &mut HallSeed, data: &BookshelfD
                                     world.frame_important[19] = true;
                                 }
                                 // `:130` `WorldGen.TileFrame(num5, num6)` — the
-                                // platform merge-frame chain runs over the just-written
-                                // shelf cell (it only re-reads neighbours, no draws).
-                                crate::edit::square_tile_frame_gen_legacy(world, num5, num6);
+                                // single-cell frame keeps the shelf cell's
+                                // resetFrame:false and enters
+                                // `TileFrameImportant`'s platform arm
+                                // (`WorldGen.cs:86888-87065`), computing the
+                                // platform `frameX` from the neighbours.
+                                tile_frame_platform(world, num5, num6);
                                 if flag3 {
                                     // `:131-139`: the inline waterbolt book —
                                     // PlaceTile FIRST, then the Next(50) roll
@@ -2399,15 +2609,32 @@ fn place_furniture_item(world: &mut World, r: &mut Rng, x: i32, y: i32, item: i3
     is_active_kind(world, x, y, kind)
 }
 
+/// `DungeonData.CanGenerateFeatureAt`'s generated-feature loop
+/// (`DungeonData.cs:145-156`): a cell inside a generated `DungeonFeature`'s
+/// `Bounds` is refused when that feature's `CanGenerateFeatureAt` returns
+/// false for the caller. For `DungeonGlobalGroundFurniture` the generated
+/// `DungeonPitTrap`/`DungeonDropTrap`/`DungeonWindow` all return false
+/// (`DungeonPitTrap.cs:33-40`, `DungeonDropTrap.cs:28-31`,
+/// `DungeonWindow.cs:11-18`; `DungeonPillar`/`DungeonTileClump` return true
+/// and are not in this list), so a plain hitbox list is exact.
+fn in_feature_bounds(bounds: &[(i32, i32, i32, i32)], x: i32, y: i32) -> bool {
+    bounds
+        .iter()
+        .any(|&(l, t, r, b)| x >= l && x < r && y >= t && y < b)
+}
+
 /// `DungeonGlobalGroundFurniture.GroundFurniture_ActuallyGenerateFurniture`
 /// (`:254-860`). `stricter_special_check` is the classic caller's
 /// `j < num2 / 2`; `no_regular_furniture_area_checks` is always false for
 /// the classic pass. `alch`/`bewitch`/`minimum_water_candles` are the C#'s
-/// `ref` counters.
+/// `ref` counters. `feature_bounds` is the `DungeonData.CanGenerateFeatureAt`
+/// generated-feature term (`DungeonData.cs:145-156`; see
+/// [`in_feature_bounds`]).
 #[allow(clippy::too_many_arguments)]
 fn actually_generate_furniture(
     world: &mut World,
     fp: &DungeonFootprint,
+    feature_bounds: &[(i32, i32, i32, i32)],
     styles: &[RoomStyle],
     dungeon_walls: &[u16],
     wall_type: u16,
@@ -2434,7 +2661,9 @@ fn actually_generate_furniture(
     k -= 1;
     let num2 = k - num;
     let num3 = (k + num) / 2;
-    if !fp.can_generate_at(world, num3, j) {
+    // `:270` — `data.CanGenerateFeatureAt(this, num3, j)`: the generated
+    // feature bounds (`DungeonData.cs:145-156`) join the footprint gate.
+    if !fp.can_generate_at(world, num3, j) || in_feature_bounds(feature_bounds, num3, j) {
         return false;
     }
     let cell_wall = wall_gen(world, num3, j);
@@ -2485,7 +2714,8 @@ fn actually_generate_furniture(
                 && m >= j - num20
                 && m <= j
             {
-                if !fp.can_generate_at(world, l, m) {
+                // `:526` — `data.CanGenerateFeatureAt(this, l, m)`.
+                if !fp.can_generate_at(world, l, m) || in_feature_bounds(feature_bounds, l, m) {
                     flag3 = true;
                     break;
                 }
@@ -2772,6 +3002,27 @@ pub(crate) fn ground_furniture(
     wall_type: u16,
     r: &mut Rng,
 ) {
+    ground_furniture_scoped(world, fp, styles, wall_type, &[], r);
+}
+
+/// [`ground_furniture`] with the `DungeonData.CanGenerateFeatureAt`
+/// generated-feature bounds (`DungeonData.cs:145-156`) — the placed pit-trap
+/// `Bounds` the bookshelves pass receives (`DungeonPitTrap.cs:33-40` refuses
+/// `DungeonGlobalGroundFurniture`; `DungeonDropTrap`/`DungeonWindow` also
+/// refuse it, `DungeonDropTrap.cs:28-31`, `DungeonWindow.cs:11-18`).
+///
+/// CROSS-FILE: `dungeon.rs:3149` (the classic pass call) still calls the
+/// 5-argument wrapper with no bounds; it must switch to
+/// `ground_furniture_scoped(..., &trap_bounds, ...)` (`trap_bounds` is already
+/// in scope in `generate_dungeon`, `dungeon.rs:3003`).
+pub(crate) fn ground_furniture_scoped(
+    world: &mut World,
+    fp: &DungeonFootprint,
+    styles: &[RoomStyle],
+    wall_type: u16,
+    feature_bounds: &[(i32, i32, i32, i32)],
+    r: &mut Rng,
+) {
     let (attempts, mut alch, mut bewitch, mut candles) =
         legacy_furniture_budgets(world.width, 1.0, true, false);
     let mut num3 = 2000;
@@ -2813,6 +3064,7 @@ pub(crate) fn ground_furniture(
             actually_generate_furniture(
                 world,
                 fp,
+                feature_bounds,
                 styles,
                 DUNGEON_WALLS,
                 wall_type,
@@ -2894,6 +3146,13 @@ pub(crate) fn ground_furniture_dual(
     // quad style's brick/extra walls (`DungeonCrawler.cs:133-183`).
     let sets = DungeonTileSets::build(styles, true);
     let dungeon_walls: &[u16] = &sets.is_dungeon_wall;
+    // `DungeonData.CanGenerateFeatureAt`'s generated-feature term
+    // (`DungeonData.cs:145-156`): the port generates no dual
+    // `DungeonWindow`/`DungeonDropTrap` features and `early_dual_features`
+    // returns no pit bounds on a dual world (`dungeon.rs:4386-4388`), so the
+    // dual veto list is empty. CROSS-FILE: when the dual features land, pass
+    // their `Bounds` here.
+    let feature_bounds: &[(i32, i32, i32, i32)] = &[];
 
     for room in rooms {
         // `GetFurnitureCount(4)` — the base returns the default
@@ -2921,27 +3180,27 @@ pub(crate) fn ground_furniture_dual(
             let mut zero = 0;
             let placed = if flag2 {
                 let placed = actually_generate_furniture(
-                    world, fp, styles, dungeon_walls, wall, fx, fy, &mut alch, &mut bewitch, &mut candles, true,
+                    world, fp, feature_bounds, styles, dungeon_walls, wall, fx, fy, &mut alch, &mut bewitch, &mut candles, true,
                     false, r,
                 );
                 if placed {
                     true
                 } else {
                     actually_generate_furniture(
-                        world, fp, styles, dungeon_walls, wall, fx, fy, &mut alch2, &mut zero, &mut candles,
+                        world, fp, feature_bounds, styles, dungeon_walls, wall, fx, fy, &mut alch2, &mut zero, &mut candles,
                         false, tries > 25, r,
                     )
                 }
             } else {
                 let placed = actually_generate_furniture(
-                    world, fp, styles, dungeon_walls, wall, fx, fy, &mut alch2, &mut zero, &mut candles, false,
+                    world, fp, feature_bounds, styles, dungeon_walls, wall, fx, fy, &mut alch2, &mut zero, &mut candles, false,
                     tries > 25, r,
                 );
                 if placed {
                     true
                 } else {
                     actually_generate_furniture(
-                        world, fp, styles, dungeon_walls, wall, fx, fy, &mut alch2, &mut zero, &mut candles,
+                        world, fp, feature_bounds, styles, dungeon_walls, wall, fx, fy, &mut alch2, &mut zero, &mut candles,
                         false, tries > 25, r,
                     )
                 }
@@ -2983,27 +3242,27 @@ pub(crate) fn ground_furniture_dual(
             let mut zero = 0;
             let placed = if flag2 {
                 let placed = actually_generate_furniture(
-                    world, fp, styles, dungeon_walls, wall, fx, fy, &mut alch, &mut bewitch, &mut candles, true,
+                    world, fp, feature_bounds, styles, dungeon_walls, wall, fx, fy, &mut alch, &mut bewitch, &mut candles, true,
                     false, r,
                 );
                 if placed {
                     true
                 } else {
                     actually_generate_furniture(
-                        world, fp, styles, dungeon_walls, wall, fx, fy, &mut alch2, &mut zero, &mut candles,
+                        world, fp, feature_bounds, styles, dungeon_walls, wall, fx, fy, &mut alch2, &mut zero, &mut candles,
                         true, true, r,
                     )
                 }
             } else {
                 let placed = actually_generate_furniture(
-                    world, fp, styles, dungeon_walls, wall, fx, fy, &mut alch2, &mut zero, &mut candles, true,
+                    world, fp, feature_bounds, styles, dungeon_walls, wall, fx, fy, &mut alch2, &mut zero, &mut candles, true,
                     false, r,
                 );
                 if placed {
                     true
                 } else {
                     actually_generate_furniture(
-                        world, fp, styles, dungeon_walls, wall, fx, fy, &mut alch2, &mut zero, &mut candles,
+                        world, fp, feature_bounds, styles, dungeon_walls, wall, fx, fy, &mut alch2, &mut zero, &mut candles,
                         true, true, r,
                     )
                 }
@@ -3204,12 +3463,52 @@ fn near_picture2(world: &World, x: i32, y: i32) -> bool {
     false
 }
 
+/// `DungeonData.CanGenerateFeatureAt`'s generated-room and generated-feature
+/// terms for the paintings pass (`DungeonData.cs:145-164`).
+///
+/// - `rooms`: each generated room's `OuterBounds` refuses a cell when
+///   `DungeonRoom.CanGenerateFeatureAt(data, this, x, y)` returns false
+///   (`Rooms/DungeonRoom.cs:40-51`): `BiomeRuggedDungeonRoom` refuses
+///   `DungeonGlobalPaintings` (`BiomeRuggedDungeonRoom.cs:45-52`) and
+///   `BeehiveStyleData` (`Style == 9`) refuses it
+///   (`DungeonGenerationStyles.cs:43-50`); the base, Shimmer, LivingWood and
+///   Temple styles allow Paintings (`:13-20/:25-32/:55-62`). The port's
+///   `DungeonRoomRecord` carries the style but not the room kind, and its
+///   crawler records Legacy rooms only (`dungeon.rs` — all style 0), so the
+///   BiomeRugged term stays vacuous until the room records carry the kind.
+/// - `blocking_feature_bounds`: generated `DungeonDropTrap`/`DungeonWindow`
+///   `Bounds` — both return false for `DungeonGlobalPaintings`
+///   (`DungeonDropTrap.cs:28-31`, `DungeonWindow.cs:11-18`). A generated
+///   `DungeonPitTrap` returns TRUE for Paintings (`DungeonPitTrap.cs:33-40`),
+///   so the bookshelf pass's pit `feature_bounds` must NOT be passed here.
+pub(crate) struct PaintingsGate<'a> {
+    pub rooms: &'a [DungeonRoomRecord],
+    pub blocking_feature_bounds: &'a [(i32, i32, i32, i32)],
+}
+
+/// `DungeonRoom.CanGenerateFeatureAt(data, Paintings, x, y)`
+/// (`Rooms/DungeonRoom.cs:40-51` -> `settings.StyleData.CanGenerateFeatureAt`):
+/// only cells inside the room's `OuterBounds` are tested; of the style
+/// overrides only the Beehive style 9 refuses `DungeonGlobalPaintings`
+/// (`DungeonGenerationStyles.cs:43-50`) — Shimmer 11, LivingWood 13, Temple 10
+/// and the base style allow it (`:13-20/:25-32/:55-62/:97-100`). A Legacy
+/// room (style 0) returns true.
+fn room_refuses_paintings(room: &DungeonRoomRecord, x: i32, y: i32) -> bool {
+    let (left, top, right, bottom) = room.outer;
+    if x < left || x >= right || y < top || y >= bottom {
+        return false;
+    }
+    room.style == 9
+}
+
 /// `DungeonData.CanGenerateFeatureInArea(feature, x, y, fluff)`
 /// (`DungeonData.cs:92-122`): the `fluff` box is built by `DungeonBounds`
 /// and its corners are CLAMPED to `[10, max - 10]` (`DungeonBounds.cs:53-99`)
 /// before the inclusive `Hitbox.Left..=Right` / `Top..=Bottom` walk, and every
 /// cell goes through `CanGenerateFeatureAt` — the port's `can_generate_at`
-/// plus the `dungeonEntrance` term for `feature`.
+/// plus the `dungeonEntrance` term for `feature`, the generated-feature
+/// bounds and the generated-room term (`DungeonData.cs:145-164`).
+#[allow(clippy::too_many_arguments)]
 fn can_generate_in_area(
     world: &World,
     fp: &DungeonFootprint,
@@ -3218,6 +3517,7 @@ fn can_generate_in_area(
     fluff: i32,
     entrance: Option<(i32, i32, i32, i32)>,
     entrance_type: DungeonEntranceType,
+    gate: &PaintingsGate<'_>,
 ) -> bool {
     // `DungeonBounds.SetBounds`'s per-edge clamps (`DungeonBounds.cs:53-99`).
     let clamp_w = |v: i32| v.clamp(10, (world.width - 10).max(10));
@@ -3236,6 +3536,20 @@ fn can_generate_in_area(
                 entrance,
                 entrance_type,
             ) {
+                return false;
+            }
+            // `DungeonData.cs:145-156` — the generated-feature loop: a cell
+            // inside a generated `DungeonDropTrap`/`DungeonWindow` bounds is
+            // refused (`DungeonDropTrap.cs:28-31`, `DungeonWindow.cs:11-18`).
+            if in_feature_bounds(gate.blocking_feature_bounds, i, j) {
+                return false;
+            }
+            // `DungeonData.cs:157-164` — the generated-room loop.
+            if gate
+                .rooms
+                .iter()
+                .any(|room| room_refuses_paintings(room, i, j))
+            {
                 return false;
             }
         }
@@ -3300,6 +3614,11 @@ fn place_painting(
 /// their bounds); `global_feature_scalar` is `DungeonData.globalFeatureScalar`
 /// (1.0 for a legacy dungeon, `max(1, rooms/20)` under DualDungeon —
 /// `DungeonCrawler.cs:383/:389`).
+///
+/// CROSS-FILE: `dungeon.rs:3171` still calls this 8-argument wrapper (empty
+/// [`PaintingsGate`]); it must switch to [`paintings_scoped`] with
+/// `rooms: &rooms` and the generated `DungeonDropTrap`/`DungeonWindow`
+/// bounds when those features are ported.
 pub(crate) fn paintings(
     world: &mut World,
     fp: &DungeonFootprint,
@@ -3310,6 +3629,43 @@ pub(crate) fn paintings(
     global_feature_scalar: f64,
     r: &mut Rng,
 ) {
+    paintings_scoped(
+        world,
+        fp,
+        styles,
+        wall0,
+        entrance,
+        entrance_type,
+        global_feature_scalar,
+        &PaintingsGate {
+            rooms: &[],
+            blocking_feature_bounds: &[],
+        },
+        r,
+    );
+}
+
+/// [`paintings`] with the `DungeonData.CanGenerateFeatureAt` generated-room
+/// and generated-feature terms ([`PaintingsGate`], `DungeonData.cs:145-164`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paintings_scoped(
+    world: &mut World,
+    fp: &DungeonFootprint,
+    styles: &[RoomStyle],
+    wall0: u16,
+    entrance: Option<(i32, i32, i32, i32)>,
+    entrance_type: DungeonEntranceType,
+    global_feature_scalar: f64,
+    gate: &PaintingsGate<'_>,
+    r: &mut Rng,
+) {
+    // `DungeonCrawler.cs:133-183` — the per-dungeon wall set
+    // (`GenVars.CurrentDungeonGenVars.isDungeonWall`): `Main.wallDungeon`
+    // plus, under DualDungeon, every style/sub-style brick and extra wall.
+    // `styles` is the quad on a dual world and the single style-0 wrapper on
+    // a classic world (its brick wall 7/8/9 is already in `DUNGEON_WALLS`, so
+    // the build equals the static list there).
+    let wall_sets = [DungeonTileSets::build(styles, true)];
     // `:32-44` — the lihzahrd cap (the large-world `Next(2)` is part of the
     // ledger even on classic worlds, where the style-10 cap never fires).
     let mut lihzahrd_placed = 0;
@@ -3333,11 +3689,14 @@ pub(crate) fn paintings(
         if num4 <= 0 {
             break;
         }
-        // `:55-67` — the two band draws + the ≤1000 wall/air rescan.
+        // `:55-67` — the two band draws + the ≤1000 wall/air rescan
+        // (`DungeonUtils.IsConsideredDungeonWall`, `:59`).
         let mut num5 = r.range(lo_x, hi_x.max(lo_x));
         let mut num6 = r.range(lo_y, hi_y.max(lo_y));
         let mut num7 = 1000;
-        while !is_dungeon_wall(wall_gen(world, num5, num6)) || active_gen(world, num5, num6) {
+        while !is_considered_dungeon_wall(&wall_sets, 0, wall_gen(world, num5, num6), false)
+            || active_gen(world, num5, num6)
+        {
             num7 -= 1;
             if num7 <= 0 {
                 break;
@@ -3362,14 +3721,14 @@ pub(crate) fn paintings(
                 let mut num9 = num5;
                 while num8 > 20
                     && !active_gen(world, num8, num6)
-                    && is_dungeon_wall(wall_gen(world, num8, num6))
+                    && is_considered_dungeon_wall(&wall_sets, 0, wall_gen(world, num8, num6), false)
                 {
                     num8 -= 1;
                 }
                 num8 += 1;
                 while num9 < world.width - 20
                     && !active_gen(world, num9, num6)
-                    && is_dungeon_wall(wall_gen(world, num9, num6))
+                    && is_considered_dungeon_wall(&wall_sets, 0, wall_gen(world, num9, num6), false)
                 {
                     num9 += 1;
                 }
@@ -3378,14 +3737,14 @@ pub(crate) fn paintings(
                 let mut num11 = num6;
                 while num10 > 20
                     && !active_gen(world, num5, num10)
-                    && is_dungeon_wall(wall_gen(world, num5, num10))
+                    && is_considered_dungeon_wall(&wall_sets, 0, wall_gen(world, num5, num10), false)
                 {
                     num10 -= 1;
                 }
                 num10 += 1;
                 while num11 < world.height - 20
                     && !active_gen(world, num5, num11)
-                    && is_dungeon_wall(wall_gen(world, num5, num11))
+                    && is_considered_dungeon_wall(&wall_sets, 0, wall_gen(world, num5, num11), false)
                 {
                     num11 += 1;
                 }
@@ -3455,7 +3814,7 @@ pub(crate) fn paintings(
                     0 => {
                         // `:162-171`
                         let entry = get_painting_entry(styles, wall_gen(world, num5, num6), wall0, r);
-                        if can_generate_in_area(world, fp, num5, num6, 3, entrance, entrance_type)
+                        if can_generate_in_area(world, fp, num5, num6, 3, entrance, entrance_type, gate)
                             && !near_picture(world, num5, num6)
                         {
                             place_painting(world, num5, num6, entry, &mut lihzahrd_placed);
@@ -3465,7 +3824,7 @@ pub(crate) fn paintings(
                         // `:172-241`
                         let mut entry =
                             get_painting_entry(styles, wall_gen(world, num5, num6), wall0, r);
-                        if can_generate_in_area(world, fp, num5, num6, 3, entrance, entrance_type) {
+                        if can_generate_in_area(world, fp, num5, num6, 3, entrance, entrance_type, gate) {
                             if !active_gen(world, num5, num6) {
                                 place_painting(world, num5, num6, entry, &mut lihzahrd_placed);
                             }
@@ -3493,7 +3852,7 @@ pub(crate) fn paintings(
                                         down += 1;
                                     }
                                     cy = (up + (down - 1)) / 2;
-                                    if can_generate_in_area(world, fp, num5, cy, 3, entrance, entrance_type) {
+                                    if can_generate_in_area(world, fp, num5, cy, 3, entrance, entrance_type, gate) {
                                         entry = get_painting_entry(
                                             styles,
                                             wall_gen(world, num5, cy),
@@ -3536,7 +3895,7 @@ pub(crate) fn paintings(
                                         down += 1;
                                     }
                                     cy = (up + (down - 1)) / 2;
-                                    if can_generate_in_area(world, fp, num5, cy, 3, entrance, entrance_type) {
+                                    if can_generate_in_area(world, fp, num5, cy, 3, entrance, entrance_type, gate) {
                                         entry = get_painting_entry(
                                             styles,
                                             wall_gen(world, num5, cy),
@@ -3564,7 +3923,7 @@ pub(crate) fn paintings(
                         // `:242-311`
                         let mut entry =
                             get_painting_entry(styles, wall_gen(world, num5, num6), wall0, r);
-                        if can_generate_in_area(world, fp, num5, num6, 3, entrance, entrance_type) {
+                        if can_generate_in_area(world, fp, num5, num6, 3, entrance, entrance_type, gate) {
                             if !active_gen(world, num5, num6) {
                                 place_painting(world, num5, num6, entry, &mut lihzahrd_placed);
                             }
@@ -3592,7 +3951,7 @@ pub(crate) fn paintings(
                                         right += 1;
                                     }
                                     cx = (left + (right - 1)) / 2;
-                                    if can_generate_in_area(world, fp, cx, num6, 3, entrance, entrance_type) {
+                                    if can_generate_in_area(world, fp, cx, num6, 3, entrance, entrance_type, gate) {
                                         entry = get_painting_entry(
                                             styles,
                                             wall_gen(world, cx, num6),
@@ -3635,7 +3994,7 @@ pub(crate) fn paintings(
                                         right += 1;
                                     }
                                     cx = (left + (right - 1)) / 2;
-                                    if can_generate_in_area(world, fp, cx, num6, 3, entrance, entrance_type) {
+                                    if can_generate_in_area(world, fp, cx, num6, 3, entrance, entrance_type, gate) {
                                         entry = get_painting_entry(
                                             styles,
                                             wall_gen(world, cx, num6),
@@ -4196,7 +4555,7 @@ mod tests {
                 for x in 90..150 {
                     let t = w.tile(x, y).copied().unwrap();
                     if t.active() && t.kind == 19 {
-                        shelves.push((x, y, t.frame_y));
+                        shelves.push((x, y, t.frame_y, t.frame_x));
                     }
                 }
             }
@@ -4216,11 +4575,16 @@ mod tests {
         // (`DungeonCrawler.cs:260-271`), not merely somewhere in 9..13.
         let mut style_seed = HallSeed::new(23);
         let expected_styles = roll_shelf_styles(&mut style_seed);
-        for (_, _, fy) in &shelves_a {
+        for (_, _, fy, fx) in &shelves_a {
             assert!(
                 expected_styles.iter().any(|s| (*s * 18) as i16 == *fy),
                 "frameY {fy} is not a rolled shelf style {expected_styles:?}"
             );
+            // `DungeonGlobalBookshelves.cs:130` -> `WorldGen.TileFrame` ->
+            // `TileFrameImportant`'s platform arm (`WorldGen.cs:86888-87065`)
+            // writes a multiple-of-18 `frameX`; the old no-op left it at 0.
+            assert_ne!(*fx, 0, "shelf frameX was never framed");
+            assert_eq!(*fx % 18, 0, "platform frameX stays on the 18 grid");
         }
     }
 
@@ -4656,5 +5020,367 @@ mod tests {
         assert!(count_a > 0, "the paintings pass placed nothing");
         assert_eq!(count_a, count_b, "painting placement is deterministic");
         assert_eq!(stream_a, stream_b, "the paintings stream replays");
+    }
+
+    /// c3262 — `DungeonGlobalBookshelves.cs:130` calls
+    /// `WorldGen.TileFrame(num5, num6)` which enters
+    /// `TileFrameImportant`'s platform arm (`WorldGen.cs:86888-87065`) for
+    /// tile 19 (`Main.tileFrameImportant[19]`, `Main.cs:7940`). The arm sets
+    /// `frameX` from the neighbour kinds/slopes/half-bricks; the old
+    /// `square_tile_frame_gen_legacy` no-op left it 0.
+    #[test]
+    fn c3262_platform_frames_follow_tile_frame_important() {
+        let mut w = World::new("platform-frame".into(), 60, 60);
+        let place = |w: &mut World, x: i32, y: i32, kind: u16| {
+            if let Some(t) = w.tile_mut(x, y) {
+                t.kind = kind;
+                t.flags |= FLAG_ACTIVE;
+            }
+        };
+        let place_slope = |w: &mut World, x: i32, y: i32, kind: u16, slope: u8| {
+            if let Some(t) = w.tile_mut(x, y) {
+                t.kind = kind;
+                t.flags |= FLAG_ACTIVE;
+                t.set_slope(slope);
+            }
+        };
+        let clear = |w: &mut World, x: i32, y: i32| {
+            if let Some(t) = w.tile_mut(x, y) {
+                *t = Tile::default();
+            }
+        };
+        let fx = |w: &World, x: i32, y: i32| w.tile(x, y).unwrap().frame_x;
+
+        // Isolated platform: num9 = num8 = -1 -> 90 (`:87060`).
+        place(&mut w, 20, 20, 19);
+        tile_frame_platform(&mut w, 20, 20);
+        assert_eq!(fx(&w, 20, 20), 90);
+
+        // Left platform only -> num9 == 19, num8 == -1 -> 18 (`:87040`).
+        place(&mut w, 19, 20, 19);
+        tile_frame_platform(&mut w, 20, 20);
+        assert_eq!(fx(&w, 20, 20), 18);
+
+        // Right platform only -> num9 == -1, num8 == 19 -> 36 (`:87044`).
+        clear(&mut w, 19, 20);
+        place(&mut w, 21, 20, 19);
+        tile_frame_platform(&mut w, 20, 20);
+        assert_eq!(fx(&w, 20, 20), 36);
+
+        // Both sides, flat -> 0 (`:87035`).
+        place(&mut w, 19, 20, 19);
+        tile_frame_platform(&mut w, 20, 20);
+        assert_eq!(fx(&w, 20, 20), 0);
+
+        // Solid brick (kind 41, tileSolid) on the left only -> 108 (`:87056`).
+        clear(&mut w, 19, 20);
+        clear(&mut w, 21, 20);
+        place_slope(&mut w, 19, 20, 41, 0);
+        tile_frame_platform(&mut w, 20, 20);
+        assert_eq!(fx(&w, 20, 20), 108);
+
+        // Solid brick on the right only -> else 126 (`:87060`).
+        clear(&mut w, 19, 20);
+        place_slope(&mut w, 21, 20, 41, 0);
+        tile_frame_platform(&mut w, 20, 20);
+        assert_eq!(fx(&w, 20, 20), 126);
+
+        // Slope branches (`:86989-87026`). Centre slope 1 with a flat
+        // platform right -> 468.
+        clear(&mut w, 21, 20);
+        place_slope(&mut w, 20, 20, 19, 1);
+        place(&mut w, 21, 20, 19);
+        tile_frame_platform(&mut w, 20, 20);
+        assert_eq!(fx(&w, 20, 20), 468);
+
+        // Right platform half-bricked fails the `:86991` condition -> 432;
+        // a `ForbidsSloping(i, j - 1)` chest (21) above forces 468.
+        if let Some(t) = w.tile_mut(21, 20) {
+            *t = Tile::default();
+            t.kind = 19;
+            t.flags |= FLAG_ACTIVE;
+            t.flags |= crate::tile::FLAG_HALF_BRICK;
+        }
+        tile_frame_platform(&mut w, 20, 20);
+        assert_eq!(fx(&w, 20, 20), 432);
+        place_slope(&mut w, 20, 19, 21, 0);
+        tile_frame_platform(&mut w, 20, 20);
+        assert_eq!(fx(&w, 20, 20), 468);
+        clear(&mut w, 20, 19);
+        clear(&mut w, 21, 20);
+
+        // Centre slope 2 with a flat platform left -> 450 (`:87010-87012`).
+        if let Some(t) = w.tile_mut(20, 20) {
+            t.set_slope(2);
+        }
+        place(&mut w, 19, 20, 19);
+        tile_frame_platform(&mut w, 20, 20);
+        assert_eq!(fx(&w, 20, 20), 450);
+
+        // Flat centre: both platforms, left slope 2 -> 216; right slope 1
+        // as well -> 252; flat left + right slope 1 -> 234 (`:87027-87037`).
+        if let Some(t) = w.tile_mut(20, 20) {
+            t.set_slope(0);
+        }
+        place_slope(&mut w, 19, 20, 19, 2);
+        place_slope(&mut w, 21, 20, 19, 0);
+        tile_frame_platform(&mut w, 20, 20);
+        assert_eq!(fx(&w, 20, 20), 216);
+        place_slope(&mut w, 21, 20, 19, 1);
+        tile_frame_platform(&mut w, 20, 20);
+        assert_eq!(fx(&w, 20, 20), 252);
+        place_slope(&mut w, 19, 20, 19, 0);
+        tile_frame_platform(&mut w, 20, 20);
+        assert_eq!(fx(&w, 20, 20), 234);
+
+        // One-sided slopes: left slope 2 only -> 270; right slope 1 only
+        // -> 288 (`:87038-87045`).
+        place_slope(&mut w, 19, 20, 19, 2);
+        clear(&mut w, 21, 20);
+        tile_frame_platform(&mut w, 20, 20);
+        assert_eq!(fx(&w, 20, 20), 270);
+        clear(&mut w, 19, 20);
+        place_slope(&mut w, 21, 20, 19, 1);
+        tile_frame_platform(&mut w, 20, 20);
+        assert_eq!(fx(&w, 20, 20), 288);
+    }
+
+    /// c3265 — `DungeonGlobalPaintings.cs:59/88/93/100/105` call
+    /// `DungeonUtils.IsConsideredDungeonWall` (`DungeonUtils.cs:1936-1956`):
+    /// `Main.wallDungeon || CurrentDungeonGenVars.isDungeonWall`, whose dual
+    /// clone carries every style's brick/extra wall
+    /// (`DungeonCrawler.cs:139-183`). The same one-attempt room with a wall-7
+    /// style (accepted by the static list) and a wall-349 style (accepted only
+    /// through the built style set) must place the same painting with the
+    /// same final stream: the old static check burned the 1000-retry rescan
+    /// on 349.
+    #[test]
+    fn c3265_paintings_uses_the_considered_dungeon_wall_set() {
+        let run = |wall: u16| {
+            let mut w = World::new("dual-wall-painting".into(), 60, 60);
+            w.world_surface = 10.0;
+            for x in 0..60 {
+                for y in 0..60 {
+                    if let Some(t) = w.tile_mut(x, y) {
+                        t.wall = wall;
+                    }
+                }
+            }
+            let styles = [current_dungeon_style(41, 481, wall, 91, 96, 8)];
+            let fp = DungeonFootprint {
+                left: 0,
+                right: 59,
+                top: 0,
+                bottom: 59,
+                wall,
+                cracked: 481,
+            };
+            let mut rng = crate::worldgen::noise::PassRng::from_seed(0x9A1D_7E5);
+            paintings(
+                &mut w,
+                &fp,
+                &styles,
+                wall,
+                None,
+                DungeonEntranceType::Legacy,
+                1.0,
+                &mut rng,
+            );
+            let count = w
+                .tiles
+                .iter()
+                .filter(|t| t.active() && matches!(t.kind, 240 | 241 | 242 | 245 | 246))
+                .count();
+            let stream = rng.0.next_max(1_000_000);
+            (count, stream)
+        };
+        let (count_7, stream_7) = run(7);
+        let (count_349, stream_349) = run(349);
+        assert!(count_7 > 0, "the wall-7 control placed nothing");
+        assert_eq!(
+            count_349, count_7,
+            "wall 349 must be a considered dungeon wall"
+        );
+        assert_eq!(
+            stream_349, stream_7,
+            "no 1000-retry rescan on a considered wall 349"
+        );
+    }
+
+    /// c3263 — `DungeonData.CanGenerateFeatureAt`'s generated-feature loop
+    /// (`DungeonData.cs:145-156`): a generated pit/drop trap/window bounds
+    /// refuses `DungeonGlobalGroundFurniture` (`DungeonPitTrap.cs:33-40`,
+    /// `DungeonDropTrap.cs:28-31`, `DungeonWindow.cs:11-18`).
+    #[test]
+    fn c3263_ground_furniture_vetoes_generated_feature_bounds() {
+        assert!(in_feature_bounds(&[(10, 20, 15, 25)], 10, 20));
+        assert!(!in_feature_bounds(&[(10, 20, 15, 25)], 15, 20));
+        assert!(!in_feature_bounds(&[(10, 20, 15, 25)], 14, 25));
+        fn room() -> World {
+            let mut w = World::new("furniture-bounds".into(), 300, 400);
+            w.world_surface = 10.0;
+            for x in 0..300 {
+                for y in 20..=150 {
+                    if let Some(t) = w.tile_mut(x, y) {
+                        t.wall = 7;
+                    }
+                }
+                if let Some(t) = w.tile_mut(x, 150) {
+                    t.kind = 41;
+                    t.flags |= FLAG_ACTIVE;
+                }
+            }
+            w
+        }
+        let styles = [current_dungeon_style(41, 481, 7, 91, 96, 8)];
+        let fp = DungeonFootprint {
+            left: 20,
+            right: 279,
+            top: 20,
+            bottom: 150,
+            wall: 7,
+            cracked: 481,
+        };
+        let is_furniture = |kind: u16| {
+            matches!(
+                kind,
+                14 | 15 | 18 | 33 | 79 | 87 | 88 | 89 | 90 | 93 | 100 | 101 | 104 | 105
+            )
+        };
+        let run = |bounds: &[(i32, i32, i32, i32)]| {
+            let mut w = room();
+            let mut rng = crate::worldgen::noise::PassRng::from_seed(0x51DE_F00D);
+            ground_furniture_scoped(&mut w, &fp, &styles, 7, bounds, &mut rng);
+            w.tiles
+                .iter()
+                .filter(|t| t.active() && is_furniture(t.kind))
+                .count()
+        };
+        let open = run(&[]);
+        assert!(open > 0, "the unbounded classic pass placed nothing");
+        assert_eq!(run(&[(0, 0, 300, 400)]), 0, "generated bounds veto furniture");
+    }
+
+    /// c3264 — `DungeonData.CanGenerateFeatureAt`'s generated-feature and
+    /// generated-room loops (`DungeonData.cs:145-164`) for
+    /// `DungeonGlobalPaintings`: a `DungeonDropTrap`/`DungeonWindow` bounds
+    /// refuses Paintings (`DungeonDropTrap.cs:28-31`, `DungeonWindow.cs:11-18`)
+    /// while a pit trap allows them (`DungeonPitTrap.cs:33-40`); a generated
+    /// `BiomeRuggedDungeonRoom`/Beehive style-9 room refuses them
+    /// (`BiomeRuggedDungeonRoom.cs:45-52`, `DungeonGenerationStyles.cs:43-50`).
+    #[test]
+    fn c3264_paintings_gate_checks_rooms_and_blocking_feature_bounds() {
+        let make_room = |style: u8, outer: (i32, i32, i32, i32)| DungeonRoomRecord {
+            start: (0, 0),
+            end: (0, 0),
+            strength: 1,
+            inner: outer,
+            outer,
+            style,
+        };
+        let legacy = make_room(0, (40, 40, 65, 65));
+        assert!(!room_refuses_paintings(&legacy, 50, 50));
+        let beehive = make_room(9, (40, 40, 65, 65));
+        assert!(room_refuses_paintings(&beehive, 50, 50));
+        assert!(!room_refuses_paintings(&beehive, 39, 50));
+        assert!(!room_refuses_paintings(&make_room(11, (40, 40, 65, 65)), 50, 50));
+        assert!(!room_refuses_paintings(&make_room(13, (40, 40, 65, 65)), 50, 50));
+        assert!(!room_refuses_paintings(&make_room(10, (40, 40, 65, 65)), 50, 50));
+
+        let mut w = World::new("paintings-gate".into(), 200, 200);
+        w.world_surface = 10.0;
+        for x in 0..200 {
+            for y in 20..=180 {
+                if let Some(t) = w.tile_mut(x, y) {
+                    t.wall = 7;
+                }
+            }
+        }
+        let fp = DungeonFootprint {
+            left: 0,
+            right: 199,
+            top: 0,
+            bottom: 199,
+            wall: 7,
+            cracked: 481,
+        };
+        let empty = PaintingsGate {
+            rooms: &[],
+            blocking_feature_bounds: &[],
+        };
+        assert!(can_generate_in_area(
+            &w, &fp, 50, 50, 3, None, DungeonEntranceType::Legacy, &empty
+        ));
+        let beehive_rooms = [beehive];
+        let room_gate = PaintingsGate {
+            rooms: &beehive_rooms,
+            blocking_feature_bounds: &[],
+        };
+        assert!(!can_generate_in_area(
+            &w, &fp, 50, 50, 3, None, DungeonEntranceType::Legacy, &room_gate
+        ));
+        let legacy_rooms = [legacy];
+        let allowed_gate = PaintingsGate {
+            rooms: &legacy_rooms,
+            blocking_feature_bounds: &[],
+        };
+        assert!(can_generate_in_area(
+            &w, &fp, 50, 50, 3, None, DungeonEntranceType::Legacy, &allowed_gate
+        ));
+        let blocking = [(48, 48, 55, 55)];
+        let feature_gate = PaintingsGate {
+            rooms: &[],
+            blocking_feature_bounds: &blocking,
+        };
+        assert!(!can_generate_in_area(
+            &w, &fp, 50, 50, 3, None, DungeonEntranceType::Legacy, &feature_gate
+        ));
+
+        // The scoped pass threads the gate into every CanGenerateFeatureInArea
+        // call: one 60x60 attempt places with the empty gate and none with a
+        // style-9 room covering the box.
+        fn run(gate: &PaintingsGate<'_>) -> usize {
+            let mut w = World::new("paintings-gate-run".into(), 60, 60);
+            w.world_surface = 10.0;
+            for x in 0..60 {
+                for y in 0..60 {
+                    if let Some(t) = w.tile_mut(x, y) {
+                        t.wall = 7;
+                    }
+                }
+            }
+            let styles = [current_dungeon_style(41, 481, 7, 91, 96, 8)];
+            let fp = DungeonFootprint {
+                left: 0,
+                right: 59,
+                top: 0,
+                bottom: 59,
+                wall: 7,
+                cracked: 481,
+            };
+            let mut rng = crate::worldgen::noise::PassRng::from_seed(0x9A1D_7E5);
+            paintings_scoped(
+                &mut w,
+                &fp,
+                &styles,
+                7,
+                None,
+                DungeonEntranceType::Legacy,
+                1.0,
+                gate,
+                &mut rng,
+            );
+            w.tiles
+                .iter()
+                .filter(|t| t.active() && matches!(t.kind, 240 | 241 | 242 | 245 | 246))
+                .count()
+        }
+        assert!(run(&empty) > 0, "the empty gate places the painting");
+        let blocked_rooms = [make_room(9, (0, 0, 60, 60))];
+        let blocked_gate = PaintingsGate {
+            rooms: &blocked_rooms,
+            blocking_feature_bounds: &[],
+        };
+        assert_eq!(run(&blocked_gate), 0, "a Beehive room vetoes the painting");
     }
 }
