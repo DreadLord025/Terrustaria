@@ -4855,11 +4855,10 @@ pub struct Npc {
     /// false) and `lava_collision_combat` reads it. Plantera's phase-2 flip
     /// (`:61410`) has no producer yet (ANALYSIS).
     pub live_lava_immune: bool,
-    /// `NPC.reflectsProjectiles` (`NPC.cs:20371-20374`): the FTW-only spin
-    /// arm sets it true. The projectile-reflection consumer lives in the
-    /// projectile pool (cross-file); this is the in-file latch the EoC's
-    /// ai[0] 1/2 spin writes.
-    #[allow(dead_code)]
+    /// `NPC.reflectsProjectiles` (`NPC.cs:6593`): the FTW-only spin arms,
+    /// the Mech Queen and the Solar Selenian's dive (`update_solar_selenian`)
+    /// set it; the projectile-reflection consumer lives in the projectile
+    /// pool (cross-file).
     pub reflects_projectiles: bool,
     /// The aiStyle-75 `SoundEngine.PlaySound(SoundID.Item12/Item39, pos)`
     /// cues (`(style, x, y)`) queued by the standalone `update_rng` wrapper
@@ -4971,6 +4970,15 @@ pub struct Npc {
     pub wants_stardust_mark: bool,
     pub wants_obstruct: bool,
     pub wants_moon_leech: bool,
+    /// The True Eye's owned-454 payload requests (`NPC.cs:43178-43186` /
+    /// `:43201-43210`): the C# walks `Main.projectile` for `type == 454 &&
+    /// ai[1] == whoAmI && ai[0] != -1`. `wants_eye454_boost` adds this tick's
+    /// `velocity` (`(0, -7)`) to those spheres at `num3 == 75`, and
+    /// `wants_eye454_release` is the `vector6` (12-px) lance velocity of the
+    /// `105..120` release window (they also take `ai[0] = -1`). The projectile
+    /// pool lives in the sim (cross-file drain; F041 PARTIAL).
+    pub wants_eye454_boost: bool,
+    pub wants_eye454_release: Option<(f32, f32)>,
     pub wants_dutchman_crew: bool,
     /// `NPC.lastInteraction` (`NPC.cs:6087`, default 255): the most recent
     /// player slot that hit this NPC. `ApplyInteraction_Inner`
@@ -5110,11 +5118,10 @@ pub struct Npc {
     pub next_dialogue: bool,
     /// `NPC.takenDamageMultiplier` (`NPC.cs:6091`, stock 1): the LIVE
     /// per-strike multiplier `StrikeNPC_Inner` applies AFTER the defence/
-    /// crit line (`NPC.cs:81244-81246`). The kind-level row
+    /// crit line (`NPC.cs:82227-82229`). The kind-level row
     /// ([`NpcKind::taken_damage_multiplier`]) seeds it at spawn; the solar
-    /// selenian's AI arm flips it 1/3 per tick (`NPC.cs:56722`/`:56776`,
-    /// `AI_003_Fighters`) — that write waits on the arm's port (ANALYSIS,
-    /// W4-d116), the field is the seam it lands on.
+    /// selenian's AI arm flips it 1/3 per tick (`NPC.cs:57368`/`:57422`,
+    /// `update_solar_selenian`).
     pub taken_damage_multiplier: f32,
     /// The Clinger's cursed-flame shot request (`NPC.cs:22800-22801`'s
     /// `Projectile.NewProjectile(..., 96, ...)` + `timeLeft = 300`) — the
@@ -7446,6 +7453,8 @@ impl Npc {
             wants_stardust_mark: false,
             wants_obstruct: false,
             wants_moon_leech: false,
+            wants_eye454_boost: false,
+            wants_eye454_release: None,
             wants_dutchman_crew: false,
             shimmer_wet: false,
             honey_wet: false,
@@ -12558,7 +12567,7 @@ impl Npc {
         // — the [`Self::strike_pooled`] twin already applies it; without it
         // this path under-damages the crawltipede's 10x tail (414,
         // `NPC.cs:15356`).
-        let amount = (amount as f32 * self.kind.taken_damage_multiplier()) as i32;
+        let amount = (amount as f32 * self.taken_damage_multiplier) as i32;
         // The `realLife` arm (`NPC.cs:81374-81378`): a linked segment owns
         // no life of its own — the strike belongs to the carrier's pool.
         // This path runs without the NPC list (the EoC shield-dash and the
@@ -12647,7 +12656,7 @@ impl Npc {
         }
         // A05/s005-11 — the `takenDamageMultiplier` clamp (`NPC.cs:82227-82229`),
         // the [`Self::strike_pooled`] twin's arm (the crawltipede's 10x).
-        let amount = (amount as f32 * self.kind.taken_damage_multiplier()) as i32;
+        let amount = (amount as f32 * self.taken_damage_multiplier) as i32;
         if !self.immortal {
             if self.has_carrier() {
                 self.pending_pool_damage += amount;
@@ -12795,8 +12804,8 @@ impl Npc {
     ) -> bool {
         // `NPC.takenDamageMultiplier` (`NPC.cs:81244-81246`): the solar
         // crawltipede's tail (414) takes ten times the damage
-        // (`NPC.cs:15316`).
-        let amount = (amount as f32 * npcs[idx].kind.taken_damage_multiplier()) as i32;
+        // (`NPC.cs:15316`); the live field carries the Selenian's 3x stances.
+        let amount = (amount as f32 * npcs[idx].taken_damage_multiplier) as i32;
         // `NPC.cs:81368-81386` — the immortal gate (`StrikeNPC_Inner`):
         // an immortal target (the TargetDummy, `:14602`) never loses life,
         // and the `realLife` mirror is part of the same skipped block. The
@@ -29026,6 +29035,14 @@ impl Npc {
             } else {
                 self.vx *= 0.98;
                 self.vy *= 0.98;
+                // `NPC.cs:62890-62897` (`ai[1] == num30` = 20): the dive-kick
+                // vertical kick — `if (velocity.Y > 0) velocity.Y /= 3; velocity.Y -= 3;`.
+                if self.ai[1] == 20.0 {
+                    if self.vy > 0.0 {
+                        self.vy /= 3.0;
+                    }
+                    self.vy -= 3.0;
+                }
                 self.ai[1] += 1.0;
             }
             if self.ai[1] >= 90.0 {
@@ -29311,22 +29328,24 @@ impl Npc {
         // `:39435`'s aim: the player's centre shifted 250 px up.
         let (dx, dy) = (pcx - cx, pcy - cy - 250.0);
         let d = (dx * dx + dy * dy).sqrt();
-        // `:39437-39455`'s bands: under 20 the current velocity stands
-        // (the port's zero accel), then 1.75 / 3.25 / 5.
-        let speed = if d < 20.0 {
-            0.0
-        } else if d < 40.0 {
+        // `:39437-39455`'s bands: under 20 the desired velocity stays the
+        // current one, then 1.75 / 3.25 / 5.
+        let speed = if d < 40.0 {
             5.0 * 0.35
         } else if d < 80.0 {
             5.0 * 0.65
         } else {
             5.0
         };
-        if speed > 0.0 {
-            let inv = speed / d.max(0.001);
-            self.vx += (dx * inv - self.vx) * 0.15;
-            self.vy += (dy * inv - self.vy) * 0.15;
-        }
+        let (dvx, dvy) = if d < 20.0 {
+            (self.vx, self.vy)
+        } else {
+            let inv = speed / d;
+            (dx * inv, dy * inv)
+        };
+        // `:39883` — `SimpleFlyMovement(desiredVelocity, 0.15f)` (the
+        // per-axis ±0.15 step with the sign-cross double step), not a lerp.
+        simple_fly_step(&mut self.vx, &mut self.vy, dvx, dvy, 0.15);
         self.x += self.vx;
         self.y += self.vy;
         self.rotation = self.vx * 0.1;
@@ -29386,10 +29405,22 @@ impl Npc {
                 }
             }
             2 => {
-                // `:37035-37054`'s blind charge (the vanilla sets
-                // `noTileCollide` and a 6-px cap for 405).
+                // `:37036-37054`'s blind charge (the vanilla sets
+                // `noTileCollide` and the 6-speed aim over the 3-px
+                // smoothing for 405).
                 self.rotation = self.vx * 0.1;
-                if dist < 600.0 {
+                let (dx, dy) = (pcx - cx, pcy - cy);
+                let d = (dx * dx + dy * dy).sqrt();
+                let (tx, ty) = if d > 0.0 {
+                    (dx / d * 6.0, dy / d * 6.0)
+                } else {
+                    (0.0, 0.0)
+                };
+                // `:37442-37450`: `velocity = (velocity * (3 - 1) + vector) / 3`.
+                self.vx = (self.vx * 2.0 + tx) / 3.0;
+                self.vy = (self.vy * 2.0 + ty) / 3.0;
+                // `:37451-37454`: the exit reads `Collision.SolidCollision(position, width, height)`.
+                if d < 600.0 && !collides_rect(world, self.x, self.y, w, h) {
                     self.ai[0] = 0.0;
                 }
             }
@@ -29610,7 +29641,9 @@ impl Npc {
             let armed = reach < 800.0
                 && (pcy - cy).abs() <= (pcx - cx).abs()
                 && crate::projectile::can_hit_line(world, cx, cy, 0.0, 0.0, pcx, pcy, 0.0, 0.0);
-            self.ai[3] = (self.ai[3] + if armed { 1.0 } else { 0.0 }).clamp(0.0, 30.0);
+            // `NPC.cs:59272` — `flag13.ToDirectionInt()` is +1 when true and
+            // -1 when false (`Utils.cs:2123-2130`), so the armed gate decays.
+            self.ai[3] = (self.ai[3] + if armed { 1.0 } else { -1.0 }).clamp(0.0, 30.0);
         }
         if self.ai[3] >= 31.0 {
             self.ai[3] += 1.0;
@@ -30501,14 +30534,21 @@ impl Npc {
                 let d = (dx * dx + dy * dy).sqrt();
                 if num == 0.0 && !player.dead && d <= 3000.0 {
                     let (nx, ny) = if d > 0.0 { (dx / d, dy / d) } else { (0.0, 0.0) };
-                    self.wants_hostile_shot.push((
-                        456u16,
-                        cx,
-                        cy + 216.0,
-                        nx,
-                        ny,
-                        0,
-                    ));
+                    // `NPC.cs:42770` — `NewProjectile(..., 456, 0, 0f,
+                    // myPlayer, whoAmI + 1, l)`: the leech's `ai[0]` is the
+                    // head's slot + 1 (the projectile's host lookup,
+                    // `Projectile.cs:31768-31772`) and `ai[1]` is the player.
+                    self.wants_hostile_shot_ai.push(crate::npc::HostileShotAi {
+                        kind: 456,
+                        x: cx,
+                        y: cy + 216.0,
+                        vx: nx,
+                        vy: ny,
+                        damage: 0,
+                        ai0: self.slot as f32 + 1.0,
+                        ai1: 0.0,
+                        scale: None,
+                    });
                 }
                 if num == 120.0 || num == 180.0 || num == 240.0 {
                     self.wants_moon_leech = true;
@@ -30572,13 +30612,16 @@ impl Npc {
     /// 452 volley (3) and the phantom deathray (4).
     ///
     /// Deviations: the 454/452 projectile engines (the vanilla's aiStyle
-    /// 82/83) are unmodelled — the orbit's owned-454 velocity boosts
-    /// (`:42699-42707`/`:42722-42731`) fold into the release shot; the
-    /// 229 dust (the orbit's pair, the deathray's 60/120 fan) is
-    /// unmodelled, so its draws are absent; the eye's rotation eases are
-    /// render-only and unmodelled; the drift's 100-px sibling separation
-    /// (`:42556-42577`) needs the sibling list and is deferred (S1-D-3).
-    fn update_true_eye(&mut self, _world: &World, player: &Player, rng: &mut UnifiedRandom) {
+    /// 82/83) are unmodelled — the orbit's owned-454 velocity boosts and
+    /// retargets (`:42699-42707`/`:42722-42731`/`:43178-43186`/`:43201-43210`)
+    /// are queued on `wants_eye454_boost`/`wants_eye454_release` for the
+    /// sim's projectile-pool drain (F041 PARTIAL: the old per-tick fresh 454
+    /// push on the release window was wrong and is gone); the 229 dust (the
+    /// orbit's pair, the deathray's 60/120 fan) is unmodelled, so its draws
+    /// are absent; the eye's rotation eases are render-only and unmodelled;
+    /// the drift's 100-px sibling separation (`:42556-42577`) needs the
+    /// sibling list and is deferred (S1-D-3).
+    fn update_true_eye(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         // `:42461-42464`'s roar (S1-D-3: both draws were missing — they
         // ride the stream BEFORE the orphan guard, every tick the eye
         // lives): `Next(420) == 0` gates the `Next(100, 101)` pitch draw
@@ -30593,6 +30636,10 @@ impl Npc {
             self.moon_despawn_kill = true;
             return;
         }
+        // The own-454 payload requests are per-tick (the sim drains them
+        // after this update).
+        self.wants_eye454_boost = false;
+        self.wants_eye454_release = None;
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         let (pcx, pcy) = player.center();
@@ -30709,22 +30756,27 @@ impl Npc {
                     self.moon_local[0] = sy.atan2(sx);
                     self.moon_local[1] += (len / 30.0 - self.moon_local[1]) * 0.5;
                     if ((num as i64) - 15) % 10 == 0 {
-                        // `:42679-42688`: the 454 from the spoke point at
-                        // speed 4 (ai0 = 30, ai1 = the owner — the port's
-                        // plain list carries neither).
+                        // `:42679-42688` / `:43166`: the 454 from the spoke
+                        // point at speed 4 with `ai0 = 30`, `ai1 = whoAmI`
+                        // (`NPC.cs:43166`'s `NewProjectile(..., 454, 40, 0f,
+                        // Main.myPlayer, 30f, whoAmI)`).
                         let (nx, ny) = if len > 0.0 {
                             (sx / len, sy / len)
                         } else {
                             (0.0, -1.0)
                         };
-                        self.wants_hostile_shot.push((
-                            454u16,
-                            cx + sx,
-                            cy + sy,
-                            nx * 4.0,
-                            ny * 4.0,
-                            40,
-                        ));
+                        self.wants_hostile_shot_ai
+                            .push(crate::npc::HostileShotAi {
+                                kind: 454,
+                                x: cx + sx,
+                                y: cy + sy,
+                                vx: nx * 4.0,
+                                vy: ny * 4.0,
+                                damage: 40,
+                                ai0: 30.0,
+                                ai1: self.slot as f32,
+                                scale: None,
+                            });
                     }
                 } else if num < 105.0 {
                     // `:42690-42712`'s charge: the aim eases toward the
@@ -30735,20 +30787,27 @@ impl Npc {
                     if num == 75.0 {
                         self.vx = 0.0;
                         self.vy = -7.0;
+                        // `:43175-43186`: TargetClosest(faceTarget: false),
+                        // netUpdate, and the owned-454 `velocity += velocity`
+                        // boost (queued for the sim's projectile-pool drain).
+                        let cand = crate::npc_target::session_candidate_for(player, self.kind);
+                        crate::npc_target::target_closest(self, world, &[cand], false, 3, 0);
+                        self.net_update = true;
+                        self.wants_eye454_boost = true;
                     }
                     self.vy *= 0.96;
                     self.ai[2] = (pcy - cy).atan2(pcx - cx) + std::f32::consts::FRAC_PI_2;
                 } else if num < 120.0 {
-                    // `:42713-42732`'s release: the 24-px lance along the
-                    // stored angle (the vanilla rewrites the owned 454s —
-                    // the port fires the wave shot, the documented
-                    // deviation).
+                    // `:43199-43210` — the release: `vector6 = (ai[2] - π/2)`
+                    // at 12 px, `velocity = vector6 * 2`; the vanilla rewrites
+                    // every owned 454 (`ai[1] == whoAmI && ai[0] != -1`) to
+                    // `ai[0] = -1`, `velocity = vector6` — queued for the sim's
+                    // projectile-pool drain (F041 PARTIAL; no per-tick fresh 454).
                     let ang = self.ai[2] - std::f32::consts::FRAC_PI_2;
                     let (ux, uy) = (ang.cos() * 12.0, ang.sin() * 12.0);
                     self.vx = ux * 2.0;
                     self.vy = uy * 2.0;
-                    self.wants_hostile_shot
-                        .push((454u16, cx, cy, ux, uy, 40));
+                    self.wants_eye454_release = Some((ux, uy));
                 } else {
                     self.vx *= 0.92;
                     self.vy *= 0.92;
@@ -30866,7 +30925,9 @@ impl Npc {
                             vy: uy,
                             damage: 50,
                             ai0: sign * std::f32::consts::TAU / 540.0,
-                            ai1: 0.0,
+                            // `NPC.cs:43376` — `whoAmI` (the eye's NPC slot),
+                            // which the 455 arm indexes as `npc[ai1]`.
+                            ai1: self.slot as f32,
                             scale: None,
                         });
                         self.ai[2] = (uy.atan2(ux) + std::f32::consts::PI * 3.0) * sign;
@@ -30932,19 +30993,42 @@ impl Npc {
     /// `:59746-59750`) — the 60-tick cycle fires no projectile: it spawns
     /// the 410 small spider at its centre with the carried velocity, and
     /// its walk runs the 2-px cap over the 0.5 accel.
-    fn update_stardust_spider_big(&mut self, world: &World, player: &Player, _rng: &mut UnifiedRandom) {
+    fn update_stardust_spider_big(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         let (pcx, pcy) = player.center();
         if self.ai[1] > 0.0 {
             self.ai[1] -= 1.0;
         }
-        // `:59208`'s fire at the half-cooldown: the 410 spawn request.
-        if self.ai[1] * 2.0 >= 60.0 && self.ai[2] > 0.0 {
-            // `:59585-59589`'s spawn: the 410 spider at the centre with the
-            // carried velocity.
-            self.wants_sphere
-                .push((NpcKind::StardustSpiderSmall, cx, cy, 0.0));
+        // `:59899` — the fire at the half-cooldown (`ai[1] == num164` = 30 for 409).
+        if self.ai[1] == 30.0 && self.ai[2] > 0.0 {
+            // `:60000-60092` + `:60083-60087` — the 409 aim: `Center`-relative,
+            // the `|dx|·0.1` lift on Y, the two `Next(-40, 41)` jitters, then
+            // normalized to `num165 = 4` (`:59946-59949`).
+            let mut ax = pcx - cx;
+            let mut ay = pcy - cy - (pcx - cx).abs() * 0.1;
+            ax += rng.next_range(-40, 41) as f32;
+            ay += rng.next_range(-40, 41) as f32;
+            let len = (ax * ax + ay * ay).sqrt().max(0.001);
+            ax = ax / len * 4.0;
+            ay = ay / len * 4.0;
+            // `:60279-60280` — `NewNPC((int)Center.X, (int)Center.Y, 410, whoAmI)`
+            // (Bottom-anchored, the C# integer truncation) with
+            // `velocity = (num166, -6 + num168)`. The full-`NewNPC` request
+            // carries the velocity (the old `wants_sphere` slot dropped it).
+            self.wants_npc_spawn.push(NpcSpawnRequest {
+                kind: NpcKind::StardustSpiderSmall,
+                x: (cx as i32) as f32,
+                y: (cy as i32) as f32,
+                vx: ax,
+                vy: -6.0 + ay,
+                ai0: 0.0,
+                ai1: 0.0,
+                ai2: 0.0,
+                ai3: 0.0,
+                producer_uid: self.uid,
+                backref_slot: None,
+            });
             self.ai[2] = 0.0;
         }
         if self.ai[1] <= 0.0 {
@@ -31253,10 +31337,94 @@ impl Npc {
         }
     }
 
-    /// `AI_003_Fighters`'s SolarSelenian arm (`NPC.cs:58220-58224`'s
-    /// 6/0.15/0.85 walk) — the selenian rides the walker with its own
-    /// speed and the roller's drag.
+    /// `AI_003_Fighters`'s SolarSelenian arm (`NPC.cs:57365-57430`'s
+    /// stance/charge/reflect block + `:58220-58224`'s 6/0.15/0.85 walk) —
+    /// the selenian rides the walker with its own speed and the roller's drag.
     fn update_solar_selenian(&mut self, world: &World, player: &Player) {
+        // `NPC.cs:57365-57430` — the 419 block: the resets, the stance
+        // window (ai[2] 0 → -1 on a facing `CanHit`), the 6-tick dash
+        // wind-up, the 16-speed lunge at player.Top + (0, -30), then the
+        // dive's 0.15 gravity (cap 24), `reflectsProjectiles = true` and
+        // `takenDamageMultiplier = 3` (justHit re-arms the 60-tick rest).
+        self.reflects_projectiles = false;
+        self.taken_damage_multiplier = 1.0;
+        const NUM40: f32 = 6.0;
+        const NUM41: f32 = 10.0;
+        const NUM42: f32 = 16.0;
+        let (w, h) = self.size();
+        let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
+        let (pcx, pcy) = player.center();
+        let params = crate::npc_ai::WalkerParams {
+            speed: 6.0,
+            jump: -6.0,
+            aggro_x: 0.0,
+            aggro_y: 0.0,
+        };
+        if self.ai[2] > 0.0 {
+            self.ai[2] -= 1.0;
+        }
+        if self.ai[2] == 0.0 {
+            let facing_target = (pcx < cx && self.facing < 0) || (pcx > cx && self.facing > 0);
+            if facing_target
+                && crate::projectile::can_hit(world, cx, cy, 1.0, 1.0, pcx, pcy, 1.0, 1.0)
+            {
+                self.ai[2] = -1.0;
+                self.net_update = true;
+                let cand = crate::npc_target::session_candidate_for(player, self.kind);
+                crate::npc_target::target_closest(self, world, &[cand], true, 3, 0);
+            }
+        } else if self.ai[2] < 0.0 && self.ai[2] > -NUM40 {
+            // `:57387-57392`: the 6-tick dash wind-up.
+            self.ai[2] -= 1.0;
+            self.vx *= 0.9;
+            crate::npc_ai::walker_integrate(self, world, params, GRAVITY, MAX_FALL);
+            return;
+        } else if self.ai[2] == -NUM40 {
+            // `:57393-57405`: the lunge — `DirectionTo(player.Top + (0, -30))
+            // * 16`, the NaN fallback `Normalize(spriteDirection, -1)`.
+            self.ai[2] -= 1.0;
+            let cand = crate::npc_target::session_candidate_for(player, self.kind);
+            crate::npc_target::target_closest(self, world, &[cand], true, 3, 0);
+            let (dx, dy) = (pcx - cx, (player.y - 30.0) - cy);
+            let len = (dx * dx + dy * dy).sqrt();
+            let (mut ux, mut uy) = if len > 0.0 && len.is_finite() {
+                (dx / len, dy / len)
+            } else {
+                (0.0, 0.0)
+            };
+            if ux == 0.0 && uy == 0.0 {
+                let (fx, fy) = (self.sprite_dir as f32, -1.0);
+                let fl = (fx * fx + fy * fy).sqrt();
+                ux = fx / fl;
+                uy = fy / fl;
+            }
+            self.vx = ux * NUM42;
+            self.vy = uy * NUM42;
+            self.net_update = true;
+            crate::npc_ai::walker_integrate(self, world, params, GRAVITY, MAX_FALL);
+            return;
+        } else if self.ai[2] < -NUM40 {
+            // `:57406-57428`: the dive — grounded ends the lunge (ai[2] = 60);
+            // past the 16-tick fall the 0.15 gravity (cap 24) and the
+            // reflect/damage-multiplier flags; justHit re-arms the rest.
+            self.ai[2] -= 1.0;
+            if self.vy == 0.0 {
+                self.ai[2] = 60.0;
+            } else if self.ai[2] < -(NUM40 + NUM41) {
+                self.vy += 0.15;
+                if self.vy > 24.0 {
+                    self.vy = 24.0;
+                }
+            }
+            self.reflects_projectiles = true;
+            self.taken_damage_multiplier = 3.0;
+            if self.just_hit {
+                self.ai[2] = 60.0;
+                self.net_update = true;
+            }
+            crate::npc_ai::walker_integrate(self, world, params, GRAVITY, MAX_FALL);
+            return;
+        }
         // S1-D-3p (walker migration): the shared selection at the C#
         // position (`NPC.cs:57369`); S1-D-3's 419 carrier row
         // (`NPC.cs:58220-58225`) rides the same ladder.
@@ -31264,12 +31432,7 @@ impl Npc {
             self,
             world,
             player,
-            crate::npc_ai::WalkerParams {
-                speed: 6.0,
-                jump: -6.0,
-                aggro_x: 0.0,
-                aggro_y: 0.0,
-            },
+            params,
             GRAVITY,
             MAX_FALL,
         );
@@ -31653,16 +31816,41 @@ impl Npc {
             if self.ai[1] * 2.0 >= 60.0 {
                 // `:59204-59202`'s fire: the 581 at 60 (the classic
                 // constant of `GetAttackDamage_ForProjectiles(60, 45)`).
-                // `:59374-59377` — the 426 jitter is the INTEGER
-                // `Next(-30, 31) * 0.3` on each axis (not a float direction).
-                let mut ax = dx + rng.next_range(-30, 31) as f32 * 0.3;
-                let mut ay = dy + rng.next_range(-30, 31) as f32 * 0.3;
+                // `:59995-60035` — the 426 chaser origin is
+                // `Center + (spriteDirection * 2, -12)`, num165 = 7, the
+                // `|dx| * 0.1` lift on Y, then the `:60065-60069` jitter pair
+                // `Next(-30, 31) * 0.3`.
+                let chaser_x = cx + self.sprite_dir as f32 * 2.0;
+                let chaser_y = cy - 12.0;
+                let aim_dx = pcx - chaser_x;
+                let mut ax = aim_dx + rng.next_range(-30, 31) as f32 * 0.3;
+                let mut ay =
+                    pcy - chaser_y - aim_dx.abs() * 0.1 + rng.next_range(-30, 31) as f32 * 0.3;
                 let len = (ax * ax + ay * ay).sqrt().max(0.001);
                 ax = ax / len * 7.0;
                 ay = ay / len * 7.0;
-                // `:59304-59308`'s muzzle: `spriteDirection * 2, -12`.
-                let (mx, my) = (cx + self.sprite_dir as f32 * 2.0, cy - 12.0);
-                self.wants_hostile_shot.push((581u16, mx, my, ax, ay, 60));
+                // `:60218-60233` — 426 draws `NextVector2FromRectangle(player.Hitbox)`
+                // (two NextFloat over the truncated top-left) and feeds the
+                // `GetChaseResults` / `FactorAcceleration(..., (0, 0.1), 15)`
+                // interception aim.
+                let hx = (player.x as i32) as f32 + rng.next_float() * player.width;
+                let hy = (player.y as i32) as f32 + rng.next_float() * player.height;
+                if let Some(chase) = crate::projectile::get_chase_results(
+                    Vec2::new(chaser_x, chaser_y),
+                    7.0,
+                    Vec2::new(hx, hy),
+                    Vec2::new(player.vx, player.vy),
+                ) {
+                    let num = (chase.interception_time - 15.0).max(0.0);
+                    let time = chase.interception_time.max(f32::EPSILON);
+                    let factor = num * num / 2.0 / time;
+                    ax = chase.chaser_velocity.x;
+                    ay = chase.chaser_velocity.y - 0.1 * factor;
+                }
+                // `:60234-60235` — `chaserPosition2 += (num166, num168)` and the
+                // shot spawns from the advanced chaser position.
+                let (sx, sy) = (chaser_x + ax, chaser_y + ay);
+                self.wants_hostile_shot.push((581u16, sx, sy, ax, ay, 60));
                 let _ = octant;
                 self.ai[2] = 0.0;
             }
@@ -31748,30 +31936,72 @@ impl Npc {
                 return;
             }
         }
-        // `:58624-58628`'s landing arm.
+        // `NPC.cs:58014-58051` — the AI_003_Fighters head + target
+        // (`fighter_head_direction_y`, `TargetClosest()` at the chase gate;
+        // 427 is in the always-chase switch `:60304-60327`), then the
+        // `:58881-58938` 6 / 0.2 / 0.8 walker velocity row (the
+        // `npc_ai3_speeds` ladder).
+        crate::npc_ai_fighter_scan::fighter_head_direction_y(self, player.y + player.height);
+        let cand = crate::npc_target::session_candidate_for(player, self.kind);
+        crate::npc_target::target_closest(self, world, &[cand], true, 3, 0);
+        self.sprite_dir = self.facing;
+        if self.direction_y > 0 && pcy <= self.y + h {
+            self.direction_y = -1;
+        }
+        let params = crate::npc_ai::WalkerParams {
+            speed: 6.0,
+            jump: -6.0,
+            aggro_x: 0.0,
+            aggro_y: 0.0,
+        };
+        if crate::npc_ai::run_ai3_ladder(self, world, pcx, pcy, GRAVITY, player.dead).is_none() {
+            self.vx = self.facing as f32 * params.speed;
+        }
+        // `NPC.cs:59306-59395` — the 427 block: the ground/air rotation, the
+        // dive homing behind `CanHit(Center, 0, 0, player.Center, 0, 0)` with
+        // the 0.98 damping + 0.015/0.15 accel (X clamped ±6), the same-type
+        // separation (`:59366-59387`, needs the sibling pool — deferred), and
+        // the leap (`position.Y > player.Center.Y + 100` + the body `CanHit`).
         if self.vy == 0.0 {
             self.ai[2] = 0.0;
             self.rotation = 0.0;
-        } else if self.ai[2] == 1.0 {
-            // The dive homing (`:58639-58681`'s pairs).
+        } else {
             self.rotation = self.vx * 0.1;
-            let (hx, hy) = (pcx - cx, pcy - cy);
-            if hx < -20.0 && self.vx > -6.0 {
-                self.vx = (self.vx - 0.015).max(-6.0);
-            } else if hx > 20.0 && self.vx < 6.0 {
-                self.vx = (self.vx + 0.015).min(6.0);
-            }
-            if hy < -20.0 && self.vy > -6.0 {
-                self.vy = (self.vy - 0.15).max(-6.0);
-            } else if hy > 20.0 && self.vy < 6.0 {
-                self.vy = (self.vy + 0.15).min(6.0);
-            }
         }
-        // `:58705-58709`'s leap arm.
-        // `:58705`: `CanHit(base.position, base.width, base.height,
-        // player.position, player.width, player.height)`.
-        if self.vy == 0.0
-            && pcy + 100.0 < self.y
+        if self.vy != 0.0 && self.ai[2] == 1.0 {
+            let cand = crate::npc_target::session_candidate_for(player, self.kind);
+            crate::npc_target::target_closest(self, world, &[cand], true, 3, 0);
+            self.sprite_dir = -self.facing;
+            if crate::projectile::can_hit(world, cx, cy, 0.0, 0.0, pcx, pcy, 0.0, 0.0) {
+                let (hx, hy) = (pcx - cx, pcy - cy);
+                if hx < 0.0 && self.vx > 0.0 {
+                    self.vx *= 0.98;
+                } else if hx > 0.0 && self.vx < 0.0 {
+                    self.vx *= 0.98;
+                }
+                if hx < -20.0 && self.vx > -6.0 {
+                    self.vx -= 0.015;
+                } else if hx > 20.0 && self.vx < 6.0 {
+                    self.vx += 0.015;
+                }
+                if self.vx > 6.0 {
+                    self.vx = 6.0;
+                }
+                if self.vx < -6.0 {
+                    self.vx = -6.0;
+                }
+                if hy < -20.0 && self.vy > 0.0 {
+                    self.vy *= 0.98;
+                } else if hy > 20.0 && self.vy < 0.0 {
+                    self.vy *= 0.98;
+                }
+                if hy < -20.0 && self.vy > -6.0 {
+                    self.vy -= 0.15;
+                } else if hy > 20.0 && self.vy < 6.0 {
+                    self.vy += 0.15;
+                }
+            }
+        } else if pcy + 100.0 < self.y
             && crate::projectile::can_hit(
                 world,
                 self.x,
@@ -31784,16 +32014,14 @@ impl Npc {
                 player.height,
             )
         {
+            // `:59389-59394` — the leap arm.
             self.vy = -5.0;
             self.ai[2] = 1.0;
         }
-        // `:58684-58700`'s separation from the player.
-        if (pcx - cx).abs() + (pcy - cy).abs() < w {
-            self.vx -= (pcx - cx).signum() * 0.05;
-            self.vy -= (pcy - cy).signum() * 0.05;
-        }
-        self.x += self.vx;
-        self.y += self.vy;
+        // `NPC.UpdateNPC`'s tail (`NPC.cs:91704-91731`): the 0.3 depth gravity
+        // (with the 427 `vy > 4` dive clamp in `apply_depth_gravity`) and the
+        // tile-collision integration (`UpdateCollision`).
+        crate::npc_ai::walker_integrate(self, world, params, GRAVITY, MAX_FALL);
     }
 
     /// `AI_003_Fighters`' VortexHeadcrab arm (`NPC.cs:58832-58841`'s
@@ -62367,5 +62595,466 @@ mod f445_tests {
         g.facing = 1;
         g.update_vortex_rifleman(&w, &player, &mut rng);
         assert_eq!(g.sprite_dir, g.facing, "grounded sprite rides facing");
+    }
+}
+
+#[cfg(test)]
+mod f041_tests {
+    use super::*;
+    use tr_core::world::World;
+
+    fn air_world() -> World {
+        let mut w = World::new("t".into(), 300, 200);
+        w.compute_column_surface();
+        w.compute_chunks();
+        w
+    }
+
+    fn ground_world() -> World {
+        let mut w = World::new("t".into(), 300, 200);
+        for x in 0..300i32 {
+            for y in 120..200i32 {
+                let i = w.index(x, y);
+                w.tiles[i].kind = 1;
+                w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        w.compute_column_surface();
+        w.compute_chunks();
+        w
+    }
+
+    fn player_centered(w: &World, cx: f32, cy: f32) -> Player {
+        let mut p = Player::spawn(w);
+        p.x = cx - p.width * 0.5;
+        p.y = cy - p.height * 0.5;
+        p
+    }
+
+    fn linked(kind: NpcKind, slot: usize) -> Npc {
+        let mut n = Npc::new(kind, 150.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        n.hp = n.max_hp;
+        n.slot = slot;
+        n.carrier_x = 150.0 * TILE_PX;
+        n.carrier_y = 100.0 * TILE_PX;
+        n.carrier_timer = 1.0;
+        n.moon_core_alive = true;
+        n
+    }
+
+    /// F041 c0928 — `NPC.cs:62890-62897`: at `ai[1] == num30` (20) the Betsy
+    /// phase-6 dive takes `if (velocity.Y > 0) velocity.Y /= 3; velocity.Y -= 3;`
+    /// after the `* 0.98` ride.
+    #[test]
+    fn f041_c0928_betsy_phase6_tick20_dive_kick() {
+        let w = air_world();
+        let p = player_centered(&w, 900.0, 600.0);
+        let mut n = Npc::new(NpcKind::DD2Betsy, 100.0, 100.0, 1, 0.0);
+        n.ai = [6.0, 20.0, 0.0, 0.0];
+        n.vx = 0.0;
+        n.vy = 10.0;
+        let mut rng = UnifiedRandom::new(1);
+        n.update_betsy(&w, &p, &mut rng);
+        assert_eq!(n.ai[1], 21.0, "ai[1] increments after the dive kick");
+        let want = (10.0f32 * 0.98) / 3.0 - 3.0;
+        assert!((n.vy - want).abs() < 1e-4, "vy = {want}, got {}", n.vy);
+        // A non-positive Y skips the divide and only takes the -3 kick.
+        let mut n2 = Npc::new(NpcKind::DD2Betsy, 100.0, 100.0, 1, 0.0);
+        n2.ai = [6.0, 20.0, 0.0, 0.0];
+        n2.vy = -2.0;
+        n2.update_betsy(&w, &p, &mut rng);
+        let want2 = -2.0f32 * 0.98 - 3.0;
+        assert!((n2.vy - want2).abs() < 1e-4, "vy = {want2}, got {}", n2.vy);
+    }
+
+    /// F041 c0929 — `NPC.cs:39862-39883`: the Stardust Jellyfish uses
+    /// `SimpleFlyMovement(desired, 0.15f)` (the per-axis double step), with the
+    /// desired velocity equal to the current velocity under 20 px.
+    #[test]
+    fn f041_c0929_stardust_jellyfish_uses_simple_fly_step() {
+        let w = air_world();
+        let (jw, jh) = NpcKind::StardustJellyfishBig.size();
+        let mut n = Npc::new(NpcKind::StardustJellyfishBig, 100.0, 100.0, 1, 0.0);
+        let (cx, cy) = (100.0 + jw * 0.5, 100.0 + jh * 0.5);
+        // Target point = player.Center - (0, 250): 100 px right of the centre.
+        let p = player_centered(&w, cx + 100.0, cy + 250.0);
+        n.vx = -1.0;
+        n.vy = 0.0;
+        let mut rng = UnifiedRandom::new(1);
+        n.update_stardust_jellyfish(&w, &p, &mut rng);
+        // desired = (5, 0); -1 -> -0.85 -> sign-cross double step -> -0.70.
+        assert!((n.vx - (-0.70)).abs() < 1e-4, "simple fly step: {}", n.vx);
+        assert_eq!(n.vy, 0.0);
+
+        // Under 20 px desired = velocity: SimpleFlyMovement leaves it untouched.
+        let mut m = Npc::new(NpcKind::StardustJellyfishBig, 100.0, 100.0, 1, 0.0);
+        // Desired vector (5, 0): d = 5 < 20 -> desired stays the velocity.
+        let p_near = player_centered(&w, cx + 5.0, cy + 250.0);
+        m.vx = 1.23;
+        m.vy = -0.5;
+        m.update_stardust_jellyfish(&w, &p_near, &mut rng);
+        assert_eq!(m.vx, 1.23, "d < 20 keeps the current velocity");
+        assert_eq!(m.vy, -0.5);
+    }
+
+    /// F041 c0930 — `NPC.cs:37442-37454`: the Star Cell 405 phase-2 charge
+    /// smooths at 6 px over 3 ticks and exits only when `len < 600` AND
+    /// `!Collision.SolidCollision(position, width, height)`.
+    #[test]
+    fn f041_c0930_star_cell_charge_smooths_and_checks_solids() {
+        let w = air_world();
+        let mut cell = Npc::new(NpcKind::StardustCellBig, 100.0, 100.0, 1, 0.0);
+        let (cw, ch) = cell.size();
+        let (cx, cy) = (100.0 + cw * 0.5, 100.0 + ch * 0.5);
+        let p = player_centered(&w, cx + 300.0, cy);
+        cell.ai[0] = 2.0;
+        cell.vx = 0.0;
+        cell.vy = 0.0;
+        cell.update_stardust_cell_big(&w, &p);
+        assert!((cell.vx - 2.0).abs() < 1e-4, "6/3 smoothing: {}", cell.vx);
+        assert_eq!(cell.ai[0], 0.0, "clear 300-px exit");
+
+        // Solid body: the same charge stays in phase 2.
+        let mut w2 = air_world();
+        let i = w2.index(6, 6);
+        w2.tiles[i].kind = 1;
+        w2.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut blocked = Npc::new(NpcKind::StardustCellBig, 100.0, 100.0, 1, 0.0);
+        blocked.ai[0] = 2.0;
+        blocked.vx = 0.0;
+        blocked.vy = 0.0;
+        blocked.update_stardust_cell_big(&w2, &p);
+        assert!((blocked.vx - 2.0).abs() < 1e-4, "still charges: {}", blocked.vx);
+        assert_eq!(blocked.ai[0], 2.0, "SolidCollision blocks the exit");
+    }
+
+    /// F041 c0935 — `NPC.cs:59272` + `Utils.cs:2123-2130`: the Storm Diver's
+    /// `ai[3]` adds `flag13.ToDirectionInt()` (+1 armed, -1 otherwise).
+    #[test]
+    fn f041_c0935_storm_diver_ai3_decays_when_not_armed() {
+        let w = air_world();
+        let (rw, rh) = NpcKind::VortexRifleman.size();
+        let mut n = Npc::new(NpcKind::VortexRifleman, 100.0, 100.0, 1, 0.0);
+        n.rifleman_rearmed = true;
+        n.ai = [0.0, 0.0, 0.0, 10.0];
+        let p_far = player_centered(&w, 100.0 + rw * 0.5 + 1200.0, 100.0 + rh * 0.5);
+        let mut rng = UnifiedRandom::new(1);
+        n.update_vortex_rifleman(&w, &p_far, &mut rng);
+        assert_eq!(n.ai[3], 9.0, "the unarmed gate decays ai[3] by 1");
+
+        // Floor at 0: the previous witness's blocked walk stays at 0.
+        let mut z = Npc::new(NpcKind::VortexRifleman, 100.0, 100.0, 1, 0.0);
+        z.rifleman_rearmed = true;
+        z.ai = [0.0, 0.0, 0.0, 0.0];
+        z.update_vortex_rifleman(&w, &p_far, &mut rng);
+        assert_eq!(z.ai[3], 0.0, "the clamp floor");
+
+        // Armed: within 800, |dy| <= |dx| and a clear line → +1.
+        let mut a = Npc::new(NpcKind::VortexRifleman, 100.0, 100.0, 1, 0.0);
+        a.rifleman_rearmed = true;
+        a.ai = [0.0, 0.0, 0.0, 10.0];
+        let p_near = player_centered(&w, 100.0 + rw * 0.5 + 100.0, 100.0 + rh * 0.5);
+        a.update_vortex_rifleman(&w, &p_near, &mut rng);
+        assert_eq!(a.ai[3], 11.0, "the armed gate advances ai[3] by 1");
+    }
+
+    /// F041 c0939 — `NPC.cs:42770`: the Moon Leech 456 carries `ai0 =
+    /// whoAmI + 1` (the head's host slot lookup) and `ai1 = player`.
+    #[test]
+    fn f041_c0939_moon_leech_456_carries_host_slot_plus_one() {
+        let w = air_world();
+        let p = player_centered(&w, 150.0 * TILE_PX, 118.0 * TILE_PX);
+        let mut head = linked(NpcKind::MoonLordHead, 4);
+        head.ai[1] = 209.0; // -> 210: attack 2 (elapsed 210), num 0
+        let mut rng = UnifiedRandom::new(7);
+        head.update_moon_lord_head(&w, &p, &mut rng);
+        assert!(head.wants_hostile_shot.is_empty(), "no plain-list 456");
+        let shot = head
+            .wants_hostile_shot_ai
+            .iter()
+            .find(|s| s.kind == 456)
+            .expect("the leech launches at num == 0");
+        assert_eq!(shot.damage, 0);
+        assert_eq!(shot.ai0, 5.0, "whoAmI + 1 = slot 4 + 1");
+        assert_eq!(shot.ai1, 0.0);
+        assert_eq!(shot.y, 100.0 * TILE_PX - 400.0 + 216.0);
+    }
+
+    /// F041 c0941 — `NPC.cs:43166`/`:43178-43186`/`:43201-43210`: the orbit
+    /// 454 carries `ai0 = 30`, `ai1 = whoAmI`; the 75th tick queues the owned
+    /// boost; the release window queues the `vector6` retarget and spawns NO
+    /// new 454.
+    #[test]
+    fn f041_c0941_true_eye_454_owner_payload_and_release_request() {
+        let w = air_world();
+        let p = player_centered(&w, 400.0, 400.0);
+        let mut rng = UnifiedRandom::new(7);
+        let mut eye = linked(NpcKind::MoonLordFreeEye, 7);
+        eye.ai[1] = 210.0; // -> 211: attack 2, num 15 (first orbit spoke tick)
+        eye.update_true_eye(&w, &p, &mut rng);
+        let shot = eye
+            .wants_hostile_shot_ai
+            .iter()
+            .find(|s| s.kind == 454)
+            .expect("the orbit spoke fires");
+        assert_eq!(shot.ai0, 30.0);
+        assert_eq!(shot.ai1, 7.0, "ai1 = whoAmI");
+        assert!(eye.wants_hostile_shot.is_empty(), "no plain-list 454");
+
+        // num == 75: the owned-454 boost request.
+        let mut boost = linked(NpcKind::MoonLordFreeEye, 7);
+        boost.ai[1] = 270.0; // -> 271: attack 2, num 75
+        let mut rng_b = UnifiedRandom::new(7);
+        boost.update_true_eye(&w, &p, &mut rng_b);
+        assert!(boost.wants_eye454_boost, "the owned-454 boost request");
+        assert!((boost.vy - (-7.0 * 0.96)).abs() < 1e-4, "vy *= 0.96: {}", boost.vy);
+
+        // num == 105: the release retarget request, no fresh 454 push.
+        let mut rel = linked(NpcKind::MoonLordFreeEye, 7);
+        rel.ai[1] = 300.0; // -> 301: attack 2, num 105
+        rel.ai[2] = 0.5;
+        let mut rng_r = UnifiedRandom::new(7);
+        rel.update_true_eye(&w, &p, &mut rng_r);
+        let ang = 0.5 - std::f32::consts::FRAC_PI_2;
+        let (ux, uy) = (ang.cos() * 12.0, ang.sin() * 12.0);
+        let (rx, ry) = rel.wants_eye454_release.expect("release request");
+        assert!((rx - ux).abs() < 1e-4 && (ry - uy).abs() < 1e-4);
+        assert!((rel.vx - ux * 2.0).abs() < 1e-4);
+        assert!((rel.vy - uy * 2.0).abs() < 1e-4);
+        assert!(rel.wants_hostile_shot.is_empty(), "no per-tick fresh 454");
+    }
+
+    /// F041 c0943 — `NPC.cs:43376`: the True Eye's 455 deathray carries
+    /// `ai1 = whoAmI` (the eye's NPC slot), not 0.
+    #[test]
+    fn f041_c0943_true_eye_455_carries_eye_slot() {
+        let w = air_world();
+        let p = player_centered(&w, 600.0, 600.0);
+        let mut eye = linked(NpcKind::MoonLordFreeEye, 5);
+        eye.ai[1] = 816.0; // -> 817: attack 4 (elapsed 637), num 180
+        let mut rng = UnifiedRandom::new(7);
+        eye.update_true_eye(&w, &p, &mut rng);
+        let shot = eye
+            .wants_hostile_shot_ai
+            .iter()
+            .find(|s| s.kind == 455)
+            .expect("the deathray fires at num == 180");
+        assert_eq!(shot.damage, 50);
+        assert_eq!(shot.ai1, 5.0, "ai1 = whoAmI");
+    }
+
+    /// F041 c0944 — `NPC.cs:60000-60092`/`:60279-60280`: the 409 Stardust
+    /// Spider spawns its 410 with the jittered `Next(-40, 41)`×2 aim
+    /// (`num165 = 4`) and `velocity = (num166, -6 + num168)`, through the
+    /// full `NewNPC` request (the old `wants_sphere` dropped the velocity).
+    #[test]
+    fn f041_c0944_spider_big_410_spawn_carries_aim_velocity() {
+        let w = air_world();
+        let mut n = Npc::new(NpcKind::StardustSpiderBig, 100.7, 100.0, 1, 0.0);
+        n.ai[1] = 31.0; // decrement -> 30: fire tick
+        n.ai[2] = 3.0;
+        let (sw, sh) = n.size();
+        let (cx, cy) = (n.x + sw * 0.5, n.y + sh * 0.5);
+        let p = player_centered(&w, cx + 100.0, cy);
+        let mut rng = UnifiedRandom::new(9);
+        let mut mirror = UnifiedRandom::new(9);
+        n.update_stardust_spider_big(&w, &p, &mut rng);
+        let j1 = mirror.next_range(-40, 41) as f32;
+        let j2 = mirror.next_range(-40, 41) as f32;
+        let mut ax = 100.0 + j1;
+        let mut ay = -100.0f32 * 0.1 + j2;
+        let len = (ax * ax + ay * ay).sqrt();
+        ax = ax / len * 4.0;
+        ay = ay / len * 4.0;
+        assert_eq!(rng, mirror, "two Next(-40, 41) draws on the fire tick");
+        assert!(n.wants_sphere.is_empty(), "the velocity-less slot is retired");
+        assert_eq!(n.wants_npc_spawn.len(), 1, "one 410 spawn request");
+        let req = n.wants_npc_spawn[0];
+        assert_eq!(req.kind, NpcKind::StardustSpiderSmall);
+        assert_eq!(req.x, (cx as i32) as f32, "NewNPC X truncation");
+        assert_eq!(req.y, (cy as i32) as f32, "NewNPC Y truncation");
+        assert!((req.vx - ax).abs() < 1e-4, "vx {}", req.vx);
+        assert!((req.vy - (-6.0 + ay)).abs() < 1e-4, "vy {}", req.vy);
+    }
+
+    /// F041 c0949 — `NPC.cs:57365-57430` + `:58898-58903`: the Solar Selenian
+    /// stance/charge/reflect machine, the live `takenDamageMultiplier = 3`
+    /// (consumed by the strike paths) and the 6/0.15/0.85 walker row.
+    #[test]
+    fn f041_c0949_solar_selenian_charge_reflect_and_multiplier() {
+        let w = air_world();
+        let mut n = Npc::new(NpcKind::SolarSelenian, 100.0, 100.0, 1, 0.0);
+        let (sw, sh) = n.size();
+        let (cx, cy) = (100.0 + sw * 0.5, 100.0 + sh * 0.5);
+        let p_right = player_centered(&w, cx + 100.0, cy);
+        n.facing = 1;
+        n.ai[2] = 0.0;
+        n.update_solar_selenian(&w, &p_right);
+        assert_eq!(n.ai[2], -1.0, "the facing CanHit stance triggers");
+        assert!(n.net_update, "the stance netUpdate");
+        assert!(!n.reflects_projectiles, "the stance resets the reflect flag");
+        assert_eq!(n.taken_damage_multiplier, 1.0);
+
+        // Wind-up: ai[2] -2 -> -3 and vx *= 0.9, no walker facing update.
+        n.x = 100.0;
+        n.y = 100.0;
+        n.ai[2] = -2.0;
+        n.vx = 10.0;
+        n.vy = 0.0;
+        n.update_solar_selenian(&w, &p_right);
+        assert_eq!(n.ai[2], -3.0);
+        assert!((n.vx - 9.0).abs() < 1e-4, "vx *= 0.9: {}", n.vx);
+
+        // Lunge at ai[2] == -6: DirectionTo(player.Top + (0, -30)) * 16.
+        let mut lunge = Npc::new(NpcKind::SolarSelenian, 100.0, 100.0, 1, 0.0);
+        let p_above = player_centered(&w, cx + 100.0, cy - 200.0);
+        let target_y = p_above.y - 30.0;
+        let (ddx, ddy) = ((cx + 100.0) - cx, target_y - cy);
+        let dl = (ddx * ddx + ddy * ddy).sqrt();
+        lunge.ai[2] = -6.0;
+        lunge.vx = 0.0;
+        lunge.vy = 0.0;
+        lunge.update_solar_selenian(&w, &p_above);
+        assert_eq!(lunge.ai[2], -7.0);
+        assert!((lunge.vx - ddx / dl * 16.0).abs() < 1e-3, "lunge vx {}", lunge.vx);
+        assert!(lunge.net_update, "lunge netUpdate");
+
+        // Dive: the 3x multiplier + reflectsProjectiles; justHit -> 60.
+        let mut dive = Npc::new(NpcKind::SolarSelenian, 100.0, 100.0, 1, 0.0);
+        dive.ai[2] = -10.0;
+        dive.vy = 10.0;
+        dive.vx = 0.0;
+        dive.update_solar_selenian(&w, &p_right);
+        assert_eq!(dive.ai[2], -11.0);
+        assert!(dive.reflects_projectiles, "the dive reflects projectiles");
+        assert_eq!(dive.taken_damage_multiplier, 3.0, "the dive 3x multiplier");
+        dive.ai[2] = -10.0;
+        dive.vy = 10.0;
+        dive.just_hit = true;
+        dive.update_solar_selenian(&w, &p_right);
+        assert_eq!(dive.ai[2], 60.0, "justHit re-arms the 60-tick rest");
+        // Next tick: the 60 rest decrements and resets both flags.
+        let mut rest = Npc::new(NpcKind::SolarSelenian, 100.0, 100.0, 1, 0.0);
+        rest.ai[2] = 60.0;
+        rest.facing = 1;
+        rest.update_solar_selenian(&w, &p_right);
+        assert_eq!(rest.ai[2], 59.0, "the rest counts down");
+        assert!(!rest.reflects_projectiles);
+        assert_eq!(rest.taken_damage_multiplier, 1.0);
+
+        // The live multiplier is what the strike paths apply.
+        let mut struck = Npc::new(NpcKind::SolarSelenian, 100.0, 100.0, 1, 0.0);
+        struck.hp = 1000;
+        struck.max_hp = 1000;
+        struck.taken_damage_multiplier = 3.0;
+        assert!(struck.hurt_from_projectile(10, 0.0, 0.0, false, false));
+        assert_eq!(struck.hp, 970, "3x live takenDamageMultiplier");
+    }
+
+    /// F041 c0958 — `NPC.cs:59995-60035`/`:60065-60069`/`:60218-60235`: the
+    /// VortexHunter aims from `Center + (spriteDirection*2, -12)` with the
+    /// `|dx|*0.1` lift, the jitter pair, the `Hitbox` rectangle point draw,
+    /// and spawns the 581 from `chaserPosition + velocity`.
+    #[test]
+    fn f041_c0958_vortex_hunter_aims_from_chaser_and_intercepts() {
+        let w = air_world();
+        let mut n = Npc::new(NpcKind::VortexHunter, 100.0, 100.0, 1, 0.0);
+        let (hw, hh) = n.size();
+        let (cx, cy) = (100.0 + hw * 0.5, 100.0 + hh * 0.5);
+        n.sprite_dir = 1;
+        n.ai[1] = 60.0; // decrement -> 59: the 426 fire tick
+        n.ai[2] = 3.0;
+        let p = player_centered(&w, cx + 200.0, cy - 20.0);
+        let seed = 11;
+        let mut rng = UnifiedRandom::new(seed);
+        n.update_vortex_hunter(&w, &p, &mut rng);
+
+        let mut mirror = UnifiedRandom::new(seed);
+        let chaser_x = cx + 2.0;
+        let chaser_y = cy - 12.0;
+        let aim_dx = (cx + 200.0) - chaser_x;
+        let mut ax = aim_dx + mirror.next_range(-30, 31) as f32 * 0.3;
+        let mut ay = (cy - 20.0) - chaser_y - aim_dx.abs() * 0.1
+            + mirror.next_range(-30, 31) as f32 * 0.3;
+        let len = (ax * ax + ay * ay).sqrt();
+        ax = ax / len * 7.0;
+        ay = ay / len * 7.0;
+        let hx = (p.x as i32) as f32 + mirror.next_float() * p.width;
+        let hy = (p.y as i32) as f32 + mirror.next_float() * p.height;
+        if let Some(chase) = crate::projectile::get_chase_results(
+            Vec2::new(chaser_x, chaser_y),
+            7.0,
+            Vec2::new(hx, hy),
+            Vec2::new(p.vx, p.vy),
+        ) {
+            let num = (chase.interception_time - 15.0).max(0.0);
+            let factor = num * num / 2.0 / chase.interception_time;
+            ax = chase.chaser_velocity.x;
+            ay = chase.chaser_velocity.y - 0.1 * factor;
+        }
+        assert_eq!(rng, mirror, "2 Next(-30, 31) + 2 NextFloat draws");
+        let shot = n.wants_hostile_shot.last().copied().expect("the 581");
+        assert_eq!(shot.0, 581);
+        assert_eq!(shot.5, 60);
+        assert!((shot.3 - ax).abs() < 1e-4, "vx {} vs {ax}", shot.3);
+        assert!((shot.4 - ay).abs() < 1e-4, "vy {} vs {ay}", shot.4);
+        assert!((shot.1 - (chaser_x + ax)).abs() < 1e-4, "spawn = chaser + velocity");
+        assert!((shot.2 - (chaser_y + ay)).abs() < 1e-4, "spawn = chaser + velocity");
+    }
+
+    /// F041 c0959 — `NPC.cs:57549-57561`/`:58881-58938`/`:59306-59395` +
+    /// `NPC.UpdateNPC`'s gravity/collision tail: the VortexAlien settles on the
+    /// 0.3 gravity floor (Center.Y = 1906 on the row-120 fixture), its 5x5
+    /// probe is then blocked by the inclusive solid row, and an airborne probe
+    /// still transforms; the dive gets the `sprite_dir = -direction` + 0.98
+    /// damping + CanHit gate.
+    #[test]
+    fn f041_c0959_vortex_alien_gravity_probe_and_dive_gate() {
+        let w = ground_world();
+        // The player sits near the ground (not above the fall): `CanHit`'s
+        // leap arm requires player.Center.Y + 100 < position.Y.
+        let p = player_centered(&w, 20.0 * TILE_PX, 118.0 * TILE_PX);
+        let mut n = Npc::new(NpcKind::VortexAlien, 150.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        n.hp = n.max_hp;
+        let mut rng = UnifiedRandom::new(7);
+        for _ in 0..120 {
+            n.update_vortex_alien(&w, &p, &mut rng);
+        }
+        let (_, h) = n.size();
+        assert!((n.y + h - 120.0 * TILE_PX).abs() < 0.01, "the gravity settles on row 120: {}", n.y + h);
+        assert!((n.center().1 - 1906.0).abs() < 0.01, "Center.Y = 1906, got {}", n.center().1);
+
+        // Grounded 5x5 probe: rows 116..120 include the solid row 120 → boxed.
+        n.local_ai[0] = 1199.0;
+        n.vx = 0.0;
+        let before = rng.clone();
+        n.update_vortex_alien(&w, &p, &mut rng);
+        assert_eq!(n.kind, NpcKind::VortexAlien, "the grounded probe blocks");
+        assert_eq!(rng, before, "a blocked probe draws nothing");
+
+        // Airborne probe: the same 1200 tick flips to the hunter.
+        let mut air = Npc::new(NpcKind::VortexAlien, 150.0 * TILE_PX, 10.0 * TILE_PX, 1, 0.0);
+        air.hp = air.max_hp;
+        air.local_ai[0] = 1199.0;
+        let mut rng_a = UnifiedRandom::new(8);
+        air.update_vortex_alien(&w, &p, &mut rng_a);
+        assert_eq!(air.kind, NpcKind::VortexHunter, "the air probe flips");
+
+        // Dive: sprite_dir = -direction, the 0.98 damping, CanHit gate.
+        let mut d = Npc::new(NpcKind::VortexAlien, 100.0, 100.0, 1, 0.0);
+        d.hp = d.max_hp;
+        d.ai[2] = 1.0;
+        d.vx = -1.0;
+        d.vy = -5.0;
+        d.facing = 1;
+        let p_r = player_centered(&w, 400.0, 100.0);
+        // Lift the alien clear of the ground rows so CanHit is a clear line.
+        d.y = 40.0;
+        let mut rng_d = UnifiedRandom::new(9);
+        d.update_vortex_alien(&w, &p_r, &mut rng_d);
+        assert_eq!(d.facing, 1, "target to the right");
+        assert_eq!(d.sprite_dir, -1, "spriteDirection = -direction");
+        // ladder: -1 + 0.2 = -0.8; damping: *0.98 = -0.784; accel: +0.015 = -0.769.
+        assert!((d.vx - (-0.769)).abs() < 1e-3, "damped dive vx: {}", d.vx);
     }
 }
