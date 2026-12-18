@@ -226,10 +226,10 @@ fn projectile_cs_has_no_engine_direct_light_writes() {
     // flood half, the laser/held-item CastLightOpen trails). Their counts
     // are frozen so a decomp refresh cannot silently grow the skip lane.
     for (token, count) in [
-        ("FloodFillTile", 2),       // :16654 (the 870 spread) + :70535 (helper)
+        ("FloodFillTile", 2),       // :16679 (the 870 spread) + :71634 (helper)
         ("PlotTileLine", 44),       // the CutTiles/CastLight* trail family
         ("CastLight", 40),          // 31 CastLightOpen + 9 CastLight delegate refs
-        ("SpreadLight", 1),         // :16654 SpreadLightOpen_StopForSolids
+        ("SpreadLight", 1),         // :16679 SpreadLightOpen_StopForSolids
     ] {
         assert_eq!(
             text.matches(token).count(),

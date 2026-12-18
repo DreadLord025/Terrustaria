@@ -14,7 +14,9 @@
 //!   left channel in the high nibble and the right in the low nibble; for mono
 //!   the high then low nibble are two consecutive samples.
 //! * `sample = (sample1*coeff1 + sample2*coeff2) >> 8 + nibble*delta`, then
-//!   `delta = max(16, delta*AdaptationTable[nibble]/256)`.
+//!   `delta = max(16, delta*AdaptationTable[nibble]/256)`; `delta` is the
+//!   reference decoder's 32-bit `idelta` state (never narrowed to i16
+//!   before the clamp).
 
 pub struct AdpcmBlockInfo {
     /// Bytes per block.
@@ -59,7 +61,7 @@ fn decode_mono(data: &[u8], block: usize, out: &mut Vec<i16>) -> Result<(), Adpc
         if predictor > 6 {
             return Err(AdpcmError::BadPredictor(data[p]));
         }
-        let mut delta = i16::from_le_bytes([data[p + 1], data[p + 2]]);
+        let mut delta = i32::from(i16::from_le_bytes([data[p + 1], data[p + 2]]));
         let mut s1 = i16::from_le_bytes([data[p + 3], data[p + 4]]);
         let mut s2 = i16::from_le_bytes([data[p + 5], data[p + 6]]);
         p += 7;
@@ -97,8 +99,8 @@ fn decode_stereo(data: &[u8], block: usize, out: &mut Vec<i16>) -> Result<(), Ad
         if r_pred > 6 {
             return Err(AdpcmError::BadPredictor(data[p + 1]));
         }
-        let mut l_delta = i16::from_le_bytes([data[p + 2], data[p + 3]]);
-        let mut r_delta = i16::from_le_bytes([data[p + 4], data[p + 5]]);
+        let mut l_delta = i32::from(i16::from_le_bytes([data[p + 2], data[p + 3]]));
+        let mut r_delta = i32::from(i16::from_le_bytes([data[p + 4], data[p + 5]]));
         let mut l_s1 = i16::from_le_bytes([data[p + 6], data[p + 7]]);
         let mut r_s1 = i16::from_le_bytes([data[p + 8], data[p + 9]]);
         let mut l_s2 = i16::from_le_bytes([data[p + 10], data[p + 11]]);
@@ -163,7 +165,8 @@ const COEFF2: [i32; 7] = [0, -256, 0, 64, 0, -208, -232];
 
 /// `adpcm_ms_expand_nibble`: predict the next sample from the two previous ones,
 /// add the signed 4-bit nibble scaled by the current delta, and clamp to i16.
-fn calc_single(nibble: u8, predictor: usize, s1: i16, s2: i16, delta: i16) -> i16 {
+/// `delta` is the reference decoder's 32-bit `idelta` state ([`update_delta`]).
+fn calc_single(nibble: u8, predictor: usize, s1: i16, s2: i16, delta: i32) -> i16 {
     let signed = if nibble & 0x08 != 0 {
         i32::from(nibble) - 0x10
     } else {
@@ -172,7 +175,7 @@ fn calc_single(nibble: u8, predictor: usize, s1: i16, s2: i16, delta: i16) -> i1
     // Arithmetic shift, like `msadpcm_decode_block`: `/ 256` would round toward
     // zero and differ from the reference decoder by 1 LSB on negative predictions.
     let sample = ((i32::from(s1) * COEFF1[predictor] + i32::from(s2) * COEFF2[predictor]) >> 8)
-        + signed * i32::from(delta);
+        .wrapping_add(signed.wrapping_mul(delta));
     clamp_i16(sample)
 }
 
@@ -186,12 +189,17 @@ fn clamp_i16(v: i32) -> i16 {
     }
 }
 
-fn update_delta(nibble: u8, delta: i16) -> i16 {
+fn update_delta(nibble: u8, delta: i32) -> i32 {
     let idx = nibble as usize;
     if idx > 15 {
         return delta;
     }
-    let new_delta = (delta as i32 * ADAPTATION_TABLE[idx] / 256) as i16;
+    // Keep the state 32-bit like the reference decoder (C `int idelta`):
+    // narrowing to i16 before the clamp wrapped a growing delta negative
+    // (seven nibble-7/8 steps take 16 -> 34992 > i16::MAX, which then
+    // clamped back to 16). wrapping_mul matches 32-bit two's-complement
+    // arithmetic instead of panicking on extreme streams.
+    let new_delta = delta.wrapping_mul(ADAPTATION_TABLE[idx]) / 256;
     if new_delta < 16 { 16 } else { new_delta }
 }
 
@@ -234,6 +242,22 @@ mod tests {
         block[10..12].copy_from_slice(&s2.0.to_le_bytes());
         block[12..14].copy_from_slice(&s2.1.to_le_bytes());
         block
+    }
+
+    /// The decoder state is 32-bit: seven consecutive nibble-8 steps grow
+    /// `delta` from 16 to 34992 (> i16::MAX). Narrowing to i16 before the
+    /// clamp wrapped it negative and reset it to 16 instead.
+    #[test]
+    fn delta_adaptation_keeps_32_bit_state_past_i16_max() {
+        let mut delta = 16i32;
+        for _ in 0..6 {
+            delta = update_delta(8, delta);
+        }
+        assert_eq!(delta, 11664);
+        delta = update_delta(8, delta);
+        assert_eq!(delta, 34992);
+        // calc_single consumes the 32-bit delta: nibble 1 (1000 + 34992).
+        assert_eq!(calc_single(1, 0, 1000, 0, delta), i16::MAX);
     }
 
     /// With predictor 0 and zero nibbles every decoded sample repeats `sample1`.

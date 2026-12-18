@@ -2,9 +2,13 @@
 //! wave 4, code-only - WRITTEN NOT RUN, no compiler invoked).
 //!
 //! Batch 1 = the FIRST FOUR of Main.cs's five `Lighting.AddLight` sites
-//! (`:29016/:29020/:29024/:29028`), the type-332 Christmas-hook chain's
-//! four rotating colour rows inside `DrawProj` (`Main.cs:28991-29045`).
-//! Site 5 (`:29186`, the 488 Illuminant hook) is batch 2 (W4-g19).
+//! (`:29754/:29758/:29762/:29766`), the type-332 Christmas-hook chain's
+//! four rotating colour rows inside `DrawProj`'s 332 arm
+//! (`Main.cs:29729-29784`).
+//! Site 5 (`:29927`, the 488 Illuminant hook) is batch 2 (W4-g19).
+//! All five funnel through the `Lighting.AddLight` overloads at
+//! `Lighting.cs:144-147` / `:161-167` (the `(int)(position / 16f)`
+//! quotient anchor and the pause/netMode gate).
 //!
 //! The PORT of all five sites is W4-e8's in-flight
 //! `crates/tr-app/src/tile_lights.rs::christmas_hook_chain_lights`
@@ -34,54 +38,55 @@
 //! reference, not the port.
 //!
 //! RNG: the 332 light walk draws NOTHING (the two `EntitySpriteDraw`
-//! calls at `:29037-29038` are draw-only and dropped) - stream-neutral
+//! calls at `:29776-29777` are draw-only and dropped) - stream-neutral
 //! by construction.
 
 use glam::Vec2;
 
-/// The verbatim f32 reference mirror of `Main.cs:28993-29044`'s light half
+/// The verbatim f32 reference mirror of `Main.cs:29731-29783`'s light half
 /// (demoted: a reference only, NOT a witness of the production port - see
 /// the module header, AUDIT 3 c2942).
-/// `center` = the hook's `proj.Center` (`:28994`'s
+/// `center` = the hook's `proj.Center` (`:29732`'s
 /// `position + width*0.5f` - `Entity.cs:50-54`'s `/2f` is the same
 /// IEEE product), `mounted_center` = `player.MountedCenter`
-/// (`Main.cs:27936`). The rotation (`:28997`) and the two chain sprite
-/// draws (`:29037-29038`) are draw-only - dropped, the light half kept.
+/// (`Main.cs:28645`). The rotation (`:29735`) and the two chain sprite
+/// draws (`:29776-29777`) are draw-only - dropped, the light half kept.
 fn christmas_hook_reference_mirror(center: Vec2, mounted_center: Vec2) -> Vec<(i32, i32, [f32; 3])> {
-    let mut vector19 = center; // `:28994`
-    let mut num113 = mounted_center.x - vector19.x; // `:28995`
-    let mut num114 = mounted_center.y - vector19.y; // `:28996`
-    let mut num112 = 0i32; // `:28993`
+    let mut vector19 = center; // `:29732`
+    let mut num113 = mounted_center.x - vector19.x; // `:29733`
+    let mut num114 = mounted_center.y - vector19.y; // `:29734`
+    let mut num112 = 0i32; // `:29731`
     let mut out = Vec::new();
     loop {
-        // `:29001` - `(float)Math.Sqrt(num113*num113 + num114*num114)`.
+        // `:29739` - `(float)Math.Sqrt(num113*num113 + num114*num114)`.
         let mut num115 = (num113 * num113 + num114 * num114).sqrt();
         if num115 < 30.0 {
-            break; // `:29002-29006` - `flag21 = false; continue`
+            break; // `:29740-29744` - `flag21 = false; continue`
         }
         if num115.is_nan() {
-            break; // `:29007-29011`
+            break; // `:29745-29749`
         }
-        // `:29012-29013` - `(int)vector19.X / 16`: truncate the
-        // coordinate FIRST, then integer-divide (NOT the Vector2
-        // overload's quotient form, NOT `>> 4`).
+        // `:29750-29751` - `(int)vector19.X / 16`: truncate the
+        // coordinate FIRST, then integer-divide. This equals the Vector2
+        // overload's quotient form `(int)(v / 16f)` (both truncate toward
+        // zero); only `(int)v >> 4` (`Utils.ToTileCoordinates`) floors.
         let i2 = vector19.x as i32 / 16;
         let j2 = vector19.y as i32 / 16;
-        // `:29014-29029` - four SEPARATE `if`s (not else-if), source
+        // `:29752-29767` - four SEPARATE `if`s (not else-if), source
         // order; the colour literals are the C#'s verbatim.
         if num112 == 0 {
-            out.push((i2, j2, [0.0, 0.2, 0.2])); // `:29016`
+            out.push((i2, j2, [0.0, 0.2, 0.2])); // `:29754`
         }
         if num112 == 1 {
-            out.push((i2, j2, [0.1, 0.2, 0.0])); // `:29020`
+            out.push((i2, j2, [0.1, 0.2, 0.0])); // `:29758`
         }
         if num112 == 2 {
-            out.push((i2, j2, [0.2, 0.1, 0.0])); // `:29024`
+            out.push((i2, j2, [0.2, 0.1, 0.0])); // `:29762`
         }
         if num112 == 3 {
-            out.push((i2, j2, [0.2, 0.0, 0.2])); // `:29028`
+            out.push((i2, j2, [0.2, 0.0, 0.2])); // `:29766`
         }
-        // `:29030-29036` - the 16 px step toward the mount, re-aim.
+        // `:29768-29774` - the 16 px step toward the mount, re-aim.
         num115 = 16.0 / num115;
         num113 *= num115;
         num114 *= num115;
@@ -89,7 +94,7 @@ fn christmas_hook_reference_mirror(center: Vec2, mounted_center: Vec2) -> Vec<(i
         vector19.y += num114;
         num113 = mounted_center.x - vector19.x;
         num114 = mounted_center.y - vector19.y;
-        // `:29039-29043` - the colour index wraps after 3.
+        // `:29778-29782` - the colour index wraps after 3.
         num112 += 1;
         if num112 > 3 {
             num112 = 0;
@@ -120,7 +125,7 @@ const ORACLE_FIXTURES: &[(Vec2, Vec2, &[(i32, i32, [f32; 3])])] = &[
             (10, 18, [0.0, 0.2, 0.2]),
         ],
     ),
-    // B: a hook closer than 30 px never lights (`:29002` exit first).
+    // B: a hook closer than 30 px never lights (`:29740` exit first).
     (Vec2::new(160.0, 300.0), Vec2::new(160.0, 320.0), &[]),
     // C: 150 px - 8 links (the 9th gate reads 22 < 30 after the step).
     (
@@ -139,7 +144,7 @@ const ORACLE_FIXTURES: &[(Vec2, Vec2, &[(i32, i32, [f32; 3])])] = &[
     ),
     // D: negative x - the truncate-first anchor reads -165 -> -10
     // (NOT -11: `>> 4` would floor; the quotient overload agrees here
-    // but the SOURCE form is `(int)v / 16`, pinned by g19's :29012).
+    // but the SOURCE form is `(int)v / 16`, pinned by g19's :29750).
     (
         Vec2::new(-165.0, 0.0),
         Vec2::new(-165.0, 160.0),
@@ -197,14 +202,14 @@ fn w4_g18_the_diagonal_walk_pins_the_f32_boundary_links() {
 
 #[test]
 fn w4_g18_the_nan_hook_stays_dark() {
-    // `:29007-29011` - a NaN distance exits before any light.
+    // `:29745-29749` - a NaN distance exits before any light.
     let got = christmas_hook_reference_mirror(Vec2::new(f32::NAN, f32::NAN), Vec2::new(160.0, 320.0));
     assert!(got.is_empty());
 }
 
 #[test]
 fn w4_g18_the_four_colour_literals_are_the_csharp_verbatim() {
-    // The rows as written at Main.cs:29016/29020/29024/29028 - the
+    // The rows as written at Main.cs:29754/29758/29762/29766 - the
     // exact float literals, no scaling, no torch-id indirection.
     let got = christmas_hook_reference_mirror(Vec2::new(160.0, 160.0), Vec2::new(160.0, 320.0));
     assert_eq!(got[0].2, [0.0, 0.2, 0.2]); // `0f, 0.2f, 0.2f`
@@ -216,7 +221,7 @@ fn w4_g18_the_four_colour_literals_are_the_csharp_verbatim() {
 #[test]
 fn w4_g18_the_light_rides_the_pre_step_position() {
     // The FIRST light is at the hook centre itself (tile 10,10 for
-    // (160,160)) - the anchor (:29012) precedes the step (:29030) in
+    // (160,160)) - the anchor (:29750) precedes the step (:29768) in
     // source order; a post-step port would start at tile (10,11).
     let got = christmas_hook_reference_mirror(Vec2::new(160.0, 160.0), Vec2::new(160.0, 320.0));
     assert_eq!(got[0], (10, 10, [0.0, 0.2, 0.2]));

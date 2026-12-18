@@ -5,10 +5,14 @@
 //! `DrawProj`'s grapple-chain draws:
 //! * `:29754/29758/29762/29766` — the type-332 Christmas-hook chain's four
 //!   rotating colour rows (`num111` 0..3, wrap at `:29779-29782`), anchored
-//!   `(int)vector19.X / 16` — truncate the coordinate FIRST (`:29750-29751`).
+//!   `(int)vector19.X / 16` — truncate the coordinate toward zero, then
+//!   divide (`:29750-29751`). Like `(int)(v / 16f)` this truncates toward
+//!   zero; only `(int)v >> 4` (`Utils.ToTileCoordinates`) floors.
 //! * `:29927` — the type-488 Illuminant-hook chain's per-stepped-link light,
 //!   via the `AddLight(Vector2, …)` overload's QUOTIENT anchor
-//!   `(int)(position.X / 16f)` (`Lighting.cs:144-147`).
+//!   `(int)(position.X / 16f)` (`Lighting.cs:144-147`), which agrees with
+//!   the truncate-then-divide form for every value (both truncate toward
+//!   zero; only `(int)v >> 4` floors below zero).
 //!
 //! All five are ported by W4-e8's `tile_lights.rs`
 //! (`christmas_hook_chain_lights` / `illuminant_hook_chain_lights`); the
@@ -115,7 +119,9 @@ fn the_christmas_hook_arm_structure_is_pinned() {
     assert_eq!(line_at(&lines, 29729), "else if (proj.type == 332)");
     assert_eq!(line_at(&lines, 29740), "if (num114 < 30f)");
     assert_eq!(line_at(&lines, 29745), "if (float.IsNaN(num114))");
-    // Truncate-then-divide anchor — NOT the quotient form (differs < 0).
+    // Truncate-then-divide anchor: equals the quotient form `(int)(v / 16f)`
+    // for every value (both truncate toward zero, e.g. -20 -> -1 and
+    // -16.5 -> -1); only `(int)v >> 4` (`Utils.ToTileCoordinates`) floors.
     assert_eq!(line_at(&lines, 29750), "int i2 = (int)vector19.X / 16;");
     assert_eq!(line_at(&lines, 29751), "int j2 = (int)vector19.Y / 16;");
     assert_eq!(line_at(&lines, 29768), "num114 = 16f / num114;");
@@ -168,8 +174,10 @@ fn the_lighting_cs_funnel_and_gate_are_pinned() {
         line_at(&lines, 146),
         "AddLight((int)(position.X / 16f), (int)(position.Y / 16f), r, g, b);"
     );
-    // The torch overload: truncate-then-divide `(int)v / 16` — the THIRD
-    // anchor shape, distinct from both above below zero.
+    // The torch overload: truncate-then-divide `(int)v / 16`. Despite the
+    // different spelling it agrees with the quotient form above for every
+    // value (both truncate toward zero); only `(int)v >> 4` floors below
+    // zero.
     assert_eq!(
         line_at(&lines, 158),
         "AddLight((int)position.X / 16, (int)position.Y / 16, R, G, B);"
@@ -183,5 +191,33 @@ fn the_lighting_cs_funnel_and_gate_are_pinned() {
     assert_eq!(
         line_at(&lines, 165),
         "_activeEngine.AddLight(i, j, new Vector3(r, g, b));"
+    );
+}
+
+#[test]
+fn the_two_truncating_anchor_forms_agree_below_zero() {
+    // C# float-to-int casts truncate toward zero, so `(int)(v / 16f)`
+    // (Lighting.cs:146) and `(int)v / 16` (Lighting.cs:158) give the same
+    // tile for every value, including negatives (-20 -> -1, -16.5 -> -1).
+    // Only `(int)v >> 4` (Utils.ToTileCoordinates) arithmetic-shifts the
+    // truncated int and floors negatives (-20 -> -2).
+    for &v in &[
+        -33.5f32, -33.0, -20.0, -16.5, -16.0, -15.999, -0.5, 0.0, 0.5, 15.999, 16.0, 20.0,
+        33.5,
+    ] {
+        let quotient = (v / 16.0) as i32;
+        let trunc_then_div = (v as i32) / 16;
+        assert_eq!(quotient, trunc_then_div, "v = {v}");
+    }
+    assert_eq!(((-20.0f32 / 16.0) as i32, (-20i32) / 16), (-1, -1));
+    assert_eq!((-20i32) >> 4, -2);
+    // -16.5 truncates to -16 first, so even the floor form agrees at -1.
+    assert_eq!(
+        (
+            (-16.5f32 / 16.0) as i32,
+            (-16.5f32 as i32) / 16,
+            (-16.5f32 as i32) >> 4
+        ),
+        (-1, -1, -1)
     );
 }
