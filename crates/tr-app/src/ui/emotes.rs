@@ -499,38 +499,44 @@ pub fn draw(
     r.pop_clip();
     // The scrollbar (`UIEmotesMenu.Recalculate`'s attach, `:285-303`):
     // `SetView(listInnerHeight, innerListHeight)` (`UIList.cs:130-136`),
-    // drawn at the live `_viewPosition`.
+    // drawn at the live `_viewPosition`. `UIEmotesMenu.cs:70-76` builds
+    // `new UIScrollbar()` — the default **Blue** theme (`Images/UI/Scrollbar`,
+    // `UIScrollbar.cs:56-66`), not the cyan `Scrollbar2`. The handle is
+    // `White * ((_isDragging || _isHoveringOverHandle) ? 1f : 0.85f)`
+    // (`UIScrollbar.cs:114-123`): hover is derived from the pointer here; the
+    // drag latch (`emote_scroll_drag`) and the sound-12 enter edge need the
+    // App-side state in `loop.rs` (outside this file).
     if attached {
         let sb = scrollbar_rect(&panel);
-        panel::draw_scrollbar(
+        let view = list[3];
+        let max_view = list_content_height(groups);
+        let (hovering, _) =
+            panel::scrollbar_hover_tick(sb, view, max_view, emotes.scroll, mouse, false);
+        panel::draw_scrollbar_themed(
             r,
             lookups,
             sb,
-            list[3],
-            list_content_height(groups),
+            view,
+            max_view,
             emotes.scroll,
             false,
+            lookups.ui_scrollbar_blue,
+            panel::scrollbar_handle_tint(false, hovering)[0],
         );
-    }
-    // The hovered emote's name (`EmoteButton.DrawSelf` `:70-74`):
-    // `"/" + Language.GetTextValue("EmojiName." + EmoteID.Search.GetName(id))`
-    // through `Main.MouseText`.
-    if let Some(id) = hovered {
-        if let Some((_, name)) = crate::emotes::EMOTE_NAMES.iter().find(|(i, _)| *i == id) {
-            let label = format!("/{}", crate::lang::text(&format!("EmojiName.{name}")));
-            super::tooltip::draw_mouse_text(r, lookups, mouse, &label, screen, pulse);
-        }
     }
     // The Back panel (`UIEmotesMenu.cs:78-87`): `UITextPanel<LocalizedText>(
     // Language.GetText("UI.Back"), 0.7f, large: true)` with
     // `Width(-10, 0.5)`, `Height(50, 0)`, `VAlign 1`, `HAlign 0.5` and
     // **`Top(-45)`** — the wheel's own -45, not the bestiary's -25. The label
     // goes through `lang::text` like the bestiary's and the achievements'
-    // panels do, never a literal.
+    // panels do, never a literal. `large: true` measures the DeathText font
+    // (`UITextPanel.cs:80-90`, `:126-133`) unscaled — the same measurement
+    // `text::large_text_width` gives the bestiary's Back (`bestiary.rs:1431`);
+    // `draw_text_panel` applies the 0.7 `text_scale` exactly once.
     let back = back_rect(&panel);
     let style = super::cards::fat_button_style();
     let label = crate::lang::text(BACK_KEY);
-    let text_w = text::hud_text_width(r, lookups, &label, style.text_scale);
+    let text_w = text::large_text_width(r, lookups, &label);
     super::uistate::draw_text_panel(
         r,
         lookups,
@@ -540,6 +546,17 @@ pub fn draw(
         text_w,
         back_hit(&panel, mouse),
     );
+    // The hovered emote's name (`EmoteButton.DrawSelf` `:70-74`):
+    // `"/" + Language.GetTextValue("EmojiName." + EmoteID.Search.GetName(id))`
+    // through `Main.instance.MouseText(...)`, which only queues the text:
+    // `Main.DrawPendingMouseText` (`Main.cs:46185-46198`) paints it AFTER the
+    // whole interface, so the port draws it last here (after the Back panel).
+    if let Some(id) = hovered {
+        if let Some((_, name)) = crate::emotes::EMOTE_NAMES.iter().find(|(i, _)| *i == id) {
+            let label = format!("/{}", crate::lang::text(&format!("EmojiName.{name}")));
+            super::tooltip::draw_mouse_text(r, lookups, mouse, &label, screen, pulse);
+        }
+    }
 }
 
 /// One `EmotesGroupListItem`: the header separator + localized title, then
