@@ -87,6 +87,122 @@ pub(crate) fn npc_buffs_of(npc: &crate::npc::Npc) -> Vec<(u16, u16)> {
         .collect()
 }
 
+/// `NetMessage.cs:1731-1744`'s host-name selection: `Dns.GetHostName()`
+/// (the catch arm yields `"localhost"`), and a `"localhost"` result is
+/// replaced by `Environment.MachineName`. The port has no DNS resolver; the
+/// machine name is the OS environment (`COMPUTERNAME` on Windows, `HOSTNAME`
+/// elsewhere, then `/etc/hostname`), with the C# catch literal as the last
+/// fallback (a18-129).
+fn server_host_name() -> String {
+    let var = |k: &str| std::env::var(k).ok().filter(|s| !s.is_empty());
+    var("COMPUTERNAME")
+        .or_else(|| var("HOSTNAME"))
+        .or_else(|| {
+            std::fs::read_to_string("/etc/hostname")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_else(|| "localhost".to_string())
+}
+
+/// The `SendSection` (`NetMessage.cs:2846-2871`) stream's disjoint field
+/// bundle. The `net_tick` approach stream runs inside `match &self.net` (the
+/// server borrow) and cannot take `&mut App`; this borrows exactly the fields
+/// the `SyncNPCsForSection` (`:2890-2904`) and
+/// `SyncChestContentsForSection` (`:2873-2888`) tails touch.
+struct SectionStream<'a> {
+    world: &'a World,
+    world_chests: &'a [crate::chest::WorldChest],
+    npcs: &'a mut Vec<crate::npc::Npc>,
+    next_npc_uid: &'a mut u32,
+    net_npc_gen: &'a mut std::collections::HashMap<u32, (u32, u32)>,
+    net_npc_last_info: &'a mut std::collections::HashMap<u32, net::NpcInfo>,
+    net_npc_uid_slot: &'a mut std::collections::HashMap<u32, u32>,
+    net_npc_states:
+        &'a mut std::collections::HashMap<u32, crate::app::net_npc_sync::NpcNetState>,
+}
+
+impl SectionStream<'_> {
+    /// `NetMessage.SendSection(whoAmi, sectionX, sectionY)`
+    /// (`NetMessage.cs:2846-2871`): the bounds + `!TileSections[sx, sy]` gate
+    /// (`:2854-2856`), latch the section, stream the `10 TileBlock`, then
+    /// `SyncNPCsForSection` (`:2890-2904`) and `SyncChestContentsForSection`
+    /// (`:2873-2888`). Shared by the `8 SpawnRequest` join stream, the `159
+    /// SectionRequest` answer, `CheckSection`'s teleport catch-up and the
+    /// 10 Hz approach stream (a18-131/a18-250).
+    fn send_section(&mut self, server: &net::Server, id: u32, sx: i32, sy: i32) {
+        let (gx, gy) = (
+            net::stream_sections_x(self.world.width),
+            net::stream_sections_y(self.world.height),
+        );
+        if sx < 0 || sy < 0 || sx >= gx || sy >= gy {
+            return; // the SendSection bounds gate (`:2854`)
+        }
+        server.ensure_sections(id, self.world.width, self.world.height);
+        if server.is_section_sent(id, sx, sy) {
+            return; // `!TileSections[sx, sy]` (`:2854-2856`)
+        }
+        server.mark_section_sent(id, sx, sy);
+        let block = App::tile_block_in(self.world, self.world_chests, sx, sy);
+        server.send(id, &S2c::TileBlock(Box::new(block)));
+        // `SyncNPCsForSection` (`NetMessage.cs:2890-2904`):
+        // `Main.npc[i].active && Main.npc[i].townNPC`, section from
+        // `(int)(position.X / 16f)` / `(int)(position.Y / 16f)` ->
+        // `GetSectionX(tile) = tile / 200`, `GetSectionY = tile / 150`
+        // (`Netplay.cs:1085-1093`), then `SendData(23, whoAmi, -1,
+        // null, i)`. Mirror the join burst's per-slot body and
+        // generation bookkeeping so the cadence does not re-send it.
+        {
+            let mut next = *self.next_npc_uid;
+            for n in self.npcs.iter_mut() {
+                if n.uid == 0 {
+                    n.uid = next;
+                    next += 1;
+                }
+            }
+            *self.next_npc_uid = next;
+        }
+        for (slot, npc) in self.npcs.iter().enumerate() {
+            if npc.hp <= 0 || !npc.kind.is_town_npc_flag() {
+                continue; // `active && townNPC`
+            }
+            let tx = (npc.x / TILE_PX) as i32;
+            let ty = (npc.y / TILE_PX) as i32;
+            if net::section_x(tx) != sx || net::section_y(ty) != sy {
+                continue;
+            }
+            let (spawn, generation) = match self.net_npc_gen.get(&(slot as u32)) {
+                Some((u, g)) if *u == npc.uid => (false, *g),
+                _ => {
+                    let g = self
+                        .net_npc_gen
+                        .get(&(slot as u32))
+                        .map(|(_, g)| g.wrapping_add(1))
+                        .unwrap_or(1);
+                    (true, g)
+                }
+            };
+            self.net_npc_gen.insert(slot as u32, (npc.uid, generation));
+            let info = App::npc_info_of(slot, npc, spawn, generation);
+            server.send(id, &S2c::NpcInfo(Box::new(info)));
+            self.net_npc_last_info.insert(npc.uid, info);
+            self.net_npc_uid_slot.insert(npc.uid, slot as u32);
+            self.net_npc_states.entry(npc.uid).or_default();
+        }
+        // `SyncChestContentsForSection` (`NetMessage.cs:2873-2888`):
+        // every `Main.chest[i]` whose tile sits in the section answers
+        // `SendChestContentsTo(i, whoAmi)` (`:1868-1876`: the `155`
+        // size header + one `32` per slot).
+        for (i, chest) in self.world_chests.iter().enumerate() {
+            let (cx, cy) = chest.tile;
+            if net::section_x(cx) == sx && net::section_y(cy) == sy {
+                App::send_chest_contents_in(server, self.world_chests, i, id);
+            }
+        }
+    }
+}
+
 impl App {
     /// `Main.chest[i]`'s array slot, created when absent: the C# client holds
     /// the whole 8000-slot array from the world load, the port ships chests
@@ -111,7 +227,18 @@ impl App {
     /// `NetMessage.SendChestContentsTo` (`NetMessage.cs:1868-1876`): the `155`
     /// size header then one `32` per slot, all to the one target.
     fn send_chest_contents_to(&self, server: &net::Server, chest: usize, target: u32) {
-        let Some(c) = self.world_chests.get(chest) else {
+        Self::send_chest_contents_in(server, &self.world_chests, chest, target);
+    }
+
+    /// [`Self::send_chest_contents_to`] over a split chest slice, so the
+    /// `SendSection` tails can run from the `SectionStream` view.
+    fn send_chest_contents_in(
+        server: &net::Server,
+        world_chests: &[crate::chest::WorldChest],
+        chest: usize,
+        target: u32,
+    ) {
+        let Some(c) = world_chests.get(chest) else {
             return;
         };
         let (tx, ty) = c.tile;
@@ -3348,80 +3475,12 @@ impl App {
             // then the `SyncNPCsForSection` (`:2890-2904`, live town NPCs of
             // the section as `23`) and `SyncChestContentsForSection`
             // (`:2873-2888`, chests in the section as `155`+`32`) tails
-            // (a18-248).
+            // (a18-248). Shared per-section body: `host_send_section`.
             C2s::SectionRequest {
                 section_x,
                 section_y,
             } => {
-                let (sx, sy) = (section_x as i32, section_y as i32);
-                let (gx, gy) = (
-                    net::stream_sections_x(self.world.width),
-                    net::stream_sections_y(self.world.height),
-                );
-                if sx < 0 || sy < 0 || sx >= gx || sy >= gy {
-                    return; // the SendSection bounds gate
-                }
-                server.ensure_sections(id, self.world.width, self.world.height);
-                if server.is_section_sent(id, sx, sy) {
-                    return; // `!TileSections[sx, sy]`
-                }
-                server.mark_section_sent(id, sx, sy);
-                let block = self.tile_block_at(sx, sy);
-                server.send(id, &S2c::TileBlock(Box::new(block)));
-                // `SyncNPCsForSection` (`NetMessage.cs:2890-2904`):
-                // `Main.npc[i].active && Main.npc[i].townNPC`, section from
-                // `(int)(position.X / 16f)` / `(int)(position.Y / 16f)` ->
-                // `GetSectionX(tile) = tile / 200`, `GetSectionY = tile / 150`
-                // (`Netplay.cs:1085-1093`), then `SendData(23, whoAmi, -1,
-                // null, i)`. Mirror the join burst's per-slot body and
-                // generation bookkeeping so the cadence does not re-send it.
-                {
-                    let mut next = self.next_npc_uid;
-                    for n in self.npcs.iter_mut() {
-                        if n.uid == 0 {
-                            n.uid = next;
-                            next += 1;
-                        }
-                    }
-                    self.next_npc_uid = next;
-                }
-                for (slot, npc) in self.npcs.iter().enumerate() {
-                    if npc.hp <= 0 || !npc.kind.is_town_npc_flag() {
-                        continue; // `active && townNPC`
-                    }
-                    let tx = (npc.x / TILE_PX) as i32;
-                    let ty = (npc.y / TILE_PX) as i32;
-                    if net::section_x(tx) != sx || net::section_y(ty) != sy {
-                        continue;
-                    }
-                    let (spawn, generation) = match self.net_npc_gen.get(&(slot as u32)) {
-                        Some((u, g)) if *u == npc.uid => (false, *g),
-                        _ => {
-                            let g = self
-                                .net_npc_gen
-                                .get(&(slot as u32))
-                                .map(|(_, g)| g.wrapping_add(1))
-                                .unwrap_or(1);
-                            (true, g)
-                        }
-                    };
-                    self.net_npc_gen.insert(slot as u32, (npc.uid, generation));
-                    let info = Self::npc_info_of(slot, npc, spawn, generation);
-                    server.send(id, &S2c::NpcInfo(Box::new(info)));
-                    self.net_npc_last_info.insert(npc.uid, info);
-                    self.net_npc_uid_slot.insert(npc.uid, slot as u32);
-                    self.net_npc_states.entry(npc.uid).or_default();
-                }
-                // `SyncChestContentsForSection` (`NetMessage.cs:2873-2888`):
-                // every `Main.chest[i]` whose tile sits in the section answers
-                // `SendChestContentsTo(i, whoAmi)` (`:1868-1876`: the `155`
-                // size header + one `32` per slot).
-                for (i, chest) in self.world_chests.iter().enumerate() {
-                    let (cx, cy) = chest.tile;
-                    if net::section_x(cx) == sx && net::section_y(cy) == sy {
-                        self.send_chest_contents_to(server, i, id);
-                    }
-                }
+                self.host_send_section(server, id, section_x as i32, section_y as i32);
             }
             // `case 150`'s host half (`MessageBuffer.cs:4361-4384`):
             // `SetOrRequestSpectating` / the stop-relay need the unported
@@ -5344,13 +5403,20 @@ impl App {
             }
         }
         // `result.item = new Item(); SetDefaults(type); Prefix(prefix);
-        // stack = stack` тАФ the exact prefix applies directly (the wire byte
-        // is the rolled id, not a -1 natural-roll marker).
+        // stack = stack` (`TEItemFrame.cs:81-84`, the three twins' shared
+        // body): the wire byte goes through `Item.Prefix` (`Item.cs:492-613`)
+        // - a valid positive prefix is kept, a rejected or non-prefixable one
+        // re-rolls on the bare `Main.rand` stream (c0284).
+        let kind = p.kind.max(0) as u16;
+        let prefix = {
+            let rng = self.rngs.global();
+            crate::prefix::roll_prefix(kind, p.prefix as i32, rng) as u8
+        };
         self.world.tile_entities.set_item(
             entity_id,
             Some(tr_core::tile_entities::TeItem {
-                kind: p.kind.max(0) as u16,
-                prefix: p.prefix,
+                kind,
+                prefix,
                 stack: p.stack.max(0) as u16,
             }),
         );
@@ -5413,17 +5479,37 @@ impl App {
         let net::DollSyncData::Item(it) = d.data else {
             return true; // the tail was consumed; nothing to store
         };
-        // `ReadItem`: SetDefaults(type); stack = stack; Prefix тАФ the port
-        // stores the triple; an air triple clears the slot (the C#
-        // `new Item()` fallback).
-        let slot = if it.is_air() {
+        // `ReadItem` (`TEDisplayDoll.cs:778-790`): `SetDefaults(num); stack =
+        // stack; Prefix(prefixWeWant)` - and the whole block sits under the
+        // `itemIndex < collection.Length` gate (`:783`), so an out-of-range
+        // index consumes without a prefix roll. `Prefix` (`Item.cs:492-613`)
+        // validates the wire byte and re-rolls a rejected one on the bare
+        // `Main.rand` stream (c0284); an air `SetDefaults(0)` triple cannot
+        // roll. The port stores the triple; an air triple clears the slot.
+        let valid = match d.command {
+            1 => idx < 9,
+            3 => idx < 1,
+            _ => idx < 9,
+        };
+        let slot = if !valid {
             None
+        } else if it.kind > 0 {
+            let kind = it.kind as u16;
+            let prefix = {
+                let rng = self.rngs.global();
+                crate::prefix::roll_prefix(kind, it.prefix as i32, rng) as u8
+            };
+            if it.is_air() {
+                None
+            } else {
+                Some(tr_core::tile_entities::TeItem {
+                    kind,
+                    prefix,
+                    stack: it.stack.max(0) as u16,
+                })
+            }
         } else {
-            Some(tr_core::tile_entities::TeItem {
-                kind: it.kind.max(0) as u16,
-                prefix: it.prefix,
-                stack: it.stack.max(0) as u16,
-            })
+            None
         };
         // The `itemIndex < collection.Length` gate (`:771`): the equip/dye
         // arrays hold 9, misc holds 1. An out-of-range index reads the tail
@@ -5496,10 +5582,22 @@ impl App {
         out
     }
 
-    /// `TEHatRack.ReadItem` (`TEHatRack.cs:390-403`): SetDefaults(type);
-    /// stack = stack; Prefix into `_items[slot]` or `_dyes[slot]`. The port
-    /// stores the triple; an air triple clears the slot. W4-g51 FINAL id-124.
+    /// `TEHatRack.ReadItem` (`TEHatRack.cs:392-405`): SetDefaults(type);
+    /// stack = stack; Prefix into `_items[slot]` or `_dyes[slot]`. The wire
+    /// prefix goes through `Item.Prefix` (`Item.cs:492-613`): a rejected one
+    /// re-rolls on the bare `Main.rand` stream (c0284). The port stores the
+    /// triple; an air triple clears the slot. W4-g51 FINAL id-124.
     fn apply_hat_rack_item(&mut self, entity_id: u32, slot: u8, dye: bool, it: net::TeItem) {
+        // `SetDefaults(num)` resets the prefix to 0 on the existing item;
+        // `Prefix(prefixWeWant)` validates the wire byte. A non-air type
+        // reaches `Prefix` even with stack 0; an air triple cannot roll.
+        let rolled = if it.kind > 0 {
+            let kind = it.kind as u16;
+            let rng = self.rngs.global();
+            crate::prefix::roll_prefix(kind, it.prefix as i32, rng) as u8
+        } else {
+            it.prefix
+        };
         let Some(e) = self.world.tile_entities.by_id_mut(entity_id) else {
             return;
         };
@@ -5511,7 +5609,7 @@ impl App {
         } else {
             Some(tr_core::tile_entities::TeItem {
                 kind: it.kind.max(0) as u16,
-                prefix: it.prefix,
+                prefix: rolled,
                 stack: it.stack.max(0) as u16,
             })
         };
@@ -5655,6 +5753,25 @@ impl App {
         }
     }
 
+    /// `NetMessage.SendSection` (`NetMessage.cs:2846-2871`) for one section on
+    /// the `&mut App` callers: bounds + `!TileSections` gate, latch, `10
+    /// TileBlock`, then the section NPC/chest tails. The `SectionStream` view
+    /// carries the body so the `net_tick` approach stream (inside `match
+    /// &self.net`) can run the same code (a18-131/a18-250).
+    fn host_send_section(&mut self, server: &net::Server, id: u32, sx: i32, sy: i32) {
+        let mut stream = SectionStream {
+            world: &self.world,
+            world_chests: &self.world_chests,
+            npcs: &mut self.npcs,
+            next_npc_uid: &mut self.next_npc_uid,
+            net_npc_gen: &mut self.net_npc_gen,
+            net_npc_last_info: &mut self.net_npc_last_info,
+            net_npc_uid_slot: &mut self.net_npc_uid_slot,
+            net_npc_states: &mut self.net_npc_states,
+        };
+        stream.send_section(server, id, sx, sy);
+    }
+
     /// Streams the world to a spawning client as `10 TileBlock` sections —
     /// the C#'s join-time box (`MessageBuffer.cs:692-842`): the world-spawn
     /// 5×3 box, then the requested-spawn 6×4 box (`flag21`), then the team
@@ -5783,10 +5900,13 @@ impl App {
                 max: count,
             },
         );
+        // `MessageBuffer.cs:859-885` walks every listed cell through
+        // `NetMessage.SendSection`, which skips the already-latched ones
+        // (`!TileSections[sx, sy]`, `NetMessage.cs:2854-2856`) and appends
+        // the section NPC/chest tails (`:2864-2865`). The `9 Status` max is
+        // still the full C# `num51` walk count above.
         for (sx, sy) in list {
-            server.mark_section_sent(id, sx, sy);
-            let block = self.tile_block_at(sx, sy);
-            server.send(id, &S2c::TileBlock(Box::new(block)));
+            self.host_send_section(server, id, sx, sy);
         }
         // `MessageBuffer.cs:843-869` тАФ the join world-state bundle (items, the
         // `136` cavern grid, the bestiary burst, the live NPCs / pets, the
@@ -5803,9 +5923,13 @@ impl App {
     /// the spawn-request stream ahead of `49 InitialSpawn` (the C# order).
     /// `163 ServerInfo` (`NetMessage.cs:1715-1757`): the host header a freshly
     /// accepted slot receives right after `Activate` (`Netplay.cs:255-256`'s
-    /// `SendData(163, num)`). The port has no UPNP mapper and no DNS host
-    /// name, so `port_mapped` stays false (no address/port tail) and
-    /// `host_name` carries the C# catch-arm literal.
+    /// `SendData(163, num)`). The port has no UPNP mapper, so `port_mapped`
+    /// stays false (no address/port tail). `players` counts only the
+    /// `Main.player[j].active` roster (`:1721-1728`: connected slots at State
+    /// 10 - the C# sets `active = true` in `Player.Spawn`, `Player.cs:37966`,
+    /// not on accept - plus the local host's own player); `host_name` is
+    /// [`server_host_name`] (`Dns.GetHostName()` / `Environment.MachineName`,
+    /// `:1731-1744`).
     fn send_server_info(&self, server: &net::Server, id: u32) {
         let port = server
             .addr()
@@ -5814,15 +5938,24 @@ impl App {
             .and_then(|p| p.parse::<i32>().ok())
             .unwrap_or(0);
         let w = &self.world;
-        // `NetMessage.cs:1721-1728` — the active-player count (the host's own
-        // slot is always active in the C# roster).
-        let players = (server.slot_ids().len() as u32 + 1).min(255) as u8;
+        // `NetMessage.cs:1721-1728`: `int num3 = 0; for (int j = 0; j < 255;
+        // j++) if (Main.player[j] != null && Main.player[j].active) num3++;`.
+        // A freshly accepted slot is FRESH/CONNECTED (not yet State 10) and
+        // must not count; the local host's player is the always-present
+        // slot 0 when in-world (a18-128).
+        let active_peers = server
+            .slot_ids()
+            .into_iter()
+            .filter(|&sid| server.state(sid) == slot_state::IN_WORLD)
+            .count();
+        let host_active = usize::from(self.player.is_some());
+        let players = (active_peers + host_active).min(255) as u8;
         server.send(
             id,
             &S2c::ServerInfo(Box::new(net::ServerInfo {
                 port,
                 world_name: w.name.clone(),
-                host_name: "localhost".to_string(),
+                host_name: server_host_name(),
                 max_tiles_x: w.width as u16,
                 has_crimson: w.crimson,
                 game_mode: w.game_mode,
@@ -6154,6 +6287,17 @@ impl App {
                 },
             );
         }
+        // `MessageBuffer.cs:918-921` (case 8 tail): the C# continues with
+        // `CreativePowerManager.Instance.SyncThingsToJoiningPlayer(whoAmI)`
+        // (module 6 `NetCreativePowers` + module 10
+        // `NetCreativePowerPermissions`), `Main.PylonSystem.OnPlayerJoining
+        // (whoAmI)` (module 8 `NetTeleportPylon`), then `49 InitialSpawn`.
+        // Modules 6/8/10 are unported and reserved in `netmodules.rs`
+        // (`module_id::CREATIVE_POWERS` / `TELEPORT_PYLON` /
+        // `CREATIVE_PERMISSIONS`, M6-CREATIVE follow-up; `tr_core::pylons` is
+        // single-player only) and the client apply arms do not exist, so no
+        // frames are sent for them here (`host_stream_sections` sends `49`
+        // next). Documented gap - a18-132 (F315 PARTIAL).
     }
 
     /// W4-g52 тАФ the per-tick `RemoteClient.CheckSection` stamp
@@ -6193,8 +6337,10 @@ impl App {
     /// (`RemoteClient.cs:126-188`), used by the `65` kind-2 teleport
     /// (`MessageBuffer.cs:3007`): stamp the destination's fluff box and
     /// stream any unsent sections now, announcing the count once
-    /// (`RemoteClient.cs:177-188`).
-    fn host_check_section_at(&self, server: &net::Server, id: u32, x: f32, y: f32) {
+    /// (`RemoteClient.cs:177-188`). The per-section body is the shared
+    /// `host_send_section` (`SendSection`, `NetMessage.cs:2846-2871`), tails
+    /// included (a18-250).
+    fn host_check_section_at(&mut self, server: &net::Server, id: u32, x: f32, y: f32) {
         let (w, h) = (self.world.width, self.world.height);
         let (gx, gy) = (net::stream_sections_x(w), net::stream_sections_y(h));
         server.ensure_sections(id, w, h);
@@ -6222,11 +6368,7 @@ impl App {
         );
         for sy in (psy - 1).max(0)..=(psy + 1).min(gy - 1) {
             for sx in (psx - 1).max(0)..=(psx + 1).min(gx - 1) {
-                if !server.is_section_sent(id, sx, sy) {
-                    server.mark_section_sent(id, sx, sy);
-                    let block = self.tile_block_at(sx, sy);
-                    server.send(id, &S2c::TileBlock(Box::new(block)));
-                }
+                self.host_send_section(server, id, sx, sy);
             }
         }
     }
@@ -6275,8 +6417,16 @@ impl App {
     }
 
     /// Builds the `10 TileBlock` body for one section (clamped to the world).
-    fn tile_block_at(&self, sx: i32, sy: i32) -> net::TileBlock {
-        let (w, h) = (self.world.width, self.world.height);
+    /// The world inputs are split out so the `SendSection` stream can build a
+    /// block from the `SectionStream` view while `&mut` NPC bookkeeping is
+    /// borrowed.
+    fn tile_block_in(
+        world: &World,
+        world_chests: &[crate::chest::WorldChest],
+        sx: i32,
+        sy: i32,
+    ) -> net::TileBlock {
+        let (w, h) = (world.width, world.height);
         let x0 = (sx * net::SECTION_W).clamp(0, w);
         let y0 = (sy * net::SECTION_H).clamp(0, h);
         let bw = (net::SECTION_W).min(w - x0).max(0);
@@ -6284,7 +6434,7 @@ impl App {
         let mut records = Vec::with_capacity((bw * bh) as usize);
         for ty in y0..y0 + bh {
             for tx in x0..x0 + bw {
-                records.push(self.tile_record_at(tx, ty));
+                records.push(Self::tile_record_in(world, tx, ty));
             }
         }
         let in_section = |x: i32, y: i32| {
@@ -6292,8 +6442,7 @@ impl App {
         };
         // `NetMessage.cs:2208-2230`: the chest names, sign texts and tile
         // entities anchored inside this section (L7-3).
-        let chests = self
-            .world_chests
+        let chests = world_chests
             .iter()
             .enumerate()
             .filter(|(_, c)| {
@@ -6308,8 +6457,7 @@ impl App {
                 name: c.name.clone(),
             })
             .collect();
-        let signs = self
-            .world
+        let signs = world
             .signs
             .iter()
             .enumerate()
@@ -6325,8 +6473,7 @@ impl App {
         // (`TileEntityType<T>.Find` is `ByPosition`, `NetMessage.cs:2014-
         // 2076`); a removed slot is a tombstone in `by_id` and must not be
         // resurrected on the client by `add_net`.
-        let tile_entities = self
-            .world
+        let tile_entities = world
             .tile_entities
             .live_entities()
             .filter(|e| in_section(e.x as i32, e.y as i32))
@@ -6347,7 +6494,13 @@ impl App {
     /// Extracts one tile's sync record тАФ the C#'s compressor fields
     /// (`NetMessage.cs:1952-2168`) read out of the port's storage.
     pub(crate) fn tile_record_at(&self, x: i32, y: i32) -> net::TileRecord {
-        let Some(t) = self.world.tile(x, y) else {
+        Self::tile_record_in(&self.world, x, y)
+    }
+
+    /// [`Self::tile_record_at`] over a split world reference (the
+    /// `SectionStream` view's `10 TileBlock` builder).
+    fn tile_record_in(world: &World, x: i32, y: i32) -> net::TileRecord {
+        let Some(t) = world.tile(x, y) else {
             return net::TileRecord {
                 active: false,
                 kind: 0,
@@ -6371,10 +6524,9 @@ impl App {
                 fullbright_wall: false,
             };
         };
-        let idx = self.world.index(x, y);
-        let extras = self.world.extras_at(idx);
-        let frame_important = self
-            .world
+        let idx = world.index(x, y);
+        let extras = world.extras_at(idx);
+        let frame_important = world
             .frame_important
             .get(t.kind as usize)
             .copied()
@@ -6402,21 +6554,19 @@ impl App {
             wall_paint: extras & 0x1F,
             wires: {
                 let mut b = 0u8;
-                if self.world.wires.get(x, y, tr_core::wiring::WireColor::Red) {
+                if world.wires.get(x, y, tr_core::wiring::WireColor::Red) {
                     b |= 1;
                 }
-                if self.world.wires.get(x, y, tr_core::wiring::WireColor::Blue) {
+                if world.wires.get(x, y, tr_core::wiring::WireColor::Blue) {
                     b |= 2;
                 }
-                if self
-                    .world
+                if world
                     .wires
                     .get(x, y, tr_core::wiring::WireColor::Green)
                 {
                     b |= 4;
                 }
-                if self
-                    .world
+                if world
                     .wires
                     .get(x, y, tr_core::wiring::WireColor::Yellow)
                 {
@@ -6577,6 +6727,7 @@ impl App {
         let was_active = t.flags & tr_core::tile::FLAG_ACTIVE != 0;
         let old_kind = t.kind;
         let old_meta = t.meta;
+        let old_liquid_kind = t.liquid_kind();
         // `MessageBuffer.cs:1445-1458`: the `20` reader writes the type only
         // on an active cell and re-derives the frame only when the cell was
         // inactive or the type changed; the `10` path mirrors the C#
@@ -6622,13 +6773,23 @@ impl App {
         // flag byte; the port packs the kind into those same bits
         // (`tr-core/src/tile.rs:142-149`), so the kind has to be applied after
         // the whole-byte assignment above or it is immediately wiped.
+        // `MessageBuffer.cs:1427-1430`: on the `20` path a dry cell (`flag9 ==
+        // false`) only zeroes `tile.liquid`; `liquidType(ReadByte)` is read
+        // only inside `if (flag9)` (`:1483-1487`), so the previous kind
+        // survives. The `10` path starts from `ClearEverything` (`Tile.cs:
+        // 108-121`), whose default kind is Water (c0289).
         t.liquid = rec.liquid;
-        t.set_liquid_kind(match rec.liquid_kind {
-            1 => tr_core::tile::LiquidKind::Lava,
-            2 => tr_core::tile::LiquidKind::Honey,
-            3 => tr_core::tile::LiquidKind::Shimmer,
-            _ => tr_core::tile::LiquidKind::Water,
-        });
+        let liquid_kind = if from_range && rec.liquid == 0 {
+            old_liquid_kind
+        } else {
+            match rec.liquid_kind {
+                1 => tr_core::tile::LiquidKind::Lava,
+                2 => tr_core::tile::LiquidKind::Honey,
+                3 => tr_core::tile::LiquidKind::Shimmer,
+                _ => tr_core::tile::LiquidKind::Water,
+            }
+        };
+        t.set_liquid_kind(liquid_kind);
         // `MessageBuffer.cs:1460-1473`: the slope is written only inside the
         // `active` arm; the block paint only when the wire carried the colour
         // byte (the port's writer sets it only when non-zero). The `10` path
@@ -6697,8 +6858,8 @@ impl App {
             .is_some_and(|def| def.channel)
     }
 
-    /// `Player.ManaEffect` (`Player.cs:4531-4538`) on a peer: the HealMana
-    /// text at the peer's position (`CombatText.NewText`, `:4533`). The net
+    /// `Player.ManaEffect` (`Player.cs:4520-4527`) on a peer: the HealMana
+    /// text at the peer's position (`CombatText.NewText`, `:4522`). The net
     /// handlers run outside every RNG swap, so the placement draws ride the
     /// bare stream (the `play_switch_click` precedent). The peer body is the
     /// C#'s 20x42 (`Player.cs:29210-29211`); the font measure falls back like
@@ -6707,7 +6868,11 @@ impl App {
         let Some(p) = self.remote_players.get(&(player_id as u32)) else {
             return;
         };
-        let (x, y) = (p.x, p.y);
+        // `Player.cs:4522`: `new Rectangle((int)position.X, (int)position.Y,
+        // width, height)` - the rect origin truncates the fractional peer
+        // position toward zero, like the `spawn_player_amount_text` path
+        // (a18-133).
+        let (x, y) = ((p.x as i32) as f32, (p.y as i32) as f32);
         let text = amount.to_string();
         let size = match self.lookups.combat_text_font.as_ref() {
             Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
@@ -12413,20 +12578,33 @@ impl App {
                 // Newly approached sections stream before the cadence batch
                 // (the C#'s per-tick CheckSection, `Main.cs:64620-64623`).
                 // `RemoteClient.cs:177-188`: one `9 Status` announcing the
-                // missing count, then the `SendSection` walk row-major.
-                for (id, sx, sy, announce) in self.pending_sections(server) {
-                    if announce > 0 {
-                        server.send(
-                            id,
-                            &S2c::Status {
-                                text: crate::lang::inter(44), // `Lang.inter[44]` (`MessageBuffer.cs:858`)
-                                max: announce,
-                            },
-                        );
+                // missing count, then the `SendSection` walk row-major - the
+                // shared `SectionStream` body carries the latch + section
+                // NPC/chest tails (a18-250).
+                let pending = self.pending_sections(server);
+                {
+                    let mut stream = SectionStream {
+                        world: &self.world,
+                        world_chests: &self.world_chests,
+                        npcs: &mut self.npcs,
+                        next_npc_uid: &mut self.next_npc_uid,
+                        net_npc_gen: &mut self.net_npc_gen,
+                        net_npc_last_info: &mut self.net_npc_last_info,
+                        net_npc_uid_slot: &mut self.net_npc_uid_slot,
+                        net_npc_states: &mut self.net_npc_states,
+                    };
+                    for (id, sx, sy, announce) in pending {
+                        if announce > 0 {
+                            server.send(
+                                id,
+                                &S2c::Status {
+                                    text: crate::lang::inter(44), // `Lang.inter[44]` (`MessageBuffer.cs:858`)
+                                    max: announce,
+                                },
+                            );
+                        }
+                        stream.send_section(server, id, sx, sy);
                     }
-                    server.mark_section_sent(id, sx, sy);
-                    let block = self.tile_block_at(sx, sy);
-                    server.send(id, &S2c::TileBlock(Box::new(block)));
                 }
                 // S1-I-4d SWAP: the old whole-set 10 Hz `23` broadcast is gone.
                 // The per-NPC `netSpam` cadence (`net_npc_sync`, filled at 60 Hz
@@ -14100,7 +14278,12 @@ impl App {
             .micro_seeds
             .contains(tr_core::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS)
         {
-            if let Some(&(ex, ey)) = self.world.extra_spawn_points.get(new_team as usize) {
+            let extra = self
+                .world
+                .extra_spawn_points
+                .get(new_team as usize)
+                .copied();
+            if let Some((ex, ey)) = extra {
                 self.host_check_section_at(
                     server,
                     id,
@@ -17868,7 +18051,7 @@ mod handshake_tests {
         app.world.tile_entities.add_net(ent(0, 2, 2));
         app.world.tile_entities.add_net(ent(1, 4, 4));
         assert!(app.world.tile_entities.remove_at(4, 4).is_some());
-        let block = app.tile_block_at(0, 0);
+        let block = App::tile_block_in(&app.world, &app.world_chests, 0, 0);
         assert_eq!(block.tile_entities.len(), 1, "the tombstone is skipped");
         assert_eq!(block.tile_entities[0].x, 2);
     }
@@ -20942,16 +21125,20 @@ mod message_family_tests {
             client.send(&C2s::WeaponsRackTryPlacing(net::TryPlacingItem {
                 x,
                 y,
-                kind: 29,
+                // A prefixable sword (3507 is in
+                // `SWORDS_HAMMERS_AXES_PICKS`, prefix 81 survives
+                // `Item.Prefix`, `Item.cs:492-613`) - kind 29 was non-prefixable
+                // and now resolves to 0 like the C# (`TEItemFrame.cs:81-84`).
+                kind: 3507,
                 prefix: 81,
                 stack: 1,
             }));
         }
         pump(&mut host_app, &mut client_app, 20);
-        // The host's rack now holds the new item (exact prefix).
+        // The host's rack now holds the new item (exact valid prefix).
         assert_eq!(
             host_app.world.tile_entities.item(rack_id).copied().flatten(),
-            Some(tr_core::tile_entities::TeItem { kind: 29, prefix: 81, stack: 1 })
+            Some(tr_core::tile_entities::TeItem { kind: 3507, prefix: 81, stack: 1 })
         );
         // The old contents dropped (count 1, the stored prefix).
         assert_eq!(host_app.items.len(), items_before + 1);
@@ -20961,7 +21148,7 @@ mod message_family_tests {
         assert_eq!(client_rack.kind, tr_core::tile_entities::TeKind::WeaponsRack);
         assert_eq!(
             client_app.world.tile_entities.item(client_rack.id).copied().flatten(),
-            Some(tr_core::tile_entities::TeItem { kind: 29, prefix: 81, stack: 1 })
+            Some(tr_core::tile_entities::TeItem { kind: 3507, prefix: 81, stack: 1 })
         );
         // A refused placement (no entity at the cell) drops the item back.
         let items_before = host_app.items.len();
@@ -21007,7 +21194,7 @@ mod message_family_tests {
             client.send(&C2s::DeadCellsJarTryPlacing(net::TryPlacingItem {
                 x: jx,
                 y: jy,
-                kind: 29,
+                kind: 3507,
                 prefix: 81,
                 stack: 1,
             }));
@@ -21015,7 +21202,7 @@ mod message_family_tests {
         pump(&mut host_app, &mut client_app, 20);
         assert_eq!(
             host_app.world.tile_entities.item(jar_id).copied().flatten(),
-            Some(tr_core::tile_entities::TeItem { kind: 29, prefix: 81, stack: 1 }),
+            Some(tr_core::tile_entities::TeItem { kind: 3507, prefix: 81, stack: 1 }),
             "the jar stored the placed item"
         );
         assert_eq!(host_app.items.len(), items_before + 1, "the jar's old item dropped");
@@ -21031,7 +21218,7 @@ mod message_family_tests {
         );
         assert_eq!(
             client_app.world.tile_entities.item(client_jar.id).copied().flatten(),
-            Some(tr_core::tile_entities::TeItem { kind: 29, prefix: 81, stack: 1 })
+            Some(tr_core::tile_entities::TeItem { kind: 3507, prefix: 81, stack: 1 })
         );
     }
 
@@ -21194,20 +21381,22 @@ mod message_family_tests {
             observer_doll_id, doll_id,
             "the mirrored doll carries the host's entity id"
         );
-        // Equip slot 2 takes item 100 (prefix 81). The host applies and relays
-        // with ignoreClient = the sender.
+        // Equip slot 2 takes item 3507 (a prefixable sword; prefix 81
+        // survives `Item.Prefix`, `Item.cs:492-613`; kind 100 armor is not
+        // prefixable and would resolve to 0 like the C# `TEDisplayDoll.cs:788`).
+        // The host applies and relays with ignoreClient = the sender.
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::DisplayDollSync(net::DisplayDollSync {
                 player_id: 0,
                 entity_id: doll_id as i32,
                 item_index: 2,
                 command: 0,
-                data: net::DollSyncData::Item(net::TeItem { kind: 100, prefix: 81, stack: 1 }),
+                data: net::DollSyncData::Item(net::TeItem { kind: 3507, prefix: 81, stack: 1 }),
             }));
         }
         pump3(&mut host_app, &mut client_app, &mut observer, 20);
         let want_item = Some(tr_core::tile_entities::TeItem {
-            kind: 100,
+            kind: 3507,
             prefix: 81,
             stack: 1,
         });
@@ -23026,7 +23215,9 @@ mod message_family_tests {
             client.send(&C2s::ItemFrameTryPlacing(net::TryPlacingItem {
                 x: 10,
                 y: 4,
-                kind: 29,
+                // Prefixable sword + valid prefix 81 (`TEItemFrame.cs:81-84`
+                // calls `Prefix`, so a non-prefixable kind resolves to 0).
+                kind: 3507,
                 prefix: 81,
                 stack: 1,
             }));
@@ -23035,16 +23226,16 @@ mod message_family_tests {
         assert_eq!(
             host_app.world.tile_entities.item(id).copied().flatten(),
             Some(tr_core::tile_entities::TeItem {
-                kind: 29,
+                kind: 3507,
                 prefix: 81,
                 stack: 1
             }),
-            "the host stored the exact prefix"
+            "the host stored the valid exact prefix"
         );
         assert_eq!(
             client_app.world.tile_entities.item(id).copied().flatten(),
             Some(tr_core::tile_entities::TeItem {
-                kind: 29,
+                kind: 3507,
                 prefix: 81,
                 stack: 1
             }),
@@ -23063,7 +23254,7 @@ mod message_family_tests {
         }
         pump(&mut host_app, &mut client_app, 15);
         assert_eq!(host_app.items.len(), drops_before + 1, "the old item dropped");
-        assert_eq!(host_app.items.last().unwrap().kind, 29);
+        assert_eq!(host_app.items.last().unwrap().kind, 3507);
         assert_eq!(
             host_app.world.tile_entities.item(id).copied().flatten().map(|i| i.kind),
             Some(7),
@@ -30529,5 +30720,468 @@ mod f173_fix_tests {
         );
         App::apply_tile_record(&mut world, 6, 5, &wall_record(4), true);
         assert_eq!(world.wall_paint(6, 5), 4);
+    }
+}
+
+#[cfg(test)]
+mod f315_fix_tests {
+    use super::handshake_tests::{apps, big_world_pair, in_world_pair, pump};
+    use super::*;
+
+    fn send_from_client(client_app: &App, msg: C2s) {
+        if let NetRole::Client(client) = &client_app.net {
+            client.send(&msg);
+        }
+    }
+
+    fn host_event_direct(host: &mut App, id: u32, msg: C2s) {
+        let role = std::mem::replace(&mut host.net, NetRole::Off);
+        if let NetRole::Host(server) = &role {
+            host.host_event(server, net::ServerEvent::Frame { id, msg });
+        }
+        host.net = role;
+    }
+
+    // c0284: the TE wire paths (`TEItemFrame.TryPlacing` `TEItemFrame.cs:81-84`,
+    // `TEDisplayDoll.ReadItem` `TEDisplayDoll.cs:778-790`, `TEHatRack.ReadItem`
+    // `TEHatRack.cs:392-405`) call `item.Prefix(prefix)` (`Item.cs:492-613`):
+    // a non-prefixable kind resolves to 0 and a rejected positive prefix
+    // re-rolls. Before the fix the raw prefix byte was stored verbatim.
+    #[test]
+    fn f315_c0284_te_prefix_paths_validate_like_item_prefix() {
+        use tr_core::tile_entities::{TeData, TeKind, TeItem};
+        let (mut host, mut client) = in_world_pair();
+        let frame_id = host.world.tile_entities.place_unchecked(TeKind::ItemFrame, 8, 4);
+        let doll_id = host.world.tile_entities.place_unchecked(TeKind::DisplayDoll, 9, 4);
+        let rack_id = host.world.tile_entities.place_unchecked(TeKind::HatRack, 10, 4);
+
+        // TryPlacing: kind 29 (Life Crystal) is non-prefixable ->
+        // `CanHavePrefixes` false, `Prefix` returns false, prefix stays 0.
+        send_from_client(
+            &client,
+            C2s::ItemFrameTryPlacing(net::TryPlacingItem {
+                x: 8,
+                y: 4,
+                kind: 29,
+                prefix: 81,
+                stack: 1,
+            }),
+        );
+        pump(&mut host, &mut client, 15);
+        assert_eq!(
+            host.world.tile_entities.item(frame_id).copied().flatten(),
+            Some(TeItem { kind: 29, prefix: 0, stack: 1 }),
+            "non-prefixable kind stores prefix 0 (Item.cs:509-512, TEItemFrame.cs:81-84)"
+        );
+
+        // TryPlacing: kind 3507 (Copper Shortsword, damage 5) rejects prefix 3
+        // (5 * 1.05 rounds back to 5): `Item.cs:558-561` retries with -1 and
+        // rolls either 0 (Next(4) == 0) or a `PREFIXES_FOR_SWORDS` entry.
+        send_from_client(
+            &client,
+            C2s::ItemFrameTryPlacing(net::TryPlacingItem {
+                x: 8,
+                y: 4,
+                kind: 3507,
+                prefix: 3,
+                stack: 1,
+            }),
+        );
+        pump(&mut host, &mut client, 15);
+        let rolled = host
+            .world
+            .tile_entities
+            .item(frame_id)
+            .copied()
+            .flatten()
+            .expect("the frame holds the placed sword");
+        assert_eq!(rolled.kind, 3507);
+        assert_ne!(rolled.prefix, 3, "a rejected prefix must re-roll");
+        assert!(
+            rolled.prefix == 0
+                || crate::prefix::PREFIXES_FOR_SWORDS.contains(&(rolled.prefix as u16)),
+            "re-roll lands on 0 or the rollable table, got {}",
+            rolled.prefix
+        );
+
+        // Doll sync: non-prefixable -> 0; valid prefix 81 on 3507 stays 81.
+        send_from_client(
+            &client,
+            C2s::DisplayDollSync(net::DisplayDollSync {
+                player_id: 0,
+                entity_id: doll_id as i32,
+                item_index: 0,
+                command: 0,
+                data: net::DollSyncData::Item(net::TeItem { kind: 29, prefix: 81, stack: 1 }),
+            }),
+        );
+        pump(&mut host, &mut client, 15);
+        send_from_client(
+            &client,
+            C2s::DisplayDollSync(net::DisplayDollSync {
+                player_id: 0,
+                entity_id: doll_id as i32,
+                item_index: 1,
+                command: 0,
+                data: net::DollSyncData::Item(net::TeItem { kind: 3507, prefix: 81, stack: 1 }),
+            }),
+        );
+        pump(&mut host, &mut client, 15);
+        let equip = match &host.world.tile_entities.get_by_id(doll_id).unwrap().data {
+            TeData::DisplayDoll { equip, .. } => *equip,
+            _ => panic!("doll payload"),
+        };
+        assert_eq!(
+            equip[0],
+            Some(TeItem { kind: 29, prefix: 0, stack: 1 }),
+            "doll ReadItem drops the prefix of a non-prefixable kind (TEDisplayDoll.cs:788)"
+        );
+        assert_eq!(
+            equip[1],
+            Some(TeItem { kind: 3507, prefix: 81, stack: 1 }),
+            "doll ReadItem keeps a valid prefix (Item.cs:492-613)"
+        );
+
+        // Hat rack: non-prefixable -> 0; valid prefix 81 on 3507 stays 81.
+        send_from_client(
+            &client,
+            C2s::HatRackItemSync(net::HatRackItemSync {
+                player_id: 0,
+                entity_id: rack_id as i32,
+                wire_slot: 0,
+                item: net::TeItem { kind: 29, prefix: 81, stack: 1 },
+            }),
+        );
+        pump(&mut host, &mut client, 15);
+        send_from_client(
+            &client,
+            C2s::HatRackItemSync(net::HatRackItemSync {
+                player_id: 0,
+                entity_id: rack_id as i32,
+                wire_slot: 1,
+                item: net::TeItem { kind: 3507, prefix: 81, stack: 1 },
+            }),
+        );
+        pump(&mut host, &mut client, 15);
+        let items = match &host.world.tile_entities.get_by_id(rack_id).unwrap().data {
+            TeData::HatRack(items, _) => *items,
+            _ => panic!("hat rack payload"),
+        };
+        assert_eq!(
+            items[0],
+            Some(TeItem { kind: 29, prefix: 0, stack: 1 }),
+            "hat-rack ReadItem drops the prefix of a non-prefixable kind (TEHatRack.cs:404)"
+        );
+        assert_eq!(
+            items[1],
+            Some(TeItem { kind: 3507, prefix: 81, stack: 1 }),
+            "hat-rack ReadItem keeps a valid prefix (Item.cs:492-613)"
+        );
+    }
+
+    fn drain_client_quiet(client_app: &mut App) {
+        for _ in 0..10 {
+            let role = std::mem::replace(&mut client_app.net, NetRole::Off);
+            let mut n = 0usize;
+            if let NetRole::Client(client) = &role {
+                while let Ok(ev) = client.events.try_recv() {
+                    n += 1;
+                    client_app.client_event(client, ev);
+                }
+            }
+            client_app.net = role;
+            if n > 0 {
+                continue;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let role = std::mem::replace(&mut client_app.net, NetRole::Off);
+            let mut again = 0usize;
+            if let NetRole::Client(client) = &role {
+                while let Ok(ev) = client.events.try_recv() {
+                    again += 1;
+                    client_app.client_event(client, ev);
+                }
+            }
+            client_app.net = role;
+            if again == 0 {
+                break;
+            }
+        }
+    }
+
+    fn spawn_request_collect(host_app: &mut App, client_app: &mut App) -> (usize, bool, bool) {
+        host_event_direct(
+            host_app,
+            1,
+            C2s::SpawnRequest(net::SpawnRequest {
+                x: 10,
+                y: 10,
+                team: 0,
+            }),
+        );
+        let (mut blocks, mut status, mut initial) = (0usize, false, false);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !initial && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            let role = std::mem::replace(&mut client_app.net, NetRole::Off);
+            if let NetRole::Client(client) = &role {
+                while let Ok(ev) = client.events.try_recv() {
+                    if let net::ClientEvent::Frame(m) = &ev {
+                        match m {
+                            S2c::TileBlock(_) => blocks += 1,
+                            S2c::Status { .. } => status = true,
+                            S2c::InitialSpawn => initial = true,
+                            _ => {}
+                        }
+                    }
+                    client_app.client_event(client, ev);
+                }
+            }
+            client_app.net = role;
+        }
+        (blocks, status, initial)
+    }
+
+    // c0285: `MessageBuffer.cs:859-885` walks every listed cell through
+    // `NetMessage.SendSection`, which skips already-latched sections
+    // (`!TileSections[sx, sy]`, `NetMessage.cs:2854-2856`) and appends
+    // `SyncNPCsForSection` / `SyncChestContentsForSection` (`:2864-2865`,
+    // `:2873-2904`). A repeat `8 SpawnRequest` must not re-stream latched
+    // sections, and a newly streamed section carries its chest contents.
+    #[test]
+    fn f315_c0285_repeat_spawn_request_skips_latched_sections_and_syncs_tails() {
+        let (mut host_app, mut client_app) = big_world_pair();
+        host_app.npcs.clear();
+        host_app.world_chests.clear();
+        // A town NPC + chest in section (0, 2) (tiles 0..199 x 300..449):
+        // outside the join's 3x2 spawn box (rows 0..1).
+        let mut guide =
+            crate::npc::Npc::new(crate::npc::NpcKind::Guide, 20.0 * 16.0, 310.0 * 16.0, 1, 0.0);
+        guide.hp = guide.max_hp;
+        host_app.npcs.push(guide);
+        let max_items = crate::chest::DEFAULT_MAX_ITEMS as usize;
+        let mut slots = vec![crate::item::EMPTY_SLOT; max_items];
+        slots[0] = crate::item::ItemSlot {
+            kind: 48,
+            name: crate::registry::name(48),
+            count: 1,
+            prefix: 0,
+        };
+        host_app.world_chests.push(crate::chest::WorldChest {
+            tile: (30, 320),
+            slots,
+            max_items,
+            ..Default::default()
+        });
+        drain_client_quiet(&mut client_app);
+
+        // First request (requested spawn (10,10)): the requested 6x4 box
+        // covers 0..=3 x 0..=2; the join latched 0..2 x 0..1 = 6 sections,
+        // so exactly the 6 new cells stream (row 2 + column 3, rows 0..1).
+        let (blocks, status, initial) = spawn_request_collect(&mut host_app, &mut client_app);
+        assert!(status, "the 9 Status announcement precedes the walk");
+        assert!(initial, "49 InitialSpawn closes the join bundle");
+        assert_eq!(blocks, 6, "only the unlatched sections stream (a18-131)");
+        assert!(
+            client_app
+                .world_chests
+                .get(0)
+                .and_then(|c| c.slots.first())
+                .is_some_and(|s| s.kind == 48 && s.count == 1),
+            "the new section's chest contents rode SyncChestContentsForSection (a18-250)"
+        );
+
+        // The exact repeat request: every cell is now latched -> no TileBlock.
+        let (blocks, status, initial) = spawn_request_collect(&mut host_app, &mut client_app);
+        assert!(status, "the repeat 9 Status is still emitted");
+        assert!(initial, "the repeat join bundle still closes with 49");
+        assert_eq!(blocks, 0, "a repeat SpawnRequest re-streams no section (a18-131)");
+    }
+
+    // c0286: `163 ServerInfo` (`NetMessage.cs:1715-1757`): `players` counts
+    // `Main.player[j].active` (`:1721-1728`: a fresh/CONNECTED joiner is not
+    // active yet; the C# sets `active = true` only in `Player.Spawn`,
+    // `Player.cs:37966`) and `host_name` is `Dns.GetHostName()` falling back
+    // to `Environment.MachineName` (`:1731-1744`), not a hardcoded "localhost".
+    #[test]
+    fn f315_c0286_server_info_counts_in_world_slots_and_machine_name() {
+        let (mut host_app, _) = apps();
+        assert!(host_app.player.is_none(), "pure host fixture: no local player");
+        let server = net::Server::start(0, String::new()).unwrap();
+        let addr = server.addr().to_string();
+        host_app.net = NetRole::Host(server);
+        let client = net::Client::connect(&addr).unwrap();
+        client.send(&C2s::Connect(net::CONNECT_VERSION.to_string()));
+        let mut info = None;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while info.is_none() && std::time::Instant::now() < deadline {
+            host_app.poll_net();
+            while let Ok(ev) = client.events.try_recv() {
+                if let net::ClientEvent::Frame(S2c::ServerInfo(si)) = ev {
+                    info = Some(*si);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let info = info.expect("163 ServerInfo on Connect");
+        assert_eq!(
+            info.players, 0,
+            "the FRESH/CONNECTED joiner and an absent host player count 0 (NetMessage.cs:1721-1728)"
+        );
+        assert_eq!(
+            info.host_name,
+            server_host_name(),
+            "host_name uses the machine name / C# fallback (NetMessage.cs:1731-1744)"
+        );
+        let expected_name = server_host_name();
+        if std::env::var("COMPUTERNAME").ok().is_some_and(|s| !s.is_empty()) {
+            assert_eq!(info.host_name, std::env::var("COMPUTERNAME").unwrap());
+        } else {
+            assert_eq!(info.host_name, expected_name);
+        }
+
+        // One slot at State 10 plus the local host player -> 2 active.
+        let role = std::mem::replace(&mut host_app.net, NetRole::Off);
+        if let NetRole::Host(server) = &role {
+            server.set_state(1, slot_state::IN_WORLD);
+            host_app.player = Some(player::Player::spawn(&host_app.world));
+            host_app.send_server_info(server, 1);
+        }
+        host_app.net = role;
+        let mut info2 = None;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while info2.is_none() && std::time::Instant::now() < deadline {
+            while let Ok(ev) = client.events.try_recv() {
+                if let net::ClientEvent::Frame(S2c::ServerInfo(si)) = ev {
+                    info2 = Some(*si);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let info2 = info2.expect("the second 163 ServerInfo");
+        assert_eq!(
+            info2.players, 2,
+            "State 10 slot + local host player (NetMessage.cs:1721-1728)"
+        );
+    }
+
+    fn liquid_record(liquid: u8, liquid_kind: u8) -> net::TileRecord {
+        net::TileRecord {
+            active: false,
+            kind: 0,
+            frame_important: false,
+            frame_x: 0,
+            frame_y: 0,
+            wall: 0,
+            wall_frame: 0,
+            liquid,
+            liquid_kind,
+            half_brick: false,
+            slope: 0,
+            actuator: false,
+            inactive: false,
+            paint: 0,
+            wall_paint: 0,
+            wires: 0,
+            invisible_block: false,
+            invisible_wall: false,
+            fullbright_block: false,
+            fullbright_wall: false,
+        }
+    }
+
+    // c0289: `MessageBuffer.cs:1427-1430` sets `tile4.liquid = flag9 ? 1 : 0`
+    // (the port's dry amount is 0) and reads `liquidType` only inside
+    // `if (flag9)` (`:1483-1487`), so a dry `20 SectionRange` record leaves the
+    // existing liquid kind alone. The `10` path starts from
+    // `ClearEverything()` (`Tile.cs:108-121`) whose kind is Water.
+    #[test]
+    fn f315_c0289_range_dry_record_keeps_liquid_kind_tile_block_resets_it() {
+        use tr_core::tile::LiquidKind;
+        let mut world = tr_core::World::new("f315".into(), 32, 32);
+        let (x, y) = (5i32, 5i32);
+        let idx = world.index(x, y);
+        world.tiles[idx].liquid = 80;
+        world.tiles[idx].set_liquid_kind(LiquidKind::Lava);
+
+        // `20` dry: amount clears, Lava kind survives.
+        App::apply_tile_record(&mut world, x, y, &liquid_record(0, 0), true);
+        assert_eq!(world.tiles[idx].liquid, 0);
+        assert_eq!(
+            world.tiles[idx].liquid_kind(),
+            LiquidKind::Lava,
+            "dry 20 keeps the previous liquidType (MessageBuffer.cs:1427-1430/1483-1487)"
+        );
+
+        // `20` wet: the wire kind applies.
+        App::apply_tile_record(&mut world, x, y, &liquid_record(120, 2), true);
+        assert_eq!(world.tiles[idx].liquid, 120);
+        assert_eq!(world.tiles[idx].liquid_kind(), LiquidKind::Honey);
+
+        // `10` dry: ClearEverything resets the kind to Water.
+        world.tiles[idx].liquid = 50;
+        world.tiles[idx].set_liquid_kind(LiquidKind::Shimmer);
+        App::apply_tile_record(&mut world, x, y, &liquid_record(0, 0), false);
+        assert_eq!(world.tiles[idx].liquid, 0);
+        assert_eq!(
+            world.tiles[idx].liquid_kind(),
+            LiquidKind::Water,
+            "10 TileBlock ClearEverything defaults to Water (Tile.cs:108-121)"
+        );
+    }
+
+    // c0291: `Player.ManaEffect` (`Player.cs:4522`) builds
+    // `new Rectangle((int)position.X, (int)position.Y, 20, 42)`: the peer's
+    // fractional position truncates toward zero (a18-133).
+    #[test]
+    fn f315_c0291_peer_mana_text_truncates_the_rect_origin() {
+        let (mut host_app, _client_app) = in_world_pair();
+        host_app.player = None;
+        host_app.remote_players.clear();
+        host_app.remote_players.insert(
+            7,
+            net::PlayerNet {
+                id: 7,
+                x: 300.9,
+                y: 400.9,
+                hp: 100,
+                max_hp: 100,
+                ..Default::default()
+            },
+        );
+        host_app.combat_texts.clear();
+        let text = "20";
+        let size = match host_app.lookups.combat_text_font.as_ref() {
+            Some(f) => [
+                crate::ui::text::font_width(f, text, 1.0),
+                f.line_spacing,
+            ],
+            None => [text.chars().count() as f32 * 8.0, 10.0],
+        };
+        let mut expected_rng = host_app.rngs.global().clone();
+        let jx = expected_rng.next_range(-10, 11) as f32;
+        let jy = expected_rng.next_range(-21, 22) as f32;
+        let ex = 300.0 + 20.0 * 0.5 - size[0] * 0.5 + jx;
+        let ey = 400.0 + 42.0 * 0.25 - size[1] * 0.5 + jy;
+        host_app.spawn_peer_mana_text(7, 20);
+        let t = host_app
+            .combat_texts
+            .iter()
+            .find(|t| t.active && t.text == text)
+            .expect("the peer mana text");
+        assert_eq!(
+            t.position[0].to_bits(),
+            ex.to_bits(),
+            "X uses (int)300.9 = 300, got {} vs {}",
+            t.position[0],
+            ex
+        );
+        assert_eq!(
+            t.position[1].to_bits(),
+            ey.to_bits(),
+            "Y uses (int)400.9 = 400, got {} vs {}",
+            t.position[1],
+            ey
+        );
     }
 }
