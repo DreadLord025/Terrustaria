@@ -67,6 +67,12 @@ pub struct PointerCache {
     /// `LeftMouseDown` consumer can replay it. The flag is **per button**, like
     /// the cache itself — a Right press must not clear a Left pairing.
     pub(crate) last_press_also_down: bool,
+    /// The C# fires `ClickEvent` **and** `MouseUpEvent` on the same release
+    /// inside the down element (`UserInterface.cs:250-255`); the port keeps
+    /// the single `PointerEvent` and exposes the paired `Up` through this flag
+    /// so a `MouseUp` consumer can replay it. The flag is **per button**, like
+    /// the cache itself — a Right release must not disturb a Left pairing.
+    pub(crate) last_release_also_up: bool,
     /// `InputPointerCache.LastTimeDown` (`:15`) — ms of the last press.
     pub(crate) last_time_down_ms: f64,
 }
@@ -79,6 +85,7 @@ impl Default for PointerCache {
             last_clicked: None,
             last_down_rect: None,
             last_press_also_down: false,
+            last_release_also_up: false,
             last_time_down_ms: f64::NEG_INFINITY,
         }
     }
@@ -89,13 +96,15 @@ impl PointerCache {
     /// resets `LastTimeDown`. `WasDown` is *not* touched here: the C#'s
     /// `ImmediatelyUpdateInputPointers` (`:159-163`) re-syncs it from the live
     /// buttons right after, which is what `PointerState::reset_on_state_change`
-    /// ports. The paired-`Down` flag has no C# field (the port's stand-in for
-    /// the two delegates fired in one press arm) and is cleared with the cache.
+    /// ports. The paired-`Down`/paired-`Up` flags have no C# field (the port's
+    /// stand-ins for the two delegates fired in one edge arm) and are cleared
+    /// with the cache.
     pub(crate) fn clear(&mut self) {
         self.last_clicked = None;
         self.last_down = None;
         self.last_down_rect = None;
         self.last_press_also_down = false;
+        self.last_release_also_up = false;
         self.last_time_down_ms = f64::NEG_INFINITY;
     }
 }
@@ -117,10 +126,13 @@ pub enum PointerEvent {
     Down,
     /// `element.LeftMouseUp/RghtMouseUp(evt)` (`:59-62`, `:80-83`).
     Up,
-    /// `element.LeftClick/RghtClick(evt)` — the release inside the down element
-    /// (`:249`). The event carries no id: the target is the pressed element,
-    /// readable through [`PointerState::last_clicked`] (the C# fires the
-    /// handler on its `lastDown`, `:245-252`).
+    /// `element.LeftClick/RghtClick(evt)` (`UserInterface.cs:252`) — the release
+    /// inside the down element. The C# also fires `cache.MouseUpEvent(lastDown)`
+    /// unconditionally on that same release (`:255`), so a `Click` carries the
+    /// paired `Up` exposed through [`PointerState::last_release_also_up`]. The
+    /// event carries no id: the target is the pressed element, readable through
+    /// [`PointerState::last_clicked`] (the C# fires the handler on its
+    /// `lastDown`, `:249-253`).
     Click,
     /// `element.LeftDoubleClick/RghtDoubleClick(evt)` (`:238`).
     DoubleClick,
@@ -177,12 +189,36 @@ impl PointerState {
 
     /// The C#'s paired second-press delegates: the last **left** `press_at`
     /// produced `MouseDownEvent` and `DoubleClickEvent`
-    /// (`UserInterface.cs:236-244`). The flag is stored per button
-    /// (`PointerCache::last_press_also_down`) so a Right press cannot clear a
-    /// Left pairing; both current readers (`app/loop.rs`'s front release) are
-    /// left-button paths.
+    /// (`UserInterface.cs:239-244`). Convenience wrapper over
+    /// [`PointerState::last_press_also_down_for`] for the left-button release
+    /// paths (`app/loop.rs`, `app/flow.rs`); both caches carry their own flag
+    /// (`:53-91`).
     pub fn last_press_also_down(&self) -> bool {
-        self.left.last_press_also_down
+        self.last_press_also_down_for(PointerButton::Left)
+    }
+
+    /// The paired-`Down` flag of `button`'s cache: the last press on that button
+    /// produced `MouseDownEvent` and `DoubleClickEvent`
+    /// (`UserInterface.cs:239-244`). The two `InputPointerCache` instances are
+    /// independent (`:53-91`), so a Right press never clears a Left pairing and
+    /// a Left press never clears a Right one.
+    pub fn last_press_also_down_for(&self, button: PointerButton) -> bool {
+        match button {
+            PointerButton::Left => self.left.last_press_also_down,
+            PointerButton::Right => self.right.last_press_also_down,
+        }
+    }
+
+    /// The paired-`Up` flag of `button`'s cache: the last release on that button
+    /// returned [`PointerEvent::Click`] and the C# also fired
+    /// `cache.MouseUpEvent(lastDown)` on that same release
+    /// (`UserInterface.cs:252-255`). A release outside the pressed element
+    /// raises only `MouseUpEvent` (`:255`) and clears the flag.
+    pub fn last_release_also_up(&self, button: PointerButton) -> bool {
+        match button {
+            PointerButton::Left => self.left.last_release_also_up,
+            PointerButton::Right => self.right.last_release_also_up,
+        }
     }
 
     /// `InputPointerCache.LastDown` (`UserInterface.cs:19`) — the element that
@@ -239,7 +275,12 @@ impl PointerState {
     /// [`PointerState::press`] with the pressed element's rect. The production
     /// front path passes the rect so the release can run the C#'s
     /// `lastDown.ContainsPoint(MousePosition)` against the element that took
-    /// the press (`UserInterface.cs:246`) instead of the live hit table.
+    /// the press (`UserInterface.cs:250`) instead of the live hit table.
+    ///
+    /// A press that arrives while the button's cache is already down is not an
+    /// edge (`isDown && !cache.WasDown`, `UserInterface.cs:236`) and returns
+    /// `None` without touching the cache — the same no-op the C#'s per-frame
+    /// `HandleClick` takes on held frames.
     pub fn press_at(
         &mut self,
         now_ms: f64,
@@ -248,7 +289,7 @@ impl PointerState {
         hit_rect: Option<[f32; 4]>,
     ) -> Option<PointerEvent> {
         // The C# fires `MouseDownEvent` and then `DoubleClickEvent` on the
-        // second press (`UserInterface.cs:234-240`); the port keeps the single
+        // second press (`UserInterface.cs:239-242`); the port keeps the single
         // `PointerEvent` but exposes the paired `Down` through this flag so a
         // `UIElement.LeftMouseDown` consumer can still dispatch it. The flag is
         // per button: this press clears only its own button's pairing.
@@ -256,37 +297,46 @@ impl PointerState {
             PointerButton::Left => &mut self.left,
             PointerButton::Right => &mut self.right,
         };
+        // `isDown && !cache.WasDown` (`UserInterface.cs:236`): a repeated press
+        // while the cache is already down is not an edge. `WasDown` is already
+        // true, so nothing changes (the C# still writes `cache.WasDown = isDown`
+        // at `:258`, which leaves it true).
+        if cache.was_down {
+            return None;
+        }
         cache.last_press_also_down = false;
-        // `if (isDown && !cache.WasDown && mouseElement != null)` (`:232`).
+        // `if (isDown && !cache.WasDown && mouseElement != null)` (`:236`).
         if !hit.is_some() {
             cache.was_down = true;
             cache.last_down_rect = None;
             return None;
         }
         let element = hit.expect("checked above");
-        // `if (cache.LastClicked == mouseElement && time - cache.LastTimeDown < 500)` (`:236`).
+        // `if (cache.LastClicked == mouseElement && time - cache.LastTimeDown < 500)` (`:240`).
         let double = cache.last_clicked == Some(element)
             && now_ms - cache.last_time_down_ms < DOUBLE_CLICK_MS;
         cache.last_down = Some(element);
         cache.last_down_rect = hit_rect;
         if double {
-            // `cache.DoubleClickEvent(...); cache.LastClicked = null;` (`:238-239`).
+            // `cache.DoubleClickEvent(...); cache.LastClicked = null;` (`:242-243`).
             cache.last_clicked = None;
             cache.was_down = true;
             cache.last_time_down_ms = now_ms;
             cache.last_press_also_down = true;
             return Some(PointerEvent::DoubleClick);
         }
-        // `cache.MouseDownEvent(...)` (`:235`) + `cache.LastTimeDown = time` (`:241`).
+        // `cache.MouseDownEvent(...)` (`:239`) + `cache.LastTimeDown = time` (`:245`).
         cache.was_down = true;
         cache.last_time_down_ms = now_ms;
         Some(PointerEvent::Down)
     }
 
-    /// The release edge of `HandleClick` (`UserInterface.cs:243-253`): the click is
+    /// The release edge of `HandleClick` (`UserInterface.cs:247-256`): the click is
     /// produced only when the pointer is still inside the element that took the
-    /// press (`lastDown.ContainsPoint(this.MousePosition)`, `:246`), then the
-    /// `MouseUp` delegate and `LastDown = null`.
+    /// press (`lastDown.ContainsPoint(this.MousePosition)`, `:250`), then the
+    /// `MouseUp` delegate (`:255`, fired on every release — paired with the click
+    /// through [`PointerState::last_release_also_up`]) and `LastDown = null`
+    /// (`:256`).
     ///
     /// This is the id-only pair with [`PointerState::press`]; a press that
     /// carried a rect ([`PointerState::press_at`]) must be released through
@@ -308,23 +358,28 @@ impl PointerState {
             cache.last_down_rect.is_none(),
             "a press_at must be released through release_at"
         );
-        // `else if (!isDown && cache.WasDown && cache.LastDown != null)` (`:243`).
+        // `else if (!isDown && cache.WasDown && cache.LastDown != null)` (`:247`).
         if cache.last_down.is_none() {
             cache.was_down = false;
+            cache.last_release_also_up = false;
             return None;
         }
         let last_down = cache.last_down.expect("checked above");
-        // `if (lastDown.ContainsPoint(this.MousePosition))` (`:246`) — the port's
+        // `if (lastDown.ContainsPoint(this.MousePosition))` (`:250`) — the port's
         // analogue is the element still under the pointer.
         let clicked = hit == Some(last_down);
         if clicked {
-            // `cache.ClickEvent(...); cache.LastClicked = cache.LastDown;` (`:248-249`).
+            // `cache.ClickEvent(...); cache.LastClicked = cache.LastDown;` (`:252-253`).
             cache.last_clicked = cache.last_down;
         }
         let _ = now_ms;
         cache.last_down = None;
         cache.last_down_rect = None;
         cache.was_down = false;
+        // `cache.MouseUpEvent(lastDown, ...)` (`:255`) runs on every release arm,
+        // after `ClickEvent` when clicked: `Click` is the pair Click + Up, and the
+        // paired `Up` is exposed through `last_release_also_up`.
+        cache.last_release_also_up = clicked;
         if clicked {
             Some(PointerEvent::Click)
         } else {
@@ -333,14 +388,14 @@ impl PointerState {
     }
 
     /// [`PointerState::release`] against the **pressed element's stored rect**:
-    /// `lastDown.ContainsPoint(this.MousePosition)` (`UserInterface.cs:246`)
+    /// `lastDown.ContainsPoint(this.MousePosition)` (`UserInterface.cs:250`)
     /// on the truncated XNA rect/point. `hit` is only the legacy fallback for
     /// presses that did not carry a rect ([`PointerState::press`]).
     ///
     /// The stored rect is the press-time capture; a caller that can resolve the
     /// pressed element's **current** rect at release should use
     /// [`PointerState::release_at_live`] instead (the C#'s `lastDown` is a live
-    /// `UIElement`, `:245-246`).
+    /// `UIElement`, `:249-250`).
     pub fn release_at(
         &mut self,
         now_ms: f64,
@@ -354,7 +409,7 @@ impl PointerState {
     /// [`PointerState::release_at`] with the pressed element's **live rect**,
     /// resolved by the caller at release time (`front_press_rect(last_down)`
     /// on the port's front path). The C#'s `lastDown.ContainsPoint(...)`
-    /// (`UserInterface.cs:246`) reads the `UIElement`'s current `_dimensions`,
+    /// (`UserInterface.cs:250`) reads the `UIElement`'s current `_dimensions`,
     /// not a press-time snapshot, so `live_rect` takes precedence over the
     /// rect captured by [`PointerState::press_at`]; `None` keeps that capture
     /// (and the `hit` id compare when the press carried no rect at all).
@@ -372,6 +427,7 @@ impl PointerState {
         };
         if cache.last_down.is_none() {
             cache.was_down = false;
+            cache.last_release_also_up = false;
             return None;
         }
         let last_down = cache.last_down.expect("checked above");
@@ -386,6 +442,10 @@ impl PointerState {
         cache.last_down = None;
         cache.last_down_rect = None;
         cache.was_down = false;
+        // `cache.ClickEvent(lastDown); ... cache.MouseUpEvent(lastDown);`
+        // (`:252-255`): a click release is the pair Click + Up, reported as the
+        // single `Click` event plus the paired `Up` through this flag.
+        cache.last_release_also_up = clicked;
         if clicked {
             Some(PointerEvent::Click)
         } else {
@@ -468,12 +528,24 @@ mod tests {
         let mut m = PointerState::default();
         click(&mut m, PointerButton::Left, 1000.0, 7);
         // The second press at 1000 + 300 ms on the same element: the C# fires
-        // DoubleClickEvent and clears `LastClicked` (`:236-240`).
+        // DoubleClickEvent and clears `LastClicked` (`:240-243`).
         assert_eq!(
             m.press(1300.0, PointerButton::Left, Some(7)),
             Some(PointerEvent::DoubleClick)
         );
-        // `LastClicked = null` → a third press is a plain MouseDown again.
+        // A press while still held is not an edge (`isDown && !cache.WasDown`,
+        // `:236`); the button has to come up first (`!isDown && cache.WasDown`,
+        // `:247`). Releasing outside `lastDown` (`ContainsPoint` false, `:250`)
+        // leaves `LastClicked` null, so the next press is a plain MouseDown.
+        assert_eq!(
+            m.press(1350.0, PointerButton::Left, Some(7)),
+            None,
+            "still held: not a press edge"
+        );
+        assert_eq!(
+            m.release(1360.0, PointerButton::Left, Some(9)),
+            Some(PointerEvent::Up)
+        );
         assert_eq!(
             m.press(1400.0, PointerButton::Left, Some(7)),
             Some(PointerEvent::Down)
@@ -800,7 +872,14 @@ mod tests {
             m.last_press_also_down(),
             "the double press pairs MouseDown with DoubleClick"
         );
-        // A later plain press clears the flag again.
+        // The release arm (`!isDown && cache.WasDown && cache.LastDown != null`,
+        // `:247`) clears `WasDown`, so the next press is an edge again.
+        assert_eq!(
+            m.release(1250.0, PointerButton::Left, Some(7)),
+            Some(PointerEvent::Click)
+        );
+        // A later plain press clears the flag again (500 ms from the double
+        // press — outside the `< 500.0` window, `:240`).
         assert_eq!(
             m.press(1700.0, PointerButton::Left, Some(7)),
             Some(PointerEvent::Down)
@@ -861,5 +940,141 @@ mod tests {
         // A state change still clears both caches' flags.
         m.reset_on_state_change([false, false]);
         assert!(!m.last_press_also_down());
+    }
+
+    /// A Right double press raises the paired `Down` on its own cache: C#'s
+    /// `RightMouse` has the same `MouseDownEvent` + `DoubleClickEvent` pair as
+    /// `LeftMouse` (`UserInterface.cs:53-91`, `:239-243`). The flag is per
+    /// button, so the parameterized accessor reads the Right cache and the
+    /// left convenience wrapper stays untouched.
+    #[test]
+    fn w5_a_right_double_press_reports_its_own_also_down_flag() {
+        let mut m = PointerState::default();
+        click(&mut m, PointerButton::Right, 1000.0, 4);
+        assert!(!m.last_press_also_down_for(PointerButton::Right));
+        assert_eq!(
+            m.press(1200.0, PointerButton::Right, Some(4)),
+            Some(PointerEvent::DoubleClick)
+        );
+        assert!(m.last_press_also_down_for(PointerButton::Right));
+        assert!(!m.last_press_also_down_for(PointerButton::Left));
+        assert!(
+            !m.last_press_also_down(),
+            "the left convenience wrapper reads only the Left cache"
+        );
+        // The flag survives the release (read by the release handler) and is
+        // cleared by a state change (`Clear()`).
+        assert_eq!(
+            m.release(1250.0, PointerButton::Right, Some(4)),
+            Some(PointerEvent::Click)
+        );
+        assert!(m.last_press_also_down_for(PointerButton::Right));
+        m.reset_on_state_change([false, false]);
+        assert!(!m.last_press_also_down_for(PointerButton::Right));
+    }
+
+    /// C# `HandleClick` gates the press arm on `isDown && !cache.WasDown`
+    /// (`UserInterface.cs:236`) and writes `cache.WasDown = isDown` at `:258`.
+    /// A repeated press while the cache is already down is not an edge: it
+    /// fires nothing, leaves `LastTimeDown`/`LastDown` alone and keeps
+    /// `WasDown` true.
+    #[test]
+    fn w5_a_press_while_already_down_is_not_an_edge() {
+        let mut m = PointerState::default();
+        assert_eq!(
+            m.press(1000.0, PointerButton::Left, Some(7)),
+            Some(PointerEvent::Down)
+        );
+        assert_eq!(
+            m.press(1100.0, PointerButton::Left, Some(7)),
+            None,
+            "the button is still down (`WasDown == true`)"
+        );
+        assert_eq!(
+            m.press(1300.0, PointerButton::Left, Some(7)),
+            None,
+            "no Down/DoubleClick repeats while held"
+        );
+        assert!(!m.last_press_also_down());
+        // The release edge is still the one armed at t=1000: Click, and
+        // `LastTimeDown` stayed 1000 (400 ms before the next press, `< 500.0`).
+        assert_eq!(
+            m.release(1350.0, PointerButton::Left, Some(7)),
+            Some(PointerEvent::Click)
+        );
+        assert_eq!(
+            m.press(1400.0, PointerButton::Left, Some(7)),
+            Some(PointerEvent::DoubleClick)
+        );
+    }
+
+    /// C# fires `ClickEvent` and then the unconditional `MouseUpEvent` on the
+    /// same release (`UserInterface.cs:252-255`). The single-event port reports
+    /// `Click` and pairs the `Up` through `last_release_also_up`; a release
+    /// outside `lastDown` raises only `MouseUpEvent` (`Up`, flag false).
+    #[test]
+    fn w5_a_click_release_also_reports_the_up_event() {
+        let mut m = PointerState::default();
+        assert!(!m.last_release_also_up(PointerButton::Left));
+        assert_eq!(
+            m.press(1000.0, PointerButton::Left, Some(7)),
+            Some(PointerEvent::Down)
+        );
+        assert_eq!(
+            m.release(1050.0, PointerButton::Left, Some(7)),
+            Some(PointerEvent::Click)
+        );
+        assert!(m.last_release_also_up(PointerButton::Left));
+        // Per-cache: the Right button saw no release.
+        assert!(!m.last_release_also_up(PointerButton::Right));
+
+        // The rect-based release path sets the same flag.
+        m.press_at(
+            2000.0,
+            PointerButton::Left,
+            Some(7),
+            Some([10.0, 10.0, 20.0, 20.0]),
+        );
+        assert_eq!(
+            m.release_at(
+                2050.0,
+                PointerButton::Left,
+                glam::Vec2::new(20.0, 20.0),
+                Some(9),
+            ),
+            Some(PointerEvent::Click)
+        );
+        assert!(m.last_release_also_up(PointerButton::Left));
+
+        // Outside the pressed rect: `ContainsPoint` false (`:250`) → the bare
+        // `MouseUpEvent` (`:255`), so no paired Up beyond the returned `Up`.
+        m.press_at(
+            3000.0,
+            PointerButton::Left,
+            Some(7),
+            Some([10.0, 10.0, 20.0, 20.0]),
+        );
+        assert_eq!(
+            m.release_at(
+                3050.0,
+                PointerButton::Left,
+                glam::Vec2::new(30.0, 20.0),
+                Some(7),
+            ),
+            Some(PointerEvent::Up)
+        );
+        assert!(!m.last_release_also_up(PointerButton::Left));
+
+        // The Right cache keeps its own paired-Up flag.
+        assert_eq!(
+            m.press(4000.0, PointerButton::Right, Some(4)),
+            Some(PointerEvent::Down)
+        );
+        assert_eq!(
+            m.release(4050.0, PointerButton::Right, Some(4)),
+            Some(PointerEvent::Click)
+        );
+        assert!(m.last_release_also_up(PointerButton::Right));
+        assert!(!m.last_release_also_up(PointerButton::Left));
     }
 }
