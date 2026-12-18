@@ -3,8 +3,9 @@
 //! `TELogicSensor`-style shell `TETeleportationPylon.cs`.
 //!
 //! Source map (line numbers into `decompiled/Terraria/`):
-//! - the type enum `TeleportPylonType.cs:5-17` (11 kinds, the discriminant =
-//!   the tile style, `TETeleportationPylon.cs:175-178`)
+//! - the type enum `TeleportPylonType.cs:5-17` (11 kinds; `: byte` at `:3`
+//!   makes the unchecked `(TeleportPylonType)style` cast at
+//!   `TETeleportationPylon.cs:177-180` truncate to the low byte)
 //! - the style → item map (`:116-131`): 0 → 4876 (the default surface
 //!   purity), 1 → 4875, 2-8 → 4916-4921 + 4951, 9/10 → 5652/5653
 //! - the network scan (`TeleportPylonsSystem.cs:62-84`): the TE book walk
@@ -43,11 +44,15 @@ pub enum PylonType {
     Victory,
     Underworld,
     Shimmer,
-    /// `(TeleportPylonType)style` for a style outside 0..=10 (`TETeleportationPylon.cs:175-178`).
-    /// The C# cast is unchecked, so such a pylon stays in the network list and
-    /// the accept switch's `default` treats it as always-accepting
-    /// (`TeleportPylonsSystem.cs:299-300`); `item_id` falls to 4876.
-    Unknown,
+    /// `(TeleportPylonType)style` for a style whose **byte-truncated** value is
+    /// outside 0..=10 (`TETeleportationPylon.cs:177-180`). The cast is
+    /// unchecked over `TeleportPylonType : byte` (`TeleportPylonType.cs:3`), so
+    /// the low byte survives (`267 -> 11`, `12 -> 12`): the C# keeps such a
+    /// pylon in the network list, the accept switch's `default` treats it as
+    /// always-accepting (`TeleportPylonsSystem.cs:309-310`), `item_id` falls
+    /// to 4876, and the map layer draws the raw byte column
+    /// (`TeleportPylonsMapLayer.cs:73-79`'s `(byte)info2.TypeOfPylon`).
+    Unknown(u8),
 }
 
 impl PylonType {
@@ -68,30 +73,45 @@ impl PylonType {
         })
     }
 
-    /// `GetPylonTypeFromPylonTileStyle` (`TETeleportationPylon.cs:175-178`):
-    /// the tile style IS the type (`frameX / 54`). The C# cast accepts any
-    /// `int`; a style outside the 11 kinds is not a real pylon, so narrow
-    /// fallibly — a truncating `as u8` would fold `256..=265` onto real types
-    /// (e.g. 257 → Jungle) and skip `GetPylonItemTypeFromTileStyle`'s
-    /// `_ => 4876` default.
+    /// `GetPylonTypeFromPylonTileStyle` (`TETeleportationPylon.cs:177-180`):
+    /// the tile style IS the type (`frameX / 54`), cast unchecked to
+    /// `TeleportPylonType : byte` (`TeleportPylonType.cs:3`) — the low byte
+    /// survives (`(byte)257 == 1` Jungle, `(byte)266 == 10` Shimmer). `Some`
+    /// only for the 11 real kinds; any other truncated byte is `None` (the
+    /// network scan keeps it as [`Self::Unknown`] through
+    /// [`Self::from_tile_style_raw`]).
     pub fn from_tile_style(style: i32) -> Option<Self> {
-        u8::try_from(style).ok().and_then(Self::from_id)
+        Self::from_id(style as u8)
     }
 
-    /// The network scan's `(TeleportPylonType)style` (`TETeleportationPylon.cs:171-178`):
-    /// an unchecked cast, so an out-of-range style survives as [`Self::Unknown`]
-    /// instead of being dropped from the pylon list (`TeleportPylonsSystem.cs:299`).
+    /// The network scan's `(TeleportPylonType)style` (`TETeleportationPylon.cs:171-180`):
+    /// an unchecked byte cast (`style as u8`, C# `(byte)style`), so an
+    /// out-of-range style survives as [`Self::Unknown`] carrying the low byte
+    /// instead of being dropped from the pylon list
+    /// (`TeleportPylonsSystem.cs:299-300`).
     pub fn from_tile_style_raw(style: i32) -> Self {
-        u8::try_from(style)
-            .ok()
-            .and_then(Self::from_id)
-            .unwrap_or(Self::Unknown)
+        let raw = style as u8;
+        Self::from_id(raw).unwrap_or(Self::Unknown(raw))
     }
 
     /// The inverse of [`Self::from_tile_style`] — the `SpriteFrame` column the
-    /// map layer draws (`TeleportPylonsMapLayer.cs:73-79`'s `TypeOfPylon`).
+    /// map layer draws (`TeleportPylonsMapLayer.cs:73-79`'s `(byte)TypeOfPylon`):
+    /// [`Self::Unknown`] returns its stored low byte.
     pub fn style(self) -> u8 {
-        self as u8
+        match self {
+            PylonType::SurfacePurity => 0,
+            PylonType::Jungle => 1,
+            PylonType::Hallow => 2,
+            PylonType::Underground => 3,
+            PylonType::Beach => 4,
+            PylonType::Desert => 5,
+            PylonType::Snow => 6,
+            PylonType::GlowingMushroom => 7,
+            PylonType::Victory => 8,
+            PylonType::Underworld => 9,
+            PylonType::Shimmer => 10,
+            PylonType::Unknown(raw) => raw,
+        }
     }
 
     /// `GetPylonItemTypeFromTileStyle` (`:116-131`): the placed item.
@@ -109,7 +129,7 @@ impl PylonType {
             PylonType::Underworld => 5652,
             PylonType::Shimmer => 5653,
             // `GetPylonItemTypeFromTileStyle`'s `_ => 4876` (`TETeleportationPylon.cs:129`).
-            PylonType::Unknown => 4876,
+            PylonType::Unknown(_) => 4876,
         }
     }
 }
@@ -240,7 +260,7 @@ pub fn does_pylon_accept_teleportation(
         PylonType::Shimmer => metrics.enough_tiles_for_shimmer(),
         // `TeleportPylonsSystem.cs:299-300`: the unchecked-cast styles fall to
         // `default: return true`.
-        PylonType::Unknown => true,
+        PylonType::Unknown(_) => true,
     }
 }
 
@@ -449,8 +469,10 @@ pub fn scan_pylons(world: &World) -> Vec<PylonInfo> {
             continue;
         }
         // `GetPylonStyleFromTile` (`:110-113`): `frameX / 54`, then the
-        // unchecked `(TeleportPylonType)style` cast (`TETeleportationPylon.cs:175-178`).
-        // Out-of-range styles survive as `Unknown` (the C# keeps them in the list).
+        // unchecked `(TeleportPylonType)style` byte cast (`TETeleportationPylon.cs:175-180`).
+        // The low byte survives; real kinds map to their variant and any
+        // other byte is stored as `Unknown(raw)` (the C# keeps them in the
+        // list and the map layer draws the raw column).
         let pylon_type = PylonType::from_tile_style_raw(t.frame_x as i32 / 54);
         out.push(PylonInfo {
             x: e.x,
@@ -492,6 +514,81 @@ mod tests {
         assert_eq!(PylonType::Jungle.item_id(), 4875);
         assert_eq!(PylonType::GlowingMushroom.item_id(), 4921);
         assert_eq!(PylonType::Shimmer.item_id(), 5653);
+    }
+
+    /// c3116 / c3166 / F504 c0736 — `TeleportPylonType : byte`
+    /// (`TeleportPylonType.cs:3`) makes the unchecked `(TeleportPylonType)style`
+    /// cast (`TETeleportationPylon.cs:177-180`) truncate to the low byte:
+    /// `(byte)256 == 0`, `(byte)257 == 1` (Jungle), `(byte)266 == 10`
+    /// (Shimmer), `(byte)267 == 11` (an unknown byte kept raw). The network
+    /// scan stores the truncated type for real kinds and `Unknown(raw)` for
+    /// every other byte (map column, item 4876, default accept).
+    #[test]
+    fn c3116_pylon_style_cast_truncates_and_unknown_keeps_the_raw_byte() {
+        // `from_tile_style` mirrors the byte cast + the 11 real kinds.
+        assert_eq!(PylonType::from_tile_style(256), Some(PylonType::SurfacePurity));
+        assert_eq!(PylonType::from_tile_style(257), Some(PylonType::Jungle));
+        assert_eq!(PylonType::from_tile_style(266), Some(PylonType::Shimmer));
+        assert_eq!(PylonType::from_tile_style(267), None, "11 is not a real kind");
+        assert_eq!(PylonType::from_tile_style(12), None);
+        // `from_tile_style_raw` keeps the low byte on `Unknown`.
+        assert_eq!(PylonType::from_tile_style_raw(256), PylonType::SurfacePurity);
+        assert_eq!(PylonType::from_tile_style_raw(257), PylonType::Jungle);
+        assert_eq!(PylonType::from_tile_style_raw(266), PylonType::Shimmer);
+        assert_eq!(PylonType::from_tile_style_raw(267), PylonType::Unknown(11));
+        assert_eq!(PylonType::from_tile_style_raw(12), PylonType::Unknown(12));
+        assert_eq!(PylonType::from_tile_style_raw(-245), PylonType::Unknown(11));
+        // The stored raw byte is what the map layer draws and what
+        // `item_id` / `npcs_needed` / the accept switch read.
+        assert_eq!(PylonType::Unknown(12).style(), 12);
+        assert_eq!(PylonType::Unknown(11).style(), 11);
+        assert_eq!(PylonType::Unknown(12).item_id(), 4876);
+        assert_eq!(npcs_needed(PylonType::Unknown(12)), 2);
+        let metrics = SceneMetrics::new();
+        let w = world();
+        assert!(does_pylon_accept_teleportation(
+            &metrics,
+            PylonType::Unknown(12),
+            400,
+            100,
+            &w
+        ));
+        // The network scan reads `frameX / 54` through the byte cast:
+        // 257 -> Jungle (the biome gate applies), 266 -> Shimmer,
+        // 12 -> Unknown(12) (map column 12, not the old collapsed 11).
+        let mut w2 = world();
+        put_pylon(&mut w2, 400, 100, 257);
+        put_pylon(&mut w2, 500, 100, 266);
+        put_pylon(&mut w2, 600, 100, 12);
+        for (x, y) in [(400, 100), (500, 100), (600, 100)] {
+            w2.tile_entities
+                .place_unchecked(crate::tile_entities::TeKind::TeleportationPylon, x, y);
+        }
+        let pylons = scan_pylons(&w2);
+        assert_eq!(pylons.len(), 3);
+        let at = |x: i16| pylons.iter().find(|p| p.x == x).unwrap();
+        assert_eq!(at(400).pylon_type, PylonType::Jungle);
+        assert_eq!(at(500).pylon_type, PylonType::Shimmer);
+        assert_eq!(at(600).pylon_type, PylonType::Unknown(12));
+        assert_eq!(at(600).pylon_type.style(), 12);
+        // Truncated style 257 is Jungle, so the biome gate reads the jungle
+        // metric instead of accepting as Unknown.
+        let mut jungle = SceneMetrics::new();
+        jungle.jungle_tile_count = 140;
+        assert!(!does_pylon_accept_teleportation(
+            &metrics,
+            at(400).pylon_type,
+            400,
+            100,
+            &w2
+        ));
+        assert!(does_pylon_accept_teleportation(
+            &jungle,
+            at(400).pylon_type,
+            400,
+            100,
+            &w2
+        ));
     }
 
     #[test]
