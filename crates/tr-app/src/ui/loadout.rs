@@ -15,27 +15,41 @@ use crate::ui::color;
 /// `Main.cs:41954-41955`: `num5 = 32` (button size), `num6 = 4` (gap).
 const BUTTON: f32 = 32.0;
 const GAP: f32 = 4.0;
-/// `Main.cs:41937-41946`: `num = 10`, minus one per unavailable extra-accessory
-/// slot (Demon Heart / master mode). The port models neither
-/// (`ui::inventory::DEMON_HEART_SLOT`/`MASTER_SLOT` are false), so `num = 8`.
-const ROW_COUNT: i32 = 8;
 /// `Main.cs:41017`: `Main.inventoryScale = 0.85f`.
 const INVENTORY_SCALE: f32 = 0.85;
 
-/// `Main.cs:41947-41951`: the button column's anchor rectangle —
+/// `Main.DrawLoadoutButtons`'s row count (`Main.cs:43035-43044`):
+/// `int num = 10; if (!demonHeartSlotAvailable) num--; if (!masterModeSlotAvailable) num--;`
+/// — the live flags are `ExtraAccessoryShow::of(player).demon_heart`/`.master`
+/// (`ui/inventory.rs:173-192`, `Main.cs:41381-41382`, `:42470-42471`).
+pub fn row_count(demon_heart_slot_available: bool, master_mode_slot_available: bool) -> i32 {
+    let mut num = 10;
+    if !demon_heart_slot_available {
+        num -= 1;
+    }
+    if !master_mode_slot_available {
+        num -= 1;
+    }
+    num
+}
+
+/// `Main.cs:43045-43049`: the button column's anchor rectangle —
 /// `x = screenWidth - 58 + 14`, `y = inventoryTop - 2 + 2`, width 4, height
-/// `num * 56 * inventoryScale`. The buttons hang off its right edge.
-fn anchor_rect(screen_w: f32, base_y: f32) -> [f32; 4] {
+/// `rows * 56 * inventoryScale` (`rows` is [`row_count`]). The buttons hang off
+/// its right edge.
+fn anchor_rect(screen_w: f32, base_y: f32, rows: i32) -> [f32; 4] {
     let x = screen_w - 58.0 + 14.0;
     let num2 = (base_y - 2.0) as i32 as f32; // `+ 0f * inventoryScale`
-    let num3 = (base_y - 2.0 + (ROW_COUNT as f32 * 56.0) * INVENTORY_SCALE) as i32 as f32;
+    let num3 = (base_y - 2.0 + (rows as f32 * 56.0) * INVENTORY_SCALE) as i32 as f32;
     [x, num2 + 2.0, 4.0, num3 - num2]
 }
 
-/// `Main.cs:41960`: button `i`'s rect —
-/// `(rectangle.X + rectangle.Width, rectangle.Y + (num5 + num6) * i, 32, num5)`.
-pub fn button_rect(screen_w: f32, base_y: f32, i: usize) -> [f32; 4] {
-    let a = anchor_rect(screen_w, base_y);
+/// `Main.cs:43056-43058`: button `i`'s rect — `(rectangle.X + rectangle.Width,
+/// rectangle.Y + (num5 + num6) * i, 32, num5)`. `rows` is [`row_count`]; the
+/// visible rects read only the anchor's X/Y/Width, so only its height follows
+/// the extra-accessory rows.
+pub fn button_rect(screen_w: f32, base_y: f32, rows: i32, i: usize) -> [f32; 4] {
+    let a = anchor_rect(screen_w, base_y, rows);
     [
         a[0] + a[2],
         a[1] + (BUTTON + GAP) * i as f32,
@@ -44,11 +58,11 @@ pub fn button_rect(screen_w: f32, base_y: f32, i: usize) -> [f32; 4] {
     ]
 }
 
-/// `rectangle2.Contains(Main.MouseScreen.ToPoint())` (`Main.cs:41965`) —
-/// `Rectangle.Contains` excludes the right/bottom edges.
-pub fn button_hit(screen_w: f32, base_y: f32, mouse: [f32; 2]) -> Option<usize> {
+/// `rectangle2.Contains(Main.MouseScreen.ToPoint())` (`Main.cs:43063`) —
+/// `Rectangle.Contains` excludes the right/bottom edges. `rows` is [`row_count`].
+pub fn button_hit_rows(screen_w: f32, base_y: f32, rows: i32, mouse: [f32; 2]) -> Option<usize> {
     for i in 0..3 {
-        let r = button_rect(screen_w, base_y, i);
+        let r = button_rect(screen_w, base_y, rows, i);
         if mouse[0] >= r[0]
             && mouse[0] < r[0] + r[2]
             && mouse[1] >= r[1]
@@ -58,6 +72,14 @@ pub fn button_hit(screen_w: f32, base_y: f32, mouse: [f32; 2]) -> Option<usize> 
         }
     }
     None
+}
+
+/// [`button_hit_rows`] from `(screen_w, base_y, mouse)` alone — the 8-row
+/// fallback (`row_count(false, false)`). The live callers (`ui/mod.rs:1523`,
+/// `app/clicks.rs:5020`) still call this without the `ExtraAccessoryShow`
+/// flags; threading them through is a caller-side follow-up (F058 PARTIAL).
+pub fn button_hit(screen_w: f32, base_y: f32, mouse: [f32; 2]) -> Option<usize> {
+    button_hit_rows(screen_w, base_y, row_count(false, false), mouse)
 }
 
 /// `ItemSlot.ShiftHueByLoadout` (`ItemSlot.cs:2829-2832`):
@@ -119,12 +141,36 @@ pub fn draw(
     current_loadout: usize,
     mouse: [f32; 2],
 ) -> i32 {
+    draw_rows(
+        r,
+        lookups,
+        screen_w,
+        base_y,
+        row_count(false, false),
+        current_loadout,
+        mouse,
+    )
+}
+
+/// [`draw`] with the C# row count (`rows` = [`row_count`]); the live
+/// `ExtraAccessoryShow` flags are threaded here by the caller follow-up
+/// (`ui/inventory.rs:1325`).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_rows(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    screen_w: f32,
+    base_y: f32,
+    rows: i32,
+    current_loadout: usize,
+    mouse: [f32; 2],
+) -> i32 {
     let Some(sheet) = lookups.extra_259 else {
         return -1;
     };
-    let hovered = button_hit(screen_w, base_y, mouse);
+    let hovered = button_hit_rows(screen_w, base_y, rows, mouse);
     for i in 0..3usize {
-        let rect = button_rect(screen_w, base_y, i);
+        let rect = button_rect(screen_w, base_y, rows, i);
         let frame_x = if i == current_loadout { 1 } else { 0 };
         draw_button_frame(r, lookups, &sheet, rect, frame_x, i as u32, [1.0; 4]);
         if hovered == Some(i) {
@@ -174,15 +220,36 @@ mod tests {
     use super::*;
 
     /// W4-g55 — the button geometry at 1280x720, `inventoryTop = 174`:
-    /// `x = 1280 - 44 = 1236`, `y = 174 + 36*i`, 32x32 (`Main.cs:41947-41960`).
+    /// `x = 1280 - 44 = 1236`, `y = 174 + 36*i`, 32x32 (`Main.cs:43045-43058`).
     #[test]
     fn w4_g55_the_button_rects_match_the_csharp_layout() {
-        let r0 = button_rect(1280.0, 174.0, 0);
+        let r0 = button_rect(1280.0, 174.0, 8, 0);
         assert_eq!(r0, [1240.0, 174.0, 32.0, 32.0]);
-        let r1 = button_rect(1280.0, 174.0, 1);
+        let r1 = button_rect(1280.0, 174.0, 8, 1);
         assert_eq!(r1, [1240.0, 210.0, 32.0, 32.0]);
-        let r2 = button_rect(1280.0, 174.0, 2);
+        let r2 = button_rect(1280.0, 174.0, 8, 2);
         assert_eq!(r2, [1240.0, 246.0, 32.0, 32.0]);
+    }
+
+    /// c2519 (a02-077) — `DrawLoadoutButtons`'s `num` (`Main.cs:43035-43044`):
+    /// `int num = 10; if (!demonHeartSlotAvailable) num--; if
+    /// (!masterModeSlotAvailable) num--;` with the live `ExtraAccessoryShow`
+    /// flags (`ui/inventory.rs:173-192`). The anchor height `num3 - num2`
+    /// (`Main.cs:43046-43049`) is `(int)(inventoryTop - 2 + num * 56 *
+    /// 0.85) - (inventoryTop - 2)` → 380/428/476 at `inventoryTop = 174`.
+    #[test]
+    fn c2519_row_count_follows_the_live_extra_accessory_flags() {
+        assert_eq!(row_count(false, false), 8);
+        assert_eq!(row_count(true, false), 9);
+        assert_eq!(row_count(false, true), 9);
+        assert_eq!(row_count(true, true), 10);
+        for (rows, h) in [(8, 380.0), (9, 428.0), (10, 476.0)] {
+            let a = anchor_rect(1280.0, 174.0, rows);
+            assert_eq!(a[3], h, "rows={rows}");
+        }
+        // The visible button rects read only the anchor's X/Y/Width, so they
+        // are rows-independent (`Main.cs:43058`).
+        assert_eq!(button_rect(1280.0, 174.0, 10, 2), [1240.0, 246.0, 32.0, 32.0]);
     }
 
     /// W4-g55 — the hit test picks the button under the pointer and excludes

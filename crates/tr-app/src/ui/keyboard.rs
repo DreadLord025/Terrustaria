@@ -622,15 +622,20 @@ fn round_to_even(v: f32) -> i32 {
 
 /// `Main.GetInputText` (`Main.cs:20290-20395`) over a [`TextField`] — the
 /// physical-keyboard edit pass, in the source's order: the Ctrl arm
-/// (Z clears, X copies+clears, C/Insert copies, V pastes; `:20029-20048`),
-/// else the Shift arm (Delete copies+clears, Insert pastes; `:20051-20062`)
-/// and the typed-char queue (`:20067-20083`); then the append (`:20086`) and
-/// the Backspace edge/repeat trim (`:20369-20392`). The clipboard rides the
-/// caller-supplied `clipboard` string (the App reads `ui::clipboard`); copy
-/// side-effects come back as the second return value so the binding stays
-/// pure. `allow_multi_line` selects `MultiLineValue` vs `Value` sanitization
-/// (`PasteTextIn`, `:20117-20121`). The max-length cap applies at the end
-/// through `SetText` (`UITextBox.cs:44-49`) — the consumers' boxes all cap
+/// (Z clears, X copies+clears, C/Insert copies, V pastes; `:20309-20328`),
+/// else the Shift arm (Delete copies+clears, Insert pastes; `:20331-20342`)
+/// and the typed-char queue (`:20347-20363`); then the append (`:20366`) and
+/// the Backspace edge/repeat trim (`:20369-20392`). The clipboard is the
+/// caller-supplied pre-call snapshot (`clipboard`, the App reads
+/// `ui::clipboard`), EXCEPT that C#'s Shift+Delete writes `oldString` to the
+/// live `Platform.Get<IClipboard>().Value` (`:20335`) and the same call's
+/// Shift+Insert then pastes that just-written value (`PasteTextIn`,
+/// `:20397-20401`, reads `Platform.Get<IClipboard>().Value` at `:20399`) —
+/// reproduced through the local `clip` below (c2518). Copy side-effects come
+/// back as the second return value so the binding stays pure.
+/// `allow_multi_line` selects `MultiLineValue` vs `Value` sanitization
+/// (`PasteTextIn`, `:20399`). The max-length cap applies at the end through
+/// `SetText` (`UITextBox.cs:44-49`) — the consumers' boxes all cap
 /// (search 50, chest 20), so the pass lands through [`TextField::set_text`].
 /// Returns the flags+text and, when a copy/cut fired, the string to write to
 /// the OS clipboard (`Platform.Get<IClipboard>().Value = oldString`).
@@ -647,8 +652,12 @@ pub fn get_input_text(
     let mut new_keys = String::new();
     let mut result = InputTextResult::default();
     let mut copy_out = None;
+    // The live clipboard value: starts as the caller's snapshot and follows
+    // the Shift+Delete write (`Main.cs:20335`) so the same call's
+    // Shift+Insert reads the overwritten value (`:20340` -> `:20399`).
+    let mut clip = clipboard;
     if keys.control && !keys.alt {
-        // `:20031-20047` — the else-if chain: one shortcut per frame.
+        // `:20309-20328` — the else-if chain: one shortcut per frame.
         if keys.z_pressed {
             text = String::new();
         } else if keys.x_pressed {
@@ -657,20 +666,22 @@ pub fn get_input_text(
         } else if keys.c_pressed || keys.insert_pressed {
             copy_out = Some(old_string.clone());
         } else if keys.v_pressed {
-            new_keys = sanitize_clipboard_text(clipboard, allow_multi_line);
+            new_keys = sanitize_clipboard_text(clip, allow_multi_line);
         }
     } else {
         if keys.shift {
-            // `:20053-20061` — two independent ifs (not else-if).
+            // `:20331-20342` — two independent ifs (not else-if).
             if keys.delete_pressed {
                 copy_out = Some(old_string.clone());
+                // `Platform.Get<IClipboard>().Value = oldString` (`:20335`).
+                clip = old_string.as_str();
                 text = String::new();
             }
             if keys.insert_pressed {
-                new_keys = sanitize_clipboard_text(clipboard, allow_multi_line);
+                new_keys = sanitize_clipboard_text(clip, allow_multi_line);
             }
         }
-        // `:20067-20083` — the typed queue.
+        // `:20347-20363` — the typed queue.
         for &code in &keys.typed {
             if code == 13 {
                 result.enter = true;
@@ -2200,8 +2211,12 @@ mod tests {
         let keys = InputKeys { control: true, v_pressed: true, ..Default::default() };
         let (res, _) = get_input_text(&mut f, &keys, &mut r, "b\tc\nd", false);
         assert_eq!(res.text, "abcd");
-        // Shift+Delete cuts, Shift+Insert pastes (`:20053-20061`) — two
-        // independent ifs, so one frame can cut then paste.
+        // Shift+Delete cuts, Shift+Insert pastes (`Main.cs:20333-20341`) — two
+        // independent ifs, so one call can cut then paste. The C# Delete writes
+        // `Platform.Get<IClipboard>().Value = oldString` (`:20335`) and the
+        // same call's `PasteTextIn` reads that live clipboard (`:20340` ->
+        // `:20397-20401`), so the paste inserts the just-cut "old", not the
+        // pre-call snapshot "new" (c2518 a04-149).
         let mut f = TextField::new("old", 20);
         let keys = InputKeys {
             shift: true,
@@ -2211,7 +2226,20 @@ mod tests {
         };
         let (res, copy) = get_input_text(&mut f, &keys, &mut r, "new", false);
         assert_eq!(copy.as_deref(), Some("old"));
-        assert_eq!(res.text, "new");
+        assert_eq!(
+            res.text, "old",
+            "PasteTextIn reads the clipboard Delete just overwrote (`Main.cs:20335`, `:20399`)"
+        );
+        // Shift+Insert alone pastes the caller's pre-call snapshot (`:20399`).
+        let mut f = TextField::new("old", 20);
+        let keys = InputKeys {
+            shift: true,
+            insert_pressed: true,
+            ..Default::default()
+        };
+        let (res, copy) = get_input_text(&mut f, &keys, &mut r, "new", false);
+        assert_eq!(copy, None);
+        assert_eq!(res.text, "oldnew");
         // The paste rides the max-length cap (the consumers' SetText).
         let mut f = TextField::new("", 4);
         let keys = InputKeys { control: true, v_pressed: true, ..Default::default() };

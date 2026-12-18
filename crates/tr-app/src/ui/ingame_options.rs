@@ -981,9 +981,16 @@ pub fn sync_display(app: &mut crate::app::App) {
     if winit_fullscreen.is_none() {
         d.borderless = live_borderless(false, window.is_decorated(), d.borderless);
     }
-    // The pending resolution only tracks the *windowed* size (the C# keeps
-    // `PendingResolutionWidth/Height` while fullscreen).
-    if winit_fullscreen.is_none() && size.width > 0 && size.height > 0 {
+    // The pending resolution only tracks the decorated *windowed* size (the C#
+    // keeps `PendingResolutionWidth/Height` while fullscreen). A borderless
+    // form covers the monitor (`SetDisplayModeAsBorderless`, `Main.cs:53717-53727`),
+    // so its client rect is the monitor bounds — the chosen pending pair stays
+    // the restore size for leaving borderless (c2494, `DisplayState`'s model).
+    if winit_fullscreen.is_none()
+        && window.is_decorated()
+        && size.width > 0
+        && size.height > 0
+    {
         d.width = size.width;
         d.height = size.height;
     }
@@ -1004,22 +1011,84 @@ pub fn live_borderless(fullscreen: bool, decorated: bool, pending: bool) -> bool
     if fullscreen { pending } else { !decorated }
 }
 
-/// `Main.minScreenW/H` and the HiDef `maxScreenW/H` cap (`Main.cs:768-770`,
-/// `:3922-3923`): the adapter modes `CollectDisplayResolutionsFromAdapter`
-/// keeps (`:10982`).
+/// `Main.minScreenW/H` (`Main.cs:768-770`): the floor the `SetDisplayMode`
+/// clamp keeps (`:68219-68222`) and the lower bound
+/// `CollectDisplayResolutionsFromAdapter` filters (`:10982`).
 const MODE_MIN_W: u32 = 800;
 const MODE_MIN_H: u32 = 600;
-const MODE_MAX_W: u32 = 4096;
-const MODE_MAX_H: u32 = 4096;
+
+/// `Main.maxScreenW/H`'s static default (`Main.cs:764-766`, the Reach
+/// profile) and the HiDef arm of `SetGraphicsProfileInternal`
+/// (`:3915-3932`: `maxScreenW = 4096; maxScreenH = 4096`, `:3921-3923`).
+const REACH_MAX_SCREEN_W: u32 = 1920;
+const REACH_MAX_SCREEN_H: u32 = 1200;
+const HIDEF_MAX_SCREEN_W: u32 = 4096;
+const HIDEF_MAX_SCREEN_H: u32 = 4096;
+
+/// `Main.LoadContent_TryEnteringHiDef`'s profile pick (`Main.cs:11112-11130`),
+/// the same gate as `app/loop.rs`'s private `selected_graphics_profile`:
+/// `Support4K` (default true, `loop.rs::SUPPORT_4K`), the adapter supports
+/// HiDef (a wgpu adapter whose 2D texture limit reaches 4096 stands in for
+/// `IsProfileSupported`) and the monitor exceeds `MaxWorldViewSize`
+/// (1920x1200, `:758-762`). Without any of the three the ceiling stays the
+/// static Reach default.
+fn screen_cap(adapter_supports_hidef: bool, monitor: (u32, u32)) -> (u32, u32) {
+    let mut flag = adapter_supports_hidef;
+    if monitor.0 <= REACH_MAX_SCREEN_W && monitor.1 <= REACH_MAX_SCREEN_H {
+        flag = false;
+    }
+    if flag {
+        (HIDEF_MAX_SCREEN_W, HIDEF_MAX_SCREEN_H)
+    } else {
+        (REACH_MAX_SCREEN_W, REACH_MAX_SCREEN_H)
+    }
+}
+
+/// The live `Main.maxScreenW/H` for the window ([`screen_cap`] over the current
+/// monitor and the adapter; without a monitor the Reach default stands).
+fn max_screen_size(app: &crate::app::App, window: &winit::window::Window) -> (u32, u32) {
+    let monitor = window
+        .current_monitor()
+        .map(|m| {
+            let s = m.size();
+            (s.width, s.height)
+        })
+        .unwrap_or((0, 0));
+    let adapter_supports_hidef = app
+        .gpu
+        .as_ref()
+        .is_some_and(|g| g.adapter.limits().max_texture_dimension_2d >= 4096);
+    screen_cap(adapter_supports_hidef, monitor)
+}
+
+/// `Main.SetDisplayMode`'s proportional over-cap clamp (`Main.cs:68160-68171`,
+/// the borderless/maximized/fullscreen arm): width first, then height (the
+/// second arm re-reads the scaled width). The `(int)` casts truncate.
+fn clamp_proportional(mut width: i32, mut height: i32, max_screen: (u32, u32)) -> (i32, i32) {
+    let max_w = max_screen.0 as i32;
+    let max_h = max_screen.1 as i32;
+    if width > max_w {
+        let num = height as f32 / width as f32;
+        width = max_w;
+        height = (num * width as f32) as i32;
+    }
+    if height > max_h {
+        let num = width as f32 / height as f32;
+        height = max_h;
+        width = (num * height as f32) as i32;
+    }
+    (width, height)
+}
 
 /// The monitor's supported modes, in the adapter's enumeration order —
 /// `CollectDisplayResolutionsFromAdapter` (`Main.cs:10978-10987`): every
 /// `adapter.SupportedDisplayModes` entry inside `minScreenW/H..maxScreenW/H`
-/// that no earlier adapter registered, with no sort. `CacheSupportedDisplaySizes`
-/// (`:10972-10975`) registers the `minScreenW/H` fallback (800x600) only when
-/// the whole walk found nothing. winit exposes one monitor's modes per call, so
-/// the port's adapter list is the current monitor's.
-fn display_modes(window: &winit::window::Window) -> Vec<(u32, u32)> {
+/// (the live profile ceiling, `max_screen`) that no earlier adapter registered,
+/// with no sort. `CacheSupportedDisplaySizes` (`:10972-10975`) registers the
+/// `minScreenW/H` fallback (800x600) only when the whole walk found nothing.
+/// winit exposes one monitor's modes per call, so the port's adapter list is
+/// the current monitor's.
+fn display_modes(window: &winit::window::Window, max_screen: (u32, u32)) -> Vec<(u32, u32)> {
     let mut modes: Vec<(u32, u32)> = Vec::new();
     if let Some(monitor) = window.current_monitor() {
         for mode in monitor.video_modes() {
@@ -1028,9 +1097,9 @@ fn display_modes(window: &winit::window::Window) -> Vec<(u32, u32)> {
             // `:10982`: the adapter window, then the same-resolution skip
             // (`IsModeOfSameResolutionRegistered`, `:11001-11011`).
             if w >= MODE_MIN_W
-                && w <= MODE_MAX_W
+                && w <= max_screen.0
                 && h >= MODE_MIN_H
-                && h <= MODE_MAX_H
+                && h <= max_screen.1
                 && !modes.contains(&(w, h))
             {
                 modes.push((w, h));
@@ -1043,55 +1112,135 @@ fn display_modes(window: &winit::window::Window) -> Vec<(u32, u32)> {
     modes
 }
 
-/// `Main.maxScreenW/Height` (`Main.cs:764-768`): the clamp ceiling
-/// `SetDisplayMode` applies before the window request.
-const MAX_SCREEN_W: u32 = 1920;
-const MAX_SCREEN_H: u32 = 1200;
-
-/// `Main.SetResolution(width, height)` (`Main.cs:66263-66360`): the pending
-/// size is always recorded (and persisted — `Main.SaveSettings` writes
+/// `Main.SetResolution(width, height)` (`Main.cs:68112-68115`):
+/// `SetDisplayMode(width, height, graphics.IsFullScreen)` — the pending size is
+/// recorded (and persisted — `Main.SaveSettings` writes
 /// `PreferredBackBufferWidth/Height`, `:4115-4129`), the window follows it when
 /// it is not fullscreen, and the renderer's logical screen is re-derived from
-/// it in both states (the fullscreen `ApplyChanges`, `:66374-66392`).
+/// it in both states (the fullscreen `ApplyChanges`, `:68239-68241`).
 pub fn set_resolution(app: &mut crate::app::App, width: u32, height: u32) {
-    // `SetDisplayMode`'s clamps (`Main.cs:68199-68222`): cap to the max
-    // screen, shrink to the live client area (the Windows arm), mask the low
-    // bit and floor at the min screen before recording.
-    let mut width = width.min(MAX_SCREEN_W);
-    let mut height = height.min(MAX_SCREEN_H);
-    if let Some(window) = app.window.as_ref() {
-        if window.fullscreen().is_none() {
-            // `if (form.ClientSize.Width < graphics.PreferredBackBufferWidth)`
-            // (`:68206-68217`): the previous applied size is the port's pending
-            // pair, so a legitimate enlargement is not clamped away.
-            let prev_w = app.ingame_options.display.width;
-            let prev_h = app.ingame_options.display.height;
-            let client = window.inner_size();
-            if client.width < prev_w {
-                width = client.width;
-            }
-            if client.height < prev_h {
-                height = client.height;
+    set_display_mode(app, width, height, false);
+}
+
+/// `Main.SetDisplayMode(width, height, fullscreen)`'s clamp and window
+/// application (`Main.cs:68117-68281`):
+/// * the arm gate `(screenBorderless || screenMaximized || graphics.IsFullScreen)
+///   | fullscreen` (`:68139`; `fullscreen` == `IsFullScreen` here, `:68114`):
+///   the borderless/maximized/fullscreen arm takes the monitor bounds when the
+///   borderless pending-resize counter is armed (`SetDisplayModeAsBorderless`,
+///   `:53717-53727`), then clamps proportionally (`:68160-68171`); the plain
+///   windowed arm resets a still-borderless form to `displayWidth[0]/[1]`
+///   (`:68194-68198`) and clamps each axis independently (`:68200-68201`);
+/// * the even mask and the 800x600 floor (`:68219-68222`);
+/// * `PendingResolutionWidth/Height = screenWidth/Height` (`:68248-68249`) and,
+///   windowed, the form style (`FormBorderStyle.None` for borderless +
+///   `ApplyBorderlessResolution`'s monitor origin, `Sizable` otherwise,
+///   `:68251-68264`).
+///
+/// `borderless_resize` is `screenBorderlessPendingResizes > 0`; `apply_display`
+/// arms it (`Main.cs:51590`), the in-game row calls [`set_resolution`] with it
+/// off (the counter is long spent by then).
+fn set_display_mode(app: &mut crate::app::App, width: u32, height: u32, borderless_resize: bool) {
+    let d = app.ingame_options.display;
+    let window = app.window.clone();
+    let max_screen = match window.as_ref() {
+        Some(w) => max_screen_size(app, w),
+        None => (REACH_MAX_SCREEN_W, REACH_MAX_SCREEN_H),
+    };
+    // `fullscreen` argument = `graphics.IsFullScreen` (`Main.cs:68114`).
+    let exclusive = d.fullscreen;
+    // `flag = form.FormBorderStyle == FormBorderStyle.None` (`:68130`) and
+    // `screenMaximized = form.WindowState == Maximized` (`:68124`).
+    let maximized = window.as_ref().is_some_and(|w| w.is_maximized());
+    let form_none = window.as_ref().is_some_and(|w| !w.is_decorated());
+    // `Screen.FromPoint(form.Location).Bounds` (`:53722`/`:53734`): the monitor
+    // the form currently sits on; `primary_monitor` is the boot fallback.
+    let monitor = window
+        .as_ref()
+        .and_then(|w| w.current_monitor().or_else(|| w.primary_monitor()));
+    let mut w = width.min(i32::MAX as u32) as i32;
+    let mut h = height.min(i32::MAX as u32) as i32;
+    let mut borderless_bounds: Option<winit::dpi::PhysicalPosition<i32>> = None;
+    if d.borderless || maximized || exclusive {
+        // `SetDisplayModeAsBorderless` (`Main.cs:53717-53727`, called at
+        // `:68155-68158` when `!fullscreen`): the armed borderless resize takes
+        // the current monitor's bounds.
+        if !exclusive && borderless_resize && d.borderless {
+            if let Some(m) = monitor.as_ref() {
+                let size = m.size();
+                w = size.width.min(i32::MAX as u32) as i32;
+                h = size.height.min(i32::MAX as u32) as i32;
+                borderless_bounds = Some(m.position());
             }
         }
+        // `:68160-68171`: proportional over-cap clamp.
+        let (cw, ch) = clamp_proportional(w, h, max_screen);
+        w = cw;
+        h = ch;
+    } else {
+        // `:68194-68198`: a form still in the borderless style resets to the
+        // adapter's first registered mode (`displayWidth[0]`/`displayHeight[0]`).
+        if form_none {
+            if let Some(win) = window.as_ref() {
+                if let Some(&(mw, mh)) = display_modes(win, max_screen).first() {
+                    w = mw.min(i32::MAX as u32) as i32;
+                    h = mh.min(i32::MAX as u32) as i32;
+                }
+            }
+        }
+        // `:68200-68201`: per-axis `Math.Min` for the plain windowed arm.
+        w = w.min(max_screen.0 as i32);
+        h = h.min(max_screen.1 as i32);
     }
-    let width = (width & !1).max(MODE_MIN_W);
-    let height = (height & !1).max(MODE_MIN_H);
-    {
+    // `:68206-68218` (the Windows `form.ClientSize < PreferredBackBuffer` guard)
+    // compares the client rect with the PREVIOUSLY APPLIED backbuffer; a
+    // windowed port backbuffer IS the client rect (`App::sync_surface_size`),
+    // so the guard can never fire here.
+    // `:68219-68222`: even mask, then the min-screen floor.
+    let new_width = (w & !1).max(MODE_MIN_W as i32) as u32;
+    let new_height = (h & !1).max(MODE_MIN_H as i32) as u32;
+    // `:68248-68249`: `PendingResolutionWidth = screenWidth; PendingResolutionHeight =
+    // screenHeight;` — except the borderless apply, where the port keeps the
+    // chosen pending pair as the restore size (`DisplayState`'s documented
+    // model) while the window takes the monitor bounds (`ApplyBorderlessResolution`,
+    // `Main.cs:53729-53740`).
+    let borderless_apply = borderless_bounds.is_some();
+    if !borderless_apply {
         let d = &mut app.ingame_options.display;
-        d.width = width;
-        d.height = height;
+        d.width = new_width;
+        d.height = new_height;
     }
     let snapshot = app.ingame_options.display;
     snapshot.write_to(&mut app.settings);
-    if let Some(window) = app.window.as_ref() {
-        if window.fullscreen().is_none() {
-            let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(width, height));
+    if let Some(win) = window.as_ref() {
+        if !exclusive {
+            // winit models the borderless form as `Fullscreen::Borderless`, but
+            // the C# borderless window is windowed (`IsFullScreen == false`):
+            // leave the winit fullscreen state so the requested size applies.
+            if win.fullscreen().is_some() {
+                win.set_fullscreen(None);
+            }
+            // `Main.cs:68251-68264`: `ApplyBorderlessResolution` moves the
+            // borderless form to the monitor origin and sets `FormBorderStyle.None`;
+            // the plain window is `FormBorderStyle.Sizable`.
+            if let Some(pos) = borderless_bounds {
+                win.set_outer_position(pos);
+            }
+            win.set_decorations(!app.ingame_options.display.borderless);
+            let size = if borderless_apply {
+                monitor
+                    .as_ref()
+                    .map(|m| m.size())
+                    .unwrap_or_else(|| winit::dpi::PhysicalSize::new(new_width, new_height))
+            } else {
+                winit::dpi::PhysicalSize::new(new_width, new_height)
+            };
+            let _ = win.request_inner_size(size);
         }
     }
     // `Main.SetDisplayMode` sets `PreferredBackBufferWidth/Height` and calls
     // `ApplyChanges` whether or not the display is fullscreen
-    // (`Main.cs:66374-66392`). While fullscreen the port's backbuffer is the
+    // (`Main.cs:68239-68241`). While fullscreen the port's backbuffer is the
     // chosen `DisplayWidth/Height`, which `App::sync_surface_size` publishes to
     // `Gpu.config`; without this call the row only changed the label until the
     // next window resize.
@@ -1153,7 +1302,7 @@ pub fn cycle_resolution(app: &mut crate::app::App) {
         set_resolution(app, next.0, next.1);
         return;
     };
-    let modes = display_modes(window);
+    let modes = display_modes(window, max_screen_size(app, window));
     if modes.is_empty() {
         return;
     }
@@ -1176,26 +1325,49 @@ pub fn toggle_borderless(app: &mut crate::app::App) {
 }
 
 /// `Main.SetResolution` applied with the pending borderless flag
-/// (`Main.cs:50216-50224`): borderless windowed at the pending size, an
-/// undecorated window at the pending size, or the normal decorated window.
+/// (`Main.cs:51585-51592`): `screenBorderless = PendingBorderlessState`,
+/// `screenBorderlessPendingResizes = (screenBorderless ? 6 : 0)`, then
+/// `SetResolution(PendingResolutionWidth, PendingResolutionHeight)`
+/// (`:68112-68115` → `SetDisplayMode(..., graphics.IsFullScreen)`):
+/// * borderless windowed: `SetDisplayModeAsBorderless` (`:53717-53727`) takes
+///   the monitor bounds and `ApplyBorderlessResolution` (`:53729-53740`) puts
+///   the window at the monitor origin with `FormBorderStyle.None`; the pending
+///   pair stays the restore size (`DisplayState`'s model);
+/// * plain windowed: `FormBorderStyle.Sizable` (`:68260`) and the per-axis
+///   clamp (`:68194-68222`), a still-borderless form resetting to
+///   `displayWidth[0]/[1]`;
+/// * fullscreen: the chosen internal backbuffer, clamped proportionally
+///   (`:68160-68171`).
 /// The in-game page has no borderless row in 1.4.5.8; this is the shared
-/// backend the front-end `menu::Page::Resolution` applies (`Main.cs:50218-50223`).
+/// backend the front-end `menu::Page::Resolution` applies.
 #[allow(dead_code)]
 pub fn apply_display(app: &mut crate::app::App) {
     let d = app.ingame_options.display;
-    // `Main.screenBorderless = Main.PendingBorderlessState` (`Main.cs:50220`)
-    // then `SetResolution` (`:50222`); persist the applied state.
+    // `Main.screenBorderless = Main.PendingBorderlessState` (`Main.cs:51589`)
+    // then `SetResolution` (`:51591`); persist the applied state.
     d.write_to(&mut app.settings);
-    let Some(window) = app.window.as_ref() else {
+    if app.window.is_none() {
         return;
-    };
-    if d.fullscreen {
-        window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
-    } else {
-        window.set_fullscreen(None);
-        window.set_decorations(!d.borderless);
-        let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(d.width, d.height));
     }
+    if d.fullscreen {
+        // `SetResolution` -> `SetDisplayMode(pending, fullscreen: true)`
+        // (`:68114`): the fullscreen arm (`:68139-68186`) skips the borderless
+        // substitution (`:68155 !fullscreen`) and clamps the internal backbuffer
+        // proportionally.
+        if let Some(window) = app.window.as_ref() {
+            if window.fullscreen().is_none() {
+                window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+            }
+        }
+        set_display_mode(app, d.width, d.height, false);
+        return;
+    }
+    // `screenBorderlessPendingResizes = (screenBorderless ? 6 : 0)` (`:51590`):
+    // the first `SetDisplayMode` after Apply consumes the pending resize
+    // (`SetDisplayModeAsBorderless`, `:53721`), which is what sizes the
+    // borderless window to the monitor; the port models the 6-deep burst as
+    // this single call.
+    set_display_mode(app, d.width, d.height, d.borderless);
 }
 
 /// The `flag` of `:105-110` — the cultures whose long labels shrink the columns.
@@ -4784,6 +4956,91 @@ mod tests {
         assert_eq!(back.window_borderless, app.settings.window_borderless);
         assert_eq!(back.display_width, app.settings.display_width);
         assert_eq!(back.display_height, app.settings.display_height);
+    }
+
+    /// c2492 (a04-214) — `Main.maxScreenW/H` follows the selected graphics
+    /// profile (`Main.cs:3915-3932`: Reach 1920x1200 / HiDef 4096x4096) and the
+    /// `SetDisplayMode` over-cap clamp is proportional in the
+    /// borderless/maximized/fullscreen arm (`Main.cs:68160-68171`), independent
+    /// only in the plain windowed arm (`:68200-68201`).
+    #[test]
+    fn c2492_the_screen_cap_follows_the_profile_and_clamps_proportionally() {
+        // `LoadContent_TryEnteringHiDef` (`Main.cs:11112-11130`): HiDef needs
+        // the adapter, Support4K and a monitor exceeding 1920x1200.
+        assert_eq!(screen_cap(true, (2560, 1440)), (4096, 4096));
+        assert_eq!(screen_cap(true, (3840, 2160)), (4096, 4096));
+        assert_eq!(screen_cap(true, (1920, 1080)), (1920, 1200));
+        assert_eq!(screen_cap(true, (1920, 1200)), (1920, 1200));
+        assert_eq!(screen_cap(false, (3840, 2160)), (1920, 1200));
+        assert_eq!(screen_cap(true, (0, 0)), (1920, 1200));
+        // `Main.cs:68160-68166`: width over the cap scales height by the same
+        // ratio (`(int)` truncates); `:68166-68171` then does height.
+        assert_eq!(clamp_proportional(5120, 2880, (4096, 4096)), (4096, 2304));
+        assert_eq!(clamp_proportional(3840, 2160, (1920, 1200)), (1920, 1080));
+        assert_eq!(clamp_proportional(2560, 1441, (1920, 1200)), (1920, 1080));
+        // Height-only over-cap re-reads the width (`num2 = width / height`).
+        assert_eq!(clamp_proportional(1600, 2000, (1920, 1200)), (960, 1200));
+        assert_eq!(clamp_proportional(1600, 900, (1920, 1200)), (1600, 900));
+    }
+
+    /// c2492 — headless `set_resolution` (a fresh port has no window/adapter,
+    /// so the static Reach ceiling `Main.cs:764-766` stands): the proportional
+    /// arm applies with the default borderless pending state, the even mask and
+    /// the 800x600 floor always (`Main.cs:68219-68222`).
+    #[test]
+    fn c2492_headless_set_resolution_clamps_proportionally_with_the_even_floor() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        assert!(app.ingame_options.display.borderless, "default config");
+        // Reach 1920x1200: 2560x1440 → 1920x1080 (not 1920x1200).
+        set_resolution(&mut app, 2560, 1440);
+        assert_eq!(
+            (
+                app.ingame_options.display.width,
+                app.ingame_options.display.height
+            ),
+            (1920, 1080)
+        );
+        assert_eq!(
+            (app.settings.display_width, app.settings.display_height),
+            (1920, 1080),
+            "`DisplayWidth/Height` persisted"
+        );
+        // Height-only over-cap: 1600x2000 → 960x1200.
+        set_resolution(&mut app, 1600, 2000);
+        assert_eq!(
+            (
+                app.ingame_options.display.width,
+                app.ingame_options.display.height
+            ),
+            (960, 1200)
+        );
+        // 3840x2160: under the HiDef cap, but this headless call has no adapter.
+        set_resolution(&mut app, 3840, 2160);
+        assert_eq!(
+            (
+                app.ingame_options.display.width,
+                app.ingame_options.display.height
+            ),
+            (1920, 1080)
+        );
+        // Odd sizes are even-masked (`Main.cs:68219-68220`).
+        set_resolution(&mut app, 1001, 701);
+        assert_eq!(
+            (
+                app.ingame_options.display.width,
+                app.ingame_options.display.height
+            ),
+            (1000, 700)
+        );
+        // Floored at minScreenW/H 800x600 (`Main.cs:68221-68222`).
+        set_resolution(&mut app, 400, 300);
+        assert_eq!(
+            (
+                app.ingame_options.display.width,
+                app.ingame_options.display.height
+            ),
+            (800, 600)
+        );
     }
 
     /// `Main.screenBorderless` is a separate persisted flag

@@ -12,28 +12,33 @@
 //!   `icon_suppressed`, the NPC-hover bubble / minimap / hotbar stand-ins);
 //!   this module draws only when the caller lets it through.
 //! * `cursorItemIconID`/`Text`/`Push`/`Reversed` (`Player.cs:1852-1858`) ARE
-//!   threaded in: the ID override replaces the held/biome kind (`:45057-45060`),
-//!   a negative id fails the `:45087 num > 0` gate, `Push` shifts the icon
-//!   (`:45089`), `Reversed` mirrors the UV quad (`:45083-45086`). The text arm
-//!   (`:45102-45105`) and the rarity-colour second draw (`:45106-45110`,
-//!   `item.color`) stay in `draw_hud` / unported.
+//!   threaded in: the ID override replaces the held/biome kind (`Main.cs:46221-46224`),
+//!   a negative id fails the `:46252 num > 0` gate, `Push` shifts the icon
+//!   (`:46254`), and `Reversed` mirrors ONLY the ammo-preview quad
+//!   (`:46247-46251`, `:46264`): `ItemSlot.DrawItemIcon` takes its default
+//!   `flip = false` (`UI/ItemSlot.cs:2854`), so the main icon is never flipped.
+//!   The text arm (`:46267-46270`) and the rarity-colour second draw
+//!   (`:46271-46275`, `item.color`) stay in `draw_hud` / unported.
 //! * The `_itemIconCacheTime` linger (`ItemIconCacheUpdate`/`Verification`,
 //!   `Main.cs:46515-46540`) IS ported (S1-W4-g81: the wiring/mining in-reach
 //!   latch writes the cache, `app/mod.rs::item_icon_cache_update`; the
 //!   verification decays it in `app/frame/draw.rs` after this pass) — the
 //!   batch-H keep-one compose feeds the `(kind, time)` pair in; the
-//!   `flag | cache` gate (`:45063-45066`) keeps the pass alive while the
+//!   `flag | cache` gate (`:46228`) keeps the pass alive while the
 //!   flag is down, but the icon drawn is still `num` (never the cached id).
-//! * `Item.GetAlpha`'s spectre gFade arm (`Item.cs:49246-49252`) needs a
-//!   sub-255 `Main.gFade`, and `ItemSlot.GetItemLight`'s disco/pulse arms
-//!   (`ItemSlot.cs:3760-3800`) need the essScale/disco feeds the HUD pass
-//!   does not carry — the tint stands at `GetAlpha`'s default arm, alpha 0
-//!   (white, `Item.cs:49324-49339`), like the slot draws. The local pulse
-//!   supplies only the frame clock (`Player.miscCounter`).
+//! * The tint chain IS the C# double pass: `currentColor = heldItem.GetAlpha(
+//!   Color.White)` + the `cursorItemIconID` white override + the first
+//!   `ItemSlot.GetItemLight(ref currentColor, num)` (`Main.cs:46237-46246`) feed
+//!   `DrawItemIcon`, which runs `DrawItem_GetColorAndScale`'s `GetItemLight`
+//!   and `item.GetAlpha(itemLight)` a second time (`UI/ItemSlot.cs:2880`,
+//!   `:2887`) — see [`cursor_icon_tint`]. The feeds the slot HUD pass does not
+//!   carry stay at the `UiPulse` defaults (`Main.gFade` 255, `essScale` 1.0,
+//!   `Main.Disco` stock 255/0/0). The local pulse supplies only the frame clock
+//!   (`Player.miscCounter`).
 //! * `Item.GetDrawHitbox` (`Item.cs:49595-49632`) is ported
 //!   (`slot::item_draw_hitbox_size`) for the icon's CENTRE, and the icon
 //!   source is `DrawItemIcon`'s live `Main.itemAnimations` frame
-//!   (`ItemSlot.cs:2854-2865`) through `slot::draw_item_icon_pulse`.
+//!   (`UI/ItemSlot.cs:2854-2865`) through `slot::draw_item_icon_pulse`.
 
 use tr_render::SpriteRenderer;
 
@@ -120,7 +125,52 @@ pub(crate) fn preview_rect(
     )
 }
 
-/// The pass itself — the layer-40 draw (`Main.cs:45038-45115`), called
+/// `Main.DrawInterface_40_InteractItemIcon`'s pre-`DrawItemIcon` tint chain
+/// (`Main.cs:46237-46246`): `currentColor = heldItem.GetAlpha(Color.White)`
+/// (`:46237`, keyed on the HELD item `heldItem.type`, before the biome/override
+/// substitution into `num`), the `cursorItemIconID != 0` white override
+/// (`:46239-46243`) and `ItemSlot.GetItemLight(ref currentColor, num)`
+/// (`:46246`, keyed on the DRAWN kind). `ItemSlot.DrawItemIcon` then runs
+/// `DrawItem_GetColorAndScale`'s `GetItemLight` and `item.GetAlpha(itemLight)`
+/// again (`UI/ItemSlot.cs:2880`, `:2887`) — so the cursor icon's tint carries
+/// BOTH a second GetItemLight and a second GetAlpha, unlike the white-starting
+/// slot draws.
+fn cursor_icon_tint(
+    held_kind: u16,
+    drawn_kind: u16,
+    icon_id: i32,
+    pulse: super::UiPulse,
+) -> [f32; 4] {
+    // `:46237`: `heldItem.GetAlpha(Color.White)`.
+    let held_alpha = crate::registry::get(held_kind).map(|d| d.alpha).unwrap_or(0);
+    let mut current = crate::render::te_furniture::item_get_alpha(
+        held_kind,
+        held_alpha,
+        pulse.g_fade,
+        pulse.disco,
+        [255; 4],
+    );
+    // `:46239-46243`: `if (cursorItemIconID != 0) currentColor = Color.White;`
+    if icon_id != 0 {
+        current = [255; 4];
+    }
+    // `:46246`: `ItemSlot.GetItemLight(ref currentColor, num)` — the drawn
+    // kind; the pulse scale it also writes is discarded at the call.
+    let (current, _) = crate::render::te_furniture::get_item_light(
+        current,
+        drawn_kind,
+        pulse.ess_scale,
+        pulse.disco,
+    );
+    [
+        current[0] as f32 / 255.0,
+        current[1] as f32 / 255.0,
+        current[2] as f32 / 255.0,
+        current[3] as f32 / 255.0,
+    ]
+}
+
+/// The pass itself — the layer-40 draw (`Main.cs:46201-46280`), called
 /// from `draw_hud` after the mouse-item layer (38) like the C#'s layer
 /// order (`:44899-44913`). `icon_cache` is the `(kind, time)` pair the
 /// S1-W4-g81 `ItemIconCacheVerification` left (the batch-H keep-one
@@ -139,8 +189,8 @@ pub(crate) fn draw(
     cursor_scale: f32,
     icon_cache: (u16, i32),
     // `Player.cursorItemIconID/Push/Reversed` (`Player.cs:1852-1858`): the
-    // layer-40 ID override (`Main.cs:45057-45060`, `:45089`, `:45083-45086`).
-    // `id == 0` = no override.
+    // layer-40 ID override (`Main.cs:46221-46224`, `:46254`), and the preview
+    // mirror (`:46248-46251`, `:46264`). `id == 0` = no override.
     icon_id: i32,
     icon_push: i32,
     icon_reversed: bool,
@@ -150,8 +200,8 @@ pub(crate) fn draw(
     };
     let held = inventory[selected];
     let mut kind = interact_icon_kind(held.kind, p, world);
-    // `:45057-45060` — the ID override REPLACES the held/biome kind. A
-    // negative id (the sign arm's -1 sentinel) fails the `:45087 num > 0`
+    // `Main.cs:46221-46224` — the ID override REPLACES the held/biome kind. A
+    // negative id (the sign arm's -1 sentinel) fails the `:46252 num > 0`
     // draw gate; the text arm still runs in `draw_hud`.
     if icon_id < 0 {
         return;
@@ -160,15 +210,15 @@ pub(crate) fn draw(
         kind = icon_id as u16;
     }
     let flag = interact_icon_gate(p.cursor_item_icon_enabled, kind, mouse_item);
-    // `:45063-45066` — `flag | (_itemIconCacheTime > 0 && Main.mouseItem.type < 1)`:
+    // `Main.cs:46225-46228` — `flag | (_itemIconCacheTime > 0 && Main.mouseItem.type < 1)`:
     // the cache lane tests the cursor's TYPE only (`type < 1`), NOT `IsAir` —
     // an empty stack of a real kind still refuses the linger.
     let cache_live = icon_cache.1 > 0 && mouse_item.kind == 0;
     if !(flag | cache_live) {
         return;
     }
-    // `:45067-45071` — `t = _itemIconCacheSelectedItemID` is swapped into
-    // `cursorItemIconID` (and back at `:45111-45114`) only to arm the tint
+    // `Main.cs:46232-46236` — `t = _itemIconCacheSelectedItemID` is swapped into
+    // `cursorItemIconID` (and back at `:46276-46279`) only to arm the tint
     // override; it is never drawn. The icon is ALWAYS `num` — the current
     // post-biome, post-override `kind`, in both the flag and linger lanes.
 
@@ -180,74 +230,62 @@ pub(crate) fn draw(
         misc_counter: p.misc_counter,
         ..super::UiPulse::default()
     };
-    // `:45072-45081` — the tint chain reduces to white: the gFade/GetItemLight
-    // arms are unported, and the `cursorItemIconID != 0` white override
-    // (`:45074-45078`) matches that default white anyway. `:45087-45092` —
-    // the main icon at cursorScale, sizeLimit 9999 (no clamp), pushed by
+    // `Main.cs:46237-46246` — the first tint pass (held-item GetAlpha, the
+    // `cursorItemIconID != 0` white override, the drawn-kind GetItemLight);
+    // `ItemSlot.DrawItemIcon` (`:46257`) applies GetItemLight + GetAlpha a
+    // second time (`UI/ItemSlot.cs:2880`, `:2887`). `:46252-46257` — the main
+    // icon at cursorScale, sizeLimit 9999 (no clamp), pushed by
     // `cursorItemIconPush`.
     if kind > 0 {
+        let tint = cursor_icon_tint(held.kind, kind, icon_id, pulse);
         // `ItemSlot.cs:2854-2865` — the source rect is `DrawItemIcon`'s LIVE
         // `Main.itemAnimations[type].GetFrame` (the pulse's `miscCounter`);
-        // `Main.cs:45090-45091` then centres on `Item.GetDrawHitbox(num).Size()`,
+        // `Main.cs:46256` then centres on `Item.GetDrawHitbox(num).Size()`,
         // a DIFFERENT rect (one frame cell for the animated sets, one row of
         // three for food).
-        if let (Some((uv, iw, ih)), Some((hit_w, hit_h))) = (
-            slot::item_icon_rect(lookups, kind, pulse.misc_counter),
-            slot::item_draw_hitbox_size(lookups, kind),
-        ) {
+        if let Some((hit_w, hit_h)) = slot::item_draw_hitbox_size(lookups, kind) {
             let pushed = [mouse[0] + icon_push as f32, mouse[1] + icon_push as f32];
             let center = icon_center(pushed, hit_w, hit_h, cursor_scale);
             let icon = ItemSlot { kind, ..held };
-            if icon_reversed {
-                // `:45083-45086` — `SpriteEffects.FlipHorizontally` mirrors
-                // the UV quad (the player_layers.rs mirror precedent).
-                let s = cursor_scale;
-                let (w, h) = (iw * s, ih * s);
-                let mirrored = [uv[2], uv[1], uv[0], uv[3]];
-                r.push_ui_sprite(
-                    [center.0 - w * 0.5, center.1 - h * 0.5],
-                    [w, h],
-                    mirrored,
-                    [1.0; 4],
-                );
-            } else {
-                // The cursor icon's fade half is unported (white tint, no
-                // fade); the local frame clock gives `DrawItemIcon`'s live
-                // `Main.itemAnimations` frame (`ItemSlot.cs:2854-2865`).
-                slot::draw_item_icon_pulse(
-                    r,
-                    lookups,
-                    &icon,
-                    center,
-                    cursor_scale,
-                    [1.0; 4],
-                    9999.0,
-                    1.0,
-                    pulse,
-                );
-            }
+            // `:46257`: `ItemSlot.DrawItemIcon(ContentSamples.ItemsByType[num],
+            // 21, ..., num2, 9999f, currentColor)` — `flip` is not passed
+            // (`UI/ItemSlot.cs:2854` default false), so `cursorItemIconReversed`
+            // never mirrors the main icon (`:46248-46251` `effects` reaches
+            // only the preview draw at `:46264`).
+            slot::draw_item_icon_pulse(
+                r,
+                lookups,
+                &icon,
+                center,
+                cursor_scale,
+                tint,
+                9999.0,
+                1.0,
+                pulse,
+            );
         }
-        // `:45093-45100` — the ammo preview, only while the drawn kind IS
+        // `:46258-46265` — the ammo preview, only while the drawn kind IS
         // the held kind (the icon-ID override would skip it): the paint
         // tools' `FindPaintOrCoating` pick at the verbatim offsets.
         if kind == held.kind {
             if let Some((ammo, offset)) = crate::item::paint_tool_preview(held.kind, inventory, equip)
             {
                 if let Some((uv, iw, ih)) = slot::item_icon_rect(lookups, ammo.kind, 0) {
-                    // `:45099` passes `Item.GetDrawHitbox(type, null)` as the
+                    // `:46264` passes `Item.GetDrawHitbox(type, null)` as the
                     // source rect (not the animation frame); the paint/coating
                     // ids `TryGetAmmo` returns are static, so tick 0's unsplit
                     // rect is that whole sheet.
                     let (pos, size) = preview_rect(mouse, offset, iw, ih, cursor_scale);
-                    // `:45099` passes the same `effects` as the main icon;
-                    // mirror the preview UV too when `cursorItemIconReversed`.
+                    // `:46264` is the ONLY consumer of `effects`
+                    // (`:46247-46251`): mirror the preview UV when
+                    // `cursorItemIconReversed`.
                     let uv = if icon_reversed {
                         [uv[2], uv[1], uv[0], uv[3]]
                     } else {
                         uv
                     };
                     // `ammoItem.GetAlpha(ammoColor)` — white at alpha 0
-                    // (`Item.cs:49324-49339`, the previewed paint takes the
+                    // (`Item.cs:41515-41530`, the previewed paint takes the
                     // default arm).
                     r.push_ui_sprite(pos, size, uv, [1.0; 4]);
                 }
@@ -338,5 +376,39 @@ mod tests {
         // No paint stocked: no preview.
         let empty = [EMPTY_SLOT; INV];
         assert!(crate::item::paint_tool_preview(1071, &empty, &equip).is_none());
+    }
+
+    /// c2503 (a03-074): the cursor icon's tint runs `Item.GetAlpha` twice
+    /// (`Main.cs:46237` on the held item, then `UI/ItemSlot.cs:2887` inside
+    /// `DrawItemIcon`) and `ItemSlot.GetItemLight` twice (`Main.cs:46246` +
+    /// `UI/ItemSlot.cs:2880`); `cursorItemIconID != 0` forces the first pass
+    /// white (`Main.cs:46239-46243`).
+    #[test]
+    fn cursor_icon_tint_applies_get_alpha_twice_like_the_csharp() {
+        let pulse = super::super::UiPulse::default();
+        // A plain item (no GetAlpha arm, item.alpha 0): white both passes.
+        assert_eq!(cursor_icon_tint(1, 1, 0, pulse), [1.0; 4]);
+        // Item 23 (Gel, `item.alpha` 175): pass 1 default arm scales RGB by
+        // (255-175)/255 = 0.3137 and A = 255-175 = 80 → [80,80,80,80]; pass 2
+        // scales 80 → 25 and A 80-175 clamps to 0.
+        let t = cursor_icon_tint(23, 23, 0, pulse);
+        let expect = 25.0 / 255.0;
+        for c in &t[..3] {
+            assert!((*c - expect).abs() < 1e-6, "double GetAlpha: {t:?}");
+        }
+        assert_eq!(t[3], 0.0);
+        // `cursorItemIconID != 0` forces `currentColor = Color.White` before
+        // the drawn-kind GetItemLight (white for a plain kind).
+        assert_eq!(cursor_icon_tint(23, 1071, 1071, pulse), [1.0; 4]);
+        // `ItemSlot.GetItemLight(ref currentColor, num)` keys on the DRAWN
+        // kind: pulse kind 520 scales white by `essScale` here (then again
+        // inside `draw_item_icon_pulse`'s `DrawItem_GetColorAndScale`).
+        let mut p2 = pulse;
+        p2.ess_scale = 0.5;
+        let t = cursor_icon_tint(1, 520, 0, p2);
+        let expect = 127.0 / 255.0; // `(int)(255 * 0.5)`
+        for c in &t[..3] {
+            assert!((*c - expect).abs() < 1e-6, "GetItemLight: {t:?}");
+        }
     }
 }
