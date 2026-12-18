@@ -2843,7 +2843,18 @@ fn leech_death(
         }
     }
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, pos, vel, 134 + npc_type - 117, npc.scale); // :87450
+    // `NPC.cs:88596` branches on the REAL `type` (117/118/119 -> 134/135/136);
+    // `cs_id` folds the body and tail onto the head (`bestiary.rs:651`,
+    // net_id 117), so the segment rank is read off the kind, not the folded
+    // `npc_type` (the EoW precedent below).
+    let seg = match npc.kind {
+        crate::npc::NpcKind::LeechHead => 117,
+        crate::npc::NpcKind::LeechBody => 118,
+        crate::npc::NpcKind::LeechTail => 119,
+        // Only 117/118/119 reach this arm (the dispatcher's else-if).
+        _ => npc_type,
+    };
+    gore.new_gore(rng, world, pos, vel, 134 + seg - 117, npc.scale); // :87450
 }
 
 /// The 217/218/219 beetle death (`NPC.cs:88598-88626`, sites 412-416):
@@ -3072,7 +3083,18 @@ fn devourer_death(
     }
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
-    let idx = gore.new_gore(rng, world, pos, vel, npc_type - 7 + 18, 1.0); // :87570
+    // `NPC.cs:88716` branches on the REAL `type` (7/8/9 -> 18/19/20); `cs_id`
+    // folds the body and tail onto the head (`bestiary.rs:637`, net_id 7),
+    // so the segment rank is read off the kind, not the folded `npc_type`
+    // (the EoW precedent below).
+    let seg = match npc.kind {
+        crate::npc::NpcKind::DevourerHead => 7,
+        crate::npc::NpcKind::DevourerBody => 8,
+        crate::npc::NpcKind::DevourerTail => 9,
+        // Only 7/8/9 reach this arm (the dispatcher's else-if).
+        _ => npc_type,
+    };
+    let idx = gore.new_gore(rng, world, pos, vel, seg - 7 + 18, 1.0); // :87570
     gore.slot_mut(idx).alpha = npc.alpha as i32; // :87571
 }
 
@@ -3136,7 +3158,18 @@ fn giant_worm_death(
         }
     }
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, pos, vel, npc_type - 7 + 18, 1.0); // :87604
+    // `NPC.cs:88750` branches on the REAL `type` (10/11/12 -> 21/22/23);
+    // `cs_id` folds the body and tail onto the head (`bestiary.rs:638`,
+    // net_id 10), so the segment rank is read off the kind, not the folded
+    // `npc_type` (the EoW precedent below).
+    let seg = match npc.kind {
+        crate::npc::NpcKind::GiantWormHead => 10,
+        crate::npc::NpcKind::GiantWormBody => 11,
+        crate::npc::NpcKind::GiantWormTail => 12,
+        // Only 10/11/12 reach this arm (the dispatcher's else-if).
+        _ => npc_type,
+    };
+    gore.new_gore(rng, world, pos, vel, seg - 7 + 18, 1.0); // :87604
 }
 
 /// The 95/96/97 Digger death (`NPC.cs:88752-88767`, site 439): the 10x
@@ -9220,19 +9253,28 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the 116 mirrors the C# draws");
     }
 
-    /// `NPC.cs:87450` вЂ” the Leech single: 134 + (type - 117), this.scale
-    /// carried, after the 10x dust-5 burst.
+    /// `NPC.cs:88596` вЂ” the Leech single: 134 + (type - 117), this.scale
+    /// carried, after the 10x dust-5 burst. The dispatcher hands `cs_id()`,
+    /// which folds the body/tail onto the head's 117 (`bestiary.rs:651`);
+    /// the gore follows the REAL segment kind.
     #[test]
     fn w4_f5d_the_leech_single_picks_the_segment_type() {
         let w = air();
-        let n = mob(100.0, 100.0, 26.0, 26.0);
-        for (kind, want) in [(117, 134), (118, 135), (119, 136)] {
+        for (kind, want) in [
+            (NpcKind::LeechHead, 134),
+            (NpcKind::LeechBody, 135),
+            (NpcKind::LeechTail, 136),
+        ] {
+            let mut n = mob(100.0, 100.0, 26.0, 26.0);
+            n.kind = kind;
+            let folded = kind.cs_id() as i32;
+            assert_eq!(folded, 117, "cs_id folds the Leech segments onto the head");
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(439);
-            prepay(&mut rng, kind, 10, 26, 26, false);
-            let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
-            assert_eq!(gore.slot(0).gore_type, want, "leech {kind}");
+            prepay(&mut rng, folded, 10, 26, 26, false);
+            let _ = hit_effect_d(&n, folded, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
+            assert_eq!(gore.slot(0).gore_type, want, "leech {kind:?}");
             assert!(!gore.slot(1).active, "exactly one gore");
             let mut twin = UnifiedRandom::new(439);
             for _ in 0..10 {
@@ -9240,7 +9282,7 @@ mod tests {
             }
             let _ky = twin.next_range(10, 31);
             let _kx = twin.next_range(-20, 21);
-            assert_eq!(rng.peek(), twin.peek(), "leech {kind} mirrors the C# draws");
+            assert_eq!(rng.peek(), twin.peek(), "leech {kind:?} mirrors the C# draws");
         }
     }
 
@@ -9386,29 +9428,42 @@ mod tests {
     #[test]
     fn w4_f5d_the_worm_singles_pick_the_segment_types() {
         let w = air();
-        let mut n = mob(100.0, 100.0, 26.0, 26.0);
-        n.alpha = 60;
-        for (kind, want, dye) in [
-            (7, 18, true),
-            (8, 19, true),
-            (9, 20, true),
-            (98, 110, true),
-            (99, 110, true),
-            (100, 110, true),
-            (10, 21, false),
-            (11, 22, false),
-            (12, 23, false),
-            (95, 111, false),
-            (96, 112, false),
-            (97, 113, false),
-        ] {
+        let cases: [(Option<NpcKind>, i32, i32, bool); 12] = [
+            (Some(NpcKind::DevourerHead), 7, 18, true),
+            (Some(NpcKind::DevourerBody), 7, 19, true),
+            (Some(NpcKind::DevourerTail), 7, 20, true),
+            (None, 98, 110, true),
+            (None, 99, 110, true),
+            (None, 100, 110, true),
+            (Some(NpcKind::GiantWormHead), 10, 21, false),
+            (Some(NpcKind::GiantWormBody), 10, 22, false),
+            (Some(NpcKind::GiantWormTail), 10, 23, false),
+            (Some(NpcKind::DiggerHead), 95, 111, false),
+            (Some(NpcKind::DiggerBody), 95, 112, false),
+            (Some(NpcKind::DiggerTail), 95, 113, false),
+        ];
+        for (real, folded_want, want, dye) in cases {
+            let mut n = mob(100.0, 100.0, 26.0, 26.0);
+            n.alpha = 60;
+            // The dispatcher hands `cs_id()`, which folds the body/tail onto
+            // the head (`bestiary.rs:637-638`/`:667-668`); the gore follows
+            // the REAL segment kind (`NPC.cs:88716`/`:88750`/`:88766`).
+            let folded = match real {
+                Some(kind) => {
+                    n.kind = kind;
+                    let id = kind.cs_id() as i32;
+                    assert_eq!(id, folded_want, "cs_id folds {kind:?} onto its head");
+                    id
+                }
+                None => folded_want,
+            };
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(463);
             let count = if dye { 50 } else { 10 };
-            prepay(&mut rng, kind, count, 26, 26, false);
-            let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
-            assert_eq!(gore.slot(0).gore_type, want, "worm {kind}");
+            prepay(&mut rng, folded, count, 26, 26, false);
+            let _ = hit_effect_d(&n, folded, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
+            assert_eq!(gore.slot(0).gore_type, want, "worm {folded}");
             assert!(!gore.slot(1).active, "exactly one gore");
             if dye {
                 assert_eq!(gore.slot(0).alpha, 60, "the dye worm carries this.alpha");
@@ -9419,7 +9474,7 @@ mod tests {
             }
             let _ky = twin.next_range(10, 31);
             let _kx = twin.next_range(-20, 21);
-            assert_eq!(rng.peek(), twin.peek(), "worm {kind} mirrors the C# draws");
+            assert_eq!(rng.peek(), twin.peek(), "worm {folded} mirrors the C# draws");
         }
     }
 
