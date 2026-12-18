@@ -3430,7 +3430,7 @@ mod tests_union_b {
         golf_cart_smoke(pos, 1, 0.0, false, &mut nrng, &mut npool, &c, &w);
         assert_eq!(npool.slot(0).fade_in, 0.0, "no rushing, no fadeIn");
         // vx == 0 adds no X kick: vx' = (-1 + jitter)*0.1 - 1, jitter in
-        // [-2, 2] (the NewDust default-block velocity roll, Dust.cs:170),
+        // [-2, 2] (the NewDust default-block velocity roll, Dust.cs:179-180),
         // so vx' in [-1.3, -0.9].
         let vx0 = npool.slot(0).velocity.x;
         assert!(vx0 >= -1.31 && vx0 <= -0.89, "no Sign kick at vx 0: {vx0}");
@@ -3651,7 +3651,7 @@ mod tests_union_b {
         assert!(pool.slot(0).dust_type >= 139 && pool.slot(0).dust_type <= 142);
         assert_eq!(rng.next(), mirror.next());
         // num = 0.5 (< 1): the gate spends Next(6) first; a non-zero aborts
-        // the burst with no further draw (`Mount.cs:4766`).
+        // the burst with no further draw (`Mount.cs:4825`).
         let slow = Vec2::new(0.5, 0.0);
         let mut refuse_seed = 0;
         loop {
@@ -4160,7 +4160,7 @@ mod tests_union_b {
             if k % 10 == 0 {
                 let _ = cprobe.next_range(61, 64);
                 // `Gore.NewGore`'s default block spends the two velocity
-                // kicks (`Gore.cs:1327-1328`: Y `Next(10,31)`, X `Next(-20,21)`).
+                // kicks (`Gore.cs:1401-1402`: Y `Next(10,31)`, X `Next(-20,21)`).
                 let _ = cprobe.next_range(10, 31);
                 let _ = cprobe.next_range(-20, 21);
                 let _ = cprobe.next_double() * 6.2831854820251465;
@@ -4376,13 +4376,19 @@ mod tests_union_b {
         drain_mount_dust(vec![req], "Terrarian", &pl, &mut gore, &mut rng, &mut pool, &c, &w);
         let mut dpool = DustPool::new();
         let mut drng = UnifiedRandom::new(71);
-        pixie_tail(center, vel, 0.0, "Terrarian", &mut drng, &mut dpool, &c, &w);
-        assert_eq!(active(&pool).len(), active(&dpool).len());
+        let fired = pixie_tail(center, vel, 0.0, "Terrarian", &mut drng, &mut dpool, &c, &w);
+        assert!(fired, "the even-tick speed gate passes at time 0 (Mount.cs:5211)");
+        // `Mount.cs:5215`: `Dust.NewDustDirect(..., 278, ...)` always emits one
+        // dust once the gate fires; with vel (8,0) the `!flag` speed clause
+        // passes because `Next(6) + 1 <= 6 < 8`.
+        assert_eq!(active(&pool).len(), 1, "C# Mount.cs:5215 emits one dust");
+        assert_eq!(active(&dpool).len(), 1, "the direct emitter emits one dust");
         for i in active(&pool) {
             assert_eq!(pool.slot(i).position, dpool.slot(i).position);
             assert_eq!(pool.slot(i).velocity, dpool.slot(i).velocity);
             assert_eq!(pool.slot(i).color, dpool.slot(i).color);
             assert_eq!(pool.slot(i).dust_type, 278);
+            assert_eq!(dpool.slot(i).dust_type, 278);
         }
         assert_eq!(rng.next(), drng.next(), "the drain changes no draws");
     }
