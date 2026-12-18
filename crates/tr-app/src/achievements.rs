@@ -376,6 +376,18 @@ impl AchievementManager {
     /// clamp to `[0, max]` and complete at the maximum
     /// (`CustomIntCondition.cs:15-32`, `CustomFloatCondition.cs:14-33`).
     fn notify_with(&mut self, kind: CondKind, amount: NotifyAmount) -> Option<&'static str> {
+        // `AchievementsHelper.NotifyTileDestroyed` (`AchievementsHelper.cs:49-55`):
+        // `if (!Main.gameMenu && _isMining && OnTileDestroyed != null)` — only
+        // the local player's pick/hammer/axe/drill item-check sets
+        // `CurrentlyMining` (`_isMining`, `Player.cs:46154-46177`/`:54440-54479`),
+        // so a tile destroyed by a bomb, a cascade or a net update never counts.
+        if matches!(
+            kind,
+            CondKind::TileDestroyed(_) | CondKind::TileDestroyedAny(_)
+        ) && !self.is_mining
+        {
+            return None;
+        }
         let mut done = None;
         let mut newly_completed: Vec<&'static str> = Vec::new();
         for a in &mut self.list {
@@ -1097,11 +1109,32 @@ mod tests {
         assert_eq!(m.notify(CondKind::NpcKilled(14)), Some("WORM_FODDER"));
         // TIMBER's ten-wood set likewise opens on any listed wood.
         assert_eq!(m.notify(CondKind::ItemPickup(619)), Some("TIMBER"));
-        // OOO_SHINY's tile set: any listed ore.
+        // OOO_SHINY's tile set: any listed ore, inside the local pick's
+        // `CurrentlyMining` window (`AchievementsHelper.cs:49-55`).
+        m.is_mining = true;
         assert_eq!(m.notify(CondKind::TileDestroyed(169)), Some("OOO_SHINY"));
         // BENCHED only opens on a workbench craft, not on any craft.
         assert_eq!(m.notify_craft(35), None);
         assert_eq!(m.notify_craft(36), Some("BENCHED"));
+    }
+
+    /// c0003 — `AchievementsHelper.NotifyTileDestroyed` (`AchievementsHelper.cs:49-55`):
+    /// `if (!Main.gameMenu && _isMining && OnTileDestroyed != null)` — a tile
+    /// destroyed while `_isMining` is false (bomb, cascade, net) never reaches
+    /// the `TileDestroyedCondition` listeners; `CurrentlyMining` is set only
+    /// around the local player's item-check (`Player.cs:54440-54479`).
+    #[test]
+    fn tile_destroyed_requires_is_mining() {
+        let mut m = AchievementManager::registry();
+        // `TileDestroyedAny` (OOO_SHINY's ore set) and `TileDestroyed`
+        // (PHOTOSYNTHESIS's 211) both stay closed outside mining.
+        assert_eq!(m.notify(CondKind::TileDestroyed(7)), None);
+        assert_eq!(m.notify(CondKind::TileDestroyed(211)), None);
+        assert!(!m.list.iter().any(|a| a.completed));
+        // The local pick's `CurrentlyMining = true` window lets them through.
+        m.is_mining = true;
+        assert_eq!(m.notify(CondKind::TileDestroyed(7)), Some("OOO_SHINY"));
+        assert_eq!(m.notify(CondKind::TileDestroyed(211)), Some("PHOTOSYNTHESIS"));
     }
 
     #[test]

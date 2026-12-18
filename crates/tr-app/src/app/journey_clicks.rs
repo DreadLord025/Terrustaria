@@ -17,6 +17,25 @@ use crate::creative::{PowerId, PowerState};
 use crate::item::{ItemSlot, EMPTY_SLOT};
 use crate::ui::journey as j;
 
+/// `Item.OnCreated(new JourneyDuplicationItemCreationContext())`
+/// (`Item.cs:41126-41132`): the one creation hook, which turns a created
+/// ShellphoneDummy (5437) into the real Shellphone (5358).
+fn on_created_duplication(kind: u16) -> u16 {
+    if kind == 5437 {
+        5358
+    } else {
+        kind
+    }
+}
+
+/// `ItemSlot.ShiftInUse` (`ItemSlot.cs:300-310`): the physical Shift keys
+/// (`App::keys` tracks the pressed codes, `app/clicks.rs:46-52`; the
+/// `ShiftForcedOn` gamepad/test static is out).
+fn shift_in_use(app: &App) -> bool {
+    app.keys.contains(&winit::keyboard::KeyCode::ShiftLeft)
+        || app.keys.contains(&winit::keyboard::KeyCode::ShiftRight)
+}
+
 impl App {
     /// `CreativeUI.Draw`'s gate (`CreativeUI.cs:98-102`): the difficulty-3
     /// player, unblocked (including `Blocked`'s `tileEntityAnchor` arm,
@@ -854,21 +873,41 @@ impl App {
             if left && self.ui_left_press {
                 self.ui_left_press = false;
                 if ctx == 29 {
-                    // Action 5 (`ItemSlot.cs:1622-1627`, `:1242-1251`): an
-                    // air cursor takes a full stack (or the one-needed 1).
+                    // Shift-click quick transfer (`GetAlternateClickAction`
+                    // `ItemSlot.cs:688-696` → `AlternateClickAction.
+                    // TransferToBackpack`, cursor 7; `OverrideLeftClick`
+                    // `:749-763`): a fresh stack (OnlyNeedOne ? 1 : maxStack)
+                    // passes through `OnCreated` (`Item.cs:41126-41132`) and
+                    // `GetItem(QuickTransferFromSlot)` → `fill_pickup`; the
+                    // cursor stays untouched, sound 12 (`:761`).
+                    if shift_in_use(self) && crate::chest::inventory_has_room_for(self, kind) {
+                        let count = if crate::bank::only_need_one_in_inventory(kind) {
+                            1
+                        } else {
+                            crate::registry::max_stack(kind)
+                        };
+                        let grant = on_created_duplication(kind);
+                        let _ = self.fill_pickup(grant, 0, count);
+                        self.audio.play("Menu_Tick");
+                        return true;
+                    }
+                    // Action 5 (`ItemSlot.cs:1600-1605`, `:1214-1223`): an
+                    // air cursor takes a full stack (or the one-needed 1);
+                    // `OnCreated` swaps a ShellphoneDummy (5437) to 5358.
                     if self.mouse_item.count == 0 {
                         let max = if crate::bank::only_need_one_in_inventory(kind) {
                             1
                         } else {
                             crate::registry::max_stack(kind)
                         };
+                        let kind = on_created_duplication(kind);
                         self.mouse_item = ItemSlot {
                             kind,
                             name: crate::registry::name(kind),
                             count: max,
                             prefix: 0,
                         };
-                        // `SoundEngine.PlaySound(7)` (`:1245`).
+                        // `SoundEngine.PlaySound(7)` (`:1217`).
                         self.audio.play_grab_sound(-1.0, -1.0, self.rngs.global());
                     }
                 }
@@ -893,6 +932,12 @@ impl App {
                             break; // `:1707`
                         }
                         if self.mouse_item.count == 0 {
+                            // `PickupItemIntoMouse` context 29 (`ItemSlot.cs:
+                            // 1700-1704`): `SetDefaults` + `OnCreated` swaps a
+                            // ShellphoneDummy (5437) to 5358, so the next
+                            // iteration's `CanStack` against the grid's 5437
+                            // stops the `superFastStack + 1` loop after one.
+                            let kind = on_created_duplication(kind);
                             self.mouse_item = ItemSlot {
                                 kind,
                                 name: crate::registry::name(kind),
@@ -1429,6 +1474,64 @@ mod tests {
         app.ui_left_press = true;
         assert!(app.handle_journey_clicks());
         assert_eq!(app.mouse_item.count, 0);
+    }
+
+    /// c0176 — `ItemSlot.cs:688-696` (Shift → `AlternateClickAction.
+    /// TransferToBackpack`, cursor 7) and `:749-763` (`OverrideLeftClick`
+    /// context 29): a Shift+click on a fully researched cell duplicates a
+    /// fresh stack straight into the backpack through `GetItem(
+    /// QuickTransferFromSlot)` (sound 12) and leaves the cursor untouched.
+    #[test]
+    fn the_shift_click_grid_duplicates_to_the_backpack() {
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_DUPLICATION;
+        app.research.register_sacrifice(8, 100);
+        let l = lay(&app);
+        app.mouse_pos = centre(j::grid_cell(l.list, 0.0, 0));
+        app.keys.insert(winit::keyboard::KeyCode::ShiftLeft);
+        let before = app.audio.played_count();
+        app.ui_left_press = true;
+        assert!(app.handle_journey_clicks());
+        let max = crate::registry::max_stack(8);
+        assert!(app.inventory.iter().any(|s| s.kind == 8 && s.count == max));
+        assert_eq!(app.mouse_item.count, 0, "the cursor stays untouched");
+        assert_eq!(app.audio.played_count() - before, 1, "sound 12");
+    }
+
+    /// c0176 — `Item.OnCreated(new JourneyDuplicationItemCreationContext())`
+    /// (`Item.cs:41126-41132`): a created ShellphoneDummy (5437) becomes the
+    /// Shellphone (5358) in the left action 5 (`ItemSlot.cs:1214-1223`), the
+    /// shift quick transfer (`:749-763`) and the right-click pickup
+    /// (`:1700-1704`), with count 1 (`OnlyNeedOneInInventory`).
+    #[test]
+    fn the_duplicated_shellphone_dummy_becomes_the_shellphone() {
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_DUPLICATION;
+        app.research.register_sacrifice(5437, 100);
+        let l = lay(&app);
+        let items = j::grid_items(&app.research, &app.journey.filters, "", None, 3);
+        assert_eq!(items, vec![5437], "the dummy is the grid's roster id");
+        let cell = centre(j::grid_cell(l.list, 0.0, 0));
+        // Left click action 5.
+        app.mouse_pos = cell;
+        app.ui_left_press = true;
+        assert!(app.handle_journey_clicks());
+        assert_eq!(app.mouse_item.kind, 5358);
+        assert_eq!(app.mouse_item.count, 1);
+        // Shift quick transfer.
+        app.mouse_item = EMPTY_SLOT;
+        app.keys.insert(winit::keyboard::KeyCode::ShiftLeft);
+        app.ui_left_press = true;
+        assert!(app.handle_journey_clicks());
+        assert!(app.inventory.iter().any(|s| s.kind == 5358 && s.count == 1));
+        assert_eq!(app.mouse_item.count, 0);
+        app.keys.remove(&winit::keyboard::KeyCode::ShiftLeft);
+        // Right click (`PickupItemIntoMouse`).
+        app.mouse_item = EMPTY_SLOT;
+        app.ui_right_press = true;
+        assert!(app.handle_journey_clicks());
+        assert_eq!(app.mouse_item.kind, 5358);
+        assert_eq!(app.mouse_item.count, 1);
     }
 
     /// The time strip: FreezeTime flips, the clock buttons jump, the rate

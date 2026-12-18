@@ -351,7 +351,7 @@ pub const ROWS: &[Row] = &[
 		// `AchievementInitializer.cs:118-120`
 		category: Category::Explorer,
 		icon: 32,
-		conditions: &[Cond::Items(&[1513, 938, 963, 977, 1300, 1254, 1514, 679, 759, 1446, 1445, 1444, 1183, 1266, 671, 3291, 4679, 4789])],
+		conditions: &[Cond::Items(&[1513, 938, 963, 977, 1300, 1254, 1514, 679, 759, 1446, 1445, 1444, 1183, 1266, 671, 4679, 4789])],
 		tracker: None,
 	},
 	Row {
@@ -1313,7 +1313,7 @@ mod tests {
 		("TEMPLE_RAIDER", 1, &[Progression(22)]),
 		("LIHZAHRDIAN_IDOL", 1, &[Npc(245)]),
 		("ROBBING_THE_GRAVE", 1, &[
-			Items(&[1513, 938, 963, 977, 1300, 1254, 1514, 679, 759, 1446, 1445, 1444, 1183, 1266, 671, 3291, 4679, 4789]),
+			Items(&[1513, 938, 963, 977, 1300, 1254, 1514, 679, 759, 1446, 1445, 1444, 1183, 1266, 671, 4679, 4789]),
 		]),
 		("BIG_BOOTY", 1, &[Progression(20)]),
 		("FISH_OUT_OF_WATER", 1, &[Npc(370)]),
