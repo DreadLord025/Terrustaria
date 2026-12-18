@@ -1408,6 +1408,41 @@ pub fn draw_screen(
     selected: Option<usize>,
     mouse: Vec2,
 ) {
+    draw_screen_pulsed(
+        r,
+        lookups,
+        screen,
+        tracker,
+        ui,
+        selected,
+        mouse,
+        super::UiPulse::default(),
+        true,
+    );
+}
+
+/// [`draw_screen`] with the frame's live `UiPulse` and
+/// `Main.SettingsEnabled_OpaqueBoxBehindTooltips` (`Main.cs:272`, read by
+/// `MouseText_DrawItemTooltip` at `:20720`): with the setting off the `+8/+2`
+/// origin shift / 18 px clamp margin (`:20777-20782`) and the `DrawInvBG` box
+/// (`:20794-20799`) are skipped. The HUD's `draw_hud` holds both values
+/// (`ui/mod.rs:1216`, `:1422`); the info-page drop tooltip (c2411), the
+/// filter-grid hover (F539 c2423) and the 32 px row icon (F353 c2594) read
+/// them here. [`draw_screen`] keeps the old 7-argument shape with
+/// `UiPulse::default()` and the C# static `true` default (`Main.cs:272`)
+/// until `ui/mod.rs:1422` forwards the two values (cross-file residual).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_screen_pulsed(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    screen: Vec2,
+    tracker: &WorldBestiary,
+    ui: &super::bestiary_screen::BestiaryUi,
+    selected: Option<usize>,
+    mouse: Vec2,
+    pulse: super::UiPulse,
+    opaque_tooltip_box: bool,
+) {
     // `UIBestiaryTest.Draw` (`:515-519`) only draws the state; `IngameFancyUI.
     // Draw` hides the HUD and leaves the world at full brightness — there is
     // NO backdrop (K6-17).
@@ -1417,7 +1452,7 @@ pub fn draw_screen(
     // the space holds the grid, the 230 px page rides `HAlign 1` beside it
     // whether or not an entry is selected (`FillInfoForEntry(null)` empties
     // the list, `:492-495`).
-    draw_grid(r, lookups, screen, tracker, ui, mouse);
+    draw_grid(r, lookups, screen, tracker, ui, mouse, pulse);
     // c2409 — the info-page hover tooltips do not paint inside the list's
     // `OverflowHidden` scissor (`UIList.cs:59`): the C# rows only fill
     // `Main._mouseTextCache` via `MouseText` (`UIBestiaryInfoItemLine.cs:124-129`,
@@ -1438,10 +1473,19 @@ pub fn draw_screen(
         ui.difficulty,
         ui.crimson,
         &mut info_hovers,
+        pulse,
     );
     super::bestiary_screen_draw::draw_top_strip(r, lookups, screen, ui, mouse);
     // The option grid overlays the bestiary space (`:401-415`).
-    super::bestiary_screen_draw::draw_option_grid(r, lookups, screen, tracker, ui, mouse);
+    super::bestiary_screen_draw::draw_option_grid_pulsed(
+        r,
+        lookups,
+        screen,
+        tracker,
+        ui,
+        mouse,
+        pulse,
+    );
 
     // The completion bar — `FillProgressBottomBar` (`UIBestiaryTest.cs:158-179`)
     // + `ShowStats_Completion`/`GetCompletionPercentText` (`:181-196`):
@@ -1490,7 +1534,7 @@ pub fn draw_screen(
         // `Language.GetTextValueWith("BestiaryInfo.PercentCollected", {Percent})`
         // (`:192-195`) — "{Percent} Collected", the P2-prettified share.
         let label = completion_percent_text(pct);
-        super::tooltip::draw_mouse_text(r, lookups, mouse, &label, screen, super::UiPulse::default());
+        super::tooltip::draw_mouse_text(r, lookups, mouse, &label, screen, pulse);
     }
 
     // `MakeExitButton` (`:368-383`): the 0.7-large Back panel; `FadedMouseOut`
@@ -1518,7 +1562,7 @@ pub fn draw_screen(
     // queued info-page hovers replay unclipped, over the page border and the
     // rest of the state.
     for hover in info_hovers {
-        draw_info_hover(r, lookups, mouse, screen, hover);
+        draw_info_hover(r, lookups, mouse, screen, hover, pulse, opaque_tooltip_box);
     }
 }
 
@@ -1552,6 +1596,7 @@ fn draw_grid(
     tracker: &WorldBestiary,
     ui: &super::bestiary_screen::BestiaryUi,
     mouse: Vec2,
+    pulse: super::UiPulse,
 ) {
     let panel = panel_rect(screen);
     let rect = bestiary_space(&panel);
@@ -1599,7 +1644,7 @@ fn draw_grid(
             mouse,
             &entry_hover_text(entry, state),
             screen,
-            super::UiPulse::default(),
+            pulse,
         );
     }
 }
@@ -4440,6 +4485,7 @@ fn draw_info_page(
     difficulty: f32,
     crimson: bool,
     hovers: &mut Vec<InfoHover>,
+    pulse: super::UiPulse,
 ) {
     let page = info_page_rect(&panel_rect(screen));
     // The panel body + border (`UIPanel.DrawSelf`, the ctor colours): the
@@ -4518,7 +4564,21 @@ fn draw_info_page(
     r.push_clip(content);
     for ((row, _), &top) in rows.iter().zip(tops.iter()) {
         let ty = content[1] + top - pos;
-        draw_info_row(r, lookups, row, content, ty, entry, state, tracker, mouse, difficulty, crimson, hovers);
+        draw_info_row(
+            r,
+            lookups,
+            row,
+            content,
+            ty,
+            entry,
+            state,
+            tracker,
+            mouse,
+            difficulty,
+            crimson,
+            hovers,
+            pulse,
+        );
     }
     r.pop_clip();
     // The scrollbar thumb (`UIScrollbar.DrawSelf`, `UIScrollbar.cs:103-124`)
@@ -4589,13 +4649,19 @@ enum InfoHover {
 /// `DrawPendingMouseText`'s `MouseTextInner` arms for the queued info-page
 /// hovers (`Main.cs:46185-46198`, `:20468-20503`): the item row's tooltip
 /// (`HoverItem.type > 0` -> `MouseText_DrawItemTooltip`) or the plain label
-/// text, drawn unclipped after the state.
+/// text, drawn unclipped after the state. `pulse` is the live
+/// `mouseTextColor`/`ThickMouse` feed, and `opaque_tooltip_box` is
+/// `Main.SettingsEnabled_OpaqueBoxBehindTooltips` (`Main.cs:20720`, the
+/// `+8/+2` / 18 px clamp margin at `:20777-20782` and the `DrawInvBG` box at
+/// `:20794-20799`; c2411).
 fn draw_info_hover(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
     mouse: Vec2,
     screen: Vec2,
     hover: InfoHover,
+    pulse: super::UiPulse,
+    opaque_tooltip_box: bool,
 ) {
     match hover {
         InfoHover::Item { item_id, notes } => {
@@ -4611,12 +4677,12 @@ fn draw_info_hover(
                 mouse,
                 Some(&hover_item),
                 screen,
-                super::UiPulse::default(),
+                pulse,
                 super::tooltip::TooltipContext {
                     bestiary_notes: Some(notes.as_str()),
                     ..Default::default()
                 },
-                true,
+                opaque_tooltip_box,
             );
         }
         InfoHover::Text(label) => {
@@ -4626,7 +4692,7 @@ fn draw_info_hover(
                 mouse,
                 &label,
                 screen,
-                super::UiPulse::default(),
+                pulse,
             );
         }
     }
@@ -4676,6 +4742,7 @@ fn draw_info_row(
     difficulty: f32,
     crimson: bool,
     hovers: &mut Vec<InfoHover>,
+    pulse: super::UiPulse,
 ) {
     let tx = content[0];
     match row {
@@ -4852,11 +4919,14 @@ fn draw_info_row(
                 }
             } else {
                 // `UIItemIcon` (`HAlign 0`, `Left 4`, 32x32) inside the row's
-                // 10 px padding; `UIItemIcon.DrawSelf` (`:21-25`) calls
-                // `DrawItemIcon(item, 31, ..., Center(), item.scale, 32f,
-                // White)`, so the icon rides the item's own `scale` and
+                // 10 px padding; `UIItemIcon.DrawSelf` (`UIItemIcon.cs:21-25`)
+                // calls `DrawItemIcon(item, 31, ..., Center(), item.scale,
+                // 32f, White)`, so the icon rides the item's own `scale` and
                 // `Main.itemAnimations` frame through the full
-                // `DrawItem_GetColorAndScale` / `GetItemLight` chain.
+                // `DrawItem_GetColorAndScale` / `GetItemLight` chain — with
+                // the live HUD `pulse` (`draw_item_icon_32_pulse`, F353
+                // c2594: the animation/light clocks read `miscCounter`,
+                // `essScale`, `DiscoR/G/B` and `GlobalTimeWrappedHourly`).
                 let icon_box = info_item_icon_rect(line);
                 let centre = (icon_box[0] + 16.0, icon_box[1] + 16.0);
                 let icon = crate::item::ItemSlot {
@@ -4865,7 +4935,7 @@ fn draw_info_row(
                     count: 1,
                     prefix: 0,
                 };
-                super::slot::draw_item_icon_32(r, lookups, &icon, centre);
+                super::slot::draw_item_icon_32_pulse(r, lookups, &icon, centre, pulse);
                 // The rate column's `UITextPanel` has no drawn panel and the
                 // default 12 px padding; with the row's 10 px padding and
                 // `Top -4`, `TextDrawPosition` puts the text's right edge at
@@ -6710,6 +6780,115 @@ mod tests {
     }
 
     #[test]
+    fn c2411_c2594_c2423_draw_screen_pulsed_threads_the_live_hud_context() {
+        // c2411 — `Main.MouseText_DrawItemTooltip` reads
+        // `Main.SettingsEnabled_OpaqueBoxBehindTooltips` (`Main.cs:20720`):
+        // off skips the `+8/+2` shift / 18 px clamp margin
+        // (`:20777-20782`) and the `DrawInvBG` box (`:20794-20799`). The
+        // bestiary info-page drop tooltip is a `DrawPendingMouseText` replay
+        // (`UIBestiaryInfoItemLine.cs:115-129`, `Main.cs:46185-46198`), so
+        // `draw_info_hover` takes the box setting instead of a literal `true`.
+        // F539 c2423 — the filter-grid tooltip reads the pulsing
+        // `Main.mouseTextColor` / `Main.ThickMouse` (`Main.cs:20536-20537`,
+        // `:20489`), so the option grid draws via `draw_option_grid_pulsed`.
+        // F353 c2594 — `UIItemIcon.DrawSelf` (`UIItemIcon.cs:21-25`) calls
+        // `ItemSlot.DrawItemIcon(..., 31, ...)` with the live animation/light
+        // clocks, so the 32 px row icon calls `draw_item_icon_32_pulse`.
+        fn slice<'a>(src: &'a str, from: &str, to: &str) -> &'a str {
+            let start = src.find(from).unwrap_or_else(|| panic!("missing {from}"));
+            let rest = &src[start..];
+            let end = rest.find(to).unwrap_or_else(|| panic!("missing {to}"));
+            &rest[..end]
+        }
+        let src = include_str!("bestiary.rs");
+        // The pulsed entry point's full arity/types (compile-time pin).
+        let _entry: fn(
+            &mut SpriteRenderer,
+            &Lookups,
+            Vec2,
+            &WorldBestiary,
+            &crate::ui::bestiary_screen::BestiaryUi,
+            Option<usize>,
+            Vec2,
+            crate::ui::UiPulse,
+            bool,
+        ) = draw_screen_pulsed;
+        let screen = slice(src, "pub fn draw_screen(", "fn draw_panel_chrome(");
+        assert!(
+            screen.contains("draw_screen_pulsed("),
+            "draw_screen forwards to the pulsed entry point"
+        );
+        let wrapper = slice(src, "pub fn draw_screen(", "pub fn draw_screen_pulsed(");
+        assert!(
+            wrapper.contains("super::UiPulse::default(),") && wrapper.contains("true,"),
+            "draw_screen keeps UiPulse::default() and the C# static true default (`Main.cs:272`)"
+        );
+        assert!(
+            screen.contains("draw_option_grid_pulsed("),
+            "the option grid takes the live pulse (F539 c2423)"
+        );
+        assert!(
+            !screen.contains("draw_option_grid("),
+            "the pulsed path must not call the default-pulse option wrapper"
+        );
+        assert!(
+            screen.contains("draw_info_hover(r, lookups, mouse, screen, hover, pulse, opaque_tooltip_box)"),
+            "the replay forwards pulse and the opaque-box setting"
+        );
+        let page = slice(src, "fn draw_info_page(", "fn draw_info_row(");
+        assert!(
+            page.contains("pulse: super::UiPulse,"),
+            "draw_info_page accepts the live pulse"
+        );
+        let row = slice(src, "fn draw_info_row(", "/// One rarity star's destination rect");
+        assert!(
+            row.contains("draw_item_icon_32_pulse(r, lookups, &icon, centre, pulse)"),
+            "the drop row's 32 px icon rides the live pulse (F353 c2594)"
+        );
+        assert!(
+            !row.contains("draw_item_icon_32("),
+            "no default-pulse icon call remains in the row"
+        );
+        let hover = slice(src, "fn draw_info_hover(", "/// `UIText.DrawSelf`'s shadowed label");
+        assert!(
+            hover.contains("pulse: super::UiPulse,") && hover.contains("opaque_tooltip_box: bool"),
+            "draw_info_hover takes the live pulse and the box setting"
+        );
+        assert!(
+            hover.contains("opaque_tooltip_box,"),
+            "draw_item_tooltip gets the setting, not a hardcoded true (c2411)"
+        );
+        assert!(
+            !hover.contains("true,"),
+            "the hardcoded opaque-box true is gone (c2411)"
+        );
+        assert!(
+            !hover.contains("UiPulse::default()"),
+            "both queued hovers use the forwarded pulse"
+        );
+        assert_eq!(
+            hover.matches("pulse,").count(),
+            2,
+            "item tooltip and label text both receive pulse"
+        );
+    }
+
+    #[test]
+    fn c2413_the_dead_stat_row_helper_stays_removed() {
+        // `NPCStatsReportInfoElement.ProvideUIElement`
+        // (`NPCStatsReportInfoElement.cs:64-97`) lays the four `Stat_*`
+        // `UIImage`s out as a 2x2 grid (`num = 99`, `num2 = 35`, `num3 = 3`,
+        // `num4 = 0`), which the port's `stats_grid_rects` / `STAT_ICON_SIZE`
+        // = 96x31 (`draw_stats_block`) already implement. The old 20x20 icon
+        // + `tx + 28` text helper had no caller and no C# counterpart.
+        let src = include_str!("bestiary.rs");
+        let def = ["fn stat_", "row("].concat();
+        assert!(!src.contains(&def), "the legacy 20x20 stat helper is gone");
+        let call = ["stat_", "row("].concat();
+        assert!(!src.contains(&call), "no caller reintroduced the dead helper");
+    }
+
+    #[test]
     fn c2410_info_page_texts_draw_the_uittext_and_uittext_panel_shadows() {
         // c2410 — every info-page text is a `UIText` (`UIText.cs:156-159`
         // calls `ChatManager.DrawColorCodedStringShadow(..., spread: 1.5f)`
@@ -7346,22 +7525,6 @@ fn trim_percent(s: &str) -> String {
         .trim_end_matches(['0', '%', ' '])
         .trim_end_matches(['.', ' ']);
     format!("{}%", trimmed.trim_start_matches(['0', ' ']))
-}
-
-/// One `Stat_*` icon + value row (the info page's stat list style).
-fn stat_row(
-    r: &mut SpriteRenderer,
-    lookups: &Lookups,
-    ty: &mut f32,
-    tx: f32,
-    sheet: Option<tr_render::SheetRect>,
-    value: &str,
-) {
-    if let Some(sheet) = sheet {
-        push_whole(r, lookups, &sheet, [tx, *ty, 20.0, 20.0], [1.0; 4]);
-    }
-    text::hud_text(r, lookups, tx + 28.0, *ty + 2.0, 0.8, [1.0; 4], value);
-    *ty += 24.0;
 }
 
     /// W4-c10 roster tail — the twelve critters' portrait arms: each
