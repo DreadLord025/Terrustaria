@@ -74,8 +74,9 @@
 //! `(int)(t/50)` step, `cos(step)*2π/16` phase, `cos(step*2)*10+8`
 //! height, the 0.02 offset step); ai[3] > 200 non-client →
 //! `active = false` + the single-player [`fairy_effects`] burst; the
-//! server branch writes `life = 0` (the SendData 23/112 packets ride a
-//! net seam this module does not carry — documented, unported).
+//! server branch writes `life = 0` and queues the `SendData(23)` +
+//! `SendData(112)` relays on [`Style112Outcome::net_sends`] for the
+//! session net drain (`NPC.cs:49164-49169`).
 //!
 //! State 7 (`:48589-48596`): the 0.05×direction X accel clamped ±10,
 //! the -0.025 Y drift clamped ±5, EncourageDespawn(10).
@@ -214,14 +215,29 @@ pub struct Style112Env<'a> {
     pub local_player: Option<(f32, f32, i32, i32, bool)>,
 }
 
+/// One `NetMessage.SendData` call of the state-5 server despawn
+/// (`NPC.cs:49164-49169`), deferred to the session net drain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style112NetSend {
+    /// `NetMessage.SendData(23, -1, -1, null, whoAmI)` — the NPC
+    /// destroy message (`number = whoAmI`).
+    Destroy { who_am_i: i32 },
+    /// `NetMessage.SendData(112, -1, -1, null, 2, (int)Center.X,
+    /// (int)Center.Y, 0f, type - 583)` — `number = 2`,
+    /// `number2 = (int)Center.X`, `number3 = (int)Center.Y`,
+    /// `number4 = 0f`, `number5 = type - 583`.
+    Sparkle { x: i32, y: i32, kind: i32 },
+}
+
 /// The arm's per-tick side effects beyond the NPC state.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Style112Outcome {
     /// The state-5 expiry (`:48575`): `active = false` — the caller
     /// owes the pool removal. The single-player FairyEffects burst
     /// already ran INSIDE the step; the server branch's `life = 0` also
-    /// lands inside the step, while the SendData 23/112 packets ride a
-    /// net seam this module does not carry (documented, unported).
+    /// lands inside the step, and its `SendData(23)`/`SendData(112)`
+    /// relays ride [`Style112Outcome::net_sends`] for the session net
+    /// drain (this module carries no packet buffer).
     pub died: bool,
     /// The `SoundEngine.PlaySound` cues in C# order —
     /// `(type, style, x, y)`: the state-3/5/4 chimes `(27, 1)` at the
@@ -242,6 +258,12 @@ pub struct Style112Outcome {
     /// `AchievementsHelper.HandleSpecialEvent(localPlayer, 22)`
     /// (`:48647`) — the bestiary-nearby request.
     pub bestiary_event: bool,
+    /// The state-5 server despawn relays (`NPC.cs:49167-49168`):
+    /// pushed only when `net_mode == 2`, in C# order — `SendData(23,
+    /// -1, -1, null, whoAmI)` then `SendData(112, -1, -1, null, 2,
+    /// (int)Center.X, (int)Center.Y, 0f, type - 583)`. The session net
+    /// drain owns the wire emission.
+    pub net_sends: Vec<Style112NetSend>,
 }
 
 /// XNA `Vector2.Distance` — the f32 sum widened to f64 for the root.
@@ -437,6 +459,12 @@ fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandida
     players.get(i).unwrap_or(&NO_TARGET)
 }
 
+/// `Entity.Center` (`Entity.cs:50-60`) for a raw `Main.player[]` slot:
+/// `position + (float)width / 2f` — float halves, not integer halving.
+fn player_center(p: &TargetCandidate) -> Vec2 {
+    Vec2::new(p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0)
+}
+
 /// `NPC.GetTargetData` for the fairy (NOT in `UsesNewTargeting` —
 /// player-only): the target player's centre/box, or the `default`
 /// (0,0,0,0) + `None` type when invalid (`NPC.cs:6901-6912`).
@@ -533,7 +561,7 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
         if npc.local_ai[1] >= timeout as f32 {
             npc.ai[2] = 7.0;
             let p = target_of(npc, env.players);
-            let pcx = p.x + (p.width / 2) as f32;
+            let pcx = player_center(p).x;
             // VERBATIM: the player LEFT of centre faces +1 (away).
             npc.facing = if pcx < center.x { 1 } else { -1 };
             npc.net_update = true;
@@ -577,7 +605,7 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
                 target_closest(npc, env.world, env.players, true, 112, env.ticker);
             }
             let p = target_of(npc, env.players);
-            let pc = Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32);
+            let pc = player_center(p);
             if !p.dead && distance(pc, center) < 250.0 {
                 drop_to_fly(npc, pc.x, center);
             }
@@ -726,7 +754,7 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
                 npc.vy *= 0.9;
             } else {
                 let p = target_of(npc, env.players);
-                let pcx = p.x + (p.width / 2) as f32;
+                let pcx = player_center(p).x;
                 npc.sprite_dir = if pcx > center.x { -1 } else { 1 };
                 circle_facing = true;
                 let mut phase = 0.0f32; // num6
@@ -760,7 +788,7 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
             // `:48370-48412` — the idle hover.
             out.no_tile_collide = Some(true);
             let p = target_of(npc, env.players);
-            let pc = Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32);
+            let pc = player_center(p);
             let to_player = pc - center;
             if length(to_player) > 100.0 {
                 npc.ai[2] = 2.0;
@@ -838,7 +866,7 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
                         }
                         circle_facing = true;
                         let p = target_of(npc, env.players);
-                        let pcx = p.x + (p.width / 2) as f32;
+                        let pcx = player_center(p).x;
                         npc.sprite_dir = if pcx > center.x { -1 } else { 1 };
                         // DirectionFrom(t_center) = normalize(center - t).
                         let d = center - t_center;
@@ -934,7 +962,7 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
                 npc.vx = v.x;
                 npc.vy = v.y;
                 let p = target_of(npc, env.players);
-                let pcx = p.x + (p.width / 2) as f32;
+                let pcx = player_center(p).x;
                 npc.sprite_dir = if pcx > center.x { -1 } else { 1 };
             }
             npc.ai[3] += 1.0;
@@ -944,12 +972,19 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
                     fairy_effects(center, npc_type - 583, env, &mut out);
                 } else if env.net_mode == 2 {
                     // `:49164-49169` — the server despawn: `life = 0`
-                    // then `SendData(23)` + `SendData(112, …, type - 583)`.
-                    // The life write lands here; the two packet sends
-                    // have no seam in this module (`Style112Outcome`
-                    // carries no packet buffer — the caller would emit
-                    // them), documented, unported.
+                    // then `SendData(23, -1, -1, null, whoAmI)` and
+                    // `SendData(112, -1, -1, null, 2, (int)Center.X,
+                    // (int)Center.Y, 0f, type - 583)`. Both sends ride
+                    // `out.net_sends` for the session net drain.
                     npc.hp = 0;
+                    out.net_sends.push(Style112NetSend::Destroy {
+                        who_am_i: npc.slot as i32,
+                    });
+                    out.net_sends.push(Style112NetSend::Sparkle {
+                        x: center.x as i32,
+                        y: center.y as i32,
+                        kind: npc_type - 583,
+                    });
                 }
             }
         }
@@ -987,8 +1022,14 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
         npc.facing = if npc.vx >= 0.0 { 1 } else { -1 };
         npc.sprite_dir = -npc.facing;
     }
-    // `:48618-48640` — the glow dust.
-    let (c1, c2) = FAIRY_COLORS[((npc_type - 583).max(0) as usize).min(2)];
+    // `:49202-49225` — the glow dust colour: the pair is selected by
+    // EQUALITY (584 → green, 585 → blue; `:49205-49214`), anything
+    // else (including types >= 586) keeps HotPink/LightPink.
+    let (c1, c2) = match npc_type {
+        584 => FAIRY_COLORS[1],
+        585 => FAIRY_COLORS[2],
+        _ => FAIRY_COLORS[0],
+    };
     let num17 = 4.0f32;
     // `:48613` — `(int)Main.timeForVisualEffects % 2 == 0`. The C# double
     // holds an integral tick (it is `++`'d by 1.0), so the cast is exact
@@ -1547,5 +1588,206 @@ mod tests {
             assert_eq!(d.color.r, 255, "the HotPink-family red channel");
             assert!(d.no_gravity && d.no_light, "the glow-dust flags");
         }
+    }
+
+    /// c1083 / a09-046 — `Entity.Center` (`Entity.cs:50-60`) uses
+    /// `(float)width / 2f`, `(float)height / 2f` (float halves), never
+    /// integer `width / 2`. Pinned on an odd-sized candidate at the raw
+    /// `Main.player[]` paths: the helper, the timeout facing and the
+    /// state-0 250-px trigger.
+    #[test]
+    fn s112_c1083_player_center_uses_float_halves() {
+        let mut p = cand(10.0, 20.0);
+        p.width = 21;
+        p.height = 43;
+        assert_eq!(player_center(&p), Vec2::new(20.5, 41.5));
+        // The old integer halves would give (20.0, 41.0).
+        assert_ne!(player_center(&p), Vec2::new(p.x + 10.0, p.y + 21.0));
+
+        let w = air();
+        let mut pool = DustPool::new();
+        let c = menu_ctx();
+        let neighbors: [FairyNeighbor; 0] = [];
+
+        // Timeout path (`:48092-48109`): centre.x 109.0,
+        // pcx = 98.75 + 21/2 = 109.25 > 109 → facing -1; integer
+        // halving gives 108.75 < 109 → facing 1.
+        let mut odd = cand(98.75, 20.0);
+        odd.width = 21;
+        odd.height = 43;
+        let players = [odd];
+        let mut rng = UnifiedRandom::new(112);
+        let mut n = fairy(100.0, 100.0);
+        n.ai[2] = 2.0;
+        n.local_ai[1] = 17999.0;
+        let mut env = Style112Env {
+            world: &w,
+            dust: &mut pool,
+            dust_ctx: &c,
+            rng: &mut rng,
+            players: &players,
+            neighbors: &neighbors,
+            net_mode: 0,
+            time_for_visuals: 1.0,
+            ticker: 7,
+            local_player: None,
+        };
+        let _ = style112_step(&mut n, 583, &mut env);
+        assert_eq!(n.ai[2], 7.0);
+        assert_eq!(
+            n.facing, -1,
+            "pcx 109.25 > center.x 109 (the float half)"
+        );
+
+        // State 0 (`:48140-48150`): the 250-px trigger reads BOTH float
+        // halves. pc_new = center + (-a, -a) with a = 249.8/√2 (float
+        // distance 249.8 < 250); the old integer halves shift pc by
+        // (-0.5, -0.5) → distance 250.5 and the flip never fires.
+        let a = 249.8f32 / std::f32::consts::SQRT_2;
+        let mut odd = cand(109.0 - a - 10.5, 110.0 - a - 21.5);
+        odd.width = 21;
+        odd.height = 43;
+        let players = [odd];
+        let mut rng = UnifiedRandom::new(112);
+        let mut n = fairy(100.0, 100.0);
+        n.local_ai[0] = 1.0; // skip the launch draw
+        let mut env = Style112Env {
+            world: &w,
+            dust: &mut pool,
+            dust_ctx: &c,
+            rng: &mut rng,
+            players: &players,
+            neighbors: &neighbors,
+            net_mode: 0,
+            time_for_visuals: 1.0,
+            ticker: 7,
+            local_player: None,
+        };
+        let _ = style112_step(&mut n, 583, &mut env);
+        assert_eq!(
+            n.ai[2], 1.0,
+            "float-centre distance 249.8 < 250 flips to fly"
+        );
+    }
+
+    /// c1084 / a09-048 — the state-5 server despawn (`NPC.cs:49164-49169`)
+    /// sets `life = 0` and sends `SendData(23, …, whoAmI)` then
+    /// `SendData(112, …, 2, (int)Center.X, (int)Center.Y, 0f, type - 583)`.
+    /// The step carries both on `out.net_sends` in C# order; the
+    /// single-player arm sends none.
+    #[test]
+    fn s112_c1084_server_despawn_carries_senddata_relays() {
+        let w = air();
+        let mut pool = DustPool::new();
+        let c = spawn_ctx();
+        let players = [cand(100000.0, 100000.0)];
+        let neighbors: [FairyNeighbor; 0] = [];
+        let mut rng = UnifiedRandom::new(112);
+        let mut n = fairy(100.0, 100.0);
+        n.slot = 7;
+        n.ai[2] = 5.0;
+        n.ai[3] = 200.0;
+        let mut env = Style112Env {
+            world: &w,
+            dust: &mut pool,
+            dust_ctx: &c,
+            rng: &mut rng,
+            players: &players,
+            neighbors: &neighbors,
+            net_mode: 2,
+            time_for_visuals: 1.0,
+            ticker: 7,
+            local_player: None,
+        };
+        let out = style112_step(&mut n, 584, &mut env);
+        assert!(out.died, "active = false");
+        assert_eq!(n.hp, 0, "life = 0");
+        assert!(
+            out.sounds.is_empty(),
+            "the server arm skips the single-player FairyEffects chime"
+        );
+        assert_eq!(
+            out.net_sends,
+            vec![
+                Style112NetSend::Destroy { who_am_i: 7 },
+                Style112NetSend::Sparkle {
+                    x: 109,
+                    y: 110,
+                    kind: 1,
+                },
+            ],
+            "SendData(23) then SendData(112) in C# order"
+        );
+
+        // Single-player: FairyEffects, no relays, life untouched.
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(112);
+        let mut n = fairy(100.0, 100.0);
+        n.slot = 7;
+        n.ai[2] = 5.0;
+        n.ai[3] = 200.0;
+        let mut env = Style112Env {
+            world: &w,
+            dust: &mut pool,
+            dust_ctx: &c,
+            rng: &mut rng,
+            players: &players,
+            neighbors: &neighbors,
+            net_mode: 0,
+            time_for_visuals: 1.0,
+            ticker: 7,
+            local_player: None,
+        };
+        let out = style112_step(&mut n, 584, &mut env);
+        assert!(out.died);
+        assert_ne!(n.hp, 0, "the single-player arm leaves life alone");
+        assert!(out.net_sends.is_empty(), "no sends in single-player");
+    }
+
+    /// c1085 / a09-047 — `NPC.cs:49202-49214`: the glow/light pair starts
+    /// HotPink/LightPink; only `type == 584` → LimeGreen/LightSeaGreen
+    /// and `type == 585` → RoyalBlue/LightBlue. Any other type
+    /// (including 586+) keeps HotPink/LightPink.
+    #[test]
+    fn s112_c1085_glow_color_selects_by_equality_on_584_585() {
+        let w = air();
+        let players = [cand(100000.0, 100000.0)];
+        let neighbors: [FairyNeighbor; 0] = [];
+        let expect = |npc_type: i32, rgb: [u8; 3]| {
+            let mut pool = DustPool::new();
+            let c = menu_ctx();
+            let mut rng = UnifiedRandom::new(112);
+            let mut n = fairy(100.0, 100.0);
+            n.ai[2] = 7.0;
+            let mut env = Style112Env {
+                world: &w,
+                dust: &mut pool,
+                dust_ctx: &c,
+                rng: &mut rng,
+                players: &players,
+                neighbors: &neighbors,
+                net_mode: 0,
+                time_for_visuals: 1.0,
+                ticker: 7,
+                local_player: None,
+            };
+            let out = style112_step(&mut n, npc_type, &mut env);
+            let (_, _, got) = out.light.expect("the AddLight feed");
+            for ch in 0..3 {
+                let want = rgb[ch] as f32 / 255.0 * 0.7;
+                assert!(
+                    (got[ch] - want).abs() < 1e-6,
+                    "type {} ch {}: {} vs {}",
+                    npc_type,
+                    ch,
+                    got[ch],
+                    want
+                );
+            }
+        };
+        expect(584, [50, 205, 50]); // LimeGreen
+        expect(585, [65, 105, 225]); // RoyalBlue
+        expect(586, [255, 105, 180]); // HotPink — the old clamp hit index 2
+        expect(582, [255, 105, 180]); // HotPink — below the family
     }
 }
