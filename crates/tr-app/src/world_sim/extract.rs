@@ -52,6 +52,25 @@ pub(crate) fn use_extractinator(app: &mut App, tx: i32, ty: i32, world_pos: Vec2
     if !in_simple_reach(app, tx, ty, registry::get(held.kind).map_or(0, |d| d.tile_boost)) {
         return None;
     }
+    // `Player.DropItemFromExtractinator` (`Player.cs:42481-42489`):
+    // `Vector2 center = Main.ReverseGravitySupport(Main.MouseScreen) +
+    // Main.screenPosition; if (Main.SmartCursorIsUsed ||
+    // PlayerInput.UsingGamepad) center = Center;` The port's `world_pos` is
+    // the mouse world point; the input layer has no gamepad
+    // (`PlayerInput.UsingGamepad == false`), so the smart-cursor state is the
+    // live arm (`smart_cursor::enabled` = `Main.SmartCursorIsUsed`, also the
+    // gate the editing target re-point reads). `Item.NewItem(..., center, ...)`
+    // sets `worldItem.Center = center` (`Item.cs:41928`), so the drop is
+    // CENTRED on `center` — not top-left anchored at cursor + (9, 8) like the
+    // old `spawn_item_drop_px` (top-left `+1 px`) call.
+    let drop_center = if super::smart_cursor::enabled(app) {
+        app.player.as_ref().map_or(world_pos, |p| {
+            let (cx, cy) = p.center();
+            Vec2::new(cx, cy)
+        })
+    } else {
+        world_pos
+    };
     let is_chlorophyte = tile.kind == 642;
     // The trader arm first (`Player.cs:41678-41690`, `:41699-41707`): tile 642
     // only, the first matching 1-for-1 option of `ItemTrader`
@@ -86,7 +105,7 @@ pub(crate) fn use_extractinator(app: &mut App, tx: i32, ty: i32, world_pos: Vec2
             // under the `UpdatePlayers` swap (`Player.cs:39591`, `:43613`,
             // `Main.cs:17754`).
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-            items::spawn_item_drop_px(&mut app.items, rng, giving, 1, world_pos);
+            items::spawn_item_drop_centre(&mut app.items, rng, giving, 1, drop_center);
             let _ = &mut secs;
             return Some(secs);
         }
@@ -144,18 +163,20 @@ pub(crate) fn use_extractinator(app: &mut App, tx: i32, ty: i32, world_pos: Vec2
     if slot.count == 0 {
         slot.kind = 0;
     }
-    // `DropItemFromExtractinator` (`Player.cs:42081-42089`): the drop spawns at
-    // the cursor's world position (the smart-cursor/gamepad player-centre
-    // branch has no port mechanic yet — ANALYSIS). The velocity/prefix draws
-    // come after the roll, like `Item.NewItem`, all on the same
-    // `UpdatePlayers` stream.
+    // `DropItemFromExtractinator` (`Player.cs:42481-42489`): the drop spawns
+    // CENTRED on `drop_center` — the cursor world point, or `Player.Center`
+    // while smart cursor is in use (`:42484-42487`, the branch above). The
+    // velocity/prefix draws come after the roll, like `Item.NewItem`, all on
+    // the same `UpdatePlayers` stream (`spawn_item_drop_centre` draws them in
+    // the same order as the old `spawn_item_drop_px`; only the position
+    // differs: `centre − SIZE/2`, no `+1 px`).
     let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-    items::spawn_item_drop_px(
+    items::spawn_item_drop_centre(
         &mut app.items,
         rng,
         item_type as u16,
         stack.max(1) as u32,
-        world_pos,
+        drop_center,
     );
     Some(secs)
 }
@@ -267,6 +288,11 @@ mod tests {
         // first branch of the chain (`ExtractinatorHelper.cs:88`), so most
         // seeds land on a coin, but the branch is the app's seeded stream.
         let drop = app.items.last().unwrap();
+        assert_eq!(
+            drop.center(),
+            pos,
+            "c2784: the drop is centred on the cursor world point (`Item.cs:41928`)"
+        );
         assert!(
             matches!(
                 drop.kind,
@@ -295,9 +321,36 @@ mod tests {
         app.inventory[app.selected].kind = 12; // Copper Ore → Tin Ore.
         app.inventory[app.selected].count = 3;
         let secs = use_extractinator(&mut app, tx, ty, pos).expect("trader fires");
-        assert_eq!(app.items.last().unwrap().kind, 699);
+        let drop = app.items.last().unwrap();
+        assert_eq!(drop.kind, 699);
+        assert_eq!(
+            drop.center(),
+            pos,
+            "c2784: the trader drop is centred on the cursor world point (`Item.cs:41928`)"
+        );
         assert_eq!(app.inventory[app.selected].count, 2);
         assert!((secs - 3.0 / 60.0).abs() < 1e-6);
+    }
+
+    /// c2785: `Player.cs:42483-42487` — `if (Main.SmartCursorIsUsed ||
+    /// PlayerInput.UsingGamepad) center = Center;` — the drop centres on
+    /// `Player.Center` when the smart cursor is enabled, not on the cursor.
+    #[test]
+    fn c2785_smart_cursor_drops_at_the_player_centre() {
+        let (mut app, tx, ty) = extract_world(219);
+        app.smart_cursor_used = true;
+        let (pcx, pcy) = app.player.as_ref().unwrap().center();
+        // The cursor world point is deliberately away from the player.
+        let pos = Vec2::new(tx as f32 * TILE_PX + 40.0, ty as f32 * TILE_PX + 40.0);
+        assert!(app.player.as_ref().unwrap().center() != (pos.x, pos.y));
+        let drop_kind_before = app.items.len();
+        use_extractinator(&mut app, tx, ty, pos).expect("silt extracts");
+        assert_eq!(app.items.len(), drop_kind_before + 1, "one drop spawned");
+        assert_eq!(
+            app.items.last().unwrap().center(),
+            Vec2::new(pcx, pcy),
+            "smart cursor centres the drop on Player.Center (`:42484-42486`)"
+        );
     }
 
     #[test]
@@ -420,7 +473,7 @@ mod tests {
         let (it, stack) =
             tr_core::extract::roll_extractinator_drop(mode, tile.kind, twin.world.hard_mode, &mut rng);
         let mut twin_items = Vec::new();
-        items::spawn_item_drop_px(&mut twin_items, &mut rng, it as u16, stack.max(1) as u32, pos);
+        items::spawn_item_drop_centre(&mut twin_items, &mut rng, it as u16, stack.max(1) as u32, pos);
         assert_eq!(
             a.items.last().unwrap().kind,
             twin_items.last().unwrap().kind,

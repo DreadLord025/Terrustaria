@@ -108,18 +108,25 @@ fn use_time_secs(held: ItemSlot) -> f32 {
         .unwrap_or_else(|| crate::item::use_time_secs(held.kind))
 }
 
-/// The generic consumable tail (`Player.cs:43280-43326`) folded onto the
-/// grant tick: one per use (`CanConsumeConsumableItem` true, no
-/// ForceConsumption entry), then TurnToAir on the 0-stack (`:42824-42828`,
-/// the drink seam's convention `potions.rs:474-487`). g88's
+/// The generic consumable tail (`Player.cs:43280-43326`): one per use
+/// (`CanConsumeConsumableItem` true, no ForceConsumption entry); on the
+/// last stack the slot KEEPS its type with count 0 through the swing and
+/// `itemTime = itemAnimation` (`:43732-43735`). The `TurnToAir` runs at the
+/// `itemAnimation == 0` head (`:43234-43238`) in
+/// [`permanent_upgrade_item_check`] / [`pet_license_item_check`] (the
+/// `powerups.rs` / `crystals.rs` convention). g88's
 /// `life_fruit::consume_one` twin (the merge dedupes).
 fn consume_one(app: &mut App) {
-    let slot = &mut app.inventory[app.selected];
-    if slot.count > 0 {
-        slot.count -= 1; // `:43317-43320`
-    }
-    if slot.count == 0 {
-        *slot = crate::item::EMPTY_SLOT; // `:42824-42828`
+    let empty = {
+        let slot = &mut app.inventory[app.selected];
+        if slot.count > 0 {
+            slot.count -= 1; // `:43728-43731`
+        }
+        slot.count == 0
+    };
+    if empty {
+        // `:43732-43735`: `if (item.stack <= 0) itemTime = itemAnimation;`
+        app.item_time = app.swing;
     }
 }
 
@@ -158,7 +165,7 @@ fn permanent_upgrade_item_check(
     grant: fn(&mut App, ItemSlot) -> bool,
 ) -> bool {
     let held = app.inventory[app.selected];
-    if held.kind != kind || held.count == 0 {
+    if held.kind != kind {
         return false;
     }
     // `:42597-42603` CCed → ItemCheck zeroes the animation and returns
@@ -168,6 +175,15 @@ fn permanent_upgrade_item_check(
     if app.player.as_ref().is_some_and(|p| p.dead || p.cced()) {
         app.swing = 0.0;
         app.swing_max = 0.0;
+        return false;
+    }
+    if held.count == 0 {
+        // `Player.cs:43234-43238`: the 0-stack slot keeps its type through
+        // the swing (`itemTime = itemAnimation`, `:43732-43735`) and only
+        // TurnsToAir once the animation reaches 0.
+        if ticks_of(app.swing) == 0 {
+            app.inventory[app.selected] = crate::item::EMPTY_SLOT;
+        }
         return false;
     }
     // `Player.cs:43257` — the `ItemCheck_OwnerOnlyCode` head gate
@@ -447,15 +463,29 @@ pub(crate) fn pet_license_item_check(app: &mut App, press_edge: bool) -> bool {
         LICENSE_BUNNY => (LICENSE_BUNNY, 656, "Misc.LicenseBunnyUsed"),
         _ => return false,
     };
-    if held.count == 0 {
-        return false;
-    }
     // `:42597-42603` CCed → ItemCheck zeroes only the animation and returns
     // BEFORE the `itemTime` countdown (`:42836`), so `itemTime` is neither
     // reset nor drained on CCed ticks.
     if app.player.as_ref().is_some_and(|p| p.dead || p.cced()) {
         app.swing = 0.0;
         app.swing_max = 0.0;
+        return false;
+    }
+    if held.count == 0 {
+        // `Player.cs:43234-43238`: the 0-stack slot keeps its type through
+        // the swing (`itemTime = itemAnimation`, `:43732-43735`) and only
+        // TurnsToAir once the animation reaches 0.
+        if ticks_of(app.swing) == 0 {
+            app.inventory[app.selected] = crate::item::EMPTY_SLOT;
+        }
+        return false;
+    }
+    // `Player.cs:43257-43264` — `ItemCheck_OwnerOnlyCode` (which calls
+    // `ItemCheck_UsePetLicenses`, `:44019`) runs inside
+    // `if (!JustDroppedAnItem && IsAllowedToHoldItems)`: a drop-tick press
+    // starts nothing and consumes nothing (the powerup_item_check head gate
+    // returns false on the latch, so this inline arm must carry it too).
+    if app.player.as_ref().is_some_and(|p| p.just_dropped_an_item) {
         return false;
     }
     if ticks_of(app.swing) > 0 {
@@ -778,5 +808,95 @@ mod tests {
             tr_core::UnifiedRandom::new(0x687),
             "the non-prefixable Mech + the muted chime draw nothing"
         );
+    }
+
+    /// c2780: `Player.cs:43732-43735` — `if (item.stack <= 0) itemTime =
+    /// itemAnimation;` — and `:43234-43238` — `if (itemAnimation == 0 &&
+    /// item.IsAir && item.type != 0) item.TurnToAir();`. The last stack keeps
+    /// its type through the swing and only airs out at `itemAnimation == 0`.
+    #[test]
+    fn c2780_the_last_minecart_powerup_keeps_its_type_until_the_swing_ends() {
+        let mut app = rig(MINECART_POWERUP, 1, false);
+        press(&mut app);
+        assert!(minecart_powerup_item_check(&mut app, true));
+        let slot = app.inventory[app.selected];
+        assert_eq!(
+            slot.kind, MINECART_POWERUP,
+            "the 0-stack keeps its type through the swing (`:43234-43238`)"
+        );
+        assert_eq!(slot.count, 0, "the last powerup paid (`:43728-43731`)");
+        assert_eq!(
+            ticks_of(app.item_time),
+            ticks_of(app.swing),
+            "itemTime = itemAnimation on the empty stack (`:43734`)"
+        );
+        // Drain the swing: the head turns the 0-stack slot to air.
+        app.item_time = 0.0;
+        app.swing = 0.0;
+        assert!(!minecart_powerup_item_check(&mut app, false));
+        assert_eq!(
+            app.inventory[app.selected],
+            crate::item::EMPTY_SLOT,
+            "TurnToAir at itemAnimation == 0 (`:43234-43238`)"
+        );
+    }
+
+    /// c2780: the Pet License's inline machine carries the same consumable
+    /// tail (`Player.cs:43732-43735` → `:43234-43238`): the 0-stack license
+    /// keeps its type through the swing and re-arms `itemTime = itemAnimation`.
+    #[test]
+    fn c2780_the_last_license_keeps_its_type_until_the_swing_ends() {
+        let mut app = rig(LICENSE_CAT, 1, false);
+        press(&mut app);
+        assert!(pet_license_item_check(&mut app, true));
+        let slot = app.inventory[app.selected];
+        assert_eq!(
+            slot.kind, LICENSE_CAT,
+            "the 0-stack keeps its type through the swing (`:43234-43238`)"
+        );
+        assert_eq!(slot.count, 0, "the last license paid (`:43728-43731`)");
+        assert_eq!(
+            ticks_of(app.item_time),
+            ticks_of(app.swing),
+            "itemTime = itemAnimation on the empty stack (`:43734`)"
+        );
+        app.item_time = 0.0;
+        app.swing = 0.0;
+        assert!(!pet_license_item_check(&mut app, false));
+        assert_eq!(
+            app.inventory[app.selected],
+            crate::item::EMPTY_SLOT,
+            "TurnToAir at itemAnimation == 0 (`:43234-43238`)"
+        );
+    }
+
+    /// c2781: `Player.cs:43257-43264` wraps `ItemCheck_OwnerOnlyCode` (which
+    /// calls `ItemCheck_UsePetLicenses`, `:44019`) in
+    /// `if (!JustDroppedAnItem && IsAllowedToHoldItems)`. The drop tick
+    /// refuses the Pet License start/consumption (`powerups.rs:510-512`
+    /// returns false on the latch, so this inline arm carries its own gate).
+    #[test]
+    fn c2781_pet_license_drop_tick_is_refused_by_the_owner_only_head_gate() {
+        let mut app = rig(LICENSE_CAT, 2, false);
+        app.player.as_mut().unwrap().just_dropped_an_item = true;
+        press(&mut app);
+        assert!(
+            !pet_license_item_check(&mut app, true),
+            "the drop tick starts nothing (`:43257`)"
+        );
+        assert!(!app.world.bought_cat, "no unlock on the drop tick");
+        assert_eq!(
+            app.inventory[app.selected].count, 2,
+            "nothing consumed on the drop tick"
+        );
+        assert_eq!(ticks_of(app.swing), 0, "no swing on the drop tick");
+        // The latch clears next tick (`:43748-43751`): the same press works.
+        app.player.as_mut().unwrap().just_dropped_an_item = false;
+        assert!(
+            pet_license_item_check(&mut app, true),
+            "after the drop tick the license starts"
+        );
+        assert!(app.world.bought_cat, "the unlock lands");
+        assert_eq!(app.inventory[app.selected].count, 1, "one license consumed");
     }
 }
