@@ -425,7 +425,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                 // false (`Projectile.cs:43905/43942/43959/44035`).
                 control_use_item: app.mine_down,
                 map_fullscreen: app.map.as_ref().is_some_and(|m| m.open),
-                player_dead: false,
+                player_dead: p.dead,
                 player_cced: p.cced(),
                 mounted_center: Some((mx, my)),
                 center: Some((cx, cy)),
@@ -616,11 +616,17 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // (`:114`). Sampled from the live light map before the pass (the `set_disco`
     // precedent); only when a cube is owned.
     let cube_light = app.player.as_ref().and_then(|p| {
+        // `owner == Main.myPlayer` (`Projectile.cs:50401`): the local owner
+        // id, not the literal 0 (local_id may be non-zero in a session).
         let cube = app
             .projectiles
             .slots()
             .iter()
-            .find(|s| s.active && s.kind == crate::projectile::COMPANION_CUBE && s.owner == 0)?;
+            .find(|s| {
+                s.active
+                    && s.kind == crate::projectile::COMPANION_CUBE
+                    && s.owner == local_owner
+            })?;
         let brightness = if p.blind { 1.0 } else { tr_core::lighting::GLOBAL_BRIGHTNESS };
         // `Lighting.cs:224` precomputes `num = GlobalBrightness * 255f` ONCE,
         // then `(int)(color.X * num)` — the multiply order matters for the
@@ -1282,18 +1288,36 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             },
         );
     }
-    // S1-C-7 wave B — the hostile-shot lane's hurt modifiers (`Player.Hurt`
-    // `:38396-38517` via `Projectile.Damage` `Projectile.cs:14868`): the
-    // accepted shot queued its retaliate request and possibly a dismount-on-
-    // hit (the golf-ball returns 877/878/879); the C# rolls inline under the
-    // `UpdateProjectiles` swap (`Main.cs:17775`), the port drains at the pass
-    // tail on the same stream (the S1-E-21c batch convention).
-    if let Some(p) = app.player.as_mut() {
-        crate::hurt_modifiers::drain_dismount(p, &app.world);
+    // W4-f50 — the Solar Flare hurt blast (`Player.cs:38658-38674`): the
+    // accepted shot consumed a shield charge and queued the 608 blast; the
+    // C# spawns + Kills it (the RNG-heavy dust/gore burst) BEFORE the combat
+    // text (`:38738`), the dismount (`:38765-38768`) and the retaliate block
+    // (`:38769-38896`), inline under the `UpdateProjectiles` swap
+    // (`Main.cs:17775`). The port drains at the pass tail on the same stream
+    // in that same C# order (the S1-E-21c batch convention).
+    if let Some((center, damage)) = app.player.as_mut().and_then(|p| p.take_solar_blast()) {
+        let dolls = app.player.as_ref().map_or((false, false), |p| p.doll_flags());
+        let luck = app.player.as_ref().map_or(0.0, |p| p.luck());
+        let blast_ctx = app.spawn_ctx();
+        app.projectiles.solar_flare_blast(
+            center,
+            damage,
+            app.local_id as u8,
+            &mut app.npcs,
+            dolls,
+            app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
+            luck,
+            &mut app.dust,
+            &blast_ctx,
+            &app.world,
+            &mut app.gore,
+        );
     }
-    // W4-f50 — the player hurt combat text (`Player.cs:38382`): the C# draws
-    // it BEFORE the retaliate block (`:38401`), so the drain spawns it ahead
-    // of the retaliate rolls on the `UpdateProjectiles` stream.
+    // W4-f50 — the player hurt combat text (`Player.cs:38738`): the C#
+    // draws it AFTER the Solar Flare blast (`:38658-38674`) and BEFORE the
+    // dismount (`:38765-38768`) and the retaliate block (`:38769-38896`), so
+    // the drain spawns it ahead of those rolls on the `UpdateProjectiles`
+    // stream.
     if let Some((amount, crit)) = app.player.as_mut().and_then(|p| p.take_hurt_text()) {
         let text = amount.to_string();
         let size = match app.lookups.combat_text_font.as_ref() {
@@ -1320,6 +1344,15 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
         );
     }
+    // S1-C-7 wave B — the hostile-shot lane's hurt modifiers (`Player.Hurt`
+    // `:38765-38896` via `Projectile.Damage` `Projectile.cs:14868`): the
+    // accepted shot queued its dismount-on-hit (the golf-ball returns
+    // 877/878/879) and retaliate request; the C# rolls inline under the
+    // `UpdateProjectiles` swap (`Main.cs:17775`), the port drains at the pass
+    // tail on the same stream (the S1-E-21c batch convention).
+    if let Some(p) = app.player.as_mut() {
+        crate::hurt_modifiers::drain_dismount(p, &app.world);
+    }
     if let Some(req) = app.player.as_mut().and_then(|p| p.take_retaliate()) {
         let expert = app.player.as_ref().is_some_and(|p| p.buffs.expert_mode);
         crate::hurt_modifiers::drain_retaliate(
@@ -1334,29 +1367,6 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         // W4-c28: the brain's Confused AddBuff (`Player.cs:38425-38426`)
         // queued its net intent — the pass-tail drain below carries it
         // (one drain per pass; the C# sends inline at each AddBuff).
-    }
-    // W4-f50 — the Solar Flare hurt blast (`Player.cs:38316-38318`): the
-    // accepted hostile shot consumed a shield charge and queued the 608
-    // blast; the C# spawns + Kills it inline under the `UpdateProjectiles`
-    // swap (`Main.cs:17775`), the port drains at the pass tail on the same
-    // stream (the S1-E-21c batch convention).
-    if let Some((center, damage)) = app.player.as_mut().and_then(|p| p.take_solar_blast()) {
-        let dolls = app.player.as_ref().map_or((false, false), |p| p.doll_flags());
-        let luck = app.player.as_ref().map_or(0.0, |p| p.luck());
-        let blast_ctx = app.spawn_ctx();
-        app.projectiles.solar_flare_blast(
-            center,
-            damage,
-            app.local_id as u8,
-            &mut app.npcs,
-            dolls,
-            app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
-            luck,
-            &mut app.dust,
-            &blast_ctx,
-            &app.world,
-            &mut app.gore,
-        );
     }
     // W4-f50 — the hit-dust loop + football + golf-club hurt drains
     // (`Player.cs:38527-38553` / `:38255-38280`): the accepted hostile shot
@@ -1468,7 +1478,10 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // spread draws (`Item.cs:49738-49740`) and prefix 0 draws nothing, so
     // the pass-tail placement is stream-exact (the drain convention).
     // Stack 1 (the C# discards its stack roll), `WorldItem.Center = center`
-    // centres the 14x14 box on the NPC (`Item.cs:49736`).
+    // centres the 14x14 box on the NPC (`Item.cs:49736`). The 400-slot cap
+    // replaces in place through `push_world_drop` (`PickAnItemSlotToSpawnItemOn`,
+    // `Item.cs:41966-42027`); the coin kinds 71-74 carry offset 0
+    // (`ItemID.Sets.OverflowProtectionTimeOffset`, `Item.cs:41944`).
     for (coin, ncx, ncy, vx, vy) in app.projectiles.drain_lucky_coin_drops() {
         let drop = crate::item::ItemDrop::new(
             coin,
@@ -1480,7 +1493,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             vy,
             0.0,
         );
-        app.items.push(drop);
+        crate::world_sim::items::push_world_drop(&mut app.items, drop);
     }
     // W4-c28: the pass's `StatusNPC`/whip/dart/flare/bullet/arrow debuffs
     // (`Projectile.cs:11173-11750`) AND the retaliate brain's Confused
@@ -1966,7 +1979,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // nothing, so this drain is stream-neutral. The 14×14 item box centres
     // on the spawn point (`WorldItem.Center = center`, `Item.cs:49736`).
     for (x, y, vx, vy) in app.projectiles.drain_coin_drops() {
-        app.items.push(crate::item::ItemDrop::new(
+        let drop = crate::item::ItemDrop::new(
             73,
             1,
             0,
@@ -1975,10 +1988,12 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             vx,
             vy,
             0.0,
-        ));
-        if app.items.len() > 400 {
-            app.items.remove(0);
-        }
+        );
+        // The 400-slot cap replaces IN PLACE through `push_world_drop`
+        // (`PickAnItemSlotToSpawnItemOn`, `Item.cs:41912`/`:41966-42027`);
+        // gold coin 73 carries offset 0 (`:41944`), so the drop's
+        // `age_ticks` seed is 0 (`ItemDrop::new`).
+        crate::world_sim::items::push_world_drop(&mut app.items, drop);
     }
     // W4-c36 — the lava-fishing achievement drain (`Projectile.cs:20798-
     // 20801`): `HandleSpecialEvent(19)` → GO_LAVA_FISHING's "Do".
@@ -2018,15 +2033,17 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     for burst in app.projectiles.drain_dust_bursts() {
         crate::projectile_dust::drain(app, burst);
     }
-    // S1-P-i35 — the bobber death hook's catch drain (`Projectile.cs:71986-
-    // 71994` → `GiveItemToPlayer` → `QuickSpawnItem` → `GetOrDropItem`): the
-    // item fills the owner's inventory first (`Player.GetItem`'s slot walk),
-    // the overflow drops at the player centre. The stack roll already ran on
-    // the `UpdateProjectiles` stream (the kill hook); the drop's velocity/
-    // prefix draws ride the `UpdateItems` stream (`Item.NewItem` under
-    // `Main.cs:17779`). The prefix rides the port's pinned velocity-triplet-
-    // then-prefix order (`spawn_item_drop_px`), drawn ONLY for the overflow
-    // (the C# `GetItem` keeps the rolled prefix, a recorded order deviation).
+    // S1-P-i35 — the bobber death hook's catch drain (`Projectile.cs:73258-
+    // 73266` → `AI_061_FishingBobber_GiveItemToPlayer` → `QuickSpawnItem` →
+    // `GetOrDropItem`): the item fills the owner's inventory first
+    // (`Player.GetItem`'s slot walk), the overflow drops at the player
+    // centre. `GiveItemToPlayer` builds a fresh `new Item(); SetDefaults`
+    // (prefix 0, `Projectile.cs:54837-54838`) and `GetOrDropItem` forwards
+    // `item2.prefix` to `Item.RequestNewItem` (`Player.cs:7185`);
+    // `Item.Prefix(0)` returns before any roll (`Item.cs:505-508`), so the
+    // overflow carries the prefix 0 (`spawn_item_drop_centre_prefix`, no
+    // scratch prefix roll) and only the velocity pair draws on the
+    // `UpdateItems` stream (`Item.NewItem` under `Main.cs:17779`).
     for (owner, item, stack) in app.projectiles.drain_catches() {
         if owner != app.local_id as u8 || stack <= 0 {
             continue;
@@ -2035,12 +2052,13 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         if pending > 0 {
             if let Some(p) = app.player.as_ref() {
                 let (cx, cy) = p.center();
-                crate::world_sim::items::spawn_item_drop_px(
+                crate::world_sim::items::spawn_item_drop_centre_prefix(
                     &mut app.items,
                     app.rngs.stream(crate::app::RngKey::UpdateItems),
                     item,
                     pending,
                     glam::Vec2::new(cx, cy),
+                    0,
                 );
             }
         }
@@ -2118,10 +2136,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             vy,
             0.0,
         );
-        app.items.push(drop);
-        if app.items.len() > 400 {
-            app.items.remove(0);
-        }
+        crate::world_sim::items::push_world_drop(&mut app.items, drop);
     }
     // W4-d6 — the aiStyle-60 slime walk's campfire-validate mismatch kills
     // (`Wiring.ToggleCampFire` → `ValidateTileSquareIsActiveAndOfType`,
@@ -2256,7 +2271,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         let rng = app.rngs.stream(crate::app::RngKey::UpdateProjectiles);
         let _ = rng.next_range(-30, 31);
         let _ = rng.next_range(-40, -15);
-        app.items.push(crate::item::ItemDrop::new(
+        let drop = crate::item::ItemDrop::new(
             item,
             1,
             0,
@@ -2265,7 +2280,8 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             0.0,
             0.0,
             0.0,
-        ));
+        );
+        crate::world_sim::items::push_world_drop(&mut app.items, drop);
     }
     // W4-g82 — the coil refund drain (`Projectile.cs:77572-77615` →
     // `Item.RequestNewItem` = `Item.NewItem`, a world DROP at
@@ -2865,26 +2881,51 @@ mod s1_e_21h_sound_stream_tests {
     use super::*;
     use crate::app::flow::front_flow_tests::flow_app;
     use crate::app::RngKey;
-    use crate::projectile::FROST_BOLT;
+    use crate::projectile::DD2_VICTORY;
     use tr_core::UnifiedRandom;
 
-    fn frost_bolt_app() -> App {
+    /// The DD2 victory banner (713, aiStyle 146): `AI_146_DD2Victory` is the
+    /// empty body (`Projectile.cs:54890-54892`) and the row is
+    /// `tileCollide = false` at rest (`:7610`), so the projectile stays live
+    /// and draws nothing on any stage stream in both C# and the port — a
+    /// genuinely RNG-free carrier for the drain witnesses. (The old
+    /// FROST_BOLT carrier was NOT RNG-free in C#: aiStyle 28 draws 3x
+    /// `Dust.NewDust(..., 92)` = 18 `Main.rand` values every tick BEFORE the
+    /// `ai[1] != 0f` gate, `Projectile.cs:26925-26934`/`:26957-26960`; the
+    /// port's `projectile.rs` still skips that dust block — cross-file
+    /// residual, audit 06/a06-448.)
+    fn sound_carrier_app() -> App {
         let mut app = flow_app(None, vec![], vec![]);
-        // Inside the 8x8-tile fixture world, at rest — the arm's first
-        // tick queues its `SoundID.Item28` latch cue and nothing else.
-        app.projectiles.spawn_with_data_ai_owned(
-            FROST_BOLT,
-            0,
-            32.0,
-            32.0,
-            0.0,
-            0.0,
-            10,
-            4.0,
-            0.0,
-            0.0,
-        );
+        app.projectiles
+            .spawn_with_data_ai_owned(
+                DD2_VICTORY,
+                0,
+                32.0,
+                32.0,
+                0.0,
+                0.0,
+                10,
+                0.0,
+                0.0,
+                0.0,
+            )
+            .expect("a free slot");
         app
+    }
+
+    /// One `DustPool::new_dust` call's draw block (`Dust.cs:177-197`): the
+    /// position pair (`Next(w-4)`/`Next(h-4)` after the `max(5)` clamp), the
+    /// velocity pair (`Next(-20, 21)`), the frame row `Next(3)` and the scale
+    /// `Next(-20, 21)` — six draws. At `maxDustToDraw = 6000` the pressure
+    /// bands (`:114-152`) never trip while the pool holds under 3000 dusts,
+    /// so the six are the whole call.
+    fn witness_new_dust(witness: &mut UnifiedRandom, w: i32, h: i32) {
+        let _ = witness.next_max(w.max(5) - 4);
+        let _ = witness.next_max(h.max(5) - 4);
+        let _ = witness.next_range(-20, 21);
+        let _ = witness.next_range(-20, 21);
+        let _ = witness.next_max(3);
+        let _ = witness.next_range(-20, 21);
     }
 
     fn listener(sound_volume: f32) -> crate::sound::Listener {
@@ -2901,11 +2942,20 @@ mod s1_e_21h_sound_stream_tests {
 
     #[test]
     fn s1_e_21h_the_proj_cue_draws_ride_update_projectiles_only_when_audible() {
-        // Muted: the drain plays nothing and the whole pass draws nothing
-        // (the frost bolt's arm is RNG-free) — the gate precedes the
-        // case-2 switch (`LegacySoundPlayer.cs:369-436` before `:516`).
-        let mut app = frost_bolt_app();
+        // Muted: the injected `(2, 28)` cue (the FrostStaff's `SoundID.Item28`
+        // item shape) is gated before the case-2 switch
+        // (`LegacySoundPlayer.cs:369-436` before `:516`), and the DD2 victory
+        // carrier's AI is the empty `AI_146_DD2Victory` body
+        // (`Projectile.cs:54890-54892`) — the whole pass draws nothing.
+        let mut app = sound_carrier_app();
         app.audio.set_listener(listener(0.0));
+        let slot = app
+            .projectiles
+            .slots()
+            .iter()
+            .position(|p| p.active)
+            .expect("the carrier");
+        app.projectiles.slots_mut()[slot].wants_sound = Some((2, 28, 32.0, 32.0, 0.0, 1.0));
         update_projectiles(&mut app, 1.0 / 60.0);
         for key in RngKey::ALL {
             assert_eq!(
@@ -2918,8 +2968,15 @@ mod s1_e_21h_sound_stream_tests {
         // Audible: exactly ONE case-2 default pitch draw (`Next(-6, 7)`,
         // `:632`) on the `UpdateProjectiles` stream; the GetRandomPitch
         // NextFloat rides the audio-only stream, never a stage stream.
-        let mut app = frost_bolt_app();
+        let mut app = sound_carrier_app();
         app.audio.set_listener(listener(1.0));
+        let slot = app
+            .projectiles
+            .slots()
+            .iter()
+            .position(|p| p.active)
+            .expect("the carrier");
+        app.projectiles.slots_mut()[slot].wants_sound = Some((2, 28, 32.0, 32.0, 0.0, 1.0));
         update_projectiles(&mut app, 1.0 / 60.0);
         let mut witness = UnifiedRandom::new(0);
         let _ = witness.next_range(-6, 7);
@@ -2939,12 +2996,13 @@ mod s1_e_21h_sound_stream_tests {
                 key.name()
             );
         }
-        // The latch holds: the second tick queues nothing, draws nothing.
+        // The one-shot cue was consumed: the second tick queues nothing, and
+        // the empty-AI carrier draws nothing, so the stream holds.
         update_projectiles(&mut app, 1.0 / 60.0);
         assert_eq!(
             *app.rngs.stream(RngKey::UpdateProjectiles),
             witness,
-            "the one-cue-per-life latch draws nothing on tick 2"
+            "the consumed cue draws nothing on tick 2"
         );
     }
 
@@ -3075,27 +3133,43 @@ mod s1_e_21h_sound_stream_tests {
     /// S1-E-21h f1 — the `Kill()` death cue's stream contract: a shot that
     /// dies this pass queues its death cue, and the case-2 pitch draw rides
     /// the `UpdateProjectiles` stream ONLY when audible. The Jester's Arrow
-    /// (5, `:75670` Item10) dies on its first sub-step's `penetrate == 0`
-    /// after a hit; here it is spawned with `time_left = 1` so the lifetime
-    /// block kills it on tick 1 without a target. Written, NOT run.
+    /// (5, Item10) dies on its first sub-step's `penetrate == 0` after a
+    /// hit; here it is spawned with `time_left = 1` so the lifetime block
+    /// kills it on tick 1 without a target.
+    ///
+    /// AUDIT a06-444: the kill is NOT draw-free — `Kill()`'s type-5 arm
+    /// (`Projectile.cs:77259-77272`) plays `SoundID.Item10` then runs 60
+    /// iterations of `Main.rand.Next(3)` + `Dust.NewDust(position, width,
+    /// height, 15/57/58, velocity.X * 0.5f, velocity.Y * 0.5f, 150, default,
+    /// 1.5f)`; the port replays the burst (`projectile_death_dust.rs`'s
+    /// kind-5 arm) on the `UpdateProjectiles` stream at the pass tail, AFTER
+    /// the cue drain (`PlaySound` precedes the loop in the C#). Both runs
+    /// therefore expect the 420-draw dust witness: 60 x (`Next(3)` + six
+    /// `NewDust` draws at `Dust.cs:177-197`), with the audible case's one
+    /// `Next(-6, 7)` case-2 pitch prepended.
     #[test]
     fn s1_e_21h_f1_the_death_cue_draws_ride_update_projectiles_only_when_audible() {
         use crate::projectile::JESTERS_ARROW;
         fn dying_star_app() -> App {
             let mut app = flow_app(None, vec![], vec![]);
-            app.projectiles.spawn_with_data_ai_owned(
-                JESTERS_ARROW,
-                0,
-                32.0,
-                32.0,
-                0.0,
-                0.0,
-                10,
-                4.0,
-                0.0,
-                0.0,
-            )
-            .expect("a free slot");
+            // Full quality (`maxDustToDraw = 6000`): keeps `NewDust`'s
+            // pressure bands (`Dust.cs:114-152`) from refusing the burst, so
+            // every one of the 60 dusts spawns and takes its six draws.
+            app.gfx_quality.max_dust_to_draw = 6000;
+            app.projectiles
+                .spawn_with_data_ai_owned(
+                    JESTERS_ARROW,
+                    0,
+                    32.0,
+                    32.0,
+                    0.0,
+                    0.0,
+                    10,
+                    4.0,
+                    0.0,
+                    0.0,
+                )
+                .expect("a free slot");
             // Force the lifetime kill on tick 1 (the death hook fires).
             let slot = app
                 .projectiles
@@ -3108,31 +3182,55 @@ mod s1_e_21h_sound_stream_tests {
             app.projectiles.slots_mut()[slot].h = 8.0;
             app
         }
-        // Muted: the death cue queues but the drain's gate refuses before
-        // the case-2 switch — no gameplay draw.
+        // Muted: the death cue's pitch draw is refused before the case-2
+        // switch, but the Kill's 60-dust burst still renders.
         let mut app = dying_star_app();
         app.audio.set_listener(listener(0.0));
         update_projectiles(&mut app, 1.0 / 60.0);
+        let mut dust_witness = UnifiedRandom::new(0);
+        for _ in 0..60 {
+            let _ = dust_witness.next_max(3);
+            witness_new_dust(&mut dust_witness, 8, 8);
+        }
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdateProjectiles),
+            dust_witness,
+            "60x (Next(3) + NewDust): the kill burst; the muted cue adds none"
+        );
         for key in RngKey::ALL {
+            if key == RngKey::UpdateProjectiles {
+                continue;
+            }
             assert_eq!(
                 *app.rngs.stream(key),
                 UnifiedRandom::new(0),
-                "{} pristine under the muted death-cue gate",
+                "{} stayed pristine",
                 key.name()
             );
         }
-        // Audible: exactly ONE case-2 default pitch draw (`Next(-6, 7)`)
-        // on the `UpdateProjectiles` stream — the death cue's Item10.
+        // Audible: the Item10 cue's ONE case-2 default pitch draw
+        // (`Next(-6, 7)`) precedes the burst (PlaySound `:77261`, loop `:77262`).
         let mut app = dying_star_app();
         app.audio.set_listener(listener(1.0));
         update_projectiles(&mut app, 1.0 / 60.0);
         let mut witness = UnifiedRandom::new(0);
         let _ = witness.next_range(-6, 7);
+        for _ in 0..60 {
+            let _ = witness.next_max(3);
+            witness_new_dust(&mut witness, 8, 8);
+        }
         assert_eq!(
             *app.rngs.stream(RngKey::UpdateProjectiles),
             witness,
-            "exactly one case-2 pitch draw for the death cue"
+            "one case-2 pitch draw for the death cue, then the 60-dust burst"
         );
+        let arrow_dusts = (0..tr_core::particles::DUST_SENTINEL)
+            .filter(|&i| {
+                let d = app.dust.slot(i);
+                d.active && matches!(d.dust_type, 15 | 57 | 58)
+            })
+            .count();
+        assert_eq!(arrow_dusts, 60, "the 60-dust JestersArrow kill burst");
         for key in RngKey::ALL {
             if key == RngKey::UpdateProjectiles {
                 continue;
@@ -3152,13 +3250,14 @@ mod s1_e_21h_sound_stream_tests {
     /// marker `(2, -34)` (`:41369`) draws exactly ONE case-2 default
     /// pitch (`Next(-6, 7)`) — the same draw the plain +34 tuple makes,
     /// only the volume differs (0.15 vs 1.0). Both fire only past the
-    /// attenuation gate. The intents are parked through a rowed carrier
-    /// (the FROST_BOLT slot at rest — its own first-tick latch pre-fired
-    /// via ai[1]; the 1047/1106 rows ride d3/d18's pushed tips).
+    /// attenuation gate. The intents are parked through the empty-AI DD2
+    /// victory banner carrier (713, `AI_146_DD2Victory` is `{ }`,
+    /// `Projectile.cs:54890-54892`, at rest with `tileCollide = false` —
+    /// genuinely RNG-free; the 1047/1106 rows ride d3/d18's pushed tips).
     #[test]
     fn s1_e_21h_d75_p4_the_rainbow_and_foxparks_drain_routes_draw_correctly() {
         // The trackable: muted refuses draw-free ...
-        let mut app = frost_bolt_app();
+        let mut app = sound_carrier_app();
         app.audio.set_listener(listener(0.0));
         let slot = app
             .projectiles
@@ -3166,7 +3265,6 @@ mod s1_e_21h_sound_stream_tests {
             .iter()
             .position(|p| p.active)
             .expect("the carrier");
-        app.projectiles.slots_mut()[slot].ai[1] = 1.0;
         app.projectiles.slots_mut()[slot].wants_sound = Some((42, 274, 32.0, 32.0, 0.0, 1.0));
         update_projectiles(&mut app, 1.0 / 60.0);
         for key in RngKey::ALL {
@@ -3178,7 +3276,7 @@ mod s1_e_21h_sound_stream_tests {
             );
         }
         // ... audible: case 42 draws nothing anywhere.
-        let mut app = frost_bolt_app();
+        let mut app = sound_carrier_app();
         app.audio.set_listener(listener(1.0));
         let slot = app
             .projectiles
@@ -3186,7 +3284,6 @@ mod s1_e_21h_sound_stream_tests {
             .iter()
             .position(|p| p.active)
             .expect("the carrier");
-        app.projectiles.slots_mut()[slot].ai[1] = 1.0;
         app.projectiles.slots_mut()[slot].wants_sound = Some((42, 274, 32.0, 32.0, 0.0, 1.0));
         update_projectiles(&mut app, 1.0 / 60.0);
         for key in RngKey::ALL {
@@ -3207,7 +3304,7 @@ mod s1_e_21h_sound_stream_tests {
         );
 
         // The FoxparksFlame marker: one case-2 pitch on UpdateProjectiles.
-        let mut app = frost_bolt_app();
+        let mut app = sound_carrier_app();
         app.audio.set_listener(listener(1.0));
         let slot = app
             .projectiles
@@ -3215,7 +3312,6 @@ mod s1_e_21h_sound_stream_tests {
             .iter()
             .position(|p| p.active)
             .expect("the carrier");
-        app.projectiles.slots_mut()[slot].ai[1] = 1.0;
         app.projectiles.slots_mut()[slot].wants_sound = Some((2, -34, 32.0, 32.0, 0.0, 1.0));
         update_projectiles(&mut app, 1.0 / 60.0);
         let mut witness = UnifiedRandom::new(0);
@@ -3240,17 +3336,28 @@ mod s1_e_21h_sound_stream_tests {
 
 
     /// S1-E-21h f1 fifth batch — the Kill-tail death cue's stream contract:
-    /// the Holy Water bottle (69, `:77018` Shatter) dies this pass and queues
-    /// its id-13 cue; the Shatter case draws NOTHING (`LegacySoundPlayer.cs:
-    /// 783-792`), so the `UpdateProjectiles` stream stays pristine whether
-    /// audible or muted — the gate still precedes the (empty) case. The
-    /// bottle is aiStyle 2 (RNG-free flight), spawned `time_left = 1` so the
-    /// lifetime block kills it on tick 1. Written, NOT run.
+    /// the Holy Water bottle (69) dies this pass and queues its id-13 Shatter
+    /// cue, which draws NOTHING (`LegacySoundPlayer.cs:783-792`) — the gate
+    /// still precedes the (empty) case, so the cue itself adds no draws.
+    /// But the kill is NOT pristine: `Kill()`'s type-69 arm
+    /// (`Projectile.cs:78741-78756`) plays `SoundEngine.PlaySound(13, ...)`
+    /// and then emits 5x `Dust.NewDust(position, width, height, 13)` + 30x
+    /// `Dust.NewDust(position, width, height, 33, 0f, -2f, 0, default,
+    /// 1.1f)`; the port replays that burst (`projectile_death_dust.rs`'s
+    /// 69/70/621 arm) on the `UpdateProjectiles` stream at the pass tail.
+    /// The witness therefore expects 35 `NewDust` blocks = 210 draws (six
+    /// per call at `Dust.cs:177-197`, pressure bands inactive at
+    /// `maxDustToDraw = 6000`), identical whether the Shatter is audible or
+    /// muted. The bottle is aiStyle 2 (tick-1 default arm draws nothing),
+    /// spawned `time_left = 1` so the lifetime block kills it on tick 1.
     #[test]
     fn s1_e_21h_f1_b5_the_water_bottle_shatter_cue_is_draw_free() {
         use crate::projectile::HOLY_WATER;
         fn dying_bottle_app() -> App {
             let mut app = flow_app(None, vec![], vec![]);
+            // Full quality so `NewDust`'s pressure bands do not refuse part
+            // of the burst (`Dust.cs:114-152`).
+            app.gfx_quality.max_dust_to_draw = 6000;
             app.projectiles.spawn_with_data_ai_owned(
                 HOLY_WATER, 0, 32.0, 32.0, 0.0, 0.0, 10, 0.0, 0.0, 0.0,
             );
@@ -3263,23 +3370,64 @@ mod s1_e_21h_sound_stream_tests {
             app.projectiles.slots_mut()[slot].time_left = 1;
             app
         }
-        // Audible: the Shatter plays but draws nothing — every stream pristine.
+        // The 14x14 bottle (`Projectile.cs:1488-1511`): 5x dust-13 then 30x
+        // dust-33; each `NewDust` takes the six default-block draws
+        // (`Dust.cs:177-197`).
+        let mut witness = UnifiedRandom::new(0);
+        for _ in 0..5 {
+            witness_new_dust(&mut witness, 14, 14);
+        }
+        for _ in 0..30 {
+            witness_new_dust(&mut witness, 14, 14);
+        }
+        // Audible: the Shatter plays but draws nothing; only the kill dust
+        // burst lands on `UpdateProjectiles`, every other stream pristine.
         let mut app = dying_bottle_app();
         app.audio.set_listener(listener(1.0));
         update_projectiles(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdateProjectiles),
+            witness,
+            "the 5x dust-13 + 30x dust-33 kill burst; the Shatter cue adds none"
+        );
+        let dust13 = (0..tr_core::particles::DUST_SENTINEL)
+            .filter(|&i| {
+                let d = app.dust.slot(i);
+                d.active && d.dust_type == 13
+            })
+            .count();
+        let dust33 = (0..tr_core::particles::DUST_SENTINEL)
+            .filter(|&i| {
+                let d = app.dust.slot(i);
+                d.active && d.dust_type == 33
+            })
+            .count();
+        assert_eq!((dust13, dust33), (5, 30), "the 35-dust bottle kill burst");
         for key in RngKey::ALL {
+            if key == RngKey::UpdateProjectiles {
+                continue;
+            }
             assert_eq!(
                 *app.rngs.stream(key),
                 UnifiedRandom::new(0),
-                "{} pristine — the Shatter case draws nothing",
+                "{} pristine: the Shatter case draws nothing",
                 key.name()
             );
         }
-        // Muted: the gate refuses before the (empty) case — still pristine.
+        // Muted: the gate refuses before the (empty) case — the same dust
+        // burst and no cue draw.
         let mut app = dying_bottle_app();
         app.audio.set_listener(listener(0.0));
         update_projectiles(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdateProjectiles),
+            witness,
+            "the muted Shatter adds no draw to the kill dust burst"
+        );
         for key in RngKey::ALL {
+            if key == RngKey::UpdateProjectiles {
+                continue;
+            }
             assert_eq!(
                 *app.rngs.stream(key),
                 UnifiedRandom::new(0),
@@ -3294,15 +3442,16 @@ mod s1_e_21h_sound_stream_tests {
     /// routes' stream contract: the 1054 SpiderBoulder death cue (3, 29),
     /// the 1055 Ghoulder death cue (4, 6) and the 502 Meowmere star chime
     /// (37, style) each draw their C# pitch rolls on `UpdateProjectiles`
-    /// only. The intents are parked through the rowed FROST_BOLT carrier
-    /// (`ai[1]` pre-fires its own first-tick latch).
+    /// only. The intents are parked through the empty-AI DD2 victory banner
+    /// carrier (713, `AI_146_DD2Victory` is `{ }`, `Projectile.cs:54890-
+    /// 54892`; genuinely RNG-free at rest).
     #[test]
     fn s1_e_21h_d75_p4_the_boulder_and_meowmere_drain_routes_draw_correctly() {
 
         // The 1054 SpiderBoulder death cue (3, 29): case 3's ONE
         // `Next(-10, 11)` pitch draw (`LegacySoundPlayer.cs:670`), the
         // GetRandomPitch NextFloat audio-only.
-        let mut app = frost_bolt_app();
+        let mut app = sound_carrier_app();
         app.audio.set_listener(listener(1.0));
         let slot = app
             .projectiles
@@ -3310,7 +3459,6 @@ mod s1_e_21h_sound_stream_tests {
             .iter()
             .position(|p| p.active)
             .expect("the carrier");
-        app.projectiles.slots_mut()[slot].ai[1] = 1.0;
         app.projectiles.slots_mut()[slot].wants_sound = Some((3, 29, 32.0, 32.0, 0.0, 1.0));
         update_projectiles(&mut app, 1.0 / 60.0);
         let mut witness = UnifiedRandom::new(0);
@@ -3322,7 +3470,7 @@ mod s1_e_21h_sound_stream_tests {
         );
         // The 1055 Ghoulder death cue (4, 6): case 4's ONE
         // `Next(-10, 11)` pitch draw (`:693`), no playing guard (10-only).
-        let mut app = frost_bolt_app();
+        let mut app = sound_carrier_app();
         app.audio.set_listener(listener(1.0));
         let slot = app
             .projectiles
@@ -3330,7 +3478,6 @@ mod s1_e_21h_sound_stream_tests {
             .iter()
             .position(|p| p.active)
             .expect("the carrier");
-        app.projectiles.slots_mut()[slot].ai[1] = 1.0;
         app.projectiles.slots_mut()[slot].wants_sound = Some((4, 6, 32.0, 32.0, 0.0, 1.0));
         update_projectiles(&mut app, 1.0 / 60.0);
         let mut witness = UnifiedRandom::new(0);
@@ -3343,7 +3490,7 @@ mod s1_e_21h_sound_stream_tests {
         // The 502 Meowmere star chime (37, style): case 37's TWO draws —
         // the Next(57,59) slot pick, then the Next(-40,41) pitch
         // (`LegacySoundPlayer.cs:1328`/`:1332`).
-        let mut app = frost_bolt_app();
+        let mut app = sound_carrier_app();
         app.audio.set_listener(listener(1.0));
         let slot = app
             .projectiles
@@ -3351,7 +3498,6 @@ mod s1_e_21h_sound_stream_tests {
             .iter()
             .position(|p| p.active)
             .expect("the carrier");
-        app.projectiles.slots_mut()[slot].ai[1] = 1.0;
         app.projectiles.slots_mut()[slot].wants_sound = Some((37, 6, 32.0, 32.0, 0.0, 1.0));
         update_projectiles(&mut app, 1.0 / 60.0);
         let mut witness = UnifiedRandom::new(0);
@@ -3361,6 +3507,142 @@ mod s1_e_21h_sound_stream_tests {
             *app.rngs.stream(RngKey::UpdateProjectiles),
             witness,
             "case 37: slot pick then pitch, two draws"
+        );
+    }
+}
+
+
+/// AUDIT a06-438 / a06-439 — the pass-tail drop drains' overflow contract:
+/// the bobber catch overflow carries prefix 0 and the Coin Portal drop
+/// replaces in place at the 400-slot cap. Written for F099.
+#[cfg(test)]
+mod a06_f099_drop_drain_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+    use crate::app::RngKey;
+    use crate::projectile::{BOBBER_WOODEN, COIN_PORTAL, FLAIL_KINDS};
+    use tr_core::UnifiedRandom;
+
+    /// AUDIT a06-421 — the flail kill gate reads `player.dead`
+    /// (`Projectile.cs:44502`: `if (!player.active || player.dead ||
+    /// player.noItems || player.CCed || Vector2.Distance(Center,
+    /// player.Center) > 900f * (1f / player.meleeSpeed)) { Kill(); return; }`).
+    /// A dead local player must kill the flail on the first pass; the old
+    /// snapshot hard-coded `player_dead: false`.
+    #[test]
+    fn a06_421_a_dead_player_kills_the_flail() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.local_id = 0;
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.dead = true;
+        app.player = Some(player);
+        let slot = app
+            .projectiles
+            .spawn_with_data_ai_owned(
+                FLAIL_KINDS[0], 0, 32.0, 32.0, 0.0, 0.0, 10, 0.0, 0.0, 0.0,
+            )
+            .expect("a free slot");
+        update_projectiles(&mut app, 1.0 / 60.0);
+        assert!(
+            !app.projectiles.slots()[slot].active,
+            "player.dead kills the flail on the first tick (Projectile.cs:44502)"
+        );
+    }
+
+    /// AUDIT a06-438 — the bobber catch overflow carries the carried prefix
+    /// 0. `AI_061_FishingBobber_GiveItemToPlayer` builds a fresh
+    /// `new Item(); item.SetDefaults(itemType)` with prefix 0
+    /// (`Projectile.cs:54837-54838`) and `GetOrDropItem` forwards
+    /// `item2.prefix` into `Item.RequestNewItem` (`Player.cs:7185`);
+    /// `Item.Prefix(0)` returns before any roll (`Item.cs:505-508`). A
+    /// prefixable kind (the Slime Staff 1309) with every inventory slot
+    /// occupied must drop with prefix 0 and ONLY the velocity pair drawn on
+    /// `UpdateItems` — no `roll_prefix(-1)` draw (`Item.cs:49730`).
+    #[test]
+    fn a06_438_the_bobber_catch_overflow_drops_its_carried_prefix_zero() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.local_id = 0;
+        let player = crate::player::Player::spawn(&app.world);
+        let (cx, cy) = player.center();
+        // Every slot holds a different kind: `GetItem` cannot take the
+        // caught 1309, so the whole stack overflows to the world drop.
+        for slot in app.inventory.iter_mut() {
+            *slot = crate::item::ItemSlot {
+                kind: 1,
+                name: "block",
+                count: 1,
+                prefix: 0,
+            };
+        }
+        app.player = Some(player);
+        let slot = app
+            .projectiles
+            .spawn_with_data_ai_owned(
+                BOBBER_WOODEN, 0, 32.0, 32.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0,
+            )
+            .expect("a free slot");
+        app.projectiles.slots_mut()[slot].ai[1] = 1309.0;
+        let mut scratch = UnifiedRandom::new(0);
+        app.projectiles.remove_all_fishing_bobbers(0, 0, &mut scratch);
+        update_projectiles(&mut app, 1.0 / 60.0);
+        assert_eq!(app.items.len(), 1, "the overflow drop");
+        let d = &app.items[0];
+        assert_eq!(d.kind, 1309, "the caught Slime Staff");
+        assert_eq!(d.count, 1, "`catch_stack`'s default stack");
+        assert_eq!(d.prefix, 0, "the carried prefix 0 (Item.cs:505-508)");
+        // Only the two velocity scatter draws (`Item.cs:49749-49750`),
+        // never a `Prefix(-1)` roll (`Item.cs:49730`).
+        let mut expect = UnifiedRandom::new(0);
+        let vx = expect.next_range(-30, 31) as f32 * 0.1;
+        let vy = expect.next_range(-40, -15) as f32 * 0.1;
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdateItems),
+            expect,
+            "exactly the velocity pair; no scratch prefix roll"
+        );
+        assert!((d.vel.x - vx).abs() < 1e-6 && (d.vel.y - vy).abs() < 1e-6);
+        assert!(
+            (d.center().x - cx).abs() < 1e-3 && (d.center().y - cy).abs() < 1e-3,
+            "box centred on the player (Player.cs:7185's Center)"
+        );
+    }
+
+    /// AUDIT a06-439 — the Coin Portal gold-coin drop at the 400-slot cap
+    /// replaces IN PLACE through `push_world_drop`
+    /// (`PickAnItemSlotToSpawnItemOn`, `Item.cs:41912`/`:41966-42027`): the
+    /// oldest `IsAPickup` drop older than `PickupReplacementTime` (1200) is
+    /// reused, and no `Vec` index shifts (the index is the item id). The old
+    /// `push` + `remove(0)` dropped index 0 and shifted every drop down one.
+    #[test]
+    fn a06_439_the_coin_portal_drop_replaces_the_oldest_pickup_in_place() {
+        let mut app = flow_app(None, vec![], vec![]);
+        // 400 conventional drops; index 5 is an expired pickup (58, age
+        // 2000 > 1200) — the C#'s first replacement arm — while index 0 is
+        // the oldest non-pickup and must NOT move.
+        for i in 0..400usize {
+            let kind = if i == 5 { 58 } else { 3507 };
+            let mut d = crate::item::ItemDrop::new(kind, 1, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+            d.age_ticks = if i == 5 { 2000 } else { 100 + i as i32 };
+            app.items.push(d);
+        }
+        // The Coin Portal (518, 32x32 inside the 8x8 fixture world): the
+        // age-40 cadence pick and the 61-210 fountain are self-contained;
+        // 120 pass ticks cover the longest cadence (30) plus the first drop.
+        app.projectiles
+            .spawn_with_data_ai_owned(
+                COIN_PORTAL, 0, 32.0, 32.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0,
+            )
+            .expect("a free slot");
+        for _ in 0..120 {
+            update_projectiles(&mut app, 1.0 / 60.0);
+        }
+        assert_eq!(app.items.len(), 400, "the cap holds");
+        assert_eq!(app.items[5].kind, 73, "index 5 reused in place by the gold coin");
+        assert_eq!(app.items[0].kind, 3507, "no index shift (remove(0) is gone)");
+        assert_eq!(app.items[0].age_ticks, 100, "index 0 untouched");
+        assert!(
+            app.items.iter().any(|d| d.kind == 73),
+            "the fountain drained at least one gold coin"
         );
     }
 }
