@@ -50,10 +50,19 @@ use crate::projectile::{Projectile, csign};
 /// is the PRESS tick — the world sim feeds `place_down && !place_prev_down`
 /// (the golf context's same-edge convention). `mouse_world` is the raw
 /// screen-space point `Main.screenPosition + (Main.mouseX, Main.mouseY)`
-/// (`Projectile.cs:36320`) converted to world coordinates (the yoyo's
-/// `Main.MouseScreen + screenPosition` math, `gravDir = 1`) — the kite
-/// assigns it to `Center` directly, so it must NOT be the normalized
+/// (`Projectile.cs:36320`) converted to world coordinates with the
+/// world-view `RenderZoom = ForcedMinimumZoom * Clamp(GameZoomTarget,1,2)`
+/// (`PlayerInput.SetZoom_MouseInWorld`, `PlayerInput.cs:2563-2574`; the
+/// canonical `App::mouse_world` math, `app/mod.rs`), `gravDir = 1` — the
+/// kite assigns it to `Center` directly, so it must NOT be the normalized
 /// player→mouse direction (`a07-kite-01-1`).
+///
+/// F055/c2001: `world_sim/projectiles.rs` still feeds `inputs.aim`
+/// computed with the bare `app.zoom` (`world_sim/projectiles.rs:338-343`,
+/// `:700-707`), which drifts from the cursor by `ForcedMinimumZoom` on
+/// displays above 1920×1200. Fixing that needs the cross-file call-site
+/// edit (not in F055's files); `ai_wire_kite` itself is faithful once
+/// `mouse_world` is computed with `RenderZoom`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct WireKiteInputs {
     pub mouse_right: bool,

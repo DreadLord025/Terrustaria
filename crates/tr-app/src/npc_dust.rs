@@ -258,10 +258,12 @@ pub fn twin_spin_tick(
 
 /// Site 32416 — the Brain of Cthulhu's retreat-entry burst
 /// (`NPC.cs:32406-32418`): inside the `localAI[2]` latch, AFTER the
-/// `PlaySound(3)` and the four gore calls (392/393/394/395 — their
-/// eight ARGUMENT draws are consumed here in order, the `NewGore`
-/// bodies are d55's), 20 type-5 dusts × `Next(-30, 31) * 0.2` pairs,
-/// then the case-15 roar queues (the caller's order).
+/// `PlaySound(3)` and the four gore calls (392/393/394/395 — each
+/// consumes its argument pair then `Gore.NewGore`'s own 2 kicks,
+/// `Gore.cs:1327-1328`, emitted into a scratch pool like the twins'
+/// hand-off in `npc_ai_style30.rs`), 20 type-5 dusts ×
+/// `Next(-30, 31) * 0.2` pairs, then the case-15 roar queues (the
+/// caller's order).
 pub fn brain_retreat_burst(
     x: f32,
     y: f32,
@@ -272,10 +274,22 @@ pub fn brain_retreat_burst(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:32410-32413` — the four gores' argument pairs (d55 bodies).
-    for _ in 0..4 {
-        let _gx = rng.next_range(-30, 31) as f32 * 0.2;
-        let _gy = rng.next_range(-30, 31) as f32 * 0.2;
+    // `:32410-32413` — `Gore.NewGore(position, velocity, 392..395)`:
+    // each gore evaluates its argument pair first, then `NewGore` rolls
+    // its two velocity kicks (`Gore.cs:1327-1328`) before the next gore;
+    // scratch pool so the slots are dropped (the style-30 precedent).
+    let mut gore_pool = tr_core::gore::GorePool::new();
+    for gore_type in [392, 393, 394, 395] {
+        let gx = rng.next_range(-30, 31) as f32 * 0.2;
+        let gy = rng.next_range(-30, 31) as f32 * 0.2;
+        gore_pool.new_gore(
+            rng,
+            world,
+            Vec2::new(x, y),
+            Vec2::new(gx, gy),
+            gore_type,
+            1.0,
+        );
     }
     // `:32414-32417` — the 20-dust loop (site 32416).
     for _ in 0..20 {
@@ -1324,9 +1338,12 @@ mod tests {
         }
     }
 
-    /// W4-e2 — site 32416: the four gore argument pairs (8 draws) run
-    /// BEFORE the 20 dusts; the stream after the burst equals a mirror
-    /// that drew 8 + 20×2 range pairs plus the same pool internals.
+    /// W4-e2 — site 32416: the four gore calls (`NPC.cs:32410-32413`)
+    /// draw their argument pair then `Gore.NewGore`'s two kicks
+    /// (`Gore.cs:1327-1328`: `Next(10, 31)` then `Next(-20, 21)`) per
+    /// gore — 4×4 draws — BEFORE the 20 dusts; the stream after the
+    /// burst equals a mirror that drew that sequence plus the dust pairs
+    /// and the same pool internals.
     #[test]
     fn w4_e2_brain_burst_consumes_the_gore_argument_pairs_first() {
         let w = world();
@@ -1336,9 +1353,12 @@ mod tests {
         let mut mpool = DustPool::new();
         let mut mirror = UnifiedRandom::new(31);
         brain_retreat_burst(700.0, 700.0, 176, 216, &mut rng, &mut pool, &c, &w);
-        for _ in 0..4 {
+        for _gore_type in [392, 393, 394, 395] {
             let _gx = mirror.next_range(-30, 31);
             let _gy = mirror.next_range(-30, 31);
+            // `Gore.cs:1327-1328`: velocity.Y kick then velocity.X kick.
+            let _vy_kick = mirror.next_range(10, 31);
+            let _vx_kick = mirror.next_range(-20, 21);
         }
         for _ in 0..20 {
             let dx = mirror.next_range(-30, 31) as f32 * 0.2;
