@@ -408,9 +408,8 @@ fn draw_head_outlined(
 /// `(x, y - 20)` (`Main.cs:58163`): the quickicon bubble sways
 /// `sin(t % 2 / 2 * 2π) * 2π * 0.035` and its alpha lerps White ↔ White/2
 /// by `sin(2π * (t % 1)) * 0.5 + 0.5`; origin `(w/2, h - 4)`, scale 1.
-/// The `nextDialogue.ShowIndicator` gate (`Main.cs:58161`) is the town
-/// dialogue system's — unported, so the caller passes the flag (false
-/// until that system lands).
+/// Gated by `nextDialogue != null && nextDialogue.ShowIndicator`
+/// (`Main.cs:58161`) — see [`friendly_show_indicator`].
 fn draw_notification_icon(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -504,6 +503,30 @@ fn town_visible(n: &Npc) -> bool {
     n.hp > 0 && n.kind.is_town_npc_like()
 }
 
+/// `Main.DrawNPCHeadFriendly`'s notification gate (`Main.cs:58161`):
+/// `theNPC is NPC { nextDialogue: not null } nPC && nPC.nextDialogue.ShowIndicator`.
+/// The port's `Npc.next_dialogue` is `nextDialogue != null` (`NPC.cs:6553`),
+/// and the only registered conditional — `FreeCakeDialogue` — keeps
+/// `ShowIndicator = true` (`ConditionalDialogue.cs:97`; `HideIndicator` is
+/// never called), so the indicator flag is exactly `next_dialogue`.
+fn friendly_show_indicator(n: &Npc) -> bool {
+    n.next_dialogue
+}
+
+/// `Main.cs:57028-57029` (`mapStyle == 1`): before the minimap draws,
+/// `mouseX = (int)((float)mouseX * (1f / MapScale))` and the same for Y, so
+/// the NPC-head hover tests (`:57715`/`:57758`) compare the TRUNCATED raw
+/// mouse with the raw float box. The port folds `MapScale` into the head
+/// boxes, so it compares against that raw integer scaled back into the
+/// folded space. Pure for the minimap hover test.
+fn minimap_hover_mouse(mouse: Vec2, map_scale: f32) -> Vec2 {
+    let inv = 1.0 / map_scale;
+    Vec2::new(
+        ((mouse.x * inv) as i32) as f32 * map_scale,
+        ((mouse.y * inv) as i32) as f32 * map_scale,
+    )
+}
+
 /// `Main.DrawNPCMapIcons` (`Main.cs:57768-57839`) — the fullscreen map's
 /// head pass. `origin` is `num`/`num2` (the map's screen origin); the heads
 /// ride `v/16*scale + origin - 10*scale`. Returns the hovered NPC's text
@@ -539,8 +562,19 @@ pub(crate) fn draw_npc_map_icons_fullscreen(
                         text = Some(full_name(n));
                     }
                 }
-                // `nextDialogue` is unported — the indicator stays off.
-                draw_head_friendly(r, lookups, head, [px, py], a, hs, flip, false, view.global_time);
+                // `Main.cs:58161`: the bubble shows while `next_dialogue`
+                // (`nextDialogue != null && ShowIndicator`) is pending.
+                draw_head_friendly(
+                    r,
+                    lookups,
+                    head,
+                    [px, py],
+                    a,
+                    hs,
+                    flip,
+                    friendly_show_indicator(n),
+                    view.global_time,
+                );
             }
         }
         let boss = boss_head_texture_index(n);
@@ -597,13 +631,18 @@ pub(crate) fn draw_npc_map_icons_minimap(
     // transform space, so the raw inset constants must ride the same
     // `Main.MapScale` as the already-`scale_rect`-multiplied panel. The panel
     // is the 240 px minimap rect, so `MapScale == mw / 240`.
-    let clip_scale = mw / 240.0;
+    let map_scale = mw / 240.0;
     let in_clip = |px: f32, py: f32| {
-        px > mx + 12.0 * clip_scale
-            && px < mx + mw - 16.0 * clip_scale
-            && py > my + 10.0 * clip_scale
-            && py < my + mh - 14.0 * clip_scale
+        px > mx + 12.0 * map_scale
+            && px < mx + mw - 16.0 * map_scale
+            && py > my + 10.0 * map_scale
+            && py < my + mh - 14.0 * map_scale
     };
+    // `Main.cs:57028-57029`: the minimap branch compares the raw-truncated
+    // mouse with the raw hover boxes (`:57715`/`:57758`); the port's boxes are
+    // folded by `MapScale`, so the logical mouse comes back through the raw
+    // `(int)` truncation (`minimap_hover_mouse`).
+    let mouse = minimap_hover_mouse(view.mouse, map_scale);
     for (i, n) in npcs.iter().enumerate() {
         if town_visible(n) {
             let head = town_head_index(n);
@@ -616,15 +655,25 @@ pub(crate) fn draw_npc_map_icons_minimap(
                     if let Some(sheet) = lookups.npc_heads.get(head as usize).copied().flatten() {
                         let [hw, hh] = hover_half(sheet.width, sheet.height, hs);
                         let (hx, hy) = (px - hw, py - hh);
-                        if view.mouse.x >= hx
-                            && view.mouse.x <= hx + sheet.width as f32 * hs
-                            && view.mouse.y >= hy
-                            && view.mouse.y <= hy + sheet.height as f32 * hs
+                        if mouse.x >= hx
+                            && mouse.x <= hx + sheet.width as f32 * hs
+                            && mouse.y >= hy
+                            && mouse.y <= hy + sheet.height as f32 * hs
                         {
                             text = Some(full_name(n));
                         }
                     }
-                    draw_head_friendly(r, lookups, head, [px, py], a, hs, flip, false, view.global_time);
+                    draw_head_friendly(
+                        r,
+                        lookups,
+                        head,
+                        [px, py],
+                        a,
+                        hs,
+                        flip,
+                        friendly_show_indicator(n),
+                        view.global_time,
+                    );
                 }
             }
         }
@@ -645,10 +694,10 @@ pub(crate) fn draw_npc_map_icons_minimap(
             if let Some(sheet) = lookups.npc_boss_heads.get(boss as usize).copied().flatten() {
                 let [hw, hh] = hover_half(sheet.width, sheet.height, hs);
                 let (hx, hy) = (px - hw, py - hh);
-                if view.mouse.x >= hx
-                    && view.mouse.x <= hx + sheet.width as f32 * hs
-                    && view.mouse.y >= hy
-                    && view.mouse.y <= hy + sheet.height as f32 * hs
+                if mouse.x >= hx
+                    && mouse.x <= hx + sheet.width as f32 * hs
+                    && mouse.y >= hy
+                    && mouse.y <= hy + sheet.height as f32 * hs
                 {
                     text = Some(given_or_type_name(n));
                 }
@@ -681,7 +730,17 @@ pub(crate) fn draw_npc_map_icons_overlay(
                 let v = head_anchor(n);
                 let px = v[0] / 16.0 * scale + x - 10.0 * scale;
                 let py = v[1] / 16.0 * scale + y - 10.0 * scale;
-                draw_head_friendly(r, lookups, head, [px, py], a, hs, flip, false, view.global_time);
+                draw_head_friendly(
+                    r,
+                    lookups,
+                    head,
+                    [px, py],
+                    a,
+                    hs,
+                    flip,
+                    friendly_show_indicator(n),
+                    view.global_time,
+                );
             }
         }
         let boss = boss_head_texture_index(n);
@@ -962,5 +1021,43 @@ mod tests {
         assert!(!in_clip(113.0, 60.0), "the top edge is out");
         assert!(!in_clip(113.0, 276.0), "the bottom edge is out");
         let _ = World::new("t".into(), 64, 64);
+    }
+
+    /// c0738 — `Main.cs:58161` + `ConditionalDialogue.cs:97`: the town head's
+    /// notification bubble is gated by `nextDialogue != null && ShowIndicator`;
+    /// the port's `next_dialogue` bool is that gate.
+    #[test]
+    fn c0738_town_notification_indicator_follows_next_dialogue() {
+        let mut girl = npc(NpcKind::PartyGirl);
+        assert!(!girl.next_dialogue);
+        assert!(!friendly_show_indicator(&girl));
+        girl.next_dialogue = true;
+        assert!(friendly_show_indicator(&girl));
+        // A different townie never carries the pending row.
+        let mut guide = npc(NpcKind::Guide);
+        guide.next_dialogue = false;
+        assert!(!friendly_show_indicator(&guide));
+    }
+
+    /// c0739 — `Main.cs:57028-57029`: the minimap branch truncates the mouse
+    /// to raw transform space (`(int)(mouse * (1/MapScale))`) before the
+    /// `:57715`/`:57758` hover compares; the folded comparison uses that raw
+    /// integer scaled back.
+    #[test]
+    fn c0739_minimap_hover_mouse_truncates_in_raw_space() {
+        // MapScale 0.5: logical 50.3 -> raw 100.6 truncates to 100 -> 50.0.
+        let m = minimap_hover_mouse(Vec2::new(50.3, 100.3), 0.5);
+        assert_eq!(m, Vec2::new(50.0, 100.0));
+        // The raw rect starts at 100.2 (logical 50.1): the C# truncated raw
+        // mouse 100 misses it (`100 >= 100.2` false), while a naive float
+        // compare in logical space (`50.3 >= 50.1`) would wrongly hover.
+        let raw_min = 100.2f32;
+        let logical_min = raw_min * 0.5;
+        assert!(!(m.x >= logical_min), "raw-truncated mouse must miss");
+        assert!(50.3f32 >= logical_min, "the naive compare differed");
+        // Fractional raw mouse that stays inside still hits after truncation.
+        let inside = minimap_hover_mouse(Vec2::new(55.2, 100.2), 0.5); // raw 110.4 / 200.4
+        assert_eq!(inside, Vec2::new(55.0, 100.0));
+        assert!(inside.x >= 50.0 && inside.x <= 110.0);
     }
 }
