@@ -5,9 +5,13 @@
 use super::actions::{Act, Action, Toggle};
 use super::{Item, Menu, Page};
 
-/// The `Lang.menu` prefixes of the menuMode 27 rows (`Main.cs:50527-50540`):
-/// the raw `en-US.Legacy.json` values — [74]..[85], [120], [130] — with
-/// vanilla's trailing-space column alignment kept byte for byte.
+/// The menuMode 27 `Lang.menu` indices (`Main.cs:51875-51888`):
+/// `[74]..[85]`, `[120]`, `[130]`.
+const KEYBIND_MENU: [usize; 14] = [74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 120, 130];
+
+/// The en-US `LegacyMenu` values of the menuMode 27 rows
+/// (`Main.cs:51875-51888`), with vanilla's trailing-space column alignment
+/// kept byte for byte — the no-resource fallback of [`bind_row_prefix`].
 const KEYBIND_ROWS: [&str; 14] = [
     "Up                ",    // `Lang.menu[74]`
     "Down             ",     // [75]
@@ -25,8 +29,13 @@ const KEYBIND_ROWS: [&str; 14] = [
     "Mount             ",    // [130]
 ];
 
-/// The `Lang.menu` prefixes of the menuMode 272727 rows
-/// (`Main.cs:50425-50430`): [106]..[111], same trailing-space values.
+/// The menuMode 272727 `Lang.menu` indices (`Main.cs:51785-51790`):
+/// `[106]..[111]`.
+const MAP_KEY_MENU: [usize; 6] = [106, 107, 108, 109, 110, 111];
+
+/// The en-US `LegacyMenu` values of the menuMode 272727 rows
+/// (`Main.cs:51785-51790`), same trailing-space values — the no-resource
+/// fallback of [`bind_row_prefix`].
 const MAP_KEY_ROWS: [&str; 6] = [
     "Toggle Map Style           ",   // `Lang.menu[106]`
     "Toggle Fullscreen           ",  // [107]
@@ -117,18 +126,33 @@ pub(super) fn port_is_valid(text: &str) -> bool {
 }
 
 /// The password row text of the menuMode 30/31 screens
-/// (`Main.cs:48691-48699` / `:48567-48575`): the raw `Netplay.ServerPassword`,
-/// or one `*` per character while `Main.HidePassword` (`Main.cs:271`) is set —
-/// before the blinker suffix is appended.
+/// (`Main.cs:50036-50044` / `:49913-49921`): the raw `Netplay.ServerPassword`,
+/// or one `*` per UTF-16 code unit while `Main.HidePassword` (`Main.cs:274`)
+/// is set — the C# loop counts `Netplay.ServerPassword.Length`, the number of
+/// UTF-16 code units, not Unicode scalar values — before the blinker suffix
+/// is appended.
 fn password_display(m: &Menu) -> String {
     let value = match m.page {
         Page::HostPassword => &m.server_password,
         _ => &m.join_password,
     };
     if m.settings.hide_password {
-        "*".repeat(value.chars().count())
+        "*".repeat(value.encode_utf16().count())
     } else {
         value.clone()
+    }
+}
+
+/// `Lang.menu[index].Value` for a bind row (`Main.cs:51875-51888`,
+/// `:51785-51790`). When no localization resource is loaded the manager
+/// answers the bare `LegacyMenu.N` key; keep the raw `en-US.Legacy.json`
+/// value (trailing-space alignment included) as that no-resource fallback.
+fn bind_row_prefix(index: usize, fallback: &str) -> String {
+    let value = crate::lang::menu(index);
+    if value == format!("LegacyMenu.{index}") {
+        fallback.to_string()
+    } else {
+        value
     }
 }
 
@@ -411,7 +435,19 @@ impl Menu {
         3 => "UI.LightMode_Trippy",
         _ => "UI.LightMode_Color",
     }), Act::Toggle(Toggle::LightMode)).scaled(0.6),
-            Item::new(crate::lang::menu(59 + s.quality.min(3) as usize), Act::Toggle(Toggle::Quality)).scaled(0.6),
+            // `Main.cs:51388-51402`: `switch (qaStyle)` maps 0->[59], 1->[60],
+            // 2->[61] and everything else (including a negative config value)
+            // to [62].
+            Item::new(
+                crate::lang::menu(match s.quality {
+                    0 => 59,
+                    1 => 60,
+                    2 => 61,
+                    _ => 62,
+                }),
+                Act::Toggle(Toggle::Quality),
+            )
+            .scaled(0.6),
             Item::new(on_off(s.background, &crate::lang::menu(100), &crate::lang::menu(101)), Act::Toggle(Toggle::Background)).scaled(0.6),
             Item::new(on_off(s.blood, &crate::lang::menu(132), &crate::lang::menu(133)), Act::Toggle(Toggle::Blood)).scaled(0.6),
             Item::new(on_off(s.miners_wobble, &crate::lang::menu(250), &crate::lang::menu(251)), Act::Toggle(Toggle::MinersWobble)).scaled(0.6),
@@ -861,9 +897,10 @@ impl Menu {
     // the 888 UIState) — `TR_PAGE=27` only.
     fn keybindings_items(&self) -> Vec<Item> {
             let mut rows = Vec::new();
-            for (i, prefix) in KEYBIND_ROWS.iter().enumerate() {
+            for (i, &fallback) in KEYBIND_ROWS.iter().enumerate() {
                 let bind =
                     if self.set_key == Some(i) { "_" } else { self.keybinds[i].as_str() };
+                let prefix = bind_row_prefix(KEYBIND_MENU[i], fallback);
                 rows.push(
                     Item::new(format!("{prefix}{bind}"), Act::BindKey { index: i })
                         .scaled(0.45)
@@ -891,8 +928,9 @@ impl Menu {
     // upstream — `TR_PAGE=272727` only.
     fn map_keys_items(&self) -> Vec<Item> {
             let mut rows = Vec::new();
-            for (i, prefix) in MAP_KEY_ROWS.iter().enumerate() {
+            for (i, &fallback) in MAP_KEY_ROWS.iter().enumerate() {
                 let bind = if self.set_key == Some(i) { "_" } else { self.map_binds[i].as_str() };
+                let prefix = bind_row_prefix(MAP_KEY_MENU[i], fallback);
                 rows.push(
                     Item::new(format!("{prefix}{bind}"), Act::BindKey { index: i })
                         .scaled(0.55)
@@ -1161,5 +1199,108 @@ impl Menu {
             Item::new(crate::lang::menu(11), Act::None).heading().at(-30.0),
             Item::new(crate::lang::menu(5), Act::Out(Action::CancelLoadFailed)).at(50.0),
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::Settings;
+    use tr_core::localization::GameCulture;
+
+    fn menu(page: Page) -> Menu {
+        let mut m = Menu::new(Settings::default(), "Test".into());
+        m.page = page;
+        m
+    }
+
+    #[test]
+    fn password_mask_counts_utf16_code_units() {
+        // `Main.cs:50036-50044` / `:49913-49921`: the mask loop walks
+        // `Netplay.ServerPassword.Length`, i.e. UTF-16 code units — a
+        // surrogate pair gets two `*`, not one.
+        let mut m = menu(Page::HostPassword);
+        m.settings.hide_password = true;
+        m.server_password = "a\u{1F600}b".into(); // 3 scalars, 4 UTF-16 units
+        assert_eq!(password_display(&m), "****");
+        m.page = Page::JoinPassword;
+        m.join_password = "\u{1F600}".into(); // 1 scalar, 2 UTF-16 units
+        assert_eq!(password_display(&m), "**");
+    }
+
+    #[test]
+    fn video_quality_label_matches_the_qa_style_switch() {
+        // `Main.cs:51388-51402`: `switch (qaStyle)` — cases 0/1/2 pick
+        // `Lang.menu[59..61]`; every other value (a negative config value
+        // included) takes the `default` arm `Lang.menu[62]`.
+        let mut m = menu(Page::Video);
+        for (quality, index) in
+            [(0, 59), (1, 60), (2, 61), (3, 62), (4, 62), (-1, 62), (-10, 62)]
+        {
+            m.settings.quality = quality;
+            assert_eq!(m.items()[4].label, crate::lang::menu(index), "quality {quality}");
+        }
+    }
+
+    #[test]
+    fn bind_row_prefixes_follow_the_active_culture() {
+        // `Main.cs:51875-51888` (mode 27: `Lang.menu[74..85]`, `[120]`,
+        // `[130]`) and `:51785-51790` (mode 272727: `Lang.menu[106..111]`).
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(GameCulture::English);
+        let expected_prefix = |index: usize, fallback: &str| {
+            let key = format!("LegacyMenu.{index}");
+            if crate::lang::exists(&key) {
+                crate::lang::menu(index)
+            } else {
+                fallback.to_string()
+            }
+        };
+        let keys = menu(Page::Keybindings);
+        let items = keys.items();
+        for i in 0..14 {
+            let index = KEYBIND_MENU[i];
+            assert_eq!(
+                items[i].label,
+                format!("{}{}", expected_prefix(index, KEYBIND_ROWS[i]), keys.keybinds[i]),
+                "keybind row {i} must use Lang.menu[{index}]"
+            );
+        }
+        let map = menu(Page::MapKeys);
+        let items = map.items();
+        for i in 0..6 {
+            let index = MAP_KEY_MENU[i];
+            assert_eq!(
+                items[i].label,
+                format!("{}{}", expected_prefix(index, MAP_KEY_ROWS[i]), map.map_binds[i]),
+                "map row {i} must use Lang.menu[{index}]"
+            );
+        }
+        // Under a non-English culture the rows must follow `Lang.menu`, not
+        // the hardcoded en-US table.
+        crate::lang::set_language(GameCulture::Russian);
+        let keys = menu(Page::Keybindings);
+        let map = menu(Page::MapKeys);
+        if crate::lang::exists("LegacyMenu.74") {
+            let key_items = keys.items();
+            let map_items = map.items();
+            assert_eq!(
+                key_items[0].label,
+                format!("{}{}", crate::lang::menu(74), keys.keybinds[0])
+            );
+            assert_eq!(
+                map_items[0].label,
+                format!("{}{}", crate::lang::menu(106), map.map_binds[0])
+            );
+            assert_ne!(
+                key_items[0].label,
+                format!("{}{}", KEYBIND_ROWS[0], keys.keybinds[0])
+            );
+            assert_ne!(
+                map_items[0].label,
+                format!("{}{}", MAP_KEY_ROWS[0], map.map_binds[0])
+            );
+        }
+        crate::lang::set_language(GameCulture::English);
     }
 }
