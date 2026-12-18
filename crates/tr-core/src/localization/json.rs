@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use anyhow::{Context, Result};
 
+use super::format::{format_net_double, is_net_word_char};
 use super::{GameCulture, LanguageManager, LocalizedText};
 
 impl LanguageManager {
@@ -24,13 +25,34 @@ impl LanguageManager {
                 .as_object()
                 .with_context(|| format!("localization category '{category}' is not an object"))?;
             for (name, value) in entries {
-                let value = value
-                    .as_str()
-                    .with_context(|| format!("localization value {category}.{name}"))?;
+                // `LanguageManager.cs:287` deserializes into
+                // `Dictionary<string, Dictionary<string, string>>`: Newtonsoft's
+                // `CreateValueInternal` routes Integer/Float/Boolean tokens through
+                // `EnsureType` -> `Convert.ChangeType(value, typeof(string),
+                // CultureInfo.InvariantCulture)`, so `42` -> "42", `1.5` -> "1.5"
+                // (double `ToString()`), `true` -> "True". A JSON null becomes a
+                // null string and `LocalizedText.SetValue` throws
+                // `ArgumentNullException` (`LocalizedText.cs:55-58`); objects and
+                // arrays throw `JsonSerializationException` — both still fail.
+                let value: String = match value {
+                    serde_json::Value::String(s) => s.clone(),
+                    serde_json::Value::Number(n) => number_to_net_string(n),
+                    serde_json::Value::Bool(b) => {
+                        if *b {
+                            "True".to_string()
+                        } else {
+                            "False".to_string()
+                        }
+                    }
+                    _ => anyhow::bail!("localization value {category}.{name} is not a string"),
+                };
                 let key = format!("{category}.{name}");
-                if !self.update_text_value(&key, value) && can_create_categories {
+                if !self.update_text_value(&key, &value) && can_create_categories {
                     let english = self.active_culture == Some(GameCulture::DEFAULT);
-                    self.insert_text(key.clone(), LocalizedText::new(&key, value, english));
+                    self.insert_text(
+                        key.clone(),
+                        LocalizedText::new(&key, value.as_str(), english),
+                    );
                     self.category_grouped_keys
                         .entry(category.clone())
                         .or_default()
@@ -39,6 +61,23 @@ impl LanguageManager {
             }
         }
         Ok(())
+    }
+}
+
+/// Newtonsoft's `Convert.ChangeType(number, typeof(string), InvariantCulture)`
+/// (`LanguageManager.cs:287`): integers print their exact digits; Float tokens
+/// parse as `double` (`FloatParseHandling.Double`, the default), printed by the
+/// .NET Core shortest round-trip `double.ToString()`.
+fn number_to_net_string(n: &serde_json::Number) -> String {
+    if let Some(i) = n.as_i64() {
+        return i.to_string();
+    }
+    if let Some(u) = n.as_u64() {
+        return u.to_string();
+    }
+    match n.as_f64() {
+        Some(f) => format_net_double(f),
+        None => n.to_string(),
     }
 }
 
@@ -110,13 +149,14 @@ pub(super) fn expand_copy_commands(text: &str, texts: &HashMap<String, Localized
     out
 }
 
-/// Matches `{\$(\w+\.\w+)}` at `chars[start]`.
+/// Matches `{\$(\w+\.\w+)}` at `chars[start]`: the .NET Unicode `\w` class
+/// (`LanguageManager.cs:161`), shared with `VariableText`'s substitution regex.
 fn parse_copy_command(chars: &[char], start: usize) -> Option<(String, usize)> {
     let mut j = start + 2; // skip `{` and `$`
     let mut key = String::new();
     let mut seen_dot = false;
     while let Some(c) = chars.get(j) {
-        if c.is_ascii_alphanumeric() || *c == '_' {
+        if is_net_word_char(*c) {
             key.push(*c);
             j += 1;
         } else if *c == '.' && !seen_dot {
@@ -132,4 +172,65 @@ fn parse_copy_command(chars: &[char], start: usize) -> Option<(String, usize)> {
         return None;
     }
     Some((key, j + 1))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+
+    /// `LanguageManager.cs:287` deserializes into
+    /// `Dictionary<string, Dictionary<string, string>>`; Newtonsoft's
+    /// `EnsureType` calls `Convert.ChangeType(value, typeof(string),
+    /// CultureInfo.InvariantCulture)` for Number/Boolean tokens, so the port
+    /// must coerce them instead of aborting the culture's remaining files.
+    #[test]
+    fn json_loader_coerces_number_and_bool_scalars_like_newtonsoft() {
+        let mut m = LanguageManager::new();
+        m.load_language_from_file_text_json(
+            r#"{"A":{"Int":42,"Float":1.5,"Whole":1.0,"Yes":true,"No":false,"Text":"ok"}}"#,
+            true,
+        )
+        .expect("scalar values load");
+        assert_eq!(m.get_text_value("A.Int"), "42");
+        assert_eq!(m.get_text_value("A.Float"), "1.5");
+        assert_eq!(m.get_text_value("A.Whole"), "1");
+        assert_eq!(m.get_text_value("A.Yes"), "True");
+        assert_eq!(m.get_text_value("A.No"), "False");
+        assert_eq!(m.get_text_value("A.Text"), "ok");
+    }
+
+    /// A JSON null becomes a null `string` in Newtonsoft and
+    /// `LocalizedText.SetValue` throws `ArgumentNullException`
+    /// (`LocalizedText.cs:55-58`); objects/arrays throw a
+    /// `JsonSerializationException` — all three still fail the load.
+    #[test]
+    fn json_loader_rejects_null_and_non_scalars() {
+        for bad in [
+            r#"{"A":{"K":null}}"#,
+            r#"{"A":{"K":[1]}}"#,
+            r#"{"A":{"K":{}}}"#,
+        ] {
+            let mut m = LanguageManager::new();
+            assert!(
+                m.load_language_from_file_text_json(bad, true).is_err(),
+                "must reject {bad}"
+            );
+        }
+    }
+
+    /// `LanguageManager.cs:161` `{\$(\w+\.\w+)}` uses .NET Unicode `\w`
+    /// (`L*`, `Mn`, `Nd`, `Pc`): a non-ASCII key expands, `Pc` (U+203F)
+    /// expands, while a superscript two (`No`) is not part of a key.
+    #[test]
+    fn copy_commands_use_the_dotnet_unicode_word_class() {
+        let mut texts = HashMap::new();
+        for (key, text) in [("Ünïcödé.Kéy", "expanded"), ("A\u{203F}B.C", "pc")] {
+            texts.insert(key.to_string(), LocalizedText::new(key, text, false));
+        }
+        assert_eq!(expand_copy_commands("{$Ünïcödé.Kéy}", &texts), "expanded");
+        assert_eq!(expand_copy_commands("{$A\u{203F}B.C}", &texts), "pc");
+        assert_eq!(expand_copy_commands("{$A\u{00B2}.B}", &texts), "{$A\u{00B2}.B}");
+    }
 }
