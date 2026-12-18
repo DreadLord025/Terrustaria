@@ -98,8 +98,8 @@ pub(crate) fn color_of_the_skies(
         }
     } else {
         // `Main.cs:65170-65562`: the two night ramps, then the moon-phase light
-        // floor — `Main.cs:65510-65530` grades `minimalLight` 11 (new moon) up
-        // to 19 (full moon), applied per channel at `:65536-65546`. The
+        // floor — `Main.cs:65510-65547` grades `minimalLight` 11 (new moon) up
+        // to 19 (full moon), applied per channel at `:65536-65547`. The
         // blood-moon arm (`:65548-65562`) reads `tr_core::sky_color`'s
         // `bg` (the authoritative ramp) and its floor is 25
         // (`:65550-65561`), applied AFTER the moon-phase floor — the
@@ -163,11 +163,11 @@ pub(crate) fn tile_color(sky: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-/// `SunGradients` (`GameContent/Drawing/SunGradients.cs:37-197`): the 15-entry
+/// `SunGradients` (`GameContent/Drawing/SunGradients.cs:8-162`): the 15-entry
 /// gradient tables are hardcoded colours; only the middle entry
 /// (`gradient[gradient.Length / 2]`, `NextHorizonRenderer.cs:185`) feeds the
 /// light tint, so the port stores just that per table, in the vanilla list
-/// order (`:183-197`): Sunrises [Blue, Violet, Yellow, Aluminum], Sunsets
+/// order (`:160-162`): Sunrises [Blue, Violet, Yellow, Aluminum], Sunsets
 /// [Blue, Dark, Pink, Red].
 mod sun_gradients {
     /// `(r, g, b)` 0..255.
@@ -372,7 +372,7 @@ fn to_tint(c: [u8; 4]) -> [f32; 4] {
     ]
 }
 
-/// The 13 `SunGradients.BackgroundDrawers` (`SunGradients.cs:159-196`): a dither
+/// The 13 `SunGradients.BackgroundDrawers` (`SunGradients.cs:204-219`): a dither
 /// wash over the horizon when one of the biome's own sheet ids is active
 /// (`BackgroundGradientDrawer.cs:58-78`). Rows are `(colour, alpha slot, ids)`.
 fn background_gradient_drawers(world: &World) -> [([u8; 3], usize, [i32; 3]); 13] {
@@ -456,23 +456,24 @@ fn sky_sheet_bg_start_x(logical_left: f32) -> f32 {
     )
 }
 
-/// `Main.cs:62057-62070`: the whole sheet hangs from `bgTopY` at its natural
+/// `Main.cs:63762-63768`: the whole sheet hangs from `bgTopY` at its natural
 /// height, stretched only on a screen taller than the sheet, then extended so
-/// its BOTTOM is clamped to `y = asset.Height` (`Main.cs:62063-62068`:
+/// its BOTTOM is clamped to `y = asset.Height` (`Main.cs:63763-63768`:
 /// `if (rect.Bottom < asset.Height) rect.Height += asset.Height - rect.Bottom`).
 /// The rect grows by `-bgTopY` at a normal surface camera (bgTopY ≈ -203 →
 /// height ≈ 1603), so the pale horizon end sits at screen y = 1400 in the
 /// background space instead of being compressed.
 pub(crate) fn sky_sheet_dest(bg_top_y: f32, virtual_screen_h: f32) -> (f32, f32) {
     let mut height = virtual_screen_h.max(SKY_SHEET_H);
-    // `Main.cs:62059-62063`: the asset's natural height is the clamp floor.
+    // `Main.cs:63763-63767`: `Math.Max(screenHeight, val3.Height())` plus the
+    // bottom clamp — the asset's natural height is the clamp floor.
     if bg_top_y + height < SKY_SHEET_H {
         height += SKY_SHEET_H - (bg_top_y + height);
     }
     (bg_top_y, height)
 }
 
-/// The ids each drawer row checks for (`SunGradients.cs:159-196`); `None` means
+/// The ids each drawer row checks for (`SunGradients.cs:204-219`); `None` means
 /// the row's own `[a, b, c]` list IS the check set (the forest/desert rows).
 fn drawer_check_ids(row: usize) -> &'static [i32] {
     match row {
@@ -867,10 +868,10 @@ pub(crate) struct SkyAssets {
     /// the sheet, `Main.moonPhase` the row.
     pub(crate) moon: [Option<BgTex>; 9],
     /// `Images/Moon_Smiley`: the drunk seed's whole-frame moon
-    /// (`Main.cs:62964-62967`, rotation `num9/2 + π`).
+    /// (`Main.cs:64679-64682`, rotation `num9/2 + π`).
     pub(crate) moon_smiley: Option<BgTex>,
     /// `Images/Moon_Pumpkin` / `Moon_Snow`: the event moons' phase-row sheets
-    /// (`Main.cs:62968-62975`), same 8-row layout as `Moon_0..8`.
+    /// (`Main.cs:64681-64693`), same 8-row layout as `Moon_0..8`.
     pub(crate) moon_pumpkin: Option<BgTex>,
     pub(crate) moon_snow: Option<BgTex>,
     /// `Images/Misc/Sunflare/flare1/flare2`: `NextHorizonRenderer.DrawSun`'s
@@ -1258,7 +1259,7 @@ fn draw_change_overlay(r: &mut SpriteRenderer, camera: Vec2, zoom: f32, screen: 
         [0.0, 0.0, 0.0, alpha as f32 / 255.0],
     );
 }
-/// `Main.cs:59472-59480`: `(holy - HallowTileThreshold) /
+/// `Main.cs:61141-61153`: `(holy - HallowTileThreshold) /
 /// (HallowTileMax - HallowTileThreshold)`, capped at 0.5 (and floored at 0).
 fn hallow_holy_tint_n18(holy_tile_count: i32) -> f32 {
     let n = (holy_tile_count as f32 - tr_core::scene::thresholds::HALLOW_TILE as f32)
@@ -1267,7 +1268,7 @@ fn hallow_holy_tint_n18(holy_tile_count: i32) -> f32 {
     n.clamp(0.0, 0.5)
 }
 
-/// `Main.DrawSurfaceBG`'s hallow "holy tiles" pair (`Main.cs:59450-59495`):
+/// `Main.DrawSurfaceBG`'s hallow "holy tiles" pair (`Main.cs:61119-61163`):
 /// while `SceneMetrics.HolyTileCount > 0 && Main.BackgroundEnabled`, two
 /// distant sheets (`Background_18` tiled, `Background_19` offset +1900,+100 at
 /// 0.9× scale) draw with the holy-count tint `num18` (threshold 125, max 600,
@@ -1292,12 +1293,12 @@ fn draw_hallow_holy_pair(
     game_menu: bool,
 ) {
     if view_top >= world_surface_px + TILE_PX {
-        return; // `:59485`
+        return; // `:61154`
     }
     let Some(far) = sky.hallow_holy_far else {
         return;
     };
-    // `:59452-59462`: num11 0.17, num12 = 1.1 * num4 (num4 = 2), num14
+    // `:61121-61132`: num11 0.17, num12 = 1.1 * num4 (num4 = 2), num14
     // 900 (1100 when `hallowBG == 3`), num16 = (int)(2100 * num12 * 1.05).
     let num11 = 0.17f32;
     let num12 = 1.1f32 * 2.0;
@@ -1314,7 +1315,7 @@ fn draw_hallow_holy_pair(
         num15 = 230.0 + mountain_hack;
         num17 -= 500.0;
     }
-    // `:59472-59484`: (holy - threshold)/(max - threshold), clamped 0..0.5;
+    // `:61141-61153`: (holy - threshold)/(max - threshold), clamped 0..0.5;
     // each RGB channel is the base byte times num18, the alpha additionally
     // ×0.8 (the base alpha is 255).
     let num18 = hallow_holy_tint_n18(metrics.holy_tile_count);
@@ -1332,7 +1333,7 @@ fn draw_hallow_holy_pair(
     if color[3] <= 0.0 {
         return;
     }
-    // `:59489-59493`: 18 tiled, 19 offset (+1900, +100) at `num12 * 0.9`.
+    // `:61158-61161`: 18 tiled, 19 offset (+1900, +100) at `num12 * 0.9`.
     // `num15`/`num16`/`num17` are C# logical px; `push_screen` divides by
     // `zoom`, so the tiling stride/offsets and sprite sizes are lifted to the
     // framebuffer class here (B2).
@@ -1377,7 +1378,7 @@ fn sky_plane_top_y(view_top: f32, world_surface: f64, game_menu: bool) -> i32 {
     }
 }
 
-/// `new Rectangle(0, width * moonPhase, width, width)` (`Main.cs:62970-62978`):
+/// `new Rectangle(0, width * moonPhase, width, width)` (`Main.cs:64681-64693`):
 /// the phase row inside a horizontally-stacked moon sheet, returned as the UV
 /// rect. Extracted so the `a17-sky-09-3` witness exercises the production maths.
 pub(crate) fn moon_phase_row_uv(m: &BgTex, moon_phase: u8) -> [f32; 4] {
@@ -2023,8 +2024,8 @@ pub(crate) fn draw_sky(
                 zoom,
             );
             // `new Rectangle(0, width * moonPhase, width, width)`: one phase
-            // row (`:62970-62978`). The Smiley is a single whole frame at
-            // rotation `num9/2 + π` (`:62964-62967`).
+            // row (`:64681-64693`). The Smiley is a single whole frame at
+            // rotation `num9/2 + π` (`:64679-64682`).
             let phase_row = |m: BgTex| moon_phase_row_uv(&m, world.moon_phase);
             let size = [moon_w * body.scale * zoom, moon_w * body.scale * zoom];
             if drunk {
@@ -2199,18 +2200,18 @@ pub(crate) fn draw_sky(
     }
 }
 
-/// `Main.DrawSurfaceBG` (`Main.cs:59302-60290` + the per-biome chains
-/// `:61665-62900`): the storm banks, the far/near mountain steps, the three
+/// `Main.DrawSurfaceBG` (`Main.cs:60965-61304` + the per-biome chains
+/// `:61483-63204`): the storm banks, the far/near mountain steps, the three
 /// cloud passes and the front biome tree lines. Extracted verbatim from
 /// [`draw_sky`] so the capture's background pass (`Main.DrawCapture`'s
 /// `DrawSurfaceBG` call, `Main.cs:56837`) renders the SAME chains at the
 /// chunk camera with the capture-only bg-alpha arrays (S1-G-13 consumers).
 /// `amb_ctx`/`amb_last` are the `SkyManager` depth tracker the caller
 /// threads (the flush stays at the caller's `DrawRemainingDepth` site).
-/// `Main.DrawSurfaceBG`'s `pushBGTopHack` head (`Main.cs:59302-59321`,
-/// `:59346`, `:59353`, `:59525`): returns `(mountain_hack, front_hack)`.
-/// B09: in the front end `num = 0` (`:59303-59306`) and
-/// `num8 = -num7 = 180` (`:59349-59353`), so the head hack is
+/// `Main.DrawSurfaceBG`'s `pushBGTopHack` head (`Main.cs:60970-61022`,
+/// `:61014`, `:61194`, `:61280`): returns `(mountain_hack, front_hack)`.
+/// B09: in the front end `num = 0` (`:60970-60974`) and
+/// `num8 = -num7 = 180` (`:61014-61022`), so the head hack is
 /// `180 + (seed override)` and the front loop is `num` (the `-180` cancels).
 fn surface_background_top_hack(
     game_menu: bool,
@@ -2232,9 +2233,9 @@ fn surface_background_top_hack(
             num = -180.0;
         }
     }
-    // `:59353`: `pushBGTopHack = num8 + num`; `num8 = 180` in the menu.
+    // `:61021-61022`: `pushBGTopHack = num8 + num`; `num8 = 180` in the menu.
     let head = num + if game_menu { 180.0 } else { 0.0 };
-    // `:59525`: the front loop adds `num7 = -180`.
+    // `:61194`: the front loop adds `num7 = -180` (`:61280` subtracts it).
     (head, head - 180.0)
 }
 
@@ -2427,12 +2428,12 @@ pub(crate) fn draw_surface_bg(
         // the logical (zoom-scaled, int-truncated) `screenHeight`.
         bg_scale_adjust(world, view_top, screen_logical.y)
     };
-    // `Main.DrawSurfaceBG`'s `pushBGTopHack` (`Main.cs:59302-59321`,
-    // `:59346`, `:59353`, `:59525`): start 30, then the drunk-family seed
+    // `Main.DrawSurfaceBG`'s `pushBGTopHack` (`Main.cs:60970-61022`,
+    // `:61014`, `:61194`, `:61280`): start 30, then the drunk-family seed
     // overrides (`onlyShimmerOceanWorldsGeneration` / `vampireSeed` /
     // `!notTheBeesWorld`). `gameMenu` (0 at the head, `+180` via `num8`) has
     // no in-game caller in the port, so `num8` stays 0. The front loop then
-    // adds `num7 = -180` (`:59525`), hence `front_hack = top_hack - 180`.
+    // adds `num7 = -180` (`:61194`), hence `front_hack = top_hack - 180`.
     let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
     let drunk = world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK);
     let not_the_bees = world
@@ -2915,7 +2916,7 @@ pub(crate) fn draw_surface_bg(
         );
     }
 
-    // `Main.cs:59450-59495`: the hallow "holy tiles" pair, drawn after
+    // `Main.cs:61119-61163`: the hallow "holy tiles" pair, drawn after
     // `DrawClouds_Closer` and before Step2 (inside the outer `!drunk && flag &&
     // +10-tiles` block and `BackgroundEnabled`). `bgLoops` is the value
     // `BackMountainsStep1` left (`screenWidth / (1024*2) + 2`).
@@ -3204,7 +3205,7 @@ pub(crate) fn draw_surface_bg(
     });
     if front_block {
         // `pushBGTopHack` for the front loop is `top_hack - 180`
-        // (`Main.cs:59302`, `:59346`, `:59525`); the seed overrides ride it.
+        // (`Main.cs:60970-61022`, `:61014`, `:61194`); the seed overrides ride it.
         let hack = front_hack;
         // Dispatch order is the C# `l` loop's (`Main.cs:59529-59597`).
 
@@ -4192,7 +4193,8 @@ mod cloud_star_tests {
 
     #[test]
     fn night_light_floor_follows_the_moon_phase() {
-        // `Main.cs:63792-63829` via the byte-space chain (`tr_core::sky_color`):
+        // `Main.cs:65170-65562` (moon-phase floor `:65510-65547`) via the
+        // byte-space chain (`tr_core::sky_color`):
         // midnight (t = 16200) with the ramp floor of 5 lifted to the phase
         // minimum — 19 at the full moon, 11 at the new one.
         let mut i = tr_core::sky_color::BackColorInputs {
@@ -4225,7 +4227,8 @@ mod cloud_star_tests {
         i.day = true;
         i.time = 13500.0;
         assert!(tr_core::sky_color::set_back_color(&i).bg[0] > 23);
-        // `Main.cs:63792-63829`: midnight (t = 16200) with the ramp floor of 5
+        // `Main.cs:65170-65562` (floor `:65510-65547`): midnight (t = 16200)
+        // with the ramp floor of 5
         // lifted to the phase minimum — 19 at the full moon, 11 at the new one.
         let full = color_of_the_skies(16200.0, false, 0, false);
         let empty = color_of_the_skies(16200.0, false, 4, false);
@@ -4322,7 +4325,7 @@ mod cloud_star_tests {
 
     #[test]
     fn event_moon_sheets_share_the_phase_row_layout() {
-        // `Main.cs:62970-62978`: the event moons draw
+        // `Main.cs:64681-64693`: the event moons draw
         // `Rectangle(0, width * moonPhase, width, width)` — the same 8-row
         // slice as Moon_0..8. A synthetic 50x400 sheet exercises the row
         // math the draw block uses (phase 3 → v spans rows 3..4 of 8).
@@ -4577,18 +4580,32 @@ mod j5_sky_fix_tests {
     /// world-surface line.
     #[test]
     fn the_sky_sheet_covers_the_whole_screen_from_bg_top_y() {
-        // A normal 1920x1080 surface camera on a 300-tile-surface world.
+        // A 2560x1440 backbuffer (`GameZoomTarget = 1`):
+        // `ForcedMinimumZoom = max(1, 2560/1920, 1440/1200) = 4/3`
+        // (`Main.cs:63694-63696`, `:63703`) and `SpriteViewMatrix.Rebuild`
+        // snaps `RenderZoom` to 1/128 steps (`SpriteViewMatrix.cs:149`), so
+        // `bg_zoom = round(128 * 4/3) / 128 = 171/128 = 1.3359375`.
+        // `PlayerInput.SetZoom_Background` (`Main.cs:63736`;
+        // `PlayerInput.cs:2542-2545`, `:2579-2587`) truncates the logical
+        // screen to `(int)(1440 / 1.3359375) = 1077`, NOT 1080 — the
+        // `logical_screen` height the real draw path feeds `sky_sheet_dest`
+        // (`sky.rs:1660`).
+        let screen = Vec2::new(2560.0, 1440.0);
+        let bg_zoom = 171.0f32 / 128.0;
+        let logical = logical_screen(screen, bg_zoom);
+        assert_eq!(logical, Vec2::new(1916.0, 1077.0));
+        // A normal surface camera on a 300-tile-surface world.
         let world_surface = 300.0f64;
         let surface_px = world_surface as f32 * 16.0;
-        let screen_h = 1080.0f32;
-        let view_top = surface_px - screen_h * 0.5;
+        let screen_h = logical.y;
+        let view_top = surface_px - screen.y * 0.5 / bg_zoom;
         let bg_top_y = tr_core::sky::sky_bg_top_y(view_top, world_surface) as f32;
         let (top, height) = sky_sheet_dest(bg_top_y, screen_h);
         // The sheet is anchored to bgTopY (≈ -200), NOT to worldSurface.
         assert!((top - bg_top_y).abs() < 1e-6, "anchored to bgTopY");
         assert!(top <= 0.0 && top > -400.0, "sheet top ≈ -200: {top}");
         assert!(top + height >= screen_h, "sheet covers the screen bottom");
-        // `Main.cs:62063-62068`: the rect bottom is clamped to the 1400 px
+        // `Main.cs:63763-63768`: the rect bottom is clamped to the 1400 px
         // sheet, so the height grows by `-bgTopY` (≈ 1603), not a flat 1400.
         assert!(
             (top + height - 1400.0).abs() < 1e-3,
@@ -4601,15 +4618,96 @@ mod j5_sky_fix_tests {
         // The upper (deep blue) half is on screen: the visible bottom band is
         // no longer the only part drawn (the pre-fix v0 ≈ 0.65 crop).
         assert!(screen_h - top > 1000.0, "more than a bottom band is visible");
-        // Review N3: a real 3840x2160 display has `ForcedMinimumZoom = 2`, so
-        // the LOGICAL height the background pass sees is 2160/2 = 1080 — not
-        // 2160. The max arm does NOT fire and the bottom clamp still applies.
-        let (top4k, h4k) = sky_sheet_dest(bg_top_y, 2160.0 / 2.0);
-        assert_eq!(h4k, height, "4K logical 1080 == the 1080 case");
+        // Review N3: a real 3840x2160 display has `ForcedMinimumZoom = 2`
+        // (`Main.cs:63694-63696`, snapped to 2.0 at `SpriteViewMatrix.cs:149`),
+        // so the LOGICAL screen the background pass sees is
+        // `logical_screen([3840, 2160], 2.0) = [1920, 1080]` — not 2160. The
+        // stretch arm does NOT fire and the bottom clamp still applies.
+        let (top4k, h4k) =
+            sky_sheet_dest(bg_top_y, logical_screen(Vec2::new(3840.0, 2160.0), 2.0).y);
+        assert_eq!(h4k, height, "4K logical 1080 == the 1077 case");
         assert!((top4k + h4k - 1400.0).abs() < 1e-3);
-        // The max arm itself (only reachable on a logical screen taller than
-        // the 1400 px sheet): the sheet stretches, no bottom growth.
+        // The `max(screenHeight, 1400)` stretch arm is UNREACHABLE in-game:
+        // `ForcedMinimumZoom = max(max(1, screenWidth/1920),
+        // screenHeight/1200)` (`Main.cs:63694-63696`, `:63703`) keeps the
+        // logical screenHeight `(int)(screenHeight / bg_zoom) <= 1200`,
+        // always below the 1400 px sheet (1077 here, 1080 at 4K). Pinned only
+        // as a helper guard, not as an in-game layout.
         assert_eq!(sky_sheet_dest(bg_top_y, 2000.0).1, 2000.0);
+    }
+
+    /// a17-090 witness: the S01 regression guard. The J5-2 test above only
+    /// exercises `sky_sheet_dest` with synthetic logical input, so it stayed
+    /// green while a17-022 (S01) drew the `DrawSurfaceBG` layers in logical
+    /// pixels 1:1 at 2560x1440. `tr-app` has no headless `SpriteRenderer`, so
+    /// the real `draw_surface_bg`/`draw_sky` path is pinned structurally
+    /// (source scan) plus the device-space endpoint it must reach.
+    #[test]
+    fn surface_bg_layers_scale_by_bg_zoom_at_2560x1440() {
+        fn body<'a>(src: &'a str, name: &str) -> &'a str {
+            let start = src.find(name).expect("function present");
+            let rest = &src[start..];
+            let end = rest.find("\n}\n").expect("function end");
+            &rest[..end]
+        }
+        // Structural: the S01 root cause was `draw_tiled` (`bg.rs`) passing
+        // the logical `top` and `[tex.w*scale, tex.h*scale]` to `push_screen`
+        // without the background matrix's `* bg_zoom` (`Main.cs:63703`,
+        // `:63738-63739`). Every surface layer (`draw_front_trees`,
+        // `draw_bg_layer*`) funnels through `draw_tiled`.
+        let bg_src = include_str!("bg.rs").replace("\r\n", "\n");
+        let tiled = body(&bg_src, "fn draw_tiled(");
+        assert_eq!(
+            tiled.matches("push_screen(").count(),
+            2,
+            "draw_tiled has the tile loop + the extra-tiles push"
+        );
+        assert!(
+            tiled.matches("top * zoom").count() >= 2
+                && tiled.matches("sw * zoom").count() >= 2
+                && tiled.matches("sh * zoom").count() >= 2,
+            "a17-022: draw_tiled must lift top/width/height by bg_zoom"
+        );
+        assert!(
+            !tiled.contains("[x, top]") && !tiled.contains("[sw, sh]"),
+            "a17-022: the pre-fix 1:1 logical push_screen must not return"
+        );
+        assert!(
+            body(&bg_src, "pub(crate) fn draw_front_trees(").contains("draw_tiled(")
+        );
+        assert!(body(&bg_src, "fn draw_bg_layer_impl(").contains("draw_tiled("));
+        // Structural: `draw_sky`/`draw_surface_bg` derive their logical screen
+        // from `logical_screen(screen, zoom)` (`Main.cs:63736`;
+        // `PlayerInput.cs:2542-2545`, `:2579-2587`), feed the logical height
+        // to `sky_sheet_dest`, and compensate the back range for the fused
+        // frame's `bg_zoom * game_zoom` projection (`draw.rs`'s `world_zoom`).
+        let sky_src = include_str!("sky.rs").replace("\r\n", "\n");
+        let sky_body = body(&sky_src, "pub(crate) fn draw_sky(");
+        assert!(sky_body.contains("let screen_logical = logical_screen(screen, zoom);"));
+        assert!(sky_body.contains("sky_sheet_dest(bg_top_y, screen_logical.y)"));
+        assert!(sky_body.contains("for s in &mut r.back[back_start..]"));
+        let surface_body = body(&sky_src, "pub(crate) fn draw_surface_bg(");
+        assert!(surface_body.contains("let screen_logical = logical_screen(screen, zoom);"));
+        assert!(surface_body.contains("draw_front_trees("));
+        // Behavioural: at 2560x1440 the background pass sees bg_zoom =
+        // 171/128 and logical screen [1916, 1077]; the 1400 px `Background_0`
+        // sheet maps its logical bottom to `1400 * bg_zoom` device px, past
+        // the 1440 px framebuffer bottom (no S01 gap).
+        let screen = Vec2::new(2560.0, 1440.0);
+        let bg_zoom = 171.0f32 / 128.0;
+        let logical = logical_screen(screen, bg_zoom);
+        assert_eq!(logical, Vec2::new(1916.0, 1077.0));
+        let world_surface = 300.0f64;
+        let view_top = world_surface as f32 * 16.0 - screen.y * 0.5 / bg_zoom;
+        let bg_top_y = tr_core::sky::sky_bg_top_y(view_top, world_surface) as f32;
+        let (top, height) = sky_sheet_dest(bg_top_y, logical.y);
+        let sheet_bottom = (top + height) * bg_zoom;
+        assert!(
+            sheet_bottom >= screen.y,
+            "sheet device bottom {sheet_bottom} must reach the framebuffer bottom {}",
+            screen.y
+        );
+        assert!((sheet_bottom - 1400.0 * bg_zoom).abs() < 1e-2);
     }
 
     /// J5-4: `DrawSurfaceBG_GetFogPower` = `max(cloudAlpha, graveyard*0.92)`.
@@ -4764,7 +4862,7 @@ mod j5_sky_fix_tests {
     }
 
     /// J5-8: `Main.DrawSurfaceBG`'s `pushBGTopHack` head and the front loop's
-    /// `num7 = -180` (`Main.cs:59302-59321`, `:59346`, `:59353`, `:59525`).
+    /// `num7 = -180` (`Main.cs:60970-61022`, `:61014`, `:61194`, `:61280`).
     #[test]
     fn push_bg_top_hack_follows_the_seed_overrides() {
         // Normal world: 30 / -150 (the old hardcoded HACK pair).
@@ -4793,7 +4891,7 @@ mod j5_sky_fix_tests {
             surface_background_top_hack(false, true, false, false, true),
             (30.0, -150.0)
         );
-        // B09 — the front-end arm (`Main.cs:59303-59353`, `:59525`): head
+        // B09 — the front-end arm (`Main.cs:60970-61022`, `:61194`): head
         // 180 + num(=0) and the front loop's pushBGTopHack = 0.
         assert_eq!(
             surface_background_top_hack(true, false, false, false, false),
@@ -4801,7 +4899,7 @@ mod j5_sky_fix_tests {
         );
     }
 
-    /// J5-5: the hallow `Background_18/19` tint (`Main.cs:59472-59480`) —
+    /// J5-5: the hallow `Background_18/19` tint (`Main.cs:61141-61153`) —
     /// `(holy - 125) / (600 - 125)`, capped at 0.5 and floored at 0.
     #[test]
     fn hallow_holy_tint_caps_at_half_and_floors_at_zero() {
