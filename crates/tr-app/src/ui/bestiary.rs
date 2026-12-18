@@ -111,12 +111,35 @@ pub fn back_rect(panel: &[f32; 4]) -> [f32; 4] {
     ]
 }
 
+/// The `GetDimensionsBasedOnParentDimensions` height clamp
+/// (`UIElement.cs:317-322`): `Height.GetValue(parentH)` is clamped to
+/// `MinHeight.GetValue(parentH)` (default `StyleDimension.Empty` = 0,
+/// `:39`) and `MaxHeight.GetValue(parentH)` (default `StyleDimension.Fill`
+/// = the parent height, `:35`): a derived height never goes below 0 or
+/// above its parent. `MathHelper.Clamp` is `Math.Max(min, Math.Min(max,
+/// value))` (`xna_clamp`): with a negative parent the min 0 wins.
+fn clamp_child_height(value: f32, parent_h: f32) -> f32 {
+    if value.is_nan() || parent_h.is_nan() {
+        return f32::NAN;
+    }
+    let mut v = value;
+    if v > parent_h {
+        v = parent_h;
+    }
+    if v < 0.0 {
+        v = 0.0;
+    }
+    v
+}
+
 /// The main `UIPanel` — `BuildPage` (`UIBestiaryTest.cs:81-87`):
 /// `Width (0, 1)`, `Height (-90, 1)` inside the outer container, the
 /// `(33, 43, 79) * 0.8` background. The port draws it as a flat quad (the
-/// full-screen states' panel style).
+/// full-screen states' panel style). The height rides the UIElement clamp
+/// (`UIElement.cs:319-322`, c2386): `panel[3] - 90` floored at 0.
 pub fn inner_panel(panel: &[f32; 4]) -> [f32; 4] {
-    [panel[0], panel[1], panel[2], panel[3] - 90.0]
+    let h = clamp_child_height(panel[3] - 90.0, panel[3]);
+    [panel[0], panel[1], panel[2], h]
 }
 
 /// The panel's inner rect — `UIPanel`'s default 12 px padding with
@@ -134,10 +157,12 @@ pub fn top_strip(panel: &[f32; 4]) -> [f32; 4] {
 }
 
 /// The middle container — `uIElement3` (`:113-122`):
-/// `Height (-24 - 6 - 20, 1)`, `VAlign 1`, `Top -20`, padding 0.
+/// `Height (-24 - 6 - 20, 1)`, `VAlign 1`, `Top -20`, padding 0. The height
+/// is clamped to `[0, inner[3]]` by the UIElement pass (`UIElement.cs:319-322`,
+/// c2386).
 pub fn middle_rect(panel: &[f32; 4]) -> [f32; 4] {
     let inner = panel_inner(panel);
-    let h = inner[3] - 24.0 - 6.0 - 20.0;
+    let h = clamp_child_height(inner[3] - 24.0 - 6.0 - 20.0, inner[3]);
     [inner[0], inner[1] + inner[3] - 20.0 - h, inner[2], h]
 }
 
@@ -145,10 +170,11 @@ pub fn middle_rect(panel: &[f32; 4]) -> [f32; 4] {
 /// `Width (-12 - 230, 1)` (the info page's 230 px,
 /// `UIBestiaryEntryInfoPage.cs:30`), `Height (-4, 1)`, `VAlign 1`,
 /// padding 0, inside the middle container. The grid fills it
-/// (`UIBestiaryEntryGrid` ctor `:23-24`).
+/// (`UIBestiaryEntryGrid` ctor `:23-24`). The height is clamped to
+/// `[0, mid[3]]` (`UIElement.cs:319-322`, c2386).
 pub fn bestiary_space(panel: &[f32; 4]) -> [f32; 4] {
     let mid = middle_rect(panel);
-    let h = mid[3] - 4.0;
+    let h = clamp_child_height(mid[3] - 4.0, mid[3]);
     [mid[0], mid[1] + mid[3] - h, mid[2] - 12.0 - 230.0, h]
 }
 
@@ -3190,8 +3216,9 @@ fn portrait_data(
                 .unwrap_or(42.0);
             (sheet_i, h, 66.0, h, white)
         }
-        // E8 merge: the Pufferfish/Orca portraits drop with the kinds
-        // (d43 lands later; the NPC_692 census survives, research/144).
+        // c2407: the Pufferfish (688) and Orca (692) ride their own
+        // SetFrameSize arms above — the E8-merge drop comment stays for the
+        // NPC-module kinds (d43), not the portrait frames.
         // W4-d33 — the dragonfly family's portrait: the visible Red 599
         // card's sheet row height over `Main.npcFrameCount[599]` = 4
         // (`Main.cs:67141`), the frame width the sheet's own — the
@@ -4005,43 +4032,36 @@ fn portrait_data(
             let (w, h) = npc_frame_size(lookups, entry, (28.0, 22.0));
             (sheet_i, h, w, h, white)
         }
-        // W4-c9/c10 — the gold critters' SetDefaults boxes (`NPC.cs:14247-
-        // 14345`) over their own strip lengths (`Main.cs:67082`).
+        // W4-c9/c10 + c2406: the gold critters' portraits are the sheet's own
+        // frame — `SetFrameSize` (`NPC.cs:67525-67533`) and the SetDefaults
+        // tail (`NPC.cs:17828-17831`) overwrite `frame` with
+        // `(tex.Width(), tex.Height() / Main.npcFrameCount[type])`: 442
+        // 30x120/5 -> 30x24, 443 48x280/7 -> 48x40, 444 24x74/3 -> 24x24,
+        // 445 26x286/13 -> 26x22, 446 18x24/2 -> 18x12, 447 20x96/6 ->
+        // 20x16. The SetDefaults boxes stay the deferred-sheet fallback.
         (NpcKind::GoldBird, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 5) as f32)
-                .unwrap_or(14.0);
-            (sheet_i, h, 14.0, 14.0, white)
+            let (w, h) = npc_frame_size(lookups, entry, (14.0, 14.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::GoldBunny, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 7) as f32)
-                .unwrap_or(20.0);
-            (sheet_i, h, 18.0, 20.0, white)
+            let (w, h) = npc_frame_size(lookups, entry, (18.0, 20.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::GoldButterfly, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 3) as f32)
-                .unwrap_or(10.0);
-            (sheet_i, h, 10.0, 10.0, white)
+            let (w, h) = npc_frame_size(lookups, entry, (10.0, 10.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::GoldFrog, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 13) as f32)
-                .unwrap_or(10.0);
-            (sheet_i, h, 12.0, 10.0, white)
+            let (w, h) = npc_frame_size(lookups, entry, (12.0, 10.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::GoldGrasshopper, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 2) as f32)
-                .unwrap_or(10.0);
-            (sheet_i, h, 14.0, 10.0, white)
+            let (w, h) = npc_frame_size(lookups, entry, (14.0, 10.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::GoldMouse, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 6) as f32)
-                .unwrap_or(12.0);
-            (sheet_i, h, 14.0, 12.0, white)
+            let (w, h) = npc_frame_size(lookups, entry, (14.0, 12.0));
+            (sheet_i, h, w, h, white)
         }
         // The grub trio's sheets are NPC_485/486/487 (18x72, four rows): the
         // 18x18 frame, not the 10x4 `SetDefaults` box.
@@ -4054,20 +4074,30 @@ fn portrait_data(
         // folds onto the Tavernkeep's entry (never drawn alone) — its arm
         // keeps the match exhaustive at the flat 34x8 box.
         (NpcKind::BartenderUnconscious, _) => (sheet_i, 8.0, 34.0, 8.0, white),
-        // W4-d125 — the Empress of Light (636, 2-row `Main.cs:67147`) and
-        // the Prismatic Lacewing (661, 3-row `:67150`): SetFrameSize keeps
-        // the sheet width and divides the height by the frame count
-        // (`NPC.cs:66661-66669`); the draw box is that frame.
+        // W4-d125 + c2407 — the Empress of Light (636, 2-row `Main.cs:67147`),
+        // the Prismatic Lacewing (661, 3-row `:67150`; the roster row's kind is
+        // `PrismaticLacewing`, `bestiary_roster.rs:535`, while
+        // `EmpressButterfly` is the 1.4.5.8-style alias — both ride the same
+        // sheet frame) and the two style-16 swimmers (Pufferfish 688,
+        // 46x252 / 6 -> 46x42; Orca 692, 136x992 / 16 -> 136x62): SetFrameSize
+        // keeps the sheet width and divides the height by the frame count
+        // (`NPC.cs:67525-67533`); the draw box is that frame.
         (NpcKind::EmpressOfLight, _) => {
             let (w, h) = entry_sheet(lookups, entry)
                 .map(|s| (s.width as f32, (s.height / 2) as f32))
                 .unwrap_or((166.0, 176.0));
             (sheet_i, h, w, h, white)
         }
-        (NpcKind::EmpressButterfly, _) => {
-            let (w, h) = entry_sheet(lookups, entry)
-                .map(|s| (s.width as f32, (s.height / 3) as f32))
-                .unwrap_or((24.0, 24.0));
+        (NpcKind::EmpressButterfly | NpcKind::PrismaticLacewing, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (24.0, 24.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::Pufferfish, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (46.0, 42.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::Orca, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (136.0, 62.0));
             (sheet_i, h, w, h, white)
         }
         // The rest of the roster draws the sheet's own `SetFrameSize` frame
@@ -4547,6 +4577,36 @@ fn draw_info_hover(
     }
 }
 
+/// `UIText.DrawSelf`'s shadowed label (`UIText.cs:156-159`): the four
+/// `ChatManager.ShadowDirections` passes at `spread = 1.5f`
+/// (`ChatManager.cs:30-36`, `:202-208`) in `_shadowColor * (color.A / 255f)`
+/// (default `_shadowColor = Color.Black`, `UIText.cs:25`) through
+/// `FontAssets.MouseText`, then the text pass. The spread is NOT scaled by
+/// `textScale` (`position + ShadowDirections[i] * spread`, `ChatManager.cs:206`).
+fn shadowed_ui_text(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    x: f32,
+    y: f32,
+    scale: f32,
+    color: [f32; 4],
+    text_in: &str,
+) {
+    let shadow = [0.0, 0.0, 0.0, color[3]];
+    text::draw_border_string_shadow(
+        r,
+        lookups,
+        text::BorderFont::Ui,
+        x,
+        y,
+        scale,
+        &text::BORDER_STRING_SHADOW,
+        shadow,
+        color,
+        text_in,
+    );
+}
+
 /// One info-page row's draw at its scrolled top `ty`.
 fn draw_info_row(
     r: &mut SpriteRenderer,
@@ -4569,7 +4629,9 @@ fn draw_info_row(
             // (`HAlign/VAlign 0.5`, `Top 2`), "???" below tier 1.
             let shown_name = entry_hover_text(entry, state);
             let nw = text::hud_text_width(r, lookups, &shown_name, 1.0);
-            text::hud_text(
+            // `NamePlateInfoElement.cs:21` builds a `UIText` — `DrawSelf`
+            // paints the 1.5 spread shadow first (`UIText.cs:156-159`, c2410).
+            shadowed_ui_text(
                 r,
                 lookups,
                 content[0] + (content[2] - nw) * 0.5,
@@ -4667,7 +4729,10 @@ fn draw_info_row(
                 .fold(0.0_f32, f32::max);
             let line_x = px + 4.0 + (panel_w - 8.0 - block_w) * 0.5;
             for (i, line) in lines.iter().enumerate() {
-                text::hud_text(
+                // `FlavorTextBestiaryInfoElement.cs:35` wraps a `UIText`
+                // (c2410): the shadow passes ride inside `ColorCodedStringShadow`
+                // at the same layout position (`UIText.cs:158`).
+                shadowed_ui_text(
                     r,
                     lookups,
                     line_x,
@@ -4753,7 +4818,22 @@ fn draw_info_row(
                 let text_scale = 1.0;
                 let w = text::hud_text_width(r, lookups, rate, text_scale);
                 let p = info_item_rate_pos(line, w, text_scale);
-                text::hud_text(r, lookups, p[0], p[1], text_scale, [1.0; 4], rate);
+                // `UIBestiaryInfoItemLine.cs:70` builds a `UITextPanel` of the
+                // small arm: `DrawText` calls `Utils.DrawBorderString`
+                // (`UITextPanel.cs:160-169`), i.e. the 1.5 spread shadow
+                // (`Utils.cs` DrawBorderString -> `ChatManager.cs:335-346`,
+                // c2410) through `FontAssets.MouseText`.
+                text::draw_border_string_faded(
+                    r,
+                    lookups,
+                    text::BorderFont::Ui,
+                    p[0],
+                    p[1],
+                    text_scale,
+                    &text::BORDER_STRING_SHADOW,
+                    [1.0; 4],
+                    rate,
+                );
             }
             // `DrawSelf:112-126`: the hovered, non-locked line sets
             // `Main.HoverItem` to its display item (a fresh
@@ -4798,7 +4878,9 @@ fn draw_info_row(
             // the `DynamicallyScaleDownToWidth` shrink only changes the DRAW
             // scale, not the seat (`UIText.cs:143-153`, `a11-best-05-3`).
             let lh = 16.0 * 0.8;
-            text::hud_text(
+            // `FilterProviderInfoElement.cs:78` builds a `UIText` — the
+            // shadowed DrawSelf (`UIText.cs:156-159`, c2410).
+            shadowed_ui_text(
                 r,
                 lookups,
                 panel[0] + 38.0,
@@ -4954,7 +5036,9 @@ fn draw_stats_block(
         }
         let w = text::hud_text_width(r, lookups, &values[i], 1.0);
         let p = stat_value_pos(icons[i], w, 1.0, -10.0); // `num5` (`:97`)
-        text::hud_text(r, lookups, p[0], p[1], 1.0, [1.0; 4], &values[i]);
+        // `NPCStatsReportInfoElement.cs:142-177` appends `UIText` labels —
+        // shadowed DrawSelf (`UIText.cs:156-159`, c2410).
+        shadowed_ui_text(r, lookups, p[0], p[1], 1.0, [1.0; 4], &values[i]);
         if hover.is_none() && super::in_rect(mouse, icons[i]) {
             hover = Some(hover_keys[i]);
         }
@@ -4991,7 +5075,8 @@ fn draw_stats_block(
             }
             let w = text::hud_text_width(r, lookups, &coins[i], 0.85);
             let p = stat_value_pos(rects[i], w, 0.85, -7.0); // `num12` (`:215`)
-            text::hud_text(r, lookups, p[0], p[1], 0.85, [1.0; 4], &coins[i]);
+            // `NPCStatsReportInfoElement.cs:231-250` `UIText` labels (c2410).
+            shadowed_ui_text(r, lookups, p[0], p[1], 0.85, [1.0; 4], &coins[i]);
         }
     }
     if let Some(key) = hover {
@@ -5033,7 +5118,8 @@ fn draw_kill_counter(
     let w = text::hud_text_width(r, lookups, count, 0.85);
     let inner_right = panel[0] + panel[2] - 5.0;
     let ty = panel[1] + (panel[3] - 16.0 * 0.85) * 0.5 - 2.0 * 0.85;
-    text::hud_text(r, lookups, inner_right - w - 3.0, ty, 0.85, [1.0; 4], count);
+    // `NPCKillCounterInfoElement.cs:70-76` builds a `UIText` count (c2410).
+    shadowed_ui_text(r, lookups, inner_right - w - 3.0, ty, 0.85, [1.0; 4], count);
     if super::in_rect(mouse, panel) {
         hovers.push(InfoHover::Text(crate::lang::text("BestiaryInfo.Slain")));
     }
@@ -5432,6 +5518,55 @@ mod tests {
     }
 
     #[test]
+    fn c2386_inner_heights_clamp_to_the_parent_instead_of_going_negative() {
+        // c2386 — `UIElement.GetDimensionsBasedOnParentDimensions`
+        // (`UIElement.cs:317-322`): `result.Height = MathHelper.Clamp(
+        // Height.GetValue(parentH), MinHeight.GetValue(parentH),
+        // MaxHeight.GetValue(parentH))`; `MinHeight` is `StyleDimension.Empty`
+        // = 0 (`UIElement.cs:39`) and `MaxHeight` is `StyleDimension.Fill` =
+        // the parent height (`:35`). Derived heights therefore floor at 0 and
+        // cap at the parent, the same clamp `uistate::resolve` applies
+        // (`uistate.rs:219-220`).
+        // Normal screen: unchanged.
+        let p = panel_rect(Vec2::new(1280.0, 720.0));
+        let inner = inner_panel(&p);
+        assert_eq!(inner[3], 500.0 - 90.0);
+        let pin = panel_inner(&p);
+        assert_eq!(pin[3], 500.0 - 90.0 - 16.0);
+        let mid = middle_rect(&p);
+        assert_eq!(mid[3], pin[3] - 24.0 - 6.0 - 20.0);
+        let space = bestiary_space(&p);
+        assert_eq!(space[3], mid[3] - 4.0);
+        assert_eq!(info_page_rect(&p)[3], mid[3]);
+        // A 150 px panel: inner 150-90 = 60, padded inner 60-16 = 44; the
+        // middle's 44-50 = -6 clamps to 0 and the space's -4 clamps to 0 too.
+        let small = [0.0, 0.0, 700.0, 150.0];
+        assert_eq!(inner_panel(&small)[3], 60.0);
+        let mid = middle_rect(&small);
+        assert_eq!(mid[3], 0.0);
+        assert_eq!(mid[1], 8.0 + 44.0 - 20.0);
+        let space = bestiary_space(&small);
+        assert_eq!(space[3], 0.0);
+        assert_eq!(space[1], mid[1]);
+        assert_eq!(info_page_rect(&small)[3], 0.0);
+        // A 80 px panel: 80-90 = -10 clamps to 0 before the padding.
+        let tiny = [0.0, 0.0, 700.0, 80.0];
+        assert_eq!(inner_panel(&tiny)[3], 0.0);
+        assert_eq!(middle_rect(&tiny)[3], 0.0);
+        assert_eq!(bestiary_space(&tiny)[3], 0.0);
+        assert_eq!(info_page_rect(&tiny)[3], 0.0);
+        // A screen shorter than the 220 px top offset: the outer container
+        // itself clamps to 0 (MinHeight 0 / MaxHeight = screen height), so
+        // every derived height is 0 rather than negative.
+        let p = panel_rect(Vec2::new(640.0, 200.0));
+        assert_eq!(p[3], 0.0);
+        assert_eq!(inner_panel(&p)[3], 0.0);
+        assert_eq!(middle_rect(&p)[3], 0.0);
+        assert_eq!(bestiary_space(&p)[3], 0.0);
+        assert_eq!(info_page_rect(&p)[3], 0.0);
+    }
+
+    #[test]
     fn the_grid_indexes_match_the_layout() {
         // A 1280x720 screen: the panel is 900 wide (0.875*1280 = 1120 capped);
         // the bestiary space fits 8x4 = 32 cells and the roster PAGES
@@ -5761,12 +5896,16 @@ mod tests {
             .collect();
         for (net, frame_h, w, kind) in [
             (636, 176.0, 166.0, NpcKind::EmpressOfLight),
-            (661, 24.0, 24.0, NpcKind::EmpressButterfly),
+            // c2407 — the roster row for net 661 carries
+            // `kind: NpcKind::PrismaticLacewing` (`bestiary_roster.rs:535`);
+            // the arm now matches both kinds and the frame is the sheet's
+            // `24x72 / 3 -> 24x24` (`NPC.cs:67525-67533`, `Main.cs:67150`).
+            (661, 24.0, 24.0, NpcKind::PrismaticLacewing),
         ] {
-            // 636/661 still lack `ENTRIES` rows (`bestiary_data.rs:248`:
+            // 636 still lacks an `ENTRIES` row (`bestiary_data.rs:248`:
             // "no port entry yet"), so exercise the portrait arm with a
             // synthetic entry - the same `UnlockableNPCEntryIcon` ctor the
-            // real row will feed.
+            // real row feeds. 661's kind is the real roster kind.
             let entry = crate::bestiary::BestiaryEntryDef {
                 credit_id: "",
                 net_id: net,
@@ -5777,6 +5916,48 @@ mod tests {
             };
             let (_sheet_i, fh, pw, ph, _tint) = portrait_data(&entry, &lk);
             assert_eq!((fh, pw, ph), (frame_h, w, frame_h), "net {net} portrait");
+        }
+    }
+
+    /// c2407 — the Prismatic Lacewing (661), Pufferfish (688) and Orca (692)
+    /// roster rows carry the real kinds (`PrismaticLacewing`, `Pufferfish`,
+    /// `Orca`): `portrait_data` must return `NPC.SetFrameSize`'s frame
+    /// (`NPC.cs:67525-67533`, `NPC.cs:17828-17831`), not the 32x32 wildcard.
+    /// The sheets are the measured retail strips: NPC_661 24x72 / 3 -> 24x24,
+    /// NPC_688 46x252 / 6 -> 46x42, NPC_692 136x992 / 16 -> 136x62
+    /// (`Main.cs:67150`, `Main.cs:67082`).
+    #[test]
+    fn c2407_the_lacewing_pufferfish_and_orca_portraits_follow_set_frame_size() {
+        let mut lk = full_bestiary_lookups();
+        let strips: &[(i32, u32, u32)] = &[(661, 24, 72), (688, 46, 252), (692, 136, 992)];
+        for &(net, w, h) in strips {
+            let slot = lk
+                .bestiary_sheet_index(net as u16)
+                .unwrap_or_else(|| panic!("net {net} has no sheet slot"));
+            lk.bestiary_npc_sheets[slot] = Some(tr_render::SheetRect {
+                x: 0,
+                y: 0,
+                width: w,
+                height: h,
+                plain_frame: (0, 0),
+            });
+        }
+        for (net, want_w, want_h, want_kind) in [
+            (661i32, 24.0f32, 24.0f32, NpcKind::PrismaticLacewing),
+            (688, 46.0, 42.0, NpcKind::Pufferfish),
+            (692, 136.0, 62.0, NpcKind::Orca),
+        ] {
+            let entry = crate::bestiary::ENTRIES
+                .iter()
+                .find(|e| e.net_id == net)
+                .unwrap_or_else(|| panic!("net {net} roster entry"));
+            assert_eq!(entry.kind, want_kind, "net {net} roster kind");
+            let (_sheet_i, frame_h, w, h, _tint) = portrait_data(entry, &lk);
+            assert_eq!(
+                (frame_h, w, h),
+                (want_h, want_w, want_h),
+                "net {net} SetFrameSize portrait"
+            );
         }
     }
 
@@ -6373,6 +6554,57 @@ mod tests {
             screen.contains("draw_info_hover("),
             "the replay drains the queue"
         );
+    }
+
+    #[test]
+    fn c2410_info_page_texts_draw_the_uittext_and_uittext_panel_shadows() {
+        // c2410 — every info-page text is a `UIText` (`UIText.cs:156-159`
+        // calls `ChatManager.DrawColorCodedStringShadow(..., spread: 1.5f)`
+        // before the glyph pass) or, for the drop rate, a small
+        // `UITextPanel` (`UITextPanel.cs:160-169` -> `Utils.DrawBorderString`,
+        // the same four 1.5 px shadow passes). No info-page row may call the
+        // bare `text::hud_text` glyph pass.
+        fn slice<'a>(src: &'a str, from: &str, to: &str) -> &'a str {
+            let start = src.find(from).unwrap_or_else(|| panic!("missing {from}"));
+            let rest = &src[start..];
+            let end = rest.find(to).unwrap_or_else(|| panic!("missing {to}"));
+            &rest[..end]
+        }
+        let src = include_str!("bestiary.rs");
+        let helper = slice(src, "fn shadowed_ui_text(", "/// One info-page row's draw");
+        assert!(
+            helper.contains("text::draw_border_string_shadow("),
+            "the UIText helper uses the border-string shadow passes"
+        );
+        assert!(
+            helper.contains("text::BORDER_STRING_SHADOW"),
+            "the four 1.5 spread shadow directions"
+        );
+        assert!(
+            helper.contains("text::BorderFont::Ui"),
+            "FontAssets.MouseText (`UIText.cs:157`)"
+        );
+        let row = slice(src, "fn draw_info_row(", "/// One rarity star's destination rect");
+        let stats = slice(src, "fn draw_stats_block(", "fn draw_kill_counter(");
+        let kill = slice(src, "fn draw_kill_counter(", "fn sheet_frame_uv(");
+        for (name, body) in [
+            ("draw_info_row", row),
+            ("draw_stats_block", stats),
+            ("draw_kill_counter", kill),
+        ] {
+            assert!(
+                !body.contains("text::hud_text("),
+                "{name} still paints an unshadowed glyph pass"
+            );
+        }
+        // Nameplate + flavor + spawn tag use the UIText shadow helper; the
+        // drop rate is the small UITextPanel's DrawBorderString.
+        assert_eq!(row.matches("shadowed_ui_text(").count(), 3, "UIText sites");
+        assert_eq!(row.matches("text::draw_border_string_faded(").count(), 1, "UITextPanel rate");
+        // Stats: 4 stat values + 4 coin values.
+        assert_eq!(stats.matches("shadowed_ui_text(").count(), 2, "stats + coins");
+        // Kill counter: the count.
+        assert_eq!(kill.matches("shadowed_ui_text(").count(), 1, "kill count");
     }
 
     #[test]
@@ -6980,26 +7212,28 @@ fn stat_row(
 }
 
     /// W4-c10 roster tail — the twelve critters' portrait arms: each
-    /// entry resolves its own sheet slot (the table grew 189 → 201), the
-    /// frame height rides the kind's own strip (2/5/7/3/13/2/6/2/2/4/4/4
-    /// rows, `Main.cs:67082`). The worm/grub arms report the sheet's own
-    /// frame, not the SetDefaults anchor: `SetFrameSize` rewrites
-    /// `frame` to `(texture.Width, texture.Height / npcFrameCount)`
-    /// (`NPC.cs:66661-66669`) and that rect is what `DrawNPCDirect`
-    /// draws. The fixture sheet is 22x448.
+    /// entry resolves its own sheet slot (the table grew 189 → 201), and
+    /// the portrait frame rides `NPC.SetFrameSize` (`NPC.cs:67525-67533`)
+    /// plus the SetDefaults tail's overwrite (`NPC.cs:17828-17831`):
+    /// `frame = new Rectangle(0, 0, TextureAssets.Npc[type].Width(),
+    /// TextureAssets.Npc[type].Height() / Main.npcFrameCount[type])`.
+    /// The six gold critters therefore draw the sheet's own width and
+    /// row height (2/5/7/3/13/2/6 rows, `Main.cs:67082`) — never the
+    /// SetDefaults hitbox (c2406/c2414; the fixture sheet is 22x448).
+    /// The worm/grub arms ride the same rule.
     #[test]
     fn w4_c10_tail_the_critter_portraits_rest_their_set_defaults_boxes() {
         let lk = full_bestiary_lookups();
-        // (net id, rows, frame w, frame h). The Six gold critters keep
-        // literal SetDefaults boxes; the worm/grub arms ride the sheet.
+        // (net id, rows, frame w, frame h). All twelve draw the sheet's
+        // frame: width 22, `448 / rows` integer-divided.
         let rows = [
             (357, 2.0, 22.0, 224.0),
-            (442, 5.0, 14.0, 14.0),
-            (443, 7.0, 18.0, 20.0),
-            (444, 3.0, 10.0, 10.0),
-            (445, 13.0, 12.0, 10.0),
-            (446, 2.0, 14.0, 10.0),
-            (447, 6.0, 14.0, 12.0),
+            (442, 5.0, 22.0, 89.0),
+            (443, 7.0, 22.0, 64.0),
+            (444, 3.0, 22.0, 149.0),
+            (445, 13.0, 22.0, 34.0),
+            (446, 2.0, 22.0, 224.0),
+            (447, 6.0, 22.0, 74.0),
             (448, 2.0, 22.0, 224.0),
             (484, 2.0, 22.0, 224.0),
             (485, 4.0, 22.0, 112.0),
@@ -7496,6 +7730,53 @@ fn stat_row(
                 "net {net} {kind:?} frame (SetFrameSize)"
             );
             assert!(tint.iter().all(|c| c.is_finite()));
+        }
+    }
+
+    /// c2406 — the six gold critters (442-447) draw the sheet frame, not the
+    /// `SetDefaults` hitbox: `NPC.SetDefaults` ends with
+    /// `frame = new Rectangle(0, 0, TextureAssets.Npc[type].Width(),
+    /// TextureAssets.Npc[type].Height() / Main.npcFrameCount[type])`
+    /// (`NPC.cs:17828-17831`) and `SetFrameSize` repeats the same rect once
+    /// the texture is loaded (`NPC.cs:67525-67533`). The retail
+    /// `NPC_<id>.xnb` strips: 442 30x120 / 5 -> 30x24, 443 48x280 / 7 ->
+    /// 48x40, 444 24x74 / 3 -> 24x24, 445 26x286 / 13 -> 26x22,
+    /// 446 18x24 / 2 -> 18x12, 447 20x96 / 6 -> 20x16.
+    #[test]
+    fn c2406_the_gold_critters_draw_the_sheet_frame_not_their_set_defaults_box() {
+        let mut lk = full_bestiary_lookups();
+        let strips: &[(i32, NpcKind, u32, u32, f32, f32)] = &[
+            (442, NpcKind::GoldBird, 30, 120, 30.0, 24.0),
+            (443, NpcKind::GoldBunny, 48, 280, 48.0, 40.0),
+            (444, NpcKind::GoldButterfly, 24, 74, 24.0, 24.0),
+            (445, NpcKind::GoldFrog, 26, 286, 26.0, 22.0),
+            (446, NpcKind::GoldGrasshopper, 18, 24, 18.0, 12.0),
+            (447, NpcKind::GoldMouse, 20, 96, 20.0, 16.0),
+        ];
+        for &(net, _, w, h, _, _) in strips {
+            let slot = lk
+                .bestiary_sheet_index(net as u16)
+                .unwrap_or_else(|| panic!("net {net} has no sheet slot"));
+            lk.bestiary_npc_sheets[slot] = Some(tr_render::SheetRect {
+                x: 0,
+                y: 0,
+                width: w,
+                height: h,
+                plain_frame: (0, 0),
+            });
+        }
+        for &(net, kind, _, _, want_w, want_h) in strips {
+            let entry = crate::bestiary::ENTRIES
+                .iter()
+                .find(|e| e.net_id == net)
+                .unwrap_or_else(|| panic!("net {net} critter entry"));
+            assert_eq!(entry.kind, kind, "net {net} kind");
+            let (_sheet_i, frame_h, w, h, _tint) = portrait_data(entry, &lk);
+            assert_eq!(
+                (frame_h, w, h),
+                (want_h, want_w, want_h),
+                "net {net} sheet frame (NPC.cs:17828-17831, 67525-67533)"
+            );
         }
     }
 
