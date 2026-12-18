@@ -2095,13 +2095,15 @@ mod tests {
         // draws nothing, and the brick anchor draws Next(5) then, when the
         // gate passed (the density box holds ≤ the two earlier plants —
         // count 2 == max, not too many), the same PlaceTile draws.
-        let plant_draws = |replay: &mut Rng| -> (u16, i16) {
+        let plant_draws = |replay: &mut Rng, flag: bool| -> (u16, i16) {
             // Lazy draws: the tail draws only when the earlier arms are
             // evaluated and not taken (the C# else-if chain); j = 59 >
-            // worldSurface 50 makes the thorns arm live, flag2 = 59 > 100
+            // worldSurface 50 makes the thorns arm live on grass, while the
+            // `!flag` gate (`WorldGen.cs:60189`/`:60207`) kills it (and the
+            // flower arm) for the 226 temple-brick anchor; flag2 = 59 > 100
             // is false so the blooms can never fire.
             let r16 = replay.range(0, 16);
-            if r16 == 0 && 59 > 50 {
+            if r16 == 0 && 59 > 50 && !flag {
                 return (TILE_JUNGLE_THORNS, 0);
             }
             let r60 = replay.range(0, 60);
@@ -2113,7 +2115,7 @@ mod tests {
                 return (TILE_JUNGLE_PLANTS, 162);
             }
             let r15 = replay.range(0, 15);
-            if r15 == 0 {
+            if r15 == 0 && !flag {
                 if replay.range(0, 3) != 0 {
                     (TILE_JUNGLE_PLANTS, (replay.range(0, 2) * 18 + 108) as i16)
                 } else {
@@ -2129,7 +2131,7 @@ mod tests {
             for j in 5..75 {
                 match (i, j) {
                     (10, 60) | (12, 60) => {
-                        let (kind, fx) = plant_draws(&mut replay);
+                        let (kind, fx) = plant_draws(&mut replay, false);
                         outcomes.push((i, kind, fx, true));
                     }
                     (16, 60) => {
@@ -2144,7 +2146,7 @@ mod tests {
                     (18, 60) => {
                         let gate = replay.range(0, 5) == 0;
                         if gate {
-                            let (kind, fx) = plant_draws(&mut replay);
+                            let (kind, fx) = plant_draws(&mut replay, true);
                             outcomes.push((i, kind, fx, true));
                         } else {
                             outcomes.push((i, 0, 0, false));
@@ -2179,6 +2181,46 @@ mod tests {
         assert!(matches!(t.frame_x, 0 | 18 | 36 | 54 | 72), "the Next(5)*18 frameX");
         // Both grass anchors placed something (61 or the rare 69).
         assert!(outcomes.iter().any(|&(x, _, _, p)| x == 10 && p));
+    }
+
+    /// c3224 / a19-007: a 226 temple-brick anchor sets `flag = true`
+    /// (`WorldGen.cs:60183`), which gates BOTH the thorns arm
+    /// (`genRand.Next(16) == 0 && j > worldSurface && !flag`, `:60189`) and
+    /// the flower arm (`genRand.Next(15) == 0 && !flag`, `:60207`); the chain
+    /// always falls through to `frameX = genRand.Next(6) * 18` (`:60224`)
+    /// after drawing Next(16), Next(60), Next(230), Next(15).
+    #[test]
+    fn c3224_temple_brick_anchor_skips_the_thorns_and_flower_arms() {
+        let mut hit_r16_zero = false;
+        let mut hit_r15_zero = false;
+        for seed in 0..2000u64 {
+            let mut w = World::new("t".into(), 30, 40);
+            set_kind(&mut w, 10, 31, TILE_LIHZAHRD_BRICK, true);
+            let mut rng = Rng(seed);
+            // j = 30 > worldSurface 20 keeps the thorns predicate live on a
+            // grass anchor, so r16 == 0 exercises the `!flag` gate.
+            place_tile_jungle_plant(&mut w, 10, 30, 20.0, 20.0, &mut rng);
+            let mut replay = Rng(seed);
+            let r16 = replay.range(0, 16);
+            let _r60 = replay.range(0, 60);
+            let _r230 = replay.range(0, 230);
+            let r15 = replay.range(0, 15);
+            let fx = (replay.range(0, 6) * 18) as i16;
+            assert_eq!(rng.0, replay.0, "seed {seed} ledger");
+            let t = w.tile(10, 30).unwrap();
+            assert!(
+                t.active() && t.kind == TILE_JUNGLE_PLANTS && t.frame_x == fx,
+                "seed {seed}: brick anchor must take the Next(6)*18 tail, got ({},{},{})",
+                t.active(),
+                t.kind,
+                t.frame_x
+            );
+            assert!(matches!(fx, 0 | 18 | 36 | 54 | 72 | 90));
+            hit_r16_zero |= r16 == 0;
+            hit_r15_zero |= r15 == 0;
+        }
+        assert!(hit_r16_zero, "the r16==0 path was exercised");
+        assert!(hit_r15_zero, "the r15==0 path was exercised");
     }
 
     /// W4-g42 G5: the verbatim mushroom arm grows the giant tile-5 tree when
