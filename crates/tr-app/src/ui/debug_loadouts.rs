@@ -100,7 +100,8 @@ pub fn visible_loadouts(entries: &[LoadoutEntry], search: &str) -> Vec<usize> {
 // screen keeps its own module surface.
 
 pub use super::debug_commands::{
-    back_rect, container_rect, list_rect, panel_rect, scrollbar_rect, search_rect, title_rect,
+    back_rect, container_rect, list_rect, panel_rect, scrollbar_rect, search_rect, search_text_pos,
+    title_rect,
 };
 
 /// The row rect at `index` — the 70 px lattice.
@@ -211,12 +212,17 @@ pub fn click_at(screen: Vec2, mouse: Vec2, scroll: f32, rows: &[usize]) -> Click
     }
     let search = search_rect(&panel);
     if in_rect(mouse, search) {
-        let box_x = search[0] + 25.0;
-        let box_w = search[2] - 25.0;
+        let box_x = search[0] + SEARCH_BUTTON_W + 3.0;
+        let box_w = search[2] - SEARCH_BUTTON_W - 3.0;
         // The cancel button is the 24x24 `UI/SearchCancel` sheet
-        // (`UIWrappedSearchBar.cs:142-147`), so the hit rect must match the
+        // (`UIWrappedSearchBar.cs:143`), so the hit rect must match the
         // drawn cross (the draw uses `sheet.width` = 24).
-        let cancel = [box_x + box_w - 24.0 - 2.0, search[1], 24.0, search[3]];
+        let cancel = [
+            box_x + box_w - SEARCH_CANCEL_W - 2.0,
+            search[1],
+            SEARCH_CANCEL_W,
+            search[3],
+        ];
         if in_rect(mouse, cancel) {
             return Click::SearchCancel;
         }
@@ -254,13 +260,19 @@ pub fn click_at(screen: Vec2, mouse: Vec2, scroll: f32, rows: &[usize]) -> Click
     Click::None
 }
 
-/// The wheel target (the list rect or the attached scrollbar).
-pub fn wheel_target(screen: Vec2, mouse: Vec2, rows: usize) -> bool {
+/// The wheel target: the list rect only. The attached `UIScrollbar` is a
+/// sibling of the list on the panel (`UIDebugLoadoutsList.cs:57-61,78-83`)
+/// with no `ScrollWheel` override (`UIScrollbar.cs:103-151` overrides only
+/// `DrawSelf`/`LeftMouseDown`/`LeftMouseUp`); `UserInterface.Update`
+/// dispatches the wheel to `GetElementAt` (`UserInterface.cs:223-226`), so a
+/// notch over the bar targets the scrollbar and `UIElement.ScrollWheel`
+/// bubbles to the parent panel (`UI/UIElement.cs:542-551`), never to the
+/// sibling `UIList` (`UIList.cs:109-115`). c2475.
+pub fn wheel_target(screen: Vec2, mouse: Vec2, _rows: usize) -> bool {
     let container = container_rect(screen);
     let panel = panel_rect(&container);
     let list = list_rect(&panel);
-    let attaches = content_height(rows) > list[3];
-    in_rect(mouse, list) || (attaches && in_rect(mouse, scrollbar_rect(&panel)))
+    in_rect(mouse, list)
 }
 
 /// `UIScrollbar.SetView`'s clamp (`UIScrollbar.cs:72-78`) after a search
@@ -287,10 +299,18 @@ const ROW_BORDER: [u8; 4] = [10, 12, 17, 51];
 /// The row hover pair (`MouseOver`, `:129-130`).
 const ROW_HOVER_BG: [u8; 4] = [76, 90, 149, 255];
 const ROW_HOVER_BORDER: [u8; 4] = [50, 60, 86, 255];
-/// The port's overlay dim.
-const BACKDROP: [f32; 4] = [0.0, 0.0, 0.0, 0.5];
+/// The magnifier button's width (`Button_Search` / `Button_Search_2`, 22x22
+/// — texture-sized, `UIImageButton.cs:30-33`). `UIWrappedSearchBar.cs:110-116`
+/// sizes the box panel `Width (-buttonW-3, 1)`, hence the `+25` box origin.
+const SEARCH_BUTTON_W: f32 = 22.0;
+/// The cancel button's size — `UI/SearchCancel` is the 24x24 sheet
+/// (`UIWrappedSearchBar.cs:143`, `UIImageButton.cs:30-33`).
+const SEARCH_CANCEL_W: f32 = 24.0;
 
-/// `UIDebugLoadoutsList.Draw` with the port's overlay treatment.
+/// `UIDebugLoadoutsList.Draw` — the state has no `Draw`/`DrawSelf` override
+/// (`UIDebugLoadoutsList.cs:14-146`) and `IngameFancyUI.Draw`
+/// (`IngameFancyUI.cs:190-230`) adds no full-screen dim: the page paints
+/// straight over the rendered frame (no backdrop, F541/c2471 twin).
 pub fn draw_screen(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
@@ -302,7 +322,6 @@ pub fn draw_screen(
 ) {
     let container = container_rect(screen);
     let panel = panel_rect(&container);
-    r.push_ui_sprite([0.0, 0.0], [screen.x, screen.y], r.white_uv(), BACKDROP);
 
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, panel, color::tint(PANEL_BG));
     panel::draw_panel(
@@ -368,7 +387,14 @@ fn draw_search_bar(
     mouse: Vec2,
 ) {
     let rect = search_rect(panel);
-    let box_rect = [rect[0] + 25.0, rect[1], rect[2] - 25.0, rect[3]];
+    // The box panel: `Width (-buttonW-3, 1)`, `HAlign 1` (`:110-116`); the
+    // magnifier is texture-sized 22 (`Button_Search`).
+    let box_rect = [
+        rect[0] + SEARCH_BUTTON_W + 3.0,
+        rect[1],
+        rect[2] - SEARCH_BUTTON_W - 3.0,
+        rect[3],
+    ];
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, box_rect, color::tint(SEARCH_BG));
     panel::draw_panel(r, lookups, lookups.ui_panel_border, box_rect, color::tint(SEARCH_BG));
     let (text, tint) = if search.is_empty() {
@@ -376,15 +402,40 @@ fn draw_search_bar(
     } else {
         (search.to_string(), [1.0; 4])
     };
-    text::hud_text(r, lookups, box_rect[0] + 4.0, box_rect[1] + 5.0, 0.8, tint, &text);
-    if let Some(sheet) = lookups.ui_search_icon {
-        super::push_whole(
-            r,
-            lookups,
-            &sheet,
-            [rect[0], rect[1] + (rect[3] - 22.0) * 0.5, 22.0, 22.0],
-            [1.0; 4],
-        );
+    // `UISearchBar.SetContents` → `TrimDisplayIfOverElementDimensions(0)`
+    // (`UISearchBar.cs:83, 91-114`): `_text.MinWidth` adds the panel's 12 px
+    // padding on both sides (`UITextPanel.cs:132-134`, `UIPanel.cs:32`), so
+    // the displayed string is trimmed while `box.x + width + 24 > box.right`,
+    // i.e. to `box.width - 24`. The stored/filtering query stays untrimmed.
+    let shown = super::crafting::trim_search_display(
+        &text,
+        (box_rect[2] - 24.0).max(0.0),
+        r,
+        lookups,
+        0.8,
+    );
+    let (tx, ty) = search_text_pos(box_rect);
+    text::hud_text(r, lookups, tx, ty, 0.8, tint, &shown);
+    // The magnifier (`UIImageButton`): `UIDebugLoadoutsList.cs:47-55` builds
+    // `new UIWrappedSearchBar(...)` with the default Blue theme
+    // (`UIWrappedSearchBar.cs:77`), so the base sheet is `Button_Search`
+    // (`:98`), not the Red `Button_Search_2` (`:101`). `SetVisibility(1f, 1f)`
+    // (`:109`) draws it full White idle and hovered (`UIImageButton.cs:51`);
+    // the hovered `Button_Search_Border` (`:108`) draws OVER the base image
+    // (`UIImageButton.cs:52-55`), not instead of it.
+    let button = [
+        rect[0],
+        rect[1] + (rect[3] - SEARCH_BUTTON_W) * 0.5,
+        SEARCH_BUTTON_W,
+        SEARCH_BUTTON_W,
+    ];
+    if let Some(sheet) = lookups.ui_search_icon_blue {
+        super::push_whole(r, lookups, &sheet, button, [1.0; 4]);
+    }
+    if in_rect(mouse, button) {
+        if let Some(sheet) = lookups.ui_search_border {
+            super::push_whole(r, lookups, &sheet, button, [1.0; 4]);
+        }
     }
     // The cancel cross never calls `SetVisibility`, so idle is
     // `White * _visibilityInactive` (0.4) (`UIImageButton.cs:15,51`).
@@ -603,5 +654,114 @@ mod tests {
         // Scrolled 75: row 2 lands at 367..437.
         assert_eq!(click_at(screen, Vec2::new(500.0, 400.0), 75.0, &rows), Click::Row(2));
         assert_eq!(click_at(screen, Vec2::new(700.0, 820.0), 0.0, &rows), Click::Back);
+    }
+
+    /// c2475: `UserInterface.Update` dispatches the wheel to `GetElementAt`
+    /// (`UserInterface.cs:223-226`); the attached `UIScrollbar` has no
+    /// `ScrollWheel` override (`UIScrollbar.cs:103-151`), so a notch over it
+    /// bubbles to the parent panel (`UIElement.cs:542-551`) and never reaches
+    /// the sibling `UIList` (`UIList.cs:109-115`). Only the list rect is a
+    /// wheel target.
+    #[test]
+    fn the_wheel_targets_the_list_but_not_the_attached_scrollbar() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let panel = panel_rect(&container_rect(screen));
+        let list = list_rect(&panel);
+        let bar = scrollbar_rect(&panel);
+        assert_eq!(list, [412.0, 292.0, 751.0, 486.0]);
+        assert_eq!(bar, [1168.0, 232.0, 20.0, 546.0]);
+        // 8 rows (600 px) overflow the 486 px viewport, so the bar is attached.
+        assert!(content_height(8) > list[3]);
+        assert!(wheel_target(screen, Vec2::new(500.0, 400.0), 8));
+        assert!(!wheel_target(screen, Vec2::new(bar[0] + 10.0, 400.0), 8));
+        assert!(!wheel_target(screen, Vec2::new(200.0, 400.0), 8));
+    }
+
+    /// `UITextPanel.TextDrawPosition` (`UITextPanel.cs:92-109`): the search
+    /// box's contents draw at `box + (12, 4)` — the 12 px `UIPanel` padding
+    /// plus the `MinHeight` 36.8 field (`box.y - 6.4` outer + 12 inner -
+    /// `2 * 0.8` shift), not the old `box + (4, 5)` (`HAlign 0`,
+    /// `UISearchBar.cs:60`).
+    #[test]
+    fn the_search_text_origin_is_the_uitextpanel_inner_origin() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let p = panel_rect(&container_rect(screen));
+        let search = search_rect(&p);
+        let box_rect = [
+            search[0] + SEARCH_BUTTON_W + 3.0,
+            search[1],
+            search[2] - SEARCH_BUTTON_W - 3.0,
+            search[3],
+        ];
+        assert_eq!(box_rect, [437.0, 252.0, 175.0, 24.0]);
+        assert_eq!(search_text_pos(box_rect), (449.0, 256.0));
+        // The cancel hit box matches the drawn 24x24 cross at the box's right
+        // edge (`HAlign 1`, `Left -2`, `UIWrappedSearchBar.cs:143-148`).
+        assert_eq!(
+            click_at(screen, Vec2::new(586.5, 264.0), 0.0, &[]),
+            Click::SearchCancel
+        );
+        assert_eq!(
+            click_at(screen, Vec2::new(609.5, 264.0), 0.0, &[]),
+            Click::SearchCancel
+        );
+    }
+
+    /// c2478 + c2477/F541 twin: the search bar draws the Blue
+    /// `Button_Search` sheet with the hover `Button_Search_Border` overlay
+    /// (`UIWrappedSearchBar.cs:77,98,108`), trims the shown text to the box
+    /// (`UISearchBar.cs:83,91-114`), the list scrollbar uses the default Blue
+    /// sheet (`UIScrollbar.cs:56-66`, `UIDebugLoadoutsList.cs:78`), and the
+    /// state paints no full-screen backdrop (`UIDebugLoadoutsList.cs:14-146`,
+    /// `IngameFancyUI.cs:190-230`; F541 c2471 twin).
+    #[test]
+    fn c2477_c2478_the_draw_uses_the_blue_sheets_trim_and_no_backdrop() {
+        fn slice<'a>(src: &'a str, from: &str, to: &str) -> &'a str {
+            let start = src.find(from).unwrap_or_else(|| panic!("missing {from}"));
+            let rest = &src[start..];
+            let end = rest.find(to).unwrap_or_else(|| panic!("missing {to}"));
+            &rest[..end]
+        }
+        let src = include_str!("debug_loadouts.rs");
+        let screen = slice(src, "pub fn draw_screen(", "fn draw_search_bar(");
+        assert!(!screen.contains("BACKDROP"), "no full-screen dim in the C#");
+        assert!(
+            !screen.contains("white_uv()"),
+            "the removed backdrop was the only white_uv() use"
+        );
+        assert!(
+            screen.contains("lookups.ui_scrollbar_blue"),
+            "new UIScrollbar() is the Blue theme (UIScrollbar.cs:56-66)"
+        );
+        assert!(
+            !screen.contains("draw_scrollbar_handle_alpha"),
+            "the Cyan-hardcoded helper must not draw this bar"
+        );
+        assert!(
+            !screen.contains("if content > list[3]"),
+            "AutoHide is false: the bar draws even when the list fits"
+        );
+        let search = slice(src, "fn draw_search_bar(", "fn draw_title(");
+        assert!(
+            search.contains("lookups.ui_search_icon_blue"),
+            "Blue Button_Search sheet (UIWrappedSearchBar.cs:98)"
+        );
+        assert!(
+            search.contains("lookups.ui_search_border"),
+            "Button_Search_Border hover overlay (:108)"
+        );
+        assert!(
+            !search.contains("lookups.ui_search_icon {"),
+            "the Red Button_Search_2 sheet (:101) must be gone"
+        );
+        assert!(
+            search.contains("trim_search_display"),
+            "TrimDisplayIfOverElementDimensions(0) (UISearchBar.cs:83,91-114)"
+        );
+        assert!(
+            search.contains("search_text_pos("),
+            "UITextPanel.TextDrawPosition origin (UITextPanel.cs:92-109)"
+        );
+        assert!(!search.contains("box_rect[0] + 4.0"));
     }
 }
