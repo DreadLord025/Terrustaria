@@ -1,33 +1,47 @@
-//! S1-C-7 wave B — `Player.Hurt`'s retaliate block (`Player.cs:38401-38517`):
+//! S1-C-7 wave B — `Player.Hurt`'s retaliate block (`Player.cs:38769-38896`):
 //! the brain of confusion's confusion aura + dart, the star cloak's falling
 //! stars and the honeycomb's bee swarm. `hurt_inner` has no NPC list /
 //! projectile pool / world, so an accepted hit queues the final post-floor
 //! damage (`pending_retaliate`) and the `world_sim` seams drain it here on
 //! the hit lane's RNG stream — the C# rolls `Main.rand` inline inside `Hurt`,
 //! which runs under the hitting stage's `SwapRandom` (contact:
-//! `UpdateNPCs`, `Main.cs:17767`; hostile shots: `UpdateProjectiles`,
-//! `Main.cs:17775`; hazards/fall: `UpdatePlayers`, `Main.cs:17754`).
+//! `UpdateNPCs`, `Main.cs:18047`; hostile shots: `UpdateProjectiles`,
+//! `Main.cs:18055`; hazards/fall: `UpdatePlayers`, `Main.cs:18034`).
 //!
 //! The C# gate is `(whoAmI == Main.myPlayer && ImmunityCooldownID.Sets.
-//! Retaliate[cooldownCounter]) & flag` (`:38401`) — `flag` is the PRE-hit
-//! per-counter state (`:38208`). `hurt_inner` queues only when the flag
+//! Retaliate[cooldownCounter]) & flag` (`:38769`) — `flag` is the PRE-hit
+//! per-counter state (`:38560`). `hurt_inner` queues only when the flag
 //! held AND the counter is a Retaliate member (M4-HAZARD-1: the membership
 //! reads `id_tables::immunity_retaliate(cooldown_counter)` — the S1-C-7
 //! wave B `retaliate_lane` bool is retired): the contact/projectile/
 //! fall/petrify lanes ride General or BossNoCheese (members,
-//! `ImmunityCooldownID.cs:49`), the lava (`Lava`), tile-contact
+//! `ImmunityCooldownID.cs:29`), the lava (`Lava`), tile-contact
 //! (`TileContactDamage`) and bug-net (`WrongBugNet`) lanes are not —
 //! vanilla lava/spike hits never retaliate. A cooldown-active
-//! PaladinsShield hit (the `:38210` exemption) reaches the tail with flag
+//! PaladinsShield hit (the `:38562` `ImmuneTimerOnlyLimitsEffects`
+//! exemption, `ImmunityCooldownID.cs:35`) reaches the tail with flag
 //! false and queues nothing.
 //!
 //! Deviations (ANALYSIS "The hurt modifiers (S1-C-7 wave B)"): the retaliate
 //! block's `Main.rand` draws drain at the hitting pass's tail rather than
 //! mid-pass (the S1-E-21c batch convention); the master ×3/×2 damage arms read
-//! the `buffs.master_mode` mirror (`Main.masterMode`, `Main.cs:2698` — the same
+//! the `buffs.master_mode` mirror (`Main.masterMode`, `Main.cs:2897` — the same
 //! mirror the callers read for `Main.expertMode`); the
 //! `GetProjectileSource_Accessory` entity sources have no port model (the Item
-//! references fold to armed bools).
+//! references fold to armed bools). Three more LOW deviations ride the same
+//! deferred-drain seam:
+//! - the brain aura's NPC distance (`Player.cs:38783`) reads the NPC centers
+//!   at drain time, after the `UpdateNPCs` pass has advanced them, instead of
+//!   the hit-moment centers (the pending request would need to carry the
+//!   centers — `player.rs`/`npcs.rs`, cross-file);
+//! - `p.buffs.master_mode` is stamped per-NPC tick (`npc.rs:8075-8076`) but
+//!   `world_sim/player.rs::update_player` still stamps `expert_mode` only, so
+//!   a hit drained before any NPC tick (zero-NPC world / fall lane) can see
+//!   the stale mirror (cross-file `player.rs`);
+//! - the hit-dust and football drains read the live player box/center at the
+//!   drain instead of the hit-moment `position`/box (`Player.cs:38915` /
+//!   `:38613`; the pending requests would need to carry `x/y/width/height` —
+//!   `player.rs`, cross-file).
 
 use tr_core::loot::DropRng;
 
@@ -39,12 +53,12 @@ use crate::projectile::ProjectilePool;
 /// C# rolls the retaliate block inline inside `Hurt`, so the dart's
 /// `velocity * 0.3`, the brain's distance, the stars' aim and the bees' spawn
 /// all read the player's position/velocity AT THE HIT — BEFORE `Hurt`'s own
-/// knockback (`Player.cs:38519-38524`) overwrites the velocity. The port
+/// knockback (`Player.cs:38898-38903`) overwrites the velocity. The port
 /// drains at the pass tail, so the snapshot freezes those reads at queue
 /// time; only the flags and the Honey buff read the live player.
 #[derive(Clone, Copy, Debug)]
 pub struct RetaliateRequest {
-    /// The final post-floor `num2` (`Player.cs:38378-38383`).
+    /// The final post-floor `num2` (`Player.cs:38733-38736`).
     pub damage: i32,
     /// `base.position` at the hit (the stars/bees spawn top-left).
     pub x: f32,
@@ -56,12 +70,12 @@ pub struct RetaliateRequest {
     pub vy: f32,
 }
 
-/// `Player.beeType` (`Player.cs:12417-12426`): the strong-bee coin flip —
+/// `Player.beeType` (`Player.cs:12493-12502`): the strong-bee coin flip —
 /// `strongBees && Main.rand.Next(2) == 0` arms `makeStrongBee` and picks the
 /// giant bee 566, else the bee 181. The C# `makeStrongBee` field's only
 /// readers are `beeDamage`/`beeKB` in the same spawn expression, so the port
 /// returns the (kind, strong) pair instead of carrying the scratch bool.
-/// Shared with the Bee Gun's shoot arm (`Player.cs:48328`, S1-P-i20).
+/// Shared with the Bee Gun's shoot arm (`Player.cs:48892`, S1-P-i20).
 pub(crate) fn bee_type(p: &Player, rng: &mut dyn DropRng) -> (u16, bool) {
     if p.strong_bees && rng.next_range(0, 2) == 0 {
         return (566, true);
@@ -69,7 +83,7 @@ pub(crate) fn bee_type(p: &Player, rng: &mut dyn DropRng) -> (u16, bool) {
     (181, false)
 }
 
-/// `Player.beeDamage` (`Player.cs:12428-12435`): the strong bee adds
+/// `Player.beeDamage` (`Player.cs:12504-12511`): the strong bee adds
 /// `Next(1, 4)`, the plain bee `Next(2)`.
 pub(crate) fn bee_damage(strong: bool, dmg: i32, rng: &mut dyn DropRng) -> i32 {
     if strong {
@@ -79,7 +93,7 @@ pub(crate) fn bee_damage(strong: bool, dmg: i32, rng: &mut dyn DropRng) -> i32 {
     }
 }
 
-/// `Player.beeKB` (`Player.cs:12437-12444`): the strong bee's knockback is
+/// `Player.beeKB` (`Player.cs:12513-12520`): the strong bee's knockback is
 /// `0.5 + KB * 1.1`, the plain bee keeps `KB`.
 pub(crate) fn bee_kb(strong: bool, kb: f32) -> f32 {
     if strong { 0.5 + kb * 1.1 } else { kb }
@@ -87,7 +101,7 @@ pub(crate) fn bee_kb(strong: bool, kb: f32) -> f32 {
 
 /// The drain: one accepted hurt's retaliate block, in the C#'s exact order
 /// (brain → star cloak → honeycomb) and RNG draw order. `req` is the hit-moment
-/// snapshot (damage = the final post-floor `num2`, `Player.cs:38378-38383`);
+/// snapshot (damage = the final post-floor `num2`, `Player.cs:38733-38736`);
 /// `owner` is the local player id (`Main.myPlayer`); `expert` mirrors
 /// `Main.expertMode` (the port's `buffs.expert_mode`); the master ×3/×2 arms
 /// read `p.buffs.master_mode` (`Main.masterMode`) and win the C#'s else-if
@@ -102,12 +116,12 @@ pub fn drain_retaliate(
     rng: &mut dyn DropRng,
 ) {
     let damage = req.damage;
-    // The brain of confusion (`Player.cs:38403-38431`).
+    // The brain of confusion (`Player.cs:38771-38805`).
     if p.brain_of_confusion {
         for n in npcs.iter_mut() {
             // `Main.npc[n].active && !Main.npc[n].friendly && Main.rand.
-            // Next(500) < 300 + (int)num2 * 2` (`:38407`) — the port's live
-            // list stands in for `active` (the `hp > 0` scan convention).
+            // Next(500) < 300 + (int)num2 * 2` (`:38775-38781`) — the port's
+            // live list stands in for `active` (the `hp > 0` scan convention).
             // The `&&` draws only for live hostile NPCs.
             if n.hp <= 0 || n.friendly {
                 continue;
@@ -115,12 +129,17 @@ pub fn drain_retaliate(
             if rng.next_range(0, 500) >= 300 + damage * 2 {
                 continue;
             }
-            // `num8 = (npc.Center - Center).Length()` (`:38409`).
+            // `num12 = (Main.npc[n].Center - Center).Length()` (`:38783`).
+            // Deviation (documented, c0654): the C# reads the NPC center
+            // inline inside `Hurt`, mid-`UpdateNPCs`; the port drains at the
+            // pass tail, so this reads the post-tick centers. A hit-time
+            // snapshot needs the pending request to carry the centers
+            // (`player.rs`/`npcs.rs`, cross-file).
             let (ncx, ncy) = n.center();
             let (pcx, pcy) = req.center;
             let dist = ((ncx - pcx).powi(2) + (ncy - pcy).powi(2)).sqrt();
-            // `num9 = Next(200 + num2/2, 301 + num2*2)` (`:38410`), then the
-            // three compression steps in order (`:38411-38422`): >500 ×0.75
+            // `num13 = Next(200 + num2/2, 301 + num2*2)` (`:38784`), then the
+            // three compression steps in order (`:38785-38796`): >500 ×0.75
             // of the excess, >700 ×0.5, >900 ×0.25 — each reads the value
             // the previous step produced.
             let mut radius = rng.next_range(200 + damage / 2, 301 + damage * 2) as f32;
@@ -134,15 +153,15 @@ pub fn drain_retaliate(
                 radius = 900.0 + (radius - 900.0) * 0.25;
             }
             if dist < radius {
-                // `AddBuff(31, Next(90 + num2/3, 300 + num2/2))`
-                // (`:38425-38426`) — Confused.
+                // `AddBuff(31, (int)num14)` with `Next(90 + (int)num2 / 3,
+                // 300 + (int)num2 / 2)` (`:38799-38800`) — Confused.
                 let time = rng.next_range(90 + damage / 3, 300 + damage / 2);
                 n.buffs.add_buff(31, time);
             }
         }
-        // The dart 565 (`:38430`): `Center.X + Next(-40, 40)`, `Center.Y -
+        // The dart 565 (`:38804`): `Center.X + Next(-40, 40)`, `Center.Y -
         // Next(20, 60)`, `velocity * 0.3`, damage 0, kb 0 — all the hit-moment
-        // reads (the block precedes `Hurt`'s own knockback `:38519`).
+        // reads (the block precedes `Hurt`'s own knockback `:38898`).
         let (cx, cy) = req.center;
         let x = cx + rng.next_range(-40, 40) as f32;
         let y = cy - rng.next_range(20, 60) as f32;
@@ -169,9 +188,9 @@ pub fn drain_retaliate(
             pool.slots_mut()[slot].friendly = false;
         }
     }
-    // The star cloak (`Player.cs:38432-38481`).
+    // The star cloak (`Player.cs:38806-38858`).
     if p.star_cloak {
-        // `:38434-38456`: 3 stars, type 726 default; the override checks
+        // `:38808-38830`: 3 stars, type 726 default; the override checks
         // run in order starVeil 725 → beeCloak 724 → manaCloak 723 →
         // snakeCloak 1133, LAST wins.
         let mut kind: u16 = 726;
@@ -195,26 +214,28 @@ pub fn drain_retaliate(
             damage_out *= 2;
         }
         for _ in 0..3 {
-            // `:38471-38472`: `position.X + Next(-400, 400)`, `position.Y -
+            // `:38845-38846`: `position.X + Next(-400, 400)`, `position.Y -
             // Next(500, 800)` — the TOP-LEFT position, not the center.
             let x = req.x + rng.next_range(-400, 400) as f32;
             let y = req.y - rng.next_range(500, 800) as f32;
-            // `:38474-38477`: aim at the player's center (`position + width/
-            // 2`, `position + height/2` — the live hitbox, mount growth
-            // included), the x aim jittered by `Next(-100, 101)`, speed
-            // `23 / len`.
-            let (pcx, pcy) = req.center;
-            let mut dx = pcx - x;
-            let dy = pcy - y;
+            // `:38848-38850`: aim at `position + (width / 2, height / 2)` —
+            // the C# INTEGER halves `(float)(width / 2)`, `(float)(height / 2)`
+            // (c0656: a height-67 mount aims 33, not 33.5), the x aim jittered
+            // by `Next(-100, 101)`, speed `23 / len` (`:38851-38852`).
+            // Width/height are the hitbox (not integrated), so live == hit-time.
+            let aim_x = req.x + (p.width as i32 / 2) as f32;
+            let aim_y = req.y + (p.height as i32 / 2) as f32;
+            let mut dx = aim_x - x;
+            let dy = aim_y - y;
             dx += rng.next_range(-100, 101) as f32;
             let scale = 23.0 / (dx * dx + dy * dy).sqrt();
-            // `:38478`: `NewProjectile(.., type, num12, 5f, whoAmI, 0f,
+            // `:38855`: `NewProjectile(.., type, num16, 5f, whoAmI, 0f,
             // position.Y)` — kb 5, ai1 = the player's position.Y. W4-f48:
             // the five kinds now carry `proj_data` rows (`Projectile.cs:
-            // 7646-7658` — the 24x24 box, penetrate 2, alpha 50, the local
+            // 7690-7702` — the 24x24 box, penetrate 2, alpha 50, the local
             // immunity 10), so the spawn routes through the data seam (the
             // C# `NewProjectile` runs `SetDefaults`); `armorPenetration =
-            // 25` (`:7657`) rides the typed setter (the gun_launch
+            // 25` (`:7701`) rides the typed setter (the gun_launch
             // precedent — no `ProjData` field).
             if let Some(slot) = pool.spawn_with_data_ai_owned(
                 kind,
@@ -232,9 +253,9 @@ pub fn drain_retaliate(
             }
         }
     }
-    // The honeycomb (`Player.cs:38482-38516`).
+    // The honeycomb (`Player.cs:38859-38895`).
     if p.honey_comb {
-        // `:38484-38496`: 1 bee, +1 per `Next(3) == 0` (two rolls), a third
+        // `:38861-38873`: 1 bee, +1 per `Next(3) == 0` (two rolls), a third
         // roll only while `strongBees` (the `&&` draws nothing otherwise).
         let mut count = 1;
         if rng.next_range(0, 3) == 0 {
@@ -247,7 +268,8 @@ pub fn drain_retaliate(
             count += 1;
         }
         // `Player.cs:38879-38886`: base 13 (18 with strongBees), ×2 master /
-        // ×1.5 expert, truncated to int at the `beeDamage((int)num18)` call.
+        // ×1.5 expert, truncated to int at the `beeDamage((int)num22)` call
+        // (`:38892`).
         let mut base = if p.strong_bees { 18.0 } else { 13.0 };
         if p.buffs.master_mode {
             base *= 2.0;
@@ -256,10 +278,10 @@ pub fn drain_retaliate(
         }
         let base = base as i32;
         for _ in 0..count {
-            // `:38513`: the named arguments evaluate left-to-right in the
+            // `:38892`: the named arguments evaluate left-to-right in the
             // written order — SpeedX, SpeedY, then Type (`beeType()`),
-            // Damage (`beeDamage`), KnockBack (`beeKB(0f)`). The velocity
-            // rolls precede the bee-type coin flip.
+            // Damage (`beeDamage((int)num22)`), KnockBack (`beeKB(0f)`). The
+            // velocity rolls precede the bee-type coin flip.
             let vx = rng.next_range(-35, 36) as f32 * 0.02;
             let vy = rng.next_range(-35, 36) as f32 * 0.02;
             let (kind, strong) = bee_type(p, rng);
@@ -268,9 +290,9 @@ pub fn drain_retaliate(
             // `Projectile.NewProjectile` runs `SetDefaults`, so the bee/giant
             // bee rows (8x8 / 16x16, penetrate 3 / 4, extraUpdates 3,
             // timeLeft 600 / 660, the 181 group-static pair) apply
-            // (`Projectile.cs:2673-2685`, `:6172-6184`). The raw `spawn`
-            // skipped them; the data helper is the same one the Bee Gun and
-            // Bee Arrow swarm use.
+            // (`Projectile.cs:2707-2719` (181), `:6212-6224` (566)). The raw
+            // `spawn` skipped them; the data helper is the same one the Bee
+            // Gun and Bee Arrow swarm use.
             pool.spawn_with_data_ai_owned(
                 kind,
                 owner,
@@ -284,12 +306,12 @@ pub fn drain_retaliate(
                 0.0,
             );
         }
-        // `:38515`: `AddBuff(48, 300)` — Honey.
+        // `:38894`: `AddBuff(48, 300)` — Honey.
         p.buffs.add_buff(48, 300);
     }
 }
 
-/// S1-C-7 wave B: the dismount-on-hit drain (`Player.cs:38396-38400`) —
+/// S1-C-7 wave B: the dismount-on-hit drain (`Player.cs:38764-38768`) —
 /// `hurt_inner` queued the request when the source projectile was a
 /// DismountsPlayersOnHit member and a mount was active; the caller owns
 /// `&World` for `Mount.TryDismount` (`player.rs::try_dismount`).
@@ -299,15 +321,21 @@ pub fn drain_dismount(p: &mut Player, world: &tr_core::world::World) {
     }
 }
 
-/// W4-f50 — the hit-dust loop drain (`Player.cs:38527-38553`): the surviving
+/// W4-f50 — the hit-dust loop drain (`Player.cs:38906-38932`): the surviving
 /// hit queued `(hitDirection, num2)`; the caller owns the dust pool + the
 /// hit lane's stream. `num2 / statLifeMax2 * 100` particles burst from the
 /// player's box, keyed to the armor set (stoned 1 / frost 135 / bone 26 /
 /// default 5 — deviation 4 wires the frost/bone texture-id keys). Each
-/// particle's velocity is `2 * hitDirection + hitDirection * num22 *
-/// NextFloat()` on X, `-2` on Y (the C# `num21 + hitDirection * num22 *
-/// NextFloat()`, `num22` stays 0). The `shader` post-arms are the dye
-/// layer's (unported).
+/// particle's velocity is `2 * hitDirection + hitDirection * num26 *
+/// NextFloat()` on X, `-2` on Y (the C# `num25 + (float)hitDirection * num26
+/// * Main.rand.NextFloat()`, `num26` stays 0). The `shader` post-arms are the
+/// dye layer's (unported).
+///
+/// Deviation (documented, c0657): the C# reads `position`/`width`/`height`
+/// inline inside `Hurt` (`:38915`), BEFORE the `UpdatePlayers` lane
+/// integrates gravity; the port drains at the pass tail and reads the live
+/// `p.x/p.y/p.width/p.height` (`:355-357`). Carrying the hit-moment box in
+/// `pending_hurt_dust` is a cross-file `player.rs` change.
 pub fn drain_hurt_dust(
     p: &mut Player,
     dust: &mut tr_core::particles::DustPool,
@@ -318,17 +346,18 @@ pub fn drain_hurt_dust(
     let Some((hit_dir, num2)) = p.take_hurt_dust() else {
         return;
     };
-    // `:38529`: `num20 = num2 / statLifeMax2 * 100.0` — the loop bound.
+    // `:38908`: `num24 = num2 / (double)statLifeMax2 * 100.0` — the loop bound.
     // F2-5: the numerator is the C# `double num2` and the denominator is
     // the EFFECTIVE max (`statLifeMax2`), not the base `max_hp`. The
     // `max(1)` is a defensive floor the C# cannot reach: `ResetEffects`
-    // pins `statLifeMax2 >= 100` before any `Hurt` (`Player.cs:18321`);
-    // it only keeps an uninitialised test player from dividing by zero.
+    // resets `statLifeMax2 = statLifeMax` (`Player.cs:18489`; the base
+    // `statLifeMax = 100`, `:1908`) before any `Hurt`; it only keeps an
+    // uninitialised test player from dividing by zero.
     let count = num2 / p.stat_life_max2.max(1) as f64 * 100.0;
-    // The armor-set key (`:38534-38551`): stoned 1, frost 135, bone 26,
+    // The armor-set key (`:38913-38929`): stoned 1, frost 135, bone 26,
     // default 5. W4-f50 deviation 4: the `frost_armor`/`bone_armor` flags
     // now derive from the `ApplyArmorSoundAndDustChanges` texture-id scan
-    // (`:38167-38186`) at the `UpdateArmorSets` seam; the stoned buff (156)
+    // (`:38519-38538`) at the `UpdateArmorSets` seam; the stoned buff (156)
     // takes priority, then frost, then bone, then the default.
     let stoned = p.buffs.find_buff_index(156).is_some();
     let dust_type = if stoned {
@@ -341,9 +370,10 @@ pub fn drain_hurt_dust(
         5
     };
     let num21 = 2.0 * hit_dir as f32;
-    // `:38531`: `num22 = 0f` — NEVER incremented in the loop, so the X
-    // velocity is just `num21`; the `NextFloat` draw is still consumed each
-    // iteration (the C# `num21 + hitDirection * num22 * NextFloat()`).
+    // `:38910`: `float num26 = 0f;` — NEVER incremented in the loop, so the
+    // X velocity is just `num25`; the `NextFloat` draw is still consumed
+    // each iteration (the C# `num25 + (float)hitDirection * num26 *
+    // Main.rand.NextFloat()` at `:38915`/`:38919`/`:38924`/`:38929`).
     let num22 = 0.0f32;
     let mut num23 = 0.0f64;
     while num23 < count {
@@ -367,13 +397,22 @@ pub fn drain_hurt_dust(
     }
 }
 
-/// W4-f50 — the football hurt drain (`Player.cs:38255-38269`): the accepted
+/// W4-f50 — the football hurt drain (`Player.cs:38604-38622`): the accepted
 /// hit queued the hit direction; the caller owns the projectile pool + the
-/// inventory. The drain scans the 58 inventory slots for the Football (4743)
-/// and spawns the 861 return at the player's center with `(-hitDirection *
-/// 4, -6)`, damage 0, ai1 = 1, ai2 = stack, then clears the slot (the mouse
-/// slot 58 clears `app.mouse_item`). The `NewProjectile` ai2 argument rides
+/// inventory. The drain scans the 59 inventory slots (`i = 0..58`, `:38609`)
+/// for the Football (4743) and spawns the 861 return at the player's center
+/// with `(-hitDirection * 4, -6)`, damage 0, ai1 = 1, ai2 = stack, then
+/// clears the slot (the C# mouse slot 58 clears `app.mouse_item`; the port's
+/// 50-slot inventory + mouse slot). The 861 top-left is `Center - (5, 5)`:
+/// `NewProjectile` subtracts `width * 0.5f` / `height * 0.5f`
+/// (`Projectile.cs:10943-10944`) after `SetDefaults` 861 sets 10x10
+/// (`Projectile.cs:8317-8324`, c0658). The `NewProjectile` ai2 argument rides
 /// the `set_ai2` setter (the `set_ai1` convention).
+///
+/// Deviation (documented, c0657): the C# reads `Center` inline inside `Hurt`
+/// (`:38613`); the port drains at the pass tail, so `p.center()` is the live
+/// post-integration center. Snapshotting it with the hit direction is a
+/// cross-file `player.rs` change.
 pub fn drain_football(
     p: &mut Player,
     pool: &mut ProjectilePool,
@@ -385,7 +424,11 @@ pub fn drain_football(
         return;
     };
     let (cx, cy) = p.center();
-    // The C# scans `inventory[0..59]` (`:38257`); the port's inventory is the
+    // `Center - (5, 5)`: the C# `NewProjectile(.., Center, .., 861, ..)`
+    // subtracts the 861 half-box after `SetDefaults` (`Projectile.cs:10943-
+    // 10944`, box 10x10 at `:8317-8324`); the raw `spawn` writes `pos` as-is.
+    let spawn_pos = glam::Vec2::new(cx - 5.0, cy - 5.0);
+    // The C# scans `inventory[0..59]` (`:38609`); the port's inventory is the
     // 50-slot array + the mouse slot. Every matching slot spawns + clears.
     for slot in inventory.iter_mut() {
         if slot.count > 0 && slot.kind == 4743 {
@@ -393,7 +436,7 @@ pub fn drain_football(
             if let Some(idx) = pool.spawn(
                 861,
                 owner,
-                glam::Vec2::new(cx, cy),
+                spawn_pos,
                 glam::Vec2::new(-hit_dir as f32 * 4.0, -6.0),
                 0,
                 0.0,
@@ -419,7 +462,7 @@ pub fn drain_football(
         if let Some(idx) = pool.spawn(
             861,
             owner,
-            glam::Vec2::new(cx, cy),
+            spawn_pos,
             glam::Vec2::new(-hit_dir as f32 * 4.0, -6.0),
             0,
             0.0,
@@ -438,7 +481,7 @@ pub fn drain_football(
     }
 }
 
-/// W4-f50 — the golf-club hurt drain (`Player.cs:38271-38280`): the accepted
+/// W4-f50 — the golf-club hurt drain (`Player.cs:38623-38632`): the accepted
 /// hit queued the flag; the caller owns the projectile pool + the held item
 /// kind. When the held item is a jousting lance (4788/4789/4790), every
 /// owned 877/878/879 projectile deactivates.
@@ -530,7 +573,7 @@ mod tests {
 
     #[test]
     fn s1_c_7b_the_brain_confuses_in_range_and_spawns_the_dart() {
-        // `Player.cs:38403-38431`: the per-NPC `Next(500)` gate, the radius
+        // `Player.cs:38771-38805`: the per-NPC `Next(500)` gate, the radius
         // `Next(200 + num2/2, 301 + num2*2)`, the buff-time
         // `Next(90 + num2/3, 300 + num2/2)`, then the dart's two position
         // rolls. num2 = 10: gate `< 320`, radius `Next(205, 321)`, time
@@ -565,7 +608,7 @@ mod tests {
     fn s1_c_7b_the_brain_gate_and_range_skip_the_buff_but_not_the_dart() {
         // The `Next(500)` gate fails → no radius draw; a second NPC passes
         // the gate but sits outside the radius → no time draw. The dart
-        // spawns regardless (`:38430` is outside the NPC loop).
+        // spawns regardless (`:38804` is outside the NPC loop).
         let mut p = player();
         p.brain_of_confusion = true;
         let (pcx, pcy) = p.center();
@@ -624,7 +667,7 @@ mod tests {
 
     #[test]
     fn s1_c_7b_the_star_cloak_spawns_three_stars_with_the_c_aim() {
-        // `Player.cs:38469-38479`: per star x-roll, y-roll, aim jitter;
+        // `Player.cs:38843-38855`: per star x-roll, y-roll, aim jitter;
         // speed 23/len; kb 5; ai1 = position.Y; damage 75 classic.
         let mut p = player();
         p.star_cloak = true;
@@ -650,9 +693,9 @@ mod tests {
         assert_eq!(s0.damage, 75);
         assert_eq!(s0.knock_back, 5.0);
         assert_eq!(s0.pos, Vec2::new(p.x, p.y - 500.0));
-        // W4-f48: the data-carrying spawn (`Projectile.cs:7646-7658`) —
+        // W4-f48: the data-carrying spawn (`Projectile.cs:7690-7702`) —
         // the 24x24 box, penetrate 2, alpha 50, tileCollide off, the local
-        // immunity 10 and the arpen-25 setter (`:7657`).
+        // immunity 10 and the arpen-25 setter (`:7701`).
         assert_eq!((s0.w, s0.h), (24.0, 24.0));
         assert_eq!(s0.penetrate, 2);
         assert_eq!(s0.alpha, 50);
@@ -673,9 +716,40 @@ mod tests {
         assert_eq!(pool.slots()[2].pos, Vec2::new(p.x - 200.0, p.y - 700.0));
     }
 
+    /// c0656 — `Player.cs:38848-38849`: the star aim is
+    /// `position.X + (float)(width / 2)`, `position.Y + (float)(height / 2)` —
+    /// the C# INTEGER halves, not `Center`'s float `width * 0.5f`
+    /// (`Entity.cs:50-55`). A height-67 mount (42 + boost) aims at 33, not
+    /// 33.5.
+    #[test]
+    fn c0656_the_star_cloak_aim_uses_integer_half_extents() {
+        let mut p = player();
+        p.star_cloak = true;
+        p.width = 20.0;
+        p.height = 67.0;
+        let mut pool = ProjectilePool::new();
+        let mut npcs: [Npc; 0] = [];
+        // star 0: x +0, y -500, jitter 0 (same rolls for stars 1 and 2).
+        let mut rng = ScriptRng::with_rolls(&[0, 500, 0, 0, 500, 0, 0, 500, 0]);
+        let r = req(&p, 10);
+        drain_retaliate(&mut p, &mut pool, &mut npcs, r, 0, false, &mut rng);
+        let s0 = &pool.slots()[0];
+        // aim = (req.x + (int)(20 / 2), req.y + (int)(67 / 2)) =
+        // (p.x + 10, p.y + 33); star top-left = (p.x, p.y - 500).
+        let dx = 10.0f32;
+        let dy = 533.0f32;
+        let scale = 23.0 / (dx * dx + dy * dy).sqrt();
+        assert!((s0.vel.x - dx * scale).abs() < 1e-4);
+        assert!((s0.vel.y - dy * scale).abs() < 1e-4, "y half is 33 (int), not 33.5");
+        // The float-center aim (dy = 533.5) shortens the normalised x
+        // component (10 * 23 / 533.59 vs 10 * 23 / 533.09) by ~4e-4.
+        let float_scale = 23.0 / (10.0f32 * 10.0 + 533.5 * 533.5).sqrt();
+        assert!((s0.vel.x - 10.0 * float_scale).abs() > 1e-4);
+    }
+
     #[test]
     fn s1_c_7b_the_star_type_overrides_resolve_last_wins() {
-        // `Player.cs:38437-38456`: starVeil 725 → beeCloak 724 → manaCloak
+        // `Player.cs:38811-38830`: starVeil 725 → beeCloak 724 → manaCloak
         // 723 → snakeCloak 1133, each check overwrites the previous.
         for (flags, expect) in [
             ((true, false, false, false), 725u16),
@@ -736,7 +810,7 @@ mod tests {
 
     #[test]
     fn s1_c_7b_the_honeycomb_bee_count_rolls_and_buff() {
-        // `Player.cs:38484-38515`: two `Next(3)` rolls (no strongBees third
+        // `Player.cs:38861-38894`: two `Next(3)` rolls (no strongBees third
         // draw), per bee vx/vy then beeType (no draw without strongBees)
         // then beeDamage `Next(2)`; the Honey buff 48 (300) after the loop.
         let mut p = player();
@@ -775,7 +849,7 @@ mod tests {
 
     #[test]
     fn s1_c_7b_strong_bees_add_the_third_roll_the_flip_and_the_damage() {
-        // `Player.cs:38493-38496` (third count roll), `:12417-12444`
+        // `Player.cs:38870-38873` (third count roll), `:12493-12520`
         // (beeType flip → 566, beeDamage Next(1,4), beeKB 0.5), base 18.
         let mut p = player();
         p.honey_comb = true;
@@ -808,7 +882,7 @@ mod tests {
 
     #[test]
     fn s1_c_7b_the_honeycomb_base_scales_in_expert() {
-        // `Player.cs:38497-38509`: 13 × 1.5 = 19.5 → (int) 19; strong 18 ×
+        // `Player.cs:38874-38886`: 13 × 1.5 = 19.5 → (int) 19; strong 18 ×
         // 1.5 = 27.
         let mut p = player();
         p.honey_comb = true;
@@ -831,7 +905,7 @@ mod tests {
 
     #[test]
     fn s1_c_7b_the_three_sources_run_in_the_c_order() {
-        // brain → star cloak → honeycomb (`:38403/:38432/:38482`).
+        // brain → star cloak → honeycomb (`:38771/:38806/:38859`).
         let mut p = player();
         p.brain_of_confusion = true;
         p.star_cloak = true;
@@ -850,13 +924,13 @@ mod tests {
 
     #[test]
     fn s1_c_7b_the_dismount_request_drains_through_try_dismount() {
-        // `Player.cs:38396-38400`: the queued request dismounts the mount.
+        // `Player.cs:38764-38768`: the queued request dismounts the mount.
         let w = World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
         assert!(p.set_mount(2, false), "the slime mount equips");
         assert!(p.mount.is_active());
         // The request path: a DismountsPlayersOnHit source (877) through an
-        // accepted hurt queues it (`Player.cs:38396-38400`).
+        // accepted hurt queues it (`Player.cs:38764-38768`).
         assert!(p.hurt_with_source(
             10,
             p.x + 100.0,
@@ -875,19 +949,22 @@ mod tests {
 
     #[test]
     fn w4_f50_the_football_drain_spawns_the_return_and_clears_the_slot() {
-        // `Player.cs:38255-38269`: the Football (4743) spawns the 861 return
+        // `Player.cs:38604-38622`: the Football (4743) spawns the 861 return
         // at the player's center with `(-hitDirection * 4, -6)`, damage 0,
-        // ai1 = 1, ai2 = stack, then clears the slot.
+        // ai1 = 1, ai2 = stack, then clears the slot. c0658: `NewProjectile`
+        // subtracts the 861 half-box (10x10 → 5,5; `Projectile.cs:10943-
+        // 10944`), so the top-left is `Center - (5, 5)`.
         let w = World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
         p.has_football = true;
         p.hurt_cd = 0.0;
         p.immune = false;
         assert!(p.hurt(10, p.x + 100.0, &mut tr_core::UnifiedRandom::default(), true));
+        let (cx, cy) = p.center();
         let mut pool = ProjectilePool::new();
         let mut inv = [crate::item::EMPTY_SLOT; 50];
         inv[3] = crate::item::ItemSlot { kind: 4743, name: "Football", count: 5, prefix: 0 };
-        let mut mouse = crate::item::EMPTY_SLOT;
+        let mut mouse = crate::item::ItemSlot { kind: 4743, name: "Football", count: 2, prefix: 0 };
         drain_football(&mut p, &mut pool, &mut inv, &mut mouse, 0);
         let slot = pool.slots().iter().find(|s| s.active).expect("the 861 return");
         assert_eq!(slot.kind, 861);
@@ -898,13 +975,26 @@ mod tests {
         assert_eq!(slot.vel.y, -6.0);
         assert_eq!(slot.ai[1], 1.0);
         assert_eq!(slot.ai[2], 5.0, "ai2 = the stack");
+        // c0658: `NewProjectile` positions the 861 at `Center - (5, 5)`.
+        assert_eq!(slot.pos, Vec2::new(cx - 5.0, cy - 5.0));
         assert_eq!(inv[3].kind, 0, "the slot cleared");
+        // The mouse-item arm spawns the same return (stack 2) and clears.
+        let mslot = pool
+            .slots()
+            .iter()
+            .filter(|s| s.active)
+            .nth(1)
+            .expect("the mouse-arm 861 return");
+        assert_eq!(mslot.kind, 861);
+        assert_eq!(mslot.ai[2], 2.0);
+        assert_eq!(mslot.pos, Vec2::new(cx - 5.0, cy - 5.0));
+        assert_eq!(mouse.kind, 0, "the mouse slot cleared");
         assert!(p.take_football().is_none(), "the request is a one-shot");
     }
 
     #[test]
     fn w4_f50_the_golf_club_drain_kills_the_owned_lances() {
-        // `Player.cs:38271-38280`: the held jousting lance (4788/4789/4790)
+        // `Player.cs:38623-38632`: the held jousting lance (4788/4789/4790)
         // kills every owned 877/878/879 projectile.
         let w = World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
@@ -934,7 +1024,7 @@ mod tests {
 
     #[test]
     fn w4_f50_the_hit_dust_drain_spawns_the_burst() {
-        // `Player.cs:38527-38553`: `num2 / statLifeMax2 * 100` particles.
+        // `Player.cs:38906-38932`: `num2 / statLifeMax2 * 100` particles.
         // 10 damage / 100 max * 100 = 10 particles, default dust 5.
         let w = World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
@@ -960,7 +1050,7 @@ mod tests {
         assert!(p.take_hurt_dust().is_none(), "the request is a one-shot");
     }
 
-    /// F2-5 — `Player.cs:38529`: `num2 / statLifeMax2 * 100`. The burst
+    /// F2-5 — `Player.cs:38908`: `num2 / statLifeMax2 * 100`. The burst
     /// denominator is the EFFECTIVE max (`statLifeMax2`), not the base
     /// `statLifeMax` (`max_hp` in the port). With Lifeforce the effective
     /// max is 200 while the base stays 100, so 10 damage bursts 5, not 10.
@@ -990,7 +1080,7 @@ mod tests {
 
     #[test]
     fn w4_f50_the_hit_dust_keys_on_the_frost_and_bone_armor_sets() {
-        // `Player.cs:38534-38551`: stoned 1, frost 135, bone 26, default 5.
+        // `Player.cs:38913-38929`: stoned 1, frost 135, bone 26, default 5.
         // Deviation 4 wires the frost/bone texture-id keys.
         let w = World::new("t".into(), 64, 800);
         let ctx = tr_core::particles::SpawnCtx {
@@ -1026,7 +1116,7 @@ mod tests {
 
     #[test]
     fn w4_f50_the_armor_dust_scan_derives_the_necro_and_frost_sets() {
-        // `ApplyArmorSoundAndDustChanges` (`Player.cs:38167-38186`): the
+        // `ApplyArmorSoundAndDustChanges` (`Player.cs:38519-38538`): the
         // Necro set (head 7/75, body 7, legs 7) → boneArmor; the Frost set
         // (head 46, body 27, legs 26) → frostArmor. Deviation 4.
         let w = World::new("t".into(), 64, 800);
