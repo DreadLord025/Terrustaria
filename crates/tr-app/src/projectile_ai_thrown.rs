@@ -38,30 +38,44 @@
 //!   bone javelin's Daybroken (`:11335-11338`).
 //!
 //! Movement is the port's documented `HandleMovement` stand-in: the bees and
-//! the flying javelin ride the kill-on-tile default arm (`:19849-19853`, the
-//! `kill_step` shape); the molotov rides its own stop-and-prime arm; the stuck
-//! javelin has `tileCollide=false` so it integrates freely.
+//! the flying javelin ride the `kill_step` shape — the bee family
+//! (181/189/357/566) takes the bounce arm (`:18924-18939`: `penetrate--`,
+//! reverse the blocked axes from `lastVelocity`, integrate) while
+//! `penetrate > 0` and only falls to the kill-on-tile default arm
+//! (`:19869-19873`) once it is spent; the molotov rides its own
+//! stop-and-prime arm; the stuck javelin has `tileCollide=false` so it
+//! integrates freely.
 //!
 //! RNG by construction (ANALYSIS "The thrown consumables (S1-P-i28)"):
 //! - The flight arms (68/36/507) and the 113 census' 598/636 draw ZERO
 //!   `Main.rand` — their only rand riders are dust/sound (the molotov's
 //!   `alpha==0` dust `:30191-30220`, the bee's frame flutter rolls nothing),
 //!   skipped whole with their draws (the `ai_style2`/frostmoon precedent).
-//!   The W4-d12 F1 census round KEEPS the explicit dust-argument draws the
-//!   614/971/975/1024 arms make (the explosions-module census standard):
-//!   the card's frame roll + 6/12/6-dust fans, the 971 pulse jitter, the
-//!   975 pulse's rotation chains + clone gate + 10-unit latch ring.
+//!   The W4-d12 F1 census round KEEPS the explicit dust draws the
+//!   614/971/975/1024 arms make IN C# ORDER (c1989): every `Dust.NewDust*`
+//!   replays its six `Main.rand` internals (`Dust.cs:177-180,182,197`)
+//!   between the call-site argument `NextFloat`s — the card's frame roll +
+//!   tick-1 / stick-entry / return-latch fans, the 971 pulse jitter +
+//!   `NewDustPerfect`, the 975 pulse's `RotatedByRandom` / `NewDustPerfect`
+//!   / `CloneDust`→`NewDust` chain + clone gate + 10-dust latch ring. The
+//!   bodies ride the live `DustPool` once the dispatch passes it
+//!   (`target_sticker_step_dusted`); the legacy `target_sticker_step` entry
+//!   replays the draws only. The 1024 `Kill()` ring (`:76348-76354`) is
+//!   owned once by the death-dust lane's `1024` arm.
 //! - The on-hit debuffs KEEP their explicit rolls in C# order: the poisoned
 //!   knife's `Next(2)` (`:11630`), the molotov/fire's `Next(3,7)` (`:11508`).
 //!   The sticker debuffs (169/189/337/344/183) are unconditional (no roll).
-//! - The beenade death burst KEEPS its draws: the `Next(15,25)` bee count
-//!   (`:76457`) then, per bee, the velocity `Next(-35,36)` X-then-Y pair
-//!   (`:76460`), the `beeType()` coin flip, `beeDamage` and `beeKB` (the
-//!   `hurt_modifiers` order). The four gore type picks `Next(61,64)` +
-//!   `NewGore` kicks are the G3 draw-census (kept, bodies skipped).
-//! - The molotov death burst KEEPS its draws: per fire the X offset
-//!   `Next(20,50)` + `Next(-20,21)`, the Y offset `Next(30,50)` +
-//!   `Next(-20,5)`, then the fire-type `Next(3)` (`:73946-73948`), six fires.
+//! - The beenade death burst KEEPS its draws behind the `owner ==
+//!   Main.myPlayer` gate (`:78127-78136`): the `Next(15,25)` bee count
+//!   (`:78129`) then, per bee, the velocity `Next(-35,36)` X-then-Y pair
+//!   (`:78132-78133`), the `beeType()` coin flip, `beeDamage` and `beeKB`
+//!   (the `hurt_modifiers` order). The four gore type picks `Next(61,64)` +
+//!   `NewGore` kicks are the G3 draw-census (kept, bodies skipped, not
+//!   owner-gated).
+//! - The molotov death burst KEEPS its draws behind the `Main.myPlayer ==
+//!   owner` gate (`:75385-75393`): per fire the X offset `Next(20,50)` +
+//!   `Next(-20,21)`, the Y offset `Next(30,50)` + `Next(-20,5)`, then the
+//!   fire-type `Next(3)` (`:75389-75391`), six fires.
 //!
 //! CODE-ONLY MODE (S1-P-i28): the witness tests at the bottom are WRITTEN NOT
 //! RUN (no compiler invoked on this branch); verified by re-reading the cited
@@ -77,6 +91,7 @@
 
 use glam::Vec2;
 use tr_core::loot::DropRng;
+use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::World;
 
 use crate::npc::Npc;
@@ -117,7 +132,7 @@ pub(crate) fn javelin_friendly_step(p: &mut Projectile, world: &World) {
 }
 
 /// The kill-on-tile movement stand-in (`HandleMovement`'s default arm
-/// `Projectile.cs:19849-19853`, the `ai_style1_flight`/`kill_step` shape):
+/// `Projectile.cs:19869-19873`, the `ai_style1_flight`/`kill_step` shape):
 /// integrate one step, die on a solid tile. `tileCollide=false` slots
 /// integrate freely (the stuck javelin). S1-P-i57 swap point 4 — the 3
 /// callers (`javelin_friendly_step`, `bone_javelin_step`, `bee_step`) funnel
@@ -125,6 +140,18 @@ pub(crate) fn javelin_friendly_step(p: &mut Projectile, world: &World) {
 /// step swaps to `wet ? wetVelocity : velocity` (`:20441` via
 /// `projectile_wet::wet_velocity` — the `:17612-17655` drag while wet, the
 /// full velocity dry; the free branch stays un-scaled, the `:17476` gate).
+///
+/// c1992 — the bee family (181 Bee, 189, 357 Pulse Bolt, 566 Giant Bee)
+/// takes `HandleMovement`'s earlier arm (`Projectile.cs:18924-18939`):
+/// `else if ((type == 181 || type == 189 || type == 357 || type == 566) &&
+/// penetrate > 0) { if (type == 357) damage = (int)((double)damage * 0.9);
+/// penetrate--; if (velocity.X != lastVelocity.X) velocity.X = 0f -
+/// lastVelocity.X; if (velocity.Y != lastVelocity.Y) velocity.Y = 0f -
+/// lastVelocity.Y; }` BEFORE the final else kill (`:19869-19873`). The
+/// blocked axes (`TileCollision` zeroes them, so `velocity != lastVelocity`
+/// is the blocked-and-nonzero test) reverse from `lastVelocity` and
+/// `UpdatePosition` (`:20466`) integrates the bounced step; only a spent
+/// `penetrate <= 0` falls through to the kill.
 fn kill_step(p: &mut Projectile, world: &World) {
     if !p.tile_collide {
         p.pos += p.vel;
@@ -151,9 +178,37 @@ fn kill_step(p: &mut Projectile, world: &World) {
     let hit_x = crate::player::collides_rect(world, nx + ox, p.pos.y + oy, cw, ch);
     let hit_y = crate::player::collides_rect(world, p.pos.x + ox, ny + oy, cw, ch);
     if hit_x || hit_y {
-        p.kill_time_left = p.time_left;
-        p.active = false;
-        p.time_left = 0;
+        if matches!(p.kind, 181 | 189 | 357 | 566) && p.penetrate > 0 {
+            // `:18924-18939` — the bounce arm: `TileCollision` zeroed the
+            // blocked axes, so `velocity.X/Y != lastVelocity.X/Y` holds
+            // exactly for a blocked nonzero axis (`lastVelocity` is `p.vel`).
+            let last = p.vel;
+            let blocked_x = hit_x && last.x != 0.0;
+            let blocked_y = hit_y && last.y != 0.0;
+            if blocked_x || blocked_y {
+                if p.kind == 357 {
+                    // `:18926-18929` — `damage = (int)((double)damage * 0.9)`.
+                    p.damage = (p.damage as f64 * 0.9) as i32;
+                }
+                p.penetrate -= 1;
+                if blocked_x {
+                    p.vel.x = -last.x;
+                }
+                if blocked_y {
+                    p.vel.y = -last.y;
+                }
+            }
+            // `UpdatePosition` `:20466` (`position += velocity`; the bee
+            // kinds that reach here are dry — the water drown at `:27294-
+            // 27297` kills them first).
+            p.pos += p.vel;
+        } else {
+            // The final else arm `:19869-19873` (`position += velocity;
+            // Kill();` — the stand-in keeps the kill-only contract).
+            p.kill_time_left = p.time_left;
+            p.active = false;
+            p.time_left = 0;
+        }
     } else {
         p.pos += crate::projectile_wet::wet_velocity(p, world);
     }
@@ -295,6 +350,165 @@ fn nfd(rng: &mut dyn DropRng) -> f32 {
     rng.next_double() as f32 * 2.0 - 1.0
 }
 
+/// XNA `Color.Lerp(Color.White, new Color(140, 234, 180), t)` — the
+/// aiStyle-113 card dust tint (`Projectile.cs:41319`, `:41372`, `:41562`;
+/// `t = i / 10f`).
+fn sticker_dust_color(i: i32) -> Color {
+    let t = (i as f32 / 10.0).clamp(0.0, 1.0);
+    let l = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;
+    Color::new(l(255, 140), l(255, 234), l(255, 180), 255)
+}
+
+/// The aiStyle-113 dust sink (c1989). `AI_113_TargetSticker`'s six
+/// `Dust.NewDust*` sites each spend six `Dust.NewDust` internal `Main.rand`
+/// draws (`Dust.cs:177-180,182,197`) between the call-site argument
+/// `NextFloat`s (`Projectile.cs:41317-41318`, `:41370-41371`, `:41473-41474`,
+/// `:41492-41505`, `:41515-41522`, `:41560-41561`):
+/// - [`StickerDust::Pool`] spawns the bodies through the live pool (the
+///   `DustPool::new_dust*`/`clone_dust` internals own the six draws) via
+///   [`target_sticker_step_dusted`];
+/// - [`StickerDust::DrawsOnly`] replays the six draws on the caller's stream
+///   at the same positions (slot-0 / on-screen / no pressure draw, the
+///   common case) while keeping the dust bodies skipped — the legacy
+///   [`target_sticker_step`] entry, whose `projectile.rs:44098` dispatch
+///   caller is outside this job's file (wiring remainder in the report).
+enum StickerDust<'a> {
+    Pool {
+        dust: &'a mut DustPool,
+        ctx: &'a SpawnCtx,
+    },
+    DrawsOnly,
+}
+
+impl<'a> StickerDust<'a> {
+    /// `Dust.NewDust` (`Dust.cs:76-263`) default block's six draws at a free
+    /// slot (`:177-180` the position/velocity jitters, `:182` the frame row,
+    /// `:197` the scale): `Next(num2-4)`, `Next(num3-4)`, `Next(-20,21)`,
+    /// `Next(-20,21)`, `Next(3)`, `Next(-20,21)` with the `num2`/`num3`
+    /// min-5 clamp (`:160-169`).
+    fn replay_new_dust(rng: &mut dyn DropRng, width: i32, height: i32) {
+        let num2 = width.max(5);
+        let num3 = height.max(5);
+        let _ = rng.next_max(num2 - 4);
+        let _ = rng.next_max(num3 - 4);
+        let _ = rng.next_range(-20, 21);
+        let _ = rng.next_range(-20, 21);
+        let _ = rng.next_max(3);
+        let _ = rng.next_range(-20, 21);
+    }
+
+    /// `Dust.NewDustDirect` (`Dust.cs:66-74`). The caller evaluates the
+    /// `Scale` argument's `NextFloat` BEFORE this call (C# evaluates the
+    /// arguments before the callee, so `Projectile.cs:41317`'s `NextFloat`
+    /// precedes the six internals).
+    #[allow(clippy::too_many_arguments)]
+    fn new_dust_direct(
+        &mut self,
+        rng: &mut dyn DropRng,
+        world: &World,
+        pos: Vec2,
+        w: i32,
+        h: i32,
+        dust_type: i32,
+        speed_x: f32,
+        speed_y: f32,
+        alpha: i32,
+        color: Color,
+        scale: f32,
+    ) -> usize {
+        match self {
+            StickerDust::Pool { dust, ctx } => (**dust).new_dust_direct(
+                &mut crate::projectile_trail_dust::DustDraw(rng),
+                &**ctx,
+                world,
+                pos,
+                w,
+                h,
+                dust_type,
+                speed_x,
+                speed_y,
+                alpha,
+                color,
+                scale,
+            ),
+            StickerDust::DrawsOnly => {
+                Self::replay_new_dust(rng, w, h);
+                // A synthetic allocated slot (never the 6000 sentinel): the
+                // draw-only sink models the normal pool state so a later
+                // `CloneDust` takes its `NewDust` six-draw branch.
+                0
+            }
+        }
+    }
+
+    /// `Dust.NewDustPerfect` (`Dust.cs:55-64`): `NewDust(Position, 0, 0,
+    /// Type, 0, 0, Alpha, newColor, Scale)` then the position/velocity
+    /// overwrite. The six internals use the 0×0 box (`num2 = num3 = 5` →
+    /// `Next(1)` twice).
+    #[allow(clippy::too_many_arguments)]
+    fn new_dust_perfect(
+        &mut self,
+        rng: &mut dyn DropRng,
+        world: &World,
+        pos: Vec2,
+        dust_type: i32,
+        velocity: Option<Vec2>,
+        alpha: i32,
+        color: Color,
+        scale: f32,
+    ) -> usize {
+        match self {
+            StickerDust::Pool { dust, ctx } => (**dust).new_dust_perfect(
+                &mut crate::projectile_trail_dust::DustDraw(rng),
+                &**ctx,
+                world,
+                pos,
+                dust_type,
+                velocity,
+                alpha,
+                color,
+                scale,
+            ),
+            StickerDust::DrawsOnly => {
+                Self::replay_new_dust(rng, 0, 0);
+                0
+            }
+        }
+    }
+
+    /// `Dust.CloneDust(int)` (`Dust.cs:265-268`) → `CloneDust(Dust)`
+    /// (`:270-291`): the `rf.dustIndex >= Main.maxDustToDraw` early return
+    /// (no draws), else `NewDust(rf.position, 0, 0, rf.type)` (six 0×0
+    /// internals) and the field copy.
+    fn clone_dust(&mut self, rng: &mut dyn DropRng, world: &World, index: usize) -> usize {
+        match self {
+            StickerDust::Pool { dust, ctx } => (**dust).clone_dust(
+                &mut crate::projectile_trail_dust::DustDraw(rng),
+                &**ctx,
+                world,
+                index,
+            ),
+            StickerDust::DrawsOnly => {
+                // `Dust.cs:272` — a refused/sentinel source skips `NewDust`.
+                if index >= tr_core::particles::DUST_SENTINEL {
+                    return index;
+                }
+                Self::replay_new_dust(rng, 0, 0);
+                0
+            }
+        }
+    }
+
+    /// The post-spawn write target (`Main.dust[idx]`). The draw-only sink
+    /// keeps every body write skipped.
+    fn slot_mut(&mut self, index: usize) -> Option<&mut tr_core::particles::Dust> {
+        match self {
+            StickerDust::Pool { dust, .. } => Some((**dust).slot_mut(index)),
+            StickerDust::DrawsOnly => None,
+        }
+    }
+}
+
 /// The 1024 card's 4-tick frame machine (`Projectile.cs:40579-40589` /
 /// `:40851-40861`): `frameCounter++`, `> 3` wraps the frame at `projFrames`.
 fn card_frame_machine(p: &mut Projectile) {
@@ -308,27 +522,40 @@ fn card_frame_machine(p: &mut Projectile) {
     }
 }
 
-/// `AI_113_TargetSticker` (`Projectile.cs:40562-40899`) — the WHOLE six-kind
+/// `AI_113_TargetSticker` (`Projectile.cs:41238-41577`) — the WHOLE six-kind
 /// family (W4-d12 F1; the S1-P-i28 slice ported the 598 arm only). `npcs` is
 /// the pool's NPC slice (the stick pin's `ai[1]` is the stable index,
 /// ANALYSIS); `owner` feeds the 1024 return state. Returns `true` when the
-/// 1024's stuck→return transition armed its inline `Damage()` (`:40784`) —
+/// 1024's stuck→return transition armed its inline `Damage()` (`:41460`) —
 /// the dispatch runs the full PVE walk for it (the 117 burst precedent).
 ///
-/// RNG census (explicit draws stay, dust bodies skipped — the module
-/// contract): the 1024 flight tick-1 `Next(projFrames)` + 6×2 `NextFloat`
-/// (`:40634-40644`); the 1024 stick-entry 12×2 `NextFloat` (`:40690-40699`);
-/// the 971 pulse's `NextFloatDirection` (`:40795`); the 975 pulse's two
-/// `RotatedByRandom`/`RotatedBy` chains + the `Next(3)` clone gate
-/// (`:40812-40826`) and the latch's 10 `NextVector2CircularEdge` unit draws
-/// (`:40838-40845`); the 1024 return-latch 6×4 `NextFloat` (`:41555-41565`).
-/// The 598/636 arms draw ZERO.
+/// RNG census (c1989 — the six `Dust.NewDust*` sites spend their C# draws in
+/// C# order; `StickerDust::DrawsOnly` replays the internals, the dust bodies
+/// stay skipped):
+/// - 1024 flight tick-1 (`:41312-41321`): `Next(projFrames)` (1 int), then
+///   per dust 6×: scale `NextFloat`, the six `Dust.NewDust` internals
+///   (`Dust.cs:177-180,182,197`), velocity `NextFloat` → 37 ints + 12 floats.
+/// - 1024 stick-entry (`:41366-41375`): 12× (scale `NextFloat`, six
+///   internals, velocity `NextFloat`) → 72 ints + 24 floats.
+/// - 971 pulse (`:41472-41476`): `NextFloatDirection` (1 double) then
+///   `NewDustPerfect` (six internals) → 6 ints.
+/// - 975 pulse (`:41492-41505`): `RotatedByRandom` (2 doubles),
+///   `NewDustPerfect` (six internals), `NextFloatDirection` (1 double),
+///   `CloneDust`→`NewDust` (six internals), `NextFloatDirection` (1 double),
+///   `Next(3)` gate, and on 0 a second `CloneDust` (six internals) +
+///   `RotatedByRandom` (2 doubles).
+/// - 975 latch ring (`:41516-41523`): 10× (`NextVector2CircularEdge` unit
+///   `NextFloat` + `NewDustPerfect` six internals) → 10 floats + 60 ints.
+/// - 1024 return latch (`:41555-41565`): 6× (scale `NextFloat`, six
+///   internals, spread `NextFloat`, `NextVector2Circular` unit + radius
+///   `NextFloat`s) → 36 ints + 24 floats.
+/// - The 598/636 arms draw ZERO.
 ///
 /// The movement stand-in (ANALYSIS): the flying stickers ride the
-/// kill-on-tile default arm at the FULL 16×16 box — the C#'s
-/// `GetCollisionParams` 10×10 collision box (`:19957-19961`, the card 4×4
-/// `:19962-19966`) is the port's documented `kill_step` deviation. The card
-/// sticks to tiles instead (`HandleMovement`'s 1024 arm `:18287-18302`);
+/// kill-on-tile default arm at the FULL row box — the C#'s
+/// `GetCollisionParams` 10×10 collision box (`:19977-19981`, the card 4×4
+/// `:19982-19986`) is the port's documented `kill_step` deviation. The card
+/// sticks to tiles instead (`HandleMovement`'s 1024 arm `:18303-18318`);
 /// the `Shimmer()` bounce arm (`:22424`, the card is in the type list) is
 /// the shimmer layer's documented skip.
 pub(crate) fn target_sticker_step(
@@ -337,6 +564,41 @@ pub(crate) fn target_sticker_step(
     npcs: &[Npc],
     rng: &mut dyn DropRng,
     owner: Option<StickerOwner>,
+) -> bool {
+    let mut sink = StickerDust::DrawsOnly;
+    target_sticker_step_core(p, world, npcs, rng, owner, &mut sink)
+}
+
+/// The `DustPool`-wired entry of [`target_sticker_step`] (c1989): identical
+/// behaviour, but the aiStyle-113 dust bodies are emitted through `dust` (the
+/// six `Dust.NewDust` internals land inside `DustPool::new_dust*`, C# order).
+/// Wiring remainder: `projectile.rs:44098` must call this variant with the
+/// dispatch's `dust`/`dust_ctx` (the aiStyle-68 arm passes the same pair at
+/// `:44065-44071`).
+#[allow(dead_code)] // cross-file wiring pending (projectile.rs:44098, not F480's file)
+pub(crate) fn target_sticker_step_dusted(
+    p: &mut Projectile,
+    world: &World,
+    npcs: &[Npc],
+    rng: &mut dyn DropRng,
+    owner: Option<StickerOwner>,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+) -> bool {
+    let mut sink = StickerDust::Pool {
+        dust,
+        ctx: dust_ctx,
+    };
+    target_sticker_step_core(p, world, npcs, rng, owner, &mut sink)
+}
+
+fn target_sticker_step_core(
+    p: &mut Projectile,
+    world: &World,
+    npcs: &[Npc],
+    rng: &mut dyn DropRng,
+    owner: Option<StickerOwner>,
+    sink: &mut StickerDust<'_>,
 ) -> bool {
     use crate::projectile::{
         DAYBREAK, DEAD_CELLS_KILLING_DECK_CARD, STARDUST_CELL_MINION_SHOT, TENTACLE_SPIKE,
@@ -387,16 +649,44 @@ pub(crate) fn target_sticker_step(
                 p.vel.y += num6;
             }
             if card {
-                // `:40630-40645` — the Y clamp + the tick-1 frame roll and
-                // the six-dust spawn (bodies skipped, draws kept).
+                // `:41306-41323` — the Y clamp + the tick-1 frame roll and
+                // the six-dust fan: per dust the scale argument
+                // `0.8 + NextFloat * 1.7` is evaluated BEFORE the
+                // `Dust.NewDustDirect(position, width, height, 306, 0, 0,
+                // 0, Color.Transparent, scale)` call (its six internals),
+                // then the velocity argument `0.1 + NextFloat * 1.2` AFTER
+                // it (`:41317` then `:41318`).
                 if p.vel.y > 12.0 {
                     p.vel.y = 12.0;
                 }
                 if p.ai[1] == 1.0 {
                     p.frame = rng.next_range(0, crate::projectile::proj_frames(p.kind) as i32);
-                    for _ in 0..6 {
-                        let _ = rng.next_float(); // scale 0.8 + NextFloat * 1.7
-                        let _ = rng.next_float(); // velocity 0.1 + NextFloat * 1.2
+                    let heading = p.vel.normalize_or_zero();
+                    let ai_angle =
+                        (p.ai[2] as f64) * std::f64::consts::PI * 0.10000000149011612;
+                    for i in 0..6 {
+                        let scale = 0.8 + rng.next_float() * 1.7;
+                        let idx = sink.new_dust_direct(
+                            rng,
+                            world,
+                            p.pos,
+                            p.w as i32,
+                            p.h as i32,
+                            306,
+                            0.0,
+                            0.0,
+                            0,
+                            Color::TRANSPARENT,
+                            scale,
+                        );
+                        let speed = 0.1 + rng.next_float() * 1.2;
+                        if let Some(d) = sink.slot_mut(idx) {
+                            d.velocity = crate::projectile::rotate(heading, ai_angle as f32)
+                                * 8.0
+                                * speed;
+                            d.color = sticker_dust_color(i);
+                            d.no_gravity = true;
+                        }
                     }
                 }
             }
@@ -436,10 +726,32 @@ pub(crate) fn target_sticker_step(
             _ => 15.0,
         };
         if card && p.local_ai[0] == 0.0 {
-            // `:40690-40699` — the 12-dust stick-entry ring (draws kept).
-            for _ in 0..12 {
-                let _ = rng.next_float(); // scale
-                let _ = rng.next_float(); // velocity magnitude
+            // `:41366-41375` — the 12-dust stick-entry ring: per dust the
+            // scale argument NextFloat, the `Dust.NewDustDirect` six
+            // internals, then the velocity argument NextFloat.
+            let heading = p.vel.normalize_or_zero();
+            for j in 0..12 {
+                let scale = 0.8 + rng.next_float() * 1.7;
+                let idx = sink.new_dust_direct(
+                    rng,
+                    world,
+                    p.pos,
+                    p.w as i32,
+                    p.h as i32,
+                    306,
+                    0.0,
+                    0.0,
+                    0,
+                    Color::TRANSPARENT,
+                    scale,
+                );
+                let speed = 0.1 + rng.next_float() * 1.2;
+                if let Some(d) = sink.slot_mut(idx) {
+                    let angle = std::f32::consts::TAU * j as f32 / 12.0;
+                    d.velocity = crate::projectile::rotate(heading, angle) * 8.0 * speed;
+                    d.color = sticker_dust_color(j);
+                    d.no_gravity = true;
+                }
             }
         }
         // `:40701-40709` — the age + the 30-tick HitEffect pulse flag (the
@@ -517,14 +829,34 @@ pub(crate) fn target_sticker_step(
             }
         }
         if !kill && p.kind == TENTACLE_SPIKE {
-            // `:40792-40808` — the every-other-tick blood pulse (the dust
-            // body skips; the NextFloatDirection draw stays) + the rotation
-            // latch. The C# gate is `num12 > 0` (index 0 draws nothing).
+            // `:41468-41487` — the every-other-tick blood pulse + the
+            // rotation latch. The C# gate is `num12 > 0` (index 0 draws
+            // nothing). Draw order: the `NextFloatDirection` velocity jitter
+            // (one `NextDouble`, `:41473`), then `Dust.NewDustPerfect(
+            // vector3, 4, value, 0, new Color(120, 50, 120), 0.65f)` (six
+            // 0×0 internals, `:41474`), then the fadeIn/noGravity writes.
             if num12 > 0
                 && (num12 as usize) < npcs.len()
                 && p.time_left % 2 == 0
             {
-                let _ = nfd(rng); // the velocity jitter X
+                let n = &npcs[num12 as usize];
+                let vector3 = center - p.vel.normalize_or_zero() * 8.0;
+                let jitter = nfd(rng);
+                let value = Vec2::new(n.vx, n.vy) + Vec2::new(jitter * 0.35, 2.5);
+                let idx = sink.new_dust_perfect(
+                    rng,
+                    world,
+                    vector3,
+                    4,
+                    Some(value),
+                    0,
+                    Color::new(120, 50, 120, 255),
+                    0.65,
+                );
+                if let Some(d) = sink.slot_mut(idx) {
+                    d.fade_in = 0.25;
+                    d.no_gravity = true;
+                }
             }
             if p.local_ai[1] == 0.0 {
                 p.local_ai[1] = 1.0;
@@ -532,30 +864,85 @@ pub(crate) fn target_sticker_step(
             }
         }
         if !kill && p.kind == BLOOD_BUTCHERER {
-            // `:40810-40847` — the every-other-tick gore pulse + the latch's
-            // 10-dust ring. Draw order: the RotatedByRandom pair, the two
-            // NextFloatDirection spins, the Next(3) clone gate (on 0: one
-            // more RotatedByRandom pair), then the ring's 10 unit draws.
+            // `:41488-41525` — the every-other-tick gore pulse + the latch's
+            // 10-dust ring. Pulse draw order: the `RotatedByRandom` pair
+            // (two `NextDouble`s, `:41492`), `Dust.NewDustPerfect(center, 5,
+            // Vector2.Zero, 0, default, 1.5f)` (six 0×0 internals, `:41493`),
+            // the first `NextFloatDirection` (`:41497`), `CloneDust` →
+            // `NewDust(rf.position, 0, 0, rf.type)` (six 0×0 internals,
+            // `:41498`), the second `NextFloatDirection` (`:41499`), the
+            // `Next(3)` clone gate (`:41501`) and on 0 a second `CloneDust`
+            // (six internals) + one `RotatedByRandom` pair (`:41504`).
             if num12 > 0
                 && (num12 as usize) < npcs.len()
                 && p.time_left % 2 == 0
             {
-                let _ = rbr_draws(rng, 0.19634954631328583);
-                let _ = nfd(rng); // the first clone's spin
-                let _ = nfd(rng); // the second clone's spin
+                let dir = p.vel.normalize_or_zero();
+                let r1 = rbr_draws(rng, 0.19634954631328583);
+                let vector4 = dir * -7.0 + crate::projectile::rotate(dir, r1);
+                let idx = sink.new_dust_perfect(
+                    rng,
+                    world,
+                    center,
+                    5,
+                    Some(Vec2::ZERO),
+                    0,
+                    Color::default(),
+                    1.5,
+                );
+                let spinning = vector4 * 0.85 + Vec2::new(0.0, 0.85);
+                let tau = std::f32::consts::TAU;
+                let a1 = tau * nfd(rng) * 0.025;
+                let mut vel = crate::projectile::rotate(spinning, a1);
+                if let Some(d) = sink.slot_mut(idx) {
+                    d.scale = 1.1;
+                    d.velocity = vel;
+                }
+                let idx2 = sink.clone_dust(rng, world, idx);
+                let a2 = tau * nfd(rng) * 0.025;
+                vel = crate::projectile::rotate(spinning, a2);
+                if let Some(d) = sink.slot_mut(idx2) {
+                    d.velocity = vel;
+                    d.position += vel;
+                }
                 if rng.next_range(0, 3) == 0 {
-                    let _ = rbr_draws(rng, 0.39269909262657166);
+                    let idx3 = sink.clone_dust(rng, world, idx2);
+                    let r2 = rbr_draws(rng, 0.39269909262657166);
+                    if let Some(d) = sink.slot_mut(idx3) {
+                        d.velocity = crate::projectile::rotate(vel, r2) * 0.9;
+                    }
                 }
             }
             if p.local_ai[1] == 0.0 {
                 p.local_ai[1] = 1.0;
                 p.rot = p.vel.y.atan2(p.vel.x) + std::f32::consts::FRAC_PI_2;
+                // `:41515-41523` — the latch's 10-dust ring: per m
+                // `NextVector2CircularEdge(4f, 4f)` (`NextVector2Unit()`: one
+                // `NextFloat` angle, `Utils.cs:1288-1300`) then
+                // `Dust.NewDustPerfect(vector5, 5, Vector2.Zero, 0, default,
+                // 1.5f)` (six 0×0 internals).
                 for _ in 0..10 {
-                    let _ = rng.next_float(); // NextVector2CircularEdge unit
+                    let angle = rng.next_float() * std::f32::consts::TAU;
+                    let vector6 = Vec2::new(angle.cos(), angle.sin()) * 4.0;
+                    let idx = sink.new_dust_perfect(
+                        rng,
+                        world,
+                        center,
+                        5,
+                        Some(Vec2::ZERO),
+                        0,
+                        Color::default(),
+                        1.5,
+                    );
+                    if let Some(d) = sink.slot_mut(idx) {
+                        d.scale = 1.5;
+                        d.velocity = vector6;
+                        d.no_gravity = true;
+                    }
                 }
             }
         }
-        let _ = center; // the dust anchors feed only skipped bodies
+        let _ = center; // the 971/975 dust anchors read it above
     }
     if p.ai[0] == 2.0 {
         // `:40849-40889` — the card's return-to-owner state (1024 only).
@@ -587,16 +974,42 @@ pub(crate) fn target_sticker_step(
         // `:40869-40874` — the rotation (+π/2 then the card's −π/2).
         p.rot = p.vel.y.atan2(p.vel.x);
         if card && p.local_ai[1] == 0.0 {
-            // `:41555-41565` - the return-latch six-dust fan: per dust the
-            // scale argument's NextFloat (`0.8 + NextFloat * 1.7`), the
-            // velocity's NextFloat (`-1 + NextFloat * 2`) then
-            // NextVector2Circular(1,1)'s unit + radius (two more).
+            // `:41555-41566` — the return-latch six-dust fan: per dust the
+            // scale argument NextFloat (`0.8 + NextFloat * 1.7`), then the
+            // `Dust.NewDustDirect(position, width, height, 306, 0, 0, 0,
+            // Color.Transparent, scale)` six internals, then the velocity
+            // expression `SafeNormalize(velocity) * 3 * (-1 + NextFloat * 2)
+            // + NextVector2Circular(1, 1)` (one spread NextFloat, then the
+            // circular unit + radius NextFloats); colour + noGravity + the
+            // `position = Center` overwrite follow.
             p.local_ai[1] += 1.0;
-            for _ in 0..6 {
-                let _ = rng.next_float(); // the scale argument
-                let _ = rng.next_float(); // the −1..1 spread
-                let _ = rng.next_float(); // the circular unit
-                let _ = rng.next_float(); // the circular radius
+            let heading = p.vel.normalize_or_zero();
+            let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+            for n in 0..6 {
+                let scale = 0.8 + rng.next_float() * 1.7;
+                let idx = sink.new_dust_direct(
+                    rng,
+                    world,
+                    p.pos,
+                    p.w as i32,
+                    p.h as i32,
+                    306,
+                    0.0,
+                    0.0,
+                    0,
+                    Color::TRANSPARENT,
+                    scale,
+                );
+                let spread = -1.0 + rng.next_float() * 2.0;
+                let angle = rng.next_float() * std::f32::consts::TAU;
+                let unit = Vec2::new(angle.cos(), angle.sin());
+                let radius = rng.next_float();
+                if let Some(d) = sink.slot_mut(idx) {
+                    d.velocity = heading * 3.0 * spread + unit * radius;
+                    d.color = sticker_dust_color(n);
+                    d.no_gravity = true;
+                    d.position = center;
+                }
             }
         }
     }
@@ -744,7 +1157,9 @@ pub(crate) fn bee_step(p: &mut Projectile, world: &World, npcs: &[Npc]) {
             p.vel.y -= accel * 2.0;
         }
     }
-    // Movement: the kill-on-tile default arm (no aiStyle-36 movement arm).
+    // Movement: `HandleMovement`'s bee bounce arm while `penetrate > 0`
+    // (`:18924-18939`), else the default kill arm (`:19869-19873`) — both
+    // inside `kill_step` (c1992).
     kill_step(p, world);
 }
 
@@ -793,17 +1208,6 @@ pub(crate) fn thrown_on_hit(p: &Projectile, npc: &mut Npc, npc_idx: u16, rng: &m
     }
     if p.kind == STARDUST_CELL_MINION_SHOT && p.ai[1] == npc_idx as f32 {
         npc.buffs.add_buff(183, 900);
-    }
-}
-
-/// `StatusPlayer`'s Ale arm (`Projectile.cs:11738-11741` / `:12088-12091`,
-/// W4-d7 F4): the 669's player-contact hit rolls 1/20 Confused (31) for
-/// `60 * Next(2,6)` ticks — the `Next(20)` gate draws FIRST, the duration only
-/// on a hit. Wired at `ProjectilePool::damage_player` on the landed EVP hit
-/// (`Projectile.cs:14872-14874`: `Hurt(..) > 0 && !dead` → `StatusPlayer`).
-pub(crate) fn ale_status_player(p: &Projectile, player: &mut crate::player::Player, rng: &mut dyn DropRng) {
-    if p.kind == ALE && rng.next_range(0, 20) == 0 {
-        player.buffs.add_buff(31, 60 * rng.next_range(2, 6));
     }
 }
 
@@ -892,6 +1296,8 @@ pub(crate) struct BeeSpawn {
 /// The C# named-argument evaluation order (`:78134`): SpeedX, SpeedY, then
 /// Type (`beeType()`), Damage (`beeDamage`), KnockBack (`beeKB(0f)`) — the
 /// velocity rolls precede the bee-type coin flip (the `hurt_modifiers` order).
+/// The bee burst is owner-gated (`if (owner == Main.myPlayer)` at `:78127`) —
+/// see [`beenade_death_no_gores_gated`] (c1994).
 pub(crate) fn beenade_death(
     p: &Projectile,
     strong_bees: bool,
@@ -906,18 +1312,43 @@ pub(crate) fn beenade_death(
 /// this, so the bee-count/velocity/type/damage rolls keep their C# order
 /// (`Projectile.cs:78107-78136`: the four gore rows once, then
 /// `int num864 = Main.rand.Next(15, 25);` at `:78129`).
+///
+/// This legacy entry keeps the pre-c1994 folding of the owner gate to true;
+/// the owner-aware callers/tests use [`beenade_death_no_gores_gated`]. Wiring
+/// remainder: `projectile.rs:29780` (other file) must pass
+/// `local = self.slots[slot].owner == local_owner` (the DAYBREAK arm already
+/// computes it at `:29811`).
 pub(crate) fn beenade_death_no_gores(
     p: &Projectile,
     strong_bees: bool,
     rng: &mut dyn DropRng,
 ) -> Vec<BeeSpawn> {
+    beenade_death_no_gores_gated(p, strong_bees, true, rng)
+}
+
+/// c1994 — the beenade's `Kill()` bee burst behind the C# owner gate
+/// (`Projectile.cs:78127-78136`):
+/// `if (owner == Main.myPlayer) { int num864 = Main.rand.Next(15, 25); for
+/// (...) { float speedX = (float)Main.rand.Next(-35, 36) * 0.02f; float
+/// speedY = ...; NewProjectile(..., Main.player[owner].beeType(),
+/// Main.player[owner].beeDamage(damage), Main.player[owner].beeKB(0f),
+/// Main.myPlayer); } }`.
+/// A foreign owner (`local == false`) spends ZERO draws and spawns nothing;
+/// the four gore rows (`:78107-78126`) stay unconditional in `bee_gores`.
+pub(crate) fn beenade_death_no_gores_gated(
+    p: &Projectile,
+    strong_bees: bool,
+    local: bool,
+    rng: &mut dyn DropRng,
+) -> Vec<BeeSpawn> {
     let mut out = Vec::new();
-    // `:76455-76462` — the owner-gated bee burst. The pool only dispatches
-    // locally-owned slots, so the gate folds true (the saucer precedent).
-    // `:76457` — `num832 = Next(15,25)`.
+    if !local {
+        return out;
+    }
+    // `:78129` — `int num864 = Main.rand.Next(15, 25);`.
     let count = rng.next_range(15, 25);
     for _ in 0..count {
-        // `:76460` — SpeedX then SpeedY: `Next(-35,36) * 0.02` each.
+        // `:78132-78133` — SpeedX then SpeedY: `Next(-35,36) * 0.02` each.
         let vx = rng.next_range(-35, 36) as f32 * 0.02;
         let vy = rng.next_range(-35, 36) as f32 * 0.02;
         // `beeType()` (`Player.cs:12417-12426`): the strong-bee coin flip.
@@ -957,27 +1388,51 @@ pub(crate) struct FireSpawn {
     pub damage: i32,
 }
 
-/// `Kill()`'s molotov arm (`Projectile.cs:73921-73951`): the six greek fires.
+/// `Kill()`'s molotov arm (`Projectile.cs:75361-75394`): the six greek fires.
 /// The dust bodies are skipped (their `Dust.NewDust` internal rolls go with
 /// the dust pool); the owner-gated fire loop's explicit draws stay. Per fire
-/// (`:73946-73948`): the X offset `(-velocity.X) * Next(20,50) * 0.01 +
+/// (`:75389-75391`): the X offset `(-velocity.X) * Next(20,50) * 0.01 +
 /// Next(-20,21) * 0.4`, the Y offset `(-|velocity.Y|) * Next(30,50) * 0.01 +
 /// Next(-20,5) * 0.4`, the spawn at `Center + (offX, offY)` with velocity
 /// `(offX, offY)`, type `400 + Next(3)`, damage `(int)(damage * 0.5)`, kb 0.
+/// Legacy entry: folds the owner gate to true — use [`molotov_death_gated`]
+/// (c1994).
 pub(crate) fn molotov_death(p: &Projectile, rng: &mut dyn DropRng) -> Vec<FireSpawn> {
+    molotov_death_gated(p, true, rng)
+}
+
+/// c1994 — the molotov's `Kill()` greek-fire burst behind the C# owner gate
+/// (`Projectile.cs:75385-75393`):
+/// `if (Main.myPlayer == owner) { for (int num483 = 0; num483 < 6;
+/// num483++) { float num484 = (0f - velocity.X) * (float)Main.rand.Next(20,
+/// 50) * 0.01f + (float)Main.rand.Next(-20, 21) * 0.4f; float num485 = (0f
+/// - Math.Abs(velocity.Y)) * (float)Main.rand.Next(30, 50) * 0.01f + (float)
+/// Main.rand.Next(-20, 5) * 0.4f; NewProjectile(..., 400 + Main.rand.Next(3),
+/// (int)((double)damage * 0.5), 0f, owner); } }`.
+/// A foreign owner (`local == false`) spends ZERO draws and spawns nothing
+/// (the dust loops `:75365-75384` are unconditional but their bodies live in
+/// the dust lane). Wiring remainder: `projectile.rs:29797` (other file) must
+/// pass `self.slots[slot].owner == local_owner`.
+pub(crate) fn molotov_death_gated(
+    p: &Projectile,
+    local: bool,
+    rng: &mut dyn DropRng,
+) -> Vec<FireSpawn> {
     let mut out = Vec::new();
+    if !local {
+        return out;
+    }
     let cx = p.pos.x + p.w * 0.5;
     let cy = p.pos.y + p.h * 0.5;
-    // `:73942-73950` — the owner-gated six-fire loop (folds true, the pool
-    // dispatches locally-owned slots).
+    // `:75387-75392` — the owner-gated six-fire loop.
     for _ in 0..6 {
-        // `:73946` — the X offset: two draws, `Next(20,50)` then `Next(-20,21)`.
+        // `:75389` — the X offset: two draws, `Next(20,50)` then `Next(-20,21)`.
         let off_x = (-p.vel.x) * rng.next_range(20, 50) as f32 * 0.01
             + rng.next_range(-20, 21) as f32 * 0.4;
-        // `:73947` — the Y offset: `Next(30,50)` then `Next(-20,5)`.
+        // `:75390` — the Y offset: `Next(30,50)` then `Next(-20,5)`.
         let off_y = (-p.vel.y.abs()) * rng.next_range(30, 50) as f32 * 0.01
             + rng.next_range(-20, 5) as f32 * 0.4;
-        // `:73948` — the fire type `400 + Next(3)` (the THIRD draw of the row).
+        // `:75391` — the fire type `400 + Next(3)` (the THIRD draw of the row).
         let kind = 400 + rng.next_range(0, 3) as u16;
         out.push(FireSpawn {
             kind,
@@ -1003,7 +1458,7 @@ pub(crate) fn molotov_death(p: &Projectile, rng: &mut dyn DropRng) -> Vec<FireSp
 pub(crate) fn ale_death_draws(_rng: &mut dyn DropRng) {}
 
 /// W4-d12 F1 — the 636 Daybreak's `Kill()` spawn request: the 953 explosion
-/// at the spear's centre (`Projectile.cs:72143`), damage carried, kb 10,
+/// at the spear's centre (`Projectile.cs:73428`), damage carried, kb 10,
 /// `ai1 = 0.85 + NextFloat * 1.15` (the explosion's scale seed).
 pub(crate) struct DaybreakBlast {
     pub x: f32,
@@ -1014,17 +1469,20 @@ pub(crate) struct DaybreakBlast {
 
 /// W4-d12 F1 — the target-sticker census' `Kill()` arms, in C# body order:
 /// the Daybreak's 953 spawn (`Projectile.cs:73408-73430`), the Stardust
-/// Cell shot's 10-dust puff (`:72146-72154`, ZERO explicit draws), the
-/// Tentacle Spike's 6-dust trail (`:73996-74010`, ZERO explicit draws) and
-/// the Killing Deck card's Item8 + 12-dust ring (`:74817-74829`).
+/// Cell shot's 10-dust puff (`:73431-73440`, ZERO explicit draws), the
+/// Tentacle Spike's 6-dust trail (`:75443-75460`, ZERO explicit draws) and
+/// the Killing Deck card's Item8 + 12-dust ring (`:76345-76355`; the Item8
+/// cue at `:76347`, the 12-dust ring at `:76348-76354`).
 /// `local` is the C#'s `Main.myPlayer == this.owner` spawn gate (`:73426`).
 /// Returns the 953 spawn request (the pool resolves it) and parks the
-/// card's Item8 cue on `wants_sound`. The 636 dust census — 2 trail points
-/// (`oldPos[0]`/`oldPos[3]`, `:73411`) × 5 dust, each a `SelectRandom`
-/// `Next(3)` type pick + a `NextFloat` scale bump (`:73417-73423`) — is owned
-/// by the death-dust lane's `636` arm (`projectile_death_dust.rs`, bodies +
-/// draws on the same `UpdateProjectiles` stream); this hook keeps only the
-/// spawn's `NextFloat` scale seed INSIDE the owner gate (`:73428`).
+/// card's Item8 cue on `wants_sound`. The dust censuses are owned once by
+/// the death-dust lane on the same `UpdateProjectiles` stream: the 636 arm
+/// (`projectile_death_dust.rs`, 2 trail points `oldPos[0]`/`oldPos[3]` × 5
+/// dust, `:73411-73425`) and the 1024 arm (the 12-dust-306 ring,
+/// `:76348-76354`, `NewDustDirect` six-internal draws included) — this hook
+/// keeps only the 636 spawn's `NextFloat` scale seed INSIDE the owner gate
+/// (`:73428`); for the card it spends ZERO draws (c1989, the same single-
+/// owner rule as c1996).
 pub(crate) fn sticker_death(
     p: &mut Projectile,
     local: bool,
@@ -1051,23 +1509,24 @@ pub(crate) fn sticker_death(
             })
         }
         STARDUST_CELL_MINION_SHOT => {
-            // `:72148-72153` — 10× dust-229: the NewDust internal rolls go
-            // with the dust layer (the module contract). ZERO draws.
+            // `:73431-73439` — 10× dust-229: the NewDust internal rolls go
+            // with the death-dust lane (the module contract). ZERO draws.
             None
         }
         TENTACLE_SPIKE => {
-            // `:73998-74009` — 6× dust-4: same skip. ZERO draws.
+            // `:75443-75459` — 6× dust-4: same skip. ZERO draws.
             None
         }
         DEAD_CELLS_KILLING_DECK_CARD => {
-            // `:74819` — the Item8 cue (the pool drains `wants_sound`).
+            // `:76347` — the Item8 cue (the pool drains `wants_sound`).
             p.wants_sound = Some((2, 8, p.pos.x, p.pos.y, 0.0, 1.0));
-            // `:74820-74827` — the 12-dust ring: per dust the scale
-            // argument's NextFloat + the velocity magnitude's NextFloat.
-            for _ in 0..12 {
-                let _ = rng.next_float();
-                let _ = rng.next_float();
-            }
+            // `:76348-76354` — the 12-dust ring (12 × `Dust.NewDustDirect(
+            // position, width, height, 306, 0, 0, 0, Color.Transparent,
+            // 0.8 + NextFloat * 1.7)` with the velocity NextFloat after) is
+            // owned by the death-dust lane's `1024` arm
+            // (`projectile_death_dust.rs`), which spends the 12×(2 floats +
+            // 6 internals) in C# order; spending them here as well would
+            // double the stream (c1989).
             None
         }
         _ => None,
@@ -1618,6 +2077,30 @@ mod tests {
         CensusRng { ints: 0, floats: 0, doubles: 0 }
     }
 
+    /// c1989 — a draw-class tracer: `I` = `Next`/`NextRange` (int), `f` =
+    /// `NextFloat`, `d` = `NextDouble`. Pins the C# interleaving between the
+    /// call-site `NextFloat`s and the `Dust.NewDust` six-draw internals.
+    struct TraceRng {
+        trace: String,
+    }
+    impl DropRng for TraceRng {
+        fn next_range(&mut self, _min: i32, _max: i32) -> i32 {
+            self.trace.push('I');
+            _max - 1
+        }
+        fn next_float(&mut self) -> f32 {
+            self.trace.push('f');
+            0.5
+        }
+        fn next_double(&mut self) -> f64 {
+            self.trace.push('d');
+            0.5
+        }
+    }
+    fn trace() -> TraceRng {
+        TraceRng { trace: String::new() }
+    }
+
     /// The Daybreak's softer fall (`:40622-40628`): 0.995 / 0.15 FROM age 45,
     /// and the 614 alpha fade reads 63 (`:40565-40567`).
     #[test]
@@ -1746,9 +2229,16 @@ mod tests {
         assert!(!spike.active, "540 >= 9 * 1 * 60 (:40678-40685)");
     }
 
-    /// The card's flight tick-1 census (`:40632-40644`): one Next(projFrames)
-    /// frame roll + 6 dust × 2 NextFloat = 12 floats; the Y clamp at 12; the
-    /// stick-entry ring adds 12 × 2 = 24 floats (`:40690-40699`).
+    /// The card's 1024 flight tick-1 census (c1989, `:41312-41322`):
+    /// `frame = Main.rand.Next(projFrames)` (1 int), then per dust 6×:
+    /// `Dust.NewDustDirect(position, width, height, 306, 0f, 0f, 0,
+    /// Color.Transparent, 0.8f + Main.rand.NextFloat() * 1.7f)` — the scale
+    /// `NextFloat` BEFORE the call, the six `Dust.NewDust` internals
+    /// (`Dust.cs:177-180,182,197`) inside it, the velocity
+    /// `0.1f + Main.rand.NextFloat() * 1.2f` AFTER — so 1 + 36 ints + 12
+    /// floats; the Y clamp at 12. The stick-entry ring (`:41366-41375`) adds
+    /// 12 × (scale NextFloat + six internals + velocity NextFloat) = 72 ints
+    /// + 24 floats.
     #[test]
     fn w4_d12_f1_card_flight_and_stick_entry_census() {
         let w = empty_world();
@@ -1758,8 +2248,8 @@ mod tests {
         p.pos = Vec2::new(500.0, 500.0);
         p.vel = Vec2::new(3.0, 20.0);
         target_sticker_step(&mut p, &w, &[], &mut rng, None);
-        assert_eq!(p.vel.y, 12.0, "the Y clamp (:40632-40635)");
-        assert_eq!(rng.ints, 1, "the frame roll Next(8)");
+        assert_eq!(p.vel.y, 12.0, "the Y clamp (:41308-41311)");
+        assert_eq!(rng.ints, 1 + 6 * 6, "the frame roll Next(8) + 6 × six NewDust internals");
         assert_eq!(p.frame, 7, "max-1 scripted roll");
         assert_eq!(rng.floats, 12, "6 dust × (scale + velocity)");
         assert_eq!(rng.doubles, 0);
@@ -1769,8 +2259,9 @@ mod tests {
         p.local_ai[0] = 0.0;
         let mut rng2 = census();
         target_sticker_step(&mut p, &w, &[], &mut rng2, None);
-        assert_eq!(rng2.floats, 24, "the 12-dust ring (:40690-40699)");
-        assert_eq!(rng2.ints, 0);
+        assert_eq!(rng2.floats, 24, "the 12-dust ring: 12 × 2 call-site floats (:41370-41371)");
+        assert_eq!(rng2.ints, 72, "12 × six NewDust internals (:41370; Dust.cs:177-180,182,197)");
+        assert_eq!(rng2.doubles, 0);
     }
 
     /// The card's tile-stuck → return transition (`:40776-40786`): no solid
@@ -1799,6 +2290,12 @@ mod tests {
         assert!(p.vel.y < 0.0, "the owner is above");
         assert_eq!(p.local_ai[1], 1.0, "the return latch fired");
         assert_eq!(rng.floats, 24 + 24, "the stick ring + the 6×4 latch fan");
+        assert_eq!(
+            rng.ints,
+            72 + 36,
+            "c1989: stick ring 12×6 + return latch 6×6 NewDust internals"
+        );
+        assert_eq!(rng.doubles, 0);
         // A dead owner kills the returning card (`:40858-40862`).
         let dead_owner = StickerOwner {
             center: Vec2::new(508.0, 400.0),
@@ -1809,10 +2306,13 @@ mod tests {
         assert!(!p.active, "the dead owner kills the card");
     }
 
-    /// The 975 pulse census (`:40810-40847`): the every-other-tick pulse is
-    /// one RotatedByRandom pair (2 doubles) + 2 NextFloatDirection (2
-    /// doubles) + the Next(3) clone gate; on 0 one more pair (2 doubles).
-    /// The latch adds 10 CircularEdge unit floats.
+    /// The 975 pulse + latch census (c1989, `:41488-41525`): the pulse is
+    /// `RotatedByRandom` pair (2 doubles), `NewDustPerfect` 0×0 (six ints),
+    /// `NextFloatDirection` (1 double), `CloneDust`→`NewDust` 0×0 (six
+    /// ints), `NextFloatDirection` (1 double), `Next(3)` clone gate (1 int;
+    /// the census rolls max-1 = 2 → no second clone); the latch adds 10 ×
+    /// (`NextVector2CircularEdge` unit `NextFloat` + `NewDustPerfect` six
+    /// ints) = 10 floats + 60 ints.
     #[test]
     fn w4_d12_f1_butcherer_pulse_census() {
         let w = empty_world();
@@ -1824,9 +2324,13 @@ mod tests {
         p.ai[0] = 1.0;
         p.ai[1] = 1.0; // pinned to NPC 1 (> 0, the pulse gate)
         p.time_left = 100; // even → the pulse fires
-        let mut rng = ScriptRng::with_rolls(&[1]); // the clone gate rolls 1 (no clone)
+        let mut rng = census();
         target_sticker_step(&mut p, &w, &[n.clone(), n], &mut rng, None);
-        assert_eq!(rng.draws, vec![(0, 3)], "only the clone gate is an int");
+        assert_eq!(
+            (rng.ints, rng.floats, rng.doubles),
+            (13 + 60, 10, 4),
+            "pulse: 6+6+1 ints, 2 rbr + 2 NFD doubles; latch: 10 floats + 60 ints"
+        );
         assert_eq!(p.local_ai[1], 1.0, "the rotation latch fired");
         // The latch's rotation: velocity (2,0) → π/2.
         let mut p2 = proj(crate::projectile::BLOOD_BUTCHERER);
@@ -1838,9 +2342,13 @@ mod tests {
         let mut n2 = Npc::new(crate::npc::NpcKind::Zombie, 600.0, 500.0, 1, 0.0);
         n2.hp = 100;
         n2.max_hp = 100;
-        let mut rng2 = ScriptRng::with_rolls(&[]);
+        let mut rng2 = census();
         target_sticker_step(&mut p2, &w, &[n2.clone(), n2], &mut rng2, None);
-        assert!(rng2.draws.is_empty(), "odd timeLeft: no pulse, no gate");
+        assert_eq!(
+            (rng2.ints, rng2.floats, rng2.doubles),
+            (60, 10, 0),
+            "odd timeLeft: no pulse, only the latch's 10 × (NextFloat + six internals)"
+        );
         assert!((p2.rot - std::f32::consts::FRAC_PI_2).abs() < 1e-5, "the latch rotation");
     }
 
@@ -1894,15 +2402,22 @@ mod tests {
         assert_eq!(rng2.floats, 0, "no spawn seed for a foreign owner");
     }
 
-    /// W4-d12 F1 — the card's Kill census (`:74817-74829`): the Item8 cue +
-    /// 12×2 NextFloat; the 614/971 puffs draw ZERO.
+    /// W4-d12 F1 — the card's Kill census (`:76345-76355`, c1989): the
+    /// Item8 cue (`:76347`) only — the 12-dust-306 ring (`:76348-76354`) is
+    /// owned once by the death-dust lane's `1024` arm
+    /// (`projectile_death_dust.rs`, `NewDustDirect` six-internal draws
+    /// included); the 614/971 puffs draw ZERO.
     #[test]
     fn w4_d12_f1_card_and_puff_death_censuses() {
         let mut p = proj(crate::projectile::DEAD_CELLS_KILLING_DECK_CARD);
         p.pos = Vec2::new(500.0, 300.0);
         let mut rng = census();
         assert!(sticker_death(&mut p, true, &mut rng).is_none());
-        assert_eq!(rng.floats, 24, "the 12-dust ring × 2");
+        assert_eq!(
+            (rng.ints, rng.floats, rng.doubles),
+            (0, 0, 0),
+            "the 1024 Kill ring is the death-dust lane's (one owner; Projectile.cs:76348-76354)"
+        );
         assert_eq!(p.wants_sound, Some((2, 8, 500.0, 300.0, 0.0, 1.0)), "the Item8 cue");
         for kind in [crate::projectile::STARDUST_CELL_MINION_SHOT, crate::projectile::TENTACLE_SPIKE] {
             let mut q = proj(kind);
@@ -1964,5 +2479,232 @@ mod tests {
             }
             pool.kill(slot);
         }
+    }
+
+    /// c1992 — the bee family's tile bounce (`Projectile.cs:18924-18939`):
+    /// `else if ((type == 181 || type == 189 || type == 357 || type == 566)
+    /// && penetrate > 0) { if (type == 357) damage = (int)((double)damage *
+    /// 0.9); penetrate--; if (velocity.X != lastVelocity.X) velocity.X = 0f
+    /// - lastVelocity.X; if (velocity.Y != lastVelocity.Y) velocity.Y = 0f -
+    /// lastVelocity.Y; }` runs BEFORE the final else kill (`:19869-19873`):
+    /// the blocked axis reverses from `lastVelocity`, `UpdatePosition`
+    /// (`:20466`) integrates the bounced step, and the bee dies only once
+    /// `penetrate <= 0` (181 row: penetrate 3, `:2713`).
+    #[test]
+    fn c1992_bee_bounces_on_tile_while_penetrate_positive() {
+        let mut w = empty_world();
+        // Tile (31,30) spans px 496..512 × 480..496. The 8×8 bee at
+        // (480,482) = x 480..488, y 482..490 is clear; velocity (10,0)
+        // steps x to 490..498 → blocked on X only.
+        let i = w.index(31, 30);
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut p = proj(BEE);
+        p.active = true;
+        p.pos = Vec2::new(480.0, 482.0);
+        p.vel = Vec2::new(10.0, 0.0);
+        assert_eq!(p.penetrate, 3, "the 181 row's SetDefaults (:2713)");
+        kill_step(&mut p, &w);
+        assert!(p.active, "penetrate 3 > 0 → bounce, not kill");
+        assert_eq!(p.penetrate, 2, "penetrate-- (:18930)");
+        assert_eq!(p.vel, Vec2::new(-10.0, 0.0), "blocked X reverses (:18933)");
+        assert_eq!(p.pos, Vec2::new(470.0, 482.0), "UpdatePosition adds the bounced step (:20466)");
+        // One more hit with penetrate 1 → 0 still bounces; penetrate 0 dies.
+        p.pos = Vec2::new(480.0, 482.0);
+        p.vel = Vec2::new(10.0, 0.0);
+        p.penetrate = 1;
+        kill_step(&mut p, &w);
+        assert!(p.active, "penetrate 1 → decrements to 0 and bounces");
+        assert_eq!(p.penetrate, 0);
+        assert_eq!(p.vel, Vec2::new(-10.0, 0.0));
+        p.pos = Vec2::new(480.0, 482.0);
+        p.vel = Vec2::new(10.0, 0.0);
+        kill_step(&mut p, &w);
+        assert!(!p.active, "spent penetrate → the default kill arm (:19869-19873)");
+        assert_eq!(p.time_left, 0);
+    }
+
+    /// c1992 — the Y-axis bounce on the Giant Bee (566 row: penetrate 4,
+    /// `:6218`) and the 357 Pulse Bolt's `damage = (int)((double)damage *
+    /// 0.9)` before the bounce (`:18926-18929`).
+    #[test]
+    fn c1992_giant_bee_and_pulse_bolt_bounce_axes() {
+        let mut w = empty_world();
+        // Ceiling (30,29) spans px 480..496 × 464..480; hit wall (31,30).
+        let c = w.index(30, 29);
+        w.tiles[c] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[c].flags |= tr_core::tile::FLAG_ACTIVE;
+        let i = w.index(31, 30);
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        // 16×16 giant bee at (480,494) moving (0,-20): top 474..490 hits
+        // the ceiling on Y only → Y negates, X stays 0.
+        let mut g = proj(GIANT_BEE);
+        g.active = true;
+        g.pos = Vec2::new(480.0, 494.0);
+        g.vel = Vec2::new(0.0, -20.0);
+        assert_eq!(g.penetrate, 4, "the 566 row's SetDefaults (:6218)");
+        kill_step(&mut g, &w);
+        assert!(g.active);
+        assert_eq!(g.penetrate, 3);
+        assert_eq!(g.vel, Vec2::new(0.0, 20.0), "blocked Y reverses (:18937)");
+        assert_eq!(g.pos, Vec2::new(480.0, 514.0));
+        // 357 Pulse Bolt (4×4): damage 100 → 90, penetrate 6 → 5, X bounce.
+        let mut b = proj(357);
+        b.active = true;
+        b.damage = 100;
+        b.penetrate = 6;
+        b.pos = Vec2::new(488.0, 484.0);
+        b.vel = Vec2::new(10.0, 0.0);
+        kill_step(&mut b, &w);
+        assert!(b.active);
+        assert_eq!(b.penetrate, 5);
+        assert_eq!(b.damage, 90, "(int)((double)100 * 0.9) = 90 (:18928)");
+        assert_eq!(b.vel, Vec2::new(-10.0, 0.0));
+        assert_eq!(b.pos, Vec2::new(478.0, 484.0));
+    }
+
+    /// c1994 — the owner gates: Beenade 183 (`Projectile.cs:78127` `if
+    /// (owner == Main.myPlayer) { ... int num864 = Main.rand.Next(15, 25);
+    /// ... }`) and Molotov 399 (`:75385` `if (Main.myPlayer == owner) { for
+    /// (int num483 = 0; num483 < 6; num483++) ... }`): a foreign owner
+    /// (`local == false`) spends ZERO draws and spawns nothing; the local
+    /// owner keeps the C# burst.
+    #[test]
+    fn c1994_beenade_and_molotov_death_owner_gate() {
+        let mut p = proj(BEENADE);
+        p.damage = 12;
+        // Foreign owner: zero draws, empty burst.
+        let mut rng = census();
+        assert!(beenade_death_no_gores_gated(&p, true, false, &mut rng).is_empty());
+        assert_eq!(
+            (rng.ints, rng.floats, rng.doubles),
+            (0, 0, 0),
+            "foreign owner: the :78127 gate skips count + velocity + beeType/beeDamage"
+        );
+        // Local owner: the existing C# burst (count 15, plain bees: 3 draws each).
+        let mut rolls = vec![15];
+        for _ in 0..15 {
+            rolls.extend_from_slice(&[0, 0, 0]);
+        }
+        let mut rng2 = ScriptRng::with_rolls(&rolls);
+        let bees = beenade_death_no_gores_gated(&p, false, true, &mut rng2);
+        assert_eq!(bees.len(), 15, "local owner: Next(15,25) rolled 15");
+        assert_eq!(rng2.draws.len(), 1 + 15 * 3, "local owner: count + 3 per plain bee");
+        assert_eq!(rng2.draws[0], (15, 25));
+        // Molotov: foreign owner zero draws; local owner six fires × 5 draws.
+        let mut m = proj(MOLOTOV_COCKTAIL);
+        m.damage = 23;
+        m.vel = Vec2::new(2.0, -3.0);
+        let mut rm = census();
+        assert!(molotov_death_gated(&m, false, &mut rm).is_empty());
+        assert_eq!(
+            (rm.ints, rm.floats, rm.doubles),
+            (0, 0, 0),
+            "foreign owner: the :75385 gate skips all six fire rows"
+        );
+        let mut rl = ScriptRng::with_rolls(&[0; 30]);
+        let fires = molotov_death_gated(&m, true, &mut rl);
+        assert_eq!(fires.len(), 6);
+        assert_eq!(rl.draws.len(), 30, "local owner: 6 fires × 5 draws");
+        assert_eq!(&rl.draws[..5], &[(20, 50), (-20, 21), (30, 50), (-20, 5), (0, 3)]);
+        assert_eq!(fires[0].kind, 400, "400 + Next(0,3)=0");
+    }
+
+    /// c1989 — the aiStyle-113 dust draw interleaving by draw class:
+    /// `Dust.NewDustDirect` is scale `NextFloat` → six internals → velocity
+    /// `NextFloat` (`Projectile.cs:41317-41318`); the 975 pulse is the
+    /// `RotatedByRandom` pair, `NewDustPerfect` six, `NextFloatDirection`,
+    /// `CloneDust`→`NewDust` six, `NextFloatDirection`, `Next(3)`
+    /// (`:41492-41505`); the 971 pulse is `NextFloatDirection` then
+    /// `NewDustPerfect` six (`:41473-41474`).
+    #[test]
+    fn c1989_sticker_dust_draw_order_trace() {
+        let w = empty_world();
+        let mut p = proj(crate::projectile::DEAD_CELLS_KILLING_DECK_CARD);
+        p.active = true;
+        p.pos = Vec2::new(500.0, 500.0);
+        p.vel = Vec2::new(3.0, 20.0);
+        let mut rng = trace();
+        target_sticker_step(&mut p, &w, &[], &mut rng, None);
+        assert_eq!(
+            rng.trace,
+            format!("I{}", "fIIIIIIf".repeat(6)),
+            "frame int + 6 × (scale float, six NewDust internals, velocity float)"
+        );
+        let mut n = Npc::new(crate::npc::NpcKind::Zombie, 600.0, 500.0, 1, 0.0);
+        n.hp = 100;
+        n.max_hp = 100;
+        n.vx = 0.5;
+        let mut b = proj(crate::projectile::BLOOD_BUTCHERER);
+        b.active = true;
+        b.ai[0] = 1.0;
+        b.ai[1] = 1.0;
+        b.time_left = 100;
+        b.local_ai[1] = 1.0; // the latch is already spent
+        let mut rng2 = trace();
+        target_sticker_step(&mut b, &w, &[n.clone(), n.clone()], &mut rng2, None);
+        assert_eq!(
+            rng2.trace, "ddIIIIIIdIIIIIIdI",
+            "975 pulse: rbr pair, NewDustPerfect six, NFD, CloneDust six, NFD, Next(3)"
+        );
+        let mut s = proj(crate::projectile::TENTACLE_SPIKE);
+        s.active = true;
+        s.ai[0] = 1.0;
+        s.ai[1] = 1.0;
+        s.time_left = 100;
+        s.local_ai[1] = 1.0;
+        let mut rng3 = trace();
+        target_sticker_step(&mut s, &w, &[n.clone(), n], &mut rng3, None);
+        assert_eq!(
+            rng3.trace, "dIIIIII",
+            "971 pulse: NextFloatDirection then the six NewDustPerfect internals"
+        );
+    }
+
+    /// c1989 — the `DustPool`-wired entry emits the real bodies with the
+    /// same C# draw census: the card tick-1 fan spawns 6 type-306 dusts
+    /// (37 ints / 12 floats), the 975 pulse spawns the `NewDustPerfect`
+    /// type-5 dust + its `CloneDust` copy (13 ints / 4 doubles).
+    #[test]
+    fn c1989_sticker_dusted_spawns_through_the_pool() {
+        let w = empty_world();
+        let (mut dust, dctx) = scratch_dust(&w);
+        let mut p = proj(crate::projectile::DEAD_CELLS_KILLING_DECK_CARD);
+        p.active = true;
+        p.pos = Vec2::new(500.0, 500.0);
+        p.vel = Vec2::new(3.0, 20.0);
+        let mut rng = census();
+        target_sticker_step_dusted(&mut p, &w, &[], &mut rng, None, &mut dust, &dctx);
+        assert_eq!((rng.ints, rng.floats, rng.doubles), (37, 12, 0));
+        let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(live.len(), 6, "the six tick-1 dusts");
+        assert!(live.iter().all(|d| d.dust_type == 306 && d.no_gravity));
+        assert_eq!(live[0].color, Color::WHITE, "Lerp(White, (140,234,180), 0)");
+        let mut n = Npc::new(crate::npc::NpcKind::Zombie, 600.0, 500.0, 1, 0.0);
+        n.hp = 100;
+        n.max_hp = 100;
+        let mut b = proj(crate::projectile::BLOOD_BUTCHERER);
+        b.active = true;
+        b.ai[0] = 1.0;
+        b.ai[1] = 1.0;
+        b.time_left = 100;
+        b.local_ai[1] = 1.0;
+        let mut dust2 = DustPool::new();
+        let mut rng2 = census();
+        target_sticker_step_dusted(
+            &mut b,
+            &w,
+            &[n.clone(), n],
+            &mut rng2,
+            None,
+            &mut dust2,
+            &dctx,
+        );
+        assert_eq!((rng2.ints, rng2.floats, rng2.doubles), (13, 0, 4));
+        let live2: Vec<_> = dust2.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(live2.len(), 2, "NewDustPerfect + the first CloneDust copy");
+        assert!(live2.iter().all(|d| d.dust_type == 5));
+        assert_eq!(live2[0].scale, 1.1, "dust4.scale = 1.1f (:41494)");
     }
 }
