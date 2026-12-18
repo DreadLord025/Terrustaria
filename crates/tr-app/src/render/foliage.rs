@@ -1,21 +1,21 @@
-//! `TileDrawing.DrawTrees`: canopy and branch sprites anchored to the
-//! transparent marker tiles of a tree, their `GetWindCycle` sway
-//! (`TileDrawing.cs:8137-8245`), and the ambient leaf gores of
-//! `TileDrawing.EmitTreeLeaves` (`TileDrawing.cs:7779-7891`).
+//! `TileDrawing.DrawTrees` (`TileDrawing.cs:8211-8485`): canopy and branch
+//! sprites anchored to the transparent marker tiles of a tree, their
+//! `GetWindCycle` sway (`TileDrawing.cs:7827-7853`), and the ambient leaf
+//! gores of `TileDrawing.EmitTreeLeaves` (`TileDrawing.cs:7932-8045`).
 //!
 //! W4-g68: the leaf PHYSICS moved to the `GorePool` — every spawn goes
-//! through `Gore.NewGore*` and `Gore_UpdateLeaf` (`Gore.cs:1085-1209`,
+//! through `Gore.NewGore*` and `Gore_UpdateLeaf` (`Gore.cs:1158-1283`,
 //! `tr_core::gore::GorePool::update_leaf`) ticks it in the `gores` phase
 //! like every other gore. The old private `LeafGore`/`tick_leaves` pair
 //! (a 400-cap Vec with its own fall/rest approximation) is retired.
 //! RNG: the C# `TileDrawing` owns ONE `UnifiedRandom _rand` (`TileDrawing.cs:104`,
-//! `:191`) that both the leaf/mushroom-light gates (`:7830`, `:8124`) and the
-//! liquid-drip gate (`:7609`) step. The port still SPLITS that stream: the
+//! `:191`) that both the leaf/mushroom-light gates (`:7983`, `:8283`) and the
+//! liquid-drip gate (`:7756`) step. The port still SPLITS that stream: the
 //! leaf/light gates take the caller's per-frame `FastRandom` (`render/tiles.rs`'s
 //! `leaf_rng`), the drip gate takes the App's persistent `UnifiedRandom`
 //! stand-in (`app/mod.rs:1234`, `frame/draw.rs:2868`). Known deviation (B1):
 //! unifying them needs callers outside this module. Separately, the `Main.rand`
-//! draws (`EmitTreeLeaves`' hallowed `Next(0, 28)` at `TileDrawing.cs:7884` and
+//! draws (`EmitTreeLeaves`' hallowed `Next(0, 28)` at `TileDrawing.cs:8038` and
 //! every `NewGore` internal roll) ride the injected `UnifiedRandom main_rand` —
 //! two streams, kept separate (the W4-d60 census precedent).
 use crate::assets;
@@ -28,12 +28,12 @@ use tr_core::wind;
 use tr_core::{tree, UnifiedRandom, World, TILE_PX};
 use tr_render::SpriteRenderer;
 
-/// `WorldGen.SolidTile(Tile)` (`WorldGen.cs:69957-69974`): the STRICT test —
+/// `WorldGen.SolidTile(Tile)` (`WorldGen.cs:70717-70734`): the STRICT test —
 /// a null tile counts solid; otherwise active, not framed off, solid, not a
 /// solid-top, not a half brick, not sloped. `Main.tileSolid[192]` is `true` at
-/// runtime (`Main.cs:10258`); the `tileSolid[192] = false` in the SmoothWorld
-/// pass (`WorldGen.cs:16607`) is a worldgen-time temporary the later Piles
-/// pass restores (`WorldGen.cs:19447`), so the living-leaf block is solid here
+/// runtime (`Main.cs:10544`); the `tileSolid[192] = false` in the SmoothWorld
+/// pass (`WorldGen.cs:16708`) is a worldgen-time temporary the later Piles
+/// pass restores (`WorldGen.cs:19609`), so the living-leaf block is solid here
 /// (the generated `TILE_SOLID` already has bit 192 set).
 fn solid_tile(tile: Option<&tr_core::tile::Tile>) -> bool {
     let Some(t) = tile else { return true };
@@ -45,9 +45,9 @@ fn solid_tile(tile: Option<&tr_core::tile::Tile>) -> bool {
         && t.slope() == 0
 }
 
-/// `TileDrawing.EmitLiquidDrops` (`TileDrawing.cs:7594-7674`): the drip
+/// `TileDrawing.EmitLiquidDrops` (`TileDrawing.cs:7741-7825`): the drip
 /// gores under vine tips / stalactites / shimmer candles — called from the
-/// `TileDrawing.Draw` switch (`:688-694`, kinds 373/374/375/461/709, then
+/// `TileDrawing.Draw` switch (`:693-699`, kinds 373/374/375/461/709, then
 /// `continue`), NOT from `DrawTiles_EmitParticles` (the W4-d60 deferral
 /// note; the g30 special-points driver records the cells, this is the
 /// emission body). W4-g68 ports the unclaimed arm.
@@ -55,7 +55,8 @@ fn solid_tile(tile: Option<&tr_core::tile::Tile>) -> bool {
 /// RNG census (the two-stream rule): the gate `Next(num * 2)` rides
 /// `TileDrawing._rand` (`rand`); the `Gore.NewGore` internals ride
 /// `Main.rand` (`main_rand`) — the C# call runs outside every SwapRandom
-/// block (`Main.cs:17811-17812`). The gate short-circuits: a wet tile
+/// block (the update scopes are `Main.cs:18012-18086`; the draw path
+/// `:65046-65081` runs outside them). The gate short-circuits: a wet tile
 /// (`liquid != 0`) draws NOTHING.
 ///
 /// `zone_corrupt`/`zone_crimson`/`zone_hallow` are the C#
@@ -66,7 +67,7 @@ fn solid_tile(tile: Option<&tr_core::tile::Tile>) -> bool {
 /// **WIRED (W4-g68 wiring wave)** at [`emit_liquid_drops_area`] — the
 /// per-frame world pass in `frame/draw.rs` (the tile-cracks precedent),
 /// NOT the G6-cached `draw_tiles` range. The C# call site is the
-/// `TileDrawing.Draw` switch (`:693`); the g30 special-points driver's
+/// `TileDrawing.Draw` switch (`:698`); the g30 special-points driver's
 /// `liquid_drop_cells` is the tile-pass-attach CONTRACT for the same
 /// cells (UNION-CONTRACT-tilepass §5 d60 row, `task/W4-g31` tip
 /// `c3027a38`): g30 records `(x, y, kind)` during the classify walk, this
@@ -90,19 +91,19 @@ pub(crate) fn emit_liquid_drops(
     main_rand: &mut UnifiedRandom,
     gore: &mut GorePool,
 ) {
-    // `:7596-7608`: the frequency per emitter kind.
+    // `:7743-7755`: the frequency per emitter kind.
     let num: i32 = match kind {
         374 => 120,
         375 | 461 => 180,
         _ => 60,
     };
-    // `:7609-7612`: the wet-tile refusal precedes the roll (no draw), then
+    // `:7756-7759`: the wet-tile refusal precedes the roll (no draw), then
     // the 1/(2*num) gate on `_rand` (`Next(num * 2)` — one stream step).
     let wet = world.tile(i, j).is_some_and(|t| t.liquid != 0);
     if wet || rand.next_max(num * 2) != 0 {
         return;
     }
-    // `:7613-7625`: the anti-cluster box — the tile rect widened ±34 px in
+    // `:7760-7776`: the anti-cluster box — the tile rect widened ±34 px in
     // X, −100/+300 in Y (Height = 400 from the −100 top); any live drip
     // gore intersecting it refuses the spawn (the strict XNA `Intersects`).
     let rect = (i * 16 - 34, j * 16 - 100, 16 + 68, 400);
@@ -119,7 +120,7 @@ pub(crate) fn emit_liquid_drops(
             }
         }
     }
-    // `:7626-7671`: the drip type by water style, then the emitter overrides.
+    // `:7777-7822`: the drip type by water style, then the emitter overrides.
     let position = Vec2::new((i * 16) as f32, (j * 16) as f32);
     let mut drip_type = if water_style == 14 || water_style == 13 {
         706
@@ -134,7 +135,7 @@ pub(crate) fn emit_liquid_drops(
         374 => drip_type = 716, // lava stalactite
         375 => drip_type = 717, // honey stalactite
         461 => {
-            // The shimmer candle: biome-tinted (`:7652-7667`), the LAST
+            // The shimmer candle: biome-tinted (`:7803-7818`), the LAST
             // matching zone wins in C# order (corrupt → crimson → hallow).
             drip_type = 943;
             if zone_corrupt {
@@ -150,32 +151,32 @@ pub(crate) fn emit_liquid_drops(
         709 => drip_type = 1383, // the water candle
         _ => {}
     }
-    // `:7672-7673`: `NewGore(position, default, type)` then the velocity
+    // `:7823-7824`: `NewGore(position, default, type)` then the velocity
     // zeroing — the spawn's internal kick draws still fire.
     let n = gore.new_gore(main_rand, world, position, Vec2::ZERO, drip_type, 1.0);
     gore.slot_mut(n).velocity *= 0.0;
 }
 
 /// The W4-g68 wiring seam: the `TileDrawing.Draw` switch's drip arm
-/// (`TileDrawing.cs:688-694`) as a per-frame world pass — the tile-cracks
+/// (`TileDrawing.cs:693-699`) as a per-frame world pass — the tile-cracks
 /// precedent (`frame/draw.rs`, right after the cached tile range), so the
 /// emission cadence is per-DRAW like the C#, never per-G6-rebuild, and the
 /// `WorldFrameKey` stays untouched.
 ///
 /// The C# walks `GetScreenDrawArea`'s padded `Draw` rect per call
-/// (`TileDrawing.cs:503-506`: rows `firstTileY..lastTileY+4` exclusive,
+/// (`TileDrawing.cs:509-511`: rows `firstTileY..lastTileY+4` exclusive,
 /// cols `firstTileX-2..lastTileX+2` exclusive, area clamps 4 / max−4 at
-/// `:6558-6573`). The port builds that same rect with the tile pass's own
+/// `:6672-6709`). The port builds that same rect with the tile pass's own
 /// [`crate::render::tile_pass::get_screen_draw_area`] +
 /// [`crate::render::tile_pass::draw_loop_bounds`].
 /// Row-major (y outer, x inner) like the C# loop, so the shared `_rand`
 /// gate draws fire in the C#'s order.
 ///
 /// The layer filter: the five drip kinds are non-solid (no
-/// `Main.tileSolid` write, no `DrawTileInSolidLayer` row — `TileID.cs:516`
+/// `Main.tileSolid` write, no `DrawTileInSolidLayer` row — `TileID.cs:219-231`
 /// lists only 11/470/475/78/579), so they ride the `solidLayer: false`
 /// `Draw` pass; the port's fused tile pass has no layer split, this scan
-/// IS that pass's drip arm. `tile.active()` is the `:517` gate (the
+/// IS that pass's drip arm. `tile.active()` is the `:522` gate (the
 /// actuated/inactive bit does NOT gate the C# emission — only `active()`).
 ///
 /// RNG: `rand` is the App's PERSISTENT `UnifiedRandom` stand-in for
@@ -185,7 +186,7 @@ pub(crate) fn emit_liquid_drops(
 /// `leaf_rng`) — the recorded B1 deviation (this scan is the `_rand`
 /// consumer that keeps the persistent stream).
 /// `main_rand` is the bare global `Main.rand` — the emission runs outside
-/// every `SwapRandom` block (`Main.cs:17811-17812`).
+/// every `SwapRandom` block (`Main.cs:18012-18086`; draw path `:65046-65081`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_liquid_drops_area(
     world: &World,
@@ -200,8 +201,8 @@ pub(crate) fn emit_liquid_drops_area(
     main_rand: &mut UnifiedRandom,
     gore: &mut GorePool,
 ) {
-    // J7-11/B2: the `Draw` loop's padded rect (`TileDrawing.cs:503-506`) on the
-    // `GetScreenDrawArea` area (`:6549-6573`): X `first-2..last+2`, Y
+    // J7-11/B2: the `Draw` loop's padded rect (`TileDrawing.cs:509-511`) on the
+    // `GetScreenDrawArea` area (`:6672-6709`): X `first-2..last+2`, Y
     // `first..last+4`, exclusive — the same `draw_loop_bounds` the tile pass
     // walks (`render/tiles.rs:717`).
     let area = crate::render::tile_pass::get_screen_draw_area(
@@ -225,7 +226,7 @@ pub(crate) fn emit_liquid_drops_area(
             let Some(t) = world.tile(tx, ty) else {
                 continue;
             };
-            // `:517`: active tiles only; the switch arm (`:688-694`) is
+            // `:522`: active tiles only; the switch arm (`:693-699`) is
             // the five drip kinds, then `continue` (no sprite here — the
             // tile itself draws in the cached range).
             if !t.active() || !matches!(t.kind, 373 | 374 | 375 | 461 | 709) {
@@ -249,15 +250,15 @@ pub(crate) fn emit_liquid_drops_area(
 }
 
 /// J7-1: the glowing-mushroom tree (`treeStyle == 14`, ground kind 70) light
-/// arm. C# `TileDrawing.cs:8122-8134` (top), `:8167-8179` (branch L) and
-/// `:8215-8227` (branch R) are identical:
+/// arm. C# `TileDrawing.cs:8281-8297` (top), `:8333-8349` (branch L) and
+/// `:8388-8404` (branch R) are identical:
 /// `n = _rand.Next(28,42) * 0.005 + (270 - Main.mouseTextColor) / 1000`;
 /// `AddLight(x, y, 0.1, 0.2 + n/2, 0.7 + n)` when `tile.color() == 0`, else
 /// `WorldGen.paintColor(tile.color()) / 255` per channel.
 ///
 /// The `_rand.Next(28,42)` fires on every DrawTrees pass (the arm is NOT inside
 /// `EmitTreeLeaves`' `_isActiveAndNotPaused` gate); only the `AddLight` call
-/// itself is gated on `!Main.gamePaused` (`Lighting.cs:159`).
+/// itself is gated on `!Main.gamePaused` (`Lighting.cs:163`).
 #[allow(clippy::too_many_arguments)]
 fn tree_marker_light(
     rng: &mut FastRandom,
@@ -285,14 +286,62 @@ fn tree_marker_light(
     tree_lights.push(tr_core::lighting::DynamicLight { x, y, rgb });
 }
 
-/// `TileDrawing.DrawTrees`: canopy and branch sprites anchored to the transparent
-/// marker tiles of a tree. `DrawTrees` walks only `_specialPositions[Tree]`, which
-/// `CacheSpecialDraws_Part1` fills for the cells the `Draw` loop visits
-/// (`TileDrawing.cs:504-506`, `:4260-4283`), so the scan rect is exactly the
+/// The per-cell `tileLight` bytes the `CacheSpecialDraws_Part1` gate sees:
+/// `Lighting.GetColor(x, y)` (`Lighting.cs:222-250`) then
+/// `DrawTiles_GetLightOverride` (`TileDrawing.cs:6747-6812`). Of the override
+/// arms only `fullbrightBlock()` (`:6749-6752`) can fire for the tree/palm
+/// marker kinds; the type rewrites are keyed on 541/631/19/83/84/61/703/481-483.
+fn marker_light_bytes(t: &tr_core::tile::Tile, raw: [f32; 3], brightness: f32) -> [u8; 4] {
+    if t.fullbright_block() {
+        return [255, 255, 255, 255];
+    }
+    let b = tr_render::quality_light::tile_light_bytes(raw, brightness);
+    [b[0], b[1], b[2], 255]
+}
+
+/// `CacheSpecialDraws_Part1`'s `skipDraw` gate (`TileDrawing.cs:979-1001`,
+/// `:4288-4291`) for a tree/palm marker cell: `skipDraw = !flag` returns
+/// before the Tree switch, so a marker failing the `flag` / `IsVisible` test
+/// is never added to `_specialPositions[Tree]` and `DrawTrees` neither draws
+/// it nor runs `EmitTreeLeaves` / the `treeStyle == 14` light roll.
+#[allow(clippy::too_many_arguments)]
+fn marker_draw_gate(
+    kind: u16,
+    frame_y: i16,
+    wall: u16,
+    light: [u8; 4],
+    glow_mask_id: i16,
+    fullbright_wall: bool,
+    invisible_block: bool,
+    show_invisible_blocks: bool,
+) -> bool {
+    tr_render::animated_tiles::tile_draw_gate(
+        kind,
+        frame_y,
+        wall,
+        light,
+        // `GetTileDrawData`'s `glowTexture` record (`TileDrawing.cs:6181-6185`):
+        // the ash tree 634 is the only tree/palm marker kind that sets one.
+        kind == 634,
+        glow_mask_id,
+        fullbright_wall,
+        invisible_block,
+        show_invisible_blocks,
+        true,
+    )
+    .draw
+}
+
+/// `TileDrawing.DrawTrees` (`TileDrawing.cs:8211-8485`): canopy and branch sprites
+/// anchored to the transparent marker tiles of a tree. `DrawTrees` walks only
+/// `_specialPositions[Tree]`, which `CacheSpecialDraws_Part1` fills for the
+/// cells the `Draw` loop visits (`TileDrawing.cs:509-511`, `:4292-4316`), after
+/// the `flag` / `IsVisible` gate (`:979-1001`) — a marker failing it returns
+/// at `:4288-4291` and never registers — so the scan rect is exactly the
 /// draw-loop rect passed in — an 80x80 canopy's overhang is the renderer's
 /// business, not an extra scan band. The sway is
-/// `GetWindCycle(x, y, _treeWindCounter)` (`TileDrawing.cs:8137-8245`), skipped
-/// when the marker tile sits in front of a wall (`flag`, line 8073), and every
+/// `GetWindCycle(x, y, _treeWindCounter)` (`TileDrawing.cs:7827-7853`), skipped
+/// when the marker tile sits in front of a wall (`flag`, line 8232), and every
 /// top/branch rolls for an ambient leaf (`EmitTreeLeaves`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_tree_foliage(
@@ -307,20 +356,20 @@ pub(crate) fn draw_tree_foliage(
     rng: &mut FastRandom,
     main_rand: &mut UnifiedRandom,
     gore: &mut GorePool,
-    // `TileDrawing._isActiveAndNotPaused` (`TileDrawing.cs:7781-7784`).
+    // `TileDrawing._isActiveAndNotPaused` (`TileDrawing.cs:7934-7937`).
     emit_effects: bool,
-    // `Main.mouseTextColor` (`TileDrawing.cs:8124`): the treeStyle-14 glow
+    // `Main.mouseTextColor` (`TileDrawing.cs:8283`): the treeStyle-14 glow
     // pulse. J7-1.
     mouse_text_color: u8,
     // J7-1: the `DrawTrees` `Lighting.AddLight` sources, consumed by the next
-    // frame's light compute (the engine's swap, `LightingEngine.cs:228-233`).
+    // frame's light compute (the engine's swap, `LightingEngine.cs:233`).
     tree_lights: &mut Vec<tr_core::lighting::DynamicLight>,
     x0: i32,
     y0: i32,
     x1: i32,
     y1: i32,
 ) -> u32 {
-    // `Lighting.AddLight` is skipped while paused (`Lighting.cs:159`) and the
+    // `Lighting.AddLight` is skipped while paused (`Lighting.cs:163`) and the
     // engine keeps its last list, so only rebuild on a live frame.
     if emit_effects {
         tree_lights.clear();
@@ -332,6 +381,25 @@ pub(crate) fn draw_tree_foliage(
     let fx1 = x1.min(world.width - 1);
     let fy0 = y0.max(0);
     let fy1 = y1.min(world.height - 1);
+    // `CacheSpecialDraws_Part1`'s `skipDraw = !flag` gate (`TileDrawing.cs:
+    // 979-1001`, `:4288-4291`) per marker cell: the visible light test runs
+    // on `Lighting.GetColor` bytes (`Lighting.cs:222-250`) after
+    // `DrawTiles_GetLightOverride` (`TileDrawing.cs:6747-6812`). The echo
+    // sight flag rides `env::show_invisible()` (the caller's live spectre /
+    // echo-monolith value is computed in `frame/draw.rs` and not threaded
+    // here; tree markers cannot be echo-coated in normal play).
+    let marker_draws = |t: &tr_core::tile::Tile, tx: i32, ty: i32| {
+        marker_draw_gate(
+            t.kind,
+            t.frame_y,
+            t.wall,
+            marker_light_bytes(t, light.get(tx, ty), style.brightness),
+            tr_core::glowmask::tile_glow_mask(t.kind),
+            world.fullbright_wall(tx, ty),
+            world.invisible_block(tx, ty),
+            crate::env::show_invisible(),
+        )
+    };
     let mut quads = 0;
     for ty in fy0..=fy1 {
         for tx in fx0..=fx1 {
@@ -341,9 +409,14 @@ pub(crate) fn draw_tree_foliage(
             if !t.active() {
                 continue;
             }
-            // Palm canopy (`TileDrawing.cs:8254-8297`): kind 323 frameX 88..=132
+            // Palm canopy (`TileDrawing.cs:8434-8479`): kind 323 frameX 88..=132
             // draws only the top canopy — no generic arms, no branch sprite.
             if t.kind == 323 && (88..=132).contains(&t.frame_x) {
+                // `CacheSpecialDraws_Part1` returns before the Tree switch
+                // when `skipDraw` is set (`TileDrawing.cs:4288-4291`).
+                if !marker_draws(t, tx, ty) {
+                    continue;
+                }
                 let biome = tr_core::drawdata::palm_tree_biome(world, tx, ty);
                 let Some(palm) = palm_canopy_data(biome, t.frame_x) else {
                     continue;
@@ -353,14 +426,14 @@ pub(crate) fn draw_tree_foliage(
                 else {
                     continue;
                 };
-                // J7-6: `TileDrawing.cs:8293-8296` fullbright palm canopy.
+                // J7-6: `TileDrawing.cs:8474-8477` fullbright palm canopy.
                 let color = if t.fullbright_block() {
                     [1.0, 1.0, 1.0, 1.0]
                 } else {
                     let c = style.shade(light.get(tx, ty), tx, ty, anim_time);
                     [c[0], c[1], c[2], 1.0]
                 };
-                // `bool flag = tile.wall > 0` (`TileDrawing.cs:8073`).
+                // `bool flag = tile.wall > 0` (`TileDrawing.cs:8232`).
                 let cycle = if t.wall > 0 {
                     0.0
                 } else {
@@ -395,10 +468,15 @@ pub(crate) fn draw_tree_foliage(
             let Some(part) = tree::TreePart::marker(t.frame_x, t.frame_y) else {
                 continue;
             };
+            // Same `skipDraw` gate for the tree markers: an unlit marker is
+            // not in `_specialPositions[Tree]` (`TileDrawing.cs:979-1001`).
+            if !marker_draws(t, tx, ty) {
+                continue;
+            }
             let Some(f) = tree::foliage_at(world, tx, ty, part, t.frame_y, t.kind) else {
                 continue;
             };
-            // J7-6: `TileDrawing.cs:8145-8148` (and the branch twins):
+            // J7-6: `TileDrawing.cs:8309-8312` (and the branch twins):
             // `fullbrightBlock()` repaints the canopy/palm white.
             let color = if t.fullbright_block() {
                 [1.0, 1.0, 1.0, 1.0]
@@ -408,7 +486,7 @@ pub(crate) fn draw_tree_foliage(
             };
             let px = tx as f32 * TILE_PX;
             let py = ty as f32 * TILE_PX;
-            // `bool flag = tile.wall > 0` (`TileDrawing.cs:8073`): a tree in
+            // `bool flag = tile.wall > 0` (`TileDrawing.cs:8232`): a tree in
             // front of a wall does not sway.
             let cycle = if t.wall > 0 {
                 0.0
@@ -419,7 +497,7 @@ pub(crate) fn draw_tree_foliage(
                 tree::TreePart::Top => {
                     // J7-1/J7-2/J7-10: the leaf roll and the treeStyle-14
                     // light run BEFORE the texture fetch (`TileDrawing.cs:
-                    // 8121/8124` vs `:8135`).
+                    // 8280/8283` vs `:8299`).
                     emit_tree_leaves(
                         world, wind, tx, ty, tx, rng, main_rand, gore, emit_effects,
                     );
@@ -431,7 +509,7 @@ pub(crate) fn draw_tree_foliage(
                     if let Some(uv) =
                         lookups.foliage_uv(f.style, true, sx, 0, f.top_w as u32, f.top_h as u32)
                     {
-                        // `TileDrawing.cs:8136-8149`: the top leans right with
+                        // `TileDrawing.cs:8300-8320`: the top leans right with
                         // the sway, sinks by its magnitude, and rotates about
                         // the trunk anchor by `cycle * 0.08`.
                         let (pos, rot) = top_placement(px, py, cycle, f.top_w, f.top_h);
@@ -447,7 +525,7 @@ pub(crate) fn draw_tree_foliage(
                         );
                         quads += 1;
                         // J7-3: ash trees draw `GlowMask[316]` over the top
-                        // (`TileDrawing.cs:8150-8153`).
+                        // (`TileDrawing.cs:8314-8319`).
                         if t.kind == 634 {
                             if let Some(g) = lookups.glow_uv(
                                 "Glow_316",
@@ -471,7 +549,7 @@ pub(crate) fn draw_tree_foliage(
                 }
                 tree::TreePart::BranchLeft => {
                     // J7-1/2/10: roll + light before the texture fetch
-                    // (`TileDrawing.cs:8166/8169` vs `:8180`).
+                    // (`TileDrawing.cs:8332/8335` vs `:8351`).
                     emit_tree_leaves(
                         world, wind, tx, ty, tx + 1, rng, main_rand, gore, emit_effects,
                     );
@@ -481,7 +559,7 @@ pub(crate) fn draw_tree_foliage(
                     );
                     let sy = f.frame as i32 * 42;
                     if let Some(uv) = lookups.foliage_uv(f.style, false, 0, sy, 40, 40) {
-                        // `TileDrawing.cs:8181-8197` (frameX == 44): the branch
+                        // `TileDrawing.cs:8352-8368` (frameX == 44): the branch
                         // leans away from the trunk for positive sway and
                         // rotates about its trunk-side anchor by
                         // `cycle * 0.06`.
@@ -498,7 +576,7 @@ pub(crate) fn draw_tree_foliage(
                         );
                         quads += 1;
                         // J7-3: `GlowMask[317]` over the branch
-                        // (`TileDrawing.cs:8198-8201`).
+                        // (`TileDrawing.cs:8369-8374`).
                         if t.kind == 634 {
                             if let Some(g) = lookups.glow_uv("Glow_317", 0, sy, 40, 40) {
                                 r.push_sprite_origin_rot(
@@ -516,7 +594,7 @@ pub(crate) fn draw_tree_foliage(
                 }
                 tree::TreePart::BranchRight => {
                     // J7-1/2/10: roll + light before the texture fetch
-                    // (`TileDrawing.cs:8214/8217` vs `:8228`).
+                    // (`TileDrawing.cs:8387/8390` vs `:8406`).
                     emit_tree_leaves(
                         world, wind, tx, ty, tx - 1, rng, main_rand, gore, emit_effects,
                     );
@@ -526,7 +604,7 @@ pub(crate) fn draw_tree_foliage(
                     );
                     let sy = f.frame as i32 * 42;
                     if let Some(uv) = lookups.foliage_uv(f.style, false, 42, sy, 40, 40) {
-                        // `TileDrawing.cs:8229-8245` (frameX == 66): mirrored —
+                        // `TileDrawing.cs:8407-8423` (frameX == 66): mirrored —
                         // the branch leans left for negative sway, origin on
                         // its left edge.
                         let (pos, rot) = branch_placement(part, px, py, cycle);
@@ -542,7 +620,7 @@ pub(crate) fn draw_tree_foliage(
                         );
                         quads += 1;
                         // J7-3: `GlowMask[317]` over the branch
-                        // (`TileDrawing.cs:8246-8249`).
+                        // (`TileDrawing.cs:8424-8429`).
                         if t.kind == 634 {
                             if let Some(g) = lookups.glow_uv("Glow_317", 42, sy, 40, 40) {
                                 r.push_sprite_origin_rot(
@@ -564,14 +642,15 @@ pub(crate) fn draw_tree_foliage(
     quads
 }
 
-/// `TileDrawing.EmitTreeLeaves` (`TileDrawing.cs:7779-7891`): the per-part roll
+/// `TileDrawing.EmitTreeLeaves` (`TileDrawing.cs:7932-8045`): the per-part roll
 /// for one ambient leaf. `(tile_x, tile_y)` is the tree-part marker,
 /// `grass_x` the trunk column (`x`, `x+1` for a frameX-44 branch and `x-1` for
-/// a frameX-66 branch); the grass row is the ground tile the
-/// `GetCommonTreeFoliageData` walk found. W4-g68: the spawn goes straight
-/// into the gore pool via `NewGoreDirect` — the `RandomVector2` velocity
-/// argument is discarded by the SpecialAI-3 leaf init (`Gore.cs:1393`) but
-/// its two `Main.rand` draws still fire (argument evaluation order).
+/// a frameX-66 branch); the grass row is the ground tile the marker kind's
+/// `Get*TreeFoliageData` walk found (`WorldGen.cs:63391-63651`). W4-g68: the
+/// spawn goes straight into the gore pool via `NewGoreDirect` — the
+/// `RandomVector2` velocity argument is discarded by the SpecialAI-3 leaf init
+/// (`Gore.cs:1465-1476`) but its two `Main.rand` draws still fire (argument
+/// evaluation order).
 #[allow(clippy::too_many_arguments)]
 fn emit_tree_leaves(
     world: &World,
@@ -585,33 +664,35 @@ fn emit_tree_leaves(
     emit_effects: bool,
 ) {
     if !emit_effects {
-        // `TileDrawing.cs:7781-7784`: `_isActiveAndNotPaused`.
+        // `TileDrawing.cs:7934-7937`: `_isActiveAndNotPaused`.
         return;
     }
     let Some(marker) = world.tile(tile_x, tile_y) else {
         return;
     };
     if marker.liquid > 0 {
-        // `TileDrawing.cs:7787-7790`.
+        // `TileDrawing.cs:7940-7943`.
         return;
     }
-    // `WorldGen.GetTreeLeaf` (`WorldGen.cs:29384-29598`) with the ground tile of
-    // the grass column (the 100-tile walk of `GetCommonTreeFoliageData`).
-    let Some(ground) = ground_tile(world, grass_x, tile_y) else {
+    // `WorldGen.GetTreeLeaf` (`WorldGen.cs:29685-29900`) over the ground tile
+    // of the marker kind's 100-tile `Get*TreeFoliageData` walk (c2130: the
+    // gem/vanity trees accept stone/moss and raw grass, not just the common
+    // set).
+    let Some(ground) = ground_tile(world, grass_x, tile_y, marker.kind) else {
         return;
     };
-    // J7-5: `GetTreeLeaf(tilePosX, ...)` → `WorldGen.cs:29473 x % 3` uses the
+    // J7-5: `GetTreeLeaf(tilePosX, ...)` → `WorldGen.cs:29775 x % 3` uses the
     // MARKER column, not the trunk column the leaf spawn shifts by.
     let (_, pass_style) =
         tree_leaf_pass_style(world, marker.kind, marker.frame_x, marker.frame_y, ground, tile_x);
-    // `TileDrawing.cs:7793-7814`: mushroom/boreal/ash trees and unknown styles
+    // `TileDrawing.cs:7945-7967`: mushroom/boreal/ash trees and unknown styles
     // never shed ambient leaves; hallowed trees (917-925, 1113-1121) shed half
     // as often.
     let hallowed = matches!(pass_style, 917..=925 | 1113..=1121);
     if pass_style == -1 || matches!(pass_style, 912 | 913 | 1278) {
         return;
     }
-    // `TileDrawing.cs:7816-7833`: the frequency chain.
+    // `TileDrawing.cs:7968-7986`: the frequency chain.
     let branch = tile_x != grass_x;
     let mut frequency = wind::leaf_frequency(wind.speed_current);
     if hallowed {
@@ -626,7 +707,7 @@ fn emit_tree_leaves(
     if rng.next_range(0, frequency) != 0 {
         return;
     }
-    // The spawn point (`TileDrawing.cs:7834-7886`).
+    // The spawn point (`TileDrawing.cs:7987-8040`).
     let mut pos = Vec2::new(tile_x as f32 * 16.0 + 8.0, tile_y as f32 * 16.0 + 8.0);
     if branch {
         pos.x += (tile_x - grass_x) as f32 * 12.0;
@@ -651,18 +732,19 @@ fn emit_tree_leaves(
     } else {
         pos += Vec2::new(-16.0, -16.0);
         if hallowed {
-            // `Main.rand.Next(0, 28) * 4` (`TileDrawing.cs:7884`) — Main.rand,
+            // `Main.rand.Next(0, 28) * 4` (`TileDrawing.cs:8038`) — Main.rand,
             // NOT `_rand` (the two-stream census).
             pos.y -= main_rand.next_range(0, 28) as f32 * 4.0;
         }
     }
     // `if (!WorldGen.SolidTile(vector.ToTileCoordinates()))` — the strict
-    // test (`WorldGen.cs:70111-70121`), `(int)x >> 4` tile coordinates.
+    // test (`WorldGen.cs:70872-70893`), `(int)x >> 4` tile coordinates
+    // (`Utils.cs:1891-1895`).
     let tx = (pos.x as i32) >> 4;
     let ty = (pos.y as i32) >> 4;
     if !solid_tile(world.tile(tx, ty)) {
         // `Gore.NewGoreDirect(vector, Utils.RandomVector2(Main.rand, -2, 2),
-        // passStyle, 0.7f + Main.rand.NextFloat() * 0.6f)` (`:7889`): the
+        // passStyle, 0.7f + Main.rand.NextFloat() * 0.6f)` (`:8043`): the
         // argument draws fire in order — velocity X, velocity Y, then the
         // scale roll — before `NewGore`'s own internals.
         let num3 = 2.0_f32;
@@ -676,20 +758,33 @@ fn emit_tree_leaves(
     }
 }
 
-/// `WorldGen.GetCommonTreeFoliageData`'s downward walk (`WorldGen.cs:62898-63022`):
-/// the first tile whose kind is one of the ten ground families; every other cell
-/// (trunk, herb, torch, foreign block) keeps the walk going.
-fn ground_tile(world: &World, x: i32, y: i32) -> Option<u16> {
+/// The `WorldGen.Get*TreeFoliageData` downward walk: the first cell the marker
+/// kind's own ground test accepts, 100 cells down the grass column. The forest
+/// tree uses the common-ground switch (`GetCommonTreeFoliageData`,
+/// `WorldGen.cs:63496-63651`); the variants their probes — `GemTreeGroundTest`
+/// (`:63465`: `Conversion.Stone` / `Conversion.Moss`), raw `Conversion.Grass`
+/// (`:63430`, no 23/199 grow-test exclusion and no `active()` gate — the F550
+/// foliage-probe shape) and `tile.type == 633` (`:63406`). Every other cell
+/// (trunk, herb, torch, foreign block) keeps the walk going; a null cell
+/// returns `None` (`return false`).
+fn ground_tile(world: &World, x: i32, y: i32, top_kind: u16) -> Option<u16> {
+    let variant = tree::TreeVariant::of(top_kind);
     for dy in 0..100 {
         let t = world.tile(x, y + dy)?;
-        if t.active() && tree::is_common_ground(t.kind) {
+        let hit = match variant {
+            Some(tree::TreeVariant::Gem) => tree::TreeVariant::Gem.ground_valid(t.kind as i32),
+            Some(tree::TreeVariant::Vanity) => td::SET_GRASS.has(t.kind),
+            Some(tree::TreeVariant::Ash) => t.kind == 633,
+            _ => tree::is_common_ground(t.kind),
+        };
+        if hit {
             return Some(t.kind);
         }
     }
     None
 }
 
-/// `TileDrawing.cs:8254-8297`: the Palm canopy frame — the top sheet style, its
+/// `TileDrawing.cs:8434-8479`: the Palm canopy frame — the top sheet style, its
 /// source rect (column from `frameX`, row from the biome) and size.
 struct PalmCanopy {
     style: usize,
@@ -701,7 +796,7 @@ struct PalmCanopy {
     y_off: i32,
 }
 
-/// `TileDrawing.cs:8255-8279`: frameX 110 => column 1, 132 => 2, else 0; normal
+/// `TileDrawing.cs:8436-8461`: frameX 110 => column 1, 132 => 2, else 0; normal
 /// palms (biome 0..=3) use style 15 / 80x80 / row `biome * 82` / offset 32,0;
 /// Oasis palms (biome 4..=7) style 21 / 114x98 / row `(biome - 4) * 98` / 48,2.
 /// Source X is `column * (width + 2)`. `None` outside the eight biomes.
@@ -730,7 +825,7 @@ fn palm_canopy_data(biome: i32, frame_x: i16) -> Option<PalmCanopy> {
     })
 }
 
-/// `TileDrawing.cs:8284-8291`: the canopy is drawn with `position` =
+/// `TileDrawing.cs:8465-8478`: the canopy is drawn with `position` =
 /// `(x*16 - xOff + frameY + w/2, y*16 + 16 + yOff)` and origin `(w/2, h)`, so
 /// the unrotated top-left is `(x*16 - xOff + frameY, y*16 + 16 + yOff - h)`.
 /// The sway adds `cycle*2` to X and `|cycle|*2` to Y and rotates
@@ -753,7 +848,7 @@ fn palm_placement(
     (pos, cycle * 0.08, [w * 0.5, h])
 }
 
-/// `TileDrawing.cs:8136-8149` (the `frameX == 22` top arm): the canopy centre
+/// `TileDrawing.cs:8300-8320` (the `frameX == 22` top arm): the canopy centre
 /// sits at `px + 8 - top_w/2 + cycle*2`, sinks by `py + 16 - top_h +
 /// abs(cycle)*2`, and rotates `cycle * 0.08`. Returns `(position, rotation)`.
 fn top_placement(px: f32, py: f32, cycle: f32, top_w: f32, top_h: f32) -> ([f32; 2], f32) {
@@ -765,12 +860,12 @@ fn top_placement(px: f32, py: f32, cycle: f32, top_w: f32, top_h: f32) -> ([f32;
     (pos, rot)
 }
 
-/// `TileDrawing.cs:8181-8197` (frameX == 44) and `:8229-8245` (frameX == 66):
+/// `TileDrawing.cs:8352-8368` (frameX == 44) and `:8407-8423` (frameX == 66):
 /// the branch position starts at `(x*16 + 16, y*16 + 12)` (left) or
 /// `(x*16, y*16 + 18)` (right, drawn at 40x40 from origin `(0, 30)`, which the
 /// port folds into the same `py - 12` anchor); `X += num12` only when it leans
-/// away from the trunk (`:8187-8190` left-positive, `:8235-8238` right-negative),
-/// then `X ±= |num12| * 2` (`:8191` / `:8239`), rotating `num12 * num4`
+/// away from the trunk (`:8358-8361` left-positive, `:8413-8416` right-negative),
+/// then `X ±= |num12| * 2` (`:8362` / `:8417`), rotating `num12 * num4`
 /// (`cycle * 0.06`). Returns `(position, rotation)`.
 fn branch_placement(part: tree::TreePart, px: f32, py: f32, cycle: f32) -> ([f32; 2], f32) {
     let mut pos = match part {
@@ -797,11 +892,11 @@ fn branch_placement(part: tree::TreePart, px: f32, py: f32, cycle: f32) -> ([f32
     (pos, rot)
 }
 
-/// `WorldGen.GetTreeLeaf` (`WorldGen.cs:29384-29598`): the leaf-gore style of
+/// `WorldGen.GetTreeLeaf` (`WorldGen.cs:29685-29900`): the leaf-gore style of
 /// the tree marker over its ground tile. Delegates to the canonical port
 /// [`tr_core::tree::tree_leaf`] so BOTH hallow arms stay in one place — the
-/// style-3/19 table (`917 + …`, `:29471-29511`) and the `GetHollowTreeFoliageStyle
-/// == 20` table (`1113 + …, :29512-29591`). `x` is the MARKER column (the C#
+/// style-3/19 table (`917 + …`, `:29771-29813`) and the `GetHollowTreeFoliageStyle
+/// == 20` table (`1113 + …, :29814-29896`). `x` is the MARKER column (the C#
 /// `i % 3` / `i % 6`); `frame_x` feeds the marker gate there.
 fn tree_leaf_pass_style(
     world: &World,
@@ -823,7 +918,7 @@ mod tests {
     const EPS: f32 = 1e-4;
 
     /// J7-1: the glowing-mushroom (`treeStyle == 14`) marker light
-    /// (`TileDrawing.cs:8122-8134`): `n = _rand.Next(28,42)*0.005 +
+    /// (`TileDrawing.cs:8281-8297`): `n = _rand.Next(28,42)*0.005 +
     /// (270 - mouseTextColor)/1000`, `AddLight(x,y,0.1,0.2+n/2,0.7+n)` for an
     /// unpainted tile, `WorldGen.paintColor` bytes/255 otherwise. The `_rand`
     /// roll always fires; `AddLight` only while not paused.
@@ -857,7 +952,7 @@ mod tests {
         assert_eq!(lights.len(), 1);
         assert_eq!(lights[0].rgb, [1.0, 0.0, 0.0]);
 
-        // Paused: `AddLight` is skipped (`Lighting.cs:159`) but the roll still
+        // Paused: `AddLight` is skipped (`Lighting.cs:163`) but the roll still
         // advances `_rand` (DrawTrees is not inside the emit gate).
         let mut rng = FastRandom::new(7);
         let mut ref_rng = FastRandom::new(7);
@@ -869,7 +964,7 @@ mod tests {
     }
 
     /// `WorldGen.GetGemTreeFoliageData` / `GetVanityTreeFoliageData` /
-    /// `GetAshTreeFoliageData` (`WorldGen.cs:62801-62879`): the style, canopy
+    /// `GetAshTreeFoliageData` (`WorldGen.cs:63391-63494`): the style, canopy
     /// size, and the ground each variant accepts.
     #[test]
     fn variant_foliage_styles_match_worldgen() {
@@ -911,7 +1006,7 @@ mod tests {
         assert_eq!(common.style, 0);
     }
 
-    /// `TileDrawing.cs:8136-8149` (the `frameX == 22` top arm): the canopy
+    /// `TileDrawing.cs:8300-8320` (the `frameX == 22` top arm): the canopy
     /// centre sits at `px + 8 - top_w/2 + cycle*2`, sinks by
     /// `py + 16 - top_h + abs(cycle)*2`, and rotates `cycle * 0.08`.
     #[test]
@@ -936,7 +1031,7 @@ mod tests {
         assert!(rot.abs() < EPS);
     }
 
-    /// `TileDrawing.cs:8181-8197` (frameX == 44) and `:8229-8245` (frameX ==
+    /// `TileDrawing.cs:8352-8368` (frameX == 44) and `:8407-8423` (frameX ==
     /// 66): both branch arms rotate about their trunk-side anchor by
     /// `cycle * 0.06`.
     #[test]
@@ -951,7 +1046,7 @@ mod tests {
     }
 
     /// The branch placements lean away from the trunk with the sway
-    /// (`TileDrawing.cs:8181-8197` / `:8229-8245`), mirrored per side.
+    /// (`TileDrawing.cs:8352-8368` / `:8407-8423`), mirrored per side.
     #[test]
     fn branch_positions_lean_away_from_the_trunk() {
         // Left branch anchored at `px - 24, py - 12`; positive sway leans
@@ -971,7 +1066,7 @@ mod tests {
         assert!((pos[1] - 84.0).abs() < EPS);
     }
 
-    /// `TileDrawing.cs:8254-8297`: Palm canopy parameters.
+    /// `TileDrawing.cs:8434-8479`: Palm canopy parameters.
     /// Normal Palm (biome 0..3): style 15, 80x80, source row biome*82, offsets 32/0.
     /// Oasis Palm (biome 4..7): style 21, 114x98, source row (biome-4)*98, offsets 48/2.
     #[test]
@@ -1017,7 +1112,7 @@ mod tests {
         );
     }
 
-    /// Palm placement (`TileDrawing.cs:8284-8297`): the drawn position is
+    /// Palm placement (`TileDrawing.cs:8465-8478`): the drawn position is
     /// `(x*16 - xOff + frameY + w/2, y*16 + 16 + yOff)` with origin `(w/2, h)`,
     /// so the unrotated top-left is `(x*16 - xOff + frameY, y*16 + 16 + yOff - h)`;
     /// the sway adds `cycle*2` to X, `|cycle|*2` to Y and rotates `cycle * 0.08`.
@@ -1080,7 +1175,7 @@ mod tests {
             .collect()
     }
 
-    /// `EmitTreeLeaves`' two-stream census (`TileDrawing.cs:7884`, `:7889`):
+    /// `EmitTreeLeaves`' two-stream census (`TileDrawing.cs:8038`, `:8043`):
     /// the hallowed height pick rolls `Main.rand`, NOT `_rand`; the spawn's
     /// `RandomVector2` pair + scale roll + `NewGore` internals all ride
     /// `Main.rand`. A forced frequency-1 gate isolates one spawn.
@@ -1130,7 +1225,133 @@ mod tests {
         assert!((0.7..1.3).contains(&s), "scale {s}");
     }
 
-    /// The `_isActiveAndNotPaused` gate (`:7781-7784`): no draws, no spawn.
+    /// c2130: `EmitTreeLeaves` uses the marker kind's own
+    /// `Get*TreeFoliageData` ground walk, not the common-ground set:
+    /// `GetGemTreeFoliageData` accepts `Conversion.Stone` / `Conversion.Moss`
+    /// (`WorldGen.cs:63465`, `GemTreeGroundTest` `:30606-30617`),
+    /// `GetVanityTreeFoliageData` raw `Conversion.Grass` including 23/199
+    /// (`:63430`), and `GetAshTreeFoliageData` `tile.type == 633` (`:63406`).
+    /// `GetTreeLeaf`'s top-kind overrides (`:29711-29735`) then yield
+    /// passStyle 1249+/1248/1257/1278; ash 1278 is filtered (`TileDrawing.cs:
+    /// 7945-7967`), gem and vanity roll and spawn a leaf gore.
+    #[test]
+    fn c2130_variant_trees_shed_leaves_over_their_own_ground() {
+        let mut wind = tr_core::wind::Wind::new(7);
+        wind.speed_current = 0.0;
+        wind.world_surface = f64::INFINITY;
+        let gate_seed = (0..200_000u64)
+            .find(|&seed| {
+                let mut probe = FastRandom::new(seed);
+                probe.next_range(0, wind::leaf_frequency(0.0)) == 0
+            })
+            .expect("a leaf gate-hit seed");
+        for (top, ground, want_style) in [
+            (583u16, 1u16, 1249), // gem topaz over stone (Conversion.Stone)
+            (589, 1, 1255),       // gem amber over stone
+            (596, 23, 1248),      // sakura over corrupt grass (raw Conversion.Grass)
+            (616, 199, 1257),     // willow over crimson grass
+        ] {
+            let mut w = leaf_world();
+            place(&mut w, 10, 20, top);
+            let i = w.index(10, 20);
+            w.tiles[i].frame_x = 22;
+            w.tiles[i].frame_y = 198;
+            place(&mut w, 10, 24, ground);
+            let mut rng = FastRandom::new(gate_seed);
+            let mut main_rand = UnifiedRandom::new(7);
+            let mut pool = GorePool::new();
+            emit_tree_leaves(&w, &wind, 10, 20, 10, &mut rng, &mut main_rand, &mut pool, true);
+            let live = live_leaves(&pool);
+            assert_eq!(live.len(), 1, "top {top} ground {ground}");
+            assert_eq!(
+                pool.slot(live[0]).gore_type,
+                want_style,
+                "top {top} ground {ground}"
+            );
+        }
+        // The C# walks match the raw `tile.type` without an `active()` gate
+        // (`WorldGen.cs:63391-63494`, the F550 probe shape): inactive stone
+        // still grounds the gem tree.
+        let mut w = leaf_world();
+        place(&mut w, 10, 20, 583);
+        let i = w.index(10, 20);
+        w.tiles[i].frame_x = 22;
+        w.tiles[i].frame_y = 198;
+        place(&mut w, 10, 24, 1);
+        let g = w.index(10, 24);
+        w.tiles[g].flags &= !tr_core::tile::FLAG_ACTIVE;
+        let mut rng = FastRandom::new(gate_seed);
+        let mut main_rand = UnifiedRandom::new(7);
+        let mut pool = GorePool::new();
+        emit_tree_leaves(&w, &wind, 10, 20, 10, &mut rng, &mut main_rand, &mut pool, true);
+        assert_eq!(live_leaves(&pool).len(), 1, "inactive stone is still ground");
+        // Ash 634 over 633 finds its ground, then `GetTreeLeaf` maps 634 to
+        // 1278, filtered before the frequency roll: no spawn, no `_rand` draw.
+        let mut w = leaf_world();
+        place(&mut w, 10, 20, 634);
+        let i = w.index(10, 20);
+        w.tiles[i].frame_x = 22;
+        w.tiles[i].frame_y = 198;
+        place(&mut w, 10, 24, 633);
+        let mut rng = FastRandom::new(gate_seed);
+        let rng_before = rng.seed;
+        let mut main_rand = UnifiedRandom::new(7);
+        let mut pool = GorePool::new();
+        emit_tree_leaves(&w, &wind, 10, 20, 10, &mut rng, &mut main_rand, &mut pool, true);
+        assert_eq!(rng.seed, rng_before, "the 1278 gate precedes the roll");
+        assert_eq!(live_leaves(&pool).len(), 0);
+    }
+
+    /// c2129: `CacheSpecialDraws_Part1(tileX, tileY, ..., !flag)`
+    /// (`TileDrawing.cs:979-1001`) returns before the Tree switch when
+    /// `skipDraw` is true (`:4288-4291`), so an unlit marker never enters
+    /// `_specialPositions[Tree]` and `DrawTrees` neither draws it nor rolls
+    /// its leaf / treeStyle-14 light. `flag` is glow/flame/glow-mask, any
+    /// `tileLight` channel >= 1, IgnoreDrawLightConditions, or echo/fullbright
+    /// wall (`:979-991`), vetoed by `IsVisible` (`:992-996`).
+    #[test]
+    fn c2129_marker_draw_gate_matches_cache_special_draws_skip_draw() {
+        let dark = [0u8, 0, 0, 255];
+        // A dark forest marker (kind 5, frameY 198) with no wall: skipDraw.
+        assert!(!super::marker_draw_gate(5, 198, 0, dark, -1, false, false, false));
+        // Any lit channel (`tileLight.R/G/B >= 1`) registers it.
+        assert!(super::marker_draw_gate(5, 198, 0, [1, 0, 0, 255], -1, false, false, false));
+        assert!(super::marker_draw_gate(5, 198, 0, [0, 1, 0, 255], -1, false, false, false));
+        assert!(super::marker_draw_gate(5, 198, 0, [0, 0, 1, 255], -1, false, false, false));
+        // Echo wall 318 / a fullbright wall lifts a dark cell (`:988-991`).
+        assert!(super::marker_draw_gate(5, 198, 318, dark, -1, false, false, false));
+        assert!(super::marker_draw_gate(5, 198, 1, dark, -1, true, false, false));
+        // Gem / vanity / palm markers follow the same light gate.
+        assert!(!super::marker_draw_gate(583, 198, 0, dark, -1, false, false, false));
+        assert!(!super::marker_draw_gate(596, 198, 0, dark, -1, false, false, false));
+        assert!(!super::marker_draw_gate(323, 0, 0, dark, -1, false, false, false));
+        assert!(super::marker_draw_gate(583, 198, 0, [1, 0, 0, 255], -1, false, false, false));
+        // Ash 634 carries `GetTileDrawData`'s `glowTexture`
+        // (`TileDrawing.cs:6181-6185`), so its dark markers still register.
+        assert!(super::marker_draw_gate(634, 198, 0, dark, -1, false, false, false));
+        // `IsVisible`: an echo-coated marker hides unless sight is granted.
+        let lit = [255u8, 255, 255, 255];
+        assert!(!super::marker_draw_gate(5, 198, 0, lit, -1, false, true, false));
+        assert!(super::marker_draw_gate(5, 198, 0, lit, -1, false, true, true));
+        // `marker_light_bytes`: `Lighting.GetColor` (`Lighting.cs:222-250`)
+        // scales by `GlobalBrightness`; `fullbrightBlock()` returns White
+        // through `DrawTiles_GetLightOverride` (`TileDrawing.cs:6749-6752`).
+        let mut t = tr_core::tile::Tile::default();
+        assert_eq!(super::marker_light_bytes(&t, [0.0, 0.0, 0.0], 1.2), [0, 0, 0, 255]);
+        assert_eq!(
+            super::marker_light_bytes(&t, [0.01, 0.0, 0.0], 1.2),
+            [3, 0, 0, 255],
+            "0.01 * 1.2 * 255 = 3.06 -> 3"
+        );
+        t.flags |= tr_core::tile::FLAG_FULLBRIGHT;
+        assert_eq!(
+            super::marker_light_bytes(&t, [0.0, 0.0, 0.0], 1.2),
+            [255, 255, 255, 255],
+            "fullbrightBlock -> White"
+        );
+    }
+
+    /// The `_isActiveAndNotPaused` gate (`:7934-7937`): no draws, no spawn.
     #[test]
     fn w4_g68_the_paused_gate_draws_nothing() {
         let mut w = leaf_world();
@@ -1159,10 +1380,10 @@ mod tests {
             .expect("a gate-hit seed within 200k")
     }
 
-    /// The plain-vine drip (`TileDrawing.cs:7594-7674`): kind 373 rolls
+    /// The plain-vine drip (`TileDrawing.cs:7741-7825`): kind 373 rolls
     /// `Next(120)` on `_rand`, spawns `NewGore((i*16, j*16), default, 706)`
     /// on `Main.rand` (water style 0 → 706), then zeroes the velocity —
-    /// the drip sheet is 15 rows and lives 3× (`Gore.cs:1355-1360`).
+    /// the drip sheet is 15 rows and lives 3× (`Gore.cs:1429-1434`).
     #[test]
     fn w4_g68_the_vine_tip_drips_water_gore_706() {
         let mut w = leaf_world();
@@ -1182,7 +1403,7 @@ mod tests {
         assert!(g.behind_tiles);
     }
 
-    /// The emitter overrides (`:7644-7671`): 374 → 716 (lava, `Next(240)`),
+    /// The emitter overrides (`:7795-7822`): 374 → 716 (lava, `Next(240)`),
     /// 375 → 717 (honey, `Next(360)`), 709 → 1383 (candle); the 461 shimmer
     /// candle is 943 plain, biome-tinted 1160/1161/1162 with the LAST zone
     /// in C# order winning (hallow over crimson over corrupt).
@@ -1214,7 +1435,7 @@ mod tests {
             assert_eq!(live.len(), 1);
             assert_eq!(pool.slot(live[0]).gore_type, want, "zones {zones:?}");
         }
-        // Water styles (`:7628-7643`): 13/14 → 706, 12 → 1147, >1 → 705+style.
+        // Water styles (`:7779-7794`): 13/14 → 706, 12 → 1147, >1 → 705+style.
         place(&mut w, 10, 10, 373);
         for (style, want) in [(13, 706), (14, 706), (12, 1147), (5, 710)] {
             let mut rand = UnifiedRandom::new(gate_hit_seed(120));
@@ -1227,9 +1448,9 @@ mod tests {
         }
     }
 
-    /// The wet-tile refusal draws NOTHING (`:7609`'s `liquid != 0`
+    /// The wet-tile refusal draws NOTHING (`:7756`'s `liquid != 0`
     /// short-circuit precedes the `Next`), and the anti-cluster box
-    /// (`:7613-7625`) refuses a second drip near a live one: the box is
+    /// (`:7760-7776`) refuses a second drip near a live one: the box is
     /// x−34..x+50, y−100..y+300 around the tile.
     #[test]
     fn w4_g68_wet_tiles_and_nearby_drips_refuse() {
@@ -1265,7 +1486,7 @@ mod tests {
 
     // ---- W4-g68 wiring wave: the per-frame area driver (WRITTEN NOT RUN) ----
 
-    /// The wiring seam (`TileDrawing.cs:688-694` via the `Draw` walk): the
+    /// The wiring seam (`TileDrawing.cs:693-699` via the `Draw` walk): the
     /// area scan finds ONLY active drip-kind tiles, feeds them in row-major
     /// order on the SHARED `_rand` stream, and the emission is per-call —
     /// two calls roll two gates (the per-draw cadence, not per-rebuild).
