@@ -67,6 +67,31 @@ fn favorite_key_held(app: &App) -> bool {
     app.keys.contains(&KeyCode::AltLeft)
 }
 
+/// The `QuickSpawnItem` → `GetOrDropItem` sink shared by the container opens
+/// that hand grants out INLINE (`open_boss_bag_click` and the fishing-crate
+/// arm of `open_container_click`): each grant fills + chimes between the bag's
+/// own `Main.rand` rolls (`Player.cs:7174-7178`), never as a post-hoc batch.
+struct BagFillSink<'a> {
+    app: &'a mut App,
+}
+
+impl<'a> crate::boss_bags::GrantSink<tr_core::UnifiedRandom> for BagFillSink<'a> {
+    fn grant(&mut self, g: crate::boss_bags::BagGrant, rng: &mut tr_core::UnifiedRandom) {
+        self.app.fill_one_grant(g, rng);
+    }
+}
+
+/// `Main.LocalPlayerHasPendingInventoryActions` (`Main.cs:43731-43738`):
+/// `FakeCursorItem.Item.IsAir` is `FakeCursorItem._type == 0` — the getter
+/// only adds `Main.mouseItem.stack` to a non-air fixed type
+/// (`FakeCursorItem.cs:17-32`) and `Item.IsAir` is always true for type 0
+/// (`Item.cs:379-389`) — and the unported `CraftingRequests.HasPendingRequests`
+/// is false. A held `Main.mouseItem` therefore sets no pending action; the
+/// gate only trips while a banner-claim fake cursor is armed.
+fn local_player_has_pending_inventory_actions(app: &App) -> bool {
+    app.fake_cursor.item_type() != 0
+}
+
 /// `ItemSlot.LeftClick`'s action-0 movement (`ItemSlot.cs:934-1017`) — the
 /// one copy behind the inventory grid (context 0) and the chest grid
 /// (context 3, `PickItemMovementAction` `:1505-1507`'s action 0): take into
@@ -4363,18 +4388,6 @@ impl App {
         // run right after the grant that produced them, so the vanilla order
         // is roll, prefix, chime, roll, … — not a batch of rolls then a batch
         // of chimes.
-        struct BagFillSink<'a> {
-            app: &'a mut App,
-        }
-        impl<'a> crate::boss_bags::GrantSink<tr_core::UnifiedRandom> for BagFillSink<'a> {
-            fn grant(
-                &mut self,
-                g: crate::boss_bags::BagGrant,
-                rng: &mut tr_core::UnifiedRandom,
-            ) {
-                self.app.fill_one_grant(g, rng);
-            }
-        }
         let mut sink = BagFillSink { app: &mut *self };
         crate::boss_bags::open_boss_bag(bag.kind, &env, &mut rng, &mut sink);
         self.finish_container_open(slot, &mut rng);
@@ -4571,12 +4584,15 @@ impl App {
             // `:1812-1815` — the crate trees read `WorldGen.Skyblock.lowTiles`
             // (`Player.cs:9153-9156`); the world's load-time census
             // (`World::scan_skyblock_low_tiles`) now feeds it (was hard-wired
-            // false).
+            // false). The crate open hands each grant to the inline sink
+            // (`OpenFishingCrate`'s `QuickSpawnItem` order, `Player.cs:7174-
+            // 7178`) so the fill chime's pitch draw sits between the rolls.
             let env = crate::fishing_crates::CrateEnv {
                 remix,
                 skyblock_low_tiles: self.world.skyblock_low_tiles,
             };
-            crate::fishing_crates::open_fishing_crate(kind, &env, &mut rng, &mut grants);
+            let mut sink = BagFillSink { app: &mut *self };
+            crate::fishing_crates::open_fishing_crate(kind, &env, &mut rng, &mut sink);
         } else if kind == 3093 {
             crate::misc_bags::open_herb_bag(&mut rng, &mut grants); // `:1816-1819`
         } else if kind == 4345 {
@@ -4676,6 +4692,9 @@ impl App {
             *self.rngs.global() = rng;
             return; // `:1858-1861` — not an openable kind
         }
+        // The `misc_bags`/`presents` openers still hand their grants back
+        // through a `Vec` and drain them here (their chime pitch draws trail
+        // the rolls — the recorded a13/a13-102 residual).
         self.fill_quick_spawn_grants(&mut grants, &mut rng);
         self.finish_container_open(slot, &mut rng);
         *self.rngs.global() = rng;
@@ -5262,6 +5281,18 @@ impl App {
                     }
                     return;
                 }
+                // The busy gates (S1-P-i48): `LeftClick` refuses the press
+                // edge while `itemAnimation != 0 || itemTime != 0`
+                // (`ItemSlot.cs:894-898`), AFTER `OverrideLeftClick`'s cursor
+                // arms above; `RightClick` returns whenever
+                // `itemAnimation > 0` (`:1622-1625`) for the bank contexts
+                // 4/32 too. `App::swing` is `player.itemAnimation > 0`,
+                // `App::item_time` the `player.itemTime` countdown.
+                if (left && (self.swing > 0.0 || self.item_time > 0.0))
+                    || (!left && self.swing > 0.0)
+                {
+                    return;
+                }
                 // Read the cell and the cursor up front so the `&mut self`
                 // pickup helper never overlaps the player borrow; the cell is
                 // written back once the branch settles.
@@ -5324,25 +5355,42 @@ impl App {
                     }
                 }
                 if left {
-                    if held.count == 0 {
-                        held = target;
-                        target = crate::item::EMPTY_SLOT;
-                    } else if target.count == 0 {
-                        target = held;
-                        held = crate::item::EMPTY_SLOT;
-                    } else if target.kind == held.kind
-                        && target.prefix == held.prefix
-                        && target.count < crate::registry::max_stack(target.kind)
-                    {
-                        let moved = (crate::registry::max_stack(target.kind) - target.count)
-                            .min(held.count);
-                        target.count += moved;
-                        held.count -= moved;
-                        if held.count == 0 {
-                            held = crate::item::EMPTY_SLOT;
-                        }
-                    } else {
-                        std::mem::swap(&mut held, &mut target);
+                    // The action-0 movement shared with the chest/inventory
+                    // grids (`left_click_movement`); the C# plays 7 when an
+                    // item sits on either side after the move
+                    // (`ItemSlot.cs:976-983`), banks included.
+                    if left_click_movement(&mut held, &mut target) {
+                        // W4-d79 — case-7 Grab pitch + pool, bare stream
+                        // (`ItemSlot.cs:982`).
+                        self.audio
+                            .play_grab_sound(-1.0, -1.0, self.rngs.global());
+                    }
+                    // `MouseItemSwap`'s favorite clear (`ItemSlot.cs:1230-1234`):
+                    // context 4 is NOT in `retainFavoriteOnMoveAt`
+                    // (`:362-366`), so both sides lose `favorited`; context 32
+                    // is in the table and keeps it. The port tracks favorites
+                    // positionally (`App.favorite_slots`), so the moved item's
+                    // flag sits on the emptied inventory slot it was lifted
+                    // from — drop the stale empty-slot indexes on the ctx-4
+                    // move.
+                    if bi != 3 {
+                        let App {
+                            inventory,
+                            equip,
+                            favorite_slots,
+                            ..
+                        } = self;
+                        favorite_slots.retain(|&f| {
+                            if f < crate::item::INV {
+                                inventory[f].count > 0
+                            } else if f < crate::item::INV + crate::inv::COINS {
+                                equip.coins[f - crate::item::INV].count > 0
+                            } else if f < crate::item::INV + crate::inv::COINS + crate::inv::AMMO {
+                                equip.ammo[f - crate::item::INV - crate::inv::COINS].count > 0
+                            } else {
+                                true
+                            }
+                        });
                     }
                     self.mouse_item = held;
                     // `ItemSlot.cs:988` — the case-0 tail's
@@ -5406,12 +5454,18 @@ impl App {
         // (sound 12), its right press cycles the mode (sound 10 + SaveSettings);
         // the sort button's left press runs SortInventory (sound 12). A hit
         // consumes the press before the trash/equipment arms.
-        if self.inventory_open && self.open_container() == -1 && self.shop_npc.is_none() {
+        if self.inventory_open
+            && self.open_container() == -1
+            && self.shop_npc.is_none()
+            && !local_player_has_pending_inventory_actions(self)
+        {
             // `Main.cs:41842`/`:41878` gate on
-            // `!LocalPlayerHasPendingInventoryActions()` (the `CraftingRequests`
-            // queue), NOT on the cursor: `FakeCursorItem` is the GAMEPAD
-            // cursor, so the old mouse-item stand-in blocked an action vanilla
-            // allows (B6). The port has no pending-request queue → false.
+            // `!LocalPlayerHasPendingInventoryActions()` (`Main.cs:43731-
+            // 43738`), NOT on the cursor: `FakeCursorItem` is the
+            // banner-claim overlay and `Item.IsAir` stays true for its type 0
+            // even with a `Main.mouseItem` held, so the old mouse-item
+            // stand-in blocked an action vanilla allows (B6/a13-064); the
+            // unported `CraftingRequests.HasPendingRequests` is false.
             let stack_size = self
                 .lookups
                 .chest_stack
@@ -5844,15 +5898,16 @@ impl App {
         }
     }
 
-    /// `ItemSlot.HandleShopSlot` (`ItemSlot.cs:2035-2096`) — one shop-cell
+    /// `ItemSlot.HandleShopSlot` (`ItemSlot.cs:2013-2074`) — one shop-cell
     /// press (context 15, `Main.cs:41814`'s `ItemSlot.Handle`): the left
     /// click buys through `PickItemMovementAction`'s action 3
-    /// (`:1566-1574` — an air cursor over a stocked row, or a same-kind
+    /// (`:1544-1557` — an air cursor over a stocked row, or a same-kind
     /// cursor with room), the right click buys paced
-    /// (`rightClickIsValid`, `:1648-1651`), and a non-air cursor over an
-    /// EMPTY cell sells the whole held stack (action 4, `:1575-1578` →
-    /// `LeftClick`'s case 4, `:1222-1241`). The chat-share cursor stands
-    /// down (`:2037-2040`, unported).
+    /// (`rightClickIsValid`, `:1626-1629`), and a non-air cursor over an
+    /// EMPTY cell sells the whole held stack (action 4, `:1553-1556` →
+    /// `LeftClick`'s case 4, `:1194-1213`). The chat-share cursor stands the
+    /// whole handler down (`:2015-2018`) and the left press appends the row's
+    /// tag (`OverrideLeftClick`'s cursor-2 arm, `:709-715`).
     fn shop_slot_click(&mut self, slot: usize, left: bool, left_held: bool, right: bool) {
         // The shop chest carries 40 slots (`Chest.DefaultMaxItems`,
         // `Chest.cs:64`); the port's dense Vec ends at the last stocked
@@ -5872,46 +5927,70 @@ impl App {
         if slot >= 40 {
             return; // past the chest's slot window
         }
+        // `OverrideHover`'s chat-share cursor (`ItemSlot.cs:583-586`; context
+        // 15 is in `canShareAt`, `:376`): the left press appends the row's
+        // tag (`OverrideLeftClick`, `:709-715`) and `HandleShopSlot` refuses
+        // every buy/sell while the override is lit (`:2015-2018`).
+        if self.cursor_override == CURSOR_CHAT {
+            if left {
+                self.share_item_to_chat(&shop_row_slot(&entry));
+            }
+            return;
+        }
         let held = self.mouse_item;
         let action = pick_item_movement_action(15, &held, slot, &shop_row_slot(&entry), None);
-        if (left || left_held) && action == 3 {
-            // `ItemSlot.cs:928-931`: the buy repeats while the button is held.
-            self.handle_shop_buy(slot);
-        } else if left && action == 4 {
-            // `LeftClick`'s case 4 (`ItemSlot.cs:1222-1241`): SellItem pays
-            // out, AddItemToShop re-stocks the sold units, the cursor turns
-            // to air; a value-0 item still enters the shop (sound 7). The
-            // giveaway branch is `Main.mouseItem.value == 0` (`:1204`) — the
-            // INSTANCE value, prefix scaled.
-            // The `stackSplit = 9999` tail (`:1239`) locks the split repeat.
-            let item = self.mouse_item;
-            let value = crate::prefix::prefixed_stats(item.kind, item.prefix)
-                .map(|s| s.value)
-                .unwrap_or(crate::itemdata::ITEMS[item.kind as usize].value);
-            let paid = self.sell_item(&item);
-            if paid > 0 || value == 0 {
-                crate::shop::add_item_to_shop(
-                    &mut self.shop_stock,
-                    &mut self.shop_sellback,
-                    &item,
-                );
-                self.mouse_item = EMPTY_SLOT;
-                // `SoundEngine.PlaySound(18)` on the sale, 7 on the giveaway
-                // (`ItemSlot.cs:1229`/:1236). W4-d79 — case 18 Coins is
-                // draw-free (overwrite-no-Stop, `LegacySoundPlayer.cs:866`);
-                // case 7 Grab draws one `Next(-10, 11) * 0.01` pitch + the
-                // single-voice pool (`:718-725`). Bare stream (the click
-                // handler runs outside every SwapRandom block).
-                if paid > 0 {
-                    self.audio.play_single_voice("Coins", -1.0, -1.0);
-                } else {
-                    self.audio
-                        .play_grab_sound(-1.0, -1.0, self.rngs.global());
+        // `LeftClick` refuses the press edge while `itemAnimation != 0 ||
+        // itemTime != 0` (`ItemSlot.cs:894-898`), before case 3/4
+        // (`:1191-1193`/`:1194-1213`); `RightClick` returns whenever
+        // `itemAnimation > 0` (`:1622-1628`), the ctx-15 right-click buy
+        // included. `App::swing` is `player.itemAnimation > 0`,
+        // `App::item_time` the `player.itemTime` countdown.
+        let left_busy = left && (self.swing > 0.0 || self.item_time > 0.0);
+        if !left_busy {
+            if (left || left_held) && action == 3 {
+                // `ItemSlot.cs:928-931`: the buy repeats while the button is held.
+                self.handle_shop_buy(slot);
+            } else if left && action == 4 {
+                // `LeftClick`'s case 4 (`ItemSlot.cs:1222-1241`): SellItem pays
+                // out, AddItemToShop re-stocks the sold units, the cursor turns
+                // to air; a value-0 item still enters the shop (sound 7). The
+                // giveaway branch is `Main.mouseItem.value == 0` (`:1204`) — the
+                // INSTANCE value, prefix scaled.
+                // The `stackSplit = 9999` tail (`:1239`) locks the split repeat.
+                let item = self.mouse_item;
+                let value = crate::prefix::prefixed_stats(item.kind, item.prefix)
+                    .map(|s| s.value)
+                    .unwrap_or(crate::itemdata::ITEMS[item.kind as usize].value);
+                let paid = self.sell_item(&item);
+                if paid > 0 || value == 0 {
+                    crate::shop::add_item_to_shop(
+                        &mut self.shop_stock,
+                        &mut self.shop_sellback,
+                        &item,
+                    );
+                    self.mouse_item = EMPTY_SLOT;
+                    // `SoundEngine.PlaySound(18)` on the sale, 7 on the giveaway
+                    // (`ItemSlot.cs:1229`/:1236). W4-d79 — case 18 Coins is
+                    // draw-free (overwrite-no-Stop, `LegacySoundPlayer.cs:866`);
+                    // case 7 Grab draws one `Next(-10, 11) * 0.01` pitch + the
+                    // single-voice pool (`:718-725`). Bare stream (the click
+                    // handler runs outside every SwapRandom block).
+                    if paid > 0 {
+                        self.audio.play_single_voice("Coins", -1.0, -1.0);
+                    } else {
+                        self.audio
+                            .play_grab_sound(-1.0, -1.0, self.rngs.global());
+                    }
                 }
+                self.stack_split = 9999; // `:1239`
             }
-            self.stack_split = 9999; // `:1239`
-        } else if right {
-            // `RightClick`'s ctx-15 arm (`:1648-1651`) — the paced buy.
+        }
+        // `RightClick`'s ctx-15 arm (`ItemSlot.cs:1626-1629` /
+        // `HandleShopSlot`'s `(Main.mouseRight & rightClickIsValid)`,
+        // `:2020`): the paced buy. Independent of the left path above — the
+        // `stackSplit` gate makes the second buy a no-op when LeftClick
+        // already bought/sold this frame.
+        if right && self.swing <= 0.0 {
             self.handle_shop_buy(slot);
         }
     }
@@ -6232,6 +6311,23 @@ impl App {
         // favoritable click surface is the open inventory's 10x5 grid
         // (context 0; the closed hotbar is context 13 — not in the table).
         if favorite_key_held(self) && self.inventory_open {
+            // `ItemSlot.cs:372-376` + `:581-587`: the shop grid (context 15)
+            // is in `canShareAt` (not `canFavoriteAt`), so Alt+hover with the
+            // chat open over a stocked row lights the chat-share cursor; its
+            // left press appends the row's tag (`OverrideLeftClick`,
+            // `:709-715`). The shop grid's rect overlaps the bank panel
+            // (`shop_slot_at_mouse` wins in `handle_inventory_clicks`), so
+            // probe it ahead of the bank cells.
+            if let Some(slot) = self.shop_slot_at_mouse() {
+                let stocked = self
+                    .shop_stock
+                    .get(slot)
+                    .is_some_and(|e| e.item != 0 && e.stack > 0);
+                if stocked && self.chat.open && chest::can_share_at(15) {
+                    self.cursor_override = CURSOR_CHAT;
+                    return;
+                }
+            }
             // `:607-609` — air returns before the key block; `:616-619` — the
             // canFavoriteAt gate (contexts 0/1/2, `ItemSlot.cs:386-389`).
             if let Some((ctx, k)) = self.coin_ammo_at_mouse() {
@@ -6743,17 +6839,21 @@ impl App {
     }
 
     /// `Main.cs:41845-41850` — the quick-stack-all button's left press:
-    /// `Player.QuickStackAllChests` (`Player.cs:23183-23189`) then
+    /// `Player.QuickStackAllChests` (`Player.cs:23353-23360`) then
     /// `SoundEngine.PlaySound(12)` (`:41849`). The `HasLockedInventory` gate
-    /// (`Player.cs:23089-23096`) is `IsStackingItems || pending actions`; the
-    /// port's `inventoryChestStack`/`disableVoidBag` have no state (the net
-    /// slot-lock is unported), so the gate reads the cursor-held item only
-    /// (`LocalPlayerHasPendingInventoryActions`, `Main.cs:42598-42605` —
-    /// `FakeCursorItem` is the port's `mouse_item`; `CraftingRequests.
-    /// HasPendingRequests` is unported, false). W4-g21 batch 3, host 62.
+    /// (`Player.cs:23258-23265`) is `IsStackingItems() || pending actions`;
+    /// the port's `inventoryChestStack`/`disableVoidBag` have no state (the
+    /// net slot-lock is unported), and `LocalPlayerHasPendingInventoryActions`
+    /// (`Main.cs:43731-43738`) reads `FakeCursorItem` (the GAMEPAD cursor, not
+    /// `Main.mouseItem`) and the unported `CraftingRequests.HasPendingRequests`
+    /// — so the gate is false in single-player and a held cursor stack does
+    /// NOT block the button (a13/a13-064). W4-g21 batch 3, host 62.
     fn quick_stack_all_click(&mut self) {
-        // `HasLockedInventory`: a held cursor item locks the inventory.
-        if self.mouse_item.kind != 0 && self.mouse_item.count != 0 {
+        // `Player.HasLockedInventory` → `LocalPlayerHasPendingInventoryActions`
+        // (`Player.cs:23258-23265`, `Main.cs:43731-43738`): false with only a
+        // held mouse item; only an armed `FakeCursorItem` (banner claim) trips
+        // it (a13/a13-064).
+        if local_player_has_pending_inventory_actions(self) {
             return;
         }
         let smart = self.settings.stack_to_chests_mode == 1;
@@ -6914,12 +7014,16 @@ impl App {
     }
 
     /// `Main.cs:41883-41888` — the sort-inventory button's left press:
-    /// `ItemSorting.SortInventory` (`ItemSorting.cs:1616-1627`) then
+    /// `ItemSorting.SortInventory` (`ItemSorting.cs:1560-1571`) then
     /// `SoundEngine.PlaySound(12)` (`:41887`). The `HasLockedInventory` gate is
-    /// the quick-stack one; the Coin Gun 905 suppresses the coin consolidation.
-    /// W4-g21 batch 3, host 64.
+    /// the quick-stack one (`Player.cs:23258-23265`: `IsStackingItems()` ||
+    /// pending actions, false in single-player — a held `Main.mouseItem` is
+    /// not `FakeCursorItem`, a13/a13-064); the Coin Gun 905 suppresses the
+    /// coin consolidation. W4-g21 batch 3, host 64.
     fn sort_inventory_click(&mut self) {
-        if self.mouse_item.kind != 0 && self.mouse_item.count != 0 {
+        // `ItemSorting.SortInventory`'s `HasLockedInventory` gate (see
+        // `quick_stack_all_click`; a held `Main.mouseItem` does not trip it).
+        if local_player_has_pending_inventory_actions(self) {
             return;
         }
         let has_coin_gun = self.inventory.iter().chain(self.equip.coins.iter()).chain(self.equip.ammo.iter())
@@ -9656,6 +9760,64 @@ mod tests {
         assert_eq!(app.audio.played_count(), before + 1, "`PlaySound(12)` (`:41887`)");
     }
 
+    /// F033/a13-064 — `Main.cs:42939`/`:42976` gate the Quick Stack All and
+    /// Sort Inventory buttons on `!LocalPlayerHasPendingInventoryActions()`
+    /// only; its body (`Main.cs:43731-43738`) reads `FakeCursorItem` (the
+    /// GAMEPAD cursor, not `Main.mouseItem`) and `CraftingRequests`, so a
+    /// stack held on the mouse cursor must NOT block either button.
+    #[test]
+    fn holding_a_cursor_item_does_not_block_quick_stack_or_sort() {
+        let mut app = inv_app();
+        app.world_chests.push(WorldChest {
+            tile: (20, 10),
+            slots: vec![slot(9, 9900), EMPTY_SLOT],
+            name: String::new(),
+            max_items: crate::chest::DEFAULT_MAX_ITEMS as usize,
+            ..Default::default()
+        });
+        if let Some(p) = app.player.as_mut() {
+            p.x = 20.0 * 16.0;
+            p.y = 10.0 * 16.0;
+        }
+        app.world = tr_core::World::new("qsg21".into(), 260, 200);
+        place_tile_chest(&mut app, 20, 10);
+        app.inventory[10] = slot(9, 50);
+        app.mouse_item = slot(3, 7); // a stack held on the mouse cursor
+        // Quick Stack All (498, 244) still runs and plays sound 12.
+        app.mouse_pos = Vec2::new(505.0, 250.0);
+        let before = app.audio.played_count();
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(
+            app.world_chests[0].slots[0].count, 9950,
+            "QuickStackAllChests ran with a held cursor item"
+        );
+        assert_eq!(app.inventory[10].count, 0, "the wood quick-stacked");
+        assert_eq!(app.audio.played_count(), before + 1, "the 12 cue fired");
+        // Sort Inventory (534, 244) still runs and plays sound 12.
+        app.inventory[11] = slot(2, 30);
+        app.inventory[12] = slot(9, 20);
+        app.mouse_pos = Vec2::new(540.0, 250.0);
+        let before = app.audio.played_count();
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.audio.played_count(), before + 1, "the sort 12 cue fired");
+        assert_eq!(app.mouse_item, slot(3, 7), "the cursor stack is untouched");
+        // The gate that DOES apply is the pending-action one: an armed
+        // `FakeCursorItem` (banner claim) blocks the button and its cue.
+        let chest_before = app.world_chests[0].slots[0].count;
+        app.fake_cursor.add(99, 1, 0);
+        app.mouse_pos = Vec2::new(505.0, 250.0);
+        let before = app.audio.played_count();
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(
+            app.world_chests[0].slots[0].count, chest_before,
+            "the armed fake cursor blocks Quick Stack"
+        );
+        assert_eq!(app.audio.played_count(), before, "no 12 cue while blocked");
+    }
+
     /// DW-3.6 — the bank DepositAll call site gains the MoveCoins pre-pass
     /// per `ChestUI.cs:543-562` (it runs for every container kind): with a
     /// coin in the bank the scattered coins consolidate into the bank on
@@ -10545,6 +10707,114 @@ mod tests {
             "the bank cell keeps the rest"
         );
         assert!(app.stack_split > 1, "the transfer armed the split cooldown");
+    }
+
+    /// F033/a13-142 — `LeftClick` refuses the press edge while
+    /// `itemAnimation != 0 || itemTime != 0` (`ItemSlot.cs:894-898`) and
+    /// `RightClick` returns whenever `itemAnimation > 0` (`:1622-1625`), for
+    /// the bank contexts 4/32 too; the cursor-override arms stay above the
+    /// gate (`OverrideLeftClick` runs first, `:895`).
+    #[test]
+    fn the_bank_click_honours_the_busy_gates() {
+        for (swing, item_time) in [(0.5_f32, 0.0_f32), (0.0, 0.2)] {
+            let mut app = bank_app();
+            app.player.as_mut().unwrap().banks[0][0] = slot(9, 5);
+            app.mouse_item = EMPTY_SLOT;
+            app.swing = swing;
+            app.item_time = item_time;
+            app.mouse_pos = Vec2::new(83.0, 278.0);
+            app.ui_left_press = true;
+            app.handle_inventory_clicks();
+            assert_eq!(
+                app.mouse_item, EMPTY_SLOT,
+                "left swap refused: swing={swing} item_time={item_time}"
+            );
+            assert_eq!(app.player.as_ref().unwrap().banks[0][0], slot(9, 5));
+        }
+        // Right click: itemAnimation (swing) refuses the pickup.
+        let mut app = bank_app();
+        app.player.as_mut().unwrap().banks[0][0] = slot(9, 5);
+        app.swing = 0.5;
+        app.mouse_pos = Vec2::new(83.0, 278.0);
+        app.ui_right_press = true;
+        app.place_down = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.mouse_item, EMPTY_SLOT, "right pickup refused while swinging");
+        assert_eq!(app.player.as_ref().unwrap().banks[0][0], slot(9, 5));
+        // itemTime alone does not gate RightClick (`:1622` reads itemAnimation only).
+        let mut app = bank_app();
+        app.player.as_mut().unwrap().banks[0][0] = slot(9, 5);
+        app.item_time = 0.2;
+        app.mouse_pos = Vec2::new(83.0, 278.0);
+        app.ui_right_press = true;
+        app.place_down = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.mouse_item, slot(9, 1), "the right pickup still splits one");
+        // `OverrideLeftClick`'s cursor-3 arm runs before the busy gate.
+        let mut app = vault_app();
+        app.player.as_mut().unwrap().banks[3][0] = slot(9, 6);
+        app.keys.insert(KeyCode::AltLeft);
+        app.swing = 0.5;
+        app.mouse_pos = Vec2::new(83.0, 278.0);
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, CURSOR_FAVORITE);
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert!(
+            app.player.as_ref().unwrap().vault_favorites[0],
+            "the favorite toggle fires while swinging"
+        );
+    }
+
+    /// F033/a13-144 — `LeftClick`'s case 0 plays `SoundEngine.PlaySound(7)`
+    /// when an item sits on either side (`ItemSlot.cs:976-983`), the bank
+    /// contexts included.
+    #[test]
+    fn the_bank_left_click_move_plays_sound_7() {
+        let mut app = bank_app();
+        app.player.as_mut().unwrap().banks[0][0] = slot(9, 5);
+        app.mouse_item = EMPTY_SLOT;
+        app.mouse_pos = Vec2::new(83.0, 278.0);
+        let before = app.audio.played_count();
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.mouse_item, slot(9, 5));
+        assert!(
+            app.audio.played_count() > before,
+            "the bank move chimes SoundEngine.PlaySound(7)"
+        );
+    }
+
+    /// F033/a13-145 — `MouseItemSwap` clears `favorited` on both sides unless
+    /// `retainFavoriteOnMoveAt[context]` (`ItemSlot.cs:1230-1234`), and the
+    /// table holds only 0/1/2/32/5 (`:362-366`): a ctx-4 (piggy/safe/forge)
+    /// move clears, so the positional favorite index of the lifted inventory
+    /// slot must not stay behind as a stale empty-slot flag.
+    #[test]
+    fn the_ctx4_bank_move_clears_the_stale_favorite() {
+        let mut app = bank_app();
+        app.inventory[3] = slot(9, 6);
+        app.favorite_slots.push(3);
+        app.mouse_pos = Vec2::new(186.0, 42.0); // grid slot 3
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.mouse_item, slot(9, 6), "the stack lifted onto the cursor");
+        assert_eq!(app.favorite_slots, vec![3], "ctx 0 retains the favorite");
+        // Place it into the ctx-4 piggy bank cell: `retainFavoriteOnMoveAt[4]`
+        // is false, so the move clears the flag.
+        app.mouse_pos = Vec2::new(83.0, 278.0); // bank grid row 0
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.player.as_ref().unwrap().banks[0][0], slot(9, 6));
+        assert_eq!(app.mouse_item, EMPTY_SLOT);
+        assert!(
+            app.favorite_slots.is_empty(),
+            "ctx 4 clears the favorite: {:?}",
+            app.favorite_slots
+        );
+        // The next item landing in that inventory slot is not falsely favorited.
+        app.inventory[3] = slot(2, 4);
+        assert!(!app.is_favorite(3));
     }
 
     // --- W4-g56: the void vault's context-32 surface ------------------------
@@ -14042,6 +14312,104 @@ mod s1_p_i44_shop_click_tests {
         app.handle_chest_clicks();
         assert_eq!(app.cursor_override, -1, "no ctrl, no hint");
     }
+
+    /// F033/a13-187 — context 15 is in `canShareAt` (`ItemSlot.cs:376`), so
+    /// Alt+hover with the chat open over a stocked shop row lights cursor 2
+    /// (`OverrideHover`, `:581-587`); the left press appends the row's tag
+    /// (`OverrideLeftClick`, `:709-715` — ahead of the busy gate in the
+    /// `:895` OR-chain) and `HandleShopSlot` refuses every buy/sell while the
+    /// override is lit (`:2015-2018`).
+    #[test]
+    fn the_alt_chat_click_on_a_shop_row_shares_the_tag_instead_of_buying() {
+        let mut app = shop_app();
+        app.mouse_pos = SHOP_SLOT_0;
+        app.chat.open = true;
+        app.keys.insert(KeyCode::AltLeft);
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, CURSOR_CHAT, "ctx 15 lights chat share");
+        app.swing = 0.5; // OverrideLeftClick runs before the busy gate (:895)
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.coins, 1_000_000, "no purchase on the share click");
+        assert_eq!(app.mouse_item.count, 0, "nothing bought onto the cursor");
+        assert!(
+            app.chat.text.starts_with("[i") && app.chat.text.contains(":88]"),
+            "the row's tag was appended: {:?}",
+            app.chat.text
+        );
+        // The right-click buy is refused by `HandleShopSlot`'s cursor-2 guard
+        // (`:2015-2018`), with no swing active.
+        app.swing = 0.0;
+        app.place_down = true;
+        app.ui_right_press = true;
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, CURSOR_CHAT);
+        app.handle_inventory_clicks();
+        assert_eq!(app.coins, 1_000_000, "the right-click buy stood down");
+        assert_eq!(app.mouse_item.count, 0);
+    }
+
+    /// F033/a13-186 + a13-143 — `LeftClick` refuses the press edge while
+    /// `itemAnimation != 0 || itemTime != 0` (`ItemSlot.cs:894-898`) before
+    /// case 3/4 (`:1191-1193`/:1194-1213); `RightClick` returns whenever
+    /// `itemAnimation > 0` (`:1622-1628`), its ctx-15 arm included.
+    #[test]
+    fn the_shop_click_honours_the_swing_and_item_time_gates() {
+        for (swing, item_time) in [(0.5_f32, 0.0_f32), (0.0, 0.2)] {
+            // The buy refuses.
+            let mut app = shop_app();
+            app.swing = swing;
+            app.item_time = item_time;
+            app.mouse_pos = SHOP_SLOT_0;
+            app.ui_left_press = true;
+            app.handle_inventory_clicks();
+            assert_eq!(
+                app.mouse_item.count, 0,
+                "buy refused: swing={swing} item_time={item_time}"
+            );
+            assert_eq!(app.coins, 1_000_000, "no charge");
+            // The sale (action 4) refuses too.
+            let mut app = shop_app();
+            app.swing = swing;
+            app.item_time = item_time;
+            app.mouse_pos = Vec2::new(460.0, 390.0); // the air cell 39
+            app.mouse_item = ItemSlot {
+                kind: 8,
+                name: registry::name(8),
+                count: 5,
+                prefix: 0,
+            };
+            let stock_len = app.shop_stock.len();
+            app.ui_left_press = true;
+            app.handle_inventory_clicks();
+            assert_eq!(app.mouse_item.count, 5, "the sale refused");
+            assert_eq!(app.mouse_item.kind, 8);
+            assert_eq!(app.coins, 1_000_000);
+            assert_eq!(app.shop_stock.len(), stock_len);
+        }
+        // Right click: itemAnimation (swing) refuses the buy.
+        let mut app = shop_app();
+        app.swing = 0.5;
+        app.mouse_pos = SHOP_SLOT_0;
+        app.place_down = true;
+        app.ui_right_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.mouse_item.count, 0, "right buy refused while swinging");
+        assert_eq!(app.coins, 1_000_000);
+        // itemTime alone does not gate RightClick (`:1622` reads
+        // itemAnimation only).
+        let mut app = shop_app();
+        app.item_time = 0.2;
+        app.mouse_pos = SHOP_SLOT_0;
+        app.place_down = true;
+        app.ui_right_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(
+            (app.mouse_item.kind, app.mouse_item.count),
+            (88, 1),
+            "the right-click buy ignores itemTime"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -14300,6 +14668,42 @@ mod w4_f35_boss_bag_open_tests {
         assert_eq!(a.inventory, b.inventory);
         assert_eq!(a.items.len(), b.items.len());
         assert_eq!(*a.rngs.global(), *b.rngs.global());
+    }
+
+    /// F033/a13-102 — the fishing crate hands each grant to `QuickSpawnItem`
+    /// INLINE (`Player.cs:7174-7178`): the fill's chime pitch draw
+    /// (`LegacySoundPlayer.cs:725`) sits BETWEEN the crate's own
+    /// `Main.rand` rolls, not after them. A direct inline `GrantSink` twin
+    /// reproduces the exact stream; a post-hoc drain would not.
+    #[test]
+    fn w4_f35_the_fishing_crate_chimes_interleave_its_rolls() {
+        let seed_rng = tr_core::UnifiedRandom::new(0x5eed);
+        let mut app = bag_app(2334, 2);
+        *app.rngs.global() = seed_rng.clone();
+        let remix = app.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+        app.ui_right_press = true;
+        app.place_down = true;
+        app.handle_inventory_clicks();
+        // The twin: the same open driven straight through the inline sink.
+        let mut twin = bag_app(2334, 2);
+        *twin.rngs.global() = seed_rng.clone();
+        let mut rng = seed_rng;
+        let env = crate::fishing_crates::CrateEnv {
+            remix,
+            skyblock_low_tiles: twin.world.skyblock_low_tiles,
+        };
+        {
+            let mut sink = BagFillSink { app: &mut twin };
+            crate::fishing_crates::open_fishing_crate(2334, &env, &mut rng, &mut sink);
+        }
+        twin.finish_container_open(5, &mut rng);
+        *twin.rngs.global() = rng;
+        assert_eq!(app.inventory, twin.inventory, "the grants land identically");
+        assert_eq!(
+            *app.rngs.global(),
+            *twin.rngs.global(),
+            "the chime pitch draws sit between the crate rolls"
+        );
     }
 
     #[test]
