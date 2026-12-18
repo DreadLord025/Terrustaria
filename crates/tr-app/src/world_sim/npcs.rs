@@ -1169,10 +1169,13 @@ fn spawn_on_player_with_announcement(
     boss.target = plr as i32;
     boss.net_update = true;
     // `SpawnBoss`'s `timeLeft *= 20` (`NPC.cs:81665`). The 245/370 arms use
-    // `NewNPC` directly (`:81504`/`:81526`), so they keep the stock 937.
-    if !matches!(kind, NpcKind::Golem | NpcKind::DukeFishron) {
-        boss.despawn_timer = Npc::NEW_NPC_TIME_LEFT * 20;
-    }
+    // `NewNPC` directly (`:81504`/`:81526`), whose `timeLeft` is the stock
+    // `(int)(activeTime * 1.25)` = 937 (`:81751`) — no ×20.
+    boss.despawn_timer = if matches!(kind, NpcKind::Golem | NpcKind::DukeFishron) {
+        Npc::NEW_NPC_TIME_LEFT
+    } else {
+        Npc::NEW_NPC_TIME_LEFT * 20
+    };
     app.npcs.push(boss);
     if is_mech {
         let ids: Vec<i32> = app
@@ -1261,6 +1264,9 @@ pub(crate) fn spawn_mech_queen(app: &mut App) {
         n.net_update = true;
         n.ai[2] = ai2;
         n.ai[3] = ai3;
+        // `NPC.NewNPC` stamps `timeLeft = (int)(activeTime * 1.25)` = 937
+        // (`NPC.cs:81751`) for the 125/126/139 parts (`:19852-19856`).
+        n.stamp_new_npc_window();
         app.npcs.push(n);
         app.npcs.len() - 1
     };
@@ -1280,6 +1286,8 @@ pub(crate) fn spawn_mech_queen(app: &mut App) {
     destroyer.hp = destroyer.max_hp;
     destroyer.worm_left = 80; // TheDestroyer's segment budget
     destroyer.net_update = true;
+    // `NewNPC(..., 134)`'s `timeLeft` stamp (`NPC.cs:19854` + `:81751`).
+    destroyer.stamp_new_npc_window();
     app.npcs.push(destroyer);
     let destroyer_idx = app.npcs.len() - 1;
     spawn_kind(app, NpcKind::Probe, destroyer_idx as f32, -1.0);
@@ -1386,12 +1394,22 @@ pub(crate) fn shop_index_for_kind(kind: NpcKind) -> Option<u32> {
     })
 }
 
+/// `NPC.Transform`'s bottom-anchored reposition (`NPC.cs:82072-82080`):
+/// `position.Y += height; SetDefaults(newType); position.Y -= height;` keeps
+/// the old bottom edge fixed across the box change. The old height is the
+/// current (bound) box; the new one is the freed kind's `kind.size()`.
+fn transform_keeping_bottom(n: &mut Npc, kind: NpcKind) {
+    let old_h = n.size().1;
+    n.kind = kind;
+    n.y += old_h - n.size().1;
+}
+
 /// The talk-rescue (`AI_000_TransformBoundNPC`, `NPC.cs:44884-44896`): the
 /// bound goblin transforms into the Tinkerer in place — the freed 18x40
 /// stats restore (`SetDefaults` 107, `:10271-10283`), `savedGoblin`
 /// raises (`:52944-52946`) and the tied state never returns.
 pub(crate) fn rescue_bound_goblin(n: &mut Npc, world: &mut tr_core::World) {
-    n.kind = NpcKind::GoblinTinkerer;
+    transform_keeping_bottom(n, NpcKind::GoblinTinkerer);
     n.max_hp = NpcKind::GoblinTinkerer.max_hp();
     n.hp = n.max_hp;
     world.saved_goblin = true;
@@ -1416,7 +1434,7 @@ fn name_the_freed_town_npc(n: &mut Npc, world: &mut tr_core::World) {
 /// `NPC.cs:19841-19844`/`:44884-44894`): the transform in place, the freed
 /// stats restore and `savedWizard` raises (`:52948`).
 pub(crate) fn rescue_bound_wizard(n: &mut Npc, world: &mut tr_core::World) {
-    n.kind = NpcKind::Wizard;
+    transform_keeping_bottom(n, NpcKind::Wizard);
     n.max_hp = NpcKind::Wizard.max_hp();
     n.hp = n.max_hp;
     n.home = None;
@@ -1428,7 +1446,7 @@ pub(crate) fn rescue_bound_wizard(n: &mut Npc, world: &mut tr_core::World) {
 /// `NPC.cs:19845-19848`): the transform in place and `savedMech` raises
 /// (`:52951`).
 pub(crate) fn rescue_bound_mechanic(n: &mut Npc, world: &mut tr_core::World) {
-    n.kind = NpcKind::Mechanic;
+    transform_keeping_bottom(n, NpcKind::Mechanic);
     n.max_hp = NpcKind::Mechanic.max_hp();
     n.hp = n.max_hp;
     n.home = None;
@@ -1445,7 +1463,7 @@ pub(crate) fn rescue_bound_mechanic(n: &mut Npc, world: &mut tr_core::World) {
 /// raises `NPC.savedGolfer` (`:52938-52940`), which opens the town
 /// arrival; `Transform`'s `case 588` (`:81122-81128`) leaves him homeless.
 pub(crate) fn rescue_sleeping_golfer(n: &mut Npc, world: &mut tr_core::World) {
-    n.kind = NpcKind::Golfer;
+    transform_keeping_bottom(n, NpcKind::Golfer);
     n.max_hp = NpcKind::Golfer.max_hp();
     n.hp = n.max_hp;
     n.home = None;
@@ -1454,7 +1472,7 @@ pub(crate) fn rescue_sleeping_golfer(n: &mut Npc, world: &mut tr_core::World) {
 }
 
 pub(crate) fn rescue_webbed_stylist(n: &mut Npc, world: &mut tr_core::World) {
-    n.kind = NpcKind::Stylist;
+    transform_keeping_bottom(n, NpcKind::Stylist);
     n.max_hp = NpcKind::Stylist.max_hp();
     n.hp = n.max_hp;
     n.home = None;
@@ -1467,7 +1485,7 @@ pub(crate) fn rescue_webbed_stylist(n: &mut Npc, world: &mut tr_core::World) {
 /// raised, the Angler homeless (the C# `Transform` `case 369`,
 /// `:81121-81129`).
 pub(crate) fn rescue_bound_angler(n: &mut Npc, world: &mut tr_core::World) {
-    n.kind = NpcKind::Angler;
+    transform_keeping_bottom(n, NpcKind::Angler);
     n.max_hp = NpcKind::Angler.max_hp();
     n.hp = n.max_hp;
     n.home = None;
@@ -2197,8 +2215,11 @@ fn try_open_town_shop_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
             .player
             .as_ref()
             .is_some_and(|p| (p.y as f64) < app.world.world_surface * 16.0),
-        life_max_400: app.player.as_ref().is_some_and(|p| p.max_hp >= 400),
-        mana_max_200: app.player.as_ref().is_some_and(|p| p.mana_max >= 200),
+        // `Chest.cs:2700`/`:2705` reads the base `statLifeMax >= 400` /
+        // `statManaMax >= 200` (`Player.cs:1924`/`:1931`), not the effective
+        // `statLifeMax2`/`statManaMax2` (`max_hp`/`mana_max`).
+        life_max_400: app.player.as_ref().is_some_and(|p| p.life_max_base >= 400),
+        mana_max_200: app.player.as_ref().is_some_and(|p| p.mana_max_base >= 200),
         coins_over_gold: coin_total(&app.inventory, &app.equip.coins, app.coins) >= 1_000_000,
         // `NPC.AnyNPCs(208)` (`Chest.cs:2762`) — the live roster scan.
         party_girl_present: app
@@ -2275,9 +2296,9 @@ fn try_open_town_shop_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
         // W4-d122 shop 4: the Demolitionist's Land Mine triple conjunct
         // (`Chest.cs:1766`).
         // W4-d122 shop 5: the Clothier's latches + the Tax Collector scan
-        // (`Chest.cs:1849-1953`). `downed_clown` stays false — the port
-        // persists no clown bit (the recorded deviation).
-        downed_clown: false,
+        // (`Chest.cs:1845-1953`). `NPC.downedClown` rides the persisted
+        // `World.downed_clown` (`.wld` flags bit; `WorldFile.cs:1314`).
+        downed_clown: app.world.downed_clown,
         downed_cultist: app.world.downed_ancient_cultist,
         downed_frost: app.world.downed_frost,
         tax_collector_present: app
@@ -2387,8 +2408,7 @@ pub(crate) fn brain_swarm_prepass(app: &mut App) {
     if !brain.swarm_done {
         let (cw, ch) = NpcKind::Creeper.size();
         let mut swarm = Vec::new();
-        // The port's scatter stand-in (the C# creepers spawn at the
-        // brain's centre, `:32374-32385`) — the pass's `UpdateNPCs`
+        // The swarm scatter (`NPC.cs:32660-32669`) — the pass's `UpdateNPCs`
         // stream.
         let rng = app.rngs.stream(RngKey::UpdateNpcs);
         // `GetBrainOfCthuluCreepersCount` (`NPC.cs:50936-50943`): 40 on a
@@ -2402,13 +2422,22 @@ pub(crate) fn brain_swarm_prepass(app: &mut App) {
         } else {
             20
         };
+        let bw_i = bw as i32;
+        let bh_i = bh as i32;
         for _ in 0..count {
-            let sx = brain.x + bw * 0.5 + (rng.next_float() * 2.0 - 1.0) * bw as f32;
-            let sy = brain.y + bh * 0.5 + (rng.next_float() * 2.0 - 1.0) * bh as f32;
-            let svx = (rng.next_float() * 61.0 - 30.0) * 0.1;
-            let svy = (rng.next_float() * 61.0 - 30.0) * 0.1;
+            // `:32664-32667` — integer `Next(-width, width)` /
+            // `Next(-height, height)` jitters added to the float Center and
+            // truncated by `(int)x2`/`(int)y3` into `NewNPC`'s
+            // `Bottom = (X, Y)` anchor, then the two integer
+            // `Next(-30, 31) * 0.1` velocity draws.
+            let jx = rng.next_range(-bw_i, bw_i);
+            let jy = rng.next_range(-bh_i, bh_i);
+            let sx = ((brain.x + bw * 0.5) + jx as f32) as i32 as f32;
+            let sy = ((brain.y + bh * 0.5) + jy as f32) as i32 as f32;
+            let svx = rng.next_range(-30, 31) as f32 * 0.1;
+            let svy = rng.next_range(-30, 31) as f32 * 0.1;
             // `NPC.NewNPC(X=(int)Center.X, Y=(int)(Center.Y+jitter))`'s
-            // `Bottom = (X, Y)` (`NPC.cs:32376-32385` + `:81749`): the
+            // `Bottom = (X, Y)` (`NPC.cs:32666` + `:81749`): the
             // spawn point is the bottom-centre, so the stored top-left is
             // `(sx - w/2, sy - h)`.
             let mut c = Npc::new(NpcKind::Creeper, sx - cw * 0.5, sy - ch, 1, 0.0);
@@ -3320,12 +3349,15 @@ fn apply_hit_effect_outcome_c(
     // `:85447-85451` - the 121 Slimer spawns one 81 CorruptSlime at
     // `(int)(X + width/2), (int)(Y + height)` with the parent's velocity.
     if let Some((x, y)) = out.slimer_spawn {
-        let (w, h) = NpcKind::CorruptSlime.size();
-        let mut child = Npc::new(NpcKind::CorruptSlime, x - w * 0.5, y - h, 1, 0.0);
         // `Main.npc[num417].SetDefaults(-2)` (`NPC.cs:86574`): the slimer's
         // split child is the `-2` preset — life 90, defense 20, damage 45,
         // value 100, scale 0.9 (`NPC.cs:7704-7712`), not the full
-        // CorruptSlime defaults.
+        // CorruptSlime defaults. `spawnparams.sizeScaleOverride`
+        // (`NPC.cs:17836-17851`) re-anchors the 40x30 base box at its
+        // bottom, resizes it to `(int)(40*0.9)` x `(int)(30*0.9)` = 36x27
+        // and puts the top-left at `(X - 18, Y - 27)`.
+        let mut child = Npc::new(NpcKind::CorruptSlime, x - 18.0, y - 27.0, 1, 0.0);
+        child.size_override = Some((36.0, 27.0));
         child.max_hp = 90;
         child.hp = 90;
         child.defense_override = Some(20);
@@ -4524,9 +4556,10 @@ fn worm_head_step(
     }
     // The 1000-px dig override (`:52205-52222`): a listed head with no
     // player inside the ±1000-px box around its rect burrows anyway.
-    // The list (7/10/13/39/95/98/117/375/454/510/513/621) covers the
-    // ported Devourer/GiantWorm/EoW/Leech heads + the TruffleWormDigger
-    // (375, W4-c8); the Destroyer and the crawltipede are NOT in it.
+    // The list (7/10/13/39/95/98/117/375/454/510/513/621) covers every
+    // ported head on it — Devourer/GiantWorm/EoW/Digger/Seeker/BoneSerpent/
+    // Leech/TruffleWormDigger/CultistDragon/DuneSplicer/TombCrawler/BloodEel;
+    // the Destroyer and the crawltipede are NOT in it.
     // Single-player: one rectangle test (`Rectangle.Intersects`, strict
     // inequalities).
     if !flag3
@@ -4535,15 +4568,19 @@ fn worm_head_step(
             NpcKind::DevourerHead
                 | NpcKind::GiantWormHead
                 | NpcKind::EaterOfWorldsHead
+                | NpcKind::DiggerHead
+                | NpcKind::SeekerHead
                 | NpcKind::LeechHead
                 | NpcKind::BoneSerpentHead
                 | NpcKind::TruffleWormDigger
+                | NpcKind::CultistDragonHead
                 // W4-d41 — the Dune Splicer head (510) is on the
                 // `:52205` list.
                 | NpcKind::DuneSplicerHead
                 // W4-d41 — the Tomb Crawler head (513) is on the
                 // `:52205` list.
                 | NpcKind::TombCrawlerHead
+                | NpcKind::BloodEelHead
         )
     {
         let (nx, ny) = (npc.x as i32, npc.y as i32);
@@ -4555,6 +4592,23 @@ fn worm_head_step(
         }
     }
     let (mut num45, mut num46) = npc.kind.worm_tunables();
+    // `NPC.cs:52303-52316` — the Eater of Worlds head's difficulty ladder:
+    // 10/0.07 base, 12/0.15 under `Main.expertMode` (which includes the
+    // For-the-Worthy +1 on a Classic world), then +4/+0.05 under
+    // `Main.getGoodWorld`.
+    if npc.kind == NpcKind::EaterOfWorldsHead {
+        let get_good_world = world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        if matches!(world.game_mode, 1 | 2) || get_good_world {
+            num45 = 12.0;
+            num46 = 0.15;
+        }
+        if get_good_world {
+            num45 += 4.0;
+            num46 += 0.05;
+        }
+    }
     // W4-d41 — the Dune Splicer head's sandstorm override
     // (`NPC.cs:52318-52327`): a live target in ZoneSandstorm digs at
     // 16/0.35, else the 10/0.25 base. The old duplicate
@@ -4822,23 +4876,26 @@ fn worm_head_step(
         let num67 = num45 / len;
         num48 *= num67;
         num49 *= num67;
-        // The escape (`:52614-52625`, INSIDE the dig branch, after the aim
+        // The escape (`:52614-52626`, INSIDE the dig branch, after the aim
         // scale): Devourer/EoW (7/13) whose target is outside
-        // Corrupt/Crimson or dead → `flag6`; the Tomb Crawler (513) and the
-        // Dune Splicer (510) arms add their own surface/sandstorm/desert
-        // conditions (`:52008-52015`); then if NO living player is in
-        // ZoneCorrupt (`flag7`, `:52019-52025` — Corrupt only, not
-        // Crimson), below `(rockLayer + maxTilesY)/2` the head
-        // deactivates and walks the chain dead (`:52638-52657`), and the
-        // aim overrides to straight down (`:52048-52049`).
+        // Corrupt/Crimson → `flag6`; the Tomb Crawler (513) and the Dune
+        // Splicer (510) arms add their own surface/sandstorm/desert
+        // conditions (`:52008-52015`); the `|| dead` terms make a dead
+        // target set `flag6` for EVERY type reaching this code. Then if NO
+        // living player is in ZoneCorrupt (`flag7`, `:52019-52025` —
+        // Corrupt only, not Crimson), below `(rockLayer + maxTilesY)/2`
+        // the head deactivates and walks the chain dead (`:52638-52657`),
+        // and the aim overrides to straight down (`:52048-52049`).
         let surface_gate = (ctx.py as f64) < world.world_surface * 16.0
             && !ctx.zone_sandstorm
             && !ctx.zone_underground_desert;
         let flag6 = (matches!(npc.kind, NpcKind::DevourerHead | NpcKind::EaterOfWorldsHead)
-            && ((!ctx.zone_corrupt && !ctx.zone_crimson) || ctx.dead))
+            && !ctx.zone_corrupt
+            && !ctx.zone_crimson)
             || ((npc.kind == NpcKind::TombCrawlerHead
                 || npc.kind == NpcKind::DuneSplicerHead)
-                && (surface_gate || ctx.dead));
+                && surface_gate)
+            || ctx.dead;
         if flag6 {
             // Single-player `flag7`: the one player alive && ZoneCorrupt
             // clears it.
@@ -4851,83 +4908,120 @@ fn worm_head_step(
                 num49 = num45;
             }
         }
-        // The three-arm accel steer (`NPC.cs:52723-52810`, flag8 false for
-        // every ported head — the 87/454/621 charge arms are unported).
-        // W4-d22 compose: the faithful approach replaces the pre-fix
-        // velocity snap (audit T1b). The same-sign arm accelerates both
-        // axes toward the aim with the two cross-axis ×2 kicks; the else
-        // arms steer the dominant axis by ×1.1 and nudge the other when
-        // slow. The 375 digger rides the SAME machine — its aim is
-        // already inverted above, so every arm flees.
-        // W4-d22: the faithful approach replaces the pre-fix velocity snap
-        // (audit T1b). The same-sign arm accelerates both axes toward the
-        // aim with the two cross-axis ×2 kicks; the else arms steer the
-        // dominant axis by ×1.1 and nudge the other when slow.
-        let same_sign = (npc.vx > 0.0 && num48 > 0.0)
-            || (npc.vx < 0.0 && num48 < 0.0)
-            || (npc.vy > 0.0 && num49 > 0.0)
-            || (npc.vy < 0.0 && num49 < 0.0);
-        if same_sign {
-            // `:52116-52131` — both axes approach the aim by num46.
-            if npc.vx < num48 {
-                npc.vx += num46;
-            } else if npc.vx > num48 {
-                npc.vx -= num46;
-            }
-            if npc.vy < num49 {
-                npc.vy += num46;
-            } else if npc.vy > num49 {
-                npc.vy -= num46;
-            }
-            // `:52132-52142` — the Y cross-kick: a near-horizontal aim
-            // (|num49| < num45*0.2) with the X velocity opposing the aim
-            // kicks vy away from zero by num46*2.
-            if num49.abs() < num45 * 0.2
-                && ((npc.vx > 0.0 && num48 < 0.0) || (npc.vx < 0.0 && num48 > 0.0))
+        // `:52663-52722` — the charge arm (87 unported): the Phantasm Dragon
+        // (454) and Blood Eel (621) set `flag8` when the velocity opposes
+        // the aim inside the pre-scale `num63 < 300/120` window, or when the
+        // head is below the target (or the target is dead); the three-arm
+        // steer below is skipped while `flag8`.
+        let mut flag8 = false;
+        if matches!(
+            npc.kind,
+            NpcKind::CultistDragonHead | NpcKind::BloodEelHead
+        ) {
+            let num72 = if npc.kind == NpcKind::BloodEelHead {
+                120.0
+            } else {
+                300.0
+            };
+            if ((npc.vx > 0.0 && num48 < 0.0)
+                || (npc.vx < 0.0 && num48 > 0.0)
+                || (npc.vy > 0.0 && num49 < 0.0)
+                || (npc.vy < 0.0 && num49 > 0.0))
+                && npc.vx.abs() + npc.vy.abs() > num46 / 2.0
+                && len < num72
             {
-                if npc.vy > 0.0 {
-                    npc.vy += num46 * 2.0;
-                } else {
-                    npc.vy -= num46 * 2.0;
+                flag8 = true;
+                if npc.vx.abs() + npc.vy.abs() < num45 {
+                    npc.vx *= 1.1;
+                    npc.vy *= 1.1;
                 }
             }
-            // `:52143-52153` — the X cross-kick (the mirror).
-            if num48.abs() < num45 * 0.2
-                && ((npc.vy > 0.0 && num49 < 0.0) || (npc.vy < 0.0 && num49 > 0.0))
-            {
-                if npc.vx > 0.0 {
-                    npc.vx += num46 * 2.0;
-                } else {
-                    npc.vx -= num46 * 2.0;
-                }
-            }
-        } else if num65 > num66 {
-            // `:52155-52176` — X-dominant: steer vx by ×1.1, nudge vy when
-            // the total speed is below num45*0.5.
-            if npc.vx < num48 {
-                npc.vx += num46 * 1.1;
-            } else if npc.vx > num48 {
-                npc.vx -= num46 * 1.1;
-            }
-            if npc.vx.abs() + npc.vy.abs() < num45 * 0.5 {
-                if npc.vy > 0.0 {
-                    npc.vy += num46;
-                } else {
+            if npc.y > ctx.py || ctx.dead {
+                flag8 = true;
+                if npc.vx.abs() < num45 / 2.0 {
+                    if npc.vx == 0.0 {
+                        npc.vx -= npc.facing as f32;
+                    }
+                    npc.vx *= 1.1;
+                } else if npc.vy > -num45 {
                     npc.vy -= num46;
                 }
             }
-        } else {
-            // `:52177-52198` — Y-dominant: the mirror.
-            if npc.vy < num49 {
-                npc.vy += num46 * 1.1;
-            } else if npc.vy > num49 {
-                npc.vy -= num46 * 1.1;
-            }
-            if npc.vx.abs() + npc.vy.abs() < num45 * 0.5 {
-                if npc.vx > 0.0 {
+        }
+        // The three-arm accel steer (`NPC.cs:52723-52810`, skipped while
+        // `flag8`). W4-d22 compose: the faithful approach replaces the
+        // pre-fix velocity snap (audit T1b). The same-sign arm accelerates
+        // both axes toward the aim with the two cross-axis ×2 kicks; the
+        // else arms steer the dominant axis by ×1.1 and nudge the other
+        // when slow. The 375 digger rides the SAME machine — its aim is
+        // already inverted above, so every arm flees.
+        if !flag8 {
+            let same_sign = (npc.vx > 0.0 && num48 > 0.0)
+                || (npc.vx < 0.0 && num48 < 0.0)
+                || (npc.vy > 0.0 && num49 > 0.0)
+                || (npc.vy < 0.0 && num49 < 0.0);
+            if same_sign {
+                // `:52116-52131` — both axes approach the aim by num46.
+                if npc.vx < num48 {
                     npc.vx += num46;
-                } else {
+                } else if npc.vx > num48 {
                     npc.vx -= num46;
+                }
+                if npc.vy < num49 {
+                    npc.vy += num46;
+                } else if npc.vy > num49 {
+                    npc.vy -= num46;
+                }
+                // `:52132-52142` — the Y cross-kick: a near-horizontal aim
+                // (|num49| < num45*0.2) with the X velocity opposing the aim
+                // kicks vy away from zero by num46*2.
+                if num49.abs() < num45 * 0.2
+                    && ((npc.vx > 0.0 && num48 < 0.0) || (npc.vx < 0.0 && num48 > 0.0))
+                {
+                    if npc.vy > 0.0 {
+                        npc.vy += num46 * 2.0;
+                    } else {
+                        npc.vy -= num46 * 2.0;
+                    }
+                }
+                // `:52143-52153` — the X cross-kick (the mirror).
+                if num48.abs() < num45 * 0.2
+                    && ((npc.vy > 0.0 && num49 < 0.0) || (npc.vy < 0.0 && num49 > 0.0))
+                {
+                    if npc.vx > 0.0 {
+                        npc.vx += num46 * 2.0;
+                    } else {
+                        npc.vx -= num46 * 2.0;
+                    }
+                }
+            } else if num65 > num66 {
+                // `:52155-52176` — X-dominant: steer vx by ×1.1, nudge vy when
+                // the total speed is below num45*0.5.
+                if npc.vx < num48 {
+                    npc.vx += num46 * 1.1;
+                } else if npc.vx > num48 {
+                    npc.vx -= num46 * 1.1;
+                }
+                if npc.vx.abs() + npc.vy.abs() < num45 * 0.5 {
+                    if npc.vy > 0.0 {
+                        npc.vy += num46;
+                    } else {
+                        npc.vy -= num46;
+                    }
+                }
+            } else {
+                // `:52177-52198` — Y-dominant: the mirror.
+                if npc.vy < num49 {
+                    npc.vy += num46 * 1.1;
+                } else if npc.vy > num49 {
+                    npc.vy -= num46 * 1.1;
+                }
+                if npc.vx.abs() + npc.vy.abs() < num45 * 0.5 {
+                    if npc.vx > 0.0 {
+                        npc.vx += num46;
+                    } else {
+                        npc.vx -= num46;
+                    }
                 }
             }
         }
@@ -5577,22 +5671,10 @@ pub(crate) fn spawn_queen_bee_on_player(app: &mut App) -> bool {
     let in_safe = |x: i32, y: i32| {
         x >= safe_area.left && x < safe_area.right && y >= safe_area.top && y < safe_area.bottom
     };
-    // `Spawner.CheckNotSpawningOnScreen` (NPC.cs:5436-5450): the tile
-    // must lie outside the player's inflated screen rect.
-    let not_on_screen = |x: i32, y: i32| {
-        let num = spawner::S_WIDTH / 2;
-        let num2 = spawner::S_HEIGHT / 2;
-        let safe_range_x = (spawner::S_WIDTH / 16 * 52) / 100;
-        let safe_range_y = (spawner::S_HEIGHT / 16 * 52) / 100;
-        let rect_x = pcx - num as f32 - safe_range_x as f32 * TILE_PX;
-        let rect_y = pcy - num2 as f32 - safe_range_y as f32 * TILE_PX;
-        let tile_px = x as f32 * TILE_PX;
-        let tile_py = y as f32 * TILE_PX;
-        !(tile_px + TILE_PX > rect_x
-            && tile_px < rect_x + (spawner::S_WIDTH + safe_range_x * 2) as f32
-            && tile_py + TILE_PX > rect_y
-            && tile_py < rect_y + (spawner::S_HEIGHT + safe_range_y * 2) as f32)
-    };
+    // `Spawner.CheckNotSpawningOnScreen` (`NPC.cs:5451-5469`): the tile
+    // must lie outside the player's inflated screen rect. The shared helper
+    // carries the raw pixel `safeRangeX`/`safeRangeY` (`:936-937`: 62/39)
+    // and the `(int)` rect-origin truncation.
     let rng = app.rngs.stream(RngKey::UpdatePlayers);
     let mut found: Option<(i32, i32)> = None;
     // `:80575-80625` — the 500 rounds × 50 candidates. `flag` persists
@@ -5647,7 +5729,7 @@ pub(crate) fn spawn_queen_bee_on_player(app: &mut App) -> bool {
         // CheckNotSpawningOnScreen(num10, num11)) && flag`.
         if flag {
             let (fx, fy) = found.unwrap();
-            if last_round || not_on_screen(fx, fy) {
+            if last_round || spawner::not_on_player_screen((pcx, pcy), fx, fy) {
                 break 'rounds;
             }
         }
@@ -6319,13 +6401,17 @@ fn dd2_report_kill(app: &mut App, kind: NpcKind) {
     let Some(slain_id) = dd2_pool_id(kind) else {
         return;
     };
+    // `Main.expertMode` (`Main.cs:2899`): `Difficulty >= Expert`; the
+    // For-the-Worthy `getGoodWorld` +1 (`:2920-2923`) makes a Classic FTW
+    // world expert too (`App::expert_mode`).
+    let expert = app.expert_mode();
     let worth = tr_core::dd2::monster_points_worth_expert(
         tier,
         wave,
         wave_kills_before,
         slain_id,
         &mut app.world.dd2_latches,
-        matches!(app.world.game_mode, 1 | 2),
+        expert,
     );
     app.world.dd2_wave_kills += worth as f32;
     // `:373`: `NPC.totalInvasionPoints += num` — the run's running total
@@ -39618,5 +39704,527 @@ mod f062_audit3_tests {
             twin,
             "one Next(3) per resolved NewNPC (`NPC.cs:81731-81741`)"
         );
+    }
+}
+
+#[cfg(test)]
+mod f197_audit3_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+    use crate::app::RngKey;
+    use crate::player::Player;
+
+    fn flat_world(w: i32, h: i32, surface: f64) -> World {
+        let mut world = World::new("t".into(), w, h);
+        world.world_surface = surface;
+        world
+    }
+
+    fn app_with_player(world: World, px: f32, py: f32) -> App {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = world;
+        let mut player = Player::spawn(&app.world);
+        player.x = px;
+        player.y = py;
+        app.player = Some(player);
+        app
+    }
+
+    fn solid_tile(world: &mut World, tx: i32, ty: i32) {
+        let i = world.index(tx, ty);
+        world.tiles[i] = tr_core::Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+    }
+
+    // ---- c2797: SpawnOnPlayer Golem/Duke Fishron keep NewNPC's 937 ----
+    #[test]
+    fn c2797_golem_and_duke_fishron_keep_the_new_npc_window() {
+        // Golem (245): a Lihzahrd altar within ±20 tiles + a floor.
+        let mut w = flat_world(120, 200, 40.0);
+        let idx = w.index(40, 100);
+        w.tiles[idx] = tr_core::Tile {
+            kind: 237,
+            frame_x: 18,
+            frame_y: 0,
+            ..Default::default()
+        };
+        w.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        for y in 104..200 {
+            for x in 0..120 {
+                solid_tile(&mut w, x, y);
+            }
+        }
+        w.compute_column_surface();
+        let mut app = app_with_player(w, 40.0 * TILE_PX, 95.0 * TILE_PX);
+        spawn_on_player(&mut app, 0, 245);
+        let golem = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::Golem)
+            .expect("the Golem spawned");
+        assert_eq!(
+            golem.despawn_timer,
+            Npc::NEW_NPC_TIME_LEFT,
+            "NewNPC's 937, not SpawnBoss's x20 (:81504, :81751)"
+        );
+
+        // Duke Fishron (370): a live bobber owned by the local player.
+        let w2 = flat_world(120, 200, 40.0);
+        let mut app2 = app_with_player(w2, 50.0 * TILE_PX, 10.0 * TILE_PX);
+        let owner = app2.local_id as u8;
+        let _ = app2.projectiles.spawn(
+            crate::projectile::BOBBER_KINDS[0],
+            owner,
+            Vec2::new(55.0 * TILE_PX, 50.0 * TILE_PX),
+            Vec2::ZERO,
+            0,
+            0.0,
+            false,
+        );
+        spawn_on_player(&mut app2, 0, 370);
+        let duke = app2
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::DukeFishron)
+            .expect("Duke Fishron spawned");
+        assert_eq!(
+            duke.despawn_timer,
+            Npc::NEW_NPC_TIME_LEFT,
+            "the 370 NewNPC arm keeps 937 (:81526, :81751)"
+        );
+    }
+
+    // ---- c2798: SpawnMechQueen parts carry NewNPC's 937 ----
+    #[test]
+    fn c2798_mech_queen_parts_get_the_new_npc_window() {
+        let world = flat_world(200, 200, 40.0);
+        let mut app = app_with_player(world, 100.0 * TILE_PX, 60.0 * TILE_PX);
+        app.world.seeds |= tr_core::seeds::SeedFlags::REMIX
+            | tr_core::seeds::SeedFlags::FOR_THE_WORTHY;
+        spawn_mech_queen(&mut app);
+        for kind in [
+            NpcKind::Retinazer,
+            NpcKind::Spazmatism,
+            NpcKind::TheDestroyer,
+            NpcKind::Probe,
+        ] {
+            let n = app
+                .npcs
+                .iter()
+                .find(|n| n.kind == kind)
+                .unwrap_or_else(|| panic!("{kind:?} spawned"));
+            assert_eq!(
+                n.despawn_timer,
+                Npc::NEW_NPC_TIME_LEFT,
+                "{kind:?}: NewNPC's activeTime*1.25 (:19852-19856, :81751)"
+            );
+        }
+    }
+
+    // ---- c2799: Transform's bottom-anchored reposition ----
+    #[test]
+    fn c2799_bound_npc_rescue_keeps_the_bottom_edge() {
+        let mut world = flat_world(200, 300, 40.0);
+        let cases: [(NpcKind, NpcKind, f32); 6] = [
+            (NpcKind::BoundGoblin, NpcKind::GoblinTinkerer, 6.0),
+            (NpcKind::BoundWizard, NpcKind::Wizard, 0.0),
+            (NpcKind::BoundMechanic, NpcKind::Mechanic, 10.0),
+            (NpcKind::SleepingGolfer, NpcKind::Golfer, 6.0),
+            (NpcKind::WebbedStylist, NpcKind::Stylist, 10.0),
+            (NpcKind::SleepingAngler, NpcKind::Angler, 33.0),
+        ];
+        for (bound, freed, shift) in cases {
+            let mut n = Npc::new(bound, 100.0, 200.0, 1, 0.0);
+            let old_y = n.y;
+            let old_bottom = n.y + n.size().1;
+            match freed {
+                NpcKind::GoblinTinkerer => rescue_bound_goblin(&mut n, &mut world),
+                NpcKind::Wizard => rescue_bound_wizard(&mut n, &mut world),
+                NpcKind::Mechanic => rescue_bound_mechanic(&mut n, &mut world),
+                NpcKind::Golfer => rescue_sleeping_golfer(&mut n, &mut world),
+                NpcKind::Stylist => rescue_webbed_stylist(&mut n, &mut world),
+                _ => rescue_bound_angler(&mut n, &mut world),
+            }
+            assert_eq!(n.kind, freed);
+            assert_eq!(
+                n.y,
+                old_y - shift,
+                "{bound:?} -> {freed:?}: position.Y += old height; -= new height (NPC.cs:82072-82080)"
+            );
+            assert_eq!(
+                n.y + n.size().1,
+                old_bottom,
+                "{bound:?} -> {freed:?}: the bottom edge stays fixed"
+            );
+        }
+    }
+
+    // ---- c2800: Stylist dyes read base statLifeMax / statManaMax ----
+    #[test]
+    fn c2800_stylist_dye_gates_read_the_base_life_and_mana() {
+        let stylist_at = |app: &mut App| {
+            app.npcs.push(Npc::new(NpcKind::Stylist, 100.0, 100.0, 100, 0.0));
+            let (w, h) = app.npcs[0].size();
+            try_open_town_shop_at_cursor(
+                app,
+                Vec2::new(100.0 + w * 0.5, 100.0 + h * 0.5),
+            )
+        };
+
+        // Effective statLifeMax2/statManaMax2 at the thresholds, base below:
+        // the two dye rows stay closed (Chest.cs:2700/2705 read the base).
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut player = Player::spawn(&app.world);
+        player.life_max_base = 395;
+        player.max_hp = 400;
+        player.mana_max_base = 195;
+        player.mana_max = 200;
+        app.player = Some(player);
+        assert!(stylist_at(&mut app));
+        let ids: Vec<u16> = app.shop_stock.iter().map(|e| e.item).collect();
+        assert!(
+            !ids.contains(&1977),
+            "effective max_hp 400 must not open the Life Hair Dye"
+        );
+        assert!(
+            !ids.contains(&1978),
+            "effective mana_max 200 must not open the Mana Hair Dye"
+        );
+
+        // Base stats at the thresholds: both rows appear.
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut player = Player::spawn(&app.world);
+        player.life_max_base = 400;
+        player.mana_max_base = 200;
+        app.player = Some(player);
+        assert!(stylist_at(&mut app));
+        let ids: Vec<u16> = app.shop_stock.iter().map(|e| e.item).collect();
+        assert!(ids.contains(&1977), "statLifeMax >= 400 (Chest.cs:2700)");
+        assert!(ids.contains(&1978), "statManaMax >= 200 (Chest.cs:2705)");
+    }
+
+    // ---- c2802: Clothier clown trio reads World.downed_clown ----
+    #[test]
+    fn c2802_clothier_clown_trio_reads_world_downed_clown() {
+        for downed in [false, true] {
+            let mut app = flow_app(None, vec![], vec![]);
+            let mut player = Player::spawn(&app.world);
+            player.x = 100.0;
+            player.y = 100.0;
+            app.player = Some(player);
+            app.world.downed_clown = downed;
+            app.npcs
+                .push(Npc::new(NpcKind::Clothier, 100.0, 100.0, 100, 0.0));
+            let (w, h) = app.npcs[0].size();
+            assert!(try_open_town_shop_at_cursor(
+                &mut app,
+                Vec2::new(100.0 + w * 0.5, 100.0 + h * 0.5)
+            ));
+            let ids: Vec<u16> = app.shop_stock.iter().map(|e| e.item).collect();
+            for id in [503u16, 504, 505] {
+                assert_eq!(
+                    ids.contains(&id),
+                    downed,
+                    "Clothier row {id} follows NPC.downedClown (Chest.cs:1845)"
+                );
+            }
+        }
+    }
+
+    // ---- c2803: Brain of Cthulhu swarm integer scatter draws ----
+    #[test]
+    fn c2803_brain_swarm_uses_integer_scatter_draws() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut b = Npc::new(NpcKind::BrainOfCthulhu, 1000.0, 1000.0, 1, 0.0);
+        b.hp = b.max_hp;
+        let (bw, bh) = b.size();
+        let (cx, cy) = b.center();
+        app.npcs.push(b);
+        let mut twin = app.rngs.stream(RngKey::UpdateNpcs).clone();
+        brain_swarm_prepass(&mut app);
+        let creepers: Vec<&Npc> = app
+            .npcs
+            .iter()
+            .filter(|n| n.kind == NpcKind::Creeper)
+            .collect();
+        assert_eq!(creepers.len(), 20, "the 20-creeper classic swarm");
+        let (cw, ch) = NpcKind::Creeper.size();
+        for c in creepers {
+            let jx = twin.next_range(-(bw as i32), bw as i32);
+            let jy = twin.next_range(-(bh as i32), bh as i32);
+            let sx = (cx + jx as f32) as i32 as f32;
+            let sy = (cy + jy as f32) as i32 as f32;
+            let svx = twin.next_range(-30, 31) as f32 * 0.1;
+            let svy = twin.next_range(-30, 31) as f32 * 0.1;
+            assert_eq!(
+                c.x,
+                sx - cw * 0.5,
+                "Next(-width, width) integer jitter + (int) truncation (:32664)"
+            );
+            assert_eq!(c.y, sy - ch, "Next(-height, height) integer jitter (:32665)");
+            assert_eq!(c.vx, svx, "Next(-30, 31) * 0.1 vx (:32667)");
+            assert_eq!(c.vy, svy, "Next(-30, 31) * 0.1 vy (:32667)");
+        }
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdateNpcs),
+            twin,
+            "4 draws per creeper"
+        );
+    }
+
+    // ---- c2805 (Slimer half): split child is the 36x27 SetDefaults(-2) preset ----
+    #[test]
+    fn c2805_slimer_split_child_is_the_36x27_minus2_preset() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut parent = Npc::new(NpcKind::Slimer, 100.0, 100.0, 1, 0.0);
+        parent.vx = 2.5;
+        parent.vy = -1.5;
+        let out = crate::npc_hit_effect_c::HitEffectOutcomeC {
+            slimer_spawn: Some((120.0, 130.0)),
+            ..Default::default()
+        };
+        apply_hit_effect_outcome_c(&mut app, &parent, &out);
+        let child = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::CorruptSlime)
+            .expect("the 81 split child");
+        assert_eq!(
+            child.size(),
+            (36.0, 27.0),
+            "SetDefaults(-2): (int)(40*0.9) x (int)(30*0.9) (NPC.cs:17843-17844)"
+        );
+        assert_eq!(child.size_override, Some((36.0, 27.0)));
+        assert_eq!(
+            (child.x, child.y),
+            (120.0 - 18.0, 130.0 - 27.0),
+            "re-anchored bottom (X, Y) (NPC.cs:17840-17850, :81749)"
+        );
+        assert_eq!(child.scale, 0.9);
+        assert_eq!((child.max_hp, child.hp), (90, 90));
+        assert_eq!(child.defense_override, Some(20));
+        assert_eq!(child.damage_override, Some(45));
+        assert_eq!(child.value_override, Some(100.0));
+        assert_eq!((child.vx, child.vy), (2.5, -1.5), "the parent's velocity copy");
+        assert_eq!(child.despawn_timer, Npc::NEW_NPC_TIME_LEFT, "NewNPC's 937");
+    }
+
+    // ---- worm head helpers (c2808 / c2809 / c2810) ----
+    fn worm_ctx(pcx: f32, pcy: f32, px: f32, py: f32, dead: bool) -> WormHeadCtx {
+        WormHeadCtx {
+            pcx,
+            pcy,
+            px,
+            py,
+            dead,
+            zone_corrupt: false,
+            zone_crimson: false,
+            zone_sandstorm: false,
+            zone_underground_desert: false,
+        }
+    }
+
+    fn run_head_step(npc: &mut Npc, world: &World, ctx: &WormHeadCtx) {
+        let mut rng = UnifiedRandom::new(7);
+        let mut dust = tr_core::particles::DustPool::new();
+        let dctx = crate::npc::permissive_dust_ctx(world);
+        let _ = worm_head_step(npc, world, ctx, &mut rng, &mut dust, &dctx, &[]);
+    }
+
+    // ---- c2808: the 1000-px dig override lists the four missing heads ----
+    #[test]
+    fn c2808_dig_override_list_covers_the_four_missing_heads() {
+        // Open air, head 3000+ px from the player: only the ±1000-px dig
+        // override (`NPC.cs:52205`) can force the dig branch.
+        let world = flat_world(500, 300, 0.0);
+        let ctx = worm_ctx(5000.0, 1600.0, 5000.0, 1600.0, false);
+        for kind in [
+            NpcKind::DiggerHead,
+            NpcKind::SeekerHead,
+            NpcKind::CultistDragonHead,
+            NpcKind::BloodEelHead,
+        ] {
+            let mut n = Npc::new(kind, 1500.0, 1600.0, 1, 0.0);
+            n.hp = n.max_hp;
+            run_head_step(&mut n, &world, &ctx);
+            // The dig branch's steer from rest nudges vy negative
+            // (`:52191-52196`); the air branch would add +0.11 gravity.
+            assert!(
+                n.vy < 0.0,
+                "{kind:?}: the 1000-px override forced the dig branch (vy = {})",
+                n.vy
+            );
+        }
+    }
+
+    // ---- c2808 (EoW tunables): expert / getGoodWorld speed ladder ----
+    #[test]
+    fn c2808_eow_head_difficulty_tunables() {
+        // `NPC.cs:52303-52316`: 10/0.07 classic, 12/0.15 expert (or the
+        // Classic-FTW +1), then +4/+0.05 on getGoodWorld. The flag6 escape
+        // aims straight down (0, num45); the unscaled aim is horizontal
+        // (num65 > num66), so from rest the X-dominant arm leaves vx at 0
+        // and the slow-speed nudge subtracts num47 (= accel) from vy.
+        for (game_mode, ftw, accel) in [
+            (0, false, 0.07f32),
+            (1, false, 0.15),
+            (0, true, 0.20),
+        ] {
+            let mut world = flat_world(400, 400, 0.0);
+            world.game_mode = game_mode;
+            if ftw {
+                world
+                    .seeds
+                    .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+            }
+            let mut n = Npc::new(NpcKind::EaterOfWorldsHead, 1500.0, 1600.0, 1, 0.0);
+            n.hp = n.max_hp;
+            let ctx = worm_ctx(5000.0, 1500.0, 5000.0, 1500.0, false);
+            run_head_step(&mut n, &world, &ctx);
+            assert_eq!(
+                n.vx, 0.0,
+                "game_mode={game_mode} ftw={ftw}: the X-dominant arm holds vx at 0"
+            );
+            assert!(
+                (n.vy + accel).abs() < 1e-4,
+                "game_mode={game_mode} ftw={ftw}: accel {accel} (got vy = {})",
+                n.vy
+            );
+        }
+    }
+
+    // ---- c2809: the flag6 dead term applies to every head type ----
+    #[test]
+    fn c2809_dead_target_sets_flag6_for_every_head_type() {
+        let world = flat_world(400, 400, 0.0);
+        // Giant Worm (10) is in neither the 7/13 nor the 513/510 arm; the
+        // dead target still sets flag6 → the aim is straight down
+        // (`NPC.cs:52615-52623`).
+        let mut n = Npc::new(NpcKind::GiantWormHead, 1500.0, 1600.0, 1, 0.0);
+        n.hp = n.max_hp;
+        let ctx = worm_ctx(5000.0, 1500.0, 5000.0, 1500.0, true);
+        run_head_step(&mut n, &world, &ctx);
+        assert_eq!(
+            n.vx, 0.0,
+            "dead → flag6 → aim (0, num45): the steer keeps vx at 0"
+        );
+        assert!(
+            n.vy > 0.2,
+            "dead → flag6 → vy rises past the +0.2 surface sink (got {})",
+            n.vy
+        );
+    }
+
+    // ---- c2810: flag8 charge arm for 454 / 621 ----
+    #[test]
+    fn c2810_dragon_and_eel_charge_arm_skips_the_steer() {
+        let mut world = flat_world(400, 400, 0.0);
+        solid_tile(&mut world, 93, 100); // forces the dig branch (overlap)
+
+        // 454 below the player: `position.Y > player.position.Y` → flag8;
+        // velocity.X == 0 → -= direction; *= 1.1; the steer is skipped.
+        let ctx = worm_ctx(1600.0, 8.0, 1600.0, 0.0, false);
+        let mut dragon = Npc::new(NpcKind::CultistDragonHead, 1500.0, 1600.0, 1, 0.0);
+        dragon.hp = dragon.max_hp;
+        dragon.facing = 1;
+        run_head_step(&mut dragon, &world, &ctx);
+        assert_eq!(dragon.vy, 0.0, "flag8: the three-arm steer is skipped");
+        assert!(
+            (dragon.vx + 1.1).abs() < 1e-4,
+            "velocity.X == 0 → -= direction; *= 1.1 (got {})",
+            dragon.vx
+        );
+
+        // 454 with the velocity opposing a near aim inside num72 = 300:
+        // the 1.1x speed-up fires and the steer is skipped.
+        let ctx2 = worm_ctx(1700.0, 1616.0, 1700.0, 1600.0, false);
+        let mut dragon2 = Npc::new(NpcKind::CultistDragonHead, 1500.0, 1600.0, 1, 0.0);
+        dragon2.hp = dragon2.max_hp;
+        dragon2.vx = -1.0;
+        run_head_step(&mut dragon2, &world, &ctx2);
+        assert!(
+            (dragon2.vx + 1.1).abs() < 1e-4,
+            "the opposing-velocity 1.1x charge (got {})",
+            dragon2.vx
+        );
+        assert_eq!(dragon2.vy, 0.0, "no steer while charging");
+
+        // 621 Blood Eel: the same arm with num72 = 120 at a sub-120 aim.
+        let ctx3 = worm_ctx(1600.0, 1616.0, 1600.0, 1600.0, false);
+        let mut eel = Npc::new(NpcKind::BloodEelHead, 1500.0, 1600.0, 1, 0.0);
+        eel.hp = eel.max_hp;
+        eel.vx = -1.0;
+        run_head_step(&mut eel, &world, &ctx3);
+        assert!(
+            (eel.vx + 1.1).abs() < 1e-4,
+            "621 charge 1.1x (got {})",
+            eel.vx
+        );
+        assert_eq!(eel.vy, 0.0, "no steer while charging");
+    }
+
+    // ---- c2811: Queen Bee trigger uses the pixel safe-range helper ----
+    #[test]
+    fn c2811_queen_bee_trigger_uses_the_pixel_safe_range_helper() {
+        let src = include_str!("npcs.rs");
+        let start = src
+            .find("pub(crate) fn spawn_queen_bee_on_player")
+            .expect("the Queen Bee trigger");
+        let end = start
+            + src[start..]
+                .find("pub(crate) fn spawn_wof_at")
+                .expect("the next function");
+        let body = &src[start..end];
+        assert!(
+            body.contains("spawner::not_on_player_screen((pcx, pcy), fx, fy)"),
+            "CheckNotSpawningOnScreen goes through the raw-pixel helper (NPC.cs:5461)"
+        );
+        assert!(
+            !body.contains("safe_range_x"),
+            "the TILE_PX-multiplied off-screen closure is gone"
+        );
+    }
+
+    // ---- c2813: DD2 kill worth reads Main.expertMode incl. FTW +1 ----
+    #[test]
+    fn c2813_classic_ftw_counts_as_expert_for_dd2_kill_worth() {
+        // Main.Difficulty +1 on getGoodWorld → Main.expertMode true → the
+        // band worth is 2 on a Classic For-the-Worthy world (Main.cs:2899,
+        // :2920-2923).
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world.game_mode = 0;
+        app.world.seeds |= tr_core::seeds::SeedFlags::FOR_THE_WORTHY;
+        app.world.dd2_event_ongoing = true;
+        app.world.dd2_wave = 1;
+        app.world.dd2_wave_kills = 0.0;
+        app.world.dd2_spawn_hold = 0;
+        report_invasion_kill(&mut app, NpcKind::DD2GoblinT1);
+        assert_eq!(
+            app.world.dd2_wave_kills, 2.0,
+            "Classic FTW is expert for the worth band"
+        );
+
+        // Classic, no FTW: the band worth is 1.
+        let mut app2 = flow_app(None, vec![], vec![]);
+        app2.world.game_mode = 0;
+        app2.world.dd2_event_ongoing = true;
+        app2.world.dd2_wave = 1;
+        app2.world.dd2_wave_kills = 0.0;
+        app2.world.dd2_spawn_hold = 0;
+        report_invasion_kill(&mut app2, NpcKind::DD2GoblinT1);
+        assert_eq!(app2.world.dd2_wave_kills, 1.0, "classic band worth 1");
+
+        // Expert world: worth 2 as before.
+        let mut app3 = flow_app(None, vec![], vec![]);
+        app3.world.game_mode = 1;
+        app3.world.dd2_event_ongoing = true;
+        app3.world.dd2_wave = 1;
+        app3.world.dd2_wave_kills = 0.0;
+        app3.world.dd2_spawn_hold = 0;
+        report_invasion_kill(&mut app3, NpcKind::DD2GoblinT1);
+        assert_eq!(app3.world.dd2_wave_kills, 2.0, "expert band worth 2");
     }
 }
