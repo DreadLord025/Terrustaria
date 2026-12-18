@@ -65,14 +65,15 @@ pub fn sacrifice_cap(item_id: u16) -> Option<u32> {
 /// `ItemsSacrificedUnlocksTracker`: the per-item sacrificed counts.
 #[derive(Clone, Debug, Default)]
 pub struct ResearchTracker {
-    counts: Vec<(u16, u32)>,
+    counts: Vec<(u16, i32)>,
     /// `_sacrificeCountByItemPersistentId` (`ItemsSacrificedUnlocksTracker
     /// .cs:13`): the raw `(persistentId, count)` rows the `.plr` carries.
     /// The C# `Save` writes this dictionary in full (`:157-169`), including
     /// the 0 / negative rows and the names without a net id that `Load`
     /// (`:171-196`) and `SetSacrificeCountDirectly` (`:146-155`) can store.
-    /// `counts` is the derived u32 cache (`_sacrificesCountByItemIdCache`,
-    /// floored at 0); this vec keeps the file rows verbatim.
+    /// `counts` is the derived raw i32 cache (`_sacrificesCountByItemIdCache`,
+    /// keeping the C# raw int including negative loaded rows); this vec keeps
+    /// the file rows verbatim.
     rows: Vec<(String, i32)>,
     /// `_newlyUnlocked` (`ItemsSacrificedUnlocksTracker.cs:19`): the kinds
     /// whose research just completed, until the duplication grid's hover
@@ -113,11 +114,16 @@ impl ResearchTracker {
         let Some(cap) = sacrifice_cap(item_id) else {
             return; // `:122-125` — no catalog row, no registration
         };
-        let have = self.sacrificed(item_id);
+        let have = self.sacrificed(item_id); // raw int (`:126`)
+        let cap = cap as i32;
         if have >= cap {
             return; // `:127-130`
         }
-        let total = (have + stack).min(cap); // `:131`
+        // `value3 = Math.Min(value3 + amount, amountNeeded)` (`:131`) — the
+        // raw base means a negative loaded row needs more to reach the cap.
+        let total = have
+            .saturating_add(stack.min(i32::MAX as u32) as i32)
+            .min(cap);
         let mut found = false;
         for (eid, count) in self.counts.iter_mut() {
             if *eid == item_id {
@@ -130,7 +136,7 @@ impl ResearchTracker {
             self.counts.push((item_id, total));
         }
         if let Some(name) = crate::itemdata::NAMES.get(item_id as usize) {
-            self.write_row(name, total as i32); // `:132`
+            self.write_row(name, total); // `:132`
         }
         self.last_edit_id = self.last_edit_id.wrapping_add(1); // `MarkContentsDirty` (`:134`)
         if total >= cap && !self.newly.contains(&item_id) {
@@ -162,7 +168,7 @@ impl ResearchTracker {
         else {
             return; // an unresolvable name keeps only its persistent row
         };
-        let cached = value as u32; // the port's u32 cache; 0..=9999 is exact
+        let cached = value; // the port's raw i32 cache; 0..=9999 is exact
         let mut found = false;
         for (eid, c) in self.counts.iter_mut() {
             if *eid == id {
@@ -190,8 +196,9 @@ impl ResearchTracker {
 
     /// `_sacrificesCountByItemIdCache`'s raw read, keyed by the credited net
     /// id — `GetSacrificeCount` (`:39-47`) remaps first, so every caller here
-    /// remaps at its own entry point.
-    pub fn sacrificed(&self, item_id: u16) -> u32 {
+    /// remaps at its own entry point. The C# cache holds the raw `int` from
+    /// `Load` (`:188`), including negative rows; it is never clamped on read.
+    pub fn sacrificed(&self, item_id: u16) -> i32 {
         for (eid, count) in &self.counts {
             if *eid == item_id {
                 return *count;
@@ -280,17 +287,21 @@ impl ResearchTracker {
     /// to the credited item's persistent id (`:189-192`).
     ///
     /// The C# `Load` always fills a FRESHLY constructed tracker
-    /// (`Player.cs:56818` `creativeTracker = new CreativeUnlocksTracker()`,
+    /// (`Player.cs:55793` `new Player()` → ctor `:56818`
+    /// `creativeTracker = new CreativeUnlocksTracker()`,
     /// `CreativeUnlocksTracker.cs:7`'s `new ItemsSacrificedUnlocksTracker()`),
     /// so it replaces the contents rather than merging: a second character
-    /// selected in the same process never inherits the first one's rows. The
-    /// port mirrors that by clearing the three collections up front; unlike
-    /// `Reset` (`:208-216`) the load does NOT call `MarkContentsDirty`, so
-    /// `LastEditId` stays put.
+    /// selected in the same process never inherits the first one's rows, and
+    /// the fresh tracker's `LastEditId` starts at 0
+    /// (`ItemsSacrificedUnlocksTracker.cs:36`). The port mirrors that by
+    /// clearing the three collections and resetting `last_edit_id` to 0;
+    /// unlike `Reset` (`:208-216`) the load does NOT call
+    /// `MarkContentsDirty`.
     pub fn load_pairs(&mut self, pairs: &[(String, i32)]) {
         self.counts.clear(); // `_sacrificesCountByItemIdCache` starts empty
         self.rows.clear(); // `_sacrificeCountByItemPersistentId` starts empty
         self.newly.clear(); // `_newlyUnlocked` starts empty
+        self.last_edit_id = 0; // fresh tracker ctor (`ItemsSacrificedUnlocksTracker.cs:36`)
         for (name, count) in pairs {
             // The net-id reverse lookup: the NAMES row whose string matches.
             let Some(id) = crate::itemdata::NAMES
@@ -303,9 +314,9 @@ impl ResearchTracker {
                 self.write_row(name, *count);
                 continue;
             };
-            // The cache write is the raw C# int (`:188`); the port's u32
-            // cache floors it at 0 (the documented deviation).
-            let cached = (*count).max(0) as u32;
+            // `_sacrificesCountByItemIdCache[value2] = value;` (`:188`) stores
+            // the raw C# int, including negative rows (no clamp).
+            let cached = *count;
             let mut found = false;
             for (eid, c) in self.counts.iter_mut() {
                 if *eid == id {
@@ -334,10 +345,15 @@ impl ResearchTracker {
     /// Journey-UI port's accessor — the tooltip's research rows read it
     /// (`Main.cs:21318-21326`, the W4-f28 contract). The alias remap
     /// (`:79-82`) runs before both lookups.
+    ///
+    /// The public signature stays `u32` for the Journey UI callers
+    /// (`ui/journey.rs`); the C# returns the raw cache `int`, so a negative
+    /// loaded row is floored at the boundary here. The raw int is used by
+    /// `register_sacrifice` and `research_tooltip_rows` directly.
     pub fn sacrifice_numbers(&self, item_id: u16) -> Option<(u32, u32)> {
         let item_id = remap_research_id(item_id); // `:79-82`
         let cap = sacrifice_cap(item_id)?;
-        Some((self.sacrificed(item_id), cap))
+        Some((self.sacrificed(item_id).max(0) as u32, cap))
     }
 }
 
@@ -377,9 +393,15 @@ pub fn research_tooltip_rows(
     if difficulty != 3 || !research_row_context(context) {
         return;
     }
-    let Some((have, needed)) = tracker.sacrifice_numbers(kind) else {
+    let item_id = remap_research_id(kind); // `:79-82`
+    let Some(needed) = sacrifice_cap(item_id) else {
         return;
     };
+    // `TryGetSacrificeNumbers` returns the raw cache int (`:88`); the C#
+    // prints `amountNeededTotal - amountWeHave` (`Main.cs:21739-21741`), so
+    // a negative loaded row prints cap + |have|.
+    let have = tracker.sacrificed(item_id);
+    let needed = needed as i32;
     // `Colors.JourneyMode` = Lerp(HotPink (255,105,180), White, 0.1) —
     // the BYTE Lerp: `(byte)(start + (byte)((end - start) * amount))`
     // per channel (XNA `Color.Lerp`), G = 105 + 15 = 120, B = 180 + 7 = 187.
@@ -521,28 +543,70 @@ mod tests {
         let mut unknown = ResearchTracker::default();
         unknown.load_pairs(&[("NotAnItem".to_string(), 50)]);
         assert_eq!(unknown.items_with_progress().count(), 0);
-        // A negative count clamps to 0 (the C#'s Load stores the raw int;
-        // the port's u32 cache floors at 0 — the documented deviation).
+        // A negative count stays RAW from the C# `Load` (`:188` stores the
+        // int; `TryGetSacrificeNumbers` returns it, `Main.cs:21741` prints
+        // `amountNeededTotal - amountWeHave`, and `RegisterItemSacrifice`
+        // reads the raw row `:126`/`:131`).
         let mut neg = ResearchTracker::default();
         neg.load_pairs(&[("Torch".to_string(), -5)]);
-        assert_eq!(neg.sacrificed(8), 0);
+        assert_eq!(neg.sacrificed(8), -5, "the raw negative int survives Load");
         // A reload REPLACES the tracker's contents — the C# `Load` fills a
-        // freshly constructed tracker (`Player.cs:56818`), so a second
-        // character selected in one session never inherits the first's rows.
+        // freshly constructed tracker (`Player.cs:55793`/`:56818`,
+        // `ItemsSacrificedUnlocksTracker.cs:36` `LastEditId = 0`), so a second
+        // character selected in one session never inherits the first's rows
+        // or edit version.
         let mut reused = ResearchTracker::default();
         reused.load_pairs(&[("Torch".to_string(), 100), ("DirtBlock".to_string(), 37)]);
         assert!(reused.is_fully_researched(8));
+        reused.register_sacrifice(2, 1); // bumps LastEditId
+        assert_eq!(reused.last_edit_id(), 1);
         reused.load_pairs(&[("DirtBlock".to_string(), 37)]);
         assert_eq!(reused.sacrificed(8), 0, "the previous character's Torch row is gone");
         assert_eq!(reused.sacrificed(2), 37);
+        assert_eq!(
+            reused.last_edit_id(),
+            0,
+            "Load starts a fresh tracker: LastEditId = 0 (:36)"
+        );
         assert_eq!(reused.save_pairs(), vec![("DirtBlock".to_string(), 37)]);
+    }
+
+    /// C# `Load` stores the raw int in `_sacrificesCountByItemIdCache`
+    /// (`ItemsSacrificedUnlocksTracker.cs:188`), and `RegisterItemSacrifice`
+    /// reads the raw row (`:126`/`:131`): a Torch = -5 row plus 50 gives 45
+    /// (`Math.Min(-5 + 50, 100)`), not 50.
+    #[test]
+    fn c2263_the_negative_row_stays_raw_and_registers_from_it() {
+        let mut t = ResearchTracker::default();
+        t.load_pairs(&[("Torch".to_string(), -5)]);
+        assert_eq!(t.sacrificed(8), -5);
+        assert_eq!(t.items_with_progress().count(), 0, "negative is not progress (:53)");
+        assert_eq!(t.last_edit_id(), 0, "Load never marks dirty");
+        assert!(!t.is_fully_researched(8));
+        t.register_sacrifice(8, 50);
+        assert_eq!(t.sacrificed(8), 45, "Math.Min(-5 + 50, 100) (:131)");
+        assert_eq!(t.last_edit_id(), 1);
+        assert_eq!(t.save_pairs(), vec![("Torch".to_string(), 45)]);
+        // Registration is refused at/above the cap (`:127`); reaching it arms
+        // the newly-unlocked set (`:135-137`).
+        t.register_sacrifice(8, 100);
+        assert_eq!(t.sacrificed(8), 100);
+        assert!(t.is_newly_researched(8));
+        // `SetSacrificeCountDirectly` clamps to 0..=9999 (`:148`) and writes
+        // the raw i32 cache.
+        let mut s = ResearchTracker::default();
+        s.load_pairs(&[("Torch".to_string(), -5)]);
+        s.set_sacrifice_count_directly("Torch", 7);
+        assert_eq!(s.sacrificed(8), 7);
+        assert_eq!(s.last_edit_id(), 1);
     }
 
     /// W4-c24c — `MarkContentsDirty` (`ItemsSacrificedUnlocksTracker.cs:
     /// 222-225`): every successful registration bumps `LastEditId`; the
     /// refused arms (capless `:122-125`, already-full `:127-130`) do not.
-    /// `Reset` bumps too (`:215`); the load does NOT (the C# `Load` writes
-    /// the dictionaries directly, `:171-196`).
+    /// `Reset` bumps too (`:215`); the load does NOT bump — the C# `Load`
+    /// fills a fresh tracker whose ctor set `LastEditId = 0` (`:36`), and
+    /// `load_pairs` resets it to 0.
     #[test]
     fn the_edit_version_bumps_only_on_registered_changes() {
         let mut t = ResearchTracker::default();
@@ -558,8 +622,10 @@ mod tests {
         t.reset();
         assert_eq!(t.last_edit_id(), 3, "Reset marks dirty (:215)");
         let mut loaded = ResearchTracker::default();
+        loaded.register_sacrifice(8, 1);
+        assert_eq!(loaded.last_edit_id(), 1);
         loaded.load_pairs(&[("Torch".to_string(), 100)]);
-        assert_eq!(loaded.last_edit_id(), 0, "Load never marks dirty");
+        assert_eq!(loaded.last_edit_id(), 0, "Load starts a fresh tracker (:36)");
         // The save does not carry the version (only the count pairs).
         assert_eq!(t.save_pairs().len(), 0);
     }
@@ -655,6 +721,15 @@ mod tests {
         let mut lines = Vec::new();
         research_tooltip_rows(0, 3, &t, 6196, None, &mut lines);
         assert!(lines.is_empty());
+        // A negative loaded count stays raw (`Load` `:188`), so the tooltip
+        // prints `amountNeededTotal - amountWeHave` = 100 - (-5) = 105
+        // (`Main.cs:21739-21741`).
+        let mut neg = ResearchTracker::default();
+        neg.load_pairs(&[("Torch".to_string(), -5)]);
+        let mut lines = Vec::new();
+        research_tooltip_rows(0, 3, &neg, 8, None, &mut lines);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].0, "Research 105 more to unlock duplication");
         // Fully researched: the teammate arm fires ONLY on context 29.
         t.register_sacrifice(8, 60);
         let mut lines = Vec::new();

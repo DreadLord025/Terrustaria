@@ -46,6 +46,19 @@ pub(crate) fn is_vine_thread(kind: u16) -> bool {
     VINE_THREADS.contains(&kind)
 }
 
+/// The `DrawNature` source-rect crop for a vine segment (`TileDrawing.cs:9318`,
+/// `:9384`): `new Rectangle(tileFrameX + addFrX, tileFrameY + addFrY,
+/// tileWidth, tileHeight - halfBrickHeight)`. `resolve_tile_frame` builds the
+/// rect from `dd.height`, so a half-brick segment samples the top
+/// `tileHeight - halfBrickHeight` rows instead of squashing the whole frame
+/// into the shorter quad.
+#[inline]
+fn crop_vine_dd(dd: &TileDrawData, half: i16) -> TileDrawData {
+    let mut cropped = *dd;
+    cropped.height = dd.height - half as u16;
+    cropped
+}
+
 /// `CrawlToTopOfVineAndAddSpecialPoint` (`TileDrawing.cs:744-762`): crawl up
 /// from the vine cell until a tile whose bottom edge accepts an attachment
 /// (or an inactive cell) is found; the root is the row below it. The root is
@@ -238,6 +251,13 @@ pub(crate) fn draw_vines(
         let segments =
             vine_strip_segments(world, wind, vine_counter, x, start_y, show_invisible_blocks);
         for seg in segments {
+            // `DrawNature(..., new Rectangle(tileFrameX + addFrX, tileFrameY +
+            // addFrY, tileWidth, tileHeight - halfBrickHeight), ...)` (`:9318`):
+            // the half-brick source rect CROPS the frame to its top `tileHeight
+            // - halfBrickHeight` rows (the full 16 px frame is not stretched
+            // into the 8 px quad). `resolve_tile_frame` builds the rect from
+            // `dd.height`, so hand it the cropped copy.
+            let cropped_dd = crop_vine_dd(&seg.dd, seg.half);
             // `GetTileDrawTexture` null → `break` (`:9116-9120`); the port's
             // unframed-cell guard (`resolve_tile_frame`) is the same "no
             // texture" state.
@@ -249,7 +269,7 @@ pub(crate) fn draw_vines(
                 seg.kind,
                 seg.frame_x,
                 seg.frame_y,
-                &seg.dd,
+                &cropped_dd,
             ) else {
                 break;
             };
@@ -558,6 +578,11 @@ pub(crate) fn draw_reverse_vines(
         let segments =
             rising_vine_strip_segments(world, wind, vine_counter, x, start_y, show_invisible);
         for seg in segments {
+            // `DrawNature(..., new Rectangle(tileFrameX + addFrX, tileFrameY +
+            // addFrY, tileWidth, tileHeight - halfBrickHeight), ...)` (`:9384`):
+            // the half-brick source rect CROPS the frame to its top `tileHeight
+            // - halfBrickHeight` rows, same as the hanging strip (`:9318`).
+            let cropped_dd = crop_vine_dd(&seg.dd, seg.half);
             // `GetTileDrawTexture` null → `break` (`:9180-9184`); the port's
             // unframed-cell guard (`resolve_tile_frame`) is the same state.
             let Some(tf) = resolve_tile_frame(
@@ -568,7 +593,7 @@ pub(crate) fn draw_reverse_vines(
                 seg.kind,
                 seg.frame_x,
                 seg.frame_y,
-                &seg.dd,
+                &cropped_dd,
             ) else {
                 break;
             };
@@ -1117,17 +1142,60 @@ mod tests {
     }
 
     // The rising origin pivots at the sprite's BOTTOM-centre
-    // (`halfBrickHeight - tileTop + tileHeight`, `:9188`): with the 549
-    // drawdata (16x16, top 0, no half-brick) the origin Y is 16, not 0.
+    // (`halfBrickHeight - tileTop + tileHeight`, `:9384`): the pivot adds the
+    // FULL tileHeight (`dd.height`), not the cropped source-rect height
+    // `tileHeight - halfBrickHeight` the same call passes (`:9384`). The 549
+    // drawdata is the default 16x16 / top 0 (549 is not in the vine-family
+    // arm), and the plain fixture is not a half-brick, so the origin Y is 16;
+    // a half-brick cell (`half = 8`) moves it to 24.
     #[test]
     fn w4_g83_the_rising_origin_is_the_bottom_centre() {
         let w = rising_vine_world();
         let wind = calm_wind();
         let segs = rising_vine_strip_segments(&w, &wind, 0.0, 10, 30, false);
         let seg = &segs[0];
-        let h = (seg.dd.height - seg.half as u16) as f32;
-        let origin_y = (seg.half - seg.dd.top) as f32 + h;
+        assert_eq!(seg.dd.width, 16, "the 549 fixture is a plain 16 px cell");
+        assert_eq!(seg.dd.height, 16);
+        assert_eq!(seg.dd.top, 0);
+        assert_eq!(seg.half, 0, "the fixture is not a half-brick");
+        // C# shape: `new Vector2(tileWidth / 2, halfBrickHeight - tileTop +
+        // tileHeight)` (`:9384`) — `tileWidth / 2` is integer division.
+        let origin_y = (seg.half - seg.dd.top) as f32 + seg.dd.height as f32;
         assert_eq!(origin_y, 16.0, "16 px tall, top 0, no half-brick");
-        assert_eq!(seg.dd.width as f32 * 0.5, 8.0);
+        assert_eq!(seg.dd.width / 2, 8);
+        // A half-brick 549 cell: half = 8, the pivot is 8 - 0 + 16 = 24 (the
+        // FULL tileHeight, not the 8 px source-rect height), while the source
+        // rect crops to `tileHeight - halfBrickHeight` = 8 (`:9384`).
+        let mut wb = rising_vine_world();
+        let i = wb.index(10, 30);
+        wb.tiles[i].flags |= tr_core::tile::FLAG_HALF_BRICK;
+        let segs = rising_vine_strip_segments(&wb, &wind, 0.0, 10, 30, false);
+        let seg = &segs[0];
+        assert_eq!(seg.half, 8);
+        assert_eq!(seg.dd.height, 16);
+        let origin_y = (seg.half - seg.dd.top) as f32 + seg.dd.height as f32;
+        assert_eq!(origin_y, 24.0, "halfBrickHeight 8 - tileTop 0 + tileHeight 16");
+        assert_eq!(crop_vine_dd(&seg.dd, seg.half).height, 8);
+    }
+
+    // The half-brick source rect is CROPPED to `tileHeight - halfBrickHeight`
+    // rows (TileDrawing.cs:9318 / :9384), not the full frame squashed into
+    // the 8 px quad; both strip walks carry `half = 8` on a FLAG_HALF_BRICK
+    // cell.
+    #[test]
+    fn the_half_brick_vine_source_rect_crops_the_frame() {
+        let mut w = vine_world();
+        let i = w.index(10, 20);
+        w.tiles[i].flags |= tr_core::tile::FLAG_HALF_BRICK;
+        let wind = calm_wind();
+        let segs = vine_strip_segments(&w, &wind, 0.0, 10, 20, false);
+        assert_eq!(segs[0].half, 8);
+        assert_eq!(segs[0].dd.height, 16, "the drawdata height stays 16");
+        let cropped = crop_vine_dd(&segs[0].dd, segs[0].half);
+        assert_eq!(cropped.height, 8);
+        assert_eq!(cropped.width, segs[0].dd.width);
+        assert_eq!(cropped.top, segs[0].dd.top);
+        // A non-half-brick segment keeps the full frame.
+        assert_eq!(crop_vine_dd(&segs[1].dd, segs[1].half).height, 16);
     }
 }
