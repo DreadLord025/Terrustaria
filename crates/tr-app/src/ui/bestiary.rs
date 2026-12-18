@@ -587,20 +587,15 @@ pub fn info_page_scrollbar_press(
     }
 }
 
-/// `CheckScrollBar` (`UIBestiaryEntryInfoPage.cs:90-109`): the attach/detach
-/// state machine — attached + !canScroll detaches (list width back to
-/// `(0, 1)`), detached + canScroll attaches (list width `(-20, 1)`). Note the
-/// C# forces `canScroll = true` (`:95`), so the detach arm is dead in the
-/// source; the port keeps the machine faithful with the real flag. Returns
-/// `(attached, list_width_px_offset)`.
-pub fn info_page_check_scrollbar(attached: bool, can_scroll: bool) -> (bool, f32) {
-    if attached && !can_scroll {
-        (false, 0.0) // `:96-101`
-    } else if !attached && can_scroll {
-        (true, -20.0) // `:102-107`
-    } else {
-        (attached, if attached { -20.0 } else { 0.0 })
-    }
+/// `CheckScrollBar` (`UIBestiaryEntryInfoPage.cs:90-109`): the C# reads
+/// `bool canScroll = _scrollbar.CanScroll;` and immediately overwrites it
+/// `canScroll = true;` (`:94-95`), so the detach arm (`attached && !canScroll`,
+/// `:96-101`) is dead: the list is always attached and its width always
+/// `(-20, 1)` (`:102-107`). `_attached` is the carried
+/// `_isScrollbarAttached` state; both values land on `(true, -20.0)`.
+/// Returns `(attached, list_width_px_offset)`.
+pub fn info_page_check_scrollbar(_attached: bool) -> (bool, f32) {
+    (true, -20.0) // `:95`, `:102-107`
 }
 
 /// `BestiaryInfoCategory` (`UIBestiaryEntryInfoPage.cs:11-20`) — the group
@@ -892,13 +887,14 @@ pub fn npc_portrait_inner(card: [f32; 4]) -> [f32; 4] {
 
 /// The overlay tint fallback (`UIBestiaryNPCEntryPortrait.cs:53`): an
 /// overlay without its own colour takes `Color.Lerp(Color.White,
-/// portraitColor, 0.5)`.
+/// portraitColor, 0.5)` — the XNA byte-space lerp (`ui/color.rs::lerp`,
+/// `(byte)(a + (b - a) * amount)`; c2388).
 pub fn npc_portrait_overlay_color(
     overlay_color: Option<[u8; 4]>,
     portrait_color: [u8; 4],
 ) -> [u8; 4] {
     overlay_color.unwrap_or_else(|| {
-        super::char_creation::lerp_rgb([255, 255, 255, 255], portrait_color, 0.5)
+        super::color::lerp([255, 255, 255, 255], portrait_color, 0.5)
     })
 }
 
@@ -1371,6 +1367,33 @@ fn two_frame_dst(sheet: &tr_render::SheetRect, rect: [f32; 4]) -> [f32; 4] {
     ]
 }
 
+thread_local! {
+    /// `UIBestiaryTest`'s Back panel `FadedMouseOut` latch
+    /// (`UIBestiaryTest.cs:378-379`, `:471-475`): `Main.BestiaryUI` is built
+    /// once (`Main.cs:6866`) and `BuildPage` runs `MakeExitButton` once
+    /// (`:81`), so the first hover-out sticks the `*0.8` background for the
+    /// rest of the session. `draw_screen`'s fixed seam carries `BestiaryUi`
+    /// by shared ref, so the latch is parked beside the draw like
+    /// `ui/chrome.rs`/`ui/bars.rs`.
+    static BACK_PANEL_HOVERED_EVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The Back panel style with its first-hover-out latch: the ctor's `*0.7`
+/// background (`UIPanel.cs:20`, [`super::cards::fat_button_style`]) until the
+/// panel has been hovered once, then `FadedMouseOut`'s
+/// `new Color(63, 82, 151) * 0.8f` restore with `Color.Black` border
+/// (`UIBestiaryTest.cs:471-475`, [`super::cards::fat_button_style_after_hover_out`]).
+fn back_panel_style(ever_hovered: &mut bool, hovered: bool) -> uistate::TextPanelStyle {
+    if hovered {
+        *ever_hovered = true;
+    }
+    if *ever_hovered {
+        super::cards::fat_button_style_after_hover_out()
+    } else {
+        super::cards::fat_button_style()
+    }
+}
+
 /// The whole screen: the dim backdrop, the container panel, the top strip
 /// (page buttons, range panel, sort/filter toggles, search bar), the paged
 /// entry grid beside the info page, the option grid overlay, the completion
@@ -1470,9 +1493,16 @@ pub fn draw_screen(
         super::tooltip::draw_mouse_text(r, lookups, mouse, &label, screen, super::UiPulse::default());
     }
 
-    // `MakeExitButton` (`:368-383`): the 0.7-large Back panel.
+    // `MakeExitButton` (`:368-383`): the 0.7-large Back panel; `FadedMouseOut`
+    // (`:471-475`, c2389) latches the `*0.8` restore after the first hover.
     let r0 = back_rect(&panel);
-    let style = super::cards::fat_button_style();
+    let back_hovered = back_hit(screen, mouse);
+    let style = BACK_PANEL_HOVERED_EVER.with(|latch| {
+        let mut ever_hovered = latch.get();
+        let style = back_panel_style(&mut ever_hovered, back_hovered);
+        latch.set(ever_hovered);
+        style
+    });
     let back_label = crate::lang::text("UI.Back");
     let text_w = text::large_text_width(r, lookups, &back_label);
     super::uistate::draw_text_panel(
@@ -1482,7 +1512,7 @@ pub fn draw_screen(
         &style,
         &back_label,
         text_w,
-        back_hit(screen, mouse),
+        back_hovered,
     );
     // The deferred `DrawPendingMouseText` pass (`Main.cs:46185-46198`): the
     // queued info-page hovers replay unclipped, over the page border and the
@@ -1786,11 +1816,15 @@ fn portrait_layout(
     // the rest bottom-anchor at `topLeft + size*(0.5, 1) + (0, -8)`; the
     // offset rides both, then `position.Floor()` (`:122`). The anchor uses
     // the NPC's unscaled `width`/`height` (`NPC.Bottom`/`Center` are
-    // `position + width/height`, scale is draw-only).
+    // `position + width/height`, scale is draw-only). c2390 —
+    // `settings.iconbox.Center` is `Rectangle.Center`, the INTEGER
+    // `(X + Width/2, Y + Height/2)` (`UnlockableNPCEntryIcon.cs:116`), not
+    // the continuous `(X + W/2)`: `Center.ToVector2()` then the `Center`
+    // setter subtracts the float `width/2, height/2` (`Entity.cs:54-59`).
     let (x, y) = if floats {
         (
-            iconbox[0] + (iconbox[2] - hit_w) * 0.5 + offset[0],
-            iconbox[1] + (iconbox[3] - hit_h) * 0.5 + offset[1],
+            iconbox[0] + (iconbox[2] * 0.5).trunc() - hit_w * 0.5 + offset[0],
+            iconbox[1] + (iconbox[3] * 0.5).trunc() - hit_h * 0.5 + offset[1],
         )
     } else {
         (
@@ -1850,6 +1884,21 @@ fn bestiary_wet_y_shift(net_id: i32, is_wet: bool) -> f32 {
     } else {
         0.0
     }
+}
+
+/// `Main.DrawNPCDirect`'s `num47`/`num46` anchor nudge for the bestiary
+/// dummy (c2392): `UnlockableNPCEntryIcon.Update` overwrites
+/// `_npcCache.scale` from the `NPCBestiaryDrawOffset` row's `Scale` (or the
+/// portrait `PortraitScale`, `:55-59`) BEFORE `DrawNPCDirect` reads
+/// `NPCAddHeight`'s `num * scale` (`Main.cs:22606`) and the `50 * scale`
+/// arm (`:23087-23089`). Without a row the cache keeps `SetDefaults`' scale
+/// (`:52` gate), so `icon_scale` is `None` and the `Npc::new` scale stands.
+fn portrait_anchor_nudge(kind: NpcKind, icon_scale: Option<f32>) -> f32 {
+    let mut dummy = crate::npc::Npc::new(kind, 0.0, 0.0, 1, 0.0);
+    if let Some(scale) = icon_scale {
+        dummy.scale = scale;
+    }
+    crate::render::entities::npc_anchor_nudge(&dummy)
 }
 
 /// `UnlockableNPCEntryIcon.Draw` (`:194-207`) — the NPC drawn through
@@ -1992,8 +2041,11 @@ fn draw_portrait(
     let nudge = if entry.net_id == 694 {
         0.0
     } else {
-        let dummy = crate::npc::Npc::new(entry.kind, 0.0, 0.0, 1, 0.0);
-        crate::render::entities::npc_anchor_nudge(&dummy)
+        // c2392 — the icon cache's scale is the resolved `portrait_layout`
+        // scale (`UnlockableNPCEntryIcon.cs:55-59`) when the net id has a
+        // draw-offset row; otherwise `SetDefaults`' scale stands (`:52`).
+        let icon_scale = mods.map(|_| scale);
+        portrait_anchor_nudge(entry.kind, icon_scale)
     };
     let (x, y) = (x + (hit_w - dw) * 0.5, y + hit_h - dh + 4.0 + nudge);
     // `DrawNPCDirect`'s `case 694` (`Main.cs:23100-23114`): `num46 -= 2` and
@@ -3159,10 +3211,13 @@ fn portrait_data(
             (sheet_i, h, 12.0, h, white)
         }
         (NpcKind::LadyBug | NpcKind::GoldLadyBug, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| (s.height / 8) as f32)
-                .unwrap_or(10.0);
-            (sheet_i, h, 10.0, h, white)
+            // c2402 — `SetFrameSize` (`NPC.cs:67530`): NPC_604/NPC_605 are
+            // 26x160 strips over `Main.npcFrameCount[604..=605] = 8`
+            // (`Main.cs:2109`) -> 26x20; was a 10-px fit.
+            let (w, h) = entry_sheet(lookups, entry)
+                .map(|s| (s.width as f32, (s.height / 8) as f32))
+                .unwrap_or((10.0, 10.0));
+            (sheet_i, h, w, h, white)
         }
         // W4-c4: the style-44 swimmers' portraits — the sheet's own row
         // height over `Main.npcFrameCount[type]` (224/587 four frames,
@@ -5306,16 +5361,39 @@ mod tests {
         );
         // `UpdateScrollbar` (`:59-65`): ViewPosition -= wheel.
         assert_eq!(info_page_scroll(100.0, 120.0), -20.0);
-        // `CheckScrollBar` (`:90-109`): attach shrinks the list by 20.
-        assert_eq!(info_page_check_scrollbar(false, true), (true, -20.0));
-        assert_eq!(info_page_check_scrollbar(true, false), (false, 0.0));
-        assert_eq!(info_page_check_scrollbar(true, true), (true, -20.0));
-        assert_eq!(info_page_check_scrollbar(false, false), (false, 0.0));
+        // `CheckScrollBar` (`:90-109`): `canScroll = true` (`:95`) forces the
+        // attach — always attached, always shrunk by 20 (the detach arm is
+        // dead in the source).
+        assert_eq!(info_page_check_scrollbar(false), (true, -20.0));
+        assert_eq!(info_page_check_scrollbar(true), (true, -20.0));
         // The ctor colours (`:33-34`) carry no opacity multiply.
         assert_eq!(
             info_page_colors(),
             ([89, 116, 213, 255], [73, 94, 171, 255])
         );
+    }
+
+    /// c2389 — `MakeExitButton` (`UIBestiaryTest.cs:378-379`) wires
+    /// `FadedMouseOut` (`:471-475`): after the first hover-out the Back panel
+    /// keeps `new Color(63, 82, 151) * 0.8f` = (50, 65, 120, 204) with the
+    /// black border instead of the ctor's `*0.7`, because `BuildPage` runs
+    /// once on the persistent `Main.BestiaryUI` (`Main.cs:6866`, `:81`).
+    #[test]
+    fn c2389_the_back_panel_hover_out_latch_sticks_the_08_background() {
+        let mut ever_hovered = false;
+        let idle = back_panel_style(&mut ever_hovered, false);
+        assert_eq!(idle.bg, uistate::TEXT_PANEL_BG);
+        assert_eq!(idle.border, uistate::TEXT_PANEL_BORDER);
+        // First hover arms the latch (the hover frame itself is drawn by
+        // `draw_text_panel`'s FadedMouseOver swap).
+        let over = back_panel_style(&mut ever_hovered, true);
+        assert!(ever_hovered);
+        assert_eq!(over.bg, uistate::TEXT_PANEL_BG_AFTER_HOVER_OUT);
+        // The first hover-out and every later idle frame keep the *0.8
+        // FadedMouseOut restore.
+        let after = back_panel_style(&mut ever_hovered, false);
+        assert_eq!(after.bg, [50, 65, 120, 204]);
+        assert_eq!(after.border, [0, 0, 0, 255]);
     }
 
     #[test]
@@ -5442,15 +5520,27 @@ mod tests {
         assert_eq!(NPC_PORTRAIT_SIZE, [193.0, 112.0]);
         let card = [0.0, 0.0, 193.0, 112.0];
         assert_eq!(npc_portrait_inner(card), [2.0, 2.0, 189.0, 108.0]);
-        // The overlay fallback (`:53`): Lerp(White, portraitColor, 0.5).
         let portrait = [63, 65, 151, 255];
         assert_eq!(
             npc_portrait_overlay_color(Some([1, 2, 3, 4]), portrait),
             [1, 2, 3, 4]
         );
+        // The overlay fallback (`:53`): byte-space `Color.Lerp(White,
+        // portraitColor, 0.5)` — (255+63)/2 = 159, (255+65)/2 = 160,
+        // (255+151)/2 = 203.
         assert_eq!(
             npc_portrait_overlay_color(None, portrait),
-            super::super::char_creation::lerp_rgb([255, 255, 255, 255], portrait, 0.5)
+            super::super::color::lerp([255, 255, 255, 255], portrait, 0.5)
+        );
+        assert_eq!(
+            npc_portrait_overlay_color(None, portrait),
+            [159, 160, 203, 255]
+        );
+        // c2388 — y = 1 is one of the 16/256 values where the vector-space
+        // lerp comes back one ulp low: byte space (255+1)/2 = 128.
+        assert_eq!(
+            npc_portrait_overlay_color(None, [1, 255, 255, 255]),
+            [128, 255, 255, 255]
         );
     }
 
@@ -6041,6 +6131,69 @@ mod tests {
         let ([x, y], s, f) = portrait_layout(1, false, 32.0, 26.0, iconbox, false);
         assert_eq!((s, f), (1.0, 0));
         assert_eq!([x, y], [18.0, 34.0]); // 34-16, 68-26-8
+    }
+
+    /// c2392 — the `noGravity`/bottom anchor nudge reads `_npcCache.scale`,
+    /// which `UnlockableNPCEntryIcon.Update` sets from the
+    /// `NPCBestiaryDrawOffset` row's `Scale` (or `PortraitScale` for the
+    /// portrait, `:55-59`) before `DrawNPCDirect`'s `NPCAddHeight` `num *
+    /// scale` (`Main.cs:22606`) and `50 * scale` arms (`:23087-23089`).
+    #[test]
+    fn c2392_the_portrait_anchor_nudge_uses_the_resolved_icon_scale() {
+        let iconbox = [0.0, 0.0, 68.0, 68.0];
+        // Hellbat (60): SetDefaults scale 1.1, the row keeps Scale 1.0 ->
+        // NPCAddHeight 10 * 1.0 = 10 (the old SetDefaults dummy gave 11).
+        let (_, grid_scale, _) = portrait_layout(60, false, 32.0, 32.0, iconbox, false);
+        assert_eq!(grid_scale, 1.0);
+        assert_eq!(
+            portrait_anchor_nudge(NpcKind::Hellbat, Some(grid_scale)),
+            10.0
+        );
+        // Cursed Hammer (83): the row's Scale 0.9 on the grid icon ->
+        // 20 * 0.9 = 18 (the old dummy gave 20 * 1.0 = 20); the portrait's
+        // `PortraitScale` 1.0 keeps 20.
+        let (_, grid_scale, _) = portrait_layout(83, false, 32.0, 32.0, iconbox, false);
+        assert_eq!(grid_scale, 0.9);
+        assert!(
+            (portrait_anchor_nudge(NpcKind::CursedHammer, Some(grid_scale)) - 18.0).abs()
+                < 1e-4
+        );
+        let (_, portrait_scale, _) = portrait_layout(83, false, 32.0, 32.0, iconbox, true);
+        assert_eq!(portrait_scale, 1.0);
+        assert_eq!(
+            portrait_anchor_nudge(NpcKind::CursedHammer, Some(portrait_scale)),
+            20.0
+        );
+        // Without a draw-offset row the cache keeps `SetDefaults`' scale
+        // (`:52`): the Hellbat's 1.1 stands.
+        assert!(
+            (portrait_anchor_nudge(NpcKind::Hellbat, None) - 11.0).abs() < 1e-4
+        );
+    }
+
+    /// c2390 — `noGravity` centres on `settings.iconbox.Center`, which is the
+    /// XNA `Rectangle.Center` integer division `(X + Width/2, Y + Height/2)`
+    /// (`UnlockableNPCEntryIcon.cs:116`), not the continuous `X + W/2`. With
+    /// the 189 px info portrait inner box and an odd hitbox width the old
+    /// formula floored one pixel right of the source.
+    #[test]
+    fn c2390_the_floater_centre_uses_the_integer_rectangle_center() {
+        let iconbox = [100.0, 100.0, 189.0, 108.0];
+        let ([x, y], _, _) = portrait_layout(4, true, 101.0, 110.0, iconbox, false);
+        // Center = (100 + 94, 100 + 54) = (194, 154); the Center setter
+        // subtracts (50.5, 55); EoC's offset (25, -30); floor of
+        // (168.5, 69) -> (168, 69).
+        assert_eq!([x, y], [168.0, 69.0]);
+        // Even widths keep the same result as before (100 + 34 - 50 + 25).
+        let ([x, y], _, _) = portrait_layout(
+            4,
+            true,
+            100.0,
+            110.0,
+            [100.0, 100.0, 68.0, 68.0],
+            false,
+        );
+        assert_eq!([x, y], [109.0, 49.0]);
     }
 
     #[test]
@@ -7004,12 +7157,12 @@ mod tests {
     }
 
     /// `UIBestiaryNPCEntryPortrait.cs:53`: an overlay without its own color
-    /// takes `Color.Lerp(White, portraitColor, 0.5)` — the truncating lerp.
-    /// WRITTEN, NOT RUN.
+    /// takes `Color.Lerp(White, portraitColor, 0.5)` — the byte-space
+    /// truncating lerp (`ui/color.rs::lerp`, c2388). WRITTEN, NOT RUN.
     #[test]
     fn the_overlay_color_lerps_toward_the_portrait_color() {
         // The night portrait color (35, 40, 40): (255+35)/2 = 145,
-        // (255+40)/2 = 147.5 → 147 (the truncating lerp_rgb).
+        // (255+40)/2 = 147.5 → 147 (the byte-space truncating lerp).
         assert_eq!(
             npc_portrait_overlay_color(None, [35, 40, 40, 255]),
             [145, 147, 147, 255]
@@ -7731,6 +7884,49 @@ fn stat_row(
             );
             assert!(tint.iter().all(|c| c.is_finite()));
         }
+    }
+
+    /// c2402 — the Ladybug pair (604/605) draws the sheet's 26x20 frame, not
+    /// a 10-px fit: `SetFrameSize` (`NPC.cs:67530`) gives `width = sheet.Width`
+    /// and `height / npcFrameCount`; NPC_604/NPC_605 are 26x160 with
+    /// `Main.npcFrameCount[604..=605] = 8` (`Main.cs:2109`) -> 26x20.
+    #[test]
+    fn c2402_the_ladybug_pair_draws_the_26_px_sheet_frame() {
+        let mut lk = full_bestiary_lookups();
+        let rows = [
+            (604, NpcKind::LadyBug, 26u32, 160u32),
+            (605, NpcKind::GoldLadyBug, 26, 160),
+        ];
+        for &(net, _, w, h) in &rows {
+            let slot = lk
+                .bestiary_sheet_index(net as u16)
+                .unwrap_or_else(|| panic!("net {net} has no sheet slot"));
+            lk.bestiary_npc_sheets[slot] = Some(tr_render::SheetRect {
+                x: 0,
+                y: 0,
+                width: w,
+                height: h,
+                plain_frame: (0, 0),
+            });
+        }
+        for &(net, kind, _, _) in &rows {
+            let entry = crate::bestiary::ENTRIES
+                .iter()
+                .find(|e| e.net_id == net)
+                .unwrap_or_else(|| panic!("net {net} ladybug entry"));
+            assert_eq!(entry.kind, kind, "net {net} kind");
+            let (_sheet_i, frame_h, w, h, _tint) = portrait_data(entry, &lk);
+            assert_eq!((frame_h, w, h), (20.0, 26.0, 20.0), "net {net} 26x160/8");
+        }
+        // Without a loaded sheet the arm keeps the 10x10 fallback box.
+        let slot = lk.bestiary_sheet_index(604).unwrap();
+        lk.bestiary_npc_sheets[slot] = None;
+        let entry = crate::bestiary::ENTRIES
+            .iter()
+            .find(|e| e.net_id == 604)
+            .expect("net 604 ladybug entry");
+        let (_sheet_i, frame_h, w, h, _tint) = portrait_data(entry, &lk);
+        assert_eq!((frame_h, w, h), (10.0, 10.0, 10.0));
     }
 
     /// c2406 — the six gold critters (442-447) draw the sheet frame, not the
