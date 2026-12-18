@@ -86,9 +86,14 @@ pub(crate) fn party_hat_color(
     if name.is_empty() {
         return PartyHatColor::None;
     }
-    // C# `name[0]` is a UTF-16 code unit; the ported names are ASCII, so the
-    // first byte's value matches. `Length` is the char count.
-    let mut num = name.chars().count() as i32 + name.chars().next().unwrap() as i32;
+    // `NPC.cs:67505` — `GivenOrTypeName.Length + GivenOrTypeName[0]`: the
+    // C# `string.Length` counts UTF-16 code units and `name[0]` is the
+    // first UTF-16 code unit widened to int (mirrors the sibling
+    // `npc_hit_effect_a::party_hat_color`).
+    let mut units = name.encode_utf16();
+    let first_unit = units.next().unwrap_or(0) as i32;
+    let unit_len = units.count() as i32;
+    let mut num = unit_len + first_unit;
     let mut num2 = moon_phase as i32;
     if day_time {
         num2 -= 1;
@@ -476,6 +481,19 @@ mod tests {
         let day = party_hat_color("Andrew", 1, 0, true);
         let night = party_hat_color("Andrew", 1, 0, false);
         assert_ne!(day, night, "the day-time phase decrement shifts the colour");
+    }
+
+    /// `NPC.cs:67505` — the hash is `GivenOrTypeName.Length` +
+    /// `GivenOrTypeName[0]` over UTF-16 code units, not scalar values: the
+    /// non-BMP name U+10000 is a surrogate pair (length 2, first unit
+    /// 0xD800 = 55296), so `num = 2 + 55296 = 55298` -> `% 5 = 3` -> Cyan
+    /// (a scalar reading gave `1 + 65536` -> 2 -> Pink).
+    #[test]
+    fn w4_c39_the_hat_colour_hash_counts_utf16_units() {
+        assert_eq!(party_hat_color("\u{10000}", 0, 0, false), PartyHatColor::Cyan);
+        // BMP text agrees with the scalar reading: U+0414 = 1044,
+        // num = 1 + 1044 = 1045 -> % 5 = 0 -> ++ -> 1 -> Blue.
+        assert_eq!(party_hat_color("\u{0414}", 0, 0, false), PartyHatColor::Blue);
     }
 
     /// W4-c39 — the hat strip columns (`Main.cs:26923-26939`): Blue 0,
