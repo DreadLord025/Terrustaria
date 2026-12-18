@@ -19,7 +19,7 @@
 //! (placement runs under the `Main.cs:17754` swap).
 
 use tr_core::edit;
-use tr_core::particles::Color;
+use tr_core::particles::{Color, DUST_SENTINEL};
 use tr_core::{TILE_PX, World};
 
 use crate::app::App;
@@ -125,17 +125,24 @@ fn paint_effect(app: &mut App, x: i32, y: i32, color: u8, old_color: u8) {
             new_color,
             1.0,
         );
-        if app
+        // `WorldGen.cs:44513` / `:44536`: `genRand.Next(2)` is drawn
+        // unconditionally — even when `Dust.NewDust` refused the spawn (the
+        // `DUST_SENTINEL` slot 6000 has no twin on a `with_slots(n)` scratch
+        // pool) — then the write is skipped (`paint.rs`'s `one_paint_dust`
+        // convention).
+        let roll = app
             .rngs
             .stream(crate::app::RngKey::UpdatePlayers)
-            .next_max(2)
-            == 0
-        {
-            let d = app.dust.slot_mut(idx);
+            .next_max(2);
+        if idx == DUST_SENTINEL {
+            continue;
+        }
+        let d = app.dust.slot_mut(idx);
+        if roll == 0 {
             d.no_gravity = true;
             d.scale *= 1.2;
         } else {
-            app.dust.slot_mut(idx).scale *= 0.5;
+            d.scale *= 0.5;
         }
     }
 }
@@ -198,17 +205,24 @@ fn paint_coat_effect(app: &mut App, x: i32, y: i32, id: u8, old_colors: &[Color]
             new_color,
             1.0,
         );
-        if app
+        // `WorldGen.cs:44513` / `:44536`: `genRand.Next(2)` is drawn
+        // unconditionally — even when `Dust.NewDust` refused the spawn (the
+        // `DUST_SENTINEL` slot 6000 has no twin on a `with_slots(n)` scratch
+        // pool) — then the write is skipped (`paint.rs`'s `one_paint_dust`
+        // convention).
+        let roll = app
             .rngs
             .stream(crate::app::RngKey::UpdatePlayers)
-            .next_max(2)
-            == 0
-        {
-            let d = app.dust.slot_mut(idx);
+            .next_max(2);
+        if idx == DUST_SENTINEL {
+            continue;
+        }
+        let d = app.dust.slot_mut(idx);
+        if roll == 0 {
             d.no_gravity = true;
             d.scale *= 1.2;
         } else {
-            app.dust.slot_mut(idx).scale *= 0.5;
+            d.scale *= 0.5;
         }
     }
 }
@@ -440,6 +454,27 @@ mod tests {
             C2s::Edit { x: 10, y: 19, kind: 7, tile: 2 }.msg_id(),
             crate::net::id::WALL_PAINT
         );
+    }
+
+    /// c2756 — `paintEffect`/`paintCoatEffect` write `Main.dust[num]`
+    /// (`WorldGen.cs:44512-44521` / `:44535-44544`) after `Dust.NewDust`,
+    /// which may return the 6000 refusal sentinel. Both arms consume the
+    /// `genRand.Next(2)` draw and skip the write for `DUST_SENTINEL` (the
+    /// `paint.rs` `one_paint_dust` convention); a `with_slots(1)` scratch pool
+    /// forces that refusal without indexing past its 2-slot array.
+    #[test]
+    fn c2756_the_dust_effects_skip_a_refused_scratch_pool_spawn() {
+        let mut app = painter_app(2);
+        app.dust = tr_core::particles::DustPool::with_slots(1);
+        app.dust.slot_mut(0).active = true; // occupy it -> new_dust returns SENTINEL
+        // Tile paint: Red Paint on the stone floor at (10, 20) -> paintEffect.
+        super::try_painting(&mut app, 10, 20, false);
+        assert_eq!(app.world.tile(10, 20).unwrap().paint(), 1, "Red Paint");
+        assert!(app.dust.slot(0).active, "the occupied slot stays untouched");
+        // Tile coating: Glow Paint on the floor -> paintCoatEffect.
+        app.inventory[7] = slot(4668, 1);
+        super::try_painting(&mut app, 10, 20, false);
+        assert!(app.world.tile(10, 20).unwrap().fullbright_block(), "Glow bit");
     }
 
     /// Both flags on: the placed block takes the paint AND the actuator

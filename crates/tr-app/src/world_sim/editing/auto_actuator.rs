@@ -242,20 +242,39 @@ mod tests {
         assert_eq!(app.inventory[app.selected].count, 9, "the block burned too");
     }
 
-    /// An unchanged neighbour keeps its actuator-free state: the snapshot
-    /// kind equals the placed kind and flag3 is false (`:40628`'s first
-    /// disjunct), so the cell is skipped.
+    /// c2755 — an unchanged same-kind neighbour inside the frame-important
+    /// 11×11 scan is skipped: `Player.cs:41005-41009` (`!tileFrameImportant |
+    /// flag`) keeps the full window for a frame-important target, and
+    /// `:41025`'s first disjunct skips the cell when flag3 is false and the
+    /// snapshot kind equals the placed kind. Kind 55 (Signs) is
+    /// frame-important, `tileSolid` and not `NotReallySolid`, so the cell
+    /// reaches the actuator half; stone (kind 1, non-frame-important) shrank
+    /// the scan to the target cell alone and never visited the neighbour.
     #[test]
     fn the_unchanged_neighbour_is_skipped() {
+        const SIGN: u16 = 55;
+        assert!(
+            tr_core::tileobject::frame_important(SIGN),
+            "kind {SIGN} must keep the 11x11 scan window"
+        );
         let mut app = builder_app(3);
-        // A stone block already at (11, 19) BEFORE the placement.
+        // The pre-existing sign at (11, 19) is in the pre-placement snapshot;
+        // the target cell is empty until it is "placed" below.
         let i = app.world.index(11, 19);
-        app.world.tiles[i].kind = 1;
+        app.world.tiles[i].kind = SIGN;
         app.world.tiles[i].flags |= FLAG_ACTIVE;
-        assert!(super::super::place_tile(&mut app, 10, 19, 1));
+        let cache = auto_accessory_cache(&app.world, 10, 19);
+        let i = app.world.index(10, 19);
+        app.world.tiles[i].kind = SIGN;
+        app.world.tiles[i].flags |= FLAG_ACTIVE;
+        auto_actuate_after_place(&mut app, 10, 19, SIGN, &cache);
+        assert!(
+            app.world.tile(10, 19).unwrap().flags & tr_core::tile::FLAG_ACTUATOR != 0,
+            "the newly placed target is actuated"
+        );
         assert!(
             app.world.tile(11, 19).unwrap().flags & tr_core::tile::FLAG_ACTUATOR == 0,
-            "the pre-existing block is unchanged — no actuator"
+            "the pre-existing same-kind neighbour is unchanged — no actuator"
         );
         assert_eq!(app.inventory[5].count, 2, "only the target burned one");
     }
