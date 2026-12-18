@@ -1032,9 +1032,13 @@ const SFX_CUES: &[(&str, u32)] = &[
 /// The `Sounds/Custom/` NPC cues — the DD2 families' hit/death sounds and
 /// the Deerclops' (`SoundID.CreateTrackable`, `SoundID.cs:1627+/:1691`).
 ///
-/// The C#'s trackable styles pick a random variation
-/// (`LegacySoundStyle.Style`, `LegacySoundStyle.cs:33-38`); the port plays
-/// the first one (the `_0` file) — the same asset family, a fixed member.
+/// The list names each family by its pinned `_0` cue (the bank keys stay
+/// stable, and `npc_sound_style` maps them back through the `trackable`
+/// base); the play itself resolves the asset through `LegacySoundStyle.Style`
+/// (`LegacySoundStyle.cs:20-30`), which draws
+/// `Random.Next(_style, _style + Variations)` on the audio-only stream, so
+/// every `base_<i>` variant must be loaded ([`all_trackable_cues`]). AUDIT-3
+/// c0441.
 pub(crate) const NPC_CUSTOM_CUES: &[&str] = &[
     "dd2_betsy_death_0",
     "dd2_betsy_hurt_0",
@@ -1287,13 +1291,15 @@ const TRACKED_CUES: &[&str] = &[
 
 /// The `Sounds/Custom/` trackables the item-use wave names
 /// (`Item.UseSound` → `SoundID.CreateTrackable`, `SoundID.cs:1607-1729`;
-/// S1-E-21 wave A). Like [`NPC_CUSTOM_CUES`] the port pins the first
-/// variation (`_0`) of the multi-variation families — the variation pick
-/// rides `LegacySoundStyle.Random` in the C#, an audio-only stream.
+/// S1-E-21 wave A). Like [`NPC_CUSTOM_CUES`] the curated `_0` names are the
+/// family keys; the play resolves the variant through `LegacySoundStyle.Style`
+/// (`LegacySoundStyle.cs:20-30` — `Random.Next(_style, _style + Variations)`
+/// on the audio-only stream) and the full `base_<i>` bank. AUDIT-3 c0441.
 pub(crate) const ITEM_CUSTOM_CUES: &[&str] = &[
     // W4-d79 — the trash cue (`SoundID.TrashItem`, `SoundID.cs:1738`'s
-    // `CreateTrackable("trash_item", 2)`): the pinned first variation of the
-    // two-variation family (`ItemSlot.cs:764`/:1008, research/32 D7 closure).
+    // `CreateTrackable("trash_item", 2)`): the family's `_0` bank key; the
+    // play picks `trash_item_<Random.Next(306, 308) - 306>` (`ItemSlot.cs:764`/
+    // `:1008`, research/32 D7 closure; AUDIT-3 c0441).
     "trash_item_0",
     // S1-P-i45: the reforge's top-tier cue (`SoundID.BestReforge`,
     // `Main.cs:41909`; `Sounds/Custom/best_reforge.xnb`, one variation).
@@ -1380,8 +1386,9 @@ pub(crate) const UI_CUSTOM_CUES: &[&str] = &[
 /// `:38715-38746`): the DST hurt pair, the default hurt, the animal/retro
 /// hurt family and the retro/balloon death cues (`SoundID.cs`'s
 /// `CreateTrackable` rows, the generated `soundid.rs` `trackable` field).
-/// Like [`NPC_CUSTOM_CUES`] the port pins the first variation (`_0`) of the
-/// multi-variation DST families; the single-variation cues play bare.
+/// Like [`NPC_CUSTOM_CUES`] the `_0` entries are the multi-variation family
+/// keys; the play draws the variant through `LegacySoundStyle.Style`
+/// (`LegacySoundStyle.cs:20-30`), and the single-variation cues play bare.
 pub(crate) const PLAYER_VOICE_CUES: &[&str] = &[
     "dst_male_hit_0",
     "dst_female_hit_0",
@@ -1492,6 +1499,34 @@ fn all_trackable_cue(name: &str) -> Option<&'static str> {
         .map(|n| n.as_str())
 }
 
+/// `LegacySoundStyle.Style`'s variation pick (`LegacySoundStyle.cs:20-30`):
+/// a multi-variation row draws `Random.Next(_style, _style + Variations)`
+/// from the audio-only `LegacySoundStyle.Random` stream (`Audio::style_random`
+/// here); a single-variation row keeps `_style` and draws nothing. Returns
+/// the variation index `num - _style`. AUDIT-3 c0441.
+fn draw_style_variation(
+    style: &crate::soundid::SoundStyleDef,
+    rng: &mut tr_core::unified_random::UnifiedRandom,
+) -> i32 {
+    if style.variations == 1 {
+        0
+    } else {
+        rng.next_range(style.style, style.style + i32::from(style.variations)) - style.style
+    }
+}
+
+/// The loaded `'static` asset name of a `CreateTrackable` row for `variation`
+/// (`SoundID.cs:1210-1230`'s `_trackableLegacySoundPathList` / `LoadAll`,
+/// `LegacySoundPlayer.cs:253-258`): the bare base for a one-variation row,
+/// `{base}_{variation}` otherwise. `None` = a bank gap. AUDIT-3 c0441.
+fn trackable_asset(base: &str, variations: u8, variation: i32) -> Option<&'static str> {
+    if variations <= 1 {
+        all_trackable_cue(base)
+    } else {
+        all_trackable_cue(&format!("{base}_{variation}"))
+    }
+}
+
 /// Resolve a `LegacySoundStyle` to a loaded SFX bank asset name (R-L7-4's
 /// `132` play path). `Style` is the effective style after an override; the
 /// `sound_id` switch maps the four families the bank names structurally
@@ -1586,6 +1621,49 @@ pub(crate) fn npc_sound_style(
 fn kill_npc_cue(prefix: &str, style: u16) -> Option<&'static str> {
     let wanted = format!("{prefix}{style}");
     SFX_CUES.iter().map(|(n, _)| *n).find(|n| *n == wanted)
+}
+
+/// The `PlaySound(4, x, y, Style)` int-overload style -> cue table
+/// (`LegacySoundPlayer.cs:673-695`): one arm per style the wired sites name,
+/// shared by [`Audio::play_npc_death_int`] and
+/// [`Audio::play_npc_death_int_scaled`] (AUDIT-3 c0449).
+fn npc_death_int_cue(style_num: i32) -> Option<&'static str> {
+    Some(match style_num {
+        // W4-f2 reconcile (e9 union) — the Vile Spit's every-
+        // `ai[0]==2`-tick cry (`NPC.cs:21575`, `PlaySound(4, pos, 9)`
+        // — the int overload, NO NextFloat; the 112/666 kinds'
+        // wiring consumes the row).
+        9 => "NPC_Killed_9",
+        // S1-E-21h d77 / f1 — the Stardust Jellyfish's style-7 cry
+        // (`Projectile.cs:73887`).
+        7 => "NPC_Killed_7",
+        19 => "NPC_Killed_19",
+        // S1-E-21h f1 final phase — the 655 arm's default-Style
+        // NPCDeath play (`Projectile.cs:75082`, `PlaySound(4, x, y)` —
+        // the int overload's Style default 1).
+        1 => "NPC_Killed_1",
+        // The Moon parts' laser wind-up (`NPC.cs:41838`/`:42338`/
+        // `:42611`, `PlaySound(4, pos, 6)`) — the INT overload, no
+        // NextFloat. AUDIT-19 `a19-xref-legacy-npc-1`: the 1055
+        // Ghoulder's `SoundID.NPCDeath6` call is the STYLE overload and
+        // rides `play_npc_death_style` (which draws) instead.
+        6 => "NPC_Killed_6",
+        11 => "NPC_Killed_11",
+        3 => "NPC_Killed_3",
+        // S1-D-3 W-1d — the WoF's roar / abandonment death cry
+        // (`NPC.cs:25720`/`:25942`, `PlaySound(4, pos, 10)`): the
+        // case-4 style-10 playing guard (`LegacySoundPlayer.cs:686-
+        // 689`) refuses a second play while the first lives, BEFORE
+        // the pitch draw.
+        10 => "NPC_Killed_10",
+        22 => "NPC_Killed_22",
+        // W4-f2 closeout (e9b tail union, research/94 §10) — Medusa's
+        // stone-gaze cry (`NPC.cs:57049`, `PlaySound(4,
+        // (int)position.X, (int)position.Y, 17)` — the int overload,
+        // NO NextFloat; the 480 kind's wiring consumes the row).
+        17 => "NPC_Killed_17",
+        _ => return None,
+    })
 }
 
 fn sound_type(cue: &str) -> u32 {
@@ -1770,6 +1848,15 @@ pub struct Audio {
     tink_slots: [Option<rodio::Sink>; 3],
     /// `SoundInstancePlayerHit[3]` (`:506-510`): case 1's slot pool.
     player_hit_slots: [Option<rodio::Sink>; 3],
+    /// `SoundInstanceFemaleHit[3]` (`LegacySoundPlayer.cs:52`): case 20
+    /// (`:911-923`) picks `Next(3)`, Stop()s the picked slot's old instance,
+    /// re-creates and stores the fresh one. AUDIT-3 c0443.
+    female_hit_slots: [Option<rodio::Sink>; 3],
+    /// `SoundInstanceResearch[4]` (`LegacySoundPlayer.cs:36`): case 63
+    /// (`:480-492`) picks `Next(1, 4)` and case 64 (`:493-502`) uses slot 0;
+    /// both Stop the old occupant, re-create and store
+    /// ([`Audio::play_research_sound`]). AUDIT-3 c0443.
+    research_slots: [Option<rodio::Sink>; 4],
     /// `SoundInstanceCoin[5]` (`:1344`): case 38 overwrites the picked
     /// slot WITHOUT a Stop — the old chime plays out (detach).
     coin_slots: [Option<rodio::Sink>; 5],
@@ -1987,6 +2074,8 @@ impl Audio {
             drip_slots: [None, None, None],
             tink_slots: [None, None, None],
             player_hit_slots: [None, None, None],
+            female_hit_slots: [None, None, None],
+            research_slots: [None, None, None, None],
             coin_slots: [None, None, None, None, None],
             single_slots: std::array::from_fn(|_| None),
         }
@@ -2201,6 +2290,14 @@ impl Audio {
         if sound::play_sound(legacy_id, x, y, self.listener, 1.0).is_none() {
             return None;
         }
+        // AUDIT-3 c0444 — `LegacySoundPlayer.cs:1041` indexes the 131-entry
+        // `SoundInstanceZombie[num]` (`:114`); `num < 0 || num >= 131` throws
+        // into the outer `try/catch` (`:363`/`:1429-1432`) and returns null
+        // BEFORE the `:1048` pitch draw, so an out-of-range Style must not
+        // fall through to the `Zombie_0` asset or burn the caller's RNG.
+        if legacy_id == 29 && !(0..131).contains(&style) {
+            return None;
+        }
         let voice = crate::ambient_sound::critter_legacy_voice(
             legacy_id,
             style as u32,
@@ -2244,9 +2341,11 @@ impl Audio {
             return false;
         }
         if legacy_id == 29 {
-            // A negative style throws on the `SoundInstanceZombie[Style]`
-            // index (the `:363` `try/catch` swallows it into a silent null).
-            if style < 0 {
+            // A style outside the 131-entry `SoundInstanceZombie` array
+            // (`LegacySoundPlayer.cs:114`) throws on the `:1041` index; the
+            // `:363` `try/catch` (`:1429-1432`) swallows it into a silent
+            // null BEFORE the `:1048` pitch draw. AUDIT-3 c0444.
+            if !(0..131).contains(&style) {
                 return false;
             }
             return !self.zombie_playing(style as usize);
@@ -2368,8 +2467,9 @@ impl Audio {
     /// `Main.cs:17754` swap), and the draws run only AFTER the attenuation
     /// gate passed, exactly the C#'s order (`:390-436` precedes the switch).
     ///
-    /// Trackable styles (`SoundId == 42`, case 42 `:1376-1381`) play the
-    /// pinned first variation like [`NPC_CUSTOM_CUES`] (no pitch roll).
+    /// Trackable styles (`SoundId == 42`, case 42 `:1376-1381`) draw the
+    /// variation through `LegacySoundStyle.Style` (`LegacySoundStyle.cs:20-30`,
+    /// `style_random`) like [`NPC_CUSTOM_CUES`] (no pitch roll).
     /// Returns the cue asset played (the test seam); `None` when the
     /// attenuation gate or a 53/55/159 playing guard refused. The case-2
     /// instance pool (`:580-607`) is live: the default styles stop the old
@@ -2506,6 +2606,24 @@ impl Audio {
         // by the POST-remap `num` (style 1 → 18/19, `:541-550`), so the slot
         // index starts at the passed style and is overwritten by the remap.
         let mut slot_idx = style.style as usize;
+        // AUDIT-3 c0441 — `SoundEngine.cs:99` evaluates `type.Style`
+        // (`LegacySoundStyle.cs:20-30`: `Random.Next(_style, _style +
+        // Variations)` on `style_random`) BEFORE `LegacySoundPlayer.PlaySound`
+        // runs its gate (`:369-372`), so the variation is drawn here ahead of
+        // the gate and names `{base}_{variation}` (`TrackableSounds[num]`,
+        // `:1387-1392`). A generated 42-row without a `trackable` is a silent
+        // bank gap (AUDIT-19 `a19-audio-core-4`), not a panic.
+        let trackable_cue = if style.sound_id == 42 {
+            let base = style.trackable?;
+            let variation = draw_style_variation(style, &mut self.style_random);
+            Some(if style.variations == 1 {
+                base.to_string()
+            } else {
+                format!("{base}_{variation}")
+            })
+        } else {
+            None
+        };
         // The attenuation gate first — the C# walks the position/volume
         // checks (`:369-436`) before the type switch draws anything, and the
         // refusal order gates the RNG draws. The probe's return value is the
@@ -2517,17 +2635,9 @@ impl Audio {
         if sound::play_sound(u32::from(style.sound_id), x, y, self.listener, 1.0).is_none() {
             return None;
         }
-        let (cue, mut gain, pitch) = if style.sound_id == 42 {
+        let (cue, mut gain, pitch) = if let Some(cue) = trackable_cue {
             // Case 42 (`:1376-1381`): no volume tweak, no pitch switch —
             // only the caller's offset, clamped at `:1410`.
-            // AUDIT-19 `a19-audio-core-4`: a generated 42-row without a
-            // `trackable` must be a silent bank gap, not a panic.
-            let base = style.trackable?;
-            let cue = if style.variations == 1 {
-                base.to_string()
-            } else {
-                format!("{base}_0")
-            };
             // No case tweak (`:1376-1381`): the gain is the attenuation
             // applied once downstream × the caller scale at `:1411`.
             (cue, 1.0, pitch_offset.clamp(-1.0, 1.0))
@@ -2590,7 +2700,11 @@ impl Audio {
             .chain(PROJ_CUSTOM_CUES.iter().copied())
             .chain(UI_CUSTOM_CUES.iter().copied())
             .chain(PLAYER_VOICE_CUES.iter().copied())
-            .find(|n| *n == cue);
+            .find(|n| *n == cue)
+            // AUDIT-3 c0441 — the full `CreateTrackable` variant table
+            // (`SoundID.cs:1218-1228`, `LoadAll` `:253-258`) so a drawn
+            // variation i>0 resolves like the pinned `_0` rows.
+            .or_else(|| all_trackable_cue(&cue));
         // AUDIT-19 `a19-audio-cues-4`: the played counter is also the bank-gap
         // witness (the headless test seam), so it increments only after the
         // cue actually resolved — an unregistered name is a silent null
@@ -2704,6 +2818,11 @@ impl Audio {
         y: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // AUDIT-3 c0447 — `Player.cs:25405` passes
+        // `(int)position.X, (int)position.Y` (`SoundEngine.cs:83-86` casts
+        // the Vector2), so the gate reads the truncated pixels.
+        let x = x.trunc();
+        let y = y.trunc();
         if sound::play_sound(0, x, y, self.listener, 1.0).is_none() {
             return None;
         }
@@ -2763,11 +2882,12 @@ impl Audio {
     /// (`IssueReportsIndicator.AttemptLettingPlayerKnow`,
     /// `IssueReportsIndicator.cs:24`: `SoundEngine.PlaySound(
     /// SoundID.DD2_ExplosiveTrapExplode)` — the unpositioned legacy play).
-    /// The façade (`SoundEngine.cs:93-99`) consumes the `GetRandomPitch`
-    /// NextFloat on the audio-only stream (variance 0 — the draw still
-    /// happens) AND the variation pick (`LegacySoundStyle.Style`,
-    /// `LegacySoundStyle.cs:24-27`, the audio-only `Random` — the tracked
-    /// layer's `style_random` precedent); then case 42
+    /// The façade (`SoundEngine.cs:93-99`) evaluates the variation pick
+    /// (`LegacySoundStyle.Style`, `LegacySoundStyle.cs:20-30`, the audio-only
+    /// `Random` — the tracked layer's `style_random` precedent) AND the
+    /// `GetRandomPitch` NextFloat on the audio-only stream (variance 0 — the
+    /// draw still happens) BEFORE `LegacySoundPlayer.PlaySound` runs its
+    /// gate; then case 42
     /// (`LegacySoundPlayer.cs:1376-1381`): no volume tweak, no pitch switch,
     /// the style's own volume 1, the picked `<cue>_<n>` asset. Unpositioned
     /// (`x == -1`) — no attenuation, no pan (`:376-379`).
@@ -2775,19 +2895,25 @@ impl Audio {
         let style = crate::soundid::SOUND_STYLES
             .iter()
             .find(|s| s.name == "DD2_ExplosiveTrapExplode")?;
+        // AUDIT-3 c0448 — `SoundEngine.cs:99` evaluates the façade arguments
+        // before `LegacySoundPlayer.PlaySound` runs: `type.Style` (the
+        // `LegacySoundStyle.cs:20-30` `Random.Next` variation draw on
+        // `style_random`) first, then `type.GetRandomPitch()` (the
+        // `sound_style_random` NextFloat). Both are consumed even when the
+        // legacy player's `soundVolume == 0` gate (`:369-372`) refuses.
+        let n = self.style_random.next_range(0, style.variations as i32);
         let draw = self.sound_style_random.next_float();
         let pitch = sound::get_random_pitch(style.pitch_variance, draw);
-        if sound::play_sound(u32::from(style.sound_id), -1.0, -1.0, self.listener, style.volume)
-            .is_none()
-        {
-            return None;
-        }
-        let n = self.style_random.next_range(0, style.variations as i32);
         let cue = match n {
             0 => "dd2_explosive_trap_explode_0",
             1 => "dd2_explosive_trap_explode_1",
             _ => "dd2_explosive_trap_explode_2",
         };
+        if sound::play_sound(u32::from(style.sound_id), -1.0, -1.0, self.listener, style.volume)
+            .is_none()
+        {
+            return None;
+        }
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.emit_once(cue, -1.0, -1.0, style.volume, pitch.clamp(-1.0, 1.0));
         Some(cue)
@@ -2858,8 +2984,10 @@ impl Audio {
     /// play stops and re-creates the family slot's instance (`:663-667`).
     ///
     /// The DD2/Deerclops trackables ride case 42 (`:1376-1381`): no volume
-    /// tweak, no pitch draw, the style's own `Volume` (DeerclopsHit 0.3) —
-    /// the port pins the first variation like wave A (the D3 pin).
+    /// tweak, no pitch draw, the style's own `Volume` (DeerclopsHit 0.3); the
+    /// variation comes from `LegacySoundStyle.Style` (`LegacySoundStyle.cs:20-30`,
+    /// `style_random`), so `dd2_goblin_hurt_0` resolves to
+    /// `dd2_goblin_hurt_<i>` (AUDIT-3 c0441).
     /// Returns the cue played; `None` when the gate or the 57 guard refused.
     pub fn play_npc_hit_sound(
         &mut self,
@@ -2967,8 +3095,9 @@ impl Audio {
     /// `GetRandomPitch` NextFloat rides the audio-only stream (every
     /// voice style carries variance 0.4, `SoundID.cs:1745-1761`), then
     /// the attenuation gate, then case 42 (`LegacySoundPlayer.cs:1376-
-    /// 1381`): the style's own volume, NO gameplay draw, the one-variation
-    /// trackable pinned like wave A. The Bell arm is the exception —
+    /// 1381`): the style's own volume, NO gameplay draw, the trackable
+    /// variation drawn through `LegacySoundStyle.Style` (`:20-30`). The Bell
+    /// arm is the exception —
     /// `BellHurt` is the legacy id-2 style 35 (`SoundID.cs:1745`), so it
     /// rides wave A's case-2 path: ONE `Main.rand.Next(-6, 7) * 0.01`
     /// draw on the strike's stream, then the `:635-638` overwrite —
@@ -3000,6 +3129,12 @@ impl Audio {
         if style.sound_id != 42 {
             return None;
         }
+        // AUDIT-3 c0441 — `SoundEngine.cs:99` evaluates `type.Style`
+        // (`LegacySoundStyle.cs:20-30`) before `type.GetRandomPitch()`, both
+        // ahead of the legacy gate.
+        let base = style.trackable?;
+        let variation = draw_style_variation(style, &mut self.style_random);
+        let cue = trackable_asset(base, style.variations, variation)?;
         // `SoundEngine.cs:99` — the NextFloat is consumed even at
         // variance 0 (`SoundStyle.cs:42`), before the legacy gate.
         let draw = self.sound_style_random.next_float();
@@ -3007,8 +3142,11 @@ impl Audio {
         if sound::play_sound(42, x, y, self.listener, style.volume).is_none() {
             return None;
         }
-        let cue = style.trackable?;
-        if !NPC_CUSTOM_CUES.contains(&cue) {
+        if !NPC_CUSTOM_CUES.contains(&base)
+            && !NPC_CUSTOM_CUES
+                .iter()
+                .any(|n| n.strip_suffix("_0") == Some(base))
+        {
             return None;
         }
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -3072,6 +3210,18 @@ impl Audio {
         y: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // AUDIT-3 c0441 — a case-42 hit is a style-façade play
+        // (`SoundEngine.cs:99`), so `LegacySoundStyle.Style`
+        // (`LegacySoundStyle.cs:20-30`) draws the variation on `style_random`
+        // ahead of the gate and selects `{base}_{variation}`
+        // (`TrackableSounds[num]`, `:1387-1392`).
+        let cue = if style.sound_id == 42 {
+            let base = style.trackable?;
+            let variation = draw_style_variation(style, &mut self.style_random);
+            trackable_asset(base, style.variations, variation)?
+        } else {
+            cue
+        };
         if sound::play_sound(u32::from(style.sound_id), x, y, self.listener, style.volume)
             .is_none()
         {
@@ -3215,58 +3365,17 @@ impl Audio {
         y: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
-        // The C# sites pass `(int)base.position.X/Y` (or the truncated
-        // Center via `:83-85`) — truncate here.
-        let (x, y) = (x.trunc(), y.trunc());
-        // One arm per style — the merge artifact repeated 6/7/1 two-to-three
-        // times (all mapping to the same cue); Rust's first arm won, so
-        // dropping the unreachable duplicates is behaviour-preserving.
-        let cue = match style_num {
-            // W4-f2 reconcile (e9 union) — the Vile Spit's every-
-            // `ai[0]==2`-tick cry (`NPC.cs:21575`, `PlaySound(4, pos, 9)`
-            // — the int overload, NO NextFloat; the 112/666 kinds'
-            // wiring consumes the row).
-            9 => "NPC_Killed_9",
-            // S1-E-21h d77 / f1 — the Stardust Jellyfish's style-7 cry
-            // (`Projectile.cs:73887`).
-            7 => "NPC_Killed_7",
-            19 => "NPC_Killed_19",
-            // S1-E-21h f1 final phase — the 655 arm's default-Style
-            // NPCDeath play (`Projectile.cs:75082`, `PlaySound(4, x, y)` —
-            // the int overload's Style default 1).
-            1 => "NPC_Killed_1",
-            // The Moon parts' laser wind-up (`NPC.cs:41838`/`:42338`/
-            // `:42611`, `PlaySound(4, pos, 6)`) — the INT overload, no
-            // NextFloat. AUDIT-19 `a19-xref-legacy-npc-1`: the 1055
-            // Ghoulder's `SoundID.NPCDeath6` call is the STYLE overload and
-            // rides `play_npc_death_style` (which draws) instead.
-            6 => "NPC_Killed_6",
-            11 => "NPC_Killed_11",
-            3 => "NPC_Killed_3",
-            // S1-D-3 W-1d — the WoF's roar / abandonment death cry
-            // (`NPC.cs:25720`/`:25942`, `PlaySound(4, pos, 10)`): the
-            // case-4 style-10 playing guard (`LegacySoundPlayer.cs:686-
-            // 689`) refuses a second play while the first lives, BEFORE
-            // the pitch draw.
-            10 => "NPC_Killed_10",
-            22 => "NPC_Killed_22",
-            // W4-f2 closeout (e9b tail union, research/94 §10) — Medusa's
-            // stone-gaze cry (`NPC.cs:57049`, `PlaySound(4,
-            // (int)position.X, (int)position.Y, 17)` — the int overload,
-            // NO NextFloat; the 480 kind's wiring consumes the row).
-            17 => "NPC_Killed_17",
-            _ => return None,
-        };
-        let style = npc_sound_style(cue, "NPC_Killed_", 4)?;
-        self.npc_death_play(cue, style, 0.0, 1.0, x, y, rng)
+        // AUDIT-3 c0449 — the 1.0-scale call of the shared int-overload
+        // body; the style -> cue mapping lives in `npc_death_int_cue`.
+        self.play_npc_death_int_scaled(style_num, x, y, 1.0, rng)
     }
 
     /// `SoundEngine.PlaySound(4, x, y, style, volumeScale)` — the int
-    /// overload WITH the call's volume scale (`LegacySoundPlayer.cs:1411`
-    /// folds it into the instance volume after the case-4 maths). The
-    /// Corrupt Whip's tip cue (`Projectile.cs:48572`: NPCDeath1 at 0.6) is the
-    /// one queued id-4 site with a non-1 scale; every other id-4 site queues
-    /// 1.0, where this is byte-identical to [`Self::play_npc_death_int`].
+    /// overload WITH the call's volume scale (`LegacySoundPlayer.cs:1422`
+    /// multiplies `Volume *= volumeScale` after the case-4 maths for every
+    /// Style, not only style 1). The Corrupt Whip's tip cue
+    /// (`Projectile.cs:48572`: NPCDeath1 at 0.6) is the one queued id-4 site
+    /// with a non-1 scale; AUDIT-3 c0449.
     pub fn play_npc_death_int_scaled(
         &mut self,
         style_num: i32,
@@ -3275,13 +3384,12 @@ impl Audio {
         volume_scale: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
-        if style_num == 1 {
-            let cue = "NPC_Killed_1";
-            let style = npc_sound_style(cue, "NPC_Killed_", 4)?;
-            let (x, y) = (x.trunc(), y.trunc());
-            return self.npc_death_play(cue, style, 0.0, volume_scale, x, y, rng);
-        }
-        self.play_npc_death_int(style_num, x, y, rng)
+        // The C# sites pass `(int)base.position.X/Y` (or the truncated
+        // Center via `:83-85`) — truncate here.
+        let (x, y) = (x.trunc(), y.trunc());
+        let cue = npc_death_int_cue(style_num)?;
+        let style = npc_sound_style(cue, "NPC_Killed_", 4)?;
+        self.npc_death_play(cue, style, 0.0, volume_scale, x, y, rng)
     }
 
     /// The shared case-4 tail of both death overloads: the attenuation
@@ -3297,6 +3405,18 @@ impl Audio {
         y: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // AUDIT-3 c0441 — a case-42 death is a style-façade play
+        // (`SoundEngine.cs:99`), so `LegacySoundStyle.Style`
+        // (`LegacySoundStyle.cs:20-30`) draws the variation on `style_random`
+        // ahead of the gate and selects `{base}_{variation}`
+        // (`TrackableSounds[num]`, `:1387-1392`).
+        let cue = if style.sound_id == 42 {
+            let base = style.trackable?;
+            let variation = draw_style_variation(style, &mut self.style_random);
+            trackable_asset(base, style.variations, variation)?
+        } else {
+            cue
+        };
         if sound::play_sound(u32::from(style.sound_id), x, y, self.listener, style.volume)
             .is_none()
         {
@@ -3766,9 +3886,11 @@ impl Audio {
     /// variance 0, the Statue Mimic rows 0.1 — the draw still happens),
     /// then the attenuation gate, then case 42
     /// (`LegacySoundPlayer.cs:1376-1381`): no volume tweak, no gameplay
-    /// draw, the style's own volume, the pinned first variation (the
-    /// multi-variation laugh plays `_0`, the wave-A pin). `cue` may be the
-    /// pinned `_0` cue or the bare `CreateTrackable` base (`AUDIT-3 c0452`).
+    /// draw, the style's own volume; the variation is drawn through
+    /// `LegacySoundStyle.Style` (`LegacySoundStyle.cs:20-30`, `style_random`,
+    /// AUDIT-3 c0441), so the multi-variation laugh plays `{base}_{0..2}`.
+    /// `cue` may be the pinned `_0` cue or the bare `CreateTrackable` base
+    /// (`AUDIT-3 c0452`).
     /// Returns the asset played; `None` when the name does not resolve to a
     /// loaded trackable or the gate refused.
     pub fn play_npc_trackable(
@@ -3785,17 +3907,19 @@ impl Audio {
         // `SoundID.DD2_EtherianPortalSpawnEnemy`, `SoundID.cs:988`).
         // Normalize the base, resolve the style row, then the loaded asset
         // name `CreateTrackable` gives it (`SoundID.cs:1218-1228`): the bare
-        // base for a single-variation row, `<base>_0` for the pinned first
-        // variation.
+        // base for a single-variation row, `<base>_<variation>` for a
+        // multi-variation row (the variation is drawn below).
         let base = cue.strip_suffix("_0").unwrap_or(cue);
         let style = crate::soundid::SOUND_STYLES
             .iter()
             .find(|s| s.sound_id == 42 && s.trackable == Some(base))?;
-        let asset = if style.variations == 1 {
-            all_trackable_cue(base)?
-        } else {
-            all_trackable_cue(&format!("{base}_0"))?
-        };
+        // AUDIT-3 c0441 — `SoundEngine.cs:99` evaluates `type.Style`
+        // (`LegacySoundStyle.cs:20-30`: `Random.Next(_style, _style +
+        // Variations)` on `style_random`) before `type.GetRandomPitch()`;
+        // the multi-variation row plays `{base}_{variation}`
+        // (`TrackableSounds[num]`, `LegacySoundPlayer.cs:1387-1392`).
+        let variation = draw_style_variation(style, &mut self.style_random);
+        let asset = trackable_asset(base, style.variations, variation)?;
         let draw = self.sound_style_random.next_float();
         let pitch = sound::get_random_pitch(style.pitch_variance, draw);
         let x = x.trunc();
@@ -3919,6 +4043,11 @@ impl Audio {
         y: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // AUDIT-3 c0447 — `Player.cs:20345` passes `(int)position.X,
+        // (int)position.Y` (`SoundEngine.cs:83-91` casts the Vector2), so
+        // every arm's gate reads the truncated pixels.
+        let x = x.trunc();
+        let y = y.trunc();
         if sound_type == 2 {
             // The Moon Lord legs' Item-24 step — `Player.SpawnFastRunParticles`
             // (`Player.cs:20345`) passes `hermesStepSound.SoundType` (an `int`)
@@ -4000,9 +4129,8 @@ impl Audio {
     /// The shared case-20 (female hurt) tail: the attenuation gate
     /// (`LegacySoundPlayer.cs:369-436`), the ONE `Main.rand.Next(3)` slot
     /// pick (`:913` — `Female_Hit_<n>`, Volume/Pan only, NO pitch draw),
-    /// the caller's `pitchOffset` clamp (`:1410`) and the emit. The
-    /// `SoundInstanceFemaleHit[n]` Stop + re-create (`:914-918`) is the
-    /// standing D4 deviation. W4-e10.
+    /// the picked `SoundInstanceFemaleHit[slot]` Stop + re-create (`:914-918`),
+    /// the caller's `pitchOffset` clamp (`:1410`) and the emit. AUDIT-3 c0443.
     fn female_hit_play(
         &mut self,
         x: f32,
@@ -4023,7 +4151,65 @@ impl Audio {
             _ => "Female_Hit_2",
         };
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.emit_once(cue, x, y, 1.0, pitch_offset.clamp(-1.0, 1.0));
+        let sink = self.emit(cue, x, y, 1.0, pitch_offset.clamp(-1.0, 1.0));
+        // `:914-918` — Stop the picked slot's old instance, then store the
+        // fresh one (`SoundInstanceFemaleHit[3]`, `:52`).
+        let idx = slot as usize % 3;
+        if let Some(old) = self.female_hit_slots[idx].take() {
+            old.stop();
+        }
+        self.female_hit_slots[idx] = sink;
+        Some(cue)
+    }
+
+    /// `SoundEngine.PlaySound(63 | 64)` — the Journey research cues
+    /// (`LegacySoundPlayer.cs:480-502`; `SoundID.Research = 63` /
+    /// `ResearchComplete = 64`, `SoundID.cs:148/:150`). The int overload
+    /// (`SoundEngine.cs:102-108`) draws no `GetRandomPitch` NextFloat. The
+    /// attenuation gate runs first (`:369-436`); case 63 then draws
+    /// `Main.rand.Next(1, 4)` (`:482`) and plays `Research_<1..3>`, case 64
+    /// plays `Research_0`; both Stop the picked `SoundInstanceResearch[slot]`
+    /// old instance, re-create it, and store it (`SoundInstanceResearch[4]`,
+    /// `:36`, `:483-501`) with Volume/Pan only (NO pitch draw). AUDIT-3 c0443.
+    /// Returns the asset played; `None` when the gate refused or the type is
+    /// not 63/64.
+    #[allow(dead_code)] // test-only until the cross-file `journey_clicks.rs` caller switches to it
+    pub fn play_research_sound(
+        &mut self,
+        sound_id: i32,
+        x: f32,
+        y: f32,
+        rng: &mut tr_core::unified_random::UnifiedRandom,
+    ) -> Option<&'static str> {
+        if !matches!(sound_id, 63 | 64) {
+            return None;
+        }
+        // The C# call sites pass ints (`SoundEngine.cs:102-108`); truncate
+        // any fractional position for the attenuation walk.
+        let x = x.trunc();
+        let y = y.trunc();
+        if sound::play_sound(sound_id as u32, x, y, self.listener, 1.0).is_none() {
+            return None;
+        }
+        let slot = if sound_id == 63 {
+            rng.next_range(1, 4) as usize
+        } else {
+            0
+        };
+        let cue: &'static str = match slot {
+            0 => "Research_0",
+            1 => "Research_1",
+            2 => "Research_2",
+            _ => "Research_3",
+        };
+        self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let sink = self.emit(cue, x, y, 1.0, 0.0);
+        // `:483-501` — Stop the picked slot's old instance, then store the
+        // fresh one (`SoundInstanceResearch[4]`, `:36`).
+        if let Some(old) = self.research_slots[slot].take() {
+            old.stop();
+        }
+        self.research_slots[slot] = sink;
         Some(cue)
     }
 
@@ -4120,6 +4306,11 @@ impl Audio {
     /// standing D4 deviation. Returns the cue; `None` when the gate
     /// refused.
     pub fn play_death_sound(&mut self, x: f32, y: f32) -> Option<&'static str> {
+        // AUDIT-3 c0447 — `Player.cs:39100`/`:39124` passes `position`
+        // (the Vector2 overload casts `(int)position.X/Y`,
+        // `SoundEngine.cs:83-86`), so the gate reads the truncated pixels.
+        let x = x.trunc();
+        let y = y.trunc();
         if sound::play_sound(5, x, y, self.listener, 1.0).is_none() {
             return None;
         }
@@ -4339,6 +4530,11 @@ impl Audio {
         y: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // AUDIT-3 c0447 — `NPC.cs:91318` (`moneyPing(Vector2 pos)`) routes
+        // through the Vector2 overload, which casts `(int)position.X/Y`
+        // (`SoundEngine.cs:83-86`); truncate before the gate.
+        let x = x.trunc();
+        let y = y.trunc();
         // The attenuation gate first (`LegacySoundPlayer.cs:369-436`).
         if sound::play_sound(38, x, y, self.listener, 1.0).is_none() {
             return None;
@@ -4492,6 +4688,12 @@ impl Audio {
         volume_scale: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // AUDIT-3 c0447 — the C# sites pass `position`/`Center` through the
+        // Vector2 overloads, which cast `(int)position.X/Y`
+        // (`SoundEngine.cs:83-91`; `Projectile.cs:48572`/`:47783`), so the
+        // gate and every routed tail read the truncated pixels.
+        let x = x.trunc();
+        let y = y.trunc();
         if id == 42 {
             // The trackable case (`LegacySoundPlayer.cs:1376-1381`): the
             // style resolves through the generated rows, but only the
@@ -4502,6 +4704,9 @@ impl Audio {
                 .position(|s| s.sound_id == 42 && s.style == style)?;
             let s = &crate::soundid::SOUND_STYLES[idx];
             let base = s.trackable?;
+            // The curated `_0` name is the landed-family key; the variation
+            // itself is drawn in `play_use_sound` -> `play_item_style`
+            // (`LegacySoundStyle.cs:20-30`, AUDIT-3 c0441).
             let cue = if s.variations == 1 {
                 base.to_string()
             } else {
@@ -4560,6 +4765,11 @@ impl Audio {
         y: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // AUDIT-3 c0447 — `Projectile.cs:47783` passes
+        // `(int)position.X, (int)position.Y` (`SoundEngine.cs:83-86`), so
+        // the gate reads the truncated pixels.
+        let x = x.trunc();
+        let y = y.trunc();
         // The attenuation gate (`LegacySoundPlayer.cs:369-436`) runs before the
         // case's draws; a muted/out-of-range play consumes nothing.
         if sound::play_sound(66, x, y, self.listener, 1.0).is_none() {
@@ -4761,10 +4971,9 @@ impl Audio {
                 self.player_hit_slots[idx] = sink;
                 return Some(cue);
             }
-            // AUDIT-3 c0442 — case 20 (`:911-923`): the `Main.rand.Next(3)`
-            // pick of `Female_Hit_0..2` after the gate (the
-            // `SoundInstanceFemaleHit` slot pool is the standing D4
-            // fresh-source deviation, as in [`Audio::female_hit_play`]).
+            // AUDIT-3 c0442/c0443 — case 20 (`:911-923`): the `Main.rand.Next(3)`
+            // pick of `Female_Hit_0..2` after the gate, Stop-old + store in the
+            // `SoundInstanceFemaleHit[3]` slot pool (`:52`, `:914-918`).
             20 => {
                 if sound::play_sound(20, x, y, self.listener, volume).is_none() {
                     return None;
@@ -4776,7 +4985,12 @@ impl Audio {
                     _ => "Female_Hit_2",
                 };
                 self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                self.emit_once(cue, x, y, volume, pitch);
+                let sink = self.emit(cue, x, y, volume, pitch);
+                let idx = slot as usize % 3;
+                if let Some(old) = self.female_hit_slots[idx].take() {
+                    old.stop();
+                }
+                self.female_hit_slots[idx] = sink;
                 return Some(cue);
             }
             _ => {}
@@ -7713,6 +7927,43 @@ mod tests {
         assert!(!audio.critter_moan_reachable(30, 6, 0.0, 0.0));
     }
 
+    /// AUDIT-3 c0444 — `LegacySoundPlayer.cs:1041` indexes the 131-entry
+    /// `SoundInstanceZombie[num]` array (`:114`); an out-of-range Style
+    /// (`< 0` or `>= 131`) throws into the outer `try/catch` (`:363`,
+    /// `:1429-1432`) and returns null BEFORE the `:1048` pitch draw — the
+    /// probe must refuse `>= 131` like `< 0` and the play must not fall
+    /// through to `Zombie_0` or burn RNG.
+    #[test]
+    fn c0444_case29_style_range_is_bounded_by_the_131_slot_array() {
+        use tr_core::unified_random::UnifiedRandom;
+        let mut audio = Audio::new(None);
+        assert!(audio.critter_moan_reachable(29, 0, 0.0, 0.0));
+        assert!(audio.critter_moan_reachable(29, 130, 0.0, 0.0));
+        assert!(!audio.critter_moan_reachable(29, -1, 0.0, 0.0));
+        assert!(!audio.critter_moan_reachable(29, 131, 0.0, 0.0));
+        assert!(!audio.critter_moan_reachable(29, 1031, 0.0, 0.0));
+        // `play_fighter_moan` refuses the same range draw-free.
+        for style in [-1, 131, 200] {
+            let mut rng = UnifiedRandom::new(7);
+            let peek = rng.peek();
+            assert_eq!(
+                audio.play_fighter_moan(29, style, 0.0, 0.0, &mut rng),
+                None,
+                "style {style} is outside SoundInstanceZombie[131]"
+            );
+            assert_eq!(rng.peek(), peek, "style {style}: no pitch draw");
+        }
+        // The top in-range style still plays its own asset.
+        let mut rng = UnifiedRandom::new(7);
+        let mut witness = UnifiedRandom::new(7);
+        let _ = witness.next_range(-10, 11);
+        assert_eq!(
+            audio.play_fighter_moan(29, 130, 0.0, 0.0, &mut rng),
+            Some("Zombie_130")
+        );
+        assert_eq!(rng.peek(), witness.peek(), "style 130: one pitch draw");
+    }
+
     /// S1-E-21g — the int-overload peers draw exactly ONE case pitch on
     /// the passed stream and NO NextFloat; the style façades
     /// (`NPCDeath61`/`NPCDeath13`) add the audio-only NextFloat but the
@@ -9092,6 +9343,25 @@ mod tests {
             audio.sound_style_random, style_before,
             "the variation draw advanced the audio-only stream"
         );
+        // Muted: the façade `type.Style` draw still runs before the legacy
+        // player's `soundVolume == 0` refusal (`SoundEngine.cs:99` evaluates
+        // `type.Style` and `type.GetRandomPitch()` before calling
+        // `LegacySoundPlayer.PlaySound`; `LegacySoundPlayer.cs:369-372` gates
+        // inside). AUDIT-3 c0448.
+        let mut l = audio.listener;
+        l.sound_volume = 0.0;
+        audio.set_listener(l);
+        let style_before = audio.style_random.clone();
+        let sound_style_before = audio.sound_style_random.clone();
+        assert_eq!(audio.play_issue_report_notify(), None);
+        assert_ne!(
+            audio.style_random, style_before,
+            "the Style draw precedes the gate"
+        );
+        assert_ne!(
+            audio.sound_style_random, sound_style_before,
+            "the NextFloat precedes the gate"
+        );
     }
 
     /// M2-MOUNT-4 (W4-c14) - the Santank ability cues' RNG/volume contract
@@ -9216,14 +9486,22 @@ mod tests {
             None
         );
         assert_eq!(rng.peek(), peek, "the inaudible play is draw-free");
-        // A trackable hit (case 42, `:1376-1381`): no gameplay draw, the
-        // pinned first variation.
+        // A trackable hit (case 42, `:1376-1381`): no gameplay draw; the
+        // `LegacySoundStyle.Style` getter (`LegacySoundStyle.cs:20-30`) picks
+        // `Random.Next(80, 86)` on the audio-only `style_random` stream
+        // (`DD2_GoblinHurt`, 6 variations, `SoundID.cs:904`), AUDIT-3 c0441.
         let mut rng = UnifiedRandom::new(7);
         let peek = rng.peek();
+        let mut style_witness = UnifiedRandom::new(1);
+        let want = format!(
+            "dd2_goblin_hurt_{}",
+            style_witness.next_range(80, 86) - 80
+        );
         assert_eq!(
             audio.play_npc_hit_sound("dd2_goblin_hurt_0", 0.0, 0.0, &mut rng),
-            Some("dd2_goblin_hurt_0")
+            Some(want.as_str())
         );
+        assert_eq!(audio.style_random, style_witness, "one Style draw");
         assert_eq!(rng.peek(), peek, "case 42 consumes no gameplay draw");
     }
 
@@ -10336,17 +10614,26 @@ mod tests {
             assert_eq!(rng.peek(), witness2.peek(), "style {style}: one pitch");
         }
         // The trackables: NO gameplay draw; the façade NextFloat rides
-        // the audio-only stream; the laugh pins `_0`.
-        for cue in [
-            "pal_cattiva_pain",
-            "pal_foxparks_joy",
-            "statuemimic_scare",
-            "statuemimic_laugh_0",
-        ] {
+        // the audio-only stream; the single-variation cues keep their bare
+        // names and the laugh draws its variation through `Style`
+        // (`LegacySoundStyle.cs:20-30`, 3 variations, `SoundID.cs:1134`).
+        for cue in ["pal_cattiva_pain", "pal_foxparks_joy", "statuemimic_scare"] {
             let style_before = audio.sound_style_random.clone();
             assert_eq!(audio.play_npc_trackable(cue, 0.0, 0.0), Some(cue));
             assert_ne!(audio.sound_style_random, style_before, "{cue}: the NextFloat");
         }
+        let mut style_witness = UnifiedRandom::new(1);
+        let want_laugh = format!(
+            "statuemimic_laugh_{}",
+            style_witness.next_range(314, 317) - 314
+        );
+        let style_before = audio.sound_style_random.clone();
+        assert_eq!(
+            audio.play_npc_trackable("statuemimic_laugh_0", 0.0, 0.0),
+            Some(want_laugh.as_str())
+        );
+        assert_ne!(audio.sound_style_random, style_before, "laugh: the NextFloat");
+        assert_eq!(audio.style_random, style_witness, "laugh: one Style draw");
         // Unregistered names refuse (the bank-gap guard); eow_dig is a
         // registered NPC custom cue but has its own play (play_eow_dig).
         assert_eq!(audio.play_npc_trackable("eow_dig", 0.0, 0.0), Some("eow_dig"));
@@ -11292,11 +11579,12 @@ mod tests_module_scope {
         assert_eq!(sound_type("Drip_2"), 39);
     }
 
-    /// W4-d79 — the TrashItem trackable (`SoundID.cs:1738`,
+    /// W4-d79 + AUDIT-3 c0441 — the TrashItem trackable (`SoundID.cs:1738`,
     /// `CreateTrackable("trash_item", 2).WithVolume(0.55).WithPitchVariance(0.25)`):
     /// case 42 (`LegacySoundPlayer.cs:1376-1381`) — the façade's NextFloat on
-    /// the audio-only stream (variance 0.25), NO gameplay draw, the pinned
-    /// `_0` variation, the style's own 0.55 volume. Closes research/32 D7.
+    /// the audio-only stream (variance 0.25), NO gameplay draw, the variation
+    /// drawn by `LegacySoundStyle.Style` (`LegacySoundStyle.cs:20-30`,
+    /// `Random.Next(306, 308)`), the style's own 0.55 volume. Closes research/32 D7.
     #[test]
     fn w4_d79_the_trash_item_trackable_resolves_and_draws_no_gameplay_rng() {
         use tr_core::unified_random::UnifiedRandom;
@@ -11308,13 +11596,18 @@ mod tests_module_scope {
         let mut rng = UnifiedRandom::new(7);
         let peek = rng.peek();
         let style_before = audio.sound_style_random.clone();
+        let style_random_before = audio.style_random.clone();
+        let mut style_witness = UnifiedRandom::new(1);
+        let want = format!("trash_item_{}", style_witness.next_range(306, 308) - 306);
         assert_eq!(
             audio.play_use_sound(idx, -1.0, -1.0, 0.0, &mut rng),
-            Some("trash_item_0"),
-            "the pinned first variation of the two-variation family"
+            Some(want.as_str()),
+            "the Style variation of the two-variation family"
         );
         assert_eq!(rng.peek(), peek, "case 42 consumes no gameplay draw");
         assert_ne!(audio.sound_style_random, style_before, "the NextFloat is consumed");
+        assert_ne!(audio.style_random, style_random_before, "the Style draw is consumed");
+        assert_eq!(audio.style_random, style_witness, "one Random.Next(306, 308)");
         // The bank carries the asset name (the load loop reads ITEM_CUSTOM_CUES).
         assert!(ITEM_CUSTOM_CUES.contains(&"trash_item_0"));
     }
@@ -11615,32 +11908,183 @@ mod tests_module_scope {
         assert!((volume - 1.0).abs() < 1e-6 && pitch == 0.0);
     }
 
-    /// AUDIT-3 c0452 — `play_npc_trackable` accepts the bare multi-variation
-    /// base names the NPC machines emit (`statuemimic_laugh`,
+    /// AUDIT-3 c0452 + c0441 — `play_npc_trackable` accepts the bare
+    /// multi-variation base names the NPC machines emit (`statuemimic_laugh`,
     /// `npc_ai_style126.rs:419`; `dd2_etherian_portal_spawn_enemy`,
-    /// `npc_ai_style111.rs:530`) and resolves the `_0` asset
-    /// (`SoundID.cs:988`, `:1134`, `:1218-1228`).
+    /// `npc_ai_style111.rs:530`) and resolves the variant through
+    /// `LegacySoundStyle.Style` (`LegacySoundStyle.cs:20-30`:
+    /// `Random.Next(_style, _style + Variations)` on the audio-only
+    /// `style_random`, `SoundID.cs:988`, `:1134`, `:1218-1228`).
     #[test]
     fn c0452_npc_trackable_accepts_bare_multi_variation_bases() {
+        use tr_core::unified_random::UnifiedRandom;
         let mut audio = Audio::new(None);
+        let mut style_witness = UnifiedRandom::new(1);
+        // StatueMimicLaugh: style 314, 3 variations. First call bare base.
+        let want0 = format!(
+            "statuemimic_laugh_{}",
+            style_witness.next_range(314, 317) - 314
+        );
         assert_eq!(
             audio.play_npc_trackable("statuemimic_laugh", 0.0, 0.0),
-            Some("statuemimic_laugh_0")
+            Some(want0.as_str())
+        );
+        // Second call with the pinned `_0` key draws the next variation.
+        let want1 = format!(
+            "statuemimic_laugh_{}",
+            style_witness.next_range(314, 317) - 314
         );
         assert_eq!(
             audio.play_npc_trackable("statuemimic_laugh_0", 0.0, 0.0),
-            Some("statuemimic_laugh_0")
+            Some(want1.as_str())
+        );
+        // DD2_EtherianPortalSpawnEnemy: style 190, 3 variations.
+        let want2 = format!(
+            "dd2_etherian_portal_spawn_enemy_{}",
+            style_witness.next_range(190, 193) - 190
         );
         assert_eq!(
             audio.play_npc_trackable("dd2_etherian_portal_spawn_enemy", 0.0, 0.0),
-            Some("dd2_etherian_portal_spawn_enemy_0")
+            Some(want2.as_str())
         );
+        assert_eq!(audio.style_random, style_witness, "one Style draw per play");
+        // The single-variation rows keep the bare asset and draw nothing.
         assert_eq!(
             audio.play_npc_trackable("pal_cattiva_pain", 0.0, 0.0),
             Some("pal_cattiva_pain")
         );
         assert_eq!(audio.play_npc_trackable("eow_dig", 0.0, 0.0), Some("eow_dig"));
+        assert_eq!(
+            audio.style_random, style_witness,
+            "no Style draw for 1 variation"
+        );
         assert_eq!(audio.play_npc_trackable("not_a_cue", 0.0, 0.0), None);
+    }
+
+    /// AUDIT-3 c0447 — the int overloads cast `(int)position.X/Y`
+    /// (`SoundEngine.cs:83-91`; `Player.cs:25405`/`:39100`/`:20345`,
+    /// `NPC.cs:91318`, `Projectile.cs:47783`/`:48572`), so the attenuation
+    /// gate reads the truncated pixels. At camera centre `(-4000, 0)` the
+    /// point `(-1500.4, 0)` sits 2499.6 px away (audible as a float) but its
+    /// truncated `(-1500, 0)` sits exactly 2500 px away (`:392` is strict
+    /// `<`), so every entry point must refuse it without consuming RNG.
+    #[test]
+    fn c0447_entry_points_truncate_fractional_coordinates() {
+        use tr_core::unified_random::UnifiedRandom;
+        let mut audio = Audio::new(None);
+        let mut l = audio.listener;
+        l.camera_center = (-4000.0, 0.0);
+        audio.set_listener(l);
+        let mut rng = UnifiedRandom::new(7);
+        let peek = rng.peek();
+        assert_eq!(audio.play_no_space_sound(-1500.4, 0.0, &mut rng), None);
+        assert_eq!(rng.peek(), peek, "play_no_space_sound truncates");
+        assert_eq!(audio.play_death_sound(-1500.4, 0.0), None);
+        assert_eq!(
+            audio.play_step_sound((17, -1), -1500.4, 0.0, &mut rng),
+            None
+        );
+        assert_eq!(rng.peek(), peek, "play_step_sound truncates");
+        assert_eq!(audio.play_coin_ping(-1500.4, 0.0, &mut rng), None);
+        assert_eq!(rng.peek(), peek, "play_coin_ping truncates");
+        assert_eq!(
+            audio.play_proj_sound((3, 1), -1500.4, 0.0, 0.0, 1.0, &mut rng),
+            None
+        );
+        assert_eq!(rng.peek(), peek, "play_proj_sound (id 3) truncates");
+        assert_eq!(
+            audio.play_proj_sound((4, 1), -1500.4, 0.0, 0.0, 1.0, &mut rng),
+            None
+        );
+        assert_eq!(rng.peek(), peek, "play_proj_sound (id 4) truncates");
+        assert_eq!(audio.play_zombie_case66(-1500.4, 0.0, &mut rng), None);
+        assert_eq!(rng.peek(), peek, "play_zombie_case66 truncates");
+        // The truncated point at distance 2499 (camera -4000, x = -1501.0)
+        // stays audible: the refusal above is the truncation, not range.
+        assert!(audio.play_coin_ping(-1501.0, 0.0, &mut rng).is_some());
+    }
+
+    /// AUDIT-3 c0449 — `play_npc_death_int_scaled` threads the call's
+    /// `volume_scale` through the case-4 tail for ANY supported style
+    /// (`LegacySoundPlayer.cs:1422`: `soundEffectInstance.Volume *=
+    /// volumeScale`, applied after the case-4 maths for every Style). The
+    /// Corrupt Whip's NPCDeath1 at 0.6 (`Projectile.cs:48572`) is the site.
+    #[test]
+    fn c0449_npc_death_int_scaled_threads_volume_scale_for_any_style() {
+        use tr_core::unified_random::UnifiedRandom;
+        let mut audio = Audio::new(None);
+        for (style, cue) in [
+            (1, "NPC_Killed_1"),
+            (6, "NPC_Killed_6"),
+            (17, "NPC_Killed_17"),
+        ] {
+            let mut rng = UnifiedRandom::new(7);
+            assert_eq!(
+                audio.play_npc_death_int_scaled(style, 0.0, 0.0, 0.6, &mut rng),
+                Some(cue),
+                "style {style}"
+            );
+            let (name, volume, _) = last_emit().expect("the scaled death emits");
+            assert_eq!(name, cue);
+            assert!(
+                (volume - 0.6).abs() < 1e-6,
+                "style {style}: Volume *= 0.6 (`LegacySoundPlayer.cs:1422`)"
+            );
+        }
+        // The unscaled wrapper keeps 1.0.
+        let mut rng = UnifiedRandom::new(7);
+        assert_eq!(
+            audio.play_npc_death_int(17, 0.0, 0.0, &mut rng),
+            Some("NPC_Killed_17")
+        );
+        let (_, volume, _) = last_emit().unwrap();
+        assert!((volume - 1.0).abs() < 1e-6);
+    }
+
+    /// AUDIT-3 c0443 — the `SoundInstanceFemaleHit[3]`
+    /// (`LegacySoundPlayer.cs:52`) and `SoundInstanceResearch[4]` (`:36`)
+    /// slot pools exist. Case 20 (`:911-923`) stops the picked slot's old
+    /// instance and stores the fresh one; case 63 (`:480-492`) draws
+    /// `Next(1, 4)` and plays `Research_<1..3>`, case 64 (`:493-502`) plays
+    /// `Research_0` in slot 0; both stop-old + store and draw no pitch.
+    #[test]
+    fn c0443_female_hit_and_research_slot_pools() {
+        use tr_core::unified_random::UnifiedRandom;
+        let mut audio = Audio::new(None);
+        assert!(audio.female_hit_slots.iter().all(|s| s.is_none()));
+        assert!(audio.research_slots.iter().all(|s| s.is_none()));
+        // Case 63: one Next(1, 4) after the gate, no pitch draw; the asset is
+        // the picked slot's `Research_<slot>`.
+        let mut rng = UnifiedRandom::new(7);
+        let mut witness = UnifiedRandom::new(7);
+        let slot = witness.next_range(1, 4);
+        assert_eq!(
+            audio.play_research_sound(63, -1.0, -1.0, &mut rng),
+            Some(match slot {
+                1 => "Research_1",
+                2 => "Research_2",
+                _ => "Research_3",
+            })
+        );
+        assert_eq!(rng, witness, "case 63: exactly one slot draw");
+        // Case 64: slot 0, no draw.
+        let mut rng = UnifiedRandom::new(7);
+        let peek = rng.peek();
+        assert_eq!(
+            audio.play_research_sound(64, -1.0, -1.0, &mut rng),
+            Some("Research_0")
+        );
+        assert_eq!(rng.peek(), peek, "case 64: no draw");
+        // Muted: the gate refuses before the case-63 draw.
+        let mut l = audio.listener;
+        l.sound_volume = 0.0;
+        audio.set_listener(l);
+        let mut rng = UnifiedRandom::new(7);
+        let peek = rng.peek();
+        assert_eq!(audio.play_research_sound(63, -1.0, -1.0, &mut rng), None);
+        assert_eq!(rng.peek(), peek, "muted research is draw-free");
+        // Sound ids outside 63/64 are refused.
+        assert_eq!(audio.play_research_sound(65, -1.0, -1.0, &mut rng), None);
     }
 
     /// AUDIT-3 c0457 — `Main.swapMusic` (`Main.cs:1210`): the Party Girl
