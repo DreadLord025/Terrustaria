@@ -81,9 +81,12 @@ pub struct RainbowBackSpawn {
     pub knock_back: f32,
 }
 
-/// `Kill()` (`Projectile.cs:70644-70648`) — the sibling-module deactivation
-/// (the `projectile_ai_spear::kill` precedent).
+/// `Kill()` (`Projectile.cs:71767-71772`) — the `if (!active) return;` head
+/// makes a second kill a no-op (the `projectile_ai_spear::kill` precedent).
 fn kill(p: &mut Projectile) {
+    if !p.active {
+        return;
+    }
     p.kill_time_left = p.time_left;
     p.active = false;
     p.time_left = 0;
@@ -262,6 +265,26 @@ mod tests {
         assert!(rainbow_step(&mut p, &w, 0).is_none());
         assert!(!p.active);
         assert_eq!(p.local_ai[0], 0.0);
+    }
+
+    /// c1973 — `Kill()`'s `if (!active) return;` (`Projectile.cs:71769-71772`):
+    /// a shimmer centre tile that is also outside the fluff-2 margin calls
+    /// kill twice; the second call must not overwrite the latched
+    /// `kill_time_left` with the zeroed `timeLeft`.
+    #[test]
+    fn c1973_a_second_kill_is_a_noop() {
+        let mut w = air();
+        let t = w.tile_mut(0, 50).unwrap();
+        t.liquid = 255;
+        t.set_liquid_kind(tr_core::tile::LiquidKind::Shimmer);
+        let mut p = front();
+        p.pos = Vec2::new(8.0, 800.0); // centre tile (0, 50): shimmer + x < 2
+        p.time_left = 3600;
+        assert!(rainbow_step(&mut p, &w, 0).is_none());
+        assert!(!p.active);
+        assert_eq!(p.kill_time_left, 3600, "the first kill latches timeLeft");
+        assert_eq!(p.time_left, 0, "Kill_Inner zeroes timeLeft");
+        assert_eq!(p.local_ai[0], 0.0, "the out-of-world return skipped the front");
     }
 
     /// `:28124-28136` — the owner-gated cadence: ticks 1-4 no spawn,

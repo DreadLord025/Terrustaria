@@ -60,7 +60,7 @@
 //! The `Collision.HitTiles` dust + `PlaySound(0)` of the tile arm are the
 //! documented dust skip / the `wants_sound` cue.
 
-use crate::projectile::{safe_normalize, Projectile};
+use crate::projectile::Projectile;
 use glam::Vec2;
 use tr_core::loot::DropRng;
 
@@ -136,8 +136,10 @@ pub fn flairon_step(
     let mut tick = FlaironTick::default();
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     let v = owner.center - center;
-    // `:30243` — the owner-facing rotation (the f32 literal 1.57).
-    p.rot = v.y.atan2(v.x) - 1.57;
+    // `:30243` — the owner-facing rotation (the f32 literal 1.57):
+    // `vector46.ToRotation()` = `(float)Math.Atan2(v.Y, v.X)`
+    // (`Utils.cs:1721-1724`), the double atan2 cast to f32.
+    p.rot = (v.y as f64).atan2(v.x as f64) as f32 - 1.57;
     // `:30244-30248` — the dead-owner kill.
     if owner.dead {
         kill(p);
@@ -146,7 +148,8 @@ pub fn flairon_step(
     // `:30249-30263` — the player writes + the facing pair.
     let dir = if v.x < 0.0 { 1 } else { -1 };
     p.direction = dir;
-    let item_rotation = (v * -1.0 * dir as f32).y.atan2((v * -1.0 * dir as f32).x);
+    let iv = v * -1.0 * dir as f32;
+    let item_rotation = (iv.y as f64).atan2(iv.x as f64) as f32;
     tick.writes = Some(FlaironPlayerWrites {
         facing: dir,
         item_rotation,
@@ -173,7 +176,12 @@ pub fn flairon_step(
         if p.ai[0] == 2.0 {
             num546 = 40.0;
         }
-        p.vel = v.normalize() * num546;
+        // `:30717` — `Vector2.Normalize(vector46) * num567`: `X*X + Y*Y` in
+        // f32, `Math.Sqrt` in double, then `1f /` and the two f32 multiplies
+        // (the `bow_launch::safe_normalize` inner sequence; glam's `normalize`
+        // takes an f32 sqrt).
+        let inv = 1.0 / ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
+        p.vel = Vec2::new(v.x * inv, v.y * inv) * num546;
         if v.length() < num546 {
             kill(p);
             return tick;
@@ -190,7 +198,13 @@ pub fn flairon_step(
         // seam — `Utils.RotatedBy` takes double radians).
         let speed = rng.next_range(45, 65) as f32 * 0.1;
         let jitter = (rng.next_double() - 0.5) * 1.5707963705062866;
-        let v49 = crate::bow_launch::rotated_by(safe_normalize(v * -1.0) * speed, jitter);
+        // `:30731-30732` — `v4 = vector46 * -1f; v4 = v4.SafeNormalize(Vector2.Zero)`:
+        // the exact `Utils.cs:1928-1935` unit vector (`bow_launch::safe_normalize`),
+        // not the glam `projectile::safe_normalize`.
+        let v49 = crate::bow_launch::rotated_by(
+            crate::bow_launch::safe_normalize(v * -1.0, Vec2::ZERO) * speed,
+            jitter,
+        );
         tick.spawn = Some(FlaironBubbleSpawn {
             x: center.x,
             y: center.y,
@@ -525,5 +539,31 @@ mod tests {
             oracle.next_double().to_bits(),
             "exactly 20 draws"
         );
+    }
+
+    /// c1976/c1977 — `Projectile.cs:30674`/`:30693`/`:30717`: `ToRotation` is
+    /// `(float)Math.Atan2(y, x)` (`Utils.cs:1721-1724`) and `Vector2.Normalize`
+    /// is the f32 sum / double sqrt / f32 reciprocal-multiply sequence.
+    #[test]
+    fn c1976_c1977_to_rotation_and_normalize_use_the_double_sqrt_sequence() {
+        let mut rng = UnifiedRandom::new(7);
+        let mut p = head(Vec2::new(100.0, 100.0), Vec2::ZERO);
+        p.ai[0] = 1.0;
+        // Centre (113, 113); owner (413, 713) → v = (300, 600), |v| ≈ 670.8.
+        let tick = flairon_step(&mut p, &owner_at(413.0, 713.0), 0, &mut rng);
+        let want_rot = (600.0f64).atan2(300.0f64) as f32 - 1.57;
+        assert_eq!(p.rot.to_bits(), want_rot.to_bits(), "rotation = ToRotation − 1.57");
+        let w = tick.writes.expect("the live owner writes");
+        // v.X > 0 → direction −1 → iv = v * −1 * −1 = (300, 600).
+        let want_item = (600.0f64).atan2(300.0f64) as f32;
+        assert_eq!(w.item_rotation.to_bits(), want_item.to_bits(), "itemRotation");
+        let inv = 1.0 / ((300.0f32 * 300.0 + 600.0f32 * 600.0) as f64).sqrt() as f32;
+        let want_vel = Vec2::new(300.0f32 * inv, 600.0f32 * inv) * 40.0f32;
+        assert_eq!(
+            (p.vel.x.to_bits(), p.vel.y.to_bits()),
+            (want_vel.x.to_bits(), want_vel.y.to_bits()),
+            "Vector2.Normalize × 40"
+        );
+        assert!((p.vel.length() - 40.0).abs() < 1e-4);
     }
 }

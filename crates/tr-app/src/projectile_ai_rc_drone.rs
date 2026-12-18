@@ -206,7 +206,7 @@ pub(crate) fn ai_remote_control_car(
         }
         // `:38170-38215` — the speed-scaled frame machine.
         let num5 = p.vel.length();
-        let mut num4 = frame_delay(num5);
+        let mut num4 = frame_delay(num5, 999999); // `:38818` wall sentinel
         if flag11 {
             num4 = 1;
         }
@@ -341,7 +341,7 @@ pub(crate) fn ai_remote_control_car(
         }
         // `:38360-38405` — the |X|-speed frame machine.
         let num18 = p.vel.x.abs();
-        let mut num19 = frame_delay(num18);
+        let mut num19 = frame_delay(num18, 99999999); // `:39015` ground sentinel
         if flag11 {
             num19 = 1;
         }
@@ -893,9 +893,10 @@ fn block_type(t: &tr_core::tile::Tile) -> u8 {
 }
 
 /// The 205's speed→frame-delay ladder (`:38170-38207` / `:38360-38397`):
-/// 999999 below 0.02, then 16/12/10/8/6/3/2/1 at the cited thresholds.
-fn frame_delay(speed: f32) -> i32 {
-    let mut d = 999999;
+/// `sentinel` below 0.02 (wall `:38818` 999999, ground `:39015` 99999999),
+/// then 16/12/10/8/6/3/2/1 at the cited thresholds.
+fn frame_delay(speed: f32, sentinel: i32) -> i32 {
+    let mut d = sentinel;
     if speed >= 0.02 {
         d = 16;
     }
@@ -967,7 +968,9 @@ fn walk_down_slope(
     for i in value..=value2 {
         for j in value3..=value3 + 1 {
             let Some(t) = world.tile(i, j) else { continue };
-            if !t.active()
+            // `Collision.cs:1720` — `!nactive()`: `active() && !inActive()`
+            // (`Tile.cs:240-247`); an actuated tile is not slope support.
+            if !(t.active() && !t.inactive())
                 || (!tr_core::tiledata::TILE_SOLID.has(t.kind)
                     && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind))
             {
@@ -1330,5 +1333,39 @@ mod tests {
         assert_eq!(p.time_left, 0, "Kill() zeroes timeLeft (`:70648`)");
         assert_eq!(rng.draws, vec![(0, 3)], "Kill() does not return — Next(3) drawn");
         assert_eq!(p.vel, Vec2::new(-1.5, 0.0), "the 1020 arm: -6 × 0.25");
+    }
+
+    /// c1964 — `Projectile.cs:38818` / `:39015`: the below-0.02 frame-delay
+    /// sentinel is 999999 in the wall-flight arm and 99999999 in the ground
+    /// arm (the ladder above 0.02 is shared).
+    #[test]
+    fn c1964_frame_delay_sentinels_follow_the_csharp_branches() {
+        assert_eq!(frame_delay(0.0, 999999), 999999, "wall `:38818`");
+        assert_eq!(frame_delay(0.0, 99999999), 99999999, "ground `:39015`");
+        assert_eq!(frame_delay(0.019, 99999999), 99999999, "below 0.02");
+        assert_eq!(frame_delay(0.02, 99999999), 16);
+        assert_eq!(frame_delay(0.2, 999999), 12);
+        assert_eq!(frame_delay(9.0, 999999), 1);
+    }
+
+    /// c1965 — `Collision.cs:1720`: `WalkDownSlope` skips `!nactive()` tiles.
+    /// `nactive()` is `active() && !inActive()` (`Tile.cs:240-247`), so an
+    /// actuated slope tile gives no support; a plain active slope does.
+    #[test]
+    fn c1965_walk_down_slope_ignores_actuated_tiles() {
+        let mut w = world();
+        let i = w.index(10, 20);
+        w.tiles[i].kind = 1;
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        w.tiles[i].set_slope(1);
+        let pos = Vec2::new(160.0, 308.0);
+        let vel = Vec2::new(2.0, 0.3);
+        // nactive: the slope-1 tile carries the box down (`vel.y += |vel.x|`).
+        let (_, carried) = walk_down_slope(&w, pos, vel, 12, 12, 0.3);
+        assert_eq!(carried, Vec2::new(2.0, 2.3), "active slope supports");
+        // Actuated (`inActive()` set): `nactive()` is false → skipped.
+        w.tiles[i].flags |= tr_core::tile::FLAG_INACTIVE;
+        let (_, ignored) = walk_down_slope(&w, pos, vel, 12, 12, 0.3);
+        assert_eq!(ignored, Vec2::new(2.0, 0.3), "inactive tile gives no support");
     }
 }
