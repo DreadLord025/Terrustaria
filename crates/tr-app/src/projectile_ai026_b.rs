@@ -40,15 +40,15 @@
 //!
 //! Per tick, in the C#'s evaluation order, the ONLY `Main.rand` draws
 //! for these two types are the >2000 px teleport's 12 dusts
-//! (`:60137-60142`): each `Dust.NewDust(SpeedX: 1f - Main.rand.NextFloat()
-//! * 2f, SpeedY: 1f - Main.rand.NextFloat() * 2f, ...)` evaluates its
-//! named arguments left-to-right — SpeedX's `NextFloat` THEN SpeedY's —
-//! so the teleport consumes exactly **24 `NextFloat` draws** in that
-//! order. The dust VISUALS are unported (no `Main.dust` layer), but the
-//! 24 explicit draws are CONSUMED so the pass's `UpdateProjectiles`
-//! stream stays aligned with the C# (slice A's precedent, ANALYSIS
-//! "AI_026 slice B"). The dusts' INTERNAL rolls (`Dust.cs:114-190`) are
-//! gated on the unported dust-pool occupancy and skip with the layer.
+//! (`:60137-60142`): each `Dust.NewDust(position, width, height, num82,
+//! speedX5, speedY5)` evaluates SpeedX's `NextFloat`, then SpeedY's
+//! `NextFloat`, THEN its six unconditional internals (`Dust.cs:177-180,
+//! 182,197`: `Next(w-4)`, `Next(h-4)`, `Next(-20,21)` twice, `Next(3)`,
+//! `Next(-20,21)`) — 8 draws per dust, **96 per teleport**, replayed through
+//! [`dust_new_dust_draws`]. The dust BODIES are unported (no `Main.dust`
+//! layer threaded into `ai026_b_tick`), and the `NewDust` off-screen cull /
+//! pool-pressure gates (`Dust.cs:102-108`, `:114-152`) are not modelled —
+//! the `Projectile::dust_new_dust_draws` precedent (visible-dust stream).
 //! No head rand fires for these types (the pygmy `Next(2, 10)`
 //! `:58919` is not this slice); the near/far/spin paths draw nothing.
 //!
@@ -165,10 +165,26 @@ fn keep_alive(p: &mut Projectile, player: &mut Player) {
     }
 }
 
+/// `Dust.NewDust`'s six unconditional `Main.rand` internals
+/// (`Dust.cs:177-180,182,197`): two position, two velocity, `frame.Y` and the
+/// scale `Next` draws (width/height clamp to 5 first). The dust body and the
+/// off-screen cull / pool-pressure gates (`Dust.cs:102-108`, `:114-152`) are
+/// the unported layer (the `Projectile::dust_new_dust_draws` precedent).
+fn dust_new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
+    let w = width.max(5);
+    let h = height.max(5);
+    let _ = rng.next_range(0, w - 4); // `:177` position.X
+    let _ = rng.next_range(0, h - 4); // `:178` position.Y
+    let _ = rng.next_range(-20, 21); // `:179` velocity.X
+    let _ = rng.next_range(-20, 21); // `:180` velocity.Y
+    let _ = rng.next_range(0, 3); // `:182` frame.Y
+    let _ = rng.next_range(-20, 21); // `:197` scale
+}
+
 /// The shared 885/889 arm (`Projectile.cs:60092-60253`) — the hover
 /// chase at the `(-30 * direction, -65)` offset (the `dx -= 30 * dir`
 /// at `:60101` puts the head BEHIND the owner), the >2000 px teleport
-/// with its 24 consumed `NextFloat` draws, the ±accel steering with the
+/// with its 96 consumed draws (24 `NextFloat` + 72 `NewDust` internals), the ±accel steering with the
 /// unconditional same-sign double boost, the far spin (frame 6,
 /// `rotation += 0.5` wrapped at 2π) and the near walk (the 40-tick
 /// `frameCounter` cycle, frames 0-5 at every 5th tick, the 885's
@@ -218,14 +234,18 @@ fn boss_head_spin_arm(
         dy *= dist;
     }
     // `:60130-60149` — the teleport: 12 dusts × (SpeedX NextFloat, then
-    // SpeedY NextFloat — the named arguments evaluate left-to-right),
-    // the center snap and the velocity zero. The dust visuals skip with
-    // the unported layer; the 24 explicit draws are CONSUMED (module
+    // SpeedY NextFloat, then the six `Dust.NewDust` internals —
+    // `Dust.cs:177-180,182,197`), the center snap and the velocity zero.
+    // The dust bodies and the `:102-108` cull / `:114-152` pool gates are
+    // the unported layer; the 96 visible-dust draws are CONSUMED (module
     // doc). `netUpdate` (`:60145-60148`) is the single-player no-op.
     if teleport {
+        let width = p.w as i32;
+        let height = p.h as i32;
         for _ in 0..12 {
             let _speed_x = 1.0 - rng.next_float() * 2.0;
             let _speed_y = 1.0 - rng.next_float() * 2.0;
+            dust_new_dust_draws(rng, width, height);
         }
         p.pos = owner.center - Vec2::new(p.w * 0.5, p.h * 0.5);
         p.vel = Vec2::ZERO;
@@ -341,6 +361,30 @@ mod tests {
             self.draws.push("float".into());
             0.5
         }
+    }
+
+    /// The 12-dust teleport stream (`:60137-60142`): per dust two
+    /// `NextFloat` (SpeedX then SpeedY) followed by `Dust.NewDust`'s six
+    /// unconditional internals (`Dust.cs:177-180,182,197`) — 8 draws × 12
+    /// = 96.
+    fn teleport_expected(width: i32, height: i32) -> Vec<String> {
+        let w = width.max(5);
+        let h = height.max(5);
+        let one = [
+            format!("range(0,{})", w - 4),
+            format!("range(0,{})", h - 4),
+            "range(-20,21)".to_string(),
+            "range(-20,21)".to_string(),
+            "range(0,3)".to_string(),
+            "range(-20,21)".to_string(),
+        ];
+        let mut out = Vec::with_capacity(12 * 8);
+        for _ in 0..12 {
+            out.push("float".to_string());
+            out.push("float".to_string());
+            out.extend(one.iter().cloned());
+        }
+        out
     }
 
     fn world() -> World {
@@ -553,20 +597,26 @@ mod tests {
         }
     }
 
-    /// `:60130-60149` — the >2000 px teleport consumes exactly 24
-    /// `NextFloat` draws (12 dusts × SpeedX-then-SpeedY), snaps the
-    /// center to the owner and zeroes the velocity.
+    /// `:60130-60149` — the >2000 px teleport consumes 96 draws: per dust
+    /// (`C# Projectile.cs:61127-61134`) SpeedX `NextFloat`, SpeedY
+    /// `NextFloat`, then `Dust.NewDust`'s six internals (`Dust.cs:177-180,
+    /// 182,197`) — 12 × 8 = 96 — snaps the center to the owner and zeroes
+    /// the velocity.
     #[test]
-    fn the_teleport_consumes_twenty_four_floats_in_order() {
+    fn the_teleport_consumes_ninety_six_draws_in_order() {
         let w = world();
         let mut p = owner(&w);
         let hover = hover_pos(&p, SKELETRON_PET);
         let mut slot = pet(SKELETRON_PET, hover.x + 2500.0, hover.y);
         slot.vel = Vec2::new(5.0, 5.0);
+        let data = proj_data(SKELETRON_PET).expect("row");
         let mut rng = RecordRng::default();
         assert!(ai026_b_tick(&mut slot, &w, Some(&mut p), &mut rng));
-        assert_eq!(rng.draws.len(), 24, "12 dusts × 2 NextFloat");
-        assert!(rng.draws.iter().all(|d| d == "float"), "all NextFloat");
+        assert_eq!(
+            rng.draws,
+            teleport_expected(data.w as i32, data.h as i32),
+            "12 dusts × (2 float + 6 NewDust internals)"
+        );
         let (cx, cy) = p.center();
         // The center snap, then the post-arm integration of the zeroed
         // velocity (the steering adds accel toward the hover offset).

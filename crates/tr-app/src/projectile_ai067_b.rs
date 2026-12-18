@@ -57,7 +57,7 @@ use crate::player::Player;
 use crate::projectile::{
     BOULDER_PET, COMPANION_CUBE, CRIMSON_HEART, DIRTIEST_BLOCK, RAINBOW_BOULDER_PET, Projectile,
     angle_lerp, angle_towards, csign, get_lerp_value, proj_frames, safe_normalize, solid_collision,
-    solid_tile, wrap_angle,
+    wrap_angle,
 };
 
 /// The pets' idle home spot (`Projectile.cs:50317-50337`): the 500 stands
@@ -510,7 +510,11 @@ impl Projectile {
                     self.vel.x = 0.0;
                 }
             }
-            // `:51451-51468` — the wall probe ahead.
+            // `:51451-51468` — the wall probe ahead. `WorldGen.SolidTile`
+            // (`WorldGen.cs:70872-70891`) catches an out-of-range index and
+            // returns false, so the probe reads `worldgen_solid_tile`
+            // (None/OOB -> not solid), not `projectile::solid_tile`'s
+            // missing-as-solid convention.
             let flag22 =
                 vector13.x.abs() >= 64.0 || (vector13.y <= -48.0 && vector13.x.abs() >= 8.0);
             if (num50 != 0) & flag22 {
@@ -518,7 +522,7 @@ impl Projectile {
                 let num54 = self.pos.y as i32 / 16;
                 num53 = num53 + num50 + self.vel.x as i32;
                 for num55 in num54..num54 + self.h as i32 / 16 + 1 {
-                    if solid_tile(world, num53, num55) {
+                    if worldgen_solid_tile(world, num53, num55) {
                         flag19 = true;
                     }
                 }
@@ -568,7 +572,7 @@ impl Projectile {
                         }
                         let num60 = (self.pos.y + self.h) as i32 / 16;
                         let ground = world.tile(num59, num60);
-                        let stands = solid_tile(world, num59, num60)
+                        let stands = worldgen_solid_tile(world, num59, num60)
                             || ground.is_some_and(|t| {
                                 t.half_brick()
                                     || t.slope() > 0
@@ -1242,5 +1246,34 @@ mod s1_d_4b_12_tests {
         cob_whip_spider_kill_draws(&mut census);
         assert_eq!(census.floats, 6, "two draws per dust, three dusts");
         assert!(census.ranges.is_empty());
+    }
+
+    /// c1894 (`Projectile.cs:51462-51468`, `:51504-51515`): the wall probe
+    /// and the stands gate both read `WorldGen.SolidTile(i, j)`
+    /// (`WorldGen.cs:70872-70891`), whose try/catch turns an
+    /// out-of-target-range index into `false` — `worldgen_solid_tile`
+    /// (`tr_core::edit::solid_tile`), not `projectile::solid_tile`'s
+    /// missing-as-solid convention.
+    #[test]
+    fn s1_d_4b_12_the_worldgen_solid_tile_probe_rejects_out_of_world_cells() {
+        use tr_core::tile::{FLAG_ACTIVE, Tile};
+        let mut w = world();
+        let i = w.index(10, 10);
+        w.tiles[i] = Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        assert!(worldgen_solid_tile(&w, 10, 10), "in-world solid tile");
+        assert!(!worldgen_solid_tile(&w, -1, 10), "OOB x < 0 reads false");
+        assert!(
+            !worldgen_solid_tile(&w, w.width as i32, 10),
+            "OOB x >= width reads false"
+        );
+        assert!(!worldgen_solid_tile(&w, 10, -1), "OOB y < 0 reads false");
+        assert!(
+            !worldgen_solid_tile(&w, 10, w.height as i32),
+            "OOB y >= height reads false"
+        );
     }
 }

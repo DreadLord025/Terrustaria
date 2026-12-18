@@ -38,18 +38,20 @@
 //!   steering, before the spin/ease branch;
 //! * teleports (175 `:59182`, 197 `:59314`, flyer group `:59655`, 199
 //!   `:59996`): 12 dusts × (`NextFloat` for SpeedX, then `NextFloat` for
-//!   SpeedY — the named arguments evaluate left-to-right). The dust
-//!   VISUALS are unported (no `Main.dust` layer), but these 24 explicit
-//!   `Main.rand` draws are CONSUMED so the pass's `UpdateProjectiles`
-//!   stream stays aligned with the C# (the task's RNG-order constraint;
-//!   the `ai_flying_minion` dust-skip precedent is deliberately NOT
-//!   followed here — ANALYSIS "AI_026 slice A").
-//! * The wisp's flight dust (`:59864`, `Dust.NewDust(..., 156)` with
-//!   default speeds) draws no explicit `Main.rand` in `AI_026` — its rolls
-//!   are all `Dust.NewDust` internals gated on the unported dust-pool
-//!   occupancy (`Dust.cs:114-152`), so they are skipped with the layer
-//!   (the same precedent as the teleport dusts' INTERNAL rolls
-//!   `Dust.cs:170-190`).
+//!   SpeedY — the named arguments evaluate left-to-right) followed by the
+//!   `Dust.NewDust(position, width, height, type, speedX, speedY)` call,
+//!   whose six unconditional internals (`Dust.cs:177-180,182,197`:
+//!   `Next(w-4)`, `Next(h-4)`, `Next(-20,21)` twice, `Next(3)`,
+//!   `Next(-20,21)`) are replayed by [`dust_new_dust_draws`]. Each dust
+//!   therefore consumes 8 draws (2 floats + 6 ints) — 96 per teleport.
+//!   The dust BODIES are unported (no `Main.dust` layer threaded into
+//!   `ai026_a_tick`), and the `Dust.NewDust` off-screen cull / pool-pressure
+//!   gates (`Dust.cs:102-108`, `:114-152`) are not modelled — the
+//!   `Projectile::dust_new_dust_draws` precedent (visible-dust stream).
+//! * The wisp's flight dust (`:59864`, two `Dust.NewDust(..., 14, 14, 156)`
+//!   with default speeds) likewise draws its six unconditional internals per
+//!   dust — 12 draws per flight tick — through [`dust_new_dust_draws`] (the
+//!   same cull/pool-gate deviation as the teleport dusts).
 //! * No head rand fires for these types (the pygmy `Next(2, 10)`
 //!   `:58919` is slice B).
 //!
@@ -191,7 +193,7 @@ pub(crate) fn ai026_a_tick(
     match p.kind {
         BABY_EATER => eater_arm(p, world, &owner, rng),
         BABY_SKELETRON_HEAD => skeletron_head_arm(p, world, &owner, rng),
-        WISP => wisp_arm(p, &owner),
+        WISP => wisp_arm(p, &owner, rng),
         TIKI_SPIRIT => tiki_arm(p, world, &owner, rng),
         _ => flyer_group_arm(p, world, &owner, rng),
     }
@@ -292,17 +294,37 @@ fn grounded_reset(p: &mut Projectile, world: &World, owner: &OwnerView, dist: f3
     }
 }
 
+/// `Dust.NewDust`'s six unconditional `Main.rand` internals
+/// (`Dust.cs:177-180,182,197`): two position, two velocity, `frame.Y` and the
+/// scale `Next` draws (width/height clamp to 5 first). The dust body and the
+/// off-screen cull / pool-pressure gates (`Dust.cs:102-108`, `:114-152`) are
+/// the unported layer (the `Projectile::dust_new_dust_draws` precedent).
+fn dust_new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
+    let w = width.max(5);
+    let h = height.max(5);
+    let _ = rng.next_range(0, w - 4); // `:177` position.X
+    let _ = rng.next_range(0, h - 4); // `:178` position.Y
+    let _ = rng.next_range(-20, 21); // `:179` velocity.X
+    let _ = rng.next_range(-20, 21); // `:180` velocity.Y
+    let _ = rng.next_range(0, 3); // `:182` frame.Y
+    let _ = rng.next_range(-20, 21); // `:197` scale
+}
+
 /// The >2000-px teleport shared by the 175/197/flyer-group/199 arms
 /// (`:59177-59192`, `:59309-59324`, `:59638-59665`, `:59991-60006`):
-/// 12 dusts whose SpeedX/SpeedY each draw `1 - NextFloat() * 2` — the 24
-/// explicit `Main.rand.NextFloat()` calls are consumed in order (X then
-/// Y per dust, module doc); the dust visuals and their pool-gated
-/// internal rolls are skipped. Then `Center = player.Center`,
-/// `velocity = Zero`; the `netUpdate` write is the single-player no-op.
+/// 12 dusts, each `Dust.NewDust(position, width, height, type,
+/// 1 - NextFloat() * 2, 1 - NextFloat() * 2)` (`:59179-59186`): the two
+/// `NextFloat` draws in order (X then Y) AND the six `NewDust` internals
+/// (visible-dust stream) — 8 draws per dust, 96 per teleport (module doc).
+/// Then `Center = player.Center`, `velocity = Zero`; the `netUpdate` write is
+/// the single-player no-op.
 fn teleport_to_owner(p: &mut Projectile, owner: &OwnerView, rng: &mut dyn DropRng) {
+    let width = p.w as i32;
+    let height = p.h as i32;
     for _ in 0..12 {
         let _speed_x = 1.0 - rng.next_float() * 2.0;
         let _speed_y = 1.0 - rng.next_float() * 2.0;
+        dust_new_dust_draws(rng, width, height);
     }
     p.pos = owner.center - Vec2::new(p.w * 0.5, p.h * 0.5);
     p.vel = Vec2::ZERO;
@@ -781,7 +803,7 @@ fn flyer_group_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &m
 /// (enter at dist > 200, exit at dist < 10 with the owner slow and
 /// grounded-or-flying), flight speed 12 / idle speed 5, the idle snap
 /// and the 0.99 cross-zero damp.
-fn wisp_arm(p: &mut Projectile, owner: &OwnerView) {
+fn wisp_arm(p: &mut Projectile, owner: &OwnerView, rng: &mut dyn DropRng) {
     let mut accel = 0.2f32; // num56
     let mut speed = 5.0f32; // num57
     p.tile_collide = false; // :59786
@@ -844,9 +866,13 @@ fn wisp_arm(p: &mut Projectile, owner: &OwnerView) {
         if p.frame > 9 {
             p.frame = 5;
         }
-        // `:59862-59869` — the two flight dusts (type 156, default
-        // speeds): no explicit `Main.rand` in AI_026, the internal rolls
-        // ride the unported dust pool — skipped (module doc).
+        // `:59862-59869` — the two flight dusts
+        // `Dust.NewDust(new Vector2(position.X + 3, position.Y + 4), 14, 14,
+        // 156)` (default speeds): each spends its six `NewDust` internals
+        // (`Dust.cs:177-180,182,197`) on the visible-dust stream (module doc).
+        for _ in 0..2 {
+            dust_new_dust_draws(rng, 14, 14);
+        }
         return;
     }
     // `:59872-59947` — the idle state.
@@ -1048,6 +1074,36 @@ mod tests {
         }
     }
 
+    /// One `Dust.NewDust`'s six unconditional internals (`Dust.cs:177-180,
+    /// 182,197`): `Next(w-4)`, `Next(h-4)`, `Next(-20,21)` twice,
+    /// `Next(3)`, `Next(-20,21)` (width/height clamp to 5 first).
+    fn new_dust_expected(width: i32, height: i32) -> Vec<String> {
+        let w = width.max(5);
+        let h = height.max(5);
+        vec![
+            format!("range(0,{})", w - 4),
+            format!("range(0,{})", h - 4),
+            "range(-20,21)".to_string(),
+            "range(-20,21)".to_string(),
+            "range(0,3)".to_string(),
+            "range(-20,21)".to_string(),
+        ]
+    }
+
+    /// The 12-dust teleport stream (`:59179-59186` etc.): per dust two
+    /// `NextFloat` (SpeedX then SpeedY) followed by the six `NewDust`
+    /// internals — 8 draws × 12 = 96.
+    fn teleport_expected(width: i32, height: i32) -> Vec<String> {
+        let one = new_dust_expected(width, height);
+        let mut out = Vec::with_capacity(12 * 8);
+        for _ in 0..12 {
+            out.push("float".to_string());
+            out.push("float".to_string());
+            out.extend(one.iter().cloned());
+        }
+        out
+    }
+
     fn world() -> World {
         World::new("t".into(), 64, 64)
     }
@@ -1225,37 +1281,40 @@ mod tests {
         }
     }
 
-    /// The teleport consumes 24 `NextFloat` draws (12 dusts × X then Y,
-    /// `:59182`/`:59314`/`:59655`/`:59996`) and snaps the center onto the
-    /// owner with zero velocity. The 175/197/199 teleport BEFORE their
-    /// steering (`:59177`/`:59309`/`:59991` precede `:59193`/`:59325`/
-    /// `:60007`), so the snapped-zero velocity takes one steering step
-    /// from the PRE-teleport normalized target; the flyer group teleports
+    /// The teleport consumes 96 draws: per dust (`:59179-59186`, C#
+    /// `Projectile.cs:60157-60164`) two `NextFloat` (SpeedX then SpeedY)
+    /// followed by `Dust.NewDust`'s six internals (`Dust.cs:177-180,182,197`)
+    /// — 12 × 8 = 96 (`:59182`/`:59314`/`:59655`/`:59996`) — and snaps the
+    /// center onto the owner with zero velocity. The 175/197/199 teleport
+    /// BEFORE their steering (`:59177`/`:59309`/`:59991` precede `:59193`/
+    /// `:59325`/`:60007`), so the snapped-zero velocity takes one steering
+    /// step from the PRE-teleport normalized target; the flyer group teleports
     /// AFTER its steering (`:59638`), so its velocity stays zero.
     #[test]
-    fn the_teleport_consumes_24_floats_and_snaps() {
+    fn the_teleport_consumes_96_draws_and_snaps() {
         let w = world();
         let mut p = owner(&w);
         for kind in [BABY_EATER, BABY_SKELETRON_HEAD, BABY_HORNET, TIKI_SPIRIT] {
             // 2500 px away — past every arm's 2000 gate.
             let mut pet = pet(kind, 3000.0, 500.0);
+            let data = proj_data(kind).expect("slice-A row");
+            let expected =
+                teleport_expected(data.w as i32, data.h as i32);
             let mut rng = RecordRng::default();
             ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
             // The flyer group draws its Y-then-X jitter BEFORE the
             // teleport; the 197 draws its Next(10) AFTER its steering
-            // (`:59357`); the 175/199 draw only the 24 floats.
+            // (`:59357`); the 175/199 draw only the teleport dusts.
             if kind == BABY_HORNET {
-                assert_eq!(rng.draws.len(), 26, "2 jitter + 24 floats");
-                assert_eq!(rng.draws[0], "range(-10,21)");
-                assert_eq!(rng.draws[1], "range(-10,21)");
-                assert!(rng.draws[2..].iter().all(|d| d == "float"));
+                let mut full = vec!["range(-10,21)".to_string(), "range(-10,21)".to_string()];
+                full.extend(expected);
+                assert_eq!(rng.draws, full, "2 jitter + 96 teleport draws");
             } else if kind == BABY_SKELETRON_HEAD {
-                assert_eq!(rng.draws.len(), 25, "24 floats + Next(10)");
-                assert!(rng.draws[..24].iter().all(|d| d == "float"));
-                assert_eq!(rng.draws[24], "range(0,10)");
+                let mut full = expected;
+                full.push("range(0,10)".to_string());
+                assert_eq!(rng.draws, full, "96 teleport draws + Next(10)");
             } else {
-                assert_eq!(rng.draws.len(), 24, "kind {kind}: 12 dusts × 2 floats");
-                assert!(rng.draws.iter().all(|d| d == "float"), "kind {kind}");
+                assert_eq!(rng.draws, expected, "kind {kind}: 12 dusts × 8 draws");
             }
             let (cx, cy) = p.center();
             let snapped = Vec2::new(cx - pet.w * 0.5, cy - pet.h * 0.5);
@@ -1450,8 +1509,10 @@ mod tests {
     }
 
     /// The wisp's flight latch (`:59872-59875`, `:59826-59837`): idle at
-    /// dist > 200 sets localAI[0] = 1; the next tick flies at speed 12
-    /// with frames clamped into 5-9.
+    /// dist > 200 sets localAI[0] = 1 (no draws); the next tick flies at
+    /// speed 12 with frames clamped into 5-9 and emits the two type-156
+    /// flight dusts, each spending its six `Dust.NewDust` internals
+    /// (`Dust.cs:177-180,182,197`) — 12 draws (`:59862-59869`).
     #[test]
     fn the_wisp_latches_flight_at_200_and_flies_at_12() {
         let w = world();
@@ -1460,11 +1521,17 @@ mod tests {
         let mut rng = RecordRng::default();
         ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
         assert_eq!(pet.local_ai[0], 1.0, "the latch");
+        assert!(rng.draws.is_empty(), "the idle tick draws nothing");
         ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
         assert!(pet.vel.length() <= 12.0 + 1e-3, "speed 12 cap");
         assert!(pet.vel.length() > 11.0, "still far — full speed");
         assert!((5..=9).contains(&pet.frame), "flight frames: {}", pet.frame);
-        assert!(rng.draws.is_empty(), "the wisp draws no explicit rand");
+        let mut expected = new_dust_expected(14, 14);
+        expected.extend(new_dust_expected(14, 14));
+        assert_eq!(
+            rng.draws, expected,
+            "two Dust.NewDust(14,14,156) internals = 12 draws"
+        );
     }
 
     /// The wisp's flight exit (`:59818-59825`): dist < 10 with the owner
