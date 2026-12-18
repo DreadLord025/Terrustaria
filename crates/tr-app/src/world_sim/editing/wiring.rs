@@ -233,14 +233,23 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
             true
         }
         WiringTool::Actuator => {
-            // `WorldGen.PlaceActuator` (`Player.cs:46883-46886`). The branch
-            // itself decrements nothing, but the Actuator IS `consumable`
+            // `WorldGen.PlaceActuator` (`Player.cs:46883-46886`; the item arm
+            // at `:47376`: `sItem.type == 849 && sItem.stack > 0 &&
+            // WorldGen.PlaceActuator(num, num2)`). The branch itself
+            // decrements nothing, but the Actuator IS `consumable`
             // (`Item.cs:11331`) and `ApplyItemTime` (:46885) sets
             // `itemTime == itemTimeMax`, so the generic consumable block
             // (`Player.cs:43280-43325`, same tick, after `ItemCheck_OwnerOnlyCode`)
             // burns one — not ranged/coin, `CanConsumeConsumableItem` true
             // (:5496), no `ForceConsumption` override (:413). The v1 port kept
             // the stack whole; that was WRONG.
+            //
+            // c2783: the `stack > 0` guard precedes `PlaceActuator`: a
+            // degenerate 0-count slot places nothing, plays no feedback and
+            // arms no cadence.
+            if app.inventory[app.selected].count == 0 {
+                return false;
+            }
             if !edit::place_actuator(&mut app.world, tx, ty) {
                 return false;
             }
@@ -572,6 +581,26 @@ mod tests {
         app.world.tiles[j].flags |= FLAG_ACTIVE;
         assert!(use_wiring_tool(&mut app, 11, 19));
         assert_eq!(app.inventory[app.selected].kind, 0, "the slot went to air");
+    }
+
+    /// c2783: `Player.cs:47376` gates the Actuator arm on `sItem.type == 849
+    /// && sItem.stack > 0 && WorldGen.PlaceActuator(num, num2)`: a degenerate
+    /// 0-count slot must place nothing (no actuator bit, no feedback).
+    #[test]
+    fn c2783_a_zero_count_actuator_slot_places_nothing() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = object_world();
+        app.inventory[app.selected] = slot(849, 0);
+        assert!(
+            !use_wiring_tool(&mut app, 10, 19),
+            "a 0-stack Actuator refuses (`:47376` stack > 0)"
+        );
+        let t = app.world.tile(10, 19).unwrap();
+        assert!(
+            t.flags & tr_core::tile::FLAG_ACTUATOR == 0,
+            "no actuator placed from a 0-count slot"
+        );
+        assert_eq!(app.inventory[app.selected].count, 0);
     }
 
     /// W4-c14 - the placement feedback's RNG contract: `PlaceWire`'s Dig-0

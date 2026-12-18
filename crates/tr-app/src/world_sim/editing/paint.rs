@@ -525,8 +525,8 @@ fn scraper_long_moss(app: &mut App, tx: i32, ty: i32, held: ItemSlot) -> bool {
 }
 
 /// The paint-tool USE family — `Player.PlaceThing`'s brush → roller →
-/// scraper order (`Player.cs:39586-39588`), the three `PlaceThing_Paint*`
-/// gates (`:41808-41925`). `starting`/`inside_swing` are the caller's
+/// scraper order (`Player.cs:44027`), the three `PlaceThing_Paint*`
+/// gates (`:42208-42325`). `starting`/`inside_swing` are the caller's
 /// `ItemCheck` start/action windows; the arm owns its swing start (the
 /// brush/roller/scraper are `autoReuse` 15-anim/10-time tools,
 /// `Item.cs:13373-13392`/`:13555-13564`) and its `ApplyItemTime` cadence.
@@ -543,76 +543,120 @@ pub(super) fn use_paint_tool(
     let Some(tool) = paint_tool(held.kind) else {
         return false;
     };
+    if held.count == 0 {
+        return true;
+    }
+    // `Player.PlaceThing` runs every tick from `ItemCheck_OwnerOnlyCode`
+    // (`Player.cs:44027`): the `PlaceThing_Paint*` gates set
+    // `cursorItemIconEnabled = true` right after their reach + cell gates
+    // and BEFORE the `ItemTimeIsZero && itemAnimation > 0 && controlUseItem`
+    // action gate (`:42277`/`:42228`/`:42301`/`:42319`). The icon therefore
+    // arms on hover alone — a held LMB is not required and `mouseInterface`
+    // (which only zeroes `controlUseItem`) does not suppress it.
+    let in_reach = paint_in_reach(app, tx, ty, held);
+    let scrapable = matches!(tool, PaintTool::Scraper)
+        && app.world.in_bounds(tx, ty)
+        && scraper_cell_scrapable(app, tx, ty);
+    let mut moss = false;
+    if in_reach {
+        match tool {
+            PaintTool::Brush => {
+                // `:42317-42319`: the ACTIVE-tile gate, then the icon.
+                if app.world.tile(tx, ty).is_some_and(|t| t.active()) {
+                    if let Some(p) = app.player.as_mut() {
+                        p.cursor_item_icon_enabled = true;
+                    }
+                }
+            }
+            PaintTool::Roller => {
+                // `:42299-42301`: the wall > 0 gate, then the icon.
+                if app.world.tile(tx, ty).is_some_and(|t| t.wall > 0) {
+                    if let Some(p) = app.player.as_mut() {
+                        p.cursor_item_icon_enabled = true;
+                    }
+                }
+            }
+            PaintTool::Scraper => {
+                // `:42214-42217`: the null-tile gate, then TryScraping
+                // (`:42273-42277`: cell gate → icon) and LongMoss
+                // (`:42224-42228`: type 184 → icon).
+                if app.world.in_bounds(tx, ty) {
+                    if scrapable {
+                        if let Some(p) = app.player.as_mut() {
+                            p.cursor_item_icon_enabled = true;
+                        }
+                    }
+                    moss = scraper_long_moss_icon(app, tx, ty);
+                }
+            }
+        }
+    }
     // `Player.PlaceThing` runs under `controlUseItem` = the LEFT mouse button
     // (`Player.cs:41920`/`:41902`/`:41878`/`:41978`; `TriggersSet.cs:837-842`).
     // The port maps `controlUseItem` to `mine_down` (the same mapping the
     // mining/weapon route uses), NOT the right-button `place_down` this arm
-    // used to require.
-    if held.count == 0 || app.mouse_interface_now() || !app.mine_down {
+    // used to require; `mouseInterface` zeroes it. Only the swing/action
+    // gates read it — the icon above is already set.
+    if app.mouse_interface_now() || !app.mine_down {
         return true;
     }
-    // `:41810`/`:41893`/`:41911` — the reach gate answers before anything
-    // else (no icon, no swing out of reach).
-    if !paint_in_reach(app, tx, ty, held) {
+    // `ItemCheck_CheckCanUse_Inner` (`Player.cs:52785-52800`): the brush and
+    // roller refuse the use START when inventory[0..58] holds no
+    // PaintOrCoating item — no swing, no UseSound (the scraper has no such
+    // gate; paint slots air out on their last stack in ApplyPaint /
+    // ApplyCoating, `:42369-42372`/`:42401-42404`, so `find_paint_slot`'s
+    // `count > 0` scan matches the C# type check).
+    if matches!(tool, PaintTool::Brush | PaintTool::Roller) && find_paint_slot(app).is_none() {
         return true;
     }
-    // The use start: the swing arms on the press edge like the generic
-    // place route (`ItemCheck_StartActualUse` → `ApplyItemAnimation`,
-    // `Player.cs:51678-51680`); the action itself fires at
-    // `ItemTimeIsZero && itemAnimation > 0 && controlUseItem`.
+    // The use start: `ItemCheck_StartActualUse` → `ApplyItemAnimation` + the
+    // UseSound (`Player.cs:43194`, `:52381-52422`): the swing arms on the
+    // press edge like the generic place route, BEFORE the reach gate — the
+    // reach check lives only inside `PlaceThing_Paint*` and guards the paint
+    // ACTION, not the swing (`:42311-42324`).
     if starting {
         start_use_timers(app, held);
+    }
+    if !in_reach {
+        return true;
     }
     let action = inside_swing || (starting && app.item_time <= 0.0);
     match tool {
         PaintTool::Brush => {
-            // `PlaceThing_Paintbrush` (`:41909-41925`): the ACTIVE-tile gate,
-            // the icon, then `TryPainting` on tiles.
+            // `PlaceThing_Paintbrush` (`:42309-42325`): the ACTIVE-tile gate,
+            // then `TryPainting` on tiles.
             if !app.world.tile(tx, ty).is_some_and(|t| t.active()) {
                 return true;
-            }
-            if let Some(p) = app.player.as_mut() {
-                p.cursor_item_icon_enabled = true;
             }
             if action {
                 try_painting(app, tx, ty, false);
             }
         }
         PaintTool::Roller => {
-            // `PlaceThing_PaintRoller` (`:41891-41907`): the wall > 0 gate,
-            // the icon, then `TryPainting(paintingAWall: true)`.
+            // `PlaceThing_PaintRoller` (`:42291-42307`): the wall > 0 gate,
+            // then `TryPainting(paintingAWall: true)`.
             if !app.world.tile(tx, ty).is_some_and(|t| t.wall > 0) {
                 return true;
-            }
-            if let Some(p) = app.player.as_mut() {
-                p.cursor_item_icon_enabled = true;
             }
             if action {
                 try_painting(app, tx, ty, true);
             }
         }
         PaintTool::Scraper => {
-            // `PlaceThing_PaintScraper` (`:41808-41820`): the null-tile gate,
+            // `PlaceThing_PaintScraper` (`:42208-42220`): the null-tile gate,
             // then TryScraping FIRST and LongMoss — both called
             // unconditionally inside the reach gate, each owning its own
-            // cell gate + icon (which arm every tick, `:41828`/`:41877`
+            // cell gate + icon (which arm every tick, `:42228`/`:42277`
             // precede the `ItemTimeIsZero` gates) and its own action gate.
             if !app.world.in_bounds(tx, ty) {
                 return true;
             }
-            let scrapable = scraper_cell_scrapable(app, tx, ty);
-            if scrapable {
-                if let Some(p) = app.player.as_mut() {
-                    p.cursor_item_icon_enabled = true;
-                }
-            }
-            let moss = scraper_long_moss_icon(app, tx, ty);
             if action {
                 if scrapable {
                     scraper_try_scraping(app, tx, ty, held);
                 }
                 // The moss arm re-reads the action gate AFTER the scrape
-                // (`:41829`): a scrape that landed re-armed `item_time`, so
+                // (`:42229`): a scrape that landed re-armed `item_time`, so
                 // the moss harvest waits for the next action tick.
                 if moss && ticks_of(app.item_time) <= 0 && app.swing > 0.0 {
                     scraper_long_moss(app, tx, ty, held);
@@ -1005,6 +1049,101 @@ mod tests {
                 .clone(),
             want,
             "the arm draw must run even on the sentinel path"
+        );
+    }
+
+    /// c2779: the paint-tool cursor icon arms from `PlaceThing_Paint*` on
+    /// hover alone (`Player.cs:42317-42320` / `:42299-42302` /
+    /// `:42273-42278` / `:42224-42229`): the icon write precedes
+    /// `ItemTimeIsZero && itemAnimation > 0 && controlUseItem`, and
+    /// `PlaceThing` runs every tick from `ItemCheck_OwnerOnlyCode`
+    /// (`:44027`). Neither a released LMB nor `mouseInterface` (which only
+    /// zeroes `controlUseItem`) hides it.
+    #[test]
+    fn c2779_paint_icon_arms_on_hover_without_use_and_under_mouse_interface() {
+        // No LMB held: the icon still arms, no swing, no paint.
+        let mut app = paint_app(1071);
+        app.equip.ammo[0] = slot(1073, 1);
+        app.player.as_mut().unwrap().cursor_item_icon_enabled = false;
+        app.mine_down = false;
+        assert!(use_paint_tool(&mut app, 10, 20, true, false));
+        assert!(
+            app.player.as_ref().unwrap().cursor_item_icon_enabled,
+            "the icon arms on hover without LMB (`:42319`)"
+        );
+        assert_eq!(app.world.tile(10, 20).unwrap().paint(), 0, "no paint without LMB");
+        assert_eq!(ticks_of(app.swing), 0, "no swing without LMB");
+        assert_eq!(app.equip.ammo[0].count, 1, "no paint consumed");
+
+        // `mouseInterface` true: `controlUseItem` is zeroed, the icon is not.
+        let mut app = paint_app(1071);
+        app.equip.ammo[0] = slot(1073, 1);
+        app.player.as_mut().unwrap().cursor_item_icon_enabled = false;
+        app.chat_mouse_interface = true;
+        assert!(use_paint_tool(&mut app, 10, 20, true, false));
+        assert!(
+            app.player.as_ref().unwrap().cursor_item_icon_enabled,
+            "the icon is not suppressed by mouseInterface (`:42319`)"
+        );
+        assert_eq!(app.world.tile(10, 20).unwrap().paint(), 0, "no paint under mouseInterface");
+        assert_eq!(ticks_of(app.swing), 0, "no swing under mouseInterface");
+    }
+
+    /// c2779: `ItemCheck_CheckCanUse_Inner` (`Player.cs:52785-52800`): the
+    /// brush (1071/1543) and roller (1072/1544) refuse the use START when
+    /// inventory[0..58] holds no `PaintOrCoating` item — no swing, no
+    /// UseSound; the hover icon still arms (`:42319`).
+    #[test]
+    fn c2779_brush_and_roller_refuse_the_use_start_without_paint() {
+        for tool in [1071u16, 1072, 1543, 1544] {
+            let mut app = paint_app(tool);
+            if matches!(tool, 1072 | 1544) {
+                let i = app.world.index(10, 20);
+                app.world.tiles[i].wall = 1;
+            }
+            app.player.as_mut().unwrap().cursor_item_icon_enabled = false;
+            assert!(use_paint_tool(&mut app, 10, 20, true, false));
+            assert_eq!(
+                ticks_of(app.swing),
+                0,
+                "tool {tool}: no swing without paint (`:52785-52800`)"
+            );
+            assert_eq!(app.item_time, 0.0, "tool {tool}: no cadence without paint");
+            assert!(
+                app.player.as_ref().unwrap().cursor_item_icon_enabled,
+                "tool {tool}: the hover icon still arms"
+            );
+            // With a paint item stocked the start swings (`StartActualUse`).
+            app.equip.ammo[0] = slot(1073, 1);
+            assert!(use_paint_tool(&mut app, 10, 20, true, false));
+            assert!(
+                ticks_of(app.swing) > 0,
+                "tool {tool}: paint present starts the swing"
+            );
+        }
+    }
+
+    /// c2779: the reach gate lives only in `PlaceThing_Paint*` and guards
+    /// the paint action (`Player.cs:42311-42324`); the use start
+    /// (`:43143` → `ItemCheck_StartActualUse` `:43194`/`:52381-52422`) has
+    /// no reach term, so an out-of-reach click still swings (and plays the
+    /// UseSound) without painting.
+    #[test]
+    fn c2779_out_of_reach_paint_click_still_starts_the_swing() {
+        let mut app = paint_app(1071);
+        app.player.as_mut().unwrap().x = 19.0 * TILE_PX;
+        app.player.as_mut().unwrap().cursor_item_icon_enabled = false;
+        app.equip.ammo[0] = slot(1073, 1);
+        assert!(use_paint_tool(&mut app, 10, 20, true, false));
+        assert_eq!(app.world.tile(10, 20).unwrap().paint(), 0, "out of reach: no paint");
+        assert!(
+            ticks_of(app.swing) > 0,
+            "out of reach: the use start still swings (`:43194`)"
+        );
+        assert_eq!(app.equip.ammo[0].count, 1, "out of reach: no paint consumed");
+        assert!(
+            !app.player.as_ref().unwrap().cursor_item_icon_enabled,
+            "out of reach: no icon (reach precedes the icon, `:42311`)"
         );
     }
 }
