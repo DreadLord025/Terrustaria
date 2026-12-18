@@ -532,6 +532,11 @@ pub(crate) struct NpcAssets {
     pub(crate) prime: Option<BgTex>,
     pub(crate) retinazer: Option<BgTex>,
     pub(crate) spazmatism: Option<BgTex>,
+    /// F462 c2123 (a16-084) — `TextureAssets.EyeLaser` (`Images/EyeLaser`,
+    /// `AssetInitializer.cs`): the Retinazer's additive eye-laser glow
+    /// (`Main.cs:26159-26161`). The `assets.rs` `STATIC_SHEET_NAMES` row is
+    /// still pending, so it rides `npc_tex_if_packed` (the F459 precedent).
+    pub(crate) eye_laser: Option<BgTex>,
     pub(crate) plantera: Option<BgTex>,
     pub(crate) brain: Option<BgTex>,
     pub(crate) creeper: Option<BgTex>,
@@ -1292,6 +1297,7 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         prime: npc_tex(atlas, "NPC_127"),
         retinazer: npc_tex(atlas, "NPC_125"),
         spazmatism: npc_tex(atlas, "NPC_126"),
+        eye_laser: npc_tex_if_packed(atlas, "EyeLaser"),
         plantera: npc_tex(atlas, "NPC_262"),
         brain: npc_tex(atlas, "NPC_266"),
         creeper: npc_tex(atlas, "NPC_267"),
@@ -6939,6 +6945,59 @@ fn npc_get_alpha_f461(kind: NpcKind, c: [f32; 3], fade: f32) -> [f32; 4] {
     }
 }
 
+/// F462 c2118 (a16-017) — `Main.cs:24204` (`type == 657`, the Queen Slime)
+/// draws the body with `spriteEffects ^ SpriteEffects.FlipHorizontally` on
+/// top of the generic `spriteDirection == 1` flip (`Main.cs:23566-23570`):
+/// the XOR cancels the base flip, so the body flips when `spriteDirection != 1`.
+fn queen_slime_body_flip(flip_dir: i32) -> bool {
+    flip_dir <= 0
+}
+
+/// F462 c2120 (a16-076) — `Main.cs:24696` (`case 493/507/422/517` glow
+/// ghosts): `new Color(64, 64, 64, 0) * rCurrentNPC.Opacity` — the alpha-0
+/// tint is the additive path in the premultiplied sprite shader
+/// (`sprite.wgsl:345-352,368`).
+fn pillar_ghost_tint(fade: f32) -> [f32; 4] {
+    let g = 64.0 / 255.0 * fade;
+    [g, g, g, 0.0]
+}
+
+/// F462 c2122 (a16-077) — `Main.cs:26217`/`:26222`: the Prime head's
+/// `Bone_Eyes` and the laser limb's `Bone_Laser` draw with
+/// `new Color(200, 200, 200, 0)` (additive mask).
+const PRIME_GLOW_TINT: [f32; 4] = [
+    200.0 / 255.0,
+    200.0 / 255.0,
+    200.0 / 255.0,
+    0.0,
+];
+
+/// F462 c2123 (a16-084) — `Main.cs:26161`: the Retinazer's `EyeLaser` glow
+/// draws with `new Color(255, 255, 255, 0)` (no alpha fade — additive).
+const EYE_LASER_GLOW_TINT: [f32; 4] = [1.0, 1.0, 1.0, 0.0];
+
+/// F462 c2124 (a16-075) — `Main.cs:26157`: the Destroyer segments' and the
+/// Probe's glow strips draw with `new Color(255, 255, 255, 0) *
+/// (1f - rCurrentNPC.alpha / 255f)` (alpha 0 = additive).
+fn destroyer_glow_tint(fade: f32) -> [f32; 4] {
+    [fade, fade, fade, 0.0]
+}
+
+/// F462 c2124 (a16-111) — `Main.cs:23088-23090`: the Pumpking's cloak anchors
+/// at `rCurrentNPC.Center + (0, 80)` and is lit by `Lighting.GetColor` at
+/// that point's tile (`(int)x / 16`, `(int)(y / 16f)`).
+fn pumpking_cloak_anchor(n: &Npc) -> ([f32; 2], (i32, i32)) {
+    let (cx, cy) = n.center();
+    let anchor = [cx, cy + 80.0];
+    (
+        anchor,
+        [
+            (anchor[0] / TILE_PX) as i32,
+            (anchor[1] / TILE_PX) as i32,
+        ],
+    )
+}
+
 // The frame arms of the `match n.kind` below must stay a single dispatch: an
 // appended arm never reaches the GPU when an earlier arm already covers the
 // kind, and the compiler only warns (`unreachable_patterns`). Several M4-NPC
@@ -10008,7 +10067,14 @@ pub(crate) fn draw_npcs(
         let uv = if n.kind == NpcKind::Deerclops {
             flip_uv(deerclops_frame_uv(tex, n.frame()), flip_dir < 0)
         } else if n.kind == NpcKind::QueenSlimeBoss {
-            flip_uv(queen_slime_frame_uv(tex, n.frame()), flip_dir > 0)
+            // F462 c2118 (a16-017) — `Main.cs:24204`'s
+            // `spriteEffects ^ SpriteEffects.FlipHorizontally` cancels the
+            // generic `:23566-23570` flip, so the body flips whenever
+            // `spriteDirection != 1` (the Betsy/Ogre XOR shape).
+            flip_uv(
+                queen_slime_frame_uv(tex, n.frame()),
+                queen_slime_body_flip(flip_dir),
+            )
         } else if n.kind == NpcKind::PalworldFoxsparksDistressed {
             flip_uv(foxparks_frame_uv(tex, n.frame()), flip_dir > 0)
         } else if n.kind == NpcKind::MoonLordHead {
@@ -10409,6 +10475,33 @@ pub(crate) fn draw_npcs(
             );
             quads += 1;
         }
+        // F462 c2124 (a16-111) — `Main.cs:23085-23091` draws the Pumpking's
+        // five-row cloak strip AHEAD of the body quad: anchor
+        // `Center + (0, 80)`, source row `(int)localAI[1]`, origin
+        // `(W/2, H/10)` (the strip row's centre), rotation 0, scale 1, and
+        // the colour `Lighting.GetColor` sampled at the ANCHOR tile (not the
+        // body's light/GetAlpha chain).
+        if n.kind == NpcKind::Pumpking {
+            if let Some(cloak) = assets.pumpking_cloak.as_ref() {
+                let rows = 5u32;
+                let row = (n.local_ai[1].max(0.0) as u32).min(rows - 1);
+                let (anchor, (atx, aty)) = pumpking_cloak_anchor(n);
+                let ac = style.shade(light.get(atx, aty), atx, aty, anim_time);
+                push_centered(
+                    r,
+                    anchor,
+                    [cloak.w, cloak.h / 5.0],
+                    [cloak.w * 0.5, cloak.h / 10.0],
+                    strip_row_uv(cloak, rows, row),
+                    [ac[0], ac[1], ac[2], 1.0],
+                    0.0,
+                    camera,
+                    zoom,
+                    screen,
+                );
+                quads += 1;
+            }
+        }
         if n.rotation != 0.0 {
             // `Main.cs:25512` passes `origin = halfSize` (the sheet frame
             // centre, overridden per kind by `Main.cs:23048-23090`) and
@@ -10554,13 +10647,14 @@ pub(crate) fn draw_npcs(
                 }
             }
         }
-        // The Lunar pillars' glow ghosts (`Main.cs:24177-24233`): each
-        // tower's dedicated arm draws FOUR masked copies of its own sheet
-        // at `velocity.RotatedBy(i·π/2) · offset` (the offset 4 +
+        // The Lunar pillars' glow ghosts (`Main.cs:24692-24727`, the
+        // `case 493/507/422/517` glow copies of the `case 422/493/507/517`
+        // tower arm): each tower's arm draws FOUR masked copies of its own
+        // sheet at `velocity.RotatedBy(i·π/2) · offset` (the offset 4 +
         // |light − 0.5|·4, the Solar's 2 + ·9 with the extra +X 2), tinted
-        // by the vanilla's (64,64,64,0)·Opacity mask — the port's
-        // premultiplied pipeline renders them with the glow sheets' own
-        // alpha instead (the mask tint draws nothing there).
+        // `new Color(64, 64, 64, 0) * Opacity` (alpha 0 = the additive
+        // path), rotated with the body's `rotation`/`halfSize`/`scale` and
+        // flipped by `spriteEffects` (F462 c2120 / a16-076).
         if matches!(
             n.kind,
             NpcKind::StardustTower
@@ -10575,7 +10669,9 @@ pub(crate) fn draw_npcs(
                 _ => assets.glow_vortex.as_ref(),
             };
             if let Some(gtex) = gtex {
-                let guv = npc_frame_uv(gtex, frame_h, n.frame());
+                let guv = flip_uv(npc_frame_uv(gtex, frame_h, n.frame()), flip_dir > 0);
+                let gtint = pillar_ghost_tint(fade);
+                let origin = npc_rotation_origin(n, frame_h, size);
                 // The C# derives the offset from `npcColor`:
                 // `4 + |light − 0.5| · 4` (the Solar's `2 + ·9`).
                 let light_len =
@@ -10595,44 +10691,71 @@ pub(crate) fn draw_npcs(
                             + if n.kind == NpcKind::SolarTower { 2.0 } else { 0.0 },
                         pos[1] + (n.vx * sx + n.vy * sy) * base_off,
                     ];
-                    r.push_sprite(snap_to_screen(ghost, camera, zoom, screen), size, guv, [
-                        1.0, 1.0, 1.0, 1.0
-                    ]);
+                    if n.rotation != 0.0 {
+                        let pivot = snap_to_screen(
+                            [ghost[0] + origin[0], ghost[1] + origin[1]],
+                            camera,
+                            zoom,
+                            screen,
+                        );
+                        let (s, co) = n.rotation.sin_cos();
+                        let top_left = [
+                            pivot[0] - (origin[0] * co - origin[1] * s),
+                            pivot[1] - (origin[0] * s + origin[1] * co),
+                        ];
+                        r.push_sprite_rot(top_left, size, guv, gtint, n.rotation);
+                    } else {
+                        r.push_sprite(
+                            snap_to_screen(ghost, camera, zoom, screen),
+                            size,
+                            guv,
+                            gtint,
+                        );
+                    }
                     quads += 1;
                 }
             }
         }
-        // The Prime family's glow masks (`Main.cs:25585-25642`): the head's
-        // `Bone_Eyes` and the laser limb's `Bone_Laser` ride the body's
-        // OWN frame/rotation/anchor, so the same transform draws them a
-        // second time off the overlay sheets (the Mech-Queen's chain block
-        // and the trail after-images stay the documented deviations).
+        // The Prime family's glow masks (`Main.cs:26217`/`:26222`): the
+        // head's `Bone_Eyes` and the laser limb's `Bone_Laser` draw with
+        // `new Color(200, 200, 200, 0)` (the additive path; F462 c2122 /
+        // a16-077), plus the Retinazer's `EyeLaser` glow (`Main.cs:26161`,
+        // `new Color(255, 255, 255, 0)`; F462 c2123 / a16-084). They ride
+        // the body's own frame/rotation/anchor/flip (F462 c2121 / a16-033);
+        // the Mech-Queen's chain block and the trail after-images stay the
+        // documented deviations.
         let glow = match n.kind {
-            NpcKind::SkeletronPrime => assets.prime_eyes.as_ref(),
-            NpcKind::PrimeLaser => assets.bone_laser.as_ref(),
+            NpcKind::SkeletronPrime => assets.prime_eyes.as_ref().map(|t| (t, PRIME_GLOW_TINT)),
+            NpcKind::PrimeLaser => assets.bone_laser.as_ref().map(|t| (t, PRIME_GLOW_TINT)),
+            NpcKind::Retinazer => assets.eye_laser.as_ref().map(|t| (t, EYE_LASER_GLOW_TINT)),
             _ => None,
         };
-        if let Some(gtex) = glow {
-            let guv = npc_frame_uv(gtex, frame_h, n.frame());
+        if let Some((gtex, gtint)) = glow {
+            let guv = flip_uv(npc_frame_uv(gtex, frame_h, n.frame()), flip_dir > 0);
             if n.rotation != 0.0 {
-                let center = snap_to_screen(
+                let origin = if n.kind.is_martian() {
+                    [size[0] * 0.5, size[1] * 0.5]
+                } else {
+                    npc_rotation_origin(n, frame_h, size)
+                };
+                let pivot = snap_to_screen(
                     if n.kind.is_martian() {
                         [n.x + w * 0.5, n.y + h * 0.5]
                     } else {
-                        [pos[0] + size[0] * 0.5, pos[1] + size[1] * 0.5]
+                        [pos[0] + origin[0], pos[1] + origin[1]]
                     },
                     camera,
                     zoom,
                     screen,
                 );
-                let (hw, hh) = (size[0] * 0.5, size[1] * 0.5);
                 let (s, co) = n.rotation.sin_cos();
-                let top_left = [center[0] - hw * co + hh * s, center[1] - hw * s - hh * co];
-                r.push_sprite_rot(top_left, size, guv, [1.0, 1.0, 1.0, 1.0], n.rotation);
+                let top_left = [
+                    pivot[0] - (origin[0] * co - origin[1] * s),
+                    pivot[1] - (origin[0] * s + origin[1] * co),
+                ];
+                r.push_sprite_rot(top_left, size, guv, gtint, n.rotation);
             } else {
-                r.push_sprite(snap_to_screen(pos, camera, zoom, screen), size, guv, [
-                    1.0, 1.0, 1.0, 1.0
-                ]);
+                r.push_sprite(snap_to_screen(pos, camera, zoom, screen), size, guv, gtint);
             }
             quads += 1;
         }
@@ -10660,37 +10783,16 @@ pub(crate) fn draw_npcs(
                 if gate {
                     let guv = npc_frame_uv(gtex, frame_h, n.frame());
                     let guv = flip_uv(guv, flip_dir > 0);
-                    let g = fade;
+                    // F462 c2124 (a16-075) — `Main.cs:26157`: Color(255,255,255,0)
+                    // * (1 - alpha/255) is the additive path (alpha 0).
                     r.push_sprite(
                         snap_to_screen(pos, camera, zoom, screen),
                         size,
                         guv,
-                        [g, g, g, g],
+                        destroyer_glow_tint(fade),
                     );
                     quads += 1;
                 }
-            }
-        }
-        // `Main.cs:23085-23091` — the Pumpking's five-row cloak strip at
-        // `Center + (0, 80)`, origin `(W/2, H/10)`, row `(int)localAI[1]`.
-        if n.kind == NpcKind::Pumpking {
-            if let Some(cloak) = assets.pumpking_cloak.as_ref() {
-                let rows = 5u32;
-                let row = (n.local_ai[1].max(0.0) as u32).min(rows - 1);
-                let (ccx, ccy) = (cx, cy + 80.0);
-                push_centered(
-                    r,
-                    [ccx, ccy],
-                    [cloak.w, cloak.h / 5.0],
-                    [cloak.w * 0.5, cloak.h / 10.0],
-                    strip_row_uv(cloak, rows, row),
-                    tint,
-                    0.0,
-                    camera,
-                    zoom,
-                    screen,
-                );
-                quads += 1;
             }
         }
         // `Main.cs:26254-26262` — the Pumpking's white face overlay on the
@@ -13779,5 +13881,117 @@ mod f461_tests {
                 "row {row} draws the shoulder under the arm"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod f462_tests {
+    use super::*;
+
+    fn bare(kind: NpcKind) -> Npc {
+        Npc::new(kind, 100.0, 100.0, 1, 0.0)
+    }
+
+    fn sheet(w: f32, h: f32) -> BgTex {
+        BgTex {
+            uv: [0.0, 0.0, 1.0, 1.0],
+            w,
+            h,
+        }
+    }
+
+    /// c2118 (a16-017) — `Main.cs:24204` (`type == 657`) draws the body with
+    /// `spriteEffects ^ SpriteEffects.FlipHorizontally` over the generic
+    /// `spriteDirection == 1` flip (`Main.cs:23566-23570`), so the body flips
+    /// when `spriteDirection != 1`.
+    #[test]
+    fn f462_queen_slime_body_flip_is_inverted() {
+        assert!(
+            !queen_slime_body_flip(1),
+            "spriteDirection 1: Flip ^ Flip = None"
+        );
+        assert!(queen_slime_body_flip(-1), "spriteDirection -1 flips");
+        assert!(queen_slime_body_flip(0), "spriteDirection 0 flips");
+        let t = sheet(360.0, 1952.0);
+        let n = bare(NpcKind::QueenSlimeBoss);
+        let base = queen_slime_frame_uv(&t, n.frame());
+        let flipped = flip_uv(base, queen_slime_body_flip(-1));
+        let straight = flip_uv(base, queen_slime_body_flip(1));
+        assert_eq!(flipped, [base[2], base[1], base[0], base[3]]);
+        assert_eq!(straight, base);
+    }
+
+    /// c2120 (a16-076) — `Main.cs:24696`: the pillar glow ghosts draw with
+    /// `new Color(64, 64, 64, 0) * rCurrentNPC.Opacity` (alpha 0 = the
+    /// additive shader path), at the body's rotation/halfSize pivot.
+    #[test]
+    fn f462_pillar_ghost_tint_is_additive_64_grey() {
+        let t = pillar_ghost_tint(1.0);
+        for i in 0..3 {
+            assert!((t[i] - 64.0 / 255.0).abs() < 1e-6, "rgb {i} {}", t[i]);
+        }
+        assert_eq!(t[3], 0.0, "alpha 0 = additive path");
+        let half = pillar_ghost_tint(0.5);
+        assert!((half[0] - 32.0 / 255.0).abs() < 1e-6, "Opacity scale");
+        assert_eq!(half[3], 0.0);
+        let n = bare(NpcKind::SolarTower);
+        assert_eq!(npc_rotation_origin(&n, 364.0, [174.0, 364.0]), [87.0, 182.0]);
+    }
+
+    /// c2121/c2122 (a16-033/a16-077) — `Main.cs:26217`/`:26222` draw the
+    /// Prime `Bone_Eyes`/`Bone_Laser` glow with `new Color(200, 200, 200, 0)`
+    /// and the body `spriteEffects` flip; `Main.cs:26161` draws the
+    /// Retinazer's `EyeLaser` with `new Color(255, 255, 255, 0)`; c2124
+    /// `Main.cs:26157` draws the Destroyer/Probe glow with
+    /// `new Color(255, 255, 255, 0) * (1 - alpha/255)`.
+    #[test]
+    fn f462_glow_tints_are_additive() {
+        assert_eq!(PRIME_GLOW_TINT[3], 0.0, "alpha 0 = additive");
+        for i in 0..3 {
+            assert!((PRIME_GLOW_TINT[i] - 200.0 / 255.0).abs() < 1e-6);
+        }
+        assert_eq!(EYE_LASER_GLOW_TINT, [1.0, 1.0, 1.0, 0.0]);
+        let fade = 1.0 - 51.0 / 255.0;
+        let d = destroyer_glow_tint(fade);
+        for i in 0..3 {
+            assert!((d[i] - fade).abs() < 1e-6);
+        }
+        assert_eq!(d[3], 0.0);
+        // The glow UV follows the body's `sprite_dir == 1` flip.
+        let t = sheet(140.0, 940.0);
+        let base = npc_frame_uv(&t, 940.0 / 6.0, 0);
+        let flip_dir = 1i32;
+        assert_eq!(
+            flip_uv(base, flip_dir > 0),
+            [base[2], base[1], base[0], base[3]]
+        );
+        let flip_dir = -1i32;
+        assert_eq!(flip_uv(base, flip_dir > 0), base);
+    }
+
+    /// c2124 (a16-111) — `Main.cs:23088-23090`: the Pumpking cloak anchors
+    /// at `Center + (0, 80)` and samples `Lighting.GetColor` at that tile.
+    #[test]
+    fn f462_pumpking_cloak_anchors_below_the_centre() {
+        let n = bare(NpcKind::Pumpking);
+        let (w, h) = n.size();
+        let (cx, cy) = n.center();
+        let (anchor, (tx, ty)) = pumpking_cloak_anchor(&n);
+        assert_eq!(anchor, [cx, cy + 80.0]);
+        assert_eq!(
+            (tx, ty),
+            ((cx / TILE_PX) as i32, ((cy + 80.0) / TILE_PX) as i32)
+        );
+        assert!((anchor[0] - (n.x + w * 0.5)).abs() < 1e-4);
+        assert!((anchor[1] - (n.y + h * 0.5 + 80.0)).abs() < 1e-4);
+    }
+
+    /// c2123 (a16-084) — the Retinazer's `EyeLaser` sheet is not in
+    /// `assets.rs`'s `STATIC_SHEET_NAMES` yet, so `npc_tex_if_packed` keeps
+    /// the NPC pass's debug assert quiet until the packing row lands.
+    #[test]
+    fn f462_eye_laser_field_defaults_to_none_until_packed() {
+        let a = NpcAssets::default();
+        assert!(a.eye_laser.is_none());
     }
 }
