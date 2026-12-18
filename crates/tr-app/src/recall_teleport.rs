@@ -5,66 +5,66 @@
 //! ## What this ports (the C# arms, in `ItemCheck_OwnerOnlyCode` order)
 //!
 //! * **The mirror family** — Magic Mirror 50, Cell Phone 3124, Ice Mirror
-//!   3199, Shellphone 5358 (`Player.cs:42976-42999`, the shared
+//!   3199, Shellphone 5358 (`Player.cs:43386-43409`, the shared
 //!   `item.type == 50 || 3124 || 3199 || 5358` block). Every tick the swing
 //!   runs it rolls `Main.rand.Next(2)`; on 0 it spawns one type-15 dust
-//!   (`:42978-42981`). At `ItemTimeIsZero` it `ApplyItemTime`s (`:42982-42985`);
+//!   (`:43388-43391`). At `ItemTimeIsZero` it `ApplyItemTime`s (`:43392-43395`);
 //!   at `itemTime == item.useTime / 2` it fires the recall: 70 dust at the OLD
-//!   position (`:42988-42991`), `RemoveAllGrapplingHooks` (`:42992`),
-//!   `Spawn(RecallFromItem)` (`:42993`), then 70 dust at the NEW position
-//!   (`:42994-42997`). **No stack consume, no immune save/restore** — the
+//!   position (`:43398-43401`), `RemoveAllGrapplingHooks` (`:43402`),
+//!   `Spawn(RecallFromItem)` (`:43403`), then 70 dust at the NEW position
+//!   (`:43404-43407`). **No stack consume, no immune save/restore** — the
 //!   mirror keeps the 60-tick spawn immunity `Spawn` grants. Its `UseSound`
 //!   (Item6) plays once at the use START (`ItemCheck_StartActualUse`,
-//!   `:51696`), never at the teleport.
-//! * **Recall Potion 2350** (`Player.cs:43107-43140`). At `ItemTimeIsZero`:
-//!   `ApplyItemTime` + `SoundID.Item3` + 10 Cyan dust (`:43109-43117`). At the
+//!   `:52381`; `UseSound` `:52406-52421`), never at the teleport.
+//! * **Recall Potion 2350** (`Player.cs:43517-43550`). At `ItemTimeIsZero`:
+//!   `ApplyItemTime` + `SoundID.Item3` + 10 Cyan dust (`:43519-43527`). At the
 //!   HARDCODED `itemTime == 20` (not `useTime / 2`): the held `UseSound`
-//!   (Item6) + 70 Cyan dust at the OLD position (`:43120-43124`),
-//!   `RemoveAllGrapplingHooks` (`:43125`), the immune/immuneTime SAVE
-//!   (`:43126-43127`), `Spawn(RecallFromItem)` (`:43128`), the RESTORE
-//!   (`:43129-43130`), 70 Cyan dust at the NEW position (`:43131-43134`), then
-//!   `item.stack--` (`:43135-43138`). The save/restore means the recall grants
+//!   (Item6) + 70 Cyan dust at the OLD position (`:43530-43534`),
+//!   `RemoveAllGrapplingHooks` (`:43535`), the immune/immuneTime SAVE
+//!   (`:43536-43537`), `Spawn(RecallFromItem)` (`:43538`), the RESTORE
+//!   (`:43539-43540`), 70 Cyan dust at the NEW position (`:43541-43544`), then
+//!   `item.stack--` (`:43545-43548`). The save/restore means the recall grants
 //!   NO net i-frames — the mirror/recall difference the witnesses pin.
-//! * **Potion of Return 4870** (`Player.cs:43141-43172`). The recall twin: same
+//! * **Potion of Return 4870** (`Player.cs:43551-43584`). The recall twin: same
 //!   Item3 + 10 dust start, same `itemTime == 20` teleport with 70+70 Cyan
 //!   dust and `stack--`, but the spawn leg is
-//!   `DoPotionOfReturnTeleportationAndSetTheComebackPoint` (`:37498-37510`),
+//!   `DoPotionOfReturnTeleportationAndSetTheComebackPoint` (`:37845-37857`),
 //!   which records the use position + the post-spawn home position and also
 //!   saves/restores immune.
 //!
 //! All three call `Spawn(RecallFromItem)` — NOT `Player.Teleport` — so there
 //! is no `Main.TeleportEffect` dust/sound for them; the arm's own bursts and
 //! `UseSound` are the whole visual/audio. (`Spawn`'s camera transition is the
-//! `Main.StartCameraTransitionForPlayerTeleport` lerp, `:37676`.)
+//! `Main.StartCameraTransitionForPlayerTeleport` lerp, `:38024`.)
 //!
 //! ## The spawn-point machinery (`Player.Spawn`, RecallFromItem subset)
 //!
 //! `spawn_recall` ports the `PlayerSpawnContext.RecallFromItem` path of
-//! `Player.Spawn` (`Player.cs:37534-37710`): the bed re-validation
-//! (`FindSpawn` + `CheckSpawn`, `:37570-37575`), the vanity stop (`:37556`),
-//! the lava-budget refill (`:37589`), the dead-flag/immune reset
-//! (`:37612-37615`), the position pick (bed `Spawn_SetPosition` `:37621-37626`
-//! else `Spawn_SetPositionAtWorldSpawn` `:37633`), the wet/velocity/fall reset
-//! (`:37635-37641`), `oldPosition = position + (0,-1)` (`:37647`,
-//! `BlehOldPositionFixer` `:3235`), `SetTalkNPC(-1)` (`:37648`), the 60-tick
-//! immunity + `immuneNoBlink` (`:37665-37672`) and the camera transition
-//! (`:37676`). The `statLife <= 0` revive-life arm (`:37596-37611`) is carried
+//! `Player.Spawn` (`Player.cs:37882-38058`): the bed re-validation
+//! (`FindSpawn` + `CheckSpawn`, `:37918-37923`), the vanity stop (`:37904`),
+//! the lava-budget refill (`:37937`), the dead-flag/immune reset
+//! (`:37960-37963`), the position pick (bed `Spawn_SetPosition` `:37969-37973`
+//! else `Spawn_SetPositionAtWorldSpawn` `:37981`), the wet/velocity/fall reset
+//! (`:37983-37989`), `oldPosition = position + (0,-1)` (`:37995`,
+//! `BlehOldPositionFixer` `:3222`), `SetTalkNPC(-1)` (`:37996`), the 60-tick
+//! immunity + `immuneNoBlink` (`:38001-38021`) and the camera transition
+//! (`:38024`). The `statLife <= 0` revive-life arm (`:37944-37959`) is carried
 //! but never fires for a living recaller.
 //!
 //! The position helpers are verbatim: `Spawn_IsAreaValidSpawn`
-//! (`:37937-37985`), `Spawn_ValidSpawnFloor` (`:37896-37912`),
-//! `Spawn_DescendFromDefaultSpace` + `_Inner` (`:37818-37894`),
-//! `Spawn_GetPositionAtSpawn` (`:37723-37804`), `Spawn_SetPosition`
-//! (`:37987-37991`), `Spawn_SetPositionAtWorldSpawn` (`:37806-37816`) and
-//! `Spawn_ForceClearArea` (`:37914-37935`).
+//! (`:38289-38337`), `Spawn_ValidSpawnFloor` (`:38244-38264`),
+//! `Spawn_DescendFromDefaultSpace` + `_Inner` (`:38166-38242`),
+//! `Spawn_GetPositionAtSpawn` (`:38071-38152`), `Spawn_SetPosition`
+//! (`:38339-38343`), `Spawn_SetPositionAtWorldSpawn` (`:38154-38164`) and
+//! `Spawn_ForceClearArea` (`:38266-38287`).
 //!
 //! ## RNG
 //!
 //! Every `Main.rand` draw rides the `UpdatePlayers` stream (`Player.ItemCheck`
-//! runs under the `Main.cs:17754` swap), in C# order: the mirror's per-tick
+//! runs under the `Main.cs:18034` swap), in C# order: the mirror's per-tick
 //! `Next(2)` gate draws EVEN when the dust culls (the gate is outside
 //! `NewDust`); each spawned `Dust.NewDust` then rolls its own six default-block
-//! draws (`Dust.cs:170-175`, `:190`) through `DustPool::new_dust`. The recall
+//! draws (`Dust.cs:177-182`, `:197`) through `DustPool::new_dust`. The recall
 //! bursts are 10 / 70 / 70 `NewDust` calls in order, each followed by the
 //! `.velocity *= 0.5f` slot write (the sentinel slot included, exactly the
 //! C#'s `Main.dust[6000]`). The witnesses mirror the cited draws on a CLONED
@@ -75,16 +75,17 @@
 //! * Single-player: the `Main.netMode` arms (`SendData`, the client `73`
 //!   request) have no port; `whoAmI == Main.myPlayer` always holds.
 //! * `Spawn`'s unported state is dropped with a citation: the head/body/leg
-//!   position + rotation resets (`:37582-37587`, the composite arms recompute
-//!   per frame), `lavaOpacity` (`:37590`), `insideUnbreakableWalls` +
-//!   `DoUnbreakableWallScan` (`:37591-37592`, derived per tick in
-//!   `scene_scan.rs`), `DamageTracker.Reset` (`:37593`), the advanced/social
-//!   shadows (`:37642-37646`, unported), `UpdateBiomesIfMovedEnoughForBlackFade`
-//!   (`:37677`, the black fade is M6 cinematics), the `SpawningIntoWorld` /
-//!   `ReviveFromDeath`-only tails (`:37687-37709`).
+//!   position + rotation resets (`:37930-37935`, the composite arms recompute
+//!   per frame), `lavaOpacity` (`:37938`), `insideUnbreakableWalls` +
+//!   `DoUnbreakableWallScan` (`:37939-37940`, derived per tick in
+//!   `scene_scan.rs`), `DamageTracker.Reset` (`:37941`), the advanced/social
+//!   shadows are PORTED (`ResetAdvancedShadows` + 3x `UpdateSocialShadow`,
+//!   `:37990-37994`), `UpdateBiomesIfMovedEnoughForBlackFade`
+//!   (`:38025`, the black fade is M6 cinematics), the `SpawningIntoWorld` /
+//!   `ReviveFromDeath`-only tails (`:38039-38057`).
 //! * The Potion of Return RETURN leg (`DoPotionOfReturnReturnToOriginalUsePosition`,
-//!   `:37512-37523`, `Teleport` style 8) and the Shellphone Spawn 5359 arm
-//!   (`:43066-43106`, `Shellphone_Spawn` `:56164-56181`, `Teleport` style 11)
+//!   `:37859-37870`, `Teleport` style 8) and the Shellphone Spawn 5359 arm
+//!   (`:43476-43516`, `Shellphone_Spawn` `:56891-56908`, `Teleport` style 11)
 //!   are the `Player.Teleport`/`TeleportEffect` system — a separate follow-up;
 //!   this module ports the to-spawn leg the recall/mirror cluster uses. The
 //!   comeback fields ARE recorded (the 4870 arm needs them).
@@ -105,15 +106,15 @@ use crate::world_sim::editing::{bed_spawn_valid, break_tile, check_bed_spawn, st
 use crate::world_sim::items::spawn_item_drop_px;
 
 /// `ItemID.MagicMirror` 50 / `CellPhone` 3124 / `IceMirror` 3199 /
-/// `Shellphone` 5358 (`ItemID.cs:1783`, `:7931`, `:8081`, `:12399`) — the
-/// shared `Player.cs:42976` block.
+/// `Shellphone` 5358 (`ItemID.cs:1644`, `:7792`, `:7942`, `:12260`) - the
+/// shared `Player.cs:43386` block.
 pub(crate) const MIRROR_FAMILY: [u16; 4] = [50, 3124, 3199, 5358];
-/// `ItemID.RecallPotion` 2350 (`ItemID.cs:6383`, `Player.cs:43107`).
+/// `ItemID.RecallPotion` 2350 (`ItemID.cs:6244`, `Player.cs:43517`).
 pub(crate) const RECALL_POTION: u16 = 2350;
-/// `ItemID.PotionOfReturn` 4870 (`ItemID.cs:11423`, `Player.cs:43141`).
+/// `ItemID.PotionOfReturn` 4870 (`ItemID.cs:11284`, `Player.cs:43551`).
 pub(crate) const POTION_OF_RETURN: u16 = 4870;
 
-/// `Color.Cyan` (XNA) — the recall/return dust colour (`Player.cs:43115`).
+/// `Color.Cyan` (XNA) — the recall/return dust colour (`Player.cs:43525`).
 const CYAN: tr_core::particles::Color = tr_core::particles::Color::new(0, 255, 255, 255);
 
 /// One 60 Hz tick in seconds — the fixed step the item timers pace against.
@@ -121,14 +122,14 @@ const ONE_TICK_SECS: f32 = 1.0 / 60.0;
 
 /// The C# INTEGER tick comparisons out of the port's per-frame seconds timers
 /// (`round(secs * 60)` at the 60 Hz step) — the `editing.rs::ticks_of`
-/// convention (`Player.cs:4064` `ItemTimeIsZero => itemTime == 0`).
+/// convention (`Player.cs:4051` `ItemTimeIsZero => itemTime == 0`).
 fn ticks_of(secs: f32) -> i32 {
     (secs * 60.0).round() as i32
 }
 
 /// `SoundID`'s legacy style index by name (the generated `SOUND_STYLES` table,
 /// `SoundID.cs`'s ctor order) — `Item3` for the recall start cue
-/// (`Player.cs:43112`), the held `UseSound` for the teleport cue.
+/// (`Player.cs:43522`), the held `UseSound` for the teleport cue.
 fn style_index(name: &str) -> u16 {
     SOUND_STYLES
         .iter()
@@ -145,7 +146,7 @@ fn is_mirror_family(kind: u16) -> bool {
     MIRROR_FAMILY.contains(&kind)
 }
 
-/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9688-9695`).
+/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9640-9647`).
 fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
@@ -157,7 +158,7 @@ fn nactive(t: &tr_core::tile::Tile) -> bool {
 
 // --- The spawn-position helpers (verbatim) ----------------------------------
 
-/// `Player.Spawn_ValidSpawnFloor` (`Player.cs:37896-37912`): a solid
+/// `Player.Spawn_ValidSpawnFloor` (`Player.cs:38244-38264`): a solid
 /// non-solid-top tile, a platform, or tile 380 — but never the pressure plate
 /// 135 (`tile.active()`, the C#'s own active-not-nactive test here) and never
 /// tile 379.
@@ -165,11 +166,11 @@ pub(crate) fn spawn_valid_spawn_floor(world: &World, tx: i32, ty: i32) -> bool {
     let Some(tile) = world.tile(tx, ty) else {
         return false;
     };
-    // `:37903`: `tile.active() && tile.type == 135` (active, NOT nactive).
+    // `:38255`: `tile.active() && tile.type == 135` (active, NOT nactive).
     if tile.active() && tile.kind == 135 {
         return false;
     }
-    // `:37907`: `tile.nactive() && ((tileSolid && !tileSolidTop) ||
+    // `:38259`: `tile.nactive() && ((tileSolid && !tileSolidTop) ||
     // Platforms || type == 380)`.
     if nactive(tile)
         && ((td::TILE_SOLID.has(tile.kind) && !td::TILE_SOLID_TOP.has(tile.kind))
@@ -181,7 +182,7 @@ pub(crate) fn spawn_valid_spawn_floor(world: &World, tx: i32, ty: i32) -> bool {
     false
 }
 
-/// `Player.Spawn_IsAreaValidSpawn` (`Player.cs:37937-37985`, the
+/// `Player.Spawn_IsAreaValidSpawn` (`Player.cs:38289-38337`, the
 /// `generatingSpawn: false` path): the 3×3 column above the floor cell free of
 /// pressure plates, solid non-solid-top tiles, hurt tiles (the floor row's
 /// tile below) and liquid.
@@ -190,7 +191,7 @@ pub(crate) fn spawn_is_area_valid_spawn(world: &World, floor_x: i32, floor_y: i3
     let dont_starve = world.seeds.contains(tr_core::seeds::SeedFlags::DONT_STARVE);
     for i in floor_x - 1..floor_x + 2 {
         for j in floor_y - 3..floor_y {
-            // `:37943`: `!InWorld(i, j, 5) || tile == null` → continue.
+            // `:38295`: `!InWorld(i, j, 5) || tile == null` → continue.
             if !in_world(world, i, j, 5) {
                 continue;
             }
@@ -198,7 +199,7 @@ pub(crate) fn spawn_is_area_valid_spawn(world: &World, floor_x: i32, floor_y: i3
                 continue;
             };
             if j == floor_y - 1 {
-                // `:37948-37961`: the floor row's tile BELOW must not be a
+                // `:38300-38313`: the floor row's tile BELOW must not be a
                 // pressure plate or a hurt tile (`Collision.CanTileHurt`,
                 // `player == null` → the fireWalk arm never skips).
                 if let Some(below) = world.tile(i, j + 1) {
@@ -213,7 +214,7 @@ pub(crate) fn spawn_is_area_valid_spawn(world: &World, floor_x: i32, floor_y: i3
                     }
                 }
             }
-            // `:37963-37973`: `tile.nactive()` → 135 / solid-non-top refuse.
+            // `:38315-38325`: `tile.nactive()` → 135 / solid-non-top refuse.
             if nactive(tile) {
                 if tile.kind == 135 {
                     return false;
@@ -222,18 +223,18 @@ pub(crate) fn spawn_is_area_valid_spawn(world: &World, floor_x: i32, floor_y: i3
                     return false;
                 }
             }
-            // `:37974-37977`: any liquid refuses.
+            // `:38326-38329`: any liquid refuses.
             if tile.liquid > 0 {
                 return false;
             }
-            // `:37978`: the `generatingSpawn && dualDungeonsSeed` dungeon arm
+            // `:38330`: the `generatingSpawn && dualDungeonsSeed` dungeon arm
             // is the worldgen-only path (false here) — dropped.
         }
     }
     true
 }
 
-/// `Player.Spawn_DescendFromDefaultSpace_Inner` (`Player.cs:37831-37894`):
+/// `Player.Spawn_DescendFromDefaultSpace_Inner` (`Player.cs:38179-38242`):
 /// drop down to 50 rows looking for a valid floor, with the C#'s `num2`
 /// horizontal-shift accumulator and the single-block fallback side probes.
 /// Returns `(point, validSpace)`.
@@ -253,7 +254,7 @@ fn spawn_descend_inner(
         let mut num2 = 0;
         for j in -1..=1 {
             let num3 = x + j + num2;
-            // `:37844`: `!InWorld(num3, num, 5) || tile[num3,num] == null ||
+            // `:38192`: `!InWorld(num3, num, 5) || tile[num3,num] == null ||
             // tile[num3,num-1] == null` → continue.
             if !in_world(world, num3, num, 5) {
                 continue;
@@ -264,7 +265,7 @@ fn spawn_descend_inner(
             if world.tile(num3, num - 1).is_none() {
                 continue;
             }
-            // `:37849`: `tile.nactive() && type == 135` → bail to (x, y).
+            // `:38197`: `tile.nactive() && type == 135` → bail to (x, y).
             if nactive(tile) && tile.kind == 135 {
                 return ((x, y), false);
             }
@@ -278,7 +279,7 @@ fn spawn_descend_inner(
                 }
             }
         }
-        // `:37870-37883`: the side probes when the centre column found nothing.
+        // `:38218-38231`: the side probes when the centre column found nothing.
         if !flag2
             && (single_block_allowed | flag)
             && spawn_valid_spawn_floor(world, x - 2, num)
@@ -298,7 +299,7 @@ fn spawn_descend_inner(
             flag3 = true;
             num2 += 1;
         }
-        // `:37884-37890`.
+        // `:38232-38238`.
         if flag2 && (single_block_allowed | flag | flag3) {
             x += num2;
             y += i;
@@ -308,7 +309,7 @@ fn spawn_descend_inner(
     ((x, y), false)
 }
 
-/// `Player.Spawn_DescendFromDefaultSpace` (`Player.cs:37818-37829`): the inner
+/// `Player.Spawn_DescendFromDefaultSpace` (`Player.cs:38166-38177`): the inner
 /// drop, then the single-block-allowed retry when the first found no space.
 pub(crate) fn spawn_descend_from_default_space(world: &World, x: i32, y: i32) -> ((i32, i32), bool) {
     let (point, valid) = spawn_descend_inner(world, x, y, false);
@@ -319,7 +320,7 @@ pub(crate) fn spawn_descend_from_default_space(world: &World, x: i32, y: i32) ->
     (point, valid)
 }
 
-/// `Player.Spawn_GetPositionAtSpawn` (`Player.cs:37723-37804`): when the spawn
+/// `Player.Spawn_GetPositionAtSpawn` (`Player.cs:38071-38152`): when the spawn
 /// cell is not a valid area, search up to 30 rows up (centre, left, right) then
 /// 30 down, then descend. Returns `(floorX, floorY, moved)` — `moved` is the
 /// C#'s `flag2` (a search happened), which drives `Spawn_ForceClearArea`.
@@ -332,7 +333,7 @@ pub(crate) fn spawn_get_position_at_spawn(
     let mut num2 = spawn_y;
     if !spawn_is_area_valid_spawn(world, num, num2) {
         let mut flag2 = false;
-        // `:37733-37758`: the up-scan (the C#'s `flag` is constant true).
+        // `:38081-38106`: the up-scan (the C#'s `flag` is constant true).
         for i in 0..30 {
             if spawn_is_area_valid_spawn(world, num, num2 - i) {
                 num2 -= i;
@@ -352,7 +353,7 @@ pub(crate) fn spawn_get_position_at_spawn(
                 break;
             }
         }
-        // `:37762-37787`: the down-scan.
+        // `:38110-38135`: the down-scan.
         if !flag2 {
             for j in 0..30 {
                 if spawn_is_area_valid_spawn(world, num, num2 + j) {
@@ -374,19 +375,19 @@ pub(crate) fn spawn_get_position_at_spawn(
                 }
             }
         }
-        // `:37789-37797`: a found spot descends; the C# returns true either way.
+        // `:38137-38143`: a found spot descends; the C# returns true either way.
         if flag2 {
             let (point, _valid) = spawn_descend_from_default_space(world, num, num2);
             return (point.0, point.1, true);
         }
         return (num, num2, true);
     }
-    // `:37799-37803`: the original cell was valid — descend, return false.
+    // `:38147-38151`: the original cell was valid — descend, return false.
     let (point, _valid) = spawn_descend_from_default_space(world, num, num2);
     (point.0, point.1, false)
 }
 
-/// `Player.Spawn_SetPosition` (`Player.cs:37987-37991`): the feet at the spawn
+/// `Player.Spawn_SetPosition` (`Player.cs:38339-38343`): the feet at the spawn
 /// cell's top, centred — `floorX * 16 + 8 - width / 2`, `floorY * 16 - height`.
 pub(crate) fn spawn_set_position(floor_x: i32, floor_y: i32, width: f32, height: f32) -> (f32, f32) {
     (
@@ -395,7 +396,7 @@ pub(crate) fn spawn_set_position(floor_x: i32, floor_y: i32, width: f32, height:
     )
 }
 
-/// `Player.Spawn_ForceClearArea` (`Player.cs:37914-37935`): the 3×3 column
+/// `Player.Spawn_ForceClearArea` (`Player.cs:38266-38287`): the 3×3 column
 /// above the floor — kill solid non-solid-top tiles (`WorldGen.KillTile(i, j)`,
 /// the port's `break_tile` with its drops/sounds) and clear any liquid
 /// (`lava(false)`, `liquid = 0`, `SquareTileFrame`).
@@ -408,14 +409,14 @@ pub(crate) fn spawn_force_clear_area(app: &mut App, floor_x: i32, floor_y: i32) 
             let Some(tile) = app.world.tile(i, j).copied() else {
                 continue;
             };
-            // `:37922-37925`: `nactive && tileSolid && !tileSolidTop` → KillTile.
+            // `:38274-38277`: `nactive && tileSolid && !tileSolidTop` → KillTile.
             if nactive(&tile)
                 && td::TILE_SOLID.has(tile.kind)
                 && !td::TILE_SOLID_TOP.has(tile.kind)
             {
                 break_tile(app, i, j);
             }
-            // `:37926-37931`: liquid → lava(false), liquid = 0, SquareTileFrame.
+            // `:38278-38283`: liquid → lava(false), liquid = 0, SquareTileFrame.
             let still = app.world.tile(i, j).copied();
             if let Some(t) = still {
                 if t.liquid > 0 {
@@ -459,7 +460,7 @@ pub(crate) fn spawn_force_clear_area(app: &mut App, floor_x: i32, floor_y: i32) 
     }
 }
 
-/// `Player.Spawn_SetPositionAtWorldSpawn` (`Player.cs:37806-37816`): the world
+/// `Player.Spawn_SetPositionAtWorldSpawn` (`Player.cs:38154-38164`): the world
 /// spawn cell, the position pick (which may move it), then `ForceClearArea`
 /// when it moved and the area is still invalid. Returns the pixel position.
 fn spawn_set_position_at_world_spawn(app: &mut App) -> (f32, f32) {
@@ -470,20 +471,20 @@ fn spawn_set_position_at_world_spawn(app: &mut App) -> (f32, f32) {
         p.x = pos.0;
         p.y = pos.1;
     }
-    // `:37812-37815`: `flag && !Spawn_IsAreaValidSpawn` → ForceClearArea.
+    // `:38160-38163`: `flag && !Spawn_IsAreaValidSpawn` → ForceClearArea.
     if moved && !spawn_is_area_valid_spawn(&app.world, floor_x, floor_y) {
         spawn_force_clear_area(app, floor_x, floor_y);
     }
     pos
 }
 
-/// `Player.Spawn_SetPositionAtTeamSpawn` (`Player.cs:37993-38011`) +
+/// `Player.Spawn_SetPositionAtTeamSpawn` (`Player.cs:38345-38363`) +
 /// `ExtraSpawnPointManager.TryGetExtraSpawnPointForTeam`
 /// (`ExtraSpawnPointManager.cs:18-38`): the team-based-spawns-seed arm of the
-/// `Player.Spawn` position pick (`:37627-37629`) — the bed (`SpawnX >= 0`)
+/// `Player.Spawn` position pick (`:37975-37977`) — the bed (`SpawnX >= 0`)
 /// wins first; without one, the player's team indexes the world's
 /// `extra_spawn_points` list (the `.wld` v297 anchors, W4-f45's codec). The
-/// gate chain: `Main.teamBasedSpawnsSeed` (`:37995` + the manager's `:21`),
+/// gate chain: `Main.teamBasedSpawnsSeed` (`:38347` + the manager's `:21`),
 /// `team < 0 || team >= extraSpawnPoints.Length` refuses (`:25` — team 0 is
 /// a VALID index: `GenerateExtraSpawns` stamps `extraSpawnPoints[0]` with the
 /// world spawn, `:101`), then the same `Spawn_GetPositionAtSpawn` floor pick
@@ -511,7 +512,7 @@ pub(crate) fn spawn_set_position_at_team_spawn(app: &mut App) -> Option<(f32, f3
         p.x = pos.0;
         p.y = pos.1;
     }
-    // `:38006-38009`: `flag && !Spawn_IsAreaValidSpawn` → ForceClearArea.
+    // `:38358-38361`: `flag && !Spawn_IsAreaValidSpawn` → ForceClearArea.
     if moved && !spawn_is_area_valid_spawn(&app.world, floor_x, floor_y) {
         spawn_force_clear_area(app, floor_x, floor_y);
     }
@@ -520,7 +521,7 @@ pub(crate) fn spawn_set_position_at_team_spawn(app: &mut App) -> Option<(f32, f3
 
 // --- Player.Spawn (RecallFromItem) ------------------------------------------
 
-/// `Player.Spawn(PlayerSpawnContext.RecallFromItem)` (`Player.cs:37534-37710`),
+/// `Player.Spawn(PlayerSpawnContext.RecallFromItem)` (`Player.cs:37882-38058`),
 /// the single-player recall subset. The bed re-validation, the vanity stop,
 /// the lava refill, the dead/immune reset, the position pick, the
 /// wet/velocity/fall reset, the 60-tick immunity and the camera transition.
@@ -530,10 +531,10 @@ pub(crate) fn spawn_recall(app: &mut App) {
     let Some(mut p) = app.player.take() else {
         return;
     };
-    // `:37556` StopVanityActions — SitUp + StopSleeping (the respawn precedent).
+    // `:37904` StopVanityActions — SitUp + StopSleeping (the respawn precedent).
     p.sit_up();
     p.stop_sleeping();
-    // `:37570-37575` FindSpawn + CheckSpawn: the bed spawn re-validates; a
+    // `:37918-37923` FindSpawn + CheckSpawn: the bed spawn re-validates; a
     // broken bed / invalid room reverts to the world spawn (SpawnX = -1). The
     // failure text rides the chat like the C#'s Main.NewText (the revive path,
     // world_sim/player.rs:365-378, runs the same check).
@@ -545,25 +546,25 @@ pub(crate) fn spawn_recall(app: &mut App) {
             app.world.bed_spawn = None;
         }
     }
-    // `:37589` lavaTime = lavaMax (lavaOpacity :37590 has no port field).
+    // `:37937` lavaTime = lavaMax (lavaOpacity :37938 has no port field).
     p.lava_time = p.lava_max;
-    // `:37596-37611` the statLife <= 0 revive-life arm (never fires for a
+    // `:37944-37959` the statLife <= 0 revive-life arm (never fires for a
     // living recaller; carried for the dead-but-not-flagged edge).
     if p.hp <= 0 {
         let pool = p.max_hp;
         p.hp = (pool / 2).max(100).min(pool.max(100));
         p.breath = crate::player::BREATH_MAX;
     }
-    // `:37612-37615` immune = true, dead = false, deadTime = 0, immuneTime = 0.
+    // `:37960-37963` immune = true, dead = false, deadTime = 0, immuneTime = 0.
     p.immune = true;
     p.dead = false;
     p.dead_time = 0;
     p.immune_time = 0;
-    // `:37619-37620` spectating = -1 (no port); the camera reads the pre-spawn
-    // position (SpectatingCameraPosition, :4082-4093, spectating < 0 → position).
+    // `:37967-37968` spectating = -1 (no port); the camera reads the pre-spawn
+    // position (SpectatingCameraPosition, :4069-4080, spectating < 0 → position).
     let old_pos = Vec2::new(p.x, p.y);
-    // `:37621-37634` the position pick: bed Spawn_SetPosition, else the
-    // team-based-spawns arm (`:37627-37629`), else world spawn.
+    // `:37969-37982` the position pick: bed Spawn_SetPosition, else the
+    // team-based-spawns arm (`:37975-37977`), else world spawn.
     match bed {
         Some((bx, by)) => {
             let (px, py) = spawn_set_position(bx, by, WIDTH, p.height);
@@ -574,9 +575,9 @@ pub(crate) fn spawn_recall(app: &mut App) {
             // Spawn_SetPositionAtWorldSpawn / Spawn_SetPositionAtTeamSpawn write
             // p.x/p.y themselves; re-borrow.
             app.player = Some(p);
-            // `:37627-37634` the three-way pick: the bed arm above, else the
+            // `:37975-37982` the three-way pick: the bed arm above, else the
             // team-based-spawns arm, else the world spawn. `Spawn_SetPositionAtTeamSpawn`
-            // has no `else` (`:37993-38011`), so a team miss (seed on but the
+            // has no `else` (`:38345-38363`), so a team miss (seed on but the
             // manager has no anchor for the team) leaves the position untouched —
             // there is NO world-spawn fallback inside that arm.
             if app
@@ -591,9 +592,9 @@ pub(crate) fn spawn_recall(app: &mut App) {
             p = app.player.take().unwrap();
         }
     }
-    // `:37635-37641` wet/wetCount/lavaWet false, netOffset zero, ResetFallDamage,
+    // `:37983-37989` wet/wetCount/lavaWet false, netOffset zero, ResetFallDamage,
     // velocity zero. `Spawn` does NOT clear `honeyWet`/`shimmerWet` and does
-    // not touch `jump` (`Player.cs:37635-37641`), so the recall leaves them
+    // not touch `jump` (`Player.cs:37983-37989`), so the recall leaves them
     // alone (the movement/fluid pass recomputes wetness on the next tick).
     p.wet = false;
     p.lava_wet = false;
@@ -603,23 +604,41 @@ pub(crate) fn spawn_recall(app: &mut App) {
     // No C# `Spawn` write; the port's movement pass derives `on_ground`
     // (documented ambiguity in the audit, `bundle-493` line 80).
     p.on_ground = false;
-    // `:37712-37716` ResetFallDamage: fallStart = fallStart2 = (int)(Y / 16).
+    // `:38060-38064` ResetFallDamage: fallStart = fallStart2 = (int)(Y / 16).
     p.reset_fall_damage();
-    // `:37647` oldPosition = position + BlehOldPositionFixer (-UnitY, :3235).
+    // `:37990-37994` ResetAdvancedShadows + 3x UpdateSocialShadow: the spawn
+    // re-pins the trail/shadow ring at the new spot. `player.rs`'s
+    // `update_social_shadow` is module-private, so its body
+    // (`player.rs:20866-20886` = `Player.cs:16685-16713`) is replicated on
+    // the public shadow fields (the reset itself is the pub helper).
+    p.reset_advanced_shadows();
+    for _ in 0..3 {
+        p.shadow_direction_1 = p.shadow_direction_prev;
+        p.shadow_direction_prev = p.facing;
+        p.shadow_count += 1;
+        if p.shadow_count == 1 {
+            p.shadow_pos[2] = p.shadow_pos[1];
+        } else if p.shadow_count == 2 {
+            p.shadow_pos[1] = p.shadow_pos[0];
+        } else {
+            p.shadow_count = 0;
+            p.shadow_pos[0] = Vec2::new(p.x, p.y + p.gfx_off_y);
+        }
+    }
+    // `:37995` oldPosition = position + BlehOldPositionFixer (-UnitY, :3222).
     p.prev_x = p.x;
     p.prev_y = p.y - 1.0;
-    // `:37648-37652` SetTalkNPC(-1) + npcChatCornerItem = 0.
-    // `:37648-37652` SetTalkNPC(-1) + npcChatCornerItem = 0. The seam
+    // `:37996-38000` SetTalkNPC(-1) + npcChatCornerItem = 0. The seam
     // resets BOTH latches (`shopping_settings` NotInShop + f37's
     // `shop_mood = 1.0`, research/68 §6).
     app.set_talk_npc(None);
-    // `:37665-37672` the RecallFromItem immune arm: immuneTime = 60 (not the
+    // `:38001-38021` the RecallFromItem immune arm: immuneTime = 60 (not the
     // ReviveFromDeath 180 / pvpDeath 300), immuneNoBlink when !hostile.
     p.immune_time = 60;
     if p.immune_time > 0 && !p.hostile {
         p.immune_no_blink = true;
     }
-    // `:37676` StartCameraTransitionForPlayerTeleport(oldPos, 0.1, 0) — the
+    // `:38024` StartCameraTransitionForPlayerTeleport(oldPos, 0.1, 0) — the
     // Spawn lerp (delay 0, NOT the Teleport style-1 potion-recall 10).
     // E6-8: the live pan is folded/cleared and the BlackFadeDist gate decides
     // lerp vs snap.
@@ -646,17 +665,17 @@ pub(crate) fn spawn_recall(app: &mut App) {
         app.camera = camera;
         app.camera_state = state;
     }
-    // `:37677` UpdateBiomesIfMovedEnoughForBlackFade — the black fade is M6
+    // `:38025` UpdateBiomesIfMovedEnoughForBlackFade — the black fade is M6
     // cinematics (dropped). The unported Spawn tails are cited in the module doc.
-    // `:37569` Main.instantBGTransitionCounter = 10 (the local-player Spawn
+    // `:37917` Main.instantBGTransitionCounter = 10 (the local-player Spawn
     // arm) — the instant-BG window forces the waterfall rescan
-    // (`Main.cs:61841`).
+    // (`Main.cs:63545`).
     app.bg_instant = 10;
     app.player = Some(p);
 }
 
 /// `Player.DoPotionOfReturnTeleportationAndSetTheComebackPoint`
-/// (`Player.cs:37498-37510`): the 4870 spawn leg — RemoveAllGrapplingHooks,
+/// (`Player.cs:37845-37857`): the 4870 spawn leg — RemoveAllGrapplingHooks,
 /// record the use position (Bottom), save immune, StopVanityActions(false),
 /// Spawn(RecallFromItem), record the home position (post-spawn Bottom), restore
 /// immune. The `SendData(13)` net arm has no port.
@@ -664,23 +683,23 @@ fn do_potion_of_return_teleport(app: &mut App) {
     let Some(p) = app.player.as_mut() else {
         return;
     };
-    // `:37500` RemoveAllGrapplingHooks (the request the player pass drains).
+    // `:37847` RemoveAllGrapplingHooks (the request the player pass drains).
     p.release_grappling_hooks = true;
-    // `:37501` PotionOfReturnOriginalUsePosition = base.Bottom.
+    // `:37848` PotionOfReturnOriginalUsePosition = base.Bottom.
     let bottom = (p.x + WIDTH * 0.5, p.y + p.height);
     p.potion_of_return_original_use_position = Some(bottom);
-    // `:37502-37503` save immune / immuneTime.
+    // `:37849-37850` save immune / immuneTime.
     let was_immune = p.immune;
     let was_immune_time = p.immune_time;
-    // `:37504` StopVanityActions(multiplayerBroadcast: false).
+    // `:37851` StopVanityActions(multiplayerBroadcast: false).
     p.sit_up();
     p.stop_sleeping();
-    // `:37505` Spawn(RecallFromItem).
+    // `:37852` Spawn(RecallFromItem).
     spawn_recall(app);
-    // `:37506` PotionOfReturnHomePosition = base.Bottom (post-spawn).
+    // `:37853` PotionOfReturnHomePosition = base.Bottom (post-spawn).
     if let Some(p) = app.player.as_mut() {
         p.potion_of_return_home_position = Some((p.x + WIDTH * 0.5, p.y + p.height));
-        // `:37508-37509` restore immune / immuneTime.
+        // `:37855-37856` restore immune / immuneTime.
         p.immune = was_immune;
         p.immune_time = was_immune_time;
     }
@@ -689,7 +708,7 @@ fn do_potion_of_return_teleport(app: &mut App) {
 // --- The ItemCheck arms ------------------------------------------------------
 
 /// The held item's prefixed `useTime` in seconds (`Player.ApplyItemTime` →
-/// `SetItemTime(sItem.useTime)`, `:4416-4419`, the INSTANCE value) — the
+/// `SetItemTime(sItem.useTime)`, `:4404-4407`, the INSTANCE value) — the
 /// `editing.rs::shooter_use_time_secs` convention, falling back to the raw
 /// kind then the whole animation.
 fn use_time_secs(held: crate::item::ItemSlot) -> f32 {
@@ -731,7 +750,7 @@ fn new_dust(
     }
 }
 
-/// The mirror family's teleport leg (`Player.cs:42988-42997`): 70 dust at the
+/// The mirror family's teleport leg (`Player.cs:43398-43407`): 70 dust at the
 /// OLD position, RemoveAllGrapplingHooks, Spawn(RecallFromItem) (NO immune
 /// save — the mirror keeps the 60-tick immunity), 70 dust at the NEW position.
 fn mirror_teleport(app: &mut App) {
@@ -741,17 +760,17 @@ fn mirror_teleport(app: &mut App) {
     let old = Vec2::new(p.x, p.y);
     let (vx, vy) = (p.vx, p.vy);
     let (w, h) = (WIDTH as i32, p.height as i32);
-    // `:42988-42991`: 70 × NewDust(15, vel*0.5, 150, default, 1.5).
+    // `:43398-43401`: 70 × NewDust(15, vel*0.5, 150, default, 1.5).
     for _ in 0..70 {
         new_dust(app, old, w, h, 15, vx * 0.5, vy * 0.5, 150, Default::default(), 1.5, None);
     }
-    // `:42992` RemoveAllGrapplingHooks.
+    // `:43402` RemoveAllGrapplingHooks.
     if let Some(p) = app.player.as_mut() {
         p.release_grappling_hooks = true;
     }
-    // `:42993` Spawn(RecallFromItem) — no immune save/restore.
+    // `:43403` Spawn(RecallFromItem) — no immune save/restore.
     spawn_recall(app);
-    // `:42994-42997`: 70 × NewDust(15, 0, 0, 150, default, 1.5) at the NEW pos.
+    // `:43404-43407`: 70 × NewDust(15, 0, 0, 150, default, 1.5) at the NEW pos.
     let Some(p) = app.player.as_ref() else {
         return;
     };
@@ -763,7 +782,7 @@ fn mirror_teleport(app: &mut App) {
 }
 
 /// The recall/return teleport leg's shared dust + spawn + consume shape
-/// (`Player.cs:43120-43138` / `:43154-43170`): the held UseSound (Item6) at the
+/// (`Player.cs:43530-43548` / `:43564-43580`): the held UseSound (Item6) at the
 /// OLD position, 70 Cyan dust (vel*0.2, post *0.5), the spawn leg (2350 saves
 /// immune inline; 4870 routes through the comeback-point fn), 70 Cyan dust at
 /// the NEW position (0 speed, post *0.5), then stack--.
@@ -774,19 +793,19 @@ fn recall_teleport(app: &mut App, held: crate::item::ItemSlot) {
     let old = Vec2::new(p.x, p.y);
     let (vx, vy) = (p.vx, p.vy);
     let (w, h) = (WIDTH as i32, p.height as i32);
-    // `:43120` / `:43154`: PlaySound(HeldItem.UseSound, base.position).
+    // `:43530` / `:43564`: PlaySound(HeldItem.UseSound, base.position).
     if let Some(idx) = registry::get(held.kind).and_then(|d| d.use_sound) {
         let pitch = registry::get(held.kind).map_or(0.0, |d| d.use_sound_pitch);
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         app.audio.play_use_sound(idx, old.x, old.y, pitch, rng);
     }
-    // `:43121-43124` / `:43155-43158`: 70 × NewDust(15, vel*0.2, 150, Cyan, 1.2),
+    // `:43531-43534` / `:43565-43568`: 70 × NewDust(15, vel*0.2, 150, Cyan, 1.2),
     // each .velocity *= 0.5.
     for _ in 0..70 {
         new_dust(app, old, w, h, 15, vx * 0.2, vy * 0.2, 150, CYAN, 1.2, Some(0.5));
     }
     if held.kind == RECALL_POTION {
-        // `:43125-43130`: RemoveAllGrapplingHooks, save immune/immuneTime,
+        // `:43535-43540`: RemoveAllGrapplingHooks, save immune/immuneTime,
         // Spawn(RecallFromItem), restore.
         if let Some(p) = app.player.as_mut() {
             p.release_grappling_hooks = true;
@@ -802,11 +821,11 @@ fn recall_teleport(app: &mut App, held: crate::item::ItemSlot) {
             p.immune_time = was_time;
         }
     } else {
-        // `:43159-43162`: the 4870 comeback-point spawn leg (it does the hooks,
+        // `:43569-43572`: the 4870 comeback-point spawn leg (it does the hooks,
         // the immune save/restore and the Spawn itself).
         do_potion_of_return_teleport(app);
     }
-    // `:43131-43134` / `:43163-43166`: 70 × NewDust(15, 0, 0, 150, Cyan, 1.2) at
+    // `:43541-43544` / `:43573-43576`: 70 × NewDust(15, 0, 0, 150, Cyan, 1.2) at
     // the NEW position, each .velocity *= 0.5.
     let Some(p) = app.player.as_ref() else {
         return;
@@ -816,7 +835,7 @@ fn recall_teleport(app: &mut App, held: crate::item::ItemSlot) {
     for _ in 0..70 {
         new_dust(app, new, w, h, 15, 0.0, 0.0, 150, CYAN, 1.2, Some(0.5));
     }
-    // `:43135-43138` / `:43167-43170`: item.stack-- (the port's count).
+    // `:43545-43548` / `:43577-43580`: item.stack-- (the port's count).
     let slot = &mut app.inventory[app.selected];
     slot.count = slot.count.saturating_sub(1);
     if slot.count == 0 {
@@ -824,8 +843,8 @@ fn recall_teleport(app: &mut App, held: crate::item::ItemSlot) {
     }
 }
 
-/// The per-tick arm body (`Player.cs:42976-42999` / `:43107-43140` /
-/// `:43141-43172`), run while `itemAnimation > 0`. The mirror rolls its
+/// The per-tick arm body (`Player.cs:43386-43409` / `:43517-43550` /
+/// `:43551-43584`), run while `itemAnimation > 0`. The mirror rolls its
 /// `Next(2)` dust gate EVERY tick (even when the dust culls); the recall/return
 /// have no per-tick gate. `ItemTimeIsZero` → ApplyItemTime (+ the recall Item3
 /// + 10 dust); the teleport fires at `useTime / 2` (mirror) or the hardcoded
@@ -839,7 +858,7 @@ fn run_recall_arm(app: &mut App, held: crate::item::ItemSlot) {
     let use_secs = use_time_secs(held);
     let use_ticks = ticks_of(use_secs);
     if is_mirror_family(kind) {
-        // `:42978-42981`: the per-tick Next(2) gate → one type-15 dust
+        // `:43388-43391`: the per-tick Next(2) gate → one type-15 dust
         // (0 speed, 150 alpha, default colour, 1.1 scale). The gate draws even
         // when NewDust culls (it is outside the allocator).
         let gate = {
@@ -855,15 +874,15 @@ fn run_recall_arm(app: &mut App, held: crate::item::ItemSlot) {
             new_dust(app, pos, w, h, 15, 0.0, 0.0, 150, Default::default(), 1.1, None);
         }
         if item_time_ticks == 0 {
-            // `:42982-42985` ApplyItemTime.
+            // `:43392-43395` ApplyItemTime.
             app.item_time = use_secs;
         } else if item_time_ticks == use_ticks / 2 {
-            // `:42986-42998` the recall.
+            // `:43396-43408` the recall.
             mirror_teleport(app);
         }
     } else if kind == RECALL_POTION || kind == POTION_OF_RETURN {
         if item_time_ticks == 0 {
-            // `:43109-43117` / `:43143-43151`: ApplyItemTime + Item3 + 10 dust.
+            // `:43519-43527` / `:43553-43561`: ApplyItemTime + Item3 + 10 dust.
             app.item_time = use_secs;
             let Some(p) = app.player.as_ref() else {
                 return;
@@ -871,16 +890,16 @@ fn run_recall_arm(app: &mut App, held: crate::item::ItemSlot) {
             let pos = Vec2::new(p.x, p.y);
             let (vx, vy) = (p.vx, p.vy);
             let (w, h) = (WIDTH as i32, p.height as i32);
-            // `:43112` / `:43146` PlaySound(SoundID.Item3, base.position).
+            // `:43522` / `:43556` PlaySound(SoundID.Item3, base.position).
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
             app.audio.play_use_sound(style_index("Item3"), pos.x, pos.y, 0.0, rng);
-            // `:43113-43116` / `:43147-43150`: 10 × NewDust(15, vel*0.2, 150,
+            // `:43523-43526` / `:43557-43560`: 10 × NewDust(15, vel*0.2, 150,
             // Cyan, 1.2), each .velocity *= 0.5.
             for _ in 0..10 {
                 new_dust(app, pos, w, h, 15, vx * 0.2, vy * 0.2, 150, CYAN, 1.2, Some(0.5));
             }
         } else if item_time_ticks == 20 {
-            // `:43118-43139` / `:43152-43171`: the HARDCODED 20-tick teleport.
+            // `:43528-43549` / `:43562-43581`: the HARDCODED 20-tick teleport.
             recall_teleport(app, held);
         }
     }
@@ -897,16 +916,16 @@ fn run_recall_arm(app: &mut App, held: crate::item::ItemSlot) {
 /// boss-spawner arms).
 ///
 /// The start gate is the C#'s `controlUseItem && releaseUseItem &&
-/// itemAnimation == 0 && useStyle != 0` press edge (`Player.cs:42733`); these
+/// itemAnimation == 0 && useStyle != 0` press edge (`Player.cs:43143`); these
 /// kinds are `autoReuse: false`. The per-tick arm runs whenever the swing is
 /// live, even with the button released (the C# gate is `itemAnimation > 0`
-/// only). `CCed` zeroes the animation (`:42598-42603`).
+/// only). `CCed` zeroes the animation (`:43003-43008`).
 pub(crate) fn recall_item_check(app: &mut App, press_edge: bool) -> bool {
     let held = app.inventory[app.selected];
     if held.count == 0 || !is_recall_cluster(held.kind) {
         return false;
     }
-    // `:42598-42603` CCed → itemAnimation = itemAnimationMax = 0, return. The
+    // `:43003-43008` CCed → itemAnimation = itemAnimationMax = 0, return. The
     // dead player runs UpdateDead instead of ItemCheck (Player.Update order).
     if app.player.as_ref().is_some_and(|p| p.dead || p.cced()) {
         app.swing = 0.0;
@@ -920,11 +939,11 @@ pub(crate) fn recall_item_check(app: &mut App, press_edge: bool) -> bool {
     }
     // The press edge: button down now, was up last tick.
     if app.mine_down && !app.inventory_open && press_edge {
-        // `ItemCheck_StartActualUse` → ApplyItemAnimation (`:51680`): the swing
+        // `ItemCheck_StartActualUse` → ApplyItemAnimation (`:52381`/`:52404`): the swing
         // lasts useAnimation; the use-start sound (mirror Item6; the recall's
         // SkipsInitialUseSound gate keeps 2350/4870 silent here). The C# then
         // runs the countdown in the same tick (`this.itemAnimation--`,
-        // `Player.cs:42808-42814`), so the end-of-start-tick animation is one
+        // `Player.cs:43218-43224`), so the end-of-start-tick animation is one
         // short — apply that decrement here (the port's head decay already ran
         // before this start). The arm then fires 1 + (useAnimation - 1) times.
         app.swing_max = crate::item::use_animation_secs_of(held.kind, held.prefix);
@@ -932,7 +951,7 @@ pub(crate) fn recall_item_check(app: &mut App, press_edge: bool) -> bool {
         start_swing_extras(app, held.kind);
         app.attack_cd = app.swing_max;
         // The C# start tick sees itemTime == 0 (StartActualUse leaves it; the
-        // :42836 decrement only runs when > 0) → the arm's ItemTimeIsZero leg
+        // :43244-43246 decrement only runs when > 0) → the arm's ItemTimeIsZero leg
         // fires THIS tick (ApplyItemTime, + the recall Item3/10 dust).
         app.item_time = 0.0;
         run_recall_arm(app, held);
@@ -1020,7 +1039,7 @@ mod tests {
 
     #[test]
     fn the_spawn_floor_accepts_solid_and_platforms_but_not_plates_or_379() {
-        // `Spawn_ValidSpawnFloor` (`Player.cs:37896-37912`).
+        // `Spawn_ValidSpawnFloor` (`Player.cs:38244-38264`).
         let mut w = ground_world();
         assert!(spawn_valid_spawn_floor(&w, 100, 120), "dirt is a solid floor");
         // A platform (19) is a valid floor.
@@ -1044,7 +1063,7 @@ mod tests {
 
     #[test]
     fn the_spawn_area_refuses_solid_liquid_and_plates_above() {
-        // `Spawn_IsAreaValidSpawn` (`Player.cs:37937-37985`): the 3×3 above the
+        // `Spawn_IsAreaValidSpawn` (`Player.cs:38289-38337`): the 3×3 above the
         // floor cell (100, 120) is air on the ground world → valid.
         let mut w = ground_world();
         assert!(spawn_is_area_valid_spawn(&w, 100, 120));
@@ -1063,7 +1082,7 @@ mod tests {
     #[test]
     fn the_spawn_position_descends_to_the_floor() {
         // `Spawn_GetPositionAtSpawn` + `Spawn_DescendFromDefaultSpace`
-        // (`Player.cs:37723-37804`, `:37818-37894`): a spawn cell in the air
+        // (`Player.cs:38071-38152`, `:38166-38242`): a spawn cell in the air
         // above the ground descends to the floor row (120), no move flag.
         let w = ground_world();
         let (fx, fy, moved) = spawn_get_position_at_spawn(&w, 100, 100);
@@ -1079,7 +1098,7 @@ mod tests {
 
     #[test]
     fn the_recall_spawn_lands_at_the_world_spawn_with_60_tick_immunity() {
-        // `Spawn(RecallFromItem)` (`Player.cs:37534-37710`): no bed → the world
+        // `Spawn(RecallFromItem)` (`Player.cs:37882-38058`): no bed → the world
         // spawn; immune 60 (NOT the revive 180); velocity zero; fall reset; a
         // living recaller is NOT healed.
         let mut app = rig(RECALL_POTION, 5);
@@ -1091,6 +1110,18 @@ mod tests {
             p.vy = -4.0;
             p.immune = false;
             p.immune_time = 0;
+            // `:37990-37994` — the advanced-shadow count + the social-shadow
+            // ring start dirty; spawn_recall resets + shifts them 3x.
+            p.available_advanced_shadows_count = 12;
+            p.facing = 1;
+            p.shadow_direction_1 = 9;
+            p.shadow_direction_prev = 7;
+            p.shadow_count = 0;
+            p.shadow_pos = [
+                Vec2::new(1.0, 2.0),
+                Vec2::new(3.0, 4.0),
+                Vec2::new(5.0, 6.0),
+            ];
         }
         spawn_recall(&mut app);
         let p = app.player.as_ref().unwrap();
@@ -1104,18 +1135,29 @@ mod tests {
         assert_eq!(p.fall_start2, (p.y / TILE_PX) as i32, "ResetFallDamage");
         assert_eq!(p.prev_y, p.y - 1.0, "oldPosition = position + (0,-1)");
         assert!(!p.wet, "wet cleared");
+        // `:37990-37994` — ResetAdvancedShadows + 3x UpdateSocialShadow
+        // (`Player.cs:16685-16713`): the 3 shifts land the new position in
+        // `shadow_pos[0]`, shift old [0] → [1], old [1] → [2], and reset the
+        // ring cursor; the facing history settles on the live facing.
+        assert_eq!(p.available_advanced_shadows_count, 0, "ResetAdvancedShadows");
+        assert_eq!(p.shadow_count, 0, "three shifts wrap the 0..3 cursor");
+        assert_eq!(p.shadow_pos[0], Vec2::new(p.x, p.y + p.gfx_off_y));
+        assert_eq!(p.shadow_pos[1], Vec2::new(1.0, 2.0), "old shadow_pos[0]");
+        assert_eq!(p.shadow_pos[2], Vec2::new(3.0, 4.0), "old shadow_pos[1]");
+        assert_eq!(p.shadow_direction_1, 1);
+        assert_eq!(p.shadow_direction_prev, 1);
     }
 
     #[test]
     fn the_recall_spawn_prefers_a_valid_bed() {
-        // `Spawn`'s bed path (`Player.cs:37621-37626`): a valid bed spawn
+        // `Spawn`'s bed path (`Player.cs:37969-37973`): a valid bed spawn
         // overrides the world spawn (Spawn_SetPosition, no descend). The room
         // is the furnished-room fixture (`build_furnished_room(60, 100, 12,
         // 9)`); its furniture row (107) carries chair/table/torch/door at
         // columns 61..64. Gate V3: the bed goes at column 67 — clear of the
         // door (10, solid-non-top) at 64, which would otherwise sit inside
-        // the bed's 3x3 obstruction box (`CheckSpawn`, `Player.cs:54556-
-        // 54569`) and refuse the spawn. The spawn cell (67, 108) is the floor
+        // the bed's 3x3 obstruction box (`CheckSpawn`, `Player.cs:55256-
+        // 55293`) and refuse the spawn. The spawn cell (67, 108) is the floor
         // row; the bed tile above is (67, 107).
         let mut app = rig(RECALL_POTION, 5);
         crate::test_world_helpers::build_furnished_room(&mut app.world, 60, 100, 12, 9);
@@ -1133,7 +1175,7 @@ mod tests {
         assert_eq!(p.y, 108.0 * TILE_PX - HEIGHT, "bed spawn feet");
     }
 
-    /// W4-c46 — `Player.Spawn_SetPositionAtTeamSpawn` (`Player.cs:37993-38011`)
+    /// W4-c46 — `Player.Spawn_SetPositionAtTeamSpawn` (`Player.cs:38345-38363`)
     /// + `ExtraSpawnPointManager.TryGetExtraSpawnPointForTeam`
     /// (`ExtraSpawnPointManager.cs:18-38`): the team-based-spawns-seed arm of
     /// the recall position pick. The seed gate, the team-index bounds (team 0
@@ -1167,7 +1209,7 @@ mod tests {
         let pos = spawn_set_position_at_team_spawn(&mut app).expect("team 0 is valid");
         assert_eq!(pos.0, 100.0 * TILE_PX + 8.0 - WIDTH * 0.5);
         // The full recall pick: the bed wins over the team anchor
-        // (`Player.cs:37621-37629` — SpawnX >= 0 first).
+        // (`Player.cs:37969-37977` — SpawnX >= 0 first).
         crate::test_world_helpers::build_furnished_room(&mut app.world, 60, 100, 12, 9);
         let i = app.world.index(67, 107);
         app.world.tiles[i] = Tile { kind: 79, frame_x: 0, frame_y: 0, ..Default::default() };
@@ -1189,7 +1231,7 @@ mod tests {
 
     #[test]
     fn the_mirror_teleports_at_half_use_time_without_consuming() {
-        // `Player.cs:42976-42999`: the mirror fires at itemTime == useTime/2
+        // `Player.cs:43386-43409`: the mirror fires at itemTime == useTime/2
         // (90/2 = 45), keeps the stack, and keeps the 60-tick spawn immunity
         // (NO immune save/restore — the mirror/recall difference).
         let mut app = rig(50, 1);
@@ -1210,7 +1252,7 @@ mod tests {
 
     #[test]
     fn the_ice_mirror_rides_the_same_arm() {
-        // `Player.cs:42976`: 3199 is in the shared block — identical behaviour.
+        // `Player.cs:43386`: 3199 is in the shared block — identical behaviour.
         let mut app = rig(3199, 1);
         press(&mut app);
         recall_item_check(&mut app, true);
@@ -1227,7 +1269,7 @@ mod tests {
 
     #[test]
     fn the_recall_teleports_at_twenty_ticks_consumes_and_restores_immunity() {
-        // `Player.cs:43107-43140`: the recall fires at the HARDCODED itemTime
+        // `Player.cs:43517-43550`: the recall fires at the HARDCODED itemTime
         // == 20 (not useTime/2 = 15), consumes one, and RESTORES the pre-spawn
         // immune/immuneTime (no net i-frames).
         let mut app = rig(RECALL_POTION, 3);
@@ -1272,7 +1314,7 @@ mod tests {
 
     #[test]
     fn the_potion_of_return_records_the_comeback_point_and_consumes() {
-        // `Player.cs:43141-43172` + `:37498-37510`: the 4870 arm teleports at
+        // `Player.cs:43551-43584` + `:37845-37857`: the 4870 arm teleports at
         // itemTime 20, records the use position + the post-spawn home position,
         // restores immune, and consumes one.
         let mut app = rig(POTION_OF_RETURN, 2);
@@ -1310,8 +1352,8 @@ mod tests {
 
     /// Replay the mirror arm's cited `UpdatePlayers` draws on a clone: the
     /// per-tick `Next(2)` gate (every tick the swing runs) + the six
-    /// `Dust.NewDust` default-block draws per spawned dust (`Dust.cs:170-175`,
-    /// `:190`: Next(w-4), Next(h-4), Next(-20,21)×2, Next(3), Next(-20,21)),
+    /// `Dust.NewDust` default-block draws per spawned dust (`Dust.cs:177-182`,
+    /// `:197`: Next(w-4), Next(h-4), Next(-20,21)×2, Next(3), Next(-20,21)),
     /// then the teleport's 70+70 burst draws. The pool is empty and the cull
     /// rect covers the player, so every NewDust spawns (no pressure-band draws
     /// below maxDustToDraw*0.5). Type 15 hits no tweak/ChildSafety arm.
@@ -1333,7 +1375,7 @@ mod tests {
         }
     }
 
-    /// The six `Dust.NewDust` default-block draws (`Dust.cs:170-175`, `:190`),
+    /// The six `Dust.NewDust` default-block draws (`Dust.cs:177-182`, `:197`),
     /// in order, for a spawned type-15 dust (no pressure band, no ChildSafety,
     /// no per-type tweak).
     fn new_dust_six(rng: &mut UnifiedRandom, w: i32, h: i32) {

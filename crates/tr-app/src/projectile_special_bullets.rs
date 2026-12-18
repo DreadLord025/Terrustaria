@@ -33,7 +33,7 @@
 //! 2. the `flag3` counter switch (`:55947-56032` — every kind here EXCEPT
 //!    207 rests; 207 counts),
 //! 3. the hook group below the counter (the 207 homing block
-//!    `:56778-56887`, which CONSUMES the gravity chain — the C# else-if),
+//!    `:57741-57851`, which CONSUMES the gravity chain — the C# else-if),
 //! 4. the rotation tail (all default `:57748-57751` — no kind here has a
 //!    per-type rotation arm) + the exact C# +16 clamp (`:57753-57768`,
 //!    slice A/C's convention — `flag4` is 1006-only),
@@ -58,7 +58,7 @@
 //!
 //! The AI arms take NO rng parameter: every `Main.rand` draw in these
 //! kinds' `AI_001` blocks feeds dust alone (the 207's trail dust 75
-//! `:56782-56792`, the 36/285 bounce `HitTiles`/sound) — the dust-skip
+//! `:57745-57755`, the 36/285 bounce `HitTiles`/sound) — the dust-skip
 //! convention (ai001_a/b/c), so the flight is RNG-free BY CONSTRUCTION.
 //! The state-bearing draws live at their C# sites on the pool's pass
 //! stream (`rng` = the update loop's `Main.rand`):
@@ -138,7 +138,7 @@ pub(crate) fn covers(kind: u16) -> bool {
 
 /// `AI_001`'s special-bullet body for one slot, in the C#'s own block
 /// order. `npcs` is the pool's NPC slice (the 207 homing scan
-/// `:56824-56865` and the 285 bounce re-target `:18583-18590`);
+/// `:57787-57828` and the 285 bounce re-target `:18583-18590`);
 /// `local_immunity` is the slot's 256-entry local-NPC cooldown row (the
 /// re-target's `localNPCImmunity[i] != 0` exclusion, `:45645-45648`).
 /// Every early `Kill(); return` is the port's death convention
@@ -178,7 +178,7 @@ pub(crate) fn step(
 
 /// W4-g63 — the full step with the caller's `UpdateProjectiles` stream +
 /// the live dust pool: the 207's `alpha < 170` 10-point trail
-/// (`:56780-56793`) is RE-ARMED at the head of the homing block. Every
+/// (`:57743-57756`) is RE-ARMED at the head of the homing block. Every
 /// other kind's stream stays untouched (no emitter fires).
 pub(crate) fn step_dust(
     p: &mut Projectile,
@@ -257,10 +257,10 @@ pub(crate) fn step_dust(
     if p.kind == SILVER_BULLET {
         let _ = rng.next_range(0, 6);
     }
-    // `:56778-56887` — the 207 Chlorophyte homing block (the 837 Book of
+    // `:57741-57851` — the 207 Chlorophyte homing block (the 837 Book of
     // Skulls sibling is `ai_book_of_skulls`' kind). It sits in the C#'s
-    // pre-gravity else-if chain (`:56753` `if (type == 357) … else if
-    // (type == 207 || type == 837)`), so a homing bullet NEVER reaches
+    // pre-gravity else-if chain (`:57741` `else if (type == 207 || type ==
+    // 837)`), so a homing bullet NEVER reaches
     // the generic gravity arm — the steer replaces it.
     if p.kind == CHLOROPHYTE_BULLET {
         chlorophyte_homing(p, world, npcs, rng, dust, dust_ctx);
@@ -281,8 +281,21 @@ pub(crate) fn step_dust(
     move_bullet(p, world, npcs, local_immunity);
 }
 
-/// The 207's homing block (`Projectile.cs:56778-56887`), in the C#'s own
-/// order: the trail-dust window (W4-g63 RE-ARMED, `:56780-56793`),
+/// `Projectile.cs:57791-57794` / `:57815-57821`: the 207 homing block's
+/// NPC target point is `position + (width / 2, height / 2)` with the C#'s
+/// INT division (an odd hitbox truncates: a 21-px-tall green slime gives
+/// +10, not +10.5). The shared [`npc_center`] is the float
+/// `Entity.Center` half and stays on the 285 re-target (`:18588`).
+fn npc_center_int(n: &Npc) -> Vec2 {
+    let (w, h) = n.size();
+    Vec2::new(
+        n.x + ((w as i32) / 2) as f32,
+        n.y + ((h as i32) / 2) as f32,
+    )
+}
+
+/// The 207's homing block (`Projectile.cs:57741-57851`), in the C#'s own
+/// order: the trail-dust window (W4-g63 RE-ARMED, `:57743-57756`),
 /// the speed latch, the alpha fade, the acquire scan, the held-target
 /// validity check and the steer blend.
 fn chlorophyte_homing(
@@ -293,16 +306,16 @@ fn chlorophyte_homing(
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
-    // `:56780-56793` — W4-g63: the `alpha < 170` 10-point dust-75 trail
+    // `:57743-57756` — W4-g63: the `alpha < 170` 10-point dust-75 trail
     // RE-ARMED (no explicit draws; the window reads the PRE-fade alpha,
-    // the C# block sits above the `alpha -= 25` at `:56809`).
+    // the C# block sits above the `alpha -= 25` at `:57772`).
     if p.alpha < 170 {
         crate::projectile_trail_dust::chlorophyte_bullet_trail(
             &crate::projectile_trail_dust::TrailSlot::of(p),
             rng, dust, dust_ctx, world,
         );
     }
-    // `:56802-56808` — `num185 = (float)Math.Sqrt(vx*vx + vy*vy)`; the
+    // `:57765-57771` — `num185 = (float)Math.Sqrt(vx*vx + vy*vy)`; the
     // first tick latches `localAI[0]` to the launch speed (the steer
     // keeps THAT speed, not the current one).
     let launch = ((p.vel.x * p.vel.x + p.vel.y * p.vel.y) as f64).sqrt() as f32;
@@ -310,14 +323,14 @@ fn chlorophyte_homing(
         p.local_ai[0] = launch;
     }
     let speed = p.local_ai[0];
-    // `:56809-56816` — `alpha -= 25` while positive, clamp 0.
+    // `:57772-57779` — `alpha -= 25` while positive, clamp 0.
     if p.alpha > 0 {
         p.alpha -= 25;
     }
     if p.alpha < 0 {
         p.alpha = 0;
     }
-    // `:56817-56821` — the scan state: `num187/num188` the target centre
+    // `:57780-57784` — the scan state: `num187/num188` the target centre
     // (seeded at the projectile's own position), `num189 = 300f` the
     // Manhattan range, `flag5` the found flag, `num190` the picked index.
     let cx = p.pos.x + p.w * 0.5;
@@ -326,14 +339,14 @@ fn chlorophyte_homing(
     let mut ty = p.pos.y;
     let mut best = 300.0f32;
     let mut found = false;
-    // `:56822-56846` — the acquire scan, only while `ai[1] == 0f`: every
+    // `:57785-57808` — the acquire scan, only while `ai[1] == 0f`: every
     // chaseable NPC inside the Manhattan 300 with a clear `Collision.
     // CanHit` line; the running minimum wins (a true nearest — the
     // earlier index keeps an exact tie: the strict `<` here mirrors the
     // C# `num196 < num191`, so an equal-distance LATER NPC never replaces
     // the current pick). The C# writes
-    // `ai[1] = num190 + 1` AFTER the loop (`:56841-56844`) and resets
-    // `flag5 = false` (`:56845`) — the held-target block below re-sets
+    // `ai[1] = num192 + 1` AFTER the loop (`:57804-57807`) and resets
+    // `flag5 = false` (`:57808`) — the held-target block below re-sets
     // it from the fresh lock, so the acquire tick DOES steer.
     if p.ai[1] == 0.0 {
         let mut picked = 0usize;
@@ -342,8 +355,15 @@ fn chlorophyte_homing(
                 continue;
             }
             let (nw, nh) = n.size();
-            let nx = n.x + nw * 0.5;
-            let ny = n.y + nh * 0.5;
+            // `:57791-57794` — the NPC centre is `position + (width/2,
+            // height/2)` with the C#'s INT division (an odd hitbox
+            // truncates; e.g. a 21-px-tall scaled slime gives +10, not
+            // +10.5). The projectile centre is its own `width * 0.5f`
+            // float (`:57836` steer vector; 207's 4×4 row makes the scan's
+            // `width / 2` identical).
+            let nc = npc_center_int(n);
+            let nx = nc.x;
+            let ny = nc.y;
             let manhattan = (cx - nx).abs() + (cy - ny).abs();
             if manhattan < best && can_hit(world, cx, cy, 1.0, 1.0, n.x, n.y, nw, nh) {
                 best = manhattan;
@@ -354,13 +374,13 @@ fn chlorophyte_homing(
             }
         }
         if found {
-            // `:56843` — `ai[1] = num190 + 1` (the 1-based lock).
+            // `:57806` — `ai[1] = num192 + 1` (the 1-based lock).
             p.ai[1] = (picked + 1) as f32;
         }
-        // `:56845` — `flag5 = false`.
+        // `:57808` — `flag5 = false`.
         found = false;
     }
-    // `:56847-56865` — the held-target validity: `npc[ai[1]-1]` active
+    // `:57810-57828` — the held-target validity: `npc[ai[1]-1]` active
     // and `CanBeChasedBy(ignoreDontTakeDamage: true)` and
     // `!dontTakeDamage`. The C# `else` binds to that validity `if`, so the
     // lock (`ai[1]`) drops ONLY on an invalid NPC; a valid target that is
@@ -370,7 +390,9 @@ fn chlorophyte_homing(
         let idx = (p.ai[1] - 1.0) as usize;
         match npcs.get(idx) {
             Some(n) if chaseable_held(n) && !n.dont_take_damage => {
-                let nc = npc_center(n);
+                // `:57815-57821` — the held target's centre is the same
+                // INT-divided `width/2`, `height/2` (`npc_center_int`).
+                let nc = npc_center_int(n);
                 if (cx - nc.x).abs() + (cy - nc.y).abs() < 1000.0 {
                     found = true;
                     tx = nc.x;
@@ -380,18 +402,18 @@ fn chlorophyte_homing(
             _ => p.ai[1] = 0.0,
         }
     }
-    // `:56866-56869` — `if (!this.friendly) flag5 = false`: a hostile
+    // `:57829-57832` — `if (!this.friendly) flag5 = false`: a hostile
     // 207 never steers (the pool's friendly default is true).
     if !p.friendly {
         found = false;
     }
-    // `:56870-56886` — the steer: the to-target direction at the LATCHED
+    // `:57833-57850` — the steer: the to-target direction at the LATCHED
     // speed, blended `(velocity * (num202 - 1) + d) / num202` with
     // `num202 = 8` (the 837 sibling uses 20 — not this kind).
     if found {
         let dx = tx - cx;
         let dy = ty - cy;
-        // `:56876` — `num201 = num198 / (float)Math.Sqrt(dx*dx + dy*dy)`
+        // `:57835-57843` — `num201 = num198 / (float)Math.Sqrt(dx*dx + dy*dy)`
         // (the double sqrt). The C# divides UNGUARDED: an exactly
         // coincident centre yields infinity, `0 * infinity` then NaN in
         // both velocity components — the port keeps that same NaN so the
@@ -757,9 +779,9 @@ mod tests {
         assert_eq!(p.alpha, 0, "the floor clamps");
     }
 
-    /// The 207 acquire (`:56822-56846`): a chaseable NPC inside the
+    /// The 207 acquire (`:57785-57808`): a chaseable NPC inside the
     /// Manhattan 300 with a clear line latches `ai[1] = index + 1`; the
-    /// latch tick steers through the held block (`:56847-56886`) at the
+    /// latch tick steers through the held block (`:57810-57849`) at the
     /// LATCHED speed (`localAI[0]`), blend `(v * 7 + d) / 8`.
     #[test]
     fn s1_p_i18_the_chlorophyte_acquires_and_steers() {
@@ -786,7 +808,29 @@ mod tests {
         assert!(p.vel.y > 0.5, "the blend keeps turning down");
     }
 
-    /// The 207 lock drop (`:56861-56864`): a `dontTakeDamage` target
+    /// The 207 target centre is the C#'s INT-divided `width / 2`
+    /// (`Projectile.cs:57791-57794`): an odd hitbox truncates. A 9×7
+    /// slime at (200, 200) targets (204, 203) — not the float `Entity.Center`
+    /// (204.5, 203.5) — so the steer reads dx = 42, dy = 41.
+    #[test]
+    fn s1_p_i18_the_chlorophyte_uses_the_truncated_int_npc_centre() {
+        let w = world();
+        let mut n = slime(0.0, 0.0);
+        n.size_override = Some((9.0, 7.0));
+        n.x = 200.0;
+        n.y = 200.0;
+        let mut p = proj(CHLOROPHYTE_BULLET, 4.0, 0.0);
+        step(&mut p, &w, std::slice::from_ref(&n), &[0; 256]);
+        assert_eq!(p.ai[1], 1.0, "the target is inside the Manhattan 300");
+        let len = ((42.0f32 * 42.0 + 41.0 * 41.0) as f64).sqrt() as f32;
+        let k = 4.0 / len;
+        assert!((p.vel.x - (28.0 + 42.0 * k) / 8.0).abs() < 1e-5, "vx {}", p.vel.x);
+        assert!((p.vel.y - (41.0 * k) / 8.0).abs() < 1e-5, "vy {}", p.vel.y);
+        // The helper itself: (9 / 2, 7 / 2) = (4, 3), truncated.
+        assert_eq!(npc_center_int(&n), Vec2::new(204.0, 203.0));
+    }
+
+    /// The 207 lock drop (`:57824-57827`): a `dontTakeDamage` target
     /// clears `ai[1]` and the shot flies straight again.
     #[test]
     fn s1_p_i18_the_chlorophyte_drops_a_shielded_lock() {

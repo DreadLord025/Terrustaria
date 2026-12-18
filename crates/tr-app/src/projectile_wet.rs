@@ -14,12 +14,12 @@
 //! pattern), the dispatch forwards it into `pending_dust_bursts` and
 //! `projectile_dust::drain` replays the burst on the `UpdateProjectiles`
 //! stream. The case-19 SOUND rides the pool's existing `pending_splashes`
-//! drain: shimmer entry style 4 (`:16871`) / exit style 5 (`:16953`), every
+//! drain: shimmer entry style 4 (`:16881`) / exit style 5 (`:16963`), every
 //! other arm the int overload's DEFAULT style 1 (`SoundEngine.cs:102`).
-//! The shimmer loops play TEN times in C# but the case-19 playing guard
-//! (`LegacySoundPlayer.cs:872-874`) refuses plays 2-10 before any draw (the
-//! first instance is live within the tick), so the port queues ONE play —
-//! stream-identical, the 9 guard-refused siblings cited.
+//! The shimmer loops play TEN times in C# (`:16859-16882` entry /
+//! `:16941-16964` exit: the `PlaySound(19, ..., 4|5)` sits INSIDE the
+//! 10-dust loop), so the dispatch (`projectile.rs:40984-40998`) queues TEN
+//! plays for a shimmer edge and one for every other liquid family.
 //!
 //! Probes: `Collision.LavaCollision` (`Collision.cs:1653-1684`, the FULL
 //! box) → `crate::player::lava_collision`; `Collision.WetCollision`
@@ -44,9 +44,12 @@
 //! * `HandleMovement(wetVelocity)`'s wet velocity scaling (`:17612-17655`:
 //!   ×0.5 water / ×0.25 honey / ×0.375 shimmer) — the movement lane, outside
 //!   the window; the port's arms integrate movement inside the AI dispatch
-//!   (the `kill_step`-in-arm convention), so the wet block runs AFTER the
-//!   tick's move — a one-tick position lead for the splash box, the recorded
-//!   queue→drain deviation family (ANALYSIS). W4-d53 FINAL census: the
+//!   (the `kill_step`-in-arm convention), and the pool dispatch runs the wet
+//!   block BEFORE this sub-step's AI/move (`projectile.rs:40956-41011`, the
+//!   C# order AI -> wet machine -> Shimmer -> oldPosition -> HandleMovement
+//!   folded to wet -> Shimmer -> AI/move): the splash box reads the pre-AI
+//!   position (a one-tick lead in the other direction, the recorded
+//!   queue→drain deviation family, ANALYSIS). W4-d53 FINAL census: the
 //!   item-side wetVelocity blend landed (e19 `a849b310d`/`939e45dc8`, f47
 //!   `8d11597b4` — WorldItem's ApplyMovement); the PROJECTILE side is
 //!   PORTED for the flail (`flail_wet_factor`, S1-P-i07) and the d3 boulder
@@ -77,9 +80,10 @@
 //! * The two pre-AI wet substitutes stay as documented read-lag feeds: the
 //!   bobber's head `probe_wet` (the i35 one-tick-lag deviation) and the
 //!   aiStyle-16 dispatch's centre-cell `wet` write (the i16 stand-in). This
-//!   machine is the authoritative writer at the C# position (post-AI); the
-//!   substitutes feed only their arms' pre-AI reads, exactly the lagged
-//!   state the C# AI reads (the previous tick's wet block).
+//!   machine is the authoritative writer at the dispatch's pre-AI/pre-move
+//!   slot (projectile.rs:40956-41012); the substitutes feed only their arms'
+//!   pre-AI reads, the lagged state the C# AI reads (the previous tick's
+//!   wet block).
 
 use crate::projectile::Projectile;
 use tr_core::world::World;
@@ -139,6 +143,219 @@ fn correct_slope_collision(kind: u16) -> bool {
     crate::projectile::proj_pet(kind) || matches!(kind, 1098 | 1105 | 1123)
 }
 
+/// `ProjectileID.Sets.IsAPhaseblade` (`ProjectileID.cs:33`) — the 15
+/// phaseblade/phaser kinds (`projectile.rs::is_a_phaseblade`'s set).
+fn is_phaseblade(kind: u16) -> bool {
+    matches!(kind, 1059..=1072 | 1074 | 1075 | 1076 | 1101 | 1102)
+}
+
+/// `Projectile.GetCollisionParams` (`Projectile.cs:19887-20042`) VERBATIM
+/// for the wet probe: returns `(colWidth, colHeight, offsetX, offsetY)`
+/// with `offset = Center - (colWidth, colHeight) * resizeAnchor`
+/// (`:17602-17603`). Mirrors the C# arm order, including the two
+/// independent pre-chain overrides (aiStyle 60, 1097) and the default
+/// `(0.5, 0.5)` anchor; `projectile.rs::collision_params` is the partial
+/// shared table the dry probes still read (cross-file gap outside F090).
+fn get_collision_params(p: &Projectile) -> (f32, f32, f32, f32) {
+    let style = crate::projectile::proj_data(p.kind).map_or(255, |d| d.ai_style);
+    let w = p.w;
+    let h = p.h;
+    let mut cw = w;
+    let mut ch = h;
+    let mut ax = 0.5f32;
+    let mut ay = 0.5f32;
+    // `:19892-19901` — the two independent pre-chain overrides.
+    if style == 60 {
+        cw = 1.0;
+        ch = 1.0;
+    }
+    if p.kind == 1097 {
+        cw = 2.0;
+        ch = 2.0;
+    }
+    if p.kind == 1023 {
+        cw = 14.0;
+        ch = 14.0;
+    } else if p.kind == 969 {
+        cw = 18.0;
+        ch = 32.0;
+    } else if matches!(p.kind, 771 | 822 | 823 | 843 | 846 | 845 | 852) {
+        cw = w;
+        ch = 34.0;
+        ax = 0.75;
+        ay = 0.75;
+    } else if matches!(p.kind, 824 | 839 | 840 | 850 | 853) {
+        cw = w;
+        ch = 58.0;
+        ax = 0.75;
+        ay = 0.75;
+    } else if matches!(p.kind, 826 | 830 | 838) {
+        cw = w;
+        ch = 38.0;
+        ax = 0.75;
+        ay = 0.75;
+    } else if matches!(p.kind, 828 | 829 | 827 | 844) {
+        cw = w;
+        ch = 22.0;
+        ax = 0.75;
+        ay = 0.75;
+    } else if style == 29
+        || style == 49
+        || matches!(p.kind, 28 | 1136 | 906 | 903 | 904 | 910 | 1077)
+    {
+        cw = w - 8.0;
+        ch = h - 8.0;
+    } else if matches!(p.kind, 250 | 267 | 297 | 323 | 3 | 711) {
+        // `:19941-19945` — the 6×6 arm (the c2037 kind-3 case).
+        cw = 6.0;
+        ch = 6.0;
+    } else if p.kind == 383 {
+        cw = 14.0;
+        ch = 14.0;
+    } else if p.kind == 308 {
+        cw = 26.0;
+        ch = h;
+    } else if matches!(p.kind, 663 | 665 | 667 | 677 | 678 | 679 | 691 | 692 | 693) {
+        cw = 16.0;
+        ch = h;
+    } else if matches!(p.kind, 688 | 689 | 690) {
+        cw = 16.0;
+        ch = h;
+        ax = 0.5;
+        ay = 1.0;
+    } else if matches!(p.kind, 669 | 706) {
+        cw = 10.0;
+        ch = 10.0;
+    } else if matches!(p.kind, 261 | 277) {
+        cw = 26.0;
+        ch = 26.0;
+    } else if matches!(
+        p.kind,
+        481 | 491 | 106 | 262 | 271 | 270 | 272 | 273 | 274 | 280 | 288 | 301 | 320 | 333 | 335
+            | 343 | 344 | 497 | 496 | 6 | 19 | 113 | 52 | 520 | 523 | 585 | 598 | 599 | 636 | 837
+            | 861 | 867 | 971 | 975 | 1000 | 1052 | 1088
+    ) || is_phaseblade(p.kind)
+    {
+        cw = 10.0;
+        ch = 10.0;
+    } else if matches!(p.kind, 514 | 1024) {
+        cw = 4.0;
+        ch = 4.0;
+    } else if matches!(
+        p.kind,
+        1116 | 1038 | 248 | 247 | 507 | 508 | 662 | 680 | 685 | 757 | 928
+    ) {
+        cw = w - 12.0;
+        ch = h - 12.0;
+    } else if style == 18 || p.kind == 254 {
+        cw = w - 36.0;
+        ch = h - 36.0;
+    } else if matches!(p.kind, 182 | 190 | 33 | 229 | 237 | 243 | 866) {
+        cw = w - 20.0;
+        ch = h - 20.0;
+    } else if style == 27 {
+        cw = w - 12.0;
+        ch = h - 12.0;
+    } else if p.kind == 533 && p.ai[0] >= 6.0 {
+        cw = w + 6.0;
+        ch = h + 6.0;
+    } else if p.kind == 755 && p.ai[0] >= 0.0 {
+        cw = w + 6.0;
+        ch = h + 6.0;
+    } else if matches!(p.kind, 582 | 634 | 635 | 902) {
+        cw = 8.0;
+        ch = 8.0;
+    } else if p.kind == 617 {
+        cw = ((20.0 * p.scale) as i32) as f32;
+        ch = cw;
+    } else if p.kind == 304 {
+        cw = 4.0;
+        ch = 4.0;
+    } else if style == 9 {
+        cw = 4.0;
+        ch = 4.0;
+    } else if matches!(p.kind, 931 | 1039) {
+        cw = 4.0;
+        ch = 4.0;
+    }
+    // `:17603` — `vector = Center - new Vector2(colWidth, colHeight) * resizeAnchor`.
+    let ox = w * 0.5 - cw * ax;
+    let oy = h * 0.5 - ch * ay;
+    (cw, ch, ox, oy)
+}
+
+/// `HandleMovement`'s `flag6` (`Projectile.cs:17492-17600`), passed as
+/// both `Collision.TileCollision` fall-through flags at `:17631`/`:17645`/
+/// `:17659`. The player-dependent arms (`:17494-17517`: the owned pets'
+/// `playerBottom - 12` rule and the 500/653/1018 `+4` rule) read the
+/// slot's `should_fall_through`, the value the pet AIs latch from
+/// `Main.player[owner]` (`pet_fall_through`, `projectile_ai067_b.rs:98`;
+/// the port's carrier, `projectile.rs:43315-43317`) — this helper has no
+/// player argument. Every other arm is the verbatim C# order.
+fn handle_movement_flag6(p: &Projectile, style: u8) -> bool {
+    let mut flag6 = true;
+    if crate::projectile::proj_pet(p.kind) {
+        // `:17494-17501` — `flag6 = false; if (playerBottom - 12 > bottom)`.
+        flag6 = p.should_fall_through;
+    }
+    if matches!(p.kind, 500 | 653 | 1018) {
+        // `:17502-17517` — `flag6 = false; if (player.Bottom.Y > Bottom.Y + 4f)`.
+        flag6 = p.should_fall_through;
+    }
+    if p.kind == 378 {
+        flag6 = false;
+    }
+    if style == 62 {
+        flag6 = true;
+    }
+    if style == 66 {
+        flag6 = true;
+    }
+    if matches!(p.kind, 317 | 373) {
+        flag6 = true;
+    }
+    if matches!(p.kind, 281 | 253) {
+        flag6 = false;
+    }
+    if style == 53 {
+        flag6 = false;
+    }
+    if style == 197 {
+        flag6 = true;
+    }
+    if matches!(p.kind, 9 | 1037 | 1049 | 12 | 15 | 13) {
+        flag6 = false;
+    }
+    if style == 10
+        && crate::projectile::FALLING_BLOCK_NO_PLATFORM_FALL.contains(&p.kind)
+    {
+        flag6 = false;
+    }
+    if p.kind == 24 {
+        flag6 = false;
+    }
+    if style == 99 && p.ai[0] == -2.0 {
+        flag6 = false;
+    }
+    match p.kind {
+        663 | 665 | 667 | 677 | 678 | 679 | 688 | 689 | 690 | 691 | 692 | 693 | 1105 => {
+            flag6 = false;
+        }
+        759 => flag6 = true,
+        1020 => {
+            // `:17590-17594` — `WrapAngle(rotation) >= PI/2 || < -PI/2`.
+            let num = crate::projectile::wrap_angle(p.rot);
+            flag6 = num >= std::f32::consts::FRAC_PI_2 || num < -std::f32::consts::FRAC_PI_2;
+        }
+        _ => {}
+    }
+    if crate::projectile::proj_data(p.kind).is_some_and(|d| d.decides_manual_fall_through) {
+        // `:17597-17600` — `if (decidesManualFallThrough) flag6 = shouldFallThrough`.
+        flag6 = p.should_fall_through;
+    }
+    flag6
+}
+
 /// THE `wet_velocity` helper (S1-P-i57, R-244-1): the integrate-swap vector
 /// for the generic movement funnels — the C# `wetVelocity` local that
 /// `UpdatePosition` (`:20439-20446`) integrates while wet. PURE (no slot
@@ -162,21 +379,24 @@ fn correct_slope_collision(kind: u16) -> bool {
 ///   slope post-pass ([`correct_slope_collision`] gate; the slope's
 ///   position delta folds into the returned displacement).
 ///
-/// Folds (recorded, ANALYSIS): the `flag6` fall-through pair folds `true`
-/// (the boulder precedent — the per-kind `:17479-17582` switch is the dry
-/// probe stand-ins' own deviation); the `:17590` 440/449/606-ai[1]==1 /
+/// Folds (recorded, ANALYSIS): the `:17476-17586` `flag6` fall-through
+/// and `ignoreDoors` flags are PORTED ([`handle_movement_flag6`] +
+/// `proj_pet`, `:17492-17600`); the `:17494-17517` player-dependent
+/// projPet/500/653/1018 arms read the slot's `should_fall_through`, which
+/// the pet AIs latch from `Main.player[owner]` (`pet_fall_through`,
+/// `projectile_ai067_b.rs:98`). The `:17604` 440/449/606-ai[1]==1 /
 /// 466/580/640-localAI[1] latch gate stays with the dry arms' existing
-/// fold; `GetCollisionParams`' per-kind box overrides now ride the shared
-/// [`Projectile::collision_params`] table (`:19887`) — the probe collides
-/// `Center - (cw, ch) * resizeAnchor`, not the slot box (a06-x109-3).
+/// fold; `GetCollisionParams` is PORTED VERBATIM in
+/// [`get_collision_params`] (`:19887-20042`) — the probe collides
+/// `Center - (cw, ch) * resizeAnchor` (`:17602-17603`), not the slot box.
 /// The `:17670-17712` wet slope post-pass is
 /// PORTED ([`correct_slope_collision`] + [`crate::collision::slope_collision`],
 /// its position delta folded into the returned displacement). The C# wet
 /// arm's `base.velocity` rewrite is the stand-ins' concern, not this
 /// integrate vector's (the d3 full port owns its own). The aiStyle-10
-/// falling-block arm (`:17592`) runs its OWN `TileCollision` chain and never
+/// falling-block arm (`:17606`) runs its OWN `TileCollision` chain and never
 /// writes `wetVelocity` — exempt (the un-scaled capture integrates). The
-/// `:17590` latch gate (the 440/449/606 `ai[1] == 1` / 466 `localAI[1] == 1`
+/// `:17604` latch gate (the 440/449/606 `ai[1] == 1` / 466 `localAI[1] == 1`
 /// / 580/640 `localAI[1] > 0` states) wraps the whole factor block — those
 /// latched states skip the drag too.
 pub(crate) fn wet_velocity(p: &Projectile, world: &World) -> glam::Vec2 {
@@ -186,7 +406,7 @@ pub(crate) fn wet_velocity(p: &Projectile, world: &World) -> glam::Vec2 {
     if !p.tile_collide || update_position_skips(p) {
         return p.vel;
     }
-    // `:17590-17592` — the latch gate + the aiStyle-10 arm precede the
+    // `:17604-17606` — the latch gate + the aiStyle-10 arm precede the
     // `else if (base.wet)` factor block; neither writes `wetVelocity`.
     let style = crate::projectile::proj_data(p.kind).map_or(255, |d| d.ai_style);
     if style == 10
@@ -197,22 +417,38 @@ pub(crate) fn wet_velocity(p: &Projectile, world: &World) -> glam::Vec2 {
         return p.vel;
     }
     let before = p.vel;
-    // `:17603` — `vector = Center - new Vector2(colWidth, colHeight) *
-    // resizeAnchor` (`GetCollisionParams`, `:19887`): the probe box is NOT
+    // `:17602-17603` — `GetCollisionParams` then `vector = Center - new
+    // Vector2(colWidth, colHeight) * resizeAnchor`: the probe box is NOT
     // the slot box for the shrunk/anchor rows (aiStyle 60, 969, the DD2
-    // sentries, the phaseblades, …). One table serves the dry probes and this
-    // one (a06-x109-3).
-    let (cw, ch, ox, oy) = p.collision_params();
+    // sentries, the phaseblades, …). [`get_collision_params`] carries the
+    // full C# table (a06-x109-3; a06-410).
+    let (cw, ch, ox, oy) = get_collision_params(p);
     let probe_box = [p.pos.x + ox, p.pos.y + oy];
-    let tc = crate::collision::tile_collision(
-        world,
-        probe_box,
-        [p.vel.x, p.vel.y],
-        cw,
-        ch,
-        true,
-        true,
-    );
+    // `:17492-17600` — `flag6` for BOTH the fallThrough and fall2 slots
+    // and `ignoreDoors = Main.projPet[type]` (`:17493`). The pet kinds
+    // collide through closed doors (the 10/388 `SET_CLOSED_DOORS` skip).
+    let fall = handle_movement_flag6(p, style);
+    let tc = if crate::projectile::proj_pet(p.kind) {
+        crate::collision::tile_collision_ignore_doors(
+            world,
+            probe_box,
+            [p.vel.x, p.vel.y],
+            cw,
+            ch,
+            fall,
+            fall,
+        )
+    } else {
+        crate::collision::tile_collision(
+            world,
+            probe_box,
+            [p.vel.x, p.vel.y],
+            cw,
+            ch,
+            fall,
+            fall,
+        )
+    };
     let post = glam::Vec2::new(tc.vel[0], tc.vel[1]);
     let mut disp = wet_drag(post, before, f);
     // `:17670-17712` — the wet SLOPE post-pass, gated on `!correctSlopeCollision`
@@ -784,8 +1020,9 @@ mod tests {
             }
         }
         // A STOCK-box kind: kind 1 (the Wooden Arrow, 10×10, aiStyle 1) is in
-        // NO `GetCollisionParams` arm, so the probe box is the slot box (kind
-        // 3 is the 6×6 arm and would probe a shrunk, centred box).
+        // NO `GetCollisionParams` arm, so the probe box is the slot box; kind
+        // 3 is the C# 6×6 arm (`Projectile.cs:19941-19945`) and probes a
+        // shrunk, centred box (its own witness below).
         let mut p = shot(1);
         p.tile_collide = true;
         p.wet = true;
@@ -798,6 +1035,156 @@ mod tests {
         // velocity (0,2) — the wet arm differs ONLY by the y factor.
         p.wet = false;
         assert_eq!(wet_velocity(&p, &w), Vec2::new(6.0, 2.0), "dry: full velocity, no probe");
+    }
+
+    /// `:19941-19945` + `:17602-17603` — the kind-3 6×6 arm: the probe box
+    /// is `Center - (6,6) * 0.5` = `pos + (2,2)`, not the slot box. Flush
+    /// against the same wall face (rx = 480) the 10×10 box would resolve
+    /// `velocity.X = 0`; the 6×6 box (left 472, right 478) resolves
+    /// `velocity.X = 480 - 478 = 2` (the blocked-axis restore keeps it),
+    /// while the unblocked y scales ×0.5 (2 → 1).
+    #[test]
+    fn s1_p_i57_kind_3_probes_the_6x6_collision_box() {
+        let mut w = World::new("wall".into(), 200, 200);
+        for x in 30..32 {
+            for y in 99..104 {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile { kind: 1, ..Default::default() };
+                w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        let mut p = shot(3);
+        p.tile_collide = true;
+        p.wet = true;
+        p.pos = Vec2::new(470.0, 101.0 * 16.0);
+        p.vel = Vec2::new(6.0, 2.0);
+        let got = wet_velocity(&p, &w);
+        assert_eq!(got.x, 2.0, "the 6×6 box's blocked x: 480 - (470 + 2 + 6)");
+        assert_eq!(got.y, 1.0, "the unblocked y scales ×0.5 (2 → 1)");
+    }
+
+    fn style_of(kind: u16) -> u8 {
+        crate::projectile::proj_data(kind).map_or(255, |d| d.ai_style)
+    }
+
+    /// `:17492-17600` — the `flag6` ladder's non-player arms: default true,
+    /// the per-type/style overrides in C# order, the aiStyle-10 falling set,
+    /// the 1020 WrapAngle split, the pet `should_fall_through` carrier and
+    /// the `decidesManualFallThrough` override.
+    #[test]
+    fn s1_p_i57_handle_movement_flag6_matches_the_csharp_ladder() {
+        let mut p = shot(3);
+        assert!(handle_movement_flag6(&p, style_of(3)), "stock aiStyle 1 → true");
+        p.kind = 378;
+        assert!(!handle_movement_flag6(&p, style_of(378)), "378 → false");
+        p.kind = 3;
+        assert!(!handle_movement_flag6(&p, 53), "aiStyle 53 → false");
+        assert!(handle_movement_flag6(&p, 62), "aiStyle 62 → true");
+        assert!(handle_movement_flag6(&p, 66), "aiStyle 66 → true");
+        assert!(handle_movement_flag6(&p, 197), "aiStyle 197 → true");
+        for kind in [9u16, 1037, 1049, 12, 15, 13, 281, 253, 24, 663, 1105] {
+            p.kind = kind;
+            assert!(!handle_movement_flag6(&p, style_of(kind)), "kind {kind} → false");
+        }
+        for kind in [317u16, 373, 759] {
+            p.kind = kind;
+            p.should_fall_through = false;
+            assert!(handle_movement_flag6(&p, style_of(kind)), "kind {kind} → true override");
+        }
+        // `:17558-17561` — aiStyle 10 + FallingBlockDoesNotFallThroughPlatforms.
+        p.kind = 71;
+        assert!(!handle_movement_flag6(&p, 10), "71 style 10 → false");
+        p.kind = 3;
+        assert!(handle_movement_flag6(&p, 10), "3 style 10 (not in the set) → true");
+        // `:17566-17569` — aiStyle 99 && ai[0] == -2.
+        p.ai[0] = -2.0;
+        assert!(!handle_movement_flag6(&p, 99), "style 99 ai0 -2 → false");
+        p.ai[0] = 0.0;
+        assert!(handle_movement_flag6(&p, 99), "style 99 ai0 0 → true");
+        // `:17590-17595` — type 1020's WrapAngle(rotation) split.
+        p.kind = 1020;
+        p.rot = 0.0;
+        assert!(!handle_movement_flag6(&p, style_of(1020)), "rotation 0 → false");
+        p.rot = 3.0;
+        assert!(handle_movement_flag6(&p, style_of(1020)), "rotation 3.0 → true");
+        p.rot = -3.0;
+        assert!(handle_movement_flag6(&p, style_of(1020)), "rotation -3.0 → true");
+        // `:17494-17501` — the pet arm reads `should_fall_through`.
+        p.kind = 111;
+        p.rot = 0.0;
+        p.should_fall_through = false;
+        assert!(!handle_movement_flag6(&p, style_of(111)), "pet 111 false → false");
+        p.should_fall_through = true;
+        assert!(handle_movement_flag6(&p, style_of(111)), "pet 111 true → true");
+        // `:17597-17600` — decidesManualFallThrough (393 One-Eyed Pirate).
+        p.kind = 393;
+        p.should_fall_through = false;
+        assert!(!handle_movement_flag6(&p, style_of(393)), "393 manual false → false");
+        p.should_fall_through = true;
+        assert!(handle_movement_flag6(&p, style_of(393)), "393 manual true → true");
+    }
+
+    /// `:17494-17501` + `:17631` — a pet's `flag6` is its latched
+    /// `should_fall_through`. Over a wooden platform (tile 19, solid-top) a
+    /// falling wet pet with `should_fall_through = false` collides (probe y
+    /// stops at the platform face: 1616 - 1610 = 6, the changed axis keeps
+    /// its post value), while `should_fall_through = true` passes through
+    /// (post y 16 → wet y 8).
+    #[test]
+    fn s1_p_i57_the_pet_flag6_rides_should_fall_through() {
+        let mut w = World::new("plat".into(), 200, 200);
+        for x in 29..32 {
+            let i = w.index(x, 101);
+            w.tiles[i] = Tile { kind: 19, ..Default::default() };
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut p = shot(111);
+        p.tile_collide = true;
+        p.wet = true;
+        p.pos = Vec2::new(470.0, 1600.0);
+        p.vel = Vec2::new(0.0, 16.0);
+        p.should_fall_through = false;
+        assert_eq!(
+            wet_velocity(&p, &w),
+            Vec2::new(0.0, 6.0),
+            "flag6 false: the platform stops the pet"
+        );
+        p.should_fall_through = true;
+        assert_eq!(
+            wet_velocity(&p, &w),
+            Vec2::new(0.0, 8.0),
+            "flag6 true: the platform is passed, y ×0.5"
+        );
+    }
+
+    /// `:17493` + `:17631` — `ignoreDoors = Main.projPet[type]`: a pet's
+    /// wet probe passes through a closed door (tile 10), a non-pet probe is
+    /// blocked by it.
+    #[test]
+    fn s1_p_i57_pet_probes_ignore_closed_doors() {
+        let mut w = World::new("door".into(), 200, 200);
+        for y in 99..103 {
+            let i = w.index(30, y);
+            w.tiles[i] = Tile { kind: 10, ..Default::default() };
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut p = shot(3);
+        p.tile_collide = true;
+        p.wet = true;
+        p.pos = Vec2::new(470.0, 101.0 * 16.0);
+        p.vel = Vec2::new(6.0, 2.0);
+        assert_eq!(
+            wet_velocity(&p, &w),
+            Vec2::new(2.0, 1.0),
+            "non-pet: the 6×6 probe is blocked by the door (x 6→2, y 2→1)"
+        );
+        p.kind = 111; // Main.projPet
+        p.should_fall_through = false;
+        assert_eq!(
+            wet_velocity(&p, &w),
+            Vec2::new(3.0, 1.0),
+            "pet: the door is skipped, the drag ×0.5 runs"
+        );
     }
 
     /// RNG-neutral A/B (same-seed) — the helper is PURE: it reads the slot +
