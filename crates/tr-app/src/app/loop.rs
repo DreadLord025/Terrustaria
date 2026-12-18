@@ -203,12 +203,16 @@ fn clamped_display_size(
 }
 
 /// The swapchain extent for the live window: fullscreen renders the chosen
-/// internal resolution (floored at the 800x600 minimum, `Main.cs:68219-68222`)
-/// and lets presentation stretch it
+/// internal resolution and lets presentation stretch it
 /// (`Main.SetDisplayMode`'s `PreferredBackBufferWidth/Height = width/height`,
 /// `Main.cs:66374-66392`); windowed uses the client rect, but the C# still
 /// forces it even and clamps to 800x600..`maxScreenW/H` (`Main.cs:68160-68171`
 /// / `:68200-68201`, the form's `MinimumSize` is `:66344-66345`).
+///
+/// Fullscreen enters the borderless/maximized/fullscreen arm of
+/// `SetDisplayMode` (`Main.cs:68139-68171`: proportional `maxScreenW/H`
+/// pre-clamp) and reaches the shared tail (`:68219-68222`: even mask, then
+/// the `minScreenW/H` 800x600 floor) — [`clamped_display_size`] is that path.
 ///
 /// `proportional` selects the C# over-cap pre-clamp: the
 /// borderless/maximized/fullscreen arm scales the size down proportionally
@@ -223,12 +227,16 @@ fn surface_size_for(
     max_screen: (i32, i32),
 ) -> PhysicalSize<u32> {
     if fullscreen {
-        // `Main.cs:68219-68222`: the axes are masked even and floored at
-        // `minScreenW`/`minScreenH` (800x600) on this same arm.
-        PhysicalSize::new(
-            internal.0.max(MIN_SCREEN_W as u32),
-            internal.1.max(MIN_SCREEN_H as u32),
-        )
+        // `Main.cs:68160-68171` + `:68219-68222`: the chosen internal pair
+        // takes the same proportional `maxScreenW/H` cap, even mask
+        // (`width &= 0x7FFFFFFE`) and 800x600 floor as every other arm of
+        // `SetDisplayMode` (c0197).
+        let (width, height) = clamped_display_size(
+            internal.0.min(i32::MAX as u32) as i32,
+            internal.1.min(i32::MAX as u32) as i32,
+            max_screen,
+        );
+        PhysicalSize::new(width, height)
     } else if proportional {
         let (width, height) = clamped_display_size(
             client.width.min(i32::MAX as u32) as i32,
@@ -454,6 +462,47 @@ fn chat_lines_inserted(
 fn scaled_front_pointer(src: Vec2, ui_scale: f32) -> Vec2 {
     let inv = 1.0 / ui_scale;
     Vec2::new((src.x * inv).trunc(), (src.y * inv).trunc())
+}
+
+/// The front path's release click dispatch (`UserInterface.cs:247-254`): a
+/// release inside `lastDown` raises `ClickEvent` even when the press was a
+/// `DoubleClick` (`:236-245` leaves `LastDown` set and the `:247` arm does not
+/// test `LastClicked`). The port resolves the click against the LIVE screen's
+/// table (`App::handle_front_click`), so after a double press that already
+/// hopped screens a replay would hit the NEW screen's element instead of the
+/// old `lastDown` — only a release still on the pressed element (`hit` == the
+/// pressed id) replays it (c0189).
+fn front_release_should_click(
+    event: Option<PointerEvent>,
+    double_press: bool,
+    hit: Option<u32>,
+    pressed_id: Option<u32>,
+) -> bool {
+    event == Some(PointerEvent::Click) && (!double_press || hit == pressed_id)
+}
+
+/// `Main.GetInputText`'s Ctrl/Shift shortcut gate (`Main.cs:20309-20342`):
+/// `Ctrl && !Alt` accepts Z/X/C/V and — in the same else-if chain — `Insert`
+/// as the copy alias of `C` (`:20320`); otherwise `Shift` accepts
+/// `Delete`/`Insert` (`:20333-20342`). The callers use it to decide whether
+/// an event with an empty typed queue still reaches `get_input_text` —
+/// Ctrl+Insert carries no typed char and was dropped by the early return
+/// before the keyboard pass saw it (c0195).
+fn input_text_shortcut(
+    control: bool,
+    alt: bool,
+    shift: bool,
+    edge: bool,
+    code: KeyCode,
+) -> bool {
+    (control
+        && !alt
+        && edge
+        && matches!(
+            code,
+            KeyCode::KeyZ | KeyCode::KeyX | KeyCode::KeyC | KeyCode::KeyV | KeyCode::Insert
+        ))
+        || (shift && edge && matches!(code, KeyCode::Insert | KeyCode::Delete))
 }
 
 impl ApplicationHandler for App {
@@ -690,12 +739,7 @@ impl ApplicationHandler for App {
             // The winit event routes never deliver the matching key-up or
             // button-up for a key held across the switch, so those bits would
             // stay latched — clear them here instead.
-            WindowEvent::Focused(focused) => {
-                self.window_focused = focused;
-                if !focused {
-                    self.reset_held_input();
-                }
-            }
+            WindowEvent::Focused(focused) => self.focus_changed(focused),
             WindowEvent::RedrawRequested => {
                 // Re-anchor before the frame: the whole immediate-mode UI root
                 // (`ui::state_root::root_rect([0, 0, screen])`) and every
@@ -1242,34 +1286,34 @@ impl ApplicationHandler for App {
                     // chest arm (`Main.cs:17435-17452`) for the slot window. The
                     // machine consumes the delta once (`:219-223`) and hands the
                     // consumed value back here.
+                    // `UserInterface.Update` sends the wheel only to the
+                    // `GetElementAt` hit (`UserInterface.cs:223-226`), so the
+                    // emote list is a target only while the pointer is over it
+                    // — the Back panel and the scrollbar are misses (c0187).
+                    let emote_list = if step != 0 {
+                        self.emote_wheel_target()
+                    } else {
+                        None
+                    };
                     let over_ui = step != 0
                         && self.menu.is_none()
                         && self.front.is_none()
-                        && (self.emotes.menu_open || self.inventory_open);
+                        && (emote_list.is_some() || self.inventory_open);
                     self.pointer.queue_scroll(step);
                     let ui_delta = match self.pointer.scroll_wheel(over_ui.then_some(SCROLL_UI)) {
                         Some(PointerEvent::ScrollWheel { delta }) => delta,
                         _ => 0,
                     };
-                    // `UIList.ScrollWheel`: the emotes wheel scrolls while it is
-                    // open — `ViewPosition -= evt.ScrollWheelValue` in PIXELS
-                    // (`UIList.cs:107-114`), clamped by the setter
-                    // (`UIScrollbar.cs:45`). The wheel delta is the raw
-                    // `PlayerInput.ScrollWheelDeltaForUI` (XNA 120/notch,
-                    // `PlayerInput.cs:898-899`); the port's notch stand-in
-                    // scales it to the 36 px cell stride (W4-g54).
-                    if ui_delta != 0
-                        && self.menu.is_none()
-                        && self.front.is_none()
-                        && self.emotes.menu_open
-                    {
-                        let (sw, sh) = self.hud_screen_size();
-                        let screen = Vec2::new(sw, sh);
-                        let panel = crate::ui::emotes::panel_rect(screen, true);
-                        let list = crate::ui::emotes::list_rect(&panel, true);
-                        let max = crate::ui::emotes::max_scroll(&self.emotes.groups, &list);
-                        self.emotes
-                            .scroll_by(ui_delta as f32 * crate::ui::emotes::CELL, max);
+                    // `UIList.ScrollWheel` (`UIList.cs:109-116`):
+                    // `_scrollbar.ViewPosition -= evt.ScrollWheelValue` in
+                    // PIXELS, clamped by the setter (`UIScrollbar.cs:45`). The
+                    // C# raw value is 120 per detent (`PlayerInput.cs:898-899`)
+                    // — the port's shared `WHEEL_STEP`; the old `* CELL` spent
+                    // a whole detent on the 36 px emote cell (c0187).
+                    if ui_delta != 0 {
+                        if let Some(list) = emote_list {
+                            self.emote_wheel_scroll(ui_delta, &list);
+                        }
                     }
                     // `Main.DoScrollingInInventory`'s chest arm
                     // (`Main.cs:17435-17452`): the wheel scrolls the chest
@@ -1465,6 +1509,14 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
+                // `PlayerInput.MouseInput` returns before reading the mouse
+                // when `!FocusHelper.AllowInputProcessing` (`PlayerInput.cs:
+                // 1412-1416`): `MouseX/Y` only advance on a `MouseInfo` change
+                // (`:1424-1427`), so an unfocused window must not move the
+                // pointer, drag handles or fire hover edges (c0190).
+                if !self.cursor_motion_allowed() {
+                    return;
+                }
                 // `PlayerInput.RawMouseScale = width / ClientBounds.Width`
                 // (`Main.cs:66323`): with a fullscreen internal backbuffer the
                 // OS pointer is in window pixels, while every game/UI read is
@@ -1619,13 +1671,20 @@ impl ApplicationHandler for App {
             return;
         }
         // a13-main-01-1 — `Main.EndDraw`'s 1/60 accumulator gate
-        // (`Main.cs:63362-63379`): present only once `UpdateTimeAccumulator`
-        // reaches `TARGET_FRAME_TIME * 599/600`. The port's accepted-step clock
-        // back-dates `last_frame` by the banked backlog (`app/frame.rs`), so
-        // `last_frame + TARGET_FRAME_TIME` is the present deadline; an
-        // over-budget frame leaves it in the past and presents at once, exactly
-        // like the C# leftover banked in the accumulator. A `WaitUntil` timer
-        // replaces the C# busy spin with the identical cadence.
+        // (`Main.cs:63362-63379`): the C# spins until `UpdateTimeAccumulator`
+        // reaches `TARGET_FRAME_TIME * 599/600` before presenting. The port's
+        // tick gate is the accepted-step clock (`banked_update_step`,
+        // `app/frame.rs:42-48`): a refresh with `wall_step < TARGET_FRAME_TIME`
+        // returns before every counter (`Main.cs:17282-17288`), so the full
+        // `TARGET_FRAME_TIME` is the present deadline. Locating `last_frame` by
+        // the banked backlog (`app/frame.rs:905`) leaves an over-budget frame
+        // in the past and presents at once, exactly like the C# leftover
+        // banked in the accumulator. Waking at the C# 599/600 threshold would
+        // re-enter `frame()` below one tick, run nothing and immediately
+        // re-request the redraw (a busy spin for the remaining 1/600 tick);
+        // the full-tick deadline is the port's deliberate equivalent
+        // (c0192). A `WaitUntil` timer replaces the C# busy spin with the
+        // identical cadence.
         let due = self.last_frame
             + Duration::from_secs_f32(crate::app::frame::TARGET_FRAME_TIME);
         if Instant::now() >= due {
@@ -2002,10 +2061,14 @@ impl App {
                 // `lastDown.ContainsPoint(this.MousePosition)`
                 // (`:246`) against the pressed element's
                 // stored rect; `hit` is the legacy fallback.
-                // A double press already dispatched on the
-                // press, so its trailing `ClickEvent` (the C#
-                // raises it on the same old element) must not
-                // run the NEW screen's table.
+                // C# still raises `ClickEvent(lastDown)` on the release
+                // after a `DoubleClick` press (`:236-255`: the press keeps
+                // `LastDown` set and the release `:247-254` arm runs either
+                // way), so the trailing click is not dropped. The port's
+                // `handle_front_click` dispatches on the LIVE screen table,
+                // so to keep the C# old-element target when the double press
+                // already hopped screens, only a release still on the pressed
+                // element replays it (c0189).
                 let double_press = self.pointer.last_press_also_down();
                 let mouse = self.front_pointer();
                 // `lastDown.ContainsPoint(this.MousePosition)`
@@ -2024,9 +2087,7 @@ impl App {
                     hit,
                     live_rect,
                 );
-                if self.pointer_event == Some(crate::ui::pointer::PointerEvent::Click)
-                    && !double_press
-                {
+                if front_release_should_click(self.pointer_event, double_press, hit, pressed_id) {
                     self.handle_front_click();
                 }
             }
@@ -2184,6 +2245,40 @@ impl App {
             && !self.bestiary_open
             && !self.emotes.menu_open
             && !self.ingame_options.open
+    }
+
+    /// The emote wheel's `UIList` rect when the pointer is over it, else
+    /// `None`: `UserInterface.Update` dispatches the wheel only to
+    /// `GetElementAt`'s hit (`UserInterface.cs:223-226`) and
+    /// `UIList.ScrollWheel` (`UIList.cs:109-116`) lives on the list. The Back
+    /// panel is a sibling above the list; the attached `UIScrollbar` is
+    /// appended to the container after the list (`UIEmotesMenu.cs:287-300`),
+    /// so it wins the hit over the list's 7.5 px overlap column and — with no
+    /// `ScrollWheel` override — bubbles to the container instead of the
+    /// sibling list.
+    fn emote_wheel_target(&self) -> Option<[f32; 4]> {
+        if self.menu.is_some() || self.front.is_some() || !self.emotes.menu_open {
+            return None;
+        }
+        let (sw, sh) = self.hud_screen_size();
+        let panel = crate::ui::emotes::panel_rect(Vec2::new(sw, sh), true);
+        let attached = crate::ui::emotes::scrollbar_attaches(&self.emotes.groups, &panel);
+        let list = crate::ui::emotes::list_rect(&panel, attached);
+        let mouse = self.hud_pointer();
+        let over_bar = attached
+            && crate::ui::in_rect(mouse, crate::ui::emotes::scrollbar_rect(&panel));
+        (crate::ui::in_rect(mouse, list) && !over_bar).then_some(list)
+    }
+
+    /// One `UIList.ScrollWheel` step over the emote list
+    /// (`UIList.cs:109-116`): `_scrollbar.ViewPosition -= evt.ScrollWheelValue`
+    /// in pixels, clamped by the setter (`UIScrollbar.cs:45`). `notches` is the
+    /// port's `LineDelta` count; one detent is the C# raw 120 units
+    /// (`PlayerInput.cs:898-899`, the shared `WHEEL_STEP`, c0187).
+    fn emote_wheel_scroll(&mut self, notches: i32, list: &[f32; 4]) {
+        let max = crate::ui::emotes::max_scroll(&self.emotes.groups, list);
+        self.emotes
+            .scroll_by(notches as f32 * crate::ui::char_select::WHEEL_STEP, max);
     }
 
     /// S1-P-i54 — one hotbar digit press (`Player.cs:25095-25134` +
@@ -2623,11 +2718,7 @@ impl App {
                 }
             }
         }
-        let shortcut = (control
-            && !alt
-            && edge
-            && matches!(code, KeyCode::KeyZ | KeyCode::KeyX | KeyCode::KeyC | KeyCode::KeyV))
-            || (shift && edge && matches!(code, KeyCode::Insert | KeyCode::Delete));
+        let shortcut = input_text_shortcut(control, alt, shift, edge, code);
         if typed.is_empty() && !shortcut {
             return;
         }
@@ -2727,11 +2818,7 @@ impl App {
                 }
             }
         }
-        let shortcut = (control
-            && !alt
-            && edge
-            && matches!(code, KeyCode::KeyZ | KeyCode::KeyX | KeyCode::KeyC | KeyCode::KeyV))
-            || (shift && edge && matches!(code, KeyCode::Insert | KeyCode::Delete));
+        let shortcut = input_text_shortcut(control, alt, shift, edge, code);
         if typed.is_empty() && !shortcut {
             return false;
         }
@@ -2925,6 +3012,34 @@ impl App {
         if !self.settings.smart_cursor_toggle {
             self.smart_cursor_used = false;
         }
+    }
+
+    /// The `WindowEvent::Focused` flip of `FocusHelper.AllowInputProcessing`
+    /// (`PlayerInput.ResetInputsOnActiveStateChange`, `PlayerInput.cs:507-529`).
+    /// A focus loss releases every held bit ([`Self::reset_held_input`]) because
+    /// the winit event routes deliver no key-up/button-up across the switch.
+    ///
+    /// On regain the C# re-reads the polled devices:
+    /// `Main.keyState = Keyboard.GetState()` and the `Main.inputText`/
+    /// `Main.oldInputText` pair (`:514-516`), so a key still physically held
+    /// is down again. winit is event-driven and exposes no
+    /// `Keyboard.GetState()` poll, so the port cannot re-sample held
+    /// keys/buttons here: they stay unset until the next press/repeat event
+    /// arrives. Documented deviation (c0185, LOW/PROBABLE).
+    fn focus_changed(&mut self, focused: bool) {
+        self.window_focused = focused;
+        if !focused {
+            self.reset_held_input();
+        }
+    }
+
+    /// `PlayerInput.MouseInput`'s focus gate (`PlayerInput.cs:1412-1416`):
+    /// while `!FocusHelper.AllowInputProcessing` the polled `MouseInfo` is
+    /// replaced with a placeholder and `MouseX/Y` stay frozen (`:1424-1427`
+    /// only advance on a `MouseInfo` change), so cursor motion is ignored
+    /// while the window is unfocused (c0190).
+    fn cursor_motion_allowed(&self) -> bool {
+        self.window_focused
     }
 
     /// `DoUpdate_AltEnter_ToggleFullscreen` (`Main.cs:18385-18400`): the
@@ -3234,6 +3349,16 @@ impl App {
                 // (`:18761-18762`).
                 self.audio.play("Menu_Tick");
                 self.light_mode = self.light_mode.next();
+                // `Lighting.Mode` is one static in C# (`Main.cs:18762`), and
+                // `SaveSettings` writes it back (`Main.cs:4405`): mirror the
+                // toggled mode into the persisted setting (`LightMode::ALL`
+                // port ordinal: Color 0, White 1, Retro 2, Trippy 3) so a
+                // later `apply_settings` cannot roll the live mode back
+                // (c0427 / a04-005 follow-up).
+                self.settings.light_mode = tr_core::lighting::LightMode::ALL
+                    .iter()
+                    .position(|m| *m == self.light_mode)
+                    .unwrap_or(0) as u8;
                 // `Lighting.NextLightMode` (`Lighting.cs:165-173`): the Mode
                 // setter resets `renderCount` and `Lighting.Clear()` zeroes
                 // the active engine's presented values — no state leaks
@@ -4853,6 +4978,159 @@ mod tests {
         app.front_release_key(KeyCode::KeyP);
         assert!(active(&app), "a non-movement release leaves the hold alone");
     }
+
+    /// c0185 — `PlayerInput.ResetInputsOnActiveStateChange`
+    /// (`PlayerInput.cs:507-529`): the focus flip resets the held input on
+    /// loss and reopens the gate on regain. winit exposes no
+    /// `Keyboard.GetState()` poll, so the regain re-sample is a documented
+    /// limitation (`focus_changed`).
+    #[test]
+    fn c0185_focus_flip_clears_on_loss_and_reopens_the_gate() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.keys.insert(KeyCode::KeyD);
+        app.physical_keys.insert(KeyCode::KeyD);
+        app.focus_changed(false);
+        assert!(!app.window_focused);
+        assert!(!app.cursor_motion_allowed(), "unfocused freezes cursor motion");
+        assert!(app.keys.is_empty(), "focus loss releases the held keys");
+        assert!(app.physical_keys.is_empty());
+        app.focus_changed(true);
+        assert!(app.window_focused, "regain reopens the input gate");
+        assert!(app.cursor_motion_allowed());
+    }
+
+    /// c0190 — `PlayerInput.MouseInput` returns before reading the mouse when
+    /// `!FocusHelper.AllowInputProcessing` (`PlayerInput.cs:1412-1416`):
+    /// cursor motion is ignored while the window is unfocused.
+    #[test]
+    fn c0190_cursor_motion_is_ignored_while_unfocused() {
+        let mut app = flow_app(None, vec![], vec![]);
+        assert!(app.cursor_motion_allowed(), "the focused window reads motion");
+        app.focus_changed(false);
+        assert!(!app.cursor_motion_allowed(), "unfocused freezes the pointer");
+        app.focus_changed(true);
+        assert!(app.cursor_motion_allowed());
+    }
+
+    /// c0187 (a13-157 / a03-055 / a03-056) — the emote wheel is a `UIList`:
+    /// `UserInterface.Update` delivers the wheel only to the element under the
+    /// pointer (`UserInterface.cs:223-226`; `UIList.ScrollWheel`,
+    /// `UIList.cs:109-116`), and `ViewPosition -= evt.ScrollWheelValue` spends
+    /// the raw 120-unit detent (`PlayerInput.cs:898-899`, `WHEEL_STEP`), not
+    /// the 36 px cell stride.
+    #[test]
+    fn c0187_emote_wheel_hit_tests_the_list_and_spends_120_per_detent() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.emotes.open();
+        let (sw, sh) = app.hud_screen_size();
+        let panel = crate::ui::emotes::panel_rect(Vec2::new(sw, sh), true);
+        let attached = crate::ui::emotes::scrollbar_attaches(&app.emotes.groups, &panel);
+        assert!(attached, "the default page has an attached scrollbar");
+        let list = crate::ui::emotes::list_rect(&panel, attached);
+        // Inside the list rect: the list is the scroll target.
+        app.mouse_pos = Vec2::new(list[0] + 10.0, list[1] + 10.0);
+        assert_eq!(app.emote_wheel_target(), Some(list));
+        // The Back panel is outside the list: the wheel misses.
+        let back = crate::ui::emotes::back_rect(&panel);
+        app.mouse_pos = Vec2::new(back[0] + back[2] * 0.5, back[1] + back[3] * 0.5);
+        assert!(app.emote_wheel_target().is_none(), "Back is not a UIList");
+        // The scrollbar is a container sibling appended after the list
+        // (`UIEmotesMenu.cs:295-299`): a wheel over it bubbles past the list.
+        let bar = crate::ui::emotes::scrollbar_rect(&panel);
+        app.mouse_pos = Vec2::new(bar[0] + bar[2] * 0.5, bar[1] + bar[3] * 0.5);
+        assert!(
+            app.emote_wheel_target().is_none(),
+            "the scrollbar misses the list"
+        );
+        // A point outside the panel entirely misses too.
+        app.mouse_pos = Vec2::new(5.0, 5.0);
+        assert!(app.emote_wheel_target().is_none());
+        // One wheel-down detent moves the view by 120 px, not CELL (36).
+        let max = crate::ui::emotes::max_scroll(&app.emotes.groups, &list);
+        assert!(max >= 120.0, "the default page scrolls past one detent (max {max})");
+        app.emotes.scroll = 0.0;
+        app.emote_wheel_scroll(-1, &list);
+        assert_eq!(app.emotes.scroll, 120.0, "one detent = WHEEL_STEP px");
+        app.emotes.close();
+        assert!(app.emote_wheel_target().is_none(), "the closed wheel has no target");
+    }
+
+    /// c0189 — `UserInterface.HandleClick` (`UserInterface.cs:236-255`): a
+    /// `DoubleClick` press leaves `LastDown` set, so the release still raises
+    /// `ClickEvent(lastDown)` (`:247-254`). The port's live-screen dispatch
+    /// replays it only while the release is still on the pressed element.
+    #[test]
+    fn c0189_release_after_double_press_still_clicks_the_pressed_element() {
+        use crate::ui::pointer::PointerEvent::{Click, Down, Up};
+        assert!(front_release_should_click(
+            Some(Click),
+            false,
+            Some(4),
+            Some(4)
+        ));
+        assert!(
+            front_release_should_click(Some(Click), true, Some(4), Some(4)),
+            "the trailing ClickEvent after a DoubleClick press is kept"
+        );
+        assert!(
+            !front_release_should_click(Some(Click), true, Some(9), Some(4)),
+            "a double press that hopped screens must not replay on the new element"
+        );
+        assert!(!front_release_should_click(Some(Up), false, Some(4), Some(4)));
+        assert!(!front_release_should_click(Some(Down), false, Some(4), Some(4)));
+    }
+
+    /// c0195 — `Main.GetInputText`'s `Ctrl && !Alt` arm includes `Insert` as
+    /// the copy alias of `C` (`Main.cs:20320`): the early return in the chat
+    /// and virtual-keyboard passes must let Ctrl+Insert through with an empty
+    /// typed queue.
+    #[test]
+    fn c0195_ctrl_insert_reaches_get_input_text() {
+        assert!(
+            input_text_shortcut(true, false, false, true, KeyCode::Insert),
+            "Ctrl+Insert is the copy shortcut (`Main.cs:20320`)"
+        );
+        assert!(input_text_shortcut(true, false, false, true, KeyCode::KeyC));
+        assert!(
+            !input_text_shortcut(true, true, false, true, KeyCode::Insert),
+            "Ctrl+Alt skips the Ctrl arm (the else branch needs Shift)"
+        );
+        assert!(
+            !input_text_shortcut(true, false, false, false, KeyCode::Insert),
+            "repeat events are not a press edge"
+        );
+        assert!(input_text_shortcut(false, false, true, true, KeyCode::Insert));
+        assert!(input_text_shortcut(false, false, true, true, KeyCode::Delete));
+        assert!(!input_text_shortcut(false, false, true, true, KeyCode::KeyZ));
+    }
+
+    /// c0427 follow-up (a04-005) — `Lighting.Mode` is one static in C#
+    /// (`Main.cs:18762`) and `SaveSettings` writes it (`:4405`): the Shift+F9
+    /// toggle mirrors the mode into `settings.light_mode`, so the next
+    /// `apply_settings` (options toggle, zoom drag, …) keeps it.
+    #[test]
+    fn c0427_f9_toggle_mirrors_the_mode_into_settings_light_mode() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.settings.light_mode = 0;
+        app.light_mode = tr_core::lighting::LightMode::ALL[0];
+        app.physical_keys.insert(KeyCode::ShiftLeft);
+        app.world_key(KeyCode::F9);
+        let expected = tr_core::lighting::LightMode::ALL[0].next();
+        assert_eq!(app.light_mode, expected, "Shift+F9 cycles the live mode");
+        let ordinal = tr_core::lighting::LightMode::ALL
+            .iter()
+            .position(|m| *m == expected)
+            .unwrap() as u8;
+        assert_eq!(
+            app.settings.light_mode, ordinal,
+            "the persisted setting follows the live mode"
+        );
+        app.apply_settings();
+        assert_eq!(
+            app.light_mode, expected,
+            "apply_settings keeps the toggled mode"
+        );
+    }
 }
 
 /// The EoW presence check for the debug spawn (any active segment).
@@ -4960,6 +5238,55 @@ mod display_surface_tests {
                 width: 1920,
                 height: 1080
             }
+        );
+    }
+
+    /// c0197 — `Main.SetDisplayMode` (`Main.cs:68160-68171`, `:68219-68222`):
+    /// the fullscreen arm also runs the proportional `maxScreenW/H` cap, the
+    /// even mask (`&= 0x7FFFFFFE`) and the 800x600 floor on the chosen
+    /// internal resolution.
+    #[test]
+    fn c0197_fullscreen_internal_resolution_is_capped_masked_and_floored() {
+        let hidef = GraphicsProfile::HiDef.max_screen();
+        let reach = GraphicsProfile::Reach.max_screen();
+        // Odd internal pair: both axes mask even.
+        assert_eq!(
+            surface_size_for(
+                true,
+                (1921, 1081),
+                PhysicalSize::new(2560, 1440),
+                false,
+                hidef
+            ),
+            PhysicalSize::new(1920, 1080)
+        );
+        // Over the HiDef 4096 ceiling: proportional cap (3000/5000*4096 =
+        // 2457.6 -> 2457), then the even mask -> 2456.
+        assert_eq!(
+            surface_size_for(
+                true,
+                (5000, 3000),
+                PhysicalSize::new(5120, 2880),
+                false,
+                hidef
+            ),
+            PhysicalSize::new(4096, 2456)
+        );
+        // Over the Reach 1920x1200 ceiling: 5000x3000 -> 1920x1152.
+        assert_eq!(
+            surface_size_for(
+                true,
+                (5000, 3000),
+                PhysicalSize::new(2560, 1440),
+                false,
+                reach
+            ),
+            PhysicalSize::new(1920, 1152)
+        );
+        // Below the floor: 0x0 -> 800x600.
+        assert_eq!(
+            surface_size_for(true, (0, 0), PhysicalSize::new(800, 600), false, hidef),
+            PhysicalSize::new(800, 600)
         );
     }
 }
