@@ -8116,6 +8116,13 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
         // `DefaultToFlail`'s pair (`:10753-10762`) — the ten flail kinds.
         BALL_O_HURT | BLUE_MOON | SUNFURY | DAO_OF_POW | THE_MEATBALL | FLOWER_POW
         | DRIPPLER_FLAIL | MACE | FLAMING_MACE | FLAIRON => (true, 10),
+        // c1861 — `DefaultToWhip`'s pair (`:10772-10773`) — the 18 whip
+        // kinds (`:8191-8217`, `:8718-8729`, `:9038-9041`, `:9789-9820`,
+        // `:10345-10348`).
+        BLAND_WHIP | SWORD_WHIP | MACE_WHIP | SCYTHE_WHIP | COOL_WHIP | FIRE_WHIP
+        | THORN_WHIP | RAINBOW_WHIP | BONE_WHIP | COB_WHIP | CORRUPT_WHIP
+        | CRIMSON_WHIP | METEOR_WHIP | FLOWER_WHIP | EEL_WHIP | CONSTELLATION_WHIP
+        | MOON_LORD_WHIP | SLIME_WHIP => (true, -1),
         // The summon rows' local pairs (Phase 1): the Guardian
         // (`Projectile.cs:6721-6722`), the Storm Tigers
         // (`:8096-8097`/`:8110-8111`/`:8124-8125`), Abigail (`:9111-9112`),
@@ -11598,6 +11605,36 @@ mod tests {
             (1128, 5),
         ] {
             assert_eq!(proj_frames(k), n, "kind {k}");
+        }
+    }
+
+    /// c1861 — `Projectile.cs:10760-10774`: `DefaultToWhip` sets
+    /// `usesLocalNPCImmunity = true` and `localNPCHitCooldown = -1`
+    /// (`:10772-10773`); every whip SetDefaults arm routes through it
+    /// (`:8191-8217`, `:8718-8729`, `:9038-9041`, `:9789-9820`,
+    /// `:10345-10348`).
+    #[test]
+    fn c1861_the_whip_rows_carry_default_to_whip_local_immunity() {
+        for kind in [
+            BLAND_WHIP, SWORD_WHIP, MACE_WHIP, SCYTHE_WHIP, COOL_WHIP, FIRE_WHIP,
+            THORN_WHIP, RAINBOW_WHIP, BONE_WHIP, COB_WHIP, CORRUPT_WHIP,
+            CRIMSON_WHIP, METEOR_WHIP, FLOWER_WHIP, EEL_WHIP,
+            CONSTELLATION_WHIP, MOON_LORD_WHIP, SLIME_WHIP,
+        ] {
+            let d = proj_data(kind).unwrap_or_else(|| panic!("kind {kind} rowed"));
+            assert_eq!((d.w, d.h), (18.0, 18.0), "kind {kind}");
+            assert_eq!(d.ai_style, 165, "kind {kind}");
+            assert_eq!(d.penetrate, -1, "kind {kind}");
+            assert!(!d.tile_collide, "kind {kind}");
+            assert!(d.uses_local_immunity, "kind {kind} (:10772)");
+            assert_eq!(d.local_hit_cooldown, -1, "kind {kind} (:10773)");
+            assert!(!d.uses_id_static_immunity, "kind {kind}");
+            let extra = if matches!(kind, SWORD_WHIP | SCYTHE_WHIP | RAINBOW_WHIP) {
+                2
+            } else {
+                1
+            };
+            assert_eq!(d.extra_updates, extra, "kind {kind}");
         }
     }
 }
