@@ -1359,12 +1359,17 @@ impl App {
             };
             if target.count > 0 {
                 if self.cursor_override == CURSOR_TRASH {
-                    // `ItemSlot.cs:731-748`: the stack replaces the trash
-                    // contents (`:739`), the cell turns to air (`:741`), then
+                    // `ItemSlot.cs:731-748`: the Journey research pre-step
+                    // (`:733-737`: the clone only-finishes attempt then the
+                    // old trash stack, non-short-circuit `|`) runs before the
+                    // stack replaces the trash contents (`:739`), the cell
+                    // turns to air (`:741`), then
                     // `CoinSlot.ForceSlotState(slot, context, inv[slot])`
                     // (`:746`) resets the cell's coin-slot rank to air
-                    // before the arm returns (`:747`). The vanilla index is
+                    // before the arm returns (`:747`); either research success
+                    // suppresses the `TrashItem` cue. The vanilla index is
                     // `row_favorite_index` (`coin_slot_index`/`ammo_slot_index`).
+                    let researched = self.cursor_trash_research(target);
                     self.equip.trash = target;
                     if context == 1 {
                         self.equip.coins[k] = EMPTY_SLOT;
@@ -1377,17 +1382,19 @@ impl App {
                         0,
                         0,
                     );
-                    if let Some(idx) = crate::soundid::SOUND_STYLES
-                        .iter()
-                        .position(|s| s.name == "TrashItem")
-                    {
-                        self.audio.play_use_sound(
-                            idx as u16,
-                            -1.0,
-                            -1.0,
-                            0.0,
-                            self.rngs.global(),
-                        );
+                    if !researched {
+                        if let Some(idx) = crate::soundid::SOUND_STYLES
+                            .iter()
+                            .position(|s| s.name == "TrashItem")
+                        {
+                            self.audio.play_use_sound(
+                                idx as u16,
+                                -1.0,
+                                -1.0,
+                                0.0,
+                                self.rngs.global(),
+                            );
+                        }
                     }
                     self.audio
                         .play_grab_sound(-1.0, -1.0, self.rngs.global());
@@ -4820,12 +4827,17 @@ impl App {
         let right = right_edge || self.place_down;
         self.ui_left_press = false;
         self.ui_right_press = false;
-        // `ItemSlot.Handle` clears `newAndShiny` on the HOVER for every
-        // context and either button (`ItemSlot.cs:921`/`:1643`), so the glow
-        // is consumed without a click (B5).
-        if let Some(slot) = self.slot_at_mouse() {
-            if slot < crate::item::INV {
-                self.new_and_shiny[slot] = false;
+        // `ItemSlot.LeftClick`/`RightClick` clear `newAndShiny` on every
+        // handled slot (`ItemSlot.cs:893`/`:1621`), which only runs while the
+        // inventory is open (`ItemSlot.Handle` at `Main.cs:42123` for the
+        // hovered grid cell); the closed hotbar only draws (`ItemSlot.Draw`
+        // ctx 13, `Main.cs:44783`), so a mere hover there must not consume
+        // the glow (a13/a13-146).
+        if self.inventory_open {
+            if let Some(slot) = self.slot_at_mouse() {
+                if slot < crate::item::INV {
+                    self.new_and_shiny[slot] = false;
+                }
             }
         }
         if !left && !right {
@@ -5002,7 +5014,26 @@ impl App {
                 mouse_item_is_dye,
                 ui::chrome::page_tab_sizes(&self.lookups),
             ) {
-                if let Some(sel) = ui::chrome::page_tab_click(tab, self.equip_page_selected) {
+                if tab == 3 {
+                    // `Main.DrawPageIcons`' capture-mode arm (`Main.cs:43966-43993`,
+                    // F499 c0065): `CaptureModeDisabled` silences it (`flag =
+                    // false`, `:43968-43970`); otherwise
+                    // `CaptureManager.Instance.Active = true` (the setter runs
+                    // `ToggleCamera(true)`, whose activation edge plays 10 —
+                    // `CaptureManager.cs:29-42`, `CaptureInterface.cs:1054-1074`),
+                    // `blockMouse = true` (`:43979`), then `PlaySound(10)` at
+                    // `:43992`. `PlayerInput.UsingGamepad` is always false in
+                    // the port (keyboard-only, `docs/ANALYSIS.md`), so the
+                    // `QuickScreenshot` arm (`:43972-43975`) is unreachable.
+                    if !self.capture.capture_mode_disabled {
+                        if let Some(cue) = self.capture.set_active(true) {
+                            self.audio.play_menu(cue);
+                        }
+                        self.block_mouse = true;
+                        self.audio.play_menu("Menu_Open"); // `SoundEngine.PlaySound(10)` (`:43992`)
+                    }
+                } else if let Some(sel) = ui::chrome::page_tab_click(tab, self.equip_page_selected)
+                {
                     self.equip_page_selected = sel;
                     // `SoundEngine.PlaySound(10)` (`:42857`) — the port's cue.
                     self.audio.play_menu("Menu_Open");
@@ -5081,7 +5112,16 @@ impl App {
             let (mx, my) = (self.hud_pointer().x, self.hud_pointer().y);
             let mouse = Vec2::new(mx, my);
             if left && ui::inventory::reforge_slot_hit(mouse, cell) {
-                self.reforge_slot_click();
+                if self.cursor_override == CURSOR_UNEQUIP {
+                    // `OverrideLeftClick`'s cursor-7 arm (`ItemSlot.cs:749-771`)
+                    // over the ctx-5 reforge slot (`Main.cs:42771`, F499 c0075):
+                    // the `GetItem(QuickTransferFromSlot)` transfer + sound 12.
+                    let mut item = self.reforge_slot;
+                    self.quick_transfer_slot_to_backpack(&mut item);
+                    self.reforge_slot = item;
+                } else {
+                    self.reforge_slot_click();
+                }
                 return;
             }
             if left && self.reforge_slot.kind != 0 && ui::inventory::reforge_button_hit(mouse) {
@@ -5329,9 +5369,13 @@ impl App {
                         .unwrap_or(EMPTY_SLOT);
                     if target.count > 0 {
                         if self.cursor_override == CURSOR_TRASH {
-                            // `:735-746`: the stack replaces the trash
-                            // contents, `TrashItem` then 7, the cell turns to
-                            // air and `CoinSlot.ForceSlotState` closes the arm.
+                            // `:731-748`: the Journey research pre-step
+                            // (`:733-737`: clone only-finishes then the old
+                            // trash stack; non-short-circuit `|`) runs before
+                            // the stack replaces the trash contents (`:739`),
+                            // `TrashItem` then 7, the cell turns to air and
+                            // `CoinSlot.ForceSlotState` closes the arm.
+                            let researched = self.cursor_trash_research(target);
                             self.equip.trash = target;
                             if let Some(p) = self.player.as_mut() {
                                 p.banks[bi][bank_idx] = EMPTY_SLOT;
@@ -5339,17 +5383,19 @@ impl App {
                                     p.vault_favorites[bank_idx] = false;
                                 }
                             }
-                            if let Some(idx) = crate::soundid::SOUND_STYLES
-                                .iter()
-                                .position(|s| s.name == "TrashItem")
-                            {
-                                self.audio.play_use_sound(
-                                    idx as u16,
-                                    -1.0,
-                                    -1.0,
-                                    0.0,
-                                    self.rngs.global(),
-                                );
+                            if !researched {
+                                if let Some(idx) = crate::soundid::SOUND_STYLES
+                                    .iter()
+                                    .position(|s| s.name == "TrashItem")
+                                {
+                                    self.audio.play_use_sound(
+                                        idx as u16,
+                                        -1.0,
+                                        -1.0,
+                                        0.0,
+                                        self.rngs.global(),
+                                    );
+                                }
                             }
                             self.audio
                                 .play_grab_sound(-1.0, -1.0, self.rngs.global());
@@ -5614,6 +5660,21 @@ impl App {
         );
         if left
             && self.inventory_open
+            && self.cursor_override == CURSOR_UNEQUIP
+            && ui::inventory::trash_slot_at(self.hud_pointer(), trash_shifted)
+        {
+            // `OverrideLeftClick`'s cursor-7 arm (`ItemSlot.cs:749-771`) over
+            // the ctx-6 trash slot (`Main.cs:43497`, F499 c0075):
+            // `inv[slot] = GetItem(inv[slot], QuickTransferFromSlot)` then
+            // sound 12; the leftover stays in the trash slot. `ForceSlotState`
+            // is a no-op for ctx 6 (`CoinSlot.cs:294-308`).
+            let mut item = self.equip.trash;
+            self.quick_transfer_slot_to_backpack(&mut item);
+            self.equip.trash = item;
+            return;
+        }
+        if left
+            && self.inventory_open
             && ui::inventory::trash_slot_at(self.hud_pointer(), trash_shifted)
         {
             // `:909-917`: the pre-clear (checks `Item.type`, not the stack).
@@ -5843,34 +5904,40 @@ impl App {
             return;
         }
         if left && self.cursor_override == CURSOR_TRASH {
-            // `OverrideLeftClick`'s cursor-6 arm (`ItemSlot.cs:759-775`): the
+            // `OverrideLeftClick`'s cursor-6 arm (`ItemSlot.cs:731-748`): the
             // stack moves to the trash (REPLACING its contents) and the slot
-            // turns to air. The research exception (`:762`) rides the Journey
-            // research (unported); the cues are `TrashItem` (`:764`, the
-            // case-42 trackable — W4-d79 closes the bank gap) then `Grab`
-            // (`:766`, the case-7 pitch + pool).
+            // turns to air. Before that the hovered stack's clone (only if it
+            // would finish the research) and the current trash stack each run
+            // the Journey research attempt (`TryResearchingItem`, `:733-734`)
+            // — a non-short-circuit `|`; either success (its 63/64 cue)
+            // suppresses the `TrashItem` cue (`:734-737`). The cues are
+            // `TrashItem` (the case-42 trackable — W4-d79 closes the bank
+            // gap) then `Grab` (`:738`, the case-7 pitch + pool).
+            let researched = self.cursor_trash_research(self.inventory[slot]);
             self.equip.trash = self.inventory[slot].clone();
             self.inventory[slot] = EMPTY_SLOT;
             // `ItemSlot.cs:746` — the arm's tail
             // `CoinSlot.ForceSlotState(slot, context, inv[slot])` (ctx 0, the
-            // grid; `CoinSlot.cs:296-306` resets the cell's coin jump/fade
+            // grid; `CoinSlot.cs:294-308` resets the cell's coin jump/fade
             // state). The other transfer arms already call it (`:1119`/:1747).
             self.coin_slot.force_slot_state(slot as i32, 0, 0, 0);
-            // W4-d79 — `SoundID.TrashItem` (`ItemSlot.cs:764`,
+            // W4-d79 — `SoundID.TrashItem` (`ItemSlot.cs:736`,
             // `SoundID.cs:1738`'s `CreateTrackable("trash_item", 2)
             // .WithVolume(0.55).WithPitchVariance(0.25)`): the case-42 style
             // façade — the GetRandomPitch NextFloat rides the audio-only
             // stream, the pinned `_0` variation (the D3 pin), no gameplay
             // draw. Closes the recorded TrashItem bank gap (research/32 D7).
-            if let Some(idx) = crate::soundid::SOUND_STYLES
-                .iter()
-                .position(|s| s.name == "TrashItem")
-            {
-                self.audio
-                    .play_use_sound(idx as u16, -1.0, -1.0, 0.0, self.rngs.global());
+            if !researched {
+                if let Some(idx) = crate::soundid::SOUND_STYLES
+                    .iter()
+                    .position(|s| s.name == "TrashItem")
+                {
+                    self.audio
+                        .play_use_sound(idx as u16, -1.0, -1.0, 0.0, self.rngs.global());
+                }
             }
             // W4-d79 — case-7 Grab pitch + pool, bare stream
-            // (`ItemSlot.cs:766`).
+            // (`ItemSlot.cs:738`).
             self.audio
                 .play_grab_sound(-1.0, -1.0, self.rngs.global());
             return;
@@ -6225,21 +6292,26 @@ impl App {
         if !left && !right_held {
             return false;
         }
-        // The cursor-9 shift-click — `OverrideLeftClick` (`ItemSlot.cs:813-850`)
-        // → `ChestUI.TryPlacingInChest(justCheck: false)` (`:846`).
+        // The cursor-9 shift-click — `OverrideLeftClick` (`ItemSlot.cs:785-822`)
+        // → `ChestUI.TryPlacingInChest(justCheck: false)` (`:818`). Every arm
+        // ends with `CoinSlot.ForceSlotState(slot, context, inv[slot])`
+        // (`:820`, F499 c0073).
         if left && self.cursor_override == CURSOR_TO_CHEST {
-            // The Journey research arm (`ItemSlot.cs:815-820`): swap into
+            // The Journey research arm (`ItemSlot.cs:787-792`): swap into
             // the sacrifice slot, sound 7, sacrifice what fits.
             if self.journey_research_shift_active() {
                 if let Some(slot) = self.slot_at_mouse() {
                     if slot < crate::item::INV {
                         self.journey_shift_sacrifice(slot);
+                        let item = self.inventory[slot];
+                        self.coin_slot
+                            .force_slot_state(slot as i32, 0, item.kind, item.count);
                     }
                 }
                 self.ui_left_press = false;
                 return true;
             }
-            // The reforge menu's cursor-9 arm (`ItemSlot.cs:821-836`): the
+            // The reforge menu's cursor-9 arm (`ItemSlot.cs:793-809`): the
             // stack splits one item into the empty reforge slot, a single
             // item swaps (`Utils.Swap`, sound 7).
             if self.in_reforge_menu {
@@ -6263,14 +6335,42 @@ impl App {
                         self.audio
                             .play_grab_sound(-1.0, -1.0, self.rngs.global());
                     }
+                    // `ItemSlot.cs:820` — `CoinSlot.ForceSlotState(slot,
+                    // context, inv[slot])` over the remaining grid stack.
+                    let item = self.inventory[slot];
+                    self.coin_slot
+                        .force_slot_state(slot as i32, 0, item.kind, item.count);
                 }
                 self.ui_left_press = false;
                 return true;
             }
-            // The ctx-1/ctx-2 rows ride the same cursor (`ItemSlot.cs:680-686`
-            // covers 0/1/2), so the source resolves before the grid probe.
+            // The ctx-1/ctx-2 rows ride the same cursor (`ItemSlot.cs:652-658`
+            // covers 0/1/2 via TryPlacingInChest), so the source resolves
+            // before the grid probe.
             if let Some(src) = self.chest_transfer_source() {
                 chest::try_placing_from(self, src, false);
+                // `ItemSlot.cs:820` — `CoinSlot.ForceSlotState(slot, context,
+                // inv[slot])` over the drained source cell (ctx 0 grid, 1
+                // coin row slot 50+k, 2 ammo row slot 54+k; `Main.cs:42851`,
+                // `:42869`).
+                let (vs, ctx, item) = match src {
+                    chest::Source::Inv(i) => (
+                        i as i32,
+                        0,
+                        self.inventory.get(i).copied().unwrap_or(EMPTY_SLOT),
+                    ),
+                    chest::Source::Coin(k) => (
+                        crate::inv::coin_slot_index(k) as i32,
+                        1,
+                        self.equip.coins.get(k).copied().unwrap_or(EMPTY_SLOT),
+                    ),
+                    chest::Source::Ammo(k) => (
+                        crate::inv::ammo_slot_index(k) as i32,
+                        2,
+                        self.equip.ammo.get(k).copied().unwrap_or(EMPTY_SLOT),
+                    ),
+                };
+                self.coin_slot.force_slot_state(vs, ctx, item.kind, item.count);
                 self.ui_left_press = false;
                 return true;
             }
@@ -6278,6 +6378,11 @@ impl App {
                 return false;
             };
             chest::try_placing_in_chest(self, slot, false);
+            // `ItemSlot.cs:820` — `CoinSlot.ForceSlotState(slot, context,
+            // inv[slot])` (ctx 0 grid).
+            let item = self.inventory[slot];
+            self.coin_slot
+                .force_slot_state(slot as i32, 0, item.kind, item.count);
             self.ui_left_press = false;
             return true;
         }
@@ -6372,6 +6477,80 @@ impl App {
             }
         }
         false
+    }
+
+    /// `ItemSlot.TryResearchingItem` (`ItemSlot.cs:1249-1272`): the Journey
+    /// `CreativeUI.SacrificeItem` attempt (`CreativeUI.cs:288-329`) on a
+    /// detached item snapshot (`spawnExcessItem: false`). Returns whether the
+    /// item was sacrificed; on success plays `SoundID.Research` (63) or
+    /// `SoundID.ResearchComplete` (64) — the int overload, no pitch draw.
+    fn try_researching_item(&mut self, item: &mut ItemSlot, only_if_finishes: bool) -> bool {
+        // `Main.IsJourneyMode` (`Main.cs:2833`): `GameMode == 3`.
+        if self.active_player_difficulty() != 3 || item.is_air() {
+            return false; // `:1251-1258`
+        }
+        // `TryGetSacrificeNumbers` (`CreativeUI.cs:293-296`).
+        let Some((have, cap)) = self.research.sacrifice_numbers(item.kind) else {
+            return false;
+        };
+        // `Utils.Clamp(amountNeededTotal - amountWeHave, 0, amountNeededTotal)`
+        // (`:297`).
+        let needed = cap.saturating_sub(have);
+        if needed == 0 {
+            return false; // `:298-301`
+        }
+        // `Math.Min(num, item.stack)` + `flag = num2 == num` (`:302-303`).
+        let take = needed.min(item.count);
+        let done = take == needed;
+        if only_if_finishes && !done {
+            return false; // `:304-307`
+        }
+        // `:308-313`: the net report is single-player inert; the local
+        // register runs (`!Main.ServerSideCharacter`).
+        self.research.register_sacrifice(item.kind, take);
+        item.count -= take; // `:314`
+        if item.count == 0 {
+            *item = EMPTY_SLOT; // `TurnToAir` (`:315-318`)
+        }
+        let cue = if done { 64 } else { 63 }; // `:324-328`
+        // `ItemSlot.cs:1265/:1268` — `SoundEngine.PlaySound(64 | 63)`: the
+        // int overload draws no `GetRandomPitch`; 63 draws `Main.rand.Next(1, 4)`
+        // in `play_research_sound` (`LegacySoundPlayer.cs:482`).
+        self.audio.play_research_sound(cue, -1.0, -1.0, self.rngs.global());
+        true
+    }
+
+    /// `OverrideLeftClick`'s cursor-6 research pre-step (`ItemSlot.cs:731-737`):
+    /// `TryResearchingItem(ref item.DeepClone(), onlySacrificeIfItWouldFinishResearch:
+    /// true) | TryResearchingItem(ref Main.LocalPlayer.trashItem)`. The C# `|`
+    /// is non-short-circuit, so both attempts run (the clone first, then the
+    /// current trash stack); either success suppresses the `TrashItem` cue.
+    /// The trash stack's mutation is discarded by the arm's following
+    /// `trashItem = item.Clone()` (`:739`), so the snapshot is not written back.
+    fn cursor_trash_research(&mut self, item: ItemSlot) -> bool {
+        let mut probe = item;
+        let mut trash = self.equip.trash;
+        let from_clone = self.try_researching_item(&mut probe, true);
+        let from_trash = self.try_researching_item(&mut trash, false);
+        from_clone | from_trash
+    }
+
+    /// `OverrideLeftClick`'s cursor-7 arm (`ItemSlot.cs:749-771`) over a
+    /// non-29 context (ctx-5 reforge slot, ctx-6 trash slot): the stack
+    /// quick-transfers into the backpack — `inv[slot] = GetItem(inv[slot],
+    /// QuickTransferFromSlot)` — with the leftover staying in the cell, and
+    /// the arm closes with `SoundEngine.PlaySound(12)` (`:769`).
+    /// `CoinSlot.ForceSlotState` is a no-op for contexts 5/6
+    /// (`CoinSlot.cs:294-308`).
+    fn quick_transfer_slot_to_backpack(&mut self, item: &mut ItemSlot) {
+        if !item.is_air() {
+            let left = self.fill_pickup(item.kind, item.prefix, item.count);
+            item.count = left;
+            if left == 0 {
+                *item = EMPTY_SLOT;
+            }
+        }
+        self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:769`)
     }
 
     /// `ItemSlot.OverrideHover` (`ItemSlot.cs:602-625`) — the FavoriteKey arm
@@ -6596,6 +6775,40 @@ impl App {
                 return;
             }
         }
+        // `GetAlternateClickAction`'s TransferToBackpack arm (`ItemSlot.cs:688-696`,
+        // F499 c0075): a hovered ctx-5 reforge slot (`Main.cs:42771`) or ctx-6
+        // trash slot (`Main.cs:43497`) with a non-air stack the backpack can
+        // take lights cursor 7 (`AlternateClickAction.TransferToBackpack`,
+        // `:176`). The ctx-7 guide slot has no App twin (`Main.guideItem` —
+        // `app/mod.rs:7249`); the ctx-29 duplication grid's shift-click runs
+        // in `journey_clicks.rs` (`journey_duplication_clicks`).
+        {
+            let cell = self.lookups.ui_back.map_or(52.0, |b| b.width as f32);
+            let mouse = self.hud_pointer();
+            if self.in_reforge_menu && ui::inventory::reforge_slot_hit(mouse, cell) {
+                let item = self.reforge_slot;
+                if !item.is_air()
+                    && chest::inventory_has_room_for_prefixed(self, item.kind, item.prefix)
+                {
+                    self.cursor_override = CURSOR_UNEQUIP;
+                }
+                return;
+            }
+            let trash_shifted = ui::inventory::chest_or_shop_ui_visible(
+                self.open_container(),
+                self.shop_npc.is_some(),
+                self.crafting_open,
+            );
+            if ui::inventory::trash_slot_at(mouse, trash_shifted) {
+                let item = self.equip.trash;
+                if !item.is_air()
+                    && chest::inventory_has_room_for_prefixed(self, item.kind, item.prefix)
+                {
+                    self.cursor_override = CURSOR_UNEQUIP;
+                }
+                return;
+            }
+        }
         // The Journey research menu's ctx-0 arm (`ItemSlot.cs:659-665`):
         // while the research page shows, any non-air non-favorited grid slot
         // lights the transfer cursor (9) — before the reforge/chest arms.
@@ -6624,6 +6837,39 @@ impl App {
                 }
             }
             return;
+        }
+        // `GetAlternateClickAction`'s context-29 arm (`ItemSlot.cs:688-696`,
+        // F499 c0075): a fully researched duplication-grid cell
+        // (`grid_context == 29`, `UICreativeItemGrid.cs:21`) lights cursor 7
+        // when the backpack can take a fresh unprefixed stack. The grid is
+        // drawn only on the duplication page while unblocked (`CreativeUI.Draw`)
+        // and its shift-click itself is `journey_duplication_clicks`
+        // (`journey_clicks.rs`).
+        if self.journey.enabled
+            && self.journey.category == ui::journey::CATEGORY_DUPLICATION
+            && self.journey_available()
+        {
+            let (sw, sh) = self.hud_screen_size();
+            let (ts, ps, pis) = ui::journey::sheet_sizes(&self.lookups);
+            let l = ui::journey::layout(Vec2::new(sw, sh), self.journey.enabled, ts, ps, pis);
+            let items = ui::journey::grid_items(
+                &self.research,
+                &self.journey.filters,
+                &self.journey.search,
+                self.player.as_ref(),
+                self.active_player_difficulty(),
+            );
+            if let Some(i) =
+                ui::journey::grid_hit(l.list, self.journey.scroll, items.len(), self.hud_pointer())
+            {
+                let kind = items[i];
+                if ui::journey::grid_context(&self.research, kind) == 29
+                    && chest::inventory_has_room_for_prefixed(self, kind, 0)
+                {
+                    self.cursor_override = CURSOR_UNEQUIP;
+                }
+                return;
+            }
         }
         // The ctx-3 arms are the world-chest panel's (`chest >= 0`) — banks
         // keep the STORE-1 panel and no cursor-8/9 shift route (the recorded
@@ -7036,29 +7282,94 @@ impl App {
     }
 
     /// `QuickStacking.QuickStackToNearbyBanks` (`QuickStacking.cs:238-249`):
-    /// MoveCoins into each in-range bank, then the item transfer. The port's
-    /// tile-bank range scan (`NearbyChests.GetBanksInRangeOf`, `:59-83`) reads
-    /// the piggy 29 / safe 97 / defender 463 / void 491 tiles around the player;
-    /// the projectile-bank half (Money Trough / Void Lens) is unported.
+    /// MoveCoins into each in-range bank, then the item transfer.
+    /// `NearbyChests.GetBanksInRangeOf` (`NearbyChests.cs:33-91`) first scans
+    /// the container projectiles (`:44-60`: Money Trough/Chester 525/960 → -2,
+    /// Void Lens 734 → -5, `Projectile.cs:80567-80581`), then the bank tiles
+    /// (`:61-89`: piggy 29 / safe 97 / defender 463 / void 491) with a switch
+    /// on the tile type and no `active` check (F499 c0077).
     fn quick_stack_banks(&mut self) {
         let Some(p) = self.player.as_ref() else { return };
-        // `NearbyChests.GetBanksInRangeOf` (`NearbyChests.cs:42-43`) roots its
-        // scan rect in `player.Center.ToTileCoordinates()` — unlike the chest
-        // scan, which reads `player.position` (`:10`, `:24`; the port's
-        // `chest_scan` half keeps that top-left).
+        // `NearbyChests.GetBanksInRangeOf` (`NearbyChests.cs:41-43`) roots its
+        // scan rect in `player.Center.ToTileCoordinates()` (`:42`,
+        // `(int)Coord >> 4` of `Utils.cs:1891-1894`) — unlike the chest scan,
+        // which reads `player.position` (`:10`, `:24`; the port's `chest_scan`
+        // half keeps that top-left).
         let (cx, cy) = p.center();
         let reach = (crate::craft::CHEST_RANGE_PX / 16.0 + 2.0) as i32;
-        let tx = (cx / 16.0) as i32;
-        let ty = (cy / 16.0) as i32;
-        // The bank kinds in range, in raster order, deduped by bank index
-        // (`!scratch.Contains(bank)`, `NearbyChests.cs:73`).
+        let tx = (cx as i32) >> 4;
+        let ty = (cy as i32) >> 4;
+        // The void vault refuses while a Closed Void Bag 5325 is carried
+        // (`ContainerIndexToPlayerBank`, `NearbyChests.cs:118-127`); the C#
+        // scan walks `player.inventory[0..58]`, the port's grid/coin/ammo rows.
+        let closed_void_bag = self
+            .inventory
+            .iter()
+            .chain(self.equip.coins.iter())
+            .chain(self.equip.ammo.iter())
+            .any(|s| s.count > 0 && s.kind == 5325);
+        // The bank kinds in range, deduped by bank index (`!scratch.Contains(
+        // bank)`, `:55`/`:83`). `NearbyChests.cs:44-60`: the container
+        // projectiles first, in `Main.projectile[0..1000]` slot order. The
+        // projectile `Hitbox.ClosestPointInRect(player.Center)`
+        // (`Utils.cs:1645-1665`) `ToTileCoordinates` must fall in the
+        // rectangle (`:41-43`), then `ContainerIndexToPlayerBank` applies the
+        // -5 Closed Void Bag gate.
         let mut found: Vec<usize> = Vec::new();
+        for proj in self.projectiles.slots() {
+            if !proj.active {
+                continue;
+            }
+            let bi = match proj.kind {
+                525 | 960 => 0, // `TryGetContainerIndex`: bank (-2)
+                734 => 3,       // `TryGetContainerIndex`: bank4 (-5)
+                _ => continue,
+            };
+            if bi == 3 && closed_void_bag {
+                continue;
+            }
+            // `Entity.Hitbox` (`Entity.cs:171-176`): integer top-left, int
+            // width/height; the two sequential clamps per axis (no
+            // `f32::clamp`, `Utils.cs:1645-1665`).
+            let left = (proj.pos.x as i32) as f32;
+            let top = (proj.pos.y as i32) as f32;
+            let right = left + proj.w;
+            let bottom = top + proj.h;
+            let mut qx = cx;
+            if qx < left {
+                qx = left;
+            }
+            if qx > right {
+                qx = right;
+            }
+            let mut qy = cy;
+            if qy < top {
+                qy = top;
+            }
+            if qy > bottom {
+                qy = bottom;
+            }
+            let qtx = (qx as i32) >> 4;
+            let qty = (qy as i32) >> 4;
+            if qtx < tx - reach
+                || qtx > tx + reach
+                || qty < ty - reach
+                || qty > ty + reach
+            {
+                continue;
+            }
+            if !found.contains(&bi) {
+                found.push(bi);
+            }
+        }
+        // `NearbyChests.cs:61-89`: the bank tiles in raster order
+        // (`for j = Left..Right`, `for k = Top..Bottom`), deduped against the
+        // projectile entries (`:83`). The switch is on `Main.tile[j, k].type`
+        // with NO `active` check (an inactive bank tile still counts); the
+        // bounds are `WorldGen.InWorld` (`:65`) = `world.tile`'s `Some`.
         for j in (tx - reach)..=(tx + reach) {
             for k in (ty - reach)..=(ty + reach) {
                 let Some(t) = self.world.tile(j, k) else { continue };
-                if !t.active() {
-                    continue;
-                }
                 let bi = match t.kind {
                     29 => 0,  // piggy bank → bank (-2)
                     97 => 1,  // safe → bank2 (-3)
@@ -7066,12 +7377,7 @@ impl App {
                     491 => 3, // void vault → bank4 (-5)
                     _ => continue,
                 };
-                // The void vault refuses while a Closed Void Bag 5325 is carried
-                // (`ContainerIndexToPlayerBank`, `NearbyChests.cs:118-127`).
-                if bi == 3
-                    && self.inventory.iter().chain(self.equip.coins.iter()).chain(self.equip.ammo.iter())
-                        .any(|s| s.count > 0 && s.kind == 5325)
-                {
+                if bi == 3 && closed_void_bag {
                     continue;
                 }
                 if !found.contains(&bi) {
@@ -7235,17 +7541,22 @@ impl App {
             let target =
                 chest::chest_slot(&self.world_chests, chest_idx, abs).unwrap_or(EMPTY_SLOT);
             if target.count > 0 {
-                // `:735-743`: the stack replaces the trash contents (the
-                // `TrashItem` cue at `:738`, then 7 at `:742`), the cell turns
-                // to air and the ctx-3 `32` follows (`:742-745`).
+                // `:731-748`: the Journey research pre-step (`:733-737`: the
+                // clone only-finishes attempt then the old trash stack,
+                // non-short-circuit `|`) runs before the stack replaces the
+                // trash contents (`:739`), `TrashItem` then 7 (`:736`/`:738`),
+                // the cell turns to air and the ctx-3 `32` follows (`:742-745`).
+                let researched = self.cursor_trash_research(target);
                 self.equip.trash = target;
                 chest::set_chest_slot(&mut self.world_chests, chest_idx, abs, EMPTY_SLOT);
-                if let Some(idx) = crate::soundid::SOUND_STYLES
-                    .iter()
-                    .position(|s| s.name == "TrashItem")
-                {
-                    self.audio
-                        .play_use_sound(idx as u16, -1.0, -1.0, 0.0, self.rngs.global());
+                if !researched {
+                    if let Some(idx) = crate::soundid::SOUND_STYLES
+                        .iter()
+                        .position(|s| s.name == "TrashItem")
+                    {
+                        self.audio
+                            .play_use_sound(idx as u16, -1.0, -1.0, 0.0, self.rngs.global());
+                    }
                 }
                 self.audio
                     .play_grab_sound(-1.0, -1.0, self.rngs.global());
@@ -15854,6 +16165,390 @@ mod f129_fix_tests {
         assert!(
             achievement_done(&app, "HOLD_ON_TIGHT"),
             "the equip hook fired"
+        );
+    }
+}
+
+#[cfg(test)]
+mod f499_fix_tests {
+    //! F499 — C# 1.4.6.2 alignment witnesses: the `newAndShiny` hover clear
+    //! gate (`ItemSlot.cs:893`/`:1621`), the page-tab-3 capture arm
+    //! (`Main.cs:43966-43993`), the cursor-6 Journey research pre-step
+    //! (`ItemSlot.cs:731-748`), the cursor-9 `ForceSlotState` tail (`:820`),
+    //! the cursor-7 TransferToBackpack contexts 5/6/29 (`:688-696`, `:749-771`)
+    //! and `NearbyChests.GetBanksInRangeOf`'s projectile half + inactive-tile
+    //! scan (`NearbyChests.cs:33-91`).
+    use super::*;
+    use crate::app::flow::front_flow_tests::{flow_app, install_frame_world};
+    use crate::chest::WorldChest;
+
+    fn inv_app() -> App {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.inventory_open = true;
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app
+    }
+
+    fn slot(kind: u16, count: u32) -> ItemSlot {
+        ItemSlot {
+            kind,
+            name: registry::name(kind),
+            count,
+            prefix: 0,
+        }
+    }
+
+    fn chest_app(slots: Vec<ItemSlot>) -> App {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.inventory_open = true;
+        app.world_chests.push(WorldChest {
+            tile: (20, 10),
+            slots,
+            name: String::new(),
+            max_items: crate::chest::DEFAULT_MAX_ITEMS as usize,
+            ..Default::default()
+        });
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        let p = app.player.as_mut().unwrap();
+        p.chest = 0;
+        p.chest_x = 20;
+        p.chest_y = 10;
+        app
+    }
+
+    /// c0064 (`13/a13-146`): `newAndShiny` clears only in `ItemSlot.LeftClick`/
+    /// `RightClick` (`ItemSlot.cs:893`/`:1621`) reached from `ItemSlot.Handle`
+    /// (`Main.cs:42123`) while the inventory is open; the closed hotbar only
+    /// draws (`ItemSlot.Draw` ctx 13, `Main.cs:44783`), so a hover there keeps
+    /// the glow.
+    #[test]
+    fn c0064_new_and_shiny_clears_only_with_the_inventory_open() {
+        let mut app = inv_app();
+        app.inventory_open = false;
+        app.new_and_shiny[3] = true;
+        app.mouse_pos = Vec2::new(160.0, 40.0); // closed-hotbar slot 3
+        app.handle_inventory_clicks();
+        assert!(
+            app.new_and_shiny[3],
+            "the closed hotbar hover must not clear the glow"
+        );
+        app.inventory_open = true;
+        app.new_and_shiny[0] = true;
+        app.mouse_pos = Vec2::new(30.0, 30.0); // inventory grid slot 0
+        app.handle_inventory_clicks();
+        assert!(!app.new_and_shiny[0], "the open-inventory hover clears");
+        assert!(app.new_and_shiny[3], "untouched slots keep the glow");
+    }
+
+    /// c0065 (`13/a13-147`): `Main.DrawPageIcons`' tab-3 arm
+    /// (`Main.cs:43966-43993`): `CaptureManager.Instance.Active = true`
+    /// (`ToggleCamera(true)` plays 10 on the activation edge,
+    /// `CaptureManager.cs:29-42`, `CaptureInterface.cs:1054-1074`),
+    /// `blockMouse = true` (`:43979`), then `PlaySound(10)` (`:43992`);
+    /// `CaptureModeDisabled` silences the press (`:43968-43970`).
+    #[test]
+    fn c0065_page_tab_three_enters_capture_mode() {
+        let mut app = inv_app();
+        let (sw, sh) = app.screen_size();
+        let screen = Vec2::new(sw, sh);
+        let y = 174.0 + app.main_m_h() - 32.0;
+        for i in [2usize, 4, 8] {
+            app.lookups.page_icons[i] = Some(tr_render::SheetRect {
+                x: 0,
+                y: 0,
+                width: 22,
+                height: 18,
+                plain_frame: (0, 0),
+            });
+        }
+        // Tab 3 is index 2 in PAGE_TABS = [2, 1, 3].
+        let tab3 = Vec2::new(ui::chrome::page_tab_x(screen.x, 2) + 4.0, y + 4.0);
+        app.mouse_pos = tab3;
+        let before = app.audio.played_count();
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert!(app.capture.interface.active, "capture mode turned on");
+        assert!(app.block_mouse, "`blockMouse = true` (`:43979`)");
+        assert_eq!(
+            app.audio.played_count(),
+            before + 2,
+            "ToggleCamera 10 + DrawPageIcons 10 (`:43992`)"
+        );
+        // Already active: the setter is a no-op, `PlaySound(10)` still fires.
+        let before = app.audio.played_count();
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.audio.played_count(), before + 1);
+        // `CaptureModeDisabled` (`:43968-43970`): inert and silent.
+        let mut app = inv_app();
+        for i in [2usize, 4, 8] {
+            app.lookups.page_icons[i] = Some(tr_render::SheetRect {
+                x: 0,
+                y: 0,
+                width: 22,
+                height: 18,
+                plain_frame: (0, 0),
+            });
+        }
+        app.capture.capture_mode_disabled = true;
+        app.mouse_pos = tab3;
+        let before = app.audio.played_count();
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert!(!app.capture.interface.active);
+        assert!(!app.block_mouse);
+        assert_eq!(app.audio.played_count(), before, "silent when disabled");
+    }
+
+    /// c0069 (`13/a13-189`): `OverrideLeftClick`'s cursor-6 arm
+    /// (`ItemSlot.cs:731-748`) runs `TryResearchingItem` on the hovered stack's
+    /// clone (only-finishes) and on the old trash stack with a non-short-circuit
+    /// `|` (`:733-734`); the clone cannot register a partial sacrifice
+    /// (`:304-307`), the trash item's 5 Wood registers, and either success
+    /// plays 63/64 and suppresses the `TrashItem` cue (`:734-737`).
+    #[test]
+    fn c0069_trash_cursor_runs_the_journey_research_attempt() {
+        let mut app = inv_app();
+        app.session_draft = Some(crate::ui::char_creation::NewPlayerDraft {
+            difficulty: 3,
+            ..Default::default()
+        });
+        app.inventory[0] = slot(8, 50); // Torch 50/100: the clone cannot finish
+        app.equip.trash = slot(9, 5); // Wood 5/100: the trash stack registers 5
+        app.mouse_pos = Vec2::new(30.0, 30.0); // inventory grid slot 0
+        app.cursor_override = CURSOR_TRASH;
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.research.sacrificed(8), 0, "only-finishes clone refused");
+        assert_eq!(app.research.sacrificed(9), 5, "the old trash was researched");
+        assert_eq!(
+            app.equip.trash,
+            slot(8, 50),
+            "trash overwritten after the attempts"
+        );
+        assert_eq!(app.inventory[0], EMPTY_SLOT);
+
+        // A stack that finishes the research on the clone: Torch 100/100.
+        let mut app = inv_app();
+        app.session_draft = Some(crate::ui::char_creation::NewPlayerDraft {
+            difficulty: 3,
+            ..Default::default()
+        });
+        app.inventory[0] = slot(8, 100);
+        app.mouse_pos = Vec2::new(30.0, 30.0);
+        app.cursor_override = CURSOR_TRASH;
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert!(
+            app.research.is_fully_researched(8),
+            "the clone finished Torch"
+        );
+        assert_eq!(app.equip.trash, slot(8, 100));
+        assert_eq!(app.inventory[0], EMPTY_SLOT);
+    }
+
+    /// c0073 (`13/a13-188`): `OverrideLeftClick`'s cursor-9 arm always ends
+    /// with `CoinSlot.ForceSlotState(slot, context, inv[slot])`
+    /// (`ItemSlot.cs:820`), after the research/reforge/chest arms; the
+    /// coin-row path uses ctx 1 / slot 50+k (`Main.cs:42851`).
+    #[test]
+    fn c0073_cursor_nine_resets_the_coin_slot_state() {
+        let mut app = chest_app(vec![slot(71, 5)]);
+        app.equip.coins[0] = slot(71, 20);
+        let vs = crate::inv::coin_slot_index(0) as i32;
+        app.coin_slot.force_slot_state(vs, 1, 72, 99);
+        app.mouse_pos = Vec2::new(505.0, 110.0); // coin row cell (0)
+        app.keys.insert(KeyCode::ShiftLeft);
+        app.ui_left_press = true;
+        assert!(app.handle_chest_clicks(), "the cursor-9 arm takes the click");
+        assert_eq!(app.equip.coins[0], EMPTY_SLOT, "the coin row drained");
+        assert_eq!(
+            app.coin_slot.entry_rank(vs, 1),
+            (0, 0),
+            "ForceSlotState(slot=50, ctx=1, air)"
+        );
+        // The grid path (ctx 0): the drained slot 5 resets too.
+        let mut app = chest_app(vec![slot(9, 5)]);
+        app.inventory[5] = slot(9, 10);
+        app.coin_slot.force_slot_state(5, 0, 72, 99);
+        app.mouse_pos = Vec2::new(280.0, 40.0); // inventory grid cell 5
+        app.keys.insert(KeyCode::ShiftLeft);
+        app.ui_left_press = true;
+        assert!(app.handle_chest_clicks());
+        assert_eq!(app.inventory[5], EMPTY_SLOT);
+        assert_eq!(app.coin_slot.entry_rank(5, 0), (0, 0), "ctx 0 reset");
+        // The research arm (ctx 0): the post-sacrifice grid slot resets.
+        let mut app = inv_app();
+        app.journey.enabled = true;
+        app.journey.category = ui::journey::CATEGORY_RESEARCH;
+        app.inventory[5] = slot(8, 100);
+        app.coin_slot.force_slot_state(5, 0, 72, 99);
+        app.mouse_pos = Vec2::new(280.0, 40.0);
+        app.keys.insert(KeyCode::ShiftLeft);
+        app.ui_left_press = true;
+        assert!(app.handle_chest_clicks());
+        assert_eq!(app.inventory[5], EMPTY_SLOT, "sacrificed");
+        assert_eq!(
+            app.coin_slot.entry_rank(5, 0),
+            (0, 0),
+            "ctx 0 reset after research"
+        );
+    }
+
+    /// c0075 (`13/a13-066`): `GetAlternateClickAction`'s TransferToBackpack
+    /// arm (`ItemSlot.cs:688-696`) lights cursor 7 over the ctx-6 trash slot
+    /// and the ctx-5 reforge slot when `ItemSpace(...).CanTakeItemToPersonalInventory`
+    /// holds; `OverrideLeftClick`'s cursor-7 arm (`:749-771`) transfers them
+    /// into the backpack with sound 12. The ctx-29 duplication grid's hover
+    /// cursor is covered too.
+    #[test]
+    fn c0075_shift_transfers_trash_reforge_and_duplication_to_backpack() {
+        // ctx 6 — trash slot: Shift+hover lights cursor 7; Shift+click moves
+        // the stack into the backpack with sound 12.
+        let mut app = inv_app();
+        app.equip.trash = slot(9, 7);
+        app.mouse_pos = Vec2::new(470.0, 280.0);
+        app.keys.insert(KeyCode::ShiftLeft);
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, CURSOR_UNEQUIP, "ctx-6 lights cursor 7");
+        let before = app.audio.played_count();
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.equip.trash, EMPTY_SLOT, "the trash drained");
+        assert!(
+            app.inventory.iter().any(|s| *s == slot(9, 7)),
+            "the stack landed in the backpack"
+        );
+        assert!(app.audio.played_count() > before, "sound 12 (`:769`)");
+        // A full backpack leaves the cursor dark (no room).
+        let mut app = inv_app();
+        app.equip.trash = slot(9, 7);
+        let full = registry::max_stack(3);
+        for s in app.inventory.iter_mut() {
+            *s = slot(3, full);
+        }
+        app.mouse_pos = Vec2::new(470.0, 280.0);
+        app.keys.insert(KeyCode::ShiftLeft);
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, -1, "no room, no cursor 7");
+
+        // ctx 5 — the reforge slot: Shift+hover lights cursor 7; Shift+click
+        // transfers its stack and empties the slot.
+        let mut app = inv_app();
+        app.in_reforge_menu = true;
+        app.reforge_slot = slot(9, 7);
+        app.mouse_pos = Vec2::new(55.0, 275.0);
+        app.keys.insert(KeyCode::ShiftLeft);
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, CURSOR_UNEQUIP, "ctx-5 lights cursor 7");
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.reforge_slot, EMPTY_SLOT, "the reforge slot drained");
+        assert!(app.inventory.iter().any(|s| *s == slot(9, 7)));
+
+        // ctx 29 — the duplication grid: Shift+hover over a fully researched
+        // cell lights cursor 7 (`GetAlternateClickAction` `:688-696`).
+        let mut app = inv_app();
+        app.session_draft = Some(crate::ui::char_creation::NewPlayerDraft {
+            difficulty: 3,
+            ..Default::default()
+        });
+        app.journey.enabled = true;
+        app.journey.category = ui::journey::CATEGORY_DUPLICATION;
+        app.research.register_sacrifice(8, 100); // Torch fully researched
+        let (sw, sh) = app.hud_screen_size();
+        let (ts, ps, pis) = ui::journey::sheet_sizes(&app.lookups);
+        let l = ui::journey::layout(Vec2::new(sw, sh), app.journey.enabled, ts, ps, pis);
+        let cell = ui::journey::grid_cell(l.list, app.journey.scroll, 0);
+        app.mouse_pos = Vec2::new(cell[0] + cell[2] * 0.5, cell[1] + cell[3] * 0.5);
+        app.keys.insert(KeyCode::ShiftLeft);
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, CURSOR_UNEQUIP, "ctx-29 lights cursor 7");
+    }
+
+    /// c0077 (`13/a13-067`, `13/a13-068`): `NearbyChests.GetBanksInRangeOf`
+    /// (`NearbyChests.cs:33-91`) scans the container projectiles first
+    /// (`:44-60`; `Projectile.TryGetContainerIndex`, `Projectile.cs:80567-80581`:
+    /// 525/960 → -2, 734 → -5) through `Hitbox.ClosestPointInRect(player.Center)`
+    /// and then the bank tiles with a switch on the tile type and NO `active`
+    /// check (`:61-89`).
+    #[test]
+    fn c0077_quick_stack_banks_scans_projectiles_and_inactive_tiles() {
+        use crate::projectile::Projectile;
+        // A Money Trough (525) projectile at the player's centre tile: the
+        // Piggy Bank (-2, bank 0) receives the stack.
+        let mut app = inv_app();
+        install_frame_world(&mut app);
+        let (cx, cy) = app.player.as_ref().unwrap().center();
+        app.player.as_mut().unwrap().banks[0][0] = slot(9, 100);
+        app.inventory[20] = slot(9, 150);
+        app.projectiles.slots_mut()[0] = Projectile {
+            active: true,
+            kind: 525,
+            pos: Vec2::new(cx, cy),
+            w: 32.0,
+            h: 32.0,
+            ..Default::default()
+        };
+        app.quick_stack_banks();
+        assert_eq!(
+            app.player.as_ref().unwrap().banks[0][0].count,
+            250,
+            "the Money Trough bank merged"
+        );
+        // A Void Lens (734) opens the Void Vault (-5, bank 3); the Closed
+        // Void Bag 5325 gate hides it (`NearbyChests.cs:118-127`).
+        let mut app = inv_app();
+        install_frame_world(&mut app);
+        let (cx, cy) = app.player.as_ref().unwrap().center();
+        app.player.as_mut().unwrap().banks[3][0] = slot(9, 100);
+        app.inventory[20] = slot(9, 150);
+        app.projectiles.slots_mut()[0] = Projectile {
+            active: true,
+            kind: 734,
+            pos: Vec2::new(cx, cy),
+            w: 32.0,
+            h: 32.0,
+            ..Default::default()
+        };
+        app.quick_stack_banks();
+        assert_eq!(app.player.as_ref().unwrap().banks[3][0].count, 250);
+        let mut app = inv_app();
+        install_frame_world(&mut app);
+        let (cx, cy) = app.player.as_ref().unwrap().center();
+        app.player.as_mut().unwrap().banks[3][0] = slot(9, 100);
+        app.inventory[20] = slot(9, 150);
+        app.inventory[21] = slot(5325, 1); // closed Void Bag
+        app.projectiles.slots_mut()[0] = Projectile {
+            active: true,
+            kind: 734,
+            pos: Vec2::new(cx, cy),
+            w: 32.0,
+            h: 32.0,
+            ..Default::default()
+        };
+        app.quick_stack_banks();
+        assert_eq!(
+            app.player.as_ref().unwrap().banks[3][0].count,
+            100,
+            "the closed Void Bag hides the Void Lens bank"
+        );
+        // An INACTIVE piggy-bank tile still counts: the C# switches on
+        // `Main.tile[j, k].type` with no `active` check (`:68`).
+        let mut app = inv_app();
+        install_frame_world(&mut app);
+        let (cx, cy) = app.player.as_ref().unwrap().center();
+        let tx = (cx as i32) >> 4;
+        let ty = (cy as i32) >> 4;
+        app.player.as_mut().unwrap().banks[0][0] = slot(9, 100);
+        app.inventory[20] = slot(9, 150);
+        let idx = app.world.index(tx, ty);
+        app.world.tiles[idx].kind = 29; // piggy bank; FLAG_ACTIVE stays clear
+        app.quick_stack_banks();
+        assert_eq!(
+            app.player.as_ref().unwrap().banks[0][0].count,
+            250,
+            "the inactive bank tile still counts"
         );
     }
 }
