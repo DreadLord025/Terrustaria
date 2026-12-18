@@ -4311,9 +4311,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `Projectile.cs:3775-3791` — ExplosiveBullet 286: penetrate 1,
             // extraUpdates 2, scale 1.3, (int)(4*1.3) = 5x5 post-scale
             // (`:10727-10728`), the ID-STATIC-immunity 60 pair +
-            // `appliesImmunityTimeOnSingleHits` (the AoE death burst). The
-            // override flag has no `ProjData` field; the burst arms it through
-            // the `max_penetrate` stand-in (see `exploding_bullet_burst`).
+            // `appliesImmunityTimeOnSingleHits` (`:3788`, the AoE death
+            // burst; carried by the `applies_immunity_time_on_single_hits`
+            // overlay below, the burst arms it through the `max_penetrate`
+            // stand-in — see `exploding_bullet_burst`).
             EXPLODING_BULLET => (5.0, 5.0, 1, 1, 600, 2, true, false, false, (false, -2, true, 60, 255, 1.3)),
             // `Projectile.cs:3792-3805` — GoldenBullet 287: penetrate 1,
             // extraUpdates 2, scale 1.3, (int)(4*1.3) = 5x5 post-scale
@@ -9199,11 +9200,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 | 22 | 76..=78 | 93 | 96 | 100 | 101 | 150..=152 | 259 | 260
                 | 265 | 280 | 293 | 316 | 336 | 337 | 459..=461 | 856
         ),
-        // `appliesImmunityTimeOnSingleHits` (`:717` reset false): the
-        // ported setters are the 1134 crystal shard (`:10643`), the
-        // 167-170 fireworks (`:2568`, S1-P-i16) and the 286 Exploding
-        // Bullet (`:3754`, S1-P-i18) — the id-static gate's single-hit
-        // override (`:13969`/`:14116`) reads this flag.
+        // `appliesImmunityTimeOnSingleHits` (`:732` reset false): the
+        // ported setters are the 1134 crystal shard (`:10699`), the
+        // 167-170 fireworks (`:2602`, S1-P-i16) and the 286 Exploding
+        // Bullet (`:3788`, S1-P-i18) — the id-static gate's single-hit
+        // override (`:13961`/`:14108`) reads this flag.
         applies_immunity_time_on_single_hits: matches!(kind, CRYSTAL_SHARD_MELEE | EXPLODING_BULLET)
             || matches!(kind, 167..=170),
     })
@@ -10664,10 +10665,19 @@ mod tests {
     }
 
     #[test]
-    fn the_single_hit_immunity_override_is_the_crystal_shard_only() {
-        // W3-i11 — `appliesImmunityTimeOnSingleHits` (`:717` reset false):
-        // the only ported setter is the 1134 crystal shard (`:10643`).
+    fn the_single_hit_immunity_override_setters_are_the_shard_fireworks_and_exploding_bullet() {
+        // W3-i11 — `appliesImmunityTimeOnSingleHits` (`:732` reset false):
+        // the ported setters are the 1134 crystal shard (`:10699`), the
+        // 167-170 fireworks (`:2592-2603`, `:2602`) and the 286 Exploding
+        // Bullet (`:3775-3791`, `:3788`).
         assert!(proj_data(CRYSTAL_SHARD_MELEE).unwrap().applies_immunity_time_on_single_hits);
+        assert!(proj_data(EXPLODING_BULLET).unwrap().applies_immunity_time_on_single_hits);
+        for k in 167..=170u16 {
+            assert!(
+                proj_data(k).unwrap().applies_immunity_time_on_single_hits,
+                "kind {k} (`Projectile.cs:2602`)"
+            );
+        }
         // The 644 shard burst keeps the stock false (its idStatic pair rides
         // the −1 cooldown, not the override).
         assert!(!proj_data(RAINBOW_CRYSTAL_EXPLOSION).unwrap().applies_immunity_time_on_single_hits);
