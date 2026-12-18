@@ -124,6 +124,16 @@ impl App {
             SelectionContext::World
         };
         let effects = self.capture.update(context, &input, &info);
+        // `CaptureInterface.Update` (`CaptureInterface.cs:992-1007`): the
+        // `CameraLock` early return (`:992-995`) and the `!Active` early return
+        // (`:1003-1006`) skip the write; every other Active update sets
+        // `Main.blockMouse = true` (`:1007`), which `TriggersSet.CopyInto`
+        // reads as `!Main.blockMouse` to withhold `controlUseItem`/`controlUseTile`
+        // (`TriggersSet.cs:839`, `:865`). The release clears it (`TriggersSet.cs:844-847`,
+        // the port's `loop.rs` / `player.rs` twin).
+        if self.capture.interface.active && !self.capture.interface.camera_lock {
+            self.block_mouse = true;
+        }
         for cue in effects.cues {
             // W4-d79 — the capture-interface cues are the menu cases 10/12
             // (`CaptureInterface.cs:735`/:870), the single-voice pool.
@@ -498,6 +508,36 @@ mod tests {
         app.keys.insert(winit::keyboard::KeyCode::F6);
         app.update_capture(screen);
         assert!(!app.capture.interface.active);
+    }
+
+    /// a13-023 — `CaptureInterface.Update` sets `Main.blockMouse = true`
+    /// (`CaptureInterface.cs:1007`) once the overlay is Active; the `CameraLock`
+    /// (`:992-995`) and `!Active` (`:1003-1006`) early returns skip it.
+    #[test]
+    fn a13_023_the_capture_overlay_blocks_the_mouse_while_active() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.front = None;
+        app.menu = None;
+        let screen = Vec2::new(1280.0, 720.0);
+        // Inactive: Update returns before `Main.blockMouse = true`.
+        app.update_capture(screen);
+        assert!(!app.capture.interface.active);
+        assert!(!app.block_mouse);
+        // F6 activates the overlay; the same Update reaches `:1007`.
+        app.keys.insert(winit::keyboard::KeyCode::F6);
+        app.update_capture(screen);
+        assert!(app.capture.interface.active);
+        assert!(app.block_mouse, "CaptureInterface.cs:1007");
+        app.keys.remove(&winit::keyboard::KeyCode::F6);
+        // The CameraLock early return (`:992-995`) skips the blockMouse write.
+        app.block_mouse = false;
+        app.capture.interface.camera_lock = true;
+        app.update_capture(screen);
+        assert!(!app.block_mouse, "CameraLock returns before :1007");
+        // Unlocked while still Active: the next update re-arms the block.
+        app.capture.interface.camera_lock = false;
+        app.update_capture(screen);
+        assert!(app.block_mouse, "active overlay re-arms the block");
     }
 
     /// The `IsCapturing` draw-side scene-metrics gate (`Main.cs:62518-62521`):

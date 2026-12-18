@@ -508,6 +508,29 @@ impl Ambience {
         }
     }
 
+    /// `AmbienceServer`'s constructor (`AmbienceServer.cs:57-59`): the world
+    /// load hook (`Main.cs:6763-6765`, `WorldGen.Hooks.OnWorldLoad`) calls
+    /// `ResetSpawnTime()` (`:131-138`), drawing `Main.rand.Next(600, 7200)`
+    /// (`:133`) on the global stream at world-load time.
+    ///
+    /// The port's `Ambience::new()` takes no RNG; the world-load call site
+    /// (`App::new`, `app/mod.rs`'s `ambience:` field, and the `flow.rs` test
+    /// fixture) must construct with this seam — passing the freshly created
+    /// `NamedRngs::global()` stream and
+    /// `world.seeds.contains(SeedFlags::TENTH_ANNIVERSARY)` for the `:134-137`
+    /// halving — so the ctor draw keeps its C# position instead of being paid
+    /// on the first `update` tick. That cross-file call site is outside this
+    /// job's files; the deferred sentinel stays until it is wired.
+    #[allow(dead_code)]
+    pub(crate) fn new_at_world_load(rng: &mut UnifiedRandom, tenth_anniversary: bool) -> Self {
+        let mut amb = Self::new();
+        amb.updates_until_next_attempt = rng.next_range(600, 7200);
+        if tenth_anniversary {
+            amb.updates_until_next_attempt /= 2;
+        }
+        amb
+    }
+
     /// `AmbienceServer.ForceEntitySpawn` (`:139-142`).
     pub(crate) fn force_spawn(&mut self, ty: SkyEntityType, target_player: i32) {
         self.forced_spawns.push((ty, target_player));
@@ -544,7 +567,8 @@ impl Ambience {
         // the port cannot draw from `new()` (no RNG there), so the owed
         // constructor draw is paid on the first update, before any entity or
         // scheduler work — keeping the global-stream draw and the 10-120 s
-        // first-attempt wait.
+        // first-attempt wait. [`Self::new_at_world_load`] is the world-load
+        // seam that pays it at `App::new` instead (pending its call site).
         if self.updates_until_next_attempt < 0 {
             self.reset_spawn_time(ctx, rng);
         }
@@ -2322,6 +2346,37 @@ mod tests {
             a_schedule, plain_schedule,
             "the chat command shifted the ambience stream"
         );
+    }
+
+    /// a01-004 — `AmbienceServer`'s constructor (`AmbienceServer.cs:57-59`)
+    /// calls `ResetSpawnTime()` (`:131-138`): the world-load draw
+    /// `Main.rand.Next(600, 7200)` (`:133`) rides the global stream at load
+    /// time (`Main.cs:6763-6765`), not the first update tick. The seam pays
+    /// it up front and arms the timer so the first `update` draws nothing.
+    #[test]
+    fn a01_004_world_load_constructor_pays_the_ctor_draw() {
+        let world = test_world();
+        let c = ctx(&world, true, SURFACE_Y);
+        let mut rng = UnifiedRandom::new(11);
+        let mut twin = UnifiedRandom::new(11);
+        let mut amb = Ambience::new_at_world_load(&mut rng, false);
+        let expected = twin.next_range(600, 7200);
+        assert_eq!(amb.updates_until_next_attempt, expected);
+        assert_eq!(rng, twin, "exactly one ctor draw");
+        // The first update consumes no spawn-timer draw (already armed).
+        let before = rng.clone();
+        amb.update(0.0, &c, &mut rng);
+        assert_eq!(rng, before, "0 dt: no deferred ctor draw on the first update");
+        // The tenth-anniversary post-divide (`AmbienceServer.cs:134-137`) rides
+        // the constructor with no extra draw.
+        let mut rng = UnifiedRandom::new(11);
+        let mut twin = UnifiedRandom::new(11);
+        let ann = Ambience::new_at_world_load(&mut rng, true);
+        assert_eq!(
+            ann.updates_until_next_attempt,
+            twin.next_range(600, 7200) / 2
+        );
+        assert_eq!(rng, twin, "the halving consumes no extra draw");
     }
 }
 

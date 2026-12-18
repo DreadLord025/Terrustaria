@@ -533,7 +533,12 @@ impl AchievementManager {
         if c.completed {
             return None;
         }
-        c.value = c.max; // `AchievementCondition.Complete()` (`:44-67`)
+        // `AchievementCondition.Complete()` (`:37-47`) + the
+        // `CustomFloatCondition.Complete()` override (`CustomFloatCondition.cs:68-76`):
+        // `_value = _maxValue` — the sub-unit `frac` remainder rides the
+        // same f32, so a completed condition's fraction is cleared too.
+        c.value = c.max;
+        c.frac = 0.0;
         c.completed = true;
         if !a.is_completed() {
             return None;
@@ -613,7 +618,11 @@ impl AchievementManager {
                 .conditions
                 .iter_mut()
                 .find(|c| c.name == cond && !c.completed)?;
+            // `CustomFloatCondition.Complete()` (`CustomFloatCondition.cs:68-76`)
+            // sets `_value = _maxValue` on the single f32 accumulator; the
+            // port's whole+fraction pair must clear the remainder here too.
             c.value = c.max;
+            c.frac = 0.0;
             c.completed = true;
             if a.is_completed() {
                 a.completed = true;
@@ -928,35 +937,61 @@ pub fn save(path: &Path, manager: &AchievementManager) -> std::io::Result<()> {
     std::fs::write(path, s)
 }
 
-pub fn load(path: &Path, manager: &mut AchievementManager) {
-    let Ok(s) = std::fs::read_to_string(path) else {
-        return;
-    };
-    // `AchievementManager.Load`'s `catch { FileUtilities.Delete(path) }`
-    // (`AchievementManager.cs:111-122`): an unreadable/foreign version head is
-    // removed so the next `save` rebuilds it, instead of silently ignoring a
-    // stale file forever.
+/// Parses the port's text format strictly: `Some(rows)` only when every
+/// head and condition line is well formed. `AchievementManager.Load`
+/// (`AchievementManager.cs:124-142`) decrypts and deserializes the whole
+/// payload inside one `try`, so any malformed byte rejects the whole file.
+fn parse_rows(s: &str) -> Option<Vec<(String, Vec<(String, i32, bool)>)>> {
     let mut lines = s.lines();
     if lines.next() != Some("1") {
-        let _ = std::fs::remove_file(path);
-        return;
+        return None;
     }
     let mut rows = Vec::new();
     while let Some(head) = lines.next() {
         let mut parts = head.split_whitespace();
-        let Some(name) = parts.next() else { break };
-        let count: usize = parts.next().and_then(|c| c.parse().ok()).unwrap_or(0);
+        let name = parts.next()?;
+        let count: usize = parts.next()?.parse().ok()?;
+        if parts.next().is_some() {
+            return None;
+        }
         let mut conds = Vec::new();
         for _ in 0..count {
-            let Some(line) = lines.next() else { break };
-            let mut p = line.split_whitespace();
-            let Some(cname) = p.next() else { break };
-            let value = p.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-            let completed = p.next().map(|v| v == "1").unwrap_or(false);
+            let mut p = lines.next()?.split_whitespace();
+            let cname = p.next()?;
+            let value: i32 = p.next()?.parse().ok()?;
+            let completed = match p.next()? {
+                "1" => true,
+                "0" => false,
+                _ => return None,
+            };
+            if p.next().is_some() {
+                return None;
+            }
             conds.push((cname.to_string(), value, completed));
         }
         rows.push((name.to_string(), conds));
     }
+    Some(rows)
+}
+
+pub fn load(path: &Path, manager: &mut AchievementManager) {
+    let Ok(s) = std::fs::read_to_string(path) else {
+        // `AchievementManager.Load`'s `catch { FileUtilities.Delete(path) }`
+        // (`AchievementManager.cs:138-142`): an unreadable/non-UTF-8 file is
+        // removed so the next `save` rebuilds it, instead of silently ignoring
+        // a stale file forever. A missing path is the C# `FileUtilities.Exists`
+        // early return (`:118-121`); `remove_file` on it is a harmless no-op.
+        let _ = std::fs::remove_file(path);
+        return;
+    };
+    // `AchievementManager.Load`'s `catch { FileUtilities.Delete(path); return; }`
+    // (`AchievementManager.cs:138-142`): a foreign version head or a malformed
+    // body removes the file and applies nothing — the C# decrypts and
+    // deserializes the whole payload inside the one `try`.
+    let Some(rows) = parse_rows(&s) else {
+        let _ = std::fs::remove_file(path);
+        return;
+    };
     manager.load_pairs(rows.into_iter());
 }
 
@@ -1652,5 +1687,82 @@ mod tests {
         assert!(!m.mecha_mayhem_kill(134, |_| false));
         assert!(!m.mecha_mayhem_kill(127, |_| false));
         assert!(!m.mecha_mayhem_kill(126, |_| false));
+    }
+
+    /// a04-002 — `CustomFloatCondition.Complete()` (`CustomFloatCondition.cs:68-76`)
+    /// sets `_value = _maxValue` on its single f32 accumulator; the port's
+    /// whole+fraction pair must clear `frac` in both row-named completions.
+    #[test]
+    fn a04_002_row_named_completion_clears_the_custom_float_fraction() {
+        let mut m = AchievementManager::registry();
+        m.notify_custom_float("Move", 0.5);
+        let row = m.list.iter().find(|a| a.name == "MARATHON_MEDALIST").unwrap();
+        assert_eq!(row.conditions[0].value, 0);
+        assert!(row.conditions[0].frac > 0.0, "the half-unit remainder is kept");
+        assert_eq!(
+            m.complete_condition("MARATHON_MEDALIST", "Move"),
+            Some("MARATHON_MEDALIST")
+        );
+        let row = m.list.iter().find(|a| a.name == "MARATHON_MEDALIST").unwrap();
+        assert_eq!(row.conditions[0].value, 1_106_688);
+        assert_eq!(row.conditions[0].frac, 0.0, "Complete(): _value = _maxValue");
+
+        // The `complete_named` path shares the C# `Complete()` override.
+        m.notify_custom_float("Pay", 9_999.5);
+        assert_eq!(
+            m.complete_named("FREQUENT_FLYER", "Pay"),
+            Some("FREQUENT_FLYER")
+        );
+        let row = m.list.iter().find(|a| a.name == "FREQUENT_FLYER").unwrap();
+        assert_eq!(row.conditions[0].value, 10_000);
+        assert_eq!(row.conditions[0].frac, 0.0, "Complete(): _value = _maxValue");
+    }
+
+    /// a04-003 — `AchievementManager.Load` (`AchievementManager.cs:124-142`):
+    /// the decrypt/deserialize is one `try`; any exception deletes the file
+    /// (`FileUtilities.Delete(path, cloud); return;`) and applies nothing. The
+    /// strict parser must remove a file with a valid header but a malformed
+    /// body (the old `unwrap_or(0)`/`break` path loaded it partially) and a
+    /// non-UTF-8 file, while a missing path stays a silent no-op.
+    #[test]
+    fn a04_003_load_deletes_a_malformed_or_unreadable_file() {
+        let dir = crate::test_world_helpers::test_scratch("ach-load-corrupt");
+        // Valid header, non-numeric row count.
+        let bad_head = dir.join("bad-head.trdat");
+        std::fs::write(&bad_head, "1\nTIMBER notanumber\n").unwrap();
+        let mut m = AchievementManager::registry();
+        load(&bad_head, &mut m);
+        assert!(!bad_head.exists(), "a malformed head deletes the file");
+
+        // Valid header + row head, malformed second condition line: the whole
+        // file is rejected before ANY row is applied (`load_pairs` never runs).
+        let bad_cond = dir.join("bad-cond.trdat");
+        std::fs::write(
+            &bad_cond,
+            "1\nTIMBER 2\n  ITEM_PICKUP_9 1 1\n  ITEM_PICKUP_619 notai32 0\n",
+        )
+        .unwrap();
+        let mut m = AchievementManager::registry();
+        load(&bad_cond, &mut m);
+        assert!(!bad_cond.exists(), "a malformed condition line deletes the file");
+        let timber = m.list.iter().find(|a| a.name == "TIMBER").unwrap();
+        assert!(
+            timber.conditions.iter().all(|c| !c.completed && c.value == 0),
+            "no partial rows were applied"
+        );
+
+        // Non-UTF-8 bytes fail `read_to_string`: removed like the C# catch.
+        let non_utf8 = dir.join("non-utf8.trdat");
+        std::fs::write(&non_utf8, [0xffu8, 0xfe, 0x00, 0x80]).unwrap();
+        let mut m = AchievementManager::registry();
+        load(&non_utf8, &mut m);
+        assert!(!non_utf8.exists(), "an unreadable file is removed");
+
+        // A missing file is the `FileUtilities.Exists` early return (`:118-121`).
+        let missing = dir.join("missing.trdat");
+        let mut m = AchievementManager::registry();
+        load(&missing, &mut m);
+        assert!(!missing.exists());
+        crate::test_world_helpers::remove_scratch(&dir);
     }
 }
