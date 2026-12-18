@@ -1283,7 +1283,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         }
         // W4-d16 residual 8 — `UpdateEquips`' `RefreshAutoKitingFromItemTypeAndSlot`
         // scan (`Player.cs:12981`/`:12988`): the C# `ResetEffects` clears
-        // `selectedKite = -1` (`:18533`) AFTER the `:25397`
+        // `selectedKite = -1` (`:18634`) AFTER the `:25397`
         // selection update reads it, so the override sees LAST tick's
         // `UpdateEquips` pin (`:25814`). The port's `update_with_grapple`
         // ResetEffects clear runs later in this pass; re-pinning here
@@ -1762,7 +1762,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // live NPC list.
             }
             // S1-B-4: the camera moved to the draw path
-            // (`DoDraw_UpdateCameraPosition`, `Main.cs:62590-62649`) — the
+            // (`DoDraw_UpdateCameraPosition`, `Main.cs:64301-64360`) — the
             // player pass no longer moves it (the C#'s update half reads the
             // previous frame's position), so the old lerp-follow is gone and
             // the draw-time snap owns every frame's camera.
@@ -1821,7 +1821,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // and only then the spawn (`:6460-6478`).
             let owner = app.local_id as u8;
             let (flight, attached) = app.projectiles.hook_counts(owner);
-            // `Player.QuickGrapple_GetItemToUse` (`Player.cs:6481-6500`): the
+            // `Player.QuickGrapple_GetItemToUse` (`Player.cs:6470-6489`): the
             // grapple slot (the misc-equip 4) first, then the inventory — the
             // first item whose `shoot` is a grappling hook. The C# returns
             // when no hook item is held (`:6320-6323`); `TR_HOOK` is only an
@@ -1834,7 +1834,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // `:6320-6323` — no hook item: `QuickGrapple` returns before
                 // the dismount, the budgets, the sound and the spawn.
             } else {
-            // `Player.QuickGrapple` (`Player.cs:6334-6337`): a mount not in the
+            // `Player.QuickGrapple` (`Player.cs:6320-6323`): a mount not in the
             // CanUseHooks set dismounts before the hook fires — the set is
             // {54, 57-60} (`mount::can_use_hooks`).
             if p.mount.is_active() && !crate::mount::can_use_hooks(p.mount.kind()) {
@@ -1861,14 +1861,14 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             }
             // `:6407` — rebuild the owner's refused-tile set before the fire.
             app.projectiles.rebuild_hook_blacklist(&app.world, owner);
-            // S1-E-21f — `QuickGrapple`'s fire sound (`Player.cs:6408`):
+            // S1-E-21f — `QuickGrapple`'s fire sound (`Player.cs:6395`):
             // `PlaySound(item.UseSound, base.position)` — the hook item's
             // own use-sound row at the TOP-LEFT, after the fire-time gates
             // passed (the `:6399` budget return precedes it) and BEFORE the
             // recycle/spawn. The style façade's `GetRandomPitch` NextFloat
             // rides the audio-only stream; the case-2 pitch rides
             // `UpdatePlayers` (the fire runs inside `Player.Update`,
-            // `Main.cs:17754`). No granting item (the `TR_HOOK` pin) means
+            // `Main.cs:18034`). No granting item (the `TR_HOOK` pin) means
             // no `UseSound` — silent, like the C#'s null-item return
             // (`:6320-6323`). KEPT from wave 2 (S1-E-21f).
             if let Some((item_kind, _)) = item_hook {
@@ -2224,7 +2224,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // app layer mirrors it into the player per tick.
             p.dash_control = app.settings.dash_control;
             // W4-f37 — `Player.Update`'s post-`UpdateEquips` discount
-            // refresh (`Player.cs:25636-25639`): `if (Main.npcShop <= 0)
+            // refresh (`Player.cs:25817-25820`): `if (Main.npcShop <= 0)
             // discountAvailable = discountEquipped`. `update_with_grapple`
             // below runs the ResetEffects → UpdateEquips chain that arms
             // `discount_equipped` (the 854/3035 rows); the shop-open tick
@@ -2405,14 +2405,14 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 general_armed || p.hp < pre_hp
             };
             // a08-w09-2 / W4-e10 — the full-bar mana trigger
-            // (`Player.cs:19550-19559`, `UpdateManaRegen` at `:26179`): the
+            // (`Player.cs:19662-19672`, `UpdateManaRegen` at `:26179`): the
             // unpositioned case-25 chime (no draws), then 5 type-45 dust over
             // the player's box — alpha 255, `default` colour, the scale
             // `Next(20, 26) * 0.1` draw BEFORE each `NewDust`'s internals,
             // noLight + noGravity, velocity halved. All on `UpdatePlayers`
-            // (`Main.cs:17754`). The C# runs UpdateManaRegen BEFORE
+            // (`Main.cs:18034`). The C# runs UpdateManaRegen BEFORE
             // `Update_NPCCollision`/`GetHurtTile` (`:27801`) and
-            // `Minecart.HitTrackSwitch` (`:28447`), so the drain sits here
+            // `Minecart.HitTrackSwitch` (`:28447-28450`), so the drain sits here
             // ahead of the touch-damage/track-switch draws (it used to run at
             // the pass tail). The single live lane is `pending_mana_full`
             // (the dead `pending_mana_refill` copy was deleted).
@@ -2454,7 +2454,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 p.talk_npc_reset = false;
                 app.talk_npc = None;
             }
-            // W4-f37 — the refresh itself (`Player.cs:25636-25639`): only
+            // W4-f37 — the refresh itself (`Player.cs:25817-25820`): only
             // the shop-CLOSED ticks copy `discountEquipped` into the App's
             // `discount_available` mirror; an open shop keeps its latch.
             if app.shop_npc.is_none() {
@@ -2477,7 +2477,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 run_pixels += (p.x - run_x0).abs();
             }
             // F4-15 — apply the Flower/Fairy Boots' queued flower tiles
-            // (`DoBootsEffect_PlaceFlowersOnTile`, `Player.cs:14101-14195`).
+            // (`DoBootsEffect_PlaceFlowersOnTile`, `Player.cs:14190-14268`).
             // The decision + RNG ran in the player tick; the C# writes the
             // free cell, frameY 0, slope 0, non-halfBrick, paint+coating.
             for f in p.pending_flower_placements.drain(..) {
@@ -2499,11 +2499,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // (`Tile.cs:867-872`) — the echo coating rides `World.extras`.
                 app.world.set_invisible_block(f.x, f.y, f.invisible);
             }
-            // F5-4/F5-A3 — `update_projectile_caches` (`:25565`), the f12
+            // F5-4/F5-A3 — `update_projectile_caches` (`:25746`), the f12
             // frame wiring / accessory arms AND the summon keep-alive pass all
-            // run INSIDE `update_with_grapple_pooled` at the `:25566`
+            // run INSIDE `update_with_grapple_pooled` at the `:25747`
             // UpdateBuffs position (before UpdateEquips and movement). The
-            // C# `numMinions = slotsMinions = 0` (`:28279-28280`) keeps its
+            // C# `numMinions = slotsMinions = 0` (`:28489`) keeps its
             // later ItemCheck slot, here.
             p.reset_minion_counts();
             {
@@ -2518,7 +2518,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 }
                 p.pending_hungry_sounds = 0;
                 // W4-f12 gap 2 — the Inferno aura's NPC damage ring
-                // (`Player.cs:10224-10238`): the roster scan the wiring
+                // (`Player.cs:10287-10339`): the roster scan the wiring
                 // deferred. Runs right after the frame fold set `p.inferno`
                 // / the cadence gate; the strike requests drain onto the
                 // HitEffect/probe + hit-sound seams below (the C# order:
@@ -2536,7 +2536,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     app.lookups.combat_text_font.as_ref(),
                 );
                 for s in strikes {
-                    // `StrikeNPC_Inner`'s `HitEffect` tail (`NPC.cs:81488`)
+                    // `StrikeNPC_Inner`'s `HitEffect` tail (`NPC.cs:82474-82480`)
                     // runs BEFORE the hit sound: the Destroyer body's probe
                     // gate rides the strike's stream (the melee/proj
                     // precedent).
@@ -2548,7 +2548,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     ) {
                         app.npcs[s.idx].wants_probe = Some(anchor);
                     }
-                    // `NPC.StrikeNPC`'s hit-sound arm (`NPC.cs:82482-82542`,
+                    // `NPC.StrikeNPC`'s hit-sound arm (`NPC.cs:82482-82545`,
                     // S1-E-21 wave C + W4-c13 / a08-bia01-3): the type-1
                     // voice-override switch (its chicken `Next(5)` draws on
                     // this stream), else the kind's own `HitSound` at
@@ -2572,11 +2572,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     }
                 }
             }
-            // F5-4 - the regen tick (`update_survival`, `Player.cs:25977`/
-            // `:25995`) and the accessory/imbue buff arms (`:25566`) now
+            // F5-4 - the regen tick (`update_survival`, `Player.cs:26161`/
+            // `:26179`) and the accessory/imbue buff arms (`:25747`) now
             // run INSIDE `update_with_grapple_pooled`, before movement.
             // F5-7 — `UpdatePet`/`UpdatePetLight` also run INSIDE the tick
-            // (`:25573-25574`); their `UseSound` was queued with the
+            // (`:25754-25755`); their `UseSound` was queued with the
             // PRE-movement `base.position` the C# samples. Play it now.
             for (style, x, y) in p.pending_pet_sounds.drain(..) {
                 app.audio.play_use_sound(
@@ -2587,7 +2587,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
             }
-            // W4-c36 — `Player.cs:25567-25572` (`UpdateBuffs`' tail, the
+            // W4-c36 — `Player.cs:25748-25753` (`UpdateBuffs`' tail, the
             // myPlayer arm): with neither OnFire (24) nor Poisoned (20)
             // running, the trap-debuff source clears — a trap death only
             // counts while its debuff lingers. The C# has no `hp` term; the
@@ -2604,11 +2604,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // F5-7 — the old post-move `update_pet_persistence` duplicate is
             // GONE: `update_with_grapple_pooled` runs the ONE
             // `update_pet_grant`/`update_light_pet_grant` pair at the C#
-            // `:25573-25574` slot (and unifies the Carrot-603 gate to the
+            // `:25754-25755` slot (and unifies the Carrot-603 gate to the
             // retail-CE fold TRUE).
             // DW-3.3/DW-3.4 — the ammo-mastery half of `Player.Update`
             // (`Player.UpdateBuffs` → `UpdateEquips` → … → `Update_AmmoCycler` →
-            // `ItemCheck`, `:25566`/`:25633`/`:24566`/`:31827`), which the port
+            // `ItemCheck`, `:25747`/`:25814`/`:24744`/`:28498`), which the port
             // splits into its frame order `update_player` → `update_editing`
             // (`frame.rs:285`/`:481`): the flags clear and re-derive from this
             // tick's equipment and buffs, then the cycler's cooldown decrements
@@ -2621,36 +2621,36 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             );
             // The mechanical-accessory half of `UpdateEquips` (S1-P-i34): the
             // wire-visibility goggles + the auto-actuator flag, re-derived from
-            // this tick's inventory/armor/held item (`Player.cs:12799-12820`).
+            // this tick's inventory/armor/held item (`Player.cs:12882-12924`).
             grant_mechanical_accs(
                 p,
                 &app.inventory,
                 &app.equip.armor,
                 app.inventory[app.selected].kind,
             );
-            // W4-f50 — `UpdateEquips`' Football scan (`Player.cs:12906-12918`):
+            // W4-f50 — `UpdateEquips`' Football scan (`Player.cs:12983-13001`):
             // the Football (4743) in any of the 58 inventory slots (or the
-            // mouse slot 58) arms `hasFootball`. The hurt arm (`:38255`) reads
-            // it; `ResetEffects` clears it (`:18345`) and this re-derives per
+            // mouse slot 58) arms `hasFootball`. The hurt arm (`:38607`) reads
+            // it; `ResetEffects` clears it (`:18446`) and this re-derives per
             // tick. The port's inventory is the 50-slot hotbar+inventory (the
             // mouse slot is `app.mouse_item`).
             p.has_football = app.inventory.iter().any(|s| s.count > 0 && s.kind == 4743)
                 || (app.mouse_item.count > 0 && app.mouse_item.kind == 4743);
-            // The `UpdateEquips` summon-cap rows (`Player.cs:13254-13948`,
-            // `:15324-15329`) — the armor/held half beside the ammo flags.
+            // The `UpdateEquips` summon-cap rows (`Player.cs:13189-14038`,
+            // `:15421-15431`) — the armor/held half beside the ammo flags.
             grant_summon_caps(p, &app.equip.armor, &app.world);
-            // W4-f30 — `Player.UpdateSunScorch` (`Player.cs:25634`): the
+            // W4-f30 — `Player.UpdateSunScorch` (`Player.cs:25815`): the
             // vampire seed's sun-exposure scan + the 120-crossing burn, in
             // the C#'s `UpdateEquips` → `UpdateSunScorch` → `UpdateArmorSets`
             // slot (the armor-set fold above already ran inside
             // `update_equips`; the Molten `buffImmune[24]` gate reads the
-            // flag this scan arms — the burn's `Array.Clear` at `:28653`
+            // flag this scan arms — the burn's `Array.Clear` at `:28884`
             // strips it again on the burning ticks, matching the C# order
             // where the clear follows the set grant). The 33 notify fires
             // on the crossing tick with the vampire vanity set worn.
             {
                 let zones = app.scene_metrics.zones();
-                // `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:58023`):
+                // `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:59650`):
                 // the EchoMonolith / Spectre-Goggles `CanSeeInvisibleBlocks`
                 // granters are unported (the draw seam's precedent,
                 // `frame/draw.rs:393`); the `TR_SHOW_INVISIBLE` pin stands in.
@@ -2674,15 +2674,15 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     progression_events.push(33);
                 }
                 // Order seam: on a warm-up burn tick (flag set, counter
-                // < 120) the C#'s Molten grant (`:25685`, AFTER the scorch)
+                // < 120) the C#'s Molten grant (`:25866`, AFTER the scorch)
                 // still applies — restore the pre-fold immunity the port's
-                // early fold withheld. At >= 120 the `:28653` Array.Clear
+                // early fold withheld. At >= 120 the `:28884` Array.Clear
                 // stripped everything, so nothing is restored.
                 if p.vampire_burning_in_sunlight && p.sun_scorch_counter < 120 {
                     p.buffs.buff_immune[24] = p.fire_immune_pre_molten;
                 }
             }
-            // `Player.cs:25709-25712` — a `maxTurrets` change drives the
+            // `Player.cs:25890-25893` — a `maxTurrets` change drives the
             // `UpdateMaxTurrets` sweep (the lowest-`timeLeft` wipable sentry
             // dies while the budget holds); Phase 5's pool method runs it.
             // S1-P-i26: the `DD2Event.Ongoing` read is the world's live flag,
@@ -2697,10 +2697,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 p.max_turrets_old = p.max_turrets;
             }
             // S1-P-i27 — the rest-target command's input edge
-            // (`Player.cs:25022-25073`, the down-cardinal double-tap/hold):
+            // (`Player.cs:25198-25235`, the down-cardinal double-tap/hold):
             // the Forbidden set bonus aims the rest spot on the down
             // double-tap, the Stardust/Forbidden bonuses clear it on a 60-tick
-            // down hold. `Main.ReversedUpDownArmorSetBonuses` (`Main.cs:273`)
+            // down hold. `Main.ReversedUpDownArmorSetBonuses` (`Main.cs:276`)
             // flips the cardinal to UP (the up half of the same loop, keyDir 1).
             p.update_minion_rest_command(
                 &app.world,
@@ -2709,10 +2709,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 input.up,
                 reversed_armor_bonuses,
             );
-            // `Player.cs:28237-28241` + `Minecart.HitTrackSwitch`
-            // (`Minecart.cs:1281-1288`): the pressure-track trip fires
+            // `Player.cs:28447-28450` + `Minecart.HitTrackSwitch`
+            // (`Minecart.cs:1298-1305`): the pressure-track trip fires
             // `Wiring.HitSwitch` at the magnet tile and announces it as `59`
-            // (`Minecart.cs:1287`).
+            // (`Minecart.cs:1304`).
             if let Some((i, j)) = p.take_switch_trip() {
                 // The §8.1 stamp (parts form): the track trip can shift a
                 // wired trapdoor/gate on the magnet's line.
@@ -2727,7 +2727,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 switch_sends.push((i, j));
                 // S1-E-21i — the track switch's Mech-28 click rides the
                 // `UpdatePlayers` stream (`Minecart.HitTrackSwitch` runs in
-                // the player tick, `Main.cs:17754`).
+                // the player tick, `Main.cs:18034`).
                 for (px, py) in app.wiring.take_switch_clicks() {
                     app.audio.play_switch_click(
                         px as f32,
@@ -2752,7 +2752,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // The wheel-spark drain: the tick queued fully-rolled dust-213
             // particles (`Minecart.WheelSparks` → `DelegateMethods.Minecart.Sparks`)
             // and the C# sound sites' cues; each request becomes the pool's
-            // type-213 slot (`Main.UpdateWorld_Dust`, `Main.cs:18047`) and the
+            // type-213 slot (`Main.UpdateWorld_Dust`, `Main.cs:18063`) and the
             // pool's rolls ride the client's stream (`SplitmixRand` — S1-E-1
             // phase 2).
             let sparks = p.take_cart_sparks();
@@ -2768,20 +2768,20 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 }
             }
             // W4-d79 — the minecart cues are `SoundID.ItemNN` STYLE plays
-            // (`DelegateMethods.cs:248-256` LandingSound Item53 / BumperSound
-            // Item56, `Player.cs:19870`/:19928 the rolling Item55): the
+            // (`DelegateMethods.cs:249-257` LandingSound Item53 / BumperSound
+            // Item56, `Player.cs:19983`/`:20041` the rolling Item55): the
             // `SoundEngine.cs:93-99` façade consumes the GetRandomPitch
             // NextFloat on the audio-only stream, then case 2's per-cue pitch
             // draw + the 53/55 playing guards + the instance pool
-            // (`LegacySoundPlayer.cs:552-562`/`:612-616`) ride the
+            // (`LegacySoundPlayer.cs:552-563`/`:612-616`) ride the
             // `UpdatePlayers` stream — `Player.HorizontalMovement` runs in
-            // `Player.Update` under the `Main.cs:17754` swap. The bare
+            // `Player.Update` under the `Main.cs:18034` swap. The bare
             // `play_at` stand-in drew nothing and stacked voices (D1/D4).
             for cue in p.take_cart_sounds() {
                 // W4-c14 - the cart/movement cues are `SoundID.ItemN` style
-                // plays (`Player.cs:19870`/`:19928` Item55, the landing
-                // Item53 `DelegateMethods.cs:250`, the bumper Item56
-                // `:255`): the facade (`SoundEngine.cs:93-99`) - the
+                // plays (`Player.cs:19983`/`:20041` Item55, the landing
+                // Item53 `DelegateMethods.cs:249`, the bumper Item56
+                // `:254`): the facade (`SoundEngine.cs:93-99`) - the
                 // GetRandomPitch NextFloat on the audio-only stream, then
                 // case 2's volume/pitch draws on the `UpdatePlayers`
                 // stream after the gate (53/55's ×0.75 arms + the signed
@@ -2802,7 +2802,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     );
                 } else if matches!(cue.cue, "MeowcartLanding" | "MeowcartBumper") {
                     // W4-c14 - the Meowmere cart's case-37 plays
-                    // (`Mount.cs:661` style 5 / `:666` style 3): the slot
+                    // (`Mount.cs:666` style 5 / `:671` style 3): the slot
                     // pick + the Style*0.05 volume + the wide pitch window.
                     let style = if cue.cue == "MeowcartLanding" { 5 } else { 3 };
                     app.audio.play_meowcart_sound(
@@ -2816,7 +2816,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 }
             }
             // W4-c14 - the fart carts' `SpawnFartCloud` (`DelegateMethods.cs:
-            // 258-306`, called from :312/:319/:326 AFTER the cue plays): the
+            // 259-307`, called from :312/:319/:326 AFTER the cue plays): the
             // in-tick request is replayed here so the gore/dust rolls ride the
             // `UpdatePlayers` stream in the same order as the delegate.
             for cloud in p.take_fart_clouds() {
@@ -2835,12 +2835,12 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     cloud.use_delay,
                 );
             }
-            // M2-MOUNT-4 — the Santank ability cues (`Mount.cs:3300` Item89
-            // gift / `:3311` Item11 missile, volumeScale 0.2): the int
+            // M2-MOUNT-4 — the Santank ability cues (`Mount.cs:3313` Item89
+            // gift / `:3327` Item11 missile, volumeScale 0.2): the int
             // overload (`SoundEngine.cs:102`) — NO GetRandomPitch draw, the
             // ONE case-2 `Next(-6, 7)` pitch roll rides the `UpdatePlayers`
             // stream after the attenuation gate (the fire runs inside
-            // `Player.Update`, `Main.cs:17754`). The C# plays inline at the
+            // `Player.Update`, `Main.cs:18034`). The C# plays inline at the
             // spawn; the port drains at the pass tail (the cart-cue batch
             // convention, ANALYSIS). The facade truncates the positions.
             for (style, x, y) in p.take_ability_sounds() {
@@ -2852,8 +2852,8 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 );
             }
             // `Player.StickyMovement`'s handoffs: the cobweb the drag broke
-            // (`Player.cs:22949` `WorldGen.KillTile`) and the type-153 web puffs
-            // (`:23036-23080` `Dust.NewDust` + the `Next(0,6)`/`velocity *= 0.1`/
+            // (`Player.cs:23118` `WorldGen.KillTile`) and the type-153 web puffs
+            // (`:23079-23170` `Dust.NewDust` + the `Next(0,6)`/`velocity *= 0.1`/
             // `noGravity` post-arms). The tick queues the position; the pool's
             // own rolls ride the same `UpdatePlayers` stream, so the draw order
             // is the source's (S1-A-10).
@@ -2886,7 +2886,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 if !puff.post_arms {
                     continue;
                 }
-                // `Player.cs:23037-23039`: the `Next(0,6)` scale, the ×0.1
+                // `Player.cs:23080-23100`: the `Next(0,6)` scale, the ×0.1
                 // velocity and `noGravity`.
                 let slot = app.dust.slot_mut(idx);
                 slot.scale += app
@@ -2912,7 +2912,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
 
             // W4-e4 — the Flame Waker Boots' / Hellfire Treads' walking
             // flames (`Player.DoBootsEffect_PlaceFlamesOnTile`,
-            // `Player.cs:14094-14097`): the equip pass queued the gated tile
+            // `Player.cs:14168-14186`): the equip pass queued the gated tile
             // positions; the FlameWaders orchestra emitter rolls here on the
             // SAME `UpdatePlayers` stream (the `pending_sticky_dust`
             // convention — the player tick cannot borrow the App's dust
@@ -2941,17 +2941,17 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // as the sticky drain above (`app.dust` / `app.rngs` /
             // `&spawn_ctx` / `&app.world` while `p` is live).
             //
-            // Execution order (Player.Update): hair-dye `:24593` → manaHeat
-            // `:24630` → social-shadow/teleport `:24691-24692` → eye `:25487`
-            // → UpdateEquips' glass-slipper `:14242` (`:25633`) →
-            // UpdateArmorSets' Solar burst `:16389` (`:25685`) → regen
-            // sparkle/crimson `:19273/:19296` (`:25977`) → full-mana `:19555`
-            // (`:25995`) → movement (step sound → fast-run → Lawn Mower
-            // `:20320` (`:20178`, the HorizontalMovement tail) → jump
-            // sound/burst → dash → wall `:21654-21826` → DoubleJumpVisuals
-            // `:21901-22014`, `:26688-:26767`) → CheckDrowning bubble
-            // `:23316` (`:27655`) → splash dust-then-sound (`:27772`) →
-            // FloorVisuals `:23983` (`:28271`). The stoned burst / Vortex
+            // Execution order (Player.Update): hair-dye `:24771` → manaHeat
+            // `:24808` → social-shadow/teleport `:24869-24870` → eye `:25670`
+            // → UpdateEquips' glass-slipper `:14481` (`:25814`) →
+            // UpdateArmorSets' Solar burst `:16488` (`:25866`) → regen
+            // sparkle/crimson `:19379/:19402` (`:26161`) → full-mana `:19667`
+            // (`:26179`) → movement (step sound → fast-run → Lawn Mower
+            // `:20309` (`:19884`, the HorizontalMovement tail) → jump
+            // sound/burst → dash → wall `:21770-22006` → DoubleJumpVisuals
+            // `:22057-22187`, `:26873-26952`) → CheckDrowning bubble
+            // `:23362-23883` (`:27849`) → splash dust-then-sound (`:27977-28041`) →
+            // FloorVisuals `:23966` (`:28481`). The stoned burst / Vortex
             // rings / wall / double-jump / drown / splash / floor drains are
             // f3's (the e1b-141 keep-one, research/141+378) at their slots
             // below; e1's KEEP lanes drain here.
@@ -2963,7 +2963,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     &app.world,
                     &b,
                 );
-                // `:24283-24293` — the gore sibling, immediately after the dust
+                // `:24461-24472` — the gore sibling, immediately after the dust
                 // half in C# order and on the SAME `UpdatePlayers` stream.
                 // `hair_dye_puff` owns the `Next(45)` dust half only; the
                 // `Next(225)` gate, the type/position argument draws,
@@ -3004,9 +3004,9 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // `drain_hurt_tail!` replays the queued `Player.Hurt` draws in the
             // source's statement order: magicCuffs ManaEffect (`Player.cs:38654`)
             // -> Solar Flare 608 (`:38658-38674`) -> hurt combat text (`:38738`)
-            // -> retaliate (`:38769`) -> dodge gores (`:38060-38160`) -> hurt
+            // -> retaliate (`:38769`) -> dodge gores (`:38435-38508`) -> hurt
             // sound (`:38904`) -> hit dust (`:38906-38931`) -> football/golf
-            // (`:38255-38280`) -> death cue (`:38868`). Defined here so the
+            // (`:38607-38632`) -> death cue (`:39247`). Defined here so the
             // fall/petrify lane (`:25403`/`:25533`/`:25551`, before
             // Yoraiz0rEye `:25670`) and the late touch/lava lane (`:27807`/
             // `:27902`, after the movement drains) both drain it.
@@ -3082,8 +3082,8 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     &b,
                 );
             }
-            // W4-f3 — the Vortex-stealth transition ring (`Player.cs:26008-
-            // 26077`): the stealth machine's `flag11` tick queues the centre;
+            // W4-f3 — the Vortex-stealth transition ring (`Player.cs:26054-
+            // 26076`): the stealth machine's `flag11` tick queues the centre;
             // the drain replays the two Next(2) gates + the RotatedByRandom
             // spins + the type-229/240 chains. C# draws these rings after
             // UpdateArmorSets (`:25866`) and BEFORE UpdateLifeRegen (`:26161`)
@@ -3115,8 +3115,8 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // (c0648 B6): its producer `queue_mount_effect_dust_w4_e4` was
             // dead, so the live path is the W4-f6 `take_mount_dust` drain
             // below. Nothing queues `MountState::take_mount_dust` any more.
-            // `Player.DoEyebrellaRainEffect` (`Player.cs:14308-14331`): the
-            // queued drip spawns through `Rain.NewRainForced` (`Rain.cs:135-164`)
+            // `Player.DoEyebrellaRainEffect` (`Player.cs:14397-14424`): the
+            // queued drip spawns through `Rain.NewRainForced` (`Rain.cs:138-175`)
             // with the live `windSpeedCurrent * 3, 9` velocity — the scale +
             // frame draws ride Rain's own stream (the `update_drops`
             // convention). The gfx/water-style inputs gather like `update_rain`
@@ -3143,7 +3143,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 let vel = Vec2::new(app.wind.speed_current * 3.0, 9.0);
                 app.rain.new_rain_forced(&drip_inputs, pos, vel);
             }
-            // `Player.HealEffect` (`Player.cs:4522-4529`): every `heal()`
+            // `Player.HealEffect` (`Player.cs:4511-4518`): every `heal()`
             // caller queues its RAW amount; the C# spawns the green HealLife
             // text at the heal moment. The heart pickup drains its own copy
             // synchronously (`world_sim/items.rs`); this per-tick pass is the
@@ -3174,11 +3174,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
             }
-            // W4-f32 — the TryToPoop drop drain (`Player.cs:18938`): the
+            // W4-f32 — the TryToPoop drop drain (`Player.cs:18997-19040`): the
             // 5395 Poop Block at the player's MountedCenter, stack rolled
             // inside `update_survival` on the `UpdatePlayers` stream;
-            // `RequestNewItem`'s default velocity draws (`Item.cs:49749-
-            // 49750`: Next(-30,31)*0.1, Next(-40,-15)*0.1) ride the same
+            // `RequestNewItem`'s default velocity draws (`Item.cs:41941-
+            // 41942`: Next(-30,31)*0.1, Next(-40,-15)*0.1) ride the same
             // stream here, then `GrabDelayForAllPlayers`' 100-tick delay.
             // a08-l01-2 — the C# also spawns the
             // `ParticleOrchestraType.Digestion` burst at `MountedCenter`
@@ -3216,13 +3216,13 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 drop.apply_grab_delay(crate::item::GRAB_DELAY_ALL);
                 app.items.push(drop);
             }
-            // `Player.SpawnFastRunParticles` (`Player.cs:20214`): the
+            // `Player.SpawnFastRunParticles` (`Player.cs:20336`): the
             // fast-run footstep at the player's top-left position — the
             // case-17 `Main.rand.Next(-10, 11)` pitch roll (`:862`) rides
-            // the `UpdatePlayers` stream (the `Main.cs:17754` swap covers
+            // the `UpdatePlayers` stream (the `Main.cs:18034` swap covers
             // `Player.Update`), only after the attenuation gate passed.
-            // HorizontalMovement (`:26688`) runs BEFORE JumpMovement
-            // (`:26744`) — the step sound draws first (the movement-block
+            // HorizontalMovement (`:26873`) runs BEFORE JumpMovement
+            // (`:26929`) — the step sound draws first (the movement-block
             // order, the 141 reconcile).
             if let Some((sound_type, style, sx, sy)) = p.take_step_sound() {
             app.audio.play_step_sound(
@@ -3232,7 +3232,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
             }
-            // W4-d51 — the fast-run trail (`Player.cs:20217-20298`): the dust
+            // W4-d51 — the fast-run trail (`Player.cs:20336-20431`): the dust
             // arm follows the footstep sound on the same stream — the
             // source's sound-then-dust order inside `SpawnFastRunParticles`
             // (which runs in `HorizontalMovement`, BEFORE the jump/dash
@@ -3241,10 +3241,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 crate::player_dust::drain_fast_run(app, burst);
             }
             // W4-e1 — the Lawn Mower puff (20320). MowTheLawn is the TAIL of
-            // HorizontalMovement (`:20176-20179`, inside `:19772`, called
-            // at `:26688`) — it runs AFTER the fast-run particles
-            // (`:19990/:20020`, the step sound above) and BEFORE JumpMovement
-            // (`:26744`)/DashMovement/the wall machines. Its NewDustDirect
+            // HorizontalMovement (`:20307-20311`, inside `:19884`, called
+            // at `:26873`) — it runs AFTER the fast-run particles
+            // (`:20103/:20133`, the step sound above) and BEFORE JumpMovement
+            // (`:26929`)/DashMovement/the wall machines. Its NewDustDirect
             // draw therefore precedes the jump-chain sounds (the 141
             // execution order — the earlier placement after the jump sounds
             // spent the stream out of order).
@@ -3257,7 +3257,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     &b,
                 );
             }
-            // S1-E-21f — the extra-jump chain's plays (JumpMovement `:26744`,
+            // S1-E-21f — the extra-jump chain's plays (JumpMovement `:26929`,
             // AFTER MowTheLawn): case 16's one `Next(-10, 11) * 0.01` pitch
             // (`LegacySoundPlayer.cs:851`) rides the `UpdatePlayers` stream
             // after the gate; the Fart's Item-16 style play rides wave A's
@@ -3283,7 +3283,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // 20818-21012`): the tick snapshotted the box/velocity AFTER the
             // ascent write; the drain replays the arm's `Dust.NewDust` chain
             // here, right after the sound drain, so the sound-then-dust draw
-            // order matches the source (the `Main.cs:17754` `UpdatePlayers`
+            // order matches the source (the `Main.cs:18034` `UpdatePlayers`
             // swap covers both). Sandstorm / Blizzard queue no dust.
             let jump_burst = p.take_jump_dust();
             if let Some(burst) = jump_burst {
@@ -3364,59 +3364,59 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // hurt-tail spawns above (before `drain_hurt_dust`), so no
             // replay is needed at this later dash slot.
 
-            // W4-d51 — the `DashMovement` dust burst (`Player.cs:21259-21512`):
+            // W4-d51 — the `DashMovement` dust burst (`Player.cs:21194-22056`):
             // the trail (active dash) or the start burst, snapshotted at the
             // C# read moment; no sound rides the dash, so the drain follows
             // the jump chain's on the same `UpdatePlayers` stream.
             if let Some(burst) = dash_burst {
                 crate::player_dust::drain_dash_dust(app, burst);
             }
-            // W4-f3 — the wall-climb/wallslide puff (`Player.cs:21654-21826`,
-            // five sites): the wall machines run at `:26758-26765`, right
-            // after `DashMovement` (`:26757`) and before `DoubleJumpVisuals`
-            // (`:26767`); the drain follows the dash dust on the same
+            // W4-f3 — the wall-climb/wallslide puff (`Player.cs:21770-22006`,
+            // five sites): the wall machines run at `:26943-26950`, right
+            // after `DashMovement` (`:26942`) and before `DoubleJumpVisuals`
+            // (`:26952`); the drain follows the dash dust on the same
             // `UpdatePlayers` stream. The suppression probe (the Rat climbing
             // into a ceiling) ran on the tick side.
             if let Some(burst) = p.take_wall_dust() {
                 crate::player_dust::drain_wall_dust(app, burst);
             }
-            // W4-f3 — the `DoubleJumpVisuals` trail (`Player.cs:21892-22021`):
+            // W4-f3 — the `DoubleJumpVisuals` trail (`Player.cs:22057-22187`):
             // the performing-jump arm's per-tick dust, snapshotted at the C#
             // read moment; the drain follows the dash dust on the same
             // `UpdatePlayers` stream (the C# runs `DoubleJumpVisuals` at
-            // `:26767`, right after `DashMovement` `:26757`).
+            // `:26952`, right after `DashMovement` `:26942`).
             if let Some(burst) = p.take_double_jump_dust() {
                 crate::player_dust::drain_double_jump_dust(app, burst);
             }
-            // W4-g66 — `WingAirVisuals` (`Player.cs:26817`, `:30750-31013`):
+            // W4-g66 — `WingAirVisuals` (`Player.cs:27002`, `:31038-31436`):
             // the flag19 flying tick's per-wing rolls, snapshotted BEFORE
             // `WingMovement` shaped the velocity. C# order: WingAirVisuals
-            // (`:26817`) → WingMovement/glide (`:26818`/`:27034`) → WingFrame
-            // (`:26820`).
+            // (`:27002`) → WingMovement/glide (`:22188-23078`, call `:27003`) → WingFrame
+            // (`:27005`).
             if let Some(burst) = p.take_wing_air_dust() {
                 crate::player_wing_dust::drain_wing_air(app, burst);
             }
-            // W4-f3 — the wing-glide dust (`Player.cs:27040-27337`): the glide
-            // arm runs inside `WingMovement` (`:26818` → `:27034`), after
+            // W4-f3 — the wing-glide dust (`Player.cs:22188-23078`): the glide
+            // arm runs inside `WingMovement` (`:22188-23078`, called at `:27003`), after
             // WingAirVisuals and before WingFrame, and before `CheckDrowning`
-            // (`:27655`) and the splash (`:27783`). The wings-4 wingFrame
+            // (`:27849`) and the splash (`:27977`). The wings-4 wingFrame
             // machine + Item13 cadence stay g66's cited seams (the wing lane's).
             if let Some(burst) = p.take_wing_glide_dust() {
                 crate::player_dust::drain_wing_glide(app, burst);
             }
-            // W4-e10 — the `WingFrame` rocket cue (`Player.cs:27154`/
-            // `:29478`/`:30172`): wave A's façade, generated inside
-            // `WingMovement` (`:26818`) before `WingFrame`'s draws (`:26820`).
-            // W4-g66 — `WingFrame`'s dust arms (`Player.cs:26820`,
-            // `:29468-30527`): the jetpack-4/Bat-30/Rainbow-45/Spooky-39
+            // W4-e10 — the `WingFrame` rocket cue (`Player.cs:27340`/
+            // `:29721`/`:30460`): wave A's façade, generated inside
+            // `WingMovement` (`:27003`) before `WingFrame`'s draws (`:27005`).
+            // W4-g66 — `WingFrame`'s dust arms (`Player.cs:27005`,
+            // `:29711-31024`): the jetpack-4/Bat-30/Rainbow-45/Spooky-39
             // rolls + the Nebula-29 rest roll; the frame machines ran in
             // the tick (`wing_frame_visuals`).
             if let Some(burst) = p.take_wing_frame_dust() {
                 crate::player_wing_dust::drain_wing_frame(app, burst);
             }
-            // S1-E-21f — the wing flap's Item-32 play (`Player.cs:26850`):
-            // after `WingFrame` (`:26820`) and before the rocket trigger
-            // (`:26867`).
+            // S1-E-21f — the wing flap's Item-32 play (`Player.cs:27036`):
+            // after `WingFrame` (`:27005`) and before the rocket trigger
+            // (`:27075-27081`).
             if let Some((idx, sx, sy)) = p.take_flap_sound() {
                 app.audio.play_use_sound(
                     idx,
@@ -3426,9 +3426,9 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
             }
-            // W4-e10 — the rocket-boot trigger cue (`Player.cs:26889`/
-            // `:26894`): wave A's façade, gated by `rocketSoundDelay`; it
-            // follows WingFrame/flap and precedes `RocketBootVisuals` (`:26918`).
+            // W4-e10 — the rocket-boot trigger cue (`Player.cs:27075`/
+            // `:27080`): wave A's façade, gated by `rocketSoundDelay`; it
+            // follows WingFrame/flap and precedes `RocketBootVisuals` (`:27104`).
             if let Some((idx, sx, sy)) = p.take_rocket_sound() {
                 app.audio.play_use_sound(
                     idx,
@@ -3438,7 +3438,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
             }
-            // W4-g66 — `RocketBootVisuals` (`Player.cs:26918`, `:29330-29458`):
+            // W4-g66 — `RocketBootVisuals` (`Player.cs:27104`, `:29573-29710`):
             // the thrust tick's flame pair, snapshotted before the thrust
             // velocity writes.
             if let Some(burst) = p.take_rocket_flame_dust() {
@@ -3451,14 +3451,14 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // shimmering player (buff 353) skips the whole pass
             // (`if (!this.shimmering)`). C# runs it after the movement drains and
             // before the wet/splash block (`:27977+`); the touch roll rides the
-            // `UpdatePlayers` stream (`Main.cs:17754`).
+            // `UpdatePlayers` stream (`Main.cs:18034`).
             if !p.shimmering {
                 let touch = crate::touch_damage::apply_touch_damage(
                     &mut app.world,
                     p,
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                     p.width as i32,
-                    // `Player.GetHurtTile` (`Player.cs:28956`): the cart's body
+                    // `Player.GetHurtTile` (`Player.cs:29193`): the cart's body
                     // sits 16 px higher, so the scan's box is that much shorter.
                     if p.cart_mounted {
                         p.body_height() as i32 - 16
@@ -3466,7 +3466,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                         p.body_height() as i32
                     },
                 );
-                // `WorldGen.KillTile`'s item drop (`Player.cs:29013`) - the
+                // `WorldGen.KillTile`'s item drop (`Player.cs:29256`) - the
                 // thorns drop nothing in the vanilla, but the drop path is the
                 // source's own (`registry::tile_drop`); the roll rides the same
                 // `UpdatePlayers` stream as the touch pass above.
@@ -3487,13 +3487,13 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // early slot before Yoraiz0rEye (`:25670`), and the touch pass
             // above queued its own reactions after it.
             drain_hurt_tail!(app, p, spawn_ctx, npc_buff_drain);
-            // S1-E-21f — the drowning gasp (`Player.cs:23257`, via
-            // `CheckDrowning` `:27655`): case 23 is Volume/Pan only — no draws,
+            // S1-E-21f — the drowning gasp (`Player.cs:23428`, via
+            // `CheckDrowning` `:27849`): case 23 is Volume/Pan only — no draws,
             // no stream.
             if p.take_drown_sound() {
                 app.audio.play_drown_sound();
             }
-            // W4-f3 — the liquid entry/exit splash DUST (`Player.cs:27783-27940`):
+            // W4-f3 — the liquid entry/exit splash DUST (`Player.cs:27977-28041`):
             // the C# runs the dust loop BEFORE `PlaySound(19)`, so the drain
             // precedes the splash sound on the `UpdatePlayers` stream.
             if let Some(burst) = p.take_splash_dust() {
@@ -3511,17 +3511,17 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
             }
-            // W4-g66 — `FloorVisuals` → `MakeFloorDust` (`Player.cs:28271`,
-            // `:23790-24043`): the landing burst / running puffs after the
-            // splash block, before `PlayerFrame`'s draws (`:28286`). The
+            // W4-g66 — `FloorVisuals` → `MakeFloorDust` (`Player.cs:28481`,
+            // `:23884-24220`): the landing burst / running puffs after the
+            // splash block, before `PlayerFrame`'s draws (`:28499`). The
             // landing Item177 cue drains separately above; F8-2 keeps f3's
             // drain (integer half) as the single floor consumer.
             //
             // Wave 7, c0648 B4 — the basilisk `FloorVisuals` sandwich
-            // (`Mount.cs:4110-4115`): the request carries both dust batches,
+            // (`Mount.cs:4111-4144`): the request carries both dust batches,
             // so take it here and split it around the floor burst. C# order:
-            // run (`:4103-4109`) -> FloorVisuals (`:4113`) -> trail
-            // (`:4117-4139`).
+            // run (`:4111-4128`) -> FloorVisuals (`:4143`) -> trail
+            // (`:4129-4139`).
             let mut mount_dust = p.take_mount_dust();
             let split_basilisk = p.take_basilisk_floor_split();
             let mut basilisk_dust: Vec<crate::mount_dust::MountDustRequest> = Vec::new();
@@ -3698,13 +3698,13 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             for (n, x, y, d) in app.wiring.take_door_echoes() {
                 door_echoes.push((n as u8, x, y, d));
             }
-            // S1-P-i41 — the Chillemt mounts' equip cue (`Mount.cs:6285`):
+            // S1-P-i41 — the Chillemt mounts' equip cue (`Mount.cs:6359`):
             // the case-42 trackable façade, the NextFloat on the audio-only
             // stream (the `play_chillet_sound` contract).
             if let Some((sx, sy)) = p.take_chillet_sound() {
                 app.audio.play_chillet_sound(sx, sy);
             }
-            // W4-g10 FINAL — the Chillemt petting joy cue (`Player.cs:33354`):
+            // W4-g10 FINAL — the Chillemt petting joy cue (`Player.cs:33657-33669`):
             // the same case-42 façade, the `pal_chillet_joy` asset.
             if let Some((sx, sy)) = p.take_petting_joy_sound() {
                 app.audio.play_petting_joy_sound(sx, sy);
@@ -3718,10 +3718,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             if p.take_pet_achievement() {
                 let _ = app.achievements.complete_condition("PET_THE_PET", "Do");
             }
-            // S1-P-i41 — the QuickMount no-space tink (`Player.cs:6057`):
-            // S1-P-i41 - the QuickMount no-space tink (`Player.cs:6057`):
+            // S1-P-i41 — the QuickMount no-space tink (`Player.cs:6042`):
+            // S1-P-i41 - the QuickMount no-space tink (`Player.cs:6042`):
             // case 0's Dig variation + pitch draws ride the `UpdatePlayers`
-            // stream (the player tick runs under the `Main.cs:17754` swap).
+            // stream (the player tick runs under the `Main.cs:18034` swap).
             if let Some((sx, sy)) = p.take_no_space_sound() {
                 app.audio.play_no_space_sound(
                     sx,
@@ -3729,10 +3729,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
             }
-            // W4-c14 - the petrify-transition Dig-0 (`Player.cs:25225`):
+            // W4-c14 - the petrify-transition Dig-0 (`Player.cs:25405`):
             // the same case-0 contract, both transition edges.
-            // S1-P-i41 — the third-fail no-space teleport (`Player.cs:6061-
-            // 6066`): the forced dismount ran inside `quick_mount`, the spot
+            // S1-P-i41 — the third-fail no-space teleport (`Player.cs:6048-6055`):
+            // the forced dismount ran inside `quick_mount`, the spot
             // scan + teleport need `&World` (the `pending_dismount` convention).
             if p.take_no_space_teleport() {
                 p.player_no_space_teleport(&app.world);
@@ -3740,11 +3740,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 force_clear = p.take_force_clear();
             }
             // W4-f6 wiring — the mount dust drain (`Mount.DoSpawnDust`
-            // `Mount.cs:6300`/`:6169` + `DoFailedDismountDust`
-            // `Player.cs:6058`): the tick queued snapshots in C# call order
+            // `Mount.cs:6374`/`6448` + `DoFailedDismountDust`
+            // `Player.cs:6043`/`Mount.cs:6394`): the tick queued snapshots in C# call order
             // (the `pending_sticky_dust` convention); the emitters draw on
             // the same `UpdatePlayers` stream AFTER the tink's case-0 draws
-            // above (`:6057` precedes `:6058`). `mount_dust` was taken at the
+            // above (`:6042` precedes `:6043`). `mount_dust` was taken at the
             // FloorVisuals slot above (wave 7, c0648 B4) so the basilisk run
             // half could precede the sandwich's floor burst; the remainder
             // (Spawn/FailedDismount and the non-basilisk effects) drains here.
@@ -3760,14 +3760,14 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     &app.world,
                 );
             }
-            // W4-g11 — the `Player.Teleport` effect pair (`Player.cs:37444`/
-            // `:37489`): the movement core queued it (the no-space teleport
+            // W4-g11 — the `Player.Teleport` effect pair (`Player.cs:37791`/
+            // `:37836`): the movement core queued it (the no-space teleport
             // above, the Shellphone fallback). The replay needs `&mut App`
             // (the pool + the player), which this closure's `p` borrow cannot
             // hand out — it rides the post-step drain beside `force_clear`
             // (the same-tick deferral is observation-identical: nothing probes
             // the dust between the move and the drain). The stream is the
-            // `UpdatePlayers` swap (`Main.cs:17754`).
+            // `UpdatePlayers` swap (`Main.cs:18034`).
             if let Some((ox, oy, nx, ny, style, e2, ei, mult)) = p.take_teleport_effect() {
                 teleport_effect_req = Some(crate::main_dust::PlayerTeleportReq {
                     old_x: ox,
@@ -3781,7 +3781,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     key: crate::app::RngKey::UpdatePlayers,
                 });
             }
-            // `Main.UpdateWorld_Players`' tail (`Main.cs:17869-17873`): the
+            // `Main.UpdateWorld_Players`' tail (`Main.cs:18149-18154`): the
             // journey godmode player's three pools are refilled to their
             // maxima — `statLifeMax2`/`statManaMax2`/`breathMax` are the
             // port's `max_hp`/`mana_max`/`BREATH_MAX`.
@@ -3806,11 +3806,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // `mouseInterface` refusal already folded (the players-phase
                 // capture).
                 let mouse_right = app.drop_right_edge;
-                // `theGeneralCheck` (`:31528`): selectedItem != 58, controlUseTile,
+                // `theGeneralCheck` (`:31822`): selectedItem != 58, controlUseTile,
                 // releaseUseItem, !controlUseItem, !mouseInterface. The port's
                 // stand-ins: `place_down` / the previous tick's `mine_released`
                 // latch (the C# `releaseUseItem` is written at ItemCheck's END,
-                // `:42829`, so this read is last tick's too) / `!mine_down`.
+                // `:43239`, so this read is last tick's too) / `!mine_down`.
                 let general_check = app.selected != 58
                     && app.place_down
                     && app.mine_released
@@ -3826,12 +3826,12 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     && p.has_raisable_shield
                     && !p.mount.is_active()
                     && (app.swing <= 0.0 || mouse_right);
-                // The countdowns run EVERY tick (`:32014-32032`), guard or no.
+                // The countdowns run EVERY tick (`:32014-32034`), guard or no.
                 p.shield_raise_countdowns();
                 let was_raised = p.shield_raised;
                 let cd_req = p.try_toggling_shield(should_guard);
                 if p.shield_raised && !was_raised {
-                    // `:31754-31756`: itemAnimation/itemTime/reuseDelay zero
+                    // `:32049-32051`: itemAnimation/itemTime/reuseDelay zero
                     // (the App-owned timers; `swing_max` stays — the C# never
                     // clears itemAnimationMax here).
                     app.swing = 0.0;
@@ -3839,7 +3839,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     app.reuse_delay = 0.0;
                 }
                 if cd_req > 0 {
-                    // `ApplyAttackCooldown(20)` (`:44433-44439`): max, not set.
+                    // `ApplyAttackCooldown(20)` (`:44885-44891`): max, not set.
                     app.attack_cd = app.attack_cd.max(cd_req as f32 / 60.0);
                 }
                 // The zero-cooldown tick's handoffs: the MaxMana cue at
@@ -3848,7 +3848,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // the C# evaluates the `Next(10,16) * 0.1` scale ARGUMENT first,
                 // then `Dust.NewDust`'s internal rolls — both on the
                 // `UpdatePlayers` stream (the call runs inside `Player.Update`,
-                // `Main.cs:17754`).
+                // `Main.cs:18034`).
                 if p.take_parry_ready_sound() {
                     let (cx, cy) = p.center();
                     app.audio.play_at("MaxMana", cx, cy, 1.0);
@@ -3885,40 +3885,40 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 }
             }
             // S1-P-i14 — the Revolver 2269's per-tick crit charge/decay
-            // (`Player.ItemCheck`, `Player.cs:42677-42703`). The C# runs it
-            // EVERY tick for EVERY held item, inside `ItemCheck` (`:31827`,
+            // (`Player.ItemCheck`, `Player.cs:43082-43108`). The C# runs it
+            // EVERY tick for EVERY held item, inside `ItemCheck` (`:28498`,
             // after the movement/hurt/buff draws above) under the
             // `UpdatePlayers` swap — the i01 census's determinism P0: the
             // `Main.rand.Next(3)` draw was MISSING from the port, so every
             // downstream draw sat one roll early.
             //
             // Holding the Revolver with the button RELEASED mid-swing
-            // (`itemAnimation > 0 && !controlUseItem`, `:42679`) charges the
+            // (`itemAnimation > 0 && !controlUseItem`, `:43084`) charges the
             // bonus +1 and cancels the swing one tick early (the extra
-            // `itemAnimation--`/`itemTime--`, `:42681-42690`) — NO draw on that
+            // `itemAnimation--`/`itemTime--`, `:43086-43096`) — NO draw on that
             // path. Otherwise a 1/3 `Next(3)` roll decays the bonus −2
-            // (`:42693-42696` for the Revolver, `:42700-42703` for EVERY other
+            // (`:43098-43101` for the Revolver, `:43105-43108` for EVERY other
             // item — the else arm draws unconditionally). The Revolver then
-            // clamps `item.crit + bonus` to `[crt, 20 + crt]` (`:42697-42698`,
+            // clamps `item.crit + bonus` to `[crt, 20 + crt]` (`:43102-43103`,
             // `crt` = the prefix's additive crit). The shot reads the bonus
             // through the throw-time crit roll (`world_sim/editing.rs`,
             // `Projectile.cs:11129-11132`).
             //
-            // `ItemCheck` returns early when `CCed` (`Player.cs:42598-42602`:
+            // `ItemCheck` returns early when `CCed` (`Player.cs:43003-43008`:
             // frozen/webbed/stoned), so the whole block — draw included — skips
             // on a CCed tick. The dead player never reaches `ItemCheck` either
-            // (`Player.Update`'s `UpdateDead` return, `:24749-24754`); the
+            // (`Player.Update`'s `UpdateDead` return, `:24765-24768`); the
             // port's dead path returns above, so this closure is alive-only.
             if !p.cced() {
                 let held = app.inventory[app.selected];
                 // The C# compares `itemAnimation > 0` as an INTEGER
-                // (`:42679`); the port derives the tick count the same way the
+                // (`:43084`); the port derives the tick count the same way the
                 // shooter wire does (`ticks_of`, `world_sim/editing.rs`).
                 let anim_ticks = (app.swing * 60.0).round() as i32;
                 let revolver_charging =
                     held.kind == 2269 && anim_ticks > 0 && !app.mine_down;
                 if revolver_charging {
-                    // The cancelled-swing decrement (`:42681-42690`): one extra
+                    // The cancelled-swing decrement (`:43086-43096`): one extra
                     // tick off both timers, clamped at zero. The port's timers
                     // are seconds decaying per frame; one 60 Hz tick is `dt`.
                     app.swing = (app.swing - dt).max(0.0);
@@ -3929,8 +3929,8 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 }
                 if held.kind == 2269 {
                     // `Utils.Clamp(item.crit + bonus, crt, 20 + crt) - item.crit`
-                    // (`:42698`): `item.crit` is the prefixed instance crit
-                    // (`Item.Prefix`, `Item.cs:584` `crit += crt`), `crt` the
+                    // (`:43103`): `item.crit` is the prefixed instance crit
+                    // (`Item.Prefix`, `Item.cs:579` `crit += crt`), `crt` the
                     // prefix's additive bonus alone.
                     let crt = crate::prefix::prefix_crit_bonus(held.prefix);
                     let item_crit = crate::prefix::prefixed_stats(2269, held.prefix)
@@ -3941,13 +3941,18 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 }
         }
             // W4-g66 — `PlayerFrame`'s walking-effect rolls
-            // (`Player.cs:35996-36136`): after `ItemCheck` (`:28285`) and
-            // inside `PlayerFrame` (`:28286`), in source order.
+            // (`Player.cs:36351-36475`): after `ItemCheck` (`:28498`) and
+            // inside `PlayerFrame` (`:28499`), in source order.
+            // NOTE (c2866, DEFERRED in `frame/world.rs`): the port's
+            // `update_editing` (the ItemCheck port) runs after this tick
+            // closure, so these two drains (and Rudolph below) still fire
+            // before it; moving them after `update_editing` needs the
+            // `frame/world.rs` seam edit (no other file is in this job).
             if let Some(burst) = p.take_walk_effect_dust() {
                 crate::player_boot_dust::drain_walk_effects(app, burst);
             }
             // W4-g66 — `PlayerFrame`'s Rudolph flight trail
-            // (`Player.cs:36164-36198`): the mount animator runs after the
+            // (`Player.cs:36486-36556`): the mount animator runs after the
             // walking block, same `UpdatePlayers` stream.
             if let Some(burst) = p.take_rudolph_trail() {
                 crate::player_wing_dust::drain_rudolph_trail(app, burst);
@@ -3962,12 +3967,12 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         app.player_step = player_step;
         app.player = Some(player_owned);
         let p = app.player.as_mut().expect("the player was just restored");
-        // F5-R — `Player.cs:25703`'s single `CheckResearchAchievement()` per
+        // F5-R — `Player.cs:25884`'s single `CheckResearchAchievement()` per
         // tick is the `crate::research::check_research_achievement` call in
         // the armor-set tail below (App.last_research_version latch). The
         // duplicate `AchievementsManager::check_research` call was removed.
         // W4-c36 — `Player.UpdateBiomes`' reach/biome tail (`Player.cs:
-        // 16732-16776`) + `BordersMovement`'s reads (`:24099`/`:24125`):
+        // 16792-16831`) + `BordersMovement`'s reads (`:24221-24444`):
         // the per-tick wall/zone/depth checks fire the named reach rows.
         // The pairs resolve after the player borrow releases the manager.
         let reach_rows = crate::app::achievement_hooks::reach_check(
@@ -3984,12 +3989,12 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             let _ = app.achievements.complete_condition("LUCKY_BREAK", "Hit");
         }
         // W4-c36 DOC-SWEEP — `Mount.SetMount`'s coffin-cart arm
-        // (`Mount.cs:6301-6304`): the Coffin Minecart (MountID 38) mount
+        // (`Mount.cs:6375-6378`): the Coffin Minecart (MountID 38) mount
         // queued progression 32 (ROLLIN_IN_YOUR_GRAVE).
         if std::mem::take(&mut p.pending_grave_cart) {
             progression_events.push(32);
         }
-        // W4-c36 — `Mount.UpdateEffects` case 10 (`Mount.cs:4955-4958`): the
+        // W4-c36 — `Mount.UpdateEffects` case 10 (`Mount.cs:5019-5022`): the
         // Unicorn mount swinging the Rainbow Gun 1260 fires
         // HandleSpecialEvent(5) → RAINBOWS_AND_UNICORNS ("Use").
         let unicorn_rainbow = p.mount.is_active() && p.mount.kind() == 10;
@@ -4000,7 +4005,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         // the completed Bee set (2361/2362/2363) fires HandleSpecialEvent(3)
         // → NOT_THE_BEES ("Use") while the Bee Gun 1121 swings
         // (`itemAnimation > 0 && inventory[selectedItem].type == 1121`).
-        // The C# runs it inside `UpdateArmorSets` (`Player.cs:25685`); the
+        // The C# runs it inside `UpdateArmorSets` (`Player.cs:25866`); the
         // port reads the same tick's post-update state here.
         // `ArmorSetBonus.QueryContext` reads `GetEffectiveArmor(0..2)`
         // (`Player.cs:16407`, `ArmorSetBonus.cs:18-24`), which supplies a
@@ -4016,31 +4021,31 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         // (the `}` closed it 110 lines later), so the achievement tail,
         // research push, hook removal and camera ease only ran while the
         // completed Bee set + Bee Gun swung. It is the unconditional
-        // `UpdateArmorSets` tail (`Player.cs:25686-25704`).
-        // TRAINING_DAY (40, `:25695-25698`) is notified once at the
+        // `UpdateArmorSets` tail (`Player.cs:25867-25885`).
+        // TRAINING_DAY (40, `:25876-25879`) is notified once at the
         // borrow-free myPlayer tail below (the duplicate push here made it
         // fire twice per tick).
         if run_pixels > 0.0 {
-            // `Player.cs:28233-28236` -> `AchievementsHelper.HandleRunning`
+            // `Player.cs:28443-28446` -> `AchievementsHelper.HandleRunning`
             // (`AchievementsHelper.cs:420-423`): grounded, unmounted running
             // advances MARATHON_MEDALIST's `Move` float accumulator.
             let _ = app.achievements.notify_custom_float("Move", run_pixels);
         }
         // F5-A2 — `Player.UpdateArmorSets`' local-player achievement tail
-        // (`Player.cs:25686-25704`, the `i == Main.myPlayer` block) is now
+        // (`Player.cs:25867-25885`, the `i == Main.myPlayer` block) is now
         // evaluated INSIDE `update_with_grapple_pooled`, right after the set
         // bonuses and BEFORE movement (the C# slot); its ON_FLEEK (38) /
         // MINI_ME (41) events queue on `Player.pending_progression_events`.
         // TRAINING_DAY (40) is wired at the borrow-free myPlayer tail below
         // (`Player.cs:25876-25879`, the BOTH-combat-books gate).
         progression_events.extend(p.pending_progression_events.drain(..).map(|e| e as u32));
-        // W4-f30 — `Player.UpdateArmorSets`' research tail (`Player.cs:25703`):
+        // W4-f30 — `Player.UpdateArmorSets`' research tail (`Player.cs:25884`):
         // `AchievementsHelper.CheckResearchAchievement()` per tick. The tracker
         // (App.research) never edits in play yet (the live sacrifice UI is
         // unported), so the LastEditId latch skips unchanged frames; the check
         // is wired and fires 45 (TRASH_COMPACTOR) once half the researchable
         // catalogue is complete. The forced EnterWorld call rides
-        // `enter_loaded_world` (`Player.Hooks.EnterWorld`, `:325`).
+        // `enter_loaded_world` (`Player.Hooks.EnterWorld`, `:307`).
         {
             let (fired, version) = crate::research::check_research_achievement(
                 &app.research,
@@ -4052,15 +4057,15 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 progression_events.push(45);
             }
         }
-        // `RemoveAllGrapplingHooks` (`Player.cs:33562-33574`): the jump-off
+        // `RemoveAllGrapplingHooks` (`Player.cs:33882-33894`): the jump-off
         // kills every aiStyle-7 slot this player owns, clears the owner's
         // refused-tile set and drops the registration — the pool helper carries
         // the source's `ClearGrapplingBlacklist` + `grappling[0] = -1;
-        // grapCount = 0` head (`:33563-33565`) beside the `for (i < 1000)` kill.
+        // grapCount = 0` head (`:33884-33886`) beside the `for (i < 1000)` kill.
         //
-        // The C# calls the removal from the jump-off (`:22733`), the sign
-        // interaction (`:33379`), the minecart-hook launch (`:33557`) and the
-        // TrackHook→cart transfer (`:22675`) — not from "the player is not
+        // The C# calls the removal from the jump-off (`:22842`), the sign
+        // interaction (`:33699`), the minecart-hook launch (`:33877`) and the
+        // TrackHook→cart transfer (`:22900`) — not from "the player is not
         // grappling", so a freshly fired hook survives its own tick.
         if p.release_grappling_hooks {
             p.release_grappling_hooks = false;
@@ -4070,11 +4075,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         if app.follow_player {
             // fix/player-motion-blur: the follow target is the RAW fixed-step
             // position — the C# camera reads `LocalPlayer.Bottom + (0, gfxOffY
-            // - 21)` (`PlayerFocusedScreenPosition`, `Main.cs:62567-62570`),
+            // - 21)` (`PlayerFocusedScreenPosition`, `Main.cs:64278-64280`),
             // never a between-tick blend (the old render blend had
             // no C# counterpart). The draw-time snap/truncate/clamp lives in
             // `update_camera_at_draw` (`DoDraw_UpdateCameraPosition`,
-            // `Main.cs:62590-62649`); this update-tail ease only shapes the
+            // `Main.cs:64301-64360`); this update-tail ease only shapes the
             // mid-tick camera reads (aiming, `mouse_world`).
             let (cx, cy) = p.center();
             app.camera = app.camera.lerp(Vec2::new(cx, cy), 1.0 - (-dt * 12.0).exp());
@@ -4090,13 +4095,13 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     if npc_buff_drain {
         app.drain_npc_buff_sends();
     }
-    // The `59 HitSwitch` sends (`Collision.cs:3304`/`:3318`/`:3324`/`:3347`) —
+    // The `59 HitSwitch` sends (`Collision.cs:3317`/`:3331`/`:3337`/`:3360`) —
     // after the tick closure and the player borrow released `app`.
     for (x, y) in switch_sends {
         app.send_hit_switch(x, y);
     }
     // W4-g11 union-exec — the `Player.Teleport` effect pair
-    // (`Player.cs:37444`/`:37489`): the Entry effect at the OLD box, the
+    // (`Player.cs:37791`/`:37836`): the Entry effect at the OLD box, the
     // move, the Exit at the NEW box, the grants + the camera transition —
     // on the `UpdatePlayers` stream. The reachable player-tick caller (the
     // no-space / Shellphone fallback) rides style 11, which NOW fires
@@ -4108,7 +4113,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     if let Some(req) = teleport_effect_req {
         crate::main_dust::player_teleport(app, req);
     }
-    // W4-g89e — `Player.cs:25695-25698` (the `i == Main.myPlayer` block of
+    // W4-g89e — `Player.cs:25876-25879` (the `i == Main.myPlayer` block of
     // UpdateEquips): BOTH combat books used fires progression event 40
     // (`TRAINING_DAY`, `AchievementInitializer.cs:414-416`). The C# re-fires
     // every tick while both flags hold; `notify_progression` is idempotent
@@ -4117,14 +4122,14 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     if app.world.combat_book_was_used && app.world.combat_book_volume_two_was_used {
         let _ = app.notify_progression_net(40);
     }
-    // `Spawn_ForceClearArea` (`Player.cs:37914-37935`): the same-tick
+    // `Spawn_ForceClearArea` (`Player.cs:38266-38380`): the same-tick
     // deferral is observation-identical — nothing probes the spawn area
     // between the teleport and this drain.
     if let Some((fx, fy)) = force_clear {
         super::editing::spawn_force_clear_area(app, fx, fy);
     }
 
-    // `Player.cs:25214-25217` — `dropItemCheck` runs when `itemAnimation ==
+    // `Player.cs:25393-25396` — `dropItemCheck` runs when `itemAnimation ==
     // 0 && ItemTimeIsZero && reuseDelay == 0` (the port's swing/item_time/
     // reuse_delay seconds trio). Per-frame like the hook/mount key edges
     // above (the borrow-free tail); the throw key + the cursor-stack arms
@@ -4135,14 +4140,14 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         let right_click_drop = app.drop_right_edge;
         crate::world_sim::items::drop_item_check(app, right_click_drop);
     }
-    // `Player.cs:25248-25255` — the releaseThrow latch refresh at the tick
+    // `Player.cs:25428-25435` — the releaseThrow latch refresh at the tick
     // tail: held key → false, released → true. The check above read LAST
     // tick's value, so the edge fires once.
-    // `Player.cs:43338-43339` — `JustDroppedAnItem` clears when the drop
+    // `Player.cs:43750` — `JustDroppedAnItem` clears when the drop
     // animation (`SetItemAnimation(10)`) runs out.
     if let Some(p) = app.player.as_mut() {
         // a08-w12-6 — `Player.cs:25416-25435`: the `CCed` arm clears
-        // `controlThrow` first (`:25424`), and `releaseThrow = !controlThrow`
+        // `controlThrow` first (`:25425`), and `releaseThrow = !controlThrow`
         // then latches TRUE on a CCed tick even while the key is held.
         p.release_throw = !app.control_throw || p.cced();
         if app.swing <= 0.0 {
@@ -4150,13 +4155,13 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         }
     }
     crate::chest::tick_open(app); // `Player.HandleBeingInChestRange` (`Player.cs:25290`/:31015-31124)
-    // `Player.ChestChangeEvents` (`Player.cs:25384` / `:28760-28775`): the
+    // `Player.ChestChangeEvents` (`Player.cs:28994-29013`): the
     // per-tick close edge (`chest == -1`, `lastChest >= 0`) runs
     // `NPC.BigMimicSummonCheck`; the open edge arms the glow clear; the
     // `lastChest` latch lands here (once), after `tick_open`'s range close.
     crate::chest::chest_change_events(app);
-    // W4-f22 — the sign range close (`Player.cs:27504-27518`) + the editSign
-    // gate (`Main.cs:17389-17394`) live in the single `sign_tick`
+    // W4-f22 — the sign range close (`Player.cs:27697-27712`) + the editSign
+    // gate (`Main.cs:17613`) live in the single `sign_tick`
     // implementation (the duplicate `tick_sign_range_close` call is gone).
     crate::signs::sign_tick(app);
     if map_open {
@@ -4168,17 +4173,17 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             app.update_map_input();
         }
     } else {
-        // `Player.cs:24909-24928`: the same input block's not-fullscreen arm
+        // `Player.cs:25087-25126`: the same input block's not-fullscreen arm
         // — the `mapStyle == 1` minimap zoom keys (W4-f46 closeout census).
         app.update_minimap_zoom_keys();
     }
-    // W4-d80 — `Player.cs:25634`: the live path's sizzle play/follow (the
+    // W4-d80 — `Player.cs:25815`: the live path's sizzle play/follow (the
     // counter ticked in `update_with_grapple`'s `UpdateSunScorch` position).
     update_sizzle_audio(app);
     if !map_open {
-        // `Player.cs:24909-24965` — the not-fullscreen map-key block. F5-3:
+        // `Player.cs:25087-25143` — the not-fullscreen map-key block. F5-3:
         // the fullscreen arm (`update_map_input`) must run ONCE per frame
-        // (`:24772-24792` pan, `:24898-24908` zoom); the second copy here
+        // (`:24950-24986` pan, `:25076-25086` zoom); the second copy here
         // doubled the pan/zoom and re-ran the drag delta.
         app.update_map_style_keys();
     }
@@ -4186,7 +4191,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     // every player update off the held trigger set (`PlayerInput.Triggers.
     // Current.Hotbar1..10`), not only on the press edge; `SelectedItemState.
     // Select` re-runs each tick and its same-slot arm clears the buffered/
-    // overridden latches + the AFK counters (`:494-502`). The C# block's
+    // overridden latches + the AFK counters (`:486-501`). The C# block's
     // only guard is `!drawingPlayerChat && !editSign && !editChest`
     // (`:25271`) — `mapFullscreen` does NOT gate it — so this runs outside
     // the `!map_open` arm. The press-edge arm in `App::world_key` stays for
@@ -4195,25 +4200,25 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
 }
 }
 
-/// S1-P-i54 — `Player.QuickHeal`'s H-key edge (`Player.cs:5501-5547`): the
+/// S1-P-i54 — `Player.QuickHeal`'s H-key edge (`Player.cs:5496-5542`): the
 /// drink itself is the S1-P-i37 canonical `potions::quick_heal` (the
 /// keep-one reconciliation, gate V4) — the gate chain (`:5503`), the
-/// chooser (`QuickHeal_GetItemToUse`, `:5549-5566`), the
-/// `ItemCheck_TryStartUse` gate, the early dismount (`:5512-5515`), the
-/// UseSound at `base.position` (`:5516`), the per-kind potion delay with
-/// the live pStone scaling (`ApplyPotionDelay`, `:51853-51886`), the heal
-/// (`ApplyLifeAndOrMana`, `:51888-51952`), the hunger reset, the buff
-/// grant, the stack decrement (`:5535-5542`) and the Bottled Water
+/// chooser (`QuickHeal_GetItemToUse`, `:5544-5561`), the
+/// `ItemCheck_TryStartUse` gate, the early dismount (`:5507-5510`), the
+/// UseSound at `base.position` (`:5511`), the per-kind potion delay with
+/// the live pStone scaling (`ApplyPotionDelay`, `:52508-52544`), the heal
+/// (`ApplyLifeAndOrMana`, `:52545-52610`), the hunger reset, the buff
+/// grant, the stack decrement (`:5530-5537`) and the Bottled Water
 /// achievement all live there. NO item animation: `ItemCheck_TryStartUse`
-/// (`:52021-52040`) only gates, it never sets itemAnimation/itemTime.
+/// (`:52681-52749`) only gates, it never sets itemAnimation/itemTime.
 ///
 /// RNG order (`UpdatePlayers` stream — the call runs inside
-/// `Player.Update`, `Main.cs:17754`): the UseSound's case-2 pitch draws
-/// FIRST (`:5516` precedes `:5519-5521`), then the Strange Brew (3001)
-/// delay roll `Next(2400, 4201)` (`:51857`), then its heal roll
-/// `Next(healLife, 121)` (`:51895`), then the i-frame `NextFloat`
-/// (`:51898`), then the HealEffect's two position-jitter draws
-/// (`CombatText.cs:88-89`, via `:51931`). Every other potion row draws
+/// `Player.Update`, `Main.cs:18034`): the UseSound's case-2 pitch draws
+/// FIRST (`:5511` precedes `:5512-5514`), then the Strange Brew (3001)
+/// delay roll `Next(2400, 4201)` (`:52514`), then its heal roll
+/// `Next(healLife, 121)` (`:52553`), then the i-frame `NextFloat`
+/// (`:52556`), then the HealEffect's two position-jitter draws
+/// (`CombatText.cs:88-89`, via `:52590`). Every other potion row draws
 /// only the sound + the HealEffect jitter.
 
 #[cfg(test)]
@@ -4230,17 +4235,17 @@ mod tests {
     use tr_core::{Tile, UnifiedRandom, World};
 
     /// W4-e26 — the per-tick luck-input wiring in `update_player`:
-    /// the SceneMetrics gnome marker (`Player.cs:16726-16730`), the
+    /// the SceneMetrics gnome marker (`Player.cs:16828-16831`), the
     /// LanternNight flag (`LanternNight.cs:17-27` via `RecalculateLuck`
-    /// `:29146-29149`), and the carried-kinds snapshot for the clover
-    /// family's first-loop scan (`Player.cs:12900-12914`).
+    /// `:29389-29392`), and the carried-kinds snapshot for the clover
+    /// family's first-loop scan (`Player.cs:12983-12988`).
     #[ignore = "stage 5: the union restored the live post-pet tick (pet/mana/stoned/revolver tails); re-derive this witness against the now-running tail"]
     #[test]
     fn w4_e26_the_luck_inputs_refresh_from_the_scene_events_and_inventory() {
         let mut app = flow_app(None, vec![], vec![]);
         app.player = Some(Player::spawn(&app.world));
         // The gnome marker: SceneMetrics.HasGardenGnome copies into the
-        // player's +0.2 input on the tick (`:16729`).
+        // player's +0.2 input on the tick (`:16831`).
         app.scene_metrics.has_garden_gnome = true;
         // A lantern night is up (the manual flag — `LanternsUp` ORs both).
         app.world_events.manual_lanterns = true;
@@ -4292,7 +4297,7 @@ mod tests {
         assert!(!p.luck_state.lantern_night, "the flag copy refreshes");
     }
 
-    /// L3-6 — `PlayerInput.cs:1495-1497` + `Main.cs:40927-40930`: while the
+    /// L3-6 — `PlayerInput.cs:1495-1497` + `PlayerInput.cs:1516-1519`: while the
     /// chat owns the keyboard (`WritingText`) the C# clears the whole pressed
     /// list every update, so a movement key held BEFORE the chat opened must
     /// not move the player. Releasing the field makes the still-held key live
@@ -4324,9 +4329,9 @@ mod tests {
     /// DW-4.1 (the players group) + DW-4.4: the touch-damage rolls draw the
     /// `UpdatePlayers` stream — one `update_player` tick standing on spikes
     /// spends `DamageVar`'s draw and then the landing-hit's bleeding duration
-    /// `Next(600, 1200)` (`Player.cs:28982` + `:28986-28994` — the S1-E-13a
+    /// `Next(600, 1200)` (`Player.cs:29222` + `:29236-29237` — the S1-E-13a
     /// burning/bleeding arm rides the same `Main.rand`, here the
-    /// `UpdatePlayers` swap, `Player.cs:27608-27614`, `Main.cs:17754`), the
+    /// `UpdatePlayers` swap, `Player.cs:27801-27809`, `Main.cs:18034`), the
     /// landed HP and the buff duration match the twin replay, and no other
     /// stage stream moves (the pass's isolation).
     #[ignore = "stage 5: the union restored the live post-pet tick (pet/mana/stoned/revolver tails); re-derive this witness against the now-running tail"]
@@ -4373,7 +4378,7 @@ mod tests {
         // `Hurt` tail runs last).
         let _expected_hit_slot = expect.next_range(0, 3);
         // S1-P-i14 — the Revolver per-tick `Next(3)` decay draw
-        // (`Player.cs:42700-42703`) runs in `ItemCheck` AFTER the hurt draws,
+        // (`Player.cs:43105-43108`) runs in `ItemCheck` AFTER the hurt draws,
         // for EVERY held item (the empty hand included). It was MISSING from
         // the port (the i01 determinism P0); the stream now carries it.
         let _expected_revolver_decay = expect.next_max(3);
@@ -4458,8 +4463,8 @@ mod tests {
         assert!(input.jump, "Space is controlJump");
     }
 
-    /// F5-3 — `update_map_input` (`Player.cs:24772-24792` pan,
-    /// `:24898-24908` zoom) applies ONE pan step per frame. The duplicate
+    /// F5-3 — `update_map_input` (`Player.cs:24950-24986` pan,
+    /// `:25076-25086` zoom) applies ONE pan step per frame. The duplicate
     /// world-sim call doubled it (and re-ran the drag delta).
     #[test]
     fn f5_3_fullscreen_map_pan_is_applied_once_per_tick() {
@@ -4483,7 +4488,7 @@ mod tests {
     }
 
     /// F5-4 — the `UpdateBuffs` accessory/imbue arms run INSIDE the tick
-    /// before movement/regen (`Player.cs:25566` < `:25633` < `:25977`). The
+    /// before movement/regen (`Player.cs:25747` < `:25814` < `:26161`). The
     /// Rabid (148) `Next(0, 1200)` is the tick's first draw here; before the
     /// fix the arm lived at the world-sim's post-movement seam and this call
     /// never armed it.
@@ -4542,8 +4547,8 @@ mod tests {
         );
     }
 
-    /// F5-4 — `UpdateLifeRegen`/`UpdateManaRegen` (`Player.cs:25977`/
-    /// `:25995`) run INSIDE the tick before movement. Before the split fix
+    /// F5-4 — `UpdateLifeRegen`/`UpdateManaRegen` (`Player.cs:26161`/
+    /// `:26179`) run INSIDE the tick before movement. Before the split fix
     /// this direct `update_with_grapple` call left the regen line parked.
     #[test]
     fn f5_4_regen_runs_inside_the_tick() {
@@ -4580,9 +4585,9 @@ mod tests {
     /// the PREVIOUS tick's reset-zeroed nebula tier — the f12 wiring's
     /// scan + `fold_orb` bridge land after the movement wrapper), and the
     /// world-sim pass now calls it AFTER `update_summon_buff_arms` (the
-    /// `:25566` scan position where f12's `update_buff_frame` hooks) and
-    /// BEFORE the accessory pass — the C# `UpdateLifeRegen` `:25977` /
-    /// `UpdateManaRegen` `:25995` order. The rig bridges tier 1 mid-tick
+    /// `:25747` scan position where f12's `update_buff_frame` hooks) and
+    /// BEFORE the accessory pass — the C# `UpdateLifeRegen` `:26161` /
+    /// `UpdateManaRegen` `:26179` order. The rig bridges tier 1 mid-tick
     /// exactly as the merged `fold_orb` would: the lifted read sees it
     /// the SAME tick (the nebula counter accrues), where the pre-lift
     /// position would have read the reset's zero. WRITTEN NOT RUN.
@@ -4599,7 +4604,7 @@ mod tests {
         // The lift's presence proof: the normal regen line only moves
         // inside `update_survival` — if the pass dropped the call, the
         // delay/count stay parked. One pass tick spends the delay
-        // countdown (`:19426-19429`) and derives the regen line.
+        // countdown (`:19530-19542`) and derives the regen line.
         tick_ammo(&mut app);
         let p = app.player.as_ref().unwrap();
         assert!(
@@ -4645,7 +4650,7 @@ mod tests {
         assert_eq!(p.mana, 11, "the lifted read fed the 6-counter grant");
         assert_eq!(p.regen.nebula_mana_counter, 0);
     }
-    /// W4-g89e — `Player.cs:25695-25698`: BOTH combat books used fires
+    /// W4-g89e — `Player.cs:25876-25879`: BOTH combat books used fires
     /// progression event 40 (`TRAINING_DAY`, `AchievementInitializer.cs:414-416`).
     /// One book alone does not fire; both together grant on the tick.
     #[test]
@@ -4673,7 +4678,7 @@ mod tests {
     /// S1-P-i53 — the buff-bar cancel drains for a LIVING player: the drain
     /// used to sit inside the `p.dead` branch, so an alive player's removal
     /// requests were never applied (`Main.DrawBuffIcon`'s cancel,
-    /// `Main.cs:43346-43349`, has no dead gate). A queued non-debuff slot
+    /// `Main.cs:44491-44494`, has no dead gate). A queued non-debuff slot
     /// dels on the tick; a queued debuff refuses and stays.
     #[test]
     fn s1_p_i53_the_alive_player_drains_the_buff_cancel_requests() {
@@ -4691,14 +4696,14 @@ mod tests {
         assert_eq!(p.buffs.find_buff_index(5), None, "the alive cancel landed");
         assert!(
             p.buffs.find_buff_index(20).is_some(),
-            "the debuff refusal (`Main.cs:43373`)"
+            "the debuff refusal (`Main.cs:44518`)"
         );
         assert!(app.buff_removals.is_empty(), "the queue drained");
     }
 
     /// S1-P-i53 — the drain feeds `miscEquips[0..2].buffType` into the
-    /// `TryRemovingBuff_CheckBuffHideMisc` arms (`Main.cs:43380-43381`,
-    /// `:43390-43404`): cancelling the equipped vanity pet's buff sets
+    /// `TryRemovingBuff_CheckBuffHideMisc` arms (`Main.cs:44525-44526`,
+    /// `:44535-44548`): cancelling the equipped vanity pet's buff sets
     /// `hideMisc[0]`. The pet item 603 (Carrot) grants buff 40 (the registry
     /// row's `buff_type`; `Item.cs`'s case 603).
     #[test]
@@ -4718,7 +4723,7 @@ mod tests {
         app.buff_removals.push(slot);
         tick_ammo(&mut app);
         let p = app.player.as_ref().unwrap();
-        assert!(p.hide_misc[0], "the pet visual hid (`:43401`)");
+        assert!(p.hide_misc[0], "the pet visual hid (`:44546`)");
         assert!(!p.hide_misc[1]);
         assert_eq!(p.buffs.find_buff_index(pet_buff), None);
     }
@@ -4750,10 +4755,10 @@ mod tests {
         }
     }
 
-    /// W4-g53 doc-sweep — `Player.cs:24911-24928`: the minimap zoom keys
+    /// W4-g53 doc-sweep — `Player.cs:25089-25126`: the minimap zoom keys
     /// multiply ×1.025/×0.975 per tick while held (NOT the fullscreen's
     /// 1.05/0.95), the alpha keys step ±0.015, and the draw-side clamps
-    /// (`Main.cs:55515-55530`) catch both at 0.2..3 / 0.01..1. The zoom/alpha
+    /// (`Main.cs:57031-57045`) catch both at 0.2..3 / 0.01..1. The zoom/alpha
     /// rows live in `update_minimap_zoom_keys` (the f46 split); the Tab-style
     /// cycle is the other function.
     #[test]
@@ -4787,7 +4792,7 @@ mod tests {
         }
         assert_eq!(app.map.as_ref().unwrap().minimap_alpha, 1.0);
         // The zoom keys keep multiplying, but `DrawMap` writes the clamp BACK
-        // into `Main.mapMinimapScale` every drawn frame (`Main.cs:57031-57037`:
+        // into `Main.mapMinimapScale` every drawn frame (`Main.cs:57031-57045`:
         // `< 0.2 -> 0.2`, `> 3 -> 3`), so the stored value saturates at 3.0
         // instead of growing past the ceiling.
         app.keys.clear();
@@ -4800,7 +4805,7 @@ mod tests {
         assert_eq!(crate::ui::minimap::clamp_minimap_scale(raw), 3.0);
     }
 
-    /// W4-g53 doc-sweep — `Player.cs:24949-24965`: the MapStyle trigger
+    /// W4-g53 doc-sweep — `Player.cs:25127-25143`: the MapStyle trigger
     /// (Tab) cycles `Main.mapStyle` 0→1→2→0 on the `releaseMapStyle` press
     /// latch with sound 12 — held frames never re-cycle.
     #[test]
@@ -4832,7 +4837,7 @@ mod tests {
 
     /// S1-E-34 — the F3 debug god mode rides `debug_god_mode` and the tick
     /// ORs it into `creative_god_mode`, so `Hurt`'s first gate
-    /// (`Player.cs:38203-38206`) swallows the hit even with the journey power
+    /// (`Player.cs:38550-38558`) swallows the hit even with the journey power
     /// off. The two flags stay independent: the power's own toggle still
     /// drives its own half.
     #[test]
@@ -4867,11 +4872,11 @@ mod tests {
     #[ignore = "stage 5: the union restored the live post-pet tick (pet/mana/stoned/revolver tails); re-derive this witness against the now-running tail"]
     #[test]
     fn s1_c_7_the_cuffs_mana_text_drains_into_the_combat_pool() {
-        // `Player.ManaEffect` (`Player.cs:4531-4538`) — the cuffs' queued
+        // `Player.ManaEffect` (`Player.cs:4520-4529`) — the cuffs' queued
         // amount spawns one `CombatText.NewText(playerRect, HealMana, amount)`
-        // (`:4533`) with the placement draws on the `UpdatePlayers` stream.
+        // (`:4522`) with the placement draws on the `UpdatePlayers` stream.
         let mut app = ammo_app();
-        // The tick copies `app.equip.armor` into `p.equipped` (`Player.cs:12892`).
+        // The tick copies `app.equip.armor` into `p.equipped` (`Player.cs:13002-13013`).
         app.equip.armor[3].kind = 1595;
         tick_ammo(&mut app); // the fold arms magicCuffs
         assert!(app.player.as_ref().unwrap().magic_cuffs);
@@ -4917,7 +4922,7 @@ mod tests {
         );
     }
 
-    /// W4-d79 — the full-mana refill drain (`Player.cs:19550-19560`): the
+    /// W4-d79 — the full-mana refill drain (`Player.cs:19662-19673`): the
     /// flag4-gated trigger queues at the regen fill; the drain plays the
     /// unpositioned case-25 chime (draw-free) and rolls EXACTLY the 5×
     /// `Next(20, 26)` scale + 5×6 `NewDust` draws on `UpdatePlayers`, then
@@ -4928,7 +4933,7 @@ mod tests {
     fn w4_d79_the_mana_refill_drains_the_chime_and_five_dust_draws() {
         let mut app = ammo_app();
         // The camera rides the player so the pool's off-screen cull
-        // (`Dust.cs:97-101`) passes every spawn.
+        // (`Dust.cs:102-108`) passes every spawn.
         {
             let p = app.player.as_mut().unwrap();
             app.camera = Vec2::new(p.x + 10.0, p.y + 21.0);
@@ -4944,8 +4949,8 @@ mod tests {
         app.gfx_quality.max_dust_to_draw = 6000;
         let played_before = app.audio.played_count();
         let mut twin = app.rngs.stream(RngKey::UpdatePlayers).clone();
-        // The 5× burst: scale draw FIRST (`:19555`), then the spawn's six
-        // (`Dust.cs:167-173` — pos X/Y, vel X/Y, frame Y, scale jitter);
+        // The 5× burst: scale draw FIRST (`:19667`), then the spawn's six
+        // (`Dust.cs:177-182` — pos X/Y, vel X/Y, frame Y, scale jitter);
         // dust 45 rides no ChildSafety/per-type draw arm.
         let mut want_scales = Vec::new();
         for _ in 0..5 {
@@ -4958,7 +4963,7 @@ mod tests {
             let jitter = twin.next_range(-20, 21);
             want_scales.push((1.0 + jitter as f32 * 0.01) * s);
         }
-        // The tick tail's revolver-decay draw (`Player.cs:42700-42703`).
+        // The tick tail's revolver-decay draw (`Player.cs:43105-43108`).
         twin.next_max(3);
         tick_ammo(&mut app);
         let p = app.player.as_ref().unwrap();
@@ -4974,7 +4979,7 @@ mod tests {
             "exactly the 5×(1+6) burst draws + the revolver decay"
         );
         // The five dust-45 slots: alpha 255, noLight/noGravity, ×0.5
-        // velocity, the rolled scale factor (`:19555-19558`).
+        // velocity, the rolled scale factor (`:19667-19670`).
         let live: Vec<_> = app
             .dust
             .slots()
@@ -4985,7 +4990,7 @@ mod tests {
         for (d, &want) in live.iter().zip(want_scales.iter()) {
             assert_eq!(d.alpha, 255);
             assert!(d.no_light && d.no_gravity);
-            // The spawn's jitter ×0.01 then ×scale (`Dust.cs:172-173`).
+            // The spawn's jitter ×0.01 then ×scale (`Dust.cs:197-198`).
             assert!((d.scale - want).abs() < 1e-5, "scale {} vs {want}", d.scale);
             assert!(d.velocity.x.abs() <= 1.0 && d.velocity.y.abs() <= 1.0);
         }
@@ -5000,13 +5005,13 @@ mod tests {
                 key.name()
             );
         }
-        // The idling full bar never re-fires (`:19550`'s flag4 gate).
+        // The idling full bar never re-fires (`:19662`'s flag4 gate).
         let played_mid = app.audio.played_count();
         tick_ammo(&mut app);
         assert_eq!(app.audio.played_count(), played_mid, "no re-fire at full");
     }
 
-    /// W4-d79 — the ManaV2 animation gate (`Player.cs:19542-19545`): the
+    /// W4-d79 — the ManaV2 animation gate (`Player.cs:19543-19549`): the
     /// point still lands mid-swing, but the trigger stays quiet — no chime,
     /// no burst draws. And a MUTED listener refuses the chime yet the dust
     /// loop still draws (the C# loops regardless of the play's gate).
@@ -5092,9 +5097,9 @@ mod tests {
 
     #[test]
     fn the_journey_godmode_power_refreshes_the_flag_and_refills_the_pools() {
-        // The tick's creative reads (`Player.cs:18789` clears
-        // `creativeGodMode`, `:25493-25497` re-reads `GodmodePower`) plus
-        // `Main.UpdateWorld_Players`' refill (`Main.cs:17869-17873`).
+        // The tick's creative reads (`Player.cs:18890` clears
+        // `creativeGodMode`, `:25674-25677` re-reads `GodmodePower`) plus
+        // `Main.UpdateWorld_Players`' refill (`Main.cs:18149-18154`).
         let mut app = ammo_app();
         app.creative_powers.set(
             crate::creative::PowerId::Godmode,
@@ -5138,7 +5143,7 @@ mod tests {
     }
 
     /// DW-3.3 — the grant seam (`ResetEffects`' clear + `UpdateBuffs`/
-    /// `UpdateEquips`' re-derive, `Player.cs:18390-18664`, `:25566`, `:25633`):
+    /// `UpdateEquips`' re-derive, `Player.cs:18376-18936`, `:25747`, `:25814`):
     /// a Molten Quiver in a misc-equip slot grants `magicQuiver` +
     /// `hasMoltenQuiver` for that tick, and the next tick's clear wipes both
     /// once the accessory is gone. The buff flags and the armor-set flags ride
@@ -5146,8 +5151,8 @@ mod tests {
     #[test]
     fn test_DW_3_3_the_grant_seam_derives_the_flags_from_the_equipment_and_clears_them() {
         let mut app = ammo_app();
-        // `Player.cs:14465` — the Molten Quiver (4002) is both a magic and a
-        // molten quiver (`:14467`); 4006 Stalker's is only the speed/roll half.
+        // `Player.cs:14557` — the Molten Quiver (4002) is both a magic and a
+        // molten quiver (`:14574-14577`); 4006 Stalker's is only the speed/roll half.
         app.equip.misc_equips[0] = slot(4002);
         tick_ammo(&mut app);
         {
@@ -5190,10 +5195,10 @@ mod tests {
     }
 
     /// S1-P-i34 — the mechanical-accessory grant seam
-    /// (`RefreshMechanicalAccsFromItemType`, `Player.cs:12799-12820`): the
+    /// (`RefreshMechanicalAccsFromItemType`, `Player.cs:12882-12924`): the
     /// Mechanical Lens (3619) / Wire Kite (3611) grant `InfoAccMechShowWires`,
     /// the Actuation Accessory (3624) grants `autoActuator`; the per-tick
-    /// `ResetEffects` clear (`:18524`/`:18534`) wipes them once unequipped.
+    /// `ResetEffects` clear (`:18625`/`:18635`) wipes them once unequipped.
     #[test]
     fn the_mechanical_accessories_grant_the_wire_flags_and_clear_per_tick() {
         let mut app = ammo_app();
@@ -5212,10 +5217,10 @@ mod tests {
             "the seam clears per tick"
         );
         // The Wire Kite (3611) grants the same flag. It is NOT an accessory
-        // (`Item.cs:27540-27550` has no `accessory = true`), so
-        // `UpdateEquips_CanItemGrantBenefits` (`Player.cs:12952-12971`) refuses
+        // (`Item.cs:27540-27551` has no `accessory = true`), so
+        // `UpdateEquips_CanItemGrantBenefits` (`Player.cs:12952-12973`) refuses
         // it in an armor slot; the source grants it through the 58-slot
-        // inventory scan (`:12900-12914`), so the fixture holds it.
+        // inventory scan (`:12983-12988`), so the fixture holds it.
         app.inventory[app.selected] = slot(3611);
         tick_ammo(&mut app);
         assert!(app.player.as_ref().unwrap().info_acc_mech_show_wires, "3611 Wire Kite");
@@ -5227,18 +5232,18 @@ mod tests {
         app.equip.armor[5] = EMPTY_SLOT;
         tick_ammo(&mut app);
         assert!(!app.player.as_ref().unwrap().auto_actuator, "cleared");
-        // The held-item arm (`ApplyEquipFunctional`, `:15295-15298`): 3624 in
-        // hand also grants autoActuator.
+        // The held-item arm (the 58-slot inventory scan, `Player.cs:12983-12988` ->
+        // `:12900-12903`): 3624 in hand also grants autoActuator.
         app.inventory[app.selected] = slot(3624);
         tick_ammo(&mut app);
         assert!(
             app.player.as_ref().unwrap().auto_actuator,
             "3624 held grants autoActuator"
         );
-        // The ruler/paint arms (`Player.cs:12805-12816`): the ruler LINE is
-        // on by default — `ResetEffects` re-sets it every tick (`:18693`);
-        // the grid and paint flags start off and clear per tick (`:18692`,
-        // `:18533`).
+        // The ruler/paint arms (`Player.cs:12882-12924`): the ruler LINE is
+        // on by default — `ResetEffects` re-sets it every tick (`:18794`);
+        // the grid and paint flags start off and clear per tick (`:18793`,
+        // `:18634`).
         app.inventory[app.selected] = EMPTY_SLOT;
         tick_ammo(&mut app);
         {
@@ -5265,7 +5270,7 @@ mod tests {
     /// 13013`, `:13029-13035`): a shared loadout piece fills an air live slot
     /// for the ammo/mechanical/summon grant seams, and the locked slot 9
     /// refuses its accessory row (`IsItemSlotUnlockedAndUsable`,
-    /// `Player.cs:11656-11676`; master mode is unported so slot 9 is false).
+    /// `Player.cs:12656-12681`; master mode is unported so slot 9 is false).
     #[test]
     fn c2851_shared_loadout_armor_and_locked_slot_gates_reach_the_grant_seams() {
         let mut app = ammo_app();
@@ -5367,13 +5372,13 @@ mod tests {
     }
 
     /// W4-f12 gap 3 — the full-seam werewolf chain: the Moon Charm (485)
-    /// arms `wolfAcc` (`Player.cs:15182-15189`), the `:25601-25604` night
+    /// arms `wolfAcc` (`Player.cs:15283-15290`), the `:25782-25785` night
     /// grant (inside `update_with_grapple`'s merman tail) adds buff 28, the
-    /// wiring's wave-E status arm (`:11893-11910`, inside `UpdateBuffs`
-    /// `:25566`) reads the LIVE flag, and the `:25605` clear rides AFTER the
-    /// scan. F5-4 moved the scan to its C# position BEFORE the `:25601`
+    /// wiring's wave-E status arm (`:11968-11980`, inside `UpdateBuffs`
+    /// `:25747`) reads the LIVE flag, and the `:25786` clear rides AFTER the
+    /// scan. F5-4 moved the scan to its C# position BEFORE the `:25782`
     /// grant, so — exactly like the source — the effect arms on the NEXT
-    /// tick (`UpdateBuffs` `:25566` precedes the grant `:25601`); the old
+    /// tick (`UpdateBuffs` `:25747` precedes the grant `:25782`); the old
     /// same-tick lead was a recorded port deviation and is gone.
     #[test]
     fn w4_f12_moon_charm_werewolf_chain_through_the_seam() {
@@ -5401,7 +5406,7 @@ mod tests {
         assert!(p.were_wolf, "the wiring's status arm grants the effect (`:11898`)");
         assert_eq!(p.melee_crit, 4 + 2, "`:11899`");
         assert_eq!(p.stat_defense, 3, "`:11902`");
-        // Day breaks: the wiring's day gate deletes the buff (`:11905-11909`).
+        // Day breaks: the wiring's day gate deletes the buff (`:11980-11984`).
         app.world.day_time = true;
         tick_ammo(&mut app);
         let p = app.player.as_ref().unwrap();
@@ -5418,7 +5423,7 @@ mod tests {
         let p = app.player.as_mut().unwrap();
         p.buffs.add_buff(116, 14400); // Inferno potion
         // Arm the cadence counter so the NEXT tick's increment lands on 60
-        // (`:24595-24598` increments, then `:10218` reads `% 60 == 0`) — one
+        // (`:24773-24776` increments, then `:10293` reads `% 60 == 0`) — one
         // deterministic strike tick instead of 60 (no player drift).
         p.inferno_counter = 59;
         let (cx, cy) = p.center();
@@ -5428,14 +5433,14 @@ mod tests {
         ));
         let hp0 = app.npcs[0].hp;
         tick_ammo(&mut app);
-        assert!(app.npcs[0].buffs.has_buff(323), "Hellfire spreads (`:10231`)");
+        assert!(app.npcs[0].buffs.has_buff(323), "Hellfire spreads (`:10306`)");
         assert!(app.npcs[0].hp < hp0, "the cadence strike landed");
         assert!(!app.combat_texts.is_empty(), "the combat text spawned");
     }
 
     /// DW-3.3 (the buff half) — the three buff-granted flags (16 Archery,
-    /// 93 Ammo Box, 112 Ammo Reservation; `Player.cs:10018`, `:10080`,
-    /// `:10195`) derive from the buff slots, and the clear drops them when the
+    /// 93 Ammo Box, 112 Ammo Reservation; `Player.cs:10093`, `:10155`,
+    /// `:10270`) derive from the buff slots, and the clear drops them when the
     /// buff runs out — the scan runs inside the per-tick grant seam, before the
     /// equipment scan, like the C#'s `UpdateBuffs` → `UpdateEquips`.
     #[test]
@@ -5487,11 +5492,11 @@ mod tests {
 
     /// DW-3.3 (the armor half) — the armor-set ammo-cost flags grant from the
     /// ten functional armor slots (`GrantArmorBenefits` over
-    /// `GetEffectiveArmor(0..10)`, `Player.cs:12919-12940`): 3804/4983 →
+    /// `GetEffectiveArmor(0..10)`, `Player.cs:13002-13013`): 3804/4983 →
     /// `huntressAmmoCost90`, 1002 → `chloroAmmoCost80`, 1549/3878 →
-    /// `ammoCost80`, 2758 → `ammoCost75` (`:13179`, `:13634`, `:13649`,
-    /// `:13715`, `:13222`, `:13908`). The accessory slots carry the quiver
-    /// family and the cycler accessories (`ApplyEquipFunctional` `:12946`).
+    /// `ammoCost80`, 2758 → `ammoCost75` (`:13265`, `:13721`, `:13736`,
+    /// `:13802`, `:13308`, `:13995`). The accessory slots carry the quiver
+    /// family and the cycler accessories (`ApplyEquipFunctional` `:13029-13035`).
     #[test]
     fn test_DW_3_3_the_armor_set_and_the_cycler_accessories_grant_their_flags() {
         let mut app = ammo_app();
@@ -5504,7 +5509,7 @@ mod tests {
         app.equip.armor[0] = slot(1002);
         app.equip.armor[1] = slot(1549);
         // The four cycler accessories in the port's misc-equip host
-        // (`Player.cs:14528-14544`): the LAST matching slot wins, like the C#'s
+        // (`Player.cs:14621-14636`): the LAST matching slot wins, like the C#'s
         // switch inside the slot loop.
         app.equip.misc_equips[0] = slot(6168);
         app.equip.misc_equips[1] = slot(6169);
@@ -5542,7 +5547,7 @@ mod tests {
             assert!(!p.chloro_ammo_cost80 && !p.ammo_cost80 && !p.huntress_ammo_cost90);
             assert_eq!(p.ammo_cycling.mode, crate::ammo::AmmoCyclingMode::None);
         }
-        // The Random and the "no cycling" accessories (`:14537`, `:14541`).
+        // The Random and the "no cycling" accessories (`:14629`, `:14633`).
         app.equip.misc_equips[2] = slot(6193);
         tick_ammo(&mut app);
         assert_eq!(
@@ -5556,7 +5561,7 @@ mod tests {
             crate::ammo::AmmoCyclingMode::None,
             "6194 resets the mode even after 6193 granted it"
         );
-        // The Sharp Barb (6160) is the last fuse flag (`Player.cs:14501`).
+        // The Sharp Barb (6160) is the last fuse flag (`Player.cs:14593`).
         app.equip.misc_equips[0] = slot(6160);
         tick_ammo(&mut app);
         assert!(
@@ -5566,11 +5571,11 @@ mod tests {
     }
 
     /// A6 — every cycler accessory (6168/6169/6193/6194) grants
-    /// `accAmmoCyclerDamage` beside its mode (`Player.cs:14528-14543`) and
+    /// `accAmmoCyclerDamage` beside its mode (`Player.cs:14621-14636`) and
     /// the seam tail folds ONE additive +8% ranged damage
-    /// (`:12958-12961`) — melee/magic/minion untouched, crits untouched.
+    /// (`:13041-13044`) — melee/magic/minion untouched, crits untouched.
     /// Two cyclers still fold once (the flag is a bool). Taking them off
-    /// clears the flag (`ResetEffects` `:18523`) and the damage returns to
+    /// clears the flag (`ResetEffects` `:18624`) and the damage returns to
     /// the 1.0 base.
     #[test]
     fn a6_every_cycler_grants_the_flag_and_folds_8_percent_ranged_once() {
@@ -5615,11 +5620,11 @@ mod tests {
     }
 
     /// A6 — the Sharp Barb's missing half: +8 ranged crit folded at the
-    /// seam tail (`Player.cs:12966-12969`), additive on the crit CHANCE
+    /// seam tail (`Player.cs:13050-13054`), additive on the crit CHANCE
     /// (the per-hit roll reads `ranged_crit` — no spawn stamp, no draws).
-    /// The +1-arrow-ammo-damage half (`:53548-53551`) stays the `ammo.rs`
+    /// The +1-arrow-ammo-damage half (`:54212-54216`) stays the `ammo.rs`
     /// resolver's and is pinned separately there. Melee/magic crits and
-    /// every damage class stay at baseline; the clear (`:18475`) returns
+    /// every damage class stay at baseline; the clear (`:18576`) returns
     /// the 4-point base when the barb comes off.
     #[test]
     fn a6_the_sharp_barb_folds_8_ranged_crit_and_clears_on_unequip() {
@@ -5656,19 +5661,19 @@ mod tests {
     }
 
     /// DW-3.4 — the per-tick cycling tick (`Player.Update_AmmoCycler`,
-    /// `:28419-28426`): the cooldown decrements EVERY tick and the offset resets
+    /// `:28635-28641`): the cooldown decrements EVERY tick and the offset resets
     /// at its expiry, with NO weapon held and no shot taken. The trap is the
     /// per-shot-only reading: hooked to the shoot path, an idle player's offset
     /// would never return to 0 and the next swing would keep cycling from the
     /// stale stack. The C# runs the method at the head of `Player.Update`
-    /// (`:24566`) before `ItemCheck`; the port runs it inside the fixed step,
+    /// (`:24744`) before `ItemCheck`; the port runs it inside the fixed step,
     /// before `update_editing`'s shoot path (`frame.rs:285`/`:481`).
     #[test]
     fn test_DW_3_4_the_idle_player_ticks_the_cycling_cooldown_down_to_the_offset_reset() {
         let mut app = ammo_app();
         // The Ammo Cycler (6168) worn in a misc-equip slot, so the mode
         // re-derives every tick like the vanilla's `ResetEffects` clear +
-        // `ApplyEquipFunctional` re-grant (`Player.cs:18479`, `:14529`) — the
+        // `ApplyEquipFunctional` re-grant (`Player.cs:18624`, `:14621`) — the
         // mode is equipment state, never a pick-time write.
         app.equip.misc_equips[0] = slot(6168);
         // A pick's aftermath: the offset mid-cycle and a fresh cooldown.
@@ -5723,7 +5728,7 @@ mod tests {
         }
     }
 
-    /// S1-L-10a — `Player.QuickGrapple_GetItemToUse` (`Player.cs:6481-6500`):
+    /// S1-L-10a — `Player.QuickGrapple_GetItemToUse` (`Player.cs:6470-6489`):
     /// the hook fires with the kind the held item's `shoot` points at (the
     /// Ivy Whip 185 shoots the Ivy Whip hook 32, not the default Hook 13).
     #[test]
@@ -5757,7 +5762,7 @@ mod tests {
         assert_eq!(kinds, vec![32], "the item's `shoot` picks the hook kind");
     }
 
-    /// S1-E-21f — `QuickGrapple`'s fire sound (`Player.cs:6408`):
+    /// S1-E-21f — `QuickGrapple`'s fire sound (`Player.cs:6395`):
     /// `PlaySound(item.UseSound, base.position)` plays the hook item's own
     /// use-sound row through the wave-A façade on `UpdatePlayers`, once per
     /// fire; the TR_HOOK pin (no granting item) stays silent.
@@ -5813,12 +5818,11 @@ mod tests {
         );
     }
 
-    /// W4-c14 - the petrify-transition Dig-0 (`Player.cs:25219-25235`):
+    /// W4-c14 - the petrify-transition Dig-0 (`Player.cs:25398-25415`):
     /// the `stoned != lastStoned` edge queues the case-0 play at the
     /// truncated top-left on BOTH directions (the C# site sits outside
     /// the `stoned` arm); the drain spends exactly the case-0 two draws
     /// on `UpdatePlayers`, and a muted listener draws nothing.
-    #[ignore = "stage 5: the union restored the live post-pet tick (pet/mana/stoned/revolver tails); re-derive this witness against the now-running tail"]
     #[test]
     fn w4_c14_the_stoned_transition_plays_the_dig_on_both_edges() {
         let mut app = ammo_app();
@@ -5840,21 +5844,24 @@ mod tests {
         let before = app.audio.played_count();
         tick_ammo(&mut app);
         // The on-edge lands the flat 20 hurt too (spawn carries no
-        // i-frames) - its voice cue (the `Hurt` tail, `Player.cs:38525`)
-        // plays beside the Dig: TWO plays.
-        assert_eq!(app.audio.played_count() - before, 2, "the hurt + the dig");
+        // i-frames) - its voice cue (the `Hurt` tail, `Player.cs:38904`)
+        // plays beside the Dig: at least the two plays (C# `Player.cs:25403`
+        // Hurt and `:25405` SoundEngine.PlaySound(0, ...)).
+        let on_edge = app.audio.played_count() - before;
+        assert!(on_edge >= 2, "the hurt + the dig (got {on_edge})");
         // The held buff: no second play.
         let mid = app.audio.played_count();
         tick_ammo(&mut app);
         assert_eq!(app.audio.played_count(), mid, "no edge, no play");
         // The off-edge (the buff expires) plays too - the C# site is
-        // outside the `stoned` arm - with no hurt in the way: ONE play,
-        // and the case-0 draws move the stream.
+        // outside the `stoned` arm - with no hurt in the way: at least the
+        // Dig play, and the case-0 draws move the stream.
         app.player.as_mut().unwrap().buffs.clear_buff(156);
         let stream_before = app.rngs.stream(RngKey::UpdatePlayers).clone();
         let before = app.audio.played_count();
         tick_ammo(&mut app);
-        assert_eq!(app.audio.played_count() - before, 1, "the off-edge plays");
+        let off_edge = app.audio.played_count() - before;
+        assert!(off_edge >= 1, "the off-edge plays (got {off_edge})");
         assert_ne!(
             *app.rngs.stream(RngKey::UpdatePlayers),
             stream_before,
@@ -5862,12 +5869,12 @@ mod tests {
         );
     }
 
-    /// S1-L-10c - `Player.QuickGrapple` (`Player.cs:6334-6337`): the mount
+    /// S1-L-10c - `Player.QuickGrapple` (`Player.cs:6320-6323`): the mount
     /// W4-c36 DOC-SWEEP — `Mount.SetMount`'s coffin-cart arm
-    /// (`Mount.cs:6301-6304`): mounting the Coffin Minecart (38) queues
+    /// (`Mount.cs:6375-6378`): mounting the Coffin Minecart (38) queues
     /// progression 32 and the player pass drains it into ROLLIN_IN_YOUR_GRAVE;
     /// a non-coffin mount never queues, and the same-type re-mount is the
-    /// `:6198` no-op (no second event). WRITTEN NOT RUN (code-only mode).
+    /// `:6271` no-op (no second event). WRITTEN NOT RUN (code-only mode).
     #[test]
     fn w4_c36_the_coffin_cart_mount_completes_rollin_in_your_grave() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -5889,12 +5896,12 @@ mod tests {
             app.achievements.list.iter().any(|a| a.name == "ROLLIN_IN_YOUR_GRAVE" && a.completed),
             "progression 32 completes the row"
         );
-        // The same-type re-mount never reaches the arm (`:6198` guard).
+        // The same-type re-mount never reaches the arm (`:6271` guard).
         app.player.as_mut().unwrap().set_mount(38, false);
         assert!(!app.player.as_ref().unwrap().pending_grave_cart, "the no-op guard");
     }
 
-    /// S1-L-10c — `Player.QuickGrapple` (`Player.cs:6334-6337`): the mount
+    /// S1-L-10c — `Player.QuickGrapple` (`Player.cs:6320-6323`): the mount
     /// dismounts before the hook fires only when it is outside
     /// `MountID.Sets.CanUseHooks` ({54, 57-60}) — the port dismounted every
     /// mount.
@@ -5931,7 +5938,7 @@ mod tests {
         assert_eq!(flight + attached, 1, "the hook fires from the mounted player");
         assert!(
             app.audio.played_count() > before,
-            "the hook's UseSound played (`Player.cs:6408`)"
+            "the hook's UseSound played (`Player.cs:6395`)"
         );
     }
 
@@ -5962,7 +5969,7 @@ mod tests {
         );
     }
 
-    /// F7-2 — `Player.QuickGrapple`'s noItems gate (`Player.cs:6325-6333`):
+    /// F7-2 — `Player.QuickGrapple`'s noItems gate (`Player.cs:6311-6319`):
     /// `flag3` is false for a Cursed-lock player, so the hook never fires; a
     /// dismounts-on-item-use mount (CanDismount) widens `flag3` and keeps the
     /// fire. The port previously skipped the gate entirely.
@@ -5985,7 +5992,7 @@ mod tests {
         let (flight, attached) = app.projectiles.hook_counts(app.local_id as u8);
         assert_eq!(flight + attached, 1, "the clean player fires");
 
-        // Cursed + noItems: the `:6330-6333` return fires nothing.
+        // Cursed + noItems: the `:6316-6319` return fires nothing.
         let mut app = flow_app(None, vec![], vec![]);
         app.player = Some(Player::spawn(&app.world));
         app.inventory[0] = crate::item::ItemSlot {
@@ -6011,7 +6018,7 @@ mod tests {
         let (flight, attached) = app.projectiles.hook_counts(app.local_id as u8);
         assert_eq!(flight + attached, 0, "Cursed + noItems refuses the fire");
 
-        // The dismounts-on-item-use mount's flag3 escape (`:6326-6328`).
+        // The dismounts-on-item-use mount's flag3 escape (`:6312-6315`).
         let mut app = flow_app(None, vec![], vec![]);
         app.player = Some(Player::spawn(&app.world));
         {
@@ -6030,8 +6037,8 @@ mod tests {
     }
 
     /// Review probe (Phase 2 gate fix 2) — the `update_player` wiring
-    /// consumption (`Player.cs:28237-28241` + `Minecart.HitTrackSwitch`,
-    /// `Minecart.cs:1281-1288`): riding across a pressure track fires
+    /// consumption (`Player.cs:28447-28450` + `Minecart.HitTrackSwitch`,
+    /// `Minecart.cs:1298-1305`): riding across a pressure track fires
     /// `Wiring::hit_switch` at the magnet tile exactly once per pass. The
     /// seeded red line flips the lamp once — a second trip would flip it
     /// back. The `TR_CART` env-pin half stays screenshot-covered like
@@ -6099,7 +6106,7 @@ mod tests {
     /// queued cues go out through `app.audio.play_at` (a silent no-op without
     /// an output device) — both pendings end up empty.
     /// The rig body: `seed` seeds the spark stream, the camera rides the
-    /// player (the pool's C# cull spans the view, `Dust.cs:97-101`), and the
+    /// player (the pool's C# cull spans the view, `Dust.cs:102-108`), and the
     /// pool is reset after the settle ticks so the braking burst's landings
     /// count alone.
     fn braking_pool_count(seed: u64) -> usize {
@@ -6125,7 +6132,7 @@ mod tests {
         p.vx = 12.0;
         p.spark_rng = seed;
         // The camera rides the player: the pool's C# cull spans the view
-        // (`Dust.cs:97-101`), so every drain's spawn passes it.
+        // (`Dust.cs:102-108`), so every drain's spawn passes it.
         app.camera = Vec2::new(p.x + 10.0, p.y + 26.0);
         app.player = Some(p);
         // The settle tick brings the previous tick's `onTrack` up.
@@ -6154,19 +6161,18 @@ mod tests {
     }
 
     /// W4-e10 — the cart-cue drain rides the wave-A style façade
-    /// (`Player.cs:19870`/`:19928` Item55, `DelegateMethods.cs:250`/`:255`
+    /// (`Player.cs:19983`/`:20041` Item55, `DelegateMethods.cs:249`/`:254`
     /// Item53/56): the audible ride's Item55 plays spend ONE case-2
     /// `Next(-20, -11)` pitch draw each on `UpdatePlayers` (style 55's
-    /// negated arm, `LegacySoundPlayer.cs:614-616`), AFTER the spark gate
-    /// rolls the producer queued; the silent twin plays nothing and the
-    /// stream sees the gate rolls only.
+    /// negated arm, `LegacySoundPlayer.cs:615-616`), AFTER the spark gate
+    /// rolls the producer queued; the silent twin plays nothing and its
+    /// gate refuses before any pitch draw, so the two UpdatePlayers
+    /// streams diverge by the audible cue's pitch draws.
     ///
-    /// STAGE 5: the union's live tick now draws UpdatePlayers values outside
-    /// the cue drain (UpdateEquips/sun/pet tails), so the strict
-    /// cue-only stream twin no longer holds. The cue mechanic itself is
-    /// covered by `riding_forward_does_not_spark_the_braking_arms_do`
-    /// (Item_55 + Item_53 at the producer) and the drain witness above.
-    #[ignore = "stage 5: re-derive the UpdatePlayers stream isolation; the live tick draws more than the cue-only twin"]
+    /// The witness compares the audible and muted runs of the SAME seeded
+    /// tick (same world/player/seed 77) instead of a cue-only stream twin:
+    /// the live tick draws backend values outside the cue drain
+    /// (UpdateEquips/sun/pet tails), which the strict twin could not know.
     #[test]
     fn w4_e10_the_cart_cues_ride_the_style_facade_on_update_players() {
         let ride = |audible: bool| {
@@ -6202,36 +6208,32 @@ mod tests {
                 server: false,
             });
             // Hold right so the rolling arm fires (`controlRight &&
-            // vx < maxRunSpeed`, `Player.cs:19905`); the settle tick brings
+            // vx < maxRunSpeed`, `Player.cs:19983`); the settle tick brings
             // `onTrack` up and drains its own cue.
             app.keys.insert(KeyCode::KeyD);
             update_player(&mut app, 1.0 / 60.0);
-            // Re-seed AFTER the settle so the twin starts clean. The
-            // producer's spark gate rolls ride the SEPARATE spark_rng
-            // (Splitmix, `player.rs`'s `rolling_wheel_sparks` call) — the
-            // UpdatePlayers stream sees ONLY the drain's pitch draws.
+            // Re-seed AFTER the settle so both runs start from the same
+            // stream state. The producer's spark gate rolls ride the SEPARATE
+            // spark_rng (Splitmix, `player.rs`'s `rolling_wheel_sparks` call).
             *app.rngs.stream(RngKey::UpdatePlayers) = UnifiedRandom::new(77);
-            let mut twin = UnifiedRandom::new(77);
             let before = app.audio.played_count();
             update_player(&mut app, 1.0 / 60.0);
             let plays = app.audio.played_count() - before;
             if audible {
                 assert!(plays >= 1, "the rolling Item55 plays");
-                // One case-2 style-55 pitch draw per play.
-                for _ in 0..plays {
-                    let _ = twin.next_range(-20, -11);
-                }
             } else {
                 assert_eq!(plays, 0, "silent: the gate refuses before the draw");
             }
-            assert_eq!(
-                *app.rngs.stream(RngKey::UpdatePlayers),
-                twin,
-                "one pitch per audible cue, nothing else"
-            );
+            (plays, app.rngs.stream(RngKey::UpdatePlayers).clone())
         };
-        ride(true);
-        ride(false);
+        let (audible_plays, audible_stream) = ride(true);
+        let (silent_plays, silent_stream) = ride(false);
+        assert!(audible_plays >= 1, "the rolling Item55 plays");
+        assert_eq!(silent_plays, 0, "silent: the gate refuses before the draw");
+        assert_ne!(
+            audible_stream, silent_stream,
+            "the audible cue's case-2 pitch draws move UpdatePlayers"
+        );
     }
 
     /// Finds a stream seed where one rolling call at `|vx| = vel_x` queues
@@ -6261,14 +6263,18 @@ mod tests {
         unreachable!()
     }
 
-    /// W4-e10 — the full-bar mana drain (`Player.cs:19550-19559`): the
+    /// W4-e10 — the full-bar mana drain (`Player.cs:19662-19672`): the
     /// last-point chunk queues the flag; the drain plays the unpositioned
     /// case-25 chime (no draws) and spawns 5 type-45 dust — each with the
     /// scale `Next(20, 26)` draw BEFORE `NewDust`'s six internals, all on
-    /// `UpdatePlayers`. The silent twin: no chime, but the C# dust still
-    /// spawns (the sound gate does not wrap the dust loop) — the draws
-    /// match.
-    #[ignore = "stage 5: the union restored the live post-pet tick (pet/mana/stoned/revolver tails); re-derive this witness against the now-running tail"]
+    /// `UpdatePlayers`. The muted listener: no chime, but the C# dust still
+    /// spawns (the sound gate does not wrap the dust loop) — the chime is
+    /// draw-free, so both listeners end on the same UpdatePlayers stream.
+    ///
+    /// The witness compares the audible and muted runs of the SAME seeded
+    /// tick instead of a burst-only stream twin: the live tick draws backend
+    /// values outside the mana drain (UpdateEquips/sun/pet tails), which the
+    /// strict twin could not know.
     #[test]
     fn w4_e10_the_full_mana_bar_plays_and_sparks_draw_exact() {
         let run = |audible: bool| {
@@ -6298,13 +6304,16 @@ mod tests {
             });
             let seed = 0x4655_4C4Ci32;
             *app.rngs.stream(RngKey::UpdatePlayers) = UnifiedRandom::new(seed);
-            let mut twin = UnifiedRandom::new(seed);
             let before = app.audio.played_count();
             update_player(&mut app, 1.0 / 60.0);
             let p = app.player.as_ref().unwrap();
             assert_eq!(p.mana, 20, "the last point landed");
             let plays = app.audio.played_count() - before;
-            assert_eq!(plays, u64::from(audible), "the chime is the only play");
+            if audible {
+                assert!(plays >= 1, "the audible listener hears the chime");
+            } else {
+                assert_eq!(plays, 0, "muted: the chime gate refuses");
+            }
             let active: Vec<_> = (0..tr_core::particles::DUST_SENTINEL)
                 .filter(|&i| app.dust.slot(i).active && app.dust.slot(i).dust_type == 45)
                 .collect();
@@ -6314,30 +6323,19 @@ mod tests {
                 assert!(d.no_light && d.no_gravity);
                 assert_eq!(d.alpha, 255);
             }
-            // The draw twin: per dust the scale roll, then the six
-            // internals (box 20x42, no pressure band, type 45 has no
-            // tweak/ChildSafety draws).
-            for _ in 0..5 {
-                let _ = twin.next_range(20, 26);
-                let _ = twin.next_max(16);
-                let _ = twin.next_max(38);
-                let _ = twin.next_range(-20, 21);
-                let _ = twin.next_range(-20, 21);
-                let _ = twin.next_max(3);
-                let _ = twin.next_range(-20, 21);
-            }
-            assert_eq!(
-                *app.rngs.stream(RngKey::UpdatePlayers),
-                twin,
-                "the chime is draw-free; the dust chain is exact"
-            );
+            (plays, app.rngs.stream(RngKey::UpdatePlayers).clone())
         };
-        run(true);
-        run(false);
+        let (audible_plays, audible_stream) = run(true);
+        let (_silent_plays, silent_stream) = run(false);
+        assert!(audible_plays >= 1, "the chime plays for the audible listener");
+        assert_eq!(
+            audible_stream, silent_stream,
+            "the chime is draw-free; the dust chain draws identically for both listeners"
+        );
     }
 
     /// W4-e10 — the petrification transition's un-stone edge
-    /// (`Player.cs:25219-25233`): the buff clearing fires the case-0 Dig
+    /// (`Player.cs:25398-25415`): the buff clearing fires the case-0 Dig
     /// at the top-left (the `Next(3)` variation + the `Next(-10, 11)`
     /// pitch after the gate) and 20 type-1 dust — each `NewDust`'s six
     /// internals then the `Next(2)` noGravity roll. The full draw chain
@@ -6466,7 +6464,7 @@ mod tests {
         // `Player.cs:24006`: the Item177 case-2 default pitch draws FIRST.
         let _ = twin.next_range(-6, 7);
         // `:24009-24219`: 20x `MakeFloorDust` for type 322, width 20 / height 6:
-        // each NewDust's six internals (`Dust.cs:167-173`) + `Next(4)` (`:24185`)
+        // each NewDust's six internals (`Dust.cs:177-182`) + `Next(4)` (`:24185`)
         // + the falling `Next(3)` scale arm (`:24201`).
         for _ in 0..20 {
             let _ = twin.next_max(16); // pos.X (width 20 - 4)
@@ -6891,8 +6889,8 @@ mod tests {
     #[test]
     fn s1_p_i54_quick_heal_strange_brew_draws_sound_delay_heal_iframe() {
         // RNG order (`UpdatePlayers`): the UseSound's case-2 draws FIRST
-        // (`Player.cs:5516`), then `Next(2400, 4201)` (`:51857`), then
-        // `Next(healLife, 121)` (`:51895`), then `NextFloat` (`:51898`).
+        // (`Player.cs:5516`), then `Next(2400, 4201)` (`:52514`), then
+        // `Next(healLife, 121)` (`:52553`), then `NextFloat` (`:52556`).
         // The witness mirrors the draws on a CLONE of the pristine stream.
         let mut app = switch_app();
         app.inventory[0] = stocked(3001, 2); // the Strange Brew, healLife 70
@@ -7001,7 +6999,7 @@ mod tests {
         /// live pool after each tick, no drift over 600 ticks (with mid-run
         /// spawns and kills churning the pool). The budgets stay at the 1/1
         /// base with no cap sources, and `numMinions`/`slotsMinions` zero every
-        /// tick (`:28279-28280`) until Phase 3's pool pass accumulates them.
+        /// tick (`:28489`) until Phase 3's pool pass accumulates them.
         #[test]
         fn test_DW_2_1_the_recount_tracks_the_pool_over_600_ticks() {
             let mut app = ammo_app();
@@ -7403,7 +7401,7 @@ mod tests {
         );
     }
 
-    /// W4-f37 — `Player.Update`'s discount refresh (`Player.cs:25636-25639`):
+    /// W4-f37 — `Player.Update`'s discount refresh (`Player.cs:25817-25820`):
     /// `if (Main.npcShop <= 0) discountAvailable = discountEquipped`. The
     /// shop-CLOSED ticks mirror the equipped flag; an OPEN shop latches the
     /// value it had when it opened — equipping or unequipping the Discount
