@@ -694,11 +694,33 @@ fn slots_from_wld(records: &[WldChestSlot], max_items: usize) -> Vec<ItemSlot> {
 /// type-range guard of `SetDefaults` (`Item.cs:49929-49932`: a type at or past
 /// `ItemID.Count` turns to air) runs here, before the exploit fix-ups — the
 /// C# order. An unregistered kind (none in 1.4.5.8) reads as air too.
+/// `netDefaults`'s negative-id switch (`Item.cs:1208-1356`) maps the legacy
+/// ids −1..−48 to their real items ([`registry::net_default`]); any other
+/// negative has no switch arm and stays the fresh air item.
+///
+/// KNOWN DEVIATION (c0542/a12-040): C# `item.Prefix(reader.ReadByte())`
+/// (`Item.cs:504-613`) also rejects a rollable prefix whose stat multipliers
+/// are a no-op for this kind (`TryGetPrefixStatMultipliersForItem`,
+/// `Item.cs:1058-1073` — e.g. Keen (3) on the Wooden Sword 24: damage 7 →
+/// `Math.Round(7 * 1.05) == 7`) and re-rolls via `RollAPrefix` on
+/// `WorldGen.genRand` (1/4 → 0, `:538-546`). `from_wld` has no load-time
+/// `genRand` seam (its callers `app/mod.rs:6890` / `saveglue.rs:1576` pass
+/// no stream), so the port keeps the stored in-table prefix and lets
+/// [`fix_against_exploit`] reset only out-of-table prefixes; closing this
+/// needs the load-time RNG threaded through `from_wld`.
 fn slot_from_wld(rec: &WldChestSlot) -> ItemSlot {
-    let Ok(kind) = u16::try_from(rec.kind) else {
-        return EMPTY_SLOT;
+    let kind = if rec.kind < 0 {
+        let Ok(neg) = i16::try_from(rec.kind) else {
+            return EMPTY_SLOT;
+        };
+        registry::net_default(neg)
+    } else {
+        match u16::try_from(rec.kind) {
+            Ok(kind) => kind,
+            Err(_) => return EMPTY_SLOT,
+        }
     };
-    if rec.stack <= 0 || registry::get(kind).is_none() {
+    if kind == 0 || rec.stack <= 0 || registry::get(kind).is_none() {
         return EMPTY_SLOT;
     }
     ItemSlot {
@@ -1491,14 +1513,49 @@ pub(crate) fn play_menu_sound(app: &mut App, legacy_id: u32) {
     app.audio.play_menu(cue);
 }
 
+/// `Player.IsInTileInteractionRange(tX, tY, TileReachCheckSettings.Simple)`
+/// (`Player.cs:32320-32324`): the clicked tile inside the `Simple` region
+/// (`TileReachCheckSettings.GetTileRegion`, `TileReachCheckSettings.cs:53-62`
+/// — the live `Player.tileRangeX/Y` through
+/// [`player::Player::tile_interaction_reach`], clamped at
+/// `TileReachLimit = 20`) tested inclusively like `Collision.InTileBounds`
+/// (`Collision.cs:3776`). The `LookForTileInteractions` gate
+/// (`Player.cs:32257-32265`) wraps every `TileInteractionsUse` arm — the
+/// chest and dresser opens below included — so an out-of-range click falls
+/// through unconsumed.
+fn in_tile_interaction_range(app: &App, tx: i32, ty: i32) -> bool {
+    let Some(p) = app.player.as_ref() else {
+        return false;
+    };
+    tile_in_simple_reach(p, tx, ty)
+}
+
+/// The `Simple`-region box test shared by the interaction gate and
+/// [`in_interaction_range_to_multi_tile_hitbox`]'s clamped tile point.
+fn tile_in_simple_reach(p: &player::Player, tx: i32, ty: i32) -> bool {
+    let (reach_x, reach_y) = p.tile_interaction_reach();
+    let lx = (p.x / 16.0) as i32 - reach_x;
+    let hx = ((p.x + p.width) / 16.0).ceil() as i32 - 1 + reach_x;
+    let ly = (p.y / 16.0) as i32 - reach_y;
+    let hy = ((p.y + p.height) / 16.0).ceil() as i32 - 1 + reach_y;
+    (lx..=hx).contains(&tx) && (ly..=hy).contains(&ty)
+}
+
 /// The right-click open path (`Player.cs:33056-33260`), the editing.rs
 /// interception's callee — mirrors `try_open_shop_at_cursor`'s contract:
-/// `true` consumes the click. Every active `BasicChest` tile consumes
-/// (`flag2`/`Main.mouseRightRelease = false`, `:33058-33059`), even a locked
-/// one the key arm can't open.
+/// `true` consumes the click. Every active `BasicChest` tile inside
+/// `Simple` reach consumes (`flag2`/`Main.mouseRightRelease = false`,
+/// `:33058-33059`), even a locked one the key arm can't open; an out-of-reach
+/// click is not consumed (`LookForTileInteractions`, `:32257`).
 pub(crate) fn try_open_chest_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
     let x = (world_pos.x / TILE_PX).floor() as i32;
     let y = (world_pos.y / TILE_PX).floor() as i32;
+    // `LookForTileInteractions` (`Player.cs:32257-32265`): the
+    // `TileInteractionsUse` chest arm (`:33370+`) runs only when the target
+    // tile is inside `IsInTileInteractionRange(Simple)`.
+    if !in_tile_interaction_range(app, x, y) {
+        return false;
+    }
     let Some((ox, oy)) = chest_origin(&app.world, x, y) else {
         return false;
     };
@@ -1790,6 +1847,11 @@ pub(crate) fn try_open_chest_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
 pub(crate) fn try_open_dresser_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
     let x = (world_pos.x / TILE_PX).floor() as i32;
     let y = (world_pos.y / TILE_PX).floor() as i32;
+    // The same `LookForTileInteractions` reach gate (`Player.cs:32257`) —
+    // the dresser arm (`:33176-33252`) sits inside `TileInteractionsUse`.
+    if !in_tile_interaction_range(app, x, y) {
+        return false;
+    }
     let Some(t) = app.world.tile(x, y) else {
         return false;
     };
@@ -2221,16 +2283,11 @@ fn in_interaction_range_to_multi_tile_hitbox(
     // `ToTileCoordinates` — the C# `(int)` truncation.
     let tx = (px / 16.0) as i32;
     let ty = (py / 16.0) as i32;
-    // `IsInTileInteractionRange` (`Player.cs:32025-32030`) over the Simple
-    // region (`TileReachCheckSettings.cs:45-54`) — the live statics through
+    // `IsInTileInteractionRange` (`Player.cs:32320-32324`) over the Simple
+    // region (`TileReachCheckSettings.cs:45-62`) — the live statics through
     // `tile_interaction_reach` (the journey/accessory/Toolbox grants and the
     // 20 cap, S1-P-i43), not the frozen 5/3 defaults.
-    let (reach_x, reach_y) = p.tile_interaction_reach();
-    let lx = (p.x / 16.0) as i32 - reach_x;
-    let hx = ((p.x + p.width) / 16.0).ceil() as i32 - 1 + reach_x;
-    let ly = (p.y / 16.0) as i32 - reach_y;
-    let hy = ((p.y + p.height) / 16.0).ceil() as i32 - 1 + reach_y;
-    (lx..=hx).contains(&tx) && (ly..=hy).contains(&ty)
+    tile_in_simple_reach(p, tx, ty)
 }
 
 // --- Slot interactions (M3-CHEST-UI phase 4) --------------------------------
@@ -2375,7 +2432,10 @@ pub(crate) fn inventory_has_room_for_prefixed(app: &App, kind: u16, prefix: u16)
     }
     let vault_enabled = app.player.as_ref().is_some_and(|p| p.void_vault_enabled);
     let vault = app.player.as_ref().map(|p| &p.banks[3]);
-    if crate::item::item_space(
+    // `ItemSpaceStatus.CanTakeItemToPersonalInventory` (`Player.cs:246-256`):
+    // `CanTakeItem && !ItemIsGoingToVoidVault` — a vault-only fit is not
+    // personal-inventory room.
+    let space = crate::item::item_space(
         &app.inventory,
         &app.equip.ammo,
         kind,
@@ -2383,9 +2443,8 @@ pub(crate) fn inventory_has_room_for_prefixed(app: &App, kind: u16, prefix: u16)
         |idx| app.is_favorite(idx),
         if vault_enabled { vault } else { None },
         |i| app.player.as_ref().is_some_and(|p| p.vault_favorites[i]),
-    )
-    .can_take
-    {
+    );
+    if space.can_take && !space.to_void_vault {
         return true;
     }
     // `:39163-39167` — a coin's scan covers the coin rows too (pInv 50-53).
@@ -2543,7 +2602,8 @@ pub(crate) fn try_placing_from(app: &mut App, from: Source, just_check: bool) ->
                 .play_grab_sound(-1.0, -1.0, app.rngs.global());
             item.count -= num;
             if item.count == 0 {
-                break; // `:1242-1249` — `SetDefaults(0)` (write-through)
+                item = EMPTY_SLOT; // `:1234-1236` — `item.SetDefaults(0)`
+                break;
             }
         }
     }
@@ -2659,6 +2719,7 @@ pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
         audio,
         world_chests,
         favorite_slots,
+        achievements,
         ..
     } = app;
     // `Player.cs:39345-39352` — the `FitsAmmoSlot`/`FillAmmo` pre-pass: an
@@ -2715,6 +2776,9 @@ pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
                 &mut remainder,
             ) > 0 {
                 audio.play_pickup_sound(true, &mut pickup_rng); // `:39491`
+                // `AchievementsHelper.NotifyItemPickup` (`Player.cs:39895`/`:39900`)
+                let _ = achievements
+                    .notify(crate::achievements::CondKind::ItemPickup(src.kind));
                 crate::item::do_coins(&mut slots, i); // `:39503`/`:39519`
             }
         }
@@ -2726,6 +2790,9 @@ pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
             }
             if fill_empty(&mut slots[i], &src, &mut remainder) {
                 audio.play_pickup_sound(true, &mut pickup_rng); // `:39559`
+                // `NotifyItemPickup` (`Player.cs:39961`)
+                let _ = achievements
+                    .notify(crate::achievements::CondKind::ItemPickup(src.kind));
                 crate::item::do_coins(&mut slots, i); // `:39569`
                 break;
             }
@@ -2734,6 +2801,9 @@ pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
         for (i, s) in inventory[..INV].iter_mut().enumerate() {
             if merge_into(s, &src, favorite_slots.contains(&i), &mut remainder) > 0 {
                 audio.play_pickup_sound(false, &mut pickup_rng); // `:39491`
+                // `NotifyItemPickup` (`Player.cs:39895`/`:39900`)
+                let _ = achievements
+                    .notify(crate::achievements::CondKind::ItemPickup(src.kind));
             }
             if remainder == 0 {
                 break;
@@ -2748,6 +2818,9 @@ pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
             for s in inventory[..HOTBAR].iter_mut() {
                 if fill_empty(s, &src, &mut remainder) {
                     audio.play_pickup_sound(false, &mut pickup_rng); // `:39559`
+                    // `NotifyItemPickup` (`Player.cs:39961`)
+                    let _ = achievements
+                        .notify(crate::achievements::CondKind::ItemPickup(src.kind));
                     break;
                 }
             }
@@ -2756,6 +2829,9 @@ pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
             for s in inventory[..INV].iter_mut().rev() {
                 if fill_empty(s, &src, &mut remainder) {
                     audio.play_pickup_sound(false, &mut pickup_rng); // `:39559`
+                    // `NotifyItemPickup` (`Player.cs:39961`)
+                    let _ = achievements
+                        .notify(crate::achievements::CondKind::ItemPickup(src.kind));
                     break;
                 }
             }
@@ -3362,6 +3438,30 @@ mod tests {
         Vec2::new(x as f32 * 16.0 + 8.0, y as f32 * 16.0 + 8.0)
     }
 
+    /// Stand the player on tile `(x, y)` before exercising the right-click
+    /// open path — `LookForTileInteractions` gates the chest/dresser arms on
+    /// `IsInTileInteractionRange(Simple)` (`Player.cs:32257`) and the
+    /// spawned test player sits at the world spawn (60, 30).
+    fn stand_at(app: &mut App, x: i32, y: i32) {
+        let p = app.player.as_mut().unwrap();
+        p.x = x as f32 * 16.0;
+        p.y = y as f32 * 16.0;
+    }
+
+    /// [`try_open_chest_at_cursor`] with the player standing on the clicked
+    /// tile (the in-reach witness form for the existing open tests).
+    fn open_chest_at(app: &mut App, x: i32, y: i32) -> bool {
+        stand_at(app, x, y);
+        try_open_chest_at_cursor(app, click(x, y))
+    }
+
+    /// [`try_open_dresser_at_cursor`] with the player standing on the
+    /// clicked tile.
+    fn open_dresser_at(app: &mut App, x: i32, y: i32) -> bool {
+        stand_at(app, x, y);
+        try_open_dresser_at_cursor(app, click(x, y))
+    }
+
     fn slot(kind: u16, count: u32) -> ItemSlot {
         ItemSlot {
             kind,
@@ -3415,7 +3515,7 @@ mod tests {
         app.crafting_open = true;
 
         // The open click through the public path: state + the lazy entry.
-        assert!(try_open_chest_at_cursor(&mut app, click(10, 18)));
+        assert!(open_chest_at(&mut app, 10, 18));
         assert_eq!(app.player.as_ref().unwrap().chest, 0);
         assert_eq!(
             (
@@ -3468,7 +3568,7 @@ mod tests {
         let mut w = world();
         place_chest(&mut w, 10, 18, 21, 36); // style 1: frameX 36..72
         let mut app = interact_app(w);
-        assert!(try_open_chest_at_cursor(&mut app, click(10, 18)));
+        assert!(open_chest_at(&mut app, 10, 18));
         assert!(app
             .achievements
             .list
@@ -3485,7 +3585,7 @@ mod tests {
         let mut w = world();
         place_chest(&mut w, 10, 10, 21, 0);
         let mut app = interact_app(w);
-        assert!(try_open_chest_at_cursor(&mut app, click(10, 10)));
+        assert!(open_chest_at(&mut app, 10, 10));
         assert_eq!(app.player.as_ref().unwrap().chest, 0);
 
         // In range (the player's center clamps into the chest's deflated
@@ -3513,7 +3613,7 @@ mod tests {
         assert_eq!(force_close(&mut app), 11, "the close sound is 11");
 
         // Re-open, then kill the tile: the dead-tile arm (:31086-31090).
-        assert!(try_open_chest_at_cursor(&mut app, click(10, 10)));
+        assert!(open_chest_at(&mut app, 10, 10));
         assert_eq!(app.player.as_ref().unwrap().chest, 0);
         {
             let p = app.player.as_mut().unwrap();
@@ -3787,7 +3887,7 @@ mod tests {
 
         // Locked, no key: the click is consumed, nothing opens, no store
         // entry is created.
-        assert!(try_open_chest_at_cursor(&mut app, click(20, 10)));
+        assert!(open_chest_at(&mut app, 20, 10));
         assert_eq!(app.player.as_ref().unwrap().chest, -1);
         assert_eq!(find_chest(&app.world_chests, 20, 10), None);
         assert!(is_locked(&app.world, 20, 10), "still locked");
@@ -3795,7 +3895,7 @@ mod tests {
         // The right key: the unlock fires, the click is still consumed (no
         // open this click), and the key's stack decrements.
         app.inventory[0] = slot(327, 2);
-        assert!(try_open_chest_at_cursor(&mut app, click(20, 10)));
+        assert!(open_chest_at(&mut app, 20, 10));
         assert_eq!(app.world.tile(20, 10).unwrap().frame_x, 36, "72 - 36");
         assert_eq!(app.world.tile(21, 10).unwrap().frame_x, 54, "90 - 36");
         assert_eq!(app.inventory[0].count, 1, "the key is consumed");
@@ -3808,7 +3908,7 @@ mod tests {
         assert_eq!(find_chest(&app.world_chests, 20, 10), None);
 
         // The next click opens (`:33223-33226` runs `FindChest` now).
-        assert!(try_open_chest_at_cursor(&mut app, click(20, 10)));
+        assert!(open_chest_at(&mut app, 20, 10));
         assert_eq!(app.player.as_ref().unwrap().chest, 0);
         assert_eq!(
             (
@@ -3827,7 +3927,7 @@ mod tests {
         place_chest(&mut w, 40, 10, 21, 144); // style 4 — the shadow key 329
         let mut app = interact_app(w);
         app.inventory[0] = slot(329, 5);
-        assert!(try_open_chest_at_cursor(&mut app, click(40, 10)));
+        assert!(open_chest_at(&mut app, 40, 10));
         assert_eq!(app.world.tile(40, 10).unwrap().frame_x, 108, "144 - 36");
         assert!(!is_locked(&app.world, 40, 10));
         assert_eq!(app.inventory[0].count, 5, "the shadow key is not consumed");
@@ -3837,7 +3937,7 @@ mod tests {
             "the click is still consumed"
         );
         // And the unlocked chest opens on the next click.
-        assert!(try_open_chest_at_cursor(&mut app, click(40, 10)));
+        assert!(open_chest_at(&mut app, 40, 10));
         assert_eq!(app.player.as_ref().unwrap().chest, 0);
     }
 
@@ -3853,7 +3953,7 @@ mod tests {
         let mut app = interact_app(w);
         app.inventory[0] = slot(327, 1);
         let before = app.audio.played_count();
-        assert!(try_open_chest_at_cursor(&mut app, click(20, 10)));
+        assert!(open_chest_at(&mut app, 20, 10));
         assert!(!is_locked(&app.world, 20, 10), "the chest unlocked");
         assert_eq!(
             app.audio.played_count() - before,
@@ -3868,7 +3968,7 @@ mod tests {
         place_chest(&mut w, 40, 10, 21, 144);
         let mut app = interact_app(w);
         app.inventory[0] = slot(329, 1);
-        assert!(try_open_chest_at_cursor(&mut app, click(40, 10)));
+        assert!(open_chest_at(&mut app, 40, 10));
         assert!(!progression(&app, 19) && !progression(&app, 20));
 
         // The Plantera-gated style 23 → progression 20. `Chest.Unlock`
@@ -3881,7 +3981,7 @@ mod tests {
         place_chest(&mut w, 60, 10, 21, 828);
         let mut app = interact_app(w);
         app.inventory[0] = slot(1533, 1);
-        assert!(try_open_chest_at_cursor(&mut app, click(60, 10)));
+        assert!(open_chest_at(&mut app, 60, 10));
         assert!(progression(&app, 20), "BIG_BOOTY's Plantera-gated arm");
 
         // A refused unlock never credits anything and leaves the chest
@@ -3892,7 +3992,7 @@ mod tests {
         place_chest(&mut w, 80, 10, 21, 828);
         let mut app = interact_app(w);
         app.inventory[0] = slot(1533, 1);
-        assert!(try_open_chest_at_cursor(&mut app, click(80, 10)));
+        assert!(open_chest_at(&mut app, 80, 10));
         assert!(is_locked(&app.world, 80, 10), "the gate refused the unlock");
         assert_eq!(app.inventory[0].count, 1, "the key is not consumed");
         assert!(!progression(&app, 19) && !progression(&app, 20));
@@ -3924,7 +4024,7 @@ mod tests {
         // An equipment row (outside 0..58): not searched — the chest stays
         // locked and the key is untouched.
         app.equip.armor[0] = slot(327, 1);
-        assert!(try_open_chest_at_cursor(&mut app, click(60, 10)));
+        assert!(open_chest_at(&mut app, 60, 10));
         assert!(
             is_locked(&app.world, 60, 10),
             "the armor row is not scanned"
@@ -3933,7 +4033,7 @@ mod tests {
 
         // A coin slot (C# array index 50-53): searched.
         app.equip.coins[0] = slot(327, 3);
-        assert!(try_open_chest_at_cursor(&mut app, click(60, 10)));
+        assert!(open_chest_at(&mut app, 60, 10));
         assert!(!is_locked(&app.world, 60, 10));
         assert_eq!(app.equip.coins[0].count, 2, "one key consumed");
     }
@@ -3948,7 +4048,7 @@ mod tests {
         let mut app = interact_app(w);
         app.inventory[0] = slot(327, 1);
         app.inventory[1] = slot(327, 1);
-        assert!(try_open_chest_at_cursor(&mut app, click(20, 40)));
+        assert!(open_chest_at(&mut app, 20, 40));
         assert_eq!(app.inventory[0].count, 0, "the first key is consumed");
         assert_eq!(app.inventory[0].kind, 0, "the emptied slot is air");
         assert_eq!(app.inventory[1].count, 1, "the second is not");
@@ -3963,7 +4063,7 @@ mod tests {
         place_chest(&mut w, 60, 40, 21, 72);
         let mut app = interact_app(w);
         app.equip.trash = slot(327, 2);
-        assert!(try_open_chest_at_cursor(&mut app, click(60, 40)));
+        assert!(open_chest_at(&mut app, 60, 40));
         assert_eq!(app.equip.trash.count, 1);
         assert_eq!(app.mouse_item.kind, 327, "`Main.mouseItem` mirrors");
         assert_eq!(app.mouse_item.count, 1);
@@ -4088,7 +4188,7 @@ mod tests {
         let mut w = world();
         place_chest(&mut w, 10, 18, 21, 0);
         let mut app = interact_app(w);
-        assert!(try_open_chest_at_cursor(&mut app, click(11, 19)));
+        assert!(open_chest_at(&mut app, 11, 19));
         assert_eq!(app.player.as_ref().unwrap().chest, 0);
         assert_eq!(
             (
@@ -4099,7 +4199,7 @@ mod tests {
             "the bottom-right cell"
         );
         // The same chest's origin-cell click closes it (the same index).
-        assert!(try_open_chest_at_cursor(&mut app, click(10, 18)));
+        assert!(open_chest_at(&mut app, 10, 18));
         assert_eq!(app.player.as_ref().unwrap().chest, -1);
     }
 
@@ -4114,11 +4214,11 @@ mod tests {
         set_tile(&mut w, 10, 10, 341, 0);
         set_tile(&mut w, 20, 10, 21, 0);
         let mut app = interact_app(w);
-        assert!(!try_open_chest_at_cursor(&mut app, click(10, 10)));
+        assert!(!open_chest_at(&mut app, 10, 10));
         assert_eq!(app.player.as_ref().unwrap().chest, -1);
         let i = app.world.index(20, 10);
         app.world.tiles[i].flags &= !tr_core::tile::FLAG_ACTIVE;
-        assert!(!try_open_chest_at_cursor(&mut app, click(20, 10)));
+        assert!(!open_chest_at(&mut app, 20, 10));
         assert_eq!(app.player.as_ref().unwrap().chest, -1);
     }
 
@@ -4458,7 +4558,7 @@ mod tests {
         let mut w = world();
         place_chest(&mut w, 10, 18, 21, 0);
         let mut app = interact_app(w);
-        assert!(try_open_chest_at_cursor(&mut app, click(10, 18)));
+        assert!(open_chest_at(&mut app, 10, 18));
         assert_eq!(app.player.as_ref().unwrap().chest, 0);
         assert_eq!(
             app.world_chests[0].slots.len(),
@@ -4501,7 +4601,7 @@ mod tests {
         let mut w = world();
         place_chest(&mut w, 10, 18, 21, 0);
         let mut app = interact_app(w);
-        assert!(try_open_chest_at_cursor(&mut app, click(10, 18)));
+        assert!(open_chest_at(&mut app, 10, 18));
         assert!(open_rename(&mut app), "the editor opens");
         // Type through the live session (the on-screen/physical path).
         if let Some(crate::app::flow::FrontScreen::Keyboard(s)) = app.front.as_mut() {
@@ -4528,7 +4628,7 @@ mod tests {
         let mut w = world();
         place_chest(&mut w, 10, 18, 21, 0);
         let mut app = interact_app(w);
-        assert!(try_open_chest_at_cursor(&mut app, click(10, 18)));
+        assert!(open_chest_at(&mut app, 10, 18));
         // The unnamed chest prefills the default; submitting it untouched
         // writes nothing ("" == "" after the default-name rule).
         assert!(open_rename(&mut app));
@@ -4568,7 +4668,7 @@ mod tests {
         let mut w = world();
         place_chest(&mut w, 10, 18, 21, 0);
         let mut app = interact_app(w);
-        assert!(try_open_chest_at_cursor(&mut app, click(10, 18)));
+        assert!(open_chest_at(&mut app, 10, 18));
         assert!(open_rename(&mut app));
         let long_name = "0123456789ABCDEFGHIJKLM";
         let session_text;
@@ -4591,7 +4691,7 @@ mod tests {
         let mut w = world();
         place_chest(&mut w, 10, 18, 21, 0);
         let mut app = interact_app(w);
-        assert!(try_open_chest_at_cursor(&mut app, click(10, 18)));
+        assert!(open_chest_at(&mut app, 10, 18));
         assert!(open_rename(&mut app));
         if let Some(crate::app::flow::FrontScreen::Keyboard(s)) = app.front.as_mut() {
             s.state.text.clear();
@@ -4618,7 +4718,7 @@ mod tests {
         let mut w = world();
         place_chest(&mut w, 10, 18, 21, 0);
         let mut app = interact_app(w);
-        assert!(try_open_chest_at_cursor(&mut app, click(10, 18)));
+        assert!(open_chest_at(&mut app, 10, 18));
         // The unnamed chest prefills the tile default.
         assert!(open_rename(&mut app));
         {
@@ -4661,7 +4761,7 @@ mod tests {
         let mut w = world();
         place_chest(&mut w, 10, 18, 21, 0);
         let mut app = interact_app(w);
-        assert!(try_open_chest_at_cursor(&mut app, click(10, 18)));
+        assert!(open_chest_at(&mut app, 10, 18));
         assert!(open_rename(&mut app));
         if let Some(crate::app::flow::FrontScreen::Keyboard(s)) = app.front.as_mut() {
             s.state.text.clear();
@@ -4719,7 +4819,7 @@ mod tests {
         let mut w = world();
         place_chest(&mut w, 10, 18, 21, 0);
         let mut app = interact_app(w);
-        assert!(try_open_chest_at_cursor(&mut app, click(10, 18)));
+        assert!(open_chest_at(&mut app, 10, 18));
         // Not editing: the keyboard opens (`:830-833`).
         rename_button_click(&mut app);
         assert!(app.chest_editing(), "the keyboard opened");
@@ -4742,7 +4842,7 @@ mod tests {
         place_chest(&mut w, 10, 18, 21, 0);
         place_chest(&mut w, 30, 40, 21, 0);
         let mut app = interact_app(w);
-        assert!(try_open_chest_at_cursor(&mut app, click(10, 18)));
+        assert!(open_chest_at(&mut app, 10, 18));
         assert!(open_rename(&mut app));
         if let Some(crate::app::flow::FrontScreen::Keyboard(s)) = app.front.as_mut() {
             s.state.text.clear();
@@ -4750,7 +4850,7 @@ mod tests {
         }
         // The same chest's tile click: the flush, then the open toggle
         // closes the chest (sound 12 flush → 11 close).
-        assert!(try_open_chest_at_cursor(&mut app, click(10, 18)));
+        assert!(open_chest_at(&mut app, 10, 18));
         assert!(!app.chest_editing(), "the flush cleared the editor");
         assert!(app.front.is_none());
         assert_eq!(
@@ -4870,7 +4970,7 @@ mod tests {
                 wld_slot(58, 99, 7),   // banned (ItemID.cs:345) + oversized + prefixed
                 wld_slot(71, 999, 0),  // copper coins past their maxStack (100)
                 wld_slot(9, 5, 1),      // wood carries no rollable prefix
-                wld_slot(24, 4, 3),     // a valid prefixed item stays untouched
+                wld_slot(24, 4, 3),     // an in-table prefix stays (c0542 KNOWN DEVIATION)
             ],
         )];
         let chests = from_wld(&records);
@@ -4886,7 +4986,7 @@ mod tests {
         assert_eq!(
             slots[3],
             prefixed_slot(24, 4, 3),
-            "a valid item is untouched"
+            "an in-table prefix is untouched (the c0542 KNOWN DEVIATION: C# re-rolls a no-op prefix)"
         );
     }
 
@@ -5316,7 +5416,7 @@ mod tests {
         let mut app = interact_app(w);
         app.talk_npc = Some(0);
         app.npc_chat_text = "Hello, traveller!".into();
-        assert!(try_open_chest_at_cursor(&mut app, click(10, 18)));
+        assert!(open_chest_at(&mut app, 10, 18));
         assert_eq!(app.talk_npc, None, "`SetTalkNPC(-1)` (:33088)");
         assert!(app.npc_chat_text.is_empty(), "`npcChatText = \"\"` (:33090)");
     }
@@ -5332,12 +5432,12 @@ mod tests {
         let mut app = interact_app(w);
         app.inventory[0] = slot(1533, 1); // the Jungle Key
         app.world.downed_plant_boss = false;
-        assert!(try_open_chest_at_cursor(&mut app, click(20, 40)));
+        assert!(open_chest_at(&mut app, 20, 40));
         assert!(is_locked(&app.world, 20, 40), "pre-Plantera: still locked");
         assert_eq!(app.inventory[0].count, 1, "the key is not consumed");
         assert_eq!(app.player.as_ref().unwrap().chest, -1, "no open");
         app.world.downed_plant_boss = true;
-        assert!(try_open_chest_at_cursor(&mut app, click(20, 40)));
+        assert!(open_chest_at(&mut app, 20, 40));
         assert!(!is_locked(&app.world, 20, 40), "post-Plantera: unlocked");
         assert_eq!(app.inventory[0].count, 0, "the key consumed");
     }
@@ -5356,12 +5456,12 @@ mod tests {
             p.banks[3][0] = slot(327, 2); // the golden key in the void vault
         }
         // No Void Bag: the fallback refuses (`!flag15 && useVoidBag()`).
-        assert!(try_open_chest_at_cursor(&mut app, click(20, 40)));
+        assert!(open_chest_at(&mut app, 20, 40));
         assert!(is_locked(&app.world, 20, 40), "no bag: still locked");
         assert_eq!(app.player.as_ref().unwrap().banks[3][0].count, 2);
         // The bag in the grid arms the fallback: unlock + decrement.
         app.inventory[5] = slot(4131, 1);
-        assert!(try_open_chest_at_cursor(&mut app, click(20, 40)));
+        assert!(open_chest_at(&mut app, 20, 40));
         assert!(!is_locked(&app.world, 20, 40), "the vault key unlocked it");
         assert_eq!(
             app.player.as_ref().unwrap().banks[3][0].count, 1,
@@ -5407,7 +5507,7 @@ mod tests {
         let mut app = interact_app(w);
         // Click the bottom-right cell (11, 19): the trip's corner decode
         // (`corner_from_frame`) lands on the origin (10, 18) either way.
-        assert!(try_open_chest_at_cursor(&mut app, click(11, 19)));
+        assert!(open_chest_at(&mut app, 11, 19));
         assert_eq!(app.player.as_ref().unwrap().chest, 0, "the chest opened");
         assert_eq!(
             app.world.tile(12, 18).unwrap().kind, 422,
@@ -5415,7 +5515,7 @@ mod tests {
         );
         // The same click again closes it — and trips again (`flag17` is
         // read before the branch, `:33233`): the lamp swaps back.
-        assert!(try_open_chest_at_cursor(&mut app, click(11, 19)));
+        assert!(open_chest_at(&mut app, 11, 19));
         assert_eq!(app.player.as_ref().unwrap().chest, -1, "the close");
         assert_eq!(app.world.tile(12, 18).unwrap().kind, 421, "the second trip");
         // A plain chest never trips: the same wired lamp stays unlit.
@@ -5426,7 +5526,7 @@ mod tests {
         }
         set_tile(&mut w2, 12, 18, 421, 0);
         let mut app2 = interact_app(w2);
-        assert!(try_open_chest_at_cursor(&mut app2, click(10, 18)));
+        assert!(open_chest_at(&mut app2, 10, 18));
         assert_eq!(app2.world.tile(12, 18).unwrap().kind, 421, "no trip");
     }
 
@@ -5510,22 +5610,22 @@ mod tests {
         let mut app = interact_app(w);
         // No store entry: the click is consumed but nothing opens (the
         // `num52 != -1` gate, :32906 — no create-on-miss).
-        assert!(try_open_dresser_at_cursor(&mut app, click(11, 18)));
+        assert!(open_dresser_at(&mut app, 11, 18));
         assert_eq!(app.player.as_ref().unwrap().chest, -1, "no entry: no open");
         assert!(app.world_chests.is_empty(), "no create-on-miss");
         // A store entry at the anchor: the top-row click opens it (sound 10).
         let idx = create_chest(&mut app.world_chests, 10, 18);
-        assert!(try_open_dresser_at_cursor(&mut app, click(12, 18)));
+        assert!(open_dresser_at(&mut app, 12, 18));
         assert_eq!(app.player.as_ref().unwrap().chest, idx as i32, "the dresser opened");
         assert_eq!((app.player.as_ref().unwrap().chest_x, app.player.as_ref().unwrap().chest_y), (10, 18));
         assert!(app.inventory_open, "OpenChest opened the inventory");
         // The re-click closes (sound 11, the shared block).
-        assert!(try_open_dresser_at_cursor(&mut app, click(10, 18)));
+        assert!(open_dresser_at(&mut app, 10, 18));
         assert_eq!(app.player.as_ref().unwrap().chest, -1, "the re-click closes");
         // The BOTTOM row (frameY 18) is the clothes window: `flag2 = true`
         // (`:32866`) consumes the click and the branch closes the storage
         // window (`:32927-32937`); the clothes window itself is unported.
-        assert!(try_open_dresser_at_cursor(&mut app, click(11, 19)));
+        assert!(open_dresser_at(&mut app, 11, 19));
         assert!(!app.inventory_open, "the bottom row closes the inventory");
         assert_eq!(app.player.as_ref().unwrap().chest, -1);
     }
@@ -5687,5 +5787,147 @@ mod tests {
             crate::npc::NpcKind::BigMimicHallow,
             "the Light Key is 475 regardless of the crimson flag"
         );
+    }
+
+    // --- AUDIT 3 / F029 -----------------------------------------------------
+
+    /// c0544 — `LookForTileInteractions` gates every `TileInteractionsUse`
+    /// arm on `IsInTileInteractionRange(Simple)` (`Player.cs:32257-32265`;
+    /// `TileReachCheckSettings.cs:16-20`: multiplier 1, limit 20): an
+    /// out-of-reach chest or dresser click is not consumed and opens nothing.
+    #[test]
+    fn f029_out_of_reach_chest_and_dresser_clicks_are_refused() {
+        let mut w = world();
+        place_chest(&mut w, 10, 18, 21, 0);
+        for dx in 0..3 {
+            set_chest_tile(&mut w, 30 + dx, 10, 88, (dx * 18) as i16, 0);
+            set_chest_tile(&mut w, 30 + dx, 11, 88, (dx * 18) as i16, 18);
+        }
+        let mut app = interact_app(w);
+        create_chest(&mut app.world_chests, 10, 18);
+        create_chest(&mut app.world_chests, 30, 10);
+        {
+            let p = app.player.as_mut().unwrap();
+            p.x = 60.0 * 16.0;
+            p.y = 30.0 * 16.0;
+        }
+        assert!(!try_open_chest_at_cursor(&mut app, click(10, 18)));
+        assert_eq!(app.player.as_ref().unwrap().chest, -1, "no open");
+        assert!(!app.inventory_open, "the click opened nothing");
+        assert!(!try_open_dresser_at_cursor(&mut app, click(31, 10)));
+        assert_eq!(app.player.as_ref().unwrap().chest, -1, "no dresser open");
+        assert!(!app.inventory_open);
+
+        // The live reach widens with the Extendo Grip (+3/+2,
+        // `Player.cs:13040-13044`): px 30 is outside the bare X reach (hx 8
+        // < 10) and inside the gripped reach (hx 11).
+        let mut w2 = world();
+        place_chest(&mut w2, 10, 10, 21, 0);
+        let mut app2 = interact_app(w2);
+        {
+            let p = app2.player.as_mut().unwrap();
+            p.x = 30.0;
+            p.y = 150.0;
+        }
+        assert!(!try_open_chest_at_cursor(&mut app2, click(10, 10)));
+        app2.player.as_mut().unwrap().equipped[3] = 2215;
+        assert!(try_open_chest_at_cursor(&mut app2, click(10, 10)));
+        assert_eq!(app2.player.as_ref().unwrap().chest, 0, "the gripped open");
+    }
+
+    /// c0547 — the merge pass that drains the source stack resets the item
+    /// to air (`ChestUI.cs:1234-1236`: `item.SetDefaults(0)`), not a
+    /// kind>0/count=0 ghost.
+    #[test]
+    fn f029_merge_drain_resets_the_source_slot_to_air() {
+        let mut app = transfer_app(vec![slot(9, 9990)]);
+        app.inventory[3] = slot(9, 5);
+        assert!(!try_placing_in_chest(&mut app, 3, false));
+        assert_eq!(
+            app.inventory[3], EMPTY_SLOT,
+            "the drained source is air, not a ghost"
+        );
+        assert_eq!(app.world_chests[0].slots[0].count, 9995, "the merge moved 5");
+    }
+
+    /// c0546 — `CanTakeItemToPersonalInventory` (`Player.cs:246-256`):
+    /// `CanTakeItem && !ItemIsGoingToVoidVault`. A full personal inventory
+    /// with only a free void-vault slot is NOT room.
+    #[test]
+    fn f029_vault_only_room_is_not_personal_inventory_room() {
+        let mut app = transfer_app(vec![]);
+        for s in app.inventory.iter_mut() {
+            *s = slot(2, 9999);
+        }
+        for s in app.equip.ammo.iter_mut() {
+            *s = slot(2, 9999);
+        }
+        {
+            let p = app.player.as_mut().unwrap();
+            p.void_vault_enabled = true;
+            p.banks[3] = [EMPTY_SLOT; 40];
+        }
+        assert!(
+            !inventory_has_room_for(&app, 9),
+            "a void-vault-only fit is not personal room"
+        );
+        app.inventory[0] = EMPTY_SLOT;
+        assert!(
+            inventory_has_room_for(&app, 9),
+            "a free grid slot is personal room"
+        );
+    }
+
+    /// c0548 — the quick transfer fires `AchievementsHelper.NotifyItemPickup`
+    /// at every accepted fill (`Player.cs:39895`/`:39900`/`:39961`), so a
+    /// taken wood stack completes TIMBER (`ItemPickupCondition.cs:47-57`).
+    #[test]
+    fn f029_quick_transfer_fires_item_pickup_achievement() {
+        // Empty-slot fill.
+        let mut app = transfer_app(vec![slot(619, 10)]);
+        quick_transfer_from_slot(&mut app, 0);
+        assert!(
+            app.achievements
+                .list
+                .iter()
+                .any(|a| a.name == "TIMBER" && a.completed),
+            "the empty fill notifies the item pickup"
+        );
+        // Occupied-slot merge.
+        let mut app = transfer_app(vec![slot(619, 10)]);
+        app.inventory[5] = slot(619, 9990);
+        quick_transfer_from_slot(&mut app, 0);
+        assert!(app.inventory[5].count == 9999);
+        assert!(
+            app.achievements
+                .list
+                .iter()
+                .any(|a| a.name == "TIMBER" && a.completed),
+            "the merge fill notifies the item pickup"
+        );
+    }
+
+    /// c0542 — `Item.netDefaults` maps legacy negative ids −1..−48 to their
+    /// real items (`Item.cs:1208-1356`), and anything else stays air.
+    #[test]
+    fn f029_negative_wld_kinds_map_through_net_defaults() {
+        let records = vec![wld_chest(
+            10,
+            18,
+            "",
+            4,
+            vec![
+                wld_slot(-1, 5, 0),  // -1 -> 3521 (Gold Pickaxe)
+                wld_slot(-48, 2, 0), // -48 -> 3480 (Platinum Bow)
+                wld_slot(-49, 2, 0), // outside the table -> air
+            ],
+        )];
+        let chests = from_wld(&records);
+        let slots = &chests[0].slots;
+        assert_eq!(slots[0].kind, 3521);
+        assert_eq!(slots[0].count, 5);
+        assert_eq!(slots[1].kind, 3480);
+        assert_eq!(slots[1].count, 2);
+        assert_eq!(slots[2], EMPTY_SLOT);
     }
 }
