@@ -6031,10 +6031,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `timeLeft = 360 * MaxUpdates` = 360 × (`extraUpdates + 1`) = 1080
             // (`MaxUpdates`'s getter, `:554-561`; `alpha = 255` dropped).
             715..=718 => (14.0, 14.0, 147, 1, 1080, 2, true, false, false, RESET_STATE),
-            // The four gunProj rockets (`:6618-6630` 615, `:6767-6779` 630/705,
-            // `:7571-7582` 714): 22x22, aiStyle 75, `penetrate = -1`,
-            // `tileCollide = false` (the drawLayer/usesOwnerLight/ignoreWater
-            // fields have no consumer).
+            // The four gunProj rockets (`:6661-6672` 615, `:6808-6819`
+            // 630/705, `:7616-7627` 714): 22x22, aiStyle 75,
+            // `penetrate = -1`, `tileCollide = false`; `ignoreWater` rides
+            // the F456 c1873 overlay (the drawLayer/usesOwnerLight fields
+            // have no consumer).
             615 | 630 | 705 | 714 => (
                 22.0,
                 22.0,
@@ -7337,9 +7338,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `SetDefaults` arms, in `ProjectileID` order; `light`/`magic`/
             // `melee`/`ranged`/`ignoreWater`/`drawLayer`/`armorPenetration`
             // have no `ProjData` consumer (dropped, as the Phase-1 rows note).
-            // `Projectile.cs:886-896` — the Starfury star (9): 24x24, aiStyle 5,
-            // `penetrate = 2`, `scale = 0.8f`, `tileCollide = false`, melee.
-            STARFURY => (24.0, 24.0, 5, 2, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 0.8)),
+            // `Projectile.cs:901-911` — the Starfury star (9): 24x24
+            // pre-scale, aiStyle 5, `penetrate = 2`, `scale = 0.8f`,
+            // `tileCollide = false`, melee; the tail `:10727-10728` gives
+            // `(int)(24 * 0.8) = 19` → 19x19 stored (F456 c1867).
+            STARFURY => (19.0, 19.0, 5, 2, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 0.8)),
             // W4-d1 — the aiStyle-5 falling-star family's unrowed kinds.
             // `Projectile.cs:924-938` — the natural FallingStar (12): 18×18,
             // aiStyle 5, penetrate −1, alpha 50, light 1 (the light slice),
@@ -7365,21 +7368,25 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 24.0, 24.0, 5, 2, TIME_LEFT_DEFAULT, 0, false, false, false,
                 (true, 10, false, -1, 50, 1.0),
             ),
-            // `Projectile.cs:9780-9792` — the Meteor Whip meteor (1037):
-            // 24×24, aiStyle 5, scale 0.8, extraUpdates 1, alpha 254,
-            // tileCollide false, local immunity −1; the stock penetrate 1
-            // (`:774`) stands (the arm writes none).
+            // `Projectile.cs:9834-9846` — the Meteor Whip meteor (1037):
+            // 24x24 pre-scale, aiStyle 5, scale 0.8, extraUpdates 1,
+            // alpha 254, tileCollide false, local immunity −1; the tail
+            // `:10727-10728` gives `(int)(24 * 0.8) = 19` → 19x19 stored
+            // (F456 c1868). The stock penetrate 1 (`:774`) stands (the arm
+            // writes none).
             METEOR_WHIP_METEOR => (
-                24.0, 24.0, 5, 1, TIME_LEFT_DEFAULT, 1, false, false, false,
+                19.0, 19.0, 5, 1, TIME_LEFT_DEFAULT, 1, false, false, false,
                 (true, -1, false, -1, 254, 0.8),
             ),
-            // `Projectile.cs:9938-9952` — the Meteor Staff meteor (1049):
-            // 24×24, aiStyle 5, hostile + friendly, scale 0.8, timeLeft 1200,
-            // extraUpdates 1, alpha 254, penetrate −1, tileCollide false,
-            // trap. The `hostile` flag rides the arm's `friendly = false`
-            // proxy (the hostile-spawn seam), not the row.
+            // `Projectile.cs:9991-10005` — the Meteor Staff meteor (1049):
+            // 24x24 pre-scale, aiStyle 5, hostile + friendly, scale 0.8,
+            // timeLeft 1200, extraUpdates 1, alpha 254, penetrate −1,
+            // tileCollide false, trap; the tail `:10727-10728` gives
+            // `(int)(24 * 0.8) = 19` → 19x19 stored (F456 c1868). The
+            // `hostile` flag rides the arm's `friendly = false` proxy (the
+            // hostile-spawn seam), not the row.
             METEOR_STORM_METEOR => (
-                24.0, 24.0, 5, -1, 1200, 1, false, false, true,
+                19.0, 19.0, 5, -1, 1200, 1, false, false, true,
                 (false, -2, false, -1, 254, 0.8),
             ),
             // `Projectile.cs:1556-1593` — the harp notes (76/77/78): aiStyle 21,
@@ -7587,10 +7594,12 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `light = 0.5f` (the light has no port consumer here). The
             // aiStyle-30 default arm fades it (alpha += 4, kill at 255).
             MUSHROOM_SPORE => (22.0, 22.0, 30, 1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
-            // `:3137-3150` — the Chlorophyte Partisan's spore cloud (228):
-            // 30x30, aiStyle 44, `penetrate = -1`, `tileCollide = false`,
-            // melee, scale 1.1, idStatic immunity cooldown 10.
-            CHLOROPHYTE_SPORE_CLOUD => (30.0, 30.0, 44, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, true, 10, 0, 1.1)),
+            // `Projectile.cs:3171-3184` — the Chlorophyte Partisan's spore
+            // cloud (228): 30x30 pre-scale, aiStyle 44, `penetrate = -1`,
+            // `tileCollide = false`, melee, scale 1.1, idStatic immunity
+            // cooldown 10; the tail `:10727-10728` gives
+            // `(int)(30 * 1.1) = 33` → 33x33 stored (F456 c1869).
+            CHLOROPHYTE_SPORE_CLOUD => (33.0, 33.0, 44, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, true, 10, 0, 1.1)),
             // W4-g2 (d5 F6) — `:3151-3163`: the Chlorophyte Partisan's orb:
             // 30x30, aiStyle 44, friendly, melee, `penetrate = -1`,
             // `light = 0.2f`, the id-static 10 pair. The stock tileCollide
@@ -7600,14 +7609,18 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `:7705-7715` — the Thunder Spear's bolt (732): 15x15,
             // aiStyle 44, `penetrate = 1`, `tileCollide = true`, melee.
             THUNDER_SPEAR_BOLT => (15.0, 15.0, 44, 1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
-            // `:4326-4338` — the North Pole's snowflake (343): 10x10,
-            // aiStyle 57, `penetrate = 3`, `alpha = 255`, melee, scale 1.1,
-            // coldDamage (no port consumer), `timeLeft = 120`.
-            NORTH_POLE_SNOWFLAKE => (10.0, 10.0, 57, 3, 120, 0, true, false, false, (false, -2, false, -1, 255, 1.1)),
-            // `:4339-4352` — the North Pole's falling flake (344): 26x26,
-            // aiStyle 1, `alpha = 255`, melee, scale 0.9, coldDamage,
-            // `tileCollide = false`, `timeLeft = 240`.
-            NORTH_POLE_FLAKE => (26.0, 26.0, 1, 1, 240, 0, false, false, false, (false, -2, false, -1, 255, 0.9)),
+            // `Projectile.cs:4360-4372` — the North Pole's snowflake (343):
+            // 10x10 pre-scale, aiStyle 57, `penetrate = 3`, `alpha = 255`,
+            // melee, scale 1.1, coldDamage (no port consumer),
+            // `timeLeft = 120`; the tail `:10727-10728` gives
+            // `(int)(10 * 1.1) = 11` → 11x11 stored (F456 c1870).
+            NORTH_POLE_SNOWFLAKE => (11.0, 11.0, 57, 3, 120, 0, true, false, false, (false, -2, false, -1, 255, 1.1)),
+            // `Projectile.cs:4373-4386` — the North Pole's falling flake
+            // (344): 26x26 pre-scale, aiStyle 1, `alpha = 255`, melee,
+            // scale 0.9, coldDamage, `tileCollide = false`, `timeLeft = 240`;
+            // the tail `:10727-10728` gives `(int)(26 * 0.9) = 23` → 23x23
+            // stored (F456 c1870).
+            NORTH_POLE_FLAKE => (23.0, 23.0, 1, 1, 240, 0, false, false, false, (false, -2, false, -1, 255, 0.9)),
             // `:10316-10339` — the Obsidian Swordfish's bones (1107-1109):
             // aiStyle 14, `penetrate = 3`, melee, `timeLeft = 360` (the spawn
             // overrides to Next(30,150)). The boxes: 1107 14x16, 1108 12x14,
@@ -7616,23 +7629,28 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             SWORDFISH_BONE_2 => (12.0, 14.0, 14, 3, 360, 0, true, false, false, RESET_STATE),
             SWORDFISH_BONE_3 => (6.0, 12.0, 14, 3, 360, 0, true, false, false, RESET_STATE),
             // S1-P-i29 — the drill family (`DefaultToDrillOrChainsaw`,
-            // `Projectile.cs:10732-10742`): aiStyle 20, `penetrate = -1`,
+            // `Projectile.cs:10788-10798`): aiStyle 20, `penetrate = -1`,
             // `tileCollide = false`, the stock life (the AI pins
             // `timeLeft = 60` every tick, `:25483`). The per-kind boxes and
             // scales ride the `SetDefaults` type arms; the state group's
-            // scale slot carries them.
-            DRILL_COBALT => (22.0, 22.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 0.9)),
-            DRILL_MYTHRIL => (22.0, 22.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 0.9)),
-            DRILL_ADAMANTITE => (22.0, 22.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 0.9)),
-            DRILL_PALLADIUM => (22.0, 22.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 0.92)),
-            DRILL_ORICHALCUM => (22.0, 22.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 0.93)),
-            DRILL_TITANIUM => (22.0, 22.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 0.95)),
+            // scale slot carries them. The stored box is the post-scale tail
+            // `(int)(22 * scale)` (`:10727-10728`, F456 c1871):
+            // 59/60/62 (`:1437-1443`/`:1444-1450`/`:1458-1464`, scale 0.9)
+            // → 19x19; 213/216/219 (`:3045-3051`/`:3065-3071`/`:3086-3092`,
+            // scale 0.92/0.93/0.95) → 20x20; 107 DRAX (`:1977-1983`,
+            // scale 1.1) → 24x24.
+            DRILL_COBALT => (19.0, 19.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 0.9)),
+            DRILL_MYTHRIL => (19.0, 19.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 0.9)),
+            DRILL_ADAMANTITE => (19.0, 19.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 0.9)),
+            DRILL_PALLADIUM => (20.0, 20.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 0.92)),
+            DRILL_ORICHALCUM => (20.0, 20.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 0.93)),
+            DRILL_TITANIUM => (20.0, 20.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 0.95)),
             DRILL_CHLOROPHYTE => (22.0, 22.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.0)),
             DRILL_VORTEX => (26.0, 54.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
             DRILL_NEBULA => (30.0, 54.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
             DRILL_SOLAR => (30.0, 54.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
             DRILL_STARDUST => (30.0, 54.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
-            DRAX => (22.0, 22.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.1)),
+            DRAX => (24.0, 24.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.1)),
             // S1-P-i30 — the chainsaw family (the same
             // `DefaultToDrillOrChainsaw` group; the boxes/scales are the
             // per-type `SetDefaults` arms cited on the constants). The
@@ -8462,9 +8480,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // W4-f42: the Djinn's curse sets `ignoreWater = true`
             // (`Projectile.cs:6457`).
             || kind == DESERT_DJINN_CURSE
-            // S1-P-i21: the Nimbus Rod's raining cloud sets `ignoreWater`
-            // (`Projectile.cs:3195`); the moving cloud 237 and the drop 239
-            // keep the stock false.
+            // S1-P-i21: the Nimbus Rod's raining cloud 238 sets `ignoreWater`
+            // (`Projectile.cs:3231`); the moving cloud 237 keeps the stock
+            // false (`:3219-3226`, no line), while the drop 239 sets it
+            // (`:3240` — carried by the F456 c1873 overlay arm below).
             || kind == RAIN_CLOUD_RAINING
             // W4-g2 (d5 F5/F1): the blood cloud 244 (`Projectile.cs:3267`),
             // the blood drop 245 (`:3276`), the hostile nimbus drop 264
@@ -8733,6 +8752,35 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // a06-d095-1 — `Projectile.cs:5255`: the SaucerLaser (449) sets
             // `ignoreWater = true`.
             || kind == SAUCER_LASER
+            // F456 c1873 — the ignoreWater census completion: the 32
+            // `SetDefaults` arms whose `ignoreWater = true` had no overlay
+            // (the 145 PureSpray stays the documented M3-ITEM-6 drop). The
+            // harp notes 76-78 (`Projectile.cs:1611`), Rainbow Rod 79
+            // (`:1636`), Crystal Storm 94 (`:1810`), Nettle Burst 150-152
+            // (`:2442`), FlowerPetal 221 (`:3107`), the Nimbus drop 239
+            // (`:3240`), Golem eye beam 259 (`:3463`), Golden Shower 280
+            // (`:3707`), Sniper Bullet 302 (`:3975`), Martian Ray 438
+            // (`:5125`), Laser Drill 445 (`:5210`), Saucer Deathray 447
+            // (`:5233`), Charged Blaster orb/cannon 459/460
+            // (`:5338`/`:5352`), Cultist lightning orb 465 (`:5426`), the
+            // gunProj rockets 615/630/705/714 (`:6671`/`:6818`/`:6818`/
+            // `:7626`), Last Prism 633 (`:6844`), Nebula Blaze 634
+            // (`:6864`), Spirit Flame 659 (`:7133`), Sky Fracture 660
+            // (`:7147`), Sparkle Guitar 856 (`:8265`), Deerclops ice
+            // 961/962 (`:9140`/`:9150`), Shadow Hand 965 (`:9177`) and the
+            // Cascade explosion 1125 (`:10593`).
+            || matches!(
+                kind,
+                QUARTER_NOTE | EIGHTH_NOTE | TIED_EIGHTH_NOTE | RAINBOW_ROD_BULLET
+                    | CRYSTAL_STORM | NETTLE_BURST_RIGHT | NETTLE_BURST_LEFT
+                    | NETTLE_BURST_END | 221 | RAIN_FRIENDLY | GOLEM_EYE_BEAM
+                    | GOLDEN_SHOWER | 302 | MARTIAN_RAY | LASER_DRILL
+                    | SAUCER_DEATHRAY | CHARGED_BLASTER_ORB | CHARGED_BLASTER_CANNON
+                    | CULTIST_BOSS_LIGHTNING_ORB | 615 | 630 | 705 | LAST_PRISM
+                    | NEBULA_BLAZE_1 | SPIRIT_FLAME | SKY_FRACTURE | 714
+                    | SPARKLE_GUITAR | DEERCLOPS_ICE_SPIKE | DEERCLOPS_ICE_CHUNK
+                    | SHADOW_HAND | CASCADE_EXPLOSION
+            )
             // S1-E-21h d76 DOC-SWEEP — `Projectile.cs:10085`: the Bird
             // Droppings (1080) sets `ignoreWater = true`.
             || kind == BIRD_DROPPINGS,
@@ -11125,7 +11173,9 @@ mod tests {
         assert_eq!(star.time_left, TIME_LEFT_DEFAULT, "the stock :787");
         assert_eq!(star.scale, 1.0, "the stock :785");
         let whip = proj_data(METEOR_WHIP_METEOR).expect("the 1037 row");
-        assert_eq!((whip.w, whip.h), (24.0, 24.0), ":9782-9783");
+        // `Projectile.cs:9836-9837` stores 24x24 pre-scale with scale 0.8
+        // (`:9842`); the tail `:10727-10728` yields (int)(24 * 0.8) = 19x19.
+        assert_eq!((whip.w, whip.h), (19.0, 19.0), ":9836-9837 + :10727-10728");
         assert_eq!(whip.ai_style, 5, ":9784");
         assert!(whip.uses_local_immunity, ":9786");
         assert_eq!(whip.local_hit_cooldown, -1, ":9787");
@@ -11136,7 +11186,9 @@ mod tests {
         assert_eq!(whip.penetrate, 1, "the stock :774 — the arm sets none");
         assert!(!whip.melee && !whip.ranged && !whip.magic, "no class flag");
         let storm = proj_data(METEOR_STORM_METEOR).expect("the 1049 row");
-        assert_eq!((storm.w, storm.h), (24.0, 24.0), ":9940-9941");
+        // `Projectile.cs:9993-9994` stores 24x24 pre-scale with scale 0.8
+        // (`:9998`); the tail `:10727-10728` yields (int)(24 * 0.8) = 19x19.
+        assert_eq!((storm.w, storm.h), (19.0, 19.0), ":9993-9994 + :10727-10728");
         assert_eq!(storm.ai_style, 5, ":9942");
         assert_eq!(storm.scale, 0.8, ":9945");
         assert_eq!(storm.time_left, 1200, ":9946");
@@ -11333,6 +11385,30 @@ mod tests {
             (SPIDER_EGG, 16.0, 16.0, 0.9, 14.0),
             // c1866 — the friendly Insanity shadow 964 (`:9181-9196`).
             (INSANITY_SHADOW_FRIENDLY, 40.0, 40.0, 0.7, 28.0),
+            // F456 c1867 — the Starfury star 9 (`:901-911`, 0.8).
+            (STARFURY, 24.0, 24.0, 0.8, 19.0),
+            // F456 c1868 — the Meteor Whip 1037 (`:9834-9846`) and the
+            // Meteor Staff 1049 (`:9991-10005`), both scale 0.8.
+            (METEOR_WHIP_METEOR, 24.0, 24.0, 0.8, 19.0),
+            (METEOR_STORM_METEOR, 24.0, 24.0, 0.8, 19.0),
+            // F456 c1869 — the Chlorophyte Partisan spore cloud 228
+            // (`:3171-3184`, 1.1).
+            (CHLOROPHYTE_SPORE_CLOUD, 30.0, 30.0, 1.1, 33.0),
+            // F456 c1870 — the North Pole pair 343 (`:4360-4372`, 1.1) and
+            // 344 (`:4373-4386`, 0.9).
+            (NORTH_POLE_SNOWFLAKE, 10.0, 10.0, 1.1, 11.0),
+            (NORTH_POLE_FLAKE, 26.0, 26.0, 0.9, 23.0),
+            // F456 c1871 — the drill family 59/60/62 (`:1437-1443`,
+            // `:1444-1450`, `:1458-1464`, 0.9), 213/216/219
+            // (`:3045-3051`/`:3065-3071`/`:3086-3092`,
+            // 0.92/0.93/0.95) and the DRAX 107 (`:1977-1983`, 1.1).
+            (DRILL_COBALT, 22.0, 22.0, 0.9, 19.0),
+            (DRILL_MYTHRIL, 22.0, 22.0, 0.9, 19.0),
+            (DRILL_ADAMANTITE, 22.0, 22.0, 0.9, 19.0),
+            (DRILL_PALLADIUM, 22.0, 22.0, 0.92, 20.0),
+            (DRILL_ORICHALCUM, 22.0, 22.0, 0.93, 20.0),
+            (DRILL_TITANIUM, 22.0, 22.0, 0.95, 20.0),
+            (DRAX, 22.0, 22.0, 1.1, 24.0),
         ];
         for &(kind, bw, bh, scale, side) in cases {
             let d = proj_data(kind).unwrap_or_else(|| panic!("kind {kind} rowed"));
@@ -11411,5 +11487,28 @@ mod tests {
         let wisp = proj_data(WISP).expect("the 211 row");
         assert_eq!(wisp.light, 1.0, "the spawn copies 1f onto the slot");
         assert_eq!((wisp.w, wisp.h), (24.0, 24.0), "24x24 unscaled box");
+    }
+
+    /// F456 c1873 — the `ignoreWater` census completion: the 32 `SetDefaults`
+    /// arms whose `ignoreWater = true` had no overlay each read true (the
+    /// 145 PureSpray stays the documented M3-ITEM-6 drop). The moving rain
+    /// cloud 237 keeps the stock false (`Projectile.cs:3219-3226`).
+    #[test]
+    fn f456_c1873_the_ignore_water_census_completion_matches_the_csharp() {
+        let kinds: [u16; 32] = [
+            QUARTER_NOTE, EIGHTH_NOTE, TIED_EIGHTH_NOTE, RAINBOW_ROD_BULLET,
+            CRYSTAL_STORM, NETTLE_BURST_RIGHT, NETTLE_BURST_LEFT, NETTLE_BURST_END,
+            221, RAIN_FRIENDLY, GOLEM_EYE_BEAM, GOLDEN_SHOWER, 302, MARTIAN_RAY,
+            LASER_DRILL, SAUCER_DEATHRAY, CHARGED_BLASTER_ORB, CHARGED_BLASTER_CANNON,
+            CULTIST_BOSS_LIGHTNING_ORB, 615, 630, 705, LAST_PRISM, NEBULA_BLAZE_1,
+            SPIRIT_FLAME, SKY_FRACTURE, 714, SPARKLE_GUITAR, DEERCLOPS_ICE_SPIKE,
+            DEERCLOPS_ICE_CHUNK, SHADOW_HAND, CASCADE_EXPLOSION,
+        ];
+        for kind in kinds {
+            let d = proj_data(kind).unwrap_or_else(|| panic!("kind {kind} rowed"));
+            assert!(d.ignore_water, "kind {kind} ignoreWater (c1873)");
+        }
+        assert!(!proj_data(RAIN_CLOUD_MOVING).unwrap().ignore_water, "237 stock false");
+        assert!(!proj_data(145).unwrap().ignore_water, "145 documented M3-ITEM-6 drop");
     }
 }
