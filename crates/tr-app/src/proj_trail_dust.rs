@@ -2226,9 +2226,11 @@ pub fn trail_644(
         }
         vector141 *= 20.0 + rng.next_float() * 100.0; // `:34303`
         let vec = center + vector141;
-        // `:34305-34314` — ToTileCoordinates truncates; InWorld + SolidTile
+        // `:34305-34314` — `vec.ToTileCoordinates()` (`Utils.cs:1891-1894`,
+        // 1.4.6.2 `Projectile.cs:34878`): `(int)vec.X >> 4` — floor toward
+        // −∞, not the truncating `/ 16` (c1515) — then InWorld + SolidTile
         // gate the spawn (and its velocity draw).
-        let (tx, ty) = (vec.x as i32 / 16, vec.y as i32 / 16);
+        let (tx, ty) = ((vec.x as i32) >> 4, (vec.y as i32) >> 4);
         let in_world = tx >= 0 && ty >= 0 && tx < world.width && ty < world.height;
         // `WorldGen.SolidTile` (`:34884`) — the full predicate: active,
         // non-actuated, solid, non-solidTop, non-halfBrick, slopeless; OOB is
@@ -3682,7 +3684,7 @@ mod tests {
             }
             v141 *= 20.0 + mirror.next_float() * 100.0;
             let vec = center + v141;
-            let (tx, ty) = (vec.x as i32 / 16, vec.y as i32 / 16);
+            let (tx, ty) = ((vec.x as i32) >> 4, (vec.y as i32) >> 4);
             let in_world = tx >= 0 && ty >= 0 && tx < w.width && ty < w.height;
             let solid = tr_core::edit::solid_tile(&w, tx, ty);
             if in_world && !solid {
@@ -3712,6 +3714,38 @@ mod tests {
         for _ in 0..16 {
             assert_eq!(rng.next_max(1000), mirror.next_max(1000), "stream tail");
         }
+    }
+
+    /// c1515 — `ToTileCoordinates` via `trail_644`: `(int)vec.X >> 4`
+    /// (`Utils.cs:1891-1894`, 1.4.6.2 `Projectile.cs:34878`) floors toward
+    /// −∞. The scripted sparkle lands at `center + (-20, 0) = (-4, 50)`:
+    /// C# reads tile `(-1, 3)` (`InWorld` false, no dust, no velocity draw);
+    /// the old truncating `/ 16` read tile `(0, 3)` and spawned.
+    #[test]
+    fn w4_g64_wire_644_negative_coords_floor_to_tile_minus_one() {
+        struct Script(Vec<i32>, Vec<f32>, usize, usize);
+        impl DropRng for Script {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                assert_eq!((min, max), (0, 10));
+                let v = self.0[self.2];
+                self.2 += 1;
+                v
+            }
+            fn next_float(&mut self) -> f32 {
+                let v = self.1[self.3.min(self.1.len() - 1)];
+                self.3 += 1;
+                v
+            }
+        }
+        let w = world();
+        let c = ctx();
+        let mut pool = DustPool::new();
+        // Orbit gates 1,1,1,1; sparkle gate 0; num838/fadeIn/num839 0;
+        // vx = 2*0.25-1 = -0.5, vy = 2*0.5-1 = 0 → (-1, 0); radius 0 → 20.
+        let mut rng = Script(vec![1, 1, 1, 1, 0], vec![0.0, 0.0, 0.0, 0.25, 0.5, 0.0], 0, 0);
+        trail_644(Vec2::new(16.0, 50.0), 0.37, 0.9, 0.75, 1.2, &mut rng, &mut pool, &c, &w);
+        assert!(active(&pool).is_empty(), "tile (-1, 3) is out of world");
+        assert_eq!((rng.2, rng.3), (5, 6), "no velocity draw on the skipped spawn");
     }
 
     /// Kind 596 — the bool seam's wiring contract: the fn's `false` is the

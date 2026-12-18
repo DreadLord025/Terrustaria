@@ -217,8 +217,12 @@ pub(crate) fn ai001_slice_a_dust(
         // gravity (`:57568-57578`: at 15 ticks `ai[0] = 15`,
         // `velocity.Y += 0.1f`), unlike the wooden twin's 20/0.07. The
         // ElfArcher's shot (S1-D-3 W-6). The per-tick flame dust
-        // (`:17036-17040`, `Dust.NewDust` type 6) is a VISUAL with its
-        // own draws — the projectile draw-pass is unported (ANALYSIS).
+        // (`Projectile.cs:17046-17049` in 1.4.6.2: `Dust.NewDust` type 6
+        // for types 2/82) IS ported: the pool snapshots it as
+        // `DustBurst::ArrowTrail` post-move (`projectile.rs:49304-49317`)
+        // and drains it at the pass tail (`world_sim/projectiles.rs:2048`,
+        // the documented queue→drain deviation — ANALYSIS "The projectile
+        // dust sites" batch 1; c1880).
         FLAMING_ARROW_HOSTILE => {
             latch_ai1(p, 5); // Projectile.cs:55346-55350 (SoundID.Item5)
             finish(p, world, true, Gravity::GenericArrow, Rot::Default, npcs, immune);
