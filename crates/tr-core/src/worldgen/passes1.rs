@@ -325,7 +325,10 @@ pub(crate) fn pass_clay(world: &mut World, rng: &mut Rng, layers: &Layers) {
     // (y-band lo/hi, strength lo/hi, steps lo/hi, density) — the C#'s three
     // loops (`:11964-11987`); the hi bounds keep the C#'s +1s verbatim.
     let bands: [(i32, i32, i32, i32, i32, i32, f64); 3] = if remix {
-        let lo = layers.rock_layer as i32 - 25;
+        // `WorldGen.cs:12010` reads `(int)GenVars.rockLayer` — the raw
+        // pre-snap value (`world.rock_raw`), not the /6-snapped
+        // `Main.rockLayer` in `layers.rock_layer` (c3332).
+        let lo = world.rock_raw as i32 - 25;
         [
             (0, surface_low, 4, 14, 10, 50, 2e-5),
             (lo, (height - 350).max(lo), 8, 15, 5, 50, 7e-5),
@@ -875,6 +878,36 @@ mod tests {
             world.tiles
         };
         assert_eq!(run(), run());
+    }
+
+    /// c3332 (`WorldGen.cs:12010`): the remix Clay band's lower bound is
+    /// `(int)GenVars.rockLayer - 25` — the RAW `world.rock_raw`, not the
+    /// /6-snapped `Main.rockLayer` (`layers.rock_layer`).
+    #[test]
+    fn remix_clay_band_reads_the_raw_genvars_rock_layer() {
+        let run = |rock_raw: f64, rock_layer: f64| {
+            let mut world = flat_world(120, 120, 10);
+            world.seeds = SeedFlags::from(SeedFlags::REMIX);
+            world.rock_raw = rock_raw;
+            let mut layers = layers_for(10, 120);
+            layers.rock_layer = rock_layer;
+            // area 14400 → the classic band count is 0 and the remix band
+            // count is 1, so the one blob's y draw is the band lower bound
+            // (`height - 350 < lo`, so the band collapses to `(lo, lo)`).
+            pass_clay(&mut world, &mut Rng(0xC1A0), &layers);
+            world.tiles
+        };
+        let base = run(80.9, 120.0);
+        let other_raw = run(90.9, 120.0);
+        let other_main = run(80.9, 200.0);
+        assert_ne!(
+            base, other_raw,
+            "the remix band keys on GenVars.rockLayer (world.rock_raw)"
+        );
+        assert_eq!(
+            base, other_main,
+            "Main.rockLayer (layers.rock_layer) is not the remix band bound"
+        );
     }
 
     /// Small Holes: the diggers open air below `worldSurfaceHigh` and the
