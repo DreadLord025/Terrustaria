@@ -10409,22 +10409,26 @@ impl Projectile {
         self.kill_step(world);
     }
 
-    /// `AI_029`'s type-522 arm (`Projectile.cs:37742-37768`): the
-    /// CrystalPulse2 shard — `ai[1]++`, the kill past 40, the 0.2 gravity
-    /// (18 cap), the ×0.98 X drag. The dust census (`:37756-37768`) is the
-    /// dust lane's. The movement is the shared default tile arm.
+    /// `AI_029`'s type-522 arm (`Projectile.cs:38370-38401`): the
+    /// CrystalPulse2 shard — `ai[1]++`, the `Kill()` past 40, the 0.2 gravity
+    /// (18 cap), the ×0.98 X drag. The dust census (`:38384-38400`) is the
+    /// dust lane's. F042 c1617 — the movement is `HandleMovement`'s
+    /// 522/620 reflection arm (`:18813-18823`), NOT the default tile-kill:
+    /// the shard keeps `tileCollide = true` and bounces instead of dying on
+    /// a wall (`crystal_pulse2_move`).
     fn ai_crystal_pulse_2(&mut self, world: &World) {
         self.ai[1] += 1.0;
         if self.ai[1] > 40.0 {
-            self.active = false;
-            self.time_left = 0;
+            // `Kill()` (`:70644-70648`): latches `kill_time_left` so the
+            // pool's death hook runs the 522 kill draws (`:73271-73290`).
+            self.kill();
         }
         self.vel.y += 0.2;
         if self.vel.y > 18.0 {
             self.vel.y = 18.0;
         }
         self.vel.x *= 0.98;
-        self.kill_step(world);
+        self.crystal_pulse2_move(world);
     }
 
     /// `AI()`'s aiStyle-84 Charged Blaster Laser 461 arm
@@ -13017,6 +13021,14 @@ impl Projectile {
                     }
                     self.vel = (self.vel * (weight - 1.0) + toward * boost) / weight;
                 }
+                // F042 c1587 — `Projectile.cs:36892-36903`: the target branch
+                // `return`s out of `AI()` only; `Update` still runs
+                // `HandleMovement` (`:17025`) → `UpdatePosition` (`:20466`), so
+                // the flame keeps moving (row `tileCollide = false` → the free
+                // integrate; the blocked default `:19869-19873` kills). The
+                // port's movement lives in `kill_step`, so run it before the
+                // early return.
+                self.kill_step(world);
                 return;
             }
         }
@@ -15117,6 +15129,12 @@ impl Projectile {
             self.draw_lights_bane(r, lookups, camera, zoom, screen);
             return;
         }
+        // F042 c1594 — `Main.cs:33122-33150`: the 632 Last Prism beam has its
+        // own DrawLaser path (the C# block `return`s before the generic emit).
+        if self.kind == LAST_PRISM_LASER {
+            self.draw_last_prism_beam(r, lookups, camera, zoom, screen);
+            return;
+        }
         // The ported trail families' quad-ribbon trails (M4-PROJ-6b Phase 7):
         // the C# draws the strip ahead of the sprite (`Main.cs:28182-28243`'s
         // drawers, before the emit at `:30857-30909`), so the quads push first
@@ -15141,6 +15159,44 @@ impl Projectile {
                     Vec2::new(cx, cy),
                     Vec2::new(hx, hy),
                 );
+            }
+        }
+        // F042 c1594 — `Main.cs:33626-33646`: the 502 Meowmere star's rainbow
+        // trail — the 250 sheet (RainbowFront) stretched along each `oldPos`
+        // pair: anchor `oldPos[n] + (w, h) / 2` (skipping Zero entries),
+        // rotation `(next - cur).ToRotation() - π/2`, scale `(1, dist / H)`,
+        // origin `(W/2, 0)`, colour White A=127 times `1 - n / oldPos.Length`.
+        // Drawn ahead of the generic sprite like the C# pre-emit chain.
+        if self.kind == MEOWMERE {
+            if let Some(sheet) = lookups.proj_sheets.get(&250u16).copied() {
+                let atlas = (sheet.width.max(1), sheet.height.max(1));
+                let tex_w = sheet.width as f32;
+                let uv = assets::uv_rect(&sheet, atlas, 0, 0, sheet.width, sheet.height);
+                let half = Vec2::new(self.w * 0.5, self.h * 0.5);
+                let len = self.trail_len.max(1);
+                for n in (1..len).rev() {
+                    let a = self.old_pos[n];
+                    if a == Vec2::ZERO {
+                        continue;
+                    }
+                    let b = self.old_pos[n - 1];
+                    let v = b - a;
+                    let dist = v.length();
+                    let rot = v.y.atan2(v.x) - std::f32::consts::FRAC_PI_2;
+                    let anchor = [
+                        (a.x + half.x - camera.x) * zoom + screen.x * 0.5,
+                        (a.y + half.y - camera.y) * zoom + screen.y * 0.5,
+                    ];
+                    let size = [tex_w * zoom, dist * zoom];
+                    let origin = [tex_w * 0.5 * zoom, 0.0];
+                    let (sr, cr) = rot.sin_cos();
+                    let tl = [
+                        anchor[0] - (origin[0] * cr - origin[1] * sr),
+                        anchor[1] - (origin[0] * sr + origin[1] * cr),
+                    ];
+                    let f = 1.0 - n as f32 / len as f32;
+                    r.push_ui_sprite_rot(tl, size, uv, [f, f, f, (127.0 / 255.0) * f], rot);
+                }
             }
         }
         // `Main.DrawProj`'s sprite: the kind's own sheet at
@@ -15208,6 +15264,37 @@ impl Projectile {
             [c[0] * fade, c[1] * fade, c[2] * fade, fade],
             self.rot,
         );
+        // F042 c1594 — `Main.cs:32999-33010`: the 633 Last Prism holder's four
+        // glow copies (`num283 = cos(2π·ai[0]/30)·2 + 2`, pinned 4 past 120),
+        // each at `vector62 + UnitY.RotatedBy(m·2π/4)·num283`, tint
+        // `GetAlpha(projectileColor).MultiplyRGBA(Color(255,255,255,0)) * 0.03f`
+        // (`Utils.cs:2108-2111`: rgb × 0.03, alpha 0). Anchored on the same
+        // screen centre `p` as the generic emit above.
+        if self.kind == LAST_PRISM {
+            let num283 = if self.ai[0] > 120.0 {
+                4.0
+            } else {
+                (std::f32::consts::TAU * (self.ai[0] / 30.0)).cos() * 2.0 + 2.0
+            };
+            let glow = [c[0] * fade * 0.03, c[1] * fade * 0.03, c[2] * fade * 0.03, 0.0];
+            for m in 0..4u32 {
+                let (s, co) = (m as f32 * std::f32::consts::TAU / 4.0).sin_cos();
+                // `Vector2.UnitY.RotatedBy(angle)` = (−sin, cos)·num283.
+                let off = [-s * num283, co * num283];
+                let anchor = [p[0] + off[0] * zoom, p[1] + off[1] * zoom];
+                let tl = [
+                    anchor[0] - (os[0] * cr - os[1] * sr),
+                    anchor[1] - (os[0] * sr + os[1] * cr),
+                ];
+                r.push_ui_sprite_rot(
+                    tl,
+                    [sprite_w * draw_scale, sprite_h * draw_scale],
+                    uv,
+                    glow,
+                    self.rot,
+                );
+            }
+        }
         // W4-d13 вЂ” `Main.cs:34007-34027`: the 650's spelunker pointer draws
         // AFTER the generic sprite (`:33674`'s common push), on the
         // `TextureAssets.Extra[66]` sheet with its OWN origin
@@ -15271,6 +15358,149 @@ impl Projectile {
         ) {
             r.push_ui_sprite_blend(q.pos, q.size, q.uv, q.tint, self.rot, q.origin, q.blend);
         }
+    }
+
+    /// F042 c1594 — `Main.cs:33122-33150` + `Utils.DrawLaser`
+    /// (`Utils.cs:2789-2829`) with `DelegateMethods.RainbowLaserDraw`
+    /// (`DelegateMethods.cs:917-944`): the 632 Last Prism beam. The start is
+    /// `Center.Floor() + velocity · scale · 10.5`, the reach
+    /// `localAI[1] − scale · 14.5 · scale`; the colour is
+    /// `hslToRgb(GetLastPrismHue(ai[0]), 1, 0.5)` (`Projectile.cs:21971-22141`;
+    /// the default player-name branch `(int)ai[0] / 6` — the dev-name table
+    /// and the `slowMagicUse` factor need the player, BLOCKED-CROSSFILE
+    /// `app/frame/draw.rs`), `A = 0` (default `laserAlphaMultiplier = 0`),
+    /// `c_1 = color · 0.75 · Opacity`; then a second pass with
+    /// `Color(255,255,255,127) · 0.75 · Opacity` at half scale.
+    fn draw_last_prism_beam(
+        &self,
+        r: &mut SpriteRenderer,
+        lookups: &assets::Lookups,
+        camera: Vec2,
+        zoom: f32,
+        screen: Vec2,
+    ) {
+        if self.vel == Vec2::ZERO {
+            return;
+        }
+        let Some(sheet) = lookups.proj_sheets.get(&LAST_PRISM_LASER).copied() else {
+            return;
+        };
+        let atlas = (sheet.width.max(1), sheet.height.max(1));
+        // `GetLastPrismHue`'s default branch (`Projectile.cs:22140`):
+        // `(float)(int)laserIndex / 6f`; luminance 0.5, alpha multiplier 0.
+        let hue = (self.ai[0] as i32) as f32 / 6.0;
+        let rgb = tr_core::tile_light::hsl_to_rgb(hue, 1.0, 0.5);
+        let opacity = opacity_of(self.alpha);
+        let (cx, cy) = self.center();
+        let start_w = Vec2::new(cx.floor(), cy.floor()) + self.vel * self.scale * 10.5;
+        let reach = self.local_ai[1] - self.scale * 14.5 * self.scale;
+        let end_w = start_w + self.vel * reach;
+        let to_screen = |w: Vec2| -> [f32; 2] {
+            [
+                (w.x - camera.x) * zoom + screen.x * 0.5,
+                (w.y - camera.y) * zoom + screen.y * 0.5,
+            ]
+        };
+        let start = to_screen(start_w);
+        let end = to_screen(end_w);
+
+        // Nested pure helpers: `Utils.DrawLaser`'s `sb.Draw` quad and its
+        // three-stage `RainbowLaserDraw` frame walk (`Utils.cs:2789-2829`).
+        #[allow(clippy::too_many_arguments)]
+        fn push_quad(
+            r: &mut SpriteRenderer,
+            sheet: &tr_render::SheetRect,
+            atlas: (u32, u32),
+            at: [f32; 2],
+            y: i32,
+            h: i32,
+            origin: [f32; 2],
+            scale: Vec2,
+            rotation: f32,
+            color: [f32; 4],
+        ) {
+            if h <= 0 {
+                return;
+            }
+            let uv = assets::uv_rect(sheet, atlas, 0, y, 26, h as u32);
+            let size = [26.0 * scale.x, h as f32 * scale.y];
+            let os = [origin[0] * scale.x, origin[1] * scale.y];
+            let (sr, cr) = rotation.sin_cos();
+            let tl = [
+                at[0] - (os[0] * cr - os[1] * sr),
+                at[1] - (os[0] * sr + os[1] * cr),
+            ];
+            r.push_ui_sprite_rot(tl, size, uv, color, rotation);
+        }
+        fn laser(
+            r: &mut SpriteRenderer,
+            sheet: &tr_render::SheetRect,
+            atlas: (u32, u32),
+            start: [f32; 2],
+            end: [f32; 2],
+            mut scale: Vec2,
+            color: [f32; 4],
+        ) {
+            let dx = end[0] - start[0];
+            let dy = end[1] - start[1];
+            let len = (dx * dx + dy * dy).sqrt();
+            if len == 0.0 || !len.is_finite() {
+                return;
+            }
+            let dir = [dx / len, dy / len];
+            let rotation = dir[1].atan2(dir[0]) - std::f32::consts::FRAC_PI_2;
+            let mut at = start;
+            let mut num = len;
+            // Stage 0: frame (0,0,26,22), origin (13,11), distCovered 33.
+            push_quad(r, sheet, atlas, at, 0, 22, [13.0, 11.0], scale, rotation, color);
+            num -= 33.0 * scale.y;
+            at[0] += dir[0] * (22.0 - 11.0) * scale.y;
+            at[1] += dir[1] * (22.0 - 11.0) * scale.y;
+            if num > 0.0 {
+                let mut num2 = 0.0f32;
+                while num2 + 1.0 < num {
+                    // Stage 1: frame (0,25,26,28), origin (13,0), distCovered 28.
+                    let mut dist_covered = 28.0f32;
+                    let mut frame_h = 28i32;
+                    if scale.y < 0.05 {
+                        scale.y = 0.05;
+                    }
+                    if num - num2 < frame_h as f32 {
+                        dist_covered *= (num - num2) / frame_h as f32;
+                        frame_h = (num - num2) as i32;
+                    }
+                    push_quad(
+                        r, sheet, atlas, at, 25, frame_h, [13.0, 0.0], scale, rotation, color,
+                    );
+                    num2 += dist_covered * scale.y;
+                    at[0] += dir[0] * dist_covered * scale.y;
+                    at[1] += dir[1] * dist_covered * scale.y;
+                }
+            }
+            // Stage 2: frame (0,56,26,22), origin (13,1).
+            push_quad(r, sheet, atlas, at, 56, 22, [13.0, 1.0], scale, rotation, color);
+        }
+
+        // `color79 * 0.75f * num295` (`Main.cs:33143`): the default hue path
+        // leaves `laserAlphaMultiplier = 0`, so A is 0 and the premultiplied
+        // AlphaBlend adds the RGB (`sprite.wgsl`'s XNA note).
+        let c1 = [
+            rgb[0] * 0.75 * opacity,
+            rgb[1] * 0.75 * opacity,
+            rgb[2] * 0.75 * opacity,
+            0.0,
+        ];
+        let scale = Vec2::new(self.scale * zoom, self.scale * zoom);
+        laser(r, &sheet, atlas, start, end, scale, c1);
+        // `new Color(255, 255, 255, 127) * 0.75f * num295` at `vector66 / 2f`
+        // (`Main.cs:33146-33147`).
+        let c2 = [
+            0.75 * opacity,
+            0.75 * opacity,
+            0.75 * opacity,
+            (127.0 / 255.0) * 0.75 * opacity,
+        ];
+        laser(r, &sheet, atlas, start, end, scale * 0.5, c2);
     }
 
     /// W4-d16 вЂ” `Main.DrawKite` (`Main.cs:37134-37569`), the aiStyle-160
@@ -18862,19 +19092,24 @@ impl Projectile {
             )
     }
 
-    /// `AI_157_SharpTears` (`Projectile.cs:51358-51477`) вЂ” the Deerclops'
+    /// `AI_157_SharpTears` (`Projectile.cs:52250-52386`) — the Deerclops'
     /// ice spike (961) and the Dead Cells' flint wave (1041).
     ///
     /// The port's kind set carries the 961 (the 1041 rides the same style),
-    /// so the arm ports the 961's parameter row (`:51376-51389`): the
+    /// so the arm ports the 961's parameter row (`:52268-52280`): the
     /// 10-tick fade-in, the fade-out from the 10th tick and the kill at the
     /// 20th. The scale follows the C#'s `Opacity` property (a view over
     /// `alpha`, `Projectile.cs:543-552`) times the spawn's `ai[1]`.
     ///
-    /// The dust (`:51431-51464`) and the sound (`:51453-51461`) are SKIPPED
+    /// The dust (`:52325-52376`) and the sound (`:52342-52353`) are SKIPPED
     /// вЂ” no dust/sound layer вЂ” but the frame roll (`Main.rand.Next(5)`,
-    /// `:51439`) is kept: it is the visible state.
-    fn ai_sharp_tears(&mut self, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
+    /// `:52323`) is kept: it is the visible state.
+    ///
+    /// F042 c1603 — NO movement here: the C# AI_157 body never touches
+    /// `position`, and `UpdatePosition` returns early for
+    /// `type == 961 || type == 1041 || type == 1125` (`Projectile.cs:20456`),
+    /// so the spike is stationary (its hitbox/beam still reads `velocity`).
+    fn ai_sharp_tears(&mut self, _world: &World, rng: &mut dyn tr_core::loot::DropRng) {
         // The 961's row (`:51376-51389`): the fade-in window 10, the fade-out
         // from 10, the kill at 20, the 5-frame sheet.
         const FADE_IN_END: f32 = 10.0;
@@ -18917,8 +19152,9 @@ impl Projectile {
             self.kill();
             return;
         }
-        // `HandleMovement`: the spike's row keeps `tileCollide = false`.
-        self.kill_step(world);
+        // F042 c1603 — no `HandleMovement` integrate: `UpdatePosition` skips
+        // 961/1041/1125 (`Projectile.cs:20456`), so the spike keeps its spawn
+        // position for its whole 20-tick life.
     }
 
     /// `AI()`'s aiStyle-10 arm (`Projectile.cs:24367-24370`) -> `AI_010`
@@ -19454,12 +19690,13 @@ impl Projectile {
         }
         // `:56038-56041` — `flag3` true: the counter runs.
         self.ai[0] += 1.0;
-        // `:57568-57579` — the generic gravity arm (the 1124 has no
-        // per-kind branch in the `:56888-57580` chain). The C# pins
-        // `ai[0]` at 15; the port's generic flight keeps the counter
-        // advancing (the documented generic-path convention, the
-        // `ai_style1_flight` stand-in).
+        // `:57568-57579` (1.4.6.2 `:58533-58544`) — the generic gravity arm
+        // (the 1124 has no per-kind branch in the chain): the C# pins `ai[0]`
+        // at 15. F042 c1606 — the pin is applied here too (the old port left
+        // the counter advancing, diverging from the C# after tick 15; the
+        // gravity itself is the same ±0.1 per tick).
         if self.ai[0] >= 15.0 {
+            self.ai[0] = 15.0;
             self.vel.y += 0.1;
         }
         // `:57582-57585` — the spin tail (the 1124 is in the 921/926/937/
@@ -20103,14 +20340,15 @@ impl Projectile {
     /// trail. The target player slot (ai[2]) folds to the session player
     /// (the single-player convention, the saucer-missile precedent).
     ///
-    /// RNG by construction (policy A — the arm-level draws consumed, the
-    /// `NewDust`/`NewGore` internals the dust/gore tasks' skip): the init
-    /// tick draws `Next(6)` + `Next(3)` (the frame) + 6× two `Next(-10,11)`
-    /// (the dust velocity arguments); the home transition draws `Next(6)`
-    /// (the frame); the home tick draws `Next(5)` (the gore gate) and, on
-    /// a zero, two `NextDouble` (NextVector2Square) + one `NextFloat` +
-    /// one `Next(3)` (SelectRandom); every tick draws `Next(15)` (the
-    /// trailing dust gate).
+    /// RNG by construction (policy A — the arm-level draws plus the live dust
+    /// pool): the init tick draws `Next(6)` + `Next(3)` (the frame) + 6×
+    /// two `Next(-10,11)` (the dust velocity arguments) + 6× the
+    /// `NewDustDirect` internals (`F042 c1608`, `Projectile.cs:25659-25664`
+    /// — 7 draws each for the type-269 tweak, `Dust.cs:177-197`/`:221-225`);
+    /// the home transition draws `Next(6)` (the frame); the home tick draws
+    /// `Next(5)` (the gore gate) and, on a zero, two `NextDouble`
+    /// (NextVector2Square) + one `NextFloat` + one `Next(3)` (SelectRandom);
+    /// every tick draws `Next(15)` (the trailing dust gate).
     fn ai_librarian_book_wired(
         &mut self,
         world: &World,
@@ -20123,14 +20361,39 @@ impl Projectile {
         // (`app/frame/draw.rs`, the npc_lights precedent).
         let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
         // `:25395-25406` — the init: the random frame, the -3 lift, the
-        // 6-dust burst (the velocity arguments are arm-level draws).
+        // 6-dust burst.
         if self.ai[0] == 0.0 {
             self.frame = rng.next_range(0, 6) * 9 + rng.next_range(0, 3);
             self.vel.y = -3.0;
             self.ai[0] = 1.0;
+            // F042 c1608 — `Projectile.cs:25659-25664`: six
+            // `Dust.NewDustDirect(Bottom, 1, 1, 269, Main.rand.Next(-10, 11),
+            // Main.rand.Next(-10, 11), 100, Color.White, 1.5f)` with
+            // `noLight = noGravity = true`. The two velocity arguments draw
+            // first (C# evaluates them before the call), then the `NewDust`
+            // internals roll in `DustPool::new_dust` (`Dust.cs:177-197` plus
+            // the type-269 tweak `Next(-10, 6)`, `Dust.cs:221-225`).
+            let bottom = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h);
             for _ in 0..6 {
-                let _ = rng.next_range(-10, 11); // `:25402` — dust vel.X
-                let _ = rng.next_range(-10, 11); // `:25402` — dust vel.Y
+                let vx = rng.next_range(-10, 11) as f32;
+                let vy = rng.next_range(-10, 11) as f32;
+                let idx = dust.new_dust_direct(
+                    &mut crate::proj_trail_dust::DustDraw(&mut *rng),
+                    dust_ctx,
+                    world,
+                    bottom,
+                    1,
+                    1,
+                    269,
+                    vx,
+                    vy,
+                    100,
+                    tr_core::particles::Color::WHITE,
+                    1.5,
+                );
+                let d = dust.slot_mut(idx);
+                d.no_light = true;
+                d.no_gravity = true;
             }
         }
         if self.ai[0] == 1.0 {
@@ -20548,16 +20811,21 @@ impl Projectile {
         }
         self.vel.x *= 0.98;
         // `HandleMovement`'s 522/620 arm (`:18796-18806`): the blocked
-        // axis reverses at full speed. The port's per-axis destination-box
-        // probe is the `TileCollision` stand-in (the `gem_bolt_move`
-        // convention); the free move integrates (`UpdatePosition`).
+        // axis reverses at full speed. F042 c1611 — the probe rides
+        // `GetCollisionParams` (`:19936-19940`: aiStyle 29 → `width-8 ×
+        // height-8`, i.e. 0×0 at the centre inset (4,4) for the 8×8 shard),
+        // the `gem_bolt_move` convention; the free move integrates
+        // (`UpdatePosition`).
         if !self.tile_collide {
             self.pos += self.vel;
             return;
         }
         let last = self.vel;
-        let hit_x = crate::player::collides_rect(world, self.pos.x + last.x, self.pos.y, self.w, self.h);
-        let hit_y = crate::player::collides_rect(world, self.pos.x, self.pos.y + last.y, self.w, self.h);
+        let (cw, ch, ox, oy) = self.collision_params();
+        let cx = self.pos.x + ox;
+        let cy = self.pos.y + oy;
+        let hit_x = crate::player::collides_rect(world, cx + last.x, cy, cw, ch);
+        let hit_y = crate::player::collides_rect(world, cx, cy + last.y, cw, ch);
         if hit_x {
             self.vel.x = -last.x;
         }
@@ -21222,24 +21490,29 @@ impl Projectile {
     }
 
     /// W4-g1 lane a — the CrystalPulse2 (522) shard's movement
-    /// (`HandleMovement`'s per-type arm `Projectile.cs:18796-18806`): the
+    /// (`HandleMovement`'s per-type arm `Projectile.cs:18813-18823`): the
     /// FULL ±1.0 reflection on each blocked axis (no 0.8 damp, no penetrate
     /// spend, no kill-on-bounce — the ai[1] > 40 counter in the AI arm is the
     /// only kill). The free move is `UpdatePosition` (`:19858`/`:20445`).
-    /// The port's per-axis probe is the `gem_bolt_move` model.
+    /// The port's per-axis probe is the `gem_bolt_move` model; F042 c1617 —
+    /// the probe rides `GetCollisionParams` (`:19936-19940`: aiStyle 29 →
+    /// `width-8 × height-8` = 0×0 at the centre inset (4,4)).
     fn crystal_pulse2_move(&mut self, world: &World) {
         if !self.tile_collide {
             self.pos += self.vel;
             return;
         }
         let last = self.vel;
-        let hit_x = crate::player::collides_rect(world, self.pos.x + last.x, self.pos.y, self.w, self.h);
-        let hit_y = crate::player::collides_rect(world, self.pos.x, self.pos.y + last.y, self.w, self.h);
+        let (cw, ch, ox, oy) = self.collision_params();
+        let cx = self.pos.x + ox;
+        let cy = self.pos.y + oy;
+        let hit_x = crate::player::collides_rect(world, cx + last.x, cy, cw, ch);
+        let hit_y = crate::player::collides_rect(world, cx, cy + last.y, cw, ch);
         if !(hit_x || hit_y) {
             self.pos += self.vel;
             return;
         }
-        // `:18798-18805` — the full reflection on the blocked axis.
+        // `:18815-18822` — the full reflection on the blocked axis.
         if hit_x {
             self.vel.x = -last.x;
         }
@@ -22892,6 +23165,10 @@ pub(crate) fn trail_cache_length(kind: u16) -> usize {
         931 | 1039 => 20,
         // `ProjectileID.cs:387` - the Forbidden sign's shot 1120 (`1120, 20`).
         1120 => 20,
+        // `ProjectileID.cs:387` — the Meowmere star's 25-deep rainbow trail
+        // (`502, 25`; F042 c1623/c1624 — the old default 10 clipped the
+        // Main.cs:33626-33646 oldPos loop and the 502 Kill dust ring).
+        MEOWMERE => 25,
         // `ProjectileID.cs:387` — the Rainbow Boulder's 25-deep death-fan ring
         // (1047, a07-bld-04-1) and the 1089 twin's row.
         RAINBOW_BOULDER | 1089 => 25,
@@ -22942,6 +23219,11 @@ pub(crate) fn trailing_mode(kind: u16) -> i32 {
         // `ProjectileID.cs:521` — `1047, 0, 1055, 0`: the Rainbow Boulder and
         // the Ghoulder roll trails (positions only).
         RAINBOW_BOULDER | GHOULDER => 0,
+        // `ProjectileID.cs:385` — `502, 0, 503, 0`: the Meowmere star (the
+        // Main.cs:33626-33646 rainbow trail draws its oldPos ring) and the
+        // Star Wrath's star (aiStyle-5 trail ring), positions only.
+        // F042 c1623/c1624.
+        MEOWMERE | STAR_WRATH => 0,
         // `:17099`'s mode 1 вЂ” the Vortex Ritual's bolt.
         VORTEX_RITUAL_BOLT => 1,
         // `ProjectileID.cs:521` — the `466, 1` entry (the Cultist's
@@ -26430,22 +26712,26 @@ impl ProjectilePool {
                 let (ncx, ncy) = n.center();
                 let (nw, nh) = n.size();
                 let (nx, ny) = (n.x, n.y);
-                let rect =
-                    tr_core::whip::Rect::new(nx as i32, ny as i32, nw as i32, nh as i32);
+                // F042 c1632 — `Mount.cs:5286`: `nPC.Distance(minecartMechPoint)`
+                // is `Entity.Distance` = `Vector2.Distance(Center, Other)`
+                // (`Entity.cs:195-198`), NOT the rect distance.
                 let eligible = n.hp > 0
                     && chaseable(n)
                     && !n.dont_take_damage
                     && n.immune[local_owner as usize] <= 0
-                    && rect.distance(anchor.x, anchor.y) < 300.0
+                    && Vec2::new(ncx, ncy).distance(anchor) < 300.0
                     && can_hit_line(world, nx, ny, nw, nh, anchor.x, anchor.y, 0.0, 0.0);
                 (nx, ny, nw, nh, ncx, ncy, eligible)
             };
             if !eligible {
                 continue;
             }
-            // `Entity.AngleFrom(point)` = `(point - Center).ToRotation()`; the
-            // `Utils.WrapAngle` difference must stay inside PI/4.
-            let angle_from = (anchor.y - ncy).atan2(anchor.x - ncx);
+            // F042 c1632 — `Entity.AngleFrom(Source)` (`Entity.cs:190-193`) is
+            // `Atan2(Center.Y - Source.Y, Center.X - Source.X)`: the direction
+            // FROM the anchor TO the NPC centre. The old expression was the
+            // negated vector (anchor − centre), which rejected every NPC the
+            // cart faces. The `Utils.WrapAngle` difference must stay inside PI/4.
+            let angle_from = (ncy - anchor.y).atan2(ncx - anchor.x);
             if wrap_angle(wrap_angle(angle_from) - wrap_angle(base)).abs()
                 >= std::f32::consts::FRAC_PI_4
             {
@@ -27610,115 +27896,130 @@ impl ProjectilePool {
         calc_damage: i32,
         rng: &mut dyn tr_core::loot::DropRng,
     ) {
-        let (tag_type, proj_kind) = {
+        let proj_kind = self.slots[slot].kind;
+        let (minion, sentry, owner, is_summon_shot, trap) = {
             let p = &self.slots[slot];
-            (p.tag_effect_type, p.kind)
+            (p.minion, p.sentry, p.owner, p.is_summon_shot, p.trap)
         };
-        if tag_type == 0 {
+        // F042 c1638 — `TagEffectStack.OnHit` (`TagEffectStack.cs:115-121`)
+        // iterates EVERY active effect of the owner; each
+        // `TagEffectState.OnHit` (`TagEffectState.cs:109-119`) runs only when
+        // `IsNPCTagged(npc)` AND `WhipTagEffect.CanRunHitEffects`
+        // (`GameContent/Items/WhipTagEffect.cs:72-83`): the projectile must be
+        // owned (`owner != 255`; `OwnedBySomeone` also excludes `trap`) and be
+        // a minion / MinionShot / sentry / SentryShot shot. A whip's own hit
+        // therefore runs NONE of the OnHit bodies (its tag application is the
+        // separate pre-strike `TryApplyTagToNPC`, `Projectile.cs:13562-13564`),
+        // while minion/sentry shots (whose `tag_effect_type` is 0) run every
+        // active tag.
+        if owner == 255
+            || trap
+            || !(is_summon_shot || can_run_whip_hit_effects(minion, sentry, proj_kind))
+        {
             return;
         }
-        // NOTE (S1-P-i24, a06-p029-2): the C# `TagEffectState.OnHit`
-        // (`TagEffectState.cs:109-119`) gates on `IsNPCTagged &&
-        // CanRunHitEffects`, and `TagEffectStack.OnHit` (`:115-121`) iterates
-        // EVERY active effect on the owner, not the hitting projectile's own
-        // tag: a whip's swing spawns nothing, a minion shot runs all of them.
-        // The port keys the effect off `self.slots[slot].tag_effect_type`
-        // (set on whips only), so this arm is the whips' own-hit path by
-        // construction; the faithful iteration is a separate refactor (the
-        // summon-shot-carrying-tag case has no tag_type to select here).
-        // W4-d17 FOLLOW-UP вЂ” the proc-window read BEFORE the consume (the
-        // C# `OnHit` runs `OnTaggedHit` then `OnProcHit` then the clear,
-        // `TagEffectState.cs:113-117`); the spawn bodies below fire on the
-        // armed window, the consume clears it after.
-        let proc_armed = player
-            .as_deref()
-            .is_some_and(|p| p.tag_effects.can_proc(tag_type, npc_idx as usize));
-        if let Some(p) = player.as_deref_mut() {
-            p.tag_effects.on_hit(npc_idx as usize, tag_type, proj_kind);
-            if tr_core::whip::tag_effect(tag_type)
-                .is_some_and(|e| tr_core::whip::constellation_enables_proc_on_tag(e))
-            {
-                // `WhipTagEffect_Constellation.OnTaggedHit` вЂ” the proc arms
-                // on the very hit that tagged it.
-                p.tag_effects.try_enable_proc(tag_type, npc_idx as usize);
+        let tagged: Vec<(u16, bool)> = match player.as_deref() {
+            Some(p) => p
+                .tag_effects
+                .active_types()
+                .into_iter()
+                .filter(|t| p.tag_effects.is_npc_tagged(*t, npc_idx as usize))
+                .map(|t| (t, p.tag_effects.can_proc(t, npc_idx as usize)))
+                .collect(),
+            None => return,
+        };
+        for (tag_type, proc_armed) in tagged {
+            // W4-d17 FOLLOW-UP — the proc-window read BEFORE the consume (the
+            // C# `OnHit` runs `OnTaggedHit` then `OnProcHit` then the clear,
+            // `TagEffectState.cs:113-117`); the spawn bodies below fire on the
+            // armed window, the consume clears it after.
+            if let Some(p) = player.as_deref_mut() {
+                p.tag_effects.on_hit(npc_idx as usize, tag_type, proj_kind);
+                if tr_core::whip::tag_effect(tag_type)
+                    .is_some_and(|e| tr_core::whip::constellation_enables_proc_on_tag(e))
+                {
+                    // `WhipTagEffect_Constellation.OnTaggedHit` — the proc arms
+                    // on the very hit that tagged it.
+                    p.tag_effects.try_enable_proc(tag_type, npc_idx as usize);
+                }
             }
-        }
-        // W4-d17 FOLLOW-UP вЂ” the `OnTaggedHit` / `OnProcHit` spawn bodies
-        // (`TagEffectState.cs:113-117`). The DarkHarvest's black lightning
-        // fires on EVERY tagged hit (`OnTaggedHit`); the Starcrash meteor +
-        // the FlowerWhip petal fan fire on the armed proc window
-        // (`OnProcHit`), which the consume above already cleared for the
-        // consuming classes вЂ” the `proc_armed` snapshot keeps the C# order.
-        if let Some(effect) = tr_core::whip::tag_effect(tag_type) {
-            match effect.class {
-                tr_core::whip::TagEffectClass::DarkHarvest => {
-                    // `WhipTagEffect_DarkHarvest.cs:16-21`: the 916 at the
-                    // victim centre, damage `(int)(TagDamage В·
-                    // SummonTagDamageMultiplier[proj.type])`, zero velocity /
-                    // knockback, `localNPCImmunity[victim] = -1`. The 916 row
-                    // is d18's вЂ” the spawn no-ops until it merges.
-                    let dmg = (effect.tag_damage as f32
-                        * tr_core::whip::summon_tag_damage_multiplier(proj_kind))
-                        as i32;
-                    let (fw, fh) = crate::projectile::proj_data(SCYTHE_WHIP_PROJ)
-                        .map_or((0.0, 0.0), |d| (d.w, d.h));
-                    let spawned = self.spawn_with_data_ai_owned(
-                        SCYTHE_WHIP_PROJ,
-                        self.slots[slot].owner,
-                        npc_center.x - fw * 0.5,
-                        npc_center.y - fh * 0.5,
-                        0.0,
-                        0.0,
-                        dmg,
-                        0.0,
-                        0.0,
-                        0.0,
-                    );
-                    if let Some(s) = spawned {
-                        self.local_immunity[s * 256 + npc_idx as usize] = -1;
+            // W4-d17 FOLLOW-UP — the `OnTaggedHit` / `OnProcHit` spawn bodies
+            // (`TagEffectState.cs:113-117`). The DarkHarvest's black lightning
+            // fires on EVERY tagged hit (`OnTaggedHit`); the Starcrash meteor +
+            // the FlowerWhip petal fan fire on the armed proc window
+            // (`OnProcHit`), which the consume above already cleared for the
+            // consuming classes — the `proc_armed` snapshot keeps the C# order.
+            if let Some(effect) = tr_core::whip::tag_effect(tag_type) {
+                match effect.class {
+                    tr_core::whip::TagEffectClass::DarkHarvest => {
+                        // `WhipTagEffect_DarkHarvest.cs:16-21`: the 916 at the
+                        // victim centre, damage `(int)(TagDamage В·
+                        // SummonTagDamageMultiplier[proj.type])`, zero velocity /
+                        // knockback, `localNPCImmunity[victim] = -1`. The 916 row
+                        // is d18's вЂ” the spawn no-ops until it merges.
+                        let dmg = (effect.tag_damage as f32
+                            * tr_core::whip::summon_tag_damage_multiplier(proj_kind))
+                            as i32;
+                        let (fw, fh) = crate::projectile::proj_data(SCYTHE_WHIP_PROJ)
+                            .map_or((0.0, 0.0), |d| (d.w, d.h));
+                        let spawned = self.spawn_with_data_ai_owned(
+                            SCYTHE_WHIP_PROJ,
+                            self.slots[slot].owner,
+                            npc_center.x - fw * 0.5,
+                            npc_center.y - fh * 0.5,
+                            0.0,
+                            0.0,
+                            dmg,
+                            0.0,
+                            0.0,
+                            0.0,
+                        );
+                        if let Some(s) = spawned {
+                            self.local_immunity[s * 256 + npc_idx as usize] = -1;
+                        }
                     }
-                }
-                tr_core::whip::TagEffectClass::Starcrash if proc_armed => {
-                    self.starcrash_meteor_spawn(slot, npc_idx, npc_center, npc_top_y, calc_damage, rng);
-                }
-                tr_core::whip::TagEffectClass::ViolentDisplayOfFlower if proc_armed => {
-                    self.flower_whip_petal_fan(slot, npc_idx, npc_center, npc_size, calc_damage, rng);
-                }
-                tr_core::whip::TagEffectClass::Firecracker if proc_armed => {
-                    // W4-d17 FOLLOW-UP вЂ” `WhipTagEffect_Firecracker.cs:20-24`:
-                    // the 918 explosion at the victim centre, damage
-                    // `(int)(calcDamage В· 2.75)`, zero velocity / knockback,
-                    // `localNPCImmunity[victim] = -1`. The 918 row is d18's вЂ”
-                    // the spawn no-ops until it merges.
-                    let dmg = (calc_damage as f32
-                        * tr_core::whip::PROC_FIRECRACKER_MULTIPLIER)
-                        as i32;
-                    let (fw, fh) = crate::projectile::proj_data(FIRE_WHIP_PROJ)
-                        .map_or((0.0, 0.0), |d| (d.w, d.h));
-                    let spawned = self.spawn_with_data_ai_owned(
-                        FIRE_WHIP_PROJ,
-                        self.slots[slot].owner,
-                        npc_center.x - fw * 0.5,
-                        npc_center.y - fh * 0.5,
-                        0.0,
-                        0.0,
-                        dmg,
-                        0.0,
-                        0.0,
-                        0.0,
-                    );
-                    if let Some(s) = spawned {
-                        self.local_immunity[s * 256 + npc_idx as usize] = -1;
+                    tr_core::whip::TagEffectClass::Starcrash if proc_armed => {
+                        self.starcrash_meteor_spawn(slot, npc_idx, npc_center, npc_top_y, calc_damage, rng);
                     }
+                    tr_core::whip::TagEffectClass::ViolentDisplayOfFlower if proc_armed => {
+                        self.flower_whip_petal_fan(slot, npc_idx, npc_center, npc_size, calc_damage, rng);
+                    }
+                    tr_core::whip::TagEffectClass::Firecracker if proc_armed => {
+                        // W4-d17 FOLLOW-UP вЂ” `WhipTagEffect_Firecracker.cs:20-24`:
+                        // the 918 explosion at the victim centre, damage
+                        // `(int)(calcDamage В· 2.75)`, zero velocity / knockback,
+                        // `localNPCImmunity[victim] = -1`. The 918 row is d18's вЂ”
+                        // the spawn no-ops until it merges.
+                        let dmg = (calc_damage as f32
+                            * tr_core::whip::PROC_FIRECRACKER_MULTIPLIER)
+                            as i32;
+                        let (fw, fh) = crate::projectile::proj_data(FIRE_WHIP_PROJ)
+                            .map_or((0.0, 0.0), |d| (d.w, d.h));
+                        let spawned = self.spawn_with_data_ai_owned(
+                            FIRE_WHIP_PROJ,
+                            self.slots[slot].owner,
+                            npc_center.x - fw * 0.5,
+                            npc_center.y - fh * 0.5,
+                            0.0,
+                            0.0,
+                            dmg,
+                            0.0,
+                            0.0,
+                            0.0,
+                        );
+                        if let Some(s) = spawned {
+                            self.local_immunity[s * 256 + npc_idx as usize] = -1;
+                        }
+                    }
+                    tr_core::whip::TagEffectClass::Possession if proc_armed => {
+                        // `WhipTagEffect_Possession.OnProcHit` (`:6-12`, a06-p030-1):
+                        // the first 1045 rung, damage 20, aiCounter 0.
+                        self.spawn_moonlord_whip_proc(
+                            slot, npc_center, npc_size, npc_vel, 20, 0, rng,
+                        );
+                    }
+                    _ => {}
                 }
-                tr_core::whip::TagEffectClass::Possession if proc_armed => {
-                    // `WhipTagEffect_Possession.OnProcHit` (`:6-12`, a06-p030-1):
-                    // the first 1045 rung, damage 20, aiCounter 0.
-                    self.spawn_moonlord_whip_proc(
-                        slot, npc_center, npc_size, npc_vel, 20, 0, rng,
-                    );
-                }
-                _ => {}
             }
         }
     }
@@ -41404,6 +41705,18 @@ fn colliding_special_arm(
                                 );
                                 self.slots[i].ai001_slime_shot(rng);
                             }
+                            // F042 c1613 — the Stynger bolt 246's own AI_001
+                            // arm (`Projectile.cs:58093-58105`): the alpha
+                            // fade-in and the 60-tick gravity pin, instead of
+                            // the generic arrow flight (which never touched
+                            // alpha and used the 15-tick gravity ladder).
+                            STYNGER => self.slots[i].ai_stynger(world),
+                            // F042 c1606 — the Bone Shard 1124's own AI_001
+                            // arm (`Projectile.cs:54956-54960` frame roll,
+                            // `:58533-58544` 15-tick gravity pin,
+                            // `:58547-58550` spin tail), instead of the
+                            // generic arrow flight.
+                            BONE_SHARD => self.slots[i].ai_bone_shard(world, rng),
                             _ => self.slots[i].ai_arrow(
                                 world,
                                 &npcs[..],
@@ -43463,6 +43776,12 @@ fn colliding_special_arm(
                                 self.slots[i].ai_crystal_pulse(world);
                             } else if self.slots[i].kind == CRYSTAL_PULSE_2 {
                                 self.slots[i].ai_crystal_pulse_2(world);
+                            } else if self.slots[i].kind == NEBULA_ARCANUM_EXPLOSION_SHOT_SHARD {
+                                // F042 c1611 — `Projectile.cs:38300-38332`: the
+                                // 620 Nebula Arcanum shard has its own AI_029
+                                // arm (`ai_nebula_shard`) ahead of the gem-staff
+                                // fallback; it used to fall into ai_gem_staff.
+                                self.slots[i].ai_nebula_shard(world);
                             } else {
                                 self.slots[i].ai_gem_staff(world, npcs, owner, player.as_deref(), rng)
                             }
@@ -62141,13 +62460,20 @@ mod whip_tests {
         );
     }
 
+    /// F042 c1638 — C# 1.4.6.2: `TagEffectStack.OnHit` runs only for summon
+    /// shots (`WhipTagEffect.CanRunHitEffects`, `WhipTagEffect.cs:72-83`).
+    /// The Constellation whip's own hit therefore never arms the proc window
+    /// (`WhipTagEffect_Constellation.OnTaggedHit` runs on a minion shot's hit,
+    /// `WhipTagEffect_Constellation.cs:5-8` + `TagEffectState.cs:109-119`);
+    /// once armed, the whip's `case 1034` arm (`Projectile.cs:13929-13935`)
+    /// spawns the star fan and `RemoveAllProcs` clears the window.
     #[test]
     fn the_constellation_first_hit_arms_and_clears_the_proc_window() {
         let mut w = ground();
         let center = (300.0, 200.0);
         let mut player = crate::player::Player::spawn(&w);
         let mut npcs = [Npc::spawn_zombie(&w, 20).unwrap()];
-        // Two swings must land on the same NPC вЂ” park it above its death.
+        // Two swings must land on the same NPC — park it above its death.
         npcs[0].hp = 4000;
         npcs[0].x = center.0 + 20.0;
         npcs[0].y = center.1 - 12.0;
@@ -62172,20 +62498,36 @@ mod whip_tests {
             ticks += 1;
             assert!(ticks < 60, "the whip must hit");
         }
-        // `WhipTagEffect_Constellation.OnTaggedHit` arms the window on the
-        // tagging hit, and the same swing's `case 1034` arm consumes it
-        // (`Projectile.cs:13929-13935`: `RemoveAllProcs`), so the observable
-        // after the tagging hit is the CLEARED window. A whip's own hit never
-        // runs the `TagEffectStack.OnHit` bodies at all in the C#
-        // (`WhipTagEffect.CanRunHitEffects`, `WhipTagEffect.cs:74-85`), so
-        // nothing else re-arms it inside the swing.
+        // `WhipTagEffect.CanRunHitEffects`: the whip hit ran NO OnHit body,
+        // so `OnTaggedHit` did not arm the window and 1034 spawned nothing.
         assert!(
             !player.tag_effects.can_proc(5479, 0),
-            "the 1034 arm consumes the window it just armed"
+            "a whip hit never runs the Constellation OnTaggedHit arm"
         );
-        // The second swing: every hit re-arms the window in `tag_on_hit` and
-        // the 1034 arm consumes it again, latching `localAI[0]` — the latch is
-        // the observable.
+        assert_eq!(pool.slots[0].local_ai[0], 0.0, "no fan on the tagging whip hit");
+        // A MinionShot hit on the tagged NPC runs `OnTaggedHit`
+        // (`WhipTagEffect_Constellation.cs:5-8`) → arms the window; its
+        // OnProcHit does not consume (projectile.type != 1034).
+        let mut marms = ProjectilePool::new();
+        let mslot = marms
+            .spawn_with_data_ai_owned(
+                STARDUST_CELL_MINION_SHOT, 0, 100.0, 100.0, 4.0, 0.0, 20, 2.0, 0.0, 0.0,
+            )
+            .expect("the 614 row");
+        marms.tag_on_hit(
+            mslot,
+            0,
+            Some(&mut player),
+            Vec2::new(npcs[0].x + 12.0, npcs[0].y + 9.0),
+            npcs[0].y,
+            Vec2::new(24.0, 18.0),
+            Vec2::ZERO,
+            20,
+            &mut rng,
+        );
+        assert!(player.tag_effects.can_proc(5479, 0), "the minion hit armed the window");
+        // The next whip swing: `case 1034` sees CanProcOnNPC, spawns the fan
+        // and clears the proc window (`Projectile.cs:13929-13935`).
         let mut pool2 = whip_at(center, CONSTELLATION_WHIP, 130);
         pool2.slots[0].tag_effect_type = 5479;
         let mut ticks2 = 0;
@@ -62206,6 +62548,10 @@ mod whip_tests {
             assert!(ticks2 < 60, "the second whip must hit");
         }
         assert_eq!(pool2.slots[0].local_ai[0], 1.0, "the latch");
+        assert!(
+            !player.tag_effects.can_proc(5479, 0),
+            "the 1034 arm consumes the window it just used"
+        );
     }
 
     #[test]
@@ -67227,6 +67573,7 @@ mod magic_ai_tests {
             24.0 * TILE_PX,
             SlimeVariant::Blue,
         )];
+        let x0 = pool.slots()[slot].pos.x;
         tick_npcs(&mut w, &mut pool, &mut npcs);
         let flame = &pool.slots()[slot];
         assert_eq!(flame.ai[0], 0.0, "the retarget stores the NPC index");
@@ -67236,6 +67583,14 @@ mod magic_ai_tests {
             flame.time_left
         );
         assert!(flame.vel.x > 0.0, "the tracking blend pulls toward the target");
+        // F042 c1587 — the live-target `return` leaves `AI()` only; the C#
+        // `Update` still runs HandleMovement → UpdatePosition (`:20466`), so
+        // the flame integrates its velocity on the live-target tick too.
+        assert!(
+            flame.pos.x > x0 + 1.0,
+            "the live-target flame moves (x {x0} -> {})",
+            flame.pos.x
+        );
         // The no-target deaths.
         let mut pool = ProjectilePool::new();
         let slot = pool
@@ -68804,6 +69159,31 @@ mod magic_ai_tests {
     }
 
     #[test]
+    fn f042_the_meowmere_star_records_its_25_deep_position_ring() {
+        // F042 c1623/c1624 — `ProjectileID.cs:385` (`502, 0`) + `:387`
+        // (`502, 25`): the 502's oldPos ring is 25 deep and shifts every tick
+        // (mode 0: positions only), so the Main.cs:33626-33646 rainbow trail
+        // has history to draw (and the 502 Kill dust ring `:75097` reads it).
+        assert_eq!(trailing_mode(MEOWMERE), 0);
+        assert_eq!(trail_cache_length(MEOWMERE), 25);
+        let mut p = Projectile {
+            active: true,
+            kind: MEOWMERE,
+            pos: Vec2::new(100.0, 100.0),
+            ..Default::default()
+        };
+        p.reset_trailing_rings();
+        assert_eq!(p.trail_len, 25, "SetDefaults resizes oldPos to TrailCacheLength");
+        for i in 0..5 {
+            p.pos = Vec2::new(100.0 + (i + 1) as f32 * 4.0, 100.0);
+            p.shift_trailing_history();
+        }
+        assert_eq!(p.old_pos[0], Vec2::new(120.0, 100.0), "newest position first");
+        assert_eq!(p.old_pos[4], Vec2::new(104.0, 100.0), "five entries, oldest last");
+        assert_eq!(p.old_pos[5], Vec2::ZERO, "only five entries recorded");
+    }
+
+    #[test]
     fn test_dw_7_1_the_gem_bolt_strip_is_one_quad_per_history_segment() {
         // The strip's shape (`Main.DrawTrail`, `Main.cs:27894-27902`): one
         // segment per pair of filled ring entries, anchored at the older end's
@@ -68884,6 +69264,9 @@ mod magic_ai_tests {
         for kind in [CRYSTAL_STORM, TYPHOON, NEBULA_ARCANUM, SKY_FRACTURE] {
             assert_eq!(trailing_mode(kind), 0, "kind {kind} records the positions only");
         }
+        // F042 c1623/c1624 — `ProjectileID.cs:385`: `502, 0, 503, 0`.
+        assert_eq!(trailing_mode(MEOWMERE), 0, "ProjectileID.cs:385: 502, 0");
+        assert_eq!(trailing_mode(STAR_WRATH), 0, "ProjectileID.cs:385: 503, 0");
         // `ProjectileID.cs:385` - the Forbidden sign's shot 1120 is in the
         // C# set (`1120, 2`); every kind the set omits reads the -1 default.
         assert_eq!(trailing_mode(1120), 2, "the sign shot's mode-2 triple");
@@ -75683,6 +76066,9 @@ mod s1_d_4b_5_tests {
             "the scale follows the opacity ({})",
             p.scale
         );
+        // F042 c1603 — `UpdatePosition` skips type 961 (`Projectile.cs:20456`)
+        // and AI_157 never writes position, so the spike stays at spawn.
+        assert_eq!(p.pos, Vec2::new(100.0, 100.0), "the 961 is stationary");
         // The fade-out opens at the 10th tick and the kill lands on the 21st.
         let mut ticks = 1;
         while p.active && ticks < 60 {
@@ -75691,6 +76077,7 @@ mod s1_d_4b_5_tests {
         }
         assert!(!p.active, "the spike dies");
         assert_eq!(ticks, 21, "the 21st tick is the kill ({ticks})");
+        assert_eq!(p.pos, Vec2::new(100.0, 100.0), "still stationary through the kill");
     }
 
     /// S1-D-4b-5 вЂ” `Projectile.RandomizeInsanityShadowFor`
@@ -82631,6 +83018,16 @@ mod w4_d17_followup_whip_proc_tests {
         slot
     }
 
+    /// F042 c1638 — the C# carrier of a tag OnHit body is an owned summon
+    /// shot (`WhipTagEffect.CanRunHitEffects`, `WhipTagEffect.cs:72-83`):
+    /// a MinionShot row (614) with `tag_effect_type == 0`.
+    fn minion_shot(pool: &mut ProjectilePool, damage: i32) -> usize {
+        pool.spawn_with_data_ai_owned(
+            STARDUST_CELL_MINION_SHOT, 0, 100.0, 100.0, 4.0, 0.0, damage, 2.0, 0.0, 0.0,
+        )
+        .expect("the 614 minion-shot row")
+    }
+
     /// The unclaimed rows land verbatim (`Projectile.cs:9767-9792`):
     /// the 1036 spark 18x10 aiStyle 67 pen тИТ1 netImportant local(20)
     /// manualFallThrough; the 1037 meteor 24x24 aiStyle 5 local(тИТ1)
@@ -82662,7 +83059,7 @@ mod w4_d17_followup_whip_proc_tests {
     fn w4_d17_the_starcrash_proc_spends_three_draws_and_spawns_the_meteor() {
         let w = world();
         let mut pool = ProjectilePool::new();
-        let slot = whip(&mut pool, METEOR_WHIP, 5476, 20);
+        let slot = minion_shot(&mut pool, 20);
         let mut p = crate::player::Player::spawn(&w);
         p.tag_effects.try_apply_tag_to_npc(5476, 0, crate::npc::NpcKind::Zombie);
         p.tag_effects.try_enable_proc(5476, 0);
@@ -82697,7 +83094,7 @@ mod w4_d17_followup_whip_proc_tests {
     fn w4_d17_the_firecracker_proc_consumes_and_draws_nothing() {
         let w = world();
         let mut pool = ProjectilePool::new();
-        let slot = whip(&mut pool, FIRE_WHIP, 4912, 20);
+        let slot = minion_shot(&mut pool, 20);
         let mut p = crate::player::Player::spawn(&w);
         p.tag_effects.try_apply_tag_to_npc(4912, 0, crate::npc::NpcKind::Zombie);
         p.tag_effects.try_enable_proc(4912, 0);
@@ -82721,7 +83118,7 @@ mod w4_d17_followup_whip_proc_tests {
     fn w4_d17_the_dark_harvest_tagged_hit_never_consumes_the_window() {
         let w = world();
         let mut pool = ProjectilePool::new();
-        let slot = whip(&mut pool, SCYTHE_WHIP, 4680, 20);
+        let slot = minion_shot(&mut pool, 20);
         let mut p = crate::player::Player::spawn(&w);
         p.tag_effects.try_apply_tag_to_npc(4680, 0, crate::npc::NpcKind::Zombie);
         p.tag_effects.try_enable_proc(4680, 0);
@@ -82742,7 +83139,7 @@ mod w4_d17_followup_whip_proc_tests {
     fn w4_d17_the_flower_fan_spends_two_plus_three_per_petal() {
         let w = world();
         let mut pool = ProjectilePool::new();
-        let slot = whip(&mut pool, FLOWER_WHIP, 5477, 20);
+        let slot = minion_shot(&mut pool, 20);
         let mut p = crate::player::Player::spawn(&w);
         p.tag_effects.try_apply_tag_to_npc(5477, 0, crate::npc::NpcKind::Zombie);
         p.tag_effects.try_enable_proc(5477, 0);
@@ -82834,6 +83231,57 @@ mod w4_d17_followup_whip_proc_tests {
         assert!(
             pool.slots().iter().filter(|s| s.active && s.kind == CONSTELLATION_STAR).count() == 6,
             "the 1039 row is d18's тАФ the fan no-ops"
+        );
+    }
+
+    /// F042 c1638 — `WhipTagEffect.CanRunHitEffects`
+    /// (`GameContent/Items/WhipTagEffect.cs:72-83`): a whip's own hit is NOT a
+    /// summon shot, so `TagEffectStack.OnHit` never runs its OnHit/OnProcHit
+    /// bodies (the tag application is the separate `TryApplyTagToNPC`).
+    #[test]
+    fn w4_d17_the_whip_hit_runs_no_tag_on_hit_body() {
+        let w = world();
+        let mut pool = ProjectilePool::new();
+        let slot = whip(&mut pool, METEOR_WHIP, 5476, 20);
+        let mut p = crate::player::Player::spawn(&w);
+        p.tag_effects.try_apply_tag_to_npc(5476, 0, crate::npc::NpcKind::Zombie);
+        p.tag_effects.try_enable_proc(5476, 0);
+        let mut rng = CensusRng { draws: Vec::new() };
+        pool.tag_on_hit(
+            slot, 0, Some(&mut p), Vec2::new(400.0, 300.0), 288.0,
+            Vec2::new(24.0, 40.0), Vec2::ZERO, 20, &mut rng,
+        );
+        assert!(p.tag_effects.can_proc(5476, 0), "the whip hit leaves the proc window");
+        assert!(rng.draws.is_empty(), "no Starcrash draws on a whip hit");
+        assert!(
+            !pool.slots().iter().any(|s| s.active && s.kind == METEOR_WHIP_METEOR),
+            "no 1037 meteor from a whip hit"
+        );
+    }
+
+    /// F042 c1638 — a minion/sentry shot (here MinionShot 614, whose own
+    /// `tag_effect_type` is 0) runs every active tag body the owner holds:
+    /// `TagEffectStack.OnHit` (`TagEffectStack.cs:115-121`) + the
+    /// `CanRunHitEffects` gate (`WhipTagEffect.cs:72-83`).
+    #[test]
+    fn w4_d17_a_minion_shot_runs_the_owners_active_tag_body() {
+        let w = world();
+        let mut pool = ProjectilePool::new();
+        let slot = minion_shot(&mut pool, 20);
+        assert_eq!(pool.slots()[slot].tag_effect_type, 0, "summon shots carry no tag type");
+        let mut p = crate::player::Player::spawn(&w);
+        p.tag_effects.try_apply_tag_to_npc(5476, 0, crate::npc::NpcKind::Zombie);
+        p.tag_effects.try_enable_proc(5476, 0);
+        let mut rng = CensusRng { draws: Vec::new() };
+        pool.tag_on_hit(
+            slot, 0, Some(&mut p), Vec2::new(400.0, 300.0), 288.0,
+            Vec2::new(24.0, 40.0), Vec2::ZERO, 20, &mut rng,
+        );
+        assert!(!p.tag_effects.can_proc(5476, 0), "Starcrash consumes the window");
+        assert_eq!(rng.draws.len(), 3, "the Starcrash draw census");
+        assert!(
+            pool.slots().iter().any(|s| s.active && s.kind == METEOR_WHIP_METEOR),
+            "the 1037 meteor spawns for the minion shot"
         );
     }
 }
@@ -84321,20 +84769,35 @@ mod w4_g5_caster_bolt_tests_extra {
         assert_eq!(rng, mirror, "the Next(6) re-frame + the Next(15) gate");
     }
 
-    /// `Projectile.cs:25395-25406` — the 1092's init: the frame =
-    /// Next(6)*9 + Next(3), vel.Y = -3, ai[0] = 1, the 6-dust burst
-    /// (12 Next(-10,11) draws); the trailing Next(15) gate runs too.
+    /// `Projectile.cs:25651-25665` — the 1092's init: the frame =
+    /// Next(6)*9 + Next(3), vel.Y = -3, ai[0] = 1, and the 6×
+    /// `Dust.NewDustDirect(Bottom, 1, 1, 269, Next(-10,11), Next(-10,11),
+    /// 100, White, 1.5f)` burst with noLight/noGravity. F042 c1608: each
+    /// iteration spends 2 argument draws + the 7 NewDust internals (6 default
+    /// + the type-269 Next(-10,6) tweak, `Dust.cs:177-197`/`:221-225`) =
+    /// 2 + 12 + 42 + 1 trailing = 57 draws, and 6 dust-269 slots spawn.
     #[test]
-    fn w4_g5_the_librarian_book_init_draws_15() {
+    fn w4_g5_the_librarian_book_init_draws_57_and_six_dusts() {
         let w = air();
         let mut p = Projectile {
             active: true,
             kind: LIBRARIAN_BOOK,
             owner: 0,
             pos: Vec2::new(64.0, 64.0),
+            w: 16.0,
+            h: 16.0,
             ai: [0.0, 45.0, 0.0, 0.0],
             tile_collide: false,
             ..Default::default()
+        };
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
         };
         let mut rng = UnifiedRandom::new(7);
         let mut mirror = UnifiedRandom::new(7);
@@ -84343,15 +84806,48 @@ mod w4_g5_caster_bolt_tests_extra {
         for _ in 0..6 {
             let _ = mirror.next_range(-10, 11);
             let _ = mirror.next_range(-10, 11);
+            let _ = mirror.next_range(0, 1); // pos.X (width<5 → 5)
+            let _ = mirror.next_range(0, 1); // pos.Y
+            let _ = mirror.next_range(-20, 21); // vel.X
+            let _ = mirror.next_range(-20, 21); // vel.Y
+            let _ = mirror.next_range(0, 3); // frame.Y
+            let _ = mirror.next_range(-20, 21); // scale
+            let _ = mirror.next_range(-10, 6); // the type-269 tweak
         }
-        let _ = mirror.next_range(0, 15); // the trailing dust gate
-        p.ai_librarian_book(&w, None, &mut rng);
+        // The trailing Next(15) gate (`:25708-25716`): on a zero the
+        // `Dust.NewDustDirect(Left, w, 4, 269, 0, 0, 0, White, 1.2f)` spends
+        // 7 more internals (pos X `Next(12)`, pos Y `Next(1)`, the two
+        // velocity/frame/scale rolls and the type-269 tweak).
+        let gate = mirror.next_range(0, 15);
+        if gate == 0 {
+            let _ = mirror.next_range(0, 12);
+            let _ = mirror.next_range(0, 1);
+            let _ = mirror.next_range(-20, 21);
+            let _ = mirror.next_range(-20, 21);
+            let _ = mirror.next_range(0, 3);
+            let _ = mirror.next_range(-20, 21);
+            let _ = mirror.next_range(-10, 6);
+        }
+        p.ai_librarian_book_wired(&w, None, &mut rng, &mut dust, &ctx);
         assert_eq!(p.frame, f0 * 9 + f1, "the init frame");
         // `:25398` sets -3, then the same tick's `ai[0] == 1` block applies
         // the ×0.95 damp (`:25409`): -2.85.
         assert_eq!(p.vel.y, -2.85, "the init lift after the same-tick ×0.95");
         assert_eq!(p.ai[0], 1.0, "the hover state");
-        assert_eq!(rng, mirror, "2 frame + 12 dust + 1 trailing = 15 draws");
+        assert_eq!(rng, mirror, "2 frame + 6×(2 arg + 7 internals) + trailing");
+        let spawned: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        let want_dust = if gate == 0 { 7 } else { 6 };
+        assert_eq!(spawned.len(), want_dust, "the 6-dust burst (+ trailing)");
+        for d in spawned {
+            assert_eq!(d.dust_type, 269, "the burst's dust type");
+            assert_eq!(d.alpha, if d.no_gravity { 100 } else { 0 }, "`:25661` alpha 100");
+            assert!(d.no_light, "`:25662` noLight");
+        }
+        assert_eq!(
+            dust.slots().iter().filter(|d| d.active && d.no_gravity).count(),
+            6,
+            "the init burst's 6 noGravity dusts (`:25663`)"
+        );
     }
 
     /// `Projectile.cs:10186-10194` — the 1092 book row: 16x16, aiStyle
@@ -85263,6 +85759,35 @@ mod w4_g1a_kill_hook_tests_extra {
         assert_eq!(pool.slots()[slot].ai[1], 40.0);
         step(&mut pool, &mut w, None);
         assert!(!pool.slots()[slot].active, "ai[1] 41 kills");
+        // F042 c1617 — the kill goes through `Kill()` (`:70644-70648`), which
+        // latches the pre-zeroing timeLeft (3600 − 1) for the death hook
+        // (`:73271-73290`); the old manual deactivate skipped the latch.
+        assert_eq!(pool.slots()[slot].kill_time_left, 3599, "the Kill() timeLeft latch");
+    }
+
+    /// F042 c1617 — the 522 keeps `tileCollide = true` and `HandleMovement`'s
+    /// 522/620 arm (`Projectile.cs:18813-18823`) reflects a blocked axis at
+    /// full speed instead of dying; the probe is the aiStyle-29 0×0
+    /// collision box at the centre inset (4,4) (`:19936-19940`).
+    #[test]
+    fn f042_the_crystal_pulse2_shard_bounces_off_a_tile() {
+        let mut w = air();
+        // Top-left (330,320) → the 0×0 probe centre (334,324) is in tile
+        // (20,20); a solid tile at (21,20) blocks the +X probe (334+9.8 =
+        // 343.8 → tile 21).
+        put(&mut w, 21, 20, 1);
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(CRYSTAL_PULSE_2, 0, 330.0, 320.0, 10.0, 0.0, 32, 3.2, 0.0, 0.0)
+            .expect("the 522 row spawns");
+        step(&mut pool, &mut w, None);
+        let p = &pool.slots()[slot];
+        assert!(p.active, "the blocked axis reflects instead of killing");
+        assert!(
+            (p.vel.x - (-10.0 * 0.98)).abs() < 1e-4,
+            "the full -1 reflection of the dragged velocity (got {})",
+            p.vel.x
+        );
     }
 
     /// The 521 death splits 3-5 CrystalPulse2 shards at the pre-move centre
@@ -91005,6 +91530,34 @@ mod w4_d78_child_spawn_tests_extra {
         assert!(!p.active, "the 40-tick kill");
     }
 
+    /// F042 c1611 — the live aiStyle-29 dispatch routes 620 to its own
+    /// `AI_029_GemStaffs` arm (`ai_nebula_shard`, `Projectile.cs:38300-38332`),
+    /// not the gem-staff fallback: one tick bumps `ai[1]`, adds the 0.2
+    /// gravity and the ×0.98 drag.
+    #[test]
+    fn f042_the_nebula_shard_is_dispatched_to_its_own_arm() {
+        let mut w = World::new("t".into(), 64, 64);
+        w.spawn_x = 20;
+        w.spawn_y = 20;
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(
+                NEBULA_ARCANUM_EXPLOSION_SHOT_SHARD, 0, 300.0, 100.0, 2.0, 0.0, 30, 5.0, 0.0, 0.0,
+            )
+            .expect("the 620 row");
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        let mut npcs: Vec<Npc> = Vec::new();
+        pool.update(
+            &mut w, &mut npcs, None, None, None,
+            YoyoInputs::default(), FlailInputs::default(), &mut rng, 0, false,
+        );
+        let p = &pool.slots()[slot];
+        assert_eq!(p.ai[1], 1.0, "the 620 AI arm ran (ai_gem_staff leaves ai[1] at 0)");
+        assert!((p.vel.y - 0.2).abs() < 1e-5, "the 0.2 gravity");
+        assert!((p.vel.x - 2.0 * 0.98).abs() < 1e-5, "the ×0.98 drag");
+        assert!(p.active, "the 40-tick fuse has not expired");
+    }
+
     /// The 117 arm (`:74734-74751`): two 1124 shards at Centre + v*5, the
     /// velocity the SafeNormalize(UnitX).RotatedBy(π).RotatedByRandom spin
     /// ×(1 + NextFloat*2), damage (int)(damage*0.25), knockback 0. With the
@@ -91066,6 +91619,42 @@ mod w4_d78_child_spawn_tests_extra {
         p.ai_bone_shard(&w, &mut rng2);
         assert_eq!(p.frame, 1, "the frame stays");
         assert!(rng2.draws.is_empty(), "no re-roll");
+        // F042 c1606 — `:58533-58544`: from tick 15 the counter pins at 15
+        // and the +0.1 gravity applies every tick (the old port let ai[0]
+        // run free).
+        let mut rng3 = Script::new(&[], &[]);
+        for _ in 0..20 {
+            p.ai_bone_shard(&w, &mut rng3);
+        }
+        assert_eq!(p.ai[0], 15.0, "the 15-tick pin");
+        // 20 calls from ai0 2: the 13th reaches 15 (+0.1) and the remaining
+        // 7 stay pinned (+0.7): vel.y 4.0 → 4.8.
+        assert!(
+            (p.vel.y - 4.8).abs() < 1e-4,
+            "the pinned +0.1/tick gravity (got {})",
+            p.vel.y
+        );
+    }
+
+    /// F042 c1606 — the live aiStyle-1 dispatch routes 1124 to
+    /// `ai_bone_shard` (not the generic `ai_arrow`): tick 1 latches
+    /// `local_ai[0]` and rolls the frame (`Projectile.cs:54956-54960`).
+    #[test]
+    fn f042_the_bone_shard_is_dispatched_to_its_own_arm() {
+        let mut w = ground();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(BONE_SHARD, 0, 100.0, 100.0, 3.0, 0.0, 30, 5.0, 0.0, 0.0)
+            .expect("the 1124 row");
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        let mut npcs: Vec<Npc> = Vec::new();
+        pool.update(
+            &mut w, &mut npcs, None, None, None,
+            YoyoInputs::default(), FlailInputs::default(), &mut rng, 0, false,
+        );
+        let p = &pool.slots()[slot];
+        assert_eq!(p.local_ai[0], 1.0, "ai_bone_shard's frame latch (not ai_arrow)");
+        assert!(p.frame == 0 || p.frame == 1, "the Next(2) sheet row ({})", p.frame);
     }
 
     /// The 249 arm (`:76987-77015`): the 100-box resize, penetrate -1, NO
@@ -91174,6 +91763,26 @@ mod w4_d78_child_spawn_tests_extra {
         assert_eq!(p.ai[0], 60.0);
         assert_eq!(p.alpha, 215);
         assert!((p.vel.y - 0.30).abs() < 1e-6);
+    }
+
+    /// F042 c1613 — the live aiStyle-1 dispatch routes 246 to `ai_stynger`
+    /// (not `ai_arrow`): the alpha fade runs (`Projectile.cs:58093-58105`).
+    #[test]
+    fn f042_the_stynger_is_dispatched_to_its_own_arm() {
+        let mut w = ground();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(STYNGER, 0, 100.0, 100.0, 3.0, 0.0, 30, 5.0, 0.0, 0.0)
+            .expect("the 246 row");
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        let mut npcs: Vec<Npc> = Vec::new();
+        pool.update(
+            &mut w, &mut npcs, None, None, None,
+            YoyoInputs::default(), FlailInputs::default(), &mut rng, 0, false,
+        );
+        let p = &pool.slots()[slot];
+        // The 246 row alpha is 255 and extraUpdates 1 → two sub-steps of -20.
+        assert_eq!(p.alpha, 215, "the 246 alpha fade (ai_stynger, not ai_arrow)");
     }
 
     // (The merge keep-one, d78 FINAL research/372 §3: d78's 620 age/fall
@@ -92731,6 +93340,8 @@ mod h_proj_tail2_ledger {
             assert_eq!(trail_cache_length(k), 20, "kind {k}");
         }
         assert_eq!(trail_cache_length(1050), 10, "1050 has no trail row");
+        // F042 c1623/c1624 — `ProjectileID.cs:387`: `502, 25`.
+        assert_eq!(trail_cache_length(MEOWMERE), 25, "502, 25");
     }
 
     /// P0 -- the newly rowed Cultist fireball pair and the Queen Slime /
@@ -93203,5 +93814,53 @@ mod f017_audit_fixes_tests {
         let mut m2 = mk(MAGIC_MISSILE, 1, 5.0);
         m2.ai_magic_missile(&w, &[], None, None, &mut rng, 0);
         assert!(m2.active, "a foreign owner's 16 never dies in the local pass");
+    }
+}
+
+#[cfg(test)]
+mod f042_super_cart_tests {
+    use super::*;
+    use crate::npc::SlimeVariant;
+
+    /// F042 c1632 — `Mount.cs:5286`: the 300-px gate is `nPC.Distance(point)`
+    /// = `Vector2.Distance(Center, Other)` (`Entity.cs:195-198`) and the cone
+    /// is `|WrapAngle(WrapAngle(nPC.AngleFrom(point)) − WrapAngle(base))| < π/4`
+    /// with `AngleFrom(Source) = Atan2(Center.Y − Source.Y, Center.X −
+    /// Source.X)` (`Entity.cs:190-193`). The old port negated the angle vector
+    /// (rejecting every NPC ahead) and measured the rect distance.
+    #[test]
+    fn f042_cast_super_cart_laser_uses_centre_distance_and_angle_from() {
+        let w = World::new("t".into(), 64, 64);
+        let mut player = crate::player::Player::spawn(&w);
+        player.vx = 2.0;
+        player.facing = 1;
+        player.full_rotation = 0.0;
+        let anchor = ProjectilePool::super_cart_laser_point(&player, 20.0, -19.0);
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+
+        // (1) Centre 100 px ahead along +X: AngleFrom = 0 → inside the cone.
+        let mut ahead = Npc::spawn_slime_sky(anchor.x + 100.0, anchor.y, SlimeVariant::Blue);
+        let (aw, ah) = ahead.size();
+        ahead.x = anchor.x + 100.0 - aw * 0.5;
+        ahead.y = anchor.y - ah * 0.5;
+        let mut npcs = vec![ahead];
+        let mut pool = ProjectilePool::new();
+        let n = pool.cast_super_cart_laser(&w, &mut npcs, &player, 0, &mut rng);
+        assert_eq!(n, 1, "the NPC ahead is in the PI/4 cone (AngleFrom = 0)");
+        assert!(
+            pool.slots().iter().any(|s| s.active && s.kind == MINECART_MECH_LASER),
+            "the 591 laser spawned"
+        );
+
+        // (2) Centre 305 px ahead: the centre distance ≥ 300 → refused even
+        // though the box's near edge (295 px) is inside the old rect distance.
+        let mut far = Npc::spawn_slime_sky(anchor.x + 305.0, anchor.y, SlimeVariant::Blue);
+        let (fw, fh) = far.size();
+        far.x = anchor.x + 305.0 - fw * 0.5;
+        far.y = anchor.y - fh * 0.5;
+        let mut npcs = vec![far];
+        let mut pool = ProjectilePool::new();
+        let n = pool.cast_super_cart_laser(&w, &mut npcs, &player, 0, &mut rng);
+        assert_eq!(n, 0, "Distance(Center, point) < 300 rejects the 305-px centre");
     }
 }
