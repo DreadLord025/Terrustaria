@@ -240,29 +240,28 @@ pub fn compare_group_order(a: i32, b: i32) -> std::cmp::Ordering {
 /// (the draw and hit test used to share one origin) folded into the grouped
 /// `EmotesGroupListItem` lattice at W4-g54: `group_button_top_left` is now
 /// the single origin — no second grid is kept here.
+///
+/// c2479 — every gate is `UIElement.ContainsPoint` (`UIElement.cs:360-363`):
+/// `_dimensions.ToRectangle().Contains(point.ToPoint())` truncates BOTH the
+/// rect (`CalculatedStyle.ToRectangle`, `:15-18`) and the point to ints, so
+/// the list, the group item and the button all go through the shared
+/// truncating [`super::in_rect`] (not float edge compares; the half-pixel
+/// centred list at 1280x720 is x = 369.5, C# covers x in 369..910).
 pub fn card_at(screen: Vec2, mouse: Vec2, groups: &[EmoteGroup], scroll: f32) -> Option<i32> {
     let panel = panel_rect(screen, true);
     let attached = scrollbar_attaches(groups, &panel);
     let list = list_rect(&panel, attached);
-    if mouse.x < list[0] || mouse.x >= list[0] + list[2] {
-        return None;
-    }
-    if mouse.y < list[1] || mouse.y >= list[1] + list[3] {
+    if !super::in_rect(mouse, list) {
         return None;
     }
     for (i, g) in groups.iter().enumerate() {
         let gr = group_rect(&list, groups, i, scroll);
-        if mouse.y < gr[1] || mouse.y >= gr[1] + gr[3] {
+        if !super::in_rect(mouse, gr) {
             continue;
         }
         for (j, &id) in g.emotes.iter().enumerate() {
             let br = button_rect(&gr, j);
-            // `Rectangle.Contains(point.ToPoint())` — the int-truncated rect.
-            let bx = br[0] as i32;
-            let by = br[1] as i32;
-            let mx = mouse.x as i32;
-            let my = mouse.y as i32;
-            if mx >= bx && mx < bx + br[2] as i32 && my >= by && my < by + br[3] as i32 {
+            if super::in_rect(mouse, br) {
                 return Some(id);
             }
         }
@@ -435,6 +434,14 @@ pub fn draw(
             let popping = b.popping();
             draw_frame(b.shell_column(), 0, anchor, flip0);
             if popping {
+                continue;
+            }
+            // `if (!flag && emote >= 0)` (`EmoteBubble.cs:177`): the second
+            // (emote-sprite) draw is skipped for a negative emote id — the old
+            // unconditional path fed `emote_frame()` a negative column/row
+            // (`(emote*2)%8+frame`, `1+emote/4`). The `-1` NPC-head arm
+            // (`:227-240`) is not ported.
+            if b.emote < 0 {
                 continue;
             }
             // The 87/89 un-flip (`:220-224`, `crate::emotes::bubble_unflips`):
@@ -1043,5 +1050,89 @@ mod tests {
                 assert!((0..crate::emotes::EMOTE_COUNT).contains(&id));
             }
         }
+    }
+
+    /// c2479 — `UIElement.ContainsPoint` (`UIElement.cs:360-363`) is the
+    /// truncated `_dimensions.ToRectangle().Contains(point.ToPoint())` at
+    /// every ancestor level (list, group, button); `card_at` routes all three
+    /// gates through the shared truncating `super::in_rect` (`ui/mod.rs:124-136`)
+    /// instead of float edges. At 1280x720 the attached list is
+    /// [369.5, 170, 541, 428] → C# covers x in 369..910, y in 170..598.
+    #[test]
+    fn c2479_card_at_truncates_the_list_group_and_button_rects() {
+        let screen = Vec2::new(1280.0, 720.0);
+        let groups = fresh_groups();
+        let panel = panel_rect(screen, true);
+        let list = list_rect(&panel, true);
+        assert_eq!(list, [369.5, 170.0, 541.0, 428.0]);
+        // `ToRectangle()`: x = (int)369.5 = 369, width 541 → [369, 910).
+        assert!(crate::ui::in_rect(Vec2::new(369.0, 207.0), list), "floored left edge is inside");
+        assert!(!crate::ui::in_rect(Vec2::new(368.99, 207.0), list), "368 is outside");
+        assert!(crate::ui::in_rect(Vec2::new(909.99, 207.0), list));
+        assert!(!crate::ui::in_rect(Vec2::new(910.0, 207.0), list), "910 is the exclusive right edge");
+        // The button rect (385.5, 206, 34, 28) truncates to [385, 419) x [206, 234).
+        assert_eq!(card_at(screen, Vec2::new(385.0, 206.0), &groups, 0.0), Some(0));
+        assert_eq!(card_at(screen, Vec2::new(418.999, 233.999), &groups, 0.0), Some(0));
+        assert_eq!(card_at(screen, Vec2::new(419.0, 207.0), &groups, 0.0), None);
+        assert_eq!(card_at(screen, Vec2::new(386.0, 205.999), &groups, 0.0), None);
+        // The list/group gates carry the same trunc semantic (no raw float
+        // edge compares left in card_at).
+        fn slice<'a>(src: &'a str, from: &str, to: &str) -> &'a str {
+            let start = src.find(from).unwrap_or_else(|| panic!("missing {from}"));
+            let rest = &src[start..];
+            let end = rest.find(to).unwrap_or_else(|| panic!("missing {to}"));
+            &rest[..end]
+        }
+        let src = include_str!("emotes.rs");
+        let body = slice(src, "pub fn card_at(", "/// The wheel's Back panel");
+        assert_eq!(
+            body.matches("super::in_rect(").count(),
+            3,
+            "list, group and button all use the truncating ContainsPoint"
+        );
+        assert!(!body.contains("mouse.x < list[0]"));
+        assert!(!body.contains("mouse.y < gr[1]"));
+    }
+
+    /// c2480 — `EmoteBubble.Draw` guards the second (emote-sprite) draw with
+    /// `if (!flag && emote >= 0)` (`EmoteBubble.cs:177-185`): a negative emote
+    /// id still paints the shell but never reaches `emote_frame()` (which
+    /// would yield a negative column for `emote < 0`).
+    #[test]
+    fn c2480_a_negative_emote_skips_only_the_emote_sprite_draw() {
+        fn slice<'a>(src: &'a str, from: &str, to: &str) -> &'a str {
+            let start = src.find(from).unwrap_or_else(|| panic!("missing {from}"));
+            let rest = &src[start..];
+            let end = rest.find(to).unwrap_or_else(|| panic!("missing {to}"));
+            &rest[..end]
+        }
+        let src = include_str!("emotes.rs");
+        // The shell draw (`EmoteBubble.cs:176`) runs before both gates.
+        let before = slice(
+            src,
+            "let popping = b.popping();",
+            "if popping {",
+        );
+        assert!(before.contains("draw_frame(b.shell_column(), 0, anchor, flip0);"));
+        let body = slice(
+            src,
+            "let popping = b.popping();",
+            "let (col, row) = b.emote_frame();",
+        );
+        let popping = body.find("if popping {").expect("the pop gate");
+        let gate = body.find("if b.emote < 0 {").expect("the emote >= 0 gate");
+        let unflip = body.find("bubble_unflips").expect("the 87/89 un-flip");
+        assert!(
+            popping < gate && gate < unflip,
+            "the emote gate sits after popping and before the 87/89 arm"
+        );
+        assert!(body.contains("continue;"), "the gate skips the second draw");
+        // The maths still computes an out-of-sheet negative column for an
+        // un-gated negative id — the gate is what prevents the draw.
+        let mut sys = EmoteSystem::default();
+        sys.new_bubble(91);
+        sys.bubbles[0].emote = -1;
+        let (c, _) = sys.bubbles[0].emote_frame();
+        assert!(c < 0, "negative emote gives an invalid frame column: {c}");
     }
 }

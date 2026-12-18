@@ -15,13 +15,15 @@
 //! * `ItemSorting.Sort`'s feedback (`ItemSorting.cs:1584-1587`) — the only
 //!   non-clear writer: `SetGlow(num5, num4, Main.player[myPlayer].chest !=
 //!   -1)` per written-back slot, `num4` the layer-band hue ramp.
-//! * `ItemSlot.UpdateInterface`'s decay (`:522-544`) — per frame `time--`,
+//! * `ItemSlot.UpdateInterface`'s decay (`:494-525`) — per frame `time--`,
 //!   the hue zeroes at 0 (the chest pair also on `forceClearGlowsOnChest`,
 //!   set by `Player.ChestChangeEvents:28771` when the open chest changes to a
-//!   world chest `>= 0`).
-//! * `ItemSlot.Draw`'s tint (`:2305-2326`) — a glowing non-air non-favorited
+//!   world chest `>= 0`); the blocked-pulse loop (`:517-524`) also clears on
+//!   the slot's live `Item.IsAir`.
+//! * `ItemSlot.Draw`'s tint (`:2287-2310`) — a glowing non-air non-favorited
 //!   slot swaps to `Inventory_Back13` and lerps the base colour toward
-//!   `hslToRgb(hue, 1, 0.5)` by `t²/2` (`t = time/300`).
+//!   `hslToRgb(hue, 1, 0.5)` by `t²/2` (`t = time/300`) after byte-scaling
+//!   both endpoints by `Main.invAlpha/255` (`Color * float`).
 //!
 //! Out (recorded): `ItemSorting.FillAmmoFromInventory`'s ammo-row glow
 //! (`:1695`, `SetGlow(i, 0.31f, chest: false)`) — the ammo-sort producer is
@@ -32,7 +34,7 @@
 use crate::ui::color;
 use std::collections::HashMap;
 
-/// `ItemSlot.PulseEffect` (`ItemSlot.cs:247-268`): a blocked-slot red pulse.
+/// `ItemSlot.PulseEffect` (`ItemSlot.cs:225-240`): a blocked-slot red pulse.
 /// `time` counts 0..`EFFECT_DURATION`; the draw reads `time / EffectDuration`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct BlockedPulse {
@@ -40,14 +42,19 @@ pub(crate) struct BlockedPulse {
     pub(crate) time: i32,
 }
 
-/// `PulseEffect.EffectDuration` (`ItemSlot.cs:265`).
+/// `PulseEffect.EffectDuration` (`ItemSlot.cs:227`).
 pub(crate) const BLOCKED_EFFECT_DURATION: i32 = 40;
+
+/// The stride of the port's `(context, local slot)` pulse key: slots stay
+/// below 1000 (`ui/inventory.rs` asks contexts 0/1/2/32; `inv::INV` is 50,
+/// `COINS`/`AMMO` are 4, `bank::BANK_SLOTS` is 40).
+const KEY_STRIDE: i32 = 1000;
 
 /// The port's `(context, local slot)` → key mapping for the pulse map. The C#
 /// keys by the global `PlayerItemSlotID` id; the port's arrays are split, so
 /// keep the context in the key.
 fn blocked_key(context: i32, slot: i32) -> i32 {
-    context * 1000 + slot
+    context * KEY_STRIDE + slot
 }
 
 /// `ItemSlot.inventoryGlowTime`'s arm value (`ItemSlot.cs:505`/`:511`).
@@ -137,11 +144,28 @@ impl GlowState {
         }
     }
 
-    /// `ItemSlot.UpdateInterface`'s glow decay (`ItemSlot.cs:522-544`): per
+    /// `ItemSlot.UpdateInterface`'s glow decay (`ItemSlot.cs:494-516`): per
     /// frame `time--` on every positive entry; the hue zeroes when the time
     /// hits 0 (the chest pair also on `forceClearGlowsOnChest`, which then
     /// clears). Runs once per game update (`Main.cs:17046`).
+    ///
+    /// The pulse loop (`ItemSlot.cs:517-524`) also drops an armed pulse once
+    /// its slot's live item is air:
+    /// `if (pulseEffect.itemInSlot != null && (++playerSlotPulseEffects[k].time >= PulseEffect.EffectDuration || pulseEffect.slotRef.Item.IsAir)) playerSlotPulseEffects[k] = default;`.
+    /// The C# `PulseEffect` holds a `SlotReference` into the live array; this
+    /// wrapper keeps the two-argument call in `app/frame.rs` working until it
+    /// threads the air predicate — see [`update_interface_with_air`].
     pub(crate) fn update_interface(&mut self) {
+        self.update_interface_with_air(|_, _| false);
+    }
+
+    /// [`update_interface`] with the C# `pulseEffect.slotRef.Item.IsAir`
+    /// check (`ItemSlot.cs:520`): `is_air(context, slot)` reports the live
+    /// slot's `Item.IsAir` (`Item.cs:379-389`: `type > 0 ? stack <= 0 : true`,
+    /// the port's `item::ItemSlot::is_air`) for the pulse map's
+    /// `(context, slot)` key. An air slot's pulse is cleared before its
+    /// `EffectDuration` expires, exactly like the C# `= default`.
+    pub(crate) fn update_interface_with_air(&mut self, is_air: impl Fn(i32, i32) -> bool) {
         for i in 0..GRID_LEN {
             if self.grid_time[i] > 0 {
                 self.grid_time[i] -= 1;
@@ -159,25 +183,40 @@ impl GlowState {
             }
         }
         self.force_clear_chest = false;
-        // `ItemSlot.UpdateInterface`'s pulse decay (`ItemSlot.cs:545-551`):
-        // `++time >= EffectDuration` clears the entry.
+        // `ItemSlot.UpdateInterface`'s pulse decay (`ItemSlot.cs:517-524`):
+        // `++time >= EffectDuration || slotRef.Item.IsAir` clears the entry.
         let mut done = Vec::new();
-        for (slot, p) in self.blocked.iter_mut() {
+        for (key, p) in self.blocked.iter_mut() {
             p.time += 1;
-            if p.time >= BLOCKED_EFFECT_DURATION {
-                done.push(*slot);
+            let context = key.div_euclid(KEY_STRIDE);
+            let slot = key.rem_euclid(KEY_STRIDE);
+            if p.time >= BLOCKED_EFFECT_DURATION || is_air(context, slot) {
+                done.push(*key);
             }
         }
-        for slot in done {
-            self.blocked.remove(&slot);
+        for key in done {
+            self.blocked.remove(&key);
         }
     }
 
     /// `ItemSlot.IndicateBlockedSlot` → `AddPulseEffect(slot, (250,40,40,255))`
-    /// (`ItemSlot.cs:555-567`, K1-23). The C# refuses an AIR slot; callers pass
-    /// only occupied slots. `context`/`slot` form the port's key (the C# uses
-    /// the global `PlayerItemSlotID` id).
+    /// (`ItemSlot.cs:527-539`). `AddPulseEffect` refuses an AIR slot:
+    /// `if (!pulseEffect.itemInSlot.IsAir) { playerSlotPulseEffects[slot.SlotId] = pulseEffect; }`
+    /// (`:535-538`). This two-argument arm keeps the existing
+    /// `app/netglue.rs` call (which only fires for a stack-bearing item)
+    /// until the caller threads the slot's air bit — see
+    /// [`add_blocked_pulse_with_air`].
     pub(crate) fn add_blocked_pulse(&mut self, context: i32, slot: i32) {
+        self.add_blocked_pulse_with_air(context, slot, false);
+    }
+
+    /// [`add_blocked_pulse`] with the `ItemSlot.AddPulseEffect` air refusal
+    /// (`ItemSlot.cs:535-538`): an air slot (`is_air = true`) never arms a
+    /// pulse.
+    pub(crate) fn add_blocked_pulse_with_air(&mut self, context: i32, slot: i32, is_air: bool) {
+        if is_air {
+            return;
+        }
         self.blocked.insert(
             blocked_key(context, slot),
             BlockedPulse {
@@ -205,15 +244,28 @@ impl GlowState {
     }
 }
 
-/// `ItemSlot.Draw`'s chest-glow tint (`ItemSlot.cs:2314-2326`): a glowing
+/// `ItemSlot.Draw`'s chest-glow tint (`ItemSlot.cs:2297-2310`): a glowing
 /// (`time > 0`) non-air non-favorited slot in context 3/4/32 swaps to
 /// `Inventory_Back13` and lerps the base colour toward `hslToRgb(hue, 1, 0.5)`
-/// by `t²/2` (`t = time/300`). The base is `(130, 62, 102)` for the bank/vault
-/// contexts (4/32) and `(104, 52, 52)` for the world chest (3); both scale by
-/// `Main.invAlpha/255` (the port keeps `invAlpha = 255`, the open-inventory
-/// default). Returns `None` when the slot does not glow (the caller keeps its
-/// own background/tint). `time`/`hue` are the slot's glow-array entries.
-pub(crate) fn chest_glow_tint(context: i32, time: i32, hue: f32) -> Option<[f32; 4]> {
+/// by `t²/2` (`t = time/300`).
+///
+/// c2484 — the C# pre-scales BOTH endpoints by `num8 = Main.invAlpha / 255f`
+/// with XNA's byte-truncating `Color * float`, and only then runs the
+/// byte-space `Color.Lerp` (`ItemSlot.cs:2299-2308`):
+/// `Color value4 = new Color(130, 62, 102, 255) * num8; if (context == 3)
+/// value4 = new Color(104, 52, 52, 255) * num8; Color value5 =
+/// Main.hslToRgb(inventoryGlowHueChest[slot], 1f, 0.5f) * num8; ... color2 =
+/// Color.Lerp(value4, value5, num9 * num9 / 2f);`. `inv_alpha` is `num8` —
+/// the port's `pulse.inventory_back[0]` (`(byte)Main.invAlpha / 255`,
+/// `ui/inv_pulse.rs:61-64`). Returns `None` when the slot does not glow (the
+/// caller keeps its own background/tint). `time`/`hue` are the slot's
+/// glow-array entries.
+pub(crate) fn chest_glow_tint_scaled(
+    context: i32,
+    time: i32,
+    hue: f32,
+    inv_alpha: f32,
+) -> Option<[f32; 4]> {
     if !matches!(context, 3 | 4 | 32) || time <= 0 {
         return None;
     }
@@ -225,10 +277,21 @@ pub(crate) fn chest_glow_tint(context: i32, time: i32, hue: f32) -> Option<[f32;
     let hsl = color::hsl_to_rgb(hue as f64, 1.0, 0.5, 255);
     let t = time as f32 / GLOW_TIME as f32;
     let amount = t * t / 2.0;
-    // `Color.Lerp(value4, value5, num9 * num9 / 2f)` — XNA's per-channel byte
-    // lerp (`(byte)(a + (b - a) * amount)`, truncation toward zero), shared with
-    // `ui::color::lerp`.
-    Some(color::tint(color::lerp(base, hsl, amount)))
+    // `new Color(...) * num8`: byte truncation of each channel BEFORE the
+    // byte-space `Color.Lerp` (`ui::color::mul` / `ui::color::lerp`).
+    let value4 = color::mul(base, inv_alpha);
+    let value5 = color::mul(hsl, inv_alpha);
+    Some(color::tint(color::lerp(value4, value5, amount)))
+}
+
+/// The unscaled `(invAlpha = 255)` entry point kept for the current
+/// `ui/slot.rs` caller, which still post-multiplies the returned tint by
+/// `scale_glow_by_inv_alpha`. With `inv_alpha = 1.0` the byte output is
+/// identical to the old single Lerp; the C#-exact path is
+/// [`chest_glow_tint_scaled`] called with `pulse.inventory_back[0]`
+/// (`ItemSlot.cs:2299-2308`).
+pub(crate) fn chest_glow_tint(context: i32, time: i32, hue: f32) -> Option<[f32; 4]> {
+    chest_glow_tint_scaled(context, time, hue, 1.0)
 }
 
 #[cfg(test)]
@@ -290,5 +353,60 @@ mod tests {
         // The world chest (3) uses the darker base (104,52,52).
         let chest = chest_glow_tint(3, 300, 0.0).expect("the world chest glows");
         assert_eq!(chest, color::tint([179, 26, 26, 255]));
+    }
+
+    /// c2483 — `ItemSlot.UpdateInterface` (`ItemSlot.cs:517-524`) clears a
+    /// pulse when the slot's live item is air (`pulseEffect.slotRef.Item.IsAir`)
+    /// as well as on `++time >= EffectDuration`, and `AddPulseEffect`
+    /// (`:532-539`) refuses an air slot (`if (!pulseEffect.itemInSlot.IsAir)`).
+    #[test]
+    fn c2483_the_pulse_clears_on_air_and_refuses_air_slots() {
+        let mut g = GlowState::default();
+        // `AddPulseEffect` refusal: an air slot never arms (`:535-538`).
+        g.add_blocked_pulse_with_air(0, 6, true);
+        assert!(g.blocked_pulse(0, 6).is_none());
+        // Occupied slot arms; one update increments `time` (t = 1/40).
+        g.add_blocked_pulse_with_air(0, 5, false);
+        g.update_interface_with_air(|_, _| false);
+        let (_, t) = g.blocked_pulse(0, 5).expect("occupied slot keeps the pulse");
+        assert_eq!(t, 1.0 / 40.0);
+        // The slot empties mid-pulse: the next update clears it immediately.
+        g.update_interface_with_air(|ctx, slot| ctx == 0 && slot == 5);
+        assert!(
+            g.blocked_pulse(0, 5).is_none(),
+            "IsAir clears the pulse before time expires (:520)"
+        );
+        // The time arm still clears at 40 ticks.
+        g.add_blocked_pulse(1, 2);
+        for _ in 0..39 {
+            g.update_interface();
+        }
+        assert!(g.blocked_pulse(1, 2).is_some(), "39 ticks stay armed");
+        g.update_interface();
+        assert!(g.blocked_pulse(1, 2).is_none(), "++time >= EffectDuration clears");
+    }
+
+    /// c2484 — `ItemSlot.Draw` (`ItemSlot.cs:2299-2308`): both endpoints are
+    /// `Color * num8 = Main.invAlpha / 255f` byte-truncated BEFORE
+    /// `Color.Lerp(value4, value5, num9 * num9 / 2f)`; the old order (Lerp
+    /// unscaled, multiply the continuous f32 tint after) was 1 byte off.
+    #[test]
+    fn c2484_the_chest_glow_prescales_both_endpoints_by_inv_alpha() {
+        // num8 = 204/255: vault base (130,62,102,255)*0.8 = (104,49,81,204),
+        // red*0.8 = (204,0,0,204); Lerp 0.5 -> (154,24,40,204).
+        let scaled = chest_glow_tint_scaled(4, 300, 0.0, 204.0 / 255.0)
+            .expect("the vault glows");
+        assert_eq!(scaled, color::tint([154, 24, 40, 204]));
+        // World-chest base (104,52,52,255)*0.8 = (83,41,41,204); Lerp 0.5 ->
+        // (143,20,20,204).
+        let chest = chest_glow_tint_scaled(3, 300, 0.0, 204.0 / 255.0)
+            .expect("the chest glows");
+        assert_eq!(chest, color::tint([143, 20, 20, 204]));
+        // `inv_alpha = 1.0` is the unscaled wrapper's exact output.
+        assert_eq!(
+            chest_glow_tint(4, 300, 0.0),
+            chest_glow_tint_scaled(4, 300, 0.0, 1.0)
+        );
+        assert!(chest_glow_tint_scaled(0, 300, 0.5, 0.8).is_none());
     }
 }
