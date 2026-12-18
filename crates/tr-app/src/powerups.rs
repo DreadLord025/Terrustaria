@@ -3,26 +3,26 @@
 //! `UseDemonHeart` / `UseMinecartPowerUp` / `UseArtisanLoaf` /
 //! `UseCombatBook` / `UseTorchGodsFavor` / `UsePeddlersSatchel` /
 //! `UsePetLicenses` / `UseShimmerPermanentItems`
-//! (`Player.cs:45192-45423`) — the full power-up cluster — plus the
-//! `ItemCheck_TryDestroyingDrones` remote arms (`:45245-45272`, the
+//! (`Player.cs:45664-45895`) — the full power-up cluster — plus the
+//! `ItemCheck_TryDestroyingDrones` remote arms (`:45717-45744`, the
 //! 5451/5738 weapons' mid-swing kill).
 //!
 //! Every arm rides the C# mid-swing gate `itemAnimation > 0 &&
-//! ItemTimeIsZero` (`:4064`): the use START (`ApplyItemAnimation`) ran on
+//! ItemTimeIsZero` (`:4051`): the use START (`ApplyItemAnimation`) ran on
 //! the press tick, the grant fires on the first action tick inside the
-//! animation and `ApplyItemTime` (`:4416-4419`) re-arms the cadence. The
+//! animation and `ApplyItemTime` (`:4404-4407`) re-arms the cadence. The
 //! machine is the boss-spawner / recall shape (`editing.rs`'s summon gate,
 //! `recall_teleport::recall_item_check`): a press edge starts the swing,
 //! the grant lands when `item_time` reads zero inside the running swing.
 //! A REFUSED arm (cap reached) keeps re-checking each action tick — the
 //! C# gate never consumes on a refusal — and the generic consumable tail
-//! (`:43280-43326`) only pays the stack when `ApplyItemTime` ran
+//! (`:43691-43737`) only pays the stack when `ApplyItemTime` ran
 //! (`itemTimeMax != 0 && itemTime == itemTimeMax`), so a refused use does
 //! NOT consume.
 //!
-//! The stack decrement runs on the grant tick (`:43317-43320`); the
+//! The stack decrement runs on the grant tick (`:43728-43731`); the
 //! 0-stack slot keeps its type through the swing and `TurnToAir`s at the
-//! `itemAnimation == 0` head (`:42824-42828`, the `buckets.rs:89-99` fold).
+//! `itemAnimation == 0` head (`:43234-43238`, the `buckets.rs:89-99` fold).
 //! The `NetMessage.SendData` rows are MP-only — the port is single-player
 //! (`chat.rs`'s netMode-0 note), so they fold out.
 //!
@@ -49,7 +49,7 @@ fn ticks_of(secs: f32) -> i32 {
 }
 
 /// The held item's prefixed `useTime` in seconds — `Player.ApplyItemTime`
-/// → `SetItemTime(sItem.useTime)` (`Player.cs:4416-4419`, the INSTANCE
+/// → `SetItemTime(sItem.useTime)` (`Player.cs:4404-4407`, the INSTANCE
 /// value; `recall_teleport::use_time_secs` convention).
 fn use_time_secs(held: ItemSlot) -> f32 {
     crate::prefix::prefixed_stats(held.kind, held.prefix)
@@ -64,7 +64,7 @@ fn use_time_secs(held: ItemSlot) -> f32 {
 }
 
 /// The power-up kinds this machine owns — the `ItemCheck_Use*` cluster's
-/// ids (`Player.cs:43595-43601`'s call row). 3335 / 5289 / 5043 are NOT here:
+/// ids (`Player.cs:44008-44014`'s call row). 3335 / 5289 / 5043 are NOT here:
 /// `permanent_upgrades` and `torch_god_favor_use` own those three arms and
 /// run earlier in `editing.rs` (a08-pw01-1).
 pub(crate) fn is_powerup(kind: u16) -> bool {
@@ -75,7 +75,7 @@ pub(crate) fn is_powerup(kind: u16) -> bool {
 }
 
 /// `Player.ItemCheck_CheckCanUse_Inner`'s Demon Heart refusal
-/// (`Player.cs:52051-52054`): `extraAccessory || !Main.expertMode` refuses
+/// (`Player.cs:52711-52714`): `extraAccessory || !Main.expertMode` refuses
 /// the use START — no swing, no consume. The crystal/fruit caps gate the
 /// GRANT, not the start (the C# has no cap leg here).
 fn use_start_refused(app: &App, kind: u16) -> bool {
@@ -89,7 +89,7 @@ fn use_start_refused(app: &App, kind: u16) -> bool {
 }
 
 /// The mid-swing grant dispatch — the C# call order
-/// (`Player.cs:43595-43601`): LifeCrystal → LifeFruit → ManaCrystal →
+/// (`Player.cs:44008-44014`): LifeCrystal → LifeFruit → ManaCrystal →
 /// DemonHeart → MinecartPowerUp → TorchGodsFavor → ArtisanLoaf. Returns
 /// true when the grant fired (the stack pays one).
 ///
@@ -102,6 +102,24 @@ fn use_start_refused(app: &App, kind: u16) -> bool {
 /// `!JustDroppedAnItem && IsAllowedToHoldItems` (`Player.cs:43257`, matching
 /// `:679` here), so a drop-tick press refuses in every lane.
 fn run_powerup_arm(app: &mut App, held: ItemSlot) -> bool {
+    run_powerup_arm_with(app, held, |app, npc_type| {
+        crate::town_arrival_pets::exchange_resident_pet(
+            &mut app.npcs,
+            npc_type,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            Some((&mut app.gore, &app.world)),
+        )
+    })
+}
+
+/// [`run_powerup_arm`] with the pet-license exchange leg factored out so a
+/// witness can pin the Fail arm (`NPC.cs:81893-81896`): a seeded `Main.rand`
+/// stream cannot repeat the old variation 100 times (`NPC.cs:81920-81927`).
+fn run_powerup_arm_with(
+    app: &mut App,
+    held: ItemSlot,
+    exchange: impl FnOnce(&mut App, i32) -> bool,
+) -> bool {
     if ticks_of(app.swing) <= 0 || ticks_of(app.item_time) != 0 {
         return false;
     }
@@ -112,12 +130,12 @@ fn run_powerup_arm(app: &mut App, held: ItemSlot) -> bool {
         5326 => use_artisan_loaf(app),
         4382 | 5336 => use_combat_book(app, held.kind),
         5343 => use_peddlers_satchel(app),
-        4829 | 4830 | 4910 => use_pet_license(app, held.kind),
+        4829 | 4830 | 4910 => use_pet_license_with(app, held.kind, exchange),
         5337..=5342 => use_shimmer_permanent(app, held.kind),
         _ => false,
     };
     if fired {
-        // `ApplyItemTime(sItem)` (`:45310`/`:45278`) — the ACTION cadence
+        // `ApplyItemTime(sItem)` (`:45782`/`:45750`) — the ACTION cadence
         // re-arms; the swing keeps running. Read off the pre-consume slot.
         app.item_time = use_time_secs(held);
         consume_one(app);
@@ -125,22 +143,22 @@ fn run_powerup_arm(app: &mut App, held: ItemSlot) -> bool {
     fired
 }
 
-/// The generic consumable tail (`Player.cs:43280-43326`): one per granted
-/// use — `CanConsumeConsumableItem` is `return true` (`:5496-5499`), the
+/// The generic consumable tail (`Player.cs:43691-43737`): one per granted
+/// use — `CanConsumeConsumableItem` is `return true` (`:5491-5494`), the
 /// crystals are neither ranged nor coins nor ForceConsumption. Only the
 /// stack decrements here; the 0-stack slot is `TurnToAir`'d at the
-/// `itemAnimation == 0` head (`:42824-42828`) by `powerup_item_check`.
+/// `itemAnimation == 0` head (`:43234-43238`) by `powerup_item_check`.
 fn consume_one(app: &mut App) {
     let slot = &mut app.inventory[app.selected];
     if slot.count > 0 {
-        slot.count -= 1; // `:43317-43320`
+        slot.count -= 1; // `:43728-43731`
     }
 }
 
-/// `Player.ItemCheck_UseLifeCrystal` (`Player.cs:45306-45320`):
+/// `Player.ItemCheck_UseLifeCrystal` (`Player.cs:45778-45792`):
 /// `statLifeMax < 400` → `statLifeMax += 20; statLifeMax2 += 20;
 /// statLife += 20` + `HealEffect(20)`. `HandleSpecialEvent(this, 0)`
-/// (`:45318`) is a NO-OP — the switch has no case 0
+/// (`:45790`) is a NO-OP — the switch has no case 0
 /// (`AchievementsHelper.cs:288-379`).
 fn use_life_crystal(app: &mut App) -> bool {
     let Some(p) = app.player.as_mut() else {
@@ -152,13 +170,13 @@ fn use_life_crystal(app: &mut App) -> bool {
     p.life_max_base += 20;
     p.max_hp += 20;
     p.hp += 20;
-    // `HealEffect(20)` (`:45316` → `:4522-4529`): the RAW 20 text — the
+    // `HealEffect(20)` (`:45788` → `:4511-4518`): the RAW 20 text — the
     // crystal arm carries NO cap on `statLife` (the C# adds straight).
     crate::potions::spawn_heal_text(app, 20);
     true
 }
 
-/// `Player.ItemCheck_UseLifeFruit` (`Player.cs:45290-45304`):
+/// `Player.ItemCheck_UseLifeFruit` (`Player.cs:45762-45776`):
 /// `statLifeMax >= 400 && statLifeMax < 500` → `statLifeMax += 5;
 /// statLifeMax2 += 5; statLife += 5` + `HealEffect(5)` +
 /// `HandleSpecialEvent(2)` — GET_A_LIFE's "Use" flag, plus TOPPED_OFF when
@@ -174,21 +192,21 @@ fn use_life_fruit(app: &mut App) -> bool {
         p.life_max_base += 5;
         p.max_hp += 5;
         p.hp += 5;
-        // `HealEffect(5)` (`:45300`) — the RAW 5 text, no statLife cap.
+        // `HealEffect(5)` (`:45772`) — the RAW 5 text, no statLife cap.
         (p.life_max_base, p.mana_max_base)
     };
     crate::potions::spawn_heal_text(app, 5);
-    let _ = app.achievements.complete_condition("GET_A_LIFE", "Use"); // `:45302` case 2
+    let _ = app.achievements.complete_condition("GET_A_LIFE", "Use"); // `:45774` case 2
     if life_after == 500 && mana_base == 200 {
         let _ = app.achievements.complete_condition("TOPPED_OFF", "Use");
     }
     true
 }
 
-/// `Player.ItemCheck_UseArtisanLoaf` (`Player.cs:45216-45224`):
+/// `Player.ItemCheck_UseArtisanLoaf` (`Player.cs:45688-45696`):
 /// `!ateArtisanBread` → `ateArtisanBread = true` — the permanent +4-tile
-/// crafting reach (`AdjTiles`, `:35671`, the `craft.rs` consumer). The
-/// `SendData(4)` sync (`:45222`) is MP-only.
+/// crafting reach (`AdjTiles`, `:36008`, the `craft.rs` consumer). The
+/// `SendData(4)` sync (`:45694`) is MP-only.
 fn use_artisan_loaf(app: &mut App) -> bool {
     let Some(p) = app.player.as_mut() else {
         return false;
@@ -200,26 +218,26 @@ fn use_artisan_loaf(app: &mut App) -> bool {
     true
 }
 
-/// `Player.ItemCheck_UseCombatBook` (`Player.cs:45322-45350`): the 4382
+/// `Player.ItemCheck_UseCombatBook` (`Player.cs:45794-45822`): the 4382
 /// arm gates `!NPC.combatBookWasUsed`, the 5336 arm
 /// `!NPC.combatBookVolumeTwoWasUsed` — each grants `ApplyItemTime`,
 /// raises its flag and prints the `Misc.*Used` line in the World colour
-/// (`Main.NewText`, `:45330`/`:45343`). The statics are World fields (the
+/// (`Main.NewText`, `:45802`/`:45815`). The statics are World fields (the
 /// S1-P-i35 standing-in); the MP `SendData(61, -11/-17)` legs fold out.
-/// The town stat ladder (`NPC.cs:53018-53031`) reads both flags through
+/// The town stat ladder (`NPC.cs:53631-53644`) reads both flags through
 /// `TownEnv.combat_book`/`combat_book_two`.
 fn use_combat_book(app: &mut App, kind: u16) -> bool {
     let key = if kind == 4382 {
         if app.world.combat_book_was_used {
             return false;
         }
-        app.world.combat_book_was_used = true; // `:45329`
+        app.world.combat_book_was_used = true; // `:45801`
         "Misc.CombatBookUsed"
     } else {
         if app.world.combat_book_volume_two_was_used {
             return false;
         }
-        app.world.combat_book_volume_two_was_used = true; // `:45342`
+        app.world.combat_book_volume_two_was_used = true; // `:45814`
         "Misc.CombatBookVolumeTwoUsed"
     };
     app.chat
@@ -227,16 +245,16 @@ fn use_combat_book(app: &mut App, kind: u16) -> bool {
     true
 }
 
-/// `Player.ItemCheck_UsePeddlersSatchel` (`Player.cs:45368-45383`):
+/// `Player.ItemCheck_UsePeddlersSatchel` (`Player.cs:45840-45855`):
 /// `!NPC.peddlersSatchelWasUsed` → the flag + the `Misc.PeddlersSatchelUsed`
 /// World-colour line (the SP arm; the `SendData(61, -18)` MP leg folds
 /// out). The travel shop's permanent extra stock slot reads the flag
-/// (`Chest.cs:1303-1306`, `shop.rs::setup_travel_shop`).
+/// (`Chest.cs:1299-1302`, `shop.rs::setup_travel_shop`).
 fn use_peddlers_satchel(app: &mut App) -> bool {
     if app.world.peddlers_satchel_was_used {
         return false;
     }
-    app.world.peddlers_satchel_was_used = true; // `:45375`
+    app.world.peddlers_satchel_was_used = true; // `:45847`
     app.chat.new_text(
         crate::lang::text("Misc.PeddlersSatchelUsed"),
         crate::chat::COLOR_WORLD,
@@ -245,11 +263,11 @@ fn use_peddlers_satchel(app: &mut App) -> bool {
 }
 
 /// `Player.ItemCheck_UsePetLicenses` → `LicenseOrExchangePet` →
-/// `NPC.UnlockOrExchangePet` (`Player.cs:45352-45365`, `:45438-45445`,
-/// `NPC.cs:80894-80918`): the mid-swing gate is `ItemTimeIsZero &&
+/// `NPC.UnlockOrExchangePet` (`Player.cs:45824-45838`, `:45910-45917`,
+/// `NPC.cs:81873-81897`): the mid-swing gate is `ItemTimeIsZero &&
 /// (!petBoughtFlag || NPC.AnyNPCs(npcType))` — a bought license only
 /// re-fires while its pet is resident (the EXCHANGE path). The SP
-/// (`netMode != 1`) purchase arm (`:80904-80909`) raises the bought flag
+/// (`netMode != 1`) purchase arm (`:81883-81888`) raises the bought flag
 /// and prints the `Misc.License*Used` line in the World colour; the
 /// `TrySendData(7)` world sync is MP-only.
 ///
@@ -262,12 +280,19 @@ fn use_peddlers_satchel(app: &mut App) -> bool {
 /// `RngKey::UpdatePlayers` (§10.2's use-context precedent), the
 /// no-profile false, the legacy-0 roll, the heal + the genRand re-name)
 /// and posts `Misc.PetExchangeSuccess` on true / `Misc.PetExchangeFail`
-/// on false (`NPC.cs:80910-80917`) — the C# ALWAYS chats on the exchange
-/// and consumes either way (`:45442`); no flag re-raise, no license
+/// on false (`NPC.cs:81889-81896`) — the C# ALWAYS chats on the exchange
+/// and consumes either way (`:45914`); no flag re-raise, no license
 /// re-print. The bought flags are World fields (the
 /// `combat_book_was_used` standing-in); the town arrival gates
-/// (`Main.cs:65900-65911`) are LIVE on this branch (f43's splice).
-fn use_pet_license(app: &mut App, kind: u16) -> bool {
+/// (`Main.cs:67741-67752`) are LIVE on this branch (f43's splice). The
+/// exchange result is an argument (`run_powerup_arm` passes the real
+/// `exchange_resident_pet`) so the Fail-chat/consume witness can inject
+/// `false`.
+fn use_pet_license_with(
+    app: &mut App,
+    kind: u16,
+    exchange: impl FnOnce(&mut App, i32) -> bool,
+) -> bool {
     let (npc_type, key) = match kind {
         4829 => (637, "Misc.LicenseCatUsed"),
         4830 => (638, "Misc.LicenseDogUsed"),
@@ -279,7 +304,7 @@ fn use_pet_license(app: &mut App, kind: u16) -> bool {
         4830 => app.world.bought_dog,
         _ => app.world.bought_bunny,
     };
-    // `NPC.AnyNPCs(npcType)` (`NPC.cs:89873-89883`): active && type match.
+    // `NPC.AnyNPCs(npcType)` (`NPC.cs:91133-91143`): active && type match.
     // The g10 kinds carry the net ids — a resident TownCat/Dog/Bunny
     // answers (W4-f43b).
     let any = app
@@ -287,7 +312,7 @@ fn use_pet_license(app: &mut App, kind: u16) -> bool {
         .iter()
         .any(|n| n.hp > 0 && n.kind.net_id() == npc_type);
     if bought && !any {
-        return false; // `:45440` — no resident pet, no exchange
+        return false; // `:45912` — no resident pet, no exchange
     }
     if !bought {
         match kind {
@@ -298,24 +323,19 @@ fn use_pet_license(app: &mut App, kind: u16) -> bool {
         app.chat
             .new_text(crate::lang::text(key), crate::chat::COLOR_WORLD);
     } else {
-        // `RerollVariationForNPCType` (`:80910`) finds the resident pet
-        // and rerolls it (`:80910-80917` — f43's wired
+        // `RerollVariationForNPCType` (`:81889`) finds the resident pet
+        // and rerolls it (`:81889-81896` — f43's wired
         // `exchange_resident_pet`, the roll on the use-context
         // `Main.rand` = `RngKey::UpdatePlayers`). Success/Fail both
-        // consume one (`:45442`); no flag re-raise, no license re-print.
+        // consume one (`:45914`); no flag re-raise, no license re-print.
         // The burst rides the SAME use-context stream after the re-name
-        // (`NPC.cs:80951-80958` SP arm; g10's kept gore half, batch-L).
-        let success = crate::town_arrival_pets::exchange_resident_pet(
-            &mut app.npcs,
-            npc_type,
-            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-            Some((&mut app.gore, &app.world)),
-        );
+        // (`NPC.cs:81930-81938` SP arm; g10's kept gore half, batch-L).
+        let success = exchange(app, npc_type);
         app.chat.new_text(
             crate::lang::text(if success {
-                "Misc.PetExchangeSuccess" // `NPC.cs:80910-80912`
+                "Misc.PetExchangeSuccess" // `NPC.cs:81889-81891`
             } else {
-                "Misc.PetExchangeFail" // `:80914-80917`
+                "Misc.PetExchangeFail" // `:81893-81896`
             }),
             crate::chat::COLOR_WORLD,
         );
@@ -323,16 +343,16 @@ fn use_pet_license(app: &mut App, kind: u16) -> bool {
     true
 }
 
-/// `Player.ItemCheck_UseShimmerPermanentItems` (`Player.cs:45385-45423`):
+/// `Player.ItemCheck_UseShimmerPermanentItems` (`Player.cs:45857-45895`):
 /// six one-shot permanents, each gated on its own `used*` flag —
 /// 5337 Aegis Crystal (`usedAegisCrystal`, the +0.2 lifeRegenTime,
-/// `:19113-19116`), 5338 Aegis Fruit (`usedAegisFruit`, +4 defense,
-/// `:12853-12856`), 5339 Arcane Crystal (`usedArcaneCrystal`, the mana
-/// regen rows, `:19430-19433`/`:19453-19456`), 5340 Galaxy Pearl
+/// `:19214-19217`), 5338 Aegis Fruit (`usedAegisFruit`, +4 defense,
+/// `:12936-12939`), 5339 Arcane Crystal (`usedArcaneCrystal`, the mana
+/// regen rows, `:19538-19541`/`:19561-19564`), 5340 Galaxy Pearl
 /// (`usedGalaxyPearl`, +0.03 luck, `luck.rs`'s `RecalculateLuck` row),
-/// 5341 Gummy Worm (`usedGummyWorm`, +3 fishing, `:12857-12860`),
-/// 5342 Ambrosia (`usedAmbrosia`, the +0.05 speed triple, `:12861-
-/// 12866`). The `SendData(4)` syncs are MP-only.
+/// 5341 Gummy Worm (`usedGummyWorm`, +3 fishing, `:12940-12943`),
+/// 5342 Ambrosia (`usedAmbrosia`, the +0.05 speed triple, `:12944-
+/// 12949`). The `SendData(4)` syncs are MP-only.
 fn use_shimmer_permanent(app: &mut App, kind: u16) -> bool {
     let Some(p) = app.player.as_mut() else {
         return false;
@@ -342,25 +362,25 @@ fn use_shimmer_permanent(app: &mut App, kind: u16) -> bool {
             if p.used_aegis_crystal {
                 return false;
             }
-            p.used_aegis_crystal = true; // `:45390`
+            p.used_aegis_crystal = true; // `:45862`
         }
         5338 => {
             if p.used_aegis_fruit {
                 return false;
             }
-            p.used_aegis_fruit = true; // `:45396`
+            p.used_aegis_fruit = true; // `:45868`
         }
         5339 => {
             if p.used_arcane_crystal {
                 return false;
             }
-            p.used_arcane_crystal = true; // `:45402`
+            p.used_arcane_crystal = true; // `:45874`
         }
         5340 => {
             if p.used_galaxy_pearl {
                 return false;
             }
-            p.used_galaxy_pearl = true; // `:45408` — the Player field is the
+            p.used_galaxy_pearl = true; // `:45880` — the Player field is the
             // persistence owner; `update_luck` mirrors it into LuckState
             // (the g90 lane-7 shape, research/138 §2).
         }
@@ -368,20 +388,20 @@ fn use_shimmer_permanent(app: &mut App, kind: u16) -> bool {
             if p.used_gummy_worm {
                 return false;
             }
-            p.used_gummy_worm = true; // `:45414`
+            p.used_gummy_worm = true; // `:45886`
         }
         5342 => {
             if p.used_ambrosia {
                 return false;
             }
-            p.used_ambrosia = true; // `:45420`
+            p.used_ambrosia = true; // `:45892`
         }
         _ => return false,
     }
     true
 }
 
-/// `Player.ItemCheck_UseManaCrystal` (`Player.cs:45274-45288`):
+/// `Player.ItemCheck_UseManaCrystal` (`Player.cs:45746-45760`):
 /// `statManaMax < 200` → `statManaMax += 20; statManaMax2 += 20;
 /// statMana += 20` + `ManaEffect(20)` + `HandleSpecialEvent(1)` —
 /// STAR_POWER's "Use" flag, plus TOPPED_OFF when both caps are full
@@ -397,28 +417,28 @@ fn use_mana_crystal(app: &mut App) -> bool {
         p.mana_max_base += 20;
         p.mana_max += 20;
         p.mana += 20;
-        // `ManaEffect(20)` (`:45284` → `:4531-4538`): the pending-text seam
+        // `ManaEffect(20)` (`:45756` → `:4520-4527`): the pending-text seam
         // the world_sim player pass drains (`world_sim/player.rs:1400`).
         p.queue_mana_effect(20);
         (p.life_max_base, p.mana_max_base)
     };
-    let _ = app.achievements.complete_condition("STAR_POWER", "Use"); // `:45286` case 1
+    let _ = app.achievements.complete_condition("STAR_POWER", "Use"); // `:45758` case 1
     if life_base == 500 && mana_after == 200 {
         let _ = app.achievements.complete_condition("TOPPED_OFF", "Use");
     }
     true
 }
 
-/// `Player.ItemCheck_TryDestroyingDrones` (`Player.cs:45245-45272`): the
+/// `Player.ItemCheck_TryDestroyingDrones` (`Player.cs:45717-45744`): the
 /// Jim's Drone 5451 / Remote Control Car 5738 remotes KILL their owner's
 /// live 1020/1105 projectiles mid-swing. The gate is `ownedProjectileCounts
 /// [proj] > 0 && controlUseItem && ItemTimeIsZero && !mouseInterface` — NO
 /// `itemAnimation > 0` leg (unlike the consumable arms), and the kill does
 /// NOT `ApplyItemTime` (the drones are not consumable). `releaseUseItem =
-/// false` (`:45257`/`:45271`) keeps the held button from re-arming a use
+/// false` (`:45729`/`:45743`) keeps the held button from re-arming a use
 /// while the remote is held. The use START is refused while the projectile
-/// is out (`ItemCheck_CheckCanUse_Inner`, `:52067-52074`) and the shot is
-/// suppressed the same way (`:43519-43526`) — so the kill only ever runs
+/// is out (`ItemCheck_CheckCanUse_Inner`, `:52727-52734`) and the shot is
+/// suppressed the same way (`:43931-43938`) — so the kill only ever runs
 /// inside a swing that started with NO drone out.
 ///
 /// Deviation (ANALYSIS "W4-a6 drones"): the 1020/1105 projectile AI is
@@ -437,16 +457,16 @@ pub(crate) fn drone_destroy_check(app: &mut App) {
     if held.count == 0 {
         return;
     }
-    // `:42598-42603` — the dead/CCed player runs UpdateDead, not ItemCheck.
+    // `:43003-43008` — the dead/CCed player runs UpdateDead, not ItemCheck.
     if app.player.as_ref().is_some_and(|p| p.dead || p.cced()) {
         return;
     }
-    // `Player.cs:42847` — the `!JustDroppedAnItem && IsAllowedToHoldItems`
+    // `Player.cs:43257` — the `!JustDroppedAnItem && IsAllowedToHoldItems`
     // head gate wraps `ItemCheck_OwnerOnlyCode`, and the drone arm is called
-    // from inside it (`:43592`): no kill on the drop tick. The drop latch is
-    // `p.just_dropped_an_item` (`:5213`, cleared at the swing tail
-    // `:43338-43339`); `IsAllowedToHoldItems` is cleared only by the mounts
-    // 55/56/61 (`Mount.cs:5139,5144`, which also set `noItems`, so their use
+    // from inside it (`:44005`): no kill on the drop tick. The drop latch is
+    // `p.just_dropped_an_item` (`:5207-5208`, cleared at the swing tail
+    // `:43748-43751`); `IsAllowedToHoldItems` is cleared only by the mounts
+    // 55/56/61 (`Mount.cs:5203,5208`, which also set `noItems`, so their use
     // START is refused by `editing.rs`'s noItems gate) and folds true here.
     if app.player.as_ref().is_some_and(|p| p.just_dropped_an_item) {
         return;
@@ -458,7 +478,7 @@ pub(crate) fn drone_destroy_check(app: &mut App) {
     if !owned || !app.mine_down || ticks_of(app.item_time) != 0 || app.mouse_interface_now() {
         return;
     }
-    // `:45249-45256`/`:45263-45270` — the 1000-slot scan: every ACTIVE
+    // `:45721-45728`/`:45735-45742` — the 1000-slot scan: every ACTIVE
     // same-kind projectile of this owner dies.
     let owner = app.local_id as u8;
     for i in 0..app.projectiles.slots().len() {
@@ -467,7 +487,7 @@ pub(crate) fn drone_destroy_check(app: &mut App) {
             app.projectiles.kill(i);
         }
     }
-    app.mine_released = false; // `releaseUseItem = false`, `:45257`/`:45271`
+    app.mine_released = false; // `releaseUseItem = false`, `:45729`/`:45743`
 }
 
 /// The power-up `ItemCheck` machine — called once per tick from
@@ -479,11 +499,11 @@ pub(crate) fn drone_destroy_check(app: &mut App) {
 pub(crate) fn powerup_item_check(app: &mut App, press_edge: bool) -> bool {
     let held = app.inventory[app.selected];
     if held.count == 0 {
-        // `Player.cs:42824-42828`: a 0-stack slot is `Item.IsAir`
-        // (`:385-395`) but keeps its type through the swing; it only
+        // `Player.cs:43234-43238`: a 0-stack slot is `Item.IsAir`
+        // (`Item.cs:379-389`) but keeps its type through the swing; it only
         // `TurnToAir`s at the `itemAnimation == 0` head (the
         // `buckets.rs:89-99` fold). Mid-swing the C# cannot re-fire either
-        // (`itemTime = itemAnimation`, `:43323`), so the early return is inert.
+        // (`itemTime = itemAnimation`, `:43734`), so the early return is inert.
         if app.swing <= 0.0 && is_powerup(held.kind) {
             app.inventory[app.selected] = crate::item::EMPTY_SLOT;
         }
@@ -492,21 +512,21 @@ pub(crate) fn powerup_item_check(app: &mut App, press_edge: bool) -> bool {
     if !is_powerup(held.kind) {
         return false;
     }
-    // `:42598-42603` CCed / the dead player runs UpdateDead, not ItemCheck
+    // `:43003-43008` CCed / the dead player runs UpdateDead, not ItemCheck
     // (the recall machine's gate).
     if app.player.as_ref().is_some_and(|p| p.dead || p.cced()) {
         return false;
     }
-    // `Player.cs:42847` — the `ItemCheck_OwnerOnlyCode` head gate
+    // `Player.cs:43257` — the `ItemCheck_OwnerOnlyCode` head gate
     // `!JustDroppedAnItem && IsAllowedToHoldItems` wraps the whole use ladder
-    // (`:43595-43607`): a power-up press on the drop tick starts nothing and
+    // (`:44008-44020`): a power-up press on the drop tick starts nothing and
     // grants nothing (the drop key and the use press landing on the same tick
-    // is the only window). The latch is `p.just_dropped_an_item` (`:5213`,
+    // is the only window). The latch is `p.just_dropped_an_item` (`:5207-5208`,
     // set with the 10-tick drop animation, cleared when it runs out
-    // `:43338-43339`); `IsAllowedToHoldItems` folds true (its only clearing
-    // writers are mounts 55/56/61, `Mount.cs:5139,5144`, which also set
+    // `:43748-43751`); `IsAllowedToHoldItems` folds true (its only clearing
+    // writers are mounts 55/56/61, `Mount.cs:5203,5208`, which also set
     // `noItems` — the shared start refusal in `editing.rs`). The 0-stack
-    // air-out above stays outside this gate, as C#'s `:42824-42828` does.
+    // air-out above stays outside this gate, as C#'s `:43234-43238` does.
     if app.player.as_ref().is_some_and(|p| p.just_dropped_an_item) {
         return false;
     }
@@ -518,12 +538,17 @@ pub(crate) fn powerup_item_check(app: &mut App, press_edge: bool) -> bool {
         if use_start_refused(app, held.kind) {
             return false;
         }
-        // `ItemCheck_StartActualUse` → `ApplyItemAnimation` (`:51680`):
-        // the swing lasts useAnimation; `itemTime` stays 0 (the `:42836`
-        // decrement only runs when > 0), so the grant's `ItemTimeIsZero`
-        // leg fires THIS tick — the boss-spawner start shape.
+        // `ItemCheck_StartActualUse` → `ApplyItemAnimation` (`:52404`) arms
+        // `itemAnimation = itemAnimationMax`, then the SAME ItemCheck's
+        // `itemAnimation--` (`:43224`) leaves `max - 1` on the press tick;
+        // the port's head decay already ran earlier this tick
+        // (`start_use_timers`, `editing.rs:601`), so fold that tick here or
+        // the swing outlasts the C# cadence by one tick.
+        // `itemTime` stays 0 (the `:43246` decrement only runs when > 0), so
+        // the grant's `ItemTimeIsZero` leg fires THIS tick — the boss-spawner
+        // start shape.
         app.swing_max = crate::item::use_animation_secs_of(held.kind, held.prefix);
-        app.swing = app.swing_max;
+        app.swing = (app.swing_max - ONE_TICK_SECS).max(0.0);
         start_swing_extras(app, held.kind);
         app.attack_cd = app.swing_max;
         app.reuse_delay = crate::prefix::prefixed_stats(held.kind, held.prefix)
@@ -605,7 +630,32 @@ mod tests {
         assert_eq!(t.color, crate::combat_text::HEAL_LIFE);
     }
 
-    /// Holding LMB grants ONCE per press (the `:42733` press edge), not
+    /// `Player.cs:52404` + `:43224` — `ItemCheck_StartActualUse` arms
+    /// `itemAnimation = 30`, then the SAME ItemCheck's `itemAnimation--`
+    /// leaves 29 on the press tick (the `start_use_timers` fold,
+    /// `editing.rs:601`). The power-up swing must not outlast the C#'s
+    /// 30-tick cadence (`:45780`'s `itemAnimation > 0` gate).
+    #[test]
+    fn powerup_press_tick_consumes_one_swing_tick() {
+        let mut app = rig(29, 3);
+        tick(&mut app); // idle: the press edge arms
+        app.mine_down = true;
+        tick(&mut app); // the use
+        assert_eq!(
+            ticks_of(app.swing),
+            29,
+            "30 - same-tick itemAnimation-- (:43224)"
+        );
+        app.mine_down = false;
+        for _ in 0..28 {
+            tick(&mut app);
+        }
+        assert_eq!(ticks_of(app.swing), 1, "one animation tick left");
+        tick(&mut app);
+        assert_eq!(ticks_of(app.swing), 0, "the 30th decrement expired the swing");
+    }
+
+    /// Holding LMB grants ONCE per press (the `:43143` press edge), not
     /// every tick — the stack drains by one, not thirty.
     #[test]
     fn holding_lmb_uses_one_crystal_not_every_tick() {
@@ -652,7 +702,7 @@ mod tests {
             app.attack_cd = 0.0;
             app.reuse_delay = 0.0;
             app.swing = 0.0;
-            // `ApplyItemTime` (`Player.cs:45310`) also re-arms `item_time`;
+            // `ApplyItemTime` (`Player.cs:45782`) also re-arms `item_time`;
             // the mid-swing gate reads it zero, so clear it for the next use.
             app.item_time = 0.0;
             app.mine_down = true;
@@ -700,7 +750,7 @@ mod tests {
     }
 
     /// The permanent mana base survives the per-tick `statManaMax2` rebase
-    /// (`ResetEffects` `:18389`) — the crystal's +20 is not wiped next tick.
+    /// (`ResetEffects` `:18490`) — the crystal's +20 is not wiped next tick.
     #[test]
     fn mana_crystal_base_survives_the_rebase() {
         let mut app = rig(109, 3);
@@ -785,7 +835,7 @@ mod tests {
             app.attack_cd = 0.0;
             app.reuse_delay = 0.0;
             app.swing = 0.0;
-            app.item_time = 0.0; // `ApplyItemTime` re-arm (`Player.cs:45310`)
+            app.item_time = 0.0; // `ApplyItemTime` re-arm (`Player.cs:45766`)
             app.mine_down = true;
             tick(&mut app);
         }
@@ -807,7 +857,7 @@ mod tests {
     }
 
     /// Demon Heart outside expert mode refuses the use START
-    /// (`:52051-52054`) — no swing, no grant, no consume.
+    /// (`:52711-52714`) — no swing, no grant, no consume.
     #[test]
     fn demon_heart_outside_expert_refuses() {
         let mut app = rig(3335, 2);
@@ -845,7 +895,7 @@ mod tests {
         app.mine_down = true;
         tick(&mut app);
         assert_eq!(app.inventory[app.selected].count, 1, "the second refuses");
-        assert_eq!(app.swing, 0.0, "the used heart refuses the START (`:52051`)");
+        assert_eq!(app.swing, 0.0, "the used heart refuses the START (`:52711`)");
     }
 
     /// W4-g87 keep-one (research/263 §6.5) — the RNG census on the surviving
@@ -854,7 +904,7 @@ mod tests {
     /// draws nothing either). The Minecart Powerup's Mech `Prefix(-1)` rides
     /// UpdatePlayers (the use's swap) but the Mech is NON-prefixable, so it
     /// draws nothing either — and the muted pickup chime draws nothing.
-    /// The ApplyItemTime 30-tick cadence pins ride along (`:45196`/`:45206`).
+    /// The ApplyItemTime 30-tick cadence pins ride along (`:45668`/`:45678`).
     ///
     /// a08-pw01-1: the Demon Heart (3335) and the Minecart Powerup (5289) are
     /// NOT `crate::powerups::is_powerup` kinds — `update_editing` drives them
@@ -920,7 +970,7 @@ mod tests {
         assert_eq!(mech.count, 1);
     }
 
-    /// The minecart powerup has NO flag gate (`:45204` — only the crystal
+    /// The minecart powerup has NO flag gate (`:45676` — only the crystal
     /// arms carry one): a second use grants a SECOND mech (the stack
     /// merges) while the unlock flag stays true.
     #[test]
@@ -935,7 +985,7 @@ mod tests {
         app.attack_cd = 0.0;
         app.reuse_delay = 0.0;
         app.swing = 0.0;
-        app.item_time = 0.0; // `ApplyItemTime` re-arm (`Player.cs:45310`)
+        app.item_time = 0.0; // `ApplyItemTime` re-arm (`Player.cs:45678`)
         app.mine_down = true;
         tick(&mut app);
         assert_eq!(app.inventory[app.selected].count, 0, "both consumed");
@@ -943,7 +993,7 @@ mod tests {
         assert_eq!(mech.count, 2, "the second use grants again");
     }
 
-    /// The QuickSpawnItem overflow leg (`GetOrDropItem` `:7196-7199`): a
+    /// The QuickSpawnItem overflow leg (`GetOrDropItem` `:7183-7186`): a
     /// full inventory with no vault spawns the mech as a world drop at the
     /// player's centre instead of losing it.
     #[test]
@@ -979,7 +1029,7 @@ mod tests {
     }
 
     /// A second Artisan Loaf refuses the grant AND the consume (the
-    /// `!ateArtisanBread` gate `:45218`).
+    /// `!ateArtisanBread` gate `:45690`).
     #[test]
     fn a_second_artisan_loaf_refuses() {
         let mut app = rig(5326, 2);
@@ -1000,13 +1050,13 @@ mod tests {
         app.mine_down = true;
         tick(&mut app);
         assert_eq!(app.inventory[app.selected].count, 1, "the second refuses");
-        // The START is NOT refused (`:52051` only gates the Demon Heart); the
+        // The START is NOT refused (`:52711` only gates the Demon Heart); the
         // `!ateArtisanBread` leg (`:45690`) refuses the GRANT inside the swing.
         assert!(app.swing > 0.0, "the used loaf still starts the use (`:45690`)");
     }
 
     /// Combat Book 4382: the world flag flips, the World-colour chat line
-    /// prints, one consumed (`:45324-45331`).
+    /// prints, one consumed (`:45796-45803`).
     #[test]
     fn combat_book_sets_the_world_flag_and_chats() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -1035,7 +1085,7 @@ mod tests {
         assert!(app.chat.messages.is_empty(), "no chat on refusal");
     }
 
-    /// Combat Book Volume Two 5336: its OWN flag (`:45337-45344`) — the
+    /// Combat Book Volume Two 5336: its OWN flag (`:45809-45816`) — the
     /// vol.1 flag does not gate it, and it does not set vol.1's.
     #[test]
     fn combat_book_volume_two_sets_its_own_flag() {
@@ -1067,7 +1117,7 @@ mod tests {
 
     /// Torch God's Favor 5043: the unlock flag + the builder-accessory
     /// status slot 11 flip, GAIN_TORCH_GODS_FAVOR completes, the TorchGod
-    /// bestiary kill registers, one consumed (`:45226-45243`).
+    /// bestiary kill registers, one consumed (`:45698-45715`).
     #[test]
     fn torch_gods_favor_unlocks_the_biome_torches() {
         let mut app = rig(5043, 2);
@@ -1107,7 +1157,7 @@ mod tests {
     }
 
     /// Peddler's Satchel 5343: the world flag flips, the World-colour chat
-    /// line prints, one consumed (`:45368-45383`).
+    /// line prints, one consumed (`:45840-45855`).
     #[test]
     fn peddlers_satchel_sets_the_world_flag_and_chats() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -1137,7 +1187,7 @@ mod tests {
     }
 
     /// Cat License 4829: boughtCat flips, the World-colour chat line
-    /// prints, one consumed (`:45354-45357`, `NPC.cs:80904-80909`).
+    /// prints, one consumed (`:45826-45829`, `NPC.cs:81883-81888`).
     #[test]
     fn cat_license_sets_bought_cat_and_chats() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -1173,7 +1223,7 @@ mod tests {
         assert!(!app.world.bought_dog);
     }
 
-    /// A bought license with no resident pet refuses (`:45440`'s
+    /// A bought license with no resident pet refuses (`:45912`'s
     /// `!petBoughtFlag || AnyNPCs(npcType)` gate — the port ships no town
     /// pets, so the exchange is unreachable): no consume, no chat.
     #[test]
@@ -1188,7 +1238,7 @@ mod tests {
     }
 
     /// A resident NON-pet NPC does not open the exchange gate — the LIVE
-    /// scan matches net ids, not mere liveness (`NPC.cs:89873-89883`;
+    /// scan matches net ids, not mere liveness (`NPC.cs:91133-91143`;
     /// the g87 closeout `26620538e`'s twin witness, research/138 §11.3).
     #[test]
     fn a_resident_non_pet_does_not_open_the_exchange() {
@@ -1216,11 +1266,11 @@ mod tests {
     // refusal witnesses above still hold (no resident / a non-pet); the
     // positive Success/Fail pair lands below.
 
-    /// W4-f43b — the Success leg (`NPC.cs:80910-80912`): a bought license
+    /// W4-f43b — the Success leg (`NPC.cs:81889-81891`): a bought license
     /// with a resident TownCat rerolls the variation (the ≤100-draw
     /// `Main.rand.Next(6)` on `RngKey::UpdatePlayers`), heals to full,
     /// re-names on the genRand alias and posts `Misc.PetExchangeSuccess`;
-    /// one consumed (`:45442` — the C# consumes either way).
+    /// one consumed (`:45914` — the C# consumes either way).
     #[test]
     fn a_resident_cat_exchanges_with_the_success_chat() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -1228,12 +1278,12 @@ mod tests {
         let mut app = rig(4829, 2);
         app.world.bought_cat = true;
         let mut cat = crate::npc::Npc::new(crate::npc::NpcKind::TownCat, 32.0, 32.0, 1, 0.0);
-        cat.hp = 10; // hurt — the exchange heals (`NPC.cs:80950`)
+        cat.hp = 10; // hurt — the exchange heals (`NPC.cs:81929`)
         cat.variation_index = 0;
         app.npcs.push(cat);
         // Pin the roll stream so a change is immediate when the exchange is
         // the first draw: walk seeds until one answers != 0. The ≤100-draw
-        // reroll cap (`NPC.cs:80941`) guarantees a change regardless of any
+        // reroll cap (`NPC.cs:81920`) guarantees a change regardless of any
         // preceding use-context draws — the probability all 100 repeat the
         // old index is (1/6)^100, so the Success leg is certain; the pin
         // just makes the common case a single draw.
@@ -1251,22 +1301,53 @@ mod tests {
         assert_eq!(line.color, crate::chat::COLOR_WORLD);
         let cat = &app.npcs[0];
         assert_ne!(cat.variation_index, 0, "the reroll changed the variation");
-        assert_eq!(cat.hp, cat.max_hp, "life = lifeMax (:80950)");
+        assert_eq!(cat.hp, cat.max_hp, "life = lifeMax (:81929)");
         assert!(app.world.bought_cat, "no flag re-raise");
     }
 
-    /// W4-f43b — the Fail leg (`NPC.cs:80914-80917`): a resident whose
-    /// every reroll draw repeats the old index fails, posts
-    /// `Misc.PetExchangeFail` and STILL consumes one — never a silent
-    /// consume (the g87 closeout's fold, research/138 §11.3). A
-    /// fixed-seed stream is walked to force 100 identical draws is
-    /// impractical; the legacy-profile twin pins the deterministic fail:
+    /// W4-f43b — the Fail leg (`NPC.cs:81893-81896`): a resident Cat whose
+    /// every reroll draw repeats the old index (`NPC.cs:81920-81927`, the
+    /// ≤100-draw loop) posts `Misc.PetExchangeFail` and STILL consumes one —
+    /// never a silent consume (the g87 closeout's fold, research/138 §11.3).
+    /// A seeded `Main.rand` stream cannot repeat the old variation 100 times
+    /// ((1/6)^100), so the witness injects the failed exchange result at the
+    /// arm seam; the legacy-profile slime witness below pins the same
+    /// `RerollVariation == false` result against the real
+    /// `exchange_resident_pet` (`Profiles.cs:83-86`).
+    #[test]
+    fn a_cat_license_exchange_fail_chats_and_consumes_one() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = rig(4829, 2);
+        app.world.bought_cat = true;
+        let mut cat = crate::npc::Npc::new(crate::npc::NpcKind::TownCat, 32.0, 32.0, 1, 0.0);
+        cat.hp = 10;
+        cat.variation_index = 0;
+        app.npcs.push(cat);
+        let held = app.inventory[app.selected];
+        app.swing = ONE_TICK_SECS;
+        app.item_time = 0.0;
+        assert!(
+            run_powerup_arm_with(&mut app, held, |_, _| false),
+            "the failed exchange still completes the use"
+        );
+        assert_eq!(ticks_of(app.item_time), 45, "ApplyItemTime (:45914) ran");
+        assert_eq!(app.inventory[app.selected].count, 1, "one consumed on Fail");
+        let line = app.chat.messages.first().expect("the exchange chat");
+        assert_eq!(line.text, crate::lang::text("Misc.PetExchangeFail"));
+        assert_eq!(line.color, crate::chat::COLOR_WORLD);
+        assert!(app.world.bought_cat, "no flag re-raise");
+        assert_eq!(app.npcs[0].variation_index, 0, "the variation is unchanged");
+        assert_eq!(app.npcs[0].hp, 10, "no heal on failure");
+    }
+
+    /// W4-f43b — the Fail leg's legacy-profile half (`NPC.cs:81893-81896`):
     /// a resident TOWN SLIME at variation 0 has a LegacyNPCProfile whose
-    /// RollVariation is the constant 0 (`Profiles.cs:83-86`) — the
-    /// exchange fails with ZERO draws. (The slime's own license does not
-    /// exist; the cat license's scan targets 637 only, so the witness
-    /// drives `exchange_resident_pet` directly for the slime and the
-    /// cat-license Fail path via the no-change stream below.)
+    /// RollVariation is the constant 0 (`Profiles.cs:83-86`) — the exchange
+    /// fails with ZERO draws and no heal. (The slime's own license does not
+    /// exist; the cat license's scan targets 637 only, so this witness
+    /// drives `exchange_resident_pet` directly for the slime; the cat-license
+    /// Fail chat + consume-on-Fail ride the injected-result witness above.)
     #[test]
     fn a_legacy_slime_exchange_fails_without_a_draw() {
         let mut app = rig(4829, 1);
@@ -1293,7 +1374,7 @@ mod tests {
     }
 
     /// The six shimmer permanents each set their OWN flag and consume one
-    /// (`:45385-45423`): 5337 aegis crystal, 5338 aegis fruit, 5339 arcane
+    /// (`:45857-45895`): 5337 aegis crystal, 5338 aegis fruit, 5339 arcane
     /// crystal, 5340 galaxy pearl (the luck-state field), 5341 gummy worm,
     /// 5342 ambrosia.
     #[test]
@@ -1341,7 +1422,7 @@ mod tests {
     }
 
     /// The Aegis Fruit's +4 defense + the Ambrosia speed triple land in the
-    /// per-tick equip pass (`UpdatePermanentBoosters`, `:12853-12866`) and
+    /// per-tick equip pass (`UpdatePermanentBoosters`, `:12934-12950`) and
     /// SURVIVE the next tick's ResetEffects (the permanents re-apply).
     #[test]
     fn aegis_fruit_and_ambrosia_boosters_apply_every_tick() {
@@ -1381,7 +1462,7 @@ mod tests {
         assert!((p.luck_state.luck - 0.03).abs() < 1e-6, "the +0.03 row");
     }
 
-    /// W4-a6 — the TRAINING_DAY hook (`Player.cs:25695-25698`): BOTH world
+    /// W4-a6 — the TRAINING_DAY hook (`Player.cs:25876-25879`): BOTH world
     /// book flags standing fires progression 40 through the player pass
     /// (the g90 lane-7 consumer); one book alone fires nothing.
     #[test]
@@ -1400,7 +1481,7 @@ mod tests {
         assert!(!training(&app), "one book alone fires nothing");
         app.world.combat_book_volume_two_was_used = true;
         crate::world_sim::player::update_player(&mut app, 1.0 / 60.0);
-        assert!(training(&app), "the pair completes TRAINING_DAY (`:25697`)");
+        assert!(training(&app), "the pair completes TRAINING_DAY (`:25878`)");
     }
 
     /// Plant a live owned projectile of `kind` in the pool + arm the count
@@ -1421,7 +1502,7 @@ mod tests {
     }
 
     /// Jim's Drone 5451 with a live 1020: the mid-swing kill fires
-    /// (`:45247-45257`) — the projectile dies, `mine_released` clears, the
+    /// (`:45719-45729`) — the projectile dies, `mine_released` clears, the
     /// stack is untouched (the remote is not consumable).
     #[test]
     fn jims_drone_kills_the_live_drone_mid_swing() {
@@ -1439,7 +1520,7 @@ mod tests {
     }
 
     /// Remote Control Car 5738 with a live 1105: the same kill
-    /// (`:45259-45271`).
+    /// (`:45731-45743`).
     #[test]
     fn remote_control_car_kills_the_live_car_mid_swing() {
         let mut app = rig(5738, 1);
@@ -1456,7 +1537,7 @@ mod tests {
     }
 
     /// The kill gate needs `controlUseItem` — a released button does not
-    /// destroy (`:45247`).
+    /// destroy (`:45719`).
     #[test]
     fn the_drone_kill_needs_the_button_held() {
         let mut app = rig(5451, 1);
@@ -1471,7 +1552,7 @@ mod tests {
     }
 
     /// The kill gate needs `ItemTimeIsZero` — a live action cadence does
-    /// not destroy (`:45247`).
+    /// not destroy (`:45719`).
     #[test]
     fn the_drone_kill_waits_for_item_time_zero() {
         let mut app = rig(5451, 1);
@@ -1486,7 +1567,7 @@ mod tests {
     }
 
     /// Another owner's drone survives — the scan is `owner == whoAmI`
-    /// (`:45252`).
+    /// (`:45724`).
     #[test]
     fn the_drone_kill_spares_other_owners() {
         let mut app = rig(5451, 1);
@@ -1515,7 +1596,7 @@ mod tests {
     }
 
     /// The use START is refused while the drone is out
-    /// (`ItemCheck_CheckCanUse_Inner`, `:52067-52070`) — no swing arms.
+    /// (`ItemCheck_CheckCanUse_Inner`, `:52727-52730`) — no swing arms.
     #[test]
     fn jims_drone_use_start_refuses_while_the_drone_is_out() {
         let mut app = rig(5451, 1);
