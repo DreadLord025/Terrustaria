@@ -780,7 +780,7 @@ pub mod id {
     /// `145 SyncItemsWithShimmerDeprecated` (`MessageID.cs:304`) — DEAD:
     /// no writer case, no reader case (the default arm drops it), zero send
     /// sites tree-wide. The shimmer item sync became `146 ShimmerActions`.
-    /// Constant + census doc only (the 24 precedent).
+    /// Constant + census doc only (a frame with neither arm, unlike 24).
     pub const SHIMMER_ITEMS_DEPRECATED: u8 = 145;
     /// `146 ShimmerActions` (`MessageID.cs:306`) — writer
     /// `NetMessage.cs:1611-1623` (`(byte)kind` then kind 0: a Vector2;
@@ -793,7 +793,7 @@ pub mod id {
     /// `148 SyncItemCannotBeTakenByEnemiesDeprecated` (`MessageID.cs:310`)
     /// — DEAD: no writer case, no reader case, zero send sites tree-wide.
     /// The enemy-grab lock became the `21` bit-3 tail. Constant + census
-    /// doc only (the 24/145 precedent).
+    /// doc only (neither arm, same dead shape as 145).
     pub const ITEM_ENEMY_LOCK_DEPRECATED: u8 = 148;
     /// `152 ItemUseSound` (`MessageID.cs:318`) — writer
     /// `NetMessage.cs:1643-1645` (`(byte)player` only), reader
@@ -893,9 +893,9 @@ pub mod id {
     // the d89-d100/c27 lanes). Bodies + codecs only; the dispatcher apply/relay
     // arms are the g48-g52 apply-wiring lanes / S1-I-4. ----
     /// `24 UnusedMeleeStrike` (`MessageID.cs:57`) — DEAD: no `SendData(24)`
-    /// call site anywhere; the writer arm exists (`NetMessage.cs:765-768`,
+    /// call site anywhere; the writer arm exists (`NetMessage.cs:771-774`,
     /// `(short)npc + (byte)player`) but the reader asserts false
-    /// (`MessageBuffer.cs:1706-1708`, `Invariant.Assert(false,
+    /// (`MessageBuffer.cs:1758-1760`, `Invariant.Assert(false,
     /// "UnusedMeleeStrike")`) and reads NOTHING — there is no live reader
     /// codec to port. d91 censused it dead; constant + census doc only, the
     /// writer bytes recorded above verbatim (no variant is invented for an
@@ -15033,7 +15033,7 @@ mod tests {
         let (server, mut socks) = relay_server_with_peers(3);
         for i in 1..=2 {
             server.set_state(i, slot_state::IN_WORLD);
-            server.ensure_sections(i, 900, 600); // 5x4 grid
+            server.ensure_sections(i, 900, 600); // 4x4 floor grid (stream_sections_x/y)
         }
         // Slot 3 never reaches State 10 — its broadcast flag stays closed
         // (the C# State never lowers; `Reset` clears on reuse only).
@@ -15061,7 +15061,15 @@ mod tests {
         server.relay_tile_square(&one_tile_square(410, 160, 1, 1), None);
         assert!(drained_ids(&mut socks[0]).is_empty());
         assert_eq!(drained_ids(&mut socks[1]), vec![id::SECTION_RANGE]);
-        // Nobody holds (4,3): the square reaches no one.
+        // In-grid but unheld: (650,450) is section (3,3) of the 4x4 grid —
+        // nobody holds it, so the square reaches no one.
+        server.relay_tile_square(&one_tile_square(650, 450, 1, 1), None);
+        assert!(drained_ids(&mut socks[0]).is_empty());
+        assert!(drained_ids(&mut socks[1]).is_empty());
+        // Out-of-grid probe: (850,550) is section (4,3), past the port's
+        // 4-wide latch grid, so the bounds guard skips it (the C# array
+        // carries an extra +1 slack column/row, `RemoteClient.cs:35`; the
+        // port's stream grid is the floor count, R-L7-9).
         server.relay_tile_square(&one_tile_square(850, 550, 1, 1), None);
         assert!(drained_ids(&mut socks[0]).is_empty());
         assert!(drained_ids(&mut socks[1]).is_empty());
@@ -18369,13 +18377,15 @@ mod tests {
     }
     }
 
-    /// W4-g51 id-140: the `140` C2s twin (kinds 1/2, the client's town-slime
-    /// transform requests) byte-pins the kind byte + int value
-    /// (`NetMessage.cs:1591-1594`) and round-trips — the same body the S2c
-    /// kind-0 credits arm carries.
+    /// W4-g51 id-140: kinds 1/2 (the client's town-slime transform requests)
+    /// C2s, kind 0 (the host's credits-roll remaining time) S2c — the same
+    /// kind byte + int body (`NetMessage.cs:1627-1630`) gated per direction
+    /// by the C# readers (`MessageBuffer.cs:4344-4369`).
     #[test]
     fn w4_g51_misc_event_value_c2s_round_trips() {
-        for (kind, value) in [(1u8, 7i32), (2, 12), (0, 28800)] {
+        // kinds 1/2 are the client's town-slime transform requests
+        // (`MessageBuffer.cs:4356-4367`, netMode == 2 host only).
+        for (kind, value) in [(1u8, 7i32), (2, 12)] {
             let v = MiscEventValue { kind, value };
             let mut body = vec![kind];
             body.extend_from_slice(&value.to_le_bytes());
@@ -18386,6 +18396,18 @@ mod tests {
                 C2s::MiscEventValue(d) => assert_eq!(d, v),
                 other => panic!("expected 140, got {:?}", other.msg_id()),
             }
+        }
+        // kind 0 is the host's credits-roll remaining time (`:4350-4355`,
+        // netMode == 1 client only) — S2c, not C2s.
+        let v = MiscEventValue { kind: 0, value: 28800 };
+        let mut body = vec![0u8];
+        body.extend_from_slice(&28800i32.to_le_bytes());
+        let f = S2c::MiscEventValue(v).encode();
+        assert_eq!(f[2], 140);
+        assert_eq!(&f[3..], &body);
+        match S2c::decode(f[2], &mut NetReader::new(&f[3..])).expect("decode") {
+            S2c::MiscEventValue(d) => assert_eq!(d, v),
+            other => panic!("expected 140, got {:?}", other.msg_id()),
         }
     }
 
@@ -18559,11 +18581,12 @@ mod tests {
 
     #[test]
     fn w4_f21_unused_melee_strike_is_censused_dead() {
-        // `24` — no `SendData(24)` site exists; the reader asserts false and
-        // reads nothing (`MessageBuffer.cs:1706-1708`). The constant records
-        // the id; the writer's `(short)npc + (byte)player` bytes
-        // (`NetMessage.cs:765-768`) are documented at the constant, NOT
-        // ported as a live codec (an asserting reader has no decode).
+        // `24` — no `SendData(24)` site exists; the writer arm exists
+        // (`NetMessage.cs:771-774`: `(short)npc + (byte)player`), but the
+        // reader asserts false and reads nothing (`MessageBuffer.cs:1758-1760`).
+        // The constant records the id; the writer bytes are documented at
+        // the constant, NOT ported as a live codec (an asserting reader has
+        // no decode).
         assert_eq!(id::UNUSED_MELEE_STRIKE, 24);
         // The writer shape, pinned as raw bytes for the census record:
         let w = NetWriter::open(id::UNUSED_MELEE_STRIKE).i16(7).u8(3).finish();
@@ -18997,15 +19020,24 @@ mod tests {
         let mut w = tr_core::binio::Writer::new();
         e.write_net(&mut w);
         let record = w.into_inner();
+        // `TileEntity.Write(writer, ent, networkSend: true)`
+        // (`TileEntity.cs:173-197`): type byte 1 (ItemFrame), x=100, y=200,
+        // then `TEItemFrame.WriteExtraData` (`TEItemFrame.cs:42-44`):
+        // (short)type 3093 = 0x0C15, (byte)prefix 81, (short)stack 1 — 10
+        // bytes, no entity id (it rides the body's leading int).
+        let expected_record = vec![0x01u8, 100, 0, 200, 0, 0x15, 0x0C, 81, 1, 0];
+        assert_eq!(record.len(), 10);
+        assert_eq!(record, expected_record, "the C# TEItemFrame network record");
         let t = TileEntitySharing {
             id: 42,
             record: record.clone(),
         };
         let mut body = 42i32.to_le_bytes().to_vec();
         body.push(1); // exists
-        body.extend_from_slice(&record);
+        body.extend_from_slice(&expected_record);
         let f = S2c::TileEntitySharing(t.clone()).encode();
         assert_eq!(f[2], 86);
+        assert_eq!(f.len(), 3 + 4 + 1 + 10);
         assert_eq!(&f[3..], &body);
         let mut r = NetReader::new(&f[3..]);
         match S2c::decode(f[2], &mut r).expect("decode") {
@@ -19139,22 +19171,24 @@ mod tests {
     fn w4_f21_item_tweaker_round_trips() {
         // `NetMessage.cs:1232-1296`: (short)slot + BitsByte 1 + gated
         // fields; BitsByte 2 rides only under bit 7. The CommonCode.cs
-        // sends use number2 = 1f -> damage-only (bit 1).
-        let dmg_only = ItemTweaker {
+        // sends pass number2 = 1f (`CommonCode.cs:68-74`), so bitsByte6 =
+        // (byte)1 → bit 0 = `inner.color.PackedValue` (`uint`,
+        // `NetMessage.cs:1252-1255`), NOT damage (bit 1, `:1256-1259`).
+        let color_only = ItemTweaker {
             slot: 12,
-            flags: BitsByte(0b0000_0010),
-            damage: 50,
+            flags: BitsByte(0b0000_0001),
+            color: 0xFF_80_40_20,
             ..Default::default()
         };
-        let f = S2c::ItemTweaker(dmg_only).encode();
+        let f = S2c::ItemTweaker(color_only).encode();
         assert_eq!(f[2], 88);
         let mut body = 12i16.to_le_bytes().to_vec();
-        body.push(0b0000_0010); // bit 1: damage
-        body.extend_from_slice(&50u16.to_le_bytes());
+        body.push(0b0000_0001); // bit 0: color
+        body.extend_from_slice(&0xFF_80_40_20u32.to_le_bytes());
         assert_eq!(&f[3..], &body);
         let mut r = NetReader::new(&f[3..]);
         match S2c::decode(f[2], &mut r).expect("decode") {
-            S2c::ItemTweaker(d) => assert_eq!(d, dmg_only),
+            S2c::ItemTweaker(d) => assert_eq!(d, color_only),
             other => panic!("expected 88, got {:?}", other.msg_id()),
         }
         assert_eq!(r.remaining(), 0);
@@ -19538,6 +19572,35 @@ mod tests {
             }
             other => panic!("expected 121, got {:?}", other.msg_id()),
         }
+        // The tail is keyed by `command` (`TEDisplayDoll.WriteData`,
+        // `TEDisplayDoll.cs:792-812`), not by the port's data variant: a
+        // command-2 frame is always one pose byte and a non-2 command is
+        // always the 5-byte item triple, even when `data` disagrees.
+        let cmd_pose_item = DisplayDollSync {
+            command: 2,
+            data: DollSyncData::Item(TeItem { kind: 100, prefix: 81, stack: 1 }),
+            ..d
+        };
+        let f = C2s::DisplayDollSync(cmd_pose_item).encode();
+        assert_eq!(f.len(), 3 + 7 + 1);
+        assert_eq!(f[f.len() - 1], 0);
+        match C2s::decode(121, &mut NetReader::new(&f[3..])).expect("decode") {
+            C2s::DisplayDollSync(got) => assert_eq!(got.data, DollSyncData::Pose(0)),
+            other => panic!("expected 121, got {:?}", other.msg_id()),
+        }
+        let cmd_item_pose = DisplayDollSync {
+            command: 0,
+            data: DollSyncData::Pose(3),
+            ..d
+        };
+        let f = C2s::DisplayDollSync(cmd_item_pose).encode();
+        assert_eq!(f.len(), 3 + 7 + 5);
+        match C2s::decode(121, &mut NetReader::new(&f[3..])).expect("decode") {
+            C2s::DisplayDollSync(got) => {
+                assert_eq!(got.data, DollSyncData::Item(TeItem::default()));
+            }
+            other => panic!("expected 121, got {:?}", other.msg_id()),
+        }
         // A truncated slot tail must not decode.
         assert!(C2s::decode(121, &mut NetReader::new(&body[..body.len() - 1])).is_none());
     }
@@ -19756,8 +19819,10 @@ mod tests {
     #[test]
     fn w4_f21_shimmer_items_deprecated_is_censused_dead() {
         // `145` — no writer case, no reader case, zero send sites; the
-        // shimmer item sync became 146. Constant + census doc only (the
-        // 24 precedent: no variant for a frame with neither arm).
+        // shimmer item sync became 146. Constant + census doc only
+        // (neither arm; 24 differs — it has a dead writer arm and an
+        // asserting reader, `NetMessage.cs:771-774` /
+        // `MessageBuffer.cs:1758-1760`).
         assert_eq!(id::SHIMMER_ITEMS_DEPRECATED, 145);
         assert!(C2s::decode(145, &mut NetReader::new(&[])).is_none());
         assert!(S2c::decode(145, &mut NetReader::new(&[])).is_none());
@@ -19809,7 +19874,8 @@ mod tests {
     fn w4_f21_item_enemy_lock_deprecated_is_censused_dead() {
         // `148` — no writer case, no reader case, zero send sites; the
         // enemy-grab lock became the 21 bit-3 tail (d98's wave I).
-        // Constant + census doc only (the 24/145 precedent).
+        // Constant + census doc only (neither arm, like 145; 24 differs —
+        // dead writer arm + asserting reader).
         assert_eq!(id::ITEM_ENEMY_LOCK_DEPRECATED, 148);
         assert!(C2s::decode(148, &mut NetReader::new(&[])).is_none());
         assert!(S2c::decode(148, &mut NetReader::new(&[])).is_none());
@@ -20247,93 +20313,145 @@ mod tests {
             S2c::NpcPortalTeleport(d) => assert_eq!(d, p),
             other => panic!("expected 100, got {:?}", other.msg_id()),
         }
-        assert!(C2s::decode(84, &mut NetReader::new(&body[..4])).is_none());
+        assert!(C2s::decode(100, &mut NetReader::new(&body)).is_none());
     }
 
     #[test]
     fn w4_f21_tail_census_this_branch_closes_43_of_44() {
         // The f21 census: MessageID 1-162 vs net.rs + the d89-d100/c27
-        // lanes found 44 MISSING ids; 132 PlayLegacySound is dead (zero
-        // PlayNetSound call-sites) and skipped per the task. This branch
-        // ports the other 43 — constants for all of them (the dead
-        // 24/145/148 are census-doc-only, the 24 precedent).
+        // lanes found 44 MISSING ids. 132 PlayLegacySound was already ported
+        // by L7-9 (`PlayLegacySound`, both directions) even though the C#
+        // `PlayNetSound` helper has zero call sites — this branch adds the
+        // other 43: constants for all of them (the dead 24/145/148 are
+        // census-doc-only: 24 has a dead writer arm and an asserting reader,
+        // `NetMessage.cs:771-774` / `MessageBuffer.cs:1758-1760`; 145/148
+        // have neither arm).
         let f21_ids: [u8; 43] = [
             24, 25, 26, 39, 44, 48, 52, 57, 58, 67, 76, 79, 83, 85, 86, 87, 88, 89, 90, 93, 94,
             104, 105, 107, 111, 119, 121, 122, 123, 124, 129, 133, 138, 139, 144, 145, 146, 148,
             149, 152, 156, 160, 161,
         ];
+        // The 43-id set must be distinct (a duplicate id would hide a gap).
+        let mut sorted_ids = f21_ids.to_vec();
+        sorted_ids.sort_unstable();
+        sorted_ids.dedup();
+        assert_eq!(sorted_ids.len(), f21_ids.len(), "duplicate id in f21_ids");
         // Every f21 id has a constant in `id` (checked via the encode
         // path where a variant exists, and the constant where dead).
         assert_eq!(id::UNUSED_MELEE_STRIKE, 24);
         assert_eq!(id::SHIMMER_ITEMS_DEPRECATED, 145);
         assert_eq!(id::ITEM_ENEMY_LOCK_DEPRECATED, 148);
-        // The live ones round-trip their id byte through msg_id().
-        let live_c2s: Vec<u8> = vec![
-            C2s::ReleaseItemOwnership(ReleaseItemOwnership { slot: 0, force_assign_to_server: false }).msg_id(),
-            C2s::LiquidUpdate(LiquidUpdate { x: 0, y: 0, liquid: 0, liquid_type: 0 }).msg_id(),
-            C2s::LockAndUnlock(LockAndUnlock { action: 1, x: 0, y: 0 }).msg_id(),
-            C2s::InstrumentSound(InstrumentSound { player_id: 0, pitch: 0.0 }).msg_id(),
-            C2s::QuestsCountSync(QuestsCountSync { player_id: 0, angler_quests_finished: 0, golfer_score: 0 }).msg_id(),
-            C2s::PlaceObject(PlaceObject { x: 0, y: 0, kind: 0, style: 0, alternative: 0, random: 0, direction: true }).msg_id(),
-            C2s::QuickStackRequest(QuickStackRequest { slots: vec![], smart_stack: false }).msg_id(),
-            C2s::TileEntityPlacement(TileEntityPlacement { x: 0, y: 0, kind: 0 }).msg_id(),
-            C2s::ItemFrameTryPlacing(TryPlacingItem { x: 0, y: 0, kind: 0, prefix: 0, stack: 0 }).msg_id(),
-            C2s::DevCommands(DevCommands { command: String::new(), number: 0, number2: 0.0, number3: 0.0 }).msg_id(),
-            C2s::GemLockToggle(GemLockToggle { x: 0, y: 0, on: false }).msg_id(),
-            C2s::ToggleParty.msg_id(),
-            C2s::DisplayDollSync(DisplayDollSync { player_id: 0, entity_id: 0, item_index: 0, command: 2, data: DollSyncData::Pose(0) }).msg_id(),
-            C2s::TileEntityInteraction(TileEntityInteraction { entity_id: -1, player_id: 0 }).msg_id(),
-            C2s::WeaponsRackTryPlacing(TryPlacingItem { x: 0, y: 0, kind: 0, prefix: 0, stack: 0 }).msg_id(),
-            C2s::HatRackItemSync(HatRackItemSync { player_id: 0, entity_id: 0, wire_slot: 0, item: TeItem::default() }).msg_id(),
-            C2s::FoodPlatterTryPlacing(TryPlacingItem { x: 0, y: 0, kind: 0, prefix: 0, stack: 0 }).msg_id(),
-            C2s::ClientSyncedInventory.msg_id(),
-            C2s::RequestQuestEffect.msg_id(),
-            C2s::DeadCellsJarTryPlacing(TryPlacingItem { x: 0, y: 0, kind: 0, prefix: 0, stack: 0 }).msg_id(),
-            C2s::ItemUseSound { player_id: 0 }.msg_id(),
-            C2s::LeashedAnchorPlaceItem(LeashedAnchorPlaceItem { x: 0, y: 0, item_type: 0 }).msg_id(),
-            C2s::HostToken(String::new()).msg_id(),
+        // The live ones pin their exact id byte through msg_id(). Each
+        // entry is `(expected id, msg_id())`, so a swapped or duplicated
+        // mapping inside the 43-id set cannot pass a bare membership test.
+        let live_c2s: Vec<(u8, u8)> = vec![
+            (39, C2s::ReleaseItemOwnership(ReleaseItemOwnership { slot: 0, force_assign_to_server: false }).msg_id()),
+            (48, C2s::LiquidUpdate(LiquidUpdate { x: 0, y: 0, liquid: 0, liquid_type: 0 }).msg_id()),
+            (52, C2s::LockAndUnlock(LockAndUnlock { action: 1, x: 0, y: 0 }).msg_id()),
+            (58, C2s::InstrumentSound(InstrumentSound { player_id: 0, pitch: 0.0 }).msg_id()),
+            (76, C2s::QuestsCountSync(QuestsCountSync { player_id: 0, angler_quests_finished: 0, golfer_score: 0 }).msg_id()),
+            (79, C2s::PlaceObject(PlaceObject { x: 0, y: 0, kind: 0, style: 0, alternative: 0, random: 0, direction: true }).msg_id()),
+            (85, C2s::QuickStackRequest(QuickStackRequest { slots: vec![], smart_stack: false }).msg_id()),
+            (87, C2s::TileEntityPlacement(TileEntityPlacement { x: 0, y: 0, kind: 0 }).msg_id()),
+            (89, C2s::ItemFrameTryPlacing(TryPlacingItem { x: 0, y: 0, kind: 0, prefix: 0, stack: 0 }).msg_id()),
+            (94, C2s::DevCommands(DevCommands { command: String::new(), number: 0, number2: 0.0, number3: 0.0 }).msg_id()),
+            (105, C2s::GemLockToggle(GemLockToggle { x: 0, y: 0, on: false }).msg_id()),
+            (111, C2s::ToggleParty.msg_id()),
+            (121, C2s::DisplayDollSync(DisplayDollSync { player_id: 0, entity_id: 0, item_index: 0, command: 2, data: DollSyncData::Pose(0) }).msg_id()),
+            (122, C2s::TileEntityInteraction(TileEntityInteraction { entity_id: -1, player_id: 0 }).msg_id()),
+            (123, C2s::WeaponsRackTryPlacing(TryPlacingItem { x: 0, y: 0, kind: 0, prefix: 0, stack: 0 }).msg_id()),
+            (124, C2s::HatRackItemSync(HatRackItemSync { player_id: 0, entity_id: 0, wire_slot: 0, item: TeItem::default() }).msg_id()),
+            (133, C2s::FoodPlatterTryPlacing(TryPlacingItem { x: 0, y: 0, kind: 0, prefix: 0, stack: 0 }).msg_id()),
+            (138, C2s::ClientSyncedInventory.msg_id()),
+            (144, C2s::RequestQuestEffect.msg_id()),
+            (149, C2s::DeadCellsJarTryPlacing(TryPlacingItem { x: 0, y: 0, kind: 0, prefix: 0, stack: 0 }).msg_id()),
+            (152, C2s::ItemUseSound { player_id: 0 }.msg_id()),
+            (156, C2s::LeashedAnchorPlaceItem(LeashedAnchorPlaceItem { x: 0, y: 0, item_type: 0 }).msg_id()),
+            (161, C2s::HostToken(String::new()).msg_id()),
         ];
-        for got in &live_c2s {
-            assert!(f21_ids.contains(got), "unexpected C2s id {got}");
+        for &(want, got) in &live_c2s {
+            assert_eq!(got, want, "C2s variant maps to the wrong id");
+            assert!(f21_ids.contains(&got), "unexpected C2s id {got}");
         }
-        let live_s2c: Vec<u8> = vec![
-            S2c::Unused25.msg_id(),
-            S2c::Unused26.msg_id(),
-            S2c::Unknown44.msg_id(),
-            S2c::Unknown67.msg_id(),
-            S2c::Unused83.msg_id(),
-            S2c::SocialHandshake.msg_id(),
-            S2c::ReleaseItemOwnership(ReleaseItemOwnership { slot: 0, force_assign_to_server: false }).msg_id(),
-            S2c::LiquidUpdate(LiquidUpdate { x: 0, y: 0, liquid: 0, liquid_type: 0 }).msg_id(),
-            S2c::WorldEvilBytes(WorldEvilBytes { good: 0, evil: 0, blood: 0 }).msg_id(),
-            S2c::InstrumentSound(InstrumentSound { player_id: 0, pitch: 0.0 }).msg_id(),
-            S2c::QuestsCountSync(QuestsCountSync { player_id: 0, angler_quests_finished: 0, golfer_score: 0 }).msg_id(),
-            S2c::PlaceObject(PlaceObject { x: 0, y: 0, kind: 0, style: 0, alternative: 0, random: 0, direction: true }).msg_id(),
-            S2c::QuickStackBlocked(QuickStackBlocked { chests: vec![] }).msg_id(),
-            S2c::TileEntitySharing(TileEntitySharing { id: 0, record: Vec::new() }).msg_id(),
-            S2c::ItemTweaker(ItemTweaker::default()).msg_id(),
-            S2c::SpawnInstancedItem(Box::new(ItemState { slot: 0, x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, stack: 0, prefix: 0, kind: 0, shimmered: false, shimmer_time: 0.0, enemy_grab_delay: 0, ownership: 0 })).msg_id(),
-            S2c::DevCommands(DevCommands { command: String::new(), number: 0, number2: 0.0, number3: 0.0 }).msg_id(),
-            S2c::ShopOverride(ShopOverride { slot: 0, kind: 0, stack: 0, prefix: 0, value: 0, buy_once: false }).msg_id(),
-            S2c::SmartText(SmartText { color: Rgb(0, 0, 0), text: NetText(String::new()), width_limit: 0 }).msg_id(),
-            S2c::CombatTextString(CombatTextString { x: 0.0, y: 0.0, color: Rgb(0, 0, 0), text: NetText(String::new()) }).msg_id(),
-            S2c::DisplayDollSync(DisplayDollSync { player_id: 0, entity_id: 0, item_index: 0, command: 2, data: DollSyncData::Pose(0) }).msg_id(),
-            S2c::TileEntityInteraction(TileEntityInteraction { entity_id: -1, player_id: 0 }).msg_id(),
-            S2c::HatRackItemSync(HatRackItemSync { player_id: 0, entity_id: 0, wire_slot: 0, item: TeItem::default() }).msg_id(),
-            S2c::FinishedConnecting.msg_id(),
-            S2c::CountsAsHost(CountsAsHost { player_id: 0, counts_as_host: false }).msg_id(),
-            S2c::ShimmerAction(ShimmerAction::Unknown(0)).msg_id(),
-            S2c::ItemUseSound { player_id: 0 }.msg_id(),
-            S2c::ItemPosition(ItemPosition { slot: 0, x: 0.0, y: 0.0 }).msg_id(),
+        let live_s2c: Vec<(u8, u8)> = vec![
+            (25, S2c::Unused25.msg_id()),
+            (26, S2c::Unused26.msg_id()),
+            (44, S2c::Unknown44.msg_id()),
+            (67, S2c::Unknown67.msg_id()),
+            (83, S2c::Unused83.msg_id()),
+            (93, S2c::SocialHandshake.msg_id()),
+            (39, S2c::ReleaseItemOwnership(ReleaseItemOwnership { slot: 0, force_assign_to_server: false }).msg_id()),
+            (48, S2c::LiquidUpdate(LiquidUpdate { x: 0, y: 0, liquid: 0, liquid_type: 0 }).msg_id()),
+            (57, S2c::WorldEvilBytes(WorldEvilBytes { good: 0, evil: 0, blood: 0 }).msg_id()),
+            (58, S2c::InstrumentSound(InstrumentSound { player_id: 0, pitch: 0.0 }).msg_id()),
+            (76, S2c::QuestsCountSync(QuestsCountSync { player_id: 0, angler_quests_finished: 0, golfer_score: 0 }).msg_id()),
+            (79, S2c::PlaceObject(PlaceObject { x: 0, y: 0, kind: 0, style: 0, alternative: 0, random: 0, direction: true }).msg_id()),
+            (85, S2c::QuickStackBlocked(QuickStackBlocked { chests: vec![] }).msg_id()),
+            (86, S2c::TileEntitySharing(TileEntitySharing { id: 0, record: Vec::new() }).msg_id()),
+            (88, S2c::ItemTweaker(ItemTweaker::default()).msg_id()),
+            (90, S2c::SpawnInstancedItem(Box::new(ItemState { slot: 0, x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, stack: 0, prefix: 0, kind: 0, shimmered: false, shimmer_time: 0.0, enemy_grab_delay: 0, ownership: 0 })).msg_id()),
+            (94, S2c::DevCommands(DevCommands { command: String::new(), number: 0, number2: 0.0, number3: 0.0 }).msg_id()),
+            (104, S2c::ShopOverride(ShopOverride { slot: 0, kind: 0, stack: 0, prefix: 0, value: 0, buy_once: false }).msg_id()),
+            (107, S2c::SmartText(SmartText { color: Rgb(0, 0, 0), text: NetText(String::new()), width_limit: 0 }).msg_id()),
+            (119, S2c::CombatTextString(CombatTextString { x: 0.0, y: 0.0, color: Rgb(0, 0, 0), text: NetText(String::new()) }).msg_id()),
+            (121, S2c::DisplayDollSync(DisplayDollSync { player_id: 0, entity_id: 0, item_index: 0, command: 2, data: DollSyncData::Pose(0) }).msg_id()),
+            (122, S2c::TileEntityInteraction(TileEntityInteraction { entity_id: -1, player_id: 0 }).msg_id()),
+            (124, S2c::HatRackItemSync(HatRackItemSync { player_id: 0, entity_id: 0, wire_slot: 0, item: TeItem::default() }).msg_id()),
+            (129, S2c::FinishedConnecting.msg_id()),
+            (139, S2c::CountsAsHost(CountsAsHost { player_id: 0, counts_as_host: false }).msg_id()),
+            (146, S2c::ShimmerAction(ShimmerAction::Unknown(0)).msg_id()),
+            (152, S2c::ItemUseSound { player_id: 0 }.msg_id()),
+            (160, S2c::ItemPosition(ItemPosition { slot: 0, x: 0.0, y: 0.0 }).msg_id()),
         ];
-        for got in &live_s2c {
-            assert!(f21_ids.contains(got), "unexpected S2c id {got}");
+        for &(want, got) in &live_s2c {
+            assert_eq!(got, want, "S2c variant maps to the wrong id");
+            assert!(f21_ids.contains(&got), "unexpected S2c id {got}");
         }
-        // 132 is the ONLY missing id this branch does not carry — the
-        // dead PlayLegacySound skip (zero PlayNetSound call-sites).
-        assert!(!f21_ids.contains(&132));
-        assert!(C2s::decode(132, &mut NetReader::new(&[])).is_none());
-        assert!(S2c::decode(132, &mut NetReader::new(&[])).is_none());
+        // Every id in the 43-id census is covered by a live variant or one
+        // of the three dead constants — exact set equality, not membership.
+        let mut covered: Vec<u8> = live_c2s.iter().map(|&(want, _)| want).collect();
+        covered.extend(live_s2c.iter().map(|&(want, _)| want));
+        covered.extend([
+            id::UNUSED_MELEE_STRIKE,
+            id::SHIMMER_ITEMS_DEPRECATED,
+            id::ITEM_ENEMY_LOCK_DEPRECATED,
+        ]);
+        covered.sort_unstable();
+        covered.dedup();
+        assert_eq!(covered, sorted_ids, "the census must cover all 43 ids exactly");
+        // 132 PlayLegacySound is NOT missing: L7-9 carries the full
+        // `NetSoundInfo` body in both directions — pin it with a real body
+        // (the old empty-body is_none() only tripped the 11-byte minimum).
+        let sound = PlayLegacySound {
+            x: 100.5,
+            y: -20.25,
+            sound_index: 7,
+            style: Some(5),
+            volume: Some(0.5),
+            pitch: Some(-0.25),
+        };
+        let mut body = Vec::new();
+        body.extend_from_slice(&100.5f32.to_le_bytes());
+        body.extend_from_slice(&(-20.25f32).to_le_bytes());
+        body.extend_from_slice(&7u16.to_le_bytes());
+        body.push(0b0000_0111); // style + volume + pitch present
+        body.extend_from_slice(&5i32.to_le_bytes());
+        body.extend_from_slice(&0.5f32.to_le_bytes());
+        body.extend_from_slice(&(-0.25f32).to_le_bytes());
+        let c = C2s::PlayLegacySound(sound).encode();
+        assert_eq!(c[2], 132);
+        assert_eq!(&c[3..], &body);
+        match C2s::decode(132, &mut NetReader::new(&c[3..])).expect("decode 132 C2s") {
+            C2s::PlayLegacySound(d) => assert_eq!(d, sound),
+            other => panic!("expected 132, got {:?}", other.msg_id()),
+        }
+        let f = S2c::PlayLegacySound(sound).encode();
+        assert_eq!(f[2], 132);
+        assert_eq!(&f[3..], &body);
+        match S2c::decode(132, &mut NetReader::new(&f[3..])).expect("decode 132 S2c") {
+            S2c::PlayLegacySound(d) => assert_eq!(d, sound),
+            other => panic!("expected 132, got {:?}", other.msg_id()),
+        }
     }
 }
 
@@ -20855,15 +20973,20 @@ fn write_doll_sync(d: &DisplayDollSync, w: NetWriter) -> NetWriter {
         .i32(d.entity_id)
         .u8(d.item_index)
         .u8(d.command);
-    match d.data {
-        DollSyncData::Pose(p) => w.u8(p),
-        DollSyncData::Item(i) => i.write_slot(w),
-        DollSyncData::Dummy => {
-            if d.command == 2 {
-                w.u8(0)
-            } else {
-                w.i32(0).u8(0)
-            }
+    // `TEDisplayDoll.WriteData` (`TEDisplayDoll.cs:792-812`) keys the tail
+    // on `command == 2`: one pose byte, else the `WriteItem` triple.
+    // `WriteDummySync` (`:836-845`) writes the zero shape for the same
+    // command (`u8 0` for pose, `i32 0 + u8 0` otherwise); a mismatched
+    // port-side `data` falls back to that zero shape.
+    if d.command == 2 {
+        match d.data {
+            DollSyncData::Pose(p) => w.u8(p),
+            _ => w.u8(0),
+        }
+    } else {
+        match d.data {
+            DollSyncData::Item(i) => i.write_slot(w),
+            _ => w.i32(0).u8(0),
         }
     }
 }
