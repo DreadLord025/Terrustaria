@@ -45,7 +45,7 @@ pub const COOLDOWN_BOSS_NO_CHEESE: i32 = crate::id_tables::IMMUNITY_BOSS_NO_CHEE
 /// The `PlayerDeathReason`'s causing-entity half (`Player.cs:38199` +
 /// `38749-38772`, `Player.AllowShimmerDodge`): the port collapses the reason
 /// to the only entity kinds the shimmer gate reads. `Other` = `ByOther`
-/// (lava `:27708`, tile contact `:28981`, fall/petrify `:25223/:25352/:25370`)
+/// (lava `:27902`, tile contact `:28981`, fall/petrify `:25223/:25352/:25370`)
 /// — `TryGetCausingEntity` fails there, so the shimmer dodge is allowed.
 /// `Npc`/`Projectile` carry the type the C# uses for the boss / invasion /
 /// `CanHitPastShimmer` exceptions; `boss` mirrors the live `NPC.boss` field
@@ -1436,21 +1436,21 @@ pub struct Player {
     pub minion_attack_target_npc: i32,
     /// `Player.MinionRestTargetPoint = Vector2.Zero` (`Player.cs:3006`) —
     /// the armor-set-bonus rest spot the idle minions return to (the
-    /// Forbidden double-tap aim, `MinionRestTargetAim` `:56935-56997`;
+    /// Forbidden double-tap aim, `MinionRestTargetAim` `:57689-57751`;
     /// `Vector2.Zero` = no rest target, `HasMinionRestTarget` `:4060`).
     /// Written by [`Player::minion_rest_target_aim`] and cleared by the
-    /// set-bonus down-hold (`KeyHoldDown` `:56894-56912`) and the
-    /// >1000-px invalidation (`UpdateMinionTarget` `:57005-57007`).
+    /// set-bonus down-hold (`KeyHoldDown` `:57648-57666`) and the
+    /// >1000-px invalidation (`UpdateMinionTarget` `:57759-57762`).
     /// (S1-P-i27 landed the writer; i56's Guardian rest states 1/3 read it.)
     pub minion_rest_target_point: Vec2,
     /// `Player.setForbidden` (`ArmorSetBonuses.cs:61-66`) — the Forbidden
     /// armor set bonus flag; the double-tap-down rest aim + storm command
-    /// gate (`KeyDoubleTap` `Player.cs:56779-56786`). Re-derived every tick
+    /// gate (`KeyDoubleTap` `Player.cs:57530-57537`). Re-derived every tick
     /// by the armor-set pass (`ResetEffects` clears it, `:18663`-adjacent).
     pub set_forbidden: bool,
     /// `Player.setStardust` (`Player.cs:16341`, `ApplySetBonus_Stardust`) —
     /// the Stardust armor set bonus flag; the down-hold rest-target clear
-    /// gate (`KeyHoldDown` `:56903-56906`).
+    /// gate (`KeyHoldDown` `:57661-57664`).
     pub set_stardust: bool,
     /// `Player.setChlorophyte` (`Player.cs:2830` / `ArmorSetBonuses.cs:130`):
     /// the Chlorophyte armor set flag that keeps the Crystal Leaf (buff 60)
@@ -2667,7 +2667,7 @@ pub struct Player {
     /// `Npc.uid` (`NPC.whoAmI`, the established carrier-link identity).
     /// S1-P-i05: the stab sweep's one-hit-per-swing lock.
     pub melee_npc_hit_cooldown: std::collections::HashMap<u32, i32>,
-    /// `Player.wet` — the head/body in WATER (`Player.cs:27728`).
+    /// `Player.wet` — the head/body in WATER (`Player.cs:27922`).
     pub wet: bool,
     /// `Player.lavaWet` — in LAVA.
     pub lava_wet: bool,
@@ -2704,6 +2704,15 @@ pub struct Player {
     /// `Player.controlUp` (`Player.cs:1738`): this tick's held up key. The
     /// grapple jump-off gate (`:22717`) and steering read it.
     pub control_up: bool,
+    /// `Player.controlArmorSetAbility` (`Player.cs:1736`): the Armor Set
+    /// Ability key (copied from the input at `:24948`, cleared per tick by
+    /// `ResetControls` `:29314`). The C# `JustBecameTrue` edge
+    /// (`:25196-25199`) calls `KeyDoubleTap`. F514 c1358: the edge logic runs
+    /// in `update_minion_rest_command`; the live input source (the trigger
+    /// `ArmorSetAbility`, `input_profiles.rs:125`) and `world_sim/player.rs::
+    /// player_input` are the pending cross-file half — a caller sets this bit
+    /// each tick beside the other controls.
+    pub control_armor_set_ability: bool,
     /// Remaining ticks of the held-jump boost (`Player.jump`).
     pub(crate) jump: i32,
     /// Jump was held on the previous fixed step, for press-edge detection.
@@ -3479,18 +3488,17 @@ pub struct Player {
     try_keeping_hovering_down: bool,
     try_keeping_hovering_up: bool,
     down_prev: bool,
-    /// `Player.doubleTapCardinalTimer[0]` (`Player.cs:25022-25062`) — the
+    /// `Player.doubleTapCardinalTimer[0]` (`Player.cs:25200-25207`) — the
     /// down-key double-tap window (15 ticks). S1-P-i27: the Forbidden
     /// set-bonus rest aim fires on the down double-tap (`KeyDoubleTap(0)`).
-    /// The port models the down cardinal only (the up/left/right cardinals
-    /// drive the dash / other set bonuses, unported here).
+    /// The port models the down/up cardinals (`:25208-25251`).
     double_tap_down_timer: i32,
-    /// `Player.holdDownCardinalTimer[0]` (`Player.cs:25064-25072`) — the
+    /// `Player.holdDownCardinalTimer[0]` (`Player.cs:25242-25250`) — the
     /// down-key hold counter. S1-P-i27: the Stardust/Forbidden set-bonus
     /// rest-target clear fires at holdTime >= 60 (`KeyHoldDown(0, ..)`).
     hold_down_timer: i32,
     /// `Player.doubleTapCardinalTimer[1]` / `holdDownCardinalTimer[1]`
-    /// (`Player.cs:25022-25072`) — the UP cardinal's windows. a08-p50-3:
+    /// (`Player.cs:25200-25250`) — the UP cardinal's windows. a08-p50-3:
     /// `Main.ReversedUpDownArmorSetBonuses` moves the set-bonus command to the
     /// UP cardinal (`KeyDoubleTap(m)` with `num = 1`), so both cardinals need
     /// their own counters.
@@ -3498,13 +3506,13 @@ pub struct Player {
     hold_up_timer: i32,
     /// `Player.releaseDown` (`Player.cs:1780`, refreshed `:27636`) — the
     /// down-key release latch (true while the key is up). The double-tap edge
-    /// is `controlDown && releaseDown` (`:25037`). The C# field has NO
+    /// is `controlDown && releaseDown` (`:25215`). The C# field has NO
     /// initializer — the default is `false`; the first refresh arms it on an
     /// unheld key (the `release_up` sibling's `:1756` mismatch, W4-f3 retire).
     release_down: bool,
     /// `Player.releaseUp` (`Player.cs:1756`) — the up-key release latch (true
     /// while the key is up), recomputed by `UpdateControlHolds`
-    /// (`:29093-29100`). The C# field has NO initializer — the default is
+    /// (`:29336-29343`). The C# field has NO initializer — the default is
     /// `false` (the first `UpdateControlHolds` call arms it on an unheld key).
     /// W4-f3: the latch lands; its five C# consumers are
     /// folded — the grav-flip toggles (`:26696`/`:26716`, no `gravControl2`/
@@ -3514,6 +3522,11 @@ pub struct Player {
     /// no `GetFlexibleTileWand` row). The up double-tap (`:25041`) reads it
     /// when the up-cardinal command lane lands.
     release_up: bool,
+    /// `Player.releaseArmorSetAbility` (`Player.cs:1776`): the Armor Set
+    /// Ability press-edge latch of `Utils.JustBecameTrue` (`Utils.cs:1245-
+    /// 1261`, `Player.cs:25196-25199`). No C# initializer — the bool default is
+    /// false, so the first tick with the key up arms it (F514 c1358).
+    release_armor_set_ability: bool,
     /// M1 keep-one — `releaseUp` snapshot before the tick-end
     /// `UpdateControlHolds` refresh: the cardinal double-tap loop runs BEFORE
     /// `UpdateControlHolds` in C# (`:25219` vs `:26676`/`:26927`/`:27584`),
@@ -5994,6 +6007,7 @@ impl Player {
             control_jump: false,
             control_down: false,
             control_up: false,
+            control_armor_set_ability: false,
             control_torch: false,
             jump: 0,
             jump_held: false,
@@ -6172,6 +6186,7 @@ impl Player {
             release_down: false,
             // `:1756` — no C# initializer, the bool default is false.
             release_up: false,
+            release_armor_set_ability: false,
             release_up_prev: false,
             has_jump_options: [false; 9],
             can_jump_again: [false; 9],
@@ -11364,6 +11379,20 @@ impl Player {
     /// sitting pair is the already-mirrored `seat_pos_offset` + the
     /// `seatAdjustment` drop.
     pub fn rotated_relative_point(&self, pos: Vec2, push_from_origin_hack: i32) -> Vec2 {
+        self.rotated_relative_point_add_gfx(pos, push_from_origin_hack, true)
+    }
+
+    /// The `addGfxOffY` switch of `Player.RotatedRelativePoint` (`Player.cs:
+    /// 4212-4239`): the ordinary draw callers add `gfxOffY` to `pos` (the
+    /// default `true`); the MouthPosition delegates pass `false`
+    /// (`DelegateMethods.cs:203-215`) while the pivot `Bottom + (0, gfxOffY)`
+    /// still carries it.
+    fn rotated_relative_point_add_gfx(
+        &self,
+        pos: Vec2,
+        push_from_origin_hack: i32,
+        add_gfx_off_y: bool,
+    ) -> Vec2 {
         let num = if self.sleeping { 0.0 } else { self.full_rotation };
         // `base.Bottom + (0, gfxOffY)`.
         let bottom = Vec2::new(self.x + self.width * 0.5, self.y + self.height);
@@ -11372,7 +11401,11 @@ impl Player {
         let num2 = (self.mount.player_offset() / 2 + 4 + push_from_origin_hack) as f32;
         let vector2 =
             Vec2::new(0.0, -num2) + Vec2::new(0.0, num2).rotate(Vec2::from_angle(num));
-        let mut p = pos + Vec2::new(0.0, self.gfx_off_y);
+        let mut p = if add_gfx_off_y {
+            pos + Vec2::new(0.0, self.gfx_off_y)
+        } else {
+            pos
+        };
         p = vector + (p - vector).rotate(Vec2::from_angle(num)) + vector2;
         // `:4228-4231` - `sleeping.GetSleepingOffsetInfo`
         // (`PlayerSleepingHelper.cs:33-43`): `visualOffsetOfBedBase * Directions`
@@ -11391,6 +11424,19 @@ impl Player {
                 + Vec2::new(0.0, self.seat_y_offset as f32);
         }
         p
+    }
+
+    /// `Player.MouthPosition`'s Wolf (52) / Velociraptor (54) delegates
+    /// (`DelegateMethods.cs:203-215`, `Player.cs:4159-4170`):
+    /// `RotatedRelativePoint(MountedCenter, reverseRotation: false,
+    /// addGfxOffY: false)` + `spinningpoint.RotatedBy(fullRotation)`. The
+    /// caller supplies the delegate's `spinningpoint` (`direction*22, -6` for
+    /// the Wolf; `direction*24, -12` for the Velociraptor; `gravDir` is the
+    /// vanilla 1).
+    fn mount_mouth_position(&self, spinning: Vec2) -> Vec2 {
+        let (mcx, mcy) = self.mounted_center();
+        let base = self.rotated_relative_point_add_gfx(Vec2::new(mcx, mcy), 0, false);
+        base + spinning.rotate(Vec2::from_angle(self.full_rotation))
     }
 
     /// `Player.killGuide` / `Player.killClothier` (`Player.cs:2754`/`:2756`):
@@ -13952,225 +13998,23 @@ impl Player {
         self.update_sleeping(world, item_in_use, danger_near);
         // `Collision.WetCollision` / `LavaCollision` set the four wet flags
         // (`Player.cs:27855-27922`) from the 10 x h/2 probe box, not the
-        // centre tile (F1-19): an edge-of-pool or floating player whose centre
-        // is above the surface is still wet.
-        let (any_liquid, box_honey, box_shimmer) =
-            wet_collision_flags(world, self.x, self.y, self.width, self.body_height());
-        let box_lava = {
-            // `Player.cs:27857-27861`: the lava probe shortens by 6 for the
-            // water-walk boots, plus 6 more for the waterWalk2-only row
-            // (`:27918-27921`, the same box the C# reuses).
-            let mut probe_h = self.body_height();
-            if self.water_walk {
-                probe_h -= 6.0;
-            }
-            if self.water_walk2 && !self.water_walk {
-                probe_h -= 6.0;
-            }
-            lava_collision(world, self.x, self.y, self.width, probe_h)
-        };
-        // S1-E-21f — the entry/exit splash plays (`Player.cs:27966-28156`).
-        // The C#'s `base.wet` is WetCollision (ANY liquid); the port's four
-        // flags split the kinds, so the edge is the any-liquid union. The
-        // `wetCount == 0` gate (`:27968`/`:28062`) arms the 10-tick cooldown
-        // (`:27970`/`:28064`) and suppresses re-entry churn; the tail
-        // decrement is `:28153-28156`. Styles: entry shimmer 2 (`:28000`),
-        // honey/lava the default 1 (`:28013`/`:28040`), water 0 (`:28026`);
-        // exit shimmer 3 (`:28094`), honey 1 (`:28107`), water 0 (`:28120`),
-        // the old-lava arm 1 (`:28134`). The dust bursts are visual seams.
-        let was_any_wet = self.wet || self.lava_wet || self.honey_wet || self.shimmer_wet;
-        // `base.wet` is ANY liquid (`:27922`); the port splits the kinds, so
-        // the water flag is the box hit minus the honey/shimmer/lava pieces.
-        let now_wet = any_liquid && !box_lava && !box_honey && !box_shimmer;
-        let now_lava = box_lava;
-        let now_honey = box_honey;
-        let now_shimmer = box_shimmer;
-        let now_any_wet = now_wet || now_lava || now_honey || now_shimmer;
-        // W4-f3 — the biome water style under the player feeds `Dust.dustWater()`
-        // for the water splash arms (`Main.CalculateWaterStyle`, `biome.rs`).
-        let water_style = input.water_style;
-        // W4-f34 — `Player.cs:27938-27942`: honey contact refreshes the
-        // Honey buff every tick (`AddBuff(48, 1800)` — 30 s, the refresh-
-        // not-stack path `:5402-5426`); the `!this.shimmering` guard is
-        // vacuous in the port (no absorbed state, S1-E-16 — the same
-        // deviation the splash block records at `:27971`). The C# runs the
-        // grant between the shimmer arm and the splash edges; the port
-        // folds it ahead of the splash block — observation-identical:
-        // `AddBuff` draws no RNG, the splash reads only the wet flags, and
-        // the buff's effect rows (`update_survival`, later in this tick)
-        // see the fresh grant either way. The effect rows: the drain
-        // mitigation (`:19096-19103`, `derive_dot_inputs`) and the +2 regen
-        // / +2 ramp-time adds (`:19134-19138`, `update_survival`).
-        // `:27925-27937` — the shimmer contact grants the absorbed buff 353
-        // (60 s) under `!shimmerImmune && !shimmerUnstuckHelper.ShouldUnstuck`
-        // while the tile under `(Center.X/16, (position.Y + 1)/16)` is shimmer
-        // and the player is above the underworld. `whoAmI == myPlayer` folds
-        // to the port's single player; the unstuck helper is unported
-        // (`ShouldUnstuck` folds false, the same deviation the drown lane
-        // records). The C# `liquid >= 0` is carried by `any_shimmer`'s
-        // `liquid > 0` probe.
-        if now_shimmer && !self.shimmer_immune {
-            let tx = ((self.x + self.width * 0.5) / TILE_PX) as i32;
-            let ty = ((self.y + 1.0) / TILE_PX) as i32;
-            // `Main.UnderworldLayer = maxTilesY - 200` (`Main.cs:3781`).
-            let underworld_layer = (world.height - 200) as f32;
-            if world.tile(tx, ty).is_some_and(|t| t.any_shimmer())
-                && self.y / TILE_PX < underworld_layer
-            {
-                self.buffs.add_buff(353, 60);
-            }
-        }
-        if now_honey {
-            self.buffs.add_buff(48, 1800);
-        }
-        let mut exited_wet_this_tick = false;
-        if now_any_wet && !was_any_wet {
-            if self.wet_count == 0 {
-                self.wet_count = 10;
-                // `:27971` — the shimmering (absorbed) state suppresses the play;
-                // the port has no absorbed state (S1-E-16), so the guard is vacuous.
-                // `:27973` — `flag25` is the NEW `Collision.LavaCollision`
-                // (`:27862-27866`): a lava entry plays the `:28040` default-1 arm;
-                // the dry arms read the freshly-set shimmer/honey flags.
-                let (style, arm) = if now_lava {
-                    (1, SplashArm::LavaEntry) // `:28040` — the lava arm, default Style 1
-                } else if now_shimmer {
-                    (2, SplashArm::ShimmerEntry) // `:28000`
-                } else if now_honey {
-                    (1, SplashArm::HoneyEntry) // `:28013`
-                } else {
-                    (0, SplashArm::WaterEntry) // `:28026`
-                };
-                self.pending_splash_sound = Some((style, self.x, self.y));
-                // W4-f3 — the entry dust burst (`:27975-28041`), drained BEFORE the
-                // splash sound (the C# runs the dust loop before `PlaySound(19)`).
-                self.pending_splash_dust = Some(SplashDust {
-                    arm,
-                    x: self.x,
-                    y: self.y,
-                    width: self.width,
-                    height: self.height,
-                    water_style,
-                });
-            }
-            // `Player.cs:28044-28052` — the water-entry damping while floating
-            // (Water Strider / Float tube): `vy /= 2`, cap 3. The C# applies it
-            // outside the `wetCount == 0` splash gate (`:27968-28043`), on every
-            // dry → wet transition.
-            if self.should_float_in_water() {
-                self.vy /= 2.0;
-                if self.vy > 3.0 {
-                    self.vy = 3.0;
-                }
-            }
-        } else if !now_any_wet && was_any_wet {
-            exited_wet_this_tick = true;
-            // `:28058-28061` — the exit jump clamp (`jump > jumpHeight/5`) is a
-            // movement seam, not a sound one; the splash gate stands alone.
-            if self.wet_count == 0 {
-                self.wet_count = 10;
-                // `:28067` — `flag24` is the OLD lava flag (the pre-update
-                // `lavaWet`); the dry arms read the old shimmer/honey flags.
-                let (style, arm) = if self.lava_wet {
-                    (1, SplashArm::LavaExit) // `:28134` — flag24, the OLD lava flag
-                } else if self.shimmer_wet {
-                    (3, SplashArm::ShimmerExit) // `:28094`
-                } else if self.honey_wet {
-                    (1, SplashArm::HoneyExit) // `:28107`
-                } else {
-                    (0, SplashArm::WaterExit) // `:28120`
-                };
-                self.pending_splash_sound = Some((style, self.x, self.y));
-                // W4-f3 — the exit dust burst (`:28069-28134`).
-                self.pending_splash_dust = Some(SplashDust {
-                    arm,
-                    x: self.x,
-                    y: self.y,
-                    width: self.width,
-                    height: self.height,
-                    water_style,
-                });
-            }
-        }
-        // `Player.cs:27855` — `flag23` snapshots `base.wet` before the
-        // `WetCollision` reassigns it; the Lava Shark gate reads this pair.
-        self.was_wet = was_any_wet;
-        // `Collision.WetCollision`: `base.wet` is ANY liquid; the water-only
-        // split lives in `wet_collision`'s `now_wet` and drives `in_water`.
-        // The wet statics rebase (`Player.cs:24561`) reads the PREVIOUS tick's
-        // wet flags: `WetCollision` runs later in `Update` (`:27922+`).
+        // centre tile (F1-19). F514 c1364: the C# probe runs AFTER
+        // `GrappleMovement`/`StickyMovement`/`CheckDrowning` (`:27847-27849`)
+        // and before the collision integration (`:28241+`), so the probe and
+        // its side effects moved to `update_wet_contact`, called below at the
+        // post-`CheckDrowning` slot. The wet statics rebase (`:24561`) and the
+        // buff/equip passes above therefore read the PREVIOUS tick's flags as
+        // in the C#; snapshot them here before the late probe overwrites them.
         let prev_wet_flags = (self.wet, self.honey_wet, self.lava_wet, self.shimmer_wet);
+        // `Player.cs:11817-11826` reads the previous tick's `lavaWet`
+        // (`:27867` rewrites it after `UpdateBuffs` `:25747`): latch it before
+        // the late probe overwrites `self.lava_wet`.
         self.lava_wet_prev = self.lava_wet;
-        self.wet = now_any_wet;
-        self.lava_wet = now_lava;
-        self.honey_wet = now_honey;
-        self.shimmer_wet = now_shimmer;
-        self.in_water = now_wet;
-        self.in_lava = self.lava_wet;
-        // `Player.cs:27956-27965` — any liquid contact deletes every Stinky
-        // (120) slot while the flag is set (the C# `if (stinky)` inside the
-        // `flag27` wet block).
-        if now_any_wet && self.luck_state.stinky {
-            for i in 0..MAX_BUFFS {
-                if self.buffs.buff_type[i] == 120 {
-                    self.buffs.del_buff(i);
-                }
-            }
-        }
-        // `:28153-28156` — the splash cooldown ticks at the wet block's tail.
-        if self.wet_count > 0 {
-            self.wet_count -= 1;
-        }
-        // `Player.cs:28157-28194` — the slime-mount wet window + the mount-wet
-        // switch: the timer ticks down every tick; while wet, mounts 5/7/56
-        // dismount and the slime mounts (3/50) arm `wetSlime = 30` with the
-        // bounce velocity damp; the Bat (56) also dismounts while dripping.
-        if self.wet_slime > 0 {
-            self.wet_slime -= 1;
-        }
-        if self.mount.is_active() {
-            let kind = self.mount.kind();
-            if self.dripping && kind == 56 {
-                self.try_dismount(world);
-            }
-            if now_any_wet {
-                match kind {
-                    5 | 7 | 56 => {
-                        self.try_dismount(world);
-                    }
-                    3 | 50 => {
-                        self.wet_slime = 30;
-                        if self.vy > 2.0 {
-                            self.vy *= 0.9;
-                        }
-                        self.vy -= 0.5;
-                        if self.vy < -4.0 {
-                            self.vy = -4.0;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
         // `Player.cs:24764` — `environmentBuffImmunityTimer` decays once per
-        // tick. The decay sits beside its only reader (the intervening light
-        // block is a draw seam), and the `:28161-28198` mount-wet block that
-        // hosts the gate in the C# is unported, so the gate follows the wet
-        // block whose flags it reads.
+        // tick at the tick head (the `:28195-28198` Chilled consumer reads it
+        // inside `update_wet_contact`).
         self.environment_buff_immunity_timer =
             (self.environment_buff_immunity_timer - 1).max(0);
-        // `:28195-28198` — expert + `ZoneSnow` + water-wet + no lava/honey +
-        // no Arctic Diving Gear + no teleport grace -> Chilled (46, 150).
-        if self.buffs.expert_mode
-            && self.zones.snow
-            && self.wet
-            && !self.lava_wet
-            && !self.honey_wet
-            && !self.arctic_diving_gear
-            && self.environment_buff_immunity_timer == 0
-        {
-            self.buffs.add_buff(46, 150);
-        }
 
         // The fall origin is only reset post-movement now: the landing/rest
         // The landing/rest block (`velocity.Y == 0`, `Player.cs:25558`) and the
@@ -15015,7 +14859,7 @@ impl Player {
         // (the f12 gap-3 convention).
         // `Player.cs:11740-11751` — the Wet (103) arm runs inside
         // `UpdateBuffs`, BEFORE the end-of-update immune purge
-        // (`:26012-26018`): the fire immunities must be live when the purge
+        // (`:26196-26202`): the fire immunities must be live when the purge
         // reads them. The merged tree only called `refresh_wet_state` from
         // `update_survival` (after the purge), so a compacted-in Burning
         // buff was never deleted. Idempotent with the survival call.
@@ -16442,7 +16286,12 @@ impl Player {
         // before the accessory arms. The no-pool test wrapper keeps its old
         // post-tick call (`Player::update`).
         if projectiles.is_some() {
-            self.update_survival(world, rng);
+            // F514 c1364 — the pooled tick's regen half (no liquid contact:
+            // the lava hit / extinguish moved to the post-`CheckDrowning` slot
+            // below) and the `Player.cs:26196-26202` immune purge right after
+            // the regen tail clamps.
+            self.update_survival_regen(world, rng);
+            self.buffs.purge_immune_buffs();
         }
         // `Player.cs:26188-26193`: the run-speed merge runs AFTER `UpdateEquips`
         // (`:25814`) - the accessory/prefix `moveSpeed` adds ride the debuff
@@ -17169,7 +17018,7 @@ impl Player {
             self.sand_storm = true;
         }
 
-        // `Player.cs:27654`: `StickyMovement()` runs AFTER the gravity
+        // `Player.cs:27848`: `StickyMovement()` runs AFTER the gravity
         // integration (the call moved below the fall-cap block).
 
         // `Player.cs:26767`: the ONE `DoubleJumpVisuals()` call lives in the
@@ -17254,10 +17103,10 @@ impl Player {
         if grappling {
             self.grapple_movement(world, grapple, input, item_in_use);
         }
-        // `Player.cs:27654`: `StickyMovement()` after the gravity / fall-cap
-        // block and before `CheckDrowning()` (`:27655` in `update_survival`).
-        // `flag` is the cart above 5 px/tick (`:22918-22921`), `flag2` the
-        // gel/slime mounts (`:22922-22925`).
+        // `Player.cs:27848`: `StickyMovement()` after the gravity / fall-cap
+        // block and before `CheckDrowning()` (`:27849`).
+        // `flag` is the cart above 5 px/tick (`:23087-23090`), `flag2` the
+        // gel/slime mounts (`:23091-23094`).
         let sticky_cart = self.mount.is_active()
             && self.mount.kind() > 0
             && crate::mount::is_cart(self.mount.kind())
@@ -17265,11 +17114,22 @@ impl Player {
         let sticky_half = (self.mount.is_active() && self.mount.kind() == 56)
             || self.mount.kind() == 61;
         self.sticky_movement(world, sticky_cart, sticky_half, rng);
-        // a08-p51-2 — `Player.cs:27655`: `CheckDrowning` follows
-        // `StickyMovement` (`:27654`), so the drain probe reads this tick's
+        // a08-p51-2 — `Player.cs:27849`: `CheckDrowning` follows
+        // `StickyMovement` (`:27848`), so the drain probe reads this tick's
         // post-stick position. It used to sit in `update_survival`, one
         // movement step early.
         self.check_drowning(world, rng);
+        // F514 c1364 — `Player.cs:27855-28198` + `:27869-27955`: the liquid
+        // probe, the wet-flag rewrite with its splash/contact side effects,
+        // and the lava hit / water extinguish run AFTER `CheckDrowning` and
+        // BEFORE the collision integration (`:28241+`), exactly here. The
+        // pooled tick applies the lava contact at this slot; the no-pool
+        // `update` wrapper's late `update_survival` keeps the combined order
+        // for direct callers.
+        let exited_wet_this_tick = self.update_wet_contact(world, input.water_style);
+        if projectiles.is_some() {
+            self.update_lava_contact(rng);
+        }
         // W4-c46 (research/03 S9): the old `vy.max(-(MAX_FALL/3))` upward
         // clamp in liquid had NO C# counterpart — the plain arm (gravDir 1,
         // `Player.cs:27363-27376`) caps only the DESCENT at `maxFallSpeed`;
@@ -17509,9 +17369,9 @@ impl Player {
         self.move_vanilla(world, input.down, gravity);
         // `Player.cs:28058-28061`: leaving the liquid clamps a held jump boost
         // to `jumpHeight / 5` unless a slime mount's wet window is armed. The
-        // C# test runs in the post-movement wet block (`:28055-28061`); the
-        // port's wet block moved earlier (flags for the tick head), so the
-        // exit edge is applied here with the tick's final jump statics.
+        // exit edge is recorded by `update_wet_contact` (the C# wet block
+        // `:27966-28156`), applied here after the integration with the tick's
+        // final jump statics.
         if exited_wet_this_tick && self.jump > self.jump_height / 5 && self.wet_slime == 0 {
             self.jump = self.jump_height / 5;
         }
@@ -24942,7 +24802,15 @@ impl Player {
     /// future Rain writer (the critter row, M4).
     pub fn on_lady_bug_killed(&mut self, position: (f32, f32), gold: bool) -> i32 {
         let (cx, cy) = self.center();
-        crate::luck::on_lady_bug_killed(&mut self.luck_state, position, (cx, cy), self.dead, gold)
+        let before = self.luck_state.lady_bug_luck_time_left;
+        let rain_add =
+            crate::luck::on_lady_bug_killed(&mut self.luck_state, position, (cx, cy), self.dead, gold);
+        // `NPC.cs:82584-82588`: the timer write inside `if (num3 < ...)` sets
+        // `luckNeedsSync = true` (F514 c1356).
+        if self.luck_state.lady_bug_luck_time_left != before {
+            self.luck_needs_sync = true;
+        }
+        rain_add
     }
 
     /// `NPC.LadyBugLuck`'s player half (`NPC.cs:82592-82619`) — see
@@ -24950,12 +24818,24 @@ impl Player {
     /// stays with the NPC (M4 critter row).
     pub fn on_lady_bug_nearby(&mut self, position: (f32, f32), gold: bool) {
         let (cx, cy) = self.center();
+        let before = self.luck_state.lady_bug_luck_time_left;
         crate::luck::on_lady_bug_nearby(&mut self.luck_state, position, (cx, cy), gold);
+        // `NPC.cs:82613-82617`: the good-luck write sets `luckNeedsSync = true`
+        // (F514 c1356).
+        if self.luck_state.lady_bug_luck_time_left != before {
+            self.luck_needs_sync = true;
+        }
     }
 
     /// `NPC.NPCLuck` (`NPC.cs:82621-82645`) — see `luck::on_town_npc_death`.
     pub fn on_town_npc_death(&mut self, npc_type: i32) {
+        let before = self.luck_state.lady_bug_luck_time_left;
         crate::luck::on_town_npc_death(&mut self.luck_state, npc_type, self.dead);
+        // `NPC.cs:82631-82632` / `:82641-82642`: both timer writes set
+        // `luckNeedsSync = true` (F514 c1356).
+        if self.luck_state.lady_bug_luck_time_left != before {
+            self.luck_needs_sync = true;
+        }
     }
 
     /// `Player.MinionNPCTargetAim` (`Player.cs:57668-57687`): the summon
@@ -25102,17 +24982,17 @@ impl Player {
         self.minion_attack_target_npc != -1
     }
 
-    /// `Player.MinionRestTargetAim` (`Player.cs:56935-56997`): the Forbidden
+    /// `Player.MinionRestTargetAim` (`Player.cs:57689-57751`): the Forbidden
     /// set bonus's rest-spot aim — the mouse world point is projected onto the
     /// ground below/above it and stored as the idle minions' return point.
     ///
     /// The C# walks the tile column at the mouse's X: if the mouse tile is a
     /// full solid, it scans up to 20 tiles up and 20 down for the solid run's
-    /// edges and picks a row 2-3 tiles clear of the run (`:56942-56971`); then
+    /// edges and picks a row 2-3 tiles clear of the run (`:57696-57725`); then
     /// it drops straight down until a 5-tile window holds a
-    /// `SolidTileAllowBottomSlope` (`:56973-56991`). The spot is
+    /// `SolidTileAllowBottomSlope` (`:57726-57745`). The spot is
     /// `(tileX*16+8, row*16)` and is kept only within 1000 px of the player
-    /// (`base.Distance(vector) <= 1000f`, `:56993-56996`).
+    /// (`base.Distance(vector) <= 1000f`, `:57746-57750`).
     ///
     /// S1-P-i27: ported verbatim. The `WorldGen.SolidTileAllowBottomSlope`
     /// probe is the full form (platform-top-frame clause + inactive test,
@@ -25121,8 +25001,8 @@ impl Player {
         let num = mouse_world.x as i32 / 16;
         let num2 = mouse_world.y as i32 / 16;
         // The full-solid test the column scan uses (`Main.tile[..].nactive()
-        // && tileSolid[type] && !tileSolidTop[type]`, `:56942`/`:56949`/
-        // `:56962`). Out-of-world reads non-solid here (the C# would throw →
+        // && tileSolid[type] && !tileSolidTop[type]`, `:57696`/`:57703`/
+        // `:57716`). Out-of-world reads non-solid here (the C# would throw →
         // the try/catch folds to the scan's bounds).
         let full_solid_at = |x: i32, y: i32| -> bool {
             world.tile(x, y).is_some_and(|t| {
@@ -25134,7 +25014,7 @@ impl Player {
         };
         let mut num3 = 0;
         if full_solid_at(num, num2) {
-            // `:56944-56957` — the upward scan (num4 = the topmost solid
+            // `:57700-57711` — the upward scan (num4 = the topmost solid
             // offset, ≤ 0).
             let mut num4 = 0;
             let mut num5 = 0;
@@ -25148,7 +25028,7 @@ impl Player {
                 num4 = num5;
                 break;
             }
-            // `:56958-56969` — the downward scan (num7 = the bottommost solid
+            // `:57712-57723` — the downward scan (num7 = the bottommost solid
             // offset, ≥ 0).
             let mut num7 = 0;
             for i in 0..20 {
@@ -25163,11 +25043,11 @@ impl Player {
                 num7 = i;
                 break;
             }
-            // `:56970` — pick the side with more clearance.
+            // `:57724` — pick the side with more clearance.
             num3 = if num7 <= -num4 { num7 + 3 } else { num4 - 2 };
         }
         let mut num9 = num2 + num3;
-        // `:56973-56991` — drop until a 5-tile window holds a bottom-slope-
+        // `:57726-57745` — drop until a 5-tile window holds a bottom-slope-
         // allowed solid. The C#'s `while (!flag)` has no bound; the port caps
         // at the world's bottom row (out-of-world reads solid, so the loop
         // terminates there anyway).
@@ -25189,24 +25069,24 @@ impl Player {
             }
         }
         let vector = Vec2::new((num * 16 + 8) as f32, (num9 * 16) as f32);
-        // `:56993-56996` — the 1000-px centre-distance gate.
+        // `:57746-57750` — the 1000-px centre-distance gate.
         let (cx, cy) = self.center();
         if (Vec2::new(cx, cy) - vector).length() <= 1000.0 {
             self.minion_rest_target_point = vector;
         }
     }
 
-    /// `Player.KeyDoubleTap` (`Player.cs:56764-56787`) — the down-cardinal
+    /// `Player.KeyDoubleTap` (`Player.cs:57515-57538`) — the down-cardinal
     /// double-tap. S1-P-i27: the Forbidden set bonus's rest aim fires here
-    /// (`:56779-56786`). The `CommandForbiddenStorm` half (`:56784`) is the
+    /// (`:57530-57537`). The `CommandForbiddenStorm` half (`:57535`) is the
     /// storm command's own lane (deferred, ANALYSIS — it spawns the 656
     /// projectile + pays mana). W4-f3: the Vortex stealth toggle
-    /// (`:56775-56778`) landed — the set + no mount flips the state.
+    /// (`:57526-57529`) landed — the set + no mount flips the state.
     ///
     /// `reversed` is `Main.ReversedUpDownArmorSetBonuses` (`Main.cs:273`):
     /// when true the set-bonus cardinal is UP (keyDir 1), so the DOWN
     /// double-tap (keyDir 0) does nothing. `key_dir` is the caller's cardinal
-    /// (`:25208-25251` `KeyDoubleTap(m)`) — a08-p50-3.
+    /// (`:25200-25251` `KeyDoubleTap(m)`) — a08-p50-3.
     pub fn key_double_tap_down(
         &mut self,
         world: &World,
@@ -25215,24 +25095,24 @@ impl Player {
         key_dir: i32,
     ) {
         let num = if reversed { 1 } else { 0 };
-        // `:56771-56774`: only the active cardinal runs.
+        // `:57522-57525`: only the active cardinal runs.
         if key_dir != num {
             return;
         }
-        // `:56775-56778`: the Vortex stealth toggle.
+        // `:57526-57529`: the Vortex stealth toggle.
         if self.set_vortex && !self.mount.is_active() {
             self.vortex_stealth_active = !self.vortex_stealth_active;
         }
         if self.set_forbidden {
             self.minion_rest_target_aim(world, mouse_world);
-            // `CommandForbiddenStorm` (`:56782-56785`) — deferred (ANALYSIS).
+            // `CommandForbiddenStorm` (`:57533-57536`) — deferred (ANALYSIS).
         }
     }
 
-    /// `Player.KeyHoldDown` (`Player.cs:56894-56912`) — the cardinal hold.
+    /// `Player.KeyHoldDown` (`Player.cs:57648-57666`) — the cardinal hold.
     /// S1-P-i27: at holdTime >= 60 the Stardust/Forbidden set bonuses clear
-    /// the rest target (`:56903-56910`). `reversed` flips the cardinal to UP;
-    /// `key_dir` is the caller's cardinal (`:25208-25251`), a08-p50-3.
+    /// the rest target (`:57657-57664`). `reversed` flips the cardinal to UP;
+    /// `key_dir` is the caller's cardinal (`:25200-25251`), a08-p50-3.
     pub fn key_hold_down(&mut self, hold_time: i32, reversed: bool, key_dir: i32) {
         let num = if reversed { 1 } else { 0 };
         if key_dir != num {
@@ -25246,13 +25126,15 @@ impl Player {
         }
     }
 
-    /// The up/down cardinal double-tap/hold driver (`Player.cs:25022-25073`).
+    /// The up/down cardinal double-tap/hold driver (`Player.cs:25196-25251`).
     /// S1-P-i27: the rest-target command's input edge. Called once per tick
     /// with the live down AND up controls; the 15-tick double-tap window and
     /// the hold counter mirror the C#'s
     /// `doubleTapCardinalTimer[0..1]`/`holdDownCardinalTimer[0..1]`. a08-p50-3:
     /// the UP cardinal (keyDir 1) owns the set-bonus command when
-    /// `Main.ReversedUpDownArmorSetBonuses` is set.
+    /// `Main.ReversedUpDownArmorSetBonuses` is set (F514 c1358: the
+    /// `controlArmorSetAbility` `JustBecameTrue` edge `:25196-25199` rides the
+    /// same loop's head here).
     ///
     /// c1359 — the arguments are kept for the caller signature, but the loop
     /// reads the post-Confused fields `self.control_down`/`self.control_up`
@@ -25267,18 +25149,37 @@ impl Player {
         _control_up: bool,
         reversed: bool,
     ) {
+        // `Player.cs:25196-25199` — `Utils.JustBecameTrue(controlArmorSetAbility,
+        // ref releaseArmorSetAbility)` (`Utils.cs:1245-1261`): a rising edge on
+        // the Armor Set Ability key calls `KeyDoubleTap(Reversed ? 1 : 0)`
+        // (F514 c1358). The live input wiring that fills
+        // `control_armor_set_ability` (input_map.rs / world_sim/player.rs
+        // `player_input`) is the pending cross-file half.
+        if self.control_armor_set_ability {
+            if self.release_armor_set_ability {
+                self.key_double_tap_down(
+                    world,
+                    mouse_world,
+                    reversed,
+                    if reversed { 1 } else { 0 },
+                );
+            }
+            self.release_armor_set_ability = false;
+        } else {
+            self.release_armor_set_ability = true;
+        }
         // `Player.cs:25174-25182`: the Confused swap already remapped the
         // controls onto `self.control_down`/`self.control_up` (and CCed zeroed
         // them) inside `update_with_grapple_pooled`; the C# loop reads those
         // fields, not the raw input (`:25215`/`:25219`).
         let control_down = self.control_down;
         let control_up = self.control_up;
-        // `:25024-25028` — the double-tap timer decays toward 0.
+        // `:25200-25207` — the double-tap timer decays toward 0.
         self.double_tap_down_timer -= 1;
         if self.double_tap_down_timer < 0 {
             self.double_tap_down_timer = 0;
         }
-        // `:25037` — flag5 = controlDown && releaseDown (the press edge).
+        // `:25215` — flag5 = controlDown && releaseDown (the press edge).
         let flag5 = control_down && self.release_down;
         if flag5 {
             if self.double_tap_down_timer > 0 {
@@ -25287,7 +25188,7 @@ impl Player {
                 self.double_tap_down_timer = 15;
             }
         }
-        // `:25064-25072` — the hold counter.
+        // `:25242-25250` — the hold counter.
         if control_down {
             self.hold_down_timer += 1;
             self.key_hold_down(self.hold_down_timer, reversed, 0);
@@ -25320,25 +25221,25 @@ impl Player {
         self.release_down = !control_down;
     }
 
-    /// `Player.UpdateControlHolds` (`Player.cs:29080-29101`): the up-key
-    /// release latch — `releaseUp = !controlUp` (`:29093-29100`). W4-f3: the
-    /// flexible-wand cycle head (`:29082-29092`, `GetFlexibleTileWand() !=
+    /// `Player.UpdateControlHolds` (`Player.cs:29323-29344`): the up-key
+    /// release latch — `releaseUp = !controlUp` (`:29336-29343`). W4-f3: the
+    /// flexible-wand cycle head (`:29325-29335`, `GetFlexibleTileWand() !=
     /// null` + the `FlexibleWandCycleOffset` ±1 on the up/down press edges)
     /// folds — no wand row in the port. The C# calls this at three slots
-    /// (`:26492` the pulley ride tail, `:26742` the movement-block tail,
-    /// `:27398` the flight tail); the port refreshes once at the tick end
+    /// (`:26676` the pulley ride tail, `:26927` the movement-block tail,
+    /// `:27584` the flight tail); the port refreshes once at the tick end
     /// beside the run-key release flags (`:27618-27652`) — the latch is a
     /// pure `!controlUp` mirror, so one refresh per tick is observationally
     /// identical for the (folded) consumers.
     pub fn update_control_holds(&mut self) {
-        // `:29093-29100`: holding up clears the latch, releasing arms it.
+        // `:29336-29343`: holding up clears the latch, releasing arms it.
         // Keep the pre-refresh value for the cardinal double-tap loop, which
         // C# evaluates before these `UpdateControlHolds` calls.
         self.release_up_prev = self.release_up;
         self.release_up = !self.control_up;
     }
 
-    /// `Player.CheckDrowning` (`Player.cs:23191-23281`): the breath only
+    /// `Player.CheckDrowning` (`Player.cs:23362-23488`): the breath only
     /// `Player.hasBreathingReed` (`Player.cs:4136-4150`): the held item is
     /// the Breathing Reed (186) — on a mount only when the mount holds items
     /// (`MountID.Sets.DontHoldItems` = 55/56/61, `MountID.cs:46`).
@@ -25364,9 +25265,9 @@ impl Player {
         }
         num
     }
-    /// `Player.CheckDrowning` (`Player.cs:23191-23317`): the breath only
+    /// `Player.CheckDrowning` (`Player.cs:23362-23488`): the breath only
     /// drains while the **head** is under the water — the C#'s
-    /// `Collision.DrownCollision` probe (`:23193`), not the "any water"
+    /// `Collision.DrownCollision` probe (`:23364`), not the "any water"
     /// stand-in the port used before S1-E-13b. The drain's shape is the
     /// C#'s: the breath counter (`breathCD`) reaches `breathCDMax` (the
     /// property — 7 base, reed ×2, helm ×6) before a tick is taken, and
@@ -25374,7 +25275,7 @@ impl Player {
     ///
     /// The C#'s accessory arms (the Merman armour 250/4275, the breathing
     /// reed, the shimmering and the mount 4) have no ported counterparts
-    /// yet; the Gills buff (4) arm IS ported (`Player.cs:23226-23229`,
+    /// yet; the Gills buff (4) arm IS ported (`Player.cs:23397-23400`,
     /// S1-E-7 wave A): `flag = Main.getGoodWorld && !flag` — on the For the
     /// Worthy seed the gills invert the probe (air drowns, water breathes).
     fn check_drowning(&mut self, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
@@ -25382,18 +25283,18 @@ impl Player {
         // head; the NPCs' call passes 1 (the feet).
 
         /// The fish-bowl head arm (`GetEffectiveArmor(0)` 250/4275 forces the
-    /// probe true, `:23194-23198`), the reed snorkel probe (`:23199-23224`)
-    /// and the Gills buff (4) arm (`:23226-23229`) are ported; the
-    /// `shimmering` absorbed-state clear (`:23230-23233`) rides the port's
-    /// flag, the mount-4 turtle clear (`:23234-23237`) reads the live mount,
-    /// and `accMerman` (`:23240-23247`) hands the drowning player to the
-    /// merman state instead of draining. The breath-zero gasp (`:23255-
-    /// 23258`) queues once on the 1→0 edge; the −2 damage is the direct
-    /// `statLife -= 2` (`:23263`) — NO `immuneTime` write — with the
-    /// `lifeRegenTime = 0f` reset (`:23261`) and the `ByOther(1)` drowning
-    /// attribution on the kill (`:23268`). The bubble tail (`:23283-23316`)
+    /// probe true, `:23365-23369`), the reed snorkel probe (`:23370-23396`)
+    /// and the Gills buff (4) arm (`:23397-23400`) are ported; the
+    /// `shimmering` absorbed-state clear (`:23401-23404`) rides the port's
+    /// flag, the mount-4 turtle clear (`:23405-23408`) reads the live mount,
+    /// and `accMerman` (`:23411-23418`) hands the drowning player to the
+    /// merman state instead of draining. The breath-zero gasp (`:23426-
+    /// 23429`) queues once on the 1→0 edge; the −2 damage is the direct
+    /// `statLife -= 2` (`:23434`) — NO `immuneTime` write — with the
+    /// `lifeRegenTime = 0f` reset (`:23432`) and the `ByOther(1)` drowning
+    /// attribution on the kill (`:23439`). The bubble tail (`:23454-23487`)
     /// draws `Next(20)` even when the dust culls (S1-A-10).
-        // `Player.cs:23193`: the player passes `this.gravDir` — the vanilla
+        // `Player.cs:23364`: the player passes `this.gravDir` — the vanilla
         // value is 1f (`Player.cs:1956`), NOT the probe's −1f default (that
         // default serves the flipped-gravity arm; the NPCs' calls pass 1f
         // explicitly). The port has no gravity flip, so the probe sits at
@@ -25407,15 +25308,15 @@ impl Player {
             1.0,
             false,
         );
-        // `:23194-23198`: the Fish Bowl 250 / Gold Goldfish Bowl 4275 head
+        // `:23365-23369`: the Fish Bowl 250 / Gold Goldfish Bowl 4275 head
         // forces the drowning flag (`GetEffectiveArmor(0)` — the slot itself,
         // no loadouts).
         if matches!(self.equipped[0], 250 | 4275) {
             drowning = true;
         }
-        // `:23199-23224`: the held reed's snorkel probe — the tile at the
+        // `:23370-23396`: the held reed's snorkel probe — the tile at the
         // reed tip; dry and non-solid clears the flag. `gravDir == 1f` keeps
-        // `num2 = 0` and `-44f` ABOVE the position (`:23205-23209`).
+        // `num2 = 0` and `-44f` ABOVE the position (`:23374-23380`).
         if self.has_breathing_reed() && !self.item_animation_active {
             let num = ((self.x + self.width / 2.0 + 6.0 * self.facing as f32) / 16.0) as i32;
             let num3 = ((self.y - 44.0) / 16.0) as i32;
@@ -25429,7 +25330,7 @@ impl Player {
                 }
             }
         }
-        // `Player.cs:23226-23229`: the Gills buff flips the probe — only the
+        // `Player.cs:23397-23400`: the Gills buff flips the probe — only the
         // For-the-Worthy seed keeps a drain (in the dry).
         if self.gills {
             let good_world = world
@@ -25437,18 +25338,18 @@ impl Player {
                 .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
             drowning = good_world && !drowning;
         }
-        // `:23230-23233`: the absorbed `shimmering` state never drowns.
+        // `:23401-23404`: the absorbed `shimmering` state never drowns.
         // `shimmerWet` alone does NOT clear the flag (the C# tests
         // `shimmering`, not `shimmerWet`); the absorbed-state writers stay
         // with S1-E-16 (the shimmer-emergence work), the gate reads the field.
         if self.shimmering {
             drowning = false;
         }
-        // `:23234-23237`: the Turtle mount (4) never drowns.
+        // `:23405-23408`: the Turtle mount (4) never drowns.
         if self.mount.is_active() && self.mount.kind() == 4 {
             drowning = false;
         }
-        // `:23240-23247`: `accMerman` (the shell grant) turns the drowning
+        // `:23411-23418`: `accMerman` (the shell grant) turns the drowning
         // player merman and swallows the drain (`Main.myPlayer` — the port's
         // single player).
         if self.acc_merman {
@@ -25462,21 +25363,21 @@ impl Player {
             if self.breath_cd >= self.breath_cd_max() {
                 self.breath_cd = 0;
                 self.breath -= 1;
-                // `Player.cs:23255-23258`: the breath-zero gasp —
+                // `Player.cs:23426-23429`: the breath-zero gasp —
                 // `PlaySound(23)` unpositioned, ONCE on the 1→0 edge (the
                 // `<= 0` damage arm below keeps firing every drain).
                 if self.breath == 0 {
                     self.pending_drown_sound = true;
                 }
                 if self.breath <= 0 {
-                    // `:23261`: the ramp resets; `:23263`: the direct −2 —
+                    // `:23432`: the ramp resets; `:23434`: the direct −2 —
                     // the C# writes NO immuneTime here (the port's
                     // `lose_health` hurt_cd forcing was the deviation).
                     self.regen.life_regen_time = 0.0;
                     self.breath = 0;
                     self.hp = (self.hp - 2).max(0);
                     if self.hp <= 0 {
-                        // `:23265-23269`: `KillMe(ByOther(1), 10.0, 0)` —
+                        // `:23436-23440`: `KillMe(ByOther(1), 10.0, 0)` —
                         // the drowning attribution the death pass resolves
                         // (`DeathText.Drowned_*`, `Lang.cs:1060`).
                         self.dot_death = Some(DotDeath::Drowned);
@@ -25487,17 +25388,17 @@ impl Player {
             self.breath = (self.breath + 3).min(BREATH_MAX);
             self.breath_cd = 0;
         }
-        // `:23283-23316`: the bubble tail — `!flag || Next(20) != 0 ||
+        // `:23454-23487`: the bubble tail — `!flag || Next(20) != 0 ||
         // lavaWet || honeyWet` returns; the C#'s `||` short-circuits, so the
         // draw happens ONLY while drowning (and never in lava/honey). The
         // merged tree ALSO carried an earlier f3 copy that drew a second
         // `Next(20)` (since removed, one C# roll per tick); the c46 canonical
-        // block below is the one with the reed lift (`:23293-23296`).
+        // block below is the one with the reed lift (`:23464-23467`).
         // dust spawns at `(position.X + 12*direction, position.Y + 4)` —
-        // `num4 = 0` for the vanilla gravDir (`:23287-23292`) — with the
-        // reed's `(-2*direction, -58)` lift (`:23293-23296`); the mount
-        // MouthPosition arms (52/54) have no ported mouth seam. `NewDust`
-        // (`:23316`): width−8 × 8, type 34, scale 1.2.
+        // `num4 = 0` for the vanilla gravDir (`:23458-23463`) — with the
+        // reed's `(-2*direction, -58)` lift (`:23464-23467`); the mount 52/54
+        // MouthPosition branches (`:23468-23486`) override it below.
+        // `NewDust` (`:23487`): width−8 × 8, type 34, scale 1.2.
         if !drowning || rng.next_range(0, 20) != 0 || self.lava_wet || self.honey_wet {
             return;
         }
@@ -25506,6 +25407,37 @@ impl Player {
         if self.has_breathing_reed() {
             bx += -2.0 * self.facing as f32;
             by += -58.0;
+        }
+        // `Player.cs:23468-23486`: `mount.Active && MouthPosition.HasValue` —
+        // only the Wolf (52) and Velociraptor (54) delegates (`Mount.cs:2253`/
+        // `:2317`, `DelegateMethods.cs:203-215`) replace the anchor; each has
+        // its own reed lift (`Directions = (direction, gravDir)`, gravDir 1).
+        if self.mount.is_active() {
+            let dir = self.facing as f32;
+            match self.mount.kind() {
+                52 => {
+                    // `:23470-23477`: `MouthPosition + (-6, 0)`; reed
+                    // `+(0, -60) * Directions` (x is zero).
+                    let mouth = self.mount_mouth_position(Vec2::new(dir * 22.0, -6.0));
+                    bx = mouth.x - 6.0;
+                    by = mouth.y;
+                    if self.has_breathing_reed() {
+                        by -= 60.0;
+                    }
+                }
+                54 => {
+                    // `:23478-23485`: `MouthPosition + (-6, -2)`; reed
+                    // `+(-14, -58) * Directions`.
+                    let mouth = self.mount_mouth_position(Vec2::new(dir * 24.0, -12.0));
+                    bx = mouth.x - 6.0;
+                    by = mouth.y - 2.0;
+                    if self.has_breathing_reed() {
+                        bx += -14.0 * dir;
+                        by -= 58.0;
+                    }
+                }
+                _ => {}
+            }
         }
         self.pending_sticky_dust.push(StickyDust {
             pos: Vec2::new(bx, by),
@@ -25517,27 +25449,27 @@ impl Player {
         });
     }
 
-    /// `Player.StickyMovement` (`Player.cs:22910-23087`): the cobweb (51) /
+    /// `Player.StickyMovement` (`Player.cs:23079-23256`): the cobweb (51) /
     /// honey-block (229) drag. Reads the surface via `Collision.StickyTiles`
-    /// (offset 0.01 against the gravity direction, `:22929`), then
+    /// (offset 0.01 against the gravity direction, `:23098-23099`), then
     ///
     /// * breaks a cobweb once `stickyBreak` beats `Next(20,100)` — `Next(80,300)`
-    ///   on a slime/gel mount (`:22938-22954`), killed through the caller;
-    /// * clamps the velocity (the `flag2` mount halves it, `:22965-22972`; the
-    ///   rest take the `±1` cap and the `0.85`/`0.6` X damp, `:22975-23028`);
+    ///   on a slime/gel mount (`:23105-23123`), killed through the caller;
+    /// * clamps the velocity (the `flag2` mount halves it, `:23134-23141`; the
+    ///   rest take the `±1` cap and the `0.85`/`0.6` X damp, `:23142-23198`);
     /// * puffs type-153 web dust on the hit row and the two below it
-    ///   (`:23030-23081`).
+    ///   (`:23199-23251`).
     ///
     /// `cart_ignore` is the C#'s `flag` (a cart above 5 px/tick ignores the
-    /// drag, `:22918-22921`); `half_speed` is `flag2` (mounts 56/61,
-    /// `:22922-22925`). The tile kill and the dust are queued for the caller.
+    /// drag, `:23087-23090`); `half_speed` is `flag2` (mounts 56/61,
+    /// `:23091-23094`). The tile kill and the dust are queued for the caller.
     fn sticky_movement(&mut self, world: &World, cart_ignore: bool, half_speed: bool, rng: &mut dyn tr_core::loot::DropRng) {
-        // `:22912-22915`: the C# returns while `Player.shimmering` (the absorbed
+        // `:23081-23084`: the C# returns while `Player.shimmering` (the absorbed
         // state never sticks to cobwebs or honey).
         if self.shimmering {
             return;
         }
-        // `:22929-22930`: the probe sits 0.01 px against gravity. The port has
+        // `:23098-23099`: the probe sits 0.01 px against gravity. The port has
         // no gravity flip, so `gravDir` is the vanilla `1f` (`Player.cs:1956`).
         let Some((num3, num4, web_puff)) = crate::collision::sticky_tiles(
             world,
@@ -25549,7 +25481,7 @@ impl Player {
             self.vy,
             rng,
         ) else {
-            // `:23083-23086`: no web under the feet clears the counter.
+            // `:23252-23255`: no web under the feet clears the counter.
             self.sticky_break = 0;
             return;
         };
@@ -25566,13 +25498,13 @@ impl Player {
             });
         }
         let tile_type = world.tile(num3, num4).map_or(0, |t| t.kind as i32);
-        // `:22936-22955`: the cobweb's random break. `whoAmI == Main.myPlayer`
+        // `:23105-23124`: the cobweb's random break. `whoAmI == Main.myPlayer`
         // collapses (the port is single-player, `Player.cs:2835`-style).
         if tile_type == 51 && (self.vx != 0.0 || self.vy != 0.0) {
             self.sticky_break += 1;
-            // `:22939-22945`: the threshold band, wider on the gel/slime mounts.
+            // `:23108-23114`: the threshold band, wider on the gel/slime mounts.
             let (min_value, max_value) = if half_speed { (80, 300) } else { (20, 100) };
-            // `:22946`: the C#'s bitwise `|` — both sides evaluate, so the draw
+            // `:23115`: the C#'s bitwise `|` — both sides evaluate, so the draw
             // happens even when `flag` short-circuits the assignment.
             let roll = rng.next_range(min_value, max_value);
             if self.sticky_break > roll || cart_ignore {
@@ -25580,18 +25512,18 @@ impl Player {
                 self.pending_sticky_kill = Some((num3, num4));
             }
         }
-        // `:22956-22959`: a cart above the drag speed leaves the velocity alone.
+        // `:23125-23128`: a cart above the drag speed leaves the velocity alone.
         if cart_ignore {
             return;
         }
-        // `:22960`: the fall origin refreshes on the sticky surface.
+        // `:23129`: the fall origin refreshes on the sticky surface.
         self.fall_start = (self.y / TILE_PX) as i32;
-        // `:22961-22964`: a honey block keeps the jump; the web cancels it.
+        // `:23130-23133`: a honey block keeps the jump; the web cancels it.
         if tile_type != 229 {
             self.jump = 0;
         }
         if half_speed {
-            // `:22965-22972`: the gel/slime mounts slow to half, with the tiny
+            // `:23134-23141`: the gel/slime mounts slow to half, with the tiny
             // floor so the body never freezes completely.
             self.vx *= 0.5;
             self.vy *= 0.5;
@@ -25608,7 +25540,7 @@ impl Player {
                 }
             }
         } else {
-            // `:22975-22990`: the X drag — the ±1 cap then the 0.85/0.6 damp.
+            // `:23142-23159`: the X drag — the ±1 cap then the 0.85/0.6 damp.
             if self.vx > 1.0 {
                 self.vx = 1.0;
             }
@@ -25620,7 +25552,7 @@ impl Player {
             } else {
                 self.vx *= 0.6;
             }
-            // `:22991-23028`: the Y drag, mirrored for the two gravity signs.
+            // `:23160-23197`: the Y drag, mirrored for the two gravity signs.
             // The port has no gravity flip, so only the `gravDir == 1` arm runs.
             if self.vy > 1.0 {
                 self.vy = 1.0;
@@ -25634,22 +25566,22 @@ impl Player {
                 self.vy *= 0.3;
             }
         }
-        // `:23030-23033`: the dust only for the honey block, one tick in five,
+        // `:23199-23202`: the dust only for the honey block, one tick in five,
         // and only while moving vertically.
         if tile_type != 229 || rng.next_range(0, 5) != 0 || !(self.vy > 0.15 || self.vy < 0.0) {
             return;
         }
-        // `:23034-23081`: the puff sits on the side the body's centre is away
+        // `:23203-23251`: the puff sits on the side the body's centre is away
         // from; one row, then the two rows below it while they are still 229.
         let centre_x = self.x + self.width * 0.5;
-        // `(num3*16) < position.X + width/2` picks the left puff (`:23034`).
+        // `(num3*16) < position.X + width/2` picks the left puff (`:23203`).
         let puff_x = if ((num3 * 16) as f32) < centre_x {
             self.x - 4.0
         } else {
             self.x + self.width - 2.0
         };
-        // `Dust.NewDust(pos, 4, 16, 153, 0f, 0f, 50)` (`:23036`) + the
-        // `Next(0,6)`/`velocity *= 0.1`/`noGravity` tail (`:23037-23039`).
+        // `Dust.NewDust(pos, 4, 16, 153, 0f, 0f, 50)` (`:23205`/`:23212`) + the
+        // `Next(0,6)`/`velocity *= 0.1`/`noGravity` tail (`:23206-23208`).
         let honey = |row: i32| StickyDust {
             pos: Vec2::new(puff_x, (row * 16) as f32),
             kind: 153,
@@ -25659,14 +25591,14 @@ impl Player {
             scale: 1.0,
         };
         self.pending_sticky_dust.push(honey(num4));
-        // `:23048-23064`: the row below, gated on `type == 229` and the body
+        // `:23217-23233`: the row below, gated on `type == 229` and the body
         // still overlapping it.
         if world.tile(num3, num4 + 1).map_or(0, |t| t.kind as i32) == 229
             && self.y + self.body_height() > ((num4 + 1) * 16) as f32
         {
             self.pending_sticky_dust.push(honey(num4 + 1));
         }
-        // `:23065-23080`: the second row below, same gates.
+        // `:23234-23250`: the second row below, same gates.
         if world.tile(num3, num4 + 2).map_or(0, |t| t.kind as i32) == 229
             && self.y + self.body_height() > ((num4 + 2) * 16) as f32
         {
@@ -25674,17 +25606,245 @@ impl Player {
         }
     }
 
-    pub(crate) fn update_survival(&mut self, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
+    /// `Player.Update`'s post-`CheckDrowning` liquid contact block
+    /// (`Player.cs:27855-28198`): the `LavaCollision`/`WetCollision` probes
+    /// from the 10 x h/2 box (not the centre tile, F1-19), the wet-flag
+    /// rewrite (`:27867`/`:27922-27941`), the shimmer/honey buff grants
+    /// (`:27925-27942`), the entry/exit splash edges (`:27966-28156`), the
+    /// Stinky delete (`:27956-27965`), the wet-count / wet-slime / mount-wet
+    /// tail (`:28153-28194`) and the expert snow Chilled grant
+    /// (`:28195-28198`). Returns the `exited_wet_this_tick` edge for the
+    /// post-integration jump clamp (`:28058-28061`). F514 c1364: this block
+    /// runs AFTER `GrappleMovement`/`StickyMovement`/`CheckDrowning`
+    /// (`:27847-27849`) and BEFORE the collision integration (`:28241+`), as
+    /// in the C#; the wet statics rebase (`:24561`) and the buff/equip
+    /// passes therefore read the PREVIOUS tick's flags.
+    fn update_wet_contact(&mut self, world: &World, water_style: i32) -> bool {
+        let (any_liquid, box_honey, box_shimmer) =
+            wet_collision_flags(world, self.x, self.y, self.width, self.body_height());
+        let box_lava = {
+            // `Player.cs:27857-27861`: the lava probe shortens by 6 for the
+            // water-walk boots, plus 6 more for the waterWalk2-only row
+            // (`:27918-27921`, the same box the C# reuses).
+            let mut probe_h = self.body_height();
+            if self.water_walk {
+                probe_h -= 6.0;
+            }
+            if self.water_walk2 && !self.water_walk {
+                probe_h -= 6.0;
+            }
+            lava_collision(world, self.x, self.y, self.width, probe_h)
+        };
+        // S1-E-21f — the entry/exit splash plays (`Player.cs:27966-28156`).
+        // The C#'s `base.wet` is WetCollision (ANY liquid); the port's four
+        // flags split the kinds, so the edge is the any-liquid union. The
+        // `wetCount == 0` gate (`:27968`/`:28062`) arms the 10-tick cooldown
+        // (`:27970`/`:28064`) and suppresses re-entry churn; the tail
+        // decrement is `:28153-28156`. Styles: entry shimmer 2 (`:28000`),
+        // honey/lava the default 1 (`:28013`/`:28040`), water 0 (`:28026`);
+        // exit shimmer 3 (`:28094`), honey 1 (`:28107`), water 0 (`:28120`),
+        // the old-lava arm 1 (`:28134`). The dust bursts are visual seams.
+        let was_any_wet = self.wet || self.lava_wet || self.honey_wet || self.shimmer_wet;
+        // `base.wet` is ANY liquid (`:27922`); the port splits the kinds, so
+        // the water flag is the box hit minus the honey/shimmer/lava pieces.
+        let now_wet = any_liquid && !box_lava && !box_honey && !box_shimmer;
+        let now_lava = box_lava;
+        let now_honey = box_honey;
+        let now_shimmer = box_shimmer;
+        let now_any_wet = now_wet || now_lava || now_honey || now_shimmer;
+        // W4-f34 — `Player.cs:27938-27942`: honey contact refreshes the
+        // Honey buff every tick (`AddBuff(48, 1800)` — 30 s, the refresh-
+        // not-stack path `:5402-5426`); the `!this.shimmering` guard is
+        // vacuous in the port (no absorbed state, S1-E-16 — the same
+        // deviation the splash block records at `:27971`). The C# runs the
+        // grant between the shimmer arm and the extinguish/splash tail; the
+        // port folds it ahead of the splash block — observation-identical:
+        // `AddBuff` draws no RNG and the splash reads only the wet flags.
+        // Since F514 c1364 this block runs AFTER `update_survival_regen`, so
+        // the buff's effect rows (`:19096-19103` drain mitigation, `:19134-
+        // 19138` +2 regen / +2 ramp-time) read the grant NEXT tick, as in
+        // the C# (`:27938-27942` follows `UpdateLifeRegen` `:26161`).
+        // `:27925-27937` — the shimmer contact grants the absorbed buff 353
+        // (60 s) under `!shimmerImmune && !shimmerUnstuckHelper.ShouldUnstuck`
+        // while the tile under `(Center.X/16, (position.Y + 1)/16)` is shimmer
+        // and the player is above the underworld. `whoAmI == myPlayer` folds
+        // to the port's single player; the unstuck helper is unported
+        // (`ShouldUnstuck` folds false, the same deviation the drown lane
+        // records). The C# `liquid >= 0` is carried by `any_shimmer`'s
+        // `liquid > 0` probe.
+        if now_shimmer && !self.shimmer_immune {
+            let tx = ((self.x + self.width * 0.5) / TILE_PX) as i32;
+            let ty = ((self.y + 1.0) / TILE_PX) as i32;
+            // `Main.UnderworldLayer = maxTilesY - 200` (`Main.cs:3781`).
+            let underworld_layer = (world.height - 200) as f32;
+            if world.tile(tx, ty).is_some_and(|t| t.any_shimmer())
+                && self.y / TILE_PX < underworld_layer
+            {
+                self.buffs.add_buff(353, 60);
+            }
+        }
+        if now_honey {
+            self.buffs.add_buff(48, 1800);
+        }
+        let mut exited_wet_this_tick = false;
+        if now_any_wet && !was_any_wet {
+            if self.wet_count == 0 {
+                self.wet_count = 10;
+                // `:27971` — the shimmering (absorbed) state suppresses the play;
+                // the port has no absorbed state (S1-E-16), so the guard is vacuous.
+                // `:27973` — `flag25` is the NEW `Collision.LavaCollision`
+                // (`:27862-27866`): a lava entry plays the `:28040` default-1 arm;
+                // the dry arms read the freshly-set shimmer/honey flags.
+                let (style, arm) = if now_lava {
+                    (1, SplashArm::LavaEntry) // `:28040` — the lava arm, default Style 1
+                } else if now_shimmer {
+                    (2, SplashArm::ShimmerEntry) // `:28000`
+                } else if now_honey {
+                    (1, SplashArm::HoneyEntry) // `:28013`
+                } else {
+                    (0, SplashArm::WaterEntry) // `:28026`
+                };
+                self.pending_splash_sound = Some((style, self.x, self.y));
+                // W4-f3 — the entry dust burst (`:27975-28041`), drained BEFORE the
+                // splash sound (the C# runs the dust loop before `PlaySound(19)`).
+                self.pending_splash_dust = Some(SplashDust {
+                    arm,
+                    x: self.x,
+                    y: self.y,
+                    width: self.width,
+                    height: self.height,
+                    water_style,
+                });
+            }
+            // `Player.cs:28044-28052` — the water-entry damping while floating
+            // (Water Strider / Float tube): `vy /= 2`, cap 3. The C# applies it
+            // outside the `wetCount == 0` splash gate (`:27968-28043`), on every
+            // dry → wet transition.
+            if self.should_float_in_water() {
+                self.vy /= 2.0;
+                if self.vy > 3.0 {
+                    self.vy = 3.0;
+                }
+            }
+        } else if !now_any_wet && was_any_wet {
+            exited_wet_this_tick = true;
+            // `:28058-28061` — the exit jump clamp (`jump > jumpHeight/5`) is a
+            // movement seam, not a sound one; the splash gate stands alone.
+            if self.wet_count == 0 {
+                self.wet_count = 10;
+                // `:28067` — `flag24` is the OLD lava flag (the pre-update
+                // `lavaWet`); the dry arms read the old shimmer/honey flags.
+                let (style, arm) = if self.lava_wet {
+                    (1, SplashArm::LavaExit) // `:28134` — flag24, the OLD lava flag
+                } else if self.shimmer_wet {
+                    (3, SplashArm::ShimmerExit) // `:28094`
+                } else if self.honey_wet {
+                    (1, SplashArm::HoneyExit) // `:28107`
+                } else {
+                    (0, SplashArm::WaterExit) // `:28120`
+                };
+                self.pending_splash_sound = Some((style, self.x, self.y));
+                // W4-f3 — the exit dust burst (`:28069-28134`).
+                self.pending_splash_dust = Some(SplashDust {
+                    arm,
+                    x: self.x,
+                    y: self.y,
+                    width: self.width,
+                    height: self.height,
+                    water_style,
+                });
+            }
+        }
+        // `Player.cs:27855` — `flag23` snapshots `base.wet` before the
+        // `WetCollision` reassigns it; the Lava Shark gate reads this pair.
+        self.was_wet = was_any_wet;
+        // `Collision.WetCollision`: `base.wet` is ANY liquid; the water-only
+        // split lives in `wet_collision`'s `now_wet` and drives `in_water`.
+        // The wet statics rebase (`Player.cs:24561`) read the PREVIOUS tick's
+        // flags (snapshotted at the tick head, before this late overwrite).
+        self.wet = now_any_wet;
+        self.lava_wet = now_lava;
+        self.honey_wet = now_honey;
+        self.shimmer_wet = now_shimmer;
+        self.in_water = now_wet;
+        self.in_lava = self.lava_wet;
+        // `Player.cs:27956-27965` — any liquid contact deletes every Stinky
+        // (120) slot while the flag is set (the `if (stinky)` inside the
+        // `flag27` wet block).
+        if now_any_wet && self.luck_state.stinky {
+            for i in 0..MAX_BUFFS {
+                if self.buffs.buff_type[i] == 120 {
+                    self.buffs.del_buff(i);
+                }
+            }
+        }
+        // `:28153-28156` — the splash cooldown ticks at the wet block's tail.
+        if self.wet_count > 0 {
+            self.wet_count -= 1;
+        }
+        // `Player.cs:28157-28194` — the slime-mount wet window + the mount-wet
+        // switch: the timer ticks down every tick; while wet, mounts 5/7/56
+        // dismount and the slime mounts (3/50) arm `wetSlime = 30` with the
+        // bounce velocity damp; the Bat (56) also dismounts while dripping.
+        if self.wet_slime > 0 {
+            self.wet_slime -= 1;
+        }
+        if self.mount.is_active() {
+            let kind = self.mount.kind();
+            if self.dripping && kind == 56 {
+                self.try_dismount(world);
+            }
+            if now_any_wet {
+                match kind {
+                    5 | 7 | 56 => {
+                        self.try_dismount(world);
+                    }
+                    3 | 50 => {
+                        self.wet_slime = 30;
+                        if self.vy > 2.0 {
+                            self.vy *= 0.9;
+                        }
+                        self.vy -= 0.5;
+                        if self.vy < -4.0 {
+                            self.vy = -4.0;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // `:28195-28198` — expert + `ZoneSnow` + water-wet + no lava/honey +
+        // no Arctic Diving Gear + no teleport grace -> Chilled (46, 150).
+        if self.buffs.expert_mode
+            && self.zones.snow
+            && self.wet
+            && !self.lava_wet
+            && !self.honey_wet
+            && !self.arctic_diving_gear
+            && self.environment_buff_immunity_timer == 0
+        {
+            self.buffs.add_buff(46, 150);
+        }
+        exited_wet_this_tick
+    }
+
+    /// The `UpdateLifeRegen`/`UpdateManaRegen` half of `update_survival`
+    /// (`Player.cs:26161`/`:26179`): the Wet-buff effects, the DoT derivation,
+    /// the regen engines and their dust queues. F514 c1364: the lava contact
+    /// tail split into `update_lava_contact`; the end-of-update immune purge
+    /// (`Player.cs:26196-26202`) belongs to the caller (`update_survival` / the
+    /// pooled tick).
+    fn update_survival_regen(&mut self, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
         // The Wet-buff effects and the DoT derivation are the flag sources the
         // C#'s `UpdateBuffs` chain leaves behind for `UpdateLifeRegen`
         // (`Player.cs:11740-11751, 18949-19103`).
         self.refresh_wet_state();
         let dots = self.derive_dot_inputs(self.buffs.expert_mode);
 
-        // `Player.cs:26161/26179` → `:27655`: `CheckDrowning` runs AFTER
-        // `UpdateLifeRegen`/`UpdateManaRegen`; the call sits below the regen
-        // block (the breath-zero `-2` hp and `lifeRegenTime = 0` reset then
-        // land after the regen pass).
+        // `Player.cs:26161/26179`: `UpdateLifeRegen`/`UpdateManaRegen` run
+        // before the movement block (`:26873+`); `CheckDrowning` follows
+        // `StickyMovement` at `:27849` (the pooled tick calls it there in
+        // `update_with_grapple_pooled`).
 
         // `Player.Update` → `UpdateLifeRegen` / `UpdateManaRegen`
         // (`Player.cs:26161,26179`). The aura/item/grapple inputs stay at their
@@ -25932,18 +26092,23 @@ impl Player {
         if self.mana > self.mana_max {
             self.mana = self.mana_max;
         }
-        // a08-p51-2 — `CheckDrowning` moved to the post-`StickyMovement`
-        // slot (`Player.cs:27655`, after `:27654`): the world-sim tick runs
-        // it there (the pooled path) and the no-pool `update` wrapper after
-        // its late `update_survival`. The old call here ran one movement
-        // step early, so the drain probe read the PRE-move position.
+    }
 
+    /// `Player.Update`'s post-`CheckDrowning` lava contact (`Player.cs:27869-
+    /// 27917` + `:27943-27955`): the ash-wood/rose immunity fold, the lava
+    /// budget drain/hit/refill and the water/honey/shimmer extinguish.
+    /// F514 c1364: split out of `update_survival` so the pooled tick runs it
+    /// after `update_wet_contact` at the C# post-`StickyMovement`/
+    /// `CheckDrowning` slot (`Player.cs:27847-27849`); the `update_survival`
+    /// wrapper keeps the combined order for the no-pool harness and direct
+    /// callers.
+    fn update_lava_contact(&mut self, rng: &mut dyn tr_core::loot::DropRng) {
         // The lava hit and the water extinguish both trail `UpdateLifeRegen` in
-        // the original frame (`Player.cs:27630-27761` > `:26161`): a DoT kill
+        // the original frame (`Player.cs:27869-27955` > `:26161`): a DoT kill
         // this tick wins over the lava hit.
-        // `Player.cs:27673-27722`: the lava timer. W4-c46 — the C#'s `flag26`
+        // `Player.cs:27870-27917`: the lava timer. W4-c46 — the C#'s `flag26`
         // starts TRUE and clears ONLY on the `flag25 && !lavaImmune` entry
-        // (`:27676-27678`), so the budget refills (+1/tick, `:27716-27722`)
+        // (`:27870-27872`), so the budget refills (+1/tick, `:27910-27913`)
         // out of lava AND while lava-immune in it (ObsidianSkin, buff 1);
         // a non-immune lava stand NEVER refills — the old `else` arm refilled
         // through the hit-cooldown ticks (the deviation). Standing in lava
@@ -25956,7 +26121,7 @@ impl Player {
         let mut lava_refill = true;
         if self.in_lava && !self.lava_immune {
             lava_refill = false;
-            // `Player.cs:27679`: `hurtCooldowns[ImmunityCooldownID.Lava] <= 0`
+            // `Player.cs:27873`: `hurtCooldowns[ImmunityCooldownID.Lava] <= 0`
             // gates the WHOLE arm — the budget drain AND the hit (M4-HAZARD-1:
             // the Lava lane's own slot, not the General window; a contact
             // hit's i-frames no longer pause the lava budget; a live cooldown
@@ -25966,13 +26131,13 @@ impl Player {
                     self.lava_time -= 1;
                 } else {
                     let cx = self.x + self.width * 0.5;
-                    // `Player.cs:27876-27901`: the hit's damage/burn pair —
+                    // `Player.cs:27881-27901`: the hit's damage/burn pair —
                     // 80/420 classic, halved by the Ash Wood set
-                    // (`ashWoodBonus`: `num83 /= 2`, `num84 -= 210`) and cut
-                    // again by the lava rose (`lavaRose`: -45/-210,
+                    // (`ashWoodBonus`: `num83 /= 2`, `num84 -= 210`, `:27888-27896`)
+                    // and cut again by the lava rose (`lavaRose`: -45/-210,
                     // `:27897-27901`). The remix-world variants
-                    // (`:27888-27892` / `:27895-27898`) stay out (no remix
-                    // flag; ANALYSIS "S1-C-12 wave D").
+                    // (`:27883-27887` / `:27888-27896` remix halves) stay out
+                    // (no remix flag; ANALYSIS "S1-C-12 wave D").
                     let (mut num79, mut num80) = (80, 420);
                     if self.ash_wood_bonus {
                         num79 /= 2;
@@ -25986,13 +26151,13 @@ impl Player {
                     // stream rides in from the `UpdatePlayers` stage through the
                     // update chain, `dodgeable` keeps `Hurt`'s default `true`
                     // (research S1-C-1 §1.4). `Crit: false` and the
-                    // `ImmunityCooldownID.Lava` counter (`Player.cs:27708`) —
+                    // `ImmunityCooldownID.Lava` counter (`Player.cs:27902`) —
                     // Lava is NOT in `Sets.Retaliate` (`ImmunityCooldownID.cs:
                     // 49`), so the counter-based retaliate gate never queues.
-                    // `Player.cs:27708` passes `hitDirection = 0`, so the lava
+                    // `Player.cs:27902` passes `hitDirection = 0`, so the lava
                     // hit takes NO knockback (the `hurt_fall`/petrify lane);
                     // `from_x` stays the centre for the dust/dir maths.
-                    if self.hurt_inner(
+                    let landed = self.hurt_inner(
                         num79,
                         cx,
                         false,
@@ -26001,16 +26166,21 @@ impl Player {
                         false,
                         HurtSource::Other,
                         crate::id_tables::IMMUNITY_LAVA,
-                    ) {
-                        // The Hurt return `num81 > 0.0` gates the OnFire grant
-                        // (`Player.cs:27709-27711`). `AddBuff` applies the expert
-                        // ×2 itself (24 is in the difficulty set, `BuffID.cs:50`).
+                    );
+                    // `Player.cs:27903-27906`: `if (num84 > 0 && num85 > 0.0)`
+                    // — the burn-duration guard (`num84` = `num80`, zero with
+                    // ash wood + lava rose) keeps a zero-time `AddBuff(24, 0)`
+                    // from occupying a slot (F514 c1365). The Hurt runs before
+                    // the guard, so its RNG stream is unchanged.
+                    if num80 > 0 && landed {
+                        // `AddBuff` applies the expert ×2 itself (24 is in the
+                        // difficulty set, `BuffID.cs:50`).
                         self.buffs.add_buff(24, num80);
                     }
                 }
             }
         }
-        // `Player.cs:27716-27719`: `if (flag26 && lavaTime < lavaMax)
+        // `Player.cs:27910-27913`: `if (flag26 && lavaTime < lavaMax)
         // lavaTime++` — outside the counter gate, so the refill only rides
         // the not-in-lava (or lava-immune) state.
         if lava_refill && self.lava_time < self.lava_max {
@@ -26020,8 +26190,8 @@ impl Player {
             self.lava_time = self.lava_max;
         }
         // Water/honey/shimmer extinguish OnFire (24) and OnFire3 (323) — the
-        // C# gates on `Collision.WetCollision` (ANY liquid, `:27719`/`:27728`)
-        // and only excludes lava; Frostburn, CursedInferno and Burning stay
+        // C# gates on `flag27` (`Collision.WetCollision`, ANY liquid, `:27922`)
+        // and `!lavaWet` (`:27945`); Frostburn, CursedInferno and Burning stay
         // immune. The port folds the wet flags into the union.
         if (self.wet || self.honey_wet || self.shimmer_wet) && !self.lava_wet {
             for i in 0..MAX_BUFFS {
@@ -26031,11 +26201,20 @@ impl Player {
                 }
             }
         }
-        // The end-of-update immune purge (`Player.cs:26012-26018`): after
-        // the regen reads (`:26161`/`:26179`), so an immune-held fire buff
-        // still feeds its one verbatim drain frame. The no-rescan quirk
-        // (a buff compacted into a just-deleted slot is skipped) is
-        // `BuffSlots::purge_immune_buffs`' own contract.
+    }
+
+    /// The combined survival step kept for the no-pool `update` wrapper and
+    /// direct callers/tests: the regen half, then the lava contact, then the
+    /// end-of-update immune purge (`Player.cs:26196-26202`, placed after the
+    /// regen reads so an immune-held fire buff still feeds its one verbatim
+    /// drain frame; the no-rescan quirk — a buff compacted into a just-deleted
+    /// slot is skipped — is `BuffSlots::purge_immune_buffs`' own contract).
+    /// The pooled live tick (`update_with_grapple_pooled`) calls the pieces at
+    /// their C# slots instead (`update_survival_regen` + purge before the
+    /// movement block; `update_lava_contact` after `update_wet_contact`).
+    pub(crate) fn update_survival(&mut self, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
+        self.update_survival_regen(world, rng);
+        self.update_lava_contact(rng);
         self.buffs.purge_immune_buffs();
     }
 
@@ -41529,11 +41708,11 @@ mod tests {
     }
 
     /// M4-HAZARD-1 — the lava budget gates on its OWN counter
-    /// (`Player.cs:27679`): the drain/hit arm reads
+    /// (`Player.cs:27873`): the drain/hit arm reads
     /// `hurtCooldowns[Lava] <= 0`, NOT the General window — a contact
     /// hit's i-frames no longer pause the budget. While the Lava counter
     /// runs, neither the drain nor the hit fires, and the budget does not
-    /// refill in lava (`flag26`, `:27674/:27716`).
+    /// refill in lava (`flag26`, `:27872/:27910`).
     #[test]
     fn w4_d115_m4_hazard_the_lava_budget_gates_on_its_own_counter() {
         let w = ground_world();
@@ -41565,9 +41744,9 @@ mod tests {
         p.lava_time = 5;
         let hp = p.hp;
         p.update_survival(&w, &mut DodgeRng::with_rolls(&[]));
-        assert_eq!(p.lava_time, 5, "the counter gates the drain off (:27679)");
+        assert_eq!(p.lava_time, 5, "the counter gates the drain off (:27873)");
         assert_eq!(p.hp, hp, "no second hit inside the Lava window");
-        // Out of the lava the budget refills (flag26 true, :27716).
+        // Out of the lava the budget refills (flag26 true, :27910).
         p.in_lava = false;
         p.update_survival(&w, &mut DodgeRng::with_rolls(&[]));
         assert_eq!(p.lava_time, 6, "the refill rides the not-in-lava state");
@@ -42431,7 +42610,7 @@ mod tests {
         /// The tick head's counters (`Player.Update` `:25456` `UpdateImmunity`
         /// and the hurt-cooldown decay) replayed, so the survival arm can be
         /// driven without the movement block re-deriving `in_lava` from the
-        /// liquid scan (`:27728`).
+        /// liquid scan (`:27922`).
         fn tick_counters(p: &mut Player) {
             p.update_immunity();
             p.hurt_cd = (p.hurt_cd - 1.0 / 60.0).max(0.0);
@@ -43392,14 +43571,21 @@ mod tests {
             p.honey_wet = false;
             p.shimmer_wet = false;
             p.wet_count = wet_count;
-            p.can_float_in_water = true; // read before ResetEffects clears it
+            // F514 c1364 — the wet block now runs after ResetEffects /
+            // UpdateBuffs as in C#, so the grant is the Water Strider buff
+            // 265's `canFloatInWater` row (`:9895-9899`) rather than a manual
+            // flag ResetEffects would clear (`:18332`).
+            p.buffs.add_buff(265, 600);
             p
         };
         let mut p = setup(5);
         p.update(&w, PlayerInput::default());
+        // F514 c1364 — the wet contact block now runs at its C# slot
+        // (`Player.cs:27922`, `:28044-28052`) AFTER the gravity add (`:27540`),
+        // so 6 + 0.4 dry gravity = 6.4 → /2 = 3.2 → capped at 3.
         assert!(
-            (p.vy - 3.4).abs() < 0.05,
-            "6/2 = 3 capped, +0.4 dry gravity: vy={}",
+            (p.vy - 3.0).abs() < 0.05,
+            "6 + 0.4 gravity = 6.4, /2 = 3.2 capped 3 (:27540 then :28044-28052): vy={}",
             p.vy
         );
         assert_eq!(p.wet_count, 4, "the cooldown decremented once");
@@ -44538,7 +44724,7 @@ mod s1_player_composite_tests {
         );
     }
 
-    /// `Player.StickyMovement` (`Player.cs:22910-23087`): the honey block's drag
+    /// `Player.StickyMovement` (`Player.cs:23079-23256`): the honey block's drag
     /// — the ±1 X cap with the 0.85 damp and the ±1/-5 Y cap with the 0.3 damp
     /// (`:22975-23028`), the gel mount's halving (`:22965-22972`), and the
     /// cobweb's `stickyBreak` break (`:22946`).
@@ -45291,9 +45477,9 @@ mod s1_p_i05_thrust_tests {
 /// target-priority fold (`Player.cs:12970-12984` + the grant rows
 /// `:14509-14527`/`:14585`/`:14601-14609`), the whip-range consumers
 /// (`:13852-13855`, `:13876-13881`, `ArmorSetBonuses.cs:15`), the rest-spot
-/// aim (`MinionRestTargetAim`, `:56935-56997`) and the down-cardinal
-/// double-tap/hold driver (`:25022-25073`, `KeyDoubleTap` `:56764-56787`,
-/// `KeyHoldDown` `:56894-56912`).
+/// aim (`MinionRestTargetAim`, `:57689-57751`) and the down-cardinal
+/// double-tap/hold driver (`:25196-25251`, `KeyDoubleTap` `:57515-57538`,
+/// `KeyHoldDown` `:57648-57666`).
 #[cfg(test)]
 mod s1_p_i27_tests {
     use super::*;
@@ -45450,7 +45636,7 @@ mod s1_p_i27_tests {
         assert_eq!(p.max_minions, 2, "the set's maxMinions++ (:14)");
     }
 
-    /// `Player.MinionRestTargetAim` (`Player.cs:56935-56997`) over the
+    /// `Player.MinionRestTargetAim` (`Player.cs:57689-57751`) over the
     /// ground fixture (solid from row 60): the mouse inside the ground run
     /// (row 62) scans up — rows 62/61/60 solid, row 59 air → num4 = −3 —
     /// and down (the whole 20-row run is solid → num7 = 19), so
@@ -45470,12 +45656,12 @@ mod s1_p_i27_tests {
         assert_eq!(
             p.minion_rest_target_point,
             Vec2::new(20.0 * 16.0 + 8.0, 57.0 * 16.0),
-            "the up-side clearance pick (:56970) + the drop window (:56974)"
+            "the up-side clearance pick (:57724) + the drop window (:57728)"
         );
         assert!(p.has_minion_rest_target(), "(:4060)");
     }
 
-    /// The air-mouse case (`:56942` false → num3 stays 0): the spot drops
+    /// The air-mouse case (`:57696` false → num3 stays 0): the spot drops
     /// straight down from the mouse row until the 5-window catches the
     /// ground — row 56's window 56..61 finds row 60.
     #[test]
@@ -45488,11 +45674,11 @@ mod s1_p_i27_tests {
         assert_eq!(
             p.minion_rest_target_point,
             Vec2::new(20.0 * 16.0 + 8.0, 56.0 * 16.0),
-            "the window 56..61 already holds the ground at 60 (:56974-56980)"
+            "the window 56..61 already holds the ground at 60 (:57728-57734)"
         );
     }
 
-    /// The 1000-px gate (`:56993-56996`): a far column's spot is refused —
+    /// The 1000-px gate (`:57746-57750`): a far column's spot is refused —
     /// the previous rest point stays.
     #[test]
     fn s1_p_i27_the_rest_aim_refuses_a_far_spot() {
@@ -45512,11 +45698,11 @@ mod s1_p_i27_tests {
         assert_eq!(
             p.minion_rest_target_point,
             Vec2::new(1.0, 2.0),
-            "the >1000-px spot is refused (:56993)"
+            "the >1000-px spot is refused (:57747)"
         );
     }
 
-    /// `Player.UpdateMinionTarget`'s rest half (`:57005-57007`): drifting
+    /// `Player.UpdateMinionTarget`'s rest half (`:57759-57762`): drifting
     /// past 1000 px from the rest spot zeroes it.
     #[test]
     fn s1_p_i27_the_rest_target_drops_past_1000px() {
@@ -45529,10 +45715,10 @@ mod s1_p_i27_tests {
         assert!(p.has_minion_rest_target(), "inside the 1000-px centre distance");
         p.minion_rest_target_point = Vec2::new(100.0 + 1200.0, 100.0);
         p.update_minion_target(&[]);
-        assert_eq!(p.minion_rest_target_point, Vec2::ZERO, "(:57007)");
+        assert_eq!(p.minion_rest_target_point, Vec2::ZERO, "(:57761)");
     }
 
-    /// `KeyHoldDown` (`Player.cs:56894-56912`): the 60-tick down hold
+    /// `KeyHoldDown` (`Player.cs:57648-57666`): the 60-tick down hold
     /// clears the rest spot for the Stardust/Forbidden sets; 59 does not;
     /// the reversed cardinal disables the DOWN hold entirely.
     #[test]
@@ -45542,16 +45728,16 @@ mod s1_p_i27_tests {
         p.set_stardust = true;
         p.minion_rest_target_point = Vec2::new(10.0, 10.0);
         p.key_hold_down(59, false, 0);
-        assert!(p.has_minion_rest_target(), "59 < 60 (:56903)");
+        assert!(p.has_minion_rest_target(), "59 < 60 (:57657)");
         p.key_hold_down(60, false, 0);
         assert_eq!(p.minion_rest_target_point, Vec2::ZERO);
-        // The Forbidden half (:56907-56910).
+        // The Forbidden half (:57661-57664).
         p.set_stardust = false;
         p.set_forbidden = true;
         p.minion_rest_target_point = Vec2::new(10.0, 10.0);
         p.key_hold_down(60, false, 0);
         assert_eq!(p.minion_rest_target_point, Vec2::ZERO);
-        // Reversed: keyDir 0 != num 1 → the early return (:56901).
+        // Reversed: keyDir 0 != num 1 → the early return (:57655).
         p.minion_rest_target_point = Vec2::new(10.0, 10.0);
         p.key_hold_down(120, true, 0);
         assert!(p.has_minion_rest_target(), "the reversed cardinal skips DOWN");
@@ -45562,7 +45748,7 @@ mod s1_p_i27_tests {
         let _ = w;
     }
 
-    /// `KeyDoubleTap` (`Player.cs:56764-56787`): the Forbidden set's down
+    /// `KeyDoubleTap` (`Player.cs:57515-57538`): the Forbidden set's down
     /// double-tap aims the rest spot; without the flag nothing happens;
     /// the reversed cardinal skips the DOWN tap.
     #[test]
@@ -45588,7 +45774,7 @@ mod s1_p_i27_tests {
         assert!(!p.has_minion_rest_target());
     }
 
-    /// The input driver (`Player.cs:25022-25073`): the first down press
+    /// The input driver (`Player.cs:25196-25251`): the first down press
     /// arms the 15-tick window; a second press INSIDE it fires the
     /// double-tap; a press after the window lapses re-arms instead. The
     /// hold counter clears the rest spot at 60 held ticks.
@@ -45630,7 +45816,7 @@ mod s1_p_i27_tests {
         for _ in 0..59 {
             tick(&mut p, true);
         }
-        assert_eq!(p.minion_rest_target_point, Vec2::ZERO, "hold 60 (:56907)");
+        assert_eq!(p.minion_rest_target_point, Vec2::ZERO, "hold 60 (:57661)");
     }
 
     /// c1359 — the UP cardinal double-tap (`Player.cs:25219` case 1:
@@ -47335,8 +47521,8 @@ mod w4_f3_carpet_tests {
         assert_eq!(p.max_run_speed_value(), max0 * 1.5, "×1.5 (:26800)");
     }
 
-    /// W4-f3 — `Player.UpdateControlHolds` (`Player.cs:29080-29101`): the
-    /// up-key release latch is a pure `!controlUp` mirror (`:29093-29100`).
+    /// W4-f3 — `Player.UpdateControlHolds` (`Player.cs:29323-29344`): the
+    /// up-key release latch is a pure `!controlUp` mirror (`:29336-29343`).
     /// Holding up clears it; releasing arms it (the press edge the folded
     /// grav-flip / hover-up / wand consumers read as `controlUp && releaseUp`).
     #[test]
@@ -47346,14 +47532,14 @@ mod w4_f3_carpet_tests {
         assert!(!p.release_up, "the spawn default is false (:1756, no initializer)");
         p.control_up = true;
         p.update_control_holds();
-        assert!(!p.release_up, "holding up clears the latch (:29095)");
+        assert!(!p.release_up, "holding up clears the latch (:29338)");
         p.control_up = false;
         p.update_control_holds();
-        assert!(p.release_up, "releasing up arms it (:29099)");
+        assert!(p.release_up, "releasing up arms it (:29342)");
         // The press edge: a fresh up press after a release reads true.
         p.control_up = true;
         let edge = p.control_up && p.release_up;
-        assert!(edge, "controlUp && releaseUp is the press edge (:25041)");
+        assert!(edge, "controlUp && releaseUp is the press edge (:25219)");
     }
 
     /// W4-f3 retire — the `releaseDown` sibling (`Player.cs:1780`, refreshed
@@ -47366,7 +47552,7 @@ mod w4_f3_carpet_tests {
         let mut p = Player::spawn(&w);
         assert!(!p.release_down, "the spawn default is false (:1780, no initializer)");
         // The first press is swallowed: flag5 = controlDown && releaseDown.
-        assert!(!(true && p.release_down), "the fresh press edge is false (:25037)");
+        assert!(!(true && p.release_down), "the fresh press edge is false (:25215)");
         // One unheld refresh arms the latch (`:27636` releaseDown = !controlDown).
         p.control_down = false;
         p.update_minion_rest_command(&w, Vec2::ZERO, false, false, false);
@@ -48381,7 +48567,14 @@ mod audit3_f085_tests {
                 ..Default::default()
             },
         );
-        assert_eq!(p.wet_slime, 0, ":20801 the held jump consumes the window");
+        // F514 c1364 — the C# wet block (`Player.cs:28181`) runs AFTER
+        // `JumpMovement` (`:20799-20803`), so the held jump consumes the
+        // previous tick's window and the still-wet mount re-arms it to 30 in
+        // the same tick.
+        assert_eq!(
+            p.wet_slime, 30,
+            ":28181 re-arms after :20801 consumed the previous window (still submerged)"
+        );
         assert!(
             p.jump > 0,
             "the wet-slime flag forces the full jump: jump={} vy={}",
@@ -50136,6 +50329,223 @@ mod audit3_f513_tests {
             (dust.a.x - expected_a_x).abs() < 1e-3,
             "post-turn anchor: expected {expected_a_x}, got {}",
             dust.a.x
+        );
+    }
+}
+
+/// AUDIT 3 — F514 witnesses (`crates/tr-app/src/player.rs` clusters c1356,
+/// c1358, c1360, c1364, c1365).
+#[cfg(test)]
+mod audit3_f514_tests {
+    use super::tests::{ground_world, liquid_pool_world};
+    use super::*;
+
+    /// c1356 — `NPC.LadyBugKilled` (`NPC.cs:82584-82588`), `NPC.LadyBugLuck`
+    /// (`:82613-82617`) and `NPC.NPCLuck` (`:82631-82632` / `:82641-82642`)
+    /// set `luckNeedsSync = true` on every timer write; a no-write call (far,
+    /// exempt type, dead player) leaves the latch clear.
+    #[test]
+    fn audit3_c1356_ladybug_and_npc_luck_raise_the_sync_latch() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        let (cx, cy) = p.center();
+        assert_eq!(p.luck_state.lady_bug_luck_time_left, 0);
+        p.on_lady_bug_killed((cx + 10.0, cy), false);
+        assert!(p.luck_state.lady_bug_luck_time_left < 0, "bad-luck window written");
+        assert!(p.luck_needs_sync, "NPC.cs:82587 arms luckNeedsSync");
+        // A far kill leaves the timer alone -> no sync.
+        p.luck_needs_sync = false;
+        let keep = p.luck_state.lady_bug_luck_time_left;
+        p.on_lady_bug_killed((cx + 500.0, cy), false);
+        assert_eq!(p.luck_state.lady_bug_luck_time_left, keep);
+        assert!(!p.luck_needs_sync, "no write -> no sync");
+        // LadyBugLuck: the good window raises the latch.
+        p.luck_state.lady_bug_luck_time_left = 0;
+        p.luck_needs_sync = false;
+        p.on_lady_bug_nearby((cx + 5.0, cy), false);
+        assert!(p.luck_state.lady_bug_luck_time_left > 0);
+        assert!(p.luck_needs_sync, "NPC.cs:82616 arms luckNeedsSync");
+        // NPCLuck: the Guide's death raises it, the Clothier (54) exemption
+        // writes nothing.
+        p.luck_state.lady_bug_luck_time_left = 0;
+        p.luck_needs_sync = false;
+        p.on_town_npc_death(22);
+        assert_eq!(
+            p.luck_state.lady_bug_luck_time_left,
+            crate::luck::LADYBUG_GOOD_LUCK_TIME / 3
+        );
+        assert!(p.luck_needs_sync, "NPC.cs:82632 arms luckNeedsSync");
+        p.luck_needs_sync = false;
+        let keep = p.luck_state.lady_bug_luck_time_left;
+        p.on_town_npc_death(54);
+        assert_eq!(p.luck_state.lady_bug_luck_time_left, keep);
+        assert!(!p.luck_needs_sync, "Clothier 54 exempt");
+        // The Guide's branch requires a non-negative timer.
+        p.luck_state.lady_bug_luck_time_left = -10_800;
+        p.luck_needs_sync = false;
+        p.on_town_npc_death(22);
+        assert_eq!(p.luck_state.lady_bug_luck_time_left, -10_800);
+        assert!(!p.luck_needs_sync, "bad-luck timer blocks the Guide gain");
+        // A dead player bails before the write.
+        p.dead = true;
+        p.luck_needs_sync = false;
+        p.on_lady_bug_killed((cx, cy), false);
+        assert!(!p.luck_needs_sync, "dead: no sync");
+    }
+
+    /// c1358 — `Player.cs:25196-25199`: `Utils.JustBecameTrue(controlArmorSetAbility,
+    /// ref releaseArmorSetAbility)` calls `KeyDoubleTap(Reversed ? 1 : 0)` on the
+    /// rising edge only; `KeyDoubleTap`'s Vortex arm (`:57526-57529`) toggles the
+    /// stealth. The input wiring (`input_map.rs` / `world_sim/player.rs`) is the
+    /// pending cross-file half; the witness drives the Player field directly.
+    #[test]
+    fn audit3_c1358_armor_set_ability_edge_calls_key_double_tap() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.set_vortex = true;
+        p.vortex_stealth_active = false;
+        // First held tick: the release latch is false (Utils.cs:1245-1261).
+        p.control_armor_set_ability = true;
+        p.update_minion_rest_command(&w, Vec2::ZERO, false, false, false);
+        assert!(!p.vortex_stealth_active, "no rising edge yet");
+        // Release arms the latch.
+        p.control_armor_set_ability = false;
+        p.update_minion_rest_command(&w, Vec2::ZERO, false, false, false);
+        // Rising edge toggles the Vortex stealth.
+        p.control_armor_set_ability = true;
+        p.update_minion_rest_command(&w, Vec2::ZERO, false, false, false);
+        assert!(p.vortex_stealth_active, "rising edge toggles Vortex stealth");
+        // Held: no new edge, no second toggle.
+        p.update_minion_rest_command(&w, Vec2::ZERO, false, false, false);
+        assert!(p.vortex_stealth_active, "held key does not re-fire");
+        // The reversed cardinal still fires (`KeyDoubleTap(1)` matches num 1).
+        p.control_armor_set_ability = false;
+        p.update_minion_rest_command(&w, Vec2::ZERO, false, false, true);
+        p.control_armor_set_ability = true;
+        p.update_minion_rest_command(&w, Vec2::ZERO, false, false, true);
+        assert!(!p.vortex_stealth_active, "reversed rising edge also fires");
+    }
+
+    /// c1360 — `Player.cs:23468-23486`: the bubble tail's `MouthPosition`
+    /// branches for the Wolf (52, `DelegateMethods.cs:203-208`) and the
+    /// Velociraptor (54, `:210-215`), including their reed lifts. With
+    /// `fullRotation == 0` and `gfxOffY == 0` the delegate anchor is
+    /// `MountedCenter + spinningpoint`.
+    #[test]
+    fn audit3_c1360_drown_bubble_uses_mount_52_54_mouth_positions() {
+        let w = liquid_pool_world(tr_core::tile::LiquidKind::Water);
+        let mut p = Player::spawn(&w);
+        p.x = 100.0;
+        p.y = 50.0 * TILE_PX;
+        p.equipped[0] = 250; // fish bowl forces drowning
+        p.facing = 1;
+        p.full_rotation = 0.0;
+        p.gfx_off_y = 0.0;
+        p.sleeping = false;
+        p.sitting = false;
+        let mut seed = 0;
+        while tr_core::UnifiedRandom::new(seed).next_max(20) != 0 {
+            seed += 1;
+        }
+        let bubble = |p: &mut Player, seed: u64| -> StickyDust {
+            p.pending_sticky_dust.clear();
+            p.check_drowning(&w, &mut tr_core::UnifiedRandom::new(seed));
+            let mut dusts = p.take_sticky_dust();
+            assert_eq!(dusts.len(), 1, "one Next(20)==0 bubble");
+            dusts.remove(0)
+        };
+        // Mount 52 (Wolf): MouthPosition + (-6, 0).
+        p.mount.set_mount(52, false);
+        let (mcx, mcy) = p.mounted_center();
+        let d = bubble(&mut p, seed);
+        assert!((d.pos.x - (mcx + 16.0)).abs() < 1e-3, "52 x: {}", d.pos.x);
+        assert!((d.pos.y - (mcy - 6.0)).abs() < 1e-3, "52 y: {}", d.pos.y);
+        // Reed lift (0, -60): the x stays.
+        p.held_item_kind = 186;
+        p.item_animation_active = true;
+        let d = bubble(&mut p, seed);
+        assert!((d.pos.x - (mcx + 16.0)).abs() < 1e-3, "52 reed x: {}", d.pos.x);
+        assert!((d.pos.y - (mcy - 66.0)).abs() < 1e-3, "52 reed y: {}", d.pos.y);
+        // Mount 54 (Velociraptor): MouthPosition + (-6, -2).
+        p.held_item_kind = 0;
+        p.item_animation_active = false;
+        p.mount.dismount();
+        p.mount.set_mount(54, false);
+        let (mcx, mcy) = p.mounted_center();
+        let d = bubble(&mut p, seed);
+        assert!((d.pos.x - (mcx + 18.0)).abs() < 1e-3, "54 x: {}", d.pos.x);
+        assert!((d.pos.y - (mcy - 14.0)).abs() < 1e-3, "54 y: {}", d.pos.y);
+        // Reed lift (-14, -58).
+        p.held_item_kind = 186;
+        p.item_animation_active = true;
+        let d = bubble(&mut p, seed);
+        assert!((d.pos.x - (mcx + 4.0)).abs() < 1e-3, "54 reed x: {}", d.pos.x);
+        assert!((d.pos.y - (mcy - 72.0)).abs() < 1e-3, "54 reed y: {}", d.pos.y);
+    }
+
+    /// c1364 — `Player.cs:27847-27955`: the liquid probe and the lava hit run
+    /// in the pooled tick at the post-`StickyMovement`/`CheckDrowning` slot,
+    /// after the regen half; `update_survival_regen` alone applies no lava
+    /// contact.
+    #[test]
+    fn audit3_c1364_liquid_probe_and_lava_hit_run_in_the_pooled_post_drowning_slot() {
+        let w = liquid_pool_world(tr_core::tile::LiquidKind::Lava);
+        let mut p = Player::spawn(&w);
+        p.max_hp = 500;
+        p.hp = 500;
+        p.lava_time = 0;
+        p.hurt_cd = 0.0;
+        let mut rng = tr_core::UnifiedRandom::default();
+        p.update_survival_regen(&w, &mut rng);
+        assert_eq!(p.hp, 500, "the regen half applies no lava hit");
+        assert!(
+            p.buffs.find_buff_index(24).is_none(),
+            "the regen half grants no OnFire"
+        );
+        let mut pool = crate::projectile::ProjectilePool::default();
+        let mut rng = tr_core::UnifiedRandom::default();
+        p.update_with_grapple_pooled(
+            &w,
+            PlayerInput::default(),
+            &[],
+            false,
+            false,
+            false,
+            None,
+            &mut rng,
+            &[],
+            None,
+            true,
+            Some(&mut pool),
+            None,
+            None,
+        );
+        assert!(p.in_lava && p.lava_wet, "the late probe sees the lava");
+        assert_eq!(p.hp, 420, "the 80-damage lava hit lands this tick");
+        assert!(p.buffs.find_buff_index(24).is_some(), "OnFire granted");
+    }
+
+    /// c1365 — `Player.cs:27903-27906`: `if (num84 > 0 && num85 > 0.0)
+    /// AddBuff(24, num84)`. Ash Wood + Lava Rose drives the burn to zero, and
+    /// the `:27869` fold makes the player lava-immune — no hit and no
+    /// zero-time OnFire slot either way.
+    #[test]
+    fn audit3_c1365_zero_burn_never_grants_a_zero_time_onfire() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.ash_wood_bonus = true;
+        p.lava_rose = true;
+        p.in_lava = true;
+        p.lava_time = 0;
+        p.hp = 100;
+        p.hurt_cd = 0.0;
+        let mut rng = tr_core::UnifiedRandom::default();
+        p.update_lava_contact(&mut rng);
+        assert!(p.lava_immune, "ash wood + rose folds lavaImmune (:27869)");
+        assert_eq!(p.hp, 100, "no lava hit");
+        assert!(
+            p.buffs.find_buff_index(24).is_none(),
+            "no zero-time OnFire slot"
         );
     }
 }
