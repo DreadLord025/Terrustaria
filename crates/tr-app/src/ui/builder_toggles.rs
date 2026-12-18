@@ -269,13 +269,22 @@ pub fn draw_builder_acc_toggles(
 }
 
 /// `Main.DrawBuilderAccToggles`' `player.mouseInterface` claim (`Main.cs:48718`,
-/// `:48738`, `:48758`, `:48778`, `:48798`, `:48836`): TRUE while the pointer
-/// sits on any visible row's 14×14 toggle — the column at x≈3..17 from y≈77
-/// down, which is OUTSIDE the inventory grid rect that `mouse_interface_now`
-/// already covers. The geometry mirrors `draw_builder_acc_toggles` exactly
-/// (same `start`, `push_up`, `row_visible` walk and int-truncated rect), so the
-/// hit test and the draw cannot drift. `Main.playerInventory` and the sign
-/// gate are the caller's (the draw's `inp.inventory_open` / `p.sign` arms).
+/// `:48738`, `:48758`, `:48778`, `:48798`, `:48836` for the column rows;
+/// `:43672`/`:43712` for the block-replace/torch-swap side icons, called from
+/// `:48901-48909`): TRUE while the pointer sits on any visible row's 14x14
+/// toggle or on one of the two side icons — both sit OUTSIDE the inventory
+/// grid rect that `mouse_interface_now` already covers. The row geometry
+/// mirrors `draw_builder_acc_toggles` exactly (same `start`, `push_up`,
+/// `row_visible` walk and int-truncated rect), so the hit test and the draw
+/// cannot drift. `Main.playerInventory` and the sign gate are the caller's
+/// (the draw's `inp.inventory_open` / `p.sign` arms).
+///
+/// The side icons' C# hover boxes are the retail sheet frame cells x 0.9
+/// (`Main.cs:43669`, `:43709`): `UI/BlockReplace_0` is 72x22 (`Frame(3,1)` ->
+/// 24x22 cell) and `Extra_211` is 104x24 (`Frame(4,1)` -> 26x24 cell). The
+/// caller has no `Lookups` handle, so the fixed content dimensions live in the
+/// constants below (the same frame-cell math `chrome::block_replace_hit` /
+/// `chrome::torch_biome_hit` run from a loaded sheet).
 pub(crate) fn builder_toggle_hit(p: &Player, mouse: Vec2) -> bool {
     if p.sign >= 0 {
         return false;
@@ -304,7 +313,40 @@ pub(crate) fn builder_toggle_hit(p: &Player, mouse: Vec2) -> bool {
         }
         num += 1;
     }
+    // `Main.cs:43669-43672` / `:43709-43712`: `DrawBlockReplacementIcon` and
+    // `DrawTorchBiomeSwapIcon` set `player.mouseInterface` on hover; the
+    // torch icon draws only while `unlockedBiomeTorches` (`:48906`). The
+    // push-up gate is `totalDrawnIcons >= 10` (`:48682`), shifting the icon
+    // ys 44->23 and 68->47.
+    if side_icon_hit(BLOCK_REPLACE_FRAME, if push_up { 23 } else { 44 }, mouse) {
+        return true;
+    }
+    if p.unlocked_biome_torches
+        && side_icon_hit(TORCH_BIOME_FRAME, if push_up { 47 } else { 68 }, mouse)
+    {
+        return true;
+    }
     false
+}
+
+/// Retail sheet dimensions of the side-icon strips (`UI/BlockReplace_0`
+/// 72x22 and `Extra_211` 104x24, `docs/research/113-atlas-repack-plan.md`
+/// rows 128/115), pre-divided by the `Frame(3,1)`/`Frame(4,1)` columns so the
+/// tuple is the C# `rectangle.Width`/`rectangle.Height`. The hover box is
+/// cell x 0.9 at `x = 0`, strict on all four edges (`Main.cs:43669`, `:43709`).
+const BLOCK_REPLACE_FRAME: (i32, i32) = (72 / 3, 22);
+const TORCH_BIOME_FRAME: (i32, i32) = (104 / 4, 24);
+const SIDE_ICON_SCALE: f32 = 0.9;
+
+/// `DrawBlockReplacementIcon`/`DrawTorchBiomeSwapIcon`'s hover test
+/// (`Main.cs:43669`, `:43709`): `mouseX > 0 && mouseX < width*0.9 &&
+/// mouseY > y && mouseY < y + height*0.9` on the int-truncated pointer.
+fn side_icon_hit(frame: (i32, i32), y: i32, mouse: Vec2) -> bool {
+    let (mx, my) = (mouse.x as i32, mouse.y as i32);
+    mx > 0
+        && (mx as f32) < frame.0 as f32 * SIDE_ICON_SCALE
+        && my > y
+        && (my as f32) < y as f32 + frame.1 as f32 * SIDE_ICON_SCALE
 }
 
 /// `Main.DrawBlockReplacementIcon`'s hover arm (`Main.cs:43651-43689`): the
@@ -470,5 +512,39 @@ mod tests {
         p.info_acc_mech_show_wires = false;
         assert!(!row_visible(&p, 8));
         assert!(!row_visible(&p, 9));
+    }
+
+    /// c2425 — the side icons' `mouseInterface` claim (`Main.cs:43669-43672`,
+    /// `:43709-43712`): the block-replace `Frame(3,1)` cell is 24x22 (72x22
+    /// sheet) and the torch swap `Frame(4,1)` cell 26x24 (104x24 sheet), both
+    /// x 0.9 at y 44/68 (23/47 pushed up); the torch icon is gated on
+    /// `unlockedBiomeTorches`.
+    #[test]
+    fn the_side_icon_hits_claim_the_mouse_interface() {
+        let mut p = player();
+        // Idle block icon: (0,44)..(21.6,63.8). x = 20 stays outside the
+        // 14x14 row column (x 3..17).
+        assert!(builder_toggle_hit(&p, Vec2::new(20.0, 50.0)));
+        assert!(!builder_toggle_hit(&p, Vec2::new(20.0, 44.0)), "top strict");
+        assert!(!builder_toggle_hit(&p, Vec2::new(20.0, 64.0)), "bottom strict");
+        assert!(!builder_toggle_hit(&p, Vec2::new(22.0, 50.0)), "right strict");
+        assert!(!builder_toggle_hit(&p, Vec2::new(0.0, 50.0)), "x strict");
+        // Torch icon hidden until unlocked (`Main.cs:48906`).
+        assert!(!builder_toggle_hit(&p, Vec2::new(20.0, 75.0)));
+        p.unlocked_biome_torches = true;
+        // Torch box idle: (0,68)..(23.4,89.6).
+        assert!(builder_toggle_hit(&p, Vec2::new(20.0, 75.0)));
+        assert!(!builder_toggle_hit(&p, Vec2::new(24.0, 75.0)), "right strict");
+        // Push-up (`totalDrawnIcons >= 10`, `:48682`): wires*6 + ruler_line
+        // + ruler_grid + auto_actuator + block + torch = 11.
+        p.ruler_line = true;
+        p.ruler_grid = true;
+        p.auto_actuator = true;
+        assert!(counts_to_show(&p).2 >= 10);
+        assert!(builder_toggle_hit(&p, Vec2::new(20.0, 30.0)), "block at y 23");
+        assert!(builder_toggle_hit(&p, Vec2::new(20.0, 50.0)), "torch at y 47");
+        assert!(!builder_toggle_hit(&p, Vec2::new(20.0, 75.0)), "moved up");
+        // The column rows still hit: first row (num3 8) at x 3..17, y 70..84.
+        assert!(builder_toggle_hit(&p, Vec2::new(5.0, 80.0)));
     }
 }

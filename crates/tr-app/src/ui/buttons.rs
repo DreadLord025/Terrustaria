@@ -16,7 +16,6 @@
 //! sound (`:80-91`) is the same latch, reused; this module adds the colour
 //! state machine, the `SetText` resize and the draw geometry.
 
-use super::char_creation::lerp_rgb;
 use super::color;
 use super::uistate::INVENTORY_DEFAULT_COLOR;
 
@@ -129,10 +128,15 @@ mod tests {
 
     /// `UIIconTextButton`'s colour chain (`UIIconTextButton.cs:47`, `:95`,
     /// `:98`, `:111`, `:118`): the rest colour is
-    /// `Lerp(Black, InventoryDefaultColor, FadeFromBlack)` at opacity 1; the
-    /// hover swaps to `Lerp(InventoryDefaultColor, White, 0.7)` at 0.7; the
+    /// `Color.Lerp(Black, InventoryDefaultColor, FadeFromBlack)` at opacity 1;
+    /// the hover swaps to `Lerp(InventoryDefaultColor, White, 0.7)` at 0.7; the
     /// panel tints through a second `Lerp(Black, color, FadeFromBlack)` and
     /// the icon through `Lerp(color, White, 0.7)`, both `* opacity`.
+    ///
+    /// XNA `Color.Lerp` is the byte-space `MathHelper.Lerp` per channel
+    /// (`(byte)(a + (b - a) * amount)`, `color.rs::lerp`), not the vector
+    /// round-trip `char_creation::lerp_rgb`: the vector form lands one ulp
+    /// low on G 65 at 0.7 (`197` instead of the C# `198`).
     #[test]
     fn the_icon_text_button_colour_chain_matches_the_lerps() {
         let mut b = IconTextButton::new(1.0);
@@ -140,14 +144,15 @@ mod tests {
         assert_eq!(b.color, INVENTORY_DEFAULT_COLOR, "fade 1 rest colour");
         assert_eq!(b.opacity, 1.0);
         assert_eq!(b.panel_tint(), [63, 65, 151, 255]);
-        // Icon at rest: Lerp((63,65,151), White, 0.7) = (197,197,223).
-        assert_eq!(b.icon_tint(), [197, 197, 223, 255]);
+        // Icon at rest: Lerp((63,65,151), White, 0.7): R 63+192*0.7 = 197.4
+        // -> 197, G 65+190*0.7 = 198, B 151+104*0.7 = 223.8 -> 223.
+        assert_eq!(b.icon_tint(), [197, 198, 223, 255]);
         b.mouse_over();
-        assert_eq!(b.color, [197, 197, 223, 255]);
+        assert_eq!(b.color, [197, 198, 223, 255]);
         assert_eq!(b.opacity, 0.7);
-        // Panel: (197,197,223,255) * 0.7 truncates -> (137,137,156,178).
-        assert_eq!(b.panel_tint(), [137, 137, 156, 178]);
-        // Icon: Lerp((197,197,223), White, 0.7) = (237,237,245) * 0.7 ->
+        // Panel: (197,198,223,255) * 0.7 truncates -> (137,138,156,178).
+        assert_eq!(b.panel_tint(), [137, 138, 156, 178]);
+        // Icon: Lerp((197,198,223), White, 0.7) = (237,237,245) * 0.7 ->
         // (165,165,171,178) — 237*0.7 = 165.9 truncates to 165, not 166.
         assert_eq!(b.icon_tint(), [165, 165, 171, 178]);
         assert!(b.latch.draw_tick(), "the first hovered draw plays 12 (`:82-84`)");
@@ -220,7 +225,7 @@ impl IconTextButton {
     /// The ctor's colour half (`UIIconTextButton.cs:38-47`): 44x34, White
     /// hover colour, `SetColor(Lerp(Black, InventoryDefaultColor, fade), 1)`.
     pub fn new(fade_from_black: f32) -> Self {
-        let color = lerp_rgb([0, 0, 0, 255], INVENTORY_DEFAULT_COLOR, fade_from_black);
+        let color = color::lerp([0, 0, 0, 255], INVENTORY_DEFAULT_COLOR, fade_from_black);
         Self {
             size: [44.0, 34.0],
             fade_from_black,
@@ -247,14 +252,14 @@ impl IconTextButton {
     /// `MouseOver` (`:108-113`): `SetColor(Lerp(InventoryDefaultColor, White,
     /// _whiteLerp = 0.7), 0.7)` then the hover flag.
     pub fn mouse_over(&mut self) {
-        self.color = lerp_rgb(INVENTORY_DEFAULT_COLOR, [255, 255, 255, 255], 0.7);
+        self.color = color::lerp(INVENTORY_DEFAULT_COLOR, [255, 255, 255, 255], 0.7);
         self.opacity = 0.7;
         self.latch.mouse_over();
     }
 
     /// `MouseOut` (`:115-120`): back to the ctor's rest colour at opacity 1.
     pub fn mouse_out(&mut self) {
-        self.color = lerp_rgb([0, 0, 0, 255], INVENTORY_DEFAULT_COLOR, self.fade_from_black);
+        self.color = color::lerp([0, 0, 0, 255], INVENTORY_DEFAULT_COLOR, self.fade_from_black);
         self.opacity = 1.0;
         self.latch.mouse_out();
     }
@@ -263,7 +268,7 @@ impl IconTextButton {
     /// — the fade applies **twice** (once in the state colour, once here).
     pub fn panel_tint(&self) -> [u8; 4] {
         color::mul(
-            lerp_rgb([0, 0, 0, 255], self.color, self.fade_from_black),
+            color::lerp([0, 0, 0, 255], self.color, self.fade_from_black),
             self.opacity,
         )
     }
@@ -272,7 +277,7 @@ impl IconTextButton {
     /// _opacity` (`_whiteLerp`, `:26`, is private and never changed).
     pub fn icon_tint(&self) -> [u8; 4] {
         color::mul(
-            lerp_rgb(self.color, [255, 255, 255, 255], 0.7),
+            color::lerp(self.color, [255, 255, 255, 255], 0.7),
             self.opacity,
         )
     }
