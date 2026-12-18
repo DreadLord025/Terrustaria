@@ -463,6 +463,22 @@ fn custom_shimmer_results(create_type: u16) -> Option<&'static [(u16, u32)]> {
     }
 }
 
+/// The live [`ShimmerContext`] off the app's world flags. `WorldItem.GetShimmered`
+/// reads `NPC.unlockedSlimeRainbowSpawn` (`WorldItem.cs:1761`) and
+/// `Main.slimeRain` (`:1783`) on every call, and the 4986/560 arms write those
+/// globals mid-batch, so the context is rebuilt for each due drop.
+fn live_context(app: &App) -> ShimmerContext {
+    ShimmerContext {
+        slime_rain: app.world.slime_rain,
+        unlocked_slime_rainbow: app.world.unlocked_slime_rainbow_spawn,
+        downed_moonlord: app.world.downed_moon_lord,
+        downed_skeletron: app.world.downed_skeletron,
+        downed_golem: app.world.downed_golem,
+        moon_phase: app.world.moon_phase,
+        world_crimson: app.world.crimson,
+    }
+}
+
 /// The app-side apply of [`ShimmerOutcome`] — `WorldItem.GetShimmered`'s
 /// chain tail (`WorldItem.cs:1691-1849`): the coin merge's luck, the transform
 /// replace, the two special events, the release spawn and the decraft's
@@ -473,16 +489,6 @@ fn custom_shimmer_results(create_type: u16) -> Option<&'static [(u16, u32)]> {
 /// it is out here); the alchemy discount draws `stream(UpdateItems)` (the C#'s
 /// `Main.rand` under the `UpdateItems` swap) exactly like the pot-loot rolls.
 pub(crate) fn apply_due_transforms(app: &mut App, indices: &[u32]) {
-    // The decraft lock reads the downed flags from this context (`:53/57`).
-    let ctx = ShimmerContext {
-        slime_rain: app.world.slime_rain,
-        unlocked_slime_rainbow: app.world.unlocked_slime_rainbow_spawn,
-        downed_moonlord: app.world.downed_moon_lord,
-        downed_skeletron: app.world.downed_skeletron,
-        downed_golem: app.world.downed_golem,
-        moon_phase: app.world.moon_phase,
-        world_crimson: app.world.crimson,
-    };
     for &idx in indices {
         let Some(drop) = app.items.get(idx as usize).cloned() else {
             continue;
@@ -492,6 +498,10 @@ pub(crate) fn apply_due_transforms(app: &mut App, indices: &[u32]) {
         // critter/bait kinds whose NPC the roster models (the rest consume
         // the stack unit with no spawn — the C# accounting, ANALYSIS).
         let make_npc = crate::registry::make_npc(drop.kind);
+        // Live flags per drop (`WorldItem.cs:1761`, `:1783`): an earlier arm in
+        // this batch can set `NPC.unlockedSlimeRainbowSpawn` (4986) or
+        // `Main.slimeRain` (560), and `GetShimmered` reads the globals again.
+        let ctx = live_context(app);
         if !can_shimmer(&ctx, drop.kind, drop.count, make_npc) {
             continue;
         }
@@ -1154,6 +1164,61 @@ mod tests {
         // (Silk Rope 3077, recipe 62).
         assert_eq!(decrafting_recipe_index(false, 3077), 62);
         assert_eq!(decrafting_recipe_index(true, 3077), 62);
+    }
+
+    /// c2296: `WorldItem.GetShimmered` reads `NPC.unlockedSlimeRainbowSpawn`
+    /// (`WorldItem.cs:1761`) per call; two 4986 drops due in the same batch
+    /// must spawn ONE NPC 681 and spend ONE stack unit — the second sees the
+    /// live flag and returns (`:1762-1764`).
+    #[test]
+    fn apply_due_transforms_refreshes_the_rainbow_flag_between_drops() {
+        let mut w = tr_core::World::new("sh".into(), 100, 100);
+        w.world_surface = 300.0;
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = w;
+        let mut a = ItemDrop::new(4986, 2, 0, 100.0, 100.0, 0.0, 0.0, 0.0);
+        a.shimmer_time = 1.0;
+        let mut b = ItemDrop::new(4986, 1, 0, 120.0, 100.0, 0.0, 0.0, 0.0);
+        b.shimmer_time = 1.0;
+        app.items.push(a);
+        app.items.push(b);
+        apply_due_transforms(&mut app, &[0, 1]);
+        assert!(app.world.unlocked_slime_rainbow_spawn);
+        assert_eq!(
+            app.npcs
+                .iter()
+                .filter(|n| n.kind == crate::npc::NpcKind::TownSlimeRainbow)
+                .count(),
+            1,
+            "only the first 4986 spawns NPC 681"
+        );
+        assert_eq!(app.items[0].count, 1, "the first drop spends one unit");
+        assert_eq!(app.items[1].count, 1, "the refused second drop keeps its stack");
+        assert!(!app.items[1].shimmer_wet, "the refused drop never reaches the tail");
+    }
+
+    /// c2296: the 560 twin — `Main.slimeRain` is read live (`WorldItem.cs:1783`);
+    /// after the first 560 starts the rain, the second due 560 returns without
+    /// consuming a unit or running the tail.
+    #[test]
+    fn apply_due_transforms_refreshes_the_slime_rain_flag_between_drops() {
+        let mut w = tr_core::World::new("sh".into(), 100, 100);
+        w.world_surface = 300.0;
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = w;
+        let mut a = ItemDrop::new(560, 2, 0, 100.0, 100.0, 0.0, 0.0, 0.0);
+        a.shimmer_time = 1.0;
+        let mut b = ItemDrop::new(560, 1, 0, 120.0, 100.0, 0.0, 0.0, 0.0);
+        b.shimmer_time = 1.0;
+        app.items.push(a);
+        app.items.push(b);
+        apply_due_transforms(&mut app, &[0, 1]);
+        assert!(app.world.slime_rain, "the first 560 started the rain");
+        assert_eq!(app.items[0].count, 1);
+        assert!(app.items[0].shimmered, "the surviving first stack is marked");
+        assert_eq!(app.items[1].count, 1, "the refused second drop keeps its stack");
+        assert!(!app.items[1].shimmered, "the refused drop is untouched");
+        assert!(!app.items[1].shimmer_wet, "the refused drop never reaches the tail");
     }
 
     /// W4-e19 CONSUME witness — the flag the decraft reads is the PERSISTED

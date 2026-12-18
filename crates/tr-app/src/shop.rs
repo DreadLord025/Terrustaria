@@ -2364,8 +2364,30 @@ fn roll_luck(luck: f32, range: i32, rng: &mut UnifiedRandom) -> i32 {
     rng.next_max(range)
 }
 
+/// `Main.Difficulty` (`Main.cs:2901-2926`) for the `World`-only fallback: the
+/// world's `GameMode` base (Expert 2.0 / Master 3.0, else Classic 1.0) plus
+/// the For-the-Worthy `getGoodWorld` bump (`:2920-2923`). The live Journey
+/// `_gameModeDifficultyOverride` (`:2908-2911`) is carried on the app
+/// (`App::world_difficulty`), so callers that hold it pass the resolved
+/// difficulty to [`setup_travel_shop_with_difficulty`].
+fn world_difficulty_without_override(world: &World) -> f32 {
+    let base = match world.game_mode {
+        1 => 2.0,
+        2 => 3.0,
+        _ => 1.0,
+    };
+    base + if world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+    {
+        1.0
+    } else {
+        0.0
+    }
+}
+
 /// `Chest.SetupTravelShop` (`Chest.cs:1275-1358`) — the travelling merchant's
-/// per-visit stock roll.
+/// per-visit stock roll, using the `World`-only difficulty fallback.
 ///
 /// The shape: a `Next(4, 7)` slot count grown by the four luck rolls
 /// (`:1283-1298`), then the guaranteed rows — the hardmode first item
@@ -2375,8 +2397,26 @@ fn roll_luck(luck: f32, range: i32, rng: &mut UnifiedRandom) -> i32 {
 /// (`SetupTravelShop_AdjustSlotRarities`, `Chest.cs:956-982`).
 ///
 /// `luck` is `Player.GetPlayerWithHighestLuck().luck` (`:1281`) — the port's
-/// single player.
+/// single player. Callers that hold the live app pass `App::world_difficulty()`
+/// (the Journey `_gameModeDifficultyOverride` included) through
+/// [`setup_travel_shop_with_difficulty`].
 pub fn setup_travel_shop(world: &World, luck: f32, rng: &mut UnifiedRandom) -> [u16; 40] {
+    // The `World`-only fallback (the Journey override lives on `App`): a
+    // caller with the live app routes `App::world_difficulty()` through
+    // [`setup_travel_shop_with_difficulty`].
+    let difficulty = world_difficulty_without_override(world);
+    setup_travel_shop_with_difficulty(world, difficulty, luck, rng)
+}
+
+/// The full `Chest.SetupTravelShop` (`Chest.cs:1275-1358`) body with
+/// `Main.Difficulty` (`Main.cs:2901-2926`, `App::world_difficulty`) passed in
+/// — the value the `Main.expertMode` gate (`Chest.cs:1295`) reads.
+pub fn setup_travel_shop_with_difficulty(
+    world: &World,
+    difficulty: f32,
+    luck: f32,
+    rng: &mut UnifiedRandom,
+) -> [u16; 40] {
     // `Main.travelShop` (`Main.cs:1779`) — the 40 slots start zeroed, which
     // shop index 19's walk reads as the empty ones.
     let mut shop = [0u16; 40];
@@ -2395,17 +2435,13 @@ pub fn setup_travel_shop(world: &World, luck: f32, rng: &mut UnifiedRandom) -> [
     if roll_luck(luck, 32, rng) == 0 {
         num += 1;
     }
-    // `:1299-1302`: `Main.expertMode && RollLuck(2)` — the gate is
-    // `Main.Difficulty >= GameDifficultyLevel.Expert` (`Main.cs:2899`,
-    // `:2901-2926`), so BOTH GameMode 1 (Expert) and 2 (Master) pass it (and
-    // each spends the draw), while a Classic world only passes when the
-    // For-the-Worthy seed's `getGoodWorld` bump lifts it a level (`:2921-2924`).
-    // Journey (`game_mode == 3`) stays Classic — its difficulty override is
-    // unmodelled (see `World::moon_point_scalar`).
-    let expert_mode = matches!(world.game_mode, 1 | 2)
-        || world
-            .seeds
-            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    // `:1295-1298`: `Main.expertMode && RollLuck(2)` — `Main.expertMode` is
+    // `Main.Difficulty >= GameDifficultyLevel.Expert` (`Main.cs:2899`), where
+    // `Main.Difficulty` (`:2901-2926`) takes the Journey
+    // `_gameModeDifficultyOverride` (`:2908-2911`) or the GameMode base, then
+    // adds the For-the-Worthy `getGoodWorld` bump (`:2920-2923`). A Journey
+    // world at slider 0.5 on FTW is 1.5 (not expert), Expert/Master are 2/3.
+    let expert_mode = difficulty >= 2.0;
     if expert_mode && roll_luck(luck, 2, rng) == 0 {
         num += 1;
     }
@@ -5016,6 +5052,47 @@ mod tests {
         let lucky = setup_travel_shop(&w, 0.3, &mut UnifiedRandom::new(7));
         let lucky_rows = lucky.iter().filter(|v| **v != 0).count();
         assert_eq!(lucky_rows, 7, "seed 7's luck rolls all miss");
+    }
+
+    /// c2300: `Chest.cs:1295` gates the extra `RollLuck(2)` slot on
+    /// `Main.expertMode`, which is `Main.Difficulty >= GameDifficultyLevel.Expert`
+    /// (`Main.cs:2899`). `Main.Difficulty` (`:2901-2926`) takes the Journey
+    /// `_gameModeDifficultyOverride` (`:2908-2911`, slider 0.5..3.0) or the
+    /// GameMode base, then adds the For-the-Worthy `getGoodWorld` bump
+    /// (`:2920-2923`): Journey+FTW at 0.5 is 1.5 (not expert), at 2.0 it is.
+    #[test]
+    fn the_travel_shop_expert_roll_follows_the_resolved_difficulty() {
+        let classic_w = World::new("t".into(), 200, 200);
+        let classic = setup_travel_shop(&classic_w, 0.0, &mut UnifiedRandom::new(7));
+        let mut journey_ftw = World::new("t".into(), 200, 200);
+        journey_ftw.game_mode = 3;
+        journey_ftw
+            .seeds
+            .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        // `Difficulty = 0.5 (override) + 1.0 (FTW) = 1.5` < Expert: no draw.
+        assert_eq!(
+            setup_travel_shop_with_difficulty(&journey_ftw, 1.5, 0.0, &mut UnifiedRandom::new(7)),
+            classic,
+        );
+        // Override at Expert (2.0): the `RollLuck(2)` draw runs.
+        let expert = setup_travel_shop_with_difficulty(
+            &journey_ftw,
+            2.0,
+            0.0,
+            &mut UnifiedRandom::new(7),
+        );
+        assert_ne!(expert, classic, "the expert RollLuck(2) draw fires");
+        // The `World`-only fallback derives the GameMode base + FTW bump.
+        assert_eq!(world_difficulty_without_override(&classic_w), 1.0);
+        assert_eq!(world_difficulty_without_override(&journey_ftw), 2.0);
+        let mut master = World::new("t".into(), 200, 200);
+        master.game_mode = 2;
+        assert_eq!(world_difficulty_without_override(&master), 3.0);
+        assert_eq!(
+            setup_travel_shop(&master, 0.0, &mut UnifiedRandom::new(7)),
+            expert,
+            "GameMode 2 is Master 3.0 -> expert"
+        );
     }
 
     /// `Luck.RollLuck`'s two-draw hit path (`Luck.cs:5-16`), pinned directly:
