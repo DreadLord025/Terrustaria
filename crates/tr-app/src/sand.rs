@@ -352,10 +352,16 @@ pub fn draw(
             continue;
         };
         let size = 8.0 * d.scale * zoom;
+        // `Main.cs:40072`/`:40078` draw the Dust 268 cell with the XNA
+        // origin `(4f, 4f)` — centred on `dust.position` (type 268 pins its
+        // rotation to 0, `Dust.cs:1873`); `push_fx_sprite_rot` takes the
+        // top-left corner, so the origin shifts the quad back by
+        // `4 * scale * zoom`.
+        let pos = dust_draw_pos(to_screen(d.position), d.scale, zoom);
         // The base pass (`Main.cs:40040-40072`): `GetAlpha(newColor)` with
         // alpha 0 is the light itself (`Dust.cs:2508,2789-2801`).
         r.push_fx_sprite_rot(
-            to_screen(d.position),
+            pos,
             [size, size],
             uv,
             [
@@ -374,7 +380,7 @@ pub fn draw(
             let overlay = tr_core::dust_table::get_color(d, new_color);
             if overlay != Color::TRANSPARENT {
                 r.push_fx_sprite_rot(
-                    to_screen(d.position),
+                    pos,
                     [size, size],
                     uv,
                     [
@@ -392,6 +398,15 @@ pub fn draw(
             pool.slot_mut(i).active = false;
         }
     }
+}
+
+/// XNA's `(4f, 4f)` sprite origin on the 8×8 Dust 268 cell (`Main.cs:40072`,
+/// `:40078`): the drawn top-left sits `4 * scale * zoom` screen pixels up-left
+/// of the dust's screen position. Type 268 pins `rotation = 0`
+/// (`Dust.cs:1873`), so the origin offset needs no rotation.
+fn dust_draw_pos(anchor: [f32; 2], scale: f32, zoom: f32) -> [f32; 2] {
+    let origin = 4.0 * scale * zoom;
+    [anchor[0] - origin, anchor[1] - origin]
 }
 
 /// The `Main.cs:39881` cull rect for this pass: the ±1000/±1050 box off the
@@ -1011,5 +1026,20 @@ mod tests {
             tr_core::dust_table::get_color(&colour, mid),
             Color::new(72, 32, 0, 180)
         );
+    }
+
+    /// a17-028 (c2277): the sand draw subtracts the XNA `(4f, 4f)` origin
+    /// from the screen anchor (`Main.cs:40072`/`:40078`) — at scale 1,
+    /// zoom 1 an 8x8 cell at screen `(100, 200)` draws at `(96, 196)`, so
+    /// its centre lands back on the dust position.
+    #[test]
+    fn the_draw_centers_the_cell_with_the_xna_origin() {
+        assert_eq!(dust_draw_pos([100.0, 200.0], 1.0, 1.0), [96.0, 196.0]);
+        // 4 * 1.5 * 2 = 12 px up-left at zoom 2, scale 1.5.
+        assert_eq!(dust_draw_pos([100.0, 200.0], 1.5, 2.0), [88.0, 188.0]);
+        // The 8*scale*zoom cell is centred on the anchor.
+        let pos = dust_draw_pos([50.0, 70.0], 2.0, 1.0);
+        assert_eq!(pos[0] + 4.0 * 2.0, 50.0);
+        assert_eq!(pos[1] + 4.0 * 2.0, 70.0);
     }
 }

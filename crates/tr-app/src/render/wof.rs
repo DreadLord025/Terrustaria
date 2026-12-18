@@ -120,6 +120,13 @@ pub(crate) fn draw_wof(
             quads += draw_tongue_to_player(r, sheets, wall, p, light, style, anim_time, camera, zoom, screen);
         }
     }
+    // `Main.cs:39424-39427` — the band gate: with either `wofDrawAreaTop` or
+    // `wofDrawAreaBottom` still at the `-1` reset (`NPC.cs:8445-8446` /
+    // `:25815-25816`), the C# returns here — before the rope loop, before
+    // `DrawWOFBody` and therefore before its mouth-clock tick.
+    if ctx.world.wof_draw_top < 0 || ctx.world.wof_draw_bottom < 0 {
+        return (quads, false);
+    }
     // `:38390-38396` — the Hungry ropes (every live aiStyle-29 slot).
     for n in ctx.npcs {
         if n.hp > -1 && n.kind.ai_style() == 29 {
@@ -511,5 +518,29 @@ mod tests {
         assert!(body.contains("ai_style() == 29"), "the rope's aiStyle-29 gate");
         // The tongue gates on tongued && !dead (`:38385`).
         assert!(body.contains("p.tongued && !p.dead"), "the tongue gate");
+    }
+
+    /// c2261 (a16-069): `Main.cs:39424-39427` returns after the tongue loop
+    /// while either `wofDrawAreaTop`/`wofDrawAreaBottom` is negative (the
+    /// `-1` reset), skipping the ropes, the body and its mouth clock tick.
+    #[test]
+    fn the_band_gate_sits_between_the_tongue_and_the_ropes() {
+        let raw = include_str!("wof.rs");
+        let src = raw.replace("\r\n", "\n");
+        let body = &src[src.find("pub(crate) fn draw_wof(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        let tongue = body.find("draw_tongue_to_player(").expect("the tongue");
+        let band_gate = body
+            .find("ctx.world.wof_draw_top < 0 || ctx.world.wof_draw_bottom < 0")
+            .expect("the band-initialised gate");
+        let rope = body.find("draw_rope_to_the_hungry(").expect("the rope");
+        let sweep = body.find("draw_wof_body(").expect("the body");
+        assert!(tongue < band_gate, "the gate follows the tongue loop (:39424)");
+        assert!(band_gate < rope, "a negative band skips the ropes (:39428)");
+        assert!(band_gate < sweep, "a negative band skips the body (:39435)");
+        assert!(
+            body[band_gate..rope].contains("return (quads, false);"),
+            "the tongue-only quad count is returned with no body draw"
+        );
     }
 }

@@ -297,8 +297,66 @@ fn smart_cursor_box_pos(
 /// the always-rebuilt world-effect range (screen space, the `pylons.rs`
 /// convention — the G6-cached world range and its key stay untouched).
 /// Returns the quad count.
+///
+/// This entry point keeps the caller's (unchanged) argument list: it runs
+/// [`draw_tile_outlines_with_chests`] with an empty chest store, so a basic
+/// chest still gets the `CacheSpecialDraws_Part2` 18-grid normalisation and
+/// bottom-row 18-px clamp (`TileDrawing.cs:4321-4363`), but the open-lid
+/// row shift (+38/+76) needs `App.world_chests` threaded from
+/// `app/frame/draw.rs`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_tile_outlines(
+    r: &mut tr_render::sprite::SpriteRenderer,
+    world: &tr_core::World,
+    light: &tr_core::lighting::LightMap,
+    camera: glam::Vec2,
+    zoom: f32,
+    screen: glam::Vec2,
+    state: &crate::world_sim::smart_interact::SmartInteractState,
+    tile_anim: &tr_core::drawdata_anim::TileAnimator,
+    wind: &tr_core::wind::Wind,
+    wiring: &tr_core::wiring::Wiring,
+    party_is_up: bool,
+    show_invisible: bool,
+    player_center_x: Option<f32>,
+    global_time: f32,
+    weather_vane_bobframe: i32,
+    weather: &tr_core::growth::WeatherCtx,
+    player_dead: bool,
+    hide_ui: bool,
+) -> u32 {
+    draw_tile_outlines_with_chests(
+        r,
+        world,
+        light,
+        camera,
+        zoom,
+        screen,
+        state,
+        tile_anim,
+        wind,
+        wiring,
+        party_is_up,
+        show_invisible,
+        player_center_x,
+        global_time,
+        weather_vane_bobframe,
+        weather,
+        player_dead,
+        hide_ui,
+        &[],
+    )
+}
+
+/// [`draw_tile_outlines`] with the live `Main.chest[]` store
+/// (`App.world_chests`) for `CacheSpecialDraws_Part2`'s BasicChest block
+/// (`TileDrawing.cs:1002`, `:4321-4363`): the lid frame shifts `addFrY` by
+/// +38/+76 and the bottom row sets `tileHeight = 18`, feeding the `:1406`
+/// outline rect (`tileFrameX + addFrX`, `tileFrameY + addFrY`, width,
+/// height). The `chest_positions` map is the per-pass `_chestPositions`
+/// cache, the `render/tiles.rs:1354` convention.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_tile_outlines_with_chests(
     r: &mut tr_render::sprite::SpriteRenderer,
     world: &tr_core::World,
     light: &tr_core::lighting::LightMap,
@@ -324,6 +382,8 @@ pub(crate) fn draw_tile_outlines(
     // refusal (`Main.cs:4161`, `if (hideUI) return false;`): the outline is
     // suppressed while the UI is hidden (the F11 toggle).
     hide_ui: bool,
+    // `Main.chest[]` (`App.world_chests`) — the BasicChest lid-frame input.
+    chests: &[crate::chest::WorldChest],
 ) -> u32 {
     // `Main.DrawSmartCursor` (`Main.cs:46609-46658`, layer 2
     // `DrawInterface_2_SmartCursorTargets` `:46450-46453`): the vanilla
@@ -403,6 +463,8 @@ pub(crate) fn draw_tile_outlines(
             global_time_wrapped_hourly: global_time,
         },
     };
+    let mut chest_positions: std::collections::HashMap<(i32, i32), Option<i32>> =
+        std::collections::HashMap::new();
     for &(x, y) in &state.coords {
         let Some(tile) = world.tile(x, y) else { continue };
         if !tile.active() || !td::SET_HAS_OUTLINES.has(tile.kind) {
@@ -479,6 +541,25 @@ pub(crate) fn draw_tile_outlines(
             [255, 0, 0],
             anim_row,
         );
+        // `TileDrawing.cs:1002` — `DrawSingleTile` runs
+        // `CacheSpecialDraws_Part2` AFTER `GetTileDrawData` + the switches
+        // and BEFORE the source rectangle. The BasicChest block
+        // (`:4321-4363`) shifts `addFrY` by +38/+76 for the open lid
+        // (`Main.chest[].frame == 1/2`) and clamps the bottom row
+        // (`num2 != 0`) to `tileHeight = 18`; the `:1406` outline rect
+        // reads `tileFrameY + addFrY` and `tileHeight` after this step.
+        // Same block as the tile pass (`render/tiles.rs:1751-1772`).
+        if tr_core::drawdata_furniture::is_basic_chest(tile.kind) {
+            let lid = crate::chest::chest_draw_frame(
+                chests,
+                &mut chest_positions,
+                x,
+                y,
+                tile.frame_x,
+                tile.frame_y,
+            );
+            apply_chest_outline_adjust(&mut dd, tile.kind, tile.frame_x, tile.frame_y, lid);
+        }
         let fx = dd.frame_x_override.unwrap_or(tile.frame_x) as i32;
         let fy = dd.frame_y_override.unwrap_or(tile.frame_y) as i32;
         let Some(q) = tile_outline_quad(
@@ -536,6 +617,34 @@ pub(crate) fn draw_tile_outlines(
         quads += 1;
     }
     quads
+}
+
+/// `CacheSpecialDraws_Part2`'s BasicChest arm (`TileDrawing.cs:4321-4363`)
+/// applied to the outline pass's draw data: `addFrX = (frameX / 18) * 18 -
+/// frameX`, `addFrY = ((frameY / 18) * 18 + lid 38/76) - frameY`, and the
+/// bottom row (`frameY / 18 != 0`) overrides `tileHeight` to 18. `lid` is the
+/// `Main.chest[].frame` value (`None` = no chest at the anchor, the C#
+/// `_chestPositions[key] == -1` miss).
+fn apply_chest_outline_adjust(
+    dd: &mut tr_core::drawdata::TileDrawData,
+    kind: u16,
+    frame_x: i16,
+    frame_y: i16,
+    lid: Option<i32>,
+) {
+    let adj = tr_render::chest_frame_adjust(
+        kind,
+        frame_x,
+        frame_y,
+        dd.width as i16,
+        dd.height as i16,
+        lid,
+    );
+    dd.add_fr_x = adj.add_fr_x;
+    dd.add_fr_y = adj.add_fr_y;
+    if let Some(h) = adj.height_override {
+        dd.height = h as u16;
+    }
 }
 
 #[cfg(test)]
@@ -799,5 +908,53 @@ mod w4_g86_tests {
             .find("smart_interact::smart_interact_lookup")
             .expect("the feed call");
         assert!(repoint < feed, "Player.cs:25446-25447 order");
+    }
+}
+
+#[cfg(test)]
+mod audit3_c2231_tests {
+    use super::*;
+    use tr_core::drawdata::TileDrawData;
+
+    /// c2231 (a16-060): the `CacheSpecialDraws_Part2` BasicChest arm
+    /// (`TileDrawing.cs:4321-4363`) adjusts `addFrY` by the lid frame
+    /// (+38 for frame 1, +76 for frame 2) and clamps the bottom row
+    /// (`num2 != 0`) to `tileHeight = 18`; the `:1406` outline rect reads
+    /// `tileFrameY + addFrY` and `tileHeight` after this step.
+    #[test]
+    fn the_basic_chest_outline_adjust_follows_cache_special_draws_part2() {
+        // Closed top-left chest (kind 21, frame 0/0, lid 0): no shift, 16 tall.
+        let mut dd = TileDrawData::default();
+        apply_chest_outline_adjust(&mut dd, 21, 0, 0, Some(0));
+        assert_eq!((dd.add_fr_x, dd.add_fr_y, dd.height), (0, 0, 16));
+        // Bottom row (frameY 18): addFrY 0, height clamped to 18 (:4355-4358).
+        let mut dd = TileDrawData::default();
+        apply_chest_outline_adjust(&mut dd, 21, 0, 18, Some(0));
+        assert_eq!((dd.add_fr_x, dd.add_fr_y, dd.height), (0, 0, 18));
+        // Half-open lid (frame 1) on the bottom row: num5 = 18 + 38,
+        // addFrY = 56 - 18 = 38 -> outline rect y = frameY + addFrY = 56.
+        let mut dd = TileDrawData::default();
+        apply_chest_outline_adjust(&mut dd, 21, 0, 18, Some(1));
+        assert_eq!(dd.add_fr_y, 38);
+        assert_eq!(18 + dd.add_fr_y as i32, 56);
+        assert_eq!(dd.height, 18);
+        // Fully open lid (frame 2, kind 467): num5 = 18 + 76 -> addFrY = 76.
+        let mut dd = TileDrawData::default();
+        apply_chest_outline_adjust(&mut dd, 467, 0, 18, Some(2));
+        assert_eq!(dd.add_fr_y, 76);
+        assert_eq!(18 + dd.add_fr_y as i32, 94);
+        // Top row lid frame 1: num2 = 0, num5 = 38, addFrY = 38; the height
+        // stays draw_data's (no bottom-row clamp).
+        let mut dd = TileDrawData::default();
+        apply_chest_outline_adjust(&mut dd, 21, 0, 0, Some(1));
+        assert_eq!((dd.add_fr_y, dd.height), (38, 16));
+        // A missing chest (lid None, the -1 miss) still normalises the
+        // 18-grid frame: (20, 0) -> addFrX = 18 - 20 = -2.
+        let mut dd = TileDrawData::default();
+        apply_chest_outline_adjust(&mut dd, 21, 18, 18, None);
+        assert_eq!((dd.add_fr_x, dd.add_fr_y, dd.height), (0, 0, 18));
+        let mut dd = TileDrawData::default();
+        apply_chest_outline_adjust(&mut dd, 21, 20, 0, None);
+        assert_eq!(dd.add_fr_x, -2);
     }
 }

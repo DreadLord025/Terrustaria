@@ -1,23 +1,24 @@
 //! The coin-loss revenge system — `CoinLossRevengeSystem.cs` + `RevengeMarker`
-//! (`:36-58`) behind `NPC.RevengeManager` (`NPC.cs:6437`). The chain: the
+//! (`:36-58`) behind `NPC.RevengeManager` (`NPC.cs:6451`). The chain: the
 //! player dies -> the coin items drop -> an enemy picks them up
-//! (`WorldItem.cs:1125-1200`) into `NPC.extraValue` -> the enemy despawns
-//! (`NPC.CheckActive` :78000-78002 caches the carrier when `extraValue >
-//! 0`) -> the marker -> the player returns -> the spawn pass respawns the
-//! carrier with the coins -> killing it drops them (`NPCLoot_DropMoney`
-//! :79680 adds `extraValue`).
+//! (`WorldItem.cs:1130-1205`, `GetPickedUpByMonsters_Money` `:1203`) into
+//! `NPC.extraValue` -> the enemy despawns (`NPC.CheckActive`
+//! `NPC.cs:78956-78959` caches the carrier when `extraValue > 0`) -> the
+//! marker -> the player returns -> the spawn pass respawns the carrier with
+//! the coins -> killing it drops them (`NPCLoot_DropMoney` `NPC.cs:80652`
+//! adds `extraValue`).
 //!
 //! The markers are SESSION-ONLY (network-synced, never world-saved;
-//! `WorldGen.clearWorld` -> `RevengeManager.Reset()`, `WorldGen.cs:6980`) —
+//! `WorldGen.clearWorld` -> `RevengeManager.Reset()`, `WorldGen.cs:6928`) —
 //! the port keeps a plain Vec on the App.
 
 use crate::npc::{Npc, NpcKind};
 use glam::Vec2;
 
-/// `RevengeMarker.MinimumCoinsForCaching` (`:512`) — 10 silver.
+/// `CoinLossRevengeSystem.MinimumCoinsForCaching` (`:315`) — 10 silver.
 pub(crate) const MIN_COINS_FOR_CACHING: u64 = 1_000;
 
-/// `_hitbox`'s `EnemyBoxSize` (`:513`) — 2160x1440.
+/// `_hitbox`'s `EnemyBoxSize` (`:34`) — 2160x1440.
 pub(crate) const ENEMY_BOX: [f32; 2] = [2160.0, 1440.0];
 
 /// One cached carrier (`RevengeMarker`'s fields, `:36-58`).
@@ -25,10 +26,12 @@ pub(crate) const ENEMY_BOX: [f32; 2] = [2160.0, 1440.0];
 pub(crate) struct RevengeMarker {
     /// `_location` — the despawn spot, world pixels.
     pub location: Vec2,
-    /// `_npcNetID`. The `RespawnEnemyID` 0 rows never reach here
-    /// (`should_cache`); the variant-to-head remap (8/9 -> 7 …,
-    /// `CoinLossRevengeSystem.cs:353-358`) is still unapplied — the marker
-    /// stores the despawned kind straight (`world_sim/npcs.rs:10149`).
+    /// `_npcNetID`: the `RespawnEnemyID`-folded net id
+    /// (`CoinLossRevengeSystem.cs:377-384` stores the folded `num`, and
+    /// `SpawnEnemy` `:187` spawns with it). The caller folds the despawned
+    /// kind through [`respawn_enemy_id`] + `kind_from_wire_id`
+    /// (`world_sim/npcs.rs:12640-12646`); the 0 rows never reach here
+    /// (`should_cache`).
     pub kind: NpcKind,
     /// `_npcTypeAgainstDiscouragement` (`CoinLossRevengeSystem.cs:81`, ctor
     /// arg `npcType`): the live NPC type at cache time, distinct from the
@@ -37,7 +40,7 @@ pub(crate) struct RevengeMarker {
     /// (a14-g19-4).
     pub npc_type: i32,
     /// `_npcAIStyleAgainstDiscouragement` (`:82`): the cached ai style used
-    /// by `WouldNPCBeDiscouraged` (`:212-250`) instead of re-deriving it.
+    /// by `WouldNPCBeDiscouraged` (`:225-263`) instead of re-deriving it.
     pub npc_ai_style: i32,
     /// `_npcHPPercent` — the despawn life percent.
     pub hp_percent: f32,
@@ -52,16 +55,17 @@ pub(crate) struct RevengeMarker {
     /// `_forceExpire` (`SetToExpire` on the discouragement path).
     pub force_expire: bool,
     /// `_spawnedFromStatue` (`:54`): stamped onto the respawned carrier
-    /// (`:191` — `nPC.SpawnedFromStatue = this._spawnedFromStatue`).
+    /// (`:204` — `nPC.SpawnedFromStatue = this._spawnedFromStatue`).
     pub spawned_from_statue: bool,
     /// `RespawnAttemptLocked` (`:62`/`:437-441`): the one-attempt latch the
     /// player-inside-the-outer-box path sets, cleared when the player leaves
-    /// (`:433`). A locked marker is skipped by `CheckRespawns` (`:437`).
+    /// (`:457` clears, `:465` sets). A locked marker is skipped by
+    /// `CheckRespawns` (`:461`).
     pub respawn_locked: bool,
 }
 
 impl RevengeMarker {
-    /// `_hitbox` (`:86`/`:513`) — the despawn-spot-centered 2160x1440 box,
+    /// `_hitbox` (`:86`/`:34`) — the despawn-spot-centered 2160x1440 box,
     /// truncated to ints like `Utils.CenteredRectangle(_location,
     /// EnemyBoxSize)` (`Utils.cs:961-964`: `(int)(center.X - size.X / 2f)`,
     /// `(int)(center.Y - size.Y / 2f)`, `(int)size.X`, `(int)size.Y`).
@@ -79,7 +83,7 @@ impl RevengeMarker {
     }
 }
 
-/// `_expirationCompCopper/Silver/Gold/Plat` (`:291-294`): 1c / 1s / 1g / 1p.
+/// `_expirationCompCopper/Silver/Gold/Plat` (`:20-26`): 1c / 1s / 1g / 1p.
 const COMP_COPPER: u64 = 1;
 const COMP_SILVER: u64 = 100;
 const COMP_GOLD: u64 = 10_000;
@@ -94,7 +98,7 @@ fn get_lerp_value(from: u64, to: u64, v: u64) -> f32 {
     (v as f32 - from as f32) / (to as f32 - from as f32)
 }
 
-/// The expiration add-on (`:161-176`, verbatim brackets): base 18000 ticks
+/// The expiration add-on (`:161-178`, verbatim brackets): base 18000 ticks
 /// (5 min) plus the value-scaled bracket — <1s: 0-1 min extra; <1g: 10-30
 /// min; >=1p: 120 min; else `Lerp(108000, 216000, GetLerpValue(1s, 1g, v))`
 /// — 30-60 min at 1g, extrapolating unclamped past 1.0 up to just under 1p
@@ -124,9 +128,9 @@ pub(crate) fn expiration_addon(coin_value: u64) -> u64 {
 }
 
 /// The 8-kind boss proxy the `AnyDanger` / projectile arms use
-/// (`world_sim/npcs.rs:59`, `projectile.rs:16175`). It is NOT `CacheEnemy`'s
+/// (`projectile.rs:18155`, `world_sim/weather.rs:69`). It is NOT `CacheEnemy`'s
 /// gate: `should_cache` reads the per-kind `NPC.boss` table
-/// (`Npc::is_boss_kind`, `npc.rs:3726` — all 21 `SetDefaults` rows).
+/// (`Npc::is_boss_kind`, `npc.rs:3659` — all 21 `SetDefaults` rows).
 pub(crate) const BOSS_KINDS: &[NpcKind] = &[
     NpcKind::EyeOfCthulhu,
     NpcKind::QueenBee,
@@ -135,13 +139,13 @@ pub(crate) const BOSS_KINDS: &[NpcKind] = &[
     NpcKind::Retinazer,
     NpcKind::Spazmatism,
     NpcKind::SkeletronPrime,
-    // W4-d125: the Empress is a `boss = true` row (`NPC.cs:17202`) —
-    // `CacheEnemy`'s boss gate (`CoinLossRevengeSystem.cs:347-371`)
-    // refuses her coin marker.
+    // W4-d125: the Empress is a `boss = true` row (`NPC.cs:17246`,
+    // `SetDefaults` case 636) — `CacheEnemy`'s boss gate
+    // (`CoinLossRevengeSystem.cs:371-376`) refuses her coin marker.
     NpcKind::EmpressOfLight,
 ];
 
-/// `NPCID.Sets.RespawnEnemyID` (`NPCID.cs:10134-10179`), keyed by
+/// `NPCID.Sets.RespawnEnemyID` (`NPCID.cs:4470-4514`), keyed by
 /// `NPC.netID` (`crate::npc::wire_net_id`): the segment/family kinds fold to
 /// their head (8/9 -> 7, 11/12 -> 10, 40/41 -> 39, 96/97 -> 95, 99/100 ->
 /// 98, 88-92 -> 87, 118/119 -> 117, 511/512 -> 510, 514/515 -> 513,
@@ -195,7 +199,7 @@ pub(crate) const RESPAWN_ENEMY_ID: &[(i16, i16)] = &[
 ];
 
 /// `CacheEnemy`'s `num = RespawnEnemyID[num]`, `if (num != 0)`
-/// (`CoinLossRevengeSystem.cs:353-358`): the mapped net id (the id itself
+/// (`CoinLossRevengeSystem.cs:377-383`): the mapped net id (the id itself
 /// when the table has no row), 0 = no marker.
 pub(crate) fn respawn_enemy_id(net_id: i16) -> i16 {
     RESPAWN_ENEMY_ID
@@ -205,21 +209,24 @@ pub(crate) fn respawn_enemy_id(net_id: i16) -> i16 {
         .unwrap_or(net_id)
 }
 
-/// `CoinLossRevengeSystem.CacheEnemy`'s gates (`:347-371`): the bosses
-/// (`npc.boss` — the per-kind `SetDefaults` table, `npc.rs:3726`), the
+/// `CoinLossRevengeSystem.CacheEnemy`'s gates (`:371-376`, the condition at
+/// `:373`): a boss (`npc.boss` — the per-kind table, `npc.rs:3659`, and the
+/// live `boss` field), a `realLife` link (`realLife != -1 && realLife !=
+/// whoAmI` — the port's `has_carrier()` stand-in, `npc.rs:12601`), the
 /// `RespawnEnemyID` 0 rows and the sub-10-silver carriers skip;
-/// `CheckActive`'s gate (`:78000`) is the `extraValue > 0` driver.
+/// `CheckActive`'s gate (`NPC.cs:78956`) is the `extraValue > 0` driver.
 ///
-/// Documented gaps (each needs a caller, not this file): the worm-tail arm
-/// (`realLife != -1` — no `Npc` field), the rare arm (`rarity > 0` — no
-/// field), the four world-edge insets (`Main.leftWorld … :349` — the bounds
-/// are not on `Npc`; `world_sim/npcs.rs:10140`), the variant remap onto the
-/// marker (`world_sim/npcs.rs:10149` stores the raw kind) and
-/// `RevengeMarker.IsInvalid` (`:98-150` — needs the live event state in the
-/// 60-tick sweep, `world_sim/npcs.rs:7460`).
+/// Documented gaps (each needs caller/world state not on `Npc`): the rare
+/// arm (`rarity > 0` — no `Npc` field/table) and the four world-edge insets
+/// (`Main.leftWorld + 656`, `rightWorld - 672`, `topWorld + 656`,
+/// `bottomWorld - 672 - height` — needs `&World` bounds at the caller,
+/// `world_sim/npcs.rs:12628`); `RevengeMarker.IsInvalid` (`:98-150` — needs
+/// the live event state in the 60-tick sweep, `world_sim/npcs.rs:9031-9038`).
 pub(crate) fn should_cache(n: &Npc) -> bool {
     n.extra_value >= MIN_COINS_FOR_CACHING
         && !n.is_boss_kind()
+        && !n.boss
+        && !n.has_carrier()
         && respawn_enemy_id(crate::npc::wire_net_id(n.kind)) != 0
 }
 
@@ -229,7 +236,7 @@ mod tests {
 
     #[test]
     fn expiration_brackets_follow_the_lerp_table() {
-        // `:161-176`: base 18000 (5 min) + the brackets — a sub-silver
+        // `:161-178`: base 18000 (5 min) + the brackets — a sub-silver
         // carrier gets 0-1 min, the sub-gold 10-30 min, 1 gold 60 min and
         // the 1g..<1p else-arm extrapolates unclamped (`Utils.GetLerpValue`
         // defaults to `clamped: false`); platinum is 120 min.
@@ -268,6 +275,41 @@ mod tests {
         assert!(should_cache(&n));
         n.kind = NpcKind::EyeOfCthulhu;
         assert!(!should_cache(&n), "bosses skip");
+    }
+
+    /// c2272 (a05-384): `CacheEnemy`'s `realLife != -1 && realLife !=
+    /// whoAmI` arm (`CoinLossRevengeSystem.cs:373`) maps to the port's
+    /// `has_carrier()` stand-in (`npc.rs:12601`): a linked worm segment
+    /// never caches, its head (its own carrier) still does.
+    #[test]
+    fn cache_gate_skips_real_life_links_like_the_csharp() {
+        let mut n = Npc::new(NpcKind::DevourerTail, 0.0, 0.0, 1, 0.0);
+        n.extra_value = 2_000;
+        n.worm_id = 9;
+        n.seg_index = 2;
+        assert!(!should_cache(&n), "realLife != whoAmI: worm links never cache");
+        n.seg_index = 0;
+        assert!(should_cache(&n), "the head is its own carrier (realLife == whoAmI)");
+        n.seg_index = 2;
+        n.worm_id = 0;
+        assert!(should_cache(&n), "an unlinked kind keeps the pre-wiring behaviour");
+        let mut b = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+        b.extra_value = 2_000;
+        b.boss = true;
+        assert!(!should_cache(&b), "the live NPC.boss field gates too");
+    }
+
+    /// c2269 (a05-385): the `RespawnEnemyID` fold table (`NPCID.cs:4470-4514`)
+    /// maps segment families to their head and 0-rows produce no marker.
+    #[test]
+    fn respawn_enemy_id_folds_the_family_table() {
+        assert_eq!(respawn_enemy_id(8), 7);
+        assert_eq!(respawn_enemy_id(9), 7);
+        assert_eq!(respawn_enemy_id(514), 513);
+        assert_eq!(respawn_enemy_id(622), 621);
+        assert_eq!(respawn_enemy_id(13), 0, "EoW segments produce no marker");
+        assert_eq!(respawn_enemy_id(492), 0);
+        assert_eq!(respawn_enemy_id(3), 3, "no row: identity");
     }
 
     #[test]
