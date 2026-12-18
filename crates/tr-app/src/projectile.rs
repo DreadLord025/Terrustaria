@@ -1767,28 +1767,51 @@ tile.active()
     && tr_core::tiledata::TILE_SOLID.has(tile.kind)
     && !tr_core::tiledata::TILE_SOLID_TOP.has(tile.kind)
 }
-/// `Collision.SolidCollision(position, width, height)` вЂ” the Tempest's alpha
-/// ramp (`AI_062`'s `Projectile.cs:65314`/:66093`): the box's four corners plus
-/// its centre over active non-top solids. The C#'s exact point cloud is a
-/// margin-level difference вЂ” recorded in ANALYSIS. `pub(crate)`: the
-/// AI_026 slices' grounded-reset gate (`:60106` etc.) shares it.
+/// `Collision.SolidCollision(position, width, height)` (`Collision.cs:2713-2746`):
+/// the clamped tile scan `[x/16-1, (x+w)/16+2) × [y/16-1, (y+h)/16+2)` over
+/// active, non-actuated, solid, non-solidTop tiles, with the strict AABB
+/// overlap (a halfBrick shrinks the tile's top by 8). Used by the Tempest's
+/// alpha ramp (`AI_062`'s `Projectile.cs:65314`/`:66093`) and shared with the
+/// AI_026 slices' grounded-reset gate (`:60106` etc.).
 pub(crate) fn box_solid(world: &World, pos: Vec2, w: f32, h: f32) -> bool {
-let pts = [
-    (pos.x, pos.y),
-    (pos.x + w, pos.y),
-    (pos.x, pos.y + h),
-    (pos.x + w, pos.y + h),
-    (pos.x + w * 0.5, pos.y + h * 0.5),
-];
-pts.iter().any(|&(px, py)| {
-    world
-        .tile((px / TILE_PX) as i32, (py / TILE_PX) as i32)
-        .is_some_and(|t| {
-            t.active()
-                && tr_core::tiledata::TILE_SOLID.has(t.kind)
-                && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
-        })
-})
+    // `Collision.cs:2715-2722` — the clamped scan range. The C#'s
+    // `maxTilesY - 40` underworld margin only applies to full-height worlds;
+    // the port's small test worlds have no underworld band (the
+    // `collision::scan_bottom` precedent).
+    let limit_y = if world.height > 400 { world.height - 40 } else { world.height };
+    let x0 = ((pos.x / TILE_PX) as i32 - 1).clamp(0, world.width - 1);
+    let x1 = (((pos.x + w) / TILE_PX) as i32 + 2).clamp(0, world.width - 1);
+    let y0 = ((pos.y / TILE_PX) as i32 - 1).clamp(0, limit_y.max(0));
+    let y1 = (((pos.y + h) / TILE_PX) as i32 + 2).clamp(0, limit_y.max(0));
+    for tx in x0..x1 {
+        for ty in y0..y1 {
+            let Some(t) = world.tile(tx, ty) else {
+                continue;
+            };
+            if !t.active()
+                || t.inactive()
+                || !tr_core::tiledata::TILE_SOLID.has(t.kind)
+                || tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+            {
+                continue;
+            }
+            let tile_x = tx as f32 * TILE_PX;
+            let mut tile_y = ty as f32 * TILE_PX;
+            let mut tile_h = TILE_PX;
+            if t.half_brick() {
+                tile_y += 8.0;
+                tile_h -= 8.0;
+            }
+            if pos.x + w > tile_x
+                && pos.x < tile_x + TILE_PX
+                && pos.y + h > tile_y
+                && pos.y < tile_y + tile_h
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 /// The ported sentry-aim seam: the target search's result rides the slot's
 /// `local_ai` ([aim_x, aim_y, target_slot]) until the per-kind shot machines
@@ -3759,7 +3782,10 @@ impl Projectile {
                         self.h as i32,
                     );
                     for n in npcs {
-                        if n.hp <= 0 || !n.kind.is_town_npc() {
+                        // `:23762` — `Main.npc[num23].townNPC` is the C# flag
+                        // (`NPC.townNPC`), not the narrower housing set
+                        // (`is_town_npc()` drops the moving sellers/Old Man).
+                        if n.hp <= 0 || !n.kind.is_town_npc_flag() {
                             continue;
                         }
                         let (nw, nh) = n.size();
@@ -4682,8 +4708,10 @@ impl Projectile {
             }
         }
         // The generic movement: the beam keeps `tileCollide`, so the
-        // `HandleMovement` slide applies.
+        // `HandleMovement` blocked-move chain applies. `:18459-18468` — the
+        // type-604 arm reverses any axis the tile collision changed.
         if self.tile_collide {
+            let last = self.vel;
             let tc = crate::collision::tile_collision(
                 world,
                 [self.pos.x, self.pos.y],
@@ -4693,7 +4721,14 @@ impl Projectile {
                 true,
                 true,
             );
-            self.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+            let mut v = Vec2::new(tc.vel[0], tc.vel[1]);
+            if v.x != last.x {
+                v.x = -last.x;
+            }
+            if v.y != last.y {
+                v.y = -last.y;
+            }
+            self.vel = v;
         }
         self.pos += self.vel;
     }
@@ -4702,7 +4737,7 @@ impl Projectile {
     /// PhantasmalEye: the three-leg drift ladder (45 в†’ 90 в†’ homing) with
     /// the per-leg rotation drift, the 14-px homing speed over the 0.6
     /// lerp, the Y-floor of 6, the aging-accel ramp and the 30-px kill.
-    fn ai_phasmal_eye(&mut self, npcs: &[Npc], player: (f32, f32)) {
+    fn ai_phasmal_eye(&mut self, world: &World, npcs: &[Npc], player: (f32, f32)) {
         // `:31216-31220`'s alpha ramp.
         self.alpha = (self.alpha - 40).max(0);
         match self.ai[0] as i32 {
@@ -4778,6 +4813,29 @@ impl Projectile {
         }
         // `:31320`'s rotation.
         self.rot = self.vel.to_angle() + std::f32::consts::FRAC_PI_2;
+        // `HandleMovement` (`:17865`/`:17912`/`:19869-19873`): the 452 keeps
+        // the stock `tileCollide = true`, runs `Collision.TileCollision` over
+        // its box and, when either axis changed, falls to the terminal
+        // default arm `position += velocity; Kill()`.
+        if self.tile_collide {
+            let last = self.vel;
+            let tc = crate::collision::tile_collision(
+                world,
+                [self.pos.x, self.pos.y],
+                [self.vel.x, self.vel.y],
+                self.w,
+                self.h,
+                true,
+                true,
+            );
+            let v = Vec2::new(tc.vel[0], tc.vel[1]);
+            if v.x != last.x || v.y != last.y {
+                self.vel = v;
+                self.pos += v;
+                self.kill();
+                return;
+            }
+        }
         self.pos += self.vel;
     }
 
@@ -5218,14 +5276,18 @@ impl Projectile {
                     world,
                 );
             } else if self.kind == VORTEX_PORTAL {
-                // `Projectile.cs:34365-34390` — the 579's two `Next(2)` ring
-                // gates; a taken gate draws two `NextDouble`,
-                // `Next(10,21)` and `NextFloat` (the dust body is skipped).
-                for _ in 0..2 {
+                // `Projectile.cs:34365-34388` — the 579's two `Next(2)` ring
+                // gates. The FIRST taken gate draws two `NextDouble` (the
+                // RotatedByRandom pair), the dust internals, `Next(10,21)` and
+                // `NextFloat`; the SECOND taken gate (`:34378-34388`) has no
+                // `Next(10,21)` (the radius is the fixed `-30f`, `:34383`).
+                for i in 0..2 {
                     if rng.next_range(0, 2) == 0 {
                         let _ = rng.next_double();
                         let _ = rng.next_double();
-                        let _ = rng.next_range(10, 21);
+                        if i == 0 {
+                            let _ = rng.next_range(10, 21);
+                        }
                         let _ = rng.next_float();
                     }
                 }
@@ -5260,12 +5322,20 @@ impl Projectile {
                 );
             } else if self.kind == VORTEX_LIGHTNING || self.kind == VORTEX_PORTAL {
                 // `:34486-34507` — one `Next(2)`-selected 229/240 ring for
-                // both 578/579 (two `NextDouble`, `Next(10,21)`, `NextFloat`).
-                let _ = rng.next_range(0, 2);
-                let _ = rng.next_double();
-                let _ = rng.next_double();
-                let _ = rng.next_range(10, 21);
-                let _ = rng.next_float();
+                // both 578/579: the if arm draws RotatedByRandom (two
+                // NextDouble), `Next(10,21)` and `NextFloat`; the else arm
+                // (`:34497-34507`) draws RotatedByRandom + `NextFloat` only
+                // (no `Next(10,21)`).
+                if rng.next_range(0, 2) == 0 {
+                    let _ = rng.next_double();
+                    let _ = rng.next_double();
+                    let _ = rng.next_range(10, 21);
+                    let _ = rng.next_float();
+                } else {
+                    let _ = rng.next_double();
+                    let _ = rng.next_double();
+                    let _ = rng.next_float();
+                }
             }
         } else {
             // `:33944-33950`'s dissolve.
@@ -5790,6 +5860,8 @@ impl Projectile {
                 let roll = rng.next_float();
                 if roll + 0.2 < cached_speed {
                     let _ = rng.next_float(); // the `1f + 0.6f * NextFloat` scale
+                    // `:26738` — the type-27 NewDust internals (`Dust.cs:177-197`).
+                    Self::dust_new_dust_draws(rng, 8, 8);
                     let _ = rng.next_float(); // NextVector2Circular(16, 16)
                     let _ = rng.next_float();
                 }
@@ -5800,6 +5872,14 @@ impl Projectile {
         // recorded skip, the gate draw does not.
         if self.local_ai[1] > 7.0 && self.kind == 173 {
             let _ = rng.next_range(0, 3);
+            // `:26768` — the type-15/57/58 NewDust internals (`Dust.cs:177-197`).
+            Self::dust_new_dust_draws(rng, 8, 8);
+        }
+        // `:26777-26787` — the 132 Terra Beam's two type-107 NewDust calls
+        // (the oldVelocity arguments draw nothing, the 8x8 internals do).
+        if self.local_ai[1] > 7.0 && self.kind == TERRA_BEAM {
+            Self::dust_new_dust_draws(rng, 8, 8);
+            Self::dust_new_dust_draws(rng, 8, 8);
         }
         // `:26468-26470` вЂ” the hostile twin's first-hit trail latch: the pulse
         // counter is pinned to 5 on the first sub-step (the 19-step dust
@@ -5814,20 +5894,31 @@ impl Projectile {
         // so it never enters the oscillation вЂ” the C# `type != 114` guard.
         if self.local_ai[1] < 15.0 {
             self.local_ai[1] += 1.0;
-        } else if self.kind != UNHOLY_TRIDENT {
-            if self.local_ai[0] == 0.0 {
-                self.scale -= 0.02;
-                self.alpha += 30;
-                if self.alpha >= 250 {
-                    self.alpha = 255;
-                    self.local_ai[0] = 1.0;
-                }
-            } else if self.local_ai[0] == 1.0 {
-                self.scale += 0.02;
-                self.alpha -= 30;
-                if self.alpha <= 0 {
-                    self.alpha = 0;
-                    self.local_ai[0] = 0.0;
+        } else {
+            // `:26796`/`:26802` — the pulse dust: the 114/115 pair draws a
+            // type-27 NewDust, the 116 a type-64 one (the 64 carries the
+            // `Dust.cs:221-225` type tweak `Next(-10, 6)` after the internals).
+            if matches!(self.kind, UNHOLY_TRIDENT | UNHOLY_TRIDENT_HOSTILE) {
+                Self::dust_new_dust_draws(rng, 8, 8);
+            } else if self.kind == SWORD_BEAM {
+                Self::dust_new_dust_draws(rng, 8, 8);
+                let _ = rng.next_range(-10, 6);
+            }
+            if self.kind != UNHOLY_TRIDENT {
+                if self.local_ai[0] == 0.0 {
+                    self.scale -= 0.02;
+                    self.alpha += 30;
+                    if self.alpha >= 250 {
+                        self.alpha = 255;
+                        self.local_ai[0] = 1.0;
+                    }
+                } else if self.local_ai[0] == 1.0 {
+                    self.scale += 0.02;
+                    self.alpha -= 30;
+                    if self.alpha <= 0 {
+                        self.alpha = 0;
+                        self.local_ai[0] = 0.0;
+                    }
                 }
             }
         }
@@ -6826,6 +6917,51 @@ impl Projectile {
             max_dust_to_draw: 6000,
         };
         self.ai_nebula_arm_wired(parent, &world, rng, &mut dust, &ctx);
+    }
+
+    /// `AI_075`'s type-600 arm (`Projectile.cs:67829-67868`; the 600 row is
+    /// `Projectile.cs:6531-6542`): the Portal Gun shot. On tick 1 for the local
+    /// owner it aims at the mouse world point from the owner's hand at the
+    /// held item's shootSpeed * scale and spawns a 601 bolt at the Centre with
+    /// `Normalize(velocity) * 3`, forwarding the portal colour index `ai[1]`
+    /// as the bolt's `ai[0]`; `ai[0] >= 30` kills. Returns
+    /// `(cx, cy, vx, vy, ai0)` for the pool to spawn the bolt.
+    ///
+    /// Folds: the `netUpdate` write and the `player.gravDir == -1` mouse flip
+    /// (the port keeps `gravDir = 1`).
+    fn ai_portal_gun(
+        &mut self,
+        owner: Option<(f32, f32)>,
+        aim: Option<(f32, f32)>,
+        player: Option<&crate::player::Player>,
+    ) -> Option<(f32, f32, f32, f32, f32)> {
+        self.ai[0] += 1.0;
+        let mut bolt = None;
+        if self.owner == 0 && self.ai[0] == 1.0 {
+            if let Some(p) = player {
+                if let Some(item) = crate::registry::item(p.channel_item) {
+                    let hand = owner.unwrap_or_else(|| p.center());
+                    let target = aim.unwrap_or((p.channel_target.x, p.channel_target.y));
+                    let mut dir = Vec2::new(target.0 - hand.0, target.1 - hand.1);
+                    let len = dir.length();
+                    if len.is_finite() && len > 0.0 {
+                        dir /= len;
+                    } else {
+                        dir = Vec2::new(0.0, -1.0);
+                    }
+                    self.vel = dir * (item.shoot_speed * self.scale);
+                    let c = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
+                    let bv = safe_normalize_or(self.vel, Vec2::new(0.0, -1.0)) * 3.0;
+                    bolt = Some((c.x, c.y, bv.x, bv.y, self.ai[1]));
+                }
+            }
+        }
+        if self.ai[0] >= 30.0 {
+            self.active = false;
+            self.time_left = 0;
+        }
+        self.pos += self.vel;
+        bolt
     }
 
     /// `AI()`'s aiStyle-75 block's Last Prism arm (`Projectile.cs:66539-66637`)
@@ -14983,6 +15119,10 @@ impl Projectile {
             // bolts) AND aiStyle 49 (the ExplosiveBunny 281), the 28 acorn
             // launcher and the 1136/903/904/906/910/1077 rows.
             (self.w - 8.0, self.h - 8.0, 4.0, 4.0)
+        } else if matches!(self.kind, 3 | 250 | 267 | 297 | 323 | 711) {
+            // `:19941-19945` — the shuriken/boomerang-adjacent family's
+            // 6×6 centred collision box (resizeAnchor 0.5).
+            (6.0, 6.0, (self.w - 6.0) / 2.0, (self.h - 6.0) / 2.0)
         } else if is_a_phaseblade(self.kind) {
             (10.0, 10.0, (self.w - 10.0) / 2.0, (self.h - 10.0) / 2.0)
         } else if style == 9 || matches!(self.kind, 304 | 931 | 1039) {
@@ -44479,6 +44619,34 @@ fn colliding_special_arm(
                                     inputs.aim,
                                     player.as_deref(),
                                 );
+                            // F053 c1790 — AI_075's type-600 Portal Gun arm
+                            // (`Projectile.cs:67829-67868`): the tick-1 aim and
+                            // the 601 bolt spawn.
+                            } else if self.slots[i].kind == PORTAL_GUN {
+                                let spawn = self.slots[i].ai_portal_gun(
+                                    owner,
+                                    inputs.aim,
+                                    player.as_deref(),
+                                );
+                                if let Some((cx, cy, vx, vy, ai0)) = spawn {
+                                    let owner_id = self.slots[i].owner;
+                                    let damage = self.slots[i].damage;
+                                    let kb = self.slots[i].knock_back;
+                                    let (bw, bh) = proj_data(PORTAL_GUN_BOLT)
+                                        .map_or((10.0, 10.0), |d| (d.w, d.h));
+                                    let _ = self.spawn_with_data_ai_owned(
+                                        PORTAL_GUN_BOLT,
+                                        owner_id,
+                                        cx - bw * 0.5,
+                                        cy - bh * 0.5,
+                                        vx,
+                                        vy,
+                                        damage,
+                                        kb,
+                                        ai0,
+                                        0.0,
+                                    );
+                                }
                             } else {
                                 let spawn =
                                     self.slots[i]
@@ -44673,7 +44841,7 @@ fn colliding_special_arm(
                             // (`Player.FindClosest`'s single-player stand-in).
                             let player = owner.unwrap_or((0.0, 0.0));
                             let npcs = &npcs[..];
-                            self.slots[i].ai_phasmal_eye(npcs, player)
+                            self.slots[i].ai_phasmal_eye(world, npcs, player)
                         }
                         83 => self.slots[i].ai_phasmal_sphere(&npcs[..]),
                         // The aiStyle-84 laser family, split by kind: the
@@ -47166,6 +47334,17 @@ fn colliding_special_arm(
                             }
                         }
                         66 => {
+                            // `:30022-30026` — the local Spazmamini dies without
+                            // its live Retanimini key (`localAI[1]` carries the
+                            // 387's ProjectileKey, the Optic Staff link).
+                            let orphan = self.slots[i].owner as u8 == local_owner
+                                && self.slots[i].kind == SPAZMAMINI
+                                && self
+                                    .key_parent(self.slots[i].local_ai[1], RETANIMINI)
+                                    .is_none();
+                            if orphan {
+                                self.slots[i].kill();
+                            } else {
                             // `AI()`'s `else if (this.aiStyle == 66)`
                             // (`Projectile.cs:29604-30161`): the Twins' arms
                             // (387/388) and the Deadly Sphere (533). The
@@ -47227,6 +47406,7 @@ fn colliding_special_arm(
                                 ) {
                                     self.slots[slot].time_left = 300;
                                 }
+                            }
                             }
                         }
                         // S1-P-i25/i56 — `AI()`'s `else if (this.aiStyle == 54)`
@@ -64404,20 +64584,21 @@ mod phasmal_projectile_tests {
         // `AI_082`'s ladder: the 45-tick first leg, the 90-tick second leg,
         // then the homing (14 px over the 0.6 lerp).
         let npcs: Vec<Npc> = Vec::new();
+        let world = World::new("t".into(), 300, 200);
         let mut p = spawn(PHANTASMAL_EYE, 100.0, 100.0);
         p.ai[1] = 0.05; // `:41704`'s spawn drift offset.
         for _ in 0..45 {
-            p.ai_phasmal_eye(&npcs, (400.0, 400.0));
+            p.ai_phasmal_eye(&world, &npcs, (400.0, 400.0));
         }
         assert_eq!(p.ai[0], 1.0, "the first leg hands off at 45");
         assert!(p.ai[1].abs() > 0.0, "the drift offset survives");
         for _ in 0..90 {
-            p.ai_phasmal_eye(&npcs, (400.0, 400.0));
+            p.ai_phasmal_eye(&world, &npcs, (400.0, 400.0));
         }
         assert_eq!(p.ai[0], 2.0, "the homing leg opens at 90");
         let before = p.pos;
         for _ in 0..60 {
-            p.ai_phasmal_eye(&npcs, (900.0, 900.0));
+            p.ai_phasmal_eye(&world, &npcs, (900.0, 900.0));
         }
         let moved = (p.pos - before).length();
         assert!(moved > 100.0, "the eye homes: {} px", moved);
@@ -64428,10 +64609,43 @@ mod phasmal_projectile_tests {
     fn the_eye_dies_at_thirty_pixels() {
         // `:31269-31273`'s kill radius.
         let npcs: Vec<Npc> = Vec::new();
+        let world = World::new("t".into(), 300, 200);
         let mut p = spawn(PHANTASMAL_EYE, 100.0, 100.0);
         p.ai[0] = 2.0;
-        p.ai_phasmal_eye(&npcs, (110.0, 110.0));
+        p.ai_phasmal_eye(&world, &npcs, (110.0, 110.0));
         assert!(!p.active, "the eye pops at 14 px");
+    }
+
+    /// `:19869-19873` — the 452 keeps the stock `tileCollide = true`, so a
+    /// tile-blocked move falls to the terminal arm `position += velocity;
+    /// Kill()` and the eye dies on the first solid tile it hits.
+    #[test]
+    fn the_eye_dies_on_a_solid_tile() {
+        let mut world = World::new("t".into(), 64, 64);
+        for x in 0..64 {
+            let i = world.index(x, 30);
+            world.tiles[i].kind = 1;
+            world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let npcs: Vec<Npc> = Vec::new();
+        let mut p = spawn(PHANTASMAL_EYE, 100.0, 100.0);
+        p.tile_collide = true;
+        p.pos.y = 30.0 * TILE_PX - p.h - 2.0;
+        p.ai[0] = 1.0;
+        p.ai[1] = 0.0;
+        p.vel = Vec2::new(0.0, 6.0);
+        for _ in 0..10 {
+            if !p.active {
+                break;
+            }
+            p.ai_phasmal_eye(&world, &npcs, (0.0, 0.0));
+        }
+        assert!(!p.active, "the 452 dies on the tile floor");
+        assert!(
+            (p.pos.y + p.h - 30.0 * TILE_PX).abs() < 1e-3,
+            "the death step lands flush on the tile top: {}",
+            p.pos.y
+        );
     }
 
     #[test]
@@ -65435,6 +65649,50 @@ mod ritual_projectile_tests {
         );
     }
 
+    /// F053 c1529 — `Projectile.cs:34365-34388`: the 579 charge's SECOND
+    /// `Next(2)` ring gate has no `Next(10,21)` (its radius is the fixed
+    /// `-30f`), so only the first taken gate draws the radius roll.
+    #[test]
+    fn f053_the_579_charge_radius_roll_is_first_gate_only() {
+        let mut p = rspawn(VORTEX_PORTAL, 200.0, 200.0);
+        p.ai[0] = 50.0; // the ++ makes 51: the charge window
+        let mut rng = WiredRng { ints: Vec::new(), floats: 0, fail_gates: false };
+        p.ai_vortex_ritual((300.0, 300.0), &mut rng);
+        assert_eq!(p.ai[0], 51.0);
+        let gates = rng.ints.iter().filter(|r| **r == (0, 2)).count();
+        let radii = rng.ints.iter().filter(|r| **r == (10, 21)).count();
+        assert_eq!(gates, 2, "the two Next(2) ring gates");
+        assert_eq!(radii, 1, "only the first gate draws Next(10,21)");
+        assert_eq!(rng.floats, 6, "each taken gate: 2 doubles + 1 scale float");
+    }
+
+    /// F053 c1530 — `Projectile.cs:34486-34507`: the 578/579 full-charge
+    /// `Next(2)` if-branch draws `Next(10,21)`; the else-branch draws only
+    /// RotatedByRandom (two doubles) + the scale float.
+    #[test]
+    fn f053_the_full_charge_radius_roll_is_gate_conditional() {
+        for kind in [VORTEX_LIGHTNING, VORTEX_PORTAL] {
+            let mut p = rspawn(kind, 200.0, 200.0);
+            p.ai[0] = 90.0; // the ++ makes 91: the full-charge window
+            let mut taken = WiredRng { ints: Vec::new(), floats: 0, fail_gates: false };
+            p.ai_vortex_ritual((300.0, 300.0), &mut taken);
+            assert!(
+                taken.ints.contains(&(10, 21)),
+                "kind {kind}: the if-branch draws the radius"
+            );
+            assert_eq!(taken.floats, 3, "kind {kind}: 2 doubles + scale");
+            let mut q = rspawn(kind, 200.0, 200.0);
+            q.ai[0] = 90.0;
+            let mut skipped = WiredRng { ints: Vec::new(), floats: 0, fail_gates: true };
+            q.ai_vortex_ritual((300.0, 300.0), &mut skipped);
+            assert!(
+                !skipped.ints.contains(&(10, 21)),
+                "kind {kind}: the else-branch skips the radius"
+            );
+            assert_eq!(skipped.floats, 3, "kind {kind}: 2 doubles + scale");
+        }
+    }
+
     /// W4-d13 вЂ” the 813 dissolve census (`:33951-33983` + `:34018-34024`):
     /// TWO Next(3) switch picks (case 2 draws nothing), then the Opacity
     /// drip gate; a passing gate draws the NextVector2Circular pair (the
@@ -66010,15 +66268,26 @@ mod widened_state_tests {
     #[test]
     fn test_dw_1_2_an_unported_kind_spawns_nothing() {
         // The seam Phase 2 rides: a kind without a row returns `None` instead
-        // of an inert slot (the M4-PROJ-1 silent-None trap). The magic kinds
-        // and the follow-up aiStyles have rows now (M4-PROJ-6 Phases 1-2 and
-        // M4-PROJ-6b Phase 1), so the examples move to the OUT list: the
-        // style-75 gun rider 600 and the flame jet 187.
+        // of an inert slot (the M4-PROJ-1 silent-None trap). The Portal Gun
+        // 600 row landed (`Projectile.cs:6531-6542`, F150 c1856), so it spawns
+        // now; the still-rowless example is the style-75 LaserMachinegun rider
+        // 439 (`Projectile.cs:5127-5139`), a cross-file `data.rs` remainder.
         let mut pool = ProjectilePool::new();
         assert!(
-            pool.spawn_with_data(600, 10.0, 10.0, 1.0, 0.0, 15, 3.0)
+            pool.spawn_with_data(439, 10.0, 10.0, 1.0, 0.0, 15, 3.0)
                 .is_none(),
-            "the Last Prism gun rider (style 75) stays rowless"
+            "the LaserMachinegun rider (style 75) stays rowless"
+        );
+        assert!(
+            pool.spawn_with_data(600, 10.0, 10.0, 1.0, 0.0, 15, 3.0)
+                .is_some(),
+            "the Portal Gun 600 row spawns"
+        );
+        let d = proj_data(600).expect("the 600 row");
+        assert_eq!(
+            (d.w, d.h, d.ai_style),
+            (14.0, 14.0, 75),
+            "Projectile.cs:6533-6535"
         );
         // The flame jet 187's row landed (`:2741-2751`), so it spawns now.
         assert!(
@@ -66026,7 +66295,82 @@ mod widened_state_tests {
                 .is_some(),
             "the flame jet row landed"
         );
-        assert_eq!(pool.active_count(), 1);
+        assert_eq!(pool.active_count(), 2);
+    }
+
+    /// F053 c1790 — `Projectile.cs:67829-67868`: the 600 Portal Gun shot's
+    /// tick-1 aim (`shootSpeed * scale` toward the mouse) and its 601 bolt
+    /// spawn (`Normalize(velocity) * 3`, the parent's `ai[1]` forwarded as the
+    /// bolt's `ai[0]`), then the 30-tick kill (`:67864-67867`). The row itself
+    /// is `:6531-6542` (14x14, aiStyle 75, penetrate -1, tileCollide false).
+    #[test]
+    fn f053_the_portal_gun_600_aims_and_spawns_its_601_bolt() {
+        let w = World::new("t".into(), 64, 64);
+        let mut player = crate::player::Player::spawn(&w);
+        player.channel_item = 3384; // the Portal Gun item (`shootSpeed = 24`)
+        let item = crate::registry::item(3384).expect("the Portal Gun item row");
+        assert_eq!(item.shoot_speed, 24.0);
+        let (pcx, pcy) = player.center();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai(PORTAL_GUN, 100.0, 100.0, 0.0, 0.0, 15, 2.0, 0.0, 1.0)
+            .expect("the 600 row");
+        // The direct slot arm: tick 1 aims at the mouse world point due east
+        // of the owner's centre and queues the 601 bolt at the shot's centre.
+        let bolt = pool.slots[slot]
+            .ai_portal_gun(Some((pcx, pcy)), Some((pcx + 100.0, pcy)), Some(&player))
+            .expect("tick 1 spawns the 601 bolt");
+        assert_eq!(pool.slots[slot].ai[0], 1.0, "the :67833 counter");
+        assert!((pool.slots[slot].vel.x - 24.0).abs() < 1e-4, "shootSpeed * scale");
+        assert!(pool.slots[slot].vel.y.abs() < 1e-4, "due east");
+        assert!((bolt.0 - 107.0).abs() < 1e-4 && (bolt.1 - 107.0).abs() < 1e-4, "at the Centre");
+        assert!((bolt.2 - 3.0).abs() < 1e-4 && bolt.3.abs() < 1e-4, "Normalize(velocity) * 3");
+        assert_eq!(bolt.4, 1.0, "the portal colour ai[1] rides the bolt's ai[0]");
+        // No second bolt after tick 1.
+        assert!(
+            pool.slots[slot]
+                .ai_portal_gun(Some((pcx, pcy)), Some((pcx, pcy - 100.0)), Some(&player))
+                .is_none(),
+            "only ai[0] == 1 spawns"
+        );
+        // 28 more ticks reach ai[0] == 30: the `:67864-67867` Kill.
+        for _ in 0..28 {
+            let _ = pool.slots[slot].ai_portal_gun(None, None, None);
+        }
+        assert_eq!(pool.slots[slot].ai[0], 30.0);
+        assert!(!pool.slots[slot].active, "ai[0] >= 30 kills the 600");
+        assert_eq!(pool.slots[slot].time_left, 0);
+
+        // The dispatch path: one pool tick spawns the 601 slot from the 600.
+        let mut w2 = World::new("t".into(), 64, 64);
+        let mut player2 = crate::player::Player::spawn(&w2);
+        player2.channel_item = 3384;
+        let (pcx2, pcy2) = player2.center();
+        let mut pool2 = ProjectilePool::new();
+        let s2 = pool2
+            .spawn_with_data_ai(PORTAL_GUN, 100.0, 100.0, 0.0, 0.0, 15, 2.0, 0.0, 1.0)
+            .expect("the 600 row");
+        let mut inputs = YoyoInputs::default();
+        inputs.aim = Some((pcx2 + 100.0, pcy2));
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        let mut no_npcs: Vec<Npc> = Vec::new();
+        pool2.update(
+            &mut w2,
+            &mut no_npcs,
+            Some((pcx2, pcy2)),
+            None,
+            Some(&mut player2),
+            inputs,
+            FlailInputs::default(),
+            &mut rng,
+            0,
+            true,
+        );
+        let bolt_slot = (0..pool2.slots.len())
+            .find(|&j| j != s2 && pool2.slots[j].active && pool2.slots[j].kind == PORTAL_GUN_BOLT)
+            .expect("the dispatch spawned the 601 bolt");
+        assert_eq!(pool2.slots[bolt_slot].ai[0], 1.0, "parent ai[1] -> bolt ai[0]");
+        assert_eq!(pool2.slots[bolt_slot].owner, 0);
     }
 
     #[test]
@@ -66251,11 +66595,14 @@ mod magic_data_tests {
         // arm + trail_537 landed). The flame jet 187 left the list with
         // W4-d4 (`Projectile.cs:2741-2751`, aiStyle 38); the Meowmere star
         // 502 joined the table too (`:5732-5742`, aiStyle 8).
-        for kind in [
-            439u16, 595, 600, 611, 735, 927,
-        ] {
+        for kind in [439u16, 595, 611, 735, 927] {
             assert!(proj_data(kind).is_none(), "kind {kind} must stay rowless");
         }
+        // F053 c1790 — the 600 Portal Gun row landed (`Projectile.cs:6531-6542`,
+        // F150 c1856); it no longer belongs to the rowless set.
+        assert_eq!(proj_data(600).expect("the 600 row").ai_style, 75, ":6535");
+        assert_eq!(proj_data(600).unwrap().penetrate, -1, ":6537");
+        assert!(!proj_data(600).unwrap().tile_collide, ":6538");
         // F8-1: the 537 laser row is live (aiStyle 84).
         assert_eq!(proj_data(537).unwrap().ai_style, 84);
         // `Projectile.cs:2741-2751` — the flame jet's row rides aiStyle 38;
@@ -73292,8 +73639,13 @@ mod minion_tick_tests {
         let mut w = world();
         let mut p = player(&w);
         p.max_minions = 1;
-        spawn_minion(&mut pool, RETANIMINI, 200.0);
-        spawn_minion(&mut pool, SPAZMAMINI, 300.0);
+        let ret = spawn_minion(&mut pool, RETANIMINI, 200.0);
+        let spaz = spawn_minion(&mut pool, SPAZMAMINI, 300.0);
+        // `:30022-30026` — a live Spazmamini needs its linked Retanimini key
+        // (`localAI[1]`, the Optic Staff's `:49054` link), else the tick kills
+        // it before the budget booking.
+        let key = f32::from_bits(pool.key_of(ret) as u32);
+        pool.slots[spaz].local_ai[1] = key;
         spawn_minion(&mut pool, RETANIMINI, 400.0);
         tick(&mut pool, &mut w, &mut p);
         // No cull in the projectile tick (`Projectile.cs:16742-16749`): every
@@ -77676,6 +78028,23 @@ mod s1_d_4b_8_tests {
         egg2.ai[1] = 1.0;
         egg2.ai_style2(&w, &npcs, None, &mut rng, 0.0, 0);
         assert!(!egg2.active);
+        // F053 c1523 — `:23762` reads the C# `NPC.townNPC` flag, not the
+        // housing set: a Travelling Merchant (368, `townNPC = true`, no
+        // housing entry) is refused exactly like the Guide.
+        let mut merchant =
+            Npc::new(crate::npc::NpcKind::TravellingMerchant, 100.0, 100.0, 1, 0.0);
+        merchant.hp = 100;
+        merchant.max_hp = 100;
+        let npcs_flag = [merchant];
+        let mut egg3 = just(SNOWBALL);
+        egg3.owner = 0;
+        egg3.pos = Vec2::new(104.0, 104.0);
+        egg3.ai[1] = 1.0;
+        egg3.ai_style2(&w, &npcs_flag, None, &mut rng, 0.0, 0);
+        assert!(
+            !egg3.active,
+            "the flag-only town NPC (Travelling Merchant) kills the egg"
+        );
     }
 
     /// `:23240-23244` + `:23632-23649` вЂ” the 304: the spawn latch (alpha 0),
@@ -78345,7 +78714,19 @@ mod s1_d_4b_6_tests {
         // stays shut and the 200 px inner flip does not apply.
         let mut npcs = vec![npc_at(NpcKind::Zombie, cx, cy)];
         for kind in [RETANIMINI, SPAZMAMINI] {
+            // `:30022-30026` — the local Spazmamini needs a live linked
+            // Retanimini (localAI[1] key), else the tick kills it.
+            let linked = if kind == SPAZMAMINI {
+                let ret = spawn_at(&mut pool, RETANIMINI, cx + 900.0, cy + 900.0);
+                Some(ret)
+            } else {
+                None
+            };
             let slot = spawn_at(&mut pool, kind, cx - 20.0, cy + 700.0);
+            if let Some(ret) = linked {
+                let key = f32::from_bits(pool.key_of(ret) as u32);
+                pool.slots[slot].local_ai[1] = key;
+            }
             let start = pool.slots[slot].vel;
             let center = pool.slots[slot].pos + Vec2::new(20.0, 10.0);
             let aim = npc_center(&npcs[0]);
@@ -78375,7 +78756,10 @@ mod s1_d_4b_6_tests {
         p.twins_minion = true;
         let (cx, cy) = p.center();
         let mut npcs = vec![npc_at(NpcKind::Zombie, cx + 300.0, cy)];
+        let ret = spawn_at(&mut pool, RETANIMINI, cx + 900.0, cy + 900.0);
         let slot = spawn_at(&mut pool, SPAZMAMINI, cx - 50.0, cy);
+        let key = f32::from_bits(pool.key_of(ret) as u32);
+        pool.slots[slot].local_ai[1] = key;
         tick(&mut pool, &mut w, &mut p, &mut npcs);
         assert_eq!(pool.slots[slot].ai[0], 2.0, "the charge state engaged");
         assert_eq!(pool.slots[slot].ai[1], 1.0, "the cooldown armed");
@@ -78401,6 +78785,42 @@ mod s1_d_4b_6_tests {
         let cd = pool.slots[slot].ai[1];
         assert!((1.0..=7.0).contains(&cd), "the counter restarts ({cd})");
         assert_eq!(pool.slots[slot].extra_updates, 0, "the speedup drops");
+    }
+
+    /// F053 c1521 — `:30022-30026`: a local Spazmamini (388) without a live
+    /// Retanimini (387) behind its `localAI[1]` key dies before the parameter
+    /// ladder; the linked pair lives and runs.
+    #[test]
+    fn f053_the_orphan_spazmamini_dies_without_its_retanimini_key() {
+        let mut pool = ProjectilePool::new();
+        let mut w = world();
+        let mut p = player(&w);
+        p.twins_minion = true;
+        let (cx, cy) = p.center();
+        let orphan = spawn_at(&mut pool, SPAZMAMINI, cx + 100.0, cy);
+        let mut npcs: Vec<Npc> = Vec::new();
+        tick(&mut pool, &mut w, &mut p, &mut npcs);
+        assert!(
+            !pool.slots[orphan].active,
+            "the orphan 388 is killed (`:30022-30025`)"
+        );
+        assert_eq!(pool.slots[orphan].time_left, 0, "Kill zeroes timeLeft");
+
+        let mut pool = ProjectilePool::new();
+        let mut w = world();
+        let mut p = player(&w);
+        p.twins_minion = true;
+        let (cx, cy) = p.center();
+        let ret = spawn_at(&mut pool, RETANIMINI, cx - 100.0, cy);
+        let spaz = spawn_at(&mut pool, SPAZMAMINI, cx + 100.0, cy);
+        let key = f32::from_bits(pool.key_of(ret) as u32);
+        pool.slots[spaz].local_ai[1] = key;
+        tick(&mut pool, &mut w, &mut p, &mut npcs);
+        assert!(
+            pool.slots[spaz].active,
+            "the linked 388 lives while the 387 is active"
+        );
+        assert!(pool.slots[ret].active, "the 387 lives");
     }
 
     /// `:30093-30109` вЂ” the Retanimini fires the 389 bolt at its target with
@@ -78594,14 +79014,173 @@ mod projectile_ai_tests {
         ticks(&mut pool, &mut w, 20);
         let p = &pool.slots[slot];
         assert!(!p.active, "the dirt row kills the shuriken");
-        // `Projectile.cs:17610` — `velocity = Collision.TileCollision(...)`
-        // zeroes the blocked axis BEFORE the movement chain's default arm
-        // (`:19869-19873`: `position += velocity; Kill();`), so the resolved
-        // vy is 0, not the raw 6 — blocked, never reversed.
+        // `Projectile.cs:17603`/`:17865` — `Collision.TileCollision` over the
+        // 6×6 centred box (`Collision.cs:2401`) returns the gap along a blocked
+        // axis (here 0 at the flush contact), which the movement chain's
+        // default arm (`:19869-19873`: `position += velocity; Kill();`) then
+        // applies: the resolved vy is 0, never reversed, and the box holds the
+        // last free cell (y = 466; the next 6-px step would overlap tile row 30).
         assert_eq!(p.vel.y, 0.0, "the blocked axis is zeroed, never reversed");
-        // The kill step adds the RESOLVED velocity, so the box holds the last
-        // free cell (y = 454; the next 6-px step would overlap tile row 30).
-        assert!((p.pos.y - 454.0).abs() < 1e-4, "y = {}", p.pos.y);
+        assert!((p.pos.y - 466.0).abs() < 1e-4, "y = {}", p.pos.y);
+    }
+
+    /// F053 c1527 — `Projectile.cs:18459-18468`: the 604 Terrarian beam's
+    /// blocked-move arm reverses any axis `Collision.TileCollision` changed
+    /// (`velocity.X = -lastVelocity.X`, `velocity.Y = -lastVelocity.Y`).
+    #[test]
+    fn f053_the_terrarian_beam_reverses_on_a_tile_block() {
+        let mut w = empty(64, 64);
+        for y in 0..64 {
+            let i = w.index(20, y);
+            w.tiles[i].kind = 1;
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data(TERRARIAN_BEAM, 300.0, 100.0, 6.0, 0.0, 20, 0.0)
+            .expect("the 604 row");
+        let w_px = pool.slots[slot].w;
+        pool.slots[slot].pos.x = 20.0 * 16.0 - w_px - 1.0;
+        let last = pool.slots[slot].vel.x * 0.985;
+        pool.slots[slot].ai_yoyo_beam(&w);
+        let vx = pool.slots[slot].vel.x;
+        assert!(vx < 0.0, "the wall reverses the beam: vx = {vx}");
+        assert!(
+            (vx + last).abs() < 1e-4,
+            "velocity.X = -lastVelocity.X (last {last}, got {vx})"
+        );
+        assert!(
+            pool.slots[slot].pos.x < 20.0 * 16.0 - w_px,
+            "the reversed velocity steps back off the wall"
+        );
+    }
+
+    /// F053 c1518 — `Collision.SolidCollision` (`Collision.cs:2713-2746`): the
+    /// AABB-overlap scan over the clamped tile range, skipping actuated tiles
+    /// and shrinking a halfBrick's top by 8.
+    #[test]
+    fn f053_box_solid_matches_collision_solid_collision() {
+        let mut w = empty(64, 64);
+        // A solid tile at (1, 0) sits between the old corner probes: the box
+        // overlapping it must count as solid.
+        let i = w.index(1, 0);
+        w.tiles[i].kind = 1;
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        assert!(
+            box_solid(&w, Vec2::new(8.0, 8.0), 32.0, 32.0),
+            "the C# AABB sees the tile at (1,0)"
+        );
+        // An actuated tile is skipped (`!inActive()`).
+        w.tiles[i].flags |= tr_core::tile::FLAG_INACTIVE;
+        assert!(
+            !box_solid(&w, Vec2::new(8.0, 8.0), 32.0, 32.0),
+            "inActive tiles are skipped"
+        );
+        w.tiles[i].flags &= !tr_core::tile::FLAG_INACTIVE;
+        // A half brick occupies the bottom 8 px only.
+        w.tiles[i].flags |= tr_core::tile::FLAG_HALF_BRICK;
+        assert!(
+            !box_solid(&w, Vec2::new(16.0, 0.0), 8.0, 4.0),
+            "above the half brick"
+        );
+        assert!(
+            box_solid(&w, Vec2::new(16.0, 8.0), 8.0, 4.0),
+            "the half brick's bottom 8 px"
+        );
+    }
+
+    /// F053 c1533 — `Projectile.cs:26736-26806`: the aiStyle-27 dust arms
+    /// (`114` trail gate, `173`, `132`'s two 107 dusts, the pulse dust for
+    /// `114/115` type 27 and `116` type 64 with its `Dust.cs:221-225` tweak)
+    /// spend their `Dust.NewDust` internal `Main.rand` draws.
+    #[test]
+    fn f053_the_trident_dust_arms_spend_their_new_dust_internals() {
+        struct RecRng {
+            ranges: Vec<(i32, i32)>,
+            floats: usize,
+        }
+        impl tr_core::loot::DropRng for RecRng {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                self.ranges.push((min, max));
+                0
+            }
+            fn next_float(&mut self) -> f32 {
+                self.floats += 1;
+                0.0
+            }
+        }
+        const INTERNALS_8: [(i32, i32); 6] = [
+            (0, 4),
+            (0, 4),
+            (-20, 21),
+            (-20, 21),
+            (0, 3),
+            (-20, 21),
+        ];
+        let w = empty(64, 64);
+
+        // 114 trail gate: gate Next(2) + condition NextFloat + scale NextFloat
+        // + the six type-27 internals + the NextVector2Circular pair.
+        let mut pool = ProjectilePool::new();
+        let s = pool
+            .spawn_with_data(UNHOLY_TRIDENT, 100.0, 100.0, 2.0, 0.0, 10, 0.0)
+            .expect("the 114 row");
+        pool.slots[s].local_ai[0] = 2.0;
+        let mut r = RecRng { ranges: Vec::new(), floats: 0 };
+        pool.slots[s].ai_unholy_trident(&w, &mut r);
+        let mut want = vec![(0, 2)];
+        want.extend_from_slice(&INTERNALS_8);
+        assert_eq!(r.ranges, want, "the 114 trail gate's type-27 internals");
+        assert_eq!(r.floats, 4, "condition + scale + the circular pair");
+
+        // 173 Enchanted Beam past localAI[1] > 7: Next(3) + 6 internals.
+        let mut pool = ProjectilePool::new();
+        let s = pool
+            .spawn_with_data(ENCHANTED_BEAM, 100.0, 100.0, 0.0, 0.0, 10, 0.0)
+            .expect("the 173 row");
+        pool.slots[s].local_ai[1] = 8.0;
+        let mut r = RecRng { ranges: Vec::new(), floats: 0 };
+        pool.slots[s].ai_unholy_trident(&w, &mut r);
+        let mut want = vec![(0, 3)];
+        want.extend_from_slice(&INTERNALS_8);
+        assert_eq!(r.ranges, want, "the 173 arm's type-15/57/58 internals");
+
+        // 132 Terra Beam past localAI[1] > 7: TWO type-107 NewDusts.
+        let mut pool = ProjectilePool::new();
+        let s = pool
+            .spawn_with_data(TERRA_BEAM, 100.0, 100.0, 0.0, 0.0, 10, 0.0)
+            .expect("the 132 row");
+        pool.slots[s].local_ai[1] = 8.0;
+        let mut r = RecRng { ranges: Vec::new(), floats: 0 };
+        pool.slots[s].ai_unholy_trident(&w, &mut r);
+        let mut want = INTERNALS_8.to_vec();
+        want.extend_from_slice(&INTERNALS_8);
+        assert_eq!(r.ranges, want, "the 132 arm's two type-107 internals");
+
+        // Pulse dust (`localAI[1] >= 15`): 115 draws the type-27 internals;
+        // 116 draws the type-64 internals + the Next(-10, 6) type tweak.
+        let mut pool = ProjectilePool::new();
+        let s = pool
+            .spawn_with_data(UNHOLY_TRIDENT_HOSTILE, 100.0, 100.0, 0.0, 0.0, 10, 0.0)
+            .expect("the 115 row");
+        pool.slots[s].local_ai[1] = 15.0;
+        let mut r = RecRng { ranges: Vec::new(), floats: 0 };
+        pool.slots[s].ai_unholy_trident(&w, &mut r);
+        assert_eq!(r.ranges, INTERNALS_8.to_vec(), "the 115 pulse dust's type-27 internals");
+
+        let mut pool = ProjectilePool::new();
+        let s = pool
+            .spawn_with_data(SWORD_BEAM, 100.0, 100.0, 0.0, 0.0, 10, 0.0)
+            .expect("the 116 row");
+        pool.slots[s].local_ai[1] = 15.0;
+        let mut r = RecRng { ranges: Vec::new(), floats: 0 };
+        pool.slots[s].ai_unholy_trident(&w, &mut r);
+        let mut want = INTERNALS_8.to_vec();
+        want.push((-10, 6));
+        assert_eq!(
+            r.ranges, want,
+            "the 116 pulse dust's type-64 internals + type tweak"
+        );
     }
 
     // --- aiStyle 4: the Vilethorn chain (`Projectile.cs:23694-23828`).
