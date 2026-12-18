@@ -346,8 +346,16 @@ pub struct SpriteRenderer {
     /// The linear-clamp sampler (`CaptureCamera._downscaleSampleState`,
     /// `CaptureCamera.cs:107`) — the capture downscale's composite only.
     pub(crate) linear_sampler: wgpu::Sampler,
-    bind_world: wgpu::BindGroup,
-    bind_ui: wgpu::BindGroup,
+    /// World-range bind groups indexed by [`AtlasSampler::index`]: the C#
+    /// `Main.DefaultSamplerState` (`Main.cs:2984-2994`) is `LinearClamp` under
+    /// `drawToScreen` and `PointClamp` otherwise. Index 0 is the frozen default
+    /// (`!drawToScreen`); the `back` and `world` ranges draw through it.
+    bind_world: [wgpu::BindGroup; ATLAS_SAMPLER_COUNT],
+    /// UI-globals bind groups indexed by [`AtlasSampler::index`]: index 0
+    /// serves `map_back` (the C# `DrawMap` batches pin `SamplerState.PointClamp`,
+    /// `Main.cs:56841`, `:56997`), while the world-effect `fx` range draws
+    /// through the active [`default_sampler`] index.
+    bind_ui: [wgpu::BindGroup; ATLAS_SAMPLER_COUNT],
     /// The BC2 font-array view the retail `Fonts/*.xnb` pages upload into
     /// (`upload_font_atlas`); shared by every sprite bind group.
     pub(crate) font_view: wgpu::TextureView,
@@ -380,6 +388,12 @@ pub struct SpriteRenderer {
     /// The minimap `map`/`map_back` ranges ride `ui_scale` too (its frame is
     /// UI); the fullscreen map does not.
     map_uses_ui_scale: bool,
+    /// `Main.drawToScreen` (`Main.cs:63436-63443` = `Lighting.UpdateEveryFrame`):
+    /// selects [`default_sampler`] for the `world`/`fx` ranges — `LinearClamp`
+    /// when true, the frozen `PointClamp` when false (the default). Set via
+    /// [`Self::set_draw_to_screen`]; the frame loop must wire it (F148 c3444
+    /// cross-file follow-up).
+    draw_to_screen: bool,
     /// The dye pass-parameter table (`set_dye_params`); bound in every sprite
     /// bind group, read by `sprite.wgsl`'s dye dispatch.
     pub(crate) dye_table: wgpu::Buffer,
@@ -451,6 +465,67 @@ pub struct SpriteRenderer {
 
 const RING: usize = 3;
 
+/// XNA `SamplerState` variants the atlas batches can request — the C#
+/// exceptions to the `PointClamp` default. Discriminants index the
+/// per-sampler bind-group families (`[T; ATLAS_SAMPLER_COUNT]`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum AtlasSampler {
+    /// `SamplerState.PointClamp` — `Main.DefaultSamplerState` when
+    /// `!drawToScreen` (`Main.cs:2988-2990`); the frozen default path.
+    PointClamp = 0,
+    /// `SamplerState.LinearClamp` — `Main.DefaultSamplerState` when
+    /// `drawToScreen` (`Main.cs:2988-2992`) and the `drawToScreen` arm of
+    /// `LegacyPlayerRenderer.MountedSamplerState` (`LegacyPlayerRenderer.cs:26-30`).
+    LinearClamp = 1,
+    /// `SamplerState.AnisotropicClamp` — the `!drawToScreen` arm of
+    /// `LegacyPlayerRenderer.MountedSamplerState` (`LegacyPlayerRenderer.cs:26-28`).
+    AnisotropicClamp = 2,
+}
+
+/// The number of [`AtlasSampler`] variants (the bind-group array length).
+pub const ATLAS_SAMPLER_COUNT: usize = 3;
+
+impl AtlasSampler {
+    /// Array index into the per-sampler bind-group families.
+    #[inline]
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// `Main.DefaultSamplerState` (`Main.cs:2984-2994`): `LinearClamp` when
+/// `drawToScreen`, else `PointClamp`.
+pub fn default_sampler(draw_to_screen: bool) -> AtlasSampler {
+    if draw_to_screen {
+        AtlasSampler::LinearClamp
+    } else {
+        AtlasSampler::PointClamp
+    }
+}
+
+/// `LegacyPlayerRenderer.MountedSamplerState` (`LegacyPlayerRenderer.cs:22-32`):
+/// `LinearClamp` when `drawToScreen`, else `AnisotropicClamp`.
+pub fn mounted_sampler(draw_to_screen: bool) -> AtlasSampler {
+    if draw_to_screen {
+        AtlasSampler::LinearClamp
+    } else {
+        AtlasSampler::AnisotropicClamp
+    }
+}
+
+/// `LegacyPlayerRenderer.DrawPlayerFull`'s per-player sampler
+/// (`LegacyPlayerRenderer.cs:264-269`): a mounted player with a non-zero
+/// `fullRotation` uses [`mounted_sampler`], every other draw the camera
+/// sampler (`Camera.cs:44` → [`default_sampler`]).
+pub fn player_sampler(draw_to_screen: bool, mounted_rotating: bool) -> AtlasSampler {
+    if mounted_rotating {
+        mounted_sampler(draw_to_screen)
+    } else {
+        default_sampler(draw_to_screen)
+    }
+}
+
 /// The atlas sampler: XNA `SamplerState.PointClamp` — nearest min/mag/mip,
 /// clamp on both axes. This is the C# *default* path, the frame rendered
 /// through the capture targets (`!drawToScreen`): `Camera.Sampler` is
@@ -466,39 +541,51 @@ const RING: usize = 3;
 /// investigated it; the actual culprit was the invented draw interpolation).
 /// Pure fn so the state is test-pinned without a GPU (`tests` below).
 ///
-/// Not ported (audit F3 / B-pass AMBIGUOUS 3), the two C# exceptions:
+/// F148 c3444: the two C# sampler exceptions now have their own sampler +
+/// bind-group families in the same three-variant layout
+/// ([`atlas_sampler_descriptor_for`]):
 /// * `drawToScreen`: `Main.DefaultSamplerState` returns `LinearClamp`
-///   (`Main.cs:2988-2992`).
+///   (`Main.cs:2988-2992`). [`SpriteRenderer::set_draw_to_screen`] switches
+///   the `world`/`fx` bind groups to that family.
 /// * a mounted player with `fullRotation != 0`: `MountedSamplerState`
 ///   returns `AnisotropicClamp` when `!drawToScreen` (`LinearClamp`
 ///   otherwise, `LegacyPlayerRenderer.cs:22-32`), selected at
-///   `LegacyPlayerRenderer.cs:265-268`. Unlike the `drawToScreen` case this
-///   fires in the normal `!drawToScreen` path too, so the port samples a
-///   rotating mount's player batch nearest instead of anisotropic — a
-///   deliberate one-atlas-sampler simplification of the port.
-/// The port bakes this one sampler into every atlas bind group at
-/// construction, so selecting the filter per presentation mode or per draw
-/// needs a second sampler + bind-group family and a per-range split of the
-/// player instances (a structural change with no GPU test available here).
+///   `LegacyPlayerRenderer.cs:265-268`. The bind group family is built, but
+///   the per-player range split inside the fused `world` range still needs
+///   the `tr-app` player batch to tag its pushes (cross-file follow-up), so
+///   live frames keep sampling the mounted player with the active default.
 /// Every other draw uses `PointClamp` and is unaffected.
 pub(crate) fn atlas_sampler_descriptor() -> wgpu::SamplerDescriptor<'static> {
-    wgpu::SamplerDescriptor {
-        label: Some("atlas-sampler"),
-        mag_filter: wgpu::FilterMode::Nearest,
-        min_filter: wgpu::FilterMode::Nearest,
-        mipmap_filter: wgpu::MipmapFilterMode::Nearest,
-        address_mode_u: wgpu::AddressMode::ClampToEdge,
-        address_mode_v: wgpu::AddressMode::ClampToEdge,
-        ..Default::default()
+    atlas_sampler_descriptor_for(AtlasSampler::PointClamp)
+}
+
+/// Descriptor for one [`AtlasSampler`] variant.
+pub(crate) fn atlas_sampler_descriptor_for(
+    sampler: AtlasSampler,
+) -> wgpu::SamplerDescriptor<'static> {
+    match sampler {
+        AtlasSampler::PointClamp => wgpu::SamplerDescriptor {
+            label: Some("atlas-sampler"),
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
+        },
+        AtlasSampler::LinearClamp => linear_clamp_sampler_descriptor(),
+        AtlasSampler::AnisotropicClamp => anisotropic_clamp_sampler_descriptor(),
     }
 }
 
-/// The linear-clamp sampler for the capture downscale: XNA
-/// `SamplerState.AnisotropicClamp` (`CaptureCamera.cs:107`,
-/// `_downscaleSampleState`) — the one non-atlas sprite draw
-/// (`CaptureCamera.cs:198-199`). wgpu has no anisotropy without the
-/// adapter feature, so linear min/mag + clamp is the closest state
-/// (the `post.rs` `AnisotropicClamp` stand-in, `ScreenShaderData.cs:179-181`).
+/// The linear-clamp sampler: XNA `SamplerState.LinearClamp` (the
+/// `drawToScreen` arm of `Main.DefaultSamplerState`, `Main.cs:2988-2992`,
+/// and of `MountedSamplerState`, `LegacyPlayerRenderer.cs:26-30`) and the
+/// capture downscale: XNA `SamplerState.AnisotropicClamp`
+/// (`CaptureCamera.cs:107`, `_downscaleSampleState`, `:198-199`) — the one
+/// non-atlas sprite draw. It stays a linear min/mag + clamp stand-in for the
+/// capture downscale (a real anisotropic sampler is
+/// [`anisotropic_clamp_sampler_descriptor`]).
 pub(crate) fn linear_clamp_sampler_descriptor() -> wgpu::SamplerDescriptor<'static> {
     wgpu::SamplerDescriptor {
         label: Some("linear-clamp-sampler"),
@@ -507,6 +594,26 @@ pub(crate) fn linear_clamp_sampler_descriptor() -> wgpu::SamplerDescriptor<'stat
         mipmap_filter: wgpu::MipmapFilterMode::Nearest,
         address_mode_u: wgpu::AddressMode::ClampToEdge,
         address_mode_v: wgpu::AddressMode::ClampToEdge,
+        ..Default::default()
+    }
+}
+
+/// XNA `SamplerState.AnisotropicClamp` (`MountedSamplerState`,
+/// `LegacyPlayerRenderer.cs:22-32`): anisotropic min/mag/mip with clamp
+/// addressing. wgpu 30 exposes `SamplerDescriptor::anisotropy_clamp` on every
+/// backend (`wgpu_types::Features::ANISOTROPIC_FILTERING`: "All backends and
+/// all devices support anisotropic filtering"); `anisotropy_clamp > 1`
+/// requires linear min/mag/mip filters, matching XNA's
+/// `TextureFilter.Anisotropic`. `MaxAnisotropy` is XNA's default 4.
+pub(crate) fn anisotropic_clamp_sampler_descriptor() -> wgpu::SamplerDescriptor<'static> {
+    wgpu::SamplerDescriptor {
+        label: Some("anisotropic-clamp-sampler"),
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        anisotropy_clamp: 4,
         ..Default::default()
     }
 }
@@ -625,6 +732,8 @@ impl SpriteRenderer {
 
         let sampler = device.create_sampler(&atlas_sampler_descriptor());
         let linear_sampler = device.create_sampler(&linear_clamp_sampler_descriptor());
+        let anisotropic_sampler =
+            device.create_sampler(&anisotropic_clamp_sampler_descriptor());
 
         let globals_world = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals-world"),
@@ -717,28 +826,79 @@ impl SpriteRenderer {
             ],
         });
 
-        let bind_world = Self::mk_bind_atlas(
-            device,
-            &layout,
-            &sampler,
-            &globals_world,
-            &page0_view,
-            &dye_table,
-            &font_view,
-            &view,
-            "bg-world",
-        );
-        let bind_ui = Self::mk_bind_atlas(
-            device,
-            &layout,
-            &sampler,
-            &globals_ui,
-            &page0_view,
-            &dye_table,
-            &font_view,
-            &view,
-            "bg-ui",
-        );
+        // F148 c3444: one bind group per [`AtlasSampler`] variant so the
+        // `world`/`fx` ranges can select the C# `Main.DefaultSamplerState`
+        // (and, once wired cross-file, the mounted-player `MountedSamplerState`).
+        let bind_world = [
+            Self::mk_bind_atlas(
+                device,
+                &layout,
+                &sampler,
+                &globals_world,
+                &page0_view,
+                &dye_table,
+                &font_view,
+                &view,
+                "bg-world",
+            ),
+            Self::mk_bind_atlas(
+                device,
+                &layout,
+                &linear_sampler,
+                &globals_world,
+                &page0_view,
+                &dye_table,
+                &font_view,
+                &view,
+                "bg-world-linear",
+            ),
+            Self::mk_bind_atlas(
+                device,
+                &layout,
+                &anisotropic_sampler,
+                &globals_world,
+                &page0_view,
+                &dye_table,
+                &font_view,
+                &view,
+                "bg-world-anisotropic",
+            ),
+        ];
+        let bind_ui = [
+            Self::mk_bind_atlas(
+                device,
+                &layout,
+                &sampler,
+                &globals_ui,
+                &page0_view,
+                &dye_table,
+                &font_view,
+                &view,
+                "bg-ui",
+            ),
+            Self::mk_bind_atlas(
+                device,
+                &layout,
+                &linear_sampler,
+                &globals_ui,
+                &page0_view,
+                &dye_table,
+                &font_view,
+                &view,
+                "bg-ui-linear",
+            ),
+            Self::mk_bind_atlas(
+                device,
+                &layout,
+                &anisotropic_sampler,
+                &globals_ui,
+                &page0_view,
+                &dye_table,
+                &font_view,
+                &view,
+                "bg-ui-anisotropic",
+            ),
+        ];
         let bind_ui_scaled = Self::mk_bind_atlas(
             device,
             &layout,
@@ -911,6 +1071,7 @@ impl SpriteRenderer {
             ui_scale: 1.0,
             clip_scale: 1.0,
             map_uses_ui_scale: false,
+            draw_to_screen: false,
             dye_table,
             screen_override: None,
             instances,
@@ -2045,6 +2206,18 @@ impl SpriteRenderer {
         self.map_uses_ui_scale = scaled;
     }
 
+    /// F148 c3444: `Main.drawToScreen` (`Main.cs:63436-63443` =
+    /// `Lighting.UpdateEveryFrame`; `!Main.RenderTargetsRequired`,
+    /// `Main.cs:2784-2794`). `Main.DefaultSamplerState` selects
+    /// [`AtlasSampler::LinearClamp`] when it is true and the frozen
+    /// [`AtlasSampler::PointClamp`] when false (`Main.cs:2984-2994`); the
+    /// `world`/`fx` ranges follow it here. Defaults to `false` (`!drawToScreen`,
+    /// the target path). The app frame loop must call this with its
+    /// `draw_to_screen` flag — cross-file follow-up (F148 c3444).
+    pub fn set_draw_to_screen(&mut self, draw_to_screen: bool) {
+        self.draw_to_screen = draw_to_screen;
+    }
+
     /// G6: clear only the UI range and keep the previous frame's world instances. The
     /// caller must have proven that camera, zoom, screen size, sky tint and world
     /// contents are unchanged (see `WorldFrameKey` in the app), otherwise the kept
@@ -2080,26 +2253,10 @@ impl SpriteRenderer {
             return;
         }
         let s = self.ui_scale * self.clip_scale;
-        let scaled = if (s - 1.0).abs() > 1e-6 {
-            [rect[0] * s, rect[1] * s, rect[2] * s, rect[3] * s]
-        } else {
-            rect
-        };
-        // `GetClippingRectangle` truncates every transformed coordinate to
-        // `(int)` before building the `Rectangle` (`UIElement.cs:256-260`):
-        // the origin is `(int)vector` and the size is
-        // `(int)(position - vector)` = `trunc(far) - trunc(origin)`. Testing
-        // the untruncated floats instead would keep/drop a differing 1 px
-        // edge row/column at fractional `UIScale` (1.2 / 1.5 / 2).
-        //
-        // The `screenWidth/Height * UIScale` clamp (`:261-264`) is not
-        // reproduced: the fragment test already discards off-screen pixels
-        // and callers pass in-frame logical rects, so it is inert here.
-        let x = scaled[0] as i32 as f32;
-        let y = scaled[1] as i32 as f32;
-        let right = (scaled[0] + scaled[2]) as i32 as f32;
-        let bottom = (scaled[1] + scaled[3]) as i32 as f32;
-        self.clip.push([x, y, right - x, bottom - y]);
+        // The `screenWidth/Height * UIScale` clamp (`UIElement.cs:261-264`)
+        // is not reproduced: the fragment test already discards off-screen
+        // pixels and callers pass in-frame logical rects, so it is inert here.
+        self.clip.push(scaled_clip_rect(rect, s));
     }
 
     /// `UIElement.Draw`'s restore (`:231-237`): back to the enclosing scissor.
@@ -2315,7 +2472,23 @@ impl SpriteRenderer {
             + self.map_back.len()
             + self.map.len()
             + self.ui.len();
-        if total == 0 && clear.is_none() {
+        // F148 c3448: the buffer layout stays the full six-range sum (the
+        // upload offsets below include parked ranges), but `TileBatch.End`
+        // flushes only the sprites queued in the pass (`TileBatch.cs:538-555`),
+        // so a split half reports only the ranges it actually uploads/draws.
+        let drawn = drawn_instance_count(
+            [
+                self.back.len(),
+                self.world.len(),
+                self.fx.len(),
+                self.map_back.len(),
+                self.map.len(),
+                self.ui.len(),
+            ],
+            world_half,
+            ui_half,
+        );
+        if drawn == 0 && clear.is_none() {
             // Nothing to draw and no clear requested (the half renders): no
             // pass is needed. With `clear == Some` the pass below still runs
             // (empty) so the target is cleared — `Main.cs:61984` clears
@@ -2415,7 +2588,12 @@ impl SpriteRenderer {
             uploaded += std::mem::size_of_val(self.ui.as_slice()) as u64;
         }
         stats.uploaded_bytes = uploaded;
-        stats.instances = total as u32;
+        stats.instances = drawn as u32;
+
+        // F148 c3444: the world/fx sampler is `Main.DefaultSamplerState`
+        // (`Main.cs:2984-2994`): `LinearClamp` under `drawToScreen`, else
+        // `PointClamp` (the frozen default).
+        let sampler_index = default_sampler(self.draw_to_screen).index();
 
         let mut encoder = gpu
             .device
@@ -2447,19 +2625,19 @@ impl SpriteRenderer {
             pass.set_pipeline(&self.pipelines[0]);
             pass.set_vertex_buffer(0, buffer.slice(..));
             if world_half && !self.back.is_empty() {
-                pass.set_bind_group(0, &self.bind_world, &[]);
+                pass.set_bind_group(0, &self.bind_world[sampler_index], &[]);
                 stats.draw_calls += draw_blend_runs(&mut pass, &self.pipelines, &self.back, 0);
             }
             if world_half && !self.world.is_empty() {
                 let start = self.back.len() as u32;
-                pass.set_bind_group(0, &self.bind_world, &[]);
+                pass.set_bind_group(0, &self.bind_world[sampler_index], &[]);
                 stats.draw_calls += draw_blend_runs(&mut pass, &self.pipelines, &self.world, start);
             }
             // The world-effect range: the UI camera transform, the world draw
             // order — under the map batches and the interface.
             if world_half && !self.fx.is_empty() {
                 let start = (self.back.len() + self.world.len()) as u32;
-                pass.set_bind_group(0, &self.bind_ui, &[]);
+                pass.set_bind_group(0, &self.bind_ui[sampler_index], &[]);
                 stats.draw_calls += draw_blend_runs(&mut pass, &self.pipelines, &self.fx, start);
             }
             if ui_half && !self.map_back.is_empty() {
@@ -2467,7 +2645,9 @@ impl SpriteRenderer {
                 let bind = if self.map_uses_ui_scale {
                     &self.bind_ui_scaled
                 } else {
-                    &self.bind_ui
+                    // `DrawMap`'s batches pin `SamplerState.PointClamp`
+                    // (`Main.cs:56841`, `:56997`).
+                    &self.bind_ui[AtlasSampler::PointClamp.index()]
                 };
                 pass.set_bind_group(0, bind, &[]);
                 stats.draw_calls +=
@@ -2502,6 +2682,49 @@ impl SpriteRenderer {
         gpu.queue.submit(Some(encoder.finish()));
         stats
     }
+}
+
+/// `UIElement.GetClippingRectangle`'s scaled rect (`UIElement.cs:256-262`):
+/// `vector = (X, Y)` and `position = (X + W, Y + H)` are both transformed by
+/// `Main.UIScaleMatrix` (`Matrix.CreateScale(s, s, 1)`, `Main.cs:2770`), then
+/// the origin is `(int)vector` and the size is `(int)(position - vector)` —
+/// ONE truncation of the scaled width/height difference, not
+/// `trunc(far) - trunc(origin)` (which drifts by 1 px at fractional scales:
+/// X=10.5, W=9.5, s=1.5 gives `(int)(30.0 - 15.75) = 14`, not 15). Pure so
+/// the truncation is unit-testable without a GPU. `scale == 1` keeps the
+/// exact logical corners (`(int)((X + W) - X)`), matching C#'s identity
+/// matrix.
+fn scaled_clip_rect(rect: ClipRect, scale: f32) -> ClipRect {
+    let (origin_x, origin_y, far_x, far_y) = if (scale - 1.0).abs() > 1e-6 {
+        (
+            rect[0] * scale,
+            rect[1] * scale,
+            (rect[0] + rect[2]) * scale,
+            (rect[1] + rect[3]) * scale,
+        )
+    } else {
+        (rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3])
+    };
+    [
+        origin_x as i32 as f32,
+        origin_y as i32 as f32,
+        (far_x - origin_x) as i32 as f32,
+        (far_y - origin_y) as i32 as f32,
+    ]
+}
+
+/// The number of instances one `draw_ranges` call actually uploads and
+/// draws: the full six-range sum in the fused path (`world_half && ui_half`),
+/// and only its half's ranges in the split post path (`world_half` = back +
+/// world + fx; `ui_half` = map_back + map + ui). `TileBatch.End` flushes only
+/// its queued sprites (`TileBatch.cs:538-555`), so a half render must not
+/// report parked ranges in [`RenderStats::instances`]. Pure so the accounting
+/// is unit-testable without a GPU.
+fn drawn_instance_count(counts: [usize; 6], world_half: bool, ui_half: bool) -> usize {
+    let [back, world, fx, map_back, map, ui] = counts;
+    let world_count = if world_half { back + world + fx } else { 0 };
+    let ui_count = if ui_half { map_back + map + ui } else { 0 };
+    world_count + ui_count
 }
 
 /// Decode a virtual (grid) uv rect into `(layer, local uv0, local uv1)` for a
@@ -2677,11 +2900,12 @@ mod tests {
     /// The two C# exceptions are `LinearClamp` under `drawToScreen`
     /// (`Main.cs:2988-2992`) and `AnisotropicClamp` for a mounted player
     /// with `fullRotation != 0` (`LegacyPlayerRenderer.MountedSamplerState`,
-    /// `LegacyPlayerRenderer.cs:22-32,265-268`); the port keeps one atlas
-    /// sampler, so those sample nearest (known deviation, see
-    /// `atlas_sampler_descriptor`). Nearest filtering + whole-pixel
-    /// screen positions = pixel-perfect entities; a linear min/mag here would
-    /// smear every sprite at fractional positions.
+    /// `LegacyPlayerRenderer.cs:22-32,265-268`); F148 c3444 added the
+    /// three-sampler family (`atlas_sampler_descriptor_for`,
+    /// `f148_csharp_sampler_selection_and_descriptors`) while keeping this
+    /// default pinned. Nearest filtering + whole-pixel screen positions =
+    /// pixel-perfect entities; a linear min/mag here would smear every
+    /// sprite at fractional positions.
     #[test]
     fn atlas_sampler_is_point_clamp() {
         let d = atlas_sampler_descriptor();
@@ -3441,5 +3665,106 @@ mod tests {
         tb.end_batch();
         tb.set_layer(0, 0);
         assert_eq!(tb.next_key(0), 1u64 << 48);
+    }
+
+    // ---- F148 c3444: C# sampler exceptions (drawToScreen / mounted) ----
+
+    /// F148 c3444 — the C# sampler state machine: `Main.DefaultSamplerState`
+    /// (`Main.cs:2984-2994`) is `LinearClamp` under `drawToScreen` and
+    /// `PointClamp` otherwise; `LegacyPlayerRenderer.MountedSamplerState`
+    /// (`LegacyPlayerRenderer.cs:22-32`) is `AnisotropicClamp` when
+    /// `!drawToScreen` and `LinearClamp` under `drawToScreen`;
+    /// `DrawPlayerFull` (`LegacyPlayerRenderer.cs:264-269`) selects the
+    /// mounted state only for a mounted player with `fullRotation != 0`.
+    /// The three descriptor variants carry the matching filter state.
+    #[test]
+    fn f148_csharp_sampler_selection_and_descriptors() {
+        use AtlasSampler::*;
+        assert_eq!(default_sampler(false), PointClamp);
+        assert_eq!(default_sampler(true), LinearClamp);
+        assert_eq!(mounted_sampler(false), AnisotropicClamp);
+        assert_eq!(mounted_sampler(true), LinearClamp);
+        assert_eq!(player_sampler(false, false), PointClamp);
+        assert_eq!(player_sampler(true, false), LinearClamp);
+        assert_eq!(player_sampler(false, true), AnisotropicClamp);
+        assert_eq!(player_sampler(true, true), LinearClamp);
+        assert_eq!(PointClamp.index(), 0);
+        assert_eq!(LinearClamp.index(), 1);
+        assert_eq!(AnisotropicClamp.index(), 2);
+        assert_eq!(ATLAS_SAMPLER_COUNT, 3);
+
+        let lin = atlas_sampler_descriptor_for(LinearClamp);
+        assert_eq!(lin.mag_filter, wgpu::FilterMode::Linear);
+        assert_eq!(lin.min_filter, wgpu::FilterMode::Linear);
+        assert_eq!(lin.address_mode_u, wgpu::AddressMode::ClampToEdge);
+        assert_eq!(lin.address_mode_v, wgpu::AddressMode::ClampToEdge);
+        assert_eq!(lin.anisotropy_clamp, 1, "LinearClamp is not anisotropic");
+
+        let aniso = atlas_sampler_descriptor_for(AnisotropicClamp);
+        assert_eq!(aniso.mag_filter, wgpu::FilterMode::Linear);
+        assert_eq!(aniso.min_filter, wgpu::FilterMode::Linear);
+        assert_eq!(
+            aniso.mipmap_filter,
+            wgpu::MipmapFilterMode::Linear,
+            "wgpu requires linear mip for anisotropy > 1"
+        );
+        assert_eq!(aniso.address_mode_u, wgpu::AddressMode::ClampToEdge);
+        assert_eq!(aniso.address_mode_v, wgpu::AddressMode::ClampToEdge);
+        assert_eq!(aniso.anisotropy_clamp, 4, "XNA MaxAnisotropy default");
+
+        let pt = atlas_sampler_descriptor_for(PointClamp);
+        assert_eq!(pt.mag_filter, wgpu::FilterMode::Nearest);
+        assert_eq!(pt.min_filter, wgpu::FilterMode::Nearest);
+        assert_eq!(pt.anisotropy_clamp, 1);
+    }
+
+    // ---- F148 c3447: GetClippingRectangle truncates the difference ----
+
+    /// F148 c3447 — `UIElement.GetClippingRectangle` builds the rectangle as
+    /// `new Rectangle((int)vector.X, (int)vector.Y, (int)(position.X -
+    /// vector.X), (int)(position.Y - vector.Y))` (`UIElement.cs:256-262`):
+    /// the width/height are one truncation of the scaled difference, not
+    /// `trunc(far) - trunc(origin)`. The audit example X=10.5, W=9.5, s=1.5:
+    /// C# left = 15, width = `(int)(30.0 - 15.75)` = 14 (right = 29); the
+    /// old two-truncation form gave right = 30, width = 15.
+    #[test]
+    fn f148_scale_rect_truncates_the_float_difference() {
+        let r = scaled_clip_rect([10.5, 10.5, 9.5, 9.5], 1.5);
+        assert_eq!(r, [15.0, 15.0, 14.0, 14.0]);
+        // The old two-truncation form's 1-px drift:
+        let scaled = [10.5f32 * 1.5, 10.5 * 1.5, 9.5 * 1.5, 9.5 * 1.5];
+        let old_w = ((scaled[0] + scaled[2]) as i32 as f32) - (scaled[0] as i32 as f32);
+        assert_eq!(old_w, 15.0, "two truncations drift on the far edge");
+        // Identity scale is the logical rect.
+        assert_eq!(
+            scaled_clip_rect([10.0, 20.0, 30.0, 40.0], 1.0),
+            [10.0, 20.0, 30.0, 40.0]
+        );
+        // Fractional origin at scale 1 still truncates origin and difference.
+        assert_eq!(
+            scaled_clip_rect([10.5, 0.5, 9.5, 5.25], 1.0),
+            [10.0, 0.0, 9.0, 5.0]
+        );
+        // UI scale 2 stays exact (difference truncated once).
+        assert_eq!(
+            scaled_clip_rect([10.25, 3.0, 9.5, 5.0], 2.0),
+            [20.0, 6.0, 19.0, 10.0]
+        );
+    }
+
+    // ---- F148 c3448: RenderStats counts only the drawn half ----
+
+    /// F148 c3448 — `TileBatch.End` flushes only the queued sprites
+    /// (`TileBatch.cs:538-555`); a split post half uploads and draws only its
+    /// ranges, so `stats.instances` must not include the parked half.
+    #[test]
+    fn f148_instances_count_only_the_drawn_half() {
+        let counts = [3, 5, 2, 4, 6, 7]; // back, world, fx, map_back, map, ui
+        assert_eq!(drawn_instance_count(counts, true, true), 27);
+        // render_world_fx / render_back / render_fx_only / render_world_only:
+        assert_eq!(drawn_instance_count(counts, true, false), 10);
+        // render_map_ui:
+        assert_eq!(drawn_instance_count(counts, false, true), 17);
+        assert_eq!(drawn_instance_count(counts, false, false), 0);
     }
 }
