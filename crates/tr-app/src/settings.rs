@@ -514,9 +514,15 @@ impl Default for Settings {
             world_rollbacks_to_keep: 2,
             // The display statics: `Main.startFullscreen` is a plain bool
             // (default false, `Main.cs:2149`), `screenMaximized`/`screenBorderless`
-            // are true (`Main.cs:67004-67005`); the pending resolution is the
-            // live backbuffer at `LoadSettings` time — the port's boot window is
-            // 1600x900 (`app/loop.rs`).
+            // are true (`Main.cs:67004-67005`). C# seeds the pending resolution
+            // from the live `graphics.PreferredBackBufferWidth/Height`
+            // (`Main.cs:4572-4575`) and, on the default borderless boot,
+            // `SetDisplayModeAsBorderless` replaces it with the monitor bounds
+            // (`Main.cs:53722-53724`). The port has no live backbuffer before
+            // the window exists, so 1600x900 is only its boot-window
+            // placeholder (`app/loop.rs`); c2279 (PARTIAL): the borderless boot
+            // must still write the monitor bounds into this pair from
+            // `app/loop.rs` / `ui/ingame_options.rs`.
             fullscreen: false,
             window_maximized: true,
             window_borderless: true,
@@ -641,7 +647,11 @@ impl Settings {
     ///
     /// `Settings` cannot see the boot display, so the caller runs this once
     /// before it applies the loaded [`ui_scale`](Self::ui_scale) — the boot
-    /// call sits in `main.rs` after `Settings::load()`.
+    /// call sits in `main.rs` after `Settings::load()`. `main.rs`'s
+    /// `ui_scale_pick_height` supplies the actual boot height the C# reads:
+    /// the primary monitor height for a borderless boot
+    /// (`SetDisplayModeAsBorderless`, `Main.cs:53722-53725`) and the saved
+    /// `DisplayHeight` for a plain windowed boot (`Main.cs:4583-4584`).
     pub fn try_picking_default_ui_scale(&mut self, display_height: f32) {
         if self.reset_default_ui_scale {
             self.ui_scale = display_height / 1080.0 * 1.1;
@@ -763,9 +773,31 @@ impl Settings {
 
     /// [`Self::load`] for an explicit file (the test seam): a missing or
     /// unreadable file is the default, like the empty-`Preferences` arm.
+    /// A readable file whose `LastLaunchedVersion` is not `329` is rewritten
+    /// in place after the read — `LoadSettings` ends with
+    /// `if (currentValue != 329) { SaveSettings(); }` (`Main.cs:4895-4898`) —
+    /// so old configs are migrated to v329 immediately and a malformed file's
+    /// defaults are saved over it (`Preferences.Load`'s `catch` leaves the
+    /// empty data, `IO/Preferences.cs:105-108`, and `currentValue` stays 0).
     fn load_from(path: &std::path::Path) -> Self {
         match std::fs::read_to_string(path) {
-            Ok(text) => Self::from_config_text(&text),
+            Ok(text) => {
+                let parsed = serde_json::from_str::<serde_json::Value>(&text);
+                let me = match &parsed {
+                    Ok(v) => Self::from_config_value(v, &text),
+                    Err(_) => Self::default(),
+                };
+                let version = parsed
+                    .as_ref()
+                    .map(last_launched_version_from_value)
+                    .unwrap_or(0);
+                if version != 329 {
+                    // `SaveSettings()` (`Main.cs:4897`): best-effort, like the
+                    // C# call which never inspects Preferences.Save's boolean.
+                    let _ = me.save_to(path);
+                }
+                me
+            }
             Err(_) => Self::default(),
         }
     }
@@ -777,21 +809,31 @@ impl Settings {
     /// empty — `LoadSettings` ignores that boolean, so a malformed file leaves
     /// **every** option at its default. The port mirrors that: a file the JSON
     /// reader rejects is not partially applied, it is ignored wholesale.
+    /// Reader for the whole-file tests (the production path is [`Self::load_from`],
+    /// which needs the parsed `Value` for the v329 migration check as well).
+    #[cfg(test)]
     fn from_config_text(text: &str) -> Self {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
-            return Self::default();
-        };
+        match serde_json::from_str::<serde_json::Value>(text) {
+            Ok(v) => Self::from_config_value(&v, text),
+            Err(_) => Self::default(),
+        }
+    }
+
+    /// The whole-file pass over an already parsed `serde_json::Value` (shared
+    /// with [`Self::load_from`]'s `LastLaunchedVersion` migration check, so the
+    /// document is parsed once).
+    fn from_config_value(v: &serde_json::Value, text: &str) -> Self {
         let mut me = Self::parse(text);
         // `LoadResourcePacks` (`Main.cs:6523-6526`): `prefs.Get("ResourcePacks",
         // new JArray())`. The line-based [`Self::parse`] cannot walk a JSON
         // array, so the whole-file parse extracts it here; a non-array value
         // keeps the empty default (the `Get` fallback).
-        me.resource_packs = resource_packs_from_value(&v);
+        me.resource_packs = resource_packs_from_value(v);
         // `SecretSeedsTracker.SetstringsFromConfig` (`Main.cs:4816`): the
         // `"SecretSeeds"` array feeds `PrepareInterface`'s row list
         // (`SecretSeedsTracker.cs:16-40`); a missing/non-array key keeps the
         // empty default.
-        me.secret_seeds = secret_seeds_from_value(&v);
+        me.secret_seeds = secret_seeds_from_value(v);
         // `_needsLanguageSelect = !configuration.Contains("Language")`
         // (`Main.cs:4592`): key presence, not a usable value, decides it.
         me.needs_language_select = v.get("Language").is_none();
@@ -848,13 +890,20 @@ impl Settings {
         // saves with `Formatting.Indented` (`IO/Preferences.cs:49-52`), so a
         // real vanilla `config.json` puts each colour channel on its own line.
         // `Some(border)` means we are inside `MouseColor` (false) or
-        // `MouseBorderColor` (true).
+        // `MouseBorderColor` (true); `color_channels` buffers the four raw
+        // channel tokens until the closing `}` so the dict is applied
+        // atomically, like the C# `Dictionary<string, byte>` deserialisation
+        // (`Main.cs:4704-4735`, `IO/Preferences.cs:205-222`).
         let mut color_dict: Option<bool> = None;
+        let mut color_channels: [Option<&str>; 4] = [None; 4];
         for line in text.lines() {
             let line = line.trim().trim_end_matches(',');
             let Some((key, value)) = line.split_once(':') else {
-                if color_dict.is_some() && line.starts_with('}') {
-                    color_dict = None;
+                if let Some(border) = color_dict {
+                    if line.starts_with('}') {
+                        apply_buffered_color_channels(&mut me, border, color_channels);
+                        color_dict = None;
+                    }
                 }
                 continue;
             };
@@ -869,15 +918,10 @@ impl Settings {
                     "A" => Some(3),
                     _ => None,
                 } {
-                    if let Ok(byte) = v.parse::<u8>() {
-                        if border {
-                            me.mouse_border_color[slot] = byte;
-                        } else if slot < 3 {
-                            me.mouse_color[slot] = byte;
-                        }
-                    }
+                    color_channels[slot] = Some(v);
                 }
                 if value.ends_with('}') {
+                    apply_buffered_color_channels(&mut me, border, color_channels);
                     color_dict = None;
                 }
                 continue;
@@ -885,19 +929,16 @@ impl Settings {
             match key {
                 "AutoSave" => me.auto_save = pref_bool(value, me.auto_save),
                 "AutoPause" => me.auto_pause = pref_bool(value, me.auto_pause),
-                // `Main.cs:4374` (`Put`) / `:4686` (`Get`): the rolling-backup
-                // count round-trips as an integer (`Convert.ToInt32` on the
-                // command-line form, `:5136`/`:5231`). A malformed token keeps
-                // the current value (the port's `parse` precedent).
+                // `Main.cs:4374` (`Put`) / `:4686` (`Get`):
+                // `configuration.Get("WorldRollbacksToKeep", ref
+                // WorldRollingBackupsCountToKeep)` goes through
+                // `Preferences.Get<int>` (`IO/Preferences.cs:193-224`):
+                // `Convert.ChangeType` rounds a JSON float with
+                // `Convert.ToInt32`'s banker's rounding, converts a bool to
+                // 1/0 and parses a quoted numeric string; an unconvertible
+                // token keeps the field (`ref` default).
                 "WorldRollbacksToKeep" => {
-                    let raw = value.trim();
-                    let tok = raw
-                        .strip_prefix('"')
-                        .and_then(|rest| rest.split_once('"').map(|(s, _)| s))
-                        .unwrap_or(raw);
-                    if let Ok(n) = tok.trim().parse::<i32>() {
-                        me.world_rollbacks_to_keep = n;
-                    }
+                    me.world_rollbacks_to_keep = pref_num::<i32>(value, me.world_rollbacks_to_keep);
                 }
                 // `Main.cs:4111-4129` (`SaveSettings`) / `:4545-4551`
                 // (`LoadSettings`): the display block is three bools + two ints.
@@ -929,19 +970,22 @@ impl Settings {
                 // `configuration.Put("Language", Language.ActiveCulture.Name)`
                 // (`Main.cs:4099`) writes a quoted string, but `LoadSettings`
                 // also accepts the legacy integer id (`:4336-4345`):
-                // `int.TryParse(text)` → `SetLanguage(int)` →
-                // `GameCulture.FromLegacyId`. An id outside the 1..12 table
-                // (and an id below 1, which `FromLegacyId` clamps to 1) resolves
-                // to English (`GameCulture.cs:32-46`).
+                // `int.TryParse(text)` (it trims whitespace) → `SetLanguage(int)`
+                // → `GameCulture.FromLegacyId`. A non-integer goes through
+                // `SetLanguage(string)` → `GameCulture.FromName`
+                // (`LanguageManager.cs:61-65`, `GameCulture.cs:62-65`), which
+                // matches the twelve registered culture names exactly and falls
+                // back to `DefaultCulture` (en-US); `SaveSettings` writes the
+                // normalised `Language.ActiveCulture.Name` (`Main.cs:4371`).
                 "Language" => {
                     let v = value.trim();
                     let bare = v
                         .strip_prefix('"')
                         .and_then(|rest| rest.split_once('"').map(|(s, _)| s))
                         .unwrap_or(v);
-                    me.language = match bare.parse::<i32>() {
+                    me.language = match bare.trim().parse::<i32>() {
                         Ok(id) => legacy_language_name(id).to_string(),
-                        Err(_) => bare.to_string(),
+                        Err(_) => language_from_name(bare).to_string(),
                     };
                 }
                 // `LoadSettings` reads this before anything else (`Main.cs:4539`)
@@ -1180,20 +1224,15 @@ impl Settings {
                 // individually and leaves the alpha alone (`:4448-4460`). A
                 // `Preferences`-saved file is Json.NET-indented, so `value` may
                 // be just `{` and the channels arrive on the following lines
-                // (`color_dict` above).
+                // (`color_dict` above). The whole dict is deserialised as
+                // `Dictionary<string, byte>`: one bad channel rejects every
+                // channel (`:4704-4717`, `IO/Preferences.cs:205-222`).
                 "MouseColor" => {
                     if value == "{" {
                         color_dict = Some(false);
-                    } else {
-                        if let Some(v) = dict_byte(value, "R") {
-                            me.mouse_color[0] = v;
-                        }
-                        if let Some(v) = dict_byte(value, "G") {
-                            me.mouse_color[1] = v;
-                        }
-                        if let Some(v) = dict_byte(value, "B") {
-                            me.mouse_color[2] = v;
-                        }
+                        color_channels = [None; 4];
+                    } else if let Some(channels) = dict_channels(value) {
+                        apply_color_channels(&mut me, false, channels);
                     }
                 }
                 // The `"MouseBorderColor"` twin, with an `A` byte
@@ -1201,19 +1240,9 @@ impl Settings {
                 "MouseBorderColor" => {
                     if value == "{" {
                         color_dict = Some(true);
-                    } else {
-                        if let Some(v) = dict_byte(value, "R") {
-                            me.mouse_border_color[0] = v;
-                        }
-                        if let Some(v) = dict_byte(value, "G") {
-                            me.mouse_border_color[1] = v;
-                        }
-                        if let Some(v) = dict_byte(value, "B") {
-                            me.mouse_border_color[2] = v;
-                        }
-                        if let Some(v) = dict_byte(value, "A") {
-                            me.mouse_border_color[3] = v;
-                        }
+                        color_channels = [None; 4];
+                    } else if let Some(channels) = dict_channels(value) {
+                        apply_color_channels(&mut me, true, channels);
                     }
                 }
                 // The pre-1.3 `ThickMouseEdges` block (`Main.cs:4566-4578`):
@@ -1876,6 +1905,30 @@ fn legacy_language_name(id: i32) -> &'static str {
     }
 }
 
+/// `GameCulture.FromName` (`GameCulture.cs:62-65` + the registered cultures
+/// `:69-119`): the twelve culture names match exactly, anything else resolves
+/// to `DefaultCulture` (`en-US`). `LoadSettings` passes `configuration.Get(
+/// "Language", "en-US")` through `LanguageManager.SetLanguage(string)`
+/// (`Main.cs:4593-4604`, `LanguageManager.cs:61-65`), and `SaveSettings`
+/// writes the resolved `Language.ActiveCulture.Name` (`Main.cs:4371`).
+fn language_from_name(name: &str) -> &'static str {
+    match name {
+        "en-US" => "en-US",
+        "de-DE" => "de-DE",
+        "it-IT" => "it-IT",
+        "fr-FR" => "fr-FR",
+        "es-ES" => "es-ES",
+        "ru-RU" => "ru-RU",
+        "zh-Hans" => "zh-Hans",
+        "pt-BR" => "pt-BR",
+        "pl-PL" => "pl-PL",
+        "ja-JP" => "ja-JP",
+        "ko-KR" => "ko-KR",
+        "zh-Hant" => "zh-Hant",
+        _ => "en-US",
+    }
+}
+
 /// The bare text of a JSON string value, as the `parse` pass sees it (the
 /// value arrives including its quotes, e.g. `\"W\"` -> `W`).
 fn json_bare_string(value: &str) -> String {
@@ -1974,20 +2027,90 @@ fn secret_seeds_from_value(v: &serde_json::Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// One byte of a vanilla colour dict (`"MouseColor": {"R": 255, ...}`): finds
-/// `"key"` and parses the *whole* value token as an unsigned integer.
-/// `LoadSettings` deserialises the dict as `Dictionary<string, byte>`
-/// (`Main.cs:4704-4735`); `-1`, `1e3` or `300` overflow a `byte`, so
-/// `Preferences.Get`'s `try`/`catch` keeps the field (`IO/Preferences.cs:199-222`)
-/// — the port returns `None` for exactly those tokens.
-fn dict_byte(dict: &str, key: &str) -> Option<u8> {
-    let rest = dict.split_once(&format!("\"{key}\""))?.1;
-    // Skip the `:` between the key and its value; the value ends at the
-    // dict's `,` or `}`.
-    let rest = rest.trim_start_matches(|c: char| c == ':' || c.is_whitespace());
-    let token = rest.split([',', '}']).next()?.trim();
-    let value: i64 = token.parse().ok()?;
+/// One R/G/B/A token of a colour dict as a `byte`. Json.NET deserialises the
+/// whole value as `Dictionary<string, byte>` (`Main.cs:4704-4735`,
+/// `IO/Preferences.cs:205-207`): a JSON number must fit a `byte` (`-1`, `300`
+/// and `1e3` overflow and reject the dict) while a quoted numeric string goes
+/// through `Convert.ChangeType` (`"10"` → 10). Anything else is invalid.
+fn dict_channel_byte(token: &str) -> Option<u8> {
+    let t = token.trim().trim_end_matches('}').trim();
+    let t = t
+        .strip_prefix('"')
+        .and_then(|rest| rest.split_once('"').map(|(s, _)| s))
+        .unwrap_or(t)
+        .trim();
+    let value: i64 = t.parse().ok()?;
     u8::try_from(value).ok()
+}
+
+/// The present R/G/B/A channels of a one-line colour dict
+/// (`"MouseColor": {"R": 255, ...}`). `None` when any present channel is not a
+/// valid byte or the entry is malformed: Json.NET throws for the whole
+/// `Dictionary<string, byte>` and `Preferences.Get` catches, returning the
+/// empty default dict, so `LoadSettings` applies none of the channels
+/// (`Main.cs:4704-4735`, `IO/Preferences.cs:205-222`). A partial dict still
+/// keeps the untouched channels (`TryGetValue`, `:4706-4735`).
+fn dict_channels(dict: &str) -> Option<[Option<u8>; 4]> {
+    let dict = dict.trim();
+    if !dict.starts_with('{') || !dict.ends_with('}') {
+        return None;
+    }
+    let mut channels = [None; 4];
+    for (slot, key) in ["R", "G", "B", "A"].into_iter().enumerate() {
+        let needle = format!("\"{key}\"");
+        let Some((_, rest)) = dict.split_once(&needle) else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let Some(rest) = rest.strip_prefix(':') else {
+            return None;
+        };
+        let token = rest.split([',', '}']).next()?;
+        channels[slot] = Some(dict_channel_byte(token)?);
+    }
+    Some(channels)
+}
+
+/// Writes the parsed channels of one colour dict into `me`: the border dict
+/// carries R/G/B/A, the cursor dict only R/G/B (`Main.cs:4704-4735`).
+fn apply_color_channels(me: &mut Settings, border: bool, channels: [Option<u8>; 4]) {
+    for (slot, byte) in channels.into_iter().enumerate() {
+        let Some(byte) = byte else { continue };
+        if border {
+            me.mouse_border_color[slot] = byte;
+        } else if slot < 3 {
+            me.mouse_color[slot] = byte;
+        }
+    }
+}
+
+/// Buffered channels of one indented (`Preferences.Save` `Formatting.Indented`)
+/// colour dict: parsed atomically, so a single invalid present channel rejects
+/// the whole dict (`Main.cs:4704-4735`, `IO/Preferences.cs:205-222`).
+fn apply_buffered_color_channels(me: &mut Settings, border: bool, tokens: [Option<&str>; 4]) {
+    let mut channels = [None; 4];
+    for (slot, token) in tokens.into_iter().enumerate() {
+        let Some(token) = token else { continue };
+        let Some(byte) = dict_channel_byte(token) else {
+            return;
+        };
+        channels[slot] = Some(byte);
+    }
+    apply_color_channels(me, border, channels);
+}
+
+/// `configuration.Get("LastLaunchedVersion", ref currentValue)` with
+/// `currentValue = 0` (`Main.cs:4538-4539`): `Preferences.Get<int>`
+/// (`IO/Preferences.cs:193-224`) keeps 0 for a missing or unconvertible value,
+/// rounds a JSON float through `Convert.ToInt32(double)`, parses a quoted
+/// numeric string and maps a bool to 1/0.
+fn last_launched_version_from_value(v: &serde_json::Value) -> i32 {
+    match v.get("LastLaunchedVersion") {
+        Some(serde_json::Value::Number(n)) => pref_num_opt::<i32>(&n.to_string()).unwrap_or(0),
+        Some(serde_json::Value::String(s)) => s.trim().parse::<i32>().unwrap_or(0),
+        Some(serde_json::Value::Bool(b)) => i32::from(*b),
+        _ => 0,
+    }
 }
 
 #[cfg(test)]
@@ -2388,6 +2511,68 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// c2281: `LoadSettings` ends with `if (currentValue != 329) { SaveSettings(); }`
+    /// (`Main.cs:4895-4898`): a config at another version, with no version key
+    /// (default 0, `:4538-4539`) or unreadable (Preferences.Load catch leaves
+    /// empty data → 0) is rewritten in place as a v329 file with the values the
+    /// load resolved; a v329 file is left untouched.
+    #[test]
+    fn load_migrates_and_saves_a_config_that_is_not_v329() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "terrustaria-settings-migrate-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        let path = dir.join("config.json");
+        // An old config: parsed first, then migrated and saved as v329.
+        std::fs::write(
+            &path,
+            "{\n  \"LastLaunchedVersion\": 200,\n  \"AutoSave\": false,\n  \"Language\": \"klingon\"\n}\n",
+        )
+        .expect("old config write");
+        let loaded = Settings::load_from(&path);
+        assert!(!loaded.auto_save, "the old file's value is loaded first");
+        assert_eq!(loaded.language, "en-US", "unknown language normalises");
+        let rewritten = std::fs::read_to_string(&path).expect("rewritten config");
+        assert!(
+            rewritten.contains("\"LastLaunchedVersion\": 329"),
+            "SaveSettings rewrote the file at v329"
+        );
+        assert!(rewritten.contains("\"AutoSave\": false"));
+        assert!(rewritten.contains("\"Language\": \"en-US\""));
+
+        // No version key: `currentValue` starts 0 (`Main.cs:4538`) != 329.
+        std::fs::write(&path, "{\n  \"AutoSave\": false\n}\n").expect("keyless write");
+        let keyless = Settings::load_from(&path);
+        assert!(!keyless.auto_save);
+        let rewritten = std::fs::read_to_string(&path).expect("keyless rewrite");
+        assert!(rewritten.contains("\"LastLaunchedVersion\": 329"));
+
+        // Malformed JSON: Preferences.Load's catch leaves empty data, so the
+        // defaults are saved over the file (`IO/Preferences.cs:105-108`).
+        std::fs::write(&path, "not json").expect("broken write");
+        let broken = Settings::load_from(&path);
+        assert!(broken.auto_save, "a malformed file is the default");
+        let rewritten = std::fs::read_to_string(&path).expect("broken rewrite");
+        assert!(rewritten.contains("\"LastLaunchedVersion\": 329"));
+
+        // A v329 file is not rewritten.
+        let current_text = "{\n  \"LastLaunchedVersion\": 329,\n  \"AutoSave\": false\n}\n";
+        std::fs::write(&path, current_text).expect("v329 write");
+        let current = Settings::load_from(&path);
+        assert!(!current.auto_save);
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("v329 read"),
+            current_text,
+            "currentValue == 329 skips SaveSettings"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// `Main.cs:2453` / `:4592` / `:10941`: the first-run language picker is
     /// driven by key presence, not by the value.
     #[test]
@@ -2593,9 +2778,54 @@ mod tests {
         // become 1 and `1e3`/`300` must not become 1/255.
         let s = Settings::parse("{\n \"MouseColor\": {\"R\": -1, \"G\": 1e3, \"B\": 300}\n}");
         assert_eq!(s.mouse_color, [255, 50, 95, 255]);
-        // A JSON string for a byte channel throws in `Convert.ChangeType` too.
+        // A JSON string for a byte channel converts through Json.NET's
+        // `Convert.ChangeType` (`IO/Preferences.cs:205-207`), so `"10"` is 10.
         let s = Settings::parse("{\n \"MouseColor\": {\"R\": \"10\", \"G\": 20, \"B\": 30}\n}");
-        assert_eq!(s.mouse_color, [255, 20, 30, 255]);
+        assert_eq!(s.mouse_color, [10, 20, 30, 255]);
+    }
+
+    /// `Main.cs:4704-4735` + `IO/Preferences.cs:205-222`: `LoadSettings`
+    /// deserialises the whole `MouseColor` / `MouseBorderColor` value as one
+    /// `Dictionary<string, byte>`; Json.NET throws on any invalid channel,
+    /// `Preferences.Get` catches and returns the empty default dict, so NO
+    /// channel of that dict is applied. Both the one-line and the indented
+    /// `Preferences.Save` form parse atomically.
+    #[test]
+    fn colour_dicts_are_applied_atomically_like_json_net() {
+        // One bad + two valid channels (the finding's mixed case): all three
+        // are ignored, the cursor colour keeps its default.
+        let s = Settings::parse("{\n \"MouseColor\": {\"R\": -1, \"G\": 20, \"B\": 30}\n}");
+        assert_eq!(
+            s.mouse_color,
+            [255, 50, 95, 255],
+            "one bad channel rejects the whole MouseColor dict"
+        );
+        let s = Settings::parse("{\n \"MouseColor\": {\"R\": \"x\", \"G\": 20, \"B\": 30}\n}");
+        assert_eq!(s.mouse_color, [255, 50, 95, 255]);
+        // A bad channel in the border dict rejects its valid R/G/B too.
+        let s = Settings::parse(
+            "{\n \"MouseBorderColor\": {\"R\": 40, \"G\": 50, \"B\": 60, \"A\": 300}\n}",
+        );
+        assert_eq!(s.mouse_border_color, [64, 64, 64, 64]);
+        // The cursor dict's `A` still takes part in the byte conversion even
+        // though `LoadSettings` only reads R/G/B from it (`TryGetValue` guards
+        // at `:4706-4717`; the dictionary itself deserialises every entry).
+        let s = Settings::parse("{\n \"MouseColor\": {\"R\": 10, \"G\": 20, \"B\": 30, \"A\": -1}\n}");
+        assert_eq!(s.mouse_color, [255, 50, 95, 255]);
+        // The indented `Preferences.Save` form is the same JSON object.
+        let s = Settings::parse(
+            "{\n  \"MouseColor\": {\n    \"R\": -1,\n    \"G\": 22,\n    \"B\": 23\n  }\n}\n",
+        );
+        assert_eq!(
+            s.mouse_color,
+            [255, 50, 95, 255],
+            "the buffered indented dict is all-or-nothing"
+        );
+        let s = Settings::parse(
+            "{\n  \"MouseBorderColor\": {\n    \"R\": 24,\n    \"G\": 25,\n    \
+             \"B\": 26,\n    \"A\": 300\n  }\n}\n",
+        );
+        assert_eq!(s.mouse_border_color, [64, 64, 64, 64]);
     }
 
     /// The Json.NET-indented form `Preferences.Save` actually writes
@@ -3011,12 +3241,115 @@ mod tests {
             (s.applied_ui_scale(1280.0, 720.0) - s.ui_scale).abs() < 1e-6,
             "0.733 is below the 1.2 max on a 1280x720 screen"
         );
+        // c2280: the pick uses the height the caller passes, not the saved
+        // `display_height`. `SetDisplayModeAsBorderless` calls
+        // `TryPickingDefaultUIScale(height)` with `Screen.FromPoint(form.Location)
+        // .Bounds.Height` (`Main.cs:53722-53725`); `main.rs::ui_scale_pick_height`
+        // supplies the primary monitor height on a borderless boot, so a saved
+        // 1600x900 pair must not pin the scale to 900/1080*1.1.
+        let mut s = Settings::default();
+        s.display_width = 1600;
+        s.display_height = 900;
+        s.window_borderless = true;
+        s.try_picking_default_ui_scale(1440.0);
+        assert!(
+            (s.ui_scale - 1440.0 / 1080.0 * 1.1).abs() < 1e-6,
+            "the supplied monitor height, not the saved pair, sets UIScale"
+        );
+        assert!(
+            (s.ui_scale - 900.0 / 1080.0 * 1.1).abs() > 1e-3,
+            "not the saved display_height's 0.9167"
+        );
         // No reset request: the stored scale survives.
         let mut s = Settings::default();
         s.reset_default_ui_scale = false;
         s.ui_scale = 0.8;
         s.try_picking_default_ui_scale(1080.0);
         assert!((s.ui_scale - 0.8).abs() < 1e-6);
+    }
+
+    /// c2285: `LoadSettings` routes `Language` through
+    /// `int.TryParse(text)` (whitespace allowed) → `SetLanguage(int)` or
+    /// `SetLanguage(string)` → `GameCulture.FromName` (`Main.cs:4593-4604`,
+    /// `LanguageManager.cs:55-65`, `GameCulture.cs:49-65`); an unknown string
+    /// falls back to `DefaultCulture` (en-US), which `SaveSettings` then writes
+    /// (`Main.cs:4371`).
+    #[test]
+    fn language_normalises_to_the_twelve_cultures_like_game_culture() {
+        assert_eq!(
+            Settings::parse("{\n \"Language\": \"ru-RU\"\n}").language,
+            "ru-RU"
+        );
+        // `int.TryParse(" 6 ")` trims the whitespace → `FromLegacyId(6)`.
+        assert_eq!(
+            Settings::parse("{\n \"Language\": \" 6 \"\n}").language,
+            "ru-RU"
+        );
+        assert_eq!(Settings::parse("{\n \"Language\": 12\n}").language, "zh-Hant");
+        assert_eq!(
+            Settings::parse("{\n \"Language\": -3\n}").language,
+            "en-US",
+            "FromLegacyId clamps an id below 1 to 1 (English)"
+        );
+        assert_eq!(
+            Settings::parse("{\n \"Language\": 97\n}").language,
+            "en-US",
+            "an unknown legacy id falls back to DefaultCulture"
+        );
+        // `FromName` is an exact match on the twelve culture names.
+        assert_eq!(
+            Settings::parse("{\n \"Language\": \"klingon\"\n}").language,
+            "en-US"
+        );
+        assert_eq!(
+            Settings::parse("{\n \"Language\": \"ru-ru\"\n}").language,
+            "en-US"
+        );
+        assert_eq!(
+            Settings::parse("{\n \"Language\": \"\"\n}").language,
+            "en-US"
+        );
+    }
+
+    /// c2284: `configuration.Get("WorldRollbacksToKeep", ref
+    /// WorldRollingBackupsCountToKeep)` (`Main.cs:4686`) goes through
+    /// `Preferences.Get<int>` (`IO/Preferences.cs:193-224`): a JSON float is
+    /// rounded by `Convert.ToInt32` (banker's rounding), a bool is 1/0 and a
+    /// quoted numeric string parses; a rejected token keeps the ref default
+    /// (the field's current value, 2 at `Main.cs:1206`).
+    #[test]
+    fn world_rollbacks_to_keep_follows_preferences_get_int() {
+        assert_eq!(
+            Settings::parse("{\n \"WorldRollbacksToKeep\": 5\n}").world_rollbacks_to_keep,
+            5
+        );
+        assert_eq!(
+            Settings::parse("{\n \"WorldRollbacksToKeep\": 2.5\n}").world_rollbacks_to_keep,
+            2,
+            "banker's rounding: 2.5 -> 2"
+        );
+        assert_eq!(
+            Settings::parse("{\n \"WorldRollbacksToKeep\": 3.5\n}").world_rollbacks_to_keep,
+            4,
+            "banker's rounding: 3.5 -> 4"
+        );
+        assert_eq!(
+            Settings::parse("{\n \"WorldRollbacksToKeep\": true\n}").world_rollbacks_to_keep,
+            1
+        );
+        assert_eq!(
+            Settings::parse("{\n \"WorldRollbacksToKeep\": false\n}").world_rollbacks_to_keep,
+            0
+        );
+        assert_eq!(
+            Settings::parse("{\n \"WorldRollbacksToKeep\": \"7\"\n}").world_rollbacks_to_keep,
+            7
+        );
+        assert_eq!(
+            Settings::parse("{\n \"WorldRollbacksToKeep\": \"many\"\n}").world_rollbacks_to_keep,
+            2,
+            "an unconvertible token keeps the default"
+        );
     }
 
     #[test]
