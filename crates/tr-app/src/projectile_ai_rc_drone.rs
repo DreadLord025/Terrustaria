@@ -453,9 +453,13 @@ pub(crate) fn ai_remote_control_car(
 /// `NewDustPerfect` BODY stays skipped, but its six internals are consumed
 /// on this stream (B479-2).
 ///
-/// The row keeps stock `tileCollide = true`; the blocked-move arm
-/// (`:18057-18067`) reverses the blocked axis at ×0.25 when |last| > 1 —
-/// [`drone_move`] ports that (the `ai_music_note` per-axis probe stand-in).
+/// The row keeps stock `tileCollide = true`; `HandleMovement`'s dry half for
+/// 1020 uses the rotation-gated `flag6` (`:17590-17595`), the swept
+/// `TileCollision` (platforms/slopes included), the `:18073-18083` ×0.25
+/// reversal arm and the `:17922-17925` toy-breaker kill — [`drone_move_rng`]
+/// ports those (`drone_move` is the two-argument legacy wrapper whose
+/// `Next(3)` draw lands on a scratch stream until `projectile.rs:46741`
+/// threads the pass rng).
 pub(crate) fn ai_jims_drone(
     p: &mut Projectile,
     world: &World,
@@ -636,43 +640,232 @@ pub(crate) fn ai_jims_drone(
     // CheckSectionsInCaseOwnerIsWatching — skipped (section bookkeeping).
 }
 
-/// The 1020 drone's blocked-move arm (`HandleMovement`
-/// `Projectile.cs:17888`, `:18057-18067`). `TileCollision` has already
-/// resolved `position` and zeroed a blocked axis; the arm rewrites the
-/// velocity for the next tick — reversed at ×0.25 of the pre-collision
-/// velocity, but ONLY when |last axis| > 1 (the speed gate the 1116 petal
-/// lacks), else the resolved 0 survives. The port's per-axis destination-box
-/// probe stands in for the swept `TileCollision` (the `ai_music_note`
-/// precedent).
+/// `Collision.SlopeCollision(vector, velocity, colWidth, colHeight, 0f,
+/// fall: true)` plus the `!correctSlopeCollision` general-arm write-back
+/// (`Projectile.cs:17886-17907` single pass / `:17779-17800` step loop):
+/// flag on any position/velocity change, then `position = vector + (position
+/// - vector)` and the slope's velocity. (The `aiStyle == 137` Y-only arm
+/// does not apply to 1020.)
+fn slope_apply(
+    world: &World,
+    cw: f32,
+    ch: f32,
+    vector: &mut Vec2,
+    velocity: &mut Vec2,
+    position: &mut Vec2,
+    flag: &mut bool,
+) {
+    let sc = crate::collision::slope_collision(
+        world,
+        [vector.x, vector.y],
+        [velocity.x, velocity.y],
+        cw,
+        ch,
+        true,
+    );
+    let offset = *position - *vector;
+    if vector.x != sc.pos[0] || vector.y != sc.pos[1] {
+        *flag = true;
+    }
+    if velocity.x != sc.vel[0] || velocity.y != sc.vel[1] {
+        *flag = true;
+    }
+    *vector = Vec2::new(sc.pos[0], sc.pos[1]);
+    *position = *vector + offset;
+    *velocity = Vec2::new(sc.vel[0], sc.vel[1]);
+}
+
+/// `HandleMovement`'s dry half for Jim's Drone (`Projectile.cs:17483-17910`,
+/// the `:18073-18083` 1020 arm and `UpdatePosition` `:20466`): the swept
+/// `TileCollision` with the `:17590-17595` rotation-gated `flag6`, the
+/// `min(colWidth, colHeight)` clamped 3..16 step loop, the `!correctSlope-
+/// Collision` slope post-pass, the blocked-move toy-breaker kill
+/// (`:17922-17925`; 1020 is in `ProjectileID.Sets.BreaksFromToyBreaker`,
+/// `ProjectileID.cs:27`), the `:17964` `Next(3)` roll, the `:18073-18083`
+/// ×0.25 reversal arm, then `position += velocity`.
+///
+/// `flag6`: `float num = MathHelper.WrapAngle(rotation); flag6 = num >=
+/// (float)Math.PI / 2f || num < -(float)Math.PI / 2f;` (`:17592-17593`) —
+/// with `fallThrough = false` platforms are solid when moving down
+/// (`Collision.cs:2391`) and the ramp pass runs (`:17866-17907`).
+pub(crate) fn drone_move_rng(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
+    if !p.tile_collide {
+        // `:17476` — no tile pass, the free integrate (`:20466`).
+        p.pos += p.vel;
+        return;
+    }
+    // `:17590-17595` — the 1020 rotation-gated fall-through.
+    let num = wrap_angle(p.rot);
+    let fall = num >= std::f32::consts::FRAC_PI_2 || num < -std::f32::consts::FRAC_PI_2;
+    // `:17602-17603` — GetCollisionParams + `vector = Center - (colW,
+    // colH) * resizeAnchor` (for 1020: the row box at position).
+    let (cw, ch, ox, oy) = p.collision_params();
+    let mut position = p.pos;
+    let mut vector = Vec2::new(p.pos.x + ox, p.pos.y + oy);
+    let last_velocity = p.vel;
+    let mut velocity = p.vel;
+    let mut flag = false;
+    // `:17716-17724` — num2 = clamp(min(colWidth, colHeight), 3, 16).
+    let mut num2 = (cw as i32).min(ch as i32);
+    if num2 < 3 {
+        num2 = 3;
+    }
+    if num2 > 16 {
+        num2 = 16;
+    }
+    let num2 = num2 as f32;
+    // `:722` — correctSlopeCollision = Main.projPet[type]; the 1098/1105/1123
+    // overrides flip it true. 1020 is none of them, so the slope pass runs.
+    let run_slope = !(crate::projectile::proj_pet(p.kind) || matches!(p.kind, 1098 | 1105 | 1123));
+    if velocity.length() > num2 {
+        // `:17725-17862` — the hoik step loop.
+        let first = crate::collision::tile_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            cw,
+            ch,
+            fall,
+            fall,
+        );
+        let mut num3 = velocity.length();
+        let mut dir = crate::bow_launch::safe_normalize(velocity, Vec2::ZERO);
+        if first.vel[1] == 0.0 {
+            dir.y = 0.0;
+        }
+        let mut zero = Vec2::ZERO;
+        let mut steps = 0;
+        while num3 > 0.0 {
+            steps += 1;
+            if steps > 300 {
+                break;
+            }
+            let mut num6 = num3;
+            if num6 > num2 {
+                num6 = num2;
+            }
+            num3 -= num6;
+            let chunk = dir * num6;
+            let tc = crate::collision::tile_collision(
+                world,
+                [vector.x, vector.y],
+                [chunk.x, chunk.y],
+                cw,
+                ch,
+                fall,
+                fall,
+            );
+            vector += Vec2::new(tc.vel[0], tc.vel[1]);
+            velocity = Vec2::new(tc.vel[0], tc.vel[1]);
+            if run_slope {
+                slope_apply(
+                    world,
+                    cw,
+                    ch,
+                    &mut vector,
+                    &mut velocity,
+                    &mut position,
+                    &mut flag,
+                );
+            }
+            zero += velocity;
+        }
+        velocity = zero;
+        // `:17811-17818` — the near-equal snap back to the last velocity.
+        if (velocity.x - last_velocity.x).abs() < 0.0001 {
+            velocity.x = last_velocity.x;
+        }
+        if (velocity.y - last_velocity.y).abs() < 0.0001 {
+            velocity.y = last_velocity.y;
+        }
+        if run_slope {
+            slope_apply(
+                world,
+                cw,
+                ch,
+                &mut vector,
+                &mut velocity,
+                &mut position,
+                &mut flag,
+            );
+        }
+    } else {
+        // `:17863-17908` — the single TileCollision + slope pass.
+        let tc = crate::collision::tile_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            cw,
+            ch,
+            fall,
+            fall,
+        );
+        velocity = Vec2::new(tc.vel[0], tc.vel[1]);
+        if run_slope {
+            slope_apply(
+                world,
+                cw,
+                ch,
+                &mut vector,
+                &mut velocity,
+                &mut position,
+                &mut flag,
+            );
+        }
+    }
+    // `:17912-17915` — `if (lastVelocity != velocity) flag = true;`.
+    if last_velocity != velocity {
+        flag = true;
+    }
+    if flag {
+        // `:17922-17925` — `ProjectileID.Sets.BreaksFromToyBreaker[1020]`
+        // (true, `ProjectileID.cs:27`) && `AnyCollisionWithSpecificTiles(
+        // vector, lastVelocity, colWidth, colHeight, TileID.Sets.BreaksToys)`
+        // (`{740}`, `TileID.cs:145`) `!= lastVelocity` → Kill().
+        if crate::collision::any_collision_with_specific_tiles(
+            world,
+            [vector.x, vector.y],
+            [last_velocity.x, last_velocity.y],
+            cw,
+            ch,
+            |kind| kind == 740,
+            false,
+        ) != [last_velocity.x, last_velocity.y]
+        {
+            p.kill_time_left = p.time_left;
+            p.active = false;
+            p.time_left = 0;
+        }
+        // `:17964` — `Main.rand.Next(3)` is the FIRST operand of the cut gate,
+        // so a flagged move always spends it (1020's damage is 0, so only the
+        // roll runs).
+        let _ = rng.next_range(0, 3);
+        // `:18073-18083` — the type-1020 arm: each axis whose resolved value
+        // changed reflects at ×0.25 of the PRE-collision velocity when
+        // |last| > 1; otherwise the resolved (zeroed) value survives.
+        if velocity.x != last_velocity.x && last_velocity.x.abs() > 1.0 {
+            velocity.x = -last_velocity.x * 0.25;
+        }
+        if velocity.y != last_velocity.y && last_velocity.y.abs() > 1.0 {
+            velocity.y = -last_velocity.y * 0.25;
+        }
+    }
+    // `UpdatePosition` (`:20466`) — `position += velocity`.
+    position += velocity;
+    p.pos = position;
+    p.vel = velocity;
+}
+
+/// The two-argument entry used by `projectile.rs`'s aiStyle-195 arm
+/// (`projectile.rs:46741`): the caller does not thread the pass rng yet (a
+/// cross-file edit outside F457's files), so the blocked-move `Next(3)` draw
+/// lands on a throwaway stream (the `spider_movement` precedent,
+/// `projectile_ai_style63.rs:457-467`). The collision, slope, toy-breaker and
+/// bounce behaviour is the full [`drone_move_rng`] body; the pass stream slot
+/// is restored once the caller switches to `drone_move_rng` with `rng`.
 pub(crate) fn drone_move(p: &mut Projectile, world: &World) {
-    let last = p.vel;
-    let nx = p.pos.x + p.vel.x;
-    let ny = p.pos.y + p.vel.y;
-    let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
-    let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
-    // `:17888` — the collision pass resolved the step (0 on a blocked axis)
-    // and the type arm at `:18057-18066` rewrites the velocity only for the
-    // next tick. The per-axis probe stands in for the sweep, so a hit axis
-    // contributes nothing to this tick's position and keeps the resolved 0
-    // when the |last| > 1 gate does not fire.
-    let mut step = last;
-    if hit_x {
-        step.x = 0.0;
-    }
-    if hit_y {
-        step.y = 0.0;
-    }
-    p.pos += step;
-    if hit_x && last.x.abs() > 1.0 {
-        p.vel.x = -last.x * 0.25;
-    } else if hit_x {
-        p.vel.x = 0.0;
-    }
-    if hit_y && last.y.abs() > 1.0 {
-        p.vel.y = -last.y * 0.25;
-    } else if hit_y {
-        p.vel.y = 0.0;
-    }
+    let mut scratch = tr_core::UnifiedRandom::new(0);
+    drone_move_rng(p, world, &mut scratch);
 }
 
 /// `Utils.NextVector2Circular(hw, hh)` (`Utils.cs:1266-1269`):
@@ -1038,5 +1231,104 @@ mod tests {
         let _ = engine_envelope(5.0, 50.0);
         let _ = engine_envelope(0.0, 0.0);
         assert_eq!(rng.seed, peek, "the envelope draws nothing");
+    }
+
+    // ---- c1963: drone_move swept TileCollision / slope / platform / toy ----
+
+    struct DrawRec {
+        draws: Vec<(i32, i32)>,
+    }
+    impl DropRng for DrawRec {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.draws.push((min, max));
+            min
+        }
+        fn next_float(&mut self) -> f32 {
+            0.0
+        }
+    }
+
+    #[test]
+    fn the_drone_blocks_on_platforms_and_passes_through_when_rotated() {
+        // `:17590-17595` — `float num = MathHelper.WrapAngle(rotation);
+        // flag6 = num >= (float)Math.PI / 2f || num < -(float)Math.PI / 2f;`
+        // passed to TileCollision as fallThrough/fall2. With flag6 false a
+        // platform is solid when moving down (`Collision.cs:2391`); with
+        // flag6 true the downward move passes through.
+        let mut w = world();
+        let i = w.index(20, 21); // px (320, 336): a Wood Platform (id 19)
+        w.tiles[i].kind = 19;
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        // Upright (rot 0 -> flag6 false): the 12x12 box's bottom rests on the
+        // platform top (y 336) moving down at 6 px/tick -> blocked, then the
+        // `:18079-18082` arm reflects Y at ×0.25 (|last| > 1) and
+        // UpdatePosition adds the post-bounce velocity: 324 - 1.5 = 322.5.
+        let mut p = proj(JIMS_DRONE);
+        p.pos = Vec2::new(320.0, 324.0);
+        p.vel = Vec2::new(0.0, 6.0);
+        p.rot = 0.0;
+        let mut rng = DrawRec { draws: Vec::new() };
+        drone_move_rng(&mut p, &w, &mut rng);
+        assert_eq!(p.vel, Vec2::new(0.0, -1.5), "blocked Y -> -6 × 0.25 (`:18081`)");
+        assert_eq!(p.pos, Vec2::new(320.0, 322.5), "324 + (-1.5) (`:20466`)");
+        assert_eq!(rng.draws, vec![(0, 3)], "flagged move spends Next(3) (`:17964`)");
+        // Rotated past ±PI/2 (rot = PI -> WrapAngle PI >= PI/2 -> flag6 true):
+        // the platform is passed through; no block, no draw.
+        let mut q = proj(JIMS_DRONE);
+        q.pos = Vec2::new(320.0, 324.0);
+        q.vel = Vec2::new(0.0, 6.0);
+        q.rot = std::f32::consts::PI;
+        let mut rng2 = DrawRec { draws: Vec::new() };
+        drone_move_rng(&mut q, &w, &mut rng2);
+        assert_eq!(q.vel, Vec2::new(0.0, 6.0), "fall-through keeps velocity");
+        assert_eq!(q.pos, Vec2::new(320.0, 330.0), "324 + 6");
+        assert!(rng2.draws.is_empty(), "unblocked move draws nothing");
+    }
+
+    #[test]
+    fn the_drone_follows_a_ramp_through_the_slope_pass() {
+        // `:17863-17908` — 1020 is not `correctSlopeCollision` (`:722`), so
+        // the SlopeCollision post-pass pulls the box onto the slope-1 ramp;
+        // the position change flags the move (Next(3) drawn, velocity zero).
+        let mut w = world();
+        let i = w.index(10, 20); // px (160, 320)
+        w.tiles[i].kind = 1;
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        w.tiles[i].set_slope(1);
+        let mut p = proj(JIMS_DRONE);
+        p.pos = Vec2::new(160.0, 309.0); // feet 321, one px inside the ramp
+        p.vel = Vec2::ZERO;
+        p.rot = 0.0;
+        let mut rng = DrawRec { draws: Vec::new() };
+        drone_move_rng(&mut p, &w, &mut rng);
+        assert_eq!(
+            p.pos,
+            Vec2::new(160.0, 308.0),
+            "pulled onto the ramp (`:17886-17905`)"
+        );
+        assert_eq!(p.vel, Vec2::ZERO);
+        assert_eq!(rng.draws, vec![(0, 3)], "the slope shift flags the move (`:17964`)");
+    }
+
+    #[test]
+    fn the_drone_dies_on_a_rainbow_boulder_through_the_toy_breaker_arm() {
+        // `:17922-17925` — BreaksFromToyBreaker[1020] is true
+        // (`ProjectileID.cs:27`); the swept box vs the BreaksToys tile 740
+        // (`TileID.cs:145`) kills. Kill() does not return: the `:17964`
+        // Next(3) roll and the `:18073-18083` bounce still run.
+        let mut w = world();
+        let i = w.index(21, 20); // px (336, 320)
+        w.tiles[i].kind = 740;
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut p = proj(JIMS_DRONE);
+        p.pos = Vec2::new(320.0, 324.0); // box x 320..332, y 324..336
+        p.vel = Vec2::new(6.0, 0.0);
+        p.rot = 0.0;
+        let mut rng = DrawRec { draws: Vec::new() };
+        drone_move_rng(&mut p, &w, &mut rng);
+        assert!(!p.active, "the toy-breaker kill (`:17924`)");
+        assert_eq!(p.time_left, 0, "Kill() zeroes timeLeft (`:70648`)");
+        assert_eq!(rng.draws, vec![(0, 3)], "Kill() does not return — Next(3) drawn");
+        assert_eq!(p.vel, Vec2::new(-1.5, 0.0), "the 1020 arm: -6 × 0.25");
     }
 }
