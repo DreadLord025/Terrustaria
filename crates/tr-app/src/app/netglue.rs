@@ -6646,12 +6646,21 @@ impl App {
         }
         // The sparse extras byte: wall paint + the invisible/fullbright quad.
         // `MessageBuffer.cs:1475-1478` assigns the four bits unconditionally,
-        // so a cleared bit clears the coating; the wall-paint nibble is kept
-        // when the wire carried no wall colour (a14-g11-1/a14-g12-2).
-        let mut extras = if rec.wall_paint != 0 {
-            rec.wall_paint & 0x1F
+        // so a cleared bit clears the coating. The `20` path keeps the
+        // wall-paint nibble when the wire carried no wall colour
+        // (a14-g11-1/a14-g12-2); the `10` path starts from
+        // `tile.ClearEverything()` (`NetMessage.cs:2400`, `Tile.cs:110-121`)
+        // and only sets `wallColor` when `b2 & 0x10` (`:2455-2458`), so a
+        // missing wall colour clears the nibble instead of keeping it stale
+        // (c0290).
+        let mut extras = if from_range {
+            if rec.wall_paint != 0 {
+                rec.wall_paint & 0x1F
+            } else {
+                old_extras & 0x1F
+            }
         } else {
-            old_extras & 0x1F
+            rec.wall_paint & 0x1F
         };
         if rec.invisible_block {
             extras |= 0x20;
@@ -30442,5 +30451,83 @@ mod f214_fix_tests {
             t.position[1],
             ey
         );
+    }
+}
+
+#[cfg(test)]
+mod f173_fix_tests {
+    use super::*;
+
+    fn wall_record(wall_paint: u8) -> net::TileRecord {
+        net::TileRecord {
+            active: true,
+            kind: 1,
+            frame_important: false,
+            frame_x: 0,
+            frame_y: 0,
+            wall: 1,
+            wall_frame: 0,
+            liquid: 0,
+            liquid_kind: 0,
+            half_brick: false,
+            slope: 0,
+            actuator: false,
+            inactive: false,
+            paint: 0,
+            wall_paint,
+            wires: 0,
+            invisible_block: false,
+            invisible_wall: false,
+            fullbright_block: false,
+            fullbright_wall: false,
+        }
+    }
+
+    // c0290: `10 TileBlock` (`DecompressTileBlock_Inner`) starts from
+    // `tile.ClearEverything()` (`NetMessage.cs:2400`, `Tile.cs:110-121`), and
+    // `wallColor` is written only inside the wall arm when `b2 & 0x10`
+    // (`NetMessage.cs:2452-2458`). The port's `10` path must therefore clear
+    // the old wall paint (and the coating bits) instead of keeping the stale
+    // nibble. The `20` path keeps the old wall paint when the wire carries no
+    // wall colour (`MessageBuffer.cs:1441-1444` gates `wallColor` on
+    // `bitsByte22[3]`).
+    #[test]
+    fn f173_c0290_tile_block_clears_stale_wall_paint_and_range_keeps_it() {
+        let mut world = tr_core::World::new("wire".into(), 64, 64);
+        let (x, y) = (5i32, 5i32);
+        let idx = world.index(x, y);
+        world.tiles[idx].wall = 1;
+        world.set_extras_at(idx, 7 | 0x40 | 0x80);
+        assert_eq!(world.wall_paint(x, y), 7);
+
+        // `10`: no wall colour on the wire -> ClearEverything leaves wallColor 0.
+        App::apply_tile_record(&mut world, x, y, &wall_record(0), false);
+        assert_eq!(
+            world.wall_paint(x, y),
+            0,
+            "10 TileBlock clears the stale wall paint (NetMessage.cs:2400 + :2455-2458)"
+        );
+        assert_eq!(
+            world.extras_at(idx),
+            0,
+            "the coating bits clear too (b3 byte assigns them unconditionally)"
+        );
+
+        // `10`: wall colour on the wire -> applied.
+        App::apply_tile_record(&mut world, x, y, &wall_record(9), false);
+        assert_eq!(world.wall_paint(x, y), 9);
+
+        // `20`: no wall colour on the wire -> the existing wall paint survives.
+        let range_idx = world.index(6, 5);
+        world.tiles[range_idx].wall = 1;
+        world.set_extras_at(range_idx, 7);
+        App::apply_tile_record(&mut world, 6, 5, &wall_record(0), true);
+        assert_eq!(
+            world.wall_paint(6, 5),
+            7,
+            "20 SectionRange keeps the old wall paint when bitsByte22[3] is clear (MessageBuffer.cs:1441-1444)"
+        );
+        App::apply_tile_record(&mut world, 6, 5, &wall_record(4), true);
+        assert_eq!(world.wall_paint(6, 5), 4);
     }
 }
