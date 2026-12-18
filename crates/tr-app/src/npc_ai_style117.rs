@@ -329,6 +329,8 @@ fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandida
 /// `NPC.GetTargetData` for 618 (NOT in `UsesNewTargeting` —
 /// player-only): the target player's centre, or the `default` (0,0)
 /// when invalid OR the day / non-blood-moon blanking (`:47749-47752`).
+/// `Player.Center` is `position + (float)width / 2f` (`Entity.cs:50-55`),
+/// i.e. float division (AUDIT 09/a09-051).
 fn nautilus_target(npc: &Npc, env: &Style117Env<'_>) -> Vec2 {
     if env.day_time || !env.blood_moon {
         return Vec2::ZERO;
@@ -336,7 +338,7 @@ fn nautilus_target(npc: &Npc, env: &Style117Env<'_>) -> Vec2 {
     if npc.target >= 0 && (npc.target as usize) < env.players.len() {
         let p = &env.players[npc.target as usize];
         if p.active && !p.dead && !p.ghost {
-            return Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32);
+            return Vec2::new(p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0);
         }
     }
     Vec2::ZERO
@@ -350,7 +352,8 @@ fn nautilus_call_for_help(npc: &Npc, env: &mut Style117Env<'_>, out: &mut Style1
     let p = target_of(npc, env.players);
     let (w, h) = npc.size();
     let center = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
-    let pc = Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32);
+    // `Player.Center` (`Entity.cs:54`): `(float)width / 2f`.
+    let pc = Vec2::new(p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0);
     if env.net_mode == 1
         || !p.active
         || p.dead
@@ -472,7 +475,8 @@ pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcom
     }
     {
         let p = target_of(npc, env.players);
-        let pc = Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32);
+        // `Main.player[target].Center` (`:47744`, `Entity.cs:54`): float half.
+        let pc = Vec2::new(p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0);
         if p.dead || distance(pc, center) > 2000.0 {
             if !env.players.is_empty() {
                 target_closest(npc, env.world, env.players, true, 117, env.ticker);
@@ -1093,6 +1097,47 @@ mod tests {
         assert!(d.no_gravity && d.no_tile_collide);
         assert_eq!(d.rarity, 1);
         assert_eq!(BLOOD_NAUTILUS_FRAME_COUNT, 4);
+    }
+
+    /// `Entity.Center` (`Entity.cs:50-55`): `position + (float)width / 2f`
+    /// — float division, not integer half-width. An odd-sized player's
+    /// centre is 0.5 px further right/down than the truncating form
+    /// (AUDIT 09/a09-051).
+    #[test]
+    fn w4_d33_s117_player_center_uses_float_half_dims() {
+        let players = [TargetCandidate {
+            active: true,
+            dead: false,
+            ghost: false,
+            x: 100.0,
+            y: 200.0,
+            width: 21,
+            height: 43,
+            aggro: 0,
+            item_animation: 0,
+            npc_type_no_aggro: false,
+            tank_pet: None,
+        }];
+        let w = air();
+        let mut pool = DustPool::new();
+        let c = menu_ctx();
+        let mut rng = UnifiedRandom::new(117);
+        let mut n = nautilus(0.0, 0.0);
+        n.target = 0;
+        let env = Style117Env {
+            world: &w,
+            dust: &mut pool,
+            dust_ctx: &c,
+            rng: &mut rng,
+            players: &players,
+            net_mode: 0,
+            day_time: false,
+            blood_moon: true,
+            difficulty: 1.0,
+            nautilus_count: 0,
+            ticker: 7,
+        };
+        assert_eq!(nautilus_target(&n, &env), Vec2::new(110.5, 221.5));
     }
 
     /// `:47139-47148` — the spawn latch: alpha 255, the non-client

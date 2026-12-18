@@ -416,15 +416,16 @@ pub fn style114_step(npc: &mut Npc, env: &mut Style114Env<'_>) {
         if env.net_mode == 1 || length(anchor - center) >= 16.0 {
             return;
         }
-        // `:47858-47862` — the anchor tile's roll (the C# reads the
-        // tile UNGUARDED — a null tile would throw; the port's None
-        // reads type 0, the documented widening).
-        let anchor_tile = env.world.tile(npc.ai[2] as i32 / 16, npc.ai[3] as i32 / 16);
-        let max_value = if anchor_tile.is_some_and(|t| t.kind == 519) {
-            30
-        } else {
-            4
+        // `:47858-47862` — the anchor tile's roll. The C# reads the
+        // tile UNGUARDED — a null or out-of-bounds tile throws
+        // (`NullReferenceException` / `IndexOutOfRangeException`) and
+        // aborts the tick before `Main.rand.Next`; mirror that interruption
+        // with an early return so no roll is consumed and the NPC does not
+        // re-anchor (AUDIT 09/a09-050).
+        let Some(anchor_tile) = env.world.tile(npc.ai[2] as i32 / 16, npc.ai[3] as i32 / 16) else {
+            return;
         };
+        let max_value = if anchor_tile.kind == 519 { 30 } else { 4 };
         if env.rng.next_max(max_value) != 0 {
             return;
         }
@@ -711,6 +712,33 @@ mod tests {
         } else {
             assert_eq!(rng.peek(), oracle.peek(), "the failed roll draws once");
         }
+    }
+
+    /// `:47858-47862` — the anchor tile read is unguarded in the C#: a
+    /// null or out-of-bounds tile throws and aborts the tick before
+    /// `Main.rand.Next`. The port returns early on `None` instead of
+    /// rolling with type 0 (AUDIT 09/a09-050).
+    #[test]
+    fn w4_d33_s114_oob_anchor_tile_aborts_the_reperch_without_a_roll() {
+        let w = air();
+        let mut rng = UnifiedRandom::new(114);
+        let before = rng.peek();
+        // The anchor sits at the NPC's centre (-35, -35) -> tile (-2, -2),
+        // outside the 400x300 world.
+        let mut n = fly(-40.0, -40.0);
+        n.local_ai[1] = 0.0;
+        let mut env = Style114Env {
+            world: &w,
+            rng: &mut rng,
+            neighbors: &[],
+            players: &[],
+            net_mode: 0,
+            world_surface: 200.0,
+        };
+        style114_step(&mut n, &mut env);
+        assert_eq!(env.rng.peek(), before, "no Next(maxValue) draw");
+        assert_eq!((n.ai[2], n.ai[3]), (-35.0, -35.0), "the anchor is unchanged");
+        assert!(!n.net_update, "no re-anchor");
     }
 
     /// `NPC.cs:80180-80207` — FindCattailTop's reservoir: two cattail

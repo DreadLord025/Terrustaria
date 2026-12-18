@@ -452,15 +452,21 @@ pub fn style113_step(npc: &mut Npc, env: &mut Style113Env<'_>) -> Style113Outcom
         });
         npc.net_update = true;
     }
-    // `:48494-48497` — the size round trip.
+    // `:48494-48497` — the size round trip: `position = Center`;
+    // `Size = new Vector2(20f, 20f) * ai[1]`; `scale = ai[1]`;
+    // `Center = position`. The `Entity.Size` setter truncates to
+    // `width = (int)value.X; height = (int)value.Y` (`Entity.cs:164-168`)
+    // and `Center` re-centres by `(float)width / 2f` / `(float)height / 2f`
+    // (`Entity.cs:56-59`), so the box is the int-truncated 20*ai[1] and the
+    // recentre uses that int size (AUDIT 09/a09-049).
     let (w0, h0) = npc.size();
     let old_center = Vec2::new(npc.x + w0 / 2.0, npc.y + h0 / 2.0);
-    let new_w = 20.0 * npc.ai[1];
-    let new_h = 20.0 * npc.ai[1];
-    npc.size_override = Some((new_w, new_h));
+    let new_w = (20.0 * npc.ai[1]) as i32;
+    let new_h = (20.0 * npc.ai[1]) as i32;
+    npc.size_override = Some((new_w as f32, new_h as f32));
     npc.scale = npc.ai[1];
-    npc.x = old_center.x - new_w / 2.0;
-    npc.y = old_center.y - new_h / 2.0;
+    npc.x = old_center.x - new_w as f32 / 2.0;
+    npc.y = old_center.y - new_h as f32 / 2.0;
     let (w, h) = npc.size();
     let slave = balloon_slave_check(npc, env);
     npc.rotation = npc.vx * 0.05;
@@ -773,8 +779,10 @@ mod tests {
         assert!(out2.slave_ride.is_none(), "the pop RETURNs (:48532)");
     }
 
-    /// `:48494-48497` — the size round trip: the box re-centres on the
-    /// OLD centre at 20×ai[1]; scale = ai[1].
+    /// `:48494-48497` / `Entity.cs:164-168,56-59` — the size round trip:
+    /// `Size = new Vector2(20f, 20f) * ai[1]` truncates to int
+    /// `width`/`height`, `Center = position` re-centres by
+    /// `(float)width / 2f`; scale = ai[1].
     #[test]
     fn w4_d33_s113_the_size_round_trip() {
         let w = air();
@@ -798,6 +806,34 @@ mod tests {
         assert_eq!(n.scale, 0.5);
         // The old centre (110, 110) — the new top-left (105, 105).
         assert_eq!((n.x, n.y), (105.0, 105.0));
+
+        // Fractional 20*ai[1]: the C# `Entity.Size` setter truncates to
+        // int (0.48 -> 9.6 -> 9, 0.855 -> 17.1 -> 17, 1.32 -> 26.4 ->
+        // 26), then `Center = position` re-centres by `(float)width / 2f`.
+        for (ai1, size) in [(0.48f32, 9.0f32), (0.855, 17.0), (1.32, 26.0)] {
+            let mut n = balloon(100.0, 100.0);
+            n.ai[1] = ai1;
+            let mut gore = GorePool::new();
+            let mut rng = UnifiedRandom::new(113);
+            let mut env = Style113Env {
+                world: &w,
+                gore: &mut gore,
+                rng: &mut rng,
+                players: &players,
+                wind_speed_target: 0.0,
+                net_mode: 0,
+                slave: Some(slave()),
+                ticker: 7,
+            };
+            let _ = style113_step(&mut n, &mut env);
+            assert_eq!(n.size_override, Some((size, size)), "ai[1] {ai1}");
+            assert_eq!(n.scale, ai1);
+            assert_eq!(
+                (n.x, n.y),
+                (110.0 - size / 2.0, 110.0 - size / 2.0),
+                "the int-size centre, ai[1] {ai1}"
+            );
+        }
     }
 
     /// `:48647-48666` — the stale slave resets ai[3] = -1 + netUpdate;
