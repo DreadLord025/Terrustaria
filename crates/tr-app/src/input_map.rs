@@ -159,6 +159,16 @@ impl MapAction {
 /// the menuMode 27 row order (`array11`, `Main.cs:50505-50520`): `W, S, A, D`
 /// — the source assigns `cUp = "W"`, `cLeft = "A"`, `cDown = "S"`,
 /// `cRight = "D"`, and the screen lists Up, Down, Left, Right.
+///
+/// F609 c0661 — the ONE row the static seeds do not carry is Throw: the live
+/// 1.4.6.2 keyboard profile is built by `PlayerInput.Reset(Redigit, Keyboard)`
+/// (`PlayerInput.cs:2089-2126`), which adds every other trigger but never
+/// `"Throw"`; the active "Custom" profile is initialized from that preset
+/// (`PlayerInput.cs:742-744`, `:757`). `Main.cThrowItem = "T"` reaches
+/// `KeyStatus["Throw"]` only in the legacy `currentValue <= 162` load block
+/// (`Main.cs:4838-4865`). Seed Throw empty like the preset (the Manage
+/// Controls preset table `input_profiles::KB` also omits it), so gameplay and
+/// the controls screen agree.
 pub fn default_binds() -> [String; BIND_COUNT] {
     [
         "W",           // cUp
@@ -166,7 +176,7 @@ pub fn default_binds() -> [String; BIND_COUNT] {
         "A",           // cLeft
         "D",           // cRight
         "Space",       // cJump
-        "T",           // cThrowItem
+        "",            // cThrowItem: unbound in the 1.4.6.2 default profile
         "Escape",      // cInv
         "H",           // cHeal
         "J",           // cMana
@@ -691,7 +701,11 @@ mod tests {
         assert_eq!(b[Action::Down.index()], "S");
         assert_eq!(b[Action::Right.index()], "D");
         assert_eq!(b[Action::Jump.index()], "Space");
-        assert_eq!(b[Action::Throw.index()], "T");
+        // F609 c0661 — `PlayerInput.Reset(Redigit, Keyboard)`
+        // (`PlayerInput.cs:2089-2126`) never adds "Throw"; the legacy
+        // `KeyStatus["Throw"] = { cThrowItem }` write only runs for config
+        // `currentValue <= 162` (`Main.cs:4838-4865`).
+        assert_eq!(b[Action::Throw.index()], "", "Throw is unbound by default");
         assert_eq!(b[Action::QuickHeal.index()], "H");
         assert_eq!(b[Action::QuickMana.index()], "J");
         assert_eq!(b[Action::QuickBuff.index()], "B");
@@ -714,9 +728,46 @@ mod tests {
     /// key is the same string — the round trip the settings screen relies on.
     #[test]
     fn every_default_name_round_trips() {
-        for name in default_binds().iter().chain(default_map_binds().iter()) {
+        for name in default_binds()
+            .iter()
+            .chain(default_map_binds().iter())
+            .filter(|name| !name.is_empty())
+        {
             let code = parse_key(name).unwrap_or_else(|| panic!("{name} parses"));
             assert_eq!(&key_name(code), name, "{name} round-trips");
+        }
+    }
+
+    /// F609 c0661 — the 1.4.6.2 default keyboard profile (Redigit preset copied
+    /// into the active "Custom" profile) leaves `"Throw"` unbound
+    /// (`PlayerInput.cs:2089-2126`: no `KeyStatus["Throw"].Add`; only the
+    /// legacy `currentValue <= 162` block writes it from `cThrowItem`,
+    /// `Main.cs:4838-4865`). The port's gameplay default, its `Settings::default`
+    /// seed, and the Manage Controls preset table must all agree: T does not
+    /// throw, and the `Throw` row is empty in both sources.
+    #[test]
+    fn c0661_throw_is_unbound_in_the_default_keyboard_profile() {
+        let b = default_binds();
+        assert_eq!(b[Action::Throw.index()], "");
+        assert!(!is_bound(&b, Action::Throw, KeyCode::KeyT), "T does not throw");
+        assert_eq!(action_for(&b, KeyCode::KeyT), None, "T is not a gameplay row");
+        // Settings::default seeds from this one table (`settings.rs`).
+        let s = crate::settings::Settings::default();
+        assert_eq!(s.keybinds[Action::Throw.index()], "");
+        // The Manage Controls preset table omits "Throw" as the C# preset does.
+        use crate::input_profiles::{preset_adds, InputMode, PresetProfiles};
+        for style in [
+            PresetProfiles::Redigit,
+            PresetProfiles::Yoraiz0r,
+            PresetProfiles::ConsolePs,
+            PresetProfiles::ConsoleXBox,
+        ] {
+            assert!(
+                preset_adds(style, InputMode::Keyboard)
+                    .iter()
+                    .all(|(trigger, _)| *trigger != "Throw"),
+                "{style:?}: the preset never binds Throw"
+            );
         }
     }
 

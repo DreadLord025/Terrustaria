@@ -600,12 +600,13 @@ pub(crate) fn drain_grass(
     }
 }
 
-/// `GetTileDrawData` case 184's glow-mask colour (`TileDrawing.cs:6114-6143`):
+/// `GetTileDrawData` case 184's glow-mask colour (`TileDrawing.cs:6227-6261`):
 /// the five long-moss frame columns (`frameX` 110/132/154/176/198) each pick
-/// one of `TileDrawing`'s `_*MossGlow` colours, all on `GlowMask[127]`. The
-/// bytes come from the same table f15's `drawdata_cases_a` pass uses, so the
-/// two consumers cannot drift. Column 220 (the disco moss) stays with f15.
-fn moss_glow_color(frame_x: i16) -> Option<[u8; 4]> {
+/// one of `TileDrawing`'s `_*MossGlow` colours, and the disco-moss column 220
+/// picks `new Color(Main.DiscoR, Main.DiscoG, Main.DiscoB)` (`:6256-6261`),
+/// all on `GlowMask[127]`. The five bytes come from the same table f15's
+/// `drawdata_cases_a` pass uses, so the two consumers cannot drift.
+fn moss_glow_color(frame_x: i16, disco: [u8; 3]) -> Option<[u8; 4]> {
     use crate::drawdata_cases_a::{
         ARGON_MOSS_GLOW, KRYPTON_MOSS_GLOW, LAVA_MOSS_GLOW, VIOLET_MOSS_GLOW, XENON_MOSS_GLOW,
     };
@@ -615,6 +616,9 @@ fn moss_glow_color(frame_x: i16) -> Option<[u8; 4]> {
         154 => Some(XENON_MOSS_GLOW),
         176 => Some(ARGON_MOSS_GLOW),
         198 => Some(VIOLET_MOSS_GLOW),
+        // `TileDrawing.cs:6256-6261`: `new Color(Main.DiscoR, Main.DiscoG,
+        // Main.DiscoB)` — the byte ctor's alpha is 255.
+        220 => Some([disco[0], disco[1], disco[2], 255]),
         _ => None,
     }
 }
@@ -638,6 +642,7 @@ pub(crate) fn drain_any_directional_grass(
     seam: &mut impl DrainCellLight,
     show_invisible: bool,
     points: &[(i32, i32)],
+    disco: [u8; 3],
     out: &mut Vec<DrainSprite>,
 ) {
     for &(x, y) in points {
@@ -696,11 +701,12 @@ pub(crate) fn drain_any_directional_grass(
         };
         // `num3 += pushX * num4 + pushY * num5` (`:8468`).
         num3 += push_x * num4 as f32 + push_y * num5 as f32;
-        // `GetTileDrawData` case 184's glow (`:6114-6143`): the five moss
-        // columns set `glowTexture = GlowMask[127]` + the moss colour, drawn
-        // with the SAME tile rect/origin/rotation as the sprite (`:8473-8476`).
+        // `GetTileDrawData` case 184's glow (`TileDrawing.cs:6227-6261`): the
+        // five long-moss columns and the disco-moss column 220 set
+        // `glowTexture = GlowMask[127]` + the moss/disco colour, drawn with
+        // the SAME tile rect/origin/rotation as the sprite (`:8656-8659`).
         let glow = if kind == 184 {
-            moss_glow_color(tile.frame_x).map(|c| DrainGlow {
+            moss_glow_color(tile.frame_x, disco).map(|c| DrainGlow {
                 mask: 127,
                 src_y_add: 0,
                 // `DrawAnyDirectionalGrass` draws the glow from the SPRITE
@@ -1913,7 +1919,7 @@ pub(crate) fn drain_one_pass(
         ),
         DrainPass::AnyDirectionalGrass => drain_any_directional_grass(
             world, wind, light, grass_counter, rng, seam, show_invisible,
-            points, sprites,
+            points, disco, sprites,
         ),
         DrainPass::ReverseVines => {
             drain_reverse_vines(world, wind, vine_counter, show_invisible, points, rising)
@@ -2302,7 +2308,8 @@ mod tests {
             let mut seam = PlainLight;
             let mut out = Vec::new();
             drain_any_directional_grass(
-                &w, &wind, &light, 0.0, &mut rng, &mut seam, false, &[(5, y)], &mut out,
+                &w, &wind, &light, 0.0, &mut rng, &mut seam, false, &[(5, y)],
+                [255, 128, 0], &mut out,
             );
             assert_eq!(out.len(), 1);
             let s = &out[0];
@@ -2328,6 +2335,93 @@ mod tests {
                 _ => unreachable!(),
             }
         }
+    }
+
+    /// F609 c2220 — `GetTileDrawData` case 184 (`TileDrawing.cs:6256-6261`)
+    /// sets `glowTexture = GlowMask[127]` and
+    /// `glowColor = new Color(Main.DiscoR, Main.DiscoG, Main.DiscoB)` for the
+    /// disco-moss column `frameX == 220`, and `DrawAnyDirectionalGrass` draws
+    /// it with the sprite rect/origin (`:8656-8659`). The slow-moss columns
+    /// keep their fixed colours; other columns stay glow-less.
+    #[test]
+    fn c2220_disco_moss_glow_rides_the_any_directional_drain() {
+        let mut w = world(20, 60);
+        put(&mut w, 5, 20, 184, 220, 0);
+        let wind = calm_wind();
+        let light = LightMap::new();
+        let disco = [12u8, 34, 56];
+        let mut rng = UnifiedRandom::new(1);
+        let mut seam = PlainLight;
+        let mut out = Vec::new();
+        drain_any_directional_grass(
+            &w, &wind, &light, 0.0, &mut rng, &mut seam, false, &[(5, 20)],
+            disco, &mut out,
+        );
+        assert_eq!(out.len(), 1);
+        let g = out[0]
+            .glow
+            .expect("frameX 220 carries GlowMask[127] + the disco colour");
+        assert_eq!(g.mask, 127);
+        assert_eq!(
+            g.color,
+            [
+                disco[0] as f32 / 255.0,
+                disco[1] as f32 / 255.0,
+                disco[2] as f32 / 255.0,
+                1.0
+            ]
+        );
+        assert!(!g.omit_add_fr_x, "the sprite rect keeps addFrX (:8658)");
+        assert!(!g.full_height, "the sprite rect keeps tileHeight - halfBrick (:8658)");
+        // The drain_one_pass seam forwards `disco` to bucket 10 too.
+        let mut buckets = DrainBuckets::new();
+        buckets.points[BUCKET_ANY_DIRECTIONAL_GRASS] = vec![(5, 20)];
+        let mut rng2 = UnifiedRandom::new(1);
+        let mut seam2 = PlainLight;
+        let mut ported = RecordingBodies::default();
+        let mut sprites = Vec::new();
+        let mut fairy = Vec::new();
+        let mut rising = Vec::new();
+        let mut jars = Vec::new();
+        let mut flames = Vec::new();
+        drain_one_pass(
+            DrainPass::AnyDirectionalGrass, &w, &wind, &light, 0.0, 0.0, 0.0,
+            &mut rng2, &mut seam2, &mut ported, false, disco, 0.0, 0, 0.0,
+            &buckets.points, &mut sprites, &mut fairy, &mut rising, &mut jars,
+            &mut flames,
+        );
+        assert_eq!(sprites.len(), 1);
+        assert_eq!(
+            sprites[0].glow.expect("drain_one_pass threads disco").color,
+            g.color
+        );
+        // A non-moss column has no glow; the slow-moss column keeps its table
+        // colour (`:6227-6254`).
+        let mut w0 = world(20, 60);
+        put(&mut w0, 5, 20, 184, 0, 0);
+        let mut out0 = Vec::new();
+        drain_any_directional_grass(
+            &w0, &wind, &light, 0.0, &mut rng, &mut seam, false, &[(5, 20)],
+            disco, &mut out0,
+        );
+        assert!(out0[0].glow.is_none(), "frameX 0 is not a moss column");
+        let mut w1 = world(20, 60);
+        put(&mut w1, 5, 20, 184, 110, 0);
+        let mut out1 = Vec::new();
+        drain_any_directional_grass(
+            &w1, &wind, &light, 0.0, &mut rng, &mut seam, false, &[(5, 20)],
+            disco, &mut out1,
+        );
+        let g1 = out1[0].glow.expect("frameX 110 is the lava-moss glow");
+        assert_eq!(g1.color[3], 1.0);
+        assert_ne!(
+            [g1.color[0], g1.color[1], g1.color[2]],
+            [
+                disco[0] as f32 / 255.0,
+                disco[1] as f32 / 255.0,
+                disco[2] as f32 / 255.0
+            ]
+        );
     }
 
     // -- DrawRisingVineStrip -------------------------------------------------

@@ -25169,6 +25169,38 @@ impl tr_core::gore::GoreRng for DynGoreRng<'_> {
     }
 }
 
+/// The `DustRng` twin of [`DynGoreRng`]: the erased `&mut dyn DropRng` that
+/// `ProjectilePool::update_dust` threads is adapted to `DustPool::new_dust`
+/// for the inline Kill dust loops (F609 c1846/c1847: the 645 and 459/709
+/// arms run their `Dust.NewDust` bodies at the C# position, inside the death
+/// hook, instead of the deferred death-dust tail).
+pub(crate) struct DynDustRng<'a>(pub(crate) &'a mut (dyn tr_core::loot::DropRng + 'a));
+impl tr_core::particles::DustRng for DynDustRng<'_> {
+    fn next_max(&mut self, max: i32) -> i32 {
+        self.0.next_range(0, max)
+    }
+    fn next_range(&mut self, min: i32, max: i32) -> i32 {
+        self.0.next_range(min, max)
+    }
+    fn next_float(&mut self) -> f32 {
+        self.0.next_float()
+    }
+}
+
+/// The 459/709 ring offset (`Projectile.cs:74745`/`:74750`):
+/// `new Vector2(width / 2, 0f).RotatedBy(6.2831854820251465 *
+/// Main.rand.NextDouble()) * (float)Main.rand.NextDouble() + Center` — the
+/// double angle through `cos`/`sin` (XNA `RotatedBy(double)`), the two
+/// `NextDouble` draws in argument order (angle then radius).
+fn charged_orb_ring_pos(rng: &mut dyn DropRng, center: Vec2, radius: f32) -> Vec2 {
+    let tau = std::f32::consts::PI * 2.0;
+    let angle = tau as f64 * rng.next_double();
+    let c = angle.cos() as f32;
+    let s = angle.sin() as f32;
+    let spun = Vec2::new(radius * c, radius * s);
+    center + spun * rng.next_double() as f32
+}
+
 pub(crate) struct ChaseResults {
     pub(crate) interception_time: f32,
     pub(crate) chaser_velocity: Vec2,
@@ -39544,6 +39576,8 @@ fn colliding_special_arm(
         rng: &mut dyn DropRng,
         luck: f32,
         local_owner: u8,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
         let kind = self.slots[slot].kind;
         let dolls = doll_flags(player);
@@ -39655,11 +39689,59 @@ fn colliding_special_arm(
                 p.pos.x -= (p.w as i32 / 2) as f32;
                 p.pos.y -= (p.h as i32 / 2) as f32;
             }
-            // `:72094-72125` — the 645 Lunar Flare: ONE celeb2-row gore at the
-            // CURRENT box (the placed cloud's 140×140 `:56983` or the flight's
-            // 10×10 `:6955`), NO resize and NO `Damage()` (the arm runs
-            // neither). The dust loops before are the dust lane's.
+            // `Projectile.cs:73373-73406` — the 645 Lunar Flare: the
+            // `flag10` solid-tile read, 4×`Dust.NewDust(31)` then 4×(
+            // `Dust.NewDust(229, alpha 0, scale 2.5)` + `Dust.NewDust(229,
+            // alpha 100, scale 1.5)`), THEN ONE celeb2-row gore at the
+            // CURRENT box (the placed cloud's 140×140 `:56983` or the
+            // flight's 10×10 `:6955`), NO resize and NO `Damage()`. F609
+            // c1846: the 12 dust calls (6 internals each, `Dust.cs:177-197`
+            // = 72 draws) run inline BEFORE the gore at their C# position;
+            // the bodies land on the live `DustPool` and the deferred
+            // death-dust `645` arm is no longer queued (`projectile.rs`
+            // snapshot gate).
             POISON_DART => {
+                let flag8 = {
+                    let p = &self.slots[slot];
+                    crate::projectile::solid_tile(
+                        world,
+                        p.pos.x as i32 / 16,
+                        p.pos.y as i32 / 16,
+                    )
+                };
+                {
+                    let p = &self.slots[slot];
+                    let (pos, w, h) = (p.pos, p.w as i32, p.h as i32);
+                    let mut dr = DynDustRng(rng);
+                    for _ in 0..4 {
+                        dust.new_dust(
+                            &mut dr, dust_ctx, world, pos, w, h, 31, 0.0, 0.0, 100,
+                            tr_core::particles::Color::default(), 1.5,
+                        );
+                    }
+                    for _ in 0..4 {
+                        let idx = dust.new_dust(
+                            &mut dr, dust_ctx, world, pos, w, h, 229, 0.0, 0.0, 0,
+                            tr_core::particles::Color::default(), 2.5,
+                        );
+                        let d = dust.slot_mut(idx);
+                        d.no_gravity = true;
+                        d.velocity *= 3.0;
+                        if flag8 {
+                            d.no_light = true;
+                        }
+                        let idx = dust.new_dust(
+                            &mut dr, dust_ctx, world, pos, w, h, 229, 0.0, 0.0, 100,
+                            tr_core::particles::Color::default(), 1.5,
+                        );
+                        let d = dust.slot_mut(idx);
+                        d.velocity *= 2.0;
+                        d.no_gravity = true;
+                        if flag8 {
+                            d.no_light = true;
+                        }
+                    }
+                }
                 if let Some(g) = self.gore_pool.as_mut() {
                     crate::projectile_gore_f::kill645_gore(
                         &self.slots[slot], g, rng, world,
@@ -39703,23 +39785,68 @@ fn colliding_special_arm(
                 }
                 self.damage_pve_boxed(slot, npcs, dolls, rng, luck);
             }
-            // `Projectile.cs:74727-74782` — the 459/709 arm: at scale ≥ 1 the
-            // 144×144 recentre + the box `Damage()` (`:74732-74741`) and TWO
-            // celeb2-row gores (`:74755-74762`, num374 = 2); below scale 1 the
-            // count is 0 (no gore, no resize, no Damage). The 709-only half
-            // (`:74763-74781`: the 80×80 pull-in + the 1110 spawn +
-            // timeLeft = 30*Next(2,6)) sits OUTSIDE the scale gate in the C#.
+            // `Projectile.cs:74727-74782` — the 459/709 arm: scale >= 1 does
+            // the 144×144 recentre + the box `Damage()` (`:74732-74741`) and
+            // sets num372=7, num373=30, num374=2; below scale 1 the counts
+            // are 3/10/0 (no resize, no Damage). The dust loops
+            // (`:74742-74754`) run for EVERY scale and precede the gore loop
+            // (`:74755-74762`); each ring puff spends `Dust.NewDust`'s 6
+            // internals (`Dust.cs:177-197`) and then the two `NextDouble`
+            // draws of the ring position (`:74745`/`:74750`) = 8 draws.
+            // F609 c1847: the 296 (scale >= 1) / 104 (scale < 1) draws and
+            // bodies run inline here at the C# order; the deferred
+            // death-dust `459 | 709` arm is no longer queued
+            // (`projectile.rs` snapshot gate). The 709-only half
+            // (`:74763-74781`) sits OUTSIDE the scale gate in the C#.
             CHARGED_BLASTER_ORB | MONK_STAFF_T3_ALT_SHOT_KIND => {
-                if self.slots[slot].scale >= 1.0 {
+                let burst = self.slots[slot].scale >= 1.0;
+                if burst {
                     resize(&mut self.slots[slot], 144.0);
                     self.damage_pve_boxed(slot, npcs, dolls, rng, luck);
+                }
+                let (n31, n226) = if burst { (7, 30) } else { (3, 10) };
+                {
+                    let p = &self.slots[slot];
+                    let (pos, w, h, center) = if burst {
+                        let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+                        (p.pos, 144, 144, center)
+                    } else {
+                        (
+                            p.pos,
+                            p.w as i32,
+                            p.h as i32,
+                            Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5),
+                        )
+                    };
+                    let radius = (w / 2) as f32;
+                    let mut dr = DynDustRng(rng);
+                    for _ in 0..n31 {
+                        let idx = dust.new_dust(
+                            &mut dr, dust_ctx, world, pos, w, h, 31, 0.0, 0.0, 100,
+                            tr_core::particles::Color::default(), 1.5,
+                        );
+                        dust.slot_mut(idx).position =
+                            charged_orb_ring_pos(&mut *dr.0, center, radius);
+                    }
+                    for _ in 0..n226 {
+                        let idx = dust.new_dust(
+                            &mut dr, dust_ctx, world, pos, w, h, 226, 0.0, 0.0, 0,
+                            tr_core::particles::Color::default(), 1.5,
+                        );
+                        let d = dust.slot_mut(idx);
+                        d.position = charged_orb_ring_pos(&mut *dr.0, center, radius);
+                        d.no_gravity = true;
+                        d.velocity *= 1.0; // `:74753` (no-op, kept verbatim)
+                    }
+                }
+                if burst {
                     if let Some(g) = self.gore_pool.as_mut() {
                         crate::projectile_gore_g::kill_row_gores(
                             &self.slots[slot], 2, g, rng, world,
                         );
                     }
                 }
-                // `Projectile.cs:74763-74781` — the 709-only half runs for
+                // `Projectile.cs:74763-74781` - the 709-only half runs for
                 // every scale (the C# `if (type == 709 && Main.myPlayer ==
                 // owner)` after the scale block closes at `:74741`).
                 if kind == MONK_STAFF_T3_ALT_SHOT_KIND {
@@ -49509,7 +49636,21 @@ fn colliding_special_arm(
                     // the SPIDER_EGG death arm drains it inline ahead of
                     // `egg_hatch`; do not queue it on the deferred death-dust
                     // lane (it would draw twice and after the hatch).
-                    if self.slots[i].kind != SPIDER_EGG {
+                    // F609 c1846/c1847 — the 645 and 459/709 Kill dust loops
+                    // (and their two explicit NextDouble ring draws) are
+                    // emitted INLINE in `gore_death_arms` at their C# body
+                    // position (dust before gores, `Projectile.cs:73373-73406`
+                    // / `:74727-74762`); do not queue them on the deferred
+                    // pass-tail death-dust lane (the `645` and `459 | 709`
+                    // arms there would double-draw; they are unreachable on
+                    // the live path now and are a follow-up removal).
+                    if !matches!(
+                        self.slots[i].kind,
+                        SPIDER_EGG
+                            | POISON_DART
+                            | CHARGED_BLASTER_ORB
+                            | MONK_STAFF_T3_ALT_SHOT_KIND
+                    ) {
                         let mut snap =
                             crate::projectile_death_dust::DeathSnapshot::of(&self.slots[i]);
                         snap.apprentice_t3 =
@@ -49691,6 +49832,8 @@ fn colliding_special_arm(
                     rng,
                     luck,
                     local_owner,
+                    dust,
+                    dust_ctx,
                 );
                 // W4-d78 batch 2 — `Kill()`'s hostile resize-blasts: the
                 // 452/454 arms (`:72987`/`:73014`) and the 448 shell
@@ -85818,7 +85961,8 @@ mod w4_d17_followup_meteor_tests {
             npc.defense_override = Some(0);
             let mut npcs = vec![npc];
             let mut rng = tr_core::tile_light::FastRandom::new(7);
-            pool.gore_death_arms(slot, &w, &mut npcs, None, &mut rng, 0.0, 0);
+            let (mut dust, dust_ctx) = scratch_dust(&w);
+            pool.gore_death_arms(slot, &w, &mut npcs, None, &mut rng, 0.0, 0, &mut dust, &dust_ctx);
             let s = &pool.slots()[slot];
             assert_eq!((s.w, s.h), (side, side), "kind {kind}: Resize");
             // 24 -> +12 -> 412,312 -> 153 -> x-76 = 336,236; centre (412.5,312.5).
@@ -85844,7 +85988,8 @@ mod w4_d17_followup_meteor_tests {
             npcs[0].max_hp = 1000;
             npcs[0].defense_override = Some(0);
             let mut rng = tr_core::tile_light::FastRandom::new(7);
-            pool.gore_death_arms(slot, &w, &mut npcs, None, &mut rng, 0.0, 0);
+            let (mut dust, dust_ctx) = scratch_dust(&w);
+            pool.gore_death_arms(slot, &w, &mut npcs, None, &mut rng, 0.0, 0, &mut dust, &dust_ctx);
             let s = &pool.slots()[slot];
             assert_eq!((s.w, s.h), (side, side), "kind {kind}: remote resize");
             assert_eq!(s.local_ai[1], 0.0, "kind {kind}: remote skips localAI[1]");
@@ -91384,20 +91529,22 @@ mod w4_g16_batch3_kill_gore_tests_extra {
         }
     }
 
-    /// The 645 Lunar Flare (`:72094-72125`): ONE celeb2-row gore at the
-    /// CURRENT box (no resize, no Damage). The row is Next(100)×2 + Next(61,64)
-    /// + the two kicks + Next(-10,11)×2 — seven ranges.
+    /// The 645 Lunar Flare (`Projectile.cs:73373-73406`, the 1.4.5.8
+    /// `:72094-72125` arm): the 4×`Dust.NewDust(31)` + 4×(`Dust.NewDust(229,
+    /// alpha 0, scale 2.5)` + `Dust.NewDust(229, alpha 100, scale 1.5)`)
+    /// loops run BEFORE ONE celeb2-row gore at the CURRENT box (no resize, no
+    /// Damage). Each `Dust.NewDust` spends six internal draws
+    /// (`Dust.cs:177-197`); the box is 10×10 so both position draws are
+    /// `Next(6)`.
     ///
-    /// The stream is 13 draws, not 7: the ONE update that kills the slot also
-    /// runs the dart's AI tick first (`:56956-57027`), and the per-tick dust
-    /// 229 spawn at `:56968` consumes `Dust.NewDust`'s six internal draws
-    /// (`Dust.cs:170-190` — pos X/Y `Next(num-4)`, velocity X/Y
-    /// `Next(-20,21)`, frame Y `Next(3)`, scale `Next(-20,21)`) BEFORE the
-    /// lifetime kill reaches `Kill()`. That arm is wired as
-    /// `projectile_ai001_c::poison_dart`'s `consume_new_dust_draws` call; the
-    /// earlier 7-draw pin predated it (the dust-skip convention was later
-    /// narrowed to "skip the body, keep the draws", matching the live
-    /// `UpdateProjectiles` stream). Production peek = 1717939497.
+    /// Full C# stream = 85 draws: 6 from the dart AI tick's per-tick dust 229
+    /// (`:56968`, wired as `projectile_ai001_c::poison_dart`'s
+    /// `consume_new_dust_draws`) + 12×6 = 72 kill-dust draws + the 7 gore
+    /// draws (`Next(100)×2`, `Next(61,64)`, the two ctor kicks,
+    /// `Next(-10,11)×2`). F609 c1846: the 72 kill-dust draws were previously
+    /// deferred to the pass-tail death-dust arm (and omitted from this
+    /// witness, which pinned the 13-draw hook-only order); they now run
+    /// inline at the C# position. Production peek = 270511059.
     #[test]
     fn w4_g16_b3_the_645_gore_draws_the_celeb2_row_once() {
         let mut pool = ProjectilePool::new();
@@ -91419,8 +91566,19 @@ mod w4_g16_batch3_kill_gore_tests_extra {
         let _ = twin.next_range(-20, 21);
         let _ = twin.next_max(3);
         let _ = twin.next_range(-20, 21);
-        // `:72120` — the celeb2-row gore: Next(100)×2 + Next(61,64) + the
-        // two ctor kicks (Next(10,31), Next(-20,21)) + Next(-10,11)×2.
+        // `:73376-73398` — 4× dust-31 + 4×2 dust-229 at the 10×10 box:
+        // each `Dust.NewDust` is Next(10-4)×2 + Next(-20,21)×2 + Next(3) +
+        // Next(-20,21) (`Dust.cs:177-197`).
+        for _ in 0..12 {
+            let _ = twin.next_max(6);
+            let _ = twin.next_max(6);
+            let _ = twin.next_range(-20, 21);
+            let _ = twin.next_range(-20, 21);
+            let _ = twin.next_max(3);
+            let _ = twin.next_range(-20, 21);
+        }
+        // `:73399-73406` — the celeb2-row gore: Next(100)×2 + Next(61,64) +
+        // the two ctor kicks (Next(10,31), Next(-20,21)) + Next(-10,11)×2.
         let _ = twin.next_range(0, 100);
         let _ = twin.next_range(0, 100);
         let _ = twin.next_range(61, 64);
@@ -91428,20 +91586,34 @@ mod w4_g16_batch3_kill_gore_tests_extra {
         let _ = twin.next_range(-20, 21);
         let _ = twin.next_range(-10, 11);
         let _ = twin.next_range(-10, 11);
-        assert_eq!(rng.peek(), twin.peek(), "the 645 celeb2 row");
-        assert_eq!(twin.peek(), 1_717_939_497, "the re-derived 13-draw pin");
+        assert_eq!(rng.peek(), twin.peek(), "the 645 dust-then-gore stream");
+        assert_eq!(twin.peek(), 270_511_059, "the full 85-draw C# pin");
+        assert!(
+            pool.drain_death_dust().is_empty(),
+            "645 dust runs inline, not on the deferred death-dust lane"
+        );
         let gore = pool.take_gore_pool().unwrap();
         let active = gore.slots().iter().filter(|g| g.active).count();
         assert_eq!(active, 1, "one gore");
         assert!((pool.slots()[slot].w - 10.0).abs() < 1e-6, "no resize (the flight box)");
     }
 
-    /// The 459 Charged Blaster Orb (`:73338-73389`): at scale ≥ 1 the 144×144
-    /// recentre + TWO celeb2-row gores; below scale 1 NOTHING (count 0, no
-    /// resize). Both arms are pinned.
+    /// The 459 Charged Blaster Orb (`Projectile.cs:74727-74762`; the 1.4.5.8
+    /// `:73338-73389` arm): at scale ≥ 1 the 144×144 recentre + `Damage()`,
+    /// then 7 dust-31 + 30 dust-226, then TWO celeb2-row gores; below scale 1
+    /// no resize/Damage/gores, but the 3 dust-31 + 10 dust-226 loops still
+    /// run. Each ring puff spends `Dust.NewDust`'s six internals +
+    /// `NextDouble()`×2 for the ring position (`:74745`/`:74750`) = 8 draws:
+    /// scale ≥ 1 = 37×8 = 296 dust draws + 14 gore draws = 310; scale < 1 =
+    /// 1 AI-tick `Next(3)` draw at scale 0.8 < 0.85 + 13×8 = 104 dust draws
+    /// (the AI latch shrinks the box to 17×17, so the position draws are
+    /// `Next(13)`) = 105. F609 c1847: the dust loops were deferred to the
+    /// pass-tail death-dust arm (and omitted from this witness); they now run
+    /// inline before the gores. Peek pins: -837757196 (scale ≥ 1),
+    /// 369329542 (scale < 1).
     #[test]
     fn w4_g16_b3_the_blaster_orb_gates_on_scale() {
-        // scale ≥ 1: two gores + the 144 resize.
+        // scale ≥ 1: 7+30 ring dusts on the 144×144 box, then two gores.
         let mut pool = ProjectilePool::new();
         let slot = pool
             .spawn_with_data_ai_owned(CHARGED_BLASTER_ORB, 0, 100.0, 100.0, 0.0, 0.0, 50, 0.0, 0.0, 1.3)
@@ -91453,6 +91625,19 @@ mod w4_g16_batch3_kill_gore_tests_extra {
         let mut rng = UnifiedRandom::new(51);
         kill_tick(&mut pool, &mut w, &mut rng);
         let mut twin = UnifiedRandom::new(51);
+        // `:74742-74754` — 37 ring puffs, each NewDust (144 wide → Next(140)
+        // ×2, velocity pair, frame, scale) then the two ring NextDouble.
+        for _ in 0..37 {
+            let _ = twin.next_max(140);
+            let _ = twin.next_max(140);
+            let _ = twin.next_range(-20, 21);
+            let _ = twin.next_range(-20, 21);
+            let _ = twin.next_max(3);
+            let _ = twin.next_range(-20, 21);
+            let _ = twin.next_double();
+            let _ = twin.next_double();
+        }
+        // `:74755-74762` — two celeb2-row gores.
         for _ in 0..2 {
             let _ = twin.next_range(0, 100);
             let _ = twin.next_range(0, 100);
@@ -91462,9 +91647,16 @@ mod w4_g16_batch3_kill_gore_tests_extra {
             let _ = twin.next_range(-10, 11);
             let _ = twin.next_range(-10, 11);
         }
-        assert_eq!(rng.peek(), twin.peek(), "the two celeb2 rows");
+        assert_eq!(rng.peek(), twin.peek(), "the 459 296-dust + 14-gore stream");
+        assert_eq!(twin.peek(), -837_757_196, "the full 310-draw C# pin");
+        assert!(
+            pool.drain_death_dust().is_empty(),
+            "459 dust runs inline, not on the deferred death-dust lane"
+        );
         assert!((pool.slots()[slot].w - 144.0).abs() < 1e-6, "144×144 at scale ≥ 1");
-        // scale < 1: no gore, no resize, no draw.
+        // scale < 1: the 459 AI latch sets the box to 17×17 (22·0.8 truncated)
+        // and takes the scale < 0.85 `Next(3)` draw; the Kill arm then runs
+        // 3+10 ring dusts on that box, no gores, no resize.
         let mut pool = ProjectilePool::new();
         let slot = pool
             .spawn_with_data_ai_owned(CHARGED_BLASTER_ORB, 0, 100.0, 100.0, 0.0, 0.0, 50, 0.0, 0.0, 0.8)
@@ -91475,10 +91667,26 @@ mod w4_g16_batch3_kill_gore_tests_extra {
         let mut w = world();
         let mut rng = UnifiedRandom::new(51);
         kill_tick(&mut pool, &mut w, &mut rng);
-        let twin = UnifiedRandom::new(51);
-        assert_eq!(rng.peek(), twin.peek(), "count 0 draws nothing");
+        let mut twin = UnifiedRandom::new(51);
+        // `:55621-55631` — the AI tick's `Next(3)` at scale 0.8 < 0.85.
+        let _ = twin.next_range(0, 3);
+        // `:74742-74754` — 13 ring puffs, each NewDust (17 wide → Next(13)
+        // ×2, velocity pair, frame, scale) then the two ring NextDouble.
+        for _ in 0..13 {
+            let _ = twin.next_max(13);
+            let _ = twin.next_max(13);
+            let _ = twin.next_range(-20, 21);
+            let _ = twin.next_range(-20, 21);
+            let _ = twin.next_max(3);
+            let _ = twin.next_range(-20, 21);
+            let _ = twin.next_double();
+            let _ = twin.next_double();
+        }
+        assert_eq!(rng.peek(), twin.peek(), "the 459 1+104-draw below-scale stream");
+        assert_eq!(twin.peek(), 369_329_542, "the full 105-draw C# pin");
         let gore = pool.take_gore_pool().unwrap();
         assert_eq!(gore.slots().iter().filter(|g| g.active).count(), 0, "no gore below scale 1");
+        assert!((pool.slots()[slot].w - 17.0).abs() < 1e-6, "the AI-latched 17×17 box, no Kill resize");
     }
 
     /// The 664 DD2 shot (`:71821-71900`): the 96×96 recentre (num129 = 6, no
@@ -96449,19 +96657,9 @@ mod f044_cluster_tests {
 
     #[test]
     fn f044_c1710_the_709_kill_half_runs_below_scale_one() {
-        struct LifeRng {
-            draws: usize,
-        }
-        impl DropRng for LifeRng {
-            fn next_range(&mut self, min: i32, max: i32) -> i32 {
-                assert_eq!((min, max), (2, 6), "the 709 timeLeft draw");
-                self.draws += 1;
-                4
-            }
-            fn next_float(&mut self) -> f32 {
-                0.0
-            }
-        }
+        // F609 c1847 — the 459|709 arm's 3+10 Kill dust rings
+        // (`Projectile.cs:74742-74754`) run for EVERY scale; at scale 0.6 the
+        // 1110 half (`:74763-74781`) follows them (one `Next(2,6)` draw).
         let w = World::new("t".into(), 64, 64);
         let mut pool = ProjectilePool::new();
         {
@@ -96478,8 +96676,28 @@ mod f044_cluster_tests {
             p.magic = true;
         }
         let mut npcs: Vec<Npc> = Vec::new();
-        let mut rng = LifeRng { draws: 0 };
-        pool.gore_death_arms(0, &w, &mut npcs, None, &mut rng, 0.0, 0);
+        let mut rng = tr_core::UnifiedRandom::new(1);
+        let mut twin = tr_core::UnifiedRandom::new(1);
+        let (mut dust, dust_ctx) = scratch_dust(&w);
+        pool.gore_death_arms(
+            0, &w, &mut npcs, None, &mut rng, 0.0, 0, &mut dust, &dust_ctx,
+        );
+        // 13 ring dusts on the 12×12 box: each NewDust is Next(8)×2 +
+        // Next(-20,21)×2 + Next(3) + Next(-20,21), then the two ring
+        // NextDouble draws (`:74745`/`:74750`); then the 709-only Next(2,6).
+        for _ in 0..13 {
+            let _ = twin.next_max(8);
+            let _ = twin.next_max(8);
+            let _ = twin.next_range(-20, 21);
+            let _ = twin.next_range(-20, 21);
+            let _ = twin.next_max(3);
+            let _ = twin.next_range(-20, 21);
+            let _ = twin.next_double();
+            let _ = twin.next_double();
+        }
+        let _ = twin.next_range(2, 6);
+        assert_eq!(rng.peek(), twin.peek(), "the 104 dust + 1 timeLeft draws");
+        assert_eq!(twin.peek(), 657_187_435, "the 105-draw C# pin");
         let s = &pool.slots()[0];
         assert_eq!(
             (s.w, s.h),
@@ -96495,7 +96713,11 @@ mod f044_cluster_tests {
         assert_eq!(circle.damage, 50);
         assert_eq!(circle.time_left, 120, "30 * Next(2,6)=4");
         assert_eq!(circle.pos, Vec2::new(360.0, 260.0), "centre (400,300) - 40");
-        assert_eq!(rng.draws, 1, "the one explicit Next(2,6) draw");
+        assert_eq!(
+            dust.slots().iter().filter(|d| d.active).count(),
+            13,
+            "3 dust-31 + 10 dust-226 bodies land on the pool"
+        );
     }
 
     // ---- F044 c1711: Wave-K owner-gated Damage()/state tails
@@ -96523,7 +96745,8 @@ mod f044_cluster_tests {
             p.friendly = true;
         }
         let mut rng = tr_core::tile_light::FastRandom::new(7);
-        pool.gore_death_arms(0, &w, &mut npcs, None, &mut rng, 0.0, 0);
+        let (mut dust, dust_ctx) = scratch_dust(&w);
+        pool.gore_death_arms(0, &w, &mut npcs, None, &mut rng, 0.0, 0, &mut dust, &dust_ctx);
         let s = &pool.slots()[0];
         assert_eq!(s.penetrate, -1, ":77898 penetrate = -1");
         assert_eq!((s.w, s.h), (64.0, 64.0), ":77901-77902 Resize(64,64)");
@@ -96549,7 +96772,10 @@ mod f044_cluster_tests {
         npcs2[0].hp = 1000;
         npcs2[0].max_hp = 1000;
         npcs2[0].defense_override = Some(0);
-        pool.gore_death_arms(0, &w, &mut npcs2, None, &mut rng, 0.0, 0);
+        let (mut dust2, dust_ctx2) = scratch_dust(&w);
+        pool.gore_death_arms(
+            0, &w, &mut npcs2, None, &mut rng, 0.0, 0, &mut dust2, &dust_ctx2,
+        );
         assert_eq!(pool.slots()[0].penetrate, 1, "remote owner untouched");
         assert_eq!(npcs2[0].hp, 1000, "remote owner deals no damage");
     }
@@ -96578,7 +96804,8 @@ mod f044_cluster_tests {
             p.friendly = true;
         }
         let mut rng = tr_core::tile_light::FastRandom::new(7);
-        pool.gore_death_arms(0, &w, &mut npcs, None, &mut rng, 0.0, 0);
+        let (mut dust, dust_ctx) = scratch_dust(&w);
+        pool.gore_death_arms(0, &w, &mut npcs, None, &mut rng, 0.0, 0, &mut dust, &dust_ctx);
         let s = &pool.slots()[0];
         assert_eq!((s.w, s.h), (128.0, 128.0), ":78651-78652 Resize(128,128)");
         // 80 + 32/2 - 22/2 = 85; 85 + 22/2 - 128/2 = 32.
@@ -96605,7 +96832,8 @@ mod f044_cluster_tests {
             p.max_penetrate = 1;
             p.friendly = true;
         }
-        pool.gore_death_arms(0, &w, &mut npcs, None, &mut rng, 0.0, 0);
+        let (mut dust, dust_ctx) = scratch_dust(&w);
+        pool.gore_death_arms(0, &w, &mut npcs, None, &mut rng, 0.0, 0, &mut dust, &dust_ctx);
         let s = &pool.slots()[0];
         assert_eq!((s.w, s.h), (192.0, 192.0), ":78576-78577 Resize(192,192)");
         assert!(npcs[0].hp < 1000, "the 1023 tail Damage() lands");
