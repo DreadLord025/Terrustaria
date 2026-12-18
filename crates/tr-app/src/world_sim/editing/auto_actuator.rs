@@ -187,10 +187,15 @@ pub(crate) fn auto_actuate_after_place(
                 continue;
             }
             // `WorldGen.PlaceActuator`'s sound 0 (`WorldGen.cs:58015`) — the
-            // shared wiring feedback seam. The net 17/8 (`:40660`) has no
-            // wire flavour in the port's edit kinds (the S1-P-i34 Actuator
-            // tool arm's convention — the local tile state is the truth).
+            // shared wiring feedback seam. Then the `17` kind-8 broadcast
+            // (`Player.cs:41057` `NetMessage.SendData(17, -1, -1, null, 8,
+            // num5, num6)`): the port's `C2s::Edit` kind 8 encodes the same
+            // `17` body (`value = 0`, `style = 0`; `net.rs`), and the 17
+            // reader's kind-8 arm applies `PlaceActuator` on the host/client
+            // (`MessageBuffer.cs:1251-1254` → `net_apply::host_tile_edit` /
+            // `client_tile_edit`). c2754.
             wire_placed_feedback(app, x, y);
+            app.request_edit(x, y, 8, 0);
             app.inventory[slot].count -= 1;
             if app.inventory[slot].count == 0 {
                 app.inventory[slot] = crate::item::EMPTY_SLOT;
@@ -281,6 +286,31 @@ mod tests {
         let mut app = builder_app(1);
         assert!(super::super::place_tile(&mut app, 10, 19, 1));
         assert_eq!(app.inventory[5], crate::item::EMPTY_SLOT);
+    }
+
+    /// c2754 — the actuator placement broadcasts the C# `17` kind 8
+    /// (`Player.cs:41057` `NetMessage.SendData(17, -1, -1, null, 8, num5,
+    /// num6)`). The port's `C2s::Edit` kind 8 encodes the reference `17`
+    /// body with `value = 0, style = 0` and decodes back as `TileEdit`
+    /// kind 8, which the 17 reader applies through `WorldGen.PlaceActuator`
+    /// (`MessageBuffer.cs:1251-1254` → `net_apply::host_tile_edit` /
+    /// `client_tile_edit`).
+    #[test]
+    fn c2754_the_actuator_edit_rides_17_kind_8() {
+        use crate::net::{C2s, NetReader};
+        let frame = C2s::Edit { x: 10, y: 19, kind: 8, tile: 0 }.encode();
+        assert_eq!(frame[2], crate::net::id::TILE_EDIT);
+        assert_eq!(
+            &frame[3..],
+            &[8u8, 10, 0, 19, 0, 0, 0, 0][..],
+            "17 body: kind 8, (short)x, (short)y, value 0, style 0"
+        );
+        match C2s::decode(frame[2], &mut NetReader::new(&frame[3..])).expect("decode") {
+            C2s::TileEdit(t) => {
+                assert_eq!((t.kind, t.x, t.y, t.value, t.style), (8, 10, 19, 0, 0));
+            }
+            other => panic!("expected 17, got {}", other.msg_id()),
+        }
     }
 
     /// The snapshot keeps the pre-placement state: active cells carry

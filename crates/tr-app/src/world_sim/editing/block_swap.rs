@@ -721,6 +721,19 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
             .iter()
             .any(|c| c.tile == (x, y) && c.slots.iter().any(|s| s.count > 0))
     };
+    // c2760 — pre-write frame snapshot for the natural-extras cells
+    // `(ax, ay±1)` (`WorldGen.cs:63263-63270` kills the live tiles). The
+    // `TileKill` records carry no frames, so capture them here for the
+    // sounds / `HitCell` / drops below.
+    let extras_frames: [(i32, i32, i16, i16); 2] = [ay - 1, ay + 1].map(|ey| {
+        let t = app.world.tile(ax, ey);
+        (
+            ax,
+            ey,
+            t.map_or(0, |t| t.frame_x),
+            t.map_or(0, |t| t.frame_y),
+        )
+    });
     let Some(replaced) = edit::replace_tile_write(
         &mut app.world,
         tx,
@@ -733,20 +746,29 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
         return SwapOutcome::Proceed;
     };
     // The natural-extras kills (`ReplaceTile_EliminateNaturalExtras`'
-    // plain `KillTile(x, y±1)`, `WorldGen.cs:62655`/:62659) are FULL kills:
+    // plain `KillTile(x, y±1)`, `WorldGen.cs:63263-63270`) are FULL kills:
     // their own sounds + drops + cascade run through the shared break seam
-    // (the `break_tile` path — `KillTile_PlaySounds` at `:63558`,
-    // `KillTile_DropItems` at `:63863`). The kill already landed in the
-    // core write; the seam's own `kill_tile` finds the cell dead and the
-    // effects below run off the recorded `TileKill`.
+    // (the `break_tile` path — `KillTile_PlaySounds`, `KillTile_DropItems`).
+    // The kill already landed in the core write; the seam's own `kill_tile`
+    // finds the cell dead and the effects below run off the recorded
+    // `TileKill`.
     for (kx, ky, kill) in &replaced.extras_kills {
-        play_kill_sounds(app, kill.kind, 0, false, *kx as f32 * 16.0, *ky as f32 * 16.0);
+        // c2760 — the C# `KillTile(x, y±1)` runs on the LIVE tile, so its
+        // sounds and `KillTile_DropItems` read the PRE-kill frameX/frameY
+        // (`cell_drops` reads `frame_x`: kind 3 frameX 144 → Mushroom 5,
+        // kind 227 frameX/34 → the dye). `TileKill` records only the kind;
+        // the frames come from the snapshot taken ahead of the write.
+        let (frame_x, frame_y) = extras_frames
+            .iter()
+            .find(|&&(ex, ey, _, _)| ex == *kx && ey == *ky)
+            .map_or((0, 0), |&(_, _, fx, fy)| (fx, fy));
+        play_kill_sounds(app, kill.kind, frame_x, false, *kx as f32 * 16.0, *ky as f32 * 16.0);
         let hit = Some(HitCell {
             x: *kx,
             y: *ky,
             kind: kill.kind,
-            frame_x: 0,
-            frame_y: 0,
+            frame_x,
+            frame_y,
         });
         let ctx = drop_ctx(app);
         let (drops, _portals) = {
@@ -765,12 +787,22 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
         }
         app.request_edit(*kx, *ky, 0, 0);
     }
-    // `:39905-39908` — canUse = false, the net 17/21 (the edit record
-    // carries the post-swap tile), the item-time + animation re-arm:
+    // `:39905-39908` — canUse = false, the net 17/21: the C#
+    // `NetMessage.SendData(17, -1, -1, null, 21, tileTargetX, tileTargetY,
+    // type, style)` (`Player.cs:40300`) relays the `ReplaceTile` edit rather
+    // than a single-cell place — the 17 reader's kind-21 arm re-runs
+    // `WorldGen.ReplaceTile` on the host and the other clients
+    // (`MessageBuffer.cs:1315-1316`, `:1337`; `net_apply`'s
+    // `host_tile_edit`/`client_tile_edit` → `replace_tile_apply`, which
+    // covers the 2x2/3x2 chest/dresser/campfire export through the 17/21
+    // replay). `tile` carries the target (`value`); c2761 residual: the
+    // port's `request_edit` has no style parameter, so the 17 body's style
+    // byte is still 0 (`netglue.rs::request_edit` / `C2s::Edit` follow-up).
+    // `:39906-39908` — the item-time + animation re-arm:
     // `SetItemTime((int)(bestPickaxe.useTime * pickSpeed) + (int)(HeldItem
     // .useTime * tileSpeed))` + `SetItemAnimation(bestPickaxe.useTime,
     // pickSpeed)`.
-    app.request_edit(tx, ty, 1, target);
+    app.request_edit(tx, ty, 21, target);
     let pick_speed = app.player.as_ref().map_or(1.0, |p| p.pick_speed());
     let tile_speed = app.player.as_ref().map_or(1.0, |p| p.tile_speed_multiplier());
     let pick_use_time = i32::from(registry::get(pick_kind).map_or(0, |d| d.use_time));
@@ -988,6 +1020,55 @@ mod tests {
             try_replacing_tiles(&mut app, 10, 19, true),
             SwapOutcome::Proceed
         ));
+    }
+
+    /// c2760 — the natural-extras kill keeps the pre-kill frame: a grass
+    /// tuft 3 above the swapped cell with `frame_x = 144` is the Mushroom
+    /// variant (`WorldGen.cs:65622-65631`), so the kill drops Mushroom 5.
+    /// The old hardcoded `frame_x: 0` fell into the seed roll instead.
+    #[test]
+    fn c2760_the_natural_extras_kill_keeps_the_pre_kill_frame() {
+        let mut app = swapper_app();
+        let j = app.world.index(10, 18);
+        app.world.tiles[j] = tr_core::tile::Tile {
+            kind: 3,
+            frame_x: 144,
+            ..Default::default()
+        };
+        app.world.tiles[j].flags |= FLAG_ACTIVE;
+        for _ in 0..3 {
+            let _ = try_replacing_tiles(&mut app, 10, 19, true);
+        }
+        assert_eq!(app.world.tile(10, 19).unwrap().kind, 0, "dirt replaced stone");
+        assert!(!app.world.tile_active(10, 18), "the natural extra was killed");
+        assert!(
+            app.items.iter().any(|d| d.kind == 5),
+            "the frame_x 144 tuft drops the Mushroom 5 (C# KillTile on the live tile)"
+        );
+    }
+
+    /// c2761 — the block swap rides `17` kind 21 (`Player.cs:40300`
+    /// `NetMessage.SendData(17, -1, -1, null, 21, tileTargetX, tileTargetY,
+    /// type, style)`): the port's `C2s::Edit` kind 21 encodes the `17` body
+    /// with the target in `value` (style 0 until `request_edit` carries the
+    /// byte) and decodes as `TileEdit` kind 21, which the 17 reader applies
+    /// via `WorldGen.ReplaceTile` (`MessageBuffer.cs:1315-1316`).
+    #[test]
+    fn c2761_the_swap_edit_rides_17_kind_21_with_the_target() {
+        use crate::net::{C2s, NetReader};
+        let frame = C2s::Edit { x: 10, y: 19, kind: 21, tile: 3 }.encode();
+        assert_eq!(frame[2], crate::net::id::TILE_EDIT);
+        assert_eq!(
+            &frame[3..],
+            &[21u8, 10, 0, 19, 0, 3, 0, 0][..],
+            "17 body: kind 21, (short)x, (short)y, value = target 3, style 0"
+        );
+        match C2s::decode(frame[2], &mut NetReader::new(&frame[3..])).expect("decode") {
+            C2s::TileEdit(t) => {
+                assert_eq!((t.kind, t.x, t.y, t.value, t.style), (21, 10, 19, 3, 0));
+            }
+            other => panic!("expected 17, got {}", other.msg_id()),
+        }
     }
 
     /// The autoActuator pass runs on the swapped cell (`:39909`): the

@@ -213,6 +213,22 @@ fn paint_coat_effect(app: &mut App, x: i32, y: i32, id: u8, old_colors: &[Color]
     }
 }
 
+/// The `request_edit` `(kind, payload)` pair for a `WorldGen.paint*`
+/// broadcast (`WorldGen.cs:44565-44688`): `63`/`64` (`NetMessage.cs:1091-
+/// 1096`) are the port's kinds 4/5 (paint, `number7 = 0`) and 6/7 (coating,
+/// `number7 = 1f`) — tile first, then wall; the payload is the colour or
+/// coating id byte. [`super::apply_edit`] replays the writes and `net.rs`
+/// maps 4|6 → `TILE_PAINT` (`63`), 5|7 → `WALL_PAINT` (`64`).
+fn paint_edit(painting_a_wall: bool, coating: bool, id: u8) -> (u8, u16) {
+    let kind = match (coating, painting_a_wall) {
+        (false, false) => 4,
+        (false, true) => 5,
+        (true, false) => 6,
+        (true, true) => 7,
+    };
+    (kind, u16::from(id))
+}
+
 /// `Player.TryPainting(x, y, paintingAWall, applyItemAnimation: false)`
 /// (`Player.cs:41946-41960`): find the paint/coating item, apply the
 /// coating FIRST (`:41951-41954`), then the paint (`:41955-41958`). The
@@ -221,9 +237,9 @@ fn paint_coat_effect(app: &mut App, x: i32, y: i32, id: u8, old_colors: &[Color]
 /// :42006-42009/:42019-42022) never run — the placement's own cadence
 /// stands.
 ///
-/// The net 63/64 broadcasts ride `request_edit` (the tile record carries
-/// paint + coating bits — the port's edit-replication convention, the
-/// actuator tool arm's).
+/// The net 63/64 broadcasts ride `request_edit` kinds 4..7 with the
+/// colour/coating byte (`paint_edit`): 4/6 = tile paint/coating (`63`),
+/// 5/7 = wall paint/coating (`64`) — `WorldGen.cs:44565-44688`.
 pub(super) fn try_painting(app: &mut App, x: i32, y: i32, painting_a_wall: bool) {
     let Some(mut src) = find_paint_or_coating(app) else {
         return;
@@ -237,9 +253,11 @@ pub(super) fn try_painting(app: &mut App, x: i32, y: i32, painting_a_wall: bool)
             edit::paint_coat_tile(&mut app.world, x, y, src.coating)
         };
         if applied {
-            // The net 63/64 (`WorldGen.cs:44173`/:44221) rides the tile
-            // record — the port's edit-replication convention.
-            app.request_edit(x, y, if painting_a_wall { 3 } else { 1 }, 0);
+            // `WorldGen.paintCoatTile`/`paintCoatWall` send `63`/`64` with
+            // `number7 = 1f` (`WorldGen.cs:44609-44612` / `:44657-44660`) —
+            // the port's kinds 6/7 carrying the coating id byte.
+            let (kind, payload) = paint_edit(painting_a_wall, true, src.coating);
+            app.request_edit(x, y, kind, payload);
             paint_coat_effect(app, x, y, src.coating, &old);
             burn_one(app, &mut src);
             app.world_key = None;
@@ -251,10 +269,14 @@ pub(super) fn try_painting(app: &mut App, x: i32, y: i32, painting_a_wall: bool)
     // C# checks it twice, the port once — same observable.
     if src.paint != 0 {
         let applied = if painting_a_wall {
-            // The wall order: write → net → effect (`WorldGen.cs:44242-
-            // 44250` — the tile twin effects BEFORE the net).
+            // The wall order: write → net → effect (`WorldGen.cs:44680-
+            // 44688` — `paintWall` writes the colour, broadcasts `64`, then
+            // paints the dust; the tile twin below dusts BEFORE the net).
             if let Some(old) = edit::paint_wall_opt(&mut app.world, x, y, src.paint) {
-                app.request_edit(x, y, 3, 0);
+                // `WorldGen.paintWall` broadcasts `64` (`WorldGen.cs:44681-
+                // 44684`) — kind 5 with the colour byte.
+                let (kind, payload) = paint_edit(true, false, src.paint);
+                app.request_edit(x, y, kind, payload);
                 paint_effect(app, x, y, src.paint, old);
                 true
             } else {
@@ -262,7 +284,10 @@ pub(super) fn try_painting(app: &mut App, x: i32, y: i32, painting_a_wall: bool)
             }
         } else if let Some(old) = edit::paint_tile_opt(&mut app.world, x, y, src.paint) {
             paint_effect(app, x, y, src.paint, old);
-            app.request_edit(x, y, 1, 0);
+            // `WorldGen.paintTile` broadcasts `63` (`WorldGen.cs:44565-
+            // 44568`) — kind 4 with the colour byte.
+            let (kind, payload) = paint_edit(false, false, src.paint);
+            app.request_edit(x, y, kind, payload);
             true
         } else {
             false
@@ -385,6 +410,36 @@ mod tests {
         assert!(super::super::place_wall_route(&mut app, 10, 19));
         assert_eq!(app.world.wall_paint(10, 19), 1, "the wall took Red Paint");
         assert_eq!(app.inventory[7].count, 2);
+    }
+
+    /// c2757 — the auto-paint/coating net sync rides the C# `63`/`64`
+    /// broadcasts (`WorldGen.cs:44565-44688`): the port's kinds 4/6 (tile
+    /// paint / tile coating → `63 TilePaint`) and 5/7 (wall pair → `64
+    /// WallPaint`), carrying the colour/coating id byte — NOT the place
+    /// kinds 1/3 with tile 0.
+    #[test]
+    fn c2757_paint_edits_ride_the_4_to_7_kinds_with_the_colour_byte() {
+        use crate::net::C2s;
+        assert_eq!(paint_edit(false, false, 1), (4, 1), "tile paint -> 63");
+        assert_eq!(paint_edit(true, false, 2), (5, 2), "wall paint -> 64");
+        assert_eq!(paint_edit(false, true, 11), (6, 11), "tile coating -> 63 + 1f");
+        assert_eq!(paint_edit(true, true, 2), (7, 2), "wall coating -> 64 + 1f");
+        assert_eq!(
+            C2s::Edit { x: 10, y: 19, kind: 4, tile: 1 }.msg_id(),
+            crate::net::id::TILE_PAINT
+        );
+        assert_eq!(
+            C2s::Edit { x: 10, y: 19, kind: 5, tile: 2 }.msg_id(),
+            crate::net::id::WALL_PAINT
+        );
+        assert_eq!(
+            C2s::Edit { x: 10, y: 19, kind: 6, tile: 11 }.msg_id(),
+            crate::net::id::TILE_PAINT
+        );
+        assert_eq!(
+            C2s::Edit { x: 10, y: 19, kind: 7, tile: 2 }.msg_id(),
+            crate::net::id::WALL_PAINT
+        );
     }
 
     /// Both flags on: the placed block takes the paint AND the actuator
