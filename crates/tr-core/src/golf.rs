@@ -8,13 +8,12 @@
 //! pass-through logic.
 //!
 //! **What is not**: anything needing the per-tile `TileMaterial` dampening
-//! table (`GolfPhysics.{Direct,Side,Club,PassThrough}ImpactDampening` and
-//! `ImpactDampeningResistanceEfficiency`). That data is an *embedded resource*
-//! of `Terraria.dll` (`TileMaterials.cs:22-24` deserialises
-//! `Terraria.GameContent.Metadata.MaterialData.Materials.json`), and this repo
-//! has neither the DLL nor the JSON (`assets/Content/` ships only Fonts,
-//! Images, Sounds). It reaches the port through [`GolfMaterials`] instead of a
-//! hard-coded guess - see `docs/ANALYSIS.md` "Golf (S1-E-9)".
+//! table at the `Entity` level: the table itself is ported here as
+//! [`DefaultMaterials`] from `Terraria.GameContent.Metadata.MaterialData.
+//! Materials.json` (14 materials) and `...Tiles.json` (133 tile overrides),
+//! the two embedded resources the C# `TileMaterials` static constructor
+//! (`TileMaterials.cs:15-30`) deserialises. It reaches the port through
+//! [`GolfMaterials`]; see `docs/ANALYSIS.md` "Golf (S1-E-9)".
 
 use glam::Vec2;
 
@@ -44,9 +43,8 @@ pub const TILE_BUMPER_B: u16 = 422;
 
 /// The five per-material dampening floats (`TileGolfPhysics.cs:5-20`).
 ///
-/// Defaults are `1.0` for every factor, which is the identity for all four
-/// uses (`velocity * 1.0`, `lerp(v * 1.0, v, e) = v`), so an unknown material
-/// leaves the ball's motion untouched rather than guessing a friction value.
+/// `Default` is the C# `"Default"` material (`Materials.json:2-10`):
+/// `0.95 / 0.98 / 1 / 1 / 0`. Tiles without a `Tiles.json` row use it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GolfPhysics {
     pub direct_impact_dampening: f32,
@@ -56,20 +54,139 @@ pub struct GolfPhysics {
     pub impact_dampening_resistance_efficiency: f32,
 }
 
+const MATERIAL_DEFAULT: GolfPhysics = GolfPhysics {
+    direct_impact_dampening: 0.95,
+    side_impact_dampening: 0.98,
+    club_impact_dampening: 1.0,
+    pass_through_dampening: 1.0,
+    impact_dampening_resistance_efficiency: 0.0,
+};
+
+/// `Materials.json:11-19` `"Dirt"`.
+const MATERIAL_DIRT: GolfPhysics = GolfPhysics {
+    direct_impact_dampening: 0.9,
+    side_impact_dampening: 0.95,
+    club_impact_dampening: 0.9,
+    pass_through_dampening: 1.0,
+    impact_dampening_resistance_efficiency: 0.5,
+};
+
+/// `Materials.json:20-28` `"Grass"`.
+const MATERIAL_GRASS: GolfPhysics = GolfPhysics {
+    direct_impact_dampening: 0.9,
+    side_impact_dampening: 0.95,
+    club_impact_dampening: 1.0,
+    pass_through_dampening: 1.0,
+    impact_dampening_resistance_efficiency: 0.5,
+};
+
+/// `Materials.json:29-37` `"Snow"`.
+const MATERIAL_SNOW: GolfPhysics = GolfPhysics {
+    direct_impact_dampening: 0.5,
+    side_impact_dampening: 0.2,
+    club_impact_dampening: 0.6,
+    pass_through_dampening: 1.0,
+    impact_dampening_resistance_efficiency: 1.0,
+};
+
+/// `Materials.json:38-46` `"Wood"`.
+const MATERIAL_WOOD: GolfPhysics = GolfPhysics {
+    direct_impact_dampening: 0.94,
+    side_impact_dampening: 0.99,
+    club_impact_dampening: 0.99,
+    pass_through_dampening: 1.0,
+    impact_dampening_resistance_efficiency: 0.0,
+};
+
+/// `Materials.json:47-55` `"Ice"`.
+const MATERIAL_ICE: GolfPhysics = GolfPhysics {
+    direct_impact_dampening: 0.95,
+    side_impact_dampening: 1.0,
+    club_impact_dampening: 0.99,
+    pass_through_dampening: 1.0,
+    impact_dampening_resistance_efficiency: 0.0,
+};
+
+/// `Materials.json:56-64` `"Sand"`.
+const MATERIAL_SAND: GolfPhysics = GolfPhysics {
+    direct_impact_dampening: 0.3,
+    side_impact_dampening: 0.2,
+    club_impact_dampening: 0.4,
+    pass_through_dampening: 1.0,
+    impact_dampening_resistance_efficiency: 1.0,
+};
+
+/// `Materials.json:65-73` `"PinkSlime"`.
+const MATERIAL_PINK_SLIME: GolfPhysics = GolfPhysics {
+    direct_impact_dampening: 1.0,
+    side_impact_dampening: 1.0,
+    club_impact_dampening: 1.0,
+    pass_through_dampening: 1.0,
+    impact_dampening_resistance_efficiency: 0.0,
+};
+
+/// `Materials.json:74-82` `"Organic"`.
+const MATERIAL_ORGANIC: GolfPhysics = GolfPhysics {
+    direct_impact_dampening: 0.7,
+    side_impact_dampening: 0.4,
+    club_impact_dampening: 0.8,
+    pass_through_dampening: 1.0,
+    impact_dampening_resistance_efficiency: 0.5,
+};
+
+/// `Materials.json:83-91` `"Sticky"`.
+const MATERIAL_STICKY: GolfPhysics = GolfPhysics {
+    direct_impact_dampening: 0.1,
+    side_impact_dampening: 0.1,
+    club_impact_dampening: 0.2,
+    pass_through_dampening: 1.0,
+    impact_dampening_resistance_efficiency: 0.5,
+};
+
+/// `Materials.json:92-100` `"Plant"`.
+const MATERIAL_PLANT: GolfPhysics = GolfPhysics {
+    direct_impact_dampening: 0.98,
+    side_impact_dampening: 0.98,
+    club_impact_dampening: 0.98,
+    pass_through_dampening: 0.99,
+    impact_dampening_resistance_efficiency: 0.5,
+};
+
+/// `Materials.json:101-109` `"Web"`.
+const MATERIAL_WEB: GolfPhysics = GolfPhysics {
+    direct_impact_dampening: 0.98,
+    side_impact_dampening: 0.98,
+    club_impact_dampening: 0.98,
+    pass_through_dampening: 0.95,
+    impact_dampening_resistance_efficiency: 0.5,
+};
+
+/// `Materials.json:110-118` `"GolfGrass"`.
+const MATERIAL_GOLF_GRASS: GolfPhysics = GolfPhysics {
+    direct_impact_dampening: 0.9,
+    side_impact_dampening: 0.98,
+    club_impact_dampening: 1.5,
+    pass_through_dampening: 1.0,
+    impact_dampening_resistance_efficiency: 0.0,
+};
+
+/// `Materials.json:119-127` `"GolfTee"`.
+const MATERIAL_GOLF_TEE: GolfPhysics = GolfPhysics {
+    direct_impact_dampening: 0.9,
+    side_impact_dampening: 0.98,
+    club_impact_dampening: 1.8,
+    pass_through_dampening: 1.0,
+    impact_dampening_resistance_efficiency: 0.0,
+};
+
 impl Default for GolfPhysics {
     fn default() -> Self {
-        Self {
-            direct_impact_dampening: 1.0,
-            side_impact_dampening: 1.0,
-            club_impact_dampening: 1.0,
-            pass_through_dampening: 1.0,
-            impact_dampening_resistance_efficiency: 1.0,
-        }
+        MATERIAL_DEFAULT
     }
 }
 
 impl GolfPhysics {
-    /// Every factor the same - the `"Default"` material of `TileMaterials.cs:25`.
+    /// Every factor the same - a helper for tests, not a C# material.
     pub const fn uniform(v: f32) -> Self {
         Self {
             direct_impact_dampening: v,
@@ -86,14 +203,53 @@ pub trait GolfMaterials {
     fn get(&self, tile_kind: u16) -> GolfPhysics;
 }
 
-/// A table that answers `GolfPhysics::default()` for every tile - the state of
-/// the port until the retail `Materials.json` is available.
+/// `TileMaterials.MaterialsByTileId` (`TileMaterials.cs:15-30`): every tile
+/// starts on `Default` (`Materials.json:2-10`), then the `Tiles.json`
+/// key/value map overrides the listed tile ids through
+/// `TileID.Search.GetId(name)`. The names are resolved here to the numeric
+/// `TileID` constants; all 133 non-default rows are ported verbatim.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DefaultMaterials;
 
 impl GolfMaterials for DefaultMaterials {
-    fn get(&self, _tile_kind: u16) -> GolfPhysics {
-        GolfPhysics::default()
+    fn get(&self, tile_kind: u16) -> GolfPhysics {
+        match tile_kind {
+            // Tiles.json "Dirt" (2)
+            0 | 668 => MATERIAL_DIRT,
+            // Tiles.json "GolfGrass" (2): GolfGrass, GolfGrassHallowed
+            477 | 492 => MATERIAL_GOLF_GRASS,
+            // Tiles.json "GolfTee" (1)
+            494 => MATERIAL_GOLF_TEE,
+            // Tiles.json "Grass" (28)
+            2 | 60 | 70 | 109 | 179 | 180 | 181 | 182 | 183 | 199 | 381 | 512 | 513 | 514 | 515
+            | 516 | 517 | 534 | 535 | 536 | 537 | 539 | 540 | 625 | 626 | 627 | 628 | 633 => {
+                MATERIAL_GRASS
+            }
+            // Tiles.json "Ice" (8)
+            127 | 161 | 162 | 163 | 164 | 197 | 200 | 206 => MATERIAL_ICE,
+            // Tiles.json "Organic" (11)
+            59 | 188 | 190 | 193 | 195 | 225 | 230 | 251 | 474 | 495 | 498 => MATERIAL_ORGANIC,
+            // Tiles.json "PinkSlime" (5)
+            371 | 446 | 447 | 448 | 659 => MATERIAL_PINK_SLIME,
+            // Tiles.json "Plant" (44)
+            3 | 20 | 23 | 24 | 27 | 32 | 52 | 61 | 62 | 69 | 71 | 73 | 74 | 82 | 83 | 84 | 110
+            | 113 | 115 | 184 | 201 | 205 | 227 | 236 | 238 | 352 | 382 | 484 | 485 | 519 | 528
+            | 529 | 530 | 549 | 571 | 590 | 595 | 615 | 624 | 636 | 637 | 638 | 655 | 656 => {
+                MATERIAL_PLANT
+            }
+            // Tiles.json "Sand" (11)
+            53 | 112 | 116 | 123 | 189 | 192 | 196 | 224 | 234 | 384 | 460 => MATERIAL_SAND,
+            // Tiles.json "Snow" (2)
+            147 | 252 => MATERIAL_SNOW,
+            // Tiles.json "Sticky" (3)
+            229 | 249 | 666 => MATERIAL_STICKY,
+            // Tiles.json "Web" (1)
+            51 => MATERIAL_WEB,
+            // Tiles.json "Wood" (15)
+            30 | 124 | 157 | 159 | 191 | 208 | 232 | 253 | 311 | 321 | 322 | 383 | 562 | 563
+            | 635 => MATERIAL_WOOD,
+            _ => MATERIAL_DEFAULT,
+        }
     }
 }
 
@@ -782,5 +938,77 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(hit_golf_ball_velocity(v, 0.0, Some(inert), &Half), v);
+    }
+
+    /// `Materials.json:2-10` — the C# `"Default"` material, not the identity
+    /// (`0.95 / 0.98 / 1 / 1 / 0`).
+    #[test]
+    fn default_physics_is_the_csharp_default_material() {
+        assert_eq!(
+            GolfPhysics::default(),
+            GolfPhysics {
+                direct_impact_dampening: 0.95,
+                side_impact_dampening: 0.98,
+                club_impact_dampening: 1.0,
+                pass_through_dampening: 1.0,
+                impact_dampening_resistance_efficiency: 0.0,
+            }
+        );
+        assert_eq!(GolfPhysics::default(), MATERIAL_DEFAULT);
+    }
+
+    /// `TileMaterials`'s static constructor (`TileMaterials.cs:15-30`):
+    /// `Materials.json`'s 14 materials + `Tiles.json`'s 133 tile overrides.
+    #[test]
+    fn default_materials_maps_the_materials_and_tiles_json_tables() {
+        let mats = DefaultMaterials;
+        assert_eq!(mats.get(0), MATERIAL_DIRT, "Dirt (0)");
+        assert_eq!(mats.get(668), MATERIAL_DIRT, "DirtiestBlock (668)");
+        assert_eq!(mats.get(2), MATERIAL_GRASS, "Grass (2)");
+        assert_eq!(mats.get(147), MATERIAL_SNOW, "SnowBlock (147)");
+        assert_eq!(mats.get(30), MATERIAL_WOOD, "WoodBlock (30)");
+        assert_eq!(mats.get(161), MATERIAL_ICE, "IceBlock (161)");
+        assert_eq!(mats.get(53), MATERIAL_SAND, "Sand (53)");
+        assert_eq!(mats.get(371), MATERIAL_PINK_SLIME, "PinkSlimeBlock (371)");
+        assert_eq!(mats.get(59), MATERIAL_ORGANIC, "Mud (59)");
+        assert_eq!(mats.get(229), MATERIAL_STICKY, "HoneyBlock (229)");
+        assert_eq!(mats.get(3), MATERIAL_PLANT, "Plants (3)");
+        assert_eq!(mats.get(51), MATERIAL_WEB, "Cobweb (51)");
+        assert_eq!(mats.get(477), MATERIAL_GOLF_GRASS, "GolfGrass (477)");
+        assert_eq!(
+            mats.get(492),
+            MATERIAL_GOLF_GRASS,
+            "GolfGrassHallowed (492)"
+        );
+        assert_eq!(mats.get(494), MATERIAL_GOLF_TEE, "GolfTee (494)");
+        // Stone (1), 538 (a gap between Krypton/Xenon and Argon moss bricks)
+        // and every other unlisted tile stay on Default.
+        assert_eq!(mats.get(1), GolfPhysics::default(), "Stone (1)");
+        assert_eq!(mats.get(538), GolfPhysics::default(), "not in Tiles.json");
+        assert_eq!(mats.get(740), GolfPhysics::default(), "unlisted tile");
+        // Exactly the 133 Tiles.json rows differ from Default.
+        let overridden = (0u16..=740)
+            .filter(|&kind| mats.get(kind) != GolfPhysics::default())
+            .count();
+        assert_eq!(overridden, 133);
+    }
+
+    /// The shipped table reaches the physics calls: sand's 0.4 club dampening
+    /// vs the Default material's 1.0, and GolfGrass's 1.5 overshoot.
+    #[test]
+    fn the_tiles_json_materials_dampen_the_club_hit() {
+        let mats = DefaultMaterials;
+        let active = |kind: u16| Tile {
+            kind,
+            flags: crate::tile::FLAG_ACTIVE,
+            ..Default::default()
+        };
+        let v = Vec2::new(100.0, 0.0);
+        let sand = hit_golf_ball_velocity(v, 0.0, Some(active(53)), &mats);
+        assert!((sand.x - 40.0).abs() < 1e-4, "{sand:?}");
+        let stone = hit_golf_ball_velocity(v, 0.0, Some(active(1)), &mats);
+        assert!((stone.x - 100.0).abs() < 1e-4, "{stone:?}");
+        let golf_grass = hit_golf_ball_velocity(v, 0.0, Some(active(477)), &mats);
+        assert!((golf_grass.x - 150.0).abs() < 1e-4, "{golf_grass:?}");
     }
 }

@@ -11,14 +11,49 @@
 //! (`:19`) are ported as [`GenerationProgress::message`] over
 //! [`format_percent`].
 
+use crate::localization::GameCulture;
+
+/// `CultureInfo.NumberDecimalSeparator` for a shipped `GameCulture`:
+/// `LanguageManager.SetLanguage` applies the game culture as
+/// `Thread.CurrentThread.CurrentCulture` (`LanguageManager.cs:95-98`), so
+/// `string.Format(_message, Value)` renders `{0:0.0%}` with `,` on
+/// de-DE/it-IT/fr-FR/es-ES/ru-RU/pt-BR/pl-PL and `.` elsewhere (the same
+/// split as `ui/manage_controls.rs::culture_decimal_separator`).
+pub fn decimal_separator(culture: GameCulture) -> char {
+    match culture {
+        GameCulture::German
+        | GameCulture::Italian
+        | GameCulture::French
+        | GameCulture::Spanish
+        | GameCulture::Russian
+        | GameCulture::Portuguese
+        | GameCulture::Polish => ',',
+        _ => '.',
+    }
+}
+
 /// .NET's custom numeric format `"0.0%"` as `GenerationProgress.Message`
 /// and `UIWorldLoad.GetStatusText` (`UIWorldLoad.cs:133-135`) print it:
 /// the value ×100, one decimal place, a `%` suffix. The custom-format
 /// rounding is half-away-from-zero (`Math.Round`'s default is banker's,
 /// but the `"0.0"` format specifier rounds midpoints away from zero).
+/// The decimal separator is en-US `.` (the default culture); callers with
+/// an active language pass it through [`format_percent_for_culture`].
 pub fn format_percent(value: f64) -> String {
+    format_percent_for_culture(value, GameCulture::DEFAULT)
+}
+
+/// [`format_percent`] with the active culture's `NumberDecimalSeparator`
+/// (`GenerationProgress.cs:19`'s `string.Format`): e.g. `0.425` renders
+/// `"42.5%"` on en-US but `"42,5%"` on de-DE.
+pub fn format_percent_for_culture(value: f64, culture: GameCulture) -> String {
     let scaled = (value * 100.0 * 10.0).round() / 10.0;
-    format!("{scaled:.1}%")
+    let text = format!("{scaled:.1}");
+    if decimal_separator(culture) == ',' {
+        format!("{}%", text.replace('.', ","))
+    } else {
+        format!("{text}%")
+    }
 }
 
 /// `GenerationProgress` (`GenerationProgress.cs:3-92`).
@@ -58,10 +93,20 @@ impl GenerationProgress {
         }
     }
 
-    /// `Message`'s getter (`:15-20`): `string.Format(_message, Value)` —
-    /// every `{0:0.0%}` token prints the current value as a percentage.
+    /// `Message`'s getter (`:15-20`) under the default culture: `string.Format(
+    /// _message, Value)` — every `{0:0.0%}` token prints the current value as
+    /// a percentage. Callers holding the active game language use
+    /// [`Self::message_for_culture`].
     pub fn message(&self) -> String {
-        self.message.replace("{0:0.0%}", &format_percent(self.value))
+        self.message_for_culture(GameCulture::DEFAULT)
+    }
+
+    /// `Message`'s getter (`:15-20`) with an explicit thread culture: the
+    /// `{0:0.0%}` decimal separator follows `culture` (`LanguageManager.cs:95-98`
+    /// assigns the game culture to `Thread.CurrentThread.CurrentCulture`).
+    pub fn message_for_culture(&self, culture: GameCulture) -> String {
+        self.message
+            .replace("{0:0.0%}", &format_percent_for_culture(self.value, culture))
     }
 
     /// `Message`'s setter (`:21-24`): `value.Replace("%", "{0:0.0%}")`.
@@ -213,5 +258,51 @@ mod tests {
         assert_eq!(format_percent(0.1236), "12.4%");
         // 0.0005 → 0.05% → the midpoint rounds away from zero → 0.1%.
         assert_eq!(format_percent(0.0005), "0.1%");
+    }
+
+    /// `GenerationProgress.cs:19`'s `string.Format` reads the thread culture
+    /// (`LanguageManager.cs:95-98`): `{0:0.0%}` prints `42,5%` on de-DE and
+    /// `42.5%` on en-US/zh-Hans/ja-JP/ko-KR/zh-Hant.
+    #[test]
+    fn the_percent_format_follows_the_active_culture_separator() {
+        assert_eq!(format_percent(0.425), "42.5%");
+        for culture in [
+            GameCulture::German,
+            GameCulture::Italian,
+            GameCulture::French,
+            GameCulture::Spanish,
+            GameCulture::Russian,
+            GameCulture::Portuguese,
+            GameCulture::Polish,
+        ] {
+            assert_eq!(
+                format_percent_for_culture(0.425, culture),
+                "42,5%",
+                "{culture:?} uses the comma separator"
+            );
+            assert_eq!(format_percent_for_culture(0.0, culture), "0,0%");
+            assert_eq!(format_percent_for_culture(1.0, culture), "100,0%");
+        }
+        for culture in [
+            GameCulture::English,
+            GameCulture::Chinese,
+            GameCulture::Japanese,
+            GameCulture::Korean,
+            GameCulture::ChineseTraditional,
+        ] {
+            assert_eq!(
+                format_percent_for_culture(0.425, culture),
+                "42.5%",
+                "{culture:?} uses the dot separator"
+            );
+        }
+        let mut p = GenerationProgress::new();
+        p.set_message("Generating terrain (%)");
+        p.set(0.425);
+        assert_eq!(p.message(), "Generating terrain (42.5%)");
+        assert_eq!(
+            p.message_for_culture(GameCulture::German),
+            "Generating terrain (42,5%)"
+        );
     }
 }
