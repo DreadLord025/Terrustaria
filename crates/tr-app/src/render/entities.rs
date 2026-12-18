@@ -474,33 +474,33 @@ pub(crate) struct NpcAssets {
     pub(crate) clothier: Option<BgTex>,
     /// `NPC_368.xnb` — the Travelling Merchant sheet.
     pub(crate) travelling_merchant: Option<BgTex>,
-    /// `NPC_369.xnb` — the Angler's town sheet (23 rows, `Main.cs:67120`).
+    /// `NPC_369.xnb` — the Angler's town sheet (23 rows, `Main.cs:2047-2119`).
     pub(crate) angler: Option<BgTex>,
-    /// `NPC_108.xnb` — the Wizard's town sheet (23 rows, `Main.cs:67094`).
+    /// `NPC_108.xnb` — the Wizard's town sheet (23 rows, `Main.cs:2047-2119`).
     pub(crate) wizard: Option<BgTex>,
-    /// `NPC_106.xnb` — the bound Wizard's single-row sheet (`:67094`).
+    /// `NPC_106.xnb` — the bound Wizard's single-row sheet (`:2047-2119`).
     pub(crate) bound_wizard: Option<BgTex>,
-    /// `NPC_124.xnb` — the Mechanic's town sheet (23 rows, `Main.cs:67096`).
+    /// `NPC_124.xnb` — the Mechanic's town sheet (23 rows, `Main.cs:2047-2119`).
     pub(crate) mechanic: Option<BgTex>,
-    /// `NPC_123.xnb` — the bound Mechanic's single-row sheet (`:67096`).
+    /// `NPC_123.xnb` — the bound Mechanic's single-row sheet (`:2047-2119`).
     pub(crate) bound_mechanic: Option<BgTex>,
-    /// `NPC_353.xnb` — the Stylist's town sheet (23 rows, `Main.cs:67119`).
+    /// `NPC_353.xnb` — the Stylist's town sheet (23 rows, `Main.cs:2047-2119`).
     pub(crate) stylist: Option<BgTex>,
-    /// `NPC_354.xnb` — the webbed Stylist's single-row sheet (`:67119`).
+    /// `NPC_354.xnb` — the webbed Stylist's single-row sheet (`:2047-2119`).
     pub(crate) webbed_stylist: Option<BgTex>,
-    /// `NPC_441.xnb` — the Tax Collector's town sheet (25 rows, `:67128`).
+    /// `NPC_441.xnb` — the Tax Collector's town sheet (25 rows, `:2047-2119`).
     pub(crate) tax_collector: Option<BgTex>,
-    /// `NPC_588.xnb` — the Golfer's town sheet (25 rows, `Main.cs:67142`).
+    /// `NPC_588.xnb` — the Golfer's town sheet (25 rows, `Main.cs:2047-2119`).
     pub(crate) golfer: Option<BgTex>,
-    /// `NPC_589.xnb` — the sleeping Golfer's sheet (`:67142`).
+    /// `NPC_589.xnb` — the sleeping Golfer's sheet (`:2047-2119`).
     pub(crate) sleeping_golfer: Option<BgTex>,
-    /// `NPC_633.xnb` — the Zoologist's town sheet (23 rows, `Main.cs:67147`).
+    /// `NPC_633.xnb` — the Zoologist's town sheet (23 rows, `Main.cs:2047-2119`).
     pub(crate) zoologist: Option<BgTex>,
-    /// `NPC_663.xnb` — the Princess's town sheet (`:67152`).
+    /// `NPC_663.xnb` — the Princess's town sheet (`:2047-2119`).
     pub(crate) princess: Option<BgTex>,
-    /// `NPC_207.xnb` — the Dye Trader's town sheet (25 rows, `Main.cs:67120`).
+    /// `NPC_207.xnb` — the Dye Trader's town sheet (25 rows, `Main.cs:2047-2119`).
     pub(crate) dye_trader: Option<BgTex>,
-    /// `NPC_208.xnb` — the Party Girl's town sheet (23 rows, `:67120`).
+    /// `NPC_208.xnb` — the Party Girl's town sheet (23 rows, `:2047-2119`).
     pub(crate) party_girl: Option<BgTex>,
     /// `NPC_376.xnb` — the Sleeping Angler's 2-row sheet (`Main.cs:2047-2119`).
     pub(crate) sleeping_angler: Option<BgTex>,
@@ -600,7 +600,7 @@ pub(crate) struct NpcAssets {
     pub(crate) prime_eyes: Option<BgTex>,
     pub(crate) bone_laser: Option<BgTex>,
     /// `Images/PumpkingArm` — the Pumpking blade's chain link
-    /// (`Main.cs:22669-22700`): two full-sheet quads from the blade's
+    /// (`Main.cs:23093-23128`): two full-sheet quads from the blade's
     /// (centre-X − 5·ai[0], y+20) toward the carrier's centre −30, the
     /// 92/60-length steps with the atan2 − 1.57f rotation.
     pub(crate) pumpking_arm: Option<BgTex>,
@@ -772,29 +772,29 @@ pub(crate) struct NpcAssets {
     /// copies of each at the velocity-rotated offsets).
     /// `TextureAssets.Extra[13]` — the Moon Lord core's two torso halves
     /// (drawn at the core's Centre from origins `(w, 278)` and `(0, 278)`,
-    /// `Main.cs:24754-24755`).
+    /// `Main.cs:25326-25327`).
     pub(crate) ml_torso: Option<BgTex>,
     /// `TextureAssets.Extra[16]` — the core's inner plate (origin `(112, 101)`,
-    /// `Main.cs:24756`).
+    /// `Main.cs:25328`).
     pub(crate) ml_core_plate: Option<BgTex>,
     /// `TextureAssets.Extra[17]` — the hand's base plate drawn at the hand's
     /// Centre from the origin `(26, 42)` mirrored per side
-    /// (`Main.cs:24797-24816`).
+    /// (`Main.cs:25379-25384`).
     pub(crate) ml_hand_base: Option<BgTex>,
     /// `TextureAssets.Extra[19]` — the Moon Lord's eye sprite the hand and the
-    /// free eye both draw (`Main.cs:24823`, `:24960`).
+    /// free eye both draw (`Main.cs:25383`, `:25529`).
     pub(crate) ml_eye: Option<BgTex>,
     /// `TextureAssets.Extra[14]` — the core's arm chain to each hand
-    /// (`Main.cs:24706`, drawn rotated from `vector32`). I7-12.
+    /// (`Main.cs:25311`, drawn rotated from `vector32`). I7-12.
     pub(crate) ml_core_arm: Option<BgTex>,
     /// `TextureAssets.Extra[15]` — the hand's arm chain toward the core
-    /// (`Main.cs:24771`, drawn rotated from the hand's centre). I7-12.
+    /// (`Main.cs:25371`, drawn rotated from the hand's centre). I7-12.
     pub(crate) ml_hand_arm: Option<BgTex>,
-    /// `TextureAssets.Extra[18]` — the head's face overlay (`Main.cs:24850`,
+    /// `TextureAssets.Extra[18]` — the head's face overlay (`Main.cs:25447`,
     /// live-state arm). I7-12.
     pub(crate) ml_head_face: Option<BgTex>,
     /// `TextureAssets.Extra[25]`/`[26]`/`[29]` — the head's rotating
-    /// connectors and its death-state ring (`Main.cs:24855-24885`).
+    /// connectors and its death-state ring (`Main.cs:25422-25453`).
     pub(crate) ml_connector25: Option<BgTex>,
     pub(crate) ml_connector26: Option<BgTex>,
     pub(crate) ml_connector29: Option<BgTex>,
@@ -926,12 +926,14 @@ fn npc_tex_if_packed(atlas: &Atlas, name: &str) -> Option<BgTex> {
     }
 }
 
-/// The PumpkingBlade chain gate (and the census witnesses): the C#'s generic
+/// The rotation-census predicate (test-only witnesses): the C#'s generic
 /// draw rotates EVERY NPC by `npc.rotation` (`Main.cs:25512`), and the body
-/// does too (J3-2 removed the old second whitelist). This list survives as
-/// the gate on the blade's two-link chain arm (`Main.cs:23093-23127`, drawn
-/// ahead of the body) and as the per-wave rotation census pinned by the
-/// W4-d38/W4-d42 tests. The census itself lives in `docs/ANALYSIS.md`.
+/// does too (J3-2 removed the old second whitelist). The PumpkingBlade chain
+/// arm (`Main.cs:23093-23128`, drawn ahead of the body) is unconditional on
+/// rotation per F534 c2119; this list survives only as the per-wave rotation
+/// census pinned by the W4-d38/W4-d42 tests. The census itself lives in
+/// `docs/ANALYSIS.md`.
+#[cfg(test)]
 pub(crate) fn npc_rotation_allowed(kind: NpcKind) -> bool {
     matches!(
         kind,
@@ -1129,7 +1131,7 @@ pub(crate) fn npc_rotation_allowed(kind: NpcKind) -> bool {
             | NpcKind::Buggy
             // W4-d42 rotation census (research/238 §7) - ONLY the kinds
             // whose PORTED machines write rotation join. IN: the 578
-            // bug's vx*0.1 (`NPC.cs:67876`, FindFrame), the 593 walker's
+            // bug's vx*0.1 (`NPC.cs:2047-2119`, FindFrame), the 593 walker's
             // air tilt (`:75926`/`:75959`), the 603/609 waterfowl's vx*0.1
             // (`:73870`/`:73802`), the Owl's vx*0.1 (`:73684`), the
             // BloodSquid's hover Aim tilt (`HoverParams::BLOOD_SQUID`,
@@ -1610,7 +1612,7 @@ fn queen_slime_frame_uv(tex: &BgTex, cell: u32) -> [f32; 4] {
 /// `value.Frame(5, 9, frame.Y / 9, frame.Y % 9)`): NPC_564/565 are 600x972
 /// sheets, 5 columns x 9 rows of 120x108 cells; the cell index rides
 /// `npc.frame` (0..44, the `FindFrame` case 564/565 `y3` ladder,
-/// `NPC.cs:67998-68420`).
+/// `NPC.cs:2047-2119`).
 fn dark_mage_frame_uv(tex: &BgTex, cell: u32) -> [f32; 4] {
     let span = (tex.uv[2] - tex.uv[0], tex.uv[3] - tex.uv[1]);
     let (du, dv) = (span.0 / 5.0, span.1 / 9.0);
@@ -1703,11 +1705,12 @@ fn foxparks_draw<'a>(
     )
 }
 
-/// The humanoid walkers' draw: the sheet's real row (`t.h / count`, the
-/// per-kind `Main.npcFrameCount` rows — 56 for most humanoids, the Tim's
-/// 70) at the generic anchor — the frame centred on the box's centre-X,
-/// its centre 4 px below the box's bottom (`Main.cs:25511-25516`). The
-/// v1 drew every humanoid as a fixed 38x48, stretching the art.
+/// The humanoid walkers' draw: the sheet's real row (`vanilla_row_h`'s
+/// INTEGER `Height() / Main.npcFrameCount[type]` division, `NPC.cs:2047-2119`
+/// — 56 for most humanoids, the Tim's 70) at the generic anchor — the frame
+/// centred on the box's centre-X, its centre 4 px below the box's bottom
+/// (`Main.cs:25511-25516`). The v1 drew every humanoid as a fixed 38x48,
+/// stretching the art.
 fn humanoid_draw<'a>(
     tex: Option<&'a BgTex>,
     count: u32,
@@ -1715,7 +1718,7 @@ fn humanoid_draw<'a>(
     w: f32,
     h: f32,
 ) -> (Option<&'a BgTex>, f32, [f32; 2], [f32; 2]) {
-    let fh = tex.map_or(48.0, |t| t.h / count as f32);
+    let fh = tex.map_or(48.0, |t| vanilla_row_h(t, count));
     let fw = tex.map_or(38.0, |t| t.w);
     (
         tex,
@@ -2027,8 +2030,8 @@ fn goblin_shark_x_offset(n: &Npc) -> f32 {
 fn npc_rotation_origin(n: &Npc, frame_h: f32, size: [f32; 2]) -> [f32; 2] {
     // The dedicated `DrawNPCDirect` arms pass their own XNA origin (the
     // `halfSize` override only feeds the generic `:23048` path):
-    // MoonLordHead `:24926` origin (191,130), MoonLordHand `:24775` origin
-    // (120,180) mirrored to `(width-120,180)`, MoonLordFreeEye `:24970`
+    // MoonLordHead `:25416` origin (191,130), MoonLordHand `:25344-25348` origin
+    // (120,180) mirrored to `(width-120,180)`, MoonLordFreeEye `:25523`
     // origin (40,40).
     match n.kind {
         NpcKind::MoonLordHead => return [191.0, 130.0],
@@ -2596,7 +2599,7 @@ fn draw_empress(
 /// in [`draw_npcs`] so this stays the shared seam.
 /// `Main.npcFrameCount` (`Main.cs:2047-2119`) verbatim: the sheet's row
 /// count per NET id, i.e. the divisor `NPC.SetFrameSize` uses
-/// (`NPC.cs:90780-90800`) for the per-row frame height.
+/// (`NPC.cs:2047-2119`) for the per-row frame height.
 pub(crate) const NPC_FRAME_COUNT: [u32; 697] = [
     1, 2, 2, 3, 6, 2, 2, 1, 1, 1, 1, 1, 1, 1,
     1, 1, 2, 25, 23, 25, 21, 15, 26, 2, 10, 1, 16, 16,
@@ -2882,7 +2885,7 @@ pub(crate) fn texture_net_id(kind: NpcKind) -> u16 {
         // CultistArcherWhite 380 row is the one at its first arm.
         NpcKind::DuckWhite2 => 365,
         // W4-d125 - the Empress + Lacewing draw their OWN sheets
-        // (`TextureAssets.Npc[636]` / `[661]`, `Main.cs:67147`/`:67150`).
+        // (`TextureAssets.Npc[636]` / `[661]`, `Main.cs:2047-2119`/`:2047-2119`).
         // `net_id()` folds to the bestiary row (the Lacewing's own credit is
         // 661 but the port-local type is 742), so the DRAW sheet is spelled
         // out here - the wyvern-segment precedent.
@@ -2923,8 +2926,8 @@ pub(crate) fn npc_rows(net_id: u16) -> u32 {
 /// solar nebula/vortex pillar families and the Moon Lord's parts. Each one is
 /// its own `TextureAssets.Npc[type]` texture in the vanilla; the v1 loaded one
 /// sheet per FAMILY, so every kind but the first drew a row of a foreign sheet.
-/// The Moon Lord parts' extra overlay sheets (`Main.cs:24754-24756`,
-/// `:24797-24816`, `:24823`). Named constants so the sheet-packing audit can
+/// The Moon Lord parts' extra overlay sheets (`Main.cs:25326-25328`,
+/// `:25379-25384`, `:24823`). Named constants so the sheet-packing audit can
 /// assert each one is in `assets::STATIC_SHEET_NAMES` — the M4-NPC-3v bug was
 /// a draw arm asking `sky_tex` for a sheet the atlas never packed.
 pub(crate) const ML_TORSO_SHEET: &str = "Extra_13";
@@ -2951,7 +2954,7 @@ const PILLAR_SHEETS: &[u32] = &[
 ];
 
 /// W4-c6 style-59 — the Pumpking blade's two-link chain geometry
-/// (`Main.cs:23093-23127`). Returns the two link quads' (centre X,
+/// (`Main.cs:23093-23128`). Returns the two link quads' (centre X,
 /// centre Y, rotation): from (position.X + width·0.5 − 5·ai[0],
 /// position.Y + 20), link 0 steps 92 px along (dx − 200·ai[0], dy + 130)
 /// toward the carrier's centre −30 Y; link 1 steps 60 px along
@@ -3598,7 +3601,7 @@ pub(crate) const CRITTER_SHEETS: &[u32] = &[
     377, 378, 379, 380, 430, // batch 4 (the folded 380 draws its own)
 ];
 /// `NPC.SetFrameSize`'s frame height: `TextureAssets.Npc[type].Height() /
-/// Main.npcFrameCount[type]` in INTEGER division (`NPC.cs:67525-67533`), so a
+/// Main.npcFrameCount[type]` in INTEGER division (`NPC.cs:2047-2119`), so a
 /// sheet whose height is not a multiple of its row count loses the leftover
 /// pixels at the bottom instead of bleeding them into the last frame.
 fn vanilla_row_h(tex: &BgTex, rows: u32) -> f32 {
@@ -3791,8 +3794,8 @@ fn pumpkin_moon_draw<'a>(
 }
 
 /// The Moon Lord hand's / free eye's body draw: `DrawNPCDirect` puts the frame
-/// at the NPC's CENTRE with a fixed origin (`Main.cs:24765-24845`,
-/// `:24951-25059`) instead of the frame-centre origin the generic path uses.
+/// at the NPC's CENTRE with a fixed origin (`Main.cs:25331-25412`,
+/// `:25519-25606`) instead of the frame-centre origin the generic path uses.
 /// The hand mirrors its origin on the left side (`ai[2] != 0`):
 /// `origin.X = sheet.Width - origin.X`.
 fn ml_origin_draw<'a>(
@@ -3815,7 +3818,7 @@ fn ml_origin_draw<'a>(
 }
 
 /// The Moon Lord's extra parts — the core's two torso halves + inner plate and
-/// the hand's base plate (`Main.cs:24754-24756`, `:24797-24816`). The C# draws
+/// the hand's base plate (`Main.cs:25326-25328`, `:25379-25384`). The C# draws
 /// each at the NPC's Centre from a fixed origin; the second torso half is
 /// mirrored (`SpriteEffects.FlipHorizontally`).
 ///
@@ -3843,7 +3846,7 @@ fn ml_extra_parts(
             }
         }
         NpcKind::MoonLordHand => {
-            // `Main.cs:24806-24818`: the death state (`ai[0] == -2`) draws
+            // `Main.cs:25372-25385`: the death state (`ai[0] == -2`) draws
             // the `Extra[26]` ring instead of the base plate — the plate is
             // only in the `else` arm. The ring itself is emitted by the
             // draw-tail block, which owns the Extra[26] sheet.
@@ -3925,15 +3928,15 @@ fn strip_row_uv(tex: &BgTex, rows: u32, row: u32) -> [f32; 4] {
 }
 
 /// I7-12 — the Moon Lord arm chains and the head's face / eye
-/// (`Main.cs:24706-24823`, `:24850-24881`). These are the extras drawn
+/// (`Main.cs:25267-25412`, `:25422-25453`). These are the extras drawn
 /// AHEAD of the body quad; the hand's carried eye is [`ml_hand_eye_quad`]
 /// (between the base plate and the body) and the head's rotating connectors
 /// are the separate [`ml_head_connector_quads`] pass (after the body,
-/// `:24883-24885`).
+/// `:25452-25453`).
 ///
 /// Note on the research verdict: `Extra[14]` is the CORE's arm chain
-/// (`type == 398`, `:24706`), `Extra[15]` the HAND's (`:24771`) and
-/// `Extra[25]/[26]/[29]` are the HEAD's (`:24855-24885`), not one block.
+/// (`type == 398`, `:25311`), `Extra[15]` the HAND's (`:25371`) and
+/// `Extra[25]/[26]/[29]` are the HEAD's (`:25422-25453`), not one block.
 fn ml_extra_quads(
     n: &Npc,
     npcs: &[Npc],
@@ -3946,7 +3949,7 @@ fn ml_extra_quads(
     let mut out = Vec::new();
     match n.kind {
         NpcKind::MoonLordCore => {
-            // `:24717-24759` — two arms from `center + (220, -60)·side` to
+            // `:25298-25311` — two arms from `center + (220, -60)·side` to
             // the matching hand's `Center + (0, 76)`.
             let Some(arm) = core_arm else { return out };
             let (ccx, ccy) = n.center();
@@ -3980,7 +3983,7 @@ fn ml_extra_quads(
             }
         }
         NpcKind::MoonLordHand => {
-            // `:24774-24805` — the hand's arm from its `Center + (0, 76)`
+            // `:25361-25371` — the hand's arm from its `Center + (0, 76)`
             // toward the core.
             if let Some(arm) = hand_arm {
                 if let Some(core) = npcs
@@ -4014,7 +4017,7 @@ fn ml_extra_quads(
         }
         NpcKind::MoonLordHead => {
             if n.ai[0] < 0.0 {
-                // `:24873-24876` — the death-state ring (`Extra[26]`, the
+                // `:25433-25443` — the death-state ring (`Extra[26]`, the
                 // 4-row strip at `ai[2] / 8`).
                 if let Some(t) = connector26 {
                     let row = (n.ai[2] / 8.0).max(0.0) as u32;
@@ -4030,7 +4033,7 @@ fn ml_extra_quads(
                     });
                 }
             } else {
-                // `:24879-24881` — the face overlay and the eye ellipse.
+                // `:25447-25449` — the face overlay and the eye ellipse.
                 if let Some(t) = head_face {
                     let (cx, cy) = n.center();
                     out.push(ExtraQuad {
@@ -4065,9 +4068,9 @@ fn ml_extra_quads(
     out
 }
 
-/// The Moon Lord hand's carried eye (`Main.cs:24812-24817`). Emitted by the
+/// The Moon Lord hand's carried eye (`Main.cs:25382-25383`). Emitted by the
 /// call site AFTER the hand's base plate and BEFORE the body, so the plate
-/// never covers the iris (C# draws base `:24814` then eye `:24816`). Returns
+/// never covers the iris (C# draws base `:25381` then eye `:25383`). Returns
 /// `None` in the `ai[0] == -2` death state (which draws `Extra[26]` instead).
 fn ml_hand_eye_quad(n: &Npc, eye: Option<&BgTex>) -> Option<ExtraQuad> {
     if n.kind != NpcKind::MoonLordHand || n.ai[0] == -2.0 {
@@ -4091,7 +4094,7 @@ fn ml_hand_eye_quad(n: &Npc, eye: Option<&BgTex>) -> Option<ExtraQuad> {
     })
 }
 
-/// I7-12 — the Moon Lord head's rotating connectors (`Main.cs:24883-24885`):
+/// I7-12 — the Moon Lord head's rotating connectors (`Main.cs:25452-25453`):
 /// `Extra[29]` (4 rows at `localAI[3] / 5`) at `Center + (0, 4)` rotated by
 /// the head's rotation, then `Extra[25]` (3 rows at `localAI[2] / 7`) at
 /// `Center + (0, 214)`. Both positions are floored before the draw.
@@ -4192,7 +4195,7 @@ fn queen_slime_wing_quads(n: &Npc, tex: &BgTex) -> Vec<ExtraQuad> {
     out
 }
 
-/// The Moon Lord head's own draw (`Main.cs:24846-24927`): `NPC_396` is a
+/// The Moon Lord head's own draw (`Main.cs:25413-25518`): `NPC_396` is a
 /// 573x804 sheet of 3x3 cells (191x268 each) drawn at `scale = 2` from the
 /// origin `(191, 130) / 2` with the cell `Frame(3, 3, frame.Y / 3,
 /// frame.Y % 3)` — the column is `frame.Y / 3` and the row `frame.Y % 3`
@@ -4218,7 +4221,7 @@ fn moon_lord_head_draw<'a>(
     )
 }
 
-/// The Moon Lord head's 3x3 grid cell (`Main.cs:24926`'s
+/// The Moon Lord head's 3x3 grid cell (`Main.cs:25451`'s
 /// `value40.Frame(3, 3, frame.Y / 3, frame.Y % 3)`): the column is
 /// `frame.Y / 3`, the row `frame.Y % 3`.
 fn moon_lord_head_uv(tex: &BgTex, cell: u32) -> [f32; 4] {
@@ -4257,7 +4260,7 @@ fn generic_anchor<'a>(
     w: f32,
     h: f32,
 ) -> (Option<&'a BgTex>, f32, [f32; 2], [f32; 2]) {
-    // `NPC.SetFrameSize` (`NPC.cs:90780-90800`) slices the frame with INTEGER
+    // `NPC.SetFrameSize` (`NPC.cs:2047-2119`) slices the frame with INTEGER
     // division (`TextureAssets.Npc[type].Height() / Main.npcFrameCount[type]`);
     // only the DRAW position uses the float `Height() * scale / frameCount`
     // (`Main.cs:25511`). The float here sampled the wrong rows of a sheet whose
@@ -4296,7 +4299,7 @@ fn boss_draw<'a>(
     w: f32,
     h: f32,
 ) -> (Option<&'a BgTex>, f32, [f32; 2], [f32; 2]) {
-    let fh = tex.map_or(166.0, |t| t.h / count as f32);
+    let fh = tex.map_or(166.0, |t| vanilla_row_h(t, count));
     let fw = tex.map_or(110.0, |t| t.w);
     // The C#'s anchor lands the frame's centre at `box_bottom + 4`; the
     // `halfSize` override and the `num47` nudge are applied once for every
@@ -4314,8 +4317,8 @@ fn boss_draw<'a>(
 /// The dedicated `DrawNPCDirect` arms — the towers' Centre anchor
 /// (`Main.cs:24159`, the DD2 lane portal rides `tower_draw` too), the
 /// saucers' block (`:24586`) and the Deerclops' Bottom anchor (`:26338`) —
-/// the Moon Lord's origin/cell draws (`:24846-24927`, `:24765-24845`,
-/// `:24951-25059`) and the corner-parked raw-tuple arms compute (or park)
+/// the Moon Lord's origin/cell draws (`:25413-25518`, `:25331-25412`,
+/// `:25519-25606`) and the corner-parked raw-tuple arms compute (or park)
 /// their own positions and are excluded: their quads are not the centred
 /// base the shift completes, and their C# draws were not part of the
 /// audited claims.
@@ -7042,6 +7045,73 @@ fn npc_get_alpha_f461(kind: NpcKind, c: [f32; 3], fade: f32) -> [f32; 4] {
     }
 }
 
+/// F534 c2115 (a16-106) — `NPC.GetAlpha`'s type-72 arm (`NPC.cs:94883-94888`):
+/// `num2..4 = newColor.R/G/B` overwrite the faded channels with the RAW light
+/// colour (forced White by `Main.cs:23562-23565`'s `type == 72` row), and only
+/// `num5 = newColor.A - alpha` carries the fade. So the wheel keeps White RGB
+/// while `n.alpha > 0`.
+fn blazing_wheel_get_alpha(fade: f32) -> [f32; 4] {
+    [1.0, 1.0, 1.0, fade]
+}
+
+/// F534 c2116 (a16-107) — `NPC.GetAlpha`'s 683/687 arm (`NPC.cs:94760-94769`):
+/// `0.4f * Utils.Remap(Utils.WrappedLerp(0.75f, 1f, percent), 0f, 1f, 0.5f, 1f)`
+/// with `percent = Main.timeForVisualEffects % 120f / 120f`. `Utils.WrappedLerp`
+/// (`Utils.cs:305-313`) doubles the percent and folds it back (`num = 2f - num`
+/// past 1f), giving a 0.75 -> 1 -> 0.75 triangle over the 120-tick period.
+fn town_slime_yellow_amt(anim_time: f32) -> f32 {
+    let percent = (anim_time * 60.0).rem_euclid(120.0) / 120.0;
+    let mut num = percent * 2.0;
+    if num > 1.0 {
+        num = 2.0 - num;
+    }
+    // MathHelper.Lerp(0.75f, 1f, num)
+    let wrapped = 0.75 + (1.0 - 0.75) * num;
+    // Utils.Remap(wrapped, 0f, 1f, 0.5f, 1f) = 0.5 + 0.5 * wrapped.
+    0.4 * (0.5 + 0.5 * wrapped)
+}
+
+/// F534 c2126 (a16-113) — the style-10 family's production `NPC.GetAlpha`
+/// overrides (`NPC.cs:94689-94713`, plus `Main.cs:23562-23565`'s
+/// `npcColor = White` for `aiStyle == 10 && type != 694`):
+/// - 34 Cursed Skull: `Main.cs:23562-23565` forces White; no type arm in
+///   `GetAlpha`, so the generic fade rides White -> `[fade; 4]`.
+/// - 289 Giant Cursed Skull: same White forcing, then `GetAlpha`'s
+///   `NPC.cs:94895-94897` returns the literal `(250, 250, 250, 50)` EARLY
+///   (the fade is NOT applied).
+/// - 694 Water Bolt Mimic: `GetAlpha`'s `NPC.cs:94700-94712` returns early
+///   (no fade): ai[3] 3 -> `newColor` (the light colour); ai[3] 4 ->
+///   `Lerp(newColor, White, clamp(frame.Y / 40 / 17))` (the row height is 40,
+///   so `frame.Y / 40` is `n.frame`); else -> White.
+fn style10_get_alpha(n: &Npc, c: [f32; 3], fade: f32) -> [f32; 4] {
+    match n.kind {
+        NpcKind::CursedSkull => [fade, fade, fade, fade],
+        NpcKind::GiantCursedSkull => [
+            250.0 / 255.0,
+            250.0 / 255.0,
+            250.0 / 255.0,
+            50.0 / 255.0,
+        ],
+        NpcKind::WaterBoltMimic => {
+            if n.ai[3] == 3.0 {
+                // `return newColor` — the light colour, alpha 255.
+                [c[0], c[1], c[2], 1.0]
+            } else if n.ai[3] == 4.0 {
+                let amt = (n.frame as f32 / 17.0).clamp(0.0, 1.0);
+                [
+                    c[0] + (1.0 - c[0]) * amt,
+                    c[1] + (1.0 - c[1]) * amt,
+                    c[2] + (1.0 - c[2]) * amt,
+                    1.0,
+                ]
+            } else {
+                [1.0, 1.0, 1.0, 1.0]
+            }
+        }
+        _ => [c[0] * fade, c[1] * fade, c[2] * fade, fade],
+    }
+}
+
 /// F462 c2118 (a16-017) — `Main.cs:24204` (`type == 657`, the Queen Slime)
 /// draws the body with `spriteEffects ^ SpriteEffects.FlipHorizontally` on
 /// top of the generic `spriteDirection == 1` flip (`Main.cs:23566-23570`):
@@ -7688,21 +7758,21 @@ pub(crate) fn draw_npcs(
                 h,
             ),
             // The Angler: the same humanoid shape over NPC_369 — 23 rows
-            // (`Main.npcFrameCount[369]`, `Main.cs:67120`).
+            // (`Main.npcFrameCount[369]`, `Main.cs:2047-2119`).
             NpcKind::Angler => humanoid_draw(assets.angler.as_ref(), 23, n, w, h),
             // The Wizard/Mechanic: the same humanoid shape over
-            // NPC_108/124 — 23 rows each (`Main.cs:67094`/`:67096`).
+            // NPC_108/124 — 23 rows each (`Main.cs:2047-2119`/`:2047-2119`).
             NpcKind::Wizard => humanoid_draw(assets.wizard.as_ref(), 23, n, w, h),
             NpcKind::Mechanic => humanoid_draw(assets.mechanic.as_ref(), 23, n, w, h),
             // The Stylist (23 rows) and the Tax Collector (25 rows,
-            // `Main.cs:67128`) ride the same humanoid anchor.
+            // `Main.cs:2047-2119`) ride the same humanoid anchor.
             NpcKind::Stylist => humanoid_draw(assets.stylist.as_ref(), 23, n, w, h),
             NpcKind::TaxCollector => humanoid_draw(assets.tax_collector.as_ref(), 25, n, w, h),
             // The Golfer: the same humanoid shape over NPC_588 — 25 rows
-            // (`Main.cs:67142`).
+            // (`Main.cs:2047-2119`).
             NpcKind::Golfer => humanoid_draw(assets.golfer.as_ref(), 25, n, w, h),
             // The Zoologist and the Princess: the same humanoid shape over
-            // NPC_633/663 — 23 rows each (`Main.cs:67147`/`:67152`).
+            // NPC_633/663 — 23 rows each (`Main.cs:2047-2119`/`:2047-2119`).
             NpcKind::Zoologist => humanoid_draw(assets.zoologist.as_ref(), 23, n, w, h),
             NpcKind::Princess => humanoid_draw(assets.princess.as_ref(), 23, n, w, h),
             // The Dye Trader (25 rows) and the Party Girl (23 rows).
@@ -7710,8 +7780,8 @@ pub(crate) fn draw_npcs(
             NpcKind::PartyGirl => humanoid_draw(assets.party_girl.as_ref(), 23, n, w, h),
             // W4-g10 lane 3 — the town pets ride the same humanoid anchor
             // over their own sheets: the cat/dog's 28 rows, the bunny's 27
-            // and the town slimes' 14 (`Main.npcFrameCount`, `Main.cs:67147`/
-            // `:67149`/`:67151-67152`; the pet walk/idle bands animate
+            // and the town slimes' 14 (`Main.npcFrameCount`, `Main.cs:2047-2119`/
+            // `:2047-2119`/`:2047-2119`; the pet walk/idle bands animate
             // through them in `npc.rs`'s `find_frame` pet arms).
             NpcKind::TownCat => humanoid_draw(assets.npc_sheet(637), 28, n, w, h),
             NpcKind::TownDog => humanoid_draw(assets.npc_sheet(638), 28, n, w, h),
@@ -8027,7 +8097,7 @@ pub(crate) fn draw_npcs(
                 [n.x, n.y],
             ),
             // The Lunatic Cultist: NPC_439's sixteen 46x64 rows
-            // (`Main.npcFrameCount[439]` = 16, `Main.cs:67127`; the dedicated
+            // (`Main.npcFrameCount[439]` = 16, `Main.cs:2047-2119`; the dedicated
             // arm `Main.cs:24519-24584` draws the frame at `Center` with
             // `origin = halfSize`). The v1 stood him on NPC_422's
             // (LunarTowerVortex) 174x364 art with a 130x270 quad — the bug
@@ -8068,7 +8138,7 @@ pub(crate) fn draw_npcs(
             // reads its own `NPC_<netID>` sheet at the vanilla row count
             // (`Main.npcFrameCount`, `Main.cs:2047-2119`) through the generic
             // anchor (`Main.cs:25511-25516`), and the frame's real size
-            // (`NPC.SetFrameSize`, `NPC.cs:90780-90800`) is the quad.
+            // (`NPC.SetFrameSize`, `NPC.cs:2047-2119`) is the quad.
             NpcKind::StardustCellBig => scaled_anchor(assets.npc_sheet(405), 4, n, w, h),
             // The cell's ramp rides `n.scale` (`AI()`'s aiStyle-95 arm,
             // `NPC.cs:39393`) — the strip's own frame height stays put.
@@ -8109,23 +8179,23 @@ pub(crate) fn draw_npcs(
             NpcKind::VortexRifleman => generic_anchor(assets.npc_sheet(425), 13, n, w, h),
             NpcKind::VortexSoldier => generic_anchor(assets.npc_sheet(429), 10, n, w, h),
             // The Moon Lord family: the head 396 has a 3x3 GRID sheet drawn
-            // by its own block (`Main.cs:24846-24927`) in
+            // by its own block (`Main.cs:25413-25518`) in
             // `moon_lord_head_draw`; the hand 397 (4 rows), the core 398
             // (5), the free eye 400 (4) and the leech 401 (1) ride the
             // generic arm at their `Main.npcFrameCount` rows. The custom
             // blocks' extra parts (arms/eyes/connectors) ride the
             // `ml_extra_quads` / `ml_head_connector_quads` passes (I7-12).
             NpcKind::MoonLordHead => moon_lord_head_draw(assets.npc_sheet(396), n, w, h),
-            // The hand's own block (`Main.cs:24765-24845`): the frame is drawn
+            // The hand's own block (`Main.cs:25331-25412`): the frame is drawn
             // at the NPC's Centre from the origin `(120, 180)` — mirrored to
             // `(width - 120, 180)` for the LEFT hand (`ai[2] != 0`), which is
             // 44 px lower than the frame-centre anchor the generic path used.
             NpcKind::MoonLordHand => ml_origin_draw(assets.npc_sheet(397), 4, n, w, h, [120.0, 180.0]),
-            // The core (`Main.cs:24701-24764`) draws its body at the Centre with
+            // The core (`Main.cs:25267-25330`) draws its body at the Centre with
             // `origin = frame.Size() / 2` — the generic anchor already does
             // that; its torso halves and inner plate ride the extra pass.
             NpcKind::MoonLordCore => generic_anchor(assets.npc_sheet(398), 5, n, w, h),
-            // The free eye (`Main.cs:24951-25059`) uses the fixed origin
+            // The free eye (`Main.cs:25519-25606`) uses the fixed origin
             // `(40, 40)` on a 78x120 row, i.e. 20 px higher than the frame
             // centre.
             NpcKind::MoonLordFreeEye => ml_origin_draw(assets.npc_sheet(400), 4, n, w, h, [40.0, 40.0]),
@@ -8156,7 +8226,7 @@ pub(crate) fn draw_npcs(
             // size: Deckhand NPC_212 40x896 (16 rows of 40x56), CaptainsMate
             // NPC_213 60x896 (16 rows of 60x56), Archer NPC_214 /
             // Corsair NPC_215 / Captain NPC_216 60x1200 (20 rows of 60x60).
-            // `Main.npcFrameCount[212..216]` (Main.cs:67105) is the divisor.
+            // `Main.npcFrameCount[212..216]` (Main.cs:2047-2119) is the divisor.
             // The generic centred anchor (the C# default key, `Main.cs:25511`)
             // replaces the old corner-parked 18x40 box that cropped the art
             // to a sixth of its size (the H36 "too small" bug).
@@ -8217,7 +8287,7 @@ pub(crate) fn draw_npcs(
             // The Plantera minions (S1-D-3-wire-plantera-minions): each
             // draws its own `TextureAssets.Npc[type]` sheet at
             // `Main.npcFrameCount`'s rows (261 one, 263 four, 264 four,
-            // 265 one — `Main.cs:67110`) with the generic centred anchor
+            // 265 one — `Main.cs:2047-2119`) with the generic centred anchor
             // (`Main.cs:25511-25516`) — the pumpkin/frost arms' shape.
             NpcKind::FungiSpore
             | NpcKind::PlanterasHook
@@ -8250,7 +8320,7 @@ pub(crate) fn draw_npcs(
             // boxes; the sheets draw at the box size).
             // The Golem family: the multi-frame draws over the real
             // sheets. `Main.npcFrameCount` 245=7/246=6/247-248=1/249=2
-            // (`Main.cs:67108`) — the sheets divide into rows of
+            // (`Main.cs:2047-2119`) — the sheets divide into rows of
             // `t.h / count` (1218/7 = 174, 708/6 = 118, 276/2 = 138,
             // 40/1 = 40) and `npc_frame_uv` selects the row the machines
             // wrote (`FindFrame` cases 245/246/249). The generic draw
@@ -8464,7 +8534,7 @@ pub(crate) fn draw_npcs(
                 )
             }
             // The wyvern family (`S1-D-3` wyvern): single-frame segments
-            // (`Main.npcFrameCount` 87..92 = 1, `Main.cs:67092-67093`),
+            // (`Main.npcFrameCount` 87..92 = 1, `Main.cs:2047-2119`),
             // rotated along the chain like the worms above. **Sheet
             // deferral**: NPC_87..92 are NOT packed — the skyline atlas
             // (S1-G-12b) holds the full gore+mount+font set at 8119 px
@@ -8559,7 +8629,7 @@ pub(crate) fn draw_npcs(
             // The Pumpkin Moon family (`S1-F-13b` Phase 2): each kind draws
             // its own sheet (the vanilla's `TextureAssets.Npc[type]` — the
             // `PUMPKIN_SHEETS` rows) at `SetFrameSize`'s row height
-            // (`NPC.cs:90780-90800`'s integer division over the sheet, the
+            // (`NPC.cs:2047-2119`'s integer division over the sheet, the
             // row count the C#'s `Main.npcFrameCount[type]` gives —
             // `Main.cs:2047-2119`: 305-309 six frames, 310-314 fifteen, 315
             // eleven, 325 ten, 326 fourteen, 327 twelve, 329 ten, 330 eight)
@@ -8944,7 +9014,7 @@ pub(crate) fn draw_npcs(
             // their OWN `NPC_<id>` sheet (`D40_SHEETS`, the 35 packed; the
             // 20 deferred return None and the draw skips — the wyvern
             // precedent) at `SetFrameSize`'s integer-division row height
-            // (`NPC.cs:66666`) over `Main.npcFrameCount[type]`
+            // (`NPC.cs:2047-2119`) over `Main.npcFrameCount[type]`
             // (`Main.cs:2047-2119`, `npc_rows`), generic centred anchor
             // (`Main.cs:25511-25516`) — the blood-moon/small-kinds shape.
             // The Hide-fold kinds (ArmedZombie*, BoneThrowingSkeleton*,
@@ -9422,7 +9492,7 @@ pub(crate) fn draw_npcs(
             }
             // W4-c3: the WaterBoltMimic draws its own sheet
             // (`STYLE10_SHEETS`) at `SetFrameSize`'s integer-division row
-            // height over `Main.npcFrameCount[694]` = 30 (`Main.cs:67153`)
+            // height over `Main.npcFrameCount[694]` = 30 (`Main.cs:2047-2119`)
             // with the generic centred anchor - the pumpkin arm's shape.
             // The 34/289 draw arms dropped per E8 (d34/d38's arms above
             // own them); the C#'s `GetAlpha` overrides for ALL THREE are
@@ -9467,7 +9537,7 @@ pub(crate) fn draw_npcs(
             // W4-d33 — the dragonflies draw their own sheets
             // (`DRAGONFLY_SHEETS`) at `SetFrameSize`'s integer-division
             // row height over `Main.npcFrameCount[type]` = 4
-            // (`Main.cs:67141-67142`). Scale stays 1 (the row writes no
+            // (`Main.cs:2047-2119`). Scale stays 1 (the row writes no
             // scale) and none rotates (the aiStyle-114 arm writes no
             // rotation) — the generic centred anchor.
             NpcKind::BlackDragonfly => {
@@ -9494,7 +9564,7 @@ pub(crate) fn draw_npcs(
             // W4-d33 wiring — the fairy critters draw their own 4-row
             // sheets (`FAIRY_BALLOON_SHEETS`) at `SetFrameSize`'s
             // integer-division row height over
-            // `Main.npcFrameCount[583..585]` = 4 (`Main.cs:67142`); the
+            // `Main.npcFrameCount[583..585]` = 4 (`Main.cs:2047-2119`); the
             // aiStyle-112 FindFrame arm writes rotation = vx * 0.1
             // (`NPC.cs:69838`) — the rotation whitelist below carries
             // them. Scale stays 1 (the row writes none).
@@ -9639,10 +9709,10 @@ pub(crate) fn draw_npcs(
             // precedent).
             // W4-c6 style-59 wiring: the blade draws its OWN NPC_328 sheet
             // (`TextureAssets.Npc[328]`, `Main.npcFrameCount[328]` = 1,
-            // `Main.cs:67116` col 9) at the generic centred anchor — the
+            // `Main.cs:2047-2119` col 9) at the generic centred anchor — the
             // pumpkin arm's shape. The visual spin is the rotation (the
             // whitelist below) + the two-link PumpkingArm chain draw
-            // (`Main.cs:22669-22700`, `pumpking_blade_chain` below the
+            // (`Main.cs:23093-23128`, `pumpking_blade_chain` below the
             // body arm — drawn ahead of the body quad, as the C#).
             // The man-eater family (W4-d23): each kind draws its own
             // `NPC_<id>` sheet at `Main.npcFrameCount[type]` rows
@@ -9683,10 +9753,10 @@ pub(crate) fn draw_npcs(
             }
             // W4-c6 style-59 wiring: the blade draws its OWN NPC_328 sheet
             // (`TextureAssets.Npc[328]`, `Main.npcFrameCount[328]` = 1,
-            // `Main.cs:67116` col 9) at the generic centred anchor — the
+            // `Main.cs:2047-2119` col 9) at the generic centred anchor — the
             // pumpkin arm's shape. The visual spin is the rotation (the
             // whitelist below) + the two-link PumpkingArm chain draw
-            // (`Main.cs:22669-22700`, `pumpking_blade_chain` below the
+            // (`Main.cs:23093-23128`, `pumpking_blade_chain` below the
             // body arm — drawn ahead of the body quad, as the C#).
             // W4-d25 STYLE-26 wiring: the gallopers' draw arms. **Sheet
             // deferral**: NPC_86/155 are NOT packed — the full-set
@@ -9728,7 +9798,7 @@ pub(crate) fn draw_npcs(
             // computes its own Centre anchor and skips the generic
             // shift). The body sheet is PACKED (the sheets phase,
             // `D125_SHEETS` — the real 166x352 strip, 2 whole 176-px
-            // rows, `Main.npcFrameCount[636]` = 2, `Main.cs:67147`).
+            // rows, `Main.npcFrameCount[636]` = 2, `Main.cs:2047-2119`).
             // F533 c2108 (a16-097): both port kinds are `NPCID.HallowBoss` 636
             // (`Main.cs:24668-24670` `case 636: DrawNPCDirect_HallowBoss`).
             NpcKind::EmpressOfLight | NpcKind::HallowBoss => {
@@ -9736,7 +9806,7 @@ pub(crate) fn draw_npcs(
                 continue;
             }
             // The Prismatic Lacewing — the butterfly group's generic draw
-            // at `Main.npcFrameCount[661]` = 3 rows (`Main.cs:67150`),
+            // at `Main.npcFrameCount[661]` = 3 rows (`Main.cs:2047-2119`),
             // the `vx * 0.3` tilt rides the rotation whitelist below
             // (`FindFrame` case 661, `NPC.cs:72747`). Sheet PACKED (the
             // sheets phase — the real 24x72 strip, 3 whole 24-px rows).
@@ -9987,7 +10057,7 @@ pub(crate) fn draw_npcs(
             // ChatteringTeethBomb and cultist archers are already drawn by
             // the W4-d39/c4 arms above; their later copies were unreachable.
             // W4-c9 — the Shimmerfly draws its own sheet (`SNAIL_SHEETS`)
-            // at `Main.npcFrameCount[677]` rows (four — `Main.cs:67125`)
+            // at `Main.npcFrameCount[677]` rows (four — `Main.cs:2047-2119`)
             // with the generic centred anchor. The 677 scale latch
             // (`Next(75,111) * 0.01f`) rides `n.scale` — `scaled_anchor`
             // (the BlazingWheel/stardust-cells convention). It rotates
@@ -10032,7 +10102,7 @@ pub(crate) fn draw_npcs(
             }
             // W4-d36 E4 batch 5 — the SEAL batch's five own strips
             // (201/202 = 15, 203 = 16, 204 = 2, 206 = 20,
-            // `Main.cs:67104`). The Spiked Jungle Slime's `scale = 1.15`
+            // `Main.cs:2047-2119`). The Spiked Jungle Slime's `scale = 1.15`
             // row (`NPC.cs:11619`) rides `scaled_anchor` (the
             // BlazingWheel convention); the four 1f-scale kinds keep the
             // generic anchor.
@@ -10062,7 +10132,7 @@ pub(crate) fn draw_npcs(
             // anchor — the small-kinds shape.
             // W4-d103 WG-POST RETIRE — the Wraith draws its own NPC_82
             // sheet at `SetFrameSize`'s integer-division row height over
-            // `Main.npcFrameCount[82]` = 4 (`Main.cs:67092`) with the
+            // `Main.npcFrameCount[82]` = 4 (`Main.cs:2047-2119`) with the
             // generic centred anchor — the small-kinds wave's shape (the
             // g8 constants-copy). The vx*0.1 tilt rides the rotation
             // whitelist below.
@@ -10181,30 +10251,17 @@ pub(crate) fn draw_npcs(
             // visible tint. Documented no-op, not a missing row.
             [c[0] * fade, c[1] * fade, c[2] * fade, fade]
         };
-        // W4-c3 gap 4 — the style-10 family's `GetAlpha` overrides, ported
-        // through the tint seam (the d70 `GetMoonLordColoring` co-lane
-        // pattern). These are DRAW-VISIBLE: the skulls self-illuminate
-        // (the C# returns a fixed colour, NOT light-multiplied), so the
-        // light-fold above would hide them in the dark dungeon.
-        // - 34 Cursed Skull: `Main.cs:23120-23123` sets `npcColor = White`
-        //   for `aiStyle == 10 && type != 694` BEFORE `GetAlpha`; the 34
-        //   has no `GetAlpha` type arm, so the generic fade rides White →
-        //   `[fade; 4]` (alpha 0 → White).
-        // - 289 Giant Cursed Skull: same `npcColor = White`, then
-        //   `GetAlpha`'s `:93609-93611` returns the literal
-        //   `(250, 250, 250, 50)` EARLY (the fade is NOT applied).
-        // - 694 Water Bolt Mimic: `GetAlpha`'s `:93417-93427` returns early
-        //   (no fade): ai[3] 3 → `newColor` (the light colour); ai[3] 4 →
-        //   `Lerp(newColor, White, clamp(frame.Y / 40 / 17))` (the row
-        //   height is 40, so `frame.Y / 40` is `n.frame`); else → White.
-        //   The book-state and the frame are coupled (closed pins row 0,
-        //   wake climbs 0..16, active walks 17..29), so the tint is
-        //   frame-determined — the G6 `render_key`'s `frame` term already
-        //   disambiguates it (no new key term).
+        // W4-c3 gap 4 / F534 c2126 (a16-113) — the style-10 family's `GetAlpha`
+        // overrides live in `style10_get_alpha`, the production seam the
+        // `w4_c3_the_style10_get_alpha_overrides` test now calls. These are
+        // DRAW-VISIBLE: the skulls self-illuminate (the C# returns a fixed
+        // colour, NOT light-multiplied), so the light-fold above would hide
+        // them in the dark dungeon.
         let base = match n.kind {
-            // `Main.cs:23120-23123`: `type == 72` forces `npcColor = White`;
-            // the GetAlpha fade still multiplies it.
-            NpcKind::BlazingWheel => [fade, fade, fade, fade],
+            // F534 c2115 (a16-106) — `NPC.cs:94883-94888`: `type == 72`
+            // overwrites num2..4 from the raw `newColor` (forced White by
+            // `Main.cs:23562-23565`); only num5 = newColor.A - alpha fades.
+            NpcKind::BlazingWheel => blazing_wheel_get_alpha(fade),
             // NPC.GetAlpha per-type overrides (deep_render_npc §6).
             // `NPC.cs:93445-93448` 402 StardustWormHead: literal White,
             // the fade is not applied.
@@ -10254,28 +10311,8 @@ pub(crate) fn draw_npcs(
                     fade,
                 ]
             }
-            NpcKind::CursedSkull => [fade, fade, fade, fade],
-            NpcKind::GiantCursedSkull => [
-                250.0 / 255.0,
-                250.0 / 255.0,
-                250.0 / 255.0,
-                50.0 / 255.0,
-            ],
-            NpcKind::WaterBoltMimic => {
-                if n.ai[3] == 3.0 {
-                    // `return newColor` — the light colour, alpha 255.
-                    [c[0], c[1], c[2], 1.0]
-                } else if n.ai[3] == 4.0 {
-                    let amt = (n.frame as f32 / 17.0).clamp(0.0, 1.0);
-                    [
-                        c[0] + (1.0 - c[0]) * amt,
-                        c[1] + (1.0 - c[1]) * amt,
-                        c[2] + (1.0 - c[2]) * amt,
-                        1.0,
-                    ]
-                } else {
-                    [1.0, 1.0, 1.0, 1.0]
-                }
+            NpcKind::CursedSkull | NpcKind::GiantCursedSkull | NpcKind::WaterBoltMimic => {
+                style10_get_alpha(n, c, fade)
             }
             // F11 — the remaining `NPC.GetAlpha` per-type overrides
             // (`NPC.cs:93406-93660`), ported through the same tint seam.
@@ -10358,11 +10395,10 @@ pub(crate) fn draw_npcs(
                 fade,
             ],
             // Town Slime Yellow (683) / Bound (687): Lerp toward (255,255,100)
-            // at the wrapped `0.4 * Remap` ramp, * Opacity, blue floored at the
-            // faded `newColor.B` (`NPC.cs:93475-93483`).
+            // at the WrappedLerp triangle `0.4 * Remap` ramp, * Opacity, blue
+            // floored at the faded `newColor.B` (`NPC.cs:94760-94769`).
             NpcKind::TownSlimeYellow | NpcKind::BoundTownSlimeYellow => {
-                let t = (anim_time * 60.0).rem_euclid(120.0) / 120.0;
-                let amt = 0.4 * (0.5 + 0.5 * (0.75 + 0.25 * t));
+                let amt = town_slime_yellow_amt(anim_time);
                 let bb = ((c[2] + (100.0 / 255.0 - c[2]) * amt) * fade) as u8 as f32 / 255.0;
                 let bmin = (((c[2] * 255.0) as u8) as f32 * fade) as u8 as f32 / 255.0;
                 [
@@ -10464,10 +10500,10 @@ pub(crate) fn draw_npcs(
         // strike/immunity lockout, not a draw input, so no white-flash tint is
         // applied here.
         let tint = base;
-        // W4-d70: `Main.GetMoonLordColoring` (`Main.cs:26323-26332`) — the
+        // W4-d70: `Main.GetMoonLordColoring` (`Main.cs:26919-26928`) — the
         // Moon Lord family (396/397/398/400) draws with `Color.Lerp(White,
         // (183, 255, 255), LatestFilterStrength)` instead of the light colour
-        // (`Main.cs:24716/24775/24870/24958` pass it as the draw colour). The
+        // (`Main.cs:25282/25341/25437/25526` pass it as the draw colour). The
         // alpha fade (`NPC.GetAlpha`) still rides it.
         let tint = if matches!(
             n.kind,
@@ -10695,7 +10731,7 @@ pub(crate) fn draw_npcs(
             }
         }
         // I7-12 — the Moon Lord arm chains, carried eyes and head face
-        // (`Main.cs:24706-24823`, `:24850-24881`), ahead of the body.
+        // (`Main.cs:25267-25412`, `:25422-25453`), ahead of the body.
         for q in ml_extra_quads(
             n,
             npcs,
@@ -10790,14 +10826,14 @@ pub(crate) fn draw_npcs(
                 }
             }
         }
-        // MERGE-SIDE (367 §1 wave-1 step 4): d40's inline whitelist is folded
-        // into the d38-extracted `npc_rotation_allowed` gate (its 21 rotation
-        // kinds ride the fn's W4-d40 block; the CrimsonGoldfish 465 row is
-        // dropped with d40's dup port — c4's kept impl re-adds it at the
-        // small-lanes splice). The draw consumes the ONE gate.
-        if n.rotation != 0.0 && npc_rotation_allowed(n.kind) {
+        // F534 c2119 (a16-110) — the PumpkingBlade chain (`Main.cs:23093-23128`,
+        // `type == 328`) is UNCONDITIONAL on the NPC's own rotation: the C#
+        // runs the two-link PumpkingArm loop just before the body draw, not
+        // behind a `rotation != 0` gate (the old `n.rotation != 0.0 &&
+        // npc_rotation_allowed` wrapper suppressed the whole chain whenever
+        // the blade stood still).
         // W4-c6 style-59 wiring — the blade's two-link PumpkingArm chain
-        // (`Main.cs:22669-22700`, drawn AHEAD of the generic body quad).
+        // (`Main.cs:23093-23128`, drawn AHEAD of the generic body quad).
         // Each link is the FULL sheet, centred on its point, rotated
         // atan2 − 1.57f, tinted by the light AT THE LINK (not the body).
         // `carrier` resolves through `ai[1]`'s slot (the pre-pass's
@@ -10810,7 +10846,7 @@ pub(crate) fn draw_npcs(
                     npcs.get(n.ai[1] as usize).map(|c| {
                         let (cw, ch) = c.size();
                         // `position.X + (float)(width / 2)` — the C#'s
-                        // INTEGER division inside the cast (`:22674`).
+                        // INTEGER division inside the cast (`Main.cs:23098`).
                         (c.x + (cw as i32 / 2) as f32, c.y + (ch as i32 / 2) as f32)
                     })
                 } else {
@@ -10836,18 +10872,17 @@ pub(crate) fn draw_npcs(
                 }
             }
         }
-        }
         // J3-2: `Main.cs:25512` draws EVERY NPC with
         // `rotation = rCurrentNPC.rotation` (origin `halfSize`); the C#
         // has no per-kind gate. The body's old second whitelist diverged
         // from `npc_rotation_allowed` by ~50 kinds each way and left
         // CursedSkull/GiantCursedSkull/BloodSquid/Pumpking/IceQueen/
-        // Flocko/ElfCopter upright. The body now rotates on the vanilla
+        // Flocko/ElfCopter upright. The body rotates on the vanilla
         // condition alone; `npc_rotation_allowed` remains only the
-        // PumpkingBlade chain gate (and its census witnesses).
+        // rotation-census predicate pinned by the W4-d38/W4-d42 tests.
         // R-27: the Moon Lord's Extra torso halves / core plate / hand base
-        // draw BEFORE the core/hand body (`Main.cs:24760-24763`,
-        // `:24805-24818`), so the body frame covers them.
+        // draw BEFORE the core/hand body (`Main.cs:25326-25329`,
+        // `:25379-25385`), so the body frame covers them.
         for (t, top_left, size, mirror) in
             ml_extra_parts(n, assets.ml_torso, assets.ml_core_plate, assets.ml_hand_base)
         {
@@ -10860,7 +10895,7 @@ pub(crate) fn draw_npcs(
             );
             quads += 1;
         }
-        // The Moon Lord hand's death ring (`Main.cs:24797-24800`): in the
+        // The Moon Lord hand's death ring (`Main.cs:25372-25378`): in the
         // `ai[0] == -2` state the hand draws `Extra[26]`'s 4-row strip at
         // `ai[1] / 8` (origin `vector38 - (4, 4)` = the base pivot minus
         // 4 px) instead of the base plate.
@@ -10891,7 +10926,7 @@ pub(crate) fn draw_npcs(
             }
         }
         // The hand's carried eye rides AFTER the base plate and BEFORE the
-        // body (`Main.cs:24814-24818`): the plate must not cover it (F11/B7).
+        // body (`Main.cs:25381-25385`): the plate must not cover it (F11/B7).
         if let Some(q) = ml_hand_eye_quad(n, assets.ml_eye.as_ref()) {
             push_centered(
                 r,
@@ -11121,7 +11156,7 @@ pub(crate) fn draw_npcs(
                 quads += 1;
             }
         }
-        // The Moon Lord free eye's iris (`Main.cs:24955-24960`): `Extra[19]`
+        // The Moon Lord free eye's iris (`Main.cs:25528-25529`): `Extra[19]`
         // at `Center + Vector2FromElipse(localAI[0], 30 * localAI[1])`,
         // rotated with the body and scaled by `localAI[2]` (a plain
         // centre-origin draw, `SpriteEffects.None`). Drawn AFTER the body.
@@ -11154,7 +11189,7 @@ pub(crate) fn draw_npcs(
             }
         }
         // I7-12 — the Moon Lord head's rotating connectors
-        // (`Main.cs:24883-24885`), drawn AFTER the body quad.
+        // (`Main.cs:25452-25453`), drawn AFTER the body quad.
         for q in ml_head_connector_quads(
             n,
             assets.ml_connector25.as_ref(),
@@ -11499,7 +11534,7 @@ mod anchor_tests {
             n.vx = vx;
             n.vy = vy;
             n.find_frame();
-            // The vx*0.1 tilt (`NPC.cs:67876` 578, `:69838` the fairies,
+            // The vx*0.1 tilt (`NPC.cs:2047-2119` 578, `:69838` the fairies,
             // `:73684` the Owl).
             assert!(
                 (n.rotation - vx * 0.1).abs() < 1e-6,
@@ -12054,7 +12089,7 @@ mod anchor_tests {
     #[test]
     fn fix15_the_cultist_dark_mage_and_pirate_mappings() {
         // H34: `NPCID.CultistBoss` 439 owns NPC_439 (46x1024 = 16 rows of
-        // 46x64, `Main.cs:67127`); the tower's 422 is a different sheet.
+        // 46x64, `Main.cs:2047-2119`); the tower's 422 is a different sheet.
         assert_eq!(texture_net_id(NpcKind::AncientCultist), 439);
         assert_eq!(npc_rows(439), 16);
         assert!(crate::assets::STATIC_SHEET_NAMES.contains(&"NPC_439"));
@@ -12277,8 +12312,8 @@ mod anchor_tests {
     /// `SetFrameSize`'s integer division (the d35 packing-audit shape).
     #[test]
     fn the_d125_strips_divide_into_their_vanilla_rows() {
-        // (kind, sheet w, sheet h, npcFrameCount[type]) — Main.cs:67147
-        // (636 = 2) / :67150 (661 = 3).
+        // (kind, sheet w, sheet h, npcFrameCount[type]) — Main.cs:2047-2119
+        // (636 = 2) / :2047-2119 (661 = 3).
         let cases: &[(NpcKind, f32, f32, u32)] = &[
             (NpcKind::EmpressOfLight, 166.0, 352.0, 2),   // NPC_636
             (NpcKind::PrismaticLacewing, 24.0, 72.0, 3),  // NPC_661
@@ -12296,7 +12331,7 @@ mod anchor_tests {
                 crate::assets::BESTIARY_NPC_SHEET_IDS.contains(&net),
                 "NPC_{net} has no bestiary sheet slot"
             );
-            // `NPC.SetFrameSize` (`NPC.cs:90780-90800`): the row height is
+            // `NPC.SetFrameSize` (`NPC.cs:2047-2119`): the row height is
             // the INTEGER `Height() / npcFrameCount[type]` — the anchor seam
             // (`vanilla_row_h`) every d125 kind's arm rides.
             let t = sheet(w, h);
@@ -12486,7 +12521,7 @@ mod anchor_tests {
     /// `Main.npcFrameCount[type]` rows (`Main.cs:2047-2119`) — the real
     /// `.xnb` dims measured by the c4 LZX harness (`tools/_d40_dims.js`).
     /// `pumpkin_moon_draw` uses `vanilla_row_h` (INTEGER division, the
-    /// `NPC.SetFrameSize` form `NPC.cs:66666`), so even the non-dividing
+    /// `NPC.SetFrameSize` form `NPC.cs:2047-2119`), so even the non-dividing
     /// NPC_444 (74/3) loses the leftover 2 px at the bottom instead of
     /// bleeding them into the last frame. A wrong divisor shows as a
     /// fractional row here, a squashed sprite in game.
@@ -12616,7 +12651,7 @@ mod anchor_tests {
                 "{name} is asked for by `npc_sheet({id})` but never packed"
             );
         }
-        // The blade's chain-draw sheet (`Main.cs:22693`).
+        // The blade's chain-draw sheet (`Main.cs:23121`).
         assert!(
             packed("PumpkingArm"),
             "PumpkingArm is asked for by the blade's chain draw but never packed"
@@ -12723,7 +12758,7 @@ mod anchor_tests {
 
     #[test]
     fn the_moon_lord_parts_draw_from_their_own_origins() {
-        // The hand (`Main.cs:24765-24845`): body at the NPC's CENTRE from the
+        // The hand (`Main.cs:25331-25412`): body at the NPC's CENTRE from the
         // origin `(120, 180)`, mirrored to `(width - 120, 180)` for the left
         // hand (`ai[2] != 0`). `NPC_397` is 246 px wide, four rows tall.
         let hand_tex = sheet(246.0, 1088.0);
@@ -12738,7 +12773,7 @@ mod anchor_tests {
         let (_, _, _, pos_l) = ml_origin_draw(Some(&hand_tex), 4, &hand, 0.0, 0.0, [120.0, 180.0]);
         assert_eq!(pos_l, [cx - 126.0, cy - 180.0], "(246 - 120, 180)");
 
-        // The free eye (`Main.cs:24951-25059`): origin `(40, 40)` on an 78x120
+        // The free eye (`Main.cs:25519-25606`): origin `(40, 40)` on an 78x120
         // row — 20 px above the frame centre the generic anchor would use.
         let eye_tex = sheet(78.0, 480.0);
         let eye = bare(NpcKind::MoonLordFreeEye);
@@ -12749,7 +12784,7 @@ mod anchor_tests {
         assert_eq!(epos, [ecx - 40.0, ecy - 40.0]);
         assert_eq!(epos[1], ecy - 40.0);
 
-        // The core's extras (`Main.cs:24754-24756`): two torso halves from
+        // The core's extras (`Main.cs:25326-25328`): two torso halves from
         // `(w, 278)` and `(0, 278)` (the second flipped) plus the inner plate
         // from `(112, 101)`.
         let torso = sheet(300.0, 400.0);
@@ -12765,7 +12800,7 @@ mod anchor_tests {
         assert_eq!(parts[2].1, [ccx - 112.0, ccy - 101.0], "the inner plate");
         assert!(!parts[2].3);
 
-        // The hand's base plate (`Main.cs:24797-24816`) from `(26, 42)`, the
+        // The hand's base plate (`Main.cs:25379-25384`) from `(26, 42)`, the
         // origin mirrored on the left hand and the sprite flipped with the
         // body.
         let base = sheet(120.0, 120.0);
@@ -12779,7 +12814,7 @@ mod anchor_tests {
         assert_eq!(parts[0].1, [hx - 94.0, hy - 42.0], "(120 - 26, 42)");
     }
 
-    /// W4-c6 style-59 — the blade's chain geometry (`Main.cs:22669-22700`):
+    /// W4-c6 style-59 — the blade's chain geometry (`Main.cs:23093-23128`):
     /// the start (x + 40 − 5·ai[0], y + 20), link 0's 92-step along
     /// (dx − 200·ai[0], dy + 130), the half-step advance, link 1's 60-step
     /// along (dx − 50·ai[0], dy + 80) from the advanced origin, and the
@@ -12806,7 +12841,7 @@ mod anchor_tests {
                 > 1e-4,
             "1.57f is not π/2"
         );
-        // The half-advanced origin (:22696-22697): + (dx·s0/2, dy·s0/2).
+        // The half-advanced origin (:23122-23126): + (dx·s0/2, dy·s0/2).
         let (ox, oy) = (x0 + 600.0 * s0 / 2.0, y0 + 230.0 * s0 / 2.0);
         // Link 1: dx = 545 − ox − 50·(−1), dy = 250 − 30 − oy + 80.
         let dx1 = 545.0 - ox + 50.0;
@@ -12833,7 +12868,7 @@ mod anchor_tests {
 
     #[test]
     fn the_moon_lord_head_draws_its_grid_cell() {
-        // `Main.cs:24846-24927`: `NPC_396` (573x804) is a 3x3 grid of 191x268
+        // `Main.cs:25413-25518`: `NPC_396` (573x804) is a 3x3 grid of 191x268
         // cells drawn at `scale = 2` from the origin `(191, 130) / 2`, the cell
         // `Frame(3, 3, frame.Y / 3, frame.Y % 3)`.
         let t = sheet(573.0, 804.0);
@@ -12858,56 +12893,101 @@ mod anchor_tests {
         assert!((uv8[1] - 2.0 / 3.0).abs() < 1e-6, "and row 2");
     }
 
-    /// W4-c3 gap 4 — the style-10 family's `GetAlpha` tint overrides. The
-    /// skulls self-illuminate (the C# returns a fixed colour, NOT the
-    /// light-multiplied tint), the 694 lerp rides the book-state. These pin
-    /// the tint arithmetic the draw seam applies. WRITTEN, NOT RUN
-    /// (code-only mode). The light colour `c` is a dark dungeon sample
+    /// W4-c3 gap 4 / F534 c2126 (a16-113) — the style-10 family's `GetAlpha`
+    /// tint overrides. The test calls the PRODUCTION `style10_get_alpha` seam
+    /// (not a local re-computation): the skulls self-illuminate (the C#
+    /// returns a fixed colour, NOT the light-multiplied tint), the 694 lerp
+    /// rides the book-state. The light colour `c` is a dark dungeon sample
     /// (0.1, 0.1, 0.1) so the self-illumination is visible against it.
     #[test]
     fn w4_c3_the_style10_get_alpha_overrides() {
         let c = [0.1f32, 0.1, 0.1];
-        // 34 Cursed Skull: `Main.cs:23120-23123` npcColor = White, the
+        // 34 Cursed Skull: `Main.cs:23562-23565` npcColor = White, the
         // generic fade rides it (alpha 0 -> fade 1 -> White).
         let n = bare(NpcKind::CursedSkull);
         let fade = 1.0 - n.alpha as f32 / 255.0;
         assert_eq!(fade, 1.0, "the 34 spawns at alpha 0");
-        let tint34 = [fade, fade, fade, fade];
+        let tint34 = style10_get_alpha(&n, c, fade);
         assert_eq!(tint34, [1.0, 1.0, 1.0, 1.0], "the 34 draws White");
-        // 289 Giant Cursed Skull: `NPC.cs:93609-93611` returns the literal
-        // (250, 250, 250, 50) EARLY (no fade).
-        let tint289 = [250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0, 50.0 / 255.0];
-        assert!((tint289[0] as f32 - 0.98039216f32).abs() < 1e-6);
-        assert!((tint289[3] as f32 - 0.19607843f32).abs() < 1e-6);
-        // The 289's tint is NOT the light colour (self-illumination).
+        // A faded 34 still keeps the White RGB and fades only alpha.
+        let faded34 = style10_get_alpha(&n, c, 0.25);
+        assert_eq!(faded34, [0.25, 0.25, 0.25, 0.25]);
+        // 289 Giant Cursed Skull: `NPC.cs:94895-94897` returns the literal
+        // (250, 250, 250, 50) EARLY (no fade, no light).
+        let n289 = bare(NpcKind::GiantCursedSkull);
+        let tint289 = style10_get_alpha(&n289, c, fade);
+        assert!((tint289[0] - 250.0 / 255.0).abs() < 1e-6);
+        assert!((tint289[1] - 250.0 / 255.0).abs() < 1e-6);
+        assert!((tint289[2] - 250.0 / 255.0).abs() < 1e-6);
+        assert!((tint289[3] - 50.0 / 255.0).abs() < 1e-6);
+        // The 289's tint is NOT the light colour (self-illumination) and the
+        // fade parameter does not change it.
         assert!(tint289[0] > c[0], "the 289 is brighter than the dark light");
-        // 694 Water Bolt Mimic: `NPC.cs:93417-93427`.
+        assert_eq!(style10_get_alpha(&n289, c, 0.1), tint289);
+        // 694 Water Bolt Mimic: `NPC.cs:94700-94712`.
         // ai[3] 3 (closed): return newColor (the light colour, alpha 255).
         let mut n694 = bare(NpcKind::WaterBoltMimic);
         n694.ai[3] = 3.0;
-        let closed = [c[0], c[1], c[2], 1.0];
+        let closed = style10_get_alpha(&n694, c, fade);
         assert_eq!(closed, [0.1, 0.1, 0.1, 1.0], "the closed book keeps the light");
         // ai[3] 4 (wake): Lerp(newColor, White, clamp(frame / 17)).
         n694.ai[3] = 4.0;
         n694.frame = 0;
-        let amt0 = (n694.frame as f32 / 17.0).clamp(0.0, 1.0);
-        assert_eq!(amt0, 0.0, "row 0 -> the light colour");
+        let wake0 = style10_get_alpha(&n694, c, fade);
+        assert_eq!(wake0, [0.1, 0.1, 0.1, 1.0], "row 0 -> the light colour");
         n694.frame = 17;
-        let amt17 = (n694.frame as f32 / 17.0).clamp(0.0, 1.0);
-        assert_eq!(amt17, 1.0, "row 17 -> White");
+        let wake17 = style10_get_alpha(&n694, c, fade);
+        assert_eq!(wake17, [1.0, 1.0, 1.0, 1.0], "row 17 -> White");
         n694.frame = 8;
-        let amt8 = (n694.frame as f32 / 17.0).clamp(0.0, 1.0);
-        let lerp8 = [
-            c[0] + (1.0 - c[0]) * amt8,
-            c[1] + (1.0 - c[1]) * amt8,
-            c[2] + (1.0 - c[2]) * amt8,
-            1.0,
-        ];
-        assert!((lerp8[0] - (0.1 + 0.9 * 8.0 / 17.0)).abs() < 1e-6);
+        let wake8 = style10_get_alpha(&n694, c, fade);
+        let want8 = 0.1 + 0.9 * 8.0 / 17.0;
+        for ch in 0..3 {
+            assert!((wake8[ch] - want8).abs() < 1e-6, "channel {ch}");
+        }
+        assert_eq!(wake8[3], 1.0);
         // else (active): White.
         n694.ai[3] = 0.0;
-        let active = [1.0f32, 1.0, 1.0, 1.0];
+        let active = style10_get_alpha(&n694, c, fade);
         assert_eq!(active, [1.0, 1.0, 1.0, 1.0], "the active mimic draws White");
+        n694.ai[3] = 5.0;
+        let active5 = style10_get_alpha(&n694, c, fade);
+        assert_eq!(active5, [1.0, 1.0, 1.0, 1.0], "any other ai[3] draws White");
+    }
+
+    /// F534 c2115 (a16-106) — BlazingWheel (72): `NPC.cs:94883-94888`
+    /// overwrites num2..4 from the raw `newColor` (forced White by
+    /// `Main.cs:23562-23565`), so RGB stays White while `n.alpha` fades only
+    /// the alpha channel.
+    #[test]
+    fn blazing_wheel_get_alpha_keeps_white_rgb_and_fades_only_alpha() {
+        assert_eq!(blazing_wheel_get_alpha(1.0), [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(blazing_wheel_get_alpha(0.6), [1.0, 1.0, 1.0, 0.6]);
+        assert_eq!(blazing_wheel_get_alpha(0.0), [1.0, 1.0, 1.0, 0.0]);
+    }
+
+    /// F534 c2116 (a16-107) — the 683/687 pulse is the WrappedLerp triangle
+    /// (`NPC.cs:94762`, `Utils.cs:305-313`): 0.75 -> 1 -> 0.75 over the
+    /// 120-tick period, not a linear sawtooth.
+    #[test]
+    fn town_slime_yellow_pulse_is_wrapped_lerp_triangle() {
+        let amt = town_slime_yellow_amt;
+        let low = 0.4 * (0.5 + 0.5 * 0.75);
+        let high = 0.4 * (0.5 + 0.5 * 1.0);
+        // t = 0 -> percent 0 -> WrappedLerp 0.75.
+        assert!((amt(0.0) - low).abs() < 1e-5);
+        // Half period (60 ticks = 1.0 s) -> percent 0.5 -> WrappedLerp 1.
+        assert!((amt(1.0) - high).abs() < 1e-5);
+        // Quarter period -> percent 0.25 -> num 0.5 -> 0.75 + 0.25*0.5.
+        let quarter = 0.4 * (0.5 + 0.5 * (0.75 + 0.25 * 0.5));
+        assert!((amt(0.5) - quarter).abs() < 1e-5);
+        // Three-quarter period (1.5 s) folds back to the same value.
+        assert!((amt(1.5) - amt(0.5)).abs() < 1e-5, "symmetric fall");
+        // 120 ticks (2.0 s) wraps to the start.
+        assert!((amt(2.0) - amt(0.0)).abs() < 1e-5, "120-tick wrap");
+        // The old linear ramp gave a different value at 30 ticks (0.25 ->
+        // 0.4*(0.5+0.5*(0.75+0.25*0.25))) — the triangle sits above it.
+        let old_linear = 0.4 * (0.5 + 0.5 * (0.75 + 0.25 * 0.25));
+        assert!(amt(0.5) > old_linear + 1e-3, "not a sawtooth");
     }
 
     #[test]
@@ -12965,6 +13045,11 @@ mod anchor_tests {
         let (tex, fh, size, pos) = boss_draw(Some(&t), 6, &n, w, h);
         assert!(tex.is_some());
         assert_eq!(fh, 166.0, "996 / 6 rows");
+        // F534 c2127 (a16-203) — `NPC.SetFrameSize` divides integer-wise
+        // (`NPC.cs:2047-2119`), so a sheet that does not divide evenly floors.
+        let odd = sheet(110.0, 995.0);
+        let (_, fh_odd, _, _) = boss_draw(Some(&odd), 6, &n, w, h);
+        assert_eq!(fh_odd, 165.0, "995 / 6 truncates to 165");
         assert_eq!(size, [110.0, 166.0], "the frame is wider than the 100x110 box");
         // The generic anchor: the frame's centre lands on the NPC's Centre
         // (`Main.cs:25511-25516`'s `origin = halfSize` cancels the
@@ -12994,9 +13079,12 @@ mod anchor_tests {
         let uv = npc_frame_uv(&t, fh, 5);
         assert!((uv[1] - 5.0 / 16.0).abs() < 1e-6);
         assert!((uv[3] - 6.0 / 16.0).abs() < 1e-6);
-        // The archer's strip is 21 rows (`[111]`), not 16.
+        // The archer's strip is 21 rows (`[111]`), not 16; `NPC.SetFrameSize`
+        // (`NPC.cs:2047-2119`: `Height() / Main.npcFrameCount[type]`) truncates
+        // integer-wise, so 768 / 21 = 36, not 36.571.
         let (_, fh, _, _) = humanoid_draw(Some(&t), 21, &bare(NpcKind::GoblinArcher), w, h);
-        assert!((fh - 768.0 / 21.0).abs() < 1e-4);
+        assert_eq!(fh, (768 / 21) as f32);
+        assert_eq!(fh, 36.0, "SetFrameSize integer division floors the row");
     }
 
     /// `Main.cs:22991-23115`'s `num45`/`num46`/`num47` chain — the
@@ -13668,7 +13756,7 @@ mod offset_fix {
 /// feeding `npc_sheets`), every kind's row count matches the verbatim
 /// `Main.npcFrameCount` table (`Main.cs:2047-2119`), and the REAL retail dims
 /// (measured by tools/_d38_dims.py through atlas_sim's LZX/XNB reader) divide
-/// into whole `SetFrameSize` rows (`NPC.cs:90780-90800` integer division).
+/// into whole `SetFrameSize` rows (`NPC.cs:2047-2119` integer division).
 /// WRITTEN, NOT RUN (code-only mode).
 #[cfg(test)]
 mod d38_sheet_tests {
