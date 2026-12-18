@@ -455,14 +455,27 @@ fn depth_bounds(rooms: &[TempleRoom], width: i32, height: i32) -> Vec<Option<Bou
         let (right, bottom) = (clamp_x(room.rect.right()), clamp_y(room.rect.bottom()));
         levels[idx] = Some(match levels[idx] {
             // `DungeonBounds.SetBounds` (`DungeonBounds.cs:265-272`) for the
-            // first room at the depth, `UpdateBounds` (`:306-324`) for the
-            // rest.
-            None => Bounds {
-                left,
-                top,
-                right,
-                bottom,
-            },
+            // first room at the depth: the clamped setters, then
+            // `CalculateHitbox` (`:326-338` — `if (Right <= Left) Right = Left
+            // + 1; if (Bottom <= Top) Bottom = Top + 1;`, again through the
+            // clamped setters). `UpdateBounds` (`:306-324`) for the rest only
+            // raises, so no hitbox bump there.
+            None => {
+                let mut right = right;
+                let mut bottom = bottom;
+                if right <= left {
+                    right = (left + 1).clamp(10, max_x);
+                }
+                if bottom <= top {
+                    bottom = (top + 1).clamp(10, max_y);
+                }
+                Bounds {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                }
+            }
             Some(prev) => Bounds {
                 left: prev.left.min(left),
                 top: prev.top.min(top),
@@ -763,14 +776,18 @@ fn solid_tile_at(world: &World, x: i32, y: i32) -> bool {
 
 /// `WorldGen.SolidTile2(i, j)` (`WorldGen.cs:71253-71268`): the solid-only
 /// twin (no `tileSolidTop` exclusion); an out-of-world cell is `false` (the C#
-/// `catch`), only an in-range null slot reads solid.
+/// `catch`), only an in-range null slot reads solid. The body is the C#
+/// `active && tileSolid && ((Platforms && (halfBrick || topSlope)) ||
+/// slope == 0) && !halfBrick && !inActive` (`:71261`); the `!halfBrick` tail
+/// cancels the `halfBrick` arm, leaving `slope == 0 || (Platforms &&
+/// topSlope)` — a platform (19) with slope 1/2 reads solid, 3/4 not.
 fn solid_tile2_at(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
     t.active()
         && td::TILE_SOLID.has(t.kind)
-        && t.slope() == 0
+        && ((td::SET_PLATFORMS.has(t.kind) && t.top_slope()) || t.slope() == 0)
         && !t.half_brick()
         && (t.flags & crate::tile::FLAG_INACTIVE) == 0
 }
@@ -2145,6 +2162,12 @@ fn place_workbench(
     style: i32,
     gen_rng: &mut crate::UnifiedRandom,
 ) -> bool {
+    // `PlaceTile`'s pre-Clear (`WorldGen.cs:60070-60073`) fires on the anchor
+    // cell BEFORE the case-18 dispatch (`:60653`) and `Place2x1`'s guards, so
+    // an inactive anchor is cleared even when the placement is refused
+    // (`clear_anchor_tile` is a no-op on an active cell, like the C#
+    // `if (!tile.active())` gate).
+    clear_anchor_tile(world, x, y);
     if !solid_tile2_p2(world, x, y + 1, false) || !solid_tile2_p2(world, x + 1, y + 1, false) {
         return false;
     }
@@ -2155,8 +2178,6 @@ fn place_workbench(
     {
         return false;
     }
-    // `PlaceTile`'s pre-Clear (`WorldGen.cs:60070-60073`) on the anchor cell.
-    clear_anchor_tile(world, x, y);
     for col in 0..2 {
         if !in_world(world, x + col, y, 0) {
             return false;
@@ -2184,6 +2205,12 @@ fn place_table(
     style: i32,
     gen_rng: &mut crate::UnifiedRandom,
 ) -> bool {
+    // `PlaceTile`'s pre-Clear (`WorldGen.cs:60070-60073`) fires on the anchor
+    // cell BEFORE the case-14 dispatch (`:60584`/`:60598`) and `Place3x2`'s
+    // own bounds/body/floor guards, so an inactive anchor is cleared even
+    // when the placement is refused (`clear_anchor_tile` self-guards the
+    // world edge like PlaceTile's `:59951` bounds check).
+    clear_anchor_tile(world, x, y);
     if x < 5 || x > world.width - 5 || y < 5 || y > world.height - 5 {
         return false;
     }
@@ -2201,8 +2228,6 @@ fn place_table(
     if !ok {
         return false;
     }
-    // `PlaceTile`'s pre-Clear (`WorldGen.cs:60070-60073`) on the anchor cell.
-    clear_anchor_tile(world, x, y);
     for col in 0..3 {
         for row in 0..2 {
             let (px, py) = (x - 1 + col, y - 1 + row);
@@ -2229,14 +2254,15 @@ fn place_table(
 /// `frameX = 0` (the sapling swing roll never fires for chairs), then
 /// `SquareTileFrame` (`:60027-60041`).
 fn place_chair(world: &mut World, x: i32, y: i32, style: i32) -> bool {
+    // `PlaceTile`'s pre-Clear (`WorldGen.cs:60070-60073`) fires on the anchor
+    // cell BEFORE the case-15 dispatch (`:60636`) and `Place1x2`'s guards.
+    clear_anchor_tile(world, x, y);
     if !solid_tile2_p2(world, x, y + 1, false) {
         return false;
     }
     if world.tile(x, y - 1).is_some_and(|t| t.active()) {
         return false;
     }
-    // `PlaceTile`'s pre-Clear (`WorldGen.cs:60070-60073`) on the anchor cell.
-    clear_anchor_tile(world, x, y);
     for row in 0..2 {
         if !in_world(world, x, y - 1 + row, 0) {
             return false;
@@ -2264,6 +2290,9 @@ fn place_statue(
     style: i32,
     gen_rng: &mut crate::UnifiedRandom,
 ) -> bool {
+    // `PlaceTile`'s pre-Clear (`WorldGen.cs:60070-60073`) fires on the anchor
+    // cell BEFORE the case-105 dispatch (`:60673`) and `Place2xX`'s guards.
+    clear_anchor_tile(world, x, y);
     // Restored from d4be8289d^2:2130-2132 — the land-K signature (with the
     // gen_rng seam) was spliced over this body's frame-decode setup.
     let (mut kind, mut style) = (105u16, style);
@@ -2294,8 +2323,6 @@ fn place_statue(
     if !ok {
         return false;
     }
-    // `PlaceTile`'s pre-Clear (`WorldGen.cs:60070-60073`) on the anchor cell.
-    clear_anchor_tile(world, x, y);
     for row in 0..num3 {
         for col in 0..2 {
             let (px, py) = (x + col, y - num3 + 1 + row);
@@ -2321,6 +2348,10 @@ fn place_statue(
 /// `frameX = 54 * (style % 36) + col * 18`,
 /// `frameY = 54 * (style / 36) + row * 18` over the FULL 3×3.
 fn place_painting(world: &mut World, x: i32, y: i32, style: i32) -> bool {
+    // `PlaceTile`'s pre-Clear (`WorldGen.cs:60070-60073`) fires on the anchor
+    // cell BEFORE the case-240 dispatch (`:60535-60538`) and `Place3x3Wall`'s
+    // wall gate — the anchor is the 3×3's bottom-centre, `(x, y)`.
+    clear_anchor_tile(world, x, y);
     let (num, num2) = (x - 1, y - 1);
     for i in num..(num + 3) {
         for j in num2..(num2 + 3) {
@@ -2332,9 +2363,6 @@ fn place_painting(world: &mut World, x: i32, y: i32, style: i32) -> bool {
             }
         }
     }
-    // `PlaceTile`'s pre-Clear (`WorldGen.cs:60070-60073`) on the anchor cell
-    // (the 3×3's bottom-centre, `(x, y)`).
-    clear_anchor_tile(world, x, y);
     // `:44274-44281`: the style/row fold (style 88 → row 2, style 16).
     let mut style = style;
     let mut num3 = 0;
@@ -3182,6 +3210,87 @@ mod tests {
         assert_eq!(t.wall, 0);
     }
 
+    /// DW-1.2 / F185 c3411: `DungeonBounds.SetBounds` calls `CalculateHitbox`
+    /// (`DungeonBounds.cs:265-272`, `:326-338`): the first room of a depth
+    /// whose clamped rect collapses past the min edge (`Right <= Left` /
+    /// `Bottom <= Top`) bumps Right/Bottom to `Left + 1` / `Top + 1` through
+    /// the clamped setters. `UpdateBounds` (`:306-324`) only raises, so this
+    /// bump is first-room-only.
+    #[test]
+    fn test_DW_1_2_first_room_clamped_past_min_edge_bumps_hitbox() {
+        let rooms = vec![TempleRoom {
+            rect: Rect { x: -100, y: -100, w: 50, h: 50 },
+            depth: 0,
+        }];
+        let levels = depth_bounds(&rooms, 300, 300);
+        let b = levels[0].expect("level 0 present");
+        assert_eq!(
+            (b.left, b.top, b.right, b.bottom),
+            (10, 10, 11, 11),
+            "CalculateHitbox bumps Right/Bottom to Left+1 / Top+1"
+        );
+        // Inflate(10) re-clamps (left/top stay 10, right/bottom 21): the fill
+        // covers the bumped column/row 21, not just 10..=20.
+        let mut world = World::new("t".into(), 300, 300);
+        make_temple_generate_bricks(&mut world, &rooms);
+        let brick = |world: &World, x: i32, y: i32| {
+            world.tile(x, y).is_some_and(|t| t.active() && t.kind == 226)
+        };
+        assert!(brick(&world, 21, 21), "the bumped corner is bricked");
+        assert!(!brick(&world, 22, 21) && !brick(&world, 21, 22));
+        // The max-edge collapse stays clamped: Right = clamp(Left + 1) = Left.
+        let hi = vec![TempleRoom {
+            rect: Rect { x: 1000, y: 1000, w: 10, h: 10 },
+            depth: 0,
+        }];
+        let hb = depth_bounds(&hi, 300, 300)[0].expect("level 0 present");
+        assert_eq!((hb.left, hb.top, hb.right, hb.bottom), (290, 290, 290, 290));
+    }
+
+    /// W4-g43 / F185 c3412: `SolidTile2`'s platform clause survives the
+    /// `!halfBrick` tail (`WorldGen.cs:71261`): a platform (19 — `tileSolid`
+    /// and `TileID.Sets.Platforms`) with a TOP slope (1/2, `Tile.topSlope`,
+    /// `Tile.cs:290-298`) reads solid; a bottom slope (3/4) or a half-brick
+    /// platform does not, and a non-platform sloped tile stays non-solid.
+    #[test]
+    fn w4_g43_solid_tile2_platform_top_slope() {
+        let mut world = World::new("t".into(), 300, 300);
+        let set = |world: &mut World, x: i32, y: i32, slope: u8, half_brick: bool| {
+            let i = world.index(x, y);
+            let flags = if half_brick {
+                FLAG_ACTIVE | crate::tile::FLAG_HALF_BRICK
+            } else {
+                FLAG_ACTIVE
+            };
+            world.tiles[i] = Tile {
+                kind: 19,
+                flags,
+                ..Default::default()
+            };
+            world.tiles[i].set_slope(slope);
+        };
+        set(&mut world, 150, 150, 0, false);
+        assert!(solid_tile2_at(&world, 150, 150), "flat platform is solid");
+        set(&mut world, 150, 150, 1, false);
+        assert!(solid_tile2_at(&world, 150, 150), "top slope 1 is solid");
+        set(&mut world, 150, 150, 2, false);
+        assert!(solid_tile2_at(&world, 150, 150), "top slope 2 is solid");
+        set(&mut world, 150, 150, 3, false);
+        assert!(!solid_tile2_at(&world, 150, 150), "bottom slope 3 is not solid");
+        set(&mut world, 150, 150, 4, false);
+        assert!(!solid_tile2_at(&world, 150, 150), "bottom slope 4 is not solid");
+        set(&mut world, 150, 150, 1, true);
+        assert!(!solid_tile2_at(&world, 150, 150), "half-brick platform is not solid");
+        let i = world.index(151, 150);
+        world.tiles[i] = Tile {
+            kind: TILE_TEMPLE_BRICK,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        world.tiles[i].set_slope(1);
+        assert!(!solid_tile2_at(&world, 151, 150), "sloped brick is not solid");
+    }
+
     /// DW-1.3: `_Line` (`WorldGen.cs:34341-34380`) bricks the straight walk
     /// and nothing off it.
     #[test]
@@ -3385,11 +3494,17 @@ mod tests {
         assert!(t.active() && t.kind == 60, "the bury point is jungle grass");
     }
 
-    /// DW-6.1: the sub-vanilla valve — on `maxTilesY - 600 <= 0` the vanilla
-    /// y band cannot exist in-world, so the search goes straight to the C#
-    /// fallback (`WorldGen.cs:15914-15923`): `x = maxTilesX -
-    /// generatingDungeonPositionX`, `y = (int)rockLayer + 100`, consuming no
-    /// draws at all.
+    /// DW-6.1: the sub-vanilla valve — a PORT-ONLY deviation (documented on
+    /// [`find_temple_site`]): on `maxTilesY - 600 <= 0` the vanilla y band
+    /// cannot exist in-world, so the port skips straight to the fallback
+    /// position (`x = maxTilesX - generatingDungeonPositionX`, `y =
+    /// (int)rockLayer + 100`, `WorldGen.cs:16005-16006`), consuming no draws.
+    /// The C# LihzahrdTemple pass has NO such valve (`WorldGen.cs:15926-16013`):
+    /// `num4 = (int)Main.rockLayer; num5 = Main.maxTilesY - 600; if (num4 >
+    /// num5 - 1) num4 = num5 - 1;` then `genRand.Next(num4, num5)` (`:15939`)
+    /// and `Main.tile[num7, num6]` with a negative `num6` (`:15983`) — a
+    /// sub-vanilla world would throw IndexOutOfRange in C# (vanilla's smallest
+    /// world is 4200×1200, where the band floor is 600).
     #[test]
     fn test_DW_6_1_degenerate_band_goes_to_the_fallback() {
         let world = World::new("t".into(), 500, 500);
@@ -3403,7 +3518,7 @@ mod tests {
     /// (`WorldGen.cs:15900-15912`) — a world with no jungle grass anywhere in
     /// the sampled band never accepts: the search widens 0.25 → 0.30 → 0.35,
     /// then runs 11 more 1,000,000-attempt stages at the cap (`num > 10`)
-    /// and gives up to the C# fallback (`:15914-15923`). The draw ledger pins
+    /// and gives up to the C# fallback (`:16003-16013`). The draw ledger pins
     /// the full counter ladder — 13 widen-stage runs × 1,000,002 attempts ×
     /// 2 draws; a break one stage early would be 2,000,004 draws short.
     #[test]
@@ -3429,8 +3544,9 @@ mod tests {
     /// `:34231-34235`) instead of the stub box, `t_rooms` is the final walk
     /// count and the altar anchor is the 3×2's top-left (`:33999-34001`).
     /// The 512-tall world has no vanilla y band (`maxTilesY - 600 <= 0`), so
-    /// the search goes to the fallback (`WorldGen.cs:15926-15930`: x =
-    /// maxTilesX - dungeon_x, y = rockLayer + 100) and the walk rolls a
+    /// the port's sub-vanilla valve takes the C# fallback formula
+    /// (`WorldGen.cs:16005-16006`: x = maxTilesX - dungeon_x, y = rockLayer +
+    /// 100; the C# pass itself has no valve, `:15926-16013`) and the walk rolls a
     /// single resized room (the sub-vanilla scale collapses `Next(10, 16)`
     /// to one room).
     #[test]
@@ -3753,11 +3869,22 @@ mod tests {
             );
             assert!(matches!(c.frame_y, 0 | 18), "the chest frameY ({})", c.frame_y);
         }
-        // The direct refusal path: seed an active chest one tile away and
-        // assert the `notNearOtherChests: true` gate (`Chest.NearOtherChests`,
-        // WorldGen.cs:58411) refuses the placement.
-        let mut near = World::new("t".into(), 512, 512);
+        // The direct refusal path: a walled pocket with a brick floor under
+        // the 2×2 chest (body rows ny-1..=ny, floor at ny+1) — the floor is
+        // what AddBuriedChest's `if (!SolidTile(i, k)) continue;` scan
+        // (`WorldGen.cs:36376`) needs, so the positive control places
+        // without the near chest. Then seed an active chest at (nx-2, ny) and
+        // assert the `notNearOtherChests: true` gate
+        // (`Chest.NearOtherChests`, WorldGen.cs:58411) refuses.
         let (nx, ny) = (150, 150);
+        let mut clean = World::new("t".into(), 512, 512);
+        pocket(&mut clean, 130, 170, 140, ny + 1);
+        assert!(
+            place_buried_chest(&mut clean, nx, ny, true, 16),
+            "the positive control places on the pocket floor"
+        );
+        let mut near = World::new("t".into(), 512, 512);
+        pocket(&mut near, 130, 170, 140, ny + 1);
         let ni = near.index(nx - 2, ny);
         near.tiles[ni].kind = 21;
         near.tiles[ni].flags |= FLAG_ACTIVE;
@@ -3926,6 +4053,62 @@ mod tests {
                 };
             }
         }
+    }
+
+    /// W4-g43 / F185 c3414: `WorldGen.PlaceTile`'s pre-Clear
+    /// (`WorldGen.cs:60070-60073`) runs on the inactive anchor BEFORE the
+    /// furniture dispatch and each `Place*` guard (cases 14/15/18/105/240 at
+    /// `:60584`/`:60636`/`:60653`/`:60673`/`:60535`) — a refused placement
+    /// still clears the anchor's stored type/frames/paint/slope/half-brick.
+    #[test]
+    fn w4_g43_furniture_preclear_runs_before_guards() {
+        fn stale(world: &mut World, x: i32, y: i32) {
+            let i = world.index(x, y);
+            world.tiles[i] = Tile {
+                kind: 226,
+                frame_x: 54,
+                frame_y: 18,
+                flags: 0,
+                ..Default::default()
+            };
+            world.tiles[i].set_paint(7);
+            world.tiles[i].set_slope(3);
+        }
+        fn assert_cleared(world: &World, x: i32, y: i32, what: &str) {
+            let t = world.tile(x, y).unwrap();
+            assert!(!t.active(), "{what}: still inactive");
+            assert_eq!(t.kind, 0, "{what}: kind cleared");
+            assert_eq!(t.frame_x, 0, "{what}: frameX cleared");
+            assert_eq!(t.frame_y, 0, "{what}: frameY cleared");
+            assert_eq!(t.paint(), 0, "{what}: paint cleared");
+            assert_eq!(t.slope(), 0, "{what}: slope cleared");
+        }
+        let mut rng = crate::UnifiedRandom::new(0);
+        // Workbench (18): refused on the missing floor.
+        let mut w = World::new("t".into(), 300, 300);
+        stale(&mut w, 150, 150);
+        assert!(!place_workbench(&mut w, 150, 150, 10, &mut rng));
+        assert_cleared(&w, 150, 150, "workbench");
+        // Table (14): refused on the missing floor.
+        let mut w = World::new("t".into(), 300, 300);
+        stale(&mut w, 150, 150);
+        assert!(!place_table(&mut w, 150, 150, 9, &mut rng));
+        assert_cleared(&w, 150, 150, "table");
+        // Chair (15): refused on the missing floor.
+        let mut w = World::new("t".into(), 300, 300);
+        stale(&mut w, 150, 150);
+        assert!(!place_chair(&mut w, 150, 150, 12));
+        assert_cleared(&w, 150, 150, "chair");
+        // Statue (105): refused on the missing floor.
+        let mut w = World::new("t".into(), 300, 300);
+        stale(&mut w, 150, 150);
+        assert!(!place_statue(&mut w, 150, 150, 43, &mut rng));
+        assert_cleared(&w, 150, 150, "statue");
+        // Painting (240): refused on the wall-0 body.
+        let mut w = World::new("t".into(), 300, 300);
+        stale(&mut w, 150, 150);
+        assert!(!place_painting(&mut w, 150, 150, 88));
+        assert_cleared(&w, 150, 150, "painting");
     }
 
     /// W4-g43: the painting rides `Place3x3Wall` (`WorldGen.cs:44692-44730`),
