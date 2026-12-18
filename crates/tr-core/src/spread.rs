@@ -635,8 +635,8 @@ pub fn tile_is_exposed_to_air(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `WorldGen.BlockBelowMakesSandConvertIntoHardenedSand(i, j)`
-/// (`WorldGen.cs:86562-86583`, W4-f25 helper C2): the cell BELOW is inactive
-/// or a non-solid kind — sand converting over such a floor hardens (397)
+/// (`WorldGen.cs:88158-88179`): the cell BELOW is inactive
+/// or an in-range non-solid kind — sand converting over such a floor hardens (397)
 /// instead of staying loose (53). The bottom row refuses (no cell below).
 /// WIRED through the C4 type-5 desertify cell's sand arm (`:55386`) and the
 /// closeout's Convert 16 sand arm (`:56064`); `BiomeDungeonRoom.cs:264/:280`
@@ -646,19 +646,23 @@ pub fn block_below_makes_sand_convert_into_hardened_sand(
     i: i32,
     j: i32,
 ) -> bool {
-    // `:86565-86568`: `j >= Main.maxTilesY - 1` → false.
+    // `:88161-88164`: `j >= Main.maxTilesY - 1` → false.
     if j >= world.height - 1 {
         return false;
     }
-    // `:86569-86573`: the null tile → false.
+    // `:88165-88169`: the null tile → false.
     let Some(tile) = world.tile(i, j + 1) else {
         return false;
     };
-    // `:86574-86581`: `!tile.nactive()` → true; else the in-range non-solid
-    // kind → true (the generated TILE_SOLID set carries the range gate).
+    // `:88170-88178`: `!tile.nactive()` → true; else the in-range non-solid
+    // kind → true. The `tile.type >= 0 && tile.type < TileID.Count` guard is
+    // explicit at `:88174`: an active out-of-range kind falls through to
+    // `result = false` (u16 kinds are never negative).
     // `nactive()` is `active() && !inactive()` (`Tile.cs:240-246`): an
     // actuated (wire-inactive) solid counts as absent here.
-    !(tile.active() && !tile.inactive()) || !crate::tiledata::TILE_SOLID.has(tile.kind)
+    !(tile.active() && !tile.inactive())
+        || (tile.kind < crate::tiledata::TILE_COUNT as u16
+            && !crate::tiledata::TILE_SOLID.has(tile.kind))
 }
 
 /// `WorldGen.Convert(i, j, conversionType, size)` (`WorldGen.cs:55067-55083`):
@@ -1833,6 +1837,13 @@ fn convert_chlorophyte_cell_rng(
     if !in_world(world, x, y, 1) {
         return;
     }
+    // `Convert`'s switch has no arm outside the chlorophyte types 8/9/10
+    // (`WorldGen.cs:55652`, cases at `:56219`/`:56225`/`:56275`): any other
+    // conversion type has its own arm and must not run this cell's 9/10
+    // ladder or the thorn kill.
+    if !matches!(conversion_type, 8 | 9 | 10) {
+        return;
+    }
     let Some(t) = world.tile(x, y) else {
         return;
     };
@@ -1946,8 +1957,8 @@ pub fn convert_sized_biome_rng(
 ///
 /// NOT PORTED: the C# switch also carries conversion types 14, 17, 20 and 21
 /// (`WorldGen.cs:55652-56838`); there is no Rust arm for them and no caller,
-/// so they are an explicit no-op ([`convert_sized_biome`] refuses them at its
-/// head gate as well).
+/// so they are an explicit no-op ([`convert_sized_biome`] and
+/// [`convert_biome_cell`] refuse them at their head gates as well).
 pub fn convert_biome_cell(world: &mut World, x: i32, y: i32, conversion_type: u8) {
     // The streamless entry keeps the per-cell `world.seed` stand-in; the
     // live callers holding the phase stream use [`convert_biome_cell_rng`]
@@ -1969,6 +1980,13 @@ pub fn convert_biome_cell_rng(
     // `Convert` head (`WorldGen.cs:55641`): `!InWorld(i2, j2, 1)` refuses the
     // border ring (the sized caller gates too).
     if !in_world(world, x, y, 1) {
+        return;
+    }
+    // `Convert`'s switch has no arm outside the dungeon-biome types
+    // 15/16/18/19 (`WorldGen.cs:55652`, cases at `:56562`/`:56595`/`:56678`/
+    // `:56744`): an unsupported type must not fall into the torch/tile
+    // ladders below (the torch `_ => 21` arm in particular).
+    if !matches!(conversion_type, 15 | 16 | 18 | 19) {
         return;
     }
     let Some(t) = world.tile(x, y).copied() else {
@@ -3784,5 +3802,86 @@ mod tests {
         expected.next_range(-3, 4);
         expected.next_range(-3, 4);
         assert_eq!(rng, expected, "hallow: exactly the pick draws");
+    }
+
+    #[test]
+    fn c3148_block_below_keeps_out_of_range_kinds_non_converting() {
+        // `WorldGen.cs:88158-88179` (`BlockBelowMakesSandConvertIntoHardenedSand`):
+        // `!nactive()` → true; else
+        // `tile.type >= 0 && tile.type < TileID.Count && !Main.tileSolid[tile.type]`
+        // → true. An ACTIVE out-of-range kind falls through to `result = false`
+        // (the explicit range guard at `:88174`).
+        let mut w = world();
+        let (x, y) = (40, 200);
+        // Air below: `!nactive()` → true.
+        assert!(block_below_makes_sand_convert_into_hardened_sand(&w, x, y));
+        // Solid stone below → false.
+        put(&mut w, x, y + 1, 1);
+        assert!(!block_below_makes_sand_convert_into_hardened_sand(&w, x, y));
+        // Non-solid in-range kind (torch 4) below → true.
+        put(&mut w, x, y + 1, 4);
+        assert!(
+            block_below_makes_sand_convert_into_hardened_sand(&w, x, y),
+            "a non-solid kind below hardens"
+        );
+        // Active out-of-range kind: `type < TileID.Count` fails → false.
+        put(&mut w, x, y + 1, crate::tiledata::TILE_COUNT as u16);
+        assert!(
+            !block_below_makes_sand_convert_into_hardened_sand(&w, x, y),
+            "out-of-range kinds stay false"
+        );
+        // The bottom row refuses before reading the tile (`j >= maxTilesY - 1`).
+        assert!(!block_below_makes_sand_convert_into_hardened_sand(
+            &w,
+            x,
+            w.height - 1
+        ));
+    }
+
+    #[test]
+    fn c3151_unsupported_conversion_types_are_noops_per_cell() {
+        // `WorldGen.cs:55652` — `Convert` dispatches on `conversionType`
+        // through a `switch` whose arms belong to specific types (chlorophyte
+        // 8/9/10, dungeon-biome 15/16/18/19); the single-cell entries must
+        // refuse every other type at the head instead of running an arm's
+        // ladder.
+        let mut w = world();
+        // Chlorophyte: type 2 is not 8/9/10; the 9/10 grass row (23 → 60)
+        // must not fire for it.
+        put(&mut w, 400, 200, 23);
+        convert_chlorophyte_cell(&mut w, 400, 200, 2);
+        assert_eq!(
+            w.tile(400, 200).unwrap().kind,
+            23,
+            "type 2 is not a chlorophyte cell"
+        );
+        // Type 9 still runs the row.
+        convert_chlorophyte_cell(&mut w, 400, 200, 9);
+        assert_eq!(
+            w.tile(400, 200).unwrap().kind,
+            60,
+            "type 9 converts the grass"
+        );
+        // Biome: type 2 is not 15/16/18/19; the torch arm's fallback
+        // `_ => 21` must not run for it (`:55770-55773` gives type 2 the
+        // style 20, not 21).
+        w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        w.frame_important[4] = true;
+        put(&mut w, 401, 200, 4);
+        put(&mut w, 401, 201, 1);
+        w.tile_mut(401, 200).unwrap().frame_y = 0;
+        convert_biome_cell(&mut w, 401, 200, 2);
+        assert_eq!(
+            w.tile(401, 200).unwrap().frame_y,
+            0,
+            "type 2 is not a biome cell"
+        );
+        // Type 15 still maps the default torch set to style 22.
+        convert_biome_cell(&mut w, 401, 200, 15);
+        assert_eq!(
+            w.tile(401, 200).unwrap().frame_y,
+            22 * 22,
+            "type 15 → style 22"
+        );
     }
 }
