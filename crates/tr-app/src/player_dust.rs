@@ -874,7 +874,7 @@ fn dj_unicorn(app: &mut App, b: &DoubleJumpDust) {
     d.fade_in = 1.0 + rng.next_float() * 2.0;
 }
 
-/// `:21948-21977` — the Sail's 1-or-2 type-253 puffs (`num9 = 2` while
+/// `:22113-22142` — the Sail's 1-or-2 type-253 puffs (`num9 = 2` while
 /// `jump > 0`, else 1), box `width×12` at `(x, y+height-6)`, speed
 /// `(vx*0.3, vy*0.3)`, alpha 100, scale 1.5. Per puff: `scale += Next(-5,3)*0.1`,
 /// then `scale *= 0.8` (jump <= 0) or `velocity -= base.velocity/5` (jump > 0),
@@ -904,14 +904,14 @@ fn dj_sail(app: &mut App, b: &DoubleJumpDust) {
             d.velocity -= Vec2::new(b.vx, b.vy) / 5.0;
         }
         d.no_gravity = true;
-        // The dead `vector` local (`:21973-21975`): three draws, no effect.
+        // The dead `vector` local (`:22138-22140`): three draws, no effect.
         let _ = rng.next_range(-100, 101);
         let _ = rng.next_range(-100, 101);
         let _ = rng.next_max(81);
     }
 }
 
-/// `:21978-22020` — the Blizzard's three type-76 loops (2 + 3 + 3), box
+/// `:22143-22185` — the Blizzard's three type-76 loops (2 + 3 + 3), box
 /// `width×12` at `(x, y+height-6)`, speed `(vx*0.3, vy*0.3)`. Loop 1:
 /// `velocity *= 0.1`, `± base.velocity*0.03` (k==0 add / else subtract),
 /// `- base.velocity*0.1`, `noGravity`, `noLight`. Loops 2/3: `fadeIn = 1.5`,
@@ -952,15 +952,15 @@ fn dj_blizzard(app: &mut App, b: &DoubleJumpDust) {
     }
 }
 
-// ---- W4-f3: the petrify-transition burst (`Player.cs:25226-25233`) ----------
+// ---- W4-f3: the petrify-transition burst (`Player.cs:25406-25413`) ----------
 
-// ---- W4-f3: the wall-climb/wallslide dust (`Player.cs:21654-21826`) ---------
+// ---- W4-f3: the wall-climb/wallslide dust (`Player.cs:21819-21991`) ---------
 
 /// Drain the wall-climb/wallslide puff (`Player.WallClimbMovement`
-/// `Player.cs:21654`/`:21678`/`:21729`, `WallslideMovement` `:21790`/`:21826` —
+/// `Player.cs:21819`/`:21843`/`:21894`, `WallslideMovement` `:21955`/`:21991` —
 /// all five sites share the same chain). One type-31 `Dust.NewDust`, box 8×8
 /// at the wall-side body corner `(x + width/2 + (width/2 - 4)*slideDir,
-/// y + height/2 + (height/2 - 4)*gravDir)` — INTEGER halves (`:21654` casts
+/// y + height/2 + (height/2 - 4)*gravDir)` — INTEGER halves (`:21819` casts
 /// the int division; the g66 keep-one form), gravDir 1. Post-arms in source
 /// order: `slideDir < 0 → position.X -= 10`, the `gravDir < 0 → Y -= 12` fold
 /// (dead, gravDir 1), `velocity *= 0.1`, `scale *= 1.2`, `noGravity`, the
@@ -968,7 +968,7 @@ fn dj_blizzard(app: &mut App, b: &DoubleJumpDust) {
 /// suppression probe (the Rat climbing into a ceiling) ran on the tick side.
 pub(crate) fn drain_wall_dust(app: &mut App, b: WallDust) {
     // W4-f3 retire keep-one (g66 248f0ff4d verdict): the C# corner uses
-    // INTEGER halves (`(float)(base.width / 2)`, `:21654`) — float halves
+    // INTEGER halves (`(float)(base.width / 2)`, `:21819`) — float halves
     // drift 0.5 px on odd hitboxes. g66's form adopted.
     let hw = b.width as i32 / 2;
     let hh = b.height as i32 / 2;
@@ -989,16 +989,16 @@ pub(crate) fn drain_wall_dust(app: &mut App, b: WallDust) {
     }
 }
 
-// ---- W4-f3: the Vortex-stealth transition ring (`Player.cs:25872-25893`) ----
+// ---- W4-f3: the Vortex-stealth transition ring (`Player.cs:26056-26075`) ----
 
-/// Drain the Vortex-stealth transition ring (`Player.cs:25872-25893`). TWO
+/// Drain the Vortex-stealth transition ring (`Player.cs:26056-26075`). TWO
 /// independent `Next(2)` gates, each drawing only on a 0:
-/// * the type-229 outer ring (`:25874-25883`): `UnitY.RotatedByRandom(2π)`
-///   (TWO `NextDouble`, left first — `Utils.cs:1697-1700`), `NewDust` at
+/// * the type-229 outer ring (`:26056-26065`): `UnitY.RotatedByRandom(2π)`
+///   (TWO `NextDouble`, left first — `Utils.cs:1777-1780`), `NewDust` at
 ///   `Center - vector*30` (box 0×0), then `noGravity`, `position = Center -
 ///   vector*Next(5,11)`, `velocity = vector.RotatedBy(π/2)*4`,
 ///   `scale = 0.5 + NextFloat`, `fadeIn = 0.5`;
-/// * the type-240 inner ring (`:25884-25893`): a fresh spin, `NewDust` at
+/// * the type-240 inner ring (`:26066-26075`): a fresh spin, `NewDust` at
 ///   `Center - vector2*30`, `noGravity`, `position = Center - vector2*12`,
 ///   `velocity = vector2.RotatedBy(-π/2)*2`, `scale = 0.5 + NextFloat`,
 ///   `fadeIn = 0.5`.
@@ -1008,7 +1008,7 @@ pub(crate) fn drain_vortex_stealth(app: &mut App, b: VortexStealthDust) {
     let center = Vec2::new(b.cx, b.cy);
     let tau = 6.2831854820251465f64;
     let half_pi = 1.5707963705062866f64;
-    // `:25874`: the outer gate.
+    // `:26056`: the outer gate.
     if app.rngs.stream(crate::app::RngKey::UpdatePlayers).next_max(2) == 0 {
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         let angle = rng.next_double() * tau - rng.next_double() * tau;
@@ -1024,7 +1024,7 @@ pub(crate) fn drain_vortex_stealth(app: &mut App, b: VortexStealthDust) {
         d.scale = scale;
         d.fade_in = 0.5;
     }
-    // `:25884`: the inner gate.
+    // `:26066`: the inner gate.
     if app.rngs.stream(crate::app::RngKey::UpdatePlayers).next_max(2) == 0 {
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         let angle = rng.next_double() * tau - rng.next_double() * tau;
@@ -1041,9 +1041,9 @@ pub(crate) fn drain_vortex_stealth(app: &mut App, b: VortexStealthDust) {
     }
 }
 
-/// Drain the petrify-transition burst (`Player.cs:25226-25233`): 20 type-1
+/// Drain the petrify-transition burst (`Player.cs:25406-25413`): 20 type-1
 /// puffs over the player box, each followed by a `Next(2)` that sets
-/// `noGravity` on a 0. The C# plays `PlaySound(0)` at `position` (`:25225`)
+/// `noGravity` on a 0. The C# plays `PlaySound(0)` at `position` (`:25405`)
 /// BEFORE the loop; the sound is a cited seam (the port's stoned hurt rides
 /// `hurt_inner`'s own cue), so the drain replays only the dust chain.
 pub(crate) fn drain_stoned_dust(app: &mut App, b: StonedDust) {
@@ -1071,20 +1071,21 @@ pub(crate) fn drain_stoned_dust(app: &mut App, b: StonedDust) {
     }
 }
 
-// ---- W4-f3: the CheckDrowning bubble (`Player.cs:23283-23316`) --------------
+// ---- W4-f3: the CheckDrowning bubble (`Player.cs:23454-23487`) --------------
 
-/// Drain the drowning bubble (`Player.cs:23283-23316`): one type-34 puff,
+/// Drain the drowning bubble (`Player.cs:23454-23487`; `CheckDrowning` at
+/// `:23362-23488`): one type-34 puff,
 /// box `(width-8)×8` at the mouth position, speed `(0,0)`, alpha 0, scale 1.2.
-/// The `Next(20) != 0` gate (`:23283`) is drawn on the tick side (it gates the
+/// The `Next(20) != 0` gate (`:23454`) is drawn on the tick side (it gates the
 /// whole bubble, lava/honey-wet excluded); the type-34 wet-probe kill rides
-/// `DustPool::new_dust` verbatim (`Dust.cs:248-250`).
+/// `DustPool::new_dust` verbatim (`Dust.cs:255-258`).
 pub(crate) fn drain_drown_bubble(app: &mut App, pos: Vec2, width: f32) {
     nd(app, pos, width as i32 - 8, 8, 34, 0.0, 0.0, 0, Color::default(), 1.2);
 }
 
-// ---- W4-f3: MakeFloorDust (`Player.cs:23790-24043`) -------------------------
+// ---- W4-f3: MakeFloorDust (`Player.cs:23966-24219`) -------------------------
 
-/// The floor-tile → dust-type map (`Player.cs:23836-23920`), default 76.
+/// The floor-tile → dust-type map (`Player.cs:24012-24096`), default 76.
 fn floor_dust_type(kind: i32, frame_y: i32) -> i32 {
     let platform49 = kind == 19 && frame_y / 18 == 49;
     match kind {
@@ -1111,7 +1112,7 @@ fn floor_dust_type(kind: i32, frame_y: i32) -> i32 {
     }
 }
 
-/// The floor-dust allow-list (`Player.cs:23819-23823`): the kinds that spawn
+/// The floor-dust allow-list (`Player.cs:23995-23999`): the kinds that spawn
 /// dust at all (the platform-49 carve-out included).
 fn floor_dust_allowed(kind: i32, frame_y: i32) -> bool {
     let platform49 = kind == 19 && frame_y / 18 == 49;
@@ -1122,14 +1123,28 @@ fn floor_dust_allowed(kind: i32, frame_y: i32) -> bool {
     ) || platform49
 }
 
-/// Drain the `MakeFloorDust` request (`Player.cs:23790-24043`). The shimmer-block
-/// orchestrator arm (`:23968-23996`, tiles 659/667) draws its gates here and
+/// `Player.cs:23984-23988` — the ShimmerBlock `movementVector`:
+/// `NextVector2Circular(0.8, 0.8)` (`NextVector2Unit`'s `NextFloat` angle
+/// times the magnitude `NextFloat`, `Utils.cs:1288-1296`) with the Y flip
+/// into `<= 0` (`if (movementVector.Y > 0f) movementVector.Y *= -1f`).
+fn shimmer_block_movement(app: &mut App) -> Vec2 {
+    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+    let angle = rng.next_float() * std::f32::consts::TAU;
+    let mut movement = Vec2::new(angle.cos(), angle.sin()) * 0.8 * rng.next_float();
+    if movement.y > 0.0 {
+        movement.y *= -1.0;
+    }
+    movement
+}
+
+/// Drain the `MakeFloorDust` request (`Player.cs:23966-24219`). The shimmer-block
+/// orchestrator arm (`:23968-23994`, tiles 659/667) draws its gates here and
 /// the `ParticleOrchestraType.ShimmerBlock` request itself is the cited seam
-/// (the orchestrator is unported); the `Item177` landing cue (`:23830`) is an
+/// (the orchestrator is unported); the `Item177` landing cue (`:24006`) is an
 /// audio seam. The per-iteration gate rolls + the `Dust.NewDust` chain ride the
 /// `UpdatePlayers` stream in source order.
 pub(crate) fn drain_floor_dust(app: &mut App, b: FloorDust) {
-    // a08-pd02-2 — `:23968-23996`: the 659/667 shimmer-block arm runs BEFORE
+    // a08-pd02-2 — `:23968-23994`: the 659/667 shimmer-block arm runs BEFORE
     // the allow-list (the C# order) and then falls into that allow-list, which
     // rejects both kinds (so no MakeFloorDust dust ever follows).
     if b.kind == 659 || b.kind == 667 {
@@ -1148,11 +1163,11 @@ pub(crate) fn drain_floor_dust(app: &mut App, b: FloorDust) {
                 b.x + b.width * rng.next_float(),
                 b.y + b.height - 2.0 + 6.0 * rng.next_float(),
             );
-            // `:23984`: `NextVector2Circular(0.8, 0.8)` =
+            // `:23984-23988`: `NextVector2Circular(0.8, 0.8)` =
             // `NextVector2Unit`'s `NextFloat` (one) times the magnitude
-            // `NextFloat` (one) (`Utils.cs:1288-1296`).
-            let angle = rng.next_float() * std::f32::consts::TAU;
-            let _movement = Vec2::new(angle.cos(), angle.sin()) * 0.8 * rng.next_float();
+            // `NextFloat` (one) (`Utils.cs:1288-1296`), then the Y flip into
+            // the upper half-plane.
+            let _movement = shimmer_block_movement(app);
             // `ParticleOrchestrator.RequestParticleSpawn(ShimmerBlock)` —
             // the unported orchestrator seam; the draws above are the
             // stream contract.
@@ -1164,14 +1179,14 @@ pub(crate) fn drain_floor_dust(app: &mut App, b: FloorDust) {
     }
     let num2 = if b.falling { 20 } else { 1 };
     for _ in 0..num2 {
-        // `:23837-23844`: the 666/712 painted-tile break (no draws).
+        // `:24013-24020`: the 666/712 painted-tile break (no draws).
         if (b.kind == 666 || b.kind == 712) && b.paint != 0 {
             break;
         }
         let num3 = floor_dust_type(b.kind, b.frame_y);
         let mut flag3 = true;
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-        // `:23921-23944`: the per-type gate rolls (only the matching arm draws).
+        // `:24097-24120`: the per-type gate rolls (only the matching arm draws).
         if num3 == 32 && rng.next_max(2) == 0 {
             flag3 = false;
         }
@@ -1190,14 +1205,14 @@ pub(crate) fn drain_floor_dust(app: &mut App, b: FloorDust) {
         if num3 == 53 && rng.next_max(3) != 0 {
             flag3 = false;
         }
-        // `:23945-23957`: the per-kind colour.
+        // `:24121-24133`: the per-kind colour.
         let color = match b.kind {
             193 => Color::new(30, 100, 255, 100),
             197 => Color::new(97, 200, 255, 100),
             460 => Color::new(100, 150, 130, 100),
             _ => Color::default(),
         };
-        // `:23958-23965`: the walking gate (not falling) — `Next(100)`.
+        // `:24134-24141`: the walking gate (not falling) — `Next(100)`.
         if !b.falling {
             let num4 = b.vx.abs() / 3.0;
             if rng.next_max(100) as f32 > num4 * 100.0 {
@@ -1207,13 +1222,13 @@ pub(crate) fn drain_floor_dust(app: &mut App, b: FloorDust) {
         if !flag3 {
             continue;
         }
-        // `:23970-23982`: the clamped vx + the walking-effects gate (no draws).
+        // `:24146-24158`: the clamped vx + the walking-effects gate (no draws).
         let num5 = b.vx.clamp(-6.0, 6.0);
         let walking = b.vx.abs() + b.vy.abs() > 1.0;
         if !(walking || b.falling) {
             continue;
         }
-        // `:23983`: the NewDust (6 default draws), then the post-arms.
+        // `:24159`: the NewDust (6 default draws), then the post-arms.
         let pos = Vec2::new(b.x, b.y + b.height - 2.0);
         let idx = nd(app, pos, b.width as i32, 6, num3, 0.0, 0.0, 50, color, 1.0);
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
@@ -1247,7 +1262,7 @@ pub(crate) fn drain_floor_dust(app: &mut App, b: FloorDust) {
             d.velocity.y -= 1.0;
             d.velocity *= 0.8;
             d.scale += rng.next_max(3) as f32 * 0.1;
-            // `:24026`: `(float)(base.width / 2)` — INTEGER half (the same
+            // `:24202`: `(float)(base.width / 2)` — INTEGER half (the same
             // int-division class as the wall-puff corner, g66 248f0ff4d). f3's
             // float half drifted 0.5 px on odd widths; e1's make_floor_dust
             // already uses the int form. KEEP-E1's form (W4-f3 seal).
@@ -1263,63 +1278,68 @@ pub(crate) fn drain_floor_dust(app: &mut App, b: FloorDust) {
     }
 }
 
-// ---- W4-f3: the wing-glide dust trail (`Player.cs:27040-27337`) -------------
+// ---- W4-f3: the wing-glide dust trail (`Player.cs:27226-27523`) -------------
 
-/// Drain the wing-glide dust trail (`Player.cs:27040-27337`). The per-wing arms
+/// Drain the wing-glide dust trail (`Player.cs:27226-27523`). The per-wing arms
 /// run in source order; the gate rolls ride the `UpdatePlayers` stream even when
-/// they refuse. `noLightEmittance` (`wingsLogic != wings`, `:27036`) folds to
-/// false (the port's single wing field); the `cWings` shader is a dropped field.
-/// The wings-4 arm's `wingFrame` machine + `Item13` cadence (`:27149-27191`) are
+/// they refuse. `noLightEmittance = wingsLogic != wings` (`:27222`) is written to
+/// the dust by the 34/51/9/29/6/5/4 arms (`:27251`, `:27266`, `:27288`, `:27301`,
+/// `:27318`, `:27332`, `:27365`); the 10/26/37 arms leave the `Dust.NewDust`
+/// default `false`. The `cWings` shader is a dropped field.
+/// The wings-4 arm's `wingFrame` machine + `Item13` cadence (`:27335-27377`) are
 /// cited seams (the port's `WingFrame` owns the frame machine).
 pub(crate) fn drain_wing_glide(app: &mut App, b: WingGlideDust) {
-    // `:27040`: wings 10 — `Next(3) == 0`, one type-76 puff.
+    // `:27226`: wings 10 — `Next(3) == 0`, one type-76 puff.
     if b.wings == 10 && glide_draw(app, 3) == 0 {
-        glide_puff(app, &b, 4, -40, -15.0, 30, 30, 76, 50, 0.6, Color::default(), GlidePost::Fade03);
+        glide_puff(app, &b, 4, -40, -15.0, 30, 30, 76, 50, 0.6, Color::default(), GlidePost::Fade03, false);
     }
-    // `:27054`: wings 34 — the `ShouldDrawWingsThatAreAlwaysAnimated()` gate
+    // `:27240`: wings 34 — the `ShouldDrawWingsThatAreAlwaysAnimated()` gate
     // (`velocity.Y != 0 && grappling[0] <= -1 && (!wet || !ShouldFloatInWater())`
     // + the mount's `CanUseWings`, snapshotted as `always_animated` on the
     // tick) BEFORE the `Next(3) == 0` roll, one type-261 puff. F8-3: the
     // pre-fix gate tested only `vy != 0`, which let a grappling/in-water
     // glide puff spawn and spent the roll the C# short-circuits.
     if b.wings == 34 && b.always_animated && glide_draw(app, 3) == 0 {
-        glide_puff(app, &b, 4, -40, -15.0, 30, 30, 261, 50, 0.6, Color::default(), GlidePost::Fade03);
+        glide_puff(app, &b, 4, -40, -15.0, 30, 30, 261, 50, 0.6, Color::default(), GlidePost::Fade03, true);
     }
-    // `:27069`: wings 51 — `Next(5) == 0`, one type-261 puff, colour (230,130,55).
+    // `:27255`: wings 51 — `Next(5) == 0`, one type-261 puff, colour (230,130,55).
     if b.wings == 51 && glide_draw(app, 5) == 0 {
-        glide_puff(app, &b, 4, -40, -15.0, 30, 30, 261, 50, 0.6, Color::new(230, 130, 55, 255), GlidePost::Fade03);
+        glide_puff(app, &b, 4, -40, -15.0, 30, 30, 261, 50, 0.6, Color::new(230, 130, 55, 255), GlidePost::Fade03, true);
     }
-    // `:27092`: wings 9 — `Next(3) == 0`, one type-6 puff (offset 8/-40).
+    // `:27278`: wings 9 — `Next(3) == 0`, one type-6 puff (offset 8/-40).
     if b.wings == 9 && glide_draw(app, 3) == 0 {
-        glide_puff(app, &b, 8, -40, -15.0, 30, 30, 6, 200, 2.0, Color::default(), GlidePost::NoGrav03);
+        glide_puff(app, &b, 8, -40, -15.0, 30, 30, 6, 200, 2.0, Color::default(), GlidePost::NoGrav03, true);
     }
-    // `:27105`: wings 29 — `Next(3) == 0`, one type-6 puff + the `Next(10)` fade.
+    // `:27291`: wings 29 — `Next(3) == 0`, one type-6 puff + the `Next(10)` fade.
     if b.wings == 29 && glide_draw(app, 3) == 0 {
         let idx = glide_spawn(app, &b, 8, -40, -15.0, 30, 30, 6, 100, 2.4, Color::default());
         let fade = glide_draw(app, 10) == 0;
         let d = app.dust.slot_mut(idx);
         d.no_gravity = true;
         d.velocity *= 0.3;
+        d.no_light_emittance = b.no_light_emittance;
         if fade {
             d.fade_in = 2.0;
         }
     }
-    // `:27122-27148`: wings 6 (the `Next(10)` gate) / else wings 5 (the `Next(6)`
+    // `:27308-27334`: wings 6 (the `Next(10)` gate) / else wings 5 (the `Next(6)`
     // gate) — the else-if pair.
     if b.wings == 6 {
         if glide_draw(app, 10) == 0 {
-            glide_puff(app, &b, 4, -40, -12.0, 30, 20, 55, 200, 1.0, Color::default(), GlidePost::Plain03);
+            glide_puff(app, &b, 4, -40, -12.0, 30, 20, 55, 200, 1.0, Color::default(), GlidePost::Plain03, true);
         }
     } else if b.wings == 5 && glide_draw(app, 6) == 0 {
-        // F8-4 — `:27144`: the wings-5 puff spawns at `base.position.Y`
+        // F8-4 — `:27330`: the wings-5 puff spawns at `base.position.Y`
         // (the TOP of the hitbox), not the shared helper's mid-body line;
         // the C# X is `(float)(base.width / 2)` (INTEGER half).
         let off = if b.facing == 1 { -30.0 } else { 6.0 };
         let pos = Vec2::new(b.x + int_half(b.width) + off, b.y);
         let idx = nd(app, pos, 18, b.height as i32, 58, 0.0, 0.0, 255, Color::default(), 1.2);
-        app.dust.slot_mut(idx).velocity *= 0.3;
+        let d = app.dust.slot_mut(idx);
+        d.velocity *= 0.3;
+        d.no_light_emittance = b.no_light_emittance;
     }
-    // `:27149`: wings 4 — the rocket-boots glide puff (the wingFrame machine +
+    // `:27335`: wings 4 — the rocket-boots glide puff (the wingFrame machine +
     // Item13 cadence are cited seams). The `Next(2)` position pick draws always.
     if b.wings == 4 {
         let mut x3 = b.x + int_half(b.width) + 16.0;
@@ -1342,18 +1362,18 @@ pub(crate) fn drain_wing_glide(app: &mut App, b: WingGlideDust) {
         // `:27222`/`:27251` — `noLightEmittance = wingsLogic != wings`.
         d.no_light_emittance = b.no_light_emittance;
     }
-    // `:27240`: wings 26 — one type-217 puff + the `Next(2)` second puff.
+    // `:27426`: wings 26 — one type-217 puff + the `Next(2)` second puff.
     if b.wings == 26 {
         glide_217(app, &b, 6, -30, 217, 18, b.height as i32, 100, 1.4);
         if glide_draw(app, 2) == 0 {
             glide_217(app, &b, -24, 12, 217, 12, (b.height / 2.0) as i32, 100, 1.4);
         }
     }
-    // `:27274`: wings 37 — the colour `NextFloat` + the `SelectRandom(31,31,31)`
+    // `:27460`: wings 37 — the colour `NextFloat` + the `SelectRandom(31,31,31)`
     // roll, one type-31 puff + the `Next(3)` second puff.
     if b.wings == 37 {
         let t = glide_draw_float(app);
-        // `:27276` — `Color.Lerp(Color.Black, Color.White, NextFloat())`: the
+        // `:27462` — `Color.Lerp(Color.Black, Color.White, NextFloat())`: the
         // same per-channel truncation as `lerp_color` (`Color.Lerp` does not
         // round; `MonoGame Color.cs` truncates through the ctor's cast).
         let color = lerp_color(Color::new(0, 0, 0, 255), Color::WHITE, t);
@@ -1394,8 +1414,10 @@ enum GlidePost {
 }
 
 /// Spawn one wing-glide puff at the facing-mirrored offset and apply the post-arm.
+/// `emit` carries the C# `dust.noLightEmittance = noLightEmittance` write
+/// (`Player.cs:27251`, `:27266`, `:27288`; off for wings 10).
 #[allow(clippy::too_many_arguments)]
-fn glide_puff(app: &mut App, b: &WingGlideDust, off_l: i32, off_r: i32, dy: f32, w: i32, h: i32, ty: i32, alpha: i32, scale: f32, color: Color, post: GlidePost) {
+fn glide_puff(app: &mut App, b: &WingGlideDust, off_l: i32, off_r: i32, dy: f32, w: i32, h: i32, ty: i32, alpha: i32, scale: f32, color: Color, post: GlidePost, emit: bool) {
     let idx = glide_spawn(app, b, off_l, off_r, dy, w, h, ty, alpha, scale, color);
     let d = app.dust.slot_mut(idx);
     match post {
@@ -1413,6 +1435,9 @@ fn glide_puff(app: &mut App, b: &WingGlideDust, off_l: i32, off_r: i32, dy: f32,
             d.velocity *= 0.3;
         }
     }
+    if emit {
+        d.no_light_emittance = b.no_light_emittance;
+    }
 }
 
 /// Spawn one wing-glide puff at `(x + width/2 + offset, y + height/2 + dy)`,
@@ -1420,7 +1445,7 @@ fn glide_puff(app: &mut App, b: &WingGlideDust, off_l: i32, off_r: i32, dy: f32,
 #[allow(clippy::too_many_arguments)]
 fn glide_spawn(app: &mut App, b: &WingGlideDust, off_l: i32, off_r: i32, dy: f32, w: i32, h: i32, ty: i32, alpha: i32, scale: f32, color: Color) -> usize {
     let off = if b.facing == 1 { off_r } else { off_l };
-    // `:27047`/`:27247` — `(float)(base.width / 2)` and
+    // `:27233`/`:27247` — `(float)(base.width / 2)` and
     // `(float)(base.height / 2)`: INTEGER halves (F8-7).
     let pos = Vec2::new(
         b.x + int_half(b.width) + off as f32,
@@ -1435,7 +1460,7 @@ fn glide_spawn(app: &mut App, b: &WingGlideDust, off_l: i32, off_r: i32, dy: f32
 #[allow(clippy::too_many_arguments)]
 fn glide_217(app: &mut App, b: &WingGlideDust, off_l: i32, off_r: i32, ty: i32, w: i32, h: i32, alpha: i32, scale: f32) {
     let off = if b.facing == 1 { off_r } else { off_l };
-    // `:27047`/`:27247` — `(float)(base.width / 2)` INTEGER half (F8-7).
+    // `:27233`/`:27247` — `(float)(base.width / 2)` INTEGER half (F8-7).
     let pos = Vec2::new(b.x + int_half(b.width) + off as f32, b.y);
     let idx = nd(app, pos, w, h, ty, 0.0, 0.0, alpha, Color::default(), scale);
     let d = app.dust.slot_mut(idx);
@@ -1445,9 +1470,9 @@ fn glide_217(app: &mut App, b: &WingGlideDust, off_l: i32, off_r: i32, ty: i32, 
     d.velocity -= Vec2::new(b.vx, b.vy);
 }
 
-// ---- W4-f3: the liquid entry/exit splash dust (`Player.cs:27783-27940`) -----
+// ---- W4-f3: the liquid entry/exit splash dust (`Player.cs:27977-28134`) -----
 
-/// Drain the liquid entry/exit splash dust burst (`Player.cs:27783-27940`). The
+/// Drain the liquid entry/exit splash dust burst (`Player.cs:27977-28134`). The
 /// C# runs the dust loop BEFORE `PlaySound(19)`, so the drain precedes the splash
 /// sound on the `UpdatePlayers` stream. The shimmer arms roll a `Next(6)` colour
 /// pick per puff; the water arms use `Dust.dustWater()` (the biome water style).
@@ -1468,13 +1493,13 @@ pub(crate) fn drain_splash_dust(app: &mut App, b: SplashDust) {
     }
 }
 
-/// The shimmer splash (`:27783-27805` entry / `:27877-27899` exit): 50 type-308
+/// The shimmer splash (`:27977-27999` entry / `:28071-28093` exit): 50 type-308
 /// puffs at `(x-6, y+height/2)`, box `(width+12)×24`, `velocity.Y -= 4`,
 /// `velocity.X *= 2.5`, scale 0.8 (entry) / 0.75 (exit), noGravity, then a
 /// `Next(6)` colour pick (0 → (255,255,210), 1 → (190,245,255), 2 → (255,150,255),
 /// else (190,175,255)).
 fn splash_shimmer(app: &mut App, b: &SplashDust, scale: f32) {
-    // `:27785`: `(float)(base.height / 2)` — INTEGER half (the wall-corner
+    // `:27979`: `(float)(base.height / 2)` — INTEGER half (the wall-corner
     // int-division class). f3's float half drifted 0.5 px on odd heights;
     // e1's liquid_splash already uses the int form. KEEP-E1 (W4-f3 seal).
     let pos = Vec2::new(b.x - 6.0, b.y + int_half(b.height));
@@ -1495,12 +1520,12 @@ fn splash_shimmer(app: &mut App, b: &SplashDust, scale: f32) {
     }
 }
 
-/// The honey/lava/water splash (`:27810-27846` / `:27904-27940`): `count` puffs
+/// The honey/lava/water splash (`:28004-28040` / `:28098-28134`): `count` puffs
 /// of `ty` at `(x-6, y+height/2+dy)`, box `(width+12)×24`, `velocity.Y += y_sub`,
 /// `velocity.X *= 2.5`, scale set, alpha 100 (when `alpha100`), noGravity.
 #[allow(clippy::too_many_arguments)]
 fn splash_simple(app: &mut App, b: &SplashDust, ty: i32, count: i32, dy: f32, y_sub: f32, scale: f32, alpha100: bool) {
-    // `:27812`/`:27825`/`:27839` et al.: `(float)(base.height / 2)` — INTEGER
+    // `:28006`/`:28019`/`:28033` et al.: `(float)(base.height / 2)` — INTEGER
     // half (the wall-corner class). KEEP-E1's int form (W4-f3 seal).
     let pos = Vec2::new(b.x - 6.0, b.y + int_half(b.height) + dy);
     for _ in 0..count {
@@ -1560,7 +1585,7 @@ mod tests {
 
     /// The stream state after `n` draws from `seed` — the draw-count contract
     /// (the `bow_launch` witness pattern). Every `NewDust` here spends the six
-    /// default draws (`Dust.cs:153-193`); no pressure band below slot 3000.
+    /// default draws (`Dust.cs:177-198`); no pressure band below slot 3000.
     fn draws_after(seed: i32, n: usize) -> UnifiedRandom {
         let mut rng = UnifiedRandom::new(seed);
         for _ in 0..n {
@@ -1578,7 +1603,7 @@ mod tests {
         let w = World::new("t".into(), 64, 128);
         let mut p = Player::spawn(&w);
         // The pin keeps the option through `clear_stale_jumps`; one idle
-        // airborne tick sets the release latch (`Player.cs:21026-21031`).
+        // airborne tick sets the release latch (`Player.cs:21186-21191`).
         p.pinned_jumps[ExtraJump::Cloud.index()] = true;
         p.update(&w, crate::player::PlayerInput::default());
         p.can_jump_again[ExtraJump::Cloud.index()] = true;
@@ -1592,14 +1617,14 @@ mod tests {
         assert!(b.width > 0.0 && b.height > 0.0);
         assert!(b.vy < 0.0, "the snapshot rides the ascent write: {}", b.vy);
         assert!(p.take_jump_dust().is_none(), "one-shot");
-        // The unarmed fall-through (`:20746`) clears the flag silently.
+        // The unarmed fall-through (`:20906`) clears the flag silently.
         let mut p = Player::spawn(&w);
         p.update(&w, crate::player::PlayerInput::default());
         p.update(&w, crate::player::PlayerInput { jump: true, ..Default::default() });
         assert!(p.take_jump_dust().is_none(), "no option, no burst");
     }
 
-    /// `:20787-20806` — Sandstorm / Blizzard play no dust: zero draws, zero
+    /// `:20947-20966` — Sandstorm / Blizzard play no dust: zero draws, zero
     /// slots.
     #[test]
     fn w4_d51_the_storm_jumps_spend_no_draws() {
@@ -1611,7 +1636,7 @@ mod tests {
         }
     }
 
-    /// `:20818-20836` — the Sail: 30 type-253 puffs, 12 draws each (6 default
+    /// `:20978-20996` — the Sail: 30 type-253 puffs, 12 draws each (6 default
     /// + 3 post + 3 dead `vector` draws), the even/odd X arms and the
     /// `scale*0.7` velocity fold.
     #[test]
@@ -1651,16 +1676,16 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 30 * 12));
     }
 
-    /// `:20874-20891` / `:20902-20919` / `:20930-20947` — the mount rings:
+    /// `:21025-21052` / `:21053-21080` / `:21081-21108` — the mount rings:
     /// one phase draw, then 5×14 dusts; the Unicorn rolls its type per dust
-    /// (9 draws), Goat is fixed type 6 (9 draws - the `:214-219` tweak) and
+    /// (9 draws), Goat is fixed type 6 (9 draws - the `:221-226` tweak) and
     /// Basilisk fixed (8 draws). The rotated ring
     /// position/velocity is deterministic; scale/fadeIn ride the stream.
     #[test]
     fn w4_d51_the_mount_rings_rotate_from_one_phase_draw() {
         for (kind, fixed_ty, per_dust) in [
             (ExtraJump::Unicorn, None, 9usize),
-            // Type 6 is in the `Dust.cs:214-219` tweak set: one extra
+            // Type 6 is in the `Dust.cs:221-226` tweak set: one extra
             // Next(-10,6) per dust inside NewDust -> 9 draws.
             (ExtraJump::WallOfFleshGoat, Some(6), 9),
             (ExtraJump::Basilisk, Some(31), 8),
@@ -1690,7 +1715,7 @@ mod tests {
                     let _ = rng.next_range(-20, 21);
                     let _ = rng.next_max(3);
                     let _ = rng.next_range(-20, 21);
-                    // The Goat's fixed type 6 is in the `Dust.cs:214-219`
+                    // The Goat's fixed type 6 is in the `Dust.cs:221-226`
                     // tweak set: the extra Next(-10,6) draw rides inside
                     // NewDust before the scale/fadeIn rolls (the ring then
                     // overwrites velocity/scale, so only the draw matters).
@@ -1714,7 +1739,7 @@ mod tests {
         }
     }
 
-    // ---- the DashMovement lane (`Player.cs:21259-21512`) ------------------
+    // ---- the DashMovement lane (`Player.cs:21419-21675`) ------------------
 
     fn dash_burst(dash: i32, active: bool) -> DashDust {
         DashDust {
@@ -1732,7 +1757,7 @@ mod tests {
     }
 
     /// The tick-side queue: the double-tap start snapshots AFTER the launch
-    /// writes (`vx = 16.9*dir`, `Player.cs:21411`), the next tick's trail
+    /// writes (`vx = 16.9*dir`, `Player.cs:21573`), the next tick's trail
     /// queues `active`; the dash-2 loops are dead — no queue either tick.
     #[test]
     fn w4_d51_the_dash_ticks_queue_start_then_trail() {
@@ -1770,7 +1795,7 @@ mod tests {
         assert!(p.take_dash_dust().is_none(), "the dash-2 trail is dead");
     }
 
-    /// `:21259-21270` — the Tabi trail: 2 type-31 puffs, the airborne/grounded
+    /// `:21419-21430` — the Tabi trail: 2 type-31 puffs, the airborne/grounded
     /// box fold (`num18 = height/42`), `velocity *= 0.1` + the scale roll. The
     /// airborne Y is `(float)(height / 2)` — an INTEGER half (`:21425`), so the
     /// 43 px case pins it (float half → 13.5, int half → 13).
@@ -1811,8 +1836,8 @@ mod tests {
     }
 
     /// F8-6/F8-7 — the two C# INT divisions the port's dust anchors ride:
-    /// `float num18 = base.height / 42;` (`:21257`) and
-    /// `(float)(base.width / 2)` (`:20252`/`:27047`/`:27247`). The old float
+    /// `float num18 = base.height / 42;` (`:21417`) and
+    /// `(float)(base.width / 2)` (`:20383`/`:27233`/`:27247`). The old float
     /// forms drift for mount-sized boxes (34 px → 0.81 vs the C# 0).
     #[test]
     fn f8_6_f8_7_the_dust_anchors_use_integer_division() {
@@ -1825,7 +1850,7 @@ mod tests {
         assert_eq!(int_half(43.0), 21.0);
     }
 
-    /// `:21286-21302` — the Solar trail: 4 type-6 puffs (the tweak draw rides
+    /// `:21446-21462` — the Solar trail: 4 type-6 puffs (the tweak draw rides
     /// `new_dust`), the scale roll, `noGravity`, the `Next(2)` fadeIn gate.
     #[test]
     fn w4_d51_the_solar_trail_gates_the_fade() {
@@ -1857,7 +1882,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 4 * 9));
     }
 
-    /// `:21328-21343` — the Vortex trail: the per-puff `{68,69,70}` roll, the
+    /// `:21488-21503` — the Vortex trail: the per-puff `{68,69,70}` roll, the
     /// Tabi box fold (`(float)(height / 2)` — INTEGER half, `:21495`), `velocity
     /// *= 0.2`, the scale + fadeIn rolls. The 43 px case pins the int half.
     #[test]
@@ -1894,7 +1919,7 @@ mod tests {
         }
     }
 
-    /// `:21344-21372` — the Chillet trail: the centre light (no draws), 8
+    /// `:21504-21532` — the Chillet trail: the centre light (no draws), 8
     /// type-306 puffs at `(x + facing*80, y + 12)`, the colour cube-lerp; the
     /// warm base on mounts 63/65.
     #[test]
@@ -1938,7 +1963,7 @@ mod tests {
         }
     }
 
-    /// `DelegateMethods.cs:150-188` — the Bat/Pixie delegate: even iterations
+    /// `DelegateMethods.cs:151-189` — the Bat/Pixie delegate: even iterations
     /// deactivate (no draws), odd ones re-roll the hitbox position (two
     /// NextFloat draws) and shrink ×0.75.
     #[test]
@@ -1994,14 +2019,14 @@ mod tests {
             assert_eq!(d.dust_type, 6);
             assert!(d.no_gravity);
             assert_eq!(d.fade_in, 0.5);
-            // The six default draws (`Dust.cs:153-193`), box width × height.
+            // The six default draws (`Dust.cs:177-198`), box width × height.
             let mut px = b.x + rng.next_max(16) as f32 + 4.0;
             let mut py = b.y + rng.next_max(38) as f32 + 4.0;
             let mut vx = rng.next_range(-20, 21) as f32 * 0.1;
             let _ = rng.next_range(-20, 21);
             let _ = rng.next_max(3);
             let mut scale = (1.0 + rng.next_range(-20, 21) as f32 * 0.01) * 2.0;
-            // The type-6 tweak (`Dust.cs:214-227`): velocity.y = Next(-10,6)*0.1,
+            // The type-6 tweak (`Dust.cs:221-226`): velocity.y = Next(-10,6)*0.1,
             // velocity.x *= 0.3, scale *= 0.7.
             let tweak_y = rng.next_range(-10, 6) as f32 * 0.1;
             vx *= 0.3;
@@ -2020,7 +2045,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 20 * 10));
     }
 
-    /// `:21500-21510` — the Vortex start: the per-puff type roll, the jitter,
+    /// `:21662-21673` — the Vortex start: the per-puff type roll, the jitter,
     /// then the velocity REPLACED by the centre-relative direction ×2.
     #[test]
     fn w4_d51_the_vortex_start_aims_from_the_centre() {
@@ -2053,7 +2078,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 20 * 11));
     }
 
-    // ---- the fast-run trail (`Player.cs:20217-20298`) ---------------------
+    // ---- the fast-run trail (`Player.cs:20348-20429`) ---------------------
 
     fn run_burst(arm: FastRunArm) -> FastRunDust {
         FastRunDust {
@@ -2068,7 +2093,7 @@ mod tests {
         }
     }
 
-    /// The tick-side arm picker (`Player.cs:20217-20298`): the else-if chain
+    /// The tick-side arm picker (`Player.cs:20348-20429`): the else-if chain
     /// in source order — wings-3/rocket-6 first, then sail, desert, cold,
     /// fairy, hellfire, plain. The tail arms two competing grants at once and
     /// asserts the QUEUED `FastRunDust.arm`, so the precedence (not just the
@@ -2141,7 +2166,7 @@ mod tests {
         let queued = p.take_fast_run_dust().expect("the fast run queues its trail");
         assert_eq!(queued.arm, FastRunArm::WingsRocket, "wings-6 wins over sail");
         assert!(p.take_fast_run_dust().is_none(), "one arm per fast-run tick");
-        // Hellfire Treads (`:20283`, below every other arm) lose too.
+        // Hellfire Treads (`:20414`, below every other arm) lose too.
         p.equipped[3] = 4874;
         p.vy = 0.0;
         p.vx = 5.0;
@@ -2170,7 +2195,7 @@ mod tests {
         );
     }
 
-    /// `:20217-20225` — wings-3/rocket-6: two type-186 puffs, ×0.025 then
+    /// `:20348-20356` — wings-3/rocket-6: two type-186 puffs, ×0.025 then
     /// ×0.2 velocity folds.
     #[test]
     fn w4_d51_the_wings_rocket_trail_folds_twice() {
@@ -2196,7 +2221,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 2 * 6));
     }
 
-    /// `:20226-20240` — sailDash: four type-253 puffs, the ×0.2 folds, the
+    /// `:20357-20371` — sailDash: four type-253 puffs, the ×0.2 folds, the
     /// scale roll and the three dead `vector` draws.
     #[test]
     fn w4_d51_the_sail_trail_keeps_the_dead_draws() {
@@ -2226,7 +2251,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 4 * 10));
     }
 
-    /// `:20241-20247` — desertDash: one type-32 Direct puff, ×0.2 then Y−2.
+    /// `:20372-20378` — desertDash: one type-32 Direct puff, ×0.2 then Y−2.
     #[test]
     fn w4_d51_the_desert_trail_kicks_up() {
         let mut app = rig(0x5EED);
@@ -2248,7 +2273,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 6));
     }
 
-    /// `:20248-20260` — coldDash: two type-76 puffs on the gfxOffY foot line,
+    /// `:20379-20391` — coldDash: two type-76 puffs on the gfxOffY foot line,
     /// the left/right box split, the scale roll and the ×0.001/Y−0.003 fold.
     /// The right puff's X is `(float)(width / 2)` — an INTEGER half (`:20383`);
     /// the 21 px case pins 310.0, not the float 310.5.
@@ -2283,7 +2308,7 @@ mod tests {
         }
     }
 
-    /// `:20261-20282` — fairyBoots: ONE type roll before the loop, two puffs
+    /// `:20392-20413` — fairyBoots: ONE type roll before the loop, two puffs
     /// (scale 1.5 then 1.0), the k=2 position ride. The rolled type may hit
     /// the tweak chain (242/64/63) — the mirror walks it conditionally.
     #[test]
@@ -2296,7 +2321,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(0x5EED);
         let ty = [61, 61, 61, 242, 64, 63][rng.next_max(6) as usize];
         // Every fairy type hits the tweak chain: 61/63/64 in `59..=65`, 242
-        // listed (`Dust.cs:214-220`).
+        // listed (`Dust.cs:221-226`).
         let tweaked = matches!(ty, 61 | 242 | 64 | 63);
         for (k, d) in slots.iter().enumerate() {
             assert_eq!(d.dust_type, ty);
@@ -2324,7 +2349,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, n));
     }
 
-    /// `:20283-20291` — hellfireTreads: one type-6 puff (the tweak draw
+    /// `:20414-20422` — hellfireTreads: one type-6 puff (the tweak draw
     /// included), X ×0.2, Y replaced by the −1.5−NextFloat*0.5 rise.
     #[test]
     fn w4_d51_the_hellfire_trail_rises() {
@@ -2352,7 +2377,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 8));
     }
 
-    /// `:20292-20298` — the plain foot puff: one type-16, ×0.2 per axis.
+    /// `:20423-20429` — the plain foot puff: one type-16, ×0.2 per axis.
     #[test]
     fn w4_d51_the_plain_trail_damps() {
         let mut app = rig(0x5EED);
@@ -2391,7 +2416,7 @@ mod tests {
         }
     }
 
-    /// The six default `NewDust` draws (`Dust.cs:153-193`): position X/Y,
+    /// The six default `NewDust` draws (`Dust.cs:177-198`): position X/Y,
     /// velocity X/Y, frame row, scale. Returns the rolled velocity + scale.
     fn default_six(rng: &mut UnifiedRandom, w: i32, h: i32, sx: f32, sy: f32, scale_arg: f32) -> (Vec2, f32) {
         let _ = rng.next_max(w.max(5) - 4);
@@ -2403,7 +2428,7 @@ mod tests {
         (Vec2::new(vx, vy), scale)
     }
 
-    /// `:21894-21904` — the Cloud visual: one type-16, the Fart-style velocity
+    /// `:22059-22069` — the Cloud visual: one type-16, the Fart-style velocity
     /// post-arms, 6 draws.
     #[test]
     fn w4_f3_the_cloud_visual_mirrors_the_fart_shape() {
@@ -2423,7 +2448,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 6));
     }
 
-    /// `:21905-21918` — the Sandstorm visual: 3 type-124 puffs, scale arg
+    /// `:22070-22083` — the Sandstorm visual: 3 type-124 puffs, scale arg
     /// `num4 = (jump/75+1)/2`, post `velocity *= 0.5*num4` / `fadeIn = 1.5*num4`.
     #[test]
     fn w4_f3_the_sandstorm_visual_scales_by_the_jump_counter() {
@@ -2445,7 +2470,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 3 * 6));
     }
 
-    /// W4-f3 seal (KEEP-E1) — `:21920-21922`: when the `miscCounter % 3 == 0`
+    /// W4-f3 seal (KEEP-E1) — `:22085-22087`: when the `miscCounter % 3 == 0`
     /// gate fires, the Sandstorm gore sibling's type ARGUMENT `Next(220,223)`
     /// draws on `UpdatePlayers` AFTER the three puffs' 18 default draws (the
     /// gore body is d55's, unported; the argument + the two `NewGore`
@@ -2469,7 +2494,7 @@ mod tests {
         }
         // The gore type argument `Next(220,223)` rides after the 18 default
         // draws, followed by `Gore.NewGore`'s two velocity kicks
-        // (`Gore.cs:1327-1328`) — the body is d55's, the three draws are not.
+        // (`Gore.cs:1401-1402`) — the body is d55's, the three draws are not.
         let _ = rng.next_range(220, 223);
         let _ = rng.next_range(10, 31);
         let _ = rng.next_range(-20, 21);
@@ -2535,7 +2560,7 @@ mod tests {
         );
     }
 
-    /// `:21927-21938` — the Fart visual: the Cloud shape plus `velocity *= 0.5`.
+    /// `:22092-22103` — the Fart visual: the Cloud shape plus `velocity *= 0.5`.
     #[test]
     fn w4_f3_the_fart_visual_halves_again() {
         let mut app = rig(0x5EED);
@@ -2552,7 +2577,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 6));
     }
 
-    /// `:21939-21947` — the Unicorn visual: one rolled type (`Next(3)` before
+    /// `:22104-22112` — the Unicorn visual: one rolled type (`Next(3)` before
     /// the internals), zero velocity, `scale = 0.5 + NextFloat*0.8`,
     /// `fadeIn = 1 + NextFloat*2`. 9 draws.
     #[test]
@@ -2575,7 +2600,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 9));
     }
 
-    /// `:21948-21977` — the Sail visual: 2 puffs while `jump > 0`, 10 draws each
+    /// `:22113-22142` — the Sail visual: 2 puffs while `jump > 0`, 10 draws each
     /// (6 default + 1 scale + 3 dead vector); `velocity -= base.velocity/5`.
     #[test]
     fn w4_f3_the_sail_visual_keeps_the_dead_draws() {
@@ -2600,7 +2625,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 2 * 10));
     }
 
-    /// `:21978-22020` — the Blizzard visual: 2+3+3 type-76 puffs, noLight, the
+    /// `:22143-22185` — the Blizzard visual: 2+3+3 type-76 puffs, noLight, the
     /// three velocity loops. 8×6 = 48 draws.
     #[test]
     fn w4_f3_the_blizzard_visual_runs_three_loops() {
@@ -2634,7 +2659,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 8 * 6));
     }
 
-    /// `:25226-25233` — the petrify burst: 20 type-1 puffs, each + a `Next(2)`
+    /// `:25406-25413` — the petrify burst: 20 type-1 puffs, each + a `Next(2)`
     /// noGravity roll. 20×7 = 140 draws.
     #[test]
     fn w4_f3_the_stoned_burst_rolls_no_gravity_per_puff() {
@@ -2654,7 +2679,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 20 * 7));
     }
 
-    /// `:23283-23316` — the drowning bubble: one type-34 puff, box `(width-8)×8`,
+    /// `:23454-23487` — the drowning bubble: one type-34 puff, box `(width-8)×8`,
     /// scale 1.2. The type-34 wet-probe kill rides the pool (the rig's world is
     /// dry, so the slot deactivates but the 6 default draws still ride).
     #[test]
@@ -2663,7 +2688,7 @@ mod tests {
         drain_drown_bubble(&mut app, Vec2::new(312.0, 604.0), 20.0);
         let mut rng = UnifiedRandom::new(0x5EED);
         let _ = default_six(&mut rng, 20 - 8, 8, 0.0, 0.0, 1.2);
-        // The dry world's type-34 wet probe deactivates the slot (`Dust.cs:250`).
+        // The dry world's type-34 wet probe deactivates the slot (`Dust.cs:255-258`).
         assert!(live(&app).is_empty(), "the dry probe kills the type-34 bubble");
         assert_eq!(stream_of(&mut app), rng);
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 6));
@@ -2687,7 +2712,7 @@ mod tests {
         }
     }
 
-    /// `:23836` + `:23983-24037` — a plain snow floor (147 → type 76), walking:
+    /// `:24012` + `:24159-24213` — a plain snow floor (147 → type 76), walking:
     /// one puff, the `Next(100)` walking gate + the `Next(3)` scale arm.
     #[test]
     fn w4_f3_the_snow_floor_puffs_one_type_76() {
@@ -2710,7 +2735,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// `:23845-23847` + `:23921` — a sand floor (53 → type 32): the `Next(2)`
+    /// `:24021-24024` + `:24097` — a sand floor (53 → type 32): the `Next(2)`
     /// gate can refuse the puff; the walking gate still draws.
     #[test]
     fn w4_f3_the_sand_floor_gates_on_next_two() {
@@ -2731,7 +2756,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// `:23825-23827` + `:24019-24031` — a falling landing on snow: 20 puffs,
+    /// `:24001-24003` + `:24195-24207` — a falling landing on snow: 20 puffs,
     /// the falling velocity post-arms (no walking gate).
     #[test]
     fn w4_f3_the_falling_landing_bursts_twenty() {
@@ -2745,20 +2770,20 @@ mod tests {
         for d in &slots {
             assert_eq!(d.dust_type, 76);
             // Recover the spawn X exactly: the first two NewDust draws are the
-            // box jitter (`Dust.cs:170-171`), then default_six replays the rest.
+            // box jitter (`Dust.cs:177-178`), then default_six replays the rest.
             let mut probe = rng.clone();
             let spawn_x = b.x + probe.next_max((b.width as i32).max(5) - 4) as f32 + 4.0;
             let (v, mut scale) = default_six(&mut rng, b.width as i32, 6, 0.0, 0.0, 1.0);
             scale += rng.next_max(3) as f32 * 0.1; // the 76 arm
-            // The falling post-arms (`:24019-24031`).
+            // The falling post-arms (`:24195-24207`).
             let mut vel = v;
             vel.x *= 1.2;
             vel.y *= 0.8;
             vel.y -= 1.0;
             vel *= 0.8;
             scale += rng.next_max(3) as f32 * 0.1;
-            // `:24026` reads `dust.position.X` BEFORE the trailing
-            // `position.X -= num5` (`:24037`), i.e. the spawn X.
+            // `:24202` reads `dust.position.X` BEFORE the trailing
+            // `position.X -= num5` (`:24213`), i.e. the spawn X.
             vel.x = (spawn_x - (b.x + int_half(b.width))) * 0.2;
             if vel.y > 0.0 {
                 vel.y *= -1.0;
@@ -2770,7 +2795,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// `:23837-23844` — a painted shimmer-adjacent tile (666, paint != 0) breaks
+    /// `:24013-24020` — a painted shimmer-adjacent tile (666, paint != 0) breaks
     /// the loop before any draw.
     #[test]
     fn w4_f3_the_painted_666_breaks_without_draws() {
@@ -2817,6 +2842,29 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
+    /// c1434 — `Player.cs:23984-23988`: `Vector2 movementVector =
+    /// Main.rand.NextVector2Circular(0.8f, 0.8f); if (movementVector.Y > 0f)
+    /// movementVector.Y *= -1f;` — two `NextFloat` draws, Y always `<= 0`.
+    #[test]
+    fn c1434_the_shimmer_block_movement_flips_y_into_the_upper_half() {
+        let mut saw_up = false;
+        for seed in 0..64 {
+            let mut app = rig(seed);
+            let movement = shimmer_block_movement(&mut app);
+            let mut rng = UnifiedRandom::new(seed);
+            let angle = rng.next_float() * std::f32::consts::TAU;
+            let mut expect = Vec2::new(angle.cos(), angle.sin()) * 0.8 * rng.next_float();
+            if expect.y > 0.0 {
+                saw_up = true;
+                expect.y *= -1.0;
+            }
+            assert!(movement.y <= 0.0, "seed {seed}: movement.y = {}", movement.y);
+            assert_eq!(movement, expect);
+            assert_eq!(stream_of(&mut app), rng);
+        }
+        assert!(saw_up, "at least one seed must exercise the Y flip");
+    }
+
     // ---- W4-f3: wing-glide witnesses ----------------------------------------
 
     fn glide_burst(wings: i32) -> WingGlideDust {
@@ -2834,7 +2882,7 @@ mod tests {
         }
     }
 
-    /// `:27040-27053` — wings 10: the `Next(3)` gate, then one type-76 puff with
+    /// `:27226-27239` — wings 10: the `Next(3)` gate, then one type-76 puff with
     /// the fadeIn/noGravity/noLight/×0.3 post-arms.
     #[test]
     fn w4_f3_the_wings_10_glide_gates_on_next_three() {
@@ -2859,7 +2907,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// `:27149-27191` — wings 4: the `Next(2)` position pick draws always, one
+    /// `:27335-27377` — wings 4: the `Next(2)` position pick draws always, one
     /// type-6 puff with `velocity.X *= 0.3`, `velocity.Y += 10`, noGravity. The
     /// X rides `(float)(width / 2)` — an INTEGER half (`:27346`/`:27349`); the
     /// 21 px case pins 284/290, not the float 284.5/290.5.
@@ -2895,7 +2943,7 @@ mod tests {
             let _vy = rng.next_range(-20, 21) as f32 * 0.1;
             let _ = rng.next_max(3);
             let _ = rng.next_range(-20, 21);
-            // The type-6 tweak (`Dust.cs:214-227`): velocity.y = Next(-10,6)*0.1,
+            // The type-6 tweak (`Dust.cs:221-226`): velocity.y = Next(-10,6)*0.1,
             // velocity.x *= 0.3, scale *= 0.7 — then the glide post-arms.
             let tweak_vy = rng.next_range(-10, 6) as f32 * 0.1;
             assert_eq!(d.velocity, Vec2::new(vx * 0.3 * 0.3, tweak_vy + 10.0));
@@ -2903,7 +2951,7 @@ mod tests {
         }
     }
 
-    /// `:27240-27273` — wings 26: one type-217 puff + the `Next(2)` second puff,
+    /// `:27426-27459` — wings 26: one type-217 puff + the `Next(2)` second puff,
     /// `velocity /= 4` then `- base.velocity`.
     #[test]
     fn w4_f3_the_wings_26_glide_trails_217() {
@@ -2934,7 +2982,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// F8-3 — `:27054`: the wings-34 arm is gated by
+    /// F8-3 — `:27240`: the wings-34 arm is gated by
     /// `ShouldDrawWingsThatAreAlwaysAnimated()` (the snapshot's
     /// `always_animated`), not the bare `vy != 0`; a refused gate spends NO
     /// `Next(3)` draw, exactly as the C# short-circuits.
@@ -2968,7 +3016,56 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// F8-4 — `:27144`: the wings-5 puff spawns at `base.position.Y` (the TOP
+    /// c1435 — `Player.cs:27222` `bool noLightEmittance = wingsLogic != wings;`
+    /// is written to the dust by the glide arms 34 (`:27251`), 51 (`:27266`),
+    /// 9 (`:27288`), 29 (`:27301`), 6 (`:27318`), 5 (`:27332`) and 4 (`:27365`);
+    /// the 10 (`:27233-27238`), 26 and 37 arms leave the `Dust.NewDust` default
+    /// `false` (`Dust.cs:185`).
+    #[test]
+    fn c1435_the_glide_arms_propagate_no_light_emittance() {
+        for (wings, gate_n) in [(34, 3), (51, 5), (9, 3), (29, 3), (6, 10), (5, 6)] {
+            let seed = (1..500)
+                .find(|&s| UnifiedRandom::new(s).next_max(gate_n) == 0)
+                .expect("a seed with the glide gate open");
+            let mut app = rig(seed);
+            let mut b = glide_burst(wings);
+            b.always_animated = true;
+            b.no_light_emittance = true;
+            drain_wing_glide(&mut app, b);
+            let slots = live(&app);
+            assert_eq!(slots.len(), 1, "wings {wings} spawns one puff");
+            assert!(
+                slots[0].no_light_emittance,
+                "wings {wings} writes noLightEmittance"
+            );
+        }
+        // Wings 4 has no gate: the Next(2) position pick always spawns.
+        let mut app = rig(0x5EED);
+        let mut b = glide_burst(4);
+        b.no_light_emittance = true;
+        drain_wing_glide(&mut app, b);
+        assert!(
+            live(&app)[0].no_light_emittance,
+            "wings 4 writes noLightEmittance"
+        );
+        // The arms that do not write it keep the NewDust default even when
+        // wingsLogic != wings.
+        let seed = (1..500)
+            .find(|&s| UnifiedRandom::new(s).next_max(3) == 0)
+            .expect("a seed with the wings-10 gate open");
+        let mut app = rig(seed);
+        let mut b = glide_burst(10);
+        b.no_light_emittance = true;
+        drain_wing_glide(&mut app, b);
+        let slots = live(&app);
+        assert_eq!(slots.len(), 1);
+        assert!(
+            !slots[0].no_light_emittance,
+            "wings 10 has no noLightEmittance write"
+        );
+    }
+
+    /// F8-4 — `:27330`: the wings-5 puff spawns at `base.position.Y` (the TOP
     /// of the hitbox), not the shared helper's `height/2` centre line.
     #[test]
     fn w4_f8_the_wings_5_puff_spawns_at_the_hitbox_top() {
@@ -3016,7 +3113,7 @@ mod tests {
         }
     }
 
-    /// `:27783-27805` — the shimmer entry: 50 type-308 puffs, the `Next(6)`
+    /// `:27977-27999` — the shimmer entry: 50 type-308 puffs, the `Next(6)`
     /// colour pick per puff, scale 0.8. The type-308 tweak (`velocity *= 0.5`,
     /// `Y += 1`) rides the pool before the post-arms.
     #[test]
@@ -3050,7 +3147,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// `:27810-27818` — the honey entry: 20 type-152 puffs, alpha 100, scale 1.3.
+    /// `:28004-28012` — the honey entry: 20 type-152 puffs, alpha 100, scale 1.3.
     /// The type-152 tweak (`velocity *= 0.1`, `Y = -0.5`) rides the pool.
     #[test]
     fn w4_f3_the_honey_entry_puffs_152() {
@@ -3075,7 +3172,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// `:27823-27831` — the water entry: 50 `dustWater()` puffs (style 0 → 33),
+    /// `:28017-28025` — the water entry: 50 `dustWater()` puffs (style 0 → 33),
     /// alpha 100, scale 0.8. The type-33 tweak (`alpha = 170`, `velocity *= 0.5`,
     /// `Y += 1`) rides the pool before the post-arms re-set alpha 100.
     #[test]
@@ -3101,7 +3198,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// `:27837-27845` — the lava entry: 20 type-35 puffs, alpha 100, scale 1.3.
+    /// `:28031-28039` — the lava entry: 20 type-35 puffs, alpha 100, scale 1.3.
     #[test]
     fn w4_f3_the_lava_entry_puffs_35() {
         let mut app = rig(0x5EED);
@@ -3137,7 +3234,7 @@ mod tests {
         }
     }
 
-    /// `:21654`/`:21729`/`:21826` — the wall puff: one type-31, box 8×8 at the
+    /// `:21819`/`:21894`/`:21991` — the wall puff: one type-31, box 8×8 at the
     /// wall-side corner, `velocity *= 0.1`, `scale *= 1.2`, `noGravity`. The
     /// right wall (slideDir 1) keeps the X; 6 draws, no post-roll. The corner is
     /// `x + (float)(width / 2) + (float)((width / 2 - 4) * slideDir)`,
@@ -3172,8 +3269,8 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 6));
     }
 
-    /// `:21655-21658` — the left wall (slideDir -1) shifts the puff X by -10
-    /// AFTER the NewDust; the Rat (`flag`) halves the scale (`:21669`).
+    /// `:21820-21823` — the left wall (slideDir -1) shifts the puff X by -10
+    /// AFTER the NewDust; the Rat (`flag`) halves the scale (`:21834`).
     #[test]
     fn w4_f3_the_left_wall_shifts_x_and_the_rat_halves_scale() {
         let mut app = rig(0x5EED);
@@ -3194,14 +3291,14 @@ mod tests {
         let _ = rng.next_range(-20, 21);
         let _ = rng.next_max(3);
         let scale = (1.0 + rng.next_range(-20, 21) as f32 * 0.01) * 1.0;
-        // The pool's default position is `corner + Next(w-4) + 4` (`Dust.cs:159`).
+        // The pool's default position is `corner + Next(w-4) + 4` (`Dust.cs:177-178`).
         assert_eq!(d.position.x, corner_x + px as f32 + 4.0 - 10.0);
         assert_eq!(d.scale, scale * 1.2 * 0.5, "the Rat halves the scale");
         assert_eq!(stream_of(&mut app), rng);
     }
 
     /// W4-f3 retire keep-one — the ODD-hitbox corner: the C# halves are
-    /// INTEGER divisions (`(float)(base.width / 2)`, `:21654`); a 21×43 box
+    /// INTEGER divisions (`(float)(base.width / 2)`, `:21819`); a 21×43 box
     /// corners at hw=10/hh=21, NOT the float 10.5/21.5 (the g66 248f0ff4d
     /// verdict — f3's float halves drifted 0.5 px on odd hitboxes).
     #[test]
@@ -3236,7 +3333,7 @@ mod tests {
         VortexStealthDust { cx: 310.0, cy: 621.0 }
     }
 
-    /// `:25872-25893` — both gates pass: the type-229 outer ring (spin + 6
+    /// `:26056-26075` — both gates pass: the type-229 outer ring (spin + 6
     /// default + Next(5,11) + NextFloat) then the type-240 inner ring (spin +
     /// 6 default + NextFloat). Draw order: gate, 2×NextDouble, 6, Next(5,11),
     /// NextFloat, gate, 2×NextDouble, 6, NextFloat.
@@ -3297,7 +3394,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// `:25874`/`:25884` — a refused gate spends NO draws beyond the gate
+    /// `:26056`/`:26066` — a refused gate spends NO draws beyond the gate
     /// itself. Both gates refuse → 2 draws, zero slots.
     #[test]
     fn w4_f3_the_vortex_gates_refuse_without_dust() {
