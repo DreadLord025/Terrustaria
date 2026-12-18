@@ -6,8 +6,8 @@
 //! (the mount roster, the armor-slot registry resolution, `melee_swing.rs`'s
 //! hitbox/placement, the wing-slot table and `Item.GetPhaseColor`'s inputs).
 //! W4-e7 DOC-SWEEP lane 23 adds the **Snapping Stone trio** (3 more sites,
-//! `:24575-24583`) now that the flags/cooldown landed in `player.rs`. The
-//! wing-27 Shroomite light (`PlayerFrame`, `:36023-36027`) is NOT here: it
+//! `:24749-24763`) now that the flags/cooldown landed in `player.rs`. The
+//! wing-27 Shroomite light (`PlayerFrame`, `:36361-36365`) is NOT here: it
 //! rides the `PlayerFrame` walking-effect drain,
 //! `player_boot_dust.rs::drain_walk_effects`, so all 14 sites are live. Same shape
 //! as `npc_lights_b.rs`: pure fns returning `(tile_x, tile_y, rgb)` triples that
@@ -17,38 +17,38 @@
 //! dust branch is skipped wholesale, so the UpdatePlayers stream is untouched.
 //!
 //! Ported here (13 sites):
-//! * **Rudolph's three-tile trail** (`Player.Update`, `Player.cs:24491-24498`):
+//! * **Rudolph's three-tile trail** (`Player.Update`, `Player.cs:24670-24677`):
 //!   `mount.Active && mount.Type == 0`, three lights at `num`, `num+direction`,
 //!   `num+direction*2`, all (0.5, 0.2, 0.05). `num`/`j` use the **int** division
 //!   inside the cast (`(int)(position.X + (float)(width / 2)) / 16`), the live
 //!   `height` for the y half (mounted Rudolph is 42+20 = 62 tall).
-//! * **The Snapping Stone trio** (`Player.Update`, `:24571-24585`, W4-e7 lane
+//! * **The Snapping Stone trio** (`Player.Update`, `:24749-24763`, W4-e7 lane
 //!   23): while `accSnappingStoneLightUp` (`cooldown == 0`), each worn member's
 //!   centre light — Snapping Stone (0.1, 0.25, 0.4), Pyroclast (0.4, 0.25, 0.1),
 //!   Armlet of Ruin (0.2, 0.25, 0.6). The flags/cooldown/grants/clears/tick
 //!   landed in `player.rs`; the strike machine (`TryMakingSnappingStoneStrike`,
-//!   `Projectile.cs:14283-14395`) now lives in `snapping_stone.rs` and arms the
+//!   `Projectile.cs:14275-14393`) now lives in `snapping_stone.rs` and arms the
 //!   360-tick cooldown, so the lights dim while a strike cools down and relight
 //!   at the recharge (the C# behaviour for a struck accessory).
-//! * **The three armor-set lights** (`UpdateArmorLights`, `:31149-31317`): the
+//! * **The three armor-set lights** (`UpdateArmorLights`, `:31437-31611`): the
 //!   head/body/legs slot colour triplets, the +0.5 per matching-set bonus, the
 //!   `spinningpoint` anchors rotated by `fullRotation` about
 //!   `fullRotationOrigin`. TWO C# overwrite quirks are kept verbatim: body case
-//!   190 (`:31226-31230`) and legs case 130 (`:31257-31261`) write the HEAD
+//!   190 (`:31514-31518`) and legs case 130 (`:31545-31549`) write the HEAD
 //!   triplet (`num`/`num2`/`num3`), not their own.
-//! * **The Chillet dash light** (`DashMovement`, `:21344-21354`): the dash-6
+//! * **The Chillet dash light** (`DashMovement`, `:21504-21515`): the dash-6
 //!   active tick's centre light, (0.6, 0.3, 0.1) for the Ignis pair (63/65)
 //!   else (0.5, 0.1, 0.6). The 8-dust loop after it draws `Main.rand` — skipped
 //!   wholesale; the `AddLight` line itself is RNG-free.
-//! * **The Kazzymodus wing light** (`WingFrame`, `:29543-29549`): wings 28,
+//! * **The Kazzymodus wing light** (`WingFrame`, `:29786-29793`): wings 28,
 //!   airborne, `base.Bottom` (0.3, 0.1, 0.4).
-//! * **The phase-blade held light** (`ItemCheck_EmitUseVisuals`, `:44913-44917`):
+//! * **The phase-blade held light** (`ItemCheck_EmitUseVisuals`, `:45379-45386`):
 //!   `Item.GetPhaseColor(shoot) * 0.5f` at the swing `itemLocation + (6, -14)`.
 //! * **The Chillet melee-swing light** (`ItemCheck_EmitUseVisuals` tail,
-//!   `:45028-45032`): the mount 62-65 melee swing's `itemRectangle.Center`,
+//!   `:45499-45504`): the mount 62-65 melee swing's `itemRectangle.Center`,
 //!   the dash colour × 0.5 (Vector3 float math, NOT byte).
 //!
-//! **The wing-27 Shroomite light** (`PlayerFrame`, `:36023-36027`,
+//! **The wing-27 Shroomite light** (`PlayerFrame`, `:36361-36365`,
 //! `0.4f * stealth` at `(int)Center.X/16, (int)Center.Y/16`, gated
 //! `wings == 27 && wingsLogic == wings`) is NOT ported here: it sits on
 //! `PlayerFrame`, whose walking-effect drain
@@ -58,7 +58,7 @@
 //! a copy here would double the C#'s single write (the 676 precedent). The light
 //! pets are Projectile.AI sites (projectile family); NightOwl sets
 //! `nightVision` only. The Snapping Stone STRIKE machine (the cooldown setter
-//! `Projectile.cs:14316` + `TryMakingSnappingStoneStrike`) landed in
+//! `Projectile.cs:14311-14312` + `TryMakingSnappingStoneStrike`) landed in
 //! `snapping_stone.rs` (W4-e7 lane 23) — its lights are above.
 //!
 //! **Deliberate folds (recorded, ANALYSIS "The Player lights gap batch"):**
@@ -66,48 +66,57 @@
 //!   KeyDoubleTap toggle `Player.cs:57526-57529`) and gates `armor_lights`
 //!   exactly as `:31439-31442`. `isDisplayDollOrInanimate` folds false (no
 //!   display dolls).
-//! * `wings`/`wingsLogic` are the SAME port field (`player.rs:5156-5161`), so
-//!   `WingFrame`'s `flag = wingsLogic != wings` (`:29470`) folds false and the
-//!   wing-28 `!flag` gate is always open; the merman `wings = 0` clear
-//!   (`:25581`) is an unported swim-visual sibling.
+//! * `wings` is the VISIBLE wing slot (`Player::visible_wings()`, the
+//!   `UpdateVisibleAccessories` port, `player.rs:18130`) and `wingsLogic` the
+//!   gameplay wing (`:15702`); `WingFrame`'s `flag = wingsLogic != wings`
+//!   (`:29713`) stays live. The wing-28 block (`:29786-29793`) requires the
+//!   visible wing to be 28 AND `wingsLogic == wings`, so a hidden functional
+//!   wing on the ground/mount, a mismatched gameplay wing or a vanity-only
+//!   wing emits nothing. The merman `wings = 0` clear (`:25762`) rides
+//!   `visible_wings()`.
 //! * The generated `ItemDef` carries `no_melee`/`no_use_graphic`
 //!   (`item::no_melee`/`item::no_use_graphic`, the G3-1/G3-9 columns): the
 //!   phase-blade gate reduces to the 18-kind list (all 18 are
 //!   `noUseGraphic = false`, verified per-case in `Item.cs`) and the Chillet
 //!   swing gate reads all three flags (`melee && !noMelee && !noUseGraphic`).
-//!   The swing lights read the useStyle-1 hitbox
-//!   (`melee_swing.rs`); the useStyle-3 spear rect is that module's documented
-//!   out-of-scope branch. The swing `itemLocation`'s `mountOffset` IS carried
-//!   (`HeightOffsetHitboxCenter` = `mount.PlayerOffsetHitbox`, `:42846` →
-//!   `:3253-3267`) — the Chillet swing light runs mounted; the separate
-//!   `ApplyItemPositionOffsetFromMount` `+ pos` of the held-light family is a
-//!   different offset (not present on these two sites). `gravDir` is 1.
+//!   The swing lights dispatch by useStyle (C# `ItemCheck_ApplyUseStyle`
+//!   `:51382-52107`): useStyle 1 through `melee_swing.rs`'s
+//!   `swing_item_placement`/`melee_hitbox`, useStyle 3 (the Umbrella 946 /
+//!   Tragic Umbrella 4707 — the only gate-passing non-1 melee kinds; the
+//!   Shield of Cthulhu 3097 is useStyle 0 and never starts a use, `:43143`)
+//!   through `player.rs::thrust_item_placement`/`thrust_melee_hitbox`. The
+//!   swing `itemLocation`'s `mountOffset` IS carried (`HeightOffsetHitboxCenter`
+//!   = `mount.PlayerOffsetHitbox`, `:43009` → `:3240-3254`) — the Chillet
+//!   swing light runs mounted; the separate `ApplyItemPositionOffsetFromMount`
+//!   `+ pos` of the held-light family is a different offset (not present on
+//!   these two sites). `gravDir` is 1.
 //! * `GetPhaseColor`'s float `Color` ctor clamps then byte-casts
 //!   (`render/pylons.rs::color_bytes` precedent, `Color.cs`); `* 0.5f` is the
 //!   truncating byte `Color operator*`; the rainbow 1101/1102 arm rides
 //!   `Utils.MultiLerp` (`Utils.cs:292-303`) over the 9-entry palette at
-//!   `miscCounterNormalized`. The port's `misc_counter` wraps without the C#
-//!   300 reset, so `% 300` recovers the C# value (both tick once per update).
+//!   `miscCounterNormalized` (`:3376`). Both counters wrap at 300
+//!   (`UpdateMiscCounter`, `:29538-29545`; port `world_sim/player.rs:2149`),
+//!   so `% 300` only guards stale/test values.
 
 use glam::Vec2;
 use tr_core::TILE_PX;
 
 use crate::player::{Player, WIDTH};
 
-/// The `AddLight(Vector2, …)` overload's tile form (`Lighting.cs:135-143`):
+/// The `AddLight(Vector2, …)` overload's tile form (`Lighting.cs:139-147`):
 /// `(int)(v / 16f)` per axis — truncate the QUOTIENT, not the pixel.
 fn quot_tile(v: Vec2) -> (i32, i32) {
     ((v.x / TILE_PX) as i32, (v.y / TILE_PX) as i32)
 }
 
-/// Rudolph's three-tile trail (`Player.Update`, `Player.cs:24491-24498`).
+/// Rudolph's three-tile trail (`Player.Update`, `Player.cs:24670-24677`).
 /// `mount.Active && mount.Type == 0`; the int-division centre anchor, the
 /// live mounted height, three lights stepping by `direction`.
 pub(crate) fn rudolph_trail(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
     if !p.mount.is_active() || p.mount.kind() != 0 {
         return Vec::new();
     }
-    // `:24493-24494`: `(int)(position.X + (float)(width / 2)) / 16` — the
+    // `:24672-24673`: `(int)(position.X + (float)(width / 2)) / 16` — the
     // width/2 is INT division inside the cast; the y half reads the live
     // height (Rudolph grows the hitbox to 42 + heightBoost 20 = 62).
     let num = (p.x + (p.width as i32 / 2) as f32) as i32 / 16;
@@ -120,7 +129,7 @@ pub(crate) fn rudolph_trail(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
     ]
 }
 
-/// `Utils.RotatedBy(spinningpoint, radians, center)` (`Utils.cs:1675-1684`):
+/// `Utils.RotatedBy(spinningpoint, radians, center)` (`Utils.cs:1744-1753`):
 /// the float cos/sin of the double angle, centre-relative. Both the point and
 /// the centre are position-relative here (the C# `fullRotationOrigin` is the
 /// hitbox centre offset, `PlayerSleepingHelper.cs:74`).
@@ -150,7 +159,7 @@ pub(crate) fn armor_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
     let head = slot(0, |d| d.head_slot);
     let body = slot(1, |d| d.body_slot);
     let legs = slot(2, |d| d.leg_slot);
-    // The HEAD triplet (`:31155-31205`).
+    // The HEAD triplet (`:31443-31493`).
     let (mut num, mut num2, mut num3) = match head {
         11 => (0.92, 0.8, 0.65),
         216 => (0.7, 0.95, 0.82),
@@ -163,23 +172,23 @@ pub(crate) fn armor_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
         211 => (0.2, 0.4, 0.8),
         _ => (0.0, 0.0, 0.0),
     };
-    // The BODY triplet (`:31206-31236`) — case 190 writes the HEAD triplet.
+    // The BODY triplet (`:31494-31524`) — case 190 writes the HEAD triplet.
     let (mut num4, mut num5, mut num6) = (0.0f32, 0.0f32, 0.0f32);
     match body {
         175 => (num4, num5, num6) = (0.0, 0.36, 0.4),
         176 => (num4, num5, num6) = (0.4, 0.16, 0.36),
         177 => (num4, num5, num6) = (0.5, 0.25, 0.05),
-        190 => (num, num2, num3) = (0.9, 0.9, 0.7), // `:31226-31230` quirk
+        190 => (num, num2, num3) = (0.9, 0.9, 0.7), // `:31514-31518` quirk
         205 => (num4, num5, num6) = (0.2, 0.4, 0.8),
         _ => {}
     }
-    // The LEGS triplet (`:31237-31262`) — case 130 writes the HEAD triplet.
+    // The LEGS triplet (`:31525-31550`) — case 130 writes the HEAD triplet.
     let (mut num7, mut num8, mut num9) = (0.0f32, 0.0f32, 0.0f32);
     match legs {
         110 => (num7, num8, num9) = (0.0, 0.36, 0.4),
         111 => (num7, num8, num9) = (0.4, 0.16, 0.36),
         112 => (num7, num8, num9) = (0.5, 0.25, 0.05),
-        130 => (num, num2, num3) = (0.9, 0.9, 0.7), // `:31257-31261` quirk
+        130 => (num, num2, num3) = (0.9, 0.9, 0.7), // `:31545-31549` quirk
         _ => {}
     }
     let mut out = Vec::new();
@@ -189,15 +198,15 @@ pub(crate) fn armor_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
     let w2 = (p.width as i32 / 2) as f32;
     let h2 = (p.height as i32 / 2) as f32;
     let dir = p.facing as f32;
-    // A light's tile: `(int)(position + spinningpoint) / 16` (`:31279` etc.),
-    // the point rotated about the origin only when `fullRotation != 0`.
+    // A light's tile: `(int)(position + spinningpoint) / 16` (`:31567-31568`
+    // etc.), the point rotated about the origin only when `fullRotation != 0`.
     let emit = |out: &mut Vec<(i32, i32, [f32; 3])>, sp: Vec2, rgb: [f32; 3]| {
         let sp = if rot != 0.0 { rotate_about(sp, rot, origin) } else { sp };
         let x = (pos.x + sp.x) as i32 / 16;
         let y = (pos.y + sp.y) as i32 / 16;
         out.push((x, y, rgb));
     };
-    // HEAD light (`:31263-31280`): +0.5 per triplet match with body / legs.
+    // HEAD light (`:31551-31570`): +0.5 per triplet match with body / legs.
     if num != 0.0 || num2 != 0.0 || num3 != 0.0 {
         let mut num10 = 1.0f32;
         if num == num4 && num2 == num5 && num3 == num6 {
@@ -209,7 +218,7 @@ pub(crate) fn armor_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
         let sp = Vec2::new(w2 + 8.0 * dir, 2.0);
         emit(&mut out, sp, [num * num10, num2 * num10, num3 * num10]);
     }
-    // BODY light (`:31281-31298`).
+    // BODY light (`:31571-31590`).
     if num4 != 0.0 || num5 != 0.0 || num6 != 0.0 {
         let mut num11 = 1.0f32;
         if num4 == num && num5 == num2 && num6 == num3 {
@@ -221,7 +230,7 @@ pub(crate) fn armor_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
         let sp = Vec2::new(w2 + 8.0, h2);
         emit(&mut out, sp, [num4 * num11, num5 * num11, num6 * num11]);
     }
-    // LEGS light (`:31299-31316`): the y anchor is FLOAT height * 0.75.
+    // LEGS light (`:31591-31610`): the y anchor is FLOAT height * 0.75.
     if num7 != 0.0 || num8 != 0.0 || num9 != 0.0 {
         let mut num12 = 1.0f32;
         if num7 == num4 && num8 == num5 && num9 == num6 {
@@ -236,12 +245,12 @@ pub(crate) fn armor_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
     out
 }
 
-/// The Chillet dash light (`DashMovement`, `Player.cs:21344-21354`): the
+/// The Chillet dash light (`DashMovement`, `Player.cs:21504-21515`): the
 /// dash-6 active tick (`dashDelay < 0`), not the direction-flip end branch.
 /// `base.Center` via the quotient-truncating overload; the Ignis pair (63/65)
 /// burns warm, the rest purple. The 8-dust loop after it is skipped (RNG).
 pub(crate) fn chillet_dash_light(p: &Player) -> Option<(i32, i32, [f32; 3])> {
-    // `:21346`: `Math.Sign(velocity.X) != direction || dashType != 6` ends the
+    // `:21506`: `Math.Sign(velocity.X) != direction || dashType != 6` ends the
     // dash (no light); the else arm lights. `Math.Sign(0.0) == 0`, so a zero vx
     // takes the stop branch; Rust's `f32::signum(0.0)` is `1.0`, hence the
     // explicit 3-way sign below instead of `p.vx.signum()`.
@@ -269,12 +278,17 @@ pub(crate) fn chillet_dash_light(p: &Player) -> Option<(i32, i32, [f32; 3])> {
     Some((x, y, rgb))
 }
 
-/// The Kazzymodus wing light (`WingFrame`, `Player.cs:29543-29549`): wings 28,
-/// `ShouldDrawWingsThatAreAlwaysAnimated` (`:30737-30748`), `!flag`
-/// (`wingsLogic != wings`, folds false in the port) and airborne. `base.Bottom`
-/// (0.3, 0.1, 0.4). The whole block sits under `!CCed` (`:26799-26820`).
+/// The Kazzymodus wing light (`WingFrame`, `Player.cs:29786-29793`): wings 28,
+/// `ShouldDrawWingsThatAreAlwaysAnimated` (`:31025-31036`), `!flag` (`:29713`,
+/// `wingsLogic == wings`) and airborne. `base.Bottom` (0.3, 0.1, 0.4). The
+/// `WingFrame` call sits in the `CCed` else arm (`:26984-27005`); `CCed` is the
+/// getter `:3364-3374`.
 pub(crate) fn kazzymodus_wing_light(p: &Player) -> Option<(i32, i32, [f32; 3])> {
-    if p.cced() || p.wings_logic != 28 || !p.has_wings {
+    // `:29786`: `wings == 28 && ShouldDrawWingsThatAreAlwaysAnimated()`, then
+    // `:29788` `!flag && velocity.Y != 0` with `flag = wingsLogic != wings`
+    // (`:29713`). `wings` is the VISIBLE wing slot (`visible_wings()`), not
+    // `wings_logic`; both must be 28 (no gate on `has_wings` in the C#).
+    if p.cced() || p.visible_wings() != 28 || p.wings_logic != 28 {
         return None;
     }
     // `ShouldDrawWingsThatAreAlwaysAnimated`: vy != 0 && grappling[0] <= -1 &&
@@ -290,7 +304,7 @@ pub(crate) fn kazzymodus_wing_light(p: &Player) -> Option<(i32, i32, [f32; 3])> 
     Some((x, y, [0.3, 0.1, 0.4]))
 }
 
-/// `Item.GetPhaseColorDirect` (`Item.cs:49111-49168`): the per-colour float
+/// `Item.GetPhaseColorDirect` (`Item.cs:41302-41359`): the per-colour float
 /// triplet (the `num *= …` products off the 1f base).
 fn phase_direct(shoot: u16) -> [f32; 3] {
     match shoot {
@@ -337,8 +351,8 @@ fn multi_lerp_color(percent: f32, colors: &[[u8; 3]]) -> [u8; 3] {
     lerp_bytes(colors[num3], colors[num3 + 1], t)
 }
 
-/// `Item.GetPhaseColor` (`Item.cs:49053-49109`): the 9-entry palette
-/// (`_phaseColors`, `:49057-49068`), the shoot→index switch, and the rainbow
+/// `Item.GetPhaseColor` (`Item.cs:41243-41300`): the 9-entry palette
+/// (`_phaseColors`, `:41245-41259`), the shoot→index switch, and the rainbow
 /// 1101/1102 `MultiLerp` at `miscCounterNormalized`. Returns bytes.
 fn phase_color(shoot: u16, misc_counter: u32) -> [u8; 3] {
     let palette: [[u8; 3]; 9] = [
@@ -362,8 +376,9 @@ fn phase_color(shoot: u16, misc_counter: u32) -> [u8; 3] {
         1071 | 1072 => palette[6],
         1075 | 1076 => palette[7],
         1101 | 1102 => {
-            // `miscCounterNormalized` = miscCounter / 300f (`:3389`); the port
-            // counter wraps without the 300 reset, so `% 300` recovers it.
+            // `miscCounterNormalized` = miscCounter / 300f (`:3376`); both
+            // counters wrap at 300 (`UpdateMiscCounter`, `:29538-29545`), so
+            // `% 300` only guards stale/test values.
             let percent = (misc_counter % 300) as f32 / 300.0;
             multi_lerp_color(percent, &palette)
         }
@@ -371,7 +386,7 @@ fn phase_color(shoot: u16, misc_counter: u32) -> [u8; 3] {
     }
 }
 
-/// The 18 phase-blade / phasesaber kinds (`Player.cs:44913`): 5670/5671,
+/// The 18 phase-blade / phasesaber kinds (`Player.cs:45379`): 5670/5671,
 /// 5535/5536, 4258/4259, 198-203, 3764-3769. All are `noUseGraphic = false`
 /// (verified per-case in `Item.cs`), so the gate reduces to this list.
 fn is_phase_blade(kind: u16) -> bool {
@@ -380,15 +395,24 @@ fn is_phase_blade(kind: u16) -> bool {
         || (3764..=3769).contains(&kind)
 }
 
-/// The swing `itemLocation` the two use-visual lights read.
-/// `melee_swing.rs::swing_item_placement` over the raw tick counters (the
-/// draw's `swing_anim * 60` convention, `render/entities.rs:1664`). The C#
+/// The C#'s integer `itemAnimation` / `itemAnimationMax` ticks out of the
+/// port's per-frame seconds timers (the `editing.rs::ticks_of` convention):
+/// `round(secs * 60)` at the 60 Hz fixed step. The timers decay by `dt` and
+/// carry float error (0.29999997 s * 60 = 17.999998 is the C#'s 18), so a
+/// truncating cast lands one tick low for most of the swing.
+fn anim_ticks(secs: f32) -> i32 {
+    (secs * 60.0).round() as i32
+}
+
+/// The swing `itemLocation` the useStyle-1 lights read.
+/// `melee_swing.rs::swing_item_placement` over the integer tick counters (the
+/// draw's `swing_anim * 60` convention, `render/entities.rs:4890`). The C#
 /// `ItemCheck_ApplyUseStyle`'s `mountOffset` is `HeightOffsetHitboxCenter`
-/// (`Player.cs:42846` → `:3253-3267`), i.e. `mount.PlayerOffsetHitbox` while
+/// (`Player.cs:43009` → `:3240-3254`), i.e. `mount.PlayerOffsetHitbox` while
 /// mounted — the port's `player_offset_hitbox()`; 0 unmounted.
 fn swing_placement(p: &Player, kind: u16, frame_w: f32, frame_h: f32) -> Option<Vec2> {
-    let anim = (p.frame_inputs.swing_anim * 60.0) as i32;
-    let max = (p.frame_inputs.swing_anim_max * 60.0).max(1.0) as i32;
+    let anim = anim_ticks(p.frame_inputs.swing_anim);
+    let max = anim_ticks(p.frame_inputs.swing_anim_max).max(1);
     let mount_offset = p.mount.player_offset_hitbox() as f32;
     let (loc, _) = crate::melee_swing::swing_item_placement(
         kind as i32,
@@ -407,10 +431,10 @@ fn swing_placement(p: &Player, kind: u16, frame_w: f32, frame_h: f32) -> Option<
 }
 
 /// The phase-blade held light (`ItemCheck_EmitUseVisuals`,
-/// `Player.cs:44913-44917`): `GetPhaseColor(shoot) * 0.5f` at
+/// `Player.cs:45379-45386`): `GetPhaseColor(shoot) * 0.5f` at
 /// `(int)((itemLocation.X + 6 + velocity.X) / 16f)`,
 /// `(int)((itemLocation.Y - 14) / 16f)`. The outer `ItemCheck` gate
-/// (`:43648-43653`) is `itemAnimation > 0 && !dontAttack` (useStyle 1 → false).
+/// (`:44063-44068`) is `itemAnimation > 0 && !dontAttack` (useStyle 1 → false).
 pub(crate) fn phase_blade_light(
     p: &Player,
     kind: u16,
@@ -435,17 +459,20 @@ pub(crate) fn phase_blade_light(
 }
 
 /// The Chillet melee-swing light (`ItemCheck_EmitUseVisuals` tail,
-/// `Player.cs:45028-45032`): mount 62-65, a melee swing, the dash colour × 0.5
+/// `Player.cs:45499-45504`): mount 62-65, a melee swing, the dash colour × 0.5
 /// (Vector3 FLOAT math) at `itemRectangle.Center`. The rect follows
-/// `ItemCheck_GetMeleeHitbox`: the useStyle-1 arc
-/// (`melee_swing::melee_hitbox`) for style 1, the un-grown scaled/flipped
-/// base rect for every other style (`:45636-45638`), and the useStyle-3
-/// spear's growth (`:45648-45665`); a style-3 swing past two thirds sets
-/// `dontAttack` (`:45640-45644`), which skips `EmitUseVisuals` and this
-/// light with it.
+/// `ItemCheck_GetMeleeHitbox` (`:45571-45662`) off the `ItemCheck_ApplyUseStyle`
+/// `itemLocation` for the item's useStyle: style 1 the swing arc
+/// (`melee_swing::swing_item_placement` + `melee_hitbox`), style 3 the thrust
+/// arm (`player.rs::thrust_item_placement` + `thrust_melee_hitbox`,
+/// `:51745-51778`); a style-3 swing past two thirds sets `dontAttack`
+/// (`:45640-45644`), which skips `EmitUseVisuals` and this light with it.
+/// `prefix` feeds the prefixed `item.scale` (`Item.cs:577`) that
+/// `GetAdjustedItemScale` (`:42970-42978`) reads.
 pub(crate) fn chillet_swing_light(
     p: &Player,
     kind: u16,
+    prefix: u16,
     frame_w: f32,
     frame_h: f32,
 ) -> Option<(i32, i32, [f32; 3])> {
@@ -457,7 +484,7 @@ pub(crate) fn chillet_swing_light(
         return None;
     }
     let def = crate::registry::get(kind)?;
-    // `sItem.melee && !noMelee && !noUseGraphic` (`:45028`) — all three are
+    // `sItem.melee && !noMelee && !noUseGraphic` (`:45499`) — all three are
     // generated `ItemDef` columns (`item::no_melee`/`item::no_use_graphic`,
     // G3-1/G3-9). C# has NO useStyle predicate: ANY held melee item lights
     // while mounted.
@@ -465,63 +492,89 @@ pub(crate) fn chillet_swing_light(
         return None;
     }
     let style = crate::item::use_style(kind);
-    let anim = (p.frame_inputs.swing_anim * 60.0) as i32;
-    let max = (p.frame_inputs.swing_anim_max * 60.0).max(1.0) as i32;
+    let anim = anim_ticks(p.frame_inputs.swing_anim);
+    let max = anim_ticks(p.frame_inputs.swing_anim_max).max(1);
     // `:45640-45644` — the useStyle-3 spear stops attacking past two thirds
     // (`dontAttack = true`), which skips `EmitUseVisuals` and this light.
     if style == 3 && (anim as f64) > (max as f64) * 0.666 {
         return None;
     }
-    let loc = swing_placement(p, kind, frame_w, frame_h)?;
-    let scale = crate::player::adjusted_item_scale(def.scale);
-    let rect = if style == 1 {
-        crate::melee_swing::melee_hitbox(
-            kind as i32,
-            anim,
-            max,
-            p.facing,
-            1.0,
-            [loc.x, loc.y],
-            frame_w as i32,
-            frame_h as i32,
-            scale,
-        )
-    } else {
-        // `:45636-45638` — every non-1 style returns after the scale/flip
-        // block with the UN-grown base rect; the useStyle-3 spear then grows
-        // it (`:45648-45665`).
-        let (num, num2) = match kind {
-            5094 | 5095 => (frame_w as i32 - 10, frame_h as i32 - 10),
-            5096 => (frame_w as i32 - 12, frame_h as i32 - 12),
-            5097 => (frame_w as i32 - 8, frame_h as i32 - 8),
-            _ => (frame_w as i32, frame_h as i32),
-        };
-        let mut r = crate::melee_swing::MeleeRect {
-            x: loc.x as i32,
-            y: loc.y as i32,
-            width: (num as f32 * scale) as i32,
-            height: (num2 as f32 * scale) as i32,
-        };
-        if p.facing == -1 {
-            r.x -= r.width;
+    // `Item.Prefix` scales `item.scale` (`Item.cs:577`); the C# reads that
+    // prefixed value through `GetAdjustedItemScale` (`:42970-42978`).
+    let item_scale = crate::prefix::prefixed_stats_of(def, prefix).scale;
+    let scale = crate::player::adjusted_item_scale(item_scale);
+    let mount_offset = p.mount.player_offset_hitbox() as f32;
+    let rect = match style {
+        1 => {
+            let loc = swing_placement(p, kind, frame_w, frame_h)?;
+            crate::melee_swing::melee_hitbox(
+                kind as i32,
+                anim,
+                max,
+                p.facing,
+                1.0,
+                [loc.x, loc.y],
+                frame_w as i32,
+                frame_h as i32,
+                scale,
+            )
         }
-        r.y -= r.height; // `gravDir == 1f`
-        if style == 3 {
+        3 => {
+            // `:51747-51771` — the thrust arm's `itemLocation`; `remaining`
+            // is `(float)itemAnimation / (float)itemAnimationMax` (`:51757`).
+            let remaining = anim as f32 / max as f32;
+            let (loc, _) = crate::player::thrust_item_placement(
+                p.x,
+                p.y,
+                WIDTH,
+                p.facing as f32,
+                remaining,
+                frame_w,
+                scale,
+                mount_offset,
+                kind as i32,
+            );
+            let (x, y, w, h) = crate::player::thrust_melee_hitbox(
+                loc,
+                frame_w,
+                frame_h,
+                scale,
+                p.facing,
+                remaining,
+                kind as i32,
+            )?;
+            crate::melee_swing::MeleeRect {
+                x,
+                y,
+                width: w,
+                height: h,
+            }
+        }
+        _ => {
+            // No other gate-passing melee kind exists in 1.4.6.2: the
+            // registry audit leaves only style 0 (Shield of Cthulhu 3097),
+            // which never starts a use (`:43143`: `item.useStyle != 0`), so
+            // this arm is unreachable. Keep the scaled/flipped base rect
+            // (`:45600-45610`) as the defensive fallback.
+            let loc = swing_placement(p, kind, frame_w, frame_h)?;
+            let (num, num2) = match kind {
+                5094 | 5095 => (frame_w as i32 - 10, frame_h as i32 - 10),
+                5096 => (frame_w as i32 - 12, frame_h as i32 - 12),
+                5097 => (frame_w as i32 - 8, frame_h as i32 - 8),
+                _ => (frame_w as i32, frame_h as i32),
+            };
+            let mut r = crate::melee_swing::MeleeRect {
+                x: loc.x as i32,
+                y: loc.y as i32,
+                width: (num as f32 * scale) as i32,
+                height: (num2 as f32 * scale) as i32,
+            };
             if p.facing == -1 {
-                r.x -= (r.width as f64 * 1.4 - r.width as f64) as i32;
+                r.x -= r.width;
             }
-            r.width = (r.width as f64 * 1.4) as i32;
-            r.y += (r.height as f64 * 0.6) as i32;
-            r.height = (r.height as f64 * 0.6) as i32;
-            if kind == 946 || kind == 4707 {
-                r.height += 14;
-                r.width -= 10;
-                if p.facing == -1 {
-                    r.x += 10;
-                }
-            }
+            r.y -= r.height; // `gravDir == 1f`
+            r
         }
-        r
     };
     // `Rectangle.Center` = (X + Width/2, Y + Height/2), int halves.
     let center = Vec2::new(
@@ -540,17 +593,16 @@ pub(crate) fn chillet_swing_light(
 }
 
 /// The Snapping Stone trio's ready lights (`Player.Update`,
-/// `Player.cs:24571-24585`): while `accSnappingStoneLightUp`
-/// (`accSnappingStoneCooldown == 0`, the getter `:3391-3396`), each worn
+/// `Player.cs:24749-24763`): while `accSnappingStoneLightUp`
+/// (`accSnappingStoneCooldown == 0`, the getter `:3378-3386`), each worn
 /// member adds its centre light — Snapping Stone (0.1, 0.25, 0.4),
 /// Pyroclast (0.4, 0.25, 0.1), Armlet of Ruin (0.2, 0.25, 0.6). All three
 /// are independent `if`s (a player wearing two members lights both), at
 /// `base.Center` via the `AddLight(Vector2, …)` quotient-truncating tile
-/// form (`Lighting.cs:140-143`). W4-e7 lane 23: the flags/cooldown landed
-/// (`player.rs`); the strike machine that arms the 360-tick cooldown is the
-/// unported projectile family (research/102), so the cooldown stays 0 in
-/// play and the lights fire whenever a member is worn — the C# behaviour
-/// for a never-struck accessory. No arm draws `Main.rand`.
+/// form (`Lighting.cs:144-147`). W4-e7 lane 23: the flags/cooldown landed
+/// (`player.rs`); the strike machine that arms the 360-tick cooldown landed
+/// in `snapping_stone.rs` (`Projectile.cs:14311-14312`), so the lights dim
+/// for the lockout. No arm draws `Main.rand`.
 pub(crate) fn snapping_stone_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
     if !p.acc_snapping_stone_light_up() {
         return Vec::new();
@@ -571,13 +623,18 @@ pub(crate) fn snapping_stone_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
 }
 
 /// The whole gap batch, in the C#'s intra-`Update` family order (Rudolph trail
-/// `:24491` → the Snapping Stone trio `:24571` → armor `:25684` → wing
-/// `:26820` → the dash + two use-visual lights inside `ItemCheckWrapped`
-/// `:28285`). The `EntityLights` max-merge is commutative and no arm draws
+/// `:24670` → the Snapping Stone trio `:24749` → armor `:25865` → wing
+/// `:27005` → the dash + two use-visual lights inside `ItemCheckWrapped`
+/// `:28498`). The `EntityLights` max-merge is commutative and no arm draws
 /// RNG, so the order only documents the C# layout.
-pub(crate) fn player_lights_b(
+///
+/// `held_prefix` is the held slot's rolled prefix for the Chillet swing
+/// light's `item.scale` (`Item.cs:577`); [`player_lights_b`] is the
+/// prefix-0 entry point the draw feed calls today.
+pub(crate) fn player_lights_b_prefixed(
     p: &Player,
     held_kind: u16,
+    held_prefix: u16,
     frame_w: f32,
     frame_h: f32,
 ) -> Vec<(i32, i32, [f32; 3])> {
@@ -593,10 +650,22 @@ pub(crate) fn player_lights_b(
     if let Some(l) = phase_blade_light(p, held_kind, frame_w, frame_h) {
         out.push(l);
     }
-    if let Some(l) = chillet_swing_light(p, held_kind, frame_w, frame_h) {
+    if let Some(l) = chillet_swing_light(p, held_kind, held_prefix, frame_w, frame_h) {
         out.push(l);
     }
     out
+}
+
+/// [`player_lights_b_prefixed`] with the held prefix folded to 0 (the draw
+/// feed's signature: `app/frame/draw.rs` has the prefix on the inventory slot
+/// but does not pass it yet).
+pub(crate) fn player_lights_b(
+    p: &Player,
+    held_kind: u16,
+    frame_w: f32,
+    frame_h: f32,
+) -> Vec<(i32, i32, [f32; 3])> {
+    player_lights_b_prefixed(p, held_kind, 0, frame_w, frame_h)
 }
 
 #[cfg(test)]
@@ -610,8 +679,9 @@ mod tests {
 
     /// Equip an armor-slot item the way the tick does: the raw `equipped`
     /// snapshot AND the live `armor_items` slot `GetEffectiveArmor` reads
-    /// (`player.rs:1430`). The armor lights resolve through the helper
-    /// (`Player.cs:25802-25804`), so `equipped` alone no longer lights.
+    /// (`world_sim/player.rs:1958-1964`). The armor lights resolve through
+    /// the helper (`Player.cs:25802-25804`), so `equipped` alone no longer
+    /// lights.
     fn equip_armor(p: &mut Player, slot: usize, kind: u16) {
         p.equipped[slot] = kind;
         p.armor_items[slot] = crate::item::ItemSlot {
@@ -624,7 +694,7 @@ mod tests {
 
     #[test]
     fn rudolph_trail_steps_three_tiles_by_direction() {
-        // `:24493-24497`: at (160, 176), mounted height 62: num = (160+10)/16
+        // `:24672-24676`: at (160, 176), mounted height 62: num = (160+10)/16
         // = 10, j = (176+31-14)/16 = 193/16 = 12. Facing right → 10, 11, 12.
         let mut p = player();
         p.x = 160.0;
@@ -696,7 +766,7 @@ mod tests {
 
     #[test]
     fn armor_body_190_overwrites_the_head_triplet() {
-        // `:31226-31230`: body 190 writes num/num2/num3 = (.9, .9, .7), NOT the
+        // `:31514-31518`: body 190 writes num/num2/num3 = (.9, .9, .7), NOT the
         // body triplet. With no head/legs, only the HEAD light fires at ×1.
         let mut p = player();
         p.x = 160.0;
@@ -712,7 +782,7 @@ mod tests {
 
     #[test]
     fn armor_legs_130_overwrites_the_head_triplet() {
-        // `:31257-31261`: legs 130 writes the HEAD triplet too.
+        // `:31545-31549`: legs 130 writes the HEAD triplet too.
         let mut p = player();
         p.x = 160.0;
         p.y = 176.0;
@@ -815,6 +885,10 @@ mod tests {
         let mut p = player();
         p.x = 160.0;
         p.y = 176.0;
+        // `:29786`: `wings == 28` is the VISIBLE wing slot (`visible_wings()`),
+        // and `:29788` `!flag` means `wingsLogic == wings`. Equip the wing
+        // item 3228 (`wing_slot` 28) and set the gameplay wing alongside.
+        p.equipped[3] = 3228;
         p.wings_logic = 28;
         p.has_wings = true;
         p.vy = 2.0;
@@ -828,6 +902,27 @@ mod tests {
         p.grappling_active = false;
         p.frozen = true;
         assert!(kazzymodus_wing_light(&p).is_none(), "CCed");
+    }
+
+    #[test]
+    fn kazzymodus_wing_light_gates_on_visible_and_gameplay_wings() {
+        // `:29713` `flag = wingsLogic != wings`; `:29786` `wings == 28`.
+        let mut p = player();
+        p.x = 160.0;
+        p.y = 176.0;
+        p.equipped[3] = 3228; // visible wings 28
+        p.vy = 2.0;
+        p.wings_logic = 27; // gameplay wing differs → `flag` true → no light
+        assert!(kazzymodus_wing_light(&p).is_none(), "wingsLogic != wings");
+        p.wings_logic = 28;
+        assert!(kazzymodus_wing_light(&p).is_some(), "both 28");
+        // A cosmetic-only wing (visible 28, no gameplay wing) emits nothing.
+        p.wings_logic = 0;
+        assert!(kazzymodus_wing_light(&p).is_none(), "vanity-only wing");
+        // No visible wing at all (wingsLogic 28, slot empty) emits nothing.
+        p.wings_logic = 28;
+        p.equipped[3] = 0;
+        assert!(kazzymodus_wing_light(&p).is_none(), "no visible wings");
     }
 
     #[test]
@@ -858,7 +953,8 @@ mod tests {
             color_bytes(phase_direct(1059)),
         ];
         assert_eq!(phase_color(1101, 150), multi_lerp_color(0.5, &palette));
-        // The 300-wrap fold: counter 300 ≡ counter 0.
+        // The defensive 300 fold: both counters reset at 300
+        // (`UpdateMiscCounter`, `:29538-29545`), so a stale 300 equals 0.
         assert_eq!(phase_color(1101, 300), phase_color(1101, 0));
     }
 
@@ -889,12 +985,12 @@ mod tests {
         p.frame_inputs.swing_anim = 10.0 / 60.0;
         p.frame_inputs.swing_anim_max = 20.0 / 60.0;
         assert!(p.set_mount(62, false));
-        // A melee useStyle-1 kind (the Copper Broadsword 4 is melee swing).
-        let l = chillet_swing_light(&p, 4, 32.0, 32.0).expect("the swing lights");
+        // A melee useStyle-1 kind (the Iron Broadsword 4 is melee swing).
+        let l = chillet_swing_light(&p, 4, 0, 32.0, 32.0).expect("the swing lights");
         // Vector3 × 0.5 float: (0.5, 0.1, 0.6) → (0.25, 0.05, 0.3).
         assert_eq!(l.2, [0.25, 0.05, 0.3]);
         assert!(p.set_mount(63, false));
-        let l = chillet_swing_light(&p, 4, 32.0, 32.0).expect("the Ignis swing");
+        let l = chillet_swing_light(&p, 4, 0, 32.0, 32.0).expect("the Ignis swing");
         assert_eq!(l.2, [0.3, 0.15, 0.05]);
     }
 
@@ -907,10 +1003,92 @@ mod tests {
         p.frame_inputs.swing_anim = 10.0 / 60.0;
         p.frame_inputs.swing_anim_max = 20.0 / 60.0;
         // Unmounted → no light.
-        assert!(chillet_swing_light(&p, 4, 32.0, 32.0).is_none());
+        assert!(chillet_swing_light(&p, 4, 0, 32.0, 32.0).is_none());
         assert!(p.set_mount(62, false));
         // A non-melee kind (the torch 8) → no light.
-        assert!(chillet_swing_light(&p, 8, 20.0, 20.0).is_none());
+        assert!(chillet_swing_light(&p, 8, 0, 20.0, 20.0).is_none());
+    }
+
+    #[test]
+    fn chillet_swing_light_uses_the_thrust_placement_for_style_3() {
+        // Umbrella 946 is the only non-1 gate-passing melee kind (useStyle 3,
+        // `Item.cs:10473-10484`). C# `ItemCheck_ApplyUseStyle`'s thrust arm
+        // (`Player.cs:51745-51778`) feeds `ItemCheck_GetMeleeHitbox`
+        // (`:45571-45662`): the wrapped `itemLocation` + the stab growth.
+        let mut p = player();
+        p.x = 160.0;
+        p.y = 176.0;
+        p.facing = 1;
+        p.frame_inputs.swing_active = true;
+        p.frame_inputs.swing_anim = 11.0 / 60.0;
+        p.frame_inputs.swing_anim_max = 22.0 / 60.0;
+        assert!(p.set_mount(62, false));
+        // set_mount resized the hitbox to 46 tall and shifted y; re-pin.
+        p.x = 160.0;
+        p.y = 176.0;
+        // Mount 62 frame 0: player_offset_hitbox = -10 + 4 = -6.
+        assert_eq!(p.mount.player_offset_hitbox(), -6);
+        // By hand: loc = (160 + 10 + (22 - 4), 176 + 24 - 6) = (188, 194);
+        // remaining 11/22 = 0.5 → num = 0.5*44*1.2 - 10 = 16.4 → loc.x
+        // 171.6; umbrella nudge -6 → 165.6. Hitbox: x 165, y 194-44=150,
+        // w 44*1.4=61, h 44*0.6=26; y += 26 → 176; umbrella h 40, w 51.
+        // Center = (165+25, 176+20) = (190, 196) → tile (11, 12).
+        let l = chillet_swing_light(&p, 946, 0, 44.0, 44.0).expect("the umbrella lights");
+        assert_eq!(l, (11, 12, [0.25, 0.05, 0.3]));
+        // Style-1 placement would have put the centre at (196, 156) → (12, 9).
+        assert_ne!(l.0, 12);
+        // Past two thirds `dontAttack` skips EmitUseVisuals (`:45640-45644`).
+        p.frame_inputs.swing_anim = 15.0 / 60.0;
+        assert!(chillet_swing_light(&p, 946, 0, 44.0, 44.0).is_none(), "wind-up");
+    }
+
+    #[test]
+    fn chillet_swing_light_reads_the_prefixed_item_scale() {
+        // `Item.Prefix` scales `item.scale` (`Item.cs:577`); `GetAdjustedItemScale`
+        // (`Player.cs:42970-42978`) reads the prefixed value.
+        let mut p = player();
+        p.x = 171.0;
+        p.y = 176.0;
+        p.facing = 1;
+        p.frame_inputs.swing_active = true;
+        p.frame_inputs.swing_anim = 10.0 / 60.0;
+        p.frame_inputs.swing_anim_max = 20.0 / 60.0;
+        assert!(p.set_mount(62, false));
+        p.x = 171.0;
+        p.y = 176.0;
+        // Middle third, Iron Broadsword 44x44: loc = (171+10+4, 176+8-6) =
+        // (185, 178). Scale 1.0 → 44x44 rect, center (185+22, 178-44+22) =
+        // (207, 156) → tile (12, 9). Massive (prefix 2, ×1.18) → 51x51,
+        // center (185+25, 178-51+25) = (210, 152) → tile (13, 9).
+        assert_eq!(chillet_swing_light(&p, 4, 0, 44.0, 44.0).map(|l| (l.0, l.1)), Some((12, 9)));
+        assert_eq!(
+            chillet_swing_light(&p, 4, 2, 44.0, 44.0).map(|l| (l.0, l.1)),
+            Some((13, 9))
+        );
+        // The prefixed batch entry threads the prefix through.
+        let batch = player_lights_b_prefixed(&p, 4, 2, 44.0, 44.0);
+        assert!(batch.contains(&(13, 9, [0.25, 0.05, 0.3])));
+    }
+
+    #[test]
+    fn swing_ticks_round_the_seconds_timer() {
+        // C# compares integer `itemAnimation` in double (`Player.cs:45613`,
+        // `:45623`, `:45640`); the port's seconds timer decays by dt and
+        // drifts just below the tick (`0.29999997 s * 60 = 17.999998`).
+        let below = 6.9999f32 / 60.0;
+        assert_eq!((below * 60.0) as i32, 6, "truncating cast is one tick low");
+        assert_eq!(anim_ticks(below), 7);
+        // The swing placement crosses the 0.666 boundary on that tick:
+        // max 20 → middle third at anim 7 (Y 176 + 10), END third at 6
+        // (Y 176 + 24). Frame 24x28, unmounted.
+        let mut p = player();
+        p.x = 160.0;
+        p.y = 176.0;
+        p.facing = 1;
+        p.frame_inputs.swing_anim_max = 20.0 / 60.0;
+        p.frame_inputs.swing_anim = below;
+        let loc = swing_placement(&p, 4, 24.0, 28.0).expect("placement");
+        assert_eq!((loc.x, loc.y), (172.0, 186.0));
     }
 
     #[test]
@@ -920,7 +1098,7 @@ mod tests {
     }
 
     // W4-e7 DOC-SWEEP lane 23 — the Snapping Stone trio's ready lights
-    // (`Player.cs:24571-24585`). WRITTEN NOT RUN (code-only).
+    // (`Player.cs:24749-24763`). WRITTEN NOT RUN (code-only).
 
     #[test]
     fn snapping_stone_lights_each_member_at_the_centre() {
@@ -942,7 +1120,7 @@ mod tests {
 
     #[test]
     fn snapping_stone_lights_stack_independent_members() {
-        // `:24573-24584` — three independent `if`s: wearing two members
+        // `:24751-24762` — three independent `if`s: wearing two members
         // lights both, in the C#'s SnappingStone → Pyroclast → Armlet order.
         let mut p = player();
         p.x = 160.0;
@@ -957,7 +1135,7 @@ mod tests {
 
     #[test]
     fn snapping_stone_lights_gate_on_the_cooldown() {
-        // `accSnappingStoneLightUp` = `cooldown == 0` (`:3391-3396`): a
+        // `accSnappingStoneLightUp` = `cooldown == 0` (`:3378-3386`): a
         // non-zero cooldown (the strike lockout) suppresses every light.
         let mut p = player();
         p.x = 160.0;
