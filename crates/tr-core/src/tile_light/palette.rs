@@ -275,20 +275,27 @@ pub fn paint_color(color: u8) -> [f32; 3] {
 
 /// `LiquidRenderer.GetShimmerWave` (`LiquidRenderer.cs:762-765`): the C#
 /// computes `(x + y/6)/10` in f32, subtracts `timeForVisualEffects / 360.0`
-/// in DOUBLE, multiplies by `6.2831854820251465` and takes the double sin
-/// before narrowing to f32 (W4-d66 — the old all-f32 `mul_add(TAU)` drifted
-/// at large tick counts).
-fn shimmer_wave(x: f32, y: f32, time: f32) -> f32 {
+/// in DOUBLE (`Main.timeForVisualEffects` is a `double`, `Main.cs:1280`),
+/// multiplies by `6.2831854820251465` and takes the double sin before
+/// narrowing to f32 (W4-d66 — the old all-f32 `mul_add(TAU)` drifted at
+/// large tick counts). c3159: `time` is f64 so the phase keeps the full
+/// tick count (previously the f32 argument rounded it before `/ 360.0`).
+fn shimmer_wave(x: f32, y: f32, time: f64) -> f32 {
     let pos = (x + y / 6.0) / 10.0;
-    ((pos as f64 - time as f64 / 360.0) * 6.2831854820251465).sin() as f32
+    ((pos as f64 - time / 360.0) * 6.2831854820251465).sin() as f32
 }
 
 /// `LiquidRenderer.GetShimmerBaseColor(x, y)`: a lerp between two purples driven by
 /// the shimmer wave, sampled at tile coordinates. The lerp amount is f32
 /// (`0.1f + wave * 0.4f`, `LiquidRenderer.cs:807`), the endpoints are f32
 /// divisions — `14f/15f` included (W4-d66: 0.93333334, not double 14/15).
-pub fn shimmer_base_color(x: i32, y: i32, time: f32) -> [f32; 3] {
-    let w = shimmer_wave(x as f32, y as f32, time);
+///
+/// `time` is `Main.timeForVisualEffects` in double (`Main.cs:1280`); the
+/// `impl Into<f64>` keeps the public API source-compatible with the older
+/// f32 call sites (a f32 widens losslessly to f64) while f64 callers (the
+/// tile scanner) no longer narrow the tick count before `/ 360.0` (c3159).
+pub fn shimmer_base_color(x: i32, y: i32, time: impl Into<f64>) -> [f32; 3] {
+    let w = shimmer_wave(x as f32, y as f32, time.into());
     let amount = 0.1 + w * 0.4;
     let a = [165.0f32 / 255.0, 130.0 / 255.0, 14.0 / 15.0];
     let b = [205.0f32 / 255.0, 205.0 / 255.0, 1.0];
@@ -401,22 +408,37 @@ mod tests {
     fn shimmer_wave_sins_in_double_like_the_original() {
         // Tolerance 1e-6: still discriminates the old all-f32 drift (2.6e-6)
         // while tolerating libm last-ULP differences in the double sin.
-        let w = shimmer_wave(10.0, 20.0, 200000.0);
+        let w = shimmer_wave(10.0, 20.0, 200000.0f64);
         assert!(
             (w - (-0.9848246574401855f64 as f32)).abs() < 1e-6,
             "wave {w}"
         );
         // Base colour at the same inputs: the f32 lerp of the C# endpoints
         // (`14f/15f` is the f32 0.93333334, not the double 14/15).
-        let c = shimmer_base_color(10, 20, 200000.0);
+        let c = shimmer_base_color(10, 20, 200000.0f64);
         let want = [0.6009522080421448f32, 0.42335399985313416, 0.9137380123138428];
         for i in 0..3 {
             assert!((c[i] - want[i]).abs() < 1e-6, "channel {i}: {c:?}");
         }
-        let c0 = shimmer_base_color(10, 20, 0.0);
+        let c0 = shimmer_base_color(10, 20, 0.0f64);
         let want0 = [0.7170839905738831f32, 0.641101062297821, 0.9630939960479736];
         for i in 0..3 {
             assert!((c0[i] - want0[i]).abs() < 1e-6, "channel {i}: {c0:?}");
         }
+        // c3159 witness: `Main.timeForVisualEffects` is double (`Main.cs:1280`)
+        // and `GetShimmerWave` subtracts `Main.timeForVisualEffects / 360.0` in
+        // double (`LiquidRenderer.cs:764`); a tick count that is not an f32 must
+        // not be pre-rounded through f32.
+        let t = 200000.123456789f64;
+        let pos = ((10.0f32 + 20.0f32 / 6.0) / 10.0) as f64;
+        let want_f64 = ((pos - t / 360.0) * 6.2831854820251465).sin() as f32;
+        let w_f64 = shimmer_wave(10.0, 20.0, t);
+        assert_eq!(w_f64.to_bits(), want_f64.to_bits(), "wave keeps f64 time");
+        let narrowed = ((pos - (t as f32 as f64) / 360.0) * 6.2831854820251465).sin() as f32;
+        assert!(
+            (want_f64 - narrowed).abs() > 1e-6,
+            "witness must discriminate the old f32 narrowing: {want_f64} vs {narrowed}"
+        );
+        assert_ne!(w_f64.to_bits(), narrowed.to_bits());
     }
 }

@@ -8,7 +8,7 @@
 //!   (`WorldGen.cs:86302-86336`), the projectile pressure pad 442's direction
 //!   gate (`TileObjectData.cs:4643`, `badReturn = -1`).
 //! * [`pylon_check_if_can_place`] — `TETeleportationPylon.PlacementPreviewHook_CheckIfCanPlace`
-//!   (`TETeleportationPylon.cs:153-161`), the "one pylon per type" refusal
+//!   (`TETeleportationPylon.cs:154-162`), the "one pylon per type" refusal
 //!   (`TileObjectData.cs:3420`, `badReturn = 1`).
 //!
 //! Every other generated hook (chests, tile entities, plants) reads runtime
@@ -175,7 +175,7 @@ pub(crate) fn can_place_projectile_pressure_pad(
 }
 
 /// `TETeleportationPylon.PlacementPreviewHook_CheckIfCanPlace`
-/// (`TETeleportationPylon.cs:153-161`): `1` when a pylon of the requested
+/// (`TETeleportationPylon.cs:154-162`): `1` when a pylon of the requested
 /// style already exists, else `0`. `Main.PylonSystem.HasPylonOfType`
 /// (`TeleportPylonsSystem.cs:41-44`) asks the pylon type->position book that
 /// `UpdatePylonsListAndBroadcastChanges` (`:60-75`) builds from the
@@ -185,12 +185,14 @@ pub(crate) fn can_place_projectile_pressure_pad(
 /// pass — ~20M cells per 3x4-def anchor).
 ///
 /// The requested `style` is `GetPylonTypeFromPylonTileStyle(style)` — the
-/// unchecked `(TeleportPylonType)style` cast (`:170-173`) — and the network
-/// entry's type is `GetPylonStyleFromTile`'s `frameX / 54` (`:110-113`) fed
-/// through the same cast, so `HasPylonOfType` is an exact style (= enum
-/// value) match: an out-of-range style still matches a placed tile of the
-/// same style (the narrowing `(byte)` cast only enters `SpawnInWorldDust`,
-/// `:343`).
+/// unchecked `(TeleportPylonType)style` cast (`:177-180`) — and the network
+/// entry's type is `TryGetPylonTypeFromTileCoords`' `GetPylonStyleFromTile`
+/// `frameX / 54` (`:111-114`) fed through the same cast, so `HasPylonOfType`
+/// is an exact enum-value match. `TeleportPylonType : byte`
+/// (`TeleportPylonType.cs:3`) makes the cast truncate to the low byte
+/// (c3166): `(TeleportPylonType)267 == 11` and
+/// `(TeleportPylonType)256 == SurfacePurity (0)`. The previous port compared
+/// the raw `i32` style, so 267 did not match an 11-style pylon.
 pub(crate) fn pylon_check_if_can_place(
     world: &World,
     _x: i32,
@@ -201,12 +203,14 @@ pub(crate) fn pylon_check_if_can_place(
     _alternate: i32,
 ) -> i32 {
     // `GetPylonTypeFromPylonTileStyle(style)` is `(TeleportPylonType)style`
-    // (`:170-173`); no `is_none -> 0` gate, because the C# compare is on the
-    // raw cast value (a 597 tile of style 11 still matches a request for 11).
+    // (`:177-180`); no `is_none -> 0` gate, because the C# compare is on the
+    // unchecked cast value, and `TeleportPylonType : byte` truncates both the
+    // request and the tile's `frameX / 54` to the low byte (a 597 tile of
+    // style 11 matches 11, 267 or -245; 256 matches style 0).
     let already = crate::pylons::scan_pylons(world).iter().any(|p| {
         world
             .tile(p.x as i32, p.y as i32)
-            .is_some_and(|t| (t.frame_x as i32) / 54 == style)
+            .is_some_and(|t| (((t.frame_x as i32) / 54) as u8) == style as u8)
     });
     if already {
         1
@@ -285,6 +289,68 @@ mod tests {
             pylon_check_if_can_place(&world, 5, 5, 597, 0, 1, 0),
             0,
             "a real style does not match the 11-style tile"
+        );
+    }
+
+    /// c3166: `TeleportPylonType : byte` (`TeleportPylonType.cs:3`) makes
+    /// `GetPylonTypeFromPylonTileStyle`'s unchecked `(TeleportPylonType)style`
+    /// cast (`TETeleportationPylon.cs:177-180`) truncate to the low byte:
+    /// `(TeleportPylonType)267 == (TeleportPylonType)11` and
+    /// `(TeleportPylonType)256 == SurfacePurity (0)`. Both the requested style
+    /// and the tile's `frameX / 54` go through that cast.
+    #[test]
+    fn c3166_pylon_style_cast_truncates_to_the_enum_byte() {
+        let mut world = World::new("t".into(), 16, 16);
+        let i = world.index(5, 5);
+        world.tiles[i] = Tile {
+            kind: 597,
+            frame_x: 11 * 54,
+            ..Default::default()
+        };
+        world.tiles[i].flags |= FLAG_ACTIVE;
+        world
+            .tile_entities
+            .place_unchecked(crate::tile_entities::TeKind::TeleportationPylon, 5, 5);
+        // 267 & 0xFF == 11, so it matches the 11-style pylon.
+        assert_eq!(
+            pylon_check_if_can_place(&world, 5, 5, 597, 267, 1, 0),
+            1,
+            "(TeleportPylonType)267 == (TeleportPylonType)11"
+        );
+        // 256 & 0xFF == 0 (SurfacePurity), not 11.
+        assert_eq!(
+            pylon_check_if_can_place(&world, 5, 5, 597, 256, 1, 0),
+            0,
+            "(TeleportPylonType)256 == SurfacePurity, not 11"
+        );
+        // The unchecked byte cast also wraps negatives: -245 & 0xFF == 11.
+        assert_eq!(
+            pylon_check_if_can_place(&world, 5, 5, 597, -245, 1, 0),
+            1,
+            "(TeleportPylonType)(-245) == (TeleportPylonType)11"
+        );
+
+        // A style-0 (SurfacePurity) pylon matches a 256 request.
+        let mut world0 = World::new("t".into(), 16, 16);
+        let i = world0.index(5, 5);
+        world0.tiles[i] = Tile {
+            kind: 597,
+            frame_x: 0,
+            ..Default::default()
+        };
+        world0.tiles[i].flags |= FLAG_ACTIVE;
+        world0
+            .tile_entities
+            .place_unchecked(crate::tile_entities::TeKind::TeleportationPylon, 5, 5);
+        assert_eq!(
+            pylon_check_if_can_place(&world0, 5, 5, 597, 256, 1, 0),
+            1,
+            "(TeleportPylonType)256 == SurfacePurity (0)"
+        );
+        assert_eq!(
+            pylon_check_if_can_place(&world0, 5, 5, 597, 0, 1, 0),
+            1,
+            "style 0 matches its own pylon"
         );
     }
 }
