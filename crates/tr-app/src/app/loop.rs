@@ -4372,8 +4372,8 @@ mod tests {
         // Under the cap the plain length delta still counts.
         let mut small = ChatMonitor::default();
         let empty: Vec<crate::chat::ChatLine> = Vec::new();
-        small.new_text("one".into(), crate::chat::COLOR_DEATH);
-        small.new_text("two".into(), crate::chat::COLOR_DEATH);
+        small.new_text("one", crate::chat::COLOR_DEATH);
+        small.new_text("two", crate::chat::COLOR_DEATH);
         assert_eq!(chat_lines_inserted(&empty, &small.messages), 2);
         // Crossing the cap inside one submit (498 -> 500 after 3 pushes):
         // the two oldest rows are trimmed, so the raw len delta (2) is short
@@ -4383,9 +4383,9 @@ mod tests {
             near.new_text(format!("near {i}"), crate::chat::COLOR_DEATH);
         }
         let before = near.messages.clone();
-        near.new_text("a".into(), crate::chat::COLOR_DEATH);
-        near.new_text("b".into(), crate::chat::COLOR_DEATH);
-        near.new_text("c".into(), crate::chat::COLOR_DEATH);
+        near.new_text("a", crate::chat::COLOR_DEATH);
+        near.new_text("b", crate::chat::COLOR_DEATH);
+        near.new_text("c", crate::chat::COLOR_DEATH);
         assert_eq!(near.messages.len(), 500);
         assert_eq!(chat_lines_inserted(&before, &near.messages), 3);
         assert_eq!(near.messages[0].text, "c");
