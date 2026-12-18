@@ -19770,11 +19770,26 @@ impl Projectile {
             );
         } else if kind == MANA_CLOAK_STAR {
             // `:24015-24029` - the 723's gore gate then the three-ring
-            // type-267 pair (F8-1).
-            if crate::projectile_dust::on_screen_wide(self, dust_ctx)
-                && rng.next_range(0, 6) == 0
-            {
-                // Gore.NewGore(..., 17) - no pick draw.
+            // type-267 pair (F8-1). `:24209-24212`: the on-screen `Next(6)`
+            // gate (literal type 17, no pick draw) precedes the orbit and
+            // `Gore.NewGore` spends its two internal kicks (`Gore.cs:1401-1402`).
+            let on_screen = crate::projectile_dust::on_screen_wide(self, dust_ctx);
+            match gore.as_deref_mut() {
+                Some(g) => {
+                    let ctx = crate::projectile_gore_a::TrailCtx {
+                        on_screen,
+                        anniversary: false,
+                    };
+                    crate::projectile_gore_a::ai723_trail(&*self, &ctx, g, rng, world);
+                }
+                None => {
+                    if on_screen && rng.next_range(0, 6) == 0 {
+                        // Gore.NewGore(position, velocity * 0.2f, 17): the
+                        // literal type draws nothing, the Y/X kicks follow.
+                        let _ = rng.next_range(10, 31);
+                        let _ = rng.next_range(-20, 21);
+                    }
+                }
             }
             let (cx, cy) = self.center();
             crate::proj_trail_dust::trail_723(
@@ -19790,11 +19805,25 @@ impl Projectile {
             );
         } else if kind == SNAKE_BAND_STAR {
             // `:23992-24011` - the 1133's gore gate then the two dust gates
-            // (F8-1).
-            if crate::projectile_dust::on_screen_wide(self, dust_ctx)
-                && rng.next_range(0, 24) == 0
-            {
-                let _ = rng.next_range(0, 2);
+            // (F8-1). `:24185-24188`: the on-screen `Next(24)` gate then
+            // `SelectRandom(16,17)` and the two `Gore.NewGore` kicks
+            // (`Gore.cs:1401-1402`) before the dust emitter.
+            let on_screen = crate::projectile_dust::on_screen_wide(self, dust_ctx);
+            match gore.as_deref_mut() {
+                Some(g) => {
+                    let ctx = crate::projectile_gore_a::TrailCtx {
+                        on_screen,
+                        anniversary: false,
+                    };
+                    crate::projectile_gore_a::shadowflare_trail(&*self, &ctx, g, rng, world);
+                }
+                None => {
+                    if on_screen && rng.next_range(0, 24) == 0 {
+                        let _ = rng.next_range(0, 2); // SelectRandom(16, 17)
+                        let _ = rng.next_range(10, 31); // Gore.NewGore Y kick
+                        let _ = rng.next_range(-20, 21); // Gore.NewGore X kick
+                    }
+                }
             }
             crate::proj_trail_dust::trail_1133(
                 self.pos,
@@ -21985,20 +22014,21 @@ impl Projectile {
     /// witnesses below drive it directly (setting `shimmer_wet`), the e3
     /// STAGED-emitter precedent.
     ///
-    /// The port's `hostile` proxy is `!friendly` (the hostile shots ride
-    /// `friendly = false`, `:22765`); the C# `hostile` is a distinct field, but
-    /// every rowed kind that reaches a Shimmer arm is friendly, so the proxy
-    /// is exact for the ported set. RNG-neutral: no draws (the 936 rainbow-slime
+    /// The gate reads the `Projectile.hostile` field (`:22500`), not a
+    /// `!friendly` proxy: the friendly+hostile trap rows (98/184/185/1049)
+    /// carry `hostile = true` and are refused like the C#. RNG-neutral: no
+    /// draws (the 936 rainbow-slime
     /// spawn's `NPC.NewNPC` is a world write, not a rand roll — and 936 is
     /// rowless, so the arm never fires). The 936 arm's `NetMessage.SendData(7)`
     /// + `WorldGen.CheckAchievement` are the net/achievement layers (skipped).
     #[allow(dead_code)] // STAGED: the :17011 caller lands with the generic wet block
     pub(crate) fn shimmer(&mut self, world: &World) {
         let style = proj_data(self.kind).map_or(255, |d| d.ai_style);
-        // `:22363-22366` — the refusal gate: hostile non-25/17 shots, the
+        // `:22500` — the refusal gate: hostile non-25/17 shots, the
         // aiStyle-99 `ai[0] == -1` ghost, the aiStyle-15 `ai[0] == 2|4` flail
-        // states. The port's hostile proxy is `!friendly`.
-        if (!self.friendly && style != 25 && style != 17)
+        // states. Reads the `hostile` field (the friendly+hostile traps
+        // 98/184/185/1049 are refused like the C# `hostile` gate).
+        if (self.hostile && style != 25 && style != 17)
             || (style == 99 && self.ai[0] == -1.0)
             || (style == 15 && (self.ai[0] == 2.0 || self.ai[0] == 4.0))
         {
@@ -26788,6 +26818,14 @@ impl ProjectilePool {
             // otherwise untouched.
             friendly: !crate::projectile_rope_coil::is_coil(kind)
                 && !matches!(kind, WATER_GUN | SLIME_GUN | SHIMMER_GUN_STREAM),
+            // The friendly+hostile trap rows (`Projectile.cs:1854-1863`/
+            // `:2741-2750`/`:2751-2761`/`:9991-10005`: `friendly = true;
+            // hostile = true`): `Shimmer()` gates on `hostile` (`:22500`)
+            // and `Damage`'s `hostile` terms read the field.
+            hostile: matches!(
+                kind,
+                TRAP_DART | TRAP_SUPERDART | TRAP_SPIKY_BALL | METEOR_STORM_METEOR
+            ),
             ..Default::default()
         };
         // `NewProjectile`'s aiStyle-1 clamp (`Projectile.cs:10895-10902`,
@@ -27877,7 +27915,10 @@ impl ProjectilePool {
         // `:14257-14263`: the aiStyle-165 retarget fires only while the victim
         // is still active (`if (targetNPC.active)`, `:14259`) вЂ” a killing blow
         // deactivated it inside `StrikeNPC` (S1-P-i27).
-        if target_active {
+        // `:14249-14255`: the `MinionAttackTargetNPC` retarget is the
+        // aiStyle-165 arm's alone — the 1045 MoonLordWhipProc (aiStyle 152)
+        // rides the same on-hit switch for its rung case but never retargets.
+        if target_active && proj_data(kind).is_some_and(|d| d.ai_style == 165) {
             if let Some(p) = player.as_deref_mut() {
                 p.minion_attack_target_npc = npc_idx as i32;
             }
@@ -30144,88 +30185,6 @@ impl ProjectilePool {
         self.damage_pve_boxed(slot, npcs, dolls, rng, luck);
     }
 
-    /// W4-d17 FOLLOW-UP вЂ” `Kill()`'s 1037 arm (`Projectile.cs:73862-73920`):
-    /// the Starcrash meteor's death resizes the box to `(int)(192В·scale)`
-    /// (the recentre keeps the centre), then `Resize(64, 64)` for the damage
-    /// box, `localAI[1] = -1`, `maxPenetrate = 0` and a box `Damage()` вЂ” the
-    /// explosion's AoE. The dust/gore rings (`:73887-73919`) are the
-    /// documented visual skips (their explicit `Next` draws ride the stream
-    /// in the C# order: 3 gore `Next(100)` pairs + `Next(61,64)` + the
-    /// `NextVector2Circular` floats + `Next(-10,11)` pairs, then the 24-dust
-    /// loop draws nothing explicit, then the 4-dust `SelectRandom` +
-    /// `NextFloat`). The `SoundID.Item89` cue + the net SendData are skips.
-    fn meteor_whip_kill(
-        &mut self,
-        slot: usize,
-        world: &World,
-        npcs: &mut [Npc],
-        dolls: (bool, bool),
-        rng: &mut dyn DropRng,
-        luck: f32,
-        local_owner: u8,
-    ) {
-        if self.slots[slot].kind != METEOR_WHIP_METEOR {
-            return;
-        }
-        // `:73869-73873` — the `(int)(192·scale)` recentre resize. The C#
-        // uses INTEGER halves at both ends (`position.X += width / 2`, then
-        // `position.X -= width / 2` after the int width store), so the
-        // centre can shift by up to a pixel from the float-centre form.
-        {
-            let p = &mut self.slots[slot];
-            p.pos.x += (p.w as i32 / 2) as f32;
-            p.pos.y += (p.h as i32 / 2) as f32;
-            let side = (192.0 * p.scale) as i32 as f32;
-            p.w = side;
-            p.h = side;
-            p.pos.x -= (p.w as i32 / 2) as f32;
-            p.pos.y -= (p.h as i32 / 2) as f32;
-        }
-        // `:73880` вЂ” `Resize(64, 64)` (the 1037 arm; the 1049 takes 112).
-        {
-            let p = &mut self.slots[slot];
-            let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-            p.w = 64.0;
-            p.h = 64.0;
-            p.pos = center - Vec2::splat(32.0);
-        }
-        // `:73882-73886` вЂ” the local-owner gate: `localAI[1] = -1`,
-        // `maxPenetrate = 0`, then `Damage()`.
-        if self.slots[slot].owner == local_owner {
-            self.slots[slot].local_ai[1] = -1.0;
-            self.slots[slot].max_penetrate = 0;
-            self.damage_pve_boxed(slot, npcs, dolls, rng, luck);
-        }
-        // `:73891-73899` вЂ” the 3-gore ring's explicit draws (the bodies skip).
-        // C# argument order: the position's two `Next(100)` + the type
-        // `Next(61,64)` evaluate BEFORE `NewGore`'s internal kicks
-        // (`Next(10,31)` Y then `Next(-20,21)` X, `Gore.cs:1326-1327` вЂ” the
-        // chum census precedent); THEN the call-site `NextVector2Circular`
-        // (angle + radius floats) and the two `Next(-10,11)` velocity jitters.
-        // `ChildSafety.Disabled = true` statically вЂ” the dangerous-gore
-        // re-roll never fires.
-        for _ in 0..3 {
-            let _ = rng.next_range(0, 100); // gore position X
-            let _ = rng.next_range(0, 100); // gore position Y
-            let _ = rng.next_range(61, 64); // the gore type
-            let _ = rng.next_range(10, 31); // NewGore internal Y kick
-            let _ = rng.next_range(-20, 21); // NewGore internal X kick
-            let _ = rng.next_float(); // NextVector2Circular angle
-            let _ = rng.next_float(); // NextVector2Circular radius
-            let _ = rng.next_range(-10, 11); // velocity.X jitter
-            let _ = rng.next_range(-10, 11); // velocity.Y jitter
-        }
-        // `:73900-73919` вЂ” the `!wet` dust rings. The 24-dust loop's
-        // `NewDust` calls draw nothing explicit; the 4-dust `SelectRandom`
-        // (`Next(3)`) + the `NextFloat` scale add ride the stream.
-        if !self.slots[slot].wet {
-            for _ in 0..4 {
-                let _ = rng.next_range(0, 3); // SelectRandom(6, 259, 158)
-                let _ = rng.next_float(); // the scale add
-            }
-        }
-    }
-
     /// W4-d17 вЂ” `AI_163_Chum` (`Projectile.cs:53474-53603`, the dispatch
     /// `:36615-36618`): the chum bucket's bait (820), the style's ONLY row
     /// (`:8019-8029`). Pool-side вЂ” the same-kind separation loop reads the
@@ -32288,18 +32247,19 @@ impl ProjectilePool {
     }
 
     /// `Colliding`'s per-type arms the `damage_pve` touches chain had no home for
-/// (`Projectile.cs:15482-15989`). `None` means "not one of these kinds" and
-/// the caller runs the base-rect test; `Some(hit)` is the arm's own decision.
-/// The 973/985 arms return `None` on a miss because the C# falls out of the
-/// else-chain into the final `myRect.Intersects` test.
+/// (`Projectile.cs:15482-15989`). `target` is the NPC's `getRect()` (the
+/// caller's `.inflate(8, 8)` copy for the 414 SolarCrawltipedeTail,
+/// `:12593-12600`). `None` means "not one of these kinds" and the caller runs
+/// the base-rect test; `Some(hit)` is the arm's own decision. The 973/985
+/// arms return `None` on a miss because the C# falls out of the else-chain
+/// into the final `myRect.Intersects` test. The 632 arm returns outright.
 fn colliding_special_arm(
     p: &Projectile,
     world: &World,
     n: &Npc,
     rect: tr_core::whip::Rect,
+    target: tr_core::whip::Rect,
 ) -> Option<bool> {
-    let (nw, nh) = n.size();
-    let target = tr_core::whip::Rect::new(n.x as i32, n.y as i32, nw as i32, nh as i32);
     let (ccx, ccy) = (p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     let (ncx, ncy) = n.center();
     // `Utils.IntersectsConeFastInaccurate` (`Utils.cs`): the target's closest
@@ -32360,6 +32320,22 @@ fn colliding_special_arm(
                 10.0 * p.scale,
             ))
         }
+        LAST_PRISM_LASER => {
+            // `:15991-16003` — the Last Prism laser (632): centre to
+            // centre + velocity * localAI[1] at a 22 * scale width. The
+            // arm returns outright (no base-rect fallthrough).
+            let end = (
+                ccx + p.vel.x * p.local_ai[1],
+                ccy + p.vel.y * p.local_ai[1],
+            );
+            Some(crate::collision::check_aabb_v_line_collision(
+                [target.left() as f32, target.top() as f32],
+                [target.w as f32, target.h as f32],
+                [ccx, ccy],
+                [end.0, end.1],
+                22.0 * p.scale,
+            ))
+        }
         _ if proj_data(p.kind).is_some_and(|d| d.ai_style == 190) => {
             // `:15538-15566` — the aiStyle-190 double cone: the primary at
             // `rotation + 2PI/25 * ai[0]`, the secondary trailing by
@@ -32408,11 +32384,12 @@ fn colliding_special_arm(
         // overlap. It runs before the `damage <= 0` PVE return (the 10 carries
         // no damage; H1-2).
         self.damage_try_using_powders(world, slot, npcs, player.as_deref());
-        // `:13942-13947` (a06-p030-1) — the 1045 MoonLordWhipProc rides the
-        // same per-type switch; it is not in `IS_A_WHIP` (aiStyle 152) but its
-        // landed hits must reach the `ai[1] < 2` rung arm.
-        let is_whip = tr_core::whip::is_whip(self.slots[slot].kind)
-            || self.slots[slot].kind == MOON_LORD_WHIP_PROC;
+        // `ProjectileID.Sets.IsAWhip` (`ProjectileID.cs:35`) excludes the 1045
+        // MoonLordWhipProc (aiStyle 152): it collides with the base rect (no
+        // whip curve / `whip_settings` early return); its landed hits reach
+        // the `case 1045` rung arm (`:13942-13947`) through the non-whip
+        // on-hit switch gate below.
+        let is_whip = tr_core::whip::is_whip(self.slots[slot].kind);
         let (damage, owner_idx, uses_local, uses_id_static, max_penetrate, kb, center) = {
             let p = &self.slots[slot];
             if p.damage <= 0 {
@@ -32531,12 +32508,15 @@ fn colliding_special_arm(
             if npc_damage_gate_refuses(n) {
                 continue;
             }
-            // `:12557-12562` - a hostile shot (`this.hostile`) damages ONLY a
+            // `:12557-12562` - a hostile non-friendly shot damages ONLY a
             // friendly critter that does not carry the
             // `dontTakeDamageFromHostiles` refusal: the `hostile & flag2`
-            // escape. The port keeps its friendly-lane broadcast deviation
+            // escape. The friendly+hostile trap rows (98/184/185/1049) are
+            // NOT refused here (the C# `!friendly` disjunct is false for
+            // them). The port keeps its friendly-lane broadcast deviation
             // (non-hostile shots hit regardless of `friendly`).
             if self.slots[slot].hostile
+                && !self.slots[slot].friendly
                 && !(n.friendly && !n.dont_take_damage_from_hostiles)
             {
                 continue;
@@ -32822,6 +32802,15 @@ fn colliding_special_arm(
             // intersect; the arming-state arms refuse the contact outright.
             let mut my_rect = proj_rect;
             let mut colliding_refuse = false;
+            // `Projectile.cs:12593-12606` — the Solar Crawltipede tail
+            // (NPC 414) `targetRect` is inflated by 8 in every direction
+            // before `Colliding(projRectangle, rect)`.
+            let (nw, nh) = n.size();
+            let mut npc_rect =
+                tr_core::whip::Rect::new(n.x as i32, n.y as i32, nw as i32, nh as i32);
+            if matches!(n.kind, NpcKind::SolarCrawltipedeTail) {
+                npc_rect.inflate(8, 8);
+            }
             match p.kind {
                 // `:15389-15402` — the 1115 charge grows the box with its
                 // `ai[0]` (`Remap(ai[0], 0, 60, 0, 22)`) and hits only ARMED.
@@ -32871,13 +32860,12 @@ fn colliding_special_arm(
             let touches = if colliding_refuse {
                 false
             } else if is_whip {
-                let (nw, nh) = n.size();
                 tr_core::whip::sweep_hits(
                     &whip_now,
                     &whip_prev,
                     self.slots[slot].w as i32,
                     self.slots[slot].h as i32,
-                    tr_core::whip::Rect::new(n.x as i32, n.y as i32, nw as i32, nh as i32),
+                    npc_rect,
                 )
             } else if skip_box_test {
                 // The flail state-0 ellipse already decided the hit.
@@ -32888,25 +32876,22 @@ fn colliding_special_arm(
                 // from the centre, then the box itself. The arm only returns
                 // on a HIT; a miss falls through to the base-rect test
                 // (`:15888`), so the two are OR'd.
-                let (nw, nh) = n.size();
-                let target = tr_core::whip::Rect::new(n.x as i32, n.y as i32, nw as i32, nh as i32);
-                crate::projectile_ai_spear::spear_colliding(&p, &self.spear_owner.unwrap(), target)
-                    || proj_rect.intersects(target)
+                crate::projectile_ai_spear::spear_colliding(&p, &self.spear_owner.unwrap(), npc_rect)
+                    || proj_rect.intersects(npc_rect)
             } else if p.kind == MOONLORD_TURRET_LASER {
                 // `Colliding`'s type-642 arm (`Projectile.cs:15942-15954`):
                 // the base-rect overlap above OR the beam line — the
                 // centre to `centre + velocity · localAI[1]` at width
                 // `30 · scale` (`CheckAABBvLineCollision`,
                 // `Collision.cs:273-369`).
-                let (nw, nh) = n.size();
                 // `:15942-15954` has NO base-rect test: the type-642 arm is
                 // the beam line alone (the port's extra `base_hit` term made
                 // the laser hit outside its own beam).
                 let c = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
                 let end = c + p.vel * p.local_ai[1];
                 crate::collision::check_aabb_v_line_collision(
-                    [n.x, n.y],
-                    [nw, nh],
+                    [npc_rect.x as f32, npc_rect.y as f32],
+                    [npc_rect.w as f32, npc_rect.h as f32],
                     [c.x, c.y],
                     [end.x, end.y],
                     30.0 * p.scale,
@@ -32918,9 +32903,7 @@ fn colliding_special_arm(
                 // BiggerHitbox); the base test inflates +30 and then needs the
                 // `Collision.CanHit` line of sight.
                 let f = GemStaffFeatures::from_ai(p.ai[0]);
-                let (nw, nh) = n.size();
-                let target =
-                    tr_core::whip::Rect::new(n.x as i32, n.y as i32, nw as i32, nh as i32);
+                let target = npc_rect;
                 let mut hit = false;
                 if f.fast_then_slow() {
                     for i in 1..=5 {
@@ -32972,22 +32955,20 @@ fn colliding_special_arm(
                 // this is FALSE on every in-flight tick (the 203 bolt deals
                 // its damage only through Kill()'s MultiPointHitbox, walked
                 // by `damage_pve_boxed`). W5-PROJ-DEEP.
-                let (nw, nh) = n.size();
-                let target = tr_core::whip::Rect::new(n.x as i32, n.y as i32, nw as i32, nh as i32);
-                storm_lightning_collision_check(&p, Some(world), target, None)
-            } else if let Some(hit) = Self::colliding_special_arm(&p, world, n, my_rect) {
-                // `:15482-15989` — the 973/985/85/1106/802-family/190 arms the
-                // base chain had no home for (see the helper).
+                storm_lightning_collision_check(&p, Some(world), npc_rect, None)
+            } else if let Some(hit) =
+                Self::colliding_special_arm(&p, world, n, my_rect, npc_rect)
+            {
+                // `:15482-15989` — the 973/985/85/1106/802-family/632/190
+                // arms the base chain had no home for (see the helper).
                 hit
             } else {
                 // `Damage_PVE_Inner`'s `Colliding(projRectangle, npc.getRect())`
                 // (`:12654`): the projectile's damage box against the NPC's
-                // raw rect. `npc.getRect()` is exact (no +4 point-test pad).
-                // `my_rect` carries the per-type inflate / offset overlay.
-                let (nw, nh) = n.size();
-                my_rect.intersects(tr_core::whip::Rect::new(
-                    n.x as i32, n.y as i32, nw as i32, nh as i32,
-                ))
+                // rect (the 414 tail's +8 inflate above). `npc.getRect()` is
+                // exact (no +4 point-test pad). `my_rect` carries the
+                // per-type inflate / offset overlay.
+                my_rect.intersects(npc_rect)
             };
             if !touches {
                 continue;
@@ -34394,8 +34375,12 @@ fn colliding_special_arm(
                 // simulates friendly, non-hostile shots (aiStyle 165 != 59),
                 // so those terms fold true; `num24` is the strike's dealt
                 // damage (`strike_dmg`, floored at 1 by CalculateDamageNPCsTake).
-                // The retarget (`:14257-14263`) is OUTSIDE both gates.
-                if is_whip {
+                // The retarget (`:14249-14255`) is OUTSIDE both gates.
+                // The 1045 MoonLordWhipProc is NOT an `IsAWhip` kind but its
+                // `case 1045` rung arm (`:13942-13947`) is inside the same
+                // `if (flag10)` switch, so the non-whip proc rides this call
+                // (its `whip_settings`-free damage path is the caller's).
+                if is_whip || pkind == MOON_LORD_WHIP_PROC {
                     let on_hit_effects_run = !npc_immortal && strike_dmg > 0 && npc_life_max_gt5;
                     // S1-P-i27 — `targetNPC.active` (`Projectile.cs:14259`):
                     // a killing blow deactivates the NPC inside `StrikeNPC`
@@ -35246,6 +35231,24 @@ fn colliding_special_arm(
             player.height as i32,
         );
         let touches = match p.kind {
+            LAST_PRISM_LASER => {
+                // `Colliding`'s 632 arm (`:15991-16003`): the beam line from
+                // the centre to centre + velocity * localAI[1] at a
+                // 22 * scale width; the arm returns outright.
+                let cx = p.pos.x + p.w * 0.5;
+                let cy = p.pos.y + p.h * 0.5;
+                let end = [
+                    cx + p.vel.x * p.local_ai[1],
+                    cy + p.vel.y * p.local_ai[1],
+                ];
+                crate::collision::check_aabb_v_line_collision(
+                    [target.x as f32, target.y as f32],
+                    [target.w as f32, target.h as f32],
+                    [cx, cy],
+                    end,
+                    22.0 * p.scale,
+                )
+            }
             FAIRY_QUEEN_LANCE => {
                 // `:15625-15641` (the 919 || 932 arm): the ±40 px line along
                 // the rotation at width 8, gated on the 300×300
@@ -35737,8 +35740,10 @@ fn colliding_special_arm(
     /// The `:51661` draw is CONSUMED then overwritten by `ai[0] = num3`
     /// (`:51662`) — the verbatim vanilla dead-write pair.
     ///
-    /// Skips (ANALYSIS): the `AI_156_GetColor` + `CastLightOpen` light casts
-    /// (`:51532-51534`/`:51560-51562`) have no pool layer; the static
+    /// The `AI_156_GetColor` + `CastLightOpen` light casts
+    /// (`:51532-51534`/`:51560-51562`) ride `wants_ai_lights` (tile
+    /// `Center.ToTileCoordinates()`; Crimson for 755, Transparent for 946).
+    /// Skips (ANALYSIS): the static
     /// `_ai156_blacklistedTargets` list (`:512`/`:51518`/`:51564`) is never
     /// `.Add`ed anywhere in the C# — the blacklist folds to EMPTY (the
     /// `Contains` tests are always false). `IndexForVisuals` (`:552`,
@@ -35768,7 +35773,22 @@ fn colliding_special_arm(
             if pl.bats_of_light {
                 self.slots[i].time_left = 2;
             }
-            // `:51532-51534` — the light cast: SKIPPED (no light layer).
+            // `:51532-51534` — `DelegateMethods.v3_1 = AI_156_GetColor().ToVector3()`
+            // (Color.Crimson = (220, 20, 60) for the 755) + `CastLightOpen` at
+            // `Center.ToTileCoordinates()` (`(int)X >> 4`, `Utils.cs:1891-1894`).
+            let (cx, cy) = self.slots[i].center();
+            let env = crate::tile_lights::CastLightEnv {
+                rgb: [220.0 / 255.0, 20.0 / 255.0, 60.0 / 255.0],
+                origin: Vec2::ZERO,
+                range: 0.0,
+            };
+            crate::tile_lights::cast_light_open(
+                world,
+                (cx as i32) >> 4,
+                (cy as i32) >> 4,
+                &env,
+                &mut self.slots[i].wants_ai_lights,
+            );
             // `:51535-51542` — the 6-tick flap, wrapping at projFrames − 1.
             let frames = proj_frames(self.slots[i].kind) as i32;
             let p = &mut self.slots[i];
@@ -35789,15 +35809,30 @@ fn colliding_special_arm(
             p.sprite_direction = num;
         }
         if flag2 {
-            // `:51552-51559` — the blade's keep-alive pair; the light cast
-            // (`:51560-51562`) is the documented skip. The blade carries NO
-            // frame machine (the C# block ends at the cast).
+            // `:51552-51562` — the blade's keep-alive pair, then the same
+            // `v3_1 = AI_156_GetColor().ToVector3()` + `CastLightOpen` cast.
+            // `AI_156_GetColor()` returns Color.Transparent for the 946
+            // (`:52466-52472`), so the colour vector is (0, 0, 0). The blade
+            // carries NO frame machine (the C# block ends at the cast).
             if pl.dead {
                 pl.empress_blade = false;
             }
             if pl.empress_blade {
                 self.slots[i].time_left = 2;
             }
+            let (cx, cy) = self.slots[i].center();
+            let env = crate::tile_lights::CastLightEnv {
+                rgb: [0.0, 0.0, 0.0],
+                origin: Vec2::ZERO,
+                range: 0.0,
+            };
+            crate::tile_lights::cast_light_open(
+                world,
+                (cx as i32) >> 4,
+                (cy as i32) >> 4,
+                &env,
+                &mut self.slots[i].wants_ai_lights,
+            );
         }
         // `:51564-51565` — the blacklist clear + the Think body. The static
         // list never gains entries (the doc block), so it is not threaded.
@@ -53469,6 +53504,82 @@ mod tests {
         }
     }
 
+    /// `Projectile.cs:15991-16003` — the 632 Last Prism laser collides with
+    /// the beam LINE from `Center` to `Center + velocity * localAI[1]` at a
+    /// `22 * scale` width, not the 18x18 base box alone.
+    #[test]
+    fn the_last_prism_beam_line_hits_beyond_the_base_box() {
+        let w = ground();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai(LAST_PRISM_LASER, 100.0, 100.0, 1.0, 0.0, 20, 0.0, 0.0, 0.0)
+            .unwrap();
+        pool.slots_mut()[slot].local_ai[1] = 160.0;
+        let (py, ph) = (pool.slots()[slot].pos.y, pool.slots()[slot].h);
+        let line_y = py + ph * 0.5;
+        // Far down the beam: outside the 18x18 base box, on the line.
+        let mut npc = one_npc(&w);
+        npc.x = 220.0;
+        npc.y = line_y - 9.0;
+        npc.hp = 10_000;
+        npc.max_hp = 10_000;
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        pool.damage_pve(&w, slot, std::slice::from_mut(&mut npc), None, None, None, &mut rng);
+        assert!(npc.hp < 10_000, "the beam line reaches the far NPC");
+        // Off the line: the 18x18 base box cannot reach it, no hit.
+        let mut off = one_npc(&w);
+        off.x = 220.0;
+        off.y = line_y + 200.0;
+        off.hp = 10_000;
+        off.max_hp = 10_000;
+        pool.damage_pve(&w, slot, std::slice::from_mut(&mut off), None, None, None, &mut rng);
+        assert_eq!(off.hp, 10_000, "off-beam misses");
+    }
+
+    /// `Projectile.cs:12593-12606` — NPC 414 (SolarCrawltipedeTail) gets its
+    /// `getRect()` inflated by 8 in every direction before `Colliding`.
+    #[test]
+    fn the_crawltipede_tail_hit_rect_is_inflated_by_eight() {
+        let w = ground();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai(WOODEN_ARROW, 100.0, 100.0, 0.0, 0.0, 20, 0.0, 0.0, 0.0)
+            .unwrap();
+        let (px, py, pw, ph) = {
+            let p = &pool.slots()[slot];
+            (p.pos.x, p.pos.y, p.w, p.h)
+        };
+        // Raw gap: 6 px between the arrow's right edge and the tail's left
+        // edge — the raw rects miss, the +8 inflate overlaps by 2.
+        let mut tail = Npc::new(
+            NpcKind::SolarCrawltipedeTail,
+            px + pw + 6.0,
+            py + ph * 0.5 - 10.0,
+            1,
+            0.0,
+        );
+        tail.hp = 10_000;
+        tail.max_hp = 10_000;
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        pool.damage_pve(&w, slot, std::slice::from_mut(&mut tail), None, None, None, &mut rng);
+        assert!(tail.hp < 10_000, "the +8 inflate reaches across the gap");
+        // Control: a non-414 NPC at the same gap misses.
+        let slot2 = pool
+            .spawn_with_data_ai(WOODEN_ARROW, 100.0, 100.0, 0.0, 0.0, 20, 0.0, 0.0, 0.0)
+            .unwrap();
+        let mut ctrl = Npc::new(
+            NpcKind::Zombie,
+            px + pw + 6.0,
+            py + ph * 0.5 - 10.0,
+            1,
+            0.0,
+        );
+        ctrl.hp = 10_000;
+        ctrl.max_hp = 10_000;
+        pool.damage_pve(&w, slot2, std::slice::from_mut(&mut ctrl), None, None, None, &mut rng);
+        assert_eq!(ctrl.hp, 10_000, "the raw rects do not intersect");
+    }
+
     /// S1-C-8: `Damage()`'s PVE hit test is `Colliding(Damage_GetHitbox(),
     /// npc.getRect())` (`Projectile.cs:12499`/`:12654`) вЂ” a rectangle overlap,
     /// not the slot-centre point. A shot whose box covers the NPC while its
@@ -61825,6 +61936,51 @@ mod whip_tests {
             assert_eq!(settings.time_fly_out, 60.0, "the arm lives 30*MaxUpdates");
             assert_eq!(p.tag_effect_type, 0);
         }
+    }
+
+    /// `ProjectileID.Sets.IsAWhip` (`ProjectileID.cs:35`) does NOT list the
+    /// 1045 MoonLordWhipProc: it collides with the base rect (no whip curve,
+    /// no `whip_settings` early return), takes its damage, and its landed
+    /// hit runs the `case 1045` rung arm (`Projectile.cs:13942-13947`).
+    #[test]
+    fn the_moon_lord_proc_is_not_a_whip_and_chains_its_rung() {
+        let mut w = ground();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(
+                MOON_LORD_WHIP_PROC, 0, 20.0, 20.0, 0.0, 0.0, 20, 0.0, 0.0, 0.0,
+            )
+            .unwrap();
+        assert!(!tr_core::whip::is_whip(MOON_LORD_WHIP_PROC));
+        assert!(
+            pool.slots()[slot].whip_settings.is_none(),
+            "the 1045 carries no whip settings (not an IsAWhip kind)"
+        );
+        let mut npc = Npc::new(NpcKind::Slime, 20.0, 20.0, 1, 0.0);
+        npc.hp = 500;
+        npc.max_hp = 500;
+        npc.defense_override = Some(0);
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        pool.damage_pve(
+            &w,
+            slot,
+            std::slice::from_mut(&mut npc),
+            None,
+            None,
+            None,
+            &mut rng,
+        );
+        assert!(npc.hp < 500, "the 1045 lands through the base rect");
+        let procs: Vec<_> = pool
+            .slots()
+            .iter()
+            .filter(|s| s.active && s.kind == MOON_LORD_WHIP_PROC)
+            .collect();
+        assert_eq!(procs.len(), 2, "the landed hit chains the next rung");
+        assert!(
+            procs.iter().any(|s| s.ai[1] == 1.0),
+            "aiCounter 0 + 1 (`:13945`)"
+        );
     }
 
     #[test]
@@ -82784,54 +82940,97 @@ mod w4_d17_followup_meteor_tests {
         assert_eq!(rng.floats, 12, "two taken gates × 2 floats + the wet pair, ×2 sub-steps");
     }
 
-    /// The Kill arm (`:73862-73920`): the recentre resize to
-    /// `(int)(192┬╖scale)` then `Resize(64,64)`, `localAI[1] = тИТ1` +
-    /// `maxPenetrate = 0` + the box Damage (local owner only), then the
-    /// 3-gore ring's 9-draw-per-gore census + the !wet 4-dust
-    /// SelectRandom+NextFloat pairs. The dust/gore BODIES skip.
+    /// The live Kill() 1037 path (`cursed_flame_death` in
+    /// `projectile_death_dust.rs`, `Projectile.cs:75296-75360`): the
+    /// 6-dust type-31 ring (`:75323-75326`) comes BEFORE the 3-gores loop
+    /// (`:75327-75335`, each `Gore.NewGore` spending `Next(10,31)` +
+    /// `Next(-20,21)`, `Gore.cs:1401-1402`), then the `!wet` 24-dust pairs
+    /// (`:75338-75348`) and the 4-dust `SelectRandom(6,259,158)` + scale
+    /// `NextFloat` (`:75349-75358`).
     #[test]
-    fn w4_d17_the_meteor_kill_resizes_and_spends_the_ring_draws() {
-        let mut w = world();
+    fn w4_d17_the_meteor_kill_draws_match_the_csharp_1037_live_path() {
+        let w = world();
         let mut pool = ProjectilePool::new();
         let slot = pool
             .spawn_with_data_ai_owned(
                 METEOR_WHIP_METEOR, 0, 400.0, 300.0, 0.0, 0.0, 26, 2.0, 0.0, 300.0,
             )
             .unwrap();
-        let mut npcs: Vec<Npc> = Vec::new();
-        let mut rng = CensusRng { draws: Vec::new(), floats: 0 };
-        pool.meteor_whip_kill(slot, &w, &mut npcs, (false, false), &mut rng, 0.0, 0);
-        let s = &pool.slots()[slot];
-        // scale 0.8 тЖТ (int)(192┬╖0.8) = 153 recentre, then the 64 box.
-        assert_eq!((s.w, s.h), (64.0, 64.0), "Resize(64,64) (:73880)");
-        // The recentre uses C#'s INTEGER halves: pos 400 + 12 = 412,
-        // width = (int)(192f·0.8f) = 153, pos 412 − 153/2 = 336; then
-        // Center = 336 + 153/2f = 412.5, Resize(64) → pos 380.5.
-        assert!((s.pos.x - 380.5).abs() < 1e-3, "the int-half recentre ({})", s.pos.x);
-        assert!((s.pos.y - 280.5).abs() < 1e-3, "the int-half recentre ({})", s.pos.y);
-        assert_eq!(s.local_ai[1], -1.0, ":73884");
-        assert_eq!(s.max_penetrate, 0, ":73885");
-        // 3 gores ├Ч 9 draws: pos X/Y Next(100) pair, Next(61,64),
-        // NewGore's internal Y Next(10,31) + X Next(-20,21), the
-        // NextVector2Circular float pair, the two Next(-10,11) jitters.
-        let gore_cycle = [
-            (0, 100), (0, 100), (61, 64), (10, 31), (-20, 21),
-        ];
-        for g in 0..3 {
-            let b = g * 7;
-            for (k, pair) in gore_cycle.iter().enumerate() {
-                assert_eq!(rng.draws[b + k], *pair, "gore {g} draw {k}");
-            }
-            assert_eq!(rng.draws[b + 5], (-10, 11));
-            assert_eq!(rng.draws[b + 6], (-10, 11));
+        pool.slots_mut()[slot].wet = false;
+        let snap = crate::projectile_death_dust::DeathSnapshot::of(&pool.slots()[slot]);
+        let (_scratch, ctx) = scratch_dust(&w);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        crate::projectile_death_dust::drain(
+            std::slice::from_ref(&snap),
+            &mut dust,
+            &mut rng,
+            &ctx,
+            &w,
+            [255, 0, 0],
+        );
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 58, "6 dust-31 + 48 dust-6 + 4 SelectRandom");
+        assert!(
+            active[..6].iter().all(|d| d.dust_type == 31 && !d.no_gravity),
+            "the 6-dust type-31 ring FIRST (:75323-75326)"
+        );
+        assert!(
+            active[6..54].iter().all(|d| d.dust_type == 6 && d.no_gravity),
+            "the 24 pairs of dust-6 (:75338-75348)"
+        );
+        assert!(
+            active[54..]
+                .iter()
+                .all(|d| matches!(d.dust_type, 6 | 259 | 158) && d.alpha == 200),
+            "the 4-dust SelectRandom(6,259,158) (:75349-75358)"
+        );
+        // Draw-order witness: the hand-rolled C# sequence on a twin stream
+        // (6 dust, 3 gore kicks, 24 pairs, 4 SelectRandom+NextFloat) leaves
+        // the RNG in the same state as the drained live path.
+        let mut rng2 = tr_core::UnifiedRandom::new(7);
+        let mut witness = tr_core::particles::DustPool::new();
+        for _ in 0..6 {
+            witness.new_dust(
+                &mut rng2, &ctx, &w, Vec2::ZERO, 64, 64, 31, 0.0, 0.0, 100,
+                tr_core::particles::Color::default(), 1.5,
+            );
         }
-        // + the 4-dust SelectRandom Next(3) each = 21 + 4 range draws.
-        assert_eq!(rng.draws.len(), 25);
-        for d in 0..4 {
-            assert_eq!(rng.draws[21 + d], (0, 3), "SelectRandom(6,259,158)");
+        for _ in 0..3 {
+            let _ = rng2.next_max(100);
+            let _ = rng2.next_max(100);
+            let _ = rng2.next_range(61, 64);
+            let _ = rng2.next_range(10, 31);
+            let _ = rng2.next_range(-20, 21);
+            let _ = rng2.next_double(); // NextVector2Circular angle
+            let _ = rng2.next_double(); // NextVector2Circular radius
+            let _ = rng2.next_range(-10, 11);
+            let _ = rng2.next_range(-10, 11);
         }
-        // Floats: 3 gores ├Ч 2 (NextVector2Circular) + 4 dust NextFloat.
-        assert_eq!(rng.floats, 10);
+        for _ in 0..24 {
+            witness.new_dust(
+                &mut rng2, &ctx, &w, Vec2::ZERO, 64, 64, 6, 0.0, 0.0, 100,
+                tr_core::particles::Color::default(), 2.5,
+            );
+            witness.new_dust(
+                &mut rng2, &ctx, &w, Vec2::ZERO, 64, 64, 6, 0.0, 0.0, 100,
+                tr_core::particles::Color::default(), 1.5,
+            );
+        }
+        for _ in 0..4 {
+            let ty = rng2.next_from_slice(&[6, 259, 158]);
+            witness.new_dust(
+                &mut rng2, &ctx, &w, Vec2::ZERO, 64, 64, ty,
+                2.5 * snap.direction as f32, -2.5, 0,
+                tr_core::particles::Color::default(), 1.0,
+            );
+            let _ = rng2.next_float();
+        }
+        assert_eq!(
+            rng.peek(),
+            rng2.peek(),
+            "the drained 1037 path spends the C# draw sequence (6 dust, 3 gore kicks, 24 pairs, 4 picks+floats)"
+        );
     }
 }
 
@@ -83360,28 +83559,36 @@ mod w4_g64_wiring_tests_extra {
 
     /// W4-g64 remainder 4 — the e3 keep-one parity (the 1133 twin): e3's
     /// `style5_shooting_star` 1133 arm keeps the on-screen Next(24) gore
-    /// gate + its taken Next(2) pick (the body d55/g16's) BEFORE the two
-    /// Direct gates; this lane's `trail_1133` carries only the two Direct
-    /// gates (the gore gate cited for the wiring wave). The mirror runs
-    /// the gore gate pair THEN the emitter — the e3 order. The permissive
-    /// ctx puts the box on-screen (the gate draws).
+    /// gate + its taken SelectRandom(16,17) pick and the two `Gore.NewGore`
+    /// internal kicks (`Gore.cs:1401-1402`) BEFORE the two Direct gates;
+    /// this lane's `trail_1133` carries only the two Direct gates. The mirror
+    /// runs the full gore-gate sequence THEN the emitter - the e3 order - on
+    /// a seed whose gate is taken. The permissive ctx puts the box on-screen.
     #[test]
     fn w4_g64_keep_one_1133_gore_gate_rides_before_the_emitter() {
         let w = World::new("g64r4".into(), 200, 200);
         let (mut sd, sc) = scratch_dust(&w);
         let pos = Vec2::new(1000.0, 900.0);
-        let mut rng = tr_core::UnifiedRandom::new(1133);
-        // The e3 order: the on-screen gore gate (the ctx is permissive —
-        // the box is on-screen), the taken pick, then the emitter.
-        if rng.next_range(0, 24) == 0 {
-            let _ = rng.next_range(0, 2); // SelectRandom(16,17)
-        }
+        // A seed whose Next(24) gate is TAKEN so the gore draws are exercised
+        // (seed 1133's raw roll is 15 - the gate never fired before).
+        let seed = (0..10_000i32)
+            .find(|&s| tr_core::UnifiedRandom::new(s).next_range(0, 24) == 0)
+            .expect("a taken-gate seed");
+        let mut rng = tr_core::UnifiedRandom::new(seed);
+        // The e3 order: the on-screen gore gate (the ctx is permissive -
+        // the box is on-screen), the taken SelectRandom(16,17) pick, the two
+        // Gore.NewGore internal kicks (Gore.cs:1401-1402), then the emitter.
+        assert_eq!(rng.next_range(0, 24), 0, "the seed takes the gate");
+        let _ = rng.next_range(0, 2); // SelectRandom(16,17)
+        let _ = rng.next_range(10, 31); // Gore.NewGore Y kick
+        let _ = rng.next_range(-20, 21); // Gore.NewGore X kick
         crate::proj_trail_dust::trail_1133(pos, 14, 14, &mut rng, &mut sd, &sc, &w);
         let mut mpool = tr_core::particles::DustPool::new();
-        let mut mirror = tr_core::UnifiedRandom::new(1133);
-        if mirror.next_range(0, 24) == 0 {
-            let _ = mirror.next_range(0, 2);
-        }
+        let mut mirror = tr_core::UnifiedRandom::new(seed);
+        assert_eq!(mirror.next_range(0, 24), 0);
+        let _ = mirror.next_range(0, 2);
+        let _ = mirror.next_range(10, 31);
+        let _ = mirror.next_range(-20, 21);
         if mirror.next_range(0, 6) == 0 {
             let idx = mpool.new_dust_direct(&mut mirror, &sc, &w, pos, 14, 14, 89, 0.0, 0.0, 127, tr_core::particles::Color::default(), 1.0);
             mpool.slot_mut(idx).no_gravity = true;
@@ -83533,7 +83740,8 @@ mod w4_g64_wiring_tests_extra {
 
     /// W4-g64 remainder 4 — the e3 keep-one parity (the 723 orbit twin):
     /// e3's `style5_shooting_star` 723 arm keeps the on-screen Next(6)
-    /// gore gate (NO pick draw — the type is literal 17) BEFORE the
+    /// gore gate (NO pick draw — the type is literal 17) + the two
+    /// `Gore.NewGore` internal kicks (`Gore.cs:1401-1402`) BEFORE the
     /// three-ring 267 pair; this lane's `trail_723` carries only the
     /// orbit. The mirror runs the gore gate THEN the emitter — the e3
     /// order — and the ring records match (the Blue scale-1 / White
@@ -83547,12 +83755,21 @@ mod w4_g64_wiring_tests_extra {
         let vel = Vec2::new(3.0, 4.0);
         let rot = 0.7f32;
         let scale = 1.0f32;
-        let mut rng = tr_core::UnifiedRandom::new(723);
-        let _ = rng.next_range(0, 6); // the :24016 gore gate (no pick draw)
+        // A seed whose Next(6) gate is TAKEN so the gore draws are exercised
+        // (seed 723's raw roll is 2 - the gate never fired before).
+        let seed = (0..10_000i32)
+            .find(|&s| tr_core::UnifiedRandom::new(s).next_range(0, 6) == 0)
+            .expect("a taken-gate seed");
+        let mut rng = tr_core::UnifiedRandom::new(seed);
+        assert_eq!(rng.next_range(0, 6), 0, "the seed takes the gate");
+        let _ = rng.next_range(10, 31); // Gore.NewGore Y kick (type 17 literal)
+        let _ = rng.next_range(-20, 21); // Gore.NewGore X kick
         crate::proj_trail_dust::trail_723(center, pos.y, rot, scale, vel, &mut rng, &mut sd, &sc, &w);
         let mut mpool = tr_core::particles::DustPool::new();
-        let mut mirror = tr_core::UnifiedRandom::new(723);
-        let _ = mirror.next_range(0, 6);
+        let mut mirror = tr_core::UnifiedRandom::new(seed);
+        assert_eq!(mirror.next_range(0, 6), 0);
+        let _ = mirror.next_range(10, 31);
+        let _ = mirror.next_range(-20, 21);
         let pi2 = (std::f64::consts::PI * 2.0) as f32;
         for num49 in 0..3 {
             let ang = pos.y / 200.0 + num49 as f32 * pi2 + rot;
@@ -83572,6 +83789,55 @@ mod w4_g64_wiring_tests_extra {
         }
         for _ in 0..8 {
             assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000), "tail");
+        }
+    }
+
+    /// The live aiStyle-5 machine arm's gore bodies: with a `GorePool` the
+    /// 723/1133 on-screen gates call the `projectile_gore_a` helpers (one
+    /// type-17 / SelectRandom(16,17) gore); the no-pool census path spends
+    /// the identical draws (gate + pick + the two `Gore.NewGore` kicks,
+    /// `Projectile.cs:24185-24188`/`:24209-24212`, `Gore.cs:1401-1402`).
+    #[test]
+    fn w4_g64_723_1133_machine_arms_spawn_gore_and_keep_the_stream() {
+        let w = World::new("g64gore".into(), 200, 200);
+        let mk = |kind: u16| Projectile {
+            active: true,
+            kind,
+            owner: 0,
+            pos: Vec2::new(1000.0, 900.0),
+            vel: Vec2::new(3.0, 4.0),
+            w: 24.0,
+            h: 24.0,
+            ai: [0.0, 2000.0, 0.0, 0.0],
+            ..Default::default()
+        };
+        for (kind, gate) in [(MANA_CLOAK_STAR, 6i32), (SNAKE_BAND_STAR, 24i32)] {
+            let seed = (0..10_000i32)
+                .find(|&s| tr_core::UnifiedRandom::new(s).next_range(0, gate) == 0)
+                .expect("a taken-gate seed");
+            let (mut sd, sc) = scratch_dust(&w);
+            let mut rng = tr_core::UnifiedRandom::new(seed);
+            let mut gore = tr_core::gore::GorePool::new();
+            let mut p = mk(kind);
+            p.ai_falling_star_family(
+                &w, &mut rng, &mut sd, &sc, Some(&mut gore), None, false, false,
+            );
+            let gores: Vec<_> = gore.slots().iter().filter(|g| g.active).collect();
+            assert_eq!(gores.len(), 1, "kind {kind}: the taken gate spawns one gore");
+            if kind == MANA_CLOAK_STAR {
+                assert_eq!(gores[0].gore_type, 17, "the 723 literal type");
+            } else {
+                assert!(matches!(gores[0].gore_type, 16 | 17), "SelectRandom(16,17)");
+            }
+            // The no-pool path spends the identical draws and dust.
+            let (mut sd2, sc2) = scratch_dust(&w);
+            let mut rng2 = tr_core::UnifiedRandom::new(seed);
+            let mut p2 = mk(kind);
+            p2.ai_falling_star_family(&w, &mut rng2, &mut sd2, &sc2, None, None, false, false);
+            assert_eq!(rng.peek(), rng2.peek(), "kind {kind}: the gore body keeps the stream");
+            for i in 0..6000 {
+                assert_eq!(sd.slot(i), sd2.slot(i), "kind {kind} slot {i}");
+            }
         }
     }
 
@@ -86199,9 +86465,20 @@ mod w4_a9_bat_of_light_tests_extra {
         let slot = pool
             .spawn_with_data_ai_owned(755, 0, 405.0, 316.0, 0.0, 0.0, 40, 0.0, 0.0, 0.0)
             .unwrap();
+        let (bcx, bcy) = pool.slots()[slot].center();
         let mut npcs = vec![npc_centered(710.0, 321.0)];
         let mut rng = GateRng { draws: Vec::new() };
         tick(&mut pool, &mut w, &mut p, &mut npcs, &mut rng);
+        let lights = pool.drain_ai_lights();
+        assert_eq!(
+            lights,
+            vec![(
+                (bcx as i32) >> 4,
+                (bcy as i32) >> 4,
+                [220.0 / 255.0, 20.0 / 255.0, 60.0 / 255.0]
+            )],
+            ":52424-52426 — CastLightOpen at Center.ToTileCoordinates(), v3_1 = Color.Crimson.ToVector3()"
+        );
         let d = &pool.slots()[slot];
         assert!(d.active);
         assert_eq!(d.ai[0], 66.0, ":51639 — the bat's num = 66 (:51594)");
@@ -86895,13 +87172,14 @@ mod w4_d53_shimmer_tests_extra {
         assert!(p.shimmer_wet, "the style-2 arm keeps the wet flags");
     }
 
-    /// `:22363-22366` — the refusal gate: a hostile shot (the port's
-    /// `!friendly` proxy) with a non-25/17 style returns untouched.
+    /// `:22500` — the refusal gate reads `Projectile.hostile` (not a
+    /// `!friendly` proxy) with a non-25/17 style: the shot returns untouched.
     #[test]
     fn w4_d53_shimmer_the_hostile_gate_refuses() {
         let w = world();
         let mut p = shot(JAVELIN, 5.0);
         p.friendly = false;
+        p.hostile = true;
         let vel = p.vel;
         let life = p.time_left;
         p.shimmer(&w);
@@ -88890,8 +89168,9 @@ mod w4_g2_rowless_tests_extra {
         assert!(p.active);
     }
 
-    /// `Projectile.cs:22363-22366` — the refusal gate: a hostile shot (the
-    /// port's `!friendly` proxy) with a non-25/17 style returns untouched.
+    /// `Projectile.cs:22500` — the refusal gate reads `Projectile.hostile`
+    /// (not a `!friendly` proxy): a hostile shot with a non-25/17 style
+    /// returns untouched.
     #[test]
     fn w4_g2_shimmer_the_hostile_gate_refuses() {
         let mut pool = ProjectilePool::new();
@@ -88907,6 +89186,33 @@ mod w4_g2_rowless_tests_extra {
         assert_eq!(p.vel, vel, "the hostile gate refuses — no velocity change");
         assert_eq!(p.time_left, life);
         assert!(p.active);
+    }
+
+    /// `Projectile.cs:22500` + `:1854-1863`/`:2741-2750`/`:2751-2761`/
+    /// `:9991-10005` — the friendly+hostile trap rows (98/184/185/1049)
+    /// carry `hostile = true` and the Shimmer gate refuses them (the old
+    /// `!friendly` proxy let the friendly trap shots through to the bounce /
+    /// -60-life / -0.5-Y arms).
+    #[test]
+    fn w4_g2_shimmer_refuses_the_friendly_hostile_traps() {
+        let w = world();
+        for kind in [TRAP_DART, TRAP_SUPERDART, TRAP_SPIKY_BALL, METEOR_STORM_METEOR] {
+            let mut pool = ProjectilePool::new();
+            let slot = pool
+                .spawn_with_data(kind, 200.0, 200.0, 2.0, 5.0, 30, 0.0)
+                .unwrap();
+            let p = &mut pool.slots_mut()[slot];
+            assert!(p.friendly, "kind {kind}: friendly per SetDefaults");
+            assert!(p.hostile, "kind {kind}: hostile per SetDefaults");
+            p.shimmer_wet = true;
+            let vel = p.vel;
+            let life = p.time_left;
+            p.shimmer(&w);
+            let p = &pool.slots()[slot];
+            assert_eq!(p.vel, vel, "kind {kind}: the hostile gate refuses");
+            assert_eq!(p.time_left, life, "kind {kind}: no life change");
+            assert!(p.active, "kind {kind}: still alive");
+        }
     }
 
     // --- W4-g2 reconciliation: the Shimmer() family (STAGED here; ACTIVATED
