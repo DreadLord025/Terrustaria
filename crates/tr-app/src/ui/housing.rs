@@ -310,13 +310,16 @@ pub fn draw_carried(
     }
 }
 
-/// `Main.cs:42053`: `text = (num6 != 0) ? Main.npc[num7].FullName :
-/// Lang.inter[8].Value` — `FullName` (`NPC.cs:6729-6739`) is the *given* name
-/// plus the type ("Andrew the Guide"), the bare `TypeName` while unnamed.
-/// W4-f38: the naming layer (`npc_names.rs`) writes `given_name` at spawn, so
-/// the hover reads the real `FullName` through the shared seam — the former
-/// type-name-only deviation is closed. Returns the hovered cell's label,
-/// `None` when the pointer is over no cell.
+/// `Main.DrawNPCHousesInUI` (`Main.cs:43151`): `text = ((num6 != 0) ?
+/// npc[num7].FullName : Lang.inter[8].Value)` — `FullName` (`NPC.cs:6760-6770`)
+/// is the *given* name plus the type ("Andrew the Guide"), the bare `TypeName`
+/// while unnamed. W4-f38: the naming layer (`npc_names.rs`) writes `given_name`
+/// at spawn, so the hover reads the real `FullName` through the shared seam —
+/// the former type-name-only deviation is closed. The tooltip only draws for a
+/// non-empty `text` (`Main.cs:43199`: `if (text != "" && mouseItem.type == 0)`),
+/// so an empty `FullName` yields `None`; `Lang.inter[8]` is the query cell's
+/// string alone. Returns the hovered cell's label, `None` when the pointer is
+/// over no cell.
 pub fn hover_text(
     cells: &[Cell],
     mouse: [f32; 2],
@@ -331,20 +334,21 @@ pub fn hover_text(
 /// so the panel can hand a `Copy` pair back to the tooltip layer.
 pub fn label(head: usize, npc: Option<usize>, npcs: &[Npc]) -> Option<String> {
     if head == HOUSING_QUERY {
-        // `Lang.inter[8]`: the housing-query label (`Main.cs:42053`).
+        // `Lang.inter[8]`: the housing-query label (`Main.cs:43151`).
         return Some(crate::lang::inter(8));
     }
     let n = npcs.get(npc?)?;
-    // `Main.cs:42053`: `Main.npc[num7].FullName` — the given name plus the
+    // `Main.cs:43151`: `Main.npc[num7].FullName` — the given name plus the
     // type through `Game.NPCTitle`, the bare type name while unnamed.
-    let name = crate::npc_names::full_name(n);
-    Some(if name.is_empty() {
-        // A head with no key keeps its vanilla type surface rather than an
-        // empty tooltip.
-        crate::lang::inter(8)
-    } else {
-        name
-    })
+    non_empty_label(crate::npc_names::full_name(n))
+}
+
+/// `Main.cs:43151` + `:43199`: a non-query cell's `text` is the NPC's
+/// `FullName`, and `if (text != "" && mouseItem.type == 0) MouseText(text, 0, 0)`
+/// suppresses the tooltip when it is empty — `Lang.inter[8]` belongs to the
+/// query head only.
+fn non_empty_label(name: String) -> Option<String> {
+    (!name.is_empty()).then_some(name)
 }
 
 /// `Main.inventoryBack` — the static initializer value
@@ -524,7 +528,7 @@ mod tests {
             Cell { head: 2, npc: Some(0), x: 1508.0, y: 371.0 },
         ];
         let mut npcs = vec![npc(NpcKind::Merchant)];
-        // `Lang.inter[8]` = "Housing Query" (`Main.cs:42053`) — the key is
+        // `Lang.inter[8]` = "Housing Query" (`Main.cs:43151`) — the key is
         // `LegacyInterface.8`, not the broken `Inter.8`.
         let query = hover_text(&cells, [1530.0, 340.0], 0.85, &npcs);
         assert_eq!(query.as_deref(), Some("Housing Query"));
@@ -540,6 +544,28 @@ mod tests {
         assert_eq!(named.as_deref(), Some("Alfred the Merchant"));
         // Off the cells: no text.
         assert!(hover_text(&cells, [10.0, 10.0], 0.85, &npcs).is_none());
+    }
+
+    /// c2486 — `Main.cs:43151`/`:43199`: a non-query cell shows `NPC.FullName`
+    /// and an empty string draws no tooltip (`if (text != "" && ...)`);
+    /// `Lang.inter[8]` is only the housing-query string.
+    #[test]
+    fn c2486_an_empty_npc_name_has_no_hover_tooltip() {
+        assert_eq!(non_empty_label(String::new()), None);
+        assert_eq!(
+            non_empty_label("Merchant".into()).as_deref(),
+            Some("Merchant")
+        );
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        // The query cell keeps `Lang.inter[8]` even with no npc.
+        assert_eq!(
+            label(HOUSING_QUERY, None, &[]).as_deref(),
+            Some("Housing Query")
+        );
+        // A non-query cell with no npc row has no label.
+        assert!(label(2, Some(0), &[]).is_none());
+        assert!(label(2, None, &[]).is_none());
     }
 
     #[test]

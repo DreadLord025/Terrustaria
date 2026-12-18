@@ -53,10 +53,12 @@ pub fn grid_parameters(
     items_per_line: i32,
     count: usize,
 ) -> (i32, i32, i32, i32) {
-    // `:89` — Center.X is XNA `Rectangle.Center` (int), the half-width
-    // cast truncates: `(int)(44 * perLine * 0.5f)`.
-    let center_x = rect[0] as f32 + rect[2] as f32 * 0.5;
-    let start_x = center_x as i32 - ((SLOT * items_per_line) as f32 * 0.5) as i32;
+    // `:89-90`: `int x = rectangle.Center.X;` — XNA's `Rectangle.Center.X`
+    // is `X + Width / 2` (integer division, truncating toward zero) — then
+    // `startX = x - (int)((float)(44 * _itemsPerLine) * 0.5f)`; `44 * perLine`
+    // is even, so the integer half is the same value.
+    let center_x = rect[0] + rect[2] / 2;
+    let start_x = center_x - (SLOT * items_per_line) / 2;
     let mut start_y = rect[1];
     let mut start_index = 0i32;
     let mut end_index = count as i32;
@@ -91,16 +93,21 @@ pub fn item_slot_hitbox(
 }
 
 /// The `DrawSelf` budget walk (`:41-70`) as a pure plan. `loaded[i]` says the
-/// entry's item texture is resident. Returns `(drawn, to_load)`: the indices
-/// drawn this frame (hover flag computed by the caller per slot) and the
-/// indices the prefetch pass requests (`LoadItem`, `:67`).
+/// entry's item texture is resident and `types[i]` is its `item.type` (the
+/// key of `TextureAssets.Item[type].State`). Returns `(drawn, to_load)`: the
+/// indices drawn this frame (hover flag computed by the caller per slot) and
+/// the indices the prefetch pass requests (`LoadItem`, `:67`).
 ///
 /// Pass 1 (`:44-57`): budget = `items_per_line`; each visible entry draws; an
 /// unloaded texture costs one extra budget unit (`:48-51`); the walk breaks at
 /// budget <= 0 *after* the draw. Pass 2 (`:58-70`): starting at `end_index`,
 /// wrap through the whole list; each unloaded entry is queued and costs 4.
+/// `LoadItem` requests with `ImmediateLoad` (`Main.cs:60717-60724`), so a type
+/// requested earlier in the SAME pass is already non-zero when it repeats and
+/// charges no budget again.
 pub fn draw_plan(
     loaded: &[bool],
+    types: &[i32],
     start_index: i32,
     end_index: i32,
     items_per_line: i32,
@@ -122,6 +129,10 @@ pub fn draw_plan(
         }
     }
     let mut to_load = Vec::new();
+    // `:66-70`: the C# reads `TextureAssets.Item[item.type].State == 0`; the
+    // immediate `LoadItem` flips that per-TYPE state, so a repeated type in
+    // this pass is no longer queued or charged.
+    let mut requested: Vec<i32> = Vec::new();
     if count > 0 {
         for j in 0..count {
             if budget <= 0 {
@@ -129,8 +140,14 @@ pub fn draw_plan(
             }
             let idx = (j + end_index as usize) % count; // `:64`
             if !loaded[idx] {
-                to_load.push(idx); // `:67` LoadItem
-                budget -= 4; // `:68`
+                // A missing `types` row uses a unique negative sentinel, so
+                // each such entry still charges once.
+                let ty = types.get(idx).copied().unwrap_or(-1 - idx as i32);
+                if !requested.contains(&ty) {
+                    requested.push(ty);
+                    to_load.push(idx); // `:67` LoadItem
+                    budget -= 4; // `:68`
+                }
             }
         }
     }
@@ -224,6 +241,11 @@ mod tests {
         // Unscrolled: start at the rect top, index 0.
         let (sx2, sy2, si2, _) = grid_parameters(rect, [0, 0, 800, 200], 9, 100);
         assert_eq!((sx2, sy2, si2), (102, 0, 0));
+        // c2506 — `:89-90`: `rectangle.Center.X` is XNA's integer
+        // `X + Width / 2`; with X = -101, W = 5 → -101 + 2 = -99 (not the
+        // float-centred -101 + 2.5 = -98.5 → -98), startX = -99 - 22 = -121.
+        let (sx3, _, _, _) = grid_parameters([-101, 0, 5, 400], [0, 0, 800, 200], 1, 5);
+        assert_eq!(sx3, -121);
     }
 
     /// `GetItemSlotHitbox` (`:77-83`): row-major 44 px cells.
@@ -240,7 +262,8 @@ mod tests {
     #[test]
     fn the_draw_budget_charges_loads() {
         let loaded = [true; 12];
-        let (drawn, to_load) = draw_plan(&loaded, 0, 12, 3);
+        let types = [1i32; 12];
+        let (drawn, to_load) = draw_plan(&loaded, &types, 0, 12, 3);
         assert_eq!(drawn, (0..12).collect::<Vec<_>>());
         assert!(to_load.is_empty());
         // Slot 1 unloaded: budget 3 → 2 at slot 1, never <= 0, so all draw;
@@ -248,8 +271,34 @@ mod tests {
         // (4 off the remaining 2).
         let mut l2 = [true; 12];
         l2[1] = false;
-        let (d2, t2) = draw_plan(&l2, 0, 12, 3);
+        let (d2, t2) = draw_plan(&l2, &types, 0, 12, 3);
         assert_eq!(d2, (0..12).collect::<Vec<_>>());
         assert_eq!(t2, vec![1]);
+    }
+
+    /// c2507 — `:66-70`: `LoadItem` (`Main.cs:60717-60724`) uses
+    /// `ImmediateLoad`, so `TextureAssets.Item[type].State` stops being 0 for
+    /// the rest of the same prefetch pass: a duplicate item type neither
+    /// re-queues nor charges the 4-unit budget again.
+    #[test]
+    fn c2507_duplicate_types_charge_the_prefetch_budget_once() {
+        // `items_per_line = 9` → budget 9, start=end=0 so pass 1 draws nothing.
+        // Types: 10,10,20,20,30,30 → unique loads at 0, 2, 4 (9→5→1→-3);
+        // the old per-entry walk charged 4 for every slot (0,1,2).
+        let loaded = [false; 6];
+        let types = [10, 10, 20, 20, 30, 30];
+        let (drawn, to_load) = draw_plan(&loaded, &types, 0, 0, 9);
+        assert!(drawn.is_empty());
+        assert_eq!(to_load, vec![0, 2, 4]);
+        // A repeated type alone charges once and leaves the rest of the
+        // budget untouched.
+        let loaded2 = [false; 2];
+        let types2 = [5, 5];
+        let (_, t2) = draw_plan(&loaded2, &types2, 0, 0, 9);
+        assert_eq!(t2, vec![0]);
+        // Distinct types still queue every unloaded entry.
+        let types3 = [5, 6];
+        let (_, t3) = draw_plan(&loaded2, &types3, 0, 0, 9);
+        assert_eq!(t3, vec![0, 1]);
     }
 }

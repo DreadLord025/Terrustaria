@@ -1367,20 +1367,22 @@ pub fn draw(
             let dim_fade = player.map_or(1.0, |p| {
                 slot::get_dim_item_fade(context, idx as i32, mouse_item, p, &equip.armor)
             });
+            // K1-4: a held item that cannot go in this row dims the slot
+            // (0.5, `ItemSlot.cs:1373-1420`). `ItemSlot.cs:2360` computes the
+            // highlight BEFORE substituting the shared item (`:2458-2468`), so
+            // the shared-ghost arm takes the same gate (F353 c2595).
+            let highlight = player.is_some_and(|p| {
+                slot::should_highlight_slot_for_mouse_item(
+                    context, idx as i32, mouse_item, p, &equip.armor,
+                )
+            });
             if shared_ghost {
-                slot::draw_slot_shared_ghost(
+                slot::draw_slot_shared_ghost_highlighted(
                     r, lookups, &equip.armor[idx], armor_x, y, context, idx as i32, false,
                     INVENTORY_SCALE, equip_tint(context, back, current_loadout, loadout_flash),
-                    pulse, None, idx as i32, mouse_air, mouse_is_dye, dim_fade,
+                    pulse, None, idx as i32, mouse_air, mouse_is_dye, dim_fade, highlight,
                 );
             } else {
-                // K1-4: a held item that cannot go in this row dims the slot
-                // (0.5, `ItemSlot.cs:1373-1420`).
-                let highlight = player.is_some_and(|p| {
-                    slot::should_highlight_slot_for_mouse_item(
-                        context, idx as i32, mouse_item, p, &equip.armor,
-                    )
-                });
                 slot::draw_slot_dimmed(
                     r,
                     lookups,
@@ -1472,18 +1474,21 @@ pub fn draw(
             let dim_fade = player.map_or(1.0, |p| {
                 slot::get_dim_item_fade(context, idx as i32, mouse_item, p, &equip.armor)
             });
+            // F353 c2595: the highlight gate runs before the shared-item
+            // substitution (`ItemSlot.cs:2360` vs `:2458-2468`), so the ghost
+            // arm takes it too.
+            let highlight = player.is_some_and(|p| {
+                slot::should_highlight_slot_for_mouse_item(
+                    context, idx as i32, mouse_item, p, &equip.armor,
+                )
+            });
             if shared_ghost {
-                slot::draw_slot_shared_ghost(
+                slot::draw_slot_shared_ghost_highlighted(
                     r, lookups, &equip.armor[idx], vanity_x, y, context, idx as i32, false,
                     INVENTORY_SCALE, equip_tint(context, back, current_loadout, loadout_flash),
-                    pulse, None, idx as i32, mouse_air, mouse_is_dye, dim_fade,
+                    pulse, None, idx as i32, mouse_air, mouse_is_dye, dim_fade, highlight,
                 );
             } else {
-                let highlight = player.is_some_and(|p| {
-                    slot::should_highlight_slot_for_mouse_item(
-                        context, idx as i32, mouse_item, p, &equip.armor,
-                    )
-                });
                 slot::draw_slot_dimmed(
                     r,
                     lookups,
@@ -1546,18 +1551,21 @@ pub fn draw(
             let dim_fade = player.map_or(1.0, |p| {
                 slot::get_dim_item_fade(12, idx as i32, mouse_item, p, &equip.armor)
             });
+            // F353 c2595: the highlight gate runs before the shared-item
+            // substitution (`ItemSlot.cs:2360` vs `:2458-2468`), so the ghost
+            // arm takes it too.
+            let highlight = player.is_some_and(|p| {
+                slot::should_highlight_slot_for_mouse_item(
+                    12, idx as i32, mouse_item, p, &equip.armor,
+                )
+            });
             if shared_ghost {
-                slot::draw_slot_shared_ghost(
+                slot::draw_slot_shared_ghost_highlighted(
                     r, lookups, &equip.dye[idx], dye_x, y, 12, idx as i32, false,
                     INVENTORY_SCALE, equip_tint(12, back, current_loadout, loadout_flash),
-                    pulse, None, idx as i32, mouse_air, mouse_is_dye, dim_fade,
+                    pulse, None, idx as i32, mouse_air, mouse_is_dye, dim_fade, highlight,
                 );
             } else {
-                let highlight = player.is_some_and(|p| {
-                    slot::should_highlight_slot_for_mouse_item(
-                        12, idx as i32, mouse_item, p, &equip.armor,
-                    )
-                });
                 slot::draw_slot_dimmed(
                     r,
                     lookups,
@@ -1749,6 +1757,11 @@ pub fn draw(
                 hit.hovered = Some(HoverRef::BankButton(id));
             }
         }
+        // `ChestUI.cs:184-197`: `DrawButtons` walks all of `ButtonID.Count`
+        // (0..6); the hidden RenameChest (5, `player.chest < -1`) and
+        // RenameChestCancel (6, `!Main.editChest`) still call
+        // `UpdateHover(ID, false)`, so decay them rather than freezing.
+        bank_decay_hidden_buttons(chest, edit_chest, bank_scales, bank_hovered);
         for idx in 0..crate::bank::BANK_SLOTS {
             let i = idx % 10;
             let j = idx / 10;
@@ -1909,6 +1922,28 @@ fn bank_update_hover(
         hovered[id] = false;
         scales[id] = (scales[id] - 0.05).max(chest::BUTTON_SCALE_MIN); // `:71-75`
         false
+    }
+}
+
+/// `ChestUI.DrawButtons` (`ChestUI.cs:184-197`) iterates `ButtonID.Count`
+/// (`0..=6`): `DrawButton` draws 0-4, while the hidden RenameChest (5,
+/// `ID == 5 && player.chest < -1` — every bank chest is < -1) and
+/// RenameChestCancel (6, `ID == 6 && !Main.editChest`) call
+/// `UpdateHover(ID, false)` and return. The bank row draws only 0-4, so the
+/// hidden 5/6 entries must still decay by 0.05 toward the 0.75 minimum and
+/// clear their hover bit instead of freezing.
+fn bank_decay_hidden_buttons(
+    chest: i32,
+    edit_chest: bool,
+    scales: &mut [f32; chest::BUTTON_COUNT],
+    hovered: &mut [bool; chest::BUTTON_COUNT],
+) {
+    // `ChestUI.cs:193-197` visibility: 5 (`chest < -1`), 6 (`!editChest`).
+    if chest < -1 {
+        bank_update_hover(scales, hovered, 5, false);
+    }
+    if !edit_chest {
+        bank_update_hover(scales, hovered, 6, false);
     }
 }
 
@@ -2587,5 +2622,45 @@ mod tests {
         let f = 1.0 - (1.0 - 200.0 / 255.0) * 0.5;
         assert!((c[0] - f).abs() < 1e-6);
         assert_eq!((c[0], c[1], c[2]), (c[0], c[0], c[0]));
+    }
+
+    /// c2505 — `ChestUI.cs:184-197`: while the bank panel is open,
+    /// `DrawButtons` walks ids 0..6; the hidden RenameChest (5) and
+    /// RenameChestCancel (6) still run `UpdateHover(ID, false)` — clear the
+    /// hover bit and decay the scale 0.05 toward 0.75 (`:53-77`).
+    #[test]
+    fn c2505_hidden_bank_buttons_decay_hover_and_scale() {
+        let mut scales = [chest::BUTTON_SCALE_MIN; chest::BUTTON_COUNT];
+        let mut hovered = [false; chest::BUTTON_COUNT];
+        scales[5] = 1.0;
+        hovered[5] = true;
+        scales[6] = 0.9;
+        hovered[6] = true;
+        scales[2] = 0.9; // a visible button's state is untouched by the helper
+        hovered[2] = true;
+        bank_decay_hidden_buttons(-2, false, &mut scales, &mut hovered);
+        assert!(!hovered[5], "hidden id 5 clears its hover bit");
+        assert!((scales[5] - 0.95).abs() < 1e-6, "1.0 - 0.05");
+        assert!(!hovered[6]);
+        assert!((scales[6] - 0.85).abs() < 1e-6, "0.9 - 0.05");
+        assert!(hovered[2]);
+        assert!((scales[2] - 0.9).abs() < 1e-6, "visible ids 0..4 untouched");
+        // `Main.editChest` keeps id 6 visible in the C# (`:193`), so it is
+        // not decayed; id 5 still is (`chest < -1`).
+        scales[5] = 0.9;
+        scales[6] = 0.9;
+        hovered[5] = true;
+        hovered[6] = true;
+        bank_decay_hidden_buttons(-2, true, &mut scales, &mut hovered);
+        assert!(!hovered[5]);
+        assert!((scales[5] - 0.85).abs() < 1e-6);
+        assert!(hovered[6], "editChest shows id 6, so its hover stays");
+        assert!((scales[6] - 0.9).abs() < 1e-6);
+        // The decay floors at the 0.75 minimum (`:72-75`).
+        for _ in 0..10 {
+            bank_decay_hidden_buttons(-2, false, &mut scales, &mut hovered);
+        }
+        assert_eq!(scales[5], chest::BUTTON_SCALE_MIN);
+        assert_eq!(scales[6], chest::BUTTON_SCALE_MIN);
     }
 }
