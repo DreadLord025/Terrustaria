@@ -39,15 +39,29 @@ use crate::ui::{text, tooltip, UiPulse};
 /// `Rectangle` is built with `(int)vector.X`/`(int)vector.Y`, so both
 /// coordinates are truncated here.
 ///
-/// `MouseScreen` is itself already integer: `SetZoom_MouseInWorld` builds
-/// `screen/2 + (origMouse - screen/2) / zoom` and truncates it before the
-/// `screenPosition` sum (`PlayerInput.cs:2563-2573`), so the zoom-space
-/// offset truncates FIRST and the camera sum truncates again
-/// (`a11-whov-01-3`).
+/// `SetZoom_World` (`PlayerInput.cs:2547-2551`) restores the raw
+/// `_originalScreenWidth/Height` and `_originalMouseX/Y` (`:2553-2561`),
+/// then `SetZoom_MouseInWorld` (`:2563-2573`) builds
+/// `screen/2 + (origMouse - screen/2) / RenderZoom` and truncates that
+/// SCREEN-SPACE sum to the int `Main.mouseX/Y`; `DrawMouseOver`
+/// (`Main.cs:44007-44008`) then adds the int top-left `screenPosition` and
+/// truncates the world sum. The port's `camera` is the view centre
+/// (`screenPosition + screen/2`), so `ReverseGravitySupport(MouseScreen) +
+/// screenPosition` is `mouse_screen + camera - screen/2`.
+/// `ReverseGravitySupport` (`Main.cs:3358-3366`, the `gravDir == -1` Y
+/// mirror) has no port — gravity is always 1.
 pub fn mouse_world_point(mouse: Vec2, camera: Vec2, zoom: f32, screen: Vec2) -> Vec2 {
-    let sx = ((mouse.x - screen.x * 0.5) / zoom) as i32 as f32;
-    let sy = ((mouse.y - screen.y * 0.5) / zoom) as i32 as f32;
-    Vec2::new((sx + camera.x) as i32 as f32, (sy + camera.y) as i32 as f32)
+    let half = screen * 0.5;
+    // `vector6 = vector - screenPosition + vector4 * num` (`PlayerInput.cs:2571`)
+    // = `screen/2 + (origMouse - screen/2) / RenderZoom`; `(int)` at `:2572-2573`
+    // truncates the screen-space sum, not the bare zoom offset (c2623).
+    let sx = (half.x + (mouse.x - half.x) / zoom) as i32 as f32;
+    let sy = (half.y + (mouse.y - half.y) / zoom) as i32 as f32;
+    // `(int)(MouseScreen + screenPosition)` (`Main.cs:44008`).
+    Vec2::new(
+        (sx + camera.x - half.x) as i32 as f32,
+        (sy + camera.y - half.y) as i32 as f32,
+    )
 }
 
 /// `Item.GetDrawHitbox(type, null).Size()` (`Item.cs:49595-49631`): the hover
@@ -393,26 +407,37 @@ mod tests {
         assert!(hovered_drop(&items, &lookups, Vec2::new(98.0, 210.0)).is_none());
     }
 
-    /// `Main.cs:44007-44008` + `PlayerInput.cs:2563-2573`: `MouseScreen` is
-    /// already an int (the zoom-space offset truncates toward zero), then
-    /// the `screenPosition` sum truncates again (`a11-whov-01-3`).
+    /// `Main.cs:44007-44008` + `PlayerInput.cs:2565-2573`: `MouseScreen` is
+    /// the screen-space sum `screen/2 + (origMouse - screen/2) / RenderZoom`
+    /// truncated to int, then the world sum `MouseScreen + screenPosition`
+    /// truncates again. The port's `camera` is `screenPosition + screen/2`.
+    /// c2623: the `(int)` applies to the screen-space sum (not the bare zoom
+    /// offset), so a negative fractional offset on the left/top half rounds
+    /// down one px further at zoom > 1.
     #[test]
     fn g53_the_world_mouse_point_truncates_twice() {
         let screen = Vec2::new(1600.0, 900.0);
         let camera = Vec2::new(16000.0, 4000.0);
-        // offset = (100.7 - 800) / 1.5 = -466.2 -> -466 (MouseScreen);
-        // -466 + 16000 = 15534 (a single truncation of the sum would give
-        // 15533.8 -> 15533). Y: (100.7 - 450) / 1.5 = -232.867 -> -232.
+        // 800 + (100.7 - 800) / 1.5 = 800 - 466.2 = 333.8 -> 333;
+        // 333 + 16000 - 800 = 15533. Y: 450 + (100.7 - 450) / 1.5 =
+        // 450 - 232.867 = 217.133 -> 217; 217 + 4000 - 450 = 3767.
+        // (The old offset-first truncation gave 15534 / 3768.)
         assert_eq!(
             mouse_world_point(Vec2::new(100.7, 100.7), camera, 1.5, screen),
-            Vec2::new(15534.0, 3768.0)
+            Vec2::new(15533.0, 3767.0)
         );
-        // An integer cursor still keeps the intermediate truncation:
-        // (100 - 800) / 1.5 = -466.667 -> -466; (100 - 450) / 1.5 =
-        // -233.333 -> -233.
+        // An integer cursor still keeps the screen-space truncation:
+        // 800 + (100 - 800) / 1.5 = 333.333 -> 333;
+        // 450 + (100 - 450) / 1.5 = 216.667 -> 216.
         assert_eq!(
             mouse_world_point(Vec2::new(100.0, 100.0), camera, 1.5, screen),
-            Vec2::new(15534.0, 3767.0)
+            Vec2::new(15533.0, 3766.0)
+        );
+        // c2623's example at zoom 1.0 / 1600x900: 800 + (100 - 800) = 100;
+        // 100 + 16000 - 800 = 15300; y 100 + 4000 - 450 = 3650.
+        assert_eq!(
+            mouse_world_point(Vec2::new(100.0, 100.0), camera, 1.0, screen),
+            Vec2::new(15300.0, 3650.0)
         );
     }
 
