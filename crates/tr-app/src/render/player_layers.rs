@@ -1593,7 +1593,12 @@ pub(crate) fn wing_vector(origin: [f32; 2]) -> [f32; 2] {
 /// `DrawPlayer_09_Wings` (`PlayerDrawLayers.cs:635-1068`). The C# draws one
 /// animated band per style (plus a handful of style-specific glow overlays);
 /// the port mirrors the band geometry, the per-style row count/offset/tint and
-/// the glow-mask overlay for the ids that carry one.
+/// the glow-mask overlay for the ids that carry one. Style 44's second
+/// `PlayerRainbowWings` pass (`:1024-1035`: `TextureAssets.Extra[171]` drawn
+/// through the `HallowBoss` misc shader into a render target) is not drawn —
+/// the port packs no `Extra_171` sheet and has no misc-shader pass; only the
+/// base band below renders. (`docs/ANALYSIS.md` "Wing sub-effects" tracks the
+/// wing approximations; the style-44 row is a cross-file follow-up.)
 fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
     if s.wings <= 0 || s.dead {
         return Vec::new();
@@ -2440,6 +2445,22 @@ fn chicken_bones_glow(s: &PlayerCompositeState) -> [f32; 4] {
     [v, v, v, 0.0]
 }
 
+/// `DrawLongCoat`'s ChickenBonesRobe glow (`PlayerDrawLayers.cs:1825-1837`):
+/// `GetChickenBonesGlowColor(scaleByShadow: true)` folds one `(1 - shadow)`
+/// through `GetImmuneAlphaPure` (`Player.cs:54903-54915`), then
+/// `num = stealth² · (1 - shadow)` (`:1833-1834`) multiplies a SECOND one.
+/// The whole-set [`apply_shadow`] pass already supplies the first factor (the
+/// `GetImmuneAlpha*` part every layer tint carries), so bake the `:1834`
+/// factor here and let `apply_shadow` apply the other.
+fn chicken_bones_robe_glow(s: &PlayerCompositeState) -> [f32; 4] {
+    let n = s.stealth * s.stealth * (1.0 - s.shadow.clamp(0.0, 1.0));
+    let mut c = chicken_bones_glow(s);
+    for v in &mut c {
+        *v *= n;
+    }
+    c
+}
+
 /// `DrawPlayer_12_Skin_Composite` → `13_Leggings` → `14_Shoes` →
 /// `17_TorsoComposite` → `21_Head` (`LegacyPlayerRenderer.cs:195-215`): the
 /// body parts in original order. The composite torso/arm sprites take the
@@ -2745,11 +2766,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             // (`PlayerDrawLayers.cs:1654-1662`, `:1747-1750`, `:1828-1837`).
             if s.leg_armor == 238 {
                 if let Some(glow) = player_glow_tex(a, 363) {
-                    let n = s.stealth * s.stealth;
-                    let mut c = chicken_bones_glow(s);
-                    for v in &mut c {
-                        *v *= n;
-                    }
+                    let c = chicken_bones_robe_glow(s);
                     push_sitting_legs(
                         &mut out,
                         PlayerPart::Pants,
@@ -6640,14 +6657,11 @@ fn push_long_coat(
         push_sitting_legs(out, part, Some(tex), s, color, ext, false, [0.0, seat], dye);
         // `DrawLongCoat` (`:1825-1838`): the ChickenBonesRobe extension 238
         // adds the `GlowMask[363]` copy with the ChickenBones glow tint ×
-        // `stealth²` (the shadow factor rides `apply_shadow`).
+        // `stealth² · (1 - shadow)` on top of the glow's own `(1 - shadow)`
+        // (`GetImmuneAlphaPure`; the whole-set `apply_shadow` supplies it).
         if ext == 238 {
             if let Some(glow) = player_glow_tex(a, 363) {
-                let n = s.stealth * s.stealth;
-                let mut c = chicken_bones_glow(s);
-                for v in &mut c {
-                    *v *= n;
-                }
+                let c = chicken_bones_robe_glow(s);
                 push_sitting_legs(out, part, Some(glow), s, c, ext, false, [0.0, seat], dye);
             }
         }
@@ -6666,17 +6680,12 @@ fn push_long_coat(
     // `DrawLongCoat`'s extension-238 glow (`:1828-1837`).
     if ext == 238 {
         if let Some(glow) = player_glow_tex(a, 363) {
-            let n = s.stealth * s.stealth;
-            let mut c = chicken_bones_glow(s);
-            for v in &mut c {
-                *v *= n;
-            }
             out.push(LayerSprite {
                 part,
                 pos: part_pos(s, 0.0, [0.0, 0.0], 0.0),
                 size: [40.0, 56.0],
                 uv: flip_uv(player_frame_uv(&glow, s.leg_frame), flip),
-                color: c,
+                color: chicken_bones_robe_glow(s),
                 rotation: 0.0,
                 dye,
             });
@@ -7347,7 +7356,7 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     // `DrawPlayer_02_MountBehindPlayer` (`PlayerDrawLayers.cs:217-218`) draws
     // drawType 0 then 1 (back, back extra); `DrawPlayer_23_MountFront`
     // (`:2918-2932`) draws 2, the mount-54 head, then 3 unless type 54 —
-    // type 54's drawType 3 rides `DrawPlayer_28_ArmOverItem` (`:3500-3502`).
+    // type 54's drawType 3 rides `DrawPlayer_28_ArmOverItem` (`:3615-3620`).
     let mount_back = mount_strip(s, a, 0);
     let mount_back_extra = mount_strip(s, a, 1);
     let mount_front = mount_strip(s, a, 2);
@@ -7539,6 +7548,18 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
         out.extend(item.iter().copied());
     }
     out.extend(arms);
+    // `DrawPlayer_28_ArmOverItem` (`PlayerDrawLayers.cs:3615-3620`, call site
+    // `LegacyPlayerRenderer.cs:239`): on mount 54 the mount's drawType 3 is
+    // the function's FIRST statement — BEFORE `29_OnhandAcc` (`:240`),
+    // `30_BladedGlove` (`:241`) and `32_FrontAcc_FrontPart` (`:244`), and
+    // before a `27_HeldItem` in the `OverFrontArm` slot (`:249`). The Bladed
+    // Glove's second claw copy (HeldItem part, not blanked on mount 54) must
+    // draw OVER the `Extra_272` strip.
+    if mount_is_54 {
+        if let Some(extra) = mount_front_extra {
+            out.push(extra);
+        }
+    }
     // `LegacyPlayerRenderer.cs:240` 29_OnhandAcc (inside the torso pair) —
     // only when the composite front-hand sheet is not in use
     // (`!usesCompositeFrontHandAcc`, `PlayerDrawLayers.cs:3740`).
@@ -7570,16 +7591,6 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
             let strips = front_acc_shimmer_strips(s, a, false, front.pos);
             out.push(front);
             out.extend(strips);
-        }
-    }
-    // The type-54 drawType 3 is the FIRST thing `DrawPlayer_28_ArmOverItem`
-    // draws (`PlayerDrawLayers.cs:3500-3503`), i.e. after the front-arm
-    // composite but BEFORE a `27_HeldItem` in the `OverFrontArm` slot
-    // (`LegacyPlayerRenderer.cs` — 28 then 27). The throw must overlay the
-    // `Extra_272` strip, not the reverse.
-    if mount_is_54 {
-        if let Some(extra) = mount_front_extra {
-            out.push(extra);
         }
     }
     if order == WeaponDrawOrder::OverFrontArm {
@@ -10889,8 +10900,32 @@ mod player_draw_tests {
         s.wings = 40;
         s.wing_animated = false;
         assert_eq!(wing_layers(&s, &a).len(), 1, "40 draws while grounded");
+        // 44's base band: the default arm (7 rows, anchor `vector + (-9, 2)`,
+        // `colorArmorBody`) at this fixture's 360x224 sheet → 32-px band,
+        // origin `(180, 16)`, frame 2 spans v 2/7..3/7. The C# ALSO adds the
+        // `PlayerRainbowWings` render-target overlay (`PlayerDrawLayers.cs:
+        // 1024-1035`); the port cannot (no `Extra_171` sheet, no HallowBoss
+        // shader pass), so only the base band is pinned here, not a golden
+        // `len() == 1` for the C# layer count.
         s.wings = 44;
-        assert_eq!(wing_layers(&s, &a).len(), 1, "44 draws while grounded");
+        let w44 = wing_layers(&s, &a);
+        assert_eq!(w44.len(), 1, "only the base band until the rainbow RT overlay is ported");
+        assert_eq!(w44[0].part, PlayerPart::Wings);
+        assert_eq!(w44[0].size, [360.0, 32.0], "44 uses the 7-row band");
+        assert!((w44[0].uv[1] - 2.0 / 7.0).abs() < 1e-6, "{:?}", w44[0].uv);
+        assert!((w44[0].uv[3] - 3.0 / 7.0).abs() < 1e-6, "{:?}", w44[0].uv);
+        assert!(
+            (w44[0].pos[0] - (100.0 + 20.0 - 9.0 - 180.0)).abs() < 1e-5,
+            "{:?}",
+            w44[0].pos
+        );
+        assert!(
+            (w44[0].pos[1] - (200.0 + 31.0 + 2.0 - 16.0)).abs() < 1e-5,
+            "{:?}",
+            w44[0].pos
+        );
+        assert!((w44[0].color[0] - 0.4).abs() < 1e-6, "colorArmorBody tint");
+        assert_eq!(w44[0].color[3], 1.0);
     }
 
     /// c2150 (a16-224) — `PlayerDrawLayers.cs:923`: `new Vector2(Width() / 2,
@@ -11005,13 +11040,32 @@ mod player_draw_tests {
         // `PlayerDrawSet.cs:1689-1693`: `hideEntirePlayer` sets the body/armour
         // tints to `Color.Transparent` (0,0,0,0) but KEEPS the layers in the
         // draw cache. Only the mount (and its hard-coded-colour overlays) stay
-        // opaque. Assert fully-transparent layers, not absence.
+        // opaque. Assert that the body layers are PRESENT and transparent:
+        // `all()` over an empty iterator would pass vacuously if a layer were
+        // dropped instead of blanked.
         assert!(
             out.iter()
                 .all(|l| l.part == PlayerPart::Mount || l.color == [0.0, 0.0, 0.0, 0.0]),
             "the Wolf hides the whole player: {:?}",
             out.iter().map(|l| (l.part, l.color)).collect::<Vec<_>>()
         );
+        for part in [
+            PlayerPart::TorsoSkin,
+            PlayerPart::Head,
+            PlayerPart::LegsSkin,
+            PlayerPart::Hair,
+        ] {
+            let v: Vec<_> = out.iter().filter(|l| l.part == part).collect();
+            assert!(
+                !v.is_empty(),
+                "the Wolf keeps the {part:?} layer in the cache (blanked, not removed)"
+            );
+            assert!(
+                v.iter().all(|l| l.color == [0.0, 0.0, 0.0, 0.0]),
+                "{part:?} must be fully transparent: {:?}",
+                v.iter().map(|l| l.color).collect::<Vec<_>>()
+            );
+        }
         assert!(
             out.iter()
                 .any(|l| l.part == PlayerPart::Mount && l.color != [0.0, 0.0, 0.0, 0.0]),
@@ -11031,17 +11085,22 @@ mod player_draw_tests {
         // 54's `hideEntirePlayerExceptHelmetsAndFaceAccessories`
         // (`PlayerDrawSet.cs:1684-1688`) makes the head/eyes/hair transparent
         // (hideHair) while leaving the helmet/face set drawn (`:2049-2055`).
+        // `hidden` requires the layer to EXIST (blanked, not dropped): the
+        // vacuous `all()` over an empty iterator would also pass if a layer
+        // vanished from the cache.
         let hidden = |p: PlayerPart| {
-            out.iter()
-                .filter(|l| l.part == p)
-                .all(|l| l.color == [0.0, 0.0, 0.0, 0.0])
+            let v: Vec<_> = out.iter().filter(|l| l.part == p).collect();
+            assert!(
+                !v.is_empty(),
+                "{p:?} must still be in the draw cache on mount 54 (blanked, not dropped)"
+            );
+            v.iter().all(|l| l.color == [0.0, 0.0, 0.0, 0.0])
         };
         assert!(hidden(PlayerPart::Head), "54 owns the head");
         assert!(hidden(PlayerPart::EyeWhites));
         assert!(hidden(PlayerPart::Eyes));
         assert!(hidden(PlayerPart::TorsoSkin));
         assert!(hidden(PlayerPart::LegsSkin));
-        assert!(hidden(PlayerPart::Hair));
         assert!(
             out.iter()
                 .any(|l| l.part == PlayerPart::Helmet && l.color != [0.0, 0.0, 0.0, 0.0]),
@@ -11056,6 +11115,27 @@ mod player_draw_tests {
             .position(|l| l.part == PlayerPart::Helmet)
             .unwrap();
         assert!(helmet > front, "54 re-draws the helmet over the mount front");
+        // The set helmet 5 draws NO hair arm in the C# head switch
+        // (`PlayerDrawLayers.cs:2085-2362`: neither `fullHair`, `hatHair` nor
+        // `head <= 0`), so the hair assertion needs a bare head: with no
+        // helmet the hair layer exists and the 54 hide pass blanks it to
+        // Transparent while keeping it in the cache (`PlayerDrawSet.cs:
+        // 1689-1693`).
+        s.head_armor = -1;
+        let bare = assemble_layers(&s, &a);
+        let hair: Vec<_> = bare
+            .iter()
+            .filter(|l| l.part == PlayerPart::Hair)
+            .collect();
+        assert!(
+            !hair.is_empty(),
+            "54 keeps the Hair layer when 21_Head draws one (blanked, not dropped)"
+        );
+        assert!(
+            hair.iter().all(|l| l.color == [0.0, 0.0, 0.0, 0.0]),
+            "Hair is blanked on 54: {:?}",
+            hair.iter().map(|l| l.color).collect::<Vec<_>>()
+        );
     }
 
     /// F6-24 — only hair and the held item take the `GlobalBrightness` ×1.2;
@@ -11153,7 +11233,7 @@ mod player_draw_tests {
     /// after back (`PlayerDrawLayers.cs:217-218`), front extra before the
     /// head/arms (drawType 3 in `23_MountFront`, `:2930-2933`), except the
     /// Velociraptor whose drawType 3 waits for `28_ArmOverItem`
-    /// (`:3500-3502`).
+    /// (`:3615-3620`).
     #[test]
     fn f6m_extra_strips_sit_in_the_vanilla_passes() {
         let mut a = assets_all();
@@ -11198,7 +11278,7 @@ mod player_draw_tests {
             "back, front, front extra"
         );
         // Mount 54: drawType 3 is the FIRST thing `28_ArmOverItem` draws
-        // (`PlayerDrawLayers.cs:3500-3503`), so a `27_HeldItem` in the
+        // (`PlayerDrawLayers.cs:3615-3620`), so a `27_HeldItem` in the
         // `OverFrontArm` slot (the useStyle-8 throw) draws OVER it.
         a.armor_head = vec![None, None, None, None, None, dummy(40.0, 1120.0)];
         s.head_armor = 5;
@@ -11240,6 +11320,86 @@ mod player_draw_tests {
         assert!(
             pos(200.0) < item,
             "54's drawType 3 is under the OverFrontArm item (28 before 27)"
+        );
+    }
+
+    /// a16-143 (c2179) — `PlayerDrawLayers.cs:3615-3620` + call sites
+    /// `LegacyPlayerRenderer.cs:237-244`: `28_ArmOverItem`'s first statement is
+    /// mount 54's `mount.Draw(..., 3)`, so the `Extra_272` strip draws BEFORE
+    /// `29_OnhandAcc` (`:240`), `30_BladedGlove` (`:241`) and
+    /// `32_FrontAcc_FrontPart` (`:244`). The handled claw copy uses the item
+    /// colour and survives the 54 hide pass, so it draws OVER the strip.
+    #[test]
+    fn a16_c2179_mount54_drawtype3_precedes_onhand_claw_and_front_acc() {
+        let mut a = assets_all();
+        a.mount_back = std::array::from_fn(|_| dummy(300.0, 224.0));
+        a.mount_front = std::array::from_fn(|_| dummy(400.0, 224.0));
+        a.mount_front_extra = std::array::from_fn(|_| dummy(200.0, 224.0));
+        a.acc_hand_on[8] = dummy(40.0, 1120.0);
+        a.acc_front[1] = dummy(40.0, 1120.0);
+        a.armor_head = vec![None, None, None, None, None, dummy(40.0, 1120.0)];
+        // Body row 6 turns slot 8 into the legacy on-hand sheet
+        // (`UsesOldFramingTexturesForWalking`, `uses_composite_front_hand_acc`).
+        let mut s = state(6, 1.0);
+        s.origin = [100.0, 200.0];
+        s.head_armor = 5;
+        s.mount = Some(MountDraw {
+            id: 54,
+            frame: 0,
+            frame_extra: 0,
+            player_offset: 0,
+            is_idle: false,
+        });
+        s.hand_on = 8;
+        s.front_acc = 1;
+        // Bladed Glove (item 1827, `Item.claw`): the second claw copy draws
+        // mid-swing (`bladed_glove_layer`).
+        s.item_type = 1827;
+        s.swing = 0.5;
+        s.item_uv = Some([0.0, 0.0, 1.0, 1.0]);
+        s.item_size = [24.0, 24.0];
+        s.item_rotation = 0.0;
+        s.use_style = 1;
+        assert_eq!(
+            weapon_draw_order_for(&s),
+            WeaponDrawOrder::BehindFrontArm,
+            "mount 54 keeps the default front-arm slot for useStyle 1"
+        );
+        let out = assemble_layers(&s, &a);
+        let extra = out
+            .iter()
+            .position(|l| l.part == PlayerPart::Mount && l.size[0] == 200.0)
+            .expect("54's drawType 3 strip");
+        let held: Vec<usize> = out
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.part == PlayerPart::HeldItem)
+            .map(|(i, _)| i)
+            .collect();
+        assert!(
+            held.len() >= 2,
+            "27_HeldItem + 30_BladedGlove claw copy: {held:?}"
+        );
+        assert!(
+            held[0] < extra,
+            "27_HeldItem (BehindFrontArm, :237) precedes 28_ArmOverItem (:239)"
+        );
+        assert!(
+            extra < *held.last().unwrap(),
+            "30_BladedGlove (:241) draws OVER the 54 strip (:239)"
+        );
+        let onhand = out
+            .iter()
+            .position(|l| l.part == PlayerPart::HandOnAcc)
+            .expect("29_OnhandAcc");
+        let front = out
+            .iter()
+            .position(|l| l.part == PlayerPart::FrontAccFront)
+            .expect("32_FrontAcc_FrontPart");
+        assert!(extra < onhand, "29_OnhandAcc (:240) follows 28_ArmOverItem");
+        assert!(
+            extra < front,
+            "32_FrontAcc_FrontPart (:244) follows 28_ArmOverItem"
         );
     }
 
@@ -12855,6 +13015,81 @@ mod w5_player_visual_tests {
             assert_eq!(c[2], c[0]);
             assert_eq!(c[3], 0.0);
         }
+    }
+
+    /// a16-225 (c2170) — `PlayerDrawLayers.cs:1825-1838`: `DrawLongCoat`'s
+    /// ChickenBonesRobe (extension 238) glow multiplies
+    /// `GetChickenBonesGlowColor(scaleByShadow: true)` (`GetImmuneAlphaPure`,
+    /// `Player.cs:54903-54915`: one `(1 - shadow)`) by
+    /// `num = stealth² · (1 - shadow)` (`:1833-1834`), i.e. the RGB carries
+    /// `(1 - shadow)² · stealth²`. The port's whole-set `apply_shadow` supplies
+    /// the first `(1 - shadow)` (as it does for every layer's base tint), so
+    /// the baked colour is `stealth² · (1 - shadow)` pre-`apply_shadow` and
+    /// `(1 - shadow)² · stealth²` assembled.
+    #[test]
+    fn a16_c2170_chicken_bones_robe_glow_scales_by_shadow_twice() {
+        let mut a = base_assets();
+        a.armor_legs = (0..600)
+            .map(|i| if i == 238 || i == 251 { tex(40.0, 1120.0) } else { None })
+            .collect();
+        a.player_glow = vec![(363, tex(40.0, 1120.0))];
+        let mut s = base();
+        s.misc_counter = 50; // the WrappedLerp triangle peaks at 1.0
+        s.stealth = 0.5;
+        s.shadow = 0.25;
+        let want: f32 = 0.5 * 0.5 * (1.0 - 0.25); // stealth² · (1 - shadow)
+        // Sitting leg armour 238 (`DrawSittingLegs` `case 238` -> `DrawLongCoat`,
+        // `:1654-1662`/`:1747-1750`): the glow strips are the alpha-0 Pants.
+        s.leg_armor = 238;
+        s.sitting = true;
+        let out = body_layers(&s, &a);
+        let glow: Vec<_> = out
+            .iter()
+            .filter(|l| l.part == PlayerPart::Pants && l.color[3] == 0.0)
+            .collect();
+        assert!(!glow.is_empty(), "legs 238 adds the GlowMask[363] copy");
+        assert!(
+            (glow[0].color[0] - want).abs() < 1e-6,
+            "DrawLongCoat bakes stealth²·(1-shadow): {:?}",
+            glow[0].color
+        );
+        // Through `assemble_layers` the whole-set `apply_shadow` adds the other
+        // (1 - shadow): assembled = (1 - shadow)² · stealth².
+        let out = assemble_layers(&s, &a);
+        let glow: Vec<_> = out
+            .iter()
+            .filter(|l| l.part == PlayerPart::Pants && l.color[3] == 0.0)
+            .collect();
+        assert!(!glow.is_empty());
+        let want2: f32 = want * (1.0 - 0.25);
+        assert!(
+            (glow[0].color[0] - want2).abs() < 1e-6,
+            "(1-shadow)²·stealth²: {:?}",
+            glow[0].color
+        );
+        // Standing long coat: body 251 -> extension 238 (`matching_body_extension`).
+        s.sitting = false;
+        s.leg_armor = -1;
+        s.body_armor = 251;
+        let out = body_layers(&s, &a);
+        let standing = out
+            .iter()
+            .find(|l| l.part == PlayerPart::ArmorLongCoat && l.color[3] == 0.0)
+            .expect("the long-coat 363 glow");
+        assert!(
+            (standing.color[0] - want).abs() < 1e-6,
+            "{:?}",
+            standing.color
+        );
+        // Seated long coat (`DrawPlayer_16_ArmorLongCoat` sitting branch ->
+        // DrawSittingLegs -> DrawLongCoat).
+        s.sitting = true;
+        let out = body_layers(&s, &a);
+        let seated = out
+            .iter()
+            .find(|l| l.part == PlayerPart::ArmorLongCoat && l.color[3] == 0.0)
+            .expect("the seated long-coat 363 glow");
+        assert!((seated.color[0] - want).abs() < 1e-6, "{:?}", seated.color);
     }
 
     /// a16-135 (c2158) — `PlayerDrawLayers.cs:1346/2005/3719`: the composite
