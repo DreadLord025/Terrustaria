@@ -3510,17 +3510,28 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             }
         }
     }
+    // The use-start vetoes: `Player.ItemCheck`'s gate (`Player.cs:43143`)
+    // requires `!selectedItemState.HasBufferedChange`, and
+    // `ItemCheck_CheckCanUse_Inner` (`Player.cs:52704-52707`) refuses every
+    // use while `Main.LocalPlayerHasPendingInventoryActions()` holds — the
+    // cursor stack (`Main.FakeCursorItem` -> the port's `mouse_item`; the
+    // CraftingRequests queue has no port, false — see `app/clicks.rs:6291`).
+    let pending_inventory_actions = !app.mouse_item.is_air();
+    let selection_change_pending = app.selection.has_buffered_change();
     // `Player.cs:42733-42751`: on the press-edge ItemCheck attempt
     // (`controlUseItem && releaseUseItem && itemAnimation == 0 && useStyle
     // != 0`) the C# recomputes `lastItemUseAttemptSuccess` from
     // `ItemCheck_TryStartUse` EVERY tick - a refusal writes `false` and
     // sends the `13`. The port defaults to `false` at this seam; the use
     // tail below writes the true half from the armed swing - a recompute,
-    // not a success-only latch (L6-9 review).
+    // not a success-only latch (L6-9 review). The 43143 buffered-change
+    // term and the 52704 pending-inventory term gate the attempt too.
     let use_attempt = app.mine_down
         && (app.mine_released || auto_reuse_attempt)
         && app.swing <= 0.0
-        && crate::item::use_style(held.kind) != 0;
+        && crate::item::use_style(held.kind) != 0
+        && !selection_change_pending
+        && !pending_inventory_actions;
     if use_attempt {
         if let Some(p) = app.player.as_mut() {
             p.last_item_use_attempt_success = false;
@@ -3640,7 +3651,9 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     let use_press_edge = app.mine_down
         && app.mine_released
         && app.attack_cd <= 0.0
-        && app.reuse_delay <= 0.0;
+        && app.reuse_delay <= 0.0
+        && !selection_change_pending
+        && !pending_inventory_actions;
     // W5 arch-dead — the Rod of Discord 1326 / Rod of Harmony 5335 arm
     // (`Player.ItemCheck_UseTeleportRod`, `Player.cs:45476-45534`, called
     // from `ItemCheck_OwnerOnlyCode` `:43594`). `rod_item_check` owns the
@@ -3649,36 +3662,40 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     if crate::rod_teleport::rod_item_check(app, use_press_edge) {
         return;
     }
-    // `Player.ItemCheck`'s consumable arms: the food (buff 26/206/207,
-    // gated by `CanUseItem`'s wellFed check `:14353`) and the drink family
-    // (the healing/mana/buff potions — `potions.rs`, S1-P-i37).
+    // `Player.ItemCheck`'s consumable arms: the food (buff 26/206/207 — the
+    // C# 1.4.6.2 `item.buffType > 0` arm has NO wellFed refusal, see below)
+    // and the drink family (the healing/mana/buff potions — `potions.rs`,
+    // S1-P-i37).
     if use_press_edge && held.count > 0 && !app.mouse_interface_now() {
         let def = registry::get(held.kind);
         if def.is_some_and(|d| d.consumable && matches!(d.buff_type, 26 | 206 | 207)) {
             let Some(def) = def else { unreachable!() };
-            // The sim-context player borrow is immutable; the fed flag was
-            // derived by this tick's scan, so the gate reads it directly.
-            let can_eat = !app.player.as_ref().is_some_and(|p| p.well_fed);
-            if can_eat {
-                let time = if def.buff_time > 0 {
-                    def.buff_time
-                } else {
-                    14400 // the 4-minute vanilla fallback
-                };
-                if let Some(p) = app.player.as_mut() {
-                    p.buffs.add_buff(def.buff_type, time);
-                    p.eat_food();
-                }
-                app.inventory[app.selected].count =
-                    app.inventory[app.selected].count.saturating_sub(1);
-                if app.inventory[app.selected].count == 0 {
-                    app.inventory[app.selected].kind = 0;
-                }
-                start_use_timers(app, held);
-                app.mine_target = None;
-                app.mine_timer = 0.0;
-                return;
+            // `Player.cs:43286-43292`: `if (item.buffType > 0) { if (whoAmI
+            // == Main.myPlayer && item.buffType != 90 && item.buffType != 27)
+            // AddBuff(item.buffType, item.buffTime); ApplyItemTime(item); }`
+            // — C# 1.4.6.2 has NO `!wellFed` refusal on the food arm (the
+            // only wellFed item gate is `CanUseStressBall`, `:14446`, the
+            // Stress Ball path in `player.rs`). `AddBuff` wipes any existing
+            // fed-state buff first (`:5272-5281`), so eating while Well Fed
+            // replaces the tier.
+            let time = if def.buff_time > 0 {
+                def.buff_time
+            } else {
+                14400 // the 4-minute vanilla fallback
+            };
+            if let Some(p) = app.player.as_mut() {
+                p.buffs.add_buff(def.buff_type, time);
+                p.eat_food();
             }
+            app.inventory[app.selected].count =
+                app.inventory[app.selected].count.saturating_sub(1);
+            if app.inventory[app.selected].count == 0 {
+                app.inventory[app.selected].kind = 0;
+            }
+            start_use_timers(app, held);
+            app.mine_target = None;
+            app.mine_timer = 0.0;
+            return;
         }
         // The drink family (S1-P-i37 — `potions.rs`): the healing potions
         // (`item.potion`, `Player.cs:42756-42758` + `:42867-42875`), the mana
@@ -3874,7 +3891,14 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     let held_pole = registry::get(held.kind).map_or(0, |d| d.fishing_pole);
     if held_pole > 0 && app.mine_down && !app.mouse_interface_now() {
         let pulley = app.player.as_ref().is_some_and(|p| p.pulley);
-        if !pulley && fishing_use(app, held, world_pos, app.mine_released) {
+        // The rod's use (reel or cast) rides the same use-start gate
+        // (`Player.cs:43143` `!HasBufferedChange` + `:52704-52707` pending
+        // inventory veto inside `ItemCheck_TryStartUse`).
+        if !pulley
+            && !selection_change_pending
+            && !pending_inventory_actions
+            && fishing_use(app, held, world_pos, app.mine_released)
+        {
             return;
         }
     }
@@ -3997,7 +4021,13 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         // The ammo shooters take the shooter path below — the throw's
         // `Item.projectile` is the ammo's projectile for them, and the shot
         // fires at `ItemTimeIsZero` mid-swing, not on the press.
-        if held_use_ammo > 0 && app.attack_cd <= 0.0 && app.reuse_delay <= 0.0 && throw_ready {
+        if held_use_ammo > 0
+            && app.attack_cd <= 0.0
+            && app.reuse_delay <= 0.0
+            && throw_ready
+            && !selection_change_pending
+            && !pending_inventory_actions
+        {
             // `ItemCheck_TryStartUse` → `ItemCheck_CheckCanUse_Inner` →
             // `HasAmmo` (`Player.cs:52021-52023`, `:52316-52319`,
             // `:53431-53446`): with NO matching ammo stack anywhere the use
@@ -4096,7 +4126,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         // use is refused (the C# `if` precedes the TryStartUse call),
         // and the 3858's `ItemCheck_Shoot` arm (`:48738`) reads 2 on
         // the very first shot of the alt swing.
-        if app.alt_function_use == 1 {
+        if app.alt_function_use == 1 && !selection_change_pending {
             app.alt_function_use = 2;
         }
         // W4-d16 — the kite arm above owns the launch (the IsAKite use
@@ -4109,6 +4139,8 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             && held_use_ammo == 0
             && !drill_tool
             && !kites::is_kite(held.kind)
+            && !selection_change_pending
+            && !pending_inventory_actions
         {
             // S1-P-i26 — the DD2 sentry use gates (`ItemCheck_CheckCanUse_Inner`,
             // `Player.cs:52079-52111`): the crystal-payment lock, the
@@ -4544,22 +4576,45 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
 /// every press a reel.
 fn fishing_use(app: &mut App, held: ItemSlot, world_pos: Vec2, press_edge: bool) -> bool {
     let owner = app.local_id as u8;
-    // `ConsumeBait`'s bait scan (`Player.cs:52452-52470`): the ammo slots
-    // 54-57 first, then the grid 0-49, matching `localAI[2]` — but the pull
-    // needs the bait BEFORE it knows which bobber bites, so resolve the best
-    // bait the same way `Fishing_GetBait` does (`:42254-42280`).
+    // `ItemCheck_CheckFishingBobber_ConsumeBait` (`Player.cs:53110-53136`):
+    // the bait is the kind stored on the bitten bobber's `localAI[2]`
+    // (`projectile_bobber.rs:435`/`:459`), scanned in `inventory[54..58]`
+    // (the port's `equip.ammo`, 4 slots) then `inventory[0..50]`; no
+    // matching slot means ConsumeBait returns false and the pull is skipped.
+    // The pool's `pull_fishing_bobbers` takes one `(type, power)` tuple, so
+    // resolve it from the first bitten bobber (`ai[0] == 0`, `ai[1] < 0 &&
+    // localAI[1] != 0`).
     let bait = {
-        let Some(p) = app.player.as_ref() else { return false };
-        let cond = p.fishing_conditions(
-            &app.inventory,
-            &app.equip.coins,
-            &app.equip.ammo,
-            app.selected,
-            &app.world,
-            app.rain.is_raining(),
-            app.rain.cloud_bg(),
-        );
-        if cond.2 > 0 { Some((cond.3, cond.2)) } else { None }
+        let stored_bait = app.projectiles.slots().iter().find_map(|q| {
+            if q.active
+                && q.owner == owner
+                && crate::projectile_bobber::handles(q.kind)
+                && q.ai[0] == 0.0
+                && q.ai[1] < 0.0
+                && q.local_ai[1] != 0.0
+            {
+                Some(q.local_ai[2])
+            } else {
+                None
+            }
+        });
+        match stored_bait {
+            Some(stored) if stored > 0.0 => {
+                let found = app
+                    .equip
+                    .ammo
+                    .iter()
+                    .take(4)
+                    .chain(app.inventory.iter().take(50))
+                    .find(|sl| sl.count > 0 && sl.kind as f32 == stored)
+                    .map(|sl| sl.kind);
+                found.map(|bait_type| {
+                    let power = registry::get(bait_type).map_or(0, |d| d.bait as i32);
+                    (bait_type, power)
+                })
+            }
+            _ => None,
+        }
     };
     let (acc_tackle_box, acc_fishing_line) = app
         .player
@@ -4725,6 +4780,11 @@ fn fishing_use(app: &mut App, held: ItemSlot, world_pos: Vec2, press_edge: bool)
     app.swing = app.swing_max;
     start_swing_extras(app, held.kind);
     app.attack_cd = app.swing_max;
+    // `Player.cs:4404-4407` / `:47680-47690`: the cast is `ItemCheck_Shoot`
+    // with `withAudioVisualFeedback: true`, whose `ApplyItemTime(sItem)`
+    // arms `itemTime = useTime` (`SetItemTime`) — the prefixed instance
+    // useTime through the shared shooter helper.
+    app.item_time = shooter_use_time_secs(held.kind, held.prefix, app.swing_max);
     true
 }
 
@@ -5062,9 +5122,15 @@ fn fire_non_ammo_shot(
     // depend on `facing` (the one that does re-borrows below).
     let (mcx, mcy) = p.mounted_center();
     let chloro_counter = p.chlorophyte_blade_counter;
-    if boomerang_use || release_use {
+    // `Player.cs:47694-47722` — the aim-facing `ChangeDir`: `flag` is true
+    // for EVERY shot item except the Wire Kite 3611 (`type == 3611` sets
+    // `flag = false`); `num = Dot(UnitX, aim)` > 0 → 1 else −1 (the zero aim
+    // takes the −1 arm too). `change_dir` carries the C# side effects
+    // (`Player.cs:42491-42516`): the `dir == direction` early-out, the
+    // pulley-2 snap and the arm/itemRotation sign flips.
+    if held.kind != 3611 {
         if let Some(pl) = app.player.as_mut() {
-            pl.facing = boomerang_facing;
+            pl.change_dir(&app.world, boomerang_facing);
         }
     }
     if boomerang_use {
@@ -5492,14 +5558,136 @@ fn fire_non_ammo_shot(
             )
         };
         if held.kind == 3531 {
-            // The Stardust Dragon Staff's chain spawn
-            // (`:48498-48554`) stays deferred — the head/segment
-            // spawn choreography (the growing chain, the tail
-            // relink) is the use-path follow-up. The chain AI
-            // itself landed at the gate (`dragon_step`, the 121
-            // arm — the i56 coverage pin demanded it); the 625-628
-            // rows book slots and fly. The buff grant + free-up
-            // above already ran.
+            // `Player.cs:49079-49137` — the Stardust Dragon Staff's chain:
+            // scan the owner's active slots for the first 625 (head) and 628
+            // (tail). Neither -> spawn the fresh 625/626/627/628 chain at the
+            // RAW cursor point (`Main.MouseWorld`, no reach clamp) with the
+            // parent keys in `ai[0]` and the next-slot links in `localAI[1]`;
+            // both -> splice two new segments (626/627) before the tail from
+            // the tail's parent key and re-link. `originalDamage = damage`
+            // (the unscaled prefixed item damage) rides every segment.
+            let mut head_slot = None;
+            let mut tail_slot = None;
+            for (idx, q) in app.projectiles.slots().iter().enumerate() {
+                if q.active && q.owner == owner {
+                    if head_slot.is_none()
+                        && q.kind == crate::projectile::STARDUST_DRAGON_HEAD
+                    {
+                        head_slot = Some(idx);
+                    }
+                    if tail_slot.is_none()
+                        && q.kind == crate::projectile::STARDUST_DRAGON_TAIL
+                    {
+                        tail_slot = Some(idx);
+                    }
+                    if head_slot.is_some() && tail_slot.is_some() {
+                        break;
+                    }
+                }
+            }
+            let spawn_dragon = |projectiles: &mut crate::projectile::ProjectilePool,
+                                kind: u16,
+                                point: Vec2,
+                                ai0: f32|
+             -> Option<usize> {
+                let row = crate::projectile::proj_data(kind)?;
+                projectiles.spawn_with_data_ai_owned(
+                    kind,
+                    owner,
+                    point.x - row.w * 0.5,
+                    point.y - row.h * 0.5,
+                    0.0,
+                    0.0,
+                    raw as i32,
+                    fx_kb,
+                    ai0,
+                    0.0,
+                )
+            };
+            match (head_slot, tail_slot) {
+                (None, None) => {
+                    // `:49103-49117`.
+                    let point = world_pos;
+                    let Some(s0) = spawn_dragon(&mut app.projectiles, proj, point, 0.0) else {
+                        return true;
+                    };
+                    let k0 = f32::from_bits(app.projectiles.key_of(s0) as u32);
+                    let Some(s1) = spawn_dragon(&mut app.projectiles, proj + 1, point, k0) else {
+                        return true;
+                    };
+                    let k1 = f32::from_bits(app.projectiles.key_of(s1) as u32);
+                    let Some(s2) = spawn_dragon(&mut app.projectiles, proj + 2, point, k1) else {
+                        return true;
+                    };
+                    let k2 = f32::from_bits(app.projectiles.key_of(s2) as u32);
+                    let Some(s3) = spawn_dragon(&mut app.projectiles, proj + 3, point, k2) else {
+                        return true;
+                    };
+                    app.projectiles.set_local_ai1(s0, s1 as f32);
+                    app.projectiles.set_local_ai1(s1, s2 as f32);
+                    app.projectiles.set_local_ai1(s2, s3 as f32);
+                    for slot in [s0, s1, s2, s3] {
+                        app.projectiles.set_original_damage(slot, unscaled);
+                    }
+                }
+                (Some(_head), Some(tail)) => {
+                    // `:49119-49125` — `((ProjectileKey)Main.projectile
+                    // [num148].ai[0]).TryGetActive(StardustDragon)`: the tail's
+                    // parent key must resolve to an active 625-628
+                    // (`ProjectileID.Sets.StardustDragon`,
+                    // `ProjectileID.cs:415`) owned by the key's
+                    // owner/generation; else abort (the C# asserts).
+                    let tail_key = app.projectiles.slots()[tail].ai[0].to_bits() as i32;
+                    let (k_owner, k_slot, k_gen) = crate::net::projectile_key_parts(tail_key);
+                    let parent = k_slot;
+                    let valid = app.projectiles.slots().get(parent).is_some_and(|q| {
+                        q.active
+                            && q.owner == k_owner
+                            && q.generation == k_gen
+                            && matches!(
+                                q.kind,
+                                crate::projectile::STARDUST_DRAGON_HEAD
+                                    | crate::projectile::STARDUST_DRAGON_BODY_1
+                                    | crate::projectile::STARDUST_DRAGON_BODY_2
+                                    | crate::projectile::STARDUST_DRAGON_TAIL
+                            )
+                            && app.projectiles.key_of(parent) == tail_key
+                    });
+                    if !valid {
+                        return true;
+                    }
+                    // `:49126-49127` — the function-level `pointPosition`
+                    // (RotatedRelativePoint(MountedCenter), not the raw mouse).
+                    let point = Vec2::new(pcx, pcy);
+                    let parent_key = f32::from_bits(app.projectiles.key_of(parent) as u32);
+                    let Some(s154) =
+                        spawn_dragon(&mut app.projectiles, proj + 1, point, parent_key)
+                    else {
+                        return true;
+                    };
+                    let k154 = f32::from_bits(app.projectiles.key_of(s154) as u32);
+                    let Some(s155) = spawn_dragon(&mut app.projectiles, proj + 2, point, k154)
+                    else {
+                        return true;
+                    };
+                    // `:49128-49131` — the re-link + the tail's new parent key.
+                    app.projectiles.set_local_ai1(parent, s154 as f32);
+                    app.projectiles.set_local_ai1(s154, s155 as f32);
+                    app.projectiles.set_local_ai1(s155, tail as f32);
+                    let k155 = f32::from_bits(app.projectiles.key_of(s155) as u32);
+                    app.projectiles.set_ai0(tail, k155);
+                    // `:49132` — `netUpdate2 = true` (no port field; the pool's
+                    // `net_update` is the mirror).
+                    app.projectiles.slots_mut()[tail].net_update = true;
+                    // `:49133-49135`.
+                    for slot in [s154, s155, tail] {
+                        app.projectiles.set_original_damage(slot, unscaled);
+                    }
+                }
+                _ => {
+                    // A half chain (head xor tail): neither C# arm matches.
+                }
+            }
         } else if held.kind == 1157 {
             // `:48436-48440` — the Pygmy Staff: one
             // `Main.rand.Next(191, 195)` kind pick, ai1 = 60
@@ -5509,11 +5697,17 @@ fn fire_non_ammo_shot(
                 app.projectiles.set_local_ai0(slot, 30.0);
             }
         } else if held.kind == 2535 {
-            // `:48468-48474` — the Optic Staff spawns BOTH twins
+            // `:49045-49055` - the Optic Staff spawns BOTH twins
             // (387 + 388) at the cursor, zero velocity (the
-            // `RotatedBy` of `Vector2.Zero`), ai1 = 1 (`:49589`).
-            for k in [proj, proj + 1] {
-                let _ = spawn_minion(&mut app.projectiles, k, 0.0, 1.0);
+            // `RotatedBy` of `Vector2.Zero`), ai1 = 1 (`:49589`), and
+            // the 388's `localAI[1]` stores the 387's key
+            // (`:49054`: `localAI[1] = Main.projectile[num145].key`).
+            let first = spawn_minion(&mut app.projectiles, proj, 0.0, 1.0);
+            let second = spawn_minion(&mut app.projectiles, proj + 1, 0.0, 1.0);
+            if let (Some(first), Some(second)) = (first, second) {
+                let key = app.projectiles.key_of(first);
+                app.projectiles
+                    .set_local_ai1(second, f32::from_bits(key as u32));
             }
         } else if held.kind == 2551 {
             // `:48476-48481` — the Spider Staff cycles
@@ -7238,9 +7432,9 @@ fn try_petting(
     use crate::projectile_ai_201_210::{closest_point_in_rect, get_petting_info, is_interactable};
     // `:37927-37930` — `gamePaused || gameMenu`: the caller's step gate
     // (the editing pass never runs paused/in-menu) folds it.
-    let Some(p) = app.player.as_ref() else {
+    if app.player.is_none() {
         return false;
-    };
+    }
     let q = &app.projectiles.slots()[slot];
     // `:37932` — `IsProjectileInteractableAndInInteractionRange`
     // (`Player.cs:23153-23169`): active + interactable + the closest-point
@@ -7258,13 +7452,16 @@ fn try_petting(
     if !matches!(q.kind, 1093 | 1094 | 1098 | 1112 | 1113 | 1118 | 1123) {
         return false;
     }
-    let (pcx, pcy) = p.center();
+    let (pcx, pcy) = app.player.as_ref().expect("the player check above").center();
     let closest = closest_point_in_rect(Vec2::new(pcx, pcy), q.pos, q.w, q.h);
     let tx = (closest.x / TILE_PX) as i32;
     let ty = (closest.y / TILE_PX) as i32;
-    let (reach_x, reach_y) = p.tile_interaction_reach();
-    if !tile_in_reach_rect(p, tx, ty, reach_x, reach_y, 0) {
-        return false;
+    {
+        let p = app.player.as_ref().expect("the player check above");
+        let (reach_x, reach_y) = p.tile_interaction_reach();
+        if !tile_in_reach_rect(p, tx, ty, reach_x, reach_y, 0) {
+            return false;
+        }
     }
     // `:37936-37942` — the mouse-world point inside the hitbox; the
     // foxsparks (1094/1113) inflate 6 each way first. XNA `Contains` is
@@ -7291,6 +7488,14 @@ fn try_petting(
     };
     app.no_throw = 4;
     app.cursor_item_icon_id = i32::from(item_icon);
+    // `Main.cs:38987-38989`: `localPlayer.cursorItemIconEnabled = true`
+    // (with `cursorItemIconID = itemIcon` above). Both mirrors arm: the
+    // layer-40 draw gate reads the Player field (`ui/interact_icon.rs:162`),
+    // and the App field is the hover-pass / tool-latch union.
+    app.cursor_item_icon_enabled = true;
+    if let Some(p) = app.player.as_mut() {
+        p.cursor_item_icon_enabled = true;
+    }
     // `:37964` — the fresh right press with the block counter clear.
     if !press_edge || block_interaction != 0 {
         return false;
@@ -7320,14 +7525,18 @@ fn try_petting(
         (target_bottom.0 + info.offset_from_pet.0).floor(),
         (target_bottom.1 + info.offset_from_pet.1).floor(),
     );
-    let (bx, by) = p.bottom();
-    let toggles_off = p.petting.is_petting && (bx, by) == snap;
-    let snap_ok = p.can_snap_to(&app.world, snap.0 - bx, snap.1 - by)
-        && crate::projectile_ai026_c::solid_tile_allow_bottom_slope(
-            &app.world,
-            snap.0 as i32 / 16,
-            snap.1 as i32 / 16,
-        );
+    let (toggles_off, snap_ok) = {
+        let p = app.player.as_ref().expect("the player check above");
+        let (bx, by) = p.bottom();
+        let toggles_off = p.petting.is_petting && (bx, by) == snap;
+        let snap_ok = p.can_snap_to(&app.world, snap.0 - bx, snap.1 - by)
+            && crate::projectile_ai026_c::solid_tile_allow_bottom_slope(
+                &app.world,
+                snap.0 as i32 / 16,
+                snap.1 as i32 / 16,
+            );
+        (toggles_off, snap_ok)
+    };
     if !toggles_off && snap_ok {
         // `:33378-33379` — `StopVanityActions()` runs BEFORE
         // `RemoveAllGrapplingHooks()`; the pool teardown lives here, so the
@@ -7458,6 +7667,8 @@ fn melee_swing_tick(
         && app.swing <= 0.0
         && app.attack_cd <= 0.0
         && app.reuse_delay <= 0.0
+        && !app.selection.has_buffered_change()
+        && app.mouse_item.is_air()
     {
         start_use_timers(app, held);
         // `Player.cs:43880-43891` runs the 5094/795/121 `ItemAnimationJustStarted`
@@ -34607,6 +34818,487 @@ mod b3_drops_app_tests {
         assert!(
             !convert_on_place(23, &t),
             "the rewrite/convert only applies to dirt (0) or grass (59)"
+        );
+    }
+}
+
+/// F297 — the C# 1.4.6.2 fixes for the use-start vetoes (c2681), the food
+/// wellFed gate (c2683), the fishing bait / item_time (c2685), the aim-facing
+/// ChangeDir (c2688), the Stardust Dragon / Optic Staff links (c2689) and
+/// the pet-hover cursor icon (c2696).
+#[cfg(test)]
+mod f297_editing_tests {
+    use super::tests::{mining_app, MINE_SCREEN};
+    use super::use_loop_tests::app_with_staff;
+    use super::*;
+
+    fn marshmallow_app() -> App {
+        let mut app = mining_app(World::new("f297".into(), 64, 128), 30, 60);
+        app.local_id = 0;
+        app.inventory[app.selected] = ItemSlot {
+            kind: 969,
+            name: "Cooked Marshmallow",
+            count: 2,
+            prefix: 0,
+        };
+        app.mine_down = true;
+        app.mine_prev_down = false;
+        app.swing = 0.0;
+        app.swing_max = 0.0;
+        app.attack_cd = 0.0;
+        app.reuse_delay = 0.0;
+        app
+    }
+
+    /// c2681 — `Player.cs:43143` (`!selectedItemState.HasBufferedChange`) and
+    /// `Player.cs:52704-52707` (`Main.LocalPlayerHasPendingInventoryActions`
+    /// veto inside `ItemCheck_CheckCanUse_Inner`): a buffered hotbar switch or
+    /// a cursor stack refuses the use start; clearing it lets the use through.
+    #[test]
+    fn c2681_use_start_refuses_buffered_change_and_pending_inventory() {
+        // Buffered hotbar switch.
+        let mut app = marshmallow_app();
+        assert!(app.selection.select(app.selected, 5, false), "buffers slot 5");
+        assert!(app.selection.has_buffered_change());
+        update_editing(&mut app, ONE_TICK_SECS, MINE_SCREEN);
+        assert_eq!(
+            app.inventory[app.selected].count, 2,
+            "no use while the selection switch is buffered (:43143)"
+        );
+        assert_eq!(app.swing, 0.0, "no swing starts");
+        assert!(
+            !app.player.as_ref().unwrap().last_item_use_attempt_success,
+            "the refused attempt leaves the 13 field false"
+        );
+        app.selection.buffered = -1;
+        app.mine_prev_down = false;
+        update_editing(&mut app, ONE_TICK_SECS, MINE_SCREEN);
+        assert_eq!(
+            app.inventory[app.selected].count, 1,
+            "the buffered veto clears once the switch is no longer pending"
+        );
+        // Cursor stack (`Main.FakeCursorItem`, `Main.cs:43731-43738`).
+        let mut app = marshmallow_app();
+        app.mouse_item = ItemSlot {
+            kind: 2,
+            name: "Stone Block",
+            count: 1,
+            prefix: 0,
+        };
+        update_editing(&mut app, ONE_TICK_SECS, MINE_SCREEN);
+        assert_eq!(
+            app.inventory[app.selected].count, 2,
+            "no use while the cursor carries a stack (:52704-52707)"
+        );
+        assert_eq!(app.swing, 0.0);
+        app.mouse_item = ItemSlot {
+            kind: 0,
+            name: "",
+            count: 0,
+            prefix: 0,
+        };
+        app.mine_prev_down = false;
+        update_editing(&mut app, ONE_TICK_SECS, MINE_SCREEN);
+        assert_eq!(
+            app.inventory[app.selected].count, 1,
+            "an empty cursor lets the use through"
+        );
+    }
+
+    /// c2681 — the weapon shot start and the `altFunctionUse` 1 → 2
+    /// conversion live inside the 43143 gate (`Player.cs:43143-43148`).
+    #[test]
+    fn c2681_weapon_shot_and_alt_conversion_refuse_a_buffered_change() {
+        let screen = Vec2::new(800.0, 600.0);
+        let mut app = app_with_staff(743); // Ruby Staff
+        assert!(app.selection.select(app.selected, 5, false));
+        app.mine_down = true;
+        app.mine_prev_down = false;
+        update_editing(&mut app, ONE_TICK_SECS, screen);
+        assert!(
+            !app.projectiles.slots().iter().any(|q| q.active),
+            "no shot while the switch is buffered"
+        );
+        assert_eq!(app.swing, 0.0, "no swing started");
+        app.selection.buffered = -1;
+        app.mine_prev_down = false;
+        update_editing(&mut app, ONE_TICK_SECS, screen);
+        assert!(
+            app.projectiles.slots().iter().any(|q| q.active && q.kind == 125),
+            "the buffered veto clears and the shot fires"
+        );
+        // The right-click 1 -> 2 conversion is inside the same gate.
+        let mut app = app_with_staff(3858); // Monk Staff T3
+        app.mine_down = false;
+        app.mine_prev_down = false;
+        app.place_down = true;
+        app.place_prev_down = false;
+        assert!(app.selection.select(app.selected, 5, false));
+        update_editing(&mut app, ONE_TICK_SECS, screen);
+        assert_eq!(
+            app.alt_function_use, 1,
+            "the 1 -> 2 conversion is blocked by a buffered change"
+        );
+        app.selection.buffered = -1;
+        update_editing(&mut app, ONE_TICK_SECS, screen);
+        assert_eq!(
+            app.alt_function_use, 2,
+            "the conversion runs once the buffer clears"
+        );
+    }
+
+    /// c2683 — C# 1.4.6.2 has no `!wellFed` refusal on the food arm
+    /// (`Player.cs:43286-43292`); `AddBuff` wipes the existing fed-state buff
+    /// and re-adds (`:5272-5281`).
+    #[test]
+    fn c2683_food_replaces_the_fed_buff_instead_of_refusing() {
+        let mut app = marshmallow_app();
+        {
+            let p = app.player.as_mut().unwrap();
+            p.buffs.add_buff(206, 1000); // Well Fed tier 2 already active
+            p.well_fed = true; // the tick-scan mirror of the active fed tier
+            p.last_item_use_attempt_success = false;
+        }
+        update_editing(&mut app, ONE_TICK_SECS, MINE_SCREEN);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(
+            app.inventory[app.selected].count, 1,
+            "the marshmallow is eaten while Well Fed (:43286-43292 has no gate)"
+        );
+        assert!(
+            p.buffs.find_buff_index(26).is_some(),
+            "the marshmallow's buff 26 is granted"
+        );
+        assert!(
+            p.buffs.find_buff_index(206).is_none(),
+            "AddBuff wipes the previous IsFedState buff (:5272-5281)"
+        );
+    }
+
+    /// c2685 — the cast runs `ItemCheck_Shoot`'s `ApplyItemTime`
+    /// (`Player.cs:4404-4407` / `:47680-47690`): `itemTime = useTime`.
+    #[test]
+    fn c2685_cast_sets_item_time_from_the_pole_use_time() {
+        let mut app = mining_app(World::new("fish".into(), 64, 128), 30, 60);
+        app.local_id = 0;
+        let held = ItemSlot {
+            kind: 2294, // Golden Fishing Rod, useTime 8
+            name: "Golden Fishing Rod",
+            count: 1,
+            prefix: 0,
+        };
+        app.inventory[app.selected] = held;
+        app.swing = 0.0;
+        app.attack_cd = 0.0;
+        app.reuse_delay = 0.0;
+        assert!(fishing_use(&mut app, held, Vec2::new(700.0, 500.0), true));
+        assert!(app.swing > 0.0, "the cast arms the swing");
+        let want = shooter_use_time_secs(held.kind, held.prefix, app.swing_max);
+        assert!(
+            (app.item_time - want).abs() < 1e-6,
+            "item_time = ApplyItemTime(useTime): {} vs {}",
+            app.item_time,
+            want
+        );
+        assert!(
+            app.projectiles.slots().iter().any(|q| q.active),
+            "the bobber spawned"
+        );
+    }
+
+    /// c2685 — `ItemCheck_CheckFishingBobber_ConsumeBait` (`Player.cs:53110-
+    /// 53136`) scans the inventory for `bobber.localAI[2]` (ammo 54..57, then
+    /// grid 0..49) and returns false when no matching slot exists.
+    #[test]
+    fn c2685_pull_uses_the_stored_bobber_bait_type() {
+        let bobber_kind = crate::projectile::BOBBER_KINDS[0];
+        // (a) Stored bait 2674 (grid slot 7) wins over the best ammo bait 2675.
+        let mut app = mining_app(World::new("fish".into(), 64, 128), 30, 60);
+        app.local_id = 0;
+        let held = ItemSlot {
+            kind: 2294,
+            name: "Golden Fishing Rod",
+            count: 1,
+            prefix: 0,
+        };
+        app.equip.ammo[0] = ItemSlot {
+            kind: 2675, // Journeyman Bait, bait 30
+            name: "Journeyman Bait",
+            count: 3,
+            prefix: 0,
+        };
+        app.inventory[7] = ItemSlot {
+            kind: 2674, // Apprentice Bait, bait 15
+            name: "Apprentice Bait",
+            count: 2,
+            prefix: 0,
+        };
+        let slot = app
+            .projectiles
+            .spawn_with_data_ai_owned(bobber_kind, 0, 480.0, 272.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0)
+            .expect("bobber row");
+        {
+            let q = &mut app.projectiles.slots_mut()[slot];
+            q.ai[0] = 0.0;
+            q.ai[1] = -100.0;
+            q.local_ai[1] = -1.0; // ConsumeBait's consume-forced sentinel
+            q.local_ai[2] = 2674.0; // the stored bait type
+        }
+        assert!(fishing_use(&mut app, held, Vec2::new(700.0, 500.0), false));
+        assert_eq!(
+            app.inventory[7].count, 1,
+            "the stored bait (2674) was drained"
+        );
+        assert_eq!(
+            app.equip.ammo[0].count, 3,
+            "the best ammo bait (2675) was not touched"
+        );
+        assert_eq!(
+            app.projectiles.slots()[slot].ai[0], 2.0,
+            "PullBobber ran (the -1 sentinel enemy spawn arm)"
+        );
+        // (b) No inventory slot matches localAI[2]: ConsumeBait false, the
+        // pull is skipped and no bait/pull draw is spent.
+        let mut app = mining_app(World::new("fish".into(), 64, 128), 30, 60);
+        app.local_id = 0;
+        app.equip.ammo[0] = ItemSlot {
+            kind: 2675,
+            name: "Journeyman Bait",
+            count: 3,
+            prefix: 0,
+        };
+        let slot = app
+            .projectiles
+            .spawn_with_data_ai_owned(bobber_kind, 0, 480.0, 272.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0)
+            .expect("bobber row");
+        {
+            let q = &mut app.projectiles.slots_mut()[slot];
+            q.ai[0] = 0.0;
+            q.ai[1] = -100.0;
+            q.local_ai[1] = -1.0;
+            q.local_ai[2] = 2676.0; // Master Bait, absent from the inventory
+        }
+        *app.rngs.stream(crate::app::RngKey::UpdatePlayers) = tr_core::UnifiedRandom::new(77);
+        let before = app
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .clone();
+        assert!(fishing_use(&mut app, held, Vec2::new(700.0, 500.0), false));
+        assert_eq!(app.equip.ammo[0].count, 3, "no bait drained");
+        assert_eq!(
+            app.projectiles.slots()[slot].ai[0], 1.0,
+            "the reel started but PullBobber was skipped"
+        );
+        assert_eq!(
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers).clone(),
+            before,
+            "no bait/pull draw without the stored bait type"
+        );
+    }
+
+    /// c2688 — the aim-facing `ChangeDir` runs for every shot item except the
+    /// Wire Kite 3611 (`Player.cs:47694-47722`).
+    #[test]
+    fn c2688_aim_facing_change_dir_runs_for_every_shot_except_3611() {
+        let screen = Vec2::new(800.0, 600.0);
+        // Ruby Staff aimed left of the player (the app_with_staff rig's
+        // cursor sits left of the player centre): ChangeDir(-1) flips facing.
+        let mut app = app_with_staff(743);
+        assert_eq!(app.player.as_ref().unwrap().facing, 1, "initial facing");
+        app.mine_down = true;
+        app.mine_prev_down = false;
+        update_editing(&mut app, ONE_TICK_SECS, screen);
+        assert_eq!(
+            app.player.as_ref().unwrap().facing, -1,
+            "the shared ChangeDir flips toward the aim"
+        );
+        assert!(
+            app.projectiles.slots().iter().any(|q| q.active && q.kind == 125),
+            "the bolt fired"
+        );
+        // The Wire Kite 3611 is the one exclusion (`if (type == 3611) flag = false`).
+        let mut app = app_with_staff(3611);
+        app.wire_tool_mode = tr_core::smart_cursor::multi_tool_mode::RED;
+        app.mine_down = true;
+        app.mine_prev_down = false;
+        update_editing(&mut app, ONE_TICK_SECS, screen);
+        assert_eq!(
+            app.player.as_ref().unwrap().facing, 1,
+            "the Wire Kite 3611 never flips the facing"
+        );
+    }
+
+    /// c2689 — the Stardust Dragon Staff 3531 fresh-chain spawn
+    /// (`Player.cs:49079-49117`) and the tail relink (`:49119-49136`).
+    #[test]
+    fn c2689_stardust_dragon_staff_spawns_and_relinks_the_chain() {
+        let screen = Vec2::new(800.0, 600.0);
+        let mut app = app_with_staff(3531);
+        let world_pos = app.mouse_world(screen);
+        app.mine_down = true;
+        app.mine_prev_down = false;
+        update_editing(&mut app, ONE_TICK_SECS, screen);
+        let chain: Vec<usize> = app
+            .projectiles
+            .slots()
+            .iter()
+            .enumerate()
+            .filter(|(_, q)| q.active && matches!(q.kind, 625 | 626 | 627 | 628))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(chain.len(), 4, "the fresh four-segment chain");
+        let kinds: Vec<u16> = chain
+            .iter()
+            .map(|&s| app.projectiles.slots()[s].kind)
+            .collect();
+        assert_eq!(kinds, vec![625, 626, 627, 628]);
+        for k in 1..4 {
+            assert_eq!(
+                app.projectiles.slots()[chain[k]].ai[0].to_bits(),
+                app.projectiles.key_of(chain[k - 1]) as u32,
+                "ai[0] carries the parent's key (:49108-49110)"
+            );
+        }
+        for k in 0..3 {
+            assert_eq!(
+                app.projectiles.slots()[chain[k]].local_ai[1],
+                chain[k + 1] as f32,
+                "localAI[1] = the next slot (:49111-49113)"
+            );
+        }
+        for &s in &chain {
+            let q = &app.projectiles.slots()[s];
+            assert_eq!(q.original_damage, 40, "originalDamage = damage (:49114-49117)");
+            let centre = q.pos + Vec2::new(q.w * 0.5, q.h * 0.5);
+            assert!(
+                (centre.x - world_pos.x).abs() < 0.01
+                    && (centre.y - world_pos.y).abs() < 0.01,
+                "the fresh chain spawns at the raw mouse world (:49105-49106)"
+            );
+        }
+        // Second use: head + tail exist -> splice 626/627 before the tail.
+        app.mine_down = true;
+        app.mine_prev_down = false;
+        app.mine_released = true;
+        app.swing = 0.0;
+        app.swing_max = 0.0;
+        app.attack_cd = 0.0;
+        app.reuse_delay = 0.0;
+        update_editing(&mut app, ONE_TICK_SECS, screen);
+        let new_chain: Vec<usize> = app
+            .projectiles
+            .slots()
+            .iter()
+            .enumerate()
+            .filter(|(_, q)| q.active && matches!(q.kind, 625 | 626 | 627 | 628))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(new_chain.len(), 6, "two segments spliced before the tail");
+        let additions: Vec<usize> = new_chain
+            .iter()
+            .copied()
+            .filter(|s| !chain.contains(s))
+            .collect();
+        assert_eq!(additions.len(), 2);
+        let (s154, s155) = (additions[0], additions[1]);
+        assert_eq!(app.projectiles.slots()[s154].kind, 626);
+        assert_eq!(app.projectiles.slots()[s155].kind, 627);
+        let (parent, tail) = (chain[2], chain[3]);
+        assert_eq!(
+            app.projectiles.slots()[s154].ai[0].to_bits(),
+            app.projectiles.key_of(parent) as u32,
+            "the new body's parent key is the old tail parent (:49126)"
+        );
+        assert_eq!(
+            app.projectiles.slots()[s155].ai[0].to_bits(),
+            app.projectiles.key_of(s154) as u32,
+            "the new second body's parent key (:49127)"
+        );
+        assert_eq!(app.projectiles.slots()[parent].local_ai[1], s154 as f32);
+        assert_eq!(app.projectiles.slots()[s154].local_ai[1], s155 as f32);
+        assert_eq!(app.projectiles.slots()[s155].local_ai[1], tail as f32);
+        assert_eq!(
+            app.projectiles.slots()[tail].ai[0].to_bits(),
+            app.projectiles.key_of(s155) as u32,
+            "the tail's ai[0] re-keys to the new second body (:49131)"
+        );
+        for s in [s154, s155, tail] {
+            assert_eq!(
+                app.projectiles.slots()[s].original_damage, 40,
+                "originalDamage = damage on the relinked segments (:49133-49135)"
+            );
+        }
+    }
+
+    /// c2689 — the Optic Staff 2535 writes the 387's key into the 388's
+    /// `localAI[1]` (`Player.cs:49045-49055`).
+    #[test]
+    fn c2689_optic_staff_links_the_spazmamini_to_the_retanimini_key() {
+        let mut app = app_with_staff(2535);
+        app.mine_down = true;
+        app.mine_prev_down = false;
+        update_editing(&mut app, ONE_TICK_SECS, Vec2::new(800.0, 600.0));
+        let ret = app
+            .projectiles
+            .slots()
+            .iter()
+            .position(|q| q.active && q.kind == 387)
+            .expect("the Retanimini spawned");
+        let spaz = app
+            .projectiles
+            .slots()
+            .iter()
+            .position(|q| q.active && q.kind == 388)
+            .expect("the Spazmamini spawned");
+        assert_eq!(
+            app.projectiles.slots()[spaz].local_ai[1].to_bits(),
+            app.projectiles.key_of(ret) as u32,
+            "localAI[1] = Main.projectile[num145].key (:49054)"
+        );
+    }
+
+    /// c2696 — `Main.TryPetting` sets `localPlayer.cursorItemIconEnabled =
+    /// true` (`Main.cs:38985-38990`); the App and Player mirrors arm on the
+    /// hover tick so the layer-40 icon gate can draw.
+    #[test]
+    fn c2696_pet_hover_arms_the_cursor_item_icon_enabled_flag() {
+        let mut app = mining_app(World::new("pet".into(), 64, 128), 30, 60);
+        app.local_id = 0;
+        let (pcx, pcy) = app.player.as_ref().unwrap().center();
+        let kind = 1094u16; // Foxsparks projectile (a pet DrawProj arm)
+        let row = crate::projectile::proj_data(kind).expect("pet projectile row");
+        let slot = app
+            .projectiles
+            .spawn_with_data_ai_owned(
+                kind,
+                0,
+                pcx - row.w * 0.5,
+                pcy - row.h * 0.5,
+                0.0,
+                0.0,
+                0,
+                0.0,
+                0.0,
+                0.0,
+            )
+            .expect("pet spawn");
+        app.no_throw = 0;
+        app.cursor_item_icon_enabled = false;
+        app.cursor_item_icon_id = 0;
+        if let Some(p) = app.player.as_mut() {
+            p.cursor_item_icon_enabled = false;
+        }
+        let consumed = try_petting(&mut app, slot, Vec2::new(pcx, pcy), false, 0);
+        assert!(!consumed, "a hover-only tick is not a consumed press");
+        assert_eq!(app.no_throw, 4, "Main.cs:38987");
+        assert_eq!(app.cursor_item_icon_id, 5664, "the foxsparks icon 5664");
+        assert!(
+            app.cursor_item_icon_enabled,
+            "Main.cs:38988 arms the App mirror"
+        );
+        assert!(
+            app.player.as_ref().unwrap().cursor_item_icon_enabled,
+            "Main.cs:38988 arms the Player field the draw gate reads"
         );
     }
 }
