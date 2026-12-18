@@ -2466,6 +2466,59 @@ fn too_windy_for_butterflies(world: &World) -> bool {
     world.wind_speed_target.abs() >= 0.4
 }
 
+/// `NPC.FindCattailTop` (`NPC.cs:81155-81182`): scans the ±30 x / ±20 y
+/// window around the land tile for an active cattail (tile 519,
+/// `frameX >= 180`) and reservoir-samples one — each hit draws
+/// `Next(num) == 0` with `num` starting at 1 and incrementing per hit.
+fn find_cattail_top(
+    world: &World,
+    rng: &mut UnifiedRandom,
+    land_x: i32,
+    land_y: i32,
+) -> Option<(i32, i32)> {
+    // `WorldGen.InWorld(landX, landY, 31)`: the 31-tile margin.
+    if land_x < 31
+        || land_x >= world.width - 31
+        || land_y < 31
+        || land_y >= world.height - 31
+    {
+        return None;
+    }
+    let (mut cattail_x, mut cattail_y) = (land_x, land_y);
+    let mut num = 1;
+    for i in land_x - 30..=land_x + 30 {
+        for j in land_y - 20..=land_y + 20 {
+            let is_cattail = world
+                .tile(i, j)
+                .is_some_and(|t| t.active() && t.kind == 519 && t.frame_x >= 180);
+            if is_cattail && rng.next_max(num) == 0 {
+                cattail_x = i;
+                cattail_y = j;
+                num += 1;
+            }
+        }
+    }
+    (cattail_x != land_x || cattail_y != land_y).then_some((cattail_x, cattail_y))
+}
+
+/// `NPC.RollDragonflyType` (`NPC.cs:5533-5540`): sand (tile 53) draws from
+/// `{595, 598, 600}`, grass/hallow from `{596, 597, 599}` via `NextFromList`.
+fn roll_dragonfly_type(rng: &mut UnifiedRandom, tile_kind: u16) -> NpcKind {
+    if tile_kind == 53 {
+        rng.next_from_slice(&[
+            NpcKind::BlackDragonfly,  // 595
+            NpcKind::OrangeDragonfly, // 598
+            NpcKind::YellowDragonfly, // 600
+        ])
+    } else {
+        rng.next_from_slice(&[
+            NpcKind::BlueDragonfly,  // 596
+            NpcKind::GreenDragonfly, // 597
+            NpcKind::RedDragonfly,   // 599
+        ])
+    }
+}
+
 /// `setFireFlyChance`'s per-dusk `fireFlyChance` / `fireFlyMultiple`
 /// (`NPC.cs:94635-94658`) have no `World` slot yet (`clock.rs` discards the
 /// picks). The night firefly arm (`:4520-4545`) and `SpawnLavaBaitCritters`
@@ -3243,13 +3296,214 @@ fn spawn_npc_at_raw(
             return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::BoundTownSlimeOld);
         }
     }
-    // The `else if (this.spawnFriendly)` block (`NPC.cs:2096-2322`): the
+    // The `else if (this.spawnFriendly)` block (`NPC.cs:2106-2635`): the
     // town-friendly critter arms spawn their critters and RETURN — they
-    // never reach the dungeon/surface/underground ladders. The port's
-    // friendly arms are unported, but the terminal refusal is essential:
-    // without it an enemy spawned on a town-friendly attempt whenever the
-    // water arms missed (the pre-fix fall-through).
+    // never reach the dungeon/surface/underground ladders. c2338 ports the
+    // `:2106-2331` head (graveyard, beach, cattail and water critter arms);
+    // the dry-tile `switch (tileType)` (`:2333-2635`) stays the documented
+    // consume-skip deviation, and the terminal refusal keeps a town-friendly
+    // attempt from falling through into the enemy ladders (the pre-fix
+    // fall-through).
     if spawn_friendly {
+        let spawn_ty = y / 16;
+        let (_, safe_area) = get_spawn_area(ctx);
+        let x_range = x >= safe_area.left && x < safe_area.right;
+        let water_tile = water_tile_probe();
+        let remix = ctx.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+        let solid = |ty: i32| {
+            ctx.world.tile(x, ty).is_some_and(|t| {
+                t.active()
+                    && !t.inactive()
+                    && tr_core::tiledata::TILE_SOLID.has(t.kind)
+            })
+        };
+        // `:2108-2122`: the graveyard critter pair (`!waterTile`): Maggot
+        // (606) / Rat (610) on `Next(2)`; a water tile skips the pair and
+        // returns.
+        if ctx.flags.zone_graveyard {
+            if water_tile {
+                return None;
+            }
+            let kind = if rng.next_max(2) == 0 {
+                NpcKind::Maggot // 606
+            } else {
+                NpcKind::Rat // 610
+            };
+            return Npc::spawn_caster(ctx.world, x, spawn_ty, kind);
+        }
+        // `:2123-2206`: the beach arm (`!xRange && isBeach`).
+        // `isBeach` = `spawnTileY <= worldSurface && (x < beachDistance ||
+        // x > maxTilesX - beachDistance)`, `beachDistance` = 380
+        // (`WorldGen.cs:86914`).
+        let is_beach = (spawn_ty as f64) <= ctx.world.world_surface
+            && (x < 380 || x > ctx.world.width - 380);
+        if !x_range && is_beach {
+            if !water_tile {
+                return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Seagull); // 602
+            }
+            // `:2127-2151`: the two air pockets above the water tile.
+            let mut num28 = -1;
+            let mut num29 = -1;
+            if ((spawn_ty as f64) < ctx.world.world_surface || remix) && spawn_ty > 50 {
+                let mut num30 = spawn_ty - 1;
+                while num30 > spawn_ty - 50 {
+                    let no_liquid = ctx.world.tile(x, num30).is_some_and(|t| t.liquid == 0);
+                    if no_liquid && !solid(num30) && !solid(num30 + 1) && !solid(num30 + 2) {
+                        num28 = num30 + 2;
+                        if !solid(num28 + 1) && !solid(num28 + 2) {
+                            num29 = num28 + 2;
+                        }
+                        break;
+                    }
+                    num30 -= 1;
+                }
+                if num28 > spawn_ty {
+                    num28 = spawn_ty;
+                }
+                if num29 > spawn_ty {
+                    num29 = spawn_ty;
+                }
+            }
+            if rng.next_max(2) == 0 {
+                let num31 = rng.next_max(4);
+                if num31 == 0 && num28 > 0 {
+                    return Npc::spawn_caster(ctx.world, x, num28, NpcKind::SeaTurtle); // 625
+                }
+                if num31 == 1 && num29 > 0 {
+                    return Npc::spawn_caster(ctx.world, x, num29, NpcKind::Dolphin); // 615
+                }
+                match num31 {
+                    2 => {
+                        let num33 = if num29 > 0 { num29 } else { spawn_ty };
+                        let kind = if tr_core::loot::roll_luck(rng, ctx.luck, 400) == 0 {
+                            NpcKind::GoldSeahorse // 627
+                        } else {
+                            NpcKind::Seahorse // 626
+                        };
+                        return Npc::spawn_caster(ctx.world, x, num33, kind);
+                    }
+                    3 => {
+                        let num32 = if num29 > 0 { num29 } else { spawn_ty };
+                        return Npc::spawn_caster(ctx.world, x, num32, NpcKind::Pufferfish); // 688
+                    }
+                    _ => return None,
+                }
+            } else if num28 > 0 && !x_range {
+                return Npc::spawn_caster(ctx.world, x, num28, NpcKind::Seagull); // 602
+            }
+            return None;
+        }
+        // `:2207-2226`: the cattail arm (surface water-edge tiles, windy/rain
+        // gates, then `FindCattailTop`'s reservoir scan). The single-`Npc`
+        // return spawns the first dragonfly and consumes the two `Next(3)`
+        // extra gates (plus their `RollDragonflyType` picks) in order.
+        let cattail = if matches!(tile_kind, 2 | 477 | 53)
+            && !too_windy_for_butterflies(ctx.world)
+            && ctx.world.raining
+            && ctx.day_time
+            && rng.next_max(2) == 0
+            && ((spawn_ty as f64) <= ctx.world.world_surface || remix)
+        {
+            find_cattail_top(ctx.world, rng, x, spawn_ty)
+        } else {
+            None
+        };
+        if let Some((cattail_x, cattail_y)) = cattail {
+            let first = if tr_core::loot::roll_luck(rng, ctx.luck, 400) == 0 {
+                NpcKind::GoldDragonfly // 601
+            } else {
+                roll_dragonfly_type(rng, tile_kind)
+            };
+            let spawned = Npc::spawn_caster(ctx.world, cattail_x, cattail_y, first);
+            if rng.next_max(3) == 0 {
+                let _ = roll_dragonfly_type(rng, tile_kind);
+            }
+            if rng.next_max(3) == 0 {
+                let _ = roll_dragonfly_type(rng, tile_kind);
+            }
+            return spawned;
+        }
+        // `:2227-2332`: the water arm (`surfaceSpawn && spawnTileY > 50 &&
+        // Next(3) != 0 && dayTime` then the air pocket, else the tile-53 /
+        // gold-critter / Goldfish fallback).
+        if water_tile {
+            if surface && spawn_ty > 50 && rng.next_max(3) != 0 && ctx.day_time {
+                // `:2231-2243`: the first air pocket within 50 tiles above.
+                let mut num34 = -1;
+                let mut num35 = spawn_ty - 1;
+                while num35 > spawn_ty - 50 {
+                    let no_liquid = ctx.world.tile(x, num35).is_some_and(|t| t.liquid == 0);
+                    if no_liquid && !solid(num35) && !solid(num35 + 1) && !solid(num35 + 2) {
+                        num34 = num35 + 2;
+                        break;
+                    }
+                    num35 -= 1;
+                }
+                if num34 > spawn_ty {
+                    num34 = spawn_ty;
+                }
+                if num34 > 0 && !x_range {
+                    match tile_kind {
+                        60 => {
+                            if rng.next_max(3) != 0 && !wind_flag(ctx.world) && !ctx.world.raining {
+                                // `:2249-2262`: 1..3 striders (Gold 613 /
+                                // Water 612) — the single-`Npc` return keeps
+                                // the exact draw order and spawns none
+                                // (recorded deviation, the `:1965-1979`
+                                // precedent).
+                                let num37 = rng.next_max(3) + 1; // Next(1, 4)
+                                for _ in 0..num37 {
+                                    let _ = tr_core::loot::roll_luck(rng, ctx.luck, 400);
+                                    let _ = rng.next_max(33); // Next(-16, 17)
+                                }
+                                return None;
+                            }
+                            return Npc::spawn_caster(ctx.world, x, num34, NpcKind::TurtleJungle); // 617
+                        }
+                        53 => {
+                            if rng.next_max(3) != 0 && !wind_flag(ctx.world) && !ctx.world.raining {
+                                // `:2270-2283`: the sand striders loop, the
+                                // same consume-only deviation.
+                                let num36 = rng.next_max(3) + 1; // Next(1, 4)
+                                for _ in 0..num36 {
+                                    let _ = tr_core::loot::roll_luck(rng, ctx.luck, 400);
+                                    let _ = rng.next_max(33); // Next(-16, 17)
+                                }
+                                return None;
+                            }
+                            return Npc::spawn_caster(ctx.world, x, num34, NpcKind::Grebe); // 608
+                        }
+                        _ => {
+                            // `:2290-2302`: `Next(5) == 0 && (tileType == 2 ||
+                            // 477)` → Turtle (616), else `Next(2)` → Duck
+                            // (362) / DuckWhite (364).
+                            if rng.next_max(5) == 0 && matches!(tile_kind, 2 | 477) {
+                                return Npc::spawn_caster(ctx.world, x, num34, NpcKind::Turtle); // 616
+                            }
+                            if rng.next_max(2) == 0 {
+                                return Npc::spawn_caster(ctx.world, x, num34, NpcKind::Duck); // 362
+                            }
+                            return Npc::spawn_caster(ctx.world, x, num34, NpcKind::DuckWhite); // 364
+                        }
+                    }
+                } else if tile_kind == 53 && x > 380 && x < ctx.world.width - 380 {
+                    return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Pupfish); // 607
+                } else if tr_core::loot::roll_luck(rng, ctx.luck, 400) == 0 {
+                    return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::GoldGoldfish); // 592
+                }
+                return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Goldfish); // 55
+            }
+            if tile_kind == 53 && x > 380 && x < ctx.world.width - 380 {
+                return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Pupfish); // 607
+            }
+            if tr_core::loot::roll_luck(rng, ctx.luck, 400) == 0 {
+                return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::GoldGoldfish); // 592
+            }
+            return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Goldfish); // 55
+        }
+        // `:2333-2635`: the dry-tile friendly `switch (tileType)` arms stay
+        // unported (documented consume-skip deviation); the terminal refusal
+        // prevents an enemy fall-through.
         return None;
     }
     // ---- the dungeon band (`NPC.cs:2626-2793`, the zone chain's
@@ -4420,11 +4674,14 @@ pub(crate) fn invasion_spawn_pick(
     if ctx.invasion_type == 3 {
         // `:1472`: `invasionSize < invasionSizeStart / 2` — an INTEGER
         // divide with no upper bound (the pre-fix fraction read was off by
-        // one on odd starts); `!AnyNPCs(491)` is the last gate.
+        // one on odd starts); `Main.rand.Next(20) == 0` is drawn BEFORE the
+        // `!AnyNPCs(491)` gate (`NPC.cs:1472`: `... && Main.rand.Next(20) == 0
+        // && !AnyNPCs(491) && !Collision.SolidTiles(...)`); the SolidTiles
+        // scan stays the documented deviation.
         if ctx.invasion_size_start > 0
             && ctx.invasion_size < ctx.invasion_size_start / 2
-            && !ctx.moon_npc_counts.contains(&491)
             && rng.next_max(20) == 0
+            && !ctx.moon_npc_counts.contains(&491)
         {
             return Some(NpcKind::FlyingDutchman); // 491
         }
@@ -5225,6 +5482,17 @@ fn slime_at_tile(slime: Option<Npc>, y_tile: i32) -> Option<Npc> {
     })
 }
 
+/// `NPC.GetBasicSlimeToSpawn_ChanceToBeHolidaySlime` (`NPC.cs:5685-5692`):
+/// a Skyblock low-tiles world draws `Next(4) == 0`, every other world
+/// `Next(3) != 0`.
+fn holiday_slime_chance(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> bool {
+    if ctx.world.skyblock_low_tiles {
+        rng.next_max(4) == 0
+    } else {
+        rng.next_max(3) != 0
+    }
+}
+
 /// `GetBasicSlimeToSpawn` with the surface `tileType` (`NPC.cs:5634-5661`).
 /// The pre-fix caller passed no tile type, so the `case 60 → -10` (Jungle
 /// Slime) and `147/161 → 147` (Ice Slime) fixed-kind arms were absent and
@@ -5253,49 +5521,52 @@ fn spawn_basic_slime_tile(
             return Npc::spawn_caster(ctx.world, x, y, NpcKind::IceSlime);
         }
     }
-    // W4-f39: `GetBasicSlimeToSpawn`'s `default:` arm opens with the two
-    // holiday slimes (`NPC.cs:5643-5651`) — `Main.halloween &&
-    // GetBasicSlimeToSpawn_ChanceToBeHolidaySlime()` → the Ice Slime 302 and
-    // `Main.xMas && ...` → `Next(333, 337)` = the ribbon slimes (333-336).
-    // The helper is `Main.rand.Next(3) != 0` outside skyblock
-    // (`:5666-5672`), and the miss (1/3) falls through to the forest ladder
-    // below, so the arm consumes exactly one draw and returns. The flags are
-    // the RESOLVED season statics (`ctx.flags.halloween`/`xmas` =
-    // `World.halloween`/`xmas`): the endless micro seeds feed them through
+    // W4-f39/c2337: `GetBasicSlimeToSpawn`'s `default:` arm opens with the
+    // two holiday slimes (`NPC.cs:5663-5670`): `Main.halloween &&
+    // GetBasicSlimeToSpawn_ChanceToBeHolidaySlime()` → SlimeMasked (302);
+    // `Main.xMas && ...` → `Main.rand.Next(333, 337)` = the four ribbon
+    // slimes SlimeRibbonWhite..Red (333-336). The helper is
+    // `GetBasicSlimeToSpawn_ChanceToBeHolidaySlime` (`:5685-5692`):
+    // `Skyblock.lowTiles ? Next(4) == 0 : Next(3) != 0`; the miss falls
+    // through to the forest ladder below. The flags are the RESOLVED season
+    // statics (`ctx.flags.halloween`/`xmas` = `World.halloween`/`xmas`): the
+    // endless micro seeds feed them through
     // `forceHalloweenForever`/`forceXMasForever` (`Main.cs:13168`/`:13135` ←
     // `WorldGen.cs:572-578`), and the Oct/Dec windows open them too.
     //
-    // Neither holiday type has a `SlimeVariant` of its own, so — like the
-    // ladder's other unmodelled outcomes — the hit lands on the port's base
-    // slime (the vanilla's own `-1` fallback of the same arm). The arm
+    // Both holiday groups are real `NpcKind` rows (`SetDefaults` 24x18 /
+    // aiStyle 1), spawned through the same `SpawnNPC(x * 16 + 8, y * 16,
+    // type)` Bottom placement as the fixed Ice Slime arm above. The arm
     // returns before the forest ladder, so the Pinky `RollLuck(180)` does
     // not run for a holiday hit.
     if surface && !jungle {
-        if ctx.flags.halloween && rng.next_max(3) != 0 {
-            return slime_at_tile(
-                Npc::spawn_slime_variant(ctx.world, x, SlimeVariant::Blue),
-                y,
-            );
+        if ctx.flags.halloween && holiday_slime_chance(ctx, rng) {
+            return Npc::spawn_caster(ctx.world, x, y, NpcKind::SlimeMasked); // 302
         }
-        if ctx.flags.xmas && rng.next_max(3) != 0 {
-            // `:5648-5651`: the xmas holiday slime is a `Next(333, 337)`
-            // pick (four ribbon slimes) — the pre-fix port consumed only
-            // the `Next(3)` chance draw and skipped the pick.
-            let _ = rng.next_max(4);
-            return slime_at_tile(
-                Npc::spawn_slime_variant(ctx.world, x, SlimeVariant::Blue),
-                y,
-            );
+        if ctx.flags.xmas && holiday_slime_chance(ctx, rng) {
+            // `:5667-5670`: `Main.rand.Next(333, 337)` = 333 + Next(4).
+            let kind = match rng.next_max(4) {
+                0 => NpcKind::SlimeRibbonWhite,  // 333
+                1 => NpcKind::SlimeRibbonYellow, // 334
+                2 => NpcKind::SlimeRibbonGreen,  // 335
+                _ => NpcKind::SlimeRibbonRed,    // 336
+            };
+            return Npc::spawn_caster(ctx.world, x, y, kind);
         }
     }
     let dist = (x - ctx.world.spawn_x).abs();
+    let expert = crate::npc::npc_expert_mode(ctx.world);
     let variant = if jungle {
         // `GetBasicSlimeToSpawn`'s `case 60` = -10, promoted below.
         SlimeVariant::Jungle
     } else if surface {
-        if rng.next_max(3) == 0 || dist < 200 {
+        // `:5671-5678`: `Next(3) == 0 || (spawnDist < 200 && !expertMode)`
+        // → Green (-3); else `Next(10) == 0 && (spawnDist > 400 ||
+        // expertMode)` → Purple (-7); else Blue (-1). The pre-fix port
+        // dropped the expertMode terms from both distance gates.
+        if rng.next_max(3) == 0 || (dist < 200 && !expert) {
             SlimeVariant::Green
-        } else if rng.next_max(10) == 0 && dist > 400 {
+        } else if rng.next_max(10) == 0 && (dist > 400 || expert) {
             SlimeVariant::Purple
         } else {
             SlimeVariant::Blue
@@ -6307,11 +6578,16 @@ mod tests {
 
     #[test]
     fn spawn_friendly_gates_the_piranha_arm() {
-        // `NPC.cs:1929`: `!spawnFriendly && waterTile && (...)` — with the
-        // town latch set the mud-floor roll short-circuits before its draw
-        // and the arm cannot return the Piranha.
+        // `NPC.cs:1939`/`:1995`: the Piranha and jellyfish water arms are
+        // gated on `!spawnFriendly`; with the town latch set the chain
+        // reaches the `else if (spawnFriendly)` block (`:2106-2331`), whose
+        // `waterTile` arm (`:2319-2331`) spawns the `tileType == 53` Pupfish
+        // (607) on a beach-bounded sand tile, else `RollLuck(goldCritterChance)
+        // == 0` → Gold Goldfish (592), else Goldfish (55), at the spawn tile.
+        // The pre-fix port returned `None` here (terminal refusal) and locked
+        // that deviation in.
         let w = piranha_pool();
-        let mut c = ctx(&w, 330.0 * 16.0, false);
+        let c = ctx(&w, 330.0 * 16.0, false);
         let mut piranha_seed = None;
         for seed in 1..500u64 {
             let mut rng = UnifiedRandom::new(seed as i32);
@@ -6323,23 +6599,107 @@ mod tests {
             }
         }
         let s = piranha_seed.expect("a Piranha seed in the sweep");
-        // `spawnFriendly` now takes the terminal refusal at the C# position
-        // (`NPC.cs:2096-2322`, c1153 B2): a town-friendly attempt never
-        // falls through to an enemy after the water arms miss, so the whole
-        // call is `None` rather than a non-Piranha spawn.
-        let n = spawn_npc_at(
-            &c,
-            &mut UnifiedRandom::new(s as i32),
-            210,
-            340 * 16,
-            false,
-            false,
-            true,
-        );
+        let mut rng = UnifiedRandom::new(s as i32);
+        let n = spawn_npc_at(&c, &mut rng, 210, 340 * 16, false, false, true)
+            .expect("the friendly pool spawns the C# water critter, not None");
         assert!(
-            n.is_none(),
-            "spawn_friendly must gate the piranha arm and refuse the fall-through"
+            matches!(n.kind, NpcKind::GoldGoldfish | NpcKind::Goldfish),
+            "spawnFriendly must gate the piranha arm and take the :2319-2331 critter arm, got {:?}",
+            n.kind
         );
+        let (nw, nh) = n.kind.size();
+        assert_eq!(n.x, 210.0 * TILE_PX + 8.0 - nw * 0.5);
+        assert_eq!(n.y, 340.0 * TILE_PX - nh);
+        // Both fallback arms fire across the seed sweep: `RollLuck(400)` →
+        // Gold Goldfish (592), else Goldfish (55).
+        let (mut gold, mut plain) = (false, false);
+        for seed in 1..6000u64 {
+            let mut rng = UnifiedRandom::new(seed as i32);
+            let n = spawn_npc_at(&c, &mut rng, 210, 340 * 16, false, false, true)
+                .unwrap_or_else(|| panic!("seed {seed}: the friendly pool returned None"));
+            match n.kind {
+                NpcKind::GoldGoldfish => gold = true,
+                NpcKind::Goldfish => plain = true,
+                other => panic!("seed {seed}: unexpected friendly kind {other:?}"),
+            }
+            if gold && plain {
+                break;
+            }
+        }
+        assert!(plain, "the :2329 Goldfish arm fires");
+        assert!(gold, "the :2325 GoldGoldfish arm fires");
+    }
+
+    #[test]
+    fn spawn_friendly_graveyard_arm_spawns_the_maggot_and_rat() {
+        // `NPC.cs:2108-2122`: `ZoneGraveyard && !waterTile` → `Next(2) == 0`
+        // ? Maggot (606) : Rat (610) at the spawn tile.
+        let w = ground_tall();
+        let mut c = ctx(&w, 300.0 * 16.0, true);
+        c.flags.zone_graveyard = true;
+        let (mut maggot, mut rat) = (false, false);
+        for seed in 0..40u64 {
+            let mut rng = UnifiedRandom::new(seed as i32);
+            let n = spawn_npc_at(&c, &mut rng, 210, 300 * 16, false, false, true)
+                .expect("graveyard friendly spawn");
+            match n.kind {
+                NpcKind::Maggot => maggot = true,
+                NpcKind::Rat => rat = true,
+                other => panic!("seed {seed}: unexpected graveyard friendly kind {other:?}"),
+            }
+        }
+        assert!(maggot && rat, "both graveyard friendly kinds fire");
+    }
+
+    #[test]
+    fn spawn_friendly_beach_arm_spawns_the_seagull() {
+        // `NPC.cs:2123-2206`: `!xRange && isBeach && !waterTile` → the
+        // Seagull (602) at the spawn tile (no draw). ground_tall x=210 sits
+        // inside `beachDistance` 380 and spawnTileY 300 <= worldSurface 310.
+        let w = ground_tall();
+        let c = ctx(&w, 300.0 * 16.0, true);
+        let mut rng = UnifiedRandom::new(3);
+        let n = spawn_npc_at(&c, &mut rng, 210, 300 * 16, false, false, true)
+            .expect("beach friendly spawn");
+        assert_eq!(n.kind, NpcKind::Seagull);
+    }
+
+    #[test]
+    fn find_cattail_top_scans_the_window() {
+        // `NPC.cs:81155-81182`: active tile 519 with `frameX >= 180` inside
+        // ±30 x / ±20 y; a land tile inside the 31-tile world margin only.
+        let mut w = ground_tall();
+        let i = w.index(208, 297);
+        w.tiles[i] = Tile {
+            kind: 519,
+            frame_x: 180,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        let mut rng = UnifiedRandom::new(0);
+        assert_eq!(find_cattail_top(&w, &mut rng, 210, 300), Some((208, 297)));
+        let mut rng = UnifiedRandom::new(0);
+        assert_eq!(find_cattail_top(&w, &mut rng, 10, 300), None);
+    }
+
+    #[test]
+    fn roll_dragonfly_type_splits_sand_and_grass_lists() {
+        // `NPC.cs:5533-5540`: tile 53 → {595, 598, 600}; else → {596, 597, 599}.
+        let sand = [
+            NpcKind::BlackDragonfly,
+            NpcKind::OrangeDragonfly,
+            NpcKind::YellowDragonfly,
+        ];
+        let grass = [
+            NpcKind::BlueDragonfly,
+            NpcKind::GreenDragonfly,
+            NpcKind::RedDragonfly,
+        ];
+        let mut rng = UnifiedRandom::new(7);
+        for _ in 0..30 {
+            assert!(sand.contains(&roll_dragonfly_type(&mut rng, 53)));
+            assert!(grass.contains(&roll_dragonfly_type(&mut rng, 2)));
+        }
     }
 
     /// The mud-floor pool world (`world_surface` 310, `rock_layer` 320, the
@@ -7028,6 +7388,108 @@ mod tests {
             let _ = spawn_npc_at(&plain, &mut b, 210, 295 * 16, false, false, false);
             assert_eq!(a, b, "the classic ladder replays per seed");
         }
+    }
+
+    #[test]
+    fn basic_slime_holiday_arms_spawn_the_csharp_kinds() {
+        // `NPC.cs:5663-5670`: the default arm's holiday slimes are the
+        // SlimeMasked (302) on halloween and `Main.rand.Next(333, 337)` =
+        // the four ribbon slimes 333-336 on xmas. The pre-fix port spawned
+        // the plain Blue slime in both arms. The chance helper
+        // (`:5685-5692`) draws `Next(3) != 0` outside skyblock, and the miss
+        // falls through to the forest ladder.
+        let w = ground_tall();
+        let mut c = ctx(&w, 300.0 * 16.0, true);
+        c.flags.halloween = true;
+        let mut masked = 0;
+        for seed in 0..60u64 {
+            let mut rng = UnifiedRandom::new(seed as i32);
+            let n = spawn_basic_slime_tile(&c, &mut rng, 210, 300, true, 1)
+                .unwrap_or_else(|| panic!("seed {seed}: the slime arm returned None"));
+            if n.kind == NpcKind::SlimeMasked {
+                masked += 1;
+                let (_, nh) = n.kind.size();
+                assert_eq!(n.y, 300.0 * TILE_PX - nh, "seed {seed}: Bottom anchor");
+            } else {
+                assert_eq!(
+                    n.kind,
+                    NpcKind::Slime,
+                    "seed {seed}: the holiday miss falls to the forest ladder"
+                );
+            }
+        }
+        assert!(masked > 0, "the halloween SlimeMasked arm fires");
+        // Xmas: the `Next(333, 337)` pick spreads across all four ribbons.
+        c.flags.halloween = false;
+        c.flags.xmas = true;
+        let mut ribbons = [0usize; 4];
+        let mut misses = 0;
+        for seed in 0..300u64 {
+            let mut rng = UnifiedRandom::new(seed as i32);
+            let n = spawn_basic_slime_tile(&c, &mut rng, 210, 300, true, 1)
+                .unwrap_or_else(|| panic!("seed {seed}: the xmas slime arm returned None"));
+            match n.kind {
+                NpcKind::SlimeRibbonWhite => ribbons[0] += 1,
+                NpcKind::SlimeRibbonYellow => ribbons[1] += 1,
+                NpcKind::SlimeRibbonGreen => ribbons[2] += 1,
+                NpcKind::SlimeRibbonRed => ribbons[3] += 1,
+                NpcKind::Slime => misses += 1,
+                other => panic!("seed {seed}: unexpected xmas slime {other:?}"),
+            }
+        }
+        assert!(
+            ribbons.iter().all(|&hits| hits > 0),
+            "all four ribbon slimes (333-336) fire, got {ribbons:?}"
+        );
+        assert!(misses > 0, "the 1/3 holiday miss reaches the forest ladder");
+    }
+
+    #[test]
+    fn basic_slime_distance_gates_read_expert_mode() {
+        // `NPC.cs:5671-5678`: `Next(3) == 0 || (spawnDist < 200 &&
+        // !Main.expertMode)` → Green (-3); else `Next(10) == 0 &&
+        // (spawnDist > 400 || Main.expertMode)` → Purple (-7); else Blue
+        // (-1). The pre-fix port dropped the expertMode terms from both
+        // gates.
+        let mut wc = ground_tall();
+        let mut we = ground_tall();
+        we.game_mode = 1; // Expert (`npc_expert_mode` = true)
+        let mut disagreements = 0;
+        for dist in [10i32, 310, 450] {
+            wc.spawn_x = 210 - dist;
+            we.spawn_x = 210 - dist;
+            let classic = ctx(&wc, 300.0 * 16.0, true);
+            let expert = ctx(&we, 300.0 * 16.0, true);
+            for seed in 0..60u64 {
+                let want = |expert_mode: bool| -> SlimeVariant {
+                    let mut r = UnifiedRandom::new(seed as i32);
+                    let picked = if r.next_max(3) == 0 || (dist < 200 && !expert_mode) {
+                        SlimeVariant::Green
+                    } else if r.next_max(10) == 0 && (dist > 400 || expert_mode) {
+                        SlimeVariant::Purple
+                    } else {
+                        SlimeVariant::Blue
+                    };
+                    if r.next_max(180) == 0 {
+                        SlimeVariant::Pinky
+                    } else {
+                        picked
+                    }
+                };
+                let mut rc = UnifiedRandom::new(seed as i32);
+                let nc = spawn_basic_slime_tile(&classic, &mut rc, 210, 300, true, 1)
+                    .unwrap_or_else(|| panic!("dist {dist} seed {seed}: classic None"));
+                let mut re = UnifiedRandom::new(seed as i32);
+                let ne = spawn_basic_slime_tile(&expert, &mut re, 210, 300, true, 1)
+                    .unwrap_or_else(|| panic!("dist {dist} seed {seed}: expert None"));
+                assert_eq!(nc.slime, want(false), "dist {dist} seed {seed}: classic");
+                assert_eq!(ne.slime, want(true), "dist {dist} seed {seed}: expert");
+                if nc.slime != ne.slime {
+                    disagreements += 1;
+                }
+            }
+        }
+        assert!(disagreements > 0, "expertMode must change the distance gates");
     }
 
     // M5-SEED-2: the `vampirism` town-NPC pick (`WorldGen.cs:19836-19844`) —
@@ -9273,6 +9735,55 @@ mod tests {
                 "outside the window the ship never spawns"
             );
         }
+    }
+
+    #[test]
+    fn the_dutchman_window_draws_next20_before_the_anynpcs_gate() {
+        // `NPC.cs:1472`: `invasionSize < invasionSizeStart / 2 &&
+        // Main.rand.Next(20) == 0 && !AnyNPCs(491) && ...` — the Next(20)
+        // roll is drawn BEFORE the AnyNPCs(491) test. The pre-fix port tested
+        // `!contains(491)` first and skipped the draw whenever a Dutchman was
+        // alive, shifting the whole crew stream.
+        let w = ground();
+        let mut c = inv_pick_ctx(&w, 3, false);
+        c.invasion_size_start = 100;
+        c.invasion_size = 49;
+        // A seed whose very first draw (`Next(20)`) is the 1/20 hit.
+        let seed = (0..5000i32)
+            .find(|&s| {
+                let mut probe = UnifiedRandom::new(s);
+                probe.next_max(20) == 0
+            })
+            .expect("a Next(20) == 0 seed");
+        let alive: [u16; 1] = [491];
+        let mut c_alive = c;
+        c_alive.moon_npc_counts = &alive;
+        // Manual C# replay: the Next(20) hit burns, the gate misses, and the
+        // crew chain continues on the advanced stream.
+        let mut want = UnifiedRandom::new(seed);
+        assert_eq!(want.next_max(20), 0);
+        let want_kind = if want.next_max(30) == 0 && !c_alive.invasion_captain_alive {
+            NpcKind::PirateCaptain
+        } else if want.next_max(11) == 0 {
+            NpcKind::PirateCorsair
+        } else if want.next_max(9) == 0 {
+            NpcKind::PirateCorsair
+        } else if want.next_max(7) == 0 {
+            NpcKind::PirateArcher
+        } else if want.next_max(3) == 0 {
+            NpcKind::PirateCaptainsMate
+        } else {
+            NpcKind::PirateDeckhand
+        };
+        let mut rng = UnifiedRandom::new(seed);
+        assert_eq!(invasion_spawn_pick(&c_alive, &mut rng), Some(want_kind));
+        assert_eq!(rng, want, "the crew stream continues after the Next(20)");
+        // Control: with no Dutchman alive the same seed takes the ship.
+        let mut rng = UnifiedRandom::new(seed);
+        assert_eq!(
+            invasion_spawn_pick(&c, &mut rng),
+            Some(NpcKind::FlyingDutchman)
+        );
     }
 
     #[test]
