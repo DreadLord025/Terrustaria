@@ -3960,10 +3960,12 @@ impl App {
     /// bill leg sends the two `110`s to the master (`:441-442`,
     /// `SendData(110, master.whoAmI, -1, null, 530/849, count, whoAmI)` тАФ
     /// the count is sent even at zero) and RETURNS: no host-side
-    /// `ConsumeItem` loops. The per-edit `SendData(17)` calls inside
-    /// `MassWireOperationStep` (`Wiring.cs:3353` etc.) ride the port's
-    /// `20 SectionRange` convention (one 1├Ч1 per changed cell, the
-    /// `tile_record_at` read-back тАФ the wire bits ride the record).
+    /// `ConsumeItem` loops. The per-edit `SendData(17, -1, -1, null, b14,
+    /// pt.X, pt.Y)` calls inside `MassWireOperationStep`
+    /// (`Wiring.cs:3437/3447/3457/3467/3477/3484/3488/3492/3496/3500`) are
+    /// replicated verbatim as `17 TileEdit` frames: the diff below maps each
+    /// changed wire/actuator channel to its C# `b14` code (place 5/12/10/16/8,
+    /// cut 6/13/11/17/9) in the step's Red, Green, Blue, Yellow, Actuator order.
     /// The subject's `Center`/`direction` come from the `13` snapshot
     /// (`PlayerNet`); the cut-cache drops spawn at that centre on the
     /// `UpdatePlayers` stream (the use-path convention).
@@ -3995,9 +3997,11 @@ impl App {
         let dir = master.is_some_and(|p| p.facing == 1);
         let ps = (m.start_x as i32, m.start_y as i32);
         let pe = (m.end_x as i32, m.end_y as i32);
-        // The changed-cell collector: the C# sends one `17` per successful
-        // Place*/Kill*; the port diffs the L-walk's bounding box (the core
-        // only ever edits cells inside it) and sends one `20` per change.
+        // The changed-cell collector: the C# sends `17` (`SendData(17, -1,
+        // -1, null, b14, pt.X, pt.Y)`) per successful Place*/Kill* inside
+        // `MassWireOperationStep` (`Wiring.cs:3412-3504`); the port diffs the
+        // L-walk's bounding box (the core only ever edits cells inside it)
+        // and emits the matching `TileEdit` (msg 17) per changed channel.
         let (lx, hx) = (ps.0.min(pe.0), ps.0.max(pe.0));
         let (ly, hy) = (ps.1.min(pe.1), ps.1.max(pe.1));
         let snap: Vec<(u8, bool)> = (ly..=hy)
@@ -4034,44 +4038,49 @@ impl App {
             &Self::mass_wire_can_place,
             &mut cut_cache,
         );
-        // The per-edit replication (the `SendData(17)` seams).
+        // The per-edit replication: `NetMessage.SendData(17, -1, -1, null,
+        // b14, pt.X, pt.Y)` (`Wiring.cs:3437-3500`) — one `TileEdit` per
+        // changed channel, in the step's Red -> Green -> Blue -> Yellow ->
+        // Actuator order (`b14` place 5/12/10/16/8, cut 6/13/11/17/9).
+        let color_order = [
+            (tr_core::wiring::WireColor::Red, 5u8, 6u8),
+            (tr_core::wiring::WireColor::Green, 12, 13),
+            (tr_core::wiring::WireColor::Blue, 10, 11),
+            (tr_core::wiring::WireColor::Yellow, 16, 17),
+        ];
         let mut i = 0usize;
         for y in ly..=hy {
             for x in lx..=hx {
                 let t = self.world.tile(x, y);
                 let act = t.is_some_and(|t| t.flags & tr_core::tile::FLAG_ACTUATOR != 0);
+                let (old_bits, old_act) = snap[i];
                 let mut bits = 0u8;
-                for (j, c) in [
-                    tr_core::wiring::WireColor::Red,
-                    tr_core::wiring::WireColor::Green,
-                    tr_core::wiring::WireColor::Blue,
-                    tr_core::wiring::WireColor::Yellow,
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    if self.world.wires.get(x, y, c) {
+                for (j, (c, _, _)) in color_order.iter().enumerate() {
+                    if self.world.wires.get(x, y, *c) {
                         bits |= 1 << j;
                     }
                 }
-                if snap[i] != (bits, act) {
-                    let (sx, sy, sw, sh) = net::clamp_tile_square(
-                        x,
-                        y,
-                        1,
-                        1,
-                        self.world.width,
-                        self.world.height,
-                    );
-                    let rec = self.tile_record_at(i32::from(sx), i32::from(sy));
-                    server.broadcast(&S2c::SectionRange(Box::new(net::SectionRange {
-                        x: sx,
-                        y: sy,
-                        w: sw,
-                        h: sh,
-                        change_type: 0,
-                        records: vec![rec],
-                    })));
+                for (j, (_, place_kind, kill_kind)) in color_order.iter().enumerate() {
+                    let bit = 1u8 << j;
+                    if (old_bits & bit) != (bits & bit) {
+                        let kind = if bits & bit != 0 { *place_kind } else { *kill_kind };
+                        server.broadcast(&S2c::TileEdit(net::TileEdit {
+                            kind,
+                            x: x as i16,
+                            y: y as i16,
+                            value: 0,
+                            style: 0,
+                        }));
+                    }
+                }
+                if old_act != act {
+                    server.broadcast(&S2c::TileEdit(net::TileEdit {
+                        kind: if act { 8 } else { 9 },
+                        x: x as i16,
+                        y: y as i16,
+                        value: 0,
+                        style: 0,
+                    }));
                 }
                 i += 1;
             }
@@ -4310,19 +4319,32 @@ impl App {
     /// The `DebugNetworkStream.Latency = ping / 2` half (`:3482`) is the
     /// unported test-harness stream тАФ the ping value stores.
     fn apply_dev_commands_shared(&mut self, d: &net::DevCommands) {
-        if !crate::env::debug_commands() {
-            return; // `:3469-3472`
+        let enabled = crate::env::debug_commands();
+        self.apply_dev_commands_gated(d, enabled);
+    }
+
+    /// The `case 94` switch body behind the `enableDebugCommands` gate
+    /// (`MessageBuffer.cs:3562-3610`): split from the presence-based
+    /// `crate::env::debug_commands()` pin so the enabled path is unit-testable.
+    /// `/setserverping` stores `Shared_ServerPing = num228` (`:3575`); the
+    /// `DebugNetworkStream.Latency = (uint)(num228 / 2)` half (`:3576`) rides
+    /// the unported `DebugNetworkStream` test-harness stream (`debug_options.rs`
+    /// documents the deviation). The `/quickload-*` harness arms (`:3578-3607`)
+    /// stay parked (the `QuickLoad` serializer/relay is unported).
+    fn apply_dev_commands_gated(&mut self, d: &net::DevCommands, enabled: bool) {
+        if !enabled {
+            return; // `:3562-3565`
         }
         let num = d.number2 as i32;
         match d.command.as_str() {
             "/showdebug" => {
-                self.debug_shared.report_command_usage = num == 1; // `:3476`
+                self.debug_shared.report_command_usage = num == 1; // `:3568-3570`
             }
             "/randomizeprojslots" => {
-                self.debug_shared.randomize_projectile_slots = num == 1; // `:3479`
+                self.debug_shared.randomize_projectile_slots = num == 1; // `:3571-3573`
             }
             "/setserverping" => {
-                self.debug_shared.server_ping = num; // `:3481`
+                self.debug_shared.server_ping = num; // `:3574-3575`
             }
             _ => {} // the `/quickload-*` harness arms stay parked
         }
@@ -8800,11 +8822,19 @@ impl App {
             }
             // `case 72` тАФ the travel shop's stock (`MessageBuffer.cs:3118-3126`):
             // the client stores the 40 shorts into `Main.travelShop`
-            // (`:3121-3124`). The shop index 19 reads them back.
+            // (`MessageBuffer.cs:3204-3212`). The shop index 19 reads them back.
             S2c::TravelShop(s) => {
                 for (i, item) in s.items.iter().enumerate() {
                     if i < self.world.travel_shop.len() {
-                        self.world.travel_shop[i] = (*item).max(0) as u16;
+                        // `MessageBuffer.cs:3209`: `Main.travelShop[num229] =
+                        // reader.ReadInt16();` — a SIGNED short widened into
+                        // `Main.travelShop`'s `int[]` (`Main.cs:1880`), no
+                        // `max(0)` clamp. The port's world field is `[u16; 40]`
+                        // (tr-core/world.rs; cross-file), so the raw 16-bit
+                        // signed bit pattern is stored unchanged and the send
+                        // side casts back via `as i16` (`:6887`), preserving
+                        // the signed value end to end.
+                        self.world.travel_shop[i] = *item as u16;
                     }
                 }
             }
@@ -20879,26 +20909,80 @@ mod message_family_tests {
         assert_eq!((relayed.off_x, relayed.off_y), (0.0, 0.0), "the netOffset zeroed (`:37447`)");
     }
 
-    /// W4-g49 `66 Unknown66` (`MessageBuffer.cs:3036-3055`): a positive heal
-    /// raises the subject's life (clamped to the max) on the host and relays.
+    /// W4-g49 `66 Unknown66` (`MessageBuffer.cs:3118-3137`, 1.4.6.2): a
+    /// positive heal raises the subject's life (clamped to the max) on the
+    /// host, raises the HealEffect text and relays to the others
+    /// (`:3131-3134` `TrySendData(66, -1, whoAmI, null, num75, num76)`).
     #[test]
     fn w4_g49_heal_player_heals_the_subject_and_relays() {
         let (mut host_app, mut client_app) = in_world_pair();
-        // Wound the host's player so the heal is observable.
-        host_app.player.as_mut().unwrap().hp = 50;
-        host_app.player.as_mut().unwrap().max_hp = 100;
+        let mut second = join_client(&mut host_app, "second");
+        let me = client_app.local_id;
+        // Wound the host's player so the local heal is observable.
+        {
+            let p = host_app.player.as_mut().unwrap();
+            p.hp = 50;
+            p.max_hp = 100;
+            p.stat_life_max2 = 100;
+        }
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::HealPlayer(net::HealPlayer {
                 player_id: 0, // the host's player
                 heal: 30,
             }));
         }
-        pump(&mut host_app, &mut client_app, 20);
-        assert_eq!(host_app.player.as_ref().unwrap().hp, 80, "the host healed 50+30 (`:3043`)");
-        // The HealEffect text spawned (`:3048`).
+        pump3(&mut host_app, &mut client_app, &mut second, 30);
+        assert_eq!(host_app.player.as_ref().unwrap().hp, 80, "the host healed 50+30 (`:3125`)");
+        // `HealEffect(num76, broadcast: false)` (`:3130`).
         assert!(
             host_app.combat_texts.iter().any(|t| t.active && t.text == "30"),
             "the heal combat text spawned"
+        );
+        // Host-side clamp to statLifeMax2: 95 + 30 = 125 caps at 100.
+        host_app.player.as_mut().unwrap().hp = 95;
+        if let NetRole::Client(client) = &client_app.net {
+            client.send(&C2s::HealPlayer(net::HealPlayer {
+                player_id: 0,
+                heal: 30,
+            }));
+        }
+        pump3(&mut host_app, &mut client_app, &mut second, 30);
+        assert_eq!(
+            host_app.player.as_ref().unwrap().hp,
+            100,
+            "the host clamp at statLifeMax2 (`:3126-3129`)"
+        );
+        // `TrySendData(66, -1, whoAmI, null, num75, num76)` (`:3133`): the
+        // relay excludes the sender and reaches the other client. Heal the
+        // SENDER's peer slot (id `me`, not slot 0 whose live hp also rides the
+        // host's `13 PlayerState` cadence) so only the `66` relay can move the
+        // second client's copy.
+        {
+            let peer = host_app.remote_players.entry(me).or_default();
+            peer.hp = 190;
+            peer.max_hp = 200;
+        }
+        {
+            let obs = second.remote_players.entry(me).or_default();
+            obs.hp = 190;
+            obs.max_hp = 200;
+        }
+        if let NetRole::Client(client) = &client_app.net {
+            client.send(&C2s::HealPlayer(net::HealPlayer {
+                player_id: me as u8,
+                heal: 30,
+            }));
+        }
+        pump3(&mut host_app, &mut client_app, &mut second, 30);
+        assert_eq!(
+            host_app.remote_players[&me].hp,
+            200,
+            "the host healed the peer 190+30 and clamped to max_hp 200 (`:3126-3129`)"
+        );
+        assert_eq!(
+            second.remote_players[&me].hp,
+            200,
+            "the 66 relay reached the second client's copy and clamped to its max 200"
         );
     }
 
@@ -20916,23 +21000,32 @@ mod message_family_tests {
         assert!(matches!(client_app.net, NetRole::Client(_)), "the UUID did not kick the client");
     }
 
-    /// W4-g49 `72 TravelMerchantItems` (`MessageBuffer.cs:3118-3126`): the
-    /// client stores the 40 shorts into `Main.travelShop`.
+    /// W4-g49 `72 TravelMerchantItems` (`MessageBuffer.cs:3204-3212`, 1.4.6.2):
+    /// the client stores the 40 signed shorts into `Main.travelShop`
+    /// (`:3209`: `= reader.ReadInt16()` into `int[]`, `Main.cs:1880`).
     #[test]
     fn w4_g49_travel_shop_stores_the_stock() {
         let (mut host_app, mut client_app) = in_world_pair();
-        let items: Vec<i16> = (0..net::TRAVEL_SHOP_MAX_SLOTS as i16).map(|i| i * 3 + 1).collect();
+        let mut items: Vec<i16> = (0..net::TRAVEL_SHOP_MAX_SLOTS as i16).map(|i| i * 3 + 1).collect();
+        // A negative wire short is stored SIGNED by the C# (`ReadInt16()`
+        // into `int[]`); the old test pinned the port's invented `max(0)`.
+        items[7] = -5;
         if let NetRole::Host(server) = &host_app.net {
             server.send(client_app.local_id, &S2c::TravelShop(net::TravelShop { items: items.clone() }));
         }
         pump(&mut host_app, &mut client_app, 20);
         for (i, item) in items.iter().enumerate() {
             assert_eq!(
-                client_app.world.travel_shop[i],
-                (*item).max(0) as u16,
-                "slot {i} stored (`:3123`)"
+                client_app.world.travel_shop[i] as i16,
+                *item,
+                "slot {i} stored signed (`:3209`)"
             );
         }
+        assert_ne!(
+            client_app.world.travel_shop[7],
+            0,
+            "the negative slot was not clamped to the empty 0"
+        );
     }
 
     /// W4-g49 `73 RequestTeleport` (`MessageBuffer.cs:3213-3232`): the kind-3
@@ -21076,14 +21169,25 @@ mod message_family_tests {
         assert!(client_app.world.angler_quest_finished, "the finished flag stored (`:3151`)");
     }
 
-    /// W4-g49 `75 AnglerQuestFinished` (`MessageBuffer.cs:3154-3163`): the
-    /// host adds the sender's name to anglerWhoFinishedToday (once).
+    /// W4-g49 `75 AnglerQuestFinished` (`MessageBuffer.cs:3240-3249`, 1.4.6.2):
+    /// the host adds `Main.player[whoAmI].name` to anglerWhoFinishedToday
+    /// (once). The name comes from the join's `4 PlayerInfo` identity, not a
+    /// hand-patched host peer record (`:3243`).
     #[test]
     fn w4_g49_angler_quest_finished_adds_the_senders_name() {
-        let (mut host_app, mut client_app) = in_world_pair();
+        let (mut host_app, mut client_app) = connect_pair("", "");
+        // The join identity is sent from `client.app.player_name` during the
+        // connect handshake; set it BEFORE drive_to (the old test patched the
+        // host's peer record by hand after the fact).
         client_app.player_name = "AnglerFan".into();
-        // The host's peer record carries the name (the join push's stand-in).
-        host_app.remote_players.get_mut(&client_app.local_id).unwrap().name = "AnglerFan".into();
+        drive_to(&mut host_app, &mut client_app, net::client_state::IN_WORLD);
+        assert_eq!(client_app.net_state, net::client_state::IN_WORLD);
+        let me = client_app.local_id;
+        assert_eq!(
+            host_app.remote_players.get(&me).map(|p| p.name.as_str()),
+            Some("AnglerFan"),
+            "the join name landed on the host's `Main.player[whoAmI].name` (`:3243`)"
+        );
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::AnglerQuestFinished);
             client.send(&C2s::AnglerQuestFinished); // a duplicate must not double-add
@@ -21092,7 +21196,7 @@ mod message_family_tests {
         assert_eq!(
             host_app.world.angler_who_finished_today,
             vec!["AnglerFan".to_string()],
-            "the sender's name added once (`:3157-3161`)"
+            "the sender's join name added once (`:3244-3247`)"
         );
     }
 
@@ -21392,6 +21496,63 @@ mod message_family_tests {
         }
     }
 
+    /// W4-g49 `79`'s second gate half (`MessageBuffer.cs:3296`, 1.4.6.2):
+    /// `if (!WorldGen.InWorld(x12, y12, 10) || !Netplay.Clients[whoAmI]
+    /// .TileSections[GetSectionX(x12), GetSectionY(y12)]) break;` — a
+    /// placement at valid coordinates inside an UNSENT section is refused:
+    /// no tile lands and no relay goes out. (The old out-of-world witness
+    /// only proved the `InWorld` half.)
+    #[test]
+    fn w4_g49_place_object_unsent_section_is_refused() {
+        let (mut host_app, mut client_app) = big_world_pair();
+        // (700, 500) is inside `InWorld(..., 10)` on the 900x600 world but in
+        // section (3, 3), which the join box never latched.
+        if let NetRole::Host(server) = &host_app.net {
+            assert!(
+                server.is_section_sent(client_app.local_id, 0, 0),
+                "the join box latched section (0, 0)"
+            );
+            assert!(
+                !server.is_section_sent(
+                    client_app.local_id,
+                    net::section_x(700),
+                    net::section_y(500),
+                ),
+                "section (3, 3) was never streamed"
+            );
+        }
+        // A solid floor at row 501 so a MISSING section gate WOULD place the
+        // table (footprint x 699..=701, rows 499..=500, resting on row 501).
+        for x in 690..=710 {
+            let i = host_app.world.index(x, 501);
+            host_app.world.tiles[i] = tr_core::Tile {
+                kind: 1,
+                ..Default::default()
+            };
+            host_app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        if let NetRole::Client(client) = &client_app.net {
+            client.send(&C2s::PlaceObject(net::PlaceObject {
+                x: 700,
+                y: 500,
+                kind: 14, // a table (3x2, origin (1,1))
+                style: 0,
+                alternative: 0,
+                random: -1,
+                direction: true,
+            }));
+        }
+        pump(&mut host_app, &mut client_app, 20);
+        assert!(
+            !host_app.world.tile_active(700, 500),
+            "the un-sent section placement was refused (`:3296`)"
+        );
+        assert!(
+            !client_app.world.tile_active(700, 500),
+            "the refused placement did not relay (`:3302-3305`)"
+        );
+    }
+
     /// W4-g49 `48 LiquidUpdate` (`MessageBuffer.cs:2407-2446`): the host
     /// applies the liquid byte + type (`:2434-2435`); a drained tile
     /// (`liquid == 0`) re-pushes as `48` to the others (`:2441`), which the
@@ -21536,8 +21697,11 @@ mod message_family_tests {
     // ---- W4-g50 (S1-I-4 lane 3): the 81-120 apply arms ----
     // WRITTEN NOT RUN (code-only swarm, no compiler).
 
-    /// `case 81` (`MessageBuffer.cs:3227-3233`): the heal number spawns a
-    /// combat text at the truncated float point with alpha-255 RGB.
+    /// `case 81` (`MessageBuffer.cs:3319-3325`, 1.4.6.2): the heal number
+    /// spawns a combat text at the truncated float point with alpha-255 RGB.
+    /// `CombatText.NewText` sets X = `location.X + Width*0.5 - measure.X*0.5`
+    /// and Y = `location.Y + Height*0.25 - measure.Y*0.5` (`CombatText.cs:86-87`);
+    /// a zero-size Rectangle adds a single `Next(0, 1)` = 0 jitter draw.
     #[test]
     fn w4_g50_the_81_heal_number_spawns_a_combat_text() {
         let (mut host_app, mut client_app) = in_world_pair();
@@ -21557,13 +21721,30 @@ mod message_family_tests {
             .expect("the 81 spawned a text");
         assert_eq!(t.text, "25");
         assert_eq!(t.color, [100, 255, 100, 255], "the RGB gains alpha 255");
-        // The spawn point is the truncated floats minus half the measured
-        // size (`CombatText.cs:86-87`); the width/height-0 rect adds no jitter.
-        assert!(t.position[0] <= 321.0 && t.position[1] <= 654.0);
+        // Exact anchor: `(int)321.9f == 321`, `(int)654.1f == 654` (C# float
+        // to int truncates toward zero) and the measured half-width/height is
+        // subtracted (`CombatText.cs:86-87`); the old `<=` bound accepted any
+        // formula landing left/above the point.
+        let size = match client_app.lookups.combat_text_font.as_ref() {
+            Some(f) => [crate::ui::text::font_width(f, &t.text, 1.0), f.line_spacing],
+            None => [t.text.chars().count() as f32 * 8.0, 10.0],
+        };
+        assert_eq!(
+            t.position[0],
+            321.0 - size[0] * 0.5,
+            "x anchored at the truncated 321.9 -> 321"
+        );
+        assert_eq!(
+            t.position[1],
+            654.0 - size[1] * 0.5,
+            "y anchored at the truncated 654.1 -> 654"
+        );
     }
 
-    /// `case 119` (`MessageBuffer.cs:3235-3242`): the string twin spawns the
-    /// resolved NetworkText at the truncated point.
+    /// `case 119` (`MessageBuffer.cs:3327-3334`, 1.4.6.2): the string twin
+    /// spawns the resolved NetworkText at the truncated point — `(int)ReadSingle`
+    /// truncates toward zero, so `-8.5 -> -8` and `100.9 -> 100` (the old
+    /// `<=` bound accepted `floor` `-9`/`100` too).
     #[test]
     fn w4_g50_the_119_combat_string_spawns_the_resolved_text() {
         let (mut host_app, mut client_app) = in_world_pair();
@@ -21583,7 +21764,20 @@ mod message_family_tests {
             .expect("the 119 spawned a text");
         assert_eq!(t.text, "Belsin was slain...");
         assert_eq!(t.color, [255, 160, 80, 255]);
-        assert!(t.position[0] <= -8.0 && t.position[1] <= 100.0);
+        let size = match client_app.lookups.combat_text_font.as_ref() {
+            Some(f) => [crate::ui::text::font_width(f, &t.text, 1.0), f.line_spacing],
+            None => [t.text.chars().count() as f32 * 8.0, 10.0],
+        };
+        assert_eq!(
+            t.position[0],
+            -8.0 - size[0] * 0.5,
+            "x truncated toward zero: -8.5 -> -8 (not floor -9)"
+        );
+        assert_eq!(
+            t.position[1],
+            100.0 - size[1] * 0.5,
+            "y truncated toward zero: 100.9 -> 100"
+        );
     }
 
     /// `case 84` (`MessageBuffer.cs:3246-3260`): the host forces the subject
@@ -22174,8 +22368,9 @@ mod message_family_tests {
         assert_eq!(client_app.shop_stock[0].item, 88);
     }
 
-    /// `case 105` (`MessageBuffer.cs:3736-3741`, `WorldGen.cs:46469-46524`):
-    /// the host flips the gem lock's 3├Ч3 frame to the on row and trips it.
+    /// `case 105` (`MessageBuffer.cs:3832-3840`, `WorldGen.cs:46926-46981`,
+    /// 1.4.6.2): the host flips the gem lock's 3x3 frame to the on row, trips
+    /// `Wiring.HitSwitch` (+ the `59` relay) and drops the gem on an ON->OFF flip.
     #[test]
     fn w4_g50_the_105_gem_lock_flips_the_frame_and_trips() {
         // The 3x3 lock needs a world wider than the flow fixture.
@@ -22202,6 +22397,8 @@ mod message_family_tests {
                 }
             }
         }
+        let host_sfx = host_app.audio.played_count();
+        let client_sfx = client_app.audio.played_count();
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::GemLockToggle(net::GemLockToggle {
                 x: 10,
@@ -22212,8 +22409,60 @@ mod message_family_tests {
         pump(&mut host_app, &mut client_app, 15);
         // The host's lock flipped to the on row (frameY 54+).
         assert!(host_app.world.tile(10, 4).unwrap().frame_y >= 54);
-        // The 3├Ч3 relay carried the flip to the client.
+        // The 3x3 relay carried the flip to the client.
         assert!(client_app.world.tile(10, 4).unwrap().frame_y >= 54);
+        // `WorldGen.ToggleGemLock` (`WorldGen.cs:46979`) runs
+        // `Wiring.HitSwitch(i - num3, j - num4)` on the host: the gem lock
+        // type 440 plays Sound 28 (`Wiring.cs:270-273`) through its queued
+        // switch click; `NetMessage.SendData(59, -1, -1, null, i - num3, j -
+        // num4)` (`WorldGen.cs:46980`) replays the same HitSwitch on the client.
+        assert_eq!(
+            host_app.audio.played_count(),
+            host_sfx + 1,
+            "the host HitSwitch played the Mech_0 click (`Wiring.cs:272`)"
+        );
+        assert_eq!(
+            client_app.audio.played_count(),
+            client_sfx + 1,
+            "the 59 relay replayed HitSwitch on the client (`WorldGen.cs:46980`)"
+        );
+        // `flag` was false on the OFF->ON flip, so the gem is NOT dropped
+        // (`if ((num != -1) & flag)` — `WorldGen.cs:46973`).
+        assert!(
+            host_app.items.iter().all(|d| d.kind != 1526),
+            "an off->on flip drops no gem (`WorldGen.cs:46973`)"
+        );
+        // Turning the ON lock OFF (on: false, frameY >= 54 so the head gate
+        // passes): the 3x3 frame returns to the off row, the gem 1526 (style
+        // 0 = amethyst) drops via `Item.NewItem` (`WorldGen.cs:46973-46975`),
+        // and HitSwitch + 59 fire again (`WorldGen.cs:46979-46980`).
+        let host_sfx = host_app.audio.played_count();
+        let client_sfx = client_app.audio.played_count();
+        if let NetRole::Client(client) = &client_app.net {
+            client.send(&C2s::GemLockToggle(net::GemLockToggle {
+                x: 10,
+                y: 4,
+                on: false,
+            }));
+        }
+        pump(&mut host_app, &mut client_app, 15);
+        assert_eq!(host_app.world.tile(10, 4).unwrap().frame_y, 0, "the host lock dropped to the off row");
+        assert_eq!(client_app.world.tile(10, 4).unwrap().frame_y, 0, "the 3x3 relay carried the off flip");
+        assert_eq!(
+            host_app.items.iter().filter(|d| d.kind == 1526).count(),
+            1,
+            "the ON->OFF toggle dropped the amethyst gem 1526 (`WorldGen.cs:46973-46975`)"
+        );
+        assert_eq!(
+            host_app.audio.played_count(),
+            host_sfx + 1,
+            "HitSwitch fired again on the off flip (`WorldGen.cs:46979`)"
+        );
+        assert_eq!(
+            client_app.audio.played_count(),
+            client_sfx + 1,
+            "the second 59 replayed HitSwitch on the client (`WorldGen.cs:46980`)"
+        );
     }
 
     /// `case 106` (`MessageBuffer.cs:3742-3751`, `Utils.cs:1078-1093`): the
@@ -22619,6 +22868,132 @@ mod message_family_tests {
         assert_eq!(hp_after, 90, "the host's copy of the sender took the 10");
     }
 
+    /// `case 117`'s host gate (`MessageBuffer.cs:3969-3989`, 1.4.6.2): the
+    /// apply runs only when `whoAmI == num37 || (Main.player[num37].hostile &&
+    /// Main.player[whoAmI].hostile)` (`:3972`); the frame is dropped whole
+    /// (no apply, no relay) otherwise. A mutual-hostile hit on the host's own
+    /// player runs the full `Player.Hurt` (classic defense reduction,
+    /// `Player.cs:38599`) and relays to the other client.
+    #[test]
+    fn w4_g50_the_117_hostile_gate_and_defense_reduction() {
+        let (mut host_app, mut client_app) = in_world_pair();
+        let mut second = join_client(&mut host_app, "second");
+        let me = client_app.local_id;
+        let second_id = second.local_id;
+        // The second client's own player is the relay witness for a peer
+        // subject: its S2c::PlayerHurtV2 arm runs the local `Hurt` path
+        // (defense 0 -> the raw packet damage).
+        second.player = Some(player::Player::spawn(&second.world));
+        {
+            let p = second.player.as_mut().unwrap();
+            p.hp = 100;
+            p.max_hp = 100;
+            p.stat_life_max2 = 100;
+            p.stat_defense = 0;
+            p.hostile = false;
+            p.hurt_cooldowns.fill(0);
+            p.immune = false;
+            p.buffs.expert_mode = false;
+            p.buffs.master_mode = false;
+        }
+        // The host's peer copy of the second client (subject slot 2).
+        {
+            let peer = host_app.remote_players.entry(second_id).or_default();
+            peer.hp = 100;
+            peer.max_hp = 100;
+            peer.hostile = false;
+        }
+        // The host's local player (slot 0): 100 hp, 10 defense, PvP off.
+        {
+            let p = host_app.player.as_mut().unwrap();
+            p.hp = 100;
+            p.max_hp = 100;
+            p.stat_life_max2 = 100;
+            p.stat_defense = 10;
+            p.hostile = false;
+            p.hurt_cooldowns.fill(0);
+            p.immune = false;
+            p.immune_time = 0;
+            p.buffs.expert_mode = false;
+            p.buffs.master_mode = false;
+        }
+        let hurt_subject = |pid: u8| net::PlayerHurtV2 {
+            player_id: pid,
+            reason: net::PlayerDeathReason::default(),
+            damage: 20,
+            hit_direction: 0,
+            crit: false,
+            pvp: false,
+            dodgeable: false,
+            cooldown_counter: 0,
+        };
+        // (1) Foreign id (the second client, slot 2), sender NOT hostile:
+        // refused (`:3972`) — neither the host's peer copy nor the observer's
+        // local player takes the hit, and nothing relays.
+        if let NetRole::Client(client) = &client_app.net {
+            client.send(&C2s::PlayerHurtV2(hurt_subject(second_id as u8)));
+        }
+        pump3(&mut host_app, &mut client_app, &mut second, 30);
+        assert_eq!(
+            host_app.remote_players[&second_id].hp,
+            100,
+            "sender not hostile: the foreign frame is refused (`:3972`)"
+        );
+        assert_eq!(
+            second.player.as_ref().unwrap().hp,
+            100,
+            "the refused frame never relays to the second client (`:3983-3986`)"
+        );
+        // (2) Sender hostile but subject NOT hostile: still refused.
+        host_app.remote_players.entry(me).or_default().hostile = true;
+        if let NetRole::Client(client) = &client_app.net {
+            client.send(&C2s::PlayerHurtV2(hurt_subject(second_id as u8)));
+        }
+        pump3(&mut host_app, &mut client_app, &mut second, 30);
+        assert_eq!(
+            host_app.remote_players[&second_id].hp,
+            100,
+            "subject not hostile: the foreign frame is refused (`:3972`)"
+        );
+        assert_eq!(
+            second.player.as_ref().unwrap().hp,
+            100,
+            "the second refused frame never relays"
+        );
+        // (3) Mutual hostile on the peer subject (both `hostile` true):
+        // the host applies 20 to its peer copy (the peer-hp branch takes the
+        // raw damage; `PlayerNet` carries no defense) and relays; the second
+        // client's local `Hurt` takes 20 (defense 0).
+        host_app.remote_players.entry(second_id).or_default().hostile = true;
+        if let NetRole::Client(client) = &client_app.net {
+            client.send(&C2s::PlayerHurtV2(hurt_subject(second_id as u8)));
+        }
+        pump3(&mut host_app, &mut client_app, &mut second, 30);
+        assert_eq!(
+            host_app.remote_players[&second_id].hp,
+            80,
+            "mutual hostile: the host applied 20 to its peer copy (`:3982`)"
+        );
+        assert_eq!(
+            second.player.as_ref().unwrap().hp,
+            80,
+            "the 117 relay reached the second client and ran its local Hurt (`:3985`)"
+        );
+        // (4) Defense reduction on the host's LOCAL player (slot 0) via the
+        // mutual-hostile gate: `Player.Hurt` classic defense is
+        // `20 - 10 * 0.5 = 15` (`Player.cs:38599`), so life drops 100 -> 85.
+        host_app.player.as_mut().unwrap().hostile = true;
+        if let NetRole::Client(client) = &client_app.net {
+            client.send(&C2s::PlayerHurtV2(hurt_subject(0)));
+        }
+        pump3(&mut host_app, &mut client_app, &mut second, 30);
+        assert_eq!(
+            host_app.player.as_ref().unwrap().hp,
+            85,
+            "mutual hostile landed on slot 0: 20 - 10*0.5 = 15 (`Player.cs:38599`)"
+        );
+    }
+
     /// `case 118` (`MessageBuffer.cs:3887-3904`): the host forces the subject
     /// to the sender; the local player dies and the death pipeline runs.
     #[test]
@@ -22685,10 +23060,12 @@ mod message_family_tests {
         assert_eq!(host_app.emotes.bubbles.len(), before, "the over-range id refused");
     }
 
-    /// `case 109` (`MessageBuffer.cs:3774-3788`, `Wiring.cs:419-453`): the
-    /// host walks the sender's L-rectangle over the sender's wire stock,
-    /// replicates the changed cells and bills the master with the two 110s;
-    /// the client pays and clears `wireOperationsCooldown`.
+    /// `case 109` (`MessageBuffer.cs:3876-3890`, `Wiring.cs:419-453`, 1.4.6.2):
+    /// the host walks the sender's L-rectangle over the sender's wire stock,
+    /// replicates each changed cell as the C# `17 TileEdit` (`SendData(17,
+    /// -1, -1, null, b14, pt.X, pt.Y)`, `Wiring.cs:3437-3500`) and bills the
+    /// master with the two 110s; the client applies the `TileEdit` kind 5
+    /// (PlaceWire red) and pays, clearing `wireOperationsCooldown`.
     #[test]
     fn w4_g50_the_109_mass_wire_walks_the_senders_stock_and_bills() {
         // The drag rectangle starts at x=10, outside the 8-tile flow world.
@@ -22718,6 +23095,7 @@ mod message_family_tests {
             prefix: 0,
         };
         client_app.player.as_mut().unwrap().wire_operations_cooldown = 60;
+        let client_sfx = client_app.audio.played_count();
         // A single-cell Red drag at (10, 2): one wire placed, one billed.
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::MassWireOperation(net::MassWireOperation {
@@ -22743,7 +23121,16 @@ mod message_family_tests {
                 .world
                 .wires
                 .get(10, 4, tr_core::wiring::WireColor::Red),
-            "the 20 replication carried the wire bit to the client"
+            "the 17 TileEdit replication carried the wire bit to the client"
+        );
+        // The relay is a `17 TileEdit` (b14 = 5, PlaceWire red), not the old
+        // `20 SectionRange`: the client's `TileEdit` kind-5 arm plays the
+        // PlaceWire Dig cue (`WorldGen.cs:58115`) and draws the pitch, while
+        // the `20` reader is silent.
+        assert_eq!(
+            client_app.audio.played_count(),
+            client_sfx + 1,
+            "the client's 17 kind-5 TileEdit arm played the PlaceWire cue (`Wiring.cs:3437`)"
         );
         assert_eq!(client_app.inventory[0].count, 19, "the 110 bill consumed one wire");
         assert_eq!(
@@ -22851,6 +23238,89 @@ mod message_family_tests {
         }
     }
 
+    /// `case 94`'s ENABLED switch (`MessageBuffer.cs:3556-3610`, 1.4.6.2): the
+    /// env pin `TR_DEBUG_COMMANDS` is presence-based, so the enabled path is
+    /// exercised by calling the gated switch directly (`apply_dev_commands_gated`)
+    /// with the `enabled = true` the C# `:3562` gate passes. `/setserverping`
+    /// stores `Shared_ServerPing = num228` where `num228 = (int)ReadSingle()`
+    /// (`:3560`/`:3575`), and `/showdebug` / `/randomizeprojslots` compare the
+    /// truncated int to 1 (`:3568-3573`). The `DebugNetworkStream.Latency =
+    /// (uint)(num228 / 2)` arm (`:3576`) and the `/quickload-*` harness arms
+    /// (`:3578-3607`) stay documented-deviations (the `DebugNetworkStream`
+    /// test-harness stream and `QuickLoad` serializer/relay are unported;
+    /// `debug_options.rs:17-18`).
+    #[test]
+    fn w4_g50_the_94_dev_commands_enabled_switch_stores_the_shared_state() {
+        let mut app = flow_app(None, Vec::<PlayerEntry>::new(), Vec::<WorldEntry>::new());
+        app.apply_dev_commands_gated(
+            &net::DevCommands {
+                command: "/setserverping".into(),
+                number: 0,
+                number2: 121.9,
+                number3: 0.0,
+            },
+            true,
+        );
+        assert_eq!(app.debug_shared.server_ping, 121, "`(int)ReadSingle` truncates 121.9 -> 121 (`:3560`/`:3575`)");
+        // The disabled gate stores nothing even for a valid command.
+        app.apply_dev_commands_gated(
+            &net::DevCommands {
+                command: "/setserverping".into(),
+                number: 0,
+                number2: 40.0,
+                number3: 0.0,
+            },
+            false,
+        );
+        assert_eq!(app.debug_shared.server_ping, 121, "the disabled gate refused the store (`:3562-3565`)");
+        // `/showdebug`: `num228 == 1` on the truncated int.
+        app.apply_dev_commands_gated(
+            &net::DevCommands {
+                command: "/showdebug".into(),
+                number: 0,
+                number2: 1.9,
+                number3: 0.0,
+            },
+            true,
+        );
+        assert!(app.debug_shared.report_command_usage, "1.9 -> 1 selects the true arm (`:3568-3570`)");
+        app.apply_dev_commands_gated(
+            &net::DevCommands {
+                command: "/showdebug".into(),
+                number: 0,
+                number2: 0.0,
+                number3: 0.0,
+            },
+            true,
+        );
+        assert!(!app.debug_shared.report_command_usage, "0 clears the flag (`:3569`)");
+        // `/randomizeprojslots`.
+        app.apply_dev_commands_gated(
+            &net::DevCommands {
+                command: "/randomizeprojslots".into(),
+                number: 0,
+                number2: 1.0,
+                number3: 0.0,
+            },
+            true,
+        );
+        assert!(app.debug_shared.randomize_projectile_slots, "(`:3571-3573`)");
+        // The parked `/quickload-*` arms and unknown commands store nothing.
+        for command in ["/quickload-clientprobe", "/quickload-clientresp x", "/unknown"] {
+            app.apply_dev_commands_gated(
+                &net::DevCommands {
+                    command: command.into(),
+                    number: 7,
+                    number2: 9.0,
+                    number3: 0.0,
+                },
+                true,
+            );
+        }
+        assert_eq!(app.debug_shared.server_ping, 121, "no parked arm touched the shared state");
+        assert!(app.debug_shared.randomize_projectile_slots);
+    }
+
     /// W4-f21b тАФ `57 Unknown57` (`MessageBuffer.cs:2631-2638`): the join
     /// push (`:867`) carries the host's three world-evil bytes and the
     /// client stores them into `WorldGen.tGood/tEvil/tBlood`'s port fields.
@@ -22859,12 +23329,14 @@ mod message_family_tests {
         let (mut host_app, mut client_app) = connect_pair("", "");
         host_app.world.t_good = 37;
         host_app.world.t_evil = 12;
-        host_app.world.t_blood = 0;
+        // A non-zero third byte: 0 matched the default and left `tBlood`
+        // effectively unchecked (`MessageBuffer.cs:2716-2718` reads three bytes).
+        host_app.world.t_blood = 200;
         drive_to(&mut host_app, &mut client_app, net::client_state::IN_WORLD);
         assert_eq!(client_app.net_state, net::client_state::IN_WORLD);
-        assert_eq!(client_app.world.t_good, 37, "tGood stored (:2634)");
-        assert_eq!(client_app.world.t_evil, 12, "tEvil stored (:2635)");
-        assert_eq!(client_app.world.t_blood, 0, "tBlood stored (:2636)");
+        assert_eq!(client_app.world.t_good, 37, "tGood stored (:2716)");
+        assert_eq!(client_app.world.t_evil, 12, "tEvil stored (:2717)");
+        assert_eq!(client_app.world.t_blood, 200, "tBlood stored (:2718)");
     }
 
     /// W4-f21b тАФ `76 QuestsCountSync` (`MessageBuffer.cs:3164-3182`): the
@@ -23119,7 +23591,7 @@ mod message_family_tests {
         host_app.remote_players.get_mut(&1).unwrap().y = 200.0;
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::ManaEffect(net::ManaEffect {
-                player_id: 200, // spoofed тАФ forced to 1
+                player_id: 200, // spoofed — forced to 1
                 amount: 50,
             }));
         }
@@ -23131,14 +23603,25 @@ mod message_family_tests {
             .collect();
         assert_eq!(texts.len(), 1, "one HealMana text for the peer");
         assert_eq!(texts[0].color, crate::combat_text::HEAL_MANA);
-        // `CombatText.NewText` places X at `rect.X + rect.Width*0.5 -
-        // measure.X*0.5` then adds the ┬▒Width/2 jitter (`CombatText.cs:86,88`);
-        // the peer rect is the 20-wide body, so the point sits in 100..=120,
-        // not exactly on the body's left edge.
+        // `CombatText.NewText` places X at
+        // `location.X + location.Width*0.5 - vector.X*0.5`
+        // (`CombatText.cs:86-87`), then adds the
+        // `Next(-(int)(Width*0.5), (int)(Width*0.5) + 1)` jitter
+        // (`:88`) = `Next(-10, 11)` on the 20-wide peer body. With the rect
+        // at x = 100 the base is `110 - measure.X*0.5`, so the landed point
+        // sits in `base ± 10` — the old `100..=120` range ignored the
+        // `-measure.X*0.5` centring term (and the base is 102, not 110).
+        let size = match host_app.lookups.combat_text_font.as_ref() {
+            Some(f) => [crate::ui::text::font_width(f, &texts[0].text, 1.0), f.line_spacing],
+            None => [texts[0].text.chars().count() as f32 * 8.0, 10.0],
+        };
+        let base_x = 100.0 + 20.0 * 0.5 - size[0] * 0.5; // `:86`
         assert!(
-            (100.0..=120.0).contains(&texts[0].position[0]),
-            "the centred HealMana point: {}",
-            texts[0].position[0]
+            (base_x - 10.0..=base_x + 10.0).contains(&texts[0].position[0]),
+            "the centred HealMana point {} not in [{}, {}]",
+            texts[0].position[0],
+            base_x - 10.0,
+            base_x + 10.0
         );
     }
 
