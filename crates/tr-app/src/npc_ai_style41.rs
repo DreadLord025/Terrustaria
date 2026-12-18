@@ -71,6 +71,19 @@
 //!   `npc_ai_slime::wet_collision` (the exact `Collision.WetCollision`
 //!   box) for the honey/shimmer slowdown (`:93828-93845`); lava keeps
 //!   the water 0.5 (`NPC.cs:6029-6031`).
+//! * `Collision_WaterCollision`'s wet-transition block (`:94335-94558`,
+//!   reached from `UpdateCollision` `:93809-93819`) is split across the
+//!   port: the sim's post-AI `ambient_sound::water_collision_sounds` /
+//!   `water_collision_tail` pass (`world_sim/npcs.rs:11849-11988`,
+//!   `ambient_sound.rs:1532-1726`) owns the entry/exit `PlaySound(19)`
+//!   cue, the `wetCount` arm/decrement, the per-liquid latches and the
+//!   exit `velocity.X *= 0.5f` (one-tick-late residual, a05-S05-108-3);
+//!   this step latches `honey_wet`/`shimmer_wet` at the pre-move
+//!   `WetCollision` probe (`:94347-94358`, cleared when dry
+//!   `:93810-93814`) so `MoveWhileWet` reads the C# slow row. The splash
+//!   dust bursts (`:94379-94434` / `:94477-94532`) and their shimmer
+//!   `Main.rand.Next(6)` draws stay unported at the global pass (the
+//!   documented skip: it has no dust handles / `water_style` there).
 //! * `Main.player[this.target]` (`:29976`/`:30036-30037`/`:30125`) —
 //!   the C# reads slot 255 (the inactive zero player) before the first
 //!   target pick; the port's one session player stands in on every
@@ -186,21 +199,44 @@ pub fn style41_step(
     if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
         npc.vx = 0.0;
     }
+    // `UpdateCollision`'s wet probe (`NPC.cs:93808-93819`): the exact
+    // `Collision.WetCollision` box (`Collision.cs:1575-1655`) runs BEFORE
+    // `oldVelocity` is captured (`:93821`), so the per-liquid `Slowdown`
+    // (`:93828-93845`: shimmer 0.375 / honey 0.25 / lava and water 0.5 —
+    // `NPC.cs:6029-6035`) and the `MoveWhileWet` choice read this tick's
+    // probe. `honeyWet`/`shimmerWet` latch while `wet` and clear only when
+    // dry (`:94347-94358`, `:93810-93814`). Lava counts as wet in the
+    // water pass, so it falls to `lavaMovementSpeed` 0.5 (the else arm).
+    //
+    // The rest of `Collision_WaterCollision`'s wet-transition block —
+    // the entry/exit splash dust bursts (`:94379-94434` / `:94477-94532`,
+    // including the shimmer `Main.rand.Next(6)` colour rolls), the
+    // `PlaySound(19)` cue, the `wetCount` arm/decrement (`:93816-93819`)
+    // and the exit `velocity.X *= 0.5f` (`:94462`) — is owned by the
+    // sim's post-AI `ambient_sound::water_collision_sounds` /
+    // `water_collision_tail` pass (`world_sim/npcs.rs:11849-11988`,
+    // `ambient_sound.rs:1532-1726`), which runs for these kinds
+    // (`no_tile_collide` is false). The dust/RNG half is still the
+    // documented skip at that site; porting it here would need the
+    // caller's `water_style` seam plus skipping the global pass (cross-
+    // file, see the audit report).
+    let (w, h) = npc.size();
+    let (wet_now, honey_now, shimmer_now) =
+        crate::npc_ai_slime::wet_collision(world, npc.x, npc.y, w as i32, h as i32);
+    npc.wet = wet_now;
+    if wet_now {
+        npc.honey_wet = npc.honey_wet || honey_now;
+        npc.shimmer_wet = npc.shimmer_wet || shimmer_now;
+    } else {
+        npc.honey_wet = false;
+        npc.shimmer_wet = false;
+    }
     // `Entity.oldVelocity` (`:93821`) — captured before the clip; the wet
     // bounce reads it next tick.
     npc.old_vx = npc.vx;
     npc.old_vy = npc.vy;
     npc.collide_x = false;
     npc.collide_y = false;
-    let (w, h) = npc.size();
-    // `Collision.WetCollision` (`Collision.cs:1575-1655`, reached via
-    // `Collision_WaterCollision` `NPC.cs:94346-94358`) at the collision
-    // box: the FIRST liquid cell drives the honey/shimmer latch and the
-    // per-liquid `Slowdown` (`:93828-93845`: shimmer 0.375 / honey 0.25 /
-    // lava and water 0.5 — `NPC.cs:6029-6035`). Lava counts as wet in the
-    // water pass, so it falls to `lavaMovementSpeed` 0.5 (the else arm).
-    let (wet_now, honey_wet, shimmer_wet) =
-        crate::npc_ai_slime::wet_collision(world, npc.x, npc.y, w as i32, h as i32);
     // `Collision_MoveNormal` (`:94006-94009`): the wall-limited velocity at
     // the full probe, `fallThrough`/`fall2` false (the style-41 kinds take
     // the `Collision_DecideFallThroughPlatforms` default).
@@ -220,9 +256,9 @@ pub fn style41_step(
         if tc.up {
             npc.vy = 0.01;
         }
-        let slow = if shimmer_wet {
+        let slow = if npc.shimmer_wet {
             SHIMMER_SLOWDOWN
-        } else if honey_wet {
+        } else if npc.honey_wet {
             HONEY_SLOWDOWN
         } else {
             WATER_SLOWDOWN
@@ -1030,6 +1066,67 @@ mod tests {
         style41_step(&mut d, &w, &player, 177, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
         assert_eq!(d.facing, 1, "177 is excluded from the wet bounce");
         assert_eq!(d.vy, -10.0 + WET_GRAVITY, "no buoyancy for the Derpling");
+    }
+
+    /// Audit 3 c1115 — `honeyWet`/`shimmerWet` latch while `wet` and clear
+    /// only when dry (`NPC.cs:94347-94358`, `:93810-93814`): a body that
+    /// leaves a honey cell but stays wet keeps the honey slow row
+    /// (`:93828-93845`); once dry both latches clear.
+    #[test]
+    fn audit3_c1115_the_honey_and_shimmer_latches_hold_while_wet() {
+        use tr_core::tile::LiquidKind;
+        let mut w = arena();
+        let player = player_at(&w, 150.0 * 16.0, 110.0 * 16.0);
+        let mut n = hopper(174, 80.0 * 16.0);
+        n.ai[2] = 1.0;
+        n.ai[0] = -100000.0;
+        n.vy = 0.0;
+        n.vx = 0.0;
+        // Honey in the cells under the hopper's box.
+        for ty in 116..=120 {
+            for tx in 77..=83 {
+                let i = w.index(tx, ty);
+                w.tiles[i].liquid = 255;
+                w.tiles[i].set_liquid_kind(LiquidKind::Honey);
+            }
+        }
+        style41_step(
+            &mut n, &w, &player, 174,
+            &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w),
+        );
+        assert!(n.wet, "honey makes the body wet");
+        assert!(n.honey_wet, "the honey latch set while wet (:94347-94350)");
+        assert!(!n.shimmer_wet);
+        // Move into shimmer cells (still wet): the honey latch holds and
+        // the shimmer latch joins it (both cleared only when dry).
+        for ty in 116..=120 {
+            for tx in 77..=83 {
+                let i = w.index(tx, ty);
+                w.tiles[i].set_liquid_kind(LiquidKind::Shimmer);
+            }
+        }
+        style41_step(
+            &mut n, &w, &player, 174,
+            &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w),
+        );
+        assert!(n.wet, "shimmer keeps the body wet");
+        assert!(n.honey_wet, "honey_wet latches across a wet tick (:93810-93814)");
+        assert!(n.shimmer_wet, "shimmer_wet latches while wet (:94351-94353)");
+        // Dry: both latches clear (`:93810-93814`).
+        for ty in 110..=125 {
+            for tx in 70..=90 {
+                let i = w.index(tx, ty);
+                w.tiles[i].liquid = 0;
+                w.tiles[i].clear_liquid_kind();
+            }
+        }
+        style41_step(
+            &mut n, &w, &player, 174,
+            &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w),
+        );
+        assert!(!n.wet, "dry after the liquid is removed");
+        assert!(!n.honey_wet, "honey_wet cleared when dry");
+        assert!(!n.shimmer_wet, "shimmer_wet cleared when dry");
     }
 
     /// `NPC.cs:30116-30158` — the airborne steer: the 3 cap (Herpling)

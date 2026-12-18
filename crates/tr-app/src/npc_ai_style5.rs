@@ -195,7 +195,15 @@ pub fn style5_tail(npc: &mut Npc, env: &Style5TailEnv<'_>, rng: &mut UnifiedRand
         return out;
     }
     // `:50741-50753` — the group's wet arm (the Moth's shape verbatim).
-    if npc.wet {
+    // Type 42 is owned by the live caller `npc.rs::update_hover`:
+    // `hover_dust_wet` runs `HoverParams::HORNET`'s `HoverWet::Hornet`
+    // buoyancy (`npc_ai.rs:1558-1567`) and the wrapper's own
+    // `if self.wet { target_closest(..) }` re-pick before calling
+    // `hornet_stinger_ladder` -> `style5_tail`. Skipping the arm here keeps
+    // the C# single application (`NPC.cs:51343-51355`) instead of applying
+    // the buoyancy twice (vy=2: C# 1.4, double 0.83). Types 176/231-235
+    // keep the arm: their caller `HoverParams` carry `HoverWet::None`.
+    if npc.wet && t != 42 {
         wet_buoyancy(npc);
         target_closest(npc, env.world, env.players, true, 5, env.ticker);
     }
@@ -642,5 +650,58 @@ mod tests {
         assert_eq!(d.penetrate, -1, "penetrate −1 (:1380)");
         assert!(d.tile_collide, "tileCollide (:1382)");
         assert_eq!(crate::projectile::STINGER, 55, "ProjectileID.Stinger");
+    }
+
+    /// Audit 3 c1118 — type 42's wet buoyancy (and the wet TargetClosest
+    /// re-pick) runs ONCE per tick. The live caller `npc.rs::update_hover`
+    /// owns them for the Hornet (`hover_dust_wet` with `HoverParams::HORNET`
+    /// -> `HoverWet::Hornet`, `npc_ai.rs:1558-1567`, plus the wrapper's
+    /// `if self.wet { target_closest(..) }` before `hornet_stinger_ladder`),
+    /// matching `NPC.cs:51343-51355`; `style5_tail` must not apply them a
+    /// second time. Types 176/231-235 keep the arm here (their `HoverParams`
+    /// have `HoverWet::None`).
+    #[test]
+    fn audit3_c1118_the_hornet_wet_buoyancy_runs_once_per_tick() {
+        let mut w = air();
+        // Fill the cells around (800, 600) with water so both boxes wet.
+        for ty in 30..=45 {
+            for tx in 40..=60 {
+                let i = w.index(tx, ty);
+                w.tiles[i].liquid = 255;
+            }
+        }
+        let players = [cand(780.0, 580.0)];
+        let e = env(&w, &players, (790.0, 601.0));
+        // The Hornet: the caller already applied the buoyancy once
+        // (2 -> 2*0.95 - 0.5 = 1.4); the tail must leave it alone (a
+        // second application would give 1.4*0.95 - 0.5 = 0.83) and not
+        // duplicate the re-pick (`target` stays 255).
+        let mut h = Npc::new(NpcKind::Hornet, 800.0, 600.0, 1, 0.0);
+        h.vy = 1.4;
+        h.target = 255;
+        let mut rng = UnifiedRandom::new(7);
+        let out = style5_tail(&mut h, &e, &mut rng);
+        assert!(h.wet, "the filled cells make the Hornet wet");
+        assert!(
+            (h.vy - 1.4).abs() < 1e-6,
+            "the tail must not re-apply the Hornet buoyancy; got {}",
+            h.vy
+        );
+        assert_eq!(h.target, 255, "the caller's wet re-pick is not duplicated");
+        assert!(out.shot.is_none());
+        // The Moss Hornet (176) has HoverWet::None in its caller params, so
+        // the tail still owns its wet arm: 2 -> 1.4 and the re-pick commits.
+        let mut m = Npc::new(NpcKind::MossHornet, 800.0, 600.0, 1, 0.0);
+        m.vy = 2.0;
+        m.target = 255;
+        let mut rng2 = UnifiedRandom::new(7);
+        let _ = style5_tail(&mut m, &e, &mut rng2);
+        assert!(m.wet, "the filled cells make the Moss Hornet wet");
+        assert!(
+            (m.vy - 1.4).abs() < 1e-6,
+            "176 keeps the tail wet arm (:50743-50751); got {}",
+            m.vy
+        );
+        assert_eq!(m.target, 0, "176 re-picks in the tail (:50752)");
     }
 }
