@@ -1,4 +1,6 @@
-//! W4-g85 — the shadow orb / crimson heart draw slice (code-only, UNWIRED).
+//! W4-g85 — the shadow orb / crimson heart draw slice: wired helper bodies
+//! (`emit_entry_gate`, `spelunker_light_lift`, `orb_break_burst`) plus the
+//! orb-family witnesses that are superseded by `tile_draw_particles.rs`.
 //!
 //! The orb family's draw-side behaviour splits across three C# sites, all
 //! keyed on the SAME break-stage bit — `frameX >= 36` (the crimson heart
@@ -34,55 +36,51 @@
 //! `Main.cs:7518` and `[639] = 300` `Main.cs:9652`), so the `:7413` gate
 //! `tileShine[type] > 0` never admits 665 — the colour row is dead code.
 //!
-//! **WIRING STATE (W4-g85 wiring round).**
-//! * The spelunker pre-entry arm (`TileDrawing.cs:920-937`) is WIRED for
-//!   the family slice ([`spelunker_family`] / [`spelunker_light_lift`] /
-//!   [`spelunker_dust`]): 12/639 are `tileSpelunker` (`Main.cs:9424`/
-//!   `:9651`), 31/696 are not. The light lift (R≥200, G≥170, B untouched)
-//!   runs before the actuation ghost and feeds the battery's `tileLight`;
-//!   the `Next(60)` sparkle draws before the `:965` entry gate, outside
-//!   its quarter-roll. The full 49-id set + the 185/186 frame exceptions
-//!   are W4-d9's in-flight `is_tile_spelunkable` (keep-one at merge); the
-//!   dangerSense `:911` / biomeSight `:955` siblings are d60's prologue
-//!   lane — the family fails both sets (zero draws).
-//! * The ambient/shine bodies are WIRED in `render/tiles.rs::draw_tiles`
-//!   at the `DrawSingleTile` entry slot ([`emit_entry_gate`] ports the
-//!   `TileDrawing.cs:965-968` quarter-roll: `_isActiveAndNotPaused &&
-//!   (!Lighting.UpdateEveryFrame || FastRandom(TileFrameSeed)
-//!   .WithModifier(x, y).Next(4) == 0)`). The else-if chain position is
-//!   stream-safe for the family kinds: every preceding arm (718/244/565/
-//!   215/592/406/452/192/384/666/712/711, the flies/rubble sets, 238/139/
-//!   463/…, 22/23/24/32/25/112, the altars 26/695, 71/72, 17/77/133, 405,
-//!   37, 58/76/684, 61/703) fails its TYPE/SET test for 31/696/12/639
-//!   BEFORE any `_rand` draw — the family reaches its arm with zero prior
-//!   draws (census in docs/research/W4-g85-orb-draw.md §6).
-//! * The draw-side `_rand` rides the port's per-rebuild `leaf_rng`
-//!   (`FastRandom(sparkle_seed ^ golden)`, the documented `_rand` stand-in
-//!   — `render/tiles.rs:330-334`); the `NewDust` internals ride the
-//!   client's `frame_rng` (`world.frame_rng`, the S1-E-1 per-consumer
-//!   `Main.rand` stand-in, cloned through the borrow like the d54 break
-//!   seam). Recorded deviation: vanilla's `_rand` is one session-lived
-//!   `UnifiedRandom`; the port pins it per world-range rebuild.
-//! * The break burst is UNWIRED at the `KillTile` dust slot
-//!   (`WorldGen.cs:63699-63703`): W4-d54 owns that seam (its
-//!   `world_dust_tile::tile_break_burst` call lands in
-//!   `world_sim/editing.rs::break_tile` between the sounds and the drops)
-//!   and W4-g14 ports the same `:68966` table arm in
-//!   `worldgen_dust_tile.rs`. Keep-one: the family slice here is the
-//!   verbatim subset; the merger keeps ONE body. [`orb_break_burst`] is
-//!   the drop-in for the family kinds at that slot.
-//!
-//! **Keep-one boundaries** (docs/research/W4-g85-orb-draw.md): W4-d60
-//! ports the WHOLE `DrawTiles_EmitParticles` battery (its
-//! `ambient_dust_tail` carries the same `:7335-7347` arm) and W4-d54
-//! ports the WHOLE `KillTile_MakeTileDust` table (`world_dust_tile.rs`,
-//! the `:68966` arm included). This slice is the orb-family verbatim
-//! subset for the g-lane; the merger keeps ONE body per arm — the
-//! witnesses here pin the contract either way. The wiring round's
-//! contested-seam note: `render/tiles.rs` is touched by ~12 in-flight
-//! draw lanes; the call site here is a family-kind-gated block (zero
-//! draws for every other kind) so a keep-one merge with d60's battery
-//! replaces the block wholesale.
+//! **WIRING STATE (updated 2026-12-18, F557).**
+//! * WIRED helpers:
+//!   - [`emit_entry_gate`] — `render/tiles.rs::draw_tiles` calls it at the
+//!     `DrawSingleTile` emit slot for every drawn tile (`tiles.rs:2131`),
+//!     porting `_isActiveAndNotPaused && (!Lighting.UpdateEveryFrame ||
+//!     new FastRandom(Main.TileFrameSeed).WithModifier(tileX, tileY)
+//!     .Next(4) == 0)` (`TileDrawing.cs:974-977`). The whole
+//!     `DrawTiles_EmitParticles` battery it gates is `tile_draw_particles.rs`.
+//!   - [`spelunker_light_lift`] — `render/tiles.rs:1551` lifts the RAW cell
+//!     light (R→200, G→170, B untouched; `TileDrawing.cs:930-937`) before
+//!     the actuation ghost. The canonical gate is the full-set
+//!     `tr_render::animated_tiles::is_tile_spelunkable` (`TileDrawing.cs:928`),
+//!     not [`spelunker_family`].
+//!   - [`orb_break_burst`] — the hammer FAIL-tick half IS wired:
+//!     `world_sim/editing.rs::orb_hammer_fail_dust` (`editing.rs:1673`,
+//!     called at `editing.rs:1884`) calls `orb_break_burst(..., fail: true)`
+//!     for 31/696 (3 dusts, `KillTile_GetTileDustAmount` default fail arm,
+//!     `WorldGen.cs:67239-67244`). The break-tick 10-dust half rides
+//!     `world_dust_tile::tile_break_burst` (`editing.rs:10495` inside
+//!     `break_tile_inner`, `fail: false`), whose
+//!     `worldgen_dust_tile.rs:1397-1407` carries the same `25 | 31 | 696`
+//!     stage arm (`WorldGen.cs:69712-69715`).
+//!     The full `KillTile` dust loop is `WorldGen.cs:64328-64332`, the plain
+//!     `Dust.NewDust` tail `WorldGen.cs:69922`. The `fail: false` branch of
+//!     [`orb_break_burst`] is exercised only by the witnesses here.
+//! * SUPERSEDED / TEST-ONLY witnesses (no non-test caller):
+//!   - [`orb_ambient_dust`] and [`orb_shine_sparkle`] — the production
+//!     `DrawTiles_EmitParticles` battery lives in `tile_draw_particles.rs`:
+//!     `ambient_dust_tail` carries the `(31 || 696) && Next(20) == 0` arm
+//!     (`tile_draw_particles.rs:1460-1468`, `TileDrawing.cs:7478-7490`), and
+//!     `shine_arm` carries the `tileShine > 0` gate + the 12/639 colour rows
+//!     (`TileDrawing.cs:7556-7673`). The copies here stay as the verbatim
+//!     W4-g85 orb-family witnesses.
+//!   - [`spelunker_family`] and [`spelunker_dust`] — superseded by the
+//!     canonical `is_tile_spelunkable` and the `SPELUNKER_DUST_GATE` roll in
+//!     `render/tiles.rs:2007`; the narrow 12/639 predicates survive only as
+//!     witnesses.
+//! * RNG: the production battery and the break seam ride `leaf_rng`
+//!   (`FastRandom(sparkle_seed ^ golden)`, the documented `_rand` stand-in)
+//!   and the client's `frame_rng` clone (the S1-E-1 `Main.rand` stand-in);
+//!   the helper bodies here keep the `DustRng` seam for drop-in reuse.
+//! * Keep-one boundaries (docs/research/W4-g85-orb-draw.md): the production
+//!   bodies are `tile_draw_particles.rs` (emitters) and
+//!   `world_dust_tile.rs` (break dust table); this module is the orb-family
+//!   verbatim subset / witness layer.
 //!
 //! **RNG census (S1-A-10, two streams kept separate).** The ambient gate
 //! `Next(20)` and the shine `Next(300)` ride `TileDrawing._rand` (a
@@ -90,7 +88,7 @@
 //! and the break arm's `Next(2)` ride `Main.rand`. The glow pulse's
 //! `Next(-5, 6)` rides the scanner's per-tile `FastRandom` — a THIRD
 //! stream, never mixed. Code-only mode: witnesses WRITTEN NOT RUN.
-#![allow(dead_code)] // the break-burst half stays UNWIRED (d54 owns the KillTile dust slot).
+#![allow(dead_code)] // orb_ambient_dust/orb_shine_sparkle/spelunker_family/spelunker_dust are test-only witnesses (see module doc).
 
 use glam::Vec2;
 use tr_core::World;
