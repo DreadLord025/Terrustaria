@@ -104,11 +104,29 @@ impl ObjectDrop {
     pub fn spawn_center_px(&self) -> (f32, f32) {
         let (hw, hh) = match self.tile_kind {
             // `DropDoorItem` (:69414) + the on-table 1x1 per-cell drop
-            // (:63955): 16x16 → centre +8.
-            10 | 11 | 13 | 33 | 49 | 50 | 78 | 174 | 372 | 646 | 707 => (8.0, 8.0),
-            // The 16x32 rects: the Check1x2 390 (:43461) and the hanging lamp
-            // 453 (:37860) → centre +8 x, +16 y.
-            390 | 453 => (8.0, 16.0),
+            // (:63955): 16x16 → centre +8. The torch `CheckTorch` kill
+            // (`:87772` → `KillTile_DropItems` `:64584`, 16x16) rides the same
+            // rect: the actuation cascade records it as tile_kind 4.
+            4 | 10 | 11 | 13 | 33 | 49 | 50 | 78 | 174 | 372 | 646 | 707 => (8.0, 8.0),
+            // The 16x32 rects: the Check1x2 390 (:43461), the hanging lamp
+            // 453 (:37860), the gnome 567 (`:54520`) and the stalactite echo
+            // 693/694 (`:39352`) → centre +8 x, +16 y.
+            390 | 453 | 567 | 693 | 694 => (8.0, 16.0),
+            // `Check4x4`'s 699 (`WorldGen.cs:53587`): the 40x32 rect at
+            // `(i * 16, j * 16)` → centre +20 x, +16 y.
+            699 => (20.0, 16.0),
+            // `CheckSuper`'s 376/443 (`WorldGen.cs:48853`): the drop rect is
+            // the TileObjectData full frame size at `(num * 16, num2 * 16)`:
+            // 376 2x2 → 36x38 (+18/+19); 443 2x1 → 36x18 (+18/+9).
+            376 => (18.0, 19.0),
+            443 => (18.0, 9.0),
+            // `CheckTrapDoor`'s closed 387 (`WorldGen.cs:52178`): the 2x1
+            // `num * 16, num2 * 16` rect → 32x16, centre +16/+8. The open 386
+            // is 2x2 → the default 32x32 (+16/+16).
+            387 => (16.0, 8.0),
+            // `CheckTallGate` (`WorldGen.cs:52242`): the 1x5 gate's 16x80
+            // rect at `(x * 16, y * 16)` → centre +8/+40.
+            388 | 389 => (8.0, 40.0),
             // The 48x32 rects (:49454/:49481): centre +24 x, +16 y.
             391..=394 | 705 => (24.0, 16.0),
             // `TEFoodPlatter.DropItem` (`TEFoodPlatter.cs` `DropItem`): the
@@ -126,6 +144,9 @@ impl ObjectDrop {
             // `TEHatRack.Framing_CheckTile` (`TEHatRack.cs:150`): the rack
             // item's 48x64 rect → centre +24 x, +32 y.
             475 => (24.0, 32.0),
+            // `TETeleportationPylon.Framing_CheckTile` (`TETeleportationPylon.cs:96`):
+            // the pylon item's 48x64 rect at the origin → centre +24 x, +32 y.
+            597 => (24.0, 32.0),
             // `Check2xX`'s training-dummy arm (`WorldGen.cs:38704`): the
             // 32x48 rect at `(num * 16, j * 16)` → centre +16/+24.
             378 => (16.0, 24.0),
@@ -380,6 +401,13 @@ pub struct TileKill {
     /// cascade's `KillTile_DropItems`, `WorldGen.cs:63860-63864`). Also carries
     /// the torches `CheckTorch` removed while re-framing (`:86178`) — ED-06.
     pub cell_kills: Vec<CellKillEvent>,
+    /// c2997 — the tombstone (85) ghost roll requests: `CheckSign`'s case 85
+    /// tail (`WorldGen.cs:44146-44181`) draws `genRand.Next(num13)` (num13 =
+    /// 8 Classic / 4 Expert / 2 Master) and, on a 0, spawns NPC 316 when
+    /// `NPC.CountNPCS(316) < 2`. The core consumes the draw inline in the
+    /// active stream; a successful roll records the trigger cell here for the
+    /// app's spawn drain (`SpawnOnPlayer(316)`).
+    pub ghost_summons: Vec<(i32, i32)>,
 }
 
 // The ring walk's re-entrancy cap (`square_tile_frame` → the check → the
@@ -558,7 +586,7 @@ pub fn actuation_square_frame(
         kind: world.tile(x, y).map(|t| t.kind).unwrap_or(0),
         ..Default::default()
     };
-    square_tile_frame(world, x, y, &mut destroy_object, &mut kill, rng, &|_, _| false);
+    square_tile_frame(world, x, y, &mut destroy_object, &mut kill, rng, &|_, _| false, false);
     // B3-13 - `Wiring.cs:3217`/`:3228` and the lily-pad move tails
     // (`WorldGen.cs:59262`/`:59286`) pass `resetFrame: false`: the centre
     // tile/wall variant is reused, never re-rolled.
@@ -594,7 +622,7 @@ pub fn actuation_square_frame(
 pub(crate) fn square_tile_frame_gen(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) {
     let mut destroy_object = false;
     let mut kill = TileKill::default();
-    square_tile_frame(world, x, y, &mut destroy_object, &mut kill, rng, &|_, _| false);
+    square_tile_frame(world, x, y, &mut destroy_object, &mut kill, rng, &|_, _| false, true);
 }
 
 /// `WorldGen.SquareTileFrame(i, j)` with the default `resetFrame: true`
@@ -670,7 +698,7 @@ pub fn actuation_square_frame_3x3(
         kind: world.tile(x, y).map(|t| t.kind).unwrap_or(0),
         ..Default::default()
     };
-    square_tile_frame(world, x, y, &mut destroy_object, &mut kill, rng, &|_, _| false);
+    square_tile_frame(world, x, y, &mut destroy_object, &mut kill, rng, &|_, _| false, false);
     super::after_edit_3x3(world, x, y);
     kill.object_drops
 }
@@ -699,7 +727,7 @@ pub fn square_tile_frame_record(
         kind: world.tile(x, y).map(|t| t.kind).unwrap_or(0),
         ..Default::default()
     };
-    square_tile_frame(world, x, y, &mut destroy_object, &mut kill, rng, &|_, _| false);
+    square_tile_frame(world, x, y, &mut destroy_object, &mut kill, rng, &|_, _| false, true);
     // ED-06: the `SquareTileFrame` tail's `CheckTorch` removes a
     // support-less torch with a full `KillTile`; its `KillTile_DropItems`
     // item must not be lost, so the removed cells ride `cell_kills` (the
@@ -948,7 +976,7 @@ fn kill_tile_cascading(
         // centre reset roll (`resetFrame: true` default).
         let _ = crate::framing::reframe_walls_area(world, x, y, 1, true);
     }
-    square_tile_frame(world, x, y, destroy_object, &mut kill, rng, chest_holds_items);
+    square_tile_frame(world, x, y, destroy_object, &mut kill, rng, chest_holds_items, true);
 
     // The reframing half of the C# `TileFrame` calls: neighbours re-derive
     // their frames; `frame_important` kinds keep theirs and unsupported
@@ -985,6 +1013,7 @@ pub(crate) fn merge_cascade_record(kill: &mut TileKill, inner: TileKill) {
     kill.check_cues.extend(inner.check_cues);
     kill.poke_gates.extend(inner.poke_gates);
     kill.cell_kills.extend(inner.cell_kills);
+    kill.ghost_summons.extend(inner.ghost_summons);
 }
 
 /// The `KillTile` TE item arms' anchor decode (`WorldGen.cs:64284-64319`):
@@ -1570,6 +1599,7 @@ fn square_tile_frame(
     kill: &mut TileKill,
     rng: &mut UnifiedRandom,
     chest_holds_items: &dyn Fn(i32, i32) -> bool,
+    reset_frame: bool,
 ) {
     square_tile_frame_ordered(
         world,
@@ -1579,6 +1609,7 @@ fn square_tile_frame(
         kill,
         rng,
         chest_holds_items,
+        reset_frame,
         false,
     );
 }
@@ -1597,7 +1628,7 @@ fn tile_frame_single(
     kill: &mut TileKill,
     rng: &mut UnifiedRandom,
 ) {
-    square_tile_frame_ordered(world, x, y, destroy_object, kill, rng, &|_, _| false, true);
+    square_tile_frame_ordered(world, x, y, destroy_object, kill, rng, &|_, _| false, false, true);
 }
 
 fn square_tile_frame_ordered(
@@ -1608,6 +1639,7 @@ fn square_tile_frame_ordered(
     kill: &mut TileKill,
     rng: &mut UnifiedRandom,
     chest_holds_items: &dyn Fn(i32, i32) -> bool,
+    reset_frame: bool,
     single_cell: bool,
 ) {
     // A4-F4 — `WorldGen.SquareTileFrame`/`TileFrame` carry no `noItem`
@@ -1626,6 +1658,11 @@ fn square_tile_frame_ordered(
     };
     for &(dx, dy) in order {
         let (cx, cy) = (x + dx, y + dy);
+        // `SquareTileFrame(i, j, resetFrame)` passes its flag only to the
+        // centre `TileFrame(i, j, resetFrame)` (`WorldGen.cs:81700`); every
+        // other entry and the single-cell `TileFrame` calls keep the default
+        // `resetFrame: false` (`:82837`).
+        let cell_reset = reset_frame && !single_cell && dx == 0 && dy == 0;
         // `TileFrame` guard (:82839) — no framing within 5 tiles of the edge,
         // so no cascade either (objects cannot legitimately stand there:
         // `CanPlace`'s 5-tile margin, `TileObject.cs:215`).
@@ -1774,10 +1811,15 @@ fn square_tile_frame_ordered(
             // `:84969-84970` — `CheckCatTail` (the routine kills the whole
             // stalk on an invalid water/ground run, `:58744-58930`).
             519 => {
-                // The framing walk has no loot queue (the nested kills'
-                // records ride the hit cell's `kill`, like the other
-                // `FrameImportant` checks); `None` keeps the sweep recordless.
-                crate::growth::check_cat_tail(world, cx, cy, rng, None);
+                // `:84969-84970` — `CheckCatTail(i, j)`: the kills' records fold
+                // into this cascade's `kill` (the nested `KillTile`s spawn their
+                // `KillTile_DropItems` and `SquareTileFrame` cascade in C#,
+                // `:59483`/`:59488`).
+                let mut inner_kills = Vec::new();
+                crate::growth::check_cat_tail(world, cx, cy, rng, Some(&mut inner_kills));
+                for inner in inner_kills {
+                    merge_cascade_record(kill, inner);
+                }
                 continue;
             }
             // `:84975-84976` — `CheckBamboo`.
@@ -1802,10 +1844,52 @@ fn square_tile_frame_ordered(
                 check_tattered_sign(world, cx, cy, no_item, destroy_object, kill, rng);
                 continue;
             }
-            // `:85254-85255` — `CheckStalactite` (the worldgen helper is the
-            // faithful port; it removes the cells whose kind still matches).
+            // `:85254-85255` + `:39461-39608` — `CheckStalactite`: the
+            // worldgen helper computes the style/support flags and removes the
+            // failing cells with `remove_tile`. The C# kills are real
+            // `KillTile(x, num)` calls inside `destroyObject = true/false`
+            // (`:39463-39468`, `:39501-39507`, `:39551-39560`, `:39599-39608`),
+            // so replay each cell the helper cleared as a full kill record
+            // (c2988). The helper only touches column `x` (rows `y-1..=y+1`).
             165 => {
+                let mut before: Vec<(i32, Option<Tile>)> = Vec::with_capacity(5);
+                for row in (cy - 2)..=(cy + 2) {
+                    before.push((row, world.tile(cx, row).copied()));
+                }
                 crate::worldgen::spider_gem_moss::check_stalactite(world, rng, cx, cy);
+                // The C# `destroyObject` guard wraps the whole kill pair.
+                let mut destroy_object = true;
+                for (row, pre) in before {
+                    let Some(pre) = pre else { continue };
+                    if !pre.active() || pre.kind != 165 {
+                        continue;
+                    }
+                    let cleared = world.tile(cx, row).is_some_and(|t| !t.active());
+                    if cleared {
+                        world.tiles[world.index(cx, row)] = pre;
+                        touch(world, cx, row);
+                        if let Some(inner) = kill_tile_cascading(
+                            world,
+                            cx,
+                            row,
+                            false,
+                            &mut destroy_object,
+                            rng,
+                            &|_, _| false,
+                        ) {
+                            if !inner.survived {
+                                kill.cell_kills.push(CellKillEvent {
+                                    x: cx,
+                                    y: row,
+                                    kind: pre.kind,
+                                    frame_x: pre.frame_x,
+                                    frame_y: pre.frame_y,
+                                });
+                            }
+                            merge_cascade_record(kill, inner);
+                        }
+                    }
+                }
                 continue;
             }
             // `:85587-85594` — the logic family dispatches to `CheckLogicTiles`
@@ -1864,7 +1948,7 @@ fn square_tile_frame_ordered(
         if *destroy_object && guarded {
             continue;
         }
-        let Some(plan) = check_object(world, cx, cy, rng, chest_holds_items) else {
+        let Some(plan) = check_object(world, cx, cy, rng, cell_reset, chest_holds_items) else {
             continue;
         };
         // B3-19 — the `Check*`-level `Item.NewItem` drop is NOT `noItem`
@@ -1945,6 +2029,23 @@ fn square_tile_frame_ordered(
                     kill.object_drops.push(drop);
                 }
             }
+            // c2997 — `CheckSign`'s case 85 tail (`WorldGen.cs:44146-44181`):
+            // after the 2x2 kill loop + `Item.NewItem`, the tombstone draws
+            // `genRand.Next(num13)` (8 Classic / 4 Expert / 2 Master; Journey's
+            // spawn-rate slider is unmodelled, num13 stays 8) and on a 0
+            // requests `NPC.SpawnOnPlayer(plr, 316)` while fewer than two 316s
+            // live. The draw runs inline on the active stream (same position
+            // as C#); the spawn request rides `kill.ghost_summons`.
+            if cell_kind == 85 && plan.drop.is_some_and(|d| d.tile_kind == 85) {
+                let num13 = match world.game_mode {
+                    2 => 2,
+                    1 => 4,
+                    _ => 8,
+                };
+                if num13 > 0 && rng.next_range(0, num13) == 0 {
+                    kill.ghost_summons.push((cx, cy));
+                }
+            }
             if let Some(pile) = check_pile {
                 kill.pile_events.push(pile);
             }
@@ -1995,23 +2096,49 @@ fn square_tile_frame_ordered(
         if let Some(((rx0, ry0), (rx1, ry1))) = plan.ring {
             // The guard restores the depth on drop (panic included — B9).
             if let Some(_depth) = enter_depth(&RING_DEPTH, 8) {
-                // Audit-v2 k04-2 — the C# closing ring walks EVERY cell of the
-                // box (`for (int l = num - 1; l <= num + 4; l++) for (int m =
-                // num2 - 1; m <= num2 + 4; m++) TileFrame(l, m)`,
-                // `WorldGen.cs:49268-49274`; Check6x3 :50982-50988), not the 8
-                // compass points: an object whose anchor died inside the box
-                // must be re-framed too. x is the outer loop, matching the C#.
-                for mx in rx0..=rx1 {
-                    for my in ry0..=ry1 {
-                        square_tile_frame(
-                            world,
-                            mx,
-                            my,
-                            destroy_object,
-                            kill,
-                            rng,
-                            chest_holds_items,
-                        );
+                if matches!(cell_kind, 16 | 18 | 29 | 103 | 134 | 462 | 649) {
+                    // `Check2x1` closes with `SquareTileFrame(num, y);
+                    // SquareTileFrame(num + 1, y)` (`WorldGen.cs:47827-47828`)
+                    // — two 3x3 square frames on the object's two cells, not a
+                    // box of single-cell frames. The stored ring is the 2x1
+                    // region expanded by one, so the body cells are its centre
+                    // row (`rx0 + 1`, `rx0 + 2` at `ry0 + 1`).
+                    let ox = rx0 + 1;
+                    let oy = ry0 + 1;
+                    square_tile_frame(
+                        world,
+                        ox,
+                        oy,
+                        destroy_object,
+                        kill,
+                        rng,
+                        chest_holds_items,
+                        true,
+                    );
+                    square_tile_frame(
+                        world,
+                        ox + 1,
+                        oy,
+                        destroy_object,
+                        kill,
+                        rng,
+                        chest_holds_items,
+                        true,
+                    );
+                } else {
+                    // Audit-v2 k04-2 — the C# closing ring walks EVERY cell of
+                    // the box calling the single-cell `TileFrame(mx, my)`
+                    // (`WorldGen.cs:49268-49274`, Check3x2 :50363-50369, Check6x3
+                    // :50982-50988, Check3x3 :53809-53814, Check2x5 :53894-53900,
+                    // Check2x2Style :52968-52974, Check4x2 :47499-47506, CheckMB
+                    // :51802, CheckChand :52969-52975, Check3x4 :50161-50168,
+                    // CheckOrb :54860-54866, Check5x4 :50759-50765, Check4x4
+                    // :53590-53596), not a 3x3 `SquareTileFrame` around each
+                    // cell. x is the outer loop, matching the C#.
+                    for mx in rx0..=rx1 {
+                        for my in ry0..=ry1 {
+                            tile_frame_single(world, mx, my, destroy_object, kill, rng);
+                        }
                     }
                 }
             }
@@ -2029,7 +2156,16 @@ fn square_tile_frame_ordered(
 /// registry) to the guarded `Check2x1`, so only the 1x1 pile runs unwrapped.
 fn destroy_object_guarded(cell: &Tile) -> bool {
     match cell.kind {
-        13 | 33 | 49 | 50 | 78 | 82 | 83 | 84 | 174 | 372 | 646 | 707 => false,
+        // The 1x1 checks and inline arms carry no `if (destroyObject) return;`
+        // entry gate (`Check1x1` :45675, `CheckGolf1x1` :45698, `CheckDye`
+        // :54336, `CheckRockGolemHead` :54361, 324 :86772, 81 :87397) — they
+        // run even inside another check's destroy loop.
+        13 | 33 | 49 | 50 | 78 | 82 | 83 | 84 | 174 | 372 | 646 | 707 | 36 | 135 | 141 | 210
+        | 239 | 428 | 593 | 624 | 650 | 656 | 700 | 701 | 476 | 494 | 227 | 579 | 324 | 81
+        // Inline `TileFrameImportant` arms carry no `destroyObject` entry
+        // gate: the multi-directional 129/149/178, the drip family
+        // (`IsADripTile`), the 630/631 blocker and the 723/724 anchor.
+        | 129 | 149 | 178 | 373 | 374 | 375 | 461 | 709 | 630 | 631 | 723 | 724 => false,
         185 => cell.frame_y == 18,
         _ => true,
     }
@@ -2265,6 +2401,7 @@ fn check_object(
     x: i32,
     y: i32,
     rng: &mut UnifiedRandom,
+    reset_frame: bool,
     chest_holds_items: &dyn Fn(i32, i32) -> bool,
 ) -> Option<CheckPlan> {
     let kind = world.tile(x, y)?.kind;
@@ -2281,7 +2418,11 @@ fn check_object(
         // lands on a 395 cell gets `None` (routing it here without the
         // `TEItemFrame` drop would double or lose the frame item). Tombstones
         // (85) are the reported 2x2 object.
-        55 | 85 | 425 | 510 | 511 | 573 => check_sign(world, x, y),
+        // c2991 — `CheckSign`'s dispatch arm includes the item frame 395
+        // (`WorldGen.cs:87355-87363`); its stocked-slot pre-drop rides
+        // `kill_plan_cells`, the 3270 furniture drop and TE teardown ride
+        // `anchor_teardown`'s 395 arm.
+        55 | 85 | 395 | 425 | 510 | 511 | 573 => check_sign(world, x, y),
         29 => check_piggy(world, x, y),
         // `WorldGen.cs:85248-85252`'s TileFrameImportant arm: 12 (the
         // Heart / Life Crystal object), 31 (Shadow Orb — the crimson
@@ -2355,13 +2496,18 @@ fn check_object(
         // 406/412/452/455/491, 733) previously fell through to `None` and
         // floated when their floor broke. The break records `item: None` for
         // 231 (the `:53230-53257` case spawns gore + the Queen Bee app-side).
+        // c2992: 753 (`goto case 106` at `:87120`/`:87588` → `Check3x3(753)`)
+        // has the special support rule (`:53639-53653` — solid bottom slope
+        // OR a non-actuated 753 below) and drops 6147 (`:53802-53804`).
         106 | 212 | 219 | 220 | 228 | 231 | 243 | 247 | 283 | 300..=308 | 354 | 355 | 499
-        | 406 | 412 | 452 | 455 | 491 | 642 | 733 => check_3x3_bottom(world, x, y, kind),
+        | 406 | 412 | 452 | 455 | 491 | 642 | 733 | 753 => {
+            check_3x3_bottom(world, x, y, kind)
+        }
         // `Check1x2Top` (`WorldGen.cs:47163`, dispatch :85752-85759): the
         // hanging lantern 42, the critter bottles 270/271/581/660, the soul
         // bottles 572 and the Dead-Cells display jar 698.
         42 | 270 | 271 | 572 | 581 | 660 | 698 => check_1x2_top(world, x, y),
-        79 | 90 => check_bed_bathtub(world, x, y),
+        79 | 90 | 487 => check_bed_bathtub(world, x, y),
         82 | 83 | 84 => check_alch_plan(world, x, y),
         92 | 93 | 453 => check_lamp(world, x, y),
         // `Check2x2`'s default branch (`WorldGen.cs:48397`, dispatch
@@ -2389,7 +2535,13 @@ fn check_object(
         // W4-f41: the party present (457) rides `Check2x2Style` (the
         // `type != 457` gate `:85649` falls through to `goto case 254`
         // `:85950-85952`, drop `case 457` -> 3749 `:52395-52397`).
-        457 | 96 => check_2x2_style(world, x, y, kind),
+        457 | 96 | 441 | 468 => check_2x2_style(world, x, y, kind),
+        // c2993 — the Check2x2 groups the dispatcher omitted:
+        // 335/411/490/564/565/594 (`:87247-87254`) and the `goto case 132`
+        // family 132/138/142/143/484/664/665/711/712 + 652/654/713-716
+        // (`:87522-87546`).
+        335 | 411 | 490 | 564 | 565 | 594 | 132 | 138 | 142 | 143 | 484 | 664 | 665 | 711 | 712
+        | 652 | 654 | 713..=716 => check_2x2(world, x, y),
         101 | 102 | 463 | 617 => check_bookcase(world, x, y),
         // `Check2xX` (`WorldGen.cs:38418-38722`, dispatch `:87312-87339`) — the
         // full height/width family routes 378 here as well (`TileFrameImportant`
@@ -2400,12 +2552,2135 @@ fn check_object(
         // old 3x3 weapons rack (pre-1.4 tile; its stored weapon lives in
         // `frameX`, see `weapons_rack_334_break`).
         334 => check_weapons_rack(world, x, y),
-        104 | 105 | 207 => check_clock(world, x, y),
+        // c2991 — the Check1x1 / CheckGolf1x1 / CheckDye / CheckRockGolemHead
+        // dispatch arms (`TileFrameImportant` `WorldGen.cs:87161-87177`,
+        // `:86753-86784`, `:87301-87423`).
+        36 | 135 | 141 | 210 | 239 | 428 | 593 | 624 | 650 | 656 | 700 | 701 => {
+            check_1x1(world, x, y, kind)
+        }
+        476 | 494 => check_golf_1x1(world, x, y),
+        227 => check_dye(world, x, y),
+        579 => check_rock_golem_head(world, x, y),
+        324 => check_bottom_slope_echo(world, x, y),
+        // `:87397-87422` — the 81 inline arm (nothing above, solid non-half
+        // brick/top-slope below).
+        81 => check_81(world, x, y),
+        // `:86782-86784` → `Check3x1` (:49602-49676).
+        235 => check_3x1(world, x, y),
+        // `:87506-87508` → `CheckGnome` (:54479-54523).
+        567 => check_gnome(world, x, y),
+        // `:86768-86771` → `CheckStalactiteEcho` (:39309-39354).
+        693 | 694 => check_stalactite_echo(world, x, y, kind),
+        // `:87375-87377` → `Check4x4` (:53518-53597).
+        699 => check_4x4(world, x, y),
+        // `:87094-87097` → `Check5x4` (:50696-50766).
+        464 | 466 => check_5x4(world, x, y, kind),
+        // `:87108-87118` → `Check2x5` (:53818-53901), `Check3x5`
+        // (:53903-53981), `Check3x6` (:53983-54072).
+        547 | 623 => check_2x5(world, x, y, kind),
+        613 => check_3x5(world, x, y),
+        548 | 614 => check_3x6(world, x, y, kind),
+        // c2994 — the full `Check2xX` dispatch group (`WorldGen.cs:87312-87339`):
+        // 378 keeps its dedicated dummy arm (TE kill); the other 25 kinds
+        // share the height-parametrised `Check2xX` port.
+        104 | 105 | 207 | 320 | 337 | 349 | 356 | 410 | 456 | 465 | 480 | 489 | 506 | 509
+        | 531 | 545 | 560 | 591 | 592 | 657 | 658 | 663 | 720 | 721 | 725 => {
+            check_2xx(world, x, y)
+        }
         // `CheckMB` (`WorldGen.cs:51728`, dispatch :85845-85848): 35/139.
         35 | 139 => check_music_box(world, x, y, kind),
         185 => check_pile(world, x, y),
+        // c2991 — the remaining `TileFrameImportant` arms.
+        129 | 149 => check_multi_directional(world, x, y),
+        178 => check_multi_directional_178(world, x, y, rng, reset_frame),
+        373 | 374 | 375 | 461 | 709 => check_drip_tile(world, x, y),
+        91 => check_banner(world, x, y),
+        386 | 387 => check_trapdoor(world, x, y, kind),
+        388 | 389 => check_tall_gate(world, x, y, kind),
+        520 => check_food_platter(world, x, y),
+        209 => check_cannon(world, x, y),
+        128 | 269 => check_mannequin_frame(world, x, y, kind),
+        470 | 475 | 597 => check_te_framing(world, x, y, kind),
+        471 => check_weapons_rack_471(world, x, y),
+        171 => check_xmas_tree(world, x, y),
+        530 => check_oasis_plant(world, x, y),
+        240 | 440 => check_painting_3x3(world, x, y, kind),
+        245 => check_painting_2x3(world, x, y),
+        246 => check_painting_3x2(world, x, y),
+        241 => check_painting_4x3(world, x, y),
+        242 => check_painting_6x4(world, x, y),
+        376 | 443 | 444 | 485 => check_super(world, x, y, kind),
+        630 | 631 => check_stinkbug_blocker(world, x, y),
+        723 | 724 => check_anchor(world, x, y),
         _ => None,
     }
+}
+
+/// A bare `Check*` destruction plan: no check-level drop/event/ring/sound —
+/// the uniform shape of the small c2991 checks (`Check1x1`, `CheckGolf1x1`,
+/// `CheckDye`, `CheckRockGolemHead`, the 324/81 inline arms).
+fn simple_plan(
+    drop: Option<ObjectDrop>,
+    cells: Vec<(i32, i32)>,
+    ring: Option<((i32, i32), (i32, i32))>,
+) -> CheckPlan {
+    CheckPlan {
+        drop,
+        cells,
+        pot_event: None,
+        herb_event: None,
+        pile_event: None,
+        pigronata_event: None,
+        bulb_summon: None,
+        ring,
+        sound: None,
+        cues: Vec::new(),
+    }
+}
+
+/// `WorldGen.Check1x1` (`WorldGen.cs:45675-45696`): the 1x1 needs
+/// `SolidTileAllowBottomSlope` below (`:45681`); 624 additionally needs the
+/// Abigail's-flower ground (`HasValidGroundForAbigailsFlowerBelowSpot`,
+/// `:45686`); a boulder below kills it (`:45692`). The destruction itself is
+/// the single `KillTile` (no check-level `Item.NewItem` — `drop: None`).
+fn check_1x1(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> {
+    let below = *world.tile(x, y + 1)?;
+    let mut broken = !solid_tile_allow_bottom_slope(world, x, y + 1);
+    if !broken && kind == 624 {
+        // `HasValidGroundForAbigailsFlowerBelowSpot` (`:73846-73863`): in
+        // world with the 2-tile margin, the below cell active mushroom grass
+        // 70 / ash grass 633 / Conversion.Grass and a bottom slope.
+        let in_world = x >= 2 && x <= world.width - 3 && y >= 2 && y <= world.height - 3;
+        let ground_ok = in_world
+            && below.active()
+            && (below.kind == 70 || below.kind == 633 || td::SET_GRASS.has(below.kind))
+            && solid_tile_allow_bottom_slope(world, x, y + 1);
+        if !ground_ok {
+            broken = true;
+        }
+    }
+    if !broken && td::SET_BOULDERS.has(below.kind) {
+        broken = true;
+    }
+    if !broken {
+        return None;
+    }
+    let cells = killable_cells(world, &[(x, y)], kind);
+    Some(simple_plan(None, cells, None))
+}
+
+/// `WorldGen.CheckGolf1x1` (`WorldGen.cs:45698-45718`): the golf ball/tee
+/// 476/494 must sit on a bottom slope with `frameX % 18 == 0` and
+/// `frameY % 18 == 0`; otherwise `KillTile(x, y)` (no check-level drop).
+fn check_golf_1x1(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let broken = i32::from(t.frame_x) % 18 != 0
+        || i32::from(t.frame_y) % 18 != 0
+        || !solid_tile_allow_bottom_slope(world, x, y + 1);
+    if !broken {
+        return None;
+    }
+    let cells = killable_cells(world, &[(x, y)], t.kind);
+    Some(simple_plan(None, cells, None))
+}
+
+/// `WorldGen.CheckDye` (`WorldGen.cs:54336-54359`): style 7 (hanging) needs
+/// `SolidTile` above; style 6 needs a non-actuated cactus 80 below; every
+/// other style needs `SolidTile` below.
+fn check_dye(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let broken = match i32::from(t.frame_x) / 34 {
+        7 => !solid_tile(world, x, y - 1),
+        6 => !world
+            .tile(x, y + 1)
+            .is_some_and(|c| crate::tileobject::nactive(c) && c.kind == 80),
+        _ => !solid_tile(world, x, y + 1),
+    };
+    if !broken {
+        return None;
+    }
+    let cells = killable_cells(world, &[(x, y)], t.kind);
+    Some(simple_plan(None, cells, None))
+}
+
+/// `WorldGen.CheckRockGolemHead` (`WorldGen.cs:54361-54367`) — the 579 head
+/// needs `SolidTileAllowBottomSlope` below.
+fn check_rock_golem_head(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    if solid_tile_allow_bottom_slope(world, x, y + 1) {
+        return None;
+    }
+    let kind = world.tile(x, y)?.kind;
+    let cells = killable_cells(world, &[(x, y)], kind);
+    Some(simple_plan(None, cells, None))
+}
+
+/// `TileFrameImportant`'s 324 arm (`WorldGen.cs:86772-86781`): the cell
+/// breaks when the floor fails `SolidTileAllowBottomSlope` or is a boulder
+/// (`InvalidTileForPilesOrSpeleothems`, `:39414-39430`).
+fn check_bottom_slope_echo(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    if solid_tile_allow_bottom_slope(world, x, y + 1)
+        && !invalid_tile_for_piles(world, x, y + 1)
+    {
+        return None;
+    }
+    let kind = world.tile(x, y)?.kind;
+    let cells = killable_cells(world, &[(x, y)], kind);
+    Some(simple_plan(None, cells, None))
+}
+
+/// `TileFrameImportant`'s 81 arm (`WorldGen.cs:87397-87422`): nothing active
+/// above, and the cell below must be an active solid non-half-brick,
+/// non-top-slope tile.
+fn check_81(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let above_active = world.tile(x, y - 1).is_some_and(|t| t.active());
+    let below = world.tile(x, y + 1).filter(|t| t.active());
+    let floor_ok = below
+        .is_some_and(|b| td::TILE_SOLID.has(b.kind) && !b.half_brick() && !b.top_slope());
+    if !above_active && floor_ok {
+        return None;
+    }
+    let kind = world.tile(x, y)?.kind;
+    let cells = killable_cells(world, &[(x, y)], kind);
+    Some(simple_plan(None, cells, None))
+}
+
+/// `WorldGen.Check3x1` (`WorldGen.cs:49602-49676`) for 235: the three cells
+/// carry the style frames (`frameY == 0`), need `SolidTileAllowBottomSlope`
+/// below each column, the 235 `CheckTileBreakability` veto (`:49637-49646`)
+/// and drop 1263 at the trigger cell (`:49653-49656`).
+fn check_3x1(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let kind = t.kind;
+    let mut rem = i32::from(t.frame_x) / 18;
+    let mut style = 0;
+    while rem > 2 {
+        rem -= 3;
+        style += 1;
+    }
+    let ox = x - rem;
+    let style_x = style * 54;
+    let mut broken = false;
+    let mut region = Vec::with_capacity(3);
+    for k in ox..ox + 3 {
+        region.push((k, y));
+        let intact = world.tile(k, y).is_some_and(|c| {
+            c.active()
+                && c.kind == kind
+                && i32::from(c.frame_x) == (k - ox) * 18 + style_x
+                && c.frame_y == 0
+        });
+        if !intact || !solid_tile_allow_bottom_slope(world, k, y + 1) {
+            broken = true;
+        }
+    }
+    // `:49637-49646` — the 235 veto: any cell with nonzero breakability
+    // clears the flag (the C# loop assigns `flag = false` without a break).
+    if broken
+        && kind == 235
+        && (ox..ox + 3).any(|l| check_tile_breakability(world, l, y) != 0)
+    {
+        broken = false;
+    }
+    if !broken {
+        return None;
+    }
+    Some(simple_plan(
+        Some(ObjectDrop {
+            style,
+            tile_kind: kind,
+            x,
+            y,
+            item: Some(1263),
+        }),
+        killable_cells(world, &region, kind),
+        Some(((ox - 1, y - 1), (ox + 3, y + 1))),
+    ))
+}
+
+/// `WorldGen.CheckGnome` (`WorldGen.cs:54479-54523`): the 2-tall gnome 567
+/// (frameY 0 / 20) on `SolidTileAllowBottomSlope` or a platform; a broken
+/// gnome kills its 567 cells and drops the 16x32 item 4609 at `(x, num2)`.
+fn check_gnome(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let mut num2 = y;
+    let mut top = *world.tile(x, y)?;
+    if top.frame_y > 0 {
+        num2 -= 1;
+        top = *world.tile(x, num2)?;
+    }
+    let kind = 567u16;
+    let bottom = world.tile(x, num2 + 1).copied().unwrap_or_default();
+    let mut flag = !(top.frame_y == 0
+        && bottom.frame_y == 20
+        && top.kind == kind
+        && bottom.kind == kind);
+    let floor_ok = solid_tile_allow_bottom_slope(world, x, num2 + 2)
+        || world
+            .tile(x, num2 + 2)
+            .is_some_and(|t| td::SET_PLATFORMS.has(t.kind));
+    if !floor_ok {
+        flag = true;
+    }
+    if !flag {
+        return None;
+    }
+    let mut cells = Vec::with_capacity(2);
+    if world.tile(x, num2).is_some_and(|t| t.kind == kind) {
+        cells.push((x, num2));
+    }
+    if world.tile(x, num2 + 1).is_some_and(|t| t.kind == kind) {
+        cells.push((x, num2 + 1));
+    }
+    Some(simple_plan(
+        Some(ObjectDrop {
+            style: 0,
+            tile_kind: kind,
+            x,
+            y: num2,
+            item: Some(4609),
+        }),
+        cells,
+        None,
+    ))
+}
+
+/// `WorldGen.GetStalactiteEchoDrop` (`WorldGen.cs:39356-39412`): the
+/// style-band table for the echo stalactites 693/694 (`frameX / 18`).
+fn stalactite_echo_drop(style: i32) -> i32 {
+    if style < 3 {
+        664
+    } else if style < 6 {
+        3
+    } else if style < 9 {
+        150
+    } else if style < 12 {
+        1124
+    } else if style < 15 {
+        409
+    } else if style < 18 {
+        61
+    } else if style < 21 {
+        836
+    } else if style < 24 {
+        3271
+    } else if style < 27 {
+        3086
+    } else if style < 30 {
+        3081
+    } else if style < 33 {
+        834
+    } else if style < 36 {
+        833
+    } else if style < 39 {
+        835
+    } else {
+        0
+    }
+}
+
+/// `WorldGen.CheckStalactiteEcho` (`WorldGen.cs:39309-39354`) for 693/694:
+/// the `num = (type != 694) ? 1 : 2` column with `frameY < num * 18` being
+/// the hanging (top-support, `SolidTileAllowTopSlope`) variant and the rest
+/// the rising (bottom-support) one; the cells must agree on kind/frameX and
+/// carry `num3 + 18*k` frameY; a broken echo kills its cells inside
+/// `destroyObject` and drops the 16x32 style item at the trigger cell.
+fn check_stalactite_echo(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> {
+    let tile = *world.tile(x, y)?;
+    let num = if kind == 694 { 2 } else { 1 };
+    let flag = i32::from(tile.frame_y) < num * 18;
+    let style = i32::from(tile.frame_x) / 18;
+    let num2 = y - (i32::from(tile.frame_y) % (num * 18)) / 18;
+    let num3 = if flag { 0 } else { 18 * num };
+    let j2 = if flag { num2 - 1 } else { num2 + num };
+    let mut broken = if flag {
+        !solid_tile_allow_top_slope(world, x, j2)
+    } else {
+        !solid_tile_allow_bottom_slope(world, x, j2)
+    };
+    if !broken {
+        let mut num5 = 0;
+        for num4 in num2..num2 + num {
+            let ok = world.tile(x, num4).is_some_and(|t| {
+                t.kind == kind
+                    && t.frame_x == tile.frame_x
+                    && i32::from(t.frame_y) == num3 + num5
+            });
+            if !ok {
+                broken = true;
+                break;
+            }
+            num5 += 18;
+        }
+    }
+    if !broken {
+        return None;
+    }
+    let region: Vec<(i32, i32)> = (num2..num2 + num).map(|row| (x, row)).collect();
+    let drop = stalactite_echo_drop(style);
+    Some(simple_plan(
+        (drop != 0).then(|| ObjectDrop {
+            style,
+            tile_kind: kind,
+            x,
+            y,
+            item: Some(drop),
+        }),
+        killable_cells(world, &region, kind),
+        None,
+    ))
+}
+
+/// One `CheckWxH`-style grid object: the origin/style decode
+/// (`frameX / 18` reduced mod `width`; `frameY` wrap/row), the full grid
+/// frame check, the `SolidTileAllowBottomSlope` floor row and the
+/// `(width+2) x (height+2)` single-cell `TileFrame` ring share one shape
+/// across `Check2x5` (:53818), `Check3x5` (:53903), `Check3x6` (:53983),
+/// `Check4x4` (:53518) and `Check5x4` (:50696). `frame_y_wrap > 0` reduces
+/// the origin row by `% wrap / 18`; `style_in_frame_y` adds the
+/// `frameY / wrap * wrap` style band (Check4x4). `drop_item` is the
+/// check-level `Item.NewItem` at the trigger cell.
+fn check_grid_object(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    width: i32,
+    height: i32,
+    frame_y_wrap: i32,
+    style_in_frame_y: bool,
+    drop_item: Option<i32>,
+) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let frame_x = i32::from(t.frame_x);
+    let frame_y = i32::from(t.frame_y);
+    let mut rem = frame_x / 18;
+    let mut style = 0;
+    while rem >= width {
+        rem -= width;
+        style += 1;
+    }
+    let ox = x - rem;
+    let style_x = style * width * 18;
+    let style_y = if style_in_frame_y && frame_y_wrap > 0 {
+        frame_y / frame_y_wrap * frame_y_wrap
+    } else {
+        0
+    };
+    let oy = if frame_y_wrap > 0 {
+        y - (frame_y % frame_y_wrap) / 18
+    } else {
+        y - frame_y / 18
+    };
+    let mut broken = false;
+    let mut region = Vec::with_capacity((width * height) as usize);
+    for k in ox..ox + width {
+        for l in oy..oy + height {
+            region.push((k, l));
+            let expected = (
+                ((k - ox) * 18 + style_x) as i16,
+                ((l - oy) * 18 + style_y) as i16,
+            );
+            let intact = world
+                .tile(k, l)
+                .is_some_and(|c| c.active() && c.kind == kind && (c.frame_x, c.frame_y) == expected);
+            if !intact {
+                broken = true;
+            }
+        }
+        if !solid_tile_allow_bottom_slope(world, k, oy + height) {
+            broken = true;
+        }
+    }
+    if !broken {
+        return None;
+    }
+    Some(simple_plan(
+        drop_item.map(|item| ObjectDrop {
+            style,
+            tile_kind: kind,
+            x,
+            y,
+            item: Some(item),
+        }),
+        killable_cells(world, &region, kind),
+        Some(((ox - 1, oy - 1), (ox + width, oy + height))),
+    ))
+}
+
+/// `WorldGen.Check4x4` (`WorldGen.cs:53518-53597`) for 699: the 4x4 with the
+/// `frameY / 72` style row, drops the 40x32 item 5482 at the trigger cell.
+fn check_4x4(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let kind = world.tile(x, y)?.kind;
+    check_grid_object(world, x, y, kind, 4, 4, 72, true, Some(5482))
+}
+
+/// `WorldGen.Check5x4` (`WorldGen.cs:50696-50766`) for 464/466: the 5x4
+/// style-grid (`frameX` style stride 90, `frameY / 18` row) dropping 3814 /
+/// 3816 at the trigger cell.
+fn check_5x4(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> {
+    let item = match kind {
+        464 => Some(3814),
+        466 => Some(3816),
+        _ => None,
+    };
+    check_grid_object(world, x, y, kind, 5, 4, 0, false, item)
+}
+
+/// `WorldGen.Check2x5` (`WorldGen.cs:53818-53901`) for 547/623: the 2x5
+/// with the `frameY % 80` origin row; drops `4430 + style` / `5081 + style`.
+fn check_2x5(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let style = (i32::from(t.frame_x) / 18) / 2;
+    let item = match kind {
+        547 => Some(4430 + style),
+        623 => Some(5081 + style),
+        _ => None,
+    };
+    check_grid_object(world, x, y, kind, 2, 5, 80, false, item)
+}
+
+/// `WorldGen.Check3x5` (`WorldGen.cs:53903-53981`) for 613: the 3x5 with the
+/// `frameY % 90` origin row; drops `4904 + style`.
+fn check_3x5(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let kind = world.tile(x, y)?.kind;
+    let t = *world.tile(x, y)?;
+    let style = (i32::from(t.frame_x) / 18) / 3;
+    check_grid_object(world, x, y, kind, 3, 5, 90, false, Some(4904 + style))
+}
+
+/// `WorldGen.Check3x6` (`WorldGen.cs:53983-54072`) for 548/614: the 3x6 with
+/// the `frameY % 96` origin row; 548 drops `4902 + style - 7` for style >= 7
+/// else `4435 + style`, 614 drops 4906.
+fn check_3x6(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let style = (i32::from(t.frame_x) / 18) / 3;
+    let item = match kind {
+        548 => Some(if style >= 7 {
+            4902 + style - 7
+        } else {
+            4435 + style
+        }),
+        614 => Some(4906),
+        _ => None,
+    };
+    check_grid_object(world, x, y, kind, 3, 6, 96, false, item)
+}
+
+/// `AnchorType` bit flags (`AnchorType.cs:6-21`).
+const A_SOLID_TILE: u32 = 1;
+const A_SOLID_WITH_TOP: u32 = 2;
+const A_SOLID_SIDE: u32 = 8;
+const A_EMPTY_TILE: u32 = 0x40;
+const A_SOLID_BOTTOM: u32 = 0x80;
+
+/// `WorldGen.AnchorValid` (`WorldGen.cs:52373-52419`): the anchor tile test
+/// for `CheckTileAnchors` (SolidTile/SolidBottom/SolidWithTop/Table/
+/// SolidSide/EmptyTile).
+fn anchor_valid(t: Tile, anchor: u32) -> bool {
+    let mut flag = false;
+    if crate::tileobject::nactive(&t) {
+        if anchor & A_SOLID_TILE != 0
+            && td::TILE_SOLID.has(t.kind)
+            && !td::TILE_SOLID_TOP.has(t.kind)
+            && !crate::torch::no_attach_pub(t.kind)
+            && crate::tileobject::block_type(&t) == 0
+        {
+            flag = true;
+        }
+        if anchor & A_SOLID_BOTTOM != 0
+            && ((td::TILE_SOLID.has(t.kind)
+                && (!td::TILE_SOLID_TOP.has(t.kind)
+                    || (td::SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope()))))
+                || t.top_slope()
+                || t.half_brick())
+            && !td::SET_NOT_REALLY_SOLID.has(t.kind)
+            && !t.bottom_slope()
+        {
+            flag = true;
+        }
+        if !flag && (anchor & A_SOLID_WITH_TOP != 0 || anchor & 4 != 0) {
+            if td::SET_PLATFORMS.has(t.kind) {
+                let n = i32::from(t.frame_x) / crate::torch::PLATFORM_FRAME_WIDTH;
+                if (!t.half_brick() && (0..=7).contains(&n))
+                    || (12..=16).contains(&n)
+                    || (25..=26).contains(&n)
+                {
+                    flag = true;
+                }
+            } else if td::TILE_SOLID.has(t.kind) && td::TILE_SOLID_TOP.has(t.kind) {
+                flag = true;
+            }
+        }
+        if !flag
+            && anchor & 4 != 0
+            && !td::SET_PLATFORMS.has(t.kind)
+            && crate::tileobject::is_table(t.kind)
+            && crate::tileobject::block_type(&t) == 0
+        {
+            flag = true;
+        }
+        if !flag
+            && anchor & A_SOLID_SIDE != 0
+            && td::TILE_SOLID.has(t.kind)
+            && !td::TILE_SOLID_TOP.has(t.kind)
+        {
+            let bt = crate::tileobject::block_type(&t);
+            if bt == 4 || bt == 5 {
+                flag = true;
+            }
+        }
+    } else if !flag && anchor & A_EMPTY_TILE != 0 {
+        flag = true;
+    }
+    flag
+}
+
+/// `WorldGen.CheckTileAnchors` (`WorldGen.cs:52340-52371`): mode 1 checks
+/// the left/right anchor columns, mode 2 the top/bottom anchor rows.
+fn check_tile_anchors(
+    world: &World,
+    sx: i32,
+    sy: i32,
+    w: i32,
+    h: i32,
+    mode: i32,
+    anchor: u32,
+) -> bool {
+    if mode & 1 == 1 {
+        for i in sy..sy + h {
+            for ax in [sx - 1, sx + w] {
+                if !anchor_valid(world.tile(ax, i).copied().unwrap_or_default(), anchor) {
+                    return false;
+                }
+            }
+        }
+    }
+    if mode & 2 == 2 {
+        for j in sx..sx + w {
+            for ay in [sy - 1, sy + h] {
+                if !anchor_valid(world.tile(j, ay).copied().unwrap_or_default(), anchor) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// `WorldGen.CheckTileFrames` (`WorldGen.cs:52324-52338`): every grid cell
+/// active, of `kind`, with the style/column/row frames.
+#[allow(clippy::too_many_arguments)]
+fn check_tile_frames(
+    world: &World,
+    kind: u16,
+    sx: i32,
+    sy: i32,
+    w: i32,
+    h: i32,
+    style_x: i32,
+    frame_xinc: i32,
+    style_y: i32,
+    frame_yinc: i32,
+) -> bool {
+    for i in 0..w {
+        for j in 0..h {
+            let ok = world.tile(sx + i, sy + j).is_some_and(|c| {
+                c.active()
+                    && c.kind == kind
+                    && i32::from(c.frame_x) == style_x * w * frame_xinc + i * frame_xinc
+                    && i32::from(c.frame_y) == style_y * h * frame_yinc + j * frame_yinc
+            });
+            if !ok {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// `WorldGen.ValidAnchorForMultiDirectionalTile` (`WorldGen.cs:60894-60909`).
+fn valid_anchor_for_multi_directional_tile(
+    world: &World,
+    x: i32,
+    y: i32,
+    direction: i32,
+) -> Option<u16> {
+    let t = world.tile(x, y)?;
+    if td::SET_BOULDERS.has(t.kind) || t.kind == 10 {
+        return None;
+    }
+    let ok = match direction {
+        0 => solid_tile_allow_top_slope(world, x, y),
+        1 => solid_tile_allow_bottom_slope(world, x, y),
+        2 => solid_tile_allow_left_slope(world, x, y),
+        3 => solid_tile_allow_right_slope(world, x, y),
+        _ => false,
+    };
+    ok.then_some(t.kind)
+}
+
+/// `WorldGen.CheckAndAdjustMultiDirectionalTile` (`WorldGen.cs:60911-60963`):
+/// the direction whose neighbour is a solid, non-solid-top anchor.
+fn check_and_adjust_multi_directional(world: &World, x: i32, y: i32) -> Option<i32> {
+    if x < 2 || y < 2 || x >= world.width - 2 || y >= world.height - 2 {
+        return None;
+    }
+    let below = valid_anchor_for_multi_directional_tile(world, x, y + 1, 1);
+    let above = valid_anchor_for_multi_directional_tile(world, x, y - 1, 0);
+    let left = valid_anchor_for_multi_directional_tile(world, x - 1, y, 2);
+    let right = valid_anchor_for_multi_directional_tile(world, x + 1, y, 3);
+    let solid_anchor = |k: Option<u16>| {
+        k.is_some_and(|k| td::TILE_SOLID.has(k) && !td::TILE_SOLID_TOP.has(k))
+    };
+    if solid_anchor(below) {
+        return Some(0);
+    }
+    if solid_anchor(left) {
+        return Some(2);
+    }
+    if solid_anchor(right) {
+        return Some(3);
+    }
+    if solid_anchor(above) {
+        return Some(1);
+    }
+    None
+}
+
+/// `TileFrameImportant`'s 129/149 arm (`WorldGen.cs:86571-86601`): re-orient
+/// the frameY band to the supported direction or kill the cell.
+fn check_multi_directional(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    if let Some(dir) = check_and_adjust_multi_directional(world, x, y) {
+        let fy = match dir {
+            0 => 0,
+            1 => 18,
+            2 => 54,
+            3 => 36,
+            _ => i32::from(t.frame_y),
+        };
+        if let Some(c) = world.tile_mut(x, y) {
+            c.frame_y = fy as i16;
+        }
+        None
+    } else {
+        Some(simple_plan(None, killable_cells(world, &[(x, y)], t.kind), None))
+    }
+}
+
+/// `TileFrameImportant`'s 178 arm (`WorldGen.cs:86614-86659`): re-orient the
+/// frameY band or kill; a centre `resetFrame` visit redraws the `Next(3)*18`
+/// variation band, a neighbour visit keeps `frameY % 54`.
+fn check_multi_directional_178(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut UnifiedRandom,
+    reset_frame: bool,
+) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let old_fy = i32::from(t.frame_y);
+    if let Some(dir) = check_and_adjust_multi_directional(world, x, y) {
+        let num21 = if reset_frame {
+            rng.next_max(3) * 18
+        } else {
+            old_fy % 54
+        };
+        let num22 = match dir {
+            0 if old_fy < 0 || old_fy > 36 => 0,
+            1 if old_fy < 54 || old_fy > 90 => 54,
+            2 if old_fy < 108 || old_fy > 144 => 108,
+            3 if old_fy < 162 || old_fy > 198 => 162,
+            _ => -1,
+        };
+        if num22 > -1 {
+            if let Some(c) = world.tile_mut(x, y) {
+                c.frame_y = (num22 + num21) as i16;
+            }
+        }
+        None
+    } else {
+        Some(simple_plan(None, killable_cells(world, &[(x, y)], t.kind), None))
+    }
+}
+
+/// `TileFrameImportant`'s `IsADripTile` arm (`WorldGen.cs:86603-86611`): the
+/// drip 373-375/461/709 needs an active solid non-solidTop, non-bottom-slope
+/// tile above; otherwise it is killed.
+fn check_drip_tile(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let kind = world.tile(x, y)?.kind;
+    let above = world.tile(x, y - 1).copied().unwrap_or_default();
+    let ok = above.active()
+        && !above.bottom_slope()
+        && td::TILE_SOLID.has(above.kind)
+        && !td::TILE_SOLID_TOP.has(above.kind);
+    if ok {
+        None
+    } else {
+        Some(simple_plan(None, killable_cells(world, &[(x, y)], kind), None))
+    }
+}
+
+/// `WorldGen.CheckBanner` (`WorldGen.cs:46547-46712`) for the 3-tall banner
+/// 91: cell frames, the ceiling support rule (`:46586-46605`) and the
+/// style-keyed item table.
+fn check_banner(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let kind = t.kind;
+    let mut row = i32::from(t.frame_y) / 18;
+    let mut style_row = 0i32;
+    while row >= 3 {
+        row -= 3;
+        style_row += 1;
+    }
+    let oy = y - row;
+    let frame_x = i32::from(t.frame_x);
+    let mut broken = false;
+    let mut region = Vec::with_capacity(3);
+    for i in 0..3 {
+        region.push((x, oy + i));
+        let ok = world.tile(x, oy + i).is_some_and(|c| {
+            c.active()
+                && c.kind == kind
+                && i32::from(c.frame_y) == i * 18 + style_row * 18 * 3
+                && i32::from(c.frame_x) == frame_x
+        });
+        if !ok {
+            broken = true;
+        }
+    }
+    let above = world.tile(x, oy - 1).copied().unwrap_or_default();
+    if !crate::tileobject::nactive(&above) {
+        broken = true;
+    }
+    let solidish = above.top_slope() || above.half_brick() || td::TILE_SOLID.has(above.kind);
+    let top_gate = !td::TILE_SOLID_TOP.has(above.kind)
+        || (td::SET_PLATFORMS.has(above.kind) && (above.half_brick() || above.top_slope()));
+    let mut supported =
+        solidish && top_gate && !td::SET_NOT_REALLY_SOLID.has(above.kind) && !above.bottom_slope();
+    if td::SET_PLATFORMS.has(above.kind) || above.kind == 380 {
+        supported = true;
+    }
+    if !supported {
+        broken = true;
+    }
+    if !broken {
+        return None;
+    }
+    let num4 = frame_x / 18 + style_row * 111;
+    let item = if num4 == 315 {
+        5673
+    } else if num4 == 314 {
+        5672
+    } else if num4 == 313 {
+        5651
+    } else if num4 == 312 {
+        5498
+    } else if num4 == 311 {
+        5497
+    } else if num4 == 310 {
+        5352
+    } else if num4 >= 297 {
+        4668 + num4
+    } else if num4 >= 295 {
+        4392 + num4
+    } else if num4 >= 294 {
+        4602
+    } else if num4 >= 288 {
+        4253 + num4
+    } else if num4 >= 278 {
+        3559 + num4
+    } else if num4 >= 273 {
+        3516 + num4
+    } else if num4 >= 272 {
+        3780
+    } else if num4 >= 270 {
+        3323 + num4
+    } else if num4 >= 207 {
+        3183 + num4
+    } else if num4 >= 109 {
+        2788 + num4
+    } else if num4 >= 22 {
+        1593 + num4
+    } else if (10..=15).contains(&num4) {
+        1441 + num4
+    } else if (16..=21).contains(&num4) {
+        1448 + num4
+    } else if (7..=9).contains(&num4) {
+        838 + num4
+    } else if (4..=6).contains(&num4) {
+        785 + num4
+    } else {
+        337 + num4
+    };
+    Some(CheckPlan {
+        drop: Some(ObjectDrop {
+            style: style_row,
+            tile_kind: kind,
+            x,
+            y: oy + 1,
+            item: Some(item),
+        }),
+        cells: killable_cells(world, &region, kind),
+        pot_event: None,
+        herb_event: None,
+        pile_event: None,
+        pigronata_event: None,
+        ring: None,
+        bulb_summon: None,
+        sound: None,
+        cues: Vec::new(),
+    })
+}
+
+/// `WorldGen.CheckTrapDoor` (`WorldGen.cs:52129-52188`) for the open 386 and
+/// closed 387: frame grid + `AnchorType.SolidTile` side anchors, whole-body
+/// kill, the constant 3239 drop at the origin and the expanded single-cell
+/// `TileFrame` ring.
+fn check_trapdoor(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> {
+    let (w, h) = match kind {
+        387 => (2, 1),
+        386 => (2, 2),
+        _ => return None,
+    };
+    let t = *world.tile(x, y)?;
+    let frame_x = i32::from(t.frame_x);
+    let frame_y = i32::from(t.frame_y);
+    let style_x = frame_x / (w * 18);
+    let style_y = frame_y / (h * 18);
+    let ox = x - frame_x / 18 % w;
+    let oy = y - frame_y / 18 % h;
+    let mut broken =
+        !check_tile_frames(world, kind, ox, oy, w, h, style_x, 18, style_y, 18);
+    if kind == 387 {
+        if !check_tile_anchors(world, ox, oy, w, h, 1, A_SOLID_TILE) {
+            broken = true;
+        }
+    } else if style_x == 0 {
+        if !check_tile_anchors(world, ox, oy + 1, w, 1, 1, A_SOLID_TILE) {
+            broken = true;
+        }
+    } else if style_x == 1 && !check_tile_anchors(world, ox, oy, w, 1, 1, A_SOLID_TILE) {
+        broken = true;
+    }
+    if !broken {
+        return None;
+    }
+    let mut region = Vec::with_capacity((w * h) as usize);
+    for i in ox..ox + w {
+        for j in oy..oy + h {
+            region.push((i, j));
+        }
+    }
+    Some(CheckPlan {
+        drop: Some(ObjectDrop {
+            style: 0,
+            tile_kind: kind,
+            x: ox,
+            y: oy,
+            item: Some(3239),
+        }),
+        cells: killable_cells(world, &region, kind),
+        pot_event: None,
+        herb_event: None,
+        pile_event: None,
+        pigronata_event: None,
+        ring: Some(region_ring(&region)),
+        bulb_summon: None,
+        sound: None,
+        cues: Vec::new(),
+    })
+}
+
+/// `WorldGen.CheckTallGate` (`WorldGen.cs:52190-52252`) for the 1x5 tall gate
+/// 388/389: the TileObjectData coordinate walk, the frame column/row test,
+/// the top+bottom `SolidTile` anchors, the 3240 drop at the origin and the
+/// expanded `TileFrame` ring.
+fn check_tall_gate(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let style = i32::from(t.frame_x) / 18;
+    let base = crate::tileobject::def_for_tile(kind)?;
+    let def = crate::tileobject::get_tile_data(base, style, 0)?;
+    let width = def.width;
+    let height = def.height;
+    let full_w = def.coordinate_full_width();
+    let full_h = def.coordinate_full_height();
+    if width <= 0 || height <= 0 || full_w <= 0 || full_h <= 0 {
+        return None;
+    }
+    let point_y = i32::from(t.frame_y) / full_h;
+    let mut i = 0i32;
+    let mut num = i32::from(t.frame_y) % full_h;
+    while i < height {
+        let Some(hj) = def.coordinate_heights.get(i as usize).copied() else {
+            break;
+        };
+        if num - hj >= 0 {
+            num -= hj;
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    let oy = y - i;
+    let mut num2 = point_y * full_h;
+    let mut broken = false;
+    for j in 0..height {
+        let ok = world.tile(x, oy + j).is_some_and(|c| {
+            i32::from(c.frame_x) == style * full_w && i32::from(c.frame_y) == num2
+        });
+        if !ok {
+            broken = true;
+            break;
+        }
+        let hj = def.coordinate_heights.get(j as usize).copied().unwrap_or(16);
+        num2 += hj + def.coordinate_padding;
+    }
+    if !broken && check_tile_anchors(world, x, oy, width, height, 2, A_SOLID_TILE) {
+        return None;
+    }
+    let mut region = Vec::with_capacity((width * height) as usize);
+    for k in x..x + width {
+        for l in oy..oy + height {
+            region.push((k, l));
+        }
+    }
+    Some(CheckPlan {
+        drop: Some(ObjectDrop {
+            style,
+            tile_kind: kind,
+            x,
+            y: oy,
+            item: Some(3240),
+        }),
+        cells: killable_cells(world, &region, kind),
+        pot_event: None,
+        herb_event: None,
+        pile_event: None,
+        pigronata_event: None,
+        ring: Some(region_ring(&region)),
+        bulb_summon: None,
+        sound: None,
+        cues: Vec::new(),
+    })
+}
+
+/// `WorldGen.CheckFoodPlatter` (`WorldGen.cs:82766-82790`) for 520: the
+/// platter falls when the floor fails `SolidTileAllowBottomSlope`; the stocked
+/// item pre-drop rides `kill_plan_cells` and the TE teardown rides
+/// `anchor_teardown`'s 520 arm.
+fn check_food_platter(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let kind = world.tile(x, y)?.kind;
+    if solid_tile_allow_bottom_slope(world, x, y + 1) {
+        return None;
+    }
+    Some(simple_plan(None, killable_cells(world, &[(x, y)], kind), None))
+}
+
+/// `WorldGen.CheckCannon` (`WorldGen.cs:51311-51398`) for 209: a 4x3 grid
+/// whose style lives in `frameX / 72` and the frameY band in `54` steps; only
+/// the two inner columns need floor support; the body is re-framed with
+/// single-cell `TileFrame` walks.
+fn check_cannon(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let kind = t.kind;
+    let mut col = i32::from(t.frame_x) / 18;
+    let mut style_x = 0i32;
+    while col >= 4 {
+        style_x += 1;
+        col -= 4;
+    }
+    let ox = x - col;
+    let mut row = i32::from(t.frame_y) / 18;
+    let mut style_y = 0i32;
+    while row >= 3 {
+        style_y += 54;
+        row -= 3;
+    }
+    let oy = y - row;
+    let mut broken = false;
+    let mut region = Vec::with_capacity(12);
+    for k in ox..ox + 4 {
+        let fx = 72 * style_x + (k - ox) * 18;
+        for l in oy..oy + 3 {
+            region.push((k, l));
+            let expected_fy = style_y + (l - oy) * 18;
+            if world.tile(k, l).is_none_or(|c| {
+                !c.active()
+                    || c.kind != kind
+                    || i32::from(c.frame_x) != fx
+                    || i32::from(c.frame_y) != expected_fy
+            }) {
+                broken = true;
+            }
+        }
+        if !solid_tile_allow_bottom_slope(world, k, oy + 3) && k != ox && k != ox + 3 {
+            broken = true;
+        }
+    }
+    if !broken {
+        return None;
+    }
+    let item = match style_x {
+        1 => 1337,
+        2 => 3369,
+        3 | 4 => 3664,
+        _ => 928,
+    };
+    Some(CheckPlan {
+        drop: Some(ObjectDrop {
+            style: style_x,
+            tile_kind: kind,
+            x,
+            y,
+            item: Some(item),
+        }),
+        cells: killable_cells(world, &region, kind),
+        pot_event: None,
+        herb_event: None,
+        pile_event: None,
+        pigronata_event: None,
+        ring: Some(((ox, oy), (ox + 3, oy + 2))),
+        bulb_summon: None,
+        sound: None,
+        cues: Vec::new(),
+    })
+}
+
+/// `WorldGen.CheckMan` / `CheckWoman` (`WorldGen.cs:46983-47105`) for the
+/// 2x3 armour mannequins 128/269: the frameX prefix blocks (>=100) are
+/// stripped, the origin decoded, the 2x3 grid frame-checked and the floor
+/// under both columns tested; a break drops 498/1989 at the trigger cell.
+fn check_mannequin_frame(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let mut col_val = i32::from(t.frame_x);
+    while col_val >= 100 {
+        col_val -= 100;
+    }
+    while col_val >= 36 {
+        col_val -= 36;
+    }
+    let ox = x - col_val / 18;
+    let oy = y - i32::from(t.frame_y) / 18;
+    let mut broken = false;
+    let mut region = Vec::with_capacity(6);
+    for k in 0..2 {
+        for l in 0..3 {
+            let cx = ox + k;
+            let cy = oy + l;
+            region.push((cx, cy));
+            let ok = world.tile(cx, cy).is_some_and(|c| {
+                if !c.active() || c.kind != kind || i32::from(c.frame_y) != l * 18 {
+                    return false;
+                }
+                let mut mx = i32::from(c.frame_x);
+                while mx >= 100 {
+                    mx -= 100;
+                }
+                if mx >= 36 {
+                    mx -= 36;
+                }
+                mx == k * 18
+            });
+            if !ok {
+                broken = true;
+            }
+        }
+    }
+    if !solid_tile_allow_bottom_slope(world, ox, oy + 3)
+        || !solid_tile_allow_bottom_slope(world, ox + 1, oy + 3)
+    {
+        broken = true;
+    }
+    if !broken {
+        return None;
+    }
+    let item = if kind == 128 { 498 } else { 1989 };
+    Some(CheckPlan {
+        drop: Some(ObjectDrop {
+            style: 0,
+            tile_kind: kind,
+            x,
+            y,
+            item: Some(item),
+        }),
+        cells: killable_cells(world, &region, kind),
+        pot_event: None,
+        herb_event: None,
+        pile_event: None,
+        pigronata_event: None,
+        ring: None,
+        bulb_summon: None,
+        sound: None,
+        cues: Vec::new(),
+    })
+}
+
+/// `TEDisplayDoll.Framing_CheckTile` (`TEDisplayDoll.cs:285-337`),
+/// `TEHatRack.Framing_CheckTile` (`TEHatRack.cs:118-163`) and
+/// `TETeleportationPylon.Framing_CheckTile` (`TETeleportationPylon.cs:58-109`)
+/// for 470/475/597: the grid must be active of the kind and the bottom row
+/// `SolidTileAllowBottomSlope`; the TE is killed in the check and the whole
+/// grid dies via the plan. The furniture drop (498/1989, 3977 or the pylon
+/// item) and the remaining entity teardown ride `anchor_teardown`'s arms.
+fn check_te_framing(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let (dx, dy, w, h, te_kind) = match kind {
+        470 => (
+            i32::from(t.frame_x) / 18 % 2,
+            i32::from(t.frame_y) / 18 % 3,
+            2,
+            3,
+            TeKind::DisplayDoll,
+        ),
+        475 => (
+            i32::from(t.frame_x) / 18 % 3,
+            i32::from(t.frame_y) / 18 % 4,
+            3,
+            4,
+            TeKind::HatRack,
+        ),
+        597 => (
+            i32::from(t.frame_x) / 18 % 3,
+            i32::from(t.frame_y) / 18 % 4,
+            3,
+            4,
+            TeKind::TeleportationPylon,
+        ),
+        _ => return None,
+    };
+    let ox = x - dx;
+    let oy = y - dy;
+    let mut broken = false;
+    let mut region = Vec::with_capacity((w * h) as usize);
+    for i in ox..ox + w {
+        for j in oy..oy + h {
+            region.push((i, j));
+            let ok = world
+                .tile(i, j)
+                .is_some_and(|c| c.active() && c.kind == kind);
+            if !ok {
+                broken = true;
+            }
+        }
+    }
+    for k in ox..ox + w {
+        if !solid_tile_allow_bottom_slope(world, k, oy + h) {
+            broken = true;
+        }
+    }
+    if !broken {
+        return None;
+    }
+    if world
+        .tile_entities
+        .get_at(ox as i16, oy as i16)
+        .is_some_and(|e| e.kind == te_kind)
+    {
+        world.tile_entities.remove_at(ox as i16, oy as i16);
+    }
+    Some(simple_plan(
+        None,
+        killable_cells(world, &region, kind),
+        Some(region_ring(&region)),
+    ))
+}
+
+/// `TEWeaponsRack.Framing_CheckTile` (`TEWeaponsRack.cs:74-125`) for the 3x3
+/// weapons rack 471: every cell active kind 471 with a wall; the stocked
+/// weapon pre-drop rides `kill_plan_cells` (`te_item_break`), the 2699
+/// furniture drop + TE kill ride `anchor_teardown`'s 471 arm.
+fn check_weapons_rack_471(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let ox = x - i32::from(t.frame_x) / 18 % 3;
+    let oy = y - i32::from(t.frame_y) / 18 % 3;
+    let mut broken = false;
+    let mut region = Vec::with_capacity(9);
+    for i in ox..ox + 3 {
+        for j in oy..oy + 3 {
+            region.push((i, j));
+            let ok = world.tile(i, j).is_some_and(|c| {
+                c.active() && c.kind == 471 && c.wall > 0
+            });
+            if !ok {
+                broken = true;
+            }
+        }
+    }
+    if !broken {
+        return None;
+    }
+    Some(simple_plan(
+        None,
+        killable_cells(world, &region, 471),
+        Some(region_ring(&region)),
+    ))
+}
+
+/// `WorldGen.CheckXmasTree` (`WorldGen.cs:40040-40096`) for 171: the 4x8
+/// raw-index frame grid, the three middle-column ground cells (`SolidTile2`),
+/// the whole-tree kill and the 1873 drop at the trigger cell.
+fn check_xmas_tree(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let kind = t.kind;
+    let (ox, oy) = if i32::from(t.frame_x) < 10 {
+        (x - i32::from(t.frame_x), y - i32::from(t.frame_y))
+    } else {
+        (x, y)
+    };
+    let mut broken = false;
+    let mut region = Vec::with_capacity(32);
+    let mut col = 0i32;
+    for i in ox..ox + 4 {
+        let mut row = 0i32;
+        for j in oy..oy + 8 {
+            region.push((i, j));
+            let ok_cell = match world.tile(i, j) {
+                Some(c) if c.active() && c.kind == kind => {
+                    !(col != 0
+                        && row != 0
+                        && i32::from(c.frame_x) != col
+                        && i32::from(c.frame_y) != row)
+                }
+                _ => false,
+            };
+            if !ok_cell {
+                broken = true;
+            }
+            row += 1;
+        }
+        col += 1;
+        if i > ox && i < ox + 3 && !solid_tile2(world, i, oy + 8) {
+            broken = true;
+        }
+    }
+    if !broken {
+        return None;
+    }
+    Some(CheckPlan {
+        drop: Some(ObjectDrop {
+            style: 0,
+            tile_kind: kind,
+            x,
+            y,
+            item: Some(1873),
+        }),
+        cells: killable_cells(world, &region, kind),
+        pot_event: None,
+        herb_event: None,
+        pile_event: None,
+        pigronata_event: None,
+        ring: None,
+        bulb_summon: None,
+        sound: None,
+        cues: Vec::new(),
+    })
+}
+
+/// `WorldGen.CheckOasisPlant` (`WorldGen.cs:48080-48151`) for 530: the 3x2
+/// grid needs solid sand below every column (`SolidTile` + Conversion.Sand),
+/// then dies with the expanded `TileFrame` ring (no check-level drop).
+fn check_oasis_plant(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let kind = t.kind;
+    let oy = y - (i32::from(t.frame_y) % 36) / 18;
+    let mut col = i32::from(t.frame_x) / 18;
+    let mut style = 0i32;
+    while col > 2 {
+        col -= 3;
+        style += 1;
+    }
+    let ox = x - col;
+    let style_x = style * 54;
+    let mut broken = false;
+    let mut region = Vec::with_capacity(6);
+    for k in ox..ox + 3 {
+        for l in oy..oy + 2 {
+            region.push((k, l));
+            let expected_fx = (k - ox) * 18 + style_x;
+            let expected_fy = (l - oy) * 18;
+            if world.tile(k, l).is_none_or(|c| {
+                !c.active()
+                    || c.kind != kind
+                    || i32::from(c.frame_x) != expected_fx
+                    || i32::from(c.frame_y) != expected_fy
+            }) {
+                broken = true;
+            }
+        }
+        let floor_ok = solid_tile(world, k, oy + 2)
+            && world
+                .tile(k, oy + 2)
+                .is_some_and(|c| td::SET_CONVERSION_SAND.has(c.kind));
+        if !floor_ok {
+            broken = true;
+        }
+    }
+    if !broken {
+        return None;
+    }
+    Some(CheckPlan {
+        drop: None,
+        cells: killable_cells(world, &region, kind),
+        pot_event: None,
+        herb_event: None,
+        pile_event: None,
+        pigronata_event: None,
+        ring: Some(region_ring(&region)),
+        bulb_summon: None,
+        sound: None,
+        cues: Vec::new(),
+    })
+}
+
+/// `WorldGen.Check3x3Wall` (`WorldGen.cs:44732-45004`) for the 240/440 3x3
+/// wall paintings: wall-backed 3x3 frame grid, whole-body kill and the style
+/// item table (440 style row 1 spawns a second item; the plan record carries
+/// the first only).
+fn check_painting_3x3(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let mut col = i32::from(t.frame_x) / 18;
+    let mut style_col = 0i32;
+    while col >= 3 {
+        col -= 3;
+        style_col += 1;
+    }
+    let ox = x - col;
+    let mut row = i32::from(t.frame_y) / 18;
+    let mut style_row = 0i32;
+    while row >= 3 {
+        row -= 3;
+        style_row += 1;
+    }
+    let oy = y - row;
+    let style_x = style_col * 54;
+    let style_y = style_row * 54;
+    let mut broken = false;
+    let mut region = Vec::with_capacity(9);
+    for i in ox..ox + 3 {
+        for j in oy..oy + 3 {
+            region.push((i, j));
+            let ok = world.tile(i, j).is_some_and(|c| {
+                c.active()
+                    && c.kind == kind
+                    && c.wall > 0
+                    && i32::from(c.frame_x) == style_x + (i - ox) * 18
+                    && i32::from(c.frame_y) == style_y + (j - oy) * 18
+            });
+            if !ok {
+                broken = true;
+            }
+        }
+    }
+    if !broken {
+        return None;
+    }
+    let item = if kind == 240 {
+        painting_3x3_240_item(style_col + style_row * 36)
+    } else {
+        let num7 = match style_col {
+            0 => 3644,
+            1 => 3645,
+            2 => 3646,
+            3 => 3647,
+            4 => 3648,
+            5 => 3649,
+            6 => 3650,
+            _ => -1,
+        };
+        num7
+    };
+    Some(CheckPlan {
+        drop: (item != -1).then(|| ObjectDrop {
+            style: style_col + style_row * 36,
+            tile_kind: kind,
+            x,
+            y,
+            item: Some(item),
+        }),
+        cells: killable_cells(world, &region, kind),
+        pot_event: None,
+        herb_event: None,
+        pile_event: None,
+        pigronata_event: None,
+        ring: None,
+        bulb_summon: None,
+        sound: None,
+        cues: Vec::new(),
+    })
+}
+
+/// `Check3x3Wall`'s 240 item table (`WorldGen.cs:44792-44956`).
+fn painting_3x3_240_item(n: i32) -> i32 {
+    match n {
+        37 => 1856,
+        36 => 1855,
+        38 => 1960,
+        39 => 1961,
+        40 => 1962,
+        33 => 1574,
+        34 => 1575,
+        35 => 1576,
+        18 => 1419,
+        19 => 1420,
+        20 => 1427,
+        21 => 1428,
+        54 => 2489,
+        55 => 2589,
+        56 => 3357,
+        57 => 3358,
+        58 => 3359,
+        59 => 3595,
+        60 => 3867,
+        61 => 3866,
+        62 => 3868,
+        69 => 4660,
+        70 => 4723,
+        71 => 4724,
+        72 => 4783,
+        73 => 4958,
+        74 => 5087,
+        75 => 5108,
+        94 => 5527,
+        95 => 5528,
+        96 => 5529,
+        97 => 5632,
+        98 => 5631,
+        99 => 5633,
+        100 => 5929,
+        93 => 5490,
+        92 => 5388,
+        76..=91 => 5218 + n - 76,
+        _ => {
+            if (63..=68).contains(&n) {
+                4626 + n - 63
+            } else if (41..=45).contains(&n) {
+                2114 + n - 41
+            } else if (46..=53).contains(&n) {
+                2442 + n - 46
+            } else if (22..=25).contains(&n) {
+                1440 + n - 22
+            } else if (26..=29).contains(&n) {
+                1496 + n - 26
+            } else if (30..=32).contains(&n) {
+                1538 + n - 30
+            } else {
+                1360 + n
+            }
+        }
+    }
+}
+
+/// `WorldGen.Check2x3Wall` (`WorldGen.cs:45039-45161`) for 245.
+fn check_painting_2x3(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let kind = t.kind;
+    let mut col = i32::from(t.frame_x) / 18;
+    let mut style = 0i32;
+    while col >= 2 {
+        col -= 2;
+        style += 1;
+    }
+    let ox = x - col;
+    let oy = y - i32::from(t.frame_y) / 18;
+    let style_x = style * 36;
+    let mut broken = false;
+    let mut region = Vec::with_capacity(6);
+    for i in ox..ox + 2 {
+        for j in oy..oy + 3 {
+            region.push((i, j));
+            let ok = world.tile(i, j).is_some_and(|c| {
+                c.active()
+                    && c.kind == kind
+                    && c.wall > 0
+                    && i32::from(c.frame_x) == style_x + (i - ox) * 18
+                    && i32::from(c.frame_y) == (j - oy) * 18
+            });
+            if !ok {
+                broken = true;
+            }
+        }
+    }
+    if !broken {
+        return None;
+    }
+    let item = match style {
+        31 => 5634,
+        30 => 5530,
+        29 => 5488,
+        19..=28 => 5248 + style - 19,
+        15..=18 => 5247,
+        14 => 5246,
+        13 => 5086,
+        12 => 4728,
+        11 => 4727,
+        10 => 4726,
+        9 => 4659,
+        8 => 4639,
+        7 => 4638,
+        6 => 1577,
+        5 => 1495,
+        _ => 1474 + style,
+    };
+    Some(CheckPlan {
+        drop: Some(ObjectDrop {
+            style,
+            tile_kind: kind,
+            x,
+            y,
+            item: Some(item),
+        }),
+        cells: killable_cells(world, &region, kind),
+        pot_event: None,
+        herb_event: None,
+        pile_event: None,
+        pigronata_event: None,
+        ring: None,
+        bulb_summon: None,
+        sound: None,
+        cues: Vec::new(),
+    })
+}
+
+/// `WorldGen.Check3x2Wall` (`WorldGen.cs:45196-45290`) for 246.
+fn check_painting_3x2(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let kind = t.kind;
+    let mut row = i32::from(t.frame_y) / 18;
+    let mut style = 0i32;
+    while row >= 2 {
+        row -= 2;
+        style += 1;
+    }
+    let oy = y - row;
+    let ox = x - i32::from(t.frame_x) / 18;
+    let style_y = style * 36;
+    let mut broken = false;
+    let mut region = Vec::with_capacity(6);
+    for i in ox..ox + 3 {
+        for j in oy..oy + 2 {
+            region.push((i, j));
+            let ok = world.tile(i, j).is_some_and(|c| {
+                c.active()
+                    && c.kind == kind
+                    && c.wall > 0
+                    && i32::from(c.frame_x) == (i - ox) * 18
+                    && i32::from(c.frame_y) == style_y + (j - oy) * 18
+            });
+            if !ok {
+                broken = true;
+            }
+        }
+    }
+    if !broken {
+        return None;
+    }
+    let item = match style {
+        16 => 1541,
+        17 => 1542,
+        18 => 1908,
+        19 => 4661,
+        20 => 4729,
+        21..=36 => 5258 + style - 21,
+        _ => 1479 + style,
+    };
+    Some(CheckPlan {
+        drop: Some(ObjectDrop {
+            style,
+            tile_kind: kind,
+            x,
+            y,
+            item: Some(item),
+        }),
+        cells: killable_cells(world, &region, kind),
+        pot_event: None,
+        herb_event: None,
+        pile_event: None,
+        pigronata_event: None,
+        ring: None,
+        bulb_summon: None,
+        sound: None,
+        cues: Vec::new(),
+    })
+}
+
+/// `WorldGen.Check4x3Wall` (`WorldGen.cs:45326-45382`) for 241.
+fn check_painting_4x3(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let kind = t.kind;
+    let mut row = i32::from(t.frame_y) / 18;
+    let mut style = 0i32;
+    while row >= 3 {
+        row -= 3;
+        style += 1;
+    }
+    let oy = y - row;
+    let ox = x - i32::from(t.frame_x) / 18;
+    let style_y = style * 54;
+    let mut broken = false;
+    let mut region = Vec::with_capacity(12);
+    for i in ox..ox + 4 {
+        for j in oy..oy + 3 {
+            region.push((i, j));
+            let ok = world.tile(i, j).is_some_and(|c| {
+                c.active()
+                    && c.kind == kind
+                    && c.wall > 0
+                    && i32::from(c.frame_x) == (i - ox) * 18
+                    && i32::from(c.frame_y) == style_y + (j - oy) * 18
+            });
+            if !ok {
+                broken = true;
+            }
+        }
+    }
+    if !broken {
+        return None;
+    }
+    Some(CheckPlan {
+        drop: Some(ObjectDrop {
+            style,
+            tile_kind: kind,
+            x,
+            y,
+            item: Some(1417),
+        }),
+        cells: killable_cells(world, &region, kind),
+        pot_event: None,
+        herb_event: None,
+        pile_event: None,
+        pigronata_event: None,
+        ring: None,
+        bulb_summon: None,
+        sound: None,
+        cues: Vec::new(),
+    })
+}
+
+/// `WorldGen.Check6x4Wall` (`WorldGen.cs:45419-45606`) for 242.
+fn check_painting_6x4(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let kind = t.kind;
+    let frame_x = i32::from(t.frame_x);
+    let frame_y = i32::from(t.frame_y);
+    let num2 = frame_y / 18;
+    let num3 = frame_x / 18;
+    let style = 27 * (num3 / 6) + (num2 >> 2);
+    let row = num2 % 4;
+    let oy = y - row;
+    let ox = x - frame_x / 18 % 6;
+    let style_y = (style % 27) * 72;
+    let style_x = (style / 27) * 108;
+    let mut broken = false;
+    let mut region = Vec::with_capacity(24);
+    for i in ox..ox + 6 {
+        for j in oy..oy + 4 {
+            region.push((i, j));
+            let ok = world.tile(i, j).is_some_and(|c| {
+                c.active()
+                    && c.kind == kind
+                    && c.wall > 0
+                    && i32::from(c.frame_x) == style_x + (i - ox) * 18
+                    && i32::from(c.frame_y) == style_y + (j - oy) * 18
+            });
+            if !ok {
+                broken = true;
+            }
+        }
+    }
+    if !broken {
+        return None;
+    }
+    Some(CheckPlan {
+        drop: Some(ObjectDrop {
+            style,
+            tile_kind: kind,
+            x,
+            y,
+            item: Some(painting_6x4_item(style)),
+        }),
+        cells: killable_cells(world, &region, kind),
+        pot_event: None,
+        herb_event: None,
+        pile_event: None,
+        pigronata_event: None,
+        ring: None,
+        bulb_summon: None,
+        sound: None,
+        cues: Vec::new(),
+    })
+}
+
+/// `Check6x4Wall`'s 242 item table (`WorldGen.cs:45472-45600`).
+fn painting_6x4_item(num: i32) -> i32 {
+    match num {
+        30 => 2995,
+        74 => 5636,
+        73 => 5630,
+        72 => 5635,
+        71 => 5531,
+        70 => 5491,
+        69 => 5489,
+        68 => 5487,
+        67 => 5486,
+        66 => 5483,
+        65 => 5389,
+        64 => 5310,
+        63 => 5308,
+        62 => 5274,
+        50..=61 => 5234 + num - 50,
+        46..=49 => 5121 + num - 46,
+        45 => 5085,
+        44 => 4725,
+        43 => 4658,
+        37..=42 => 4632 + num - 37,
+        _ => {
+            if (31..=35).contains(&num) {
+                3055 + num - 31
+            } else if (27..=29).contains(&num) {
+                2865 + num - 27
+            } else if num == 36 {
+                3596
+            } else if num == 26 {
+                2497
+            } else if num == 25 {
+                2495
+            } else if num >= 22 {
+                2281 + num - 22
+            } else if num >= 17 {
+                1846 + num - 17
+            } else if num == 16 {
+                1573
+            } else if num >= 13 {
+                1500 + num - 13
+            } else if num >= 6 {
+                1433 + num - 6
+            } else {
+                1421 + num
+            }
+        }
+    }
+}
+
+/// `WorldGen.CheckSuper` (`WorldGen.cs:48577-48863`) for the 376/443/444/485
+/// super-objects: the TileObjectData-declared grid/frame check, the per-kind
+/// anchor rules (376 floor, 443 ground/ceiling re-orient, 444 ceiling + water
+/// break, 485 floor), the kill loop, the 376 table / 443 item 3722 drop and
+/// the expanded ring. The 485 NPC-582 spawn and 444 projectile 655 are
+/// app-side events not carried by `TileKill` (documented gap).
+fn check_super(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> {
+    let t = *world.tile(x, y)?;
+    let style = match kind {
+        376 | 443 | 485 => i32::from(t.frame_x) / 36,
+        _ => 0,
+    };
+    let base = crate::tileobject::def_for_tile(kind)?;
+    let def = crate::tileobject::get_tile_data(base, style, 0)?;
+    let width = def.width;
+    let height = def.height;
+    let full_w = def.coordinate_full_width();
+    let full_h = def.coordinate_full_height();
+    if width <= 0 || height <= 0 || full_w <= 0 || full_h <= 0 {
+        return None;
+    }
+    let coord_w = def.coordinate_width;
+    let coord_h0 = def.coordinate_heights.first().copied().unwrap_or(16);
+    let ox = x - i32::from(t.frame_x) / 18 % width;
+    let oy = y - i32::from(t.frame_y) / 18 % height;
+    let style_x = if def.style_horizontal {
+        i32::from(t.frame_x) / full_w
+    } else {
+        0
+    };
+    let style_y = if def.style_horizontal {
+        0
+    } else {
+        i32::from(t.frame_y) / full_h
+    };
+    let mut broken = false;
+    let mut region = Vec::with_capacity((width * height) as usize);
+    for i in 0..width {
+        for j in 0..height {
+            region.push((ox + i, oy + j));
+            let expected_fx = style_x * full_w + i * (coord_w + 2);
+            let expected_fy = style_y * full_h + j * (coord_h0 + 2);
+            let ok = world.tile(ox + i, oy + j).is_some_and(|c| {
+                c.active()
+                    && c.kind == kind
+                    && i32::from(c.frame_x) == expected_fx
+                    && i32::from(c.frame_y) == expected_fy
+            });
+            if !ok {
+                broken = true;
+            }
+        }
+    }
+    match kind {
+        376 => {
+            for k in 0..width {
+                let ok = world.tile(ox + k, oy + height).is_some_and(|f| {
+                    f.active()
+                        && (td::TILE_SOLID.has(f.kind) || crate::tileobject::is_tile_table(f.kind))
+                        && !f.half_brick()
+                });
+                if !ok {
+                    broken = true;
+                }
+            }
+        }
+        443 => {
+            let mut flag7 = true;
+            let mut flag8 = true;
+            for l in 0..width {
+                if !anchor_valid(
+                    world.tile(ox + l, oy + height).copied().unwrap_or_default(),
+                    A_SOLID_TILE | A_SOLID_WITH_TOP | A_SOLID_SIDE,
+                ) {
+                    flag8 = false;
+                }
+                if !anchor_valid(
+                    world.tile(ox + l, oy - 1).copied().unwrap_or_default(),
+                    A_SOLID_BOTTOM,
+                ) {
+                    flag7 = false;
+                }
+            }
+            if !flag7 && !flag8 {
+                broken = true;
+            }
+            if !broken {
+                for m in 0..width {
+                    let fx = if flag8 {
+                        m * 18 + style / 2 * 36
+                    } else {
+                        m * 18 + (style - 2) / 2 * 36 + 72
+                    };
+                    if let Some(c) = world.tile_mut(ox + m, oy) {
+                        c.frame_x = fx as i16;
+                    }
+                }
+            }
+        }
+        444 => {
+            for num7 in 0..width {
+                if !anchor_valid(
+                    world.tile(ox + num7, oy - 1).copied().unwrap_or_default(),
+                    A_SOLID_TILE,
+                ) {
+                    broken = true;
+                }
+            }
+            for num8 in 0..width {
+                for num9 in 0..height {
+                    if world
+                        .tile(ox + num8, oy + num9)
+                        .is_some_and(|c| c.liquid > 0)
+                    {
+                        broken = true;
+                    }
+                }
+            }
+        }
+        485 => {
+            for num10 in 0..width {
+                if !anchor_valid(
+                    world.tile(ox + num10, oy + height).copied().unwrap_or_default(),
+                    A_SOLID_TILE,
+                ) {
+                    broken = true;
+                }
+            }
+        }
+        _ => return None,
+    }
+    if !broken {
+        return None;
+    }
+    let item = match kind {
+        376 => super_376_drop(style),
+        443 => Some(3722),
+        _ => None,
+    };
+    Some(CheckPlan {
+        drop: item.map(|item| ObjectDrop {
+            style,
+            tile_kind: kind,
+            x: ox,
+            y: oy,
+            item: Some(item),
+        }),
+        cells: killable_cells(world, &region, kind),
+        pot_event: None,
+        herb_event: None,
+        pile_event: None,
+        pigronata_event: None,
+        ring: Some(region_ring(&region)),
+        bulb_summon: None,
+        sound: None,
+        cues: Vec::new(),
+    })
+}
+
+/// `CheckSuper`'s 376 item table (`WorldGen.cs:48743-48826`).
+fn super_376_drop(style: i32) -> Option<i32> {
+    let item = match style {
+        0 => 2334,
+        1 => 2335,
+        2 => 2336,
+        3 => 3203,
+        4 => 3204,
+        5 => 3205,
+        6 => 3206,
+        7 => 3207,
+        8 => 3208,
+        9 => 3979,
+        10 => 3980,
+        11 => 3981,
+        12 => 3982,
+        13 => 3983,
+        14 => 3984,
+        15 => 3985,
+        16 => 3986,
+        17 => 3987,
+        18 => 4405,
+        19 => 4406,
+        20 => 4407,
+        21 => 4408,
+        22 => 4877,
+        23 => 4878,
+        24 => 5002,
+        25 => 5003,
+        _ => 0,
+    };
+    (item != 0).then_some(item)
+}
+
+/// `WorldGen.ConsideredSolidTileForAnchor` (`WorldGen.cs:54429-54450`): a
+/// tree trunk (not a branch) or palm trunk, not a leafy top, anchors the
+/// hanging 723/724/630/631 objects.
+fn considered_solid_tile_for_anchor(world: &World, x: i32, y: i32) -> bool {
+    let Some(t) = world.tile(x, y) else {
+        return true;
+    };
+    if !t.active() {
+        return false;
+    }
+    (t.kind == 323
+        || (crate::tree::is_tree_trunk(t.kind)
+            && crate::tree::is_tile_a_tree_branch(world, x, y).is_none()))
+        && !crate::tree::is_tile_a_leafy_tree_top(world, x, y)
+}
+
+/// `WorldGen.ValidateOrAttemptReorientingAnchor` (`WorldGen.cs:54380-54427`).
+fn validate_or_attempt_reorienting_anchor(
+    world: &World,
+    x: i32,
+    y: i32,
+    wall: i32,
+    style: &mut i32,
+    switch_to_wall_if_invalid: bool,
+) -> bool {
+    if *style == 0
+        && !solid_tile_allow_bottom_slope(world, x, y + 1)
+        && !considered_solid_tile_for_anchor(world, x, y + 1)
+    {
+        *style = -1;
+    }
+    if *style == 1
+        && !solid_tile_allow_top_slope(world, x, y - 1)
+        && !considered_solid_tile_for_anchor(world, x, y - 1)
+    {
+        *style = -1;
+    }
+    if *style == 2
+        && !solid_tile_allow_left_slope(world, x - 1, y)
+        && !considered_solid_tile_for_anchor(world, x - 1, y)
+    {
+        *style = -1;
+    }
+    if *style == 3
+        && !solid_tile_allow_right_slope(world, x + 1, y)
+        && !considered_solid_tile_for_anchor(world, x + 1, y)
+    {
+        *style = -1;
+    }
+    if *style == 4 && wall <= 0 {
+        *style = -1;
+    }
+    if *style == -1
+        && (solid_tile_allow_bottom_slope(world, x, y + 1)
+            || considered_solid_tile_for_anchor(world, x, y + 1))
+    {
+        *style = 0;
+    }
+    if *style == -1
+        && (solid_tile_allow_top_slope(world, x, y - 1)
+            || considered_solid_tile_for_anchor(world, x, y - 1))
+    {
+        *style = 1;
+    }
+    if *style == -1
+        && (solid_tile_allow_left_slope(world, x - 1, y)
+            || considered_solid_tile_for_anchor(world, x - 1, y))
+    {
+        *style = 2;
+    }
+    if *style == -1
+        && (solid_tile_allow_right_slope(world, x + 1, y)
+            || considered_solid_tile_for_anchor(world, x + 1, y))
+    {
+        *style = 3;
+    }
+    if *style == -1 && wall > 0 {
+        *style = 4;
+    }
+    if switch_to_wall_if_invalid && *style == -1 {
+        *style = 4;
+    }
+    *style > -1
+}
+
+/// `WorldGen.CheckStinkbugBlocker` (`WorldGen.cs:54452-54477`) for 630/631:
+/// re-orient the 2/3 columns from the anchor, or kill the cell when no
+/// support exists.
+fn check_stinkbug_blocker(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let tile = *world.tile(x, y)?;
+    let num = i32::from(tile.frame_x) / 18;
+    let mut style = num;
+    let wall = i32::from(tile.wall);
+    if validate_or_attempt_reorienting_anchor(world, x, y, wall, &mut style, false) {
+        let swapped = match num {
+            2 => 3,
+            3 => 2,
+            _ => num,
+        };
+        if style != swapped {
+            if let Some(t) = world.tile_mut(x, y) {
+                t.frame_x = (style * 18) as i16;
+            }
+        }
+        None
+    } else {
+        Some(simple_plan(
+            None,
+            killable_cells(world, &[(x, y)], tile.kind),
+            None,
+        ))
+    }
+}
+
+/// `WorldGen.CheckAnchor` (`WorldGen.cs:54369-54378`) for 723/724: re-orient
+/// the anchor frame (wall style 4 when nothing else holds); it never kills.
+fn check_anchor(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+    let tile = *world.tile(x, y)?;
+    let num = i32::from(tile.frame_x) / 18;
+    let mut style = num;
+    let wall = i32::from(tile.wall);
+    if validate_or_attempt_reorienting_anchor(world, x, y, wall, &mut style, true) && style != num {
+        if let Some(t) = world.tile_mut(x, y) {
+            t.frame_x = (style * 18) as i16;
+        }
+    }
+    None
 }
 
 /// The type of a cell, or `-1` when the cell is empty (the C#'s
@@ -2648,17 +4923,10 @@ fn check_palm_tree(
     }
     if above != kind && fx <= 44 {
         // `Main.tile[i, j].frameX = (short)(WorldGen.genRand.Next(7, 10) * 22);`
-        // (`:54385-54388`) — the roll needs the `genRand` stream, so the port
-        // records the request and the app resolves it (the frame is written
-        // after the cascade; the C#'s ring does not fire for this arm because
-        // `frameY` is unchanged).
-        // One draw per cell per cascade: the C# writes `Next(7, 10) * 22`
-        // inline (`:54385-54388`) so `fx <= 44` can never fire twice; guard the
-        // deferred request the same way (a revisit inside one cascade would
-        // otherwise record, and the app would draw, a second time).
-        if !kill.palm_frame_rolls.contains(&(x, y)) {
-            kill.palm_frame_rolls.push((x, y));
-        }
+        // (`:54939-54942`) — drawn inline from the active `genRand` stream
+        // (`Main.rand`), c2995. `fx <= 44` can fire at most once per call
+        // because the write makes `fx` 154/176/198.
+        fx = rng.next_range(7, 10) * 22;
     } else if above != kind && fx == 66 {
         fx = 220;
     }
@@ -2748,8 +5016,7 @@ fn kill_tree_cell(
 /// tree's cell dies when the cell below is neither another 72 nor the
 /// mushroom grass 70; the top cell (the one whose above is not a 72, with
 /// `frameX == 0`) re-rolls its canopy frame — `genRand.Next(3)` picks
-/// (18, 0), (18, 18) or (18, 36). The roll needs the `genRand` stream, so the
-/// core records the request and the app resolves it (the palm precedent).
+/// (18, 0/18/36) inline on the active `genRand` stream (`Main.rand`), c2995.
 fn check_mushroom_tree(
     world: &mut World,
     x: i32,
@@ -2774,12 +5041,13 @@ fn check_mushroom_tree(
         kill_tree_cell(world, x, y, no_item, destroy_object, kill, rng);
         return;
     }
-    // `:85855-85873`: the top cell's canopy re-roll.
+    // `:87449-87467` (case 72): the top cell's canopy re-roll — one
+    // `genRand.Next(3)` draw, frameX 18 and frameY 0/18/36.
     if above != kind && fx == 0 {
-        // One roll request per cell per cascade (the C# writes the frame
-        // inline via `genRand.Next(3)`, `:85855-85873`).
-        if !kill.mushroom_frame_rolls.contains(&(x, y)) {
-            kill.mushroom_frame_rolls.push((x, y));
+        let num13 = rng.next_max(3);
+        if let Some(t) = world.tile_mut(x, y) {
+            t.frame_x = 18;
+            t.frame_y = (num13 * 18) as i16;
         }
     }
 }
@@ -3043,7 +5311,7 @@ fn check_bamboo(
         // `SquareTileFrame` (`:63919`); vanilla then runs an explicit second
         // `WorldGen.SquareTileFrame(x, y)` before returning. The extra pass
         // (and the centre variant-reset roll it consumes) was missing.
-        square_tile_frame(world, x, y, destroy_object, kill, rng, chest_holds_items);
+        square_tile_frame(world, x, y, destroy_object, kill, rng, chest_holds_items, true);
         return;
     }
     let Some(above) = world.tile(x, y - 1).copied() else {
@@ -3440,7 +5708,7 @@ fn plant_check_try_get_new_type(
 /// the port records the drop only (ANALYSIS).
 fn check_sign(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     let kind = world.tile(x, y)?.kind;
-    if !matches!(kind, 55 | 85 | 425 | 510 | 511 | 573) {
+    if !matches!(kind, 55 | 85 | 395 | 425 | 510 | 511 | 573) {
         return None;
     }
     if x < 2 || x + 3 > world.width || y < 2 || y + 3 > world.height {
@@ -3567,37 +5835,43 @@ fn check_sign(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
                 }
             }
         }
-        // `:43686-43688` — `Sign.KillSign(num7, num8)`.
-        world.signs.retain(|s| !(s.x == origin_x && s.y == origin_y));
-        // `:43690-43763` — the drop switch. Tombstones pick their style item
-        // from `num12`, the other sign kinds drop their own item; the drop is
-        // the shared 32x32 item rect (the object centre conversion runs at
-        // the app seam).
-        let (drop_x, drop_y, item) = match kind {
-            85 => {
-                let item = if (6..=10).contains(&num12) {
-                    3229 + num12 - 6
-                } else if (1..=5).contains(&num12) {
-                    1173 + num12 - 1
-                } else {
-                    321
-                };
-                // `:43701` — the C# spawns the tombstone at the CHECK cell.
-                (x, y, item)
-            }
-            425 => (origin_x, origin_y, 3617),
-            573 => (origin_x, origin_y, 4710),
-            511 => (origin_x, origin_y, 4320),
-            510 => (origin_x, origin_y, 4319),
-            _ => (x, y, 171), // `case 55` falls to the default Sign item.
-        };
-        return Some(CheckPlan {
-            drop: Some(ObjectDrop {
+        // `:43686-43688` — `Sign.KillSign(num7, num8)` (skipped for 395).
+        if kind != 395 {
+            world.signs.retain(|s| !(s.x == origin_x && s.y == origin_y));
+        }
+        // `:44183-44186` — the item frame 395's 3270 drop + `TEItemFrame.Kill`
+        // ride `anchor_teardown`'s 395 arm when the first `KillTile` clears the
+        // body, so the plan carries no separate check drop (one 3270 per frame).
+        let drop = if kind == 395 {
+            None
+        } else {
+            let (drop_x, drop_y, item) = match kind {
+                85 => {
+                    let item = if (6..=10).contains(&num12) {
+                        3229 + num12 - 6
+                    } else if (1..=5).contains(&num12) {
+                        1173 + num12 - 1
+                    } else {
+                        321
+                    };
+                    // `:44141` — the C# spawns the tombstone at the CHECK cell.
+                    (x, y, item)
+                }
+                425 => (origin_x, origin_y, 3617),
+                573 => (origin_x, origin_y, 4710),
+                511 => (origin_x, origin_y, 4320),
+                510 => (origin_x, origin_y, 4319),
+                _ => (x, y, 171), // `case 55` falls to the default Sign item.
+            };
+            Some(ObjectDrop {
                 style: 0, tile_kind: kind,
                 x: drop_x,
                 y: drop_y,
                 item: Some(item),
-            }),
+            })
+        };
+        return Some(CheckPlan {
+            drop,
             cells,
             pot_event: None,
             herb_event: None,
@@ -4201,18 +6475,24 @@ fn check_lamp(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     })
 }
 
-/// `WorldGen.Check2xX` (`WorldGen.cs:37993-38147`) for the grandfather clock
-/// (104): the 2-wide column pair, five cells tall, the style column from
-/// `frameX % 36`, and the two solid floor tiles below.
-fn check_clock(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
+/// `WorldGen.Check2xX` (`WorldGen.cs:38418-38722`) for the full 26-kind
+/// group (`TileFrameImportant` dispatch `:87312-87339`): the 2-wide column
+/// pair, 3 cells tall (5 for the clock 104, 4 for the fountain 207), the
+/// style/column decode from `frameX % 36` and `frameY / 18` wrap, the
+/// 2xheight integrity scan, the ceiling support arm of 465/531/591/592
+/// (`:38508-38549`, 380/platform-top aware) or the two
+/// `SolidTileAllowBottomSlope` floor cells under both columns, then the
+/// per-kind check-level `Item.NewItem` at `(num, j)` (`:38577-38720`).
+/// 104/105/207 keep `item: None` + their app-resolved style; 378 keeps its
+/// dedicated [`check_training_dummy`] arm (TE kill + 32x48 rect).
+fn check_2xx(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     let kind = world.tile(x, y)?.kind;
-    let t = world.tile(x, y)?;
-    let frame_x = t.frame_x;
-    let mut ox = x;
-    if frame_x % 36 == 18 {
-        ox -= 1;
+    let t = *world.tile(x, y)?;
+    let mut col_rem = i32::from(t.frame_x);
+    while col_rem >= 36 {
+        col_rem -= 36;
     }
-    let mut num3 = world.tile(ox, y)?.frame_y as i32 / 18;
+    let ox = if col_rem == 18 { x - 1 } else { x };
     let height = if kind == 104 {
         5
     } else if kind == 207 {
@@ -4220,34 +6500,72 @@ fn check_clock(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     } else {
         3
     };
+    let mut row = i32::from(t.frame_y) / 18;
     let mut style_offset = 0i32;
-    while num3 >= height {
-        num3 -= height;
+    while row >= height {
+        row -= height;
         style_offset += height * 18;
     }
-    let oy = y - num3;
-    let top_frame_x = world.tile(ox, y)?.frame_x;
+    let oy = y - row;
+    // `:38454-38457` — the 410 column drops the two-pixel style pad.
+    if kind == 410 && style_offset != 0 {
+        style_offset += 2;
+    }
+    let anchor = *world.tile(ox, y)?;
+    let anchor_frame_x = i32::from(anchor.frame_x);
+    let anchor_frame_y = i32::from(anchor.frame_y);
     let mut broken = false;
-    let mut region = Vec::with_capacity(10);
-    for l in oy..oy + height {
-        for (dx, fx) in [(0i32, top_frame_x), (1, top_frame_x + 18)] {
-            let k = ox + dx;
-            region.push((k, l));
+    let mut region = Vec::with_capacity((2 * height) as usize);
+    for k in 0..height {
+        for (dx, fx) in [(0i32, anchor_frame_x), (1, anchor_frame_x + 18)] {
+            let cx = ox + dx;
+            region.push((cx, oy + k));
             // The C# scan sets `flag` and CONTINUES — no early break, or the
-            // sweep's cell list loses the rest of the row
-            // (`WorldGen.cs:38003-38040`).
-            let broken_cell = world.tile(k, l).is_none_or(|c| {
+            // sweep's cell list loses the rest of the body.
+            let bad = world.tile(cx, oy + k).is_none_or(|c| {
                 !c.active()
                     || c.kind != kind
-                    || c.frame_y != ((l - oy) * 18 + style_offset) as i16
-                    || c.frame_x != fx
+                    || i32::from(c.frame_y) != k * 18 + style_offset
+                    || i32::from(c.frame_x) != fx
             });
-            if broken_cell {
+            if bad {
                 broken = true;
             }
         }
     }
-    if !solid_tile_allow_bottom_slope(world, ox, oy + height)
+    if matches!(kind, 465 | 531 | 591 | 592) {
+        // `:38508-38549` — the ceiling-mounted four check the cell above each
+        // column (380 or platform cap top; a flat platform adds the 8-px
+        // style offset and both columns must agree).
+        let mut num7 = -1i32;
+        for l in 0..2 {
+            let above = world.tile(ox + l, oy - 1).copied().unwrap_or_default();
+            let mut num8 = 0i32;
+            let mut flag2;
+            if kind != 531 && above.kind == 380 {
+                flag2 = true;
+            } else if kind != 531 && td::SET_PLATFORMS.has(above.kind) {
+                if is_below_a_non_hammered_platform(world, ox + l, oy) {
+                    num8 = 8;
+                }
+                flag2 = true;
+            } else {
+                flag2 = solid_tile_allow_top_slope(world, ox + l, oy - 1);
+            }
+            if flag2 {
+                if num7 == -1 {
+                    num7 = num8;
+                }
+                if num7 != num8 {
+                    flag2 = false;
+                }
+            }
+            if !flag2 {
+                broken = true;
+                break;
+            }
+        }
+    } else if !solid_tile_allow_bottom_slope(world, ox, oy + height)
         || !solid_tile_allow_bottom_slope(world, ox + 1, oy + height)
     {
         broken = true;
@@ -4255,19 +6573,44 @@ fn check_clock(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     if !broken {
         return None;
     }
+    let style_raw = anchor_frame_x / 36;
+    let (style, item) = match kind {
+        // 104 -> GetItemDrop_Clocks, 105 -> StatueStyleToItem (frameY band
+        // folded into the style index), 207 -> the fountain table: the app
+        // resolver handles all three.
+        104 | 207 => (style_raw, None),
+        105 => (style_raw + (anchor_frame_y / 54 % 3) * 55, None),
+        320 => (style_raw, Some(2496)),
+        337 => (style_raw, Some(2702 + style_raw)),
+        349 => (style_raw, Some(470)),
+        356 => (style_raw, Some(3064)),
+        410 => (style_raw, Some(3536 + style_raw)),
+        456 => (style_raw, Some(3748)),
+        465 => (style_raw, Some(3815)),
+        480 => (style_raw, Some(4054)),
+        489 => (style_raw, Some(4074)),
+        506 => (style_raw, Some(4276)),
+        509 => (style_raw, Some(4318)),
+        531 => (style_raw, Some(4355)),
+        545 => (style_raw, Some(4420)),
+        560 => (style_raw, Some(4599 + style_raw)),
+        591 => (style_raw, Some(4858 + style_raw)),
+        592 => (style_raw, Some(4867)),
+        657 => (style_raw, Some(5345)),
+        658 => (style_raw, Some(5347)),
+        663 => (style_raw, Some(5381)),
+        720 => (style_raw, Some(5598)),
+        721 => (style_raw, Some(5599)),
+        725 => (style_raw, Some(5655)),
+        _ => (style_raw, None),
+    };
     Some(CheckPlan {
         drop: Some(ObjectDrop {
-            style: if kind == 105 {
-                frame_x as i32 / 36 + t.frame_y as i32 / 54 % 3 * 55
-            } else {
-                frame_x as i32 / 36
-            },
+            style,
             tile_kind: kind,
             x: ox,
             y,
-            // 104 -> GetItemDrop_Clocks, 105 -> StatueStyleToItem, 207 -> the
-            // fountain table (the app resolver handles all three).
-            item: None,
+            item,
         }),
         cells: killable_cells(world, &region, kind),
         pot_event: None,
@@ -4278,7 +6621,17 @@ fn check_clock(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         bulb_summon: None,
         sound: None,
         cues: Vec::new(),
-        // floats until a later break (`WorldGen.cs`'s check_clock).
+    })
+}
+
+/// `WorldGen.IsBelowANonHammeredPlatform(x, y)` (`WorldGen.cs:38724-38736`):
+/// the cell above `y` is a flat, non-half-brick platform.
+fn is_below_a_non_hammered_platform(world: &World, x: i32, y: i32) -> bool {
+    if y < 1 {
+        return false;
+    }
+    world.tile(x, y - 1).is_some_and(|t| {
+        t.active() && td::SET_PLATFORMS.has(t.kind) && !t.half_brick() && t.slope() == 0
     })
 }
 
@@ -4607,7 +6960,14 @@ fn check_bed_bathtub(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     let kind = world.tile(x, y)?.kind;
     let t = world.tile(x, y)?;
     let frame_x = t.frame_x as i32;
-    let mut ox = x + frame_x / 18 * -1;
+    // `:47879` — 487 anchors by `frameX / 18 % 4` (and carries its style in
+    // the frameX 72-px columns, `:47892-47895`), the beds/bathtubs 79/90 by
+    // `frameX / 18` with the second style column at frameX >= 72 (+4).
+    let mut ox = if kind == 487 {
+        x + frame_x / 18 % 4 * -1
+    } else {
+        x + frame_x / 18 * -1
+    };
     if (kind == 79 || kind == 90) && frame_x >= 72 {
         ox += 4;
     }
@@ -4618,18 +6978,26 @@ fn check_bed_bathtub(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         style_row += 1;
     }
     let oy = y - num2;
-    let second_col = frame_x >= 72;
+    if kind == 487 {
+        style_row = frame_x / 72;
+    }
+    let second_col = (kind == 79 || kind == 90) && frame_x >= 72;
     let mut broken = false;
-    let mut region = Vec::with_capacity(8);
+    let mut region = Vec::with_capacity(12);
     for k in ox..ox + 4 {
         for l in oy..oy + 2 {
             region.push((k, l));
-            let fx = if second_col {
-                (k - ox + 4) * 18
+            let mut fx = (k - ox) * 18;
+            let mut fy = (l - oy) * 18;
+            if second_col {
+                fx = (k - ox + 4) * 18;
+            }
+            if kind == 487 {
+                fx += style_row * 72;
             } else {
-                (k - ox) * 18
-            };
-            let expected = (fx as i16, ((l - oy) * 18 + style_row * 36) as i16);
+                fy += style_row * 36;
+            }
+            let expected = (fx as i16, fy as i16);
             if world
                 .tile(k, l)
                 .is_none_or(|c| !c.active() || c.kind != kind || (c.frame_x, c.frame_y) != expected)
@@ -4658,14 +7026,15 @@ fn check_bed_bathtub(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     Some(CheckPlan {
         drop: Some(ObjectDrop {
             // `:47486`/`:47494` — `GetItemDrop_Beds/Bathtubs(num3)`: the drop
-            // is STYLE-keyed by the `style_row` computed above. The registry
-            // arms for 79/90 are the remaining half (RISK:COMPILE — out of
-            // this file); this at least carries the correct style.
+            // is STYLE-keyed by the `style_row` computed above. 487 uses
+            // `GetItemDrop_PicnicTables(num3)` (`:40680-40687`, 4064 except
+            // style 1 → 4065), resolved in-core; 79/90 keep the registry's
+            // `object_drop` style tables.
             style: style_row,
             tile_kind: kind,
             x,
             y,
-            item: None,
+            item: (kind == 487).then(|| if style_row == 1 { 4065 } else { 4064 }),
         }),
         cells: killable_cells(world, &region, kind),
         pot_event: None,
@@ -4743,7 +7112,8 @@ fn check_2x2_style(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Check
             y,
             // `:52395-52397` - 457 `Item.NewItem(..., 3749)`; 96
             // (`Check2x2Style`'s `case 96`, :52399-52411): style 0 -> 345,
-            // style 1 -> 1791.
+            // style 1 -> 1791. The BasicChestFake 441/468 arms call
+            // `GetItemDrop_FakeChests(num4, secondType)` (`:52948-52965`).
             item: match kind {
                 457 => Some(3749),
                 // `:52937-52947` — `case 96` spawns only for style 0/1; any
@@ -4753,6 +7123,14 @@ fn check_2x2_style(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Check
                     1 => Some(1791),
                     _ => None,
                 },
+                441 => {
+                    let v = fake_chest_drop(style, false);
+                    (v != -1).then_some(v)
+                }
+                468 => {
+                    let v = fake_chest_drop(style, true);
+                    (v != -1).then_some(v)
+                }
                 _ => None,
             },
         }),
@@ -4768,36 +7146,132 @@ fn check_2x2_style(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Check
     })
 }
 
-/// `WorldGen.Check2x2`'s default branch (`WorldGen.cs:48397-48799`) for the
-/// candelabra (100), the sink (172), the water-cage family (the fish bowls
-/// 282/505/543/598, fairy jars 568-570, butterfly jars 288-295/360/580/620,
-/// dragonfly jars 521-527, jellyfish bowls 316-318) and the Palworld eggs
-/// (751 Digtoise / 752 Chillet Egg, W4-g34): the 2x2 cells with the
-/// style frames (the sink's full height is 38) and the solid-or-table floor
-/// without half-bricks (:48452-48463). The drop (:48865-49046) is the object's
-/// item — every water-cage kind's drop equals its placing item, so `item:
-/// None` resolves through `by_tile`; the candelabra/sink keep their style-0
-/// slice; the eggs carry the fixed items 5667/6142 (:48573-48578). The
-/// hanging 95/126 arm IS ported here (the `TileFrame` above test, :48447-48463);
-/// the boulder/ceiling/chandelier arms of Check2x2 — 132/138/484/664/665/
-/// 711-716 — are separate lanes, not ported here.)
+/// `WorldGen.GetItemDrop_FakeChests` (`WorldGen.cs:42276-42522`): the
+/// BasicChestFake 441/468 style tables. Returns the item id or `-1` (no drop).
+fn fake_chest_drop(style: i32, second_type: bool) -> i32 {
+    if second_type {
+        match style {
+            1 => 3887,
+            2 => 3950,
+            3 => 3976,
+            4 | 13 => -1,
+            5 => 4164,
+            6 => 4185,
+            7 => 4206,
+            8 => 4227,
+            9 => 4266,
+            10 => 4268,
+            11 => 4585,
+            12 => 4713,
+            14 => 5167,
+            15 => 5188,
+            16 => 5209,
+            17 => 5567,
+            18 => 5620,
+            19 => 5708,
+            20 => 5731,
+            21 => 5754,
+            22 => 5776,
+            23 => 5797,
+            24 => 5818,
+            25 => 5839,
+            26 => 5857,
+            27 => 5878,
+            28 => 5897,
+            29 => 5918,
+            30 => 5952,
+            31 => 5974,
+            32 => 5995,
+            33 => 6018,
+            34 => 6041,
+            35 => 6064,
+            36 => 6087,
+            37 => 6131,
+            _ => 3886,
+        }
+    } else {
+        match style {
+            1 => 3666,
+            3 => 3667,
+            7 => 3668,
+            8 => 3669,
+            9 => 3670,
+            10 => 3671,
+            11 => 3672,
+            12 => 3673,
+            13 => 3674,
+            14 => 3675,
+            15 => 3676,
+            16 => 3677,
+            17 => 3678,
+            18 => 3679,
+            19 => 3680,
+            20 => 3681,
+            21 => 3682,
+            22 => 3683,
+            28 => 3684,
+            29 => 3685,
+            30 => 3686,
+            31 => 3687,
+            32 => 3688,
+            33 => 3689,
+            34 => 3690,
+            35 => 3691,
+            37 => 3692,
+            39 => 3693,
+            41 => 3694,
+            42 => 3695,
+            43 => 3696,
+            44 => 3697,
+            45 => 3698,
+            46 => 3699,
+            47 => 3700,
+            48 => 3701,
+            49 => 3702,
+            50 => 3703,
+            51 => 3704,
+            _ => 3665,
+        }
+    }
+}
+
+/// `WorldGen.Check2x2` (`WorldGen.cs:48865-49275`) for the default group
+/// (candelabra 100, sink 172, water-cage family, Palworld eggs 751/752) and
+/// the c2993 arms: the 2x2 frame group `335/411/490/564/565/594`, the
+/// `goto case 132` group `132/138/142/143/484/664/665/711/712` and the
+/// `652/654/713-716` set. The default decode is `frameX / 18` back to the
+/// origin (+ the second style column at `>= 2`), the sink's 38-px style row,
+/// the 2x2 frame check, the hanging 95/126 or solid/table floor test. The
+/// boulder kinds skip the per-column floor gate and use the
+/// container-backed `CheckBoulderChest` support at the tail; 132 runs its own
+/// origin/floor check (including the `frameX +/-72` wall-backed re-style);
+/// 652 carries its style column in `frameX / 36` and the `(num, 195/62/331)`
+/// drop. The 2x2 kills close with the 4x4 single-cell `TileFrame` ring.
 fn check_2x2(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     let kind = world.tile(x, y)?.kind;
-    let t = world.tile(x, y)?;
+    let t = *world.tile(x, y)?;
+    let frame_x = i32::from(t.frame_x);
+    let frame_y = i32::from(t.frame_y);
     let full = if kind == 172 { 38 } else { 36 };
     let mut num = 0i32;
-    let mut ox = x - t.frame_x as i32 / 18;
-    if ox < x - 1 {
+    let mut ox = x - frame_x / 18;
+    if kind == 652 {
+        // `:48895-48899` — the 652 style lives in `frameX / 36`; the column
+        // comes from `frameX % 36 / 18` and the style offset is `num7 * 36`.
+        let style_column = frame_x / 36;
+        ox = x - frame_x % 36 / 18;
+        num = style_column * 36;
+    } else if ox < x - 1 {
         ox += 2;
         num = 36;
     }
-    let mut num4 = t.frame_y as i32;
+    let mut num4 = frame_y;
     let mut style_row = 0i32;
     while num4 >= full {
         num4 -= full;
         style_row += 1;
     }
-    let oy = y - num4 / 18;
+    let mut oy = y - num4 / 18;
     let mut broken = false;
     let mut region = Vec::with_capacity(4);
     for k in ox..ox + 2 {
@@ -4814,9 +7288,9 @@ fn check_2x2(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
                 broken = true;
             }
         }
-        // `:48447-48463`: the hanging 95/126 test the tile ABOVE (solid,
-        // non-solidTop); every other kind keeps the solid-or-table floor
-        // without half-bricks.
+        // `:48912-48919`: the hanging 95/126 test the tile ABOVE (solid,
+        // non-solidTop); every other non-boulder, non-132 kind keeps the
+        // solid-or-table floor without half-bricks (`:48920-48931`).
         if kind == 95 || kind == 126 {
             let above = world.tile(k, oy - 1);
             let above_ok = above.is_some_and(|f| {
@@ -4825,7 +7299,7 @@ fn check_2x2(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
             if !above_ok {
                 broken = true;
             }
-        } else {
+        } else if !td::SET_BOULDERS.has(kind) && kind != 132 {
             let floor = world.tile(k, oy + 2);
             let floor_ok = floor.is_some_and(|f| {
                 f.active() && (td::TILE_SOLID.has(f.kind) || crate::tileobject::is_tile_table(f.kind))
@@ -4835,13 +7309,100 @@ fn check_2x2(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
             }
         }
     }
+    if td::SET_BOULDERS.has(kind) {
+        // `:48933-48949` — a boulder on a container-backed cell (chest,
+        // dresser, fake chest, display doll, hat rack) stays; otherwise both
+        // floor cells must pass `SolidTileAllowBottomSlope`.
+        let above_kind = |cx: i32| world.tile(cx, oy - 1).map(|c| c.kind);
+        let is_container = |k: Option<u16>| {
+            k.is_some_and(|k| {
+                td::SET_BASIC_CHEST.has(k)
+                    || td::SET_BASIC_CHEST_FAKE.has(k)
+                    || matches!(k, 88 | 470 | 475)
+            })
+        };
+        if !is_container(above_kind(ox))
+            && !is_container(above_kind(ox + 1))
+            && !solid_tile_allow_bottom_slope(world, ox, oy + 2)
+            && !solid_tile_allow_bottom_slope(world, ox + 1, oy + 2)
+        {
+            broken = true;
+        }
+    } else if kind == 132 {
+        // `:48950-49022` — the boulder 132 re-derives its origin, re-checks
+        // the frames and either breaks (wall-less floor failure), adds 72 to
+        // the frameX columns (wall-backed, style < 72) or strips the 72
+        // (supported, style >= 72).
+        broken = false;
+        oy = y - frame_y / 18;
+        let mut style_x = 0i32;
+        let mut ox2 = x - frame_x / 18;
+        while ox2 < x - 1 {
+            ox2 += 2;
+            style_x += 36;
+        }
+        ox = ox2;
+        style_row = 0;
+        region.clear();
+        for m in ox..ox + 2 {
+            for n in oy..oy + 2 {
+                region.push((m, n));
+                if let Some(c) = world.tile(m, n) {
+                    if !c.active()
+                        || c.kind != 132
+                        || i32::from(c.frame_x) != (m - ox) * 18 + style_x
+                        || i32::from(c.frame_y) != (n - oy) * 18
+                    {
+                        broken = true;
+                    }
+                }
+            }
+        }
+        let mut floor_bad_any = false;
+        for cx in [ox, ox + 1] {
+            let bad = world.tile(cx, oy + 2).is_none_or(|f| {
+                !f.active()
+                    || (!td::TILE_SOLID.has(f.kind) && !td::TILE_SOLID_TOP.has(f.kind))
+                    || f.half_brick()
+                    || (f.slope() != 0 && !f.bottom_slope())
+            });
+            if bad {
+                floor_bad_any = true;
+            }
+        }
+        if floor_bad_any {
+            let wall_missing = (ox..ox + 2).any(|m| {
+                (oy..oy + 2).any(|n| world.tile(m, n).is_none_or(|c| c.wall < 1))
+            });
+            if wall_missing {
+                broken = true;
+            } else if style_x < 72 {
+                for m in ox..ox + 2 {
+                    for n in oy..oy + 2 {
+                        if let Some(c) = world.tile_mut(m, n) {
+                            c.frame_x += 72;
+                        }
+                    }
+                }
+            }
+        } else if style_x >= 72 {
+            for m in ox..ox + 2 {
+                for n in oy..oy + 2 {
+                    if let Some(c) = world.tile_mut(m, n) {
+                        c.frame_x -= 72;
+                    }
+                }
+            }
+        }
+    }
     if !broken {
         return None;
     }
-    // The drop switch (`WorldGen.cs:48865-49057`): fixed items for the kegs,
-    // safes, trash cans and statues family; 100/172 resolve by style; the
-    // Palworld eggs stay fixed 5667/6142. Water-cage kinds equal their
-    // placing items (`item: None` -> `by_tile`).
+    // The drop switch (`WorldGen.cs:49040-49227`): fixed items for the added
+    // c2993 kinds; 100/172/fake kinds keep their style resolution; the
+    // boulder 138/484/664/665/711-716 and 654 spawn projectiles instead (no
+    // item), like every water-cage kind whose drop equals its placing item.
+    let style_652 = if kind == 652 { frame_x / 36 } else { 0 };
     let item = match kind {
         751 => Some(5667),
         752 => Some(6142),
@@ -4857,13 +7418,29 @@ fn check_2x2(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         319 => Some(2490),
         621 => Some(3750),
         622 => Some(5008),
+        132 => Some(513),
+        142 => Some(581),
+        143 => Some(582),
+        335 => Some(2700),
+        411 => Some(3545),
+        490 => Some(4075),
+        564 => Some(4553),
+        565 => Some(4552),
+        594 => Some(4869),
+        652 => Some(if style_652 < 3 {
+            195
+        } else if style_652 < 6 {
+            62
+        } else {
+            331
+        }),
         _ => None,
     };
     Some(CheckPlan {
         drop: Some(ObjectDrop {
             // C# reads `num5` (the style row) for the candelabra (100) and
             // sink (172) drops (`:48700-48702` / `:48744-48746`).
-            style: style_row,
+            style: if kind == 652 { style_652 } else { style_row },
             tile_kind: kind,
             x,
             y,
@@ -4877,10 +7454,8 @@ fn check_2x2(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         bulb_summon: None,
         sound: None,
         cues: Vec::new(),
-        // floats until a later break (`WorldGen.cs`'s check_candelabra_sink).
-        // :48792-48798 — Check2x2 closes with a 4x4 TileFrame ring around
-        // the 2x2 (the old candelabra/sink slice carried None — the ring is
-        // the C# tail, ported with the W4-g34 generalization).
+        // :49267-49274 — Check2x2 closes with a 4x4 single-cell TileFrame ring
+        // around the 2x2.
         ring: Some(region_ring(&region)),
     })
 }
@@ -4925,8 +7500,19 @@ fn check_3x3_bottom(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Chec
     // `:53116-53127` — the three cells below the object, each judged by
     // `SolidTileAllowBottomSlope` (`:70180`: solid OR solidTop, active,
     // non-actuated, non-halfBrick, top slope only for a proper platform top).
+    // `:53639-53653` — the 753 arm accepts a non-actuated 753 cell below as
+    // its support (`!SolidTileAllowBottomSlope && (!nactive || type != 753)`
+    // marks the object broken).
     for n in ox..ox + 3 {
-        if !solid_tile_allow_bottom_slope(world, n, oy + 3) {
+        if kind == 753 {
+            let below = world.tile(n, oy + 3);
+            let boulder_support = below
+                .is_some_and(|c| crate::tileobject::nactive(c) && c.kind == 753);
+            if !solid_tile_allow_bottom_slope(world, n, oy + 3) && !boulder_support {
+                broken = true;
+                break;
+            }
+        } else if !solid_tile_allow_bottom_slope(world, n, oy + 3) {
             broken = true;
             break;
         }
@@ -4950,6 +7536,7 @@ fn check_3x3_bottom(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Chec
                 219 => Some(997),
                 455 => Some(3747),
                 642 => Some(5296),
+                753 => Some(6147),
                 _ => None,
             },
         }),
@@ -6877,7 +9464,10 @@ fn check_pot(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
         pigronata_event: None,
         ring: None,
         bulb_summon: None,
-        sound: (kind == 653).then(|| (pot_break_sound(style), style as u16)),
+        // `:57412-57423` — `SoundEngine.PlaySound(4/6/13, i*16, j*16)` is the
+        // int overload (`SoundEngine.cs:102`), which substitutes the legacy
+        // style `1`; pass `1` like the `PotEvent` drain (`editing.rs:10186`).
+        sound: (kind == 653).then(|| (pot_break_sound(style), 1)),
         cues: Vec::new(),
     })
 }
@@ -8120,8 +10710,9 @@ mod tests {
 
     /// S1-P-i30: a surviving mushroom-tree top cell (frameX 0, nothing above)
     /// re-rolls its canopy frame when a neighbour is framed
-    /// (`WorldGen.cs:85855-85873`) — the core records the request, the app
-    /// resolves `genRand.Next(3)`.
+    /// (`WorldGen.cs:87449-87467`: `genRand.Next(3)` inline writes
+    /// `frameX = 18`, `frameY = 0/18/36`) — drawn from the cascade's active
+    /// stream, no app deferral (c2995).
     #[test]
     fn S1_P_i30_the_mushroom_top_records_a_canopy_roll() {
         let mut w = ground_world();
@@ -8140,12 +10731,21 @@ mod tests {
         };
         w.compute_column_surface();
         // Break the stone beside the support: the 3x3 frame reaches the top
-        // cell, which survives (its below is the 70) and records the roll.
-        let kill = kill_tile_rng(&mut w, 11, 20, false).expect("the stone dies");
-        assert!(w.tile(10, 19).unwrap().active(), "the top cell survives");
+        // cell first (row-major walk), which survives (its below is the 70)
+        // and draws `Next(3)` inline.
+        let mut stream = rng();
+        let expected_fy = (stream.next_max(3) * 18) as i16;
+        let kill = kill_tile(&mut w, 11, 20, false, &mut stream).expect("the stone dies");
+        let top = *w.tile(10, 19).unwrap();
+        assert!(top.active(), "the top cell survives");
+        assert_eq!(top.frame_x, 18, "frameX = 18 (`:87454/87459/87464`)");
+        assert_eq!(
+            top.frame_y, expected_fy,
+            "frameY = genRand.Next(3) * 18 on the active stream"
+        );
         assert!(
-            kill.mushroom_frame_rolls.contains(&(10, 19)),
-            "the top cell records the canopy re-roll"
+            kill.mushroom_frame_rolls.is_empty(),
+            "the roll is inline — no deferred app request"
         );
     }
 
@@ -11792,7 +14392,7 @@ mod tests {
             // Dispatch: before B3-11 these kinds returned `None` here even
             // with the floor gone.
             assert!(
-                check_object(&mut w, 9, 17, &mut rng(), &|_, _| false).is_none(),
+                check_object(&mut w, 9, 17, &mut rng(), false, &|_, _| false).is_none(),
                 "kind {kind} supported"
             );
             // Solid-top platform counts as support (`tileSolidTop` ground).
@@ -11802,7 +14402,7 @@ mod tests {
                 Tile { kind: 19, frame_x: 0, ..Default::default() };
             w2.tile_mut(10, 20).unwrap().flags |= crate::tile::FLAG_ACTIVE;
             assert!(
-                check_object(&mut w2, 9, 17, &mut rng(), &|_, _| false).is_none(),
+                check_object(&mut w2, 9, 17, &mut rng(), false, &|_, _| false).is_none(),
                 "kind {kind} on a solid-top platform"
             );
             // A platform's proper top frame survives its top slope
@@ -11823,7 +14423,7 @@ mod tests {
             let mut w3 = object_world();
             place_3x3(&mut w3, kind);
             *w3.tile_mut(10, 20).unwrap() = Tile::default();
-            let plan = check_object(&mut w3, 9, 17, &mut rng(), &|_, _| false)
+            let plan = check_object(&mut w3, 9, 17, &mut rng(), false, &|_, _| false)
                 .unwrap_or_else(|| panic!("kind {kind} must break with no floor"));
             assert_eq!(plan.drop.unwrap().item, item, "kind {kind} drop");
         }
@@ -13305,5 +15905,597 @@ mod tests {
             "actuator(false) is never called"
         );
         assert_eq!(w.frame_number(i), 0, "frameNumber(0)");
+    }
+
+    // ---- AUDIT-3 F097: kill.rs c2980/c2988/c2989/c2991..c3002 ----
+
+    /// c2980 / a15-013: a `CheckTorch` kill lands in `ObjectDrop` as
+    /// `tile_kind = 4` and its 16x16 `KillTile_DropItems` rect centres +8/+8
+    /// (`WorldGen.cs:64584`), not the 32x32 default +16/+16.
+    /// c3002 / a15-037: the 653 pot's `PlaySound(4, x, y)` int overload uses
+    /// the legacy style 1 (`SoundEngine.cs:102`), never the pot style band.
+    #[test]
+    fn audit3_f097_c2980_c3002_torch_center_and_pot_sound_style() {
+        let torch = ObjectDrop {
+            style: 0,
+            tile_kind: 4,
+            x: 10,
+            y: 18,
+            item: None,
+        };
+        assert_eq!(torch.spawn_center_px(), (168.0, 296.0), "16x16 torch rect");
+
+        let mut w = object_world();
+        set_object_cell(&mut w, 11, 18, 4, 0, 0);
+        let drops = actuation_square_frame(&mut w, 10, 19, &mut rng());
+        let d = drops
+            .iter()
+            .find(|d| d.tile_kind == 4)
+            .expect("the floating torch kill drop");
+        assert_eq!(
+            d.spawn_center_px(),
+            (11.0 * 16.0 + 8.0, 18.0 * 16.0 + 8.0),
+            "CheckTorch sends tile_kind 4 through the 16x16 arm"
+        );
+
+        // c3002 — echo pot 653 at style 17 (sound 4, style 16..24 band).
+        let mut w = object_world();
+        for dx in 0..2 {
+            for dy in 0..2 {
+                set_object_cell(
+                    &mut w,
+                    10 + dx,
+                    18 + dy,
+                    653,
+                    (dx * 18) as i16,
+                    (17 * 36 + dy * 18) as i16,
+                );
+            }
+        }
+        let kill = kill_tile(&mut w, 10, 20, false, &mut rng()).expect("floor dies");
+        assert_eq!(pot_break_sound(17), 4);
+        let cue = kill
+            .check_sounds
+            .iter()
+            .find(|c| c.0 == 4)
+            .expect("the pot shatter cue");
+        assert_eq!(cue.1, 1, "the int PlaySound overload passes style 1");
+    }
+
+    /// c2988 / a15-027: a 165 stalactite cascade arm runs the full `KillTile`
+    /// record path (`WorldGen.cs:39461-39468`): both hanging cells die and
+    /// each is recorded for `KillTile_DropItems`.
+    #[test]
+    fn audit3_f097_c2988_stalactite_cascade_records_the_kills() {
+        let mut w = object_world();
+        set_object_cell(&mut w, 10, 17, 165, 0, 0);
+        set_object_cell(&mut w, 10, 18, 165, 0, 18);
+        set_object_cell(&mut w, 11, 18, 1, 0, 0);
+        let kill = kill_tile(&mut w, 11, 18, false, &mut rng()).expect("trigger dies");
+        assert!(!w.tile(10, 17).unwrap().active(), "top stalactite killed");
+        assert!(
+            !w.tile(10, 18).unwrap().active(),
+            "bottom stalactite killed"
+        );
+        let recorded = kill
+            .cell_kills
+            .iter()
+            .filter(|c| c.kind == 165)
+            .count();
+        assert_eq!(
+            recorded, 2,
+            "each cleared stalactite cell records its per-cell drop source"
+        );
+    }
+
+    /// c2989 / a15-034: the Check3x2 closing ring walks single-cell
+    /// `TileFrame` over the 5x5 (`WorldGen.cs:50363-50369`), so a cell just
+    /// outside the 5x5 is not visited while the ring's corner is.
+    #[test]
+    fn audit3_f097_c2989_3x2_ring_is_single_cell() {
+        let mut w = object_world();
+        for k in 0..3 {
+            for l in 0..2 {
+                set_object_cell(
+                    &mut w,
+                    10 + k,
+                    18 + l,
+                    14,
+                    (k * 18) as i16,
+                    (l * 18) as i16,
+                );
+            }
+        }
+        // An unsupported tuft inside the 5x5 ring corner and one just outside.
+        set_object_cell(&mut w, 9, 17, 3, 0, 0);
+        set_object_cell(&mut w, 8, 17, 3, 0, 0);
+        let _ = kill_tile(&mut w, 10, 20, false, &mut rng()).expect("floor dies");
+        for k in 0..3 {
+            for l in 0..2 {
+                assert!(
+                    !w.tile(10 + k, 18 + l).unwrap().active(),
+                    "table cell ({}, {}) gone",
+                    10 + k,
+                    18 + l
+                );
+            }
+        }
+        assert!(
+            !w.tile(9, 17).unwrap().active(),
+            "the 5x5 ring's single-cell TileFrame kills the corner tuft"
+        );
+        assert!(
+            w.tile(8, 17).unwrap().active(),
+            "the old squared ring visited (8,17); the single-cell ring does not"
+        );
+    }
+
+    /// c2992 / a15-023 + F071 note: 753 routes to `Check3x3`: a non-actuated
+    /// 753 below is accepted as support (`WorldGen.cs:53639-53653`) and the
+    /// break drops 6147 with the 5x5 ring (`:53802-53804`).
+    #[test]
+    fn audit3_f097_c2992_753_support_and_drop() {
+        let mut w = object_world();
+        for k in 0..3 {
+            for l in 0..3 {
+                set_object_cell(
+                    &mut w,
+                    10 + k,
+                    17 + l,
+                    753,
+                    (k * 18) as i16,
+                    (l * 18) as i16,
+                );
+            }
+        }
+        for k in 0..3 {
+            set_object_cell(&mut w, 10 + k, 20, 753, (k * 18) as i16, 0);
+        }
+        assert!(
+            check_3x3_bottom(&mut w, 10, 17, 753).is_none(),
+            "a non-actuated 753 row below supports the object"
+        );
+        clear_cell(&mut w, 11, 20);
+        let plan = check_3x3_bottom(&mut w, 10, 17, 753).expect("753 breaks");
+        assert_eq!(plan.drop.unwrap().item, Some(6147));
+        assert_eq!(plan.ring, Some(((9, 16), (13, 20))));
+    }
+
+    /// c2993 / a15-025: the 2x2 dispatcher groups (335/.., 132/.., 652/..)
+    /// and the BasicChestFake 441/468 Check2x2Style arm break and drop the
+    /// C# items (`WorldGen.cs:49040-49227`, `:52948-52965`).
+    #[test]
+    fn audit3_f097_c2993_2x2_and_fake_chest_arms() {
+        let mut w = object_world();
+        for k in 0..2 {
+            for l in 0..2 {
+                set_object_cell(&mut w, 10 + k, 18 + l, 335, (k * 18) as i16, (l * 18) as i16);
+            }
+        }
+        clear_cell(&mut w, 10, 20);
+        clear_cell(&mut w, 11, 20);
+        let plan = check_object(&mut w, 10, 18, &mut rng(), false, &|_, _| false)
+            .expect("335 breaks");
+        assert_eq!(plan.drop.unwrap().item, Some(2700));
+
+        let mut w = object_world();
+        for k in 0..2 {
+            for l in 0..2 {
+                set_object_cell(
+                    &mut w,
+                    10 + k,
+                    18 + l,
+                    652,
+                    (36 + k * 18) as i16,
+                    (l * 18) as i16,
+                );
+            }
+        }
+        clear_cell(&mut w, 10, 20);
+        clear_cell(&mut w, 11, 20);
+        let plan = check_object(&mut w, 10, 18, &mut rng(), false, &|_, _| false)
+            .expect("652 breaks");
+        assert_eq!(plan.drop.unwrap().item, Some(195), "652 style 1 (36/36 < 3) -> 195");
+
+        let mut w = object_world();
+        for k in 0..2 {
+            for l in 0..2 {
+                set_object_cell(&mut w, 10 + k, 18 + l, 441, (k * 18) as i16, (l * 18) as i16);
+            }
+        }
+        clear_cell(&mut w, 10, 20);
+        clear_cell(&mut w, 11, 20);
+        let plan = check_object(&mut w, 10, 18, &mut rng(), false, &|_, _| false)
+            .expect("441 breaks");
+        assert_eq!(plan.drop.unwrap().item, Some(3665));
+
+        // 138 boulder: no container above + no floor -> breaks (no item);
+        // a chest/dresser cell above the anchor keeps it standing.
+        let mut w = object_world();
+        for k in 0..2 {
+            for l in 0..2 {
+                set_object_cell(&mut w, 10 + k, 18 + l, 138, (k * 18) as i16, (l * 18) as i16);
+            }
+        }
+        set_object_cell(&mut w, 10, 17, 21, 0, 0);
+        clear_cell(&mut w, 10, 20);
+        clear_cell(&mut w, 11, 20);
+        assert!(
+            check_object(&mut w, 10, 18, &mut rng(), false, &|_, _| false).is_none(),
+            "the chest-held boulder stays"
+        );
+        clear_cell(&mut w, 10, 17);
+        let plan = check_object(&mut w, 10, 18, &mut rng(), false, &|_, _| false)
+            .expect("boulder breaks");
+        assert_eq!(plan.drop.unwrap().item, None, "boulders spawn projectiles");
+    }
+
+    /// c2994 / a15-024: the full Check2xX group: 320 floor break drops 2496;
+    /// 410 style 1 keeps the +2 frame pad (`WorldGen.cs:38454-38457`) and
+    /// drops 3536 + style.
+    #[test]
+    fn audit3_f097_c2994_check_2xx_group() {
+        let mut w = object_world();
+        for k in 0..2 {
+            for l in 0..3 {
+                set_object_cell(&mut w, 10 + k, 17 + l, 320, (k * 18) as i16, (l * 18) as i16);
+            }
+        }
+        clear_cell(&mut w, 10, 20);
+        clear_cell(&mut w, 11, 20);
+        let plan =
+            check_object(&mut w, 10, 17, &mut rng(), false, &|_, _| false).expect("320 breaks");
+        assert_eq!(plan.drop.unwrap().item, Some(2496));
+
+        let mut w = object_world();
+        for k in 0..2 {
+            for l in 0..3 {
+                set_object_cell(
+                    &mut w,
+                    10 + k,
+                    17 + l,
+                    410,
+                    (36 + k * 18) as i16,
+                    (54 + 2 + l * 18) as i16,
+                );
+            }
+        }
+        clear_cell(&mut w, 10, 20);
+        clear_cell(&mut w, 11, 20);
+        let plan =
+            check_object(&mut w, 10, 17, &mut rng(), false, &|_, _| false).expect("410 breaks");
+        let d = plan.drop.unwrap();
+        assert_eq!(d.style, 1);
+        assert_eq!(d.item, Some(3537));
+    }
+
+    /// c2995 / a15-031: the palm canopy roll is drawn inline from the active
+    /// genRand stream (`WorldGen.cs:54939-54942`), not deferred app-side.
+    #[test]
+    fn audit3_f097_c2995_palm_canopy_roll_is_inline() {
+        let mut w = ground_world();
+        for x in 8..14 {
+            w.tiles[w.index(x, 20)].kind = 53;
+        }
+        set_object_cell(&mut w, 10, 19, 323, 22, 0);
+        let mut expected_stream = rng();
+        let expected = expected_stream.next_range(7, 10) * 22;
+        let mut stream = rng();
+        let mut destroy_object = false;
+        let mut kill = TileKill::default();
+        check_palm_tree(
+            &mut w,
+            10,
+            19,
+            false,
+            &mut destroy_object,
+            &mut kill,
+            &mut stream,
+        );
+        assert_eq!(w.tile(10, 19).unwrap().frame_x, expected as i16);
+        assert!(kill.palm_frame_rolls.is_empty(), "no deferred roll request");
+    }
+
+    /// c2997 / a15-032: the 85 tombstone's 2x2 break draws
+    /// `genRand.Next(num13)` (Classic 8 / Expert 4 / Master 2) inline after
+    /// the check drop and records the trigger cell on a zero roll
+    /// (`WorldGen.cs:44173-44180`); the app-side NPC-316 drain is out of
+    /// this file.
+    #[test]
+    fn audit3_f097_c2997_tombstone_ghost_roll() {
+        let mut seed_with_zero = None;
+        for seed in 0..200i32 {
+            let mut probe = UnifiedRandom::new(seed);
+            if probe.next_range(0, 8) == 0 {
+                seed_with_zero = Some(seed);
+                break;
+            }
+        }
+        let seed = seed_with_zero.expect("a seed rolling 0 in Next(8)");
+        let mut w = object_world();
+        for k in 0..2i16 {
+            for l in 0..2i16 {
+                set_object_cell(&mut w, 10 + i32::from(k), 18 + i32::from(l), 85, k * 18, l * 18);
+            }
+        }
+        let kill = kill_tile(&mut w, 10, 20, false, &mut UnifiedRandom::new(seed))
+            .expect("the floor dies");
+        assert_eq!(kill.ghost_summons, vec![(10, 19)]);
+        assert!(
+            kill.object_drops
+                .iter()
+                .any(|d| d.tile_kind == 85 && d.item == Some(321)),
+            "the tombstone check drop (321) still fires first"
+        );
+
+        let mut w = object_world();
+        for k in 0..2i16 {
+            for l in 0..2i16 {
+                set_object_cell(&mut w, 10 + i32::from(k), 18 + i32::from(l), 85, k * 18, l * 18);
+            }
+        }
+        for seed in 0..200i32 {
+            let mut probe = UnifiedRandom::new(seed);
+            if probe.next_range(0, 8) != 0 {
+                let kill = kill_tile(&mut w, 10, 20, false, &mut UnifiedRandom::new(seed))
+                    .expect("the floor dies");
+                assert!(kill.ghost_summons.is_empty(), "a nonzero roll records nothing");
+                break;
+            }
+        }
+    }
+
+    /// c2991 / a15-026: the 1x1 / 3x1 / gnome / echo / drip / multi-direction
+    /// dispatch arms port their `Check*` conditions and drops
+    /// (`WorldGen.cs:45675`, `:49602`, `:54479`, `:39309`, `:86603`).
+    #[test]
+    fn audit3_f097_c2991_small_check_arms() {
+        // 1x1 36: supported stays; missing floor breaks.
+        let mut w = object_world();
+        set_object_cell(&mut w, 10, 19, 36, 0, 0);
+        assert!(check_object(&mut w, 10, 19, &mut rng(), false, &|_, _| false).is_none());
+        clear_cell(&mut w, 10, 20);
+        assert!(check_object(&mut w, 10, 19, &mut rng(), false, &|_, _| false).is_some());
+
+        // Golf1x1 476: a frame not multiple of 18 breaks.
+        let mut w = object_world();
+        set_object_cell(&mut w, 10, 19, 476, 0, 0);
+        assert!(check_object(&mut w, 10, 19, &mut rng(), false, &|_, _| false).is_none());
+        set_object_cell(&mut w, 10, 19, 476, 9, 0);
+        assert!(check_object(&mut w, 10, 19, &mut rng(), false, &|_, _| false).is_some());
+
+        // Dye 227: hanging style 7 needs a solid above.
+        let mut w = object_world();
+        set_object_cell(&mut w, 10, 19, 227, 7 * 34, 0);
+        assert!(check_object(&mut w, 10, 19, &mut rng(), false, &|_, _| false).is_some());
+
+        // RockGolemHead 579 needs the floor.
+        let mut w = object_world();
+        set_object_cell(&mut w, 10, 19, 579, 0, 0);
+        assert!(check_object(&mut w, 10, 19, &mut rng(), false, &|_, _| false).is_none());
+        clear_cell(&mut w, 10, 20);
+        assert!(check_object(&mut w, 10, 19, &mut rng(), false, &|_, _| false).is_some());
+
+        // 81: an active cell above kills it.
+        let mut w = object_world();
+        set_object_cell(&mut w, 10, 19, 81, 0, 0);
+        assert!(check_object(&mut w, 10, 19, &mut rng(), false, &|_, _| false).is_none());
+        set_active(&mut w, 10, 18, 1);
+        assert!(check_object(&mut w, 10, 19, &mut rng(), false, &|_, _| false).is_some());
+
+        // 324 needs the floor.
+        let mut w = object_world();
+        set_object_cell(&mut w, 10, 19, 324, 0, 0);
+        assert!(check_object(&mut w, 10, 19, &mut rng(), false, &|_, _| false).is_none());
+        clear_cell(&mut w, 10, 20);
+        assert!(check_object(&mut w, 10, 19, &mut rng(), false, &|_, _| false).is_some());
+
+        // Check3x1 235: drop 1263 + 5x3 ring.
+        let mut w = object_world();
+        for k in 0..3 {
+            set_object_cell(&mut w, 10 + k, 19, 235, (k * 18) as i16, 0);
+        }
+        clear_cell(&mut w, 10, 20);
+        let plan =
+            check_object(&mut w, 10, 19, &mut rng(), false, &|_, _| false).expect("235 breaks");
+        assert_eq!(plan.drop.unwrap().item, Some(1263));
+        assert_eq!(plan.ring, Some(((9, 18), (13, 20))));
+
+        // Gnome 567: 2 cells, drop 4609 at the origin with the 16x32 rect.
+        let mut w = object_world();
+        set_object_cell(&mut w, 10, 18, 567, 0, 0);
+        set_object_cell(&mut w, 10, 19, 567, 0, 20);
+        clear_cell(&mut w, 10, 20);
+        let plan =
+            check_object(&mut w, 10, 19, &mut rng(), false, &|_, _| false).expect("567 breaks");
+        let d = plan.drop.unwrap();
+        assert_eq!((d.tile_kind, d.x, d.y, d.item), (567, 10, 18, Some(4609)));
+        assert_eq!(d.spawn_center_px(), (168.0, 304.0));
+
+        // Echo stalactite 693 style 2 -> 664.
+        let mut w = object_world();
+        set_object_cell(&mut w, 10, 18, 693, 2 * 18, 0);
+        let plan =
+            check_object(&mut w, 10, 18, &mut rng(), false, &|_, _| false).expect("693 breaks");
+        assert_eq!(plan.drop.unwrap().item, Some(664));
+
+        // Drip 373 needs a solid non-solidTop cell above.
+        let mut w = object_world();
+        set_object_cell(&mut w, 10, 19, 373, 0, 0);
+        assert!(check_object(&mut w, 10, 19, &mut rng(), false, &|_, _| false).is_some());
+        set_active(&mut w, 10, 18, 1);
+        assert!(check_object(&mut w, 10, 19, &mut rng(), false, &|_, _| false).is_none());
+
+        // Multi-directional 129: floor below holds; missing floor kills.
+        let mut w = object_world();
+        set_object_cell(&mut w, 10, 19, 129, 0, 0);
+        assert!(check_object(&mut w, 10, 19, &mut rng(), false, &|_, _| false).is_none());
+        clear_cell(&mut w, 10, 20);
+        assert!(check_object(&mut w, 10, 19, &mut rng(), false, &|_, _| false).is_some());
+    }
+
+    /// c2991 / a15-026: Super, Banner, TrapDoor, TallGate, Mannequin, Cannon,
+    /// Oasis, Xmas tree and item-frame 395 framing arms.
+    #[test]
+    fn audit3_f097_c2991_large_check_arms() {
+        // CheckSuper 376: 2x2; missing floor breaks; drop 2334 at +18/+19.
+        let mut w = object_world();
+        for k in 0..2 {
+            for l in 0..2 {
+                set_object_cell(&mut w, 10 + k, 18 + l, 376, (k * 18) as i16, (l * 18) as i16);
+            }
+        }
+        clear_cell(&mut w, 10, 20);
+        clear_cell(&mut w, 11, 20);
+        let plan =
+            check_object(&mut w, 10, 18, &mut rng(), false, &|_, _| false).expect("376 breaks");
+        let d = plan.drop.unwrap();
+        assert_eq!(d.item, Some(2334));
+        assert_eq!(d.spawn_center_px(), (178.0, 307.0));
+
+        // Banner 91: ceiling-supported stays; clear above breaks, item 337.
+        let mut w = object_world();
+        for i in 0..3 {
+            set_object_cell(&mut w, 10, 17 + i, 91, 0, (i * 18) as i16);
+        }
+        set_active(&mut w, 10, 16, 1);
+        assert!(check_object(&mut w, 10, 17, &mut rng(), false, &|_, _| false).is_none());
+        clear_cell(&mut w, 10, 16);
+        let plan =
+            check_object(&mut w, 10, 17, &mut rng(), false, &|_, _| false).expect("91 breaks");
+        assert_eq!(plan.drop.unwrap().item, Some(337));
+
+        // TrapDoor 387: side anchors hold; clear one breaks; drop 3239.
+        let mut w = object_world();
+        set_object_cell(&mut w, 10, 19, 387, 0, 0);
+        set_object_cell(&mut w, 11, 19, 387, 18, 0);
+        set_active(&mut w, 9, 19, 1);
+        set_active(&mut w, 12, 19, 1);
+        assert!(check_object(&mut w, 10, 19, &mut rng(), false, &|_, _| false).is_none());
+        clear_cell(&mut w, 9, 19);
+        let plan =
+            check_object(&mut w, 10, 19, &mut rng(), false, &|_, _| false).expect("387 breaks");
+        let d = plan.drop.unwrap();
+        assert_eq!(d.item, Some(3239));
+        assert_eq!(d.spawn_center_px(), (176.0, 312.0));
+
+        // TallGate 388: 1x5 with top/bottom SolidTile anchors; drop 3240.
+        let mut w = object_world();
+        let heights = [0i16, 20, 38, 56, 74];
+        for (j, fy) in heights.iter().enumerate() {
+            set_object_cell(&mut w, 10, 15 + j as i32, 388, 0, *fy);
+        }
+        set_active(&mut w, 10, 14, 1);
+        assert!(check_object(&mut w, 10, 15, &mut rng(), false, &|_, _| false).is_none());
+        clear_cell(&mut w, 10, 14);
+        let plan =
+            check_object(&mut w, 10, 15, &mut rng(), false, &|_, _| false).expect("388 breaks");
+        let d = plan.drop.unwrap();
+        assert_eq!(d.item, Some(3240));
+        assert_eq!(d.spawn_center_px(), (168.0, 15.0 * 16.0 + 40.0));
+
+        // CheckMan 128: 2x3 floor; missing floor breaks, item 498.
+        let mut w = object_world();
+        for k in 0..2 {
+            for l in 0..3 {
+                set_object_cell(&mut w, 10 + k, 17 + l, 128, (k * 18) as i16, (l * 18) as i16);
+            }
+        }
+        assert!(check_object(&mut w, 10, 17, &mut rng(), false, &|_, _| false).is_none());
+        clear_cell(&mut w, 10, 20);
+        let plan =
+            check_object(&mut w, 10, 17, &mut rng(), false, &|_, _| false).expect("128 breaks");
+        assert_eq!(plan.drop.unwrap().item, Some(498));
+
+        // CheckCannon 209: only the two inner columns need floor.
+        let mut w = object_world();
+        for k in 0..4 {
+            for l in 0..3 {
+                set_object_cell(&mut w, 10 + k, 17 + l, 209, (k * 18) as i16, (l * 18) as i16);
+            }
+        }
+        clear_cell(&mut w, 11, 20);
+        let plan =
+            check_object(&mut w, 10, 17, &mut rng(), false, &|_, _| false).expect("209 breaks");
+        assert_eq!(plan.drop.unwrap().item, Some(928));
+
+        // CheckOasisPlant 530: stone floor fails the sand gate; sand holds.
+        let mut w = object_world();
+        for k in 0..3 {
+            for l in 0..2 {
+                set_object_cell(&mut w, 10 + k, 18 + l, 530, (k * 18) as i16, (l * 18) as i16);
+            }
+        }
+        assert!(check_object(&mut w, 10, 18, &mut rng(), false, &|_, _| false).is_some());
+        for k in 10..13 {
+            set_active(&mut w, k, 20, 53);
+        }
+        assert!(check_object(&mut w, 10, 18, &mut rng(), false, &|_, _| false).is_none());
+
+        // CheckXmasTree 171: raw-index 4x8 grid + middle floor columns.
+        let mut w = object_world();
+        for k in 0..4i16 {
+            for l in 0..8i16 {
+                let (fx, fy) = if k == 0 && l == 0 { (10, 0) } else { (k, l) };
+                set_object_cell(&mut w, 10 + i32::from(k), 12 + i32::from(l), 171, fx, fy);
+            }
+        }
+        assert!(check_object(&mut w, 10, 12, &mut rng(), false, &|_, _| false).is_none());
+        clear_cell(&mut w, 11, 20);
+        let plan =
+            check_object(&mut w, 10, 12, &mut rng(), false, &|_, _| false).expect("171 breaks");
+        assert_eq!(plan.drop.unwrap().item, Some(1873));
+
+        // TE 470 framing: floor break kills the 2x3 doll and drops 498.
+        let mut w = object_world();
+        for k in 0..2 {
+            for l in 0..3 {
+                set_object_cell(&mut w, 10 + k, 17 + l, 470, (k * 18) as i16, (l * 18) as i16);
+            }
+        }
+        w.tile_entities.place_unchecked(TeKind::DisplayDoll, 10, 17);
+        let kill = kill_tile(&mut w, 10, 20, false, &mut rng()).expect("floor dies");
+        let doll = kill
+            .object_drops
+            .iter()
+            .find(|d| d.tile_kind == 470)
+            .expect("the doll furniture drop");
+        assert_eq!(doll.item, Some(498));
+        assert_eq!(doll.spawn_center_px(), (10.0 * 16.0 + 16.0, 17.0 * 16.0 + 24.0));
+
+        // Item frame 395 framing: support break kills the 2x2 and drops 3270.
+        let mut w = object_world();
+        for k in 0..2i16 {
+            for l in 0..2i16 {
+                set_object_cell(
+                    &mut w,
+                    10 + i32::from(k),
+                    18 + i32::from(l),
+                    395,
+                    k * 18,
+                    l * 18,
+                );
+            }
+        }
+        let kill = kill_tile(&mut w, 10, 20, false, &mut rng()).expect("floor dies");
+        assert!(
+            kill.object_drops
+                .iter()
+                .any(|d| d.tile_kind == 395 && d.item == Some(3270))
+        );
+        for k in 0..2 {
+            for l in 0..2 {
+                assert!(!w.tile(10 + k, 18 + l).unwrap().active(), "395 cell gone");
+            }
+        }
+
+        // Anchor 723 never kills: it re-orients a floor-less, wall-less
+        // anchor to the wall style 4 (frameX 72).
+        let mut w = object_world();
+        set_object_cell(&mut w, 10, 18, 723, 0, 0);
+        clear_cell(&mut w, 10, 20);
+        assert!(check_object(&mut w, 10, 18, &mut rng(), false, &|_, _| false).is_none());
+        assert_eq!(w.tile(10, 18).unwrap().frame_x, 72);
+        assert!(w.tile(10, 18).unwrap().active(), "CheckAnchor never kills");
     }
 }
