@@ -88,15 +88,25 @@ const JUMP_SPEED: f32 = 5.01;
 /// registration, `Mount.cs:918-931`): `runSpeed = dashSpeed = 13`,
 /// `acceleration = 0.04`, `jumpHeight = 15`, `jumpSpeed = 5.15` — the C#
 /// `JumpHeight`/`JumpSpeed` cases (`Mount.cs:2810-2858`) list no cart, so the
-/// stats are fixed (no |vx| scaling).
-const CART_RUN_SPEED: f32 = 13.0;
-const CART_DASH_SPEED: f32 = 13.0;
-const CART_ACCELERATION: f32 = 0.04;
+/// stats are fixed (no |vx| scaling). The run/dash/acceleration values are
+/// read from the mount row (`MountState::run_speed`/`dash_speed`/
+/// `acceleration`, including the Super Cart override) — the old base-cart
+/// constants are gone (c1318).
 const CART_JUMP_HEIGHT: i32 = 15;
 const CART_JUMP_SPEED: f32 = 5.15;
 /// `mountData.buff` for the minecart (`Mount.cs:920`) — `AddBuff(buff, 3600)`
 /// on mount (`Mount.cs:6226`), cleared on dismount (`:6151`).
 const CART_MOUNT_BUFF: i32 = 118;
+/// `Player.cs:28148-28150`: `(int)(Min(1, |vx| / mount.RunSpeed) * 20)`.
+/// Split out so the ramp speed divisor is testable (c1318: Super Cart 20 vs
+/// the base cart 13); a zero run speed (inactive/unknown row) has no ramp.
+fn cart_ramp_time_ticks(vx: f32, run_speed: f32) -> i32 {
+    if run_speed > 0.0 {
+        (1.0f32.min(vx.abs() / run_speed) * 20.0) as i32
+    } else {
+        0
+    }
+}
 /// The mounted body height: `42 + heightBoost` (`SetMount`, `Mount.cs:6270`;
 /// `heightBoost = 10`, `Mount.cs:923`). The width stays 20.
 const CART_MOUNT_HEIGHT: f32 = 52.0;
@@ -832,6 +842,17 @@ pub struct FrameInputs {
     /// (`Player.cs:36502-36520`).
     pub grapple_dx: f32,
     pub grapple_dy: f32,
+}
+
+/// `Player.lastVisualizedSelectedItem` (`Player.cs:1564`) item-derived half:
+/// `AnimatePlayerAndGetItemFrame` (`:43785`) falls back to the saved item
+/// while `itemAnimation > 0 && sItem.IsAir` (the last consumable zeroed the
+/// slot). Saved from the live held item in `update_frames` (`:43664-43667`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LastVisualizedItem {
+    pub use_style: u8,
+    pub use_animation: i32,
+    pub use_time_ticks: i32,
 }
 
 /// `ApplyEquipFunctional`'s `buffImmune[...] = true` rows (`Player.cs:
@@ -2597,6 +2618,23 @@ pub struct Player {
     /// `inventory[selectedItem]` directly, the port feeds the summary in from
     /// the app before the tick (`world_sim/player.rs`).
     pub frame_inputs: FrameInputs,
+    /// `Player.lastVisualizedSelectedItem` (`Player.cs:1564`, saved at
+    /// `:43664-43667`): the composite-arm fallback while `itemAnimation > 0`
+    /// and the slot is air (`:43785`).
+    last_visualized_item: Option<LastVisualizedItem>,
+    /// `Player.drawingFootball` (`Player.cs:2598`, set at `:36476-36481` from
+    /// `ShouldDrawFootball` `:36078-36086`; cleared in `ResetEffects`
+    /// `:18447`). The draw layer (`PlayerDrawLayers.cs:1429`) is unported.
+    pub drawing_football: bool,
+    /// `Player.isPerformingPogostickTricks` (`Player.cs:2702`, set at
+    /// `:20804-20807`, cleared/consumed by `Mount.UpdateFrame` case 43
+    /// `Mount.cs:3748-3756` — the port's mount update has no case 43 yet).
+    pub is_performing_pogostick_tricks: bool,
+    /// W4-g11 inline/replay dedup (c1339): `teleport_style_with_extra` moves
+    /// inline and the same-tick drain calls `teleport_move_core` again
+    /// (`main_dust::player_teleport`, `Player.cs:37793-37838` runs once);
+    /// latches the inline `(new_x, new_y, style)` so the replay call no-ops.
+    teleport_core_inline_done: Option<(f32, f32, i32)>,
     /// `Player.meleeNPCHitCooldown` (`Player.cs:3180`,
     /// `int[Main.maxNPCs]`): the per-NPC melee re-hit lock in ticks.
     /// `ResetMeleeHitCooldowns` (`:44212-44218`) clears it at the use's
@@ -3695,7 +3733,16 @@ pub struct Player {
     /// the entry/exit play (`Player.cs:27776`/`:27870`), decremented at the
     /// wet block's tail (`:27959-27961`), zeroed on spawn (`:37636`).
     wet_count: i32,
-    /// S1-E-21f — the drowning gasp (`Player.CheckDrowning`'s breath-zero
+    /// `Entity.wetSlime` (`Player.cs:1640`): the slime mount's (3/50) 30-tick
+    /// wet window — set in the wet block (`:28179-28191`), decremented at the
+    /// tail (`:28157-28160`), consumed by the JumpMovement flag (`:20799-20803`).
+    pub(crate) wet_slime: u8,
+    /// The held buff types snapshotted just before `remove_expired_buffs`
+    /// (`Player.cs:25791-25797`): the C# effect flags stay true through
+    /// `UpdateLifeRegen` after `DelBuff` deletes the slot, so `holding()`
+    /// keeps answering true for them until the next `ResetEffects` clear.
+    held_before_purge: Vec<i32>,
+    /// S1-E-21f - the drowning gasp (`Player.CheckDrowning`'s breath-zero
     /// arm, `Player.cs:23257`: `PlaySound(23)` — unpositioned). A bare flag:
     /// the case draws nothing, the drain plays `Drown` on no stream.
     pending_drown_sound: bool,
@@ -5805,6 +5852,11 @@ impl Player {
             coat: -1,
             c_neck: 0,
             frame_inputs: FrameInputs::default(),
+            last_visualized_item: None,
+            drawing_football: false,
+            wet_slime: 0,
+            is_performing_pogostick_tricks: false,
+            teleport_core_inline_done: None,
             melee_npc_hit_cooldown: std::collections::HashMap::new(),
             wet: false,
             lava_wet: false,
@@ -6146,6 +6198,8 @@ impl Player {
             pending_fart_sound: None,
             pending_splash_sound: None,
             wet_count: 0,
+            wet_slime: 0,
+            held_before_purge: Vec::new(),
             pending_drown_sound: false,
             pending_mana_full: false,
             pending_stoned_transition: false,
@@ -6930,6 +6984,15 @@ impl Player {
         // bottom-center growth 42 -> 52 (`:6266-6272`). The same-id guard
         // (`:6198`) keeps a re-mount a no-op, so the ride state stays.
         self.set_mount(crate::mount::MOUNT_MINECART, self.wet);
+    }
+
+    /// `Mount.AnyTrackRider` (`Mount.cs:558-567`): an active cart row or a
+    /// mount that may ride minecart tracks (`CanRideMinecartTracks`, the
+    /// roller skates 57-60). `MountState::data` returns `None` when inactive.
+    fn any_track_rider(&self) -> bool {
+        self.mount
+            .data()
+            .is_some_and(|d| d.minecart || d.can_ride_minecart_tracks)
     }
 
     /// `Mount.CanDismountWithResult` (`Mount.cs:6611-6624`): the cart is not in
@@ -7921,6 +7984,11 @@ impl Player {
         self.pending_retaliate = None;
         self.pending_solar_blast = None;
         self.pending_hurt_text = None;
+        self.last_visualized_item = None;
+        self.drawing_football = false;
+        self.teleport_core_inline_done = None;
+        self.wet_slime = 0;
+        self.held_before_purge.clear();
         self.pending_hurt_dust = None;
         self.pending_football = None;
         self.pending_golf_club_kill = false;
@@ -13690,6 +13758,7 @@ impl Player {
         if now_honey {
             self.buffs.add_buff(48, 1800);
         }
+        let mut exited_wet_this_tick = false;
         if now_any_wet && !was_any_wet {
             if self.wet_count == 0 {
                 self.wet_count = 10;
@@ -13730,6 +13799,7 @@ impl Player {
                 }
             }
         } else if !now_any_wet && was_any_wet {
+            exited_wet_this_tick = true;
             // `:27864` — the exit jump clamp (`jump > jumpHeight/5`) is a
             // movement seam, not a sound one; the splash gate stands alone.
             if self.wet_count == 0 {
@@ -13785,6 +13855,37 @@ impl Player {
         // `:27959-27961` — the splash cooldown ticks at the wet block's tail.
         if self.wet_count > 0 {
             self.wet_count -= 1;
+        }
+        // `Player.cs:28153-28193` — the slime-mount wet window + the mount-wet
+        // switch: the timer ticks down every tick; while wet, mounts 5/7/56
+        // dismount and the slime mounts (3/50) arm `wetSlime = 30` with the
+        // bounce velocity damp; the Bat (56) also dismounts while dripping.
+        if self.wet_slime > 0 {
+            self.wet_slime -= 1;
+        }
+        if self.mount.is_active() {
+            let kind = self.mount.kind();
+            if self.dripping && kind == 56 {
+                self.try_dismount(world);
+            }
+            if now_any_wet {
+                match kind {
+                    5 | 7 | 56 => {
+                        self.try_dismount(world);
+                    }
+                    3 | 50 => {
+                        self.wet_slime = 30;
+                        if self.vy > 2.0 {
+                            self.vy *= 0.9;
+                        }
+                        self.vy -= 0.5;
+                        if self.vy < -4.0 {
+                            self.vy = -4.0;
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
         // `Player.cs:24764` — `environmentBuffImmunityTimer` decays once per
         // tick. The decay sits beside its only reader (the intervening light
@@ -14309,8 +14410,18 @@ impl Player {
         self.solar_shields = 0;
         // W4-f50 — `ResetEffects`' `hasFootball = false` (`Player.cs:18446`):
         // the `UpdateEquips` inventory scan (`:12989-13001`) re-arms it from
-        // the live Football (4743) slots.
-        self.has_football = false;
+        // the live Football (4743) slots. That scan lives in the world-sim
+        // tail (`world_sim/player.rs`, after this tick) and the `ResetEffects`
+        // clear here would make `has_football` read false in `update_frames`
+        // every tick (the clear used to sit below); keep the previous tick's
+        // scan for the frame pass. `drawingFootball = false` (`:18447`)
+        // still clears here; `update_frames` re-derives both per frame.
+        self.drawing_football = false;
+        // c1328 — `ResetEffects` clears the C# effect flags (`poisoned`,
+        // `onFire`, `honey`, …) each tick; the pre-purge snapshot that keeps
+        // `holding()` true through the expiry tick's `UpdateLifeRegen` is
+        // cleared here too (the buff scan + purge below re-arm it).
+        self.held_before_purge.clear();
         // W4-f50 deviation 4 — `ResetEffects`' `boneArmor = false` /
         // `frostArmor = false` (`Player.cs:18350`/`:18352`): the
         // `ApplyArmorSoundAndDustChanges` texture-id scan re-derives them
@@ -15578,6 +15689,10 @@ impl Player {
         // F4-6 — the expired-buff purge at its C# slot (`:25608-25616`):
         // after the whole `UpdateBuffs` chain (inline arms + frame wiring +
         // accessory/summon passes + pet grants) and before `UpdateEquips`.
+        // c1328 — snapshot the held types first: the C# effect flags stay
+        // true through `UpdateLifeRegen` (`:19043-19196`) after the purge
+        // removes the slot, so `holding()` must still see the expiry tick.
+        self.snapshot_held_buffs();
         self.remove_expired_buffs();
         self.accessory_life_regen = 0;
         // F4-15 (a08-p26-2) - `GrantArmorBenefits`' Bone Helm 5100 row
@@ -16300,9 +16415,12 @@ impl Player {
                 self.rocket_boots = 0; // `:26814`
                 self.vanity_rocket_boots = 0; // `:26815` (W4-c14 doc-sweep)
                 self.wings_logic = 0; // `:26816-26820` (`wings = 0` has no port field)
-                self.max_run_speed = CART_RUN_SPEED; // `:26836` mount.RunSpeed
-                self.acc_run_speed = CART_DASH_SPEED; // `:26837` mount.DashSpeed
-                self.run_acceleration = CART_ACCELERATION; // `:26838` mount.Acceleration
+                // c1318 — `:26836-26838` read `mount.RunSpeed`/`DashSpeed`/
+                // `Acceleration` (the Super Cart's 20/20/0.1 override,
+                // `mount.rs::run_speed`), not the base-cart constants.
+                self.max_run_speed = self.mount.run_speed(); // `:26836` mount.RunSpeed
+                self.acc_run_speed = self.mount.dash_speed(); // `:26837` mount.DashSpeed
+                self.run_acceleration = self.mount.acceleration(); // `:26838` mount.Acceleration
                 // `Player.cs:19628-19629` + `UpdateJumpHeight`: the cart is in no
                 // `JumpHeight`/`JumpSpeed` case (`Mount.cs:2810-2858`) -- fixed
                 // 15/5.15, no |vx| scaling.
@@ -16396,7 +16514,7 @@ impl Player {
         // at FULL strength and caps the fall at the rebased `maxFallSpeed`
         // — the `gravity / 3` / `maxFallSpeed / 3` sites (`:27008`/`:27339`)
         // are the mount/wings flight integrators, not a wet rule.
-        let gravity = tick_gravity;
+        let mut gravity = tick_gravity;
         let fall_cap = tick_max_fall;
         // `WetCollision`'s `movementSpeed` (`Player.cs:28184-28198` +
         // `:23436`): the per-tick dispatch lives in `move_vanilla`
@@ -16418,6 +16536,12 @@ impl Player {
         // `:21024` clears the latch at the END of the held block, so the
         // jump branches read the PREVIOUS tick's latch — capture it first.
         let released = self.release_jump;
+        // c1320 — `Player.cs:25500-25504` reads `isPerformingJump_DownDash`
+        // in the pre-movement fall block (`:25479` < `JumpMovement` `:26694`),
+        // where it still holds the dash launched last tick. The port's fall
+        // block runs post-movement (`resting_before_gravity`), so latch the
+        // pre-movement value here before JumpMovement resets it.
+        let down_dash_at_fall_check = self.is_performing_jump_down_dash;
         // W4-f3 — `JumpMovement` lives in the `:26494` else-if movement arm,
         // so the pulley ride bypasses BOTH arms (the ride's own jump-off at
         // `:26281-26286` owns the impulse; the release latch keeps its
@@ -16433,6 +16557,33 @@ impl Player {
             if self.sliding {
                 self.auto_jump = false;
             }
+            // c1312 — `Player.cs:20799-20807`: a slime mount (3/50) with its
+            // wet window armed consumes `wetSlime` and forces the jump
+            // velocity even while airborne; the Pogo Stick (43) latches its
+            // trick spin on a fresh press while moving vertically.
+            let mut wet_slime_jump = false;
+            if self.mount.is_active()
+                && self.mount.is_considered_a_slime_mount()
+                && self.wet_slime > 0
+            {
+                self.wet_slime = 0;
+                wet_slime_jump = true;
+            }
+            if self.mount.is_active()
+                && self.mount.kind() == 43
+                && released
+                && self.vy != 0.0
+            {
+                self.is_performing_pogostick_tricks = true;
+            }
+            // `Player.cs:20678-20789`: the three JumpMovement NPC stomp
+            // pre-blocks (slime-mount wet contact 40*minionDamage / 2430,
+            // down-dash contact 40*minionDamage / 5465, mount 17 contact 40 /
+            // 4264) call ApplyDamageToNPC + GiveImmuneTimeForCollisionAttack.
+            // BLOCKED-CROSSFILE: the player tick holds the NPC roster as an
+            // immutable slice and owns no damage queue (the world_sim NPC pass
+            // applies hits); their state halves (wet_slime, down dash) are
+            // ported here.
             // W4-f3 — `:20670`/`:20676`: the sliding state counts as resting
             // for the ground-jump trigger (the wall-jump). The C# gate is
             // `(sliding || velocity.Y == 0) && (releaseJump || (autoJump &&
@@ -16450,8 +16601,15 @@ impl Player {
             if self.vy == 0.0 || self.sliding {
                 self.is_performing_jump_down_dash = false;
             }
-            if (self.on_ground || self.sliding)
-                && (jump_pressed || (self.auto_jump && (self.on_ground || self.sliding)))
+            // `Player.cs:20830` — the wet-slime `flag` joins the jump gate's
+            // OR list; its inner `(releaseJump || (autoJump && …))` gate only
+            // adds the fresh-release arm while airborne (`jump == 0` keeps the
+            // C# `if (jump > 0)` branch's precedence).
+            let slime_extra = wet_slime_jump && !(self.on_ground || self.sliding);
+            if (self.on_ground || self.sliding || slime_extra)
+                && (jump_pressed
+                    || (slime_extra && self.jump == 0 && released)
+                    || (self.auto_jump && (self.on_ground || self.sliding)))
             {
                 // `Player.cs:20671-20675`: the cart nudge — the mount jump
                 // lifts the magnet a hair off the rail line so the ride state
@@ -16478,7 +16636,16 @@ impl Player {
                         y: cy,
                     });
                 }
-                self.just_jumped = true;
+                // `Player.cs:20836-20839`: `justJumped` only on a grounded /
+                // sliding / resting trigger — an airborne wet-slime launch
+                // does not set it; `:20915-20917` refreshes the extra jumps
+                // only when resting (`vy == 0 || sliding`, or autoJump &&
+                // justJumped; a slime mount is autoJump but a non-resting
+                // launch leaves justJumped false).
+                let resting_trigger = self.vy == 0.0 || self.sliding;
+                if !slime_extra || resting_trigger {
+                    self.just_jumped = true;
+                }
                 self.can_rocket = false;
                 self.rocket_release = false;
                 self.vy = -self.jump_speed;
@@ -16489,7 +16656,9 @@ impl Player {
                     self.vx = 3.0 * -self.slide_dir as f32;
                 }
                 self.on_ground = false;
-                self.refresh_double_jumps();
+                if !slime_extra || resting_trigger {
+                    self.refresh_double_jumps();
+                }
             } else if self.jump > 0 {
                 if self.vy == 0.0 {
                     self.jump = 0;
@@ -16734,13 +16903,10 @@ impl Player {
             self.cancel_all_jump_visual_effects();
         }
 
-        // `Player.Update` → `GrappleMovement` (`Main` call order `:27653`,
-        // `Player.cs:22613-22740`): the pull REPLACES the velocity — the
-        // vector to the attached hook center clamped to the pull speed. The
-        // fall origin refreshes per tick (no fall damage accrues).
-        if grappling {
-            self.grapple_movement(world, grapple, input, item_in_use);
-        }
+        // `Player.Update` → `GrappleMovement` (`Player.cs:27847-27848`): the
+        // pull runs after the whole flight/gravity/fall-cap chain and the
+        // hover dampening (`:27590-27611`) and immediately BEFORE
+        // `StickyMovement` (`:27848`) — moved to the C# slot (c1314).
 
         // `Player.DoubleJumpVisuals` (`Player.cs:21892-21990`, called at
         // `:26767` after `CarpetMovement`): the sim half of the Sandstorm
@@ -16778,7 +16944,7 @@ impl Player {
         // else-if) — the ride owns vy.
         let resting_before_gravity = self.vy == 0.0;
         let flew = if !self.webbed && !grappling && !pulley_ride {
-            self.flight_section(gravity, fall_cap)
+            self.flight_section(&mut gravity, fall_cap)
         } else {
             false
         };
@@ -16838,6 +17004,14 @@ impl Player {
         // the function itself carries the `CanUseWingAbilities` gate
         // (`!merman && !isPerformingJump_DownDash`) — a08-p46-5.
         self.hover_dampening();
+        // c1314 — `Player.cs:27847-27848`: `GrappleMovement()` runs AFTER
+        // the flight/fall-cap chain and the hover dampening, BEFORE
+        // `StickyMovement()` — the pull REPLACES the velocity (the vector to
+        // the attached hook center clamped to the pull speed); the fall
+        // origin refreshes per tick (no fall damage accrues).
+        if grappling {
+            self.grapple_movement(world, grapple, input, item_in_use);
+        }
         // `Player.cs:27654`: `StickyMovement()` after the gravity / fall-cap
         // block and before `CheckDrowning()` (`:27655` in `update_survival`).
         // `flag` is the cart above 5 px/tick (`:22918-22921`), `flag2` the
@@ -16872,7 +17046,10 @@ impl Player {
         let was_on_track = self.on_track; // `:28093` `flag32` - the off-rail JumpingSound delegate (the fart carts' Item16, see below)
         self.on_track = false; // `:28092`
         let mut hit_switch_flag = false; // `flag33`
-        if self.cart_mounted {
+        // c1316 — `Player.cs:28290`: the TrackCollision block is gated on
+        // `mount.Active && mount.AnyTrackRider` (carts AND the roller skates
+        // 57-60 via `CanRideMinecartTracks`), not the cart-only latch.
+        if self.any_track_rider() {
             // `Player.cs:28292`: `fartKartCloudDelay = Math.Max(0,
             // fartKartCloudDelay - 1)` per track-rider tick.
             self.fart_kart_cloud_delay = (self.fart_kart_cloud_delay - 1).max(0);
@@ -16896,6 +17073,7 @@ impl Player {
             // rotation the caller set before the call — both captured here.
             let pre_pos = Vec2::new(self.x, self.y);
             let pre_rotation = self.full_rotation;
+            let pre_vel = Vec2::new(self.vx, self.vy);
             let mut pos = Vec2::new(self.x, self.y);
             let mut vel = Vec2::new(self.vx, self.vy);
             vel *= scale;
@@ -16914,6 +17092,18 @@ impl Player {
                 false,
             );
             vel /= scale;
+            // `:28317-28321` — a non-cart rider whose call tripped none of the
+            // track flags (on-track, ramp, boosters) restores the pre-call
+            // position/velocity (the base cart skips this guard).
+            if !crate::mount::is_cart(self.mount.kind())
+                && !flags.used_ramp()
+                && !flags.on_track()
+                && !flags.boost_left()
+                && !flags.boost_right()
+            {
+                pos = pre_pos;
+                vel = pre_vel;
+            }
             // `:28116-28119` — the non-cart position restore never fires for
             // carts (`!this.mount.Cart` gate).
             if flags.on_track() {
@@ -17037,8 +17227,10 @@ impl Player {
                 hit_switch_flag = true; // `:28138-28140`
             }
             if flags.used_ramp() {
-                // `:28148-28150` — the gravity-freeze grant, truncated.
-                self.cart_ramp_time = (1.0f32.min(self.vx.abs() / CART_RUN_SPEED) * 20.0) as i32;
+                // `:28148-28150` — the gravity-freeze grant, truncated:
+                // `(int)(Min(1, |vx| / mount.RunSpeed) * 20)`. c1318 — the
+                // divisor is `mount.RunSpeed` (Super Cart 20), not 13.
+                self.cart_ramp_time = cart_ramp_time_ticks(vel.x, self.mount.run_speed());
             }
             if flags.boost_left() {
                 self.track_boost -= minecart::BOOSTER_SPEED; // `:28151-28153`
@@ -17071,6 +17263,14 @@ impl Player {
         // on the landing burst's 20-puff arm.
         let falling = self.vy > gravity || self.vy < -gravity;
         self.move_vanilla(world, input.down, gravity);
+        // `Player.cs:28058-28061`: leaving the liquid clamps a held jump boost
+        // to `jumpHeight / 5` unless a slime mount's wet window is armed. The
+        // C# test runs in the post-movement wet block (`:28055-28061`); the
+        // port's wet block moved earlier (flags for the tick head), so the
+        // exit edge is applied here with the tick's final jump statics.
+        if exited_wet_this_tick && self.jump > self.jump_height / 5 && self.wet_slime == 0 {
+            self.jump = self.jump_height / 5;
+        }
         // `Player.cs:28237-28241` + `Minecart.HitTrackSwitch`
         // (`Minecart.cs:1281-1288`): the pressure-track trip fires at the
         // post-integration magnet tile (net message 59 is out of scope; the
@@ -17156,8 +17356,9 @@ impl Player {
                 fell = 0;
             }
             // `Player.cs:25311-25314`: a track rider resting on rails takes no
-            // fall damage — `Minecart.OnTrack` reads the magnet tile.
-            if self.cart_mounted
+            // fall damage — `Minecart.OnTrack` reads the magnet tile. c1316:
+            // the C# gate is `mount.AnyTrackRider` (carts + roller skates).
+            if self.any_track_rider()
                 && minecart::on_track(
                     world,
                     Vec2::new(self.x, self.y),
@@ -17167,10 +17368,18 @@ impl Player {
             {
                 fell = 0;
             }
-            // The dash zero of `:25319-25323` waits for its own task; the
-            // cloud/soft-tile scan does
-            // (`Player.cs:25325-25345`): the tile row under the feet across
-            // the hitbox's x-extent.
+            // `Player.cs:25500-25504` (c1320): the Dead-Cells down-dash zeroes
+            // the fall distance and calls `DoDeadCellsGroundPoundEffect()`.
+            // The latch is the pre-movement value (the C# fall block runs
+            // before `JumpMovement`). The ground-pound explosion + NPC sweep
+            // (`:29015-29051`: particle + 128/176-px 30-dmg knockback 10 AoE)
+            // needs the NPC roster/damage queue -> BLOCKED-CROSSFILE; the
+            // fall-damage zero lands here.
+            if down_dash_at_fall_check {
+                fell = 0;
+            }
+            // The cloud/soft-tile scan (`Player.cs:25325-25345`): the tile row
+            // under the feet across the hitbox's x-extent.
             let tx0 = (self.x / TILE_PX) as i32;
             let tx1 = ((self.x + self.width) / TILE_PX) as i32;
             // `Player.cs:25321` reads `base.height` — the live hitbox height
@@ -17569,7 +17778,37 @@ impl Player {
     /// (`TEDisplayDoll.cs:453,457` — `PlayerFrame` +
     /// `AnimatePlayerAndGetItemFrame`) before `player_draw_layers`.
     pub(crate) fn update_frames(&mut self, world: &World) {
-        let held = self.frame_inputs;
+        let mut held = self.frame_inputs;
+        // c1324 — `Player.lastVisualizedSelectedItem` (`Player.cs:1564`,
+        // saved at `:43664-43667` / `:32132-32134`): `AnimatePlayerAndGetItemFrame`
+        // (`:43785`) falls back to the last non-air item while
+        // `itemAnimation > 0 && sItem.IsAir` (the last consumable zeroed the
+        // slot). Keep the item-derived fields of the live held item; the
+        // composite-arm pass below substitutes them when the slot is air.
+        if held.item_type != 0 {
+            self.last_visualized_item = Some(LastVisualizedItem {
+                use_style: held.use_style,
+                use_animation: held.use_animation,
+                use_time_ticks: held.use_time_ticks,
+            });
+        }
+        // c1325 — `Player.cs:43218-43224` decrements the INTEGER
+        // `itemAnimation` before `AnimatePlayerAndGetItemFrame` (`:43256`) and
+        // `ItemCheck_ApplyUseStyle` (`:51891-51900`) reads the integer pair.
+        // The port's seconds timer can leave a sub-tick residue `> 0` after
+        // the last tick (a spurious Full frame at anim 0) and carries float
+        // noise in the ratio: classify on the rounded tick counts (a
+        // zero-tick swing falls through to the hold arms).
+        let swing_ticks = (held.swing_anim * 60.0).round().max(0.0);
+        let swing_max_ticks = (held.swing_anim_max * 60.0).round().max(0.0);
+        if held.swing_active {
+            if swing_ticks < 1.0 {
+                held.swing_active = false;
+                held.swing_remaining = 0.0;
+            } else if swing_max_ticks > 0.0 {
+                held.swing_remaining = swing_ticks / swing_max_ticks;
+            }
+        }
         // W4-d115 wiring round — `PlayerFrame`'s visible-accessory call
         // (`Player.cs:35768-35771`): `if (!dead) UpdateVisibleAccessories()`.
         // The port's neck half re-derives `neck`/`c_neck` here; the rest
@@ -18040,7 +18279,19 @@ impl Player {
         self.composite_front = CompositeArmState::DISABLED;
         self.composite_back = CompositeArmState::DISABLED;
         if held.swing_active {
-            self.apply_item_composite_arms(&held);
+            // c1324 — `Player.cs:43785`: `AnimatePlayerAndGetItemFrame` uses
+            // `lastVisualizedSelectedItem` while `itemAnimation > 0` and the
+            // selected slot is air (the consume arm zeroed it) — the item's
+            // useStyle / useAnimation / itemTimeMax drive the composite arms.
+            let mut arm_held = held;
+            if arm_held.item_type == 0 {
+                if let Some(last) = self.last_visualized_item {
+                    arm_held.use_style = last.use_style;
+                    arm_held.use_animation = last.use_animation;
+                    arm_held.use_time_ticks = last.use_time_ticks;
+                }
+            }
+            self.apply_item_composite_arms(&arm_held);
         } else {
             self.apply_hold_composite_arms(&held);
         }
@@ -18051,6 +18302,26 @@ impl Player {
         // C# `ItemIsVisuallyIncompatible` reads `compositeBackArm.enabled`).
         if !self.dead {
             self.update_visible_shield();
+        }
+        // c1324 — `Player.cs:36476-36481` (`PlayerFrame`):
+        // `drawingFootball = false; if (ShouldDrawFootball()) { SetCompositeArmBack(true,
+        // Full, PI/10 * direction * -1); drawingFootball = true; }` with
+        // `ShouldDrawFootball` (`:36078-36086`) = `hasFootball && !pulley &&
+        // !compositeBackArm.enabled`, false while holding the Football (4743)
+        // mid-swing (`HeldItem.type == 4743 && itemAnimation > 0`). Runs after
+        // the item-use/hold arms so `compositeBackArm.enabled` is settled.
+        self.drawing_football = false;
+        if self.has_football
+            && !self.pulley
+            && !self.composite_back.enabled
+            && !(held.item_type == 4743 && held.swing_active)
+        {
+            self.composite_back = CompositeArmState {
+                enabled: true,
+                stretch: CompositeStretch::Full,
+                rotation: (std::f32::consts::PI / 10.0) * self.facing as f32 * -1.0,
+            };
+            self.drawing_football = true;
         }
     }
 }
@@ -18321,10 +18592,12 @@ impl Player {
             8 => {
                 // `Player.cs:51199` compares `itemAnimation` in TICKS against
                 // `useAnimation - 1 ..= useAnimation`; the port's `swing_anim`
-                // is seconds, so scale by 60 (F3-3). The wind-up slot's
+                // is seconds, so scale by 60 and round to the integer tick
+                // (c1325 — the f32 residue failed the `>= useAnimation - 1`
+                // bound and shifted the wind-up). The wind-up slot's
                 // `itemLocation` write (`:51221-51222`) has no port field
                 // (ANALYSIS) — the arm order is preserved.
-                let anim = held.swing_anim * 60.0;
+                let anim = (held.swing_anim * 60.0).round();
                 let use_anim = held.use_animation as f32;
                 if anim >= use_anim - 1.0 && anim <= use_anim {
                     // `:51205-51229`: the wind-up.
@@ -18662,6 +18935,22 @@ impl Player {
         }
     }
 
+    /// c1328 — snapshot the held buff types just before the purge
+    /// (`Player.cs:25791-25797`): the buff arms set the effect flags
+    /// (`poisoned` `:11792`, `onFire` `:11813`, `honey` `:10145`, …) on the
+    /// 1→0 expiry tick and `UpdateLifeRegen` reads those flags after
+    /// `DelBuff` removed the slot (`:19050-19196`). `holding()` answers from
+    /// this snapshot until the next `ResetEffects` clear.
+    fn snapshot_held_buffs(&mut self) {
+        self.held_before_purge.clear();
+        for i in 0..MAX_BUFFS {
+            let t = self.buffs.buff_type[i];
+            if t > 0 && self.buffs.buff_time[i] >= 0 {
+                self.held_before_purge.push(t);
+            }
+        }
+    }
+
     /// The slot scan behind the C# per-buff flag chain: a buff counts while it
     /// occupies a slot (`Player.cs:9940-9945`, whose `buffTime <= 0` skip runs
     /// BEFORE the decrement). F4-6 — a buff decremented to 0 this tick is
@@ -18675,9 +18964,12 @@ impl Player {
         })
     }
 
-    /// `true` while `buff_type` is held on a live slot (see [`Self::holding_index`]).
+    /// `true` while `buff_type` is held on a live slot (see [`Self::holding_index`])
+    /// or was held at the pre-purge snapshot (the expiry tick: the C# flags
+    /// stay set through `UpdateLifeRegen`, `Player.cs:25791-25797` /
+    /// `:19050-19196`).
     fn holding(&self, buff_type: i32) -> bool {
-        self.holding_index(buff_type).is_some()
+        self.holding_index(buff_type).is_some() || self.held_before_purge.contains(&buff_type)
     }
 
     /// The Wet-buff (103) player-side effects of the `UpdateBuffs` chain
@@ -21323,9 +21615,9 @@ impl Player {
 
     /// W4-e1 — `Player.MowTheLawn` (`Player.cs:20432-20486`, site 20455): the
     /// Lawn Mower (4049) swing puff. The host gates the swing (miscCounter%2,
-    /// grounded, no grapple, itemAnimation>=1) and computes the lerp anchor;
-    /// the drain replays the single NewDustDirect. The swing phase now carries
-    /// the C# `[0,1]` fold (`:20450-20452`). The NPC-collision + tile-cut
+    /// grounded, no grapple, itemAnimation>=1) and computes the raw doubled
+    /// swing phase (`(1 - anim/max) * 2`) the drain folds once
+    /// (`:20450-20452`). The NPC-collision + tile-cut
     /// halves (`:20463-20485`: `CollideWithNPCs(rect, 8, 2, 12, 6, 4049)`,
     /// `ItemCheck_CutTiles`, `MowGrassTile` + the +16 probe) stay
     /// BLOCKED-CROSSFILE — this pass holds no world/NPC roster and
@@ -21357,17 +21649,17 @@ impl Player {
                 vector += Vec2::new(4.0 * self.facing as f32, 0.0);
             }
         }
-        // `:20319-20321` — the swing phase: `1 - anim/max`, ×2, then folded
-        // into [0, 1] (`num >= 1 ? num - 1 : 1 - num`) — the ping-pong the
-        // dust lerp reads. The fold was missing (the raw 0..2 ramp overshot
-        // the second half of the swing).
+        // `:20319-20321` — the swing phase: `1 - anim/max`, x2. The C# fold
+        // (`:20452`: `num < 1 ? 1 - num : num - 1`) is applied ONCE by the
+        // drain (`player_dust2::mow_lawn_puff`) on this raw 0..2 value — the
+        // host used to pre-fold it, so the drain folded it a second time and
+        // inverted the dust lerp point (c1338).
         let mut num = if swing_anim_max > 0.0 {
             1.0 - swing_anim / swing_anim_max
         } else {
             1.0
         };
         num *= 2.0;
-        num = if num < 1.0 { 1.0 - num } else { num - 1.0 };
         let d = self.facing as f32;
         self.pending_mow_lawn_dust = Some(crate::player_dust2::MowLawnDust {
             a: vector + Vec2::new(d * -16.0, -4.0),
@@ -21452,6 +21744,11 @@ impl Player {
     pub fn teleport_style_with_extra(&mut self, new_x: f32, new_y: f32, style: i32, extra_info: i32) {
         self.queue_teleport_effect(new_x, new_y, style, extra_info);
         self.teleport_move_core(new_x, new_y, style);
+        // c1339 — the same-tick drain (`main_dust::player_teleport`) replays
+        // the queued request through `teleport_move_core`; latch the inline
+        // run so that duplicate call is skipped (`Player.cs:37830-37835` runs
+        // the core and its three `UpdateSocialShadow` calls ONCE).
+        self.teleport_core_inline_done = Some((new_x, new_y, style));
         // `:37475-37481` — the style-4 portal-colour hand-off runs AFTER the
         // move (the Entry queue captured the OLD index) and before the
         // Exit/grants; `teleport_style`'s `extraInfo` default is 0.
@@ -21473,6 +21770,8 @@ impl Player {
     /// closure's disjoint captures cannot hand out — the `party_credits`
     /// post-step drain convention).
     pub(crate) fn queue_teleport_effect(&mut self, new_x: f32, new_y: f32, style: i32, extra_info: i32) {
+        // c1339 — a fresh request supersedes any stale inline-dedup latch.
+        self.teleport_core_inline_done = None;
         // `:37432-37436` — the Entry effect reads the OLD portal colour.
         let mut extra_info2 = if style == 4 { self.last_portal_color_index } else { 0 };
         // `:37437-37441` — the pylon hop latches the tile style and reads
@@ -21499,6 +21798,15 @@ impl Player {
     /// effect drain (which must NOT re-queue): `:37420-37431` + `:37446`/
     /// `:37455`/`:37488`.
     pub(crate) fn teleport_move_core(&mut self, new_x: f32, new_y: f32, style: i32) {
+        // c1339 — skip the drain's duplicate replay of the inline move (the
+        // latch is armed only by `teleport_style_with_extra`; queue-only
+        // callers never set it so their replay still moves).
+        if let Some(done) = self.teleport_core_inline_done {
+            self.teleport_core_inline_done = None;
+            if done == (new_x, new_y, style) {
+                return;
+            }
+        }
         // `Player.cs:37765` — `Teleport` opens by re-arming the achievement
         // check cooldown (100) before the style branches.
         self.funkytown_achievement_check_cooldown = 100;
@@ -21529,21 +21837,17 @@ impl Player {
         self.fall_start = (new_y / TILE_PX) as i32;
         self.prev_x = new_x;
         self.prev_y = new_y;
-        // a08-p44-3 — `:37835`: `oldPosition = position + BlehOldPositionFixer`
-        // (`:3222`, `-Vector2.UnitY`) — the -1 Y bias Entity.oldPosition
-        // carries into the next tick's interpolation.
-        self.old_x = new_x;
-        self.old_y = new_y - 1.0;
-        // W4-e1 — `:37484-37487`: `ResetAdvancedShadows` + three
-        // `UpdateSocialShadow` calls re-pin the facing history at the new
-        // spot (the eye trail's old anchor reads [1]). The pos/rotation
-        // shadow chain is a draw seam; the facing shift is ported.
+        // W4-e1 — `:37830-37837`: `ResetAdvancedShadows` runs BEFORE the
+        // three `UpdateSocialShadow` calls, and `oldPosition = position +
+        // BlehOldPositionFixer` (`:3222`, `-Vector2.UnitY`) AFTER them — the
+        // -1 Y bias Entity.oldPosition carries into the next tick's
+        // interpolation.
+        self.reset_advanced_shadows();
         for _ in 0..3 {
             self.update_social_shadow();
         }
-        // `:37483` — `ResetAdvancedShadows`: the teleport clears the trail
-        // (the lens flare's shadow offset must not read the pre-jump path).
-        self.reset_advanced_shadows();
+        self.old_x = new_x;
+        self.old_y = new_y - 1.0;
     }
 
     /// `Player.Shellphone_Spawn` (`Player.cs:56164-56181`): the world-spawn
@@ -21675,6 +21979,57 @@ impl Player {
         }
     }
 
+    /// `Player.RollerSkateMovement` (`Player.cs:28749-28792`): the roller-skate
+    /// mounts (57-60) no-input braking lerp, powerrun boost, `runSlowdown`
+    /// clamp and grounded rotation clear. Called from `update_mount` before
+    /// `AbilityRecovery` (`:26845-26849`).
+    fn roller_skate_movement(&mut self) {
+        let flag = self.grappling_active;
+        if (self.control_right as i32) - (self.control_left as i32) == 0 && !flag {
+            let amount = 0.3f32;
+            let num = 1.5f32;
+            let num2 = self.acc_run_speed - 1.0;
+            let num3 = match crate::registry::get(self.held_item_kind) {
+                Some(d) if d.tile.is_some() || d.tile_wand > 0 => d.use_time as i32,
+                _ => 10,
+            };
+            let num4 = (num3 as f32 * self.tile_speed_multiplier()) as i32;
+            let num5 = 16.0f32;
+            let num6 = num.max(num5 / num4 as f32);
+            // `:28765`: `flag2 = velocity.Y == 0f || Math.Abs(velocity.X) <=
+            // originalRunSpeed` (the static 3f, `Player.cs:2492`).
+            let flag2 = self.vy == 0.0 || self.vx.abs() <= 3.0;
+            if self.vx.abs() < num {
+                // `MathHelper.Lerp(velocity.X, 0f, 0.3f)`.
+                self.vx = self.vx + (0.0 - self.vx) * amount;
+                if self.vx.abs() < 0.03 {
+                    self.vx = 0.0;
+                }
+            } else if self.vx.abs() < num2 && flag2 {
+                let value = self.vx.signum() * num6;
+                self.vx = self.vx + (value - self.vx) * amount;
+            }
+        }
+        if self.powerrun {
+            self.max_run_speed *= 2.25;
+            self.run_acceleration *= 1.0;
+            self.run_slowdown *= 1.6;
+        }
+        let num7 = self.max_run_speed.max(self.acc_run_speed);
+        // `Utils.Clamp(Math.Abs(velocity.X) - num7, 0f, runSlowdown)`.
+        let excess = self.vx.abs() - num7;
+        self.run_slowdown = if excess < 0.0 {
+            0.0
+        } else if excess > self.run_slowdown {
+            self.run_slowdown
+        } else {
+            excess
+        };
+        if self.vy == 0.0 && !self.on_track {
+            self.full_rotation = 0.0;
+        }
+    }
+
     /// The `Mount.UpdateFrame` / `UpdateJumpHeight` tail of the movement
     /// block (`Player.cs:19619-19631`, `:26625-26686`) — gated by the
     /// caller's `:26494` arm (`!grappling && !tongued`, and the pulley
@@ -21738,9 +22093,13 @@ impl Player {
             let crosshairs = self.owned_projectile_counts[crate::projectile::DRILL_MOUNT_CROSSHAIR as usize];
             self.mount.drill_update_effects_gate(crosshairs);
         }
-        // `:26660-26663` (the roller skates), `:26665-26682` (the cart/OnTrack
-        // block — M2-MOUNT-3) have no rows in this table yet; the ability
-        // counters still tick (`:26663`).
+        // c1341 — `Player.cs:26845-26849`: the roller-skate mounts (57-60,
+        // `MountID.Sets.IsRollerSkates`) run `RollerSkateMovement()` before
+        // `AbilityRecovery`; the cart/OnTrack block (`:26665-26682`,
+        // M2-MOUNT-3) sits in the movement arm above.
+        if crate::mount::is_roller_skates(self.mount.kind()) {
+            self.roller_skate_movement();
+        }
         self.mount.ability_recovery();
         // `Player.cs:26683-26686` — the Drill's (8) `UpdateDrill` per-tick
         // maintenance (W4-d8 FINAL-PHASE (1): the beam cooldowns + the diode
@@ -22231,7 +22590,12 @@ impl Player {
     /// else-if chain). The post-chain fall-cap block, the `wingFrame = 0`
     /// mount gate and the hover dampening (`:27361-27425`) run in the caller
     /// AFTER the plain-gravity fallback, in the C# order.
-    fn flight_section(&mut self, gravity: f32, fall_cap: f32) -> bool {
+    fn flight_section(&mut self, gravity_out: &mut f32, fall_cap: f32) -> bool {
+        // c1346 — `Player.cs:27212/27216` assigns the Featherfall-reduced
+        // gravity back into the `gravity` FIELD, which the caller's `falling`
+        // latch (`:28268-28272`) and `move_vanilla`'s StepDown/StepUp
+        // comparisons (`:28249/:28260`) read; `gravity_out` carries it back.
+        let mut gravity = *gravity_out;
         // `:26745-26752`: an unequipped tier zeroes its budget.
         if self.wings_logic == 0 {
             self.wing_time = 0.0;
@@ -22615,7 +22979,9 @@ impl Player {
                 } else {
                     gravity / 3.0
                 };
-                self.vy += g;
+                gravity = g;
+                *gravity_out = gravity;
+                self.vy += gravity;
                 return true;
             }
             // `:27034-27350`: the wing glide — jump held while falling: the
@@ -42537,16 +42903,25 @@ mod s1_player_composite_tests {
     fn s1_pc_the_rapier_stretch_walks_quarter_to_full() {
         // `Player.cs:51889-51911`: `num20 = 1 - (anim % useAnim)/useAnim`;
         // the stretch Quarter (<=0.33) -> ThreeQuarters -> Full.
+        // c1325 — the C# decrements `itemAnimation` after StartActualUse
+        // (`:43194`, `:43224`) before `AnimatePlayerAndGetItemFrame` (`:43256`)
+        // and evaluates `:51900` on the INTEGER post-decrement tick: a fresh
+        // swing is `max - 1` (Copper Shortsword N=13 -> 12: 12%13=12 ->
+        // num24 = 1/13 ~= 0.077 -> Quarter), never `max` (Full).
         let mut p = Player::spawn(&World::new("t".into(), 64, 800));
-        // The fresh swing: anim = max -> num20 = 1 -> Full.
-        let held = inputs(13, 1.0, 20.0, 20.0);
+        // The fresh swing tick: anim = max - 1 -> Quarter.
+        let held = inputs(13, 12.0 / 13.0, 12.0, 13.0);
         p.apply_item_composite_arms(&held);
-        assert_eq!(p.composite_front.stretch, CompositeStretch::Full);
+        assert_eq!(p.composite_front.stretch, CompositeStretch::Quarter);
         // The late swing: anim = 5 of 20 -> num20 = 0.75 -> Full.
         let held = inputs(13, 0.25, 5.0, 20.0);
         p.apply_item_composite_arms(&held);
         assert_eq!(p.composite_front.stretch, CompositeStretch::Full);
-        // The mid swing: anim = 15 of 20 -> num20 = 0.25 -> Quarter.
+        // The mid swing: anim = 10 of 20 -> num20 = 0.5 -> ThreeQuarters.
+        let held = inputs(13, 0.5, 10.0, 20.0);
+        p.apply_item_composite_arms(&held);
+        assert_eq!(p.composite_front.stretch, CompositeStretch::ThreeQuarters);
+        // The late swing: anim = 15 of 20 -> num20 = 0.25 -> Quarter.
         let held = inputs(13, 0.25, 15.0, 20.0);
         p.apply_item_composite_arms(&held);
         assert_eq!(p.composite_front.stretch, CompositeStretch::Quarter);
@@ -46143,7 +46518,8 @@ mod w4_f3_carpet_tests {
         p.can_rocket = true;
         p.rocket_release = true;
         p.vy = 1.0;
-        p.flight_section(0.4, 10.0);
+        let mut g = 0.4f32;
+        p.flight_section(&mut g, 10.0);
         let (idx, _, _) = p.take_rocket_sound().expect("tier 1 plays Item13");
         assert_eq!(crate::soundid::SOUND_STYLES[idx as usize].name, "Item13");
         // `:26903-26906` runs BEFORE the thrust early-return — 30 minus
@@ -46152,7 +46528,8 @@ mod w4_f3_carpet_tests {
         // The next trigger tick is inside the cadence → silent.
         p.rocket_delay = 0;
         p.rocket_time = 5;
-        p.flight_section(0.4, 10.0);
+        let mut g2 = 0.4f32;
+        p.flight_section(&mut g2, 10.0);
         assert!(p.take_rocket_sound().is_none(), "the cadence gates");
         // Tier 2 → Item24 at 15.
         let mut q = Player::spawn(&w);
@@ -46163,7 +46540,8 @@ mod w4_f3_carpet_tests {
         q.can_rocket = true;
         q.rocket_release = true;
         q.vy = 1.0;
-        q.flight_section(0.4, 10.0);
+        let mut qg = 0.4f32;
+        q.flight_section(&mut qg, 10.0);
         let (idx, _, _) = q.take_rocket_sound().expect("tier 2 plays Item24");
         assert_eq!(crate::soundid::SOUND_STYLES[idx as usize].name, "Item24");
         assert_eq!(q.rocket_sound_delay, 14);
@@ -46554,5 +46932,530 @@ mod princess_weapon_use_tests {
         let types = active_types(&pool);
         assert!(types.len() >= 2, "the pair survives");
         assert!(types.iter().all(|t| *t == 267), "the particle body is type 267");
+    }
+}
+
+/// AUDIT 3 — F085 witnesses (`crates/tr-app/src/player.rs` clusters).
+#[cfg(test)]
+mod audit3_f085_tests {
+    use super::tests::{ground_world, liquid_pool_world};
+    use super::*;
+    use tr_core::tile::{FLAG_ACTIVE, Tile};
+
+    /// The production tick (`update_with_grapple_pooled` with the live pool:
+    /// the `UpdateBuffs` wiring runs before the purge, as in the world-sim).
+    fn update_with_pool(p: &mut Player, w: &World) {
+        let mut pool = crate::projectile::ProjectilePool::default();
+        let mut rng = tr_core::UnifiedRandom::default();
+        p.update_with_grapple_pooled(
+            w,
+            PlayerInput::default(),
+            &[],
+            false,
+            false,
+            false,
+            None,
+            &mut rng,
+            &[],
+            None,
+            true,
+            Some(&mut pool),
+            None,
+            None,
+        );
+    }
+
+    fn place_rail(w: &mut World, row: i32, x0: i32, x1: i32) {
+        for x in x0..=x1 {
+            let i = w.index(x, row);
+            w.tiles[i] = Tile {
+                kind: 314,
+                frame_x: 1,
+                frame_y: -1,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+    }
+
+    /// c1312 — `Player.cs:28179-28191` arms `wetSlime = 30` for the slime
+    /// mounts (3/50) in liquid; `:20799-20803` consumes it on a held jump
+    /// frame and forces the jump velocity.
+    #[test]
+    fn audit3_c1312_wet_slime_arms_and_launches_the_slime_mount() {
+        let w = liquid_pool_world(tr_core::tile::LiquidKind::Water);
+        let mut p = Player::spawn(&w);
+        p.x = 100.0;
+        p.y = 50.0 * TILE_PX;
+        p.vx = 0.0;
+        p.vy = 4.0;
+        p.on_ground = false;
+        p.jump = 0;
+        assert!(p.set_mount(3, false), "the slime mount row");
+        p.update(&w, PlayerInput::default());
+        assert!(p.wet, "in the pool");
+        assert_eq!(p.wet_slime, 30, "Player.cs:28181 arms the 30-tick window");
+        p.vy = 4.0;
+        p.jump = 0;
+        p.on_ground = false;
+        p.jump_held = false;
+        p.release_jump = true;
+        p.update(
+            &w,
+            PlayerInput {
+                jump: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(p.wet_slime, 0, ":20801 the held jump consumes the window");
+        assert!(
+            p.jump > 0,
+            "the wet-slime flag forces the full jump: jump={} vy={}",
+            p.jump,
+            p.vy
+        );
+    }
+
+    /// c1312 — `Player.cs:20804-20807`: the Pogo Stick (43) trick latch on a
+    /// release with `velocity.Y != 0`.
+    #[test]
+    fn audit3_c1312_pogostick_trick_latches_on_release() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        assert!(p.set_mount(43, false));
+        p.vy = 3.0;
+        p.on_ground = false;
+        p.jump = 0;
+        p.jump_held = false;
+        p.release_jump = true;
+        p.update(
+            &w,
+            PlayerInput {
+                jump: true,
+                ..Default::default()
+            },
+        );
+        assert!(p.is_performing_pogostick_tricks, "Player.cs:20804-20807");
+    }
+
+    /// c1314 — `Player.cs:27847-27848`: `GrappleMovement` runs AFTER the
+    /// hover dampening (`:27590-27611`), so the wing x0.9 dampening must not
+    /// scale the pull velocity (the pull replaces it).
+    #[test]
+    fn audit3_c1314_grapple_runs_after_hover_dampening() {
+        let w = ground_world();
+        let run = |wings: i32| {
+            let mut p = Player::spawn(&w);
+            p.x = 300.0;
+            p.y = 300.0;
+            p.vx = 0.0;
+            p.vy = 0.0;
+            p.wings_logic = wings;
+            p.wing_time = 5.0;
+            p.wing_time_max = 5;
+            let hook = Vec2::new(p.x + 60.0, p.y - 80.0);
+            let hooks = [(crate::projectile::HOOK, hook, 0.0)];
+            let input = PlayerInput {
+                jump: true,
+                down: true,
+                ..Default::default()
+            };
+            p.update_with_grapple(
+                &w,
+                input,
+                &hooks,
+                false,
+                false,
+                false,
+                None,
+                &mut tr_core::UnifiedRandom::default(),
+                &[],
+                None,
+                true,
+            );
+            (p.vx, p.vy)
+        };
+        let winged = run(22);
+        let plain = run(0);
+        assert!(plain.1 < 0.0, "the pull rises toward the hook: {:?}", plain);
+        assert!(
+            (winged.0 - plain.0).abs() < 1e-6 && (winged.1 - plain.1).abs() < 1e-6,
+            "hover dampening precedes the pull: {:?} vs {:?}",
+            winged,
+            plain
+        );
+    }
+
+    /// c1316 — `Player.cs:28290`: `mount.Active && mount.AnyTrackRider`
+    /// lets the roller-skate mounts (57-60, `CanRideMinecartTracks`) ride.
+    #[test]
+    fn audit3_c1316_roller_skates_ride_minecart_tracks() {
+        let mut w = World::new("t".into(), 200, 200);
+        place_rail(&mut w, 40, 30, 120);
+        let mut p = Player::spawn(&w);
+        assert!(p.set_mount(57, false), "the roller-skate mount row");
+        let x = 35.0 * 16.0 + 8.0 - 10.0;
+        // MinecartSettings::default magnet = (x + 10, y + height/2 + 26);
+        // the rail magnet line is row * 16 + 6 (frame 1).
+        let y = 40.0 * 16.0 + 6.0 - (p.body_height() / 2.0 + 26.0);
+        p.x = x;
+        p.y = y;
+        p.prev_x = x;
+        p.prev_y = y;
+        p.vx = 5.0;
+        p.fall_start = 40;
+        p.fall_start2 = 40;
+        let input = PlayerInput {
+            right: true,
+            ..Default::default()
+        };
+        for _ in 0..3 {
+            p.update(&w, input);
+        }
+        assert!(
+            p.on_track,
+            "the AnyTrackRider gate lets the roller skates ride the rail"
+        );
+    }
+
+    /// c1318 — `Player.cs:28361` / `:28148-28150`: the ramp freeze divides
+    /// by `mount.RunSpeed` (Super Cart 20), not the base-cart 13.
+    #[test]
+    fn audit3_c1318_cart_ramp_divides_by_mount_run_speed() {
+        assert_eq!(cart_ramp_time_ticks(10.0, 13.0), 15, "base cart");
+        assert_eq!(
+            cart_ramp_time_ticks(10.0, 20.0),
+            10,
+            "Super Cart RunSpeed 20 -> 10 ticks at |vx| 10"
+        );
+        assert_eq!(cart_ramp_time_ticks(20.0, 20.0), 20);
+        assert_eq!(cart_ramp_time_ticks(10.0, 0.0), 0, "guarded divisor");
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.mount_cart();
+        p.unlocked_super_cart = true;
+        p.enabled_super_cart = true;
+        p.mount.set_should_super_cart(true);
+        assert_eq!(
+            p.mount.run_speed(),
+            20.0,
+            "Super Cart RunSpeed (Mount.cs:482-485)"
+        );
+    }
+
+    /// c1320 — `Player.cs:25500-25504`: `isPerformingJump_DownDash` zeroes
+    /// the fall distance on the landing rest tick.
+    #[test]
+    fn audit3_c1320_down_dash_zeroes_fall_damage() {
+        let w = ground_world();
+        let run = |down_dash: bool| {
+            let mut p = Player::spawn(&w);
+            p.x = 100.0;
+            p.y = 10.0 * TILE_PX;
+            p.prev_y = p.y;
+            p.vx = 0.0;
+            p.vy = 0.0;
+            p.fall_start = 10;
+            p.fall_start2 = 10;
+            p.is_performing_jump_down_dash = down_dash;
+            for _ in 0..150 {
+                p.update(&w, PlayerInput::default());
+            }
+            p
+        };
+        let p = run(true);
+        assert_eq!(
+            p.hp, 100,
+            "isPerformingJump_DownDash zeroes num11 (:25500-25504)"
+        );
+        let q = run(false);
+        assert!(
+            q.hp < 100,
+            "the same drop without the down-dash hurts: {}",
+            q.hp
+        );
+    }
+
+    /// c1324 — `Player.cs:43785`: after the last consumable zeroes the slot,
+    /// `AnimatePlayerAndGetItemFrame` falls back to
+    /// `lastVisualizedSelectedItem` (`:43664-43667`) for the swing arms.
+    #[test]
+    fn audit3_c1324_last_visualized_item_drives_the_swing_arms() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.frame_inputs = FrameInputs {
+            item_type: 5,
+            use_style: 2,
+            use_animation: 10,
+            use_time_ticks: 10,
+            ..FrameInputs::default()
+        };
+        p.update_frames(&w);
+        assert_eq!(
+            p.last_visualized_item.map(|l| l.use_style),
+            Some(2),
+            "the held item is snapshotted"
+        );
+        // The consume arm emptied the slot (item_type/use_style 0) mid-swing.
+        p.frame_inputs = FrameInputs {
+            item_type: 0,
+            use_style: 0,
+            swing_active: true,
+            swing_anim: 9.0 / 60.0,
+            swing_anim_max: 10.0 / 60.0,
+            swing_remaining: 0.9,
+            use_style_blocks_frames: false,
+            can_visually_hold: false,
+            ..FrameInputs::default()
+        };
+        p.update_frames(&w);
+        assert!(
+            p.composite_front.enabled && p.composite_back.enabled,
+            "useStyle 2 arms come from lastVisualizedSelectedItem (:43785)"
+        );
+    }
+
+    /// c1324 — `Player.cs:36078-36086` / `:36476-36481`: `ShouldDrawFootball`
+    /// and the `drawingFootball` composite back arm.
+    #[test]
+    fn audit3_c1324_football_composite_back_arm_and_flag() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.has_football = true;
+        p.facing = 1;
+        p.update_frames(&w);
+        assert!(p.drawing_football, "ShouldDrawFootball (:36078-36086)");
+        assert!(p.composite_back.enabled);
+        assert_eq!(p.composite_back.stretch, CompositeStretch::Full);
+        assert!(
+            (p.composite_back.rotation + std::f32::consts::PI / 10.0).abs() < 1e-6,
+            "PI/10 * direction * -1"
+        );
+        // The held Football (4743) mid-swing suppresses the arm.
+        p.frame_inputs.item_type = 4743;
+        p.frame_inputs.swing_active = true;
+        p.frame_inputs.swing_anim = 9.0 / 60.0;
+        p.frame_inputs.swing_anim_max = 10.0 / 60.0;
+        p.frame_inputs.swing_remaining = 0.9;
+        p.frame_inputs.use_style = 1;
+        p.frame_inputs.use_style_blocks_frames = true;
+        p.update_frames(&w);
+        assert!(!p.drawing_football, ":36081 false while 4743 swings");
+        assert!(!p.composite_back.enabled);
+    }
+
+    /// c1325 — `Player.cs:43218-43224` / `:51891-51900` / `:51199`: integer
+    /// tick classification — a sub-tick seconds residue is a zero-tick swing
+    /// (no spurious Full frame) and the style 8 wind-up compares rounded ticks.
+    #[test]
+    fn audit3_c1325_swing_residue_ends_and_style8_windup_rounds() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.frame_inputs = FrameInputs {
+            item_type: 1,
+            use_style: 13,
+            swing_active: true,
+            swing_anim: 1e-9 / 60.0,
+            swing_anim_max: 13.0 / 60.0,
+            swing_remaining: 1e-9 / 13.0,
+            ..FrameInputs::default()
+        };
+        p.update_frames(&w);
+        assert!(
+            !p.composite_front.enabled && !p.composite_back.enabled,
+            "a sub-tick residue is a zero-tick swing (hold arms), no Full frame"
+        );
+        // `Player.cs:51199`: the wind-up window is [useAnimation - 1,
+        // useAnimation] on the INTEGER itemAnimation.
+        let mut q = Player::spawn(&w);
+        let mut held = FrameInputs {
+            item_type: 1,
+            use_style: 8,
+            use_animation: 10,
+            use_time_ticks: 10,
+            swing_active: true,
+            swing_anim: 9.0 / 60.0,
+            swing_anim_max: 10.0 / 60.0,
+            swing_remaining: 0.9,
+            ..FrameInputs::default()
+        };
+        q.apply_item_composite_arms(&held);
+        let dir = q.facing as f32;
+        let item_rot = 10.0f32.atan2(10.0 * dir)
+            + std::f32::consts::FRAC_PI_4
+            + if dir < 0.0 {
+                std::f32::consts::FRAC_PI_2
+            } else {
+                0.0
+            };
+        let num21 = -(std::f32::consts::PI / 10.0) * if dir < 0.0 { -1.0 } else { 1.0 };
+        let mut num22 = item_rot - std::f32::consts::FRAC_PI_4 + std::f32::consts::PI;
+        if dir > 0.0 {
+            num22 += std::f32::consts::FRAC_PI_2;
+        }
+        assert!(
+            (q.composite_front.rotation - (num22 + num21)).abs() < 1e-5,
+            "anim 9 of 10 is the wind-up arm: {} vs {}",
+            q.composite_front.rotation,
+            num22 + num21
+        );
+        assert_eq!(q.composite_back.stretch, CompositeStretch::ThreeQuarters);
+        // Past the window (anim 11) the swing arc runs instead.
+        held.swing_anim = 11.0 / 60.0;
+        q.apply_item_composite_arms(&held);
+        assert!(
+            (q.composite_front.rotation - (num22 + num21)).abs() > 0.05,
+            "anim 11 is the swing arc"
+        );
+    }
+
+    /// c1328 — `Player.cs:9942-9949`, `:11792`, `:25791-25797`, `:19050-19196`:
+    /// the effect flags stay set on the 1->0 expiry tick after `DelBuff`
+    /// removes the slot, so the DoT/honey row still applies that tick.
+    #[test]
+    fn audit3_c1328_expiry_tick_dot_survives_the_purge() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.buffs.add_buff(20, 1); // Poisoned, expires this tick
+        update_with_pool(&mut p, &w);
+        assert!(
+            p.buffs.find_buff_index(20).is_none(),
+            "the slot is purged (:25791-25797)"
+        );
+        assert_eq!(
+            p.regen.life_regen, -4,
+            "the expiry tick still drains -4 (flags stay set)"
+        );
+        update_with_pool(&mut p, &w);
+        assert_eq!(p.regen.life_regen, 0, "ResetEffects clears it next tick");
+        let mut h = Player::spawn(&w);
+        h.buffs.add_buff(48, 1); // Honey, expires this tick
+        update_with_pool(&mut h, &w);
+        assert!(h.buffs.find_buff_index(48).is_none());
+        assert_eq!(
+            h.regen.life_regen, 2,
+            "the honey expiry tick still grants the flat +2 (:19235-19239)"
+        );
+    }
+
+    /// c1338 — `Player.cs:20450-20455`: the 0..2 phase is folded ONCE; the
+    /// host hands the raw doubled value to the drain.
+    #[test]
+    fn audit3_c1338_mow_lawn_phase_is_folded_once() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.misc_counter = 0;
+        p.vy = 0.0;
+        p.grappling_active = false;
+        p.x = 100.0;
+        p.y = 100.0;
+        p.mow_the_lawn(0.5, 1.0); // 1 - 0.5 = 0.5, x2 = 1.0
+        let dust = p.take_mow_lawn_dust().expect("the puff queued");
+        assert!(
+            (dust.num - 1.0).abs() < 1e-6,
+            "raw 2*(1-anim/max) handed to the drain: {}",
+            dust.num
+        );
+        let t = if dust.num < 1.0 { 1.0 - dust.num } else { dust.num - 1.0 };
+        assert_eq!(t, 0.0, "folded once -> t = 0 (C#), not double-folded t = 1");
+    }
+
+    /// c1339 — `Player.cs:37830-37835`: `Teleport` runs the movement core
+    /// once (3 `UpdateSocialShadow` calls, not 6): the drain's replay of the
+    /// inline move is skipped; queue-only callers still move in the replay.
+    #[test]
+    fn audit3_c1339_teleport_core_runs_once() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.shadow_pos = [
+            Vec2::new(1.0, 1.0),
+            Vec2::new(2.0, 2.0),
+            Vec2::new(3.0, 3.0),
+        ];
+        p.teleport_style(500.0, 700.0, 11);
+        assert_eq!((p.x, p.y), (500.0, 700.0), "the inline move");
+        assert_eq!(
+            p.shadow_pos[0],
+            Vec2::new(500.0, 700.0),
+            "three UpdateSocialShadow calls re-pin pos0 at the new spot"
+        );
+        // The same-tick drain replays the core; it must no-op.
+        p.teleport_move_core(500.0, 700.0, 11);
+        assert_eq!(
+            p.shadow_pos[2],
+            Vec2::new(2.0, 2.0),
+            "the duplicate replay core was skipped (no 6x shadow advance)"
+        );
+        assert_eq!(p.shadow_pos[1], Vec2::new(1.0, 1.0));
+        // The queue-only form (wiring pads) still moves in the replay.
+        let mut q = Player::spawn(&w);
+        q.queue_teleport_effect(400.0, 500.0, 11, 0);
+        q.teleport_move_core(400.0, 500.0, 11);
+        assert_eq!((q.x, q.y), (400.0, 500.0), "queue-only replay moves once");
+        assert_eq!(q.shadow_pos[0], Vec2::new(400.0, 500.0));
+    }
+
+    /// c1341 — `Player.cs:28749-28792` / `:26845-26849`: the roller-skate
+    /// mounts run `RollerSkateMovement` before `AbilityRecovery`.
+    #[test]
+    fn audit3_c1341_roller_skate_movement_brakes_and_clamps() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        assert!(p.set_mount(57, false));
+        p.vx = 0.5;
+        p.vy = 0.0;
+        p.control_left = false;
+        p.control_right = false;
+        p.powerrun = false;
+        p.full_rotation = 0.5;
+        p.update_mount(&w, false, None);
+        assert!(
+            (p.vx - 0.35).abs() < 1e-5,
+            "no-input Lerp(vx, 0, 0.3): {}",
+            p.vx
+        );
+        assert_eq!(p.full_rotation, 0.0, "grounded rotation clear");
+        assert_eq!(p.run_slowdown, 0.0, "below max -> clamp to 0 (:28787)");
+        let mut q = Player::spawn(&w);
+        assert!(q.set_mount(57, false));
+        q.vx = 4.0;
+        q.vy = 1.0;
+        q.powerrun = true;
+        q.update_mount(&w, false, None);
+        assert!(
+            (q.max_run_speed - (3.0 + 1.0) * 2.25).abs() < 1e-4,
+            "powerrun maxRunSpeed x2.25: {}",
+            q.max_run_speed
+        );
+    }
+
+    /// c1346 — `Player.cs:27208-27219`: the Featherfall arm writes the
+    /// reduced gravity back to the field the caller's `falling` latch
+    /// (`:28268-28272`) and StepDown/StepUp (`:28249/:28260`) read.
+    #[test]
+    fn audit3_c1346_slow_fall_reduced_gravity_reaches_the_caller() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.slow_fall = true;
+        p.wings_logic = 0;
+        p.rocket_boots = 0;
+        p.vy = 1.0;
+        let mut g = 0.4f32;
+        assert!(
+            p.flight_section(&mut g, 10.0),
+            "the slow-fall arm integrates vy"
+        );
+        assert!((g - 0.4 / 3.0).abs() < 1e-6, "gravity field /= 3: {}", g);
+        assert!(
+            (p.vy - (1.0 + 0.4 / 3.0)).abs() < 1e-5,
+            "vy += divided gravity: {}",
+            p.vy
+        );
+        // Hover-up uses /10.
+        p.control_up = true;
+        p.vy = 1.0;
+        let mut g2 = 0.4f32;
+        assert!(p.flight_section(&mut g2, 10.0));
+        assert!((g2 - 0.04).abs() < 1e-6, "gravity field /= 10: {}", g2);
     }
 }
