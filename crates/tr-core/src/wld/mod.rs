@@ -1374,12 +1374,14 @@ fn convert_old_tile_entities(world: &mut World) {
 /// `WorldGen.KillTile`'s reset tail (`WorldGen.cs:64514-64548`): clear the
 /// BLOCK state only — type, both frames, half-brick, block paint, block
 /// coating/glow (`ClearBlockPaintAndCoating`, `Tile.cs:904-909`), the variant
-/// row (`frameNumber(0)`) and the slope (the trailing `SquareTileFrame` clears
-/// it for an inactive cell, `WorldGen.cs:81338-81343`). The background wall,
-/// `wall_frame`, the liquid with its kind bits, the wires, the actuator bit
-/// (KillTile never calls `actuator(false)`) and the wall paint/coatings are
-/// never assigned by KillTile and survive (`WorldGen.cs:64514-64548`).
-/// Frame X/Y stay `-1`, the port's "recompute" sentinel.
+/// row (`frameNumber(0)`) and the slope (`SquareTileFrame` -> `TileFrame`'s
+/// inactive-cell `tile.slope(0)`, `WorldGen.cs:82837-82852`, which the 5-tile
+/// border guard at `:82839` skips, so a border break keeps the slope). The
+/// background wall, `wall_frame`, the liquid with its kind bits, the wires,
+/// the actuator bit (KillTile never calls `actuator(false)`) and the wall
+/// paint/coatings are never assigned by KillTile and survive
+/// (`WorldGen.cs:64514-64548`). Frame X/Y stay `-1`, the port's "recompute"
+/// sentinel.
 fn kill_tile_reset(world: &mut World, idx: usize) {
     let t = world.tiles[idx];
     let mut cleared = Tile {
@@ -1392,6 +1394,17 @@ fn kill_tile_reset(world: &mut World, idx: usize) {
     };
     cleared.frame_x = -1;
     cleared.frame_y = -1;
+    // `KillTile`'s tail calls `SquareTileFrame(i, j)` (`WorldGen.cs:64548`)
+    // -> `TileFrame(i, j)` (`WorldGen.cs:81696-81705`), which returns at the
+    // 5-tile border guard (`WorldGen.cs:82839`) BEFORE the inactive cell's
+    // `tile.slope(0)` (`:82851`): an interior break clears the slope, a border
+    // break keeps it.
+    let width = world.width as usize;
+    let x = (idx % width) as i32;
+    let y = (idx / width) as i32;
+    if x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5 {
+        cleared.set_slope(t.slope());
+    }
     world.tiles[idx] = cleared;
     // `tile.frameNumber(0)` (`WorldGen.cs:64514-64548`): KillTile's tail resets
     // the variant row; there is no `actuator(false)` in KillTile, so the
@@ -6653,6 +6666,7 @@ mod tests {
         // The savedBartender byte at 1930 is stored into `world.saved_bartender`.
         data[tail_at + 1930] = 1; // savedBartender (`:167`, stored, `flags.rs:668`)
         let w = parse(&data).expect("the bartender byte parses");
+        assert!(w.saved_bartender, "savedBartender at tail 1930");
         assert!(w.dd2_downed_t1 && w.dd2_downed_t3, "the skip keeps alignment");
         // The minimum gate version: at v178 the DD2 quartet ENDS the tail
         // (`flags_tail`'s >194+ gates are all absent) — the reader's last
@@ -7188,7 +7202,7 @@ mod tests {
         assert!(w.fast_forward_to_dawn, "fastForwardTimeToDawn reads from 128");
     }
 
-    /// W4-f45 Ph3 — `Main.FakeLoadInvasionStart` (`Main.cs:64488-64514`): the
+    /// W4-f45 Ph3 — `Main.FakeLoadInvasionStart` (`Main.cs:66307-66333`): the
     /// pre-107 `invasionSizeStart` re-derivation. The per-type (base, step)
     /// ladder, then `base + ceil((size - base) / step) * step` when positive.
     /// Written, NOT run (code-only mode).
@@ -7372,9 +7386,9 @@ mod tests {
     }
 
     /// W4-f45 — the tree/cave zone tables + ice/jungle styles land at their C#
-    /// offsets (`WorldFile.cs:1253-1268`, ungated — present in every version
-    /// that carries the flags block) and the gen roll fills them per size.
-    /// Written, NOT run (code-only mode).
+    /// offsets (`WorldFile.cs:1270-1285` write, `LoadWorldFlags:2077-2093`
+    /// read, ungated — present in every version that carries the flags block)
+    /// and the gen roll fills them per size. Written, NOT run (code-only mode).
     #[test]
     fn w4_f45_the_tree_cave_tables_land_and_the_gen_roll_fills_them() {
         // v326: patch the 16 i32s (treeX[3]@0, treeStyle[4]@12, caveBackX[3]@28,
@@ -7411,10 +7425,10 @@ mod tests {
     }
 
     /// W4-f45 — `cloudBGActive`/`numClouds` land at tail 96/100
-    /// (`WorldFile.cs:1326-1327`, ungated) and round-trip; the load reads the
+    /// (`WorldFile.cs:1343-1344`, ungated) and round-trip; the load reads the
     /// stored cloudBGActive into the World mirror (the C# re-rolls the live
-    /// timer at `:2144`, the g69 lane's machine — the mirror keeps the file
-    /// value for the round-trip). Written, NOT run (code-only mode).
+    /// timer at `:2168-2173`, the g69 lane's machine — the mirror keeps the
+    /// file value for the round-trip). Written, NOT run (code-only mode).
     #[test]
     fn w4_f45_the_cloud_pair_lands_at_the_csharp_offsets() {
         let mut data = fixture();
@@ -7448,8 +7462,8 @@ mod tests {
         assert_eq!(&buf[flags_at..ptr1], &block[..], "the owned block matches the table");
     }
 
-    /// W4-f45 — `afterPartyOfDoom` lands at tail 37 (`WorldFile.cs:1305`) and
-    /// follows the v257 read gate (`:2109`); the gen arm stamps it for the
+    /// W4-f45 — `afterPartyOfDoom` lands at tail 37 (`WorldFile.cs:1322`) and
+    /// follows the v257 read gate (`:2133`); the gen arm stamps it for the
     /// getfixedboi anniversary world (`WorldGen.cs:11128-11137`). Written, NOT
     /// run (code-only mode).
     #[test]
@@ -7576,7 +7590,7 @@ mod tests {
     }
 
     /// W4-f45 — `boughtCat/Dog/Bunny` land at tail 2021/2022/2023
-    /// (`WorldFile.cs:1392-1394`) and follow the v217 read gate (`:2357-2367`).
+    /// (`WorldFile.cs:1409-1411`) and follow the v217 read gate (`:2382-2393`).
     /// The license use-setters (`Player.cs:45352-45366`) ride the item-use lane
     /// (the f43 consumers read the latches). Written, NOT run (code-only mode).
     #[test]
@@ -7623,8 +7637,8 @@ mod tests {
     }
 
     /// W4-f45 — `combatBookVolumeTwoWasUsed`/`peddlersSatchelWasUsed` land at
-    /// tail 2036/2037 (`WorldFile.cs:1407-1408`) and follow the v259/v260 read
-    /// gates (`:2417-2431`). The g89b boosters lane co-claims the consumers
+    /// tail 2036/2037 (`WorldFile.cs:1424-1425`) and follow the v259/v260 read
+    /// gates (`:2442-2457`). The g89b boosters lane co-claims the consumers
     /// (`npc_ai_town.rs`'s `combat_book_two` env); the use-setters
     /// (`Player.cs:45337-45383`) ride the item-use lane. Written, NOT run.
     #[test]
@@ -7672,8 +7686,8 @@ mod tests {
     }
 
     /// W4-f45 — the five remaining slime-colour unlocks land at tail
-    /// 2038/2039/2040/2043/2044 (`WorldFile.cs:1409-1415`) and follow the v261
-    /// read gate (`:2433-2451`). The town-slime kinds are unported, so the
+    /// 2038/2039/2040/2043/2044 (`WorldFile.cs:1426-1432`) and follow the v261
+    /// read gate (`:2458-2477`). The town-slime kinds are unported, so the
     /// latches round-trip (the green arrival setter rides the f43 town-slime
     /// lane; the doom party clears green). Written, NOT run (code-only mode).
     #[test]
@@ -7944,18 +7958,31 @@ mod tests {
     //
     // `assets/test/parity_real.wld` is written by tools/WorldGenParityHarness in
     // REAL mode: the verbatim C# WorldGen.TileRunner driven by the REAL Knuth
-    // UnifiedRandom(42) (WorldGen.genRand), then the real save path. This is a
-    // genuine C#-generated world — the artifact the ROADMAP row asks for. It is
-    // NOT byte-comparable with the port's generator (the port draws xorshift64,
-    // not Knuth; research/35 #5), so this test pins what IS comparable: the port
-    // decodes every section, and re-writes the TILE section byte-identical (the
-    // tile codec is stream-independent — S1-J-3 proved the same for the golden
-    // fixture). The algorithm-level parity proof (the port's tile_runner vs the
-    // verbatim C# TileRunner fed the port's stream) lives in
+    // UnifiedRandom(42) (WorldGen.genRand), then the save path. The save path is
+    // the STALE 1.4.5.8-era `tools/WldFixtureHarness/Generated/WorldFileSave.cs`
+    // body (c3198 / a20-101, linked by `WorldGenParityHarness.csproj:17`):
+    // `SaveFileFormatHeader`/`SaveHeaderPointers` hardcode `writer.Write(326)`
+    // (`:47`/`:84`) and the flags tail omits `noSpidersSeed`, while 1.4.6.2's
+    // `WorldFile.cs:1191`/`:1228` write `329` and `:1446` writes
+    // `Main.noSpidersSeed`. The fixture is the genuine C#-generated world the
+    // ROADMAP row asks for up to that version skew, but it is NOT
+    // byte-comparable with the port's generator (the port draws xorshift64,
+    // not Knuth; research/35 #5), so this test pins what IS comparable: the
+    // port decodes every section, and re-writes the TILE section byte-identical
+    // (the tile codec is stream-independent — S1-J-3 proved the same for the
+    // golden fixture). The algorithm-level parity proof (the port's tile_runner
+    // vs the verbatim C# TileRunner fed the port's stream) lives in
     // worldgen/tile_runner.rs::s1_a_7_the_tile_runner_matches_the_csharp_differential.
 
     /// The C#-generated world (real genRand, seed 42), written by
-    /// tools/WorldGenParityHarness REAL mode.
+    /// tools/WorldGenParityHarness REAL mode. STALE v326 1.4.5.8-era output
+    /// (the linked `tools/WldFixtureHarness/Generated/WorldFileSave.cs:47/:84`
+    /// hardcode 326; `tools/WorldGenParityHarness/Program.cs:209` stamps the old
+    /// generator version): 1.4.6.2's `SaveFileFormatHeader:1191`/
+    /// `SaveHeaderPointers:1228` write 329; regen with
+    /// `dotnet run --project tools/WorldGenParityHarness -- assets/test real 42`
+    /// AFTER `tools/WldFixtureHarness/Generated/*.cs` is refreshed from the
+    /// current `decompiled/` (c3198 follow-up; cross-file).
     const PARITY_REAL_WLD: &[u8] = include_bytes!("../../../../assets/test/parity_real.wld");
 
     #[test]
@@ -7964,6 +7991,13 @@ mod tests {
         let w = &loaded.world;
         assert_eq!((w.width, w.height), (200, 400));
         assert_eq!(w.name, "S1A7Parity");
+        // STALE-FIXTURE marker (c3198 / a20-101): the fixture is the
+        // 1.4.5.8-era v326 harness output (`WorldFileSave.cs:47`/`:84` still
+        // hardcode 326); 1.4.6.2's `WorldFile.cs:1191`/`:1228` write 329, the
+        // port's writer stamps FORMAT_VERSION 329 and its LoadWorld ceiling is
+        // 329 (`:721`). A refreshed fixture must expect 329; until the
+        // cross-file harness refresh lands this test pins the historical v326
+        // artifact.
         assert_eq!(loaded.version, 326);
         // The runner painted ore (7), mud (59) and carved pockets — the world is
         // not the all-stone input.
@@ -8182,11 +8216,12 @@ mod tests {
 
     /// `WorldGen.KillTile`'s reset tail (`WorldGen.cs:64514-64548`): the
     /// actuator bit, the wall (with its coatings) and the liquid survive;
-    /// half-brick, slope, block paint and the variant row clear (`a15-wld03-4`).
+    /// half-brick, slope, block paint and the variant row clear on an interior
+    /// tile (`TileFrame`'s `tile.slope(0)` at `WorldGen.cs:82851`, `a15-wld03-4`).
     #[test]
     fn a15_wld03_7_kill_tile_reset_preserves_actuator_and_clears_variant() {
         let mut world = World::new("Kill".into(), 20, 20);
-        let idx = world.index(5, 5);
+        let idx = world.index(8, 8);
         let mut t = tile(5, 100, 100);
         t.wall = 9;
         t.wall_frame = 0x21;
@@ -8210,6 +8245,29 @@ mod tests {
         assert_eq!((t.slope(), t.paint()), (0, 0), "slope + block paint cleared");
         assert_eq!(world.extras_at(idx), 0x40, "only the Echo coat clears");
         assert_eq!(world.frame_number(idx), 0, "frameNumber(0)");
+    }
+
+    /// `WorldGen.TileFrame`'s 5-tile border guard (`WorldGen.cs:82839`):
+    /// `KillTile`'s `SquareTileFrame(i, j)` (`:64548`) -> `TileFrame` returns
+    /// before the inactive cell's `tile.slope(0)` (`:82851`), so a border
+    /// break keeps the slope while `KillTile` itself still clears the block
+    /// paint (`ClearBlockPaintAndCoating`, `:64518`) (c3199 / a20-102).
+    #[test]
+    fn a15_wld03_7_kill_tile_reset_keeps_slope_at_the_tileframe_border() {
+        let mut world = World::new("KillBorder".into(), 20, 20);
+        let idx = world.index(5, 5);
+        let mut t = tile(5, 100, 100);
+        t.set_slope(3);
+        t.set_paint(7);
+        world.tiles[idx] = t;
+
+        kill_tile_reset(&mut world, idx);
+
+        let t = world.tiles[idx];
+        assert_eq!((t.kind, t.frame_x, t.frame_y), (0, -1, -1));
+        assert_eq!(t.slope(), 3, "TileFrame's border guard keeps the slope");
+        assert_eq!(t.paint(), 0, "block paint still clears in KillTile");
+        assert!(!t.active(), "block cleared");
     }
 
     /// F363 / a20-090..a20-097: the shard's C# anchors name the restored
@@ -8281,6 +8339,19 @@ mod tests {
             ["TreeTopsInfo.cs:", "47-68"],
             ["ItemID.cs:", "1303"],
             ["WorldFile.cs:", "1238-1341"],
+            // F401 / c3196: the later-shard 1.4.5.8 anchors replaced in this bin.
+            ["Main.cs:", "64488-64514"],
+            ["WorldFile.cs:", "1253-1268"],
+            ["WorldFile.cs:", "1326-1327"],
+            [":", "2144"],
+            ["WorldFile.cs:", "1305"],
+            [":", "2109"],
+            ["WorldFile.cs:", "1392-1394"],
+            [":", "2357-2367"],
+            ["WorldFile.cs:", "1407-1408"],
+            [":", "2417-2431"],
+            ["WorldFile.cs:", "1409-1415"],
+            [":", "2433-2451"],
         ] {
             let stale = stale.concat();
             assert!(!src.contains(stale.as_str()), "stale 1.4.5.8 anchor returned: {stale}");
