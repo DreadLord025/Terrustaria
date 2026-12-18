@@ -160,21 +160,20 @@ fn apply_op(row: &mut ItemDef, op: crate::itemdata::VOp) {
         crate::itemdata::VField::Bait => row.bait = int(value) as u16,
         crate::itemdata::VField::Crit => row.crit = int(value) as i32,
         crate::itemdata::VField::UseAmmo => row.use_ammo = int(value) as i32,
-        crate::itemdata::VField::NoMelee => {}
-        crate::itemdata::VField::NoUseGraphic => {}
+        crate::itemdata::VField::NoMelee => row.no_melee = boolean(value),
+        crate::itemdata::VField::NoUseGraphic => row.no_use_graphic = boolean(value),
         crate::itemdata::VField::Channel => row.channel = boolean(value),
         crate::itemdata::VField::ReuseDelay => row.reuse_delay = int(value) as i32,
         crate::itemdata::VField::BuffTime => row.buff_time = int(value) as i32,
         crate::itemdata::VField::HealLife => row.heal_life = int(value) as i32,
         crate::itemdata::VField::Potion => row.potion = boolean(value),
         crate::itemdata::VField::Accessory => row.accessory = boolean(value),
-        crate::itemdata::VField::Vanity => {}
+        crate::itemdata::VField::Vanity => row.vanity = boolean(value),
         crate::itemdata::VField::HeadSlot => row.head_slot = int(value) as i16,
         crate::itemdata::VField::BodySlot => row.body_slot = int(value) as i16,
         crate::itemdata::VField::LegSlot => row.leg_slot = int(value) as i16,
         crate::itemdata::VField::PlaceStyle => row.place_style = int(value) as i32,
-        // TileBoost is not an ItemDef column (no variant row touches it).
-        crate::itemdata::VField::TileBoost => {}
+        crate::itemdata::VField::TileBoost => row.tile_boost = int(value) as i32,
     }
 }
 
@@ -268,6 +267,29 @@ mod tests {
         // the base row keeps the use block
         assert_eq!(base.use_style, 4);
         assert!(base.consumable);
+    }
+
+    /// c2639 — `apply_op` assigns the four `ItemDef` columns that used to be
+    /// dropped (`tile_boost`/`vanity`/`no_melee`/`no_use_graphic`,
+    /// `Item.cs:164`, `:270`, `:262`, `:260`). The generated 25-delta table
+    /// does not touch them today, so the setter is pinned directly.
+    #[test]
+    fn c2639_apply_op_assigns_every_itemdef_backed_field() {
+        use crate::itemdata::{VField, VOp, VVal};
+        let mut row = *registry::get(1).unwrap();
+        apply_op(&mut row, VOp::Set(VField::TileBoost, VVal::Int(4)));
+        assert_eq!(row.tile_boost, 4);
+        apply_op(&mut row, VOp::Set(VField::Vanity, VVal::Bool(true)));
+        assert!(row.vanity);
+        apply_op(&mut row, VOp::Set(VField::NoMelee, VVal::Bool(true)));
+        assert!(row.no_melee);
+        apply_op(&mut row, VOp::Set(VField::NoUseGraphic, VVal::Bool(true)));
+        assert!(row.no_use_graphic);
+        // The bool setters write `false` back too (not set-only).
+        apply_op(&mut row, VOp::Set(VField::NoMelee, VVal::Bool(false)));
+        assert!(!row.no_melee);
+        apply_op(&mut row, VOp::Set(VField::TileBoost, VVal::Int(0)));
+        assert_eq!(row.tile_boost, 0);
     }
 
     /// DW-3.4 — the module is RNG-free (no rand imports) and the conditions

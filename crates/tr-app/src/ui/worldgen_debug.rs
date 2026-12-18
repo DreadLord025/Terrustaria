@@ -416,13 +416,11 @@ pub(crate) fn draw(
 }
 
 /// `Main.cs:20402`: `new Color(23, 25, 81, 255) * 0.925f`, the `DrawInvBG`
-/// tooltip fill (`tooltip::TOOLTIP_BG` is private to that module).
-const FAKE_TOOLTIP_BG: [f32; 4] = [
-    23.0 / 255.0 * 0.925,
-    25.0 / 255.0 * 0.925,
-    81.0 / 255.0 * 0.925,
-    0.925,
-];
+/// tooltip fill (`tooltip::TOOLTIP_BG` is private to that module). XNA's
+/// `Color * float` stores each channel in a byte, so the multiply truncates
+/// per channel (`23*0.925 -> 21`, `25 -> 23`, `81 -> 74`, `255 -> 235`); the
+/// raw fractional product is not what the sprite batch sees.
+const FAKE_TOOLTIP_BG: [f32; 4] = [21.0 / 255.0, 23.0 / 255.0, 74.0 / 255.0, 235.0 / 255.0];
 
 /// `TooltipElement.DrawSelf`'s fake item (`UIWorldGenDebug.cs:41-56`) drawn the
 /// way the C# renders it: `Main.DisplayAndGetFakeItem(StrongRed10)` with a name
@@ -595,6 +593,15 @@ mod tests {
         let (bg, border) = default_panel_colors();
         assert_eq!(bg, color::tint([44, 57, 105, 178]));
         assert_eq!(border, color::tint([0, 0, 0, 255]));
+    }
+
+    /// c2637 — the fake-item tooltip fill (`Main.cs:20402`):
+    /// `new Color(23, 25, 81, 255) * 0.925f` byte-truncates per channel
+    /// (`[21, 23, 74, 235]`), the same fill as `tooltip::TOOLTIP_BG`.
+    #[test]
+    fn c2637_the_fake_tooltip_fill_truncates_per_channel() {
+        assert_eq!(color::mul([23, 25, 81, 255], 0.925), [21, 23, 74, 235]);
+        assert_eq!(FAKE_TOOLTIP_BG, color::tint([21, 23, 74, 235]));
     }
 
     /// c2635 — the pass-list rows are `Controller.Passes`
