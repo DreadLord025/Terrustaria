@@ -73,20 +73,20 @@ pub(crate) fn hair_price_text(price: i64) -> String {
     lang::text_args("GameUI.BuyWithValue", &[text2])
 }
 
-/// `Main.DrawHairWindow`'s savings-draw position (`Main.cs:43857-43862`):
-/// `num18 = num2 + 18`, `num19 = num + 156`, and `DrawSavings(num18,
-/// num19 - 70, horizontal: true)` gated on `num11 > 0`. With
-/// `num = screenHeight/2 + 60` (`:43718`) and `num2 = screenWidth/2 -
-/// HairStyleBack.Width()/2` (`:43719`), the call is
-/// `(screenWidth/2 - backW/2 + 18, screenHeight/2 + 146)`. Returns the
-/// `(x, y)` the horizontal `draw_savings` call reads (research/142's
-/// caller-3 row).
+/// `Main.DrawHairWindow`'s savings-draw position (`Main.cs:44865-44866`,
+/// `:45006-45011`): `int num = screenHeight / 2 + 60`, `int num2 =
+/// screenWidth / 2 - TextureAssets.HairStyleBack.Width() / 2`, then
+/// `int num19 = num2 + 18`, `int num20 = num + 156`, and
+/// `DrawSavings(spriteBatch, num19, num20 - 70, horizontal: true)` gated on
+/// `num11 > 0`. The C# integer divisions truncate toward zero (e.g. 901/2 =
+/// 450), so the port converts to `i32` before dividing. Returns the `(x, y)`
+/// the horizontal `draw_savings` call reads (research/142's caller-3 row).
 pub(crate) fn hair_savings_pos(screen_w: f32, screen_h: f32, back_w: f32) -> (f32, f32) {
-    let num = screen_h / 2.0 + 60.0;
-    let num2 = screen_w / 2.0 - back_w / 2.0;
-    let num18 = num2 + 18.0;
-    let num19 = num + 156.0;
-    (num18, num19 - 70.0)
+    let num = screen_h as i32 / 2 + 60; // `:44865`
+    let num2 = screen_w as i32 / 2 - back_w as i32 / 2; // `:44866`
+    let num19 = num2 + 18; // `:45006`
+    let num20 = num + 156; // `:45007`
+    (num19 as f32, (num20 - 70) as f32) // `:45011`
 }
 
 #[cfg(test)]
@@ -120,9 +120,9 @@ mod tests {
         assert_eq!(hair_price(true, false, false, 1.35), 140000);
     }
 
-    /// The savings position (`Main.cs:43857-43862`): at 1600x900 with a
-    /// 300-wide HairStyleBack, num2 = 800 - 150 = 650, num18 = 668; num =
-    /// 450 + 60 = 510, num19 = 666, the call y = 666 - 70 = 596.
+    /// The savings position (`Main.cs:44865-44866`, `:45006-45011`): at
+    /// 1600x900 with a 300-wide HairStyleBack, num2 = 800 - 150 = 650, num19 =
+    /// 668; num = 450 + 60 = 510, num20 = 666, the call y = 666 - 70 = 596.
     #[test]
     fn the_hair_savings_position_matches_the_call_site() {
         let (x, y) = hair_savings_pos(1600.0, 900.0, 300.0);
@@ -130,6 +130,13 @@ mod tests {
         // The position rides the screen centre + the back width.
         let (x2, y2) = hair_savings_pos(1280.0, 720.0, 300.0);
         assert_eq!((x2, y2), (508.0, 506.0));
+        // Odd screen/back sizes truncate like the C# `int / 2` (`Main.cs:
+        // 44865-44866`): 901/2 = 450, 301/2 = 150, NOT 450.5/150.5.
+        let (x3, y3) = hair_savings_pos(901.0, 901.0, 301.0);
+        assert_eq!((x3, y3), ((450 - 150 + 18) as f32, (450 + 60 + 156 - 70) as f32));
+        assert_eq!((x3, y3), (318.0, 596.0));
+        let (x4, y4) = hair_savings_pos(1600.0, 900.0, 301.0);
+        assert_eq!((x4, y4), (668.0, 596.0), "back width 301/2 = 150");
     }
 
     /// The coin text (`Main.cs:43800-43852`): the platinum-first
