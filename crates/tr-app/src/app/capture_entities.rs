@@ -54,13 +54,12 @@ fn world_batch(
 }
 
 /// The `captureEntities` arms between the wall and tile2 composites
-/// (`Main.cs:58541-58570`): `DrawWoF` (`:58544`, the port's WoF draws
-/// through `draw_npcs`), `DrawGoreBehind` (`:58550`, unported — the gore
-/// pool's behind pass is a documented gap), `MoonlordDeathDrama.DrawPieces`/
-/// `DrawExplosions` (`:58557-58558`), then the UNCONDITIONAL
-/// `DrawCachedNPCs(BehindNonSolidTiles, behindTiles: true)` (`:58564`: the
-/// call runs even without `captureEntities`, but its cache holds only the
-/// active 548 Eternia Crystals `CacheNPCDraws` fills inside
+/// (`Main.cs:58541-58570`): `DrawWoF` (`:58544`), `DrawGoreBehind`
+/// (`:58550`, gated on `Main.drawBackGore & captureEntities`, `:58547`),
+/// `MoonlordDeathDrama.DrawPieces`/`DrawExplosions` (`:58557-58558`), then
+/// the UNCONDITIONAL `DrawCachedNPCs(BehindNonSolidTiles, behindTiles: true)`
+/// (`:58564`: the call runs even without `captureEntities`, but its cache
+/// holds only the active 548 Eternia Crystals `CacheNPCDraws` fills inside
 /// `if (captureEntities)` (`:58487-58494`/`:39174-39177`), so the port feeds
 /// an empty slice with the flag off — a13-cap-01-4).
 ///
@@ -81,9 +80,41 @@ pub(crate) fn draw_capture_mid_entities(
     capture_entities: bool,
 ) {
     if capture_entities {
-        // `MoonlordDeathDrama.DrawPieces` + `DrawExplosions`
-        // (`Main.cs:58557-58558`).
+        // c0030/c0033: the C# order is `DrawWoF` (`Main.cs:58544`) ->
+        // `DrawGoreBehind` (`:58550`) -> `MoonlordDeathDrama.DrawPieces` /
+        // `DrawExplosions` (`:58557-58558`), all inside `if (captureEntities)`.
+        // One world batch preserves that paint order (the C# wraps each call
+        // in its own `spriteBatch.Begin/End`, no composite in between).
         world_batch(gpu, renderer, camera, fb, cw.anim_time, |r| {
+            // `Main.DrawWoF` (`Main.cs:39411-39436`): the tongue chains, the
+            // Hungry ropes and the body sweep. The capture pins the current
+            // mouth clock (`wofDrawFrameIndex / 6`, `:39464`); the `:39465`
+            // tick needs `&mut DrawScratch` and is left to the live frame
+            // (capture_render.rs owns the `&mut` borrow).
+            let sheets = crate::render::wof::WofSheets {
+                body: cw.npc_assets.wof_body,
+                chain12: cw.npc_assets.wof_chain12,
+                chain4: cw.npc_assets.wof_chain4,
+            };
+            let wof_ctx = crate::render::wof::WofDrawCtx {
+                world: cw.world,
+                npcs: ents.npcs,
+                player: ents.player,
+                frame_index: cw.scratch.wof_draw_frame_index,
+            };
+            let _ = crate::render::wof::draw_wof(
+                r, &sheets, &wof_ctx, cw.light, cw.style, cw.anim_time,
+                camera, 1.0, screen,
+            );
+            // `Main.DrawGoreBehind` (`Main.cs:22261-22290`), the
+            // `:58550` site: the behind-drip rows outside the fall frames.
+            // The C# gate is `drawBackGore & captureEntities` (`:58547`);
+            // `draw_behind` tests the one-frame-late latch itself (`:65135`).
+            crate::render::gore::draw_behind(
+                &*cw.gore, r, cw.lookups, cw.light, cw.style, cw.anim_time,
+            );
+            // `MoonlordDeathDrama.DrawPieces` + `DrawExplosions`
+            // (`Main.cs:58557-58558`).
             crate::render::screen_fx::draw_moonlord_pieces(
                 r, cw.lookups, cw.light, camera, 1.0, screen, ents.scene_state,
             );
@@ -228,12 +259,18 @@ pub(crate) fn draw_capture_waterfalls(
     cw.scratch.waterfall_lights = lights;
 }
 
-/// The `captureEntities` tail (`Main.cs:56989-57017`): the players, the
+/// The `captureEntities` tail (`Main.cs:58602-58630`): the players, the
 /// NPCs over tiles, the projectiles, the items, the rain, the gore and the
 /// dust — between the solid tile composite and the water composite. The
-/// port draws them in its frozen entity-tail order (player → npcs → items,
-/// the `TileFilter::Screen` shape; the C#'s players-behind-NPCs split is
-/// the documented z-order approximation the frame path carries).
+/// passes are split at the C# z-seams: the tile-locked player
+/// (`DrawPlayers_BehindNPCs`, `:58604`) and `DrawNPCs()` (`:58607`) in the
+/// pre-projectile world batch; the projectiles (`:58614`) in the screen-space
+/// composite; the after-projectiles player (`:58615`) and `DrawItems`
+/// (`:58621`) in a second world batch (c0032); then rain/gore/dust
+/// (`:58624-58629`) in the fx range. The per-`drawLayer` projectile buckets
+/// (`:58605`/`:58612-58616`, `CacheProjDraws` `:39189-39216`) are a
+/// cross-file deferral until the Projectile carries `drawLayer`
+/// (projectile.rs).
 pub(crate) fn draw_capture_entity_tail(
     gpu: &tr_render::Gpu,
     renderer: &mut SpriteRenderer,
@@ -243,15 +280,24 @@ pub(crate) fn draw_capture_entity_tail(
     screen: Vec2,
     fb: &wgpu::TextureView,
 ) {
-    // `DrawPlayers_BehindNPCs`/`DrawPlayers_AfterProjectiles`
-    // (`:56991`/`:57002`) + `DrawNPCs()` (`:56994`) + `DrawItems`
-    // (`:57008`) — the world-range half.
+    // `RefreshPlayerDrawOrder` (`Main.cs:22692-22710`): a player locked to a
+    // tile (`isLockedToATile`) draws in `DrawPlayers_BehindNPCs` (`:58604`),
+    // everyone else in `DrawPlayers_AfterProjectiles` (`:58615`). The port's
+    // stand-in is sitting/sleeping (the tiles.rs a13-frame-02-4 precedent).
+    let player_locked = ents.player.is_some_and(|p| p.sitting || p.sleeping);
+    // `DrawPlayers_BehindNPCs` (`:58604`) + `DrawNPCs()` (`:58607`) — the
+    // pre-projectile world batch. (PARTIAL c0032: the C# interleaves
+    // `DrawCachedProjs(DrawCacheProjsBehindNPCs)` at `:58605` and
+    // `DrawCachedNPCs(DrawCacheNPCProjectiles)` at `:58610`; the port's
+    // Projectile has no `drawLayer` field yet — projectile.rs.)
     world_batch(gpu, renderer, camera, fb, cw.anim_time, |r| {
-        if let Some(p) = ents.player {
-            crate::render::entities::draw_player(
-                r, cw.player_assets, cw.lookups, p, ents.held, ents.armor,
-                cw.light, cw.style, cw.anim_time, camera, 1.0, screen,
-            );
+        if player_locked {
+            if let Some(p) = ents.player {
+                crate::render::entities::draw_player(
+                    r, cw.player_assets, cw.lookups, p, ents.held, ents.armor,
+                    cw.light, cw.style, cw.anim_time, camera, 1.0, screen,
+                );
+            }
         }
         // `DrawNPCs()` (`Main.cs:58607`) — the `behindTiles: false` pass with
         // the `!npc.hide` term (`Main.cs:22748-22755`, a13-001): the port's
@@ -272,20 +318,11 @@ pub(crate) fn draw_capture_entity_tail(
             0.0,
             Some(&*cw.lookups),
         );
-        for it in ents.items {
-            it.draw(
-                r, cw.lookups, cw.light, cw.style, cw.anim_time, cw.mouse_text_color,
-                cw.ess_scale, cw.params.disco,
-            );
-        }
     });
-    // The screen-space half: `DrawProjectiles` (`:57001`, the port's
-    // projectile slots push `push_ui_*`), `DrawRain` (`:57011`), `DrawGore`
-    // (`:57014`), `DrawDust` (`:57016`, the flying sand + the wheel
-    // sparks). The back range stays parked — the framebuffer already holds
-    // the composited background. The world range is cleared first (the
-    // player/npcs/items batch already rendered); the yoyo strings push
-    // fresh world quads below.
+    // `DrawProjectiles` (`:58614`, body `Main.cs:22609-22640`): the
+    // screen-space half. The back range stays parked — the framebuffer already
+    // holds the composited background. The world range is cleared; the yoyo
+    // strings push fresh world quads below.
     let parked_back = renderer.take_back();
     renderer.begin_world_batch();
     renderer.fx.clear();
@@ -307,6 +344,11 @@ pub(crate) fn draw_capture_entity_tail(
         .player
         .map(|pl| crate::projectile::Projectile::player_string_color(&pl.equipped))
         .unwrap_or(0);
+    // c0032 PARTIAL: `CacheProjDraws` (`Main.cs:39189-39216`) buckets by
+    // `projectile.drawLayer` (`:58605` layer 2, `:58612-58613` FirstFractals
+    // + layer 3, `:58616` layer 4, `:58647` layer 5). The port has no
+    // drawLayer field on `Projectile`, so every active projectile draws in
+    // the layer-0 `DrawProjectiles` slot (`:58614`, body `:22609-22640`).
     for p in ents.projectiles.slots().iter().filter(|p| p.active) {
         p.draw_with_hand(
             renderer, cw.lookups, cw.light, camera, 1.0, fx_screen, hand, hand_gfx,
@@ -317,6 +359,32 @@ pub(crate) fn draw_capture_entity_tail(
             [0.0; 3],
         );
     }
+    render_screen_ranges(gpu, renderer, camera, fb, cw.anim_time);
+    // `DrawPlayers_AfterProjectiles` (`Main.cs:58615`) + `DrawItems`
+    // (`Main.cs:58621`): the world batch AFTER the projectiles (c0032 —
+    // the C# draws items over the projectiles, not under them).
+    world_batch(gpu, renderer, camera, fb, cw.anim_time, |r| {
+        if !player_locked {
+            if let Some(p) = ents.player {
+                crate::render::entities::draw_player(
+                    r, cw.player_assets, cw.lookups, p, ents.held, ents.armor,
+                    cw.light, cw.style, cw.anim_time, camera, 1.0, screen,
+                );
+            }
+        }
+        for it in ents.items {
+            it.draw(
+                r, cw.lookups, cw.light, cw.style, cw.anim_time, cw.mouse_text_color,
+                cw.ess_scale, cw.params.disco,
+            );
+        }
+    });
+    // `DrawRain` (`:58624`), `DrawGore` (`:58627`) and `DrawDust` (`:58629`,
+    // the flying sand + the wheel sparks): the fx range. Clear it first (the
+    // projectile sprites already rendered) before pushing the world effects.
+    renderer.begin_world_batch();
+    renderer.fx.clear();
+    renderer.ui.clear();
     // The capture keeps the shimmer ramp at 0 (no aether pass in a chunk).
     ents.rain.draw(
         renderer,
@@ -347,8 +415,12 @@ pub(crate) fn draw_capture_entity_tail(
         // `:17066-17073`); the chunk render pins no adaptive quality.
         6000,
     );
-    crate::minecart::draw(
-        &mut *cw.dust, renderer, cw.lookups, cw.light, camera, 1.0, fx_screen,
+    // F012/c0769 follow-up: `Main.DrawDust`'s light scaling reads the frame's
+    // `GlobalBrightness` (`LightStyle::brightness`), not the hard-coded 1.2
+    // default (`minecart::draw` wrapper).
+    crate::minecart::draw_with_brightness(
+        &mut *cw.dust, renderer, cw.lookups, cw.light, cw.style.brightness,
+        camera, 1.0, fx_screen,
     );
     // W4-d130: the type-76 snowflakes (`Main.cs:38968-39018`).
     crate::snow::draw(
@@ -434,6 +506,16 @@ mod tests {
         let unconditional = mid.find("draw_npcs(").unwrap();
         assert!(gated < unconditional, "the moonlord arm is gated, the NPC pass is not");
         assert!(mid[gated..].contains("draw_moonlord_pieces"));
+        // c0030/c0033: the gated mid block follows the C# order `:58544`
+        // DrawWoF -> `:58550` DrawGoreBehind -> `:58557-58558` Moonlord
+        // pieces/explosions, before the unconditional `:58564` crystal pass.
+        let wof = mid.find("crate::render::wof::draw_wof(").unwrap();
+        let gore = mid.find("crate::render::gore::draw_behind(").unwrap();
+        let moon = mid.find("draw_moonlord_pieces(").unwrap();
+        assert!(
+            gated < wof && wof < gore && gore < moon && moon < unconditional,
+            "mid seam order: WoF (58544) -> gore behind (58550) -> Moonlord (58557) -> crystal (58564)"
+        );
         // a13-002: the mid seam is the 548-only BehindNonSolid cache
         // (`CacheNPCDraws`, `Main.cs:39174-39177`); the normal behind-tiles
         // pass is staged for the waterfall seam.
@@ -456,8 +538,44 @@ mod tests {
             wf[extend..].contains("render_world_only("),
             "one batch paints waterfalls then behind-tiles NPCs before the Tile composite"
         );
-        let tail = &ce[ce.find("pub(crate) fn draw_capture_entity_tail").unwrap()..];
+        let tail = &ce[ce.find("pub(crate) fn draw_capture_entity_tail").unwrap()
+            ..ce.find("fn render_screen_ranges").unwrap()];
         assert!(tail.contains(".filter(|n| !n.hide && !n.behind_tiles)"));
+    }
+
+    /// c0032: the capture tail draws the projectiles (`DrawProjectiles`,
+    /// `Main.cs:58614`) BEFORE `DrawPlayers_AfterProjectiles` (`:58615`) and
+    /// `DrawItems` (`:58621`), and splits the player between
+    /// `DrawPlayers_BehindNPCs` (`:58604`, the tile-locked player; split
+    /// `:22692-22710`) and the after-projectiles pass (`:58615`).
+    #[test]
+    fn capture_tail_draws_items_after_projectiles_and_splits_the_player() {
+        let ce = include_str!("capture_entities.rs");
+        let tail = &ce[ce.find("pub(crate) fn draw_capture_entity_tail").unwrap()
+            ..ce.find("fn render_screen_ranges").unwrap()];
+        let locked = tail
+            .find("let player_locked = ents.player.is_some_and(|p| p.sitting || p.sleeping);")
+            .expect("tile-locked split");
+        let pre = tail.find("if player_locked {").expect("DrawPlayers_BehindNPCs");
+        let front = tail.find("NpcDrawPass::CaptureFront").expect("DrawNPCs (:58607)");
+        let proj = tail
+            .find("for p in ents.projectiles.slots()")
+            .expect("DrawProjectiles (:58614)");
+        let rendered = tail[proj..].find("render_screen_ranges(").unwrap() + proj;
+        let post = tail
+            .find("if !player_locked {")
+            .expect("DrawPlayers_AfterProjectiles (:58615)");
+        let items = tail.find("for it in ents.items").expect("DrawItems (:58621)");
+        assert!(
+            locked < pre && pre < front && front < proj && proj < rendered && rendered < post && post < items,
+            "tail order: locked player (58604) -> NPCs (58607) -> projectiles (58614) -> \
+             after-projectiles player (58615) -> items (58621)"
+        );
+        let fx = tail[items..].find("renderer.begin_world_batch();").unwrap() + items;
+        let rain = tail.find("ents.rain.draw(").expect("DrawRain (:58624)");
+        assert!(items < fx && fx < rain, "rain/gore/dust follow the items (:58624-58629)");
+        // F012/c0769 follow-up: the cart sparks read the frame brightness.
+        assert!(tail.contains("crate::minecart::draw_with_brightness("));
     }
 
     /// The waterfall arm forces the find (`FindWaterfalls(forced: true)`,
