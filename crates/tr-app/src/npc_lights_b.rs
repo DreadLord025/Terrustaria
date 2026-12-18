@@ -451,18 +451,26 @@ pub(crate) fn town_slime_light(n: &Npc, p: &LightParams) -> Option<Light> {
     ))
 }
 
-/// Sites 49/50 — Medusa 480's charge lights (`NPC.cs:56356-56457`,
-/// `AI_003_Fighters`' type-480 arm): while `ai[2] < 0` (the wind-up
-/// countdown), BOTH the deep wind-up (`ai[2] < -num22`, `:56384-56422`)
-/// and the hold (`-num22 <= ai[2] < 0`, `:56424-56457`) light
-/// (0.9, 0.75, 0.1) at the centre — `num22` is 180, or 240 below a third
-/// life (`:56360-56369`; both arms share the colour so the boundary is
-/// not re-derived here, the two `ai[2] < 0` arms cover the span). The
-/// C# adds `netOffset` around both arms (`:56386`/`:56421`,
-/// `:56426`/`:56457`) — the feed reads the offset position. The
-/// charge-up dust (`:56405-56418`, three `Main.rand` draws) is the
-/// wholesale skip; the `num25 == 1` sound (`:56401-56404`) is the audio
-/// task's. No port kind yet — ported whole, unreachable until it lands.
+/// Sites 49/50 — Medusa 480's charge lights (`NPC.cs:57002-57134`,
+/// `AI_003_Fighters`' type-480 arm): the wind-up start (`ai[2]` 0 ->
+/// `-num23 - num25`, `:57020-57027`) adds NO light; every later tick
+/// that ENTERS an `ai[2] < 0` arm lights (0.9, 0.75, 0.1) at the centre
+/// — the deep wind-up (`ai[2] < -num23`, AddLight at `:57066`, after the
+/// `ai[2] = num21` abort / increment) and the hold (`-num23 <= ai[2] < 0`,
+/// AddLight at `:57073`, before the reset/increment) — so the end tick
+/// (`ai[2]` -1 -> `num22`) and the abort tick (`-> num21`) still light.
+/// `num21..num25` are 180/300/180/60/20, or 120/240/240/90/20 below a
+/// third life (`:57004-57015`). The C# wraps `netOffset` around both
+/// arms (`:57032`/`:57067`, `:57072`) — the feed reads the offset
+/// position. The charge-up dust (`:57051-57065` and the hold loop) is
+/// the wholesale skip; the `num26 == 1` sound (`:57047-57050`) is the
+/// audio task's. `NpcKind::Medusa` is ported (cs_id 480), but its
+/// type-480 AI arm is still deferred (`npc_ai_style3.rs` header): this
+/// draw-side gate reads the POST-tick `ai[2]`, so against C# it adds a
+/// frame on the 0 -> negative wind-up start and misses the end/abort
+/// reset tick. The exact fix is a sim-side `wants_ai_light` push at the
+/// two AddLight points (the FungiSpore / Hungry II precedent) once that
+/// AI arm lands — cross-file, F171 c1205 PARTIAL.
 pub(crate) fn medusa_light(n: &Npc) -> Option<Light> {
     if cs_type(n) != 480 || n.ai[2] >= 0.0 {
         return None;
@@ -476,16 +484,16 @@ pub(crate) fn medusa_light(n: &Npc) -> Option<Light> {
     ))
 }
 
-/// Sites 51/52 — TorchZombie 590's torch (`NPC.cs:56914-56947`): the
+/// Sites 51/52 — TorchZombie 590's torch (`NPC.cs:57590-57623`): the
 /// torch tile sits at `(int)(position.Y + 6) / 16` rows, column
 /// `(int)(Center.X - 22) / 16` facing left / `(int)(Center.X + 14) / 16`
 /// facing right; the light fires only when the column is in-world and
 /// BOTH it and its neighbour are liquid-free. The neighbour reads
 /// `Framing.GetTileSafely` (`Framing.cs:426-438`): out of world it yields
 /// a FRESH `Tile` (liquid 0) — the check PASSES there. (1, 0.95, 0.8).
-/// The C# adds `netOffset` (`:56916`/`:56946`). The `Next(30)` dust
-/// (`:56926`/`:56940`) is the wholesale skip. `spriteDirection` is the
-/// port's `sprite_dir`. No port kind yet — ported whole.
+/// The C# adds `netOffset` (`:57592`/`:57622`). The `Next(30)` dust
+/// (`:57602`/`:57616`) is the wholesale skip. `spriteDirection` is the
+/// port's `sprite_dir`; `NpcKind::TorchZombie` is ported (cs_id 590).
 pub(crate) fn torch_zombie_light(n: &Npc, world: &World) -> Option<Light> {
     if cs_type(n) != 590 {
         return None;
@@ -508,13 +516,13 @@ pub(crate) fn torch_zombie_light(n: &Npc, world: &World) -> Option<Light> {
     Some((col, num52, [1.0, 0.95, 0.8]))
 }
 
-/// Sites 53/54 — ArmedTorchZombie 591's torch (`NPC.cs:56948-56970`):
+/// Sites 53/54 — ArmedTorchZombie 591's torch (`NPC.cs:57624-57647`):
 /// while DRY, the light sits at the Vector2 point `(Center.X - 36,
 /// position.Y + 24)` facing left / `(Center.X + 28, position.Y + 24)`
 /// facing right — the Vector2 overload truncates the quotient per axis
 /// (`Lighting.cs:140-143`). (1, 0.95, 0.8). netOffset added
-/// (`:56950`/`:56970`); the `ai[2] == 0 && Next(30)` dust is the
-/// wholesale skip. No port kind yet — ported whole.
+/// (`:57626`/`:57646`); the `ai[2] == 0 && Next(30)` dust is the
+/// wholesale skip. `NpcKind::ArmedTorchZombie` is ported (cs_id 591).
 pub(crate) fn armed_torch_zombie_light(n: &Npc) -> Option<Light> {
     if cs_type(n) != 591 || n.wet {
         return None;
@@ -651,13 +659,14 @@ fn trailing_mode(t: i32) -> i32 {
     }
 }
 
-/// Site 68 — `UpdateNPC_UpdateTrails`' mode-4 light (`NPC.cs:90836-90844`):
-/// the shift loop adds (0.3, 0, 0.2) at the RAW-position tile
+/// Site 68 — `UpdateNPC_UpdateTrails`' mode-4 light (`NPC.cs:92090-92101`,
+/// `:92097`): the shift loop adds (0.3, 0, 0.2) at the RAW-position tile
 /// (`(int)position.X / 16`, `(int)position.Y / 16` — truncate before
 /// dividing) NINE times per tick (`oldPos.Length - 1`, `NPC.cs:6119`:
 /// `new Vector2[10]`). The duplicates are verbatim — the engine
-/// max-merges, but the list count is the C#'s. Only the IlluminantSlime
-/// 138 has a port kind (the 120/137 rows wait on their roster wave).
+/// max-merges, but the list count is the C#'s. All three mode-4 kinds are
+/// ported (`ChaosElemental` 120, `IlluminantBat` 137, `IlluminantSlime`
+/// 138).
 pub(crate) fn trail_light(n: &Npc) -> Vec<Light> {
     if trailing_mode(cs_type(n)) != 4 {
         return Vec::new();
@@ -803,10 +812,15 @@ pub(crate) fn cast_flicker_light(
 }
 
 /// The whole second-half feed for one NPC, in `UpdateNPC`'s call order
-/// (`NPC.cs:90320` CastLights → `:90378` BuffApplyVFX → `:90423` AI →
-/// `:90512` UpdateTrails). The AI arms are mutually exclusive by
+/// (`NPC.cs:91585` CastLights → `:91612` BuffApplyVFX → `:91657` AI →
+/// `:91751` UpdateTrails). The AI arms are mutually exclusive by
 /// aiStyle/type in the C#; the port evaluates each gate independently
 /// (the same set fires). No arm draws RNG — the feed is draw-side safe.
+/// Known post-tick skew (F171 c1205, cross-file): the state-gated arms
+/// (Medusa 480 `ai[2]`, town states 14/24/25, Cyborg 209 `ai[0] == 12`,
+/// buff VFX) read the state AFTER the tick, whereas C# Adds the light at
+/// the in-tick point before that tick's transition; the exact fix is the
+/// sim-side `wants_ai_light` push (FungiSpore / Hungry II precedent).
 pub(crate) fn npc_lights_b(n: &Npc, world: &World, p: &LightParams) -> Vec<Light> {
     let mut out = Vec::new();
     out.extend(cast_lights(n));
@@ -990,32 +1004,144 @@ mod tests {
 
     #[test]
     fn medusa_charge_lights_the_offset_position() {
-        // No Medusa kind yet — the arm is ported whole behind the type
-        // gate; the netOffset convention is pinned through the helper.
-        let mut n = Npc::new(NpcKind::Zombie, 160.0, 160.0, 1, 0.0);
+        // `NPC.cs:57066`/`:57073` — `Lighting.AddLight(Center, 0.9, 0.75,
+        // 0.1)` inside the `ai[2] < 0` arms, with `position += netOffset`
+        // (`:57032`/`:57072`). Medusa 480 is an 18x40 box: at (160, 160)
+        // the centre (169, 180) is tile (10, 11); with offset (16, 0) the
+        // centre (185, 180) is tile (11, 11). `ai[2] >= 0` is the
+        // no-charge state.
+        let mut n = Npc::new(NpcKind::Medusa, 160.0, 160.0, 1, 0.0);
+        assert_eq!(cs_type(&n), 480);
         n.ai[2] = -5.0;
-        assert!(medusa_light(&n).is_none(), "no 480 kind yet");
-        // The anchor math the arm uses: offset centre, quotient form.
-        let pos = n_pos(&n) + glam::Vec2::new(16.0, 0.0);
-        assert_eq!(tile_x(pos, 18.0, XAnchor::Center), 11);
+        assert_eq!(medusa_light(&n), Some((10, 11, [0.9, 0.75, 0.1])));
+        n.net_offset = glam::Vec2::new(16.0, 0.0);
+        assert_eq!(medusa_light(&n), Some((11, 11, [0.9, 0.75, 0.1])));
+        n.ai[2] = 0.0;
+        assert!(medusa_light(&n).is_none(), "ai[2] == 0 is not charging");
+        n.ai[2] = 5.0;
+        assert!(medusa_light(&n).is_none(), "positive ai[2] is not charging");
+        // The type gate: only 480 lights.
+        let mut z = Npc::new(NpcKind::Zombie, 160.0, 160.0, 1, 0.0);
+        z.ai[2] = -5.0;
+        assert!(medusa_light(&z).is_none());
     }
 
     #[test]
     fn torch_zombie_neighbour_passes_out_of_world() {
-        // `:56921-56923` — the neighbour reads GetTileSafely, whose
-        // out-of-world fresh Tile has liquid 0: the check PASSES there
-        // (the draft's `is_some_and` wrongly failed it). No 590 kind yet,
-        // so the gate is pinned through the same expression the arm uses.
+        // `NPC.cs:57590-57623` — type 590: `num53 = (int)(position.Y + 6)
+        // / 16`; facing left the column is `(int)(Center.X - 22) / 16`
+        // with neighbour `col + 1`, facing right `(int)(Center.X + 14) /
+        // 16` with neighbour `col - 1`. Both tiles are read with
+        // `Framing.GetTileSafely` (`:57597-57599`): out of world it is a
+        // FRESH `Tile` (liquid 0), so the neighbour check PASSES; the main
+        // column must be in-world. The 18x40 TorchZombie at (160, 160)
+        // defaults to sprite_dir -1: num53 = (166) / 16 = 10, col =
+        // (169 - 22) / 16 = 9 → light (9, 10, 1 / 0.95 / 0.8).
         let w = air();
-        let liquid_free = |x: i32, y: i32| w.tile(x, y).map_or(true, |t| t.liquid == 0);
-        assert!(liquid_free(-1, 5), "fresh tile out of world is dry");
-        assert!(liquid_free(64, 5), "the far edge too");
-        // In-world liquid blocks it.
-        let mut w2 = air();
-        let i = w2.index(10, 5);
-        w2.tiles[i].liquid = 100;
-        let lf2 = |x: i32, y: i32| w2.tile(x, y).map_or(true, |t| t.liquid == 0);
-        assert!(!lf2(10, 5));
+        let mut n = Npc::new(NpcKind::TorchZombie, 160.0, 160.0, 1, 0.0);
+        assert_eq!(cs_type(&n), 590);
+        assert_eq!(
+            torch_zombie_light(&n, &w),
+            Some((9, 10, [1.0, 0.95, 0.8]))
+        );
+        // Facing right: (169 + 14) / 16 = 183 / 16 = 11.
+        n.sprite_dir = 1;
+        assert_eq!(
+            torch_zombie_light(&n, &w),
+            Some((11, 10, [1.0, 0.95, 0.8]))
+        );
+        // netOffset is added before the column math (`:57592`): at
+        // (176, 160) Center.X = 185 → left (185 - 22) / 16 = 10, right
+        // (185 + 14) / 16 = 12.
+        n.sprite_dir = -1;
+        n.net_offset = glam::Vec2::new(16.0, 0.0);
+        assert_eq!(
+            torch_zombie_light(&n, &w),
+            Some((10, 10, [1.0, 0.95, 0.8]))
+        );
+        n.sprite_dir = 1;
+        assert_eq!(
+            torch_zombie_light(&n, &w),
+            Some((12, 10, [1.0, 0.95, 0.8]))
+        );
+        // In-world liquid blocks it on EITHER the neighbour or its own
+        // column (offset left-facing: col 10, neighbour 11, row 10).
+        n.sprite_dir = -1;
+        let mut wl = air();
+        let i = wl.index(11, 10);
+        wl.tiles[i].liquid = 100;
+        assert!(
+            torch_zombie_light(&n, &wl).is_none(),
+            "liquid in the neighbour blocks"
+        );
+        let mut wl2 = air();
+        let i = wl2.index(10, 10);
+        wl2.tiles[i].liquid = 100;
+        assert!(
+            torch_zombie_light(&n, &wl2).is_none(),
+            "liquid in the torch column blocks"
+        );
+        // Out-of-world neighbour passes (fresh tile is dry): facing left
+        // at the last column 63 (cx = 1030 → x = 1021) the neighbour is
+        // 64.
+        let mut edge = Npc::new(NpcKind::TorchZombie, 1021.0, 160.0, 1, 0.0);
+        assert_eq!(
+            torch_zombie_light(&edge, &w),
+            Some((63, 10, [1.0, 0.95, 0.8]))
+        );
+        // Facing right at column 0 (cx = 0 → x = -9) the neighbour is -1.
+        edge.x = -9.0;
+        edge.sprite_dir = 1;
+        assert_eq!(
+            torch_zombie_light(&edge, &w),
+            Some((0, 10, [1.0, 0.95, 0.8]))
+        );
+        // Out-of-world MAIN column → None even though its neighbour is
+        // dry.
+        edge.sprite_dir = 1;
+        edge.x = 2000.0;
+        assert!(torch_zombie_light(&edge, &w).is_none());
+        // A non-590 kind never lights.
+        let z = Npc::new(NpcKind::Zombie, 160.0, 160.0, 1, 0.0);
+        assert!(torch_zombie_light(&z, &w).is_none());
+    }
+
+    #[test]
+    fn armed_torch_zombie_lights_dry_at_its_offset() {
+        // `NPC.cs:57624-57647` — type 591: while `!wet`, the Vector2 arm
+        // lights (Center.X - 36, position.Y + 24) facing left / (Center.X
+        // + 28, position.Y + 24) facing right, quotient-truncated per axis
+        // (`Lighting.cs:140-143`), (1, 0.95, 0.8), with netOffset added
+        // (`:57626`/`:57646`). Center.X = 169, position.Y + 24 = 184:
+        // left (133 / 16, 184 / 16) = (8, 11).
+        let mut n = Npc::new(NpcKind::ArmedTorchZombie, 160.0, 160.0, 1, 0.0);
+        assert_eq!(cs_type(&n), 591);
+        assert_eq!(
+            armed_torch_zombie_light(&n),
+            Some((8, 11, [1.0, 0.95, 0.8]))
+        );
+        // Right: (169 + 28) / 16 = 197 / 16 = 12.
+        n.sprite_dir = 1;
+        assert_eq!(
+            armed_torch_zombie_light(&n),
+            Some((12, 11, [1.0, 0.95, 0.8]))
+        );
+        // netOffset (16, 0): Center.X = 185 → left 149 / 16 = 9, right
+        // 213 / 16 = 13.
+        n.sprite_dir = -1;
+        n.net_offset = glam::Vec2::new(16.0, 0.0);
+        assert_eq!(
+            armed_torch_zombie_light(&n),
+            Some((9, 11, [1.0, 0.95, 0.8]))
+        );
+        n.sprite_dir = 1;
+        assert_eq!(
+            armed_torch_zombie_light(&n),
+            Some((13, 11, [1.0, 0.95, 0.8]))
+        );
+        // `wet` turns the torch off (`:57627`).
+        n.wet = true;
+        assert!(armed_torch_zombie_light(&n).is_none());
     }
 
     #[test]
@@ -1031,11 +1157,36 @@ mod tests {
     }
 
     #[test]
-    fn fighter_tail_other_types_stay_dark() {
-        // The 277-280 / 525-527 arms have no port kinds yet; a plain
-        // zombie never matches the tail.
-        let n = Npc::new(NpcKind::Zombie, 160.0, 176.0, 1, 0.0);
-        assert!(fighter_tail_light(&n).is_none());
+    fn fighter_tail_desert_ghouls_light_top_plus_15() {
+        // `NPC.cs:59091-59105` — types 525/526/527 light `Top + (0, 15)`
+        // with `Vector3(rgb) * scale`: (0.7, 1, 0.2)*0.5,
+        // (1, 1, 0.5)*0.4, (0.6, 0.3, 1)*0.4, quotient-truncated per axis
+        // (`Lighting.cs:140-143`). The ghouls' 24x44 box at (160, 176):
+        // Top = (172, 176); + (0, 15) = (172, 191) → tile (10, 11).
+        // RAW position (the tail is unwrapped).
+        for (kind, cs, want) in [
+            (NpcKind::DesertGhoulCorruption, 525, [0.35, 0.5, 0.1]),
+            (NpcKind::DesertGhoulCrimson, 526, [0.4, 0.4, 0.2]),
+        ] {
+            let n = Npc::new(kind, 160.0, 176.0, 1, 0.0);
+            assert_eq!(cs_type(&n), cs);
+            assert_eq!(fighter_tail_light(&n), Some((10, 11, want)));
+        }
+        // 527: `0.6f32 * 0.4f32 = 0.24000001` and `0.3f32 * 0.4f32 =
+        // 0.120000005` under f32 rounding (the C# `new Vector3(0.6f,
+        // 0.3f, 1f) * 0.4f` rides the same float product), not the
+        // decimal literals 0.24 / 0.12.
+        let n = Npc::new(NpcKind::DesertGhoulHallow, 160.0, 176.0, 1, 0.0);
+        assert_eq!(cs_type(&n), 527);
+        let l = fighter_tail_light(&n).expect("ghoul tail lights");
+        assert_eq!((l.0, l.1), (10, 11));
+        assert_eq!(l.2, [0.6 * 0.4, 0.3 * 0.4, 1.0 * 0.4]);
+        assert!((l.2[0] - 0.24).abs() < 1e-6);
+        assert!((l.2[1] - 0.12).abs() < 1e-6);
+        assert!((l.2[2] - 0.4).abs() < 1e-6);
+        // A plain zombie never matches the tail.
+        let z = Npc::new(NpcKind::Zombie, 160.0, 176.0, 1, 0.0);
+        assert!(fighter_tail_light(&z).is_none());
     }
 
     #[test]
@@ -1069,14 +1220,42 @@ mod tests {
     }
 
     #[test]
-    fn the_disco_gold_shimmer_slime_arms_wait_on_their_kinds() {
-        // 244/667 have no port kinds yet — their arms are ported whole
-        // behind their type gates; 676 is fed by the dedicated
-        // `npc_lights::shimmer_slime_light` (the draw feed) to avoid the
-        // double-feed; a blue slime never matches any of them.
-        let n = Npc::new(NpcKind::Slime, 160.0, 160.0, 1, 0.0);
-        let p = LightParams::default();
-        assert!(slime_lights(&n, &p).is_empty());
+    fn rainbow_and_golden_slime_arms_light_their_colours() {
+        // `NPC.cs:61751-61760` — RainbowSlime 244 lights
+        // Main.DiscoR/G/B / 255 at the quotient-truncated centre. The
+        // 60x42 box at (160, 160): ((160 + 30) / 16, (160 + 21) / 16) =
+        // (190 / 16, 181 / 16) = (11, 11).
+        let mut p = LightParams::default();
+        p.disco = [200, 100, 50];
+        let n = Npc::new(NpcKind::RainbowSlime, 160.0, 160.0, 1, 0.0);
+        assert_eq!(cs_type(&n), 244);
+        assert_eq!(
+            slime_lights(&n, &p),
+            vec![(11, 11, [200.0 / 255.0, 100.0 / 255.0, 50.0 / 255.0])]
+        );
+        // `NPC.cs:61811-61814` — GoldenSlime 667 lights the fixed
+        // `new Color(204, 181, 72, 255)` / 255 * 1.1 at the
+        // quotient-truncated centre. The 24x18 box at (160, 160):
+        // (172 / 16, 169 / 16) = (10, 10).
+        let g = Npc::new(NpcKind::GoldenSlime, 160.0, 160.0, 1, 0.0);
+        assert_eq!(cs_type(&g), 667);
+        assert_eq!(
+            slime_lights(&g, &LightParams::default()),
+            vec![(
+                10,
+                10,
+                [
+                    204.0 / 255.0 * 1.1,
+                    181.0 / 255.0 * 1.1,
+                    72.0 / 255.0 * 1.1,
+                ]
+            )]
+        );
+        // A blue slime never matches any of these arms (676 is fed by the
+        // dedicated `npc_lights::shimmer_slime_light` draw feed to avoid
+        // the double-feed).
+        let blue = Npc::new(NpcKind::Slime, 160.0, 160.0, 1, 0.0);
+        assert!(slime_lights(&blue, &p).is_empty());
         // The shimmer torch-id overload truncates BEFORE dividing
         // (`Lighting.cs:151-155`) — pinned through the shared anchor.
         let pos = glam::Vec2::new(175.9, 175.9);
@@ -1132,13 +1311,35 @@ mod tests {
 
     #[test]
     fn the_feed_runs_cast_then_buff_then_ai_then_trail() {
-        // `UpdateNPC`'s call order (:90320/:90378/:90423/:90512). An
-        // IlluminantSlime on fire: the buff light precedes the trail's
-        // nine duplicates; no AI arm matches 138.
-        let mut n = Npc::new(NpcKind::IlluminantSlime, 160.0, 160.0, 1, 0.0);
-        n.buffs.add_buff(24, 600);
+        // `UpdateNPC`'s call order: CastLights (`NPC.cs:91585`) →
+        // BuffApplyVFX (`:91612`) → AI (`:91657`) → UpdateTrails
+        // (`:91751`).
         let w = air();
         let p = LightParams::default();
+        // Cast before buff: UndeadMiner 44's helmet lamp (`:93691`,
+        // (10,10)) precedes OnFire! 24's buff light (`:92540`, (10,11)).
+        let mut miner = Npc::new(NpcKind::UndeadMiner, 160.0, 160.0, 1, 0.0);
+        miner.buffs.add_buff(24, 600);
+        assert!(miner.buffs.has_buff(24), "UndeadMiner is immune only to 20");
+        let ls = npc_lights_b(&miner, &w, &p);
+        assert_eq!(ls.len(), 2);
+        assert_eq!(ls[0], (10, 10, [0.9, 0.75, 0.5]), "cast light first");
+        assert_eq!(ls[1], (10, 11, [1.0, 0.3, 0.1]), "buff second");
+        // Buff before AI: LavaSlime 59's Betsy's Curse 203 light
+        // (`:92555`, (10,11), purple) precedes its slime arm (10,10,
+        // (1, 0.3, 0.1)). OnFire! 24 cannot be used: LavaSlime is in the
+        // SpecificallyImmuneTo {20, 24, 323} row (`NPCID.cs:751-757`).
+        let mut lava = Npc::new(NpcKind::LavaSlime, 160.0, 160.0, 1, 0.0);
+        lava.buffs.add_buff(203, 600);
+        assert!(lava.buffs.has_buff(203));
+        let ls = npc_lights_b(&lava, &w, &p);
+        assert_eq!(ls.len(), 2);
+        assert_eq!(ls[0], (10, 11, [0.6, 0.1, 0.9]), "buff before AI light");
+        assert_eq!(ls[1], (10, 10, [1.0, 0.3, 0.1]), "slime AI light after");
+        // Buff before trail: an IlluminantSlime on fire emits the buff
+        // light then the trail's nine duplicates; no AI arm matches 138.
+        let mut n = Npc::new(NpcKind::IlluminantSlime, 160.0, 160.0, 1, 0.0);
+        n.buffs.add_buff(24, 600);
         let ls = npc_lights_b(&n, &w, &p);
         assert_eq!(ls.len(), 10);
         assert_eq!(ls[0], (10, 11, [1.0, 0.3, 0.1]), "buff first");
