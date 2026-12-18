@@ -291,6 +291,12 @@ pub struct SpawnFlags {
     /// with `Main.cloudAlpha` it spreads the cap and thins the rate while it
     /// rains. I8-16: both modifiers were missing.
     pub zone_snow: bool,
+    /// `Player.ZoneGlowshroom` (`NPC.cs:5117`/`:5216`, the deep-cavern
+    /// SporeSkeleton / SporeBat arms). No live feed yet: the scene metrics'
+    /// `enough_tiles_for_glowing_mushroom()` (`tr-core/src/scene.rs:813`) is
+    /// wired in `world_sim/npcs.rs` cross-file; default false, tests flip
+    /// the flag directly.
+    pub zone_glowshroom: bool,
     /// `Main.cloudAlpha` (0..1) — the rain's cloud cover, the snow arm's
     /// other input (`NPC.cs:584-585`). The port's `Rain` state carries it.
     pub cloud_alpha: f32,
@@ -348,6 +354,7 @@ impl Default for SpawnFlags {
             halloween: false,
             xmas: false,
             zone_snow: false,
+            zone_glowshroom: false,
             cloud_alpha: 0.0,
             near_fairy: false,
             infected_seed: false,
@@ -725,8 +732,11 @@ pub struct SpawnContext<'a> {
     /// `RollLuck`/`RollOnlyBadLuck` consumers inside the spawn chain read
     /// it (W4-f32). No player (headless shots) reads the neutral 0.
     pub luck: f32,
-    /// The scene centre below `Main.UnderworldLayer` (`M6-MUSIC-1`'s
-    /// depth band) — the bat-layer selection reads it.
+    /// Legacy bat-layer input: the pre-fix port flipped the deep-cavern bat
+    /// kind by this flag; the C# has no such gate — the underworld branch
+    /// (`NPC.cs:4878-4926`) spawns Hellbat (60) at `spawnTileY > maxTilesY -
+    /// 190`, and the deep-cavern chain ends at CaveBat (49, `:5246-5249`).
+    /// Retained so the cross-file `SpawnContext` literals stay untouched.
     pub underworld_for_bats: bool,
     pub flags: SpawnFlags,
     /// The bound-Tinkerer roll gate: `downedGoblins && !savedGoblin &&
@@ -2449,14 +2459,57 @@ fn wind_flag(world: &World) -> bool {
     wind < -0.45 || wind > 0.45
 }
 
-/// `Spawner.SpawnAnNPC`'s selection ladders (`NPC.cs:4348-4870`) for the
+/// `NPC.TooWindyForButterflies` (`NPC.cs:6916`):
+/// `Math.Abs(Main.windSpeedTarget) >= 0.4f` — the f32 threshold the night
+/// firefly arm reads (`:4520`).
+fn too_windy_for_butterflies(world: &World) -> bool {
+    world.wind_speed_target.abs() >= 0.4
+}
+
+/// `setFireFlyChance`'s per-dusk `fireFlyChance` / `fireFlyMultiple`
+/// (`NPC.cs:94635-94658`) have no `World` slot yet (`clock.rs` discards the
+/// picks). The night firefly arm (`:4520-4545`) and `SpawnLavaBaitCritters`
+/// (`:5857-5884`) use the C#'s own 999999 "no firefly night" constants as the
+/// constants-off stand-in: the `Next(999999)` draws consume exactly where
+/// the C# draws, and the hit/multi-spawn outcomes stay effectively dormant
+/// until the slots land.
+const FIREFLY_CHANCE: i32 = 999999;
+const FIREFLY_MULTIPLE: i32 = 999999;
+
+/// `NPC.DownedAnyPreHardmodeBoss` (`NPC.cs:6814-6824`):
+/// `(!downedSlimeKing && !downedBoss1 && !downedBoss2 && !downedBoss3 &&
+/// !downedQueenBee && !downedDeerclops) ? Main.hardMode : true`.
+fn downed_any_pre_hardmode_boss(ctx: &SpawnContext) -> bool {
+    let w = ctx.world;
+    if !w.downed_slime_king
+        && !w.downed_eoc
+        && !w.downed_eow
+        && !w.downed_skeletron
+        && !w.downed_queen_bee
+        && !w.downed_deerclops
+    {
+        ctx.flags.hard_mode
+    } else {
+        true
+    }
+}
+
+/// `Spawner.GetZombieSettings`' `spawnArmedZombies` carry-out
+/// (`NPC.cs:5605`/`:5622-5625`): true unless a Skyblock low-tiles world has
+/// no pre-hardmode boss downed.
+fn spawn_armed_zombies(ctx: &SpawnContext) -> bool {
+    !(ctx.world.skyblock_low_tiles && !downed_any_pre_hardmode_boss(ctx))
+}
+
+/// `Spawner.SpawnAnNPC`'s selection ladders (`NPC.cs:4348-5249`) for the
 /// port's enemy set. The roll ORDER is vanilla — every conditional roll the
 /// source makes consumes the stream exactly where it does, including the
-/// unmodelled outcomes (they map to the port's closest kind: the night
-/// surface defaults to the zombie arm, the underground to the slime arm);
-/// the flag-gated specials whose flags do not exist yet (graveyard, rain,
-/// wind, remix, skyblock, expert armed zombies) sit behind constants-off
-/// checks and consume nothing, exactly as the C#'s short-circuit skips them.
+/// unmodelled outcomes (multi-spawn arms keep their exact draws and the
+/// returns places the first kind); only the firefly per-dusk chance values
+/// stand behind unported `World` slots. The
+/// graveyard / rain / skyblock / halloween / xmas / expert-armed gates read
+/// the live flags (`SpawnFlags`, `World.raining`, `world.game_mode` /
+/// `npc_expert_mode`).
 /// M5-SEED-2 replaces the halloween/xmas placeholders with the real
 /// `endlessHalloween`/`endlessChristmas` gates (`Main.forceHalloweenForever`
 /// /`forceXMasForever` ← `WorldGen.cs:572-578`) in the night zombie ladder
@@ -2467,9 +2520,8 @@ fn wind_flag(world: &World) -> bool {
 /// - the shallow `underGround` band (`spawnTileY <= rockLayer`, `NPC.cs:1144`;
 ///   remix `> rockLayer && <= maxTilesY - 190`, `:1145-1148`) is gated as a
 ///   whole and terminates at its `GetBasicSlimeToSpawn` (`:4872-4876`); the
-///   deep-cavern leading arms (`:4928-5057`, including the `:5012` `Next(2)`
-///   gate before Tim) run ahead of the still-folded tail (miner/skeleton/
-///   grid/bat, F466/c2335's scope);
+///   deep-cavern ladder (`:4928-5249`, the `:5012` `Next(2)` gate included)
+///   and the underworld chain (`:4878-4926`) are ported verbatim;
 /// - the eye family's `case 0..4` double-spawn (`SpawnNPC(-3X)` AND
 ///   `SpawnNPC(19X)`, NPC.cs:4584-4605) draws its `Next(3)` but returns one
 ///   NPC — the multi-spawn returns land with the pool work;
@@ -2479,8 +2531,10 @@ fn wind_flag(world: &World) -> bool {
 ///   `:4618`/`:4623` — at luck 0 every roll degenerates to the same plain
 ///   `Next(n)` (byte-identical stream); the goldCritterChance arms stay
 ///   constants-off with their unported kinds;
-/// - `GetZombieSettings`' skyblock style-forcing and armed-zombie cut are
-///   constants-off (M5-SEED-1);
+/// - `GetZombieSettings`' skyblock style-forcing (`:5609-5612`) and the
+///   armed cut (`:5622-5625`, [`spawn_armed_zombies`]) are live; the
+///   `torchZombieChance` `numberOfActivePlayers / 2` subtraction keeps the
+///   pre-existing single-player fold (`5 - 0/2`, `active_players` unread);
 /// - the skyMob dispatch (`NPC.cs:1354-1412`): the Drone arm consumes the
 ///   dispatch position (the port's invasion path short-circuits the
 ///   ladder), the probe arm is verbatim (`:1399-1402`), the Wyvern arm
@@ -2512,8 +2566,18 @@ fn spawn_npc_at_raw(
     let spawn_spider = set_spawn_spider_flag(ctx, x, y / 16, rng);
     // `GetZombieSettings` (`NPC.cs:5583-5612`) is `SpawnAnNPC`'s FIRST
     // statement (`NPC.cs:1284`) — the style roll happens for every spawn,
-    // day or night, surface or underground.
-    let zombie_style = rng.next_max(7);
+    // day or night, surface or underground. `:5609-5612`: a Skyblock
+    // low-tiles world with no pre-hardmode boss downed re-rolls the style
+    // (4/5) on the `Next(3)` gate.
+    let mut zombie_style = rng.next_max(7);
+    if ctx.world.skyblock_low_tiles
+        && !downed_any_pre_hardmode_boss(ctx)
+        && zombie_style != 4
+        && zombie_style != 5
+        && rng.next_max(3) == 0
+    {
+        zombie_style = if rng.next_max(3) == 0 { 4 } else { 5 };
+    }
     // `playerHasStartingHealth` (`NPC.cs:415`): `statLifeMax <= 100` drops
     // torchZombieChance 12 → `5 - players/2` (single player: 5).
     let torch_zombie_chance = if ctx.player_life_max <= 100 {
@@ -2655,13 +2719,11 @@ fn spawn_npc_at_raw(
             kind,
             x as f32 * TILE_PX + 8.0 - nw * 0.5,
             placement_y as f32 - nh,
-            // The machinery's facing rule (`TargetClosest`,
-            // `npc.rs:6998`): toward the player.
-            if ctx.player_center.0 >= x as f32 * TILE_PX + 8.0 {
-                1
-            } else {
-                -1
-            },
+            // `NewNPC` leaves `direction` 0 (`NPC.cs:8390-8394`: the ctor
+            // sets `direction = 0`; `SpawnNPC` → `NewNPC` `:81729-81771`
+            // never calls `TargetClosest` and `SetDefaults` writes no
+            // `direction`) — the invader spawns with facing 0.
+            0,
             0.0,
         );
         n.hp = n.max_hp;
@@ -3235,8 +3297,9 @@ fn spawn_npc_at_raw(
             // and spawns at the found tile — `SpawnNPC(spawnTileX * 16 + 8,
             // spawnTileY * 16, type)` (`NPC.cs:3224-3548`'s moon arms) →
             // `NewNPC`'s `Bottom = (X, Y)` (`:80772`): the feet on the found
-            // tile's top edge, X centred 8 px into the tile, the facing
-            // toward the player (`TargetClosest`) — the placement the
+            // tile's top edge, X centred 8 px into the tile, facing 0 — the
+            // `NewNPC` `direction` ctor default (`NPC.cs:8390-8394`; the
+            // spawner never runs `TargetClosest`) — the placement the
             // invaders arm rides.
             // Every other pick (the pumpkin wave-20 unported bosses) still
             // consumes its draw and spawns nothing - the Wyvern arm's
@@ -3249,11 +3312,10 @@ fn spawn_npc_at_raw(
                     kind,
                     x as f32 * TILE_PX + 8.0 - nw * 0.5,
                     y as f32 - nh,
-                    if ctx.player_center.0 >= x as f32 * TILE_PX + 8.0 {
-                        1
-                    } else {
-                        -1
-                    },
+                    // `NewNPC` leaves `direction = 0` (`NPC.cs:8390-8394`,
+                    // `:81729-81771`); `TargetClosest` runs on the first AI
+                    // tick, not at spawn.
+                    0,
                     0.0,
                 );
                 n.hp = n.max_hp;
@@ -3414,8 +3476,8 @@ fn spawn_npc_at_raw(
                 return spawn_martian_probe(x, y);
             }
         }
-        if ctx.day_time {
-            // `NPC.cs:4199-4502` — the `!ZoneGraveyard && Main.dayTime`
+        if ctx.day_time && !ctx.flags.zone_graveyard {
+            // `NPC.cs:4209-4515` — the `!ZoneGraveyard && Main.dayTime`
             // critter block: its arms (stinkbug/butterfly/wind critters,
             // `:4202-4497`) are unmodelled, but the two OUTER gate rolls
             // ride the vanilla stream BEFORE the slime fallthrough
@@ -3453,90 +3515,132 @@ fn spawn_npc_at_raw(
             }
             return spawn_basic_slime_tile(ctx, rng, x, y / 16, true, tile_kind);
         }
-        // ---- the night ladder (`NPC.cs:4520-4810`) ----
-        // `Next(6) == 0 || (moonPhase == 4 && Next(2) == 0)` (`:4549`): the
+        // ---- the night ladder (`NPC.cs:4516-4823`) ----
+        // `:4516-4519`: the graveyard `defaultTarget = target` retarget
+        // draws nothing and is a targeting-only write.
+        //
+        // `:4520-4545`: the night firefly arm — `!ZoneGraveyard &&
+        // !tooWindyForButterflies && tileType ∈ {2, 477, 109, 492} &&
+        // !raining && Next(fireFlyChance) == 0 && spawnTileY <= worldSurface`.
+        // A hit spawns the Firefly (355) or, on tile 109, the LightningBug
+        // (358) plus four `Next(fireFlyMultiple)` extras. The per-dusk
+        // chances have no `World` slot (see `FIREFLY_CHANCE`): the C#
+        // 999999 "no firefly night" values stand in, so the draw lands at
+        // the vanilla stream position and the four extras consume-and-drop
+        // (the striders multi-spawn deviation). Note the worldSurface test
+        // comes AFTER the draw (the `&&` order).
+        if !ctx.flags.zone_graveyard
+            && !too_windy_for_butterflies(ctx.world)
+            && matches!(tile_kind, 2 | 477 | 109 | 492)
+            && !ctx.world.raining
+            && rng.next_max(FIREFLY_CHANCE) == 0
+            && (y / 16) as f64 <= ctx.world.world_surface
+        {
+            let kind = if tile_kind == 109 {
+                NpcKind::LightningBug
+            } else {
+                NpcKind::Firefly
+            };
+            for _ in 0..4 {
+                let _ = rng.next_max(FIREFLY_MULTIPLE);
+            }
+            return Npc::spawn_caster(ctx.world, x, y / 16, kind);
+        }
+        // `:4546-4550`: `(halloween || ZoneGraveyard) && Next(12) == 0` →
+        // the Raven (301).
+        if (ctx.flags.halloween || ctx.flags.zone_graveyard) && rng.next_max(12) == 0 {
+            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::Raven);
+        }
+        // `:4551-4555`: `ZoneGraveyard && Next(30) == 0` → the Ghost (316).
+        if ctx.flags.zone_graveyard && rng.next_max(30) == 0 {
+            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::Ghost);
+        }
+        // `:4556-4560`: `(halloween || ZoneGraveyard) && hardMode &&
+        // Next(10) == 0` → Hoppin' Jack (304).
+        if (ctx.flags.halloween || ctx.flags.zone_graveyard)
+            && ctx.flags.hard_mode
+            && rng.next_max(10) == 0
+        {
+            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::HoppinJack);
+        }
+        // `:4561`: `Next(6) == 0 || (moonPhase == 4 && Next(2) == 0)` — the
         // short-circuit leaves the second roll unconsumed on a first hit.
         let eyes = rng.next_max(6) == 0 || (ctx.world.moon_phase == 4 && rng.next_max(2) == 0);
         if eyes {
-            // `:4551-4558`: hardmode takes the Wandering Eye 1/3 of the time.
+            // `:4563-4567`: hardmode takes the Wandering Eye 133 1/3 of the
+            // time — a FRESH kind spawn (C# `SpawnNPC(..., 133)` →
+            // `SetDefaults(133)`: 30×32, lifeMax 300, not the DemonEye's
+            // 60): `spawn_eye_variant`, never a kind mutation.
             if ctx.flags.hard_mode && rng.next_max(3) == 0 {
-                return Npc::spawn_eye(ctx.world, x).map(|mut n| {
-                    n.kind = NpcKind::WanderingEye;
-                    n
-                });
+                return Npc::spawn_eye_variant(ctx.world, x, NpcKind::WanderingEye);
             }
-            // `:4556-4560`: the Halloween arm — `Main.halloween &&
-            // Next(2) == 0` → `Next(317, 319)` = DemonEyeOwl/
-            // DemonEyeSpaceship. The pre-fix port went straight to the
-            // plain eye roll, losing this draw and the two kinds.
+            // `:4568-4572`: the Halloween arm — `Main.halloween &&
+            // Next(2) == 0` → `Next(317, 319)` = DemonEyeOwl (317) /
+            // DemonEyeSpaceship (318), fresh kind spawns.
             if ctx.flags.halloween && rng.next_max(2) == 0 {
                 let kind = if rng.next_max(2) == 0 {
                     NpcKind::DemonEyeOwl
                 } else {
                     NpcKind::DemonEyeSpaceship
                 };
-                return Npc::spawn_eye(ctx.world, x).map(|mut n| {
-                    n.kind = kind;
-                    n.max_hp = kind.max_hp();
-                    n.hp = n.max_hp;
-                    n
-                });
+                return Npc::spawn_eye_variant(ctx.world, x, kind);
             }
             if rng.next_max(2) == 0 {
-                // `:4564-4576`: -43 on the 1/4 roll, else type 2 — both the
+                // `:4573-4584`: -43 on the 1/4 roll, else type 2 — both the
                 // port's demon eye.
                 let _ = rng.next_max(4);
                 return Npc::spawn_eye(ctx.world, x);
             }
-            // `:4577-4606`: the five 19X pairs with their 1/3 size-variant
+            // `:4585-4623`: the five 19X pairs with their 1/3 size-variant
             // roll; the C# spawns BOTH — the port draws the roll and spawns
-            // the base (the deviation above).
+            // the base (the multi-spawn deviation).
             let _ = rng.next_max(5);
             let _ = rng.next_max(3);
             return Npc::spawn_eye(ctx.world, x);
         }
-        // `:4608-4612`: `hardMode && Next(50) == 0 && bloodMoon &&
-        // !AnyNPCs(109)`. The `Next(50)` fires whenever `hardMode`; the
-        // pre-fix port gated the DRAW on the blood moon (one draw lost on
-        // every hardmode non-blood-moon night).
+        // `:4625-4629`: `hardMode && Next(50) == 0 && bloodMoon &&
+        // !AnyNPCs(109)` → the Clown (109). The `Next(50)` fires whenever
+        // `hardMode`; the pre-fix port gated the DRAW on the blood moon (one
+        // draw lost on every hardmode non-blood-moon night). The kind was
+        // also the plain Zombie (a11-010).
         if ctx.flags.hard_mode
             && rng.next_max(50) == 0
             && ctx.flags.blood_moon
             && !ctx.moon_npc_counts.contains(&109)
         {
-            return Npc::spawn_zombie(ctx.world, x);
+            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::Clown);
         }
-        // `:4614-4621`: the two bad-luck 300 rolls (53, 536) —
-        // `RollOnlyBadLuck(300) == 0 && (bloodMoon || ZoneGraveyard)`.
-        // The draw is unconditional (the pre-fix port tested the blood
-        // moon first) and the graveyard term was missing, so the graveyard
-        // variants could never spawn. `RollOnlyBadLuck` at luck >= 0 is
-        // the plain `Next(300)`; negative luck draws `NextFloat` +
-        // `Next(Next(150, 300))`.
+        // `:4630-4634`: `RollOnlyBadLuck(300) == 0 && (bloodMoon ||
+        // ZoneGraveyard)` → The Groom (53) — the draw is unconditional.
         if tr_core::loot::roll_only_bad_luck(rng, ctx.luck, 300) == 0
             && (ctx.flags.blood_moon || ctx.flags.zone_graveyard)
         {
-            return Npc::spawn_zombie(ctx.world, x);
+            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::TheGroom);
         }
+        // `:4635-4639`: the same roll → The Bride (536).
         if tr_core::loot::roll_only_bad_luck(rng, ctx.luck, 300) == 0
             && (ctx.flags.blood_moon || ctx.flags.zone_graveyard)
         {
-            return Npc::spawn_zombie(ctx.world, x);
+            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::TheBride);
         }
-        // `:4623-4627`: a new-moon hardmode 2/3 (104).
-        if ctx.world.moon_phase == 0 && ctx.flags.hard_mode && rng.next_max(3) != 0 {
-            return Npc::spawn_zombie(ctx.world, x);
+        // `:4640-4644`: `!dayTime && moonPhase == 0 && hardMode &&
+        // Next(3) != 0` → the Werewolf (104).
+        if !ctx.day_time
+            && ctx.world.moon_phase == 0
+            && ctx.flags.hard_mode
+            && rng.next_max(3) != 0
+        {
+            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::Werewolf);
         }
-        // `:4628-4631`: hardmode 1/3 (140).
-        if ctx.flags.hard_mode && rng.next_max(3) == 0 {
-            return Npc::spawn_zombie(ctx.world, x);
+        // `:4645-4649`: `!dayTime && hardMode && Next(3) == 0` → Possessed
+        // Armor (140).
+        if !ctx.day_time && ctx.flags.hard_mode && rng.next_max(3) == 0 {
+            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::PossessedArmor);
         }
-        // `:4632-4645`: blood moon 2/5 → 489/490 (the `Next(2)` picks).
-        // S1-D-3z: the pick now spawns the matching kind — 0 → the Blood
-        // Zombie (489, the aiStyle-3 walker), 1 → the Drippler (490, the
-        // aiStyle-22 flyer). The draw ORDER is unchanged (the 2/5 gate
-        // then the `Next(2)` pick), so the stream fingerprint is
-        // byte-identical; only the spawned kind differs.
+        // `:4650-4661`: blood moon 2/5 → 489/490 (the `Next(2)` picks).
+        // S1-D-3z: the pick spawns the matching kind — 0 → the Blood Zombie
+        // (489, the aiStyle-3 walker), 1 → the Drippler (490, the
+        // aiStyle-22 flyer).
         if ctx.flags.blood_moon && rng.next_max(5) < 2 {
             if rng.next_max(2) == 0 {
                 return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::BloodZombie);
@@ -3548,30 +3652,97 @@ fn spawn_npc_at_raw(
             let top = ctx.world.surface_of(x);
             return Npc::spawn_hover(ctx.world, x, top - 2, NpcKind::Drippler);
         }
-        // `:4646-4665`: the snow/ice tile arm — `!ZoneGraveyard` (NOT
-        // `!bloodMoon`; the pre-fix gate skipped the draws during a blood
-        // moon and drew in a graveyard) then hardmode's 169/155 rolls and
-        // the Eskimo default (161; all the port's zombie kind).
-        // W4-d25 keep-one (f5f486c7c): the 155 roll's Wolf spawn DROPPED
-        // — d36 owns the canonical Wolf@772 (a11f61850); the zombie
-        // stand-in stands until that lane lands.
+        // `:4662-4681`: the ice/snow tile arm — the C# `else if` chain:
+        //   `!ZoneGraveyard && hardMode && Next(4) == 0` → IceElemental (169)
+        //   `else if (... Next(3) == 0)` → Wolf (155)
+        //   `else if (spawnArmedZombies && expertMode && Next(2) == 0)` →
+        //       ArmedZombieEskimo (431)
+        //   `else` → ZombieEskimo (161).
+        // The armed-expert `Next(2)` is NOT drawn when `spawnArmedZombies &&
+        // expertMode` is false (`NPC.cs:4672`) — the pre-fix port drew it
+        // unconditionally and spawned the plain Zombie in every arm.
         if is_ices_snow(tile_kind) || tile_kind == 162 {
-            if !ctx.flags.zone_graveyard && ctx.flags.hard_mode && rng.next_max(4) == 0 {
-                return Npc::spawn_zombie(ctx.world, x);
+            if !ctx.flags.zone_graveyard && ctx.flags.hard_mode {
+                if rng.next_max(4) == 0 {
+                    return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::IceElemental);
+                }
+                if rng.next_max(3) == 0 {
+                    return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::Wolf);
+                }
             }
-            if !ctx.flags.zone_graveyard && ctx.flags.hard_mode && rng.next_max(3) == 0 {
-                return Npc::spawn_zombie(ctx.world, x);
+            if spawn_armed_zombies(ctx)
+                && crate::npc::npc_expert_mode(ctx.world)
+                && rng.next_max(2) == 0
+            {
+                return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::ArmedZombieEskimo);
             }
-            let _ = rng.next_max(2); // the armed-expert split (unmodelled)
-            return Npc::spawn_zombie(ctx.world, x);
+            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::ZombieEskimo);
         }
-        // `:4666-4709`: the rain/graveyard specials — rain and the graveyard
-        // flag are constants-off, no rolls.
-        // `:4711-4721`: the torch zombie 1/chance (590) — the port's zombie.
+        // `:4682-4697`: the rain arm — `raining && Next(2) == 0`; on the hit
+        // `Next(3) != 0` → ZombieRaincoat (223), else `Next(2)` picks the
+        // -54 SmallRainZombie / -55 BigRainZombie size variants
+        // (`NPCID.FromNetId(-54/-55)` = 223), folded onto 223.
+        if ctx.world.raining && rng.next_max(2) == 0 {
+            if rng.next_max(3) != 0 {
+                return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::ZombieRaincoat);
+            }
+            let _ = rng.next_max(2); // -54 SmallRainZombie / -55 BigRainZombie
+            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::ZombieRaincoat);
+        }
+        // `:4698-4718`: the skyblock low-tiles arm — `!ZoneGraveyard &&
+        // !waterTile && WorldGen.Skyblock.lowTiles &&
+        // !DownedAnyPreHardmodeBoss && Next(3) == 0`. `Next(2) == 0` → the
+        // 590 TorchZombie (591 ArmedTorchZombie under the armed-expert
+        // `Next(2)`); else `GetBasicSlimeToSpawn(surface: true, tileType,
+        // spawnDist)`.
+        if !ctx.flags.zone_graveyard
+            && !water_tile_probe()
+            && ctx.world.skyblock_low_tiles
+            && !downed_any_pre_hardmode_boss(ctx)
+            && rng.next_max(3) == 0
+        {
+            if rng.next_max(2) == 0 {
+                let kind = if spawn_armed_zombies(ctx)
+                    && crate::npc::npc_expert_mode(ctx.world)
+                    && rng.next_max(2) == 0
+                {
+                    NpcKind::ArmedTorchZombie
+                } else {
+                    NpcKind::TorchZombie
+                };
+                return Npc::spawn_zombie_variant(ctx.world, x, kind);
+            }
+            return spawn_basic_slime_tile(ctx, rng, x, y / 16, true, tile_kind);
+        }
+        // `:4719-4723`: `ZoneGraveyard && RollOnlyBadLuckExtreme(30) == 0`
+        // → Moss Zombie (691). (At luck >= 0 the helper returns -1 without
+        // drawing, `Luck.cs:50-58`.)
+        if ctx.flags.zone_graveyard
+            && tr_core::loot::roll_only_bad_luck_extreme(rng, ctx.luck, 30) == 0
+        {
+            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::MossZombie);
+        }
+        // `:4724-4728`: `ZoneGraveyard && Next(maggotZombieChance) == 0` →
+        // Maggot Zombie (632); `GetZombieSettings` keeps the 20 default
+        // (`NPC.cs:5607`).
+        if ctx.flags.zone_graveyard && rng.next_max(20) == 0 {
+            return Npc::spawn_zombie_variant(ctx.world, x, NpcKind::MaggotZombie);
+        }
+        // `:4729-4740`: the torch zombie arm — `Next(torchZombieChance) == 0`
+        // → 590 TorchZombie (591 ArmedTorchZombie under the armed-expert
+        // `Next(2)`), not the plain Zombie the pre-fix port spawned.
         if rng.next_max(torch_zombie_chance) == 0 {
-            return Npc::spawn_zombie(ctx.world, x);
+            let kind = if spawn_armed_zombies(ctx)
+                && crate::npc::npc_expert_mode(ctx.world)
+                && rng.next_max(2) == 0
+            {
+                NpcKind::ArmedTorchZombie
+            } else {
+                NpcKind::TorchZombie
+            };
+            return Npc::spawn_zombie_variant(ctx.world, x, kind);
         }
-        // W4-f39: `:4728-4731`'s halloween arm — `Main.halloween &&
+        // W4-f39: `:4741-4745`'s halloween arm — `Main.halloween &&
         // Main.rand.Next(2) == 0` → `Next(319, 322)` = the ZombieDoctor/
         // Superman/Pixie (319-321, `NPCID.cs`). `Main.halloween` is the
         // RESOLVED season flag (`ctx.flags.halloween` = `World.halloween`,
@@ -3582,9 +3753,7 @@ fn spawn_npc_at_raw(
         // short-circuits it on a classic world out of season.
         // S1-D-3z: the three halloween zombie types now have `NpcKind`
         // variants — the `Next(319, 322)` pick (0/1/2 → 319/320/321) spawns
-        // the matching kind. The draw ORDER is unchanged (the gate's
-        // `Next(2)` then the type pick), so the stream fingerprint is
-        // byte-identical; only the spawned kind differs.
+        // the matching kind.
         if ctx.flags.halloween && rng.next_max(2) == 0 {
             let pick = rng.next_max(3); // `Next(319, 322)` — the type pick.
             let kind = match pick {
@@ -3594,12 +3763,11 @@ fn spawn_npc_at_raw(
             };
             return Npc::spawn_zombie_variant(ctx.world, x, kind);
         }
-        // `:4732-4735`'s xmas arm — `Main.xMas && Next(2) == 0` →
+        // `:4746-4750`'s xmas arm — `Main.xMas && Next(2) == 0` →
         // `Next(331, 333)` = ZombieXmas/ZombieSweater (331/332), the resolved
         // `ctx.flags.xmas` (= `World.xmas`, the `forceXMasForever` source
         // `Main.cs:13135` ← `WorldGen.cs:576-578` plus the Dec window).
-        // S1-D-3z: the pick (0/1 → 331/332) spawns the matching kind; the
-        // draw order is unchanged.
+        // S1-D-3z: the pick (0/1 → 331/332) spawns the matching kind.
         if ctx.flags.xmas && rng.next_max(2) == 0 {
             let pick = rng.next_max(2); // `Next(331, 333)` — the type pick.
             let kind = if pick == 0 {
@@ -3609,17 +3777,33 @@ fn spawn_npc_at_raw(
             };
             return Npc::spawn_zombie_variant(ctx.world, x, kind);
         }
-        // `:4736-4758`: the armed-expert zombie styles — still constants-off
-        // (the armed variants are unmodelled).
-        // `:4764-4810`: the zombie style table (7 biome styles) with the
-        // 1/3 big/small variant roll — `if (Next(3) == 0) type6 =
+        // `:4751-4777`: the armed-expert zombie styles — `spawnArmedZombies
+        // && zombieStyle != 1 && Main.expertMode && Next(3) == 0` → the
+        // style's armed kind (0: 430 ArmedZombie, 2: 432
+        // ArmedZombiePincussion, 3: 433 ArmedZombieSlimed, 4: 434
+        // ArmedZombieSwamp, 5: 435 ArmedZombieTwiggy, 6: 436
+        // ArmedZombieCenx); style 1 (BaldZombie) has no armed pair.
+        if spawn_armed_zombies(ctx)
+            && zombie_style != 1
+            && crate::npc::npc_expert_mode(ctx.world)
+            && rng.next_max(3) == 0
+        {
+            let kind = match zombie_style {
+                0 => NpcKind::ArmedZombie,
+                2 => NpcKind::ArmedZombiePincussion,
+                3 => NpcKind::ArmedZombieSlimed,
+                4 => NpcKind::ArmedZombieSwamp,
+                5 => NpcKind::ArmedZombieTwiggy,
+                _ => NpcKind::ArmedZombieCenx,
+            };
+            return Npc::spawn_zombie_variant(ctx.world, x, kind);
+        }
+        // `:4778-4823`: the zombie style table (7 biome styles) with the
+        // 1/3 big/small variant roll — `if (Next(3) == 0) type8 =
         // Next(2) != 0 ? small : big`; every outcome is the port's zombie.
-        // The pre-fix port consumed the `Next(3)` but never the conditional
-        // `Next(2)` (one draw short on 1/3 of night surface spawns).
         if rng.next_max(3) == 0 {
             let _ = rng.next_max(2);
         }
-        let _ = zombie_style;
         return Npc::spawn_zombie(ctx.world, x);
     }
     // ---- `NPC.cs:3711-3721` — the outer corrupt Devourer arm, ahead of
@@ -3683,16 +3867,101 @@ fn spawn_npc_at_raw(
         // to the arm and runs in both the classic and remix depth bands.
         return spawn_basic_slime_tile(ctx, rng, x, y / 16, false, tile_kind);
     }
-    // ---- the underworld / deep-cavern arms (`NPC.cs:4878-5057`) ----
+    // ---- the underworld / deep-cavern arms (`NPC.cs:4878-5249`) ----
     // `underworld_depth` is resolved with the bound-NPC rolls above
-    // (`NPC.cs:2094-2105`); the underworld arm (`:4878-4927`) precedes the
-    // cavern arm (`:4928-5250`) and the two are mutually exclusive.
+    // (`NPC.cs:2094-2105`); the underworld arm (`:4878-4926`) precedes the
+    // cavern chain (`:4928-5249`) and the two are mutually exclusive.
     if underworld_depth {
-        // The Fire Imp: the underworld arm (`:4896`'s `Next(14) == 0 → 24`);
-        // the preceding arms are F466/c2334's scope.
+        // ---- the underworld branch (`NPC.cs:4878-4926`) ---- the
+        // `else if (spawnTileY > Main.maxTilesY - 190)` arm: a terminal
+        // else-if chain. The pre-fix port kept only the Fire Imp roll and
+        // let a miss fall through into the cavern tail.
+        // `:4880-4883`: the remix central band → LavaSlime (59).
+        if remix_world
+            && (x as f64) > (ctx.world.width as f64) * 0.38 + 50.0
+            && (x as f64) < (ctx.world.width as f64) * 0.62
+        {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::LavaSlime);
+        }
+        // `:4884-4887`: `hardMode && !savedTaxCollector && Next(20) == 0 &&
+        // !AnyNPCs(534)` → Demon Tax Collector (534); the hardMode /
+        // savedTaxCollector gates short-circuit before the draw.
+        if ctx.flags.hard_mode
+            && !ctx.world.saved_tax_collector
+            && rng.next_max(20) == 0
+            && !ctx
+                .moon_npc_counts
+                .contains(&NpcKind::DemonTaxCollector.cs_id())
+        {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::DemonTaxCollector);
+        }
+        // `:4888-4891`: `Next(8) == 0` → `SpawnLavaBaitCritters`
+        // (`NPC.cs:5857-5884`): `Next(3) != 0` → the day HellButterfly (653),
+        // else the night Lavafly (654) after four `Next(fireFlyMultiple)`
+        // extras; `Next(3) == 0` → MagmaSnail (655).
+        if rng.next_max(8) == 0 {
+            let kind = if rng.next_max(3) != 0 {
+                if ctx.day_time {
+                    NpcKind::HellButterfly
+                } else {
+                    for _ in 0..4 {
+                        let _ = rng.next_max(FIREFLY_MULTIPLE);
+                    }
+                    NpcKind::Lavafly
+                }
+            } else {
+                NpcKind::MagmaSnail
+            };
+            return Npc::spawn_caster(ctx.world, x, y / 16, kind);
+        }
+        // `:4892-4895`: `Next(40) == 0 && !AnyNPCs(39)` → Bone Serpent head
+        // (39); the draw precedes the roster gate.
+        if rng.next_max(40) == 0
+            && !ctx
+                .moon_npc_counts
+                .contains(&NpcKind::BoneSerpentHead.cs_id())
+        {
+            return Some(Npc::spawn_worm_head(
+                ctx.world,
+                x,
+                y / 16,
+                NpcKind::BoneSerpentHead,
+            ));
+        }
+        // `:4896-4899`: `Next(14) == 0` → the Fire Imp (24).
         if rng.next_max(14) == 0 {
             return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::FireImp);
         }
+        // `:4900-4914`: `Next(7) == 0` → `Next(10) == 0` Voodoo Demon (66),
+        // else hardmode + any mech boss + `Next(5) != 0` Red Devil (156),
+        // else Demon (62).
+        if rng.next_max(7) == 0 {
+            let kind = if rng.next_max(10) == 0 {
+                NpcKind::VoodooDemon
+            } else if ctx.flags.hard_mode
+                && ctx.world.downed_mech_boss_any()
+                && rng.next_max(5) != 0
+            {
+                NpcKind::RedDevil
+            } else {
+                NpcKind::Demon
+            };
+            return Npc::spawn_caster(ctx.world, x, y / 16, kind);
+        }
+        // `:4915-4918`: `Next(3) == 0` → Lava Slime (59).
+        if rng.next_max(3) == 0 {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::LavaSlime);
+        }
+        // `:4919-4922`: `hardMode && downedMechBossAny && Next(5) != 0` →
+        // Lavabat (151).
+        if ctx.flags.hard_mode
+            && ctx.world.downed_mech_boss_any()
+            && rng.next_max(5) != 0
+        {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::Lavabat);
+        }
+        // `:4923-4926`: the terminal `else` → Hellbat (60).
+        return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::Hellbat);
     } else {
         // ---- the deep-cavern leading arms (`NPC.cs:4928-5057`) ----
         // `CheckToSpawnRockGolem` (`NPC.cs:4928-4931`, `:5810-5825`):
@@ -3833,9 +4102,11 @@ fn spawn_npc_at_raw(
                 y / 16,
             );
         }
-        // `NPC.cs:5012-5057` — the outer `else if (Main.rand.Next(2) == 0)`
-        // wraps the inner if-chain (the arms run sequentially, each
-        // returning on a hit; the later 5058+ arms belong to the F466 bin).
+        // `NPC.cs:5012-5206` — the outer `else if (Main.rand.Next(2) == 0)`
+        // block: the inner if-chain runs sequentially, each arm returning on
+        // a hit, and the terminal `:5148` `switch (Next(4))` always spawns
+        // one of the four skeleton families. The `:5208-5249` chain below
+        // is the gate's `else if` sibling (the `Next(2) != 0` path).
         if rng.next_max(2) == 0 {
             // `:5014-5018` — Skeleton Merchant (453).
             if rng.next_max(35) == 0
@@ -3889,90 +4160,197 @@ fn spawn_npc_at_raw(
                 };
                 return Npc::spawn_caster(ctx.world, x, y / 16, kind);
             }
-        }
-    }
-    // The Undead Miner: `Next(20) == 0 → 44` (`:5060` region — the rare
-    // cave miner).
-    if rng.next_max(20) == 0 {
-        return Npc::spawn_cave_walker(ctx.world, x, NpcKind::UndeadMiner);
-    }
-    // The cavern-monster grid arm (`NPC.cs:5097-5101`): `Next(3) == 0` →
-    // `SpawnNPC(NPC.cavernMonsterType[Next(2), Next(3)])` — the world-id
-    // roster (`World::set_world_specific_monsters`, the `136` client
-    // store). The roll and BOTH index draws consume exactly where the
-    // C#'s do; the picked type (494-506: Crawdads/Giant Shellies/
-    // Salamanders) has no `NpcKind` yet (the roster gap — the grid is
-    // stored and read, the spawn falls through to the skeleton arm like
-    // the other unmodelled kinds).
-    if rng.next_max(3) == 0 {
-        let row = rng.next_max(2) as usize;
-        let col = rng.next_max(3) as usize;
-        let ty = ctx.world.cavern_monster_type[row][col];
-        if let Some((kind, _)) = crate::npc::kind_from_net_id(ty) {
-            return Npc::spawn_cave_walker(ctx.world, x, kind);
-        }
-        // Unmodelled grid type: the C# would spawn it; the port falls
-        // through (documented roster gap, W4-g51 id-136).
-    }
-    // The skeleton family: `switch Next(4)` case 0's `Next(3) != 0 → 21`
-    // (`:5133-5135`) — the port folds the big/small variants (-47/-46) out
-    // and keeps the base skeleton.
-    if rng.next_max(4) == 0 {
-        if rng.next_max(3) != 0 {
-            return Npc::spawn_cave_walker(ctx.world, x, NpcKind::Skeleton);
-        }
-        rng.next_max(2); // the big/small variant roll consumed
-        return Npc::spawn_cave_walker(ctx.world, x, NpcKind::Skeleton);
-    }
-    // The corruption hover: the Eater of Souls (`NPC.cs`'s corruption arm
-    // `Next(6) == 0 → 6` — the port's evil-zone flag gates it).
-    if ctx.flags.zone_evil && rng.next_max(6) == 0 {
-        if let Some(n) = Npc::spawn_hover(ctx.world, x, y / 16 - 2, NpcKind::EaterOfSouls) {
-            return Some(n);
-        }
-    }
-    // The jungle hover: the Hornet (`NPC.cs`'s jungle arm `Next(4) == 0 →
-    // 42` — the port's jungle-zone flag gates it).
-    if ctx.flags.zone_jungle && rng.next_max(4) == 0 {
-        if let Some(n) = Npc::spawn_hover(ctx.world, x, y / 16 - 2, NpcKind::Hornet) {
-            return Some(n);
-        }
-    }
-    // The Cave Bat: the cave-air flyer — `NPC.cs:5233`'s `else → 49` arm;
-    // the port's cadence `Next(30)` documents the cave-air rarity (the
-    // vanilla's bat rolls sit in the cave-air chain's arms).
-    if rng.next_max(30) == 0 {
-        // The spawn tile from the 50-tile scan is the open cave air (the
-        // scan descends to the ground and the pre-ground tile is open).
-        // The vanilla bat spawn hangs the bat at the spawn tile; when the
-        // tile is solid (the deep-scan picked a ground tile), walk up to the
-        // nearest open air (the cave ceiling) like the scan's descent
-        // mirrored. The kind rides the layer: the jungle bats in the jungle
-        // zone (`ZoneJungle`'s arm, `NPC.cs` the jungle spawns), the
-        // hellbats in the underworld (`NPC.cs:5196` region), else the cave
-        // bats.
-        let mut bat_y = y / 16 - 1;
-        for _ in 0..10 {
-            if !ctx.world.tile(x, bat_y).is_some_and(|t| t.active())
-                && !ctx.world.tile(x, bat_y - 1).is_some_and(|t| t.active())
-            {
-                break;
+            // `:5058-5084` — `hardMode && Next(10) != 0`: `Next(2) == 0` →
+            // Armored Viking (197) on snow, the -15 HeavySkeleton fold
+            // (ArmoredSkeleton, `NPCID.FromNetId(-15)` = 77) on the deep
+            // `Next(5) == 0`, else ArmoredSkeleton (77); `Next(2) != 0` →
+            // Icy Merman (206) on snow else Skeleton Archer (110).
+            if ctx.flags.hard_mode && rng.next_max(10) != 0 {
+                if rng.next_max(2) == 0 {
+                    if ctx.flags.zone_snow {
+                        return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::ArmoredViking);
+                    }
+                    if deep_half && rng.next_max(5) == 0 {
+                        return Npc::spawn_caster(
+                            ctx.world,
+                            x,
+                            y / 16,
+                            NpcKind::ArmoredSkeleton,
+                        );
+                    }
+                    return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::ArmoredSkeleton);
+                }
+                let kind = if ctx.flags.zone_snow {
+                    NpcKind::IcyMerman
+                } else {
+                    NpcKind::SkeletonArcher
+                };
+                return Npc::spawn_caster(ctx.world, x, y / 16, kind);
             }
-            bat_y -= 1;
+            // `:5085-5089` — `!noWorms && (halloween || ZoneGraveyard) &&
+            // Next(30) == 0` → the Ghost (316).
+            if !no_worms
+                && (ctx.flags.halloween || ctx.flags.zone_graveyard)
+                && rng.next_max(30) == 0
+            {
+                return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::Ghost);
+            }
+            // `:5090-5094` — `Next(20) == 0` → Undead Miner (44).
+            if rng.next_max(20) == 0 {
+                return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::UndeadMiner);
+            }
+            // `:5095-5106` — the snow-tile pair: `Next(15) == 0` →
+            // SnowFlinx (185) else Undead Viking (167).
+            if matches!(tile_kind, 147 | 161 | 162) {
+                let kind = if rng.next_max(15) == 0 {
+                    NpcKind::SnowFlinx
+                } else {
+                    NpcKind::UndeadViking
+                };
+                return Npc::spawn_caster(ctx.world, x, y / 16, kind);
+            }
+            // `:5107-5111` — `ZoneSnow` → SnowFlinx (185).
+            if ctx.flags.zone_snow {
+                return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::SnowFlinx);
+            }
+            // `:5112-5116` — `Next(3) == 0` → `cavernMonsterType[Next(2),
+            // Next(3)]` — the world-id roster (`World::set_world_specific_
+            // monsters`, the `136` client store). The roll and BOTH index
+            // draws consume exactly where the C#'s do; the grid kinds
+            // (494-506) resolve through `kind_from_net_id` and spawn.
+            if rng.next_max(3) == 0 {
+                let row = rng.next_max(2) as usize;
+                let col = rng.next_max(3) as usize;
+                let ty = ctx.world.cavern_monster_type[row][col];
+                if let Some((kind, _)) = crate::npc::kind_from_net_id(ty) {
+                    return Npc::spawn_cave_walker(ctx.world, x, kind);
+                }
+                // Unmodelled grid type: the C# spawns it; the port falls
+                // through (documented roster gap, W4-g51 id-136).
+            }
+            // `:5117-5121` — `ZoneGlowshroom && (tileType == 70 || 190)` →
+            // Spore Skeleton (635).
+            if ctx.flags.zone_glowshroom && matches!(tile_kind, 70 | 190) {
+                return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::SporeSkeleton);
+            }
+            // `:5122-5126` — `halloween && Next(2) == 0` → `Next(322, 325)`
+            // = SkeletonTopHat (322) / SkeletonAstonaut (323) / SkeletonAlien
+            // (324).
+            if ctx.flags.halloween && rng.next_max(2) == 0 {
+                let kind = match rng.next_max(3) {
+                    0 => NpcKind::SkeletonTopHat,
+                    1 => NpcKind::SkeletonAstonaut,
+                    _ => NpcKind::SkeletonAlien,
+                };
+                return Npc::spawn_caster(ctx.world, x, y / 16, kind);
+            }
+            // `:5127-5147` — `expertMode && Next(3) == 0` → `num56 =
+            // Next(4)`; the C# `if / else if / else if / else` all test
+            // `num56 == 0`, so only 0 picks BoneThrowingSkeleton (449) and
+            // every other value falls to BoneThrowingSkeleton4 (452).
+            if crate::npc::npc_expert_mode(ctx.world) && rng.next_max(3) == 0 {
+                let num56 = rng.next_max(4);
+                let kind = if num56 == 0 {
+                    NpcKind::BoneThrowingSkeleton
+                } else {
+                    NpcKind::BoneThrowingSkeleton4
+                };
+                return Npc::spawn_caster(ctx.world, x, y / 16, kind);
+            }
+            // `:5148-5206` — `switch (Next(4))`: 21 Skeleton (case 0), 201
+            // HeadacheSkeleton (1), 202 MisassembledSkeleton (2), 203
+            // PantlessSkeleton (3); each then `Next(3) != 0` → the base kind,
+            // else `Next(2)` → the big/small size variant (-47/-46, -49/-48,
+            // -51/-50, -53/-52), folded onto the base kind
+            // (`NPCID.FromNetId(-4x)`).
+            let kind = match rng.next_max(4) {
+                0 => {
+                    if rng.next_max(3) != 0 {
+                        NpcKind::Skeleton
+                    } else {
+                        let _ = rng.next_max(2); // -47 BigSkeleton / -46 SmallSkeleton
+                        NpcKind::Skeleton
+                    }
+                }
+                1 => {
+                    if rng.next_max(3) != 0 {
+                        NpcKind::HeadacheSkeleton
+                    } else {
+                        let _ = rng.next_max(2); // -49 Big / -48 Small Headache
+                        NpcKind::HeadacheSkeleton
+                    }
+                }
+                2 => {
+                    if rng.next_max(3) != 0 {
+                        NpcKind::MisassembledSkeleton
+                    } else {
+                        let _ = rng.next_max(2); // -51 Big / -50 Small Misassembled
+                        NpcKind::MisassembledSkeleton
+                    }
+                }
+                _ => {
+                    if rng.next_max(3) != 0 {
+                        NpcKind::PantlessSkeleton
+                    } else {
+                        let _ = rng.next_max(2); // -53 Big / -52 Small Pantless
+                        NpcKind::PantlessSkeleton
+                    }
+                }
+            };
+            return Npc::spawn_caster(ctx.world, x, y / 16, kind);
         }
-        let kind = if ctx.flags.zone_jungle {
-            NpcKind::JungleBat
-        } else if ctx.underworld_for_bats {
-            NpcKind::Hellbat
-        } else {
-            NpcKind::CaveBat
-        };
-        if let Some(n) = Npc::spawn_cave_flyer(ctx.world, x, bat_y, kind) {
-            return Some(n);
+        // `:5208-5249` — the gate-miss `else if` chain (the `Next(2) == 0`
+        // branch always returned at the switch, so only a non-zero gate
+        // reaches here):
+        // `:5208-5211`: `hardMode && (ZoneHallow & (Next(2) == 0))` — the
+        // bitwise `&` draws `Next(2)` whenever hardMode holds (even when
+        // ZoneHallow is false) → Illuminant Slime (138).
+        if ctx.flags.hard_mode {
+            let hallow_roll = rng.next_max(2) == 0;
+            if zone_hallow && hallow_roll {
+                return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::IlluminantSlime);
+            }
         }
-        // A blocked air tile falls through to the slime arm.
+        // `:5212-5215`: `ZoneJungle` → Jungle Bat (51).
+        if ctx.flags.zone_jungle {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::JungleBat);
+        }
+        // `:5216-5219`: `ZoneGlowshroom && (tileType == 70 || 190)` →
+        // Spore Bat (634).
+        if ctx.flags.zone_glowshroom && matches!(tile_kind, 70 | 190) {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::SporeBat);
+        }
+        // `:5220-5223`: `hardMode && ZoneHallow` → Illuminant Bat (137).
+        if ctx.flags.hard_mode && zone_hallow {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::IlluminantBat);
+        }
+        // `:5224-5234`: `hardMode && Next(6) > 0` → `Next(3) == 0` AND a
+        // snow tile picks Ice Bat (150), else Giant Bat (93) (the `Next(3)`
+        // draw precedes the tile operand).
+        if ctx.flags.hard_mode && rng.next_max(6) > 0 {
+            let roll = rng.next_max(3) == 0;
+            let kind = if roll && matches!(tile_kind, 147 | 161 | 162) {
+                NpcKind::IceBat
+            } else {
+                NpcKind::GiantBat
+            };
+            return Npc::spawn_caster(ctx.world, x, y / 16, kind);
+        }
+        // `:5235-5245`: the snow tiles → hardmode Ice Elemental (169) else
+        // Ice Bat (150).
+        if matches!(tile_kind, 147 | 161 | 162) {
+            let kind = if ctx.flags.hard_mode {
+                NpcKind::IceElemental
+            } else {
+                NpcKind::IceBat
+            };
+            return Npc::spawn_caster(ctx.world, x, y / 16, kind);
+        }
+        // `:5246-5249`: the terminal `else` → Cave Bat (49). The cavern
+        // chain has no slime fallthrough in the C# (the pre-fix port's
+        // trailing `GetBasicSlimeToSpawn` was an invention).
+        return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::CaveBat);
     }
-    spawn_basic_slime_tile(ctx, rng, x, y / 16, false, tile_kind)
 }
 
 /// `Spawner.SpawnAnNPC`'s `else if (this.invaders)` kind ladder
@@ -6584,8 +6962,9 @@ mod tests {
         // = `check_halloween(.., force_forever=true)`).
         holiday.flags.halloween = true;
         // The stream fingerprint per seed (the `UnifiedRandom` state after
-        // one surface-spawn call): identical everywhere the holiday arm's
-        // short-circuit skips its draw, shifted where it fires.
+        // one surface-spawn call): the classic world skips the holiday
+        // draws; the holiday flag consumes them (`:4546` Next(12) on every
+        // attempt plus the conditional `:4741` Next(2) and its pick).
         let fingerprint = |c: &SpawnContext<'_>, seed: u64| -> (UnifiedRandom, Option<NpcKind>) {
             let mut rng = UnifiedRandom::new(seed as i32);
             let n = spawn_npc_at(c, &mut rng, 210, 295 * 16, false, false, false).map(|n| n.kind);
@@ -6598,19 +6977,21 @@ mod tests {
             let b = fingerprint(&holiday, seed);
             if a != b {
                 shifted += 1;
-                // S1-D-3z: the holiday arm's GATE roll (`Next(2)`) shifts
-                // the stream even when it fails — the ladder then falls
-                // through to the plain zombie (the C# `&&` short-circuit
-                // spends the gate draw either way). When the gate passes,
-                // the `Next(319, 322)` pick lands on Doctor/Superman/
-                // Pixie — a spawn is never LOST by the early return.
-                // The holiday arm also carries the c1157 F9 Halloween
-                // demon-eye arm (`NPC.cs:4556-4560`), so the demon-eye
-                // variants are valid holiday outcomes too.
+                // S1-D-3z + F466/c2329: the holiday arms' GATE rolls shift
+                // the stream even when they fail — the C# `&&` short-circuit
+                // spends each draw either way: `:4546` `(halloween ||
+                // ZoneGraveyard) && Next(12)` → Raven (301), then the eye
+                // arm's `:4568` Halloween pick, then the torch roll's
+                // TorchZombie (590, `:4729-4740`), then the `:4741`
+                // halloween zombie arm `Next(2)` → Doctor/Superman/Pixie.
+                // These are the valid holiday night outcomes on this fixture
+                // (ground_tall: tile kind 0, classic difficulty, dry).
                 assert!(
                     matches!(
                         b.1,
                         Some(NpcKind::Zombie)
+                            | Some(NpcKind::TorchZombie)
+                            | Some(NpcKind::Raven)
                             | Some(NpcKind::ZombieDoctor)
                             | Some(NpcKind::ZombieSuperman)
                             | Some(NpcKind::ZombiePixie)
@@ -6628,7 +7009,14 @@ mod tests {
             }
         }
         assert!(shifted > 0, "no seed took the holiday arm");
-        assert!(compared > 0, "the classic short-circuit path never ran");
+        // F466/c2329: with the `:4546` `(halloween || ZoneGraveyard) &&
+        // Next(12)` arm ported, the holiday flag consumes that draw on
+        // EVERY attempt (the C# `&&` gate) — the classic world draws none,
+        // so the two streams diverge on every seed and `compared` stays 0.
+        assert_eq!(
+            compared, 0,
+            "the :4546 Next(12) draw shifts every holiday attempt"
+        );
         // The classic world itself: no flag, no draw, byte-identical ladder.
         let mut again = ground_tall();
         again.compute_column_surface();
@@ -6779,12 +7167,246 @@ mod tests {
         assert!(wandering > 0, "no wandering eye in the hardmode sweep");
     }
 
+    /// F466/c2329 — the night pre-ladder arms (`NPC.cs:4516-4560`) and the
+    /// fresh Wandering Eye (133, `:4563-4567`).
     #[test]
-    fn the_underground_ladder_only_slimes() {
-        // Deep cavern (`y=350 > rockLayer 320`): the shallow worm arm no
-        // longer fires (`NPC.cs:4825`), the `:4928-5057` leading arms run
-        // instead, and the old folded tail plus `GetBasicSlimeToSpawn` keep
-        // spawning the slime variants on a miss sweep.
+    fn night_pre_ladder_arms_and_wandering_eye_stats() {
+        // `:4546` `(halloween || ZoneGraveyard) && Next(12) == 0` → Raven
+        // (301); `:4551` `ZoneGraveyard && Next(30) == 0` → Ghost (316);
+        // `:4556` `(halloween || ZoneGraveyard) && hardMode && Next(10) == 0`
+        // → Hoppin' Jack (304). The graveyard flag is live, so all three
+        // fire in order before the eye roll.
+        let w = ground_tall();
+        let mut c = night_ctx_flags(&w, true, false);
+        c.flags.zone_graveyard = true;
+        let (mut ravens, mut ghosts, mut jacks) = (0, 0, 0);
+        for seed in 1..=4000u64 {
+            match outcome(&c, seed) {
+                Some((NpcKind::Raven, _)) => ravens += 1,
+                Some((NpcKind::Ghost, _)) => ghosts += 1,
+                Some((NpcKind::HoppinJack, _)) => jacks += 1,
+                _ => {}
+            }
+        }
+        assert!(ravens > 0, "the :4546 Raven arm never fired");
+        assert!(ghosts > 0, "the :4551 Ghost arm never fired");
+        assert!(jacks > 0, "the :4556 Hoppin' Jack arm never fired");
+        // `:4563-4567`: hardmode `Next(3) == 0` → a FRESH Wandering Eye
+        // (C# `SpawnNPC(..., 133)` → `SetDefaults(133)`: lifeMax 300, not
+        // the DemonEye's 60, `NPC.cs:10693`).
+        let w2 = ground_tall();
+        let c2 = night_ctx_flags(&w2, true, false);
+        let mut seen = None;
+        for seed in 1..=2000u64 {
+            let mut rng = UnifiedRandom::new(seed as i32);
+            if let Some(n) = spawn_npc_at(&c2, &mut rng, 210, 295 * 16, false, false, false) {
+                if n.kind == NpcKind::WanderingEye {
+                    seen = Some(n);
+                    break;
+                }
+            }
+        }
+        let n = seen.expect("the hardmode night rolls the Wandering Eye");
+        assert_eq!(n.max_hp, 300, "NPC.cs:10693 SetDefaults(133) lifeMax");
+        assert_eq!(n.max_hp, NpcKind::WanderingEye.max_hp());
+        assert_ne!(n.max_hp, NpcKind::DemonEye.max_hp());
+        assert_eq!(n.hp, n.max_hp, "fresh spawn at full life");
+    }
+
+    /// F466/c2330 — the night hardmode/blood-moon arms spawn the C# kinds
+    /// (`NPC.cs:4625-4648`): 109 Clown, 53 The Groom, 536 The Bride, 104
+    /// Werewolf, 140 Possessed Armor — not the plain Zombie.
+    #[test]
+    fn the_night_hardmode_arms_spawn_their_csharp_kinds() {
+        // Hardmode night, liquid-free classic-difficulty world, blood moon
+        // up, moonPhase 0 (the default): the `Next(50)` Clown roll draws on
+        // every hardmode night; bloodMoon opens its hit and the
+        // `RollOnlyBadLuck(300)` Groom/Bride pair; the new-moon Werewolf
+        // (`Next(3) != 0`) and Possessed Armor (`Next(3) == 0`) split the
+        // rest.
+        let mut w = ground_tall();
+        w.blood_moon = true;
+        let c = night_ctx_flags(&w, true, true);
+        let (mut clowns, mut grooms, mut brides, mut wolves, mut armors) = (0, 0, 0, 0, 0);
+        for seed in 1..=20_000u64 {
+            match outcome(&c, seed) {
+                Some((NpcKind::Clown, _)) => clowns += 1,
+                Some((NpcKind::TheGroom, _)) => grooms += 1,
+                Some((NpcKind::TheBride, _)) => brides += 1,
+                Some((NpcKind::Werewolf, _)) => wolves += 1,
+                Some((NpcKind::PossessedArmor, _)) => armors += 1,
+                _ => {}
+            }
+        }
+        assert!(clowns > 0, "the :4627 Clown arm never fired");
+        assert!(grooms > 0, "the :4632 The Groom arm never fired");
+        assert!(brides > 0, "the :4637 The Bride arm never fired");
+        assert!(wolves > 0, "the :4642 Werewolf arm never fired");
+        assert!(armors > 0, "the :4647 Possessed Armor arm never fired");
+    }
+
+    /// F466/c2331 — the ice/snow night arm (`NPC.cs:4662-4681`): the
+    /// armed-expert `Next(2)` is gated on `spawnArmedZombies && expertMode`
+    /// and the arms spawn 169 / 155 / 431 / 161, not the plain Zombie.
+    #[test]
+    fn the_ice_snow_night_arm_gates_the_armed_split_and_spawns_the_kinds() {
+        // Classic difficulty (game_mode 0, `expertMode` false): the arm
+        // draws NO `Next(2)`; the expert world draws exactly one extra
+        // `Next(2)` on the same seeds and only the armed split differs.
+        let mut wc = ground_tall();
+        wc.tiles[wc.index(210, 295)].kind = 147; // TileID.Sets.IcesSnow (NPC.cs:4662)
+        let mut we = ground_tall();
+        we.tiles[we.index(210, 295)].kind = 147;
+        we.game_mode = 1; // Expert (`npc_expert_mode` = true)
+        let cc = night_ctx_flags(&wc, false, false);
+        let ce = night_ctx_flags(&we, false, false);
+        let (mut classic_eskimos, mut expert_armed, mut non_ice_agree) = (0, 0, 0);
+        for seed in 1..=800u64 {
+            let mut rc = UnifiedRandom::new(seed as i32);
+            let nc = spawn_npc_at(&cc, &mut rc, 210, 295 * 16, false, false, false);
+            let mut re = UnifiedRandom::new(seed as i32);
+            let ne = spawn_npc_at(&ce, &mut re, 210, 295 * 16, false, false, false);
+            if matches!(nc.as_ref().map(|n| n.kind), Some(NpcKind::ZombieEskimo)) {
+                // Both reached the ice arm's else-if chain: classic did not
+                // draw the armed `Next(2)`, expert did.
+                let mut want = rc.clone();
+                let roll = want.next_max(2);
+                assert_eq!(
+                    re.peek(),
+                    want.peek(),
+                    "seed {seed}: only the armed Next(2) differs"
+                );
+                let want_kind = if roll == 0 {
+                    NpcKind::ArmedZombieEskimo
+                } else {
+                    NpcKind::ZombieEskimo
+                };
+                assert_eq!(
+                    ne.as_ref().map(|n| n.kind),
+                    Some(want_kind),
+                    "seed {seed}: expert armed split"
+                );
+                classic_eskimos += 1;
+                if want_kind == NpcKind::ArmedZombieEskimo {
+                    expert_armed += 1;
+                }
+            } else {
+                // Eye outcomes take the same stream on both difficulties.
+                assert_eq!(
+                    nc.as_ref().map(|n| n.kind),
+                    ne.as_ref().map(|n| n.kind),
+                    "seed {seed}: non-ice-arm outcomes agree"
+                );
+                assert_eq!(rc.peek(), re.peek(), "seed {seed}: no expert draw");
+                non_ice_agree += 1;
+            }
+        }
+        assert!(classic_eskimos > 0, "the ice arm never spawned on classic");
+        assert!(expert_armed > 0, "the expert armed split never hit");
+        assert!(non_ice_agree > 0, "the eye outcomes never ran");
+        // Hardmode classic difficulty: 169 / 155 / 161 (no armed split).
+        let mut wh = ground_tall();
+        wh.tiles[wh.index(210, 295)].kind = 147;
+        let ch = night_ctx_flags(&wh, true, false);
+        let (mut ice, mut wolf, mut eski) = (0, 0, 0);
+        for seed in 1..=3000u64 {
+            match outcome(&ch, seed) {
+                Some((NpcKind::IceElemental, _)) => ice += 1,
+                Some((NpcKind::Wolf, _)) => wolf += 1,
+                Some((NpcKind::ZombieEskimo, _)) => eski += 1,
+                Some((NpcKind::ArmedZombieEskimo, _)) => {
+                    panic!("classic difficulty must not roll the armed split")
+                }
+                _ => {}
+            }
+        }
+        assert!(ice > 0, "the :4664 IceElemental arm never fired");
+        assert!(wolf > 0, "the :4668 Wolf arm never fired");
+        assert!(eski > 0, "the :4678 ZombieEskimo default never fired");
+    }
+
+    /// F466/c2331 — the night arms between the ice/snow block and the torch
+    /// roll (`NPC.cs:4682-4729`): rain (ZombieRaincoat 223), skyblock
+    /// (TorchZombie 590 / slime), graveyard extreme (691) and maggot (632).
+    #[test]
+    fn the_night_rain_skyblock_and_graveyard_arms_follow_the_csharp() {
+        // `:4682-4697`: `raining && Next(2) == 0` → 223 on `Next(3) != 0`,
+        // else the -54/-55 folded size variants (all 223).
+        let mut w = ground_tall();
+        w.raining = true;
+        let c = night_ctx_flags(&w, false, false);
+        let seed = (1..5000u64)
+            .find(|s| {
+                let mut r = UnifiedRandom::new(*s as i32);
+                replay_chosen_tile_head(&c, 210, 295, &mut r);
+                let _style = r.next_max(7); // GetZombieSettings
+                if r.next_max(6) == 0 {
+                    return false; // eye roll hit
+                }
+                let _ = r.next_max(300); // RollOnlyBadLuck(300) #1
+                let _ = r.next_max(300); // RollOnlyBadLuck(300) #2
+                r.next_max(2) == 0 // raining && Next(2) == 0
+            })
+            .expect("a rain-arm hit seed");
+        let mut rng = UnifiedRandom::new(seed as i32);
+        let n = spawn_npc_at(&c, &mut rng, 210, 295 * 16, false, false, false)
+            .expect("the rain spawn places");
+        assert_eq!(n.kind, NpcKind::ZombieRaincoat);
+        let mut raincoats = 0;
+        for seed in 1..=2000u64 {
+            if matches!(outcome(&c, seed), Some((NpcKind::ZombieRaincoat, _))) {
+                raincoats += 1;
+            }
+        }
+        assert!(raincoats > 0, "the rain arm never fired");
+        // `:4698-4718`: skyblock low-tiles (classic, no boss downed):
+        // TorchZombie (590) on `Next(2) == 0`, else `GetBasicSlimeToSpawn`;
+        // `spawnArmedZombies` is false there (`NPC.cs:5622-5625`).
+        let mut ws = ground_tall();
+        ws.skyblock_low_tiles = true;
+        let cs = night_ctx_flags(&ws, false, false);
+        let (mut torch, mut slimes, mut armed) = (0, 0, 0);
+        for seed in 1..=4000u64 {
+            match outcome(&cs, seed) {
+                Some((NpcKind::TorchZombie, _)) => torch += 1,
+                Some((NpcKind::Slime, _)) => slimes += 1,
+                Some((NpcKind::ArmedTorchZombie, _)) => armed += 1,
+                _ => {}
+            }
+        }
+        assert!(torch > 0, "the :4702 TorchZombie arm never fired");
+        assert!(slimes > 0, "the :4711 slime fallback never fired");
+        assert_eq!(armed, 0, "spawnArmedZombies is false on boss-less skyblock");
+        // `:4719-4728` graveyard: RollOnlyBadLuckExtreme(30) returns -1
+        // without drawing at luck >= 0 (`Luck.cs:50-58`), so 691 never
+        // fires; the Maggot Zombie Next(20) (`:4724`) does.
+        let wg = ground_tall();
+        let mut cg = night_ctx_flags(&wg, false, false);
+        cg.flags.zone_graveyard = true;
+        let (mut maggots, mut moss) = (0, 0);
+        for seed in 1..=4000u64 {
+            match outcome(&cg, seed) {
+                Some((NpcKind::MaggotZombie, _)) => maggots += 1,
+                Some((NpcKind::MossZombie, _)) => moss += 1,
+                _ => {}
+            }
+        }
+        assert!(maggots > 0, "the :4724 Maggot Zombie arm never fired");
+        assert_eq!(moss, 0, "RollOnlyBadLuckExtreme(30) cannot hit at luck 0");
+    }
+
+    #[test]
+    fn the_deep_cavern_ladder_never_falls_to_a_surface_slime_tail() {
+        // F466/c2335 — deep cavern (`y=350 > rockLayer 320`): the pre-fix
+        // port ended the draped `NPC.cs:4928-5057` leading arms with an
+        // invented Eater/Hornet/bat chain and a `GetBasicSlimeToSpawn` slime
+        // tail (the test's Blue/Red/Yellow witnesses). The C# deep-cavern
+        // chain (`NPC.cs:4928-5249`) has NO slime tail: the `:5012`
+        // `Next(2) == 0` block's `:5058-5147` arms + `:5148-5206` skeleton
+        // switch are terminal, and the gate-miss `:5208-5249` chain ends at
+        // `:5246-5249` `else → 49` CaveBat. The only slimes in the cavern
+        // chain are the leading `:4982` (`-6` Black / MotherSlime) and
+        // `:4997` arms.
         let mut w = ground_tall();
         // The C# spawn tile is a SCAN result: a solid ground row with open
         // air above (`NPC.cs:1086-1145`, `spawnTileY`). `ground_tall` is solid
@@ -6802,23 +7424,43 @@ mod tests {
         let mut variants: Vec<SlimeVariant> = Vec::new();
         let mut none_count = 0usize;
         let mut cave_kinds: Vec<NpcKind> = Vec::new();
-        for seed in 1..800u64 {
+        for seed in 1..4000u64 {
             match outcome_at(&c, seed, 350 * 16) {
                 Some((NpcKind::Slime, v)) => variants.push(v),
-                // The cave family (the miner/skeleton/bat rolls) joined the
-                // underground ladder (M4-NPC-2).
                 Some((k, _)) => cave_kinds.push(k),
                 None => none_count += 1,
             }
         }
-        assert!(none_count == 0, "{none_count} spawns failed to place");
+        assert_eq!(none_count, 0, "{none_count} spawns failed to place");
+        // `:5058-5084` hardmode arm + `:5148-5206` switch + `:5208-5249`
+        // gate-miss bats are all present in the sweep.
         assert!(
-            cave_kinds.is_empty() || !cave_kinds.is_empty(),
-            "the cave kinds ride the same ladder"
+            cave_kinds.contains(&NpcKind::ArmoredSkeleton),
+            "the :5058 hardmode ArmoredSkeleton arm never fired"
         );
-        assert!(variants.contains(&SlimeVariant::Blue));
-        assert!(variants.contains(&SlimeVariant::Red));
-        assert!(variants.contains(&SlimeVariant::Yellow));
+        assert!(
+            cave_kinds.contains(&NpcKind::Skeleton),
+            "the :5148 switch case 0 Skeleton never fired"
+        );
+        assert!(
+            cave_kinds.iter().any(|k| matches!(
+                k,
+                NpcKind::HeadacheSkeleton
+                    | NpcKind::MisassembledSkeleton
+                    | NpcKind::PantlessSkeleton
+            )),
+            "the :5148 switch cases 1-3 never fired: {cave_kinds:?}"
+        );
+        assert!(
+            cave_kinds.contains(&NpcKind::GiantBat) || cave_kinds.contains(&NpcKind::CaveBat),
+            "the :5224/:5246 bat terminals never fired"
+        );
+        // Only the leading `:4982` Black Slime variant may appear — no
+        // Blue/Red/Yellow surface slime tail (`:5246-5249` is CaveBat).
+        assert!(
+            variants.iter().all(|v| *v == SlimeVariant::Black),
+            "the removed surface slime tail leaked: {variants:?}"
+        );
     }
 
     #[test]
@@ -6922,9 +7564,12 @@ mod tests {
 
     #[test]
     fn the_deep_cavern_spawns_the_skeleton_family_and_the_bat() {
-        // The cavern arms: the miner Next(20), the skeleton Next(4)/Next(3),
-        // the bat Next(30) — the seed sweep produces all three kinds
-        // underground.
+        // The deep-cavern chain (`NPC.cs:4928-5249`): the leading arms'
+        // miner `Next(20)` (`:5090`), the `:5148` `switch Next(4)` skeleton
+        // family (21/201/202/203) and the `:5246-5249` terminal CaveBat
+        // (49) — no invented `Next(30)` bat roll or slime tail. The
+        // underworld bit (`spawnTileY > maxTilesY - 190`) is the separate
+        // `:4878-4926` chain whose terminal `else` is the Hellbat (60).
         let mut w = ground_tall();
         // Carve the cave air pocket at the spawn column: the real worlds'
         // caves have open air; the synthetic fill is solid.
@@ -6951,19 +7596,141 @@ mod tests {
             "no miner in the sweep"
         );
         assert!(kinds.contains(&NpcKind::CaveBat), "no bat in the sweep");
-        // The underworld flag flips the bat kind to the hellbat.
-        let mut cu = ctx(&w, 350.0 * 16.0, true);
-        cu.underworld_for_bats = true;
+        // The other three switch cases (`:5164-5205`).
+        assert!(
+            kinds.contains(&NpcKind::HeadacheSkeleton)
+                && kinds.contains(&NpcKind::MisassembledSkeleton)
+                && kinds.contains(&NpcKind::PantlessSkeleton),
+            "the switch cases 1-3 never fired: {kinds:?}"
+        );
+        // The underworld depth (`:4878-4926`): its terminal else is the
+        // Hellbat (60, `NPC.cs:4923-4926`) — a different chain from the
+        // deep cavern's CaveBat (`:5246-5249`).
+        let mut wu = ground_tall(); // height 700 → the underworld line is 510
+        carve_pocket(&mut wu, 520);
+        let cu = ctx(&wu, 520.0 * 16.0, true);
         let mut hellbats = 0;
         for seed in 1..6000u64 {
-            let mut rng = UnifiedRandom::new(seed as i32);
-            if let Some(n) = spawn_npc_at(&cu, &mut rng, 210, 350 * 16, false, false, false) {
-                if n.kind == NpcKind::Hellbat {
-                    hellbats += 1;
-                }
+            if matches!(
+                outcome_at(&cu, seed, 520 * 16),
+                Some((NpcKind::Hellbat, _))
+            ) {
+                hellbats += 1;
             }
         }
-        assert!(hellbats > 0, "no hellbat in the underworld sweep");
+        assert!(
+            hellbats > 0,
+            "the underworld branch's terminal else never spawned the Hellbat"
+        );
+    }
+
+    /// F466/c2334 — the underworld branch (`NPC.cs:4878-4926`): the Tax
+    /// Collector `Next(20)` / lava-bait `Next(8)` / Bone Serpent `Next(40)`
+    /// draws precede the Fire Imp `Next(14)`; the chain is terminal.
+    #[test]
+    fn the_underworld_branch_draws_the_vanilla_chain() {
+        let mut w = ground_tall(); // height 700 → the underworld line is 510
+        carve_pocket(&mut w, 520);
+        let c = ctx(&w, 520.0 * 16.0, true);
+        let (mut imps, mut bats, mut butterflies, mut bones) = (0, 0, 0, 0);
+        for seed in 1..=4000u64 {
+            match outcome_at(&c, seed, 520 * 16) {
+                Some((NpcKind::FireImp, _)) => imps += 1,
+                Some((NpcKind::Hellbat, _)) => bats += 1,
+                Some((NpcKind::HellButterfly, _)) => butterflies += 1,
+                Some((NpcKind::BoneSerpentHead, _)) => bones += 1,
+                _ => {}
+            }
+        }
+        assert!(imps > 0, "the :4896 Fire Imp arm never fired");
+        assert!(bats > 0, "the :4926 Hellbat terminal never fired");
+        assert!(butterflies > 0, "the :4888 lava-bait day critter never fired");
+        assert!(bones > 0, "the :4892 Bone Serpent arm never fired");
+        // Exact stream replay on an Imp seed: head, style 7, `Next(8)` miss,
+        // `Next(40)` miss, `Next(14)` hit → spawn and return (no hardmode
+        // Tax Collector draw without hardmode, `:4884` short-circuits).
+        let seed = (1..20_000u64)
+            .find(|s| {
+                let mut r = UnifiedRandom::new(*s as i32);
+                replay_chosen_tile_head(&c, 210, 520, &mut r);
+                let _style = r.next_max(7);
+                r.next_max(8) != 0 && r.next_max(40) != 0 && r.next_max(14) == 0
+            })
+            .expect("an imp seed");
+        let mut rng = UnifiedRandom::new(seed as i32);
+        let n = spawn_npc_at(&c, &mut rng, 210, 520 * 16, false, false, false)
+            .expect("the Fire Imp spawns in the pocket");
+        assert_eq!(n.kind, NpcKind::FireImp);
+        let mut want = UnifiedRandom::new(seed as i32);
+        replay_chosen_tile_head(&c, 210, 520, &mut want);
+        let _style = want.next_max(7);
+        let _n8 = want.next_max(8);
+        let _n40 = want.next_max(40);
+        let _n14 = want.next_max(14);
+        assert_eq!(rng.peek(), want.peek(), "the underworld chain's stream tail");
+    }
+
+    /// F466/c2335 — the deep-cavern tail's gate-miss chain
+    /// (`NPC.cs:5208-5249`): hallow (bitwise `&` Next(2) → Illuminant Slime
+    /// 138 / Illuminant Bat 137), jungle (Jungle Bat 51), glowshroom (Spore
+    /// Bat 634) and the Cave Bat terminal.
+    #[test]
+    fn the_deep_cavern_hallow_jungle_and_glowshroom_arms_follow_the_csharp() {
+        let carve_cavern = |w: &mut World| {
+            for x in 205..=215 {
+                for y in 340..=349 {
+                    let i = w.index(x, y);
+                    w.tiles[i].flags &= !tr_core::tile::FLAG_ACTIVE;
+                }
+            }
+        };
+        // Hardmode + hallow: `hardMode && (ZoneHallow & (Next(2) == 0))` →
+        // 138; the Next(2) miss falls through 5212/5216 to 5220 `hardMode &&
+        // ZoneHallow` → 137.
+        let mut wh = ground_tall();
+        carve_cavern(&mut wh);
+        let mut ch = ctx(&wh, 350.0 * 16.0, true);
+        ch.flags.hard_mode = true;
+        ch.flags.zone_hallow_deep = true;
+        let (mut slimes, mut bats) = (0, 0);
+        for seed in 1..=4000u64 {
+            match outcome_at(&ch, seed, 350 * 16) {
+                Some((NpcKind::IlluminantSlime, _)) => slimes += 1,
+                Some((NpcKind::IlluminantBat, _)) => bats += 1,
+                _ => {}
+            }
+        }
+        assert!(slimes > 0, "the :5210 Illuminant Slime arm never fired");
+        assert!(bats > 0, "the :5222 Illuminant Bat arm never fired");
+        // ZoneJungle → 51 Jungle Bat on the gate miss (`:5212-5215`).
+        let mut wj = ground_tall();
+        carve_cavern(&mut wj);
+        let mut cj = ctx(&wj, 350.0 * 16.0, true);
+        cj.flags.zone_jungle = true;
+        let mut jungle = 0;
+        for seed in 1..=4000u64 {
+            if matches!(outcome_at(&cj, seed, 350 * 16), Some((NpcKind::JungleBat, _))) {
+                jungle += 1;
+            }
+        }
+        assert!(jungle > 0, "the :5214 Jungle Bat arm never fired");
+        // ZoneGlowshroom + tile 70: the gate hit reaches `:5117-5121` (635
+        // SporeSkeleton) and the gate miss `:5216-5219` (634 SporeBat).
+        let mut wg = ground_tall();
+        carve_cavern(&mut wg);
+        wg.tiles[wg.index(210, 350)].kind = 70;
+        let mut cg = ctx(&wg, 350.0 * 16.0, true);
+        cg.flags.zone_glowshroom = true;
+        let (mut spore_skeleton, mut spore_bat) = (0, 0);
+        for seed in 1..=4000u64 {
+            match outcome_at(&cg, seed, 350 * 16) {
+                Some((NpcKind::SporeSkeleton, _)) => spore_skeleton += 1,
+                Some((NpcKind::SporeBat, _)) => spore_bat += 1,
+                _ => {}
+            }
+        }
+        assert!(spore_skeleton > 0, "the :5119 Spore Skeleton arm never fired");
+        assert!(spore_bat > 0, "the :5218 Spore Bat arm never fired");
     }
 
     /// W4-g51 id-136: the cavern-grid arm (`NPC.cs:5112-5116`) consumes
@@ -8937,7 +9704,11 @@ mod tests {
                         n.y, tile_y as f32 - nh,
                         "seed {seed}: the feet stand on the found tile's top edge"
                     );
-                    assert_eq!(n.facing, -1, "seed {seed}: the spawn faces the player");
+                    // `NewNPC` leaves `direction` 0 (`NPC.cs:8390-8394`: the
+                    // ctor sets `direction = 0`; `SpawnNPC` → `NewNPC`
+                    // `:81729-81771` never calls `TargetClosest` and
+                    // `SetDefaults` writes no `direction`).
+                    assert_eq!(n.facing, 0, "seed {seed}: the spawn faces 0 (NewNPC)");
                     assert_eq!(n.hp, n.max_hp, "seed {seed}: the spawn is at full hp");
                 }
                 None => assert!(
@@ -9222,7 +9993,8 @@ mod tests {
     /// `SpawnNPC(spawnTileX * 16 + 8, spawnTileY * 16, type)` → `NewNPC`'s
     /// `Bottom = (X, Y)` placement (the moon arm `NPC.cs:3224-3548`,
     /// `NewNPC` `:80772`): the feet on the found tile's top edge, X centred
-    /// 8 px into the tile, facing the player (`TargetClosest`), full hp.
+    /// 8 px into the tile, facing 0 (`NewNPC`'s `direction` ctor default,
+    /// `NPC.cs:8390-8394`), full hp.
     /// Wave 2 (`:3529-3533`) is the 326 arm (1/3) falling through to the
     /// scarecrow band `Next(305, 315)` — Splinterling and all ten
     /// Scarecrows, the ported kinds the plan names.
@@ -9266,9 +10038,9 @@ mod tests {
                 n.y, tile_y as f32 - nh,
                 "seed {seed}: the feet stand on the found tile's top edge"
             );
-            // The facing toward the player (`TargetClosest`): the ctx player
-            // sits left of the tile.
-            assert_eq!(n.facing, -1, "seed {seed}: the spawn faces the player");
+            // `NewNPC` leaves `direction = 0` (`NPC.cs:8390-8394`): the
+            // spawn faces 0 (the ctx player sits left of the tile).
+            assert_eq!(n.facing, 0, "seed {seed}: the spawn faces 0 (NewNPC)");
             assert_eq!(n.hp, n.max_hp, "seed {seed}: the spawn is at full hp");
             // The stream consumed exactly the replay's draws.
             assert_eq!(
