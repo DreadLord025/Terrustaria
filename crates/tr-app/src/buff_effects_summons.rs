@@ -112,11 +112,12 @@ pub struct SummonEffects {
     /// `Lighting.AddLight(Center/16, 0.1, 0.2, 0.45)` (62, `:10466`) — the
     /// RGB request; tile coords come from the caller (the wave-B pattern).
     pub ice_barrier_light: Option<[f32; 3]>,
-    /// 216's respawn request (`:10712`): spawn the staff's shoot at the
-    /// player's Top with zero velocity, the staff's damage/knockBack. The
-    /// wiring maps it onto `spawn_with_data_ai_owned` (the live arm); on a
-    /// failed spawn the slot is DelBuff'd instead (the C# `flag2` guard,
-    /// `:10717-10722`) — see [`SummonArmOutcome::BabyBirdRespawn`].
+    /// 216's respawn request (`Player.cs:10787`): spawn the staff's shoot at
+    /// the player's Top with zero velocity, the staff's damage/knockBack.
+    /// The wiring maps it onto `spawn_with_data_ai_owned` (the live arm); on
+    /// a failed spawn the slot is DelBuff'd instead (the C# `flag2` guard,
+    /// `:10792-10797`) — see [`SummonArmOutcome::BabyBirdRespawn`]. The
+    /// `BabyBird` flag arms only on the successful spawn (`:10789`).
     pub baby_bird_respawn: Option<BabyBirdStaff>,
     /// 335's `UpdateAbigailStatus` request (`:10872-10875`) — UNCONDITIONAL
     /// after the arm (the C# runs it even when the buff was DelBuff'd: that
@@ -190,12 +191,13 @@ pub enum SummonArmOutcome {
     Kept,
     /// `DelBuff(j); j--` — the driver deletes and rescans the index.
     Deleted,
-    /// 216's respawn path (`:10706-10727`): the spawn REQUEST is recorded
-    /// (`baby_bird_respawn`); on a successful spawn the slot is kept +
-    /// refreshed, on a failed spawn (pool full / no row) it is DelBuff'd
-    /// (the C# `flag2` guard). The pure driver models the success path;
-    /// the wiring maps the failure onto a delete (the live arm's
-    /// pool-full stand-in, `player.rs:8625-8677`).
+    /// 216's respawn path (`Player.cs:10772-10803`): the spawn REQUEST is
+    /// recorded (`baby_bird_respawn`); on a successful spawn the slot is kept
+    /// + refreshed and `BabyBird` is set (`:10789`), on a failed spawn (pool
+    /// full / no row) it is DelBuff'd (the C# `flag2` guard, `:10792-10797`).
+    /// The pure driver models the success path; the wiring maps the failure
+    /// onto a delete (the live arm's pool-full stand-in,
+    /// `player.rs:8625-8677`).
     BabyBirdRespawn,
 }
 
@@ -233,22 +235,28 @@ pub fn apply_summon_effect_arm(
         e.set_flag(flag);
     }
     if buff_type == 216 {
-        // `:10697-10728` — the respawn arm. SP: the myPlayer gate is true.
-        // NOTE: unlike the other arms this reads ONLY the count (`:10700`),
-        // not the persistent flag — a second count-0 slot still respawns.
+        // `Player.cs:10772-10803` — the respawn arm. SP: the myPlayer gate
+        // is true. A counted 759 already armed the flag above (`:10775-10778`).
         if counted {
-            return SummonArmOutcome::Kept; // `:10724-10727` (flag2)
+            return SummonArmOutcome::Kept; // `:10799-10802` (flag2)
         }
         if ctx.num_minions < ctx.max_minions {
             if let Some(staff) = ctx.baby_bird_staff {
-                // `:10712-10714` — the spawn request; the flag arms on a
-                // successful spawn (the wiring's decision).
+                // `:10783-10789` — the spawn request; C# sets `babyBird = true`
+                // only after NewProjectile succeeds, so the flag arms in the
+                // driver's `BabyBirdRespawn` success path.
                 e.baby_bird_respawn = Some(staff);
-                e.set_flag(MinionFlag::BabyBird);
                 return SummonArmOutcome::BabyBirdRespawn;
             }
         }
-        return SummonArmOutcome::Deleted; // `:10717-10722`
+        // `:10792-10797` — `if (!babyBird) { DelBuff(j); j--; flag2 = false; }`:
+        // the delete is gated on the persistent flag, so an earlier same-tick
+        // 216 slot's keep/spawn keeps this count-0 slot and refreshes it
+        // (`:10799-10802`).
+        if e.has_flag(MinionFlag::BabyBird) {
+            return SummonArmOutcome::Kept;
+        }
+        return SummonArmOutcome::Deleted;
     }
     let outcome = if e.has_flag(flag) {
         SummonArmOutcome::Kept
@@ -266,14 +274,15 @@ pub fn apply_summon_effect_arm(
 }
 
 /// The slot-ordered driver over the buff bar — the C# `for j` loop with the
-/// `DelBuff(j); j--` rescan (`:10482-10483` etc.): after a delete the
-/// compaction shifts the later buffs left, so index `j` is re-examined.
-/// The timer tick already ran (`buffs.rs::update_buffs_tick`, the `:9869`
-/// head); the C# skip is `:9867`'s `buffTime[j] <= 0`, evaluated BEFORE the
-/// decrement, so post-decrement slots keep the tick that just reached 0:
-/// the guard here must be `< 0` (the live twins at
-/// `buff_frame_wiring.rs:257` / `player.rs:8556`). 62 keeps its own timer;
-/// every kept summon slot refreshes to 18000 (`:10502` etc.).
+/// `DelBuff(j); j--` rescan (`Player.cs:10557-10558` etc.): after a delete
+/// the compaction shifts the later buffs left, so index `j` is re-examined.
+/// The timer tick already ran (`buffs.rs::update_buffs_tick`, the
+/// `Player.cs:9946-9949` head); the C# skip is `Player.cs:9942-9945`'s
+/// `buffType[j] <= 0 || buffTime[j] <= 0`, evaluated BEFORE the decrement:
+/// a pre-existing zero-timer slot is skipped, not armed/refreshed. The live
+/// twins (`buff_frame_wiring.rs:257` / `player.rs:8965`) still use `< 0` —
+/// cross-file fix pending. 62 keeps its own timer; every kept summon slot
+/// refreshes to 18000 (`Player.cs:10577` etc.).
 pub fn run_summon_buff_chain(
     slots: &mut BuffSlots,
     e: &mut SummonEffects,
@@ -282,9 +291,11 @@ pub fn run_summon_buff_chain(
     let mut j = 0usize;
     while j < MAX_BUFFS {
         let buff = slots.buff_type[j];
-        // `:9867-9870` pre-decrement `<= 0` becomes `< 0` on post-decrement
-        // slots: a buff that fell to 0 this tick still runs its arm.
-        if buff <= 0 || slots.buff_time[j] < 0 {
+        // `Player.cs:9942-9945` — `if (buffType[j] <= 0 || buffTime[j] <= 0)
+        // continue;` before the `:9946-9949` decrement: a slot already at 0
+        // (e.g. left by the purge's no-rescan sweep) is skipped, never kept,
+        // refreshed or deleted here.
+        if buff <= 0 || slots.buff_time[j] <= 0 {
             j += 1;
             continue;
         }
@@ -297,7 +308,10 @@ pub fn run_summon_buff_chain(
                 j += 1;
             }
             SummonArmOutcome::BabyBirdRespawn => {
-                // The success path (see the variant's note).
+                // The success path (see the variant's note): the flag arms
+                // only after the spawn succeeds (`Player.cs:10789`), then
+                // the slot refreshes (`:10799-10802`).
+                e.set_flag(MinionFlag::BabyBird);
                 slots.buff_time[j] = SUMMON_REFRESH;
                 j += 1;
             }
@@ -572,6 +586,74 @@ mod tests {
         run_summon_buff_chain(&mut s4, &mut e4, &ctx(&c4));
         assert_eq!(e4.baby_bird_respawn, None);
         assert_eq!(s4.buff_time[0], 18000);
+    }
+
+    /// 216's `babyBird = true` (`Player.cs:10789`) is set only after
+    /// `Projectile.NewProjectile` succeeds: the pure arm records the spawn
+    /// request and leaves the flag to the driver's success path.
+    #[test]
+    fn s1_e_7d_baby_bird_flag_waits_for_spawn_success() {
+        let c = counts();
+        let staff = BabyBirdStaff { shoot: 759, damage: 12, knock_back: 2.0 };
+        let mut cc = ctx(&c);
+        cc.baby_bird_staff = Some(staff);
+        let mut e = SummonEffects::default();
+        let out = apply_summon_effect_arm(&mut e, 216, &cc);
+        assert_eq!(out, SummonArmOutcome::BabyBirdRespawn);
+        assert_eq!(e.baby_bird_respawn, Some(staff));
+        assert!(
+            !e.has_flag(MinionFlag::BabyBird),
+            "the flag waits for a successful spawn (:10789)"
+        );
+        // The driver's success path sets the flag and refreshes the slot.
+        let mut e2 = SummonEffects::default();
+        let mut s = slots_with(&[(216, 100)]);
+        run_summon_buff_chain(&mut s, &mut e2, &cc);
+        assert!(e2.has_flag(MinionFlag::BabyBird));
+        assert_eq!(s.buff_time[0], 18000);
+    }
+
+    /// `Player.cs:10792-10797` — `if (!babyBird) { DelBuff(j); j--; ... }`:
+    /// the count-0 delete is gated on the persistent flag, so an earlier
+    /// same-tick 216 slot's keep/spawn keeps a later count-0 slot and
+    /// refreshes it (`:10799-10802`).
+    #[test]
+    fn s1_e_7d_baby_bird_persistent_flag_keeps_a_count_zero_slot() {
+        let c = counts();
+        let mut cc = ctx(&c);
+        cc.num_minions = 1;
+        cc.max_minions = 1; // at cap: no respawn, only the flag can keep it
+        let mut e = SummonEffects::default();
+        e.set_flag(MinionFlag::BabyBird); // an earlier 216 slot kept/spawned
+        let mut s = slots_with(&[(216, 100)]);
+        run_summon_buff_chain(&mut s, &mut e, &cc);
+        assert_eq!(s.buff_type[0], 216, "!babyBird is false -> no DelBuff");
+        assert_eq!(s.buff_time[0], 18000, "flag2 still refreshes");
+        // Without the flag the same slot is deleted.
+        let mut e2 = SummonEffects::default();
+        let mut s2 = slots_with(&[(216, 100)]);
+        run_summon_buff_chain(&mut s2, &mut e2, &cc);
+        assert_eq!(s2.buff_type[0], 0, "no flag -> :10794 DelBuff");
+        assert!(!e2.has_flag(MinionFlag::BabyBird));
+    }
+
+    /// `Player.cs:9942-9945` — `buffType[j] <= 0 || buffTime[j] <= 0`
+    /// (checked before the decrement): a pre-existing zero-timer slot is
+    /// skipped, never kept/refreshed/deleted.
+    #[test]
+    fn s1_e_7d_zero_timer_slot_is_skipped_like_csharp() {
+        let mut c = counts();
+        c[266] = 1; // slime alive: the arm would keep + refresh a live slot
+        c[317] = 1; // raven alive
+        let mut e = SummonEffects::default();
+        let mut s = slots_with(&[(64, 0), (83, 100)]);
+        run_summon_buff_chain(&mut s, &mut e, &ctx(&c));
+        assert_eq!(s.buff_type[0], 64, "zero-timer slot skipped, not deleted");
+        assert_eq!(s.buff_time[0], 0, "the 18000 refresh did not run");
+        assert!(!e.has_flag(MinionFlag::Slime));
+        assert!(e.has_flag(MinionFlag::Raven), "the live slot still ran");
+        assert_eq!(s.buff_type[1], 83);
+        assert_eq!(s.buff_time[1], 18000);
     }
 
     /// The `DelBuff(j); j--` rescan (`:10482-10483`): a dead 64 at slot 0
