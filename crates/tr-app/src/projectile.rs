@@ -29178,8 +29178,15 @@ impl ProjectilePool {
         // 106×106), applied at spawn to the data row's 64×64.
         if kind == PURIFICATION_POWDER && self.infected_seed {
             let p = &mut self.slots[slot];
-            p.w += (p.w as i32 / 3 * 2) as f32;
-            p.h += (p.h as i32 / 3 * 2) as f32;
+            // c1635 - `Projectile.cs:10943-10944` centres the GROWN box
+            // (`:922-926`); this seam got the data-row top-left (X - 32), so
+            // shift pos by half the growth on both axes (X - 53).
+            let grow_w = (p.w as i32 / 3 * 2) as f32;
+            let grow_h = (p.h as i32 / 3 * 2) as f32;
+            p.pos.x -= grow_w * 0.5;
+            p.pos.y -= grow_h * 0.5;
+            p.w += grow_w;
+            p.h += grow_h;
         }
         let base = slot * 256;
         self.local_immunity[base..base + 256].fill(0);
@@ -30301,6 +30308,12 @@ impl ProjectilePool {
     ) {
         let kind = self.slots[slot].kind;
         let tag_type = self.slots[slot].tag_effect_type;
+        // c1640 - `:14955` reads `Main.player[owner].direction` for the star
+        // rotation (`gravDir` is always 1 in the port); the whip's
+        // `sprite_direction` (sign of velocity.x) is a different value.
+        let player_direction = player
+            .as_deref()
+            .map_or(self.slots[slot].sprite_direction, |p| p.facing);
         // `:14257-14263`: the aiStyle-165 retarget fires only while the victim
         // is still active (`if (targetNPC.active)`, `:14259`) вЂ” a killing blow
         // deactivated it inside `StrikeNPC` (S1-P-i27).
@@ -30432,7 +30445,15 @@ impl ProjectilePool {
                     // W4-d17 FOLLOW-UP вЂ” `:13941`: the fan spawns BEFORE the
                     // `RemoveAllProcs` (the C# order). The damage is
                     // `this.damage * 2` (the switch's `calcDamage` argument).
-                    self.constellation_star_fan(slot, npc_idx, npc_center, arm_anchor, world, rng);
+                    self.constellation_star_fan(
+                        slot,
+                        npc_idx,
+                        npc_center,
+                        arm_anchor,
+                        player_direction,
+                        world,
+                        rng,
+                    );
                     if let Some(p) = player.as_deref_mut() {
                         p.tag_effects.remove_all_procs(tag_type);
                     }
@@ -30460,6 +30481,7 @@ impl ProjectilePool {
         npc_idx: u16,
         npc_center: Vec2,
         arm_anchor: Vec2,
+        player_direction: i32,
         world: &World,
         rng: &mut dyn tr_core::loot::DropRng,
     ) {
@@ -30497,7 +30519,9 @@ impl ProjectilePool {
             let at = points[i];
             let seg = next - at;
             // `-ПЂ/2 В· direction В· gravDir` (gravDir is always 1 in the port).
-            let angle = -std::f32::consts::FRAC_PI_2 * direction as f32;
+            // c1640 - `:14955` rotates by `-PI/2 * Main.player[owner].direction
+            // * gravDir` (gravDir 1), NOT the whip's sprite_direction.
+            let angle = -std::f32::consts::FRAC_PI_2 * player_direction as f32;
             let dir = crate::projectile::rotate(seg, angle).normalize_or_zero();
             let spread = 1.0 + (rng.next_double() as f32 * 2.0 - 1.0) * 3.0;
             let vel = dir * spread;
@@ -32859,18 +32883,20 @@ impl ProjectilePool {
         world: &World,
         npcs: &[Npc],
         rng: &mut dyn DropRng,
+        local_owner: u8,
     ) {
         self.magnet_sphere_dedupe(slot);
-        if self.slots[slot].owner != 0 {
+        // c1647 - `Projectile.cs:42139`: `if (owner != Main.myPlayer) return;`
+        if self.slots[slot].owner != local_owner {
             return;
         }
         let request = self.slots[slot].ai_magnet_sphere(world, npcs, rng);
         let Some((spawn, target)) = request else {
             return;
         };
-        let (damage, knock_back) = {
+        let (owner, damage, knock_back) = {
             let p = &self.slots[slot];
-            (p.damage, p.knock_back)
+            (p.owner, p.damage, p.knock_back)
         };
         // `:41485-41486` — the target anchors are the INTEGER half-box centres.
         let n = &npcs[target];
@@ -32883,14 +32909,19 @@ impl ProjectilePool {
         // `NewProjectile` subtracts half the 255 row's 8×8 box; the port's
         // seam takes the top-left, so subtract that half here (c1648).
         let (hw, hh) = proj_data(MAGNET_SPHERE_BOLT).map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
-        self.spawn_with_data(
+        // `:42191` — `NewProjectile(..., 255, damage, knockBack, owner)`: the
+        // bolt inherits the sphere's owner (== local_owner past the gate).
+        self.spawn_with_data_owned(
             MAGNET_SPHERE_BOLT,
+            owner,
             spawn.x - hw,
             spawn.y - hh,
             to.x * speed,
             to.y * speed,
             damage,
             knock_back,
+            0.0,
+            0.0,
         );
     }
 
@@ -33116,9 +33147,12 @@ impl ProjectilePool {
                     return;
                 }
             }
+            // `:43759` — `TryGetActive(ProjectileID.Sets.StardustDragon, out
+            // proj)`: the set is 625/626/627/628 (`ProjectileID.cs:415`), so
+            // a 628 tail is a valid parent too (c1649).
             // `:43007-43028` вЂ” the parent resolve: the key's raw bits in
             // `ai[0]`, the active+owner+generation lookup gated to the
-            // 625/626/627 set (a 628 parent fails the C#'s type check).
+            // 625-628 StardustDragon set (`ProjectileID.cs:415`).
             let key = self.slots[i].ai[0];
             let parent = self.dragon_parent(key);
             let Some(ps) = parent else {
@@ -33194,8 +33228,8 @@ impl ProjectilePool {
     }
 
     /// `((ProjectileKey)this.ai[0]).TryGetActive(ProjectileID.Sets
-    /// .StardustDragon, out proj)` + the 625/626/627 type gate
-    /// (`Projectile.cs:43007-43008`, `ProjectileKey.cs:96-108`): the key's
+    /// .StardustDragon, out proj)` (`Projectile.cs:43759`; the set is
+    /// 625/626/627/628, `ProjectileID.cs:415`): the key's
     /// raw bit pattern resolves through the active+owner+generation check
     /// (the `key_parent` shape) вЂ” a recycled slot fails the generation
     /// match and the caller kills the segment (`:43759-43766`; the 1.4.6.2
@@ -33209,7 +33243,10 @@ impl ProjectilePool {
             && p.generation == generation
             && matches!(
                 p.kind,
-                STARDUST_DRAGON_HEAD | STARDUST_DRAGON_BODY_1 | STARDUST_DRAGON_BODY_2
+                STARDUST_DRAGON_HEAD
+                    | STARDUST_DRAGON_BODY_1
+                    | STARDUST_DRAGON_BODY_2
+                    | STARDUST_DRAGON_TAIL
             )
             && crate::net::projectile_key(p.owner, slot, p.generation) == key.to_bits() as i32
         {
@@ -33358,11 +33395,13 @@ impl ProjectilePool {
     /// knockback/owner. Owner-only (`Main.myPlayer == this.owner`), one-shot
     /// per bolt ([`Projectile::blast_spawned`]), and kind-gated so the blast
     /// itself вЂ” which rides the same aiStyle вЂ” never chains another spawn.
-    fn spawn_inferno_blast(&mut self, slot: usize) {
+    fn spawn_inferno_blast(&mut self, slot: usize, local_owner: u8) {
         let p = &self.slots[slot];
-        if p.blast_spawned || p.owner != 0 {
+        // c1647 - `Projectile.cs:75818`/`:75825`: `owner == Main.myPlayer`.
+        if p.blast_spawned || p.owner != local_owner {
             return;
         }
+        let owner = p.owner;
         let blast_kind = match p.kind {
             INFERNO_FORK_BOLT => INFERNO_BLAST,
             INFERNO_HOSTILE_BOLT => INFERNO_HOSTILE_BLAST,
@@ -33392,12 +33431,12 @@ impl ProjectilePool {
         };
         // The hostile blast keeps `friendly = false` but the bolt's owner
         // (`this.owner` = the local player, `NPC.cs:21219`'s spawn convention)
-        // — `spawn_hostile_ai_owned` with owner 0, NOT the 255 hostile seam
+        // — `spawn_hostile_ai_owned` with the bolt's owner, NOT the 255 hostile seam
         // (the C# passes `Owner: this.owner`, `:74338`).
         if blast_kind == INFERNO_HOSTILE_BLAST {
             self.spawn_hostile_ai_owned(
                 blast_kind,
-                0,
+                owner,
                 Vec2::new(cx - row.w * 0.5, cy - row.h * 0.5),
                 Vec2::ZERO,
                 damage,
@@ -33406,14 +33445,17 @@ impl ProjectilePool {
                 0.0,
             );
         } else {
-            self.spawn_with_data(
+            self.spawn_with_data_owned(
                 blast_kind,
+                owner,
                 cx - row.w * 0.5,
                 cy - row.h * 0.5,
                 0.0,
                 0.0,
                 damage,
                 knock_back,
+                0.0,
+                0.0,
             );
         }
     }
@@ -47650,7 +47692,7 @@ fn colliding_special_arm(
                         // The aiStyle-47 magnet sphere (`:41403-41499`): the
                         // pool-side step — the dedupe walk and the bolt spawn
                         // need the whole pool, so it is not a slot arm.
-                        47 => self.magnet_sphere_step(i, world, npcs, rng),
+                        47 => self.magnet_sphere_step(i, world, npcs, rng, local_owner),
                         // The aiStyle-48 magnet bolt (`:28204-28242`).
                         48 => self.slots[i].ai_magnet_bolt(world),
                         // H2-9 — aiStyle 49: the ExplosiveBunny (281), the
@@ -52375,7 +52417,7 @@ fn colliding_special_arm(
                     );
                 }
                 if !died_out_of_world {
-                self.spawn_inferno_blast(i);
+                self.spawn_inferno_blast(i, local_owner);
                 // S1-P-i21 — `Kill()`'s type-237 arm (`:74535-74538`): the
                 // moving cloud's death spawns the raining cloud 238.
                 self.spawn_rain_cloud(i, local_owner);
@@ -69201,6 +69243,14 @@ mod phasmal_projectile_tests {
             .spawn_with_data_ai(PURIFICATION_POWDER, 0.0, 0.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0)
             .expect("the 10 spawns");
         assert_eq!((pool.slots()[slot].w, pool.slots()[slot].h), (106.0, 106.0));
+        // c1635 - the grown 106x106 box is centred on the same point: the
+        // seam's top-left input (0, 0) was centre - 32 (data row 64/2), so the
+        // centre is 32 and the grown top-left is 32 - 53 = -21 (:10943-10944).
+        assert_eq!(
+            (pool.slots()[slot].pos.x, pool.slots()[slot].pos.y),
+            (-21.0, -21.0),
+            "the grown box re-centres on the NewProjectile X/Y point"
+        );
         // The other four kinds keep the plain box even on the infected seed.
         let slot = pool
             .spawn_with_data_ai(VILE_POWDER, 0.0, 0.0, 0.0, 0.0, 0, 0.0, 0.0, 0.0)
@@ -104900,7 +104950,7 @@ mod f089_audit_fixes_tests {
         npc.max_hp = 100;
         let npcs = vec![npc];
         let mut rng = FastRandom::new(7);
-        pool.magnet_sphere_step(slot, &w, &npcs, &mut rng);
+        pool.magnet_sphere_step(slot, &w, &npcs, &mut rng, 0);
         let bolt = pool
             .slots()
             .iter()
@@ -104987,9 +105037,23 @@ mod f089_audit_fixes_tests {
             .filter(|p| p.active && (400..=402).contains(&p.kind))
             .collect();
         assert!(!fired.is_empty(), "the 400-402 greek-fire spawned");
+        // c1651 - `:72003` passes `Center` to NewProjectile, which subtracts
+        // half the new row's box (`:10943-10944`): the spawned fire's centre
+        // equals the storm bolt's centre, not centre + half.
+        let (scx, scy) = {
+            let s = &pool.slots()[slot];
+            (s.pos.x + s.w * 0.5, s.pos.y + s.h * 0.5)
+        };
         for p in fired {
             let row = proj_data(p.kind).expect("the 400-402 row");
             assert_eq!(p.time_left, row.time_left / 3, ":72005 timeLeft /= 3");
+            assert!(
+                (p.pos.x + p.w * 0.5 - scx).abs() < 1e-3
+                    && (p.pos.y + p.h * 0.5 - scy).abs() < 1e-3,
+                "c1651: the 400-402 spawn is centred on Center (:72003), got ({}, {}) vs ({scx}, {scy})",
+                p.pos.x + p.w * 0.5,
+                p.pos.y + p.h * 0.5
+            );
         }
     }
 
@@ -109886,6 +109950,327 @@ mod f524_tests {
             pool.spawn_falling(53, SAND_BALL_FALLING, 10, 168.0, 360.0)
                 .is_none(),
             "the all-netImportant pool yields the 1000 sentinel"
+        );
+    }
+}
+
+#[cfg(test)]
+mod f525_tests {
+    use super::*;
+    use crate::npc::{Npc, NpcKind};
+    use crate::player::Player;
+    use tr_core::tile_light::FastRandom;
+
+    /// c1639 — `Projectile.cs:14249-14255`: the `MinionAttackTargetNPC`
+    /// retarget lives in the `else if (aiStyle == 165)` arm alone; the 1045
+    /// MoonLordWhipProc (aiStyle 152) rides the same on-hit switch for its
+    /// rung case but never retargets (fixed in base by F441; witness).
+    #[test]
+    fn f525_c1639_1045_proc_never_retargets() {
+        let w = World::new("f525".into(), 64, 64);
+        let mut pool = ProjectilePool::new();
+        let mut p = Player::spawn(&w);
+        p.minion_attack_target_npc = -1;
+        let proc_slot = pool
+            .spawn_with_data_ai_owned(
+                MOON_LORD_WHIP_PROC,
+                0,
+                300.0,
+                300.0,
+                0.0,
+                0.0,
+                20,
+                0.0,
+                0.0,
+                0.0,
+            )
+            .expect("the 1045 row");
+        let mut rng = FastRandom::new(7);
+        pool.whip_on_hit(
+            proc_slot,
+            0,
+            true,
+            Some(&mut p),
+            true,
+            Vec2::new(400.0, 300.0),
+            Vec2::new(20.0, 20.0),
+            Vec2::ZERO,
+            20,
+            Vec2::new(100.0, 100.0),
+            &w,
+            &mut rng,
+        );
+        assert_eq!(
+            p.minion_attack_target_npc, -1,
+            "1045 (aiStyle 152) never retargets (:14249)"
+        );
+        // Control: an aiStyle-165 whip hit sets the retarget.
+        let whip_slot = pool
+            .spawn_with_data_ai_owned(
+                CONSTELLATION_WHIP,
+                0,
+                300.0,
+                300.0,
+                0.0,
+                0.0,
+                20,
+                0.0,
+                0.0,
+                0.0,
+            )
+            .expect("the 1034 row");
+        pool.whip_on_hit(
+            whip_slot,
+            0,
+            true,
+            Some(&mut p),
+            true,
+            Vec2::new(400.0, 300.0),
+            Vec2::new(20.0, 20.0),
+            Vec2::ZERO,
+            20,
+            Vec2::new(100.0, 100.0),
+            &w,
+            &mut rng,
+        );
+        assert_eq!(
+            p.minion_attack_target_npc, 0,
+            "the aiStyle-165 arm retargets (:14253)"
+        );
+    }
+
+    /// c1640 — `Projectile.cs:14955`: the constellation fan rotates the
+    /// segment by `-PI/2 * Main.player[owner].direction * gravDir`, not the
+    /// whip's `spriteDirection` (sign of velocity.x, `:48528`).
+    #[test]
+    fn f525_c1640_constellation_fan_uses_player_facing() {
+        let w = World::new("f525".into(), 64, 64);
+        let run = |facing: i32| -> Vec2 {
+            let mut pool = ProjectilePool::new();
+            let slot = pool
+                .spawn_with_data_ai_owned(
+                    CONSTELLATION_WHIP,
+                    0,
+                    100.0,
+                    100.0,
+                    4.0,
+                    0.0,
+                    20,
+                    2.0,
+                    0.0,
+                    0.0,
+                )
+                .expect("the 1034 row");
+            pool.set_whip_params(slot, 5479, 0, 30.0);
+            pool.slots_mut()[slot].sprite_direction = -1;
+            let mut p = Player::spawn(&w);
+            p.facing = facing;
+            p.tag_effects.try_apply_tag_to_npc(5479, 0, NpcKind::Zombie);
+            p.tag_effects.try_enable_proc(5479, 0);
+            let mut rng = FastRandom::new(7);
+            pool.whip_on_hit(
+                slot,
+                0,
+                true,
+                Some(&mut p),
+                true,
+                Vec2::new(400.0, 300.0),
+                Vec2::new(20.0, 20.0),
+                Vec2::ZERO,
+                20,
+                Vec2::new(100.0, 100.0),
+                &w,
+                &mut rng,
+            );
+            pool.slots()
+                .iter()
+                .find(|s| s.active && s.kind == CONSTELLATION_STAR)
+                .expect("the fan star spawned")
+                .vel
+        };
+        let right = run(1);
+        let left = run(-1);
+        assert!(right.length() > 0.0, "the star has a nonzero velocity");
+        assert!(
+            (right.x + left.x).abs() < 1e-4 && (right.y + left.y).abs() < 1e-4,
+            "facing -1 flips the -PI/2 rotation by PI (sprite_direction stays -1): {right:?} vs {left:?}"
+        );
+    }
+
+    /// c1647 — `Projectile.cs:42139` (`owner != Main.myPlayer`) and
+    /// `:75818`/`:75825` (`owner == Main.myPlayer`, `NewProjectile(..., owner)`):
+    /// the magnet sphere bolt and both inferno blasts gate on the local owner
+    /// and carry the slot's owner, not a hard-coded 0.
+    #[test]
+    fn f525_c1647_magnet_and_inferno_owner_follow_local_owner() {
+        let w = World::new("f525".into(), 64, 64);
+        // Magnet sphere: owner 1 is not local when local_owner = 0.
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_owned(
+                MAGNET_SPHERE_BALL,
+                1,
+                300.0,
+                300.0,
+                1.0,
+                0.0,
+                40,
+                0.0,
+                0.0,
+                0.0,
+            )
+            .unwrap();
+        pool.slots_mut()[slot].local_ai[0] = 8.0;
+        let mut npc = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+        npc.x = 340.0;
+        npc.y = 320.0;
+        npc.hp = 100;
+        npc.max_hp = 100;
+        let npcs = vec![npc];
+        let mut rng = FastRandom::new(7);
+        pool.magnet_sphere_step(slot, &w, &npcs, &mut rng, 0);
+        assert!(
+            !pool
+                .slots()
+                .iter()
+                .any(|s| s.active && s.kind == MAGNET_SPHERE_BOLT),
+            "owner 1 != local_owner 0: the bolt does not fire (:42139)"
+        );
+        pool.magnet_sphere_step(slot, &w, &npcs, &mut rng, 1);
+        let bolt = pool
+            .slots()
+            .iter()
+            .find(|s| s.active && s.kind == MAGNET_SPHERE_BOLT)
+            .expect("the local owner 1 fires");
+        assert_eq!(
+            bolt.owner, 1,
+            "NewProjectile(..., 255, damage, knockBack, owner) (:42191)"
+        );
+
+        // Inferno fork 295 -> 296 (friendly): owner 2 is local only at 2.
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_owned(
+                INFERNO_FORK_BOLT,
+                2,
+                200.0,
+                200.0,
+                0.0,
+                0.0,
+                60,
+                4.0,
+                0.0,
+                0.0,
+            )
+            .unwrap();
+        pool.spawn_inferno_blast(slot, 0);
+        assert!(
+            !pool
+                .slots()
+                .iter()
+                .any(|s| s.active && s.kind == INFERNO_BLAST),
+            "the foreign-owner bolt never spawns the blast (:75825)"
+        );
+        pool.spawn_inferno_blast(slot, 2);
+        let blast = pool
+            .slots()
+            .iter()
+            .find(|s| s.active && s.kind == INFERNO_BLAST)
+            .expect("the local-owner bolt spawns 296");
+        assert_eq!(blast.owner, 2, "NewProjectile(..., owner) (:75827)");
+        assert_eq!(blast.damage, 45, "(int)(60 * 0.75)");
+
+        // Inferno hostile bolt 291 -> 292: owner 3 is local only at 3.
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_hostile_ai_owned(
+                INFERNO_HOSTILE_BOLT,
+                3,
+                Vec2::new(200.0, 200.0),
+                Vec2::ZERO,
+                60,
+                4.0,
+                0.0,
+                0.0,
+            )
+            .expect("the 291 row");
+        pool.spawn_inferno_blast(slot, 0);
+        assert!(
+            !pool
+                .slots()
+                .iter()
+                .any(|s| s.active && s.kind == INFERNO_HOSTILE_BLAST),
+            "the foreign-owner hostile bolt never spawns 292 (:75818)"
+        );
+        pool.spawn_inferno_blast(slot, 3);
+        let blast = pool
+            .slots()
+            .iter()
+            .find(|s| s.active && s.kind == INFERNO_HOSTILE_BLAST)
+            .expect("the local-owner hostile bolt spawns 292");
+        assert_eq!(blast.owner, 3, "NewProjectile(..., owner) (:75820)");
+        assert_eq!(blast.damage, 60, "the 291 arm passes full damage (:74338)");
+        assert!(
+            blast.hostile && !blast.friendly,
+            "spawn_hostile_ai_owned keeps the hostile flags"
+        );
+    }
+
+    /// c1649 — `Projectile.cs:43759` `TryGetActive(ProjectileID.Sets.StardustDragon)`
+    /// accepts 628 (the set is `CreateBoolSet(625, 626, 627, 628)`,
+    /// `ProjectileID.cs:415`), so a 628 tail is a valid parent.
+    #[test]
+    fn f525_c1649_dragon_tail_is_a_valid_parent() {
+        let w = World::new("f525".into(), 64, 64);
+        let mut pool = ProjectilePool::new();
+        let mut p = Player::spawn(&w);
+        let parent = pool
+            .spawn_with_data_ai_owned(
+                STARDUST_DRAGON_TAIL,
+                0,
+                400.0,
+                300.0,
+                0.0,
+                0.0,
+                40,
+                0.0,
+                0.0,
+                0.0,
+            )
+            .expect("the 628 row");
+        let key = pool.key_of(parent);
+        assert_eq!(
+            pool.dragon_parent(f32::from_bits(key as u32)),
+            Some(parent),
+            "628 is in Sets.StardustDragon (:43759, ProjectileID.cs:415)"
+        );
+        let child = pool
+            .spawn_with_data_ai_owned(
+                STARDUST_DRAGON_TAIL,
+                0,
+                500.0,
+                300.0,
+                0.0,
+                0.0,
+                40,
+                0.0,
+                f32::from_bits(key as u32),
+                0.0,
+            )
+            .expect("the child 628 row");
+        let mut rng = FastRandom::new(7);
+        pool.dragon_step(child, &w, &[], Some(&mut p), &mut rng, 0);
+        assert!(
+            pool.slots()[child].active,
+            "a 628 parent passes the key resolve; no orphan kill"
+        );
+        assert_eq!(
+            pool.slots()[parent].local_ai[1], child as f32,
+            "the backlink write ran (:43774)"
+        );
+        assert_eq!(
+            pool.slots()[parent].local_ai[0], 1.0,
+            "the counter write ran (:43773)"
         );
     }
 }
