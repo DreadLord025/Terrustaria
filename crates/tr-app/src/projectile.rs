@@ -99,8 +99,9 @@ const ROTTEN_EGG: u16 = 318;
 const GOLDEN_SHOWER_HOSTILE: u16 = 288;
 
 /// The `proj_data` seam: the data module's table plus the hostile Golden
-/// Shower (288) row, which the table predates (a06-305 / F294 c1788), and the
-/// two minion-shot rows 374/376 which the table omits (F163 c1807).
+/// Shower (288) row, which the table predates (a06-305 / F294 c1788), the
+/// two minion-shot rows 374/376 which the table omits (F163 c1807), and the
+/// BoulderStaffOfEarth (261) row (F165 c1825).
 ///
 /// `Projectile.cs:3806-3817` (`else if (type == 288)`): `width = 32;
 /// height = 32; aiStyle = 12; hostile = true; alpha = 255; penetrate = -1;
@@ -230,6 +231,47 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             melee: false,
             ranged: false,
             magic: false,
+            applies_immunity_time_on_single_hits: false,
+            glow_mask: -1,
+            uses_owner_melee_hit_cd: false,
+            stops_dealing_damage_after_penetrate_hits: false,
+        });
+    }
+    if kind == 261 {
+        // `Projectile.cs:3486-3496` (`else if (type == 261)`), F165 c1825:
+        // BoulderStaffOfEarth — `width = 32; height = 34; aiStyle = 14;
+        // friendly = true; penetrate = 6; magic = true; ignoreWater = true;
+        // extraUpdates = 1;`. The stock reset (`:779-803`) keeps
+        // `tileCollide = true`, `alpha = 0`, `scale = 1f`, `timeLeft = 3600`
+        // (×5 = 18000) and `localNPCHitCooldown = -2`.
+        return Some(ProjData {
+            w: 32.0,
+            h: 34.0,
+            ai_style: 14,
+            penetrate: 6,
+            time_left: TIME_LEFT_DEFAULT,
+            extra_updates: 1,
+            tile_collide: true,
+            arrow: false,
+            trap: false,
+            uses_local_immunity: false,
+            local_hit_cooldown: -2,
+            uses_id_static_immunity: false,
+            id_static_hit_cooldown: -1,
+            immunity_identity: 0,
+            alpha: 0,
+            scale: 1.0,
+            light: 0.0,
+            minion: false,
+            sentry: false,
+            minion_slots: 0.0,
+            net_important: false,
+            ignore_water: true,
+            decides_manual_fall_through: false,
+            manual_direction_change: false,
+            melee: false,
+            ranged: false,
+            magic: true,
             applies_immunity_time_on_single_hits: false,
             glow_mask: -1,
             uses_owner_melee_hit_cd: false,
@@ -8234,7 +8276,62 @@ impl Projectile {
         // the kind's own branch. The NPC-overlap scan (`:25069-25077`) and
         // the 378's 10-tick flight branch (`:25078-25092`) now run in the
         // kind's chain arm below, with the NPC scan and the 378 physics.
-        if self.kind == SPIDER_EGG {
+        if self.kind == 261 {
+            // `Projectile.cs:25228-25284` — BoulderStaffOfEarth (261), the head
+            // of the aiStyle-14 kind chain (F165 c1825). The dust bodies stay
+            // the no-dust-layer skip; the gate and argument/internals draws
+            // stay on the stream in the C# order.
+            if self.local_ai[1] == 0.0 {
+                self.local_ai[1] = 1.0;
+                self.local_ai[0] = 80.0;
+            }
+            self.rot += self.vel.x * 0.05;
+            if self.vel.y != 0.0 {
+                self.rot += self.sprite_direction as f32 * 0.01;
+            }
+            self.ai[0] += 1.0;
+            if self.ai[0] > 15.0 {
+                if self.vel.y == 0.0 && self.vel.x != 0.0 {
+                    self.vel.x *= 0.97;
+                    if self.vel.x.abs() <= 0.01 {
+                        self.kill();
+                    }
+                }
+                self.ai[0] = 15.0;
+                self.vel.y += 0.2;
+            }
+            if self.local_ai[0] > 0.0 {
+                self.local_ai[0] -= 1.0;
+                let num137 = 5;
+                let mut max_value = num137;
+                if self.local_ai[0] < 20.0 {
+                    max_value = num137 * 2;
+                }
+                if self.local_ai[0] < 10.0 {
+                    max_value = num137 * 3;
+                }
+                // `:25269-25275` — the type-31 gate: a taken gate spends the
+                // two `NextVector2Circular(width/2, height/2)` floats
+                // (`Utils.cs:1288-1296`) then the six `NewDust` internals
+                // (`Dust.cs:177-197`).
+                if rng.next_range(0, max_value) == 0 {
+                    let _ = rng.next_float();
+                    let _ = rng.next_float();
+                    Self::dust_new_dust_draws(rng, 0, 0);
+                }
+                // `:25276-25282` — the type-228 gate: the position pair, the
+                // `NextVector2Circular(3, 3)` velocity pair, the six internals
+                // and the type-228 tweak (`Dust.cs:221-225`).
+                if rng.next_range(0, max_value) == 0 {
+                    let _ = rng.next_float();
+                    let _ = rng.next_float();
+                    let _ = rng.next_float();
+                    let _ = rng.next_float();
+                    Self::dust_new_dust_draws(rng, 0, 0);
+                    let _ = rng.next_range(-10, 6);
+                }
+            }
+        } else if self.kind == SPIDER_EGG {
             // 378's own arm (`:25303-25338`), the head of the aiStyle-14 chain:
             // the Item17 latch, the NPC-overlap kill, `ai[0]++` with the
             // 10-tick airtime then the 90 pin, the 0.96 ground friction.
@@ -8427,8 +8524,10 @@ impl Projectile {
     /// `GetCollisionParams`, `:19646-19766` the per-kind bounce chain,
     /// `:20466` `position += velocity`). The style-14 arm used to end with a
     /// bare `pos += vel`, so these projectiles passed through solid tiles.
-    /// The 261/928 special arms (HitTiles explosion / sibling timeLeft scan)
-    /// need the pool and unported kinds; every ported style-14 kind is here.
+    /// The 928 special arm (sibling timeLeft scan) and the 261 `HandleMovement`
+    /// ±3 `HitTiles`/`MakeBoulderOfEarthExplosion` half need the pool and an
+    /// exposed ground-explosion helper; every other ported style-14 kind is here
+    /// (261's AI arm rides `ai_spear_dust`, F165 c1825).
     fn spear_move_step(&mut self, world: &World) {
         if !self.tile_collide {
             self.pos += self.vel;
@@ -18028,10 +18127,12 @@ impl Projectile {
                 self.alpha = 0;
             }
         }
-        // `:44680-44684` вЂ” the tank-pet claim: every non-idle tick re-pins
-        // the slot and disarms the player-side one-tick decay
-        // (`Player.cs:24539-24548`, `Player::tank_pet_decay`).
-        if self.ai[0] != 0.0 {
+        // `Projectile.cs:45476-45480` — the tank-pet claim: every non-idle tick
+        // re-pins `Main.player[owner].tankPet` and disarms the player-side
+        // one-tick decay (`Player.cs:24539-24548`, `Player::tank_pet_decay`).
+        // The port's `pl` is the local player, so a foreign-owned Guardian
+        // must not claim the local player's slot (owner-gated, F165 c1824).
+        if self.ai[0] != 0.0 && self.owner == local_owner {
             pl.tank_pet = who_am_i as i32;
             pl.tank_pet_reset = false;
         }
@@ -20642,14 +20743,25 @@ impl Projectile {
         let (ow, oh) = owner.size();
         let owner_center = Vec2::new(owner.x + ow * 0.5, owner.y + oh * 0.5);
         let top = owner_center.y + 46.0;
-        // `:30844-30854` вЂ” the beam's bottom: the target player's feet. The
-        // C#'s target is the owner's own target (the core's, when the owner
-        // is the shell); the port's NPCs carry no target field and the local
-        // player is the only one.
-        let bottom = match player {
-            Some(p) if !p.dead => p.y + p.height,
-            _ => top,
-        };
+        // `Projectile.cs:31316-31327` — the beam's bottom: for type 447 the C#
+        // reads `target` from the owner NPC (the resolved core's target when
+        // the owner is the 392 shell), then `Main.player[target]`'s `Bottom.Y`
+        // when that player is active and alive; otherwise (and for every other
+        // type) the bottom stays `num619` (the top). The port carries only the
+        // local player (whoAmI 0, the target index `npc.rs` writes for the
+        // session candidate), so only `target == 0` maps to it — a target
+        // naming another player slot falls back to the top.
+        let mut bottom = top;
+        if self.kind == SAUCER_DEATHRAY {
+            let target = phase_npc.target;
+            if target == 0 {
+                if let Some(p) = player {
+                    if !p.dead {
+                        bottom = p.y + p.height;
+                    }
+                }
+            }
+        }
         let bottom_row = bottom / 16.0;
         let tile_x = (owner_center.x as i32) / 16;
         let tile_y = (top as i32) / 16;
@@ -45892,21 +46004,23 @@ fn colliding_special_arm(
                         // ai_flying_minion shape); `i` is the C# `whoAmI`
                         // the tank-pet claim stamps.
                         120 => {
-                            // `Projectile.cs:45432-45437` binds
-                            // `Main.player[owner]` and runs the posture against
-                            // THAT player. The port carries only the local
-                            // player, so a foreign-owned Guardian must not be
-                            // steered by it: skip the posture (the free
-                            // integrate below still runs) rather than hover /
-                            // leash / scan against the local player's centre.
-                            if self.slots[i].owner == local_owner {
-                                self.slots[i].ai_stardust_guardian(
-                                    i,
-                                    player.as_deref_mut(),
-                                    &npcs[..],
-                                    local_owner,
-                                );
-                            }
+                            // `Projectile.Update` runs `AI()` for every active
+                            // projectile with no owner gate (`Projectile.cs:16783-16786`);
+                            // `AI_120_StardustGuardian` binds `Main.player[owner]`
+                            // (`:45432-45437`) and only the dash commit
+                            // (`owner == Main.myPlayer`, `:45530-45535`) and
+                            // the `Main.player[owner].tankPet` write
+                            // (`:45476-45480`) are owner-scoped. The port
+                            // carries only the local player, so it stands in
+                            // for `Main.player[owner]` here; the commit and the
+                            // tank-pet claim are gated on `owner == local_owner`
+                            // inside the arm (F165 c1824).
+                            self.slots[i].ai_stardust_guardian(
+                                i,
+                                player.as_deref_mut(),
+                                &npcs[..],
+                                local_owner,
+                            );
                             // `HandleMovement` (`:17025`): the row keeps
                             // `tileCollide = false` (`:6711`) and aiStyle
                             // 120 is not in `UpdatePosition`'s skip list
@@ -77927,13 +78041,17 @@ mod sentry_tests {
             );
         }
     
-        /// S1-D-4b-2 - the hover: with a solid tile under it the barnacle sinks
-        /// by 0.1 px per tick and the C# clamps the fall at 12 px (`:40415-40421`).
+        /// S1-D-4b-2 - the hover: with a solid tile under it the barnacle rises
+        /// by 0.1 px per tick and the C# clamps the rise at -12 px
+        /// (`Projectile.cs:41091-41095`: `velocity.Y -= 0.1f; if (velocity.Y <
+        /// -12f) velocity.Y = -12f;`).
         ///
         /// The window is short on purpose: the hover is driven by the 15-tile
         /// scan under the sprite (`:40374-40388`), and the rise lifts the
-        /// sprite out of that window within a dozen ticks - past it `:40425`
-        /// damps the velocity to zero, which is also the C#'s behaviour.
+        /// sprite out of that window within a dozen ticks - past it
+        /// (`Projectile.cs:41100-41105`) the no-ground arm runs `velocity *= 0.9f`
+        /// and the `< 0.01f` length clamp zeroes the velocity, which is also
+        /// the C#'s behaviour.
         #[test]
         fn test_ai_197_hovers_and_clamps_the_fall() {
             let mut pool = ProjectilePool::new();
@@ -78724,10 +78842,10 @@ mod s1_d_4b_2_trap_tests {
     /// slot would sit still at its 16x16 row.
     #[test]
     fn s1_d_4b_2_the_lightning_aura_dispatches_and_resizes() {
-        // A world with a stone floor at row 40 and a ceiling at row 20.
+        // A world with a stone floor at row 36 and a ceiling at row 30.
         let mut w = tr_core::World::new("t".into(), 64, 800);
         for x in 0..64 {
-            for y in [20, 40] {
+            for y in [30, 36] {
                 let i = w.index(x, y);
                 w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
                 w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
@@ -78735,20 +78853,23 @@ mod s1_d_4b_2_trap_tests {
         }
         let mut pool = ProjectilePool::new();
         let mut p = player(&w);
-        // The aura at tile (30, 30): centre (488, 488).
+        // The aura at tile (30, 32): centre (488, 520).
         let aura = pool
-            .spawn_with_data_ai_owned(LIGHTNING_AURA_1, 0, 480.0, 480.0, 0.0, 0.0, 10, 4.0, 0.0, 0.0)
+            .spawn_with_data_ai_owned(LIGHTNING_AURA_1, 0, 480.0, 512.0, 0.0, 0.0, 10, 4.0, 0.0, 0.0)
             .unwrap();
         let mut npcs: Vec<Npc> = Vec::new();
         tick(&mut pool, &mut w, &mut p, &mut npcs);
         assert_eq!(pool.slots[aura].knock_back, 0.0, ":68861 вЂ” the knockback pin");
         assert_eq!(pool.slots[aura].local_ai[0], 1.0, ":68909-68910 вЂ” the scan latch");
-        // The ground scan: Down(500) from row 30 finds the floor at row 40;
-        // Up(10) from row 39 finds the ceiling at row 20. The span is
-        // (40*16) - (20*16) = 320, clamped to num*16 = 160, then doubled в†’ 320;
-        // the width follows the height (capped at 999).
-        assert_eq!(pool.slots[aura].h, 320.0, "the resized height");
-        assert_eq!(pool.slots[aura].w, 320.0, "the width follows the height");
+        // The ground scan: Down(500) from row 32 finds the floor at row 36;
+        // Up(10) from row 35 scans rows 35..=30 and finds the ceiling at row
+        // 30 inside the band (the fallback would be row origin.Y - 10 - 1 =
+        // 21: span 576 - 336 = 240 -> clamped 160 -> 320, so this assert
+        // distinguishes the found ceiling from the fallback). The span is
+        // (36*16) - (30*16) = 96, above the 4-tile floor and below the 10-tile
+        // cap, then doubled -> 192; the width follows the height (capped 999).
+        assert_eq!(pool.slots[aura].h, 192.0, "the resized height");
+        assert_eq!(pool.slots[aura].w, 192.0, "the width follows the height");
         // The zap counter: ai[0] = 1 after the first tick.
         assert_eq!(pool.slots[aura].ai[0], 1.0, ":68886 вЂ” the counter");
         // The frame machine advances every 8th tick.
@@ -79149,7 +79270,12 @@ mod s1_d_4b_9_flame_burst_tests {
         assert_eq!(p.acc_sentry_backpack_grab_cooldown, 2, ":68296 вЂ” the lockout");
         let y_after = pool.slots[tower].pos.y;
         tick(&mut pool, &mut w, &mut p, &mut npcs);
-        assert!((pool.slots[tower].pos.y - y_after).abs() < 17.0, "no gravity fall");
+        // The carried tower re-positions on the owner and the C# returns before
+        // the gravity tail (`Projectile.cs:69401-69407`: `if (flag2) {
+        // tileCollide = false; return; } tileCollide = true; velocity.Y += 0.2f;`),
+        // so a single gravity tick would move it by 0.2 px - pin exact equality.
+        assert_eq!(pool.slots[tower].pos.y, y_after, "no gravity fall");
+        assert_eq!(pool.slots[tower].vel.y, 0.0, "no gravity velocity");
         assert_eq!(p.acc_sentry_backpack_grab_cooldown, 2, "the lockout re-arms");
     }
 
@@ -80956,7 +81082,19 @@ mod s1_d_4b_4_tests {
     /// ground, and the owner's state gates the ray's life.
     #[test]
     fn s1_d_4b_4_the_saucer_deathray_hangs_from_its_owner() {
-        let w = world();
+        let mut w = world();
+        // A second solid row between the beam's top (row 8) and the owner's
+        // floor (row 30) at the owner's column (175 / 16 = 10): the scan only
+        // passes it when the target player's `Bottom.Y` lies below it
+        // (`Projectile.cs:31333-31347` accepts solid rows >= num620).
+        let i = w.index(10, 20);
+        w.tiles[i] = Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        // The target player: Bottom.Y = 400 (row 25), below the row-20 tile
+        // and above the row-30 floor.
+        let mut player = Player::spawn(&w);
+        player.x = 0.0;
+        player.y = 400.0 - player.height;
         // The owner: the shell (392) at (100, 50); its box is 150x80, so the
         // centre is (175, 90) and the beam's top is 136. The shell's `ai[0]`
         // carries its core's index (`:30808`): point it at the core the
@@ -80977,12 +81115,15 @@ mod s1_d_4b_4_tests {
             ..Default::default()
         };
         // Without a core the shell's ray dies (the C#'s `num594` gate).
-        p.ai_saucer_deathray(&w, &npcs, None);
+        p.ai_saucer_deathray(&w, &npcs, Some(&player));
         assert!(!p.active, "the shell's ray needs a live core");
         // With the core the ray hangs from the owner.
         let mut core = saucer(NpcKind::MartianSaucerCore, 100.0, 50.0);
         core.ai[0] = 2.0;
         core.ai[3] = 60.0;
+        // The shell reads the CORE's target (`Projectile.cs:31318-31321`);
+        // target 0 is the local player's whoAmI.
+        core.target = 0;
         let npcs = vec![npcs[0].clone(), core];
         let mut p = Projectile {
             active: true,
@@ -80996,7 +81137,7 @@ mod s1_d_4b_4_tests {
             time_left: 240,
             ..Default::default()
         };
-        p.ai_saucer_deathray(&w, &npcs, None);
+        p.ai_saucer_deathray(&w, &npcs, Some(&player));
         assert!(p.active, "the ray lives with a core");
         assert_eq!(p.pos.x, 175.0 - 15.0, "the beam sits on the owner's column");
         assert_eq!(
@@ -81014,16 +81155,61 @@ mod s1_d_4b_4_tests {
         assert!(p.h > 0.0, "the beam has a height ({})", p.h);
         assert!(
             bottom >= 30.0 * 16.0 && bottom < 31.0 * 16.0,
-            "the beam reaches the ground row ({bottom})"
+            "the target player's feet let the beam pass the row-20 tile to the ground ({bottom})"
+        );
+        // A target naming another player slot (whoAmI 1; the port carries no
+        // remote player object) falls back to the top threshold (row 8.5):
+        // the scan then stops at the row-20 tile (`Projectile.cs:31333-31347`).
+        let mut core_far = saucer(NpcKind::MartianSaucerCore, 100.0, 50.0);
+        core_far.ai[0] = 2.0;
+        core_far.ai[3] = 60.0;
+        core_far.target = 1;
+        let npcs_far = vec![npcs[0].clone(), core_far];
+        let mut p = Projectile {
+            active: true,
+            kind: SAUCER_DEATHRAY,
+            w: 30.0,
+            h: 30.0,
+            tile_collide: false,
+            ai: [1.0, 0.0, 0.0, 0.0],
+            time_left: 240,
+            ..Default::default()
+        };
+        p.ai_saucer_deathray(&w, &npcs_far, Some(&player));
+        let bottom = p.pos.y + p.h;
+        assert!(
+            bottom >= 20.0 * 16.0 && bottom < 21.0 * 16.0,
+            "a non-local target falls back to the top threshold at the row-20 tile ({bottom})"
+        );
+        // A dead target player also falls back to the top (`!player8.dead`).
+        let mut dead_player = Player::spawn(&w);
+        dead_player.x = 0.0;
+        dead_player.y = 400.0 - dead_player.height;
+        dead_player.dead = true;
+        let mut p = Projectile {
+            active: true,
+            kind: SAUCER_DEATHRAY,
+            w: 30.0,
+            h: 30.0,
+            tile_collide: false,
+            ai: [1.0, 0.0, 0.0, 0.0],
+            time_left: 240,
+            ..Default::default()
+        };
+        p.ai_saucer_deathray(&w, &npcs, Some(&dead_player));
+        let bottom = p.pos.y + p.h;
+        assert!(
+            bottom >= 20.0 * 16.0 && bottom < 21.0 * 16.0,
+            "a dead target player falls back to the top threshold ({bottom})"
         );
         // The 4-frame loop: every fifth tick (the arm already ran once
         // above, so the counter stands at 1).
         for _ in 0..3 {
-            p.ai_saucer_deathray(&w, &npcs, None);
+            p.ai_saucer_deathray(&w, &npcs, Some(&player));
         }
         assert_eq!(p.frame, 0, "the frame waits for the fifth tick");
         assert_eq!(p.frame_counter, 4);
-        p.ai_saucer_deathray(&w, &npcs, None);
+        p.ai_saucer_deathray(&w, &npcs, Some(&player));
         assert_eq!(p.frame, 1, "the frame advances every fifth tick");
         assert_eq!(p.frame_counter, 0);
     }
@@ -82095,7 +82281,7 @@ mod s1_d_4b_6_tests {
             assert!(d.ignore_water, "kind {kind}");
             assert!(d.uses_id_static_immunity, "kind {kind}");
             assert!(!d.uses_local_immunity, "kind {kind}");
-            assert!(!d.net_important || d.minion, "kind {kind}");
+            assert!(d.net_important, "kind {kind}: netImportant = true (`:4734`/`:4750`)");
         }
         let ret = proj_data(RETANIMINI).unwrap();
         assert_eq!(ret.id_static_hit_cooldown, 16, "`:4712`");
@@ -82265,7 +82451,10 @@ mod s1_d_4b_6_tests {
         // (`:30068-30071`) run twice (`extraUpdates = 1`), so the counter lands
         // in 1 + 2Г—(1..3).
         let cd = pool.slots[slot].ai[1];
-        assert!((1.0..=7.0).contains(&cd), "the counter restarts ({cd})");
+        // Two sub-steps (`extraUpdates = 1`, `:30106`) each add
+        // `Main.rand.Next(1, 4)` (`:30494-30497`): 1 + 2×(1..=3) = 3..=7, so
+        // a counter of 1 (no roll) or 2 (one roll) is caught.
+        assert!((3.0..=7.0).contains(&cd), "the counter restarts ({cd})");
         assert_eq!(pool.slots[slot].extra_updates, 0, "the speedup drops");
     }
 
@@ -85315,11 +85504,14 @@ mod s1_p_i56_guardian_tests {
         assert!(!p.net_update);
     }
 
-    /// The non-local owner never runs the posture (`Projectile.cs:45432-45437`
-    /// binds `Main.player[owner]`; `:44734` adds the commit gate). The pool
-    /// dispatch hands the local player to the arm only for the local owner,
-    /// so a foreign-owned Guardian takes the free integrate alone: no hover,
-    /// no leash, no scan, no accel and no commit.
+    /// The non-local owner still runs the posture: `Projectile.Update` runs
+    /// `AI()` for every active projectile (`Projectile.cs:16783-16786`) and
+    /// `AI_120_StardustGuardian` binds `Main.player[owner]` (`:45432-45437`);
+    /// only the dash commit (`owner == Main.myPlayer`, `:45530-45535`) and the
+    /// `Main.player[owner].tankPet` write (`:45476-45480`) are owner-scoped.
+    /// The port models no remote player, so the local player stands in for
+    /// `Main.player[owner]`: the posture (scan/accel) runs, the commit and the
+    /// local player's tank-pet claim stay off.
     #[test]
     fn s1_p_i56_the_foreign_owner_never_commits() {
         let mut w = world();
@@ -85347,8 +85539,21 @@ mod s1_p_i56_guardian_tests {
         );
         let p = &pool.slots()[slot];
         assert_eq!(p.ai[0], 0.0, "no commit off-machine");
-        assert_eq!(p.vel, Vec2::ZERO, "the posture never ran (no accel)");
-        assert_eq!(p.pos, Vec2::new(395.0, 296.0), "the free integrate moved nothing");
+        assert_eq!(p.ai[1], 0.0, "the target index is only written by the commit");
+        assert!(!p.net_update, "no netUpdate without the commit");
+        // The posture ran: the 5% idle lerp moves the centre from the spawn
+        // corner (420, 336) toward the hover point (395, 296) -> (418.75, 334),
+        // the scan finds the Zombie at (475, 300), the X gate fires (+0.1) and
+        // the Y gate stays damped (num9 74 !< 72); the free integrate below
+        // the arm then adds the velocity.
+        assert!((p.vel.x - 0.1).abs() < 1e-5, "the posture accel ran: {}", p.vel.x);
+        assert_eq!(p.vel.y, 0.0, "the Y arm damped");
+        assert!(
+            (p.pos.x - 393.85).abs() < 1e-3 && (p.pos.y - 294.0).abs() < 1e-3,
+            "the posture lerp + free integrate moved the slot: {:?}",
+            p.pos
+        );
+        assert_eq!(pl.tank_pet, -1, "the foreign owner does not claim the local tankPet");
         assert!(rng.draws.is_empty() && rng.floats == 0, "the arm draws nothing");
     }
 
@@ -86082,18 +86287,68 @@ mod s1_p_i25_dragon_tests {
     }
 
 // ===== grafted tests for mod s1_p_i25_dragon_tests =====
-    /// W4-d2 RETIRE — the 261 BoulderStaffOfEarth stays UNROWED until
-    /// S1-P-i61 lands it (research/354 §2: aiStyle 14, NOT the flail 15;
-    /// the row + the `HandleMovement` ±3 boulder half are the seed's).
-    /// The activation-contract pin: when the seed lands the row, this
-    /// witness flips to the `:3452-3462` row assertion (32×34, style 14,
-    /// penetrate 6, extraUpdates 1) and d18's rowless `<1.5` refusal
-    /// term auto-activates at its merge.
+    /// W4-d2 RETIRE — the 261 BoulderStaffOfEarth row landed (F165 c1825,
+    /// `Projectile.cs:3486-3496`: 32×34, aiStyle 14, penetrate 6,
+    /// extraUpdates 1, magic, ignoreWater) together with the aiStyle-14
+    /// `type == 261` arm (`:25228-25284`). The `HandleMovement` ±3
+    /// `HitTiles`/`MakeBoulderOfEarthExplosion` half remains the seed's
+    /// (needs the cross-file ground-explosion helper).
     #[test]
-    fn w4_d2_retire_261_stays_unrowed_until_the_seed_lands() {
+    fn w4_d2_the_261_boulder_row_and_style_14_arm() {
+        let d = proj_data(261).expect("the 261 row");
+        assert_eq!((d.w, d.h), (32.0, 34.0), ":3488-3489");
+        assert_eq!(d.ai_style, 14, ":3490");
+        assert_eq!(d.penetrate, 6, ":3492");
+        assert!(d.magic, ":3493");
+        assert!(d.ignore_water, ":3494");
+        assert_eq!(d.extra_updates, 1, ":3495");
+        assert!(d.tile_collide, "the stock true (`:775`)");
+        assert_eq!(d.alpha, 0, "the stock 0 (`:794`)");
+        assert_eq!(d.scale, 1.0, "the stock 1f (`:800`)");
+        assert_eq!(d.time_left, 18000, "the stock 3600 x 5 (`:787`)");
+        assert!(!d.minion && !d.sentry && !d.net_important);
+        assert!(!d.uses_local_immunity && d.local_hit_cooldown == -2);
+        assert_eq!(d.glow_mask, -1);
+
+        // The ported aiStyle-14 arm (`Projectile.cs:25228-25284`): the first
+        // tick latches `localAI[1] = 1`, seeds the 80-tick dust window, rolls
+        // `rot += velocity.X * 0.05` and ages `ai[0]`.
+        let w = world();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(261, 0, 100.0, 100.0, 2.0, 0.0, 50, 0.0, 0.0, 0.0)
+            .expect("the 261 row spawns");
+        let mut rng = CensusRng { draws: Vec::new(), floats: 0 };
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        pool.slots_mut()[slot].ai_spear_dust(&w, &[], &mut rng, &mut dust, &ctx);
+        let p = &pool.slots()[slot];
+        assert_eq!(p.local_ai[1], 1.0, "the first-tick latch");
+        assert_eq!(p.local_ai[0], 79.0, "80 seed minus this tick's decrement");
+        assert_eq!(p.ai[0], 1.0, "the age counter");
+        assert!((p.rot - 0.1).abs() < 1e-6, "rot += vx * 0.05 (`:25235`): {}", p.rot);
+        assert_eq!(p.vel.y, 0.0, "no gravity before ai[0] > 15");
+        // localAI[0] >= 20 -> maxValue 5: the two open gates draw Next(5)
+        // each; CensusRng returns max-1 so neither dust body fires.
+        assert_eq!(rng.draws, vec![(0, 5), (0, 5)], "the two dust gates");
+        assert_eq!(rng.floats, 0);
+        // Past ai[0] > 15 the ground arm adds 0.2 Y per tick.
+        for _ in 0..15 {
+            pool.slots_mut()[slot].ai_spear_dust(&w, &[], &mut rng, &mut dust, &ctx);
+        }
+        let p = &pool.slots()[slot];
+        assert_eq!(p.ai[0], 15.0, "the 15 pin");
         assert!(
-            proj_data(261).is_none(),
-            "261 is S1-P-i61's — a row here without the movement half desyncs the band census"
+            (p.vel.y - 0.2).abs() < 1e-6,
+            "the 0.2 gravity on the 16th tick: {}",
+            p.vel.y
         );
     }
 
@@ -87128,18 +87383,34 @@ mod w4_d14_betsy_breath_tests {
         assert_eq!(rng.ranges, [(0, 5), (0, 3), (10, 31), (-20, 21)]);
     }
 
-    /// The ai[1] guard (`:68791-68795`): a negative index or one past
-    /// Main.maxNPCs (200) kills; the compacted-vec miss kills too.
+    /// The ai[1] guard (`Projectile.cs:69851-69856`): `ai[1] < 0f ||
+    /// ai[1] > Main.maxNPCs` (200) kills; a value inside the guard indexes
+    /// `Main.npc[(int)ai[1]]` (a fixed 201-slot array, `Main.cs:1724`).
     #[test]
     fn the_host_guard_kills_on_a_bad_index() {
-        for ai1 in [-1.0f32, 201.0, 5.0] {
+        // The C# guard: a negative index or one past Main.maxNPCs kills.
+        for ai1 in [-1.0f32, 201.0] {
             let mut w = air();
             let mut pool = ProjectilePool::new();
             let mut npcs = [betsy()];
             let slot = breath(&mut pool, ai1);
             tick(&mut pool, &mut w, &mut npcs, &mut tr_core::tile_light::FastRandom::new(1));
-            assert!(!pool.slots()[slot].active, "ai1 {ai1} kills");
+            assert!(!pool.slots()[slot].active, "C# ai[1] {ai1} guard kills");
         }
+        // DOCUMENTED PORT DEVIATION: C# `Main.npc[5]` is an existing (inactive
+        // default) slot, so `ai[1] = 5f` passes the guard and the ray anchors
+        // to slot 5's centre instead of dying. The port's `npcs` parameter is
+        // a compacted slice (`npc.rs`), so index 5 misses here and the ray is
+        // killed (the stale-index kill the port relies on).
+        let mut w = air();
+        let mut pool = ProjectilePool::new();
+        let mut npcs = [betsy()];
+        let slot = breath(&mut pool, 5.0);
+        tick(&mut pool, &mut w, &mut npcs, &mut tr_core::tile_light::FastRandom::new(1));
+        assert!(
+            !pool.slots()[slot].active,
+            "compacted-slice miss kills (documented deviation)"
+        );
     }
 
     /// The 78-tick lifetime (`:68848-68851`): the 78th ai[0]++ kills.
@@ -103818,7 +104089,8 @@ mod f290_tests {
             }
             let mut pool = ProjectilePool::new();
             let slot = if raw_spawn {
-                // Kind 261 has no proj_data row: raw spawn + a 14×14 box.
+                // Raw spawn + a 14×14 box (the row landed in F165 c1825; the
+                // raw-spawn path keeps the pre-row fixture shape).
                 let s = pool
                     .spawn(kind, 0, Vec2::new(npc.x, npc.y), Vec2::new(vel_x, 0.0), 100, 0.0, false)
                     .unwrap();
