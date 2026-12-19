@@ -6898,9 +6898,12 @@ impl Projectile {
         // `HandleMovement`: the bolt keeps the stock `tileCollide = true`
         // (`:4676-4685` writes no false) вЂ” the blocked-move default
         // (`kill_step`: the tile contact kills, `:19851-19855`).
-        if self.active {
-            self.kill_step(world);
-        }
+        // `Projectile.cs:17025`: `Update` calls `HandleMovement` unconditionally
+        // after `AI()` — the Kill sub-steps above (`:29987-29990` target,
+        // `:30014-30018` wet) clear `active` mid-AI, but the dying bolt still
+        // integrates once (blocked-move default `:19869-19873` +
+        // `UpdatePosition` `:20466`).
+        self.kill_step(world);
     }
 
     /// `AI()`'s aiStyle-71 block (`Projectile.cs:30789-30893`) вЂ” the Razorblade
@@ -7113,14 +7116,20 @@ impl Projectile {
                 && (held == -1 || npcs.get(held as usize).is_none_or(|n| !chaseable(n)))
             {
                 held = -1;
-                let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
+                // `Projectile.cs:29320`: `Math.Abs(npc.position.X + npc.width/2 -
+                // base.position.X + width/2) + Math.Abs(...Y...)` — the C# mixes
+                // the NPC centre with the projectile's TOP-LEFT position and the
+                // integer `width / 2` / `height / 2`, not the projectile centre.
+                let half_w = ((self.w as i32) / 2) as f32;
+                let half_h = ((self.h as i32) / 2) as f32;
                 let mut candidates: Vec<usize> = Vec::new();
                 for (i, n) in npcs.iter().enumerate() {
                     if !chaseable(n) {
                         continue;
                     }
                     let c = npc_center(n);
-                    let manhattan = (c.x - center.x).abs() + (c.y - center.y).abs();
+                    let manhattan = (c.x - self.pos.x + half_w).abs()
+                        + (c.y - self.pos.y + half_h).abs();
                     if manhattan < 800.0 {
                         candidates.push(i);
                     }
@@ -8290,6 +8299,13 @@ impl Projectile {
                 let rate = if clone { 0.01 } else { 0.008 };
                 let a = angle_lerp(cur, goal, rate);
                 self.vel = Vec2::new(a.cos(), a.sin()) * self.vel.length();
+            } else {
+                // `Projectile.cs:55155-55160` (467) / `:55302-55307` (468):
+                // the held player is dead/inactive — reset the scan cycle and
+                // skip the homing leg (the cadence below bumps 1 -> 2).
+                self.ai[1] = 1.0;
+                self.ai[0] = 0.0;
+                self.net_update = true;
             }
         }
         // `:54238-54245` -- the 20-tick re-scan cadence.
@@ -8639,6 +8655,12 @@ impl Projectile {
         // `localAI[1]` sound latch above it is the sound lane's; the
         // `velocity.Y < 0 && ai[0] < 60` gate is inside the emitter.
         if self.kind == 538 {
+            // `Projectile.cs:25406-25412`: the one-shot Item4 style-7 sound
+            // latch; it precedes the `:25413` dust gate in C#.
+            if self.local_ai[1] == 0.0 {
+                self.local_ai[1] = 1.0;
+                self.wants_sound = Some((4, 7, self.pos.x, self.pos.y, 0.0, 1.0));
+            }
             crate::proj_trail_dust::trail_538(
                 self.pos,
                 self.w as i32,
@@ -8706,11 +8728,17 @@ impl Projectile {
                 self.ai[1] = 1.0;
                 self.wants_sound = Some((2, 13, self.pos.x, self.pos.y, 0.0, 1.0));
             }
-            // `:25518-25525` - the `Next(3) != 0` dust body (whose scale rolls
-            // one `NextFloat`), then the 0.15..0.25 friction and the rotation
+            // `Projectile.cs:25511-25520`: the `Next(3) != 0` NewDustDirect
+            // type-6 body (vel.Y -= 2, noGravity, scale += NextFloat*0.8+0.3,
+            // vel += vel), then the 0.15..0.25 friction and the rotation
             // replacement, the same tail 400-402 applies below.
-            if rng.next_range(0, 3) != 0 {
-                let _ = rng.next_float();
+            {
+                let mut d3 = crate::projectile_dust3::ProjDust3 {
+                    pool: &mut *dust,
+                    ctx: dust_ctx,
+                    rng: &mut *rng,
+                };
+                crate::projectile_dust3::style14_greek_fire(self, world, &mut d3);
             }
             if self.vel.y < 0.25 && self.vel.y > 0.15 {
                 self.vel.x *= 0.8;
@@ -8721,8 +8749,9 @@ impl Projectile {
         // (`Projectile.cs:25271-25302`, inside the aiStyle-14 arm, AFTER the
         // default gravity/rotation above): a wet kill, a friction arm
         // (`0.15 < velocity.Y < 0.25 в†’ velocity.X *= 0.8`), and the rotation
-        // REPLACED by `(0 - velocity.X) * 0.05`. The dust (`:25282-25296`) and
-        // the 326-328 sound gate (`:25277-25281`, a different kind) are skipped.
+        // REPLACED by `(0 - velocity.X) * 0.05`. The `:25538-25555` type-6 dust
+        // is wired through `projectile_dust3::style14_fire_dust` (F344 c1549);
+        // the inner 326-328 sound gate (`:25533-25537`) is dead code in C#.
         // The wet probe folds to the port's `is_wet` box-overlap convention
         // (the molotov/bee wet folds, ANALYSIS); the 1107-1109 twins share the
         // F086 c1550 - `Projectile.cs:25527-25560`: the same block covers the
@@ -8735,6 +8764,18 @@ impl Projectile {
                 self.active = false;
                 self.time_left = 0;
                 return;
+            }
+            // `Projectile.cs:25538-25555`: the first type-6 NewDust is
+            // unconditional (pos -2/+2, scale += Next(50)*0.01, noGravity,
+            // vel.Y -= 2); the 1-in-2 second repeats with scale +0.3 and
+            // vel *= 0.1.
+            {
+                let mut d3 = crate::projectile_dust3::ProjDust3 {
+                    pool: &mut *dust,
+                    ctx: dust_ctx,
+                    rng: &mut *rng,
+                };
+                crate::projectile_dust3::style14_fire_dust(self, world, &mut d3);
             }
             if self.vel.y < 0.25 && self.vel.y > 0.15 {
                 self.vel.x *= 0.8;
@@ -9325,8 +9366,15 @@ impl Projectile {
                     );
                     self.vel = Vec2::new(tc.vel[0], tc.vel[1]);
                     self.ai[0] = 1.0;
+                    // `Projectile.cs:19591`: the tail Dig thud still plays on
+                    // the explosion tick after the `:19550` Item14; park it on
+                    // the second cue slot so both stay queued in C# order
+                    // (Item14 first, thud second).
+                    let thud = (0, 0, self.pos.x, self.pos.y, 0.0, 1.0);
                     if self.wants_sound.is_none() {
-                        self.wants_sound = Some((0, 0, self.pos.x, self.pos.y, 0.0, 1.0));
+                        self.wants_sound = Some(thud);
+                    } else {
+                        self.wants_sound_extra = Some(thud);
                     }
                     self.pos += self.vel;
                     return;
@@ -45054,9 +45102,20 @@ fn colliding_special_arm(
                             // (`:56000-56001`) so `ai[0]` stays the target
                             // index instead of the gravity counter.
                             CULTIST_BOSS_FIRE_BALL | CULTIST_BOSS_FIRE_BALL_CLONE => {
+                                // `Projectile.cs:55128`/`:55275`: only an
+                                // `active && !dead` player enters the scan; the
+                                // port's single session player is active while
+                                // present, so a dead/absent player passes
+                                // `None` and drives the `:55155-55160`/
+                                // `:55302-55307` reset path.
+                                let target = if player.as_deref().is_some_and(|p| !p.dead) {
+                                    owner
+                                } else {
+                                    None
+                                };
                                 self.slots[i].ai001_cultist_fireball(
                                     world,
-                                    owner,
+                                    target,
                                     rng,
                                     dust,
                                     dust_ctx,
@@ -53272,7 +53331,12 @@ mod s1_e_21h_sound_tests {
         assert_eq!(
             p.wants_sound,
             Some((2, 14, 64.0, 64.0, 0.0, 1.0)),
-            "the Item14 at the PRE-move position outranks the tail thud"
+            "Projectile.cs:19550: the Item14 at the PRE-move position"
+        );
+        assert_eq!(
+            p.wants_sound_extra,
+            Some((0, 0, 64.0, 64.0, 0.0, 1.0)),
+            "Projectile.cs:19591: the Dig thud still plays after Item14 on the explosion tick"
         );
         assert_eq!(p.ai[0], 1.0, "the return arms");
         assert_eq!(p.vel.x, 5.0, "the clipped positive X, NOT reversed");
@@ -53298,6 +53362,7 @@ mod s1_e_21h_sound_tests {
             Some((0, 0, 64.0, 64.0, 0.0, 1.0)),
             "the tail thud at the PRE-move position"
         );
+        assert_eq!(q.wants_sound_extra, None, "Projectile.cs:19550: no Item14 below 10");
         assert_eq!(q.ai[0], 1.0);
         assert_eq!(q.vel.x, 5.0, "the clipped positive X on the low arm too");
     }
@@ -106234,5 +106299,473 @@ mod f343_tests {
             70,
             "no solid tile -> alpha -30"
         );
+    }
+}
+
+/// F344 — witnesses for the audit-3 LOW fixes in `projectile.rs`
+/// (c1538, c1539, c1545, c1548, c1549, c1553).
+#[cfg(test)]
+mod f344_tests {
+    use super::*;
+    use crate::npc::{Npc, NpcKind};
+    use tr_core::particles::{DustPool, SpawnCtx};
+    use tr_core::tile::{Tile, FLAG_ACTIVE};
+
+    fn ctx_for(w: &World) -> SpawnCtx {
+        SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        }
+    }
+
+    /// Fixed integer stream returning `int` for every roll, `0.5` floats.
+    struct FixedIntRng {
+        int: i32,
+        ranges: Vec<(i32, i32)>,
+        floats: usize,
+    }
+
+    impl FixedIntRng {
+        fn new(int: i32) -> Self {
+            Self {
+                int,
+                ranges: Vec::new(),
+                floats: 0,
+            }
+        }
+    }
+
+    impl DropRng for FixedIntRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.ranges.push((min, max));
+            self.int
+        }
+        fn next_float(&mut self) -> f32 {
+            self.floats += 1;
+            0.5
+        }
+        fn next_double(&mut self) -> f64 {
+            0.5
+        }
+    }
+
+    /// c1538 - the 385 sharknado bolt's Kill sub-step (`Projectile.cs:29987-29990`)
+    /// still runs `HandleMovement` (`:17025`): the free move integrates once and
+    /// a blocked move clips + steps (`:19869-19873`, `:20466`).
+    #[test]
+    fn f344_c1538_sharknado_bolt_kill_substep_still_moves() {
+        let world = World::new("f344".into(), 64, 64);
+        let player = {
+            let mut pl = crate::player::Player::spawn(&world);
+            let (cx, cy) = pl.center();
+            // Bolt centre is (115, 115); the target centre (130, 115) is 15 px.
+            pl.x += 130.0 - cx;
+            pl.y += 115.0 - cy;
+            pl
+        };
+        let mut p = Projectile {
+            active: true,
+            kind: SHARKNADO_BOLT,
+            owner: 0,
+            pos: Vec2::new(100.0, 100.0),
+            w: 30.0,
+            h: 30.0,
+            vel: Vec2::new(4.0, 0.0),
+            tile_collide: true,
+            ai: [0.0, 1.0, 0.0, 0.0],
+            ..Default::default()
+        };
+        p.ai_sharknado_bolt(&world, Some(&player));
+        assert!(!p.active, "Projectile.cs:29987-29990: within 50 px kills");
+        assert_eq!(p.time_left, 0, "Kill zeroes timeLeft");
+        assert!(
+            (p.vel.x - 4.05).abs() < 1e-4,
+            "4 + localAI[0]/20 = 4.05, got {}",
+            p.vel.x
+        );
+        assert!(
+            (p.pos.x - 104.05).abs() < 1e-4 && (p.pos.y - 100.0).abs() < 1e-4,
+            "Projectile.cs:17025: HandleMovement integrates the killed bolt, pos {:?}",
+            p.pos
+        );
+
+        // Blocked variant: a solid tile at x 128..144 clips the 30-px box to
+        // x = 98, and the dying bolt still steps there.
+        let mut w2 = World::new("f344b".into(), 64, 64);
+        let ti = w2.index(8, 6);
+        w2.tiles[ti] = Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        w2.tiles[ti].flags |= FLAG_ACTIVE;
+        let player2 = {
+            let mut pl = crate::player::Player::spawn(&w2);
+            let (cx, cy) = pl.center();
+            // Bolt centre is (95, 115); the target centre (110, 115) is 15 px.
+            pl.x += 110.0 - cx;
+            pl.y += 115.0 - cy;
+            pl
+        };
+        let mut q = Projectile {
+            active: true,
+            kind: SHARKNADO_BOLT,
+            owner: 0,
+            pos: Vec2::new(80.0, 100.0),
+            w: 30.0,
+            h: 30.0,
+            vel: Vec2::new(4.0, 0.0),
+            tile_collide: true,
+            ai: [0.0, 1.0, 0.0, 0.0],
+            local_ai: [500.0, 0.0, 0.0],
+            ..Default::default()
+        };
+        q.ai_sharknado_bolt(&w2, Some(&player2));
+        assert!(!q.active, "the Kill still lands");
+        // num506 = 4 + 501/20 = 29.05 -> clipped to 128 - (80 + 30) = 18.
+        assert!(
+            (q.vel.x - 18.0).abs() < 1e-4,
+            "Projectile.cs:19869-19873: clipped to 18, got {}",
+            q.vel.x
+        );
+        assert!(
+            (q.pos.x - 98.0).abs() < 1e-4 && (q.pos.y - 100.0).abs() < 1e-4,
+            "Projectile.cs:20466: position += clipped velocity, pos {:?}",
+            q.pos
+        );
+    }
+
+    /// c1539 - the Spectre Wrath re-pick window is C# `Projectile.cs:29320`:
+    /// `|npcCx - pos.X + width/2| + |npcCy - pos.Y + height/2|` (the
+    /// projectile's TOP-LEFT position and integer half box), not the centre.
+    #[test]
+    fn f344_c1539_spectre_wrath_repick_uses_the_csharp_position_formula() {
+        let mk_npc = |cx: f32, cy: f32| {
+            let mut n = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+            n.hp = 100;
+            n.max_hp = 100;
+            n.chaseable = true;
+            n.friendly = false;
+            n.immortal = false;
+            n.dont_take_damage = false;
+            let (nw, nh) = n.size();
+            n.x = cx - nw * 0.5;
+            n.y = cy - nh * 0.5;
+            n
+        };
+        let mk_wrath = || Projectile {
+            active: true,
+            kind: SPECTRE_WRATH,
+            owner: 0,
+            pos: Vec2::new(100.0, 100.0),
+            w: 6.0,
+            h: 6.0,
+            ai: [-1.0, 59.0, 0.0, 0.0],
+            time_left: 300,
+            tile_collide: false,
+            ..Default::default()
+        };
+        // NPC centre (900, 103): C# = |900 - 100 + 3| + |103 - 100 + 3| = 809
+        // (>= 800); the old centre form gave |900 - 103| + 0 = 797 < 800.
+        let far = vec![mk_npc(900.0, 103.0)];
+        let mut p = mk_wrath();
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        p.ai_spectre_wrath(&far, &mut rng, 0);
+        assert!(
+            !p.active,
+            "809 >= 800: the candidate is outside the C# :29320 window"
+        );
+        assert_eq!(p.time_left, 0, "the empty scan kills (:29330)");
+
+        // Control at NPC centre (890, 103): C# = |890 - 100 + 3| + 6 = 799.
+        let near = vec![mk_npc(890.0, 103.0)];
+        let mut q = mk_wrath();
+        let mut rng2 = tr_core::UnifiedRandom::new(7);
+        q.ai_spectre_wrath(&near, &mut rng2, 0);
+        assert!(q.active, "799 < 800 keeps the Wrath alive");
+        assert_eq!(q.ai[0], 0.0, "the uniform pick takes the sole candidate");
+    }
+
+    /// c1545 - the Cultist fireball 467/468: a dead/absent player is excluded
+    /// from the scan (`Projectile.cs:55128`/`:55275`) and the homing leg resets
+    /// `ai[1] = 1, ai[0] = 0, netUpdate = true` (`:55155-55160`/`:55302-55307`).
+    #[test]
+    fn f344_c1545_cultist_fireball_ignores_dead_player() {
+        let w = World::new("f344".into(), 64, 64);
+        let dctx = ctx_for(&w);
+        // Homing leg with no live target: reset, no steering.
+        let mut p = Projectile {
+            active: true,
+            kind: CULTIST_BOSS_FIRE_BALL,
+            owner: 0,
+            pos: Vec2::new(200.0, 200.0),
+            w: 40.0,
+            h: 40.0,
+            vel: Vec2::new(5.0, 0.0),
+            ai: [0.0, 21.0, 0.0, 0.0],
+            alpha: 255,
+            ..Default::default()
+        };
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        let mut dust = DustPool::new();
+        p.ai001_cultist_fireball(&w, None, &mut rng, &mut dust, &dctx);
+        assert_eq!(
+            p.ai[1], 2.0,
+            "Projectile.cs:55157: reset to 1 then the cadence bumps 1 -> 2"
+        );
+        assert_eq!(p.ai[0], 0.0, "Projectile.cs:55158: ai[0] = 0");
+        assert!(p.net_update, "Projectile.cs:55159: netUpdate = true");
+        assert_eq!(
+            p.vel,
+            Vec2::new(5.0, 0.0),
+            "no homing steering without a live target"
+        );
+
+        // Dispatch: a dead player's centre is not passed into the scan.
+        let mut player = crate::player::Player::spawn(&w);
+        player.x = 200.0;
+        player.y = 200.0;
+        player.dead = true;
+        let (pcx, pcy) = player.center();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(
+                CULTIST_BOSS_FIRE_BALL,
+                0,
+                pcx - 20.0,
+                pcy - 20.0,
+                0.0,
+                0.0,
+                30,
+                0.0,
+                0.0,
+                1.0,
+            )
+            .expect("the 467 slot");
+        let mut dust = DustPool::new();
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        pool.update_dust(
+            &mut w,
+            &mut [],
+            Some((pcx, pcy)),
+            None,
+            Some(&mut player),
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut rng,
+            0,
+            false,
+            &mut dust,
+            &dctx,
+        );
+        assert!(
+            pool.slots()[slot].active,
+            "Projectile.cs:55128/55155: the dead player does not kill the fireball"
+        );
+        assert_eq!(pool.slots()[slot].ai[0], 0.0, "no target acquired");
+
+        // Live control: a player centred on the fireball is hit at < 20 px.
+        let w2 = World::new("f344b".into(), 64, 64);
+        let dctx2 = ctx_for(&w2);
+        let mut live = crate::player::Player::spawn(&w2);
+        live.x = 200.0;
+        live.y = 200.0;
+        live.dead = false;
+        let (lx, ly) = live.center();
+        let mut pool2 = ProjectilePool::new();
+        let slot2 = pool2
+            .spawn_with_data_ai_owned(
+                CULTIST_BOSS_FIRE_BALL,
+                0,
+                lx - 20.0,
+                ly - 20.0,
+                0.0,
+                0.0,
+                30,
+                0.0,
+                0.0,
+                1.0,
+            )
+            .expect("the 467 slot");
+        let mut dust2 = DustPool::new();
+        let mut rng3 = tr_core::UnifiedRandom::new(7);
+        pool2.update_dust(
+            &mut w2,
+            &mut [],
+            Some((lx, ly)),
+            None,
+            Some(&mut live),
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut rng3,
+            0,
+            false,
+            &mut dust2,
+            &dctx2,
+        );
+        assert!(
+            !pool2.slots()[slot2].active,
+            "Projectile.cs:55139-55142: a live player within 20 px kills the fireball"
+        );
+    }
+
+    /// c1548 - the 538 Twinkle's `localAI[1]` latch plays `PlaySound(4, x, y, 7)`
+    /// once (`Projectile.cs:25406-25412`).
+    #[test]
+    fn f344_c1548_twinkle_538_latches_item4_once() {
+        let world = World::new("f344".into(), 64, 64);
+        let ctx = ctx_for(&world);
+        let mut dust = DustPool::new();
+        let mut p = Projectile {
+            active: true,
+            kind: 538,
+            owner: 0,
+            pos: Vec2::new(100.0, 100.0),
+            w: 12.0,
+            h: 12.0,
+            vel: Vec2::new(0.0, -2.0),
+            ai: [10.0, 0.0, 0.0, 0.0],
+            ..Default::default()
+        };
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        p.ai_spear_dust(&world, &[], &mut rng, &mut dust, &ctx);
+        assert_eq!(p.local_ai[1], 1.0, "Projectile.cs:25410: the latch");
+        assert_eq!(
+            p.wants_sound,
+            Some((4, 7, 100.0, 100.0, 0.0, 1.0)),
+            "Projectile.cs:25411: PlaySound(4, (int)pos.X, (int)pos.Y, 7)"
+        );
+        p.wants_sound = None;
+        p.ai_spear_dust(&world, &[], &mut rng, &mut dust, &ctx);
+        assert_eq!(p.local_ai[1], 1.0, "the latch holds");
+        assert_eq!(p.wants_sound, None, "one Item4 cue per life");
+    }
+
+    /// c1549 - the style-14 dust bodies are wired: the 326-328 Greek fire
+    /// `Next(3) != 0` NewDustDirect type-6 (`Projectile.cs:25511-25520`) and the
+    /// 400-402 / 1107-1109 pair (`:25538-25555`).
+    #[test]
+    fn f344_c1549_style14_fire_and_greek_fire_dust_bodies() {
+        let world = World::new("f344".into(), 64, 64);
+        let ctx = ctx_for(&world);
+
+        // 326 Greek fire: gate Next(3) taken -> one NewDustDirect type 6, then
+        // the NextFloat scale roll.
+        let mut dust = DustPool::new();
+        let mut p = Projectile {
+            active: true,
+            kind: GREEK_FIRE_1,
+            owner: 0,
+            pos: Vec2::new(100.0, 100.0),
+            w: 14.0,
+            h: 16.0,
+            vel: Vec2::ZERO,
+            tile_collide: false,
+            ..Default::default()
+        };
+        let mut rng = FixedIntRng::new(1);
+        p.ai_spear_dust(&world, &[], &mut rng, &mut dust, &ctx);
+        assert_eq!(
+            rng.ranges,
+            vec![
+                (0, 3),
+                (0, 10),
+                (0, 12),
+                (-20, 21),
+                (-20, 21),
+                (0, 3),
+                (-20, 21),
+                (-10, 6),
+            ],
+            "Projectile.cs:25511: Next(3) + the type-6 NewDustDirect internals"
+        );
+        assert_eq!(rng.floats, 1, "the NextFloat scale roll (:25517)");
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 1, "one Greek fire dust");
+        assert_eq!(active[0].dust_type, 6);
+        assert!(active[0].no_gravity, "the :25515 noGravity");
+        assert!(
+            (active[0].scale - 1.407).abs() < 1e-4,
+            "type-6 scale (1 + 0.01) * 0.7 + 0.7 = 1.407, got {}",
+            active[0].scale
+        );
+
+        // Gate Next(3) == 0: nothing spawns, one draw.
+        let mut dust0 = DustPool::new();
+        let mut p0 = p.clone();
+        let mut rng0 = FixedIntRng::new(0);
+        p0.ai_spear_dust(&world, &[], &mut rng0, &mut dust0, &ctx);
+        assert_eq!(rng0.ranges, vec![(0, 3)], "the missed gate draws once");
+        assert_eq!(rng0.floats, 0);
+        assert!(dust0.slots().iter().all(|d| !d.active), "no dust on a miss");
+
+        // 400 / 1107 family: unconditional first type-6 + Next(2) second
+        // (both taken with int 0), positions -2/+2.
+        for kind in [400u16, 401, 402, 1107, 1108, 1109] {
+            let mut dust = DustPool::new();
+            let mut p = Projectile {
+                active: true,
+                kind,
+                owner: 0,
+                pos: Vec2::new(100.0, 100.0),
+                w: 14.0,
+                h: 16.0,
+                vel: Vec2::ZERO,
+                tile_collide: false,
+                ..Default::default()
+            };
+            let mut rng = FixedIntRng::new(0);
+            p.ai_spear_dust(&world, &[], &mut rng, &mut dust, &ctx);
+            let block = [
+                (0, 10),
+                (0, 12),
+                (-20, 21),
+                (-20, 21),
+                (0, 3),
+                (-20, 21),
+                (-10, 6),
+            ];
+            let mut want = Vec::new();
+            want.extend_from_slice(&block);
+            want.push((0, 50));
+            want.push((0, 2));
+            want.extend_from_slice(&block);
+            want.push((0, 50));
+            assert_eq!(
+                rng.ranges, want,
+                "kind {kind}: Projectile.cs:25538-25555 first + Next(2) second"
+            );
+            let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+            assert_eq!(active.len(), 2, "kind {kind}: two type-6 dusts");
+            assert!(active.iter().all(|d| d.dust_type == 6 && d.no_gravity));
+            assert!(
+                (active[0].position.x - 102.0).abs() < 1e-4
+                    && (active[0].position.y - 106.0).abs() < 1e-4,
+                "kind {kind}: the -2/+2 offset, got {:?}",
+                active[0].position
+            );
+        }
+
+        // 400 with the second gate missed: one dust only.
+        let mut dust = DustPool::new();
+        let mut p = Projectile {
+            active: true,
+            kind: 400,
+            owner: 0,
+            pos: Vec2::new(100.0, 100.0),
+            w: 14.0,
+            h: 16.0,
+            vel: Vec2::ZERO,
+            tile_collide: false,
+            ..Default::default()
+        };
+        let mut rng = FixedIntRng::new(1);
+        p.ai_spear_dust(&world, &[], &mut rng, &mut dust, &ctx);
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 1, "the missed Next(2) leaves one dust");
+        assert_eq!(rng.ranges.last(), Some(&(0, 2)), "the second gate still draws");
     }
 }
