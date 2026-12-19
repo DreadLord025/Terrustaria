@@ -9416,10 +9416,16 @@ impl Projectile {
                 // int-id Dig thud (case 0's `Next(3)` + pitch rolls ride the
                 // drain's stream) plays at the PRE-move `position`;
                 // `UpdatePosition` (`:19878`) adds the (clipped/bounced)
-                // velocity afterwards. The single intent slot keeps the whoosh
-                // when both land on one sub-step (the recorded deviation).
+                // velocity afterwards. The whoosh head (`:39538-39543`) and
+                // this thud are independent C# plays in one tick: when the
+                // whoosh holds `wants_sound`, the thud parks on the second
+                // cue slot (the aiStyle-197 pair convention) so both keep C#
+                // order (whoosh first, thud second).
+                let thud = (0, 0, self.pos.x, self.pos.y, 0.0, 1.0);
                 if self.wants_sound.is_none() {
-                    self.wants_sound = Some((0, 0, self.pos.x, self.pos.y, 0.0, 1.0));
+                    self.wants_sound = Some(thud);
+                } else {
+                    self.wants_sound_extra = Some(thud);
                 }
                 // `UpdatePosition` (`:19858` → `:20445`) integrates the
                 // POST-bounce velocity on the bounce tick — the boomerang
@@ -9630,6 +9636,9 @@ impl Projectile {
         // `:43737-43741` вЂ” the Flaming Mace's water extinguish.
         if self.kind == FLAMING_MACE && self.flail_in_liquid(world) {
             self.kind = MACE;
+            // `Projectile.cs:44512-44516`: the 948->947 morph sets
+            // `netUpdate = true` beside the type change.
+            self.net_update = true;
         }
         // `:43832-43835` вЂ” the 26/35 `drawLayer = 0` branch keys on `ai[2]`,
         // whose only C# writer is the sentry-backpack tail (unreachable for
@@ -33848,8 +33857,8 @@ impl ProjectilePool {
         // leaves every wall standing (`ExplodeTiles` `:78738-78752`).
         let wall_splode = {
             let mut found = false;
-            'wall: for ty in min_j..=max_j {
-                for tx in min_i..=max_i {
+            'wall: for tx in min_i..=max_i {
+                for ty in min_j..=max_j {
                     let dx = (tx as f32 - ccx).abs();
                     let dy = (ty as f32 - ccy).abs();
                     if dx * dx + dy * dy < radius * radius {
@@ -33864,8 +33873,11 @@ impl ProjectilePool {
             }
             found
         };
-        for ty in min_j..=max_j {
-            for tx in min_i..=max_i {
+        // `ExplodeTiles` (`Projectile.cs:80465-80467`): `i` (X) is the outer
+        // loop and `j` (Y) the inner one, so the kill order and the wall-cue
+        // order are x-major.
+        for tx in min_i..=max_i {
+            for ty in min_j..=max_j {
                 let dx = (tx as f32 - ccx).abs();
                 let dy = (ty as f32 - ccy).abs();
                 if (dx * dx + dy * dy).sqrt() >= radius {
@@ -33886,13 +33898,14 @@ impl ProjectilePool {
                             world.height - 200,
                             world.downed_golem,
                         );
-                        // The `KillTile` entry refuses the same `CanKillTile`
-                        // cases (`CheckTileBreakability`,
-                        // `WorldGen.cs:62377-62461`): the container-above scan
-                        // (2 - so the support cell under a chest is never dug
-                        // out either; the chest CELL itself was already
-                        // refused by `can_explode_tile`), the locked door (1).
-                        if flag && tr_core::edit::can_kill_tile(world, tx, ty, |_, _| false) {
+                        // `WorldGen.cs:64165-64173`: `WorldGen.KillTile(i, j)`
+                        // gates on `CheckTileBreakability(i, j)` (`:62980-
+                        // 63066`): 0 breaks, 1 is the fail tick (no break; the
+                        // port has no tile-fail dust/sound lane here), 2 is a
+                        // silent refusal (a locked door below, a container or
+                        // tree above, ...). The rocket crater uses the same
+                        // gate (F089 c1659).
+                        if flag && tr_core::edit::check_tile_breakability(world, tx, ty) == 0 {
                             // `WorldGen.KillTile(i, j)` вЂ” the default drops
                             // stay on (the C# passes no `noItem`).
                             let _ = tr_core::edit::kill_tile(world, tx, ty, false, &mut tr_core::UnifiedRandom::default());
@@ -33905,8 +33918,9 @@ impl ProjectilePool {
                 }
                 // `ExplodeTiles`' wall walk: the 3Г—3 around the cell (the C#
                 // walks it for air cells too вЂ” the `flag` default above).
-                for wy in (ty - 1)..=(ty + 1) {
-                    for wx in (tx - 1)..=(tx + 1) {
+                // `:80493-80495`: `k` (X) is the outer loop, `l` (Y) inner.
+                for wx in (tx - 1)..=(tx + 1) {
+                    for wy in (ty - 1)..=(ty + 1) {
                         let Some(wt) = world.tile(wx, wy) else {
                             continue;
                         };
@@ -34119,7 +34133,23 @@ impl ProjectilePool {
                         for l in (j - 1)..=(j + 1) {
                             if let Some(wt) = world.tile(k, l) {
                                 if wall_splode && wt.wall != 0 && wt.wall != 350 {
-                                    let _ = tr_core::edit::break_wall(world, k, l);
+                                    // `ExplodeTiles` `:80500` -> `WorldGen.KillWall(k, l)`:
+                                    // `KillWall_PlaySounds` (`WorldGen.cs:60384-60399`)
+                                    // runs on the break AND the failure arm, so the cue
+                                    // queues for both outcomes (bomb-crater shape).
+                                    if let Some(outcome) =
+                                        tr_core::edit::kill_wall(world, k, l, false)
+                                    {
+                                        let wall = match outcome {
+                                            tr_core::edit::WallBreak::Broken(w)
+                                            | tr_core::edit::WallBreak::Failed(w) => w,
+                                        };
+                                        self.pending_wall_break_sounds.push((
+                                            tr_core::edit::kill_wall_sound(wall),
+                                            k as f32 * 16.0,
+                                            l as f32 * 16.0,
+                                        ));
+                                    }
                                 }
                             }
                         }
@@ -34437,22 +34467,29 @@ impl ProjectilePool {
             return None;
         }
         if p.ai[0] == 0.0 {
-            // The state-0 ellipse: the closest point of the NPC's RAW rect
+            // The state-0 ellipse: the closest point of the NPC's getRect box
             // to the mounted center, the Y squash, the 55-px radius. The
             // port's `Npc::contains` pads the box by 4 px; the C# uses the
-            // rect itself (`targetRect`), so the raw x/y + sizeГ—scale read
-            // is deliberate.
+            // integer rect itself (`targetRect = targetNPC.getRect()` =
+            // `Rectangle((int)position.X, (int)position.Y, width, height)`,
+            // `NPC.cs:91289-91292`), so the box origin truncates to int
+            // before the clamp (`Projectile.cs:15357`).
             let mounted = inputs.mounted_center?;
             let (w, h) = npc.size();
-            // ClosestPointInRect.
-            let px = mounted.0.clamp(npc.x, npc.x + w);
-            let py = mounted.1.clamp(npc.y, npc.y + h);
-            let dy_raw = py - mounted.1;
+            let cp = closest_point_in_rect(
+                (npc.x as i32) as f32,
+                (npc.y as i32) as f32,
+                w,
+                h,
+                mounted.0,
+                mounted.1,
+            );
+            let dy_raw = cp.y - mounted.1;
             // `obj.gravDir > 0f && vector2.Y > 0f` вЂ” the clamped point below
             // the player tightens the squash to 0.4.
             let num = if dy_raw > 0.0 { 0.4 } else { 0.8 };
             let dy = dy_raw / num;
-            let dx = px - mounted.0;
+            let dx = cp.x - mounted.0;
             if (dx * dx + dy * dy).sqrt() > 55.0 {
                 return None;
             }
@@ -62683,13 +62720,11 @@ mod s1_p_i08_boomerang_tests {
 
     #[test]
     fn s1_p_i08_the_wall_thud_queues_the_dig_cue() {
-        // `:19571`: `PlaySound(0, (int)X, (int)Y)` вЂ” the int-id Dig thud
-        // rides the intent out (the whoosh keeps the single slot when both
-        // land on one sub-step вЂ” the recorded deviation).
+        // `:19591` + `:39538-39543`: the whoosh head's Item7 and the bounce
+        // tick's int-id Dig thud are independent C# plays — when both land on
+        // one sub-step BOTH queue, whoosh first, thud second.
         let mut pool = ProjectilePool::new();
         pool.spawn_with_data(WOODEN_BOOMERANG, 128.0, 256.0, 10.0, 0.0, 10, 5.0);
-        // Silence the whoosh head so the bounce tick's cue is observable.
-        pool.slots_mut()[0].sound_delay = 100;
         let mut w = world();
         for y in 12..24 {
             for x in 14..20 {
@@ -62697,16 +62732,22 @@ mod s1_p_i08_boomerang_tests {
             }
         }
         let mut rng = tr_core::tile_light::FastRandom::new(7);
-        let mut thud = None;
+        let mut cues = Vec::new();
         for _ in 0..20 {
+            // Keep the whoosh armed so the bounce tick carries both plays.
+            pool.slots_mut()[0].sound_delay = 0;
             tick(&mut pool, &mut w, Some((100.0, 900.0)), 1.0, &mut rng);
-            if let Some(cue) = pool.drain_proj_sounds().into_iter().next() {
-                thud = Some(cue);
+            let drained = pool.drain_proj_sounds();
+            if pool.slots[0].ai[0] == 1.0 {
+                cues = drained;
                 break;
             }
         }
-        let cue = thud.expect("the bounce queued a cue");
-        assert_eq!((cue.0, cue.1), (0, 0), "the int-id Dig play");
+        assert_eq!(
+            cues.iter().map(|c| (c.0, c.1)).collect::<Vec<_>>(),
+            vec![(2, 7), (0, 0)],
+            "Projectile.cs:39543 then 19591: the whoosh and the bounce Dig thud"
+        );
     }
 
     #[test]
@@ -63436,6 +63477,10 @@ mod flail_tests {
         let ins = inputs(None, true, (480.0, 100.0), (480.0, 100.0));
         tick(&mut w, &mut pool, ins);
         assert_eq!(pool.slots[slot].kind, MACE, "the water morph lands");
+        assert!(
+            pool.slots[slot].net_update,
+            "Projectile.cs:44515: the morph arms netUpdate"
+        );
         // Lava does not morph.
         let mut w = world();
         let i = w.index(30, 6);
@@ -63445,6 +63490,10 @@ mod flail_tests {
         let ins = inputs(None, true, (480.0, 100.0), (480.0, 100.0));
         tick(&mut w, &mut pool, ins);
         assert_eq!(pool.slots[slot].kind, FLAMING_MACE, "lava keeps the flame");
+        assert!(
+            !pool.slots[slot].net_update,
+            "the lava arm leaves netUpdate clear"
+        );
     }
 
     #[test]
@@ -63613,6 +63662,28 @@ mod flail_tests {
         pool.update(&mut w, &mut npcs, Some((500.0, 500.0)), None, None,
             YoyoInputs::default(), ins, &mut tr_core::tile_light::FastRandom::new(7), 0, true);
         assert_eq!(npcs[0].hp, hp, "the sagging squash (0.4) misses at 30 px");
+    }
+
+    #[test]
+    fn f345_c1661_the_state_0_ellipse_uses_the_int_truncated_get_rect() {
+        // `Colliding` `:15357` - `targetRect.ClosestPointInRect(mountedCenter)`
+        // with `targetRect = targetNPC.getRect()` = `Rectangle((int)position.X,
+        // (int)position.Y, width, height)` (`NPC.cs:91289-91292`). Mounted at
+        // (500, 500), slime raw x 555.5 clamps to 555.5 (dx 55.5 > 55, miss);
+        // its getRect left edge 555 gives dx 55.0 <= 55 (hit).
+        let mut w = ground();
+        let mut npcs = [Npc::spawn_slime(&w, 20).unwrap()];
+        let (mut pool, slot) = spawn(BALL_O_HURT, 500.0 - 11.0, 500.0 - 11.0);
+        pool.slots[slot].local_ai[1] = 13.0;
+        npcs[0].x = 555.5;
+        npcs[0].y = 490.0;
+        let ins = inputs(Some((600.0, 500.0)), true, (500.0, 500.0), (500.0, 500.0));
+        pool.update(&mut w, std::slice::from_mut(&mut npcs[0]), Some((500.0, 500.0)), None, None,
+            YoyoInputs::default(), ins, &mut tr_core::tile_light::FastRandom::new(7), 0, true);
+        assert!(
+            npcs[0].hp < npcs[0].max_hp,
+            "getRect truncation: the 555 edge is 55 px from the mount (hit)"
+        );
     }
 
     #[test]
@@ -64545,7 +64616,7 @@ mod bomb_tests {
         // The dungeon wall sits behind a stone tile inside the radius; the
         // 3×3 walks re-visit it, but after the first Failed attempt the
         // queue holds ONE intent per visit of a still-walled cell — the
-        // walk order is (ty, tx, wy, wx), the centre's own 3×3 first.
+        // walk order is (tx, ty, wx, wy), the centre's own 3×3 first.
         let i = w.index(20, 20);
         w.tiles[i].wall = 7;
         // `ShouldWallExplode` (`Projectile.cs:78616-78633`) only breaks walls
@@ -64619,6 +64690,136 @@ mod bomb_tests {
         assert!(
             pool.drain_wall_break_sounds().is_empty(),
             "the caller's 350 gate (`:78743`) queues nothing"
+        );
+    }
+
+    /// AUDIT 3 c1655 - `Projectile.ExplodeTiles` walks the crater X-major
+    /// (`Projectile.cs:80465-80467`: `i` outer, `j` inner) and its 3x3 wall
+    /// walk is X-major too (`:80493-80495`: `k` outer, `l` inner). Place two
+    /// glass walls whose scan order differs between the two loop orders: the
+    /// old y-major walk broke (12,17) first, the C# x-major one breaks
+    /// (7,22) first.
+    #[test]
+    fn f345_c1655_the_crater_wall_walk_is_x_major() {
+        let mut w = world();
+        for (x, y) in [(7, 22), (12, 17)] {
+            let i = w.index(x, y);
+            w.tiles[i].wall = 21; // glass -> Shatter (13, 1) on the break arm
+        }
+        let mut pool = ProjectilePool::new();
+        pool.slots_mut()[0] = Projectile {
+            active: true,
+            kind: BOMB,
+            owner: 0,
+            pos: Vec2::new(160.0, 320.0),
+            w: 16.0,
+            h: 16.0,
+            ..Default::default()
+        };
+        pool.explode_bomb(0, &mut w, &mut []);
+        assert_eq!(w.tile(7, 22).unwrap().wall, 0, "the (7,22) glass broke");
+        assert_eq!(w.tile(12, 17).unwrap().wall, 0, "the (12,17) glass broke");
+        let queued = pool.drain_wall_break_sounds();
+        assert_eq!(
+            queued,
+            vec![
+                ((13, 1), 7.0 * 16.0, 22.0 * 16.0),
+                ((13, 1), 12.0 * 16.0, 17.0 * 16.0),
+            ],
+            "ExplodeTiles X-major (Projectile.cs:80465-80467): (7,22) before (12,17)"
+        );
+    }
+
+    /// AUDIT 3 c1656 - `ExplodeTiles`' `WorldGen.KillTile(i, j)` gate is
+    /// `CheckTileBreakability` (`WorldGen.cs:64165-64173`, `:62980-63066`):
+    /// a locked door below refuses (2), while a non-solid tile under a
+    /// container takes the early zero (`:63003-63006`) and breaks.
+    #[test]
+    fn f345_c1656_the_crater_uses_check_tile_breakability() {
+        // (a) Stone at (10,20) with a locked golden door directly below
+        // (10,21): CheckTileBreakability == 2 (`WorldGen.cs:62999-63001`) and
+        // the stone survives (can_kill_tile never checked the cell below).
+        let mut w = world();
+        put(&mut w, 10, 20, 1);
+        put(&mut w, 10, 21, 10);
+        {
+            let t = w.tile_mut(10, 21).unwrap();
+            t.frame_y = 600; // the golden-door band 594..=646
+            t.frame_x = 0;
+        }
+        let mut pool = ProjectilePool::new();
+        pool.slots_mut()[0] = Projectile {
+            active: true,
+            kind: BOMB,
+            owner: 0,
+            pos: Vec2::new(160.0, 320.0),
+            w: 16.0,
+            h: 16.0,
+            ..Default::default()
+        };
+        pool.explode_bomb(0, &mut w, &mut []);
+        assert!(
+            w.tile(10, 20).is_some_and(|t| t.active()),
+            "a locked door below refuses the break (CheckTileBreakability == 2)"
+        );
+        // (b) A non-solid torch (4) under a chest (21) takes the early 0
+        // (`:63003-63006`) and breaks, even though `can_kill_tile` refused
+        // any cell under a container.
+        let mut w = world();
+        put(&mut w, 10, 20, 4);
+        put(&mut w, 10, 19, 21);
+        let mut pool = ProjectilePool::new();
+        pool.slots_mut()[0] = Projectile {
+            active: true,
+            kind: BOMB,
+            owner: 0,
+            pos: Vec2::new(160.0, 320.0),
+            w: 16.0,
+            h: 16.0,
+            ..Default::default()
+        };
+        pool.explode_bomb(0, &mut w, &mut []);
+        assert!(
+            !w.tile(10, 20).is_some_and(|t| t.active()),
+            "the non-solid torch under the chest breaks via the early 0"
+        );
+        assert!(
+            w.tile(10, 19).is_some_and(|t| t.active()),
+            "the chest above is refused by CanExplodeTile"
+        );
+    }
+
+    /// AUDIT 3 c1660 - the rocket crater's `ExplodeTiles` wall walk calls
+    /// `WorldGen.KillWall(k, l)` (`Projectile.cs:80500`): `KillWall_PlaySounds`
+    /// (`WorldGen.cs:60384-60399`) runs on the break AND the failure arm, so
+    /// the rocket queues the cue like the bomb crater (`kill_wall_sound`).
+    #[test]
+    fn f345_c1660_the_rocket_crater_queues_wall_break_sounds() {
+        let mut w = world();
+        w.tiles[w.index(10, 20)].wall = 21; // glass -> Shatter (13, 1)
+        w.tiles[w.index(11, 20)].wall = 7; // pre-Skeletron dungeon wall -> Dig fail (0, 1)
+        let mut pool = ProjectilePool::new();
+        pool.slots_mut()[0] = Projectile {
+            active: true,
+            kind: 143, // Rocket IV: radius 5 (`Projectile.cs:77318-77321`)
+            owner: 0,
+            pos: Vec2::new(160.0, 320.0),
+            w: 16.0,
+            h: 16.0,
+            ..Default::default()
+        };
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        pool.explode_rocket(0, &mut w, &mut [], (false, false), &mut rng, 0.0, 0, None);
+        assert_eq!(w.tile(10, 20).unwrap().wall, 0, "the glass wall broke");
+        assert_eq!(w.tile(11, 20).unwrap().wall, 7, "the dungeon wall refused");
+        let queued = pool.drain_wall_break_sounds();
+        assert_eq!(
+            queued,
+            vec![
+                ((13, 1), 10.0 * 16.0, 20.0 * 16.0),
+                ((0, 1), 11.0 * 16.0, 20.0 * 16.0),
+            ],
+            "the rocket crater queues the broken and the failed wall cue"
         );
     }
 
