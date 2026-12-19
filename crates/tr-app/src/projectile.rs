@@ -95861,10 +95861,17 @@ mod w4_e4_orchestra_wiring_tests_extra {
         assert!((q[0].1.movement.length() - 0.4).abs() < 1e-4, "the ×0.4 magnitude");
     }
 
-    /// `Projectile.cs:14264-14271` — the Stardust Guardian's (623) hit queues
-    /// StardustPunch with the 3 + 3×NextFloat magnitude. The argument draws
-    /// (Y-jitter dir, movement-Y dir, magnitude float) ride inline: THREE
-    /// draws before the queue (the position lerp/closest-point are draw-free).
+    /// `Projectile.cs:14258-14262` — the Stardust Guardian's (623) hit queues
+    /// StardustPunch with
+    /// `MovementVector = new Vector2(direction, Main.rand.NextFloatDirection() * 0.5f) * (3f + 3f * Main.rand.NextFloat())`.
+    /// The argument draws (Y-jitter dir, movement-Y dir, magnitude float) ride
+    /// inline: THREE draws for the punch settings (the position
+    /// lerp/closest-point are draw-free).
+    ///
+    /// c1845 — the old bound `mag < 6.5` read the scalar `3 + 3×NextFloat`
+    /// span `[3, 6)` as the vector length and dropped the
+    /// `NextFloatDirection × 0.5` Y term: `|movement| = sqrt(1 + (0.5·dir)²)·(3 + 3f)`,
+    /// whose supremum is `6·sqrt(1.25) ≈ 6.7082`, not 6.5.
     #[test]
     fn w4_e4_the_stardust_guardian_hit_draws_three_and_queues() {
         let w = world();
@@ -95883,9 +95890,23 @@ mod w4_e4_orchestra_wiring_tests_extra {
         let q = pool.drain_orchestra();
         assert_eq!(q.len(), 1, "the 623 hit queues one StardustPunch");
         assert_eq!(q[0].0, crate::orchestrator_dust::orchestra_kind::STARDUST_PUNCH);
-        // The movement magnitude is in [3, 6) (3 + 3×[0,1)).
-        let mag = q[0].1.movement.length();
-        assert!(mag >= 3.0 && mag < 6.5, "the 3+3×NextFloat magnitude: {mag}");
+        // `Projectile.cs:14261` — the X component (`direction = 1`) is the
+        // scalar `3f + 3f * NextFloat()`, inside [3, 6).
+        let mv = q[0].1.movement;
+        let scale = mv.x.abs();
+        assert!(scale >= 3.0 && scale < 6.0, "the 3+3×NextFloat scale: {scale}");
+        // The `NextFloatDirection() * 0.5f` Y term widens the vector length
+        // to [3, 6·sqrt(1.25)) ≈ [3, 6.7082): assert the invariant bound.
+        let mag = mv.length();
+        assert!(
+            mag >= 3.0 && mag < 6.0 * 1.25f32.sqrt() + 1e-4,
+            "the punch movement length (≤ 6√1.25 ≈ 6.7082): {mag}"
+        );
+        // Draw census for the whole hit: `DamageVar`'s `Next(-15, 16)` (1),
+        // the owned hit's `NextVector2FromRectangle` pair (2), then the
+        // punch settings' two `NextFloatDirection` (`NextDouble`) + one
+        // `NextFloat` (`:14261`) (3) = 6.
+        assert_eq!(rng.draws, 6, "DamageVar + settings pair + 3 punch draws");
     }
 
     /// c1692 — `Projectile.cs:14266` clamps `Center` into `targetNPC.Hitbox`;
@@ -97542,10 +97563,64 @@ mod w4_g3_doc_sweep_proj_hooks_tests_extra {
     }
 
     fn hit(pool: &mut ProjectilePool, w: &World, slot: usize, npc: &mut Npc) {
+        hit_rng(pool, w, slot, npc, &mut tr_core::tile_light::FastRandom::new(7));
+    }
+
+    fn hit_rng(
+        pool: &mut ProjectilePool,
+        w: &World,
+        slot: usize,
+        npc: &mut Npc,
+        rng: &mut dyn tr_core::loot::DropRng,
+    ) {
         pool.damage_pve(
-            w, slot, std::slice::from_mut(npc), None, None, None,
-            &mut tr_core::tile_light::FastRandom::new(7),
+            w,
+            slot,
+            std::slice::from_mut(npc),
+            None,
+            None,
+            None,
+            rng,
         );
+    }
+
+    /// A scripted stream for the exact-damage witnesses (`c1849`, `c1850`):
+    /// the ranged crit roll `Next(1, 101)` misses (100 > 0 % crit chance),
+    /// `DamageVar`'s `Next(-15, 16)` is the neutral 0 % roll (×1.00), and the
+    /// owned hit's `NextVector2FromRectangle` pair is a fixed 0.5.
+    struct NeutralRng {
+        ranges: Vec<(i32, i32)>,
+        floats: usize,
+    }
+
+    impl NeutralRng {
+        fn new() -> Self {
+            Self { ranges: Vec::new(), floats: 0 }
+        }
+    }
+
+    impl tr_core::loot::DropRng for NeutralRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.ranges.push((min, max));
+            match (min, max) {
+                (1, 101) => 100, // the crit roll: no crit at 0 % chance
+                (-15, 16) => 0,  // DamageVar: ×1.00
+                _ => panic!("unexpected Next({min}, {max})"),
+            }
+        }
+        fn next_float(&mut self) -> f32 {
+            self.floats += 1;
+            0.5
+        }
+    }
+
+    /// Marks tile `(x, y)` as an active solid dirt tile (kind 1 is in
+    /// `TILE_SOLID`; the `Conditions.IsSolid` predicate of `aura_solid_at`).
+    fn put_solid(w: &mut World, x: i32, y: i32) {
+        use tr_core::tile::{Tile, FLAG_ACTIVE};
+        let i = w.index(x, y);
+        w.tiles[i] = Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= FLAG_ACTIVE;
     }
 
     /// J — the 1088 Acorn dies on its first NPC hit (`Projectile.cs:13959-13962`).
@@ -97585,19 +97660,53 @@ mod w4_g3_doc_sweep_proj_hooks_tests_extra {
         }
     }
 
-    /// C — the 710 Betsy Arrow's air bonus: no solid tile 12 below → ×1.5
-    /// (`Projectile.cs:13014-13017`). The air world has no tiles, so the bonus
-    /// always fires; the damage lands heavier than the base.
+    /// C — the 710 Betsy Arrow's air bonus (`Projectile.cs:12974-12977`:
+    /// `if (type == 710 && !WorldUtils.Find(Center.ToTileCoordinates(),
+    /// Searches.Chain(new Searches.Down(12), notNull, solid), out _))
+    /// dmg = (int)((float)dmg * 1.5f);`). c1849: the old witness only
+    /// asserted `npc.hp < hp0`, never the ×1.5 itself. With the scripted
+    /// neutral stream (crit miss, `DamageVar` ×1.00), 100 rolls to 100:
+    /// over air the bonus gives `(int)(100f * 1.5f)` = 150, struck vs the
+    /// slime's defense 2 → 150 − 1 = 149; with a solid tile inside
+    /// `Down(12)` the bonus is skipped → 100 − 1 = 99.
     #[test]
     fn w4_g3_ds_the_betsy_arrow_air_bonus_fires_over_air() {
-        let w = air();
+        let mut w = air();
+        // Air: the empty world has no solid tile in the Down(12) chain.
         let mut pool = ProjectilePool::new();
         let slot = pool.spawn_with_data(710, 500.0, 500.0, 0.0, 0.0, 100, 0.0)
             .expect("the 710 row");
         let mut npc = npc_at(NpcKind::Slime, 500.0, 500.0);
-        let hp0 = npc.hp;
-        hit(&mut pool, &w, slot, &mut npc);
-        assert!(npc.hp < hp0, "the air-bonus hit lands");
+        npc.hp = 100_000;
+        npc.max_hp = 100_000;
+        let mut rng = NeutralRng::new();
+        hit_rng(&mut pool, &w, slot, &mut npc, &mut rng);
+        assert_eq!(
+            100_000 - npc.hp,
+            149,
+            "air: 100 → DamageVar 100 → ×1.5 = 150 → minus defense 1"
+        );
+        assert_eq!(rng.ranges, vec![(1, 101), (-15, 16)], "crit then DamageVar");
+        assert_eq!(rng.floats, 2, "the owned hit's NextVector2FromRectangle pair");
+
+        // Solid: the arrow centre is (505, 505) → tile (31, 31); a solid
+        // tile at (31, 35) sits inside `Searches.Down(12)` (y 31..=42).
+        put_solid(&mut w, 31, 35);
+        let mut pool = ProjectilePool::new();
+        let slot = pool.spawn_with_data(710, 500.0, 500.0, 0.0, 0.0, 100, 0.0)
+            .expect("the 710 row");
+        let mut npc = npc_at(NpcKind::Slime, 500.0, 500.0);
+        npc.hp = 100_000;
+        npc.max_hp = 100_000;
+        let mut rng = NeutralRng::new();
+        hit_rng(&mut pool, &w, slot, &mut npc, &mut rng);
+        assert_eq!(
+            100_000 - npc.hp,
+            99,
+            "solid in Down(12): the ×1.5 is skipped → 100 − 1"
+        );
+        assert_eq!(rng.ranges, vec![(1, 101), (-15, 16)], "crit then DamageVar");
+        assert_eq!(rng.floats, 2, "the owned hit's NextVector2FromRectangle pair");
     }
 
     /// N — the 710 Betsy Arrow's sharpnel fan: 5 children, ai1 = -1, the
@@ -97696,12 +97805,48 @@ mod w4_g3_doc_sweep_proj_hooks_tests_extra {
         assert_eq!(pool.slots()[slot2].penetrate, 2, "the main spend only");
     }
 
-    /// F — the 968 Pew-matic Horn's ai[1] damage multiplier table
-    /// (`Projectile.cs:14470-14548`). Pitch 3 → ×0.1, pitch 22 → ×2.0.
+    /// F — the 968 Pew-matic Horn's `ai[1]` damage multiplier table
+    /// (`Projectile.cs:14468-14546`, the `switch ((int)ai[1])` over 0..23,
+    /// default `num = 1f` at `:14470`). c1850: the old witness iterated
+    /// only three pitches, never asserted the ×1.0 pitch, and used loose
+    /// `< 100`/`> 100` bounds. With the scripted neutral stream (crit miss,
+    /// `DamageVar` ×1.00) and a defense-free victim, the dealt damage is
+    /// exactly `(int)(100f * mult)` (`:12852` truncation) — the full table
+    /// plus the truncation (`7.9` → 7) and default (`-1`, `24`) arms.
     #[test]
     fn w4_g3_ds_the_pew_matic_pitch_scales_damage() {
         let w = air();
-        for (pitch, mult) in [(3.0f32, 0.1f32), (22.0, 2.0), (1.0, 1.0)] {
+        for (pitch, mult, dealt) in [
+            (0.0f32, 1.5f32, 150),
+            (1.0, 1.0, 100),
+            (2.0, 1.5, 150),
+            (3.0, 0.1, 10),
+            (4.0, 1.0, 100),
+            (5.0, 1.0, 100),
+            (6.0, 1.0, 100),
+            (7.0, 0.25, 25),
+            (8.0, 1.0, 100),
+            (9.0, 0.75, 75),
+            (10.0, 0.5, 50),
+            (11.0, 0.5, 50),
+            (12.0, 0.5, 50),
+            (13.0, 0.5, 50),
+            (14.0, 0.5, 50),
+            (15.0, 0.5, 50),
+            (16.0, 0.5, 50),
+            (17.0, 1.5, 150),
+            (18.0, 1.6, 160),
+            (19.0, 1.8, 180),
+            (20.0, 1.9, 190),
+            (21.0, 1.7, 170),
+            (22.0, 2.0, 200),
+            (23.0, 1.9, 190),
+            // `(int)` truncation: 7.9 → case 7 (×0.25).
+            (7.9, 0.25, 25),
+            // Out-of-range pitches keep the `num = 1f` default.
+            (-1.0, 1.0, 100),
+            (24.0, 1.0, 100),
+        ] {
             let mut pool = ProjectilePool::new();
             let slot = pool.spawn_with_data(PEW_MATIC_SHOT, 500.0, 500.0, 0.0, 0.0, 100, 0.0)
                 .expect("the 968 row");
@@ -97709,13 +97854,20 @@ mod w4_g3_doc_sweep_proj_hooks_tests_extra {
             let mut npc = npc_at(NpcKind::Slime, 500.0, 500.0);
             npc.hp = 100_000;
             npc.max_hp = 100_000;
-            hit(&mut pool, &w, slot, &mut npc);
-            let dealt = 100_000 - npc.hp;
-            if mult < 1.0 {
-                assert!(dealt < 100, "pitch {pitch} ×{mult} cuts the damage");
-            } else if mult > 1.0 {
-                assert!(dealt > 100, "pitch {pitch} ×{mult} boosts the damage");
-            }
+            npc.defense_override = Some(0);
+            let mut rng = NeutralRng::new();
+            hit_rng(&mut pool, &w, slot, &mut npc, &mut rng);
+            let got = 100_000 - npc.hp;
+            assert_eq!(got, dealt, "pitch {pitch} ×{mult}: (int)(100f × {mult})");
+            assert_eq!(
+                rng.ranges,
+                vec![(1, 101), (-15, 16)],
+                "pitch {pitch}: the crit roll then DamageVar"
+            );
+            assert_eq!(
+                rng.floats, 2,
+                "pitch {pitch}: the owned hit's NextVector2FromRectangle pair"
+            );
         }
     }
 
