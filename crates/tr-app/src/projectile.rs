@@ -16261,29 +16261,49 @@ impl Projectile {
     /// disarms the `:32251` fork gate). Unlike the stock [`Self::kill_step`]
     /// the bolt does NOT die here: the stationary branch kills it after
     /// `extraUpdates * 2` sub-steps (`:32156-32174`, oldPos-equal).
+    ///
+    /// c1592 - the C# `HandleMovement` resolves the move through
+    /// `Collision.TileCollision` + `SlopeCollision` (`:17865`/`:17904`) and
+    /// the blocked arm `:18324-18332` runs INSIDE `if (localAI[1] < 1f)`
+    /// (`localAI[1] += 2; position += velocity; velocity = Vector2.Zero;`),
+    /// where `velocity` is the COLLISION-RESOLVED vector — not the raw
+    /// pre-hit step. The `:17604` gate (`type == 580 && localAI[1] > 0f`)
+    /// skips the collision pass once latched.
     fn vortex_bolt_step(&mut self, world: &World) {
         if !self.tile_collide {
+            self.pos += self.vel;
+            return;
+        }
+        // `:17604` — `type == 580 && localAI[1] > 0f` skips the whole
+        // collision pass; the `UpdatePosition` integrate is the bare move.
+        if self.local_ai[1] > 0.0 {
             self.pos += self.vel;
             return;
         }
         let (cw, ch, ox, oy) = self.collision_params();
         let cx = self.pos.x + ox;
         let cy = self.pos.y + oy;
-        let nx = cx + self.vel.x;
-        let ny = cy + self.vel.y;
-        let hit = crate::player::collides_rect(world, nx, cy, cw, ch)
-            || crate::player::collides_rect(world, cx, ny, cw, ch);
-        self.pos += self.vel;
-        if hit {
+        let hit_x = crate::player::collides_rect(world, cx + self.vel.x, cy, cw, ch);
+        let hit_y = crate::player::collides_rect(world, cx, cy + self.vel.y, cw, ch);
+        // `:17865`/`:17904` — the collision-resolved velocity: a blocked axis
+        // is zeroed (`Collision.TileCollision`).
+        let resolved = Vec2::new(
+            if hit_x { 0.0 } else { self.vel.x },
+            if hit_y { 0.0 } else { self.vel.y },
+        );
+        if hit_x || hit_y {
             if self.local_ai[1] < 1.0 {
-                self.local_ai[1] += 2.0; // `:18312` (`< 1` gate at `:18310`)
+                self.local_ai[1] += 2.0; // `:18328` (`< 1` gate at `:18326`)
+                self.pos += resolved; // `:18329` the resolved `position += velocity`
+                self.vel = Vec2::ZERO; // `:18330`
+            } else {
+                // `:18326` false — the resolved velocity stays for the
+                // `UpdatePosition` integrate (`:20466`).
+                self.pos += resolved;
+                self.vel = resolved;
             }
-            // `:18314` — `velocity = Zero`. The C# `:18313` first adds the
-            // COLLISION-RESOLVED velocity (≈ 0 on the blocked axis); the
-            // port probes before the move and cannot know it, so it stops
-            // after the full step — the documented `kill_step`
-            // approximation (a bolt may travel up to `|v|` into the tile).
-            self.vel = Vec2::ZERO;
+        } else {
+            self.pos += self.vel;
         }
     }
 
@@ -18221,21 +18241,22 @@ impl Projectile {
     /// slash (974): the scale rides `ai[0]`, the 3-tick frame machine kills
     /// at frame 12, and the rotation follows the velocity.
     ///
-    /// The sound cue (`:42231-42239`, `SoundID.Item60` at `0.15 * ai[0]`
-    /// volume) and the dust streak (`:42255-42261`, type 278 with its two
-    /// `Main.rand` draws) are SKIPPED вЂ” the pool has no sound or dust layer
-    /// (the `ai_volcano` precedent); with them go their RNG draws.
+    /// The sound cue (`:42950-42958`, `SoundID.Item60` at `0.15 * ai[0]`
+    /// volume - c1595: the C# scales the returned instance's `Volume *=
+    /// 0.15f * ai[0]` AFTER the play, which the `wants_sound` tuple's 6th
+    /// `volume_scale` field now carries) and the dust streak (`:42972-42980`,
+    /// type 278 with its two `Main.rand` draws) are skipped - the pool has
+    /// no dust layer (the `ai_volcano` precedent); with it go their RNG draws.
     fn ai_lights_bane(&mut self, world: &World) {
-        // `:42231-42239` вЂ” the one-shot slash cue: `soundDelay` latches в€’1
-        // and `SoundID.Item60` queues at `base.Center` (S1-E-21h). The C#
-        // scales the returned instance's Volume by `0.15f * ai[0]` AFTER
-        // the play вЂ” that post-gate scale is DEFERRED (the queueв†’drain
-        // batch plays at the style's own volume; ANALYSIS S1-E-21h).
+        // `:42950-42958` - the one-shot slash cue: `soundDelay` latches -1
+        // and `SoundID.Item60` queues at `base.Center` (S1-E-21h); the C#
+        // `soundEffectInstance.Volume *= 0.15f * ai[0]` (`:42956`) rides the
+        // tuple's `volume_scale` (c1595).
         if self.sound_delay == 0 {
             self.sound_delay = -1;
             let cx = self.pos.x + self.w * 0.5;
             let cy = self.pos.y + self.h * 0.5;
-            self.wants_sound = Some((2, 60, cx, cy, 0.0, 1.0));
+            self.wants_sound = Some((2, 60, cx, cy, 0.0, 0.15 * self.ai[0]));
         }
         // `:42240` вЂ” the scale is the spawn's `ai[0]`.
         self.scale = self.ai[0];
@@ -18479,11 +18500,13 @@ impl Projectile {
                 if npc_center(n).distance(center) > num {
                     continue;
                 }
-                // `:41225-41228` вЂ” the town NPC's ward refresh: absent or
-                // в‰¤ 20 ticks left в†’ re-grant 120. `townNPC` is the vanilla
-                // flag (`is_town_npc_like` вЂ” the housing subset plus the
-                // sellers, `npc/data.rs:1144`).
-                if n.kind.is_town_npc_like() {
+                // `:41225-41228` - the town NPC's ward refresh: absent or
+                // <= 20 ticks left -> re-grant 120. c1596: the C# reads the
+                // vanilla `townNPC` flag (`:41911`), which is
+                // `is_town_npc_flag` (`npc/data.rs:2943` = like-town minus
+                // Skeleton Merchant 453, `NPC.cs:14399-14412` friendly but
+                // not townNPC), not `is_town_npc_like`.
+                if n.kind.is_town_npc_flag() {
                     let low = n
                         .buffs
                         .find_buff_index(165)
@@ -20216,31 +20239,16 @@ impl Projectile {
                         if !stands {
                             continue;
                         }
-                        // `:50633-50662` вЂ” the try/catch: the first two
-                        // probes' null tiles throw into the catch's -9.1;
-                        // the later `SolidTile` calls read null as solid
-                        // (`WorldGen.cs:70115-70117`).
+                        // `:50633-50662` - the jump ladder. `WorldGen.SolidTile`
+                        // (`WorldGen.cs:70872-70893`) catches the out-of-world
+                        // throw and returns false, so an OOB probe is NON-solid
+                        // and lands in the -5.1 arm (`:51524-51527`; c1601:
+                        // see `jump_ladder_vel_y`).
                         let num59 = (self.pos.x + self.w * 0.5) as i32 / 16
                             + num50
                             + self.vel.x as i32;
                         let num60 = (self.pos.y + self.h * 0.5) as i32 / 16;
-                        if world.tile(num59, num60 - 1).is_none()
-                            || world.tile(num59, num60 - 2).is_none()
-                        {
-                            self.vel.y = -9.1;
-                        } else if !solid_tile(world, num59, num60 - 1)
-                            && !solid_tile(world, num59, num60 - 2)
-                        {
-                            self.vel.y = -5.1;
-                        } else if !solid_tile(world, num59, num60 - 2) {
-                            self.vel.y = -7.1;
-                        } else if solid_tile(world, num59, num60 - 5) {
-                            self.vel.y = -11.1;
-                        } else if solid_tile(world, num59, num60 - 4) {
-                            self.vel.y = -10.1;
-                        } else {
-                            self.vel.y = -9.1;
-                        }
+                        self.vel.y = jump_ladder_vel_y(world, num59, num60);
                     }
                     // `:50664-50711` вЂ” the height ladder toward the aim.
                     let my_center = self.pos + Vec2::new(self.w * 0.5, self.h * 0.5);
@@ -20855,17 +20863,21 @@ impl Projectile {
         let Some(p) = player else {
             return true;
         };
+        // c1602 - `:12352`: the owner's live box (`Main.player[owner].width`),
+        // which follows `equip.size_override` (the `rapier_owner_can_hit`
+        // `pl.width` precedent), not the `crate::player::WIDTH` constant.
+        let pw = p.width;
         let ph = p.height;
-        if can_hit(world, p.x, p.y, crate::player::WIDTH, ph, n.x, n.y, nw, nh) {
+        if can_hit(world, p.x, p.y, pw, ph, n.x, n.y, nw, nh) {
             return true;
         }
-        let ax = player_center.x + ((p.facing * crate::player::WIDTH as i32) / 2) as f32;
+        let ax = player_center.x + ((p.facing * pw as i32) / 2) as f32;
         let ay = player_center.y + (-ph) / 3.0;
         can_hit_line(world, ax, ay, 0.0, 0.0, target.x, target.y + (-(nh as i32) / 3) as f32, 0.0, 0.0)
             || can_hit_line(world, ax, ay, 0.0, 0.0, target.x, target.y, 0.0, 0.0)
             || can_hit_line(
                 world,
-                player_center.x + ((p.facing * crate::player::WIDTH as i32) / 2) as f32,
+                player_center.x + ((p.facing * pw as i32) / 2) as f32,
                 player_center.y,
                 0.0,
                 0.0,
@@ -21427,46 +21439,6 @@ impl Projectile {
     }
 
 // ===== grafted methods for impl Projectile =====
-    /// W4-g63 — the Blizzard step with the caller's stream + the live
-    /// dust pool: the 1-in-2 dust-197 sparkle (`:56949-56954`) RE-ARMED
-    /// after the frame pin, before the rotation tail.
-    fn ai_blizzard_dust(
-        &mut self,
-        world: &World,
-        player: Option<&crate::player::Player>,
-        rng: &mut dyn tr_core::loot::DropRng,
-        dust: &mut tr_core::particles::DustPool,
-        dust_ctx: &tr_core::particles::SpawnCtx,
-    ) {
-        // `:56038-56041` — `flag3` true: the counter runs (no gravity arm).
-        self.ai[0] += 1.0;
-        // `:56940-56943`: below the owner's top − 300 → collide. The C# reads
-        // `Main.player[owner].position.Y`; the port's `player` is the owner.
-        if let Some(p) = player {
-            if self.pos.y > p.y - 300.0 {
-                self.tile_collide = true;
-            }
-        }
-        // `:56944-56947`: above the world surface → collide.
-        if (self.pos.y as f64) < world.world_surface * 16.0 {
-            self.tile_collide = true;
-        }
-        // `:56948`: the icicle row.
-        self.frame = self.ai[1] as i32;
-        // `:56949-56954` — W4-g63: the 1-in-2 dust-197 sparkle RE-ARMED
-        // (the Next(2) gate draws every tick).
-        crate::projectile_trail_dust::blizzard_sparkle(
-            &crate::projectile_trail_dust::TrailSlot::of(self),
-            rng, dust, dust_ctx, world,
-        );
-        // `:57748-57751` + `:57764-57767` — the rotation tail and the clamp.
-        self.rot = self.vel.y.atan2(self.vel.x) + 1.57;
-        if self.vel.y > 16.0 {
-            self.vel.y = 16.0;
-        }
-        self.kill_step(world);
-    }
-
     /// W4-d78 batch 2 — `AI_001`'s Bone Shard arm (`Projectile.cs:54016-
     /// 54020` the first-tick frame roll, `:57568-57579` the generic gravity,
     /// `:57582-57585` the spin tail): the 1124 latches `localAI[0] = 1` and
@@ -25442,6 +25414,28 @@ fn full_solid(t: &tr_core::tile::Tile) -> bool {
 /// C#'s `WorldGen.InWorld` guard in front, exactly as the source does.
 pub(crate) fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_none_or(full_solid)
+}
+
+/// c1601 - `Projectile.cs:51524-51543`, the aiStyle-67 jump ladder's five
+/// `WorldGen.SolidTile` probes. `WorldGen.SolidTile(int, int)`
+/// (`WorldGen.cs:70872-70893`) catches the out-of-world throw and returns
+/// `false` (`:70889-70892`), so an out-of-range probe is NON-solid and the
+/// ladder lands in the `-5.1` arm (`:51524-51527`) — unlike [`solid_tile`],
+/// whose `is_none_or(full_solid)` is the C# in-bounds null-tile `true`
+/// (`:70876-70879`).
+fn jump_ladder_vel_y(world: &World, col: i32, row: i32) -> f32 {
+    let solid_at = |dy: i32| world.tile(col, row + dy).is_some_and(full_solid);
+    if !solid_at(-1) && !solid_at(-2) {
+        -5.1
+    } else if !solid_at(-2) {
+        -7.1
+    } else if solid_at(-5) {
+        -11.1
+    } else if solid_at(-4) {
+        -10.1
+    } else {
+        -9.1
+    }
 }
 
 /// W4-d12 вЂ” `PortalHelper.DoesTileTypeSupportPortals`
@@ -53447,8 +53441,16 @@ mod s1_e_21h_sound_tests {
             ..Default::default()
         };
         s.ai_lights_bane(&w);
-        assert_eq!(s.wants_sound, Some((2, 60, 63.0, 63.0, 0.0, 1.0)));
+        // c1595 - `:42956`: `soundEffectInstance.Volume *= 0.15f * ai[0]`
+        // rides the tuple's 6th `volume_scale` field (ai[0] = 1 -> 0.15).
+        assert_eq!(s.wants_sound, Some((2, 60, 63.0, 63.0, 0.0, 0.15)));
         assert_eq!(s.sound_delay, -1);
+        // The scale follows `ai[0]` (0.15 * 2 = 0.3).
+        let mut s2 = s.clone();
+        s2.sound_delay = 0;
+        s2.ai[0] = 2.0;
+        s2.ai_lights_bane(&w);
+        assert_eq!(s2.wants_sound, Some((2, 60, 63.0, 63.0, 0.0, 0.3)));
         s.wants_sound = None;
         s.ai_lights_bane(&w);
         assert_eq!(s.wants_sound, None, "the в€’1 latch never re-arms");
@@ -88014,6 +88016,43 @@ mod w4_d12_dryads_ward_tests {
         let j = npcs[1].buffs.find_buff_index(186).unwrap();
         assert_eq!(npcs[1].buffs.buff_time[j], 120, "the bane refresh (:41229-41231)");
     }
+
+    /// c1596 - `Projectile.cs:41911`: the town branch reads the vanilla
+    /// `townNPC` flag, NOT `isLikeATownNPC` - the Skeleton Merchant
+    /// (`type == 453`, `NPC.cs:14399-14412`) is friendly but `townNPC =
+    /// false`, so the ward (165) skips him while `friendly` keeps him out of
+    /// the Dryad's Bane (186) arm. `is_town_npc_flag` is that flag
+    /// (`npc/data.rs:2943`).
+    #[test]
+    fn f522_c1596_skeleton_merchant_gets_no_ward_but_a_town_npc_does() {
+        let w = world();
+        let mut skel = Npc::new(NpcKind::SkeletonMerchant, 420.0, 300.0, 1, 0.0);
+        skel.hp = 100;
+        skel.max_hp = 100;
+        skel.friendly = true;
+        let mut cat = Npc::new(NpcKind::TownCat, 420.0, 300.0, 1, 0.0);
+        cat.hp = 100;
+        cat.max_hp = 100;
+        cat.friendly = true;
+        let mut npcs = [dryad(400.0, 300.0), skel, cat];
+        let mut rng = CensusRng { draws: Vec::new(), floats: 0 };
+        let mut p = ring_at(400.0, 300.0, 0.0);
+        p.ai[0] = 29.0; // tick 30 - the grant window
+        p.ai_dryads_ward(&w, &mut npcs, None, &mut rng);
+        assert!(npcs[0].buffs.find_buff_index(165).is_some(), "the Dryad's ward");
+        assert!(
+            npcs[1].buffs.find_buff_index(165).is_none(),
+            "Skeleton Merchant: friendly but townNPC=false (:41911)"
+        );
+        assert!(
+            npcs[1].buffs.find_buff_index(186).is_none(),
+            "friendly skips the Dryad's Bane arm"
+        );
+        assert!(
+            npcs[2].buffs.find_buff_index(165).is_some(),
+            "a town NPC (townNPC=true) still gets the ward"
+        );
+    }
 }
 
 /// W4-d12 тАФ the aiStyle-112 family's two missing sub-arms: the 836
@@ -109340,6 +109379,156 @@ mod f521_tests {
         assert_eq!(
             rng2.doubles, 6,
             "the 261 dust pair + two j > 0 scatter pairs = six NextDouble draws"
+        );
+    }
+}
+
+#[cfg(test)]
+mod f522_tests {
+    use super::*;
+    use crate::npc::{Npc, NpcKind};
+    use crate::player::Player;
+    use tr_core::tile::Tile;
+
+    fn put_solid(w: &mut World, x: i32, y: i32) {
+        let i = w.index(x, y);
+        w.tiles[i] = Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+    }
+
+    /// c1592 - `Projectile.cs:17865`/`:17904` + `:18324-18332`: the 580
+    /// bolt's blocked arm runs inside `if (localAI[1] < 1f)`
+    /// (`localAI[1] += 2; position += velocity; velocity = Vector2.Zero;`)
+    /// and `velocity` there is the COLLISION-RESOLVED vector, not the raw
+    /// pre-hit step; the `:17604` gate (`localAI[1] > 0f`) then skips the
+    /// collision pass.
+    #[test]
+    fn f522_c1592_vortex_bolt_blocked_arm_uses_resolved_velocity() {
+        let mut w = World::new("f522".into(), 64, 64);
+        // Solid tile x 160..176, y 144..160 (tile (10,9)).
+        put_solid(&mut w, 10, 9);
+        let mk = |pos: Vec2, vel: Vec2| Projectile {
+            active: true,
+            kind: VORTEX_RITUAL_BOLT,
+            owner: 0,
+            pos,
+            vel,
+            w: 14.0,
+            h: 14.0,
+            tile_collide: true,
+            ..Default::default()
+        };
+        // Box [140..154]x[150..164] clears the tile; a +10 X step would
+        // overlap it, the +4 Y step is free. Resolved = (0, 4).
+        let mut p = mk(Vec2::new(140.0, 150.0), Vec2::new(10.0, 4.0));
+        p.vortex_bolt_step(&w);
+        assert_eq!(p.local_ai[1], 2.0, "localAI[1] += 2 (`:18328`)");
+        assert_eq!(p.vel, Vec2::ZERO, "velocity = Zero (`:18330`)");
+        assert_eq!(
+            p.pos,
+            Vec2::new(140.0, 154.0),
+            "blocked axis holds; free Y takes the resolved 4 px (`:18329`), not the raw 10 px"
+        );
+        // latched (localAI[1] > 0): the `:17604` gate skips collision.
+        p.vortex_bolt_step(&w);
+        assert_eq!(p.pos, Vec2::new(140.0, 154.0));
+        assert_eq!(p.local_ai[1], 2.0, "the latch stays (`:18326` < 1 is false)");
+
+        // A bolt whose localAI[1] is already 2: `:17604` skips collision and
+        // UpdatePosition integrates the untouched raw velocity.
+        let mut q = mk(Vec2::new(140.0, 150.0), Vec2::new(10.0, 4.0));
+        q.local_ai[1] = 2.0;
+        q.vortex_bolt_step(&w);
+        assert_eq!(q.pos, Vec2::new(150.0, 154.0), "latched bolt free-flies");
+        assert_eq!(q.vel, Vec2::new(10.0, 4.0), "resolved velocity not zeroed");
+
+        // Free flight (no hit) moves the raw velocity.
+        let mut r = mk(Vec2::new(40.0, 40.0), Vec2::new(3.0, 4.0));
+        r.vortex_bolt_step(&w);
+        assert_eq!(r.pos, Vec2::new(43.0, 44.0));
+        assert_eq!(r.local_ai[1], 0.0, "no latch without a hit");
+    }
+
+    /// c1601 - `Projectile.cs:51524-51543`: the aiStyle-67 jump ladder's
+    /// five probes are `WorldGen.SolidTile(num64, num65 - k)`, and
+    /// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70893`) catches the
+    /// out-of-world throw and returns false (`:70889-70892`). An OOB cell is
+    /// therefore NON-solid and takes the `-5.1` arm (`:51524-51527`), not
+    /// the old `is_none() -> -9.1` branch.
+    #[test]
+    fn f522_c1601_jump_ladder_reads_oob_as_non_solid() {
+        let w = World::new("f522".into(), 32, 32);
+        // Empty in-world column: both probes false -> -5.1.
+        assert_eq!(jump_ladder_vel_y(&w, 5, 10), -5.1);
+        // Out-of-world columns / rows: SolidTile false -> -5.1.
+        assert_eq!(jump_ladder_vel_y(&w, -1, 10), -5.1, "left of the world");
+        assert_eq!(jump_ladder_vel_y(&w, 32, 10), -5.1, "right of the world");
+        assert_eq!(jump_ladder_vel_y(&w, 5, 0), -5.1, "above the world");
+
+        let mut w = w;
+        // Only (5,9) solid (dy -1): `!solid(-2)` -> -7.1.
+        put_solid(&mut w, 5, 9);
+        assert_eq!(jump_ladder_vel_y(&w, 5, 10), -7.1);
+        // (5,8) too: both top probes solid, -5/-4 clear -> -9.1.
+        put_solid(&mut w, 5, 8);
+        assert_eq!(jump_ladder_vel_y(&w, 5, 10), -9.1);
+        // (5,6) solid (dy -4) -> -10.1.
+        put_solid(&mut w, 5, 6);
+        assert_eq!(jump_ladder_vel_y(&w, 5, 10), -10.1);
+        // (5,5) solid (dy -5) wins over the -4 arm -> -11.1.
+        put_solid(&mut w, 5, 5);
+        assert_eq!(jump_ladder_vel_y(&w, 5, 10), -11.1);
+    }
+
+    /// c1602 - `Projectile.cs:12352`: `CanHitWithMeleeWeapon` probes the
+    /// owner's live width (`Main.player[owner].width`, which follows
+    /// `equip.size_override`) in both `Collision.CanHit` and the
+    /// `direction * width / 2` line anchors, not the `WIDTH` constant.
+    #[test]
+    fn f522_c1602_melee_reach_uses_the_owner_live_width() {
+        let mut w = World::new("f522".into(), 64, 64);
+        // (14,13) lies on the 20-px box's centre walk (tile 13 -> 14);
+        // (16,12) lies in the trio of every CanHitLine probe.
+        put_solid(&mut w, 14, 13);
+        put_solid(&mut w, 16, 12);
+        let mut p = Player::spawn(&w);
+        p.x = 200.0;
+        p.y = 200.0;
+        p.width = 60.0;
+        p.height = 42.0;
+        p.facing = 1;
+        let pc = Vec2::new(p.x + p.width * 0.5, p.y + p.height * 0.5);
+        let mut n = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+        let (nw, nh) = n.size();
+        n.x = 300.0 - nw * 0.5;
+        n.y = 215.0 - nh * 0.5;
+        let proj = Projectile {
+            active: true,
+            kind: BABY_BIRD,
+            owner: 0,
+            pos: Vec2::new(210.0, 210.0),
+            w: 10.0,
+            h: 10.0,
+            ..Default::default()
+        };
+        // The live 60-px box's centre tile is 14 (`(200 + 30) / 16`): the
+        // CanHit walk starts past the (14,13) wall and clears the open row
+        // 13 to tile 18 -> true.
+        assert!(
+            proj.can_hit_with_melee_weapon(&w, &n, Some(&p), pc),
+            "the live 60-px width clears CanHit (:12352)"
+        );
+        // The constant 20-px width starts the CanHit walk at tile 13
+        // (`(200 + 10) / 16`), steps onto the solid (14,13), and all three
+        // CanHitLine probes (start tile 15, row 12/13) hit (14,13)/(16,12).
+        p.width = crate::player::WIDTH;
+        let pc20 = Vec2::new(p.x + p.width * 0.5, p.y + p.height * 0.5);
+        assert!(
+            !proj.can_hit_with_melee_weapon(&w, &n, Some(&p), pc20),
+            "the 20-px constant width is blocked by the same wall"
         );
     }
 }
