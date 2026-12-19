@@ -24990,6 +24990,13 @@ fn trail_half_width(family: TrailFamily, progress: f32, transit: f32) -> f32 {
 /// `(1 - GetLerpValue(0, 0.98, progress))`. `global_time` is the caller's
 /// `Main.GlobalTimeWrappedHourly` (the Rainbow Rod's hue offset).
 ///
+/// The end fade's three-argument `Utils.GetLerpValue(0f, 0.98f, progress)`
+/// leaves `clamped = false` (`Utils.cs:315`), so it is the UNCLAMPED
+/// `1 - progress / 0.98`: past 0.98 the fade turns slightly negative, and
+/// `Color operator*(Color, float)` truncates each channel to a byte
+/// (`(int)(channel * fade)` cast to `byte`, [`xna_scale_color`]), so the tail
+/// byte wraps (e.g. `128 * -0.020408` в†’ `-2` в†’ `254`), it does NOT blank.
+///
 /// The C#'s alpha writes on the same colours (the MagicMissile's `A /= 2`,
 /// `MagicMissileDrawer.cs:26`; the FlameLash's `A /= 8`, `FlameLashDrawer.cs:28`;
 /// the RainbowRod's `A = 0`, `RainbowRodDrawer.cs:27`) feed the VertexStrip and
@@ -24997,14 +25004,19 @@ fn trail_half_width(family: TrailFamily, progress: f32, transit: f32) -> f32 {
 /// would blank the Rainbow Rod's strip, so the tint's alpha rides the end fade
 /// alone (recorded deviation вЂ” the true strip's row carries them; F163 c1800
 /// marks the tests that touch it deviation-golden).
+///
+/// [`xna_scale_color`]: crate::render::special_tiles::xna_scale_color
 fn trail_strip_color(
     family: TrailFamily,
     progress: f32,
     transit: f32,
     global_time: f32,
 ) -> [f32; 4] {
-    // `(1 - GetLerpValue(0, 0.98, progress))` вЂ” every drawer's tail fade.
-    let fade = 1.0 - get_lerp_value(0.0, 0.98, progress);
+    // `(1 - Utils.GetLerpValue(0f, 0.98f, progressOnStrip))` вЂ” every drawer's
+    // tail fade. The 3-argument call keeps `clamped = false` (`Utils.cs:315`:
+    // the `clamped` block only runs when the flag is true), so the C# value is
+    // `1 - progress / 0.98` with no 0-clamp past the 0.98 end.
+    let fade = 1.0 - progress / 0.98;
     let rgb = match family {
         // `GemStaffShotDrawer.cs:32` вЂ” `Lerp(c3, Lerp(c1, c2, p), GetLerpValue(-0.2, 0.5, p))`.
         TrailFamily::Gem { c1, c2, c3 } => {
@@ -25032,10 +25044,24 @@ fn trail_strip_color(
             lerp_rgb(base, RED, t)
         }
     };
+    // `Color operator*(Color, float)` вЂ” the C# multiplies the byte channels
+    // by the fade and truncates back to a byte (`xna_scale_color`), so this is
+    // a BYTE multiply, not a raw float product (past 0.98 the negative fade
+    // wraps the bytes exactly like the C# tail). `lerp_rgb` returns each
+    // channel as `byte / 255`, so `.round()` recovers the exact quantised byte.
+    let scaled = crate::render::special_tiles::xna_scale_color(
+        [
+            (rgb[0] * 255.0).round() as u8,
+            (rgb[1] * 255.0).round() as u8,
+            (rgb[2] * 255.0).round() as u8,
+            255,
+        ],
+        fade,
+    );
     [
-        rgb[0] * fade,
-        rgb[1] * fade,
-        rgb[2] * fade,
+        scaled[0] as f32 / 255.0,
+        scaled[1] as f32 / 255.0,
+        scaled[2] as f32 / 255.0,
         fade,
     ]
 }
@@ -26151,10 +26177,36 @@ pub(crate) fn get_chase_results(
         if r1 < 0.0 && r2 < 0.0 {
             return None;
         }
+        // `Utils.cs:691`/`:695` — .NET `Math.Min`/`Math.Max(Single, Single)`
+        // propagate NaN (`if (val1 < val2) return val1; if (float.IsNaN(val1))
+        // return val1; return val2;`), whereas Rust's IEEE `f32::min`/`max`
+        // return the non-NaN operand. When `chaserSpeed ==
+        // runnerVelocity.Length()` the quadratic's `a` is 0 and
+        // `SolveQuadratic` divides by `2f * a` (`Utils.cs:728`), giving one NaN
+        // root and one ±Inf — .NET yields NaN (InterceptionTime and
+        // ChaserVelocity), so the port must keep NaN here too.
+        let math_min = |a: f32, b: f32| {
+            if a < b {
+                a
+            } else if a.is_nan() {
+                a
+            } else {
+                b
+            }
+        };
+        let math_max = |a: f32, b: f32| {
+            if a > b {
+                a
+            } else if a.is_nan() {
+                a
+            } else {
+                b
+            }
+        };
         time = if r1 > 0.0 && r2 > 0.0 {
-            r1.min(r2)
+            math_min(r1, r2)
         } else {
-            r1.max(r2)
+            math_max(r1, r2)
         };
         pos = runner_position + runner_velocity * time;
     }
@@ -28068,7 +28120,17 @@ impl ProjectilePool {
         p.ranged = data.ranged;
         p.magic = data.magic;
         p.applies_immunity_time_on_single_hits = data.applies_immunity_time_on_single_hits;
-        p.friendly = !crate::projectile_rope_coil::is_coil(kind);
+        // `MessageBuffer.cs:1811-1814` calls `proj2.SetDefaults(num166)` on the
+        // type change; `Projectile.SetDefaults` zeroes `localAI` (`:751-755`),
+        // resets `hostile = false` (`:779`, then the per-type rows set it —
+        // the `set_defaults_hostile` census, default-world values) and resets
+        // `friendly = false` (`:803`). The old in-place reset touched none of
+        // the three, and its `friendly` alone gave the 358/406/1042 gun streams
+        // `friendly = true` (`spawn_with_data_ai_owned` excludes them).
+        p.local_ai = [0.0; 3];
+        p.hostile = set_defaults_hostile(kind);
+        p.friendly = !crate::projectile_rope_coil::is_coil(kind)
+            && !matches!(kind, WATER_GUN | SLIME_GUN | SHIMMER_GUN_STREAM);
         p.reset_trailing_rings();
     }
 
@@ -28606,8 +28668,11 @@ impl ProjectilePool {
     /// `GetMinecartMechPoint(player, 20, -19)`, one 591 spawn whose velocity
     /// is the NPC's random in-box point minus the `(-20, -39)` anchor, then
     /// the instant `Damage()` walk at the NPC's centre (damage 60) with the
-    /// restore to 0 and the recentre on the anchor. `Utils.RandomVector2(rand,
-    /// 0, 1)` adds TWO `NextFloat` draws per spawn. Returns the spawn count.
+    /// restore to 0 and the recentre on the anchor. The first hit REWRITES
+    /// `minecartMechPoint` to `GetMinecartMechPoint(player, -20, -39)`
+    /// (`:5288`), so every later NPC is tested from that anchor.
+    /// `Utils.RandomVector2(rand, 0, 1)` adds TWO `NextFloat` draws per spawn.
+    /// Returns the spawn count.
     ///
     /// NOT WIRED (BLOCKED-CROSSFILE): the trigger is the mount-effect step in
     /// `crates/tr-app/src/player.rs::update_mount_effects` (C#
@@ -28629,7 +28694,10 @@ impl ProjectilePool {
         if num == 0.0 {
             num = player.facing as f32;
         }
-        let anchor = Self::super_cart_laser_point(player, 20.0, -19.0);
+        // `Mount.cs:5279`: `minecartMechPoint = GetMinecartMechPoint(mountedPlayer, 20, -19)`.
+        // Mutable: `:5288` overwrites it with the `(-20, -39)` point on the
+        // first hit, and the following iterations test against the new anchor.
+        let mut anchor = Self::super_cart_laser_point(player, 20.0, -19.0);
         // `:5284-5285` — the cone's reference angle: `fullRotation + num == -1`
         // picks PI, else 0.
         let base = if player.full_rotation + num == -1.0 {
@@ -28669,7 +28737,11 @@ impl ProjectilePool {
             {
                 continue;
             }
-            let point = Self::super_cart_laser_point(player, -20.0, -39.0);
+            // `Mount.cs:5288`: `minecartMechPoint = GetMinecartMechPoint(mountedPlayer, -20, -39);`
+            // — the anchor is rewritten in place, so the next NPC's distance,
+            // line-of-sight and cone checks all probe from this new point.
+            anchor = Self::super_cart_laser_point(player, -20.0, -39.0);
+            let point = anchor;
             // `Utils.RandomVector2(Main.rand, 0f, 1f)` — the two `NextDouble`
             // draws (x then y) of the NPC-local box.
             let rx = rng.next_float();
@@ -28719,14 +28791,19 @@ impl ProjectilePool {
         x: f32,
         y: f32,
     ) -> Option<usize> {
-        let mut slot = None;
-        for (i, p) in self.slots.iter().enumerate() {
-            if !p.active {
-                slot = Some(i);
-                break;
-            }
-        }
-        let slot = slot?;
+        // `WorldGen.cs:87657` calls `Projectile.NewProjectile` ->
+        // `NewProjectileSetup` (`Projectile.cs:10879-10902`): the first
+        // inactive slot, else `FindOldestProjectile` (`:10864-10877`, the
+        // lowest `timeLeft` among the non-`netImportant` slots). The shared
+        // `allocate_slot` pick is that exact ladder (and returns None only
+        // for an all-`netImportant` pool — the C# `Main.projectile[1000]`
+        // spare discard). The old free-slot-only scan lost the ball once all
+        // 1000 slots were active.
+        let slot = self.allocate_slot()?;
+        // `NewProjectileSetup` recycles through `Despawn()` + `SetDefaults`:
+        // bump the generation so a stale wire key for a recycled index cannot
+        // be mistaken for this fresh ball.
+        let generation = self.slots[slot].generation.wrapping_add(1);
         // W4-d1 RETIRE: the natural-fall spawner rides the data row (the
         // frozen pen-1/10x10 literals are gone) and carries NO falling_tile
         // (the `projectile_ai_falling::step` arm owns the motion).
@@ -28738,6 +28815,7 @@ impl ProjectilePool {
             active: true,
             kind: proj_kind,
             owner: 0,
+            generation,
             // `Projectile.cs:10943-10944`: `NewProjectile` takes a box CENTRE
             // (`SpawnFallingBlockProjectile` passes `i*16+8, j*16+8`,
             // `WorldGen.cs:86063`) and stores `position = centre - size*0.5`.
@@ -28786,6 +28864,11 @@ impl ProjectilePool {
         }
         let base = slot * 256;
         self.local_immunity[base..base + 256].fill(0);
+        // `NewProjectile`'s channel tail (`Projectile.cs:11034`):
+        // `Main.player[Owner].TryUpdateChannel(projectile)`; `WorldGen.cs:87657`
+        // passes `Main.myPlayer` (owner 0), so the same intent push as the
+        // other owner-0 spawn seams rides out to the world-sim pass.
+        self.pending_channel_tracks.push((proj_kind, slot as u16));
         Some(slot)
     }
 
@@ -75260,15 +75343,28 @@ mod magic_ai_tests {
         assert!((head[3] - 1.0).abs() < 1e-6, "no fade at the head");
         assert!((head[0] - 250.0 / 255.0).abs() < 1e-3, "white toward violet");
         assert!((head[1] - 219.0 / 255.0).abs() < 1e-3, "the green channel");
-        // Progress 1: the tail fade blanks the strip.
-        assert_eq!(trail_strip_color(gem(GEM_BOLT_AMETHYST), 1.0, 0.0, 0.0), [0.0; 4]);
+        // Progress 1: the tail is NOT blanked — `GemStaffShotDrawer.cs:33`'s
+        // 3-argument `Utils.GetLerpValue(0f, 0.98f, p)` leaves `clamped =
+        // false` (`Utils.cs:315`), so `fade = 1 - 1/0.98 = -0.020408`, and
+        // `Color * float` wraps each byte: `(byte)(int)(128 * -0.020408) =
+        // (byte)(-2) = 254`. The amethyst pair at p = 1 is Purple (128,0,128).
+        let tail = trail_strip_color(gem(GEM_BOLT_AMETHYST), 1.0, 0.0, 0.0);
+        assert!((tail[0] - 254.0 / 255.0).abs() < 1e-6, "byte-wrapped red");
+        assert_eq!(tail[1], 0.0, "zero stays zero");
+        assert!((tail[2] - 254.0 / 255.0).abs() < 1e-6, "byte-wrapped blue");
+        assert!(
+            (tail[3] - (1.0 - 1.0 / 0.98)).abs() < 1e-6,
+            "the unclamped negative end fade"
+        );
         // The topaz's pair is constant across the strip's first ramp.
         let mid = trail_strip_color(gem(GEM_BOLT_TOPAZ), 0.5, 0.0, 0.0);
         let fade = 1.0 - 0.5 / 0.98;
-        // At p = 0.5 the outer lerp is fully at the inner gem colour.
+        // At p = 0.5 the outer lerp is fully at the inner gem colour, and
+        // `Color * float` truncates each channel to a byte: (255,165,0) *
+        // 0.489796 в†’ (124, 80, 0), not the raw float product.
+        let want = [124.0 / 255.0, 80.0 / 255.0, 0.0];
         for c in 0..3 {
-            let want = ORANGE[c] * fade;
-            assert!((mid[c] - want).abs() < 1e-3, "channel {c}");
+            assert!((mid[c] - want[c]).abs() < 1e-6, "channel {c}");
         }
         assert!((mid[3] - fade).abs() < 1e-6, "the fade rides the alpha");
     }
@@ -75298,8 +75394,11 @@ mod magic_ai_tests {
         assert_eq!(head[3], 1.0, "deviation-golden: port alpha = fade (C# A /= 2)");
         let violet = trail_strip_color(family, 0.7, 0.0, 0.0);
         let fade = 1.0 - 0.7 / 0.98;
-        assert!((violet[0] - VIOLET[0] * fade).abs() < 1e-4, "violet-red");
-        assert!((violet[1] - VIOLET[1] * fade).abs() < 1e-4, "violet-green");
+        // `MagicMissileDrawer.cs:25`'s `Color * float` truncates to bytes:
+        // Violet (238,130,238) * 0.285714 в†’ (68, 37, 68).
+        assert!((violet[0] - 68.0 / 255.0).abs() < 1e-6, "violet-red");
+        assert!((violet[1] - 37.0 / 255.0).abs() < 1e-6, "violet-green");
+        assert!((violet[2] - 68.0 / 255.0).abs() < 1e-6, "violet-blue");
         assert!(
             (violet[3] - fade).abs() < 1e-6,
             "deviation-golden: port alpha = fade (C# A /= 2)"
@@ -75363,8 +75462,11 @@ mod magic_ai_tests {
         assert_eq!(birth[3], 1.0, "deviation-golden: port alpha = fade (C# A /= 8)");
         let dark = trail_strip_color(family, 0.5, 1.0, 0.0);
         let fade = 1.0 - 0.5 / 0.98;
-        assert!((dark[0] - fade).abs() < 1e-4, "the red ramp at the midpoint");
+        // `FlameLashDrawer.cs:27`'s byte `Color * float`: Red (255,0,0) *
+        // 0.489796 в†’ (124, 0, 0).
+        assert!((dark[0] - 124.0 / 255.0).abs() < 1e-6, "the red ramp at the midpoint");
         assert!(dark[1] < 1e-6, "green is gone");
+        assert!(dark[2] < 1e-6, "blue is gone");
         assert!(
             (dark[3] - fade).abs() < 1e-6,
             "deviation-golden: port alpha = fade (C# A /= 8)"
@@ -109552,6 +109654,238 @@ mod f522_tests {
         assert!(
             !proj.can_hit_with_melee_weapon(&w, &n, Some(&p), pc20),
             "the 20-px constant width is blocked by the same wall"
+        );
+    }
+}
+
+#[cfg(test)]
+mod f524_tests {
+    use super::*;
+    use crate::npc::SlimeVariant;
+
+    fn wire_state(key: i32, kind: i16) -> crate::net::ProjectileState {
+        crate::net::ProjectileState {
+            key,
+            x: 100.0,
+            y: 100.0,
+            vx: 1.0,
+            vy: 0.0,
+            kind,
+            ai0: None,
+            ai1: None,
+            banner_id: 0,
+            damage: 10,
+            knock_back: 1.0,
+            original_damage: 0,
+            ai2: None,
+            update_active_only: false,
+            force_new: false,
+        }
+    }
+
+    /// c1626 — `GemStaffShotDrawer.cs:33` / `MagicMissileDrawer.cs:25` /
+    /// `RainbowRodDrawer.cs:26` / `FlameLashDrawer.cs:27`:
+    /// `(1f - Utils.GetLerpValue(0f, 0.98f, progressOnStrip))` leaves
+    /// `clamped = false` (`Utils.cs:315`), so the fade is `1 - p/0.98`
+    /// (negative past 0.98) and `Color operator*` truncates each channel to a
+    /// byte (`xna_scale_color`), wrapping the tail bytes instead of blanking.
+    #[test]
+    fn f524_c1626_unclamped_tail_fade_and_byte_multiply() {
+        // Ruby gem: c1 = c2 = Red, c3 = White; at p >= 0.5 the outer lerp
+        // amount is 1, so the colour is Red (255,0,0) and only the fade plays.
+        let family = trail_family(GEM_BOLT_RUBY).unwrap();
+        // p = 0.98: fade = 0 -> every byte 0 (the exact zero crossing).
+        assert_eq!(trail_strip_color(family, 0.98, 0.0, 0.0), [0.0; 4]);
+        // p = 0.985: fade = -0.005102 -> (int)(255 * fade) = -1 -> byte 255.
+        let p985 = trail_strip_color(family, 0.985, 0.0, 0.0);
+        assert!((p985[0] - 255.0 / 255.0).abs() < 1e-6, "tail wraps to 255");
+        assert!((p985[3] + 0.005102).abs() < 1e-5, "unclamped negative alpha");
+        // p = 0.99: fade = -0.010204 -> (int)(255 * fade) = -2 -> byte 254.
+        let p99 = trail_strip_color(family, 0.99, 0.0, 0.0);
+        assert!((p99[0] - 254.0 / 255.0).abs() < 1e-6, "byte 254");
+        // p = 1.0: fade = -0.020408 -> (int)(-5.204) = -5 -> byte 251.
+        let p1 = trail_strip_color(family, 1.0, 0.0, 0.0);
+        assert!((p1[0] - 251.0 / 255.0).abs() < 1e-6, "byte 251");
+        assert!(p1[3] < 0.0, "port alpha rides the unclamped fade (deviation)");
+    }
+
+    /// c1627 — `Utils.cs:689-696` with `SolveQuadratic` `Utils.cs:728`:
+    /// `chaserSpeed == runnerVelocity.Length()` makes `a == 0`; the roots are
+    /// NaN and -Inf, and .NET `Math.Max(Single, Single)` propagates NaN
+    /// (`if (val1 > val2) return val1; if (float.IsNaN(val1)) return val1;
+    /// return val2;`) where Rust's `f32::max` returns the non-NaN operand.
+    #[test]
+    fn f524_c1627_get_chase_results_propagates_nan_like_dotnet_math_max() {
+        // chaser (0,0) speed 10, runner (30,-5) velocity (0,10):
+        // value = (-30,5), a = 100 - 100 = 0, b = 2*50 = 100, c = -925,
+        // disc = 10000 > 0 -> r1 = 0/0 = NaN, r2 = -200/0 = -Inf.
+        let chase =
+            get_chase_results(Vec2::ZERO, 10.0, Vec2::new(30.0, -5.0), Vec2::new(0.0, 10.0))
+                .expect("the C# reaches InterceptionHappens = true");
+        assert!(
+            chase.interception_time.is_nan(),
+            "Math.Max(NaN, -Inf) is NaN, not -Inf"
+        );
+        assert!(
+            chase.chaser_velocity.x.is_nan() && chase.chaser_velocity.y.is_nan(),
+            "the velocity divide by a NaN time stays NaN"
+        );
+        // Control: the ordinary quadratic root still resolves finite.
+        let ok = get_chase_results(Vec2::ZERO, 10.0, Vec2::new(30.0, 0.0), Vec2::new(2.0, 0.0))
+            .unwrap();
+        assert!(ok.interception_time.is_finite() && ok.interception_time > 0.0);
+    }
+
+    /// c1630 — `MessageBuffer.cs:1811-1814`: a wire type change runs
+    /// `proj2.SetDefaults(num166)`, which zeroes `localAI` (`:751-755`), resets
+    /// `hostile = false` (`:779`, then per-row `hostile = true`) and leaves
+    /// `friendly = false` (`:803`) unless the row sets it. 358/406/1042 carry
+    /// no `friendly = true` (`:4521`/`:4903`/`:9902`).
+    #[test]
+    fn f524_c1630_wire_type_change_applies_the_set_defaults_reset() {
+        let mut pool = ProjectilePool::new();
+        let key = crate::net::projectile_key(1, 7, 3);
+        assert!(pool.upsert_remote(&wire_state(key, WOODEN_ARROW as i16)));
+        let slot = pool
+            .slots
+            .iter()
+            .position(|p| p.active && p.kind == WOODEN_ARROW)
+            .expect("the fresh spawn lane lands");
+        // Dirty the SetDefaults-managed fields with the old kind's state.
+        pool.slots[slot].local_ai = [4.0, 5.0, 6.0];
+        pool.slots[slot].hostile = true;
+        assert!(pool.upsert_remote(&wire_state(key, WATER_GUN as i16)));
+        assert_eq!(pool.slots[slot].kind, WATER_GUN);
+        assert_eq!(
+            pool.slots[slot].local_ai,
+            [0.0; 3],
+            "localAI zeroed (`:751-755`)"
+        );
+        assert!(!pool.slots[slot].hostile, "`hostile = false` (`:779`)");
+        assert!(
+            !pool.slots[slot].friendly,
+            "358 stays `friendly = false` (`:803`)"
+        );
+        for k in [SLIME_GUN, SHIMMER_GUN_STREAM] {
+            pool.slots[slot].local_ai = [1.0, 2.0, 3.0];
+            pool.slots[slot].hostile = true;
+            assert!(pool.upsert_remote(&wire_state(key, k as i16)));
+            assert_eq!(pool.slots[slot].kind, k);
+            assert_eq!(pool.slots[slot].local_ai, [0.0; 3], "kind {k}: localAI zeroed");
+            assert!(!pool.slots[slot].hostile, "kind {k}: hostile reset false");
+            assert!(
+                !pool.slots[slot].friendly,
+                "kind {k}: stays `friendly = false`"
+            );
+        }
+        // A friendly row comes back friendly; a trap row is friendly+hostile
+        // (`:1854-1863` the 98 trap pair).
+        assert!(pool.upsert_remote(&wire_state(key, WOODEN_ARROW as i16)));
+        assert!(pool.slots[slot].friendly);
+        assert!(!pool.slots[slot].hostile);
+        assert!(pool.upsert_remote(&wire_state(key, TRAP_DART as i16)));
+        assert!(pool.slots[slot].friendly, "trap 98 is friendly+hostile");
+        assert!(pool.slots[slot].hostile, "trap 98 sets hostile = true");
+    }
+
+    /// c1631 — `Mount.cs:5288`: the first eligible NPC rewrites
+    /// `minecartMechPoint = GetMinecartMechPoint(mountedPlayer, -20, -39)`,
+    /// so the following NPCs are distance/line/cone tested from the new anchor.
+    #[test]
+    fn f524_c1631_super_cart_anchor_is_rewritten_on_the_first_hit() {
+        let w = World::new("f524".into(), 64, 64);
+        let mut player = crate::player::Player::spawn(&w);
+        player.vx = 2.0;
+        player.facing = 1;
+        player.full_rotation = 0.0;
+        let anchor1 = ProjectilePool::super_cart_laser_point(&player, 20.0, -19.0);
+        let anchor2 = ProjectilePool::super_cart_laser_point(&player, -20.0, -39.0);
+        assert!((anchor2.x - (anchor1.x - 40.0)).abs() < 1e-4);
+        assert!((anchor2.y - (anchor1.y - 20.0)).abs() < 1e-4);
+        // A: 100 px dead ahead of the (20,-19) anchor -> inside the +X cone;
+        // its hit rewrites the anchor to (-20,-39).
+        let mut a = Npc::spawn_slime_sky(anchor1.x + 100.0, anchor1.y, SlimeVariant::Blue);
+        let (aw, ah) = a.size();
+        a.x = anchor1.x + 100.0 - aw * 0.5;
+        a.y = anchor1.y - ah * 0.5;
+        // B: offset (100,110) from anchor1 = atan2(110,100) = 47.7 deg (outside
+        // the PI/4 cone), but offset (140,130) from anchor2 = 42.9 deg
+        // (inside) and inside both 300-px circles — only the rewritten anchor
+        // admits it.
+        let b_cx = anchor1.x + 100.0;
+        let b_cy = anchor1.y + 110.0;
+        let mut b = Npc::spawn_slime_sky(b_cx, b_cy, SlimeVariant::Blue);
+        let (bw, bh) = b.size();
+        b.x = b_cx - bw * 0.5;
+        b.y = b_cy - bh * 0.5;
+        let mut npcs = vec![a, b];
+        let mut pool = ProjectilePool::new();
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        let n = pool.cast_super_cart_laser(&w, &mut npcs, &mut player, 0, &mut rng);
+        assert_eq!(n, 2, "A hits, then the rewritten anchor admits B");
+        let lasers: Vec<_> = pool
+            .slots
+            .iter()
+            .filter(|p| p.active && p.kind == MINECART_MECH_LASER)
+            .collect();
+        assert_eq!(lasers.len(), 2);
+        let (cx, cy) = lasers[1].center();
+        assert!(
+            (cx - anchor2.x).abs() < 1e-3,
+            "the second laser rests on (-20,-39)"
+        );
+        assert!(
+            (cy - anchor2.y).abs() < 1e-3,
+            "the second laser rests on (-20,-39)"
+        );
+    }
+
+    /// c1633 — `WorldGen.cs:87657` -> `Projectile.NewProjectile`:
+    /// `NewProjectileSetup` (`Projectile.cs:10879-10902`) falls back to
+    /// `FindOldestProjectile` (`:10864-10877`: lowest `timeLeft` among the
+    /// non-`netImportant` slots) when every slot is active, and the
+    /// `NewProjectile` tail calls `Main.player[Owner].TryUpdateChannel`
+    /// (`:11034`).
+    #[test]
+    fn f524_c1633_spawn_falling_recycles_the_oldest_non_net_important_slot() {
+        let mut pool = ProjectilePool::new();
+        for p in pool.slots.iter_mut() {
+            p.active = true;
+            p.kind = WOODEN_ARROW;
+            p.net_important = false;
+            p.time_left = 500;
+            p.generation = 7;
+        }
+        // Lowest timeLeft among the non-netImportant slots: 42 (3); slot 10
+        // (1) is netImportant and must be skipped.
+        pool.slots[42].time_left = 3;
+        pool.slots[900].time_left = 4;
+        pool.slots[10].time_left = 1;
+        pool.slots[10].net_important = true;
+        let slot = pool
+            .spawn_falling(53, SAND_BALL_FALLING, 10, 168.0, 360.0)
+            .expect("a full non-netImportant pool recycles instead of None");
+        assert_eq!(slot, 42, "FindOldestProjectile picks the lowest timeLeft");
+        let p = &pool.slots[slot];
+        assert_eq!(p.kind, SAND_BALL_FALLING);
+        assert_eq!(p.generation, 8, "the recycled slot's generation bumps");
+        assert_eq!(p.time_left, TIME_LEFT_DEFAULT);
+        assert_eq!(p.ai, [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(
+            pool.drain_channel_tracks(),
+            vec![(SAND_BALL_FALLING, 42u16)],
+            "NewProjectile's TryUpdateChannel tail (`:11034`)"
+        );
+        // All-netImportant pool: the C# spare `Main.projectile[1000]` discard.
+        let mut pool = ProjectilePool::new();
+        for p in pool.slots.iter_mut() {
+            p.active = true;
+            p.net_important = true;
+        }
+        assert!(
+            pool.spawn_falling(53, SAND_BALL_FALLING, 10, 168.0, 360.0)
+                .is_none(),
+            "the all-netImportant pool yields the 1000 sentinel"
         );
     }
 }
