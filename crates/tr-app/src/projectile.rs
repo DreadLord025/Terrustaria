@@ -11176,10 +11176,27 @@ impl Projectile {
             let anniversary = world
                 .seeds
                 .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
-            // The `Dust.NewDust(..., 58, ...)` body is the house skip; only
-            // its two gate draws stay on the stream.
-            let _dust_gate =
-                rng.next_range(0, 20) == 0 || (anniversary && rng.next_range(0, 15) == 0);
+            // `:24175-24178` — `Main.rand.Next(20) == 0 || (tenthAnniversary
+            // && Main.rand.Next(15) == 0)`, then `Dust.NewDust(base.position,
+            // width, height, 58, velocity.X * 0.5f, velocity.Y * 0.5f, 150,
+            // default, 1.2f)` on the pass stream (c1832: the body was the
+            // house skip and the witness was tautological).
+            if rng.next_range(0, 20) == 0 || (anniversary && rng.next_range(0, 15) == 0) {
+                dust.new_dust(
+                    &mut crate::proj_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    self.pos,
+                    self.w as i32,
+                    self.h as i32,
+                    58,
+                    self.vel.x * 0.5,
+                    self.vel.y * 0.5,
+                    150,
+                    tr_core::particles::Color::default(),
+                    1.2,
+                );
+            }
         }
         // W4-d17 FOLLOW-UP вЂ” `:24063-24098`: the 1037's two trail-dust gates
         // (`Next(2)` each) + the `!wet` centre dust's `NextVector2Circular`
@@ -13443,12 +13460,12 @@ impl Projectile {
     /// movement, which is `HandleMovement`'s gem branch (`:17996-18056`) in
     /// the port's per-arm collision model.
     ///
-    /// SKIP list (each noted at its point): the per-tick gem dust
-    /// (`:37847-37855`), the first-tick staff sound (`:37856-37864`), the
-    /// per-gem light tints (`:37954-38000`), the bounce's `HitTiles` plus
-    /// impact sound (`:18047-18051`) and the Kill burst's dust
-    /// (`:75439-75463`). Every `Main.rand` call in the C# arm belongs to one
-    /// of those, so the arm keeps the pool's zero-RNG invariant.
+    /// SKIP list (each noted at its point): the per-tick gem dust bodies
+    /// (`:37847-37855`, only their `Next(5)` gates stay on the stream), the
+    /// bounce's `HitTiles` (`:18047-18051`, the Dig thud stays) and the Kill
+    /// burst's dust (`:75439-75463`). The first-tick staff cue
+    /// (`:37856-37864`) rides `wants_sound`; the per-gem `Lighting.AddLight`
+    /// tints (`:37954-38000`) ride `wants_ai_light` (c1840).
     fn ai_gem_staff(
         &mut self,
         world: &World,
@@ -13547,10 +13564,29 @@ impl Projectile {
         }
         // `:37953`: the rotation rides the flight direction.
         self.rot = self.vel.y.atan2(self.vel.x);
-        // The `:37954-38000` per-gem light tints (`num24 = num - 85` вЂ” 3/5/4/
-        // 1/6/2, the 262 amber default) are SKIPPED: the slot carries no
-        // `light` field (recorded for ANALYSIS, as with Phase 3's light
-        // writes).
+        // `:37954-38000` — the per-gem `Lighting.AddLight(Center, ...)` tints
+        // (c1840). `num = type - 121 + 86` with the 597→262 and 1120→170
+        // overrides; `num25 = num - 85` selects the rgb row, the 262 amber is
+        // the default arm's tint and everything else (1120) stays white. The
+        // intent rides `wants_ai_light` at the truncated centre tile
+        // (`Lighting.cs:144-147`).
+        let num = match self.kind {
+            597 => 262,
+            1120 => 170,
+            k => k as i32 - 121 + 86,
+        };
+        let (r, g, b) = match num - 85 {
+            3 => (0.0f32, 0.1, 1.3),
+            5 => (1.0, 0.1, 0.1),
+            4 => (0.0, 1.0, 0.1),
+            1 => (0.9, 0.0, 0.9),
+            6 => (1.3, 1.3, 1.3),
+            2 => (0.9, 0.9, 0.0),
+            _ if num == 262 => (0.9, 0.6, 0.2),
+            _ => (1.0, 1.0, 1.0),
+        };
+        let (cx, cy) = self.center();
+        self.wants_ai_light = Some(((cx as i32) / 16, (cy as i32) / 16, [r, g, b]));
         // The movement: `HandleMovement`'s gem branch (`:17996-18056`).
         self.gem_bolt_move(world, npcs, &features);
     }
@@ -15921,6 +15957,16 @@ impl Projectile {
     /// folded once (the `ai_phasmal_eye` convention: the `:19871` write and
     /// the `UpdatePosition` `:20466` integrate are the same move).
     fn kill_step(&mut self, world: &World) {
+        self.kill_step_fall(world, true);
+    }
+
+    /// [`kill_step`] with the `HandleMovement` flag6 fall-through pair
+    /// (`Projectile.cs:17492-17600`, passed as both `fallThrough` and
+    /// `fall2`): the generic arms keep the stock `true` (platforms are
+    /// passed through); the 723 star's manual platform decision posts
+    /// `self.should_fall_through` (`false` → `tileSolidTop` platforms are
+    /// solid, `Collision.cs:2391`; c1842).
+    fn kill_step_fall(&mut self, world: &World, fall_through: bool) {
         if !self.tile_collide {
             self.pos += self.vel;
             return;
@@ -15933,8 +15979,8 @@ impl Projectile {
             [last.x, last.y],
             cw,
             ch,
-            true,
-            true,
+            fall_through,
+            fall_through,
         );
         self.vel = Vec2::new(tc.vel[0], tc.vel[1]);
         let blocked = self.vel.x != last.x || self.vel.y != last.y;
@@ -21451,9 +21497,9 @@ impl Projectile {
             // `:23847-23852` — the 723's owner-top gate: below the owner's
             // top with `ai[2] == 1` it collides and stops falling through
             // platforms. The C# sets `decidesManualFallThrough = true` +
-            // `shouldFallThrough = false`; the port's effective flag6 rides
-            // `should_fall_through` directly (the aiStyle-67 convention,
-            // `:17583-17586` folds to the slot field).
+            // `shouldFallThrough = false`; the movement below posts
+            // `should_fall_through` as flag6 in that state and the stock
+            // `true` otherwise (`:17597-17600`, c1842).
             if kind == MANA_CLOAK_STAR
                 && self.pos.y + self.h > owner_top.unwrap_or(f32::INFINITY)
                 && self.ai[2] == 1.0
@@ -21669,7 +21715,20 @@ impl Projectile {
             crate::projectile_dust::style5_comet_tail(self, world, &mut d);
         }
         // The movement: `HandleMovement`'s default tile arm (`:19849-19853`).
-        self.kill_step(world);
+        // c1842 — the 723's manual platform decision is flag6 (`:17597-17600`):
+        // once the owner-top branch fired (`decidesManualFallThrough = true;
+        // shouldFallThrough = false`, `:24037-24042`) `kill_step_fall` passes
+        // `should_fall_through` (false → solid-top platforms block); every
+        // other star leaves the decision unset and keeps the stock `true`.
+        let fall_through = if kind == MANA_CLOAK_STAR
+            && self.pos.y + self.h > owner_top.unwrap_or(f32::INFINITY)
+            && self.ai[2] == 1.0
+        {
+            self.should_fall_through
+        } else {
+            true
+        };
+        self.kill_step_fall(world, fall_through);
     }
 
     /// `AI()`'s aiStyle-38 arm (`Projectile.cs:27500-27512`) — the
@@ -44600,10 +44659,9 @@ fn colliding_special_arm(
     /// `:51895-51911`; neither kind trips the 759/1119 cohort gates).
     ///
     /// RNG: ZERO draws — the machine is pure state + the home pin.
-    /// Skips (ANALYSIS): the 970 upgrade cue `SoundID.AbigailUpgrade`
-    /// (`:46621`) is a `CreateTrackable` custom style (`SoundID.cs:1702`)
-    /// with no `(id, style)` row in the pool's legacy sound queue — the
-    /// `localAI[0]` one-shot latch stays, the play is the documented skip.
+    /// `:46621` plays `SoundID.AbigailUpgrade` at `Center` when a second 970
+    /// is in the owner's count: the trackable `(42, 260)` row (`soundid.rs`)
+    /// rides `wants_sound` (c1838: the cue was the documented skip before).
     /// The `_ai164_blacklistedTargets` static list (`:512`/`:46640-46641`)
     /// is never `.Add`ed in the C# — it folds to EMPTY (the 156 precedent).
     fn storm_tiger_gem_step(
@@ -44644,11 +44702,18 @@ fn colliding_special_arm(
         if kind == 970 {
             // `:46618-46622` — the upgrade one-shot: a second counter in
             // the owner's count latches localAI[0] = 1 and plays the
-            // AbigailUpgrade cue (the documented skip, the doc block).
+            // AbigailUpgrade cue at `Center` (the trackable `(42, 260)`
+            // row, `SoundID.cs:1052` / `soundid.rs:476`; the intent rides
+            // `wants_sound`, drained into `pending_proj_sounds`).
             if pl.owned_projectile_counts[kind as usize] > 1
                 && self.slots[i].local_ai[0] == 0.0
             {
                 self.slots[i].local_ai[0] = 1.0;
+                // `:46621` — `SoundEngine.PlaySound(SoundID.AbigailUpgrade,
+                // Center)`: the pre-pin centre (the C# plays before
+                // `Center = center` at `:46643`).
+                let (cx, cy) = self.slots[i].center();
+                self.slots[i].wants_sound = Some((42, 260, cx, cy, 0.0, 1.0));
             }
             // `:46623-46630` — the counter's keep-alive pair.
             if pl.dead {
@@ -51939,6 +52004,15 @@ fn colliding_special_arm(
                 // `:17037-17040` - the C# returns right after the movement when
                 // the slot died this tick (`if (!active) return;`), so the
                 // Quiver bump and the arrow trail below are live-slot only.
+                // `:17042` — `if (!npcProj && friendly &&
+                // Main.player[owner].magicQuiver && extraUpdates < 1 && arrow)
+                // extraUpdates = 1`. The port models ONE player (`app.player`,
+                // the local owner): the per-owner quiver read is folded to
+                // `owner == local_owner` + the local player's flag because a
+                // remote owner's `Main.player[owner]` state does not exist
+                // here (documented deviation, c1844). `!npcProj` folds to
+                // `friendly`: hostile shots set friendly=false
+                // (`spawn_hostile_ai`).
                 if self.slots[i].active
                     && self.slots[i].owner == local_owner
                     && self.slots[i].friendly
@@ -54341,6 +54415,40 @@ mod s1_e_21h_sound_tests {
         p.wants_sound = None;
         p.ai_gem_staff(&w, &[], None, None, &mut rng);
         assert_eq!(p.wants_sound, None, "one cue per life");
+    }
+
+    /// c1840 — `:37954-38000`: the per-gem `Lighting.AddLight(Center, ...)`
+    /// tints (`num24 = 1f`, `num25 = num - 85` with `num = type - 121 + 86`,
+    /// 597 → 262 and 1120 → 170). The intent rides `wants_ai_light` at the
+    /// truncated centre tile: pos (160, 176) + the 10×10 half-box (165, 181)
+    /// → tile (10, 11).
+    #[test]
+    fn c1840_the_gem_bolts_emit_their_light_tints() {
+        let w = air();
+        for (kind, rgb) in [
+            (121u16, [0.9f32, 0.0, 0.9]),
+            (122, [0.9, 0.9, 0.0]),
+            (123, [0.0, 0.1, 1.3]),
+            (124, [0.0, 1.0, 0.1]),
+            (125, [1.0, 0.1, 0.1]),
+            (126, [1.3, 1.3, 1.3]),
+            (597, [0.9, 0.6, 0.2]),
+            (1120, [1.0, 1.0, 1.0]),
+        ] {
+            let mut p = Projectile {
+                active: true,
+                kind,
+                owner: 1,
+                pos: Vec2::new(160.0, 176.0),
+                w: 10.0,
+                h: 10.0,
+                tile_collide: false,
+                ..Default::default()
+            };
+            let mut rng = tr_core::UnifiedRandom::new(0);
+            p.ai_gem_staff(&w, &[], None, None, &mut rng);
+            assert_eq!(p.wants_ai_light, Some((10, 11, rgb)), "kind {kind}");
+        }
     }
 
     /// S1-E-21h d75 — the aiStyle-48 one-shot cue (`:28229-28232`) belongs
@@ -90844,12 +90952,55 @@ mod w4_g64_wiring_tests_extra {
         // The 955's generic latch needs the unarmed `ai[1] == 0` spawn
         // state (the 503 fixture's `ai[1] = 2000` is its own target floor).
         p3.ai[1] = 0.0;
-        let mut rng3 = tr_core::UnifiedRandom::new(955);
+        // c1832 — `:24175-24178`: the 955's `Next(20) == 0` gate spawns the
+        // type-58 dust on the real pool. Pick a seed whose taken gate lands
+        // after the `soundDelay` re-arm roll (`:23881`).
+        let seed = (0..10_000i32)
+            .find(|&s| {
+                let mut r = tr_core::UnifiedRandom::new(s);
+                let _ = r.next_range(0, 40); // the soundDelay re-arm
+                r.next_range(0, 20) == 0
+            })
+            .expect("a seed with the 955 dust gate taken");
+        let pre_pos = p3.pos;
+        let pre_vel = p3.vel;
+        let mut rng3 = tr_core::UnifiedRandom::new(seed);
         let (mut sd3, sc3) = scratch_dust(&w);
-        p3.ai_falling_star(&w, &mut rng3, false, None);
+        p3.ai_falling_star_wired(&w, &mut rng3, false, None, &mut sd3, &sc3);
         assert_eq!(p3.alpha, 75, "the 955's +25 bounce (50 → 75)");
         assert_eq!(p3.ai[1], 1.0, "the generic latch armed (no solid tile)");
-        assert!((0..6000).all(|i| !sd3.slot(i).active), "the 955 draws no dust (the cited skip)");
+        assert_eq!(p3.light, 0.9, ":24174");
+        // The mirror: the sound roll, the taken gate, then the dust-58
+        // NewDust internals on a twin stream (the pre-move position/velocity:
+        // the C# draws before HandleMovement).
+        let mut mpool = tr_core::particles::DustPool::new();
+        let mut mirror = tr_core::UnifiedRandom::new(seed);
+        let _ = mirror.next_range(0, 40);
+        assert_eq!(mirror.next_range(0, 20), 0, "the taken gate");
+        mpool.new_dust(
+            &mut mirror,
+            &sc3,
+            &w,
+            pre_pos,
+            24,
+            24,
+            58,
+            pre_vel.x * 0.5,
+            pre_vel.y * 0.5,
+            150,
+            tr_core::particles::Color::default(),
+            1.2,
+        );
+        assert!(
+            (0..6000).any(|i| sd3.slot(i).active),
+            "the 955 spawned a real dust (c1832)"
+        );
+        for i in 0..6000 {
+            assert_eq!(sd3.slot(i), mpool.slot(i), "slot {i}");
+        }
+        for _ in 0..8 {
+            assert_eq!(rng3.next_range(0, 1000), mirror.next_range(0, 1000), "tail");
+        }
     }
 
     /// W4-g64 remainder 4 — the e3 keep-one parity (the 1133 twin): e3's
@@ -93704,10 +93855,11 @@ mod w4_a9_storm_tiger_gem_tests_extra {
 
     /// Witness 2 — the counter's upgrade latch + keep-alive
     /// (`:46616-46638`): a second 970 in the owner's count latches
-    /// localAI[0] = 1 (the AbigailUpgrade play is the documented skip);
-    /// the live abigailMinion flag pins timeLeft = 2. A lone counter's
-    /// home spot is the same (410, 252) ring pin. A second tick does NOT
-    /// re-latch (localAI[0] stays 1) and the pulse counts to 2.
+    /// localAI[0] = 1 and queues the trackable `SoundID.AbigailUpgrade`
+    /// cue `(42, 260)` at the pre-pin centre (`:46621`, c1838); the live
+    /// abigailMinion flag pins timeLeft = 2. A lone counter's home spot is
+    /// the same (410, 252) ring pin. A second tick does NOT re-latch
+    /// (localAI[0] stays 1) and the pulse counts to 2.
     #[test]
     fn w4_a9_the_counter_latches_the_upgrade_once() {
         let mut w = world();
@@ -93719,8 +93871,14 @@ mod w4_a9_storm_tiger_gem_tests_extra {
         let slot = pool
             .spawn_with_data_ai_owned(970, 0, 500.0, 400.0, 0.0, 0.0, 40, 0.0, 0.0, 0.0)
             .unwrap();
+        let (sound_x, sound_y) = pool.slots()[slot].center();
         let mut rng = CensusRng { draws: Vec::new(), floats: 0 };
         tick(&mut pool, &mut w, &mut p, &mut rng);
+        assert_eq!(
+            pool.drain_proj_sounds(),
+            vec![(42, 260, sound_x, sound_y, 0.0, 1.0)],
+            "the AbigailUpgrade trackable cue at Center (:46621)"
+        );
         let d = &pool.slots()[slot];
         assert_eq!(d.local_ai[0], 1.0, "the upgrade latch (:46620)");
         assert_eq!(d.local_ai[1], 1.0, "the shared tick (:46596)");
@@ -93728,6 +93886,10 @@ mod w4_a9_storm_tiger_gem_tests_extra {
         let c = Vec2::from(d.center());
         assert_eq!(c, Vec2::new(410.0, 252.0), "the same single-ring pin");
         tick(&mut pool, &mut w, &mut p, &mut rng);
+        assert!(
+            pool.drain_proj_sounds().is_empty(),
+            "the latch holds — no re-fire (:46618)"
+        );
         let d = &pool.slots()[slot];
         assert_eq!(d.local_ai[0], 1.0, "the latch holds — no re-fire (:46618)");
         assert_eq!(d.local_ai[1], 2.0);
@@ -94015,6 +94177,8 @@ mod w4_a9_forbidden_minion_tests_extra {
             .position(|s| s.active && s.kind == 1120)
             .expect("the fire spawned the 1120 sign's shot (:37592)");
         let s = &pool.slots()[shot];
+        let (scx, scy) = s.center();
+        let svel = s.vel;
         let features = GemStaffFeatures::from_ai(s.ai[0]);
         assert!(features.fast_then_slow(), "the FastThenSlow bit (:37590)");
         assert!(!features.homing(), "ONLY FastThenSlow");
@@ -94024,6 +94188,27 @@ mod w4_a9_forbidden_minion_tests_extra {
         assert_eq!(s.extra_updates, 1, "the row's extraUpdates (:10489)");
         assert_eq!(s.alpha, 255, "the row's alpha (:10484)");
         assert_eq!(s.local_hit_cooldown, 60, "the row's LOCAL pair (:10487)");
+        // c1840 — `:37954-38000`: the 1120 gem bolt lights its Centre every
+        // AI sub-step (`Lighting.AddLight(Center, 1f, 1f, 1f)` — the default
+        // num 170 arm). The bolt's extraUpdates 1 runs both sub-steps on the
+        // fire tick, so the pool drains two intents.
+        let lights = pool.drain_ai_lights();
+        assert_eq!(lights.len(), 2, "one 1120 light per sub-step (:38638)");
+        for (_, _, rgb) in &lights {
+            assert_eq!(
+                *rgb,
+                [1.0, 1.0, 1.0],
+                "the 1120 default white tint (:37954-37963)"
+            );
+        }
+        // The last light anchors the pre-move Centre of the last sub-step:
+        // the post-tick centre minus the final (dragged) velocity step.
+        let (lx, ly, _) = lights[lights.len() - 1];
+        assert_eq!(
+            (lx, ly),
+            (((scx - svel.x) as i32) / 16, ((scy - svel.y) as i32) / 16),
+            "the pre-move Centre tile (:38638)"
+        );
         // The fire tick's draw is the ONE Next(105, 115). (The wind-up ticks
         // draw the frame-0 Next(7) hold gate until ai[0] hits 124 and pins
         // frame 5 — the attack frames then early-return past the gate.)
@@ -94495,6 +94680,47 @@ mod w4_f48_cloak_star_tests_extra {
         r.ai[2] = 1.0;
         live_star(&mut r, &w, None, &mut rng);
         assert!(r.tile_collide, "only the shared latch");
+        // c1842 — the platform-tile case: the manual decision is the
+        // movement's flag6 (`:17597-17600`). Below the owner top with
+        // ai[2] == 1 platforms are SOLID (`Collision.cs:2391`), so the blocked
+        // step kills; without the decision (ai[2] = 0) flag6 stays true and
+        // the star falls through the same wooden platform alive.
+        let mut wp = World::new("t".into(), 64, 64);
+        for tx in 0..64 {
+            if let Some(t) = wp.tile_mut(tx, 20) {
+                t.kind = 19; // the wooden platform (tileSolidTop)
+                t.flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        // Box top 286: bottom 310 <= the platform top 320; vel 15 overshoots.
+        let mut q = star(MANA_CLOAK_STAR);
+        q.pos = Vec2::new(320.0, 286.0);
+        q.vel = Vec2::new(0.0, 15.0);
+        q.ai[1] = 0.0; // the shared `Center.Y > ai[1]` latch
+        q.ai[2] = 1.0;
+        live_star(&mut q, &wp, Some(200.0), &mut rng);
+        assert!(q.tile_collide);
+        assert!(!q.should_fall_through, "the manual decision (:24041)");
+        assert!(!q.active, "the decided star is blocked by the platform (:19852)");
+        assert_eq!(
+            q.pos,
+            Vec2::new(320.0, 296.0),
+            "the resolved face step: bottom 320"
+        );
+        let mut s = star(MANA_CLOAK_STAR);
+        s.pos = Vec2::new(320.0, 286.0);
+        s.vel = Vec2::new(0.0, 15.0);
+        s.ai[1] = 0.0;
+        s.ai[2] = 0.0; // no manual decision: flag6 stays true
+        live_star(&mut s, &wp, Some(200.0), &mut rng);
+        assert!(s.tile_collide, "the shared Center.Y > ai[1] latch");
+        assert!(!s.should_fall_through, "the flag was never written");
+        assert!(s.active, "no decision: the platform is pass-through");
+        assert_eq!(
+            s.pos,
+            Vec2::new(320.0, 301.0),
+            "the free 15-px step"
+        );
     }
 
     #[test]
@@ -94835,7 +95061,8 @@ mod w4_a4_hit_time_tests_extra {
     /// `:13467-13481` — the Bone Whip ×0.9, the Fire Whip (Firecracker)
     /// ×0.66, the Cool Whip ×0.7, the Sword Whip (Durendal) ×0.8 and the
     /// Flower Whip ×0.85. The Firecracker's 0.66 is the `(double)` form
-    /// (66.0 → 66), unlike the Glacier Fang's `(float)` 0.66f.
+    /// (100·0.66 → 66); the Glacier Fang's `(float)` 0.66f differs only at
+    /// larger stores (pinned by `hit_time_damage`, c1843).
     #[test]
     fn w4_a4_the_bone_fire_cool_sword_flower_whips_decay() {
         for (kind, m1, m2) in [
@@ -94955,11 +95182,21 @@ mod w4_a4_hit_time_tests_extra {
         assert_eq!(pool2.slots()[0].damage, 72, "hit 2 compounds");
     }
 
-    /// `:13426-13428` — the Glacier Fang shot's `(float)` 0.66f cast: at
-    /// store 50 the f32 product is 33.0000013 → 33, while a `(double)`
-    /// 0.66 would give 32.9999999 → 32. The cast width is the witness.
+    /// `:13426-13428` — the Glacier Fang shot's `(float)` 0.66f cast. The
+    /// small store 50 compounds 50 → 33 → 21 identically under both widths
+    /// (the `(double)` 0.66 gives 33.0000000000000016 → 33 as well); the
+    /// cast width is the witness at store 397203 (c1843): the f32 product
+    /// rounds to 262154.0f → 262154 while the `(double)` form is
+    /// 262153.98 → 262153.
     #[test]
     fn w4_a4_the_glacier_fang_uses_the_float_cast() {
+        // The cast-width separator: f32 → 262154, f64 → 262153.
+        assert_eq!(hit_time_damage(1115, 397_203), 262_154, "(int)(397203f·0.66f)");
+        assert_eq!(
+            (397_203f64 * 0.66) as i32,
+            262_153,
+            "the (double) 0.66 form (397203·0.66 = 262153.98)"
+        );
         let mut pool = rowless(1115, 50);
         let mut npc = victim();
         hit(&mut pool, 0, &mut npc);
@@ -94973,11 +95210,24 @@ mod w4_a4_hit_time_tests_extra {
     }
 
     /// `:13432-13436` — the Magical Harp's three notes share the `(float)`
-    /// 0.95f arm. The C# multiplies in f32: `100f * 0.95f` rounds to exactly
-    /// 95.0f → 95, then `95f * 0.95f` = 90.25f → 90. The local-immunity rows
-    /// (cooldown 30) clear their slot row for the re-hit.
+    /// 0.95f arm. The small stores compound 100 → 95 → 90 identically under
+    /// both widths (100·0.95 and 95·0.95 are exact in f64 too); the cast
+    /// width is the witness at store 2207541 (c1843): the f32 product
+    /// rounds to 2097164.0f → 2097164 while the `(double)` form is
+    /// 2097163.95 → 2097163. The local-immunity rows (cooldown 30) clear
+    /// their slot row for the re-hit.
     #[test]
     fn w4_a4_the_harp_notes_decay_in_float() {
+        assert_eq!(
+            hit_time_damage(QUARTER_NOTE, 2_207_541),
+            2_097_164,
+            "(int)(2207541f·0.95f)"
+        );
+        assert_eq!(
+            (2_207_541f64 * 0.95) as i32,
+            2_097_163,
+            "the (double) 0.95 form"
+        );
         for kind in [QUARTER_NOTE, EIGHTH_NOTE, TIED_EIGHTH_NOTE] {
             let mut pool = ProjectilePool::new();
             let slot = pool
@@ -94996,13 +95246,24 @@ mod w4_a4_hit_time_tests_extra {
         }
     }
 
-    /// `:13530-13532` — the Lightning Strike's `(float)` 0.8f cast: at
-    /// store 10 the f32 product is 8.0000001 → 8 (the f64 0.8 also gives
-    /// 8 here), but at store 5 the f32 product is 4.0000001 → 4 while a
-    /// naive 0.8 double gives 4.0 → 4 too — the 15-store pin separates:
-    /// 15f·0.8f = 12.0000005 → 12, then 12f·0.8f = 9.6000004 → 9.
+    /// `:13530-13532` — the Lightning Strike's `(float)` 0.8f cast. The
+    /// small stores 15 → 12 → 9 compound identically under both widths
+    /// (12·0.8 = 9.6000000000000014 → 9 in f64 too); the cast width is the
+    /// witness at store 5242881 (c1843): the f32 product rounds to
+    /// 4194305.0f → 4194305 while the `(double)` form is 4194304.8 →
+    /// 4194304.
     #[test]
     fn w4_a4_the_lightning_strike_compounds_in_float() {
+        assert_eq!(
+            hit_time_damage(1117, 5_242_881),
+            4_194_305,
+            "(int)(5242881f·0.8f)"
+        );
+        assert_eq!(
+            (5_242_881f64 * 0.8) as i32,
+            4_194_304,
+            "the (double) 0.8 form"
+        );
         let mut pool = rowless(1117, 15);
         let mut npc = victim();
         hit(&mut pool, 0, &mut npc);
@@ -95040,10 +95301,23 @@ mod w4_a4_hit_time_tests_extra {
     }
 
     /// `:13429-13431` — the friendly Paladin's Hammer's `(float)` 0.9f
-    /// cast. The C# multiplies in f32: `10f * 0.9f` rounds to exactly `9f`,
-    /// `(double)` 0.9 would give 9.0000000000000002 → 9.
+    /// cast. The small stores compound 10 → 9 → 8 identically under both
+    /// widths (10·0.9 double is 9.0000000000000002 → 9); the cast width is
+    /// the witness at store 4660341 (c1843): the f32 product rounds to
+    /// 4194307.0f → 4194307 while the `(double)` form is 4194306.9 →
+    /// 4194306.
     #[test]
     fn w4_a4_the_paladins_hammer_uses_the_float_cast() {
+        assert_eq!(
+            hit_time_damage(301, 4_660_341),
+            4_194_307,
+            "(int)(4660341f·0.9f)"
+        );
+        assert_eq!(
+            (4_660_341f64 * 0.9) as i32,
+            4_194_306,
+            "the (double) 0.9 form"
+        );
         let mut pool = rowless(301, 10);
         let mut npc = victim();
         hit(&mut pool, 0, &mut npc);
@@ -95239,9 +95513,13 @@ mod w4_f20_f6_quiver_tests_extra {
         );
     }
 
-    /// The owner gate (`Main.player[this.owner]`): a remote-owned arrow
-    /// reads no local quiver flag — the bump stays off (the port has one
-    /// player; the `owner == local_owner` gate folds the C# read).
+    /// The single-player owner fold (c1844): C# `:17042` reads
+    /// `Main.player[owner].magicQuiver` with NO `owner == Main.myPlayer`
+    /// gate, so a remote-owned arrow would read THAT player's quiver. The
+    /// port models only the local player (`app.player`), so the per-owner
+    /// read folds to `owner == local_owner` + the local player's flag —
+    /// a documented deviation, not a C# gate. A remote-owned arrow
+    /// therefore stays at extra_updates 0.
     #[test]
     fn w4_f20_f6_a_remote_owned_arrow_takes_no_local_quiver_bump() {
         let mut w = world();
@@ -95253,9 +95531,9 @@ mod w4_f20_f6_quiver_tests_extra {
         step_with(&mut pool, &mut w, Some(&mut p));
         // `Main.UpdateWorld_Projectiles` simulates EVERY slot on the host
         // (`Main.cs:18002-18007`), so the remote slot ticks one sub-step —
-        // but the quiver bump's `owner == local_owner` gate keeps it off
-        // (the port folds `Main.player[this.owner]`'s quiver read).
-        assert_eq!(pool.slots()[slot].extra_updates, 0, "the owner gate holds the bump off");
+        // but the port's single-player owner fold keeps the local quiver
+        // flag off a remote-owned slot (documented deviation, c1844).
+        assert_eq!(pool.slots()[slot].extra_updates, 0, "the owner fold holds the bump off");
         assert_eq!(pool.slots()[slot].time_left, 1199, "the slot still ticks");
     }
 
@@ -96371,11 +96649,28 @@ mod w4_g16_batch3_kill_gore_tests_extra {
             let _ = twin.next_range(10, 31);
             let _ = twin.next_range(-20, 21);
         }
-        // `:23983` — the 955 arm's unconditional light 0.9 and its `Next(20)`
-        // dust gate (the anniversary `Next(15)` sits behind an ON seed and
-        // only when the first roll is taken). The dust body is the house
-        // skip; the gate draw stays on the stream.
-        let _ = twin.next_range(0, 20);
+        // `:24175-24178` — the 955 arm's unconditional light 0.9 and its
+        // `Next(20)` dust gate (the anniversary `Next(15)` sits behind an ON
+        // seed and only when the first roll is taken). A taken gate spawns
+        // the type-58 dust (`Dust.NewDust` box 18×18, speeds vel·0.5,
+        // alpha 150, scale 1.2) whose internals ride the stream (c1832).
+        if twin.next_range(0, 20) == 0 {
+            let (mut mpool, mctx) = crate::projectile::scratch_dust(&w);
+            mpool.new_dust(
+                &mut twin,
+                &mctx,
+                &w,
+                Vec2::new(100.0, 100.0),
+                18,
+                18,
+                58,
+                3.0 * 0.5,
+                -2.0 * 0.5,
+                150,
+                tr_core::particles::Color::default(),
+                1.2,
+            );
+        }
         // The kill row (site 97): seven star gores.
         for _ in 0..7 {
             let _ = twin.next_float(); // CircularEdge unit
@@ -96400,10 +96695,27 @@ mod w4_g16_batch3_kill_gore_tests_extra {
         kill_tick(&mut pool, &mut w, &mut rng);
         let mut twin = UnifiedRandom::new(63);
         // The AI's soundDelay cue roll still draws; the light arm's `Next(20)`
-        // dust gate is unconditional too. The trail and the screen-gated kill
-        // row draw nothing off-screen.
+        // dust gate is unconditional too (a taken gate spawns the dust-58
+        // body, c1832). The trail and the screen-gated kill row draw nothing
+        // off-screen.
         let _ = twin.next_range(0, 40);
-        let _ = twin.next_range(0, 20);
+        if twin.next_range(0, 20) == 0 {
+            let (mut mpool, mctx) = crate::projectile::scratch_dust(&w);
+            mpool.new_dust(
+                &mut twin,
+                &mctx,
+                &w,
+                Vec2::new(100.0, 100.0),
+                18,
+                18,
+                58,
+                3.0 * 0.5,
+                -2.0 * 0.5,
+                150,
+                tr_core::particles::Color::default(),
+                1.2,
+            );
+        }
         assert_eq!(rng.peek(), twin.peek(), "off-screen draws the cue + light gates only");
     }
 
