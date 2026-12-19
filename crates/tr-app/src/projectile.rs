@@ -2071,7 +2071,11 @@ pub(crate) struct MinionShot {
 
 /// `AI_062`'s tile-solid read for the UFO/Cell dash lifts
 /// (`Main.tileSolid[...]`/`Main.tileSolidTop` at `Projectile.cs:65533-65545`
-/// and `:65565-65590`): the tile at (x, y) is an active non-top solid.
+/// and `:65565-65590`): the tile at (x, y) is an active non-top solid. The
+/// C# arms test `tile != null && tile.active() && Main.tileSolid[tile.type]
+/// && !Main.tileSolidTop[tile.type]` with NO `inActive()` term, so this
+/// helper keeps that exact shape (see [`tile_solid_or_sloped_at`] for the
+/// `WorldGen.SolidOrSlopedTile` read used by AI_197).
 fn tile_solid_at(world: &World, x: f32, y: i32) -> bool {
 let Some(tile) = world.tile((x / TILE_PX) as i32, y) else {
     return false;
@@ -2079,6 +2083,21 @@ let Some(tile) = world.tile((x / TILE_PX) as i32, y) else {
 tile.active()
     && tr_core::tiledata::TILE_SOLID.has(tile.kind)
     && !tr_core::tiledata::TILE_SOLID_TOP.has(tile.kind)
+}
+/// `WorldGen.SolidOrSlopedTile(tile, includePlatforms: false)`
+/// (`WorldGen.cs:70745-70770`): `tile != null && tile.active() &&
+/// Main.tileSolid[type] && !Main.tileSolidTop[type] && !tile.inActive()`
+/// (the `:70769` tail). AI_197's ceiling scan (`Projectile.cs:41057-41061`)
+/// is its only caller — an actuated tile does not count as a ceiling
+/// (F527 c1739).
+fn tile_solid_or_sloped_at(world: &World, x: f32, y: i32) -> bool {
+    let Some(tile) = world.tile((x / TILE_PX) as i32, y) else {
+        return false;
+    };
+    tile.active()
+        && !tile.inactive()
+        && tr_core::tiledata::TILE_SOLID.has(tile.kind)
+        && !tr_core::tiledata::TILE_SOLID_TOP.has(tile.kind)
 }
 /// `Collision.SolidCollision(position, width, height)` (`Collision.cs:2713-2746`):
 /// the clamped tile scan `[x/16-1, (x+w)/16+2) × [y/16-1, (y+h)/16+2)` over
@@ -47168,12 +47187,17 @@ fn colliding_special_arm(
                                 &npcs[..],
                                 owner_active,
                             );
-                            if self.slots[i].active {
-                                crate::projectile_ai_style63::spider_movement(
-                                    &mut self.slots[i],
-                                    world,
-                                );
-                            }
+                            // `Projectile.cs:17025` — `HandleMovement` runs after
+                            // the AI even on the owner-inactive tick: `AI()` set
+                            // `active = false` and returned (`:29733-29737`),
+                            // `Kill()` returns early on `!active`, and the
+                            // `if (!active) return;` sits AFTER the move
+                            // (`:17037-17040`). F527 c1729 — the old `if active`
+                            // gate skipped the spider's movement on that tick.
+                            crate::projectile_ai_style63::spider_movement(
+                                &mut self.slots[i],
+                                world,
+                            );
                         }
                         // W4-d7 wiring — the aiStyle-69 Flairon recall head
                         // (404) (`Projectile.cs:30240-30303`): the owner-facing
@@ -49027,6 +49051,36 @@ fn colliding_special_arm(
                                         projectile.local_ai[1] = 1.0;
                                         if barnacle {
                                             projectile.frame = 3;
+                                            // `:40991-40998` — the 1025's 40-body
+                                            // type-2 init burst at `Center - (10, 10)`
+                                            // (20×20), each followed by `alpha = 100`,
+                                            // `velocity *= 2` and `noGravity = true`.
+                                            // Every `Dust.NewDust` runs its full
+                                            // internals on the pass stream, so the
+                                            // 40 allocator bodies spend `Main.rand`
+                                            // in C# order (F527 c1738).
+                                            let (cx, cy) = projectile.center();
+                                            let position = Vec2::new(cx - 10.0, cy - 10.0);
+                                            for _ in 0..40 {
+                                                let idx = dust.new_dust(
+                                                    &mut crate::proj_trail_dust::DustDraw(&mut *rng),
+                                                    dust_ctx,
+                                                    world,
+                                                    position,
+                                                    20,
+                                                    20,
+                                                    2,
+                                                    0.0,
+                                                    0.0,
+                                                    0,
+                                                    tr_core::particles::Color::default(),
+                                                    1.0,
+                                                );
+                                                let d = dust.slot_mut(idx);
+                                                d.alpha = 100;
+                                                d.velocity *= 2.0;
+                                                d.no_gravity = true;
+                                            }
                                         }
                                     }
                                     // The solid probe (`:41007-41008`).
@@ -49123,7 +49177,7 @@ fn colliding_special_arm(
                                         {
                                             break;
                                         }
-                                        if tile_solid_at(world, projectile.pos.x, ty) {
+                                        if tile_solid_or_sloped_at(world, projectile.pos.x, ty) {
                                             solid_below = true;
                                             break;
                                         }
@@ -50486,6 +50540,15 @@ fn colliding_special_arm(
                                 npcs,
                                 rng,
                             );
+                            // `AI_062` spawns at `Center` (`:67101`/`:67118`/
+                            // `:67152`) while `AI()` runs before `HandleMovement`'s
+                            // `UpdatePosition` integrate (`:16785` vs `:17025`), so
+                            // the spawn centre is the PRE-move box centre (F527
+                            // c1742).
+                            let (cx, cy) = {
+                                let p = &self.slots[i];
+                                (p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5)
+                            };
                             // `HandleMovement`'s `UpdatePosition`
                             // (`Projectile.cs:19858`/`:20433-20442`): the shared
                             // `position += velocity` runs OUTSIDE the AI, once
@@ -50500,15 +50563,9 @@ fn colliding_special_arm(
                             // `:67096`/`:67113`/`:67148` — every `AI_062` fire
                             // arm gates the spawn on `Main.myPlayer == owner`.
                             if let Some(s) = shot.filter(|_| self.slots[i].owner == local_owner) {
-                                let (cx, cy, damage, kb, owner) = {
+                                let (damage, kb, owner) = {
                                     let p = &self.slots[i];
-                                    (
-                                        p.pos.x + p.w * 0.5,
-                                        p.pos.y + p.h * 0.5,
-                                        p.damage,
-                                        p.knock_back,
-                                        p.owner,
-                                    )
+                                    (p.damage, p.knock_back, p.owner)
                                 };
                                 // `NewProjectile` takes the CENTRE and subtracts
                                 // the half-box (`:67101`/`:67118`/`:67152` spawn at
@@ -50569,6 +50626,14 @@ fn colliding_special_arm(
                                 dust,
                                 dust_ctx,
                             );
+                            // `AI_066` spawns at `Center` (`:30532`) while `AI()`
+                            // runs before `HandleMovement`'s `UpdatePosition`
+                            // integrate (`:16785` vs `:17025`), so the spawn centre
+                            // is the PRE-move box centre (F527 c1742).
+                            let (cx, cy) = {
+                                let p = &self.slots[i];
+                                (p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5)
+                            };
                             // `HandleMovement`'s `UpdatePosition`
                             // (`:19858`/`:20433-20446`): aiStyle 66 is not in
                             // the skip list, so `position += velocity` runs
@@ -50581,14 +50646,9 @@ fn colliding_special_arm(
                             if let Some(s) = shot {
                                 // `:30532` - the 389 bolt's knockback is the
                                 // literal `0f` in the C#, not the minion's.
-                                let (cx, cy, damage, owner) = {
+                                let (damage, owner) = {
                                     let p = &self.slots[i];
-                                    (
-                                        p.pos.x + p.w * 0.5,
-                                        p.pos.y + p.h * 0.5,
-                                        p.damage,
-                                        p.owner,
-                                    )
+                                    (p.damage, p.owner)
                                 };
                                 // `:30532` spawns at `Center` and `NewProjectile`
                                 // subtracts the half-box; this seam takes the
@@ -110513,5 +110573,403 @@ mod f526_tests {
                 .any(|p| p.active && p.kind == SKY_DRAGONS_FURY_ELECTROSPHERE),
             "no 1110 circle spawns into the all-netImportant full pool"
         );
+    }
+}
+
+/// F527 — audit-06/audit-07 clusters in `projectile.rs` (c1729, c1730,
+/// c1738, c1739, c1742, c1744).
+#[cfg(test)]
+mod f527_tests {
+    use super::*;
+    use crate::player::Player;
+    use tr_core::loot::DropRng;
+    use tr_core::particles::{DustPool, SpawnCtx};
+    use tr_core::tile::{Tile, FLAG_ACTIVE, FLAG_INACTIVE};
+    use tr_core::tile_light::FastRandom;
+
+    fn rng() -> FastRandom {
+        FastRandom::new(7)
+    }
+
+    fn spawn_ctx(w: &World) -> SpawnCtx {
+        SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        }
+    }
+
+    fn npc_at_helper(kind: NpcKind, x: f32, y: f32) -> Npc {
+        let mut n = Npc::new(kind, x, y, 1, 0.0);
+        n.max_hp = 40;
+        n.hp = 40;
+        n
+    }
+
+    /// Records every `DropRng::next_range` while still running the real
+    /// stream (the `TraceRng` shape of the f306 witness).
+    struct TraceRng {
+        inner: FastRandom,
+        ranges: Vec<(i32, i32)>,
+    }
+
+    impl DropRng for TraceRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.ranges.push((min, max));
+            self.inner.next_range(min, max)
+        }
+
+        fn next_float(&mut self) -> f32 {
+            self.inner.next_float()
+        }
+    }
+
+    /// c1729 — `Projectile.cs:29733-29737`: `AI()` on the aiStyle-63
+    /// BabySpider sets `active = false` and returns on an inactive owner, but
+    /// `Update` still reaches `HandleMovement(wetVelocity)` at `:17025`
+    /// (`Kill()` returns early on `!active`; the `if (!active) return;` sits
+    /// at `:17037-17040` AFTER the move). The old `if active` gate skipped
+    /// `spider_movement` on that tick, so the spider did not move.
+    #[test]
+    fn f527_c1729_spider_owner_inactive_tick_still_moves() {
+        let mut w = World::new("f527".into(), 300, 200);
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(BABY_SPIDER, 0, 200.0, 100.0, 4.0, 0.0, 10, 0.0, 0.0, 0.0)
+            .expect("the 379 BABY_SPIDER row");
+        let before = pool.slots()[slot].pos;
+        assert!(
+            pool.slots()[slot].tile_collide,
+            "the 379 row keeps tileCollide true"
+        );
+        let mut npcs: Vec<Npc> = Vec::new();
+        pool.update(
+            &mut w,
+            &mut npcs,
+            None,
+            None,
+            None, // no local player → Main.player[owner].active == false
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut rng(),
+            0,
+            true,
+        );
+        let p = &pool.slots()[slot];
+        assert!(!p.active, "the owner-inactive kill (:29733-29737)");
+        assert_eq!(
+            p.pos,
+            before + Vec2::new(4.0, 0.0),
+            "HandleMovement still runs before the !active return (:17025/:17037-17040)"
+        );
+    }
+
+    /// c1730 — `GetCollisionParams` (`Projectile.cs:19941-19945`): the
+    /// RainbowFront (250) belongs to the 3/267/297/323/711 family whose
+    /// collision box is 6×6 centred (`resizeAnchor` 0.5). Already fixed in
+    /// base by F053 (c1819); pinned here.
+    #[test]
+    fn f527_c1730_rainbow_front_250_collision_box_is_6x6_centred() {
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(250, 0, 100.0, 100.0, 0.0, 0.0, 50, 0.0, 0.0, 0.0)
+            .expect("the 250 RainbowFront row");
+        let p = &pool.slots()[slot];
+        assert_eq!((p.w, p.h), (12.0, 12.0), "the RainbowFront 12×12 row");
+        assert_eq!(p.collision_params(), (6.0, 6.0, 3.0, 3.0));
+    }
+
+    /// c1738 — `AI_197_CeilingAndHoverTurret` (`Projectile.cs:40985-40999`):
+    /// the 1025 barnacle's init latch emits 40 type-2 bodies at
+    /// `Center - (10, 10)` (20×20), each followed by `alpha = 100`,
+    /// `velocity *= 2` and `noGravity = true`. Each `Dust.NewDust` runs its
+    /// allocator (Dust.cs:177-197) on `Main.rand`: per body Next(16), Next(16),
+    /// Next(-20, 21), Next(-20, 21), Next(3), Next(-20, 21) — 240 draws.
+    #[test]
+    fn f527_c1738_ai_197_barnacle_init_dust_burst() {
+        let mut w = World::new("f527".into(), 128, 128);
+        let mut p = Player::spawn(&w);
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(
+                DEAD_CELLS_BARNACLE,
+                0,
+                300.0,
+                300.0,
+                0.0,
+                0.0,
+                10,
+                0.0,
+                0.0,
+                0.0,
+            )
+            .expect("the 1025 DEAD_CELLS_BARNACLE row");
+        let mut rng = TraceRng {
+            inner: FastRandom::new(7),
+            ranges: Vec::new(),
+        };
+        let mut dust = DustPool::new();
+        let ctx = spawn_ctx(&w);
+        pool.update_dust(
+            &mut w,
+            &mut [],
+            None,
+            None,
+            Some(&mut p),
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut rng,
+            0,
+            true,
+            &mut dust,
+            &ctx,
+        );
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 40, "the 40-body 1025 init burst (:40992-40998)");
+        for d in &active {
+            assert_eq!(d.dust_type, 2, "Dust.NewDust(..., 2) (:40994)");
+            assert_eq!(d.alpha, 100, ":40995");
+            assert!(d.no_gravity, ":40997");
+            assert!(
+                (d.scale - 1.0).abs() <= 0.2 + 1e-6,
+                "the 1 + Next(-20,21)*0.01 scale (Dust.cs:197): {}",
+                d.scale
+            );
+        }
+        let body = [
+            (0, 16),
+            (0, 16),
+            (-20, 21),
+            (-20, 21),
+            (0, 3),
+            (-20, 21),
+        ];
+        assert!(
+            rng.ranges.len() >= 240,
+            "40 bodies × 6 allocator draws, got {}",
+            rng.ranges.len()
+        );
+        for b in 0..40 {
+            assert_eq!(
+                &rng.ranges[b * 6..b * 6 + 6],
+                &body,
+                "body {b}: X, Y, velX, velY, frame.Y, scale (Dust.cs:177-197)"
+            );
+        }
+        assert_eq!(pool.slots()[slot].local_ai[1], 1.0, "the init latch");
+        assert_eq!(pool.slots()[slot].frame, 3, ":40990");
+    }
+
+    /// c1739 — `AI_197_CeilingAndHoverTurret`'s ceiling scan tests
+    /// `WorldGen.SolidOrSlopedTile(tile)` (`Projectile.cs:41057-41061`),
+    /// which is `tile.active() && Main.tileSolid[type] &&
+    /// !Main.tileSolidTop[type] && !tile.inActive()` (`WorldGen.cs:70745-
+    /// 70770`): an actuated solid tile is not a ceiling. With only an
+    /// actuated tile below, the hover takes the no-ground arm (`velocity *=
+    /// 0.9f`), NOT the `velocity.Y -= 0.1f` rise.
+    #[test]
+    fn f527_c1739_ai_197_ceiling_scan_ignores_actuated_tiles() {
+        let mut w = World::new("f527".into(), 64, 64);
+        // The scan starts at the projectile's top-left tile (16, 16) and walks
+        // 15 rows down; the actuated solid sits at (16, 18).
+        let idx = w.index(16, 18);
+        w.tiles[idx] = Tile {
+            kind: 1,
+            ..Default::default()
+        };
+        w.tiles[idx].flags |= FLAG_ACTIVE | FLAG_INACTIVE;
+        let mut p = Player::spawn(&w);
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(
+                DEAD_CELLS_BARNACLE,
+                0,
+                16.0 * TILE_PX,
+                16.0 * TILE_PX,
+                1.0,
+                0.0,
+                10,
+                0.0,
+                0.0,
+                0.0,
+            )
+            .expect("the 1025 DEAD_CELLS_BARNACLE row");
+        let mut rng = rng();
+        let mut dust = DustPool::new();
+        let ctx = spawn_ctx(&w);
+        pool.update_dust(
+            &mut w,
+            &mut [],
+            None,
+            None,
+            Some(&mut p),
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut rng,
+            0,
+            true,
+            &mut dust,
+            &ctx,
+        );
+        let proj = &pool.slots()[slot];
+        assert!(
+            (proj.vel.x - 0.9).abs() < 1e-5,
+            "the no-ground drag (velocity *= 0.9f, :41100): vel.x {}",
+            proj.vel.x
+        );
+        assert!(
+            proj.vel.y.abs() < 1e-6,
+            "an actuated tile does not raise the barnacle (no velocity.Y -= 0.1f): vel.y {}",
+            proj.vel.y
+        );
+    }
+
+    /// c1742 — `AI_062`/`AI_066` spawn their shots at `Center`
+    /// (`Projectile.cs:67101`/`:67118`/`:67152`; `:30532`) while `AI()` runs
+    /// BEFORE `HandleMovement`'s `UpdatePosition` integrate (`:16785` vs
+    /// `:17025`): the spawn centre is the PRE-move `Center`, not the box after
+    /// `position += velocity`. The minion is parked in the LAST slot so the
+    /// child it spawns into the first free slot is not itself updated in the
+    /// same pass — the child keeps its spawn position.
+    #[test]
+    fn f527_c1742_minion_shot_spawn_uses_the_pre_move_center() {
+        let mut w = World::new("f527".into(), 64, 800);
+        // --- aiStyle 62: the Stardust Cell (613) → 614 at an in-range target.
+        {
+            let mut p = Player::spawn(&w);
+            p.max_minions = 5;
+            p.num_minions = 0;
+            p.slots_minions = 0.0;
+            p.stardust_minion = true;
+            let (cx, cy) = p.center();
+            let mut npcs = vec![npc_at_helper(NpcKind::Zombie, cx + 200.0, cy)];
+            let mut pool = ProjectilePool::new();
+            let cell = pool
+                .spawn_with_data_ai_owned(
+                    STARDUST_CELL,
+                    0,
+                    cx - 12.0,
+                    cy - 12.0,
+                    0.0,
+                    0.0,
+                    10,
+                    1.0,
+                    0.0,
+                    0.0,
+                )
+                .expect("the 613 STARDUST_CELL row");
+            let last = pool.slots.len() - 1;
+            let minion = std::mem::replace(&mut pool.slots[cell], Projectile::default());
+            pool.slots[last] = minion;
+            let p0 = pool.slots[last].pos;
+            let (mw, mh) = (pool.slots[last].w, pool.slots[last].h);
+            let mut rng = rng();
+            pool.update(
+                &mut w,
+                &mut npcs,
+                None,
+                None,
+                Some(&mut p),
+                YoyoInputs::default(),
+                FlailInputs::default(),
+                &mut rng,
+                0,
+                true,
+            );
+            let post = pool.slots[last].pos;
+            assert!(
+                (post.x - p0.x).abs() > 0.01,
+                "the Cell's recoil + HandleMovement ran: {post:?} vs {p0:?}"
+            );
+            let shot = pool
+                .slots()
+                .iter()
+                .find(|s| s.active && s.kind == STARDUST_CELL_MINION_SHOT)
+                .expect("the Cell fires its 614 shot");
+            let pre_c = Vec2::new(p0.x + mw * 0.5, p0.y + mh * 0.5);
+            let post_c = Vec2::new(post.x + mw * 0.5, post.y + mh * 0.5);
+            let spawn_c = Vec2::new(shot.pos.x + shot.w * 0.5, shot.pos.y + shot.h * 0.5);
+            assert!(
+                (spawn_c.x - pre_c.x).abs() < 1e-4 && (spawn_c.y - pre_c.y).abs() < 1e-4,
+                "the 614 spawns at the pre-move Center {:?}, got {:?} (post-move {:?})",
+                pre_c,
+                spawn_c,
+                post_c
+            );
+            assert!(
+                (spawn_c.x - post_c.x).abs() > 0.01,
+                "the post-move Center must not be the spawn point"
+            );
+        }
+        // --- aiStyle 66: the Retanimini (387) → 389 at an in-range target.
+        {
+            let mut p = Player::spawn(&w);
+            p.max_minions = 5;
+            p.num_minions = 0;
+            p.slots_minions = 0.0;
+            p.twins_minion = true;
+            let (cx, cy) = p.center();
+            let mut npcs = vec![npc_at_helper(NpcKind::Zombie, cx + 300.0, cy)];
+            let mut pool = ProjectilePool::new();
+            let ret = pool
+                .spawn_with_data_ai_owned(
+                    RETANIMINI,
+                    0,
+                    cx - 50.0,
+                    cy,
+                    0.0,
+                    0.0,
+                    10,
+                    1.0,
+                    0.0,
+                    0.0,
+                )
+                .expect("the 387 RETANIMINI row");
+            let last = pool.slots.len() - 1;
+            let minion = std::mem::replace(&mut pool.slots[ret], Projectile::default());
+            pool.slots[last] = minion;
+            let p0 = pool.slots[last].pos;
+            let (mw, mh) = (pool.slots[last].w, pool.slots[last].h);
+            let mut rng = rng();
+            pool.update(
+                &mut w,
+                &mut npcs,
+                None,
+                None,
+                Some(&mut p),
+                YoyoInputs::default(),
+                FlailInputs::default(),
+                &mut rng,
+                0,
+                true,
+            );
+            let post = pool.slots[last].pos;
+            assert!(
+                post.x > p0.x + 0.01,
+                "the Retanimini's HandleMovement ran: {post:?}"
+            );
+            let shot = pool
+                .slots()
+                .iter()
+                .find(|s| s.active && s.kind == MINI_RETINA_LASER)
+                .expect("the Retanimini fires its 389 bolt");
+            let pre_c = Vec2::new(p0.x + mw * 0.5, p0.y + mh * 0.5);
+            let post_c = Vec2::new(post.x + mw * 0.5, post.y + mh * 0.5);
+            let spawn_c = Vec2::new(shot.pos.x + shot.w * 0.5, shot.pos.y + shot.h * 0.5);
+            assert!(
+                (spawn_c.x - pre_c.x).abs() < 1e-4 && (spawn_c.y - pre_c.y).abs() < 1e-4,
+                "the 389 spawns at the pre-move Center {:?}, got {:?} (post-move {:?})",
+                pre_c,
+                spawn_c,
+                post_c
+            );
+            assert!(
+                (spawn_c.x - post_c.x).abs() > 0.01,
+                "the post-move Center must not be the spawn point"
+            );
+        }
     }
 }
