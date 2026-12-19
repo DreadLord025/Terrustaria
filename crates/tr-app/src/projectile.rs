@@ -106494,7 +106494,7 @@ mod f344_tests {
     /// `ai[1] = 1, ai[0] = 0, netUpdate = true` (`:55155-55160`/`:55302-55307`).
     #[test]
     fn f344_c1545_cultist_fireball_ignores_dead_player() {
-        let w = World::new("f344".into(), 64, 64);
+        let mut w = World::new("f344".into(), 64, 64);
         let dctx = ctx_for(&w);
         // Homing leg with no live target: reset, no steering.
         let mut p = Projectile {
@@ -106568,7 +106568,7 @@ mod f344_tests {
         assert_eq!(pool.slots()[slot].ai[0], 0.0, "no target acquired");
 
         // Live control: a player centred on the fireball is hit at < 20 px.
-        let w2 = World::new("f344b".into(), 64, 64);
+        let mut w2 = World::new("f344b".into(), 64, 64);
         let dctx2 = ctx_for(&w2);
         let mut live = crate::player::Player::spawn(&w2);
         live.x = 200.0;
