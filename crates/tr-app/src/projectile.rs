@@ -10375,7 +10375,9 @@ impl Projectile {
                         let Some(t) = world.tile(tx, ty) else {
                             continue;
                         };
-                        if !t.active()
+                        // c1560 — `:47827` `!Main.tile[j, k].nactive()`: an
+                        // actuated (framed-off) solid does not catch the bomb.
+                        if !tr_core::tileobject::nactive(t)
                             || !tr_core::tiledata::TILE_SOLID.has(t.kind)
                             || tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
                         {
@@ -10535,6 +10537,19 @@ impl Projectile {
             }
             self.detonated = true;
         }
+        // c1562 - `:48017-48020`: the thrown-bomb arm shares the same
+        // `AI_016_Bombs` else-arm (the C# `timeLeft--` runs only when the
+        // fuse kill above did not fire: the rest-killed acorn and the local
+        // `timeLeft <= 3` latch are excluded, `:48007-48014`).
+        if self.active
+            && !acorn_killed
+            && !self.detonated
+            && world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+            && world.seeds.contains(tr_core::seeds::SeedFlags::NO_TRAPS)
+            && !world.seeds.contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
+        {
+            self.time_left -= 1;
+        }
     }
 
     /// S1-P-i16 вЂ” `AI_016_Bombs`' launcher-rocket flight
@@ -10566,6 +10581,16 @@ impl Projectile {
         if self.owner == local_owner && self.time_left <= 3 {
             self.detonated = true;
             return;
+        }
+        // c1562 - `:48017-48020` (the shared `AI_016_Bombs` else-arm after
+        // the fuse kill): `Main.getGoodWorld && Main.noTrapsWorld &&
+        // !Main.tenthAnniversaryWorld` burns one extra fuse tick per tick.
+        // The port's `getGoodWorld`/`noTrapsWorld` are the seed bits.
+        if world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+            && world.seeds.contains(tr_core::seeds::SeedFlags::NO_TRAPS)
+            && !world.seeds.contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
+        {
+            self.time_left -= 1;
         }
         // `:47175-47177` вЂ” every launcher rocket is on the keep-damage list:
         // the flight damage stays (the WRONG the pre-port arm zeroed).
@@ -10830,6 +10855,10 @@ impl Projectile {
                 self.vel.y += 0.1;
             }
         }
+        // c1563 - `:58715` reads the PRE-clamp velocity:
+        // `rotation = Atan2(velocity.Y, velocity.X) + 1.57f` sits AHEAD of
+        // the `flag8` clamp at `:58718-58734`.
+        self.rot = self.vel.y.atan2(self.vel.x) + 1.57;
         // `:58718-58734`: the clamp runs unless type 577 (`flag8` false), and
         // the -16 floor applies only to 1006 (`flag4`).
         if self.kind != 577 {
@@ -10840,7 +10869,6 @@ impl Projectile {
                 self.vel.y = 16.0;
             }
         }
-        self.rot = self.vel.y.atan2(self.vel.x) + 1.57;
         // `Projectile.cs:57769-57793` — the Harpy-charm tail (W4-f20 F7).
         crate::projectile_harpy_charm::charm_tail(self, world, npcs, immune);
         if self.tile_collide {
@@ -11810,16 +11838,70 @@ impl Projectile {
     /// now folds the owner to the same local player 0 (`spawn_hostile_ai`,
     /// `Projectile.cs:10929-10940`) -- so the `ai[0] == 0f` disarm/channel
     /// block (`:57953-57996`, unreachable anyway: the throw sets `ai[0] = 2`,
-    /// `NPC.cs:29087`), the breakable-tile loop (`:58038-58072`) and
-    /// `Kill_ExplodeTiles`' snow-block placement (`:77267`'s owner gate +
-    /// `:77393-77397`/`:77503-77510`'s 109 arms) stay unported and are now a
-    /// LIVE gap for the hostile shot rather than an unreachable one. The
+    /// `NPC.cs:29087`) and `Kill_ExplodeTiles`' snow-block placement
+    /// (`:77267`'s owner gate + `:77393-77397`/`:77503-77510`'s 109 arms)
+    /// stay unported and are still a LIVE gap for the hostile shot rather
+    /// than an unreachable one. The owner-gated breakable-tile / top-slope
+    /// loop (`Projectile.cs:59013-59047`) IS ported below (c1569): the
+    /// breakables 185-187/165/12/665/639/105/178 die and a non-platform top
+    /// slope flattens with the 16 px lift. The
     /// falling-tile kinds (42/65/68/354) keep their `falling_tile` movement
     /// -- this arm gates on kind 109 only.
-    fn ai_snowball_hostile(&mut self, world: &World) {
+    fn ai_snowball_hostile(&mut self, world: &mut World, local_owner: u8) {
         // `:57951-57952`: the latch runs every tick, ahead of the gates.
         self.tile_collide = true;
         self.local_ai[1] = 0.0;
+        // c1569 - `:59013-59047`: the owner's tile walk over the box. The
+        // breakables die (`WorldGen.KillTile`, the unported net send) and a
+        // non-platform top slope flattens (`WorldGen.SlopeTile`, the same
+        // `world.tile_mut` flatten shape as `ai_dungeon_debris`) and lifts
+        // the snowball 16 px.
+        if self.owner == local_owner && self.tile_collide {
+            let x0 = (self.pos.x / 16.0) as i32;
+            let x1 = ((self.pos.x + self.w) / 16.0) as i32;
+            let y0 = (self.pos.y / 16.0) as i32;
+            let y1 = ((self.pos.y + self.h) / 16.0) as i32;
+            for tx in x0..=x1 {
+                for ty in y0..=y1 {
+                    // `WorldGen.InWorld(i, j)` (`:59019`) + the null/active
+                    // guard (`:59023-59027`).
+                    if !world.in_bounds(tx, ty) {
+                        continue;
+                    }
+                    let Some(tile) = world.tile(tx, ty) else {
+                        continue;
+                    };
+                    if !tile.active() {
+                        continue;
+                    }
+                    let kind = tile.kind;
+                    if (185..=187).contains(&kind)
+                        || kind == 165
+                        || kind == 12
+                        || kind == 665
+                        || kind == 639
+                        || kind == 105
+                        || kind == 178
+                    {
+                        let _ = tr_core::edit::kill_tile(
+                            world,
+                            tx,
+                            ty,
+                            false,
+                            &mut tr_core::UnifiedRandom::default(),
+                        );
+                    } else if tile.top_slope()
+                        && !tr_core::tiledata::SET_PLATFORMS.has(kind)
+                    {
+                        if let Some(t) = world.tile_mut(tx, ty) {
+                            t.flags &= !tr_core::tile::FLAG_HALF_BRICK;
+                            t.set_slope(0);
+                        }
+                        self.pos.y -= 16.0;
+                    }
+                }
+            }
+        }
         // `:58092-58099`: the spin + the fall cap.
         self.rot += 0.1;
         if self.vel.y > 10.0 {
@@ -12594,8 +12676,11 @@ impl Projectile {
         let tx1 = (((self.pos.x + self.w) / TILE_PX) as i32 + 2).min(world.width - 1);
         let ty0 = ((self.pos.y / TILE_PX) as i32 - 1).max(0);
         let ty1 = (((self.pos.y + self.h) / TILE_PX) as i32 + 2).min(world.height - 1);
-        let px = self.pos.x + 4.0;
-        let py = self.pos.y + 4.0;
+        // c1574 - `:25912-25913` / `:25992-25993`: `int num167 = (int)
+        // base.position.X + 4` - truncate BEFORE the +4, then the 8 px probe
+        // compares the integer-valued float (`(float)(num167 + 8) > ...`).
+        let px = (self.pos.x as i32 + 4) as f32;
+        let py = (self.pos.y as i32 + 4) as f32;
         for ty in ty0..=ty1 {
             for tx in tx0..=tx1 {
                 let Some(t) = world.tile(tx, ty) else {
@@ -16101,6 +16186,15 @@ impl Projectile {
     /// reflects at 0.6x the pre-collision velocity instead of dying. The
     /// return state (`:28621-28657`) clears `tileCollide`, which takes the
     /// plain integrate below. H3-6 - the arm used to phase through walls.
+    ///
+    /// c1852 embedded-start deviation (ANALYSIS): the pre-move
+    /// `collides_rect` probe counts a box that ALREADY overlaps a solid tile
+    /// as blocked and bounces, whereas C# `Collision.TileCollision`
+    /// (`Collision.cs:2388-2456`) only resolves a clean face crossing, so an
+    /// embedded-start box keeps `Velocity` and steps into the tile without a
+    /// bounce. A box starting clear of the tile edge (e.g. `pos.x = 60` for
+    /// the tile at 80) matches the C# bounce; pinned by
+    /// `h3_6_the_raven_bounces_off_solid_tiles`.
     fn raven_move(&mut self, world: &World) {
         if !self.tile_collide {
             self.pos += self.vel;
@@ -45589,7 +45683,7 @@ fn colliding_special_arm(
                         // served kind rides the arm.
                         10 => {
                             if self.slots[i].kind == SNOW_BALL_HOSTILE {
-                                self.slots[i].ai_snowball_hostile(world);
+                                self.slots[i].ai_snowball_hostile(world, local_owner);
                             } else if DUNGEON_DEBRIS.contains(&self.slots[i].kind) {
                                 self.slots[i].ai_dungeon_debris(world, rng, local_owner);
                             } else if FALLING_BLOCK_KINDS.contains(&self.slots[i].kind) {
@@ -100603,7 +100697,12 @@ mod h_proj_tail2_ledger {
     #[test]
     fn h3_6_the_raven_bounces_off_solid_tiles() {
         let mut w = world(64, 64);
-        // The box (64..84) moving +8 lands in tile 5 (80..96): block it.
+        // c1852 - the box (60..80) sits flush against tile 5 (80..96): the
+        // C# `Collision.TileCollision` clean-face hit (`Collision.cs:2406`)
+        // blocks the axis (velocity.X resolves to 0), then the aiStyle-54
+        // arm reverses it at -0.6 (`:18380-18382`). An embedded start
+        // (64..84 overlapping the tile) does NOT bounce in C#; the port's
+        // pre-move probe approximation is documented on `raven_move`.
         for ty in 4..=6 {
             for tx in 5..=6 {
                 put_solid(&mut w, tx, ty);
@@ -100613,7 +100712,7 @@ mod h_proj_tail2_ledger {
             active: true,
             kind: 317,
             owner: 0,
-            pos: Vec2::new(64.0, 64.0),
+            pos: Vec2::new(60.0, 64.0),
             w: 20.0,
             h: 20.0,
             vel: Vec2::new(8.0, 0.0),
@@ -100626,7 +100725,7 @@ mod h_proj_tail2_ledger {
             "the 0.6x reversal (:18366): {}",
             p.vel.x
         );
-        assert_eq!(p.pos.x, 64.0, "the blocked step stops at the wall, not start+8");
+        assert_eq!(p.pos.x, 60.0, "the blocked step stops at the wall, not start+8");
 
         // The return state clears tileCollide -> the free integrate never bounces.
         p.pos = Vec2::new(64.0, 64.0);
@@ -108602,5 +108701,304 @@ mod f347_tests {
             saw_common && saw_rare,
             "the Next(5) roll varies with the stream: common={saw_common} rare={saw_rare}"
         );
+    }
+}
+
+/// F490 - witnesses for the audit-3 `projectile.rs` fixes (c1560, c1562,
+/// c1563, c1569, c1574; c1852 updates `h3_6_the_raven_bounces_off_solid_tiles`
+/// in `h_proj_tail2_ledger`).
+#[cfg(test)]
+mod f490_tests {
+    use super::*;
+    use tr_core::seeds::SeedFlags;
+    use tr_core::tile::{Tile, FLAG_ACTIVE, FLAG_INACTIVE};
+
+    fn world() -> World {
+        World::new("f490".into(), 64, 64)
+    }
+
+    fn put_tile(w: &mut World, x: i32, y: i32, kind: u16, slope: u8) {
+        let i = w.index(x, y);
+        w.tiles[i] = Tile {
+            kind,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        w.tiles[i].set_slope(slope);
+    }
+
+    /// c1560 - `Projectile.cs:47827`: the sticky-bomb scan skips any tile
+    /// that is not `nactive()` (`active() && !inActive()`); an actuated solid
+    /// must not catch the bomb.
+    #[test]
+    fn f490_c1560_sticky_bomb_scan_uses_nactive() {
+        let mut rng = tr_core::tile_light::FastRandom::new(1);
+        let sticky = || Projectile {
+            active: true,
+            kind: STICKY_BOMB,
+            owner: 0,
+            pos: Vec2::new(68.0, 64.0),
+            w: 20.0,
+            h: 20.0,
+            vel: Vec2::new(2.0, 0.0),
+            time_left: 300,
+            tile_collide: false,
+            ..Default::default()
+        };
+
+        // Control: a live solid tile catches the bomb (`:47848-47849`).
+        let mut w = world();
+        put_tile(&mut w, 5, 4, 1, 0);
+        let mut p = sticky();
+        p.ai_bomb(&w, &[], &mut rng, 0);
+        assert!(
+            p.vel.x == 0.0 && (p.vel.y + 0.2).abs() < 1e-6,
+            "a live solid sticks the bomb: {:?}",
+            p.vel
+        );
+
+        // c1560: the same tile framed off by an actuator is not `nactive()`.
+        let mut w2 = world();
+        put_tile(&mut w2, 5, 4, 1, 0);
+        w2.tile_mut(5, 4).unwrap().flags |= FLAG_INACTIVE;
+        let mut q = sticky();
+        q.ai_bomb(&w2, &[], &mut rng, 0);
+        assert!(
+            q.vel.x == 2.0 && q.vel.y == 0.0,
+            "an actuated solid is skipped by nactive (`:47827`): {:?}",
+            q.vel
+        );
+    }
+
+    /// c1562 - `Projectile.cs:48017-48020`: under For-the-Worthy + No Traps
+    /// (and NOT the anniversary seed) `AI_016_Bombs` burns one extra fuse
+    /// tick per tick; the rocket (`ai_rocket`) and thrown-bomb (`ai_bomb`)
+    /// arms share the same `AI_016_Bombs` tail.
+    #[test]
+    fn f490_c1562_ftw_no_traps_burns_an_extra_fuse_tick() {
+        let mut rng = tr_core::tile_light::FastRandom::new(1);
+        let rocket = || Projectile {
+            active: true,
+            kind: 134,
+            owner: 0,
+            pos: Vec2::new(100.0, 100.0),
+            w: 8.0,
+            h: 8.0,
+            vel: Vec2::new(5.0, 0.0),
+            time_left: 100,
+            tile_collide: false,
+            ..Default::default()
+        };
+
+        let mut w = world();
+        w.seeds = SeedFlags::from(SeedFlags::FOR_THE_WORTHY | SeedFlags::NO_TRAPS);
+        let mut p = rocket();
+        p.ai_rocket(&w, &[], &mut rng, 0);
+        assert_eq!(p.time_left, 99, "FTW + No Traps burns one extra tick (`:48017`)");
+
+        // The anniversary seed cancels the arm (`!tenthAnniversaryWorld`).
+        let mut w_ann = world();
+        w_ann.seeds = SeedFlags::from(
+            SeedFlags::FOR_THE_WORTHY | SeedFlags::NO_TRAPS | SeedFlags::TENTH_ANNIVERSARY,
+        );
+        let mut q = rocket();
+        q.ai_rocket(&w_ann, &[], &mut rng, 0);
+        assert_eq!(q.time_left, 100, "the anniversary seed cancels the extra tick");
+
+        // No Traps without FTW: no decrement (`Main.getGoodWorld` gate).
+        let mut w_nt = world();
+        w_nt.seeds = SeedFlags::from(SeedFlags::NO_TRAPS);
+        let mut r = rocket();
+        r.ai_rocket(&w_nt, &[], &mut rng, 0);
+        assert_eq!(r.time_left, 100, "FOR_THE_WORTHY is required");
+
+        // The local fuse kill runs first (`:48011`): no decrement on that tick.
+        let mut k = rocket();
+        k.time_left = 3;
+        k.ai_rocket(&w, &[], &mut rng, 0);
+        assert!(k.detonated, "the local fuse latch at timeLeft <= 3");
+        assert_eq!(k.time_left, 3, "the fuse kill arm skips the decrement");
+
+        // Thrown bombs share the same `AI_016_Bombs` else-arm (`:48017`).
+        let mut b = Projectile {
+            active: true,
+            kind: BOMB,
+            owner: 0,
+            pos: Vec2::new(100.0, 100.0),
+            w: 22.0,
+            h: 22.0,
+            vel: Vec2::ZERO,
+            time_left: 100,
+            tile_collide: false,
+            ..Default::default()
+        };
+        b.ai_bomb(&w, &[], &mut rng, 0);
+        assert_eq!(
+            b.time_left, 99,
+            "the thrown bomb shares the FTW + No Traps extra tick"
+        );
+    }
+
+    /// c1563 - `Projectile.cs:58715`: the aiStyle-1 rotation is computed from
+    /// the PRE-clamp velocity; the `flag8` +-16 clamp (`:58718-58734`) runs
+    /// after it.
+    #[test]
+    fn f490_c1563_rotation_reads_the_pre_clamp_velocity() {
+        let w = world();
+        let mut p = Projectile {
+            active: true,
+            kind: 1,
+            owner: 0,
+            pos: Vec2::new(100.0, 100.0),
+            w: 8.0,
+            h: 8.0,
+            vel: Vec2::new(1.0, 20.0),
+            time_left: 600,
+            tile_collide: false,
+            ..Default::default()
+        };
+        p.ai_style1_flight(&w, false, &[], &[]);
+        assert_eq!(p.vel.y, 16.0, "the `velocity.Y > 16f` clamp (`:58730-58733`)");
+        let want = 20.0f32.atan2(1.0) + 1.57;
+        assert!(
+            (p.rot - want).abs() < 1e-5,
+            "rotation reads the PRE-clamp velocity (`:58715`): got {}, want {}",
+            p.rot,
+            want
+        );
+        assert!(
+            (p.rot - (16.0f32.atan2(1.0) + 1.57)).abs() > 1e-3,
+            "the clamped velocity would give a different angle"
+        );
+
+        // The 1006 inverted-gravity floor (`flag4`) also runs after the
+        // rotation reads the -20 velocity.
+        let mut q = Projectile {
+            active: true,
+            kind: 1006,
+            owner: 0,
+            pos: Vec2::new(100.0, 100.0),
+            w: 8.0,
+            h: 8.0,
+            vel: Vec2::new(1.0, -20.0),
+            time_left: 600,
+            tile_collide: false,
+            ..Default::default()
+        };
+        q.ai_style1_flight(&w, false, &[], &[]);
+        assert_eq!(q.vel.y, -16.0, "the 1006 `velocity.Y < -16f` floor (`:58726-58729`)");
+        let want_q = (-20.0f32).atan2(1.0) + 1.57;
+        assert!(
+            (q.rot - want_q).abs() < 1e-5,
+            "rotation uses the pre-clamp -20 velocity: got {}, want {}",
+            q.rot,
+            want_q
+        );
+    }
+
+    /// c1569 - `Projectile.cs:59013-59047`: the hostile SnowBallHostile 109
+    /// runs the owner-gated tile walk over its box: the breakables die and a
+    /// non-platform top slope flattens with the 16 px lift.
+    #[test]
+    fn f490_c1569_hostile_snowball_breaks_and_flattens_tiles() {
+        // The box pos (80, 48) w/h 16 covers tile columns 5..=6 and rows
+        // 3..=4 (the C# loop's `(int)((pos + size) / 16)` inclusive bound).
+        let mut w = world();
+        put_tile(&mut w, 5, 4, 185, 0); // a breakable small pile (`:59028`)
+        put_tile(&mut w, 6, 4, 1, 1); // a non-platform top slope
+
+        let mut p = Projectile {
+            active: true,
+            kind: SNOW_BALL_HOSTILE,
+            owner: 0,
+            pos: Vec2::new(80.0, 48.0),
+            w: 16.0,
+            h: 16.0,
+            vel: Vec2::new(0.0, 1.0),
+            time_left: 300,
+            ..Default::default()
+        };
+        p.ai_snowball_hostile(&mut w, 0);
+        assert!(
+            !w.tile(5, 4).is_some_and(|t| t.active() && t.kind == 185),
+            "the breakable 185 is killed (`:59028-59030`)"
+        );
+        assert_eq!(
+            w.tile(6, 4).map(|t| t.slope()),
+            Some(0),
+            "the top slope flattens (`:59036-59038`)"
+        );
+        // pos.y 48 -> 32 on the flatten (`:59043`), then the style-10 free
+        // step adds the (0, 1) velocity in the open row above the tiles.
+        assert!(
+            (p.pos.y - 33.0).abs() < 1e-5,
+            "the top-slope flatten lifts the snowball 16 px: got {}",
+            p.pos.y
+        );
+
+        // A foreign owner skips the loop (`owner == Main.myPlayer`).
+        let mut w2 = world();
+        put_tile(&mut w2, 5, 4, 185, 0);
+        let mut q = Projectile {
+            active: true,
+            kind: SNOW_BALL_HOSTILE,
+            owner: 1,
+            pos: Vec2::new(80.0, 48.0),
+            w: 16.0,
+            h: 16.0,
+            vel: Vec2::new(0.0, 1.0),
+            time_left: 300,
+            ..Default::default()
+        };
+        q.ai_snowball_hostile(&mut w2, 0);
+        assert!(
+            w2.tile(5, 4).is_some_and(|t| t.active() && t.kind == 185),
+            "a foreign owner does not break tiles (`:59013`)"
+        );
+    }
+
+    /// c1574 - `Projectile.cs:25912-25913` / `:25992-25993`: the ice-block
+    /// probe truncates the position to int BEFORE the +4, so the 8 px probe
+    /// uses the integer-valued float `(float)((int)pos.X + 4 + 8)`.
+    #[test]
+    fn f490_c1574_ice_block_probe_truncates_before_the_four_px_shift() {
+        let mut w = world();
+        put_tile(&mut w, 5, 4, 1, 0); // rx = 80, ry = 64
+
+        // pos.x 68.5: C# (int)68.5 + 4 = 72; 72 + 8 = 80 > 80 is FALSE, so
+        // the probe misses. The old float form 68.5 + 12 = 80.5 > 80 hit.
+        let mut p = Projectile {
+            active: true,
+            kind: 127,
+            owner: 0,
+            pos: Vec2::new(68.5, 70.0),
+            w: 4.0,
+            h: 4.0,
+            vel: Vec2::ZERO,
+            time_left: 100,
+            ..Default::default()
+        };
+        p.ice_block_probe_kill(&w, false);
+        assert!(
+            p.active,
+            "pos.x 68.5 truncates to 68: the 72 + 8 probe misses rx=80 (`:25912`, `:25923`)"
+        );
+
+        // Control: pos.x 69.0 -> (int)69 + 4 = 73; 73 + 8 = 81 > 80 and
+        // 73 < 96 -> the probe kills (`:25923-25925`).
+        let mut q = Projectile {
+            active: true,
+            kind: 127,
+            owner: 0,
+            pos: Vec2::new(69.0, 70.0),
+            w: 4.0,
+            h: 4.0,
+            vel: Vec2::ZERO,
+            time_left: 100,
+            ..Default::default()
+        };
+        q.ice_block_probe_kill(&w, false);
+        assert!(!q.active, "pos.x 69.0 is a probe hit");
+        assert_eq!(q.time_left, 0, "Kill() zeroes timeLeft");
     }
 }
