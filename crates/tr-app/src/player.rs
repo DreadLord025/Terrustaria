@@ -22944,8 +22944,10 @@ impl Player {
                 self.wing_frame = 1;
                 // W4-g66 — `:30793-30809`: the Nebula-29 rest roll (1/5
                 // type-6 scale 2.4 + the 1/10 fadeIn 2), drained on
-                // `UpdatePlayers`.
-                if self.wings_logic == 29 {
+                // `UpdatePlayers`. c1344: the gate is the drawn `wings` id
+                // (`:30793` `if (wings == 29 && Main.rand.Next(5) == 0)`),
+                // not `wingsLogic`.
+                if wings == 29 {
                     self.pending_wing_frame_dust = Some(WingFrameDust::base(29, self));
                 }
             } else {
@@ -23123,9 +23125,20 @@ impl Player {
                     self.slow_fall,
                     false, // the tick's `MountFishronSpecial` is cached on the mount
                 );
-                // `Mount.cs:3498`: the fall origin refreshes every hover tick
-                // (no fall damage accrues while hovering).
-                self.fall_start = (self.y / TILE_PX) as i32;
+                // c1345 — `Mount.cs:3498` refreshes the fall origin ONLY inside
+                // `Hover`'s active-frame arm (`flag2`, `:3361-3373`); the
+                // non-hover branches (`:3500-3515`) leave `fallStart`
+                // untouched. The same predicate is recomputed here because
+                // `hover_integrate_ex` returns only the integrated vy.
+                let hover_frame = match self.mount.kind() {
+                    49 => self.mount.frame_state() == 4,
+                    56 => matches!(self.mount.frame_state(), 2 | 3),
+                    61 => matches!(self.mount.frame_state(), 2 | 3 | 4),
+                    _ => matches!(self.mount.frame_state(), 2 | 4),
+                };
+                if hover_frame {
+                    self.fall_start = (self.y / TILE_PX) as i32;
+                }
                 return true;
             }
             // `:27148-27207`: the mount flight thrust — the flying mounts'
@@ -50652,5 +50665,98 @@ mod audit3_f515_tests {
         );
         assert_eq!(p.jump, 0, "the dry arm zeroed jump on Collision.up (:23716)");
         assert!(!p.on_ground, "vy != 0 after the head bump");
+    }
+}
+
+/// AUDIT 3 — F431 witnesses (`crates/tr-app/src/player.rs` clusters c1344/c1345).
+#[cfg(test)]
+mod audit3_f431_tests {
+    use super::tests::ground_world;
+    use super::*;
+
+    /// c1344 — `Player.cs:30793`: the default `WingFrame` rest roll gates the
+    /// Nebula-29 dust on the visible `wings == 29` (`if (wings == 29 &&
+    /// Main.rand.Next(5) == 0)`), not on `wingsLogic`.
+    #[test]
+    fn audit3_c1344_nebula_rest_roll_gates_on_visible_wings() {
+        let w = ground_world();
+        // Visible wings 29 (Nebula Mantle, item 3468) queues the rest roll
+        // even with `wingsLogic == 0` — the C# reads `wings`.
+        let mut p = Player::spawn(&w);
+        p.equipped[3] = 3468;
+        p.wings_logic = 0;
+        p.vy = 1.0;
+        p.jump = 0;
+        p.control_jump = false;
+        p.wing_frame_visuals(false);
+        assert_eq!(p.visible_wings(), 29);
+        assert_eq!(p.wing_frame, 1, "the default airborne rest frame (:30772)");
+        let b = p.take_wing_frame_dust().expect("wings == 29 queues the rest roll");
+        assert_eq!(b.wings, 29);
+
+        // `wingsLogic == 29` with a different drawn wing (Demon Wings, slot 1)
+        // must NOT queue: the gate is the visible `wings` id, not wingsLogic.
+        let mut q = Player::spawn(&w);
+        q.equipped[3] = 492;
+        q.wings_logic = 29;
+        q.vy = 1.0;
+        q.jump = 0;
+        q.control_jump = false;
+        q.wing_frame_visuals(false);
+        assert_eq!(q.visible_wings(), 1);
+        assert_eq!(q.wing_frame, 1);
+        assert!(
+            q.take_wing_frame_dust().is_none(),
+            "wingsLogic 29 is not the `wings == 29` gate (:30793)"
+        );
+    }
+
+    /// c1345 — `Mount.cs:3498`: `mountedPlayer.fallStart = (int)
+    /// (mountedPlayer.position.Y / 16f)` sits inside `Hover`'s active-frame
+    /// arm (`flag2`, `:3361-3373`); the non-hover branches (`:3500-3515`)
+    /// leave `fallStart` untouched.
+    #[test]
+    fn audit3_c1345_hover_fall_start_only_in_active_frame() {
+        let w = ground_world();
+        // UFO (7), frame state 2: flag2 active → the fall origin refreshes.
+        let mut p = Player::spawn(&w);
+        assert!(p.set_mount(7, false));
+        p.mount.test_set_frame_state(2);
+        p.y = 20.0 * TILE_PX;
+        p.fall_start = 5;
+        p.vy = 1.0;
+        let mut g = 0.4f32;
+        assert!(p.flight_section(&mut g, 10.0), "the hover arm consumes the tick");
+        assert_eq!(p.fall_start, 20, "active hover: fallStart = (int)(y / 16)");
+
+        // UFO (7), frame state 0: flag2 false → the non-hover arms run and
+        // fallStart stays untouched.
+        let mut q = Player::spawn(&w);
+        assert!(q.set_mount(7, false));
+        q.mount.test_set_frame_state(0);
+        q.y = 20.0 * TILE_PX;
+        q.fall_start = 5;
+        q.vy = 1.0;
+        let mut g2 = 0.4f32;
+        assert!(q.flight_section(&mut g2, 10.0));
+        assert_eq!(q.fall_start, 5, "inactive hover frame leaves fallStart alone");
+
+        // Bat (56): flag2 is `_frameState == 2 || 3` only (`:3366-3369`), so
+        // frame state 4 must NOT refresh the origin, while 3 does.
+        let mut r = Player::spawn(&w);
+        assert!(r.set_mount(56, false));
+        r.mount.test_set_frame_state(4);
+        r.y = 20.0 * TILE_PX;
+        r.fall_start = 5;
+        r.vy = 1.0;
+        let mut g3 = 0.4f32;
+        assert!(r.flight_section(&mut g3, 10.0));
+        assert_eq!(r.fall_start, 5, "Bat frame 4 is not an active hover frame");
+        r.mount.test_set_frame_state(3);
+        r.fall_start = 5;
+        r.vy = 1.0;
+        let mut g4 = 0.4f32;
+        assert!(r.flight_section(&mut g4, 10.0));
+        assert_eq!(r.fall_start, 20, "Bat frame 3 is an active hover frame");
     }
 }
