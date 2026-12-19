@@ -1674,20 +1674,20 @@ pub struct Projectile {
     /// (the `wants_lava_fishing_achievement` pattern).
     pub wants_to_infinity_and_beyond: bool,
     /// W4-f49 — the pool-side CheckMana pays' mana-flower auto-drink
-    /// (`Player.CheckMana` `:52588-52609` reached from the Last Prism's
-    /// interval pay `Projectile.cs:66613`, the Charged Blaster Cannon's
-    /// `flag3` pay `:67515`, and the d-lane AI bodies' pays on their
-    /// branches — the Glacier Fang `:36943` (d21), the Life Drain `:42662`
-    /// (d19), the Medusa Head `:44567` (d10)): `Some(rawAmountToPay)` when
-    /// the pay was short
-    /// AND `manaFlower` is armed — the pure pool-side pay already took the
-    /// ManaV2 empty arm; the world-sim pass re-runs the FULL `CheckMana`
-    /// (the QuickMana drink + the post-drink re-pay) through
-    /// `potions::check_mana_with_flower_on` on the `UpdateProjectiles`
-    /// stream (the pool cannot borrow the inventory). `None` = no flower
-    /// drink owed this tick. (The name keeps the prism-era anchor; every
-    /// CheckMana holder shares the slot — `drain_prism_flower_drinks`
-    /// walks ALL slots.)
+    /// (`Player.CheckMana` `:53249-53270` reached from the Last Prism's
+    /// interval pay, the Charged Blaster Cannon's pay, and — via the d-lane
+    /// AI bodies on their branches — the Glacier Fang's charge pay
+    /// (d21), the Life Drain's first-tick pay (d19), the Medusa Head's fire
+    /// pay (d10); the 439 holder + the Forbidden storm ride their lanes):
+    /// `Some(rawAmountToPay)` when the pay was short AND `manaFlower` is
+    /// armed — the pool-side pay KEEPS the remaining bar (`:53253` runs
+    /// `QuickMana()` before the pay) and parks the intent; the world-sim
+    /// pass re-runs the FULL `CheckMana` (the QuickMana drink + the
+    /// post-drink re-pay) through `potions::check_mana_with_flower_on` on the
+    /// `UpdateProjectiles` stream (the pool cannot borrow the inventory).
+    /// `None` = no flower drink owed this tick. (The name keeps the
+    /// prism-era anchor; every CheckMana holder shares the slot —
+    /// `drain_prism_flower_drinks` walks ALL slots.)
     pub(crate) wants_prism_flower_drink: Option<i32>,
     /// W4-d17 doc-sweep вЂ” the reel head's `ReduceRemainingChumsInPool`
     /// request (`Projectile.cs:53709-53713`): the bobber arm cannot see the
@@ -7296,24 +7296,32 @@ impl Projectile {
                 let mana_ok = !interval_tick
                     || match item {
                         Some(item) => {
-                            // `Player.cs:52588-52609` — the manaFlower arm: a
-                            // short pay owes the QuickMana drink; the pool
-                            // cannot borrow the inventory, so the raw
-                            // `item.mana` rides the pass-tail intent (the
-                            // world sim re-runs the full CheckMana).
+                            // `Player.cs:53249-53262` — the manaFlower arm runs
+                            // `QuickMana()` FIRST and pays out of the restored
+                            // bar (`:53253-53260`). The pool cannot borrow the
+                            // inventory, so it KEEPS the remaining mana and only
+                            // records the pass-tail intent: the world sim re-runs
+                            // the full CheckMana
+                            // (`potions::check_mana_with_flower_on`), which
+                            // drinks (`5 + 50`) and then pays (`- 6`) exactly
+                            // like the C#. Zeroing here would lose the
+                            // pre-existing remainder (0 + 50 - 6 = 44 vs
+                            // 5 + 50 - 6 = 49).
                             let scaled = (item.mana as f32 * p.mana_cost) as i32;
                             let short = p.mana < scaled;
-                            let ok = crate::regen::check_mana(
-                                &mut p.mana,
-                                &mut p.slow_magic_use,
-                                item.mana,
-                                p.mana_cost,
-                                true,
-                            );
                             if short && p.mana_flower {
+                                p.slow_magic_use = false; // `:53239`
                                 self.wants_prism_flower_drink = Some(item.mana);
+                                true
+                            } else {
+                                crate::regen::check_mana(
+                                    &mut p.mana,
+                                    &mut p.slow_magic_use,
+                                    item.mana,
+                                    p.mana_cost,
+                                    true,
+                                )
                             }
-                            ok
                         }
                         None => true,
                     };
@@ -8338,18 +8346,25 @@ impl Projectile {
         }
         let last = self.vel;
         let (cw, ch, ox, oy) = self.collision_params();
-        let cx = self.pos.x + ox;
-        let cy = self.pos.y + oy;
-        let hit_x = crate::player::collides_rect(world, cx + last.x, cy, cw, ch);
-        let hit_y = crate::player::collides_rect(world, cx, cy + last.y, cw, ch);
-        // `Collision.TileCollision` zeroes the blocked axes
-        // (`Collision.cs:299-330`).
-        if hit_x {
-            self.vel.x = 0.0;
-        }
-        if hit_y {
-            self.vel.y = 0.0;
-        }
+        // `Collision.TileCollision(position, velocity, colWidth, colHeight,
+        // flag6, flag6)` (`Collision.cs:2299-2460`): the resolved velocity
+        // replaces `velocity`; the C# bounce chain below tests
+        // `velocity.X != lastVelocity.X` / `velocity.Y != lastVelocity.Y`
+        // (`:19676-19764`), i.e. the blocked axes — a clean-face hit resolves
+        // the axis to the distance to the tile face, an already-penetrated box
+        // keeps its velocity (no bounce).
+        let tc = crate::collision::tile_collision(
+            world,
+            [self.pos.x + ox, self.pos.y + oy],
+            [last.x, last.y],
+            cw,
+            ch,
+            true,
+            true,
+        );
+        self.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+        let hit_x = self.vel.x != last.x;
+        let hit_y = self.vel.y != last.y;
         let kind = self.kind;
         // `:19672-19675` — the 326-328 pre-arm (-0.1) is a separate `if`
         // ahead of the chain (the generic `type != 480` arm at `:19745-19764`
@@ -8412,7 +8427,8 @@ impl Projectile {
         } else if kind != 480 {
             // `:19745-19764` — the 450 scrap bounces X at -0.1 only; the
             // default family bounces X at -0.5 and Y (last.Y > 1) at -0.5;
-            // the 480 flame drop is excluded (blocked axes stay zeroed).
+            // the 480 flame drop is excluded (velocity keeps the
+            // TileCollision clamp, no bounce).
             if kind == 450 {
                 if hit_x {
                     self.vel.x = last.x * -0.1;
@@ -15410,40 +15426,45 @@ impl Projectile {
     /// The generic movement the C#'s `HandleMovement` runs for the styles
     /// without their own bounce or kill scan (`:17587` `Collision.TileCollision`
     /// + `:20468` `UpdatePosition`): a free move steps the box forward; a
-    /// blocked move takes one last step into the tile and falls to the
-    /// blocked-move chain's default вЂ” `base.position += base.velocity; Kill()`
-    /// (`:19851-19855`) вЂ” so the projectile dies on contact. The port's blocked
-    /// test is the per-axis destination-box probe the arrow/bomb arms use,
-    /// standing in for the C#'s swept `TileCollision` (which zeroes the blocked
-    /// axis, `Collision.cs:299-330`), so a dying projectile's exact death pixel
-    /// can differ by the swept span while the kill does not.
+    /// blocked move falls to the blocked-move chain's default —
+    /// `base.position += base.velocity; Kill()` — so the projectile dies on
+    /// contact. The collision test is the real `Collision.TileCollision`
+    /// (`Collision.cs:2299-2460`, `crate::collision::tile_collision`): its
+    /// clean-face predicates (`:2388` `vector3.Y + Height <= vector4.Y`, the
+    /// X/up twins) mean an ALREADY-penetrated box does NOT collide (velocity
+    /// unchanged → no kill), and a clean hit resolves the blocked axis to the
+    /// distance to the tile face. The resolved velocity replaces `velocity`
+    /// before the step, exactly as the C# assigns `velocity =
+    /// Collision.TileCollision(...)`. The `position += velocity` step is
+    /// folded once (the `ai_phasmal_eye` convention: the `:19871` write and
+    /// the `UpdatePosition` `:20466` integrate are the same move).
     fn kill_step(&mut self, world: &World) {
         if !self.tile_collide {
             self.pos += self.vel;
             return;
         }
+        let last = self.vel;
         let (cw, ch, ox, oy) = self.collision_params();
-        let cx = self.pos.x + ox;
-        let cy = self.pos.y + oy;
-        let nx = cx + self.vel.x;
-        let ny = cy + self.vel.y;
-        let hit_x = crate::player::collides_rect(world, nx, cy, cw, ch);
-        let hit_y = crate::player::collides_rect(world, cx, ny, cw, ch);
-        // `:19869-19873`: the blocked axes are zeroed by `Collision.TileCollision`
-        // before `position += velocity`, so the death step uses the resolved
-        // velocity, not the raw one.
-        if hit_x {
-            self.vel.x = 0.0;
-        }
-        if hit_y {
-            self.vel.y = 0.0;
-        }
-        self.pos += self.vel;
-        if hit_x || hit_y {
+        let tc = crate::collision::tile_collision(
+            world,
+            [self.pos.x + ox, self.pos.y + oy],
+            [last.x, last.y],
+            cw,
+            ch,
+            true,
+            true,
+        );
+        self.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+        let blocked = self.vel.x != last.x || self.vel.y != last.y;
+        // `:19869-19873`: the blocked-move chain's default arm —
+        // `position += velocity; Kill();` (the `Kill()` hooks run on the
+        // pass's death sweep below).
+        if blocked {
             self.kill_time_left = self.time_left;
             self.active = false;
             self.time_left = 0;
         }
+        self.pos += self.vel;
     }
 
     /// `HandleMovement`'s type-969 arm (`Projectile.cs:18519-18529`) with
@@ -18201,31 +18222,52 @@ impl Projectile {
         }
     }
 
-    /// `AI_189_Volcano` (`Projectile.cs:42983`) вЂ” the Volcano (978) and
+    /// `AI_189_Volcano` (`Projectile.cs:42983-43089`) — the Volcano (978) and
     /// the Cascade Explosion (1125).
     ///
-    /// The arm's dust and gore bursts (`:42305-42369`) are SKIPPED вЂ” the port
-    /// has no dust or gore layer (S1-E-1/S1-E-4) вЂ” and with them the arm's
-    /// `Main.rand` draws, which all belong to those blocks (the gem-staff
-    /// arm's zero-RNG precedent). The audible part вЂ” the alpha flash, the
-    /// scale ramp, the five-frame life and the kill вЂ” is ported.
-    fn ai_volcano(&mut self, world: &World) {
-        // `:42266-42269` вЂ” the explosion cue on the first tick (SKIPPED: no
-        // sound layer in the pool; the C#'s `soundDelay` latch rides it).
-        // `:42270` вЂ” the alpha flash: the two remaps open and close the
+    /// The C# order: the legacy `soundDelay` explosion cue (`:42985-42989` —
+    /// `PlaySound(SoundID.DD2_ExplosiveTrapExplode, Center)`, NOT a
+    /// `PlayTrackedSound`; the pool's legacy id-42 route does not carry this
+    /// cue yet), the alpha flash, the scale ramp (`ai[1]` for 1125), the
+    /// five-frame life, the age counter, then the FULL `Main.rand` stream:
+    /// `ai[0] == 1` runs the 20-dust init burst (`SelectRandom(6, 259, 158)`
+    /// each; type forced to 6 for 1125), the `Next(3, 7)` count (÷ 3 for
+    /// 1125), `num7 * 5` type-31 dusts and `num7` gore bodies; EVERY tick
+    /// runs the `(flag ? 1 : 2)`-iteration `Next(3) < 2` dust loop and the
+    /// two `NextFloat() < 0.5f` gates. Every `Dust.NewDustPerfect` evaluates
+    /// its arguments first (`NextVector2Circular(8, 8)` = two `NextFloat`,
+    /// `NextFloatDirection` + `NextFloat` velocity, scale `NextFloat`) and
+    /// then rolls `DustPool::new_dust`'s six internals + the per-type tweak
+    /// (`Dust.cs:221-225`: types 6 and 158 carry `Next(-10, 6)`). The gore
+    /// bodies keep only their `Gore.NewGore` draws (`Gore.cs:1401-1402`) —
+    /// the pool has no gore lane here; `num3` (`RotatedBy(0)`) is zero.
+    fn ai_volcano(
+        &mut self,
+        world: &World,
+        rng: &mut dyn tr_core::loot::DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
+        // `:42985-42989` — the first-tick explosion cue is a legacy
+        // `PlaySound(SoundID.DD2_ExplosiveTrapExplode, Center)`; the pool's
+        // legacy id-42 route (`audio::play_proj_sound`) does not carry this
+        // cue (audio.rs `PROJ_CUSTOM_CUES`), so the `soundDelay` latch stays
+        // unported here (cross-file follow-up).
+        // `:42990` — the alpha flash: the two remaps open and close the
         // window, so the sprite fades out and back in.
         self.alpha = (255.0f32
             * (1.0
                 - remap(self.ai[0], 0.0, 2.0, 0.0, 1.0) * remap(self.ai[0], 6.0, 10.0, 1.0, 0.0)))
             as i32;
-        // `:42276` вЂ” the scale ramp; the Cascade Explosion (1125) takes its
-        // scale from `ai[1]` instead (`:42278`).
-        if self.kind == CASCADE_EXPLOSION {
+        let flag = self.kind == CASCADE_EXPLOSION;
+        // `:42996-43000` — the scale ramp; the Cascade Explosion (1125) takes
+        // its scale from `ai[1]` instead.
+        if flag {
             self.scale = self.ai[1];
         } else {
             self.scale = 1.0 + self.ai[0] / 15.0;
         }
-        // `:42280-42287` вЂ” the five-frame life: the frame advances every
+        // `:43001-43009` — the five-frame life: the frame advances every
         // second tick and the fifth frame kills.
         self.frame_counter += 1;
         if self.frame_counter >= 2 {
@@ -18237,12 +18279,154 @@ impl Projectile {
                 return;
             }
         }
-        // `:42288` вЂ” the age counter.
+        // `:43010` — the age counter.
         self.ai[0] += 1.0;
+        // `:43011-43015` — the burst spin scale (0.6 stock, 0.3 for 1125).
+        let num4: f32 = if flag { 0.3 } else { 0.6 };
+        // `:42991-42993` — `num = num2 = 8f`.
+        let num = 8.0f32;
+        let num2 = 8.0f32;
+        let (ccx, ccy) = self.center();
+        let center = Vec2::new(ccx, ccy);
+        let velocity = self.vel;
+        // `Utils.NextVector2Circular(8, 8)` (`Utils.cs:1266-1269`): the unit
+        // angle `NextFloat` then the radius `NextFloat`.
+        let next_circular = |rng: &mut dyn tr_core::loot::DropRng| {
+            let angle = rng.next_float() * std::f32::consts::TAU;
+            let unit = Vec2::new(
+                (angle as f64).cos() as f32,
+                (angle as f64).sin() as f32,
+            );
+            let r = rng.next_float();
+            Vec2::new(unit.x * num * r, unit.y * num2 * r)
+        };
+        if self.ai[0] == 1.0 {
+            // `:43018-43029` — the 20-dust init burst.
+            for _ in 0..20 {
+                // `Utils.SelectRandom<int>(Main.rand, 6, 259, 158)`
+                // (`Utils.cs:2620-2623`): `Next(3)` into the tuple; 1125
+                // forces the type to 6 after the draw.
+                let num6 = match rng.next_range(0, 3) {
+                    0 => 6,
+                    1 => 259,
+                    _ => 158,
+                };
+                let num6 = if flag { 6 } else { num6 };
+                let pos = center + next_circular(&mut *rng);
+                // `velocity.RotatedBy(NextFloatDirection() * (PI / 4) *
+                // num4) * (2f + 5f * NextFloat())`.
+                let spin = rng.next_float_direction() * (std::f32::consts::FRAC_PI_4 * num4);
+                let vel = crate::bow_launch::rotated_by(velocity, spin as f64)
+                    * (2.0 + 5.0 * rng.next_float());
+                let scale = 1.0 + rng.next_float();
+                let _ = dust.new_dust_perfect(
+                    &mut crate::proj_trail_dust::DustDraw(&mut *rng),
+                    dust_ctx,
+                    world,
+                    pos,
+                    num6,
+                    Some(vel),
+                    200,
+                    tr_core::particles::Color::default(),
+                    scale,
+                );
+            }
+            // `:43030-43034` — the ring count.
+            let mut num7 = rng.next_range(3, 7);
+            if flag {
+                num7 /= 3;
+            }
+            // `:43035-43041` — `num7 * 5` type-31 dusts.
+            for _ in 0..num7 * 5 {
+                let pos = center + next_circular(&mut *rng);
+                let spin = rng.next_float_direction() * (std::f32::consts::FRAC_PI_4 * num4);
+                let vel = crate::bow_launch::rotated_by(velocity, spin as f64)
+                    * (2.0 + 5.0 * rng.next_float());
+                let scale = 1.0 + rng.next_float();
+                let idx = dust.new_dust_perfect(
+                    &mut crate::proj_trail_dust::DustDraw(&mut *rng),
+                    dust_ctx,
+                    world,
+                    pos,
+                    31,
+                    Some(vel),
+                    50,
+                    tr_core::particles::Color::default(),
+                    scale,
+                );
+                let d = dust.slot_mut(idx);
+                d.no_gravity = true;
+                d.velocity *= 3.0;
+                // `dust2.velocity.RotatedBy(num3)` is the identity (num3 = 0).
+            }
+            // `:43042-43050` — `num7` gore bodies: the gore lane is absent, so
+            // only the draws ride the stream (pos pair, spin dir + float, type
+            // `Next(3)`, then `NewGore`'s two body rolls, `Gore.cs:1401-1402`).
+            for _ in 0..num7 {
+                let _pos = center + next_circular(&mut *rng) - Vec2::new(16.0, 16.0);
+                let _spin = rng.next_float_direction() * (std::f32::consts::FRAC_PI_4 * num4);
+                let _vel = crate::bow_launch::rotated_by(velocity, _spin as f64)
+                    * (4.0 * rng.next_float());
+                let _gore_type = 61 + rng.next_range(0, 3);
+                let _ = rng.next_range(10, 31); // `Gore.cs:1401` velocity.Y kick
+                let _ = rng.next_range(-20, 21); // `Gore.cs:1402` velocity.X kick
+            }
+        }
+        // `:43052-43073` — the per-tick dust loop: `(flag ? 1 : 2)` iterations
+        // of `Next(3) < 2`; the taken branch spawns a type-6 dust and rolls the
+        // `Next(6) < 3` sub-gate.
+        let dust_iters = if flag { 1 } else { 2 };
+        for _ in 0..dust_iters {
+            if rng.next_range(0, 3) < 2 {
+                let pos = center + next_circular(&mut *rng);
+                let spin = rng.next_float_direction() * std::f32::consts::FRAC_PI_4;
+                let vel = crate::bow_launch::rotated_by(velocity, spin as f64)
+                    * (1.5 + 2.0 * rng.next_float());
+                let _ = dust.new_dust_perfect(
+                    &mut crate::proj_trail_dust::DustDraw(&mut *rng),
+                    dust_ctx,
+                    world,
+                    pos,
+                    6,
+                    Some(vel),
+                    90,
+                    tr_core::particles::Color::default(),
+                    2.5,
+                );
+                let _ = rng.next_range(0, 6); // `:43059` `Next(6) < 3`
+            }
+        }
+        // `:43074-43088` — the two `NextFloat() < 0.5f` gates.
+        for _ in 0..2 {
+            if !(rng.next_float() < 0.5) {
+                let num8 = match rng.next_range(0, 3) {
+                    0 => 6,
+                    1 => 259,
+                    _ => 158,
+                };
+                let num8 = if flag { 6 } else { num8 };
+                let pos = center + next_circular(&mut *rng);
+                let spin = rng.next_float_direction() * (std::f32::consts::FRAC_PI_4 * 0.5);
+                let vel = crate::bow_launch::rotated_by(velocity, spin as f64)
+                    * (1.0 + 2.0 * rng.next_float());
+                let scale = 1.0 + rng.next_float();
+                let _ = dust.new_dust_perfect(
+                    &mut crate::proj_trail_dust::DustDraw(&mut *rng),
+                    dust_ctx,
+                    world,
+                    pos,
+                    num8,
+                    Some(vel),
+                    200,
+                    tr_core::particles::Color::default(),
+                    scale,
+                );
+            }
+        }
         // `UpdatePosition` (`:20456`) early-returns for the Cascade Explosion
         // (1125): the arm never integrates position (the row keeps
         // `tileCollide = false`; the Volcano 978 still integrates).
-        if self.kind != CASCADE_EXPLOSION {
+        if !flag {
             self.kill_step(world);
         }
     }
@@ -18628,8 +18812,9 @@ impl Projectile {
             }
         }
         // `:49260-49315` — the Storm Tigers' `flag3` head: the keep-alive pin,
-        // the `:49271-49280` dust gate (ONE `Next(18)` while NOT state 4 and
-        // moving; the dust body is the render skip) and the owner-local
+        // the `:50147-50156` dust gate (the `Next(18)` while NOT state 4 and
+        // moving, then the taken branch's six type-269 `NewDust` internals +
+        // the tweak `Next(-10, 6)`) and the owner-local
         // special-attack timer.
         let flag3 = matches!(self.kind, STORM_TIGER_1 | STORM_TIGER_2 | STORM_TIGER_3);
         let flag4 = matches!(self.kind, STORM_TIGER_2 | STORM_TIGER_3);
@@ -18648,8 +18833,12 @@ impl Projectile {
                 && self.vel != Vec2::ZERO
                 && rng.next_range(0, 18) == 0
             {
-                // `Dust.NewDust(..., 269)` body + the velocity nudge: the
-                // dust layer's (skipped), the gate draw is kept.
+                // `:50149-50156` — `Dust.NewDust(position, width, height, 269)`:
+                // the six `Dust.cs:177-197` internals plus the type-269 tweak
+                // `Next(-10, 6)` (`Dust.cs:221-225`). The dust body and its
+                // `velocity * 0.005` nudge stay the render skip.
+                Self::dust_new_dust_draws(rng, self.w as i32, self.h as i32);
+                let _ = rng.next_range(-10, 6);
             }
             // `:50170-50190` - the owner-local special-attack timer:
             // `if (owner == Main.myPlayer)` wraps the whole counter
@@ -30500,22 +30689,28 @@ impl ProjectilePool {
                 let mana_ok = !mana_tick
                     || match crate::registry::item(p.channel_item) {
                         Some(item) => {
-                            // `Player.cs:52579` — the scaled pay; the V2
+                            // `Player.cs:53249-53262` — the scaled pay; the V2
                             // machine never refuses (drain + slow cast). The
-                            // manaFlower short pay owes the QuickMana drink.
+                            // manaFlower short pay runs `QuickMana()` BEFORE the
+                            // pay; the pool keeps the remaining bar and only
+                            // parks the pass-tail intent (the world sim re-runs
+                            // the full CheckMana; zeroing here would lose the
+                            // remainder: 0 + 50 - 6 = 44 vs 5 + 50 - 6 = 49).
                             let scaled = (item.mana as f32 * p.mana_cost) as i32;
                             let short = p.mana < scaled;
-                            let ok = crate::regen::check_mana(
-                                &mut p.mana,
-                                &mut p.slow_magic_use,
-                                item.mana,
-                                p.mana_cost,
-                                true,
-                            );
                             if short && p.mana_flower {
+                                p.slow_magic_use = false; // `:53239`
                                 self.slots[slot].wants_prism_flower_drink = Some(item.mana);
+                                true
+                            } else {
+                                crate::regen::check_mana(
+                                    &mut p.mana,
+                                    &mut p.slow_magic_use,
+                                    item.mana,
+                                    p.mana_cost,
+                                    true,
+                                )
                             }
-                            ok
                         }
                         None => true,
                     };
@@ -40212,7 +40407,10 @@ fn colliding_special_arm(
     /// short+flower pay tick.
     /// The world sim re-runs the FULL `CheckMana` (the QuickMana drink + the
     /// post-drink re-pay) through `potions::check_mana_with_flower_on` on the
-    /// `UpdateProjectiles` stream — the pool cannot borrow the inventory.
+    /// `UpdateProjectiles` stream. On a short+flower pay the pool KEEPS the
+    /// remaining bar and only parks this intent (zeroing at pool phase would
+    /// lose the remainder: 0 + 50 - 6 = 44 vs the C#'s 5 + 50 - 6 = 49,
+    /// `Player.cs:53249-53262`).
     /// The walk covers ALL slots (the name keeps the prism-era anchor).
     pub fn drain_prism_flower_drinks(&mut self) -> Vec<i32> {
         let mut out = Vec::new();
@@ -46069,7 +46267,7 @@ fn colliding_special_arm(
                         // The aiStyle-189 Volcano / Cascade Explosion
                         // (`:42264-42303`): the alpha flash, the scale ramp
                         // and the five-frame life.
-                        189 => self.slots[i].ai_volcano(world),
+                        189 => self.slots[i].ai_volcano(world, rng, dust, dust_ctx),
                         // The aiStyle-71 Typhoon (`:30789-30893`): the lock,
                         // the turn, the accel and the full tile reflect.
                         71 => self.slots[i].ai_typhoon(world, &npcs[..], rng),
@@ -48293,25 +48491,31 @@ fn colliding_special_arm(
                         }
                         131 => {
                             // `AI_131_FlameBurstShot`
-                            // (`Projectile.cs:68456-68508`): the Flame Burst
+                            // (`Projectile.cs:69504-69566`): the Flame Burst
                             // Tower's shot (664/666/668), S1-D-4b-9. The C#
-                            // order: the kind guard, the one-shot sound latch
-                            // (skipped — no sound layer), the 25/tick alpha
-                            // fade, the per-tier dust loop, then the rotation.
+                            // order: the kind guard, the one-shot latch
+                            // (`localAI[0] = 1` + the tracked
+                            // `DD2_FlameburstTowerShot` play into `localAI[1]`,
+                            // synthesized by the world-sim pass from this
+                            // 0 -> 1 edge: `world_sim/projectiles.rs:958-977`
+                            // / `1032-1060`), the 25/tick alpha fade, the
+                            // per-tier dust loop, then the rotation.
                             //
                             // RNG: the dust loop draws `Next(2)` per iteration
-                            // (`:68495`, 1/2/3 iterations per tier); on a
-                            // non-zero the `Next(1)` (`:68500`, always 0 but
+                            // (`:69553`, 1/2/3 iterations per tier); on a
+                            // non-zero the `Next(1)` (`:69558`, always 0 but
                             // it CONSUMES a draw) follows. Both run here in
                             // order; the `NewDust` internals and the dust
                             // bodies are SKIPPED (ANALYSIS, S1-D-4b-9).
                             let projectile = &mut self.slots[i];
-                            // `:68458-68461` — the kind guard (the port's
+                            // `:69511-69514` — the kind guard (the port's
                             // aiStyle-131 rows are exactly these three).
                             if matches!(projectile.kind, FLAME_BURST_SHOT_1 | FLAME_BURST_SHOT_2 | FLAME_BURST_SHOT_3) {
-                                // `:68462-68475` — the one-shot latch; the
-                                // tracked sound slot (`localAI[1]`) and its
-                                // position follow are skipped.
+                                // `:69516-69533` — the one-shot latch. The
+                                // tracked play/follow cue is synthesized by
+                                // the pass from this edge (see the arm head),
+                                // so the arm parks no duplicate
+                                // `wants_tracked` intent.
                                 if projectile.local_ai[0] == 0.0 {
                                     projectile.local_ai[0] = 1.0;
                                 }
@@ -48633,8 +48837,15 @@ fn colliding_special_arm(
                                     // `:68610-68642` — the fire state.
                                     projectile.frame = num4 + (projectile.ai[1] / num6 as f32) as i32;
                                     if projectile.ai[1] == num6 as f32 {
-                                        // The tracked shot sound (`:68615`)
-                                        // is skipped — no sound layer.
+                                        // `Projectile.cs:69673-69675` —
+                                        // `SoundEngine.PlayTrackedSound(
+                                        // SoundID.DD2_BallistaTowerShot, Center)`
+                                        // (the handle is discarded): park the
+                                        // one-shot tracked cue for the
+                                        // world-sim pass (`wants_tracked`,
+                                        // drained at the slot centre).
+                                        projectile.wants_tracked =
+                                            Some(ProjTrackedCue::OneShot("DD2_BallistaTowerShot"));
                                         let mut vector = Vec2::new(projectile.direction as f32, 0.0);
                                         let num8 = projectile.ai_134_ballista_find_target(world, npcs, shot_range, dead_bottom_angle, center, p_minion_target);
                                         if num8 != -1 {
@@ -48859,14 +49070,41 @@ fn colliding_special_arm(
                                 // (`:68888-69022`), so no `killed` gate around
                                 // this remainder (only the movement below
                                 // stays gated).
-                                // `:68886-68907` — the zap-period counter.
-                                // The `ai[0] == 0` arm scans for a chaseable
-                                // NPC in the box to gate the zap SOUND
-                                // (`:68905`, skipped — no sound layer); the
-                                // counter wrap is the state the port keeps.
+                                // `:69949-69970` — the zap-period counter.
+                                // On the wrap tick (`ai[0] == 0`) a chaseable
+                                // NPC inside the aura box
+                                // (`Hitbox.Distance(Center) < width / 2` and
+                                // `Colliding(Hitbox, Hitbox)`) plays the
+                                // tracked `DD2_LightningAuraZap` one-shot.
                                 projectile.ai[0] += 1.0;
                                 if projectile.ai[0] >= num3 as f32 {
                                     projectile.ai[0] = 0.0;
+                                }
+                                if projectile.ai[0] == 0.0 {
+                                    let (cx, cy) = projectile.center();
+                                    // `width / 2` is C# INTEGER division.
+                                    let half_w = (projectile.w as i32 / 2) as f32;
+                                    let mine = tr_core::whip::Rect::new(
+                                        projectile.pos.x as i32,
+                                        projectile.pos.y as i32,
+                                        projectile.w as i32,
+                                        projectile.h as i32,
+                                    );
+                                    let flag2 = npcs.iter().any(|n| {
+                                        if !n.can_be_chased_by() {
+                                            return false;
+                                        }
+                                        let (nw, nh) = n.size();
+                                        let theirs = tr_core::whip::Rect::new(
+                                            n.x as i32, n.y as i32, nw as i32, nh as i32,
+                                        );
+                                        theirs.distance(cx, cy) < half_w
+                                            && mine.intersects(theirs)
+                                    });
+                                    if flag2 {
+                                        projectile.wants_tracked =
+                                            Some(ProjTrackedCue::OneShot("DD2_LightningAuraZap"));
+                                    }
                                 }
                                 // `:68908-68947` — the one-shot ground scan
                                 // and resize.
@@ -49098,8 +49336,13 @@ fn colliding_special_arm(
                                             ))
                                         });
                                         if found {
-                                            // The tracked sound (`:69362`) is
-                                            // skipped — no sound layer.
+                                            // `Projectile.cs:70428` — the
+                                            // tracked `DD2_ExplosiveTrapExplode`
+                                            // global one-shot is synthesized
+                                            // by the world-sim pass from this
+                                            // cooldown edge
+                                            // (`world_sim/projectiles.rs:978-994`),
+                                            // so the arm parks no duplicate.
                                             projectile.local_ai[0] = cooldown;
                                             // `:69364` — the blast spawns at
                                             // `Center + (0, -num2)` with zero
@@ -75385,10 +75628,11 @@ mod magic_ai_tests {
     }
 
     /// W4-f49 residuals — the blaster's short+flower pay tick owes the
-    /// pass-tail a FULL CheckMana re-run (the `:52588-52609` lane through
-    /// the shared `wants_prism_flower_drink` intent, the `:66613` prism
-    /// convention): the raw 14 rides the slot, the drain takes it; a
-    /// full-bar pay and a flowerless short pay owe nothing. WRITTEN NOT RUN.
+    /// pass-tail a FULL CheckMana re-run (`Player.cs:53249-53262` through the
+    /// shared `wants_prism_flower_drink` intent): the pool KEEPS the bar
+    /// remainder (5) and the raw 14 rides the slot, the drain takes it (the
+    /// pass then drinks 5 + 50 and pays 6 -> 49); a full-bar pay and a
+    /// flowerless short pay owe nothing.
     #[test]
     fn w4_f49_the_blaster_short_pay_owes_a_flower_drink() {
         let (mut w, mut pool, mut player, holder) = blaster_rig();
@@ -75398,6 +75642,10 @@ mod magic_ai_tests {
         for _ in 0..80 {
             step_player(&mut pool, &mut w, &mut player);
         }
+        assert_eq!(
+            player.mana, 5,
+            "the pool keeps the remainder for the pass-tail CheckMana (Player.cs:53253-53260)"
+        );
         assert_eq!(
             pool.slots()[holder].wants_prism_flower_drink,
             Some(14),
@@ -75425,13 +75673,12 @@ mod magic_ai_tests {
     }
 
     /// W4-f49 — the Last Prism interval pay's mana-flower auto-drink intent
-    /// (`Player.CheckMana` `:52588-52609` reached from `AI_075`'s
-    /// `Projectile.cs:66613`): a short interval with `manaFlower` armed
+    /// (`Player.CheckMana` `:53249-53262` reached from `AI_075`): a short
+    /// interval with `manaFlower` armed keeps the bar remainder (5) and
     /// records `wants_prism_flower_drink = Some(item.mana)` for the pass-tail
-    /// drain (the pool cannot borrow the inventory). The pure pay still took
-    /// the ManaV2 empty arm; the drain re-runs the FULL CheckMana on
-    /// `UpdateProjectiles`. A full-bar interval owes NO drink. WRITTEN NOT
-    /// RUN (code-only).
+    /// drain (the pool cannot borrow the inventory). The drain re-runs the
+    /// FULL CheckMana on `UpdateProjectiles` (5 + 50 - 6 = 49). A full-bar
+    /// interval owes NO drink; a flowerless short interval drains to 0.
     #[test]
     fn w4_f49_the_prism_short_interval_owes_a_flower_drink() {
         let (mut w, mut pool, mut player, holder) = prism_rig();
@@ -75446,7 +75693,10 @@ mod magic_ai_tests {
             Some(12),
             "the raw item.mana rides the intent"
         );
-        assert_eq!(player.mana, 0, "the pure pay took the V2 empty arm");
+        assert_eq!(
+            player.mana, 5,
+            "the pool keeps the 5-mana remainder for the pass-tail CheckMana (Player.cs:53253-53260)"
+        );
         // The drain takes the intent (the pass-tail re-runs CheckMana).
         let drained = pool.drain_prism_flower_drinks();
         assert_eq!(drained, vec![12]);
@@ -77758,6 +78008,14 @@ mod s1_d_4b_2_trap_tests {
             assert_eq!(b.owner, 0);
             // The cooldown pins at 90 (`:69363` + `:69378`).
             assert_eq!(pool.slots[trap].local_ai[0], 90.0, "the 90-tick cooldown");
+            // `Projectile.cs:70428`: the DD2_ExplosiveTrapExplode global
+            // one-shot is synthesized by the world-sim pass from this
+            // local_ai[0] edge (`world_sim/projectiles.rs:978-994`), so the
+            // arm parks no duplicate `wants_tracked` cue.
+            assert_eq!(
+                pool.slots[trap].wants_tracked, None,
+                "the trap's explode cue rides the pass producer, not wants_tracked"
+            );
             // No second blast while the cooldown holds.
             for _ in 0..5 {
                 tick(&mut pool, &mut w, &mut p, &mut npcs);
@@ -77923,6 +78181,10 @@ mod s1_d_4b_2_trap_tests {
         // tick (`:68571-68574`) в†’ 159.
         assert_eq!(pool.slots[tower].ai[1], 159.0, "the 160-tick reload, decremented");
         assert!(pool.slots[tower].tile_collide, ":68649");
+        assert_eq!(
+            pool.slots[tower].wants_tracked, None,
+            "the reload state queues no DD2_BallistaTowerShot cue"
+        );
         assert_eq!(pool.slots[tower].vel.y, 0.2, ":68650 вЂ” the gravity tick");
         assert_eq!(pool.slots[tower].frame, 0, ":68561 вЂ” the idle frame");
     }
@@ -77962,6 +78224,20 @@ mod s1_d_4b_2_trap_tests {
         assert!(bolt.vel.x > 0.0, "the bolt flies toward the target");
         assert_eq!(bolt.owner, 0);
         assert_eq!(bolt.max_penetrate, 4, "the 680 row's penetrate");
+        // `Projectile.cs:69673-69675`: the shot tick queues the tracked
+        // `SoundID.DD2_BallistaTowerShot` one-shot (the handle is discarded).
+        assert_eq!(
+            pool.slots[tower].wants_tracked,
+            Some(ProjTrackedCue::OneShot("DD2_BallistaTowerShot")),
+            "the DD2_BallistaTowerShot tracked cue is parked for the pass"
+        );
+        // The following tick of the fire state (ai[1] 6) does not re-queue it.
+        pool.slots[tower].wants_tracked = None;
+        tick(&mut pool, &mut w, &mut p, &mut npcs);
+        assert_eq!(
+            pool.slots[tower].wants_tracked, None,
+            "only the ai[1] == 5 tick plays the cue"
+        );
         // The fire state advances and re-arms after 25 ticks (5 * 5).
         assert_eq!(pool.slots[tower].ai[1], 6.0, ":68637 вЂ” the counter advances");
     }
@@ -77988,6 +78264,66 @@ mod s1_d_4b_2_trap_tests {
             tick(&mut pool, &mut w, &mut p, &mut npcs);
             assert_eq!(pool.slots[tower].ai[1], expected, "t3={t3} panic={panic}");
         }
+    }
+
+    /// The 137 Lightning Aura zap cue (`Projectile.cs:69954-69970`): on the
+    /// wrap tick (`ai[0] == 0`) a chaseable NPC inside the aura box
+    /// (`Hitbox.Distance(Center) < width / 2` and `Colliding(Hitbox, Hitbox)`)
+    /// parks the tracked `DD2_LightningAuraZap` one-shot
+    /// (`PlayTrackedSound(SoundID.DD2_LightningAuraZap, Center)`, `:69968`);
+    /// a tick off the wrap, a still aura, or a far NPC park nothing.
+    #[test]
+    fn s1_d_4b_2_the_aura_queues_the_zap_cue_on_the_wrap_tick() {
+        let mut w = tr_core::World::new("t".into(), 64, 800);
+        for x in 0..64 {
+            for y in [20, 40] {
+                let i = w.index(x, y);
+                w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+                w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        let mut pool = ProjectilePool::new();
+        let mut p = player(&w);
+        let aura = pool
+            .spawn_with_data_ai_owned(LIGHTNING_AURA_1, 0, 480.0, 480.0, 0.0, 0.0, 10, 4.0, 0.0, 0.0)
+            .unwrap();
+        let mut npcs: Vec<Npc> = Vec::new();
+        // Ticks 1..29: the counter climbs toward the 30-tick period.
+        for i in 1..30 {
+            tick(&mut pool, &mut w, &mut p, &mut npcs);
+            assert_eq!(pool.slots[aura].ai[0], i as f32);
+            assert_eq!(
+                pool.slots[aura].wants_tracked, None,
+                "tick {i}: no zap before the wrap"
+            );
+        }
+        // An 18x40 zombie centred on the aura's centre (distance 0 < width/2
+        // and the hitboxes intersect).
+        let (cx, cy) = pool.slots[aura].center();
+        let n = npc_at(NpcKind::Zombie, cx - 9.0, cy - 20.0);
+        npcs.push(n);
+        tick(&mut pool, &mut w, &mut p, &mut npcs);
+        assert_eq!(pool.slots[aura].ai[0], 0.0, "the 30th tick wraps to 0 (:68886-68889)");
+        assert_eq!(
+            pool.slots[aura].wants_tracked,
+            Some(ProjTrackedCue::OneShot("DD2_LightningAuraZap")),
+            "the wrap tick queues the DD2_LightningAuraZap one-shot"
+        );
+        // A wrap tick with no NPC in the box parks nothing (the scan gate).
+        pool.slots[aura].wants_tracked = None;
+        let mut npcs_empty: Vec<Npc> = Vec::new();
+        for _ in 0..30 {
+            tick(&mut pool, &mut w, &mut p, &mut npcs_empty);
+        }
+        assert_eq!(pool.slots[aura].ai[0], 0.0);
+        assert_eq!(pool.slots[aura].wants_tracked, None, "no NPC, no zap cue");
+        // A distant chaseable NPC (outside width / 2) also stays silent.
+        let mut npcs_far = vec![npc_at(NpcKind::Zombie, cx + 400.0, cy)];
+        for _ in 0..30 {
+            tick(&mut pool, &mut w, &mut p, &mut npcs_far);
+        }
+        assert_eq!(pool.slots[aura].ai[0], 0.0);
+        assert_eq!(pool.slots[aura].wants_tracked, None, "a far NPC does not zap");
     }
 
     /// The 137 Lightning Aura arm reaches its dispatch (`AI_137_LightningAura`,
@@ -78439,6 +78775,13 @@ mod s1_d_4b_9_flame_burst_tests {
             .unwrap();
         let mut npcs: Vec<Npc> = Vec::new();
         tick(&mut pool, &mut w, &mut p, &mut npcs);
+        // `Projectile.cs:69516-69533`: the tracked DD2_FlameburstTowerShot
+        // play/follow is synthesized by the world-sim pass from this latch
+        // (`world_sim/projectiles.rs:958-977`); the arm must not duplicate it.
+        assert_eq!(
+            pool.slots[shot].wants_tracked, None,
+            "the pass synthesizes the Flameburst play/follow from local_ai[0]"
+        );
         assert_eq!(pool.slots[shot].local_ai[0], 1.0, ":68462-68464 вЂ” the latch");
         assert_eq!(pool.slots[shot].alpha, 230, ":68478 вЂ” the 25 fade");
         // velocity (0, в€’15): ToRotation = в€’ПЂ/2, + ПЂ/2 в†’ 0.
@@ -79634,6 +79977,52 @@ mod s1_d_4b_1_tests {
         tr_core::World::new("t".into(), 64, 800)
     }
 
+    /// The permissive dust ctx (the whole world on-screen, the full budget):
+    /// the scratch pool never culls, so the draw count matches the live
+    /// empty-pool path (the `s1_d_4b_8_tests::dust_ctx` convention).
+    fn dust_ctx(w: &tr_core::World) -> tr_core::particles::SpawnCtx {
+        tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        }
+    }
+
+    /// The census stream: `next_range` returns `min`, `next_float` /
+    /// `next_double` return 0.0 — so every `Next(3) < 2` gate is taken,
+    /// `SelectRandom` lands on entry 0 (type 6, which carries the
+    /// `Dust.cs:221-225` tweak), `NextFloat() < 0.5f` holds (the two 0.5
+    /// gates skip their bodies), and the three draw kinds count separately.
+    struct ScriptMinRng {
+        ranges: usize,
+        floats: usize,
+        doubles: usize,
+    }
+
+    impl ScriptMinRng {
+        fn new() -> Self {
+            Self { ranges: 0, floats: 0, doubles: 0 }
+        }
+    }
+
+    impl tr_core::loot::DropRng for ScriptMinRng {
+        fn next_range(&mut self, min: i32, _max: i32) -> i32 {
+            self.ranges += 1;
+            min
+        }
+        fn next_float(&mut self) -> f32 {
+            self.floats += 1;
+            0.0
+        }
+        fn next_double(&mut self) -> f64 {
+            self.doubles += 1;
+            0.0
+        }
+    }
+
     /// A live, chaseable NPC at the given position.
     fn npc_at(kind: NpcKind, x: f32, y: f32) -> Npc {
         let mut n = Npc::new(kind, x, y, 1, 0.0);
@@ -79868,6 +80257,9 @@ mod s1_d_4b_1_tests {
     #[test]
     fn s1_d_4b_1_the_volcano_flashes_and_dies_in_five_frames() {
         let w = world();
+        let c = dust_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut rng = ScriptMinRng::new();
         let mut p = Projectile {
             active: true,
             kind: CASCADE_EXPLOSION,
@@ -79878,8 +80270,8 @@ mod s1_d_4b_1_tests {
             ai: [0.0, 1.5, 0.0, 0.0],
             ..Default::default()
         };
-        // Tick 1: the alpha is the remap pair at `ai[0] = 0` в†’ 255.
-        p.ai_volcano(&w);
+        // Tick 1: the alpha is the remap pair at `ai[0] = 0` -> 255.
+        p.ai_volcano(&w, &mut rng, &mut dust, &c);
         assert_eq!(p.alpha, 255);
         assert_eq!(
             p.scale, 1.5,
@@ -79887,10 +80279,53 @@ mod s1_d_4b_1_tests {
         );
         assert_eq!(p.ai[0], 1.0);
         assert_eq!(p.frame_counter, 1);
-        // Tick 2: the frame advances (the frame counter wraps at 2).
-        p.ai_volcano(&w);
+        // `Projectile.cs:43016-43088` (1125, `flag` true): the ai[0] == 1
+        // burst is 20 x SelectRandom (Next(3)) + NewDustPerfect; each dust
+        // spends 2 NextVector2Circular floats, 1 NextFloatDirection double,
+        // the velocity float, the scale float and the type-6 NewDust
+        // internals (6 ranges + the Next(-10, 6) tweak); `Next(3, 7)` picks
+        // 3 -> `num7 = 3 / 3 = 1`; then 5 type-31 dusts and 1 gore (7 draws);
+        // the single `Next(3) < 2` dust iteration (taken: 1 type-6 dust + the
+        // `Next(6)` sub-roll); the two `NextFloat() < 0.5f` gates are NOT
+        // taken (0.0 < 0.5) and spend only their two floats.
+        assert_eq!(
+            (rng.ranges, rng.floats, rng.doubles),
+            (203, 108, 27),
+            "tick 1's C# draw census: burst 20x(1+7 range, 4 float, 1 double) \
+             + Next(3,7) + 5x(6 range, 4 float, 1 double) \
+             + gore (3 range, 3 float, 1 double) \
+             + 1 dust loop (9 range, 3 float, 1 double) + 2 gate floats"
+        );
+        // Tick 2: the frame advances (the frame counter wraps at 2); the
+        // non-burst tick spends one type-6 dust iteration + the two floats.
+        p.ai_volcano(&w, &mut rng, &mut dust, &c);
         assert_eq!(p.frame, 1);
         assert_eq!(p.frame_counter, 0);
+        assert_eq!(
+            (rng.ranges - 203, rng.floats - 108, rng.doubles - 27),
+            (9, 5, 1),
+            "tick 2: one Next(3) dust iteration + the two NextFloat gates"
+        );
+        // A non-burst VOLCANO tick (978): `flag` false runs TWO dust-loop
+        // iterations (`:43052`) and the two `NextFloat() < 0.5f` gates.
+        let mut v = Projectile {
+            active: true,
+            kind: VOLCANO,
+            w: 32.0,
+            h: 32.0,
+            alpha: 255,
+            time_left: 300,
+            ai: [1.0, 0.0, 0.0, 0.0],
+            ..Default::default()
+        };
+        let mut vrng = ScriptMinRng::new();
+        v.ai_volcano(&w, &mut vrng, &mut dust, &c);
+        assert_eq!(v.ai[0], 2.0, "the age counter advances without a burst");
+        assert_eq!(
+            (vrng.ranges, vrng.floats, vrng.doubles),
+            (18, 8, 2),
+            "the 978 tick: 2 x (Next(3) + type-6 NewDust 7 + Next(6)) + 2 gate floats"
+        );
         // The alpha dips to 0 in the middle of the window: at `ai[0] = 2` the
         // first remap is 1 and the second is still 1.
         let mut q = Projectile {
@@ -79903,14 +80338,14 @@ mod s1_d_4b_1_tests {
             ai: [2.0, 1.0, 0.0, 0.0],
             ..Default::default()
         };
-        q.ai_volcano(&w);
+        q.ai_volcano(&w, &mut rng, &mut dust, &c);
         assert_eq!(q.alpha, 0, "the flash bottoms out mid-window");
         // The fifth frame kills: the frame advances every second tick, so the
-        // kill lands on the explosion's 10th tick вЂ” two of them already ran
+        // kill lands on the explosion's 10th tick — two of them already ran
         // above, so the loop sees eight.
         let mut ticks = 0;
         while p.active && ticks < 40 {
-            p.ai_volcano(&w);
+            p.ai_volcano(&w, &mut rng, &mut dust, &c);
             ticks += 1;
         }
         assert!(!p.active, "the explosion dies on its fifth frame");
@@ -82144,46 +82579,98 @@ mod s1_d_5_debris_tests {
     /// active cracked brick, breaks on `Next(2) == 0`; a 1 keeps it, and a
     /// non-cracked tile never draws.
     #[test]
+    /// The death crack roll (`Kill_ExplodeTiles`, `Projectile.cs:79115-79124`):
+    /// the tile below the centre, an active cracked brick, breaks on
+    /// `Next(2) == 0`; a 1 keeps it, and a non-cracked tile never draws.
+    /// A clean-face landing (`Collision.cs:2388`): the shard at y = 468 falls
+    /// 0.41 (tick 1, `tileCollide = false`), 0.82 (tick 2, still above the
+    /// brick top: 469.23 + 10 <= 480), then 1.23 on tick 3 — the resolved
+    /// move 0.77 touches the face, the blocked chain kills (`:19869-19873`)
+    /// and the death hook rolls the brick below the centre.
+    #[test]
     fn s1_d_5_the_death_crack_roll_breaks_the_brick_below() {
-        // The shard falls onto the brick at (20, 30): the blocked move kills
-        // it (`:19849-19853`), the death hook rolls the brick below its centre.
         let mut pool = ProjectilePool::new();
-        pool.spawn_with_data_ai(BLUE_DUNGEON_DEBRIS, 320.0, 470.0, 0.0, 0.0, 20, 0.0, 0.0, 0.0)
+        pool.spawn_with_data_ai(BLUE_DUNGEON_DEBRIS, 320.0, 468.0, 0.0, 0.0, 20, 0.0, 0.0, 0.0)
             .unwrap();
         let mut w = world();
         put(&mut w, 20, 30, 481);
-        let mut rng = DebrisScript::with_rolls(&[1, 0, 0, 1, 0]);
+        let mut rng = DebrisScript::with_rolls(&[1, 0, 0, 1, 0, 0]);
+        tick(&mut pool, &mut w, &mut [], None, &mut rng);
         tick(&mut pool, &mut w, &mut [], None, &mut rng);
         tick(&mut pool, &mut w, &mut [], None, &mut rng);
         assert!(!w.tile(20, 30).unwrap().active(), "the 0 roll breaks the brick");
         assert_eq!(
             rng.draws,
-            vec![(0, 40), (0, 3), (0, 30), (0, 40), (0, 2)],
+            vec![(0, 40), (0, 3), (0, 30), (0, 40), (0, 40), (0, 2)],
             "the crack roll draws last"
         );
 
         // The 1 roll keeps the brick.
         let mut pool = ProjectilePool::new();
-        pool.spawn_with_data_ai(GREEN_DUNGEON_DEBRIS, 320.0, 470.0, 0.0, 0.0, 20, 0.0, 0.0, 0.0)
+        pool.spawn_with_data_ai(GREEN_DUNGEON_DEBRIS, 320.0, 468.0, 0.0, 0.0, 20, 0.0, 0.0, 0.0)
             .unwrap();
         let mut w = world();
         put(&mut w, 20, 30, 482);
-        let mut rng = DebrisScript::with_rolls(&[1, 0, 0, 1, 1]);
+        let mut rng = DebrisScript::with_rolls(&[1, 0, 0, 1, 0, 1]);
+        tick(&mut pool, &mut w, &mut [], None, &mut rng);
         tick(&mut pool, &mut w, &mut [], None, &mut rng);
         tick(&mut pool, &mut w, &mut [], None, &mut rng);
         assert!(w.tile(20, 30).unwrap().active(), "the 1 roll keeps the brick");
+        assert_eq!(rng.draws.last().copied(), Some((0, 2)), "the 1 roll drew");
 
         // A plain stone below: the short-circuit never draws the crack roll.
         let mut pool = ProjectilePool::new();
-        pool.spawn_with_data_ai(PINK_DUNGEON_DEBRIS, 320.0, 470.0, 0.0, 0.0, 20, 0.0, 0.0, 0.0)
+        pool.spawn_with_data_ai(PINK_DUNGEON_DEBRIS, 320.0, 468.0, 0.0, 0.0, 20, 0.0, 0.0, 0.0)
             .unwrap();
         let mut w = world();
         put(&mut w, 20, 30, 1);
-        let mut rng = DebrisScript::with_rolls(&[1, 0, 0, 1]);
+        let mut rng = DebrisScript::with_rolls(&[1, 0, 0, 1, 0]);
+        tick(&mut pool, &mut w, &mut [], None, &mut rng);
         tick(&mut pool, &mut w, &mut [], None, &mut rng);
         tick(&mut pool, &mut w, &mut [], None, &mut rng);
         assert!(w.tile(20, 30).unwrap().active(), "the stone stays");
-        assert_eq!(rng.draws, vec![(0, 40), (0, 3), (0, 30), (0, 40)], "no crack draw");
+        assert_eq!(
+            rng.draws,
+            vec![(0, 40), (0, 3), (0, 30), (0, 40), (0, 40)],
+            "no crack draw"
+        );
+    }
+
+    /// c1820 — `Collision.TileCollision`'s clean-face predicate
+    /// (`Collision.cs:2388`): a shard that tick 1 stepped 0.41 px INSIDE the
+    /// brick (`tileCollide = false` free tick) is already past the face, so
+    /// `position.Y + Height <= tile.Y` is false and the X/up twins are too:
+    /// no collision, velocity unchanged, `lastVelocity == velocity` leaves
+    /// the HandleMovement `flag` false (`:17912-17915`) — no Kill, no
+    /// `Kill_ExplodeTiles` crack roll (`:79117`), the brick survives.
+    #[test]
+    fn s1_d_5_a_penetrated_debris_does_not_collide_or_break_the_brick() {
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai(BLUE_DUNGEON_DEBRIS, 320.0, 470.0, 0.0, 0.0, 20, 0.0, 0.0, 0.0)
+            .unwrap();
+        let mut w = world();
+        put(&mut w, 20, 30, 481);
+        let mut rng = DebrisScript::with_rolls(&[1, 0, 0, 1]);
+        tick(&mut pool, &mut w, &mut [], None, &mut rng);
+        tick(&mut pool, &mut w, &mut [], None, &mut rng);
+        let p = &pool.slots[slot];
+        assert!(p.active, "the penetrated shard does not die");
+        assert!(
+            (p.pos.y - 471.23).abs() < 1e-3,
+            "free move: 470.41 + 0.82 (y={})",
+            p.pos.y
+        );
+        assert!(
+            (p.vel.y - 0.82).abs() < 1e-6,
+            "velocity unchanged by the clean-face test"
+        );
+        assert!(w.tile(20, 30).unwrap().active(), "the brick survives");
+        assert_eq!(
+            rng.draws,
+            vec![(0, 40), (0, 3), (0, 30), (0, 40)],
+            "no crack roll: the shard never died"
+        );
     }
 }
 
@@ -82818,7 +83305,23 @@ mod s1_d_4b_7_tests {
             ..Default::default()
         };
         proj.ai_freaking_pirates(&w, Some(&mut p), &[], &mut census);
-        assert_eq!(census.ranges, vec![(0, 18)], "the moving gate's one Next(18)");
+        // `Projectile.cs:50149-50156`: the taken `Next(18)` gate then
+        // `Dust.NewDust(position, 26, 20, 269)` — the six `Dust.cs:177-197`
+        // internals + the type-269 tweak `Next(-10, 6)` (`Dust.cs:221-225`).
+        assert_eq!(
+            census.ranges,
+            vec![
+                (0, 18),
+                (0, 22),
+                (0, 16),
+                (-20, 21),
+                (-20, 21),
+                (0, 3),
+                (-20, 21),
+                (-10, 6),
+            ],
+            "the moving gate's Next(18) + the type-269 NewDust internals"
+        );
         // Still (vel zero): the velocity test short-circuits ahead of the roll.
         let mut census2 = CensusRng { ranges: Vec::new(), floats: 0 };
         proj.vel = Vec2::ZERO;
@@ -83158,10 +83661,11 @@ mod s1_d_5_data_row_tests {
         // The 14 arm (`ai_spear`, `Projectile.cs:25143-25158`): ai[0]++
         // per tick, the `ai[0] > 5f` gravity `velocity.Y += 0.2f` from the
         // 6th tick, `rotation += velocity.X * 0.1f`. Under the old row the
-        // ball ran `ai_arrow` (gravity 0.1 from tick 15) вЂ” this pins the
-        // dispatch switch. The tile BOUNCE (`HandleMovement` `:19703-19713`)
-        // is still unported: `ai_spear` kills on the tile scan вЂ” the
-        // documented gap in ANALYSIS "The projectile data-row deviations".
+        // ball ran `ai_arrow` (gravity 0.1 from tick 15) — this pins the
+        // dispatch switch. The tile bounce (`HandleMovement`'s aiStyle-14
+        // `type == 185` arm, `Projectile.cs:19723-19733`) is pinned by
+        // `s1_d_5_the_spiky_ball_bounces_off_a_tile_with_minus_0_9` below and
+        // by the shared `spear_move_step` witness.
         let mut pool = ProjectilePool::new();
         let slot = pool
             .spawn_with_data(TRAP_SPIKY_BALL, 160.0, 160.0, 4.0, 0.0, 40, 2.0)
@@ -83178,6 +83682,43 @@ mod s1_d_5_data_row_tests {
         let p = &pool.slots()[slot];
         assert_eq!(p.ai[0], 5.0, "the counter caps at 5 (`:25147`)");
         assert!((p.vel.y - 0.2).abs() < 1e-5, "the 6th tick adds 0.2 (`:25155`)");
+    }
+
+    /// c1822 — `HandleMovement`'s aiStyle-14 `type == 185` bounce
+    /// (`Projectile.cs:19723-19733`): a blocked axis reflects
+    /// `lastVelocity * -0.9f` (Y only when `lastVelocity.Y > 1f`), resolved
+    /// over `Collision.TileCollision` (`Collision.cs:2388-2401`). The spiky
+    /// ball at (160, 236) (14x14, bottom 250) moving (2, 8) targets bottom
+    /// 258 > the floor top 256: TileCollision clamps Y to 6, then the 185
+    /// arm flips it to 8 * -0.9 = -7.2 while X stays free at 2;
+    /// `UpdatePosition` adds the bounced velocity.
+    #[test]
+    fn s1_d_5_the_spiky_ball_bounces_off_a_tile_with_minus_0_9() {
+        let mut w = World::new("t".into(), 64, 64);
+        for x in 0..64 {
+            let i = w.index(x, 16);
+            w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data(TRAP_SPIKY_BALL, 160.0, 236.0, 2.0, 8.0, 40, 2.0)
+            .expect("the 185 row spawns");
+        step(&mut pool, &mut w);
+        let p = &pool.slots()[slot];
+        assert!(p.active, "the bounce keeps the ball alive");
+        assert_eq!(p.ai[0], 1.0, "the spear counter ticks (`:25144`)");
+        assert!(
+            (p.vel.y + 7.2).abs() < 1e-5,
+            "last.Y 8 * -0.9 = -7.2 (`:19729-19732`), got {}",
+            p.vel.y
+        );
+        assert_eq!(p.vel.x, 2.0, "the free X keeps its velocity");
+        assert!(
+            (p.pos.x - 162.0).abs() < 1e-5 && (p.pos.y - 228.8).abs() < 1e-4,
+            "UpdatePosition adds the bounced velocity (pos={:?})",
+            p.pos
+        );
     }
 
     #[test]
@@ -99150,8 +99691,16 @@ mod f044_cluster_tests {
             ..Default::default()
         };
         p.spear_move_step(&w);
-        assert_eq!(p.vel, Vec2::new(3.0, 0.0), "480: no Y bounce (`:19745`)");
-        assert_eq!(p.pos, Vec2::new(103.0, 140.0), "no step into the floor");
+        assert_eq!(
+            p.vel,
+            Vec2::new(3.0, 8.0),
+            "480: no Y bounce — the TileCollision face clamp stays (Collision.cs:2388-2401; Projectile.cs:19745)"
+        );
+        assert_eq!(
+            p.pos,
+            Vec2::new(103.0, 148.0),
+            "UpdatePosition adds the clamped step: the box lands flush on the floor top (152 + 8 = 160)"
+        );
 
         // 450 Saucer Scrap: X -0.1 on a wall.
         let mut wall = World::new("t".into(), 64, 64);
@@ -100965,6 +101514,9 @@ mod f087_audit_fixes_tests {
     #[test]
     fn f087_c1597_cascade_explosion_does_not_move() {
         let w = world();
+        let c = ctx(&w);
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        let mut dust = tr_core::particles::DustPool::new();
         let mut p = Projectile {
             active: true,
             kind: CASCADE_EXPLOSION,
@@ -100978,7 +101530,7 @@ mod f087_audit_fixes_tests {
             tile_collide: false,
             ..Default::default()
         };
-        p.ai_volcano(&w);
+        p.ai_volcano(&w, &mut rng, &mut dust, &c);
         assert_eq!(p.pos, Vec2::new(200.0, 200.0), "1125 never integrates");
         let mut volcano = Projectile {
             active: true,
@@ -100993,7 +101545,7 @@ mod f087_audit_fixes_tests {
             tile_collide: false,
             ..Default::default()
         };
-        volcano.ai_volcano(&w);
+        volcano.ai_volcano(&w, &mut rng, &mut dust, &c);
         assert_eq!(volcano.pos, Vec2::new(203.0, 201.0), "978 integrates");
     }
 
