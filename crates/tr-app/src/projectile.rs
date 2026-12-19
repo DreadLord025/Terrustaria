@@ -21536,8 +21536,11 @@ impl Projectile {
         // `:17016-17026` + `AutomaticallyChangesDirection` `:17281-17288`),
         // so the spawn tick spins with Entity's default 1.
         if kind == STAR_WRATH || kind == METEOR_WHIP_METEOR || kind == METEOR_STORM_METEOR {
-            // `:23948` — `rotation = velocity.ToRotation() − π/2`.
-            self.rot = self.vel.y.atan2(self.vel.x) - std::f32::consts::FRAC_PI_2;
+            // `:24138` — `rotation = velocity.ToRotation() - (float)Math.PI / 2f`;
+            // `Utils.ToRotation` (`Utils.cs:1721-1724`) is `(float)Math.Atan2(v.Y,
+            // v.X)` — the f64 atan2 cast to f32 (c1831), NOT f32::atan2.
+            self.rot = (self.vel.y as f64).atan2(self.vel.x as f64) as f32
+                - std::f32::consts::FRAC_PI_2;
         } else {
             // `:23952` — the generic spin.
             self.rot += (self.vel.x.abs() + self.vel.y.abs()) * 0.01 * self.direction as f32;
@@ -26838,6 +26841,11 @@ pub struct ProjectilePool {
     death_dust: Vec<crate::projectile_death_dust::DeathSnapshot>,
     /// W4-g16 — the anniversary flag for the death gore.
     anniversary: bool,
+    /// F348 c1693 — `Main.getGoodWorld` (`SeedFlags::FOR_THE_WORTHY`): the
+    /// `Damage_EVP` 281 override (`Projectile.cs:14806-14809`) forces the
+    /// ExplosiveBunny's hit flag true. Synced from the world at the head of
+    /// `update_dust` (the `anniversary` precedent); `false` in pool-only tests.
+    good_world: bool,
     /// W4-g16 — the onto-screen trail bounds for the death gore.
     trail_screen: Option<(Vec2, Vec2)>,
     /// F089 c1664/c1665 — `Damage_TryUsingPowders` side intents drained in
@@ -27332,6 +27340,7 @@ impl ProjectilePool {
             pending_orchestra: Vec::new(),
             death_dust: Vec::new(),
             anniversary: false,
+            good_world: false,
             trail_screen: None,
             pending_poofs: Vec::new(),
             pending_slime_yellow_unlock: false,
@@ -37474,8 +37483,12 @@ fn colliding_special_arm(
                         self.local_immunity[local_base..local_base + 256].to_vec();
                     for i in 0..5 {
                         let v = rotate(Vec2::new(0.0, 6.0), num + num3 * i as f32);
+                        // `Projectile.cs:10943-10944` — the Vector2 `NewProjectile`
+                        // overload centres the child on the spin point: `position =
+                        // center - (width/2, height/2)`. 710 is 10×10 (`data.rs`), so
+                        // the top-left is `center - (5, 5)` (c1687).
                         if let Some(child) = self.spawn_with_data_ai_owned(
-                            710, owner, center.x, center.y, v.x, v.y, damage, kb, 0.0, -1.0,
+                            710, owner, center.x - 5.0, center.y - 5.0, v.x, v.y, damage, kb, 0.0, -1.0,
                         ) {
                             let cbase = child * 256;
                             self.local_immunity[cbase..cbase + 256].copy_from_slice(&immunity);
@@ -37846,7 +37859,11 @@ fn colliding_special_arm(
                     (p.direction as f32, p.owner)
                 };
                 let (cx, cy) = self.slots[slot].center();
-                let (hx, hy) = (npcs[idx].x, npcs[idx].y);
+                // c1692 — `Entity.Hitbox` (`Entity.cs:175`) truncates the NPC
+                // position to int: `new Rectangle((int)position.X, (int)position.Y,
+                // width, height)`; the float position is NOT used by
+                // `ClosestPointInRect`.
+                let (hx, hy) = (npcs[idx].x as i32 as f32, npcs[idx].y as i32 as f32);
                 let (nw, nh) = npcs[idx].size();
                 let cpx = cx.clamp(hx, hx + nw);
                 let cpy = cy.clamp(hy, hy + nh);
@@ -39023,12 +39040,29 @@ fn colliding_special_arm(
         // the BossNoCheese shots land THROUGH the General i-frames (their
         // own `hurtCooldowns[1]` window gates them, not `immune`).
         let boss_no_cheese = matches!(p.kind, 452 | 454 | 455 | 462 | 871 | 872 | 873 | 874 | 919 | 923 | 924);
-        // `Projectile.cs:14801-14821` — `flag = player.active && !dead &&
-        // (!immune || num != General)`; the tail (and `DamageVar`) runs only
-        // past this gate. Without it every General-i-framed contact consumes a
-        // DamageVar draw C# never makes. (`coldDamage`'s 30% `resistCold` cut
-        // rides `COLD_DAMAGE_KINDS` below.)
-        if player.hp <= 0 || (player.immune && !boss_no_cheese) {
+        // `Projectile.cs:14799-14815` — `bool flag = player.active && !dead &&
+        // (!immune || num != General);` plus the four special-case overrides:
+        // `if (flag && type == 281) flag = ai[1] - 1f == myPlayer;` (myPlayer
+        // = 0), `if (Main.getGoodWorld && type == 281) flag = true;`, `if
+        // (type == 1073 && npcTypeNoAggro[1]) flag = false;`, `if (type ==
+        // 1078 && spaceGun) flag = false;` — all before `Colliding`. Without
+        // this gate every General-i-framed contact consumes a DamageVar draw
+        // C# never makes. (`coldDamage`'s 30% `resistCold` cut rides
+        // `COLD_DAMAGE_KINDS` below.)
+        let mut flag = player.hp > 0 && !(player.immune && !boss_no_cheese);
+        if flag && p.kind == 281 {
+            flag = p.ai[1] - 1.0 == 0.0;
+        }
+        if self.good_world && p.kind == 281 {
+            flag = true;
+        }
+        if p.kind == 1073 && player.npc_type_no_aggro[1] {
+            flag = false;
+        }
+        if p.kind == 1078 && player.space_gun {
+            flag = false;
+        }
+        if !flag {
             return;
         }
         // The RETIRE compose (research/319 §3): d78's `damage_evp_boxed`
@@ -40760,7 +40794,8 @@ fn colliding_special_arm(
     /// - `:14799`: `player.active && !dead && (!immune || num != General)`
     ///   — the BossNoCheese blast lands THROUGH the spawn i-frames; the
     ///   General blast (448) refuses while immune. The 281/1073/1078
-    ///   overrides name unported kinds.
+    ///   overrides (`:14802-14815`) live on the `damage_player` path (c1693);
+    ///   they name kinds no death-blast spawns.
     /// - `:14816`: `Colliding(projRectangle, player.getRect())` — the
     ///   per-kind state gates (`:15406-15412` the 454's spawn-protection
     ///   window `0 <= ai[0] < 60 && ai[1] != -1`, `:15447-15450` the 452's
@@ -44769,6 +44804,11 @@ fn colliding_special_arm(
         self.anniversary = world
             .seeds
             .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        // F348 c1693 — `Main.getGoodWorld` for `Damage_EVP`'s 281 override
+        // (`Projectile.cs:14806-14809`), synced per pass like `anniversary`.
+        self.good_world = world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
         self.update_count += 1;
         // `Main.UpdateWorld_Projectiles`'s per-pass minion-budget reset: the
         // minion bookkeeping accumulates `numMinions`/`slotsMinions` over the
@@ -59609,6 +59649,104 @@ mod tests {
         };
         assert_eq!(run(false), 240, "Expert: 60 x 2 (difficulty) x 2 (EVP)");
         assert_eq!(run(true), 120, "reflected: 60 x 2 (EVP), no difficulty scale");
+    }
+
+    /// c1693 — `Damage_EVP`'s `flag` special-cases (`Projectile.cs:14802-14815`,
+    /// verbatim): `if (flag && type == 281) flag = ai[1] - 1f == myPlayer;`
+    /// (myPlayer = 0), `if (Main.getGoodWorld && type == 281) flag = true;`,
+    /// `if (type == 1073 && npcTypeNoAggro[1]) flag = false;`,
+    /// `if (type == 1078 && spaceGun) flag = false;`.
+    #[test]
+    fn f348_damage_evp_flag_special_cases() {
+        let w = ground();
+        let mk_player = || {
+            let mut player = crate::player::Player::spawn(&w);
+            player.immune = false;
+            player.immune_time = 0;
+            player.hurt_cd = 0.0;
+            player.hp = 1000;
+            player.max_hp = 1000;
+            player.stat_defense = 0;
+            player
+        };
+        // 281 ExplosiveBunny: ai[1] = 1 names myPlayer 0; ai[1] = 0 refuses
+        // unless getGoodWorld forces the flag true.
+        let run_281 = |ai1: f32, good_world: bool| {
+            let mut player = mk_player();
+            let (px, py) = (player.x, player.y);
+            let mut pool = ProjectilePool::new();
+            pool.good_world = good_world;
+            let slot = pool
+                .spawn_hostile_ai_owned(
+                    281, 0, Vec2::new(px, py), Vec2::ZERO, 20, 0.0, 0.0, ai1,
+                )
+                .expect("the 281 row");
+            let hp0 = player.hp;
+            let mut rng = DodgeScript::with_rolls(&[0]);
+            pool.damage_player(slot, Some(&mut player), &mut rng, 0);
+            (hp0 - player.hp, rng.draws.len())
+        };
+        assert_eq!(run_281(0.0, false), (0, 0), "281 ai[1]=0: flag false, no draw");
+        assert_eq!(run_281(1.0, false).0, 40, "281 ai[1]=1: myPlayer 0 lands (:14802)");
+        assert_eq!(run_281(0.0, true).0, 40, "getGoodWorld forces the 281 flag true (:14806)");
+        // 1073 / 1078: the npcTypeNoAggro[1] / spaceGun refusals.
+        let run_kind = |kind: u16, no_aggro: bool, space_gun: bool| {
+            let mut player = mk_player();
+            player.npc_type_no_aggro[1] = no_aggro;
+            player.space_gun = space_gun;
+            let (px, py) = (player.x, player.y);
+            let mut pool = ProjectilePool::new();
+            pool.slots[0] = Projectile {
+                active: true,
+                kind,
+                friendly: false,
+                hostile: true,
+                damage: 20,
+                w: 20.0,
+                h: 20.0,
+                pos: Vec2::new(px, py),
+                ..Default::default()
+            };
+            let hp0 = player.hp;
+            let mut rng = DodgeScript::with_rolls(&[0]);
+            pool.damage_player(0, Some(&mut player), &mut rng, 0);
+            (hp0 - player.hp, rng.draws.len())
+        };
+        assert_eq!(run_kind(1073, true, false), (0, 0), "1073: npcTypeNoAggro[1] refuses (:14810)");
+        assert_eq!(run_kind(1073, false, false).0, 40, "1073: no aggro flag → lands");
+        assert_eq!(run_kind(1078, false, true), (0, 0), "1078: spaceGun refuses (:14814)");
+        assert_eq!(run_kind(1078, false, false).0, 40, "1078: no space gun → lands");
+    }
+
+    /// c1829 — `ProjectileID.Sets.IsABombWithFuse` (`ProjectileID.cs:277`)
+    /// contains the TrapBomb 1136 (`ProjectileID.cs:2724`).
+    #[test]
+    fn f348_is_bomb_with_fuse_includes_the_trap_bomb() {
+        assert!(is_bomb_with_fuse(1136), "TrapBomb 1136 rides the fuse set (:277)");
+    }
+
+    /// c1830 — `ai_164_home_location` ends in `Utils.Floor` (`Projectile.cs:46698`),
+    /// which is `(int)vec.X/Y` (`Utils.cs:1782-1787`) — truncation toward zero,
+    /// not floor-to-−inf.
+    #[test]
+    fn f348_ai_164_home_location_truncates_like_utils_floor() {
+        let w = ground();
+        let mut p = crate::player::Player::spawn(&w);
+        p.x = -31.37;
+        p.y = 40.0;
+        p.body_frame = 0;
+        p.misc_counter = 0;
+        p.gfx_off_y = 0.0;
+        // stacked_index 0 / total 4: ring 0, num7 = 0, misc 0 → rotation 0 and
+        // the ring offset (0, −8): raw X = mounted_center.X exactly.
+        let home = ai_164_home_location(&p, 0, 4);
+        let (mcx, mcy) = p.mounted_center();
+        let raw_x = mcx;
+        let raw_y = mcy - 21.0 - 8.0 - 40.0;
+        assert!(raw_x < 0.0 && raw_x.fract() != 0.0, "negative fractional X: {raw_x}");
+        assert_eq!(home.x, raw_x.trunc(), "trunc toward zero, not floor");
+        assert_ne!(home.x, raw_x.floor(), "the old floor() would give {}", raw_x.floor());
+        assert_eq!(home.y, raw_y.trunc(), "truncates Y too");
     }
 
     /// W4-d125 — the 872's 120-entry trail ring shifts as ONE array: the
@@ -90243,15 +90381,16 @@ pub(crate) fn safe_normalize_default(v: Vec2, default_value: Vec2) -> Vec2 {
 }
 
 
-/// W4-d80 — `ProjectileID.Sets.IsABombWithFuse` (`ProjectileID.cs:424`):
-/// the bomb-fuse loop's membership gate (`Projectile.cs:46917`). The
+/// W4-d80 — `ProjectileID.Sets.IsABombWithFuse` (`ProjectileID.cs:277`):
+/// the bomb-fuse loop's membership gate (`Projectile.cs:47757`). The
 /// verbatim set — the thrown bombs/dynamite/scarab/dry-bomb/cluster-bomb
-/// family plus the Skeletron bomb (102), the DD2 goblin bomb (681) and
-/// the boulder (75). Every member is aiStyle 16.
+/// family plus the TrapBomb (1136, `ProjectileID.cs:2724`), the Skeletron
+/// bomb (102), the DD2 goblin bomb (681) and the boulder (75). Every member
+/// is aiStyle 16. c1829: 1136 was missing from the table.
 pub(crate) fn is_bomb_with_fuse(kind: u16) -> bool {
     matches!(
         kind,
-        28 | 37 | 516 | 519 | 910 | 911 | 1086 | 1087 | 906 | 905 | 904 | 903
+        28 | 1136 | 37 | 516 | 519 | 910 | 911 | 1086 | 1087 | 906 | 905 | 904 | 903
             | 773 | 1077 | 75 | 102 | 681 | 470 | 29 | 637
     )
 }
@@ -90452,11 +90591,13 @@ fn ai_164_home_location(master: &crate::player::Player, stacked_index: i32, tota
     vector += rotate(Vec2::new(0.0, -8.0 - 12.0 * num3 as f32), (num2 + num7) * std::f32::consts::TAU)
         + Vec2::new(0.0, -40.0);
     // `:46694-46698` — the mount anchor, the 21-px eye line, the gfx lift,
-    // floored.
+    // then `Utils.Floor` (`Utils.cs:1782-1787`: `vec.X = (int)vec.X; vec.Y =
+    // (int)vec.Y;`) — C# int-cast TRUNCATION toward zero, not floor-to-−inf
+    // (c1830).
     let (mcx, mcy) = master.mounted_center();
     let mut vec = Vec2::new(mcx, mcy) + Vec2::new(0.0, -21.0) + vector;
     vec.y += master.gfx_off_y;
-    vec.floor()
+    vec.trunc()
 }
 
 
@@ -90662,7 +90803,13 @@ mod w4_g64_wiring_tests_extra {
         p.ai_falling_star_family(&w, &mut rng, &mut sd, &sc, None, None, false, false);
         assert!(!p.tile_collide, "above the spawn floor (912 < 2000)");
         assert_eq!(p.alpha, 240, "255 − 15, the 150 floor not reached");
-        assert_eq!(p.rot, (-2.0f32).atan2(6.0) - std::f32::consts::FRAC_PI_2, "the :23948 aim");
+        // c1831 — `:24138` `velocity.ToRotation()` = `(float)Math.Atan2(v.Y,
+        // v.X)` (`Utils.cs:1723`): the f64 atan2 cast to f32.
+        assert_eq!(
+            p.rot,
+            (-2.0f64).atan2(6.0) as f32 - std::f32::consts::FRAC_PI_2,
+            "the :24138 aim"
+        );
         // The mirror: the sound re-arm, the emitter and the gore gate (the e3
         // order), on the PRE-move position (the C# draws before
         // HandleMovement). The 503 arm's `soundDelay == 0` re-arm
@@ -95462,6 +95609,37 @@ mod w4_e4_orchestra_wiring_tests_extra {
         let mag = q[0].1.movement.length();
         assert!(mag >= 3.0 && mag < 6.5, "the 3+3×NextFloat magnitude: {mag}");
     }
+
+    /// c1692 — `Projectile.cs:14266` clamps `Center` into `targetNPC.Hitbox`;
+    /// `Entity.Hitbox` truncates the NPC position (`Entity.cs:175`:
+    /// `new Rectangle((int)position.X, (int)position.Y, width, height)`), so a
+    /// fractional NPC X/Y (300.9) is read as 300. The particle X is the
+    /// midpoint of the projectile centre (300) and the clamped point: 300 with
+    /// the int Hitbox (the old float form gave 300.45).
+    #[test]
+    fn f348_the_stardust_guardian_punch_clamps_to_the_truncated_hitbox() {
+        let w = world();
+        let mut pool = ProjectilePool::new();
+        let d = proj_data(STARDUST_GUARDIAN).expect("the 623 row");
+        let slot = pool
+            .spawn_with_data_ai(
+                STARDUST_GUARDIAN,
+                300.0 - d.w * 0.5,
+                300.0 - d.h * 0.5,
+                0.0, 0.0, 10, 5.0, 0.0, 0.0,
+            )
+            .unwrap();
+        pool.slots_mut()[slot].direction = 1;
+        pool.slots_mut()[slot].ai[0] = 2.0;
+        let mut npc = npc_on(&w, 300.9, 300.9);
+        let mut rng = CountRng::new(7);
+        pool.damage_pve(&w, slot, std::slice::from_mut(&mut npc), None, None, None, &mut rng);
+        let q = pool.drain_orchestra();
+        assert_eq!(q.len(), 1, "the 623 hit queues one StardustPunch");
+        // Center (300, 300); truncated Hitbox top-left (300, 300) → closest
+        // (300, 300); Lerp(Center, closest, 0.5).x = 300 exactly.
+        assert_eq!(q[0].1.position.x, 300.0, "the Hitbox truncation (:175)");
+    }
 }
 
 
@@ -97129,6 +97307,13 @@ mod w4_g3_doc_sweep_proj_hooks_tests_extra {
         for c in children {
             assert_eq!(pool.slots()[c].ai[1], -1.0, "the child's placed-shard flag");
             assert_eq!(pool.local_immunity[c * 256 + 3], 42, "the immunity copy");
+            // c1687 — `Projectile.cs:10943-10944`: the child 10×10 box is
+            // centred on the parent's centre (505, 505) → top-left (500, 500).
+            assert_eq!(
+                (pool.slots()[c].pos.x, pool.slots()[c].pos.y),
+                (500.0, 500.0),
+                "the child box is centred on the parent centre"
+            );
         }
     }
 
