@@ -29269,6 +29269,55 @@ impl ProjectilePool {
         std::mem::take(&mut self.pending_npc_hit_sounds)
     }
 
+    /// F347 c1686 — `NPC.StrikeNPC`'s landed-hit sound arm
+    /// (`NPC.cs:82482-82546`): resolve the cue through
+    /// [`Npc::strike_hit_cue`] (the type-1 slime voice switch with its
+    /// chicken `Main.rand.Next(5)` draw, the phase-3 `NPC_Hit_4` overrides,
+    /// the Target Dummy runtime override and the kind `HitSound` row) and
+    /// queue it for the world-sim drain on this pass's `UpdateProjectiles`
+    /// stream. A `SoundID.*Hurt` voice row (sound_id 42 trackable) is queued
+    /// by its loaded trackable asset name — `play_npc_hit_sound` resolves the
+    /// same `(42, trackable)` style and plays it identically to
+    /// `play_npc_voice_hit` (`sound_style_random` NextFloat + the case-42
+    /// gate/emit); `BellHurt` is the legacy `(2, 35)` style and rides the
+    /// projectile-sound queue's `(2, style)` route. A scripted test stream
+    /// (`DropRng::as_unified_random == None`) uses a scratch generator for
+    /// the chicken roll (the `projectile_ai_thrown` precedent).
+    fn queue_npc_strike_hit_sound(&mut self, npc: &Npc, rng: &mut dyn DropRng) {
+        let (x, y) = (npc.x, npc.y);
+        let mut scratch;
+        let cue_rng = match rng.as_unified_random() {
+            Some(ur) => ur,
+            None => {
+                scratch = tr_core::UnifiedRandom::default();
+                &mut scratch
+            }
+        };
+        match npc.strike_hit_cue(cue_rng) {
+            Some(crate::npc::NpcHitCue::Kind(cue)) => {
+                self.pending_npc_hit_sounds.push((cue, x, y));
+            }
+            Some(crate::npc::NpcHitCue::Voice(name)) => {
+                let style = crate::soundid::SOUND_STYLES
+                    .iter()
+                    .find(|s| s.name == name);
+                match style {
+                    Some(s) if s.sound_id == 42 => {
+                        if let Some(base) = s.trackable {
+                            self.pending_npc_hit_sounds.push((base, x, y));
+                        }
+                    }
+                    Some(s) => {
+                        self.pending_proj_sounds
+                            .push((u16::from(s.sound_id), s.style, x, y, 0.0, 1.0));
+                    }
+                    None => {}
+                }
+            }
+            None => {}
+        }
+    }
+
     /// S1-E-21h вЂ” the projectile-family cue intents the AI arms and the
     /// bomb kill path queued: `(sound id, style, x, y, pitchOffset)` вЂ” the
     /// `SoundEngine.PlaySound` overload payload. The world sim drains and
@@ -36092,28 +36141,6 @@ fn colliding_special_arm(
                     (dmg as f64 * 1.35) as i32
                 };
             }
-            // `:13315-13318` - `ownedBySomeone && GetBannerBuffEffect(
-            // targetNPC, out effect)` multiplies the rolled damage by the
-            // banner's DamageDealt sample AFTER DamageVar and BEFORE the
-            // armor-pen add/strike (the C# order; netMode != 2 folds true).
-            // The key is the target's banner/net id (`NPC.BannerID()`), not
-            // the kind's `cs_id` — the slime variants ride -1..-10.
-            if owned_by_someone {
-                if let Some(pl) = player.as_deref() {
-                    // `:13315-13318` — `effect.DamageDealt.Sample(Main.Difficulty)`:
-                    // in Expert/Master the banner takes the Expert sample
-                    // (2.0 default, 1.2 DD2) — the pool's difficulty-aware
-                    // `banner_buff_for`, keyed by the target's banner id.
-                    let banner = tr_core::bestiary::npc_to_banner(
-                        crate::banners::npc_banner_net_id(&npcs[idx]),
-                    );
-                    if let Some((dealt, _)) =
-                        self.banner_buff_for(banner, pl.buffs.expert_mode)
-                    {
-                        dmg = (dmg as f32 * dealt) as i32;
-                    }
-                }
-            }
             // The slot scalars the post-DamageVar arms read (copied before any
             // mutation so the `p` borrow ends — the stick-pin E0502 precedent).
             let pkind = p.kind;
@@ -36265,6 +36292,90 @@ fn colliding_special_arm(
                 let pj = &mut self.slots[slot];
                 pj.ai[0] += (60.0 - pj.ai[0]) / 2.0;
             }
+            // `Damage_PVE_Inner`'s aiStyle-99 arm (`Projectile.cs:13217-13262`,
+            // S1-P-i09): the dropped twin squashes its velocity to len/5 and
+            // takes the `Next(50, 81) * 0.1` upward lift (clamped at -16); the
+            // flying yoyo faces the hit side, recoils away from the NPC
+            // (`velocity = velocity * -0.5 + away * 16`, the Kraken's 4), ages
+            // its lifetime clock 20 ticks — plus 40 more and a ×0.75 damage
+            // cut when the owner has no line of sight (`Collision.CanHit` box
+            // walk). C# runs it BEFORE the 856 cut (`:13263`), the phaseblade
+            // cut (`:13267`) and the banner multiply (`:13315`); the port keeps
+            // that pre-banner order (F347 c1676). The `Player.Counterweight`
+            // call (`:13233`, `Player.cs:12356-12415`) is the accessory arm —
+            // yoyoGlove/counterWeight are unported grants (M3-EQUIP-3), so the
+            // call folds out (ANALYSIS).
+            if proj_data(pkind).is_some_and(|d| d.ai_style == 99) {
+                let (ncx, ncy) = n.center();
+                let dropped = self.slots[slot].ai[0] == -2.0;
+                if dropped {
+                    // `:13221-13223` — `num21 = velocity.Length();
+                    // velocity.Normalize(); velocity *= num21 / 5f`. The
+                    // zero-velocity Normalize is the port's safe no-op
+                    // (the house SafeNormalize convention; the C# XNA
+                    // Normalize NaNs and the AI's NaN-kill collects it
+                    // next tick).
+                    let len = self.slots[slot].vel.length();
+                    if len > 0.0 {
+                        self.slots[slot].vel /= len;
+                        self.slots[slot].vel *= len / 5.0;
+                    }
+                    // `:13224-13228` — the `Next(50, 81) * 0.1` lift,
+                    // clamped at -16.
+                    self.slots[slot].vel.y -= rng.next_range(50, 81) as f32 * 0.1;
+                    if self.slots[slot].vel.y < -16.0 {
+                        self.slots[slot].vel.y = -16.0;
+                    }
+                    self.slots[slot].net_update = true; // `:13229`
+                } else {
+                    // `:13234-13241` — the facing against the OWNER's
+                    // center (the orphan guard keeps the stock direction).
+                    if let Some((ox, _)) = owner {
+                        self.slots[slot].direction = if ncx < ox { -1 } else { 1 };
+                    }
+                    if self.slots[slot].ai[0] >= 0.0 {
+                        // `:13244-13258` — the recoil. The away vector
+                        // reads `base.Center` (the slot's true centre —
+                        // the walk's `center` local is the port's pos+3
+                        // hit-point convention, not the C# centre).
+                        let (bcx, bcy) = (ppx + pw * 0.5, ppy + ph * 0.5);
+                        let (away_x, away_y) = (bcx - ncx, bcy - ncy);
+                        let l = (away_x * away_x + away_y * away_y).sqrt();
+                        let (ax, ay) = if l > 0.0 {
+                            (away_x / l, away_y / l)
+                        } else {
+                            (0.0, 0.0)
+                        };
+                        let kick = if pkind == KRAKEN_YOYO { 4.0 } else { 16.0 };
+                        // `:13251-13254` — `vector4.Normalize(); velocity
+                        // *= -0.5f; velocity += vector4 * num22`.
+                        self.slots[slot].vel *= -0.5;
+                        self.slots[slot].vel.x += ax * kick;
+                        self.slots[slot].vel.y += ay * kick;
+                        self.slots[slot].net_update = true; // `:13253`
+                        self.slots[slot].local_ai[0] += 20.0;
+                        // The no-LOS penalty reads the owner's box; the
+                        // orphan (no player) skips it — the C# always has
+                        // Main.player[owner].
+                        if let Some(pl) = player.as_deref() {
+                            if !can_hit(
+                                world,
+                                ppx,
+                                ppy,
+                                pw,
+                                ph,
+                                pl.x,
+                                pl.y,
+                                crate::player::WIDTH,
+                                pl.height,
+                            ) {
+                                self.slots[slot].local_ai[0] += 40.0;
+                                dmg = (dmg as f64 * 0.75) as i32;
+                            }
+                        }
+                    }
+                }
+            }
             // `:13302-13305` + `ModifyStellarTuneDamage` (`:15186-15192`) —
             // the 856 Sparkle Guitar note: owned (`owner >= 0 && owner < 255`)
             // and NO line of sight to the owner (`Collision.CanHit(this,
@@ -36300,6 +36411,36 @@ fn colliding_special_arm(
                 let dir = if ncx < owner_cx { -1 } else { 1 };
                 self.slots[slot].direction = dir;
                 from_x = ncx - dir as f32 * 1000.0;
+            }
+            // `:13315-13318` - `ownedBySomeone && GetBannerBuffEffect(
+            // targetNPC, out effect)` multiplies the rolled damage by the
+            // banner's DamageDealt sample AFTER DamageVar and AFTER every
+            // pre-banner per-kind multiplier/division (the 482 `/2` `:12910`,
+            // the 562 crit +25% `:12923-12931`, the molotov/EoW ×0.65 `:12966`,
+            // the 710 ×1.5 `:12974`, the aiStyle-99 no-LOS ×0.75 `:13258`, the
+            // 856 ×0.75 `:13302`, the phaseblade ×0.5/×0.6 `:13272-13282` and
+            // the aiStyle-93 ×0.15/×1.35 `:13295-13306`), and BEFORE the
+            // expert/cultist cuts (`:13319-13333`), the yoyo doublings, the
+            // type switch and the strike (netMode != 2 folds true). F347 c1676:
+            // the block used to run ahead of the kind arms, flipping the
+            // integer-truncation order. The key is the target's banner/net id
+            // (`NPC.BannerID()`), not the kind's `cs_id` — the slime variants
+            // ride -1..-10.
+            if owned_by_someone {
+                if let Some(pl) = player.as_deref() {
+                    // `:13315-13318` — `effect.DamageDealt.Sample(Main.Difficulty)`:
+                    // in Expert/Master the banner takes the Expert sample
+                    // (2.0 default, 1.2 DD2) — the pool's difficulty-aware
+                    // `banner_buff_for`, keyed by the target's banner id.
+                    let banner = tr_core::bestiary::npc_to_banner(
+                        crate::banners::npc_banner_net_id(&npcs[idx]),
+                    );
+                    if let Some((dealt, _)) =
+                        self.banner_buff_for(banner, pl.buffs.expert_mode)
+                    {
+                        dmg = (dmg as f32 * dealt) as i32;
+                    }
+                }
             }
             // W4-g3 DOC-SWEEP — `:13357-13367`: the expert-mode EoW/Destroyer
             // damage cuts. The bee/grenade family (`:13359`'s 20-kind list, the
@@ -36360,6 +36501,12 @@ fn colliding_special_arm(
                 pj.ai[0] = 1.0;
                 pj.ai[1] = idx as f32;
                 pj.vel = pin_vel;
+                // `:13176` — `netUpdate = true`; the C# also calls
+                // `AI_113_UpdateDrawLayer()` (`:13177`, `:41579-41599`), which
+                // only writes the render-side `drawLayer` (the port carries no
+                // projectile draw-layer field, the same draw-only skip as
+                // `projectile_ai_thrown`'s aiStyle-113 arm). F347 c1678.
+                pj.net_update = true;
             }
             // `Projectile.cs:13197-13211` - the aiStyle-39 (Mechanical Piranha)
             // chase entry: the first contact latches `ai[1] = victimIndex + 1`
@@ -36393,90 +36540,6 @@ fn colliding_special_arm(
             // same sub-step (the Hellfire-clamp precedent).
             if pkind == SPIRIT_FLAME {
                 self.slots[slot].time_left = 0;
-            }
-            // `Damage_PVE_Inner`'s aiStyle-99 arm (`Projectile.cs:13256-
-            // 13300`, S1-P-i09): the dropped twin squashes its velocity to
-            // len/5 and takes the `Next(50, 81) * 0.1` upward lift (clamped
-            // at -16); the flying yoyo faces the hit side, recoils away
-            // from the NPC (`velocity = velocity * -0.5 + away * 16`, the
-            // Kraken's 4), ages its lifetime clock 20 ticks — plus 40 more
-            // and a ×0.75 damage cut when the owner has no line of sight
-            // (`Collision.CanHit` box walk). The `Player.Counterweight`
-            // call (`:13272`, `Player.cs:12356-12415`) is the accessory
-            // arm — yoyoGlove/counterWeight are unported grants
-            // (M3-EQUIP-3), so the call folds out (ANALYSIS).
-            if proj_data(pkind).is_some_and(|d| d.ai_style == 99) {
-                // The slot scalars were copied out above (the `p` borrow
-                // ended at the Hellfire clamp).
-                let (ncx, ncy) = n.center();
-                let dropped = self.slots[slot].ai[0] == -2.0;
-                if dropped {
-                    // `:13258-13262` — `num14 = velocity.Length();
-                    // velocity.Normalize(); velocity *= num14 / 5f`. The
-                    // zero-velocity Normalize is the port's safe no-op
-                    // (the house SafeNormalize convention; the C# XNA
-                    // Normalize NaNs and the AI's NaN-kill collects it
-                    // next tick).
-                    let len = self.slots[slot].vel.length();
-                    if len > 0.0 {
-                        self.slots[slot].vel /= len;
-                        self.slots[slot].vel *= len / 5.0;
-                    }
-                    // `:13263-13267` — the `Next(50, 81) * 0.1` lift,
-                    // clamped at -16.
-                    self.slots[slot].vel.y -= rng.next_range(50, 81) as f32 * 0.1;
-                    if self.slots[slot].vel.y < -16.0 {
-                        self.slots[slot].vel.y = -16.0;
-                    }
-                    self.slots[slot].net_update = true; // `:13268`
-                } else {
-                    // `:13273-13280` — the facing against the OWNER's
-                    // center (the orphan guard keeps the stock direction).
-                    if let Some((ox, _)) = owner {
-                        self.slots[slot].direction = if ncx < ox { -1 } else { 1 };
-                    }
-                    if self.slots[slot].ai[0] >= 0.0 {
-                        // `:13281-13298` — the recoil. The away vector
-                        // reads `base.Center` (the slot's true centre —
-                        // the walk's `center` local is the port's pos+3
-                        // hit-point convention, not the C# centre).
-                        let (bcx, bcy) = (ppx + pw * 0.5, ppy + ph * 0.5);
-                        let (away_x, away_y) = (bcx - ncx, bcy - ncy);
-                        let l = (away_x * away_x + away_y * away_y).sqrt();
-                        let (ax, ay) = if l > 0.0 {
-                            (away_x / l, away_y / l)
-                        } else {
-                            (0.0, 0.0)
-                        };
-                        let kick = if pkind == KRAKEN_YOYO { 4.0 } else { 16.0 };
-                        // `:13283-13291` — `vector4.Normalize(); velocity
-                        // *= -0.5f; velocity += vector4 * num15`.
-                        self.slots[slot].vel *= -0.5;
-                        self.slots[slot].vel.x += ax * kick;
-                        self.slots[slot].vel.y += ay * kick;
-                        self.slots[slot].net_update = true; // `:13292`
-                        self.slots[slot].local_ai[0] += 20.0;
-                        // The no-LOS penalty reads the owner's box; the
-                        // orphan (no player) skips it — the C# always has
-                        // Main.player[owner].
-                        if let Some(pl) = player.as_deref() {
-                            if !can_hit(
-                                world,
-                                ppx,
-                                ppy,
-                                pw,
-                                ph,
-                                pl.x,
-                                pl.y,
-                                crate::player::WIDTH,
-                                pl.height,
-                            ) {
-                                self.slots[slot].local_ai[0] += 40.0;
-                                dmg = (dmg as f64 * 0.75) as i32;
-                            }
-                        }
-                    }
-                }
             }
             // `:13389-13396` — the yoyo damage doublings, evaluated BEFORE
             // the strike against the player's `yoyoHitCounter` with the peek
@@ -36522,6 +36585,9 @@ fn colliding_special_arm(
                         p.wants_light_disc_bounce = Some((center + dir * 8.0, -dir, p.vel));
                     }
                     p.vel = -p.vel;
+                    // `:13038` — `netUpdate = true` inside the `ai[0] == 0f`
+                    // block, before the shared `ai[0] = 1f` write. F347 c1680.
+                    p.net_update = true;
                 }
                 p.ai[0] = 1.0;
             }
@@ -36923,6 +36989,59 @@ fn colliding_special_arm(
                 pj.ai[1] = -1.0;
                 pj.net_update = true;
             }
+            // `Projectile.cs:12999-13010`, `:13051-13079` — the pre-strike
+            // direction/knockback arms missing from the port (F347 c1681),
+            // in the C#'s body order:
+            //   * 1116 Petalstorm faces the victim from the OWNER's centre
+            //     (`if (type == 1116) { float x2 = Main.player[owner].Center.X;
+            //     if (targetNPC.Center.X < x2) direction = -1; else direction = 1; }`);
+            //   * 582/902 (Mechanic/Combat Wrench): `if (ai[0] != 0f)
+            //     direction *= -1;`
+            //   * 612/953/978 (the SolarWhipSword / Daybreak / Volcano
+            //     explosions): `direction = Main.player[owner].direction;`
+            //   * 624 (Stardust Guardian explosion): `num18 = knockBackResist
+            //     > 0f ? 1f / knockBackResist : 1f; knockBack = 4f * num18;
+            //     num5 = knockBack; direction = targetNPC.Center.X <
+            //     Center.X ? 1 : -1;`
+            // `num37 = direction` (`:13579`) feeds `StrikeNPC`'s hitDirection,
+            // so `from_x` is placed on the chosen side for the port's
+            // position-derived sign (the phaseblade/Ale pattern).
+            if pkind == PETALSTORM_SHOT {
+                if let Some((ox, _)) = owner {
+                    let (ncx, _) = npcs[idx].center();
+                    let dir = if ncx < ox { -1 } else { 1 };
+                    self.slots[slot].direction = dir;
+                    from_x = ncx - dir as f32 * 1000.0;
+                }
+            }
+            if matches!(pkind, MECHANIC_WRENCH | 902) {
+                let mut dir = self.slots[slot].direction;
+                if self.slots[slot].ai[0] != 0.0 {
+                    dir = -dir;
+                }
+                self.slots[slot].direction = dir;
+                let (ncx, _) = npcs[idx].center();
+                from_x = ncx - dir as f32 * 1000.0;
+            } else if matches!(
+                pkind,
+                SOLAR_WHIP_SWORD_EXPLOSION | DAYBREAK_EXPLOSION | VOLCANO
+            ) {
+                if let Some(pl) = player.as_deref() {
+                    let dir = pl.facing;
+                    self.slots[slot].direction = dir;
+                    let (ncx, _) = npcs[idx].center();
+                    from_x = ncx - dir as f32 * 1000.0;
+                }
+            } else if pkind == STARDUST_GUARDIAN_EXPLOSION {
+                let resist = npcs[idx].knock_back_resist();
+                let num18 = if resist > 0.0 { 1.0 / resist } else { 1.0 };
+                kb = 4.0 * num18;
+                let (ncx, _) = npcs[idx].center();
+                let pcx = ppx + pw * 0.5;
+                let dir = if ncx < pcx { 1 } else { -1 };
+                self.slots[slot].direction = dir;
+                from_x = ncx - dir as f32 * 1000.0;
+            }
             // `:13198-13209` — the Princess (950) / Soul Drain (476) face the
             // OWNER's centre BEFORE the strike; `StrikeNPC`'s hitDirection is
             // `direction` (`num37`, `:13579`), so `from_x` is placed on
@@ -36993,9 +37112,7 @@ fn colliding_special_arm(
             // `base.position` — the world sim plays it on the
             // `UpdateProjectiles` stream.
             if landed {
-                if let Some(cue) = npcs[idx].kind.hit_sound() {
-                    self.pending_npc_hit_sounds.push((cue, npcs[idx].x, npcs[idx].y));
-                }
+                self.queue_npc_strike_hit_sound(&npcs[idx], rng);
             }
             // `:13585-13588` (the `flag10` block) + `:13816-13821` — the
             // Spectre Mask's healing orb: a friendly, non-hostile magic shot
@@ -38210,9 +38327,7 @@ fn colliding_special_arm(
             // `NPC.StrikeNPC`'s hit-sound arm (`NPC.cs:81544-81553`, S1-E-21
             // wave C) вЂ” the boxed walk queues it like the plain PVE pass.
             if landed {
-                if let Some(cue) = npcs[idx].kind.hit_sound() {
-                    self.pending_npc_hit_sounds.push((cue, npcs[idx].x, npcs[idx].y));
-                }
+                self.queue_npc_strike_hit_sound(&npcs[idx], rng);
             }
             // `:13585-13588` + `:13816-13821` — the boxed walk's Spectre
             // healing orb (same gates as the plain PVE pass).
@@ -107424,6 +107539,419 @@ mod f346_audit_fixes_tests {
             1000 - npcs[0].hp,
             31,
             "the /2 truncates before the ×1.5 banner multiply"
+        );
+    }
+}
+
+
+#[cfg(test)]
+mod f347_tests {
+    use super::*;
+    use crate::npc::{Npc, NpcKind};
+    use crate::player::Player;
+    use tr_core::tile::{Tile, FLAG_ACTIVE};
+
+    fn world() -> World {
+        World::new("f347".into(), 256, 256)
+    }
+
+    fn big_world() -> World {
+        World::new("f347-big".into(), 200, 200)
+    }
+
+    fn put_solid(w: &mut World, x: i32, y: i32) {
+        let i = w.index(x, y);
+        w.tiles[i] = Tile { kind: 1, flags: FLAG_ACTIVE, ..Tile::default() };
+    }
+
+    fn player(w: &World) -> Player {
+        let mut pl = Player::spawn(w);
+        pl.melee_crit = 0;
+        pl.ranged_crit = 0;
+        pl.magic_crit = 0;
+        pl.buffs.expert_mode = false;
+        pl
+    }
+
+    /// Deterministic draw stub: `Next(-15, 16) -> 0` (the exact `DamageVar`
+    /// centre), `Next(1, 101) -> 1` (no crit at 0 crit chance), every other
+    /// range its lower bound.
+    struct FixedRng;
+    impl DropRng for FixedRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            if min == -15 && max == 16 {
+                0
+            } else if min == 1 && max == 101 {
+                1
+            } else {
+                min
+            }
+        }
+        fn next_float(&mut self) -> f32 {
+            0.0
+        }
+    }
+
+    /// A friendly owned slot spawned at the NPC's top-left corner with the
+    /// class flags cleared (no crit roll draws).
+    fn spawn_hit(pool: &mut ProjectilePool, kind: u16, npc: &Npc, damage: i32, kb: f32) -> usize {
+        let slot = pool
+            .spawn_with_data_ai(kind, npc.x, npc.y, 0.0, 0.0, damage, kb, 0.0, 0.0)
+            .expect("the projectile row");
+        let p = &mut pool.slots_mut()[slot];
+        p.friendly = true;
+        p.owner = 0;
+        p.hostile = false;
+        p.trap = false;
+        p.penetrate = 6;
+        p.max_penetrate = 6;
+        p.melee = false;
+        p.ranged = false;
+        p.magic = false;
+        p.damage = damage;
+        p.vel = Vec2::ZERO;
+        slot
+    }
+
+    fn npc_target() -> Npc {
+        let mut npc = Npc::new(NpcKind::Zombie, 100.0, 100.0, 1, 0.0);
+        npc.size_override = Some((40.0, 40.0));
+        npc.hp = 10_000;
+        npc.max_hp = 10_000;
+        npc.defense_override = Some(0);
+        npc
+    }
+
+    /// c1676 - `Projectile.cs:13315-13318` applies the banner DamageDealt
+    /// sample AFTER the pre-banner kind arms. The 562 Format:C crit arm
+    /// (`:12923-12931`) adds +25 % before the banner: with dmg 11 and a
+    /// classic banner (x1.5), C# `11 + (int)(11 * 0.25) = 13` then
+    /// `(int)(13 * 1.5) = 19` (the crit strike then doubles to 38); the old
+    /// banner-first order gave `(int)(11 * 1.5) = 16` -> `16 + 4 = 20` -> 40.
+    #[test]
+    fn f347_c1676_banner_applies_after_the_562_crit_arm() {
+        let w = world();
+        let mut npc = Npc::new(NpcKind::Slime, 100.0, 100.0, 1, 0.0);
+        npc.size_override = Some((40.0, 40.0));
+        npc.hp = 10_000;
+        npc.max_hp = 10_000;
+        npc.defense_override = Some(0);
+        let banner = tr_core::bestiary::npc_to_banner(crate::banners::npc_banner_net_id(&npc));
+        assert_eq!(banner, 69, "the blue slime banner id");
+        let mut flags = vec![false; 320];
+        flags[banner as usize] = true;
+        let mut pl = player(&w);
+        pl.x = 400.0;
+        pl.y = 400.0;
+        pl.melee_crit = 100; // FixedRng Next(1, 101) = 1 -> crit
+        let mut pool = ProjectilePool::new();
+        pool.set_npc_banner_buff(flags);
+        let slot = spawn_hit(&mut pool, FORMAT_C_YOYO, &npc, 11, 4.0);
+        pool.slots_mut()[slot].melee = true;
+        let mut rng = FixedRng;
+        pool.damage_pve(
+            &w,
+            slot,
+            std::slice::from_mut(&mut npc),
+            None,
+            Some((500.0, 120.0)),
+            Some(&mut pl),
+            &mut rng,
+        );
+        // 11 -> 562 +25% = 13 -> banner x1.5 = 19 -> crit strike x2 = 38.
+        assert_eq!(10_000 - npc.hp, 38, "banner multiplies AFTER the 562 +25% crit arm");
+    }
+
+    /// c1676 - the aiStyle-99 no-LOS x0.75 cut (`Projectile.cs:13258`) runs
+    /// BEFORE the banner multiply (`:13315-13318`), so a 13-damage yoyo with
+    /// no line of sight and a classic banner deals `(int)(13 * 0.75) = 9`
+    /// then `(int)(9 * 1.5) = 13`; the old banner-first order gave 14.
+    #[test]
+    fn f347_c1676_ai_style_99_no_los_cut_precedes_banner() {
+        let mut w = big_world();
+        for y in 0..200 {
+            put_solid(&mut w, 25, y);
+        }
+        let mut npc = Npc::new(NpcKind::Slime, 500.0, 500.0, 1, 0.0);
+        npc.size_override = Some((40.0, 40.0));
+        npc.hp = 5_000;
+        npc.max_hp = 5_000;
+        npc.defense_override = Some(0);
+        let banner = tr_core::bestiary::npc_to_banner(crate::banners::npc_banner_net_id(&npc));
+        assert!(banner > 0, "the slime banner id: {banner}");
+        let mut flags = vec![false; 320];
+        flags[banner as usize] = true;
+        let mut pool = ProjectilePool::new();
+        pool.set_npc_banner_buff(flags);
+        let slot = pool
+            .spawn_with_data_ai(WOOD_YOYO, 516.0, 501.0, 4.0, 0.0, 13, 4.0, 0.0, 0.0)
+            .unwrap();
+        {
+            let p = &mut pool.slots_mut()[slot];
+            p.friendly = true;
+            p.owner = 0;
+            p.penetrate = 6;
+            p.max_penetrate = 6;
+            p.melee = false;
+            p.ranged = false;
+            p.magic = false;
+            p.damage = 13;
+        }
+        let mut pl = player(&w);
+        pl.x = 300.0;
+        pl.y = 490.0;
+        let mut rng = FixedRng;
+        pool.damage_pve(
+            &w,
+            slot,
+            std::slice::from_mut(&mut npc),
+            None,
+            Some((400.0, 509.0)),
+            Some(&mut pl),
+            &mut rng,
+        );
+        assert_eq!(5_000 - npc.hp, 13, "the no-LOS x0.75 cut precedes the banner x1.5");
+        assert_eq!(pool.slots()[slot].local_ai[0], 60.0, "the +20 then the +40 clock age");
+    }
+
+    /// c1678 - the aiStyle-113 stick pin (`Projectile.cs:13171-13178`) writes
+    /// `ai[0] = 1`, `ai[1] = victimIndex`, `velocity = (npc.Center - Center)
+    /// * 0.75` and `netUpdate = true` (`:13176`). `AI_113_UpdateDrawLayer`
+    /// is draw-only (no projectile draw-layer field in the port).
+    #[test]
+    fn f347_c1678_stick_pin_arms_net_update() {
+        let w = world();
+        let mut npc = npc_target();
+        let mut pool = ProjectilePool::new();
+        let slot = spawn_hit(&mut pool, TENTACLE_SPIKE, &npc, 40, 3.0);
+        pool.slots_mut()[slot].net_update = false;
+        let (pcx, pcy) = {
+            let p = &pool.slots()[slot];
+            (p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5)
+        };
+        let (ncx, ncy) = npc.center();
+        let mut rng = FixedRng;
+        pool.damage_pve(&w, slot, std::slice::from_mut(&mut npc), None, None, None, &mut rng);
+        let p = &pool.slots()[slot];
+        assert_eq!(p.ai[0], 1.0, "ai[0] = 1 (`:13173`)");
+        assert_eq!(p.ai[1], 0.0, "ai[1] = victimIndex (`:13174`)");
+        assert!(p.net_update, "netUpdate = true (`:13176`)");
+        assert!((p.vel.x - (ncx - pcx) * 0.75).abs() < 1e-4, "pin velocity x");
+        assert!((p.vel.y - (ncy - pcy) * 0.75).abs() < 1e-4, "pin velocity y");
+    }
+
+    /// c1680 - the aiStyle-3 boomerang outbound hit (`Projectile.cs:
+    /// 13028-13041`) reverses both axes and sets `netUpdate = true` (`:13038`)
+    /// before `ai[0] = 1f`.
+    #[test]
+    fn f347_c1680_boomerang_outbound_hit_arms_net_update() {
+        let w = world();
+        let mut npc = npc_target();
+        let mut pool = ProjectilePool::new();
+        let slot = spawn_hit(&mut pool, WOODEN_BOOMERANG, &npc, 20, 4.0);
+        {
+            let p = &mut pool.slots_mut()[slot];
+            p.vel = Vec2::new(8.0, 0.0);
+            p.ai[0] = 0.0;
+            p.net_update = false;
+        }
+        let mut rng = FixedRng;
+        pool.damage_pve(&w, slot, std::slice::from_mut(&mut npc), None, None, None, &mut rng);
+        let p = &pool.slots()[slot];
+        assert_eq!(p.ai[0], 1.0, "the return armed (`:13040`)");
+        assert_eq!(p.vel.x, -8.0, "the X axis reversed (`:13036`)");
+        assert_eq!(p.vel.y, 0.0, "the Y axis reversed (`:13037`)");
+        assert!(p.net_update, "netUpdate = true (`:13038`)");
+    }
+
+    /// c1681 - the 1116 Petalstorm direction arm (`Projectile.cs:12999-13010`):
+    /// the shot faces the victim from the OWNER's centre; `num37 = direction`
+    /// (`:13579`) feeds `StrikeNPC`'s hitDirection.
+    #[test]
+    fn f347_c1681_petalstorm_faces_from_the_owner() {
+        let w = world();
+        let strike = |owner: Option<(f32, f32)>| -> (i32, i32, f32) {
+            let mut npc = npc_target();
+            let mut pool = ProjectilePool::new();
+            let slot = spawn_hit(&mut pool, PETALSTORM_SHOT, &npc, 100, 4.0);
+            pool.slots_mut()[slot].direction = 0;
+            let mut rng = FixedRng;
+            pool.damage_pve(&w, slot, std::slice::from_mut(&mut npc), None, owner, None, &mut rng);
+            (pool.slots()[slot].direction, npc.last_hit_dir, npc.vx)
+        };
+        // Victim centre (120) LEFT of the owner (500) -> direction -1.
+        let (dir, hit_dir, vx) = strike(Some((500.0, 120.0)));
+        assert_eq!((dir, hit_dir), (-1, -1), "1116 faces from the owner centre (`:12999-13010`)");
+        assert!(vx < 0.0, "knockback follows the hit direction: {vx}");
+        // Owner LEFT of the victim -> direction 1.
+        let (dir, hit_dir, vx) = strike(Some((0.0, 120.0)));
+        assert_eq!((dir, hit_dir), (1, 1), "1116 faces from the owner centre (`:12999-13010`)");
+        assert!(vx > 0.0, "knockback follows the hit direction: {vx}");
+    }
+
+    /// c1681 - the 582/902 wrench return flip (`Projectile.cs:13051-13057`):
+    /// `if (ai[0] != 0f) direction *= -1;` and `num37 = direction`.
+    #[test]
+    fn f347_c1681_wrench_flips_direction_on_the_return() {
+        let w = world();
+        let strike = |ai0: f32| -> (i32, i32) {
+            let mut npc = npc_target();
+            let mut pool = ProjectilePool::new();
+            let slot = spawn_hit(&mut pool, MECHANIC_WRENCH, &npc, 100, 4.0);
+            {
+                let p = &mut pool.slots_mut()[slot];
+                p.direction = 1;
+                p.ai[0] = ai0;
+            }
+            let mut rng = FixedRng;
+            pool.damage_pve(&w, slot, std::slice::from_mut(&mut npc), None, None, None, &mut rng);
+            (pool.slots()[slot].direction, npc.last_hit_dir)
+        };
+        assert_eq!(strike(0.0), (1, 1), "outbound wrench keeps direction (`:13053`)");
+        assert_eq!(strike(1.0), (-1, -1), "returning wrench flips direction (`:13055`)");
+    }
+
+    /// c1681 - the 612/953/978 arm (`Projectile.cs:13058-13061`):
+    /// `direction = Main.player[owner].direction`.
+    #[test]
+    fn f347_c1681_solar_blades_copy_the_owner_facing() {
+        let w = world();
+        for kind in [SOLAR_WHIP_SWORD_EXPLOSION, DAYBREAK_EXPLOSION, VOLCANO] {
+            for facing in [-1, 1] {
+                let mut npc = npc_target();
+                let mut pl = player(&w);
+                pl.facing = facing;
+                let mut pool = ProjectilePool::new();
+                let slot = spawn_hit(&mut pool, kind, &npc, 100, 4.0);
+                let mut rng = FixedRng;
+                pool.damage_pve(
+                    &w,
+                    slot,
+                    std::slice::from_mut(&mut npc),
+                    None,
+                    None,
+                    Some(&mut pl),
+                    &mut rng,
+                );
+                let p = &pool.slots()[slot];
+                assert_eq!(p.direction, facing, "kind {kind}: direction = owner facing (`:13060`)");
+                if kind != VOLCANO {
+                    assert_eq!(npc.last_hit_dir, facing, "kind {kind}: hitDirection follows");
+                }
+            }
+        }
+    }
+
+    /// c1681 - the 624 Stardust Guardian explosion arm (`Projectile.cs:
+    /// 13062-13079`): `num18 = knockBackResist > 0f ? 1f / knockBackResist :
+    /// 1f; knockBack = 4f * num18; num5 = knockBack; direction = targetNPC.
+    /// Center.X < Center.X ? 1 : -1`.
+    #[test]
+    fn f347_c1681_stardust_guardian_explosion_knocks_back_4_over_resist() {
+        let w = world();
+        let run = |npc_x: f32, resist: Option<f32>| -> (i32, i32, f32) {
+            let mut npc = Npc::new(NpcKind::Slime, npc_x, 100.0, 1, 0.0);
+            npc.size_override = Some((40.0, 40.0));
+            npc.hp = 10_000;
+            npc.max_hp = 10_000;
+            npc.defense_override = Some(0);
+            npc.kb_resist_override = resist;
+            let mut pool = ProjectilePool::new();
+            let slot = pool
+                .spawn_with_data_ai(STARDUST_GUARDIAN_EXPLOSION, 150.0, 110.0, 0.0, 0.0, 100, 0.0, 0.0, 0.0)
+                .unwrap();
+            {
+                let p = &mut pool.slots_mut()[slot];
+                p.friendly = true;
+                p.owner = 0;
+                p.penetrate = 6;
+                p.max_penetrate = 6;
+                p.melee = false;
+                p.ranged = false;
+                p.magic = false;
+                p.damage = 100;
+            }
+            let mut rng = FixedRng;
+            pool.damage_pve(&w, slot, std::slice::from_mut(&mut npc), None, None, None, &mut rng);
+            (pool.slots()[slot].direction, npc.last_hit_dir, npc.vx)
+        };
+        // NPC centre 140 < projectile centre 154 -> direction 1; resist 1.0:
+        // num18 = 1 -> knockBack 4 -> num3 = 4 -> weak-hit vx = 4*1*1 = 4.
+        let (dir, hit_dir, vx) = run(120.0, Some(1.0));
+        assert_eq!((dir, hit_dir), (1, 1), "624 faces toward the projectile centre (`:13071-13078`)");
+        assert!((vx - 4.0).abs() < 1e-4, "knockBack = 4 * (1 / 1.0): vx {vx}");
+        // Resist 0.5: num18 = 1 / 0.5 = 2 -> knockBack 8 -> num3 = 4 ->
+        // weak-hit vx = 4 * 1 * 0.5 = 2.
+        let (_, _, vx_half) = run(120.0, Some(0.5));
+        assert!((vx_half - 2.0).abs() < 1e-4, "resist 0.5 halves the push: vx {vx_half}");
+        // NPC centre 160 > projectile centre 154 (overlapping box) -> direction -1.
+        let (dir, hit_dir, vx) = run(140.0, Some(1.0));
+        assert_eq!((dir, hit_dir), (-1, -1), "624 faces toward the projectile centre (`:13071-13078`)");
+        assert!((vx + 4.0).abs() < 1e-4, "mirrored push: vx {vx}");
+    }
+
+    /// c1686 - the projectile hit-sound queue resolves the cue through
+    /// `Npc::strike_hit_cue` (`NPC.cs:82482-82546`): the type-1 slime voice
+    /// switch (with the chicken `Main.rand.Next(5)` draw) and the kind
+    /// HitSound fallback. Voice rows (sound_id 42) are queued by their
+    /// trackable asset name; BellHurt is the legacy (2, 35) style.
+    #[test]
+    fn f347_c1686_projectile_hit_sound_resolves_the_strike_hit_cue() {
+        let w = world();
+        let run = |ai1: f32, seed: i32| -> (Vec<(&'static str, f32, f32)>, Vec<(u16, i32, f32, f32, f32, f32)>) {
+            let mut npc = Npc::new(NpcKind::Slime, 100.0, 100.0, 1, 0.0);
+            npc.size_override = Some((40.0, 40.0));
+            npc.hp = 10_000;
+            npc.max_hp = 10_000;
+            npc.defense_override = Some(0);
+            npc.ai[1] = ai1;
+            let mut pool = ProjectilePool::new();
+            let slot = spawn_hit(&mut pool, SHURIKEN, &npc, 40, 4.0);
+            let mut pl = player(&w);
+            let mut rng = tr_core::UnifiedRandom::new(seed);
+            pool.damage_pve(
+                &w,
+                slot,
+                std::slice::from_mut(&mut npc),
+                None,
+                Some((300.0, 120.0)),
+                Some(&mut pl),
+                &mut rng,
+            );
+            (pool.drain_npc_hit_sounds(), pool.drain_proj_sounds())
+        };
+        // Default slime (ai[1] = 0): the kind HitSound fallback.
+        let (cues, _) = run(0.0, 7);
+        assert_eq!(cues, vec![("NPC_Hit_1", 100.0, 100.0)], "the kind HitSound fallback");
+        // 5502 CatHurt voice: queued by its trackable asset name.
+        let (cues, _) = run(5502.0, 7);
+        assert_eq!(
+            cues,
+            vec![("player_hit_cat", 100.0, 100.0)],
+            "the slime voice override (`:82489-82491`)"
+        );
+        // 5484 BellHurt: legacy (2, 35) style -> the projectile-sound drain.
+        let (cues, proj) = run(5484.0, 7);
+        assert!(cues.is_empty(), "BellHurt is not a case-42 cue");
+        assert!(
+            proj.contains(&(2u16, 35i32, 100.0, 100.0, 0.0, 1.0)),
+            "BellHurt rides the (2, 35) style route: {proj:?}"
+        );
+        // 5485 ChickenHurt: the Next(5) roll rides the pass stream, so the
+        // common and rare cues both appear across seeds.
+        let mut saw_common = false;
+        let mut saw_rare = false;
+        for seed in 0..256 {
+            let (cues, _) = run(5485.0, seed);
+            match cues.as_slice() {
+                [("player_hit_chicken", _, _)] => saw_common = true,
+                [("player_hit_chicken_rare", _, _)] => saw_rare = true,
+                other => panic!("unexpected chicken cue: {other:?}"),
+            }
+        }
+        assert!(
+            saw_common && saw_rare,
+            "the Next(5) roll varies with the stream: common={saw_common} rare={saw_rare}"
         );
     }
 }
