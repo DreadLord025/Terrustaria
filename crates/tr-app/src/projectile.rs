@@ -796,7 +796,7 @@ fn can_explode_tile(
 }
 
 
-/// The Terrarian's beam scan's `Collision.CanHit` gate (`Projectile.cs:67804`,
+/// The Terrarian's beam scan's `Collision.CanHit` gate (`Projectile.cs:68849`,
 /// `Collision.cs:381+`): the two centers' tile walk. The C# `CanHit` is a
 /// box-vs-box LOS; the port walks the centers' segment against the solid,
 /// non-platform tiles (the same `tileSolid` shape `ai_spear`'s scan uses) вЂ”
@@ -821,7 +821,7 @@ fn yoyo_can_hit(world: &World, x1: f32, y1: f32, x2: f32, y2: f32) -> bool {
 }
 
 /// The Terrarian's beam spawn вЂ” `AI_099_2_Yoyos`'s
-/// `Projectile.NewProjectile(вЂ¦, 604, вЂ¦)` (`Projectile.cs:67815`). The arm
+/// `Projectile.NewProjectile(вЂ¦, 604, вЂ¦)` (`Projectile.cs:68861`). The arm
 /// runs on one slot (it cannot reach the pool's slot array), so the spawn
 /// rides out like `Wiring`'s trap requests; the idStatic-10 slice is the
 /// beam's own `proj_data`.
@@ -835,11 +835,11 @@ pub(crate) struct YoyoBeamRequest {
 }
 
 /// What one yoyo AI tick hands back to the pool: the owner-wide lifetime
-/// sweep (`Projectile.cs:67764-67771`), the Terrarian's beam request вЂ”
+/// sweep (`Projectile.cs:68807-68818`), the Terrarian's beam request вЂ”
 /// both write across the pool's slot array вЂ” and the pose block's
-/// `player.ChangeDir` facing (`:67840`/`:67845`, the `FlailTick.facing`
+/// `player.ChangeDir` facing (`:68886`/`:68891`, the `FlailTick.facing`
 /// precedent).
-/// W4-d10 — the magicString dropped twin (`:68029`): `NewProjectile(Centre,
+/// W4-d10 — the magicString dropped twin (`:69077`): `NewProjectile(Centre,
 /// velocity, type, damage*0.75, knockBack*0.75, owner, -2f)`.
 pub(crate) struct GhostTwinRequest {
     pub kind: u16,
@@ -1448,8 +1448,8 @@ pub struct Projectile {
     /// meanwhile, and `grappling_active`'s owner reads it).
     pub grapple_center: Vec2,
     /// The C# `Projectile.direction`
-    /// the yoyo rotation spins by it (`Projectile.cs:68096`) and the pose
-    /// block writes it from the owner-relative X comparison (`:67841`/`:67846`).
+    /// the yoyo rotation spins by it (`Projectile.cs:69144-69151`) and the pose
+    /// block writes it from the owner-relative X comparison (`:68887`/`:68892`).
     pub direction: i32,
     pub(crate) bounces: u8,
     /// The retired tile-fall mode marker (`AI_010`'s `ai[0] == 1f`).
@@ -4477,17 +4477,17 @@ impl Projectile {
         spawn
     }
 
-    /// The aiStyle-99 yoyo family вЂ” `AI_099_2_Yoyos`, `Projectile.cs:67733-
-    /// 68105`: the single-yoyo string lifecycle (the lifetime clock, the
+    /// The aiStyle-99 yoyo family вЂ” `AI_099_2_Yoyos`, `Projectile.cs:68777-
+    /// 69153`: the single-yoyo string lifecycle (the lifetime clock, the
     /// flight with the aim-seeking orbit, the return, the dropped and ghost
     /// states, the rotation) plus the generic tile slide, the double-yoyo
     /// `flag` arm, the lifetime sweep, the Terrarian's beam timer and the
     /// per-type specials. `meleeSpeed` is live (S1-P-i09 вЂ” the lifetime
-    /// divisor `:67750` and the range/speed division `:67886-67887`); the
+    /// divisor `:68794-68795` and the range/speed division `:68933-68934`); the
     /// yoyoString/magicString accessory terms stay with M3-EQUIP-3's
     /// unported grants. The per-type dust bodies (`:68915-68928`) ride the
     /// passed pool; the `AI_AdjustPlayerItemRotationToFaceProjectile` tail
-    /// (`:68104`, the held-item pose) is a documented skip (ANALYSIS "The
+    /// (`:69152`, the held-item pose) is a documented skip (ANALYSIS "The
     /// yoyo family").
     ///
     /// Returns the [`YoyoTick`] вЂ” the pool-side effects the arm cannot write
@@ -4509,27 +4509,27 @@ impl Projectile {
         let cy = self.pos.y + self.h * 0.5;
         let mut tick = YoyoTick::default();
 
-        // `:67745-67774` вЂ” the lifetime clock: `localAI[0]++` (the double
+        // `:68789-68818` вЂ” the lifetime clock: `localAI[0]++` (the double
         // yoyo's jitter draws from the seeded stream), the seconds
-        // (`/ 60f / ((1 + meleeSpeed) / 2f)`, `:67750` вЂ” the meleeSpeed
+        // (`/ 60f / ((1 + meleeSpeed) / 2f)`, `:68794-68795` вЂ” the meleeSpeed
         // divisor is live, S1-P-i09; the yoyoString Г—1.5 boost
-        // `:67752-67755` stays with M3-EQUIP-3's unported grant) against
+        // `:68797-68800` stays with M3-EQUIP-3's unported grant) against
         // the per-yoyo table.
-        // `:67743`: the lifetime machine runs on the owner's client only.
+        // `:68787`: the lifetime machine runs on the owner's client only.
         let local = self.owner as u8 == local_owner;
         if local {
             self.local_ai[0] += 1.0;
         }
         if flag && local {
-            // `:67746-67749`.
+            // `:68790-68793`.
             self.local_ai[0] += rng.next_range(10, 31) as f32 * 0.1;
         }
         let mut lifetime = yoyo_lifetime(self.kind);
-        // `:67752-67755` — the yoyoString ×1.5 lifetime multiplier.
+        // `:68797-68800` — the yoyoString ×1.5 lifetime multiplier.
         if inputs.yoyo_string && lifetime > 0.0 {
             lifetime *= 1.5;
         }
-        // `:67756-67759` вЂ” the dropped twin and the Magic String ghost
+        // `:68801-68804` вЂ” the dropped twin and the Magic String ghost
         // never expire (`ai[0] <= -2f` forces the -1 no-timeout).
         if self.ai[0] <= -2.0 {
             lifetime = -1.0;
@@ -4537,19 +4537,19 @@ impl Projectile {
         let seconds = self.local_ai[0] / 60.0 / ((1.0 + inputs.melee_speed) / 2.0);
         if local && lifetime != -1.0 && seconds > lifetime {
             self.ai[0] = -1.0;
-            // `:67764-67773` вЂ” the owner-wide sweep rides the tick out (this
+            // `:68807-68818` вЂ” the owner-wide sweep rides the tick out (this
             // slot included; setting it here is idempotent). The sweep's
-            // per-slot `netUpdate = true` (`:67769`) lands in the dispatch.
+            // per-slot `netUpdate = true` (`:68814`) lands in the dispatch.
             tick.sweep = true;
         }
 
-        // `:67776-67818` вЂ” the Terrarian's beam timer. The `ai[0] != 3f` gate
+        // `:68821-68864` вЂ” the Terrarian's beam timer. The `ai[0] != 3f` gate
         // is verbatim from the source (an aim exactly at x = 3 is the only
         // state it excludes вЂ” ANALYSIS).
         if self.kind == TERRARIAN_YOYO && self.ai[0] != 3.0 && local {
             self.local_ai[1] += 1.0;
             if self.local_ai[1] >= 6.0 {
-                // The three rolls (`:67786-67793`): the В±1.0 direction, the
+                // The three rolls (`:68829-68839`): the В±1.0 direction, the
                 // 0.1..4.0 speed (doubled a third of the time).
                 let mut jx = 0.0f32;
                 let mut jy = 0.0f32;
@@ -4562,22 +4562,22 @@ impl Projectile {
                 if rng.next_range(0, 3) == 0 {
                     mag *= 2.0;
                 }
-                // `:67795-67796` вЂ” the quarter of the yoyo's own velocity
+                // `:68840-68841` вЂ” the quarter of the yoyo's own velocity
                 // (`vector *= 0.25f; vector += vector2` вЂ” the normalize
                 // then the magnitude multiply, in the C#'s order).
                 let mut bx = self.vel.x * 0.25;
                 let mut by = self.vel.y * 0.25;
                 bx += jx / jl * mag;
                 by += jy / jl * mag;
-                // `:67797-67813` вЂ” the closest chasable NPC within the 400 px
+                // `:68842-68859` вЂ” the closest chasable NPC within the 400 px
                 // manhattan distance behind the `CanBeChasedBy` + `CanHit`
                 // gates retargets the beam at 8 px/tick straight at it. The
-                // retarget normalizes the EUCLIDEAN offset (`:67809`'s
+                // retarget normalizes the EUCLIDEAN offset (`:68855`'s
                 // `(vector - base.Center).SafeNormalize(Vector2.Zero)` вЂ” the
                 // manhattan value is the scan's gate only, S1-P-i09 fix);
                 // the box `CanHit` rides the shared walk (`can_hit`, the
                 // `Collision.CanHit` port). On a pick `vector` is OVERWRITTEN
-                // to the NPC centre (`:67807-67808`) before the normalize вЂ”
+                // to the NPC centre (`:68852-68853`) before the normalize вЂ”
                 // the closest candidate's offset replaces the jittered one.
                 let mut closest = 400.0f32;
                 for n in npcs.iter() {
@@ -4614,8 +4614,8 @@ impl Projectile {
                         }
                     }
                 }
-                // `:67814` вЂ” the Г—0.8 damp, the spawn at the center minus the
-                // beam velocity (`:67815`).
+                // `:68860` вЂ” the Г—0.8 damp, the spawn at the center minus the
+                // beam velocity (`:68861`).
                 bx *= 0.8;
                 by *= 0.8;
                 tick.beam = Some(YoyoBeamRequest {
@@ -4630,28 +4630,28 @@ impl Projectile {
             }
         }
 
-        // `:67819-67823` вЂ” the counterweight kinds (556-561/1079) flag out
+        // `:68866-68869` вЂ” the counterweight kinds (556-561/1079) flag out
         // of the pose block (they ride `AI_099_1_Counterweights`, the other
         // arm вЂ” unported, no row). The yoyo arm itself never sees them, but
         // the guard is carried verbatim for a future row.
         let flag2 = matches!(self.kind, 556..=561 | 1079);
 
-        // `:67824-67828` вЂ” the owner's death kills the string.
+        // `:68870-68874` вЂ” the owner's death kills the string.
         if inputs.player_dead {
             self.active = false;
             self.time_left = 0;
             return tick;
         }
 
-        // `:67829-67852` вЂ” the pose block: only the LONE flying yoyo takes
-        // it (`!flag2 && !flag && ai[0] != -2f`, `:67829`); the double and
+        // `:68875-68898` вЂ” the pose block: only the LONE flying yoyo takes
+        // it (`!flag2 && !flag && ai[0] != -2f`, `:68875`); the double and
         // the dropped twin take the `drawLayer = 0` else (a draw-layer
         // write the port's counterweight-before-yoyo draw order already
         // encodes вЂ” M4-PROJ-4c). The В±2 px X comparison writes the slot's
         // `direction` AND the player's facing through `ChangeDir`
-        // (`:67840`/`:67845` вЂ” the facing rides the tick out, the flail
+        // (`:68886`/`:68891` вЂ” the facing rides the tick out, the flail
         // precedent; S1-P-i09). The C#'s `itemTime == 1 && num7 > 0`
-        // channel-clear (`:67831-67835`) is dead code (`num7 = 0` seeded,
+        // channel-clear (`:68878-68881`) is dead code (`num7 = 0` seeded,
         // never written). `heldProj` / `SetDummyItemTime(2)` stay stubbed
         // until M3-ITEM-2d's dummy-time gadget.
         if !flag2 && !flag && self.ai[0] != -2.0 {
@@ -4666,17 +4666,17 @@ impl Projectile {
             }
         }
 
-        // `:67853-67856` вЂ” the NaN-velocity kill.
+        // `:68899-68902` вЂ” the NaN-velocity kill.
         if !self.vel.x.is_finite() || !self.vel.y.is_finite() {
             self.active = false;
             self.time_left = 0;
             return tick;
         }
 
-        // `:67857` вЂ” the keep-alive.
+        // `:68903` вЂ” the keep-alive.
         self.time_left = 6;
 
-        // `:67858-67897` вЂ” the parameter block. The C# seeds
+        // `:68904-68944` вЂ” the parameter block. The C# seeds
         // `num8 = 10, num9 = 10, num10 = 3, num11 = 200` before the table
         // reads overwrite `num11`/`num9`; the surviving assignments are the
         // effective ones (the seeds are dead writes in the decompile).
@@ -4684,7 +4684,7 @@ impl Projectile {
         let mut speed = yoyo_top_speed(self.kind);
         let mut arrive = 3.0f32;
         let mut range = yoyo_max_range(self.kind);
-        // `:67864-67867` вЂ” the Kraken's Г—0.75 top speed under the double.
+        // `:68910-68914` вЂ” the Kraken's Г—0.75 top speed under the double.
         if self.kind == KRAKEN_YOYO && flag {
             speed *= 0.75;
         }
@@ -4731,40 +4731,40 @@ impl Projectile {
                 d.scale = 1.6;
             }
         }
-        // The yoyoString range boost (`num11 * 1.25f + 30f`, `:67882-67885`).
+        // The yoyoString range boost (`num11 * 1.25f + 30f`, `:68929-68932`).
         if inputs.yoyo_string {
             range = range * 1.25 + 30.0;
         }
         // The meleeSpeed division
-        // (`(1 + meleeSpeed * 3f) / 4f`, `:67886-67887`) is live (S1-P-i09).
+        // (`(1 + meleeSpeed * 3f) / 4f`, `:68933-68934`) is live (S1-P-i09).
         let melee_div = (1.0 + inputs.melee_speed * 3.0) / 4.0;
         range /= melee_div;
         speed /= melee_div;
         accel = (14.0 - speed / 2.0).max(1.0);
         arrive = 5.0 + speed / 2.0;
-        // `:67894-67897` вЂ” the double yoyo's wider arrive radius.
+        // `:68941-68944` вЂ” the double yoyo's wider arrive radius.
         if flag {
             arrive += 20.0;
         }
 
-        // `:67898-68021` вЂ” the flight state. The orphan guard: without the
+        // `:68945-69068` вЂ” the flight state. The orphan guard: without the
         // player link the slot cannot fly.
         if self.ai[0] >= 0.0 && inputs.aim.is_some() {
             let (ox, oy) = owner.unwrap_or((cx, cy));
-            // The speed damper (`:67899-67903`).
+            // The speed damper (`:68947-68950`).
             if self.vel.length() > speed {
                 self.vel *= 0.98;
             }
-            // The distance flags (`:67904-67917`).
+            // The distance flags (`:68951-68963`).
             let dx = ox - cx;
             let dy = oy - cy;
             let player_dist = (dx * dx + dy * dy).sqrt();
             let flag3 = player_dist > range;
             let flag4 = player_dist > range * 1.3;
-            // The owner-only aim update (`:67918-67956`).
+            // The owner-only aim update (`:68965-69003`).
             if let Some((mut aim_x, mut aim_y)) = inputs.aim {
                 if !inputs.channel || inputs.player_cced {
-                    // The release (`:67920-67925`): `!channel || CCed` drops
+                    // The release (`:68967-68971`): `!channel || CCed` drops
                     // the aim to в€’1 вЂ” the CCed arm is live (S1-P-i09:
                     // `Player.cced()` = frozen / webbed / stoned; `ItemCheck`
                     // itself clears the channel on a CC,
@@ -4772,7 +4772,7 @@ impl Projectile {
                     // latch, so a tracked-shot death drops it mid-hold.
                     self.ai[0] = -1.0;
                     self.ai[1] = 0.0;
-                    self.net_update = true; // `:67924`
+                    self.net_update = true; // `:68971`
                 } else {
                     // The aim clamped to the range (`:68979-68986`), then the
                     // change gate (`:68987`) вЂ” the `range - 1f` re-clamp
@@ -4801,14 +4801,14 @@ impl Projectile {
                     }
                 }
             }
-            // The 1.3Г— forced return (`:67957-67961`).
+            // The 1.3Г— forced return (`:69004-69008`).
             if flag4 && self.ai[0] >= 0.0 {
                 self.ai[0] = -1.0;
-                self.net_update = true; // `:67960`
+                self.net_update = true; // `:69007`
             }
             if self.ai[0] >= 0.0 {
                 if flag3 {
-                    // `:67964-67984` вЂ” the far arms: half the accel, double
+                    // `:69011-69031` вЂ” the far arms: half the accel, double
                     // the top speed, halve the away-axis velocity.
                     accel /= 2.0;
                     speed *= 2.0;
@@ -4824,10 +4824,10 @@ impl Projectile {
                     if cy < oy && self.vel.y < 0.0 {
                         self.vel.y *= 0.5;
                     }
-                    // `:67986-67989` вЂ” the accel override.
+                    // `:69033-69036` вЂ” the accel override.
                     accel = 1.0;
                 }
-                // The seek (`:67985-68021`).
+                // The seek (`:69032-69068`).
                 let mut vx = self.ai[0] - cx;
                 let mut vy = self.ai[1] - cy;
                 let dist = (vx * vx + vy * vy).sqrt();
@@ -4844,7 +4844,7 @@ impl Projectile {
                     self.vel.x = (px * (accel - 1.0) + vx) / accel;
                     self.vel.y = (py * (accel - 1.0) + vy) / accel;
                 } else if flag {
-                    // `:68003-68011` вЂ” the double yoyo's 0.6-speed floor keeps
+                    // `:69050-69059` вЂ” the double yoyo's 0.6-speed floor keeps
                     // the pair moving while it orbits.
                     if self.vel.length() < speed * 0.6 {
                         let l = self.vel.length();
@@ -4858,10 +4858,10 @@ impl Projectile {
                         self.vel.y = (py * (accel - 1.0) + ny) / accel;
                     }
                 } else {
-                    // The hover (`:68012-68015`).
+                    // The hover (`:69060-69063`).
                     self.vel *= 0.8;
                 }
-                // `:68016-68020` вЂ” the floor's second arm, outside the far
+                // `:69064-69068` вЂ” the floor's second arm, outside the far
                 // state.
                 if flag && !flag3 && self.vel.length() < speed * 0.6 {
                     let l = self.vel.length();
@@ -4871,13 +4871,13 @@ impl Projectile {
             }
         }
 
-        // `:68023-68031` — the Magic String's `-1 → -3` transition + the
+        // `:69071-69079` — the Magic String's `-1 → -3` transition + the
         // 0.75-damage dropped twin (the parent's Centre, its velocity,
         // `(int)(damage*0.75)` / `knockBack*0.75`, `ai0 = -2`).
         if self.ai[0] == -1.0 && inputs.magic_string {
             self.ai[0] = -3.0;
             // The dispatch gates the net latch + spawn on the local owner
-            // (`Projectile.cs:68026-68030`), so the request always rides out.
+            // (`Projectile.cs:69074-69078`), so the request always rides out.
             tick.ghost = Some(GhostTwinRequest {
                 kind: self.kind,
                 x: cx,
@@ -4885,20 +4885,20 @@ impl Projectile {
                 vx: self.vel.x,
                 vy: self.vel.y,
                 damage: (self.damage as f64 * 0.75) as i32,
-                // `:68029` — `(int)((double)knockBack * 0.75)` truncates to
+                // `:69077` — `(int)((double)knockBack * 0.75)` truncates to
                 // int BEFORE widening to the float parameter.
                 knock_back: (self.knock_back as f64 * 0.75) as i32 as f32,
             });
         }
-        // `:68032-68036` — the ghost itself: no damage, full alpha.
+        // `:69080-69084` — the ghost itself: no damage, full alpha.
         if self.ai[0] == -3.0 {
             self.damage = 0;
             self.alpha = 255;
         }
 
-        // `:68037-68077` вЂ” the dropped twin; else `:68078-68095` вЂ” the return.
+        // `:69085-69125` вЂ” the dropped twin; else `:69126-69142` вЂ” the return.
         if self.ai[0] == -2.0 {
-            // `:68039-68042` вЂ” the roll only while the penetrate sits below
+            // `:69087-69090` вЂ” the roll only while the penetrate sits below
             // zero (`Main.rand.Next(3, 7)`).
             if self.penetrate < 0 {
                 self.penetrate = rng.next_range(3, 7);
@@ -4948,7 +4948,7 @@ impl Projectile {
             }
         }
 
-        // `:68096-68103` вЂ” the rotation: 0.45 Г— direction for the dropped twin
+        // `:69144-69151` вЂ” the rotation: 0.45 Г— direction for the dropped twin
         // and the Kraken (it always spins), 0.45 for the rest.
         if self.ai[0] == -2.0 || self.kind == KRAKEN_YOYO {
             self.rot += 0.45 * self.direction as f32;
@@ -26956,14 +26956,14 @@ impl Default for ProjectilePool {
 }
 
 /// The player-state snapshot `AI_099_2_Yoyos` reads out of `Main.player[owner]`
-/// (`Projectile.cs:67733+`): the aim world point
+/// (`Projectile.cs:68777+`): the aim world point
 /// (`Main.ReverseGravitySupport(Main.MouseScreen) + Main.screenPosition`,
-/// `:67928`), the held-button channel state (`Player.channel` вЂ” the release
-/// arm `:67920-67925`), the owner's death (`:67824`), `CCed` (the same release
-/// arm) and `meleeSpeed` (the lifetime divisor `:67750` and the range/top-speed
-/// division `:67886-67887` вЂ” S1-P-i09 wires the ported `Player.melee_speed()`).
+/// `:68975`), the held-button channel state (`Player.channel` вЂ” the release
+/// arm `:68967-68971`), the owner's death (`:68870`), `CCed` (the same release
+/// arm) and `meleeSpeed` (the lifetime divisor `:68794-68795` and the range/top-speed
+/// division `:68933-68934` вЂ” S1-P-i09 wires the ported `Player.melee_speed()`).
 /// The accessory flags (yoyoString / magicString) stay with M3-EQUIP-3 вЂ” their
-/// terms (`:67752-67755`, `:67882-67885`, `:68023-68031`) are unported grants.
+/// terms (`:68797-68800`, `:68929-68932`, `:69071-69079`) are unported grants.
 #[derive(Clone, Copy, Debug)]
 pub struct YoyoInputs {
     /// The aim point in world pixels; `None` = no player link вЂ” the orphan
@@ -26972,12 +26972,12 @@ pub struct YoyoInputs {
     pub aim: Option<(f32, f32)>,
     /// `Player.channel` вЂ” the use button held with the channel item.
     pub channel: bool,
-    /// `Main.player[owner].CCed` (`:67920`'s release arm `!channel || CCed`)
+    /// `Main.player[owner].CCed` (`:68967`'s release arm `!channel || CCed`)
     /// вЂ” frozen / webbed / stoned (`Player.cs:3377-3387`).
     pub player_cced: bool,
-    /// `Main.player[owner].dead` (`:67824`).
+    /// `Main.player[owner].dead` (`:68870`).
     pub player_dead: bool,
-    /// `player.meleeSpeed` (`:67750`, `:67886-67887`).
+    /// `player.meleeSpeed` (`:68794-68795`, `:68933-68934`).
     pub melee_speed: f32,
     /// `Main.mouseX - Main.lastMouseX` / Y — the per-tick screen-space mouse
     /// delta (`Projectile.cs:67521`, the counterweight channel push).
@@ -37311,31 +37311,37 @@ fn colliding_special_arm(
                     )
                 };
                 if flag10 {
-                    // `:13812-13815` — the Vampire Knives (304) vampireHeal
+                    // `:13799`/`:13805` — the MoonLeech buff-145 gate
+                    // (`Player.cs:11859-11862`) sits in the PVE CALLER for
+                    // both heals (`ghostHeal`/`vampireHeal` themselves have
+                    // no MoonLeech check; the PVP calls at `:14671-14678`
+                    // do not gate on it either).
+                    let moon_leech = player
+                        .as_deref()
+                        .is_some_and(|p| p.buffs.find_buff_index(145).is_some());
+                    // `:13799-13802` — the Vampire Knives (304) vampireHeal
                     // arm sits OUTSIDE the `canGhostHeal` gate (a ForceBubble
-                    // victim still heals); MoonLeech refuses it.
-                    if self.slots[slot].kind == VAMPIRE_KNIFE {
-                        let moon_leech = player
-                            .as_deref()
-                            .is_some_and(|p| p.buffs.find_buff_index(145).is_some());
+                    // victim still heals); `type == 304 && !moonLeech`.
+                    if self.slots[slot].kind == VAMPIRE_KNIFE && !moon_leech {
+                        self.vampire_heal_on_hit(
+                            slot,
+                            strike_dmg,
+                            Vec2::new(ncx, ncy),
+                            player.as_deref_mut(),
+                        );
+                    }
+                    // `:13803-13821` — the Spectre Mask's heir orb inside the
+                    // `canGhostHeal | flag9` gate (flag9 false here); the
+                    // `:13805` caller gate is `ghostHeal && !moonLeech`.
+                    if can_ghost {
                         if !moon_leech {
-                            self.vampire_heal_on_hit(
+                            self.ghost_heal_on_hit(
                                 slot,
                                 strike_dmg,
                                 Vec2::new(ncx, ncy),
                                 player.as_deref_mut(),
                             );
                         }
-                    }
-                    // `:13816-13821` — the Spectre Mask's heir orb inside the
-                    // `canGhostHeal | flag9` gate (flag9 false here).
-                    if can_ghost {
-                        self.ghost_heal_on_hit(
-                            slot,
-                            strike_dmg,
-                            Vec2::new(ncx, ncy),
-                            player.as_deref_mut(),
-                        );
                         // `:13810-13812` — `if (Main.player[owner].ghostHurt)
                         // ghostHurt(...)` runs right AFTER ghostHeal in the
                         // same gate (F043 c1707: the helper was previously
@@ -38517,9 +38523,14 @@ fn colliding_special_arm(
             if landed {
                 self.queue_npc_strike_hit_sound(&npcs[idx], rng);
             }
-            // `:13585-13588` + `:13816-13821` — the boxed walk's Spectre
-            // healing orb (same gates as the plain PVE pass).
+            // `:13585-13588` + `:13803-13821` — the boxed walk's Spectre
+            // healing orb (same gates as the plain PVE pass, including the
+            // `:13805` caller's `!moonLeech` gate; `ghostHeal` itself has
+            // none).
             if landed && strike_dmg > 0 {
+                let moon_leech = player
+                    .as_deref()
+                    .is_some_and(|pl| pl.buffs.find_buff_index(145).is_some());
                 let (eligible, ncx, ncy) = {
                     let p = &self.slots[slot];
                     let style = proj_data(p.kind).map_or(0, |d| d.ai_style);
@@ -38529,7 +38540,8 @@ fn colliding_special_arm(
                             && npcs[idx].can_ghost_heal
                             && p.friendly
                             && !p.hostile
-                            && style != 59,
+                            && style != 59
+                            && !moon_leech,
                         ncx,
                         ncy,
                     )
@@ -39318,13 +39330,20 @@ fn colliding_special_arm(
         // spike decay, the 435/436/437/682 pen spends and 681's detonation),
         // unconditional after the hit.
         self.evp_pen_tail(slot);
-        // `:14671-14676` — the friendly PvP lane's Spectre healing orb:
-        // `num2 > 0 && Main.player[owner].ghostHeal && friendly && !hostile`.
+        // `:14671-14674` — the friendly PvP lane's Spectre healing orb:
+        // `num2 > 0 && Main.player[owner].ghostHeal && friendly && !hostile`
+        // (NO MoonLeech check in the PVP call; `ghostHeal` itself has none).
         // The hostile EVP lane (this function's normal caller) fails the
         // friendly gate by construction; kept for the C# shape.
+        let c = player.center();
         if landed && dmg > 0 && shot_friendly && !shot_hostile && shot_owner == 0 {
-            let c = player.center();
-            self.ghost_heal_on_hit(slot, dmg, Vec2::new(c.0, c.1), Some(player));
+            self.ghost_heal_on_hit(slot, dmg, Vec2::new(c.0, c.1), Some(&mut *player));
+        }
+        // `:14675-14678` — `if (type == 304 && num2 > 0) vampireHeal(...)`:
+        // the PVP vampire arm has NEITHER the friendly/hostile pair NOR the
+        // PVE caller's MoonLeech gate.
+        if landed && dmg > 0 && self.slots[slot].kind == VAMPIRE_KNIFE {
+            self.vampire_heal_on_hit(slot, dmg, Vec2::new(c.0, c.1), Some(&mut *player));
         }
         // `:14868-14899` + `:15054-15061` — `Damage_EVP` NEVER kills the shot:
         // a hostile bullet lives through the player contact and can hit again
@@ -41717,9 +41736,12 @@ fn colliding_special_arm(
     ) {
         let Some(pl) = player else { return };
         let p = &self.slots[slot];
-        // `:13818` — the owner gate the caller checked `ghostHeal` for;
-        // MoonLeech is the owner's buff-145 flag (`Player.cs:11859-11862`).
-        if p.owner != 0 || !pl.ghost_heal || pl.buffs.find_buff_index(145).is_some() {
+        // The callers' `Main.player[owner].ghostHeal` flag gate
+        // (`:13805` PVE / `:14671` PVP) folded to owner index 0. `ghostHeal`
+        // itself (`:12008-12041`) has NO MoonLeech gate: the refusal lives
+        // in the PVE caller (`:13805`, `!moonLeech`); the PVP call
+        // (`:14671-14674`) invokes it without one.
+        if p.owner != 0 || !pl.ghost_heal {
             return;
         }
         // `:12066-12070` — the decaying share.
@@ -48356,7 +48378,7 @@ fn colliding_special_arm(
                                     owner,
                                 );
                             } else {
-                            // `AI_099_2_Yoyos`'s `flag` (`:67736-67742`): an
+                            // `AI_099_2_Yoyos`'s `flag` (`:68780-68786`): an
                             // active slot below this index, same owner and
                             // kind, `ai[0] >= -1f` — the double yoyo (the Yoyo
                             // Glove's second copy).
@@ -48381,7 +48403,7 @@ fn colliding_special_arm(
                                 dust,
                                 dust_ctx,
                             );
-                            // `:67764-67771` — the sweep flips the whole
+                            // `:68807-68818` — the sweep flips the whole
                             // owner's aiStyle-99 set with `ai[0] >= 0f` to the
                             // return state (the C# gates on `aiStyle ==
                             // this.aiStyle`, not a kind list — S1-P-i09).
@@ -48393,13 +48415,13 @@ fn colliding_special_arm(
                                         && p.ai[0] >= 0.0
                                     {
                                         p.ai[0] = -1.0;
-                                        p.net_update = true; // `:67769`
+                                        p.net_update = true; // `:68814`
                                     }
                                 }
                             }
-                            // `:67815` — the Terrarian's beam spawn.
+                            // `:68861` — the Terrarian's beam spawn.
                             if let Some(b) = tick.beam {
-                                // `:67815` + `:10943-10944` — the request keeps
+                                // `:68861` + `:10943-10944` — the request keeps
                                 // the C# centre (`Center - vector`); the spawn
                                 // seam takes the top-left, so subtract the
                                 // child's half extents (7,7 for the 14x14 beam).
@@ -48415,14 +48437,14 @@ fn colliding_special_arm(
                                     b.knock_back,
                                 );
                             }
-                            // `:68026-68030` — the Magic String's dropped
+                            // `:69074-69078` — the Magic String's dropped
                             // twin (W4-d10): local-owner only, the parent's
                             // Centre anchor (`NewProjectile` re-centres the
                             // child's box, `:10943-10944` — the beenade
                             // precedent), ai0 = −2, the parent's owner.
                             if let Some(g) = tick.ghost {
                                 if slot_owner == local_owner {
-                                    self.slots[i].net_update = true; // `:68028`
+                                    self.slots[i].net_update = true; // `:69076`
                                     let (hw, hh) = proj_data(g.kind)
                                         .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
                                     self.spawn_with_data_ai_owned(
@@ -48439,7 +48461,7 @@ fn colliding_special_arm(
                                     );
                                 }
                             }
-                            // `:67840`/`:67845` — the pose block's
+                            // `:68886`/`:68891` — the pose block's
                             // `player.ChangeDir` facing (the flail precedent).
                             if let Some(dir) = tick.facing {
                                 if let Some(p) = player.as_deref_mut() {
@@ -60457,16 +60479,17 @@ mod tests {
         crate::special_arrows::status_npc(262, &mut npc, &mut rng);
         assert_eq!(rng.draws, vec![(0, 3)], "the duration roll rides the gate");
         assert!(!npc.buffs.has_buff(31), "a 2/3 miss applies nothing");
-        // 23: the unconditional Next(8,13) -> Poisoned for 60 * 8 = 480.
+        // 23: the unconditional Next(8,13) -> Bleeding (buff 30,
+        // `BuffID.cs:213`) for 60 * 8 = 480 (`Projectile.cs:11222-11225`).
         // The slime victim is `SpecificallyImmuneTo = [20]` (`NPC.cs:17873-
         // 17877` derives 30 from 20), and `NPC.AddBuff`'s immune guard
         // (`NPC.cs:91192-91195`) would swallow the debuff; a Zombie carries no
         // such row, so it is the susceptible witness for the arm's arithmetic.
-        let mut poisoned = Npc::new(NpcKind::Zombie, npc.x, npc.y, 1, 0.0);
+        let mut bleeding = Npc::new(NpcKind::Zombie, npc.x, npc.y, 1, 0.0);
         let mut rng = GateRng { draws: Vec::new(), returns: vec![8] };
-        crate::special_arrows::status_npc(23, &mut poisoned, &mut rng);
+        crate::special_arrows::status_npc(23, &mut bleeding, &mut rng);
         assert_eq!(rng.draws, vec![(8, 13)], "one draw per hit");
-        assert_eq!(poisoned.buffs.buff_time_of(30), 480, "60 * 8");
+        assert_eq!(bleeding.buffs.buff_time_of(30), 480, "60 * 8");
     }
 
     /// W4-d2 — `Damage_PVE_Inner`'s chain-weapon return arms
@@ -60534,11 +60557,13 @@ mod tests {
         }
     }
 
-    /// W4-d6 residual — the ghostHeal gates: no flag → nothing; MoonLeech
-    /// (buff 145) refuses; a zero budget refuses; a NON-magic shot still
-    /// drains the budget but spawns nothing (`:12076` before `:12077`);
-    /// the martian trio's `canGhostHeal = false` blocks the walk's arm
-    /// (`:13816`); the full-health scan keeps the owner as target.
+    /// W4-d6 residual — the ghostHeal gates: no flag → nothing; the PVE
+    /// caller's MoonLeech (buff 145) refuses (`:13805`; `ghostHeal` itself
+    /// has no MoonLeech gate — the PVP call `:14671-14674` invokes it
+    /// regardless); a zero budget refuses; a NON-magic shot still drains the
+    /// budget but spawns nothing (`:12076` before `:12077`); the martian
+    /// trio's `canGhostHeal = false` blocks the walk's arm (`:13816`); the
+    /// full-health scan keeps the owner as target.
     /// WRITTEN NOT RUN (code-only).
     #[test]
     fn w4_d6_the_ghost_heal_gates_flag_leech_budget_magic_and_the_npc_flag() {
@@ -60556,11 +60581,34 @@ mod tests {
         pool.ghost_heal_on_hit(slot, 100, at, Some(&mut player));
         assert!(pool.drain_heal_orbs().is_empty());
         assert_eq!(player.life_steal, 80.0, "no drain without the flag");
-        // MoonLeech refuses.
+        // MoonLeech has NO gate inside `ghostHeal` (`Projectile.cs:12008-
+        // 12041`): the PVP call (`:14671-14674`) invokes it without one.
         player.ghost_heal = true;
         player.buffs.add_buff(145, 840);
         pool.ghost_heal_on_hit(slot, 100, at, Some(&mut player));
-        assert!(pool.drain_heal_orbs().is_empty());
+        assert_eq!(pool.drain_heal_orbs().len(), 1, "ghostHeal itself has no moonLeech gate");
+        assert!((player.life_steal - 60.0).abs() < 1e-3, "the 0.2 share drains the budget");
+        // The PVE caller gates BOTH heals on `!moonLeech` (`:13799`/`:13805`):
+        // the walk refuses before ghostHeal — no orb and no drain.
+        player.life_steal = 80.0;
+        let mut moon_npc = one_npc(&w);
+        moon_npc.x = 20.0 * TILE_PX;
+        moon_npc.y = 24.0 * TILE_PX;
+        moon_npc.hp = 10_000;
+        moon_npc.max_hp = 10_000;
+        moon_npc.defense_override = Some(0);
+        let mut moon_pool = ProjectilePool::new();
+        let moon_slot = moon_pool
+            .spawn_with_data_ai(LOST_SOUL, moon_npc.x, moon_npc.y, 0.0, 0.0, 100, 0.0, 0.0, 0.0)
+            .unwrap();
+        let mut moon_rng = tr_core::tile_light::FastRandom::new(7);
+        moon_pool.damage_pve(
+            &w, moon_slot, std::slice::from_mut(&mut moon_npc), None, None,
+            Some(&mut player), &mut moon_rng,
+        );
+        assert!(moon_npc.hp < 10_000, "the moonLeech hit lands");
+        assert!(moon_pool.drain_heal_orbs().is_empty(), "the PVE caller :13805 refuses under MoonLeech");
+        assert_eq!(player.life_steal, 80.0, "no drain when the caller skips ghostHeal");
         player.buffs.clear_buff(145);
         // A zero budget refuses (no drain either).
         player.life_steal = 0.0;
@@ -61017,6 +61065,40 @@ mod tests {
         assert!(pool.drain_vampire_orbs().is_empty());
     }
 
+    /// c1773 — the PVP `type == 304` vampireHeal arm (`Projectile.cs:14675-
+    /// 14678`): `if (type == 304 && num2 > 0) vampireHeal(num2, ...)` has NO
+    /// friendly/hostile pair and NO MoonLeech gate (unlike the PVE caller's
+    /// `:13799` `type == 304 && !moonLeech`).
+    #[test]
+    fn w4_d6_the_pvp_vampire_arm_spawns_through_moon_leech() {
+        let w = ground();
+        let mut player = crate::player::Player::spawn(&w);
+        player.immune = false;
+        player.immune_time = 0;
+        player.hurt_cd = 0.0;
+        player.life_steal = 80.0;
+        player.buffs.add_buff(145, 840);
+        let (pcx, pcy) = player.center();
+        let hp0 = player.hp;
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_hostile(
+                VAMPIRE_KNIFE,
+                Vec2::new(pcx - 15.0, pcy - 15.0),
+                Vec2::ZERO,
+                100,
+                0.0,
+            )
+            .expect("the hostile knife spawns");
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        pool.damage_player(slot, Some(&mut player), &mut rng, 0);
+        assert!(player.hp < hp0, "the knife hurt the player");
+        let orbs = pool.drain_vampire_orbs();
+        assert_eq!(orbs.len(), 1, "the :14675 arm fires with no MoonLeech gate");
+        assert!(orbs[0].4 > 0.0, "the 7.5% share");
+        assert!(player.life_steal < 80.0, "the float share drained the budget");
+    }
+
     /// W4-d6 residual 5 — the 304 SetDefaults row (`Projectile.cs:3952-3964`)
     /// + the aiStyle-2 knife machine's spawn latch/decay (`:23240-23244` /
     /// `:23632-23649`, already ported kind-gated — the row arms them) + the
@@ -61108,9 +61190,11 @@ mod tests {
             "the ×5 boost: boosted {boosted} vs plain {plain}"
         );
         assert!(boosted > plain * 4, "the boost is real, not the variance");
-        // The DontApplyParryDamageBuff set keeps the flag (the bee 181 is
-        // melee-flagged in the C# `Damage_PVE_Inner` census — the port's
-        // slot carries the flag the test pins directly).
+        // The DontApplyParryDamageBuff set (`ProjectileID.cs:23`:
+        // 524/321/181/566) keeps the flag. The bee 181 is NOT melee in C#
+        // (`SetDefaults` `Projectile.cs:2707-2719` has no `melee = true`), so
+        // the witness uses the Flaming Jack 321 — a genuine `melee = true`
+        // row (`:4173-4182`) that is still in the excluded set.
         let mut npc3 = one_npc(&w);
         npc3.x = 20.0 * TILE_PX;
         npc3.y = 24.0 * TILE_PX;
@@ -61120,10 +61204,9 @@ mod tests {
         player3.parry_damage_buff = true;
         let mut pool3 = ProjectilePool::new();
         let s3 = pool3
-            .spawn_with_data_ai(WOODEN_BOOMERANG, npc3.x, npc3.y, 0.0, 0.0, 1000, 0.0, 0.0, 0.0)
+            .spawn_with_data_ai(FLAMING_JACK, npc3.x, npc3.y, 0.0, 0.0, 1000, 0.0, 0.0, 0.0)
             .unwrap();
-        pool3.slots_mut()[s3].kind = BEE; // 181, the excluded set
-        pool3.slots_mut()[s3].melee = true;
+        assert!(pool3.slots()[s3].melee, "the real SetDefaults melee flag");
         let mut rng3 = tr_core::tile_light::FastRandom::new(7);
         pool3.damage_pve(
             &w, s3, std::slice::from_mut(&mut npc3), None, None, Some(&mut player3), &mut rng3,
@@ -64186,16 +64269,21 @@ mod flail_tests {
         // mounted)` back-vector, `Utils.cs:1960-1963`). The old fixtures
         // pinned the pre-i07 forward-vector bug's geometry.
         let mut w = world();
-        // Catch: top-left (495,495) в†’ centre (506,506), dist 8.49 в‰¤ 15.
+        // Ball O' Hurt is the 19x19 post-scale box (`data.rs`; C#
+        // `SetDefaults` `(int)(22 * 0.9) = 19`), so the head centre is
+        // pos + (9.5, 9.5).
+        // Catch: top-left (495,495) -> centre (504.5,504.5), dist 6.36 <= 15.
         let (mut pool, slot) = spawn(BALL_O_HURT, 495.0, 495.0);
         pool.slots[slot].ai[0] = 4.0;
         let ins = inputs(None, false, (500.0, 500.0), (500.0, 500.0));
         tick(&mut w, &mut pool, ins);
         assert!(!pool.slots[slot].active, "the reel-in catch kills");
-        // Overshoot: centre (516,500) (dist 16 > 15), velocity в€’30 toward the
-        // mount carries the ahead point to 492.6 вЂ” PAST the mount (500). The
-        // back-vector opposes `to_player` в†’ Dot < 0 в†’ Kill.
-        let (mut pool, slot) = spawn(BALL_O_HURT, 505.0, 489.0);
+        // Overshoot: top-left (506.5,490.5) -> centre (516,500) (dist 16 > 15,
+        // so the `Distance(mountedCenter) <= num7` gate does NOT fire),
+        // velocity -30 toward the mount carries the ahead point to 492.6 -
+        // PAST the mount (500). The back-vector opposes `to_player` -> Dot < 0
+        // -> Kill (`Projectile.cs:44783-44796`).
+        let (mut pool, slot) = spawn(BALL_O_HURT, 506.5, 490.5);
         pool.slots[slot].ai[0] = 4.0;
         pool.slots[slot].vel = Vec2::new(-30.0, 0.0);
         let ins = inputs(None, false, (500.0, 500.0), (500.0, 500.0));
@@ -64548,22 +64636,25 @@ mod flail_tests {
         // (the forward vector), which flipped the test: it killed flails
         // still approaching and spared ones that had overshot.
         let mut w = world();
-        // Case A - overshoot: centre (516,500) (dist 16 > num7 = 15), velocity
-        // в€’30 toward the mount carries the ahead point to 492.6, PAST the
-        // mount (500). The back-vector opposes `to_player` в†’ C# kills.
+        // Case A - overshoot: Ball O' Hurt is the 19x19 post-scale box, so
+        // top-left (506.5,490.5) gives centre (516,500) - dist 16 > num7 = 15,
+        // so the `Distance(mountedCenter) <= num7` gate does NOT fire; velocity
+        // -30 toward the mount carries the ahead point to 492.6, PAST the
+        // mount (500). The back-vector opposes `to_player` -> the C# Dot test
+        // kills (`Projectile.cs:44783-44796`).
         // (Gate fix: the old fixture moved the head AWAY from the mount, which
         // the C# back-vector test does NOT kill вЂ” the ahead point never
         // crosses the mount.)
-        let (mut pool, slot) = spawn(BALL_O_HURT, 505.0, 489.0);
+        let (mut pool, slot) = spawn(BALL_O_HURT, 506.5, 490.5);
         pool.slots[slot].ai[0] = 4.0;
         pool.slots[slot].vel = Vec2::new(-30.0, 0.0);
         let ins = inputs(None, false, (500.0, 500.0), (500.0, 500.0));
         tick(&mut w, &mut pool, ins);
         assert!(!pool.slots[slot].active, "the overshot ahead point kills");
-        // Case B вЂ” approaching: head 60 px right (outside num7 = 15),
+        // Case B: head centre (560,500) (60 px right, outside num7 = 15),
         // velocity -8 moves toward the player; the ahead point (+52) has NOT
         // passed the mount. C# survives; the old port killed it.
-        let (mut pool, slot) = spawn(BALL_O_HURT, 560.0 - 11.0, 500.0 - 11.0);
+        let (mut pool, slot) = spawn(BALL_O_HURT, 560.0 - 9.5, 500.0 - 9.5);
         pool.slots[slot].ai[0] = 4.0;
         pool.slots[slot].vel = Vec2::new(-8.0, 0.0);
         let ins = inputs(None, false, (500.0, 500.0), (500.0, 500.0));
@@ -64982,11 +65073,18 @@ mod bomb_tests {
 
     #[test]
     fn the_blast_guards_protect_the_chests_and_traps() {
-        // `CanExplodeTile` (`:78640-78700`): the chests 21 survive via the
-        // PreventsActuationUnder-style guard set (the 470/475 are in it;
-        // the plain chest 21 dies in the C# вЂ” the port's tile 21 is the
-        // chest, no guard) вЂ” the guarded ones are the sensors/dolls; the
-        // trap 137 variants 1-4 survive pre-Golem, the dart variant 0 dies.
+        // `CanExplodeTile` (`Projectile.cs:80391-80460` in 1.4.6.2): the
+        // dungeon tiles (41/43/44/677-679, `Main.tileDungeon`) and
+        // `TileID.Sets.BasicChest` = {21, 467} (`TileID.cs:315`) refuse
+        // unconditionally at `:80393-80396`; the port mirrors that in
+        // `can_explode_tile`'s `41 | 43 | 44 | 677 | 678 | 679 | 21 | 467`
+        // arm (witnesses: `b3_4_bomb_does_not_destroy_a_stocked_chest` and
+        // `c1516_can_explode_tile_world_state_gates`). The explicit switch
+        // list (`:80403-80420`) adds the sensors/dolls (470/475 included);
+        // the trap 137 variants 1-4 survive pre-Golem (`:80448-80457`), the
+        // superdart variant guarded, the dart variant 0 dies.
+        assert!(!can_explode_tile(21, 0, 0, false, 0, 0, false), "BasicChest 21");
+        assert!(!can_explode_tile(467, 0, 0, false, 0, 0, false), "BasicChest 467");
         let mut pool = ProjectilePool::new();
         pool.spawn_with_data(BOMB, 20.0 * 16.0, 20.0 * 16.0, 0.0, 0.0, 0, 0.0);
         let mut w = world();
@@ -66279,7 +66377,7 @@ mod yoyo_tests {
 
     #[test]
     fn the_flight_orbits_the_clamped_aim_point() {
-        // `:67932-67950` (the clamp) + `:67985-68015` (the seek + hover). The
+        // `:68975-68997` (the clamp) + `:69032-69063` (the seek + hover). The
         // Wood Yoyo: range 130, top speed 9, arrive radius 5 + 9/2 = 9.5.
         let mut pool = ProjectilePool::new();
         pool.spawn_with_data(WOOD_YOYO, 312.0, 312.0, 0.0, 0.0, 9, 2.5)
@@ -66320,7 +66418,7 @@ mod yoyo_tests {
 
     #[test]
     fn the_aim_clamps_to_the_range() {
-        // `:67932-67939`: the aim 300 px out clamps to the range 130.
+        // `:68979-68986`: the aim 300 px out clamps to the range 130.
         let mut pool = ProjectilePool::new();
         pool.spawn_with_data(WOOD_YOYO, 312.0, 312.0, 0.0, 0.0, 9, 2.5)
             .expect("the yoyo data row exists");
@@ -66346,7 +66444,7 @@ mod yoyo_tests {
 
     #[test]
     fn the_lifetime_returns_the_yoyo_at_tick_181() {
-        // `:67745-67774`: `localAI[0]++` precedes the check, so the 3 s Wood
+        // `:68789-68818`: `localAI[0]++` precedes the check, so the 3 s Wood
         // Yoyo is still out at tick 180 (3.0 > 3.0 is false) and returns at
         // 181 (3.0166 > 3.0).
         let mut pool = ProjectilePool::new();
@@ -66387,7 +66485,7 @@ mod yoyo_tests {
 
     #[test]
     fn the_release_returns_the_yoyo() {
-        // `:67920-67925`: the channel release sets `ai[0] = -1, ai[1] = 0`.
+        // `:68967-68971`: the channel release sets `ai[0] = -1, ai[1] = 0`.
         let mut pool = ProjectilePool::new();
         pool.spawn_with_data(WOOD_YOYO, 312.0, 312.0, 0.0, 0.0, 9, 2.5)
             .expect("the yoyo data row exists");
@@ -66426,7 +66524,7 @@ mod yoyo_tests {
 
     #[test]
     fn the_forced_return_fires_past_1_3x_the_range() {
-        // `:67904-67917` + `:67957-67961`: the owner moving away past
+        // `:68951-68963` + `:69004-69008`: the owner moving away past
         // `range * 1.3` returns the yoyo even with the button held.
         let mut pool = ProjectilePool::new();
         pool.spawn_with_data(WOOD_YOYO, 312.0, 312.0, 0.0, 0.0, 9, 2.5)
@@ -66466,7 +66564,7 @@ mod yoyo_tests {
 
     #[test]
     fn the_return_catches_the_owner_and_dies() {
-        // `:68084-68087`: the catch at `dist < seek_speed + 10f` вЂ” the Wood
+        // `:69133-69136`: the catch at `dist < seek_speed + 10f` вЂ” the Wood
         // Yoyo's return speed is 9 * 1.5 = 13.5, the catch radius 23.5.
         let mut pool = ProjectilePool::new();
         // The yoyo 15 px from the owner, released on the first tick.
@@ -66493,7 +66591,7 @@ mod yoyo_tests {
 
     #[test]
     fn the_return_dies_past_2000_px() {
-        // `:68085`: the 2000 px cut-off kills the stray.
+        // `:69133`: the 2000 px cut-off kills the stray.
         let mut pool = ProjectilePool::new();
         let slot = pool
             .spawn_with_data(WOOD_YOYO, 2500.0, 312.0, 0.0, 0.0, 9, 2.5)
@@ -66516,7 +66614,7 @@ mod yoyo_tests {
 
     #[test]
     fn s1_p_i23_the_cced_owner_releases_the_yoyo_aim() {
-        // `:67920-67925` вЂ” `!channel || CCed` drops the aim to в€’1 even
+        // `:68967-68971` вЂ” `!channel || CCed` drops the aim to в€’1 even
         // while the channel latch is open: the CCed arm rides the new
         // `player_cced` snapshot (S1-P-i23; the pre-i23 port stubbed it
         // false). The yoyo parks at the aim first, then the CC lands.
@@ -66560,7 +66658,7 @@ mod yoyo_tests {
 
     #[test]
     fn the_owner_death_and_keepalive() {
-        // `:67824-67828`; the keep-alive re-pins `timeLeft = 6` (`:67857`) вЂ”
+        // `:68870-68874`; the keep-alive re-pins `timeLeft = 6` (`:68903`) вЂ”
         // the slot reads 5 after the update's decrement.
         let mut pool = ProjectilePool::new();
         pool.spawn_with_data(WOOD_YOYO, 312.0, 312.0, 0.0, 0.0, 9, 2.5)
@@ -66666,7 +66764,7 @@ mod yoyo_tests {
 
     #[test]
     fn the_dropped_twin_lands_on_the_platform() {
-        // `:68037-68077` (the gravity) + `:17566` (`flag6 = false` for
+        // `:69085-69125` (the gravity) + `:17566` (`flag6 = false` for
         // `aiStyle == 99 && ai[0] == -2f`): flag6 is the `fallThrough`
         // argument of `Collision.TileCollision`, so the platform is SOLID
         // for the dropped twin and it LANDS (`Collision.cs:2391`). The
@@ -66712,7 +66810,7 @@ mod yoyo_tests {
 
     #[test]
     fn the_rotation_follows_the_state() {
-        // `:68096-68103`: 0.45 per tick flying, 0.45 Г— direction for the
+        // `:69144-69151`: 0.45 per tick flying, 0.45 Г— direction for the
         // dropped twin.
         let mut pool = ProjectilePool::new();
         pool.spawn_with_data(WOOD_YOYO, 312.0, 312.0, 0.0, 0.0, 9, 2.5)
@@ -66738,7 +66836,7 @@ mod yoyo_tests {
             pool.slots[0].rot
         );
         // The dropped twin left of the owner вЂ” its nudge sets direction -1
-        // (`:68057-68066`), so the rotation goes the other way.
+        // (`:69103-69114`), so the rotation goes the other way.
         let slot = pool
             .spawn_with_data_ai(WOOD_YOYO, 200.0, 320.0, 0.0, 0.0, 9, 2.5, -2.0, 0.0)
             .unwrap();
@@ -66766,7 +66864,7 @@ mod yoyo_tests {
 
     #[test]
     fn the_lifetime_sweep_returns_the_pair_together() {
-        // `:67764-67771`: the double yoyo's jitter (`:67746-67749`) ages its
+        // `:68807-68818`: the double yoyo's jitter (`:68790-68793`) ages its
         // clock faster; when IT expires the sweep flips the whole owner's
         // aiStyle-99 set with `ai[0] >= 0f` вЂ” including the un-aged first
         // yoyo, whose own clock never reaches its lifetime.
@@ -66816,8 +66914,8 @@ mod yoyo_tests {
 
     #[test]
     fn the_kraken_halves_its_speed_under_the_double_and_spins_by_direction() {
-        // `:67864-67867` вЂ” the Kraken's `num9 *= 0.75f` under the flag; and
-        // `:68096-68098` вЂ” the Kraken's rotation is 0.45 Г— direction in every
+        // `:68910-68914` вЂ” the Kraken's `num9 *= 0.75f` under the flag; and
+        // `:69144-69146` вЂ” the Kraken's rotation is 0.45 Г— direction in every
         // state (flying left the pose block sets direction = -1).
         let mut pool = ProjectilePool::new();
         let first = pool
@@ -66827,7 +66925,7 @@ mod yoyo_tests {
             .spawn_with_data(KRAKEN_YOYO, 316.0, 316.0, 0.0, 0.0, 120, 4.3)
             .unwrap();
         let mut w = world();
-        // The aim inside the range so the far arms (`:67964`'s speed Г—2)
+        // The aim inside the range so the far arms (`:69014`'s speed Г—2)
         // never engage вЂ” the caps under test are the Kraken's 22 and the
         // double's 16.5.
         let aim = inputs(Some((420.0, 312.0)), true);
@@ -66890,7 +66988,7 @@ mod yoyo_tests {
 
     #[test]
     fn the_terrarian_fires_beams_on_its_timer() {
-        // `:67776-67818` вЂ” the 6-tick timer spawns 604 retargeted at the
+        // `:68821-68864` вЂ” the 6-tick timer spawns 604 retargeted at the
         // nearest chasable NPC behind the `CanHit` gate; `:34414-34437` вЂ” the
         // beam damps 0.985 a tick and fades out at 30.
         let mut pool = ProjectilePool::new();
@@ -66965,7 +67063,7 @@ mod yoyo_tests {
 
     #[test]
     fn the_dropped_twins_penetrate_roll_is_seeded() {
-        // `:68039-68042` вЂ” the roll is drawn from the seeded stream; two
+        // `:69087-69090` вЂ” the roll is drawn from the seeded stream; two
         // identical runs land the same value (3..7 exclusive).
         let roll_once = || {
             let mut pool = ProjectilePool::new();
@@ -67042,7 +67140,7 @@ mod s1_p_i09_yoyo_tests {
     }
 
     /// A recording stream вЂ” the beam-roll ORDER witness reads the exact
-    /// `(min, max)` sequence the arm draws (`Projectile.cs:67786-67793`).
+    /// `(min, max)` sequence the arm draws (`Projectile.cs:68829-68839`).
     struct RecordRng {
         inner: tr_core::tile_light::FastRandom,
         ranges: Vec<(i32, i32)>,
@@ -67068,7 +67166,7 @@ mod s1_p_i09_yoyo_tests {
         }
     }
 
-    /// `:67750` вЂ” the lifetime seconds divide by `((1 + meleeSpeed) / 2f)`.
+    /// `:68794-68795` вЂ” the lifetime seconds divide by `((1 + meleeSpeed) / 2f)`.
     /// At meleeSpeed 3 the divisor is 2, so the Wood Yoyo's 3 s budget is
     /// 360 ticks: tick 360 reads exactly 3.0 (not `> 3.0`, still out) and
     /// tick 361 returns. The old port divided by 60 only and returned at
@@ -67092,15 +67190,15 @@ mod s1_p_i09_yoyo_tests {
         assert_eq!(pool.slots[slot].ai[0], -1.0, "tick 361 expires at meleeSpeed 3");
     }
 
-    /// `:67756-67759` вЂ” `ai[0] <= -2f` forces the -1 no-timeout: the dropped
+    /// `:68801-68804` вЂ” `ai[0] <= -2f` forces the -1 no-timeout: the dropped
     /// twin and the Magic String ghost never expire by age, however old
     /// their clock. The old port aged them out like a flying yoyo.
     #[test]
     fn s1_p_i09_the_dropped_twin_and_ghost_never_expire() {
         for state in [-2.0f32, -3.0] {
             let mut pool = ProjectilePool::new();
-            // Away from the owner вЂ” the ghost's return seek (`:68078-
-            // 68095`) would catch it at the centre, exactly like the C#.
+            // Away from the owner вЂ” the ghost's return seek (`:69126-
+            // 69142`) would catch it at the centre, exactly like the C#.
             let slot = pool
                 .spawn_with_data_ai(WOOD_YOYO, 100.0, 100.0, 0.0, 0.0, 9, 2.5, state, 0.0)
                 .unwrap();
@@ -67118,10 +67216,10 @@ mod s1_p_i09_yoyo_tests {
         }
     }
 
-    /// `:67886-67887` вЂ” the range AND top speed divide by
+    /// `:68933-68934` вЂ” the range AND top speed divide by
     /// `(1 + meleeSpeed * 3f) / 4f`. At meleeSpeed 3 the Wood Yoyo's 130 px
     /// range becomes 52: the aim 300 px out clamps to 52 then re-clamps to
-    /// 51 (`:67932-67950`), landing at owner + 51 (the base-speed pin is
+    /// 51 (`:68975-68997`), landing at owner + 51 (the base-speed pin is
     /// `the_aim_clamps_to_the_range`'s 449 = 320 + 129).
     #[test]
     fn s1_p_i09_the_melee_speed_divides_the_range() {
@@ -67141,7 +67239,7 @@ mod s1_p_i09_yoyo_tests {
         );
     }
 
-    /// `:67920` вЂ” the release arm fires on `!channel || CCed`: a frozen
+    /// `:68967` вЂ” the release arm fires on `!channel || CCed`: a frozen
     /// owner returns the yoyo even while the button is held (the C#
     /// `ItemCheck` clears the channel on a CC too, `Player.cs:42598-42602`).
     #[test]
@@ -67159,10 +67257,10 @@ mod s1_p_i09_yoyo_tests {
         assert_eq!(pool.slots[0].ai[1], 0.0, "the aim zeroes with the release");
     }
 
-    /// `:67829` вЂ” the pose block runs only for the LONE flying yoyo
+    /// `:68875` вЂ” the pose block runs only for the LONE flying yoyo
     /// (`!flag2 && !flag && ai[0] != -2f`): the double's slot keeps its
     /// stock direction while the first faces the string, and the facing
-    /// rides the owner's `ChangeDir` (`:67840`/`:67845`). The dropped twin
+    /// rides the owner's `ChangeDir` (`:68886`/`:68891`). The dropped twin
     /// skips the pose too (its nudge is the only direction writer). The
     /// final `direction` is then rewritten from the post-move velocity by
     /// `AutomaticallyChangesDirection` (`:17016-17026`), so the arm's facing
@@ -67198,7 +67296,7 @@ mod s1_p_i09_yoyo_tests {
         );
         assert_eq!(pool.slots[second].direction, 1, "the double keeps the stock direction");
         assert_eq!(player.facing, -1, "the ChangeDir facing rides the tick out");
-        // The dropped twin: no pose write, and the nudge (`:68068-68071`,
+        // The dropped twin: no pose write, and the nudge (`:69122-69123`,
         // vx 5 inside the 9 cap) does not touch the direction either.
         let mut pool = ProjectilePool::new();
         let twin = pool
@@ -67214,9 +67312,9 @@ mod s1_p_i09_yoyo_tests {
         assert_eq!(pool.slots[twin].direction, 1, "the twin skips the pose block");
     }
 
-    /// `:67809` вЂ” the beam retarget normalizes the EUCLIDEAN offset (the
-    /// manhattan value is the scan's gate only, `:67803-67804`), and the
-    /// `CanBeChasedBy` gate (`:67799`) refuses a `dontTakeDamage` NPC: the
+    /// `:68855` вЂ” the beam retarget normalizes the EUCLIDEAN offset (the
+    /// manhattan value is the scan's gate only, `:68848-68849`), and the
+    /// `CanBeChasedBy` gate (`:68844`) refuses a `dontTakeDamage` NPC: the
     /// shielded near slime is skipped for the chaseable far one straight
     /// above, so the beam flies at (0, 8 Г— 0.8) вЂ” the old port divided by
     /// the manhattan sum and took the shielded target.
@@ -67258,7 +67356,7 @@ mod s1_p_i09_yoyo_tests {
         assert!(v.y > 6.0, "the euclidean 8 px/tick aim after the damp: {v:?}");
     }
 
-    /// `:67786-67793` вЂ” the beam's roll ORDER on the pass's stream: the
+    /// `:68829-68839` вЂ” the beam's roll ORDER on the pass's stream: the
     /// В±100 direction pair (the do/while redraws only on the zero vector),
     /// then the `Next(10, 41)` magnitude, then the `Next(3)` doubling gate.
     /// No floats. The mirror clone proves the seed's first pair is non-zero
@@ -67608,7 +67706,7 @@ mod s1_p_i09_yoyo_tests {
         assert!((cw.vel - want).length() < 1e-3);
     }
 
-    /// W4-d10 — the magicString ghost split (`:68023-68031`): the −1
+    /// W4-d10 — the magicString ghost split (`:69071-69079`): the −1
     /// return flips to −3 (alpha 255, damage 0) and the 0.75-damage
     /// dropped twin spawns at the parent's Centre with ai0 = −2, the
     /// parent's velocity, `(int)(damage*0.75)` / `(knockBack*0.75)`. The
@@ -67628,26 +67726,26 @@ mod s1_p_i09_yoyo_tests {
         assert_eq!(pool.slots[slot].ai[0], -3.0, "the ghost transition");
         assert_eq!(pool.slots[slot].alpha, 255);
         assert_eq!(pool.slots[slot].damage, 0);
-        assert!(pool.slots[slot].net_update, "`:68028`");
+        assert!(pool.slots[slot].net_update, "`:69076`");
         let twin = (0..MAX_PROJECTILES)
             .find(|&i| i != slot && pool.slots[i].active && pool.slots[i].kind == WOOD_YOYO)
             .expect("the dropped twin spawned");
         assert_eq!(pool.slots[twin].ai[0], -2.0, "the twin seeds the dropped state");
         assert_eq!(pool.slots[twin].damage, 15, "(int)(20*0.75)");
-        // `:68029` — the C# casts BOTH products to int:
+        // `:69077` — the C# casts BOTH products to int:
         // `(int)(knockBack * 0.75)` on 6.0 is `(int)4.5` == 4, not 4.5.
         assert_eq!(pool.slots[twin].knock_back, 4.0, "(int)(6*0.75)");
         // The Centre anchor: the parent's centre (108, 108) minus the
         // yoyo's half-box (the 16x16 row → 8) = (100, 100); the twin's own
-        // −2 fall adds the 0.3 gravity then the 0.1 X drift
-        // (`:67685-67688`, |vx| = 4 > 0 && < 16) and integrates
+        // −2 fall adds the 0.3 gravity (`:69091`) then the 0.1 X drift
+        // (`:69116-69119`, |vx| = 4 > 0 && < 16) and integrates
         // (4.1, −1.7) the same pass.
         assert_eq!(pool.slots[twin].pos, Vec2::new(104.1, 98.3), "the anchor + the fall integrate");
         assert!((pool.slots[twin].vel.y - (-1.7)).abs() < 1e-5, "the 0.3 gravity");
         assert!((pool.slots[twin].vel.x - 4.1).abs() < 1e-5, "the 0.1 X drift");
     }
 
-    /// W4-d10 — the yoyoString lifetime ×1.5 (`:67752-67755`): the Wood
+    /// W4-d10 — the yoyoString lifetime ×1.5 (`:68797-68800`): the Wood
     /// Yoyo's 3 s budget becomes 4.5 s = 270 ticks at meleeSpeed 1. Tick
     /// 270 reads exactly 4.5 (not > 4.5, still out); tick 271 returns.
     #[test]
@@ -67669,10 +67767,10 @@ mod s1_p_i09_yoyo_tests {
         assert_eq!(pool.slots[slot].ai[0], -1.0, "tick 271 expires at the boosted 4.5 s");
     }
 
-    /// W4-d10 — the yoyoString range ×1.25+30 (`:67882-67885`): the Wood
+    /// W4-d10 — the yoyoString range ×1.25+30 (`:68929-68932`): the Wood
     /// Yoyo's 130 px range becomes 192.5, THEN the meleeSpeed division
     /// (the C# order). At meleeSpeed 3 the divisor 2.5 yields 77: the aim
-    /// 300 px out clamps to 77 then re-clamps to 76 (`:67943-67950`),
+    /// 300 px out clamps to 77 then re-clamps to 76 (`:68990-68997`),
     /// landing at owner + 76 = 396. The plain grant-free control clamps to
     /// 52 → 51 (the i09 range witness).
     #[test]
@@ -85957,7 +86055,7 @@ mod s1_d_5_data_row_tests {
     fn s1_d_5_the_live_yoyo_arm_still_ticks_after_the_dedupe() {
         // The dead duplicate `99 =>` arm (byte-identical to the live one)
         // is deleted; the LIVE arm's lifetime clock (`AI_099_2_Yoyos`
-        // `:67745`, `localAI[0]++`) must still run through the dispatch.
+        // `:68789`, `localAI[0]++`) must still run through the dispatch.
         let mut pool = ProjectilePool::new();
         let slot = pool
             .spawn_with_data_ai_owned(CHIK_YOYO, 0, 160.0, 160.0, 0.0, 0.0, 20, 4.0, 0.0, 0.0)
@@ -86915,9 +87013,9 @@ mod channel_machinery_tests {
     fn s1_p_i23_the_magic_string_ghost_cancels_without_a_key_match() {
         // `Matches`'s first arm (`Player.cs:123-126`): an aiStyle-99 slot
         // with `ai[0] == -3` (the Magic String's ghost,
-        // `Projectile.cs:68023-68025`) cancels regardless of the key вЂ” the
+        // `Projectile.cs:69071-69073`) cancels regardless of the key вЂ” the
         // key here expects a DIFFERENT type and index. The ghost's NaN
-        // velocity kill (`:67853-67855`'s `Kill()`) rides the death hook.
+        // velocity kill (`:68899-68901`'s `Kill()`) rides the death hook.
         let mut w = world();
         let mut p = missile_player(&w); // expects 16, index 0 вЂ” not the yoyo
         let mut pool = ProjectilePool::new();
@@ -86937,7 +87035,7 @@ mod channel_machinery_tests {
     fn s1_p_i23_a_live_yoyo_death_without_the_ghost_state_does_not_cancel() {
         // The ghost arm is strict: `ai[0] == -3` only. A returning yoyo
         // (`ai[0] == -1`, no Magic String) dying on the owner-death gate
-        // (`:67824-67827`'s `Kill()`) matches neither arm вЂ” the key expects
+        // (`:68870-68873`'s `Kill()`) matches neither arm вЂ” the key expects
         // 16, and в€’1 is not в€’3.
         let mut w = world();
         let mut p = missile_player(&w);
