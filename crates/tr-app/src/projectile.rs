@@ -34629,10 +34629,14 @@ impl ProjectilePool {
         p.kind != 1091
     }
 
-    /// `DelegateMethods.CutTiles(x, y)` (`DelegateMethods.cs:867-894`): the
-    /// per-cell line cut — in-world, `Main.tileCut`, the (empty) ignore set,
-    /// then `WorldGen.CanCutTile` + `KillTile`.
-    fn cut_tile_cell(world: &mut World, tx: i32, ty: i32) {
+    /// `DelegateMethods.CutTiles(x, y)` (`DelegateMethods.cs:871-898`): the
+    /// per-cell line cut — in-world, `Main.tileCut`, the `tileCutIgnore` mask
+    /// (`DelegateMethods.cs:885-888`), then `WorldGen.CanCutTile` + `KillTile`.
+    /// `ignore_dont_hurt_nature` selects
+    /// `TileID.Sets.TileCutIgnore.IgnoreDontHurtNature` (the
+    /// `Player.GetTileCutIgnorance(allowRegrowth: false, trap)` mask,
+    /// `Player.cs:45090-45102`, `TileID.cs:86`).
+    fn cut_tile_cell(world: &mut World, tx: i32, ty: i32, ignore_dont_hurt_nature: bool) {
         // `DelegateMethods.cs:873` - `WorldGen.InWorld(x, y, 1)` refuses the
         // fluff=1 border (column/row 0 and the last row/column), which the
         // plain `in_bounds` (`x >= 0 && ...`) does not.
@@ -34645,14 +34649,31 @@ impl ProjectilePool {
         if !tr_core::tileobject::tile_cut(t.kind) {
             return;
         }
+        // `DelegateMethods.cs:885-888` — `if (tileCutIgnore[type]) return true;`
+        // (`TileID.cs:86`: `CreateBoolSet(true, 654, 444, 485, 231, 484, 32,
+        // 352, 655, 69, 51, 481, 482, 483)` — every tile ignored except the
+        // listed exceptions).
+        if ignore_dont_hurt_nature && tr_core::tiledata::SET_IGNORE_DONT_HURT_NATURE.has(t.kind) {
+            return;
+        }
         if tr_core::tileobject::can_cut_tile(world, tx, ty) {
             let _ = tr_core::edit::kill_tile_legacy(world, tx, ty, false);
         }
     }
 
-    /// `Projectile.CutTilesAt` (`Projectile.cs:15270-15321`): the box walk
-    /// with the 1052 tree-trunk and 1047 231 refusals.
-    fn cut_tiles_at(world: &mut World, x: f32, y: f32, w: f32, h: f32, kind: u16, ai0: f32) {
+    /// `Projectile.CutTilesAt` (`Projectile.cs:15283-15334`): the box walk
+    /// with the `tileCutIgnorance[tile.type]` skip (`:15311`) and the 1052
+    /// tree-trunk / 1047 231 refusals.
+    fn cut_tiles_at(
+        world: &mut World,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        kind: u16,
+        ai0: f32,
+        ignore_dont_hurt_nature: bool,
+    ) {
         let mut x0 = (x / 16.0) as i32;
         let mut x1 = ((x + w) / 16.0) as i32 + 1;
         let mut y0 = (y / 16.0) as i32;
@@ -34677,6 +34698,12 @@ impl ProjectilePool {
                 if !t.active() {
                     continue;
                 }
+                // `:15311` — `tileCutIgnorance[tile.type]` skips the cell.
+                if ignore_dont_hurt_nature
+                    && tr_core::tiledata::SET_IGNORE_DONT_HURT_NATURE.has(t.kind)
+                {
+                    continue;
+                }
                 let mut flag = tr_core::tileobject::tile_cut(t.kind);
                 if kind == 1052 && ai0 == 0.0 {
                     flag = flag || tr_core::tileobject::is_a_tree_trunk(t.kind) || t.kind == 323;
@@ -34691,7 +34718,7 @@ impl ProjectilePool {
         }
     }
 
-    /// `Projectile.CutTiles` (`Projectile.cs:15194-15268`) — the `Damage()`
+    /// `Projectile.CutTiles` (`Projectile.cs:15205-15281`) — the `Damage()`
     /// head's grass/vine/plant cut (H1-1). Runs once per simulated sub-step at
     /// the C# `Damage()` position, gated `friendly && owner == myPlayer &&
     /// !npcProj && !minion && type != 1054`. The port's local player id is 0.
@@ -34719,6 +34746,13 @@ impl ProjectilePool {
         let style = proj_data(kind).map_or(0, |d| d.ai_style);
         let scale = p.scale;
         let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+        // `:15213` / `:15305` — `Main.player[owner].GetTileCutIgnorance(
+        // allowRegrowth: false, trap)` (`Player.cs:45090-45102`): with
+        // `allowRegrowth` false the mask is `None` unless the owner wears the
+        // `dontHurtNature` accessory (5309/5323, `Player.cs:12912-12915`) and
+        // the shot is not a trap, in which case it becomes
+        // `IgnoreDontHurtNature` (`TileID.cs:86`).
+        let ignore_dont_hurt_nature = !p.trap && player.is_some_and(|pl| pl.dont_hurt_nature);
         let mut flag = true;
         let plot = |world: &mut World, start: Vec2, end: Vec2, width: f32| {
             crate::storm_lightning::plot_tile_line(
@@ -34726,7 +34760,7 @@ impl ProjectilePool {
                 (end.x as f64, end.y as f64),
                 width as f64,
                 &mut |x, y| {
-                    Self::cut_tile_cell(world, x, y);
+                    Self::cut_tile_cell(world, x, y, ignore_dont_hurt_nature);
                     true
                 },
             );
@@ -34815,12 +34849,30 @@ impl ProjectilePool {
             // addition to the base box (flag stays true).
             if let Some(so) = self.spear_owner {
                 if let Some(r) = crate::projectile_ai_spear::spear_extension_hitbox(p, &so) {
-                    Self::cut_tiles_at(world, r.x as f32, r.y as f32, r.w as f32, r.h as f32, kind, p.ai[0]);
+                    Self::cut_tiles_at(
+                        world,
+                        r.x as f32,
+                        r.y as f32,
+                        r.w as f32,
+                        r.h as f32,
+                        kind,
+                        p.ai[0],
+                        ignore_dont_hurt_nature,
+                    );
                 }
             }
         }
         if flag {
-            Self::cut_tiles_at(world, p.pos.x, p.pos.y, p.w, p.h, kind, p.ai[0]);
+            Self::cut_tiles_at(
+                world,
+                p.pos.x,
+                p.pos.y,
+                p.w,
+                p.h,
+                kind,
+                p.ai[0],
+                ignore_dont_hurt_nature,
+            );
         }
     }
 
@@ -34991,7 +35043,9 @@ fn intersects_cone_slow_more_accurate(
 /// The post-base arms 461/697/707/699/455/611 (`:15907-16034`) run the
 /// `myRect.Intersects(targetRect)` base test FIRST and return outright on a
 /// miss (F089 c1667); the 697/707/699 ellipse/line arms read
-/// `Main.player[owner].MountedCenter` through `player`.
+/// `Main.player[owner].MountedCenter` through `player`. The 802-family arm
+/// (`:15971-15990`) keeps the same `:15902-15906` base-rect overlap as an OR
+/// term (F346 c1666).
 fn colliding_special_arm(
     p: &Projectile,
     world: &World,
@@ -35048,17 +35102,22 @@ fn colliding_special_arm(
             }
         }
         802 | 842 | 938 | 939 | 940 | 941 | 942 | 943 | 944 | 945 | 1127 => {
-            // `:15971-15989` — the stab: centre to centre + velocity * 6
-            // (28 for the 1127) at a 10 * scale width.
+            // `:15902-15906` + `:15971-15990` — the base `myRect.Intersects`
+            // test returns true FIRST; the stab line (centre to centre +
+            // velocity * 6, 28 for the 1127, at a 10 * scale width) is the
+            // fallback when the base box missed.
             let len = if p.kind == 1127 { 28.0 } else { 6.0 };
             let end = (ccx + p.vel.x * len, ccy + p.vel.y * len);
-            Some(crate::collision::check_aabb_v_line_collision(
-                [target.left() as f32, target.top() as f32],
-                [target.w as f32, target.h as f32],
-                [ccx, ccy],
-                [end.0, end.1],
-                10.0 * p.scale,
-            ))
+            Some(
+                rect.intersects(target)
+                    || crate::collision::check_aabb_v_line_collision(
+                        [target.left() as f32, target.top() as f32],
+                        [target.w as f32, target.h as f32],
+                        [ccx, ccy],
+                        [end.0, end.1],
+                        10.0 * p.scale,
+                    ),
+            )
         }
         LAST_PRISM_LASER => {
             // `:15991-16003` — the Last Prism laser (632): centre to
@@ -35568,6 +35627,13 @@ fn colliding_special_arm(
             if p.kind == DEAD_CELLS_KILLING_DECK_CARD && p.ai[0] == 2.0 {
                 damage = (damage as f32 * 1.5) as i32;
             }
+            // `:14555-14558` — the 1023 DeadCellsBarrel's bounce flag
+            // (`localAI[1] > 0`, latched to 1 by `barrel_bounce`: the idle state
+            // is row-less today, kept arm-total for the d-lane activation):
+            // ×1.33.
+            if p.kind == 1023 && p.local_ai[1] > 0.0 {
+                damage = (damage as f32 * 1.33) as i32;
+            }
             // W4-g3 FINAL — the rocket/mine/lance multipliers, the deferred
             // set now that the AI lanes (d2/d3/d7 aiStyle 16/19) are armed.
             // `:14435-14438` — `IsARocketThatDealsDoubleDamageToPrimaryEnemy`
@@ -35752,23 +35818,22 @@ fn colliding_special_arm(
                 crate::projectile_ai_spear::spear_colliding(&p, &self.spear_owner.unwrap(), npc_rect)
                     || proj_rect.intersects(npc_rect)
             } else if p.kind == MOONLORD_TURRET_LASER {
-                // `Colliding`'s type-642 arm (`Projectile.cs:15942-15954`):
-                // the base-rect overlap above OR the beam line — the
-                // centre to `centre + velocity · localAI[1]` at width
-                // `30 · scale` (`CheckAABBvLineCollision`,
-                // `Collision.cs:273-369`).
-                // `:15942-15954` has NO base-rect test: the type-642 arm is
-                // the beam line alone (the port's extra `base_hit` term made
-                // the laser hit outside its own beam).
+                // `Colliding`'s type-642 arm (`Projectile.cs:15902-15906` +
+                // `:15958-15969`): the base `myRect.Intersects(targetRect)`
+                // test runs FIRST and returns true on overlap; the beam line
+                // (centre to `centre + velocity · localAI[1]` at width
+                // `30 · scale`, `CheckAABBvLineCollision`, `Collision.cs:273-
+                // 369`) is the fallback when the base box missed.
                 let c = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
                 let end = c + p.vel * p.local_ai[1];
-                crate::collision::check_aabb_v_line_collision(
-                    [npc_rect.x as f32, npc_rect.y as f32],
-                    [npc_rect.w as f32, npc_rect.h as f32],
-                    [c.x, c.y],
-                    [end.x, end.y],
-                    30.0 * p.scale,
-                )
+                proj_rect.intersects(npc_rect)
+                    || crate::collision::check_aabb_v_line_collision(
+                        [npc_rect.x as f32, npc_rect.y as f32],
+                        [npc_rect.w as f32, npc_rect.h as f32],
+                        [c.x, c.y],
+                        [end.x, end.y],
+                        30.0 * p.scale,
+                    )
             } else if matches!(p.kind, 121..=126 | 597) {
                 // `Projectile.cs:15359-15396` — `Colliding`'s gem-staff arm
                 // (H1-9): the FastThenSlow bolts sweep `oldPos[1..=5]` (each
@@ -35989,6 +36054,16 @@ fn colliding_special_arm(
             {
                 dmg /= 2;
             }
+            // `:12910-12913` — the 482 ClingerStaff wall halves its damage
+            // against the aiStyle-6/37 flyers (before the particle arms, the
+            // aiStyle-93 arm and the banner multiply below).
+            if self.slots[slot].kind == CLINGER_STAFF {
+                dmg = crate::projectile_ai_style87::clinger_staff_damage(
+                    &self.slots[slot],
+                    &npcs[idx],
+                    dmg,
+                );
+            }
             // `Projectile.cs:13295-13306` - the aiStyle-93 Nail Gun bolt (514):
             // a fresh stick writes `ai[1] = 0`, `ai[0] = -victimIndex - 1`,
             // `velocity = targetNPC.Center - Center` and `netUpdate`; the hit
@@ -36044,16 +36119,6 @@ fn colliding_special_arm(
             let pkind = p.kind;
             let (ppx, ppy, pw, ph) = (p.pos.x, p.pos.y, p.w, p.h);
             let pai0 = p.ai[0];
-            // `:12951-12954` - the 482 ClingerStaff wall halves its damage
-            // against the aiStyle-6/37 flyers (after DamageVar, before the
-            // particle arms).
-            if pkind == CLINGER_STAFF {
-                dmg = crate::projectile_ai_style87::clinger_staff_damage(
-                    &self.slots[slot],
-                    &npcs[idx],
-                    dmg,
-                );
-            }
             // `Projectile.cs:12955-13000` — `ownedBySomeone`'s particle-
             // orchestra request: `NextVector2FromRectangle(targetNPC.Hitbox)`
             // (the X then Y `NextFloat` pair) builds the settings position,
@@ -37802,6 +37867,14 @@ fn colliding_special_arm(
             && self.slots[slot].ai[0] == 2.0
         {
             (damage as f32 * 1.5) as i32
+        } else {
+            damage
+        };
+        // `:14555-14558` — the 1023 DeadCellsBarrel's bounce flag
+        // (`localAI[1] > 0`, `barrel_bounce`): ×1.33, the same multiplier the
+        // plain walk applies (the Kill's `Damage()` rides this boxed walk).
+        let damage = if self.slots[slot].kind == 1023 && self.slots[slot].local_ai[1] > 0.0 {
+            (damage as f32 * 1.33) as i32
         } else {
             damage
         };
@@ -106968,5 +107041,387 @@ mod f344_tests {
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(active.len(), 1, "the missed Next(2) leaves one dust");
         assert_eq!(rng.ranges.last(), Some(&(0, 2)), "the second gate still draws");
+    }
+}
+
+// =====================================================================
+// F346 (AUDIT 3) — the 6 LOW clusters of `crates/tr-app/src/projectile.rs`
+// =====================================================================
+#[cfg(test)]
+mod f346_audit_fixes_tests {
+    use super::*;
+    use crate::npc::{Npc, NpcKind};
+    use crate::player::Player;
+    use tr_core::tile::Tile;
+
+    fn world() -> World {
+        World::new("f346".into(), 256, 256)
+    }
+
+    fn set_tile(w: &mut World, x: i32, y: i32, kind: u16) {
+        let i = w.index(x, y);
+        w.tiles[i] = Tile { kind, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+    }
+
+    fn tile_active(w: &World, x: i32, y: i32) -> bool {
+        w.tile(x, y).is_some_and(|t| t.active())
+    }
+
+    fn player(w: &World) -> Player {
+        Player::spawn(w)
+    }
+
+    /// Deterministic draw stub: `Next(-15, 16) -> 0` (the exact `DamageVar`
+    /// centre), `Next(1, 101) -> 1` (any crit chance >= 1 crits), every other
+    /// range its lower bound.
+    struct FixedRng;
+    impl DropRng for FixedRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            if min == -15 && max == 16 {
+                0
+            } else if min == 1 && max == 101 {
+                1
+            } else {
+                min
+            }
+        }
+        fn next_float(&mut self) -> f32 {
+            0.0
+        }
+    }
+
+    /// c1662 — `Projectile.CutTiles` / `CutTilesAt` read
+    /// `Main.player[owner].GetTileCutIgnorance(allowRegrowth: false, trap)`
+    /// (`Projectile.cs:15213` / `:15305`; `Player.cs:45090-45102`): the
+    /// `dontHurtNature` accessory (5309/5323, `Player.cs:12912-12915`) ignores
+    /// every cuttable tile EXCEPT `TileID.Sets.TileCutIgnore.IgnoreDontHurtNature`'s
+    /// listed exceptions (`TileID.cs:86`: 654, 444, 485, 231, 484, 32, 352,
+    /// 655, 69, 51, 481, 482, 483 — `CreateBoolSet(true, ...)`), and a trap
+    /// projectile passes `fromTrap: true` (mask `None`).
+    #[test]
+    fn f346_c1662_cut_tiles_honours_dont_hurt_nature() {
+        let mk_world = || {
+            let mut w = world();
+            // (10, 10): grass 3 (tileCut — ignored under dontHurtNature).
+            // (11, 10): 32 is tileCut AND a listed exception (still cut).
+            set_tile(&mut w, 10, 10, 3);
+            set_tile(&mut w, 11, 10, 32);
+            w
+        };
+        let run = |dont_hurt_nature: bool, trap: bool| -> (bool, bool) {
+            let mut w = mk_world();
+            let mut pl = player(&w);
+            pl.dont_hurt_nature = dont_hurt_nature;
+            let mut pool = ProjectilePool::new();
+            pool.slots_mut()[0] = Projectile {
+                active: true,
+                kind: WOODEN_ARROW,
+                owner: 0,
+                friendly: true,
+                w: 32.0,
+                h: 16.0,
+                pos: Vec2::new(160.0, 160.0),
+                trap,
+                ..Default::default()
+            };
+            pool.damage_cut_tiles(&mut w, 0, None, Some(&pl));
+            (tile_active(&w, 10, 10), tile_active(&w, 11, 10))
+        };
+        // No accessory: both cells cut (the pre-fix baseline).
+        assert_eq!(run(false, false), (false, false), "no accessory cuts both");
+        // dontHurtNature: grass 3 is ignored; 32 (listed) is still cut.
+        assert_eq!(
+            run(true, false),
+            (true, false),
+            "dontHurtNature keeps grass 3 and cuts the listed 32"
+        );
+        // A trap projectile: `fromTrap: true` -> mask None -> both cut.
+        assert_eq!(
+            run(true, true),
+            (false, false),
+            "trap ignores the dontHurtNature mask"
+        );
+    }
+
+    /// c1663 — `Damage()` calls `CutTiles` only inside `Damage_CanDealDamage()`
+    /// (`Projectile.cs:12443-12448`); the aiStyle-15 held-state term
+    /// (`aiStyle == 15 && ai[0] == 0f && localAI[1] <= 12f`, `:12394`) closes
+    /// the cut too. F293 c1767 already landed the term in
+    /// `damage_kind_gate_refuses`; this pins the `damage_cut_tiles` gate.
+    #[test]
+    fn f346_c1663_held_flail_cut_tiles_refuses_until_charge_window() {
+        let run = |ai0: f32, local_ai1: f32| -> bool {
+            let mut w = world();
+            set_tile(&mut w, 10, 10, 3);
+            let pl = player(&w);
+            let mut pool = ProjectilePool::new();
+            pool.slots_mut()[0] = Projectile {
+                active: true,
+                kind: BALL_O_HURT,
+                owner: 0,
+                friendly: true,
+                w: 16.0,
+                h: 16.0,
+                pos: Vec2::new(160.0, 160.0),
+                ai: [ai0, 0.0, 0.0, 0.0],
+                local_ai: [0.0, local_ai1, 0.0],
+                ..Default::default()
+            };
+            pool.damage_cut_tiles(&mut w, 0, None, Some(&pl));
+            !tile_active(&w, 10, 10)
+        };
+        assert!(!run(0.0, 0.0), "held flail tick 0: no cut (`:12394`)");
+        assert!(!run(0.0, 12.0), "held flail localAI[1] == 12: still no cut");
+        assert!(run(0.0, 13.0), "past the 12-tick window the cut runs");
+        assert!(run(1.0, 0.0), "a thrown flail (ai[0] == 1) cuts immediately");
+    }
+
+    /// c1666 — `Colliding` returns true on `myRect.Intersects(targetRect)`
+    /// (`Projectile.cs:15902-15906`) BEFORE the 802/842/938-945/1127 arm
+    /// (`:15971-15990`) and the 642 arm (`:15958-15969`), so a base-box
+    /// overlap wins even when the line/beam misses.
+    #[test]
+    fn f346_c1666_colliding_arms_keep_the_base_rect_overlap() {
+        let w = world();
+        let n = Npc::new(NpcKind::Zombie, 0.0, 0.0, 1, 0.0);
+        // 802 Gladius: base rect (10,10,20,20), centre (20,20); the stab
+        // line runs LEFT (`-x`) so a target at the right-bottom corner is
+        // outside the line's 10px width while the base rect overlaps it.
+        let p802 = Projectile {
+            active: true,
+            kind: 802,
+            owner: 0,
+            pos: Vec2::new(10.0, 10.0),
+            w: 20.0,
+            h: 20.0,
+            vel: Vec2::new(-10.0, 0.0),
+            scale: 1.0,
+            ..Default::default()
+        };
+        let base = tr_core::whip::Rect::new(10, 10, 20, 20);
+        let corner = tr_core::whip::Rect::new(26, 26, 10, 10);
+        let far = tr_core::whip::Rect::new(60, 60, 10, 10);
+        assert_eq!(
+            ProjectilePool::colliding_special_arm(&p802, &w, &n, base, corner, None),
+            Some(true),
+            "802: the base-rect overlap returns true before the line test"
+        );
+        assert_eq!(
+            ProjectilePool::colliding_special_arm(&p802, &w, &n, base, far, None),
+            Some(false),
+            "802: a rect outside both the box and the stab line misses"
+        );
+        // 642 beam via damage_pve: scale 0.1 (line half-width 1.5) and a
+        // zero localAI[1] line, target overlaps only the base-box corner
+        // (distance 9.9 from the centre) -> only the base-rect OR term hits.
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai(
+                MOONLORD_TURRET_LASER,
+                100.0,
+                100.0,
+                0.0,
+                0.0,
+                10,
+                0.0,
+                0.0,
+                0.0,
+            )
+            .unwrap();
+        {
+            let p = &mut pool.slots_mut()[slot];
+            p.friendly = true;
+            p.owner = 0;
+            p.scale = 0.1;
+            p.local_ai[1] = 0.0;
+        }
+        let mut npc = Npc::new(NpcKind::Zombie, 116.0, 116.0, 1, 0.0);
+        npc.hp = 1000;
+        npc.max_hp = 1000;
+        npc.defense_override = Some(0);
+        let mut npcs = vec![npc];
+        let mut pl = player(&w);
+        let mut rng = FixedRng;
+        pool.damage_pve(&w, slot, &mut npcs, None, None, Some(&mut pl), &mut rng);
+        assert!(
+            npcs[0].hp < 1000,
+            "642: the base-box overlap hits with a zero-length beam"
+        );
+    }
+
+    /// c1669 — `Damage_GetProjectileSpecificDamageMultiplier`'s 1023
+    /// DeadCellsBarrel arm (`Projectile.cs:14555-14558`):
+    /// `if (type == 1023 && localAI[1] > 0f) num *= 1.33f;` — the bounce latch
+    /// (`barrel_bounce` sets `localAI[1] = 1`). Both walks carry it.
+    #[test]
+    fn f346_c1669_dead_cells_barrel_bounce_multiplies_1_33() {
+        let bare = |local_ai1: f32| Projectile {
+            active: true,
+            kind: 1023,
+            owner: 0,
+            friendly: true,
+            damage: 100,
+            w: 40.0,
+            h: 40.0,
+            pos: Vec2::new(100.0, 100.0),
+            local_ai: [0.0, local_ai1, 0.0],
+            ..Default::default()
+        };
+        let run = |local_ai1: f32, boxed: bool| -> i32 {
+            let w = world();
+            let mut pl = player(&w);
+            let mut pool = ProjectilePool::new();
+            pool.slots_mut()[0] = bare(local_ai1);
+            let mut npc = Npc::new(NpcKind::Zombie, 110.0, 110.0, 1, 0.0);
+            npc.hp = 1000;
+            npc.max_hp = 1000;
+            npc.defense_override = Some(0);
+            let mut npcs = vec![npc];
+            let mut rng = FixedRng;
+            if boxed {
+                pool.damage_pve_boxed_player(
+                    0,
+                    &mut npcs,
+                    (false, false),
+                    &mut rng,
+                    0.0,
+                    Some(&mut pl),
+                );
+            } else {
+                pool.damage_pve(&w, 0, &mut npcs, None, None, Some(&mut pl), &mut rng);
+            }
+            1000 - npcs[0].hp
+        };
+        assert_eq!(run(0.0, false), 100, "no bounce: the base 100");
+        assert_eq!(run(1.0, false), 133, "(int)(100 * 1.33) plain walk");
+        assert_eq!(run(0.0, true), 100, "boxed walk: no bounce -> base 100");
+        assert_eq!(run(1.0, true), 133, "(int)(100 * 1.33) boxed walk");
+    }
+
+    /// c1672 — `explode_bomb_wired`'s `Damage()` runs `Damage_PVE_Inner` with
+    /// the owner's `player` (`Projectile.cs:12451-12456`): the crit block
+    /// (`:12883-12917`) reads `Main.player[owner]`'s class crit stats.
+    /// F043 c1677 threaded the player (its witness pins the expert EoW cut);
+    /// this pins the crit stats: `ranged_crit == 100` doubles the blast at
+    /// `StrikeNPC` (`NPC.cs:81226-81229`).
+    #[test]
+    fn f346_c1672_explode_bomb_wired_threads_the_owner_crit_stats() {
+        let run = |ranged_crit: i32| -> i32 {
+            let mut w = World::new("f346".into(), 128, 128);
+            let mut pool = ProjectilePool::new();
+            let slot = pool
+                .spawn_with_data_ai(
+                    GRENADE,
+                    20.0 * TILE_PX,
+                    20.0 * TILE_PX,
+                    0.0,
+                    0.0,
+                    40,
+                    0.0,
+                    0.0,
+                    0.0,
+                )
+                .unwrap();
+            {
+                let p = &mut pool.slots_mut()[slot];
+                p.friendly = true;
+                p.owner = 0;
+                p.melee = false;
+                p.ranged = true;
+                p.magic = false;
+                p.bonus_crit_chance = 0;
+                p.damage = 40;
+            }
+            let mut npc = Npc::new(
+                NpcKind::Zombie,
+                20.0 * TILE_PX,
+                20.0 * TILE_PX,
+                1,
+                0.0,
+            );
+            npc.hp = 10_000;
+            npc.max_hp = 10_000;
+            npc.defense_override = Some(0);
+            let mut npcs = vec![npc];
+            let mut pl = player(&w);
+            pl.ranged_crit = ranged_crit;
+            let mut rng = FixedRng;
+            let mut dust = tr_core::particles::DustPool::new();
+            let ctx = tr_core::particles::SpawnCtx {
+                game_menu: false,
+                game_paused: false,
+                generating: false,
+                screen_position: Vec2::ZERO,
+                screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+                max_dust_to_draw: 6000,
+            };
+            pool.explode_bomb_wired(
+                slot,
+                &mut w,
+                &mut npcs,
+                None,
+                0,
+                Some(&mut pl),
+                &mut rng,
+                &mut dust,
+                &ctx,
+            );
+            10_000 - npcs[0].hp
+        };
+        let plain = run(0);
+        let crit = run(100);
+        assert!(plain > 0, "the grenade blast hits");
+        assert_eq!(
+            crit,
+            plain * 2,
+            "ranged_crit 100 doubles the blast via the player's crit stats"
+        );
+    }
+
+    /// c1675 — the 482 ClingerStaff `/2` against the aiStyle-6/37 flyers runs
+    /// at `Projectile.cs:12910-12913`, BEFORE the aiStyle-93 arm (`:13295`)
+    /// and the banner multiply (`:13315-13318`). Differential: damage 43 with
+    /// a DevourerHead (aiStyle 6) and its banner (classic ×1.5):
+    /// C# order `(43 / 2) = 21` -> `(int)(21 * 1.5) = 31`; the old
+    /// banner-first order gave `(int)(43 * 1.5) / 2 = 32`.
+    #[test]
+    fn f346_c1675_clinger_staff_half_runs_before_the_banner_multiply() {
+        let w = world();
+        let mut pl = player(&w);
+        pl.melee_crit = 0;
+        pl.ranged_crit = 0;
+        pl.magic_crit = 0;
+        let mut npc = Npc::new(NpcKind::DevourerHead, 110.0, 110.0, 1, 0.0);
+        assert_eq!(npc.kind.ai_style(), 6, "the flyer aiStyle");
+        npc.hp = 1000;
+        npc.max_hp = 1000;
+        npc.defense_override = Some(0);
+        let banner =
+            tr_core::bestiary::npc_to_banner(crate::banners::npc_banner_net_id(&npc));
+        assert!(banner > 0, "the Devourer banner id: {banner}");
+        let mut flags = vec![false; 320];
+        flags[banner as usize] = true;
+        let mut pool = ProjectilePool::new();
+        pool.set_npc_banner_buff(flags);
+        pool.slots_mut()[0] = Projectile {
+            active: true,
+            kind: CLINGER_STAFF,
+            owner: 0,
+            friendly: true,
+            damage: 43,
+            w: 40.0,
+            h: 40.0,
+            pos: Vec2::new(100.0, 100.0),
+            ..Default::default()
+        };
+        let mut npcs = vec![npc];
+        let mut rng = FixedRng;
+        pool.damage_pve(&w, 0, &mut npcs, None, None, Some(&mut pl), &mut rng);
+        assert_eq!(
+            1000 - npcs[0].hp,
+            31,
+            "the /2 truncates before the ×1.5 banner multiply"
+        );
     }
 }
