@@ -40389,12 +40389,14 @@ fn colliding_special_arm(
         ) {
             // `:74857-74876` — the per-kind death cue at `(int)position`:
             // 1048 Item16 (2,16), 1053 Item14 (2,14), 1054 NPCHit29 (3,29),
-            // 1055 NPCDeath6 (4,6), the rest the Dig int play (0,0).
+            // 1055 NPCDeath6's STYLE façade `(4,-6)` sentinel (the drain's
+            // named route to `play_npc_death_style`, `Projectile.cs:76399`),
+            // the rest the Dig int play (0,0).
             let (id, style) = match kind {
                 POULDER => (2, 16),
                 LAVA_BOULDER => (2, 14),
                 SPIDER_BOULDER => (3, 29),
-                GHOULDER => (4, 6),
+                GHOULDER => (4, -6),
                 _ => (0, 0),
             };
             let (px, py) = {
@@ -40793,7 +40795,7 @@ fn colliding_special_arm(
     /// overload) — skipped with the dust layer. The cue pushes straight
     /// into the pool's queue: the death hook runs AFTER the sub-step
     /// loop's `wants_sound` drain (the golf `tick.sounds` precedent).
-    fn chlorophyte_orb_kill(&mut self, slot: usize, rng: &mut dyn DropRng) {
+    fn chlorophyte_orb_kill(&mut self, slot: usize, local_owner: u8, rng: &mut dyn DropRng) {
         let p = &self.slots[slot];
         if p.kind != CHLOROPHYTE_ORB {
             return;
@@ -40802,8 +40804,9 @@ fn colliding_special_arm(
         // stock volume 1.0, the merge fold).
         self.pending_proj_sounds
             .push((2, 167, p.pos.x, p.pos.y, 0.0, 1.0));
-        // `:74453-74466` — the owner-gated 32-child burst.
-        if p.owner != 0 {
+        // `:74453-74466` (`Projectile.cs:75951`) — the owner-gated 32-child
+        // burst (`if (owner == Main.myPlayer)`).
+        if p.owner != local_owner {
             return;
         }
         let (cx, cy) = (p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
@@ -41722,8 +41725,9 @@ fn colliding_special_arm(
     /// Deliberate folds (ANALYSIS): the C#'s Manhattan expression at
     /// `:12039` mis-parenthesises the projectile half (`- base.position.X +
     /// width/2` instead of `- (base.position.X + width/2)`) — the port keeps
-    /// the verbatim expression (`self.w` rides ADDITIVE) so the box matches
-    /// the shipped game, quirk included. The `(0,0)` direction draw pair
+    /// the verbatim expression (`self.w` rides ADDITIVE, the halves are the
+    /// C# integer `width / 2` / `height / 2`) so the box matches the shipped
+    /// game, quirk included. The `(0,0)` direction draw pair
     /// divides by zero in the C# (NaN velocity) — the port propagates the
     /// same NaN. `GetProjectileSource_OnHit` bookkeeping has no port seam.
     fn ghost_hurt_on_hit(
@@ -41762,10 +41766,12 @@ fn colliding_special_arm(
                 continue;
             }
             let (nw, nh) = n.size();
-            // `:12039` — the VERBATIM (mis-parenthesised) Manhattan: the
-            // projectile's half-width/height ride ADDITIVE.
-            let manhattan = (n.x + (nw as i32 / 2) as f32 - p.pos.x + p.w * 0.5).abs()
-                + (n.y + (nh as i32 / 2) as f32 - p.pos.y + p.h * 0.5).abs();
+            // `:12039` (`Projectile.cs:11980`) — the VERBATIM
+            // (mis-parenthesised) Manhattan: the projectile's half-width/
+            // height ride ADDITIVE, and the halves are C# integer divisions
+            // (`(float)(width / 2)`, `(float)(height / 2)`).
+            let manhattan = (n.x + (nw as i32 / 2) as f32 - p.pos.x + (p.w as i32 / 2) as f32).abs()
+                + (n.y + (nh as i32 / 2) as f32 - p.pos.y + (p.h as i32 / 2) as f32).abs();
             if manhattan < 800.0 {
                 if can_hit(world, p.pos.x, p.pos.y, 1.0, 1.0, n.x, n.y, nw, nh)
                     && manhattan > 50.0
@@ -43916,6 +43922,11 @@ fn colliding_special_arm(
         let too_far = owner_center.is_none_or(|oc| oc.distance(center) > 2000.0);
         if !p.active || owner_center.is_none() || owner_dead || too_far {
             p.kill();
+            // `Projectile.cs:27853-27857` — the `Kill(); return;` is inside
+            // `AI()` only: `Update` still runs `HandleMovement` (`:17025`)
+            // and `UpdatePosition` (`:19878`) on this tick (the aiStyle-39
+            // collision arm + the free integrate below).
+            Self::piranha_move_tail(p, world);
             return;
         }
         let oc = owner_center.unwrap();
@@ -44146,11 +44157,23 @@ fn colliding_special_arm(
                 pl.item_rotation = (y * num).atan2(x * num);
             }
         }
-        // `:19349-19371` — the aiStyle-39 blocked-move reaction. The outbound
-        // arm keeps the row's `tileCollide` (the return/chase arms clear it):
-        // a blocked axis runs `Collision.HitTiles` and sends the piranha home
-        // (`ai[0] = 1`) instead of letting it pass through the wall.
-        if p.active && p.tile_collide {
+        // `:19349-19371` (`:19368-19392` in 1.4.6.2) — the aiStyle-39
+        // blocked-move reaction and the `UpdatePosition` free integrate
+        // (`:20454-20496`), split out so the owner-gate `Kill(); return;`
+        // still runs this `HandleMovement` tail (`:17025`).
+        Self::piranha_move_tail(p, world);
+    }
+
+    /// `Update`'s `HandleMovement` + `UpdatePosition` tail of the aiStyle-39
+    /// piranha (`Projectile.cs:17025`, `:19368-19392`, `:20454-20496`). It
+    /// runs for the kill-gate tick too: the C# `AI()`'s `Kill(); return;`
+    /// only leaves `AI()`, and `HandleMovement` is gated on `tileCollide`
+    /// alone (no `active` check). The outbound arm keeps the row's
+    /// `tileCollide` (the return/chase arms clear it): a blocked axis runs
+    /// `Collision.HitTiles` and sends the piranha home (`ai[0] = 1`) instead
+    /// of letting it pass through the wall.
+    fn piranha_move_tail(p: &mut Projectile, world: &World) {
+        if p.tile_collide {
             let last = (p.vel.x, p.vel.y);
             let tc = crate::collision::tile_collision(
                 world,
@@ -44419,11 +44442,15 @@ fn colliding_special_arm(
             0.0,
         );
         self.slots[slot].active = false;
+        // `:74775-74777` (`Projectile.cs:74775-74777`) — in the C#
+        // `NewProjectile` returns the spare slot 1000 when the pool is full
+        // and `projectile2.timeLeft = 30 * Main.rand.Next(2, 6)` still runs
+        // unconditionally, so the draw MUST happen regardless of `spawned`.
+        let life = 30 * rng.next_range(2, 6);
         if let Some(s) = spawned {
-            // `:73386` — `timeLeft = 30 * Main.rand.Next(2, 6)`: the ONE
-            // explicit draw (60/90/120/150). It rides the pass's
-            // `UpdateProjectiles` stream AFTER the spawn (the C# order).
-            let life = 30 * rng.next_range(2, 6);
+            // `:73386` — `timeLeft = 30 * Main.rand.Next(2, 6)` (60/90/120/
+            // 150). It rides the pass's `UpdateProjectiles` stream AFTER the
+            // spawn (the C# order).
             self.slots[s].time_left = life;
             // `:73387` — the tracked-sound slot-id write folds to 0 (the
             // sound-layer skip, S1-E-23); the aiStyle-77 arm reads it.
@@ -52424,7 +52451,7 @@ fn colliding_special_arm(
                 // W4-g2 (d5 F6) — `Kill()`'s type-229 arm (`:74450-74474`):
                 // the Partisan orb's death cue + the rowless-1128 child
                 // burst (the draws kept, the spawn declines until its row).
-                self.chlorophyte_orb_kill(i, rng);
+                self.chlorophyte_orb_kill(i, local_owner, rng);
                 // W4-f42 — `Kill()`'s 596 DesertDjinnCurse arm (`:72470-72501`):
                 // resize to 60×60, damage 30/22, `Damage()`, the blast cue and
                 // the dust census. Was a dead fn (test-only callers).
@@ -110271,6 +110298,220 @@ mod f525_tests {
         assert_eq!(
             pool.slots()[parent].local_ai[0], 1.0,
             "the counter write ran (:43773)"
+        );
+    }
+}
+
+#[cfg(test)]
+mod f526_tests {
+    use super::*;
+    use crate::player::Player;
+    use tr_core::loot::DropRng;
+    use tr_core::tile_light::FastRandom;
+
+    /// c1702 - `Projectile.cs:76399` (`SoundEngine.PlaySound(SoundID.NPCDeath6,
+    /// (int)position.X, (int)position.Y)`): a `LegacySoundStyle` overload, not
+    /// the int overload, so `boulder_kill` must queue the drain's `(4, -6)`
+    /// style-facade sentinel (world_sim/projectiles.rs routes it to
+    /// `play_npc_death_style`, which consumes the audio-only `GetRandomPitch`
+    /// `NextFloat`). Previously `(4, 6)` fell into the int arm (no NextFloat).
+    #[test]
+    fn f526_c1702_ghoulder_death_queues_the_style_sentinel() {
+        let mut w = World::new("f526".into(), 64, 64);
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data(GHOULDER, 200.0, 200.0, 0.0, 0.0, 10, 0.0)
+            .expect("the 1055 GHOULDER row");
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        let mut rng = FastRandom::new(7);
+        pool.boulder_kill(slot, &mut w, 0, &mut rng, 0, &mut dust, &ctx);
+        assert_eq!(
+            pool.drain_proj_sounds(),
+            vec![(4, -6, 200.0, 200.0, 0.0, 1.0)],
+            "the 1055 Ghoulder SoundID.NPCDeath6 is the style overload: (4, -6) sentinel"
+        );
+    }
+
+    /// c1704 - `Projectile.cs:75951` (`if (owner == Main.myPlayer)`) gates the
+    /// 229 Partisan orb's 32-child 1128 burst on the LOCAL player, not the
+    /// hardcoded 0. An owner-3 orb refuses when the local owner is 2 and
+    /// bursts when it is 3.
+    #[test]
+    fn f526_c1704_orb_burst_gates_on_local_owner() {
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data(CHLOROPHYTE_ORB, 200.0, 200.0, 0.0, 0.0, 10, 0.0)
+            .expect("the 229 CHLOROPHYTE_ORB row");
+        pool.slots_mut()[slot].owner = 3;
+        let mut rng = FastRandom::new(7);
+        pool.chlorophyte_orb_kill(slot, 2, &mut rng);
+        assert!(
+            !pool.slots().iter().any(|p| p.active && p.kind == SPORE_CLOUD),
+            "owner 3 != local_owner 2 refuses the 1128 burst (:75951)"
+        );
+        pool.chlorophyte_orb_kill(slot, 3, &mut rng);
+        assert!(
+            pool.slots().iter().any(|p| p.active && p.kind == SPORE_CLOUD),
+            "owner 3 == local_owner 3 bursts the 32 children (:75952-75968)"
+        );
+    }
+
+    /// c1708 - `Projectile.cs:11980`: the ghostHurt Manhattan uses C# integer
+    /// halving `(float)(width / 2)` / `(float)(height / 2)`. With an odd 15x15
+    /// box the int halves are 7 (not 7.5): a manhattan of 799.0 stays inside
+    /// the `< 800f` gate, while the old float halves added +0.5 per axis
+    /// (+1.0 total) -> 800.0 and refused.
+    #[test]
+    fn f526_c1708_ghost_hurt_manhattan_integer_halves() {
+        let mut w = World::new("f526".into(), 64, 64);
+        w.spawn_x = 20;
+        w.spawn_y = 20;
+        let mut player = Player::spawn(&w);
+        let mut npc = Npc::spawn_slime_sky(320.0, 384.0, crate::npc::SlimeVariant::Blue);
+        npc.hp = 10_000;
+        npc.max_hp = 10_000;
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai(LOST_SOUL, 0.0, 0.0, 0.0, 0.0, 100, 0.0, 0.0, 0.0)
+            .expect("the 297 LOST_SOUL row");
+        let (nw, nh) = npc.size();
+        let half = 7.0f32; // 15 / 2 in C# integer arithmetic
+        let y_term = ((nh as i32 / 2) as f32 + half).abs();
+        let x_term = 799.0 - y_term;
+        let px = npc.x + (nw as i32 / 2) as f32 + half - x_term;
+        {
+            let p = &mut pool.slots_mut()[slot];
+            p.w = 15.0;
+            p.h = 15.0;
+            p.pos = Vec2::new(px, npc.y);
+            p.magic = true;
+            p.damage = 100;
+        }
+        let manhattan = (npc.x + (nw as i32 / 2) as f32 - px + half).abs()
+            + (npc.y + (nh as i32 / 2) as f32 - npc.y + half).abs();
+        assert!(
+            (manhattan - 799.0).abs() < 1e-4,
+            "boundary setup, got {manhattan}"
+        );
+        let mut rng = FastRandom::new(7);
+        let at = Vec2::new(npc.x + 10.0, npc.y + 10.0);
+        pool.ghost_hurt_on_hit(
+            &w,
+            slot,
+            50,
+            at,
+            std::slice::from_ref(&npc),
+            Some(&mut player),
+            &mut rng,
+        );
+        assert_eq!(
+            pool.drain_wraths().len(),
+            1,
+            "799.0 < 800f with integer halves (:11980); float halves gave 800.0"
+        );
+        assert_eq!(player.ghost_dmg, 100.0, "the stored damage spent (:11969)");
+    }
+
+    /// c1720 - `Projectile.cs:27853-27857`: the aiStyle-39 owner kill gate's
+    /// `Kill(); return;` leaves only `AI()`; `Update` still calls
+    /// `HandleMovement` (`:17025`) and `UpdatePosition` (`:19878`). The dead
+    /// owner tick must still integrate the piranha's velocity.
+    #[test]
+    fn f526_c1720_piranha_kill_tick_still_moves() {
+        let mut w = World::new("f526".into(), 300, 200);
+        w.spawn_x = 100;
+        w.spawn_y = 30;
+        let mut player = Player::spawn(&w);
+        let (pcx, pcy) = player.center();
+        let mut pool = ProjectilePool::new();
+        let pir = pool
+            .spawn_with_data(MECHANICAL_PIRANHA, pcx + 100.0, pcy, 4.0, 0.0, 30, 2.0)
+            .expect("the 190 row");
+        let before = pool.slots()[pir].pos;
+        assert!(
+            pool.slots()[pir].tile_collide,
+            "the row keeps tileCollide true"
+        );
+        player.dead = true;
+        let mut npcs: Vec<Npc> = Vec::new();
+        pool.update(
+            &mut w,
+            &mut npcs,
+            None,
+            None,
+            Some(&mut player),
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut FastRandom::new(7),
+            0,
+            true,
+        );
+        let p = &pool.slots()[pir];
+        assert!(!p.active, "the owner-dead kill (:27853-27857)");
+        assert_eq!(
+            p.pos,
+            before + Vec2::new(4.0, 0.0),
+            "the kill tick still runs HandleMovement/UpdatePosition (:17025/:19878)"
+        );
+    }
+
+    /// c1721 - `Projectile.cs:74775-74777`: `NewProjectile` returns the spare
+    /// slot 1000 when the pool is full, but the `30 * Main.rand.Next(2, 6)`
+    /// life roll still executes. An all-netImportant active pool yields no
+    /// spawn yet must spend the draw.
+    #[test]
+    fn f526_c1721_sky_dragons_fury_draws_life_on_a_full_pool() {
+        let mut pool = ProjectilePool::new();
+        for p in pool.slots.iter_mut() {
+            p.active = true;
+            p.kind = WOODEN_ARROW;
+            p.net_important = true;
+            p.time_left = 500;
+        }
+        let slot = 0;
+        {
+            let p = &mut pool.slots_mut()[slot];
+            p.active = false; // the corpse (the hook lifts it around the spawn)
+            p.kind = MONK_STAFF_T3_ALT_SHOT_KIND;
+            p.owner = 0;
+            p.pos = Vec2::new(394.0, 294.0);
+            p.w = 12.0;
+            p.h = 12.0;
+            p.damage = 50;
+        }
+        struct CountRng {
+            ranges: usize,
+        }
+        impl DropRng for CountRng {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                assert_eq!((min, max), (2, 6), "the one explicit draw (:74777)");
+                self.ranges += 1;
+                4
+            }
+            fn next_float(&mut self) -> f32 {
+                0.0
+            }
+        }
+        let mut rng = CountRng { ranges: 0 };
+        pool.sky_dragons_fury_kill(slot, &mut rng, 0);
+        assert_eq!(
+            rng.ranges, 1,
+            "the 30 * Next(2, 6) draw runs even when the pool yields the spare 1000"
+        );
+        assert!(
+            !pool
+                .slots()
+                .iter()
+                .any(|p| p.active && p.kind == SKY_DRAGONS_FURY_ELECTROSPHERE),
+            "no 1110 circle spawns into the all-netImportant full pool"
         );
     }
 }
