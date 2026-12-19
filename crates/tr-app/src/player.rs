@@ -20528,8 +20528,8 @@ impl Player {
         // (`:22248-22255`), 44 (`:22256-22262` — its OWN row: 0.125 impulse,
         // 0.85 brake, 2.75 cap, NOT the 45 numbers), 45 (`:22302-22307` —
         // keeps the 0.1 impulse), 29/32 (`:22347-22354`), 30/31
-        // (`:22355-22363` — only num4/num3 here; the 0.15 impulse is
-        // hover-down-gated at the call site, `:22359-22362`).
+        // (`:22355-22363` - only num4/num3 here; the 0.15 impulse is applied
+        // only when `!TryingToHoverDown` (`:22359-22362`)).
         match id {
             26 | 37 => (0.125, 0.75, 2.5, 1.0, 0.15),
             8 | 11 | 22 | 24 | 27 => (0.1, 0.5, 1.66, 0.5, 0.1),
@@ -44876,7 +44876,7 @@ mod s1_player_composite_tests {
 
     /// `:23199-23251`: the honey puffs land on the side away from the body's
     /// centre, once per five vertical-moving ticks, and the two rows below when
-    /// they are still honey.
+    /// they are still honey (the body-overlap gates `:23217`/`:23234`).
     #[test]
     fn the_honey_puffs_sit_beside_the_body() {
         use tr_core::tile::FLAG_ACTIVE;
@@ -44888,6 +44888,9 @@ mod s1_player_composite_tests {
         }
         let mut rng = tr_core::UnifiedRandom::default();
         let mut p = sticky_player(&w);
+        // Lower the body so `position.Y + height = 353 > (num4 + 2) * 16 = 352`:
+        // both lower-row gates (`:23217`/`:23234`) pass on the row-20 probe.
+        p.y = 22.0 * 16.0 - HEIGHT + 1.0;
         // 60 ticks guarantees several `Next(5) == 0` hits on a fixed seed.
         let mut puffs = Vec::new();
         for _ in 0..60 {
@@ -44896,12 +44899,17 @@ mod s1_player_composite_tests {
             puffs.append(&mut p.take_sticky_dust());
         }
         assert!(!puffs.is_empty(), "the honey block puffs");
-        let p0 = puffs[0];
-        assert_eq!((p0.kind, p0.w, p0.h), (153, 4, 16));
-        assert!(p0.post_arms);
-        // `tile.x * 16 = 160 < centre 174` picks the left arm (`:23203`).
-        assert_eq!(p0.pos.x, p.x - 4.0);
-        assert!(puffs.iter().any(|d| d.pos.y == 21.0 * 16.0) || puffs.len() >= 1);
+        assert_eq!(puffs.len() % 3, 0, "every honey hit queues the row + two below");
+        for burst in puffs.chunks(3) {
+            // `tile.x * 16 = 160 < centre 174` picks the left arm (`:23203`):
+            // `position.X - 4` on every row (`:23205`, `:23221`, `:23238`).
+            for (d, row) in burst.iter().zip([20.0f32, 21.0, 22.0]) {
+                assert_eq!((d.kind, d.w, d.h), (153, 4, 16));
+                assert!(d.post_arms);
+                assert_eq!(d.pos.x, p.x - 4.0, "the left arm on row {row}");
+                assert_eq!(d.pos.y, row * 16.0, "row {row} at `row * 16`");
+            }
+        }
     }
 
     /// S1-E-21f — the extra-jump chain queues the case-16 play at the
@@ -44955,7 +44963,7 @@ mod s1_player_composite_tests {
         assert!(p.take_fart_sound().is_none());
     }
 
-    /// S1-E-21f — the liquid entry/exit splash queue (`Player.cs:27772-27944`):
+    /// S1-E-21f — the liquid entry/exit splash queue (`Player.cs:27922-28156`):
     /// the wet edge plays once per `wetCount` cycle (10 ticks), water style 0
     /// entry / 0 exit, honey 1, shimmer 2 entry / 3 exit, lava 1. The tail
     /// decrement re-arms the gate after the cooldown.
@@ -45044,7 +45052,7 @@ mod s1_player_composite_tests {
     }
 
     /// S1-E-21f — the drowning gasp fires ONCE on the breath 1→0 edge
-    /// (`Player.cs:23255-23258`), not on every subsequent drain tick.
+    /// (`Player.cs:23425-23429`), not on every subsequent drain tick.
     #[test]
     fn s1_e_21f_the_drown_gasp_fires_once_on_the_zero_edge() {
         let mut w = ground_world();
@@ -45068,10 +45076,10 @@ mod s1_player_composite_tests {
     }
 
     /// W4-d79 — the full-mana refill trigger queues ONCE at the fill
-    /// (`Player.cs:19550-19560`): the payload is the live
+    /// (`Player.cs:19644-19674`): the payload is the live
     /// `position`/`width`/`height` at the regen point (`:26179`), the
     /// idling full bar never re-queues (flag4), and the ManaV2 animation
-    /// gate (`:19542-19545`) suppresses the queue while the point lands.
+    /// gate (`:19654-19657`) suppresses the queue while the point lands.
     #[test]
     fn w4_d79_the_mana_refill_queues_once_at_the_fill() {
         let w = ground_world();
@@ -45107,7 +45115,7 @@ mod s1_player_composite_tests {
     /// W4-d79 PITCH FINAL — the Nebula owner-table contract
     /// (`docs/research/W4-d79-pitch-final.md` §F1/S1), RE-TARGETED at the
     /// batch-L merge per the S1 receipt: the levelup sweep/climb
-    /// (`:57030-57059`) + the chained reset (`:18755`) stay the f49 Player
+    /// (`:57791-57812`) + the chained reset (`:18856`) stay the f49 Player
     /// shapes; the mana counter pays one point per 6 through the d117/f49
     /// ENGINE form (`regen.rs`, `RegenState.nebula_mana_counter`); the
     /// scan/time-2-step assertions move to f12's `apply_orb_arm` witnesses
@@ -45131,7 +45139,7 @@ mod s1_player_composite_tests {
         p.fold_orb_nebula_bridge(2, 0, 0);
         assert_eq!(p.nebula_level_mana, 2, "the bridge carried the tier");
         // The mana counter: +tier/tick, one point per 6 — the ENGINE form
-        // (the regen head runs ApplyNebulaBuffMana first, `:19421`). Park
+        // (the regen head runs ApplyNebulaBuffMana first, `:19529`). Park
         // the normal regen line far out so ONLY the nebula arm grants.
         p.mana = 0;
         p.regen.nebula_mana_counter = 0;
@@ -45146,9 +45154,9 @@ mod s1_player_composite_tests {
         p.fold_orb_nebula_bridge(0, 0, 0);
         p.regen.nebula_mana_counter = 4;
         p.update_survival(&w, &mut tr_core::UnifiedRandom::default());
-        assert_eq!(p.regen.nebula_mana_counter, 0, "tier 0 wipes (:19583)");
-        // The reset zeroes the trio (the chained :18755 assign). The pickup's
-        // live 176-178 slot would be re-derived by UpdateBuffs (`:10444`) —
+        assert_eq!(p.regen.nebula_mana_counter, 0, "tier 0 wipes (:19695)");
+        // The reset zeroes the trio (the chained :18856 assign). The pickup's
+        // live 176-178 slot would be re-derived by UpdateBuffs (`:10519-10521`) —
         // drop it so this tick models the real "no live buff" state (the
         // buff timer is 480; the fixture runs only a few ticks).
         for id in 176..=178 {
@@ -45163,8 +45171,8 @@ mod s1_player_composite_tests {
         assert_eq!(p.nebula_level_mana, 0, "the reset holds until the bridge re-assigns");
     }
 
-    /// S1-E-21f — the wing flap's Item-32 play (`Player.cs:26835-26858`):
-    /// the default frame machine (`:30466-30479`) wraps 0..3 every 5 flying
+    /// S1-E-21f — the wing flap's Item-32 play (`Player.cs:27021-27044`):
+    /// the default frame machine (`:30464-30482`) wraps 0..3 every 5 flying
     /// ticks; the frame-3 edge plays ONCE through the `flapSound` latch.
     /// The excluded wings (4/22/24/28/30/33/45) never play.
     #[test]
@@ -45194,7 +45202,7 @@ mod s1_player_composite_tests {
         assert!(flaps >= 2, "the flap edges played: {flaps}");
         assert!(flaps <= 4, "the latch holds one play per edge: {flaps}");
         // The excluded wings stay silent through the same flight. Item 1866
-        // (the Festive Wings row) grants wings_logic 22 — excluded (`:26835`).
+        // (the Festive Wings row) grants wings_logic 22 — excluded (`:27021`).
         let mut q = Player::spawn(&w);
         for _ in 0..120 {
             q.update(&w, PlayerInput::default());
@@ -45231,7 +45239,7 @@ mod s1_player_composite_tests {
         }
     }
 
-    /// `Item.cs:31096-31105`: the four Nebula wing cases share
+    /// `Item.cs:26285-26292`: the four Nebula wing cases share
     /// `wingSlot = 29 + type - 3468`. The port dropped them, so the 29/32
     /// ascent constants were unreachable via equip.
     #[test]
@@ -45249,20 +45257,20 @@ mod s1_player_composite_tests {
         assert_eq!(p.wing_time_max, 180);
     }
 
-    /// `Player.cs:22091-22097` (44) vs `:22137-22142` (45): the two hover
+    /// `Player.cs:22256-22262` (44) vs `:22302-22307` (45): the two hover
     /// wings have DISTINCT ascent rows — 44 = (0.125, 0.85, 2.75, 1, 0.15),
     /// 45 = (0.1, 0.95, 4.5, 1, 0.15). The port shared 45's row for both.
     #[test]
     fn s1_p_i40_wings_44_and_45_have_distinct_ascent_rows() {
         assert_eq!(Player::wing_constants(44), (0.125, 0.85, 2.75, 1.0, 0.15));
         assert_eq!(Player::wing_constants(45), (0.1, 0.95, 4.5, 1.0, 0.15));
-        // 30/31 keep the base 0.1 impulse here; the 0.15 boost is
-        // hover-down-gated at the call site (`:22194-22197`).
+        // 30/31 keep the base 0.1 impulse here; the call site applies the
+        // 0.15 impulse only when NOT hover-down (`:22355-22363`, `:22359-22362`).
         assert_eq!(Player::wing_constants(30).0, 0.1);
         assert_eq!(Player::wing_constants(31).0, 0.1);
     }
 
-    /// `Player.cs:14771-14775` + `:22239-22242`: the Soaring Insignia (4989)
+    /// `Player.cs:14864-14868` + `:22404-22407`: the Soaring Insignia (4989)
     /// arms `empressBrooch`, which refills the wing budget to max on every
     /// flying tick it stays non-zero (infinite flight).
     #[test]
@@ -45278,7 +45286,7 @@ mod s1_player_composite_tests {
         assert!(p.empress_brooch, "the brooch flag arms");
         // Fly: the budget drains to max each tick, never below max-1. The
         // initial jump burst (jump > 0) does NOT fly — wait it out first
-        // (the C# flag19 needs `jump == 0`, `:26786`).
+        // (the C# flag19 needs `jump == 0`, `:26971-26974`).
         let held = PlayerInput { jump: true, ..Default::default() };
         p.update(&w, held); // the ground jump
         for _ in 0..30 {
@@ -45295,7 +45303,7 @@ mod s1_player_composite_tests {
         }
     }
 
-    /// `Player.cs:25577-25589` + `:3990-3999`: a shell (861/3110/497) while
+    /// `Player.cs:25758-25770` + `:3977-3987`: a shell (861/3110/497) while
     /// wet turns the player merman, which gates `CanUseWingAbilities` (the
     /// hover dampening) and `WingAirLogicTweaks`.
     #[test]
@@ -45317,7 +45325,7 @@ mod s1_player_composite_tests {
         assert!(q.wet, "the player settles in the water");
         assert!(q.merman, "wet + shell: merman");
         // Gate V3: probe the hover-damp gate DIRECTLY (`hover_dampening`,
-        // `Player.cs:27404-27425` gated on `CanUseWingAbilities` `:3994`).
+        // `Player.cs:27591-27603` gated on `CanUseWingAbilities` `:3977-3987`).
         // A full `update` tick would run the merman swim (the wet jump arm
         // rewrites vy), masking the damp gate this witness pins. Set the
         // hover state by hand and call the damp fn: merman refuses it, so
@@ -45333,7 +45341,8 @@ mod s1_player_composite_tests {
         q.vy = 3.0;
         q.hover_dampening();
         // Merman blocks the damp: vy stays 3.0 (a non-merman hover would
-        // damp it to 3.0*0.9 = 2.7, then the float band snaps it to 1e-5).
+        // damp it to 3.0*0.9 = 2.7; the (-2, 1) float band `:27599` leaves
+        // 2.7 untouched — it only snaps values in (-2, 1) to 1e-5).
         assert_eq!(q.vy, 3.0, "merman blocks the hover damp: vy={}", q.vy);
         // Control: a non-merman player with the same hover state IS dampened.
         q.merman = false;
@@ -45381,8 +45390,8 @@ mod s1_player_composite_tests {
 
 /// S1-P-i05 — the useStyle-3 (Thrust) witnesses: the stab arm's
 /// `itemLocation` maths (`Player.cs:51745-51778`), the
-/// `ItemCheck_GetMeleeHitbox` rect (`:45164-45189`) and the run-key
-/// direction lock (`:19837`). WRITTEN NOT RUN (code-only mode).
+/// `ItemCheck_GetMeleeHitbox` rect (`:45571-45662`) and the run-key
+/// direction lock (`:19950`). WRITTEN NOT RUN (code-only mode).
 #[cfg(test)]
 mod s1_p_i05_thrust_tests {
     use super::*;
@@ -45413,14 +45422,14 @@ mod s1_p_i05_thrust_tests {
         assert_eq!(loc, [-1000.0, -1000.0], "0.6661 > 0.666: the C# gate hides it, a 2/3 gate would not");
     }
 
-    /// The extension maths (`Player.cs:51041-51053`), facing right:
+    /// The extension maths (`Player.cs:51755-51766`), facing right:
     /// `loc.X = pos.X + width/2 + (frame.W/2 - 4)*dir - num14` with
     /// `num14 = remaining * frame.W * dir * scale * 1.2 - 10*dir` — the
     /// item pushes FORWARD as `itemAnimation` falls. The umbrella 946's
-    /// 44x44 frame (`Item.cs:12321`), scale 1: at remaining 0.5,
+    /// 44x44 frame (`Item.cs:10473-10484`, the 946 row: useStyle 3), scale 1: at remaining 0.5,
     /// num14 = 0.5*44*1.2 - 10 = 16.4 (> 4, no snap), loc.X = 100 + 10 +
-    /// 18 - 16.4 = 111.6; the umbrella nudge -6 (`:51056`) lands 105.6.
-    /// Y = pos.Y + 24 (`:51042`).
+    /// 18 - 16.4 = 111.6; the umbrella nudge -6 (`:51770`) lands 105.6.
+    /// Y = pos.Y + 24 (`:51756`).
     #[test]
     fn s1_p_i05_the_stab_extends_then_retracts_verbatim() {
         // Mid-stab (remaining 0.5): num14 = 16.4, no snap.
@@ -45429,12 +45438,12 @@ mod s1_p_i05_thrust_tests {
         assert!((loc[1] - 224.0).abs() < 1e-6);
         assert!((rot - 0.8).abs() < 1e-6, "the stab rotation 0.8*dir");
         // The extension tail (remaining 0.1): num14 = 0.1*44*1.2 - 10 =
-        // -4.72 (< 4, facing right) SNAPS to 8 (`:51048-51051`) — the
+        // -4.72 (< 4, facing right) SNAPS to 8 (`:51762-51765`) — the
         // full extension holds: loc.X = 128 - 8 - 6 = 114.
         let (loc, _) = thrust_item_placement(100.0, 200.0, 20.0, 1.0, 0.1, 44.0, 1.0, 0.0, 946);
         assert!((loc[0] - 114.0).abs() < 1e-4, "the snap-to-8 extension: {}", loc[0]);
         // The no-snap arm near the boundary: at remaining 0.3, num14 =
-        // 0.3*44*1.2 - 10 = 5.84 (>= 4, no snap, `:51048`'s `< 4f`);
+        // 0.3*44*1.2 - 10 = 5.84 (>= 4, no snap, `:51762`'s `< 4f`);
         // loc.X = 128 - 5.84 - 6 = 116.16. (The exact-4 boundary itself is
         // not f32-pinnable: remaining = 14/52.8 rounds DOWN in f32 and
         // num14 lands 3.9999990 — the C# float would snap it too, so no
@@ -45446,17 +45455,17 @@ mod s1_p_i05_thrust_tests {
         let (loc, rot) = thrust_item_placement(100.0, 200.0, 20.0, -1.0, 0.5, 44.0, 1.0, 0.0, 946);
         assert!((loc[0] - 114.4).abs() < 1e-4, "the mirrored tip: {}", loc[0]);
         assert!((rot - -0.8).abs() < 1e-6);
-        // Facing left's snap: num14 > -4 snaps to -8 (`:51044-51047`).
+        // Facing left's snap: num14 > -4 snaps to -8 (`:51758-51761`).
         let (loc, _) = thrust_item_placement(100.0, 200.0, 20.0, -1.0, 0.1, 44.0, 1.0, 0.0, 946);
         assert!((loc[0] - (92.0 + 8.0 + 6.0)).abs() < 1e-4, "the left snap-to--8");
         // The scale factor (`:51757` GetAdjustedItemScale): scale 1.1
         // stretches the extension — num14 = 0.5*44*1.1*1.2 - 10 = 19.04.
         let (loc, _) = thrust_item_placement(100.0, 200.0, 20.0, 1.0, 0.5, 44.0, 1.1, 0.0, 946);
         assert!((loc[0] - (128.0 - 19.04 - 6.0)).abs() < 1e-3, "the scaled extension");
-        // The mountOffset rides Y (`:51042`).
+        // The mountOffset rides Y (`:51756`).
         let (loc, _) = thrust_item_placement(100.0, 200.0, 20.0, 1.0, 0.5, 44.0, 1.0, 5.0, 946);
         assert!((loc[1] - 229.0).abs() < 1e-6);
-        // A non-umbrella style-3 item takes no nudge (`:51054` gates on
+        // A non-umbrella style-3 item takes no nudge (`:51768` gates on
         // 946/4707) — the hypothetical row keeps loc.X = 111.6.
         let (loc, _) = thrust_item_placement(100.0, 200.0, 20.0, 1.0, 0.5, 44.0, 1.0, 0.0, 1);
         assert!((loc[0] - 111.6).abs() < 1e-4, "no nudge off the umbrella pair");
@@ -45465,7 +45474,7 @@ mod s1_p_i05_thrust_tests {
         assert!((loc[0] - 105.6).abs() < 1e-4);
     }
 
-    /// `ItemCheck_GetMeleeHitbox`'s style-3 rect (`Player.cs:45164-45189`)
+    /// `ItemCheck_GetMeleeHitbox`'s style-3 rect (`Player.cs:45571-45662`)
     /// — the wind-up `dontAttack`, the corner flips, the 1.4/0.6 shape
     /// and the umbrella +14/-10 pair, on the 44x44 frame at scale 1.
     #[test]
@@ -45488,18 +45497,18 @@ mod s1_p_i05_thrust_tests {
         let r = thrust_melee_hitbox(loc, 44.0, 44.0, 1.0, -1, 0.5, 946).expect("the stab attacks");
         assert_eq!(r, (53 + 10, 206, 51, 40), "the left-facing umbrella rect");
         // A non-umbrella style-3 rect keeps the plain 1.4/0.6 shape
-        // (`:45180` gates on 946/4707): W 61, H 26, no +14/-10.
+        // (`:45652` gates on 946/4707): W 61, H 26, no +14/-10.
         let (loc, _) = thrust_item_placement(100.0, 200.0, 20.0, 1.0, 0.5, 44.0, 1.0, 0.0, 1);
         let r = thrust_melee_hitbox(loc, 44.0, 44.0, 1.0, 1, 0.5, 1).expect("the stab attacks");
         assert_eq!(r, (111, 206, 61, 26), "the plain stab shape");
-        // The scale sizes the rect BEFORE the shape (`:45128-45130`):
+        // The scale sizes the rect BEFORE the shape (`:45600-45602`):
         // scale 1.1 -> 48x48 (44*1.1 = 48.4 truncated); W = 67 (48*1.4 =
         // 67.2), Y += 28 (48*0.6 = 28.8), H = 28; umbrella H 42, W 57.
         let r = thrust_melee_hitbox([100.0, 200.0], 44.0, 44.0, 1.1, 1, 0.5, 946).expect("attacks");
         assert_eq!(r, (100, 200 - 48 + 28, 57, 42), "the scaled rect");
     }
 
-    /// The direction lock (`Player.cs:19837`): a non-useTurn swing locks
+    /// The direction lock (`Player.cs:19950`): a non-useTurn swing locks
     /// the facing against the run keys; useTurn items and the idle state
     /// turn freely; the sandstorm owns its cadence.
     #[test]
@@ -45529,7 +45538,7 @@ mod s1_p_i05_thrust_tests {
         p.facing = 1;
         p.horizontal_movement(&w, PlayerInput::default(), 0.0);
         assert_eq!(p.facing, -1, "the idle turn is unlocked");
-        // The sandstorm dash owns the turn cadence (`:19837` !sandStorm).
+        // The sandstorm dash owns the turn cadence (`:19950` !sandStorm).
         p.facing = 1;
         p.sand_storm = true;
         p.horizontal_movement(&w, PlayerInput::default(), 0.0);
@@ -45539,9 +45548,9 @@ mod s1_p_i05_thrust_tests {
 
 /// S1-P-i27 — the minion target command witnesses (written, NOT run — the
 /// code-only branch carries no compiler): the summoner accessory
-/// target-priority fold (`Player.cs:12970-12984` + the grant rows
-/// `:14509-14527`/`:14585`/`:14601-14609`), the whip-range consumers
-/// (`:13852-13855`, `:13876-13881`, `ArmorSetBonuses.cs:15`), the rest-spot
+/// target-priority fold (`Player.cs:13055-13070` + the grant rows
+/// `:14602-14617`/`:14677-14680`/`:14693-14702`), the whip-range consumers
+/// (`:13939-13942`, `ArmorSetBonuses.cs:15`), the rest-spot
 /// aim (`MinionRestTargetAim`, `:57689-57751`) and the down-cardinal
 /// double-tap/hold driver (`:25196-25251`, `KeyDoubleTap` `:57515-57538`,
 /// `KeyHoldDown` `:57648-57666`).
@@ -45562,43 +45571,43 @@ mod s1_p_i27_tests {
         p
     }
 
-    /// `Player.cs:14510` + `:12970-12975` — the Silver Bracer: the fold
+    /// `Player.cs:14602-14604` + `:13055-13061` — the Silver Bracer: the fold
     /// adds +1 tag slot and +2f duration (the `minionDamage += 0f` half
     /// changes nothing).
     #[test]
     fn s1_p_i27_the_silver_bracer_scales_the_tag_stack() {
         let p = worn(6156);
-        assert!(p.acc_silver_bracer, "the grant row (:14510)");
-        assert_eq!(p.tag_effects.max_tag_effects(), 2, "(:12974)");
-        assert!((p.tag_effects.tag_effect_duration() - 3.0).abs() < 1e-4, "(:12973)");
-        assert!((p.minion_damage - 1.0).abs() < 1e-4, "the += 0f no-op (:12972)");
+        assert!(p.acc_silver_bracer, "the grant row (:14603)");
+        assert_eq!(p.tag_effects.max_tag_effects(), 2, "(:13060)");
+        assert!((p.tag_effects.tag_effect_duration() - 3.0).abs() < 1e-4, "(:13059)");
+        assert!((p.minion_damage - 1.0).abs() < 1e-4, "the += 0f no-op (:13058)");
         assert!((p.whip_range_multiplier - 1.0).abs() < 1e-4, "no whip-range row");
     }
 
-    /// `Player.cs:14513` + `:12976-12980` — the Mobius Strip: +1 tag slot
+    /// `Player.cs:14605-14607` + `:13062-13066` — the Mobius Strip: +1 tag slot
     /// and +0.1 whip range.
     #[test]
     fn s1_p_i27_the_mobius_strip_scales_the_tags_and_the_whip_range() {
         let p = worn(6158);
         assert!(p.acc_mobius_strip);
-        assert_eq!(p.tag_effects.max_tag_effects(), 2, "(:12978)");
+        assert_eq!(p.tag_effects.max_tag_effects(), 2, "(:13064)");
         assert!((p.tag_effects.tag_effect_duration() - 1.0).abs() < 1e-4);
-        assert!((p.whip_range_multiplier - 1.1).abs() < 1e-4, "(:12979)");
+        assert!((p.whip_range_multiplier - 1.1).abs() < 1e-4, "(:13065)");
     }
 
-    /// `Player.cs:14516` + `:12981-12984` — the Wicked Armlet: +1 tag slot
+    /// `Player.cs:14608-14610` + `:13067-13070` — the Wicked Armlet: +1 tag slot
     /// only.
     #[test]
     fn s1_p_i27_the_wicked_armlet_adds_one_tag_slot() {
         let p = worn(6159);
         assert!(p.acc_wicked_armlet);
-        assert_eq!(p.tag_effects.max_tag_effects(), 2, "(:12983)");
+        assert_eq!(p.tag_effects.max_tag_effects(), 2, "(:13069)");
         assert!((p.whip_range_multiplier - 1.0).abs() < 1e-4);
     }
 
-    /// `Player.cs:14523` — the Twilight Grasp arms BOTH flags: the fold
+    /// `Player.cs:14615-14617` — the Twilight Grasp arms BOTH flags: the fold
     /// stacks +2 slots and +2f duration (the bracer's rows then the
-    /// armlet's, `:12970-12984`'s if-order).
+    /// armlet's, `:13055-13070`'s if-order).
     #[test]
     fn s1_p_i27_the_twilight_grasp_arms_both_folds() {
         let p = worn(6163);
@@ -45607,7 +45616,7 @@ mod s1_p_i27_tests {
         assert!((p.tag_effects.tag_effect_duration() - 3.0).abs() < 1e-4);
     }
 
-    /// `Player.cs:14519-14520` — the Ouroboros Ring grants the Mobius flag
+    /// `Player.cs:14611-14614` — the Ouroboros Ring grants the Mobius flag
     /// (the `accSnakeBand` half has no port consumer).
     #[test]
     fn s1_p_i27_the_ouroboros_ring_rides_the_mobius_fold() {
@@ -45617,13 +45626,13 @@ mod s1_p_i27_tests {
         assert!((p.whip_range_multiplier - 1.1).abs() < 1e-4);
     }
 
-    /// `Player.cs:14605-14609` — the Silver Shield's bracer flag joins its
+    /// `Player.cs:14698-14702` — the Silver Shield's bracer flag joins its
     /// knockback/fire-walk row (the defense pass grants it).
     #[test]
     fn s1_p_i27_the_silver_shield_arms_the_bracer_fold() {
         let p = worn(6183);
         assert!(p.no_knockback && p.fire_walk, "the defense halves");
-        assert!(p.acc_silver_bracer, "(:14606)");
+        assert!(p.acc_silver_bracer, "(:14699)");
         assert_eq!(p.tag_effects.max_tag_effects(), 2);
         assert!((p.tag_effects.tag_effect_duration() - 3.0).abs() < 1e-4);
     }
@@ -45649,7 +45658,7 @@ mod s1_p_i27_tests {
         assert_eq!(p.facing, -1);
     }
 
-    /// `Player.cs:14585`/`:14601-14603` — the Armlet of Ruin and the Wicked
+    /// `Player.cs:14677-14680`/`:14693-14697` — the Armlet of Ruin and the Wicked
     /// Claws both arm the armlet fold; the Claws add +0.12 melee speed.
     #[test]
     fn s1_p_i27_the_armlet_combos_arm_the_wicked_fold() {
@@ -45661,11 +45670,11 @@ mod s1_p_i27_tests {
         assert_eq!(p.tag_effects.max_tag_effects(), 2);
         assert!(
             (p.melee_speed_bonus - 0.12).abs() < 1e-4,
-            "(:14603) — the raw grant; the i12 melee_speed(held_kind) accessor inverts it"
+            "(:14696) — the raw grant; the i12 melee_speed(held_kind) accessor inverts it"
         );
     }
 
-    /// The reset half (`Player.cs:18498`/`:18517-18522`): removing the
+    /// The reset half (`Player.cs:18599`/`:18618-18623`): removing the
     /// accessory drops the scalars back to the bases on the next tick.
     #[test]
     fn s1_p_i27_the_scalars_reset_when_the_accessory_leaves() {
@@ -45675,12 +45684,12 @@ mod s1_p_i27_tests {
         p.equipped[3] = 0;
         p.update(&w, PlayerInput::default());
         assert!(!p.acc_silver_bracer);
-        assert_eq!(p.tag_effects.max_tag_effects(), 1, "(:18517)");
-        assert!((p.tag_effects.tag_effect_duration() - 1.0).abs() < 1e-4, "(:18518)");
-        assert!((p.whip_range_multiplier - 1.0).abs() < 1e-4, "(:18498)");
+        assert_eq!(p.tag_effects.max_tag_effects(), 1, "(:18618)");
+        assert!((p.tag_effects.tag_effect_duration() - 1.0).abs() < 1e-4, "(:18619)");
+        assert!((p.whip_range_multiplier - 1.0).abs() < 1e-4, "(:18599)");
     }
 
-    /// `Player.cs:13852-13855` — the Tiki Mask's +0.1 whip range rides the
+    /// `Player.cs:13939-13942` — the Tiki Mask's +0.1 whip range rides the
     /// armor-piece pass (`grant_summon_caps`' seam — here the tr-core
     /// `set_stats` row carries only the SET half, the piece half is the
     /// world_sim grant; this witness pins the set half via `set_stats`).
@@ -45695,7 +45704,7 @@ mod s1_p_i27_tests {
             p.update(&w, PlayerInput::default());
         }
         // The set row's +0.2 (`ArmorSetBonuses.cs:15`); the piece +0.1
-        // (`:13854`) rides `grant_summon_caps` (the world_sim seam, not
+        // (`:13941`) rides `grant_summon_caps` (the world_sim seam, not
         // this update), so the player-update alone sees the set half.
         assert!((p.whip_range_multiplier - 1.2).abs() < 1e-4);
         assert_eq!(p.max_minions, 2, "the set's maxMinions++ (:14)");
@@ -45723,7 +45732,7 @@ mod s1_p_i27_tests {
             Vec2::new(20.0 * 16.0 + 8.0, 57.0 * 16.0),
             "the up-side clearance pick (:57724) + the drop window (:57728)"
         );
-        assert!(p.has_minion_rest_target(), "(:4060)");
+        assert!(p.has_minion_rest_target(), "(:4047)");
     }
 
     /// The air-mouse case (`:57696` false → num3 stays 0): the spot drops
@@ -45855,9 +45864,9 @@ mod s1_p_i27_tests {
             p.control_down = down;
             p.update_minion_rest_command(&w, mouse, down, false, false);
         };
-        // `:1780` — releaseDown spawns FALSE (no C# initializer): the very
+        // `:1764` — releaseDown spawns FALSE (no C# initializer): the very
         // first down press of a fresh player is swallowed (flag5 reads the
-        // un-armed latch); one idle tick arms it via the `:27636` refresh.
+        // un-armed latch); one idle tick arms it via the `:27830` refresh.
         tick(&mut p, false);
         // Press 1: arms the window, no aim yet.
         tick(&mut p, true);
@@ -45894,8 +45903,8 @@ mod s1_p_i27_tests {
     fn the_up_cardinal_double_tap_fires_with_the_post_confused_controls() {
         let w = ground_world();
         let mut p = Player::spawn(&w);
-        // The Forbidden set arms `setForbidden` every tick (`ArmorSetBonuses`
-        // `:472-474`; ResetEffects clears it at `:14600`).
+        // The Forbidden set arms `setForbidden` every tick (`ArmorSetBonuses.cs`
+        // `:474`; ResetEffects clears it at `:18846`).
         p.equipped[0] = 3776;
         p.equipped[1] = 3777;
         p.equipped[2] = 3778;
@@ -45943,8 +45952,8 @@ mod s1_p_i27_tests {
         assert!(!q.control_down, "Confused leaves controlDown from old up");
     }
 
-    /// The set-flag grants + the per-tick reset (`Player.cs:18743`/
-    /// `:18745`, the armor-set block): the Forbidden triple arms
+    /// The set-flag grants + the per-tick reset (`Player.cs:18844`/
+    /// `:18846`, the armor-set block): the Forbidden triple arms
     /// `setForbidden`, the Stardust triple `setStardust`; taking the
     /// armor off clears both on the next tick.
     #[test]
@@ -45957,24 +45966,24 @@ mod s1_p_i27_tests {
         for _ in 0..2 {
             p.update(&w, PlayerInput::default());
         }
-        assert!(p.set_forbidden, "the Forbidden triple (ArmorSetBonuses.cs:483)");
+        assert!(p.set_forbidden, "the Forbidden triple (ArmorSetBonuses.cs:474)");
         assert!(!p.set_stardust);
         p.equipped[0] = 3381;
         p.equipped[1] = 3382;
         p.equipped[2] = 3383;
         p.update(&w, PlayerInput::default());
-        assert!(p.set_stardust, "the Stardust triple (:482)");
-        assert!(!p.set_forbidden, "the reset clears the old set (:18745)");
+        assert!(p.set_stardust, "the Stardust triple (:473)");
+        assert!(!p.set_forbidden, "the reset clears the old set (:18846)");
         p.equipped[0] = 0;
         p.equipped[1] = 0;
         p.equipped[2] = 0;
         p.update(&w, PlayerInput::default());
-        assert!(!p.set_stardust, "(:18743)");
+        assert!(!p.set_stardust, "(:18844)");
     }
 
     /// W4-d12 — the Solar triple's flag grant + the per-tick reset
-    /// (`ArmorSetBonuses.cs:479`, `ApplySetBonus_Solar` `Player.cs:16369`,
-    /// the `Player.Update` clear `:25620`): the 2763/2764/2765 triple arms
+    /// (`ArmorSetBonuses.cs:470`, `ApplySetBonus_Solar` `Player.cs:16467-16470`,
+    /// the `Player.Update` clear `:25801`): the 2763/2764/2765 triple arms
     /// `setSolar`; taking the armor off clears it on the next tick (the
     /// `set_stardust` flag-only precedent).
     #[test]
@@ -45985,19 +45994,19 @@ mod s1_p_i27_tests {
         p.equipped[1] = 2764;
         p.equipped[2] = 2765;
         p.update(&w, PlayerInput::default());
-        assert!(p.set_solar, "the Solar triple (ArmorSetBonuses.cs:479)");
+        assert!(p.set_solar, "the Solar triple (ArmorSetBonuses.cs:470)");
         p.equipped[0] = 0;
         p.equipped[1] = 0;
         p.equipped[2] = 0;
         p.update(&w, PlayerInput::default());
-        assert!(!p.set_solar, "the per-tick clear (:25620)");
+        assert!(!p.set_solar, "the per-tick clear (:25801)");
     }
 
     // ---- W4-d21 fold 2: the petting machine (WRITTEN NOT RUN) -------------
 }
 
 /// W4-d8 retire (1) — the mount HeightOffset family
-/// (`Player.cs:3237-3371`): the five accessors + `BaseHeight` +
+/// (`Player.cs:3224-3358`): the five accessors + `BaseHeight` +
 /// `MountedCenter`/`MountedTop`, LIVE over the M2-MOUNT-1 grown hitbox.
 /// WRITTEN NOT RUN (code-only mode).
 #[cfg(test)]
@@ -46008,7 +46017,7 @@ mod w4_d8_height_offset_tests {
 
     /// The unmounted fold: every offset is 0, `BaseHeight` is the body
     /// height, `MountedCenter == center`, `MountedTop` is the top-centre
-    /// (`:3249`/`:3265`/`:3277`/`:3293`/`:3309` — the no-mount returns).
+    /// (`:3236`/`:3252`/`:3264`/`:3280`/`:3296` — the no-mount returns).
     #[test]
     fn w4_d8_the_unmounted_offsets_fold_to_zero() {
         let w = ground_world();
@@ -46024,12 +46033,12 @@ mod w4_d8_height_offset_tests {
     }
 
     /// The Unicorn (10) at frame 0: `playerYOffsets[0] = 28`, heightBoost
-    /// 34 (`mount.rs` UNICORN row, `Mount.cs:1426`). The grown box is 76
-    /// tall; `BaseHeight = 76 − 34 = 42` (`:3335`),
-    /// `HeightOffsetHitboxCenter = −28 + 34 = 6` (`Mount.cs:431`), so
+    /// 34 (`mount.rs` UNICORN row, `Mount.cs:1431`/`:1443`). The grown box is 76
+    /// tall; `BaseHeight = 76 − 34 = 42` (`:3322`),
+    /// `HeightOffsetHitboxCenter = −28 + 34 = 6` (`Mount.cs:435`), so
     /// `MountedCenter.Y = y + 21 + 6 = y + 27` — NOT the grown box's
     /// centre `y + 38`. `MountedTop.Y = y + 6`. `HeightMapOffset` is the
-    /// row's playerHeadOffset 34 (`Mount.cs:443`), `MountXOffset` 0 (no
+    /// row's playerHeadOffset 34 (`Mount.cs:447`), `MountXOffset` 0 (no
     /// row assigns playerXOffset).
     #[test]
     fn w4_d8_the_unicorn_offsets_ride_the_frame_and_boost() {
@@ -46041,12 +46050,12 @@ mod w4_d8_height_offset_tests {
         assert_eq!(p.height, 76.0);
         assert_eq!(p.y, top - 34.0);
         p.mount.test_set_frame(0);
-        assert_eq!(p.height_offset_visual(), 28.0, "playerYOffsets[0] (:419)");
-        assert_eq!(p.height_offset_hitbox_center(), 6.0, "−28 + 34 (:431)");
-        assert_eq!(p.height_offset_boost(), 34, "HeightBoost (:447)");
-        assert_eq!(p.height_map_offset(), 34, "playerHeadOffset (:443)");
+        assert_eq!(p.height_offset_visual(), 28.0, "playerYOffsets[0] (:423)");
+        assert_eq!(p.height_offset_hitbox_center(), 6.0, "−28 + 34 (:435)");
+        assert_eq!(p.height_offset_boost(), 34, "HeightBoost (:451)");
+        assert_eq!(p.height_map_offset(), 34, "playerHeadOffset (:447)");
         assert_eq!(p.mount_x_offset(), 0.0);
-        assert_eq!(p.base_height(), 42.0, "76 − 34 (:3335)");
+        assert_eq!(p.base_height(), 42.0, "76 − 34 (:3322)");
         assert_eq!(p.mounted_center(), (p.x + 10.0, p.y + 27.0));
         assert_eq!(p.mounted_top(), (p.x + 10.0, p.y + 6.0));
         // Frame 3 lifts the saddle: playerYOffsets[3] = 30 → hitbox 4.
@@ -46054,8 +46063,8 @@ mod w4_d8_height_offset_tests {
         assert_eq!(p.height_offset_visual(), 30.0);
         assert_eq!(p.height_offset_hitbox_center(), 4.0);
         assert_eq!(p.mounted_center().1, p.y + 25.0);
-        // A frame past totalFrames folds PlayerOffset to 0 (`:415-418`)
-        // but PlayerOffsetHitbox keeps the boost (`:431` reads it raw).
+        // A frame past totalFrames folds PlayerOffset to 0 (`:419-422`)
+        // but PlayerOffsetHitbox keeps the boost (`:435` reads it raw).
         p.mount.test_set_frame(16);
         assert_eq!(p.height_offset_visual(), 0.0);
         assert_eq!(p.height_offset_hitbox_center(), 34.0);
@@ -46068,8 +46077,8 @@ mod w4_d8_height_offset_tests {
     /// The Scutlix (9): flat `playerYOffsets = [16; 12]`, heightBoost 16
     /// → `HeightOffsetHitboxCenter` is 0 on EVERY in-range frame — the
     /// mounted centre rides `y + 21` (the C# saddle anchor sits exactly
-    /// where the unmounted centre did). The drill (8) heightBoost 20 with
-    /// `playerYOffsets[0] = 20` behaves the same.
+    /// where the unmounted centre did). The drill (8) heightBoost 16 with
+    /// `playerYOffsets[0] = 4` (`Mount.cs:1282`/`:1300`) behaves the same.
     #[test]
     fn w4_d8_the_scutlix_flat_offsets_cancel_the_boost() {
         let w = ground_world();
@@ -46119,7 +46128,7 @@ mod w4_e1b_witness_tests {
         (w, p)
     }
 
-    /// DROP verdict (d) deviation 1 — the climb gate `:21639`. At gravDir 1
+    /// DROP verdict (d) deviation 1 — the climb gate `:21804`. At gravDir 1
     /// the C# `(!(vy < gravity) || gravDir != -1)` disjunct is vacuously true,
     /// so a resting Rat (vy==0, no up/down key) RETURNS — no cling, no
     /// `sliding`. e1's old `&& !(vy < gravity)` AND wrongly clung. The fixed
@@ -46140,15 +46149,15 @@ mod w4_e1b_witness_tests {
         p.vy = 0.0; // resting — no keys, vy not > 0
         p.sliding = false;
         p.wall_climb_movement(&w, GRAVITY);
-        assert!(!p.sliding, "the resting Rat returns at :21639 (vacuous gravDir clause)");
+        assert!(!p.sliding, "the resting Rat returns at :21804 (vacuous gravDir clause)");
         // A direction key (controlUp → flag3) DOES cling: vy pins to -3.
         p.control_up = true;
         p.wall_climb_movement(&w, GRAVITY);
         assert!(p.sliding, "controlUp clings");
-        assert_eq!(p.vy, -3.0, ":21651 the climb-up impulse");
+        assert_eq!(p.vy, -3.0, ":21816 the climb-up impulse");
     }
 
-    /// DROP verdict (d) deviation 2 — the level-1 slide gate `:21709`. The
+    /// DROP verdict (d) deviation 2 — the level-1 slide gate `:21874`. The
     /// `!(vy < -0.5) || gravDir != -1` disjunct is vacuous at gravDir 1; a
     /// fast-RISING Rat (vy < -0.5, no keys) returns. Only `vy > 0.5` survives.
     #[test]
@@ -46165,15 +46174,15 @@ mod w4_e1b_witness_tests {
         p.vy = -2.0; // rising fast — the old unguarded disjunct clung here
         p.sliding = false;
         p.wall_climb_movement(&w, GRAVITY);
-        assert!(!p.sliding, "the rising Rat returns at :21709");
+        assert!(!p.sliding, "the rising Rat returns at :21874");
         // Falling past 0.5 with no keys clings (vy pins to 0.5).
         p.vy = 1.0;
         p.wall_climb_movement(&w, GRAVITY);
         assert!(p.sliding, "vy > 0.5 clings");
-        assert_eq!(p.vy, 0.5, ":21724 the no-key slide velocity");
+        assert_eq!(p.vy, 0.5, ":21889 the no-key slide velocity");
     }
 
-    /// DROP verdict (d) deviations 3+4 — the wallslide gates `:21777`/`:21814`.
+    /// DROP verdict (d) deviations 3+4 — the wallslide gates `:21942`/`:21979`.
     /// The >=2 arm needs `wall && vy > 0` (the `vy < gravity` disjunct is dead
     /// at gravDir 1); the single-boot arm needs `wall && vy > 0.5` — the old
     /// unguarded `|| vy < -0.5` slid a rising player with NO wall.
@@ -46186,27 +46195,27 @@ mod w4_e1b_witness_tests {
         p.vy = 0.0; // resting — the >=2 arm returns (vy not > 0)
         p.sliding = false;
         p.wallslide_movement(&w, GRAVITY);
-        assert!(!p.sliding, ":21777 the resting wallslide returns");
+        assert!(!p.sliding, ":21942 the resting wallslide returns");
         // Single-boot, rising, NO wall contact (slide_dir 0 → early return is
         // separate; here keep the wall but vy < 0): the else-if must NOT fire.
         p.spiked_boots = 1;
         p.vy = -2.0;
         p.sliding = false;
         p.wallslide_movement(&w, GRAVITY);
-        assert!(!p.sliding, ":21814 the unguarded vy<-0.5 slide is gone");
+        assert!(!p.sliding, ":21979 the unguarded vy<-0.5 slide is gone");
         // Falling past 0.5 against the wall: the single-boot slide fires.
         p.vy = 1.0;
         p.wallslide_movement(&w, GRAVITY);
         assert!(p.sliding, "wall && vy>0.5 slides");
-        assert_eq!(p.vy, 0.5, ":21823 the no-down slide velocity");
+        assert_eq!(p.vy, 0.5, ":21988 the no-down slide velocity");
     }
 
     /// KEEP-E1 (verdict (f)) — the `falling` flag is captured at the movement
     /// HEAD (`Player.cs:28267-28275`, |vy| > gravity BEFORE the collision
     /// resolve), so a landing tick reaches FloorVisuals with vy==0 but
     /// falling=true and the 20-dust burst fires. The port's capture lives at
-    /// `player.rs:17307` (update_with_grapple) and its `move_vanilla` mirror
-    /// at `player.rs:25895`; driven through the ported `Player::update` path.
+    /// `player.rs:17370` (update_with_grapple) and its `move_vanilla` mirror
+    /// at `player.rs:26424`; driven through the ported `Player::update` path.
     #[test]
     fn w4_e1b_falling_head_capture_fires_on_landing() {
         let w = ground_world();
@@ -46224,11 +46233,11 @@ mod w4_e1b_witness_tests {
         assert!(b.falling, "the head capture reaches FloorVisuals with falling=true");
     }
 
-    /// KEEP-E1 — the floor-dust gate `:23740` is `!base.wet && !mount.Cart`,
+    /// KEEP-E1 — the floor-dust gate `:23916` is `!base.wet && !mount.Cart`,
     /// where `base.wet` is WetCollision (ANY liquid). The port's four-flag
     /// union (water/lava/honey/shimmer) gates it; the old water-only `wet`
     /// let lava/honey/shimmer feet spawn floor dust. The Stinky buff-120 grant
-    /// (`:23732`) reads the REAL tile BEFORE the slope carve-out.
+    /// (`:23908-23911`) reads the REAL tile BEFORE the slope carve-out.
     #[test]
     fn w4_e1b_floor_dust_any_wet_gate_and_stinky_buff() {
         let mut w = ground_world();
@@ -46248,35 +46257,71 @@ mod w4_e1b_witness_tests {
         p.honey_wet = false;
         p.shimmer_wet = false;
         p.floor_visuals(&w, false);
-        assert!(p.buffs.find_buff_index(120).is_some(), ":23732 the Stinky buff-120 grant");
+        assert!(p.buffs.find_buff_index(120).is_some(), ":23908 the Stinky buff-120 grant");
         assert!(p.pending_floor_dust.is_some(), "dry feet queue the floor dust");
         // Lava-wet feet: ANY liquid suppresses the dust (the union gate).
         p.pending_floor_dust = None;
         p.lava_wet = true;
         p.floor_visuals(&w, false);
-        assert!(p.pending_floor_dust.is_none(), ":23740 lava-wet feet spawn no floor dust");
+        assert!(p.pending_floor_dust.is_none(), ":23916 lava-wet feet spawn no floor dust");
         // A sloped tile in the window suppresses the dust KIND (not the buff):
         // f3's host still queues with kind = -1; the drain's allow-list refuses.
         p.lava_wet = false;
         p.pending_floor_dust = None;
         w.tiles[i].set_slope(1);
         p.floor_visuals(&w, false);
-        assert_eq!(p.pending_floor_dust.map(|b| b.kind), Some(-1), ":23736 the slope carve-out suppresses the dust KIND");
+        assert_eq!(p.pending_floor_dust.map(|b| b.kind), Some(-1), ":23912 the slope carve-out suppresses the dust KIND");
         assert!(p.buffs.find_buff_index(120).is_some(), "the buff reads the real tile, pre-carve-out");
     }
 
-    /// KEEP-E1 — the floor-dust falling chain `:24026` uses the INTEGER half
+    /// KEEP-E1 — the floor-dust falling chain `:24202` uses the INTEGER half
     /// `(float)(base.width / 2)`. For an odd width the C# truncates: width 21
-    /// → 21/2 = 10 (not 10.5). The port's `(b.width as i32 / 2) as f32` matches.
+    /// → 21/2 = 10 (not 10.5). Drives the real `player_dust::drain_floor_dust`
+    /// with a 21-px box and checks the resulting puffs' velocity.X.
     #[test]
     fn w4_e1b_floor_dust_integer_half_width() {
-        let width = 21.0f32;
-        let csharp_half = (width as i32 / 2) as f32; // (int)(21/2) = 10
-        assert_eq!(csharp_half, 10.0, "the integer half truncates 21/2 to 10");
-        assert_ne!(csharp_half, width / 2.0, "not the float half 10.5");
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = World::new("dust".into(), 64, 128);
+        app.gfx_quality.max_dust_to_draw = 6000;
+        app.camera = Vec2::new(320.0, 640.0);
+        *app.rngs.stream(crate::app::RngKey::UpdatePlayers) = tr_core::UnifiedRandom::new(0x5EED);
+        let b = FloorDust {
+            kind: 147, // snow -> type 76 (allowed)
+            frame_x: 0,
+            frame_y: 0,
+            paint: 0,
+            falling: true, // 20 puffs
+            x: 300.0,
+            y: 600.0,
+            width: 21.0, // odd width: int half 10, float half 10.5
+            height: 42.0,
+            vx: 3.0,
+            vy: 0.0,
+        };
+        crate::player_dust::drain_floor_dust(&mut app, b);
+        let live: Vec<_> = app.dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(live.len(), 20, "a falling landing bursts 20 puffs");
+        let num5 = b.vx.clamp(-6.0, 6.0);
+        for d in &live {
+            assert_eq!(d.dust_type, 76);
+            // `:24213` subtracts `num5` from position.X after the velocity arm.
+            let spawn_x = d.position.x + num5;
+            let expected = (spawn_x - (b.x + 10.0)) * 0.2 + num5 * 0.3;
+            assert!(
+                (d.velocity.x - expected).abs() < 1e-3,
+                "(spawn_x - (b.x + int_half(21))) * 0.2 = int half 10 (`:24202`); got {} expected {}",
+                d.velocity.x,
+                expected
+            );
+            let float_half = (spawn_x - (b.x + 10.5)) * 0.2 + num5 * 0.3;
+            assert!(
+                (d.velocity.x - float_half).abs() > 0.05,
+                "the float half 10.5 would shift velocity.X by 0.1"
+            );
+        }
     }
 
-    /// KEEP-E1 — the drown bubble `:23283` gate is
+    /// KEEP-E1 — the drown bubble `:23454` gate is
     /// `!flag || Next(20) != 0 || lavaWet || honeyWet`: the Next(20) draw rides
     /// whenever drowning, BEFORE the wet flags refuse. The f3-canonical host
     /// draws the gate inside the drowning arm, then the wet flags refuse (the
@@ -46311,25 +46356,25 @@ mod w4_e1b_witness_tests {
         let mut rng = CountRng { ranges: Vec::new() };
         p.check_drowning(&w, &mut rng);
         assert!(p.pending_sticky_dust.is_empty(), "the wet flags refuse the bubble");
-        assert!(rng.ranges.contains(&(0, 20)), "the Next(20) draw rode before the wet refuse (:23283)");
+        assert!(rng.ranges.contains(&(0, 20)), "the Next(20) draw rode before the wet refuse (:23454)");
     }
 
-    /// KEEP-E1 — the stealth spawn default is `1f` (`Player.cs:1562`), not
+    /// KEEP-E1 — the stealth spawn default is `1f` (`Player.cs:1546`), not
     /// 0.0. e1's old 0.0 made the Vortex recovery ramp fire 25 ring ticks on
     /// the first equip. DROP-at-merge (f3-canonical) but pinned here.
     #[test]
     fn w4_e1b_stealth_spawns_at_one() {
         let w = ground_world();
         let p = Player::spawn(&w);
-        assert_eq!(p.stealth, 1.0, ":1562 public float stealth = 1f");
+        assert_eq!(p.stealth, 1.0, ":1546 public float stealth = 1f");
     }
 
-    /// KEEP-E1 — the stealth chain's final else (`:25896-25899`) pins
+    /// KEEP-E1 — the stealth chain's final else (`:26078-26081`) pins
     /// `stealth = 1f` when no stealth source is armed, and the set-loss
-    /// disarm (`:16315-16321`) clears the toggle. The f3-canonical
+    /// disarm (`:16416-16422`) clears the toggle. The f3-canonical
     /// `update_stealth` carries the fallback (the e1b-141 merge dropped
     /// e1's vortex-arm-only copy); the disarm rides the tick's
-    /// UpdateArmorSets tail. The ranged knockback scale (`:53364-53367`)
+    /// UpdateArmorSets tail. The ranged knockback scale (`:54028-54031`)
     /// reads the live stealth.
     #[test]
     fn w4_e1b_vortex_final_else_and_set_loss_disarm() {
@@ -46339,29 +46384,29 @@ mod w4_e1b_witness_tests {
         p.set_vortex = false;
         p.vortex_stealth_active = true;
         p.update_stealth();
-        assert_eq!(p.stealth, 1.0, ":25896 the final else pins stealth=1f");
+        assert_eq!(p.stealth, 1.0, ":26080 the final else pins stealth=1f");
         // With the set armed + active, the ramp fades and the rings queue.
         p.set_vortex = true;
         p.vortex_stealth_active = true;
         p.stealth = 1.0;
         p.update_stealth();
-        assert!((p.stealth - 0.96).abs() < 1e-5, ":25831 the -0.04 fade");
+        assert!((p.stealth - 0.96).abs() < 1e-5, ":26014 the -0.04 fade");
         assert!(p.take_vortex_stealth_dust().is_some(), "flag11 queues the rings");
-        // The set-loss disarm rides UpdateArmorSets_Always_Vortex (:16319):
+        // The set-loss disarm rides UpdateArmorSets_Always_Vortex (:16420):
         // a tick with no Vortex armour clears the toggle.
         p.vortex_stealth_active = true;
         p.update(&w, PlayerInput::default());
-        assert!(!p.vortex_stealth_active, ":16315 the set-loss disarms the toggle");
+        assert!(!p.vortex_stealth_active, ":16420 the set-loss disarms the toggle");
         // The ranged kb scale: 1 + (1-stealth)*0.5 at stealth 0.5 → 1.25.
         let ranged = crate::registry::get(435).unwrap();
         p.set_vortex = true;
         p.shroomite_stealth = false;
         p.stealth = 0.5;
-        assert!((p.weapon_knockback(ranged, 4.0) - 5.0).abs() < 1e-5, ":53364 the Vortex kb scale");
+        assert!((p.weapon_knockback(ranged, 4.0) - 5.0).abs() < 1e-5, ":54030 the Vortex kb scale");
     }
 
-    /// KEEP-E1 — `ResetEffects` zeroes `aggro` per tick (`:18377`); the Vortex
-    /// stealth writer (`:25847`) subtracts from it. Without the reset the
+    /// KEEP-E1 — `ResetEffects` zeroes `aggro` per tick (`:18478`); the Vortex
+    /// stealth writer (`:26029`) subtracts from it. Without the reset the
     /// subtraction accumulates across ticks.
     #[test]
     fn w4_e1b_aggro_resets_each_tick() {
@@ -46370,11 +46415,11 @@ mod w4_e1b_witness_tests {
         p.aggro = -500;
         p.update(&w, PlayerInput::default());
         // ResetEffects zeroes it; no stealth source re-subtracts this tick.
-        assert_eq!(p.aggro, 0, ":18377 ResetEffects aggro = 0");
+        assert_eq!(p.aggro, 0, ":18478 ResetEffects aggro = 0");
     }
 
-    /// KEEP-E1 — the climbing grants (`:15038-15066`) and the frog family
-    /// (`:14426-14444`) arm `spiked_boots` (the wall machines' gate input).
+    /// KEEP-E1 — the climbing grants (`:15138-15167`) and the frog family
+    /// (`:14519-14537`) arm `spiked_boots` (the wall machines' gate input).
     /// 953/975 +1, 976 +2, 984 =2; 3995/3996 +2 (3994 none).
     #[test]
     fn w4_e1b_climbing_and_frog_grants_arm_spiked_boots() {
@@ -46385,23 +46430,23 @@ mod w4_e1b_witness_tests {
             p.update(&w, PlayerInput::default());
             p.spiked_boots
         };
-        assert_eq!(boots(953), 1, ":15040 Climbing Claws ++");
-        assert_eq!(boots(975), 1, ":15044 Shoe Spikes ++");
-        assert_eq!(boots(976), 2, ":15048 Tiger Climbing Gear += 2");
-        assert_eq!(boots(984), 2, ":15066 Master Ninja Gear = 2");
-        assert_eq!(boots(3994), 0, ":14426 the Flipper bundle has no boots");
-        assert_eq!(boots(3995), 2, ":14437 the Frog Leg bundle += 2");
-        assert_eq!(boots(3996), 2, ":14443 the Tiger Frog bundle += 2");
+        assert_eq!(boots(953), 1, ":15140 Climbing Claws ++");
+        assert_eq!(boots(975), 1, ":15144 Shoe Spikes ++");
+        assert_eq!(boots(976), 2, ":15148 Tiger Climbing Gear += 2");
+        assert_eq!(boots(984), 2, ":15166 Master Ninja Gear = 2");
+        assert_eq!(boots(3994), 0, ":14519 the Flipper bundle has no boots");
+        assert_eq!(boots(3995), 2, ":14530 the Frog Leg bundle += 2");
+        assert_eq!(boots(3996), 2, ":14536 the Tiger Frog bundle += 2");
         // The frog bundle's auto-jump + jump-speed + safe-fall ride too.
         let mut p = Player::spawn(&w);
         p.equipped[3] = 3995;
         p.update(&w, PlayerInput::default());
-        assert!(p.auto_jump && p.acc_flipper, ":14433-14436");
-        assert_eq!(p.extra_fall, 10, ":14435");
+        assert!(p.auto_jump && p.acc_flipper, ":14526-14529");
+        assert_eq!(p.extra_fall, 10, ":14528");
     }
 
     /// KEEP-E1 — the Cloud double-jump visual ALSO needs the Sandstorm option
-    /// spent or absent (`:21894` `canJumpAgain_Sandstorm || !hasJumpOption_Sandstorm`).
+    /// spent or absent (`:22059` `canJumpAgain_Sandstorm || !hasJumpOption_Sandstorm`).
     /// An unspent Sandstorm suppresses the Cloud puff.
     #[test]
     fn w4_e1b_cloud_visual_suppressed_by_unspent_sandstorm() {
@@ -46416,14 +46461,14 @@ mod w4_e1b_witness_tests {
         p.can_jump_again[ExtraJump::Sandstorm.index()] = false;
         p.pending_double_jump_dust = None;
         p.double_jump_visuals();
-        assert!(p.pending_double_jump_dust.is_none(), ":21894 the unspent Sandstorm suppresses Cloud");
+        assert!(p.pending_double_jump_dust.is_none(), ":22059 the unspent Sandstorm suppresses Cloud");
         // Sandstorm spent → the Cloud puff fires.
         p.can_jump_again[ExtraJump::Sandstorm.index()] = true;
         p.double_jump_visuals();
         assert!(p.pending_double_jump_dust.is_some(), "the spent Sandstorm frees the Cloud puff");
     }
 
-    /// KEEP-E1 — an active dash cancels the Vortex stealth (`:21379`).
+    /// KEEP-E1 — an active dash cancels the Vortex stealth (`:21541`).
     #[test]
     fn w4_e1b_active_dash_cancels_vortex_stealth() {
         let w = ground_world();
@@ -46434,35 +46479,35 @@ mod w4_e1b_witness_tests {
         p.vx = 20.0; // past the threshold → the fast-decay early return
         p.vortex_stealth_active = true;
         p.dash_movement(&w, PlayerInput::default(), &[]);
-        assert!(!p.vortex_stealth_active, ":21379 the active dash disarms the stealth");
+        assert!(!p.vortex_stealth_active, ":21541 the active dash disarms the stealth");
     }
 
     /// KEEP-E1 — the wall-cling/double-jump-visual block lives in the
-    /// `grappling[0] == -1 && !tongued` movement arm (`:26494`): a tongued
+    /// `grappling[0] == -1 && !tongued` movement arm (`:26678`): a tongued
     /// player never wall-clings or runs the jump==0 visual cancel. The
     /// differential: with jump==0 and a performing jump armed, the ungated
-    /// tick cancels it (`:26755`); the tongued tick skips the whole block.
+    /// tick cancels it (`:26940`); the tongued tick skips the whole block.
     #[test]
     fn w4_e1b_wall_block_gated_on_grapple_and_tongue() {
         let (w, mut p) = wall_world_and_player();
         p.performing_jump = Some(ExtraJump::Cloud);
-        p.jump = 0; // the :26753 cancel trigger
+        p.jump = 0; // the :26938 cancel trigger
         p.tongued = false;
         p.update(&w, PlayerInput::default());
-        assert!(p.performing_jump.is_none(), "the ungated tick cancels the jump visual (:26755)");
+        assert!(p.performing_jump.is_none(), "the ungated tick cancels the jump visual (:26940)");
         // Tongued: the block is skipped — the performing jump survives.
         let (w2, mut q) = wall_world_and_player();
         q.performing_jump = Some(ExtraJump::Cloud);
         q.jump = 0;
         q.tongued = true;
         q.update(&w2, PlayerInput::default());
-        assert!(q.performing_jump.is_some(), "the tongued player skips the wall/visual block (:26494)");
+        assert!(q.performing_jump.is_some(), "the tongued player skips the wall/visual block (:26678)");
     }
 }
 
-/// W4-f3 — the wall-climb/wallslide machines (`Player.cs:21607-21840`), the
-/// climbing-accessory grants (`:15038-15066`/`:14426-14444`) and the Vortex/
-/// Shroomite stealth machine (`:25733-25899`). Code-only mode: WRITTEN NOT RUN.
+/// W4-f3 — the wall-climb/wallslide machines (`Player.cs:21770-22005`), the
+/// climbing-accessory grants (`:15138-15167`/`:14519-14537`) and the Vortex/
+/// Shroomite stealth machine (`:25966-26081`). Code-only mode: WRITTEN NOT RUN.
 #[cfg(test)]
 mod w4_f3_wall_stealth_tests {
     use super::*;
@@ -46502,7 +46547,7 @@ mod w4_f3_wall_stealth_tests {
         p
     }
 
-    /// `:15038-15049` — the Climbing Claws (953) and Shoe Spikes (975) each
+    /// `:15138-15149` — the Climbing Claws (953) and Shoe Spikes (975) each
     /// grant ONE level; the Tiger Climbing Gear (976) grants TWO. Two claws
     /// stack to 2 (the cling threshold).
     #[test]
@@ -46511,23 +46556,23 @@ mod w4_f3_wall_stealth_tests {
         let mut p = Player::spawn(&w);
         p.equipped[3] = 953;
         p.update(&w, PlayerInput::default());
-        assert_eq!(p.spiked_boots, 1, "the Climbing Claws (:15040)");
+        assert_eq!(p.spiked_boots, 1, "the Climbing Claws (:15140)");
         p.equipped[4] = 975;
         p.update(&w, PlayerInput::default());
-        assert_eq!(p.spiked_boots, 2, "the Shoe Spikes stack (:15044)");
+        assert_eq!(p.spiked_boots, 2, "the Shoe Spikes stack (:15144)");
         p.equipped[3] = 0;
         p.equipped[4] = 976;
         p.update(&w, PlayerInput::default());
-        assert_eq!(p.spiked_boots, 2, "the Tiger Climbing Gear (:15048)");
-        // The Master Ninja Gear ASSIGNS 2 (`:15066`), it does not add.
+        assert_eq!(p.spiked_boots, 2, "the Tiger Climbing Gear (:15148)");
+        // The Master Ninja Gear ASSIGNS 2 (`:15166`), it does not add.
         p.equipped[4] = 984;
         p.equipped[5] = 976;
         p.update(&w, PlayerInput::default());
-        assert!(p.spiked_boots >= 2, "the Master Ninja Gear (:15066)");
+        assert!(p.spiked_boots >= 2, "the Master Ninja Gear (:15166)");
         assert_eq!(p.dash_type, 1, "the Tabi dash rides the same row");
     }
 
-    /// `:14432-14444` — the Frog Gear (3995) and Frog Webbing (3996) grant two
+    /// `:14519-14537` — the Frog Gear (3995) and Frog Webbing (3996) grant two
     /// levels + the auto-jump/jump-speed/safe-fall bundle; the Flipper (3994)
     /// grants the bundle + the flipper but NO boots.
     #[test]
@@ -46536,38 +46581,38 @@ mod w4_f3_wall_stealth_tests {
         let mut p = Player::spawn(&w);
         p.equipped[3] = 3995;
         p.update(&w, PlayerInput::default());
-        assert_eq!(p.spiked_boots, 2, "the Frog Gear (:14437)");
-        assert!(p.acc_flipper, "the Gear's flipper (:14436)");
-        assert!(p.auto_jump && p.extra_fall >= 10, "the bundle (:14433-14435)");
+        assert_eq!(p.spiked_boots, 2, "the Frog Gear (:14530)");
+        assert!(p.acc_flipper, "the Gear's flipper (:14529)");
+        assert!(p.auto_jump && p.extra_fall >= 10, "the bundle (:14526-14528)");
         p.equipped[3] = 3994;
         p.update(&w, PlayerInput::default());
-        assert_eq!(p.spiked_boots, 0, "the Flipper grants no boots (:14426-14431)");
-        assert!(p.acc_flipper, "the Flipper's flipper (:14430)");
+        assert_eq!(p.spiked_boots, 0, "the Flipper grants no boots (:14519-14524)");
+        assert!(p.acc_flipper, "the Flipper's flipper (:14523)");
     }
 
-    /// `:21775-21812` — level-2 wallslide: falling against a two-high wall
+    /// `:21940-21978` — level-2 wallslide: falling against a two-high wall
     /// clings (vy = -gravity + 1e-5, sliding). The down key drops at 4 and
-    /// queues the type-31 puff (`:21790`).
+    /// queues the type-31 puff (`:21955`).
     #[test]
     fn w4_f3_the_level2_wallslide_clings_and_drops() {
         let w = wall_world();
         let mut p = at_wall(&w, 2, false);
         p.wallslide_movement(&w, 0.4);
-        assert!(p.sliding, "the cling latches (:21812)");
-        assert!((p.vy - (-0.4 + 1e-5)).abs() < 1e-6, "the cling cancels gravity (:21810)");
+        assert!(p.sliding, "the cling latches (:21977)");
+        assert!((p.vy - (-0.4 + 1e-5)).abs() < 1e-6, "the cling cancels gravity (:21975)");
         assert!(p.take_wall_dust().is_none(), "the cling plays no dust");
         // The down key drops at 4 with dust.
         let mut p = at_wall(&w, 2, false);
         p.control_down = true;
         p.wallslide_movement(&w, 0.4);
         assert!(p.sliding);
-        assert_eq!(p.vy, 4.0, "the down-drop (:21789)");
-        let b = p.take_wall_dust().expect("the down-drop puff (:21790)");
+        assert_eq!(p.vy, 4.0, "the down-drop (:21954)");
+        let b = p.take_wall_dust().expect("the down-drop puff (:21955)");
         assert_eq!(b.slide_dir, 1);
         assert!(!b.rat_mount, "on foot — no Rat scale halving");
     }
 
-    /// `:21814-21826` — level-1 wallslide: only a >0.5 fall slows (down 4, else
+    /// `:21979-22004` — level-1 wallslide: only a >0.5 fall slows (down 4, else
     /// 0.5), always with dust. A slow fall (vy <= 0.5) does nothing.
     #[test]
     fn w4_f3_the_level1_wallslide_slows_a_fast_fall() {
@@ -46576,22 +46621,22 @@ mod w4_f3_wall_stealth_tests {
         p.vy = 2.0;
         p.wallslide_movement(&w, 0.4);
         assert!(p.sliding);
-        assert_eq!(p.vy, 0.5, "the level-1 slide (:21823)");
-        assert!(p.take_wall_dust().is_some(), "the slide puff (:21826)");
+        assert_eq!(p.vy, 0.5, "the level-1 slide (:21988)");
+        assert!(p.take_wall_dust().is_some(), "the slide puff (:21991)");
         // A slow fall does not engage.
         let mut p = at_wall(&w, 1, false);
         p.vy = 0.3;
         p.wallslide_movement(&w, 0.4);
-        assert!(!p.sliding, "vy <= 0.5 refuses (:21814)");
+        assert!(!p.sliding, "vy <= 0.5 refuses (:21979)");
         assert!(p.take_wall_dust().is_none());
         // No boots at all refuses.
         let mut p = at_wall(&w, 0, false);
         p.vy = 2.0;
         p.wallslide_movement(&w, 0.4);
-        assert!(!p.sliding, "spikedBoots <= 0 refuses (:21753)");
+        assert!(!p.sliding, "spikedBoots <= 0 refuses (:21918)");
     }
 
-    /// `:21637-21705` — the Rat's level-2 climb: up climbs at -3, down at 4,
+    /// `:21802-21871` — the Rat's level-2 climb: up climbs at -3, down at 4,
     /// both queue dust; neither key clings. The Rat snapshot carries the
     /// scale-halving flag.
     #[test]
@@ -46601,36 +46646,36 @@ mod w4_f3_wall_stealth_tests {
         p.control_up = true;
         p.wall_climb_movement(&w, 0.4);
         assert!(p.sliding);
-        assert_eq!(p.vy, -3.0, "the climb-up (:21651)");
-        let b = p.take_wall_dust().expect("the climb-up puff (:21654)");
-        assert!(b.rat_mount, "the Rat halves the scale (:21669)");
+        assert_eq!(p.vy, -3.0, "the climb-up (:21816)");
+        let b = p.take_wall_dust().expect("the climb-up puff (:21819)");
+        assert!(b.rat_mount, "the Rat halves the scale (:21834)");
         // Down climbs at 4.
         let mut p = at_wall(&w, 2, true);
         p.control_down = true;
         p.wall_climb_movement(&w, 0.4);
-        assert_eq!(p.vy, 4.0, "the climb-down (:21675)");
-        assert!(p.take_wall_dust().is_some(), "(:21678)");
+        assert_eq!(p.vy, 4.0, "the climb-down (:21840)");
+        assert!(p.take_wall_dust().is_some(), "(:21843)");
         // Neither key clings against gravity.
         let mut p = at_wall(&w, 2, true);
         p.wall_climb_movement(&w, 0.4);
         assert!(p.sliding);
-        assert!((p.vy - (-0.4 + 1e-5)).abs() < 1e-6, "the cling (:21703)");
+        assert!((p.vy - (-0.4 + 1e-5)).abs() < 1e-6, "the cling (:21868)");
         assert!(p.take_wall_dust().is_none(), "the cling plays no dust");
     }
 
     /// `:21772-21776` — WallClimbMovement is a no-op off the Rat; the wall
-    /// machines are exclusive (`:26758-26765`).
+    /// machines are exclusive (`:26943-26950`).
     #[test]
     fn w4_f3_the_climb_machine_needs_the_rat() {
         let w = wall_world();
         let mut p = at_wall(&w, 2, false);
         p.control_up = true;
         p.wall_climb_movement(&w, 0.4);
-        assert!(!p.sliding, "no Rat — the machine returns (:21610)");
+        assert!(!p.sliding, "no Rat — the machine returns (:21775)");
         assert!(p.take_wall_dust().is_none());
     }
 
-    /// `:25826-25895` — the Vortex machine: inactive recovers +0.04 toward 1,
+    /// `:26008-26081` — the Vortex machine: inactive recovers +0.04 toward 1,
     /// active fades -0.04 toward 0 with the ranged bonuses + the run-speed cut.
     /// A transition tick (no clamp) queues the ring; a clamped tick does not.
     #[test]
@@ -46641,8 +46686,8 @@ mod w4_f3_wall_stealth_tests {
         p.stealth = 0.5;
         p.vortex_stealth_active = false;
         p.update_stealth();
-        assert!((p.stealth - 0.54).abs() < 1e-6, "the recovery (+0.04, :25858)");
-        assert!(p.take_vortex_stealth_dust().is_some(), "flag11 — the ring (:25865)");
+        assert!((p.stealth - 0.54).abs() < 1e-6, "the recovery (+0.04, :26040)");
+        assert!(p.take_vortex_stealth_dust().is_some(), "flag11 — the ring (:26054)");
         // Active fades and applies the bonuses.
         let mut p = Player::spawn(&w);
         p.set_vortex = true;
@@ -46650,20 +46695,20 @@ mod w4_f3_wall_stealth_tests {
         p.vortex_stealth_active = true;
         let rd0 = p.ranged_damage;
         p.update_stealth();
-        assert!((p.stealth - 0.46).abs() < 1e-6, "the fade (-0.04, :25832)");
-        assert!(p.ranged_damage > rd0, "the ranged bonus (:25845)");
-        assert!(p.take_vortex_stealth_dust().is_some(), "flag11 (:25839)");
+        assert!((p.stealth - 0.46).abs() < 1e-6, "the fade (-0.04, :26014)");
+        assert!(p.ranged_damage > rd0, "the ranged bonus (:26027)");
+        assert!(p.take_vortex_stealth_dust().is_some(), "flag11 (:26021)");
         // A clamped tick (stealth hits 0) sets no flag11.
         let mut p = Player::spawn(&w);
         p.set_vortex = true;
         p.stealth = 0.02;
         p.vortex_stealth_active = true;
         p.update_stealth();
-        assert_eq!(p.stealth, 0.0, "the clamp (:25835)");
+        assert_eq!(p.stealth, 0.0, "the clamp (:26015-26017)");
         assert!(p.take_vortex_stealth_dust().is_none(), "clamped — no ring");
     }
 
-    /// `:56775-56778` + `:16317-16320` — the down-double-tap toggles the Vortex
+    /// `:57526-57529` + `:16416-16422` — the down-double-tap toggles the Vortex
     /// stealth; losing the set clears it. A mount refuses the toggle.
     #[test]
     fn w4_f3_the_vortex_toggle_and_the_set_loss_clear() {
@@ -46672,28 +46717,28 @@ mod w4_f3_wall_stealth_tests {
         p.set_vortex = true;
         let mouse = Vec2::new(p.x, p.y);
         p.key_double_tap_down(&w, mouse, false, 0);
-        assert!(p.vortex_stealth_active, "the toggle (:56777)");
+        assert!(p.vortex_stealth_active, "the toggle (:57528)");
         p.key_double_tap_down(&w, mouse, false, 0);
         assert!(!p.vortex_stealth_active, "the toggle flips back");
         // A mount refuses.
         p.set_mount(1, false);
         p.key_double_tap_down(&w, mouse, false, 0);
-        assert!(!p.vortex_stealth_active, "the mount gate (:56775)");
+        assert!(!p.vortex_stealth_active, "the mount gate (:57526)");
         // Losing the set clears the toggle on the next tick (Always_Vortex).
         let mut p = Player::spawn(&w);
         p.equipped[0] = 2757;
         p.equipped[1] = 2758;
         p.equipped[2] = 2759;
         p.update(&w, PlayerInput::default());
-        assert!(p.set_vortex, "the Vortex triple (ArmorSetBonuses.cs:480)");
+        assert!(p.set_vortex, "the Vortex triple (ArmorSetBonuses.cs:471)");
         p.vortex_stealth_active = true;
         p.equipped[0] = 0;
         p.update(&w, PlayerInput::default());
-        assert!(!p.set_vortex, "the reset (:18743)");
-        assert!(!p.vortex_stealth_active, "Always_Vortex (:16319)");
+        assert!(!p.set_vortex, "the reset (:18844)");
+        assert!(!p.vortex_stealth_active, "Always_Vortex (:16420)");
     }
 
-    /// `:25785-25825` — the Shroomite machine: still (inside the run-speed
+    /// `:25966-26007` — the Shroomite machine: still (inside the run-speed
     /// dead-band) fades -0.015 and re-arms the 30-tick grace; the ranged
     /// bonuses ride the 1→0.75 remap. The fallback pins stealth 1.
     #[test]
@@ -46706,16 +46751,16 @@ mod w4_f3_wall_stealth_tests {
         p.vy = 0.0;
         p.max_run_speed = 3.0;
         p.update_stealth();
-        assert!((p.stealth - 0.885).abs() < 1e-6, "the still fade (:25793)");
-        assert_eq!(p.stealth_timer, 29, "the grace re-arms to 30 then decays (:25794/:25823)");
+        assert!((p.stealth - 0.885).abs() < 1e-6, "the still fade (:25974)");
+        assert_eq!(p.stealth_timer, 29, "the grace re-arms to 30 then decays (:25975/:26003)");
         // No set, no knife → the fallback pins 1.
         let mut p = Player::spawn(&w);
         p.stealth = 0.3;
         p.update_stealth();
-        assert_eq!(p.stealth, 1.0, "the fallback (:25898)");
+        assert_eq!(p.stealth, 1.0, "the fallback (:26080)");
     }
 
-    /// `:25845-25849` + `:53364-53367` — the Vortex ranged knockback scale and
+    /// `:26027-26031` + `:54028-54031` — the Vortex ranged knockback scale and
     /// the run-speed cut. The shroomite and vortex scales are mutually
     /// exclusive (the if-else-if chain).
     #[test]
@@ -46725,14 +46770,14 @@ mod w4_f3_wall_stealth_tests {
         let ranged = crate::registry::get(435).unwrap(); // Cobalt Repeater
         p.set_vortex = true;
         p.stealth = 0.5;
-        assert_eq!(p.weapon_knockback(ranged, 4.0), 4.0 * 1.25, "(:53366)");
+        assert_eq!(p.weapon_knockback(ranged, 4.0), 4.0 * 1.25, "(:54030)");
         // The run-speed cut while active.
         p.vortex_stealth_active = true;
         p.acc_run_speed = 6.0;
         p.max_run_speed = 3.0;
         p.update_stealth();
-        assert!((p.acc_run_speed - 1.8).abs() < 1e-5, "the acc cut (:25848)");
-        assert!((p.max_run_speed - 0.9).abs() < 1e-5, "the max cut (:25849)");
+        assert!((p.acc_run_speed - 1.8).abs() < 1e-5, "the acc cut (:26030)");
+        assert!((p.max_run_speed - 0.9).abs() < 1e-5, "the max cut (:26031)");
         p.facing = 1;
         // Mid-swing with the umbrella (useTurn false): the left key does
         // NOT turn the player. (M1 re-sync: the i12 PlayerInput channel.)
@@ -46755,7 +46800,7 @@ mod w4_f3_wall_stealth_tests {
         p.facing = 1;
         p.horizontal_movement(&w, PlayerInput::default(), 0.0);
         assert_eq!(p.facing, -1, "the idle turn is unlocked");
-        // The sandstorm dash owns the turn cadence (`:19837` !sandStorm).
+        // The sandstorm dash owns the turn cadence (`:19950` !sandStorm).
         p.facing = 1;
         p.sand_storm = true;
         p.horizontal_movement(&w, PlayerInput::default(), 0.0);
@@ -46764,10 +46809,10 @@ mod w4_f3_wall_stealth_tests {
 
     // ---- W4-c40: the Strong Wind push chain (written, NOT run) ----
 
-    /// `Player.cs:25556-25559` + `:11835-11838`: the scene grant arms buff
+    /// `Player.cs:25737-25740` + `:11910-11913`: the scene grant arms buff
     /// 194 from `Auras::sandstorm_wind`, and the SAME tick's effect chain sets
-    /// `wind_pushed` (the grants precede `UpdateBuffs`, `:25566`). The
-    /// `ResetEffects` clear (`:16970`) drops the flag when the aura leaves.
+    /// `wind_pushed` (the grants precede `UpdateBuffs`, `:25747`). The
+    /// `ResetEffects` clear (`:18840`) drops the flag when the aura leaves.
     #[test]
     fn w4_c40_the_sandstorm_aura_grants_the_wind_push_buff() {
         let w = ground_world();
