@@ -8936,7 +8936,8 @@ impl Projectile {
     }
 
     /// The legacy 4-arg test entry (no NPC list); the live dispatch calls
-    /// [`Self::ai_boomerang_full`] with the pass's `npcs`/`local_owner`.
+    /// [`Self::ai_boomerang_full_rng`] with the pass's `npcs`/`local_owner`/
+    /// stream/dust pool.
     #[cfg(test)]
     fn ai_boomerang(
         &mut self,
@@ -8947,6 +8948,42 @@ impl Projectile {
     ) {
         self.ai_boomerang_full(
             world, owner, melee_speed, catch_allowed, &[], 0, false, None, false,
+        );
+    }
+
+    /// The legacy 9-arg test entry: a scratch stream + scratch dust pool so
+    /// the existing witnesses keep their call shape (F618 c1775/c1776 added
+    /// the `AI_003_Boomerang` head dust arms and the 866 `Next(2)` gate,
+    /// which need the pass stream + pool).
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    fn ai_boomerang_full(
+        &mut self,
+        world: &World,
+        owner: Option<(f32, f32)>,
+        melee_speed: f32,
+        catch_allowed: bool,
+        npcs: &[Npc],
+        local_owner: u8,
+        control_use_item: bool,
+        held_shoot: Option<u16>,
+        player_dead: bool,
+    ) {
+        let mut rng = tr_core::UnifiedRandom::new(0);
+        let (mut dust, dust_ctx) = scratch_dust(world);
+        self.ai_boomerang_full_rng(
+            world,
+            owner,
+            melee_speed,
+            catch_allowed,
+            npcs,
+            local_owner,
+            control_use_item,
+            held_shoot,
+            player_dead,
+            &mut rng,
+            &mut dust,
+            &dust_ctx,
         );
     }
 
@@ -8975,7 +9012,8 @@ impl Projectile {
     /// and freezes on the return (`AutomaticallyChangesDirection`
     /// `:17281-17288` excludes aiStyle 3 at `ai[0] == 1`, the flip
     /// `:17016-17026`).
-    fn ai_boomerang_full(
+    #[allow(clippy::too_many_arguments)]
+    fn ai_boomerang_full_rng(
         &mut self,
         world: &World,
         owner: Option<(f32, f32)>,
@@ -8988,6 +9026,9 @@ impl Projectile {
         control_use_item: bool,
         held_shoot: Option<u16>,
         player_dead: bool,
+        rng: &mut dyn DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
         // H2-2 - the 866 Bouncing Shield's per-tick homing needs the NPC list;
         // the other ported boomerang kinds never read it. Kept as a thin
@@ -9003,6 +9044,85 @@ impl Projectile {
         if self.sound_delay == 0 && self.kind != 383 && !is_a_phaseblade(self.kind) {
             self.sound_delay = 8 * (self.extra_updates as i32 + 1);
             self.wants_sound = Some((2, 7, self.pos.x, self.pos.y, 0.0, 1.0));
+        }
+        // F618 c1775 — `AI_003_Boomerang`'s head dust chain
+        // (`Projectile.cs:39546-39639`, 1.4.6.2): the ported kinds' arms are
+        // the Thorn Chakram 33 (`Next(1)` is always 0 yet still draws), the
+        // Enchanted Boomerang 6 (`Next(5)` gate, `Next(3)` type pick
+        // 15/57/58, dust 15) and the Ice Boomerang 113 (`Next(1)` gate, dust
+        // 76 + dust 15). The 19/1000/867/320 arms belong to unported kinds.
+        // Full bodies on the pass stream (the `NewDust` internals draw like
+        // the C#); the chain runs ahead of the phaseblade head, as in C#.
+        if self.kind == 33 {
+            if rng.next_range(0, 1) == 0 {
+                let idx = dust.new_dust(
+                    &mut crate::proj_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    self.pos,
+                    self.w as i32,
+                    self.h as i32,
+                    40,
+                    self.vel.x * 0.25,
+                    self.vel.y * 0.25,
+                    0,
+                    tr_core::particles::Color::default(),
+                    1.4,
+                );
+                dust.slot_mut(idx).no_gravity = true;
+            }
+        } else if self.kind == ENCHANTED_BOOMERANG {
+            if rng.next_range(0, 5) == 0 {
+                let dust_type = match rng.next_range(0, 3) {
+                    0 => 15,
+                    1 => 57,
+                    _ => 58,
+                };
+                dust.new_dust(
+                    &mut crate::proj_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    self.pos,
+                    self.w as i32,
+                    self.h as i32,
+                    dust_type,
+                    self.vel.x * 0.25,
+                    self.vel.y * 0.25,
+                    150,
+                    tr_core::particles::Color::default(),
+                    0.7,
+                );
+            }
+        } else if self.kind == ICE_BOOMERANG && rng.next_range(0, 1) == 0 {
+            let idx = dust.new_dust(
+                &mut crate::proj_trail_dust::DustDraw(rng),
+                dust_ctx,
+                world,
+                self.pos,
+                self.w as i32,
+                self.h as i32,
+                76,
+                self.vel.x * 0.15,
+                self.vel.y * 0.15,
+                0,
+                tr_core::particles::Color::default(),
+                1.1,
+            );
+            dust.slot_mut(idx).no_gravity = true;
+            dust.new_dust(
+                &mut crate::proj_trail_dust::DustDraw(rng),
+                dust_ctx,
+                world,
+                self.pos,
+                self.w as i32,
+                self.h as i32,
+                15,
+                self.vel.x * 0.05,
+                self.vel.y * 0.05,
+                150,
+                tr_core::particles::Color::default(),
+                0.6,
+            );
         }
         // S1-E-21h d75 part 6 — the phaseblade head block
         // (`Projectile.cs:38985-39023`): the out-of-world return arm
@@ -9316,9 +9436,31 @@ impl Projectile {
         // PREVIOUS sub-step's movement settled вЂ” the C# flips it after
         // `HandleMovement`, below).
         if self.kind == BOUNCING_SHIELD {
-            // `:39560-39562` — the 866's rotation is the velocity angle (the
-            // `Next(2)` dust-212 gate rides the dust pass, not this AI).
+            // F618 c1776 — `Projectile.cs:40225-40234` (1.4.6.2): the 866's
+            // rotation is the velocity angle, then the always-drawn `Next(2)`
+            // gate: on 0, `Dust.NewDust(position, width, height, 212)` (the
+            // pool's default block draws its five internals) → `velocity *=
+            // 0.1f`, `noGravity = true`.
             self.rot = self.vel.to_angle();
+            if rng.next_range(0, 2) == 0 {
+                let idx = dust.new_dust(
+                    &mut crate::proj_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    self.pos,
+                    self.w as i32,
+                    self.h as i32,
+                    212,
+                    0.0,
+                    0.0,
+                    0,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+                let d = dust.slot_mut(idx);
+                d.velocity *= 0.1;
+                d.no_gravity = true;
+            }
         } else if self.kind == LIGHT_DISC {
             self.rot += 0.3 * self.direction as f32;
         } else if !is_a_phaseblade(self.kind) {
@@ -11253,18 +11395,22 @@ impl Projectile {
                 );
             }
         }
-        // W4-d17 FOLLOW-UP вЂ” `:24063-24098`: the 1037's two trail-dust gates
+        // W4-d17 FOLLOW-UP вЂ” `:24259-24302`: the 1037's two trail-dust gates
         // (`Next(2)` each) + the `!wet` centre dust's `NextVector2Circular`
-        // (two floats). The dust BODIES skip (the house convention); the
-        // explicit call-site draws stay on the stream. The `Next(4)` colour
-        // pick inside each `NewDust` is a dust-INTERNAL (the spore precedent).
-        if self.kind == METEOR_WHIP_METEOR {
-            let _ = rng.next_range(0, 2);
-            let _ = rng.next_range(0, 2);
-            if !self.wet {
-                let _ = rng.next_float();
-                let _ = rng.next_float();
-            }
+        // (two floats). F618 c1566: `Projectile.cs:24259-24302` (1.4.6.2) —
+        // the full comet tail rides `projectile_dust::style5_comet_tail`
+        // (shared with the live `ai_falling_star_family` arm): each taken
+        // gate draws `Next(4)` (type 6/31), the `NewDust` body + internals,
+        // then two `NextFloat`s; the `!wet` arm draws the 25/25 circular
+        // pair + the dust-6 perfect. The old count-only stub drew just the
+        // two gates plus two floats and skipped the rest.
+        if matches!(self.kind, METEOR_WHIP_METEOR | METEOR_STORM_METEOR) {
+            let mut d = crate::projectile_dust::ProjDust {
+                pool: dust,
+                ctx: dust_ctx,
+                rng: &mut *rng,
+            };
+            crate::projectile_dust::style5_comet_tail(self, world, &mut d);
         }
         // The movement: `HandleMovement`'s default tile arm (`:19849-19853`)
         // вЂ” the blocked hit kills. The 9's `tileCollide` is the latch above.
@@ -21607,10 +21753,10 @@ impl Projectile {
     ///    ±25 bounce.
     /// 5. The rotation (`:23946-23953`): the 503/1037/1049 velocity-pointing
     ///    `ToRotation − π/2`, the generic `(|vx|+|vy|)·0.01·direction` spin.
-    /// 6. The dust/gore gates (`:23954-24098`) — the explicit call-site draws
-    ///    STAY on the `UpdateProjectiles` stream (the `projectile_ai_misc`
-    ///    convention), the dust/gore BODIES and their internal rolls are
-    ///    SKIPPED. The 12's `light = 0.9` write (`:23982`) rides.
+    /// 6. The dust/gore gates (`:23954-24098`) — the emitters
+    ///    (`projectile_dust`/`proj_trail_dust`/`projectile_gore_a`) run the
+    ///    bodies + their internal rolls on the same `UpdateProjectiles`
+    ///    stream in C# order. The 12's `light = 0.9` write (`:23982`) rides.
     /// 7. The movement: `HandleMovement`'s default tile arm (`:19849-19853`)
     ///    — the blocked hit kills ([`kill_step`]).
     ///
@@ -45670,7 +45816,7 @@ fn colliding_special_arm(
                             // arm does not run.
                             let owner_dead = self.slots[i].owner == local_owner
                                 && player.as_ref().is_none_or(|p| p.dead);
-                            self.slots[i].ai_boomerang_full(
+                            self.slots[i].ai_boomerang_full_rng(
                                 world,
                                 owner,
                                 flail_inputs.melee_speed,
@@ -45680,6 +45826,9 @@ fn colliding_special_arm(
                                 flail_inputs.control_use_item,
                                 flail_inputs.selected_shoot,
                                 owner_dead,
+                                rng,
+                                dust,
+                                dust_ctx,
                             );
                         }
                         // S1-P-i17 — `AI()`'s `else if (this.aiStyle == 5)`
@@ -63437,8 +63586,11 @@ mod s1_p_i08_boomerang_tests {
     }
 
     /// A counting stream вЂ” the RNG census reads how many draws the machine
-    /// consumes (zero: every roll in `AI_003`'s ported kinds rides the
-    /// skipped dust arms).
+    /// consumes. Only the Wooden Boomerang (52) census is zero: the C#
+    /// `AI_003_Boomerang` head dust chain (`Projectile.cs:39546-39639`)
+    /// names 33/6/113 only (no 52 arm), and the Light Disc 106 spends its
+    /// `LightDisc_Bounce` rolls on the drained `DustBurst` replay
+    /// (`projectile_dust.rs`, `:20338-20350`), not on the pool AI stream.
     struct CountingRng {
         inner: tr_core::tile_light::FastRandom,
         draws: usize,
@@ -63827,10 +63979,12 @@ mod s1_p_i08_boomerang_tests {
 
     #[test]
     fn s1_p_i08_the_machine_draws_no_rng() {
-        // RNG census: every `Main.rand` roll in `AI_003`'s ported kinds
-        // (6/52/113/106) rides the dust arms (`:38892-38984`) вЂ” the skipped
-        // cosmetic layer takes its rolls with it (the volcano/yoyo
-        // precedent). Outbound + return + the bounce tick: zero draws.
+        // F618 c1776/c1775 — RNG census for the boomerang machine.
+        // The Wooden Boomerang (52) has NO dust arm in `AI_003_Boomerang`
+        // (`Projectile.cs:39546-39639` names 19/1000/867/33/320/6/113 only)
+        // and its flight spends no `Main.rand` roll: outbound + return stay
+        // at zero draws. (The 6/113/33 dust arms ARE ported and DO draw —
+        // pinned by `f618_c1775_the_ai_003_head_dust_arms_run_on_the_pass_stream`.)
         let mut w = world();
         for y in 12..24 {
             for x in 40..46 {
@@ -63843,15 +63997,130 @@ mod s1_p_i08_boomerang_tests {
         for _ in 0..40 {
             tick(&mut pool, &mut w, Some((300.0, 900.0)), 1.0, &mut census);
         }
-        assert_eq!(census.draws, 0, "the boomerang machine draws nothing");
-        // The disc's whole life too (its 45-tick window + the return).
+        assert_eq!(census.draws, 0, "the 52 machine draws nothing");
+        // The Light Disc 106's AI stream draws nothing either: its wall
+        // bounce queues `LightDisc_Bounce` (`Projectile.cs:19533-19537`,
+        // `:20338-20350`) into `DustBurst::LightDiscBounce`, replayed on the
+        // same `UpdateProjectiles` stream at the drain (W4-d53). The bounce
+        // is NOT skipped: the queued burst carries the reflected velocity +
+        // normal and the drain spends the 4 x 15 draw block on Main.rand.
         let mut pool = ProjectilePool::new();
         pool.spawn_with_data(LIGHT_DISC, 320.0, 256.0, 10.0, 0.0, 60, 8.0);
         let mut census = CountingRng::new();
         for _ in 0..60 {
             tick(&mut pool, &mut w, Some((300.0, 900.0)), 1.0, &mut census);
         }
-        assert_eq!(census.draws, 0, "the disc machine draws nothing either");
+        assert_eq!(census.draws, 0, "the disc's AI stream queues its bounce dust");
+        let bursts = pool.drain_dust_bursts();
+        let bounces = bursts
+            .iter()
+            .filter(|b| matches!(*b, crate::projectile_dust::DustBurst::LightDiscBounce { .. }))
+            .count();
+        assert!(bounces >= 1, "the wall hit queued LightDisc_Bounce sparks");
+        let (mut ddust, dctx) = scratch_dust(&w);
+        let mut drng = tr_core::UnifiedRandom::new(7);
+        let before = drng.peek();
+        for b in bursts {
+            crate::projectile_dust::drain_burst(&mut drng, &mut ddust, &dctx, &w, 0, b);
+        }
+        assert_ne!(drng.peek(), before, "the drained bounce draws Main.rand");
+        assert!(
+            ddust.slots().iter().filter(|d| d.active).count() >= 8 * bounces,
+            "4 sources + 4 clones per bounce (`:20341-20349`)"
+        );
+    }
+
+    /// F618 c1775 — `AI_003_Boomerang`'s head dust chain
+    /// (`Projectile.cs:39546-39639`, 1.4.6.2): the ported kinds' arms — the
+    /// Thorn Chakram 33 (`Next(1)` + dust 40), the Enchanted Boomerang 6
+    /// (`Next(5)` gate, `Next(3)` type pick 15/57/58, dust 15) and the Ice
+    /// Boomerang 113 (`Next(1)` + dust 76 noGravity + dust 15). `MinRng`
+    /// takes every gate and returns the low bound, so the exact draw list
+    /// and the spawned slots are pinned.
+    #[test]
+    fn f618_c1775_the_ai_003_head_dust_arms_run_on_the_pass_stream() {
+        struct MinRng {
+            ranges: Vec<(i32, i32)>,
+            floats: usize,
+        }
+        impl tr_core::loot::DropRng for MinRng {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                self.ranges.push((min, max));
+                min
+            }
+            fn next_float(&mut self) -> f32 {
+                self.floats += 1;
+                0.5
+            }
+        }
+        let w = world();
+        let mk = |kind: u16| Projectile {
+            active: true,
+            kind,
+            owner: 0,
+            pos: Vec2::new(100.0, 100.0),
+            w: 22.0,
+            h: 22.0,
+            vel: Vec2::new(4.0, 0.0),
+            direction: 1,
+            time_left: 300,
+            tile_collide: true,
+            ..Default::default()
+        };
+        let run = |p: &mut Projectile, rng: &mut MinRng| {
+            let (mut dust, ctx) = scratch_dust(&w);
+            p.ai_boomerang_full_rng(
+                &w, None, 1.0, true, &[], 0, false, None, false, rng, &mut dust, &ctx,
+            );
+            dust
+        };
+        // Type 6: Next(5) -> Next(3) pick 15 -> NewDust(22x22, 15, ...) = 6
+        // internals (the type is not on the per-type tweak list).
+        let mut rng = MinRng { ranges: Vec::new(), floats: 0 };
+        let dust = run(&mut mk(ENCHANTED_BOOMERANG), &mut rng);
+        assert_eq!(
+            rng.ranges,
+            vec![
+                (0, 5), (0, 3),
+                (0, 18), (0, 18), (-20, 21), (-20, 21), (0, 3), (-20, 21),
+            ],
+            "the 6 arm's draw list"
+        );
+        assert_eq!(rng.floats, 0);
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 1, "one dust-15");
+        assert_eq!(active[0].dust_type, 15, "the Next(3) pick 0 -> 15");
+        assert_eq!(active[0].alpha, 150);
+        assert!((active[0].scale - 0.56).abs() < 1e-6, "0.7 x (1 - 0.20)");
+        // Type 113: Next(1) -> NewDust(76) + NewDust(15) = 12 internals.
+        let mut rng = MinRng { ranges: Vec::new(), floats: 0 };
+        let dust = run(&mut mk(ICE_BOOMERANG), &mut rng);
+        let mut expected = vec![(0, 1)];
+        for _ in 0..2 {
+            expected.extend_from_slice(&[
+                (0, 18), (0, 18), (-20, 21), (-20, 21), (0, 3), (-20, 21),
+            ]);
+        }
+        assert_eq!(rng.ranges, expected, "the 113 arm's draw list");
+        assert_eq!(rng.floats, 0);
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 2, "dust 76 + dust 15");
+        assert_eq!((active[0].dust_type, active[0].no_gravity), (76, true));
+        assert_eq!((active[1].dust_type, active[1].alpha), (15, 150));
+        assert!(!active[1].no_gravity);
+        // Type 33: Next(1) -> NewDust(40) = 6 internals.
+        let mut rng = MinRng { ranges: Vec::new(), floats: 0 };
+        let dust = run(&mut mk(33), &mut rng);
+        assert_eq!(
+            rng.ranges,
+            vec![(0, 1), (0, 18), (0, 18), (-20, 21), (-20, 21), (0, 3), (-20, 21)],
+            "the 33 arm's draw list"
+        );
+        assert_eq!(rng.floats, 0);
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 1, "dust 40");
+        assert_eq!((active[0].dust_type, active[0].no_gravity), (40, true));
+        assert!((active[0].scale - 1.12).abs() < 1e-6, "1.4 x (1 - 0.20)");
     }
 
 // ===== grafted tests for mod s1_p_i08_boomerang_tests =====
@@ -63932,9 +64201,11 @@ mod s1_p_i08_boomerang_tests {
     }
 
     /// W4-f48 lane 20 — the rotation tail (`:39560-39568`): the 866 points
-    /// along its velocity. The dust-212 `Next(2)` gate (`:40228`) rides the
-    /// unported `projectile_dust.rs` pass, so this AI consumes no draw; the
-    /// witness pins only the rotation half.
+    /// along its velocity. F618 c1776: the `Main.rand.Next(2)` dust-212 gate
+    /// (`Projectile.cs:40225-40234`, 1.4.6.2) runs every call on the pass
+    /// stream — on 0 the `Dust.NewDust(position, width, height, 212)` body
+    /// spawns (velocity ×0.1, noGravity). The witness mirrors the gate + the
+    /// pool internals on a twin stream.
     #[test]
     fn w4_f48_the_bouncing_shield_rotation_tracks_velocity() {
         let w = world();
@@ -63950,15 +64221,61 @@ mod s1_p_i08_boomerang_tests {
             sound_delay: 100,
             ..Default::default()
         };
-        p.ai_boomerang(&w, Some((200.0, 900.0)), 1.0, true);
+        let seed = (0..10_000)
+            .find(|&s| tr_core::UnifiedRandom::new(s).next_range(0, 2) == 0)
+            .expect("a taken-gate seed");
+        let mut rng = tr_core::UnifiedRandom::new(seed);
+        let mut probe = tr_core::UnifiedRandom::new(seed);
+        let (mut dust, ctx) = scratch_dust(&w);
+        p.ai_boomerang_full_rng(
+            &w,
+            Some((200.0, 900.0)),
+            1.0,
+            true,
+            &[],
+            0,
+            false,
+            None,
+            false,
+            &mut rng,
+            &mut dust,
+            &ctx,
+        );
         assert!(
             (p.rot - p.vel.to_angle()).abs() < 1e-6,
             "the rotation tracks the velocity (`:39560-39562`)"
         );
-        // `:40228`'s `Main.rand.Next(2)` dust-212 gate is NOT modelled here:
-        // the port's dust pass (`projectile_dust.rs`) is unported and this AI
-        // takes no RNG, so the gate draw is not consumed. Only the rotation
-        // half of the 866 tail is pinned.
+        assert_eq!(probe.next_range(0, 2), 0, "the seed takes the gate");
+        let (mut mpool, _) = scratch_dust(&w);
+        let idx = mpool.new_dust(
+            &mut probe,
+            &ctx,
+            &w,
+            Vec2::new(400.0, 300.0),
+            30,
+            30,
+            212,
+            0.0,
+            0.0,
+            0,
+            tr_core::particles::Color::default(),
+            1.0,
+        );
+        let md = mpool.slot_mut(idx);
+        md.velocity *= 0.1;
+        md.no_gravity = true;
+        for i in 0..6000 {
+            assert_eq!(dust.slot(i), mpool.slot(i), "slot {i}");
+        }
+        assert_eq!(
+            rng.peek(),
+            probe.peek(),
+            "the Next(2) gate + the dust-212 NewDust internals"
+        );
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 1, "the taken gate spawns one dust-212");
+        assert_eq!(active[0].dust_type, 212);
+        assert!(active[0].no_gravity);
     }
 
     /// W4-f48 lane 20 — the 866 row (`Projectile.cs:8312-8324`): 30×30,
@@ -73529,9 +73846,12 @@ mod magic_ai_tests {
     }
 
     /// H4-1 — a FAILED Spirit Flame retarget leaves `ai[0] == -2` (the C#
-    /// `-2` waiting state, `Projectile.cs:36224`), and the -2 life cap is 240
-    /// (`:36300`). The old port overwrote `ai[0]` with -1 and the `found >= 0`
-    /// usize compare always set the life.
+    /// `-2` waiting state, `Projectile.cs:36821-36841`), and the -2 life cap
+    /// is 240 (`:36909-36912`). The old port overwrote `ai[0]` with -1 and
+    /// the `found >= 0` usize compare always set the life.
+    /// F618 c1792: the row default timeLeft is 240, so the old 80-damage
+    /// spawn made `time_left <= 240` vacuous — start at 900 so the cap must
+    /// actually clamp (240), then the update's `timeLeft--` lands on 239.
     #[test]
     fn h4_1_the_failed_spirit_flame_retarget_keeps_the_waiting_state() {
         let mut rng = tr_core::tile_light::FastRandom::new(7);
@@ -73549,6 +73869,7 @@ mod magic_ai_tests {
                 0.0,
             )
             .unwrap();
+        pool.slots_mut()[slot].time_left = 900;
         let mut w = world();
         let mut npcs: Vec<Npc> = Vec::new();
         pool.update(
@@ -73564,11 +73885,10 @@ mod magic_ai_tests {
             false,
         );
         let flame = &pool.slots()[slot];
-        assert_eq!(flame.ai[0], -2.0, "the failed scan leaves -2 (`:36224`)");
-        assert!(
-            flame.time_left <= 240,
-            "the -2 cap is 240 (`:36300`), got {}",
-            flame.time_left
+        assert_eq!(flame.ai[0], -2.0, "the failed scan leaves -2 (`:36821-36841`)");
+        assert_eq!(
+            flame.time_left, 239,
+            "the -2 cap clamps 900 to 240 (`:36909-36912`), then the tick's −1"
         );
         assert!(flame.active, "the -2 waiter is not the -1 death");
     }
@@ -91785,6 +92105,108 @@ mod w4_g64_wiring_tests_extra {
         }
         for _ in 0..8 {
             assert_eq!(rng3.next_range(0, 1000), mirror.next_range(0, 1000), "tail");
+        }
+    }
+
+    /// F618 c1566 — `Projectile.cs:24259-24302` (1.4.6.2): the 1037/1049
+    /// comet tail is the full 2 x (`Next(2)` gate + `Next(4)` type pick 6/31
+    /// + the `NewDust` body/internals + two `NextFloat`s) + the `!wet`
+    /// `NextVector2Circular(25, 25)` + dust-6 perfect — not the old
+    /// two-gate count-only stub. The wired path and the live
+    /// `ai_falling_star_family` arm must both match the C# mirror.
+    #[test]
+    fn f618_c1566_the_1037_comet_tail_matches_the_full_csharp_block() {
+        let w = World::new("f618_1566".into(), 64, 64);
+        let center = Vec2::new(100.0 + 19.0 * 0.5, 100.0 + 19.0 * 0.5);
+        let vel = Vec2::new(4.0, 0.0);
+        let mk = || Projectile {
+            active: true,
+            kind: METEOR_WHIP_METEOR,
+            owner: 0,
+            pos: Vec2::new(100.0, 100.0),
+            vel,
+            w: 19.0,
+            h: 19.0,
+            time_left: 900,
+            direction: 1,
+            ..Default::default()
+        };
+        // A seed whose first `Next(2)` gate is taken so the bodies run.
+        let seed = (0..10_000)
+            .find(|&s| tr_core::UnifiedRandom::new(s).next_range(0, 2) == 0)
+            .expect("a taken-gate seed");
+        // The C# mirror (pre-move position/velocity; `wet` false).
+        let mut mirror = tr_core::UnifiedRandom::new(seed);
+        let (mut mpool, sc) = scratch_dust(&w);
+        let vector9 = center + Vec2::new(1.0, 0.0) * 10.0;
+        for sign in [1.0f64, -1.0f64] {
+            if mirror.next_range(0, 2) == 0 {
+                let dust_type = if mirror.next_range(0, 4) == 0 { 6 } else { 31 };
+                let idx = mpool.new_dust(
+                    &mut mirror,
+                    &sc,
+                    &w,
+                    Vec2::new(100.0, 100.0),
+                    19,
+                    19,
+                    dust_type,
+                    0.0,
+                    0.0,
+                    0,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+                let rotated = crate::bow_launch::rotated_by(vel, sign * 1.5707963705062866);
+                let d = mpool.slot_mut(idx);
+                d.position = vector9;
+                d.velocity = (rotated * 0.25 + vel / 3.0) * 0.9;
+                d.position += rotated;
+                d.scale *= 0.3 + 0.9 * mirror.next_float();
+                d.velocity *= mirror.next_float();
+                d.no_gravity = true;
+            }
+        }
+        // `!wet`: `NextVector2Circular(25, 25)` (two floats) then the
+        // dust-6 perfect with the ×0.5 velocity / ×1.3 scale / fadeIn 1 /
+        // noGravity writes.
+        let angle = std::f32::consts::PI * 2.0 * mirror.next_float();
+        let unit = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32);
+        let r = mirror.next_float();
+        let off = Vec2::new(unit.x * 25.0 * r, unit.y * 25.0 * r);
+        let idx = mpool.new_dust_perfect(
+            &mut mirror,
+            &sc,
+            &w,
+            center + off,
+            6,
+            None,
+            0,
+            tr_core::particles::Color::default(),
+            1.0,
+        );
+        let d = mpool.slot_mut(idx);
+        d.velocity *= 0.5;
+        d.scale *= 1.3;
+        d.fade_in = 1.0;
+        d.no_gravity = true;
+        // The wired path (`ai_falling_star_wired`, the F618 anchor).
+        let mut p = mk();
+        let mut rng = tr_core::UnifiedRandom::new(seed);
+        let (mut sd, sc2) = scratch_dust(&w);
+        p.ai_falling_star_wired(&w, &mut rng, false, None, &mut sd, &sc2);
+        assert_eq!(rng.peek(), mirror.peek(), "wired 1037 comet-tail stream");
+        for i in 0..6000 {
+            assert_eq!(sd.slot(i), mpool.slot(i), "wired slot {i}");
+        }
+        assert!(sd.slots().iter().any(|d| d.active), "the 1037 spawned dust");
+        // The live family arm runs the same draws.
+        let mut p2 = mk();
+        let mut rng2 = tr_core::UnifiedRandom::new(seed);
+        let (mut sd2, sc3) = scratch_dust(&w);
+        p2.ai_falling_star_family(&w, &mut rng2, &mut sd2, &sc3, None, None, false, false);
+        assert_eq!(rng2.peek(), mirror.peek(), "family 1037 comet-tail stream");
+        for i in 0..6000 {
+            assert_eq!(sd2.slot(i), mpool.slot(i), "family slot {i}");
         }
     }
 
