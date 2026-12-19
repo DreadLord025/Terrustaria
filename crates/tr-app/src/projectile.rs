@@ -32294,7 +32294,7 @@ impl ProjectilePool {
         dolls: (bool, bool),
         rng: &mut dyn DropRng,
         luck: f32,
-        player: Option<&mut crate::player::Player>,
+        mut player: Option<&mut crate::player::Player>,
     ) {
         let (kind, ai0) = match self.slots.get(slot) {
             Some(p) => (p.kind, p.ai[0]),
