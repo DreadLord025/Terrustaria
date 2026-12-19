@@ -35440,6 +35440,21 @@ fn colliding_special_arm(
             // the crit/tag/DamageVar draws never happen on the launch ramp.
             // Projectile.cs:12897 — pre-defense variance on the hit damage.
             dmg = tr_core::damage::damage_var(rng, dmg as f32, luck);
+            // `Projectile.cs:12902-12905` — the Keybrand (1074) strike:
+            // `if (type == 1074) dmg = targetNPC.KeyBrandStrike(owner, dmg, Center)`
+            // (`NPC.cs:82153-82165`): scale by
+            // `1 + GetLerpValue(1f, 0.1f, life / lifeMax, clamped: true)` —
+            // +0 % at full life, up to +100 % at <= 10 % life (the same
+            // formula as the item-swing arm, `Player.cs:44777-44780`). The
+            // Keybrand particle orchestra (`NPC.cs:82160-82163`,
+            // ParticleOrchestraType 0) is unported in orchestrator_dust.rs
+            // (the documented visual skip). Sits BEFORE the trap halving
+            // (`:12906-12909`), as the C# orders it. F132 c1673.
+            if self.slots[slot].kind == 1074 {
+                let t = n.hp as f32 / n.max_hp as f32;
+                let lerp_value = tr_core::scene::get_lerp_value(1.0, 0.1, t, true);
+                dmg = (dmg as f32 * (1.0 + lerp_value)) as i32;
+            }
             // `:12906-12909` - `trap && NPCID.Sets.BelongsToInvasionOldOnesArmy[
             // targetNPC.type]` halves the rolled damage.
             if self.slots[slot].trap
@@ -35675,6 +35690,27 @@ fn colliding_special_arm(
                     }
                 }
             }
+            // `Projectile.cs:13267-13294` — `IsAPhaseblade[type] && ai[0] ==
+            // 2f` (the returning swing): the phasers 1065-1070/1072/1076 hit
+            // ×0.5, the rest ×0.6 (f64 product then int, as the C# casts),
+            // the knockback ×0.6 and `direction` turns toward the victim
+            // from the OWNER's centre (`Main.player[owner].Center.X`).
+            // `num37 = direction` (`:13579`) feeds `StrikeNPC`'s hitDirection,
+            // so `from_x` is placed to give the port's position-derived sign
+            // the same side (the Ale arm's pattern below). F132 c1679.
+            if is_a_phaseblade(pkind) && self.slots[slot].ai[0] == 2.0 {
+                dmg = if matches!(pkind, 1065..=1070 | 1072 | 1076) {
+                    (dmg as f64 * 0.5) as i32
+                } else {
+                    (dmg as f64 * 0.6) as i32
+                };
+                kb *= 0.6;
+                let (ncx, _) = npcs[idx].center();
+                let owner_cx = owner.map_or(ppx + pw * 0.5, |(x, _)| x);
+                let dir = if ncx < owner_cx { -1 } else { 1 };
+                self.slots[slot].direction = dir;
+                from_x = ncx - dir as f32 * 1000.0;
+            }
             // W4-g3 DOC-SWEEP — `:13357-13367`: the expert-mode EoW/Destroyer
             // damage cuts. The bee/grenade family (`:13359`'s 20-kind list, the
             // ported subset) vs the Eater of Worlds segments (13-15): `dmg /= 5`.
@@ -35898,6 +35934,25 @@ fn colliding_special_arm(
                     p.vel = -p.vel;
                 }
                 p.ai[0] = 1.0;
+            }
+            // `:13042-13050` — the Flinx Staff shot (951; its row is aiStyle
+            // 67, so the aiStyle-3 arm above never takes it): on the hit
+            // `vector2 = (targetNPC.Center - Center).SafeNormalize(Zero)`,
+            // `X += (-0.5 + NextFloat()) * 13`, `Y = -5`, `velocity = vector2`
+            // and `netUpdate`. One `NextFloat` draw on this pass's stream,
+            // before the strike as the C# orders it. F132 c1682.
+            if pkind == 951 {
+                let (ncx, ncy) = npcs[idx].center();
+                let mut vector2 = safe_normalize_or(
+                    Vec2::new(ncx - (ppx + pw * 0.5), ncy - (ppy + ph * 0.5)),
+                    Vec2::ZERO,
+                );
+                vector2.x += (-0.5 + rng.next_float()) * 13.0;
+                vector2.y = -5.0;
+                let pj = &mut self.slots[slot];
+                pj.vel.x = vector2.x;
+                pj.vel.y = vector2.y;
+                pj.net_update = true;
             }
             // `:13095-13108` — the Ale (669) arm of the pre-strike direction
             // chain (`else if (type == 669)` sits before `else if (aiStyle ==
@@ -104392,5 +104447,206 @@ mod f293_audit_fixes_tests {
         n.flail_move(&ww, Vec2::new(10.0, 0.0));
         assert_eq!(n.pos, Vec2::new(172.0, 162.0), "pre-AI velocity (10) unscaled");
         assert_eq!(n.vel, Vec2::new(3.0, 0.0), "post-AI velocity untouched");
+    }
+}
+
+#[cfg(test)]
+mod f132_tests {
+    use super::*;
+    use crate::npc::{Npc, NpcKind};
+
+    fn world() -> World {
+        World::new("f132".into(), 256, 256)
+    }
+
+    /// Pins `DamageVar`'s `Next(-15, 16)` roll at 0 (×1.0 damage) and replays
+    /// a scripted queue of `NextFloat` values (0.5 default).
+    struct PinRng {
+        queue: Vec<f32>,
+        floats: Vec<f32>,
+    }
+
+    impl PinRng {
+        fn new() -> Self {
+            Self { queue: Vec::new(), floats: Vec::new() }
+        }
+
+        fn with_floats(queue: Vec<f32>) -> Self {
+            Self { queue, floats: Vec::new() }
+        }
+    }
+
+    impl DropRng for PinRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            if (min, max) == (-15, 16) {
+                0
+            } else {
+                min
+            }
+        }
+
+        fn next_float(&mut self) -> f32 {
+            let v = if self.queue.is_empty() { 0.5 } else { self.queue.remove(0) };
+            self.floats.push(v);
+            v
+        }
+    }
+
+    /// F132 c1673 — `Damage_PVE_Inner`'s Keybrand (1074) arm
+    /// (`Projectile.cs:12902-12905`) calls `NPC.KeyBrandStrike`
+    /// (`NPC.cs:82153-82165`):
+    /// `float t = (float)life / (float)lifeMax;
+    ///  float lerpValue = Utils.GetLerpValue(1f, 0.1f, t, clamped: true);
+    ///  dmg = (int)((float)dmg * (1f + 1f * lerpValue));`
+    /// — up to ×2 at <= 10 % life. Pinned DamageVar isolates the multiplier.
+    #[test]
+    fn f132_c1673_keybrand_scales_up_at_low_target_life() {
+        let w = world();
+        let strike = |hp: i32, max_hp: i32| -> i32 {
+            let mut pool = ProjectilePool::new();
+            let slot = pool
+                .spawn(1074, 0, Vec2::new(100.0, 100.0), Vec2::new(4.0, 0.0), 40, 6.5, false)
+                .expect("the 1074 slot");
+            let p = &mut pool.slots[slot];
+            p.w = 46.0;
+            p.h = 46.0;
+            p.friendly = true;
+            p.tile_collide = false;
+            p.penetrate = 6;
+            p.max_penetrate = 6;
+            p.ai[0] = 0.0;
+            let mut npc = Npc::new(NpcKind::Zombie, 100.0, 100.0, 1, 0.0);
+            npc.size_override = Some((40.0, 40.0));
+            npc.hp = hp;
+            npc.max_hp = max_hp;
+            npc.defense_override = Some(0);
+            let mut rng = PinRng::new();
+            pool.damage_pve(
+                &w,
+                slot,
+                std::slice::from_mut(&mut npc),
+                None,
+                Some((100.0, 100.0)),
+                None,
+                &mut rng,
+            );
+            hp - npc.hp
+        };
+        // Full life: GetLerpValue(1f, 0.1f, 1f) = 0 -> ×1.0 -> 40.
+        assert_eq!(strike(10_000, 10_000), 40, "full-life Keybrand stays x1");
+        // <= 10 % life: GetLerpValue(1f, 0.1f, 0.05f, clamped) = 1 -> ×2.0 -> 80.
+        assert_eq!(strike(500, 10_000), 80, "low-life Keybrand doubles");
+        // 50 % life: lerp = (0.5 - 1) / (0.1 - 1) = 0.5555 -> ×1.5555 -> 62.
+        assert_eq!(strike(8_000, 16_000), 62, "mid-life interpolates");
+    }
+
+    /// F132 c1679 — `Damage_PVE_Inner`'s phaseblade return arm
+    /// (`Projectile.cs:13267-13294`): `if (ProjectileID.Sets.IsAPhaseblade[type]
+    /// && ai[0] == 2f)`: the phasers 1065-1070/1072/1076 hit ×0.5
+    /// (`dmg = (int)((double)dmg * 0.5)`), the rest ×0.6, `num5 *= 0.6f`,
+    /// and `direction` aims at the victim from `Main.player[owner].Center.X`.
+    #[test]
+    fn f132_c1679_phaseblade_return_scales_damage_knockback_and_direction() {
+        let w = world();
+        // Returns (hp delta, knockback vx, projectile direction).
+        let strike = |kind: u16, ai0: f32, owner_cx: f32| -> (i32, f32, i32) {
+            let mut pool = ProjectilePool::new();
+            let slot = pool
+                .spawn(kind, 0, Vec2::new(100.0, 100.0), Vec2::new(0.0, 0.0), 100, 6.0, false)
+                .expect("the phaseblade slot");
+            let p = &mut pool.slots[slot];
+            p.w = 46.0;
+            p.h = 46.0;
+            p.friendly = true;
+            p.tile_collide = false;
+            p.penetrate = 6;
+            p.max_penetrate = 6;
+            p.ai[0] = ai0;
+            p.direction = 0;
+            let mut npc = Npc::new(NpcKind::Zombie, 100.0, 100.0, 1, 0.0);
+            npc.size_override = Some((40.0, 40.0));
+            npc.hp = 10_000;
+            npc.max_hp = 10_000;
+            npc.defense_override = Some(0);
+            let mut rng = PinRng::new();
+            pool.damage_pve(
+                &w,
+                slot,
+                std::slice::from_mut(&mut npc),
+                None,
+                Some((owner_cx, 100.0)),
+                None,
+                &mut rng,
+            );
+            (10_000 - npc.hp, npc.vx, pool.slots[slot].direction)
+        };
+        // Outbound (ai[0] != 2): full damage, full knockback, direction untouched.
+        let (dmg0, vx0, dir0) = strike(1059, 0.0, 0.0);
+        assert_eq!(dmg0, 100, "outbound phaseblade keeps 100");
+        assert_eq!(dir0, 0, "outbound leaves direction alone");
+        assert!(vx0 > 0.0, "the owner-left hit knocks right: {vx0}");
+        // Returning blue phaseblade (1059, the default ×0.6 arm).
+        let (dmg1, vx1, dir1) = strike(1059, 2.0, 0.0);
+        assert_eq!(dmg1, 60, "(int)(100 * 0.6) = 60");
+        assert!((vx1 / vx0 - 0.6).abs() < 1e-5, "knockback x0.6: {vx1} vs {vx0}");
+        assert_eq!(dir1, 1, "NPC right of the owner -> direction 1");
+        // A returning phaser (1065) takes the ×0.5 arm and faces left when
+        // the owner is to the victim's right.
+        let (dmg2, vx2, dir2) = strike(1065, 2.0, 500.0);
+        assert_eq!(dmg2, 50, "(int)(100 * 0.5) = 50");
+        assert!((vx2 / vx0 + 0.6).abs() < 1e-5, "knockback x0.6 mirrored: {vx2} vs {vx0}");
+        assert_eq!(dir2, -1, "NPC left of the owner -> direction -1");
+    }
+
+    /// F132 c1682 — `Damage_PVE_Inner`'s Flinx Staff (951) arm
+    /// (`Projectile.cs:13042-13050`):
+    /// `Vector2 vector2 = (targetNPC.Center - Center).SafeNormalize(Vector2.Zero);
+    ///  vector2.X += (-0.5f + Main.rand.NextFloat()) * 13f;
+    ///  vector2.Y = -5f; velocity.X = vector2.X; velocity.Y = vector2.Y;
+    ///  netUpdate = true;`
+    /// The row is aiStyle 67, so the aiStyle-3 arm never takes it.
+    #[test]
+    fn f132_c1682_flinx_shot_rebounds_upward_with_next_float() {
+        let w = world();
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn(951, 0, Vec2::new(100.0, 100.0), Vec2::new(0.0, 0.0), 40, 0.0, false)
+            .expect("the 951 slot");
+        let p = &mut pool.slots[slot];
+        p.w = 26.0;
+        p.h = 26.0;
+        p.friendly = true;
+        p.tile_collide = false;
+        p.penetrate = 6;
+        p.max_penetrate = 6;
+        let mut npc = Npc::new(NpcKind::Zombie, 120.0, 100.0, 1, 0.0);
+        npc.size_override = Some((40.0, 40.0));
+        npc.hp = 10_000;
+        npc.max_hp = 10_000;
+        npc.defense_override = Some(0);
+        let (ncx, ncy) = npc.center();
+        let mut want = safe_normalize_or(
+            Vec2::new(ncx - (100.0 + 13.0), ncy - (100.0 + 13.0)),
+            Vec2::ZERO,
+        );
+        // First two floats: the ownedBySomeone particle-settings rectangle
+        // pair (`:12955-12956`); third: the 951 arm's NextFloat (`:13045`).
+        let mut rng = PinRng::with_floats(vec![0.5, 0.5, 0.25]);
+        pool.damage_pve(
+            &w,
+            slot,
+            std::slice::from_mut(&mut npc),
+            None,
+            Some((0.0, 0.0)),
+            None,
+            &mut rng,
+        );
+        want.x += (-0.5 + 0.25) * 13.0;
+        want.y = -5.0;
+        assert_eq!(rng.floats, vec![0.5, 0.5, 0.25], "2 rect floats + 1 arm NextFloat");
+        let p = &pool.slots[slot];
+        assert!((p.vel.x - want.x).abs() < 1e-4, "vel.X {}, want {}", p.vel.x, want.x);
+        assert_eq!(p.vel.y, -5.0, "vector2.Y = -5f");
+        assert!(p.net_update, "netUpdate = true");
     }
 }
