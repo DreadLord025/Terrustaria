@@ -47888,18 +47888,23 @@ mod w4_f3_carpet_tests {
                 break;
             }
         }
+        // F601/c1427 — the old `next_range(0, 1)` tail assert was vacuous
+        // (a width-1 range always returns min = 0 whatever the stream state).
+        // The derived `PartialEq` on `UnifiedRandom` compares the ring cursor
+        // + 56-int seed array, pinning the exact post-call stream position.
         let mut rng = tr_core::UnifiedRandom::new(refuse_seed.unwrap());
         let mut twin = tr_core::UnifiedRandom::new(refuse_seed.unwrap());
         let _ = twin.next_range(0, 4);
         p.do_eyebrella_rain_effect(&w, true, &mut rng);
         assert!(p.take_eyebrella_rain().is_none(), "the refused roll queues nothing");
-        assert_eq!(rng.next_range(0, 1), twin.next_range(0, 1), "only the Next(4) drew");
-        // The allow_rain gate refuses BEFORE any draw.
+        assert_eq!(rng, twin, "only the Next(4) drew");
+        // The allow_rain gate refuses BEFORE any draw (`Player.cs:14399`:
+        // `!FocusHelper.AllowRain || Main.rand.Next(4) != 0` short-circuits).
         let mut rng = tr_core::UnifiedRandom::new(seed);
-        let mut twin = tr_core::UnifiedRandom::new(seed);
+        let twin = tr_core::UnifiedRandom::new(seed);
         p.do_eyebrella_rain_effect(&w, false, &mut rng);
         assert!(p.take_eyebrella_rain().is_none());
-        assert_eq!(rng.next_range(0, 1), twin.next_range(0, 1), "no draw under the gate");
+        assert_eq!(rng, twin, "no draw under the gate");
     }
 
     /// W4-g67 (folded `356a1ac0`) — the Eyebrella drip's tile gate
@@ -48094,11 +48099,17 @@ mod w4_f3_carpet_tests {
     #[test]
     fn w4_g66_the_rat_wall_climb_arms() {
         let mut w = ground_world();
-        for y in [39, 40] {
-            let i = w.index(20, y);
-            w.tiles[i].kind = 1;
-            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
-        }
+        // F601/c1428 — the Rat's size delegate is `RatPlayerSize`
+        // (`DelegateMethods.cs:191-195`: 14×14, wired at `Mount.cs:2371`
+        // and applied in `SetMount` `Mount.cs:6317-6336`), so the foot-row
+        // wall probe for the 14×14 box flush against the wall (x = 290,
+        // right edge 304 = tile 19) at y = 608 lands at tile (19, 38):
+        // x = 290 + 14 + 1 = 305 → 19, y = 608 + 14 + 1 = 623 → 38. The
+        // dust probes sit in column 18 at rows 37/39 (air), so only the
+        // wall probe tile (19, 38) is solid.
+        let i = w.index(19, 38);
+        w.tiles[i].kind = 1;
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
         let mut p = Player::spawn(&w);
         p.x = 300.0;
         p.y = 600.0;
@@ -48107,7 +48118,15 @@ mod w4_f3_carpet_tests {
         p.control_right = true;
         p.control_up = true;
         p.spiked_boots = 2;
-        p.mount.set_mount(55, false);
+        // Go through `Player::set_mount` (the C# `Mount.SetMount` entry), not
+        // the raw `MountState::set_mount` — the latter left the default 20×42
+        // box instead of applying the Rat's 14×14 override.
+        assert!(p.set_mount(55, false), "the Rat mounts");
+        assert_eq!((p.width, p.height), (14.0, 14.0), "RatPlayerSize 14×14");
+        // Re-place on the 14×14 probe geometry above (the mount re-anchored
+        // the bottom: (300, 600) 20×42 → (303, 628) 14×14).
+        p.x = 290.0;
+        p.y = 608.0;
         p.wall_climb_movement(&w, 0.4);
         assert_eq!(p.vy, -3.0, "the climb-up arm");
         assert!(p.sliding);
@@ -48128,7 +48147,7 @@ mod w4_f3_carpet_tests {
         p.wall_climb_movement(&w, 0.4);
         assert_eq!(p.vy, -2.0);
         // Not the Rat → the whole method returns.
-        p.mount.dismount();
+        assert!(p.dismount(&w, true), "the Rat dismounts");
         p.vy = 1.0;
         p.wall_climb_movement(&w, 0.4);
         assert_eq!(p.vy, 1.0, "no Rat, no climb");
