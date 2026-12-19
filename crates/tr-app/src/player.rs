@@ -46761,8 +46761,9 @@ mod w4_f3_wall_stealth_tests {
     }
 
     /// `:26027-26031` + `:54028-54031` — the Vortex ranged knockback scale and
-    /// the run-speed cut. The shroomite and vortex scales are mutually
-    /// exclusive (the if-else-if chain).
+    /// the run-speed cut. The shroomite (`:54024-54027`) and Vortex
+    /// (`:54028-54031`) scales are two independent `if`s, so both fire when
+    /// both flags are armed.
     #[test]
     fn w4_f3_the_vortex_knockback_and_run_speed() {
         let w = ground_world();
@@ -46771,6 +46772,15 @@ mod w4_f3_wall_stealth_tests {
         p.set_vortex = true;
         p.stealth = 0.5;
         assert_eq!(p.weapon_knockback(ranged, 4.0), 4.0 * 1.25, "(:54030)");
+        // `Player.cs:54024` and `:54028` are separate ifs: with both the
+        // shroomite stealth and the Vortex set armed, both scales apply.
+        p.shroomite_stealth = true;
+        assert_eq!(
+            p.weapon_knockback(ranged, 4.0),
+            4.0 * 1.25 * 1.25,
+            "both scales fire (:54024 + :54028)"
+        );
+        p.shroomite_stealth = false;
         // The run-speed cut while active.
         p.vortex_stealth_active = true;
         p.acc_run_speed = 6.0;
@@ -46832,7 +46842,7 @@ mod w4_f3_wall_stealth_tests {
         assert!(!p.buffs.active_types().contains(&194));
     }
 
-    /// `Player.cs:19795-19817` + `:20089-20107`: the push maths, probed at
+    /// `Player.cs:19908-19930` + `:20202-20220`: the push maths, probed at
     /// the movement seam directly. Grounded + idle + wind 0.7 (> 0.5):
     /// num2 = 0.06 × 1.37 = 0.0822; friction zeroes vx first, then the
     /// flag2 tail clamps to num2 on the crossing tick.
@@ -46861,7 +46871,7 @@ mod w4_f3_wall_stealth_tests {
         assert!(p.vx > before - p.run_slowdown - 1e-6);
     }
 
-    /// `Player.cs:19802-19811`: airborne ×1.5, steering ×0.8 + the ±0.072
+    /// `Player.cs:19915-19924`: airborne ×1.5, steering ×0.8 + the ±0.072
     /// clamp. Wind 0.7 airborne idle: 0.06×1.37×1.5 = 0.1233. Steering:
     /// ×0.8 → 0.09864 → clamped to 0.072.
     #[test]
@@ -46883,9 +46893,9 @@ mod w4_f3_wall_stealth_tests {
         assert_eq!(p.vx, airborne, "airborne ×1.5");
         // Steering: the clamp caps num2 at 0.072. Exact f32 replay of the
         // C# statement order: the right-key airborne input arm
-        // (`:19907-19916`: vx < -runSlowdown → += runSlowdown, then
+        // (`:20018-20027`: vx < -runSlowdown → += runSlowdown, then
         // += runAcceleration), then the flag2 tail approaches from below
-        // (`:20099-20106`: vx += num2, no clamp crossing).
+        // (`:20212-20219`: vx += num2, no clamp crossing).
         let mut q = Player::spawn(&w);
         for _ in 0..120 {
             q.update(&w, PlayerInput::default());
@@ -46911,7 +46921,7 @@ mod w4_f3_wall_stealth_tests {
         assert_eq!(num2, 0.072, "0.09864 clamps to 0.072");
     }
 
-    /// `Player.cs:19751-19770`: `CanBePushedByWind` — the roller skates
+    /// `Player.cs:19863-19882`: `CanBePushedByWind` — the roller skates
     /// refuse; a mounted player grounded WITH a direction key refuses;
     /// mounted airborne or idle allows.
     #[test]
@@ -46941,8 +46951,8 @@ mod w4_f3_wall_stealth_tests {
         assert!(p.can_be_pushed_by_wind(), "mounted grounded idle");
     }
 
-    /// `Player.cs:19813-19816`: facing against the push lowers the fast-run
-    /// threshold by |num2|×40 — the Hermes footstep arm (`:19987-19990`,
+    /// `Player.cs:19926-19929`: facing against the push lowers the fast-run
+    /// threshold by |num2|×40 — the Hermes footstep arm (`:20101-20104`,
     /// the port's `spawn_fast_run_particles` step-sound request) fires
     /// earlier. The arm lives in the over-max refine band, so the player
     /// needs boots (`acc_run_speed > max_run_speed`); with vx between the
@@ -47025,9 +47035,9 @@ mod w4_f3_wall_stealth_tests {
         let w = ground_world();
         // The observable is the VELOCITY gain: grounded right-key accel
         // is runAcceleration (boosted ×1.5) while under maxRunSpeed (×2).
-        // The boost reads the flag set BEFORE the tick — the :26743 clear
+        // The boost reads the flag set BEFORE the tick — the :26928 clear
         // fires after the stat block, so this tick's movement sees the
-        // boosted stats (the C#'s :26573-before-:26743 order).
+        // boosted stats (the C#'s :26757-before-:26928 order).
         let mut q = Player::spawn(&w);
         for _ in 0..120 {
             q.update(&w, PlayerInput::default());
@@ -47051,9 +47061,9 @@ mod w4_f3_wall_stealth_tests {
     }
 
     /// W4-c40 — the i12 field's live lifecycle: the bottle jump's ascent
-    /// re-arms `sandStorm` (`DoubleJumpVisuals` `:21905-21919`), the
-    /// hold-boost exhaustion cancels the performing state (`:26753-26756`
-    /// → `CancelAllJumpVisualEffects`), and the next tick's `:26743` clear
+    /// re-arms `sandStorm` (`DoubleJumpVisuals` `:22070-22084`), the
+    /// hold-boost exhaustion cancels the performing state (`:26938-26941`
+    /// → `CancelAllJumpVisualEffects`), and the next tick's `:26928` clear
     /// drops the flag. The whole chain through the public update seam.
     #[test]
     fn w4_c40_the_bottle_jump_arms_and_expires_the_sandstorm_flag() {
@@ -47090,8 +47100,8 @@ mod w4_f3_wall_stealth_tests {
 }
 
 /// W4-f3 folded host — the rope-pulley attach/move/dismount machine
-/// (`Player.FindPulley` `Player.cs:19644-19749`, `CanMoveForwardOnRope`
-/// `:24247-24266`, the Update rope block `:26116-26493`). The `:26135`
+/// (`Player.FindPulley` `Player.cs:19756-19861`, `CanMoveForwardOnRope`
+/// `:24424-24443`, the Update rope block `:26300-26677`). The `:26319`
 /// CancelAllJumpVisualEffects host now fires. Code-only mode: WRITTEN NOT RUN.
 #[cfg(test)]
 mod w4_f3_pulley_tests {
@@ -47124,7 +47134,7 @@ mod w4_f3_pulley_tests {
         p
     }
 
-    /// `:19650-19655` + `:19702-19714` — over a rope cell with up held, the
+    /// `:19762-19767` + `:19814-19826` — over a rope cell with up held, the
     /// nearest-of-three pick lands the centre hang (dir 1), zeroes vx and
     /// sets stepSpeed 2.5. A column (rope above AND below) keeps the Y.
     #[test]
@@ -47132,15 +47142,15 @@ mod w4_f3_pulley_tests {
         let w = rope_world();
         let mut p = on_rope(&w);
         p.find_pulley(&w);
-        assert!(p.pulley, "the attach lands (:19708)");
-        assert_eq!(p.pulley_dir, 1, "the centre pick (:19694)");
-        assert_eq!(p.vx, 0.0, "(:19713)");
-        assert_eq!(p.step_speed, 2.5, "(:19711)");
+        assert!(p.pulley, "the attach lands (:19820)");
+        assert_eq!(p.pulley_dir, 1, "the centre pick (:19806)");
+        assert_eq!(p.vx, 0.0, "(:19825)");
+        assert_eq!(p.step_speed, 2.5, "(:19823)");
         assert_eq!(p.x, 20.0 * 16.0 + 8.0 - p.width / 2.0, "the centre offset");
-        assert_eq!(p.y, 50.0 * 16.0, "a column keeps the Y (:19665)");
+        assert_eq!(p.y, 50.0 * 16.0, "a column keeps the Y (:19777)");
     }
 
-    /// `:19646-19649` — no up/down key, no attach. `:19652-19655` — no rope
+    /// `:19758-19761` — no up/down key, no attach. `:19764-19767` — no rope
     /// cell, no attach.
     #[test]
     fn w4_f3_find_pulley_needs_a_key_and_a_rope() {
@@ -47148,14 +47158,14 @@ mod w4_f3_pulley_tests {
         let mut p = on_rope(&w);
         p.control_up = false;
         p.find_pulley(&w);
-        assert!(!p.pulley, "no key (:19646)");
+        assert!(!p.pulley, "no key (:19758)");
         let mut q = on_rope(&w);
         q.x = 30.0 * 16.0; // off the column
         q.find_pulley(&w);
-        assert!(!q.pulley, "no rope cell (:19652)");
+        assert!(!q.pulley, "no rope cell (:19764)");
     }
 
-    /// `:19656-19668` — a LONE rope cell (no rope-kind neighbour above or
+    /// `:19768-19780` — a LONE rope cell (no rope-kind neighbour above or
     /// below) hangs the player at `row*16 + 22` and captures the old-Y delta
     /// in gfxOffY. The player sits at y = 50*16+8 so the `(y-8)/16` probe
     /// lands on row 50 (the rope cell).
@@ -47169,16 +47179,16 @@ mod w4_f3_pulley_tests {
         p.y = 50.0 * 16.0 + 8.0; // the probe row ((y-8)/16) is 50
         p.find_pulley(&w);
         assert!(p.pulley);
-        assert_eq!(p.y, (50 * 16 + 22) as f32, "the lone-cell hang (:19667)");
+        assert_eq!(p.y, (50 * 16 + 22) as f32, "the lone-cell hang (:19779)");
         assert_eq!(
             p.gfx_off_y,
             50.0 * 16.0 + 8.0 - (50 * 16 + 22) as f32,
-            "(:19710)"
+            "(:19822)"
         );
     }
 
-    /// `:26281-26286` — the jump-off: controlJump clears the pulley and sets
-    /// the full jump impulse. `:26135` — the cancel host fires (the
+    /// `:26465-26470` — the jump-off: controlJump clears the pulley and sets
+    /// the full jump impulse. `:26319` — the cancel host fires (the
     /// performing-jump visual clears).
     #[test]
     fn w4_f3_the_pulley_jump_off_and_cancel_host() {
@@ -47190,13 +47200,13 @@ mod w4_f3_pulley_tests {
         p.control_jump = true;
         p.control_up = false;
         p.update_pulley_direction(&w, GRAVITY);
-        assert!(!p.pulley, "the jump-off detaches (:26283)");
-        assert_eq!(p.jump, p.jump_height, "(:26284)");
-        assert_eq!(p.vy, -p.jump_speed, "(:26285)");
-        assert_eq!(p.performing_jump, None, "the :26135 cancel host fires");
+        assert!(!p.pulley, "the jump-off detaches (:26467)");
+        assert_eq!(p.jump, p.jump_height, "(:26468)");
+        assert_eq!(p.vy, -p.jump_speed, "(:26469)");
+        assert_eq!(p.performing_jump, None, "the :26319 cancel host fires");
     }
 
-    /// `:26257-26260` — a non-zero vx steps off the rope. `:26261-26268` —
+    /// `:26441-26444` — a non-zero vx steps off the rope. `:26445-26452` —
     /// leaving the rope cell steps off.
     #[test]
     fn w4_f3_the_pulley_dismounts_on_velocity_or_leaving_the_rope() {
@@ -47206,18 +47216,18 @@ mod w4_f3_pulley_tests {
         p.vx = 2.0;
         p.control_up = false;
         p.update_pulley_direction(&w, GRAVITY);
-        assert!(!p.pulley, "vx != 0 steps off (:26259)");
+        assert!(!p.pulley, "vx != 0 steps off (:26443)");
         let mut q = on_rope(&w);
         q.find_pulley(&w);
         q.control_up = false;
         q.x = 30.0 * 16.0; // off the column
         q.update_pulley_direction(&w, GRAVITY);
-        assert!(!q.pulley, "no rope cell steps off (:26267)");
+        assert!(!q.pulley, "no rope cell steps off (:26451)");
     }
 
-    /// `:26442-26447` — at the rope END (no rope above/below the hang row)
+    /// `:26626-26631` — at the rope END (no rope above/below the hang row)
     /// holding DOWN drops off with the 10-tick re-attach lockout and a 1
-    /// px/tick start. `:26116-26119` — the lockout decays per tick. The lone
+    /// px/tick start. `:26300-26303` — the lockout decays per tick. The lone
     /// cell at row 50 snaps the hang to y = 822, so the ride's `num36` probe
     /// row is 50 and `flag16` (rows 49/51) is false.
     #[test]
@@ -47234,13 +47244,13 @@ mod w4_f3_pulley_tests {
         p.control_up = false;
         p.control_down = true;
         p.pulley_ride(&w, MAX_FALL);
-        assert!(!p.pulley, "the end drop (:26445)");
-        assert_eq!(p.rope_count, 10, "(:26444)");
-        assert_eq!(p.vy, 1.0, "(:26446)");
+        assert!(!p.pulley, "the end drop (:26629)");
+        assert_eq!(p.rope_count, 10, "(:26628)");
+        assert_eq!(p.vy, 1.0, "(:26630)");
     }
 
-    /// `:26331-26381` — the climb: holding UP on a column accelerates the
-    /// rise (-0.2 per tick past -3, capped at -8). `:26302` — the fall origin
+    /// `:26515-26565` — the climb: holding UP on a column accelerates the
+    /// rise (-0.2 per tick past -3, capped at -8). `:26486` — the fall origin
     /// refreshes (no fall damage accrues while roped).
     #[test]
     fn w4_f3_the_pulley_climb_accelerates_up() {
@@ -47250,17 +47260,17 @@ mod w4_f3_pulley_tests {
         p.control_up = true;
         p.vy = 0.0;
         p.pulley_ride(&w, MAX_FALL);
-        assert_eq!(p.vy, -0.2, "the first climb tick (:26371)");
-        // The C# `:26369-26376`: -0.2 per tick while above -3, then -0.02
+        assert_eq!(p.vy, -0.2, "the first climb tick (:26555)");
+        // The C# `:26553-26560`: -0.2 per tick while above -3, then -0.02
         // per tick; the -8 cap therefore needs ~250 further ticks.
         for _ in 0..300 {
             p.pulley_ride(&w, MAX_FALL);
         }
-        assert_eq!(p.vy, -8.0, "the climb cap (:26377-26380)");
-        assert_eq!(p.fall_start, p.y as i32 / 16, "(:26302)");
+        assert_eq!(p.vy, -8.0, "the climb cap (:26561-26564)");
+        assert_eq!(p.fall_start, p.y as i32 / 16, "(:26486)");
     }
 
-    /// `:26468-26481` — the 2-frame climb cadence: the counter accumulates
+    /// `:26652-26665` — the 2-frame climb cadence: the counter accumulates
     /// |vy*0.75| + 0.75 while moving and wraps the frame at >10.
     #[test]
     fn w4_f3_the_pulley_frame_cadence_wraps() {
@@ -47273,11 +47283,11 @@ mod w4_f3_pulley_tests {
         assert_eq!(p.pulley_frame, 0, "6.75 < 10 after one tick");
         p.vy = -8.0;
         p.pulley_ride(&w, MAX_FALL);
-        assert_eq!(p.pulley_frame, 1, "13.5 > 10 wraps to frame 1 (:26475)");
-        assert_eq!(p.pulley_frame_counter, 0.0, "(:26476)");
+        assert_eq!(p.pulley_frame, 1, "13.5 > 10 wraps to frame 1 (:26659)");
+        assert_eq!(p.pulley_frame_counter, 0.0, "(:26660)");
     }
 
-    /// `:24247-24266` — the lateral rope-step gate: the next column cell is
+    /// `:24424-24443` — the lateral rope-step gate: the next column cell is
     /// a rope kind and the hang box there is not solid.
     #[test]
     fn w4_f3_can_move_forward_on_rope_probes_the_next_column() {
@@ -47319,74 +47329,61 @@ mod w4_f3_pulley_tests {
 
     /// W4-f3 FINAL — the rope-coil end-to-end chain witness (host 5):
     /// place-rope → pulley-attach → ride → coil-refund. The four links live on
-    /// three branches — d4's `ai_rope_coil` placement (`Projectile.cs:27227-
-    /// 27290`, the per-kind rope map + the `ai[1]` placed-counter), THIS
-    /// branch's `find_pulley`/`pulley_ride` (`Player.cs:19644`/`:26300`), and
-    /// g82's `coil_death_drop` refund ladder (`Projectile.cs:77572-77615`).
-    /// The witness mirrors the sibling machines' contracts (they are not in
-    /// this tree) and exercises the LIVE attach/ride against the placed column.
+    /// three branches — d4's `ai_rope_coil` placement (`Projectile.cs:27557-
+    /// 27620`, the per-kind rope map + the `ai[1]` placed-counter), THIS
+    /// branch's `find_pulley`/`pulley_ride` (`Player.cs:19756`/`:26484`), and
+    /// g82's `coil_death_drop` refund ladder (`Projectile.cs:79311-79354`).
+    /// The witness calls the production `projectile_rope_coil::coil_rope_kind`
+    /// and `coil_death_drop`, and exercises the LIVE attach/ride against the
+    /// placed column.
     #[test]
     fn w4_f3_the_rope_coil_chain_place_attach_ride_refund() {
-        // Link 1 — place-rope (d4 ai_rope_coil :27227-27239): the four coil
+        use crate::projectile_rope_coil::{coil_death_drop, coil_rope_kind};
+        // Link 1 — place-rope (`Projectile.cs:27557-27569`): the four coil
         // kinds drop their rope tile; a 3-link placement leaves ai[1] = 3.
-        let coil_rope = |kind: u16| -> u16 {
-            match kind { 475 => 353, 506 => 366, 505 => 365, _ => 213 }
-        };
-        assert_eq!(coil_rope(171), 213, "Rope Coil -> rope (:27231)");
-        assert_eq!(coil_rope(475), 353, "Vine Rope Coil (:27233)");
-        assert_eq!(coil_rope(505), 365, "Silk Rope Coil (:27235)");
-        assert_eq!(coil_rope(506), 366, "Web Rope Coil (:27237)");
-        let placed = 3.0_f32; // ai[1] after three links (the :27283 increment)
+        assert_eq!(coil_rope_kind(171), 213, "Rope Coil -> rope (:27557)");
+        assert_eq!(coil_rope_kind(475), 353, "Vine Rope Coil (:27558-27560)");
+        assert_eq!(coil_rope_kind(505), 365, "Silk Rope Coil (:27566-27568)");
+        assert_eq!(coil_rope_kind(506), 366, "Web Rope Coil (:27562-27564)");
+        let placed = 3.0_f32; // ai[1] after three links (the :27608 increment)
         let mut w = ground_world();
         for y in 50..(50 + placed as i32) {
             let i = w.index(20, y);
-            w.tiles[i] = Tile { kind: coil_rope(171), ..Default::default() };
+            w.tiles[i] = Tile { kind: coil_rope_kind(171), ..Default::default() };
             w.tiles[i].flags |= FLAG_ACTIVE;
         }
-        // Link 2 — pulley-attach (THIS branch find_pulley :19650-19708): the
+        // Link 2 — pulley-attach (THIS branch find_pulley :19762-19820): the
         // placed column is td::TILE_ROPE, so the hang lands. Seat the player
         // at the TOP link (row 50) so the lone-cell probe sees no rope above.
         let mut p = on_rope(&w);
         p.y = 50.0 * 16.0 + 8.0; // the (y-8)/16 probe row is 50
         p.find_pulley(&w);
-        assert!(p.pulley, "the placed coil column attaches (:19708)");
-        // A COLUMN is not a lone cell: `:19665` requires no rope-kind
+        assert!(p.pulley, "the placed coil column attaches (:19820)");
+        // A COLUMN is not a lone cell: `:19777` requires no rope-kind
         // neighbour above AND below, and row 51 is rope — the Y is kept.
-        assert_eq!(p.y, (50 * 16 + 8) as f32, "a column keeps the Y (:19665-19668)");
-        // Link 3 — ride (THIS branch pulley_ride :26331-26381): holding DOWN
+        assert_eq!(p.y, (50 * 16 + 8) as f32, "a column keeps the Y (:19777-19780)");
+        // Link 3 — ride (THIS branch pulley_ride :26515-26565): holding DOWN
         // descends the placed column (+0.2 first tick).
         p.control_up = false;
         p.control_down = true;
         p.vy = 0.0;
         p.pulley_ride(&w, MAX_FALL);
         assert!(p.pulley, "still roped mid-column");
-        assert_eq!(p.vy, 0.2, "the descend first tick (:26420-26422)");
-        // Link 4 — coil-refund (g82 coil_death_drop :77572-77615): the coil
+        assert_eq!(p.vy, 0.2, "the descend first tick (:26604-26606)");
+        // Link 4 — coil-refund (`Projectile.cs:79311-79354`): the coil
         // that placed 3 links drops 10-3 = 7 rope items; an unplaced coil
         // (ai[1]==0) drops ONE coil item; a full 10-link placement drops none.
-        let refund = |kind: u16, ai1: f32| -> Option<(u16, i32)> {
-            let (coil_item, rope_item) = match kind {
-                171 => (985u16, 965u16),
-                475 => (3005, 2996),
-                505 => (3079, 3077),
-                506 => (3080, 3078),
-                _ => return None,
-            };
-            if ai1 == 0.0 { Some((coil_item, 1)) }
-            else if ai1 < 10.0 { Some((rope_item, (10.0 - ai1) as i32)) }
-            else { None }
-        };
-        assert_eq!(refund(171, placed), Some((965, 7)), "3 placed -> 7 rope (:77580)");
-        assert_eq!(refund(171, 0.0), Some((985, 1)), "unplaced -> 1 coil (:77576)");
-        assert_eq!(refund(171, 10.0), None, "full placement -> nothing (:77578)");
-        assert_eq!(refund(475, 3.0), Some((2996, 7)), "vine rope refund (:77591)");
-        assert_eq!(refund(505, 3.0), Some((3077, 7)), "silk rope refund (:77602)");
-        assert_eq!(refund(506, 3.0), Some((3078, 7)), "web rope refund (:77613)");
+        assert_eq!(coil_death_drop(171, placed), Some((965, 7)), "3 placed -> 7 rope (:79319)");
+        assert_eq!(coil_death_drop(171, 0.0), Some((985, 1)), "unplaced -> 1 coil (:79315)");
+        assert_eq!(coil_death_drop(171, 10.0), None, "full placement -> nothing (:79317)");
+        assert_eq!(coil_death_drop(475, 3.0), Some((2996, 7)), "vine rope refund (:79330)");
+        assert_eq!(coil_death_drop(505, 3.0), Some((3077, 7)), "silk rope refund (:79341)");
+        assert_eq!(coil_death_drop(506, 3.0), Some((3078, 7)), "web rope refund (:79352)");
     }
 
     /// audit3 c1306 — the wing-tweaks / Soaring Insignia gate reads the
     /// pulley state AFTER `FindPulley`/`UpdatePulleyDirection` (`:26304`/
-    /// `:26312-26471`) inside the `:26494` movement arm: a rope dismount this
+    /// `:26312-26471`) inside the `:26678` movement arm: a rope dismount this
     /// tick (jump-off) runs the arm, a fresh attach does not.
     #[test]
     fn audit3_f084_brooch_gate_reads_post_direction_pulley() {
@@ -47424,7 +47421,7 @@ mod w4_f3_pulley_tests {
 
     /// audit3 c1307 — the run-stats chain (Shadow Scale / sticky / floor,
     /// `Player.cs:26695-26807`) and the cart mount block (`:26808-26872`) sit
-    /// inside the `:26494` movement arm: a roped player keeps base run stats.
+    /// inside the `:26678` movement arm: a roped player keeps base run stats.
     #[test]
     fn audit3_f084_run_stats_are_gated_by_the_movement_arm() {
         let w = rope_world();
@@ -47450,8 +47447,8 @@ mod w4_f3_pulley_tests {
 }
 
 /// W4-f3 folded host — the Magic Carpet fly machine (`Player.CarpetMovement`
-/// `Player.cs:21842-21890`), the grant (item 934, `:15034-15037`), the re-arm
-/// (`:26100-26115`) and the run/step-up consumers (`:26613`/`:28066`). NO dust
+/// `Player.cs:22007-22055`), the grant (item 934, `:15134-15137`), the re-arm
+/// (`:26284-26299`) and the run/step-up consumers (`:26797-26801`/`:28260-28262`). NO dust
 /// sites (the census found zero `Dust.NewDust` in the machine). Code-only
 /// mode: WRITTEN NOT RUN.
 #[cfg(test)]
@@ -47461,10 +47458,10 @@ mod w4_f3_carpet_tests {
 
     /// An airborne player with the carpet accessory equipped, every extra-jump
     /// can-flag spent, no held-jump boost, no rocket/wing budget, no mount —
-    /// the `:21845` launch gate satisfied. `canCarpet` armed (resting re-arm).
+    /// the `:22010` launch gate satisfied. `canCarpet` armed (resting re-arm).
     fn carpet_ready(w: &World) -> Player {
         let mut p = Player::spawn(w);
-        p.equipped[3] = 934; // the Magic Carpet grant (:15034)
+        p.equipped[3] = 934; // the Magic Carpet grant (:15136)
         p.update(w, PlayerInput::default()); // run the equip pass -> carpet = true
         p.carpet = true;
         p.can_carpet = true;
@@ -47477,7 +47474,7 @@ mod w4_f3_carpet_tests {
         p
     }
 
-    /// `:15034-15037` — item 934 grants `carpet = true`; `:18657` — removing
+    /// `:15134-15137` — item 934 grants `carpet = true`; `:18758` — removing
     /// it clears on the next tick.
     #[test]
     fn w4_f3_the_magic_carpet_grants_and_resets() {
@@ -47485,25 +47482,26 @@ mod w4_f3_carpet_tests {
         let mut p = Player::spawn(&w);
         p.equipped[3] = 934;
         p.update(&w, PlayerInput::default());
-        assert!(p.carpet, "the Magic Carpet grant (:15036)");
+        assert!(p.carpet, "the Magic Carpet grant (:15136)");
         p.equipped[3] = 0;
         p.update(&w, PlayerInput::default());
-        assert!(!p.carpet, "ResetEffects clears (:18657)");
+        assert!(!p.carpet, "ResetEffects clears (:18758)");
     }
 
     /// `:22012-22016` — a jump press while `canCarpet` arms the 300-tick
-    /// budget and spends the gate. `:21857-21861` — the rise pins at
+    /// budget and spends the gate. `:22022-22026` — the rise pins at
     /// `-(gravity + 1e-6)`.
     #[test]
     fn w4_f3_the_carpet_launch_arms_the_budget_and_pins_the_rise() {
         let w = ground_world();
         let mut p = carpet_ready(&w);
+        p.slow_fall = true; // Featherfall armed: the glide's else clears it (:22053)
         p.carpet_movement(GRAVITY);
-        assert!(!p.can_carpet, "the launch spends the gate (:21849)");
-        assert_eq!(p.carpet_time, 299, "300 armed then decremented (:21850/:21856)");
-        assert_eq!(p.vy, -(GRAVITY + 1E-06), "the rise pin (:21860)");
-        assert!(p.carpet_frame >= 0, "the glide pose lands (:21872-21875)");
-        assert!(!p.slow_fall, "the carpet overrides Featherfall (:21888)");
+        assert!(!p.can_carpet, "the launch spends the gate (:22014)");
+        assert_eq!(p.carpet_time, 299, "300 armed then decremented (:22015/:22021)");
+        assert_eq!(p.vy, -(GRAVITY + 1E-06), "the rise pin (:22025)");
+        assert!(p.carpet_frame >= 0, "the glide pose lands (:22037-22040)");
+        assert!(!p.slow_fall, "the glide's else clears slowFall (:22051-22054)");
     }
 
     /// `:22010` — the launch gate: a mount, a held-jump boost, a rocket/wing
@@ -47514,20 +47512,20 @@ mod w4_f3_carpet_tests {
         let mut p = carpet_ready(&w);
         p.jump = 5; // a held-jump boost
         p.carpet_movement(GRAVITY);
-        assert_eq!(p.carpet_frame, -1, "jump != 0 refuses (:21845)");
+        assert_eq!(p.carpet_frame, -1, "jump != 0 refuses (:22010)");
         let mut q = carpet_ready(&w);
         q.can_jump_again[ExtraJump::Cloud.index()] = true; // an unspent can-flag
         q.carpet_movement(GRAVITY);
-        assert_eq!(q.carpet_frame, -1, "a can-flag refuses (:21845)");
+        assert_eq!(q.carpet_frame, -1, "a can-flag refuses (:22010)");
         let mut r = carpet_ready(&w);
-        r.wings_logic = 1; // an EQUIPPED wing tier (`:26745` keeps its budget)
+        r.wings_logic = 1; // an EQUIPPED wing tier (`:26930` keeps its budget)
         r.wing_time = 10.0; // a wing budget
         r.carpet_movement(GRAVITY);
-        assert_eq!(r.carpet_frame, -1, "wingTime != 0 refuses (:21845)");
+        assert_eq!(r.carpet_frame, -1, "wingTime != 0 refuses (:22010)");
     }
 
-    /// W4-f3 keep-one (the g66 b2dcd063 union arm): the C# `:26745-26752`
-    /// zeroes an UNEQUIPPED tier's budget before the `:21845` gate reads it.
+    /// W4-f3 keep-one (the g66 b2dcd063 union arm): the C# `:26930-26937`
+    /// zeroes an UNEQUIPPED tier's budget before the `:22010` gate reads it.
     /// A stale `wingTime`/`rocketTime` left over from a just-unequipped tier
     /// must NOT block the launch — the gate shadow-reads zero.
     #[test]
@@ -47539,18 +47537,18 @@ mod w4_f3_carpet_tests {
         p.rocket_boots = 0; // no rocket tier
         p.rocket_time = 7; // a STALE rocket budget
         p.carpet_movement(GRAVITY);
-        assert!(p.carpet_frame >= 0, "the stale budgets read zero (:26745-26752)");
-        assert_eq!(p.carpet_time, 299, "the launch armed (:21850)");
+        assert!(p.carpet_frame >= 0, "the stale budgets read zero (:26930-26937)");
+        assert_eq!(p.carpet_time, 299, "the launch armed (:22015)");
         // …and an EQUIPPED rocket tier's live budget still refuses.
         let mut q = carpet_ready(&w);
         q.rocket_boots = 2;
         q.rocket_time = 7;
         q.carpet_movement(GRAVITY);
-        assert_eq!(q.carpet_frame, -1, "rocketTime != 0 refuses (:21845)");
+        assert_eq!(q.carpet_frame, -1, "rocketTime != 0 refuses (:22010)");
     }
 
     /// `:22031-22044` — the 6-frame glide cadence: the counter accumulates
-    /// 1 + |vx*0.5| and wraps the frame at >8 (frame 0..5).
+    /// 1 + |vx*0.5| and wraps the frame at >8; a frame past 5 resets to 0.
     #[test]
     fn w4_f3_the_carpet_glide_cadence_wraps_at_six_frames() {
         let w = ground_world();
@@ -47562,44 +47560,47 @@ mod w4_f3_carpet_tests {
             p.carpet_movement(GRAVITY);
         }
         // 9 ticks of +1 = 9 > 8 wraps once: frame 1, counter 0.
-        assert_eq!(p.carpet_frame, 1, "the >8 wrap (:21867-21871)");
-        assert_eq!(p.carpet_frame_counter, 0.0, "(:21869)");
-        for _ in 0..54 {
+        assert_eq!(p.carpet_frame, 1, "the >8 wrap (:22032-22036)");
+        assert_eq!(p.carpet_frame_counter, 0.0, "(:22034)");
+        // 45 more ticks = 5 wraps: the frame walks 1 to 6 and the >5 guard
+        // resets it to 0 (`Player.cs:22041-22044`), not a cap at 5.
+        for _ in 0..45 {
             p.carpet_movement(GRAVITY);
         }
-        assert!(p.carpet_frame <= 5, "the frame caps at 5 (:21876-21879)");
+        assert_eq!(p.carpet_frame, 0, "the >5 reset to 0 (:22041-22044)");
+        assert_eq!(p.carpet_frame_counter, 0.0, "the wrap zeroes the counter");
     }
 
     /// `Player.cs:26284-26295` — the re-arm: resting (vy == 0) or sliding
     /// re-arms `canCarpet` and zeroes the budget/cadence; without the
     /// accessory the gate + pose clear. Driven through the ported full tick
-    /// (`Player::update` -> the reset at `player.rs:16287`).
+    /// (`Player::update` -> the reset at `player.rs:16371`).
     #[test]
     fn w4_f3_the_carpet_rearm_on_rest() {
         let w = ground_world();
         let mut p = Player::spawn(&w);
-        p.equipped[3] = 934; // the Magic Carpet grants `carpet = true` (:15034)
+        p.equipped[3] = 934; // the Magic Carpet grants `carpet = true` (:15136)
         p.can_carpet = false;
         p.carpet_time = 100;
         p.carpet_frame = 3;
         p.carpet_frame_counter = 5.0;
         p.vy = 0.0; // resting
         p.update(&w, PlayerInput::default());
-        assert!(p.carpet, "the accessory grants (:15036)");
+        assert!(p.carpet, "the accessory grants (:15136)");
         assert!(p.can_carpet, "resting re-arms (:26291)");
         assert_eq!(p.carpet_time, 0, "(:26292)");
         assert_eq!(p.carpet_frame, -1, "(:26293)");
         assert_eq!(p.carpet_frame_counter, 0.0, "(:26294)");
         // Without the accessory the reset clears the gate + pose (:26284-26287).
         let mut q = carpet_ready(&w);
-        q.equipped[3] = 0; // ResetEffects clears `carpet` this tick (:18657)
+        q.equipped[3] = 0; // ResetEffects clears `carpet` this tick (:18758)
         q.can_carpet = true;
         q.carpet_time = 100;
         q.carpet_frame = 3;
         q.carpet_frame_counter = 5.0;
         q.vy = 0.0;
         q.update(&w, PlayerInput::default());
-        assert!(!q.carpet, "unequipped: ResetEffects clears (:18657)");
+        assert!(!q.carpet, "unequipped: ResetEffects clears (:18758)");
         assert!(!q.can_carpet, "no carpet clears the gate (:26286)");
         assert_eq!(q.carpet_frame, -1, "no carpet clears the pose (:26287)");
     }
@@ -47613,7 +47614,7 @@ mod w4_f3_carpet_tests {
         let input = PlayerInput::default();
         let setup = |frame: i32| {
             let mut p = Player::spawn(&w);
-            p.equipped[3] = 934; // the Magic Carpet grants `carpet = true` (:15034)
+            p.equipped[3] = 934; // the Magic Carpet grants `carpet = true` (:15136)
             p.x = 10.0 * TILE_PX;
             p.y = 20.0 * TILE_PX; // airborne: vy != 0, not sliding
             p.vx = 0.0;
@@ -47639,7 +47640,7 @@ mod w4_f3_carpet_tests {
     fn w4_f3_the_up_release_latch_mirrors_control_up() {
         let w = ground_world();
         let mut p = Player::spawn(&w);
-        assert!(!p.release_up, "the spawn default is false (:1756, no initializer)");
+        assert!(!p.release_up, "the spawn default is false (:1740, no initializer)");
         p.control_up = true;
         p.update_control_holds();
         assert!(!p.release_up, "holding up clears the latch (:29338)");
@@ -47652,29 +47653,29 @@ mod w4_f3_carpet_tests {
         assert!(edge, "controlUp && releaseUp is the press edge (:25219)");
     }
 
-    /// W4-f3 retire — the `releaseDown` sibling (`Player.cs:1780`, refreshed
-    /// `:27636`): NO C# initializer, the spawn default is false (the i27
+    /// W4-f3 retire — the `releaseDown` sibling (`Player.cs:1764`, refreshed
+    /// `:27830`): NO C# initializer, the spawn default is false (the i27
     /// lane's `true` seed was the same mismatch the `release_up` fix pinned).
     /// The first down press of a fresh player reads an un-armed latch.
     #[test]
     fn w4_f3_the_down_release_latch_spawns_false() {
         let w = ground_world();
         let mut p = Player::spawn(&w);
-        assert!(!p.release_down, "the spawn default is false (:1780, no initializer)");
+        assert!(!p.release_down, "the spawn default is false (:1764, no initializer)");
         // The first press is swallowed: flag5 = controlDown && releaseDown.
         assert!(!(true && p.release_down), "the fresh press edge is false (:25215)");
-        // One unheld refresh arms the latch (`:27636` releaseDown = !controlDown).
+        // One unheld refresh arms the latch (`:27830` releaseDown = !controlDown).
         p.control_down = false;
         p.update_minion_rest_command(&w, Vec2::ZERO, false, false, false);
-        assert!(p.release_down, "an unheld key arms the latch (:27636)");
+        assert!(p.release_down, "an unheld key arms the latch (:27830)");
         p.control_down = true;
         p.update_minion_rest_command(&w, Vec2::ZERO, true, false, false);
-        assert!(!p.release_down, "holding down clears it (:27636)");
+        assert!(!p.release_down, "holding down clears it (:27830)");
     }
 
-    /// W4-f3 seal (KEEP-E1, e1 3245d624) — `Player.cs:28073-28081`: the
+    /// W4-f3 seal (KEEP-E1, e1 3245d624) — `Player.cs:28267-28275`: the
     /// `falling` flag captures the PRE-integration velocity at the movement
-    /// head, so a landing tick reaches `FloorVisuals` (`:28271`) with vy == 0
+    /// head, so a landing tick reaches `FloorVisuals` (`:28481`) with vy == 0
     /// but falling == true and queues the 20-dust landing burst. The old
     /// rest-path capture read the POST-collision vy (always 0 at rest), so the
     /// burst never fired. Drop the player one tile above a snow floor (147 →
@@ -47705,8 +47706,8 @@ mod w4_f3_carpet_tests {
     }
 
     // W4-e7 DOC-SWEEP lane 23 — the Snapping Stone accessory trio
-    // (`Player.cs:1226-1232`, `:14494-14496`/`:14580-14587`, `:18476-18478`,
-    // `:24564`/`:28385-28410`, `:3391-3396`).
+    // (`Player.cs:1212-1218`, `:14587-14589`/`:14673-14680`, `:18577-18579`,
+    // `:24742`/`:28600-28625`, `:3378-3383`).
     /// The three grant rows: 6167 → accSnappingStone, 6178 → magmaStone +
     /// accPyroclast, 6179 → accWickedArmlet + accArmletOfRuin.
     #[test]
@@ -47715,23 +47716,23 @@ mod w4_f3_carpet_tests {
         let mut p = Player::spawn(&w);
         p.update(&w, PlayerInput::default());
         assert!(!p.acc_snapping_stone && !p.acc_pyroclast && !p.acc_armlet_of_ruin);
-        // Snapping Stone 6167 (`:14494-14496`): the bare flag.
+        // Snapping Stone 6167 (`:14587-14589`): the bare flag.
         p.equipped[3] = 6167;
         p.update(&w, PlayerInput::default());
-        assert!(p.acc_snapping_stone, "6167 grants accSnappingStone (:14495)");
+        assert!(p.acc_snapping_stone, "6167 grants accSnappingStone (:14588)");
         assert!(!p.acc_pyroclast && !p.acc_armlet_of_ruin);
-        // Pyroclast 6178 (`:14580-14583`): magmaStone + accPyroclast.
+        // Pyroclast 6178 (`:14673-14676`): magmaStone + accPyroclast.
         p.equipped[3] = 6178;
         p.update(&w, PlayerInput::default());
-        assert!(p.magma_stone && p.acc_pyroclast, "6178 grants both (:14581-14582)");
-        assert!(!p.acc_snapping_stone, "the old flag clears (:18476)");
-        // Armlet of Ruin 6179 (`:14584-14587`): accWickedArmlet + accArmletOfRuin.
+        assert!(p.magma_stone && p.acc_pyroclast, "6178 grants both (:14674-14675)");
+        assert!(!p.acc_snapping_stone, "the old flag clears (:18577)");
+        // Armlet of Ruin 6179 (`:14677-14680`): accWickedArmlet + accArmletOfRuin.
         p.equipped[3] = 6179;
         p.update(&w, PlayerInput::default());
-        assert!(p.acc_wicked_armlet && p.acc_armlet_of_ruin, "6179 grants both (:14585-14586)");
-        assert!(!p.acc_pyroclast, "the old flag clears (:18477)");
+        assert!(p.acc_wicked_armlet && p.acc_armlet_of_ruin, "6179 grants both (:14678-14679)");
+        assert!(!p.acc_pyroclast, "the old flag clears (:18578)");
     }
-    /// `ResetEffects` clears all three flags (`:18476-18478`) — taking the
+    /// `ResetEffects` clears all three flags (`:18577-18579`) — taking the
     /// accessory off drops them; the cooldown is NOT cleared (a countdown,
     /// the `accSentryBackpackGrabCooldown` shape — `Player::update` never
     /// touches it; the world-sim pass ticks it via `update_snapping_stone`).
@@ -47745,14 +47746,14 @@ mod w4_f3_carpet_tests {
         p.acc_snapping_stone_cooldown = 200;
         p.equipped[3] = 0;
         p.update(&w, PlayerInput::default());
-        assert!(!p.acc_snapping_stone, "the flag clears (:18476)");
+        assert!(!p.acc_snapping_stone, "the flag clears (:18577)");
         // The cooldown is NOT reset by ResetEffects nor ticked by
         // `Player::update` (the countdown rides the world-sim pass).
         assert_eq!(p.acc_snapping_stone_cooldown, 200, "the countdown persists");
     }
-    /// `Update_SnappingStone` (`:28385-28410`): the cooldown decrements one
+    /// `Update_SnappingStone` (`:28600-28625`): the cooldown decrements one
     /// per tick and stops at 0 (the `<= 0` early return); the light-up getter
-    /// (`:3391-3396`) is `cooldown == 0`.
+    /// (`:3378-3383`) is `cooldown == 0`.
     #[test]
     fn w4_e7_the_snapping_stone_cooldown_counts_down_to_the_light_up() {
         let w = ground_world();
@@ -47766,20 +47767,20 @@ mod w4_f3_carpet_tests {
         assert!(!p.acc_snapping_stone_light_up());
         p.update_snapping_stone();
         assert_eq!(p.acc_snapping_stone_cooldown, 0);
-        assert!(p.acc_snapping_stone_light_up(), "recharged (:3395)");
+        assert!(p.acc_snapping_stone_light_up(), "recharged (:3382)");
         // The `<= 0` early return: a further tick never goes negative.
         p.update_snapping_stone();
-        assert_eq!(p.acc_snapping_stone_cooldown, 0, "the early return (:28387)");
+        assert_eq!(p.acc_snapping_stone_cooldown, 0, "the early return (:28602)");
     }
 
     /// W4-g78 DOC-SWEEP lane 4 — the Spectre Goggles (4409) slot-split
     /// verification. C# grants `CanSeeInvisibleBlocks` for 4409 ONLY in
-    /// `ApplyEquipFunctional` case 4409 (`Player.cs:14548-14550`, the
-    /// 3..10 functional loop `:12946-12952`); `ApplyEquipVanity`
-    /// (`:14197-14218`) has NO 4409 case and `RefreshInfoAccsFromItemType`
-    /// (`:12721-12797`) has no 4409 row — so a vanity-worn goggles grants
+    /// `ApplyEquipFunctional` case 4409 (`Player.cs:14641-14643`, the
+    /// 3..10 functional loop `:13029-13035`); `ApplyEquipVanity`
+    /// (`:14286-14307`) has NO 4409 case and `RefreshInfoAccsFromItemType`
+    /// (`:12804-12880`) has no 4409 row — so a vanity-worn goggles grants
     /// NOTHING. The Echo Monolith (5345) is the mirror: its ONLY grant is
-    /// the vanity case 5345 (`:14215-14217`); a functional-worn monolith
+    /// the vanity case 5345 (`:14304-14306`); a functional-worn monolith
     /// grants nothing (witnessed above). The g78 port matches this split.
     #[test]
     fn w4_g78_doc_sweep_the_goggles_grant_is_functional_only() {
@@ -47799,7 +47800,7 @@ mod w4_f3_carpet_tests {
         p.update(&w, PlayerInput::default());
         assert!(p.can_see_invisible_blocks, "the functional goggles grant");
         // The item row itself: 4409 is a plain accessory (vanity false),
-        // 5345 is accessory + vanity (`Item.cs:37391-37395` / `:42406-42414`).
+        // 5345 is accessory + vanity (`Item.cs:31613-31617` / `:35846-35852`).
         let goggles = crate::registry::get(4409).unwrap();
         assert!(goggles.accessory && !goggles.vanity, "4409 DefaultToAccessory(28)");
         let monolith = crate::registry::get(5345).unwrap();
@@ -47807,10 +47808,10 @@ mod w4_f3_carpet_tests {
         assert_eq!(monolith.tile, Some(657), "5345 places the Echo Monolith 657");
     }
 
-    /// W4-g87 — `CanDemonHeartAccessoryBeShown` (`Player.cs:4276-4283`): the
+    /// W4-g87 — `CanDemonHeartAccessoryBeShown` (`Player.cs:4264-4271`): the
     /// unlock shows the row; without it a stored armor/vanity/dye item keeps
     /// it visible; an empty classic row stays hidden. The master twin
-    /// (`:4285-4292`) has no unlock in the port — only the stored-item legs.
+    /// (`:4273-4280`) has no unlock in the port — only the stored-item legs.
     #[test]
     fn w4_g87_the_demon_heart_row_show_predicate() {
         let w = ground_world();
@@ -47902,7 +47903,7 @@ mod w4_f3_carpet_tests {
     }
 
     /// W4-g67 (folded `356a1ac0`) — the Eyebrella drip's tile gate
-    /// (`Player.cs:14323-14329`): a `SolidTile3` tile or a wet tile refuses the
+    /// (`Player.cs:14416-14423`): a `SolidTile3` tile or a wet tile refuses the
     /// spawn even on a passed roll. WRITTEN NOT RUN (code-only).
     #[test]
     fn w4_g67_eyebrella_drip_refuses_solid_and_wet_tiles() {
@@ -47948,8 +47949,8 @@ mod w4_f3_carpet_tests {
     }
 
     /// W4-g67 (folded `356a1ac0`) — the `UpdateEquips` Eyebrella arm
-    /// (`Player.cs:13083-13087`): the head slot 0 OR the vanity head slot 10
-    /// wearing 5101 arms `eyebrellaCloud`; `ResetEffects` (`:18461`) clears it
+    /// (`Player.cs:13169-13173`): the head slot 0 OR the vanity head slot 10
+    /// wearing 5101 arms `eyebrellaCloud`; `ResetEffects` (`:18562`) clears it
     /// when neither slot wears it. WRITTEN NOT RUN (code-only).
     #[test]
     fn w4_g67_eyebrella_cloud_arms_from_head_or_vanity_slot() {
@@ -47973,7 +47974,7 @@ mod w4_f3_carpet_tests {
     }
 
     /// W4-g67 (folded `01ba6c7a`, research/134 R7) — the umbrella held-item
-    /// slow-fall (`Player.ItemCheck_ApplyHoldStyle`, `Player.cs:50476-50498`):
+    /// slow-fall (`Player.ItemCheck_ApplyHoldStyle`, `Player.cs:51172-51194`):
     /// a held Umbrella (946) / Tragic Umbrella (4707) at rest caps the fall at
     /// 2 px/tick (no `controlDown`) and refreshes the fall origin; `controlDown`
     /// releases the cap; a swing / rope / non-umbrella item takes no arm.
@@ -48013,7 +48014,7 @@ mod w4_f3_carpet_tests {
         p.umbrella_hold_slow_fall();
         assert_eq!(p.vy, 10.0, "a swing skips the hold arm");
         p.frame_inputs.swing_active = false;
-        // A rope (pulley) skips the arm (`:50474`).
+        // A rope (pulley) skips the arm (`:51170`).
         p.pulley = true;
         p.vy = 10.0;
         p.umbrella_hold_slow_fall();
@@ -48034,7 +48035,7 @@ mod w4_f3_carpet_tests {
     // -- W4-g66 gap-fill: the wall-cling / carpet / audio-cue ticks ---------
     // Witnesses WRITTEN NOT RUN (code-only mode).
 
-    /// `:21750-21840` — the Wallslide tick: level-1 boots + a wall at the
+    /// `:21915-22005` — the Wallslide tick: level-1 boots + a wall at the
     /// slide edge + falling past 0.5 pins vy 0.5 (down key: 4) and queues
     /// the puff; level 2 clings at −gravity+1e-5 with NO puff unless the
     /// down key drives the fast slide.
@@ -48042,7 +48043,7 @@ mod w4_f3_carpet_tests {
     fn w4_g66_the_wallslide_tick_clings_and_queues() {
         let mut w = ground_world();
         // The probe: x = (300 + 20 + 1)/16 = 20, foot row (600+42+1)/16 = 40
-        // and the row above (`:21771` needs BOTH).
+        // and the row above (`:21936` needs BOTH).
         for y in [39, 40] {
             let i = w.index(20, y);
             w.tiles[i].kind = 1;
@@ -48087,7 +48088,7 @@ mod w4_f3_carpet_tests {
         assert!(p.take_wall_dust().is_none());
     }
 
-    /// `:21607-21748` — the Rat's WallClimb: up −3 / down +4 with the
+    /// `:21770-21913` — the Rat's WallClimb: up −3 / down +4 with the
     /// rat-halved puff, the level-1 up −2; the solid-tile probe skips the
     /// dust when the move direction points into a tile.
     #[test]
@@ -48133,7 +48134,7 @@ mod w4_f3_carpet_tests {
         assert_eq!(p.vy, 1.0, "no Rat, no climb");
     }
 
-    /// `:21842-21890` — the Carpet glide: the launch consumes the latch,
+    /// `:22007-22055` — the Carpet glide: the launch consumes the latch,
     /// the vy pin at −(g+1e-6), the frame counter's |vx| accumulation, the
     /// 300-tick budget, the rest frame −1 and the slowFall cancel.
     #[test]
@@ -48174,7 +48175,7 @@ mod w4_f3_carpet_tests {
         assert_eq!(p.carpet_time, 100, "the budget only ticks while gliding");
     }
 
-    /// `:27070-27082` + `:26903-26906` — the boot cue: vanity tier 1 plays
+    /// `:27070-27082` + `:27089-27092` — the boot cue: vanity tier 1 plays
     /// Item13 at cadence 30, tier 2 Item24 at 15; the delay decrements every
     /// tick and gates the re-play.
     #[test]
@@ -48192,7 +48193,7 @@ mod w4_f3_carpet_tests {
         p.flight_section(&mut g, 10.0);
         let (idx, _, _) = p.take_rocket_sound().expect("tier 1 plays Item13");
         assert_eq!(crate::soundid::SOUND_STYLES[idx as usize].name, "Item13");
-        // `:26903-26906` runs BEFORE the thrust early-return — 30 minus
+        // `:27089-27092` runs BEFORE the thrust early-return — 30 minus
         // the same-tick decrement.
         assert_eq!(p.rocket_sound_delay, 29);
         // The next trigger tick is inside the cadence → silent.
@@ -48217,8 +48218,8 @@ mod w4_f3_carpet_tests {
         assert_eq!(q.rocket_sound_delay, 14);
     }
 
-    /// `:29475-29480` — the jetpack flap cue: the rocketDelay2 wrap plays
-    /// Item13 and re-arms 60; `:30167-30175` — the Rainbow flutter plays
+    /// `:29718-29723` — the jetpack flap cue: the rocketDelay2 wrap plays
+    /// Item13 and re-arms 60; `:30453-30461` — the Rainbow flutter plays
     /// Item24 at 30 while the budget lasts.
     #[test]
     fn w4_g66_the_wing_frame_cues_play_on_the_wrap() {
@@ -48251,7 +48252,7 @@ mod w4_f3_carpet_tests {
         assert_eq!(q.rocket_delay2, 30);
     }
 
-    /// `:29952-30021`/`:30094-30163` — the dev-wing machines: 47's flag3
+    /// `:30195-30280`/`:30367-30452` — the dev-wing machines: 47's flag3
     /// step-3 ladder (frame 1 rests, 3→1 on the held jump), 50's 1→3 fold
     /// and wrap at 9. `justSwitched` marks the row boundary.
     #[test]
@@ -48280,7 +48281,7 @@ mod w4_f3_carpet_tests {
         let b = p.take_wing_frame_dust().unwrap();
         assert!(b.just_switched);
         // 50: the 1→3 fold at the boundary. An ASCENDING tick (vy < 0)
-        // leaves the machine animating at the 5-tick step (`:30109-30119`),
+        // leaves the machine animating at the 5-tick step (`:30395-30403`),
         // so frame 1 + counter 4 crosses the boundary into frame 3.
         let mut q = Player::spawn(&w);
         q.equipped[3] = 5686; // Wings 50
@@ -48348,7 +48349,7 @@ mod w4_f3_carpet_tests {
         let setup = |frame: i32, carpet_equipped: bool| {
             let mut p = Player::spawn(&w);
             if carpet_equipped {
-                p.equipped[3] = 934; // Magic Carpet grants `carpet = true` (:15034)
+                p.equipped[3] = 934; // Magic Carpet grants `carpet = true` (:15136)
             }
             p.x = 10.0 * TILE_PX;
             p.y = 20.0 * TILE_PX; // airborne: vy != 0, not sliding
@@ -48363,8 +48364,8 @@ mod w4_f3_carpet_tests {
         let max0 = base.max_run_speed_value();
         let mut q = setup(0, true);
         q.update(&w, input);
-        assert_eq!(q.run_acceleration_value(), acc0 * 1.25, ":26615");
-        assert_eq!(q.max_run_speed_value(), max0 * 1.5, ":26616");
+        assert_eq!(q.run_acceleration_value(), acc0 * 1.25, ":26799");
+        assert_eq!(q.max_run_speed_value(), max0 * 1.5, ":26800");
         // No carpet equipped: the `:26284-26287` clear runs before the
         // movement arm, so the stale frame does not boost the run.
         let mut r = setup(0, false);
@@ -48373,7 +48374,7 @@ mod w4_f3_carpet_tests {
         assert_eq!(r.carpet_frame, -1, "the :26284 clear fires");
     }
 
-    /// `:26745-26752` — the carpet gate reads the ZEROED budgets: a bare
+    /// `:26930-26937` — the carpet gate reads the ZEROED budgets: a bare
     /// tier's residual wing/rocket budget reads as zero (the C# zeroes
     /// before `CarpetMovement`), so the glide still launches. The f3 raw
     /// read would refuse here — the keep-one verdict keeps the zero-read.
@@ -48386,13 +48387,13 @@ mod w4_f3_carpet_tests {
         p.control_jump = true;
         p.vy = 2.0;
         p.wings_logic = 0;
-        p.wing_time = 50.0; // residual — the C# :26747 zeroes it first
+        p.wing_time = 50.0; // residual — the C# :26932 zeroes it first
         p.rocket_boots = 0;
-        p.rocket_time = 30; // residual — :26751 zeroes it first
+        p.rocket_time = 30; // residual — :26936 zeroes it first
         p.carpet_movement(0.4);
         assert_eq!(p.carpet_time, 299, "the launch arms despite residuals");
         assert!(p.carpet_frame >= 0, "the glide pose lands");
-        // An EQUIPPED tier's live budget still refuses (`:21845`).
+        // An EQUIPPED tier's live budget still refuses (`:22010`).
         let mut q = Player::spawn(&w);
         q.carpet = true;
         q.can_carpet = true;
@@ -48405,8 +48406,8 @@ mod w4_f3_carpet_tests {
         assert_eq!(q.carpet_frame, -1);
     }
 
-    /// `:21750-21840` — the level-2 down-drop puff is UNGATED: no Rat probe
-    /// runs on the Wallslide arms (`:21790` has no `!flag ||` clause), and
+    /// `:21915-22005` — the level-2 down-drop puff is UNGATED: no Rat probe
+    /// runs on the Wallslide arms (`:21952` has no `!flag ||` clause), and
     /// the mount gate already returned — a solid tile ahead never kills it.
     #[test]
     fn w4_g66_final_the_wallslide_puff_is_never_probe_gated() {
@@ -48497,7 +48498,7 @@ mod princess_weapon_use_tests {
             &ctx,
             &world,
         );
-        // `Player.cs:51142-51158`: ONE type-267 NewDust + its CloneDust.
+        // `Player.cs:51863-51879`: ONE type-267 NewDust + its CloneDust.
         assert_eq!(active_types(&pool), vec![267, 267]);
         assert_eq!(
             draws_taken(&before, &rng),
@@ -48518,7 +48519,7 @@ mod princess_weapon_use_tests {
                 + crate::orchestrator_dust::next_vector2_circular(&mut probe, 10.0, 10.0)
         };
         assert!((d0.position - expect_pos).length() < 1e-4, "the first dust position");
-        assert_eq!(d0.scale, 0.3, "`:51149` pins scale 0.3");
+        assert_eq!(d0.scale, 0.3, "`:51869` pins scale 0.3");
         assert!(d0.no_gravity);
         // The clone (`:51872-51878`): white, half scale, 0.85 fade.
         let d1 = pool.slot(1);
@@ -48528,7 +48529,7 @@ mod princess_weapon_use_tests {
             (d1.fade_in - d0.fade_in * 0.85).abs() < 1e-5,
             "the clone 0.85 fade"
         );
-        // `:51142` - `Main.hslToRgb(0.92f, 1f, 0.5f)`, alpha 255.
+        // `:51865` - `Main.hslToRgb(0.92f, 1f, 0.5f)`, alpha 255.
         let [r, g, b, a] = crate::ui::color::hsl_to_rgb(0.92, 1.0, 0.5, 255);
         assert_eq!(d0.color, tr_core::particles::Color::new(r, g, b, a));
         assert_eq!(a, 255);
