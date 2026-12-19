@@ -16307,18 +16307,23 @@ impl Projectile {
         }
     }
 
-    /// `GetCollisionParams` (`Projectile.cs:19867-20022`): the collision box
+    /// `GetCollisionParams` (`Projectile.cs:19887-20042`): the collision box
     /// the tile probe uses, NOT the full row box — the damage box stays full
     /// ([`Self::damage_hitbox`]). The `resizeAnchor` default is (0.5, 0.5), so
     /// a shrunk box's inset is `(w - colWidth) / 2`. The ported arms are the
     /// 18×32 weather-pain 969 arm (`:19907-19911`), the
-    /// −8 aiStyle-29 arm (`:19916-19920`), the 6×6 arm (3/250/267/297/323/711,
+    /// −8 aiStyle-29 arm (`:19916-19920`), the 14×14 1023/383 arms
+    /// (`:19902-19906`/`:19946-19950`), the 6×6 arm (3/250/267/297/323/711,
     /// `:19941-19945`), the Frost Hydra 308 26-px strip (`:19951-19955`), the
     /// shared 10×10 arm (the phaseblades + 598/837/1088 and the C# list,
     /// `:19977-19981`), the 4×4 arm (304 / aiStyle 9 / 931 / 1039,
     /// `:20007-20021`), the 16-px DD2 sentry strips 663/665/667 + 677-679 +
     /// 691-693 (`:19956-19960`) and 688/689/690 with `resizeAnchor` (0.5, 1)
-    /// (`:19961-19966`), and the −20 arm (229/237/243 + 33/182/190/866,
+    /// (`:19961-19966`), the aiStyle-18/254 arm (`:19992-19996`: the
+    /// 48×48 DemonScythe/Sickle probe a centred 12×12 box at pos+(18,18);
+    /// the 16×16 1092 yields −20×−20, whose negative extent can never overlap
+    /// a tile in `Collision.cs:2355`'s `X + Width > tile.X && X < tile.X + 16`),
+    /// and the −20 arm (229/237/243 + 33/182/190/866,
     /// `:19997-20001`); every other arm belongs to an unported family and the
     /// stock `(w, h, 0)` stands in. The minus-8 arm also covers aiStyle 49
     /// (the ExplosiveBunny) and the 28/903/904/906/910/1077/1136 rows
@@ -16366,6 +16371,13 @@ impl Projectile {
             (10.0, 10.0, (self.w - 10.0) / 2.0, (self.h - 10.0) / 2.0)
         } else if style == 9 || matches!(self.kind, 304 | 931 | 1039) {
             (4.0, 4.0, (self.w - 4.0) / 2.0, (self.h - 4.0) / 2.0)
+        } else if style == 18 || self.kind == 254 {
+            // `:19992-19996` — `aiStyle == 18 || type == 254`: the DemonScythe
+            // 45 / DemonSickle 44 / 1092 book and the MagnetSphereBall 254
+            // probe `(width - 36, height - 36)` with the default 0.5 anchor
+            // (offset `(w - cw) / 2 = 18`). The 16×16 1092's −20×−20 box
+            // never intersects a tile (see the doc: C# `:2355`).
+            (self.w - 36.0, self.h - 36.0, 18.0, 18.0)
         } else if matches!(
             self.kind,
             33 | 182 | 190 | 866 | CHLOROPHYTE_ORB | RAIN_CLOUD_MOVING | BLOOD_CLOUD_MOVING
@@ -21932,9 +21944,10 @@ impl Projectile {
             }
             // The inset dust (`:28832-28838`) — SKIPPED (no rolls).
         } else {
-            // `:28840-28843` — the out-of-range kill.
-            self.active = false;
-            self.time_left = 0;
+            // `:28840-28843` — the out-of-range `Kill()`: `Kill()`
+            // (`:71767-71785`) snapshots `timeLeft` into `kill_time_left`
+            // before zeroing it (c1607).
+            self.kill();
         }
         // The row's `tileCollide = false` — the free integrate (the dead
         // slot moves too, `:17025`/`:17037`).
@@ -22421,98 +22434,6 @@ impl Projectile {
         self.pos += self.vel;
     }
 
-    /// `AI()`'s aiStyle-102 block's 574 arm (`Projectile.cs:33250-33299`) —
-    /// the Nebula Eye: the host-locked position drag with the 0.15/0.075
-    /// homing accel over the 6-px clamp, the 180-tick release. W4-g64: the
-    /// host-phase Next(10) flame (`:33332-33341`) is RE-ARMED on the live
-    /// pool (`trail_574_host`); the 539/573 arms stay UNWIRED (no rows).
-    fn ai_nebula_eye(
-        &mut self,
-        npcs: &[Npc],
-        player: (f32, f32),
-        rng: &mut dyn DropRng,
-        dust: &mut tr_core::particles::DustPool,
-        dust_ctx: &tr_core::particles::SpawnCtx,
-        world: &World,
-    ) {
-        // `:33889-33918` — the host is `Main.npc[(int)ai[1]]`, validated by
-        // kind (the whoAmI stored at spawn); the nearest-by-kind scan is only
-        // the fallback for the port's unset spawn stub.
-        let slot = if self.ai[1] >= 0.0 {
-            self.ai[1] as usize
-        } else {
-            usize::MAX
-        };
-        let host_idx = npcs
-            .get(slot)
-            .filter(|h| h.kind == NpcKind::NebulaFloater)
-            .map(|_| slot)
-            .or_else(|| self.host_by_kind(npcs, NpcKind::NebulaFloater))
-            .unwrap_or(usize::MAX);
-        let alive = npcs
-            .get(host_idx)
-            .map(|h| h.kind == NpcKind::NebulaFloater && h.hp > 0)
-            .unwrap_or(false);
-        self.time_left = 2;
-        self.ai[0] += 1.0;
-        if self.ai[0] < 180.0 {
-            if let Some(host) = npcs.get(host_idx) {
-                self.pos += Vec2::new(host.vx, host.vy);
-            }
-        }
-        if alive {
-            let (px, py) = player;
-            let (dx, dy) = ((px - self.pos.x).signum() * 0.15, (py - self.pos.y).signum() * 0.075);
-            let v = self.vel + Vec2::new(dx, dy);
-            let l = v.length();
-            self.vel = if l > 6.0 { v * (6.0 / l) } else { v };
-        } else {
-            self.ai[0] = 180.0;
-        }
-        // `:33301-33341` — the three-kind host flame (F8-1): 539/573/574
-        // each draw in their own window; the release threshold is the C#'s
-        // `num786` (539 210 / 573 90 / 574 180). The CanHitLine rotation
-        // lerp (`:33342-33351`) stays unmodelled (the host's target read);
-        // the `frame = 1` pin is state.
-        let c = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
-        if self.kind == STARDUST_JELLYFISH_SMALL {
-            if self.ai[0] < 210.0 {
-                crate::proj_trail_dust::trail_539_host(c, rng, dust, dust_ctx, world);
-            } else {
-                // `:33408-33434` — the flight paint drip.
-                crate::proj_trail_dust::trail_539_flight(
-                    self.pos,
-                    self.w as i32,
-                    self.h as i32,
-                    rng,
-                    dust,
-                    dust_ctx,
-                    world,
-                );
-            }
-        } else if self.kind == NEBULA_BOLT {
-            if self.ai[0] < 90.0 {
-                crate::proj_trail_dust::trail_573_host(c, self.vel, rng, dust, dust_ctx, world);
-            } else {
-                // `:33435-33446` — the flight flame.
-                crate::proj_trail_dust::trail_573_flight(c, rng, dust, dust_ctx, world);
-            }
-        } else if self.ai[0] < 180.0 {
-            crate::proj_trail_dust::trail_574_host(
-                c,
-                self.vel,
-                rng,
-                dust,
-                dust_ctx,
-                world,
-            );
-            self.frame = 1; // `:33352`
-        }
-        // S1-P-i57 — `:20441`'s wet swap (the row's `tileCollide = false`
-        // keeps it un-scaled; dry byte-identical).
-        self.pos += crate::projectile_wet::wet_velocity(self, world);
-    }
-
     /// S1-E-21h d77 + W4-d78 batch 2 (the merge compose — identical bodies,
     /// the union doc) — `AI_029_GemStaffs`'s 620 shard arm
     /// (`Projectile.cs:37672-37704`): the Nebula Arcanum's death-scatter
@@ -22775,124 +22696,6 @@ impl Projectile {
         }
         // The style-10 tile collision + kill-on-contact movement.
         self.kill_step(world);
-    }
-
-    /// W4-g63 — the rider step with the caller's `UpdateProjectiles`
-    /// stream + the live dust pool: the 265 PoisonFang / 355 VenomFang
-    /// `alpha == 0` dusts (`:56710-56745`) are RE-ARMED after their fades.
-    /// Every other rider's stream stays untouched.
-    fn ai_style1_rider_dust(
-        &mut self,
-        world: &World,
-        rng: &mut dyn tr_core::loot::DropRng,
-        dust: &mut tr_core::particles::DustPool,
-        dust_ctx: &tr_core::particles::SpawnCtx,
-    ) {
-        // The PurpleLaser (`:54021-54045`): the `extraUpdates` remap off
-        // `ai[0]`, then the scale growth to 4 with the owner-only knockback
-        // and the 8-tick counter. `ai[0]` sits at rest on this kind, so the
-        // remap never fires — ported for its shape, pinned by the tests.
-        if self.kind == PURPLE_LASER {
-            if self.ai[0] != 0.0 {
-                self.extra_updates = self.ai[0].min(15.0) as u32;
-            }
-            if self.scale < 4.0 {
-                self.scale = (self.scale + 0.053).min(4.0);
-                if self.owner == 0 {
-                    self.knock_back *= 1.0045;
-                    self.local_ai[0] += 1.0;
-                    if self.local_ai[0] >= 8.0 {
-                        self.local_ai[0] = 0.0;
-                        // `:54041-54042`: damage += Next(1,4); penetrate += Next(0,2).
-                        self.damage += rng.next_range(1, 4);
-                        self.penetrate += rng.next_range(0, 2);
-                    }
-                }
-            }
-        }
-        // The GreenLaser (`:54047-54064`): the same shape with the 3 cap,
-        // the 1.0025 knockback and the 25-tick counter.
-        if self.kind == GREEN_LASER && self.scale < 3.0 {
-            self.scale = (self.scale + 0.0189).min(3.0);
-            if self.owner == 0 {
-                self.knock_back *= 1.0025;
-                self.local_ai[0] += 1.0;
-                if self.local_ai[0] >= 25.0 {
-                    self.local_ai[0] = 0.0;
-                    // `:54059-54060`: damage += Next(1,3); penetrate += 1.
-                    self.damage += rng.next_range(1, 3);
-                    self.penetrate += 1;
-                }
-            }
-        }
-        // The SkyFracture's first-tick marker (`:55676-55687`): the light
-        // plot (`Utils.PlotTileLine` → `CastLightOpen`), the
-        // `SoundID.Item9` cue, the `frame` roll and the 16× dust 180 are
-        // SKIPPED; the alpha/scale/frame writes are the state the port keeps.
-        if self.kind == SKY_FRACTURE && self.alpha > 0 {
-            self.alpha = 0;
-            self.scale = 1.1;
-        }
-        // The PurpleLaser's alpha fade (`:55928-55939`).
-        if self.kind == PURPLE_LASER {
-            if self.alpha > 0 {
-                self.alpha -= 10;
-            }
-            self.alpha = self.alpha.max(0);
-        }
-        // The VenomFang's fade and its dust cue (`:56728-56747`): the
-        // `alpha -= 50` state rides. W4-g63: the dust 205 at `alpha == 0`
-        // RE-ARMED.
-        if self.kind == VENOM_FANG {
-            self.alpha = (self.alpha - 50).max(0);
-            if self.alpha == 0 {
-                crate::projectile_trail_dust::venom_fang_dust(
-                    &crate::projectile_trail_dust::TrailSlot::of(self),
-                    rng, dust, dust_ctx, world,
-                );
-            }
-        }
-        // W4-g63 — the PoisonFang 265's fade + dust (`:56710-56727`): the
-        // C# block fades `alpha -= 50` clamp 0 then spawns dust 163 at
-        // `alpha == 0`. The port's rider previously carried no 265 fade
-        // (the S1-P-i22 arm kept the flight only) — the fade + dust ride
-        // together here, the C# order.
-        if self.kind == POISON_FANG {
-            if self.alpha > 0 {
-                self.alpha -= 50;
-            }
-            if self.alpha < 0 {
-                self.alpha = 0;
-            }
-            if self.alpha == 0 {
-                crate::projectile_trail_dust::poison_fang_dust(
-                    &crate::projectile_trail_dust::TrailSlot::of(self),
-                    rng, dust, dust_ctx, world,
-                );
-            }
-        }
-        // The BulletSnowman 110 (S1-D-3q): the first-tick `ai[1] = 1f` latch
-        // (`:55244-55248`; the `SoundID.Item11` cue is SKIPPED — no sound
-        // engine) and the `alpha -= 15` fade (`:55603-55634`, the case-110
-        // arm of the per-type alpha switch). 110 is on the `flag3 = false`
-        // list (`:55962`), so the flight below runs with a resting counter
-        // and no gravity — the bottle flies dead straight while it fades.
-        if self.kind == BULLET_SNOWMAN {
-            if self.ai[1] == 0.0 {
-                self.ai[1] = 1.0;
-            }
-            if self.alpha > 0 {
-                self.alpha -= 15;
-            }
-            self.alpha = self.alpha.max(0);
-        }
-        // The generic flight, then the per-kind rotation tail the C# order
-        // below it: SkyFracture's `velocity.ToRotation() + π/4`
-        // (`:57650-57652`).
-        self.ai_style1_flight(world, false, &[], &[]);
-        if self.kind == SKY_FRACTURE {
-            self.rot = self.vel.y.atan2(self.vel.x) + std::f32::consts::FRAC_PI_4;
-        }
     }
 
     /// `AI()`'s aiStyle-6 block (`Projectile.cs:24100-24228`) — the
@@ -23213,11 +23016,16 @@ impl Projectile {
         self.pos += wet_vel.unwrap_or(self.vel);
     }
 
-    /// `HandleMovement`'s half for the Flairon Bubble (405, W4-d7 F5): the dry
-    /// `Collision.TileCollision` pass (`flag6 = true`), the type-405 blocked
-    /// arm ([`crate::projectile_ai_style69::bubble_bounce`], `:18317-18335` —
-    /// the first bounce reflects both changed axes, the second `Kill()`s),
-    /// then `UpdatePosition`'s `position += velocity` (`:19858`/`:20445`).
+    /// `HandleMovement`'s half for the Flairon Bubble (405, W4-d7 F5): the
+    /// `Collision.TileCollision` pass (`flag6 = true`) over the full 14×14 box
+    /// (`GetCollisionParams` default), the type-405 blocked arm
+    /// ([`crate::projectile_ai_style69::bubble_bounce`], `:18317-18335` — the
+    /// first bounce reflects both changed axes, the second `Kill()`s), then
+    /// `UpdatePosition` (`:19858`/`:20445`). c1616: the `else if (wet)` arm
+    /// (`:17626-17669`) scales `wetVelocity = velocity * factor` (shimmer
+    /// 0.375 / honey 0.25 / else 0.5) with each blocked axis restored raw, and
+    /// `UpdatePosition` (`:20460-20467`) integrates that pre-bounce
+    /// `wetVelocity` while wet (the bobber's wet handling).
     /// SKIPPED (ANALYSIS, the `pirate_movement` precedent): the slope passes,
     /// the `SwitchTiles` plate presses, the `HitTiles` dust.
     fn bubble_movement(&mut self, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
@@ -23236,6 +23044,23 @@ impl Projectile {
             true,
         );
         self.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+        // `:17626-17669` — the wet arm: `wetVelocity = velocity * factor`
+        // (shimmer 0.375 / honey 0.25 / else 0.5), each CHANGED (blocked) axis
+        // restored to the raw post-collision value. Dry keeps `None` so the
+        // integrate reads the post-bounce `velocity` as before.
+        let wet_vel = if self.wet {
+            let f = crate::projectile_wet::wet_factor(self).unwrap_or(1.0);
+            let mut wv = self.vel * f;
+            if self.vel.x != last_velocity.x {
+                wv.x = self.vel.x;
+            }
+            if self.vel.y != last_velocity.y {
+                wv.y = self.vel.y;
+            }
+            Some(wv)
+        } else {
+            None
+        };
         // `:17896-17898` + `:18317-18335` — a blocked move bounces (or dies).
         // The `HandleMovement` head's grass-cut roll (`:17964`, leftmost
         // operand) rides the blocked arm exactly like the bobber's.
@@ -23243,9 +23068,10 @@ impl Projectile {
             let _ = rng.next_range(0, 3);
             crate::projectile_ai_style69::bubble_bounce(self, last_velocity);
         }
-        // `UpdatePosition` (`:20445`) — the dry integrate (a dead slot's
-        // integrate is a no-op the C# also runs, `:19858`).
-        self.pos += self.vel;
+        // `UpdatePosition` (`:20460-20467`) — while wet the integrate uses the
+        // pre-bounce `wetVelocity`, else the post-bounce `velocity` (a dead
+        // slot's integrate is a no-op the C# also runs, `:19858`).
+        self.pos += wet_vel.unwrap_or(self.vel);
     }
 
     /// W4-g1 lane a — the CrystalPulse2 (522) shard's movement
@@ -48119,8 +47945,9 @@ fn colliding_special_arm(
                             // per kind. The 574 kills on a broken host
                             // (`:33265-33275`); 539/573 set `ai[0] = release`
                             // and fire (`:33287-33291`) — they must NOT fall
-                            // into the 574-only `ai_nebula_eye` fallback (wrong
-                            // release tick and an unconditional timeLeft pin).
+                            // into the old 574-only stand-in (c1610 removed
+                            // `ai_nebula_eye`: wrong release tick and an
+                            // unconditional timeLeft pin).
                             crate::projectile_ai_101_110::ai_tower_orb(
                                 &mut self.slots[i],
                                 &*world,
@@ -71797,25 +71624,108 @@ mod magic_ai_tests {
         // move takes the chain default: `position += velocity; Kill()`
         // (`:19851-19855`). The port's `kill_step` is that default.
         for kind in [DEMON_SCYTHE, CRYSTAL_STORM, FROST_BOLT] {
-            let size = match kind {
-                DEMON_SCYTHE => 48.0,
-                CRYSTAL_STORM => 8.0,
-                _ => 14.0,
-            };
             let mut pool = ProjectilePool::new();
+            // F523 c1609 — `GetCollisionParams` (`Projectile.cs:19992-19996`):
+            // the aiStyle-18 DemonScythe probes the centred `(width - 36,
+            // height - 36)` box (12×12 at pos+(18,18)), not the full 48×48 row
+            // box. `wall_ahead(span)` puts the wall at 11·16 with the probe's
+            // right edge `x + ox + cw = 11·16 − span`, so span = ox + cw
+            // (30 for the scythe; 8/14 for the full-box crystal storm/frost
+            // bolt defaults). The witness keeps its intent: one +2 step into
+            // the probe box's wall kills.
+            let spawned = pool
+                .spawn_with_data(kind, 0.0, 10.0 * TILE_PX, 2.0, 0.0, 20, 0.0)
+                .unwrap();
+            let (cw, _ch, ox, _oy) = pool.slots()[spawned].collision_params();
+            let span = ox + cw;
             let x = {
                 let mut w = world();
-                wall_ahead(&mut w, size)
+                wall_ahead(&mut w, span)
             };
-            pool.spawn_with_data(kind, x, 10.0 * TILE_PX, 2.0, 0.0, 20, 0.0);
+            pool.slots_mut()[spawned].pos.x = x;
             let mut w = world();
-            wall_ahead(&mut w, size);
+            wall_ahead(&mut w, span);
             step(&mut pool, &mut w);
             assert!(
-                !pool.slots()[0].active,
+                !pool.slots()[spawned].active,
                 "kind {kind} dies on the blocked move"
             );
         }
+    }
+
+    /// F523 c1609 — `Projectile.cs:19992-19996`: `GetCollisionParams`'s
+    /// `aiStyle == 18 || type == 254` arm gives `(width - 36, height - 36)`
+    /// with the default (0.5, 0.5) anchor. The 48×48 DemonScythe/Sickle probe
+    /// a centred 12×12 box at pos+(18,18); the 38×38 MagnetSphereBall 254 a
+    /// centred 2×2 box; the 16×16 LibrarianSkeletonBook 1092 yields −20×−20,
+    /// which `Collision.cs:2355`'s narrow phase (`X + Width > tile.X &&
+    /// X < tile.X + 16`) can never satisfy — the book never touches a tile.
+    #[test]
+    fn f523_c1609_collision_params_style_18_and_254() {
+        let p = |kind, w, h| Projectile {
+            kind,
+            w,
+            h,
+            ..Default::default()
+        };
+        assert_eq!(
+            p(DEMON_SCYTHE, 48.0, 48.0).collision_params(),
+            (12.0, 12.0, 18.0, 18.0),
+            "the DemonScythe 12×12 centred inset"
+        );
+        assert_eq!(
+            p(DEMON_SICKLE, 48.0, 48.0).collision_params(),
+            (12.0, 12.0, 18.0, 18.0),
+            "the hostile DemonSickle twin"
+        );
+        assert_eq!(
+            p(MAGNET_SPHERE_BALL, 38.0, 38.0).collision_params(),
+            (2.0, 2.0, 18.0, 18.0),
+            "type 254's 2×2 centred box (:19992)"
+        );
+        assert_eq!(
+            p(LIBRARIAN_BOOK, 16.0, 16.0).collision_params(),
+            (-20.0, -20.0, 18.0, 18.0),
+            "the 1092 book's −20×−20 extent"
+        );
+        // A wall the full 48×48 box touches is cleared by the 12×12 probe:
+        // scythe at x=128 (full right edge 176 = the tile-11 face), +2 step.
+        let mut wld = world();
+        for y in 10..=12 {
+            put_tile(&mut wld, 11, y, 1);
+        }
+        let mut scythe = Projectile {
+            active: true,
+            kind: DEMON_SCYTHE,
+            pos: Vec2::new(11.0 * TILE_PX - 48.0, 10.0 * TILE_PX),
+            w: 48.0,
+            h: 48.0,
+            vel: Vec2::new(2.0, 0.0),
+            tile_collide: true,
+            ..Default::default()
+        };
+        scythe.kill_step(&wld);
+        assert!(
+            scythe.active,
+            "the 12×12 probe clears the wall the full box touches"
+        );
+        assert_eq!(scythe.pos.x, 11.0 * TILE_PX - 48.0 + 2.0);
+        // The 16×16 book's negative probe matches nothing: adjacent wall is
+        // harmless (`Collision.cs:2355` cannot satisfy X−20 > tile.X &&
+        // X < tile.X+16).
+        let mut book = Projectile {
+            active: true,
+            kind: LIBRARIAN_BOOK,
+            pos: Vec2::new(11.0 * TILE_PX - 16.0, 10.0 * TILE_PX),
+            w: 16.0,
+            h: 16.0,
+            vel: Vec2::new(8.0, 0.0),
+            tile_collide: true,
+            ..Default::default()
+        };
+        book.kill_step(&wld);
+        assert!(book.active, "the −20 book probe never intersects");
+        assert_eq!(book.pos.x, 11.0 * TILE_PX - 16.0 + 8.0);
     }
 
     // ---------------------------------------------------------------- DW-3.2
@@ -76491,6 +76401,119 @@ mod magic_ai_tests {
         assert_eq!(d.penetrate, 1);
         assert_eq!(d.time_left, 3600);
         assert_eq!(d.extra_updates, 0);
+    }
+
+    /// F523 c1607 — `Projectile.cs:29206-29209` + `:71767-71785`: the
+    /// aiStyle-55 out-of-range arm calls `Kill()`, so the pre-zeroing
+    /// `timeLeft` is snapshotted into `kill_time_left` (the old direct
+    /// `active = false; timeLeft = 0` pair skipped the snapshot). `Kill()` has
+    /// no return, so the free integrate (`tileCollide = false`) still runs.
+    #[test]
+    fn f523_c1607_flaming_jack_out_of_range_uses_kill() {
+        let w = world();
+        let mut p = Projectile {
+            active: true,
+            kind: FLAMING_JACK,
+            w: 30.0,
+            h: 30.0,
+            pos: Vec2::new(160.0, 160.0),
+            vel: Vec2::new(2.0, -1.0),
+            ai: [200.0, 0.0, 0.0, 0.0],
+            time_left: 321,
+            ..Default::default()
+        };
+        p.ai_flaming_jack(&w, &[]);
+        assert!(!p.active, "ai[0] >= Main.maxNPCs kills (`:28840-28843`)");
+        assert_eq!(p.time_left, 0, "Kill_Inner zeroes timeLeft (`:71798-71799`)");
+        assert_eq!(p.kill_time_left, 321, "Kill() snapshots timeLeft first");
+        assert_eq!(
+            p.pos,
+            Vec2::new(162.0, 159.0),
+            "the free integrate still runs after Kill()"
+        );
+        // Kill()'s `!active` guard: a second pass does not re-snapshot.
+        p.kill_time_left = 7;
+        p.ai_flaming_jack(&w, &[]);
+        assert_eq!(
+            p.kill_time_left, 7,
+            "Kill() returns early when inactive (`:71769-71772`)"
+        );
+    }
+
+    /// F523 c1616 — `Projectile.cs:17626-17669` + `:20460-20467`: the
+    /// Flairon bubble's wet arm scales the integrated `wetVelocity` by the
+    /// liquid factor (water 0.5 / honey 0.25 / shimmer 0.375) and restores a
+    /// blocked axis raw. The bounce's `velocity` stays unscaled and a wet
+    /// blocked move integrates the PRE-bounce `wetVelocity` (bobber c1615
+    /// twin).
+    #[test]
+    fn f523_c1616_flairon_bubble_wet_branch_damps_the_integrate() {
+        let w = World::new("f523".into(), 200, 64);
+        let mut rng = tr_core::tile_light::FastRandom::new(1);
+        let mk = |wet: bool| Projectile {
+            active: true,
+            kind: FLAIRON_BUBBLE,
+            owner: 0,
+            w: 14.0,
+            h: 14.0,
+            pos: Vec2::new(1600.0, 400.0),
+            vel: Vec2::new(4.0, 2.0),
+            tile_collide: true,
+            wet,
+            ..Default::default()
+        };
+        let origin = Vec2::new(1600.0, 400.0);
+        let mut dry = mk(false);
+        dry.bubble_movement(&w, &mut rng);
+        assert_eq!(dry.pos - origin, Vec2::new(4.0, 2.0), "dry: full integrate");
+        let mut water = mk(true);
+        water.bubble_movement(&w, &mut rng);
+        assert_eq!(
+            water.pos - origin,
+            Vec2::new(2.0, 1.0),
+            "water ×0.5 (`:17660`)"
+        );
+        assert_eq!(water.vel, Vec2::new(4.0, 2.0), "velocity is not scaled");
+        let mut honey = mk(true);
+        honey.honey_wet = true;
+        honey.bubble_movement(&w, &mut rng);
+        assert_eq!(
+            honey.pos - origin,
+            Vec2::new(1.0, 0.5),
+            "honey ×0.25 (`:17646`)"
+        );
+        let mut shimmer = mk(true);
+        shimmer.shimmer_wet = true;
+        shimmer.bubble_movement(&w, &mut rng);
+        assert_eq!(
+            shimmer.pos - origin,
+            Vec2::new(1.5, 0.75),
+            "shimmer ×0.375 (`:17632`)"
+        );
+        // Wet blocked move: wall at tile 102 flush against the 14-px box.
+        // Post-collision velocity is (0, 2); wetVelocity = (0, 1) (x restored
+        // raw because it changed); bubble_bounce reflects velocity to (-6, 2)
+        // and UpdatePosition integrates the PRE-bounce wetVelocity.
+        let mut w2 = World::new("f523w".into(), 200, 64);
+        for y in 20..30 {
+            put_tile(&mut w2, 102, y, 1);
+        }
+        let mut flush = mk(true);
+        let flush_origin = Vec2::new(102.0 * TILE_PX - 14.0, 400.0);
+        flush.pos = flush_origin;
+        flush.vel = Vec2::new(6.0, 2.0);
+        flush.bubble_movement(&w2, &mut rng);
+        assert_eq!(
+            flush.pos - flush_origin,
+            Vec2::new(0.0, 1.0),
+            "changed x restored raw, unblocked y scaled ×0.5"
+        );
+        assert_eq!(
+            flush.vel,
+            Vec2::new(-6.0, 2.0),
+            "bubble_bounce reflects the raw velocity"
+        );
+        assert_eq!(flush.local_ai[0], 1.0, "the first-bounce latch");
     }
 
     #[test]
