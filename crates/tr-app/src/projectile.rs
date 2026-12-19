@@ -4466,9 +4466,10 @@ impl Projectile {
     /// per-type specials. `meleeSpeed` is live (S1-P-i09 вЂ” the lifetime
     /// divisor `:67750` and the range/speed division `:67886-67887`); the
     /// yoyoString/magicString accessory terms stay with M3-EQUIP-3's
-    /// unported grants. The dust rolls (`:67868-67881`) and the
-    /// `AI_AdjustPlayerItemRotationToFaceProjectile` tail (`:68104`, the
-    /// held-item pose) are documented skips (ANALYSIS "The yoyo family").
+    /// unported grants. The per-type dust bodies (`:68915-68928`) ride the
+    /// passed pool; the `AI_AdjustPlayerItemRotationToFaceProjectile` tail
+    /// (`:68104`, the held-item pose) is a documented skip (ANALYSIS "The
+    /// yoyo family").
     ///
     /// Returns the [`YoyoTick`] вЂ” the pool-side effects the arm cannot write
     /// itself (the sweep, the beam spawn and the `ChangeDir` facing).
@@ -4482,6 +4483,8 @@ impl Projectile {
         inputs: YoyoInputs,
         rng: &mut dyn tr_core::loot::DropRng,
         local_owner: u8,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
     ) -> YoyoTick {
         let cx = self.pos.x + self.w * 0.5;
         let cy = self.pos.y + self.h * 0.5;
@@ -4666,14 +4669,48 @@ impl Projectile {
         if self.kind == KRAKEN_YOYO && flag {
             speed *= 0.75;
         }
-        // `:68915-68928` вЂ” the Cascade's `Next(6)` and Hel-Fire's `Next(2)`
-        // per-tick dust rolls (one shared-stream draw each). The dust bodies
-        // stay skipped (this arm has no dust pool вЂ” ANALYSIS), but the draws
-        // must run to keep the stream aligned.
+        // `:68915-68928` — the Cascade's `Next(6)` and Hel-Fire's `Next(2)`
+        // per-tick type-6 dust roll: a taken gate spawns the body at
+        // `position` (`width × height`), `noGravity`, and the Hel-Fire also
+        // pins its scale to 1.6.
         if self.kind == CASCADE_YOYO {
-            let _ = rng.next_range(0, 6);
+            if rng.next_range(0, 6) == 0 {
+                let idx = dust.new_dust(
+                    &mut crate::proj_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    self.pos,
+                    self.w as i32,
+                    self.h as i32,
+                    6,
+                    0.0,
+                    0.0,
+                    0,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+                dust.slot_mut(idx).no_gravity = true;
+            }
         } else if self.kind == HEL_FIRE_YOYO {
-            let _ = rng.next_range(0, 2);
+            if rng.next_range(0, 2) == 0 {
+                let idx = dust.new_dust(
+                    &mut crate::proj_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    self.pos,
+                    self.w as i32,
+                    self.h as i32,
+                    6,
+                    0.0,
+                    0.0,
+                    0,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+                let d = dust.slot_mut(idx);
+                d.no_gravity = true;
+                d.scale = 1.6;
+            }
         }
         // The yoyoString range boost (`num11 * 1.25f + 30f`, `:67882-67885`).
         if inputs.yoyo_string {
@@ -5121,7 +5158,15 @@ impl Projectile {
     /// PhantasmalEye: the three-leg drift ladder (45 в†’ 90 в†’ homing) with
     /// the per-leg rotation drift, the 14-px homing speed over the 0.6
     /// lerp, the Y-floor of 6, the aging-accel ramp and the 30-px kill.
-    fn ai_phasmal_eye(&mut self, world: &World, npcs: &[Npc], player: (f32, f32)) {
+    fn ai_phasmal_eye(
+        &mut self,
+        world: &World,
+        npcs: &[Npc],
+        player: (f32, f32),
+        rng: &mut dyn tr_core::loot::DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         // `:31216-31220`'s alpha ramp.
         self.alpha = (self.alpha - 40).max(0);
         match self.ai[0] as i32 {
@@ -5195,6 +5240,28 @@ impl Projectile {
                 }
             }
         }
+        // `:31808-31812` — the low-alpha type-229 wisp at the centre offset
+        // by `-One * 5` (10×10 box), speed `-velocity / 3`, alpha 150,
+        // scale 1.2; the `noGravity` latch follows the `NewDust`. The state-2
+        // 30-px kill above returns first, matching the C# `Kill(); return;`.
+        if self.alpha < 40 {
+            let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
+            let idx = dust.new_dust(
+                &mut crate::proj_trail_dust::DustDraw(rng),
+                dust_ctx,
+                world,
+                center - Vec2::ONE * 5.0,
+                10,
+                10,
+                229,
+                -self.vel.x / 3.0,
+                -self.vel.y / 3.0,
+                150,
+                tr_core::particles::Color::TRANSPARENT,
+                1.2,
+            );
+            dust.slot_mut(idx).no_gravity = true;
+        }
         // `:31320`'s rotation.
         self.rot = self.vel.to_angle() + std::f32::consts::FRAC_PI_2;
         // `HandleMovement` (`:17865`/`:17912`/`:19869-19873`): the 452 keeps
@@ -5239,7 +5306,14 @@ impl Projectile {
     /// `AI()`'s aiStyle-83 block (`Projectile.cs:31322-31376`) вЂ” the
     /// PhantasmalSphere: the alpha/scale ramp, the host position lock
     /// while `ai[0] < 30`, and the detached decay + 2-frame animation.
-    fn ai_phasmal_sphere(&mut self, npcs: &[Npc]) {
+    fn ai_phasmal_sphere(
+        &mut self,
+        world: &World,
+        npcs: &[Npc],
+        rng: &mut dyn tr_core::loot::DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         self.alpha = (self.alpha - 6).max(0);
         self.scale = 1.0 - self.alpha as f32 / 255.0;
         // `:31824-31827`: the counter climbs for any live (`>= 0`) state
@@ -5284,6 +5358,41 @@ impl Projectile {
                 if self.frame >= 2 {
                     self.frame = 0;
                 }
+            }
+        }
+        // `:31849-31869` — while `alpha < 40` two type-229 wisps orbit the
+        // centre: the ring offset `(-width * 0.65 * scale, 0)` rotated by
+        // `(NextDouble - 0.5) * 2π` and then by the velocity heading; the
+        // dust's velocity is zeroed and its position pinned to the centre
+        // plus the ring vector, `noGravity` set.
+        if self.alpha < 40 {
+            let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
+            for _ in 0..2 {
+                let num688 = (rng.next_double() as f32 - 0.5).clamp(-0.5, 0.5);
+                let ring = crate::bow_launch::rotated_by(
+                    Vec2::new(-((self.w as i32) as f32) * 0.65 * self.scale, 0.0),
+                    (num688 * (std::f32::consts::PI * 2.0)) as f64,
+                );
+                let vector56 =
+                    crate::bow_launch::rotated_by(ring, self.vel.to_angle() as f64);
+                let idx = dust.new_dust(
+                    &mut crate::proj_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    center - Vec2::ONE * 5.0,
+                    10,
+                    10,
+                    229,
+                    -self.vel.x / 3.0,
+                    -self.vel.y / 3.0,
+                    150,
+                    tr_core::particles::Color::TRANSPARENT,
+                    0.7,
+                );
+                let d = dust.slot_mut(idx);
+                d.velocity = Vec2::ZERO;
+                d.position = center + vector56;
+                d.no_gravity = true;
             }
         }
         self.pos += self.vel;
@@ -5803,14 +5912,14 @@ impl Projectile {
                 // seam overwrote the first alien.
                 self.ai[1] = 1.0; // `:33848`'s burst latch
                 for _ in 0..2 {
-                    // `RotatedByRandom` (`Utils.cs:1697-1700`) is TWO
+                    // `RotatedByRandom` (`Utils.cs:1777-1780`) is TWO
                     // NextDouble draws: `NextDouble()*max - NextDouble()*max`
-                    // (the ai067_b convention maps NextDouble onto the
-                    // shared stream's next_float). `RotatedBy`
-                    // (`Utils.cs:1675-1684`) on UnitY (0,1) gives
+                    // (the full f64 precision of `next_double`, not the f32
+                    // truncation `next_float` does). `RotatedBy`
+                    // (`Utils.cs:1744-1753`) on UnitY (0,1) gives
                     // (-sin a, cos a); the leading minus flips both.
                     let max = 6.2831854820251465f64;
-                    let a = rng.next_float() as f64 * max - rng.next_float() as f64 * max;
+                    let a = rng.next_double() * max - rng.next_double() * max;
                     let (s, c) = (a.sin() as f32, a.cos() as f32);
                     // B-6d: the magnitude is the INTEGER `Next(4, 9)`
                     // (4..=8), not a continuous 4..9 float draw.
@@ -5874,8 +5983,9 @@ impl Projectile {
     /// the velocity is `spinningpoint.RotatedBy(ai0 + π/2) * num739` on the
     /// PRE-move speed. The arm's fork tail (`:32251-32258`) DOES spend the
     /// shared `Main.rand`: an unconditional `Next(4)` per wand tick and a
-    /// `Next(-3,4)` on the 25 % branch. The stationary dust/light arms
-    /// remain unmodelled.
+    /// `Next(-3,4)` on the 25 % branch. The stationary dust body
+    /// (`:32692-32710`, F343 c1532) is wired; the `Lighting.AddLight`
+    /// (`:32672`) remains a render-side skip.
     fn ai_vortex_bolt_wired(
         &mut self,
         world: &World,
@@ -5912,12 +6022,63 @@ impl Projectile {
                 }
             }
             // `:32692` — `Next(extraUpdates)`, then (the velocity is zero)
-            // `Next(localAI[1] == 2f ? 2 : 6)`. The dust bodies stay skipped
-            // (no dust pool on this machine — ANALYSIS); the draws must still
-            // run to keep the shared stream aligned.
+            // `Next(localAI[1] == 2f ? 2 : 6)`; the taken pair runs the
+            // `:32694-32710` dust body: two type-226 sparks spun off
+            // `rotation` and the 5% type-31 puff.
             if rng.next_range(0, self.extra_updates as i32) == 0 {
                 let n = if self.local_ai[1] == 2.0 { 2 } else { 6 };
-                let _ = rng.next_range(0, n);
+                if rng.next_range(0, n) == 0 {
+                    let center =
+                        Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
+                    for _ in 0..2 {
+                        let side = if rng.next_range(0, 2) == 1 { -1.0 } else { 1.0 };
+                        let num766 = self.rot + side * (std::f32::consts::PI / 2.0);
+                        let num767 = rng.next_double() as f32 * 0.8 + 1.0;
+                        let vector90 = Vec2::new(
+                            (num766 as f64).cos() as f32 * num767,
+                            (num766 as f64).sin() as f32 * num767,
+                        );
+                        let idx = dust.new_dust(
+                            &mut crate::proj_trail_dust::DustDraw(rng),
+                            dust_ctx,
+                            world,
+                            center,
+                            0,
+                            0,
+                            226,
+                            vector90.x,
+                            vector90.y,
+                            0,
+                            tr_core::particles::Color::default(),
+                            1.0,
+                        );
+                        let d = dust.slot_mut(idx);
+                        d.no_gravity = true;
+                        d.scale = 1.2;
+                    }
+                    if rng.next_range(0, 5) == 0 {
+                        let vector91 = crate::bow_launch::rotated_by(self.vel, 1.5707963705062866)
+                            * (rng.next_double() as f32 - 0.5)
+                            * self.w;
+                        let idx = dust.new_dust(
+                            &mut crate::proj_trail_dust::DustDraw(rng),
+                            dust_ctx,
+                            world,
+                            center + vector91 - Vec2::ONE * 4.0,
+                            8,
+                            8,
+                            31,
+                            0.0,
+                            0.0,
+                            100,
+                            tr_core::particles::Color::default(),
+                            1.5,
+                        );
+                        let d = dust.slot_mut(idx);
+                        d.velocity *= 0.5;
+                        d.velocity.y = -d.velocity.y.abs();
+                    }
+                }
             }
         } else {
             // `:32197-32201` — the moving gate: the bolt flies straight for
@@ -6569,13 +6730,15 @@ impl Projectile {
         // resize, recentre back.
         if self.local_ai[0] == 0.0 && self.owner == local_owner {
             self.local_ai[0] = 1.0;
-            self.pos.x += self.w / 2.0;
-            self.pos.y += self.h / 2.0;
+            // `:29447-29452` — `width / 2` and `height / 2` are C# INTEGER
+            // divisions (truncating), applied to the pre-resize box.
+            self.pos.x += (self.w as i32 / 2) as f32;
+            self.pos.y += (self.h as i32 / 2) as f32;
             self.scale = (num490 + num491 - self.ai[1]) * num492 / (num491 + num490);
             self.w = (num493 * self.scale) as i32 as f32;
             self.h = (num494 * self.scale) as i32 as f32;
-            self.pos.x -= self.w / 2.0;
-            self.pos.y -= self.h / 2.0;
+            self.pos.x -= (self.w as i32 / 2) as f32;
+            self.pos.y -= (self.h as i32 / 2) as f32;
         }
         // `:29458-29463` вЂ” the per-tick scale ladder (ai[1] != -1).
         if self.ai[1] != -1.0 {
@@ -6583,8 +6746,9 @@ impl Projectile {
             self.w = (num493 * self.scale) as i32 as f32;
             self.h = (num494 * self.scale) as i32 as f32;
         }
-        // `:29464-29483` вЂ” the solid-collision alpha ramp.
-        if !box_solid(world, self.pos, self.w, self.h) {
+        // `:29464-29483` — the solid-collision alpha ramp (`Collision.SolidCollision`,
+        // `Collision.cs:2713-2746`, the box-overlap scan).
+        if !solid_collision(world, self.pos, self.w, self.h) {
             self.alpha -= 30;
             if self.alpha < 60 {
                 self.alpha = 60;
@@ -47179,9 +47343,17 @@ fn colliding_special_arm(
                             // (`Player.FindClosest`'s single-player stand-in).
                             let player = owner.unwrap_or((0.0, 0.0));
                             let npcs = &npcs[..];
-                            self.slots[i].ai_phasmal_eye(world, npcs, player)
+                            self.slots[i].ai_phasmal_eye(
+                                world, npcs, player, rng, dust, dust_ctx,
+                            )
                         }
-                        83 => self.slots[i].ai_phasmal_sphere(&npcs[..]),
+                        83 => self.slots[i].ai_phasmal_sphere(
+                            world,
+                            &npcs[..],
+                            rng,
+                            dust,
+                            dust_ctx,
+                        ),
                         // The aiStyle-84 laser family, split by kind: the
                         // Last Prism beam (632) resolves its holder through
                         // the slot key (`prism_parent`'s `TryGetActive`
@@ -47658,7 +47830,17 @@ fn colliding_special_arm(
                                     && p.kind == slot_kind
                                     && p.ai[0] >= -1.0
                             });
-                            let tick = self.slots[i].ai_yoyo(world, npcs, owner, flag, inputs, rng, local_owner);
+                            let tick = self.slots[i].ai_yoyo(
+                                world,
+                                npcs,
+                                owner,
+                                flag,
+                                inputs,
+                                rng,
+                                local_owner,
+                                dust,
+                                dust_ctx,
+                            );
                             // `:67764-67771` — the sweep flips the whole
                             // owner's aiStyle-99 set with `ai[0] >= 0f` to the
                             // return state (the C# gates on `aiStyle ==
@@ -67549,6 +67731,17 @@ mod phasmal_projectile_tests {
     use crate::app::flow::front_flow_tests::flow_app;
     use crate::player::Player;
 
+    fn dust_ctx(world: &World) -> tr_core::particles::SpawnCtx {
+        tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        }
+    }
+
     fn surface_world() -> World {
         let mut w = World::new("t".into(), 300, 200);
         w.world_surface = 120.0;
@@ -67686,20 +67879,23 @@ mod phasmal_projectile_tests {
         // then the homing (14 px over the 0.6 lerp).
         let npcs: Vec<Npc> = Vec::new();
         let world = World::new("t".into(), 300, 200);
+        let ctx = dust_ctx(&world);
+        let mut rng = tr_core::tile_light::FastRandom::new(1);
+        let mut dust = tr_core::particles::DustPool::new();
         let mut p = spawn(PHANTASMAL_EYE, 100.0, 100.0);
         p.ai[1] = 0.05; // `:41704`'s spawn drift offset.
         for _ in 0..45 {
-            p.ai_phasmal_eye(&world, &npcs, (400.0, 400.0));
+            p.ai_phasmal_eye(&world, &npcs, (400.0, 400.0), &mut rng, &mut dust, &ctx);
         }
         assert_eq!(p.ai[0], 1.0, "the first leg hands off at 45");
         assert!(p.ai[1].abs() > 0.0, "the drift offset survives");
         for _ in 0..90 {
-            p.ai_phasmal_eye(&world, &npcs, (400.0, 400.0));
+            p.ai_phasmal_eye(&world, &npcs, (400.0, 400.0), &mut rng, &mut dust, &ctx);
         }
         assert_eq!(p.ai[0], 2.0, "the homing leg opens at 90");
         let before = p.pos;
         for _ in 0..60 {
-            p.ai_phasmal_eye(&world, &npcs, (900.0, 900.0));
+            p.ai_phasmal_eye(&world, &npcs, (900.0, 900.0), &mut rng, &mut dust, &ctx);
         }
         let moved = (p.pos - before).length();
         assert!(moved > 100.0, "the eye homes: {} px", moved);
@@ -67711,9 +67907,12 @@ mod phasmal_projectile_tests {
         // `:31269-31273`'s kill radius.
         let npcs: Vec<Npc> = Vec::new();
         let world = World::new("t".into(), 300, 200);
+        let ctx = dust_ctx(&world);
+        let mut rng = tr_core::tile_light::FastRandom::new(1);
+        let mut dust = tr_core::particles::DustPool::new();
         let mut p = spawn(PHANTASMAL_EYE, 100.0, 100.0);
         p.ai[0] = 2.0;
-        p.ai_phasmal_eye(&world, &npcs, (110.0, 110.0));
+        p.ai_phasmal_eye(&world, &npcs, (110.0, 110.0), &mut rng, &mut dust, &ctx);
         assert!(!p.active, "the eye pops at 14 px");
     }
 
@@ -67729,6 +67928,9 @@ mod phasmal_projectile_tests {
             world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
         }
         let npcs: Vec<Npc> = Vec::new();
+        let ctx = dust_ctx(&world);
+        let mut rng = tr_core::tile_light::FastRandom::new(1);
+        let mut dust = tr_core::particles::DustPool::new();
         let mut p = spawn(PHANTASMAL_EYE, 100.0, 100.0);
         p.tile_collide = true;
         p.pos.y = 30.0 * TILE_PX - p.h - 2.0;
@@ -67739,7 +67941,7 @@ mod phasmal_projectile_tests {
             if !p.active {
                 break;
             }
-            p.ai_phasmal_eye(&world, &npcs, (0.0, 0.0));
+            p.ai_phasmal_eye(&world, &npcs, (0.0, 0.0), &mut rng, &mut dust, &ctx);
         }
         assert!(!p.active, "the 452 dies on the tile floor");
         assert!(
@@ -67753,16 +67955,20 @@ mod phasmal_projectile_tests {
     fn the_sphere_locks_to_the_host_then_detaches() {
         // `AI_083`'s host lock while `ai[0] < 30`, then the decay.
         let npcs: Vec<Npc> = Vec::new();
+        let world = World::new("t".into(), 300, 200);
+        let ctx = dust_ctx(&world);
+        let mut rng = tr_core::tile_light::FastRandom::new(1);
+        let mut dust = tr_core::particles::DustPool::new();
         let mut p = spawn(PHANTASMAL_SPHERE, 100.0, 100.0);
         p.vel = Vec2::new(2.0, 2.0);
         for _ in 0..10 {
-            p.ai_phasmal_sphere(&npcs);
+            p.ai_phasmal_sphere(&world, &npcs, &mut rng, &mut dust, &ctx);
         }
         assert_eq!(p.ai[0], 10.0, "the lock's counter");
         assert!((p.alpha - 195).abs() <= 6, "the alpha ramp: {}", p.alpha);
         // The release frame flips the extra updates.
         p.ai[0] = -1.0;
-        p.ai_phasmal_sphere(&npcs);
+        p.ai_phasmal_sphere(&world, &npcs, &mut rng, &mut dust, &ctx);
         assert_eq!(p.extra_updates, 1, "the release frame");
     }
 
@@ -68423,11 +68629,12 @@ mod ritual_projectile_tests {
         }
     }
 
-    /// A scripted stream for the 579 burst's RNG witness: the floats and
+    /// A scripted stream for the 579 burst's RNG witness: the doubles and
     /// integer draws are recorded separately so the draw ORDER and the
-    /// `Next(4, 9)` bounds are both observable.
+    /// `Next(4, 9)` bounds are both observable. `next_float` panics: the
+    /// C# `RotatedByRandom` (and `RotatedBy`) read `NextDouble`.
     struct ScriptedBurstRng {
-        floats: std::collections::VecDeque<f32>,
+        doubles: std::collections::VecDeque<f64>,
         ints: std::collections::VecDeque<(i32, i32, i32)>,
         log: Vec<&'static str>,
     }
@@ -68440,16 +68647,19 @@ mod ritual_projectile_tests {
             v
         }
         fn next_float(&mut self) -> f32 {
-            self.log.push("float");
-            self.floats.pop_front().expect("a float draw")
+            panic!("the 579 burst must use next_double (Utils.cs:1779), not next_float");
+        }
+        fn next_double(&mut self) -> f64 {
+            self.log.push("double");
+            self.doubles.pop_front().expect("a double draw")
         }
     }
 
     #[test]
     fn b6d_the_579_burst_draws_two_angles_then_an_integer_magnitude_per_alien() {
-        // `Projectile.cs:33850-33855` + `Utils.cs:1697-1700`: per alien the
-        // order is RotatedByRandom's TWO NextDouble draws (floats on the
-        // port's shared stream, the ai067_b convention) then the INTEGER
+        // `Projectile.cs:34420` + `Utils.cs:1777-1780`: per alien the
+        // order is RotatedByRandom's TWO NextDouble draws (full f64 through
+        // `next_double`) then the INTEGER
         // `Main.rand.Next(4, 9)` вЂ” not a continuous `4 + NextFloat*5`.
         let mut p = rspawn(VORTEX_PORTAL, 200.0, 200.0);
         p.ai[0] = 89.0; // one tick under the burst
@@ -68460,7 +68670,7 @@ mod ritual_projectile_tests {
             // charge-arm draws.
             // Alien 1: angle (0.25 - 0.75)*2ПЂ = -ПЂ в†’ (vx,vy) = (0, +mag-2);
             // alien 2: angle (0.5 - 0.25)*2ПЂ = +ПЂ/2 в†’ (vx,vy) = (+mag, -2).
-            floats: [0.25f32, 0.75, 0.5, 0.25].into_iter().collect(),
+            doubles: [0.25f64, 0.75, 0.5, 0.25].into_iter().collect(),
             ints: [(0, 2, 1), (0, 2, 1), (4, 9, 4), (4, 9, 8)]
                 .into_iter()
                 .collect(),
@@ -68469,10 +68679,10 @@ mod ritual_projectile_tests {
         p.ai_vortex_ritual((300.0, 300.0), &mut rng);
         assert_eq!(
             rng.log,
-            ["int", "int", "float", "float", "int", "float", "float", "int"],
-            "the charge-arm gate pair, then two rotation draws + the integer magnitude per alien"
+            ["int", "int", "double", "double", "int", "double", "double", "int"],
+            "the charge-arm gate pair, then two NextDouble rotation draws + the integer magnitude per alien"
         );
-        assert!(rng.floats.is_empty() && rng.ints.is_empty());
+        assert!(rng.doubles.is_empty() && rng.ints.is_empty());
         assert_eq!(p.wants_mark_spawn.len(), 2);
         let (_, _, _, vx1, vy1) = p.wants_mark_spawn[0];
         let (_, _, _, vx2, vy2) = p.wants_mark_spawn[1];
@@ -105675,5 +105885,354 @@ mod f306_ai_062_rng_tests {
             ]
         );
         assert_eq!(rng.floats, 0);
+    }
+}
+
+#[cfg(test)]
+mod f343_tests {
+    use super::*;
+    use tr_core::particles::{DustPool, SpawnCtx};
+
+    fn ctx_for(w: &World) -> SpawnCtx {
+        SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        }
+    }
+
+    /// Zero-gate stream: every integer roll returns `0` (gates taken, bounds
+    /// recorded), floats `0.5`, doubles `0.5`.
+    struct ZeroGateRng {
+        ints: Vec<(i32, i32)>,
+        doubles: usize,
+    }
+
+    impl DropRng for ZeroGateRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.ints.push((min, max));
+            0
+        }
+        fn next_float(&mut self) -> f32 {
+            0.5
+        }
+        fn next_double(&mut self) -> f64 {
+            self.doubles += 1;
+            0.5
+        }
+    }
+
+    /// c1532 — the stationary 580 vortex bolt (`Projectile.cs:32692-32710`):
+    /// the taken `Next(extraUpdates)` + `Next(localAI[1] == 2 ? 2 : 6)` gate
+    /// pair spawns 2× type-226 (noGravity, scale 1.2) and the `Next(5)`
+    /// type-31 puff.
+    #[test]
+    fn f343_c1532_stationary_580_spawns_the_226_pair_and_31_puff() {
+        let world = World::new("f343".into(), 100, 100);
+        let ctx = ctx_for(&world);
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(
+                VORTEX_RITUAL_BOLT,
+                0,
+                200.0,
+                200.0,
+                0.0,
+                0.0,
+                10,
+                0.0,
+                0.0,
+                0.0,
+            )
+            .expect("the 580 slot");
+        {
+            let p = &mut pool.slots_mut()[slot];
+            p.extra_updates = 4;
+            p.local_ai[1] = 2.0;
+            p.frame_counter = 0;
+            p.rot = 0.0;
+        }
+        let mut dust = DustPool::new();
+        let mut rng = ZeroGateRng {
+            ints: Vec::new(),
+            doubles: 0,
+        };
+        pool.slots_mut()[slot].ai_vortex_bolt_wired(&world, &mut rng, &mut dust, &ctx);
+        assert_eq!(rng.ints[0], (0, 4), "the Next(extraUpdates) gate (:32692)");
+        assert_eq!(rng.ints[1], (0, 2), "the Next(2) arm of localAI[1] == 2");
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 3, "two 226 sparks + the type-31 puff");
+        assert_eq!(
+            (active[0].dust_type, active[1].dust_type, active[2].dust_type),
+            (226, 226, 31)
+        );
+        assert!(
+            active[0].no_gravity && active[1].no_gravity,
+            "the 226 noGravity (:32700)"
+        );
+        assert!(
+            (active[0].scale - 1.2).abs() < 1e-6 && (active[1].scale - 1.2).abs() < 1e-6,
+            "the 226 scale 1.2 (:32701)"
+        );
+        assert!(active[2].no_gravity, "the 31 noGravity (:32708)");
+    }
+
+    /// c1526 — the 452 (one wisp while `alpha < 40`, `:31808-31812`) and the
+    /// 454 (two orbiting wisps, `:31849-31869`) now spawn their type-229
+    /// bodies instead of only drawing.
+    #[test]
+    fn f343_c1526_452_and_454_emit_their_low_alpha_229_wisps() {
+        let world = World::new("f343".into(), 100, 100);
+        let ctx = ctx_for(&world);
+
+        // 454: two ring wisps, velocity zeroed and pinned to Center + ring.
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(
+                PHANTASMAL_SPHERE,
+                0,
+                100.0,
+                100.0,
+                0.0,
+                0.0,
+                50,
+                0.0,
+                50.0,
+                0.0,
+            )
+            .expect("the 454 slot");
+        pool.slots_mut()[slot].alpha = 30;
+        let mut dust = DustPool::new();
+        let mut rng = ZeroGateRng {
+            ints: Vec::new(),
+            doubles: 0,
+        };
+        pool.slots_mut()[slot].ai_phasmal_sphere(&world, &[], &mut rng, &mut dust, &ctx);
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 2, "two 229 wisps (alpha 30 -> 24 < 40)");
+        let scale = 1.0 - 24.0f32 / 255.0;
+        let want_x = 120.0 - 40.0 * 0.65 * scale; // face 0 -> ring on -X
+        for d in &active {
+            assert_eq!(d.dust_type, 229);
+            assert_eq!(d.velocity, Vec2::ZERO, "the :31866 zero velocity");
+            assert!(d.no_gravity, "the :31868 noGravity");
+            assert_eq!(d.alpha, 150);
+            assert!((d.scale - 0.7).abs() < 1e-6);
+            assert!((d.position.x - want_x).abs() < 1e-3, "x {}", d.position.x);
+            assert!((d.position.y - 120.0).abs() < 1e-3, "y {}", d.position.y);
+        }
+        // alpha >= 40: the loop is skipped (the `:31849` return).
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(
+                PHANTASMAL_SPHERE,
+                0,
+                100.0,
+                100.0,
+                0.0,
+                0.0,
+                50,
+                0.0,
+                50.0,
+                0.0,
+            )
+            .expect("the 454 slot");
+        pool.slots_mut()[slot].alpha = 100;
+        let mut dust = DustPool::new();
+        let mut rng = ZeroGateRng {
+            ints: Vec::new(),
+            doubles: 0,
+        };
+        pool.slots_mut()[slot].ai_phasmal_sphere(&world, &[], &mut rng, &mut dust, &ctx);
+        assert_eq!(
+            dust.slots().iter().filter(|d| d.active).count(),
+            0,
+            "alpha 94 >= 40 emits nothing"
+        );
+
+        // 452: one centred type-229 wisp with the reversed third velocity.
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(
+                PHANTASMAL_EYE,
+                0,
+                100.0,
+                100.0,
+                0.0,
+                0.0,
+                50,
+                0.0,
+                0.0,
+                0.0,
+            )
+            .expect("the 452 slot");
+        pool.slots_mut()[slot].alpha = 50;
+        let mut dust = DustPool::new();
+        let mut rng = ZeroGateRng {
+            ints: Vec::new(),
+            doubles: 0,
+        };
+        pool.slots_mut()[slot].ai_phasmal_eye(
+            &world,
+            &[],
+            (900.0, 900.0),
+            &mut rng,
+            &mut dust,
+            &ctx,
+        );
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 1, "one 229 wisp (alpha 50 -> 10 < 40)");
+        let d = active[0];
+        assert_eq!(d.dust_type, 229);
+        assert!(d.no_gravity, "the :31811 noGravity");
+        assert_eq!(d.alpha, 150);
+        assert!((d.scale - 1.2).abs() < 1e-6);
+        // Center (107,107) - One*5 = (102,102), NewDust adds +4 with zero rolls.
+        assert!((d.position.x - 106.0).abs() < 1e-4 && (d.position.y - 106.0).abs() < 1e-4);
+        assert!((d.velocity.x).abs() < 1e-6);
+        // Drift leg pulled velocity.Y by -0.08; speed = -velocity / 3.
+        assert!((d.velocity.y - 0.08 / 3.0).abs() < 1e-5, "vy {}", d.velocity.y);
+    }
+
+    /// c1526 — the Cascade (545) and Hel-Fire (553) per-tick type-6 dust
+    /// bodies (`Projectile.cs:68915-68928`).
+    #[test]
+    fn f343_c1526_cascade_and_hel_fire_yoyos_emit_type_6_dust() {
+        let world = World::new("f343".into(), 100, 100);
+        let ctx = ctx_for(&world);
+
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(CASCADE_YOYO, 0, 200.0, 200.0, 0.0, 0.0, 20, 4.0, 0.0, 0.0)
+            .expect("the Cascade slot");
+        let mut dust = DustPool::new();
+        let mut rng = ZeroGateRng {
+            ints: Vec::new(),
+            doubles: 0,
+        };
+        let _ = pool.slots_mut()[slot].ai_yoyo(
+            &world,
+            &[],
+            Some((300.0, 300.0)),
+            false,
+            YoyoInputs::default(),
+            &mut rng,
+            0,
+            &mut dust,
+            &ctx,
+        );
+        assert_eq!(rng.ints[0], (0, 6), "the Cascade Next(6) gate (:68917)");
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 1, "one type-6 body");
+        assert_eq!(active[0].dust_type, 6);
+        assert!(active[0].no_gravity, "the :68920 noGravity");
+
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(HEL_FIRE_YOYO, 0, 200.0, 200.0, 0.0, 0.0, 20, 4.0, 0.0, 0.0)
+            .expect("the Hel-Fire slot");
+        let mut dust = DustPool::new();
+        let mut rng = ZeroGateRng {
+            ints: Vec::new(),
+            doubles: 0,
+        };
+        let _ = pool.slots_mut()[slot].ai_yoyo(
+            &world,
+            &[],
+            Some((300.0, 300.0)),
+            false,
+            YoyoInputs::default(),
+            &mut rng,
+            0,
+            &mut dust,
+            &ctx,
+        );
+        assert_eq!(rng.ints[0], (0, 2), "the Hel-Fire Next(2) gate (:68923)");
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 1, "one type-6 body");
+        assert_eq!(active[0].dust_type, 6);
+        assert!(active[0].no_gravity);
+        assert!(
+            (active[0].scale - 1.6).abs() < 1e-6,
+            "the Hel-Fire scale 1.6 (:68927)"
+        );
+    }
+
+    /// c1535 — the Lost Soul 297 collision probe is the 6×6 centred box
+    /// (`GetCollisionParams` `:19941-19945`, resizeAnchor 0.5 -> +3 on the
+    /// 12×12 row box).
+    #[test]
+    fn f343_c1535_lost_soul_297_probe_is_the_6x6_centred_box() {
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(LOST_SOUL, 0, 100.0, 100.0, 0.0, 0.0, 50, 0.0, 0.0, 0.0)
+            .expect("the 297 slot");
+        let p = &pool.slots()[slot];
+        assert_eq!((p.w, p.h), (12.0, 12.0), "the Lost Soul 12x12 row");
+        assert_eq!(p.collision_params(), (6.0, 6.0, 3.0, 3.0));
+    }
+
+    /// c1536 — the 384/386 init latch recentres with C# INTEGER `width / 2`
+    /// (`Projectile.cs:29862-29868`), not the float half.
+    #[test]
+    fn f343_c1536_sharknado_init_latch_uses_the_integer_half_wh() {
+        let world = World::new("f343".into(), 100, 100);
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(FORCE_BUBBLE, 0, 300.0, 300.0, 0.0, 0.0, 50, 0.0, 5.0, 0.1)
+            .expect("the 384 slot");
+        pool.slots_mut()[slot].ai_sharknado_cloud(&world, 0);
+        let p = pool.slots()[slot].clone();
+        // scale 0.996 -> 150*0.996 = 149.4 -> 149; 42*0.996 = 41.832 -> 41.
+        assert_eq!((p.w, p.h), (149.0, 41.0), "the truncated resize");
+        // +150/2 - 149/2 = +75 - 74 = +1; +42/2 - 41/2 = +21 - 20 = +1.
+        assert_eq!(p.pos, Vec2::new(301.0, 301.0), "the integer-half recentre");
+    }
+
+    /// c1537 — the sharknado alpha ramp reads `Collision.SolidCollision`
+    /// (`:29877`): a tile strictly inside the box (away from the corners and
+    /// the centre) counts as solid.
+    #[test]
+    fn f343_c1537_sharknado_cloud_alpha_ramp_reads_full_solid_collision() {
+        let mut world = World::new("f343".into(), 64, 64);
+        let i = world.index(10, 10);
+        world.tiles[i].kind = 1;
+        world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(FORCE_BUBBLE, 0, 150.0, 150.0, 0.0, 0.0, 50, 0.0, 5.0, -1.0)
+            .expect("the 384 slot");
+        {
+            let p = &mut pool.slots_mut()[slot];
+            p.local_ai[0] = 1.0;
+            p.alpha = 100;
+        }
+        pool.slots_mut()[slot].ai_sharknado_cloud(&world, 0);
+        assert_eq!(
+            pool.slots()[slot].alpha,
+            130,
+            "the interior tile bumps alpha +30 (SolidCollision)"
+        );
+
+        let empty = World::new("f343e".into(), 64, 64);
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(FORCE_BUBBLE, 0, 150.0, 150.0, 0.0, 0.0, 50, 0.0, 5.0, -1.0)
+            .expect("the 384 slot");
+        {
+            let p = &mut pool.slots_mut()[slot];
+            p.local_ai[0] = 1.0;
+            p.alpha = 100;
+        }
+        pool.slots_mut()[slot].ai_sharknado_cloud(&empty, 0);
+        assert_eq!(
+            pool.slots()[slot].alpha,
+            70,
+            "no solid tile -> alpha -30"
+        );
     }
 }
