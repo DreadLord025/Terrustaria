@@ -12798,7 +12798,10 @@ impl Projectile {
                 self.scale = 0.2;
                 self.active = false;
                 self.time_left = 0;
-                return;
+                // c1576: `Kill()` (`Projectile.cs:26252`) returns from `AI()`
+                // only; `Update` still runs `HandleMovement` (`:17025`)
+                // before the `!active` gate (`:17037`), so fall through to
+                // the fused movement step on the dead slot.
             }
         }
         self.kill_step(world);
@@ -12846,10 +12849,14 @@ impl Projectile {
         if self.local_ai[0] > 50.0 {
             self.alpha += 2;
             if self.alpha >= 255 {
-                // `Kill()` (`Projectile.cs:10661-10673`) also zeroes the life
-                // and aborts the body вЂ” the movement never runs.
+                // `AI_040_LeafBlower` (`Projectile.cs:38647-38651`) runs
+                // `Kill(); return;`: the rest of the AI arm is skipped, but
+                // `Update` still calls `HandleMovement` (`:17025`) before the
+                // `if (!active) return` gate (`:17037`). The port fuses the
+                // movement into the arm, so run `kill_step` here (c1576).
                 self.active = false;
                 self.time_left = 0;
+                self.kill_step(world);
                 return;
             }
         } else if self.local_ai[0] > 3.0 {
@@ -13460,10 +13467,13 @@ impl Projectile {
                     self.vel += boost;
                 }
                 if self.vel.is_nan() {
-                    // `:44098-44101`: the NaN guard's `Kill()`.
+                    // `:44098-44101`: the NaN guard's `Kill()`. It does NOT
+                    // return: the `Lerp` (`:44102`), the `timeLeft` floor
+                    // (`:44110-44113`), the rotation tail, the type 16/34
+                    // dust gate draws (`:44142`/`:44171`/`:44179`) and the
+                    // movement all still run on the dead slot (c1582).
                     self.active = false;
                     self.time_left = 0;
-                    return;
                 }
                 // `:44102`: `Vector2.Lerp(velocity, value2, amount)`.
                 self.vel += (approach - self.vel) * amount;
@@ -13673,7 +13683,7 @@ impl Projectile {
         let (cx, cy) = self.center();
         self.wants_ai_light = Some(((cx as i32) / 16, (cy as i32) / 16, [r, g, b]));
         // The movement: `HandleMovement`'s gem branch (`:17996-18056`).
-        self.gem_bolt_move(world, npcs, &features);
+        self.gem_bolt_move(world, npcs);
     }
 
     /// The homing steering block (`Projectile.cs:37894-37923`): the speed
@@ -13734,7 +13744,13 @@ impl Projectile {
     /// the bolt survives); a bolt with neither feature falls to the collision
     /// chain's default вЂ” one last step into the tile, then `Kill()`
     /// (`:19849-19853`).
-    fn gem_bolt_move(&mut self, world: &World, npcs: &[Npc], features: &GemStaffFeatures) {
+    fn gem_bolt_move(&mut self, world: &World, npcs: &[Npc]) {
+        // `HandleMovement` builds a fresh `new GemStaffFeatures(ai[0])`
+        // (`Projectile.cs:18014`): the hostile clear in `AI_029` (`:38504-
+        // 38508`) lives on the AI's local copy and is never written back to
+        // `ai[0]`, so the bounce / homing tests here read the original bits
+        // (c1584).
+        let features = GemStaffFeatures::from_ai(self.ai[0]);
         if !self.tile_collide {
             // `UpdatePosition` (`:20433-20446`) on the collide-free kinds.
             self.pos += self.vel;
@@ -13804,9 +13820,13 @@ impl Projectile {
             // `:18052-18055`: a spent budget kills on the bounce tick вЂ” the
             // C# still runs `UpdatePosition` first (`:19858`), which the
             // `pos += vel` below mirrors.
-            // S1-E-21h d75 - `:18047-18051`: the bounce's Dig thud; the
-            // C# HitTiles stays skipped (no tile-effect layer).
-            self.wants_sound = Some((0, 0, self.pos.x, self.pos.y, 0.0, 1.0));
+            // S1-E-21h d75 - `:18063-18066`: the bounce's Dig thud; the
+            // C# HitTiles stays skipped (no tile-effect layer). The gate is
+            // `flag7 & flag8` (survive; flag8 is false only for the
+            // FastThenSlow bypass): a killing bounce plays no thud (c1585).
+            if survive {
+                self.wants_sound = Some((0, 0, self.pos.x, self.pos.y, 0.0, 1.0));
+            }
             self.pos += self.vel;
             if !survive {
                 self.active = false;
@@ -14503,7 +14523,10 @@ impl Projectile {
         let tx = (cx / TILE_PX) as i32;
         let ty = (cy / TILE_PX) as i32;
         let above_surface = (cy as f64) < world.world_surface * TILE_PX as f64;
-        let wall_free = world.tile(tx, ty).is_none_or(|t| t.wall == 0);
+        // `Main.tile[(int)Center.X / 16, (int)Center.Y / 16] != null && ...
+        // .wall == 0` (`Projectile.cs:16787`): a missing (out-of-world) tile
+        // rejects the tail like a wall (c1588).
+        let wall_free = world.tile(tx, ty).is_some_and(|t| t.wall == 0);
         let headwind = (self.vel.x > 0.0 && wind_speed < 0.0)
             || (self.vel.x < 0.0 && wind_speed > 0.0)
             || self.vel.x.abs() < (wind_speed * WIND_PHYSICS_STRENGTH).abs() * 180.0;
@@ -15248,9 +15271,11 @@ impl Projectile {
             // `:37071-37081` вЂ” the 229 dust loop: the gate + the taken
             // branch's draws stay on the stream, the spawn is skipped.
             if rng.next_range(0, 2) == 0 {
-                let angle = rng.next_float() * std::f32::consts::TAU
-                    - rng.next_float() * std::f32::consts::TAU;
-                let vector = rotate(Vec2::new(0.0, 1.0), angle);
+                // `Vector2.UnitY.RotatedByRandom(2π)` (`Utils.cs:1777-1780`):
+                // two `NextDouble` draws + double-angle trig (c1590).
+                let angle = rng.next_double() * 6.2831854820251465
+                    - rng.next_double() * 6.2831854820251465;
+                let vector = crate::bow_launch::rotated_by(Vec2::new(0.0, 1.0), angle);
                 let idx = {
                     let mut drng = crate::projectile_dust::ProjDustRng(&mut *rng);
                     dust.new_dust(
@@ -15278,9 +15303,9 @@ impl Projectile {
             // `:37082-37092` вЂ” the 240 dust loop: same shape, no radius
             // draw (the position pins at 30, `:37087`).
             if rng.next_range(0, 2) == 0 {
-                let angle = rng.next_float() * std::f32::consts::TAU
-                    - rng.next_float() * std::f32::consts::TAU;
-                let vector2 = rotate(Vec2::new(0.0, 1.0), angle);
+                let angle = rng.next_double() * 6.2831854820251465
+                    - rng.next_double() * 6.2831854820251465;
+                let vector2 = crate::bow_launch::rotated_by(Vec2::new(0.0, 1.0), angle);
                 let idx = {
                     let mut drng = crate::projectile_dust::ProjDustRng(&mut *rng);
                     dust.new_dust(
@@ -15378,10 +15403,13 @@ impl Projectile {
                 d.velocity.x = 0.0;
                 d.no_gravity = true;
                 d.fade_in = 1.0;
-                let angle = rng.next_float() * std::f32::consts::TAU
-                    - rng.next_float() * std::f32::consts::TAU;
+                // `Vector2.UnitY.RotatedByRandom(2π)` (`Utils.cs:1777-1780`):
+                // two `NextDouble` draws, then the radius `NextFloat` (c1590).
+                let angle = rng.next_double() * 6.2831854820251465
+                    - rng.next_double() * 6.2831854820251465;
                 d.position = center
-                    + rotate(Vec2::new(0.0, 1.0), angle) * (4.0 * rng.next_float() + 26.0);
+                    + crate::bow_launch::rotated_by(Vec2::new(0.0, 1.0), angle)
+                        * (4.0 * rng.next_float() + 26.0);
                 d.scale = 0.5;
             }
             // `:37130-37135` вЂ” the 60-tick wrap counter and the age.
@@ -15549,9 +15577,11 @@ impl Projectile {
             if j > 0 {
                 // `RotatedByRandom(ПЂ/4)` вЂ” two `NextDouble`s
                 // (`Utils.cs:1697-1700`), then the reach `NextFloat`.
-                let a = rng.next_float() * 0.7853981852531433
-                    - rng.next_float() * 0.7853981852531433;
-                other = center + rotate(vector4, a) * (rng.next_float() * num11 + 0.5);
+                let a = rng.next_double() * 0.7853981852531433
+                    - rng.next_double() * 0.7853981852531433;
+                other = center
+                    + crate::bow_launch::rotated_by(vector4, a)
+                        * (rng.next_float() * num11 + 0.5);
             }
             shards[j] = (other.x, other.y);
         }
@@ -54453,7 +54483,9 @@ mod s1_e_21h_sound_tests {
 
     /// S1-E-21h d75 — the gem bounce's Dig thud (`:18047-18051`): the
     /// CanBounce arm queues the int-id-0 play at `base.position` on every
-    /// bounce; the FastThenSlow bypass (`flag8 = false`) queues nothing.
+    /// surviving bounce (`flag7 & flag8`, `:18063-18066`); the FastThenSlow
+    /// bypass (`flag8 = false`) queues nothing and a killing bounce
+    /// (`survive == false`) queues nothing either (c1585).
     #[test]
     fn s1_e_21h_d75_the_gem_bounce_queues_the_dig_thud() {
         let mut w = air();
@@ -54475,16 +54507,28 @@ mod s1_e_21h_sound_tests {
             ai: [f32::from_bits(GemStaffFeatures::CAN_BOUNCE), 0.0, 0.0, 0.0],
             ..Default::default()
         };
-        let features = GemStaffFeatures::from_ai(p.ai[0]);
-        p.gem_bolt_move(&w, &[], &features);
+        p.gem_bolt_move(&w, &[]);
         assert_eq!(p.wants_sound, Some((0, 0, 72.0, 64.0, 0.0, 1.0)), "the bounce thud");
-        // FastThenSlow: the bypass keeps flag8 false — no cue.
+        // c1585: the killing bounce (penetrate 1 -> 0, survive == false)
+        // takes `if (!flag7) Kill()` (`:18068-18071`) and the `flag7 & flag8`
+        // sound gate (`:18063-18066`) stays closed: no thud.
         p.wants_sound = None;
+        p.active = true;
         p.pos = Vec2::new(72.0, 64.0);
         p.vel = Vec2::new(8.0, 0.0);
+        p.penetrate = 1;
+        p.ai[0] = f32::from_bits(GemStaffFeatures::CAN_BOUNCE);
+        p.gem_bolt_move(&w, &[]);
+        assert!(!p.active, "the last bounce kills (`:18068-18071`)");
+        assert_eq!(p.wants_sound, None, "no thud on the killing bounce (c1585)");
+        // FastThenSlow: the bypass keeps flag8 false — no cue.
+        p.wants_sound = None;
+        p.active = true;
+        p.pos = Vec2::new(72.0, 64.0);
+        p.vel = Vec2::new(8.0, 0.0);
+        p.penetrate = 3;
         p.ai[0] = f32::from_bits(GemStaffFeatures::FAST_THEN_SLOW);
-        let features = GemStaffFeatures::from_ai(p.ai[0]);
-        p.gem_bolt_move(&w, &[], &features);
+        p.gem_bolt_move(&w, &[]);
         assert_eq!(p.wants_sound, None, "the bypass plays nothing");
     }
 
@@ -109000,5 +109044,302 @@ mod f490_tests {
         q.ice_block_probe_kill(&w, false);
         assert!(!q.active, "pos.x 69.0 is a probe hit");
         assert_eq!(q.time_left, 0, "Kill() zeroes timeLeft");
+    }
+}
+
+#[cfg(test)]
+mod f521_tests {
+    use super::*;
+    use crate::npc::SlimeVariant;
+
+    fn world() -> World {
+        World::new("f521".into(), 64, 64)
+    }
+
+    fn scratch_ctx(w: &World) -> tr_core::particles::SpawnCtx {
+        tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        }
+    }
+
+    /// A deterministic stream: `gates_pass` returns `min` (all `Next(n)`
+    /// gates at 0 are taken), otherwise `min + 1` (miss). Counts the
+    /// `next_double` draws separately from `next_float` (c1590 witness).
+    struct FixRng {
+        gates_pass: bool,
+        ranges: usize,
+        doubles: usize,
+    }
+    impl FixRng {
+        fn new(gates_pass: bool) -> Self {
+            Self { gates_pass, ranges: 0, doubles: 0 }
+        }
+    }
+    impl tr_core::loot::DropRng for FixRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.ranges += 1;
+            if self.gates_pass {
+                min
+            } else if max > min {
+                min + 1
+            } else {
+                min
+            }
+        }
+        fn next_float(&mut self) -> f32 {
+            0.0
+        }
+        fn next_double(&mut self) -> f64 {
+            self.doubles += 1;
+            0.0
+        }
+    }
+
+    /// c1576 - `Projectile.cs:26246-26255`: the 94 arm's `Kill()` returns
+    /// from `AI()` only; `Update` still runs `HandleMovement` (`:17025`)
+    /// before the `if (!active) return` gate (`:17037`), so the fused
+    /// `kill_step` must integrate the dead slot.
+    #[test]
+    fn f521_c1576_crystal_storm_kill_still_runs_the_movement_step() {
+        let w = world();
+        let ctx = scratch_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut rng = FixRng::new(false); // the Next(4) spark gate misses
+        let mut p = Projectile {
+            active: true,
+            kind: CRYSTAL_STORM,
+            owner: 0,
+            pos: Vec2::new(1000.0, 1000.0),
+            w: 8.0,
+            h: 8.0,
+            vel: Vec2::new(10.0, 0.0),
+            scale: 0.2,
+            ai: [0.0, 130.0, 0.0, 0.0],
+            tile_collide: false,
+            ..Default::default()
+        };
+        p.ai_crystal_storm_dust(&w, &mut rng, &mut dust, &ctx);
+        assert!(!p.active, "the fade floor kills (`:26249-26253`)");
+        assert_eq!(p.scale, 0.2, "the scale pins at 0.2");
+        assert_eq!(p.time_left, 0, "Kill() zeroes timeLeft");
+        assert!(
+            (p.pos.x - 1009.85).abs() < 1e-3,
+            "the dead slot still steps pos += vel (10 * 0.985): {}",
+            p.pos.x
+        );
+    }
+
+    /// c1576 - `AI_040_LeafBlower` (`:38647-38651`): `Kill(); return;`
+    /// skips the rest of the AI arm, but `Update` still calls
+    /// `HandleMovement` (`:17025`) before `if (!active) return` (`:17037`).
+    #[test]
+    fn f521_c1576_leaf_blower_kill_still_runs_the_movement_step() {
+        let w = world();
+        let mut rng = FixRng::new(false);
+        let mut p = Projectile {
+            active: true,
+            kind: LEAF_BLOWER,
+            owner: 0,
+            pos: Vec2::new(100.0, 100.0),
+            w: 14.0,
+            h: 14.0,
+            vel: Vec2::new(14.0, 0.0),
+            alpha: 253,
+            time_left: 360,
+            local_ai: [50.0, 0.0, 0.0],
+            tile_collide: false,
+            ..Default::default()
+        };
+        p.ai_leaf_blower(&w, &mut rng);
+        assert!(!p.active, "alpha 253 + 2 hits 255 and kills");
+        assert_eq!(p.time_left, 0, "Kill() zeroes timeLeft");
+        assert_eq!(p.local_ai[1], 0.0, "the rest of AI_040 stays skipped");
+        assert_eq!(p.frame_counter, 0, "the flap machine stays skipped");
+        assert_eq!(p.ai[0], 0.0, "the drift roll stays skipped");
+        assert!(
+            (p.pos.x - 114.0).abs() < 1e-4,
+            "the fused kill_step adds vel (14): {}",
+            p.pos.x
+        );
+        assert_eq!(rng.ranges, 0, "the kill return draws nothing");
+    }
+
+    /// c1582 - `Projectile.cs:44098-44102`: the NaN `Kill()` does not
+    /// return; the `Lerp`, the `timeLeft` floor (`:44110-44113`), the type-16
+    /// `Next(9)` dust gate (`:44142`) and the movement all still run.
+    #[test]
+    fn f521_c1582_magic_missile_nan_kill_continues_the_tail() {
+        let w = world();
+        let npcs = vec![Npc::spawn_slime_sky(
+            10.0 * TILE_PX + 200.0,
+            10.0 * TILE_PX,
+            SlimeVariant::Blue,
+        )];
+        let mut rng = FixRng::new(false);
+        let mut p = Projectile {
+            active: true,
+            kind: MAGIC_MISSILE,
+            owner: 1,
+            pos: Vec2::new(10.0 * TILE_PX, 10.0 * TILE_PX),
+            w: 8.0,
+            h: 8.0,
+            vel: Vec2::new(f32::NAN, 0.0),
+            ai: [-1.0, 0.0, 0.0, 0.0],
+            time_left: 100,
+            tile_collide: false,
+            ..Default::default()
+        };
+        p.ai_magic_missile(&w, &npcs, None, None, &mut rng, 0);
+        assert!(!p.active, "HasNaNs() kills (`:44098-44101`)");
+        assert_eq!(
+            p.time_left, 60,
+            "the survival floor still raises 0 to 60 (`:44110-44113`)"
+        );
+        assert_eq!(
+            rng.ranges, 1,
+            "the type-16 Next(9) dust gate still draws (`:44142`)"
+        );
+        assert!(
+            p.pos.x.is_nan(),
+            "HandleMovement still integrates the NaN velocity"
+        );
+    }
+
+    /// c1584 - `HandleMovement` builds a fresh `new GemStaffFeatures(ai[0])`
+    /// (`Projectile.cs:18014`): the hostile bit-clear in `AI_029`
+    /// (`:38504-38508`) is not written back to `ai[0]`, so a hostile
+    /// CanBounce|Homing bolt still takes the bounce's Homing arm
+    /// (`:18030-18046`) and writes `ai[2] = num16 + 1` (= 0 for a foreign
+    /// owner).
+    #[test]
+    fn f521_c1584_hostile_gem_bounce_rereads_ai0_for_homing() {
+        let mut w = world();
+        let i = w.index(5, 4);
+        w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut p = Projectile {
+            active: true,
+            kind: GEM_BOLT_RUBY,
+            owner: 1,
+            hostile: true,
+            pos: Vec2::new(72.0, 64.0),
+            w: 8.0,
+            h: 8.0,
+            vel: Vec2::new(8.0, 0.0),
+            penetrate: 3,
+            tile_collide: true,
+            ai: [
+                f32::from_bits(GemStaffFeatures::CAN_BOUNCE | GemStaffFeatures::HOMING),
+                0.0,
+                9.0,
+                0.0,
+            ],
+            ..Default::default()
+        };
+        let mut rng = tr_core::UnifiedRandom::new(0);
+        p.ai_gem_staff(&w, &[], None, None, &mut rng);
+        assert!(p.active, "the bounce survives (penetrate 3 -> 2)");
+        assert_eq!(p.penetrate, 2, "one penetration spent");
+        assert_eq!(
+            p.ai[2], 0.0,
+            "the fresh ai[0] copy sees Homing and writes num16 + 1 = 0 (`:18030-18046`)"
+        );
+    }
+
+    /// c1588 - `Projectile.cs:16787`: `Main.tile[x, y] != null && ...wall
+    /// == 0`. A missing (out-of-world) tile must reject the wind tail like a
+    /// wall, not pass it through.
+    #[test]
+    fn f521_c1588_wind_tail_rejects_an_out_of_world_tile() {
+        let w = world();
+        let mut p = Projectile {
+            active: true,
+            kind: WOODEN_ARROW,
+            w: 10.0,
+            h: 10.0,
+            pos: Vec2::new(64.0 * TILE_PX, 10.0 * TILE_PX),
+            vel: Vec2::new(1.0, 0.0),
+            ..Default::default()
+        };
+        // Center.X = 1029 -> tile x = 64 (world width 64: out of bounds);
+        // Center.Y = 165 < worldSurface * 16 = 256, headwind active.
+        assert!(w.tile(64, 10).is_none(), "the fixture centre tile is outside");
+        p.wind_tail(&w, -0.6);
+        assert_eq!(p.vel.x, 1.0, "a missing tile blocks the wind tail (`:16787`)");
+        // Control: the same setup one tile left (in bounds, no wall) gets wind.
+        p.pos.x = 63.0 * TILE_PX;
+        p.wind_tail(&w, -0.6);
+        assert!((p.vel.x - 0.94).abs() < 1e-6, "the in-world empty tile takes wind");
+    }
+
+    /// c1590 - `AI_123_FloatingTurrets`'s `RotatedByRandom` calls
+    /// (`Projectile.cs:37689`/`37700`/`37743`/`37877`, `Utils.cs:1777-1780`)
+    /// draw two `NextDouble`s each (and double-angle trig), not `NextFloat`.
+    #[test]
+    fn f521_c1590_floating_turrets_rotated_by_random_uses_next_double() {
+        let w = world();
+        let ctx = scratch_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut rng = FixRng::new(true); // both Next(2) tower gates taken
+        let mut turret = Projectile {
+            active: true,
+            kind: MOONLORD_TURRET,
+            owner: 1,
+            pos: Vec2::new(300.0, 300.0),
+            w: 8.0,
+            h: 8.0,
+            ai: [1.0, 0.0, -1.0, 0.0],
+            ..Default::default()
+        };
+        let _ = turret.ai_floating_turrets(
+            &w,
+            &[],
+            None,
+            0,
+            &mut rng,
+            0.0,
+            &mut dust,
+            &ctx,
+        );
+        assert_eq!(
+            rng.doubles, 4,
+            "two RotatedByRandom calls, two NextDouble each (229 + 240)"
+        );
+
+        // Crystal: alpha 0 + taken Next(15) gate (261 dust) + the fire
+        // scatter's two j > 0 RotatedByRandom pairs (644 shards).
+        let mut rng2 = FixRng::new(true);
+        let npcs = vec![Npc::spawn_slime_sky(600.0, 296.0, SlimeVariant::Blue)];
+        let mut crystal = Projectile {
+            active: true,
+            kind: RAINBOW_CRYSTAL,
+            owner: 0,
+            pos: Vec2::new(300.0, 300.0),
+            w: 8.0,
+            h: 8.0,
+            alpha: 0,
+            ai: [5.0, 0.0, -1.0, 0.0],
+            ..Default::default()
+        };
+        let shot = crystal.ai_floating_turrets(
+            &w,
+            &npcs,
+            None,
+            0,
+            &mut rng2,
+            0.0,
+            &mut dust,
+            &ctx,
+        );
+        assert!(shot.is_some(), "the owner == local_owner fire shot returns");
+        assert_eq!(
+            rng2.doubles, 6,
+            "the 261 dust pair + two j > 0 scatter pairs = six NextDouble draws"
+        );
     }
 }
