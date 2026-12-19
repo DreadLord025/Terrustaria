@@ -3981,11 +3981,13 @@ pub struct Player {
     pending_dismount: bool,
     /// W4-d115 — the `62 SyncDodge` send queue (`Player.NinjaDodge`'s
     /// `NetMessage.SendData(62, -1, -1, null, whoAmI, 1f)`,
-    /// `Player.cs:38161-38164`, and the Shadow `:38038` / Brain `:38053` /
-    /// Sash `:38115` twins): the handlers run inside the sim lanes, so the
-    /// send hands over to the net tick (the `pending_hurt_sound`
-    /// convention). The net-apply path (`apply_net_dodge`, W4-c27) never
-    /// queues — the C# reader does not re-send (`MessageBuffer.cs:2887-2902`).
+    /// `Player.cs:38513-38516`, and the Shadow `:38390` / Brain `:38405` /
+    /// Sash `:38465-38468` twins inside the handlers): the handlers run
+    /// inside the sim lanes, so the send hands over to the net tick (the
+    /// `pending_hurt_sound` convention). The C# `SendData(62)` calls sit in
+    /// the handlers behind `whoAmI == Main.myPlayer`, so the 62 reader
+    /// (`apply_net_dodge`, W4-c27 -> `MessageBuffer.cs:2961-2990`) invokes
+    /// the same handlers on the local player and queues the same send.
     pending_dodge_sends: Vec<u8>,
     /// F2-6 / W4-g17 — the dodge visual burst request
     /// (`Player.cs:38057-38165`): `(kind, state)` where kind 5 = Mystic
@@ -7147,11 +7149,11 @@ impl Player {
     }
 
     /// W4-d115 — takes the queued `62 SyncDodge` sends (the dodge handlers'
-    /// `NetMessage.SendData(62, .., whoAmI, kind)`, `Player.cs:38038/:38053/
-    /// :38115/:38163`). The net tick drains them through the `C2s`/`S2c`
-    /// `SyncDodge` wires (the `take_hurt_sound` convention); the net-apply
-    /// path (`apply_net_dodge`) never queues, so a relayed dodge is not
-    /// re-sent (the C# reader, `MessageBuffer.cs:2887-2902`, does not send).
+    /// `NetMessage.SendData(62, .., whoAmI, kind)`, `Player.cs:38390/:38405/
+    /// :38465-38468/:38513-38516`). The net tick drains them through the
+    /// `C2s`/`S2c` `SyncDodge` wires (the `take_hurt_sound` convention).
+    /// The sends live inside the handlers behind `whoAmI == Main.myPlayer`,
+    /// so the 62 reader path (`apply_net_dodge`) queues them too.
     pub(crate) fn take_dodge_sends(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.pending_dodge_sends)
     }
@@ -9683,8 +9685,9 @@ impl Player {
     /// compaction (`:38382-38388`), the Hallowed set-bonus cooldown armed
     /// (`PutHallowedArmorSetBonusOnCooldown` `:38393-38396` — it keeps the
     /// 30 s buff-59 cycle from re-granting). The `SendData(62, .., 2f)` tail
-    /// (`:38390`) queues at the `Hurt` caller (`hurt_inner`'s shadow arm) —
-    /// the 62 reader shares this handler and never re-sends (W4-c27/W4-d115).
+    /// (`:38390`) queues here behind the `whoAmI == Main.myPlayer` early
+    /// return (`:38378-38381`), so the `Hurt` arm and the 62 reader
+    /// (`apply_net_dodge`) both re-send (W4-c27/W4-d115, audit3 c1402).
     fn do_shadow_dodge(&mut self) {
         self.set_immune_time_for_all_types(if self.long_invince { 120 } else { 80 });
         for i in 0..crate::buffs::MAX_BUFFS {
@@ -9693,18 +9696,21 @@ impl Player {
             }
         }
         self.shadow_dodge_timer = 1800;
+        self.pending_dodge_sends.push(2); // `:38390`
     }
 
     /// `Player.BrainOfConfusionDodge` (`Player.cs:38398-38407`): the 120/80
     /// immunity, the 300-tick animation window and the brain's own cooldown
     /// buff 321 (240 ticks — the roll's `FindBuffIndex(321)` gate). The
-    /// `SendData(62, .., 4f)` tail (`:38405`) queues at the `Hurt` caller
-    /// (`hurt_inner`'s brain arm) — the 62 reader shares this handler and
-    /// never re-sends (W4-c27/W4-d115).
+    /// `SendData(62, .., 4f)` tail (`:38405`) queues here under the
+    /// `whoAmI == Main.myPlayer` gate (`:38402-38406`), so the `Hurt` arm
+    /// and the 62 reader (`apply_net_dodge`) both re-send (W4-c27/W4-d115,
+    /// audit3 c1402).
     fn brain_of_confusion_dodge(&mut self) {
         self.set_immune_time_for_all_types(if self.long_invince { 120 } else { 80 });
         self.brain_of_confusion_dodge_animation_counter = 300;
         self.buffs.add_buff(321, 240);
+        self.pending_dodge_sends.push(4); // `:38405`
     }
 
     /// `Player.OnHit`'s Hallowed arm (`Player.cs:6928-6931`): `if (this.
@@ -9751,8 +9757,9 @@ impl Player {
     /// immunity; F2-6 queues the 50× type-267 dust + 5 gore burst (the
     /// `player_gore_c::mystic_sash_dodge_gores` replay — the handler owns
     /// no pools). The `SendData(62, .., 5f)` tail (`:38465-38468`) queues
-    /// at the `Hurt` caller (`hurt_inner`'s sash arm) — the 62 reader shares
-    /// this handler and never re-sends (W4-c27/W4-d115).
+    /// here under the `whoAmI == Main.myPlayer` gate, so the `Hurt` arm and
+    /// the 62 reader (`apply_net_dodge`) both re-send (W4-c27/W4-d115,
+    /// audit3 c1402).
     fn do_mystic_sash_dodge(&mut self) {
         self.set_immune_time_for_all_types(if self.long_invince { 120 } else { 80 });
         self.pending_dodge_gores = Some((
@@ -9764,14 +9771,15 @@ impl Player {
                 height: self.height as i32,
             },
         ));
+        self.pending_dodge_sends.push(5); // `:38465-38468`
     }
 
     /// `Player.NinjaDodge` (`Player.cs:38471-38517`): the 120/80 immunity;
     /// F2-6 queues the 100× type-31 dust + 5 gore burst (the
     /// `player_gore_c::ninja_dodge_gores` replay). The `SendData(62, .., 1f)`
-    /// tail (`:38513-38516`) queues at the `Hurt` caller (`hurt_inner`'s
-    /// belt arm) — the 62 reader shares this handler and never re-sends
-    /// (W4-c27/W4-d115).
+    /// tail (`:38513-38516`) queues here under the
+    /// `whoAmI == Main.myPlayer` gate, so the `Hurt` arm and the 62 reader
+    /// (`apply_net_dodge`) both re-send (W4-c27/W4-d115, audit3 c1402).
     fn ninja_dodge(&mut self) {
         self.set_immune_time_for_all_types(if self.long_invince { 120 } else { 80 });
         self.pending_dodge_gores = Some((
@@ -9783,14 +9791,18 @@ impl Player {
                 height: self.height as i32,
             },
         ));
+        self.pending_dodge_sends.push(1); // `:38513-38516`
     }
 
     /// The `62 SyncDodge` reader's switch on ourselves
     /// (`MessageBuffer.cs:2961-2990`): kind 1 Ninja, 2 Shadow, 4
     /// BrainOfConfusion, 5 MysticSash — four independent `if`s in the C#
     /// order (3, the retired Holy dodge, has no arm; any other kind falls
-    /// through). The send-back inside each handler is the SEND path's
-    /// (S1-I-4), not the reader's — the reader never re-sends. W4-c27.
+    /// through). The C# reader calls each handler on `Main.player[whoAmI]`;
+    /// for the local player those handlers' `whoAmI == Main.myPlayer` tails
+    /// queue `SendData(62, ..)` (`Player.cs:38390,38405,38465-38468,
+    /// 38513-38516`), so this path re-sends like the C# (W4-c27, audit3
+    /// c1402 corresponds to `MessageBuffer.cs:2961-2990`).
     pub(crate) fn apply_net_dodge(&mut self, kind: u8) {
         if kind == 1 {
             self.ninja_dodge(); // `:2971`
@@ -10305,49 +10317,39 @@ impl Player {
         // dodge itself; shadow draws nothing.
         if dodgeable {
             if self.mystic_sash_dodge && rng.next_range(0, 10) == 0 {
+                // `DoMysticSashDodge`'s `whoAmI == Main.myPlayer` tail
+                // (`Player.cs:38465-38468`) queues the `SendData(62, .., 5f)`
+                // inside the handler; the net tick drains it (W4-c27/W4-d115).
                 self.do_mystic_sash_dodge();
-                // `Player.DoMysticSashDodge`'s tail (`Player.cs:38465-38468`):
-                // `NetMessage.SendData(62, -1, -1, null, whoAmI, 5f)` — the
-                // queue drains in the net tick; the 62 reader shares the
-                // handler and never re-sends (W4-c27/W4-d115). This closes
-                // the family's send census: kinds 1/2/4/5 all queue at their
-                // `Hurt` arms.
-                self.pending_dodge_sends.push(5);
                 return false;
             }
             if self.black_belt && rng.next_range(0, 10) == 0 {
+                // `NinjaDodge`'s tail (`Player.cs:38513-38516`):
+                // `NetMessage.SendData(62, -1, -1, null, whoAmI, 1f)` queues
+                // inside the handler (the `pending_hurt_sound` convention);
+                // the 62 reader runs the same handler on the local player and
+                // re-sends like the C# (audit3 c1402). W4-d115.
                 self.ninja_dodge();
-                // `Player.NinjaDodge`'s tail (`Player.cs:38513-38516`):
-                // `NetMessage.SendData(62, -1, -1, null, whoAmI, 1f)` — the
-                // send queues for the net tick (the `pending_hurt_sound`
-                // convention). It sits at the HURT caller, not inside the
-                // handler: `apply_net_dodge` (the 62 reader, W4-c27) shares
-                // the handler and must not re-send. W4-d115.
-                self.pending_dodge_sends.push(1);
                 return false;
             }
             if self.brain_of_confusion
                 && rng.next_range(0, 6) == 0
                 && self.buffs.find_buff_index(321).is_none()
             {
+                // `BrainOfConfusionDodge`'s `whoAmI == Main.myPlayer` tail
+                // (`Player.cs:38402-38406`): the buff-321 add and the
+                // `SendData(62, .., 4f)` (`:38405`) both ride the handler
+                // (W4-c27/W4-d115, audit3 c1402).
                 self.brain_of_confusion_dodge();
-                // `Player.BrainOfConfusionDodge`'s `whoAmI == Main.myPlayer`
-                // tail (`Player.cs:38402-38406`): the buff-321 add rides in
-                // the handler, the `SendData(62, .., 4f)` (`:38405`) queues
-                // here — the 62 reader shares the handler and never re-sends
-                // (W4-c27/W4-d115, the belt arm's convention).
-                self.pending_dodge_sends.push(4);
                 return false;
             }
             if self.shadow_dodge {
+                // `ShadowDodge`'s tail (`Player.cs:38390`):
+                // `NetMessage.SendData(62, -1, -1, null, whoAmI, 2f)` queues
+                // in the handler under the `whoAmI == Main.myPlayer` gate
+                // (`:38378-38381`), so the 62 reader re-sends too
+                // (W4-c27/W4-d115, audit3 c1402).
                 self.do_shadow_dodge();
-                // `Player.ShadowDodge`'s tail (`Player.cs:38390`):
-                // `NetMessage.SendData(62, -1, -1, null, whoAmI, 2f)` — the
-                // `whoAmI != Main.myPlayer` early-return (`:38378-38381`)
-                // folds to the local player here; the queue drains in the
-                // net tick. The 62 reader shares the handler and never
-                // re-sends (W4-c27/W4-d115).
-                self.pending_dodge_sends.push(2);
                 return false;
             }
         }
@@ -40716,8 +40718,9 @@ mod tests {
 
     #[test]
     fn the_snap_refuses_a_solid_box_and_respawn_clears_the_states() {
-        // `Player.CanSnapToPosition` (`Player.cs:33401-33403`) and `Spawn`'s
-        // `StopVanityActions` (`:37882`) via `respawn`.
+        // `Player.CanSnapToPosition` (`Player.cs:33721-33758`) and
+        // `Spawn`'s `StopVanityActions` (`:37904`, inside `Spawn` at
+        // `:37882`) via `respawn`.
         let mut w = sit_world();
         let mut p = Player::spawn(&w);
         p.x = 160.0;
@@ -40730,7 +40733,7 @@ mod tests {
         };
         w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
         assert!(!p.can_snap_to(&w, 0.0, 0.0));
-        // The respawn clears the sit/sleep state (`Player.cs:37882`).
+        // The respawn clears the sit/sleep state (`Player.cs:37904`).
         p.sitting = true;
         p.sleeping = true;
         p.full_rotation = 1.5;
@@ -40739,7 +40742,7 @@ mod tests {
         assert!(!p.sleeping);
         assert_eq!(p.full_rotation, 0.0);
     }
-    // ---- S1-C-1: the dodge family (`Player.cs:38214-38241` + the fold) ----
+    // ---- S1-C-1: the dodge family (`Player.cs:38566-38588` + the fold) ----
 
     /// The scripted stream the dodge-roll tests drive: `rolls` feed
     /// `next_range` in order (exhausted -> the largest in-range value, which
@@ -40787,7 +40790,7 @@ mod tests {
     /// Runs the dodge window out the way `UpdateImmunity` does in the C# —
     /// the dodge's `SetImmuneTimeForAllTypes` writes `immune`/`immuneTime`
     /// (R-03-5's ported fields, now gating `hurt_inner`'s General flag) AND
-    /// all six `hurtCooldowns` slots (M4-HAZARD-1, `Player.cs:38017-38020`),
+    /// all six `hurtCooldowns` slots (M4-HAZARD-1, `Player.cs:38365-38373`),
     /// so a next hit in these tests needs the expired window on every lane,
     /// not just a cleared `hurt_cd`.
     fn expire_dodge_window(p: &mut Player) {
@@ -40799,11 +40802,11 @@ mod tests {
 
     #[test]
     fn s1_c_1_dw_1_1_dodge_flags_arm_from_items_and_buff_and_clear() {
-        // `ApplyEquipFunctional`: 963 (`:15060`) and 984 (`:15064`) arm
-        // `blackBelt`, 6189 (`:14633`) arms `mysticSashDodge`, 3223
-        // (`:15087`) arms the brain; `ResetEffects` clears them per frame
-        // (`:18661-18662`/`:18617`) and the fold re-arms from the live
-        // sources.
+        // `ApplyEquipFunctional`: 963 (`:15160`) and 984 (`:15164`) arm
+        // `blackBelt`, 6189 (`:14726`) arms `mysticSashDodge`, 3223
+        // (`:15187`) arms the brain; `ResetEffects` clears them per frame
+        // (`:18541`/`:18718`/`:18762-18763`) and the fold re-arms from the
+        // live sources.
         let p = dodge_player_with(&[963]);
         assert!(p.black_belt);
         let p = dodge_player_with(&[984]);
@@ -40815,14 +40818,14 @@ mod tests {
         let p = dodge_player_with(&[0]);
         assert!(!p.black_belt && !p.mystic_sash_dodge && !p.brain_of_confusion);
         // Buff 59 arms `shadowDodge` through the buff scan
-        // (`UpdateBuffs`, `:10075-10077`).
+        // (`UpdateBuffs`, `:10149-10151`).
         let w = ground_world();
         let mut p = Player::spawn(&w);
         assert!(!p.shadow_dodge);
         p.buffs.add_buff(59, 1800);
         p.update(&w, PlayerInput::default());
         assert!(p.shadow_dodge, "buff 59 arms the shadow dodge");
-        // `Player.cs:25705-25708`: without the Hallowed set
+        // `Player.cs:25886-25889`: without the Hallowed set
         // (`onHitDodge`) the debug/granted 59 is stripped the same tick —
         // the flag stays armed for this tick only.
         assert!(
@@ -40845,7 +40848,7 @@ mod tests {
 
     #[test]
     fn s1_c_1_dw_1_2_sash_roll_dodges_on_next_10_zero() {
-        // `mysticSashDodge && Main.rand.Next(10) == 0` (`:38215-38219`).
+        // `mysticSashDodge && Main.rand.Next(10) == 0` (`:38568-38572`).
         let mut p = dodge_player_with(&[6189]);
         let hp = p.hp;
         let mut rng = DodgeRng::with_rolls(&[0]);
@@ -40863,24 +40866,33 @@ mod tests {
     }
 
     /// W4-d115 — the Mystic Arts Sash dodge queues the `62 SyncDodge`
-    /// kind-5 send (`Player.cs:38113-38116`); the reader never re-sends.
-    /// With this the family's send census is complete: kinds 1/2/4/5.
+    /// kind-5 send (`Player.cs:38465-38468`); the 62 reader invokes the same
+    /// handler on the local player, so it re-sends too (`whoAmI ==
+    /// Main.myPlayer`, `MessageBuffer.cs:2981-2983`, audit3 c1402). With
+    /// this the family's send census is complete: kinds 1/2/4/5.
     #[test]
     fn w4_d115_sash_dodge_queues_the_kind_5_send() {
         let mut p = dodge_player_with(&[6189]);
         let mut rng = DodgeRng::with_rolls(&[0]);
         assert!(!p.hurt(20, p.x + 100.0, &mut rng, true), "the sash dodges");
         assert_eq!(rng.draws, vec![(0, 10)]);
-        assert_eq!(p.take_dodge_sends(), vec![5], "kind 5 = MysticSash (:38115)");
+        assert_eq!(p.take_dodge_sends(), vec![5], "kind 5 = MysticSash (:38467)");
         expire_dodge_window(&mut p);
         p.apply_net_dodge(5);
         assert!(p.immune);
-        assert!(p.take_dodge_sends().is_empty(), "the net-apply never re-sends");
+        // `Player.cs:38465-38468`: `if (whoAmI == Main.myPlayer) {
+        // NetMessage.SendData(62, -1, -1, null, whoAmI, 5f); }` — the reader
+        // called `DoMysticSashDodge` on myPlayer, so the send queues.
+        assert_eq!(
+            p.take_dodge_sends(),
+            vec![5],
+            "the myPlayer handler re-sends (:38467)"
+        );
     }
 
     /// F2-6 — the sash/ninja dodge handlers queue their visual burst
-    /// (`Player.cs:38060-38160`) with the hit-moment state; the RNG-free
-    /// shadow dodge queues nothing (its `:38023-38044` body has no dust).
+    /// (`Player.cs:38409-38517`) with the hit-moment state; the RNG-free
+    /// shadow dodge queues nothing (its `:38375-38391` body has no dust).
     #[test]
     fn f2_6_the_sash_and_ninja_dodges_queue_their_visual_bursts() {
         let mut p = dodge_player_with(&[6189]);
@@ -40915,7 +40927,7 @@ mod tests {
     #[test]
     fn s1_c_1_dw_1_2_belt_roll_dodges_on_next_10_zero() {
         // `blackBelt && Main.rand.Next(10) == 0` -> `NinjaDodge()`
-        // (`:38220-38223`).
+        // (`:38573-38577`).
         let mut p = dodge_player_with(&[963]);
         let hp = p.hp;
         let mut rng = DodgeRng::with_rolls(&[0]);
@@ -40933,26 +40945,30 @@ mod tests {
 
     /// W4-d115 — the Black Belt / Master Ninja Gear dodge queues the
     /// `62 SyncDodge` kind-1 send (`Player.NinjaDodge`'s tail,
-    /// `Player.cs:38161-38164`); the 62 reader (`apply_net_dodge`, W4-c27)
-    /// shares the handler and never re-sends. Both 963 and 984 arm the belt.
+    /// `Player.cs:38513-38516`); the 62 reader (`apply_net_dodge`, W4-c27)
+    /// runs the same handler on the local player, whose `whoAmI ==
+    /// Main.myPlayer` tail re-sends (audit3 c1402). Both 963 and 984 arm the
+    /// belt.
     #[test]
-    fn w4_d115_ninja_dodge_queues_the_kind_1_send_and_the_reader_does_not() {
+    fn w4_d115_ninja_dodge_queues_the_kind_1_send_and_the_reader_resends() {
         for kind in [963u16, 984] {
             let mut p = dodge_player_with(&[kind]);
             assert!(p.take_dodge_sends().is_empty(), "nothing queued pre-hit");
             let mut rng = DodgeRng::with_rolls(&[0]);
             assert!(!p.hurt(20, p.x + 100.0, &mut rng, true), "the belt dodges");
             assert_eq!(rng.draws, vec![(0, 10)], "exactly the belt Next(10)");
-            assert_eq!(p.take_dodge_sends(), vec![1], "kind 1 = NinjaDodge (:38163)");
+            assert_eq!(p.take_dodge_sends(), vec![1], "kind 1 = NinjaDodge (:38515)");
             assert!(p.take_dodge_sends().is_empty(), "the take is one-shot");
-            // The reader's own-id apply runs the SAME handler but queues no
-            // send (the C# reader does not SendData, `MessageBuffer.cs:2889`).
+            // The reader's own-id apply runs the SAME handler on myPlayer:
+            // `if (whoAmI == Main.myPlayer) { NetMessage.SendData(62, -1, -1,
+            // null, whoAmI, 1f); }` (`Player.cs:38513-38516`) queues again.
             expire_dodge_window(&mut p);
             p.apply_net_dodge(1);
             assert!(p.immune, "the reader still arms the i-frames");
-            assert!(
-                p.take_dodge_sends().is_empty(),
-                "the net-apply path never re-sends"
+            assert_eq!(
+                p.take_dodge_sends(),
+                vec![1],
+                "the myPlayer handler re-sends (:38515)"
             );
         }
         // A missed roll lands the hit and queues nothing.
@@ -40965,7 +40981,7 @@ mod tests {
     #[test]
     fn s1_c_1_dw_1_2_brain_roll_gates_on_armed_flag_and_buff_321() {
         // `brainOfConfusionItem != null && !IsAir && Main.rand.Next(6) == 0
-        // && FindBuffIndex(321) == -1` (`:38224-38227`): the armed flag folds
+        // && FindBuffIndex(321) == -1` (`:38578-38582`): the armed flag folds
         // the two item checks into one bool, and the roll PRECEDES the
         // buff-321 check in the C# `&&` chain — the draw happens while armed
         // even with 321 active, the buff only gates the dodge itself.
@@ -41001,7 +41017,7 @@ mod tests {
 
     #[test]
     fn s1_c_1_dw_1_2_shadow_dodges_without_a_roll() {
-        // `shadowDodge -> ShadowDodge()` is deterministic (`:38229-38232`) —
+        // `shadowDodge -> ShadowDodge()` is deterministic (`:38583-38587`) —
         // no `Next` draw at all.
         let w = ground_world();
         let mut p = Player::spawn(&w);
@@ -41020,7 +41036,7 @@ mod tests {
         // The S1-A-10 draw-order contract, asserted on the recorded stream:
         // all three rolled sources armed + a stream that never hits draws
         // exactly sash -> belt -> brain, one `Next` each, in that order
-        // (`:38215-38227`); shadow (not armed here) draws nothing.
+        // (`:38568-38582`); shadow (not armed here) draws nothing.
         let mut p = dodge_player_with(&[6189, 963, 3223]);
         let mut rng = DodgeRng::with_rolls(&[]);
         assert!(
@@ -41033,7 +41049,7 @@ mod tests {
     #[test]
     fn s1_c_1_dw_1_6_first_source_hit_consumes_no_later_draw() {
         // The early return short-circuits: a sash hit consumes no belt/brain
-        // draw (`:38217-38218`).
+        // draw (`:38570-38571`).
         let mut p = dodge_player_with(&[6189, 963, 3223]);
         let mut rng = DodgeRng::with_rolls(&[0]);
         assert!(!p.hurt(20, p.x + 100.0, &mut rng, true));
@@ -41041,7 +41057,7 @@ mod tests {
     }
 
     /// W4-d115 lane 19 — the full four-source stacking order
-    /// (`Player.cs:38216-38235`): sash → belt → brain → shadow, each
+    /// (`Player.cs:38566-38588`): sash → belt → brain → shadow, each
     /// `Next` drawn ONLY while its source is armed and no earlier
     /// source dodged; shadow (the deterministic tail) draws nothing.
     /// All four armed + a never-hitting stream draws exactly
@@ -41069,7 +41085,7 @@ mod tests {
     }
 
     /// W4-d115 lane 19 — the cumulative dodge chance the roll order
-    /// implies (`Player.cs:38216-38235`): each miss multiplies through,
+    /// implies (`Player.cs:38566-38588`): each miss multiplies through,
     /// so belt+brain alone is `1 − (9/10)(5/6) = 1/4`, the three rolled
     /// sources `1 − (9/10)(9/10)(5/6) = 0.325`, and the shadow tail
     /// makes the four-source stack 100% while buff 59 lives. Verified
@@ -41126,7 +41142,7 @@ mod tests {
     }
 
     /// W4-d115 lane 19 — the brain's buff-321 gate sits AFTER its
-    /// `Next(6)` in the C# `&&` chain (`:38226`), so an armed brain
+    /// `Next(6)` in the C# `&&` chain (`:38578`), so an armed brain
     /// with 321 active still consumes the draw and the SHADOW tail
     /// behind it still fires — the gate skips the brain dodge, not the
     /// rest of the chain.
@@ -41150,7 +41166,7 @@ mod tests {
     #[test]
     fn s1_c_1_dw_1_3_dodge_sets_the_80_tick_window_and_leaves_hp() {
         // The handlers' `SetImmuneTimeForAllTypes(longInvince ? 120 : 80)`
-        // (`:38013-38021`, `:38025` et al.) — the dodge pair writes the
+        // (`:38365-38373`, `:38377` et al.) — the dodge pair writes the
         // collapsed General cooldown directly, NOT `iframes_for`'s 40/20
         // normal-hurt window.
         let mut p = dodge_player_with(&[963]);
@@ -41175,7 +41191,7 @@ mod tests {
 
     #[test]
     fn s1_c_1_dw_1_3_brain_dodge_bookkeeping_runs_exactly_once() {
-        // `BrainOfConfusionDodge` (`:38046-38055`): the 300 counter, ONE
+        // `BrainOfConfusionDodge` (`:38398-38407`): the 300 counter, ONE
         // buff-321 add (240 ticks), the 120/80 window.
         let mut p = dodge_player_with(&[3223]);
         let mut rng = DodgeRng::with_rolls(&[0]);
@@ -41189,16 +41205,17 @@ mod tests {
     }
 
     /// W4-d115 — the Brain of Confusion dodge queues the `62 SyncDodge`
-    /// kind-4 send (`Player.cs:38053`); the buff-321 gate still draws the
-    /// `Next(6)` but a gated dodge queues nothing, and the reader never
-    /// re-sends.
+    /// kind-4 send (`Player.cs:38405`); the buff-321 gate still draws the
+    /// `Next(6)` but a gated dodge queues nothing; the reader's kind-4
+    /// apply (`MessageBuffer.cs:2977-2980`) runs the handler on myPlayer
+    /// and re-sends too (audit3 c1402).
     #[test]
     fn w4_d115_brain_dodge_queues_the_kind_4_send_only_on_a_dodge() {
         let mut p = dodge_player_with(&[3223]);
         let mut rng = DodgeRng::with_rolls(&[0]);
         assert!(!p.hurt(20, p.x + 100.0, &mut rng, true), "the brain dodges");
         assert_eq!(rng.draws, vec![(0, 6)]);
-        assert_eq!(p.take_dodge_sends(), vec![4], "kind 4 = BrainOfConfusion (:38053)");
+        assert_eq!(p.take_dodge_sends(), vec![4], "kind 4 = BrainOfConfusion (:38405)");
         // Buff 321 now active: the roll is still drawn (C# && order) but the
         // dodge is gated, the hit lands and nothing queues.
         expire_dodge_window(&mut p);
@@ -41206,17 +41223,24 @@ mod tests {
         assert!(p.hurt(20, p.x + 100.0, &mut rng, true), "buff 321 gates the dodge");
         assert_eq!(rng.draws, vec![(0, 6)], "the draw happened anyway");
         assert!(p.take_dodge_sends().is_empty(), "no dodge, no send");
-        // The reader's kind-4 apply runs the handler, queues no send.
+        // The reader's kind-4 apply runs `BrainOfConfusionDodge` on myPlayer:
+        // `AddBuff(321, 240)` + `if (whoAmI == Main.myPlayer) {
+        // NetMessage.SendData(62, -1, -1, null, whoAmI, 4f); }`
+        // (`Player.cs:38402-38406`), so the send queues again.
         expire_dodge_window(&mut p);
         p.buffs.clear_buff(321);
         p.apply_net_dodge(4);
         assert!(p.immune);
-        assert!(p.take_dodge_sends().is_empty(), "the net-apply never re-sends");
+        assert_eq!(
+            p.take_dodge_sends(),
+            vec![4],
+            "the myPlayer handler re-sends (:38405)"
+        );
     }
 
     #[test]
     fn s1_c_1_dw_1_3_shadow_dodge_bookkeeping_runs_exactly_once() {
-        // `ShadowDodge` (`:38023-38042`): buff 59 deleted, the Hallowed
+        // `ShadowDodge` (`:38375-38391`): buff 59 deleted, the Hallowed
         // cooldown set to 1800, the 120/80 window.
         let w = ground_world();
         let mut p = Player::spawn(&w);
@@ -41231,8 +41255,9 @@ mod tests {
     }
 
     /// W4-d115 — the ShadowDodge queues the `62 SyncDodge` kind-2 send
-    /// (`Player.cs:38038`); the dodge is deterministic (no roll) and the
-    /// reader's kind-2 apply never re-sends.
+    /// (`Player.cs:38390`); the dodge is deterministic (no roll) and the
+    /// reader's kind-2 apply runs the handler on myPlayer, which re-sends
+    /// (`MessageBuffer.cs:2973-2976`, audit3 c1402).
     #[test]
     fn w4_d115_shadow_dodge_queues_the_kind_2_send_without_a_roll() {
         let w = ground_world();
@@ -41243,24 +41268,36 @@ mod tests {
         let mut rng = DodgeRng::with_rolls(&[]);
         assert!(!p.hurt(20, p.x + 100.0, &mut rng, true), "the shadow dodge");
         assert!(rng.draws.is_empty(), "the shadow dodge draws nothing");
-        assert_eq!(p.take_dodge_sends(), vec![2], "kind 2 = ShadowDodge (:38038)");
+        assert_eq!(p.take_dodge_sends(), vec![2], "kind 2 = ShadowDodge (:38390)");
         assert!(p.take_dodge_sends().is_empty(), "the take is one-shot");
-        // The reader's kind-2 apply runs the handler, queues no send.
+        // The reader's kind-2 apply runs `ShadowDodge` on myPlayer:
+        // `PutHallowedArmorSetBonusOnCooldown` writes 1800 (`:38395`) and the
+        // handler tail queues `SendData(62, .., 2f)` (`:38390`). The timer is
+        // zeroed first so the assert cannot pass on the Hurt arm's write
+        // (audit3 c1403).
         expire_dodge_window(&mut p);
+        p.shadow_dodge_timer = 0;
         p.apply_net_dodge(2);
         assert!(p.immune);
-        assert_eq!(p.shadow_dodge_timer, 1800);
-        assert!(p.take_dodge_sends().is_empty(), "the net-apply never re-sends");
+        assert_eq!(
+            p.shadow_dodge_timer, 1800,
+            "PutHallowedArmorSetBonusOnCooldown (:38395)"
+        );
+        assert_eq!(
+            p.take_dodge_sends(),
+            vec![2],
+            "the myPlayer handler re-sends (:38390)"
+        );
     }
 
     #[test]
     fn s1_c_1_dw_1_4_no_draw_no_dodge_while_hurt_cd_live() {
-        // The cooldown early-return (`:38207-38213`) precedes the roll block:
+        // The cooldown early-return (`:38560-38565`) precedes the roll block:
         // with `hurt_cd` live no `Next` is drawn and no dodge fires (the C#
         // `flag` gate). Dirty test: the hitting stream would dodge if the
         // block ran.
         let mut p = dodge_player_with(&[963]);
-        // `Player.cs:38208`: the General cooldown gate is `!immune` (the
+        // `Player.cs:38560`: the General cooldown gate is `!immune` (the
         // `hurt_cd` seconds field is the port's mirror, not the gate).
         p.immune = true;
         p.hurt_cd = 1.0;
@@ -41275,7 +41312,7 @@ mod tests {
     #[test]
     fn s1_c_1_dw_1_5_dodge_short_circuits_before_defense_endurance_and_iframes() {
         // The roll block sits after the cooldown gate and before the defense
-        // reduction (`Player.cs:38214` > `:38304`): a dodged lethal hit
+        // reduction (`Player.cs:38566` > `:38599`): a dodged lethal hit
         // leaves hp/regen/knockback untouched and carries the DODGE window
         // (80/60), not `iframes_for`'s 40/60 — the early return proves the
         // defense/endurance/immunity steps never ran.
@@ -41303,7 +41340,7 @@ mod tests {
 
     #[test]
     fn s1_c_1_godmode_returns_before_the_dodge_rolls() {
-        // `creativeGodMode` returns before the roll block (`:38205-38207`) —
+        // `creativeGodMode` returns before the roll block (`:38555-38558`) —
         // an armed belt draws nothing under the power.
         let mut p = dodge_player_with(&[963]);
         p.creative_god_mode = true;
@@ -41315,7 +41352,7 @@ mod tests {
 
     #[test]
     fn s1_c_1_no_rolls_when_dodgeable_is_false() {
-        // `Hurt`'s `dodgeable` parameter gates the whole block (`:38214`):
+        // `Hurt`'s `dodgeable` parameter gates the whole block (`:38566`):
         // false -> no draw, no dodge. Phase 2 threads the real
         // `IsDamageDodgeable` values through this parameter.
         let mut p = dodge_player_with(&[963]);
@@ -41328,8 +41365,8 @@ mod tests {
 
     #[test]
     fn s1_c_1_a_dodged_lava_hit_skips_the_on_fire_grant() {
-        // The lava site (`update_survival`, `Player.cs:27681-27722`): the
-        // OnFire grant rides the `Hurt` return (`:27710-27711`) — a dodge
+        // The lava site (`update_survival`, `Player.cs:27870-27909`): the
+        // OnFire grant rides the `Hurt` return (`:27902-27906`) — a dodge
         // returns false, so no buff 24; the counterpart roll lands and
         // grants, proving the UpdatePlayers stream reaches the lava hurt.
         let w = ground_world();
@@ -41361,7 +41398,7 @@ mod tests {
 
     #[test]
     fn s1_c_1_the_shadow_dodge_timer_decays_one_per_tick() {
-        // `Player.Update`'s decay (`:25461-25464`), riding the tick head.
+        // `Player.Update`'s decay (`:25642-25645`), riding the tick head.
         let w = ground_world();
         let mut p = Player::spawn(&w);
         p.shadow_dodge_timer = 1800;
@@ -41374,8 +41411,8 @@ mod tests {
 
     #[test]
     fn s1_c_1_the_brain_counter_decays_and_clears_on_respawn() {
-        // The fold decay (`ResetEffects`, `:18794-18797`) and `UpdateDead`'s
-        // zero (`:16932`, the port's `respawn`).
+        // The fold decay (`ResetEffects`, `:18895-18898`) and `UpdateDead`'s
+        // zero (`:17034`, the port's `respawn`).
         let w = ground_world();
         let mut p = Player::spawn(&w);
         p.brain_of_confusion_dodge_animation_counter = 300;
@@ -41405,10 +41442,10 @@ mod tests {
         p.hurt_cd = 0.0;
         let w = ground_world();
         update_with_buff_frame(&mut p, &w);
-        assert_eq!(p.melee_crit, 14, "+10 (:9943)");
-        assert_eq!(p.ranged_crit, 14, "+10 (:9944)");
-        assert_eq!(p.magic_crit, 14, "+10 (:9945)");
-        assert!((p.minion_damage - 1.1).abs() < 1e-6, "+0.10 (:9946)");
+        assert_eq!(p.melee_crit, 14, "+10 (:10018)");
+        assert_eq!(p.ranged_crit, 14, "+10 (:10019)");
+        assert_eq!(p.magic_crit, 14, "+10 (:10020)");
+        assert!((p.minion_damage - 1.1).abs() < 1e-6, "+0.10 (:10021)");
         // The buff expires: the reset drops the grants back to base.
         p.buffs.clear_buff(321);
         p.update(&w, PlayerInput::default());
@@ -41417,7 +41454,7 @@ mod tests {
     }
 
     /// W4-d115 lane 19 — `shadowDodgeCount` is DRAW-owned
-    /// (`LegacyPlayerRenderer.cs:433-448` is its only writer): the sim
+    /// (`LegacyPlayerRenderer.cs:437-452` is its only writer): the sim
     /// tick and the respawn never touch it (`Player.cs:1152` has no
     /// other write site; `ResetEffects`/`UpdateDead` carry no clear).
     #[test]
@@ -41460,7 +41497,7 @@ mod tests {
         let mut p = Player::spawn(&w);
         p.buffs.add_buff(59, 600);
         p.update(&w, PlayerInput::default());
-        assert!(p.shadow_dodge, "buff 59 arms the FLAG (:10076)");
+        assert!(p.shadow_dodge, "buff 59 arms the FLAG (:10151)");
         p.shadow_dodge_count = 9.0;
         let mut rng = DodgeRng::with_rolls(&[]);
         assert!(!p.hurt(20, p.x + 100.0, &mut rng, true), "the shadow dodge fires");
@@ -41468,7 +41505,7 @@ mod tests {
         let mut p = dodge_player_with(&[]);
         p.on_hit_dodge = true;
         p.shadow_dodge_count = 9.0;
-        p.on_hit_dodge_grant(); // the :6938-6941 buff-59 grant
+        p.on_hit_dodge_grant(); // the :6928-6931 buff-59 grant
         p.update(&w, PlayerInput::default());
         assert!(p.shadow_dodge);
         assert_eq!(p.shadow_dodge_count, 9.0, "the grant arms the flag, not the count");
@@ -41482,7 +41519,7 @@ mod tests {
 
     /// W4-d115 wiring round — source census: outside the test module the
     /// ONLY `self.shadow_dodge_count =` write in player.rs is the draw
-    /// step method (the renderer's `:433-448` port); the sim tick and the
+    /// step method (the renderer's `:437-452` port); the sim tick and the
     /// respawn carry no write, matching the C#'s single-writer field.
     /// (The needle is split so this witness's own literals do not count.)
     #[test]
@@ -41498,7 +41535,7 @@ mod tests {
                 "self.shadow_dodge_count",
                 " = crate::player_dodge_draw::step_shadow_dodge_count("
             )),
-            "the write is the draw step (LegacyPlayerRenderer.cs:433-448)"
+            "the write is the draw step (LegacyPlayerRenderer.cs:437-452)"
         );
         // The step method lives OUTSIDE `update`/`respawn` — it is called
         // from the draw orchestrator (witnessed in tiles.rs's scan).
