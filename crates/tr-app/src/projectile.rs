@@ -64796,8 +64796,10 @@ mod bomb_tests {
     #[test]
     fn f345_c1660_the_rocket_crater_queues_wall_break_sounds() {
         let mut w = world();
-        w.tiles[w.index(10, 20)].wall = 21; // glass -> Shatter (13, 1)
-        w.tiles[w.index(11, 20)].wall = 7; // pre-Skeletron dungeon wall -> Dig fail (0, 1)
+        let t10 = w.index(10, 20);
+        w.tiles[t10].wall = 21; // glass -> Shatter (13, 1)
+        let t11 = w.index(11, 20);
+        w.tiles[t11].wall = 7; // pre-Skeletron dungeon wall -> Dig fail (0, 1)
         let mut pool = ProjectilePool::new();
         pool.slots_mut()[0] = Projectile {
             active: true,
