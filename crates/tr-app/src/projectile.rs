@@ -7768,6 +7768,7 @@ impl Projectile {
         owner: Option<(f32, f32)>,
         aim: Option<(f32, f32)>,
         player: Option<&crate::player::Player>,
+        held_pick_positive: bool,
     ) {
         // `:25483` вЂ” the life pin.
         self.time_left = 60;
@@ -7793,17 +7794,22 @@ impl Projectile {
                 self.frame = 0;
             }
         }
-        // S1-E-21h d75 - `:25510-25522`: `soundDelay <= 0` picks the hum by
-        // the held item's `pick`: Item190/15 with a pick, Item189/20 without,
-        // at the pre-pin `base.position` (the cue plays before the orphan
-        // kill in the C# order). The Laser Drill 445 is NOT aiStyle 20: it
+        // S1-E-21h d75 + F529 c1758 - `:25771-25783` (aiStyle 20 block at
+        // `:25742`): `soundDelay <= 0` picks the hum by the SELECTED
+        // inventory slot's pick power
+        // (`Main.player[owner].inventory[Main.player[owner].selectedItem].pick
+        // > 0`, `:25773`; the Cobalt Drill 385 is `Item.cs:5108` with
+        // `pick = 110` at `:5115`), Item190/15 with a pick, Item189/20
+        // without, at the pre-pin `base.position` (the cue plays before the
+        // orphan kill in the C# order). `held_pick_positive` is the
+        // world-sim's `inventory[selectedItem].pick > 0` snapshot
+        // (`YoyoInputs`, `world_sim/projectiles.rs`); the port's
+        // `channel_item` names the channelled projectile item, not the C#
+        // selected-slot read. The Laser Drill 445 is NOT aiStyle 20: it
         // runs `AI_075`'s 445 arm (`ai_laser_drill`, `Projectile.cs:
         // 67276-67393`).
         if self.sound_delay <= 0 {
-            let pick = player
-                .and_then(|p| crate::registry::item(p.channel_item))
-                .is_some_and(|it| it.pick > 0);
-            if pick {
+            if held_pick_positive {
                 self.wants_sound = Some((2, 190, self.pos.x, self.pos.y, 0.0, 1.0));
                 self.sound_delay = 15;
             } else {
@@ -29154,11 +29160,12 @@ impl ProjectilePool {
                 && !matches!(kind, WATER_GUN | SLIME_GUN | SHIMMER_GUN_STREAM),
             // The friendly+hostile trap rows (`Projectile.cs:1854-1863`/
             // `:2741-2750`/`:2751-2761`/`:9991-10005`: `friendly = true;
-            // hostile = true`): `Shimmer()` gates on `hostile` (`:22500`)
-            // and `Damage`'s `hostile` terms read the field.
+            // hostile = true`; the 654 Geyser Trap at `:7066-7079` sets the
+            // same pair at `:7075-7076`): `Shimmer()` gates on `hostile`
+            // (`:22500`) and `Damage`'s `hostile` terms read the field.
             hostile: matches!(
                 kind,
-                TRAP_DART | TRAP_SUPERDART | TRAP_SPIKY_BALL | METEOR_STORM_METEOR
+                TRAP_DART | TRAP_SUPERDART | TRAP_SPIKY_BALL | METEOR_STORM_METEOR | GEYSER_TRAP
             ),
             ..Default::default()
         };
@@ -46755,7 +46762,8 @@ fn colliding_special_arm(
                         // Stardust Guardian (623), the style's ONLY
                         // SetDefaults row (`:6699-6716`), so no kind gate.
                         // The row was data-rowed but AI-INERT until this arm
-                        // (census §3c — UNARMED_ROWED's last entry). The
+                        // (census §3c - the last rowed-but-unarmed style; the
+                        // UNARMED_ROWED pin is now EMPTY). The
                         // owner writes ride the mutable player channel (the
                         // ai_flying_minion shape); `i` is the C# `whoAmI`
                         // the tank-pet claim stamps.
@@ -46837,7 +46845,12 @@ fn colliding_special_arm(
                         // once after the arm (aiStyle 20 is not skip-listed) —
                         // no `kill_step` runs.
                         20 => {
-                            self.slots[i].ai_drill(owner, inputs.aim, player.as_deref());
+                            self.slots[i].ai_drill(
+                                owner,
+                                inputs.aim,
+                                player.as_deref(),
+                                inputs.held_pick_positive,
+                            );
                             // `:25837-25846` — the jitter + chip-dust tail; it
                             // runs even on the release tick (`:25811` Kill has
                             // no return) and ends with `UpdatePosition`'s
@@ -52282,7 +52295,17 @@ fn colliding_special_arm(
                         // W4-d1 retire: the natural-fall spawner rides the
                         // data path now — the falls hurt the player like
                         // every other served kind (the carve-out retired).
-                        || FALLING_HOSTILE_KINDS.contains(&self.slots[i].kind))
+                        || FALLING_HOSTILE_KINDS.contains(&self.slots[i].kind)
+                        // F529 c1764 — the friendly+hostile trap rows
+                        // (98/184/185/1049 and the 654 Geyser Trap, C#
+                        // `friendly = true; hostile = true;` at
+                        // `:7075-7076`) keep `friendly = true`, so the
+                        // `!friendly` proxy alone skips them; `Damage_EVP`
+                        // itself gates on `if (!hostile || ...) return;`
+                        // (`:14777`) and `damage_player` repeats that gate,
+                        // so reading the `hostile` field routes them exactly
+                        // like the C#.
+                        || self.slots[i].hostile)
                         // W4-d3 — the 1021 MoonBoulder is hostile-only
                         // (`friendly = false`) but penetrate −1: the EVP arm
                         // never kills it, so the no-kill boulder lane below
@@ -54417,15 +54440,23 @@ mod s1_e_21h_sound_tests {
         }
     }
 
-    /// S1-E-21h d75 — the drill hum (`:25510-25522`): the `soundDelay <= 0`
-    /// gate picks Item190 + 15 for a held pick, Item189 + 20 otherwise, at
-    /// the PRE-pin `base.position`. The cue queues even on the release tick
-    /// (the C# plays ahead of the channel gate). The Laser Drill 445's
-    /// `AI_075` arm (`:67276-67282`) plays Item132 + 23 with NO pick read.
+    /// S1-E-21h d75 - the drill hum (`:25771-25783`, the aiStyle-20 block at
+    /// `:25742`): the `soundDelay <= 0` gate picks Item190 + 15 when the
+    /// SELECTED inventory slot's pick power is positive
+    /// (`Main.player[owner].inventory[Main.player[owner].selectedItem].pick
+    /// > 0`, `:25773`), Item189 + 20 otherwise, at the PRE-pin
+    /// `base.position`. The world sim snapshots that selected-slot read as
+    /// `YoyoInputs::held_pick_positive` (`world_sim/projectiles.rs`, from
+    /// `app.inventory[app.selected]`); it is NOT the channelled item id
+    /// (`channel_item` is the shoot path's held kind). The cue queues even
+    /// on the release tick (the C# plays ahead of the channel gate). The
+    /// Laser Drill 445's `AI_075` arm (`:67276-67282`) plays Item132 + 23
+    /// with NO pick read.
     #[test]
     fn s1_e_21h_d75_the_drill_hum_picks_by_the_held_pick() {
-        // The `pick` read is `Main.player[owner].channelItem`'s pickaxe
-        // power (`Item.cs:5878` — the Cobalt Drill's 110); the player link
+        // The `pick` read is `Main.player[owner].inventory[Main.player[owner]
+        // .selectedItem].pick > 0` (`Projectile.cs:25773`): the Cobalt Drill
+        // 385 sets `pick = 110` at `Item.cs:5108`/`:5115`. The player link
         // is required, and `channel = false` keeps the C# orphan kill after
         // the cue.
         let w = air();
@@ -54437,9 +54468,6 @@ mod s1_e_21h_sound_tests {
             (LASER_DRILL, true, 132, 23),
             (LASER_DRILL, false, 132, 23),
         ] {
-            // 385 = the Cobalt Drill (`pick = 110`, `Item.cs:5878`);
-            // 0 = no channelled item (`pick = 0`).
-            player.channel_item = if pick { 385 } else { 0 };
             let mut p = Projectile {
                 active: true,
                 kind,
@@ -54455,7 +54483,7 @@ mod s1_e_21h_sound_tests {
             if kind == LASER_DRILL {
                 p.ai_laser_drill(&w, None, None, Some(&player));
             } else {
-                p.ai_drill(None, None, Some(&player));
+                p.ai_drill(None, None, Some(&player), pick);
             }
             assert_eq!(p.wants_sound, Some((2, style, 64.0, 64.0, 0.0, 1.0)), "kind {kind} pick {pick}");
             assert_eq!(p.sound_delay, delay, "kind {kind} pick {pick}");
@@ -54466,7 +54494,7 @@ mod s1_e_21h_sound_tests {
             if kind == LASER_DRILL {
                 p.ai_laser_drill(&w, None, None, Some(&player));
             } else {
-                p.ai_drill(None, None, Some(&player));
+                p.ai_drill(None, None, Some(&player), pick);
             }
             assert_eq!(p.wants_sound, None, "the cooldown holds");
         }
@@ -56585,11 +56613,12 @@ mod tests {
         assert!(src.contains("CULTIST_LIGHTNING_ORB_ARC =>"));
     }
 
-    /// S1-D-4c вЂ” the dispatch coverage pin (census В§3b/В§3c): every aiStyle
+    /// S1-D-4c — the dispatch coverage pin (census §3b/§3c): every aiStyle
     /// with a `proj_data` row has EXACTLY ONE live arm in the pool's
-    /// `match data.ai_style`, except the six documented unarmed styles
-    /// (census В§3c вЂ” rows kept, arms are S1-D-4b follow-ups). The duplicate
-    /// half is compile-enforced by the dispatch's
+    /// `match data.ai_style` (the UNARMED_ROWED deferral pin is now EMPTY:
+    /// 156/164/169/206 were armed by W4-a9, matching the C# `SetDefaults`
+    /// aiStyle assignments `Projectile.cs:7835`/`:8129`/`:8348`/`:10524`).
+    /// The duplicate half is compile-enforced by the dispatch's
     /// `#[deny(unreachable_patterns)]`; this pin additionally guards the
     /// coverage direction (a row whose arm was deleted) and the arm count
     /// (a duplicate re-appended behind a rename the compiler cannot see).
@@ -56634,42 +56663,11 @@ mod tests {
         for (style, n) in &counts {
             assert_eq!(*n, 1, "aiStyle {style} has {n} arms вЂ” the FIRST wins, the rest are dead");
         }
-        // Census В§3c: the documented rowed-but-unarmed styles (the wiring
-        // follow-ups). 185's old aiStyle-1 mislabel is fixed вЂ” style 14 is
-        // armed, so the spiky ball is NOT in this list. 194 left the list
-        // with S1-D-4 W-10 (the Horseman's pumpkin arm landed);
-        // 31/147/181/193 left with the unarmed-styles slice
-        // (projectile_ai_misc); 120 left with S1-P-i56 (the
-        // ai_stardust_guardian arm вЂ” main's stale [120] census row dropped
-        // at the resync). 36 LEFT the list with S1-P-i28 (the
-        // `projectile_ai_thrown::bee_step` arm вЂ” the beenade's children AND
-        // the Bee Arrow's death swarm ride it; the i21 bat's kind-gate
-        // delegation shares the arm). S1-P-i56's claim "the list is EMPTY"
-        // held on ITS base вЂ” but i25's 19 new minion rows (merged at the
-        // gate) re-armed the census: 156 (the Sanguine bat 755 + the Empress
-        // Blade 946, `AI_156_BatOfLight` `:51516-51911`), 164 (the Storm
-        // Tiger gem 831 + Abigail's counter 970, `AI_164_StormTigerGem`
-        // `:46593-46699`), 169 (the Smolstar 864, `AI_169_Smolstars`
-        // `:45718-45853`) and 206 (the Forbidden Minion 1119,
-        // `AI_206_ForbiddenMinion` `:37501-37641`) are i25's DOCUMENTED
-        // dispatch no-op deferrals (i25 ANALYSIS "the AI machines stay the
-        // documented dispatch no-ops (aiStyle 26/54/156/164/169/206)" вЂ” 26
-        // and 54 were armed at the gate, the four below stay census rows
-        // until the minion-AI follow-up lands). The gate decision: keep the
-        // rows + the census entries (the pin's original design), NOT a
-        // 700-line four-machine port inside the fix round. The Stardust
-        // Dragon chain (121) WAS ported at the gate (`dragon_step`) вЂ” its
-        // deferral collided with the same pin and the machine is one
-        // self-contained family.
-        // BATCH-D RECONCILE (d14 `90b368a4` Г— d15 `b1d2a416` cross-notes):
-        // W4-d14 LANDED the 140 arm (`ai_monk_staff`, `AI_140_MonkStaffT1`
-        // `:69416+`) + the 697/707/698 rows; W4-d15 LANDED the 141 arm
-        // (`AI_141_MonkStaffT1Explosion` `:69602+`) + a field-identical 698
-        // row (the keep-one row dedupe). BOTH 140 and 141 are armed in the
-        // merged tree, so BOTH leave this list: the merged pin is
-        // `[156, 164, 169, 206]` вЂ” the four i25 minion-machine deferrals
-        // (the a9 machines lane, merge-pending).
-        const UNARMED_ROWED: [u8; 4] = [156, 164, 169, 206];
+        // Census §3c: the rowed-but-unarmed deferral list is EMPTY. 156/164/
+        // 169/206 (the i25 minion rows) are armed by W4-a9 (`bat_of_light_step`,
+        // `storm_tiger_gem_step`, `smolstar_step`, `forbidden_minion_step`),
+        // matching the C# `SetDefaults` aiStyle assignments (`Projectile.cs:
+        // 7835`/`:8129`/`:8348`/`:10524`).
         // S1-F-13c: the Frost Moon bosses' seven hostile-shot kinds ride the
         // KIND-gated `projectile_frost_shots::handles` arm ahead of the
         // aiStyle dispatch вЂ” their styles are armed there, not in the
@@ -56688,15 +56686,15 @@ mod tests {
             .filter_map(|k| proj_data(k).map(|d| d.ai_style))
             .collect();
         let missing: Vec<u8> = rowed.iter().copied()
-            .filter(|s| !counts.contains_key(s) && !UNARMED_ROWED.contains(s) && !frost_gated.contains(s))
+            .filter(|s| !counts.contains_key(s) && !frost_gated.contains(s))
             .collect();
         assert!(missing.is_empty(), "unarmed rowed styles: {:?}", missing);
     }
 
     /// W4-d12 FINAL item 2 вЂ” the 111-120 band's FINAL census table: every
     /// style in the decade is ARMED (a live dispatch arm above) and ROWED
-    /// (at least one `proj_data` kind rides it). NONE is UNARMED_ROWED вЂ”
-    /// the band's wiring completed across the lane's rounds: 111/112/114/
+    /// (at least one `proj_data` kind rides it). The UNARMED_ROWED pin is now
+    /// EMPTY — the band's wiring completed across the lane's rounds: 111/112/114/
     /// 116/117 (W4-d12 F1 + the explosion family), 113 (F1's whole-style
     /// census), 115 (the Terrarian beam, S1-D-5), 118/119 (the Nebula
     /// Arcanum pair), 120 (S1-P-i56's Stardust Guardian). The witness
@@ -56769,11 +56767,8 @@ mod tests {
                 );
             }
         }
-        // No style in the band sits in the UNARMED_ROWED pin.
-        const UNARMED_ROWED: [u8; 4] = [156, 164, 169, 206];
-        for style in 111..=120u8 {
-            assert!(!UNARMED_ROWED.contains(&style));
-        }
+        // The 156/164/169/206 deferral pin is now EMPTY (all four armed by
+        // W4-a9); no style is exempt from the coverage scan.
     }
 
     /// W4-d12 FINAL item 3 вЂ” the recall-all census: the C# state-3 scan
@@ -56854,28 +56849,22 @@ mod tests {
         }
     }
 
-    /// W4-d15 final phase вЂ” the 141-150 band residual census: EVERY
-    /// style in the decade has a live dispatch arm on this branch (the
-    /// s1_d_4c pin above enforces it вЂ” none of 141..=150 sits in
-    /// UNARMED_ROWED, so a deleted band arm fails the coverage scan).
+    /// W4-d15 final phase — the 141-150 band residual census: EVERY style
+    /// in the decade has a live dispatch arm on this branch (the
+    /// s1_d_4c pin above enforces it; the UNARMED_ROWED deferral pin is now
+    /// EMPTY, so a deleted band arm fails the coverage scan).
     /// The band's full kind roster, straight from the C# `SetDefaults`
-    /// aiStyle assignments: 698в†’141 (:7389), 699/708в†’142 (:7406/:7495),
-    /// 700в†’143 (:7423), 701/702/703 (:7437) + 764 (:7870) + 1050
-    /// (:9957)в†’144, 704в†’145 (:7451), 713в†’146 (:7564), 715-718в†’147
-    /// (:7588/:7600), 720в†’148 (:7621), 721+739-752в†’149 (:7633),
-    /// 722в†’150 (:7640). The 140 deferral is RESOLVED at the batch-D
-    /// integrate (d14's `ai_monk_staff` armed вЂ” the merged pin
-    /// `[156, 164, 169, 206]`). WRITTEN NOT RUN (code-only round).
+    /// aiStyle assignments: 698 -> 141 (:7389), 699/708 -> 142 (:7406/:7495),
+    /// 700 -> 143 (:7423), 701/702/703 (:7437) + 764 (:7870) + 1050
+    /// (:9957) -> 144, 704 -> 145 (:7451), 713 -> 146 (:7564), 715-718 -> 147
+    /// (:7588/:7600), 720 -> 148 (:7621), 721+739-752 -> 149 (:7633),
+    /// 722 -> 150 (:7640). The 140 deferral is RESOLVED at the batch-D
+    /// integrate (d14's `ai_monk_staff` armed; the merged pin is EMPTY).
+    /// WRITTEN NOT RUN (code-only round).
     #[test]
     fn w4_d15_the_141_150_band_has_no_unarmed_residual() {
-        // The deferral list carries NO band style (the batch-D merged pin).
-        const UNARMED_ROWED: [u8; 4] = [156, 164, 169, 206];
-        for style in 141..=150u8 {
-            assert!(
-                !UNARMED_ROWED.contains(&style),
-                "style {style} is in the decade вЂ” it must be armed"
-            );
-        }
+        // The deferral pin is EMPTY: no band style is unarmed (the
+        // s1_d_4c coverage scan checks every rowed style's dispatch arm).
         // The kind roster: every band kind is rowed with its C# style.
         let band: &[(u16, u8)] = &[
             (698, 141),
@@ -57505,31 +57494,49 @@ mod tests {
         // x+33 вЂ” outside. The full-box test still overlaps.
         let px = player.x;
         let py = player.y;
-        pool.slots[0] = Projectile {
-            active: true,
-            kind: GEYSER_TRAP,
-            friendly: true,
-            hostile: true,
-            trap: true,
-            penetrate: -1,
-            max_penetrate: -1,
-            damage: 20,
-            w: 30.0,
-            h: 30.0,
-            pos: Vec2::new(px + 18.0, py + 5.0),
-            ..Default::default()
-        };
+        // F529 c1764 - spawn through the real 654 data row (the prod path:
+        // `spawn_with_data_ai`), NOT a hand-built slot: `Projectile.cs:7066-
+        // 7079` sets `friendly = true; hostile = true;` (`:7075-7076`),
+        // `penetrate = -1` (`:7077`), `trap = true` (`:7078`) and
+        // `timeLeft = 120` (`:7074`). The old witness wrote the flags by hand
+        // and masked the spawn path's `hostile = false` deviation.
+        let slot = pool
+            .spawn_with_data_ai(
+                GEYSER_TRAP,
+                px + 18.0,
+                py + 5.0,
+                0.0,
+                0.0,
+                20,
+                0.0,
+                0.0,
+                0.0,
+            )
+            .expect("the 654 row spawns");
+        {
+            let p = &pool.slots[slot];
+            assert!(p.friendly, "Projectile.cs:7075 friendly = true");
+            assert!(p.hostile, "Projectile.cs:7076 hostile = true");
+            assert!(p.trap, "Projectile.cs:7078 trap = true");
+            assert_eq!(p.penetrate, -1, "Projectile.cs:7077 penetrate = -1");
+            assert_eq!(p.max_penetrate, -1, "Projectile.cs:7077");
+            assert_eq!((p.w, p.h), (30.0, 30.0), "Projectile.cs:7068-7069");
+            assert_eq!(p.time_left, 120, "Projectile.cs:7074 timeLeft = 120");
+        }
         let hp0 = player.hp;
         let mut rng = DodgeScript::with_rolls(&[]);
-        pool.damage_player(0, Some(&mut player), &mut rng, 0);
+        pool.damage_player(slot, Some(&mut player), &mut rng, 0);
         assert!(player.hp < hp0, "the box overlap lands the hit");
-        assert!(pool.slots[0].active, "the penetrate -1 column survives");
-        assert_eq!(pool.slots[0].time_left, 3600, "no kill вЂ” the life keeps ticking");
+        assert!(pool.slots[slot].active, "the penetrate -1 column survives");
+        assert_eq!(
+            pool.slots[slot].time_left, 120,
+            "no kill - the life keeps ticking"
+        );
         // The i-frames swallow the immediate second hit; the column lives.
         let hp1 = player.hp;
-        pool.damage_player(0, Some(&mut player), &mut rng, 0);
+        pool.damage_player(slot, Some(&mut player), &mut rng, 0);
         assert_eq!(player.hp, hp1, "the i-frames pace the repeat");
-        assert!(pool.slots[0].active, "still alive after the refused hit");
+        assert!(pool.slots[slot].active, "still alive after the refused hit");
         // A finite-penetrate hostile shot also survives the player contact:
         // `Damage_EVP` never kills (`:14868-15061`; only the 435/436/437/681/
         // 682 pen tail touches state), so the bullet can re-hit once the
@@ -58191,6 +58198,70 @@ mod tests {
         );
     }
 
+    /// F529 c1765 - the C# Shuriken row (`Projectile.cs:843-851`, type 3):
+    /// 22x22 box, aiStyle 2, friendly, `penetrate = 4` (`:845-849`); the
+    /// `proj_data` SHURIKEN row carries the same values. In
+    /// `Damage_PVE_Inner` the per-owner immunity is applied for any
+    /// current penetrate != 1 (`:14108-14111`:
+    /// `targetNPC.immune[owner] = 10`), and the pen block spends one
+    /// (`:14117` block / `:14123` `penetrate--`). The old witness spawned the
+    /// raw `penetrate = 1` stub (`spawn` Default) and pinned the
+    /// single-hit arm that the real shuriken never reaches.
+    #[test]
+    fn shuriken_row_hits_marks_immunity_and_spends_one_penetrate() {
+        let mut world = ground();
+        let mut pool = ProjectilePool::new();
+        let mut npc = one_npc(&world);
+        npc.x = 20.0 * TILE_PX;
+        npc.y = 24.0 * TILE_PX;
+        npc.hp = 10_000;
+        npc.max_hp = 10_000;
+        let slot = pool
+            .spawn_with_data_ai(
+                SHURIKEN,
+                20.0 * TILE_PX,
+                24.0 * TILE_PX,
+                0.0,
+                0.0,
+                10,
+                12.0,
+                0.0,
+                0.0,
+            )
+            .unwrap();
+        assert_eq!(pool.slots()[slot].penetrate, 4, "Projectile.cs:849");
+        assert_eq!(pool.slots()[slot].max_penetrate, 4, "Projectile.cs:849");
+        assert_eq!(
+            (pool.slots()[slot].w, pool.slots()[slot].h),
+            (22.0, 22.0),
+            "Projectile.cs:845-846"
+        );
+        pool.update(
+            &mut world,
+            std::slice::from_mut(&mut npc),
+            None,
+            None,
+            None,
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut tr_core::tile_light::FastRandom::new(7),
+            0,
+            true,
+        );
+        assert!(pool.slots()[slot].active, "penetrate 4 survives the hit");
+        assert_eq!(
+            pool.slots()[slot].penetrate, 3,
+            "the pen block spends one (Projectile.cs:14123)"
+        );
+        assert!(npc.hp < npc.max_hp, "the hit lands");
+        // `:14108-14111`: penetrate != 1 applies the 10-tick owner immunity.
+        assert_eq!(npc.immune[0], 10, "Projectile.cs:14110");
+    }
+
+    /// F529 c1765 - the explicit `penetrate == 1` control: a raw `spawn`
+    /// stub keeps `penetrate = 1` (`Projectile::default`), dies after the
+    /// hit and `:14108-14111` leaves `targetNPC.immune[owner]` at 0
+    /// (`penetrate != 1` false, `appliesImmunityTimeOnSingleHits` false).
     #[test]
     fn single_hit_shuriken_dies_without_touching_immunity() {
         let mut world = ground();
@@ -58209,6 +58280,7 @@ mod tests {
                 false,
             )
             .unwrap();
+        assert_eq!(pool.slots()[slot].penetrate, 1, "the raw spawn Default");
         pool.update(
             &mut world,
             std::slice::from_mut(&mut npc),
@@ -58223,7 +58295,7 @@ mod tests {
         );
         assert!(
             !pool.slots()[slot].active,
-            "penetrate 1 в†’ dead after the hit"
+            "penetrate 1 -> dead after the hit"
         );
         assert_eq!(pool.slots()[slot].penetrate, 0);
         assert!(npc.hp < npc.max_hp);
@@ -59697,7 +59769,7 @@ mod tests {
                 false,
             )
             .unwrap();
-        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        let mut rng = tr_core::tile_light::FastRandom::new(12);
         pool.damage_pve(
             &w,
             slot,
@@ -59711,16 +59783,32 @@ mod tests {
         assert_eq!(pool.drain_npc_damage_texts().len(), 1, "the text queued too");
         assert_eq!(pool.drain_probe_rolls(), vec![0], "the body hit queues idx 0");
         assert_eq!(body.ai[2], 0.0, "no inline launch write");
-        // The sim-side order: the text's 2 jitter rolls run FIRST (the
-        // drain spawns them), then `probe_launch_on_hit` draws its Next(25)
-        // on the same stream. The mirror replays that exact sequence.
-        let mut mirror = tr_core::tile_light::FastRandom::new(7);
-        let _var = mirror.next_range(-15, 16); // the walk's DamageVar (unowned: no crit roll)
-        let _tx = mirror.next_range(-((body.size().0 * 0.5) as i32), (body.size().0 * 0.5) as i32 + 1);
-        let _ty = mirror.next_range(-((body.size().1 * 0.5) as i32), (body.size().1 * 0.5) as i32 + 1);
-        let probe = mirror.next_range(0, 25);
+        // The sim-side order (`world_sim/projectiles.rs`): after the text
+        // drain, `CombatText.NewText` draws its two jitter rolls
+        // (`CombatText.cs:88-89`) on the SAME `UpdateProjectiles` stream, and
+        // only then `drain_probe_rolls` runs `probe_launch_on_hit`'s
+        // Next(25) on that stream. Replay the two text draws on `rng` before
+        // the probe roll (the old witness skipped them, so `rng`'s 2nd draw
+        // was compared against the mirror's 4th draw).
+        let (tw, th) = body.size();
+        let tx_half = (tw * 0.5) as i32;
+        let ty_half = (th * 0.5) as i32;
+        let _tx = rng.next_range(-tx_half, tx_half + 1);
+        let _ty = rng.next_range(-ty_half, ty_half + 1);
         let anchor = crate::npc_ai_style37::probe_launch_on_hit(&mut body, &mut rng, false);
+        // Mirror the exact draw order on a fresh seed-12 stream: DamageVar,
+        // the two text jitters, then the Next(25) probe roll. Seed 12 is
+        // chosen so that roll lands on 0 (anchored), so the assertion is not
+        // a vacuous `false == false`.
+        let mut mirror = tr_core::tile_light::FastRandom::new(12);
+        let _var = mirror.next_range(-15, 16); // the walk's DamageVar (unowned: no crit roll)
+        let _tx = mirror.next_range(-tx_half, tx_half + 1);
+        let _ty = mirror.next_range(-ty_half, ty_half + 1);
+        let probe = mirror.next_range(0, 25);
+        assert_eq!(probe, 0, "the chosen seed lands the roll");
         assert_eq!(anchor.is_some(), probe == 0, "the mirrored Next(25) decides");
+        assert!(anchor.is_some(), "the probe launches on the rolled 0");
+        assert_eq!(body.ai[2], 1.0, "the launch latches ai[2] (NPC.cs:90496)");
     }
 
     /// W4-d116 — the immortal target's hit queues the text (the C# computes
@@ -60238,6 +60326,15 @@ mod tests {
     fn w4_d125_the_empress_shots_ride_boss_no_cheese() {
         let w = ground();
         let mut player = crate::player::Player::spawn(&w);
+        // F529 c1771 - the stock 100 HP dies on the first 874 hit (60 x
+        // DamageVar x EVP 2 >= 102), which made the second damage_player
+        // refuse at the `player.hp > 0` half of the C# gate (`Projectile.cs:
+        // 14801`: `flag = Main.player[myPlayer].active && !dead && (...)`),
+        // not at the BossNoCheese counter. A 1000-HP fixture keeps the
+        // player alive so only `hurtCooldowns[BossNoCheese]` refuses.
+        player.hp = 1000;
+        player.max_hp = 1000;
+        player.stat_defense = 0;
         let (pcx, pcy) = player.center();
         let mut pool = ProjectilePool::new();
         // The 874 Death Aurora: a hostile shot on the player's centre.
@@ -60256,6 +60353,7 @@ mod tests {
         let mut rng = tr_core::UnifiedRandom::new(3);
         pool.damage_player(slot, Some(&mut player), &mut rng, 0);
         assert!(player.hp < hp0, "the aurora lands through General i-frames");
+        assert!(player.hp > 0, "the 1000-HP fixture survives the first hit");
         assert!(
             player.hurt_cooldowns[crate::player::COOLDOWN_BOSS_NO_CHEESE as usize] > 0,
             "the hit arms its own counter"
@@ -87561,7 +87659,7 @@ mod s1_p_i25_dragon_tests {
     //! S1-P-i25/i56 вЂ” the Stardust Dragon chain arm (`AI_121_StardustDragon`,
     //! `Projectile.cs:42824-43080`, the dispatch `:34892-34895`). The i25
     //! branch deferred the chain AI; the gate ported it so the i56 coverage
-    //! pin (`UNARMED_ROWED`) stays EMPTY. The witnesses mirror the C# on the
+    //! pin is now EMPTY (the last rowed deferral cleared with W4-a9). The witnesses mirror the C# on the
     //! port's seams: the row slice, the owner-inactive kill, the head's
     //! hover/chase steering, the segment's key-linked follow + the parent
     //! writes, the tail-on-head segment kill (head dies next tick), the
@@ -91810,7 +91908,7 @@ mod w4_g64_wiring_tests_extra {
         let hand = Some((511.0, 511.0));
         let mut mvel = p.vel;
         for _ in 0..30 {
-            p.ai_drill(hand, None, Some(&player));
+            p.ai_drill(hand, None, Some(&player), false);
             // The tail's dust lead samples `position` BEFORE the arm's
             // `UpdatePosition` step — the AI runs ahead of the integrate
             // (`Projectile.cs:20466`, aiStyle 20 is not on the `:20456`
@@ -94903,35 +95001,37 @@ mod w4_d80_drill_loop_tests_extra {
     }
 
     /// The negative-latch semantics: `soundDelay <= 0` includes the -1
-    /// latch (`:25510` is `<=`, not `==`) — a latched slot re-cues and
+    /// latch (`:25771` is `<=`, not `==`) — a latched slot re-cues and
     /// re-arms (the drill family never latches -1 itself, but the guard
-    /// shape is the C#'s).
+    /// shape is the C#'s). No pick in the selected slot: Item189 + 20.
     #[test]
     fn w4_d80_the_cue_guard_is_le_zero() {
         let w = air();
         let mut player = crate::player::Player::spawn(&w);
         player.channel = true;
-        player.channel_item = 383;
         let mut p = tool(CHAINSAW_COBALT);
         p.sound_delay = -1;
-        p.ai_drill(None, None, Some(&player));
+        p.ai_drill(None, None, Some(&player), false);
         assert_eq!(p.wants_sound.map(|r| (r.0, r.1)), Some((2, 189)));
         assert_eq!(p.sound_delay, 20);
     }
 
     /// The drill (`pick > 0` held): Item190 at `base.position`, re-arm 15;
-    /// the chainsaw: Item189, re-arm 20 (`:25514-25520`). The cue fires on
+    /// the chainsaw: Item189, re-arm 20 (`:25773-25781`). The cue fires on
     /// `soundDelay <= 0` and the cooldown holds it while positive.
     #[test]
     fn w4_d80_the_drill_and_chainsaw_cue_on_their_cadences() {
         let w = air();
         let mut player = crate::player::Player::spawn(&w);
         player.channel = true;
-        // Cobalt Drill 385 (pick 110) / Cobalt Chainsaw 383 (axe 14).
+        // Cobalt Drill 385 (pick 110) / Cobalt Chainsaw 383 (pick 0, axe 14).
+        // F529 c1758: the hum reads `inventory[selectedItem].pick > 0`
+        // (`Projectile.cs:25773`), so the selected slot's pick decides.
         for (held, style, delay) in [(385u16, 190i32, 15i32), (383, 189, 20)] {
-            player.channel_item = held;
+            let held_pick = crate::registry::item(held).is_some_and(|it| it.pick > 0);
+            assert_eq!(held_pick, held == 385, "held {held}: the selected-slot pick read");
             let mut p = tool(if held == 385 { DRILL_COBALT } else { CHAINSAW_COBALT });
-            p.ai_drill(None, None, Some(&player));
+            p.ai_drill(None, None, Some(&player), held_pick);
             assert_eq!(
                 p.wants_sound,
                 Some((2, style, 64.0, 64.0, 0.0, 1.0)),
@@ -94943,12 +95043,12 @@ mod w4_d80_drill_loop_tests_extra {
             for _ in 0..(delay - 1) {
                 p.sound_delay -= 1;
                 p.wants_sound = None;
-                p.ai_drill(None, None, Some(&player));
+                p.ai_drill(None, None, Some(&player), held_pick);
                 assert_eq!(p.wants_sound, None, "the cooldown holds the cue");
             }
             assert_eq!(p.sound_delay, 1);
             p.sound_delay -= 1;
-            p.ai_drill(None, None, Some(&player));
+            p.ai_drill(None, None, Some(&player), held_pick);
             assert_eq!(p.wants_sound.map(|r| (r.0, r.1)), Some((2, style)));
             assert_eq!(p.sound_delay, delay, "the cadence wraps");
         }
@@ -94966,18 +95066,19 @@ mod w4_d80_drill_loop_tests_extra {
         }
     }
 
-    /// The cue sits BEFORE the channel gate (`:25510` precedes `:25526`):
-    /// the release tick still cues, then the slot dies (`:25549`).
+    /// The cue sits BEFORE the channel gate (`:25771` precedes `:25785`):
+    /// the release tick still cues, then the slot dies (`:25811`).
     #[test]
     fn w4_d80_the_release_tick_still_cues_then_kills() {
         let w = air();
         let mut player = crate::player::Player::spawn(&w);
         player.channel = false;
-        player.channel_item = 385;
+        let held_pick = crate::registry::item(385).is_some_and(|it| it.pick > 0);
+        assert!(held_pick, "Cobalt Drill 385 pick = 110 (Item.cs:5115)");
         let mut p = tool(DRILL_COBALT);
-        p.ai_drill(None, None, Some(&player));
+        p.ai_drill(None, None, Some(&player), held_pick);
         assert_eq!(p.wants_sound.map(|r| (r.0, r.1)), Some((2, 190)));
-        assert!(!p.active, "the release kills (`:25549`)");
+        assert!(!p.active, "the release kills (`:25811`)");
         assert_eq!(p.time_left, 0);
     }
 }
