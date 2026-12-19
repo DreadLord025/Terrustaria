@@ -2194,15 +2194,16 @@ impl Projectile {
     /// cooldowns. The attack-shot spawn rides back to the pool as
     /// [`MinionShot`] (the AI runs on one slot and cannot reach the pool).
     ///
-    /// Not ported (recorded in ANALYSIS): the dust spawns and their `Main.rand`
-    /// rolls (no general `Main.dust` pool here), the sound gates (963's
-    /// cry/attack cues), `Lighting.AddLight` (613's glow), the frame machines
-    /// (cosmetic вЂ” the slot carries no frame fields) and `strongBees` (373's
-    /// bee cooldown cap keeps the C# default 90). The `Main.rand` rolls inside
-    /// the cooldown machines DO run (they gate the next shot, not dust) on the
-    /// pass's `UpdateProjectiles` stream, and the LOS check rides the shared
-    /// `can_hit_line` walk (`yoyo_can_hit`, the `Collision.CanHitLine`
-    /// stand-in) instead of the C#'s exact Bresenham вЂ” both recorded.
+    /// Not ported (recorded in ANALYSIS): the dust bodies (no general
+    /// `Main.dust` pool here), the sound gates (963's cry/attack cues),
+    /// `Lighting.AddLight` (613's glow), the frame machines (cosmetic) and
+    /// `strongBees` (373's bee cooldown cap keeps the C# default 90). The
+    /// frame-machine dust gates and their `Dust.NewDust` internals DO spend
+    /// the shared stream in C# order (F306 c1520), as do the cooldown rolls
+    /// (they gate the next shot) and the 963 `Next(1500)` AbigailCry gate;
+    /// the LOS check rides the shared `can_hit_line` walk (`yoyo_can_hit`,
+    /// the `Collision.CanHitLine` stand-in) instead of the C#'s exact
+    /// Bresenham.
     fn ai_flying_minion(
         &mut self,
         world: &World,
@@ -2467,6 +2468,12 @@ impl Projectile {
                     self.local_ai[1] = -1.0;
                 }
             }
+        }
+        // `:66486-66489` — the AbigailCry gate: the `Next(1500)` roll runs
+        // on the shared stream whenever Abigail moves (the cue itself is the
+        // documented sound skip; the draw keeps the stream aligned).
+        if self.kind == ABIGAIL && self.vel.length() > 0.1 {
+            let _ = rng.next_range(0, 1500);
         }
         if self.ai[0] >= 2.0 {
             self.ai[0] += 1.0;
@@ -2739,6 +2746,36 @@ impl Projectile {
             if !flag_target && self.vel.x.abs() < 0.1 {
                 self.direction = if owner_center.x > center.x { 1 } else { -1 };
             }
+        }
+        // `:66821-66938` — the cosmetic frame machines still spend their
+        // `Main.rand` rolls on the shared stream: the 963 frame dust gate
+        // (`:66865-66873`), the 375 (`:66906-66911`) and 407 (`:66922-66927`)
+        // dust gates. The dust bodies stay the no-dust-layer skip; the gates
+        // and the `Dust.NewDust` internals are consumed in C# order (c1520).
+        match self.kind {
+            ABIGAIL if self.ai[0] >= 2.0 => {
+                if rng.next_range(0, 2) == 0 {
+                    let _ = rng.next_float(); // num37 = 1.1 + NextFloat * 0.3
+                    let _ = rng.next_float(); // num38 = 1.4 + NextFloat * 0.4
+                    // `Utils.NextVector2CircularEdge` (`Utils.cs:1288-1301`).
+                    let _ = rng.next_float();
+                    // `Dust.NewDust(Bottom + vector6, 1, 1, 303, ...)`.
+                    Self::dust_new_dust_draws(rng, 1, 1);
+                }
+            }
+            FLYING_IMP => {
+                if rng.next_range(0, 7) == 0 {
+                    Self::dust_new_dust_draws(rng, self.w as i32, self.h as i32);
+                    // `Dust.cs:221-226` — type 6's velocity-Y reroll.
+                    let _ = rng.next_range(-10, 6);
+                }
+            }
+            TEMPEST => {
+                if rng.next_range(0, 5) == 0 {
+                    Self::dust_new_dust_draws(rng, self.w as i32, self.h as i32);
+                }
+            }
+            _ => {}
         }
         // `:65928-66008` вЂ” the per-kind fire cooldowns. The counters are 1:1
         // with the C#, `Main.rand` extra increments included: they are NOT
@@ -3254,6 +3291,31 @@ impl Projectile {
             }
             if self.frame > 2 {
                 self.frame = 0;
+            }
+        } else if self.kind == DEADLY_SPHERE && (self.ai[0] < 3.0 || self.ai[0] >= 9.0) {
+            // `Projectile.cs:30441-30473` — the 533's idle frame machine:
+            // `frameCounter` wraps at 24 and the `ai[0]` pair table picks the
+            // 4..9 / 14..16 / 17..20 frame bands (F306 c1522).
+            self.frame_counter += 1;
+            if self.frame_counter >= 24 {
+                self.frame_counter = 0;
+            }
+            let mut num549 = self.frame_counter / 4;
+            self.frame = 4 + num549;
+            match self.ai[0] as i32 {
+                0 | 9 => {}
+                1 | 10 => {
+                    num549 = self.frame_counter / 8;
+                    self.frame = 14 + num549;
+                }
+                2 | 11 => {
+                    num549 = self.frame_counter / 3;
+                    if num549 >= 4 {
+                        num549 -= 4;
+                    }
+                    self.frame = 17 + num549;
+                }
+                _ => {}
             }
         }
         // `:30049-30066` — the 533 spin ring at `ai[0] == 2`: the outer
@@ -4253,7 +4315,11 @@ impl Projectile {
     /// resolves through `Projectile.NewProjectile`'s seam, or `None`.
     /// `tileCollide = false` (`:874-884`) is the row's own field: the vine
     /// grows straight through walls.
-    fn ai_style4(&mut self, rng: &mut dyn tr_core::loot::DropRng) -> Option<(u16, f32, f32, f32)> {
+    fn ai_style4(
+        &mut self,
+        rng: &mut dyn tr_core::loot::DropRng,
+        local_owner: u8,
+    ) -> Option<(u16, f32, f32, f32)> {
         // `:23706` вЂ” the orientation.
         // S1-E-21h d75 - `:23696-23705`: the Item8 head cue at `base.Center`,
         // latched by localAI[0] while ai[1] == 0 (494 plays Item101).
@@ -4270,7 +4336,7 @@ impl Projectile {
             ));
         }
         self.rot = self.vel.y.atan2(self.vel.x) + 1.57;
-        let nettle = matches!(self.kind, NETTLE_BURST_RIGHT | NETTLE_BURST_LEFT | NETTLE_BURST_END);
+        let mut nettle = matches!(self.kind, NETTLE_BURST_RIGHT | NETTLE_BURST_LEFT | NETTLE_BURST_END);
         let mut spawn = None;
         if self.ai[0] == 0.0 {
             // S1-P-i22 вЂ” `:23709-23713`: the Nettle Burst head's first-tick
@@ -4280,6 +4346,9 @@ impl Projectile {
             if nettle && self.ai[1] == 0.0 && self.alpha == 255 && rng.next_range(0, 2) == 0 {
                 self.kind += 1;
                 self.net_update = true;
+                // `Projectile.cs:23900-23906` — the C# re-reads the mutated
+                // `type` after `type++` (152 -> 153 leaves the nettle set).
+                nettle = matches!(self.kind, NETTLE_BURST_RIGHT | NETTLE_BURST_LEFT | NETTLE_BURST_END);
             }
             // `:23714-23722` — the fade-in: the −50 base, the Nettle Burst's
             // extra −25, the crystal viles' extra −50.
@@ -4297,7 +4366,7 @@ impl Projectile {
                     self.pos += self.vel;
                 }
                 // `:23734-23745` вЂ” the base's child (the tip spawns nothing).
-                if self.kind == VILE_BASE && self.owner == 0 {
+                if self.kind == VILE_BASE && self.owner == local_owner {
                     let child = if self.ai[1] >= 6.0 { VILE_TIP } else { VILE_BASE };
                     spawn = Some((
                         child,
@@ -4306,7 +4375,7 @@ impl Projectile {
                         self.ai[1] + 1.0,
                     ));
                 } else if (self.kind == NETTLE_BURST_RIGHT || self.kind == NETTLE_BURST_LEFT)
-                    && self.owner == 0
+                    && self.owner == local_owner
                 {
                     // S1-P-i22 вЂ” `:23762-23781`: the Nettle Burst chain. The
                     // child alternates 150в†”151; the 151 at depth в‰Ґ 10 spawns
@@ -4325,7 +4394,7 @@ impl Projectile {
                         self.pos.y + self.vel.y + self.h * 0.5,
                         self.ai[1] + 1.0,
                     ));
-                } else if self.kind == CRYSTAL_VILE_SHAFT && self.owner == 0 {
+                } else if self.kind == CRYSTAL_VILE_SHAFT && self.owner == local_owner {
                     // `:23746-23760` — the crystal shaft's chain: the depth
                     // cap rolls `7 + Next(2)`; past it the child tips to the
                     // head 493 (the x1.25 damage/knockback applies at the
@@ -26883,7 +26952,7 @@ impl ProjectilePool {
         }
         if let Some(pl) = player.as_deref_mut() {
             if owner == local_owner && kind != 190 {
-                self.try_cancel_channel(slot, pl);
+                self.try_cancel_channel(slot, local_owner, pl);
             }
         }
         self.kill(slot);
@@ -29019,9 +29088,11 @@ impl ProjectilePool {
     /// drops the channel. The pool runs it at the per-slot death hook; the
     /// `DontCancelChannelOnKill` set is `{190}` (the Piranha Gun's piranha,
     /// `ProjectileID.cs:524`) вЂ” its death never cancels (S1-P-i23).
-    fn try_cancel_channel(&self, slot: usize, player: &mut crate::player::Player) {
+    // F306 c1823 — `Projectile.cs:71805-71808` gates on `owner == Main.myPlayer`
+    // (the port's `local_owner`), not the literal player index 0.
+    fn try_cancel_channel(&self, slot: usize, local_owner: u8, player: &mut crate::player::Player) {
         let p = &self.slots[slot];
-        if p.owner != 0 || p.kind == 190 {
+        if p.owner != local_owner || p.kind == 190 {
             return;
         }
         let matches = (proj_data(p.kind).is_some_and(|d| d.ai_style == 99) && p.ai[0] == -3.0)
@@ -31944,8 +32015,8 @@ impl ProjectilePool {
     /// hands back rides `Projectile.NewProjectile`'s seam
     /// (`:23737-23741`) вЂ” the child kind, its one-velocity-step-ahead centre
     /// and its `ai[1] + 1f` depth.
-    fn vilethorn_step(&mut self, slot: usize, rng: &mut dyn tr_core::loot::DropRng) {
-        let Some((kind, x, y, ai1)) = self.slots[slot].ai_style4(rng) else {
+    fn vilethorn_step(&mut self, slot: usize, rng: &mut dyn tr_core::loot::DropRng, local_owner: u8) {
+        let Some((kind, x, y, ai1)) = self.slots[slot].ai_style4(rng, local_owner) else {
             return;
         };
         let (owner, damage, knock_back, vel) = {
@@ -46341,7 +46412,7 @@ fn colliding_special_arm(
                         // pool-side step like the magnet sphere's. W4-d1: the
                         // Crystal Vile Shard pair (493/494) rides the same arm
                         // (the `:23719`/`:23746`/`:23817` variant constants).
-                        4 => self.vilethorn_step(i, rng),
+                        4 => self.vilethorn_step(i, rng, local_owner),
                         // (Resync keep-one: the aiStyle-5 falling stars ride
                         // main's kind-gated i17 arm above — extended there
                         // with the i22 Starfury 9 / Star Cannon 955 rows.)
@@ -51641,7 +51712,7 @@ fn colliding_special_arm(
                         // `apply_channel_tracks` still applies later spawns
                         // in order (idempotent).
                         self.apply_channel_tracks(&mut *p);
-                        self.try_cancel_channel(i, p);
+                        self.try_cancel_channel(i, local_owner, p);
                     }
                     // S1-E-21h d77 — `Kill()`'s sound-only / cue-first arms
                     // (`Projectile.cs:70978-77195`): the death-cue map queues
@@ -54004,11 +54075,11 @@ mod s1_e_21h_sound_tests {
             tile_collide: false,
             ..Default::default()
         };
-        let _ = p.ai_style4(&mut tr_core::tile_light::FastRandom::new(0));
+        let _ = p.ai_style4(&mut tr_core::tile_light::FastRandom::new(0), 0);
         assert_eq!(p.local_ai[0], 1.0, "the latch");
         assert_eq!(p.wants_sound, Some((2, 8, 72.0, 72.0, 0.0, 1.0)), "Center = pos + half box");
         p.wants_sound = None;
-        let _ = p.ai_style4(&mut tr_core::tile_light::FastRandom::new(0));
+        let _ = p.ai_style4(&mut tr_core::tile_light::FastRandom::new(0), 0);
         assert_eq!(p.wants_sound, None, "one cue per life");
     }
 
@@ -56026,7 +56097,7 @@ mod tests {
         let cue_fn = concat!("fn kill_tail", "_cue");
         // The d77c merge landed: the map IS here now (the compose target).
         assert!(src.contains(cue_fn), "the merged kill_tail_cue map is here");
-        let hook = concat!("self.try_cancel_channel(i,", " p);");
+        let hook = concat!("self.try_cancel_channel(i, local_owner,", " p);");
         assert_eq!(src.matches(hook).count(), 1, "the one death-hook insert point");
         // Our half 3: the daylight kill rides Projectile::kill вЂ” the
         // kill_time_left capture proves the funnel (the direct
@@ -82563,6 +82634,37 @@ mod s1_d_4b_6_tests {
             .any(|i| i != slot && pool.slots[i].active && pool.slots[i].kind == MINI_RETINA_LASER);
         assert!(fired, "the zombie is a valid target past the Guide");
     }
+
+    /// F306 c1522 — `Projectile.cs:30441-30473`: the 533 idle frame machine
+    /// advances `frameCounter` mod 24 and selects the frame table by `ai[0]`
+    /// (0/9 -> 4..9, 1/10 -> 14..16, 2/11 -> 17..20).
+    #[test]
+    fn f306_the_deadly_sphere_idle_frame_machine() {
+        // (ai[0], frame_counter before, expected frame_counter, expected frame)
+        let cases = [
+            (0.0, 3, 4, 5),
+            (9.0, 23, 0, 4),
+            (1.0, 15, 16, 16),
+            (10.0, 7, 8, 15),
+            (2.0, 8, 9, 20),
+            (11.0, 14, 15, 18),
+        ];
+        for (ai0, before, want_counter, want_frame) in cases {
+            let mut pool = ProjectilePool::new();
+            let mut w = world();
+            let mut p = player(&w);
+            p.deadly_sphere_minion = true;
+            let (cx, cy) = p.center();
+            let slot = spawn_at(&mut pool, DEADLY_SPHERE, cx, cy);
+            pool.slots[slot].ai[0] = ai0;
+            pool.slots[slot].frame_counter = before;
+            let mut npcs: Vec<Npc> = Vec::new();
+            tick(&mut pool, &mut w, &mut p, &mut npcs);
+            let s = &pool.slots()[slot];
+            assert_eq!(s.frame_counter, want_counter, "ai[0] {ai0}: frame_counter");
+            assert_eq!(s.frame, want_frame, "ai[0] {ai0}: frame");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -84737,6 +84839,111 @@ mod s1_p_i22_magic_guns_tomes_tests {
         assert_eq!(child.ai[1], 2.0, "the depth counter");
     }
 
+    /// F306 c1524 — `Projectile.cs:23900-23909`: the 152 -> 153 flip is
+    /// re-tested before the alpha -25 arm, so the flipped 153 takes the
+    /// non-nettle -50 fade-in and the non-nettle +5 fade-out.
+    #[test]
+    fn f306_the_nettle_tip_rechecks_its_flipped_kind() {
+        struct FlipRng;
+        impl tr_core::loot::DropRng for FlipRng {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                assert_eq!((min, max), (0, 2), "the one Next(2) flip roll");
+                min // 0 -> the 50% flip
+            }
+            fn next_float(&mut self) -> f32 {
+                0.0
+            }
+        }
+        let mut p = Projectile {
+            active: true,
+            kind: NETTLE_BURST_END,
+            owner: 0,
+            w: 28.0,
+            h: 28.0,
+            vel: Vec2::new(6.0, 0.0),
+            alpha: 255,
+            tile_collide: false,
+            ..Default::default()
+        };
+        let _ = p.ai_style4(&mut FlipRng, 0);
+        assert_eq!(p.kind, NETTLE_BURST_END + 1, "152 -> 153 on the 0 roll");
+        assert_eq!(p.alpha, 205, "the non-nettle -50 only (C# re-reads type:23906)");
+        // The fade-out re-read (`:23974`, `:24003`): 153 takes the else dust
+        // arm (3 x NewDust(18) + 1 x NewDust(14) = 4 bodies) and +5.
+        struct Census {
+            ranges: Vec<(i32, i32)>,
+        }
+        impl tr_core::loot::DropRng for Census {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                self.ranges.push((min, max));
+                max - 1
+            }
+            fn next_float(&mut self) -> f32 {
+                0.0
+            }
+        }
+        p.ai[0] = 1.0;
+        p.alpha = 168; // alpha < 170 && alpha + 5 >= 170
+        let mut census = Census { ranges: Vec::new() };
+        let _ = p.ai_style4(&mut census, 0);
+        assert_eq!(p.alpha, 173, "153 takes the non-nettle +5, not +3");
+        assert_eq!(census.ranges.len(), 4 * 6, "3 x NewDust(18) + 1 x NewDust(14)");
+        assert_eq!(census.ranges[0], (0, 24), "Dust.NewDust width 28 -> Next(28 - 4)");
+    }
+
+    /// F306 c1525 — `Projectile.cs:23925/23937/23953`: the Vilethorn, Nettle
+    /// and Crystal Vile child gates compare `Main.myPlayer` (the pass's
+    /// `local_owner`), not the literal owner 0.
+    #[test]
+    fn f306_ai_style4_child_gates_use_local_owner() {
+        struct NoDraw;
+        impl tr_core::loot::DropRng for NoDraw {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                assert_eq!((min, max), (0, 2));
+                0
+            }
+            fn next_float(&mut self) -> f32 {
+                0.0
+            }
+        }
+        let make = |kind: u16, owner: u8| Projectile {
+            active: true,
+            kind,
+            owner,
+            w: 16.0,
+            h: 16.0,
+            pos: Vec2::new(64.0, 64.0),
+            vel: Vec2::new(6.0, 0.0),
+            ai: [0.0, 0.0, 0.0, 0.0],
+            alpha: 50, // -50 reaches 0 this tick -> the child spawn arm
+            tile_collide: false,
+            ..Default::default()
+        };
+        let mut vial = make(VILE_BASE, 2);
+        assert!(vial.ai_style4(&mut NoDraw, 2).is_some(), "owner == local_owner spawns the Vilethorn child");
+        let mut foreign = make(VILE_BASE, 0);
+        assert!(foreign.ai_style4(&mut NoDraw, 2).is_none(), "owner 0 is foreign when local_owner is 2");
+        let mut nettle = make(NETTLE_BURST_RIGHT, 2);
+        assert!(nettle.ai_style4(&mut NoDraw, 2).is_some(), "Nettle child for owner == local_owner");
+        let mut nettle_foreign = make(NETTLE_BURST_RIGHT, 0);
+        assert!(nettle_foreign.ai_style4(&mut NoDraw, 2).is_none(), "Nettle child gated off for owner 0");
+        let mut crystal = make(CRYSTAL_VILE_SHAFT, 2);
+        assert!(crystal.ai_style4(&mut NoDraw, 2).is_some(), "Crystal shaft child for owner == local_owner");
+        let mut crystal_foreign = make(CRYSTAL_VILE_SHAFT, 0);
+        assert!(crystal_foreign.ai_style4(&mut NoDraw, 2).is_none(), "Crystal shaft gated off for owner 0");
+        // The pool seam threads `local_owner` into `ai_style4`.
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(VILE_BASE, 2, 64.0, 64.0, 6.0, 0.0, 20, 0.0, 0.0, 0.0)
+            .expect("the 7 row");
+        pool.slots_mut()[slot].alpha = 50;
+        pool.vilethorn_step(slot, &mut NoDraw, 2);
+        assert!(
+            pool.slots().iter().any(|p| p.active && p.kind == VILE_BASE && p.ai[1] == 2.0),
+            "the pool step spawns the child for the local owner"
+        );
+    }
+
     /// The Sparkle Guitar note dies at localAI[0] в‰Ґ 89 (`:46576-46580`); with
     /// extraUpdates 2 that is 3 sub-steps per update, so it dies on update 30.
     #[test]
@@ -85107,11 +85314,12 @@ mod channel_machinery_tests {
 
     #[test]
     fn s1_p_i23_a_foreign_owners_death_never_cancels() {
-        // `Kill`'s owner gate (`Projectile.cs:70656`'s `owner ==
-        // Main.myPlayer`): a peer's shot dying in slot 0 with the local
+        // `Kill_Inner`'s owner gate (`Projectile.cs:71805-71808`: `owner ==
+        // Main.myPlayer` = the port's `local_owner`): a peer-owned shot
+        // (owner 1, local_owner 0) dying in slot 0 with the local
         // key's type+index still matches nothing вЂ” the cancel is local-only.
-        // The peer's slot simulates under its own `local_owner` (the wire
-        // pass shape), so the lifetime kill runs.
+        // The shot's owner is not the local player's `local_owner`, so the
+        // lifetime kill still runs and the channel stays open.
         let mut w = world();
         let mut p = missile_player(&w);
         let mut pool = ProjectilePool::new();
@@ -85134,11 +85342,81 @@ mod channel_machinery_tests {
             YoyoInputs::default(),
             FlailInputs::default(),
             &mut rng,
-            1, // the peer's machine: its own shots simulate
+            0, // the local machine: the slot's owner 1 is foreign
             false,
         );
         assert!(!pool.slots()[slot].active, "the peer's shot died");
         assert!(p.channel, "a foreign owner's death never cancels");
+    }
+
+    #[test]
+    fn s1_p_i23_a_local_owners_death_cancels_on_a_nonzero_local_index() {
+        // `Projectile.cs:71805-71808` — `owner == Main.myPlayer` is the
+        // machine's local player index, not the literal 0: on a machine with
+        // `local_owner == 1` its own owner-1 shot dying drops the channel.
+        let mut w = world();
+        let mut p = missile_player(&w);
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(
+                MAGIC_MISSILE, 1, 300.0, 300.0, 0.0, 0.0, 30, 7.5, 500.0, 400.0,
+            )
+            .unwrap();
+        pool.apply_channel_tracks(&mut p);
+        pool.slots_mut()[slot].ai[0] = -1.0;
+        pool.slots_mut()[slot].ai[1] = -1.0;
+        pool.slots_mut()[slot].time_left = 1;
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        let mut npcs: Vec<Npc> = Vec::new();
+        pool.update(
+            &mut w,
+            &mut npcs,
+            None,
+            None,
+            Some(&mut p),
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut rng,
+            1, // this machine's local player index
+            false,
+        );
+        assert!(!pool.slots()[slot].active, "the local shot died");
+        assert!(!p.channel, "owner == local_owner cancels the channel");
+    }
+
+    #[test]
+    fn s1_p_i23_an_owner_zero_shot_is_foreign_on_a_nonzero_local_index() {
+        // `Projectile.cs:71805-71808` — the old literal `owner == 0` gate
+        // wrongly cancelled here: with `local_owner == 1`, a shot owned by 0
+        // is foreign and its death leaves the local channel open.
+        let mut w = world();
+        let mut p = missile_player(&w);
+        let mut pool = ProjectilePool::new();
+        let slot = pool
+            .spawn_with_data_ai_owned(
+                MAGIC_MISSILE, 0, 300.0, 300.0, 0.0, 0.0, 30, 7.5, 500.0, 400.0,
+            )
+            .unwrap();
+        pool.apply_channel_tracks(&mut p);
+        pool.slots_mut()[slot].ai[0] = -1.0;
+        pool.slots_mut()[slot].ai[1] = -1.0;
+        pool.slots_mut()[slot].time_left = 1;
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        let mut npcs: Vec<Npc> = Vec::new();
+        pool.update(
+            &mut w,
+            &mut npcs,
+            None,
+            None,
+            Some(&mut p),
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut rng,
+            1, // a non-zero local player index
+            false,
+        );
+        assert!(!pool.slots()[slot].active, "the foreign shot died");
+        assert!(p.channel, "owner 0 is foreign when local_owner is 1");
     }
 
     #[test]
@@ -105258,5 +105536,144 @@ mod f132_tests {
         assert!((p.vel.x - want.x).abs() < 1e-4, "vel.X {}, want {}", p.vel.x, want.x);
         assert_eq!(p.vel.y, -5.0, "vector2.Y = -5f");
         assert!(p.net_update, "netUpdate = true");
+    }
+}
+
+/// F306 c1520 — `AI_062`'s shared-stream draws (`Projectile.cs:66486`,
+/// `:66865`, `:66906`, `:66922`): the AbigailCry `Next(1500)` gate, the 963
+/// frame dust gate + body, the 375 dust gate + type-6 reroll and the 407
+/// dust gate are consumed in C# order before the cooldown rolls.
+#[cfg(test)]
+mod f306_ai_062_rng_tests {
+    use super::*;
+
+    struct TraceRng {
+        rolls: Vec<i32>,
+        ranges: Vec<(i32, i32)>,
+        floats: usize,
+    }
+    impl TraceRng {
+        fn with_rolls(rolls: &[i32]) -> Self {
+            Self { rolls: rolls.to_vec(), ranges: Vec::new(), floats: 0 }
+        }
+    }
+    impl tr_core::loot::DropRng for TraceRng {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.ranges.push((min, max));
+            if self.rolls.is_empty() { max - 1 } else { self.rolls.remove(0) }
+        }
+        fn next_float(&mut self) -> f32 {
+            self.floats += 1;
+            0.5
+        }
+    }
+
+    fn world() -> World {
+        World::new("t".into(), 128, 128)
+    }
+
+    fn spawn(pool: &mut ProjectilePool, kind: u16, vx: f32) -> usize {
+        pool.spawn_with_data_ai_owned(kind, 0, 500.0, 500.0, vx, 0.0, 10, 1.0, 0.0, 0.0)
+            .expect("the AI_062 row")
+    }
+
+    #[test]
+    fn f306_c1520_abigail_cry_gate_consumes_next_1500() {
+        let w = world();
+        let mut pool = ProjectilePool::new();
+        let slot = spawn(&mut pool, ABIGAIL, 1.0);
+        let mut rng = TraceRng::with_rolls(&[1]);
+        let _ = pool.slots_mut()[slot].ai_flying_minion(&w, Vec2::ZERO, 0, None, &[], &mut rng);
+        assert_eq!(rng.ranges, vec![(0, 1500)], "moving Abigail spends Next(1500)");
+        assert_eq!(rng.floats, 0);
+        // A still Abigail short-circuits the `velocity.Length() > 0.1f` gate.
+        let mut pool = ProjectilePool::new();
+        let slot = spawn(&mut pool, ABIGAIL, 0.0);
+        let mut rng = TraceRng::with_rolls(&[]);
+        let _ = pool.slots_mut()[slot].ai_flying_minion(&w, Vec2::ZERO, 0, None, &[], &mut rng);
+        assert!(rng.ranges.is_empty(), "no cry draw at rest");
+    }
+
+    #[test]
+    fn f306_c1520_abigail_frame_dust_gate() {
+        let w = world();
+        // ai[0] >= 2 with a zero velocity skips the cry draw and enters the
+        // frame machine's `:66865` gate.
+        let mut pool = ProjectilePool::new();
+        let slot = spawn(&mut pool, ABIGAIL, 0.0);
+        pool.slots_mut()[slot].ai[0] = 2.0;
+        let mut rng = TraceRng::with_rolls(&[0]);
+        let _ = pool.slots_mut()[slot].ai_flying_minion(&w, Vec2::ZERO, 0, None, &[], &mut rng);
+        assert_eq!(
+            rng.ranges,
+            vec![
+                (0, 2),        // `:66865` gate
+                (0, 1),        // Dust.NewDust position X (width 1 -> 5 - 4)
+                (0, 1),        // position Y
+                (-20, 21),     // velocity X
+                (-20, 21),     // velocity Y
+                (0, 3),        // frame Y
+                (-20, 21),     // scale
+            ],
+            "Next(2) + 3 floats + the type-303 NewDust internals"
+        );
+        assert_eq!(rng.floats, 3, "num37 + num38 + NextVector2CircularEdge");
+        // Gate non-zero: only the gate draw lands.
+        let mut pool = ProjectilePool::new();
+        let slot = spawn(&mut pool, ABIGAIL, 0.0);
+        pool.slots_mut()[slot].ai[0] = 2.0;
+        let mut rng = TraceRng::with_rolls(&[1]);
+        let _ = pool.slots_mut()[slot].ai_flying_minion(&w, Vec2::ZERO, 0, None, &[], &mut rng);
+        assert_eq!(rng.ranges, vec![(0, 2)]);
+        assert_eq!(rng.floats, 0);
+    }
+
+    #[test]
+    fn f306_c1520_imp_frame_dust_gate_and_type6_reroll() {
+        let w = world();
+        let mut pool = ProjectilePool::new();
+        let slot = spawn(&mut pool, FLYING_IMP, 0.0);
+        let mut rng = TraceRng::with_rolls(&[0]);
+        let _ = pool.slots_mut()[slot].ai_flying_minion(&w, Vec2::ZERO, 0, None, &[], &mut rng);
+        // The return branch pins ai[1] = 80 (`:65676`), so the cooldown's
+        // Next(3) follows the frame dust; with roll 0 the type-6 reroll
+        // (`Dust.cs:221-226`) closes the dust body.
+        assert_eq!(
+            rng.ranges,
+            vec![
+                (0, 7),        // `:66906` gate (width 34 x height 26)
+                (0, 30),       // position X (34 - 4)
+                (0, 22),       // position Y (26 - 4)
+                (-20, 21),     // velocity X
+                (-20, 21),     // velocity Y
+                (0, 3),        // frame Y
+                (-20, 21),     // scale
+                (-10, 6),      // type-6 velocity-Y reroll
+                (0, 3),        // cooldown (`:66977`)
+            ]
+        );
+        assert_eq!(rng.floats, 0);
+    }
+
+    #[test]
+    fn f306_c1520_tempest_frame_dust_gate() {
+        let w = world();
+        let mut pool = ProjectilePool::new();
+        let slot = spawn(&mut pool, TEMPEST, 0.0);
+        let mut rng = TraceRng::with_rolls(&[0]);
+        let _ = pool.slots_mut()[slot].ai_flying_minion(&w, Vec2::ZERO, 0, None, &[], &mut rng);
+        assert_eq!(
+            rng.ranges,
+            vec![
+                (0, 5),        // `:66922` gate (width 28 x height 40)
+                (0, 24),       // position X (28 - 4)
+                (0, 36),       // position Y (40 - 4)
+                (-20, 21),     // velocity X
+                (-20, 21),     // velocity Y
+                (0, 3),        // frame Y
+                (-20, 21),     // scale
+            ]
+        );
+        assert_eq!(rng.floats, 0);
     }
 }
