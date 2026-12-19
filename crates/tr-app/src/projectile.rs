@@ -99,7 +99,8 @@ const ROTTEN_EGG: u16 = 318;
 const GOLDEN_SHOWER_HOSTILE: u16 = 288;
 
 /// The `proj_data` seam: the data module's table plus the hostile Golden
-/// Shower (288) row, which the table predates (a06-305 / F294 c1788).
+/// Shower (288) row, which the table predates (a06-305 / F294 c1788), and the
+/// two minion-shot rows 374/376 which the table omits (F163 c1807).
 ///
 /// `Projectile.cs:3806-3817` (`else if (type == 288)`): `width = 32;
 /// height = 32; aiStyle = 12; hostile = true; alpha = 255; penetrate = -1;
@@ -113,6 +114,20 @@ const GOLDEN_SHOWER_HOSTILE: u16 = 288;
 /// row; the live spawner is the NPC 268's `wants_hostile_shot_ai` drain
 /// (`NPC.cs:25118-25120`, damage 40, `spawn_hostile_ai` sets
 /// friendly/hostile).
+///
+/// `ProjectileID.HornetStinger` (374, `Projectile.cs:4610-4620`):
+/// `width = 10; height = 10; aiStyle = 0; friendly = true; penetrate = 1;
+/// aiStyle = 1; tileCollide = true; scale *= 0.9f;` — the `:10727-10728`
+/// tail turns the 10Г—10 box into `(int)(10f * 0.9f) = 9Г—9`, scale 0.9; the
+/// rest is the stock reset (`:779` alpha 0, `:785` scale 1, `:787` timeLeft
+/// 3600).
+///
+/// `ProjectileID.ImpFireball` (376, `Projectile.cs:4634-4648`):
+/// `width = 12; height = 12; aiStyle = 0; friendly = true; penetrate = 5;
+/// aiStyle = 1; tileCollide = true; timeLeft = 100; alpha = 255;
+/// extraUpdates = 1; usesIDStaticNPCImmunity = true;
+/// idStaticNPCHitCooldown = 6;` — scale stays the stock 1f. Both are in
+/// `ProjectileID.Sets.MinionShot` (`ProjectileID.cs:291`).
 pub fn proj_data(kind: u16) -> Option<ProjData> {
     if kind == GOLDEN_SHOWER_HOSTILE {
         return Some(ProjData {
@@ -143,6 +158,78 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             melee: false,
             ranged: false,
             magic: true,
+            applies_immunity_time_on_single_hits: false,
+            glow_mask: -1,
+            uses_owner_melee_hit_cd: false,
+            stops_dealing_damage_after_penetrate_hits: false,
+        });
+    }
+    if kind == 374 {
+        // `Projectile.cs:4610-4620` (`else if (type == 374)`), F163 c1807.
+        return Some(ProjData {
+            w: 9.0,
+            h: 9.0,
+            ai_style: 1,
+            penetrate: 1,
+            time_left: TIME_LEFT_DEFAULT,
+            extra_updates: 0,
+            tile_collide: true,
+            arrow: false,
+            trap: false,
+            uses_local_immunity: false,
+            local_hit_cooldown: -2,
+            uses_id_static_immunity: false,
+            id_static_hit_cooldown: -1,
+            immunity_identity: 0,
+            alpha: 0,
+            scale: 0.9,
+            light: 0.0,
+            minion: false,
+            sentry: false,
+            minion_slots: 0.0,
+            net_important: false,
+            ignore_water: false,
+            decides_manual_fall_through: false,
+            manual_direction_change: false,
+            melee: false,
+            ranged: false,
+            magic: false,
+            applies_immunity_time_on_single_hits: false,
+            glow_mask: -1,
+            uses_owner_melee_hit_cd: false,
+            stops_dealing_damage_after_penetrate_hits: false,
+        });
+    }
+    if kind == 376 {
+        // `Projectile.cs:4634-4648` (`else if (type == 376)`), F163 c1807.
+        return Some(ProjData {
+            w: 12.0,
+            h: 12.0,
+            ai_style: 1,
+            penetrate: 5,
+            time_left: 100,
+            extra_updates: 1,
+            tile_collide: true,
+            arrow: false,
+            trap: false,
+            uses_local_immunity: false,
+            local_hit_cooldown: -2,
+            uses_id_static_immunity: true,
+            id_static_hit_cooldown: 6,
+            immunity_identity: 0,
+            alpha: 255,
+            scale: 1.0,
+            light: 0.0,
+            minion: false,
+            sentry: false,
+            minion_slots: 0.0,
+            net_important: false,
+            ignore_water: false,
+            decides_manual_fall_through: false,
+            manual_direction_change: false,
+            melee: false,
+            ranged: false,
+            magic: false,
             applies_immunity_time_on_single_hits: false,
             glow_mask: -1,
             uses_owner_melee_hit_cd: false,
@@ -1928,7 +2015,8 @@ pub(crate) fn rocket_fixed_self_damage(kind: u16) -> Option<i32> {
 /// `AI_062`'s attack-shot request вЂ” the shot rides back to the pool (the AI
 /// runs on one slot and cannot reach the pool's array, the `YoyoBeamRequest`
 /// pattern). The Cell's 614 shot HAS a `proj_data` row (W4-d12 F1) and spawns
-/// live; the other shot families (374/376/408/433) drop until their rows land.
+/// live; the Hornet's 374 and Imp's 376 rows landed with F163 c1807 (the
+/// local `proj_data` seam), so only 408/433 still drop until their rows land.
 /// `target` is the scan's NPC index вЂ” the Cell seats it in `ai1` (the dispatch),
 /// the C#'s `ai1 = num13` (`Projectile.cs:66088`).
 pub(crate) struct MinionShot {
@@ -2680,10 +2768,12 @@ impl Projectile {
         }
         // `:66010-66059` вЂ” the attack shot: the per-type speed/kind and the
         // fire arms. The Cell's 614 shot HAS a `proj_data` row (W4-d12 F1,
-        // `:6611-6619`) and spawns live вЂ” the target rides ai1 (the dispatch's
-        // per-kind seating). The OTHER shot families (374/376/408/433) are
-        // still unported rows, so their pool spawn drops until those land вЂ”
-        // the state machine above runs either way.
+        // `:6611-6619`) and spawns live; the Hornet's 374 and Imp's 376 rows
+        // landed with F163 c1807 (the local `proj_data` seam in this file) вЂ”
+        // the target rides ai1 (the dispatch's per-kind seating). The OTHER
+        // shot families (408/433) are still unported rows, so their pool
+        // spawn drops until those land вЂ” the state machine above runs either
+        // way.
         let (num41, num42) = match self.kind {
             HORNET => (10.0, 374u16),
             FLYING_IMP => (11.0, 376),
@@ -12828,12 +12918,14 @@ impl Projectile {
                 if chaseable(npc) {
                     let center = npc_center(npc);
                     aim = Some(center);
-                    // `:44068-44070`: the distance-ramped blend вЂ” the C#
-                    // wraps the ramp in `MathHelper.Lerp(0f, 0.2f, ...)`, so
-                    // the blend never exceeds 0.2. `t = base.Distance(
-                    // vector.Value)` is the projectile CENTRE to the target
-                    // (`Entity.cs:195-198`), not the velocity's length
-                    // (S1-P-i23).
+                    // `:44068-44070`: `t = Distance(vector.Value)` (the
+                    // projectile CENTRE to the target, `Entity.cs:195-198`,
+                    // not the velocity's length), `num7 =
+                    // GetLerpValue(0, 100, t) * GetLerpValue(600, 400, t)` в€€
+                    // [0, 1], `1 - num7` в€€ [0, 1] < 20, so the outer
+                    // `GetLerpValue(200, 20, 1 - num7, clamped)` is ALWAYS 1
+                    // and `amount = Lerp(0, 0.2, 1) = 0.2` for every t вЂ” the
+                    // C# ramp is dead (F163 c1803; kept verbatim).
                     let t = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5)
                         .distance(center);
                     let ramp = get_lerp_value(
@@ -15295,12 +15387,13 @@ impl Projectile {
                 ],
             ));
         }
-        // `:34228-34233` вЂ” the sine bob: velocity (0, sin(2ПЂВ·ai[0]/180)В·
-        // 0.15), the 180-tick phase wrap.
-        self.vel = Vec2::new(
-            0.0,
-            (std::f32::consts::PI * 2.0 * self.ai[0] / 180.0).sin() * 0.15,
-        );
+        // `:34228-34233` вЂ” the sine bob: `velocity = new Vector2(0f,
+        // (float)Math.Sin((float)Math.PI * 2f * ai[0] / 180f) * 0.15f)`, the
+        // 180-tick phase wrap. The argument is computed in f32 and `Math.Sin`
+        // takes a DOUBLE, so the port casts the f32 phase to f64, takes the
+        // f64 sine and casts back to f32 (F163 c1804) вЂ” NOT `f32::sin`.
+        let phase = std::f32::consts::PI * 2.0 * self.ai[0] / 180.0;
+        self.vel = Vec2::new(0.0, (phase as f64).sin() as f32 * 0.15);
         self.ai[0] += 1.0;
         if self.ai[0] >= 180.0 {
             self.ai[0] = 0.0;
@@ -24246,14 +24339,13 @@ fn lights_bane_quads(
     })
 }
 
-/// The frame rect of `Main.DrawProjDirect`'s default emit вЂ” `Main.cs:34386-34388`
-/// builds it (`num474 = value134.Height / Main.projFrames[proj.type]`,
-/// `y23 = num474 * proj.frame`) and `:34435` draws it; the trail after-image's
-/// copy at `:30135-30136` slices the same way. A 1-frame kind's frame is the
-/// full sheet. `frame` clamps into the sheet: the C#'s per-type arms keep
-/// `frame` inside `projFrames` (the leaf wraps 5, the Typhoon mods 3, the
-/// holder wraps 5), so the clamp only guards a stray frame from sampling the
-/// next row.
+/// The frame rect of `Main.DrawProjDirect`'s default emit — `Main.cs:35261-35263`
+/// builds it (`int num481 = value139.Width; int num482 = value139.Height /
+/// projFrames[proj.type]; int y25 = num482 * proj.frame;`) and `:35321`
+/// draws `new Rectangle(0, y25, num481, num482)` (the trail after-image at
+/// `:35335` slices the same way). A 1-frame kind's frame is the full sheet.
+/// F163 c1799 — the C# multiplies `proj.frame` UNCLAMPED (`:35263`), so the
+/// helper does too; `uv_rect` still clamps the source rect into the sheet.
 pub(crate) fn frame_slice_uv(
     sheet: &tr_render::SheetRect,
     atlas_size: (u32, u32),
@@ -24262,7 +24354,6 @@ pub(crate) fn frame_slice_uv(
 ) -> [f32; 4] {
     let frames = frames.max(1);
     let frame_h = (sheet.height / frames).max(1);
-    let frame = frame.clamp(0, frames as i32 - 1);
     assets::uv_rect(
         sheet,
         atlas_size,
@@ -24513,11 +24604,13 @@ fn trail_half_width(family: TrailFamily, progress: f32, transit: f32) -> f32 {
 /// `(1 - GetLerpValue(0, 0.98, progress))`. `global_time` is the caller's
 /// `Main.GlobalTimeWrappedHourly` (the Rainbow Rod's hue offset).
 ///
-/// The C#'s alpha writes on the same colours (the MagicMissile's `A /= 2`, the
-/// FlameLash's `A /= 8`, the RainbowRod's `A = 0`) feed the VertexStrip and the
-/// misc shaders the approximation has no path for: carrying them verbatim would
-/// blank the Rainbow Rod's strip, so the tint's alpha rides the end fade alone
-/// (recorded deviation вЂ” the true strip's row carries them).
+/// The C#'s alpha writes on the same colours (the MagicMissile's `A /= 2`,
+/// `MagicMissileDrawer.cs:26`; the FlameLash's `A /= 8`, `FlameLashDrawer.cs:28`;
+/// the RainbowRod's `A = 0`, `RainbowRodDrawer.cs:27`) feed the VertexStrip and
+/// the misc shaders the approximation has no path for: carrying them verbatim
+/// would blank the Rainbow Rod's strip, so the tint's alpha rides the end fade
+/// alone (recorded deviation вЂ” the true strip's row carries them; F163 c1800
+/// marks the tests that touch it deviation-golden).
 fn trail_strip_color(
     family: TrailFamily,
     progress: f32,
@@ -73655,11 +73748,18 @@ mod magic_ai_tests {
         let (u0, v0, u1, v1) = (mid[0], mid[1], mid[2], mid[3]);
         assert!((u1 - u0 - 30.0 / 512.0).abs() < 1e-6, "the full width rides the rect");
         assert!((v1 - v0 - 30.0 / 512.0).abs() < 1e-6, "the third-height frame");
-        // The clamp: a frame past the count reads the LAST sheet row (the
-        // helper's `frame.clamp(0, frames - 1)`), not an empty one.
-        let clamped = frame_slice_uv(&sheet, atlas, 7, 3);
+        // `Main.cs:35263` `int y25 = num482 * proj.frame;` — the C# does NOT
+        // clamp the frame, so the helper must not either (F163 c1799): frame
+        // 7 of 3 starts at row 7 * 30 = 210 (outside the 90 px sheet) and is
+        // NOT folded onto the last row (row 2 starts at 60). `uv_rect` still
+        // collapses the out-of-sheet height to zero.
+        let past = frame_slice_uv(&sheet, atlas, 7, 3);
         let last = frame_slice_uv(&sheet, atlas, 2, 3);
-        assert_eq!(clamped, last, "an out-of-range frame clamps to the last row");
+        assert!(
+            (past[1] - 210.0 / 512.0).abs() < 1e-6,
+            "unclamped y25 = frameH * frame"
+        );
+        assert_ne!(past, last, "the C# does not clamp an out-of-range frame");
         // The default-1 kind slices the whole sheet.
         let full = frame_slice_uv(&sheet, atlas, 0, 1);
         assert!((full[3] - full[1] - 90.0 / 512.0).abs() < 1e-6, "one frame = the sheet");
@@ -74037,12 +74137,26 @@ mod magic_ai_tests {
         assert!((trail_half_width(family, 0.2, 0.0) - 32.0).abs() < 1e-4, "the 32 end");
         assert!((trail_half_width(family, 0.5, 0.0) - 32.0).abs() < 1e-4, "held past 0.2");
         // White at the head (`:25`'s Lerp amount is 0), Violet by 0.7.
-        assert_eq!(trail_strip_color(family, 0.0, 0.0, 0.0), [1.0, 1.0, 1.0, 1.0]);
+        // DEVIATION-GOLDEN (F163 c1800): `MagicMissileDrawer.cs:26` writes
+        // `result.A /= 2`, so the C# alpha is half the end fade (`127/255` at
+        // the head); the port's tint has no VertexStrip/shader alpha path
+        // (`trail_strip_color` doc), so the alpha asserted here is the
+        // unquantised end fade, NOT the C# value.
+        let head = trail_strip_color(family, 0.0, 0.0, 0.0);
+        assert_eq!(
+            (head[0], head[1], head[2]),
+            (1.0, 1.0, 1.0),
+            "C# `:25` head RGB is White"
+        );
+        assert_eq!(head[3], 1.0, "deviation-golden: port alpha = fade (C# A /= 2)");
         let violet = trail_strip_color(family, 0.7, 0.0, 0.0);
         let fade = 1.0 - 0.7 / 0.98;
         assert!((violet[0] - VIOLET[0] * fade).abs() < 1e-4, "violet-red");
         assert!((violet[1] - VIOLET[1] * fade).abs() < 1e-4, "violet-green");
-        assert!((violet[3] - fade).abs() < 1e-6, "the tail fade");
+        assert!(
+            (violet[3] - fade).abs() < 1e-6,
+            "deviation-golden: port alpha = fade (C# A /= 2)"
+        );
     }
 
     #[test]
@@ -74056,14 +74170,24 @@ mod magic_ai_tests {
         assert!((trail_half_width(family, 0.2, 0.0) - 32.0).abs() < 1e-4, "the 32 end");
         // Hue 0 at time 0 is pure red; `Lerp(White, red, 0.2857)` yields
         // (255,182,182), the `Color.Lerp` byte truncation.
+        // DEVIATION-GOLDEN (F163 c1800): `RainbowRodDrawer.cs:27` sets
+        // `result.A = 0`; the port's tint keeps the end fade instead
+        // (`trail_strip_color` doc), so the alpha asserts below are NOT the
+        // C# value.
         let red = trail_strip_color(family, 0.0, 0.0, 0.0);
-        assert!((red[3] - 1.0).abs() < 1e-6, "the head is opaque");
+        assert!(
+            (red[3] - 1.0).abs() < 1e-6,
+            "deviation-golden: port alpha = fade (C# result.A = 0)"
+        );
         assert!((red[0] - 1.0).abs() < 1e-4, "red stays red");
         assert!((red[1] - 182.0 / 255.0).abs() < 1e-3, "white lifts toward the hue");
         // The time scroll: a half-hour shift moves the hue off red.
         let scrolled = trail_strip_color(family, 0.0, 0.0, 0.5);
         assert!((scrolled[1] - red[1]).abs() > 1e-3, "the hue scrolled");
-        assert!((scrolled[3] - 1.0).abs() < 1e-6, "the head is still opaque");
+        assert!(
+            (scrolled[3] - 1.0).abs() < 1e-6,
+            "deviation-golden: port alpha = fade (C# result.A = 0)"
+        );
     }
 
     #[test]
@@ -74080,13 +74204,24 @@ mod magic_ai_tests {
         assert!((trail_half_width(family, 1.0, 0.0) - 8.0).abs() < 1e-4, "the 8 tail");
         assert!((trail_half_width(family, 0.5, 1.0) - 24.0).abs() < 1e-4, "the widened 40 в†’ 24 head");
         // White at the spawn, red at full transit mid-strip, both faded.
+        // DEVIATION-GOLDEN (F163 c1800): `FlameLashDrawer.cs:28` writes
+        // `result.A /= 8` (`~31/255` at the head); the port's tint keeps the
+        // end fade as alpha (`trail_strip_color` doc), NOT the C# value.
         let birth = trail_strip_color(family, 0.0, 0.0, 0.0);
-        assert_eq!(birth, [1.0, 1.0, 1.0, 1.0], "the white birth end");
+        assert_eq!(
+            (birth[0], birth[1], birth[2]),
+            (1.0, 1.0, 1.0),
+            "the C# white birth end (RGB)"
+        );
+        assert_eq!(birth[3], 1.0, "deviation-golden: port alpha = fade (C# A /= 8)");
         let dark = trail_strip_color(family, 0.5, 1.0, 0.0);
         let fade = 1.0 - 0.5 / 0.98;
         assert!((dark[0] - fade).abs() < 1e-4, "the red ramp at the midpoint");
         assert!(dark[1] < 1e-6, "green is gone");
-        assert!((dark[3] - fade).abs() < 1e-6, "the tail fade rides the alpha");
+        assert!(
+            (dark[3] - fade).abs() < 1e-6,
+            "deviation-golden: port alpha = fade (C# A /= 8)"
+        );
     }
 
     #[test]
@@ -74362,13 +74497,21 @@ mod magic_ai_tests {
     }
 
     /// `Projectile.cs:27628-27635` + `:27667-27697` вЂ” the bat's alpha fades
-    /// 50/tick from 255 (zero at tick 6, then extraUpdates zeroes), the sprite
-    /// flips against the flight and the rotation rides `vx * 0.1`.
+    /// 50/tick from 255 (zero at tick 6), the sprite flips against the flight
+    /// and the rotation rides `vx * 0.1`. Type 316's `SetDefaults`
+    /// (`:4122-4132`) never sets `extraUpdates`, so the row carries the
+    /// default 0 (`:786`) and the `alpha <= 0` else-arm (`:27632-27635`) is
+    /// NOT observable on the natural spawn — the second half drives that arm
+    /// on a slot with `extraUpdates > 0` (F163 c1801).
     #[test]
     fn s1_p_i21_the_bat_fades_and_flips() {
         let mut pool = ProjectilePool::new();
         let slot = pool.spawn_with_data(BAT_FRIENDLY, 200.0, 200.0, 5.0, 0.0, 45, 3.0).unwrap();
         assert_eq!(pool.slots()[slot].alpha, 255, "the spawn alpha");
+        assert_eq!(
+            pool.slots()[slot].extra_updates, 0,
+            "`:4122-4132` leaves the `:786` default 0"
+        );
         let mut w = world();
         staff_tick(&mut pool, &mut w, &mut [], None);
         assert_eq!(pool.slots()[slot].alpha, 205, "255 в€’ 50");
@@ -74378,7 +74521,31 @@ mod magic_ai_tests {
             staff_tick(&mut pool, &mut w, &mut [], None);
         }
         assert_eq!(pool.slots()[slot].alpha, 0, "the fade floors at 0");
-        assert_eq!(pool.slots()[slot].extra_updates, 0, "alpha 0 zeroes extraUpdates");
+        // Tick 6 only clamps the -45 to 0 (`:27636-27639`); `extraUpdates` was
+        // already 0 from the row, so this value proves nothing about the else
+        // arm вЂ” the witness below does.
+        assert_eq!(pool.slots()[slot].extra_updates, 0, "the row's untouched default");
+
+        // Witness for `:27632-27635` (`else { extraUpdates = 0; }`): a slot
+        // with `extraUpdates = 2` and `alpha = 10`. Sub-step 1 fades 10 в†’
+        // -40, clamped to 0 (`:27636-27639`); sub-step 2 hits the `alpha <= 0`
+        // else arm and zeroes the FIELD (the tick's `numUpdates` was latched
+        // at 2, so the next tick starts from 0).
+        let mut pool = ProjectilePool::new();
+        let slot = pool.spawn_with_data(BAT_FRIENDLY, 200.0, 200.0, 5.0, 0.0, 45, 3.0).unwrap();
+        pool.slots_mut()[slot].alpha = 10;
+        pool.slots_mut()[slot].extra_updates = 2;
+        staff_tick(&mut pool, &mut w, &mut [], None);
+        assert_eq!(pool.slots()[slot].alpha, 0, "10 в€’ 50 clamps to 0");
+        assert_eq!(
+            pool.slots()[slot].extra_updates, 0,
+            "the alpha <= 0 else arm zeroes extraUpdates (`:27634`)"
+        );
+        staff_tick(&mut pool, &mut w, &mut [], None);
+        assert_eq!(
+            pool.slots()[slot].extra_updates, 0,
+            "and the next tick runs a single sub-step"
+        );
     }
 
     /// `Projectile.cs:27371-27470` вЂ” past 30 ticks the bat hunts the tightest
@@ -74534,8 +74701,10 @@ mod magic_ai_tests {
     fn s1_p_i21_the_shadowbeam_reflects_off_tiles() {
         let mut pool = ProjectilePool::new();
         let mut w = world();
-        // Walls at tiles 9 and 12 (rows 9-11): the 4-wide beam bounces between
-        // x = 144 and x = 188, never reaching the world edge.
+        // Walls at tiles 9 ([144,160)) and 12 ([192,208)) (rows 9-11): the
+        // 4-wide beam's non-overlapping corridor is x in [160, 188] вЂ” the
+        // left face is tile 9's 160, the right limit tile 12's 192 minus the
+        // 4-px box в€” and the reflect flips at those faces (`:18882-18886`).
         for y in 9..=11 {
             put_tile(&mut w, 9, y, 1);
             put_tile(&mut w, 12, y, 1);
@@ -74544,8 +74713,8 @@ mod magic_ai_tests {
         assert_eq!(pool.slots()[slot].penetrate, -1, "the beam never dies on contact");
         staff_tick(&mut pool, &mut w, &mut [], None);
         assert!(pool.slots()[slot].active, "the beam survives the walls");
-        assert!(pool.slots()[slot].pos.x >= 144.0 && pool.slots()[slot].pos.x <= 188.0,
-            "the beam stayed in the corridor: {}", pool.slots()[slot].pos.x);
+        assert!(pool.slots()[slot].pos.x >= 160.0 && pool.slots()[slot].pos.x <= 188.0,
+            "the beam stayed in the corridor [160, 188]: {}", pool.slots()[slot].pos.x);
         assert!((pool.slots()[slot].vel.x.abs() - 2.0).abs() < 1e-5, "the speed holds through the flips");
     }
 
@@ -74651,18 +74820,19 @@ mod magic_ai_tests {
     }
 
     #[test]
-    fn s1_p_i23_the_homing_blend_reads_the_centre_distance() {
-        // `:43297-43298` вЂ” `t = base.Distance(vector.Value)` is the
-        // projectile CENTRE to the target (`Entity.cs:195-198`), not the
-        // velocity's length (the pre-i23 bug). The ramp's outer
-        // `GetLerpValue(200f, 20f, x)` reads x = 1 в€’ the two clamped inner
-        // ramps' product, so x в€€ [0,1] is ALWAYS below the 20f `to` and the
-        // descending range returns 1 вЂ” the blend amount is the constant
-        // 0.2 (the C#'s own dead-ramp quirk, kept verbatim). The witness
-        // pins the exact Lerp at two centre distances with the SAME 4f
-        // velocity: a velocity-length read would have produced the same
-        // amount here too, so the pin is the verbatim 0.2 blend itself вЂ”
-        // `Lerp((4,0), (32,0), 0.2) = (9.6, 0)` at both distances.
+    fn s1_p_i23_the_homing_blend_is_the_dead_ramp_constant_0_2() {
+        // `:44068-44070` вЂ” `t = base.Distance(vector.Value)` is the
+        // projectile CENTRE to the target (`Entity.cs:195-198`), but the C#
+        // ramp is DEAD (F163 c1803): `num7 =
+        // GetLerpValue(0, 100, t) * GetLerpValue(600, 400, t)` в€€ [0, 1], so
+        // `1 - num7` в€€ [0, 1] is always below the 20f `to` of the descending
+        // `GetLerpValue(200, 20, 1 - num7, clamped)` вЂ” that returns 1 and
+        // `amount = Lerp(0, 0.2, 1)` is the constant 0.2 for EVERY t,
+        // including the old bug's `t = velocity.Length()` (4 here). This test
+        // therefore pins the verbatim constant blend `Lerp((4,0), (32,0),
+        // 0.2) = (9.6, 0)` at two centre distances вЂ” it cannot distinguish
+        // the `t` source (the production `t = Distance` write is pinned by
+        // code review of the cited `:44068`, not by an observable).
         let mut rng = tr_core::tile_light::FastRandom::new(7);
         for d in [100.0f32, 700.0] {
             let mut w = world();
@@ -75338,16 +75508,22 @@ mod magic_ai_tests {
             let want = 3 + ((tick / 4) % 3) as i32;
             assert_eq!(p.frame, want, "grown tick {tick}");
         }
-        // The hover: ai[0] = 45 → the f32 phase rounds just past π/2, so the
-        // double sine reads a hair under 1 — the C#'s cast order exactly.
-        p.ai[0] = 45.0;
-        p.ai_truffle_spore(&mut rng, 225);
-        let phase = (std::f32::consts::PI * 2.0f32 * 45.0 / 180.0) as f64;
-        let want = phase.sin() as f32 * 0.15;
-        assert_eq!(p.vel.y, want, "the quarter-phase peak, the C# cast order");
-        assert!((p.vel.y - 0.15).abs() < 1e-6);
-        assert_eq!(p.vel.x, 0.0);
-        assert_eq!(p.ai[0], 46.0);
+        // The hover: `:34228` `(float)Math.Sin((float)Math.PI * 2f * ai[0] /
+        // 180f) * 0.15f` — the f32 phase cast to f64 for the double sine and
+        // back to f32 (F163 c1804). Checked for exact equality over several
+        // phases (the 45° sample alone is degenerate: both paths read 1.0f).
+        for ai0 in [0.0f32, 30.0, 45.0, 60.0, 90.0, 120.0, 135.0, 170.0] {
+            p.ai[0] = ai0;
+            p.ai_truffle_spore(&mut rng, 225);
+            let phase = (std::f32::consts::PI * 2.0f32 * ai0 / 180.0) as f64;
+            let want = phase.sin() as f32 * 0.15;
+            assert_eq!(
+                p.vel.y, want,
+                "ai[0] = {ai0}: the C# double-sin cast order"
+            );
+            assert_eq!(p.vel.x, 0.0);
+            assert_eq!(p.ai[0], ai0 + 1.0);
+        }
         p.ai[0] = 179.0;
         p.ai_truffle_spore(&mut rng, 225);
         assert_eq!(p.ai[0], 0.0, "the 180 wrap");
@@ -75572,22 +75748,38 @@ mod magic_ai_tests {
         assert!(pool.drain_ai_lights().is_empty(), "the drain empties the vec");
     }
 
-    /// W4-f20 F4 — the `.min(15.0)` cap the C# lacks is INERT for every
-    /// reachable input: the shoot seed is 3..5 (all < 15, so the cap never
-    /// binds), and the only writer that could exceed 15 would be a net-wire
-    /// ai[0] payload — no such writer exists (the hostile 88 spawns ride
-    /// ai0 0). The cap stays as the u32-cast guard; this witness pins that
-    /// the whole reachable seed range passes the cap unchanged. WRITTEN
-    /// NOT RUN (the finalize note, research/26f F4).
+    /// W4-f20 F4 — the `.min(15.0)` cast guard the C# lacks is INERT for every
+    /// reachable input: the shoot seed is `Main.rand.Next(3, 6)` = 3..5
+    /// (`Player.cs:49381`), all < 15, and the hostile 88 spawns ride ai0 0.
+    /// Unlike the pre-fix inline arithmetic this witness drives the REAL
+    /// production remap through a pool tick (`Projectile.cs:54961-54966`:
+    /// `if (ai[0] != 0f) extraUpdates = (int)ai[0];`) at each reachable seed
+    /// and at the out-of-range 20 (where the port's guard saturates to 15;
+    /// the C# `(int)ai[0]` would give 20 вЂ” the recorded u32-cast guard).
+    /// WRITTEN NOT RUN (code-only mode).
     #[test]
     fn w4_f20_f4_the_cap_is_inert_across_the_reachable_seed_range() {
-        // Every seed the shoot path can draw (Next(3, 6) = 3, 4, 5) maps
-        // through `.min(15.0)` unchanged — the C# `(int)ai[0]` and the
-        // port's capped cast agree on the whole producer range.
-        for seed in 3..6 {
-            let capped = (seed as f32).min(15.0) as u32;
-            let bare = seed as u32;
-            assert_eq!(capped, bare, "seed {seed}: the cap never binds");
+        for (seed, want) in [(3.0f32, 3u32), (4.0, 4), (5.0, 5), (20.0, 15)] {
+            let mut pool = ProjectilePool::new();
+            let slot = pool
+                .spawn_with_data_ai(
+                    PURPLE_LASER,
+                    10.0 * TILE_PX,
+                    10.0 * TILE_PX,
+                    2.0,
+                    0.0,
+                    200,
+                    2.0,
+                    seed,
+                    0.0,
+                )
+                .unwrap();
+            let mut w = world();
+            step(&mut pool, &mut w);
+            assert_eq!(
+                pool.slots()[slot].extra_updates, want,
+                "seed {seed}: the real `(int)ai[0]` remap (`:54965`; the 15 cap only binds past the producer range)"
+            );
         }
     }
 
@@ -76232,12 +76424,44 @@ mod summon_tests {
         let hydra = proj_data(FROST_HYDRA).unwrap();
         assert!(!hydra.uses_local_immunity);
         assert!(!hydra.uses_id_static_immunity);
-        // The shot families 374/376 (minion shots) are still rowless; 614
-        // landed with the Stardust Cell rows and 379 (BabySpider) with the
-        // W4-d7 wiring (`data.rs:6315-6320`, `Projectile.cs:4635-4644`).
-        for kind in [374, 376] {
-            assert!(proj_data(kind).is_none(), "kind {kind} has no row yet");
-        }
+        // F163 c1807 — the shot families 374/376 (minion shots) now carry
+        // their `SetDefaults` rows via the local `proj_data` seam in this
+        // file (`Projectile.cs:4610-4620` / `:4634-4648`); 614 landed with
+        // the Stardust Cell rows and 379 (BabySpider) with the W4-d7 wiring
+        // (`data.rs:6315-6320`, `Projectile.cs:4635-4644`).
+        //
+        // 374 HornetStinger: 10×10 scaled by `scale *= 0.9f` → the
+        // `:10727-10728` tail's `(int)(10f * 0.9f) = 9` box, aiStyle 1,
+        // friendly, penetrate 1, tileCollide, scale 0.9, stock timeLeft /
+        // alpha / extraUpdates.
+        let hornet_shot = proj_data(374).expect("F163 c1807: the 374 row");
+        assert_eq!(
+            (hornet_shot.w, hornet_shot.h),
+            (9.0, 9.0),
+            "`:4612-4613` 10x10 through the `:10727-10728` scale 0.9"
+        );
+        assert_eq!(hornet_shot.ai_style, 1, "`:4617` (the second aiStyle write)");
+        assert_eq!(hornet_shot.penetrate, 1, "`:4616`");
+        assert!(hornet_shot.tile_collide, "`:4618`");
+        assert_eq!(hornet_shot.scale, 0.9, "`:4619`");
+        assert_eq!(hornet_shot.time_left, 3600, "the stock `:787`");
+        assert_eq!(hornet_shot.alpha, 0, "the stock `:779`");
+        assert_eq!(hornet_shot.extra_updates, 0, "the stock `:786`");
+        assert!(!hornet_shot.uses_id_static_immunity, "no immunity pair");
+        // 376 ImpFireball: 12×12, aiStyle 1, friendly, penetrate 5,
+        // tileCollide, timeLeft 100, alpha 255, extraUpdates 1, the
+        // idStatic-6 pair (`:4636-4647`), scale stock 1f.
+        let imp_shot = proj_data(376).expect("F163 c1807: the 376 row");
+        assert_eq!((imp_shot.w, imp_shot.h), (12.0, 12.0), "`:4636-4637`");
+        assert_eq!(imp_shot.ai_style, 1, "`:4641`");
+        assert_eq!(imp_shot.penetrate, 5, "`:4640`");
+        assert!(imp_shot.tile_collide, "`:4642`");
+        assert_eq!(imp_shot.time_left, 100, "`:4643`");
+        assert_eq!(imp_shot.alpha, 255, "`:4644`");
+        assert_eq!(imp_shot.extra_updates, 1, "`:4645`");
+        assert!(imp_shot.uses_id_static_immunity, "`:4646`");
+        assert_eq!(imp_shot.id_static_hit_cooldown, 6, "`:4647`");
+        assert_eq!(imp_shot.scale, 1.0, "the stock `:785`");
         assert_eq!(proj_data(379).unwrap().ai_style, 63);
     }
 
@@ -76702,8 +76926,16 @@ mod minion_tick_tests {
             "center == player.Center",
         );
         assert!((s.pos.y + s.h * 0.5 - pcy).abs() < 1e-3);
-        // The rescue skips the tick (the C# `return`): the summon block's
-        // accumulation has not run for this slot вЂ” the next tick books it.
+        // The rescue skips the tick (the C# `return`, `:16727`): the summon
+        // block's accumulation (`:16742-16749`) has not run for this slot, so
+        // the freshly-reset `numMinions` is still 0 after the rescue tick.
+        // F163 c1808 — this assert was missing, so the old witness could not
+        // tell a rescue-return from a booked tick.
+        assert_eq!(
+            p.num_minions, 0,
+            "the rescue returns before the summon booking (`:16727`)"
+        );
+        // The next tick finds the minion in-world and books it.
         tick(&mut pool, &mut w, &mut p);
         assert_eq!(p.num_minions, 1);
     }
@@ -76852,12 +77084,21 @@ mod minion_ai_tests {
         );
         // A friendly town NPC is unchaseable: AI_062's fallback scan
         // re-selects the nearest CHASEABLE NPC — the Zombie still at index 0
-        // (`Projectile.cs:66414-66436`, port `npc_ai_hornet` :1953-1967) —
-        // so the Hornet keeps pursuing the Zombie, NOT the owner's hover.
-        let mut town = npc_at(NpcKind::Guide, cx + 250.0, cy);
+        // (`Projectile.cs:66414-66436`, port `ai_flying_minion` `:2289-2304`)
+        // — so the Hornet keeps pursuing the Zombie, NOT the owner's hover.
+        // F163 c1809 — the Guide sits at a DIFFERENT point (`cx + 100,
+        // cy - 260`, well above the Zombie's row) so a buggy chaseable-NPC
+        // whip arm (`:66397-66412`, needs `NPC.cs:91296 !friendly` to reject
+        // it) would aim UP at the Guide instead of matching the fallback's
+        // +x aim at the Zombie.
+        let mut town = npc_at(NpcKind::Guide, cx + 100.0, cy - 260.0);
         town.max_hp = 250;
         town.hp = 250;
         npcs.push(town);
+        assert!(
+            !npcs[1].can_be_chased_by(),
+            "the town Guide is not chaseable (NPC.cs:91296 !friendly)"
+        );
         p.minion_attack_target_npc = 1;
         let before_far = pool.slots[slot].pos.x;
         // The pursuit closes on the Zombie at `cx + 250` at speed 6 with the
@@ -76867,7 +77108,30 @@ mod minion_ai_tests {
         // would hold the Hornet at the owner's centre instead (its target
         // vector is the owner's position), so crossing well past the owner's
         // x is the witness.
-        for _ in 0..80 {
+        p.num_minions = 0;
+        p.slots_minions = 0.0;
+        pool.update(
+            &mut w,
+            &mut npcs,
+            None,
+            None,
+            Some(&mut p),
+            YoyoInputs::default(),
+            FlailInputs::default(),
+            &mut rng(),
+            0,
+            true,
+        );
+        // First tick after the unchaseable whip target: the fallback aims at
+        // the Zombie (+x, flat) — a buggy chaseable Guide above would tilt
+        // the first step strongly upward (`v` toward (cx+112, cy-251) gives
+        // vy/vx ~ -0.87, vel.y ~ -0.095).
+        assert!(
+            pool.slots()[slot].vel.x > 0.0 && pool.slots()[slot].vel.y > -0.05,
+            "the fallback aims at the Zombie (+x), not the Guide above: {:?}",
+            pool.slots()[slot].vel
+        );
+        for _ in 0..79 {
             p.num_minions = 0;
             p.slots_minions = 0.0;
             pool.update(
@@ -76883,12 +77147,25 @@ mod minion_ai_tests {
                 true,
             );
         }
-        let after_far = pool.slots[slot].pos.x;
+        let after_pos = pool.slots()[slot].pos;
+        let after_far = after_pos.x;
         // An owner-hover fallback would park the Hornet near the owner's x;
         // the re-targeted pursuit closes on the Zombie at cx + 250.
         assert!(
             after_far > before_far && after_far > cx + 50.0,
             "the fallback pursues the chaseable Zombie, not the hover: {after_far}"
+        );
+        // The Guide is 260 px above the Zombie: the fallback closes on the
+        // Zombie's row, while a (buggy) chaseable-Guide whip arm would have
+        // pulled the Hornet up toward the Guide's y.
+        let zc = npc_center(&npcs[0]);
+        let gc = npc_center(&npcs[1]);
+        assert!(
+            (after_pos.y - zc.y).abs() < (after_pos.y - gc.y).abs(),
+            "the Hornet closed on the Zombie's row, not the Guide's: y={} zc={} gc={}",
+            after_pos.y,
+            zc.y,
+            gc.y
         );
     }
 
@@ -76958,9 +77235,13 @@ mod minion_ai_tests {
         );
     }
 
-    /// DW-4.4 вЂ” the per-type parameters: Abigail's `originalDamage` write and
-    /// scaling off `ownedProjectileCounts[970]`, and the UFO's `num4 = 5`
-    /// attack counter.
+    /// DW-4.4 — the per-type parameters: Abigail's `originalDamage` write
+    /// (`:66076`), her `ownedProjectileCounts[970]` ladder (`num2..num5`,
+    /// `:66077-66081`) and the UFO's `num4 = 5` attack counter (`:66083-66086`).
+    /// F163 c1810 — the old witness only asserted `original_damage` (which
+    /// ignores `[970]`) and let the UFO's DASH exit reset `ai[0]`; it now
+    /// pins the `[970]`-driven `num4`/`num5` and the real attack-counter reset
+    /// separately.
     #[test]
     fn test_DW_4_4_the_per_type_params_are_verbatim() {
         let mut pool = ProjectilePool::new();
@@ -76972,9 +77253,47 @@ mod minion_ai_tests {
         p.highest_abigail_counter_original_damage = 60;
         let slot = spawn_minion(&mut pool, ABIGAIL, 100.0);
         tick(&mut pool, &mut w, &mut p);
-        assert_eq!(pool.slots[slot].original_damage, 60, "the max carries");
-        // The UFO's short attack counter: from `ai[0] = 2` the state returns
-        // to idle in 5 increments (the Hornet's 40 takes far longer).
+        assert_eq!(pool.slots[slot].original_damage, 60, "the max carries (:66076)");
+        // F163 c1810 — `[970] = 2` → `num2 = 1`: `num4 = max(5, 40 - 1*4) =
+        // 36` and `num5 = min(1, 0.69 + 0.03) = 0.72` (`:66077-66081`). With
+        // a chaseable Zombie 200 px away (`flag` true) in the attack state
+        // (`ai[0] = 2`) the first tick multiplies velocity by `num5`
+        // (`:66519`): 4 → 2.88, and the counter walks 2 → 3; the reset at
+        // `ai[0] > num4` (`:66510-66512`) fires on tick 35 (ai[0] = 37),
+        // where the default/Hornet num4 = 40 (or the count-0 num2 = -1 → 44)
+        // would still read 37.
+        let (ax, ay) = {
+            let s = &pool.slots[slot];
+            (s.pos.x + s.w * 0.5, s.pos.y + s.h * 0.5)
+        };
+        let mut npcs = vec![npc_at(NpcKind::Zombie, ax + 200.0, ay)];
+        // Keep the owner within Abigail's 1000-px leash (num20, `:65438-
+        // 65451`) so the owner-distance ladder does not force the return
+        // state (`:65459-65461`).
+        p.x = ax - 150.0;
+        p.y = ay - 150.0;
+        p.minion_attack_target_npc = 0;
+        pool.slots[slot].ai[0] = 2.0;
+        pool.slots[slot].vel = Vec2::new(4.0, 0.0);
+        tick_with(&mut pool, &mut w, &mut p, &mut npcs);
+        assert!(
+            (pool.slots()[slot].vel.x - 2.88).abs() < 1e-5,
+            "num5 = 0.72 from [970] = 2: 4 × 0.72 = 2.88, got {}",
+            pool.slots()[slot].vel.x
+        );
+        assert_eq!(pool.slots()[slot].ai[0], 3.0, "the attack counter steps once (:66501)");
+        for _ in 0..34 {
+            tick_with(&mut pool, &mut w, &mut p, &mut npcs);
+        }
+        assert_eq!(
+            pool.slots()[slot].ai[0], 0.0,
+            "num4 = 36 from [970] = 2: the 35th tick's 37 > 36 resets ai[0] (:66510)"
+        );
+
+        // The 423 dash exit (`:66147-66175`), NOT the num4 counter: with
+        // `ai[0] == 2` and `ai[1] = 3` the dash decrements `ai[1]` and
+        // returns; at 0 the exit writes `ai[1] = 30`, `ai[0] = 0` (the
+        // `ai[0] > num4` check at `:66510` is never reached on this path).
         let mut pool = ProjectilePool::new();
         let mut p2 = player(&w);
         p2.max_minions = 5;
@@ -76986,14 +77305,31 @@ mod minion_ai_tests {
         for _ in 0..3 {
             tick(&mut pool, &mut w, &mut p2);
         }
-        assert_eq!(pool.slots[ufo].ai[0], 0.0, "the 5-tick counter (num4 = 5)");
-        // The reset cooldown is 30 (`:65986`); the cooldown machine then adds
+        assert_eq!(pool.slots[ufo].ai[0], 0.0, "the dash exit resets ai[0] (:66167)");
+        // The reset cooldown is 30 (`:66166`); the cooldown machine then adds
         // one tick plus a second on `Main.rand.Next(3) != 0` (`:65978-65985`),
         // so the observable value on the same tick is 31 or 32.
         let cd = pool.slots[ufo].ai[1];
         assert!(
             (31.0..=32.0).contains(&cd),
             "the reset cooldown 30 plus the cooldown machine's roll (`:65978-65986`), got {cd}"
+        );
+
+        // F163 c1810 — the REAL `num4 = 5` witness (`:66083-66086`): away
+        // from the dash (`ai[0] = 3` > 2) with a chaseable whip target
+        // (`flag` true, so `:66506` does not add the second increment),
+        // `ai[0]` walks 3 → 4 → 5 → 6 and `6 > 5` resets it to 0 on the
+        // third tick. The stock 40 would keep 6.
+        let mut npcs = vec![npc_at(NpcKind::Zombie, cx + 200.0, cy)];
+        p2.minion_attack_target_npc = 0;
+        pool.slots[ufo].ai[0] = 3.0;
+        pool.slots[ufo].ai[1] = 0.0;
+        for _ in 0..3 {
+            tick_with(&mut pool, &mut w, &mut p2, &mut npcs);
+        }
+        assert_eq!(
+            pool.slots()[ufo].ai[0], 0.0,
+            "num4 = 5: 3 → 4 → 5 → 6 > 5 resets on the 3rd tick (:66510)"
         );
     }
 
@@ -95239,7 +95575,9 @@ mod w4_g2_rowless_tests_extra {
         tick(&mut pool, &mut w);
         let p = &pool.slots()[slot];
         assert!(p.active, "the beam survives the walls");
-        assert!(p.pos.x >= 144.0 && p.pos.x <= 188.0, "stayed in the corridor: {}", p.pos.x);
+        // F163 c1802 — the non-overlapping corridor is [160, 188] (tile 9
+        // spans [144,160), tile 12 [192,208), the box is 4 wide).
+        assert!(p.pos.x >= 160.0 && p.pos.x <= 188.0, "stayed in the corridor [160, 188]: {}", p.pos.x);
         assert!((p.vel.x.abs() - 2.0).abs() < 1e-5, "the speed holds through the flips");
     }
 
