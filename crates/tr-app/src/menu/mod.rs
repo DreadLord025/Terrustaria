@@ -2958,7 +2958,10 @@ mod tests {
             "Left               A".to_string(),
             "Right             D".to_string(),
             "Jump             Space".to_string(),
-            "Throw            T".to_string(),
+            // F609 c0661 — `PlayerInput.Reset(Redigit, Keyboard)`
+            // (`PlayerInput.cs:2089-2126`) binds no `"Throw"` trigger, so the
+            // default keyboard profile leaves the row empty.
+            "Throw            ".to_string(),
             "Inventory         Escape".to_string(),
             "Quick Heal       H".to_string(),
             "Quick Mana      J".to_string(),

@@ -1978,10 +1978,23 @@ mod tests {
             assert_eq!((ca.x, ca.y), (cb.x, cb.y), "the same anchor");
             assert_eq!(ca.slots, cb.slots, "the same rows");
         }
-        assert!(
-            wa.chests.iter().all(|c| !c.slots.is_empty()),
-            "every record stocks rows"
-        );
+        // `WorldGen.Place3x2`'s type-88 dresser (`WorldGen.cs:52679-52689`)
+        // calls `Chest.CreateChest` (`Chest.cs:100-106`), which allocates an
+        // EMPTY ledger record; every AddBuriedChest record stocks its rows.
+        let mut stocked = 0usize;
+        for c in &wa.chests {
+            if !c.slots.is_empty() {
+                stocked += 1;
+                continue;
+            }
+            let anchor = wa.tile(c.x, c.y).map(|t| t.kind);
+            assert_eq!(
+                anchor,
+                Some(88),
+                "only the Place3x2 type-88 dresser ledger may be empty"
+            );
+        }
+        assert!(stocked > 0, "the world stocks its buried chests");
     }
 
     /// The test shim: the anchor event the way the placement sites build it

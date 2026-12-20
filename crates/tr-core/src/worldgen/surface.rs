@@ -4793,14 +4793,17 @@ mod d105_tests {
                     // slope 3 shoulder: left (29, 29) + upper-left (29, 28).
                     put(&mut w, 29, 28, 1);
                     put(&mut w, 29, 29, 1);
-                    // Active non-solid below the shoulder stops its own
+                    // Active NON-SOLID below the shoulder stops its own
                     // `!act(i, j + 1)` else-if from re-sloping it first.
-                    put(&mut w, 29, 30, 0);
+                    // Kind 3 (Plants) is active non-solid; kind 0 is Dirt and
+                    // `Main.tileSolid[0] == true` (it would trigger the
+                    // `SolidTile(i, j + 2)` rim-slope arm at the shoulder).
+                    put(&mut w, 29, 30, 3);
                 } else {
                     // slope 4 shoulder: right (31, 29) + upper-right (31, 28).
                     put(&mut w, 31, 28, 1);
                     put(&mut w, 31, 29, 1);
-                    put(&mut w, 31, 30, 0);
+                    put(&mut w, 31, 30, 3);
                 }
                 let mut rng = Rng::from_seed(seed);
                 pass_smooth_world(&mut w, &mut rng);
@@ -5394,8 +5397,11 @@ mod f240_tests {
     /// `SolidTile2(Tile)` (`:70895-70912`): `active && tileSolid &&
     /// slope() == 0 && !halfBrick && !inActive` — NO platform exemption (only
     /// the `SolidTile2(int, int)` coordinate overload `:71261` accepts a
-    /// half-brick/top-sloped platform). A top-sloped platform floor (19, slope
-    /// 1) is refused; a flat one passes.
+    /// half-brick/top-sloped platform). The floor gate is
+    /// `!SolidTile2(tileSafely) && !Main.tileTable[type]`: a top-sloped
+    /// platform still fails the Tile overload, but `Main.tileTable[19]` is
+    /// true (`Main.cs:8321`), so the table disjunct seats it; a top-sloped
+    /// non-table solid (brick 41) is refused.
     #[test]
     fn c3407_place_2x2_floor_is_solid_tile2_tile_without_the_platform_clause() {
         let platform_world = |slope: u8| {
@@ -5414,15 +5420,34 @@ mod f240_tests {
         };
         // Top-sloped platform (`Tile.topSlope`): SolidTile2(Tile) needs slope 0.
         let mut sloped = platform_world(1);
+        assert!(
+            !solid_tile2_tile(&sloped, 99, 100),
+            "a top-sloped platform fails SolidTile2(Tile) (`:70903`)"
+        );
         place_2x2(&mut sloped, 100, 99, 752, 0);
         assert!(
-            !sloped.tiles.iter().any(|t| t.active() && t.kind == 752),
-            "a top-sloped platform floor fails SolidTile2(Tile) (`:70903`)"
+            sloped.tiles.iter().any(|t| t.active() && t.kind == 752),
+            "tileTable[19] (`Main.cs:8321`) seats the platform despite the Tile overload"
         );
-        // Flat platform: slope() == 0 passes.
+        // Flat platform: slope() == 0 passes SolidTile2(Tile) on its own.
         let mut flat = platform_world(0);
+        assert!(solid_tile2_tile(&flat, 99, 100));
         place_2x2(&mut flat, 100, 99, 752, 0);
         assert!(flat.tile(100, 99).is_some_and(|t| t.active() && t.kind == 752));
+        // Top-sloped brick 41: not in `tileTable` (`Main.cs` writes) and
+        // rejected by SolidTile2(Tile) → Place2x2 refuses.
+        let mut brick = platform_world(0);
+        for x in 99..=100 {
+            let i = brick.index(x, 100);
+            brick.tiles[i].kind = 41;
+            brick.tiles[i].set_slope(1);
+        }
+        assert!(!solid_tile2_tile(&brick, 99, 100));
+        place_2x2(&mut brick, 100, 99, 752, 0);
+        assert!(
+            !brick.tiles.iter().any(|t| t.active() && t.kind == 752),
+            "a top-sloped non-table floor fails the Place2x2 gate (`:51903`)"
+        );
     }
 
     /// F240 c3408: `PlaceTile(752)` (`WorldGen.cs:60793-60795`) dispatches

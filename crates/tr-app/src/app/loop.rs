@@ -4877,13 +4877,15 @@ mod tests {
             }
         );
         // 5120x2880 monitor (HiDef): the plain window hard-clamps each axis
-        // (`Math.Min`, :68200-68201) -> 4096x3000; the maximized arm
-        // proportionally scales 5000x3000 -> 4096x2456 (:68160-68171).
+        // (`Math.Min`, :68200-68201) -> 4096x3000, then the adapter's
+        // `CurrentDisplayMode` clamp (`:10927-10929`) caps the height at the
+        // monitor's 2880; the maximized arm proportionally scales 5000x3000
+        // -> 4096x2456 (:68160-68171).
         assert_eq!(
             boot_window_mode(&d, false, false, PhysicalSize::new(5120, 2880)),
             BootWindowMode::Windowed {
                 width: 4096,
-                height: 3000
+                height: 2880
             }
         );
         assert_eq!(

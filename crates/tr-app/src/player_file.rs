@@ -4152,14 +4152,17 @@ mod tests {
         // 173..=181 range (`:9356-9359`) and the mount loop (`:9492-9499`).
         // The expectation is the C# table, hand-transcribed — NOT
         // `buff_no_save` called on itself (a15-tw05-6).
-        for id in [20, 22, 28, 30, 38, 80, 120, 139, 172, 173, 177, 181, 182, 90, 118, 384] {
+        for id in [
+            20, 22, 28, 30, 38, 80, 120, 139, 172, 173, 177, 181, 182, 90, 118, 384, 385,
+        ] {
             assert!(buff_no_save(id), "buff {id} is in Main.buffNoSave");
         }
-        // The range's neighbours outside every table stay savable. In-range
-        // ids only: `Main.buffNoSave` is `bool[BuffID.Count]` with Count = 401
-        // (`BuffID.cs:973`), so the C# would throw IndexOutOfRange on an id
-        // >= 401 (c1458).
-        for id in [0, 1, 26, 169, 183, 385] {
+        // `Main.cs:9346`: `buffNoSave[385] = true` (the explicit tail block,
+        // `:9346-9355`). The range's neighbours outside every table stay
+        // savable. In-range ids only: `Main.buffNoSave` is `bool[BuffID.Count]`
+        // with Count = 401 (`BuffID.cs:973`), so the C# would throw
+        // IndexOutOfRange on an id >= 401 (c1458).
+        for id in [0, 1, 26, 169, 183, 396] {
             assert!(!buff_no_save(id), "buff {id} is NOT in Main.buffNoSave");
         }
         // Over-long list: only the first 44 slots exist (`:55587`).
@@ -5378,12 +5381,15 @@ mod tests {
         );
         assert_eq!(PlayerFileWrite::default().powers, fresh);
         let plain = serialize_plaintext(&sample());
-        // The powers span starts at 2863 (golden-layout witness): true, id 5,
-        // godmode false, true, id 11, far_placement true, true, id 14, 0f,
-        // terminator false.
+        // The powers span starts at 2863 (golden-layout witness): true, id 5
+        // (u16 LE 5,0), godmode false, true, id 11 (u16 LE 11,0),
+        // far_placement true, true, id 14 (u16 LE 14,0), f32 0.0, terminator
+        // false. The write order is `CreativePowerManager.SaveToPlayer`
+        // (`CreativePowerManager.cs`): `Write(true); Write((ushort)key);
+        // Save(writer);` per persistent power, then `Write(false)`.
         assert_eq!(
             &plain[2863..2879],
-            &[1u8, 5, 0, 0, 1, 11, 1, 0, 1, 14, 0, 0, 0, 0, 0, 0][..],
+            &[1u8, 5, 0, 0, 1, 11, 0, 1, 1, 14, 0, 0, 0, 0, 0, 0][..],
             "the written far_placement byte is true"
         );
     }

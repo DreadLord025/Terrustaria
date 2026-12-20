@@ -16308,6 +16308,13 @@ impl Player {
         // movementAbilitiesCache.PasteInto(this);` (`PlayerMovementAccsCache.cs:
         // 31-72`). c1310.
         self.sync_movement_abilities_cache();
+        // c1320 — `Player.cs:25479`/`:25500-25504`: the fall block reads
+        // `isPerformingJump_DownDash` BEFORE the `:26241-26244` maintenance's
+        // `RefreshDoubleJumps()` (`:23040` clears the flag). The port's fall
+        // block runs post-movement, so latch the pre-maintenance value here
+        // (ahead of `clear_stale_jumps`, whose `vy == 0 || sliding` arm would
+        // otherwise clear a still-live down-dash on the landing tick).
+        let down_dash_at_fall_check = self.is_performing_jump_down_dash;
         // `Player.cs:26229-26283` — the per-tick extra-jump maintenance
         // (`mount.BlockExtraJumps` clears every can-flag; a rest/slide tick
         // runs `RefreshDoubleJumps`; an airborne tick clears the can-flag of
@@ -16646,12 +16653,10 @@ impl Player {
         // `:21024` clears the latch at the END of the held block, so the
         // jump branches read the PREVIOUS tick's latch — capture it first.
         let released = self.release_jump;
-        // c1320 — `Player.cs:25500-25504` reads `isPerformingJump_DownDash`
-        // in the pre-movement fall block (`:25479` < `JumpMovement` `:26694`),
-        // where it still holds the dash launched last tick. The port's fall
-        // block runs post-movement (`resting_before_gravity`), so latch the
-        // pre-movement value here before JumpMovement resets it.
-        let down_dash_at_fall_check = self.is_performing_jump_down_dash;
+        // c1320: the `down_dash_at_fall_check` latch is taken above, ahead of
+        // `clear_stale_jumps` (`:26241-26244` `RefreshDoubleJumps`, `:23040`),
+        // matching the C# fall-block read at `:25479`; `JumpMovement`
+        // reassigns `isPerformingJump_DownDash` at `:20919`.
         // W4-f3 — `JumpMovement` lives in the `:26494` else-if movement arm,
         // so the pulley ride bypasses BOTH arms (the ride's own jump-off at
         // `:26281-26286` owns the impulse; the release latch keeps its
@@ -29286,6 +29291,11 @@ mod tests {
         let mut w = liquid_pool_world(tr_core::tile::LiquidKind::Water);
         w.day_time = false;
         let mut p = Player::spawn(&w);
+        // `Player::spawn` lands on the surface row above the pool
+        // (`Spawn_GetPositionAtSpawn`); submerge the body so the shell's
+        // merman arm is live from tick 1.
+        p.x = 100.0;
+        p.y = 50.0 * TILE_PX;
         p.equipped[3] = 861; // Moon Shell
         for _ in 0..30 {
             p.update(&w, PlayerInput::default());
@@ -31186,6 +31196,10 @@ mod tests {
         }
         w.spawn_y = 44;
         let mut p = Player::spawn(&w);
+        // Submerge the body in the honey (`Player::spawn` lands on the
+        // surface row above the pool, `Spawn_GetPositionAtSpawn`).
+        p.x = 100.0;
+        p.y = 50.0 * TILE_PX;
         p.update(&w, PlayerInput::default());
         let slot = p.buffs.find_buff_index(48).expect("the honey grant");
         assert_eq!(p.buffs.buff_time[slot], 1800, "the 30-second grant");
@@ -32697,12 +32711,23 @@ mod tests {
             right: true,
             ..Default::default()
         };
+        // `FloorVisuals` (`:28481`) runs after movement, so `slippy` is one
+        // tick stale: tick 1 accelerates at 0.08, then 0.196/tick. The input
+        // arm has no post-add clamp (`:20018-20032`), so the speed sawtooths
+        // around the 3.75 cap (0.196 accel vs 0.2 friction, drifting -0.004
+        // per two-tick cycle): track the peak instead of one phase sample.
+        let mut peak = 0.0f32;
         for _ in 0..120 {
             p.update(&ice, input);
+            peak = peak.max(p.vx);
         }
         assert!(
-            p.vx > 3.7 && p.vx < 4.0,
-            "skate top speed ≈ 3.75, vx={}",
+            peak > 3.75 && peak < 4.0,
+            "skate top speed ≈ 3.75 (1.25 × 3.0), peak={peak}"
+        );
+        assert!(
+            p.vx > 3.4 && p.vx < 3.95,
+            "the sawtooth stays in the 3.5..3.9 band at tick 120, vx={}",
             p.vx
         );
         let dirt_top = walk(&ground_world(), 120);
@@ -32949,8 +32974,12 @@ mod tests {
         p.update(&w, held);
         p.update(&w, PlayerInput::default());
         // `Player.cs:21604` launch 14.5 -> `:21607-21609` `/= 2` -> 7.25;
-        // the next tick's ground friction (7.25 - 0.2) * 0.985 = 6.94425.
-        let expected = (14.5 / 2.0 - 0.2) * 0.985;
+        // the next tick's ground friction (7.25 - 0.2) = 7.05, then the
+        // still-active dash-2 decay (`mid = 0.94` at `:21440-21444`, applied
+        // while `runBand < |vx| <= threshold` at `:21546-21550`) gives
+        // 7.05 * 0.94 = 6.627 (NOT the dash `fast` 0.985 factor: that only
+        // rides the above-threshold arm `:21541-21545`).
+        let expected = (14.5 / 2.0 - 0.2) * 0.94;
         assert!(
             (p.vx - expected).abs() < 1e-4,
             "the launch halved against the wall: vx={} expected {expected}",
@@ -36893,9 +36922,14 @@ mod tests {
     fn f1_3_the_trident_flag_reaches_the_wet_statics() {
         let w = liquid_pool_world(tr_core::tile::LiquidKind::Water);
         let mut p = Player::spawn(&w);
+        // `Player::spawn` lands on the surface row above the pool
+        // (`Spawn_GetPositionAtSpawn`, `Player.cs:38071-38152`); seat the body
+        // in the pool so tick 1's wet contact registers.
+        p.x = 100.0;
+        p.y = 50.0 * TILE_PX;
         p.held_item_kind = 277; // the Trident → UpdateEquips sets `trident`
         p.update(&w, PlayerInput::default());
-        assert!(p.wet, "spawn is inside the pool");
+        assert!(p.wet, "the body sits in the pool");
         assert!(p.trident, "UpdateEquips grants the Trident flag");
         assert_eq!(
             p.jump_height, 15,
@@ -37171,9 +37205,15 @@ mod tests {
 
     #[test]
     fn long_falls_hurt_but_short_ones_do_not() {
-        let mut w = ground_world();
-        w.spawn_y = 30;
+        // `Player::spawn` descends to the floor (`Spawn_GetPositionAtSpawn`,
+        // `Player.cs:38071-38152`, `Spawn_DescendFromDefaultSpace`), so the
+        // spawn cell no longer sets the drop height: place the body at the
+        // drop row and pin `fallStart` there (the C# `:25487` subtraction).
+        let w = ground_world();
         let mut p = Player::spawn(&w);
+        p.y = 30.0 * TILE_PX;
+        p.fall_start = 30;
+        p.fall_start2 = 30;
         for _ in 0..300 {
             p.update(&w, PlayerInput::default());
         }
@@ -37182,9 +37222,11 @@ mod tests {
         assert!(p.on_ground);
         assert!(p.hp < 90 && p.hp > 0, "hp {}", p.hp);
 
-        let mut w = ground_world();
-        w.spawn_y = 50;
+        let w = ground_world();
         let mut p = Player::spawn(&w);
+        p.y = 50.0 * TILE_PX;
+        p.fall_start = 50;
+        p.fall_start2 = 50;
         for _ in 0..200 {
             p.update(&w, PlayerInput::default());
         }
@@ -37624,12 +37666,23 @@ mod tests {
     fn audit3_c1303_merman_reads_the_previous_tick_shell_grant() {
         let w = liquid_pool_world(tr_core::tile::LiquidKind::Water);
         let mut p = Player::spawn(&w);
+        // `Player::spawn` lands above the pool (`Spawn_GetPositionAtSpawn`), so
+        // hold the body at the surface band: the wet box overlaps the water
+        // (wet = true) while the head probe at `y - 2` (`Collision.cs:1572-
+        // 1578`) stays dry, so `CheckDrowning`'s own `accMerman` hand-off
+        // (`Player.cs:23411-23418`) does not set `merman` on tick 1 — the
+        // `:25758-25770` derivation-order read is observable.
+        let hold_y = 40.0 * TILE_PX - 30.0;
         for _ in 0..30 {
+            p.y = hold_y;
+            p.vy = 0.0;
             p.update(&w, PlayerInput::default());
         }
         assert!(p.wet, "settled in the pool");
         assert!(!p.merman && !p.acc_merman, "no shell: no accMerman");
         p.equipped[3] = 497; // Neptune's Shell
+        p.y = hold_y;
+        p.vy = 0.0;
         p.update(&w, PlayerInput::default());
         assert!(
             p.acc_merman,
@@ -37639,13 +37692,19 @@ mod tests {
             !p.merman,
             "the derivation ran before the arm (:25759-25765): not merman yet"
         );
+        p.y = hold_y;
+        p.vy = 0.0;
         p.update(&w, PlayerInput::default());
         assert!(p.merman, "tick 2 reads the armed accMerman (:25759-25765)");
         // Remove the shell: the derivation still reads the previous tick's
         // grant (merman stays one more tick), then it drops.
         p.equipped[3] = 0;
+        p.y = hold_y;
+        p.vy = 0.0;
         p.update(&w, PlayerInput::default());
         assert!(p.merman, "the removal tick still reads the previous grant");
+        p.y = hold_y;
+        p.vy = 0.0;
         p.update(&w, PlayerInput::default());
         assert!(
             !p.merman,
@@ -38462,6 +38521,10 @@ mod tests {
         // on the tick AFTER the lava contact registers.
         let w = liquid_pool_world(tr_core::tile::LiquidKind::Lava);
         let mut p = Player::spawn(&w);
+        // Seat the body in the lava (`Player::spawn` lands on the surface row
+        // above the pool, `Spawn_GetPositionAtSpawn`).
+        p.x = 100.0;
+        p.y = 50.0 * TILE_PX;
         p.buffs.add_buff(103, 600);
         p.update(&w, PlayerInput::default());
         assert!(p.lava_wet, "the lava contact registered this tick");
@@ -41538,7 +41601,12 @@ mod tests {
     #[test]
     fn w4_d115_wiring_the_draw_step_is_the_fields_only_sim_side_writer() {
         let src = include_str!("player.rs");
-        let body = &src[..src.find("#[cfg(test)]").unwrap()];
+        // The production body ends where the first test module starts
+        // (`mod w4_g55_loadout_tests`): the two `#[cfg(test)] const`s near
+        // the top are production helpers, so the old
+        // `find("#[cfg(test)]")` cut the body at line ~91 and saw none of the
+        // writers below.
+        let body = &src[..src.find("mod w4_g55_loadout_tests").unwrap()];
         let needle = concat!("self.shadow_dodge_count", " =");
         let writes: Vec<_> = body.match_indices(needle).collect();
         assert_eq!(writes.len(), 1, "exactly one write site outside the tests");
@@ -41851,7 +41919,12 @@ mod tests {
     #[test]
     fn w4_d115_m4_hazard_the_array_writer_census_matches_the_csharp() {
         let src = include_str!("player.rs");
-        let body = &src[..src.find("#[cfg(test)]").unwrap()];
+        // The production body ends where the first test module starts
+        // (`mod w4_g55_loadout_tests`): the two `#[cfg(test)] const`s near
+        // the top are production helpers, so the old
+        // `find("#[cfg(test)]")` cut the body at line ~91 and saw none of the
+        // writers below.
+        let body = &src[..src.find("mod w4_g55_loadout_tests").unwrap()];
         // The respawn body: from its signature to the next method.
         let respawn = body.find("pub fn respawn(&mut self)").unwrap();
         let respawn_end = body[respawn + 10..].find("\n    pub ").unwrap() + respawn + 10;
@@ -42958,7 +43031,9 @@ mod tests {
         p.y = 100.0;
         p.vx = 0.0;
         p.vy = 50.0;
-        p.slow_fall = true;
+        // Featherfall buff 8 arms `slowFall` (`Player.cs:10052-10055`); a bare
+        // field write before the tick is cleared by `ResetEffects` (`:18470`).
+        p.buffs.add_buff(8, 600);
         p.tongued = true;
         p.update(&w, PlayerInput::default());
         assert!(
@@ -42971,7 +43046,7 @@ mod tests {
         q.y = 100.0;
         q.vx = 0.0;
         q.vy = 50.0;
-        q.slow_fall = true;
+        q.buffs.add_buff(8, 600);
         q.update(&w, PlayerInput::default());
         let cap = MAX_FALL + 0.01;
         assert!(
@@ -43281,14 +43356,16 @@ mod tests {
     fn audit3_f083_banner_buff_for_npc_samples_the_players_difficulty() {
         let w = ground_world();
         let mut p = Player::spawn(&w);
-        // npc 1 -> banner 69 (normal, item 1683); npc 3 -> banner 257 (DD2,
-        // item 3837, Reduced 0.2).
+        // npc 1 -> banner 69 (normal, item 1683); npc 555 -> banner 257
+        // (DD2, item 3837, Reduced 0.2 — `BannerSystem.NPCtoBanner`
+        // `BannerSystem.cs:1064-1067`: cases 555/556/557 return 257; npc 3
+        // maps to banner 87, not the DD2 row).
         p.npc_banner_buff[69] = true;
         p.npc_banner_buff[257] = true;
         p.buffs.expert_mode = false;
         let (d, r) = p.banner_buff_for_npc(1).expect("normal banner");
         assert!((d - 1.5).abs() < 1e-6 && (r - 0.75).abs() < 1e-6, "classic 1.5/0.75");
-        let (dd, dr) = p.banner_buff_for_npc(3).expect("DD2 banner");
+        let (dd, dr) = p.banner_buff_for_npc(555).expect("DD2 banner");
         assert!(
             (dd - 1.1).abs() < 1e-6 && (dr - 0.916_666_7).abs() < 1e-5,
             "classic DD2 1.1/0.9167"
@@ -43296,7 +43373,7 @@ mod tests {
         p.buffs.expert_mode = true;
         let (d2, r2) = p.banner_buff_for_npc(1).expect("normal banner expert");
         assert!((d2 - 2.0).abs() < 1e-6 && (r2 - 0.5).abs() < 1e-6, "expert 2.0/0.5");
-        let (dd2, dr2) = p.banner_buff_for_npc(3).expect("DD2 banner expert");
+        let (dd2, dr2) = p.banner_buff_for_npc(555).expect("DD2 banner expert");
         assert!(
             (dd2 - 1.2).abs() < 1e-6 && (dr2 - 0.833_333_3).abs() < 1e-5,
             "expert DD2 1.2/0.8333"
@@ -43647,10 +43724,13 @@ mod tests {
         p.update(&w, PlayerInput::default());
         // F514 c1364 — the wet contact block now runs at its C# slot
         // (`Player.cs:27922`, `:28044-28052`) AFTER the gravity add (`:27540`),
-        // so 6 + 0.4 dry gravity = 6.4 → /2 = 3.2 → capped at 3.
+        // so 6 + 0.4 dry gravity = 6.4 -> /2 = 3.2 -> capped at 3, and then
+        // the same tick's `WetCollision` -> `TryFloatingInFluid` (`:23621`,
+        // `:23650-23655`) sees the centre below the water line and applies
+        // `velocity.Y -= 0.4f`: 3 - 0.4 = 2.6.
         assert!(
-            (p.vy - 3.0).abs() < 0.05,
-            "6 + 0.4 gravity = 6.4, /2 = 3.2 capped 3 (:27540 then :28044-28052): vy={}",
+            (p.vy - 2.6).abs() < 0.05,
+            "6 + 0.4 gravity = 6.4, /2 = 3.2 capped 3, then TryFloatingInFluid -0.4 (:27540, :28044-28052, :23650-23655): vy={}",
             p.vy
         );
         assert_eq!(p.wet_count, 4, "the cooldown decremented once");
@@ -44987,6 +45067,11 @@ mod s1_player_composite_tests {
         // top-left — capture before the tick's integration moves the body.
         let w = pool(LiquidKind::Water);
         let mut p = Player::spawn(&w);
+        // Seat the body in the pool: `Player::spawn` lands on the valid
+        // surface row above it (`Spawn_GetPositionAtSpawn`, `Player.cs:38071-
+        // 38152`), so the spawn left the body dry.
+        p.x = 100.0;
+        p.y = 50.0 * 16.0;
         let spawn_pos = (p.x, p.y);
         p.update(&w, PlayerInput::default());
         assert_eq!(
@@ -45025,6 +45110,8 @@ mod s1_player_composite_tests {
         for (kind, style) in [(LiquidKind::Honey, 1), (LiquidKind::Shimmer, 2), (LiquidKind::Lava, 1)] {
             let w = pool(kind);
             let mut p = Player::spawn(&w);
+            p.x = 100.0;
+            p.y = 50.0 * 16.0; // inside the pool (see the water arm)
             p.update(&w, PlayerInput::default());
             assert_eq!(
                 p.take_splash_sound().map(|(s, ..)| s),
@@ -45037,6 +45124,8 @@ mod s1_player_composite_tests {
         // water (the counter ticks regardless), then leave.
         let w = pool(LiquidKind::Shimmer);
         let mut p = Player::spawn(&w);
+        p.x = 100.0;
+        p.y = 50.0 * 16.0; // inside the pool
         p.update(&w, PlayerInput::default());
         let _ = p.take_splash_sound(); // entry, style 2
         for _ in 0..12 {
@@ -46351,6 +46440,11 @@ mod w4_e1b_witness_tests {
         }
         w.spawn_y = 44;
         let mut p = Player::spawn(&w);
+        // Seat the head in the pool (`Player::spawn` lands on the surface row
+        // above it): `DrownCollision` probes the head at `y - 2`
+        // (`Collision.cs:1572-1578`) and must return true for the gate.
+        p.x = 100.0;
+        p.y = 50.0 * TILE_PX;
         p.lava_wet = true; // wet — the OLD host gate skipped the DRAW
         p.pending_sticky_dust.clear();
         let mut rng = CountRng { ranges: Vec::new() };
@@ -48851,7 +48945,10 @@ mod audit3_f085_tests {
             p.y = 10.0 * TILE_PX;
             p.prev_y = p.y;
             p.vx = 0.0;
-            p.vy = 0.0;
+            // Airborne: the `:26241-26244` rest arm would `RefreshDoubleJumps`
+            // (`:23040` clears `isPerformingJump_DownDash`) on a `vy == 0`
+            // tick, so a Ram Rune dash only exists on a falling player.
+            p.vy = 6.0;
             p.fall_start = 10;
             p.fall_start2 = 10;
             p.is_performing_jump_down_dash = down_dash;
@@ -50621,6 +50718,11 @@ mod audit3_f514_tests {
     fn audit3_c1364_liquid_probe_and_lava_hit_run_in_the_pooled_post_drowning_slot() {
         let w = liquid_pool_world(tr_core::tile::LiquidKind::Lava);
         let mut p = Player::spawn(&w);
+        // `Player::spawn` lands on the surface row above the pool
+        // (`Spawn_GetPositionAtSpawn`, `Player.cs:38071-38152`): seat the body
+        // inside the lava directly so the late probe sees it.
+        p.x = 100.0;
+        p.y = 50.0 * TILE_PX;
         p.max_hp = 500;
         p.hp = 500;
         p.lava_time = 0;
@@ -50753,7 +50855,11 @@ mod audit3_f431_tests {
         p.vy = 1.0;
         p.jump = 0;
         p.control_jump = false;
-        p.wing_frame_visuals(false);
+        // The default machine (`:30736-30814`) sits after the `WingFrame`
+        // arms inside `WingFrame`/`flight_section`; drive the host, not the
+        // arm dispatch alone.
+        let mut g = 0.4;
+        let _ = p.flight_section(&mut g, MAX_FALL);
         assert_eq!(p.visible_wings(), 29);
         assert_eq!(p.wing_frame, 1, "the default airborne rest frame (:30772)");
         let b = p.take_wing_frame_dust().expect("wings == 29 queues the rest roll");
@@ -50767,7 +50873,8 @@ mod audit3_f431_tests {
         q.vy = 1.0;
         q.jump = 0;
         q.control_jump = false;
-        q.wing_frame_visuals(false);
+        let mut qg = 0.4;
+        let _ = q.flight_section(&mut qg, MAX_FALL);
         assert_eq!(q.visible_wings(), 1);
         assert_eq!(q.wing_frame, 1);
         assert!(

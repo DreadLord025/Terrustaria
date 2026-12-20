@@ -961,9 +961,12 @@ mod tests {
     /// c3231 / a19-016: `SurfaceChests`' retry budget is 2000 failures, or
     /// 100 on a skyblock world (`WorldGen.cs:17245-17249`: `int num = 2000;
     /// if (skyblockWorldGen) { num = 100; }`). An all-active-stone world never
-    /// passes the wall gate, so every attempt draws just `(num3, num4)` and
-    /// fails; `width * 0.005 = 4` outer loops spend `4 * 100 * 2 = 800` draws
-    /// instead of `4 * 2000 * 2 = 16000`.
+    /// passes the wall gate, so every attempt fails on the active scan (no
+    /// scan draws); the draw ledger is the `(num3, num4)` pair plus the
+    /// `oceanDepths` redraw loop (`:17266-17270`: `Next(300, width - 300)` +
+    /// `Next(worldSurfaceLow, worldSurface)` until `num3` leaves the ocean
+    /// bands `x < 380 || x > width - 380`, `:10989-11000`). `width * 0.005 = 4`
+    /// outer loops spend `4 * 100` attempts instead of `4 * 2000`.
     #[test]
     fn c3231_surface_chests_skyblock_budget_is_100_failures() {
         let mut world = World::new("sky".into(), 800, 100);
@@ -977,9 +980,15 @@ mod tests {
         let mut rng = Rng(42);
         pass_surface_chests(&mut world, &mut gv, 10.0, 20.0, 50.0, flags(), &mut rng, None);
         let mut replay = Rng(42);
-        for _ in 0..(4 * 100 * 2) {
-            let _ = replay.range(200, 600);
+        let ocean_level = (20.0 + 50.0) / 2.0 + 40.0; // `(worldSurface + rockLayer) / 2 + 40` (`:10989`)
+        for _ in 0..(4 * 100) {
+            let mut num3 = replay.range(200, 600);
+            let mut num4 = replay.range(10, 20);
+            while !((num4 as f64) > ocean_level) && (num3 < 380 || num3 > 800 - 380) {
+                num3 = replay.range(300, 500);
+                num4 = replay.range(10, 20);
+            }
         }
-        assert_eq!(rng.0, replay.0, "4 loops x 100 failed attempts x 2 draws");
+        assert_eq!(rng.0, replay.0, "4 loops x 100 failed attempts + ocean redraws");
     }
 }

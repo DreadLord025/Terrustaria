@@ -5392,11 +5392,17 @@ mod tests {
     // header/flags metadata, the eight payload sections, and the weather-event
     // snapshot (the newest slice).
 
-    /// One frame-important solid tile: kind 3 (`Main.tileFrameImportant[3]`,
-    /// `Main.cs:7920`) so the frames ride the wire (`SaveWorldTiles:1482`).
+    /// One frame-important solid tile: kind 137 (Dart Trap,
+    /// `Main.tileFrameImportant[137]` — `Main.cs:7431` — so the frames ride
+    /// the wire, `SaveWorldTiles:1482`) that also passes
+    /// `TileID.Sets.SaveSlopes[137]` (`TileID.cs:429-433`: `Main.tileSolid[type]
+    /// || NonSolidSaveSlopes[type]`), so the slope/half-brick bytes survive
+    /// `LoadWorldTiles:2658`'s SaveSlopes gate. Kind 3 (Plants) is
+    /// frame-important too but not a SaveSlopes kind, so its slope/half-brick
+    /// bytes are dropped on load exactly like the C#.
     fn solid(frame_x: i16, frame_y: i16) -> Tile {
         let mut t = Tile {
-            kind: 3,
+            kind: 137,
             frame_x,
             frame_y,
             ..Default::default()

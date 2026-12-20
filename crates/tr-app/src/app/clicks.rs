@@ -8527,9 +8527,19 @@ mod tests {
             "the raw physical point misses the bar"
         );
         app.mouse_pos = logical * scale;
+        let pointer = app.hud_pointer();
+        // `PlayerInput.SetZoom_Scaled` (`PlayerInput.cs:2579-2584`) truncates
+        // the reciprocal-scaled pointer to an `int` (`hud_scaled_pointer`),
+        // so the physical point maps back to the logical grid within 1 px;
+        // the drag offset is measured from the pointer the handler sees.
+        let expected_offset = pointer.y - handle[1];
+        assert!(
+            (expected_offset - 4.0).abs() <= 1.0,
+            "the logical handle grab maps back near the 4 px grab offset: {expected_offset}"
+        );
         app.ui_left_press = true;
         app.handle_achievements_clicks();
-        assert_eq!(app.achievements_scroll_drag, Some(4.0));
+        assert_eq!(app.achievements_scroll_drag, Some(expected_offset));
         assert!(!app.ui_left_press, "the logical bar consumed the press");
         // The wheel surface: list right edge at logical, outside physics.
         let list_point = Vec2::new(list[0] + list[2] - 5.0, list[1] + 40.0);
@@ -9875,6 +9885,15 @@ mod tests {
         let mut app = chest_app(vec![slot(9, 1)]);
         app.world = World::new("t".into(), 120, 120);
         place_tile_chest(&mut app, 20, 10);
+        // `LookForTileInteractions` gates the chest arm on
+        // `IsInTileInteractionRange(Simple)` (`Player.cs:32257-32265`): the
+        // spawned player sits at the old flow spawn, so stand it on the
+        // clicked chest's anchor.
+        {
+            let p = app.player.as_mut().unwrap();
+            p.x = 20.0 * 16.0;
+            p.y = 10.0 * 16.0;
+        }
         app.mouse_pos = tile_click(20, 10);
         app.ui_right_press = true;
         app.place_down = true;
@@ -9903,6 +9922,14 @@ mod tests {
             ..Default::default()
         });
         app.player.as_mut().unwrap().chest = 0;
+        // `LookForTileInteractions`' reach gate (`Player.cs:32257-32265`,
+        // `IsInTileInteractionRange(Simple)`): stand the player on the
+        // clicked (40, 10) chest so the open arm is in range.
+        {
+            let p = app.player.as_mut().unwrap();
+            p.x = 40.0 * 16.0;
+            p.y = 10.0 * 16.0;
+        }
         app.mouse_pos = tile_click(40, 10);
         app.ui_right_press = true;
         app.place_down = true;
@@ -13292,8 +13319,14 @@ mod s1_h_7_tests {
         let mouse = torch_mouse(&app);
         app.mouse_pos = mouse;
         // The torch (row 0) is pre-focused (`Main.focusRecipe` defaults to
-        // 0) — one shift-click crafts the x10
-        // (`Main.cs:42272-42274`).
+        // 0) - one shift-click crafts the x10
+        // (`Main.cs:42272-42274`). c0083: the focused-grid arm reads
+        // `_selectedRecipeIndex`, which `OnActivate` seeds from
+        // `Main.availableRecipe[Main.focusRecipe]` (`NewCraftingUI.cs:910`);
+        // the process-wide panel latch starts visible, so this App (opened
+        // directly) never replayed the open edge - seed that selection
+        // (recipes_gen.rs row 0 = Torch x3).
+        app.selected_recipe = Some(0);
         app.keys.insert(KeyCode::ShiftLeft);
         app.ui_left_press = true;
         app.mine_down = true;
@@ -13325,6 +13358,10 @@ mod s1_h_7_tests {
         };
         let mouse = torch_mouse(&app);
         app.mouse_pos = mouse;
+        // Same OnActivate selection seed as `shift_crafts_ten_at_once`
+        // (`NewCraftingUI.cs:910`: `availableRecipe[focusRecipe]` = the
+        // Torch row 0), so the focused grid arm crafts the partial set.
+        app.selected_recipe = Some(0);
         app.keys.insert(KeyCode::ShiftLeft);
         app.ui_left_press = true;
         app.mine_down = true;

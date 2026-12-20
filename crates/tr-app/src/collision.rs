@@ -3418,6 +3418,10 @@ mod tests {
         let mut w = world();
         put(&mut w, 10, 20, 210);
         put(&mut w, 11, 20, 442);
+        // The pad needs a valid support: the mine's `KillTile` frames the
+        // surrounding 3x3 and `CheckProjectilePressurePad` drops an
+        // unsupported pad before the scan reaches it.
+        put(&mut w, 11, 21, 1);
         let mut wiring = tr_core::wiring::Wiring::new();
         let outcome = switch_tiles(
             &mut wiring,

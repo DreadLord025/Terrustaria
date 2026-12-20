@@ -699,7 +699,9 @@ mod tests {
     /// cos/sin to float (`float num = (float)Math.Cos(radians); float num2 =
     /// (float)Math.Sin(radians);`) before the f32 products/sums, so the
     /// matrix keeps the f32-rounded residual cosine of the widened f32
-    /// `PI/2` (~4.371139e-8), not the f64 6.123e-17.
+    /// `PI/2` (~-4.371139e-8: the f32 `FRAC_PI_2` 1.5707964 is slightly
+    /// above the true pi/2, so its cosine is negative), not the f64
+    /// 6.123e-17.
     #[test]
     fn c1444_rotate_casts_cos_sin_to_f32_before_the_products() {
         let angle = std::f32::consts::FRAC_PI_2;
@@ -707,8 +709,8 @@ mod tests {
         let c32 = (angle as f64).cos() as f32;
         assert_eq!(s32, 1.0, "the widened f32 PI/2 sine rounds to 1.0f");
         assert!(
-            (c32 - 4.371139e-8).abs() < 1e-13,
-            "the widened f32 PI/2 cosine is ~4.371139e-8, got {c32}"
+            (c32 + 4.371139e-8).abs() < 1e-13,
+            "the widened f32 PI/2 cosine is ~-4.371139e-8, got {c32}"
         );
         let v = Vec2::new(0.7f32, -0.3f32);
         let want = Vec2::new(v.x * c32 - v.y * s32, v.x * s32 + v.y * c32);

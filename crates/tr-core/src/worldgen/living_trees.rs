@@ -3054,12 +3054,27 @@ mod tests {
             "the classic passage stops at the Underworld line"
         );
         // Skyblock keeps going to height - 19 = 381: row 300 is carved.
-        let t = sky.tile(40, 300).unwrap();
+        // The passage drifts left/right every six rows (`WorldGen.cs:29010-29066`),
+        // so the 3-wide interior at row 300 is not pinned to the entry columns
+        // 38..=42; witness the carved wall-244 air cells somewhere on the row.
+        let carved = (0..80)
+            .filter(|&x| {
+                sky.tile(x, 300)
+                    .is_some_and(|t| !t.active() && t.wall == WALL_LIVING_WOOD)
+            })
+            .count();
         assert!(
-            !t.active() && t.wall == WALL_LIVING_WOOD,
-            "the skyblock passage carves row 300 (active {}, wall {})",
-            t.active(),
-            t.wall
+            carved > 0,
+            "the skyblock passage carves row 300 (no inactive wall-244 cell)"
+        );
+        let classic_carved = (0..80)
+            .filter(|&x| {
+                classic.tile(x, 300).is_some_and(|t| t.wall == WALL_LIVING_WOOD)
+            })
+            .count();
+        assert_eq!(
+            classic_carved, 0,
+            "the classic passage never reaches row 300"
         );
     }
 

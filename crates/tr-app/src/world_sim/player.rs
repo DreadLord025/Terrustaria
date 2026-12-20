@@ -5378,29 +5378,43 @@ mod tests {
     /// wiring's wave-E status arm (`:11968-11980`, inside `UpdateBuffs`
     /// `:25747`) reads the LIVE flag, and the `:25786` clear rides AFTER the
     /// scan. F5-4 moved the scan to its C# position BEFORE the `:25782`
-    /// grant, so — exactly like the source — the effect arms on the NEXT
-    /// tick (`UpdateBuffs` `:25747` precedes the grant `:25782`); the old
-    /// same-tick lead was a recorded port deviation and is gone.
+    /// grant, so — exactly like the source — the effect arms two ticks after
+    /// the shell: tick 1 reads the spawn `wolfAcc` (false) and only
+    /// `UpdateEquips` (`:25814`) arms it; tick 2's night grant adds buff 28
+    /// but the wiring scan (`:25747`) already ran ahead of it (`:25782`);
+    /// tick 3's wiring status arm sees buff 28 + the re-armed `wolfAcc`.
     #[test]
     fn w4_f12_moon_charm_werewolf_chain_through_the_seam() {
         let mut app = ammo_app();
         app.world.day_time = false; // night
         app.equip.armor[3] = slot(485); // Moon Charm
-        // Tick 1: the night grant adds buff 28 AFTER the UpdateBuffs scan, so
-        // the status effect is not up yet; the clear rides after the scan.
+        // Tick 1: the grant reads the spawn `wolfAcc` (false); UpdateEquips
+        // arms it for the next tick.
         tick_ammo(&mut app);
         let p = app.player.as_ref().unwrap();
         assert!(
             !p.were_wolf,
-            "the effect arms on the next tick (UpdateBuffs before the :25601 grant)"
+            "the effect arms later (UpdateBuffs `:25747` precedes the `:25782` grant)"
         );
-        assert!(p.buffs.find_buff_index(28).is_some(), "the night grant (`:25603`)");
+        assert!(
+            p.buffs.find_buff_index(28).is_none(),
+            "tick 1's grant read the pre-UpdateEquips wolfAcc (false)"
+        );
         assert!(
             p.wolf_acc,
-            "UpdateEquips re-arms wolfAcc after the `:25605` clear (next tick's grant)"
+            "UpdateEquips re-arms wolfAcc after the `:25786` clear (next tick's grant)"
         );
-        // Tick 2: the buff persists and the effect re-arms from the
-        // re-granted flag — the C# steady state.
+        // Tick 2: the night grant adds buff 28; the wiring scan already ran.
+        tick_ammo(&mut app);
+        let p = app.player.as_ref().unwrap();
+        assert!(
+            p.buffs.find_buff_index(28).is_some(),
+            "the night grant (`:25782-25785`)"
+        );
+        assert!(!p.were_wolf, "the wiring scan precedes the grant");
+        assert!(p.wolf_acc, "UpdateEquips re-arms wolfAcc again");
+        // Tick 3: the wiring's status arm reads the live buff 28 + wolfAcc —
+        // the C# steady state.
         tick_ammo(&mut app);
         let p = app.player.as_ref().unwrap();
         assert!(p.buffs.find_buff_index(28).is_some(), "the buff stays pinned");
@@ -6208,10 +6222,14 @@ mod tests {
                 generating_or_loading: false,
                 server: false,
             });
-            // Hold right so the rolling arm fires (`controlRight &&
-            // vx < maxRunSpeed`, `Player.cs:19983`); the settle tick brings
-            // `onTrack` up and drains its own cue.
-            app.keys.insert(KeyCode::KeyD);
+            // Hold left so the LEFT rolling arm fires: `controlLeft &&
+            // velocity.X > -maxRunSpeed` with the gate `velocity.X >= 0f`
+            // (`Player.cs:19981-19983`); `vx = 12` braking leftward passes
+            // the sign gate (the right arm `:20039-20041` needs
+            // `velocity.X <= 0f`, so holding right while moving right never
+            // enters it). The settle tick brings `onTrack` up and drains its
+            // own cue.
+            app.keys.insert(KeyCode::KeyA);
             update_player(&mut app, 1.0 / 60.0);
             // Re-seed AFTER the settle so both runs start from the same
             // stream state. The producer's spark gate rolls ride the SEPARATE
@@ -6430,10 +6448,14 @@ mod tests {
             let i = app.world.index(tx, 120);
             app.world.tiles[i].kind = 666;
         }
-        // Park one tick above the surface with a falling velocity: the
-        // move integrates onto the hive, the collision zeroes vy, the
-        // falling latch (pre-move vy > gravity) is up. The hive itself
-        // zeroes the fall-damage counter (`Player.cs:25520-25522`), and the
+        // Park one tick above the surface with a falling velocity. The
+        // landing tick's `Collision.TileCollision` returns the clipped move
+        // vector (`Player.cs:23745-23748` `position += velocity`), so the body
+        // snaps to the hive top with the 6-px gap as the velocity residual;
+        // the NEXT tick's zero move settles `vy` and the `velocity.Y == 0f`
+        // gate fires `FloorVisuals(falling)` (`Player.cs:28479-28481`) with
+        // the pre-move falling latch (`:28267-28275`). The hive itself zeroes
+        // the fall-damage counter (`Player.cs:25520-25522`), and the
         // fall_start pin keeps the grace honest.
         p.y = 120.0 * 16.0 - p.height - 6.0;
         p.vy = 6.0;
@@ -6451,6 +6473,22 @@ mod tests {
         });
         app.gfx_quality.max_dust_to_draw = 6000;
         let seed = 0x4849_5645i32;
+        *app.rngs.stream(RngKey::UpdatePlayers) = UnifiedRandom::new(seed);
+        // Tick 1: the landing tick — the body reaches the hive top and keeps
+        // the TileCollision gap as its residual velocity; no FloorVisuals
+        // yet (`velocity.Y != 0`).
+        update_player(&mut app, 1.0 / 60.0);
+        {
+            let p = app.player.as_ref().unwrap();
+            assert!(
+                p.vy > 0.0 && p.vy < 6.5,
+                "the landing tick carries the TileCollision gap residual: vy={}",
+                p.vy
+            );
+        }
+        // Tick 2: the residual is consumed to 0 and FloorVisuals(falling)
+        // fires the Item177 chime + 20-dust chain. Re-seed so the settle
+        // tick's drain chain starts from a clean stream.
         *app.rngs.stream(RngKey::UpdatePlayers) = UnifiedRandom::new(seed);
         let mut twin = UnifiedRandom::new(seed);
         let before = app.audio.played_count();
@@ -8217,6 +8255,13 @@ mod w4_d80_vampire_sizzle_tests {
             p.mana_max = 200;
             p.mana_max_base = 200;
             p.dead = true;
+            // Keep the respawn timer positive: `UpdateDead` calls
+            // `Spawn(ReviveFromDeath)` the same tick the timer reaches 0
+            // (`Player.cs:17157-17168`), whose `statLife <= 0` arm refills the
+            // pool to `max(pool/2, 100)` (`:37944-37953`). With the timer
+            // running, the tick stays dead and `statLife = 0` (`:17117`) is
+            // observable after it.
+            p.respawn_timer = 3600;
         }
         app.keys.insert(KeyCode::KeyH);
         app.keys.insert(KeyCode::KeyJ);

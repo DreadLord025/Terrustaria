@@ -2092,6 +2092,11 @@ mod tests {
         app.settings.map_enabled = true;
         // A retail-named world (not `.trwld`): the old `is_native_trwld` gate
         // returned before ever attempting the vanilla `.map` (D4-A2).
+        // `WorldMap.ClearEdges` walks the literal 40-tile border bands
+        // (`WorldMap.cs:261-291`), so the map needs at least a 40x40 world;
+        // the 8x8 flow fixture is below the border (the C# would throw into
+        // `WorldMap.Load`'s catch, the port asserts).
+        app.world = tr_core::World::new("flow".into(), 64, 64);
         app.world_path = dir.join("Imported.wld");
         app.world.world_id = 4242;
         app.world.generator_version = 0;
@@ -2305,6 +2310,11 @@ mod chest_save_tests {
             ..Default::default()
         };
         crate::player_file::write_player_file(&plr, &file).expect("the .plr writes");
+        // The vanilla per-player sidecar lives in the `<plr-stem>/` folder
+        // (`<player folder>/<world>.trplayer`, `player_path_for_player` /
+        // `MapHelper`'s `playerPath[..-4]` derivation); the real save tree has
+        // that folder, so create it like the game's character create does.
+        std::fs::create_dir_all(plr.with_extension("")).expect("the player folder");
         // The sidecar: hp 250 (newer session state) + a position. c0221/F092:
         // the sidecar is character-scoped (`Player.InternalSavePlayerFile`
         // keys the whole player state on `playerFile.Path`, `Player.cs:55440-55471`),

@@ -816,7 +816,7 @@ mod tests {
     use crate::tile::{FLAG_ACTIVE, FLAG_HALF_BRICK};
     use crate::tiledata as td;
     use crate::world::World;
-    use crate::worldgen::{GenOptions, TILE_DIRT, TILE_GRASS, generate};
+    use crate::worldgen::{GenOptions, TILE_DIRT, TILE_GRASS};
 
     /// W4-d103 pass 20: a stone column with air on both sides, solid below
     /// and water on the left — sweep 1 pounds the edge cell (the two
@@ -905,35 +905,29 @@ mod tests {
         assert_eq!(a.tiles, b.tiles, "a == b");
     }
 
-    /// `lake_center`, `lake_half` and the water line (first row with liquid).
-    fn lake_params(w: &World) -> (i32, i32, i32) {
-        let center = (w.width / 2 + 150).min(w.width - 80);
-        let level = (0..w.height)
-            .find(|&y| w.tile(center, y).unwrap().liquid > 0)
-            .expect("lake has no water at its centre");
-        (center, 32, level)
-    }
-
-    /// The ground row below any sky objects (the floating islands' clouds
-    /// hang over the terrain — the first solid from the sky is not the
-    /// ground anymore; walk down to the first dirt tile).
-    fn ground_row(w: &crate::world::World, x: i32) -> i32 {
-        let mut y = w.surface_of(x);
-        while y < w.height - 2 && w.tile(x, y).unwrap().kind != TILE_DIRT {
-            y += 1;
-        }
-        y
-    }
-
     #[test]
     fn lake_water_stays_at_or_below_the_water_line() {
-        let mut w = generate(&GenOptions::default());
-        w.compute_column_surface();
-        let (center, half, level) = lake_params(&w);
+        // The full-world `generate()` now runs the C# `Lakes` pass ->
+        // `SonOfLakinater` (`WorldGen.cs:14624-14766`, `:81124-81308`), whose
+        // lake is a drifting ellipse rather than a flat span; the old
+        // near-spawn lake pin belongs to the compact `place_liquids` carve,
+        // so exercise that carve on the isolated fixture.
+        let (mut world, mut map, layers) = lake_carve_fixture();
+        let (center, half, level) = (map.lake_center, map.lake_half, map.lake_level);
+        let width = world.width;
+        place_liquids(
+            &mut world,
+            &mut Rng(0x5EED),
+            &mut map,
+            &layers,
+            width,
+            &[],
+            0,
+        );
         // The rim must stand above the water line so the lake is not a perched pool.
         let rim_low = [center - half - 1, center + half + 1]
             .iter()
-            .map(|&x| w.surface_of(x))
+            .map(|&x| map.heights[x as usize])
             .min()
             .unwrap();
         assert!(rim_low <= level, "lake rim is below the water line");
@@ -943,18 +937,18 @@ mod tests {
             // Nothing above the water line, including the dry banks.
             for y in 0..level {
                 assert_eq!(
-                    w.tile(x, y).unwrap().liquid,
+                    world.tile(x, y).unwrap().liquid,
                     0,
                     "liquid above the lake surface at {x},{y}"
                 );
             }
             // Inside the bowl: water only in air over the solid floor.
             for y in level..level + 8 {
-                let t = w.tile(x, y).unwrap();
+                let t = world.tile(x, y).unwrap();
                 if t.liquid > 0 {
                     assert!(!t.active(), "liquid inside a solid tile at {x},{y}");
                     assert!(
-                        y < w.surface_of(x),
+                        y < map.heights[x as usize],
                         "liquid floats above the ground surface at {x},{y}"
                     );
                 }

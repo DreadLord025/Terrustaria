@@ -273,7 +273,11 @@ fn surface_height_map_impl(
     // caves/ore passes cannot punch through the floor.
     let lake_center = (spawn_center + 150).min(width - 80);
     let lake_half = 32;
-    let lake_level = (surface[lake_center as usize] + 1).clamp(90, height - 300);
+    // Sub-vanilla height guard: the upper bound `height - 300` drops below
+    // the 90 floor on worlds shorter than 390 rows, and `i32::clamp` panics
+    // when `min > max` (the band target is the 1200-row vanilla world).
+    let lake_hi = (height - 300).max(90);
+    let lake_level = (surface[lake_center as usize] + 1).clamp(90, lake_hi);
     // The two rim columns are flattened too, so the shore grass sits exactly at the
     // water line and no backdrop shows through a step.
     for dx in -(lake_half + 2)..=(lake_half + 2) {

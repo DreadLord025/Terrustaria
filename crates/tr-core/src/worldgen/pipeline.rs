@@ -12341,6 +12341,13 @@ mod tests {
         let mut gv = GenVars::default();
         gv.water_line = 100;
         gv.lava_line = 150;
+        // `DoExtraLiquidFinish`'s `QuickWater(-2)` calls `ShimmerRemoveWater`
+        // (`WorldGen.cs:34823-34851`), which clears every non-shimmer liquid
+        // inside the 150-radius circle around `GenVars.shimmerPosition` —
+        // `(0, 0)` on a default `GenVars` would erase the (5, 70) cup. A
+        // real world's Shimmer pass sets the position; pin it away from the
+        // fixture so the underworld re-type is observable.
+        gv.shimmer_position = Some((35, 250));
         do_extra_liquid_finish(&mut world, &gv, &mut Rng::from_seed(3), &opts);
         let t = world.tiles[i];
         assert!(!t.active(), "fullbright 373 deactivates");

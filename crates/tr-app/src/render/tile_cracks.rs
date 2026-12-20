@@ -621,6 +621,13 @@ pub(crate) fn fresh_wobble_quads(
             // `:29-44`; `ttl > 0` rules out a Prepare without AddDamage).
             let add_damage_edge = obj.damage > wobble.last_damage[i]
                 || obj.time_to_live > wobble.last_ttl[i]
+                // `AddDamage` resets the TTL to 60 (`HitTile.cs:62`); a prune
+                // between draws lowers it and may also lower the damage, so a
+                // prune + `AddDamage` whose added damage still lands below the
+                // last drawn damage leaves `ttl == 60` with a changed damage.
+                // A prune-only observation has `ttl < 60`, so it cannot fire.
+                || (obj.time_to_live == tr_core::hit_tile::TIMETOLIVE
+                    && obj.damage != wobble.last_damage[i])
                 || (obj.clear_generation != wobble.generations[i] && obj.time_to_live > 0);
             if add_damage_edge {
                 wobble.elapsed[i] = 0;

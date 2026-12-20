@@ -2552,7 +2552,19 @@ mod tests {
         // plus the re-frame torch kill's style item (523, frameY 22*8),
         // no dust (`Dust.cs:94-97`).
         let server = net::Server::start(0, String::new()).unwrap();
+        // The `17` reader forces `flag23 = true` when the sender's section was
+        // never streamed (`Netplay.Clients[whoAmI].TileSections[...]`,
+        // `MessageBuffer.cs:1200-1203`), so register a peer slot and mark
+        // section (0,0) sent before the host success arm.
+        let _peer = std::net::TcpStream::connect(server.addr()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while server.client_count() < 1 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(server.client_count(), 1, "the sender slot registered");
         let mut host = flow_app(None, vec![], vec![]);
+        server.ensure_sections(1, host.world.width, host.world.height);
+        server.mark_section_sent(1, net::section_x(4), net::section_y(3));
         let idx = host.world.index(4, 3);
         host.world.tiles[idx] = tr_core::Tile {
             kind: 4,

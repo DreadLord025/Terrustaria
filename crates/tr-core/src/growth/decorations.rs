@@ -1346,10 +1346,15 @@ mod tests {
             "the jungle arm takes 2 (68) and 4 (136), saw {jungle:?}"
         );
 
-        // The mushroom grass 80: style 6 (204) with free sides.
+        // The mushroom grass arm (`:71361-71366`) keys on tile type 80
+        // (cactus): the `PlaceTile` tail's SquareTileFrame dispatches
+        // `CheckCactus` (`:54116-54158`), whose ground test needs the cactus
+        // base to stand on conversion sand (53) — otherwise the soil dies and
+        // `CheckDye` takes the new plant with it.
         let mut w3 = world();
         w3.world_surface = 250.0;
         put(&mut w3, 100, 220, 80, 0);
+        put(&mut w3, 100, 221, 53, 0); // sand ground under the cactus-80 soil
         let mut rng = UnifiedRandom::new(3);
         plant_dye(&mut w3, 100, 220, false, &mut rng);
         assert_eq!(

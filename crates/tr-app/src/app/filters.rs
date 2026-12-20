@@ -2495,7 +2495,8 @@ mod tests {
         assert_eq!(
             tower_passes,
             vec![
-                ([1.0, 0.0, 0.9, 0.0], 0.35, [1490.0, 290.0]), // Nebula first
+                // `SceneState.cs:106`: `ClosestNPCPosition[507] - new Vector2(0f, 10f)`.
+                ([1.0, 0.0, 0.9, 0.0], 0.35, [1500.0, 290.0]), // Nebula first
                 ([1.0, 0.7, 0.0, 0.0], 0.3, [1600.0, 490.0]),  // Solar second
                 ([0.0, 0.7, 0.7, 0.0], 0.5, [1700.0, 290.0]),  // Vortex last (top)
             ],

@@ -7935,9 +7935,13 @@ mod audit3_fix_tests {
             "the 711 sprite uses the drawdata size"
         );
         assert!(arm.contains("boulder_pos,") && arm.contains("[dw, dh],"));
-        // The generic else uses the same size/anchor/flip contract.
-        let tail = &body[generic..];
-        assert!(tail.contains("let (dw, dh) = (dd.width as f32, dd.height as f32);"));
+        // The generic else uses the same size/anchor/flip contract; its
+        // `(dw, dh)` size is computed just before `flat_uv`.
+        let size = body[..generic]
+            .rfind("let (dw, dh) = (dd.width as f32, dd.height as f32);")
+            .expect("generic else computes the drawdata size");
+        let tail = &body[size..];
+        assert!(tail.contains("let flat_uv = flat_src_uv("));
         assert!(tail.contains("let num5 = if dd.no_width_adjust {"));
         assert!(tail.contains("let flat_uv = flip_uv(flat_uv, dd.flip);"));
         assert!(tail.contains("[dw, dh],"));
@@ -8498,13 +8502,16 @@ mod f576_audit3_tests {
     fn c2254_flame_tints_keep_their_alpha_without_lift() {
         let raw = include_str!("tiles.rs");
         let src = raw.replace("\r\n", "\n");
-        assert!(!src.contains("pushed with alpha 1"), "stale alpha-lift claim");
-        assert!(!src.contains("dims the flame"), "stale dim claim");
+        // Scan the production half only: this test's own literals below
+        // would otherwise match the source scan.
+        let prod = &src[..src.find("\n#[cfg(test)]\nmod tests {").unwrap()];
+        assert!(!prod.contains("pushed with alpha 1"), "stale alpha-lift claim");
+        assert!(!prod.contains("dims the flame"), "stale dim claim");
         let f = &src[src.find("fn draw_tile_flames(").unwrap()..];
         let f = &f[..f.find("#[cfg(test)]").unwrap()];
         assert!(f.contains("g.color,"), "glow quads push the flame colour as-is");
         assert!(f.contains("q.color,"), "flame quads push the flame colour as-is");
-        assert!(src.contains("BlendMode::AlphaBlend"));
+        assert!(prod.contains("BlendMode::AlphaBlend"));
     }
 
     /// F557 c2141 — `Draw` `continue`s every 519 cell (`TileDrawing.cs:687-692`)

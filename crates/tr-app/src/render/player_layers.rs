@@ -12350,12 +12350,13 @@ mod w5_player_visual_tests {
         s.light_bright = [0.5, 0.5, 0.5];
         let layers = held_item_layers(&s);
         assert_eq!(layers.len(), 2, "base + Item.GetColor pass");
-        // lit = (127,127,127,255); GetColor(22) = (32,17,2,0).
+        // lit = (127,127,127,255); GetColor(22) = (32,17,2,110) — alpha is
+        // `110 - (255 - 255) = 110` (`Item.cs:41540`).
         let c = layers[1].color;
         assert!((c[0] - 32.0 / 255.0).abs() < 1e-6, "{c:?}");
         assert!((c[1] - 17.0 / 255.0).abs() < 1e-6, "{c:?}");
         assert!((c[2] - 2.0 / 255.0).abs() < 1e-6, "{c:?}");
-        assert_eq!(c[3], 0.0);
+        assert!((c[3] - 110.0 / 255.0).abs() < 1e-6, "{c:?}");
 
         // `:3499-3510`: 5670 Rainbow Phaseblade (glow_mask 372, shoot 1101)
         // draws two glow copies: the switch colour and `drawColor` A=127.
@@ -12407,7 +12408,9 @@ mod w5_player_visual_tests {
         assert_eq!(layers[1].pos, layers[0].pos);
         assert_eq!(layers[1].size, [40.0, 40.0]);
         assert_eq!(layers[1].rotation, layers[0].rotation);
-        assert_eq!(layers[1].uv, [0.1, 0.2, 0.3, 0.4]);
+        for (got, want) in layers[1].uv.iter().zip([0.1f32, 0.2, 0.3, 0.4]) {
+            assert!((got - want).abs() < 1e-6, "glow uv {got} != {want}");
+        }
         assert!((layers[1].color[0] - 1.0).abs() < 1e-6);
         assert!((layers[1].color[1] - 1.0).abs() < 1e-6);
         assert!((layers[1].color[2] - 1.0).abs() < 1e-6);

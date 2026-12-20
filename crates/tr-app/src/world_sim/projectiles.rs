@@ -3184,6 +3184,11 @@ mod s1_e_21h_sound_stream_tests {
         app.audio.set_listener(listener(0.0));
         update_projectiles(&mut app, 1.0 / 60.0);
         let mut dust_witness = UnifiedRandom::new(0);
+        // `Projectile.cs:17069-17077` — the Jester's Arrow's per-tick AI
+        // trail (`Next(3)` type pick + one `NewDust`, 7 draws) queues on the
+        // dying sub-step BEFORE the Kill burst.
+        let _ = dust_witness.next_max(3);
+        witness_new_dust(&mut dust_witness, 8, 8);
         for _ in 0..60 {
             let _ = dust_witness.next_max(3);
             witness_new_dust(&mut dust_witness, 8, 8);
@@ -3191,7 +3196,7 @@ mod s1_e_21h_sound_stream_tests {
         assert_eq!(
             *app.rngs.stream(RngKey::UpdateProjectiles),
             dust_witness,
-            "60x (Next(3) + NewDust): the kill burst; the muted cue adds none"
+            "the 7-draw AI trail + 60x (Next(3) + NewDust): the kill burst; the muted cue adds none"
         );
         for key in RngKey::ALL {
             if key == RngKey::UpdateProjectiles {
@@ -3211,6 +3216,8 @@ mod s1_e_21h_sound_stream_tests {
         update_projectiles(&mut app, 1.0 / 60.0);
         let mut witness = UnifiedRandom::new(0);
         let _ = witness.next_range(-6, 7);
+        let _ = witness.next_max(3);
+        witness_new_dust(&mut witness, 8, 8);
         for _ in 0..60 {
             let _ = witness.next_max(3);
             witness_new_dust(&mut witness, 8, 8);
@@ -3218,7 +3225,7 @@ mod s1_e_21h_sound_stream_tests {
         assert_eq!(
             *app.rngs.stream(RngKey::UpdateProjectiles),
             witness,
-            "one case-2 pitch draw for the death cue, then the 60-dust burst"
+            "one case-2 pitch draw for the death cue, the 7-draw AI trail, then the 60-dust burst"
         );
         let arrow_dusts = (0..tr_core::particles::DUST_SENTINEL)
             .filter(|&i| {
@@ -3226,7 +3233,10 @@ mod s1_e_21h_sound_stream_tests {
                 d.active && matches!(d.dust_type, 15 | 57 | 58)
             })
             .count();
-        assert_eq!(arrow_dusts, 60, "the 60-dust JestersArrow kill burst");
+        assert_eq!(
+            arrow_dusts, 61,
+            "one Jester's Arrow AI-trail dust + the 60-dust kill burst"
+        );
         for key in RngKey::ALL {
             if key == RngKey::UpdateProjectiles {
                 continue;

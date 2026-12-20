@@ -428,7 +428,14 @@ mod tests {
     #[test]
     fn w4_g88_cced_zeroes_the_swing_and_refuses() {
         let mut app = rig(3, 400);
-        app.player.as_mut().unwrap().buffs.add_buff(156, 600); // Petrified
+        // `CCed` reads the `stoned` field (`Player.cs:3364-3374`) that
+        // `UpdateBuffs` arms (`:10132-10135`); this direct check rig bypasses
+        // the tick, so arm the folded flag the Petrified buff would set (c1291).
+        {
+            let p = app.player.as_mut().unwrap();
+            p.buffs.add_buff(156, 600); // Petrified
+            p.stoned = true;
+        }
         press(&mut app);
         assert!(!life_fruit_item_check(&mut app, true));
         assert_eq!(app.swing, 0.0);

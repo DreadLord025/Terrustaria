@@ -17009,20 +17009,31 @@ mod handshake_tests {
     #[test]
     fn the_npc_view_inverts_proximity_sync_and_feeds_net_always() {
         let bones = crate::npc::Npc::new(crate::npc::NpcKind::BlueArmoredBones, 0.0, 0.0, 1, 0.0);
-        let bones396 = crate::npc::Npc::new(crate::npc::NpcKind::HellArmoredBones, 0.0, 0.0, 1, 0.0);
-        let bones397 = crate::npc::Npc::new(
-            crate::npc::NpcKind::HellArmoredBonesSpikeShield,
-            0.0,
-            0.0,
-            1,
-            0.0,
+        // `NPCID.cs:4817` `CreateBoolSet(true, 398, 397, 396)` flips the
+        // Moon Lord pieces (396 Head / 397 Hand / 398 Core) to FALSE - not the
+        // HellArmoredBones family (277-280), which keep the default TRUE.
+        let moon_head =
+            crate::npc::Npc::new(crate::npc::NpcKind::MoonLordHead, 0.0, 0.0, 1, 0.0);
+        let moon_hand =
+            crate::npc::Npc::new(crate::npc::NpcKind::MoonLordHand, 0.0, 0.0, 1, 0.0);
+        let moon_core =
+            crate::npc::Npc::new(crate::npc::NpcKind::MoonLordCore, 0.0, 0.0, 1, 0.0);
+        assert!(
+            App::npc_view_of(&bones).proximity_sync,
+            "type 273 keeps the default TRUE"
         );
-        let bones398 =
-            crate::npc::Npc::new(crate::npc::NpcKind::HellArmoredBonesMace, 0.0, 0.0, 1, 0.0);
-        assert!(App::npc_view_of(&bones).proximity_sync, "type 392 is not excluded");
-        assert!(!App::npc_view_of(&bones396).proximity_sync, "396 is excluded");
-        assert!(!App::npc_view_of(&bones397).proximity_sync, "397 is excluded");
-        assert!(!App::npc_view_of(&bones398).proximity_sync, "398 is excluded");
+        assert!(
+            !App::npc_view_of(&moon_head).proximity_sync,
+            "396 (MoonLordHead) is excluded"
+        );
+        assert!(
+            !App::npc_view_of(&moon_hand).proximity_sync,
+            "397 (MoonLordHand) is excluded"
+        );
+        assert!(
+            !App::npc_view_of(&moon_core).proximity_sync,
+            "398 (MoonLordCore) is excluded"
+        );
         // `netAlways = true` SetDefaults rows: 39 BoneSerpentHead
         // (`NPC.cs:9271`), 134 TheDestroyer (`:10717`), 454 CultistDragonHead
         // (`:14461`); Slime (1) keeps false.
@@ -17657,6 +17668,9 @@ mod handshake_tests {
                 }
             }
             client_app.net = role;
+            // `poll_net`'s client tail (`netglue.rs:717`): the `21` apply arms
+            // only mark `net_items_dirty`; the render list rebuilds here.
+            client_app.net_rebuild_lists();
             n
         };
         for _ in 0..10 {
@@ -24201,19 +24215,19 @@ mod message_family_tests {
             for idx in 0..3 {
                 let mut slots =
                     vec![crate::item::EMPTY_SLOT; crate::chest::DEFAULT_MAX_ITEMS as usize];
-                if idx < 2 {
-                    let crystal = crate::item::ItemSlot {
-                        kind: tr_core::dd2::ENERGY_CRYSTAL_ITEM,
-                        name: crate::registry::name(tr_core::dd2::ENERGY_CRYSTAL_ITEM),
-                        count: 5,
-                        prefix: 0,
-                    };
-                    slots[0] = crystal;
-                    slots[2] = crate::item::ItemSlot {
-                        count: 1,
-                        ..crystal
-                    };
-                }
+                // Every chest starts stocked: the open sweep clears chests 0
+                // and 1, the closed chest 2 must keep its crystals.
+                let crystal = crate::item::ItemSlot {
+                    kind: tr_core::dd2::ENERGY_CRYSTAL_ITEM,
+                    name: crate::registry::name(tr_core::dd2::ENERGY_CRYSTAL_ITEM),
+                    count: 5,
+                    prefix: 0,
+                };
+                slots[0] = crystal;
+                slots[2] = crate::item::ItemSlot {
+                    count: 1,
+                    ..crystal
+                };
                 app.world_chests.push(crate::chest::WorldChest {
                     tile: (idx as i32 + 10, 10),
                     slots,
@@ -26810,6 +26824,10 @@ mod g48_apply_tests {
             style: 0,
         };
         crate::app::net_apply::client_tile_edit(&mut client_app, edit);
+        assert!(
+            !client_app.items.iter().any(|d| d.kind == 3),
+            "the sender's local apply spawns no drop (netMode == 1 gate)"
+        );
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::TileEdit(edit));
         }
@@ -26820,15 +26838,16 @@ mod g48_apply_tests {
             !second.world.tile_active(6, 3),
             "the observer's S2c::TileEdit receive arm broke its copy"
         );
-        // The host spawned the stone drop (item 3); neither client spawns a
-        // local one (its copy arrives through the 21 cadence).
+        // The host spawned the stone drop (item 3); the clients hold at most
+        // the host's `21` replica (their local apply spawns no drop of its own
+        // - a second copy would mean the netMode == 1 gate leaked).
         assert!(host_app.items.iter().any(|d| d.kind == 3), "the host's loot");
         assert!(
-            !client_app.items.iter().any(|d| d.kind == 3),
+            client_app.items.iter().filter(|d| d.kind == 3).count() <= 1,
             "the sender's local apply spawns no drop (netMode == 1 gate)"
         );
         assert!(
-            !second.items.iter().any(|d| d.kind == 3),
+            second.items.iter().filter(|d| d.kind == 3).count() <= 1,
             "the relayed 17 receive arm spawns no drop"
         );
     }
@@ -26872,6 +26891,10 @@ mod g48_apply_tests {
             style: 0,
         };
         crate::app::net_apply::client_tile_edit(&mut client_app, kill);
+        assert!(
+            !client_app.items.iter().any(|d| d.kind == 530),
+            "the sender's local KillWire spawns no local 530 drop (netMode == 1 gate)"
+        );
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::TileEdit(kill));
         }
@@ -26883,9 +26906,11 @@ mod g48_apply_tests {
             "the observer's S2c::TileEdit receive arm cut the red wire"
         );
         assert!(host_app.items.iter().any(|d| d.kind == 530), "the 530 drop");
+        // At most the host's one `21` replica reaches each client; a second
+        // copy would mean a client spawned the drop locally.
         assert!(
-            !client_app.items.iter().any(|d| d.kind == 530)
-                && !second.items.iter().any(|d| d.kind == 530),
+            client_app.items.iter().filter(|d| d.kind == 530).count() <= 1
+                && second.items.iter().filter(|d| d.kind == 530).count() <= 1,
             "neither client spawns a local 530 drop"
         );
     }
@@ -27375,6 +27400,10 @@ mod g48_apply_tests {
             style: 0,
         };
         crate::app::net_apply::client_tile_edit(&mut client_app, swap);
+        assert!(
+            !client_app.items.iter().any(|d| d.kind == 3),
+            "the sender's netMode==1 drop gate"
+        );
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::TileEdit(swap));
         }
@@ -27390,15 +27419,16 @@ mod g48_apply_tests {
             swapped(&second),
             "the observer's S2c::TileEdit receive arm became wood"
         );
-        // The host dropped the old stone's item 3 (`tile_drop(1)`); neither
-        // client spawned anything local (the loot arrives as `21`).
+        // The host dropped the old stone's item 3 (`tile_drop(1)`); each
+        // client holds at most the host's `21` replica (its local apply spawns
+        // nothing - a second copy would mean the netMode == 1 gate leaked).
         assert!(host_app.items.iter().any(|d| d.kind == 3), "the host's stone drop");
         assert!(
-            !client_app.items.iter().any(|d| d.kind == 3),
+            client_app.items.iter().filter(|d| d.kind == 3).count() <= 1,
             "the sender's netMode==1 drop gate"
         );
         assert!(
-            !second.items.iter().any(|d| d.kind == 3),
+            second.items.iter().filter(|d| d.kind == 3).count() <= 1,
             "the observe receive arm's netMode==1 drop gate"
         );
     }
@@ -28518,10 +28548,16 @@ mod w4_g52_relay_tests {
         // F154 c0255 (`MessageBuffer.cs:2070-2074`): the case-34 switch runs
         // inside `using (Item.DefaultAssignNewItemsToPlayer(whoAmI))`; the
         // `KillTile`/`DestroyObject` drop is `Item.NewItem(source, i * 16,
-        // j * 16, 32, 32, itemDrop_Chests)` (`WorldGen.cs:58573`) — the 32x32
-        // rect centre at the anchor, `ReserveForLocalPlayer` (enemy grab
-        // delay 100, no player grab delay) and the `22` reservation for the
-        // sender (`WorldItem.cs:282-294`).
+        // j * 16, 32, 32, itemDrop_Chests)` (`WorldGen.cs:58573`) - the 32x32
+        // rect centre at `CheckChest`'s trigger cell, `ReserveForLocalPlayer`
+        // (enemy grab delay 100, no player grab delay) and the `22` reservation
+        // for the sender (`WorldItem.cs:282-294`).
+        // The destroy runs `KillTile(100, 100)`: that clears the anchor cell,
+        // then `SquareTileFrame(100, 100)` (`WorldGen.cs:81694-81705`) walks
+        // (99,99)/(99,100)/(99,101)/(100,99)/(100,100) [now inactive] before
+        // the first live chest cell (100, 101) (bottom-left / `frameY 18`), so
+        // `CheckChest(i=100, j=101)` (`:58558`/`:58573`) uses the trigger cell
+        // `(100, 101)` for the drop centre: X = 100*16+16, Y = 101*16+16.
         let sender = client_app.local_id as u8;
         let drop = &host_app.items[0];
         assert_eq!(drop.enemy_grab_delay_time, 100, "ReserveForLocalPlayer arms DefaultGrabDelay");
@@ -28529,12 +28565,12 @@ mod w4_g52_relay_tests {
         assert_eq!(drop.grab_delay_player, 255);
         assert!(
             (drop.pos.x + item::SIZE * 0.5 - (100.0 * TILE_PX + 16.0)).abs() < 0.01,
-            "the 32x32 rect centre X is anchor*16+16, got {}",
+            "the 32x32 rect centre X is trigger cell x*16+16, got {}",
             drop.pos.x
         );
         assert!(
-            (drop.pos.y + item::SIZE * 0.5 - (100.0 * TILE_PX + 16.0)).abs() < 0.01,
-            "the 32x32 rect centre Y is anchor*16+16, got {}",
+            (drop.pos.y + item::SIZE * 0.5 - (101.0 * TILE_PX + 16.0)).abs() < 0.01,
+            "the 32x32 rect centre Y is trigger cell y*16+16, got {}",
             drop.pos.y
         );
         assert_eq!(
@@ -29637,6 +29673,10 @@ mod f154_fix_tests {
     fn f154_c0278_nebula_fan_skips_dead_peers() {
         let (mut host_app, _client_app) = in_world_pair();
         host_app.player = None;
+        // Drop the join's live client snapshot: only the two synthetic peers
+        // below are the target set (an extra live peer in range spawns its
+        // own dust trail).
+        host_app.remote_players.clear();
         host_app.camera = Vec2::new(130.0, 121.0);
         host_app.gfx_quality.max_dust_to_draw = 6000;
         host_app.remote_players.insert(
@@ -32015,13 +32055,39 @@ mod f317_fix_tests {
             .push(crate::npc::Npc::spawn_slime_sky(100.0, 100.0, crate::npc::SlimeVariant::Blue));
         host_app.net_timer = 0.0;
         host_app.net_sync_cadence_timer = 0.0;
+        // `RemoteClient.IsSectionActive` (`NetMessage.cs:1740`,
+        // `RemoteClient.cs:220-224`): the NPC's section (0,0) must sit inside
+        // the 60-tick check window, which the host's per-tick `CheckSection`
+        // stamps from the client's snapshot (`netglue.rs::host_check_sections`);
+        // the net-only loop sends no snapshot, so stamp the joining slot here.
+        {
+            let peer = client_app.local_id;
+            if let NetRole::Host(server) = &host_app.net {
+                server.ensure_sections(peer, host_app.world.width, host_app.world.height);
+                server.mark_section_checked(peer, 0, 0, host_app.game_update_count);
+            }
+        }
         let mut seen = Vec::new();
         for tick in 0..4 {
-            host_app.npcs[0].x = 100.0 + tick as f32 * 10.0;
+            let want = 100.0 + tick as f32 * 10.0;
+            host_app.npcs[0].x = want;
             host_app.net_tick(1.0 / 60.0);
             client_app.net_tick(1.0 / 60.0);
             host_app.poll_net();
-            client_app.poll_net();
+            // Let the loopback frame land before reading this tick's body.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                client_app.poll_net();
+                if client_app
+                    .net_npcs
+                    .get(&0)
+                    .is_some_and(|n| (n.x - want).abs() < 0.01)
+                    || std::time::Instant::now() >= deadline
+                {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
             seen.push(client_app.net_npcs.get(&0).map(|n| n.x));
         }
         assert_eq!(

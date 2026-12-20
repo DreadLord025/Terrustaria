@@ -7710,8 +7710,20 @@ mod tests {
     /// The y-parameterized twin (pixels) — the underground tests spawn at
     /// their depth band.
     fn outcome_at(ctx: &SpawnContext<'_>, seed: u64, y_px: i32) -> Option<(NpcKind, SlimeVariant)> {
+        outcome_at_x(ctx, seed, 210, y_px)
+    }
+
+    /// [`outcome_at`] at an explicit spawn column (the 205-215-column
+    /// fixtures keep the default 210; the surface-water-pool fixtures sit at
+    /// column 400).
+    fn outcome_at_x(
+        ctx: &SpawnContext<'_>,
+        seed: u64,
+        x: i32,
+        y_px: i32,
+    ) -> Option<(NpcKind, SlimeVariant)> {
         let mut rng = UnifiedRandom::new(seed as i32);
-        spawn_npc_at(ctx, &mut rng, 210, y_px, false, false, false).map(|n| (n.kind, n.slime))
+        spawn_npc_at(ctx, &mut rng, x, y_px, false, false, false).map(|n| (n.kind, n.slime))
     }
 
     #[test]
@@ -8421,13 +8433,18 @@ mod tests {
             // shadow-candle/water/AnyNPCs(453) gates are open in this
             // fixture). `:5024` needs hardmode, the Tim depth is off at
             // y=350 (`(320 + 700) / 2 = 510`), marble/granite are absent.
-            if probe.next_max(2) == 0 {
-                if probe.next_max(35) == 0 {
-                    continue;
-                }
-                if probe.next_max(80) == 0 {
-                    continue;
-                }
+            // A MISS on the `Next(2)` gate takes the `:5208-5249` else-if
+            // chain (Cave Bat here) — the miner `:5090` and the grid `:5112`
+            // live INSIDE the `Next(2) == 0` branch, so a gate miss never
+            // reaches them.
+            if probe.next_max(2) != 0 {
+                continue;
+            }
+            if probe.next_max(35) == 0 {
+                continue;
+            }
+            if probe.next_max(80) == 0 {
+                continue;
             }
             // `:5090` miner (old tail / F466 scope) and `:5112` grid.
             if probe.next_max(20) == 0 || probe.next_max(3) != 0 {
@@ -8454,11 +8471,11 @@ mod tests {
             if want.next_max(2) == 0 {
                 let _ = want.next_max(35);
                 let _ = want.next_max(80);
+                let _ = want.next_max(20);
+                let _ = want.next_max(3);
+                let _ = want.next_max(2);
+                let _ = want.next_max(3);
             }
-            let _ = want.next_max(20);
-            let _ = want.next_max(3);
-            let _ = want.next_max(2);
-            let _ = want.next_max(3);
             assert_eq!(
                 rng.next_max(1000),
                 want.next_max(1000),
@@ -11924,7 +11941,7 @@ mod tests {
         let c = ctx(&w, 100.0 * 16.0, true);
         let (mut turtles, mut ducks, mut white) = (0, 0, 0);
         for seed in 1..3000u64 {
-            match outcome_at(&c, seed, 100 * 16) {
+            match outcome_at_x(&c, seed, 400, 100 * 16) {
                 Some((NpcKind::Turtle, _)) => turtles += 1,
                 Some((NpcKind::Duck, _)) => ducks += 1,
                 Some((NpcKind::DuckWhite, _)) => white += 1,
@@ -11950,7 +11967,7 @@ mod tests {
         c.luck = 1.0; // widens the RollLuck(400) hit band
         let (mut gold_goldfish, mut goldfish) = (0, 0);
         for seed in 1..30000u64 {
-            match outcome_at(&c, seed, 100 * 16) {
+            match outcome_at_x(&c, seed, 400, 100 * 16) {
                 Some((NpcKind::GoldGoldfish, _)) => gold_goldfish += 1,
                 Some((NpcKind::Goldfish, _)) => goldfish += 1,
                 _ => {}
@@ -12022,8 +12039,8 @@ mod tests {
         let mut flips = 0;
         let mut grebes = 0;
         for seed in 1..3000u64 {
-            let calm = outcome_at(&c_calm, seed, 100 * 16).map(|(k, _)| k);
-            let wind = outcome_at(&c_wind, seed, 100 * 16).map(|(k, _)| k);
+            let calm = outcome_at_x(&c_calm, seed, 400, 100 * 16).map(|(k, _)| k);
+            let wind = outcome_at_x(&c_wind, seed, 400, 100 * 16).map(|(k, _)| k);
             if wind == Some(NpcKind::Grebe) {
                 grebes += 1;
             }

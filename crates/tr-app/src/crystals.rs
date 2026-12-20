@@ -449,7 +449,15 @@ mod tests {
     #[test]
     fn w4_g88_cced_zeroes_the_swing_and_refuses() {
         let mut app = rig(LIFE_CRYSTAL, 3, 100);
-        app.player.as_mut().unwrap().buffs.add_buff(156, 600); // Petrified
+        // `CCed` reads the `stoned` field (`Player.cs:3364-3374`) that
+        // `UpdateBuffs` arms (`:10132-10135`); this direct check rig bypasses
+        // the tick, so arm the folded flag the Petrified buff would set
+        // (c1291 `audit3_f084_cced_reads_the_stoned_field_not_the_live_slot`).
+        {
+            let p = app.player.as_mut().unwrap();
+            p.buffs.add_buff(156, 600); // Petrified
+            p.stoned = true;
+        }
         press(&mut app);
         assert!(!life_crystal_item_check(&mut app, true));
         assert_eq!(app.swing, 0.0);
@@ -588,7 +596,13 @@ mod tests {
     #[test]
     fn w4_g88_cced_zeroes_the_mana_swing_and_refuses() {
         let mut app = mana_rig(3, 20);
-        app.player.as_mut().unwrap().buffs.add_buff(156, 600); // Petrified
+        // See the life-crystal twin: `CCed` reads the `stoned` field
+        // (`Player.cs:3364-3374`) armed by `UpdateBuffs` (`:10132-10135`).
+        {
+            let p = app.player.as_mut().unwrap();
+            p.buffs.add_buff(156, 600); // Petrified
+            p.stoned = true;
+        }
         press(&mut app);
         assert!(!mana_crystal_item_check(&mut app, true));
         assert_eq!(app.swing, 0.0);

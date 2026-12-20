@@ -3459,7 +3459,11 @@ mod tests {
         inactive_platform.flags &= !tr_core::tile::FLAG_ACTIVE;
         assert!(not_solid_or_platforms(&inactive_platform), "!active() passes");
         let mut non_solid = active_platform;
-        non_solid.kind = 2; // non-solid, non-platform
+        // Tile 3 (the grass-blade plants row): `tileSolid[3] == false` and not
+        // a platform (`TileID.Sets.Platforms`), unlike tile 2 (grass) which
+        // IS `tileSolid` (`Main.cs` tileSolid init) — the old `kind = 2`
+        // fixture picked a solid tile.
+        non_solid.kind = 3;
         assert!(not_solid_or_platforms(&non_solid));
         // Clearing the platform restores the checked sight line.
         w.tiles[i] = tr_core::tile::Tile::default();

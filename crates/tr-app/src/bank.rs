@@ -1925,8 +1925,9 @@ mod tests {
         assert_eq!(coins[0].count, 5, "merged into the phantom coin row");
         assert_eq!(container[0], EMPTY_SLOT);
         let mut witness = before;
-        let _ = witness.next_range(-10, 11);
-        assert_eq!(rng, witness, "one case-7 cue for the occupied coin merge");
+        let _ = witness.next_range(0, 5);
+        let _ = witness.next_range(-40, 41);
+        assert_eq!(rng, witness, "one case-38 cue for the occupied coin merge");
         // A phantom AMMO source still rides FillAmmo: no occupied match ->
         // the empty (`type == 0`) ammo row takes the phantom itself, with
         // the case-7 cue (`Player.cs:39694-39715`).

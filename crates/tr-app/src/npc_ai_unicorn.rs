@@ -1452,6 +1452,26 @@ mod tests {
     /// velocity unchanged; dry movement stays at 1.0.
     #[test]
     fn s1_f_13b2_the_movement_tail_applies_the_wet_slow_factor() {
+        // `Collision.WetCollision` clamps the scan to `Main.maxTilesY - 40`
+        // (`Collision.cs:1597-1598`): in the 120-tall `ground()` that
+        // ceiling is row 80, so the liquid rows 90..99 are never probed.
+        // Use a 200-tall twin with the same row-100 floor (`WetCollision`'s
+        // ceiling then sits at row 160).
+        fn tall_ground() -> World {
+            let mut w = World::new("t".into(), 200, 200);
+            for x in 0..200 {
+                for y in 100..200 {
+                    let i = w.index(x, y);
+                    w.tiles[i] = Tile {
+                        kind: 1,
+                        ..Default::default()
+                    };
+                    w.tiles[i].flags |= FLAG_ACTIVE;
+                }
+            }
+            w.pumpkin_moon = true;
+            w
+        }
         let base = ground();
         let p = player_at(&base, 150.0, 95.0);
         for (liquid, want) in [
@@ -1460,7 +1480,7 @@ mod tests {
             (Some(tr_core::tile::LiquidKind::Honey), 0.25),
             (Some(tr_core::tile::LiquidKind::Shimmer), 0.375),
         ] {
-            let mut w = ground();
+            let mut w = tall_ground();
             if let Some(lk) = liquid {
                 // Fill the body's column neighbourhood so `wet_collision`
                 // (the centred 10 × h/2 probe) hits the liquid cell.

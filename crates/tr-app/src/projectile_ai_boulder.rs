@@ -3793,7 +3793,10 @@ mod tests {
         q.pos = Vec2::new(1600.0, 1600.0);
         q.vel = Vec2::ZERO;
         let mut dust2 = DustPool::new();
-        let mut rng2 = tr_core::UnifiedRandom::new(9);
+        // The gate draw is the first `UnifiedRandom` roll (`tile_cut_prologue`'s
+        // `next_range(0, 3)`): seed 9 rolls 1 and skips the whole brick cut;
+        // seed 1 rolls 0 (taken).
+        let mut rng2 = tr_core::UnifiedRandom::new(1);
         tile_cut_prologue(&mut q, &mut w2, &mut rng2, 0, &mut dust2, &c);
         let dust_active = (0..6000).filter(|&i| dust2.slot(i).active).count();
         assert_eq!(dust_active, 3, "three 481 kill-dust bodies");

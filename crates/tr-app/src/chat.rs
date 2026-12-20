@@ -2858,9 +2858,14 @@ mod tests {
         assert_eq!(plain("[i/x7:2]"), (2, 7, 0));
         assert_eq!(plain("[i/p3,s5:2]"), (2, 5, 3));
         assert_eq!(plain("[i/p3,x7:2]"), (2, 7, 3));
-        // Empty parts are skipped; a bad option never nulls the item — it
-        // just leaves its field alone (`int.TryParse` guards).
-        assert_eq!(plain("[i,s5:2]"), (2, 5, 0));
+        // The C# regex (`ChatManager.cs:21`) requires the `/` before the
+        // options group — `[i,s5:2]` is not a tag at all. Empty parts are
+        // still skipped inside a real options list (`:78-82`).
+        assert!(
+            item_from_tag("[i,s5:2]").is_none(),
+            "options need the `/` separator (ChatManager.cs:21)"
+        );
+        assert_eq!(plain("[i/s5,,:2]"), (2, 5, 0));
         assert_eq!(plain("[i/sabc,pzz,x4:2]"), (2, 4, 0));
         // `Utils.Clamp(result3, 1, item.maxStack)` and
         // `Utils.Clamp(result2, 0, PrefixID.Count)` (`:82`/`:90`).

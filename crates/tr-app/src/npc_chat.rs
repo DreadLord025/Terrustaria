@@ -1926,11 +1926,12 @@ mod tests {
         assert_eq!(app.items[0].kind, 3750);
         assert_eq!(app.items[0].count, 1);
         assert_eq!(app.items[0].prefix, 0, "the gift carries no prefix roll");
-        // The port's pinned spawn shape: top-left = centre + (1, 0) — the
-        // same offset every `spawn_item_drop_px` site uses (the C# centres
-        // the 14x14 box on the player centre; the 1-px x-shift is the
-        // recorded port convention, `world_sim/items.rs`).
-        assert_eq!(app.items[0].pos, glam::Vec2::new(cx + 1.0, cy));
+        // `Player.cs:7185` → `Item.RequestNewItem(..., Center, 3750, ...)`
+        // → `worldItem.Center = center` (`Item.cs:41928`): the drop top-left
+        // is the player centre minus half the 16x16 box (`Item.SIZE / 2 = 8`,
+        // the c2844/c2709 convention; the old `center + (1, 0)` tile-box
+        // shape was the pre-fix offset).
+        assert_eq!(app.items[0].pos, glam::Vec2::new(cx - 8.0, cy - 8.0));
     }
 
     /// W4-f41 — `NPC.CheckDialogue` (`NPC.cs:90519-90532`): the 10-tick
@@ -2482,11 +2483,10 @@ mod tests {
         assert_eq!(app.items[0].kind, 3750);
         assert_eq!(app.items[0].count, 1);
         assert_eq!(app.items[0].prefix, 0, "the gift carries no prefix roll");
-        // The port's pinned spawn shape: top-left = centre + (1, 0) — the
-        // same offset every `spawn_item_drop_px` site uses (the C# centres
-        // the 14x14 box on the player centre; the 1-px x-shift is the
-        // recorded port convention, `world_sim/items.rs`).
-        assert_eq!(app.items[0].pos, glam::Vec2::new(cx + 1.0, cy));
+        // `Player.cs:7185` → `Item.RequestNewItem(..., Center, 3750, ...)`
+        // → `worldItem.Center = center` (`Item.cs:41928`): the drop top-left
+        // is the player centre minus half the 16x16 box (c2844/c2709 shape).
+        assert_eq!(app.items[0].pos, glam::Vec2::new(cx - 8.0, cy - 8.0));
     }
 
     // ---- W4-d120: the claimed kinds' arms (batch 1: 37/142/160) --------

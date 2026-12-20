@@ -90,9 +90,8 @@ pub(crate) fn party_hat_color(
     // C# `string.Length` counts UTF-16 code units and `name[0]` is the
     // first UTF-16 code unit widened to int (mirrors the sibling
     // `npc_hit_effect_a::party_hat_color`).
-    let mut units = name.encode_utf16();
-    let first_unit = units.next().unwrap_or(0) as i32;
-    let unit_len = units.count() as i32;
+    let first_unit = name.encode_utf16().next().unwrap_or(0) as i32;
+    let unit_len = name.encode_utf16().count() as i32;
     let mut num = unit_len + first_unit;
     let mut num2 = moon_phase as i32;
     if day_time {

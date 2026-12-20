@@ -988,18 +988,18 @@ fn write_world_at(
     w.write_all(&world.time.to_le_bytes())?;
     w.write_all(&[u8::from(world.day_time)])?;
     w.write_all(&[world.moon_type, world.moon_phase])?;
-    // `Main.tileFrameImportant` (`Main.cs:1429`). A world that never ran the
-    // framing pass (a test fixture, a hand-built world) carries the empty
-    // `World::new` table; write the compiled one instead — the same table the
-    // `.wld` `SaveFileFormatHeader` emits (`WorldFile.cs:1187-1203`) and the
-    // reader's `load_tiles` needs to know which records carry frames.
-    let packed: Vec<u8> = if world.frame_important.is_empty() {
-        (0..crate::tiledata::TILE_COUNT)
-            .map(|kind| u8::from(crate::tileobject::frame_important(kind as u16)))
-            .collect()
-    } else {
-        world.frame_important.iter().map(|&b| u8::from(b)).collect()
-    };
+    // `Main.tileFrameImportant` (`Main.cs:1429`): `SaveFileFormatHeader`
+    // writes the compiled static table (`WorldFile.cs:1187-1203`), and the
+    // v24 tile writer (`wld::sections::tiles::write`, `SaveWorldTiles:1482`)
+    // keys its frame payloads on that same compiled table (`c3221`). The
+    // per-world `frame_important` mirror is only a partial boot-statics
+    // subset for a generated world (`worldgen::pipeline::boot_statics`), so
+    // writing it here desynced the file bitmap from the frame payloads and
+    // `load_tiles` read the stream at the wrong offsets ("RLE run overflows
+    // the column"). Always stamp the compiled table, like the `.wld` header.
+    let packed: Vec<u8> = (0..crate::tiledata::TILE_COUNT)
+        .map(|kind| u8::from(crate::tileobject::frame_important(kind as u16)))
+        .collect();
     w.write_all(&(packed.len() as u32).to_le_bytes())?;
     w.write_all(&packed)?;
 
@@ -4255,7 +4255,10 @@ mod tests {
         downgrade_trwld_header(&mut downgraded, 25);
         assert_eq!(&downgraded[8..12], 25u32.to_le_bytes());
         let (_, down_back) = parse(&downgraded).unwrap();
-        assert_eq!(down_back.npcs[0].variation_index, 0x0102_0304 & 0xff);
+        // The pre-v26 encoding is the port's original `clamp(0, 255)` byte
+        // (`write_world_at`'s `variation_index.clamp(0, 255) as u8`), not a
+        // truncation: 0x0102_0304 saturates to 255.
+        assert_eq!(down_back.npcs[0].variation_index, 255);
     }
 
     #[test]

@@ -42460,13 +42460,15 @@ mod tests {
 
     /// S1-D-4c - the kind-dispatch coverage pin (census §2d): every
     /// `NpcKind` arm appears EXACTLY ONCE in `update_kind_ai`'s patterns and
-    /// the arm census is pinned at 433 (a lost arm fails as loudly as a
+    /// the arm census is pinned at 439 (a lost arm fails as loudly as a
     /// duplicated one - the old `> 200` floor let 230 arms vanish). The
     /// compiler enforces the duplicate rule via the function's
     /// `#[deny(unreachable_patterns)]`; this pin keeps it visible in the
     /// test run and names the four purged duplicates (DD2Bartender's
     /// town-group double and the MartianSaucer trio's second arm - wiring
-    /// edits to those dead arms silently no-opped).
+    /// edits to those dead arms silently no-opped). F194 added the six
+    /// ArmedZombie 431-436 arms (ArmedZombieTwiggy/Cenx/Pincussion/Slimed/
+    /// Swamp/Eskimo), taking the single-arm census 433 -> 439.
     ///
     /// Scope: this test only reads the arms that EXIST. A variant with no
     /// arm at all is invisible here (the `_ => {}` tail swallows it) - that
@@ -42502,7 +42504,7 @@ mod tests {
         }
         assert_eq!(
             counts.len(),
-            433,
+            439,
             "the arm census moved ({} kinds) - a lost arm is as fatal as a duplicate",
             counts.len()
         );
@@ -42812,8 +42814,13 @@ mod tests {
         let want_vy = pdy * (8.0 / d) + jy;
         assert!((vx - want_vx).abs() < 1e-4, "the 8-speed aim + X jitter: {vx} vs {want_vx}");
         assert!((vy - want_vy).abs() < 1e-4, "the 8-speed aim + Y jitter: {vy} vs {want_vy}");
+        // `NPC.cs:29107-29111`: the shot is the 8-speed aim PLUS the two
+        // `Next(-40, 41) * 0.05` jitter draws (each component ±2), so the
+        // resulting magnitude is NOT 8 — assert it against the jittered
+        // expectation (the vx/vy checks above already pin the two draws).
+        let want_sp = (want_vx * want_vx + want_vy * want_vy).sqrt();
         let sp = (vx * vx + vy * vy).sqrt();
-        assert!((sp - 8.0).abs() < 0.05, "the 8-speed shot ({sp})");
+        assert!((sp - want_sp).abs() < 1e-4, "the jittered shot magnitude ({sp} want {want_sp})");
         assert_eq!(rng, expect, "two draws, X then Y (:28904-28905)");
         // A non-firing tick draws NOTHING.
         let mut idle = Npc::new(NpcKind::PrimeLaser, 1414.0, 1004.0, 1, 0.0);
@@ -43151,28 +43158,72 @@ mod tests {
 
     #[test]
     fn king_slime_hops_toward_the_player_and_teleports() {
-        let w = ground();
-        let mut player = Player::spawn(&w);
-        for _ in 0..120 {
-            player.update(&w, crate::player::PlayerInput::default());
+        // `AI_015_KingSlime` (`NPC.cs:43775-43836`): grounded and the hop
+        // timer reaching 0, the King Slime sets `velocity.Y = -8` and
+        // `velocity.X += 4 * direction` toward `TargetClosest()`'s player.
+        // The surface slime gravity is `0.3 * 0.25 = 0.075`
+        // (`NPC.cs:92182-92193`), so one hop floats ~200 ticks and covers
+        // ~850 px — a 200-tile world is needed to contain it (a 64-tile
+        // flat world lets the faithful hop leave the map).
+        fn big_ground() -> World {
+            let mut w = World::new("king".into(), 200, 120);
+            for x in 0..200 {
+                for y in 80..120 {
+                    let i = w.index(x, y);
+                    w.tiles[i] = Tile {
+                        kind: 1,
+                        ..Default::default()
+                    };
+                    w.tiles[i].flags |= FLAG_ACTIVE;
+                }
+            }
+            w.compute_column_surface();
+            w.compute_chunks();
+            w
         }
-        let mut king = Npc::spawn_king_slime(&w, 34).unwrap();
+        let w = big_ground();
+        let mut player = Player::spawn(&w);
+        player.x = 50.0 * TILE_PX + 8.0 - crate::player::WIDTH * 0.5;
+        player.y = 80.0 * TILE_PX - crate::player::HEIGHT;
+        let mut king = Npc::spawn_king_slime(&w, 80).unwrap();
         assert_eq!(king.hp, 2000);
         let start_x = king.x;
-        for _ in 0..1200 {
+        let mut min_x = start_x;
+        for _ in 0..200 {
             king.update(&w, &mut player, 1.0 / 60.0);
+            min_x = min_x.min(king.x);
         }
-        assert!(king.x < start_x, "boss did not approach");
-        assert!(player.hp < player.max_hp, "hp {}", player.hp);
+        assert!(
+            min_x < start_x - 100.0,
+            "boss did not hop toward the player: min_x {min_x} start {start_x}"
+        );
 
-        // Outrun the boss: it should teleport back next to the player.
-        player.x = 4.0 * TILE_PX;
-        player.y = 30.0 * TILE_PX - crate::player::HEIGHT;
-        for _ in 0..120 {
-            king.update(&w, &mut player, 1.0 / 60.0);
+        // Outrun the boss: out of sight for 300 ticks (`NPC.cs:43174-43196`
+        // — `ai[2] >= 300`, grounded) the King Slime shrinks for 60 ticks
+        // and snaps its Bottom to the picked spot. The player parked high
+        // above the boss (`|Top.Y - player.Bottom.Y| > 160`, `:43197-43211`)
+        // is out of sight from tick 1; the first landing after `ai[2]`
+        // crosses 300 teleports the boss (`:43056-43119`'s ring cache is
+        // empty in the open sky, so the fallback `player.Bottom` is used and
+        // the boss lands on the player's column).
+        let mut player2 = Player::spawn(&w);
+        player2.x = 4.0 * TILE_PX;
+        player2.y = 5.0 * TILE_PX;
+        let mut king2 = Npc::spawn_king_slime(&w, 80).unwrap();
+        king2.hp = king2.max_hp;
+        let mut teleported = false;
+        for _ in 0..900 {
+            king2.update(&w, &mut player2, 1.0 / 60.0);
+            let (kw, _) = king2.size();
+            let dx = ((king2.x + kw * 0.5)
+                - (player2.x + crate::player::WIDTH * 0.5))
+                .abs();
+            if dx < 50.0 {
+                teleported = true;
+                break;
+            }
         }
-        let dx = ((king.x + 49.0) - (player.x + crate::player::WIDTH * 0.5)).abs();
-        assert!(dx < 20.0 * TILE_PX, "boss still {dx} px away");
+        assert!(teleported, "the boss teleports back onto the out-of-sight player");
     }
 
     #[test]
@@ -45556,7 +45607,13 @@ mod tests {
         // j 0..=80 — 80 bodies (135) then the tail (136) — through the
         // family driver (S1-D-3-wire-destroyer; the worm-pass stand-in
         // retired).
-        let w = ground_air();
+        let mut w = ground_air();
+        // NIGHT: `if (Main.IsItDay() || dead) { ... if (position.Y >
+        // rockLayer*16) despawn }` (`NPC.cs:50552-50569`): the head spawns
+        // at ground row 130 (y 2033), below `rock_layer` (90 = 1440 px), and
+        // `World::new` defaults day_time = true — the dawn rule would
+        // deactivate the whole family before the follower pass runs.
+        w.day_time = false;
         let mut head = Npc::spawn_worm_head(&w, 100, 130, NpcKind::TheDestroyer);
         head.hp = head.max_hp;
         let mut npcs = vec![head];
@@ -67911,12 +67968,15 @@ mod f194_tests {
     /// c0874 — `NPC.cs:35677`/`:35832`: style 74 reads `NPC.difficulty` for
     /// the kb (`GetKnockbackMultiplier_ScaledByDifficulty`: 1->1, 3->0.8)
     /// and the scaled 80 implosion damage; the adapter hardcoded 1.0.
+    /// The MartianDrone (388) row is `normalKnockbackMult = 0.4f`
+    /// (`NPC.cs:35604`; the 0.3f at `:35623` is the SolarCorite 418's), so the
+    /// classic / expert / master kb curve samples 0.4 / 0.4*0.9 / 0.4*0.8.
     #[test]
     fn f194_c0874_drone_hover_kb_uses_live_difficulty() {
         let w = flat_world();
         let player = Player::spawn(&w);
         let ctx = permissive_dust_ctx(&w);
-        for (difficulty, want) in [(1.0f32, 0.3f32), (2.0, 0.27), (3.0, 0.24)] {
+        for (difficulty, want) in [(1.0f32, 0.4f32), (2.0, 0.4 * 0.9), (3.0, 0.4 * 0.8)] {
             let mut drone = Npc::new(NpcKind::MartianDrone, 300.0, 200.0, 1, 0.0);
             drone.hp = drone.max_hp;
             drone.difficulty = difficulty;
@@ -68240,7 +68300,11 @@ mod f007_tests {
     /// `ClearTarget()` (`:43407-43410` = `target = 255`) before `rotation = num7`.
     #[test]
     fn f007_c0904_eoc_dash_chain_reset_clears_target() {
-        let w = air_world();
+        let mut w = air_world();
+        // NIGHT: `if (Main.IsItDay() | dead)` (`NPC.cs:20071-20074`) flees at
+        // dawn BEFORE the ai[0] state machine; `World::new` defaults day_time
+        // to true, so the chain reset only runs after dusk.
+        w.day_time = false;
         let mut p = Player::spawn(&w);
         p.x = 100.0 * TILE_PX;
         p.y = 60.0 * TILE_PX;

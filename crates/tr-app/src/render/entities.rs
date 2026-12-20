@@ -11790,16 +11790,16 @@ mod anchor_tests {
         };
         assert!(std::ptr::eq(
             leech_sheet(&a, NpcKind::LeechHead).unwrap(),
-            &head
+            a.leech.as_ref().unwrap()
         ));
         assert!(std::ptr::eq(
             leech_sheet(&a, NpcKind::LeechBody).unwrap(),
-            &body
+            a.leech_body.as_ref().unwrap()
         ));
         // NPC_119's packing row is pending: the tail falls back to the head.
         assert!(std::ptr::eq(
             leech_sheet(&a, NpcKind::LeechTail).unwrap(),
-            &head
+            a.leech.as_ref().unwrap()
         ));
         let a = NpcAssets {
             leech_tail: Some(tail),
@@ -11807,7 +11807,7 @@ mod anchor_tests {
         };
         assert!(std::ptr::eq(
             leech_sheet(&a, NpcKind::LeechTail).unwrap(),
-            &tail
+            a.leech_tail.as_ref().unwrap()
         ));
         let fist_l = BgTex { uv: [0.0, 0.0, 0.1, 0.1], w: 50.0, h: 40.0 };
         let fist_r = BgTex { uv: [0.1, 0.0, 0.2, 0.1], w: 50.0, h: 40.0 };
@@ -11817,12 +11817,12 @@ mod anchor_tests {
         };
         assert!(std::ptr::eq(
             golem_fist_sheet(&a, NpcKind::GolemFistLeft).unwrap(),
-            &fist_l
+            a.golem_fist.as_ref().unwrap()
         ));
         // NPC_248 pending: the right fist falls back to NPC_247.
         assert!(std::ptr::eq(
             golem_fist_sheet(&a, NpcKind::GolemFistRight).unwrap(),
-            &fist_l
+            a.golem_fist.as_ref().unwrap()
         ));
         let a = NpcAssets {
             golem_fist_right: Some(fist_r),
@@ -11830,7 +11830,7 @@ mod anchor_tests {
         };
         assert!(std::ptr::eq(
             golem_fist_sheet(&a, NpcKind::GolemFistRight).unwrap(),
-            &fist_r
+            a.golem_fist_right.as_ref().unwrap()
         ));
         // The packed retail rows: NPC_118/NPC_578 are in STATIC_SHEET_NAMES;
         // NPC_119/NPC_248/Arm_Bone/Arm_Bone_3 wait on the assets.rs row.
@@ -15017,7 +15017,9 @@ mod f533_tests {
         assert!((n0 - 6.0).abs() < 1e-6);
         assert!((col0[1] - 0.2).abs() < 1e-6);
         assert!((col0[3] - 0.05).abs() < 1e-6);
-        let (n_half, col_half) = pirate_ghost_glow(1800.0);
+        // `GlobalTimeWrappedHourly` is in seconds (`% 3600`), so the cosine
+        // period is one second: 0.5 s is the trough (`4 + 2*cos(pi) = 2`).
+        let (n_half, col_half) = pirate_ghost_glow(0.5);
         assert!((n_half - 2.0).abs() < 1e-4);
         assert!((col_half[1] - (2.0 / 12.0 * 0.4)).abs() < 1e-5);
         let (n_wrap, _) = pirate_ghost_glow(3600.0);

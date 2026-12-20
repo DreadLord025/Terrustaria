@@ -478,12 +478,14 @@ mod tests {
     #[test]
     fn the_search_caret_blinks_every_forty_frames_and_sits_after_the_text() {
         // `UITextBox.DrawSelf` (`UITextBox.cs:99-100`): `_frameCount++; if
-        // ((_frameCount %= 40) <= 20) DrawText("|", ...)` — frames 1..=20
-        // draw, 21..=40 hide (0 is the wrapped tick after 40).
+        // ((_frameCount %= 40) <= 20) DrawText("|", ...)` — the modulo wraps
+        // 40 back to 0, which draws: 1..=20 and 40 (→0) visible, 21..=39
+        // hidden.
         assert!(caret_visible(1));
         assert!(caret_visible(20));
         assert!(!caret_visible(21));
-        assert!(!caret_visible(40));
+        assert!(!caret_visible(39));
+        assert!(caret_visible(40));
         assert!(caret_visible(0));
         // `UITextBox.cs:107-108`: after the measured prefix `* TextScale` plus
         // `6f - 4f * 0.8` (IsLarge false, TextScale 0.8), at the box's text

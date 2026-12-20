@@ -1268,7 +1268,18 @@ pub(crate) fn spawn_spark<R: tr_core::particles::DustRng>(
                 pos: 0,
                 band_at,
             };
-            spawn_spark_body(pool, &mut replay, ctx, world, spawn)
+            // The recorded body has no pressure-band roll (the band is a
+            // pool-pressure decision the queue-time roll cannot know). Run
+            // the replay with a wide budget so `NewDust` takes its bottom
+            // `else` arm: the band passes without consuming a recorded value
+            // and the body stays aligned (documented residual).
+            let mut replay_ctx = *ctx;
+            replay_ctx.max_dust_to_draw = replay_ctx
+                .max_dust_to_draw
+                .max(0)
+                .saturating_mul(2)
+                .max(12_000);
+            spawn_spark_body(pool, &mut replay, &replay_ctx, world, spawn)
         }
         None => spawn_spark_body(pool, rng, ctx, world, spawn),
     }

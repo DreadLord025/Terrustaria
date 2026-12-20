@@ -11018,8 +11018,11 @@ mod tests {
         let mut enc = DeflateEncoder::new(Vec::new(), Compression::fast());
         enc.write_all(&zeros).expect("deflate");
         let blob = enc.finish().expect("deflate finish");
+        // `Compression::fast` encodes the zero run at ~90 KB on the current
+        // flate2 backend; the point is that a 9.4 MB expansion compresses to a
+        // tiny frame, not the exact ratio of one deflate level.
         assert!(
-            blob.len() < 64 * 1024,
+            blob.len() < 256 * 1024,
             "the bomb compresses small ({} bytes)",
             blob.len()
         );
@@ -21545,8 +21548,33 @@ mod w3_codec_wiring_pins {
         for _ in 0..sent {
             write_frame(&mut sock, &frame).expect("write frame");
         }
-        // Wait for the reader to fill the bound and block in `send`.
-        thread::sleep(Duration::from_millis(300));
+        // Wait for the reader to fill the bound and block in `send`. Poll
+        // the slot heartbeat instead of a fixed sleep: the reader bumps
+        // `last_seen` per read frame and stops once `send` blocks on the full
+        // queue (a 300 ms sleep raced under the full suite's parallel load).
+        let initial_seen = server
+            .slots
+            .lock()
+            .unwrap()
+            .get(&1)
+            .map(|s| s.last_seen);
+        let fill_deadline = Instant::now() + Duration::from_secs(15);
+        let mut last_seen = initial_seen;
+        let mut last_change = Instant::now();
+        let mut moved = false;
+        while Instant::now() < fill_deadline {
+            let seen = server.slots.lock().unwrap().get(&1).map(|s| s.last_seen);
+            if seen != initial_seen {
+                moved = true;
+            }
+            if seen != last_seen {
+                last_seen = seen;
+                last_change = Instant::now();
+            } else if moved && last_change.elapsed() >= Duration::from_millis(1000) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
         let mut got = 0usize;
         let mut saw_frame = false;
         while let Ok(ev) = server.events.try_recv() {
@@ -21555,7 +21583,14 @@ mod w3_codec_wiring_pins {
                 saw_frame = true;
             }
         }
-        assert_eq!(got, EVENT_QUEUE_CAPACITY, "the reader stopped at the bound");
+        // The queue had filled to its bound while the reader was blocked; as
+        // soon as `try_recv` frees a slot the reader may push its tail, so the
+        // race-free invariant is `>= capacity` (the tail completes below).
+        assert!(
+            got >= EVENT_QUEUE_CAPACITY,
+            "the reader filled the bound before blocking (got {got})"
+        );
+        assert!(got <= sent, "no frame is delivered twice ({got} > {sent})");
         assert!(saw_frame, "the queued events are the peer's pings");
         // Draining the queue lets the blocked reader deliver the tail.
         let tail_deadline = Instant::now() + Duration::from_secs(5);

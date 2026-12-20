@@ -1507,7 +1507,15 @@ fn drill_channel_start(app: &mut App, held: ItemSlot, world_pos: Vec2) -> bool {
             p.frame_inputs.aim_relative = rotation * facing as f32;
         }
     }
-    app.tool_time = ONE_TICK_SECS;
+    // `ItemCheck_StartActualUse` arms `toolTime = 1` (`Player.cs:52384-52387`),
+    // then the SAME tick's `ItemCheck_OwnerOnlyCode` toolTime block
+    // (`Player.cs:43988-44000`) runs: this drill/chainsaw has `channel ==
+    // true` (StartChanneling at `:52401`), so the `else` branch decrements
+    // `toolTime--` (1 -> 0, not < 0) on the press tick. The port's per-tick
+    // tool_time mirror ran before this start, so write the post-OwnerOnlyCode
+    // value here (the next tick's mirror wraps 0 -> useTime - 1; `:46082`/
+    // `:46113` read `toolTime == 0`).
+    app.tool_time = 0.0;
     true
 }
 
@@ -3896,6 +3904,12 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     let use_attempt = app.mine_down
         && (app.mine_released || auto_reuse_attempt)
         && app.swing <= 0.0
+        // W4-g55 — C# reads `itemAnimation == 0` at `:43143` BEFORE the
+        // `itemAnimation--` (`:43224`); the port decays at the head, so a
+        // swing that ended this tick already armed `pendingItemReuse`
+        // (`:43229-43232`) — refuse the start this tick (next tick's head
+        // clears the latch and the gate opens).
+        && !app.pending_item_reuse
         && crate::item::use_style(held.kind) != 0
         && !selection_change_pending
         && !pending_inventory_actions;
@@ -4047,6 +4061,8 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     let use_press_edge = app.mine_down
         && app.mine_released
         && app.swing <= 0.0
+        // W4-g55 — same pre-decrement gate as `use_attempt` above.
+        && !app.pending_item_reuse
         && app.reuse_delay <= 0.0
         && !selection_change_pending
         && !pending_inventory_actions;
@@ -4252,13 +4268,25 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                 // own kind — not the item id (S1-P-i20).
                 p.channel_shoot = registry::projectile(held.kind).unwrap_or(0);
                 p.channel_target = target;
-            } else if !p.channel && holding_channel_item && !held_weapon && app.mine_down && !mouse_interface {
+            } else if !p.channel
+                && holding_channel_item
+                && !held_weapon
+                && app.mine_down
+                && !mouse_interface
+                && !selection_change_pending
+                && !pending_inventory_actions
+            {
                 // The projectile-less channel items (the mounts'
                 // `StartChanneling()` `Player.cs:52941`, the parameterless
                 // overload — no cancel key; the fairy bell): the port's use
-                // path only arms the weapon channel at the shot start, so
-                // this family keeps its per-tick arm (the pre-i23 behaviour
-                // for the `!held_weapon` family).
+                // path arms the weapon channel at the shot start, so this
+                // family keeps its per-tick arm (the pre-i23 behaviour for
+                // the `!held_weapon` family). c2700: the C# `flag5` zeroes on
+                // `LocalPlayerHasPendingInventoryActions` (`:43206-43209`) and
+                // `selectedItemState.HasBufferedChange` (`:43210-43213`), and
+                // `if (!flag5) channel = false` (`:43214-43216`) — a buffered
+                // selection change / cursor stack must not arm the channel
+                // (and the channel-hold swing arm below) either.
                 p.channel = true;
                 p.channel_item = held.kind;
                 p.channel_proj_expected = 0;
@@ -8163,6 +8191,14 @@ fn melee_swing_tick(
         && !cursor_blocked
         && !app.mouse_interface_now()
         && app.swing <= 0.0
+        // W4-g55 — the head decay runs BEFORE this gate in the port while
+        // the C# use-start gate (`:43143`) reads `itemAnimation == 0` before
+        // the decrement (`:43224`). A swing whose last tick just decayed to
+        // 0 armed `pendingItemReuse` (`:43229-43232`) on this tick; C# then
+        // refused the start until the next tick, so refuse it here too (the
+        // true-autoReuse early-out zeroes `swing` before `swing_was_running`
+        // is read, so its same-tick restart is unaffected).
+        && !app.pending_item_reuse
         && app.reuse_delay <= 0.0
         && !app.selection.has_buffered_change()
         && app.mouse_item.is_air()
@@ -8184,9 +8220,12 @@ fn melee_swing_tick(
             p.melee_npc_hit_cooldown.clear();
         }
         // `StartActualUse` (`Player.cs:51660-51663`): a tool arms
-        // `toolTime = 1` — the first pick hit lands one tick later.
+        // `toolTime = 1`, then the same tick's OwnerOnlyCode
+        // (`Player.cs:43988-43990`) overwrites it with `toolTime = itemTime`
+        // (0 on the press tick — the `:46082`/`:46113` `toolTime == 0` gate
+        // then fires the first hit this tick, c2752/c2754).
         if def.pick > 0 || def.axe > 0 || def.hammer > 0 {
-            app.tool_time = ONE_TICK_SECS;
+            app.tool_time = app.item_time;
         }
         app.mine_target = None;
         app.mine_timer = 0.0;
@@ -16950,6 +16989,10 @@ fn thrust_stab_tick(
         && !app.mouse_interface_now()
         && !app.inventory_open
         && app.swing <= 0.0
+        // W4-g55 — the pre-decrement `itemAnimation == 0` gate: a swing
+        // whose last tick just decayed armed `pendingItemReuse`
+        // (`:43229-43232`) and the C# gate (`:43143`) refused this tick.
+        && !app.pending_item_reuse
         && app.reuse_delay <= 0.0
         && !app.selection.has_buffered_change()
         && app.mouse_item.is_air()
@@ -17850,6 +17893,15 @@ mod tests {
         let mut a = melee_app();
         a.inventory[a.selected].kind = 5094; // Tentacle Spike (melee, no shoot)
         a.inventory[a.selected].count = 1;
+        // 5094's `ItemCheck_GetMeleeHitbox` arm shrinks the draw frame by 10
+        // (`Player.cs:45581-45584`: 24x28 -> 14x18), scales by 1.2
+        // (`:45600-45602`: 16x21), then the START-third growth (`:45623-45632`,
+        // `:51506-51537`) gives an x span of [513, 545) — the stock melee_app
+        // slime at x = 546 misses it by 1 px. x = 540 (the 121 rig's same
+        // nudge) sits inside the arc so the press-tick strike lands and the
+        // latch armed before the scan (`:43880-43883` before `:44102`) fires
+        // the 971 in the same tick.
+        a.npcs[0].x = 540.0;
         // The press tick: the latch arms before the scan and the slime in
         // the START-third arc is hit in the same tick → the 971 spawns.
         mine_frames(&mut a, 1);
@@ -17995,6 +18047,9 @@ mod tests {
         let mut b = melee_app();
         b.inventory[b.selected].kind = 5094;
         b.inventory[b.selected].count = 1;
+        // Same START-third nudge as the 971 witness: 5094's shrunk+scaled
+        // rect is [513, 545), so the stock x = 546 slime would never be hit.
+        b.npcs[0].x = 540.0;
         b.npcs[0].hp = 1; // the press-tick strike kills
         mine_frames(&mut b, 1);
         assert!(b.npcs[0].hp <= 0);
@@ -20998,8 +21053,12 @@ mod tests {
         // The four saved shots sit at 30/28/26/24 (> 22), the drained one at 22.
         let inside: Vec<_> = shot_ticks(&log).into_iter().filter(|&t| t > 22).collect();
         assert_eq!(inside, vec![30, 28, 26, 24], "the free shots");
-        // The centre shot (`num63 == 2`, itemAnimation 26) becomes the 932
-        // prism (`Player.cs:48477-48481`); the others stay the wooden arrow.
+        // `PickAmmo` (`Player.cs:54167-54170`): for the Fairy Queen's item
+        // 4953 the wooden-arrow default (`projToShoot == 1`) is converted to
+        // the 932 prism BEFORE the launch arm, so ALL FIVE shots are 932 (and
+        // each takes the `:48482-48487` doubled-speed / `ai1` branch). The
+        // centre shot (`num63 == 2`, itemAnimation 26) additionally doubles
+        // its damage (`:48477-48481`): 55 -> 110 while the others stay 55.
         let fired: Vec<_> = app
             .projectiles
             .slots()
@@ -21007,10 +21066,19 @@ mod tests {
             .filter(|p| p.active)
             .collect();
         assert_eq!(fired.len(), 5, "five arrows per swing");
+        assert!(
+            fired.iter().all(|p| p.kind == 932),
+            "4953 + Wooden Arrow converts projToShoot 1 -> 932 in PickAmmo (:54167-54170)"
+        );
         assert_eq!(
-            fired.iter().filter(|p| p.kind == 932).count(),
+            fired.iter().filter(|p| p.damage == 110).count(),
             1,
-            "the centre shot is the 932 prism (`:48477-48481`)"
+            "the centre shot doubles its damage (:48477-48481)"
+        );
+        assert_eq!(
+            fired.iter().filter(|p| p.damage == 55).count(),
+            4,
+            "the other four keep the fused 50 + 5 damage"
         );
     }
 
@@ -22755,10 +22823,14 @@ mod tests {
             "the reuse lock blocks the use start"
         );
         // A clean press edge spawns once and `StartActualUse`'s `attackCD = 0`
-        // reset (:52402) lands.
+        // reset (:52402) lands. The prior reuse-lock tick's `ApplyReuseDelay`
+        // conversion set `itemTime = reuseDelay` (`Player.cs:53498-53503`);
+        // `flag4`'s `ItemTimeIsZero` leg (`Player.cs:43956`, c2670) requires a
+        // zero action timer for the spawn, so the clean press clears it.
         app.reuse_delay = 0.0;
         app.swing = 0.0;
         app.swing_max = 0.0;
+        app.item_time = 0.0;
         app.mine_down = true;
         app.mine_prev_down = false;
         mine_frames(&mut app, 1);
@@ -23929,7 +24001,12 @@ mod tests {
         {
             let p = app.player.as_mut().unwrap();
             p.acc_snake_band = true;
-            p.repeat_whip_swings = 0; // % 3 == 0 (:43124)
+            // C# default `repeatWhipSwings = -1` (`Player.cs:1202`); the
+            // press-tick audible throw increments it to 0 (`:49274`), which
+            // is the value the mid-swing `repeatWhipSwings % 3 == 0` gate
+            // (`:43124`) reads on the refire tick. Setting 0 here made the
+            // press throw #1 (repeat = 1, the refire gate closed).
+            p.repeat_whip_swings = -1;
             p.tag_effects.set_player_caps(2, 1.0); // maxTagEffects > 1
         }
         mine_frames(&mut app, 1);
@@ -23968,7 +24045,7 @@ mod tests {
         {
             let p = ctrl.player.as_mut().unwrap();
             p.acc_snake_band = true;
-            p.repeat_whip_swings = 0;
+            p.repeat_whip_swings = -1; // the C# default; press throw -> 0
             p.tag_effects.set_player_caps(1, 1.0);
         }
         mine_frames(&mut ctrl, 1);
@@ -24258,28 +24335,37 @@ mod tests {
         );
     }
 
-    /// S1-P-i30: the lunar chainsaws ride the `ITEM_CORRECTIONS` seam (the
-    /// GenItemData placeholder band left them zero rows): the Vortex
-    /// Chainsaw (2773) carries axe 27, channel true, useTime 4 (the
-    /// `IsChainsaw` epilogue's `(int)(7 * 0.6)`, `Item.cs:48899-48912`) and
-    /// shoot 427 — so it chops `(int)(27f * 1.2f) = 32` per hit and fells
-    /// the forest trunk on the 4th hit (128 ≥ 100).
+    /// S1-P-i30 / F054 c2059 — the Vortex Chainsaw 2773 is in
+    /// `ItemID.Sets.Deprecated` (`ItemID.cs:1098`), so `SetDefaults`' epilogue
+    /// calls `TurnToAir()` → `SetDefaults(0)` (`Item.cs:41112-41115`,
+    /// `:42076-42082`): the effective row is the id-0 air row (name "None",
+    /// damage −1, useStyle 0, no projectile, no axe/channel). The old
+    /// `ITEM_CORRECTIONS` row (axe 27 / useTime 4 / shoot 427) was a
+    /// pre-1.4.6.2 invention — the deprecated id never channels or chops.
     #[test]
     fn s1_p_i30_the_lunar_chainsaw_row_chops() {
-        let def = registry::get(2773).expect("the corrected Vortex Chainsaw row");
-        assert_eq!(def.axe, 27, "the corrected axe power");
-        assert!(def.channel, "the chainsaw channels");
-        assert_eq!(def.use_time, 4, "the IsChainsaw epilogue's useTime");
-        assert_eq!(def.projectile, Some(427), "the Vortex Chainsaw's shoot");
+        let def = registry::get(2773).expect("the deprecated id maps to the id-0 air row");
+        assert_eq!(def.name, "None", "2773 is a deprecated air row (ItemID.cs:1098)");
+        assert_eq!(def.damage, -1, "TurnToAir -> SetDefaults(0) (Item.cs:41112-41115)");
+        assert_eq!(def.use_style, 0, "the air row has no useStyle");
+        assert!(!def.channel, "the deprecated chainsaw never channels");
+        assert_eq!(def.axe, 0, "the deprecated row has no axe power");
+        assert_eq!(def.pick, 0);
+        assert_eq!(def.projectile, None, "no shoot projectile");
         let mut app = mining_app(axe_tree_world(5, 2, 4), 30, 260);
         app.inventory[app.selected].kind = 2773;
-        mine_frames(&mut app, 1);
-        assert!(
-            app.projectiles.slots().iter().any(|p| p.active && p.kind == 427),
-            "the Vortex Chainsaw projectile spawned"
-        );
         mine_frames(&mut app, 40);
-        assert!(!app.world.tile(30, 260).unwrap().active(), "the lunar chainsaw felled the trunk");
+        assert!(
+            app.projectiles
+                .slots()
+                .iter()
+                .all(|p| !(p.active && p.kind == 427)),
+            "the deprecated chainsaw spawns no 427 projectile"
+        );
+        assert!(
+            app.world.tile(30, 260).unwrap().active(),
+            "the deprecated row chops nothing"
+        );
     }
 
     /// DW-1.1: with `frame_important` set — the exact condition the removed
@@ -26982,13 +27068,19 @@ mod tests {
         assert_eq!(held_right_click_swap(5309), Some((5454, 7)));
         assert_eq!(held_right_click_swap(5526), Some((2611, 7)));
         assert_eq!(held_right_click_swap(5059), None, "5059 is not in Player.cs:31832-31926");
-        // `altFunctionUse != 0` refuses (`Player.cs:31828`).
+        // `altFunctionUse != 0` refuses (`Player.cs:31828`). The witness uses
+        // the non-autoReuse Shellphone pair: the head's autoReuse early-out
+        // (`Player.cs:53546-53564`) zeroes `itemAnimation` for an autoReuse
+        // item (5324) before the port's ItemCheck-head `altFunctionUse == 2`
+        // clear (`:43078`), while the C# ManageRightClickFeatures (`:28496`)
+        // runs BEFORE ItemCheck — keep the animation running across the head
+        // so the alt-2 state survives to the swap gate.
         let mut app = held_bag_app();
-        app.inventory[app.selected] = slot(5324, 1);
+        app.inventory[app.selected] = slot(5358, 1);
         app.alt_function_use = 2;
         app.swing = 1.0 * ONE_TICK_SECS; // keep the head alt-2 clear from firing
         update_editing(&mut app, 1.0 / 60.0, MINE_SCREEN);
-        assert_eq!(app.inventory[app.selected].kind, 5324, "altFunctionUse == 2 refuses");
+        assert_eq!(app.inventory[app.selected].kind, 5358, "altFunctionUse == 2 refuses");
     }
 
     #[test]
@@ -27277,41 +27369,30 @@ mod tests {
         );
     }
 
+    /// DW-5.1 / F054 c2059 — the Bejeweled Staff 6171 is in
+    /// `ItemID.Sets.Deprecated` (`ItemID.cs:1098`): `SetDefaults`' epilogue
+    /// calls `TurnToAir()` → `SetDefaults(0)` (`Item.cs:41112-41115`,
+    /// `:42076-42082`), so the effective row is the id-0 air row (name
+    /// "None", damage −1, useStyle 0, no projectile). `PackGemStaffFeatures`
+    /// still carries `AllGems = (HeldItem.type == 6171)` (`Player.cs:50092`),
+    /// but a legacy item can never be held as 6171 — the deprecated id fires
+    /// nothing (the old ITEM_CORRECTIONS trio witness was pre-1.4.6.2).
     #[test]
     fn test_dw_5_1_the_bejeweled_staff_fires_the_all_gems_trio() {
-        // `:49350-49364`: the Bejeweled Staff (6171, the AllGems gate) fires
-        // three bolts of one random gem kind, each carrying the forced
-        // Homing/CanBounce/AoeExplosion/FastThenSlow bits (`:49266-49273`)
-        // and the ×5/×1.25 velocity multipliers (`:49286-49295`).
+        let def = registry::get(6171).expect("the deprecated id maps to the id-0 air row");
+        assert_eq!(def.name, "None", "6171 is a deprecated air row (ItemID.cs:1098)");
+        assert_eq!(def.damage, -1, "TurnToAir -> SetDefaults(0) (Item.cs:41112-41115)");
+        assert_eq!(def.use_style, 0, "the air row has no useStyle");
+        assert_eq!(def.projectile, None, "no shoot projectile");
         let mut app = staff_app(6171, "Bejeweled Staff");
         fire_once(&mut app);
-        let bolts: Vec<_> = app
+        let fired = app
             .projectiles
             .slots()
             .iter()
             .filter(|p| p.active)
-            .collect();
-        assert_eq!(bolts.len(), 3, "the AllGems trio");
-        let kind = bolts[0].kind;
-        assert!([121u16, 122, 123, 124, 597, 125, 126].contains(&kind), "one gem kind");
-        assert!(bolts.iter().all(|p| p.kind == kind), "all three of one kind");
-        for bolt in &bolts {
-            let features = crate::projectile::GemStaffFeatures::from_ai(bolt.ai[0]);
-            assert!(features.all_gems(), "the AllGems bit rides the spawn");
-            assert!(features.homing() && features.can_bounce(), "the forced four");
-            assert!(features.aoe_explosion() && features.fast_then_slow(), "the forced four");
-            // 6 (shootSpeed) × 5 × 1.25 = 37.5, and the middle bolt rides
-            // the AllGems spread's `toMin2 = 1.1` (`:49361`).
-            let want = if bolt.ai[1] == 2.0 { 37.5 * 1.1 } else { 37.5 };
-            assert!(
-                (bolt.vel.length() - want).abs() < 0.05,
-                "the velocity multipliers (|v|={}, want {want})",
-                bolt.vel.length()
-            );
-            // AllGems short-circuits the multipliers to 1f
-            // (`Projectile.cs:180-183`), so the raw 27 rides straight.
-            assert_eq!(bolt.damage, 27, "AllGems multiplier = 1");
-        }
+            .count();
+        assert_eq!(fired, 0, "the deprecated 6171 fires no AllGems trio");
     }
 
     #[test]
@@ -27554,7 +27635,16 @@ mod tests {
                     "frozen" => p.frozen = true,
                     "webbed" => p.webbed = true,
                     _ => {
+                        // `Player.cced` reads the `stoned` FIELD (`:3364-3374`),
+                        // which `UpdateBuffs` sets from buff 156 (`Player.cs:
+                        // 10132-10135`) and `ResetEffects` clears (`:18753`).
+                        // This rig drives `update_editing` alone — the frame
+                        // chain that folds buff 156 into `p.stoned`
+                        // (`buff_frame_wiring::update_buff_frame`, the live
+                        // `update_player` seam) does not run — so set the
+                        // field the C# buff arm would have written.
                         p.buffs.add_buff(156, 600);
+                        p.stoned = true;
                     }
                 }
             }
@@ -37621,11 +37711,12 @@ mod bucket_use_tests {
     /// LIQUID FINAL sponge census — the Super Absorbant Sponge 3032 draws
     /// water AND shimmer (`:46333`'s two 3032 arms) but refuses lava/honey
     /// (the selector sends it to the placement branch, which has no 3032
-    /// arm). The shimmer draw wipes the amount but NOT the shimmer bit
-    /// (`:46377-46379` clears only lava/honey) — the dry cell keeps
-    /// `FLAG_LIQUID_SHIMMER`, so a later water pour onto it would need the
-    /// type gate. No separate "shimmer sponge" item exists (research/104
-    /// §6a: 4343 is PaperAirplaneA, a phantom premise).
+    /// arm). The shimmer draw wipes the amount AND the kind back to water:
+    /// `Player.cs:46853-46856` runs `liquid = 0; lava(false); honey(false);`
+    /// and `Tile.lava(false)`/`Tile.honey(false)` (`Tile.cs:350-372`) clear
+    /// 0x20 and 0x40 — a shimmer cell (`0x60`, both bits) wipes to the water
+    /// default 0 (c2764/F421). No separate "shimmer sponge" item exists
+    /// (research/104 §6a: 4343 is PaperAirplaneA, a phantom premise).
     #[test]
     fn w4_g45_the_super_sponge_draws_water_and_shimmer_only() {
         for kind in [LiquidKind::Water, LiquidKind::Shimmer] {
@@ -37637,10 +37728,17 @@ mod bucket_use_tests {
             let t = app.world.tile(30, 120).unwrap();
             assert_eq!(t.liquid, 0, "3032 drew {kind:?}");
             if kind == LiquidKind::Shimmer {
-                assert_ne!(
+                // `Player.cs:46855-46856`: `lava(false); honey(false);` —
+                // the two clears take the 0x60 shimmer pair to 0 (water).
+                assert_eq!(
                     t.flags & tr_core::tile::FLAG_LIQUID_SHIMMER,
                     0,
-                    "the shimmer bit survives the wipe (:46378-46379)"
+                    "lava(false)+honey(false) clear the shimmer 0x60 pair (:46855-46856)"
+                );
+                assert_eq!(
+                    t.liquid_kind(),
+                    LiquidKind::Water,
+                    "the wiped cell reads the water default 0"
                 );
             }
             assert_eq!(app.inventory[app.selected].count, 1, "no consumption");
@@ -38656,6 +38754,12 @@ mod f297_editing_tests {
             w.tiles[i] = Tile { kind: 314, frame_x: front, frame_y: -1, ..Default::default() };
             w.tiles[i].flags |= FLAG_ACTIVE;
         }
+        // `Main.tileFrameImportant[314] = true` (`Main.cs:8041`): the mirror
+        // is what `square_tile_frame` reads; a raw `World::new` leaves the
+        // list empty (all false), which would let the centre cell take the
+        // non-frame-important `frame_rng.next_range(0, 3)` variant roll.
+        w.frame_important = vec![false; td::TILE_COUNT];
+        w.frame_important[314] = true;
         w.compute_column_surface();
         let mut app = mining_app(w, 30, 260);
         app.pound_release = true;

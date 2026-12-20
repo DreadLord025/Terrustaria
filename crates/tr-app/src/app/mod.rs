@@ -12267,6 +12267,10 @@ mod f212_audit3_tests {
         p.last_chest = -1;
         app.player = Some(p);
         app.inventory_open = true;
+        // `Main.chest[chest] != null` is part of the open edge
+        // (`Player.cs:29004-29010`): slot 0 needs a live chest entry.
+        app.world_chests
+            .push(crate::chest::WorldChest::default());
         app.do_update_while_paused();
         assert!(app.slot_glow.force_clear_chest, "the chest open edge fired");
         assert_eq!(app.player.as_ref().unwrap().last_chest, 0);

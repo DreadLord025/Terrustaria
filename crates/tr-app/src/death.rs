@@ -1805,10 +1805,14 @@ mod revenge_tests {
         let p0 = crate::prefix::roll_prefix(3507, -1, &mut expect);
         let p1 = crate::prefix::roll_prefix(3509, -1, &mut expect);
         let p2 = crate::prefix::roll_prefix(3506, -1, &mut expect);
+        // `Player.cs:39275-39439`: the six velocity rolls and the 100-dust
+        // `KillMe_DustExplosion` burst run AFTER DropItems (so after the
+        // starter re-grant's Prefix rolls) and BEFORE the tombstone.
+        killme_post_drop_draws(&mut expect);
         // Then the tombstone roll (500 copper — no rich gate) + the
         // W4-d2 launch draws (`:39516`).
         let mut tvx = expect.next_range(-35, 36) as f32 * 0.1;
-        while tvx >= -2.0 && tvx <= 2.0 {
+        while tvx > -2.0 && tvx < 2.0 {
             tvx += expect.next_range(-30, 31) as f32 * 0.1;
         }
         expect.next_max(6);
@@ -1899,10 +1903,13 @@ mod revenge_tests {
         };
         app.coins = 0;
         let mut expect = app.rngs.stream(RngKey::UpdatePlayers).clone();
+        // KillMe order: the velocity+dust block, then the cursor return's
+        // Grab chime, then the tombstone roll.
+        killme_post_drop_draws(&mut expect);
         let _ = expect.next_range(-10, 11); // the return fill's Grab chime
         // Then the tombstone roll (0 coins) + the W4-d2 launch draws.
         let mut tvx = expect.next_range(-35, 36) as f32 * 0.1;
-        while tvx >= -2.0 && tvx <= 2.0 {
+        while tvx > -2.0 && tvx < 2.0 {
             tvx += expect.next_range(-30, 31) as f32 * 0.1;
         }
         expect.next_max(6);
@@ -2048,8 +2055,11 @@ mod revenge_tests {
         let _ = crate::prefix::roll_prefix(3507, -1, &mut expect);
         let _ = crate::prefix::roll_prefix(3509, -1, &mut expect);
         let _ = crate::prefix::roll_prefix(3506, -1, &mut expect);
+        // The KillMe velocity+dust block sits between the re-grant and the
+        // tombstone (`Player.cs:39275-39439`).
+        killme_post_drop_draws(&mut expect);
         let mut tvx = expect.next_range(-35, 36) as f32 * 0.1;
-        while tvx >= -2.0 && tvx <= 2.0 {
+        while tvx > -2.0 && tvx < 2.0 {
             tvx += expect.next_range(-30, 31) as f32 * 0.1;
         }
         expect.next_max(6);

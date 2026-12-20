@@ -2282,9 +2282,11 @@ mod tests {
     fn c3052_moss_arm_reframe_is_tiles_only_and_keeps_the_wall_coatings() {
         let mut w = World::new("c3052".into(), 64, 64);
         w.world_surface = 30.0;
-        let midx = w.index(10, 20);
+        // `SpreadGrass`'s `!InWorld(i, j, 10)` border margin (`:75150`): keep
+        // the whole 3x3 box at x >= 10 so the left neighbour is in-world.
+        let midx = w.index(11, 20);
         w.tiles[midx] = Tile { kind: 179, flags: FLAG_ACTIVE, ..Default::default() };
-        for &(x, y) in &[(9, 20), (10, 19), (11, 20), (10, 21)] {
+        for &(x, y) in &[(10, 20), (11, 19), (12, 20), (11, 21)] {
             let idx = w.index(x, y);
             w.tiles[idx] = Tile {
                 kind: 1,
@@ -2297,15 +2299,15 @@ mod tests {
             w.set_invisible_wall(x, y, true);
         }
         let mut rng = UnifiedRandom::new(7);
-        grow_moss_arm_underground(&mut w, 10, 20, 9, 11, 19, 21, &mut rng);
-        let t = *w.tile(9, 20).unwrap();
+        grow_moss_arm_underground(&mut w, 11, 20, 10, 12, 19, 21, &mut rng);
+        let t = *w.tile(10, 20).unwrap();
         assert_eq!(t.kind, 179, "the moss guard converted the dirt neighbour");
         assert!(
             t.frame_x != 1 || t.frame_y != 1,
             "the post-conversion SquareTileFrame re-derived the tile frame"
         );
-        assert_eq!(w.wall_paint(9, 20), 5, "SquareTileFrame leaves the wall paint");
-        assert!(w.invisible_wall(9, 20), "SquareTileFrame leaves the wall coating");
+        assert_eq!(w.wall_paint(10, 20), 5, "SquareTileFrame leaves the wall paint");
+        assert!(w.invisible_wall(10, 20), "SquareTileFrame leaves the wall coating");
     }
 
     /// c3053 (`WorldGen.cs:56883-56896`, `:56894`): `SpreadGrassWalls`'s

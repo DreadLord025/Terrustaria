@@ -2992,6 +2992,16 @@ mod tests {
         let mut app = flow_app(None, vec![], vec![]);
         app.world = w;
         app.player = Some(Player::spawn(&app.world));
+        // F029 — `LookForTileInteractions` gates the chest arm on
+        // `IsInTileInteractionRange(Simple)` (`Player.cs:32257-32265`; the
+        // chest.rs `try_open_chest_at_cursor` reach gate). The spawned player
+        // sits at the world spawn, out of reach of the chest at (30, 15) —
+        // stand on the clicked tile (the chest.rs `stand_at` fixture).
+        {
+            let p = app.player.as_mut().unwrap();
+            p.x = 30.0 * TILE_PX;
+            p.y = 15.0 * TILE_PX;
+        }
 
         // The world chest opens (store index 0, the lazy entry).
         assert!(crate::chest::try_open_chest_at_cursor(
@@ -3029,6 +3039,14 @@ mod tests {
         let mut app = flow_app(None, vec![], vec![]);
         app.world = w;
         app.player = Some(Player::spawn(&app.world));
+        // F029 — stand within `IsInTileInteractionRange(Simple)`
+        // (`Player.cs:32257-32265`) of the world chest before the
+        // `try_open_chest_at_cursor` reach gate (see the bank→chest test).
+        {
+            let p = app.player.as_mut().unwrap();
+            p.x = 30.0 * TILE_PX;
+            p.y = 15.0 * TILE_PX;
+        }
 
         // The bank opens first.
         assert!(interact_tile(&mut app, 10, 19));

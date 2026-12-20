@@ -1889,9 +1889,11 @@ mod tests {
             }
         }
         // Nothing at the old registry-origin column 29 nor above the box.
-        for row in 35..=41 {
+        // Row 40 is the fixture's stone floor (not part of the object box).
+        for row in 35..=39 {
             assert!(!w.tile(29, row).unwrap().active(), "col 29 row {row}");
         }
+        assert!(!w.tile(29, 41).unwrap().active(), "col 29 row 41");
         assert!(!w.tile(30, 36).unwrap().active());
         assert!(!w.tile(31, 36).unwrap().active());
         // `WorldGen.cs:23743` — `SwitchMonolith(x, y)` on the C# cell.

@@ -1933,9 +1933,12 @@ mod tests {
             "the failed gate consumes no RNG inside the drip body"
         );
         // The passed gate: mirror the pool internals, then the internal
-        // Next(2) AFTER the NewDust rolls (NPC.cs:24670-24678).
+        // Next(2) AFTER the NewDust rolls (NPC.cs:24670-24678). The failed
+        // gate's stream probe above already advanced `rng` by one
+        // `Next(0, 1000)` draw, so the mirror starts from the CURRENT state
+        // (a fresh seed-151 stream was one draw behind).
         let mut mpool = DustPool::new();
-        let mut mirror = UnifiedRandom::new(151);
+        let mut mirror = rng.clone();
         antlion_fall_drip(true, 500.0, 500.0, 30, 30.0, -2.0, &mut rng, &mut pool, &c, &w);
         let idx = mpool.new_dust(
             &mut mirror, &c, &w, Vec2::new(500.0 - 4.0, 500.0 + 30.0 - 8.0),

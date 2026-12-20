@@ -2413,7 +2413,8 @@ mod tests {
             disco, &mut out1,
         );
         let g1 = out1[0].glow.expect("frameX 110 is the lava-moss glow");
-        assert_eq!(g1.color[3], 1.0);
+        // `TileDrawing.cs:132`: `_lavaMossGlow = new Color(150, 100, 50, 0)`.
+        assert_eq!(g1.color[3], 0.0);
         assert_ne!(
             [g1.color[0], g1.color[1], g1.color[2]],
             [

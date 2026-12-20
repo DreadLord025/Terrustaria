@@ -7310,9 +7310,11 @@ mod hell_fort_tests {
         assert!(place_with(185), "BreakableWhenPlacing 185 is overwritten");
         assert!(!place_with(484), "tileCut exemption 484 still refuses");
         assert!(!place_with(654), "tileCut exemption 654 still refuses");
-        // The overwrite writes the full 2×2 chest body.
+        // The overwrite writes the full 2×2 chest body. Use a `Main.tileCut`
+        // plant (3): active kind 60 (jungle grass) is NOT cuttable and refuses
+        // (`TileObject.cs:356-361` + `Main.cs` tileCut list).
         let mut w = chest_fixture();
-        *w.tile_mut(20, 20).unwrap() = Tile { kind: 60, flags: FLAG_ACTIVE, ..Default::default() };
+        *w.tile_mut(20, 20).unwrap() = Tile { kind: 3, flags: FLAG_ACTIVE, ..Default::default() };
         assert!(place_chest_kind(&mut w, 20, 20, TILE_CHEST, 0));
         for (dx, dy) in [(0i32, 0i32), (1, 0), (0, 1), (1, 1)] {
             let t = w.tile(20 + dx, 20 + dy).unwrap();

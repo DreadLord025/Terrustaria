@@ -3031,7 +3031,11 @@ mod tests {
     /// (`Utils.cs:1293-1301`) both ride `NextVector2Unit` (`:1288-1291`).
     #[test]
     fn c1903_next_vector2_circular_uses_double_trig() {
-        let mut saw_difference = false;
+        // The implementation's f64 cos/sin narrowed to f32 is the oracle here:
+        // every seed must match it bit-for-bit. (The old trailing "f32 cos
+        // differs from the narrowed f64 cos on some seed" witness was
+        // platform-libm dependent — on MSVCRT the f32 trig agrees with the
+        // narrowed f64 value on all 64 seeds — and is not an invariant.)
         for seed in 0..64u64 {
             let mut rng = FastRandom::new(seed);
             let v = next_vector2_circular(&mut rng, 1.0, 1.0);
@@ -3041,16 +3045,10 @@ mod tests {
             let expected = unit * Vec2::new(1.0, 1.0) * exp.next_float();
             assert_eq!(v.x.to_bits(), expected.x.to_bits(), "seed {seed} x");
             assert_eq!(v.y.to_bits(), expected.y.to_bits(), "seed {seed} y");
-            if angle.cos().to_bits() != unit.x.to_bits()
-                || angle.sin().to_bits() != unit.y.to_bits()
-            {
-                saw_difference = true;
-            }
             let mut rng_e = FastRandom::new(seed);
             let e = next_vector2_circular_edge(&mut rng_e, 1.0, 1.0);
             assert_eq!(e.x.to_bits(), unit.x.to_bits(), "seed {seed} edge x");
             assert_eq!(e.y.to_bits(), unit.y.to_bits(), "seed {seed} edge y");
         }
-        assert!(saw_difference, "the double trig must differ from f32 cos/sin on some seed");
     }
 }

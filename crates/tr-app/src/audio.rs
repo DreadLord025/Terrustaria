@@ -12772,14 +12772,15 @@ mod tests_module_scope {
         use rodio::Source as _;
         // Fixed gains: a mono frame yields `(sample * left, sample * right)`.
         let mut src = Panned {
-            inner: [1.0f32, 0.5].into_iter(),
+            inner: rodio::buffer::SamplesBuffer::new(1, 44_100, vec![1.0f32, 0.5])
+                .convert_samples::<f32>(),
             channels: 1,
             left: 0.25,
             right: 0.75,
             channel: 0,
             pending: None,
         };
-        assert_eq!(src.channels, 2, "mono expands to stereo");
+        assert_eq!(src.channels(), 2, "mono expands to stereo");
         assert_eq!(src.next(), Some(0.25));
         assert_eq!(src.next(), Some(0.75));
         assert_eq!(src.next(), Some(0.125));
@@ -12790,13 +12791,14 @@ mod tests_module_scope {
         let gains = LiquidPanGains::new(0.0, 1.0);
         let reader = gains.clone();
         let mut src = PannedShared {
-            inner: [1.0f32, 1.0].into_iter(),
+            inner: rodio::buffer::SamplesBuffer::new(1, 44_100, vec![1.0f32, 1.0])
+                .convert_samples::<f32>(),
             channels: 1,
             gains: reader,
             channel: 0,
             pending: None,
         };
-        assert_eq!(src.channels, 2);
+        assert_eq!(src.channels(), 2);
         assert_eq!(src.next(), Some(0.0));
         assert_eq!(src.next(), Some(1.0));
         let (left, right) = sound::pan_gains(-1.0);
@@ -12807,14 +12809,15 @@ mod tests_module_scope {
         assert_eq!(src.next(), None);
         // Stereo sources keep their interleaved per-channel gains.
         let mut stereo = Panned {
-            inner: [1.0f32, 1.0].into_iter(),
+            inner: rodio::buffer::SamplesBuffer::new(2, 44_100, vec![1.0f32, 1.0])
+                .convert_samples::<f32>(),
             channels: 2,
             left: 0.25,
             right: 0.75,
             channel: 0,
             pending: None,
         };
-        assert_eq!(stereo.channels, 2);
+        assert_eq!(stereo.channels(), 2);
         assert_eq!(stereo.next(), Some(0.25));
         assert_eq!(stereo.next(), Some(0.75));
     }

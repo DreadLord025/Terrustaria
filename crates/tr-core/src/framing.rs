@@ -2969,7 +2969,15 @@ fn reframe_area_inner(
                     // `:81338-81343` — wipe the stale half-brick/paint/
                     // coating/slope of an empty cell BEFORE the active return.
                     clear_inactive_tile_frame(world, idx, x, y);
-                } else if !important.get(kind as usize).copied().unwrap_or(false) {
+                } else if !(important.get(kind as usize).copied().unwrap_or(false)
+                    || crate::tileobject::frame_important(kind))
+                {
+                    // `Main.tileFrameImportant[type]` is the compiled boot
+                    // table (`Main.cs:1429`); the per-world mirror is only a
+                    // partial boot-statics subset (`boot_statics`), so OR the
+                    // compiled truth in — otherwise a generated/fixture world
+                    // generic-frames a frame-important tile and clobbers its
+                    // stored frames (the 549 re-roll, the 138 boulder frames).
                     let variant = if is_centre && reset {
                         let rolled = world.frame_rng.next_range(0, 3) as usize;
                         world.set_frame_number(idx, rolled as u8);
@@ -3081,7 +3089,9 @@ pub fn section_tile_frame(
             if !tile_frame_edge(x, y, world) {
                 if !active {
                     clear_inactive_tile_frame(world, idx, x, y);
-                } else if !important.get(kind as usize).copied().unwrap_or(false) {
+                } else if !(important.get(kind as usize).copied().unwrap_or(false)
+                    || crate::tileobject::frame_important(kind))
+                {
                     let rolled = world.frame_rng.next_range(0, 3) as usize;
                     world.set_frame_number(idx, rolled as u8);
                     if let Some((fx, fy)) = frame_of_variant(world, x, y, rolled) {
@@ -4291,8 +4301,9 @@ mod tests {
     /// c3024 — `TileFrameCosmetic`'s `case 80` (`WorldGen.cs:82912-82914`) ->
     /// `CactusFrame` (`:56899-57127`): a cactus is framed by the cactus rule,
     /// not the generic block table. A two-cell column on sand: the tip cell
-    /// gets `(0,18)` and the grounded base cell `(0,36)` (straight column,
-    /// variant-independent).
+    /// (no cactus above: `num7 != 80` arm, `:56992-57013`) takes `(0,0)` and
+    /// the grounded base cell (cactus above + solid sand below, `:57030-57034`)
+    /// `(0,36)` (straight column, variant-independent).
     #[test]
     fn c3024_the_cactus_takes_the_cactus_frame_not_generic_blocks() {
         let mut w = World::new("t".into(), 21, 21);
@@ -4306,15 +4317,15 @@ mod tests {
         );
         assert_eq!(
             frame_of_variant(&w, 10, 9, 0),
-            Some((0, 18)),
-            "the tip cell"
+            Some((0, 0)),
+            "the tip cell: the no-cactus-above arm writes (0, 0)"
         );
         // The whole-world pass keeps the cactus frames too.
         frame_world(&mut w);
         let base = *w.tile(10, 10).unwrap();
         let tip = *w.tile(10, 9).unwrap();
         assert_eq!((base.frame_x, base.frame_y), (0, 36));
-        assert_eq!((tip.frame_x, tip.frame_y), (0, 18));
+        assert_eq!((tip.frame_x, tip.frame_y), (0, 0));
     }
 
     /// c3027 — `WorldGen.TileMergeAttemptFrametest` (`WorldGen.cs:82400-82502`):

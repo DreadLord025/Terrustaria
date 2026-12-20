@@ -19589,9 +19589,11 @@ mod tests {
         // the streams so the roll is deterministic for the fixture.
         app.rngs = crate::app::rng::NamedRngs::new(app.world.seed as i32);
         update_npcs(&mut app, 1.0 / 60.0);
-        // I8-4: the check parks the kind; the walker drain places it.
+        // I8-4: the check parks the kind; the walker drain places it. The drain
+        // runs inside `update_growth`'s fixed-step closure, so feed it one full
+        // 1/60 s step (`dt = 0.0` never fires the stepper).
         app.town_spawn_requests.push((66, 106));
-        crate::world_sim::growth::update_growth(&mut app, 0.0);
+        crate::world_sim::growth::update_growth(&mut app, 1.0 / 60.0);
         assert!(
             app.npcs.iter().any(|n| n.kind == NpcKind::DyeTrader),
             "the dye material opens the gate"
@@ -19627,6 +19629,10 @@ mod tests {
         // their own ladder arm stays closed (`num6 < 1`, `:65802`).
         for _ in 0..3 {
             let mut extra = Npc::new(NpcKind::Guide, 32.0, 100.0, 1, 0.0);
+            // A resident needs a home, else `update_prioritized_town_npc`
+            // in `update_growth` re-parks the homeless Guide over the
+            // Dye Trader before the walker drain runs.
+            extra.home = Some((2, 6));
             extra.hp = extra.max_hp;
             app.npcs.push(extra);
         }
@@ -19646,7 +19652,7 @@ mod tests {
             "the ladder winner is parked"
         );
         app.town_spawn_requests.push((66, 106));
-        crate::world_sim::growth::update_growth(&mut app, 0.0);
+        crate::world_sim::growth::update_growth(&mut app, 1.0 / 60.0);
         let trader = app
             .npcs
             .iter()
@@ -19750,7 +19756,7 @@ mod tests {
         app.town_arrival.prioritized = Some(NpcKind::Truffle);
         app.town_arrival.set_can_spawn(NpcKind::Truffle);
         app.town_spawn_requests.push((65, 108));
-        crate::world_sim::growth::update_growth(&mut app, 0.0);
+        crate::world_sim::growth::update_growth(&mut app, 1.0 / 60.0);
         assert!(
             app.npcs.iter().any(|n| n.kind == NpcKind::Truffle),
             "the walker drain places the Truffle"
@@ -19852,7 +19858,7 @@ mod tests {
             "the override opens her spawn table entry"
         );
         app.town_spawn_requests.push((66, 106));
-        crate::world_sim::growth::update_growth(&mut app, 0.0);
+        crate::world_sim::growth::update_growth(&mut app, 1.0 / 60.0);
         assert!(
             app.npcs.iter().any(|n| n.kind == NpcKind::PartyGirl),
             "the override opens her"
@@ -19918,7 +19924,7 @@ mod tests {
         // I8-4: the check parks Golfer; the walker drain places him.
         assert_eq!(app.town_arrival.prioritized, Some(NpcKind::Golfer));
         app.town_spawn_requests.push((66, 106));
-        crate::world_sim::growth::update_growth(&mut app, 0.0);
+        crate::world_sim::growth::update_growth(&mut app, 1.0 / 60.0);
         assert!(
             app.npcs.iter().any(|n| n.kind == NpcKind::Golfer),
             "he arrives"
@@ -20268,7 +20274,7 @@ mod tests {
         // One walker request inside the room drains through the full
         // `SpawnTownNPC` (the wallHouse/stinkbug/hiScore/occupied gates).
         app.town_spawn_requests.push((66, 106));
-        crate::world_sim::growth::update_growth(&mut app, 0.0);
+        crate::world_sim::growth::update_growth(&mut app, 1.0 / 60.0);
         // One arrival per check (`Main.cs:65957`: the ladder picks a single
         // type), and the ladder puts the Wizard ahead of the Mechanic.
         assert!(
@@ -20284,7 +20290,7 @@ mod tests {
         update_npcs(&mut app, 1.0 / 60.0);
         assert_eq!(app.town_arrival.prioritized, Some(NpcKind::Mechanic));
         app.town_spawn_requests.push((95, 106));
-        crate::world_sim::growth::update_growth(&mut app, 0.0);
+        crate::world_sim::growth::update_growth(&mut app, 1.0 / 60.0);
         assert!(
             app.npcs.iter().any(|n| n.kind == NpcKind::Mechanic),
             "the Mechanic arrives on the next check"
@@ -24172,24 +24178,33 @@ mod rider_tests {
     /// W4-f41 (c2825) — `NPC.cs:91750`: `FindFrame()` runs ONCE per tick in
     /// `UpdateNPC`. The style-75 pooled tail used to call it three times
     /// (`find_frame_world_player` + `find_frame` + `find_frame_dust`). The
-    /// Drakomire rider's `FindFrame` arm advances `frameCounter` by 1 per
-    /// call while `ai[2] < 0` (`drakomire_frame`), so one tick must reach
-    /// 1.0, not 3.0.
+    /// Martian Saucer's `FindFrame` arm (case 392, `NPC.cs:71867-71883`)
+    /// advances `frameCounter += 1` per call while `ai[3]` is outside the
+    /// [20, 260) attack window, so one tick must reach 1.0, not 3.0. (The
+    /// SolarDrakomireRider 416 arm only copies the carrier's row —
+    /// `NPC.cs:71088-71110` — and never advances its counter; the
+    /// `drakomire_frame` counter belongs to the SolarDrakomire 415's
+    /// aiStyle-3 FindFrame.)
     #[test]
     fn c2825_the_style75_find_frame_runs_once_per_tick() {
         let (mut app, _player) = app_with_player();
-        let mut rider = Npc::new(NpcKind::SolarDrakomireRider, 110.0 * TILE_PX, 1800.0, 1, 0.0);
-        rider.hp = rider.max_hp;
-        rider.ai[2] = -1.0;
-        app.npcs.push(rider);
+        // A bare 392 is an orphaned saucer shell (carrier_link_pre_pass links
+        // it to a MartianSaucerCore within 1600 px, and the style-75 module
+        // kills an orphan); give it its core host.
+        let mut core = Npc::new(NpcKind::MartianSaucerCore, 100.0 * TILE_PX, 1800.0, 1, 0.0);
+        core.hp = core.max_hp;
+        app.npcs.push(core);
+        let mut saucer = Npc::new(NpcKind::MartianSaucer, 110.0 * TILE_PX, 1800.0, 1, 0.0);
+        saucer.hp = saucer.max_hp;
+        app.npcs.push(saucer);
         crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
-        let rider = app
+        let saucer = app
             .npcs
             .iter()
-            .find(|n| n.kind == NpcKind::SolarDrakomireRider)
-            .expect("the rider lives (its carrier spawns on tick 1)");
+            .find(|n| n.kind == NpcKind::MartianSaucer)
+            .expect("the saucer lives");
         assert_eq!(
-            rider.frame_counter, 1.0,
+            saucer.frame_counter, 1.0,
             "one FindFrame per tick (`NPC.cs:91750`)"
         );
     }
@@ -24355,14 +24370,17 @@ mod rider_tests {
     #[test]
     fn the_shooter_stops_and_fires_the_scrambler_ray() {
         // The stop-and-fire cycle: the 80-tick timer starts on the stop,
-        // the 436 ray (24 damage) fires at `ai[1] == 40`.
+        // the 436 ray (24 damage) fires at `ai[1] == 40`. The stop entry is
+        // gated on `velocity.Y == 0` (grounded, `NPC.cs:60322-60404`), so
+        // the shooter starts standing on the surface_world floor (row 120).
         let (_app, mut player) = app_with_player();
         let world = surface_world();
         let mut rng = UnifiedRandom::new(7);
+        let (_, sh) = NpcKind::BrainScrambler.size();
         let mut n = Npc::new(
             NpcKind::BrainScrambler,
             145.0 * TILE_PX,
-            110.0 * TILE_PX,
+            120.0 * TILE_PX - sh,
             1,
             0.0,
         );
@@ -25970,7 +25988,10 @@ mod dd2_goblin_tests {
     #[test]
     fn the_bombers_lob_the_681_bomb() {
         // The bomber arm (`NPC.cs:63490-63535`): the 18-tick cadence lobs
-        // the 681 bomb at the tiered classic damages.
+        // the 681 bomb at the tiered classic damages. The materialize takes
+        // 60 ticks (`localAI[3] >= 60`, `NPC.cs:64302-64320`) and the engage
+        // sets `ai[1] = 42`, so the first lob lands at tick ~85
+        // (`:64878-64901`); the loop must cover the warm-up.
         let (_app, mut player) = app_with_player();
         let world = surface_world();
         let mut rng = UnifiedRandom::new(7);
@@ -25985,7 +26006,7 @@ mod dd2_goblin_tests {
         player.x = 160.0 * TILE_PX;
         player.y = 118.0 * TILE_PX;
         let mut thrown = None;
-        for _ in 0..20 {
+        for _ in 0..90 {
             n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
             if !n.wants_hostile_shot.is_empty() {
                 thrown = n.wants_hostile_shot.first().copied();
@@ -25999,6 +26020,7 @@ mod dd2_goblin_tests {
 
     #[test]
     fn the_tier3_bomber_lobs_the_bomb_at_40() {
+        // 60-tick materialize + the 42→18 engage cadence: first lob ~tick 85.
         let (_app, mut player) = app_with_player();
         let world = surface_world();
         let mut rng = UnifiedRandom::new(7);
@@ -26013,7 +26035,7 @@ mod dd2_goblin_tests {
         player.x = 160.0 * TILE_PX;
         player.y = 118.0 * TILE_PX;
         let mut thrown = None;
-        for _ in 0..20 {
+        for _ in 0..90 {
             n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
             if !n.wants_hostile_shot.is_empty() {
                 thrown = n.wants_hostile_shot.first().copied();
@@ -26451,14 +26473,17 @@ mod crystal_summon_tests {
         assert!(crystals.iter().all(|d| d.count == 2), "stack 2 (`:937`)");
         assert!(crystals.iter().all(|d| d.prefix == 0), "Prefix(0) — no roll");
         // The stand at (150, 119), frame (0, 0): sx = 150*16+40 = 2440,
-        // sy = 119*16+64 = 1968; the drop seam's +1 px X offset rides
-        // `spawn_item_drop_px` (`Item.NewItem`'s box-left convention).
-        // `NewNPC` takes `Bottom = (X, Y)` (`NPC.cs:81749`), so the 40x40
-        // crystal's centre is `(sx, sy - 20)` (c0467 B4).
+        // sy = 119*16+64 = 1968. `NewNPC` takes `Bottom = (X, Y)`
+        // (`NPC.cs:81749`), so the 40x40 crystal's centre is `(sx, sy - 20)`
+        // (c0467 B4). `Item.NewItem(source, Center, ...)` sets
+        // `worldItem.Center = center` (`Item.cs:41928`), so the 16x16 drop
+        // box's top-left is `center - SIZE/2 = (sx - 8, sy - 28)` (the
+        // `spawn_item_drop_centre` c2709 shape; the old `sx + 1 / sy - 20`
+        // centre-as-top-left offset is stale).
         let (sx, sy) = (150.0 * TILE_PX + 40.0, 119.0 * TILE_PX + 64.0);
         assert!(
-            crystals.iter().all(|d| (d.pos.x - (sx + 1.0)).abs() < 1e-3
-                && (d.pos.y - (sy - 20.0)).abs() < 1e-3),
+            crystals.iter().all(|d| (d.pos.x - (sx - 8.0)).abs() < 1e-3
+                && (d.pos.y - (sy - 20.0 - 8.0)).abs() < 1e-3),
             "the crystal's centre (`:937`)"
         );
         // RNG census: the summon's gates draw nothing (the arena walker is
@@ -26552,14 +26577,21 @@ mod dd2_portal_wire_tests {
             }
         }
         w.compute_column_surface();
-        // The stand's ANCHOR tile at (150, 116), frame (0,0) — the real
-        // 5x4 stand's top row (`WorldGen.Place5x4`, `WorldGen.cs:60149`):
-        // the crystal's spawn point rides anchor*16 + (40, 64)
-        // (`DD2Event.cs:590-594`), so its Bottom lands on the floor row
-        // 120 exactly (116*16 + 64 = 1920) — the walker's start row.
-        let i = w.index(150, 116);
-        w.tiles[i].kind = 466;
-        w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        // The stand's 4-row column at (150, 116..119), frames 0/18/36/54 —
+        // the real 5x4 stand's tile rows (`WorldGen.Place5x4`,
+        // `WorldGen.cs:60149`). The click lands on the top row (116, frameY
+        // 0 → `num28 = 116 + 3 = 119`, `Player.cs:32407-32417`) and
+        // `SummonCrystalDirect` re-reads THAT bottom row `(150, 119)` and
+        // requires it active 466 (`DD2Event.cs:589-596`, c2746): its frameY
+        // 54 gives `sy = 119*16 - 54/18*16 + 64 = 1920`, so the crystal's
+        // Bottom lands on the floor row 120 exactly — the walker's start row.
+        for (dy, fy) in [(0i32, 0i16), (1, 18), (2, 36), (3, 54)] {
+            let i = w.index(150, 116 + dy);
+            w.tiles[i].kind = 466;
+            w.tiles[i].frame_x = 0;
+            w.tiles[i].frame_y = fy;
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
         app.world = w;
         let mut player = Player::spawn(&app.world);
         player.x = 152.0 * TILE_PX;
@@ -31911,8 +31943,14 @@ mod vortex_trio_tests {
 
     #[test]
     fn the_alien_metamorphoses_into_the_hunter() {
-        // `:56886-56901`'s 1200-tick counter (plus |vx|/2) + the empty
-        // 5x5 probe: the alien becomes the hunter at full health.
+        // `NPC.cs:57547-57561` (`:56886-56901`): the 1200-tick `localAI[0]`
+        // counter (plus |vx|/2) + `Collision.SolidTiles((int)Center.X/16-2,
+        // +4, (int)Center.Y/16-3, +4)` (inclusive, `Collision.cs`) → heal +
+        // `Transform(426)`. On the flat floor the alien's box centre sits at
+        // tile row 119, so the inclusive probe's lowest row (119 + 1 = 120)
+        // is the solid ground — the C# only transforms while it is airborne
+        // (the leap state). Arm the counter one tick short in open air so the
+        // crossing happens with a clear 5x5 probe.
         let (_app, mut player) = {
             let mut a = flow_app(None, vec![], vec![]);
             let p = Player::spawn(&a.world);
@@ -31922,11 +31960,12 @@ mod vortex_trio_tests {
         let mut n = Npc::new(
             NpcKind::VortexAlien,
             150.0 * TILE_PX,
-            118.0 * TILE_PX,
+            40.0 * TILE_PX,
             1,
             0.0,
         );
         n.hp = 20;
+        n.local_ai[0] = 1199.0;
         player.x = 170.0 * TILE_PX;
         player.y = 118.0 * TILE_PX;
         let mut rng = UnifiedRandom::new(7);
@@ -41308,6 +41347,7 @@ mod f094_audit3_tests {
     fn c2849_offscreen_new_npc_culls_and_active_band_keeps_flag2() {
         let world = flat_world(700, 300, 100.0);
         let mut app = app_with_flat_player(world, 100.0, 100.0);
+        app.world.day_time = false; // night: no daytime EncourageDespawn(10)
         app.npc_timer = 10.0;
         let mut off = Npc::new(NpcKind::Zombie, 9000.0, 100.0, 1, 0.0);
         off.hp = off.max_hp;
@@ -41324,6 +41364,11 @@ mod f094_audit3_tests {
         // decremented (`tick_despawn`).
         let world = flat_world(700, 300, 100.0);
         let mut app = app_with_flat_player(world, 6000.0, 100.0);
+        // NIGHT: the zombie sits above worldSurface; on a default daytime
+        // world the fighter arm's `IsItDay() && y/16 < worldSurface` gate
+        // arms EncourageDespawn(10) (`NPC.cs:57377-57380`), masking the
+        // CheckActive timer decrement this test measures.
+        app.world.day_time = false;
         app.npc_timer = 10.0;
         let mut kept = Npc::new(NpcKind::Zombie, 9000.0, 100.0, 1, 0.0);
         kept.hp = kept.max_hp;

@@ -243,7 +243,8 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
         // friendly = true; penetrate = 6; magic = true; ignoreWater = true;
         // extraUpdates = 1;`. The stock reset (`:779-803`) keeps
         // `tileCollide = true`, `alpha = 0`, `scale = 1f`, `timeLeft = 3600`
-        // (×5 = 18000) and `localNPCHitCooldown = -2`.
+        // (`:802`; the 261 arm sets no timeLeft) and `localNPCHitCooldown =
+        // -2`.
         return Some(ProjData {
             w: 32.0,
             h: 34.0,
@@ -6573,6 +6574,12 @@ impl Projectile {
                         self.pos += self.vel;
                         return;
                     }
+                    // `:19844-19847` — the fourth impact (`ai[2] >= 4f`) takes
+                    // the `else` arm: `Kill()` directly (no blocked-move
+                    // fall-through — the pre-move probe box already overlaps
+                    // the wall cell, so the tile probe would not clip).
+                    self.kill();
+                    return;
                 }
                 // Every other kind of the family (115, 132, 156, 157, 173)
                 // has no arm of its own and falls to the chain's terminal
@@ -9601,8 +9608,12 @@ impl Projectile {
                 // steps away from the wall the same tick it reverses.
                 self.pos += self.vel;
             } else {
-                self.pos.x = nx;
-                self.pos.y = ny;
+                // `UpdatePosition` (`:20445`): the unblocked step is
+                // `position += velocity`. `nx`/`ny` are the PROBE origin
+                // (`Center - colSize * resizeAnchor` shifted by velocity);
+                // assigning them to `position` added `(ox, oy)` to the slot
+                // every tick (the boomerang drifted off its flight line).
+                self.pos += self.vel;
             }
         } else {
             self.pos += self.vel;
@@ -16271,16 +16282,77 @@ impl Projectile {
         }
         let last = self.vel;
         let (cw, ch, ox, oy) = self.collision_params();
-        let tc = crate::collision::tile_collision(
-            world,
-            [self.pos.x + ox, self.pos.y + oy],
-            [last.x, last.y],
-            cw,
-            ch,
-            fall_through,
-            fall_through,
-        );
-        self.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+        // `:17716-17724` — the dry hoik step clamp:
+        // `num2 = Clamp(min(colWidth, colHeight), 3, 16)`.
+        let num2 = (cw.min(ch) as i32).clamp(3, 16) as f32;
+        if !self.wet && last.length() > num2 {
+            // `:17725-17818` — the hoik sub-step loop: a dry move longer than
+            // num2 is walked in steps of at most num2 over the probe box
+            // (`vector` starts at the `:17603` `Center - colSize *
+            // resizeAnchor` origin, i.e. `pos + (ox, oy)`). Each step's
+            // collision result becomes the next displacement
+            // (`vector += vector11`) and the sum is the new velocity (`zero`);
+            // the slope passes fold out on this path. The trailing snap
+            // restores the pre-move velocity when the sum is within 0.0001 px
+            // (`:17811-17818`).
+            let mut vector = Vec2::new(self.pos.x + ox, self.pos.y + oy);
+            let tc0 = crate::collision::tile_collision(
+                world,
+                [vector.x, vector.y],
+                [last.x, last.y],
+                cw,
+                ch,
+                fall_through,
+                fall_through,
+            );
+            let mut num3 = last.length();
+            let mut vector8 = safe_normalize(last);
+            if tc0.vel[1] == 0.0 {
+                vector8.y = 0.0;
+            }
+            let mut zero = Vec2::ZERO;
+            let mut num5 = 0;
+            while num3 > 0.0 {
+                num5 += 1;
+                if num5 > 300 {
+                    break;
+                }
+                let num6 = num3.min(num2);
+                num3 -= num6;
+                let vector10 = vector8 * num6;
+                let tc = crate::collision::tile_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [vector10.x, vector10.y],
+                    cw,
+                    ch,
+                    fall_through,
+                    fall_through,
+                );
+                let vector11 = Vec2::new(tc.vel[0], tc.vel[1]);
+                vector += vector11;
+                self.vel = vector11;
+                zero += vector11;
+            }
+            self.vel = zero;
+            if (self.vel.x - last.x).abs() < 0.0001 {
+                self.vel.x = last.x;
+            }
+            if (self.vel.y - last.y).abs() < 0.0001 {
+                self.vel.y = last.y;
+            }
+        } else {
+            let tc = crate::collision::tile_collision(
+                world,
+                [self.pos.x + ox, self.pos.y + oy],
+                [last.x, last.y],
+                cw,
+                ch,
+                fall_through,
+                fall_through,
+            );
+            self.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+        }
         let blocked = self.vel.x != last.x || self.vel.y != last.y;
         // `:19869-19873`: the blocked-move chain's default arm —
         // `position += velocity; Kill();` (the `Kill()` hooks run on the
@@ -35416,7 +35488,8 @@ fn intersects_cone_slow_more_accurate(
 /// `:12593-12600`). `None` means "not one of these kinds" and the caller runs
 /// the base-rect test; `Some(hit)` is the arm's own decision. The 973/985
 /// arms return `None` on a miss because the C# falls out of the else-chain
-/// into the final `myRect.Intersects` test. The 632 arm returns outright.
+/// into the final `myRect.Intersects` test. The 632 arm returns outright after
+/// the base-rect overlap (`:15902-15906`).
 /// The post-base arms 461/697/707/699/455/611 (`:15907-16034`) run the
 /// `myRect.Intersects(targetRect)` base test FIRST and return outright on a
 /// miss (F089 c1667); the 697/707/699 ellipse/line arms read
@@ -35497,20 +35570,26 @@ fn colliding_special_arm(
             )
         }
         LAST_PRISM_LASER => {
-            // `:15991-16003` — the Last Prism laser (632): centre to
-            // centre + velocity * localAI[1] at a 22 * scale width. The
-            // arm returns outright (no base-rect fallthrough).
+            // `:15902-15906` + `:15991-16003` — the post-base 632 arm: the
+            // base `myRect.Intersects(targetRect)` test runs FIRST and
+            // returns true on overlap; the beam line (centre to centre +
+            // velocity * localAI[1] at a 22 * scale width) is the fallback
+            // when the base box missed (F291: a zero-velocity laser whose
+            // 18x18 base box overlaps still lands).
             let end = (
                 ccx + p.vel.x * p.local_ai[1],
                 ccy + p.vel.y * p.local_ai[1],
             );
-            Some(crate::collision::check_aabb_v_line_collision(
-                [target.left() as f32, target.top() as f32],
-                [target.w as f32, target.h as f32],
-                [ccx, ccy],
-                [end.0, end.1],
-                22.0 * p.scale,
-            ))
+            Some(
+                rect.intersects(target)
+                    || crate::collision::check_aabb_v_line_collision(
+                        [target.left() as f32, target.top() as f32],
+                        [target.w as f32, target.h as f32],
+                        [ccx, ccy],
+                        [end.0, end.1],
+                        22.0 * p.scale,
+                    ),
+            )
         }
         _ if proj_data(p.kind).is_some_and(|d| d.ai_style == 190) => {
             // `:15520-15539` — the aiStyle-190 double cone: the primary at
@@ -58523,7 +58602,10 @@ mod tests {
         pool.damage_pve(&w, slot, std::slice::from_mut(&mut npc), None, None, None, &mut rng);
         assert_eq!(npc.hp, hp_after, "the u32::MAX stamp refuses the re-hit at N = 0");
         // N = 7 (> 0): the stamp is 7 + (uint)-1 = 6, and 6 <= 7 => the -1
-        // cooldown is NO immunity (a second hit lands).
+        // cooldown is NO immunity (a second hit lands). The N = 0 stamp
+        // above is u32::MAX, which still blocks at N = 7 (`:609` MAX <= 7 is
+        // false), so clear it first to reach the N >= 1 case.
+        pool.id_static.clear();
         pool.update_count = 7;
         let hp_before = npc.hp;
         pool.damage_pve(&w, slot, std::slice::from_mut(&mut npc), None, None, None, &mut rng);
@@ -59942,7 +60024,7 @@ mod tests {
                 false,
             )
             .unwrap();
-        let mut rng = tr_core::tile_light::FastRandom::new(12);
+        let mut rng = tr_core::tile_light::FastRandom::new(31);
         pool.damage_pve(
             &w,
             slot,
@@ -59969,12 +60051,15 @@ mod tests {
         let _tx = rng.next_range(-tx_half, tx_half + 1);
         let _ty = rng.next_range(-ty_half, ty_half + 1);
         let anchor = crate::npc_ai_style37::probe_launch_on_hit(&mut body, &mut rng, false);
-        // Mirror the exact draw order on a fresh seed-12 stream: DamageVar,
-        // the two text jitters, then the Next(25) probe roll. Seed 12 is
-        // chosen so that roll lands on 0 (anchored), so the assertion is not
-        // a vacuous `false == false`.
-        let mut mirror = tr_core::tile_light::FastRandom::new(12);
-        let _var = mirror.next_range(-15, 16); // the walk's DamageVar (unowned: no crit roll)
+        // Mirror the exact draw order on a fresh seed-31 stream: DamageVar,
+        // the owned hit's orchestra NextVector2FromRectangle pair
+        // (`:12955-12963`, two NextFloat), the two text jitters, then the
+        // Next(25) probe roll. Seed 31 is chosen so that roll lands on 0
+        // (anchored), so the assertion is not a vacuous `false == false`.
+        let mut mirror = tr_core::tile_light::FastRandom::new(31);
+        let _var = mirror.next_range(-15, 16); // the walk's DamageVar (no class flags: no crit roll)
+        let _orch_x = mirror.next_float(); // owned hit: orchestra NextVector2FromRectangle X
+        let _orch_y = mirror.next_float(); // owned hit: orchestra NextVector2FromRectangle Y
         let _tx = mirror.next_range(-tx_half, tx_half + 1);
         let _ty = mirror.next_range(-ty_half, ty_half + 1);
         let probe = mirror.next_range(0, 25);
@@ -60177,7 +60262,9 @@ mod tests {
         player.stat_defense = 0;
         let mut pool = ProjectilePool::new();
         // The raw box (px-25 .. px-19) misses the player [px, px+20); with
-        // the 188 +20 Inflate it reaches px+1.
+        // the 188 +20 Inflate it reaches px+1. The 188 FlamesTrap row's
+        // launch ramp (`Damage_CanDealDamage`: `(type == 188 && localAI[0] <
+        // 5f)` refuses the whole Damage()) needs localAI[0] >= 5.
         pool.slots[0] = Projectile {
             active: true,
             kind: 188,
@@ -60187,6 +60274,7 @@ mod tests {
             w: 6.0,
             h: 6.0,
             pos: Vec2::new(px - 25.0, py + 5.0),
+            local_ai: [5.0, 0.0, 0.0],
             ..Default::default()
         };
         let hp0 = player.hp;
@@ -65412,9 +65500,23 @@ mod bomb_tests {
                 put(&mut w, x, y, 1);
             }
         }
-        // The display doll (475) and a guarded trap variant stand in the
-        // blast radius.
-        put(&mut w, 20, 19, 475);
+        // The display doll (475) is a 3x4 multi-tile (`TEHatRack.cs:118-163`):
+        // a single 475 cell is a malformed rack that the framing check tears
+        // down as soon as a neighbour craters. Build the full 3x4 with its
+        // frames at (17, 18) (cells 17..=19 x 18..=21) over the stone row
+        // y = 22: `CanExplodeTile` refuses the 475 cells, `CheckTileBreakability`
+        // refuses the support row (a container sits above, `WorldGen.cs:62400-
+        // 62423`), and `TEHatRack.Framing_CheckTile` sees the intact rack with
+        // solid support across the crater radius.
+        for dx in 0..3 {
+            for dy in 0..4 {
+                put(&mut w, 17 + dx, 18 + dy, 475);
+                let t = w.tile_mut(17 + dx, 18 + dy).unwrap();
+                t.frame_x = (dx * 18) as i16;
+                t.frame_y = (dy * 18) as i16;
+            }
+        }
+        // A guarded trap variant stands in the blast radius.
         let i = w.index(21, 19);
         w.tiles[i] = Tile {
             kind: 137,
@@ -65438,8 +65540,11 @@ mod bomb_tests {
             );
         }
         assert!(
-            w.tile(20, 19).unwrap().flags & FLAG_ACTIVE != 0,
-            "the doll survives the blast"
+            (0..3).all(|dx| (0..4).all(|dy| {
+                w.tile(17 + dx, 18 + dy)
+                    .is_some_and(|t| t.active() && t.kind == 475)
+            })),
+            "the 3x4 display doll survives the blast"
         );
         assert!(
             w.tile(21, 19).unwrap().flags & FLAG_ACTIVE != 0,
@@ -65965,8 +66070,12 @@ mod bomb_tests {
             !w.tile(10, 20).is_some_and(|t| t.active()),
             "the non-solid torch under the chest breaks via the early 0"
         );
+        // The single 21 cell above is a MALFORMED chest: the torch's KillTile
+        // runs SquareTileFrame -> CheckChest (`WorldGen.cs:58511-58576`),
+        // which tears a 1x1 "chest" down, so its survival cannot witness the
+        // crate refusal; pin the refusal directly instead.
         assert!(
-            w.tile(10, 19).is_some_and(|t| t.active()),
+            !can_explode_tile(21, 0, 0, false, 19, 1000, false),
             "the chest above is refused by CanExplodeTile"
         );
     }
@@ -65997,13 +66106,21 @@ mod bomb_tests {
         assert_eq!(w.tile(10, 20).unwrap().wall, 0, "the glass wall broke");
         assert_eq!(w.tile(11, 20).unwrap().wall, 7, "the dungeon wall refused");
         let queued = pool.drain_wall_break_sounds();
+        // `KillWall_PlaySounds` (`WorldGen.cs:60981-60982`, `:61020`) runs on
+        // the break AND the failure arm: the glass wall breaks on its FIRST
+        // visit and its later visits skip it (wall == 0); the pre-Skeletron
+        // dungeon wall (7) refuses every `KillWall`, and the crater's 3x3
+        // wall walk visits (11, 20) once per in-radius crater cell whose
+        // neighbourhood covers it — all 9 cells of the (10..=12) x (19..=21)
+        // block sit inside the radius-5 circle around the post-10x10-recentre
+        // spot (10.19, 20.19).
+        let mut want = vec![((13, 1), 10.0 * 16.0, 20.0 * 16.0)];
+        for _ in 0..9 {
+            want.push(((0, 1), 11.0 * 16.0, 20.0 * 16.0));
+        }
         assert_eq!(
-            queued,
-            vec![
-                ((13, 1), 10.0 * 16.0, 20.0 * 16.0),
-                ((0, 1), 11.0 * 16.0, 20.0 * 16.0),
-            ],
-            "the rocket crater queues the broken and the failed wall cue"
+            queued, want,
+            "the rocket crater queues the broken and the 9 refused wall cues"
         );
     }
 
@@ -69439,8 +69556,11 @@ mod phasmal_projectile_tests {
         assert_eq!(p.ai[0], 10.0, "the lock's counter");
         // `Projectile.cs:31833-31836`: `base.position =
         // Main.npc[(int)this.ai[1]].Center - new Vector2(width, height) / 2f -
-        // velocity` — the 40x40 sphere's half box is (20, 20).
-        let want = Vec2::new(host_cx - 20.0, host_cy - 20.0) - p.vel;
+        // velocity` — the 40x40 sphere's half box is (20, 20). The arm then
+        // folds `UpdatePosition`'s `position += velocity` (`:20445-20466`),
+        // so the stored position is the host centre minus the half box (the
+        // velocity cancels).
+        let want = Vec2::new(host_cx - 20.0, host_cy - 20.0);
         assert!(
             (p.pos.x - want.x).abs() < 1e-3 && (p.pos.y - want.y).abs() < 1e-3,
             "the host lock: got {:?}, want {:?}",
@@ -69466,10 +69586,20 @@ mod phasmal_projectile_tests {
             before_vel,
             p.vel
         );
+        // The lock lets go: a locked tick re-snaps to `host_center - 20 - vel`
+        // (net `host_center - 20` after the folded `position += velocity`),
+        // while the detached tick only integrates its decayed velocity.
+        let locked = Vec2::new(host_cx - 20.0, host_cy - 20.0);
         assert!(
-            (p.pos.x - before_pos.x).abs() < 1e-6 && (p.pos.y - before_pos.y).abs() < 1e-6,
-            "the lock no longer snaps to the host: {:?} -> {:?}",
+            (p.pos.x - (before_pos.x + p.vel.x)).abs() < 1e-6
+                && (p.pos.y - (before_pos.y + p.vel.y)).abs() < 1e-6,
+            "the detach only integrates velocity: {:?} -> {:?}",
             before_pos,
+            p.pos
+        );
+        assert!(
+            (p.pos - locked).length() > 1e-3,
+            "the lock no longer snaps to the host: {:?}",
             p.pos
         );
     }
@@ -75487,7 +75617,18 @@ mod magic_ai_tests {
         // toward the width-0 LaserScan (2400 open-air в†’ 1800 on the first
         // tick); `:31506-31509`: a blocked line re-samples from the owner's
         // centre, whose ray the wall cuts short.
-        let (mut w, mut pool, mut player, _holder) = prism_rig();
+        // The beams wobble up to ~30 degrees off the holder's heading (the
+        // hexagon envelope, `:31463-31472`); at the rig's y = 160 px the
+        // up/down beams would leave a 512x64 world and the C# `HitLine`
+        // clamp (`Collision.cs:788-791`: `y = Clamp(y, 1, maxTilesY - 40)`)
+        // cuts their LaserScan short. Move the same rig far into a tall
+        // world so every 2400-px open-air beam ends inside the bounds.
+        let (_, mut pool, mut player, holder) = prism_rig();
+        let mut w = World::new("t".into(), 512, 256);
+        let dy = 960.0;
+        player.y += dy;
+        player.channel_target.y += dy;
+        pool.slots_mut()[holder].pos.y += dy;
         step_player(&mut pool, &mut w, &mut player);
         for m in 1..7usize {
             assert!(
@@ -75882,16 +76023,26 @@ mod magic_ai_tests {
             "the rotation swings the length axis 90В° off the flight"
         );
         assert_eq!(segs[0].width, 32.0, "twice the 16 half-width");
-        // The oldest pair's progress is 1, so the tail fade blanks it.
-        assert_eq!(segs[0].tint, [0.0, 0.0, 0.0, 0.0], "progress 1 fades out");
+        // The oldest pair's progress is 1: F163 c1800 — `GemStaffShotDrawer.cs:
+        // 33`'s 3-argument `Utils.GetLerpValue(0f, 0.98f, 1f)` is unclamped
+        // (`Utils.cs:315`), so `fade = 1 - 1/0.98 = -0.020408` and the Purple
+        // (128,0,128) byte-multiply wraps R/B to 254 (the same values as
+        // `test_the_gem_strip_colours_lerp_through_the_per_kind_table`).
+        assert!((segs[0].tint[0] - 254.0 / 255.0).abs() < 1e-6, "byte-wrapped red at progress 1");
+        assert_eq!(segs[0].tint[1], 0.0, "zero stays zero");
+        assert!((segs[0].tint[2] - 254.0 / 255.0).abs() < 1e-6, "byte-wrapped blue at progress 1");
+        assert!(
+            (segs[0].tint[3] - (1.0 - 1.0 / 0.98)).abs() < 1e-6,
+            "the unclamped negative end fade at progress 1"
+        );
         // The newest pair's progress is 1/4: the amethyst's Violet→Purple lerp
         // at 0.25, 0.2857 toward White, times `1 - 0.25/0.98`
         // (`GemStaffShotDrawer.cs:32`). XNA `Color.Lerp` truncates to bytes on
         // each hop (outer Lerp(c3, inner)): 226 red, 153 green at p = 0.25.
         assert_eq!((segs[3].x, segs[3].y), (121.0, 105.0), "the newest pair's anchor");
         assert!((segs[3].tint[3] - 0.7448980).abs() < 1e-3, "the end fade");
-        assert!((segs[3].tint[0] - 226.0 / 255.0 * (1.0 - 0.25 / 0.98)).abs() < 1e-3, "the violet-red");
-        assert!((segs[3].tint[1] - 153.0 / 255.0 * (1.0 - 0.25 / 0.98)).abs() < 1e-3, "the green dip");
+        assert!((segs[3].tint[0] - 168.0 / 255.0).abs() < 1e-6, "the violet-red (226 * fade truncated = 168)");
+        assert!((segs[3].tint[1] - 113.0 / 255.0).abs() < 1e-6, "the green dip (153 * fade truncated = 113)");
         assert!((segs[3].tint[2] - segs[3].tint[0]).abs() < 1e-6, "the gem's r == b");
     }
 
@@ -75910,7 +76061,15 @@ mod magic_ai_tests {
         assert!((quads[0].tl[0] - 163.0).abs() < 1e-4, "the shifted top-left x");
         assert!((quads[0].tl[1] - 139.0).abs() < 1e-4, "the shifted top-left y");
         assert_eq!(quads[0].size, [32.0, 4.0], "width Г— segment length");
-        assert_eq!(quads[0].tint, [0.0, 0.0, 0.0, 0.0], "progress 1 draws nothing");
+        // F163 c1800: progress 1 is the unclamped negative fade with the
+        // byte-wrapped purple (254/255, 0, 254/255) — not a blank.
+        assert!((quads[0].tint[0] - 254.0 / 255.0).abs() < 1e-6, "byte-wrapped red");
+        assert_eq!(quads[0].tint[1], 0.0, "zero green");
+        assert!((quads[0].tint[2] - 254.0 / 255.0).abs() < 1e-6, "byte-wrapped blue");
+        assert!(
+            (quads[0].tint[3] - (1.0 - 1.0 / 0.98)).abs() < 1e-6,
+            "the unclamped negative end fade"
+        );
         assert!(quads[3].tint[3] > 0.0, "the newest pair draws");
     }
 
@@ -80791,15 +80950,16 @@ mod s1_d_4b_2_trap_tests {
             Some(ProjTrackedCue::OneShot("DD2_BallistaTowerShot")),
             "the DD2_BallistaTowerShot tracked cue is parked for the pass"
         );
-        // The following tick of the fire state (ai[1] 6) does not re-queue it.
+        // The following tick of the fire state (ai[1] 7) does not re-queue it.
         pool.slots[tower].wants_tracked = None;
         tick(&mut pool, &mut w, &mut p, &mut npcs);
         assert_eq!(
             pool.slots[tower].wants_tracked, None,
             "only the ai[1] == 5 tick plays the cue"
         );
-        // The fire state advances and re-arms after 25 ticks (5 * 5).
-        assert_eq!(pool.slots[tower].ai[1], 6.0, ":68637 вЂ” the counter advances");
+        // `:69697` — `if (++ai[1] >= 25)` increments on EVERY fire-state tick:
+        // the spawn tick (5) became 6, this tick becomes 7.
+        assert_eq!(pool.slots[tower].ai[1], 7.0, ":68637 вЂ” the counter advances");
     }
 
     /// The Ballista's set/panic reload overrides (`GetBallistraShotDelay`,
@@ -82380,11 +82540,18 @@ mod s1_d_4b_3_tests {
         // The explosion census: pair + Next(7,13) + 7Г—8 + 7Г—10 draws,
         // then the hit's DamageVar.
         let burst_draws = &rng.draws[5..];
-        assert_eq!(burst_draws.len(), 2 + 1 + 56 + 70 + 1, ":78576-78605 + DamageVar");
+        // The owned hit's boxed walk spends crit (0: no class flag), the
+        // DamageVar roll and the orchestra NextVector2FromRectangle pair
+        // (`:12955-12963`, two NextFloat) — 3 draws after the explosion.
+        assert_eq!(
+            burst_draws.len(),
+            2 + 1 + 56 + 70 + 3,
+            ":78576-78605 + DamageVar + the owned orchestra pair"
+        );
         assert_eq!(burst_draws[2], (7, 13), ":78577");
         assert_eq!(burst_draws[129], (-15, 16), "the burst hit's DamageVar");
-        // The idStatic в€’1 stamp blocks the NPC for the shard type's life
-        // (`:13972`'s (uint)(в€’1) wrap) вЂ” the death burst deals nothing.
+        assert_eq!(burst_draws[130], (-1, -1), "the orchestra X NextFloat");
+        assert_eq!(burst_draws[131], (-1, -1), "the orchestra Y NextFloat");
         let hp1 = npcs[0].hp;
         // Run to the 60-tick kill; the death burst fires once more.
         for _ in 0..29 {
@@ -82398,8 +82565,17 @@ mod s1_d_4b_3_tests {
         tick(&mut pool, &mut w, &mut p, &mut npcs, &mut rng);
         assert!(!pool.slots[s].active, ":34338 вЂ” the 60-tick kill");
         assert!(pool.slots[s].blast_spawned, "the Kill() burst ran (:72157)");
-        assert_eq!(rng.draws.len(), 5 + 2 + 1 + 56 + 70, "the death burst's census (no DamageVar вЂ” idStatic-blocked)");
-        assert_eq!(npcs[0].hp, hp1, "the в€’1 idStatic stamp blocks the re-hit");
+        // The `-1` idStatic cooldown grants NO immunity (C# uint wrap:
+        // `:13964` `GameUpdateCount + (uint)(-1)` = N-1 <= N, the same
+        // contract pinned by `the_id_static_block_forever_sentinel_stamps_on_a_single_hit`),
+        // so the death burst re-hits the NPC and spends DamageVar + the
+        // owned orchestra pair (3 draws) after the death explosion.
+        assert_eq!(
+            rng.draws.len(),
+            5 + 2 + 1 + 56 + 70 + 3,
+            "the death burst's census + DamageVar + the owned pair"
+        );
+        assert!(npcs[0].hp < hp1, "the -1 idStatic cooldown grants no immunity");
     }
 
     /// The `Kill()` sweeps (`:73347-73372`): the turret's death kills the
@@ -88563,7 +88739,7 @@ mod s1_p_i25_dragon_tests {
         assert!(d.tile_collide, "the stock true (`:775`)");
         assert_eq!(d.alpha, 0, "the stock 0 (`:794`)");
         assert_eq!(d.scale, 1.0, "the stock 1f (`:800`)");
-        assert_eq!(d.time_left, 18000, "the stock 3600 x 5 (`:787`)");
+        assert_eq!(d.time_left, 3600, "the stock 3600 (`:802`); the 261 arm sets no timeLeft");
         assert!(!d.minion && !d.sentry && !d.net_important);
         assert!(!d.uses_local_immunity && d.local_hit_cooldown == -2);
         assert_eq!(d.glow_mask, -1);
@@ -91347,8 +91523,9 @@ mod w4_d17_followup_meteor_tests {
         // two `Next(2)` gates are TAKEN here (the census returns min). Each
         // taken gate rolls the `Next(4)` type pick (6/31) and then the
         // `Dust.NewDust` internals for that body (the default block
-        // `Dust.cs:153-193`: x/y offset `Next(0, width-4)` = `(0,20)` for the
-        // 24 px box, x/y velocity `Next(-20,21)`, frame `Next(0,3)`, scale
+        // `Dust.cs:153-193`: x/y offset `Next(0, width-4)` = `(0,15)` for the
+        // post-scale 19 px box (`(int)(24 * 0.8)`, `Projectile.cs:10727-10728`),
+        // x/y velocity `Next(-20,21)`, frame `Next(0,3)`, scale
         // `Next(-20,21)`, then the type-6 tweak `Next(-10,6)`, `Dust.cs:242`).
         // The `!wet` `Dust.NewDustPerfect(Center + NextVector2Circular, 6)`
         // then rolls its 0x0-box internals (`(0,1)` twice, then the same
@@ -91357,8 +91534,8 @@ mod w4_d17_followup_meteor_tests {
         const GATE_AND_BODY: [(i32, i32); 9] = [
             (0, 2),
             (0, 4),
-            (0, 20),
-            (0, 20),
+            (0, 15),
+            (0, 15),
             (-20, 21),
             (-20, 21),
             (0, 3),
@@ -91501,11 +91678,15 @@ mod w4_d17_followup_meteor_tests {
             pool.gore_death_arms(slot, &w, &mut npcs, None, &mut rng, 0.0, 0, &mut dust, &dust_ctx);
             let s = &pool.slots()[slot];
             assert_eq!((s.w, s.h), (side, side), "kind {kind}: Resize");
-            // 24 -> +12 -> 412,312 -> 153 -> x-76 = 336,236; centre (412.5,312.5).
+            // The row box is post-scale 19x19 (`(int)(24 * 0.8)`, `:10727-
+            // 10728`): 19 -> +9 -> (409, 309) -> the 153x153 `(int)(192 * 0.8)`
+            // half 76 -> (333, 233), centre (409.5, 309.5); `Resize` then
+            // re-centres the 64/112 box on it (integer halves: 19/2 -> 9,
+            // 153/2 -> 76).
             let half = side * 0.5;
             assert!(
-                (s.pos.x - (412.5 - half)).abs() < 1e-4
-                    && (s.pos.y - (312.5 - half)).abs() < 1e-4,
+                (s.pos.x - (409.5 - half)).abs() < 1e-4
+                    && (s.pos.y - (309.5 - half)).abs() < 1e-4,
                 "kind {kind}: centre re-snap, got ({}, {})", s.pos.x, s.pos.y
             );
             assert_eq!(s.local_ai[1], -1.0, "kind {kind}: localAI[1] = -1");
@@ -92462,6 +92643,10 @@ mod w4_g64_wiring_tests_extra {
             w: 24.0,
             h: 24.0,
             ai: [0.0, 2000.0, 0.0, 0.0],
+            // `:23881-23885` — the Item9 twinkle re-arm: `soundDelay = 20 +
+            // Next(40)` runs before the gore gate whenever soundDelay == 0.
+            // Latch it non-zero so the seed's first draw is the gore gate.
+            sound_delay: 1,
             ..Default::default()
         };
         for (kind, gate) in [(MANA_CLOAK_STAR, 6i32), (SNAKE_BAND_STAR, 24i32)] {
@@ -98711,10 +98896,17 @@ mod w4_g2_rowless_tests_extra {
         );
         let cues = pool.drain_proj_sounds();
         assert!(cues.iter().any(|c| c.0 == 2 && c.1 == 167), "the Item167 death cue (:74452)");
-        // 32 children × 2 draws, X-then-Y interleaved. The spawned 1128
+        // The orb's dying tick still runs its aiStyle-44 body FIRST: the 4x
+        // type-157 `Dust.NewDustPerfect(Center + NextVector2Square(-4, 4),
+        // 157, velocity * 0.25, 0, default, 0.4)` trail (`Projectile.cs:28271-
+        // 28276`) spends the 0x0-box six `NewDust` internals per dust
+        // (`Dust.cs:160-197`: (0,1), (0,1), (-20,21), (-20,21), (0,3),
+        // (-20,21)) = 24 draws before the death hook's 64 child draws.
+        let lead = 4 * 6;
+        // 32 children x 2 draws, X-then-Y interleaved. The spawned 1128
         // children's own AI may append draws after the 64 (the row landed).
-        assert!(rng.0.len() >= 64, "the 64 kept draws (:74462) (got {})", rng.0.len());
-        for pair in rng.0[..64].chunks(2) {
+        assert!(rng.0.len() >= lead + 64, "the 64 kept draws (:74462) (got {})", rng.0.len());
+        for pair in rng.0[lead..lead + 64].chunks(2) {
             assert_eq!(pair[0], (-25, 26), "the X roll first");
             assert_eq!(pair[1], (-45, 46), "the Y roll second");
         }
@@ -100906,9 +101098,13 @@ mod b3_explosion_tests {
 
         let mut w = chest_world("b3", true);
         let mut projs = ProjectilePool::new();
+        // `explode_bomb` -> `explode_bomb_wired(..., local_owner = 0, ...)`:
+        // `Kill_ExplodeTiles` is owner-gated (`:79003-79008`), and the
+        // default owner 255 would skip the crater whole.
         projs.slots[0] = Projectile {
             active: true,
             kind: BOMB,
+            owner: 0,
             pos: Vec2::new(10.0 * TILE_PX, 20.0 * TILE_PX),
             w: 32.0,
             h: 32.0,
@@ -100946,6 +101142,7 @@ mod b3_explosion_tests {
         projs.slots[0] = Projectile {
             active: true,
             kind: BOMB,
+            owner: 0,
             pos: Vec2::new(10.0 * TILE_PX, 20.0 * TILE_PX),
             w: 32.0,
             h: 32.0,
@@ -106040,8 +106237,13 @@ mod f089_audit_fixes_tests {
     #[test]
     fn f089_c1658_c1659_explode_owner_gate_and_tile_breakability() {
         let rocket = |owner: u8, local_owner: u8, palm_above: bool, crown: bool| -> bool {
+            // The crater spot is (9.81, 19.81) (the post-22x22-recentre
+            // `base.position`, radius 3): (10, 17) is inside the circle
+            // (dist 2.82) while the palm directly above at (10, 16) is
+            // outside it (dist 3.82), so the palm itself survives the crater
+            // and `CheckTileBreakability` is what decides the stone cell.
             let mut w = world();
-            set_tile(&mut w, 10, 20, 1);
+            set_tile(&mut w, 10, 17, 1);
             let mut pool = ProjectilePool::new();
             pool.slots_mut()[0] = Projectile {
                 active: true,
@@ -106054,13 +106256,13 @@ mod f089_audit_fixes_tests {
                 ..Default::default()
             };
             if palm_above {
-                set_tile(&mut w, 10, 19, 323);
-                w.tile_mut(10, 19).unwrap().frame_x = if crown { 0 } else { 66 };
+                set_tile(&mut w, 10, 16, 323);
+                w.tile_mut(10, 16).unwrap().frame_x = if crown { 0 } else { 66 };
             }
             let mut npcs: Vec<Npc> = Vec::new();
             let mut rng = FastRandom::new(7);
             pool.explode_rocket(0, &mut w, &mut npcs, (false, false), &mut rng, 0.0, local_owner, None);
-            w.tile(10, 20).is_some_and(|t| t.active())
+            w.tile(10, 17).is_some_and(|t| t.active())
         };
         assert!(
             !rocket(0, 0, true, true),
@@ -108311,7 +108513,14 @@ mod f343_tests {
             (active[0].scale - 1.2).abs() < 1e-6 && (active[1].scale - 1.2).abs() < 1e-6,
             "the 226 scale 1.2 (:32701)"
         );
-        assert!(active[2].no_gravity, "the 31 noGravity (:32708)");
+        // `:32706-32709`: the type-31 puff takes alpha 100 / scale 1.5 and the
+        // `velocity *= 0.5f` + `velocity.Y = -|velocity.Y|` writes only — NO
+        // `noGravity` line (the 226 sparks set it at `:32700`; the puff keeps
+        // the stock false).
+        assert!(
+            !active[2].no_gravity,
+            "the 31 puff keeps the stock noGravity=false (:32706-32709)"
+        );
     }
 
     /// c1526 — the 452 (one wisp while `alpha < 40`, `:31808-31812`) and the
@@ -109098,6 +109307,12 @@ mod f346_audit_fixes_tests {
     fn f346_c1662_cut_tiles_honours_dont_hurt_nature() {
         let mk_world = || {
             let mut w = world();
+            // The ground row under both cells (tile 2 = dirt): grass 3's
+            // `PlantCheck` (`WorldGen.cs:82121-82161`, `case 2: type = 3`)
+            // needs dirt below, otherwise the framing pass pops the grass
+            // when the neighbour 32 is cut.
+            set_tile(&mut w, 10, 11, 2);
+            set_tile(&mut w, 11, 11, 2);
             // (10, 10): grass 3 (tileCut — ignored under dontHurtNature).
             // (11, 10): 32 is tileCut AND a listed exception (still cut).
             set_tile(&mut w, 10, 10, 3);
@@ -110920,6 +111135,11 @@ mod f525_tests {
                 )
                 .expect("the 1034 row");
             pool.set_whip_params(slot, 5479, 0, 30.0);
+            // Mid-swing (`ai[0]` = 15 of the 30-tick fly-out): the curve
+            // rebuild in `constellation_star_fan` (`FillWhipControlPoints`
+            // `:49133-49162`) has `num = ai[0] / timeToFlyOut = 0.5`, so the
+            // control points spread and the segment velocity is nonzero.
+            pool.slots_mut()[slot].ai[0] = 15.0;
             pool.slots_mut()[slot].sprite_direction = -1;
             let mut p = Player::spawn(&w);
             p.facing = facing;

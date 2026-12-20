@@ -8568,10 +8568,13 @@ mod audit3_f450_tests {
         assert_eq!(atmo_input_y(400.75, 721.0), 400.0);
         // Negative top-left: (int)(-100.5) = -100; -100 + 360 = 260.
         assert_eq!(atmo_input_y(260.5, 721.0), 260.0);
-        // `atmosphere_transparency` consumes `y / 16` (`Main.cs:64905`);
-        // the unzoomed centre above the surface ramp clamps to 0.
+        // `atmosphere_transparency` consumes `y / 16` (`Main.cs:64905`):
+        // `atmo = (y / 16 - (65 + 10 * (maxTilesX/4200)^2)) / (worldSurface/5)`
+        // clamped to 0..1 (`:64906-64913`).
+        // y=400 px is tile 25, above the 65+10 offset -> negative -> 0.
         assert_eq!(tr_core::sky::atmosphere_transparency(400.0, 300.0, 4200), 0.0);
-        assert_eq!(tr_core::sky::atmosphere_transparency(400.0, 20.0, 4200), 1.0);
+        // y=5000 px is tile 312.5 -> (312.5 - 75) / (300/5) = 3.958 -> 1.
+        assert_eq!(tr_core::sky::atmosphere_transparency(5000.0, 300.0, 4200), 1.0);
     }
 
     /// c0126 — `SetBackColor` (`Main.cs:63675`) and its `ModifyHorizonLight`
@@ -8582,6 +8585,11 @@ mod audit3_f450_tests {
     fn c0126_set_back_color_reads_the_previous_atmo() {
         let src = include_str!("draw.rs");
         let prev = ["let atmo_prev = self.", "atmo;"].concat();
+        let inputs = [
+            "let mut back_inputs = tr_core::sky_color::",
+            "inputs_from(",
+        ]
+        .concat();
         let back = ["let back = tr_core::sky_color::", "set_back_color("].concat();
         let apply = [
             "let tile_bytes = tr_core::sky_color::",
@@ -8591,24 +8599,31 @@ mod audit3_f450_tests {
         let update = ["self.atmo = tr_core::sky::", "atmosphere_transparency("].concat();
         let dim = ["atmo_dim_sky(sky_bytes, ", "self.atmo);"].concat();
         let p_prev = src.find(prev.as_str()).expect("the previous-frame snapshot");
+        let p_inputs = src.find(inputs.as_str()).expect("SetBackColor inputs");
         let p_back = src.find(back.as_str()).expect("SetBackColor");
         let p_apply = src.find(apply.as_str()).expect("ApplyColorOfTheSkiesToTiles");
         let p_update = src.find(update.as_str()).expect("the atmo refresh");
         let p_dim = src.find(dim.as_str()).expect("the sky dim");
-        assert!(p_prev < p_back, "the snapshot precedes SetBackColor");
+        assert!(p_prev < p_inputs, "the snapshot precedes SetBackColor's inputs");
+        assert!(p_inputs < p_back, "the inputs feed SetBackColor");
         assert!(p_back < p_apply, "SetBackColor precedes the tile colour");
         assert!(p_apply < p_update, "UpdateAtmosphere runs after the tile colour");
         assert!(p_update < p_dim, "the sky dim consumes the new atmo");
         // Both C# readers of the static `Main.atmo` inside SetBackColor get
-        // the previous-frame snapshot.
-        let between = src[p_back..p_apply]
+        // the previous-frame snapshot: the `inputs_from` call (the W4-g70
+        // lane-8 `SetBackColor` chain) and the `ModifyHorizonLight` tail.
+        let inputs_text = src[p_inputs..p_back]
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
         assert!(
-            between.contains("rain_alpha, atmo_prev, rain.flash(),"),
-            "SetBackColor's input gets atmo_prev: {between}"
+            inputs_text.contains("rain_alpha, atmo_prev, rain.flash(),"),
+            "SetBackColor's input gets atmo_prev: {inputs_text}"
         );
+        let between = src[p_back..p_apply]
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
         assert!(
             between.contains("quantised, atmo_prev, rain_alpha,"),
             "ModifyHorizonLight gets atmo_prev: {between}"
@@ -8960,7 +8975,9 @@ mod audit3_f196_tests {
     /// `player_map_icon_can_be_seen` and `player_head_borders_color`.
     #[test]
     fn c0144_remote_heads_use_dead_team_and_hostile() {
-        let src = include_str!("draw.rs");
+        // Normalise CRLF so the source scan is line-ending agnostic.
+        let raw = include_str!("draw.rs");
+        let src = raw.replace("\r\n", "\n");
         let old_minimap = ["false, false, 0, ", "local_hostile, local_team,"].concat();
         let old_overlay = ["false, false, 0, ", "ov_local_hostile, ov_local_team,"].concat();
         assert!(!src.contains(old_minimap.as_str()));

@@ -3528,7 +3528,11 @@ mod tests {
         assert!(!solid_tile_2(&w, 10, 10), "top-sloped brick stays non-solid");
         w.tiles[i].set_slope(0);
         assert!(solid_tile_2(&w, 10, 10), "flat brick is solid");
-        assert!(solid_tile_2(&w, 0, 0), "out of world counts solid");
+        // `WorldGen.cs:71257-71260`: an out-of-world (`null`) tile reads
+        // solid — the empty in-world cell (0, 0) is not solid.
+        assert!(!solid_tile_2(&w, 0, 0), "empty in-world cell is not solid");
+        assert!(solid_tile_2(&w, -1, 0), "out of world counts solid");
+        assert!(solid_tile_2(&w, 20, 20), "out of world counts solid");
     }
 
     /// c3258 — `Tile.Clear(TileDataType.Tile | TileDataType.TilePaint |

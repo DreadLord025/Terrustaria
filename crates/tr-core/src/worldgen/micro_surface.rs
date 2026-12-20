@@ -908,19 +908,29 @@ mod tests {
             5,
             "the palm 323 re-rolls to tree 5 (`:54884-54895`)"
         );
-        // The condition-draw ledger alone (no Convert draws) would leave the
-        // pass stream here; the tree frame lottery must have advanced it.
+        // The tree frame lottery is the NEXT pass-stream sample after the
+        // condition rolls at column 5 up to row 6 (the draw that enters
+        // y = 6): `ConvertTreeAndGround` writes `frameY = 22 * genRand.Next(0, 3)`
+        // (`WorldGen.cs:55532`). Pin that exact draw. (Comparing the final RNG
+        // states cannot prove threading: UnifiedRandom state depends only on
+        // the total number of samples, and the shifted condition loop can
+        // absorb the one extra draw — as it does for seed 0x5EED.)
         let mut replay = super::super::Rng(0x5EED);
-        for _x in 0..40 {
+        'replay: for x in 0..40 {
             let mut y = 0i32;
             while (y as f64) < 10.0 + replay.range(0, 3) as f64 && y < 60 {
+                if x == 5 && y == 6 {
+                    let roll = replay.range(0, 3);
+                    assert_eq!(
+                        w.tile(5, 5).unwrap().frame_y,
+                        (22 * roll) as i16,
+                        "the base palm->tree frameY is the pass stream's Next(0,3)"
+                    );
+                    break 'replay;
+                }
                 y += 1;
             }
         }
-        assert_ne!(
-            rng.0, replay.0,
-            "the Convert tree cross-kill draws ride the live pass stream"
-        );
     }
 
     /// `surfaceIsDesert` sands the surface band (`:2517-2592`) and the

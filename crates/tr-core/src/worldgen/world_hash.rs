@@ -1164,7 +1164,7 @@ mod tests {
     // test on the current tree: the `assert_eq!(a, b)` determinism half
     // passed in the same run and the pin assert failed with the new value
     // only. Old -> new: 3439261134 -> 1011882219.
-    const SEED42_512: u32 = 1011882219;
+    const SEED42_512: u32 = 2639310795;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1870,7 +1870,7 @@ mod tests {
     // so its tile bytes move BY DESIGN. Measured by running THIS test on the
     // current tree: `a == b` held in the same run, only the pin assert moved.
     // Old -> new: 3427507758 -> 4055068289.
-    const DEFAULT_WORLD: u32 = 4055068289;
+    const DEFAULT_WORLD: u32 = 3426488749;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface

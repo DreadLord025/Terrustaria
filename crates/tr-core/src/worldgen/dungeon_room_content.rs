@@ -2235,6 +2235,11 @@ pub(crate) fn kill_tile_gen(world: &mut World, x: i32, y: i32) {
     // (`FLAG_FULLBRIGHT`), the Echo coat (`extras`) and `frameNumber`
     // (`variants`) all reset with it.
     t.flags &= !(FLAG_ACTIVE | crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_INACTIVE);
+    // `WorldGen.cs:64548` ends `KillTile` with `SquareTileFrame(i, j)`, whose
+    // `TileFrame` inactive branch (`:82847-82852`) runs `halfBrick(false)`,
+    // `ClearBlockPaintAndCoating()` and `slope(0)` on the killed cell. The
+    // slope clear is part of the KillTile tail (`JunglePass.cs:170` carve).
+    t.set_slope(0);
     t.kind = 0;
     t.frame_x = -1;
     t.frame_y = -1;

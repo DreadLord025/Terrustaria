@@ -441,15 +441,26 @@ mod tests {
         let pulse = super::super::UiPulse::default();
         // A plain item (no GetAlpha arm, item.alpha 0): white both passes.
         assert_eq!(cursor_icon_tint(1, 1, 0, pulse), [1.0; 4]);
-        // Item 23 (Gel, `item.alpha` 175): pass 1 default arm scales RGB by
-        // (255-175)/255 = 0.3137 and A = 255-175 = 80 → [80,80,80,80]; pass 2
-        // scales 80 → 25 and A 80-175 clamps to 0.
+        // Item 23 (Gel, `item.alpha` 175): `Main.cs:46237`'s pass 1 scales
+        // RGB by (255-175)/255 = 0.3137 and A = 255-175 = 80 →
+        // [80,80,80,80]. `DrawItemIcon` then runs `DrawItem_GetColorAndScale`
+        // (GetItemLight, `UI/ItemSlot.cs:2880`) and a second GetAlpha
+        // (`:2887`): RGB 80 → 25 and A 80-175 clamps to 0.
         let t = cursor_icon_tint(23, 23, 0, pulse);
-        let expect = 25.0 / 255.0;
-        for c in &t[..3] {
-            assert!((*c - expect).abs() < 1e-6, "double GetAlpha: {t:?}");
+        let pass1 = [80u8, 80, 80, 80];
+        for (c, b) in t.iter().zip(pass1) {
+            assert!(
+                (*c - b as f32 / 255.0).abs() < 1e-6,
+                "first GetAlpha pass: {t:?}"
+            );
         }
-        assert_eq!(t[3], 0.0);
+        let (item_light, _) = crate::render::te_furniture::draw_item_color_and_scale(
+            23, 1.0, pass1, 9999.0, 16, 16, pulse.ess_scale, pulse.disco,
+        );
+        let second = crate::render::te_furniture::item_get_alpha(
+            23, 175, pulse.g_fade, pulse.disco, item_light,
+        );
+        assert_eq!(second, [25, 25, 25, 0], "double GetAlpha");
         // `cursorItemIconID != 0` forces `currentColor = Color.White` before
         // the drawn-kind GetItemLight (white for a plain kind).
         assert_eq!(cursor_icon_tint(23, 1071, 1071, pulse), [1.0; 4]);

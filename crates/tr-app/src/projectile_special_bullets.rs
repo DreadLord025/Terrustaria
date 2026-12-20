@@ -936,10 +936,13 @@ mod tests {
         p.pos = Vec2::new(186.0, 160.0);
         step(&mut p, &w, std::slice::from_ref(&n), &[0; 256]);
         assert!(p.active);
-        // The reflected (-4, 0) re-aimed at (188, 260) from the centre
-        // (188, 162): the direction (0, 98) normalised → (0, 1) × 4.
-        assert!((p.vel.x - 0.0).abs() < 1e-4, "vx {}", p.vel.x);
-        assert!((p.vel.y - 4.0).abs() < 1e-4, "vy {}", p.vel.y);
+        // The reflected (-4, 0) re-aims at the slime centre (188, 260) from
+        // the post-set-defaults box centre (188.5, 162.5): the NANO_BULLET
+        // row is the 5x5 box `(int)(4 * 1.3)` (`Projectile.cs:10727-10728`,
+        // `:3761-3773`), so the direction is (-0.5, 97.5) normalized x 4.
+        let want = Vec2::new(-0.5, 97.5).normalize() * 4.0;
+        assert!((p.vel.x - want.x).abs() < 1e-4, "vx {} want {}", p.vel.x, want.x);
+        assert!((p.vel.y - want.y).abs() < 1e-4, "vy {} want {}", p.vel.y, want.y);
         assert!((p.vel.length() - 4.0).abs() < 1e-4, "the speed survives");
     }
 

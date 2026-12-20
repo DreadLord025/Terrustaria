@@ -5520,6 +5520,11 @@ mod tests {
         w.wires.set(10, 10, WireColor::Red, true);
         put_device(&mut w, 9, 10, 135, 0, 0);
         w.wires.set(9, 10, WireColor::Red, true);
+        // The actuation's 3x3 `SquareTileFrame` visits the switch cell and
+        // dispatches `Check1x1` (`WorldGen.cs:45675-45685`), which kills a
+        // 135 switch with no solid floor below; give it a support cell so the
+        // second signal still has a switch to hit.
+        put_device(&mut w, 9, 11, 1, 0, 0);
         let mut wiring = Wiring::new();
         wiring.hit_switch(&mut w, 9, 10);
         assert!(
@@ -6976,8 +6981,22 @@ mod actuation_tests {
         // `WorldGen.CanKillTile` `:62886-62890`: `TileID.Sets.Boulders[type] &&
         // CheckBoulderChest(i, j)` refuses — a plain boulder is killable and
         // actuates; one with a container above either column does not.
+        // The boulder is a complete 2x2 body on a floor: `DeActive`'s
+        // `SquareTileFrame` dispatches `Check2x2` (`WorldGen.cs:48865-49038`),
+        // which destroys an incomplete 2x2 body.
+        let put_boulder = |w: &mut World| {
+            put_actuated(w, 10, 20, 138);
+            for (dx, dy) in [(1, 0), (0, 1), (1, 1)] {
+                put(w, 10 + dx, 20 + dy, 138);
+                let i = w.index(10 + dx, 20 + dy);
+                w.tiles[i].frame_x = (dx * 18) as i16;
+                w.tiles[i].frame_y = (dy * 18) as i16;
+            }
+            put(w, 10, 22, 1);
+            put(w, 11, 22, 1);
+        };
         let mut w = world();
-        put_actuated(&mut w, 10, 20, 138);
+        put_boulder(&mut w);
         trip(&mut w, 10, 20);
         assert!(
             w.tile(10, 20).unwrap().flags & FLAG_INACTIVE != 0,
@@ -6985,9 +7004,12 @@ mod actuation_tests {
         );
         // `CheckBoulderChest` (`WorldGen.cs:49277-49296`) scans the two cells
         // above the 2×2 origin; a chest over the RIGHT column (not directly
-        // above the actuated cell) still refuses.
+        // above the actuated cell) still refuses. `DeActive` consults
+        // `CanKillTile` only when the cell directly above is active
+        // (`Wiring.cs:3297`), so a non-preventing stone block carries the gate.
         let mut w = world();
-        put_actuated(&mut w, 10, 20, 138);
+        put_boulder(&mut w);
+        put(&mut w, 10, 19, 1);
         put(&mut w, 11, 19, 21);
         trip(&mut w, 10, 20);
         assert!(
@@ -7000,17 +7022,33 @@ mod actuation_tests {
     fn c3179_the_teleporter_refuses_actuation_when_a_column_has_a_blocker() {
         // `WorldGen.CanKillTile` `:62900-62913` (`case 235`): a blocker above
         // any of the teleporter's three columns refuses.
+        // `Check3x1` (`WorldGen.cs:49602-49676`) requires the complete 3x1
+        // frame grid (0/18/36) and a solid floor under all three columns.
+        let put_teleporter = |w: &mut World| {
+            put_actuated(w, 10, 20, 235);
+            for k in 1..3i32 {
+                put(w, 10 + k, 20, 235);
+                let i = w.index(10 + k, 20);
+                w.tiles[i].frame_x = (k * 18) as i16;
+            }
+            for k in 0..3 {
+                put(w, 10 + k, 21, 1);
+            }
+        };
         let mut w = world();
-        put_actuated(&mut w, 10, 20, 235);
+        put_teleporter(&mut w);
         trip(&mut w, 10, 20);
         assert!(
             w.tile(10, 20).unwrap().flags & FLAG_INACTIVE != 0,
             "a bare 3×1 teleporter actuates"
         );
         let mut w = world();
-        put_actuated(&mut w, 10, 20, 235);
+        put_teleporter(&mut w);
         // Column 3 of the 3×1 teleporter (x 10..12): a chest sits over the
-        // far column, not over the actuated cell itself.
+        // far column, not over the actuated cell itself. The active
+        // non-preventing stone directly above the actuated cell carries
+        // `DeActive`'s above-gate to `CanKillTile` (`Wiring.cs:3297`).
+        put(&mut w, 10, 19, 1);
         put(&mut w, 12, 19, 21);
         trip(&mut w, 10, 20);
         assert!(

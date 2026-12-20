@@ -1856,11 +1856,13 @@ mod tests {
         assert!(!pool.mechanic_wrench_latched(200));
     }
 
-    /// The 584 row (`Projectile.cs:6340-6348`).
+    /// The 584 row (`Projectile.cs:6340-6348`): 10x10 at scale 0.8, so the
+    /// `SetDefaults` tail `width = (int)(width * scale)` (`:10727-10728`)
+    /// stores the post-scale 8x8 box.
     #[test]
     fn w4_d11_110_the_syringe_row_carries_its_style() {
         let d = proj_data(584).unwrap();
-        assert_eq!((d.ai_style, d.w, d.h, d.penetrate), (110, 10.0, 10.0, 3));
+        assert_eq!((d.ai_style, d.w, d.h, d.penetrate), (110, 8.0, 8.0, 3));
         assert_eq!(d.scale, 0.8, ":6346");
     }
 

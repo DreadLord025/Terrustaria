@@ -1001,11 +1001,14 @@ mod tests {
             grid,
             white
         ));
-        // The 423 sensor box lines sample the solid-white block exactly.
+        // The 423 sensor box lines sample the solid-white block exactly. The
+        // sprite stores the page-local uv from `decode_page_uv`; on the 2x1
+        // page grid layer 0 is column 0, so local (0..0.02, 0..0.01)
+        // reconstructs to the virtual `white_uv` rect (0..0.01, 0..0.01).
         assert!(is_wire_world_sprite(
             0,
             [0.0, 0.0],
-            [0.01, 0.01],
+            [0.02, 0.01],
             &sheets,
             grid,
             white
@@ -1013,7 +1016,7 @@ mod tests {
         assert!(!is_wire_world_sprite(
             0,
             [0.0, 0.0],
-            [0.02, 0.02],
+            [0.04, 0.02],
             &sheets,
             grid,
             white

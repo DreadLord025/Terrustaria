@@ -156,11 +156,12 @@ impl ObjectDrop {
             // 32x48 rect at `(num * 16, j * 16)` → centre +16/+24.
             378 => (16.0, 24.0),
             // `CheckWeaponsRack`'s furniture 2699 (`WorldGen.cs:46909`): the
-            // 48x48 rect at the trigger cell → centre +24/+24. The SAME tile
-            // kind 334 carries the old rack's stored weapon (`KillTile`
-            // :64267, 16x16 → default arm), so the item id is the
-            // discriminator (like the 471 rack pair).
+            // 48x48 rect at the trigger cell → centre +24/+24.
             334 if self.item == Some(2699) => (24.0, 24.0),
+            // The same kind 334 carries the old rack's stored weapon
+            // (`KillTile` `:64267`: `Item.NewItem(..., i * 16, j * 16, 16, 16,
+            // num10, ...)`) → 16x16 at the hit cell, centre +8/+8.
+            334 => (8.0, 8.0),
             _ => (16.0, 16.0),
         };
         (
@@ -7430,9 +7431,12 @@ fn check_2x2(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         return None;
     }
     // The drop switch (`WorldGen.cs:49040-49227`): fixed items for the added
-    // c2993 kinds; 100/172/fake kinds keep their style resolution; the
-    // boulder 138/484/664/665/711-716 and 654 spawn projectiles instead (no
-    // item), like every water-cage kind whose drop equals its placing item.
+    // c2993 kinds; 100/172/fake kinds keep their style resolution; every
+    // water-cage kind's drop equals its placing item. The boulder family
+    // 138/484/654/664/665/711-716 leaves `num14 == 0` (:49039) — no
+    // `Item.NewItem` runs; the tail switch (:49230-49265) spawns a projectile
+    // instead, so those kinds carry NO `ObjectDrop` at all.
+    let projectile_only = matches!(kind, 138 | 484 | 654 | 664 | 665 | 711..=716);
     let style_652 = if kind == 652 { frame_x / 36 } else { 0 };
     let item = match kind {
         751 => Some(5667),
@@ -7467,8 +7471,10 @@ fn check_2x2(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         }),
         _ => None,
     };
-    Some(CheckPlan {
-        drop: Some(ObjectDrop {
+    let drop = if projectile_only {
+        None
+    } else {
+        Some(ObjectDrop {
             // C# reads `num5` (the style row) for the candelabra (100) and
             // sink (172) drops (`:48700-48702` / `:48744-48746`).
             style: if kind == 652 { style_652 } else { style_row },
@@ -7476,7 +7482,10 @@ fn check_2x2(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
             x,
             y,
             item,
-        }),
+        })
+    };
+    Some(CheckPlan {
+        drop,
         cells: killable_cells(world, &region, kind),
         pot_event: None,
         herb_event: None,
@@ -12578,10 +12587,28 @@ mod tests {
         // Boulder under any column sets the plan even with every other
         // support intact — the pile dies while the Boulder and the
         // neighbouring ground survive (the kill region never includes
-        // supports).
+        // supports). The boulder is a complete 2x2 body on a solid floor so
+        // the Check3x2 tail ring's `TileFrame` -> `Check2x2`
+        // (`WorldGen.cs:48865-49038`) finds it intact and leaves it standing;
+        // an incomplete lone 138 cell would be destroyed by that ring.
         for kind in [186u16, 187] {
             let mut w = pile_3x2_world(kind, 1, 0);
-            set_active(&mut w, 11, 20, 138);
+            for dx in 0..2 {
+                for dy in 0..2 {
+                    set_object_cell(
+                        &mut w,
+                        11 + dx,
+                        20 + dy,
+                        138,
+                        (dx * 18) as i16,
+                        (dy * 18) as i16,
+                    );
+                }
+            }
+            // `Check2x2`'s boulder floor (`WorldGen.cs:48945`): solid under
+            // the body.
+            set_active(&mut w, 11, 22, 1);
+            set_active(&mut w, 12, 22, 1);
             let kill = kill_tile_rng(&mut w, 13, 19, false).unwrap();
             for x in 10..=12 {
                 for y in 18..=19 {
@@ -15631,23 +15658,35 @@ mod tests {
 
     /// Review P2-2: breaking the right half clears the armour flag off the
     /// surviving left anchor, so a later break of that half cannot drop the
-    /// same piece again (`WorldGen.cs:64228-64231`).
+    /// same piece again (`WorldGen.cs:64228-64231`). The same kill's 3x3
+    /// `SquareTileFrame` then dispatches `CheckMan` (`WorldGen.cs:46983-47044`)
+    /// on the remaining cell: the broken 2x3 body is destroyed, and the nested
+    /// `KillTile` on the anchor sees `frameX < 100` so the armour is NOT
+    /// dropped a second time.
     #[test]
     fn b3_3_mannequin_clears_anchor_no_duplicate() {
         let mut w = object_world();
         set_object_cell(&mut w, 10, 18, 128, 500, 0);
         set_object_cell(&mut w, 11, 18, 128, 518, 0);
         let k1 = kill_tile_rng(&mut w, 11, 18, false).unwrap();
-        assert_eq!(k1.mannequin_drops.len(), 1, "one stored piece");
         assert_eq!(
-            w.tile(10, 18).unwrap().frame_x,
-            0,
-            "the anchor armour flag is cleared"
+            k1.mannequin_drops,
+            vec![MannequinDropEvent {
+                x: 11,
+                y: 18,
+                slot: 5,
+                part: 0,
+            }],
+            "exactly one stored piece, no duplicate from the cascade"
         );
-        let k2 = kill_tile_rng(&mut w, 10, 18, false).unwrap();
         assert!(
-            k2.mannequin_drops.is_empty(),
-            "the surviving half must not re-drop the piece"
+            !w.tile(10, 18).unwrap().active(),
+            "CheckMan destroys the broken mannequin's remaining cell"
+        );
+        // The anchor cell is gone, so a later hit cannot re-drop the piece.
+        assert!(
+            kill_tile_rng(&mut w, 10, 18, false).is_none(),
+            "the cleaned anchor cannot drop the piece again"
         );
     }
 
@@ -16280,7 +16319,12 @@ mod tests {
         clear_cell(&mut w, 10, 17);
         let plan = check_object(&mut w, 10, 18, &mut rng(), false, &|_, _| false)
             .expect("boulder breaks");
-        assert_eq!(plan.drop.unwrap().item, None, "boulders spawn projectiles");
+        // `WorldGen.cs:49039`/`:49232-49233`: the boulder leaves `num14 == 0`
+        // (no `Item.NewItem`) and spawns projectile 99 instead — no drop record.
+        assert!(
+            plan.drop.is_none(),
+            "boulders spawn projectiles and no item drop"
+        );
     }
 
     /// c2994 / a15-024: the full Check2xX group: 320 floor break drops 2496;

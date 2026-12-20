@@ -965,14 +965,17 @@ mod tests {
         crate::lang::set_language(tr_core::localization::GameCulture::Russian);
         let love = crate::lang::text("EmojiName.EmotionLove");
         let present = crate::lang::exists("EmojiName.EmotionLove");
-        crate::lang::set_language(tr_core::localization::GameCulture::English);
         assert!(present, "ru-RU carries EmojiName.EmotionLove");
+        // `_byName` is keyed on the active-culture `LocalizedText` objects
+        // (`EmojiCommand.cs:25-30`), so `EqualsCommand` matches the ru-RU
+        // `Value` while ru-RU is the active culture (`LocalizedText.cs:176-184`).
         assert_eq!(resolve(&love), Some(0), "the localized Value matches");
         assert_eq!(
             resolve(&love.to_uppercase()),
             Some(0),
             "the argument is lower-cased (C# `text.ToLower()`), not the stored Value"
         );
+        crate::lang::set_language(tr_core::localization::GameCulture::English);
     }
 
     // S1-E-26 wave B — the bubble frame-selection math, verified against

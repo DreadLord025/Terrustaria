@@ -1237,7 +1237,10 @@ mod tests {
     fn audit3_c1121_living_tree_leaves_192_are_solid_at_runtime() {
         assert!(TILE_SOLID.has(192), "generated table bit 192");
         assert!(tile_solid_runtime(192), "192 is solid at runtime");
-        assert!(!tile_solid_runtime(0), "air is not solid");
+        // Tile 0 is Dirt (`tileSolid[0] = true`, `Main.cs` tile init) — the
+        // plants row (3) is the non-solid control (`tileSolid[3] = false`).
+        assert!(tile_solid_runtime(0), "tile 0 (dirt) is solid");
+        assert!(!tile_solid_runtime(3), "tile 3 (plants) is not solid");
         let mut w = air();
         solid(&mut w, 100, 100);
         w.tile_mut(100, 100).unwrap().kind = 192;

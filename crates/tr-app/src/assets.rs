@@ -7232,6 +7232,14 @@ mod tests {
                 if frames > 1 {
                     multi_frame += 1;
                 }
+                // A placeholder sheet can be smaller than its declared frame
+                // count (the local pack carries 2x2 stubs for some ids; the C#
+                // `TextureAssets.Projectile[type].Height() / projFrames[type]`
+                // truncates to 0 there). Only a sheet with at least one pixel
+                // row per frame can be sliced row by row.
+                if rect.height < frames {
+                    continue;
+                }
                 // `Main.DrawProj` slices frame k at `num160 * proj.frame`
                 // (`Main.cs:30888-30890`): assert the vertical UV offset of
                 // every row, its width and that it stays inside the sheet —
