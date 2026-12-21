@@ -1,48 +1,82 @@
 # Architecture
 
-```
-  assets/Content/*.xnb ──► tr-content ──► tr-app ──► tr-render ──► wgpu / Vulkan ──► swapchain
-                                      │       │            │
-  .wld file ──► tr-core ──────────────┘       │       instanced quads
-                 │                            │
-        World, Tile                      atlas packer
+[Developer guide](README.md) · [Project tree](#project-tree) ·
+[Module index](#where-to-look) · [Frame flow](#frame-flow) · [C# to Rust map](PORT_MAP.md)
+
+This page maps the implementation. For task status, see the
+[roadmap](ROADMAP.md#task-catalog).
+
+## Project tree
+
+The [workspace](../Cargo.toml) at `47feaed` has five crates. The arrows
+below mean **depends on**. Only the binary depends on other workspace crates.
+
+```text
+tr-app ──┬──> tr-core       World model, simulation algorithms and file formats
+         ├──> tr-content    Texture, font, effect and audio decoding
+         ├──> tr-render     GPU resources, sprites, shaders and render targets
+         └──> tr-debug      Optional developer panel (debug feature)
 ```
 
-The 2026-11-01 refactor (plan `docs/superpowers/plans/2026-11-01-architecture-refactor.md`)
-split the two god files — `main.rs` 10 497 → **86 lines**, `menu.rs` 4 187 → three
-files — into C#-shaped modules: one directory per subsystem, one free function or
-`impl App` block per responsibility, and three explicit trait seams where the
-original has an interface ([C# seams](#c-seams) below). The graph is rebuilt
-(`graphify`: 3 440 nodes / 7 933 edges Rust-side; merged with the C# graphs
-26 267 / 80 324). `README.md` is the player-facing view; this file is the map
-an agent needs before touching code.
+Manifests: [`tr-app`](../crates/tr-app/Cargo.toml) · [`tr-core`](../crates/tr-core/Cargo.toml) ·
+[`tr-content`](../crates/tr-content/Cargo.toml) · [`tr-render`](../crates/tr-render/Cargo.toml) ·
+[`tr-debug`](../crates/tr-debug/Cargo.toml)
+
+Much of the game logic still lives in the binary. These are the main entry
+points for following a change between `tr-app` and `tr-core`:
+
+```text
+crates/tr-app/src/
+  main.rs                         Startup and event loop setup
+  app/
+    mod.rs, flow.rs, session.rs   App, loading, world switching and screens
+    loop.rs, clicks.rs            Window events, input and interaction handlers
+    frame.rs                      Update clock and frame coordination
+    frame/world.rs, frame/draw.rs World phases and scene preparation
+    rng.rs, worldgen_job.rs       Named streams and background generation
+    netglue.rs, net_apply.rs      Network dispatch and state changes
+    saveglue.rs                   Autosave and exit
+  world_sim/                      Per-system updates and interactions
+  player.rs, npc.rs, item.rs      Entity state and behavior (also projectile.rs)
+  render/, menu/, ui/             Scene composition and screens
+  sound.rs, audio.rs              Sound rules, voices and music
+  net.rs                          Transport and packet codecs
+  player_file.rs, persist.rs      Character files and sidecars
+crates/tr-core/src/
+  world.rs, tile.rs, edit/        World data and edits (see also edit.rs)
+  worldgen/, liquid.rs, wiring.rs Generation and world simulation
+  lighting/, tile_light/          Light propagation and tile emission
+  save.rs, wld/, map/file.rs      Native world, retail world and map codecs
+```
 
 ## Where to look
 
+Paths start in `crates/tr-app/src/` unless another crate is named.
+
 | If you are working on … | Module |
 | --- | --- |
-| Bootstrap (world path, Content dir, atlas build, window) | `crates/tr-app/src/main.rs` (86 lines) → `app/mod.rs` (`App::new`, `load_world`, `build_atlas`) |
+| Bootstrap (world path, Content dir, atlas build, window) | `main.rs` → `app/mod.rs` (`load_world`, `build_atlas_reusing_static`, `App::new`) |
 | winit event loop, input routes, redraw pump | `app/loop.rs` |
-| Frame orchestration: `Main.Draw`, light params, the G6 world cache, benchmark epilogue | `app/frame.rs` |
-| RNG: `Main._rngs`/`Main.SwapRandom` named per-stage streams (17 keys, `UnifiedRandom::new(worldSeed)`, per-world reset) | `app/rng.rs` (S1-A-2) |
+| Update clock, world phases, draw and benchmark | `app/frame.rs` → `app/frame/world.rs` and `app/frame/draw.rs` |
+| Named random streams | `app/rng.rs` (`NamedRngs::stream`); `app/mod.rs` (`swap_world` carries the live registry across worlds) |
 | HUD clicks, inventory stack moves, legacy `Action` dispatch | `app/clicks.rs` |
 | Front-end UIState screens (character/world select + create, virtual keyboard) | `app/flow.rs` (+ `ui/char_select.rs`, `ui/world_select.rs`, `ui/char_creation.rs`, `ui/world_creation.rs`, `ui/keyboard.rs`, `ui/uistate.rs`, `ui/save_list.rs`) |
 | Legacy menu (`Main.DrawMenu`): settings, multiplayer, confirms, credits | `menu/` — `mod.rs` (items/state) + `pages.rs` (rows) + `actions.rs` (semantics); `app/settings_ui.rs` |
-| Fixed 60 Hz simulation | `world_sim/` — `step.rs` (`FixedStepper`), `player`, `npcs`, `items`, `projectiles`, `editing`, `clock`, `liquids`, `weather`, `camera` |
+| Simulation order and subsystem clocks | `app/frame/world.rs` (`update_world_frame`); `world_sim/step.rs` (`FixedStepper`) and the individual `world_sim/` systems |
 | Sky, sun/moon, clouds, surface background stack | `render/sky.rs`; style transitions in `biome.rs` |
-| Underground backgrounds (`Main.DrawBackground` family) | `render/bg.rs` (+ `render/bg_styles.rs` / `render/underworld_bg.rs`, UNWIRED style machine + hell stack — W4-g72) |
+| Underground backgrounds | [`render/bg.rs`](../crates/tr-app/src/render/bg.rs) → `bg_styles.rs` (cavern layers); [`render/sky.rs`](../crates/tr-app/src/render/sky.rs) → `underworld_bg.rs` (Underworld layers). Both use `bg_target.rs`. |
 | Tile/wall pass, liquids draw, entities, tree foliage, debug overlay | `render/{tiles,liquids,entities,foliage,debug}.rs` |
 | Player physics / collision | `player.rs`, `collision.rs`, `mount.rs` (the mount data table + state); the 60 Hz tick in `world_sim/player.rs` |
-| Minecart riding (rails/boost/ramp/sparks) | `minecart.rs` (the track state machine + the spark pool), the ride seams in `player.rs` / `world_sim/player.rs`, the pool tick/draw in `app/frame.rs` |
+| Minecart riding (rails/boost/ramp/sparks) | `minecart.rs`, `player.rs`, `world_sim/player.rs`; sparks update in `app/frame/world.rs` (`dust_phase`) and draw in `app/frame/draw.rs`. |
 | NPCs, spawning, projectiles | `npc.rs` (+ `npc/data.rs` — the static data tables: `SlimeVariant`/`SlimeStats`, `PumpkinDefaults`, the `NpcKind` lookup impl (protocol ids, sounds, sizes, frames, stats), the net-id resolvers; S1-G-1 data split, re-exported from `npc`), `npc_buffs.rs` (NPC buff storage + the DoT tick), `spawner.rs`, `projectile.rs` (pool + AI arms; the data tables in `projectile/data.rs` — kind consts, `proj_data` rows, yoyo/flail tables, summon consts, `proj_frames`; S1-G-1 split A, re-exported from `projectile`) (+ `world_sim/{npcs,projectiles}.rs`) |
 | Items, drops, inventory slots | `item.rs`, `itemdata.rs` (generated — 6196 rows), `registry.rs` (accessor surface), `variants.rs` (ItemVariants), `inv.rs`; drop tick in `world_sim/items.rs` |
 | Lighting and tile light seeding | `tr-core/src/lighting/`, `tr-core/src/tile_light/` |
-| Gores: the pool, `NewGore`, the `Update` walk | `tr-core/src/gore.rs`, `gore_id.rs` (`GoreID.Sets`); the collision seam in `gore_seam.rs` (App); the `gores` fixed-step stage in `app/frame.rs` |
+| Gores: the pool, `NewGore`, the `Update` walk | `tr-core/src/gore.rs`, `gore_id.rs` (`GoreID.Sets`); the collision seam in `gore_seam.rs` (App); `gores_phase` in `app/frame/world.rs` |
 | Liquids: flow sim, draw cache, waterfalls | `tr-core/src/liquid.rs`, `liquid_draw.rs`, `waterfall/` |
 | Tile objects: the registry, placement, the KillTile cascade | `tr-core/src/tileobject.rs`, `tr-core/src/edit.rs`; the drop resolution in `world_sim/editing.rs` |
 | World generation | `tr-core/src/worldgen/` |
-| Saves: `.trwld`, `.wld` (all 11 sections), `.map`, binary primitives | `tr-core/src/{save,wld}.rs` (the `.wld` codecs in `wld/sections/`), `map/file.rs`, `binio.rs`; sidecars in `persist.rs` + `app/saveglue.rs` (the load/save dispatch) |
-| Multiplayer | `net.rs`, `app/netglue.rs` |
+| World, character and map saves | `app/saveglue.rs`, `persist.rs`, `player_file.rs`; `tr-core/src/save.rs`, `wld/mod.rs`, `wld/sections/`, `map/file.rs`, `binio.rs` |
+| Multiplayer | `net.rs`, `app/netglue.rs` (receive/send), `app/net_apply.rs` (state changes), `app/clicks.rs` (`start_hosting`) |
 | Settings / `config.json` | `settings.rs` (keys/defaults/parse/save, read once in `main.rs` and threaded into `App`/`Menu`), `app/settings_ui.rs` (the `TR_UI` presets + `apply_settings`) |
 | Rain and storms | `rain.rs` (field + draw), `world_sim/weather.rs` (the 60 Hz tick) |
 | Audio | `audio.rs`, `sound.rs` |
@@ -52,11 +86,16 @@ an agent needs before touching code.
 
 ## Crates
 
+The November 2026 refactor split `main.rs` and `menu.rs` into subsystem
+modules, free functions and `impl App` blocks. The inventory below preserves
+the rationale and source mappings. Counts, line numbers and statements about
+outstanding work belong to the revisions that recorded them.
+
 ### `tr-core` — data & formats
 
 - `binio.rs` — the shared little-endian cursor (`Reader`/`Writer`, `BinaryReader`-shaped:
   `Option`-returning primitives that hold the cursor on a short read, 7-bit-prefixed
-  strings). It absorbed the three hand-rolled readers of `save.rs`/`wld.rs`/`map/file.rs`
+  strings). It absorbed the three hand-rolled readers of `save.rs`/`wld/mod.rs`/`map/file.rs`
   and the app-side `.trwld` header probe (`ui/save_list.rs`); each parser converts `None`
   into its own error type in one place.
 - `tile.rs` — `Tile`, 12 bytes: `kind: u16, wall: u16, frame_x: i16, frame_y: i16,
@@ -235,6 +274,12 @@ an agent needs before touching code.
   `string.Format`), `json.rs` (the trailing-comma-tolerant loader for the shipped
   `Terraria.Localization.Content.<culture>.*.json`). Not yet wired into the UI.
 
+### `tr-content` — asset decoding
+
+[`lib.rs`](../crates/tr-content/src/lib.rs) exposes the XNB, compression,
+texture, font, effect and sound decoders. The application selects content;
+the decoder crate does not own the device, the live atlas or the world.
+
 ### `tr-debug` — the F3 developer workbench
 
 - `lib.rs` — panel **state**, **layout**, **hit-testing** and the `Event` intent
@@ -351,41 +396,33 @@ an agent needs before touching code.
 
 ### `tr-app` — application
 
-`main.rs` is only the bootstrap: logging + panic hook, the world path (`TR_WORLD`, argv
-or the default `Terrustaria.trwld`), the Content-dir lookup, `app::load_world` (which runs
-the parallel `framing::frame_world` + `framing::frame_walls`, computes the per-column
-surface and the 64×64 chunk occupancy bitset, scans used tile/wall ids, decodes only those
-PNGs plus all 32 tree canopy/branch styles and the 42 cloud textures in parallel),
-`app::build_atlas`, then `EventLoop::run_app(&mut App)`. Everything else lives in:
+[`main.rs`](../crates/tr-app/src/main.rs) resolves the initial world or lobby,
+loads the world and content, prepares the atlas and audio, constructs `App`
+and runs the event loop.
 
-- **`app/`** (~5.5 k lines) — the `App` struct, the port of `Terraria.Main`'s instance
+- **`app/`** — the `App` struct, the port of `Terraria.Main`'s instance
   state. `mod.rs` holds the struct, the startup assembly and the `impl App` glue with no
   submodule (sim delegates, front-screen openers, keyboard tails); `loop.rs` the winit
   `ApplicationHandler` (`resumed`, `window_event`, `about_to_wait`); `frame.rs` the frame
-  orchestrator (`Main.Draw`'s port: sim timers, animated colour cycles, light params, the
-  G6 world-instance cache, draw, benchmark epilogue, the shared `next_rand`/`rand01`
-  helpers); `flow.rs` the front-end flow (below); `clicks.rs` the HUD/menu click
+  orchestrator with `frame/world.rs` and `frame/draw.rs` (see [frame flow](#frame-flow));
+  `flow.rs` the front-end flow (below); `clicks.rs` the HUD/menu click
   handling; `session.rs` the creation tails and erase handlers; `settings_ui.rs` the
   `TR_UI` presets and immediate settings apply; `netglue.rs` the network pump;
   `saveglue.rs` the autosave and map write/load.
-- **`render/`** (~4.5 k lines) — the world-drawing passes, each a free function driven by
-  `app/frame.rs`: `sky.rs` (the sky gradient, stars, sun/moon arc, clouds, the
+- **`render/`** — world-drawing passes called from
+  `app/frame/draw.rs`: `sky.rs` (the sky gradient, stars, sun/moon arc, clouds, the
   `DrawSurfaceBG` biome layer stack and its cross-fade), `bg.rs` (the `Main.DrawBackground`
   family: surface transition, dirt sheet, underworld black box, rock, magma — with the
-  shared `PassPrologue`), `bg_styles.rs` (the cavern style pick + 22-case sheet table +
-  `ugBackTransition` step, UNWIRED — W4-g72), `bg_target.rs` (the background-target
-  capture/consume seams — the style-specific half d69's S1-G-13 family does not own:
-  the `WorldSceneLayerTarget` camera-override adapter, the `DoDraw` consume dispatch, the
-  underworld `screenTarget` routing, the cross-fade tint, the `DrawCapture` camera override
-  and the layer-plan→sprite adapter; UNWIRED — W4-g72), `underworld_bg.rs` (the hell parallax stack
-  geometry, UNWIRED — W4-g72), `tiles.rs` (the tile/wall/slope loop + the sunflower's
+  shared `PassPrologue`), `bg_styles.rs` (cavern style selection, sheet table and
+  `ugBackTransition` step), `bg_target.rs` (capture and display helpers, including
+  `ug_crossfade_tint` and `push_underworld_layer`), `underworld_bg.rs` (Underworld
+  parallax geometry), `tiles.rs` (the tile/wall/slope loop + the sunflower's
   special sway pass and its own wind counter), `liquids.rs` (the two
   `Main.DrawLiquid(bg)` passes), `entities.rs` (player/NPC sprite composition, held item,
   the map head icon), `foliage.rs` (tree canopies/branches), `debug.rs` (the overlay and
   the screenshot capture).
-- **`world_sim/`** — the fixed-step simulation, each system a free function called in the
-  original order: `step.rs` (`FixedStepper`, the one 60 Hz accumulator shared by what used
-  to be six identical `while` loops), `player.rs`, `npcs.rs`, `items.rs`,
+- **`world_sim/`** — simulation systems: `step.rs` (`FixedStepper`, a reusable
+  accumulator type, not a single shared clock), `player.rs`, `npcs.rs`, `items.rs`,
   `projectiles.rs`, `editing.rs` (mine/place/walls) + `editing/wiring.rs` (S1-K-4d: the
   actuation/wire tool family — wrenches/cutter/Actuator/Actuation Rod, moved verbatim,
   `use_wiring_tool` re-exported from `editing`), `clock.rs` (`Main.time`, day/night),
@@ -436,20 +473,33 @@ The three interfaces the refactor introduced, each mirroring a C# abstraction:
 
 ## Frame flow
 
-1. `app/loop.rs`'s `about_to_wait` → `request_redraw`.
-2. `app/frame.rs`'s `frame()`: advance `Main.time` unless `TR_DAY` freezes it (via the
-   `world_sim::clock` stepper); player/NPC updates through `world_sim/`; input →
-   camera; compute `Main.ColorOfTheSkies` → `tileColor` (quantised to one-second steps);
-   resolve the `LightStyle` for the current mode; check `WorldFrameKey`. On a miss:
-   `render::sky::draw_sky`, `renderer.begin_frame()`, light map for the visible rect, then
-   `render::tiles::draw_tiles`, liquids and the tree foliage pass. On a hit: keep the world
-   range. Then the HUD (`ui::draw_hud`) or the front-end screens, the debug overlay, and
-   acquire the swapchain texture.
-3. `renderer.render()` writes both globals buffers + the world/UI instance ranges, records
-   one pass (clear + 2 draws) and submits.
-4. `queue.present(frame)`.
+The following is the live in-world path at `47feaed`, not a claim that every
+phase matches the original. A redraw request, an accepted update and a world
+step are three different events.
+
+1. [`window_event`](../crates/tr-app/src/app/loop.rs) routes input and
+   handles `RedrawRequested`. In [`frame`](../crates/tr-app/src/app/frame.rs),
+   `banked_update_step` can return before the update and draw. Screenshot,
+   benchmark and test modes take different clock paths.
+2. On an accepted update, `frame_head` runs the autosave clock. Outside
+   capture, `poll_net` and `net_interp_tick` run before the world branch.
+   Menu, focus and capture state determine whether that branch runs.
+3. [`update_world_frame`](../crates/tr-app/src/app/frame/world.rs) handles
+   input, music and animation before the pause and step gates. An allowed
+   step runs players and item use, NPCs, gore, projectiles, drops, dust,
+   floating text and time. Wiring, tile entities, lunar events, liquids and
+   growth run only off the client path. Network sync follows the world work.
+4. The camera and scene have a step-gated tail. `map_phase` sits outside
+   that gate. `draw_half_pre_snapshots` advances background transitions and
+   the draw-time camera. [`draw_region`](../crates/tr-app/src/app/frame/draw.rs)
+   checks `WorldFrameKey`, composes the scene and UI and submits through
+   [`tr-render`](../crates/tr-render/src/sprite.rs). Some draw-time effects
+   still consume random numbers; drawing is not a pure read today.
 
 ## Design decisions
+
+These are the rationale and trade-offs recorded during the port. See the
+[Stage 2 plan](ROADMAP.md#stage-2--engine--performance) for later decisions.
 
 | Decision | Why |
 | --- | --- |
@@ -459,7 +509,7 @@ The three interfaces the refactor introduced, each mirroring a C# abstraction:
 | Vanilla HUD textures and layout | The hotbar, hearts, breath and boss bar use the original `Inventory_Back`, `Heart`, `Bubble` and `UI_BossBar` sheets with the constants from `GUIHotbarDrawInner`, `ClassicPlayerResourcesDisplaySet` and `BigProgressBarHelper`, instead of custom panels |
 | Half-texel UV inset in the vertex shader | At fractional camera/zoom alignments a sprite edge can land exactly on a pixel centre; nearest sampling at `uv = 1.0` then picks the transparent 2 px gap between 18 px frames, which showed as a 1 px grid of holes. Insisting on texel centres keeps every sample inside the source rect |
 | CPU-side culling | Visible set is ~1–2 k tiles; a compute cull would cost more than it saves at this scale |
-| Row-major tiles, 12 B each | ~60 MB for 5 M tiles; cache-friendly column scans for the render loop |
+| Row-major tiles | [`World::index`](../crates/tr-core/src/world.rs) puts adjacent x coordinates in contiguous slots. A vertical scan advances by the world width. |
 | Generated tile tables | `TileID.Sets.*` and the merge relation are extracted from the decompiled source by `tools/GenTileData`, so framing stays in sync with the game instead of drifting from hand-copied lists |
 | 9-sliced solid blocks | Matches `DrawSingleTile_SlicedBlock`: outer 4 px bands average the block's light with its neighbour, which is what makes "Color"/"White" light look smooth instead of tiled |
 | Two liquid draw passes | `Main.DrawLiquid(bg: true)` paints opaque water before walls and tiles (the parallax never shows through), then the foreground pass at `DEFAULT_OPACITY` tints entities, walls and the lakebed. Skipping the background pass is what made the lake look dark and transparent |
@@ -477,6 +527,9 @@ The three interfaces the refactor introduced, each mirroring a C# abstraction:
 | One trait per C# interface, not per class | `FrontScreenBehaviours` and `LightEngine` exist because the C# has an interface there; elsewhere the refactor splits by file/module shape so the graph stays queryable without inventing abstractions the original does not have |
 
 ## Where the next systems plug in
+
+Historical extension notes, not the current backlog. Check the
+[task catalog](ROADMAP.md#task-catalog) before starting work.
 
 - **Chunking / meshing** — replace the per-frame tile loop (`render/tiles.rs`) with cached
   chunk instance buffers keyed by (chunk, light revision), only rebuilt on change.

@@ -1,5 +1,8 @@
 # Working with `main` in this repo — rules for every agent
 
+**For maintainers assigned to land a task.** For an ordinary contribution,
+stop at [PR review](../CONTRIBUTING.md#open-a-pull-request).
+
 **Read this before you merge anything.** It exists because landed work has been
 silently deleted by other agents' merges **four times** in one day:
 
@@ -17,40 +20,59 @@ Nobody was malicious. Every loss came from the same two habits:
   copy-pasting files back), and
 * trusting a **successful push** as proof that your work survived.
 
-Git cannot help you here: a `commit-tree` merge records no merge base, so the
-deletion appears in history as if the deleted work had never existed — no
-conflict, no `git log --diff-filter=D` on your own branch, nothing.
+`git commit-tree` accepts a supplied tree and parents without merging their
+contents. Both parents can appear in history even though the supplied tree
+omits one side's work. That is why the check below verifies content as well
+as ancestry.
 
 ---
 
 ## 1. The only merge procedure
 
+Start in your clean task worktree, on the committed task branch. Confirm
+`origin` is the project, not a fork. Replace placeholders and run one command
+at a time. Stop on conflicts or failed checks; do not paste through to a push.
+
+**Step 0.** Sync and verify the task branch. Resolve conflicts by reading
+the reference and both changes, never by choosing a side wholesale.
+
 ```powershell
-# 0. in your own worktree, with your work committed and pushed to your branch
+$task = git branch --show-current
 git fetch origin
-git merge origin/main            # merge FORWARD, never sideways, never a rebuild
-#    resolve conflicts by reading the C# source for that system and deciding what
-#    the PORT needs — never --ours/--theirs wholesale, never -X ours/theirs
+git merge origin/main
 cargo test --workspace -- --skip migrates_version_2_kinds_to_item_ids
-cargo test -p tr-app --test main_anchors        # the tripwire, see §3
-git push origin <your-branch>
-
-# 1. the merge into main is a FAST-FORWARD of a commit whose first parent is main
-git checkout -b merge-<task> origin/main
-git merge --no-ff <your-branch> -m "Merge branch '<your-branch>': <summary>"
-git push origin HEAD:main
-
-# 2. prove it landed (a push is not proof)
-git fetch origin
-git merge-base --is-ancestor HEAD origin/main   # exit 0 = your merge is in main
-git show origin/main:<one-file-you-changed> | Select-String '<a symbol you added>'
-git show origin/main:anchors.txt | Select-String '<the row you added>'
+cargo test -p tr-app --test main_anchors
+git push origin $task
 ```
 
-Step 1 must start from **`origin/main` as it is right now**, and the merge commit
-must have `origin/main`'s tip as its **first parent**. If `git merge --no-ff`
-reports "Already up to date", your branch is already contained — verify with
-step 2 instead of assuming.
+**Step 1.** Fetch again. The ancestry check must exit 0; otherwise repeat
+step 0. Create a fresh merge branch from that `origin/main` so it is the
+first parent. If retrying, use a new merge branch name.
+
+```powershell
+git fetch origin
+git merge-base --is-ancestor origin/main HEAD
+git switch --no-track -c "merge-$task" origin/main
+git merge --no-ff $task -m "Merge branch '$task': <summary>"
+cargo test --workspace -- --skip migrates_version_2_kinds_to_item_ids
+cargo test -p tr-app --test main_anchors
+```
+
+If already up to date, skip the push and verify the **task tip** in step 2.
+Otherwise, after verification, `git push origin HEAD:main` advances the remote
+to the tested merge commit. If rejected, return to the task branch and
+resync; never force the push.
+
+**Step 2.** Verify that the merge is in the remote history **and** the change
+is present. Require exit 0 for ancestry and inspect the actual matches.
+For a feature, check its anchor too.
+
+```powershell
+git fetch origin
+git merge-base --is-ancestor HEAD origin/main   # use $task instead of HEAD if already contained
+git show 'origin/main:<changed-path>' | Select-String -SimpleMatch '<changed symbol or text>'
+git show origin/main:anchors.txt | Select-String -SimpleMatch '<added or renamed row, if applicable>'
+```
 
 ## 2. Never do these
 
@@ -60,11 +82,10 @@ step 2 instead of assuming.
 * `git merge -X ours` / `-X theirs` on a shared branch, or resolving a conflict by
   picking a side wholesale.
 * `git push --force` to `main`, ever. If the push is rejected, `git fetch` and
-  redo step 1 on the new tip.
+  repeat the sync and checks from step 0, then merge from the new tip.
 * Editing or deleting rows in `anchors.txt` to make a build pass (§3).
-* Working in the **primary checkout** (`Desktop/Terraria-Rust`) — other agents
-  keep uncommitted state there. Use your own worktree (AGENTS.md step 1) and the
-  two junction links (`assets`, `decompiled`).
+* Working in the **primary checkout**. Use your own worktree and its
+  [local inputs](../CONTRIBUTING.md#local-inputs-and-first-run).
 * Declaring a task done because the push succeeded. Landed-check (§1 step 2) or
   it is not landed.
 
@@ -85,18 +106,19 @@ It is checked in two places, so a lossy merge cannot ship:
 When you land a feature: **add a row** (one per major module or entry point).
 When a refactor legitimately renames a marker: update the row in the same commit.
 
-If the check fails, that is not your bug to silence — some merge dropped landed
-work. Re-land it (§4) and tell the user who lost what.
+If the check fails, distinguish a [missing list](../CONTRIBUTING.md#first-checks-without-game-files)
+from a changed marker or dropped code. Check the history before attributing
+a loss. For confirmed dropped work, follow §4.
 
 ## 4. Re-landing dropped work (without touching anyone's checkout)
 
 ```powershell
-git log --oneline --all -- <dropped-file>        # find the commit that had it
+git log --oneline --all -- '<dropped-file>'      # find the commit that had it
 git worktree add ../TR-RELAND -b RELAND origin/main
-cd ../TR-RELAND                                   # + the two mklink junctions
-git cherry-pick <original-commit>                 # or: -m 1 <merge-commit>
+cd ../TR-RELAND                                   # prepare local inputs and fixtures
+git cherry-pick '<original-commit>'               # or: -m 1 '<merge-commit>'
 cargo test --workspace -- --skip migrates_version_2_kinds_to_item_ids
-# then §1 steps 1-2, and re-run the anchors check
+# then §1 from step 0, including the anchors check
 ```
 
 Resolve cherry-pick conflicts the same way as a merge conflict: read the C#
@@ -110,22 +132,11 @@ origin/main forward` → `tests + anchors` → `merge-<task> from origin/main, -
 
 ## 6. Copy-paste prompt for an AI agent
 
-> You are working in the Terraria-Rust repo (`Desktop/Terraria-Rust`) alongside
-> other agents on the same `main`.
->
-> * Work in your own `git worktree` with a `home-<task>` branch; never touch the
->   primary checkout, never run repo-wide `rustfmt`.
-> * Commit and push your branch early, and merge `origin/main` **forward** into
->   it before landing.
-> * Land with `git checkout -b merge-<task> origin/main` +
->   `git merge --no-ff <your-branch>` + `git push origin HEAD:main`. Never build
->   a merge from a saved tree (`commit-tree`, `read-tree`, `-s ours`, stashing
->   and restoring), never `-X ours/theirs`, never force-push `main`.
-> * Immediately verify with `git fetch` +
->   `git merge-base --is-ancestor HEAD origin/main` + a symbol grep on
->   `git show origin/main:<file>`, and run
->   `cargo test -p tr-app --test main_anchors`. A push is not proof.
-> * Add an `anchors.txt` row for every feature you land; never delete a row to
->   make the build pass — a failure there means another agent's merge dropped
->   landed work, and you must re-land it (§4) and say so.
-> * Report what you verified (build, tests, live run) and what you did not.
+Only for an authorized landing. For normal tasks, use the
+[agent brief](engineering/AGENT_WORKFLOW.md#task-brief).
+
+> Land the reviewed task branch `<branch>` from its own worktree, not the
+> primary checkout. Follow `AGENTS.md` and `docs/MAIN-RULES.md` §1 in order.
+> Stop for a semantic conflict, failed check or missing anchor. Do not bypass
+> checks, replace a tree or force-push. Report the tested revision, test and
+> live results, remote ancestry and content checks, and what remains unverified.
