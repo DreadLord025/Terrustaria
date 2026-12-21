@@ -1,5 +1,9 @@
 # Roadmap — Terraria-Rust (1.4.5.8)
 
+[Developer guide](README.md) · [Task catalog](#task-catalog) ·
+[Stage 2](#stage-2--engine--performance) · [Verification](#verification-protocol) ·
+[Non-goals](#non-goals-updated-2026-11-12) · [Research index](#appendix--research-index)
+
 > **Rewrite of 2026-11-12, based on a full C#→Rust audit of the decompiled 1.4.5.8
 > sources.** Every row in the task catalog below was produced by reading the
 > decompiled C# and the Rust port side by side; nothing here is inherited from the
@@ -16,8 +20,9 @@ Research corpus: [`docs/research/`](research/) — 42 module reports, one per su
 
 Tasks live in the **Task catalog** below. Coordination lives in **git branches**:
 the branch list *is* the live record of who is working on what. Full loop:
-sync → branch + worktree → work → re-sync → verify → merge by ref update →
-refresh the graph → delete the branch. The rules, the incident history and the
+sync → branch + worktree → work → re-sync → verify → review →
+[maintainer merge and checks](MAIN-RULES.md#1-the-only-merge-procedure) →
+refresh the graph → cleanup. The rules, the incident history and the
 mandatory safety checks live in [`AGENTS.md`](../AGENTS.md) — read it before taking
 a row.
 
