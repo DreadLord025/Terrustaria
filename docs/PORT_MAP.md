@@ -3,17 +3,30 @@ The single deliberate gap in the graphs: graphify indexes the C# source and the 
 target **separately** and cannot link them across languages. This file *is* that link.
 Keep it current — a wrong or missing row is the fastest way for an agent to
 re-implement something that already exists, or to port the wrong file.
-- **Source of truth (C#):** `decompiled/` (Terraria 1.4.5.8) and `decompiled-libs/ReLogic`
-  (the game's own library — `.xnb`/LZX/DXT content, IO, OS, utilities).
+
+- **C# sources:** `decompiled/` and `decompiled-libs/ReLogic`. The original
+  audit used Terraria 1.4.5.8; later entries can refer to other builds.
+  For [1.4.6.2 comparisons](gameplay/REFERENCE.md#version-markers), locate the
+  symbol in that build before relying on an older line number. Record the
+  build alongside new evidence.
 - **Target (Rust):** `crates/`.
 - **Graphs:** Terraria, ReLogic and the Rust target are each indexed, plus a merged graph
   of all three; see [`AGENTS.md`](../AGENTS.md) → "Knowledge graph (graphify)". In the
   merged graph ids are tagged `decompiled::`, `decompiled-libs::` and `repo::`.
+
 **State legend:** `done` = ported and tested · `partial` = core present, gaps remain ·
 `wip` = actively being ported · `todo` = not started · `n/a` = deliberately not ported.
-> **Known player-facing defects:** the 2026-11-10 audit (20 reported bugs, each with the
-> exact diverging C# and Rust sites) lives in [`BUG_REPORT.md`](BUG_REPORT.md); the
-> claimable fix rows are in [`ROADMAP.md`](ROADMAP.md) → "Known bugs — player audit".
+
+These labels describe the mapped implementation. They are not a measure
+of playability. See the [player audit](BUG_REPORT.md) for reported symptoms,
+the [task catalog](ROADMAP.md#task-catalog) for status and the
+[module index](ARCHITECTURE.md#where-to-look) for current entry points.
+
+**For discussion:** [RFC 0001](decisions/0001-rust-native-migration.md)
+asks when a missing rule could be written directly in Rust. It does not
+change the [current porting rule](../AGENTS.md#the-golden-rule-port-the-c-first),
+the status of any entry or the target version.
+
 ## Core world / simulation (`crates/tr-core`)
 
 | C# source (under `Terraria/`) | Rust target | State |
