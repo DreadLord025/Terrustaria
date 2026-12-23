@@ -427,6 +427,49 @@ mod tests {
         assert_eq!(rng.next_range(0, 999), oracle.next_range(0, 999));
     }
 
+    /// `:28652-28661` — the LIVE tick-3 path spawns the fuse gore: ONE
+    /// `NewGore(position − 10/−10, Next(61,64))`, `position += vel*1.25`,
+    /// `scale = 1.5`, `velocity += vel*0.5`, `velocity *= 0.02`; the stream
+    /// matches the draw-only (`None` pool) path exactly.
+    #[test]
+    fn w4_d5_s49_the_live_tick_3_spawns_the_fuse_gore() {
+        let w = World::new("t".into(), 200, 120);
+        let ctx = SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(
+                w.width as f32 * tr_core::TILE_PX,
+                w.height as f32 * tr_core::TILE_PX,
+            ),
+            max_dust_to_draw: 6000,
+        };
+        let mut rng = UnifiedRandom::new(49);
+        let mut p = bunny();
+        let mut dust = DustPool::new();
+        let mut gore = GorePool::new();
+        for _ in 0..3 {
+            bunny_step_with_dust(&mut p, &mut rng, &mut dust, &ctx, &w, Some(&mut gore));
+        }
+        let g = gore.slot(0);
+        assert!(g.active, "the tick-3 gore spawned");
+        assert!((61..64).contains(&g.gore_type), "type Next(61,64)");
+        assert_eq!(g.scale, 1.5);
+        // bunny(): pos (1600, 800), vel (6, -4); no gravity before ai[0] 18.
+        assert_eq!(
+            g.position,
+            Vec2::new(1590.0, 790.0) + Vec2::new(6.0, -4.0) * 1.25
+        );
+        // The draw-only test path consumes the identical stream (3 draws).
+        let mut rng_t = UnifiedRandom::new(49);
+        let mut q = bunny();
+        for _ in 0..3 {
+            bunny_step(&mut q, &mut rng_t);
+        }
+        assert_eq!(rng.next_range(0, 999), rng_t.next_range(0, 999), "3 gore draws");
+    }
+
     /// `:28614-28622` — the 18-tick gravity and the DOUBLE-compare cap:
     /// vy 15.9f (15.899999618…) does NOT exceed the 15.9 double, so a
     /// capped vy stays; 15.95 caps to 15.9f.

@@ -541,7 +541,7 @@ fn int_ceil(v: f32) -> i32 {
     /// the arithmetic the snowfall's spawn gate now applies verbatim
     /// (`crate::snow::snowing`, W4-d130 — the retired rain-rig cap), now pinned
     /// through `Main.snowing()`'s break
-    /// (`main_dust.rs::w4_g11_snowing_breaks_on_the_live_76_budget`): the
+    /// (`main_dust.rs::w4_g11_snowing_breaks_on_the_frozen_snow_dust_budget`): the
     /// arithmetic witness stays as the formula's unit pin.
     #[test]
     fn s1_b_6_the_snow_cap_scales_with_quality() {

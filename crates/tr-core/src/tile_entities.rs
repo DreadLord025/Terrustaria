@@ -823,13 +823,16 @@ impl TileEntities {
         id
     }
 
-    /// `TileEntity.OnWorldLoaded` (`TileEntity.cs:333`), walked over the
-    /// survivors in `ByID` order (`LoadTileEntities:3355-3358`). The item
-    /// holders implement `IFixLoadedData.FixLoadedData` — `item.FixAgainstExploit()`
-    /// per slot — and the C# runs them from `LoadWorld_LastMinuteFixes`'s
-    /// `FixAgainstExploits` (`WorldFile.cs:1877-1902`); the leashed anchors'
-    /// `FitsItem` re-check (`TELeashedEntityAnchorWithItem.cs:38-43`) lands with
-    /// M7-TE-2.
+    /// The item holders' `IFixLoadedData.FixLoadedData` pass
+    /// (`WorldFile.cs:1890-1902`), walked over the `ByID` book. The C#
+    /// `LoadTileEntities` tail calls `value.OnWorldLoaded()` for every live
+    /// entity (`WorldFile.cs:3415-3418`); its only overrides are the leashed
+    /// anchors' `FitsItem` re-check (`TELeashedEntityAnchorWithItem.cs:38-45`,
+    /// run app-side by `chest::on_world_loaded_anchors` on both load paths) and
+    /// `RespawnLeashedEntity` (`TELeashedEntityAnchor.cs:31-34`, the unported
+    /// M7-TE-2 leashed-entity system, a documented deviation in
+    /// docs/ANALYSIS.md). This helper therefore covers only the
+    /// `FixLoadedData` arms.
     pub fn on_world_loaded(world: &mut World) {
         // `foreach (TileEntity value in TileEntity.ByID.Values) if (value is
         // IFixLoadedData fixLoadedData) fixLoadedData.FixLoadedData();`
@@ -1082,7 +1085,7 @@ impl TileEntities {
             // The re-validation pass (`WorldFile.cs:3393-3414`).
             let (x, y) = (rec.x as i32, rec.y as i32);
             // `WorldGen.InWorld(x, y, 1)` (`WorldFile.cs:3396` →
-            // `WorldGen.cs:9688-9695`): the one-tile border ring is outside
+            // `WorldGen.cs:9640-9647`): the one-tile border ring is outside
             // the loadable world, unlike `World::in_bounds`'s fluff 0.
             let in_world = x >= 1 && y >= 1 && x < world.width - 1 && y < world.height - 1;
             if in_world && rec.kind.is_tile_valid(world, x, y) {
@@ -1185,7 +1188,8 @@ fn fix_loaded_data(data: &mut TeData) {
 
 /// `TELogicSensor.LogicCheckType` (`TELogicSensor.cs:11-21`) as the port's
 /// internal index: the value rides the tile's `frameY / 18`
-/// (`FigureCheckType` `:181-204`), so Day..Liquid are `0..=6`.
+/// (`FigureCheckType` `:181-204`), so Day..Liquid are `0..=6` and `None` is
+/// the unused index 7.
 ///
 /// The C# enum itself is one-based (`None=0, Day=1, Night=2, … Liquid=7`) and
 /// the save/`10`-trailer byte is that enum value (`(byte)this.logicCheck`,
@@ -1193,8 +1197,9 @@ fn fix_loaded_data(data: &mut TeData) {
 /// [`sensor_check_from_wire`] are the boundary map; without them a vanilla
 /// Day sensor reads as Night and a Liquid sensor drops out of the state match.
 /// `None` has no `frameY / 18` value, so the port carries it as
-/// [`SENSOR_NONE`].
-pub const SENSOR_NONE: u8 = u8::MAX;
+/// [`SENSOR_NONE`] (7); corrupt enum save bytes 8..=255 are stored verbatim so
+/// raw 255 round-trips as 255, not `None`.
+pub const SENSOR_NONE: u8 = 7;
 pub const SENSOR_DAY: u8 = 0;
 pub const SENSOR_NIGHT: u8 = 1;
 pub const SENSOR_PLAYER_ABOVE: u8 = 2;
@@ -1208,26 +1213,27 @@ const SENSOR_LIQUID_GRACE: i32 = 15;
 
 /// The internal index → the C# save/`10`-trailer byte
 /// (`(byte)this.logicCheck`, `TELogicSensor.cs:385`): the enum's `None` head
-/// plus the `frameY / 18` index. [`SENSOR_NONE`] (and the unused internal 7)
-/// writes 0; an unknown enum byte kept from a save (8..=254) goes back
-/// verbatim, as the C# casts the enum straight out with no range check.
+/// plus the `frameY / 18` index. [`SENSOR_NONE`] (the internal 7) writes 0;
+/// an unknown enum byte kept from a save (8..=255) goes back verbatim, as the
+/// C# casts the enum straight out with no range check. The map is a bijection
+/// over all 256 values, so any save byte round-trips.
 pub fn sensor_check_to_wire(check: u8) -> u8 {
     match check {
         SENSOR_DAY..=SENSOR_LIQUID => check + 1,
-        8..=254 => check,
+        8..=255 => check,
         _ => 0,
     }
 }
 
 /// The C# save byte → the internal index (`TELogicSensor.cs:394`): 1..=7 is
-/// Day..Liquid, byte 0 is `None`. Any other enum byte is corrupt but the C#
-/// keeps it as-is (`(LogicCheckType)reader.ReadByte()`, no range check) and
-/// re-emits it, so it is stored verbatim; 255 stays the port's `None` sentinel.
+/// Day..Liquid, byte 0 is `None` ([`SENSOR_NONE`]). Any other enum byte is
+/// corrupt but the C# keeps it as-is (`(LogicCheckType)reader.ReadByte()`, no
+/// range check) and re-emits it, so it is stored verbatim — 255 included.
 pub fn sensor_check_from_wire(byte: u8) -> u8 {
     match byte {
+        0 => SENSOR_NONE,
         1..=7 => byte - 1,
-        8..=254 => byte,
-        _ => SENSOR_NONE,
+        _ => byte,
     }
 }
 
@@ -1839,7 +1845,7 @@ mod tests {
         let back = TileEntity::read_net(&mut Reader::new(&bytes)).expect("decode");
         // The network send carries no check byte (`TELogicSensor.cs:381-388`),
         // so the decode keeps the ctor state: the port's internal `None`
-        // sentinel (255; the internal 0..=6 index is Day..Liquid, mapped from
+        // sentinel (7; the internal 0..=6 index is Day..Liquid, mapped from
         // the C# save byte 1..=7 by `sensor_check_from_wire`).
         assert_eq!(
             back.data,
@@ -2885,7 +2891,7 @@ mod behaviour_tests {
     #[test]
     fn an_unknown_logic_check_byte_is_a_no_op() {
         // `TELogicSensor.Update`'s switch has no `default` arm (`:109-132`):
-        // a corrupt save enum byte (8..=254, kept verbatim by
+        // a corrupt save enum byte (8..=255, kept verbatim by
         // `sensor_check_from_wire`, `:390-397`) does nothing — no state
         // fall, no LED rewrite, no `ChangeState`, no trip, no `Kill`.
         let mut w = world_with_sensor(SENSOR_NIGHT);
@@ -3360,5 +3366,33 @@ mod r_l7_te_save_tests {
                 counted: 0
             }
         );
+        // Raw save byte 255 is outside the enum but the C# keeps it verbatim
+        // (`(LogicCheckType)reader.ReadByte()`, no range check): it must stay
+        // distinct from the `None` sentinel and re-emit as 255.
+        let (bytes, back) = round(
+            TeKind::LogicSensor,
+            TeData::Logic {
+                check: sensor_check_from_wire(255),
+                on: true,
+                counted: 0,
+            },
+        );
+        assert_eq!(
+            (bytes[9], bytes[10]),
+            (255u8, 1u8),
+            "raw 255 rides the save"
+        );
+        assert_eq!(
+            back,
+            TeData::Logic {
+                check: 255,
+                on: true,
+                counted: 0
+            }
+        );
+        // The boundary map is a bijection over all 256 save bytes.
+        for byte in 0..=255u8 {
+            assert_eq!(sensor_check_to_wire(sensor_check_from_wire(byte)), byte);
+        }
     }
 }

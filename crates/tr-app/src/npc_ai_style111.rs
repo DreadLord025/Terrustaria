@@ -320,7 +320,7 @@ pub fn target_closest_crystal(
     let mut nearest_tank: i32 = -1;
     let mut tank_rect: (i32, i32, i32, i32) = (0, 0, 0, 0);
     let mut tank_is_pet = false;
-    for (j, p) in env.players.iter().enumerate() {
+    for (j, p) in players.iter().enumerate() {
         if !p.active || p.dead || p.ghost {
             continue;
         }
@@ -328,7 +328,7 @@ pub fn target_closest_crystal(
         // — the FLOAT halving, not integer `width / 2`.
         let c = Vec2::new(p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0);
         let d = distance(center, c);
-        if d > 200.0 {
+        if max_player_distance.is_some_and(|max_d| d > max_d) {
             continue; // OnlyPlayersInCertainDistance (NPCUtils.cs:24-27)
         }
         let mut adj = d - p.aggro as f32;
@@ -357,7 +357,7 @@ pub fn target_closest_crystal(
                 if padj < tank_adj
                     && padj < 200.0
                     && crate::projectile::can_hit(
-                        env.world,
+                        world,
                         center.x,
                         center.y,
                         0.0,
@@ -383,7 +383,7 @@ pub fn target_closest_crystal(
     let npc_dist = (npc_dist_sq as f64).sqrt() as f32;
     let (target, rect, is_npc) = if nearest_npc != -1 && nearest_tank != -1 {
         if npc_dist < tank_adj {
-            let n = &env.neighbors[nearest_npc as usize];
+            let n = &neighbors[nearest_npc as usize];
             (
                 nearest_npc + 300,
                 (n.x as i32, n.y as i32, n.width, n.height),
@@ -393,7 +393,7 @@ pub fn target_closest_crystal(
             (nearest_tank, tank_rect, false)
         }
     } else if nearest_npc != -1 {
-        let n = &env.neighbors[nearest_npc as usize];
+        let n = &neighbors[nearest_npc as usize];
         (
             nearest_npc + 300,
             (n.x as i32, n.y as i32, n.width, n.height),
@@ -412,7 +412,7 @@ pub fn target_closest_crystal(
     let face = if is_npc || tank_is_pet {
         true
     } else {
-        let p = &env.players[nearest_tank as usize];
+        let p = &players[nearest_tank as usize];
         if p.dead || (p.npc_type_no_aggro && npc.facing != 0) {
             false
         } else {
@@ -428,7 +428,7 @@ pub fn target_closest_crystal(
             }
         }
     };
-    if face {
+    if face && face_target {
         // `FaceTarget` (`NPC.cs:78599-78603`): the INTEGER rect centre,
         // ties face +1.
         let rcx = (rect.0 + rect.2 / 2) as f32;
@@ -443,17 +443,28 @@ pub fn target_closest_crystal(
 /// (0,0) when invalid (`HasValidTarget`, `:6688-6702` — 578 is in
 /// `UsesNewTargeting`, `NPCID.cs:4777`).
 fn target_center(npc: &Npc, env: &Style111Env<'_>) -> Vec2 {
+    target_data_center(npc, env.players, env.neighbors)
+}
+
+/// `NPC.GetTargetData` (`NPC.cs:6932-6943`) over explicit slices: the
+/// +300 NPC slot's centre, the player slot's centre, or the `default`
+/// (0,0) when invalid (`HasValidTarget`, `:6688-6702`).
+pub fn target_data_center(
+    npc: &Npc,
+    players: &[TargetCandidate],
+    neighbors: &[BugNeighbor],
+) -> Vec2 {
     if npc.target >= 300 {
         let i = (npc.target - 300) as usize;
-        if let Some(n) = env.neighbors.get(i) {
+        if let Some(n) = neighbors.get(i) {
             if n.active {
                 return Vec2::new(n.x + n.width as f32 / 2.0, n.y + n.height as f32 / 2.0);
             }
         }
         return Vec2::ZERO;
     }
-    if npc.target >= 0 && (npc.target as usize) < env.players.len() {
-        let p = &env.players[npc.target as usize];
+    if npc.target >= 0 && (npc.target as usize) < players.len() {
+        let p = &players[npc.target as usize];
         if p.active && !p.dead && !p.ghost {
             return Vec2::new(p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0);
         }

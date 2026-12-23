@@ -10911,6 +10911,18 @@ impl Server {
         }
     }
 
+    /// `Netplay.ResetSections()` (`Netplay.cs:180-187`): `Array.Clear` every
+    /// remote client's `TileSections` latch (the host follow-up of
+    /// `WorldGen.StartHardmode`, `WorldGen.cs:32023-32026`) so the transformed
+    /// world streams again.
+    pub fn reset_sections(&self) {
+        if let Ok(mut s) = self.slots.lock() {
+            for c in s.values_mut() {
+                c.sections.fill(false);
+            }
+        }
+    }
+
     /// `RemoteClient.SectionRange(size, firstX, firstY)`
     /// (`RemoteClient.cs:202-229`): true when ANY of the square's four corners
     /// lands in a section already streamed to this slot (`TileSections`, the
@@ -12373,7 +12385,8 @@ mod tests {
                 name_len: 5,
                 name: "chest".into(),
             }),
-            // `num24 == 0` (`:2002-2012`): no name follows the length byte.
+            // `num260 == 0` (`MessageBuffer.cs:2000-2012`): no name follows
+            // the length byte.
             C2s::PlayerChest(PlayerChest {
                 chest: 3,
                 x: 100,
@@ -13930,7 +13943,7 @@ mod tests {
 
     #[test]
     fn w4_d99_teleport_entity_round_trips() {
-        // `NetMessage.cs:1098-1118` (case 65), verbatim: BitsByte27 (bit0/1
+        // `NetMessage.cs:1098-1119` (case 65), verbatim: BitsByte27 (bit0/1
         // = kind low bits, bit2 = getPosFromPlayer, bit3 = extraInfo gate),
         // (short)entity, float x, float y, (byte)style, gated (int)extra.
         // Kind 0 with extraInfo 0 writes NO tail (`number7 != 0` gate) —
@@ -14407,33 +14420,6 @@ mod tests {
         assert!(C2s::decode(68, &mut NetReader::new(&[36, b'a'])).is_none());
     }
 
-    /// W4-g49 F21-TAIL `57 Unknown57` — byte-pin transplanted verbatim
-    /// from W4-f21 batch 4 (`w4_f21_world_evil_bytes_round_trips`).
-    #[test]
-    fn w4_g49_world_evil_bytes_round_trips() {
-        // `NetMessage.cs:1054-1058`: tGood, tEvil, tBlood — three raw bytes
-        // in the writer's order; the reader assigns the same order
-        // (`MessageBuffer.cs:2713-2718`).
-        let b = WorldEvilBytes {
-            good: 200,
-            evil: 100,
-            blood: 50,
-        };
-        let f = S2c::WorldEvilBytes(b).encode();
-        assert_eq!(f[2], 57);
-        assert_eq!(&f[3..], &[200, 100, 50]);
-        let mut r = NetReader::new(&f[3..]);
-        match S2c::decode(f[2], &mut r).expect("decode") {
-            S2c::WorldEvilBytes(d) => assert_eq!(d, b),
-            other => panic!("expected 57, got {:?}", other.msg_id()),
-        }
-        assert_eq!(r.remaining(), 0);
-        // S2c-only: no C2s variant (the reader is netMode==1-gated).
-        assert!(C2s::decode(57, &mut NetReader::new(&[1, 2, 3])).is_none());
-        // A truncated blood byte must not decode.
-        assert!(S2c::decode(57, &mut NetReader::new(&[1, 2])).is_none());
-    }
-
     #[test]
     fn w4_g49_instrument_sound_round_trips_both_directions() {
         // `NetMessage.cs:1059-1062`: (byte)number + raw float number2 (no
@@ -14513,40 +14499,6 @@ mod tests {
         assert_eq!(unpack_half_vector2(packed), (1024.0, -2.5));
     }
 
-    /// W4-g49 F21-TAIL `76 QuestsCountSync` — byte-pin transplanted verbatim
-    /// from W4-f21 batch 6 (`w4_f21_quests_count_sync_round_trips_both_directions`).
-    #[test]
-    fn w4_g49_quests_count_sync_round_trips_both_directions() {
-        // `NetMessage.cs:1149-1153`: (byte)number + raw int
-        // anglerQuestsFinished + raw int golferScoreAccumulated.
-        let b = QuestsCountSync {
-            player_id: 2,
-            angler_quests_finished: 42,
-            golfer_score: 1_000_000_000, // the AccumulateGolfingScore cap
-        };
-        let mut body = vec![2u8];
-        body.extend_from_slice(&42i32.to_le_bytes());
-        body.extend_from_slice(&1_000_000_000i32.to_le_bytes());
-        let f = C2s::QuestsCountSync(b).encode();
-        assert_eq!(f[2], 76);
-        assert_eq!(f.len(), 3 + 9);
-        assert_eq!(&f[3..], &body);
-        let mut r = NetReader::new(&f[3..]);
-        match C2s::decode(f[2], &mut r).expect("decode") {
-            C2s::QuestsCountSync(d) => assert_eq!(d, b),
-            other => panic!("expected 76, got {:?}", other.msg_id()),
-        }
-        assert_eq!(r.remaining(), 0);
-        let f = S2c::QuestsCountSync(b).encode();
-        assert_eq!(f[2], 76);
-        match S2c::decode(76, &mut NetReader::new(&f[3..])).expect("decode") {
-            S2c::QuestsCountSync(d) => assert_eq!(d, b),
-            other => panic!("expected 76, got {:?}", other.msg_id()),
-        }
-        // A truncated golf score must not decode.
-        assert!(S2c::decode(76, &mut NetReader::new(&body[..8])).is_none());
-    }
-
     #[test]
     fn s1_i_1_d94_half_codec_pins() {
         // HalfTypeHelper.Convert both ways (FNA's verbatim tables):
@@ -14586,57 +14538,6 @@ mod tests {
         assert_eq!(half_unpack(0x7c00).to_bits(), 0x4780_0000); // 65536.0
         assert_eq!(half_unpack(0xfc00).to_bits(), 0xc780_0000); // -65536.0
         assert_eq!(half_unpack(0x7e00).to_bits(), 0x47c0_0000); // 98304.0
-    }
-
-    /// W4-g49 F21-TAIL `79 PlaceObject` — byte-pin transplanted verbatim
-    /// from W4-f21 batch 6 (`w4_f21_place_object_round_trips_both_directions`).
-    #[test]
-    fn w4_g49_place_object_round_trips_both_directions() {
-        // `NetMessage.cs:1179-1187`: (short)x + (short)y + (short)type +
-        // (short)style + (byte)alt + (sbyte)random + (number7 == 1) bool.
-        let b = PlaceObject {
-            x: -3,
-            y: 500,
-            kind: 21, // a chest
-            style: 4,
-            alternative: 2,
-            random: -7,
-            direction: true,
-        };
-        let mut body = (-3i16).to_le_bytes().to_vec();
-        body.extend_from_slice(&500i16.to_le_bytes());
-        body.extend_from_slice(&21i16.to_le_bytes());
-        body.extend_from_slice(&4i16.to_le_bytes());
-        body.push(2);
-        body.push((-7i8) as u8);
-        body.push(1);
-        let f = C2s::PlaceObject(b).encode();
-        assert_eq!(f[2], 79);
-        // eight bytes of shorts + alt + random + direction = 11 body bytes.
-        assert_eq!(f.len(), 3 + 11);
-        assert_eq!(&f[3..], &body);
-        let mut r = NetReader::new(&f[3..]);
-        match C2s::decode(f[2], &mut r).expect("decode") {
-            C2s::PlaceObject(d) => assert_eq!(d, b),
-            other => panic!("expected 79, got {:?}", other.msg_id()),
-        }
-        assert_eq!(r.remaining(), 0);
-        let f = S2c::PlaceObject(b).encode();
-        assert_eq!(f[2], 79);
-        match S2c::decode(79, &mut NetReader::new(&f[3..])).expect("decode") {
-            S2c::PlaceObject(d) => assert_eq!(d, b),
-            other => panic!("expected 79, got {:?}", other.msg_id()),
-        }
-        // direction=false rides as 0 (the reader maps it to -1).
-        let left = PlaceObject {
-            direction: false,
-            ..b
-        };
-        let f = C2s::PlaceObject(left).encode();
-        assert_eq!(*f.last().unwrap(), 0);
-        // A truncated direction byte must not decode (the body is 11 bytes;
-        // drop the trailing direction).
-        assert!(C2s::decode(79, &mut NetReader::new(&body[..10])).is_none());
     }
 
     #[test]
@@ -19689,7 +19590,7 @@ mod tests {
     fn w4_f21_unused_25_is_a_bare_no_op_frame() {
         // `25` — `[Old("Deprecated. Use NetTextModule instead.")]`
         // (`MessageID.cs:59-60`); the reader's ignore group
-        // (`MessageBuffer.cs:4483-4490`) reads nothing.
+        // (`MessageBuffer.cs:4643-4650`) reads nothing.
         let f = S2c::Unused25.encode();
         assert_eq!(f[2], 25);
         assert_eq!(f.len(), 3); // bare frame, no body
@@ -19786,9 +19687,9 @@ mod tests {
 
     #[test]
     fn w4_f21_lock_and_unlock_round_trips() {
-        // `NetMessage.cs:1014-1018`: (byte)number2 + (short)number3 +
+        // `NetMessage.cs:1023-1027`: (byte)number2 + (short)number3 +
         // (short)number4 — the player id `number` is NOT on the wire (the
-        // host relay re-sends it as 0, `MessageBuffer.cs:2541`).
+        // host relay re-sends it as 0, `MessageBuffer.cs:2613-2646`).
         for action in [1u8, 2, 3, 0, 255] {
             let b = LockAndUnlock {
                 action,
@@ -19810,7 +19711,7 @@ mod tests {
             assert_eq!(r.remaining(), 0);
         }
         // Both directions: the client applies these arms and the host relays
-        // them (`MessageBuffer.cs:2531-2563`), so S2c must decode 52 too.
+        // them (`MessageBuffer.cs:2613-2646`), so S2c must decode 52 too.
         let s = S2c::LockAndUnlock(LockAndUnlock {
             action: 1,
             x: 0,
@@ -19835,7 +19736,7 @@ mod tests {
 
     #[test]
     fn w4_f21_world_evil_bytes_round_trips() {
-        // `NetMessage.cs:1054-1058`: tGood, tEvil, tBlood — three raw bytes
+        // `NetMessage.cs:1064-1068`: tGood, tEvil, tBlood — three raw bytes
         // in the writer's order; the reader assigns the same order
         // (`MessageBuffer.cs:2713-2718`).
         let b = WorldEvilBytes {
@@ -19861,7 +19762,7 @@ mod tests {
 
     #[test]
     fn s1_i_1_revenge_marker_round_trips() {
-        // `CoinLossRevengeSystem.cs:275-286` (WriteSelfTo) vs `:321-324`
+        // `CoinLossRevengeSystem.cs:299-310` (WriteSelfTo) vs `:335-348`
         // (AddMarkerFromReader): int, Vector2, int, float, int, int, int,
         // float, bool.
         let m = RevengeMarker {
@@ -19904,8 +19805,8 @@ mod tests {
 
     #[test]
     fn w4_f21_instrument_sound_round_trips_both_directions() {
-        // `NetMessage.cs:1059-1062`: (byte)number + raw float number2 (no
-        // cast — the pitch rides as a full float, `Player.cs:46544`'s num6).
+        // `NetMessage.cs:1069-1072`: (byte)number + raw float number2 (no
+        // cast — the pitch rides as a full float, `Player.cs:47026`'s num6).
         let b = InstrumentSound {
             player_id: 4,
             pitch: 0.45,
@@ -19943,7 +19844,7 @@ mod tests {
 
     #[test]
     fn w4_f21_quests_count_sync_round_trips_both_directions() {
-        // `NetMessage.cs:1149-1153`: (byte)number + raw int
+        // `NetMessage.cs:1162-1166`: (byte)number + raw int
         // anglerQuestsFinished + raw int golferScoreAccumulated.
         let b = QuestsCountSync {
             player_id: 2,
@@ -20368,7 +20269,7 @@ mod tests {
 
     #[test]
     fn w4_f21_spawn_instanced_item_shares_the_case_21_body() {
-        // `NetMessage.cs:646-647`: case 21 and case 90 share the writer —
+        // `NetMessage.cs:652-653`: case 21 and case 90 share the writer —
         // the same ItemState bytes under a different id byte.
         let d = ItemState {
             slot: 401,
@@ -20424,7 +20325,7 @@ mod tests {
 
     #[test]
     fn w4_f21_dev_commands_round_trips_both_directions() {
-        // `NetMessage.cs:1327-1332`: plain string (NOT NetworkText) + int
+        // `NetMessage.cs:1357-1362`: plain string (NOT NetworkText) + int
         // + float + float. `DebugOptions.cs:68`'s /showdebug shape.
         let d = DevCommands {
             command: "/showdebug".to_string(),
@@ -20573,7 +20474,7 @@ mod tests {
 
     #[test]
     fn w4_f21_combat_text_string_round_trips() {
-        // `NetMessage.cs:1188-1196`: float x + float y + WriteRGB +
+        // `NetMessage.cs:1201-1209`: float x + float y + WriteRGB +
         // NetworkText — the 81 int twin's text half (d98 owns 81).
         let c = CombatTextString {
             x: 123.75,
@@ -20706,8 +20607,8 @@ mod tests {
 
     #[test]
     fn w4_f21_tile_entity_interaction_round_trips_both_directions() {
-        // `NetMessage.cs:1475-1478`: int entityId + (byte)player. The -1
-        // clear (`TileEntity.cs:280`, `Main.cs:17605`) and the open
+        // `NetMessage.cs:1505-1508`: int entityId + (byte)player. The -1
+        // clear (`TileEntity.cs:280`, `Main.cs:17885`) and the open
         // (`TileEntity.cs:285`).
         for entity_id in [-1i32, 42] {
             let t = TileEntityInteraction { entity_id, player_id: 2 };
@@ -20735,7 +20636,7 @@ mod tests {
 
     #[test]
     fn w4_f21_weapons_rack_try_placing_is_the_89_twin() {
-        // `NetMessage.cs:1479-1488` — the exact 89 body under id 123.
+        // `NetMessage.cs:1509-1518` - the exact 89 body under id 123.
         let b = TryPlacingItem {
             x: 12,
             y: 300,
@@ -20760,9 +20661,9 @@ mod tests {
 
     #[test]
     fn w4_f21_hat_rack_item_sync_round_trips_both_directions() {
-        // `NetMessage.cs:1489-1508`: (byte)player + int id + (byte)slot
+        // `NetMessage.cs:1519-1538`: (byte)player + int id + (byte)slot
         // with the dye +2 fold, then WriteItem (ushort type + ushort
-        // stack + byte prefix, TEHatRack.cs:385-387).
+        // stack + byte prefix, TEHatRack.cs:380-390).
         for wire_slot in [0u8, 1, 2, 3] {
             let h = HatRackItemSync {
                 player_id: 1,
@@ -20797,7 +20698,7 @@ mod tests {
                 other => panic!("expected 124, got {:?}", other.msg_id()),
             }
         }
-        // The no-entity fallback (`NetMessage.cs:1505-1506`: int 0 +
+        // The no-entity fallback (`NetMessage.cs:1535-1536`: int 0 +
         // byte 0) is the same 5 bytes as an air slot — decodes air.
         let fallback = HatRackItemSync {
             player_id: 0,
@@ -20818,8 +20719,8 @@ mod tests {
     #[test]
     fn w4_f21_finished_connecting_is_a_bodyless_join_notice() {
         // `129` has NO writer case — `TrySendData(129, whoAmI)`
-        // (`MessageBuffer.cs:937`, the State-3→10 arm) writes only the
-        // header; the client reader reads nothing (`:4075-4085`).
+        // (`MessageBuffer.cs:989`, the State-3→10 arm) writes only the
+        // header; the client reader reads nothing (`:4178-4188`).
         let f = S2c::FinishedConnecting.encode();
         assert_eq!(f[2], 129);
         assert_eq!(f.len(), 3);

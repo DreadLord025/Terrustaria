@@ -687,6 +687,16 @@ pub(crate) fn death_dust_feed(app: &mut crate::app::App, npc: &Npc) {
     if death_dust_feed_skips_kind(npc.kind) {
         return;
     }
+    // Audit 4 c11297 — the ForceBubble's officer-gone pop (`NPC.cs:35459-
+    // 35461`) is the `moon_despawn_kill` `active = false` bypass
+    // (`npc_ai_style72::ai_style72`), and its `HitEffect()` 70× type-226
+    // burst is emitted at the bubble's own slot by
+    // `force_bubble_pop_hit_effect` below; the end-of-tick retain must
+    // not draw it a second time. A strike-killed bubble keeps the retain
+    // burst (the batched-death deviation, S1-E-21c).
+    if npc.kind == NpcKind::ForceBubble && npc.moon_despawn_kill {
+        return;
+    }
     // The vanilla type: the Sharkron2 fold is explicit (the style71
     // adapter's precedent — `cs_id`'s bestiary fallback folds 373 onto
     // the Sharkron 372 row, and the shared arm covers both).
@@ -721,6 +731,40 @@ pub(crate) fn death_dust_feed(app: &mut crate::app::App, npc: &Npc) {
         world: &app.world,
     };
     death_dust_draws(&mut fx);
+}
+
+/// Audit 4 c11297 — the ForceBubble's officer-gone pop (`NPC.cs:35459-
+/// 35461`): the C# calls `HitEffect()` at the bubble's own `UpdateNPCs`
+/// slot with the argument-less default (`hitDirection = 0`,
+/// `NPC.cs:82647`), so the 384 death arm's 70× type-226 dust
+/// (`:85464-85471`) is drawn at that slot — before the later NPCs'
+/// `Main.rand` draws — not in the end-of-tick death retain. Same
+/// `burst226(70, 2.5)` arithmetic as the 384 arm of [`death_dust_draws`],
+/// on the caller's live pool borrows. [`death_dust_feed`] skips the
+/// `moon_despawn_kill` pop so the burst is paid exactly once.
+pub(crate) fn force_bubble_pop_hit_effect(
+    npc: &Npc,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    rng: &mut UnifiedRandom,
+    world: &World,
+) {
+    let (w, h) = npc.size();
+    let mut fx = DeathFx {
+        ty: 384,
+        pos: Vec2::new(npc.x, npc.y),
+        w: w as i32,
+        h: h as i32,
+        vel: Vec2::new(npc.vx, npc.vy),
+        hit_dir: 0,
+        old_pos: npc.old_pos,
+        trail_len: npc.trail_len,
+        rng,
+        dust,
+        ctx,
+        world,
+    };
+    fx.burst226(70, 2.5);
 }
 
 /// The lane's kind gate (the census's eligible set, minus c12's

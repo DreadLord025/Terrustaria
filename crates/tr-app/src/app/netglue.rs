@@ -853,6 +853,15 @@ impl App {
             // `165 CustomServerAck` — the host reads the 7-bit ack and drops
             // it (`MessageBuffer.cs:4585-4593`; only netMode == 1 echoes it).
             C2s::CustomServerAck { .. } => {}
+            // `case 15/25/26/44/67/83/93` — the shared reader ignore group
+            // (`MessageBuffer.cs:4643-4650`): no body, accepted and dropped.
+            C2s::Unknown15
+            | C2s::Unused25
+            | C2s::Unused26
+            | C2s::Unknown44
+            | C2s::Unknown67
+            | C2s::Unused83
+            | C2s::SocialHandshake => {}
             // `case 132` — the vanilla server ignores a client's sound relay
             // (`MessageBuffer.cs:4134-4146` is `netMode == 1` only). L7-9.
             C2s::PlayLegacySound(_) => {}
@@ -3676,6 +3685,69 @@ impl App {
                 }));
                 // `CheckForNPCsToReactToEmoteBubble(emote, player)` (`:4019`).
                 self.check_npcs_react_to_emote(subject);
+            }
+            // `case 153` — a client-sent debuff drain (`MessageBuffer.cs:4514-4524`):
+            // the body is read in every netMode; the host runs `GetHurtByDebuff`
+            // (`NPC.cs:93126-93150`: realLife carrier, immortal gate, direct
+            // `life -= amount`, lethal fold to the 9999 no-interaction kill) and
+            // relays 153 to the other clients (`:4519-4522`, ignoreClient = sender).
+            C2s::NpcDebuffDamage(d) => {
+                let slot = d.npc as usize;
+                if self.npcs.get(slot).is_none() {
+                    return; // `Main.npc[num77]` would throw out of GetData
+                }
+                let amount = d.damage as i32;
+                let target = crate::npc::Npc::carrier_index(&self.npcs, slot).unwrap_or(slot);
+                if let Some(npc) = self.npcs.get_mut(target) {
+                    if !npc.immortal {
+                        npc.hp -= amount; // `NPC.cs:93139`
+                        if npc.hp <= 0 {
+                            // `:93144-93148`: life = 1 then the host's
+                            // `StrikeNPCNoInteraction(9999, 0f, 0)` — the house
+                            // hp = 0 kill fold (`npc_buffs.rs` note).
+                            npc.hp = 0;
+                        }
+                    }
+                }
+                // `:93141` — the DoT combat text on the STRUCK NPC's box.
+                let (nx, ny, nw, nh) = {
+                    let npc = &self.npcs[slot];
+                    (npc.x, npc.y, npc.size().0, npc.size().1)
+                };
+                let text = amount.to_string();
+                let size = match self.lookups.combat_text_font.as_ref() {
+                    Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+                    None => [text.chars().count() as f32 * 8.0, 10.0],
+                };
+                crate::combat_text::spawn_amount(
+                    &mut self.combat_texts,
+                    crate::combat_text::Rect {
+                        x: (nx as i32) as f32,
+                        y: (ny as i32) as f32,
+                        width: nw,
+                        height: nh,
+                    },
+                    crate::combat_text::LIFE_REGEN_NEGATIVE,
+                    amount,
+                    false,
+                    true,
+                    size,
+                    1.0,
+                    crate::bug_net::role_net_mode(&self.net),
+                    self.rngs.global(),
+                );
+                if self.npcs[target].hp <= 0 && !self.npcs[target].immortal {
+                    let uid = self.npcs[slot].uid;
+                    if let Some(st2) = self.net_npc_states.get_mut(&uid) {
+                        crate::app::net_npc_sync::net_update_low_priority(st2);
+                    }
+                    self.send_npc_state_broadcast(server, slot);
+                    if target != slot {
+                        self.send_npc_state_broadcast(server, target);
+                    }
+                }
+                // `:4519-4522` — `TrySendData(153, -1, whoAmI, null, num77, num78)`.
+                server.broadcast_except(&S2c::NpcDebuffDamage(d), id);
             }
             // `case 85` — the quick-stack ask (W4-g50,
             // `MessageBuffer.cs:3353-3365`): the host reads the slot list
@@ -11403,6 +11475,10 @@ impl App {
             | S2c::Unknown44
             | S2c::Unknown67
             | S2c::SocialHandshake => {}
+            // `case 120` on a client (`MessageBuffer.cs:4008-4022`): the reader
+            // consumes both bytes and only creates the bubble when
+            // `Main.netMode == 2` (host), so a client ignores it.
+            S2c::Emoji(_) => {}
             // `case 39` on a client (`MessageBuffer.cs:2305-2316`): when the
             // drop is reserved for THIS client, `WorldItem.FindOwner
             // (forceAssignToServer: true)` runs. The force flag zeroes
@@ -30333,10 +30409,12 @@ mod g48_apply_tests {
     /// track pound runs `Minecart.FrameTrack(x, y, pound: true)` (the C#
     /// default `mute: false`) on the host and relays (`:1337`,
     /// `ignoreClient = whoAmI`); the receiving client frames its own copy. A
-    /// level straight (front frame 1, both connections 1) between two rails
-    /// switches to the up-slope frame 5 (left 1 / right 2 - the first
-    /// two-sided option of mask 18 after the current front,
-    /// `Minecart.cs:958-1183`, pound branch 1055-1124); the C# fail-tile tail never removes the
+    /// level straight (front frame 1, back -1) surrounded by the mask-22
+    /// neighbours (left-level +2, left-down +4, right-level +16;
+    /// `GetNearbyTilesSetLookupIndex` `Minecart.cs:1185-1213`) cycles
+    /// `_trackSwitchOptions[22]` (`Minecart.cs:449-518`) to front 1 / back 4
+    /// (the left-down link; `Minecart.cs:958-1183`, pound branch
+    /// 1055-1124); the C# fail-tile tail never removes the
     /// track (the W4-g48 no-op fix over f11's kill). A second client observes
     /// the receive arm.
     #[test]
@@ -30345,7 +30423,8 @@ mod g48_apply_tests {
         let mut second = join_client(&mut host_app, "second");
         // The pound branch cycles through `_trackSwitchOptions[mask]`
         // (`Minecart.cs:449-518`, pound 1055-1124). The mask 22 neighbours
-        // (left-level bit1, left-down bit2, right-level bit4) give a
+        // (left-level +2, left-down +4, right-level +16;
+        // `GetNearbyTilesSetLookupIndex` `Minecart.cs:1185-1213`) give a
         // multi-option switch; from the level front 1/back -1 the cycle lands
         // on front 1 / back 4 (the left-down link), which the old mask-18
         // level straight (a single option) never could.

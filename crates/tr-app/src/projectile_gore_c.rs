@@ -1,6 +1,6 @@
 //! `Projectile.cs`'s `Gore.NewGore*` spawn sites — wave C: sites 21-30 in
-//! source order (`:50170`, `:50203`, `:51166`, `:52136`, `:52233`,
-//! `:53151`-`:53301`).
+//! source order (`:51051`, `:51086`, `:52046`, `:53035`, `:53132`,
+//! `:54067`-`:54222`; 1.4.6.2 numbering).
 //!
 //! The pool + the wave-A contract live in `projectile_gore_a.rs` (W4-g16,
 //! the `npc_hit_effect_a.rs` precedent). The dust bodies around each site
@@ -12,31 +12,31 @@
 //!
 //! | # | C# site | arm |
 //! | --- | --- | --- |
-//! | 21 | `:50170` | `AI_067` jump else-branch (2 × Next(11,14)) |
-//! | 22 | `:50203` | `AI_067` flag8 jump (2 × Next(11,14)) |
-//! | 23 | `:51166` | `AI_067` idle gore (Next(900,1200) gate) |
-//! | 24 | `:52136` | `AI_155_SpawnRopeIn` rope gore |
-//! | 25 | `:52233` | `AI_153_ToiletPop` gore |
-//! | 26 | `:53151` | `AI_147_Explosion` state 0 gore |
-//! | 27 | `:53177` | `AI_147_Explosion` state 1 gores (×3) |
-//! | 28 | `:53242` | `AI_147_Explosion` state 2 big-burst gore |
-//! | 29 | `:53265` | `AI_147_Explosion` state 2 small-burst gore |
-//! | 30 | `:53301` | `AI_147_Explosion` state 3 gore |
+//! | 21 | `:51051` | `AI_067` jump else-branch (2 × Next(11,14)) |
+//! | 22 | `:51086` | `AI_067` flag8 jump (2 × Next(11,14)) |
+//! | 23 | `:52055` | `AI_067` idle gore (Next(900,1200) gate) |
+//! | 24 | `:53035` | `AI_155_SpawnRopeIn` rope gore |
+//! | 25 | `:53132` | `AI_153_ToiletPop` gore |
+//! | 26 | `:54067` | `AI_147_Explosion` state 0 gore |
+//! | 27 | `:54093` | `AI_147_Explosion` state 1 gores (×3) |
+//! | 28 | `:54163` | `AI_147_Explosion` state 2 big-burst gore |
+//! | 29 | `:54186` | `AI_147_Explosion` state 2 small-burst gore |
+//! | 30 | `:54222` | `AI_147_Explosion` state 3 gore |
 //!
 //! ## RNG notes specific to this wave
 //!
 //! * The `AI_147` gore row (`celeb2_gore`) is IDENTICAL at all seven state
-//!   sites (`:53151`/`:53177`/`:53242`/`:53265`/`:53301`/`:53327`/`:53391`)
+//!   sites (`:54067`/`:54093`/`:54163`/`:54186`/`:54222`/`:54248`/`:54312`)
 //!   — one keep-one fn, the landed census's `gore(rng)` shape
 //!   (`projectile_ai_misc.rs:490-498`) upgraded to the pool: the census
 //!   consumed 7 range draws (position pair, type, kicks, velocity kicks);
 //!   the pool fn consumes the SAME 7 (the kicks roll inside `new_gore`).
 //!   The wiring wave replaces each census `gore(rng)` call with this fn.
-//! * The idle gate (23) ALWAYS draws `Next(900, 1200)` (`:51157`); the
+//! * The idle gate (23) ALWAYS draws `Next(900, 1200)` (`:52046`); the
 //!   comparison reads the caller's `localAI[0]`. The reset (`localAI[0] =
 //!   0`) is the AI arm's state write, returned as the fn's bool.
 //! * The toilet-pop count (25) is the caller's (`ai[0] == 0` → 1; else the
-//!   `Next(5)` gate at `:52216` — that draw precedes this fn on the stream,
+//!   `Next(5)` gate at `:53115` — that draw precedes this fn on the stream,
 //!   the `volcano_gores` num7 convention).
 //!
 //! See docs/ANALYSIS.md "The Projectile gore sites (W4-g16)".
@@ -55,21 +55,37 @@ fn center(p: &Projectile) -> Vec2 {
     Vec2::new(p.pos.x + p.w / 2.0, p.pos.y + p.h / 2.0)
 }
 
-/// `Utils.NextVector2Unit` (`Utils.cs:1261-1264`) — ONE `NextFloat`.
+/// `Utils.NextVector2Unit` (`Utils.cs:1288-1291`) — ONE `NextFloat`.
 fn next_vector2_unit(rng: &mut dyn DropRng) -> Vec2 {
     let angle = std::f32::consts::PI * 2.0 * rng.next_float();
     Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32)
 }
 
-/// `Utils.NextVector2Circular` (`Utils.cs:1266-1269`) — unit + radius.
+/// `Utils.NextVector2Circular` (`Utils.cs:1293-1296`) — unit + radius.
 fn next_vector2_circular(rng: &mut dyn DropRng, hw: f32, hh: f32) -> Vec2 {
     let unit = next_vector2_unit(rng);
     let r = rng.next_float();
     Vec2::new(unit.x * hw * r, unit.y * hh * r)
 }
 
-/// Sites 21/22 — the `AI_067` jump small-gore pair (`Projectile.cs:50168-
-/// 50173` else-branch / `:50201-50206` flag8 branch): 2 gores, each
+/// `Dust.NewDust(Position, width, height, type)`'s `Main.rand` internals
+/// (`Dust.cs:160-197`): the width/height clamp to 5, then two position, two
+/// velocity, `frame.Y` and the scale = six `Next` draws. The bodies stay the
+/// dust lane's; this keeps the draws on the stream (the
+/// `projectile_gore_b.rs::dust_new_dust_draws` twin).
+fn dust_new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
+    let w = width.max(5);
+    let h = height.max(5);
+    let _ = rng.next_range(0, w - 4); // position.X
+    let _ = rng.next_range(0, h - 4); // position.Y
+    let _ = rng.next_range(-20, 21); // velocity.X
+    let _ = rng.next_range(-20, 21); // velocity.Y
+    let _ = rng.next_range(0, 3); // frame.Y
+    let _ = rng.next_range(-20, 21); // scale
+}
+
+/// Sites 21/22 — the `AI_067` jump small-gore pair (`Projectile.cs:51049-
+/// 51054` else-branch / `:51084-51089` flag8 branch): 2 gores, each
 /// `Next(11, 14)` at `Center + UnitX * -direction * 8`, post `velocity /=
 /// 3`, `velocity.X = -abs * direction`. The 10-dust burst before each pair
 /// is the dust lane's.
@@ -89,12 +105,13 @@ pub fn pirate_jump_small_gores(
     }
 }
 
-/// Site 23 — the `AI_067` idle gore (`Projectile.cs:51157-51170`): the
+/// Site 23 — the `AI_067` idle gore (`Projectile.cs:52039-52060`): the
 /// `Next(900, 1200)` gate ALWAYS draws; when `local_ai0 >= roll` the 6-dust
-/// burst (the dust lane's) then ONE `Next(580, 583)` gore at `Center +
-/// UnitX * -direction * 8`, post `velocity /= 2`, `velocity.Y = abs`,
-/// `velocity.X = -abs * direction`. Returns true when the arm ran (the
-/// caller resets `localAI[0] = 0`, `:51159`).
+/// burst (the dust lane's, but its 6×6 draws stay on the stream here) then
+/// ONE `Next(580, 583)` gore at `Center + UnitX * -direction * 8`, post
+/// `velocity /= 2`, `velocity.Y = abs`, `velocity.X = -abs * direction`.
+/// Returns true when the arm ran (the caller resets `localAI[0] = 0`,
+/// `:52048`).
 pub fn pirate_idle_gore(
     p: &Projectile,
     local_ai0: f32,
@@ -106,6 +123,10 @@ pub fn pirate_idle_gore(
     if local_ai0 < roll as f32 {
         return false;
     }
+    // `:52049-52054` — 6 × Dust.NewDust(..., 3, 6, 216, ...) before the roll.
+    for _ in 0..6 {
+        dust_new_dust_draws(rng, 3, 6);
+    }
     let ty = rng.next_range(580, 583);
     let pos = center(p) + Vec2::new(-p.direction as f32 * 8.0, 0.0);
     let idx = gore.new_gore(&mut crate::projectile::DynGoreRng(rng), world, pos, Vec2::ZERO, ty, 1.0);
@@ -116,7 +137,7 @@ pub fn pirate_idle_gore(
     true
 }
 
-/// Site 24 — `AI_155_SpawnRopeIn` (`Projectile.cs:52133-52141`): the
+/// Site 24 — `AI_155_SpawnRopeIn` (`Projectile.cs:53030-53040`): the
 /// `Next(4) != 0` gate (3-in-4 TAKEN), `NewGoreDirect` at the tile centre
 /// `(x*16+8, y*16+8)`, `Next(61, 64)` type; post `velocity =
 /// Circular(1.5, 0.8)`, `velocity.X += 0.1 * sign`, `position = vector -
@@ -142,9 +163,9 @@ pub fn rope_spawn_gore(
     g.alpha = 170;
 }
 
-/// Site 25 — `AI_153_ToiletPop` (`Projectile.cs:52231-52235`): `count`
+/// Site 25 — `AI_153_ToiletPop` (`Projectile.cs:53130-53134`): `count`
 /// gores (the caller's `num2`: 1 when `ai[0] == 0`, else the `Next(5)` gate
-/// at `:52216` decides — that draw precedes this fn), each
+/// at `:53115` decides — that draw precedes this fn), each
 /// `NewGoreDirect(center, UnitY*-3 + Circular(1,1), Next(580,583))`, post
 /// `velocity.Y = -abs`.
 pub fn toilet_pop_gores(
@@ -163,8 +184,8 @@ pub fn toilet_pop_gores(
     }
 }
 
-/// Sites 26-30 (and the wave-D `:53327`/`:53391` twins) — the `AI_147`
-/// firework gore row (`Projectile.cs:53151-53154` shape, identical at all
+/// Sites 26-30 (and the wave-D `:54248`/`:54312` twins) — the `AI_147`
+/// firework gore row (`Projectile.cs:54067-54070` shape, identical at all
 /// seven sites): position `pos + (w*Next(100)/100, h*Next(100)/100) -
 /// (10,10)`, type `Next(61, 64)`; post `velocity *= 0.3`, `velocity.X +=
 /// Next(-10,11)*0.05`, `velocity.Y += Next(-10,11)*0.05`. The landed census
@@ -208,7 +229,7 @@ mod tests {
         p
     }
 
-    /// `Projectile.cs:50168-50173` — the small-gore pair: 2 × (Next(11,14)
+    /// `Projectile.cs:51049-51054` — the small-gore pair: 2 × (Next(11,14)
     /// + kicks), the post-writes draw nothing; the X sign flips by
     /// direction.
     #[test]
@@ -233,7 +254,7 @@ mod tests {
         }
     }
 
-    /// `Projectile.cs:51157-51170` — the idle gate ALWAYS draws
+    /// `Projectile.cs:52039-52060` — the idle gate ALWAYS draws
     /// Next(900,1200); a below-threshold localAI[0] draws nothing more.
     #[test]
     fn w4_g16_the_pirate_idle_gate_always_draws() {
@@ -246,12 +267,16 @@ mod tests {
         let mut twin = UnifiedRandom::new(8);
         let _ = twin.next_range(900, 1200);
         assert_eq!(rng.peek(), twin.peek());
-        // localAI[0] = 1200 >= any roll: the gore row runs.
+        // localAI[0] = 1200 >= any roll: the gore row runs — 6 × 6 dust
+        // draws (`:52049-52054`) land between the gate and Next(580,583).
         let mut gore = GorePool::new();
         let mut rng = UnifiedRandom::new(8);
         assert!(pirate_idle_gore(&p, 1200.0, &mut gore, &mut rng, &w));
         let mut twin = UnifiedRandom::new(8);
         let _ = twin.next_range(900, 1200);
+        for _ in 0..6 {
+            dust_new_dust_draws(&mut twin, 3, 6);
+        }
         let ty = twin.next_range(580, 583);
         let _ = twin.next_range(10, 31);
         let _ = twin.next_range(-20, 21);
@@ -259,7 +284,7 @@ mod tests {
         assert_eq!(gore.slot(0).gore_type, ty);
     }
 
-    /// `Projectile.cs:52133-52141` — the rope gore: the Next(4) != 0 gate
+    /// `Projectile.cs:53030-53040` — the rope gore: the Next(4) != 0 gate
     /// (3-in-4 taken), the type + kicks, then Circular(1.5, 0.8) (unit
     /// NextFloat + radius NextFloat); the position/alpha writes draw none.
     #[test]
@@ -298,7 +323,7 @@ mod tests {
         assert_eq!(rng2.peek(), twin2.peek());
     }
 
-    /// `Projectile.cs:52231-52235` — the toilet pop: per gore Circular(1,1)
+    /// `Projectile.cs:53130-53134` — the toilet pop: per gore Circular(1,1)
     /// (2 floats) + Next(580,583) + kicks; the Y flip draws nothing.
     #[test]
     fn w4_g16_the_toilet_pop_gores_flip_y_up() {
@@ -320,7 +345,7 @@ mod tests {
         assert_eq!(g.position, Vec2::new(110.0, 110.0)); // the centre
     }
 
-    /// `Projectile.cs:53151-53154` — the celeb2 row: the SAME 7 range draws
+    /// `Projectile.cs:54067-54070` — the celeb2 row: the SAME 7 range draws
     /// the landed census consumed (position pair, type, kicks, velocity
     /// kicks), now feeding the pool.
     #[test]

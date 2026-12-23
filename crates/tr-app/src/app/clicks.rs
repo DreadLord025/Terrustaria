@@ -4010,7 +4010,8 @@ impl App {
                 ui::npc_chat::do_npc_portrait_hop(self);
                 self.npc_chat_text = ui::npc_chat::request_home_text(&ctx);
             }
-            }
+        }
+        }
         }
         // `:157-161` — the hover-change tick runs AFTER the interaction loop
         // (no gamepad in the port, so `!UsingGamepad || num2 != -1` always

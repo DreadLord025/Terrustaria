@@ -67,10 +67,10 @@ impl Noise {
 }
 
 /// The worldgen pass stream — vanilla's per-pass `Main.rand`
-/// (`WorldGenerator.cs:497`: `Main.rand = new UnifiedRandom(this._seed)`
+/// (`WorldGenerator.cs:499`: `Main.rand = new UnifiedRandom(this._seed)`
 /// immediately before every pass) in the C#'s own **Knuth subtractive**
 /// algorithm ([`crate::UnifiedRandom`], not xorshift). Seeded with the C# `int`
-/// world seed (`WorldGenerator.cs:386`: `private readonly int _seed`) — the
+/// world seed (`WorldGenerator.cs:388`: `private readonly int _seed`) — the
 /// stored `u64` world seed narrowed to its low 32 bits (`seed as u32 as i32`,
 /// the C# `int` bit pattern). Every pass starts the identical sequence, exactly
 /// like vanilla; the draw helpers below are the C# `Next` / `Next(min,max)` /
@@ -85,18 +85,18 @@ impl PassRng {
         Self(crate::UnifiedRandom::new(seed as u32 as i32))
     }
 
-    /// `Random.Next(minValue, maxValue)` (`UnifiedRandom.cs:120-132`). Draws
+    /// `Random.Next(minValue, maxValue)` (`UnifiedRandom.cs:121-133`). Draws
     /// one `Sample()` even on an empty band (`min == max`), like the C#.
     pub fn range(&mut self, lo: i32, hi: i32) -> i32 {
         self.0.next_range(lo, hi)
     }
 
-    /// `Random.Next(maxValue)` (`UnifiedRandom.cs:134-141`) — `[0, max)`.
+    /// `Random.Next(maxValue)` (`UnifiedRandom.cs:135-142`) — `[0, max)`.
     pub fn next_max(&mut self, max: i32) -> i32 {
         self.0.next_max(max)
     }
 
-    /// `Random.Next()` (`UnifiedRandom.cs:105-108`) — a raw `InternalSample`.
+    /// `Random.Next()` (`UnifiedRandom.cs:106-109`) — a raw `InternalSample`.
     pub fn next(&mut self) -> i32 {
         self.0.next()
     }
@@ -108,18 +108,18 @@ impl PassRng {
         self.0.next() as u32
     }
 
-    /// `Next(n) == 0` (`UnifiedRandom.cs:134-141`).
+    /// `Next(n) == 0` (`UnifiedRandom.cs:135-142`).
     pub fn chance(&mut self, n: u32) -> bool {
         self.0.next_max(n as i32) == 0
     }
 
-    /// `Peek()` (`UnifiedRandom.cs:90-103`) — the next raw sample without
+    /// `Peek()` (`UnifiedRandom.cs:91-104`) — the next raw sample without
     /// advancing the stream. Used by the no-draw witnesses.
     pub fn peek(&self) -> i32 {
         self.0.peek()
     }
 
-    /// `NextDouble()` (`UnifiedRandom.cs:143-146`).
+    /// `NextDouble()` (`UnifiedRandom.cs:144-147`).
     pub fn next_f64(&mut self) -> f64 {
         self.0.next_double()
     }

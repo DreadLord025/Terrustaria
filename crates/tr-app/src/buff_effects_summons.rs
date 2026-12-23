@@ -425,9 +425,9 @@ pub fn storm_tiger_status_decision(counts: &[i32]) -> CompanionDecision {
 mod tests {
     use super::*;
 
-    /// A zeroed 1136-wide counts vector (the `PROJ_COUNT` width).
+    /// A zeroed 1137-wide counts vector (the `PROJ_COUNT` width).
     fn counts() -> Vec<i32> {
-        vec![0; 1136]
+        vec![0; crate::projectile::PROJ_COUNT]
     }
 
     fn ctx<'a>(c: &'a [i32]) -> SummonEffectContext<'a> {

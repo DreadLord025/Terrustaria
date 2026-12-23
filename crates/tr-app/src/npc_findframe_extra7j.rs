@@ -203,10 +203,10 @@ pub fn find_frame_kind_extra7j(vanilla_type: i16) -> Option<FindFrameExtra7jKind
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6485`;
-    /// the port's f32 is the existing `npc.rs` convention — the
-    /// accumulator feeds are documented per witness).
-    pub counter: f32,
+    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6499`);
+    /// accumulated in f64 with f32 per-tick feeds widened after the
+    /// float arithmetic, matching the C# double accumulator.
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — 653 writes `vx * 0.3f` (`:72745`); the hop
@@ -262,8 +262,10 @@ pub fn find_frame_extra7j(kind: FindFrameExtra7jKind, s: &mut FrameState, i: &Fr
                     s.counter = 0.0;
                     return;
                 }
-                // `:76882-76888` — |vx| * 1f THEN ++, STRICT > 6.0.
-                s.counter += i.vx.abs() * 1.0;
+                // `:76882-76888` — |vx| * 1f THEN ++, STRICT > 6.0
+                // (`NPC.cs:77834-77836`; f32 term widened to the double
+                // accumulator).
+                s.counter += (i.vx.abs() * 1.0f32) as f64;
                 s.counter += 1.0;
                 if s.counter > 6.0 {
                     s.row += 1;
@@ -289,12 +291,15 @@ pub fn find_frame_extra7j(kind: FindFrameExtra7jKind, s: &mut FrameState, i: &Fr
         // 444/653/661). ONE machine, two claim rows (the 655
         // delegation precedent).
         FindFrameExtra7jKind::HellButterfly | FindFrameExtra7jKind::EmpressButterfly => {
-            let num143 = 7.0f32;
+            let num143 = 7.0f64;
             // `:72745-72746` — the tilt + the UNCONDITIONAL copy.
             s.rotation = i.vx * 0.3;
             s.sprite_dir = i.direction;
-            // `:72747` — the velocity-fed accumulator.
-            s.counter += 1.0 + (i.vx.abs() + i.vy.abs()) / 2.0;
+            // `:72747` — the velocity-fed accumulator: the quotient is
+            // f32 in C# and widened to the double frameCounter
+            // (`NPC.cs:73693`).
+            let half = ((i.vx.abs() + i.vy.abs()) / 2.0f32) as f64;
+            s.counter += 1.0 + half;
             // `:72748-72767` — rows 0/1/2/1, reset at 7*4-1 = 27.
             if s.counter < num143 {
                 s.row = 0;
@@ -335,10 +340,14 @@ pub fn find_frame_extra7j(kind: FindFrameExtra7jKind, s: &mut FrameState, i: &Fr
         // wave-C Snail/GlowingSnail precedent, the house
         // shared-helper rule).
         FindFrameExtra7jKind::MagmaSnail => {
-            let (row, counter) =
-                crate::npc_ai_style67::snail_find_frame(i.vx, i.vy, s.row, s.counter);
+            let (row, counter) = crate::npc_ai_style67::snail_find_frame(
+                i.vx,
+                i.vy,
+                s.row,
+                s.counter as f32,
+            );
             s.row = row;
-            s.counter = counter;
+            s.counter = counter as f64;
         }
     }
 }
@@ -589,11 +598,20 @@ mod tests {
         for vx in [0.0f32, 1.0, -2.0] {
             for vy in [0.0f32, 0.5, 1.0, 2.0, -1.0] {
                 for row in [0u32, 3, 5] {
-                    for counter in [0.0f32, 5.0, 10.0, 58.0] {
+                    for counter in [0.0f64, 5.0, 10.0, 58.0] {
                         let mut s = FrameState { row, counter, ..Default::default() };
                         find_frame_extra7j(k, &mut s, &input(vx, vy));
-                        let (r, c) = crate::npc_ai_style67::snail_find_frame(vx, vy, row, counter);
-                        assert_eq!((s.row, s.counter), (r, c), "vx {vx} vy {vy} row {row} c {counter}");
+                        let (r, c) = crate::npc_ai_style67::snail_find_frame(
+                            vx,
+                            vy,
+                            row,
+                            counter as f32,
+                        );
+                        assert_eq!(
+                            (s.row, s.counter),
+                            (r, c as f64),
+                            "vx {vx} vy {vy} row {row} c {counter}"
+                        );
                     }
                 }
             }

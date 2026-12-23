@@ -15,12 +15,8 @@
 //! `islands.rs` precedent): a skyblock world skips the pass body whole.
 
 use super::noise::Rng;
-use super::tile_runner::{tile_runner, TileRunnerOpts};
-use super::dungeon_bounds::DungeonBounds;
-use super::dungeon_genvars::create_potential_dungeon_bounds;
-use super::dungeon_room_content::{
-    is_considered_dungeon_tile, is_considered_dungeon_wall, DungeonTileSets, CAVERN, CORRUPTION,
-    CRIMSON, DESERT, HALLOW, JUNGLE, SNOW, TEMPLE,
+use super::tile_runner::{
+    can_be_cleared_during_generation, tile_runner, DualDungeonVeto, TileRunnerOpts,
 };
 use crate::seeds::{MicroSeedFlags, SeedFlags};
 use crate::tile::FLAG_ACTIVE;
@@ -272,91 +268,12 @@ const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
 /// `Main.wallDungeon` (`Main.cs:10598-10606`) — the dungeon walls.
 const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
 
-/// `WorldGen.CanBeClearedDuringGeneration`'s `dualDungeons` state
-/// (`WorldGen.cs:81677-81684`): the outer potential-bounds rects of both
-/// dungeons (`DungeonUtils.InAnyPotentialDungeonBounds`) and the
-/// `allDungeons: true` tile/wall sets (`GenVars.dungeonGenVars`).
+/// `WorldGen.CanBeClearedDuringGeneration`'s `dualDungeons` state lives in
+/// [`super::tile_runner::DualDungeonVeto`] (shared with the TileRunner
+/// guard): the outer potential-bounds rects of both dungeons
+/// (`DungeonUtils.InAnyPotentialDungeonBounds`) and the `allDungeons: true`
+/// tile/wall sets (`GenVars.dungeonGenVars`).
 ///
-/// The rects are rebuilt from the world flags + layer anchors, the exact
-/// inputs `setup_dual_dungeons` feeds `CreatePotentialDungeonBounds` (one
-/// left, one right). The two `DungeonTileSets` are the fixed
-/// `DungeonGenerationStyles` quads (`DungeonCrawler.cs:111-128`: dungeon 0
-/// = [Cavern, evil, Jungle, current], dungeon 1 = [Snow, Desert, Hallow,
-/// Temple]); the rolled `current` style contributes only base-set ids
-/// (`TileID` 41/43/44, `WallID` 7/8/9 and the cracked bricks 481-483), so
-/// omitting that row is membership-identical (`DungeonTileSets::build`
-/// already carries the base `MAIN_TILE_DUNGEON`/`DUNGEON_WALLS` rows).
-struct DualDungeonVeto {
-    sets: [DungeonTileSets; 2],
-    outer: [DungeonBounds; 2],
-}
-
-impl DualDungeonVeto {
-    fn for_world(world: &World) -> Option<Self> {
-        if !world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS) {
-            return None;
-        }
-        let entrance_underground = world.seeds.contains(SeedFlags::DRUNK)
-            || world.micro_seeds.contains(MicroSeedFlags::NO_SURFACE);
-        let bounds = |left: bool| {
-            let (_inner, outer) = create_potential_dungeon_bounds(
-                world.width,
-                world.height,
-                world.world_surface,
-                world.surface_high,
-                world.height - 200,
-                left,
-                entrance_underground,
-            );
-            outer
-        };
-        let evil = if world.crimson { CRIMSON } else { CORRUPTION };
-        let sets = [
-            DungeonTileSets::build(&[CAVERN, evil, JUNGLE], true),
-            DungeonTileSets::build(&[SNOW, DESERT, HALLOW, TEMPLE], true),
-        ];
-        Some(DualDungeonVeto {
-            sets,
-            outer: [bounds(true), bounds(false)],
-        })
-    }
-
-    /// `DungeonUtils.InAnyPotentialDungeonBounds(x, y)` (`DungeonUtils.cs:2141-2154`).
-    fn in_any_potential_dungeon_bounds(&self, x: i32, y: i32) -> bool {
-        self.outer.iter().any(|b| b.contains(x, y))
-    }
-
-    /// `DungeonUtils.IsConsideredDungeonTile(type, allDungeons: true)`
-    /// (`DungeonUtils.cs:1851-1872`).
-    fn is_considered_dungeon_tile(&self, kind: u16) -> bool {
-        is_considered_dungeon_tile(&self.sets, 0, kind, true)
-    }
-
-    /// `DungeonUtils.IsConsideredDungeonWall(wall, allDungeons: true)`
-    /// (`DungeonUtils.cs:1936-1957`).
-    fn is_considered_dungeon_wall(&self, wall: u16) -> bool {
-        is_considered_dungeon_wall(&self.sets, 0, wall, true)
-    }
-}
-
-/// `WorldGen.CanBeClearedDuringGeneration(tileType, x, y)`
-/// (`WorldGen.cs:81677-81684`) with `isGeneratingOrLoadingWorld` true and
-/// `skipDualDungeonCheck` false: on a dual-dungeons world a dungeon tile
-/// inside either potential dungeon's outer bounds is never clearable.
-fn can_be_cleared_during_generation(
-    dual: Option<&DualDungeonVeto>,
-    kind: u16,
-    x: i32,
-    y: i32,
-) -> bool {
-    if let Some(dual) = dual {
-        if dual.in_any_potential_dungeon_bounds(x, y) && dual.is_considered_dungeon_tile(kind) {
-            return false;
-        }
-    }
-    SET_CAN_BE_CLEARED_DURING_GENERATION.has(kind)
-}
-
 /// The Mountain Caves pass (`MountainCaveOpenings`,
 /// `WorldGen.cs:14943-14957`): per `GenVars.mCaveX/mCaveY` anchor, a
 /// `CaveOpenater` surface-opening walk then a recursive `Cavinator` with

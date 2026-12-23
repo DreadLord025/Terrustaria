@@ -101,34 +101,43 @@ fn spawn_storm_lightning_tick(app: &mut App) {
     }
 }
 
-/// `WorldGen.StartHardmode`'s runner half (`WorldGen.cs:31570-31699`): the
+/// `WorldGen.StartHardmode`'s runner half (`WorldGen.cs:31879`,
+/// `initializeHardMode`): the
 /// hardmode switch runs `initializeHardMode` — here on the phase's
 /// `UpdateWorldGen` stream (the C#'s `genRand` draws ride whatever
 /// `Main.rand` is active at the trigger; the port's forced path runs inside
 /// the growth phase). Extracted so tests can pin the stream identity without
 /// the `TR_HARDMODE` env pin. W4-g69 retire sweep: the evil flavour is
 /// `world.crimson` read inside `initialize_hard_mode` (the C# `GERunner`
-/// reads the `WorldGen.crimson` static, `WorldGen.cs:76304`) — the old
+/// reads the `WorldGen.crimson` static, `WorldGen.cs:77308`) — the old
 /// seed-high-bit `corruption` re-derivation (the `roll_crimson` stand-in)
 /// ignored the UI evil pick and the drunk dawn flip.
 pub(crate) fn run_hardmode_init(world: &mut World, rng: &mut UnifiedRandom) {
     tr_core::spread::initialize_hard_mode(world, rng);
 }
 
-/// `WorldGen.StartHardmode()` (`WorldGen.cs:31701-31719`) — the whole entry,
-/// not just the runner half: the `hardMode` early-return (`:31703-31706`, so a
-/// repeat call is a no-op), the switch, `initializeHardMode`'s strip walk
-/// (`:31570-31591`), then the follow-up broadcast — `Lang.misc[15]` ("The
-/// ancient spirits of light and dark have been released.", `:31711`) and
-/// progression event 9 (`:31712`). Returns whether it actually ran.
+/// `WorldGen.StartHardmode(bool force = false)` (`WorldGen.cs:32011-32029`) —
+/// the whole entry, not just the runner half: the `netMode == 1 ||
+/// (hardMode && !force)` early-return (`:32013-32016`, so a repeat call is a
+/// no-op), the switch (`:32017`), `initializeHardMode`'s strip walk
+/// (`:31879-32009`), then the follow-up broadcast — `Lang.misc[15]` ("The
+/// ancient spirits of light and dark have been released.", `:32021`),
+/// progression event 9 (`:32022`) and the host section reset
+/// (`Netplay.ResetSections`, `:32023-32026`). Returns whether it actually ran.
 ///
 /// Deviation: the C# runs the transform on a background thread
-/// (`TransformWorldOnBackgroundThread`, `:31721-31742`) with the chat/achievement
+/// (`TransformWorldOnBackgroundThread`, `:32031-32052`) with the chat/achievement
 /// follow-up queued to the main thread; the port transforms inline, so the
 /// follow-up lands in the same call. `TryProtectingSpawnedItems`/`UndoSpawnedItemProtection`
-/// (`:31708`/`:31717`) have no ported consumer (no item-protection state).
+/// (`:32018`/`:32027`) have no ported consumer (no item-protection state).
 pub(crate) fn start_hardmode(app: &mut App) -> bool {
-    if app.world.hard_mode {
+    start_hardmode_force(app, false)
+}
+
+/// [`start_hardmode`] with the explicit C# `force` argument (`:32011`).
+pub(crate) fn start_hardmode_force(app: &mut App, force: bool) -> bool {
+    // `WorldGen.cs:32013`: `if (Main.netMode == 1 || (Main.hardMode && !force)) return;`
+    if app.is_client() || (app.world.hard_mode && !force) {
         return false;
     }
     app.world.hard_mode = true;
@@ -139,6 +148,10 @@ pub(crate) fn start_hardmode(app: &mut App) -> bool {
         crate::chat::COLOR_WORLD,
     );
     let _ = app.notify_progression_net(9);
+    // `WorldGen.cs:32023-32026`: `if (Main.netMode == 2) Netplay.ResetSections();`
+    if let crate::app::NetRole::Host(server) = &app.net {
+        server.reset_sections();
+    }
     true
 }
 

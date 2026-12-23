@@ -13,9 +13,9 @@ use super::color;
 use tr_render::SpriteRenderer;
 
 /// One entry of `MinimapFrameManager.PopulateOptionsAndLoadContent`
-/// (`MinimapFrameManager.cs:23-33`), in dictionary insertion order (= the
+/// (`MinimapFrameManager.cs:32-42`), in dictionary insertion order (= the
 /// `CycleSelection` cycle order — `CycleSelection` picks the entry *preceding*
-/// the active one, wrapping to `.Last()`, `SelectionHolder.cs:48-65`).
+/// the active one, wrapping to `.Last()`, `SelectionHolder.cs:49-66`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameStyle {
     /// `CreateAndAdd`'s 1st arg; also the `MinimapFrame` config-key value.
@@ -30,9 +30,9 @@ pub struct FrameStyle {
     pub zoom_out: [f32; 2],
 }
 
-/// The nine styles in `CreateAndAdd` order (`MinimapFrameManager.cs:25-33`).
+/// The nine styles in `CreateAndAdd` order (`MinimapFrameManager.cs:34-42`).
 /// `Default`'s raw button positions are the source's `(148f + num, 234f + num2)`
-/// forms with `num = 2f`, `num2 = 6f` (`:23-24`), evaluated.
+/// forms with `num = 2f`, `num2 = 6f` (`:32-33`), evaluated.
 pub static FRAME_STYLES: [FrameStyle; 9] = [
     FrameStyle {
         name: "Default",
@@ -40,63 +40,63 @@ pub static FRAME_STYLES: [FrameStyle; 9] = [
         reset: [150.0, 240.0],
         zoom_in: [202.0, 240.0],
         zoom_out: [176.0, 240.0],
-    }, // `MinimapFrameManager.cs:25` (148+2, 234+6)
+    }, // `MinimapFrameManager.cs:34` (148+2, 234+6)
     FrameStyle {
         name: "Golden",
         frame_offset: [-10.0, -10.0],
         reset: [136.0, 248.0],
         zoom_in: [96.0, 248.0],
         zoom_out: [116.0, 248.0],
-    }, // `:26`
+    }, // `:35`
     FrameStyle {
         name: "Remix",
         frame_offset: [-10.0, -10.0],
         reset: [200.0, 234.0],
         zoom_in: [148.0, 234.0],
         zoom_out: [174.0, 234.0],
-    }, // `:27`
+    }, // `:36`
     FrameStyle {
         name: "Sticks",
         frame_offset: [-10.0, -10.0],
         reset: [148.0, 234.0],
         zoom_in: [200.0, 234.0],
         zoom_out: [174.0, 234.0],
-    }, // `:28`
+    }, // `:37`
     FrameStyle {
         name: "StoneGold",
         frame_offset: [-15.0, -15.0],
         reset: [220.0, 244.0],
         zoom_in: [244.0, 188.0],
         zoom_out: [244.0, 216.0],
-    }, // `:29`
+    }, // `:38`
     FrameStyle {
         name: "TwigLeaf",
         frame_offset: [-20.0, -20.0],
         reset: [206.0, 242.0],
         zoom_in: [162.0, 242.0],
         zoom_out: [184.0, 242.0],
-    }, // `:30`
+    }, // `:39`
     FrameStyle {
         name: "Leaf",
         frame_offset: [-20.0, -20.0],
         reset: [212.0, 244.0],
         zoom_in: [168.0, 246.0],
         zoom_out: [190.0, 246.0],
-    }, // `:31`
+    }, // `:40`
     FrameStyle {
         name: "Retro",
         frame_offset: [-10.0, -10.0],
         reset: [150.0, 236.0],
         zoom_in: [202.0, 236.0],
         zoom_out: [176.0, 236.0],
-    }, // `:32`
+    }, // `:41`
     FrameStyle {
         name: "Valkyrie",
         frame_offset: [-10.0, -10.0],
         reset: [154.0, 242.0],
         zoom_in: [206.0, 240.0],
         zoom_out: [180.0, 244.0],
-    }, // `:33`
+    }, // `:42`
 ];
 
 /// Button list index order = the source's draw/hit-test order
@@ -117,7 +117,7 @@ pub enum MinimapButton {
 
 /// `MinimapFrameManager.Configuration_OnLoad` (`:13`): config key with fallback
 /// `"Default"`; unknown names fall back to index 0 (`SetActiveFrame(string)`
-/// misses -> `Options.Values.First()`, `SelectionHolder.cs:71-78`).
+/// misses -> `Options.Values.First()`, `SelectionHolder.cs:73-81`).
 pub fn style_index(name: &str) -> usize {
     FRAME_STYLES
         .iter()
@@ -125,8 +125,8 @@ pub fn style_index(name: &str) -> usize {
         .unwrap_or(0)
 }
 
-/// `Main.UpdateMinimapAnchors` (`Main.cs:55275-55276`):
-/// `(52 + (int)(240f * MapScale), 90)`. (`:55271-55274` are dead overwrites.)
+/// `Main.UpdateMinimapAnchors` (`Main.cs:56767-56777`, assignments `:56775-56776`):
+/// `(52 + (int)(240f * MapScale), 90)`. (`:56771-56774` are dead overwrites.)
 pub fn minimap_anchor(map_scale: f32) -> (i32, i32) {
     (
         // `Main._minimapTopRightAnchorOffsetTowardsLeft = 52 + (int)(240f * Main.MapScale);`
@@ -136,25 +136,25 @@ pub fn minimap_anchor(map_scale: f32) -> (i32, i32) {
     )
 }
 
-/// `Main.cs:55508-55511`: the panel origin in the minimap's **transform space** —
-/// `miniMapX = screenWidth - anchorLeft` / `miniMapY = anchorBottom` (`:55508-55509`,
-/// the anchor from [`minimap_anchor`]) divided by `1 / MapScale` (`:55510-55511`),
+/// `Main.cs:57024-57027`: the panel origin in the minimap's **transform space** —
+/// `miniMapX = screenWidth - anchorLeft` / `miniMapY = anchorBottom` (`:57024-57025`,
+/// the anchor from [`minimap_anchor`]) divided by `1 / MapScale` (`:57026-57027`),
 /// because the whole pass draws inside `Matrix.CreateScale(Main.MapScale)`
-/// (`Main.cs:55309-55329`). The port has no transform matrix, so the callers
+/// (`Main.cs:56815-56822,56833-56836`). The port has no transform matrix, so the callers
 /// multiply the raw positions and sizes by `map_scale` on the way to the screen:
 /// divide here, scale there. Both `(int)` truncations happen in this space, before
 /// the multiply, exactly as the source's.
 pub fn minimap_origin_raw(screen: glam::Vec2, map_scale: f32) -> [f32; 2] {
     let (left, bottom) = minimap_anchor(map_scale);
-    // `Main.miniMapX = (int)((float)Main.miniMapX * num16);` / `miniMapY` (`:55510-55511`).
+    // `Main.miniMapX = (int)((float)Main.miniMapX * num16);` / `miniMapY` (`:57026-57027`).
     [
         ((screen.x - left as f32) * (1.0 / map_scale)) as i32 as f32,
         (bottom as f32 * (1.0 / map_scale)) as i32 as f32,
     ]
 }
 
-/// `Main.cs:55546`: `DrawTo` position = origin + (-6 + 10, -6 + 10) — this is
-/// what `MinimapFrameManager.MinimapPosition` is set to (`MinimapFrameManager.cs:44`).
+/// `Main.cs:57062-57064`: `DrawTo` position = origin + (-6 + 10, -6 + 10) — this is
+/// what `MinimapFrameManager.MinimapPosition` is set to (`MinimapFrameManager.cs:54`).
 /// Transform space, like [`minimap_origin_raw`]; the draw passes scale it.
 pub fn draw_to_position(origin: [f32; 2]) -> [f32; 2] {
     [
@@ -163,7 +163,7 @@ pub fn draw_to_position(origin: [f32; 2]) -> [f32; 2] {
     ]
 }
 
-/// `Main.cs:55309-55329`: the minimap batch transform
+/// `Main.cs:56815-56822,56833-56836`: the minimap batch transform
 /// `Matrix.CreateScale(Main.MapScale)` — every position and size the minimap
 /// passes draw (the backdrop rect, the frame sheet, the button sheets) is
 /// multiplied by it. The port has no transform matrix, so the two draw passes
@@ -249,7 +249,8 @@ pub const ZOOM_OUT_MULTIPLIER: f32 = 0.975;
 /// `MinimapFrame.cs:63`.
 pub const ZOOM_IN_MULTIPLIER: f32 = 1.025;
 
-/// `Main.cs:55515-55522`: `Clamp(scale, 0.2, 3)`.
+/// `Main.cs:57031-57038`: `DrawMap` clamps `mapMinimapScale` into `0.2..3` and
+/// writes the clamped value back into the field every drawn frame.
 pub fn clamp_minimap_scale(scale: f32) -> f32 {
     scale.clamp(0.2, 3.0)
 }
@@ -318,10 +319,11 @@ pub fn update_suppressed(
 
 /// The zoom handlers (`MinimapFrame.cs:107-136`) applied to the minimap scale
 /// (`Main.mapMinimapScale`): `ResetZoom` pins `1.05` (`:109`), `ZoomInButton`
-/// multiplies by `1.025` (`:122`), `ZoomOutButton` by `0.975` (`:135`). The
-/// C# stores the raw product; `Main.cs:55515-55522` clamps only at draw time
-/// (the port does the same in [`crate::map::WorldMap::draw`]). `Hover`/`None`
-/// are no-ops.
+/// multiplies by `1.025` (`:122`), `ZoomOutButton` by `0.975` (`:135`). These
+/// pure handlers return the raw product; C# `Main.DrawMap` then writes the
+/// `0.2..3` clamp back into `mapMinimapScale` on every drawn frame
+/// (`Main.cs:57031-57038`) — the port mirrors that in
+/// `App::update_minimap_zoom_keys` (`app/mod.rs`). `Hover`/`None` are no-ops.
 pub fn apply(action: MinimapAction, scale: &mut f32) {
     match action {
         MinimapAction::None | MinimapAction::Hover(_) => {}
@@ -337,13 +339,16 @@ pub fn apply(action: MinimapAction, scale: &mut f32) {
     }
 }
 
-/// The keyboard zoom rows (`Player.cs:24911-24920`): while the map is NOT
-/// fullscreen and `Main.mapStyle == 1`, held `MapZoomIn` (`Main.cMapZoomIn`,
-/// default `Add`) multiplies `Main.mapMinimapScale` by `1.025` and held
-/// `MapZoomOut` (`Subtract`) by `0.975`, once per update — the same constants
-/// as the frame buttons (`MinimapFrame.cs:61-63`). The stored value stays raw;
-/// the `0.2..3` clamp is draw-side (`Main.cs:55515-55522`). Both held in one
-/// frame multiply in the C#'s order (in, then out).
+/// The keyboard zoom rows (`Player.cs:25076-25098`, minimap branch
+/// `:25087-25098`): while the map is NOT fullscreen and `Main.mapStyle == 1`,
+/// held `MapZoomIn` (`Main.cMapZoomIn`, default `Add`) multiplies
+/// `Main.mapMinimapScale` by `1.025` (`:25093`) and held `MapZoomOut`
+/// (`Subtract`) by `0.975` (`:25097`), once per update — the same constants
+/// as the frame buttons (`MinimapFrame.cs:61-63`). This pure helper returns
+/// the raw product; `Main.DrawMap` writes the `0.2..3` clamp back into
+/// `mapMinimapScale` every drawn frame (`Main.cs:57031-57038`), mirrored in
+/// `App::update_minimap_zoom_keys`. Both held in one frame multiply in the
+/// C#'s order (in, then out).
 pub fn apply_key_zoom(zoom_in: bool, zoom_out: bool, scale: &mut f32) {
     if zoom_in {
         *scale *= ZOOM_IN_MULTIPLIER;
@@ -388,7 +393,7 @@ pub fn main_m_h_with_map_enabled(
 }
 
 // ---------------------------------------------------------------------------
-// The two draw passes (`MinimapFrameManager.cs:42-52`)
+// The two draw passes (`MinimapFrameManager.cs:52-62`)
 // ---------------------------------------------------------------------------
 
 /// Per-button sheet sizes for `button_under_mouse`/drawing, indexed by
@@ -407,7 +412,7 @@ pub fn button_sizes(lookups: &assets::Lookups, style_index: usize) -> [[f32; 2];
 }
 
 /// `MinimapFrameManager.DrawTo` + `MinimapFrame.DrawBackground`
-/// (`MinimapFrameManager.cs:42-47`, `MinimapFrame.cs:179-183`): the black
+/// (`MinimapFrameManager.cs:52-57`, `MinimapFrame.cs:179-183`): the black
 /// backdrop `Rectangle((int)MinimapPosition - 6, 244, 244)` tinted
 /// `Color.Black * Main.mapMinimapAlpha`, drawn over `white_uv` (the port's
 /// `TextureAssets.MagicPixel` stand-in) through `push_map_back_sprite` so it
@@ -416,7 +421,7 @@ pub fn button_sizes(lookups: &assets::Lookups, style_index: usize) -> [[f32; 2];
 /// sprite would paint over the tiles.
 ///
 /// `map_scale` is `Main.MapScale`: the backdrop is drawn inside
-/// `Matrix.CreateScale(Main.MapScale)` (`Main.cs:55309-55329`), so the port
+/// `Matrix.CreateScale(Main.MapScale)` (`Main.cs:56815-56822,56833-56836`), so the port
 /// scales the raw rect (position and size) by it on the way to the screen.
 ///
 /// `lookups` is carried for signature parity with the other passes; the
@@ -425,7 +430,7 @@ pub fn draw_background(
     r: &mut SpriteRenderer,
     _lookups: &assets::Lookups,
     minimap_pos: [f32; 2],
-    map_minimap_alpha: f32, // 1.0 (`Main.cs:66753`); clamp `Main.cs:55523-55530`
+    map_minimap_alpha: f32, // 1.0 (`Main.cs:916`); clamp `Main.cs:57039-57046`
     map_scale: f32,
 ) {
     let rect = backdrop_rect(minimap_pos); // `MinimapFrame.cs:181-182`
@@ -443,7 +448,7 @@ pub fn draw_background(
 /// Missing sheets draw nothing (`Lookups::default()`), like every other UI pass.
 ///
 /// `map_scale` is `Main.MapScale`: like the backdrop, the foreground batch runs
-/// inside `Matrix.CreateScale(Main.MapScale)` (`Main.cs:55309-55329`), so every
+/// inside `Matrix.CreateScale(Main.MapScale)` (`Main.cs:56815-56822,56833-56836`), so every
 /// position and size below is scaled by it on the way to the screen.
 pub fn draw_foreground(
     r: &mut SpriteRenderer,
@@ -508,8 +513,8 @@ mod tests {
     use super::*;
     use glam::Vec2;
 
-    // Oracles from `MinimapFrameManager.cs:23-33`, `MinimapFrame.cs:24-210`,
-    // `Main.cs:45771-45798`, `Main.cs:55267-55277`, `Main.cs:55503-55547` and
+    // Oracles from `MinimapFrameManager.cs:32-42`, `MinimapFrame.cs:24-210`,
+    // `Main.cs:45771-45798`, `Main.cs:56767-56777`, `Main.cs:57019-57065` and
     // the whole-UI P4 plan's Task 1 test table — never from this code.
 
     #[test]
@@ -540,21 +545,21 @@ mod tests {
 
     #[test]
     fn anchors_origin_and_draw_to_match_the_reference_frame() {
-        // `Main.cs:55275-55276` at MapScale = 1 and the slider floor 0.5.
+        // `Main.cs:56775-56776` at MapScale = 1 and the slider floor 0.5.
         assert_eq!(minimap_anchor(1.0), (292, 90));
         assert_eq!(minimap_anchor(0.5).0, 172);
-        // `Main.cs:55508-55509` at 1600x900, MapScale = 1 (the divide by
-        // `1 / MapScale` of `:55510-55511` is the identity here).
+        // `Main.cs:57024-57025` at 1600x900, MapScale = 1 (the divide by
+        // `1 / MapScale` of `:57026-57027` is the identity here).
         let origin = minimap_origin_raw(Vec2::new(1600.0, 900.0), 1.0);
         assert_eq!(origin, [1308.0, 90.0]);
-        // `Main.cs:55546`: `num3 - 6f + 10f` / `num4 - 6f + 10f`.
+        // `Main.cs:57062-57064`: `num3 - 6f + 10f` / `num4 - 6f + 10f`.
         assert_eq!(draw_to_position(origin), [1312.0, 94.0]);
     }
 
-    /// DW-4.2: `Main.cs:55510-55511` — the origin lives in the transform space
-    /// of `Matrix.CreateScale(Main.MapScale)` (`Main.cs:55309-55329`), so it is
+    /// DW-4.2: `Main.cs:57026-57027` — the origin lives in the transform space
+    /// of `Matrix.CreateScale(Main.MapScale)` (`Main.cs:56815-56822,56833-56836`), so it is
     /// the screen anchor divided by the scale; the two clamp bounds
-    /// (`Main.cs:4494`) and a wide screen agree with the source's arithmetic.
+    /// (`Main.cs:4751`) and a wide screen agree with the source's arithmetic.
     #[test]
     fn minimap_origin_raw_divides_by_map_scale() {
         // `1600 - 292 = 1308` / 1 and `90 / 1`.
@@ -569,11 +574,11 @@ mod tests {
         assert_eq!(minimap_origin_raw(Vec2::new(1280.0, 720.0), 1.0), [988.0, 90.0]);
     }
 
-    /// DW-4.2: `Main.cs:55309-55329` — the backdrop, the frame sheet and the
+    /// DW-4.2: `Main.cs:56815-56822,56833-56836` — the backdrop, the frame sheet and the
     /// button hitboxes are all drawn inside the `Matrix.CreateScale(Main.MapScale)`
     /// batch, so their sizes and offsets scale by it while their raw geometry (and
     /// therefore the hit test, fed the pointer divided by the scale,
-    /// `Main.cs:55512-55513`) stays where the source puts it.
+    /// `Main.cs:57028-57029`) stays where the source puts it.
     #[test]
     fn minimap_panel_scale_applies_to_every_size() {
         let screen = Vec2::new(1600.0, 900.0);
@@ -624,7 +629,7 @@ mod tests {
         let frame_pos = frame_position([1312.0, 94.0], style);
         assert_eq!(frame_pos, [1304.0, 79.0]);
         let sizes = [[18.0, 18.0]; 3]; // the decoded Default button sheets
-        // Raw + FramePosition (`MinimapFrameManager.cs:25`).
+        // Raw + FramePosition (`MinimapFrameManager.cs:34`).
         let abs = |p: [f32; 2]| [p[0] + frame_pos[0], p[1] + frame_pos[1]];
         assert_eq!(abs(style.reset), [1454.0, 319.0]);
         assert_eq!(abs(style.zoom_in), [1506.0, 319.0]);
@@ -779,7 +784,7 @@ mod tests {
         assert!((zoom_in(1.05) - 1.07625).abs() < 1e-6);
         assert!((zoom_out(1.05) - 1.02375).abs() < 1e-6);
         assert_eq!(zoom_reset(), 1.05);
-        // `Main.cs:55515-55522`.
+        // `Main.cs:57031-57038`.
         assert_eq!(clamp_minimap_scale(0.1), 0.2);
         assert_eq!(clamp_minimap_scale(5.0), 3.0);
         assert_eq!(clamp_minimap_scale(1.05), 1.05);
@@ -855,7 +860,7 @@ mod tests {
     #[test]
     fn update_hover_without_a_press_and_click_repeat_while_held() {
         // The Default geometry: zoom-in's centre is (1515, 328)
-        // (`MinimapFrameManager.cs:25` + FramePosition (1304, 79)).
+        // (`MinimapFrameManager.cs:34` + FramePosition (1304, 79)).
         let style = &FRAME_STYLES[0];
         let frame_pos = frame_position([1312.0, 94.0], style);
         let sizes = [[18.0, 18.0]; 3];
@@ -912,13 +917,15 @@ mod tests {
         let mut scale = 2.0;
         apply(MinimapAction::Click(MinimapButton::Reset), &mut scale);
         assert_eq!(scale, 1.05);
-        // `ZoomInButton` (`:120-123`) stores the raw product; the
-        // `Main.cs:55515-55521` clamp happens at DRAW time only.
+        // `ZoomInButton` (`:120-123`) returns the raw product; `Main.DrawMap`
+        // writes the `Main.cs:57031-57038` clamp back into `mapMinimapScale`
+        // every drawn frame (the port does this in
+        // `App::update_minimap_zoom_keys`), so the stored value saturates at 3.
         let mut scale = 3.0;
         apply(MinimapAction::Click(MinimapButton::ZoomIn), &mut scale);
         assert!((scale - 3.0 * ZOOM_IN_MULTIPLIER).abs() < 1e-6);
         assert_eq!(clamp_minimap_scale(scale), 3.0);
-        // `ZoomOutButton` (`:133-136`) likewise leaves the floor to the draw.
+        // `ZoomOutButton` (`:133-136`) likewise: the raw product clamps to 0.2.
         let mut scale = 0.2;
         apply(MinimapAction::Click(MinimapButton::ZoomOut), &mut scale);
         assert!((scale - 0.2 * ZOOM_OUT_MULTIPLIER).abs() < 1e-6);
@@ -933,31 +940,50 @@ mod tests {
     #[test]
     fn held_zoom_in_stops_at_the_clamp() {
         // Holding zoom-in multiplies by 1.025 per frame
-        // (`MinimapFrame.cs:169-171,120-123`). The stored value stays the raw
-        // product — `Main.cs:55515-55521` clamps only at DRAW time, so it
-        // keeps growing past 3.0. 40 frames from 1.05 land at
-        // `1.05 * 1.025^40 = 2.8193`; 60 frames at 4.6198.
+        // (`MinimapFrame.cs:169-171,120-123`). The handler stores the raw
+        // product, then `Main.DrawMap` writes the `0.2..3` clamp back into
+        // `Main.mapMinimapScale` on every drawn frame (`Main.cs:57031-57038`);
+        // the port's `App::update_minimap_zoom_keys` runs the same
+        // `apply` + `clamp_minimap_scale` pair each tick, so the stored scale
+        // saturates instead of growing past 3.0. 40 frames from 1.05 land at
+        // `1.05 * 1.025^40 = 2.8193`; the next 20 pin it at 3.0.
         let mut scale = DEFAULT_ZOOM;
         for _ in 0..40 {
             apply(MinimapAction::Click(MinimapButton::ZoomIn), &mut scale);
+            scale = clamp_minimap_scale(scale);
         }
         assert!((scale - 2.8193).abs() < 1e-3);
         assert!(scale < 3.0);
-        // Holding longer passes the ceiling; the draw-side clamp pins it.
+        // Holding longer pins the stored value at the ceiling.
         for _ in 0..20 {
             apply(MinimapAction::Click(MinimapButton::ZoomIn), &mut scale);
+            scale = clamp_minimap_scale(scale);
         }
-        assert!((scale - 4.6198).abs() < 1e-3);
-        assert!(scale > 3.0);
-        assert_eq!(clamp_minimap_scale(scale), 3.0);
+        assert_eq!(scale, 3.0);
+        // Without the write-back the raw product would reach 4.6198.
+        let mut raw = 2.8193f32;
+        for _ in 0..20 {
+            apply(MinimapAction::Click(MinimapButton::ZoomIn), &mut raw);
+        }
+        assert!((raw - 4.6198).abs() < 1e-2);
+        assert_eq!(clamp_minimap_scale(raw), 3.0);
+        // Symmetric floor: held zoom-out saturates at 0.2.
+        let mut low = DEFAULT_ZOOM;
+        for _ in 0..200 {
+            apply(MinimapAction::Click(MinimapButton::ZoomOut), &mut low);
+            low = clamp_minimap_scale(low);
+        }
+        assert_eq!(low, 0.2);
     }
 
     /// W4-f46 closeout census (written, not run - code-only): the keyboard
-    /// zoom rows (`Player.cs:24911-24920`) share the buttons' constants
-    /// (`MinimapFrame.cs:61-63`) — held `Add` multiplies by 1.025, held
-    /// `Subtract` by 0.975, both-held applies in the C#'s order (in, then
-    /// out), and neither held is a no-op. Like `apply`, the stored value is
-    /// the raw product; the draw-side range clamp is `Main.cs:55515-55521`.
+    /// zoom rows (`Player.cs:25076-25098`, minimap branch `:25087-25098`)
+    /// share the buttons' constants (`MinimapFrame.cs:61-63`) — held `Add`
+    /// multiplies by 1.025 (`:25093`), held `Subtract` by 0.975 (`:25097`),
+    /// both-held applies in the C#'s order (in, then out), and neither held
+    /// is a no-op. Like `apply`, this handler returns the raw product;
+    /// `Main.DrawMap` writes the `0.2..3` clamp back each drawn frame
+    /// (`Main.cs:57031-57038`), mirrored by `App::update_minimap_zoom_keys`.
     #[test]
     fn w4_f46_key_zoom_matches_the_button_constants_and_order() {
         let mut scale = 1.0;
@@ -969,12 +995,12 @@ mod tests {
         let before = scale;
         apply_key_zoom(false, false, &mut scale);
         assert_eq!(scale, before);
-        // Both held: in first, then out (`:24913-24919`'s statement order).
+        // Both held: in first, then out (`:25091-25097`'s statement order).
         let mut both = 2.0;
         apply_key_zoom(true, true, &mut both);
         assert_eq!(both, 2.0 * ZOOM_IN_MULTIPLIER * ZOOM_OUT_MULTIPLIER);
-        // The clamp bounds are draw-side (`Main.cs:55515-55521`): the stored
-        // value is the raw product, `clamp_minimap_scale` bounds the draw.
+        // The stored value saturates at the `Main.cs:57031-57038` bounds once
+        // the per-frame write-back (`App::update_minimap_zoom_keys`) applies.
         let mut hi = 3.0;
         apply_key_zoom(true, false, &mut hi);
         assert!((hi - 3.0 * ZOOM_IN_MULTIPLIER).abs() < 1e-6);

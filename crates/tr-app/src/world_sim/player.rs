@@ -2919,6 +2919,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                         &players[..],
                         app.settings.flashy_effects_world,
                         app.scene_state.shimmer_alpha,
+                        Some(&mut app.audio),
                     );
                 }
                 app.world.frame_rng = gen_rng;

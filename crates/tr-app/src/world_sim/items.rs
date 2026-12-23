@@ -185,7 +185,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             .enumerate()
             .filter(|(i, it)| {
                 in_range(it)
-                    // `22 ItemOwner` gate (`GrabItems`, `Player.cs:34905-34923`):
+                    // `22 ItemOwner` gate (`GrabItems`, `Player.cs:35237-35255`):
                     // a drop reserved for another peer is not grabbable yet.
                     && !app
                         .net_reserved
@@ -306,7 +306,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 );
             }
         }
-        // --- `Player.GrabItems` (`Player.cs:34905-34976`, S1-P-i47) ---------
+        // --- `Player.GrabItems` (`Player.cs:35237-35308`, S1-P-i47) ---------
         // The C# runs it from `Player.Update` (`:27428`) BEFORE the item
         // physics (`Main.cs:17754`'s UpdatePlayers swap precedes `:18024`'s
         // UpdateItems); the port keeps both in the items pass, grab first.
@@ -344,7 +344,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 continue;
             }
             // The `IsAPickup` consume-on-touch arms (`PickupItem`
-            // `:35045-35098`): hearts/stars ride the i52 arms below; the
+            // `:35376-35429`): hearts/stars ride the i52 arms below; the
             // nebula trio + the Mana Cloak star 4143 their consume arms
             // (W4-f49 lane 12 / W4-d79). Every `IsAPickup` kind is consumed
             // on touch — none enters the inventory walk. The S1 receipt
@@ -4576,7 +4576,7 @@ mod pickup_tests {
         assert_eq!(app.items[0].count, 2, "5 - 3 = 2 left on the ground");
     }
 
-    /// S1-P-i47 — `GrabItems`' pull half (`Player.cs:34924-34974`): a drop
+    /// S1-P-i47 — `GrabItems`' pull half (`Player.cs:35256-35306`): a drop
     /// inside the grab rectangle but outside the hitbox is PULLED, not
     /// teleported — `PullItem_Common`'s 0.45/tick acceleration, the
     /// `being_grabbed` raw-velocity tick (`WorldItem.cs:425-435`), then the

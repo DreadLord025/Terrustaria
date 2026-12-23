@@ -1981,6 +1981,10 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // tower's mark resolves into the NPC vec here (the pool can't grow it).
     let ftw = app.world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
     for (kind, x, y, vx, vy) in app.projectiles.drain_mark_spawns() {
+        // c14949-14952 — kind 614's `vx` slot carries `NPC.ReleaseNPC`'s
+        // Style 3/4 (`Projectile.cs:18861-18863`), not a velocity.
+        let release_style = if kind == 614 { Some(vx as i32) } else { None };
+        let (vx, vy) = if kind == 614 { (0.0, 0.0) } else { (vx, vy) };
         // The 579 producer pushes the port-local protocol id
         // (`NpcKind::VortexAlien.to_u16()` = 128, the `wants_mark_spawn` push in
         // `projectile.rs`); the C#
@@ -2018,6 +2022,27 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         n.vx = vx;
         n.vy = vy;
         n.worm_id = 1;
+        if let Some(style) = release_style {
+            // c14949-14952 — `NPC.ReleaseNPC`'s case 614 (`NPC.cs:81111-81133`):
+            // Style > 2 sets the statue/replacement flags and drops to 1/2;
+            // Style 1 faces +1, Style 2 faces -1, otherwise the player's facing.
+            let mut style = style;
+            if style > 2 {
+                style -= 2;
+                n.spawned_from_statue = true;
+                n.can_be_replaced_by_other_npcs = true;
+            }
+            let dir = if style == 1 {
+                1
+            } else if style == 2 {
+                -1
+            } else {
+                app.player.as_ref().map_or(1, |p| p.facing)
+            };
+            n.facing = dir;
+            n.sprite_dir = dir;
+            n.net_update = true;
+        }
         app.npcs.push(n);
     }
     // W4-d9 wiring — the aiStyle-89 ritual's 300-tick dragon/squid spawn
@@ -3058,6 +3083,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                 &players[..],
                 app.settings.flashy_effects_world,
                 app.scene_state.shimmer_alpha,
+                Some(&mut app.audio),
             );
         }
         app.world.frame_rng = gen_rng;
@@ -5803,6 +5829,28 @@ mod a06_new_npc_ftw_drain_tests {
             (60.0 - w * 0.5, 80.0 - h),
             "the float centre truncates to int first"
         );
+    }
+
+    /// c14949-14952 — `NPC.ReleaseNPC`'s case 614 (`NPC.cs:81111-81133`): a
+    /// kind-614 mark carries Style 3/4 in its `vx` slot (`velocity.X > 0 ? 3 :
+    /// 4`, `Projectile.cs:18861-18863`); Style > 2 sets the statue/replacement
+    /// flags and Style 4 faces -1.
+    #[test]
+    fn c14949_the_614_mark_applies_the_release_style() {
+        let (mut app, slot) = marker_app();
+        app.projectiles.slots_mut()[slot]
+            .wants_mark_spawn
+            .push((614, 60.0, 80.0, 4.0, 0.0));
+        update_projectiles(&mut app, 1.0 / 60.0);
+        let bunny = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::ExplosiveBunny)
+            .expect("the 614 release spawns");
+        assert_eq!((bunny.facing, bunny.sprite_dir), (-1, -1), "Style 4 faces left");
+        assert!(bunny.spawned_from_statue && bunny.can_be_replaced_by_other_npcs);
+        assert!(bunny.net_update);
+        assert_eq!((bunny.vx, bunny.vy), (0.0, 0.0), "the style is not a velocity");
     }
 }
 

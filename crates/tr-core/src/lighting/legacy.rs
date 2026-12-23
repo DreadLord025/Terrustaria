@@ -9,10 +9,10 @@
 //! *working* `R2/G2/B2` the swipe passes propagate. One cycle spans
 //! `RenderPhases + 1` frames (`ProcessArea`, `:302-369`):
 //!
-//! - `renderCount > RenderPhases` → `PreRenderPhase` (`:648-849`): clear the
+//! - `renderCount > RenderPhases` → `PreRenderPhase` (`:648-850`): clear the
 //!   working set, re-seed it through `TileLightScanner.ExportTo`, apply the
 //!   `AddLight` dictionary, reset `renderCount = 0` and run swipe pass 0.
-//! - `renderCount == 1` → swipe passes 1 and 2 (`DoColors`, `:997-1015`).
+//! - `renderCount == 1` → swipe passes 1 and 2 (`DoColors`, `:1006-1026`).
 //! - `renderCount == 2` → swipe pass 3, then `CopyFullyProcessedDataOver`
 //!   (`:538-621`) publishes `R2 → R` with the camera delta since the pre-render.
 //! - `renderCount == 3..=RenderPhases` → `ShiftUnProcessedDataOver`
@@ -25,7 +25,7 @@
 //!
 //! Deviations (recorded in docs/ANALYSIS.md, S1-E-19 wave A):
 //! - `FastParallel.For` chunks are ported as ONE sequential chunk per pass.
-//!   The C# swipes wrap their whole body in `try/catch` (`:1091/1196/1277/1335`),
+//!   The C# swipes wrap their whole body in `try/catch` (`:1102/1252/1332/1401`),
 //!   so an out-of-bounds inner index aborts the rest of that thread's chunk;
 //!   sequential = one chunk, first out-of-bounds aborts the pass. Writes never
 //!   cross outer indices, so the chunking cannot change cell values.
@@ -60,10 +60,10 @@
 //!   abort persist and `Main.updateMap` stays untouched, exactly like the
 //!   C#. The export draws NO random numbers, so the swipe/scanner streams
 //!   are untouched (the `map_export_keeps_the_rng_streams` witness).
-//! - Mode 0 (`doColors_Mode0_Swipe`, `:1087-1190`) is unreachable through the
+//! - Mode 0 (`doColors_Mode0_Swipe`, `:1098-1246`) is unreachable through the
 //!   mode selector — Color selects the NEW engine (`Lighting.cs:40-44`) — so
 //!   only the Mode 1/2/3 swipes are ported; the Mode-0 water/honey decay table
-//!   (`:866-930`) is kept for completeness of the White-mode factor block.
+//!   (`:877-941`) is kept for completeness of the White-mode factor block.
 
 use super::{DynamicLight, LightMode, LightParams};
 use crate::tile_light::{self, FastRandom};
@@ -163,16 +163,16 @@ pub struct LegacyInputs {
     /// gfx-quality pass writes it (`Main.cs:17085-17101`, ported by S1-B-6 as
     /// `GfxQuality::render_phases`).
     pub render_phases: i32,
-    /// `Main.waterStyle` — the Mode-0 wet decay table (`:874-929`). White
-    /// (Mode 1) ignores it (`:931-937` sets only `wet_r`).
+    /// `Main.waterStyle` — the Mode-0 wet decay table (`:885-939`). White
+    /// (Mode 1) ignores it (`:942-948` sets only `wet_r`).
     pub water_style: u8,
-    /// `Main.player[Main.myPlayer].nightVision` (`:938/968`).
+    /// `Main.player[Main.myPlayer].nightVision` (`:949/979`).
     pub night_vision: bool,
-    /// `Main.player[Main.myPlayer].blind` (`:944/974`).
+    /// `Main.player[Main.myPlayer].blind` (`:955/985`).
     pub blind: bool,
-    /// `Main.player[Main.myPlayer].blackout` (`:950/980`).
+    /// `Main.player[Main.myPlayer].blackout` (`:961/991`).
     pub blackout: bool,
-    /// `Main.player[Main.myPlayer].headcovered` (`:956/986`).
+    /// `Main.player[Main.myPlayer].headcovered` (`:967/997`).
     pub headcovered: bool,
     /// `Main.gamePaused` — keeps the `AddLight` dictionary across frames
     /// (`:826-829`).
@@ -190,6 +190,11 @@ pub struct LegacyInputs {
     /// light floor; `None` keeps the gate closed (the vanilla single-player
     /// default without a Horrified player facing the Wall of Flesh).
     pub wof_gross: Option<WofGrossLight>,
+    /// `DebugOptions.devLightTilesCheat` (`:831-836`): when set, the
+    /// `PreRenderPhase` pins `Main.renderCount = 1` and returns before the
+    /// area/anchor update and `DoColors`. Dev toggle only; the driver feeds
+    /// `false`.
+    pub dev_light_tiles_cheat: bool,
 }
 
 impl Default for LegacyInputs {
@@ -205,11 +210,12 @@ impl Default for LegacyInputs {
             view_translation: [0.0; 2],
             net_connecting: false,
             wof_gross: None,
+            dev_light_tiles_cheat: false,
         }
     }
 }
 
-/// The swipe decay factors `DoColors` computes per frame (`:866-994`).
+/// The swipe decay factors `DoColors` computes per frame (`:866-1005`).
 #[derive(Clone, Copy)]
 struct Decay {
     neg: f32,
@@ -299,7 +305,7 @@ pub struct LegacyLighting {
     /// `TileLightScanner.cs:56-59`), NOT once per frame like the modern path.
     /// Seeded from the frame's `LightParams.rng_seed` on first use.
     scanner_rng: Option<FastRandom>,
-    /// `Main.mapDelay` (`Main.cs:229`, static ctor `= 2` at `:66504`,
+    /// `Main.mapDelay` (`Main.cs:232`, static initial value `= 2`,
     /// re-armed on world load `WorldGen.cs:6947`) — the export gate's
     /// countdown (`ProcessArea`, `:345-348`).
     map_delay: i32,
@@ -356,7 +362,7 @@ impl LegacyLighting {
     }
 
     /// `Main.mapDelay = 2` on world entry (`WorldGen.cs:6947`, the static
-    /// ctor's initial value `Main.cs:66504`): the export gate's countdown
+    /// initial value `Main.cs:232`): the export gate's countdown
     /// re-arms. The engine owns the counter in the port (the modern map
     /// pass does not read it — see ANALYSIS, S1-E-19 wave B).
     pub fn reset_map_delay(&mut self) {
@@ -369,6 +375,11 @@ impl LegacyLighting {
     /// `NextLightMode` path adds [`Self::clear`]).
     pub fn set_mode(&mut self, mode: LightMode) {
         self.mode = legacy_mode_byte(mode);
+        if mode == LightMode::Color {
+            // `Lighting.cs:43`: the Color arm also sets the shared static
+            // `Lighting.OffScreenTiles = 35` beside `LegacyEngine.Mode = 0`.
+            self.off_screen_tiles = 35;
+        }
         self.render_count = 0;
     }
 
@@ -901,7 +912,7 @@ impl LegacyLighting {
         }
     }
 
-    /// `PreRenderPhase` (`:648-849`): the once-per-cycle reseed.
+    /// `PreRenderPhase` (`:648-850`): the once-per-cycle reseed.
     fn pre_render_phase(
         &mut self,
         world: &World,
@@ -991,7 +1002,7 @@ impl LegacyLighting {
                     s.g2 = mean;
                     s.b2 = mean;
                 }
-                // `:750-765`: the mask flags.
+                // `:751-766`: the mask flags.
                 match mask {
                     Medium::Cracked => s.cracked = true,
                     Medium::Solid => s.stop = true,
@@ -1002,7 +1013,7 @@ impl LegacyLighting {
                     }
                     Medium::Air => {}
                 }
-                // `:766-786`: the lit-cell bound (non-RGB reads R2 only).
+                // `:767-787`: the lit-cell bound (non-RGB reads R2 only).
                 if s.r2 > 0.0 || (self.rgb && (s.g2 > 0.0 || s.b2 > 0.0)) {
                     min_x = min_x.min(lx);
                     max_x = max_x.max(lx + 1);
@@ -1011,7 +1022,7 @@ impl LegacyLighting {
                 }
             }
         }
-        // `:789-825`: the `AddLight` dictionary, per-cell maximum, expanding
+        // `:790-826`: the `AddLight` dictionary, per-cell maximum, expanding
         // the bound.
         let max_lx = camera_size[0] / 16.0 + (off * 2) as f32 + 10.0;
         let max_ly = camera_size[1] / 16.0 + (off * 2) as f32 + 10.0;
@@ -1040,7 +1051,14 @@ impl LegacyLighting {
         if !inputs.game_paused && !self.capturing {
             self.temp_lights.clear();
         }
-        // `:836-846`: the areas, the camera anchor, the count reset.
+        // `:831-836`: the dev cheat toggle pins `Main.renderCount = 1` and
+        // returns BEFORE the area/anchor update, the count reset and
+        // `DoColors`.
+        if inputs.dev_light_tiles_cheat {
+            self.render_count = 1;
+            return;
+        }
+        // `:837-847`: the areas, the camera anchor, the count reset.
         self.min_bound = [
             min_x + self.expanded[0],
             max_x + self.expanded[0],
@@ -1059,7 +1077,7 @@ impl LegacyLighting {
         self.scr_x = (camera_pos[0] / 16.0).floor() as i32;
         self.scr_y = (camera_pos[1] / 16.0).floor() as i32;
         self.render_count = 0;
-        // `:848`.
+        // `:849`.
         self.do_colors(inputs);
     }
 
@@ -1126,11 +1144,11 @@ impl LegacyLighting {
         }
     }
 
-    /// `DoColors` (`:851-1085`): the per-frame decay factors and the swipe
+    /// `DoColors` (`:852-1096`): the per-frame decay factors and the swipe
     /// passes the current `renderCount` selects.
     fn do_colors(&mut self, inputs: &LegacyInputs) {
         if self.mode < 2 {
-            // `:855-865`: the blue wave ping-pongs 0.97..1.0 by 0.0001.
+            // `:866-876`: the blue wave ping-pongs 0.97..1.0 by 0.0001.
             self.blue_wave += self.blue_dir * 0.0001;
             if self.blue_wave > 1.0 {
                 self.blue_wave = 1.0;
@@ -1140,7 +1158,7 @@ impl LegacyLighting {
                 self.blue_dir = 1.0;
             }
             if self.rgb {
-                // `:866-930` (Mode 0 — unreachable through the mode selector,
+                // `:877-941` (Mode 0 — unreachable through the mode selector,
                 // kept for the table's completeness).
                 self.neg = 0.91;
                 self.neg2 = 0.56;
@@ -1153,7 +1171,7 @@ impl LegacyLighting {
                 self.wet_g = wg * self.neg * self.blue_wave;
                 self.wet_b = wb * self.neg * self.blue_wave;
             } else {
-                // `:931-937`: White. Only `wet_r` is set — the honey factors
+                // `:942-948`: White. Only `wet_r` is set — the honey factors
                 // keep their previous values (the C# quirk at `:174-178`:
                 // honey in White mode decays with the stale 0.16).
                 self.neg = 0.9;
@@ -1161,7 +1179,7 @@ impl LegacyLighting {
                 self.neg3 = 0.8;
                 self.wet_r = 0.95 * self.neg * self.blue_wave;
             }
-            // `:938-961`: the buff multipliers.
+            // `:949-972`: the buff multipliers.
             if inputs.night_vision {
                 self.neg *= 1.03;
                 self.neg2 *= 1.03;
@@ -1183,7 +1201,7 @@ impl LegacyLighting {
                 self.neg3 *= 0.85;
             }
         } else {
-            // `:963-994`: Retro/Trippy — the legacy SUBTRACTIVE falloff.
+            // `:974-1005`: Retro/Trippy — the legacy SUBTRACTIVE falloff.
             self.neg = 0.04;
             self.neg2 = 0.16;
             self.neg3 = 0.08;
@@ -1210,7 +1228,7 @@ impl LegacyLighting {
             self.wet_r = self.neg * 1.2;
             self.wet_g = self.neg * 1.1;
         }
-        // `:995-1015`: the pass range per renderCount.
+        // `:1006-1026`: the pass range per renderCount.
         let (p0, p1) = match self.render_count {
             0 => (0, 1),
             1 => (1, 3),
@@ -1229,7 +1247,7 @@ impl LegacyLighting {
             honey_r: self.honey_r,
         };
         for pass in p0..p1 {
-            // `:1023-1061`: the swipe bounds per pass.
+            // `:1034-1072`: the swipe bounds per pass.
             let (mut in1s, mut in2s, in1e, in2e, mut out0, out1, axis) = match pass {
                 0 => (
                     self.min_bound[2] - top,
@@ -1268,7 +1286,7 @@ impl LegacyLighting {
                     Axis::Horizontal,
                 ),
             };
-            // `:1062-1073`: the bound clamps.
+            // `:1073-1084`: the bound clamps.
             if in1s > in1e {
                 in1s = in1e;
             }
@@ -1278,9 +1296,9 @@ impl LegacyLighting {
             if out0 > out1 {
                 out0 = out1;
             }
-            // `:1074-1081`: the mode swipe. Mode 0 is unreachable through the
+            // `:1085-1092`: the mode swipe. Mode 0 is unreachable through the
             // selector (Color uses the new engine) — the C# `_ =>` fallthrough
-            // picks Mode 0 (`:1080`); the port keeps the Mode-1 behaviour for
+            // picks Mode 0 (`:1091`); the port keeps the Mode-1 behaviour for
             // the unreachable default arm (documented, no reachable effect).
             swipe_pass(
                 &mut self.states,
@@ -1297,7 +1315,7 @@ impl LegacyLighting {
                 &decay,
                 &mut self.swipe_rng,
             );
-            // `:1082`: one `NextSeed()` per pass, even without wet draws.
+            // `:1093`: one `NextSeed()` per pass, even without wet draws.
             self.swipe_rng.next_seed_in_place();
         }
     }

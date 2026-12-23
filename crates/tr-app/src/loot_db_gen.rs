@@ -4,14 +4,12 @@
 // order; the type ids expand to the negative net-id families via
 // `NPCID.NetIdMap` (the C# `RegisterToNPC` expansion).
 //
-// BLOCKED-CROSSFILE: tools/gen_loot.py - the generator silently drops
-// blocks that this file therefore carries by hand (marked `// manual:`):
-// the whole `RegisterIceMimic()`/629 block, `RegisterEclipse`'s
-// `rule`/`rule2` post-registration `OnSuccess` mutations (477: 1570 /
-// 2770 / 3292) and its 463 `DropBasedOnExpertMode` subtree (3107/3108),
-// on top of the documented skips (the Ice-Mimic pool helper, the
-// NeverTrue 594 locals, the unknown-item rows). Rerunning the generator
-// drops the manual rows until it learns non-boss rule-local aliases.
+// The generator emits the non-boss rule-local aliases (RegisterEclipse's
+// 477/463 blocks, the RegisterIceMimic()/629 pool, the 594 NeverTrue
+// kite-report block and the slime-family register-then-remove rows) and
+// keeps `hideLootReport: true` chains on the `*_hidden` builders. The
+// only warnings left are items absent from `itemdata.rs` (emitted any-
+// way); an unhandled statement is reported, never dropped silently.
 
 use tr_core::loot::{
     by_condition, boss_bag, boss_bag_by_condition, common, cond, drop_nothing,
@@ -998,6 +996,7 @@ pub fn populate(db: &mut ItemDropDatabase) {
     db.register_to_npc(268, common(1332, 1, 2, 5));
     db.register_to_npc(631, common(3, 1, 10, 20));
     db.register_to_npc(631, common(4761, 3, 1, 1));
+    db.register_to_npc(594, chain_on_success(leading_condition(Cond::NeverTrue), chain_on_success(chain_on_success(chain_on_success(chain_on_success(chain_on_success(chain_on_success(chain_on_success(chain_on_success(chain_on_success(one_from_options(8, &[]), common(4367, 9, 1, 1)), common(4368, 9, 1, 1)), common(4369, 9, 1, 1)), common(4370, 9, 1, 1)), common(4371, 9, 1, 1)), common(4612, 9, 1, 1)), common(4674, 9, 1, 1)), common(4343, 9, 2, 5)), common(4344, 9, 2, 5))));
     db.register_to_npc(156, common(1518, 50, 1, 1));
     db.register_to_npc(243, common(1519, 3, 1, 1));
     db.register_to_npc(269, common(1517, 300, 1, 1));
@@ -1568,37 +1567,7 @@ pub fn populate(db: &mut ItemDropDatabase) {
     db.register_to_npc(85, chain_on_success(leading_condition(Cond::Easymode), one_from_options(1, &[49, 50, 53, 54, 5011, 975])));
     db.register_to_npc(85, chain_on_success(leading_condition(Cond::Easymode), common(930, 20, 1, 1)));
     db.register_to_npc(85, chain_on_success(leading_condition(Cond::Easymode), common(997, 20, 1, 1)));
-    // manual: the whole `RegisterIceMimic()`/629 block (`ItemDropDatabase.cs:233-257`);
-    // the four `OnFailedRoll` gates are chained in order, each with its own
-    // `OnSuccess` pool (the two easy-mode pools differ only in 725 vs 1319).
-    db.register_to_npc(
-        629,
-        chain_on_failed_roll(
-            chain_on_failed_roll(
-                chain_on_failed_roll(
-                    chain_on_failed_roll(
-                        common(1312, 20, 1, 1),
-                        chain_on_success(
-                            leading_condition(Cond::NotRemixSeedHardmode),
-                            one_from_options(1, &[676, 725, 1264, 6172]),
-                        ),
-                    ),
-                    chain_on_success(
-                        leading_condition(Cond::RemixSeedHardmode),
-                        one_from_options(1, &[676, 1319, 1264, 6172]),
-                    ),
-                ),
-                chain_on_success(
-                    leading_condition(Cond::RemixSeedEasymode),
-                    one_from_options(1, &[670, 724, 950, 6153, 725, 987, 1579, 6172]),
-                ),
-            ),
-            chain_on_success(
-                leading_condition(Cond::NotRemixSeedEasymode),
-                one_from_options(1, &[670, 724, 950, 6153, 1319, 987, 1579, 6172]),
-            ),
-        ),
-    );
+    db.register_to_npc(629, chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(chain_on_failed_roll(common(1312, 20, 1, 1), chain_on_success(leading_condition(Cond::NotRemixSeedHardmode), one_from_options(1, &[676, 725, 1264, 6172]))), chain_on_success(leading_condition(Cond::RemixSeedHardmode), one_from_options(1, &[676, 1319, 1264, 6172]))), chain_on_success(leading_condition(Cond::RemixSeedEasymode), one_from_options(1, &[670, 724, 950, 6153, 725, 987, 1579, 6172]))), chain_on_success(leading_condition(Cond::NotRemixSeedEasymode), one_from_options(1, &[670, 724, 950, 6153, 1319, 987, 1579, 6172]))));
     db.register_to_npc(629, chain_on_success(leading_condition(Cond::Easymode), common(997, 20, 1, 1)));
     db.register_to_npc(461, expert_gets_rerolls(497, 50, 1));
     db.register_to_npc(159, expert_gets_rerolls(900, 35, 1));
@@ -1609,31 +1578,13 @@ pub fn populate(db: &mut ItemDropDatabase) {
     db.register_to_npc(251, common(5239, 15, 1, 1));
     db.register_to_npc(251, common(5236, 15, 1, 1));
     db.register_to_npc(477, common(5237, 15, 1, 1));
-    // manual: `RegisterEclipse` (`ItemDropDatabase.cs:199-205`) - the registration
-    // returns `rule`, and `rule2` is the inner plantera gate (`Chains.OnSuccess`
-    // returns the chained rule), so both `OnSuccess` groups hang off one root.
-    db.register_to_npc(
-        477,
-        chain_on_success(
-            chain_on_success(
-                leading_condition(Cond::DownedAllMechBosses),
-                chain_on_success(
-                    chain_on_success(
-                        leading_condition(Cond::DownedPlantera),
-                        expert_gets_rerolls(2770, 20, 1),
-                    ),
-                    expert_gets_rerolls(3292, 3, 1),
-                ),
-            ),
-            expert_gets_rerolls(1570, 4, 1),
-        ),
-    );
     db.register_to_npc(253, common(5223, 60, 1, 1));
     db.register_to_npc(460, common(5227, 60, 1, 1));
     db.register_to_npc(469, common(5260, 60, 1, 1));
     db.register_to_npc(166, common(5261, 450, 1, 1));
     db.register_to_npc(162, common(5261, 450, 1, 1));
     db.register_to_npc(462, common(5262, 60, 1, 1));
+    db.register_to_npc(477, chain_on_success(chain_on_success(leading_condition(Cond::DownedAllMechBosses), chain_on_success(chain_on_success(leading_condition(Cond::DownedPlantera), expert_gets_rerolls(2770, 20, 1)), expert_gets_rerolls(3292, 3, 1))), expert_gets_rerolls(1570, 4, 1)));
     db.register_to_npc(253, chain_on_success(leading_condition(Cond::DownedAllMechBosses), expert_gets_rerolls(1327, 40, 1)));
     db.register_to_npc(460, chain_on_success(leading_condition(Cond::DownedPlantera), expert_gets_rerolls(3098, 40, 1)));
     db.register_to_npc(460, expert_gets_rerolls(4740, 50, 1));
@@ -1644,19 +1595,7 @@ pub fn populate(db: &mut ItemDropDatabase) {
     db.register_to_npc(468, expert_gets_rerolls(4739, 50, 1));
     db.register_to_npc(466, chain_on_success(leading_condition(Cond::DownedPlantera), expert_gets_rerolls(3106, 40, 1)));
     db.register_to_npc(467, chain_on_success(leading_condition(Cond::DownedPlantera), expert_gets_rerolls(3249, 30, 1)));
-    // manual: `RegisterEclipse`'s 463 `DropBasedOnExpertMode` subtree
-    // (`ItemDropDatabase.cs:216-220`); both 3107->3108 chains carry
-    // `hideLootReport: true` (`:218-219`), so 3108 stays out of the report.
-    db.register_to_npc(
-        463,
-        chain_on_success(
-            leading_condition(Cond::DownedPlantera),
-            DropBasedOnExpertMode::new(
-                chain_on_success_hidden(common(3107, 25, 1, 1), common(3108, 1, 100, 200)),
-                chain_on_success_hidden(with_rerolls(3107, 1, 25, 1, 1), common(3108, 1, 100, 200)),
-            ),
-        ),
-    );
+    db.register_to_npc(463, chain_on_success(leading_condition(Cond::DownedPlantera), DropBasedOnExpertMode::new(chain_on_success_hidden(common(3107, 25, 1, 1), common(3108, 1, 100, 200)), chain_on_success_hidden(with_rerolls(3107, 1, 25, 1, 1), common(3108, 1, 100, 200)))));
     db.register_to_npc(587, common(4608, 2, 4, 6));
     db.register_to_npc(586, common(4608, 2, 4, 6));
     db.register_to_npc(620, common(4608, 2, 7, 10));

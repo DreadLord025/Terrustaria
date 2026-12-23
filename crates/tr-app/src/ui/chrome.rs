@@ -1,11 +1,11 @@
 //! Inventory chrome: the equipment page tabs, the defence counter, the guide/craft
 //! text, the PVP/team icons and the hotbar-lock icon.
 //!
-//! Ported from `Main.DrawPageIcons` (`Main.cs:42787`), `Main.DrawDefenseCounter`
-//! (`Main.cs:42108`), `Main.DrawGuideCraftText` (`Main.cs:42184`),
-//! `Main.DrawPVPIcons` (`Main.cs:42654`) and `Main.DrawHotbarLockIcon`
-//! (`Main.cs:42479`). Every literal mirrors the cited line; `Frame(cols, rows,
-//! frameX, frameY)` follows `Utils.Frame` (`Utils.cs:1344`): integer cell sizes
+//! Ported from `Main.DrawPageIcons` (`Main.cs:43920`), `Main.DrawDefenseCounter`
+//! (`Main.cs:43233`), `Main.DrawGuideCraftText` (`Main.cs:43310`),
+//! `Main.DrawPVPIcons` (`Main.cs:43787`) and `Main.DrawHotbarLockIcon`
+//! (`Main.cs:43612`). Every literal mirrors the cited line; `Frame(cols, rows,
+//! frameX, frameY)` follows `Utils.Frame` (`Utils.cs:1356`): integer cell sizes
 //! `tex.Width / horizontalFrames`, `tex.Height / verticalFrames`.
 
 use std::cell::Cell;
@@ -16,10 +16,12 @@ use tr_render::{SheetRect, SpriteRenderer};
 use super::text::{hud_text, hud_text_width, line_height};
 use crate::assets;
 
-/// `Main.OurFavoriteColor = new Color(255, 231, 69)` (`Main.cs:66748`): the glow
-/// behind a hovered page tab (`Main.cs:42799,42811,42823`).
+/// `Main.OurFavoriteColor = new Color(255, 231, 69)` (`Main.cs:892`): the glow
+/// behind a hovered page tab (`Main.cs:43932,43944,43956`).
 const FAVORITE: [f32; 4] = [255.0 / 255.0, 231.0 / 255.0, 69.0 / 255.0, 1.0];
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+/// `Color.Red` (`Main.cs:43958`): the capture-mode tab while `CaptureModeDisabled`.
+const RED: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 
 /// A sheet sub-frame: its atlas UV plus the frame's native (unscaled) size.
 #[derive(Clone, Copy)]
@@ -29,7 +31,7 @@ struct Frame {
     h: f32,
 }
 
-/// `Utils.Frame(horizontalFrames, verticalFrames, frameX, frameY)` (`Utils.cs:1344`):
+/// `Utils.Frame(horizontalFrames, verticalFrames, frameX, frameY)` (`Utils.cs:1356`):
 /// `num = tex.Width / horizontalFrames`, `num2 = tex.Height / verticalFrames`,
 /// rect = `(num * frameX, num2 * frameY, num, num2)` (integer division).
 fn frame(rect: &SheetRect, atlas: (u32, u32), cols: u32, rows: u32, fx: u32, fy: u32) -> Frame {
@@ -50,28 +52,28 @@ fn frame(rect: &SheetRect, atlas: (u32, u32), cols: u32, rows: u32, fx: u32, fy:
 }
 
 /// A whole sheet drawn at its native size (no frame grid): the accessory
-/// visible/hidden ticks (`Main.cs:41455` — `spriteBatch.Draw(value3, new
-/// Vector2(num41, num42), Color.White * 0.7f)`).
+/// visible/hidden ticks (`Main.cs:42549` — `spriteBatch.Draw(value3, new
+/// Vector2(num44, num45), Color.White * 0.7f)`).
 pub fn sheet_frame(rect: &SheetRect, atlas: (u32, u32)) -> ([f32; 4], f32, f32) {
     let f = frame(rect, atlas, 1, 1, 0, 0);
     (f.uv, f.w, f.h)
 }
 
 // ---------------------------------------------------------------------------
-// Page icons — `Main.DrawPageIcons` (`Main.cs:42787-42868`)
+// Page icons — `Main.DrawPageIcons` (`Main.cs:43920-44002`)
 // ---------------------------------------------------------------------------
 
 /// The three tab anchors. Tab order is 2 (misc/equipment), 1 (housing),
 /// 3 (camera), matching the draw/click order in the original.
 const PAGE_TABS: [i32; 3] = [2, 1, 3];
 
-/// `Main.cs:42790-42803`: `vector = (screenWidth - 162, yPos); vector.X += 82f`
+/// `Main.cs:43923-43924`: `vector = (screenWidth - 162, yPos); vector.X += 82f`
 /// → the first tab is at `screenWidth - 80`, each following tab `- 48`.
 pub fn page_tab_x(screen_w: f32, index: usize) -> f32 {
     (screen_w - 162.0 + 82.0) - index as f32 * 48.0
 }
 
-/// `Main.cs:42792,42804,42816`: the `UI/DisplaySlots_*` sheet for a tab, honouring
+/// `Main.cs:43925,43937,43949`: the `UI/DisplaySlots_*` sheet for a tab, honouring
 /// the currently selected equipment page.
 fn page_icon_index(tab: i32, equip_page: i32) -> usize {
     match tab {
@@ -108,15 +110,17 @@ fn page_highlight_index(tab: i32) -> usize {
     }
 }
 
-/// `Main.DrawPageIcons` (`Main.cs:42787`): the three equipment-page tabs at
+/// `Main.DrawPageIcons` (`Main.cs:43920`): the three equipment-page tabs at
 /// `screenWidth - 80 / -128 / -176`, `y = yPos`, scale `0.9`. Returns the hovered
 /// tab number (1/2/3) or `None`.
 ///
-/// The `Main.mouseItem.stack < 1 (|| dye > 0)` guards (`Main.cs:42793,42805,42817`)
-/// gate both the hover highlight and the tab, exactly like [`page_tab_hit`].
-/// `Main.CaptureModeDisabled` (`Main.cs:42821-42825`, which reddens tab 3) is
-/// not modelled — tab 3 is drawn white. `mouse` is an added trailing parameter
-/// (UI coordinates). K10-27.
+/// The `Main.mouseItem.stack < 1 (|| dye > 0)` guards and
+/// `!PlayerInput.IgnoreMouseInterface` (`Main.cs:43926,43938,43950`) gate both
+/// the hover highlight and the tab, exactly like [`page_tab_hit`].
+/// `Main.CaptureModeDisabled` (`Main.cs:43954-43958`): while set, tab 3 draws
+/// no `DisplaySlots_9` highlight and its icon is tinted `Color.Red` instead of
+/// `Color.White`. `mouse` is an added trailing parameter (UI coordinates). K10-27.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_page_icons(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -126,6 +130,8 @@ pub fn draw_page_icons(
     mouse: Vec2,
     mouse_item: (u16, u32),
     has_dye: bool,
+    capture_mode_disabled: bool,
+    ignore_mouse_interface: bool,
 ) -> Option<i32> {
     let mut hovered = None;
     let (_, count) = mouse_item;
@@ -135,23 +141,25 @@ pub fn draw_page_icons(
             continue;
         };
         // `Collision.CheckAABBvAABBCollision(vector, value.Size(), mouse, Vec2.One)`
-        // (`Main.cs:42793`): the *native* (unscaled) tab rectangle at (x, yPos).
+        // (`Main.cs:43926`): the *native* (unscaled) tab rectangle at (x, yPos).
         let geom = mouse.x >= x
             && mouse.x < x + rect.width as f32
             && mouse.y >= y_pos
             && mouse.y < y_pos + rect.height as f32;
         // The same per-tab `Main.mouseItem` gate the click table applies
-        // (`:42793`/`:42805`/`:42817`): a populated cursor draws no highlight.
+        // (`:43926`/`:43938`/`:43950`): a populated cursor draws no highlight;
+        // `!PlayerInput.IgnoreMouseInterface` suppresses it while using an item.
         let gate = match tab {
             2 => count == 0 || has_dye,
             _ => count == 0,
         };
-        let hit = geom && gate;
+        let hit = geom && gate && !ignore_mouse_interface;
         if hit {
             hovered = Some(tab);
         }
-        // Highlight first, then the icon (`Main.cs:42799-42801` etc).
-        if hit {
+        // Highlight first, then the icon (`Main.cs:43932-43934` etc): tab 3's
+        // glow is skipped while `CaptureModeDisabled` (`:43954`).
+        if hit && !(tab == 3 && capture_mode_disabled) {
             if let Some(hl) = lookups.page_icons[page_highlight_index(tab)] {
                 // Origin `new Vector2(2f)` for tabs 2/1, `Vector2.Zero` for tab 3.
                 let o = if tab == 3 { 0.0 } else { 2.0 };
@@ -165,15 +173,21 @@ pub fn draw_page_icons(
             }
         }
         let f = frame(&rect, lookups.atlas_size, 1, 1, 0, 0);
-        r.push_ui_sprite([x, y_pos], [f.w * 0.9, f.h * 0.9], f.uv, WHITE);
+        // `Main.cs:43958`: tab 3 is `Color.Red` while `CaptureModeDisabled`.
+        let tint = if tab == 3 && capture_mode_disabled {
+            RED
+        } else {
+            WHITE
+        };
+        r.push_ui_sprite([x, y_pos], [f.w * 0.9, f.h * 0.9], f.uv, tint);
     }
     hovered
 }
 
 thread_local! {
-    /// `Main.equipPageMouseOver` (`Main.cs:1321`, reset to `-1` at `:3231`):
+    /// `Main.equipPageMouseOver` (`Main.cs:1422`, reset to `-1` at `:3443`):
     /// the last hovered page tab the `DoStatefulTickSound` int overload
-    /// (`:41155`) latches. The fixed `draw_hud` seam carries no per-hover
+    /// (`:3461-3471`, fed at `:42241`) latches. The fixed `draw_hud` seam carries no per-hover
     /// state, so the latch is parked beside the draw like `ui/bars.rs`.
     static EQUIP_PAGE_MOUSE_OVER: Cell<i32> = const { Cell::new(-1) };
     /// `Main.mapStyleMouseOver` (`Main.cs:41055-41126`'s
@@ -183,7 +197,7 @@ thread_local! {
     static MAP_STYLE_MOUSE_OVER: Cell<i32> = const { Cell::new(-1) };
 }
 
-/// `Main.DoStatefulTickSound(ref int flag, int state)` (`Main.cs:3249-3259`):
+/// `Main.DoStatefulTickSound(ref int flag, int state)` (`Main.cs:3461-3471`):
 /// the latch updates on every change and the 12 cue fires on any state but
 /// `-1` (leaving the row is silent, moving between tabs is not).
 pub fn stateful_tick_i32(flag: &mut i32, state: i32) -> bool {
@@ -195,7 +209,7 @@ pub fn stateful_tick_i32(flag: &mut i32, state: i32) -> bool {
 }
 
 /// `Main.DoStatefulTickSound(ref Main.equipPageMouseOver, num22)`
-/// (`Main.cs:41154-41155`): fed `DrawPageIcons`' return, reports whether the
+/// (`Main.cs:42241`): fed `DrawPageIcons`' return (`:42240`), reports whether the
 /// caller plays `PlaySound(12)`.
 pub fn page_hover_tick(hovered: Option<i32>) -> bool {
     EQUIP_PAGE_MOUSE_OVER.with(|flag| {
@@ -206,7 +220,7 @@ pub fn page_hover_tick(hovered: Option<i32>) -> bool {
     })
 }
 
-/// `Main.equipPageMouseOver = -1` (`Main.cs:3231`, inside the inventory reset):
+/// `Main.equipPageMouseOver = -1` (`Main.cs:3443`, inside the inventory reset):
 /// the latch must not survive a closed inventory, otherwise re-opening with the
 /// cursor on the same tab would suppress the `PlaySound(12)` enter tick.
 /// `Main.mapStyleMouseOver` rides the same reset — `DrawInventory` is the only
@@ -217,18 +231,20 @@ pub fn reset_equip_page_hover() {
     MAP_STYLE_MOUSE_OVER.with(|flag| flag.set(-1));
 }
 
-/// `Main.DrawPageIcons`' hit test (`Main.cs:42793`, `:42805`, `:42817`): the
+/// `Main.DrawPageIcons`' hit test (`Main.cs:43926`, `:43938`, `:43950`): the
 /// tab rectangle is the *native* (unscaled) `EquipPage` sheet at
 /// `(page_tab_x(..), yPos)`, and each tab carries its own mouse-item gate:
 ///
-/// * tab 2 — `Main.mouseItem.stack < 1 || Main.mouseItem.dye > 0` (`:42793`),
-/// * tab 1 — `Main.mouseItem.stack < 1` (`:42805`),
-/// * tab 3 — `Main.mouseItem.stack < 1` (`:42817`).
+/// * tab 2 — `Main.mouseItem.stack < 1 || Main.mouseItem.dye > 0` (`:43926`),
+/// * tab 1 — `Main.mouseItem.stack < 1` (`:43938`),
+/// * tab 3 — `Main.mouseItem.stack < 1` (`:43950`).
 ///
-/// All three are unconditional on `!PlayerInput.IgnoreMouseInterface`.
+/// All three also require `!PlayerInput.IgnoreMouseInterface` (`:43926`,
+/// `:43938`, `:43950`), passed as `ignore_mouse_interface`.
 ///
 /// `mouse_item` is `(kind, count)`; the `dye > 0` half of tab 2's gate is the
 /// caller's `has_dye` (the held stack's `Item.dye > 0`).
+#[allow(clippy::too_many_arguments)]
 pub fn page_tab_hit(
     screen: Vec2,
     y_pos: f32,
@@ -236,7 +252,11 @@ pub fn page_tab_hit(
     mouse_item: (u16, u32),
     has_dye: bool,
     sizes: [(f32, f32); 3],
+    ignore_mouse_interface: bool,
 ) -> Option<i32> {
+    if ignore_mouse_interface {
+        return None;
+    }
     let (_, count) = mouse_item;
     for (i, &tab) in PAGE_TABS.iter().enumerate() {
         let x = page_tab_x(screen.x, i);
@@ -258,8 +278,8 @@ pub fn page_tab_hit(
     None
 }
 
-/// The three tab sheets' native sizes, for [`page_tab_hit`]. `Main.cs:42792`,
-/// `:42804`, `:42816` read `TextureAssets.EquipPage` at fixed indices for each
+/// The three tab sheets' native sizes, for [`page_tab_hit`]. `Main.cs:43925`,
+/// `:43937`, `:43949` read `TextureAssets.EquipPage` at fixed indices for each
 /// tab, and every state of one tab shares its size, so the plain form is used.
 pub fn page_tab_sizes(lookups: &assets::Lookups) -> [(f32, f32); 3] {
     let pick = |i: usize| {
@@ -270,13 +290,14 @@ pub fn page_tab_sizes(lookups: &assets::Lookups) -> [(f32, f32); 3] {
     [pick(2), pick(4), pick(8)]
 }
 
-/// The click arm of `Main.DrawPageIcons` (`Main.cs:42828-42858`): the newly
+/// The click arm of `Main.DrawPageIcons` (`Main.cs:43963-43993`): the newly
 /// selected page, or `None` when the press is not a page switch.
 ///
 /// The C# toggles: pressing the already-selected tab falls back to page 0
-/// (`:42853-42857`), otherwise the pressed tab becomes the selection. Tab 3 is
-/// the capture-mode entry (`:42835-42847`) and is **not** a page switch, so it
-/// returns `None` here — capture mode is unported.
+/// (`:43982-43989`), otherwise the pressed tab becomes the selection. Tab 3 is
+/// the capture-mode entry (`:43966-43981`) and is **not** a page switch, so it
+/// returns `None` here — the capture-mode arm itself runs in
+/// `App::handle_inventory_clicks` before this call.
 pub fn page_tab_click(tab: i32, selected: i32) -> Option<i32> {
     if tab == 3 {
         return None;
@@ -284,39 +305,39 @@ pub fn page_tab_click(tab: i32, selected: i32) -> Option<i32> {
     Some(if selected == tab { 0 } else { tab })
 }
 
-/// `ItemSlot.SelectEquipPage` (`ItemSlot.cs:4622-4652`): the page the held item
-/// forces, or `-1` for "no opinion" — in which case `Main.cs:42864-42866` falls
+/// `ItemSlot.SelectEquipPage` (`UI/ItemSlot.cs:4657-4687`): the page the held item
+/// forces, or `-1` for "no opinion" — in which case `Main.cs:43996-44000` falls
 /// back to `Main.EquipPageSelected`.
 ///
-/// Arm order, first match wins (`ItemSlot.cs:4625-4650`): air (`:4625` → `-1`),
-/// `Main.projHook[item.shoot]` (`:4627` → 2), `mountType != -1` (`:4631` → 2),
-/// `vanityPet` (`:4635` → 2), `lightPet` (`:4639` → 2), `dye > 0` with
-/// `EquipPageSelected == 1` (`:4643` → 0), then armour / accessory
-/// (`:4647-4650` → 0).
+/// Arm order, first match wins (`ItemSlot.cs:4660-4685`): air (`:4660` → `-1`),
+/// `Main.projHook[item.shoot]` (`:4662` → 2), `mountType != -1` (`:4666` → 2),
+/// `vanityPet` (`:4670` → 2), `lightPet` (`:4674` → 2), `dye > 0` with
+/// `EquipPageSelected == 1` (`:4678` → 0), then armour / accessory
+/// (`:4682-4685` → 0).
 pub fn select_equip_page(kind: u16, count: u32, selected: i32) -> i32 {
     if count == 0 || kind == 0 {
-        return -1; // `item.IsAir` (`:4625`)
+        return -1; // `item.IsAir` (`:4660`)
     }
     let d = &crate::itemdata::ITEMS[kind as usize];
     if let Some(shoot) = d.projectile {
         if crate::projectile_id::is_hook_projectile(shoot as i32) {
-            return 2; // `Main.projHook[item.shoot]` (`:4627`)
+            return 2; // `Main.projHook[item.shoot]` (`:4662`)
         }
     }
     if d.mount_type != -1 {
-        return 2; // `item.mountType` (`:4631`)
+        return 2; // `item.mountType` (`:4666`)
     }
     if d.buff_type > 0 && crate::buffs::is_vanity_pet(d.buff_type) {
-        return 2; // `Main.vanityPet[item.buffType]` (`:4635`)
+        return 2; // `Main.vanityPet[item.buffType]` (`:4670`)
     }
     if d.buff_type > 0 && crate::buffs::is_light_pet(d.buff_type) {
-        return 2; // `Main.lightPet[item.buffType]` (`:4639`)
+        return 2; // `Main.lightPet[item.buffType]` (`:4674`)
     }
     if d.dye > 0 && selected == 1 {
-        return 0; // `item.dye > 0 && Main.EquipPageSelected == 1` (`:4643`)
+        return 0; // `item.dye > 0 && Main.EquipPageSelected == 1` (`:4678`)
     }
     if d.head_slot != -1 || d.body_slot != -1 || d.leg_slot != -1 || d.accessory {
-        return 0; // `:4647-4650`
+        return 0; // `:4682-4685`
     }
     -1
 }

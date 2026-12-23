@@ -3298,10 +3298,12 @@ fn stationary_trail(
     at: Vec2,
     rot: f32,
 ) {
-    // `:17121` — the sign draw, then `:17122` the NextDouble radius.
+    // `:17121` — the sign draw, then `:17122` the NextDouble radius:
+    // `float num19 = (float)Main.rand.NextDouble() * 2f + 2f` — the cast to
+    // f32 happens BEFORE the multiply/add.
     let sign = if rng.next_max(2) == 1 { -1.0f32 } else { 1.0 };
     let angle = rot + std::f32::consts::FRAC_PI_2 + sign * std::f32::consts::FRAC_PI_2;
-    let r = (rng.next_double() * 2.0 + 2.0) as f32;
+    let r = (rng.next_double() as f32) * 2.0 + 2.0;
     let v = Vec2::new((angle as f64).cos() as f32 * r, (angle as f64).sin() as f32 * r);
     let idx = nd(rng, dust, ctx, world, at, 0, 0, 229, v.x, v.y, 0, Color::default(), 1.0);
     let d = dust.slot_mut(idx);
@@ -3636,7 +3638,10 @@ pub(crate) fn lava_boulder_impact_dust(
 /// (the POST-bounce velocity — the C# reads it after the ladder's reverse).
 /// Draw order per iteration: the rectangle's TWO `NextFloat` (X first,
 /// `Utils.cs:1256-1259`), then the NewDust internals; no post-writes (the
-/// C# discards the dust). Type 322 draws no extra tweak roll.
+/// C# discards the dust). Type 322 draws no extra tweak roll. Then
+/// `:19266-19273` — the `for (num64 < 2 + Main.rand.Next(2))` PooFly loop:
+/// the `Next(2)` bound is re-rolled on EVERY loop test, and each iteration
+/// draws the rectangle pair then the `Spawn_PooFly` prepare draws.
 // TEST-ONLY duplicate: the live body is `projectile_ai_boulder::bounce_ladder`
 // (`:1256-1263`); the witnesses are the only caller here.
 #[allow(dead_code)]
@@ -3657,9 +3662,32 @@ pub(crate) fn poulder_bounce_dust(
         let vx = rx as f32 + rng.next_float() * w as f32;
         let vy = ry as f32 + rng.next_float() * h as f32;
         let at = Vec2::new(vx - 1.0, vy - 1.0);
-        // `:19245` — the speed arguments are pure arithmetic (no draws).
+        // `:19264` — the speed arguments are pure arithmetic (no draws).
         nd(rng, dust, ctx, world, at, 2, 2, 322, -vel.x * 0.5, -vel.y * 0.5, 0, Color::default(), 1.0);
     }
+    // `:19266-19273` — the 2+Next(2) PooFly requests: the bound is re-rolled
+    // on EVERY loop test (the C# puts `Main.rand.Next(2)` in the condition),
+    // then per iteration the rectangle's X/Y float pair and the synchronous
+    // `Spawn_PooFly` → `LittleFlyingCritterParticle.Prepare` draws — the
+    // live `projectile_ai_boulder::bounce_ladder` twin.
+    let mut flies = 0i32;
+    while flies < 2 + rng.next_range(0, 2) {
+        let _ = (rng.next_float(), rng.next_float());
+        poo_fly_prepare_draws(rng);
+        flies += 1;
+    }
+}
+
+/// `Spawn_PooFly`'s `LittleFlyingCritterParticle.Prepare` draws
+/// (`LittleFlyingCritterParticle.cs:44-61`): Next(8), Next(5),
+/// `NextVector2Circular(4, 8)` (2 NextFloat), `NextVector2Circular(1, 1)`
+/// (2 NextFloat), Next(6) — 7 stream steps.
+fn poo_fly_prepare_draws(rng: &mut UnifiedRandom) {
+    let _ = rng.next_range(0, 8);
+    let _ = rng.next_range(0, 5);
+    let _ = (rng.next_float(), rng.next_float());
+    let _ = (rng.next_float(), rng.next_float());
+    let _ = rng.next_range(0, 6);
 }
 
 
@@ -3774,10 +3802,12 @@ mod d53_tests {
         }
     }
 
-    /// W4-d53 — the arrow trail's per-kind dust type + post-arms: 2/82 type 6,
-    /// 172 type 135, 103 type 75 (the lift arm doubles the scale when it
-    /// fires), 278 type 169, 4 type 14 alpha 150, 5 one of 15/57/58 at half
-    /// velocity alpha 150.
+    /// W4-d53 — `Projectile.cs:17046-17088`: the arrow trail's per-kind dust
+    /// type + post-arms: 2/82 type 6, 172 type 135, 103 type 75 (the lift arm
+    /// doubles the scale when it fires), 278 type 169, 4 type 14 alpha 150,
+    /// 5 one of 15/57/58 at half velocity alpha 150. The trail's gates are
+    /// mirrored on a twin stream so the lift arm's `no_gravity`/scale and the
+    /// Jester's `velocity * 0.5` speed argument are pinned exactly.
     #[test]
     fn w4_d53_arrow_trail_writes_the_post_fields() {
         let w = ground_air();
@@ -3794,27 +3824,120 @@ mod d53_tests {
             (5, vec![15, 57, 58]),
         ] {
             let mut rng = UnifiedRandom::new(0);
+            let mut probe = UnifiedRandom::new(0);
             let mut dust = DustPool::new();
-            // Spin until the kind's first dust lands (4's gate is 1-in-5).
-            loop {
+            let mut emitted = 0;
+            let mut lift = false;
+            let mut lift_seen = [false; 2];
+            let mut jx = 0i32;
+            let mut jy = 0i32;
+            // Spin until the kind emits (4's gate is 1-in-5), mirroring every
+            // draw on the twin stream: the 103/278 `Next(2)` lift gate runs
+            // AFTER the NewDust block (`:17056-17070`), 4's `Next(5)` gate
+            // BEFORE (`:17074`), 5's `Next(3)` type pick BEFORE (`:17081`).
+            for _ in 0..60 {
                 drain_burst(
                     &mut rng, &mut dust, &c, &w, 0,
                     DustBurst::ArrowTrail { kind, pos, w: 10, h: 10, vel },
                 );
+                match kind {
+                    2 | 82 => burst_block(&mut probe, 6, 10, 10),
+                    172 => burst_block(&mut probe, 135, 10, 10),
+                    103 => {
+                        burst_block(&mut probe, 75, 10, 10);
+                        lift = probe.next_max(2) == 0;
+                    }
+                    278 => {
+                        burst_block(&mut probe, 169, 10, 10);
+                        lift = probe.next_max(2) == 0;
+                    }
+                    4 => {
+                        if probe.next_max(5) == 0 {
+                            burst_block(&mut probe, 14, 10, 10);
+                        }
+                    }
+                    5 => {
+                        let ty = match probe.next_max(3) {
+                            0 => 15,
+                            1 => 57,
+                            _ => 58,
+                        };
+                        // burst_block's order, keeping the two velocity
+                        // jitter rolls so the half-velocity write can be
+                        // checked exactly (type 57/58 draw no tweak roll).
+                        probe.next_max(10 - 4);
+                        probe.next_max(10 - 4);
+                        jx = probe.next_range(-20, 21);
+                        jy = probe.next_range(-20, 21);
+                        probe.next_max(3);
+                        probe.next_range(-20, 21);
+                        let _ = ty;
+                    }
+                    _ => unreachable!(),
+                }
+                assert_eq!(rng.peek(), probe.peek(), "kind {kind} post-field stream");
                 if dust.slot(0).active {
+                    emitted += 1;
+                    let d = dust.slot(0);
+                    assert!(tys.contains(&d.dust_type), "kind {kind} type {}", d.dust_type);
+                    if kind == 4 || kind == 5 {
+                        assert_eq!(d.alpha, 150, "kind {kind} alpha");
+                    }
+                    match kind {
+                        103 => {
+                            assert_eq!(d.no_gravity, lift, "kind 103 noGravity follows Next(2)");
+                            let (lo, hi) = if lift { (1.12f32, 1.68f32) } else { (0.56, 0.84) };
+                            assert!((lo..=hi).contains(&d.scale), "kind 103 lift={lift} scale {}", d.scale);
+                            if lift {
+                                lift_seen[1] = true;
+                            } else {
+                                lift_seen[0] = true;
+                            }
+                        }
+                        278 => {
+                            assert_eq!(d.no_gravity, lift, "kind 278 noGravity follows Next(2)");
+                            let (lo, hi) = if lift { (0.84f32, 1.26f32) } else { (0.56, 0.84) };
+                            assert!((lo..=hi).contains(&d.scale), "kind 278 lift={lift} scale {}", d.scale);
+                            if lift {
+                                lift_seen[1] = true;
+                            } else {
+                                lift_seen[0] = true;
+                            }
+                        }
+                        5 => {
+                            // `:17087` — the speed arguments are
+                            // `velocity.X * 0.5f, velocity.Y * 0.5f` on top of
+                            // NewDust's `Next(-20, 21) * 0.1` jitter.
+                            assert_eq!(
+                                d.velocity.x,
+                                vel.x * 0.5 + jx as f32 * 0.1,
+                                "kind 5 half-velocity x"
+                            );
+                            assert_eq!(
+                                d.velocity.y,
+                                vel.y * 0.5 + jy as f32 * 0.1,
+                                "kind 5 half-velocity y"
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                for s in dust.slots_mut() {
+                    s.active = false;
+                }
+                if emitted > 0 && !matches!(kind, 103 | 278) {
+                    break;
+                }
+                if emitted > 0 && lift_seen[0] && lift_seen[1] {
                     break;
                 }
             }
-            let d = dust.slot(0);
-            assert!(tys.contains(&d.dust_type), "kind {kind} type {}", d.dust_type);
-            if kind == 4 || kind == 5 {
-                assert_eq!(d.alpha, 150, "kind {kind} alpha");
-            }
-            if kind == 5 {
-                // The Jester's speed argument is half the flight velocity
-                // (the pool's own jitter rides on top, so only the sign of
-                // the x-bias is pinned here — the census test owns the draws).
-                assert!(d.dust_type == 15 || d.dust_type == 57 || d.dust_type == 58);
+            assert!(emitted > 0, "kind {kind} emitted a dust");
+            if matches!(kind, 103 | 278) {
+                assert!(
+                    lift_seen[0] && lift_seen[1],
+                    "kind {kind}: both Next(2) lift branches covered"
+                );
             }
         }
     }
@@ -4094,8 +4217,9 @@ mod d53_tests {
 
     /// W4-d53 — the queue half: a pool tick of a FireArrow (2) with a linked
     /// player queues BOTH the PRE-AI enchantment snapshot and the post-move
-    /// arrow-trail burst; the hostile owner-255 proxy suppresses the
-    /// enchantment lane (the `npcProj` fold) but the arrow trail still fires.
+    /// arrow-trail burst; the `npcProj` gate (`Projectile.cs:17303-17306`)
+    /// suppresses the enchantment lane on an NPC-fired shot while the arrow
+    /// trail still fires.
     #[test]
     fn w4_d53_the_tick_queues_the_bursts() {
         use crate::projectile::{FlailInputs, ProjectilePool, YoyoInputs};
@@ -4103,11 +4227,12 @@ mod d53_tests {
         let mut pl = crate::player::Player::spawn(&w);
         pl.x = 60.0 * 16.0;
         pl.y = 100.0 * 16.0;
+        let player_pos = (pl.x, pl.y);
         let mut pool = ProjectilePool::new();
         pool.spawn(2, 0, Vec2::new(60.0 * 16.0, 100.0 * 16.0), Vec2::new(6.0, 0.0), 10, 4.0, false);
         let mut rng = UnifiedRandom::new(53);
         pool.update(
-            &mut w.clone(), &mut [], Some((pl.x, pl.y)), None, Some(&mut pl),
+            &mut w.clone(), &mut [], Some(player_pos), None, Some(&mut pl),
             YoyoInputs::default(), FlailInputs::default(), &mut rng, 0, false,
         );
         let bursts = pool.drain_dust_bursts();
@@ -4115,18 +4240,25 @@ mod d53_tests {
         let trail = bursts.iter().filter(|b| matches!(b, DustBurst::ArrowTrail { .. })).count();
         assert!(ench >= 1, "the PRE-AI enchantment snapshot queued");
         assert!(trail >= 1, "the post-move arrow trail queued");
-        // The hostile proxy: owner 255 draws no enchantment lane.
+        // The npcProj gate: an NPC-fired shot still queues its trail, but the
+        // enchantment lane is suppressed even with a live player linked (the
+        // old `player = None` shape never reached the `if let Some(pl)` arm).
         let mut pool2 = ProjectilePool::new();
-        pool2.spawn(2, 255, Vec2::new(60.0 * 16.0, 100.0 * 16.0), Vec2::new(6.0, 0.0), 10, 4.0, false);
+        pool2.spawn(2, 0, Vec2::new(60.0 * 16.0, 100.0 * 16.0), Vec2::new(6.0, 0.0), 10, 4.0, false);
+        pool2.slots_mut()[0].npc_proj = true;
         let mut rng2 = UnifiedRandom::new(53);
         pool2.update(
-            &mut w.clone(), &mut [], None, None, None,
+            &mut w.clone(), &mut [], Some(player_pos), None, Some(&mut pl),
             YoyoInputs::default(), FlailInputs::default(), &mut rng2, 0, true,
         );
         let bursts2 = pool2.drain_dust_bursts();
         assert!(
             !bursts2.iter().any(|b| matches!(b, DustBurst::Enchantment(_))),
-            "owner 255 folds the npcProj gate"
+            "npc_proj folds the enchantment lane"
+        );
+        assert!(
+            bursts2.iter().any(|b| matches!(b, DustBurst::ArrowTrail { .. })),
+            "the arrow trail still fires for an npcProj shot"
         );
     }
 
@@ -4609,6 +4741,14 @@ mod d53_tests {
                 -vel.x * 0.5, -vel.y * 0.5, 0, Color::default(), 1.0,
             );
         }
+        // `:19266-19273` — the 2+Next(2) PooFly loop: Next(2) per loop test,
+        // the rectangle pair, then the 7 `Prepare` draws per fly.
+        let mut flies = 0i32;
+        while flies < 2 + mirror.next_range(0, 2) {
+            let _ = (mirror.next_float(), mirror.next_float());
+            poo_fly_prepare_draws(&mut mirror);
+            flies += 1;
+        }
         let act: Vec<usize> = (0..6000).filter(|&i| dust.slot(i).active).collect();
         assert_eq!(act.len(), 10);
         for (k, &i) in act.iter().enumerate() {
@@ -4633,6 +4773,12 @@ mod d53_tests {
                 &mut wrong, &c, &w, at, 2, 2, 322,
                 -vel.x * 0.5, -vel.y * 0.5, 0, Color::default(), 1.0,
             );
+        }
+        let mut flies = 0i32;
+        while flies < 2 + wrong.next_range(0, 2) {
+            let _ = (wrong.next_float(), wrong.next_float());
+            poo_fly_prepare_draws(&mut wrong);
+            flies += 1;
         }
         assert_eq!(wrong.peek(), mirror.peek(), "wrong order spends the same sample count");
         assert!(
@@ -4687,6 +4833,12 @@ mod d53_tests {
                 &mut mirror, &c, &w, Vec2::new(vx - 1.0, vy - 1.0), 2, 2, 322,
                 -vel.x * 0.5, -vel.y * 0.5, 0, Color::default(), 1.0,
             );
+        }
+        let mut flies = 0i32;
+        while flies < 2 + mirror.next_range(0, 2) {
+            let _ = (mirror.next_float(), mirror.next_float());
+            poo_fly_prepare_draws(&mut mirror);
+            flies += 1;
         }
         for i in 0..10 {
             assert_eq!(dust.slot(i).position, mpool.slot(i).position, "1048 dust {i} position");

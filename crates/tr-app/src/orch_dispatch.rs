@@ -220,7 +220,7 @@ pub(crate) fn spawn_orchestra_d54(
         SNAPPING_STONE => orch_dust::snapping_stone(rng, dust, ctx, world, settings.position, settings.movement.x),
         SNAPPING_STONE_MELEE => orch_dust::snapping_stone_melee(rng, dust, ctx, world, settings.position),
         SNAPPING_STONE_SUMMON => orch_dust::snapping_stone_summon(rng, dust, ctx, world, settings.position),
-        PALADINS_HAMMER_SHOCKWAVE => orch_dust::paladins_hammer_shockwave(rng, gen_rng, disco, dust, ctx, world, settings.position, settings.movement),
+        PALADINS_HAMMER_SHOCKWAVE => orch_dust::paladins_hammer_shockwave(rng, gen_rng, disco, dust, ctx, world, settings.position, settings.movement, audio, gore),
         PALADINS_SHIELD_HIT => {
             // `:911-913`/`:941` — the two indices ride the position's
             // truncated components; `Utils.IndexInRange` (Utils.cs:

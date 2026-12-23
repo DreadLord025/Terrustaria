@@ -4722,7 +4722,7 @@ mod tests {
 }
 
 /// S1-P-i47 — the ground-item pickup/stacking witnesses (`Player.GrabItems`
-/// `Player.cs:34905-34976`, `GetItem` `:39330-39399`, `ItemSpace`
+/// `Player.cs:35237-35308`, `GetItem` `:39330-39399`, `ItemSpace`
 /// `:39153-39197`, `WorldItem.TryCombiningIntoNearbyItems`
 /// `WorldItem.cs:157-186`). Written, not run (the code-only swarm).
 #[cfg(test)]

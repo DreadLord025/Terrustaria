@@ -1,12 +1,13 @@
 //! The `Cave Walls` pass (`GenPassNameID.CaveWallsInEnclosedSpaces`,
-//! `WorldGen.cs:17711-17839`): the enclosed-pocket wall retexture — the
+//! `WorldGen.cs:17833-17965`): the enclosed-pocket wall retexture — the
 //! mushroom/snow/lava/cave wall families over the counted pockets
-//! (`countTiles` `:9546-9635`), the remix dirt/grass second sweep, and the
-//! jungle-wall → mud-wall `Spread.Wall2` conversion. Plus `Spread.Wall`
-//! (`:3356-3414`) / `Spread.Wall2` (`:3416-3524`).
+//! (`countTiles` `:9498-9509` / `nextCount` `:9511-9587`), the remix
+//! dirt/grass second sweep, and the jungle-wall → mud-wall `Spread.Wall2`
+//! conversion. Plus `Spread.Wall` (`:3283-3341`) / `Spread.Wall2`
+//! (`:3343-3451`).
 //!
 //! Deviations: the pass-head `Main.tileSolid[162] = false` /
-//! `[226] = true` / `[232] = false` toggles (`:17713-17715`) are modelled
+//! `[226] = true` / `[232] = false` toggles (`:17835-17837`) are modelled
 //! as a local solid predicate for the pass's own reads (the
 //! `liquids.rs::solid_waterfalls` window precedent — the vanilla toggles
 //! persist globally, the port's boot table stands for later passes);
@@ -36,17 +37,17 @@ use crate::world::World;
 /// `tile.wall != 0` treats as walled; see [`has_real_wall`].
 const BASELINE_WALLS: [u16; 3] = [WALL_STONE, WALL_SANDSTONE, 216];
 
-/// `WallID.Sets.CannotBeReplacedByWallSpread` (`WallID.cs:98`):
+/// `WallID.Sets.CannotBeReplacedByWallSpread` (`WallID.cs:60`):
 /// {4, 40, 3, 83, 87, 244, 34}.
 const CANNOT_BE_REPLACED: [u16; 7] = [4, 40, 3, 83, 87, 244, 34];
 
-/// `WallID.Sets.WallSpreadStopsAtAir` (`WallID.cs:99`): {63, 62}.
+/// `WallID.Sets.WallSpreadStopsAtAir` (`WallID.cs:62`): {63, 62}.
 const STOPS_AT_AIR: [u16; 2] = [63, 62];
 
-/// `WorldGen.maxWallOut2` (`WorldGen.cs:4250`, static ctor `:86922`: 5000).
+/// `WorldGen.maxWallOut2` (`WorldGen.cs:4154`: 5000).
 const MAX_WALL_OUT2: i32 = 5000;
 
-/// The pass-head solid window (`:17713-17715`): the breakable ice 162 and
+/// The pass-head solid window (`:17835-17837`): the breakable ice 162 and
 /// the wooden spikes 232 read non-solid, the lihzahrd brick 226 solid.
 fn solid_cave_walls(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
@@ -81,7 +82,7 @@ fn has_real_wall(world: &World, x: i32, y: i32, rock_layer: f64) -> bool {
         && !(BASELINE_WALLS.contains(&t.wall) || (t.wall == WALL_DIRT && (y as f64) < rock_layer))
 }
 
-/// `WorldGen.countTiles`/`nextCount` (`WorldGen.cs:9546-9635`) with the
+/// `WorldGen.countTiles`/`nextCount` (`WorldGen.cs:9498-9509` / `:9511-9587`) with the
 /// `jungle` flag (the third sweep reads `jungle: true` — the wall/lava
 /// bails are skipped). The explicit-stack walk mirrors the recursive DFS
 /// (left→right→up→down, and only OPEN cells are recorded in the visited set),
@@ -118,8 +119,8 @@ fn count_tiles(
             return c;
         }
         // `nextCount` only dedups cells it RECORDS, and it records only the
-        // `!SolidTile` ones (`WorldGen.cs:9625-9627`). The check is still
-        // first (`:9571`), so an already-counted OPEN cell returns here — but
+        // `!SolidTile` ones (`WorldGen.cs:9577-9579`). The check is still
+        // first (`:9523`), so an already-counted OPEN cell returns here — but
         // a solid boundary cell is never inserted, so every open neighbour
         // re-visits it and re-runs the counters, exactly like the recursion
         // (A9-4).
@@ -129,7 +130,7 @@ fn count_tiles(
         let Some(t) = world.tile(x, y) else {
             continue;
         };
-        // `:9575-9584` — the living-wood wall and shimmer bails.
+        // `:9527-9536` — the living-wood wall and shimmer bails.
         if t.wall == 244 {
             c.tiles = max;
             return c;
@@ -138,7 +139,7 @@ fn count_tiles(
             c.tiles = max;
             return c;
         }
-        // `:9585-9605` — the non-jungle wall/lava bails.
+        // `:9537-9557` — the non-jungle wall/lava bails.
         if !jungle {
             if has_real_wall(world, x, y, rock_layer) {
                 c.tiles = max;
@@ -153,7 +154,7 @@ fn count_tiles(
                 }
             }
         }
-        // `:9606-9624` — the kind counters.
+        // `:9558-9576` — the kind counters.
         if t.active() {
             match t.kind {
                 70 => c.shroom += 1,
@@ -163,10 +164,10 @@ fn count_tiles(
                 _ => {}
             }
         }
-        // `:9625-9633` — the open-cell expansion. The record lands only here
+        // `:9577-9585` — the open-cell expansion. The record lands only here
         // (`CountedTiles.Add` is inside `if (!SolidTile)`); the pushes are
         // reversed so the LIFO pop walks left → right → up → down, the C#
-        // recursion's order (`:9629-9632`), keeping the cells under
+        // recursion's order (`:9581-9584`), keeping the cells under
         // `maxTileCount` / the `tiles` cap in the same order (A9-4).
         if !solid_cave_walls(world, x, y) {
             seen.insert((x, y));

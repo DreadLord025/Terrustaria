@@ -1116,6 +1116,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                         .as_ref()
                         .and_then(|e| e.player)
                         .map_or(0, |p| p.misc_counter),
+                    mouse_text_color: self.cw.mouse_text_color,
                     player_colors: crate::ui::PlayerColors::from_player(
                         self.entities.as_ref().and_then(|e| e.player),
                     ),

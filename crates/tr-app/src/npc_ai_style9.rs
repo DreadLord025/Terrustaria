@@ -1462,4 +1462,60 @@ mod tests {
         let ball = Npc::new(NpcKind::ChaosBall, 80.0 * 16.0, 100.0 * 16.0, 1, 0.0);
         assert_eq!(crate::npc_lights_a::npc_light_a(&ball, &w, false), None);
     }
+
+    /// c11456/c11457 — the launch/homing directions use XNA's
+    /// reciprocal-multiply normalize (`1f / (float)Math.Sqrt(x*x+y*y)`
+    /// then multiply), not true division by the length.
+    #[test]
+    fn c11456_normalize_xna_is_reciprocal_multiply() {
+        let (nx, ny) = normalize_xna(3.0, 4.0);
+        let num = 1.0f32 / 5.0f32;
+        assert_eq!((nx, ny), (3.0 * num, 4.0 * num));
+        // Zero length → NaN (the callers' HasNaNs fallback handles it).
+        let (zx, zy) = normalize_xna(0.0, 0.0);
+        assert!(zx.is_nan() && zy.is_nan());
+    }
+
+    /// c11455/c11459/c11460/c11461/c11462/c11463 — type 516 is
+    /// `noTileCollide = false` (`NPC.cs:15445`), so `UpdateCollision`
+    /// re-probes `Collision_WaterCollision` and runs
+    /// `Collision_MoveWhileWet` (`:93828-93845`, `:94068-94088`): in water
+    /// the free axes move at `velocity * 0.5f` (`:6029`) while the collide
+    /// latches stay clear; `Collision_MoveSlopesAndStairFall` and the
+    /// `:91712-91715` X dead-band are part of the same tail.
+    #[test]
+    fn c11460_solar_flare_wet_uses_move_while_wet_and_slope_collision() {
+        let mut w = arena();
+        for x in 96..106 {
+            for y in 99..104 {
+                let i = w.index(x, y);
+                w.tiles[i].liquid = 255;
+            }
+        }
+        let flare_x = 100.0 * 16.0;
+        let player = player_at(&w, 180.0 * 16.0, 100.0 * 16.0);
+        let mut npc = Npc::new(NpcKind::SolarFlare, flare_x, 100.0 * 16.0, 1, 0.0);
+        npc.target = 0; // not the 255 launch sentinel
+        npc.ai[0] = 1.0; // skip the one-shot launch
+        npc.vx = 4.0;
+        npc.vy = 0.0;
+        let mut rng = UnifiedRandom::new(0);
+        step_solo(&mut npc, &w, &player, &mut rng);
+        assert!(npc.wet, "the fresh water probe latched wet");
+        assert!(!npc.collide_x && !npc.collide_y, "free axes are not clipped");
+        let moved_x = npc.x - npc.old_x;
+        let moved_y = npc.y - npc.old_y;
+        assert!(
+            (moved_x - npc.vx * 0.5).abs() < 1e-3,
+            "MoveWhileWet halves the free X axis: moved {moved_x}, vx {}",
+            npc.vx
+        );
+        assert!(
+            (moved_y - npc.vy * 0.5).abs() < 1e-3,
+            "MoveWhileWet halves the free Y axis: moved {moved_y}, vy {}",
+            npc.vy
+        );
+        // The homing steer ran before the wet move.
+        assert!(npc.vx > 4.0, "homing steer precedes the wet move");
+    }
 }

@@ -1,21 +1,22 @@
 //! W4-g87 — the Demon Heart + Minecart Powerup + Pet License permanent
-//! upgrade USE arms (`Player.ItemCheck_OwnerOnlyCode`'s `Player.cs:45192-
-//! 45424` cluster, the unclaimed remainder after the sibling lanes):
+//! upgrade USE arms (`Player.ItemCheck_OwnerOnlyCode`'s `Player.cs:45664-
+//! 45917` cluster, call ladder `:44011-44019`, the unclaimed remainder after
+//! the sibling lanes):
 //!
-//! * **Demon Heart 3335** — `ItemCheck_UseDemonHeart` (`:45192-45200`): the
-//!   permanent expert accessory slot (`extraAccessory`, `:45197`). THE
+//! * **Demon Heart 3335** — `ItemCheck_UseDemonHeart` (`:45664-45672`): the
+//!   permanent expert accessory slot (`extraAccessory`, `:45669`). THE
 //!   headline of the lane.
-//! * **Minecart Powerup 5289** — `ItemCheck_UseMinecartPowerUp` (`:45202-
-//!   45214`): the Super Cart unlock (`unlockedSuperCart`, `:45209`) + the
-//!   `QuickSpawnItem(3353)` Minecart Mech (`:45212`).
-//! * **Pet Licenses 4829/4830/4910** — `ItemCheck_UsePetLicenses` (`:45352-
-//!   45366`) → `LicenseOrExchangePet` (`:45438-45445`) → `NPC.UnlockOrExchangePet`
-//!   (`NPC.cs:80894-80918`): the `boughtCat`/`boughtDog`/`boughtBunny` world
+//! * **Minecart Powerup 5289** — `ItemCheck_UseMinecartPowerUp` (`:45674-
+//!   45686`): the Super Cart unlock (`unlockedSuperCart`, `:45681`) + the
+//!   `QuickSpawnItem(3353)` Minecart Mech (`:45684`).
+//! * **Pet Licenses 4829/4830/4910** — `ItemCheck_UsePetLicenses` (`:45824-
+//!   45838`) → `LicenseOrExchangePet` (`:45910-45917`) → `NPC.UnlockOrExchangePet`
+//!   (`NPC.cs:81873-81897`): the `boughtCat`/`boughtDog`/`boughtBunny` world
 //!   unlocks + the `Misc.License*Used` world text.
 //!
 //! ## The sibling lane boundaries (the g90 DOC-SWEEP census, docs/ANALYSIS.md)
 //!
-//! The rest of the `:45192-45424` cluster is LANDED elsewhere and is NOT here:
+//! The rest of the `:45664-45917` cluster is LANDED elsewhere and is NOT here:
 //! the Life Crystal 29 / Mana Crystal 109 (`crystals.rs`, g88), the Life Fruit
 //! 1291 (`life_fruit.rs`, g88), the Artisan Loaf 5326 (g90), the Torch God's
 //! Favor 5043 (f33), the Combat Book 4382 / Volume Two 5336 + the Peddler's
@@ -35,16 +36,14 @@
 //! stock `useTime 30 / useAnimation 30 / useStyle 4` (`Item.cs`'s 3335/5289
 //! rows), `autoReuse` false — one use per press.
 //!
-//! The Pet Licenses' gate is DIFFERENT (`:45440`): `ItemTimeIsZero &&
+//! The Pet Licenses' gate is DIFFERENT (`:45912`): `ItemTimeIsZero &&
 //! (!petBoughtFlag || NPC.AnyNPCs(npcType))`. The first purchase always passes
 //! (`!petBoughtFlag`); a re-use only passes while the pet is alive (the
-//! exchange). The port ships no TownCat/Dog/Bunny NPC kinds nor the
-//! `TownNPCProfiles` variation table, so the LIVE `AnyNPCs` scan never
-//! answers today (a re-use refuses) and the exchange's `RerollVariation`
-//! folds to the `Misc.PetExchangeFail` line — the unlock (first purchase) is
-//! the live path (ANALYSIS deviation; a6 `d46221b2`'s scan + `!bought` guard
-//! shape, research/263 — the Success leg is the shared f43b contract,
-//! 263 §6.3 / a6 research/138 §12.2).
+//! exchange). The LIVE path is `powerups.rs` (`powerup_item_check` →
+//! `use_pet_license_with` → `town_arrival_pets::exchange_resident_pet`), which
+//! owns 4829/4830/4910 and posts `Misc.PetExchangeSuccess` /
+//! `Misc.PetExchangeFail` (`NPC.cs:81889-81896`); the `pet_license_item_check`
+//! below is a shadowed dead duplicate (its `editing.rs` call was removed).
 //!
 //! ## Persistence
 //!
@@ -75,31 +74,31 @@ use crate::item::ItemSlot;
 use crate::registry;
 use crate::world_sim::editing::start_swing_extras;
 
-/// `ItemID.DemonHeart` 3335 (`ItemID.cs`, `Player.cs:45194`).
+/// `ItemID.DemonHeart` 3335 (`ItemID.cs`, `Player.cs:45666`).
 pub(crate) const DEMON_HEART: u16 = 3335;
-/// `ItemID.MinecartPowerup` 5289 (`Player.cs:45204`).
+/// `ItemID.MinecartPowerup` 5289 (`Player.cs:45676`).
 pub(crate) const MINECART_POWERUP: u16 = 5289;
 /// `ItemID.LicenseCat` 4829 / `LicenseDog` 4830 / `LicenseBunny` 4910
-/// (`Player.cs:45354-45364`).
+/// (`Player.cs:45824-45838`).
 pub(crate) const LICENSE_CAT: u16 = 4829;
 pub(crate) const LICENSE_DOG: u16 = 4830;
 pub(crate) const LICENSE_BUNNY: u16 = 4910;
 /// `ItemID.MinecartMech` 3353 — the Minecart Powerup's `QuickSpawnItem`
-/// reward (`Player.cs:45212`).
+/// reward (`Player.cs:45684`).
 const MINECART_MECH: u16 = 3353;
 
 /// One 60 Hz tick in seconds (the `recall_teleport.rs` convention).
 const ONE_TICK_SECS: f32 = 1.0 / 60.0;
 
 /// The C# INTEGER tick comparisons out of the port's seconds timers
-/// (`Player.cs:4064` `ItemTimeIsZero => itemTime == 0`). g88's
+/// (`Player.cs:4051` `ItemTimeIsZero => itemTime == 0`). g88's
 /// `life_fruit::ticks_of` twin (the merge dedupes).
 fn ticks_of(secs: f32) -> i32 {
     (secs * 60.0).round() as i32
 }
 
 /// The held item's prefixed `useTime` in seconds — `ApplyItemTime`
-/// (`Player.cs:4416-4419` → `SetItemTime(useTime)`), the instance value.
+/// (`Player.cs:4404-4407` → `SetItemTime(useTime)`), the instance value.
 /// g88's `life_fruit::use_time_secs` twin (the merge dedupes).
 fn use_time_secs(held: ItemSlot) -> f32 {
     crate::prefix::prefixed_stats(held.kind, held.prefix)
@@ -108,7 +107,7 @@ fn use_time_secs(held: ItemSlot) -> f32 {
         .unwrap_or_else(|| crate::item::use_time_secs(held.kind))
 }
 
-/// The generic consumable tail (`Player.cs:43280-43326`): one per use
+/// The generic consumable tail (`Player.cs:43691-43737`): one per use
 /// (`CanConsumeConsumableItem` true, no ForceConsumption entry); on the
 /// last stack the slot KEEPS its type with count 0 through the swing and
 /// `itemTime = itemAnimation` (`:43732-43735`). The `TurnToAir` runs at the
@@ -131,11 +130,11 @@ fn consume_one(app: &mut App) {
 }
 
 /// `Player.ItemCheck_CheckCanUse_Inner`'s Demon Heart refusal
-/// (`Player.cs:52051-52054`): `extraAccessory || !Main.expertMode` refuses
+/// (`Player.cs:52711-52714`): `extraAccessory || !Main.expertMode` refuses
 /// the use START — no swing, no UseSound, no consume. The W4-a6 fold-input
 /// adjudication (research/263): a6 `ea478936`'s `use_start_refused` is the
 /// faithful half the grant gate alone misses — `ItemCheck_TryStartUse`
-/// (`:52021-52023`) runs CheckCanUse BEFORE StartActualUse, so a used heart
+/// (`:52681-52700`) runs CheckCanUse BEFORE StartActualUse, so a used heart
 /// or a classic world never even swings. The crystal/fruit caps gate the
 /// GRANT, not the start (the C# has no cap leg here); only 3335 refuses.
 fn use_start_refused(app: &App, kind: u16) -> bool {
@@ -152,9 +151,9 @@ fn use_start_refused(app: &App, kind: u16) -> bool {
 /// `life_fruit::permanent_upgrade_item_check` shape (inlined for branch
 /// self-containment; the merge dedupes onto the shared helper). The use
 /// START (`ItemCheck_StartActualUse` → `ApplyItemAnimation` + the item's
-/// UseSound, `:51680-51698`) on the `controlUseItem && releaseUseItem &&
-/// itemAnimation == 0` edge (`:42733`), gated by `ItemCheck_TryStartUse` →
-/// `ItemCheck_CheckCanUse_Inner` (`:52021-52023`, the Demon Heart refusal
+/// UseSound, `:52381-52423`) on the `controlUseItem && releaseUseItem &&
+/// itemAnimation == 0` edge (`:43143`), gated by `ItemCheck_TryStartUse` →
+/// `ItemCheck_CheckCanUse_Inner` (`:52681-52700`, the Demon Heart refusal
 /// above); the grant on the first action tick inside the animation
 /// (`ItemTimeIsZero`, `StartActualUse` leaves `itemTime` 0). `grant` is the
 /// item's `ItemCheck_Use*` gate + body.
@@ -168,8 +167,8 @@ fn permanent_upgrade_item_check(
     if held.kind != kind {
         return false;
     }
-    // `:42597-42603` CCed → ItemCheck zeroes the animation and returns
-    // BEFORE the `itemTime` countdown (`:42836`), so `itemTime` is neither
+    // `:43003-43008` CCed → ItemCheck zeroes the animation and returns
+    // BEFORE the `itemTime` countdown (`:43244-43246`), so `itemTime` is neither
     // reset nor drained on CCed ticks; it resumes once the CC ends. The dead
     // player runs UpdateDead instead (the recall machine's head).
     if app.player.as_ref().is_some_and(|p| p.dead || p.cced()) {
@@ -188,38 +187,43 @@ fn permanent_upgrade_item_check(
     }
     // `Player.cs:43257` — the `ItemCheck_OwnerOnlyCode` head gate
     // `!JustDroppedAnItem && IsAllowedToHoldItems` wraps the whole use ladder
-    // (`:43595-43607`), so a drop-tick press starts and pays nothing
+    // (`:43257-43265`), so a drop-tick press starts and pays nothing
     // (a08-pw01-1; `IsAllowedToHoldItems` folds true — only mounts 55/56/61
     // clear it, and they also set `noItems`).
     if app.player.as_ref().is_some_and(|p| p.just_dropped_an_item) {
         return false;
     }
     if ticks_of(app.swing) > 0 {
-        // The per-tick arm (`:43598-43599` run every tick of the animation):
+        // The per-tick arm (`:44011-44012` run every tick of the animation):
         // the grant fires when ItemTimeIsZero inside the swing.
         grant(app, held);
         return false;
     }
-    // The press edge (`:42733`): useStyle 4 (HoldUp) ≠ 0, autoReuse false.
+    // The press edge (`:43143`): useStyle 4 (HoldUp) ≠ 0, autoReuse false.
     if app.mine_down && !app.mouse_interface_now() && press_edge {
-        // `ItemCheck_TryStartUse` (`:52021-52023`) → CheckCanUse_Inner
-        // (`:52051-52054`): the used/non-expert Demon Heart refuses the
+        // `ItemCheck_TryStartUse` (`:52681-52700`) → CheckCanUse_Inner
+        // (`:52711-52714`): the used/non-expert Demon Heart refuses the
         // START — no swing, no sound (the a6 fold-input delta).
         if use_start_refused(app, kind) {
             return false;
         }
         // ItemCheck_StartActualUse → ApplyItemAnimation + the item's
-        // UseSound (`:51680-51698`, the shared start_swing_extras seam).
+        // UseSound (`:52381-52423`, the shared start_swing_extras seam).
+        // `:43194` arms `itemAnimation = itemAnimationMax`, then the SAME
+        // ItemCheck's `itemAnimation--` (`:43224`) leaves `max - 1` on the
+        // press tick (the `start_use_timers` fold, editing.rs:723).
         app.swing_max = crate::item::use_animation_secs_of(held.kind, held.prefix);
-        app.swing = app.swing_max;
+        app.swing = (app.swing_max - ONE_TICK_SECS).max(0.0);
         start_swing_extras(app, held.kind);
         app.attack_cd = app.swing_max;
-        // `ApplyItemAnimation`'s tail (`:4496`): reuseDelay = the PREFIXED
+        // `ApplyItemAnimation`'s tail (`:4485`): reuseDelay = the PREFIXED
         // instance value (both stock items carry 0 — the a6 machine's arm).
         app.reuse_delay = crate::prefix::prefixed_stats(held.kind, held.prefix)
             .map_or(0.0, |s| s.reuse_delay as f32 * ONE_TICK_SECS);
-        // StartActualUse leaves itemTime 0 → the grant fires THIS tick.
-        app.item_time = 0.0;
+        // `StartActualUse` never writes `itemTime`, and the C# `:43244-43246`
+        // only decrements a residual timer: leave it untouched so the grant's
+        // `ItemTimeIsZero` leg fires now when it is 0, or defers until the
+        // residual drains inside the running swing (`:45666`/`:45676`).
         grant(app, held);
         app.mine_target = None;
         app.mine_timer = 0.0;

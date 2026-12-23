@@ -1,13 +1,13 @@
 //! The Poltergeist's aiStyle-22 machine (S1-F-13b2 slice C) — `NPC.AI()`'s
-//! `else if (this.aiStyle == 22)` arm (`NPC.cs:24666-25234`) with the
+//! `else if (this.aiStyle == 22)` arm (`NPC.cs:24818-25402`) with the
 //! type-330 (Poltergeist) branches only: the pumpkin-moon flee gate
-//! (`:24670-24673`), the dwell anchor (`ai[0..2]`, the ±16/±40 windows,
-//! `:24722-24764`), the 60-tick flip into the −200 dash that creeps back
-//! at 0.1/tick (`:24747-24754`, `:24772-24775`), the fall gate
-//! (`Bottom.Y > player.Top.Y` → no gravity, `:24971-24976`), the 330 row
+//! (`:24822-24825`), the dwell anchor (`ai[0..2]`, the ±16/±40 windows,
+//! `:24874-24916`), the 60-tick flip into the −200 dash that creeps back
+//! at 0.1/tick (`:24899-24906`, `:24926`), the fall gate
+//! (`Bottom.Y > player.Top.Y` → no gravity, `:25139-25144`), the 330 row
 //! (alpha 0, speed cap 4, `TargetClosest`/`EncourageDespawn(10)`, the 0.9
-//! opposite-velocity damping, `:25148-25168`) and the shared X/Y approach
-//! tails (`:25169-25233`). `SetDefaults` (`NPC.cs:13188-13203`): 24x44,
+//! opposite-velocity damping, `:25316-25336`) and the shared X/Y approach
+//! tails (`:25337-25401`). `SetDefaults` (`NPC.cs:13228-13243`): 24x44,
 //! aiStyle 22, dmg 90, def 44, 1250 HP, alpha 100, kb 0.4, noGravity +
 //! noTileCollide — the identity half landed with S1-F-13b.
 //!
@@ -15,24 +15,24 @@
 //! the arm's shot blocks belong to types 122/169/268 only; the
 //! Poltergeist's offence is its 90-damage contact body. The one RNG draw
 //! on the whole path is the flee branch's `Main.rand.Next(-1, 2) * 1.5f`
-//! when `velocity.X == 0f` (`:24716-24720`) — it rides the caller's
+//! when `velocity.X == 0f` (`:24868-24872`) — it rides the caller's
 //! `UpdateNPCs` stream (`Main.cs:17767`), exactly once per such tick.
 //!
 //! Deliberate stand-ins (house pattern, recorded in ANALYSIS):
-//! - `npcTypeNoAggro` (`:24997-25013`) is constant-false in the port (no
+//! - `npcTypeNoAggro` (`:25165-25181`) is constant-false in the port (no
 //!   aggro table yet) — the scan never runs, as in `npc_target.rs`.
-//! - `flag36` (`AI_GlobalFiringDistanceCheck`, `:24795`) is computed but
+//! - `flag36` (`AI_GlobalFiringDistanceCheck`, `:24947`) is computed but
 //!   read only by the 122/268 shot arms — a pure no-op for 330, dropped.
 //! - `flag30`'s only setters are the type-316 arm and the 169/268 roof
-//!   scan; the `ai[2] >= 30 && num291 == 16` test (`:24743`) is dead C#
+//!   scan; the `ai[2] >= 30 && num291 == 16` test (`:24895`) is dead C#
 //!   (`num291` is always 40 there). For 330 `flag30` is constant-false,
-//!   so `:25030-25038` never fires and is not carried.
+//!   so `:25198-25206` never fires and is not carried.
 
 use crate::npc::{Npc, NpcKind};
 use crate::player::Player;
 use tr_core::{UnifiedRandom, World};
 
-/// `NPC.TargetClosest()` (`NPC.cs:77652-77666`) through the shared
+/// `NPC.TargetClosest()` (`NPC.cs:78605-78619`) through the shared
 /// selection (`npc_target.rs`) — the single session player as slot 0,
 /// the live `aggro` / per-kind `npcTypeNoAggro` values and the
 /// `itemAnimation > 0` flag (`swing_active`, not the seconds counter
@@ -45,31 +45,34 @@ fn target_closest(npc: &mut Npc, world: &World, player: &Player) {
 }
 
 /// One fixed step of the Poltergeist (type 330) through the aiStyle-22
-/// arm (`NPC.cs:24666-25234`), ending with the `noTileCollide` half of
-/// `UpdateCollision` (`:92538-92540`'s `oldVelocity` capture + flag
-/// reset, `:92605-92607`'s `position += velocity`). The caller's `rng`
-/// is the `UpdateNPCs` stream; the machine draws from it only on a flee
-/// tick with `velocity.X == 0f` (`:24718`).
+/// arm (`NPC.cs:24818-25402`), ending with the `noTileCollide` half of
+/// `UpdateNPC` (`:91712-91715`'s X dead-band, `:91735-91737`'s
+/// `oldPosition`/`oldDirection` stamps + `position += velocity`,
+/// `:91738-91741`'s water-perishable cleanse). `UpdateCollision`
+/// (`:93805`, which writes `oldVelocity`/`collideX`/`collideY` at
+/// `:93821-93823`) is skipped for a `noTileCollide` body. The caller's
+/// `rng` is the `UpdateNPCs` stream; the machine draws from it only on a
+/// flee tick with `velocity.X == 0f` (`:24870`).
 pub fn poltergeist_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut UnifiedRandom) {
     debug_assert_eq!(npc.kind, NpcKind::Poltergeist);
-    // `:24668-24673` — flag31: the Poltergeist flees outside the Pumpkin
+    // `:24822-24825` — flag31: the Poltergeist flees outside the Pumpkin
     // Moon. (flag30 is constant-false for 330 — see the module note.)
     let flee = !world.pumpkin_moon;
-    // `:24682-24685` — `justHit` resets the dwell/dash counter. This is
-    // the ONE-TICK `npc.just_hit` strike flag (`NPC.cs:81274`, cleared at
-    // `:90516`), NOT the ~11-tick `hurt_cd` cooldown.
+    // `:24834-24837` — `justHit` resets the dwell/dash counter. This is
+    // the ONE-TICK `npc.just_hit` strike flag (`NPC.cs:82258`, cleared at
+    // `:91755`), NOT the ~11-tick `hurt_cd` cooldown.
     if npc.just_hit {
         npc.ai[2] = 0.0;
     }
     if flee {
-        // `:24714-24721` — the flee drift: one `Next(-1, 2)` draw ONLY
+        // `:24866-24873` — the flee drift: one `Next(-1, 2)` draw ONLY
         // while the body is parked; the C# arms `netUpdate` with it.
         if npc.vx == 0.0 {
             npc.vx = rng.next_range(-1, 2) as f32 * 1.5;
             npc.net_update = true;
         }
     } else if npc.ai[2] >= 0.0 {
-        // `:24722-24764` — the dwell anchor: while the body holds the
+        // `:24874-24916` — the dwell anchor: while the body holds the
         // ±16 px X / ±40 px Y window around `ai[0..1]` (or drifts back
         // against its facing), `ai[2]` counts up; at 60 the ghost flips
         // into the −200 dash. Outside the window the anchor re-latches.
@@ -87,10 +90,10 @@ pub fn poltergeist_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut U
         }
         if near_x && near_y {
             npc.ai[2] += 1.0;
-            // `:24743-24746`'s `ai[2] >= 30 && num291 == 16` is dead C#
+            // `:24895-24898`'s `ai[2] >= 30 && num309 == 16` is dead C#
             // (num291 is 40 here) — not carried.
             if npc.ai[2] >= 60.0 {
-                // `:24747-24754`.
+                // `:24899-24906`.
                 npc.ai[2] = -200.0;
                 npc.facing *= -1;
                 npc.vx *= -1.0;
@@ -98,31 +101,31 @@ pub fn poltergeist_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut U
                 npc.net_update = true;
             }
         } else {
-            // `:24756-24762`.
+            // `:24908-24914`.
             npc.ai[0] = npc.x;
             npc.ai[1] = npc.y;
             npc.ai[2] = 0.0;
             npc.net_update = true;
         }
-        // `:24763`.
+        // `:24915`.
         target_closest(npc, world, player);
     } else {
-        // `:24770-24788` — the dash: the 330 row creeps `ai[2]` at 0.1
+        // `:24922-24940` — the dash: the 330 row creeps `ai[2]` at 0.1
         // (the others at 1), and the facing points AWAY from the player
-        // (`:24780-24787`; the tail's `TargetClosest` re-faces it, exactly
+        // (`:24932-24939`; the tail's `TargetClosest` re-faces it, exactly
         // as the C# does — the away-facing only steers the tile probe).
         npc.ai[2] += 0.1;
         let (pcx, _) = player.center();
         let (cx, _) = npc.center();
         npc.facing = if pcx > cx { -1 } else { 1 };
     }
-    // `:24789-24795` — the tile probe coords + flag36 feed only the
+    // `:24941-24947` — the tile probe coords + flag36 feed only the
     // unported type arms (122/75/169/268/490) — no-ops for 330.
-    // `:24971-24976` — the fall gate: at or below the player's top edge
+    // `:25139-25144` — the fall gate: at or below the player's top edge
     // the 330 row skips the floor scan AND the gravity outright.
     let (_, h) = npc.size();
     let fall = !(npc.y + h > player.y);
-    // `:25039-25072` — the gravity arm (the generic else group: +0.1,
+    // `:25225-25240` — the gravity arm (the generic else group: +0.1,
     // cap 3; the 316-flee special case does not apply).
     if fall {
         npc.vy += 0.1;
@@ -130,7 +133,7 @@ pub fn poltergeist_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut U
             npc.vy = 3.0;
         }
     } else {
-        // `:25094-25101` — the rise brake + the −4 floor.
+        // `:25262-25269` — the rise brake + the −4 floor.
         if npc.direction_y < 0 && npc.vy > 0.0 {
             npc.vy -= 0.1;
         }
@@ -138,8 +141,9 @@ pub fn poltergeist_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut U
             npc.vy = -4.0;
         }
     }
-    // `:25111-25134` — the collision bounces. `noTileCollide` keeps both
-    // flags false (the tail resets them), so these are faithful no-ops.
+    // `:25279-25302` — the collision bounces. `noTileCollide` keeps both
+    // flags false (`UpdateCollision`, which sets them, is skipped for
+    // 330), so these are faithful no-ops.
     if npc.collide_x {
         npc.vx = npc.old_vx * -0.4;
         if npc.facing == -1 && npc.vx > 0.0 && npc.vx < 1.0 {
@@ -158,7 +162,7 @@ pub fn poltergeist_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut U
             npc.vy = -1.0;
         }
     }
-    // `:25148-25168` — the 330 row: the machine zeroes the SetDefaults
+    // `:25316-25336` — the 330 row: the machine zeroes the SetDefaults
     // alpha 100 every tick, the speed cap is 4, the live moon re-picks
     // the target while the off-moon ghost takes the 10-tick despawn
     // encouragement, and the opposite-direction velocity damps at 0.9.
@@ -175,7 +179,7 @@ pub fn poltergeist_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut U
     if npc.facing > 0 && npc.vx < 0.0 {
         npc.vx *= 0.9;
     }
-    // `:25169-25200` — the X approach (0.1 accel, the 0.1 double-add
+    // `:25337-25368` — the X approach (0.1 accel, the 0.1 double-add
     // past the far cap, the 0.05 near-zero brake, the ±4 clamp).
     if npc.facing == -1 && npc.vx > 0.0 - max_x {
         npc.vx -= 0.1;
@@ -198,7 +202,7 @@ pub fn poltergeist_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut U
             npc.vx = max_x;
         }
     }
-    // `:25201-25233` — the Y approach (num320 = 1.5 for every non-490
+    // `:25369-25401` — the Y approach (num345 = 1.5 for every non-490
     // type: 0.04 accel, 0.05 double-add, 0.03 brake, the ±1.5 clamp).
     let max_y = 1.5;
     if npc.direction_y == -1 && npc.vy > 0.0 - max_y {
@@ -222,15 +226,13 @@ pub fn poltergeist_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut U
             npc.vy = max_y;
         }
     }
-    // `UpdateCollision` (`:92538-92540`) + `Collision_MoveWhileDry`
-    // (`:92605-92607`): `oldVelocity` captured, the collide flags reset,
-    // and the `noTileCollide` body integrates straight through tiles.
-    npc.old_vx = npc.vx;
-    npc.old_vy = npc.vy;
-    npc.collide_x = false;
-    npc.collide_y = false;
-    npc.x += npc.vx;
-    npc.y += npc.vy;
+    // `UpdateNPC`'s `noTileCollide` branch (`NPC.cs:91712-91715` the
+    // unconditional X dead-band, `:91735-91737` `oldPosition = position;
+    // oldDirection = direction; position += velocity`, `:91738-91741` the
+    // WetCollision water-perishable cleanse). `UpdateCollision` (`:93805`,
+    // which writes `oldVelocity`/`collideX`/`collideY` at `:93821-93823`)
+    // is skipped for type 330 (`noTileCollide = true`, `:13231`).
+    npc.integrate_no_tile_collide(world);
 }
 
 #[cfg(test)]
@@ -269,7 +271,7 @@ mod tests {
         n
     }
 
-    /// The first tick re-latches the dwell anchor (`:24756-24762`):
+    /// The first tick re-latches the dwell anchor (`:24908-24914`):
     /// `ai[0..1]` take the position, `ai[2]` rests at 0, `netUpdate`
     /// arms — and the 330 row zeroes the SetDefaults alpha 100.
     #[test]
@@ -285,12 +287,12 @@ mod tests {
         assert_eq!(n.ai[1], 60.0 * TILE_PX);
         assert_eq!(n.ai[2], 0.0);
         assert!(n.net_update);
-        assert_eq!(n.alpha, 0, "the machine zeroes the alpha (:25150)");
+        assert_eq!(n.alpha, 0, "the machine zeroes the alpha (:25318)");
         assert_eq!(n.facing, 1, "the player is to the right");
     }
 
     /// While the body holds the ±16/±40 window the counter climbs 1 per
-    /// tick (`:24742`); the X approach drifts 0.1/tick so the first few
+    /// tick (`:24894`); the X approach drifts 0.1/tick so the first few
     /// ticks stay inside the window.
     #[test]
     fn s1_f_13b2c_the_dwell_counter_climbs_inside_the_window() {
@@ -306,9 +308,9 @@ mod tests {
     }
 
     /// At `ai[2] == 60` the ghost flips into the −200 dash
-    /// (`:24747-24754`): the counter rests at −200, the facing and vx
+    /// (`:24899-24906`): the counter rests at −200, the facing and vx
     /// flip, `collideX` clears, `netUpdate` arms. The next tick creeps
-    /// the counter at exactly 0.1 (`:24774`).
+    /// the counter at exactly 0.1 (`:24926`).
     #[test]
     fn s1_f_13b2c_the_sixty_tick_flip_arms_the_dash() {
         let w = world();
@@ -342,7 +344,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(7);
         poltergeist_ai(&mut n, &w, &p, &mut rng);
         assert_eq!(n.ai[2], -100.0f32 + 0.1);
-        // 3.95 + 0.1 = 4.05 → the ±4 clamp (`:25196-25199`).
+        // 3.95 + 0.1 = 4.05 → the ±4 clamp (`:25364-25367`).
         assert_eq!(n.vx, 4.0);
         // Above the cap the approach does not run — no clamp-down.
         n.vx = 10.0;
@@ -351,7 +353,7 @@ mod tests {
     }
 
     /// The left-facing mirror: −3.95 → −4.0, and the opposite-direction
-    /// 0.9 damping + the 0.1/0.05 approach steps (`:25160-25199`).
+    /// 0.9 damping + the 0.1/0.05 approach steps (`:25328-25367`).
     #[test]
     fn s1_f_13b2c_the_left_approach_and_the_opposite_damping() {
         let w = world();
@@ -364,7 +366,7 @@ mod tests {
         assert_eq!(n.facing, -1);
         assert_eq!(n.vx, -4.0);
         // Facing left while moving right: ×0.9, then −0.1, then the
-        // >0 brake +0.05 (`:25160-25163`, `:25169-25179`).
+        // >0 brake +0.05 (`:25328-25331`, `:25337-25347`).
         n.vx = 2.0;
         poltergeist_ai(&mut n, &w, &p, &mut rng);
         let mut expect = 2.0f32 * 0.9;
@@ -374,8 +376,8 @@ mod tests {
     }
 
     /// Below the player's top edge the 330 row skips gravity
-    /// (`:24973-24975`) and the Y approach runs at 0.04 with the ±1.5
-    /// clamp (`:25201-25217`).
+    /// (`:25141-25143`) and the Y approach runs at 0.04 with the ±1.5
+    /// clamp (`:25369-25385`).
     #[test]
     fn s1_f_13b2c_the_fall_gate_and_the_y_approach() {
         let w = world();
@@ -404,8 +406,8 @@ mod tests {
     }
 
     /// RNG witness: the flee branch draws exactly one `Next(-1, 2)`
-    /// when parked (`:24716-24720`) and arms the 10-tick despawn
-    /// encouragement (`:25158`); the stream advances by exactly that
+    /// when parked (`:24868-24872`) and arms the 10-tick despawn
+    /// encouragement (`:25326`); the stream advances by exactly that
     /// one draw.
     #[test]
     fn s1_f_13b2c_the_flee_drift_draws_one_next_on_the_caller_stream() {
@@ -437,11 +439,11 @@ mod tests {
             }
         }
         assert_eq!(n.vx, expect);
-        assert_eq!(n.despawn_timer, 10, "EncourageDespawn(10) (:25158)");
+        assert_eq!(n.despawn_timer, 10, "EncourageDespawn(10) (:25326)");
         assert_eq!(n.alpha, 0);
     }
 
-    /// A moving flee body draws NOTHING (`:24716`'s `velocity.X == 0f`
+    /// A moving flee body draws NOTHING (`:24868`'s `velocity.X == 0f`
     /// gate) — the stream is untouched across the tick.
     #[test]
     fn s1_f_13b2c_the_moving_flee_body_draws_nothing() {
@@ -480,15 +482,15 @@ mod tests {
     }
 
     /// `justHit` (the one-tick `just_hit` strike flag) resets the
-    /// dwell/dash counter (`:24682-24685`) — even mid-dash.
+    /// dwell/dash counter (`:24834-24837`) — even mid-dash.
     #[test]
     fn s1_f_13b2c_the_just_hit_resets_the_counter() {
         let w = world();
         let p = player(&w);
         let mut n = polt(60.0 * TILE_PX, 60.0 * TILE_PX);
         n.ai = [0.0, 0.0, -150.0, 0.0];
-        // `:24682-24685` gates on the ONE-TICK `justHit` strike flag, not the
-        // ~11-tick `hurt_cd` cooldown (`NPC.cs:81274`/`:90516`).
+        // `:24834-24837` gates on the ONE-TICK `justHit` strike flag, not the
+        // ~11-tick `hurt_cd` cooldown (`NPC.cs:82258`/`:91755`).
         n.just_hit = true;
         let mut rng = UnifiedRandom::new(7);
         poltergeist_ai(&mut n, &w, &p, &mut rng);
@@ -496,9 +498,10 @@ mod tests {
         assert_eq!(n.ai[2], 0.0);
     }
 
-    /// `noTileCollide` (`SetDefaults :13191`): the body integrates
-    /// straight through solid tiles, the collide flags stay false and
-    /// `oldVelocity` carries the pre-integration velocity.
+    /// `noTileCollide` (`SetDefaults :13231`): the body integrates
+    /// straight through solid tiles via the raw `UpdateNPC` branch
+    /// (`:91735-91737`), the collide flags stay false and `oldVelocity`
+    /// stays untouched (`UpdateCollision`'s `:93821` never runs).
     #[test]
     fn s1_f_13b2c_the_body_flies_through_tiles() {
         let w = world();
@@ -512,7 +515,9 @@ mod tests {
         assert_eq!(n.x, x0 + n.vx);
         assert_eq!(n.y, y0 + n.vy);
         assert!(!n.collide_x && !n.collide_y);
-        assert_eq!(n.old_vx, n.vx);
-        assert_eq!(n.old_vy, n.vy);
+        assert_eq!(n.old_x, x0);
+        assert_eq!(n.old_y, y0);
+        assert_eq!(n.old_vx, 0.0, "oldVelocity is only written by UpdateCollision");
+        assert_eq!(n.old_vy, 0.0, "oldVelocity is only written by UpdateCollision");
     }
 }

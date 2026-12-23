@@ -23,11 +23,11 @@
 //!   crack type 2) run BEFORE the tile-layer sites (`TileDrawing.cs:737-738`)
 //!   and `hitReplace` runs before `hitTile` in each pair. The port's fused
 //!   cached range
-//!   paints walls and tiles together, so a wall crack under a covering
-//!   solid tile would paint over it — the same z-order approximation the
-//!   pylon pass records; in practice `PickWall` only lands on exposed
-//!   walls (`Player.cs:46384-46444`), so the cracked cell has no active
-//!   block;
+//!   paints walls and tiles together, so the hook runs both pairs after it;
+//!   to keep the C# z-order result (the active block draws over the wall
+//!   crack) `crack_draw_plan` skips a wall-kind record whose cell holds a
+//!   drawing active block (`WallDrawing.cs:206-207` precedes
+//!   `TileDrawing.cs:737-738`);
 //! - `HitTileObject.Clear`'s `crackStyle` roll (`HitTile.cs:29-44`, a static
 //!   `UnifiedRandom` + the no-repeat-of-`lastCrack` loop) is seeded from the
 //!   world seed instead of `DateTime.Now.Ticks` (the port's determinism
@@ -179,7 +179,17 @@ pub(crate) fn crack_draw_plan(
     // that is not echo-hidden (`flag || !invisibleWall()`).
     let visible = match crack_type {
         CRACK_TILE => tile.active() && (show_invisible || !world.invisible_block(x, y)),
-        CRACK_WALL => tile.wall != 0 && (show_invisible || !world.invisible_wall(x, y)),
+        // C# draws the wall cracks at the end of the wall pass
+        // (`WallDrawing.cs:206-207`), BEFORE the solid tile pass draws the
+        // active blocks (`TileDrawing.cs:737-738`), so an active block
+        // covers the wall crack. This port runs both crack pairs after the
+        // fused cached wall+tile pass, so skip the wall crack when the cell
+        // holds a drawing active block — the same final z-order.
+        CRACK_WALL => {
+            tile.wall != 0
+                && (show_invisible || !world.invisible_wall(x, y))
+                && !(tile.active() && (show_invisible || !world.invisible_block(x, y)))
+        }
         _ => false,
     };
     if !visible {
@@ -502,21 +512,15 @@ pub(crate) fn draw_mining_cracks(
 /// increments EVERY slot on each `DrawFreshAnimations` call (`:337`, even
 /// with the wobble setting off).
 ///
-/// c2214 PARTIAL: the exact edge lives in the sim book
-/// (`tr_core::hit_tile::HitTileObject::add_damage`), which has no per-slot
-/// hit generation yet (the cross-file completion: bump a counter beside
-/// `clear_generation` and test it here). Until then the edge is rebuilt
-/// from the book's observable resets:
-/// - `damage` increase (`AddDamage` adds damage, `:61`);
-/// - `time_to_live` increase (`AddDamage` sets it to 60, `:62`; only
-///   `Prune`/`Clear` ever lower it, `:283-331`);
-/// - `clear_generation` advance on a re-occupied slot (`Clear` does NOT
-///   reset `animationTimeElapsed`, `:29-44`; the new `Prepare`+`AddDamage`
-///   does, `:46-51`/`:59-65`) — covers a clear + re-hit between two draws
-///   whose new damage is at or below the last drawn damage.
-/// Residual gap: a zero-damage `AddDamage` (`Player.cs:46145-46155`,
-/// `:46199`) on a non-buffer slot whose TTL is already 60 and whose
-/// damage/generation did not move is indistinguishable from this file.
+/// The reset edge is the sim book's `HitTileObject.hit_generation`, bumped
+/// in `tr_core::hit_tile::HitTileObject::add_damage` on every real
+/// `HitTile.AddDamage` call (the `updateAmount: true` path, after the C#
+/// buffer+0 / preview early-outs, `HitTile.cs:193-200`) — including a
+/// zero-damage hit (`Player.cs:46145-46155`, `:46199`), an `AddDamage(0)`
+/// at TTL 60, and an `AddDamage`+`Prune` in one frame. A change in the
+/// counter resets `elapsed[i] = 0` exactly where C# resets the clock;
+/// `Clear`/`Prepare`/`SetPosition` do not bump it and do not reset the
+/// clock (`:29-44`, `:46-59`).
 ///
 /// One instance per book ([`CrackStyles::wobble`] /
 /// [`CrackStyles::replace_wobble`]): `data[i].animationTimeElapsed` is per
@@ -525,14 +529,9 @@ pub(crate) fn draw_mining_cracks(
 pub(crate) struct FreshWobble {
     /// `HitTileObject.animationTimeElapsed` per slot.
     pub(crate) elapsed: [i32; MAX_HITTILES + 1],
-    /// The `damage` the previous call saw — the `AddDamage` edge detector.
-    pub(crate) last_damage: [i32; MAX_HITTILES + 1],
-    /// The `timeToLive` the previous call saw — `AddDamage` resets it to
-    /// 60 (`HitTile.cs:62`), so a rise is an `AddDamage` edge.
-    pub(crate) last_ttl: [i32; MAX_HITTILES + 1],
-    /// The `clear_generation` of the previous OCCUPIED observation — a
-    /// bump means `Clear` + re-`Prepare` + `AddDamage` happened since.
-    pub(crate) generations: [u32; MAX_HITTILES + 1],
+    /// The `HitTileObject.hit_generation` the previous call saw — the exact
+    /// `AddDamage` reset edge (`HitTile.cs:59-65`).
+    pub(crate) hit_generations: [u32; MAX_HITTILES + 1],
 }
 
 impl Default for FreshWobble {
@@ -545,9 +544,7 @@ impl FreshWobble {
     pub(crate) fn new() -> Self {
         Self {
             elapsed: [0; MAX_HITTILES + 1],
-            last_damage: [0; MAX_HITTILES + 1],
-            last_ttl: [0; MAX_HITTILES + 1],
-            generations: [0; MAX_HITTILES + 1],
+            hit_generations: [0; MAX_HITTILES + 1],
         }
     }
 }
@@ -605,36 +602,16 @@ pub(crate) fn fresh_wobble_quads(
         };
         for i in 0..=MAX_HITTILES {
             let obj = &book.data[i];
-            if obj.kind == 0 {
-                // `Clear` (`HitTile.cs:29-44`) zeroes the slot but leaves
-                // `animationTimeElapsed` alone; the clock keeps advancing.
-                wobble.last_damage[i] = 0;
-                wobble.last_ttl[i] = 0;
-                wobble.elapsed[i] = wobble.elapsed[i].saturating_add(1);
-                continue;
-            }
             // `HitTileObject.AddDamage` (`HitTile.cs:59-65`) resets the clock
-            // on every call (`:63`). The sim book has no hit counter yet
-            // (c2214 PARTIAL), so detect the call from its observable resets:
-            // damage adds (`:61`), TTL jumps back to 60 (`:62`), or the slot
-            // was cleared and re-prepared (`clear_generation` advanced,
-            // `:29-44`; `ttl > 0` rules out a Prepare without AddDamage).
-            let add_damage_edge = obj.damage > wobble.last_damage[i]
-                || obj.time_to_live > wobble.last_ttl[i]
-                // `AddDamage` resets the TTL to 60 (`HitTile.cs:62`); a prune
-                // between draws lowers it and may also lower the damage, so a
-                // prune + `AddDamage` whose added damage still lands below the
-                // last drawn damage leaves `ttl == 60` with a changed damage.
-                // A prune-only observation has `ttl < 60`, so it cannot fire.
-                || (obj.time_to_live == tr_core::hit_tile::TIMETOLIVE
-                    && obj.damage != wobble.last_damage[i])
-                || (obj.clear_generation != wobble.generations[i] && obj.time_to_live > 0);
-            if add_damage_edge {
+            // on every call (`:63`). The sim book bumps `hit_generation` on
+            // every real `HitTile.AddDamage` (`:193-203`), zero-damage hits
+            // included, so a change in the counter is the exact reset edge.
+            // `Clear` (`:29-44`) leaves the clock alone; the slot just keeps
+            // advancing.
+            if obj.hit_generation != wobble.hit_generations[i] {
                 wobble.elapsed[i] = 0;
+                wobble.hit_generations[i] = obj.hit_generation;
             }
-            wobble.last_damage[i] = obj.damage;
-            wobble.last_ttl[i] = obj.time_to_live;
-            wobble.generations[i] = obj.clear_generation;
             wobble.elapsed[i] = wobble.elapsed[i].saturating_add(1);
         }
     }
@@ -1058,10 +1035,19 @@ mod tests {
             "no wall in the cell"
         );
         w.tile_mut(3, 3).unwrap().wall = 4;
+        // The drawing active block covers the wall crack (the C# wall pass
+        // draws the wall crack before the solid tiles).
+        assert_eq!(
+            crack_draw_plan(&w, &rec(3, 3, 85, CRACK_WALL, 2), CRACK_WALL, false),
+            None,
+            "the covering active block hides the wall crack"
+        );
+        w.tile_mut(3, 3).unwrap().flags &= !FLAG_ACTIVE;
         assert_eq!(
             crack_draw_plan(&w, &rec(3, 3, 85, CRACK_WALL, 2), CRACK_WALL, false),
             Some([36.0, 54.0, 16.0, 16.0])
         );
+        w.tile_mut(3, 3).unwrap().flags |= FLAG_ACTIVE;
         // `:63228`: the book-type filter.
         assert_eq!(
             crack_draw_plan(&w, &rec(3, 3, 85, CRACK_WALL, 2), CRACK_TILE, false),
@@ -1148,7 +1134,9 @@ mod tests {
             Some([0.0, 54.0, 16.0, 16.0]),
             "show-invisible reveals it"
         );
-        // The wall gate is independent (`:63250`).
+        // The wall gate is independent (`:63250`): with the block inactive
+        // the wall arm draws and gates only on its own echo coating.
+        w.tile_mut(3, 3).unwrap().flags &= !FLAG_ACTIVE;
         assert_eq!(
             crack_draw_plan(&w, &rec(3, 3, 85, CRACK_WALL, 0), CRACK_WALL, false),
             Some([0.0, 54.0, 16.0, 16.0]),
@@ -1162,6 +1150,15 @@ mod tests {
         assert_eq!(
             crack_draw_plan(&w, &rec(3, 3, 85, CRACK_WALL, 0), CRACK_WALL, true),
             Some([0.0, 54.0, 16.0, 16.0])
+        );
+        // An active block covers the wall crack even when the wall itself is
+        // visible.
+        w.set_invisible_wall(3, 3, false);
+        w.tile_mut(3, 3).unwrap().flags |= FLAG_ACTIVE;
+        assert_eq!(
+            crack_draw_plan(&w, &rec(3, 3, 85, CRACK_WALL, 0), CRACK_WALL, false),
+            None,
+            "the active block draws over the wall crack"
         );
     }
 
@@ -1301,6 +1298,9 @@ mod tests {
     fn w4_g77_the_wall_quads_gate_on_the_wall_not_the_block() {
         let mut w = world_with(1, 3, 3);
         w.tile_mut(3, 3).unwrap().wall = 4;
+        // Inactive block: the wall crack is uncovered (an active block draws
+        // over it, below).
+        w.tile_mut(3, 3).unwrap().flags &= !FLAG_ACTIVE;
         let lm = lit_map(&w);
         let style = LightStyle::for_mode(LightMode::Color);
         let recs = [rec(3, 3, 85, CRACK_WALL, 1), rec(3, 3, 85, CRACK_TILE, 1)];
@@ -1314,9 +1314,13 @@ mod tests {
             crack_quads(&w, &lm, &style, Vec2::ZERO, 0.0, CRACK_WALL, &recs, true).len(),
             1
         );
+        // An active block hides the wall crack (C# wall cracks sit below the
+        // solid tile pass).
+        w.set_invisible_wall(3, 3, false);
+        w.tile_mut(3, 3).unwrap().flags |= FLAG_ACTIVE;
+        assert!(crack_quads(&w, &lm, &style, Vec2::ZERO, 0.0, CRACK_WALL, &recs, false).is_empty());
         // The wall breaks: the wall site draws nothing, the TILE record
         // still draws through the tile site (the block stands).
-        w.set_invisible_wall(3, 3, false);
         w.tile_mut(3, 3).unwrap().wall = 0;
         assert!(crack_quads(&w, &lm, &style, Vec2::ZERO, 0.0, CRACK_WALL, &recs, false).is_empty());
         assert_eq!(
@@ -1478,6 +1482,47 @@ mod tests {
         assert_eq!(
             styles.wobble.elapsed[id], 1,
             "the clear+reuse AddDamage restarted the pulse"
+        );
+        assert_eq!(q.len(), 2);
+        // c20749-c20756: a zero-damage `AddDamage` (`Player.cs:46145-46155`,
+        // `:46199`) at TTL already 60 with unchanged damage/generation still
+        // restarts the clock — `HitTile.cs:63` runs on EVERY call; the edge
+        // is the sim `hit_generation`.
+        for _ in 0..12 {
+            let _ = fresh_wobble_quads(
+                &w, &lm, &style, 0.0, &book, &mut styles, false, false, false,
+            );
+        }
+        assert_eq!(styles.wobble.elapsed[id], 13);
+        let dmg = book.data[id].damage;
+        book.add_damage(id, 0, true);
+        assert_eq!(book.data[id].damage, dmg);
+        assert_eq!(book.data[id].time_to_live, 60);
+        let q = fresh_wobble_quads(
+            &w, &lm, &style, 0.0, &book, &mut styles, false, false, true,
+        );
+        assert_eq!(
+            styles.wobble.elapsed[id], 1,
+            "a zero-damage AddDamage restarts the pulse"
+        );
+        assert_eq!(q.len(), 2);
+        // c20755: an `AddDamage` + `Prune` between two draws (TTL 60 -> 59,
+        // same damage) also restarts — the hit counter, not TTL/damage.
+        for _ in 0..12 {
+            let _ = fresh_wobble_quads(
+                &w, &lm, &style, 0.0, &book, &mut styles, false, false, false,
+            );
+        }
+        book.add_damage(id, 0, true);
+        book.prune(|_, _| true, |_, _| 0);
+        assert_eq!(book.data[id].time_to_live, 59);
+        assert_eq!(book.data[id].damage, dmg);
+        let q = fresh_wobble_quads(
+            &w, &lm, &style, 0.0, &book, &mut styles, false, false, true,
+        );
+        assert_eq!(
+            styles.wobble.elapsed[id], 1,
+            "an AddDamage + Prune restarts the pulse"
         );
         assert_eq!(q.len(), 2);
     }

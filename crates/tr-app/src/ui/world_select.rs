@@ -2740,7 +2740,7 @@ mod tests {
         assert!(!joinable(0, 3));
         assert!(!joinable(3, 0));
         // The surprising consequence of the equality: only the Journey
-        // mismatch rejects (`UIWorldListItem.cs:387-413`), so a Classic
+        // mismatch rejects (`UIWorldListItem.cs:379-405`), so a Classic
         // player "can join" an Expert/Master world by this predicate.
         assert!(joinable(0, 1));
         assert!(joinable(0, 2));
@@ -3094,7 +3094,7 @@ mod tests {
 
     #[test]
     fn k5_14_unknown_size_uses_the_unknown_label() {
-        // `WorldFileData.SetWorldSize` (`:329-348`) reads the `UI.WorldSize*`
+        // `WorldFileData.SetWorldSize` (`:332-351`) reads the `UI.WorldSize*`
         // card strings (`UIWorldListItem.cs:520`), not the creation screen's
         // `Lang.menu[92..94]`. Load the English fixture so the literals below
         // are the real values, not key fallbacks (the culture lock is the

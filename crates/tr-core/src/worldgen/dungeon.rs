@@ -3485,6 +3485,10 @@ pub fn generate_dungeon_with_data_variables(
         .seeds
         .contains(crate::seeds::SeedFlags::FOR_THE_WORTHY);
     let entrance_world_surface = world.world_surface;
+    // `DungeonCrawler.cs:109` — the current dungeon's
+    // `outerPotentialDungeonBounds` is built from `genVars.dungeonSide`, the
+    // side the dungeon's column sits on.
+    let left_dungeon = dungeon_location < world.width / 2;
     // `Main.dungeonY` at the `:497` EarlyDual pass: set by the entrance's
     // `SetOldManSpawnAndSpawnOldManIfDefaultDungeon` (`:474` →
     // `LegacyDungeonEntrance.cs:581`, `DungeonUtils.cs:1670-1673`,
@@ -3508,6 +3512,8 @@ pub fn generate_dungeon_with_data_variables(
             surface_is_desert && !(drunk || no_surface),
             no_surface,
             entrance_world_surface,
+            dual,
+            left_dungeon,
             &mut HallSeed::from_i32(pregen.random_seed),
             r,
         );
@@ -4755,13 +4761,17 @@ fn set_old_man_spawn(world: &mut World, x: i32, y: i32) {
 /// shell wipe (`:540-580`), the wall column pass (`:592-634`), the drunk
 /// strip (`:635-667`) and the 15x3 doorway carve (`:668-707`).
 ///
-/// Deviations (the port carries neither `outerPotentialDungeonBounds` nor
-/// the entity store beyond the gen-NPC ledger): the
-/// `InAnyPotentialDungeonBounds` skip (`:254`/`:410`) and the dual-dungeon
-/// support cutoff (`:247`/`:403`, `worldSurface` is used instead),
-/// `GenerateDungeonTree`/`GenerateDungeonStairs` (`:582-591`, special seeds)
-/// and the paint writes (`TilePaintColor`/`WallPaintColor` are `null` on the
-/// style-0 wrapper, `DungeonGenerationStyles.cs:682-719`). The `:581`
+/// The outer potential-dungeon bounds (`DungeonCrawler.cs:109`,
+/// [`super::dungeon_genvars::create_potential_dungeon_bounds`]) drive both
+/// surface brick-support sweeps: the DualDungeon cutoffs
+/// (`GetDualDungeonBrickSupportCutoffY` / `outerPotentialDungeonBounds.Top - 5`,
+/// `:244-248`/`:400-404`) and the `InAnyPotentialDungeonBounds(x, y - 5)` skip
+/// (`:254-257`/`:410-413`).
+///
+/// Deviations: `GenerateDungeonTree`/`GenerateDungeonStairs` (`:582-591`) are
+/// tracked by c30351/c30352 and the paint writes stay omitted
+/// (`TilePaintColor`/`WallPaintColor` are `null` on the style-0 wrapper,
+/// `DungeonGenerationStyles.cs:682-719`). The `:581`
 /// `SetOldManSpawnAndSpawnOldManIfDefaultDungeon` rows `(old_man_x,
 /// old_man_y)` are returned to the caller, which runs the entity spawn
 /// ([`set_old_man_spawn`]).
@@ -4782,11 +4792,49 @@ fn legacy_entrance(
     buried: bool,
     no_surface: bool,
     world_surface: f64,
+    dual: bool,
+    left_dungeon: bool,
     er: &mut HallSeed,
     r: &mut HallSeed,
 ) -> LegacyEntranceResult {
     let w = world.width;
     let h = world.height;
+    let surface_high = world.surface_high;
+    // `DungeonCrawler.cs:109` — `CreatePotentialDungeonBounds(out inner,
+    // out outer, genVars.dungeonSide == Left, 0.1, 0.05)`: the current
+    // dungeon's `outerPotentialDungeonBounds` (read by
+    // `GetDualDungeonBrickSupportCutoffY`, `DungeonUtils.cs:1641-1648`, and the
+    // second sweep's DualDungeon cutoff, `:400-404`) and, for
+    // `InAnyPotentialDungeonBounds` (`:2141-2154`), every dungeon's outer rect
+    // (both sides under `dualDungeons`, `WorldGen.cs:11483-11486`).
+    let (_, outer_self) = super::dungeon_genvars::create_potential_dungeon_bounds(
+        w,
+        h,
+        world_surface,
+        surface_high,
+        h - 200,
+        left_dungeon,
+        underground,
+    );
+    let outer_any: [super::dungeon_bounds::DungeonBounds; 2] = if dual {
+        let (_, other_side) = super::dungeon_genvars::create_potential_dungeon_bounds(
+            w,
+            h,
+            world_surface,
+            surface_high,
+            h - 200,
+            !left_dungeon,
+            underground,
+        );
+        [outer_self, other_side]
+    } else {
+        [outer_self, outer_self]
+    };
+    // `DungeonUtils.InAnyPotentialDungeonBounds(x, y - 5)`
+    // (`DungeonUtils.cs:2135-2154`).
+    let in_any_potential_dungeon_bounds = |x: i32, y: i32| -> bool {
+        outer_any.iter().any(|b| b.contains_with_fluff(x, y, 0))
+    };
     // `:89-104` — the 120x120 liquid/slope wipe around the anchor.
     let num = 60;
     for k in (i - num)..(i + num) {
@@ -4903,14 +4951,29 @@ fn legacy_entrance(
             }
         }
     }
-    // `:242-290` — the surface brick support (classic cutoff is worldSurface;
-    // the dual arm's `GetDualDungeonBrickSupportCutoffY` is not carried).
-    let cutoff = world_surface;
+    // `:242-290` — the surface brick support: `num21 = Main.worldSurface`
+    // (`:244`), or `GetDualDungeonBrickSupportCutoffY`
+    // (`DungeonUtils.cs:1641-1648`: `outerPotentialDungeonBounds.Top - 5`
+    // underground, `Top - 10` otherwise) under `DualDungeon` (`:245-248`).
+    let cutoff = if dual {
+        if underground {
+            outer_self.top() - 5
+        } else {
+            outer_self.top() - 10
+        }
+    } else {
+        world_surface
+    };
     for x in num3..num4 {
         let mut y = num5;
         while (y as f64) < cutoff {
             let Some(t) = world.tile_mut(x, y) else { y += 1; continue };
             t.liquid = 0;
+            // `:254-257` — `if (DungeonUtils.InAnyPotentialDungeonBounds(x, y - 5)) continue;`
+            if in_any_potential_dungeon_bounds(x, y - 5) {
+                y += 1;
+                continue;
+            }
             let flag = t.active() && !(t.kind == brick || t.kind == cracked);
             let flag2 = t.wall != wall;
             let flag3 = super::dungeon_features::is_dungeon_wall(t.wall);
@@ -5012,13 +5075,21 @@ fn legacy_entrance(
             }
         }
     }
-    // `:397` + `:398-446` — the second surface support sweep.
+    // `:397` + `:398-446` — the second surface support sweep: `num31 =
+    // Main.worldSurface` (`:400`), or `outerPotentialDungeonBounds.Top - 5`
+    // under `DualDungeon` (`:401-404`).
     bounds_union(&mut bounds, num3, num5, num4, world_surface as i32);
+    let cutoff2 = if dual { outer_self.top() - 5 } else { world_surface };
     for x in num3..num4 {
         let mut y = num6;
-        while (y as f64) < cutoff {
+        while (y as f64) < cutoff2 {
             let Some(t) = world.tile_mut(x, y) else { y += 1; continue };
             t.liquid = 0;
+            // `:410-413` — `if (DungeonUtils.InAnyPotentialDungeonBounds(x, y - 5)) continue;`
+            if in_any_potential_dungeon_bounds(x, y - 5) {
+                y += 1;
+                continue;
+            }
             let flag = t.active() && !(t.kind == brick || t.kind == cracked);
             let flag2 = t.wall != wall;
             let flag3 = super::dungeon_features::is_dungeon_wall(t.wall);

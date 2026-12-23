@@ -441,6 +441,15 @@ pub fn step_message_with_flags(
     if message_gate_closed(step, flags, micro_flags) {
         return None;
     }
+    // `Skyblock.denyAllGeneration` / `denySomeGeneration` wrap the WHOLE C#
+    // pass body (`WorldGen.cs:3084-3100`, the `skyblock.rs` tables), so a
+    // pruned pass writes no `progress.Message` at all (audit 4 c31455/c31457:
+    // settle liquids, sand patches, silt, webs, altars, fallen log, …).
+    if super::pipeline::pass_name_id(step)
+        .is_some_and(|vanilla| super::skyblock::skyblock_prunes(vanilla, flags, micro_flags))
+    {
+        return None;
+    }
     match step {
         // `WorldGen.cs:12314-12316` (WavyCaves): only the Don't Starve body
         // assigns the message (the classic table carries no row: the gate
@@ -939,6 +948,54 @@ mod tests {
         assert_eq!(
             step_message_with_crimson("liquids", none, no_micro, true),
             Some(PassMessage::Gen(19))
+        );
+    }
+
+    /// Audit 4 c31455/c31457 — the skyblock denyAll/denySome wrappers close
+    /// every gated pass's message (`WorldGen.cs:3084-3100`, `skyblock.rs`).
+    #[test]
+    fn skyblock_deny_gates_close_the_pass_messages() {
+        use crate::seeds::{MicroSeedFlags as M, SeedFlags as F};
+        let sky = F::from(F::SKYBLOCK);
+        let none = F::none();
+        let no_micro = M::none();
+        // denyAllGeneration: every listed pass under skyblock writes nothing.
+        for step in [
+            "sand patches",
+            "silt",
+            "ores and gems",
+            "webs",
+            "ash blobs",
+            "altars",
+            "lihzahrd temple",
+            "beehives",
+            "cave walls",
+            "settle liquids",
+            "settle liquids again",
+        ] {
+            assert_eq!(
+                step_message_with_flags(step, sky, no_micro),
+                None,
+                "{step} skyblock"
+            );
+            assert!(
+                step_message_with_flags(step, none, no_micro).is_some(),
+                "{step} classic"
+            );
+        }
+        // denySomeGeneration: `place fallen log` is closed on plain skyblock
+        // and opens with one of the eight micro-seeds.
+        assert_eq!(
+            step_message_with_flags("place fallen log", sky, no_micro),
+            None
+        );
+        assert_eq!(
+            step_message_with_flags(
+                "place fallen log",
+                sky,
+                M::from(M::EXTRA_LIQUID)
+            ),
+            Some(PassMessage::Gen(85))
         );
     }
 }

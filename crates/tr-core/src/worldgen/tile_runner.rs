@@ -40,15 +40,15 @@
 //!   `SetupDungeonGenVarVariables`) and the two `allDungeons` tile sets
 //!   (`dungeon_room_content::DungeonTileSets`), and refuses a considered
 //!   dungeon tile inside either rect before the static
-//!   `SET_CAN_BE_CLEARED_DURING_GENERATION` set is read. This mirrors
-//!   `passes2::DualDungeonVeto` (F161/c3335); kept local so this file's
-//!   guard is self-contained (de-dup follow-up).
+//!   `SET_CAN_BE_CLEARED_DURING_GENERATION` set is read. The shared
+//!   `DualDungeonVeto`/`can_be_cleared_during_generation` (F161/c3335) is
+//!   reused by `passes2`'s Mountain Caves walkers.
 
 use super::dungeon_bounds::DungeonBounds;
 use super::dungeon_genvars::create_potential_dungeon_bounds;
 use super::dungeon_room_content::{
-    is_considered_dungeon_tile, DungeonTileSets, CAVERN, CORRUPTION, CRIMSON, DESERT, HALLOW,
-    JUNGLE, SNOW, TEMPLE,
+    is_considered_dungeon_tile, is_considered_dungeon_wall, DungeonTileSets, CAVERN, CORRUPTION,
+    CRIMSON, DESERT, HALLOW, JUNGLE, SNOW, TEMPLE,
 };
 use super::noise::Rng;
 use super::{TILE_ASH, TILE_SAND, WALL_DIRT, WALL_SANDSTONE, WALL_STONE};
@@ -221,15 +221,25 @@ fn place_mud_arm_wall(world: &mut World, k: i32, l: i32, wall: u16) {
 /// `WorldGen.CanBeClearedDuringGeneration`'s `dualDungeons` state
 /// (`WorldGen.cs:81677-81684`): the outer potential-bounds rects of both
 /// dungeons (`DungeonUtils.InAnyPotentialDungeonBounds`) and the
-/// `allDungeons: true` tile set (`GenVars.dungeonGenVars`). Mirrors
-/// `passes2::DualDungeonVeto`.
-struct DualDungeonVeto {
+/// `allDungeons: true` tile/wall sets (`GenVars.dungeonGenVars`).
+///
+/// The rects are rebuilt from the world flags + layer anchors, the exact
+/// inputs `setup_dual_dungeons` feeds `CreatePotentialDungeonBounds` (one
+/// left, one right). The two `DungeonTileSets` are the fixed
+/// `DungeonGenerationStyles` quads (`DungeonCrawler.cs:111-128`: dungeon 0
+/// = [Cavern, evil, Jungle, current], dungeon 1 = [Snow, Desert, Hallow,
+/// Temple]); the rolled `current` style contributes only base-set ids
+/// (`TileID` 41/43/44, `WallID` 7/8/9 and the cracked bricks 481-483), so
+/// omitting that row is membership-identical (`DungeonTileSets::build`
+/// already carries the base `MAIN_TILE_DUNGEON`/`DUNGEON_WALLS` rows).
+/// Shared with `passes2`'s mountain-cave walkers.
+pub(crate) struct DualDungeonVeto {
     sets: [DungeonTileSets; 2],
     outer: [DungeonBounds; 2],
 }
 
 impl DualDungeonVeto {
-    fn for_world(world: &World) -> Option<Self> {
+    pub(crate) fn for_world(world: &World) -> Option<Self> {
         if !world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS) {
             return None;
         }
@@ -259,14 +269,20 @@ impl DualDungeonVeto {
     }
 
     /// `DungeonUtils.InAnyPotentialDungeonBounds(x, y)` (`DungeonUtils.cs:2141-2154`).
-    fn in_any_potential_dungeon_bounds(&self, x: i32, y: i32) -> bool {
+    pub(crate) fn in_any_potential_dungeon_bounds(&self, x: i32, y: i32) -> bool {
         self.outer.iter().any(|b| b.contains(x, y))
     }
 
     /// `DungeonUtils.IsConsideredDungeonTile(type, allDungeons: true)`
     /// (`DungeonUtils.cs:1851-1872`).
-    fn is_considered_dungeon_tile(&self, kind: u16) -> bool {
+    pub(crate) fn is_considered_dungeon_tile(&self, kind: u16) -> bool {
         is_considered_dungeon_tile(&self.sets, 0, kind, true)
+    }
+
+    /// `DungeonUtils.IsConsideredDungeonWall(wall, allDungeons: true)`
+    /// (`DungeonUtils.cs:1936-1957`).
+    pub(crate) fn is_considered_dungeon_wall(&self, wall: u16) -> bool {
+        is_considered_dungeon_wall(&self.sets, 0, wall, true)
     }
 }
 
@@ -275,7 +291,7 @@ impl DualDungeonVeto {
 /// on a dual-dungeons world a considered dungeon tile inside either potential
 /// dungeon's outer bounds is never clearable; otherwise the static
 /// `TileID.Sets.CanBeClearedDuringGeneration` set decides.
-fn can_be_cleared_during_generation(
+pub(crate) fn can_be_cleared_during_generation(
     dual: Option<&DualDungeonVeto>,
     kind: u16,
     x: i32,

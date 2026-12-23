@@ -174,7 +174,7 @@ pub(crate) fn explosion_tick1_draws(p: &Projectile, rng: &mut dyn DropRng) {
     let flag60 = p.kind == DEAD_CELLS_MUSHROOM_BOI_EXPLOSION;
     // The velocity heading the UnitX loops rotate by (`:35104`/`:35112`/
     // `:35134`): `base.velocity.ToRotation()`.
-    let vel_rot = p.vel.y.atan2(p.vel.x);
+    let vel_rot = (p.vel.y as f64).atan2(p.vel.x as f64) as f32;
     let half_w = p.w * 0.5;
     // The resized tick-1 box the `Dust.NewDust` calls pass as w/h; the
     // internals clamp both to 5 for the position jitter (`Dust.cs:160-169`).

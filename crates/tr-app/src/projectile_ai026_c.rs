@@ -1,14 +1,14 @@
 //! AI_026 slice C (S1-D-4b-16) - the ground-pet idle/walk/jump machine
-//! of the aiStyle-26 mega-family (`Projectile.cs:58102-65024`), landed
+//! of the aiStyle-26 mega-family (`Projectile.cs:59077-66044`), landed
 //! for its one row-carrying unclaimed type: the **266** slime minion
 //! (`ProjectileID.BabySlime`, the Slime Staff's summon).
 //!
 //! # The census (the whole remaining block was read)
 //!
 //! Slices A (`task/S1-D-4b-10-melee-a`, the 14 early-return flyers
-//! `:59120-60091`) and B (`task/S1-D-4b-11-melee-b`, the 885/889 spinning
-//! boss heads `:60092-60253`) are landed. The remaining block
-//! `:60254-65024` is the shared ground machine every non-early-return
+//! `:60096-61079`) and B (`task/S1-D-4b-11-melee-b`, the 885/889 spinning
+//! boss heads `:61080-61245`) are landed. The remaining block
+//! `:61246-66044` is the shared ground machine every non-early-return
 //! type falls into. Reading it WHOLE, the type ids it dispatches on are:
 //!
 //! * **ground pets**: 111 (bunny), 112 (penguin), 127 (turtle), 200
@@ -28,11 +28,11 @@
 //! * **minions**: 191-194 (the pygmies, `flag6`), 266 (this slice),
 //!   390-392 (the spiders, `flag7`);
 //! * **Pal summons**: 1094/1113 (foxsparks pair, `flag8` - the
-//!   `ai[0] >= 1000` held-flamethrower state `:59027-59116` returns
+//!   `ai[0] >= 1000` held-flamethrower state `:60003-60092` returns
 //!   early like the flyers).
 //!
 //! Of ALL of those, the port's `proj_data` carries a row for exactly
-//! ONE: **266** (`projectile/data.rs:2237`, `Projectile.cs:3516-3528`:
+//! ONE: **266** (`projectile/data.rs:6565`, `Projectile.cs:3550-3562`:
 //! 24x16, aiStyle 26, penetrate -1, `timeLeft *= 5` -> 18000, `minion =
 //! true`, `minionSlots = 1`, `usesIDStaticNPCImmunity` + cooldown 12,
 //! `netImportant`). The gate routes ONLY the 266; every other type
@@ -45,25 +45,25 @@
 //!
 //! The 266 draws **no `Main.rand` anywhere in `AI_026`**:
 //!
-//! * the head: the pygmy `Next(2, 10)` (`:58919`) is `flag6`-gated -
-//!   not the 266; the Pal sound/appear arms (`:58136-58152`) are
+//! * the head: the pygmy `Next(2, 10)` (`:59894`) is `flag6`-gated -
+//!   not the 266; the Pal sound/appear arms (`:59111-59127`) are
 //!   `flag8`-gated;
-//! * the fly-out arm (`:60387-61548`): the `Next(12, 18)` frame roll
-//!   (`:60623`) is `flag6`-gated; the dust chain (`:61458-61548`)
-//!   EXCLUDES the 266 by type (`:61541`), so its `NewDust` internal
-//!   rolls never fire; the NPC chase scan (`:60418-60435`) draws
+//! * the fly-out arm (`:61381-62555`): the `Next(12, 18)` frame roll
+//!   (`:61617`) is `flag6`-gated; the dust chain (`:62462-62554`)
+//!   EXCLUDES the 266 by type (`:62547`), so its `NewDust` internal
+//!   rolls never fire; the NPC chase scan (`:61412-61429`) draws
 //!   nothing;
-//! * the ground arm (`:61550-65015`): the pygmy spear spawn's three
-//!   draws (`:61698-61705`) are `flag10`-gated; the 266's own scan
-//!   (`:61755-62004`), hop ladder (`:62271-62274`), step-up and frames
-//!   (`:64435-64494`) are pure arithmetic - the 268's dust hop
-//!   (`:63864-63869`) and the Pal dust (`:63725`) are other types'.
+//! * the ground arm (`:62556-66036`): the pygmy spear spawn's three
+//!   draws (`:62704-62712`) are `flag10`-gated; the 266's own scan
+//!   (`:62763-63012`), hop ladder (`:63279-63282`), step-up and frames
+//!   (`:65456-65515`) are pure arithmetic - the 268's dust hop
+//!   (`:64879-64885`) and the Pal dust (`:64746`) are other types'.
 //!
 //! The ONE draw the 266 pays lives in `Update`'s blocked-move chain:
-//! `Main.rand.Next(3)` at `Projectile.cs:17948` - the FIRST operand of
+//! `Main.rand.Next(3)` at `Projectile.cs:17964` - the FIRST operand of
 //! the `&&`, so it fires unconditionally whenever the movement was
-//! blocked (`flag`, `:17896-17899`), even when the owner is dead or the
-//! damage is 0. The 266 passes `CanCutTiles()` (`:15323-15334`: 266 is
+//! blocked (`flag`, `:17912-17915`), even when the owner is dead or the
+//! damage is 0. The 266 passes `CanCutTiles()` (`:15336-15347`: 266 is
 //! on no refusal list), so the draw is CONSUMED on the pass's stream
 //! (`ground_movement`) while the cut itself skips with the unported
 //! tile-cut layer (the `dd2_sentry_step` precedent, ANALYSIS). The
@@ -77,7 +77,7 @@
 //!   line walk, the Book of Skulls precedent).
 //! * `NPC.CanBeChasedBy(this)` -> [`crate::projectile::chaseable`] (the
 //!   three observable fields, the minion-scan precedent).
-//! * `OwnerMinionAttackTargetNPC` (`Projectile.cs:566-576`) -> the
+//! * `OwnerMinionAttackTargetNPC` (`Projectile.cs:569-579`) -> the
 //!   owner's `minion_attack_target_npc` whip mark, exactly the property.
 //! * `Collision.TileCollision(..., ignoreDoors: Main.projPet[266] =
 //!   true, Main.cs:9025)` -> `tile_collision_ignore_doors` (the shared
@@ -85,14 +85,14 @@
 //!   a CLOSED door is non-solid for the pet.
 //! * `base.wet` is LIVE on the projectile row (`Projectile.wet`, written
 //!   by the generic wet machine; the 266 is not `ignoreWater`), so the
-//!   wet-swim branch (`:64475-64489`) runs: owner feet above the pet's
+//!   wet-swim branch (`:65496-65510`) runs: owner feet above the pet's
 //!   bottom with `localAI[0] == 0` gives the buoyant `-0.2` / `*0.95`
 //!   arm, otherwise the dry `velocity.Y += 0.4f`.
-//! * The `UpdatePosition` slope pass (`:20447-20474`,
-//!   `correctSlopeCollision = Main.projPet[266] = true`, `:707`) runs
+//! * The `UpdatePosition` slope pass (`:20468-20495`,
+//!   `correctSlopeCollision = Main.projPet[266] = true`, `:722`) runs
 //!   after the integrate with `fall = false` (the 266 is not in the
-//!   `:20454-20463` fall list) and the full box (`GetCollisionParams`
-//!   anchor 0.5/0.5, `:19869-19871`).
+//!   `:20475-20485` fall list) and the full box (`GetCollisionParams`
+//!   anchor 0.5/0.5, `:19887-19891`).
 //! * `netUpdate` -> the single-player no-op (the pool's convention).
 //! * The petting flag (`flag9`, `:59093`) is
 //!   `player.petting.is_petting && player.petting.proj == whoAmI`; the
@@ -103,9 +103,9 @@
 //! * `Main.player[owner].slime` IS live (`player.rs:505` - the buff-216
 //!   grant side); the keep-alive clear/pin is exact.
 //! * A blocked move only STOPS the minion: the default
-//!   `position += velocity; Kill()` (`:19851-19852`) sits inside the
-//!   `!correctSlopeCollision` gate (`:18398`), which the 266's
-//!   `Main.projPet[266] = true` (`Main.cs:9025` -> `:707`) closes (the
+//!   `position += velocity; Kill()` (`:19871-19872`) sits inside the
+//!   `!correctSlopeCollision` gate (`:18414`), which the 266's
+//!   `Main.projPet[266] = true` (`Main.cs:9025` -> `:722`) closes (the
 //!   `pirate_movement` precedent).
 
 use glam::Vec2;
@@ -136,7 +136,7 @@ struct OwnerView {
     /// `Player.direction` (the port's `facing`).
     dir: i32,
     /// `Player.MinionAttackTargetNPC` - the whip mark
-    /// (`OwnerMinionAttackTargetNPC`, `Projectile.cs:566-576`).
+    /// (`OwnerMinionAttackTargetNPC`, `Projectile.cs:569-579`).
     attack_target: i32,
 }
 
@@ -154,18 +154,18 @@ impl OwnerView {
 }
 
 /// The dispatch seam: `AI()`'s `else if (this.aiStyle == 26)
-/// this.AI_026();` (`Projectile.cs:26416-26419`), gated to the slice-C
+/// this.AI_026();` (`Projectile.cs:26703-26706`), gated to the slice-C
 /// kinds and chained AFTER slices A/B (the kind sets are disjoint).
 /// Returns `false` for every other kind - the caller keeps its
 /// `_ => {}` fall-through, so non-slice routing is byte-identical.
 ///
 /// On a slice-C tick this runs `Update`'s pre-AI `gfxOffY` decay
-/// (`:16740-16764`), the observable `AI_026` head (the owner-inactive
-/// kill `:58104-58108`, the keep-alive `:58449-58459`, the `flag11` pin
-/// `:58944-58947`, the direction band `:58948-58960` + the
-/// `flag12`/`flag13` forcing `:59016-59026`), the ground machine
-/// (`:60254-65015` with the non-266 arms folded out), the
-/// `oldPosition` latch (`:17013`) and `HandleMovement`'s collision +
+/// (`:16750-16774`), the observable `AI_026` head (the owner-inactive
+/// kill `:59079-59083`, the keep-alive `:59424-59434`, the `flag11` pin
+/// `:59919-59922`, the direction band `:59923-59935` + the
+/// `flag12`/`flag13` forcing `:59992-60002`), the ground machine
+/// (`:61246-66036` with the non-266 arms folded out), the
+/// `oldPosition` latch (`:17023`) and `HandleMovement`'s collision +
 /// integrate (`ground_movement`).
 pub(crate) fn ai026_c_tick(
     p: &mut Projectile,
@@ -179,18 +179,27 @@ pub(crate) fn ai026_c_tick(
     if !AI_026_C_KINDS.contains(&p.kind) {
         return false;
     }
-    // `:16740-16764` - the StepUp draw-lift decay rides BEFORE the AI
+    // `:16750-16774` - the StepUp draw-lift decay rides BEFORE the AI
     // (the C# order; `pirate_movement` folds it after its arm instead -
     // this slice keeps the source order).
     gfx_decay(p);
-    // `:58104-58108` - `if (!Main.player[this.owner].active) { this.active
+    // `:59079-59083` - `if (!Main.player[this.owner].active) { this.active
     // = false; return; }`. The port's `None` player is the unresolved /
     // inactive owner (the slice A/B dead-owner precedent).
     let Some(player) = player else {
         p.active = false;
+        // `:17023-17025` - the early return leaves `AI_026`, NOT `Update`:
+        // `oldPosition = position` and `HandleMovement(wetVelocity)` still
+        // run (`:17023-17025`; `UpdatePosition` at `:19878` ->
+        // `:20454-20467`) and `if (!active) return;` is only at `:17037`.
+        // With no owner the `:17497-17500` fall-through stays false, so
+        // pass the pet's own bottom (`owner_bottom - 12 <= bottom`).
+        let owner_bottom = p.pos.y + p.h;
+        p.old_position = p.pos;
+        ground_movement(p, world, owner_bottom, rng);
         return true;
     };
-    // `:58449-58459` - the 266 keep-alive: death clears `player.slime`
+    // `:59424-59434` - the 266 keep-alive: death clears `player.slime`
     // FIRST, then a standing flag pins `timeLeft = 2` (the C# reads the
     // flag after the death write - the slice B order).
     if player.dead {
@@ -199,7 +208,7 @@ pub(crate) fn ai026_c_tick(
     if player.slime {
         p.time_left = 2;
     }
-    // `:58200-58202` + `:58944-58947` - `flag11 = ai[0] == -1 || -2`
+    // `:59175` + `:59919-59922` - `flag11 = ai[0] == -1 || -2`
     // pins `timeLeft = 2` (the despawn request the buff pass writes).
     let flag11 = p.ai[0] == -1.0 || p.ai[0] == -2.0;
     if flag11 {
@@ -209,11 +218,11 @@ pub(crate) fn ai026_c_tick(
     // `:59093` - `flag9`: the owner is petting THIS projectile (the slot
     // is `whoAmI`; `PlayerPettingInfo.proj`).
     let flag9 = player.petting.is_petting && player.petting.proj == slot;
-    // `:58196-58198` - the 266's head `num = 60 + 30 * minionPos`
-    // (the band half-width), then `:58948-58950` re-pins `num = 10`
+    // `:59171-59174` - the 266's head `num = 60 + 30 * minionPos`
+    // (the band half-width), then `:59923-59925` re-pins `num = 10`
     // for the direction band itself - the 60+30 value is dead for the
     // 266 (nothing between the two writes reads it), verbatim skip.
-    // `:58951-58959` - the formation slot BEHIND the owner:
+    // `:59926-59934` - the formation slot BEHIND the owner:
     // `num2 = 40 * (minionPos + 1) * direction`.
     let mut flag2 = false;
     let mut flag3 = false;
@@ -223,7 +232,7 @@ pub(crate) fn ai026_c_tick(
     } else if owner.center.x > p.pos.x + p.w * 0.5 + 10.0 + num2 {
         flag3 = true;
     }
-    // `:59016-59026` - the despawn request forces the direction:
+    // `:59992-60002` - the despawn request forces the direction:
     // `flag12` (ai[0] == -1) walks right (its `num = 30` re-pin is dead
     // - no band re-test follows), `flag13` (ai[0] == -2) stands still.
     if p.ai[0] == -1.0 {
@@ -959,7 +968,7 @@ fn ground_movement(
         p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
         wet_dispatch = Some(wet_drag(p.vel, before, factor));
     } else if p.vel.length() > num2 {
-        // `:17711-17846` - the hoik step loop. `:17603`/`:17728` - the C#
+        // `:17725-17862` - the hoik step loop. `:17603`/`:17728` - the C#
         // query anchor `vector` (`Center - (colWidth, colHeight) *
         // resizeAnchor`, the 0.5/0.5 full box puts it ON `position`) is a
         // LOCAL: the sub-steps query against it and advance it, while the
@@ -979,7 +988,9 @@ fn ground_movement(
         );
         let mut num3 = p.vel.length();
         let num4 = num2;
-        let mut vector8 = safe_normalize(p.vel);
+        // `:17731` - `velocity.SafeNormalize(Vector2.Zero)`: the XNA-exact
+        // sequence (f32 sum, f64 sqrt, f32 reciprocal), not glam's f32 sqrt.
+        let mut vector8 = crate::bow_launch::safe_normalize(p.vel, Vec2::ZERO);
         if tc.vel[1] == 0.0 {
             vector8.y = 0.0;
         }
@@ -990,6 +1001,9 @@ fn ground_movement(
             if num5 > 300 {
                 break;
             }
+            // `:17748` - `vector9 = vector`: the pre-chunk anchor the
+            // per-step `SwitchTiles` compares against (`:17803-17806`).
+            let vector9 = anchor;
             let num6 = num3.min(num4);
             num3 -= num6;
             let step_vel = vector8 * num6;
@@ -1007,6 +1021,23 @@ fn ground_movement(
             // `position` (the 266 keeps `correctSlopeCollision` true).
             anchor += vector10;
             p.vel = vector10;
+            // `:17802-17806` - `flag2 = true`; then the per-step
+            // `Collision.SwitchTiles(this, vector, colWidth, colHeight,
+            // vector9, 4)` when the anchor moved (`flag4` false: 266 is
+            // not in `ForcePlateDetection`, `ProjectileID.cs:297-381`).
+            // Parked on `wants_boulder_switches` for the world-sim drain.
+            flag2 = true;
+            if p.owner == local_owner && anchor != vector9 {
+                p.wants_boulder_switches.push((
+                    anchor.x,
+                    anchor.y,
+                    vector9.x,
+                    vector9.y,
+                    p.w as i32,
+                    p.h as i32,
+                    4,
+                ));
+            }
             zero += p.vel;
         }
         p.vel = zero;
@@ -1014,7 +1045,7 @@ fn ground_movement(
         // skipped for the 266, so the C# anchor `vector` is dead here and
         // `position` was never moved; the integrate below is the one move.
         let _ = anchor;
-        // `:17795-17802` - the last-velocity snap.
+        // `:17811-17818` - the last-velocity snap.
         if (p.vel.x - last_velocity.x).abs() < 0.0001 {
             p.vel.x = last_velocity.x;
         }
@@ -1022,7 +1053,7 @@ fn ground_movement(
             p.vel.y = last_velocity.y;
         }
     } else {
-        // `:17849` - the single collision pass.
+        // `:17865` - the single collision pass.
         let tc = crate::collision::tile_collision_ignore_doors(
             world,
             [p.pos.x, p.pos.y],
@@ -1034,35 +1065,45 @@ fn ground_movement(
         );
         p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
     }
-    // `:17896-17899` - a changed velocity is a blocked move.
+    // `:17912-17915` - a changed velocity is a blocked move (`flag`).
     if p.vel != last_velocity {
-        // `:17948` - `Main.rand.Next(3) == 0 && ...`: the draw is the
+        // `:17926-17963` - the tile-484 cut scan runs FIRST on every
+        // blocked move (no call-site rand): gate `owner == Main.myPlayer
+        // && CanCutTiles() && (friendly || hostile) && damage > 0` (the
+        // 266 passes `CanCutTiles()`, `:15323-15334`; the shared walk
+        // checks the owner/flags/damage).
+        crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, false);
+        // `:17964` - `Main.rand.Next(3) == 0 && ...`: the draw is the
         // FIRST operand - consumed unconditionally on a blocked move
-        // (the 266 passes `CanCutTiles()`, `:15323-15334`). The cut
-        // body skips with the unported layer (module doc).
-        let _ = rng.next_range(0, 3);
-        // `:17986-18398` - the blocked-move type chain: the 266
+        // (even when the cut gates fail); on the 0 roll the
+        // CrackedBricks scan (`:17964-18001`) runs under the same gate.
+        let cut_roll = rng.next_range(0, 3);
+        if cut_roll == 0 {
+            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, true);
+        }
+        // `:18002-18414` - the blocked-move type chain: the 266
         // matches no arm, and the default `position += velocity;
-        // Kill()` (`:19851-19852`) sits INSIDE the
-        // `!correctSlopeCollision` gate (`:18398`) - the 266's
-        // `Main.projPet` true (`Main.cs:8739` -> `:707`) closes it, so
+        // Kill()` (`:19871-19872`) sits INSIDE the
+        // `!correctSlopeCollision` gate (`:18414`) - the 266's
+        // `Main.projPet` true (`Main.cs:9025` -> `:722`) closes it, so
         // a blocked move only STOPS the minion (the `pirate_movement`
         // precedent). No kill, no extra step.
     }
-    // `UpdatePosition` (`:20439-20446`) - `wet ? wetVelocity : velocity`.
+    // `UpdatePosition` (`:20460-20467`) - `wet ? wetVelocity : velocity`.
     // c1892: the wet displacement is the HandleMovement wet arm's
     // `wetVelocity` built above (pre-collision velocity, one TileCollision,
     // changed-axis restore); a dry tick integrates `p.vel`. Re-colliding the
     // already-resolved velocity (the old `wet_velocity` call) compared the
     // post-collision value against itself and halved the blocked offset.
     p.pos += wet_dispatch.unwrap_or(p.vel);
-    // `:20447-20474` - the slope pass: `correctSlopeCollision` is true
-    // for the 266 via `Main.projPet` (`Main.cs:8739` -> `:707`) and the
+    // `:20468-20495` - the slope pass: `correctSlopeCollision` is true
+    // for the 266 via `Main.projPet` (`Main.cs:9025` -> `:722`) and the
     // tile pass above only reaches here with `tileCollide`; the `fall`
-    // flag is false (the 266 is not in the `:20454-20463` list, and its
-    // aiStyle 26 is not 62) and `GetCollisionParams` keeps the full box
-    // at the 0.5/0.5 anchor, so the resize offset is zero. Runs on the
-    // post-integrate position/velocity, exactly the C# order.
+    // flag is false (the 266 is not in the `:20456` skip list nor the
+    // `:20476-20484` fall list, and its aiStyle 26 is not 62) and
+    // `GetCollisionParams` keeps the full box at the 0.5/0.5 anchor, so
+    // the resize offset is zero. Runs on the post-integrate
+    // position/velocity, exactly the C# order.
     let sc = crate::collision::slope_collision(
         world,
         [p.pos.x, p.pos.y],
@@ -1073,6 +1114,25 @@ fn ground_movement(
     );
     p.pos = Vec2::new(sc.pos[0], sc.pos[1]);
     p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
+    // `:19879-19884` - the tail
+    // `Collision.SwitchTiles(this, position + vector25, colWidth,
+    // colHeight, oldPosition + vector25, 4)`: `!flag2` (the hoik loop
+    // already parked its per-step calls), `flag4`/`flag5` false (266 is
+    // not in `ForcePlateDetection`, `ProjectileID.cs:297-381`), the local
+    // owner, `tileCollide` (held here: the `!tile_collide` arm returned
+    // above) and a moved box. `vector25 = Size/2 - (colWidth, colHeight)
+    // * resizeAnchor` is ZERO for the 266's 24x16 box and 0.5/0.5 anchor.
+    if !flag2 && p.owner == local_owner && p.pos != p.old_position {
+        p.wants_boulder_switches.push((
+            p.pos.x,
+            p.pos.y,
+            p.old_position.x,
+            p.old_position.y,
+            p.w as i32,
+            p.h as i32,
+            4,
+        ));
+    }
 }
 
 /// The follow-up slices' map of the remaining block - every per-type
@@ -1230,14 +1290,14 @@ mod tests {
     /// RNG untouched.
     #[test]
     fn the_gate_leaves_non_slice_kinds_byte_identical() {
-        let w = world();
+        let mut w = world();
         let mut p = owner(&w);
         for kind in [BABY_EATER, SKELETRON_PET, 111u16] {
             let mut slot = slime(480.0, 480.0);
             slot.kind = kind;
             let before = slot.clone();
             let mut rng = RecordRng::default();
-            assert!(!ai026_c_tick(&mut slot, 0, &w, &[], Some(&mut p), &mut rng));
+            assert!(!ai026_c_tick(&mut slot, 0, &mut w, &[], Some(&mut p), &mut rng, 0));
             assert_eq!(slot.pos, before.pos);
             assert_eq!(slot.vel, before.vel);
             assert_eq!(slot.time_left, before.time_left);
@@ -1249,10 +1309,10 @@ mod tests {
     /// `:58104-58108` - an inactive owner kills the minion.
     #[test]
     fn an_absent_owner_kills_the_minion() {
-        let w = world();
+        let mut w = world();
         let mut slot = slime(480.0, 480.0);
         let mut rng = RecordRng::default();
-        assert!(ai026_c_tick(&mut slot, 0, &w, &[], None, &mut rng));
+        assert!(ai026_c_tick(&mut slot, 0, &mut w, &[], None, &mut rng, 0));
         assert!(!slot.active);
         assert!(rng.draws.is_empty());
     }
@@ -1261,7 +1321,7 @@ mod tests {
     /// death clears the flag FIRST, so the death tick does not pin.
     #[test]
     fn the_keep_alive_pins_and_the_death_clears_first() {
-        let w = world();
+        let mut w = world();
         let mut p = owner(&w);
         // At the formation slot (40 px BEHIND the owner - `num2 = 40 *
         // (minionPos + 1) * direction` puts the slot at `center - num2`,
@@ -1271,11 +1331,11 @@ mod tests {
         let mut slot = slime(cx - 40.0 - 12.0, cy - 8.0);
         p.slime = true;
         let mut rng = RecordRng::default();
-        assert!(ai026_c_tick(&mut slot, 0, &w, &[], Some(&mut p), &mut rng));
+        assert!(ai026_c_tick(&mut slot, 0, &mut w, &[], Some(&mut p), &mut rng, 0));
         assert_eq!(slot.time_left, 2, "the standing flag pins");
         slot.time_left = 18000;
         p.dead = true;
-        assert!(ai026_c_tick(&mut slot, 0, &w, &[], Some(&mut p), &mut rng));
+        assert!(ai026_c_tick(&mut slot, 0, &mut w, &[], Some(&mut p), &mut rng, 0));
         assert!(!p.slime, "death clears");
         assert_eq!(slot.time_left, 18000, "the cleared flag does not pin");
     }
@@ -1285,14 +1345,14 @@ mod tests {
     /// fly-out decision is skipped (flag11), the ground arm runs.
     #[test]
     fn the_despawn_request_pins_and_forces_the_direction() {
-        let w = world();
+        let mut w = world();
         let mut p = owner(&w);
         let (cx, cy) = p.center();
         for (state, expect_walk) in [(-1.0f32, true), (-2.0, false)] {
             let mut slot = slime(cx - 40.0 - 12.0, cy - 8.0);
             slot.ai[0] = state;
             let mut rng = RecordRng::default();
-            assert!(ai026_c_tick(&mut slot, 0, &w, &[], Some(&mut p), &mut rng));
+            assert!(ai026_c_tick(&mut slot, 0, &mut w, &[], Some(&mut p), &mut rng, 0));
             assert_eq!(slot.time_left, 2, "ai[0] = {state}");
             if expect_walk {
                 assert!(slot.vel.x > 0.0, "flag12 walks right");
@@ -1314,14 +1374,14 @@ mod tests {
     /// 150-px below-surface idle range, beyond the +/-10 band).
     #[test]
     fn the_walking_slime_hops() {
-        let w = ground_world();
+        let mut w = ground_world();
         let mut p = owner(&w);
         p.x = 500.0;
         p.y = 640.0 - p.height; // the owner stands on the floor too
         let mut slot = slime(400.0, 640.0 - 16.0);
         slot.vel = Vec2::ZERO;
         let mut rng = RecordRng::default();
-        assert!(ai026_c_tick(&mut slot, 0, &w, &[], Some(&mut p), &mut rng));
+        assert!(ai026_c_tick(&mut slot, 0, &mut w, &[], Some(&mut p), &mut rng, 0));
         // The hop impulse -6 + the 0.4 gravity = -5.6; the collision
         // pass keeps it (moving up, away from the floor).
         assert!(
@@ -1338,20 +1398,20 @@ mod tests {
     /// 60-tick attack cooldown; without one it stays false.
     #[test]
     fn the_attack_window_flips_friendly_and_pins_the_cooldown() {
-        let w = ground_world();
+        let mut w = ground_world();
         let mut p = owner(&w);
         p.x = 500.0;
         p.y = 640.0 - p.height;
         let mut slot = slime(400.0, 640.0 - 16.0);
         let npc = target_npc(450.0, 640.0 - 24.0);
         let mut rng = RecordRng::default();
-        assert!(ai026_c_tick(&mut slot, 0, &w, &[npc], Some(&mut p), &mut rng));
+        assert!(ai026_c_tick(&mut slot, 0, &mut w, &[npc], Some(&mut p), &mut rng, 0));
         assert!(slot.friendly, "the attack window is friendly");
         assert_eq!(slot.local_ai[0], 60.0, "the attack cooldown");
         // No NPC -> the else arm clears friendly (`:61999-62002`).
         let mut idle = slime(400.0, 640.0 - 16.0);
         idle.friendly = true;
-        assert!(ai026_c_tick(&mut idle, 0, &w, &[], Some(&mut p), &mut rng));
+        assert!(ai026_c_tick(&mut idle, 0, &mut w, &[], Some(&mut p), &mut rng, 0));
         assert!(!idle.friendly, "no target -> friendly false");
         assert!(rng.draws.is_empty(), "the scan draws no rand");
     }
@@ -1363,12 +1423,12 @@ mod tests {
     /// the out-of-world guard (`:16684`) does not fire first.
     #[test]
     fn the_far_teleport_snaps_without_draws() {
-        let w = world();
+        let mut w = world();
         let mut p = owner(&w);
         let (cx, cy) = p.center();
         let mut slot = slime(cx + 2500.0 - 12.0, cy - 8.0);
         let mut rng = RecordRng::default();
-        assert!(ai026_c_tick(&mut slot, 0, &w, &[], Some(&mut p), &mut rng));
+        assert!(ai026_c_tick(&mut slot, 0, &mut w, &[], Some(&mut p), &mut rng, 0));
         // The teleport snaps the center; the decision does NOT set
         // ai[0] (flag23 stays false), so the GROUND arm runs on the
         // snapped position: the band walks it left (the formation slot
@@ -1415,7 +1475,7 @@ mod tests {
         let mut slot = slime(400.0, 640.0 - 16.0);
         slot.vel = Vec2::new(-3.0, 0.0);
         let mut rng = RecordRng::default();
-        assert!(ai026_c_tick(&mut slot, 0, &w, &[], Some(&mut p), &mut rng));
+        assert!(ai026_c_tick(&mut slot, 0, &mut w, &[], Some(&mut p), &mut rng, 0));
         assert_eq!(
             rng.draws,
             vec!["range(0,3)".to_string()],
@@ -1479,7 +1539,7 @@ mod tests {
         slot.wet = true;
         slot.vel = Vec2::new(-3.2, -5.6);
         let mut rng = RecordRng::default();
-        ground_movement(&mut slot, &w, 640.0, &mut rng);
+        ground_movement(&mut slot, &mut w, 640.0, 0, &mut rng);
         // Pre-collision (-3.2, -5.6): the single TileCollision snaps X to
         // the wall offset -1.0 (rx + 16 - pos.x = 400 - 401) and keeps the
         // unblocked Y -5.6. X changed -> wetVelocity.X = -1.0 (not -0.5);
@@ -1527,7 +1587,7 @@ mod tests {
         slot.wet = true;
         slot.vel = Vec2::new(-3.2, -5.6);
         let mut rng = RecordRng::default();
-        ground_movement(&mut slot, &w, 640.0, &mut rng);
+        ground_movement(&mut slot, &mut w, 640.0, 0, &mut rng);
         // The door is skipped: post == before, so wetVelocity =
         // (-3.2, -5.6) * 0.5 = (-1.6, -2.8) and no blocked-move draw fires.
         assert!(

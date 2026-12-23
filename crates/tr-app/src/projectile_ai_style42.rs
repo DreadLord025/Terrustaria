@@ -4,7 +4,7 @@
 //!
 //! ## Census (research/156 row 42 — was 26d, registry §3)
 //!
-//! ONE vanilla member: CrystalLeaf 226 (`ProjectileID.cs:1006`,
+//! ONE vanilla member: CrystalLeaf 226 (`ProjectileID.cs:904`,
 //! `SetDefaults` `Projectile.cs:3145-3157`: `netImportant`, 22×42,
 //! friendly, `tileCollide = false`, `penetrate = -1`, `timeLeft *= 5`,
 //! `light = 0.4f`, `ignoreWater = true`). WIRED in H2-7: `proj_data` row 226
@@ -38,21 +38,30 @@
 //! placement re-pins the position every tick — the wiring caller's generic
 //! move adds the (zero) velocity on top, faithful.
 //!
+//! ## Port limitation (gravity flip)
+//!
+//! The wiring caller (`projectile.rs` aiStyle-42 dispatch arm) hardcodes
+//! `grav_dir: 1.0` and `net_offset: Vec2::ZERO`: the port folds
+//! `Player.gravDir = 1` and has no player gravity-flip state yet. The
+//! `gravDir == -1` orbit flip (`:28136-28144`) is therefore witness-only
+//! (covered by `w4_d5_s42_the_gravity_flip_mirrors_the_orbit`); when
+//! gravity flipping lands, feed the player's `gravDir` and `netOffset`
+//! into `CrystalLeafOwner`.
+//!
 //! ## RNG by construction
 //!
 //! The arm draws NO `Main.rand` (`:28126-28190` contains no Next/NextFloat;
-//! neither does `CanBeChasedBy`/`CanHit`). The fn takes no
-//! RNG parameter; `w4_d5_s42_the_arm_draws_no_rng` pins a `UnifiedRandom`
-//! state across the idle, scan and fire ticks.
+//! neither does `CanBeChasedBy`/`CanHit`). The fn takes no RNG parameter,
+//! so the arm cannot touch the shared `UnifiedRandom` stream by construction.
 
 use crate::npc::Npc;
 use crate::projectile::{Projectile, can_hit, chaseable};
 use glam::Vec2;
 use tr_core::World;
 
-/// `ProjectileID.CrystalLeaf` (`ProjectileID.cs:1006`).
+/// `ProjectileID.CrystalLeaf` (`ProjectileID.cs:904`).
 pub const CRYSTAL_LEAF: u16 = 226;
-/// `ProjectileID.CrystalLeafShot` (`ProjectileID.cs:1008`) — the spawn kind.
+/// `ProjectileID.CrystalLeafShot` (`ProjectileID.cs:906`) — the spawn kind.
 pub const CRYSTAL_LEAF_SHOT: u16 = 227;
 /// `Player.crystalLeafDamage` (`Player.cs:824`, initialised to 100).
 pub const CRYSTAL_LEAF_DAMAGE: i32 = 100;
@@ -76,13 +85,15 @@ pub struct CrystalLeafOwner {
     pub center: Vec2,
     /// `player.gfxOffY`.
     pub gfx_off_y: f32,
-    /// `player.netOffset`.
+    /// `player.netOffset` — the wiring caller passes `Vec2::ZERO`.
     pub net_offset: Vec2,
-    /// `player.gravDir` (1 or −1).
+    /// `player.gravDir` (1 or −1) — the wiring caller hardcodes `1.0`
+    /// (no gravity flip in the port), so the −1 arm is witness-only.
     pub grav_dir: f32,
     /// `player.crystalLeafCooldown` — read AND written (the 40-tick re-arm).
     pub cooldown: i32,
-    /// `Main.mouseTextColor` (the 190..255 pulse, `app/flow.rs:2403`).
+    /// `Main.mouseTextColor` (the 190..255 pulse, `Main.cs:18496-18503`,
+    /// `app/frame/draw.rs:1779-1790`).
     pub mouse_text_color: u8,
 }
 
@@ -175,7 +186,6 @@ pub fn crystal_leaf_step(
 mod tests {
     use super::*;
     use crate::npc::NpcKind;
-    use tr_core::UnifiedRandom;
 
     fn air() -> World {
         World::new("t".into(), 200, 120)
@@ -312,22 +322,5 @@ mod tests {
         o.cooldown = 0;
         let npcs = [zombie_at(1701.0, 940.0)];
         assert!(crystal_leaf_step(&mut p, &w, &npcs, &mut o, 0).is_none());
-    }
-
-    /// RNG-free by construction: the idle, scan and fire ticks leave the
-    /// stream untouched (the module-doc contract).
-    #[test]
-    fn w4_d5_s42_the_arm_draws_no_rng() {
-        let w = air();
-        let mut rng = UnifiedRandom::new(42);
-        let mut control = UnifiedRandom::new(42);
-        let npcs = [zombie_at(1100.0, 940.0)];
-        for cooldown in [0, 40, 0] {
-            let mut p = leaf();
-            let mut o = owner_at(1000.0, 1000.0);
-            o.cooldown = cooldown;
-            let _ = crystal_leaf_step(&mut p, &w, &npcs, &mut o, 0);
-        }
-        assert_eq!(rng.next_range(0, 1000), control.next_range(0, 1000));
     }
 }

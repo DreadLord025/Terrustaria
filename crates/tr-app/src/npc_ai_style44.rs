@@ -121,7 +121,8 @@
 //! * The X approach (`:31049-31083`) keeps the C#'s asymmetric
 //!   double-add: the second `-= num710` fires only when the velocity
 //!   is still on the WRONG side of ±num712 after the first step
-//!   (crossing zero adds num710/2 instead), then the cap. The Y
+//!   (still on the wrong side of zero adds num710/2; crossing zero
+//!   skips it), then the cap. The Y
 //!   approach (`:31088-31111`) double-adds while moving toward the
 //!   anchor from the wrong side, then clamps ±num713. All f32, in
 //!   source order; `num712 *= 0.8f` and `num710 *= 0.7f` are f32
@@ -336,7 +337,7 @@ pub fn style44_step(npc: &mut Npc, env: &mut Style44Env<'_>) {
     // `:30930-30931` — the change latch, AFTER the 587 block.
     let num663 = npc.target;
     let num664 = npc.facing;
-    // `:30932-30941` — the retarget gate. `Collision.CanHit(Center, 1,
+    // `:31192-31201` — the retarget gate. `Collision.CanHit(Center, 1,
     // 1, player.Center, 1, 1)` — the 1×1 centre sight walk; the C#
     // pins ai[0] = 90 while the player is visible (or wet/dead/none),
     // counts down only while sight is broken, and calls TargetClosest
@@ -918,7 +919,7 @@ mod tests {
         assert_eq!(n3.vy, -0.01, "y == anchor takes the else (:31358)");
     }
 
-    /// `NPC.cs:30964-30985` — the antlion separation: same-type
+    /// `NPC.cs:31224-31245` — the antlion separation: same-type
     /// active siblings inside the Manhattan width push ±0.05 per
     /// axis; the self slot, other types and inactive slots are
     /// skipped; ties push +.
@@ -942,14 +943,14 @@ mod tests {
         // The X approach then adds num710 = 0.08 (facing +1, far
         // target). The Y approach adds 0.03 TWICE: the anchor is far
         // below (495 - 75 = 420), the first add leaves vy at -0.02,
-        // still < 0 -> the wrong-side double-add (`:31091-31094`).
+        // still < 0 -> the wrong-side double-add (`:31351-31354`).
         assert_eq!(n.vx, vx0 - 0.05 + 0.08);
         assert_eq!(n.vy, vy0 - 0.05 + 0.03 + 0.03);
-        // `:30963` runs BEFORE the loop: the tilt reads the entry vx.
+        // `:31223` runs BEFORE the loop: the tilt reads the entry vx.
         assert_eq!(n.rotation, vx0 * 0.1);
     }
 
-    /// `NPC.cs:30963`/`:30996` — the rotation is written BEFORE the
+    /// `NPC.cs:31223`/`:31256` — the rotation is written BEFORE the
     /// separation loop, so it reads the pre-separation velocity.
     #[test]
     fn s1_d_3_s44_the_antlion_tilt_reads_the_pre_separation_velocity() {
@@ -966,7 +967,7 @@ mod tests {
         assert_eq!(n.vx, 1.0 - 0.05 + 0.06, "the push then the approach");
     }
 
-    /// `NPC.cs:31020-31033` — 587: the raw-player-Y anchor, the zero
+    /// `NPC.cs:31280-31293` — 587: the raw-player-Y anchor, the zero
     /// dead band, and the daytime flee (anchor 0 + facing flip).
     #[test]
     fn s1_d_3_s44_the_eyeball_fish_flees_at_dawn() {
@@ -977,7 +978,7 @@ mod tests {
         n.alpha = 0;
         n.facing = 1;
         style44_step(&mut n, &mut b.env(EYEBALL_FLYING_FISH));
-        assert_eq!(n.facing, -1, "daytime flips the facing (:31032)");
+        assert_eq!(n.facing, -1, "daytime flips the facing (:31292)");
         // Anchor 0 - 125 (the far-band lift) = -125: the fish rises.
         assert!(n.vy < 0.0, "the dawn anchor is above");
         // Night: the anchor is the player's raw Y (489), no flip.
@@ -992,9 +993,9 @@ mod tests {
         assert!(n2.vy > 0.0, "night: chase the player's raw Y");
     }
 
-    /// `NPC.cs:31112-31123` — the wet tail: damp the sink ×0.95,
+    /// `NPC.cs:31372-31383` — the wet tail: damp the sink ×0.95,
     /// lift 0.5, cap −4; 587 is exempt. NOTE the C# clamp order: the
-    /// ±num713 clamps (`:31104-31111`) run BEFORE the tail, so the
+    /// ±num713 clamps (`:31364-31371`) run BEFORE the tail, so the
     /// −4 cap is dead for the family (num713 ≤ 3.5 < 4 and the lift
     /// only lowers vy from ≥ −num713) — kept verbatim, witnessed by
     /// the fast riser landing on −num713 − 0.5, NOT −4.
@@ -1011,8 +1012,8 @@ mod tests {
         // -> double-add -> 0.98; then ×0.95, then −0.5.
         assert_eq!(n.vy, ((1.0 - 0.01) - 0.01) * 0.95 - 0.5);
         // A fast riser: the steering clamps −10 to −num713 = −1 FIRST
-        // (`:31104`), then the tail lifts to −1.5 — the −4 cap
-        // (`:31119`) never fires (dead by the clamp order).
+        // (`:31364`), then the tail lifts to −1.5 — the −4 cap
+        // (`:31379`) never fires (dead by the clamp order).
         let mut n2 = flyer(100.0, 480.0, 32.0, 18.0);
         n2.target = 0;
         n2.wet = true;
@@ -1029,10 +1030,10 @@ mod tests {
         // 587's anchor: raw player Y 489 minus the far-band 125
         // (num716 294 > num715 250) = 364 < 480 -> the else branch:
         // 1 - 0.09 = 0.91, still > 0 -> double-add -> 0.82. No wet tail.
-        assert_eq!(n3.vy, (1.0 - 0.09) - 0.09, "no wet tail for 587 (:31112)");
+        assert_eq!(n3.vy, (1.0 - 0.09) - 0.09, "no wet tail for 587 (:31372)");
     }
 
-    /// `NPC.cs:30891-30908` — the materialize: the alpha-255 tick
+    /// `NPC.cs:31144-31164` — the materialize: the alpha-255 tick
     /// launches at −6, arms netUpdate, fades by 15; the fade floors
     /// at 0 and the trail stops.
     #[test]
@@ -1046,7 +1047,7 @@ mod tests {
         // The launch kick is overwritten by the steering tail in the
         // same tick (the C#'s order) — the witness is the burst's
         // velocity post-write: dust vel += velocity * 0.5 with the
-        // −6 launch still live at :30901.
+        // −6 launch still live at :31157.
         let d = b.pool.slot(0);
         assert!(d.active);
         // 15 burst + 2 trail dusts occupied slots 0..16 (the 1-in-3
@@ -1102,7 +1103,7 @@ mod tests {
             twin.next_range(-20, 21);
             twin.next_max(3);
             twin.next_range(-20, 21);
-            twin.next_float(); // scale only — no fadeIn (:30925)
+            twin.next_float(); // scale only — no fadeIn (:31184)
             spawned += 1;
         }
         assert_eq!(spawned, (0..DUST_SENTINEL).filter(|&i| b.pool.slot(i).active).count());
@@ -1110,7 +1111,7 @@ mod tests {
         assert_eq!(twin.next(), b.rng.next());
     }
 
-    /// `NPC.cs:30942-30945` — the netUpdate clear: the burst arms the
+    /// `NPC.cs:31202-31205` — the netUpdate clear: the burst arms the
     /// flag, but an unchanged target/facing clears it in the same
     /// tick; a real change keeps it.
     #[test]
@@ -1120,7 +1121,7 @@ mod tests {
         n.alpha = 255;
         n.target = 255; // the pick WILL change -> flag survives
         style44_step(&mut n, &mut b.env(EYEBALL_FLYING_FISH));
-        assert!(n.net_update, "255 -> 0 is a change (:30942 keeps it)");
+        assert!(n.net_update, "255 -> 0 is a change (:31202 keeps it)");
         // Steady state: target 0, facing already settled, old_*
         // latched — the burst arms the flag, the clear removes it.
         let mut n2 = flyer(100.0, 100.0, 32.0, 18.0);
@@ -1133,7 +1134,58 @@ mod tests {
         assert!(!n2.net_update, "unchanged pick: the clear fires");
     }
 
-    /// `NPC.cs:70104-70119` — the antlion flap: 3-tick stride over 9
+    /// Empty `players` and a short `player_wet` must stay total (C#
+    /// indexes the fixed 256-slot `Main.player[]`): the port falls back to
+    /// `NO_TARGET` / `wet = false` instead of underflowing `len() - 1`.
+    #[test]
+    fn s1_d_3_s44_empty_player_slices_fall_back_to_no_target() {
+        let world = World::new("t".into(), 200, 120);
+        let c = ctx();
+        let mut n = flyer(100.0, 100.0, 32.0, 18.0);
+        n.target = 0;
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(12345);
+        let mut env = Style44Env {
+            npc_type: FLYING_FISH,
+            self_index: 0,
+            siblings: &[],
+            world: &world,
+            players: &[],
+            player_wet: &[],
+            ticker: 7,
+            dust: &mut pool,
+            dust_ctx: &c,
+            rng: &mut rng,
+            wants_no_gravity: false,
+        };
+        style44_step(&mut n, &mut env);
+        assert!(env.wants_no_gravity);
+        // players present, player_wet shorter: `wet` reads false.
+        let one = [cand(400.0, 489.0)];
+        let mut n2 = flyer(100.0, 100.0, 32.0, 18.0);
+        n2.target = 0;
+        n2.wet = true;
+        let mut pool2 = DustPool::new();
+        let mut rng2 = UnifiedRandom::new(12345);
+        let mut env2 = Style44Env {
+            npc_type: FLYING_FISH,
+            self_index: 0,
+            siblings: &[],
+            world: &world,
+            players: &one,
+            player_wet: &[],
+            ticker: 7,
+            dust: &mut pool2,
+            dust_ctx: &c,
+            rng: &mut rng2,
+            wants_no_gravity: false,
+        };
+        style44_step(&mut n2, &mut env2);
+        assert!(env2.wants_no_gravity);
+        assert!(n2.vy.is_finite());
+    }
+
+    /// `NPC.cs:71019-71034` — the antlion flap: 3-tick stride over 9
     /// rows, sprite faces the motion only when they agree.
     #[test]
     fn s1_d_3_s44_the_antlion_frame_cycles_every_three_ticks() {
@@ -1159,7 +1211,7 @@ mod tests {
         assert_eq!(frame, 0);
     }
 
-    /// `NPC.cs:74763-74785` — the fish flap: 6-tick stride over 4
+    /// `NPC.cs:75711-75733` — the fish flap: 6-tick stride over 4
     /// rows, the ±velocity.Y·0.2 tilt, vx == 0 writes neither.
     #[test]
     fn s1_d_3_s44_the_fish_frame_tilts_with_the_vertical_velocity() {
@@ -1185,6 +1237,6 @@ mod tests {
         frame = 3;
         fc = 5.0;
         style44_find_frame(FLYING_FISH, 1.0, 0.0, 1, 4, &mut frame, &mut fc, &mut sd, &mut rot);
-        assert_eq!(frame, 0, "row 4 wraps to 0 (:74781)");
+        assert_eq!(frame, 0, "row 4 wraps to 0 (:75731)");
     }
 }

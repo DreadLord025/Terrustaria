@@ -2624,7 +2624,7 @@ fn axe_tile_hit(app: &mut App, tx: i32, ty: i32, kind: u16, axe_power: i32, held
             }, |x, y| app.world.tile(x, y).map_or(0, |t| t.wall));
         }
         // `:45768` — `ApplyItemTime(sItem)`: `itemTime = useTime` verbatim
-        // (`Player.cs:4416-4419` — NO `pickSpeed` scale; the pick arm's
+        // (`Player.cs:4404-4407` — NO `pickSpeed` scale; the pick arm's
         // `:45777-45780` re-arm is gated on `sItem.pick > 0`, which a pure
         // axe never reaches; the Drax 579 carries both powers and takes
         // that re-arm below, exactly like the C#).
@@ -2648,7 +2648,7 @@ fn axe_tile_hit(app: &mut App, tx: i32, ty: i32, kind: u16, axe_power: i32, held
     false
 }
 
-/// The axe arm's `ApplyItemTime(sItem)` (`Player.cs:45768` → `:4416-4419`):
+/// The axe arm's `ApplyItemTime(sItem)` (`Player.cs:45768` → `:4404-4407`):
 /// `itemTime = useTime` (prefix-aware — `Item.Prefix` scales the INSTANCE's
 /// `useTime`), then the shared `sItem.pick > 0` tail (`:45777-45780`)
 /// overrides it with `(int)(useTime * pickSpeed)` for the dual-power
@@ -5768,7 +5768,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
                     app.attack_cd = app.swing_max;
                     if can_fire_now {
                         // S1-P-i20 — `ApplyItemTime` (`Player.cs:47185-47194` →
-                        // `SetItemTime(useTime)`, `:4416-4419`): the FIRST shot fired on
+                        // `SetItemTime(useTime)`, `:4404-4407`): the FIRST shot fired on
                         // the press tick (the `ItemTimeIsZero` gate, `:43544`), and the
                         // shot re-arms the action cadence to `useTime` — the mid-swing
                         // volley gate below reads it. A `useTime < useAnimation` staff
@@ -12643,6 +12643,39 @@ fn check_falling_after_break(app: &mut App, tx: i32, ty: i32) {
     }
 }
 
+/// c27563-c27566 — the `TELogicSensor.Kill` pulse (`TELogicSensor.cs:338-379`,
+/// via `WorldGen.cs:64498-64501`): a broken lit PlayerAbove/Water/Lava/Honey/
+/// Liquid logic sensor fires `Wiring.HitSwitch` + `NetMessage.SendData(59)`
+/// with the `blockPlayerTeleportationForOneIteration` bracket for the
+/// PlayerAbove check (`:342`/`:366-369`). `key` = `Some(stream)` for the
+/// local/edited kill streams, `None` for the net reader's bare global stream.
+fn drain_sensor_pulses(app: &mut App, kill: &edit::TileKill, key: Option<crate::app::RngKey>) {
+    for &(sx, sy, player_above) in &kill.sensor_pulses {
+        app.wiring.set_block_player_teleportation(player_above);
+        app.wiring.hit_switch_sensor(&mut app.world, sx, sy);
+        app.wiring.set_block_player_teleportation(false);
+        app.send_hit_switch(sx, sy);
+        app.world_key = None;
+        for (px, py) in app.wiring.take_switch_clicks() {
+            let rng = match key {
+                Some(k) => app.rngs.stream(k),
+                None => app.rngs.global(),
+            };
+            app.audio.play_switch_click(px as f32, py as f32, rng);
+        }
+        for (open, px, py) in app.wiring.take_door_cues() {
+            let rng = match key {
+                Some(k) => app.rngs.stream(k),
+                None => app.rngs.global(),
+            };
+            app.audio.play_door_sound(open, px as f32, py as f32, rng);
+        }
+        for (n, x, y, d) in app.wiring.take_door_echoes() {
+            app.send_door_toggle(n as u8, x, y, d);
+        }
+    }
+}
+
 fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     // ED-11 — the real `KillTile` gate is `CheckTileBreakability`
     // (`WorldGen.cs:62377-62461`, called at `:63537-63545`), NOT
@@ -13129,6 +13162,9 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     // the `SquareTileFrame` (`:64548` — the core kill already reframed, the
     // recorded residual). The core records the lamp cell; the app owns the
     // wiring pool.
+    // c27563-c27566 — `TELogicSensor.Kill` (`TELogicSensor.cs:338-379`, via
+    // `WorldGen.cs:64498-64501`) runs BEFORE the `419` poke (`:64538`).
+    drain_sensor_pulses(app, &kill, Some(crate::app::RngKey::UpdatePlayers));
     for &(gx, gy) in &kill.poke_gates {
         app.wiring.poke_logic_gate(&mut app.world, gx, gy);
         app.world_key = None;
@@ -13638,6 +13674,10 @@ pub(crate) fn replicated_break(
     // the gate at `(i, j + 1)` after the drops (`:64491-64492`) and before
     // the `SquareTileFrame` (`:64548` — the core kill already reframed; the
     // recorded residual, c2708 partial).
+    // c27563-c27566 — `TELogicSensor.Kill` (`TELogicSensor.cs:338-379`, via
+    // `WorldGen.cs:64498-64501`) on the `KillTile` body; the net reader's cues
+    // ride the bare global stream.
+    drain_sensor_pulses(app, &kill, None);
     for &(gx, gy) in &kill.poke_gates {
         app.wiring.poke_logic_gate(&mut app.world, gx, gy);
         app.world_key = None;
@@ -14153,6 +14193,9 @@ fn drain_kill_side_effects(app: &mut App, kill: &edit::TileKill, key: crate::app
             0.0,
         );
     }
+    // c27563-c27566 — `TELogicSensor.Kill` (`TELogicSensor.cs:338-379`, via
+    // `WorldGen.cs:64498-64501`) runs BEFORE the `419` poke (`:64538`).
+    drain_sensor_pulses(app, &kill, Some(key));
     for &(gx, gy) in &kill.poke_gates {
         app.wiring.poke_logic_gate(&mut app.world, gx, gy);
         app.world_key = None;
@@ -14943,6 +14986,31 @@ fn break_drop_events_with(
     // 47690` / `:49553`; 187's sword-in-stone roll on `Main.rand.Next(30)`
     // (`:49828-49839`).
     for pile in &kill.pile_events {
+        if pile.kind == 254 {
+            // c27655 — `Check2x2Style`'s `case 254` (`WorldGen.cs:52910-
+            // 52933`): the pumpkin-seed 1725 ladder on `genRand` (= Main.rand)
+            // keyed on the pre-kill trigger `frameX`; the 1/200 halloween
+            // 1799 roll follows the seeds. `Item.NewItem(i*16, j*16, 32, 32)`
+            // centres at (+16, +16) (`rect_px`).
+            let fx = pile.frame_x;
+            let (px, py) = rect_px(pile.x, pile.y);
+            if fx >= 72 && fx < 108 {
+                if main_rng.next_max(2) == 0 {
+                    let n = main_rng.next_range(1, 3).max(1) as u32;
+                    events.push((1725, n, px, py));
+                }
+            } else if fx >= 108 && fx < 144 {
+                let n = main_rng.next_range(2, 6).max(1) as u32;
+                events.push((1725, n, px, py));
+            } else if fx >= 144 {
+                let n = main_rng.next_range(5, 11).max(1) as u32;
+                events.push((1725, n, px, py));
+                if world.halloween && main_rng.next_max(200) == 0 {
+                    events.push((1799, 1, px, py));
+                }
+            }
+            continue;
+        }
         if pile.kind == 186 {
             // B3-9: `case 186` (:50232-50343) - the large-pile coin stacks on
             // `genRand` (`Main.rand`, the live UpdatePlayers stream).
@@ -18655,8 +18723,12 @@ pub(crate) fn apply_edit_styled(
                         cell.kind = converted;
                     }
                 }
-                // `:64364` — `WorldGen.SquareTileFrame(i, j)`.
-                let _ = edit::square_tile_frame_default(world, x, y, rng);
+                // `:64364` — `WorldGen.SquareTileFrame(i, j)`. c27644 — the
+                // replicated client edit runs under `Main.netMode == 1`, so
+                // the CheckOrb case-31 flags/notify stay silent.
+                let _ = edit::with_net_client_kill(true, || {
+                    edit::square_tile_frame_default(world, x, y, rng)
+                });
                 return None;
             }
             // Vanilla suppresses item drops on the replication side
@@ -18670,7 +18742,11 @@ pub(crate) fn apply_edit_styled(
                 // The net replay carries no `App`, so the cascade rides the
                 // world-derived `legacy_gen_rng` stand-in (the `Main.rand`
                 // shape the handler used before the `rng` threading).
-                edit::kill_tile_legacy(world, x, y, true);
+                // c27644 — `S2c::Edit` replays on a client (`netMode == 1`):
+                // the CheckOrb case-31 flags/notify are netMode-gated.
+                edit::with_net_client_kill(true, || {
+                    edit::kill_tile_legacy(world, x, y, true);
+                });
             }
             None
         }
@@ -34204,13 +34280,13 @@ pub(crate) fn use_arcane_crystal(app: &mut App) -> bool {
     // the ACTION cadence re-arms to the item's useTime (45, `Item.cs` row);
     // the swing keeps running — the boss-spawner convention.
     app.item_time = crate::item::use_time_secs(5339);
-    // The generic consumable tail (`:43317-43324`): stack--, the empty slot
+    // The generic consumable tail (`:43726-43736`): stack--, the empty slot
     // arms `itemTime = itemAnimation` (the port's TurnToAir fold).
     let slot = &mut app.inventory[app.selected];
     slot.count = slot.count.saturating_sub(1);
     if slot.count == 0 {
         slot.kind = 0;
-        app.item_time = app.swing; // `:43321-43324`
+        app.item_time = app.swing; // `:43732-43735`
     }
     app.mine_target = None;
     app.mine_timer = 0.0;
@@ -37798,7 +37874,7 @@ mod moon_item_tests {
         );
         assert_eq!(app.inventory[app.selected].count, 0, "the use paid one");
         // `ApplyItemTime` (`Player.cs:43976` → `SetItemTime(useTime)`,
-        // `:4416-4419`) re-arms the ACTION cadence — `itemTime`, not the
+        // `:4404-4407`) re-arms the ACTION cadence — `itemTime`, not the
         // animation: the C# gate is `ItemTimeIsZero && itemAnimation > 0`,
         // the swing itself is untouched. The medallion's useTime is 45
         // (`Item.cs`'s 1844 row).

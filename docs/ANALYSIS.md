@@ -2514,7 +2514,7 @@ styles 2/3/4 and the `snowMntBG` mountain pair), desert (6, `:7501-7546` — the
 `.wld` setBG bytes at tail 91/94/95 and the `.trwld` v18 tail; pre-v18 files load the
 slot-0 defaults). The draw side: `bg_offsets` carries the snow 258-268/298/299 and
 desert 248-250/207/303-318 arms of `SetBackgroundOffsets`, `layer_y_offset` is now the
-**complete** `GetLayerYOffset` switch (`Main.cs:59740-59797`), Step1/2 skip the desert
+**complete** `GetLayerYOffset` switch (`Main.cs:61419-61476`), Step1/2 skip the desert
 mountains 23/22 for `desertBG == 4` and apply the snow/ocean mountain Y offsets,
 `DrawSurfaceBG_Desert` runs on `Pure.Backgrounds` (the oasis style 4 adds the third row
 250), and `DrawSurfaceBG_GoodEvilDesert` (`:60868-60926`) dispatches front styles
@@ -2658,7 +2658,7 @@ the front loop's `pushBGTopHack = -150` (`Main.cs:59302/59346/59525`).
 The per-row quirks are applied *after* the offsets, exactly like the source: corrupt's
 `bgTexIndexes[0] == 56` nudge subtracts 100 from **row 0's id on every row**
 (`Main.cs:61128/61154/61199`); jungle subtracts 200/175/150 for `59`/`60`/`61` and adds
-`DrawSurfaceBG_GetLayerYOffset` on every row (`:59740`, `:60944-61008`); crimson nudges
+`DrawSurfaceBG_GetLayerYOffset` on every row (`:61419`, `:60944-61008`); crimson nudges
 row 0 by `+50` for `105` and `-350` for `174`, and row 2's `175` by `-1000` in X, `-400` in
 Y plus one extra tile (`:60206-60291`); hallow's first `SkyManager` boundary is
 `1.2f / parallax` after the offset override (`:60788`); mushroom closes with
@@ -2732,7 +2732,7 @@ latch 1 on a style change at load, 0.05 decay per update at `Main.cs:17218`). Th
 passes draw all four sets' live ids (`App.forest_hills`, stepped by
 `DoUpdate_AnimateBackgrounds_UpdateForest` `Main.cs:19658-19735` — the 94/114-116 family
 rewrites both hill slots, the 180-183 family only the near one, 6-tick counters, 4-frame
-wrap) with the full `GetLayerYOffset` table (`:59740-59797`) and the passes' own
+wrap) with the full `GetLayerYOffset` table (`:61419-61476`) and the passes' own
 `screenPosition.Y < worldSurface*16 + 16` gates. The world-half atlas packs each set's
 ids plus the animated families and the 173 frames, so a style change needs no re-pack
 within a session. TRWLD grew a v18 tail (3 i32 dividers + 4 style bytes); pre-v18 files
@@ -4282,7 +4282,12 @@ flush loop (`:3330-3334`) writes ZERO light bytes there, while the C# reader
 unconditionally reads one light byte per run tile (`MapHelper.cs:4054-4060`).
 The port emits the compensating bytes so its C#-faithful reader stays in sync
 and save→load round-trips; the port's row-end bytes are therefore not what
-vanilla's `InternalSaveMap` writes for that row.
+vanilla's `InternalSaveMap` writes for that row. The per-player map-folder
+slice (`WorldMap.cs:236`, `file.rs::vanilla_map_paths`) is the documented c28599
+defensive guard: C# `Substring(0, Length - 4)` throws `ArgumentOutOfRangeException`
+for a path shorter than 4 characters, while the port's `saturating_sub` keeps it
+whole (unreachable for a real `.plr` path; pinned by
+`vanilla_map_paths_follow_the_csharp_name_rules`).
 
 ### The `.map` deflate stream (S1-L-5)
 
@@ -61940,6 +61945,16 @@ lids (the rarity colour + `rgbToHsl`/`hslToRgb` + the rotated item icon,
 sits before the generic raised draw and gates the inline `draw_tile_flames`
 off for the bucket (C# never calls `DrawSingleTile_Flames` for a special-pass
 tile — no double-draw). `assets.rs` adds `Extra_260` + `Glow_294`.
+- 651/652 double registration (c20103/c20104, 1.4.6.2 deviation): C# tests
+  651 at `frameX % 54 == 0` and 652 at `frameX % 36 == 0` with NO `frameY`
+  guard (`TileDrawing.cs:629-640`), so the bottom-left cell (`frameY % 36 == 18`)
+  is also a `MultiTileGrass` special point and `DrawMultiTileGrassInWind`
+  redraws the bottom row from it as row 0 (`num3 = 0.5`, anchor one row
+  lower). The port's inline pass reconstructs the true top-left from
+  `(frameX, frameY)` and draws each cell once (bottom row `num3 = 0.1`),
+  deliberately normalising the duplicate registration away; the per-cell
+  registration gate (`multi_tile_grass_registered`) still admits the
+  bottom-left cell as registered.
 - the deferred special-point ordering is approximated inline (the sunflower /
   bulb precedent);
 - the `DrawAnimatedTile_AdjustForVisionChangers` / `DrawTiles_GetLightOverride`
@@ -96082,3 +96097,48 @@ passes 0). Three C# arms are deliberately NOT modelled:
   `SIDECAR_VERSION`; a damaged/foreign/non-UTF-8 header is treated as corrupt
   and overwritten after the `.bak` copy. The guard is safe and retained;
   only the C# attribution in the comments/tests was wrong and is reworded.
+
+## Audit 4 wld tile-entities deviations (p02354: c29843, c29844, c29845, c29846, c29847, c29849, c29850, c29852)
+
+- **Save order is ascending id, not `ByID` dictionary-slot order (c29843).**
+  C# `SaveTileEntities` (`WorldFile.cs:3369-3372`) enumerates
+  `Dictionary<int, TileEntity> ByID`, where `Remove` (`TileEntity.cs:126`) frees
+  a slot that the next `Add` reuses, so after a remove + re-place the write
+  order is not ascending id. The port's `by_id` is a dense `Vec` with no free
+  list (`tile_entities.rs::TileEntities::live_entities`), so `from_world`
+  emits ascending ids; the loader reassigns ids sequentially in file order
+  (`WorldFile.cs:3382-3391`) and matches. Pinned by
+  `from_world_emits_ascending_ids_not_dictionary_slot_order`.
+- **A negative tile-entity count leaves `next_id` at 0 (c29844, c29845,
+  c29846, c29847).** For a negative `i32` count both sides run zero record
+  iterations (`WorldFile.cs:3382`), but C# then stores the raw count in
+  `TileEntity.TileEntitiesNextID = num` (`WorldFile.cs:3392`), so a later
+  `AssignNewID()` returns a negative id. The port's `TileEntities::next_id` is
+  an unsigned counter and the wire reader carries no next-id past `read`, so
+  `apply_loaded` starts from `TileEntities::default()` and leaves `next_id` at
+  0. Reachable only from a malformed/hostile file; pinned by
+  `a_negative_count_reads_as_no_entities` (`wld/sections/tile_entities.rs`).
+- **Leashed-anchor `OnWorldLoaded` respawn is unported (c29849, c29850,
+  c29852).** C# `LoadTileEntities` ends with `value.OnWorldLoaded()` over
+  `ByID.Values` (`WorldFile.cs:3415-3418`); its overrides are
+  `TELeashedEntityAnchorWithItem.OnWorldLoaded` (`FitsItem` itemType reset,
+  `TELeashedEntityAnchorWithItem.cs:38-45`) and
+  `TELeashedEntityAnchor.OnWorldLoaded` (`RespawnLeashedEntity`,
+  `TELeashedEntityAnchor.cs:31-34`, recreating the leashed kite/critter entity
+  at the anchor position). The `FitsItem` half runs app-side on both load
+  paths (`crates/tr-app/src/chest.rs::on_world_loaded_anchors`, called from
+  `app/mod.rs` for `.wld` and `.trwld`); `RespawnLeashedEntity` /
+  `CreateLeashedEntity` / `LeashedEntity.AddNewEntity` belong to the unported
+  leashed-entity subsystem (M7-TE-2), so loaded kite/critter anchors get no
+  leashed entity. The core `TileEntities::on_world_loaded` is only the
+  `IFixLoadedData.FixLoadedData` pass (`WorldFile.cs:1890-1902`), documented
+  as such in `apply_loaded`.
+- **Legacy 116..121 dummy writer is a port-only extension (c29848).** C# has
+  only `LoadDummies` (`WorldFile.cs:2908-2916`); `SaveWorld_Version2` always
+  calls `SaveTileEntities` and writes format 329 (`WorldFile.cs:1167-1191`).
+  The port's `write_dummies` branch (`wld/sections/tile_entities.rs`) exists
+  only to exercise that reader for legacy versions and is unreachable in
+  production (`wld::FORMAT_VERSION = 329`); comments now say so.
+- **`WorldGen.InWorld` citation corrected (c29853).** The load's one-tile
+  margin uses `WorldGen.InWorld(x, y, fluff: 1)`, declared at
+  `WorldGen.cs:9640-9647` (the old `:9688-9695` anchor pointed at `randGem`).

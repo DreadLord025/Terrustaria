@@ -252,8 +252,58 @@ pub fn nimbus_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unif
     let v = crate::collision::walk_down_slope(world, [npc.x, npc.y], [npc.vx, npc.vy], w, h, gravity);
     npc.vx = v[0];
     npc.vy = v[1];
-    // `:93821` — oldVelocity, captured after the dead-band and the slope
-    // snap (persisted on the Npc like the C# field).
+    // `UpdateCollision` `:93808-93819` — `Collision_LavaCollision`
+    // (`:94598-94623`) then `Collision_WaterCollision` (`:94335-94558`),
+    // BOTH at the CURRENT (pre-move) position, BEFORE `oldVelocity` is
+    // captured (`:93821`) and BEFORE `ApplyTileCollision` (`:93827`).
+    let npc_type = npc.kind.cs_id() as i32;
+    let ai_style = npc.kind.ai_style() as i32;
+    // `:94600-94604` — `Collision.LavaCollision`, with the type-441 refusal.
+    let mut lava = crate::player::lava_collision(world, npc.x, npc.y, w, h)
+        && npc_type != 441;
+    let (wet, honey_probe, shimmer_probe) = if crate::ambient_sound::never_wet(
+        npc_type,
+        ai_style,
+        npc.ai[0],
+    ) {
+        // `:94338-94343` — the never-wet head gate (`flag = false;
+        // wetCount = 0; lava = false`).
+        npc.wet_count = 0;
+        lava = false;
+        (false, false, false)
+    } else {
+        // `:94346` — `Collision.WetCollision` -> `(wet, honey, shimmer)`.
+        crate::npc_ai_slime::wet_collision(world, npc.x, npc.y, w as i32, h as i32)
+    };
+    let was_wet = npc.wet;
+    // `:94347-94358` — `honeyWet`/`shimmerWet` are SET-ONLY latches while
+    // wet (cleared only by the dry `if (!wet)` arm `:93810-93814`, which
+    // the shared water pass mirrors after the splash arms).
+    npc.wet = wet;
+    if wet {
+        npc.honey_wet |= honey_probe;
+        npc.shimmer_wet |= shimmer_probe;
+    } else {
+        npc.lava_wet = false;
+        npc.honey_wet = false;
+        npc.shimmer_wet = false;
+    }
+    // `:94605-94607` — `lavaWet = true` on a lava overlap. The combat
+    // half (`:94608-94619`: the `lavaImmune`/`dontTakeDamage`/i-frame gate,
+    // `immune[255] = 30`, `AddBuff(24, 420)` and `StrikeNPCNoInteraction(50,
+    // 0f, 0)`) stays on the shared per-slot `Collision_LavaCollision` pass
+    // (`world_sim/npcs.rs`), which owns the NPC pool the strike needs.
+    if lava {
+        npc.lava_wet = true;
+    }
+    // `:94460-94463` — leaving the liquid halves velocity.X FIRST, before
+    // the `oldVelocity` capture (`:93821`) and the `MoveWhileDry` move.
+    if !wet && was_wet {
+        npc.vx *= 0.5;
+    }
+    // `:93821` — oldVelocity, captured after the dead-band, the slope snap
+    // and the water-collision exit halving (persisted on the Npc like the
+    // C# field).
     npc.old_vx = npc.vx;
     npc.old_vy = npc.vy;
     let old_vx = npc.vx;
@@ -267,20 +317,6 @@ pub fn nimbus_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unif
         crate::collision::tile_collision(world, [npc.x, npc.y], [npc.vx, npc.vy], w, h, true, true);
     npc.vx = tc.vel[0];
     npc.vy = tc.vel[1];
-    // `:93808-93845` — `Collision_LavaCollision`/`Collision_WaterCollision`
-    // re-probe at the CURRENT position before the move, so the dry/wet
-    // branch reads a fresh flag (not the pre-AI latch). The town-pet
-    // tail's `wet_collision` twin: `(wet, honey_wet, shimmer_wet)`.
-    let (wet, honey_wet, shimmer_wet) = crate::npc_ai_slime::wet_collision(
-        world,
-        npc.x,
-        npc.y,
-        w as i32,
-        h as i32,
-    );
-    npc.wet = wet;
-    npc.honey_wet = honey_wet;
-    npc.shimmer_wet = shimmer_wet;
     // `:93828-93849` — `Collision_MoveWhileWet(oldDryVelocity, speed)` for
     // a wet cloud, `Collision_MoveWhileDry()` otherwise.
     let (mut mx, mut my) = (npc.vx, npc.vy);
@@ -677,5 +713,63 @@ mod tests {
         assert_eq!(ANGRY_NIMBUS.life_max, 300);
         assert_eq!(ANGRY_NIMBUS.knock_back_resist, 0.3);
         assert_eq!(ANGRY_NIMBUS.value, 300.0, "the literal 300f (:12272)");
+    }
+
+    /// p01616 (c11118/c11119/c11120/c11121) — `UpdateCollision`
+    /// (`NPC.cs:93805-93850`) + `Collision_WaterCollision` (`:94335-94558`):
+    /// the probe runs BEFORE `oldVelocity` (`:93821`) and the move; leaving
+    /// the liquid halves `velocity.X` (`:94462`) before the capture, so the
+    /// dry move carries HALF the velocity and the halving alone raises no
+    /// `collide_x` latch; `honeyWet` is a set-only latch while wet
+    /// (`:94347-94350`) and clears on the dry tick (`:93810-93814`);
+    /// `oldDirection` is stamped before the integration (`:93888-93889`).
+    #[test]
+    fn p01616_nimbus_water_exit_halves_vx_before_move_and_latches_liquids() {
+        use tr_core::tile::LiquidKind;
+        let px = 100.0 * TILE_PX;
+        let py = 60.0 * TILE_PX;
+        let p = player_at(px, py);
+        // Park the cloud ON the hover point (distance < 20 keeps the
+        // current velocity, `:31868`): the AI is velocity-neutral.
+        let mut rng = UnifiedRandom::new(0);
+        // Exit tick: previously wet, now dry -> vx 4 -> 2 BEFORE the
+        // oldVelocity capture and the MoveWhileDry integration (x +2, not +4).
+        let w = air();
+        let mut n = nimbus(1593.0, 768.0);
+        n.wet = true;
+        n.honey_wet = true;
+        n.facing = -1;
+        n.vx = 4.0;
+        n.vy = 0.0;
+        nimbus_step(&mut n, &w, &p, &mut rng);
+        assert!(!n.wet, "the dry probe clears wet (:94460-94463)");
+        assert_eq!(n.vx, 2.0, "exit halves velocity.X (:94462)");
+        assert_eq!(n.old_vx, 2.0, "oldVelocity captured after the halving (:93821)");
+        assert_eq!(n.old_x, 1593.0);
+        assert_eq!(n.x, 1595.0, "MoveWhileDry moves at the halved speed");
+        assert!(!n.collide_x, "the halving alone is not a tile clip");
+        assert_eq!(n.old_direction, n.facing, "oldDirection stamped (:93888)");
+        assert!(
+            !n.honey_wet && !n.shimmer_wet && !n.lava_wet,
+            "the dry tick clears the liquid latches (:93810-93814)"
+        );
+        // Wet tick in plain water: honey_wet stays latched (the probe says
+        // water, the latch holds) so the honey slow 0.25 applies (:94347).
+        let mut ww = air();
+        for (tx, ty) in [(100, 48), (100, 49)] {
+            let i = ww.index(tx, ty);
+            ww.tiles[i].liquid = 255;
+            ww.tiles[i].set_liquid_kind(LiquidKind::Water);
+        }
+        let mut m = nimbus(1593.0, 768.0);
+        m.wet = true;
+        m.honey_wet = true;
+        m.vx = 2.0;
+        m.vy = 0.0;
+        nimbus_step(&mut m, &ww, &p, &mut rng);
+        assert!(m.wet, "the pre-move probe hits the water cell");
+        assert!(m.honey_wet, "honeyWet latches while wet (:94347-94350)");
+        assert_eq!(m.old_x, 1593.0);
+        assert_eq!(m.x, 1593.0 + 2.0 * 0.25, "honey slow 0.25 (:6033)");
     }
 }

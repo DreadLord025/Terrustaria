@@ -1469,7 +1469,7 @@ mod tests {
         assert!(live(&pool).is_empty());
         assert_eq!(rng, UnifiedRandom::new(0x5EED));
         // A player exactly on the NPC centre: `Math.Sign(0) == 0` never
-        // matches `direction` (`:27369`), so the gate fails with no draws.
+        // matches `direction` (`:28057`), so the gate fails with no draws.
         let (mut pool, world, ctx) = rig();
         let mut rng = UnifiedRandom::new(0x5EED);
         let latch = tavernkeep_ale_sparkle(
@@ -1480,7 +1480,7 @@ mod tests {
         assert_eq!(rng, UnifiedRandom::new(0x5EED));
         // The index window: -1 and 255 refuse BEFORE the Player read, so a
         // valid player with a range-passing gate still leaves the latch (and
-        // the stream) untouched (`:27365-27366`).
+        // the stream) untouched (`:28053-28054`).
         for idx in [-1, 255] {
             let (mut pool, world, ctx) = rig();
             let mut rng = UnifiedRandom::new(0x5EED);
@@ -1889,7 +1889,7 @@ mod tests {
                 it.pos, 16, 16, it.vel, r, &mut m, &mut pool2, &ctx, &world,
             );
             if fired {
-                // `:38649-38663` — the coin switch; every non-coin drop is 43.
+                // `:39689-39702` — the coin switch; every non-coin drop is 43.
                 expected.push(match it.kind {
                     71 => 244,
                     73 => 246,
@@ -2190,7 +2190,7 @@ mod tests {
         assert_eq!(d.alpha, 254);
         assert_eq!(d.color, Color::new(255, 255, 255, 255));
         assert_eq!(d.position, p);
-        assert_eq!(d.velocity, Vec2::ZERO, "velocity *= 0f (`:57767`)");
+        assert_eq!(d.velocity, Vec2::ZERO, "velocity *= 0f (`:59380`)");
         assert_eq!(d.scale, s);
         assert_eq!(d.frame_y, fy);
         // `Main.cs:59081` — `DrawWaters` clears `drewLava` at entry (after the
@@ -2768,7 +2768,7 @@ pub(crate) fn teleport_effect(
 ) {
     let ctx = app.spawn_ctx();
     // Gap 4 (research/116): the STORED `Main.waterStyle` static
-    // (`Main.cs:1105`, `DrawWaters` `:57475`) — not an inline recompute.
+    // (`Main.cs:1105`, `DrawWaters` `:59074-59084`) — not an inline recompute.
     let water_style = app.water_style;
     let net_mode = crate::bug_net::app_net_mode(app) as i32;
     // The sequential-borrow split (the `recall_teleport` precedent): the
@@ -2872,8 +2872,8 @@ pub(crate) struct PlayerTeleportReq {
 /// `PressurePlateHelper.UpdatePlayerPosition` pair, the `:37811`
 /// `UpdateBiomesIfMovedEnoughForBlackFade` rescan and the `:37812-37820`
 /// map-refresh block (`mapTime` floor 5 / `maxQ` / `renderNow`) are here;
-/// the style-4 `portalPhysicsFlag` write (`:37826`) rides
-/// `Player::teleport_move_core` (`gravity = 0f` has no port field).
+/// the style-4 `portalPhysicsFlag` (`:37826`) and `gravity = 0f` (`:37827`)
+/// writes ride `Player::teleport_move_core`.
 pub(crate) fn player_teleport(app: &mut App, req: PlayerTeleportReq) {
     player_teleport_with(app, req, false);
 }
@@ -3371,13 +3371,13 @@ mod tests_union_b {
             assert_eq!(slots.len(), 5);
             // The waterStyle->type table pinned independently of the
             // production `dust_water`: style 0 → 33, style 7 → 35
-            // (`Dust.cs:402-418`).
+            // (`Dust.cs:410-426`).
             let ty = if style == 5 { 33 } else { 35 };
             let mut rng = UnifiedRandom::new(23);
             for d in &slots {
                 assert_eq!(d.dust_type, ty);
                 let (p, mut v, _) = default_block(&mut rng, rect().top_left(), 20, 66);
-                // The 33/35 per-type tweaks (`Dust.cs:214-252`, no draws).
+                // The 33/35 per-type tweaks (`Dust.cs:237-254`, no draws).
                 if ty == 33 {
                     v *= 0.5;
                     v.y += 1.0;
@@ -3472,7 +3472,9 @@ mod tests_union_b {
             cloud_alpha: 0.0,
             scaled_size: Vec2::new(1280.0, 720.0),
             scaled_position: Vec2::new(4096.0, 4096.0),
-            gfx_quality: 0.0,
+            // `Main.gfxQuality` default 1f (`Main.cs:1036`); the live caller
+            // passes `app.gfx_quality.quality` (default 1.0).
+            gfx_quality: 1.0,
             deerclops_near: false,
             player_vy: 5.0,
             raining: false,
@@ -3481,7 +3483,7 @@ mod tests_union_b {
         (app, env)
     }
 
-    /// The four early-return gates draw NOTHING (`:13034-13043`).
+    /// The four early-return gates draw NOTHING (`:13299-13308`).
     #[test]
     fn w4_g11_snowing_gates_before_any_draw() {
         for gate in 0..4 {
@@ -3499,7 +3501,7 @@ mod tests_union_b {
         }
     }
 
-    /// The open-air tile gate (`:13083-13086`): a walled OR active-solid
+    /// The open-air tile gate (`:13352-13355`): a walled OR active-solid
     /// spawn tile refuses the flake — zero dust and a stream that stops
     /// right after the position draws (the `continue` spends no internals).
     #[test]
@@ -3514,7 +3516,7 @@ mod tests_union_b {
             let _ = rng.next_float();
             let mut num4 = rng.next_max(1280 + 1500) - 750;
             let mut num5 = 4096 - rng.next_max(50);
-            num5 -= 5; // player_vy > 0 (`:13067-13070`)
+            num5 -= 5; // player_vy > 0 (`:13336-13339`)
             if rng.next_max(5) == 0 {
                 num4 = rng.next_max(500) - 500;
             } else if rng.next_max(5) == 0 {
@@ -3538,7 +3540,7 @@ mod tests_union_b {
         }
     }
 
-    /// The `NewDust` off-screen cull (`Dust.cs:97-101`) for the snow rigs:
+    /// The `NewDust` off-screen cull (`Dust.cs:102-108`) for the snow rigs:
     /// the ctx's `screen_position` (the zoom-free `camera - screen*0.5`), a
     /// margin of 400 per side (`400*(1-dCount)`, dCount 0 in these fixtures)
     /// and the `screen_size + 800` box; XNA `Intersects` is strict `<`.
@@ -3566,10 +3568,10 @@ mod tests_union_b {
         let ctx = app.spawn_ctx();
         snowing(&env, app.rngs.global(), &ctx, &app.world, &mut app.dust);
         let mut rng = UnifiedRandom::new(0x5EED);
-        let _ = rng.next_float(); // the spawn gate (`:13061`)
+        let _ = rng.next_float(); // the spawn gate (`:13330`)
         let mut num4 = rng.next_max(1280 + 1500) - 750;
         let mut num5 = 4096 - rng.next_max(50);
-        num5 -= 5; // player_vy > 0 (`:13067-13070`)
+        num5 -= 5; // player_vy > 0 (`:13336-13339`)
         if rng.next_max(5) == 0 {
             num4 = rng.next_max(500) - 500;
         } else if rng.next_max(5) == 0 {
@@ -3594,13 +3596,13 @@ mod tests_union_b {
         } else {
             assert!(live(&app).is_empty(), "the cull refuses the spawn");
         }
-        // `:13089-13091` — scale += 0 (cloudAlpha 0), the vy re-roll.
+        // `:13358-13360` — scale += 0 (cloudAlpha 0), the vy re-roll.
         v.y = 3.0 + rng.next_max(30) as f32 * 0.1;
         v.y *= s;
-        // `:13094-13095` — the dry wind arm.
+        // `:13362-13364` — the dry wind arm.
         v.x = 0.3 + rng.next_range(-10, 10) as f32 * 0.1;
         v.x += 0.3 * 15.0;
-        // `:13102-13108` — the shared tail at cloudAlpha 0.
+        // `:13371-13377` — the shared tail at cloudAlpha 0.
         v.y *= 1.0;
         if passes {
             let d = live(&app)[0];
@@ -3614,7 +3616,7 @@ mod tests_union_b {
         assert_eq!(app.rngs.global().clone(), rng);
     }
 
-    /// `Dust.cs:97-103` — the spawn cull rect rides the UNSCALED
+    /// `Dust.cs:102-108` — the spawn cull rect rides the UNSCALED
     /// `Main.screenPosition` (`camera - screen*0.5`), NOT a zoom-scaled
     /// origin (`spawn_ctx_from` ignores the zoom). A 2x zoom must not move
     /// the rect nor cull the flake.
@@ -3651,7 +3653,7 @@ mod tests_union_b {
     /// double scale bump + the ×(1+0.3a)/×(1+0.5a) tails, and the
     /// Deerclops −0.5 scale cut. cloudAlpha 0.5 → num3 = 26 iterations;
     /// the mirror walks them all gating on the FROZEN `Main.snowDust`
-    /// (`:13325` reads the counter the update pass zeroes/increments, so
+    /// (`:13326` reads the counter the update pass zeroes/increments, so
     /// nothing inside this loop changes it — the port snapshots
     /// `DustPool::snow_dust` once). The deerclops gate is 0.05/iteration,
     /// so the seed sweep guarantees at least one spawn.
@@ -3665,7 +3667,7 @@ mod tests_union_b {
             env.wind_speed_current = -0.4;
             env.deerclops_near = true;
             let ctx = app.spawn_ctx();
-            // `:13325` — the budget gate reads the FROZEN `Main.snowDust`;
+            // `:13326` — the budget gate reads the FROZEN `Main.snowDust`;
             // nothing inside the loop increments it, so the mirror must use
             // the same snapshot the port takes once.
             let budget = app.dust.snow_dust as f32;
@@ -3678,7 +3680,7 @@ mod tests_union_b {
             let mut i = 0;
             while (i as f32) < 1.0 + 50.0 * 0.5 {
                 i += 1;
-                if !(budget < num2 as f32 * 0.5 + num2 as f32 * 0.1) {
+                if !(budget < num2 as f32 * (env.gfx_quality / 2.0 + 0.5) + num2 as f32 * 0.1) {
                     break;
                 }
                 if !(rng.next_float() < num) {
@@ -3732,43 +3734,48 @@ mod tests_union_b {
             any_spawn |= spawned > 0;
         }
         assert!(any_spawn, "the seed sweep must pass the 0.05 gate");
-        // `:13325` — the frozen read, separated from the live 76 count: a
-        // frozen 70 is at/over the storm cap (104*0.5 + 104*0.1 = 62.4) and
-        // BREAKS before the first draw, while the live population is zero.
+        // `:13326` — the frozen read, separated from the live 76 count: a
+        // frozen 115 is at/over the storm cap at the default gfxQuality 1
+        // (num2 104 → 104*(1/2+0.5) + 104*0.1 = 114.4) and BREAKS before
+        // the first draw, while the live population is zero.
         let (mut app, mut env) = snow_rig(1);
         env.cloud_alpha = 0.5;
         env.raining = true;
         env.wind_speed_current = -0.4;
         env.deerclops_near = true;
-        app.dust.snow_dust = 70;
+        app.dust.snow_dust = 115;
         let ctx = app.spawn_ctx();
         snowing(&env, app.rngs.global(), &ctx, &app.world, &mut app.dust);
-        assert!(live(&app).is_empty(), "the frozen 70 breaks before any draw");
+        assert!(live(&app).is_empty(), "the frozen 115 breaks before any draw");
         assert_eq!(app.rngs.global().clone(), UnifiedRandom::new(1), "zero draws");
     }
 
     /// The budget gate BREAKS before any draw and reads the FROZEN
-    /// `Main.snowDust`, not the live type-76 population (`Dust.cs:428`/
-    /// `:1747`): with the Deerclops throttle at cloudAlpha 0, num2 = 156/3 =
-    /// 52 → cap 52×0.5 + 52×0.1 = 31.2. The two counters are made to
-    /// DISAGREE so a live re-read cannot pass: 40 frozen / 5 live breaks,
-    /// while 0 frozen / 40 live keeps drawing.
+    /// `Main.snowDust`, not the live type-76 population (`Dust.cs:436`/
+    /// `:1822`): with the Deerclops throttle at cloudAlpha 0, num2 = 156/3 =
+    /// 52 → cap at the default gfxQuality 1 (`Main.cs:1036`) is
+    /// 52×(1/2+0.5) + 52×0.1 = 57.2. The two counters are made to
+    /// DISAGREE so a live re-read cannot pass: 58 frozen / 5 live breaks,
+    /// while 0 frozen / 40 live keeps drawing and spawns one flake (seed 58
+    /// passes the 0.05 `NextFloat` gate and its roll lands on-screen).
     #[test]
-    fn w4_g11_snowing_breaks_on_the_live_76_budget() {
-        // Frozen 40 > cap, live 5: the frozen read breaks, a live read would not.
+    fn w4_g11_snowing_breaks_on_the_frozen_snow_dust_budget() {
+        // Frozen 58 > cap, live 5: the frozen read breaks, a live read would not.
         let (mut app, mut env) = snow_rig(1);
-        env.deerclops_near = true; // num2 = 156/3 = 52 → cap 31.2
+        env.deerclops_near = true; // num2 = 156/3 = 52 → cap 57.2 at gfxQuality 1
         for slot in app.dust.slots_mut()[..5].iter_mut() {
             slot.active = true;
             slot.dust_type = 76;
         }
-        app.dust.snow_dust = 40; // the `Main.snowDust` stand-in
+        app.dust.snow_dust = 58; // the `Main.snowDust` stand-in
         let ctx = app.spawn_ctx();
         snowing(&env, app.rngs.global(), &ctx, &app.world, &mut app.dust);
         assert_eq!(crate::minecart::live_type(&app.dust, 76), 5, "the budget breaks before any draw");
         assert_eq!(app.rngs.global().clone(), UnifiedRandom::new(1), "zero draws");
         // Frozen 0 < cap, live 40: a live read would break, the frozen read draws.
-        let (mut app, mut env) = snow_rig(1);
+        // Seed 58's first NextFloat (~0.0269) passes the 0.05 gate, so one
+        // type-76 flake spawns (40 live + 1 = 41).
+        let (mut app, mut env) = snow_rig(58);
         env.deerclops_near = true;
         for slot in app.dust.slots_mut()[..40].iter_mut() {
             slot.active = true;
@@ -3777,10 +3784,17 @@ mod tests_union_b {
         app.dust.snow_dust = 0;
         let ctx = app.spawn_ctx();
         snowing(&env, app.rngs.global(), &ctx, &app.world, &mut app.dust);
+        assert_eq!(
+            crate::minecart::live_type(&app.dust, 76),
+            41,
+            "the frozen 0 keeps drawing past the live 40 and spawns one flake"
+        );
+        let mut gate_only = UnifiedRandom::new(58);
+        let _ = gate_only.next_float();
         assert_ne!(
             app.rngs.global().clone(),
-            UnifiedRandom::new(1),
-            "the frozen 0 keeps drawing past the live population"
+            gate_only,
+            "the stream moved past the single gate draw"
         );
     }
 
@@ -3925,6 +3939,7 @@ mod tests_union_b {
         );
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.last_portal_color_index, 5, "the replay keeps the NEW index");
+        assert!(p.portal_physics_flag, "the style-4 portalPhysicsFlag (:37826)");
         let per = ((w * h / 5) as f32 * req.7) as usize;
         let slots = live(&app);
         assert_eq!(slots.len(), per * 2, "one puff per leg at mult 0.01");
@@ -4199,8 +4214,8 @@ mod tests_union_b {
         teleport_effect(&mut app, rect(), 10, 0, 1.0, other, KEY);
         // The mirror: 60 iterations + the trailing case-2 pitch draw. The
         // style-10 Inflate(15,15) puts the box at (285, 585) 50×72
-        // (`:13381-13384`); the gated push is `velocity +=
-        // (other - topLeft) * 0.1 * NextFloat()` (`:13405-13407`).
+        // (`Main.cs:13655`); the gated push is `velocity +=
+        // (other - topLeft) * 0.1 * NextFloat()` (`Main.cs:13673-13676`).
         let box_pos = Vec2::new(285.0, 585.0);
         let vector = other - box_pos;
         let mut mirror = UnifiedRandom::new(7);
@@ -4419,7 +4434,7 @@ mod tests_union_b {
     /// tweak), scale 0.8, alpha 130, fadeIn 1.2, noGravity; the cue AFTER.
     #[test]
     fn w4_g11u_d54_styles5_7_writes_and_draws() {
-        // The pins are the C# literals (`Dust.cs:410-425`): waterStyle 0 →
+        // The pins are the C# literals (`Dust.cs:410-426`): waterStyle 0 →
         // the `_ => 33` default, style 7 → 35 (the Direct type).
         for (style, ty, count) in [(5, 33, 100), (7, 35, 50)] {
             let mut app = union_rig(54);

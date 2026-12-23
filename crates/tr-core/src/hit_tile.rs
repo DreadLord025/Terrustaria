@@ -42,6 +42,13 @@ pub struct HitTileObject {
     /// `:120-124`, `SortSlots` `:230-232`, the TTL/gone-tile prune
     /// `:285-333`).
     pub clear_generation: u32,
+    /// `HitTileObject.AddDamage`'s `animationTimeElapsed = 0` edge
+    /// (`HitTile.cs:59-65`, reset at `:63`). Bumped on EVERY real
+    /// `HitTile.AddDamage` call (the `updateAmount: true` path, after the
+    /// buffer+0 / preview early-outs, `:193-200`), including a zero-damage
+    /// hit — so the render layer's wobble resets exactly when the C# clock
+    /// reset runs. `Clear`/`Prepare`/`SetPosition` do not bump it.
+    pub hit_generation: u32,
 }
 
 impl HitTileObject {
@@ -72,10 +79,13 @@ impl HitTileObject {
     }
 
     /// `HitTileObject.AddDamage` (`HitTile.cs:61-67`) minus the wobble
-    /// draw (module doc): the damage adds, the TTL resets to 60.
+    /// draw (module doc): the damage adds, the TTL resets to 60, and
+    /// `hit_generation` bumps (the C#'s `animationTimeElapsed = 0` at
+    /// `:63` fires on every call, zero damage included).
     pub fn add_damage(&mut self, damage_amount: i32) {
         self.damage += damage_amount;
         self.time_to_live = TIMETOLIVE;
+        self.hit_generation = self.hit_generation.wrapping_add(1);
     }
 }
 

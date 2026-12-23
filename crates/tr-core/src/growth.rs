@@ -2124,7 +2124,7 @@ fn dont_starve_try_watering_tile(
     // a torch/campfire is switched off instead of killed. The toggle's own
     // campfire-validate drops ride the growth-path drop convention (dropped).
     let mut drops = Vec::new();
-    if crate::wiring::try_toggle_light(world, x, y, Some(false), false, &mut drops) {
+    if crate::wiring::try_toggle_light(world, x, y, Some(false), None, &mut drops) {
         return;
     }
     // `:72932` — `WorldGen.KillTile(x, y)` (default `noItem = false`): the
@@ -2307,7 +2307,7 @@ pub fn grow_crystal_shards(world: &mut World, x: i32, y: i32, rng: &mut UnifiedR
     // geometry stays here (the spider-gem 178 twin's convention).
 }
 
-/// `UpdateWorld`'s growth loops (`:71540-71632`): the overground
+/// `UpdateWorld`'s growth loops (`:72320-72394`): the overground
 /// `3e-5 · rate` picks (×1.5 raining) with the alch-seed gate, then the
 /// underground `1.5e-5 · rate` picks (the port's slice runs the same herb
 /// pass — the underground arms are GROWTH-2). Returns the picks made (the
@@ -2317,7 +2317,7 @@ pub fn update_world(
     day_rate: i32,
     raining: bool,
     freeze_time: bool,
-    // `WorldGen.AllowedToSpreadInfections` (`WorldGen.cs:71502-71507`): true
+    // `WorldGen.AllowedToSpreadInfections` (`WorldGen.cs:72270-72275`): true
     // unless the journey `StopBiomeSpreadPower` is enabled. The underground
     // dispatcher's infection rows and wall arms read it.
     allowed_to_spread: bool,
@@ -2447,12 +2447,12 @@ pub fn update_world_ts_split_players(
     if rate == 0 {
         return 0;
     }
-    // `WorldGen.UpdateWorld`'s head (`:71501`) derives the hardmode-update
+    // `WorldGen.UpdateWorld`'s head (`:72269`) derives the hardmode-update
     // flag once (`hardMode || (remix && getGood && !anniversary)`); the
     // port's dispatchers re-derive it per pick from the same world state
     // (`hard_mode_world_updates`) — the flags cannot change mid-tick, so
     // the reads agree. Pre-hardmode classic worlds skip the infection arms.
-    // `WorldGen.UpdateWorld`'s setup (`:71503`, `:71508`): the infection
+    // `WorldGen.UpdateWorld`'s setup (`:72270`, `:72276`): the infection
     // spread flag comes in from the caller (`AllowedToSpreadInfections`, set
     // from the journey `StopBiomeSpreadPower`) and the wall-arm box radius is
     // the constant 3. The flag rides the World field so the overworld grass
@@ -2469,10 +2469,10 @@ pub fn update_world_ts_split_players(
     let rate_f = rate as f32;
     let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
     let not_the_bees = world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES);
-    // `:71552` — `Main.isThereAWorldSurface` = `worldSurface > 50` (Main.cs:2788).
+    // `:72320` — `Main.isThereAWorldSurface` = `worldSurface > 50` (Main.cs:2788).
     // Without a real surface layer the C# skips the whole overground loop.
     if world.world_surface > 50.0 {
-        // `:71554-71561` — the not-the-bees shape doubles the pick count and
+        // `:72324-72329` — the not-the-bees shape doubles the pick count and
         // walks down to the rock layer, raising `growGrassUnderground` so
         // `SpreadGrass` may convert dirt below the surface line.
         let mut over_mult = (3e-5f32 * rate_f) as f64;
@@ -2501,7 +2501,7 @@ pub fn update_world_ts_split_players(
             }
             let x = rng.next_range(10, world.width - 10);
             let y = rng.next_range(10, max_y);
-            // `:71576-71600` — the Don't-Starve + For-the-Worthy rain fill.
+            // `:72344-72369` — the Don't-Starve + For-the-Worthy rain fill.
             // The `Main.rand.Next(300000)` is drawn only once the whole guard
             // set passes (C# short-circuit), then a dry pocket near the surface
             // takes `Next(127, 255)` water (`liquidType(0)` + `TileFrame`).
@@ -2556,7 +2556,9 @@ pub fn update_world_ts_split_players(
                                     t.liquid = num10 as u8;
                                     t.set_liquid_kind(crate::tile::LiquidKind::Water);
                                 }
-                                let _ = crate::framing::reframe_area(world, x, j, 1, false);
+                                // `:72366` — the single-cell `WorldGen.TileFrame(num8, j)`
+                                // (tiles only, stored variants; no `SquareTileFrame`/wall pass).
+                                let _ = crate::framing::reframe_tiles_rect(world, x, j, x, j);
                             }
                         }
                     }
@@ -2652,10 +2654,10 @@ pub fn update_world_ts_split_players(
     picks
 }
 
-/// `WorldGen.hardModeWorldUpdates` (`WorldGen.cs:71501`): the
+/// `WorldGen.hardModeWorldUpdates` (`WorldGen.cs:72269`): the
 /// `UpdateWorld` head derives it once per tick — `Main.hardMode ||
 /// (Main.remixWorld && Main.getGoodWorld && !Main.tenthAnniversaryWorld)`.
-/// The `hardUpdateWorld` gate (`:69602`) reads it.
+/// The `hardUpdateWorld` gate (`:70362`) reads it.
 pub fn hard_mode_world_updates(world: &World) -> bool {
     world.hard_mode
         || (world.seeds.contains(crate::seeds::SeedFlags::REMIX)
@@ -2663,17 +2665,17 @@ pub fn hard_mode_world_updates(world: &World) -> bool {
             && !world.seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY))
 }
 
-/// `WorldGen.beachDistance` = 380 (`WorldGen.cs:86914`) — the shell arm's
-/// beach margins (the runtime cattail's sand gate reads it too, `:58700`).
+/// `WorldGen.beachDistance` = 380 (`WorldGen.cs:4058`) — the shell arm's
+/// beach margins (the runtime cattail's sand gate reads it too, `:59293`).
 pub(crate) const BEACH_DISTANCE: i32 = 380;
-/// `WorldGen.oceanDistance` = 250 (`WorldGen.cs:86913`) — the runtime sand
-/// arm's coral band (`:72255`).
+/// `WorldGen.oceanDistance` = 250 (`WorldGen.cs:4056`) — the runtime sand
+/// arm's coral band (`:73060`).
 const OCEAN_DISTANCE: i32 = 250;
 
 // ---- W4-g40 desert chain: the runtime desert-surface growth arm ----------
 // `UpdateWorld_OvergroundTile`'s `Conversion.Sand` branch
-// (`WorldGen.cs:72241-72288`) + the sea-oat (`:72234-72239`) and oasis-plant
-// (`:72289-72298`) arms. The C# calls the shared `WorldGen.PlaceOasisPlant` /
+// (`WorldGen.cs:73046-73093`) + the sea-oat (`:73039-73045`) and oasis-plant
+// (`:73094-73104`) arms. The C# calls the shared `WorldGen.PlaceOasisPlant` /
 // `PlantSeaOat` / `GrowSeaOat` / `CheckSeaOat` statics on `genRand`
 // (`UnifiedRandom`); the worldgen pass's ocean.rs copies draw the xorshift
 // `Rng` instead, so the runtime arm carries its own `UnifiedRandom` versions

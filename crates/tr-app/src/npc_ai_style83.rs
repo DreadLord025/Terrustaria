@@ -716,14 +716,24 @@ pub fn style83_step(
             // parts' carrier convention), so the caller writes
             // `ai[2] = boss slot + 1`. An unresolved link (0) maps back
             // to the C#'s raw slot 0 — `Main.npc[0]`, NOT the tablet's
-            // own centre; a culled/out-of-range slot falls back to the
-            // tablet centre (the C# cannot read a culled slot). c1129:
-            // the deviation is documented in the module header (the wire
-            // copies `ai[2]` verbatim; the net boundary / `ritual_link_prepass`
-            // own any conversion).
+            // own centre. c1129: the deviation is documented in the module
+            // header (the wire copies `ai[2]` verbatim; the net boundary /
+            // `ritual_link_prepass` own any conversion).
+            // c11380: `ritual_link_prepass` zeroes `ai[2]` once the boss
+            // uid is dead/culled, while the C# keeps reading the dead
+            // slot's stale Center. Latch the last live boss centre on the
+            // tablet and reuse it when the link is dead/out-of-range.
             let boss_center = if npcs[me].ai[2] > 0.0 {
                 let raw = (npcs[me].ai[2] as usize).saturating_sub(1);
-                npcs.get(raw).map_or((cx, cy), |n| n.center())
+                match npcs.get(raw).map(|n| n.center()) {
+                    Some(c) => {
+                        npcs[me].ritual_boss_center = Some(c);
+                        c
+                    }
+                    None => npcs[me].ritual_boss_center.unwrap_or((cx, cy)),
+                }
+            } else if let Some(c) = npcs[me].ritual_boss_center {
+                c
             } else {
                 npcs.first().map_or((cx, cy), |n| n.center())
             };
@@ -1170,6 +1180,33 @@ mod tests {
         let out2 = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
         assert!(out2.shots.is_empty());
         assert_eq!(rng.peek(), before);
+    }
+
+    /// c11380 — the 526 aim keeps the last resolved boss centre after the
+    /// boss link drops to 0 (dead/culled boss: `ritual_link_prepass` zeroes
+    /// `ai[2]`), like the C#'s stale dead-slot Center (`NPC.cs:37262`/`:37284`),
+    /// instead of falling back to `npcs.first()`.
+    #[test]
+    fn the_dissolve_aim_keeps_the_stale_boss_center() {
+        let w = arena();
+        let (mut dust, dust_ctx, mut gore) = fx();
+        let mut pool = [tablet(1600.0, 480.0), devotee(100.0, 100.0)];
+        pool[0].local_ai[3] = 1.0;
+        pool[0].ai[0] = -1.0;
+        pool[0].ai[2] = 2.0; // live link: boss slot 1
+        pool[0].ai[3] = 130.0; // ++ → 131: trickle
+        let mut rng = UnifiedRandom::new(83);
+        let out = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
+        assert_eq!(out.shots.len(), 1);
+        assert_eq!((out.shots[0].ai0, out.shots[0].ai1), (111.0, 120.0));
+        assert_eq!(pool[0].ritual_boss_center, Some((111.0, 120.0)));
+        // The boss is culled: `ai[2]` is rewritten to 0; the aim keeps
+        // the stale boss centre (npcs.first() is the tablet itself).
+        pool[0].ai[2] = 0.0;
+        pool[0].ai[3] = 140.0; // ++ → 141: trickle
+        let out2 = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, 0, &mut rng, &mut dust, &dust_ctx, &mut gore);
+        assert_eq!(out2.shots.len(), 1);
+        assert_eq!((out2.shots[0].ai0, out2.shots[0].ai1), (111.0, 120.0));
     }
 
     /// `:37251-37275` — the death volley census: 24 HitEffect gore

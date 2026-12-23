@@ -140,6 +140,11 @@ fn run_powerup_arm_with(
         app.item_time = use_time_secs(held);
         app.item_time_max = app.item_time;
         consume_one(app);
+        // `Player.cs:43732-43735` — the generic consumable tail: the emptied
+        // stack re-pins `itemTime = itemAnimation` (`app.swing`).
+        if app.inventory[app.selected].count == 0 {
+            app.item_time = app.swing;
+        }
     }
     fired
 }

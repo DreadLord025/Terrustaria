@@ -16,11 +16,13 @@
 //! ```
 //!
 //! Deviation: the port's per-pass `pass_rng` stream replaces the C# global
-//! `genRand` (the documented re-seed model, `WorldGenerator.cs:497`); the
-//! special-seed arms (`drunkWorldGen`'s forced pyramid chance,
-//! `SecretSeed.noSurface`/`dualDungeons`) have no port model and are skipped.
+//! `genRand` (the documented re-seed model, `WorldGenerator.cs:497`). The
+//! special-seed arms (the dual-dungeon setup, the `SecretSeed.noSurface`/
+//! `Skyblock` gate and `drunkWorldGen`'s forced pyramid chance) live in the
+//! driver `pipeline.rs::step_dunes` (`WorldGen.cs:11553-11568`).
 
 use crate::tile::{Tile, FLAG_ACTIVE};
+use crate::wiring::WireColor;
 use crate::world::World;
 use super::desert::Rect;
 use super::noise::Rng;
@@ -139,7 +141,7 @@ impl DunesDescription {
 /// the driver appends them to `gv`.
 pub(crate) fn dunes(
     world: &mut World,
-    gv: &GenVars,
+    gv: &mut GenVars,
     world_surface: f64,
     count: i32,
     chance_of_pyramid: f64,
@@ -189,7 +191,7 @@ pub(crate) fn dunes(
                 break;
             }
         }
-        dunes_biome_place(world, origin, world_surface, rng);
+        dunes_biome_place(world, origin, world_surface, &mut gv.protected_structures, rng);
         // The pyramid slot (`:11597-11610`).
         if rng.next_f64() <= chance_of_pyramid {
             let num4 = rng.range(origin.0 - 200, origin.0 + 200);
@@ -209,7 +211,13 @@ pub(crate) fn dunes(
 /// `DunesBiome.Place` (`DunesBiome.cs:53-64`): two dune carvers around the
 /// origin — the heights `Next(60,100)` and the widths from the JSON
 /// `SingleDunesWidth` 150-250 (`Configuration.json:26-31`).
-fn dunes_biome_place(world: &mut World, origin: (i32, i32), world_surface: f64, rng: &mut Rng) {
+fn dunes_biome_place(
+    world: &mut World,
+    origin: (i32, i32),
+    world_surface: f64,
+    protected_structures: &mut Vec<(i32, i32, i32, i32)>,
+    rng: &mut Rng,
+) {
     let height = rng.range(60, 100);
     let height2 = rng.range(60, 100);
     let random = rng.range(150, 251);
@@ -224,13 +232,19 @@ fn dunes_biome_place(world: &mut World, origin: (i32, i32), world_surface: f64, 
         height2,
         rng,
     );
-    place_single(world, &left, world_surface, rng);
-    place_single(world, &right, world_surface, rng);
+    place_single(world, &left, world_surface, protected_structures, rng);
+    place_single(world, &right, world_surface, protected_structures, rng);
 }
 
 /// `PlaceSingle` (`DunesBiome.cs:66-87`): the `Next(3)+8` ridge hills with the
 /// triangular scale profile, then the `Next(2)+1` centre hills at 0.8.
-fn place_single(world: &mut World, desc: &DunesDescription, world_surface: f64, rng: &mut Rng) {
+fn place_single(
+    world: &mut World,
+    desc: &DunesDescription,
+    world_surface: f64,
+    protected_structures: &mut Vec<(i32, i32, i32, i32)>,
+    rng: &mut Rng,
+) {
     let num = rng.range(0, 3) + 8;
     for i in 0..num - 1 {
         let num2 = (2.0 / num as f64 * desc.area.w as f64) as i32;
@@ -247,6 +261,14 @@ fn place_single(world: &mut World, desc: &DunesDescription, world_surface: f64, 
         let num6 = desc.area.center_x() + rng.range(-10, 11);
         place_hill(world, num6 - num5 / 2, num6 + num5 / 2, 0.8, desc, world_surface, rng);
     }
+    // `structures.AddStructure(description.Area, 20)` (`DunesBiome.cs:86`):
+    // the dune area inflated by 20 is registered for later `CanPlace` checks.
+    protected_structures.push((
+        desc.area.x - 20,
+        desc.area.y - 20,
+        desc.area.w + 40,
+        desc.area.h + 40,
+    ));
 }
 
 /// `PlaceHill` (`DunesBiome.cs:89-108`): the 3-point Bézier — surface

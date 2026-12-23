@@ -23,7 +23,7 @@
 //! The blood-moon mini-boss: a four-state cycle — -1 the fade-in
 //! spawn, 0 the hover, 1 the reflecting charge, 2 the tear spit, 3
 //! the call-for-help. `ai[3]` counts the attacks; every 7th is a call
-//! (`% 7 == 3`), the evens a charge, the odds a spit.
+//! (`% 7 == 3`), the evens a spit (state 2), the odds a charge (state 1).
 //!
 //! The head (`:47715-47752`): the `localAI[0] == 0` spawn latch
 //! (alpha 255, the non-client `ai[0] = -1`); the `ai[0] != -1 &&
@@ -34,7 +34,7 @@
 //! >2000-px retarget; `GetTargetData` — the DAY or non-blood-moon
 //! world BLANKS it to `default` (the (0,0) aim).
 //!
-//! State -1 (`:47180-47231`): the ×0.98 damp; the aim-sign facing
+//! State -1 (`:47756-47807`): the ×0.98 damp; the aim-sign facing
 //! (`spriteDirection = -direction`); the `localAI[1] == 0 && alpha <
 //! 100` 36-dust spawn ring (the velocity-normalized ellipse
 //! `(w/2, h)*0.75*0.5` rotated per index, each dust at `ring +
@@ -43,14 +43,14 @@
 //! the SolidCollision +15 capped 150, the alpha floor 0); `ai[2]++`;
 //! at 50 the state-0 reset.
 //!
-//! State 0 (`:47232-47273`): the hover at `target + (-ai[2]*300,
+//! State 0 (`:47808-47850`): the hover at `target + (-ai[2]*300,
 //! -200)` — the >50-px `SimpleFlyMovement(DirectionTo*7.5, 0.15)`;
 //! the facing; the aim rotation (`DirectionTo.ToRotation() -
 //! 0.47123894*spriteDirection`, the -1 π-shift, the facing-flip
 //! negate) at `AngleTowards 0.02`; `ai[1]++`; past 60 the attack pick
 //! (`ai[3] % 7 == 3` → 3; `% 2 == 0` → 2 + Item170; else 1 + Item170).
 //!
-//! State 1 (`:47274-47336`): the INVERTED facing compare; the
+//! State 1 (`:47851-47913`): the INVERTED facing compare; the
 //! `DirectionFrom` aim; the `ai[1] < 90` windup (the Item172 cue at
 //! 89, the reflects flag, the ×0.95 damp, the AngleLerp 0.02, the two
 //! mouth dusts — type 16 at mouth+dir*60-(40,40) box 80 alpha 150
@@ -62,7 +62,7 @@
 //! 4×2 type-5 mouth dusts with the `DirectionFrom` redirect and the
 //! dir*60/dir*100 position pull-backs); at 270 → state 0.
 //!
-//! State 2 (`:47337-47419`): the facing + the AngleLerp 0.2 aim; the
+//! State 2 (`:47914-47997`): the facing + the AngleLerp 0.2 aim; the
 //! `ai[1] < 90` windup (×0.95, the `Next(4) != 0` two type-16 dusts —
 //! the 120/160 boxes, the +3/+5 length boosts); the `90..180` spit
 //! (×0.9, the `(ai[1]-90) % 30` phase — `< 24` runs the 5×2 type-5
@@ -72,9 +72,9 @@
 //! `dir*10 + NextVector2Square(-6,6)` velocity and the
 //! `GetAttackDamage_ForProjectiles(30, 25)` damage); at 180 → state 0.
 //!
-//! State 3 (`:47420-47453`): the facing + spriteDirection; the
+//! State 3 (`:47998-48032`): the facing + spriteDirection; the
 //! `ai[1] < 180` hold — the velocity Lerp is IMMEDIATELY overwritten
-//! with Zero (`:47428-47429`, the dead computation documented), the
+//! with Zero (`:48007-48008`, the dead computation documented), the
 //! AngleLerp-to-0 0.02, the dead `GetMouthPositionAndRotation(out _,
 //! out _)` call (no effect), the `GetLerpValue(0,0.5,t) *
 //! GetLerpValue(1,0.5,t)` UNCLAMPED glow (the (1,0.5,0.5) light), the
@@ -82,7 +82,7 @@
 //! 1.4 with the (spriteDir*12, 12) shift + ×0.1 velocity; the
 //! `ai[1] == 10/20/30` CallForHelp; at 180 → state 0.
 //!
-//! The transition tail (`:47455-47471`): `ai[0] = next`, ai[1]/ai[2]
+//! The transition tail (`:48034-48050`): `ai[0] = next`, ai[1]/ai[2]
 //! zero, netUpdate, TargetClosest; state 0 keeps `ai[2] = direction`,
 //! the attacks increment `ai[3]`. `reflectsProjectiles = flag` (the
 //! state-1 windup only).
@@ -114,7 +114,7 @@
 use crate::npc::Npc;
 use crate::npc_ai_fishron::simple_fly_movement;
 use crate::npc_ai_style37::{attack_damage_for_projectiles, rotated_by};
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use crate::projectile::{angle_lerp, angle_towards, can_hit_line};
 use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
@@ -173,13 +173,13 @@ pub struct Style117Env<'a> {
     pub players: &'a [TargetCandidate],
     /// `Main.netMode`.
     pub net_mode: i32,
-    /// `Main.dayTime` — the target blanking (`:47173`).
+    /// `Main.dayTime` — the target blanking (`:47749`).
     pub day_time: bool,
     /// `Main.bloodMoon` — the target blanking.
     pub blood_moon: bool,
     /// `this.difficulty` — the volley's damage remap.
     pub difficulty: f32,
-    /// `NPC.CountNPCS(619)` — the CallForHelp cap (`:47476`); the
+    /// `NPC.CountNPCS(619)` — the CallForHelp cap (`:48055`); the
     /// wiring counts the pool.
     pub nautilus_count: i32,
     /// `Main.EverLastingTicker` for the selection's `targetSetFrame`.
@@ -212,7 +212,7 @@ pub struct Style117Outcome {
     /// The state-3 `Lighting.AddLight(Center, (1,0.5,0.5)*glow)`
     /// contribution (`NPC.cs:48013`).
     pub light: Option<(f32, f32, [f32; 3])>,
-    /// `this.reflectsProjectiles` (`:47471`) — the state-1 windup
+    /// `this.reflectsProjectiles` (`:48050`) — the state-1 windup
     /// only; the `Npc` slot has no field (the outcome seam).
     pub reflects_projectiles: bool,
 }
@@ -246,13 +246,13 @@ fn math_sign(v: f32) -> i32 {
     }
 }
 
-/// `Utils.NextVector2Unit` (`Utils.cs:1261-1264`) — ONE NextFloat.
+/// `Utils.NextVector2Unit` (`Utils.cs:1288-1291`) — ONE NextFloat.
 fn next_vector2_unit(rng: &mut UnifiedRandom) -> Vec2 {
     let angle = std::f32::consts::PI * 2.0 * rng.next_float();
     Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32)
 }
 
-/// `Utils.NextVector2Circular` (`Utils.cs:1266-1269`) — the unit draw
+/// `Utils.NextVector2Circular` (`Utils.cs:1293-1296`) — the unit draw
 /// THEN a second NextFloat radius scale.
 fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> Vec2 {
     let unit = next_vector2_unit(rng);
@@ -260,7 +260,7 @@ fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> V
     Vec2::new(unit.x * half_w * r, unit.y * half_h * r)
 }
 
-/// `Utils.NextVector2Square` (`Utils.cs:1251-1254`) — TWO NextDouble,
+/// `Utils.NextVector2Square` (`Utils.cs:1278-1281`) — TWO NextDouble,
 /// X first, the double cast to f32 BEFORE the multiply.
 fn next_vector2_square(rng: &mut UnifiedRandom, min: f32, max: f32) -> Vec2 {
     let x = (max - min) * rng.next_double() as f32 + min;
@@ -289,7 +289,7 @@ fn mouth(npc: &Npc) -> (Vec2, Vec2) {
 }
 
 /// `Collision.SolidTiles(startX, endX, startY, endY)`
-/// (`Collision.cs:3455-3488`): out of bounds = solid; a null tile
+/// (`Collision.cs:3468-3501`): out of bounds = solid; a null tile
 /// SKIPS (returns false for that cell — the C# `return false` inside
 /// the loop is the whole-call false, ported as the early return);
 /// active && !inactive && solid && !solidTop counts.
@@ -316,14 +316,16 @@ fn solid_tiles(world: &World, x0: i32, x1: i32, y0: i32, y1: i32) -> bool {
     false
 }
 
-/// The target slot's candidate — the style16 `target_of` fallback.
+/// The target slot's candidate — the C# `Main.player[target]` slot; an
+/// out-of-range slot (including the 255 sentinel) or an empty/shorter
+/// port roster yields the inactive `npc_target::NO_TARGET` dummy
+/// instead of panicking (the style121 convention).
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
-    let i = if npc.target >= 0 && (npc.target as usize) < players.len() {
-        npc.target as usize
+    if npc.target >= 0 && (npc.target as usize) < players.len() {
+        &players[npc.target as usize]
     } else {
-        0
-    };
-    &players[i]
+        &NO_TARGET
+    }
 }
 
 /// `NPC.GetTargetData` for 618 (NOT in `UsesNewTargeting` —

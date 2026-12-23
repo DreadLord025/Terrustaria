@@ -88,8 +88,10 @@ impl InvokedPlayer {
     pub(crate) fn of(p: &Player) -> Self {
         Self {
             position: Vec2::new(p.x, p.y),
-            width: crate::player::WIDTH as i32,
-            height: crate::player::HEIGHT as i32,
+            // `ParticleOrchestrator.cs:423` — the LIVE `player.width`/
+            // `player.height` fields (`ResizeHitbox`/mount size).
+            width: p.width as i32,
+            height: p.height as i32,
         }
     }
 }
@@ -298,18 +300,19 @@ pub(crate) fn snapping_stone_summon(
     }
 }
 
-/// `Spawn_PaladinsHammerShockwave` (`:815-879`, sites 826/835).
-/// `movement` is `settings.MovementVector`; the box is its truncated
-/// components, `vector = position + (num·0.5, num2·0.5)`. Fifty
-/// iterations: `Next(2) == 0` → type-57 puff (alpha 200, scale 1.8) whose
-/// velocity becomes the normalized position-offset · 9.5 · NextFloat;
+/// `Spawn_PaladinsHammerShockwave` (`:816-879`, sites 822/826/835). The
+/// `Item180` cue plays at `vector` before the loop (`:822`); `movement` is
+/// `settings.MovementVector`, the box is its truncated components,
+/// `vector = position + (num·0.5, num2·0.5)`. Fifty iterations:
+/// `Next(2) == 0` → type-57 puff (alpha 200, scale 1.8) whose velocity
+/// becomes the normalized position-offset · 9.5 · NextFloat;
 /// `Next(3) == 0` → the type-43 twin (alpha 254, scale 1.3). Then the 7×7
 /// tile sweep around the impact tile: `KillTile_GetTileDustAmount(fail)`
 /// counts, the g14 `KillTile_MakeTileDust` delegation with the
-/// `num5 = 4` lift arms, and the gore sibling (`:868-875`, g17's — its
-/// `Next(2)` gate + `Next(3)` type + the two `NewGore` velocity kicks
-/// (`Gore.cs:1327-1328`) + `NextFloat` velocity draws consumed in order,
-/// the gore writes dropped).
+/// `num5 = 4` lift arms, and the gore sibling (`:869-876`): the `Next(2)`
+/// gate + `Next(3)` type + the `NewGore` velocity kicks (`Gore.cs:1401-
+/// 1402`, skipped on its `:1366-1373` paused/generating guards) + the
+/// `NextFloat` velocity roll, spawned into the gore pool when one is lent.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paladins_hammer_shockwave(
     rng: &mut UnifiedRandom,
@@ -320,10 +323,20 @@ pub(crate) fn paladins_hammer_shockwave(
     world: &World,
     position: Vec2,
     movement: Vec2,
+    mut audio: Option<&mut crate::audio::Audio>,
+    mut gore: Option<&mut tr_core::gore::GorePool>,
 ) {
     let num = movement.x as i32;
     let num2 = movement.y as i32;
     let vector = position + Vec2::new(num as f32 * 0.5, num2 as f32 * 0.5);
+    // `:822` — `SoundEngine.PlaySound(SoundID.Item180, vector)`: the style
+    // façade truncates the position, draws GetRandomPitch on the audio-only
+    // stream and the case-2 `Next(-6, 7)` pitch roll on `rng` after the gate.
+    if let Some(audio) = audio.as_deref_mut() {
+        if let Some(idx) = crate::soundid::SOUND_STYLES.iter().position(|s| s.name == "Item180") {
+            let _ = audio.play_use_sound_scaled(idx as u16, vector.x, vector.y, 0.0, 1.0, rng);
+        }
+    }
     for _ in 0..50 {
         if rng.next_max(2) == 0 {
             let idx = dust.new_dust(rng, ctx, world, position, num, num2, 57, 0.0, 0.0, 200, Color::default(), 1.8);
@@ -364,15 +377,35 @@ pub(crate) fn paladins_hammer_shockwave(
                 obj2.velocity.y *= 0.75;
             }
             if num6 > 0 && rng.next_max(2) != 0 {
-                // `:870-874` — the gore sibling (g17's lane): the type
-                // draw `61 + Next(3)`, the two `NewGore` velocity kicks
-                // (`Gore.cs:1327-1328`) and the velocity `NextFloat` are
-                // consumed in order; the gore writes are dropped.
-                let _num7 = (px - j).abs() / 3;
-                let _gore_type = 61 + rng.next_max(3);
-                let _gore_vy_kick = rng.next_range(10, 31);
-                let _gore_vx_kick = rng.next_range(-20, 21);
-                let _gore_vel = rng.next_float();
+                // `:869-876` — the gore sibling. `num7` is the C# int
+                // division `Math.Abs(point.X - j) / 3`; the type draw
+                // `61 + Next(3)` is the NewGoreDirect ARGUMENT (evaluated
+                // before its guards/kicks).
+                let num7 = ((px - j).abs() / 3) as f32;
+                let gore_type = 61 + rng.next_max(3);
+                let gore_scale = 1.0 - num5 as f32 * 0.15 + num7 * 0.5;
+                if let Some(pool) = gore.as_deref_mut() {
+                    // The C# statics `NewGore` reads (`Gore.cs:1292-1299`) as
+                    // carried on the spawn ctx.
+                    pool.game_paused = ctx.game_paused;
+                    pool.generating = ctx.generating;
+                    // `Gore.cs:1360-1425` — guards → slot scan → the two
+                    // velocity kicks (`:1401-1402`).
+                    let idx = pool.new_gore_direct(rng, world, vector, Vec2::ZERO, gore_type, gore_scale);
+                    // `:873-875` — the writes land on `Main.gore[idx]` (the
+                    // slot-600 sentinel included on a refused spawn).
+                    let g = pool.slot_mut(idx);
+                    g.velocity.y -= 0.1 + num5 as f32 * 0.5 + num7 * num5 as f32;
+                    g.velocity.y *= rng.next_float();
+                    g.position = Vec2::new((j * 16 + 20) as f32, (k * 16) as f32);
+                } else {
+                    // No gore pool in this lane — keep the C# draw order.
+                    if !(ctx.game_paused || ctx.generating) {
+                        rng.next_range(10, 31);
+                        rng.next_range(-20, 21);
+                    }
+                    let _gore_vel = rng.next_float();
+                }
             }
         }
     }
@@ -626,7 +659,7 @@ mod tests {
         let mut gen_rng = UnifiedRandom::new(7);
         let mut dust = DustPool::new();
         for i in 0..100 {
-            paladins_hammer_shockwave(&mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, pos, mv);
+            paladins_hammer_shockwave(&mut rng, &mut gen_rng, [255, 255, 255], &mut dust, &ctx, &w, pos, mv, None, None);
             for _ in 0..50 {
                 if probe.next_max(2) == 0 {
                     block(&mut probe, 57, 48, 32);

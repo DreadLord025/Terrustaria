@@ -3355,7 +3355,6 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                 ) {
                     advance_cycle(&mut app.settings, c);
                     app.apply_settings();
-                    app.audio.play_menu("Menu_Tick");
                     return true;
                 }
             }
@@ -3372,11 +3371,8 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                         scale,
                     ),
                 ) {
-                    // `:171-174`: `flag4 && rightHover != -1 && !noSound` plays
-                    // tick 12 for any hovered non-bar row, the display rows
-                    // included (`noSound` is only armed by the Music/Parallax
-                    // bar labels and the Sound/Ambient value drags).
-                    app.audio.play_menu("Menu_Tick");
+                    // The press tick (`:181-184`) ran at the top of `click`
+                    // for any hovered row, the display rows included.
                     match d {
                         DisplayRow::Fullscreen => toggle_fullscreen(app),
                         DisplayRow::Resolution => cycle_resolution(app),
@@ -4625,7 +4621,8 @@ mod tests {
         }
     }
 
-    /// `IngameOptions.cs:181-184`: a press on a bar's TRACK plays sound 12
+    /// `IngameOptions.cs:181-184`: the press tick (`flag4 && rightHover != -1
+    /// && !noSound`) reads the PREVIOUS frame's `rightHover`/`noSound`
     /// (`noSound` comes from the Music/Parallax label arms `:424`/`:943` and
     /// the Sound/Ambient value drags `:468`/`:501`).
     #[test]
@@ -4640,13 +4637,67 @@ mod tests {
             BAR_SCALE,
         );
         let mouse = Vec2::new(hit[0] + hit[2] * 0.5, hit[1] + hit[3] * 0.5);
+        // c22580 — a cold press (no previous hover frame) has `rightHover = -1`
+        // and does not tick (`:181-184`).
+        let before = app.audio.played_count();
+        assert!(click(&mut app, screen, mouse), "the track takes the press");
+        assert_eq!(
+            app.audio.played_count(),
+            before,
+            "a cold press has no previous-frame rightHover to tick on"
+        );
+        assert_eq!(app.ingame_options.right_lock, 1, "the press grabs the bar");
+        // A hover frame latches `rightHover = 1` (`:419-434`); the next press
+        // ticks (`flag4 && rightHover != -1 && !noSound`).
+        app.ingame_options.open();
+        let _ = tick_hover(
+            &mut app.ingame_options,
+            &app.lookups,
+            &app.settings,
+            screen,
+            mouse,
+            false,
+        );
+        assert_eq!(app.ingame_options.right_hover, 1);
         let before = app.audio.played_count();
         assert!(click(&mut app, screen, mouse), "the track takes the press");
         assert!(
             app.audio.played_count() > before,
-            "`flag4 && rightHover != -1` → PlaySound(12)"
+            "`flag4 && rightHover != -1 && !noSound` → PlaySound(12)"
         );
         assert_eq!(app.ingame_options.right_lock, 1, "the press grabs the bar");
+        // The Music LABEL hover arms `noSound` (`:424`), suppressing the tick.
+        app.ingame_options.open();
+        let live = RowLive::sample(&app.ingame_options);
+        let label = right_row_rect_live(
+            screen,
+            &app.lookups,
+            &app.settings,
+            app.ingame_options.display,
+            0,
+            1,
+            1.0,
+            live,
+        );
+        let label_mouse = Vec2::new(label[0] + label[2] * 0.5, label[1] + label[3] * 0.5);
+        let _ = tick_hover(
+            &mut app.ingame_options,
+            &app.lookups,
+            &app.settings,
+            screen,
+            label_mouse,
+            false,
+        );
+        let before = app.audio.played_count();
+        assert!(
+            click(&mut app, screen, label_mouse),
+            "the label takes the press"
+        );
+        assert_eq!(
+            app.audio.played_count(),
+            before,
+            "Music label hover arms noSound (:424)"
+        );
     }
 
     /// Every toggle flips and flips back — the C#'s `Main.x = !Main.x` arms

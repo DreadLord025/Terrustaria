@@ -970,7 +970,7 @@ pub(crate) fn display_doll_draw_use_style(kind: u16) -> i32 {
 }
 
 /// `ProjectileID.Sets.IsAPhaseblade` (`ID/ProjectileID.cs:33`): the aiStyle-3
-/// arm refuses to preview these (`Projectile.cs:22730-22734`).
+/// arm refuses to preview these (`Projectile.cs:22873-22876`).
 const IS_A_PHASEBLADE: [u16; 19] = [
     1059, 1060, 1061, 1062, 1063, 1064, 1065, 1066, 1067, 1068, 1069, 1070, 1071, 1072,
     1075, 1076, 1101, 1102, 1074,
@@ -1974,6 +1974,9 @@ pub(crate) struct TeDrawCtx<'a> {
     /// `Main.LocalPlayer.miscCounter` - the held-item 5669 colour reads the
     /// LOCAL player's counter even when drawing a display-doll copy.
     pub local_misc_counter: u32,
+    /// `Main.mouseTextColor` (`PlayerDrawSet.cs:770-772`): the legs-222 glow
+    /// pulse.
+    pub mouse_text_color: u8,
     /// `Main.player[Main.myPlayer]`'s live shirt/pants/hair/skin colours: the
     /// `item.color` rows 269/270/271, 5104-5106, 5136, 5305 (`Item.cs:4008-
     /// 4020`, `:34619`, `:34843`, `:35638`).
@@ -2533,7 +2536,7 @@ fn p_reset_doll(
         },
         swing_anim: item_animation as f32 / 60.0,
         swing_anim_max: item_animation_max as f32 / 60.0,
-        // `Item.useAnimation` (`Item.cs:49029`), not the live counter: the
+        // `Item.useAnimation` (`Item.cs:150`), not the live counter: the
         // style-13 rhythm base reads it.
         use_animation: misc_def.map_or(0, |d| i32::from(d.use_animation)),
         use_time_ticks: misc_def.map_or(0, |d| i32::from(d.use_time)),
@@ -2940,7 +2943,7 @@ fn doll_layers_at(
                 doll_player_assets(r, cx.player_assets, 15, 11),
             )
         });
-    // `TileDrawing.cs:438-439`: two separate passes — every hat rack before
+    // `TileDrawing.cs:443-444`: two separate passes — every hat rack before
     // every display doll (a doll's sprite always covers an overlapping rack).
     for pass in [TeKind::HatRack, TeKind::DisplayDoll] {
     for &(kind, ax, ay) in points.iter().filter(|p| p.0 == pass) {
@@ -3116,6 +3119,7 @@ fn doll_layers_at(
                     cx.style,
                     cx.anim_time,
                     cx.local_misc_counter,
+                    cx.mouse_text_color,
                     cx.world,
                 );
                 if let Some((d, env, ai_style)) = preview {
@@ -3226,6 +3230,7 @@ fn doll_layers_at(
                         cx.style,
                         cx.anim_time,
                         cx.local_misc_counter,
+                        cx.mouse_text_color,
                         cx.world,
                     );
                     // `player.invis`: keep only the hat (see the fn doc).
@@ -3596,7 +3601,7 @@ mod tests {
 
     #[test]
     fn food_platter_takes_the_bottom_third_and_integer_origin() {
-        // TileDrawing.cs:7966-7978: Frame(1,3,0,2), origin (w/2, h).
+        // TileDrawing.cs:8123-8135: Frame(1,3,0,2), origin (w/2, h).
         let d = food_platter_draw(&item(4009), 0, [0; 4], 0, [255; 4], 30, 90, true, 1.0, [0; 3], 10, 20, 0, [0.0; 2]).unwrap();
         // J9-14: `[src_y, frame_w, frame_h]` — the bottom third starts at
         // 2 * (90/3) = 60.
@@ -3617,7 +3622,7 @@ mod tests {
 
     #[test]
     fn the_food_platter_base_pass_uses_the_item_light_colour() {
-        // TileDrawing.cs:7979 draws `currentColor` directly; it must NOT run
+        // TileDrawing.cs:8136 draws `currentColor` directly; it must NOT run
         // `Item.GetAlpha` (which for the pulse family would force
         // (255,255,255,50)). Item 520 is an `ItemIconPulse` row: the light
         // colour scales by `Main.essScale` = 0.8, alpha included.
@@ -3673,7 +3678,7 @@ mod tests {
 
     #[test]
     fn standing_doll_faces_left_and_stands_bottom_centred() {
-        // TEDisplayDoll.cs:349,408-410,454 — frameX 0, no mount, pose 0.
+        // TEDisplayDoll.cs:349,408-410,456-457 — frameX 0, no mount, pose 0.
         let d = display_doll_draw(0, 0, -1, None, 20.0, 42.0, 10, 20);
         assert_eq!(d.direction, -1);
         assert!(d.male);
@@ -3824,7 +3829,7 @@ mod tests {
 
     #[test]
     fn non_use_poses_never_preview() {
-        // Projectile.cs:22585-22588 — only poses 4-8 set the flag.
+        // Projectile.cs:22723-22726 — only poses 4-8 set the flag.
         let env = doll_env(-1);
         let standing = UsePose { pose: DollPose::Standing, item_anim_percent: 0.0, item_aim_radians: None };
         let d = doll_proj_defaults(507).unwrap();
@@ -3833,7 +3838,7 @@ mod tests {
 
     #[test]
     fn the_javelin_preview_centres_on_the_hand_plus_12() {
-        // Projectile.cs:22595-22610 — aiStyle 1, only 507, +12 along the
+        // Projectile.cs:22733-22753 — aiStyle 1, only 507, +12 along the
         // aim then (-2,-2), alpha 0, drawLayer 7.
         let env = doll_env(-1);
         let d = doll_proj_defaults(507).unwrap();
@@ -3879,7 +3884,7 @@ mod tests {
 
     #[test]
     fn phaseblades_refuse_the_preview() {
-        // Projectile.cs:22730-22734 — 866 + IsAPhaseblade.
+        // Projectile.cs:22873-22876 — 866 + IsAPhaseblade.
         let env = doll_env(-1);
         let d = doll_proj_defaults(866).unwrap();
         assert!(ai_display_doll(866, &d, &env, &use1(), 10.0, 1.0).is_none());
@@ -3903,7 +3908,7 @@ mod tests {
 
     #[test]
     fn the_spear_preview_uses_the_offset_helper_at_max_100() {
-        // Projectile.cs:22878-22924 — aiStyle 19, the 46 spear: the
+        // Projectile.cs:23021-23067 — aiStyle 19, the 46 spear: the
         // offset helper (itemAnimation 25, max 100) → num3 = 33,
         // num4 = min(25,33) = 25, num5 = 0 → 3 + 1.4*(67-0) - 1.6*(33-25)
         // = 3 + 93.8 - 12.8 = 84. Centre = MountedCenter + unit*84.
@@ -3918,7 +3923,7 @@ mod tests {
 
     #[test]
     fn the_magic_dagger_floors_the_onhand_centre() {
-        // Projectile.cs:23062-23089 — aiStyle 100, 535: the on-hand
+        // Projectile.cs:23205-23232 — aiStyle 100, 535: the on-hand
         // offset, direction -1 mirrored, floored.
         let env = doll_env(-1);
         let d = doll_proj_defaults(535).unwrap();
@@ -3935,7 +3940,7 @@ mod tests {
 
     #[test]
     fn the_misc_counter_frame_remaps_the_300_cycle() {
-        // Player.cs:4253-4274 — framerate 6, min 0, max 8: num3 grows by
+        // Player.cs:4241-4262 — framerate 6, min 0, max 8: num3 grows by
         // 48 per step, 300/48 → num2 = 8 (7 steps to 336 ≥ 300, +1).
         // num4 = 1/8; miscCounter 0 → t 0 → frame 0.
         assert_eq!(calculate_frame_from_misc_counter(0, 6, 0, 8), 0);
@@ -4088,6 +4093,7 @@ mod tests {
             ess_scale: 1.0,
             disco: [255, 0, 0],
             local_misc_counter: 0,
+            mouse_text_color: 255,
             player_colors: crate::ui::PlayerColors::default(),
         }
     }
@@ -4114,7 +4120,7 @@ mod tests {
 
     #[test]
     fn the_item_frame_draws_its_item_at_the_full_icon_size() {
-        // TileDrawing.cs:7951-7958 — a 16x16 item icon at the frame centre.
+        // TileDrawing.cs:8106-8115 — a 16x16 item icon at the frame centre.
         let (mut w, id) = te_world(395, TeKind::ItemFrame, 0);
         w.tile_entities
             .set_item(id, Some(TeItem { kind: 1, prefix: 0, stack: 1 }));
@@ -4152,7 +4158,7 @@ mod tests {
 
     #[test]
     fn the_food_platter_draws_the_bottom_third_row() {
-        // TileDrawing.cs:7966 — Frame(1, 3, 0, 2) on a 30x90 sheet: the row
+        // TileDrawing.cs:8123 — Frame(1, 3, 0, 2) on a 30x90 sheet: the row
         // offset 60 is J9-14's fix.
         let (mut w, id) = te_world(520, TeKind::FoodPlatter, 0);
         w.tile_entities
@@ -4172,7 +4178,7 @@ mod tests {
 
     #[test]
     fn the_weapons_rack_draws_its_item() {
-        // TileDrawing.cs:7986-8000.
+        // TileDrawing.cs:8143-8157.
         let (mut w, id) = te_world(471, TeKind::WeaponsRack, 0);
         w.tile_entities
             .set_item(id, Some(TeItem { kind: 1, prefix: 0, stack: 1 }));
@@ -4301,7 +4307,7 @@ mod tests {
             "torso + legs at least (got {})",
             layers.len()
         );
-        // `TEDisplayDoll.cs:454`: position = (166, 320) for the (10, 20)
+        // `TEDisplayDoll.cs:456-457`: position = (166, 320) for the (10, 20)
         // anchor; the layer builder places the 40x56 sprite box at
         // position - (10, 10) (the `Position` set in `PlayerDrawSet.cs:341`,
         // `PlayerDrawLayers.cs:1094`), NOT at the hitbox top-left itself.

@@ -51,6 +51,13 @@
 // `drain_mount_request` + `queue_mount_effect_dust_w4_e4` producer were removed
 // (wave 7, c0648 B6) so the two sets cannot double-emit.
 //
+// c6908/c6909: the module-wide `#![allow(dead_code)]` is GONE — the v1
+// emitters below carry an item-scoped `#[allow(dead_code)]` with this
+// tracking note (test-only twins of the W4-f6 bank; delete them together
+// with the `w4_e4_*` witnesses once that bank's tests cover the same C#
+// sites). Every other item in the file must stay reachable from the live
+// path/drain or its own witness.
+//
 // a08-md01-1: the six v1 emitters that had NO caller at all — not even a
 // witness — were deleted (unicorn_dash_body_v1, wolf_ground_puff,
 // steam_minecart_effect, exhaust_minecart_effect,
@@ -61,7 +68,6 @@
 // `exhaust_minecart_smoke`/`exhaust_minecart_smoke_folded`, plus
 // `witch_broom_trinket_rotation`, so no dust is missing (the C# sites
 // 3896 / 3970 / 4719 / 4750 stay covered by those twins).
-#![allow(dead_code)]
 
 use glam::Vec2;
 use tr_core::gore::GorePool;
@@ -91,6 +97,7 @@ pub(crate) fn math_sign(v: f32) -> i32 {
 /// draw FIRST), `NextDouble` scales 2..4, the velocity is
 /// `(cos(num2)*num3, sin(num2)*num3)` — Math.Cos/Sin in DOUBLE of the
 /// widened f32 angle. Type 230, box 0×0, noGravity; `customData` dropped.
+#[allow(dead_code)] // W4-e4 v1 test-only twin (c6908/c6909): live path is the W4-f6 bank.
 pub(crate) fn drill_sparks(
     tile_centre: Vec2,
     aim: f32,
@@ -123,6 +130,7 @@ pub(crate) fn drill_sparks(
 /// ring + (RunSpeed − Sign(vx)×frameExtra×2, 0), noGravity, type 47 →
 /// noLightEmittance, scale = 1 + NextFloat×0.8, fadeIn = NextFloat×2.
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)] // W4-e4 v1 test-only twin (c6908/c6909).
 pub(crate) fn unicorn_dash_ring(
     mount_type: i32,
     centre: Vec2,
@@ -175,6 +183,7 @@ pub(crate) fn unicorn_dash_ring(
 /// LENGTH (+1 unless zero), vx > 0 flips X, `Next(2) == 0` halves the
 /// velocity, noGravity, scale = 1.5 + NextFloat×0.8, fadeIn 0.
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)] // W4-e4 v1 test-only twin (c6908/c6909).
 fn dash_ring_20_v1(
     dtype: i32,
     centre: Vec2,
@@ -217,6 +226,7 @@ fn dash_ring_20_v1(
 
 /// Site 3939 — case 44's wolf dash ring, type 228 (`Mount.cs:3969`).
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)] // W4-e4 v1 test-only twin (c6908/c6909).
 pub(crate) fn wolf_dash_ring(
     centre: Vec2,
     width: f32,
@@ -234,6 +244,7 @@ pub(crate) fn wolf_dash_ring(
 
 /// Site 4000 — case 45's witch dash ring, type 6 (`Mount.cs:4030`).
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)] // W4-e4 v1 test-only twin (c6908/c6909).
 pub(crate) fn witch_dash_ring(
     centre: Vec2,
     width: f32,
@@ -255,6 +266,7 @@ pub(crate) fn witch_dash_ring(
 /// velocity ×0.1; `Next(2) == 0` → noGravity; scale = 0.7 +
 /// NextFloat×0.8; `Next(3) == 0` → fadeIn 0.1; type 31 forces noGravity,
 /// scale ×1.5, fadeIn 0.2 (the LAST writes win).
+#[allow(dead_code)] // W4-e4 v1 test-only twin (c6908/c6909).
 pub(crate) fn witch_gated_puff(
     centre: Vec2,
     pvx: f32,
@@ -291,6 +303,7 @@ pub(crate) fn witch_gated_puff(
 /// NextFloat×0.8, fadeIn = 0.5 + NextFloat×1. The `FloorVisuals` call
 /// that follows (`:4140-4145`, cMount == 0) is d51's player-dust lane —
 /// the wiring runs it BETWEEN this and [`basilisk_charge_trail`].
+#[allow(dead_code)] // W4-e4 v1 test-only twin (c6908/c6909).
 pub(crate) fn basilisk_charge_puffs(
     bottom_left: Vec2,
     width: i32,
@@ -318,6 +331,7 @@ pub(crate) fn basilisk_charge_puffs(
 /// → Y ×= 1 + 2×NextFloat; += player velocity ×0.55; ×= |velocity| /
 /// RunSpeed; ×= charge; noGravity, noLight, scale/fadeIn rolls.
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)] // W4-e4 v1 test-only twin (c6908/c6909).
 pub(crate) fn basilisk_charge_trail(
     bottom_left: Vec2,
     centre: Vec2,
@@ -422,6 +436,7 @@ pub(crate) fn golf_cart_wheel_dust(
 /// speedY = −0.24, alpha 100; then position pinned, velocity ×0.1 +=
 /// (−direction, −0.25), scale 0.5; vx != 0 adds Sign(vx)×1.3 X; rushing
 /// sets fadeIn 0.8.
+#[allow(dead_code)] // W4-e4 v1 test-only twin (c6908/c6909).
 pub(crate) fn golf_cart_smoke_v1(
     bottom: Vec2,
     direction: i32,
@@ -457,6 +472,7 @@ pub(crate) fn golf_cart_smoke_v1(
 /// jitter)` — the rotation is the caller's `Player` method (the random
 /// offset is INSIDE it), type = the gem row (86/87/88/89…), noGravity,
 /// fadeIn 0.6, scale 0.4, velocity ×0.25. Returns whether it fired.
+#[allow(dead_code)] // W4-e4 v1 test-only twin (c6908/c6909).
 pub(crate) fn gem_minecart_effect(
     p: &crate::player::Player,
     dust_type: i32,
@@ -490,6 +506,7 @@ pub(crate) fn gem_minecart_effect(
 /// num2 > 0 → += velocity×(num2/3); type = 139 + Next(4) drawn as the
 /// NewDustPerfect TYPE ARGUMENT; noGravity, fadeIn 0.6, scale = 0.5 +
 /// num3/2, velocity ×0.2, num < 1 → X −= 0.5×direction.
+#[allow(dead_code)] // W4-e4 v1 test-only twin (c6908/c6909).
 pub(crate) fn confetti_minecart_effect(
     p: &crate::player::Player,
     rng: &mut UnifiedRandom,
@@ -531,6 +548,7 @@ pub(crate) fn confetti_minecart_effect(
 /// `Utils.DirectionTo` (`Utils.cs:2068-2071`) — `Normalize(Target −
 /// Origin)`; the zero vector stays zero (XNA Normalize), the town
 /// module's convention.
+#[allow(dead_code)] // W4-e4 v1 test-only helper (c6908/c6909).
 fn direction_to_v1(origin: Vec2, target: Vec2) -> Vec2 {
     (target - origin).normalize_or_zero()
 }
@@ -554,6 +572,7 @@ fn direction_to_v1(origin: Vec2, target: Vec2) -> Vec2 {
 /// alpha/colour/scale), velocity = ring×0.025 + pos5.DirectionTo(
 /// position)×0.5, fadeIn 0.3, noLightEmittance.
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)] // W4-e4 v1 test-only twin (c6908/c6909).
 pub(crate) fn witch_broom_trinket(
     p: &crate::player::Player,
     origin: Vec2,
@@ -610,6 +629,7 @@ pub(crate) fn witch_broom_trinket(
 /// (`:5118-5122`), then num10 dusts lerping old→current at
 /// num11/(float)num10; else ONE dust at `current`. Every dust: type 182
 /// at Center, position overwritten, noGravity, velocity Zero.
+#[allow(dead_code)] // W4-e4 v1 test-only twin (c6908/c6909).
 pub(crate) fn drill_mount_trail_v1(
     centre: Vec2,
     current: Vec2,
@@ -1094,6 +1114,7 @@ fn sign_i(v: f32) -> i32 {
 /// pick loop (`Player.cs:28503`, `Mount.UseDrill`) is M2-MOUNT-4's, `MountDustRequest` has no
 /// beam variant and `drain_mount_dust` never routes here, so only the
 /// in-file witnesses reach this emitter today.
+#[allow(dead_code)] // Unwired until Mount.UseDrill's pick loop lands (M2-MOUNT-4, c6914/c6915).
 pub fn drill_beam_dust(
     target: Vec2,
     player_center: Vec2,
@@ -1464,10 +1485,18 @@ pub fn basilisk_charge_dust(
 // ---------------------------------------------------------------------------
 
 
-/// `Vector2.DirectionTo` (`Utils.cs`): `Normalize(Target - Origin)` — the
-/// zero vector normalizes to zero (XNA's `Normalize` guards the length).
+/// `Vector2.DirectionTo` (`Utils.cs:2068-2071`): `Normalize(Target - Origin)`.
+/// FNA/XNA `Vector2.Normalize` has NO length guard — `1f / (float)Math.Sqrt(
+/// X*X + Y*Y)` (the guarded helper is `SafeNormalize`, `Utils.cs:1928-1935`),
+/// so a zero difference yields NaN, not Zero. The sequence is exact: the sum
+/// of squares in f32, `Math.Sqrt` in double, then `1f /` and the two
+/// multiplies in f32 (glam's f32 sqrt `normalize_or_zero` is <=1 ulp off, so
+/// the live broom sparkle/trail use this instead; both callers guard/
+/// guarantee a non-zero difference).
 fn direction_to(origin: Vec2, target: Vec2) -> Vec2 {
-    (target - origin).normalize_or_zero()
+    let d = target - origin;
+    let inv = 1.0 / ((d.x * d.x + d.y * d.y) as f64).sqrt() as f32;
+    d * inv
 }
 
 /// `Mount.GetWitchBroomTrinketRotation` (`Mount.cs:3591-3604`), verbatim —
@@ -1514,6 +1543,7 @@ pub(crate) fn witch_broom_trinket_origin_offset(facing: i32) -> Vec2 {
 /// `velocity *= 0.1`, `velocity += (-direction, -gravDir*0.25)`,
 /// `scale = 0.5`; a non-zero `vx` adds `Sign(vx)*1.3` X; `rushing` sets
 /// `fadeIn = 0.8`. `position` = `Bottom + (-direction*34, -gravDir*12)`.
+#[allow(dead_code)] // DEAD in C# (`EmitGolfCartSmoke` zero callers); census/twin witness only.
 pub fn golf_cart_smoke(
     position: Vec2,
     facing: i32,
@@ -1552,6 +1582,7 @@ pub fn golf_cart_smoke(
 /// the live drain folds `spawn_point + offset` through the player's
 /// `RotatedRelativePoint`; `dust_type` is the per-cart gem id
 /// (86-91/262, `UpdateEffects` :4922-4942). Returns whether the gate fired.
+#[allow(dead_code)] // Identity-fold witness arity (c6917); the live drain calls the `_folded` entrance.
 pub fn gem_minecart_sparkle(
     spawn_point: Vec2,
     dust_type: i32,
@@ -1610,6 +1641,7 @@ fn gem_minecart_sparkle_folded(
 /// `Center + (-10, -4)*Directions` (the jitter is added BEFORE the fold);
 /// `dust_type` is 303 (the steam cart 36, :5188). Returns whether the gate
 /// passed.
+#[allow(dead_code)] // Identity-fold witness arity (c6917); the live drain calls the `_folded` entrance.
 pub fn steam_minecart_puff(
     spawn_point: Vec2,
     dust_type: i32,
@@ -1675,6 +1707,7 @@ fn steam_minecart_puff_folded(
 /// BEFORE each spawn (the `while` body's first statement). `center` is the
 /// raw `mountedPlayer.Center`; the drain folds every per-puff anchor
 /// through the player's `RotatedRelativePoint` (`Mount.cs:4809`).
+#[allow(dead_code)] // Identity-fold witness arity (c6917); the live drain calls the `_folded` entrance.
 #[allow(clippy::too_many_arguments)]
 pub fn exhaust_minecart_smoke(
     center: Vec2,
@@ -1753,6 +1786,7 @@ fn exhaust_minecart_smoke_folded(
 /// `0.5*direction` X. `num2` decrements BEFORE each spawn. `center` is the
 /// raw `mountedPlayer.Center`; the drain folds every per-puff anchor
 /// through the player's `RotatedRelativePoint` (`Mount.cs:4843`).
+#[allow(dead_code)] // Identity-fold witness arity (c6917); the live drain calls the `_folded` entrance.
 #[allow(clippy::too_many_arguments)]
 pub fn confetti_minecart_burst(
     center: Vec2,

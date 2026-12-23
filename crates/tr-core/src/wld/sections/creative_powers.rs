@@ -225,10 +225,10 @@ pub fn payload(value: WldCreativePowers) -> SectionPayload {
 mod tests {
     use super::*;
 
-    /// Version the port writes (`wld::FORMAT_VERSION` = 326); the restored C#
+    /// Version the port writes (`wld::FORMAT_VERSION` = 329); the restored C#
     /// writes 329 (`SaveFileFormatHeader:1187-1223`, `writer.Write(329)` at
-    /// :1191).
-    const VER: i32 = 326;
+    /// :1191). Test-only argument: the codec ignores the version (`_version`).
+    const VER: i32 = crate::wld::FORMAT_VERSION;
 
     fn u16_bytes(v: u16) -> Vec<u8> {
         v.to_le_bytes().to_vec()
@@ -556,7 +556,7 @@ mod tests {
         assert_eq!(slider_to_wire(12, 0.5), 0.0);
         assert_eq!(slider_to_wire(12, 3.0), 1.0);
         // The seam strength 1.0 picks the lower segment's end (0.33) —
-        // `Click_Normal`'s cache (`CreativePowers.cs:1063`).
+        // `Click_Normal`'s cache (`CreativePowers.cs:1067-1071`, `:1069`).
         assert!((slider_to_wire(12, 1.0) - 0.33).abs() < 1e-6);
     }
 

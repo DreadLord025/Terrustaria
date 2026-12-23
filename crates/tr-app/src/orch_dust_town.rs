@@ -1,19 +1,22 @@
 //! W4-d54 batch 8 — ParticleOrchestrator dust sites 31-40 (research/67,
 //! the e4-reserved first-40 lane COMPLETE):
-//! `Spawn_DeadCellsDownDashExplosion` (`ParticleOrchestrator.cs:2120-
-//! 2213`, site 2144 + inline CloneDust), `Spawn_ShimmerTownNPC`
-//! (`:2254-2315`, site 2293), `Spawn_Digestion` (`:2328-2347`, site
-//! 2335), `Spawn_LoadOutChange` (`:2370-2399`, sites 2384/2392),
-//! `Spawn_DeadCellsBarnacleShotFiring` (`:2521-2549`, sites 2530/2541),
-//! `ElderSlimeEffect` (`:2551-2567`, site 2555), `NerdySlimeEffect`
-//! (`:2569-2576`, site 2574) and `CopperSlimeEffect` (`:2578-2590`,
-//! site 2582).
+//! `Spawn_DeadCellsDownDashExplosion` (`ParticleOrchestrator.cs:2128-
+//! 2222`, site 2144 + inline CloneDust), `Spawn_ShimmerTownNPC`
+//! (`:2263-2324`, site 2302), `Spawn_Digestion` (`:2337-2356`, site
+//! 2344), `Spawn_LoadOutChange` (`:2379-2408`, sites 2393/2401),
+//! `Spawn_DeadCellsBarnacleShotFiring` (`:2534-2562`, sites 2541/2552),
+//! `ElderSlimeEffect` (`:2564-2580`, site 2568), `NerdySlimeEffect`
+//! (`:2582-2589`, site 2587) and `CopperSlimeEffect` (`:2591-2603`,
+//! site 2595).
 //!
 //! RNG contract: the caller's pass stream (S1-A-10), argument draws
 //! before the pool internals. The particle-pool requests are the
 //! documented renderer skip; their ARGUMENT draws are consumed in order.
-//! The gore siblings (Digestion :2341, ElderSlime :2565, DownDash :2190)
-//! are g16/g17's lane — their argument draws are consumed here in order.
+//! The gore siblings (DownDash :2196-2202, Digestion :2348-2354,
+//! ElderSlime :2576-2579) spawn into the shared `Main.gore` pool in C#
+//! argument order (`GorePool::new_gore` / `new_gore_direct`), so the
+//! pool-full / paused / generating refusals (`Gore.cs:1366-1394`) skip
+//! the body and its two velocity kicks exactly like the C#.
 //!
 //! WRITTEN NOT RUN (code-only mode).
 
@@ -21,6 +24,7 @@ use crate::bow_launch::{rotated_by, safe_normalize};
 use crate::orch_dust::{next_vector2_circular, tile_coords};
 use crate::ui::color::hsl_to_rgb;
 use glam::Vec2;
+use tr_core::gore::{GorePool, GORE_SENTINEL};
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
@@ -37,33 +41,44 @@ fn lerp_color(a: Color, b: Color, t: f32) -> Color {
     Color::new(ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b), ch(a.a, b.a))
 }
 
-/// `Utils.RotatedByRandom` (`Utils.cs:1697-1700`): two NextDouble draws.
+/// `Utils.RotatedByRandom` (`Utils.cs:1777-1780`): two NextDouble draws.
 fn rotated_by_random(v: Vec2, max_radians: f64, rng: &mut UnifiedRandom) -> Vec2 {
     let angle = rng.next_double() * max_radians - rng.next_double() * max_radians;
     rotated_by(v, angle)
 }
 
-/// `Utils.NextVector2FromRectangle` (`Utils.cs:1256-1259`).
+/// `Utils.NextVector2FromRectangle` (`Utils.cs:1283-1286`).
 fn from_rectangle(rng: &mut UnifiedRandom, x: f32, y: f32, w: f32, h: f32) -> Vec2 {
     Vec2::new(x + rng.next_float() * w, y + rng.next_float() * h)
 }
 
-/// `Gore.NewGore`'s two velocity kicks (`Gore.cs:1401-1402`): Y
-/// `Next(10, 31)` then X `Next(-20, 21)`. NewGore returns 600 BEFORE the
-/// kicks on the paused/generating guards (`:1366-1373`) — the
+/// `Gore.NewGoreDirect` (`Gore.cs:1355-1358`, `NewGore` `:1360-1402`).
+/// The paused / generating guards return 600 BEFORE the slot scan and the
+/// two velocity kicks (`:1366-1373`), so the live pool is bypassed there
+/// (the `Main.gore[600]` sentinel slot still takes the caller's writes);
+/// otherwise `GorePool::new_gore` scans the 600 slots — returning the 600
+/// sentinel and NO kicks when all are active (`:1382-1394`) — and rolls
+/// the kicks `Next(10, 31)` then `Next(-20, 21)` (`:1401-1402`). The
 /// `netMode == 2` guard (`:1362-1365`) is the single-player port's
-/// documented drop. The pool-full refusal (`:1382-1394`) reads the live
-/// `Main.gore` scan, which this dust-orchestrator seam does not carry
-/// (the gore writes are dropped here) — documented cross-file deviation.
-fn gore_kicks(rng: &mut UnifiedRandom, ctx: &SpawnCtx) {
+/// documented drop. Returns the slot index the post-writes land on.
+#[allow(clippy::too_many_arguments)]
+fn gore_direct(
+    rng: &mut UnifiedRandom,
+    gore: &mut GorePool,
+    ctx: &SpawnCtx,
+    world: &World,
+    position: Vec2,
+    velocity: Vec2,
+    gore_type: i32,
+    scale: f32,
+) -> usize {
     if ctx.game_paused || ctx.generating {
-        return;
+        return GORE_SENTINEL;
     }
-    rng.next_range(10, 31);
-    rng.next_range(-20, 21);
+    gore.new_gore_direct(rng, world, position, velocity, gore_type, scale)
 }
 
-/// `Spawn_DeadCellsDownDashExplosion` (`:2120-2213`, site 2144). `info`
+/// `Spawn_DeadCellsDownDashExplosion` (`:2128-2222`, site 2144). `info`
 /// is `settings.UniqueInfoPiece` (1 = the empowered dash). Forty
 /// iterations: circular(5,3) velocity (Y flipped, ×1.5 when empowered),
 /// the perfect's position argument `position + circular(10,0)`, type
@@ -79,6 +94,7 @@ pub(crate) fn dead_cells_down_dash_explosion(
     gen_rng: &mut UnifiedRandom,
     disco: [u8; 3],
     dust: &mut DustPool,
+    gore: &mut GorePool,
     ctx: &SpawnCtx,
     world: &World,
     position: Vec2,
@@ -122,7 +138,7 @@ pub(crate) fn dead_cells_down_dash_explosion(
             let solid = tr_core::tiledata::TILE_SOLID.has(t.kind);
             let solid_top = tr_core::tiledata::TILE_SOLID_TOP.has(t.kind);
             let important = world.frame_important.get(t.kind as usize).copied().unwrap_or(false);
-            // `:2159` — the DownDash gate variant: solidTop only skips
+            // `:2168` — the DownDash gate variant: solidTop only skips
             // when frameY != 0; frameImportant skips unless solidTop.
             if !t.active() || !solid || (solid_top && t.frame_y != 0) || (important && !solid_top) {
                 continue;
@@ -152,13 +168,29 @@ pub(crate) fn dead_cells_down_dash_explosion(
                 }
             }
             if num8 > 0 && rng.next_max(3) != 0 {
-                // `:2189-2209` — the gore sibling + sparkle (g17's).
-                let _num9 = (num - j).abs() as f32 / (num6 / 2.0);
-                let _gore_type = 61 + rng.next_max(3);
-                // `Gore.cs:1401-1402` — the two `Gore.NewGore` velocity kicks
-                // (skipped on the paused/generating early return, `:1366-1373`).
-                gore_kicks(rng, ctx);
-                let _gore_vel = rng.next_float();
+                // `:2196-2218` — the gore sibling + sparkle.
+                let num9 = (num - j).abs() as f32 / (num6 / 2.0);
+                let gore_type = 61 + rng.next_max(3);
+                // `:2199` — `Gore.NewGoreDirect(positionInWorld, Zero, type,
+                // 1f - num7*0.15f + num9*0.5f)`; the paused/generating and
+                // pool-full refusals skip the kicks (`Gore.cs:1366-1394`).
+                let gi = gore_direct(
+                    rng,
+                    gore,
+                    ctx,
+                    world,
+                    position,
+                    Vec2::ZERO,
+                    gore_type,
+                    1.0 - num7 as f32 * 0.15 + num9 * 0.5,
+                );
+                let g = gore.slot_mut(gi);
+                // `:2200-2202` — the velocity.Y kick, the NextFloat scale and
+                // the tile-anchored position overwrite.
+                g.velocity.y -= 0.1 + num7 as f32 * 0.5 + num9 * num7 as f32;
+                g.velocity.y *= rng.next_float();
+                g.position = Vec2::new((j * 16 + 20) as f32, (k * 16) as f32);
+                // `:2204-2208` — the PrettySparkle argument draws.
                 let _num10 = rng.next_range(20, 40);
                 let _hue_t = rng.next_float();
                 let _sx = rng.next_float();
@@ -168,7 +200,7 @@ pub(crate) fn dead_cells_down_dash_explosion(
     }
 }
 
-/// `Spawn_ShimmerTownNPC` (`:2254-2315`, site 2293). The 20-step sparkle
+/// `Spawn_ShimmerTownNPC` (`:2263-2324`, site 2302). The 20-step sparkle
 /// loop draws Next(20,40) + NextFloat(hsl) + 2×from-rectangle + 2×
 /// NextFloat(scale) per step (visuals dropped). Then twenty type-308
 /// spawns over the centered 30×60 rectangle: velocity.Y −8, X ×0.5,
@@ -210,14 +242,17 @@ pub(crate) fn shimmer_town_npc(
     }
 }
 
-/// `Spawn_Digestion` (`:2328-2347`, site 2335). `num = movement.X < 0 ?
+/// `Spawn_Digestion` (`:2337-2356`, site 2344). `num = movement.X < 0 ?
 /// 1 : -1`; `Next(4)` picks 3..6 puffs at `position + (−num·8, 0) −
 /// (5,5) + (0,8)`, 3×6 box, type 216, SpeedX = −num, SpeedY = 1; post:
-/// velocity /2, scale 0.8. The `Next(30) == 0` gore arm draws Next(580,
-/// 583) (g17's, consumed). Type 216 adds no per-type tweak.
+/// velocity /2, scale 0.8. The `Next(30) == 0` gore arm (`:2348-2354`)
+/// spawns `NewGore(position − num·8·UnitX, Zero, Next(580, 583))` into
+/// the pool and applies the velocity transforms. Type 216 adds no
+/// per-type tweak.
 pub(crate) fn digestion(
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
+    gore: &mut GorePool,
     ctx: &SpawnCtx,
     world: &World,
     position: Vec2,
@@ -233,10 +268,15 @@ pub(crate) fn digestion(
         d.scale = 0.8;
     }
     if rng.next_max(30) == 0 {
-        let _gore_type = rng.next_range(580, 583);
-        // `Gore.cs:1401-1402` — the two `Gore.NewGore` velocity kicks
-        // (skipped on the paused/generating early return, `:1366-1373`).
-        gore_kicks(rng, ctx);
+        // `:2350-2353` — the gore arm; the type argument draws BEFORE
+        // `Gore.NewGore`'s guards/kicks (C# argument evaluation order).
+        let gore_type = rng.next_range(580, 583);
+        let gore_pos = position + Vec2::new(-num as f32 * 8.0, 0.0);
+        let gi = gore_direct(rng, gore, ctx, world, gore_pos, Vec2::ZERO, gore_type, 1.0);
+        let g = gore.slot_mut(gi);
+        g.velocity /= 2.0;
+        g.velocity.y = g.velocity.y.abs();
+        g.velocity.x = -g.velocity.x.abs() * num as f32;
     }
 }
 
@@ -252,7 +292,7 @@ pub(crate) struct LoadOutPlayer {
     pub velocity: Vec2,
 }
 
-/// `Spawn_LoadOutChange` (`:2370-2399`, sites 2384/2392). Forty type-16
+/// `Spawn_LoadOutChange` (`:2379-2408`, sites 2393/2401). Forty type-16
 /// perfects: position = from-rectangle(hitbox) (2 NextFloat), velocity
 /// null, alpha 120, scale NextFloat·0.8+0.8; post: velocity =
 /// (0, −height·NextFloat·0.04).RotatedBy(NextFloatDirection·2π·0.1) +
@@ -304,7 +344,7 @@ pub(crate) fn load_out_change(
     }
 }
 
-/// `Spawn_DeadCellsBarnacleShotFiring` (`:2521-2549`, sites 2530/2541).
+/// `Spawn_DeadCellsBarnacleShotFiring` (`:2534-2562`, sites 2541/2552).
 /// Fifteen type-2 perfects: position + (Next(-4,4), Next(-4,4)),
 /// velocity = SafeNormalize(movement).RotatedByRandom(0.19634954…) ·
 /// (i >= 8 ? 3+NextFloat·2 : 7+NextFloat·2); post: alpha 50, scale
@@ -350,11 +390,11 @@ pub(crate) fn barnacle_shot_firing(
     }
 }
 
-/// `Main.OurFavoriteColor` (`Main.cs:66748`): (255, 231, 69).
+/// `Main.OurFavoriteColor` (`Main.cs:892`): (255, 231, 69).
 const OUR_FAVORITE_COLOR: Color = Color::new(255, 231, 69, 255);
 
-/// The slime-transform trio's shared perfect shape (`:2555`/`:2574`/
-/// `:2582`): position (+circular(20,20) for Elder/Copper), velocity =
+/// The slime-transform trio's shared perfect shape (`:2568`/`:2587`/
+/// `:2595`): position (+circular(20,20) for Elder/Copper), velocity =
 /// (movement·0.75 + circular(6,6))·NextFloat, alpha, Lerp colour, scale
 /// 1+NextFloat·1.4 (Nerdy: 0.6+…). Elder/Copper add fadeIn 1.5 + the
 /// short-circuit Y-flip gate + noGravity; Nerdy has no post-arms.
@@ -392,13 +432,14 @@ fn slime_perfect(
     }
 }
 
-/// `ElderSlimeEffect` (`:2551-2567`, site 2555): thirty type-43 perfects
+/// `ElderSlimeEffect` (`:2564-2580`, site 2568): thirty type-43 perfects
 /// (alpha 26, Lerp(OurFavoriteColor, White, NextFloat)), then eight gore
-/// siblings (`:2563-2566`, g17's — RandomVector2's two NextDouble +
-/// Next(3) per gore, consumed in order).
+/// siblings (`:2576-2579` — `RandomVector2`'s two NextDouble + Next(3)
+/// per gore, spawned with the `velocity *= 0.5` post-arm).
 pub(crate) fn elder_slime_effect(
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
+    gore: &mut GorePool,
     ctx: &SpawnCtx,
     world: &World,
     position: Vec2,
@@ -408,16 +449,18 @@ pub(crate) fn elder_slime_effect(
         slime_perfect(rng, dust, ctx, world, position, movement, 43, 26, OUR_FAVORITE_COLOR, 1.0, 1.0, true, true);
     }
     for _ in 0..8 {
-        rng.next_double();
-        rng.next_double();
-        let _gore_type = 61 + rng.next_max(3);
-        // `Gore.cs:1401-1402` — the two `Gore.NewGore` velocity kicks
-        // (skipped on the paused/generating early return, `:1366-1373`).
-        gore_kicks(rng, ctx);
+        // `:2578` — `Utils.RandomVector2(Main.rand, -30, 30) * (0.5, 1)`:
+        // two NextDouble draws (X then Y), then the type argument.
+        let rx = 60.0 * rng.next_double() as f32 - 30.0;
+        let ry = 60.0 * rng.next_double() as f32 - 30.0;
+        let gore_pos = position + Vec2::new(rx * 0.5, ry);
+        let gore_type = 61 + rng.next_max(3);
+        let gi = gore_direct(rng, gore, ctx, world, gore_pos, Vec2::ZERO, gore_type, 1.0);
+        gore.slot_mut(gi).velocity *= 0.5;
     }
 }
 
-/// `NerdySlimeEffect` (`:2569-2576`, site 2574): sixty type-4 perfects,
+/// `NerdySlimeEffect` (`:2582-2589`, site 2587): sixty type-4 perfects,
 /// alpha 175, colour (0,80,255,100) — the C# passes `newColor` directly
 /// (no Lerp; the helper's lerp_scale 0 keeps the base colour, but the
 /// C# draws NO NextFloat for the colour here, so the shared helper is
@@ -438,7 +481,7 @@ pub(crate) fn nerdy_slime_effect(
     }
 }
 
-/// `CopperSlimeEffect` (`:2578-2590`, site 2582): forty type-43 perfects,
+/// `CopperSlimeEffect` (`:2591-2603`, site 2595): forty type-43 perfects,
 /// alpha 26, Lerp((183,88,25), White, NextFloat·0.5).
 pub(crate) fn copper_slime_effect(
     rng: &mut UnifiedRandom,
@@ -491,7 +534,7 @@ mod tests {
         }
     }
 
-    /// `:2291-2313` — the sparkle loop (20×6 draws) then 20×(type-308
+    /// `:2300-2322` — the sparkle loop (20×6 draws) then 20×(type-308
     /// 30×60 block + Next(6) colour switch).
     #[test]
     fn w4_d54_shimmer_town_draws_match_the_oracle() {
@@ -519,9 +562,9 @@ mod tests {
         }
     }
 
-    /// `:2332-2345` — Next(4) count, (3+n)×(3×6 type-216 block), the
+    /// `:2339-2355` — Next(4) count, (3+n)×(3×6 type-216 block), the
     /// Next(30) gore gate (+ Next(580,583) and the two `NewGore` velocity
-    /// kicks when it fires).
+    /// kicks when it fires and the pool accepts).
     #[test]
     fn w4_d54_digestion_draws_match_the_oracle() {
         let w = World::new("t".into(), 200, 200);
@@ -530,8 +573,9 @@ mod tests {
         let mut rng = UnifiedRandom::new(54);
         let mut probe = UnifiedRandom::new(54);
         let mut dust = DustPool::new();
+        let mut gore = GorePool::new();
         for i in 0..100 {
-            digestion(&mut rng, &mut dust, &ctx, &w, pos, -3.0);
+            digestion(&mut rng, &mut dust, &mut gore, &ctx, &w, pos, -3.0);
             let n = probe.next_max(4);
             for _ in 0..3 + n {
                 block(&mut probe, 216, 3, 6);
@@ -547,7 +591,7 @@ mod tests {
         }
     }
 
-    /// `:2382-2397` — 40×(2 from-rect + scale + type-16 block + up +
+    /// `:2391-2406` — 40×(2 from-rect + scale + type-16 block + up +
     /// direction + velocity NextFloat) then 5×(2 from-rect + hsl +
     /// scale + type-43 block + up + direction + velocity).
     #[test]
@@ -587,7 +631,7 @@ mod tests {
         }
     }
 
-    /// `:2526-2548` — 15×(2 Next(-4,4) + 2 NextDouble + radius NextFloat
+    /// `:2539-2561` — 15×(2 Next(-4,4) + 2 NextDouble + radius NextFloat
     /// + type-2 block + Next(-5,5)) then 5×(2 Next(-4,4) + 2 NextDouble
     /// + radius + type-267 block + lerp NextFloat + fadeIn NextFloat).
     #[test]
@@ -625,7 +669,7 @@ mod tests {
         }
     }
 
-    /// `:2572-2575` — sixty (circular + NextFloat velocity + NextFloat
+    /// `:2585-2588` — sixty (circular + NextFloat velocity + NextFloat
     /// scale + type-4 block) quadruples, NO colour draw (the C# passes
     /// the constant newColor).
     #[test]
@@ -650,7 +694,7 @@ mod tests {
         }
     }
 
-    /// `:2580-2589` — forty (offset circular + velocity circular +
+    /// `:2593-2602` — forty (offset circular + velocity circular +
     /// NextFloat + lerp NextFloat + scale NextFloat + type-43 block +
     /// gate Next(2) when Y>0) — the gate mirrored through a real spawn.
     #[test]
@@ -681,29 +725,100 @@ mod tests {
         }
     }
 
-    /// `Gore.cs:1366-1373`/`:1401-1402` — `Gore.NewGore` early-returns 600
-    /// before the two velocity kicks while `Main.gamePaused` or
-    /// `WorldGen.isGeneratingOrLoadingWorld` is set. The orchestrator's
-    /// argument/type draws still land; the kick pair does not.
+    /// `Gore.cs:1362-1402` — `Gore.NewGore`'s guards: a paused / generating
+    /// ctx or a saturated 600-slot pool returns 600 BEFORE the two velocity
+    /// kicks (only the type argument roll lands), while an accepted spawn
+    /// draws type + `Next(10, 31)` + `Next(-20, 21)` and lands the digestion
+    /// velocity transforms in the pool slot (`:2350-2353`).
     #[test]
-    fn w4_d54_gore_kicks_follow_the_new_gore_guards() {
-        let w = World::new("t".into(), 10, 100);
-        for (paused, generating, expect) in [
-            (false, false, true),
-            (true, false, false),
-            (false, true, false),
-        ] {
-            let mut ctx = dust_ctx(&w);
-            ctx.game_paused = paused;
-            ctx.generating = generating;
-            let mut a = UnifiedRandom::new(77);
-            let mut b = UnifiedRandom::new(77);
-            gore_kicks(&mut a, &ctx);
-            if expect {
-                b.next_range(10, 31);
-                b.next_range(-20, 21);
+    fn w4_d54_gore_arm_gates_on_the_pool_and_spawns() {
+        let w = World::new("t".into(), 200, 200);
+        let pos = Vec2::new(1600.0, 1600.0);
+        // A seed whose digestion gore gate (Next(30) == 0) fires.
+        let seed = (0..2000u64)
+            .find(|&s| {
+                let mut p = UnifiedRandom::new(s);
+                let n = p.next_max(4);
+                for _ in 0..3 + n {
+                    block(&mut p, 216, 3, 6);
+                }
+                p.next_max(30) == 0
+            })
+            .expect("a Next(30) == 0 seed");
+        // Accepted spawn: slot 0 gets the gore and the velocity transforms.
+        let num = if -3.0f32 < 0.0 { 1i32 } else { -1 };
+        let ctx = dust_ctx(&w);
+        let mut gore = GorePool::new();
+        let mut rng = UnifiedRandom::new(seed);
+        let mut probe = UnifiedRandom::new(seed);
+        let n = probe.next_max(4);
+        for _ in 0..3 + n {
+            block(&mut probe, 216, 3, 6);
+        }
+        assert_eq!(probe.next_max(30), 0);
+        let ty = probe.next_range(580, 583);
+        let ky = probe.next_range(10, 31);
+        let kx = probe.next_range(-20, 21);
+        let mut dust = DustPool::new();
+        digestion(&mut rng, &mut dust, &mut gore, &ctx, &w, pos, -3.0);
+        assert_eq!(rng.peek(), probe.peek(), "digestion gore stream");
+        let g = gore.slot(0);
+        assert!(g.active, "the gore spawned into the pool");
+        assert_eq!(g.gore_type, ty);
+        let mut v = Vec2::new(kx as f32 * 0.1, -(ky as f32 * 0.1));
+        assert!((g.velocity.x - v.x).abs() < 1e-5 && (g.velocity.y - v.y).abs() < 1e-5);
+        v /= 2.0;
+        v.y = v.y.abs();
+        v.x = -v.x.abs() * num as f32;
+        assert!((g.velocity.x - v.x).abs() < 1e-5, "velocity.X = -abs(X) * num");
+        assert!((g.velocity.y - v.y).abs() < 1e-5, "velocity.Y = abs(Y), /2");
+        // Paused / generating: 600 with NO kicks — only the type roll.
+        for (paused, generating) in [(true, false), (false, true)] {
+            let mut c = dust_ctx(&w);
+            c.game_paused = paused;
+            c.generating = generating;
+            let mut gp = GorePool::new();
+            let mut r = UnifiedRandom::new(seed);
+            let mut p = UnifiedRandom::new(seed);
+            let _ = p.next_max(4);
+            let _ = p.next_max(30);
+            let _ = p.next_range(580, 583);
+            let mut d = DustPool::new();
+            digestion(&mut r, &mut d, &mut gp, &c, &w, pos, -3.0);
+            assert_eq!(
+                r.peek(),
+                p.peek(),
+                "paused {paused} generating {generating}: type roll only"
+            );
+            assert_eq!(
+                (0..tr_core::gore::GORE_SLOTS).filter(|&i| gp.slot(i).active).count(),
+                0,
+                "no gore spawn while paused/generating"
+            );
+        }
+        // Saturated 600-slot pool: the gate + type roll run, `NewGore`
+        // returns 600 BEFORE the two kicks (`Gore.cs:1382-1394`).
+        {
+            let mut gp = GorePool::new();
+            for i in 0..tr_core::gore::GORE_SLOTS {
+                gp.slot_mut(i).active = true;
             }
-            assert_eq!(a, b, "paused {paused} generating {generating}");
+            let mut r = UnifiedRandom::new(seed);
+            let mut p = UnifiedRandom::new(seed);
+            let n = p.next_max(4);
+            for _ in 0..3 + n {
+                block(&mut p, 216, 3, 6);
+            }
+            assert_eq!(p.next_max(30), 0);
+            let _ = p.next_range(580, 583);
+            let mut d = DustPool::new();
+            digestion(&mut r, &mut d, &mut gp, &ctx, &w, pos, -3.0);
+            assert_eq!(r.peek(), p.peek(), "full pool: no kick draws");
+            assert_eq!(
+                (0..tr_core::gore::GORE_SLOTS).filter(|&i| gp.slot(i).active).count(),
+                600,
+                "no free slot consumed"
+            );
         }
     }
 
@@ -724,8 +839,9 @@ mod tests {
                 let mut rng = UnifiedRandom::new(seed);
                 let mut probe = UnifiedRandom::new(seed);
                 let mut dust = DustPool::new();
+                let mut gore = GorePool::new();
                 for i in 0..60 {
-                    digestion(&mut rng, &mut dust, &ctx, &w, pos, -3.0);
+                    digestion(&mut rng, &mut dust, &mut gore, &ctx, &w, pos, -3.0);
                     let _n = probe.next_max(4);
                     if probe.next_max(30) == 0 {
                         saw_gore = true;

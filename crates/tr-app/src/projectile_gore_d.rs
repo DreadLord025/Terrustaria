@@ -147,8 +147,8 @@ pub fn chum_wet_ripples(
 
 /// Site 36 — `AI_163_Chum`'s idle/wet gore (`Projectile.cs:54502-54515`):
 /// the `Next(wet ? 90 : 5)` gate ALWAYS draws; when it hits 0 and NOT the
-/// `!wet && vel.Length() < 0.8` flag, ONE 1201 at scale ×0.7; wet → velocity
-/// `(NextFloatDirection*0.75, NextFloat)`, dry → Y flipped positive.
+/// `!wet && vel.Length() < 0.8` flag, ONE 1201 at fade ×0.7 (`:54500`/`:54506`);
+/// wet → velocity `(NextFloatDirection*0.75, NextFloat)`, dry → Y flipped positive.
 /// Returns true when the gore spawned.
 pub fn chum_idle_gore(
     p: &Projectile,
@@ -164,7 +164,9 @@ pub fn chum_idle_gore(
         return false;
     }
     let pos = p.pos + Vec2::new(0.0, 6.0);
-    let idx = gore.new_gore_direct(&mut crate::projectile::DynGoreRng(rng), world, pos, Vec2::ZERO, 1201, p.scale * 0.7);
+    // `:54500` — `scale = Utils.GetLerpValue(0f, 60f, timeLeft, clamped: true)`.
+    let fade = crate::projectile::get_lerp_value(0.0, 60.0, p.time_left as f32);
+    let idx = gore.new_gore_direct(&mut crate::projectile::DynGoreRng(rng), world, pos, Vec2::ZERO, 1201, fade * 0.7);
     let g = gore.slot_mut(idx);
     if wet {
         g.velocity = Vec2::new(rng.next_float_direction() * 0.75, rng.next_float());
@@ -225,7 +227,7 @@ pub fn ai026_875_gore(
 }
 
 /// Site 40 — `AI_026`'s 854 leaf gore (`Projectile.cs:62531-62546`): the
-/// `Next(6)` gate + the caller's solid/liquid tile probe; `NewGorePerfect`
+/// `Next(6)` gate + the solid/liquid tile probe (`:62535-62539`); `NewGorePerfect`
 /// at `Center + (Next(-30,30)*0.5, Next(-30,30)*0.5)`, velocity ×-0.2, type
 /// 910; post `Frame.CurrentColumn = 0`, `timeLeft = 1`. The pool's
 /// SpecialAI==3 arm draws the four leaf rolls (`Gore.cs:1464-1476`).
@@ -236,6 +238,17 @@ pub fn ai026_854_leaf(
     world: &World,
 ) {
     if rng.next_max(6) != 0 {
+        return;
+    }
+    // `:62535-62539` — `Framing.GetTileSafely((int)(Center.X/16), (int)(Center.Y/16)+1)`;
+    // spawn only when that cell is not `WorldGen.SolidTile` and has `liquid == 0`.
+    // An out-of-world cell is the C# `new Tile()` (not solid, dry), so it passes.
+    let c = center(p);
+    let (tx, ty) = ((c.x / 16.0) as i32, (c.y / 16.0) as i32 + 1);
+    if world
+        .tile(tx, ty)
+        .is_some_and(|t| crate::projectile::full_solid(t) || t.liquid != 0)
+    {
         return;
     }
     let jitter = Vec2::new(
@@ -342,6 +355,7 @@ mod tests {
         while UnifiedRandom::new(seed).next_max(90) != 0 {
             seed += 1;
         }
+        p.time_left = 30; // fade = clamp(30/60) = 0.5 (`:54500`)
         let mut gore = GorePool::new();
         let mut rng = UnifiedRandom::new(seed);
         assert!(chum_idle_gore(&p, true, &mut gore, &mut rng, &w));
@@ -353,6 +367,7 @@ mod tests {
         let _ = twin.next_float(); // the Y NextFloat
         assert_eq!(rng.peek(), twin.peek());
         assert_eq!(gore.slot(0).gore_type, 1201);
+        assert_eq!(gore.slot(0).scale, 0.5 * 0.7); // the `:54500` fade ×0.7
     }
 
     /// `Projectile.cs:62488-62498` — the 875 gore: Next(3) gate, the
@@ -415,5 +430,34 @@ mod tests {
         assert_eq!(g.frame.current_column, 0);
         assert_eq!(g.frame.current_row, row as u8);
         assert_eq!(g.frame_counter, counter as u8);
+    }
+
+    /// `Projectile.cs:62535-62539` — the leaf tile probe: a solid or liquid
+    /// cell under `Center` (proj ≈ (110,110) → tile (6,7)) suppresses the
+    /// spawn BEFORE the jitter draws; only the Next(6) gate is spent.
+    #[test]
+    fn w4_g16_the_854_leaf_probes_the_tile_under_center() {
+        let mut seed = 0;
+        while UnifiedRandom::new(seed).next_max(6) != 0 {
+            seed += 1;
+        }
+        let p = proj();
+        for (label, kind, liquid) in [("solid", 1u16, 0u8), ("liquid", 0u16, 128u8)] {
+            let mut w = air();
+            if let Some(t) = w.tile_mut(6, 7) {
+                t.kind = kind;
+                t.liquid = liquid;
+                if kind != 0 {
+                    t.flags |= tr_core::tile::FLAG_ACTIVE;
+                }
+            }
+            let mut gore = GorePool::new();
+            let mut rng = UnifiedRandom::new(seed);
+            ai026_854_leaf(&p, &mut gore, &mut rng, &w);
+            let mut twin = UnifiedRandom::new(seed);
+            let _ = twin.next_max(6);
+            assert_eq!(rng.peek(), twin.peek(), "{label}: only the gate drew");
+            assert!(gore.slots().iter().all(|g| !g.active), "{label}: no leaf");
+        }
     }
 }

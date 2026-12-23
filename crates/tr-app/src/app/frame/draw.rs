@@ -2944,6 +2944,7 @@ impl App {
                             } else {
                                 None
                             },
+                            dev_light_tiles_cheat: false,
                         };
                         let engine = legacy_light.get_or_insert_with(|| {
                             tr_core::lighting::legacy::LegacyLighting::new(*light_mode)
@@ -4262,6 +4263,7 @@ impl App {
                                 .player
                                 .as_ref()
                                 .map_or(0, |p| p.misc_counter),
+                            mouse_text_color: self.mouse_text_color,
                             player_colors: crate::ui::PlayerColors::from_player(
                                 self.player.as_ref(),
                             ),
@@ -4769,6 +4771,7 @@ impl App {
                             npc_assets,
                             npcs,
                             filter_driver.latest_filter_strength,
+                            params.mouse_text_color,
                         );
                         // `Main.cs:63969-63982`: the `essScale` drift sits
                         // between the over-player NPCs and `DrawItems`, behind
@@ -7785,6 +7788,9 @@ impl App {
                             // `Main.LocalPlayerHasPendingInventoryActions()`
                             // (`Main.cs:43731-43738`; c0743).
                             crate::app::clicks::local_player_has_pending_inventory_actions(self),
+                            // `Main.CaptureModeDisabled` (`Main.cs:293`): the
+                            // page-tab 3 hover label (`Main.cs:42254`).
+                            self.capture.capture_mode_disabled,
                         );
                         // c22830 — `NPCChatPanel.Close` (`NPCChatPanel.cs:54-57`,
                         // `:267-276`): the draw's `CanHoldConversation` false arm

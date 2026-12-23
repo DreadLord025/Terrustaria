@@ -1171,6 +1171,7 @@ impl App {
                     &players[..],
                     self.settings.flashy_effects_world,
                     self.scene_state.shimmer_alpha,
+                    Some(&mut self.audio),
                 );
                 self.world.frame_rng = gen_rng;
             }

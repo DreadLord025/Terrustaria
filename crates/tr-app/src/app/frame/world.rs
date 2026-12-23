@@ -766,9 +766,13 @@ impl App {
         storm: self.wind.storming,
         ocean: self.scene_metrics.zone_beach,
         center_y: scene_center_y,
+        // `SceneMetrics.Center.X` and `Main.maxTilesX` — the remix
+        // blood-moon centre-X band (`Main.cs:12927`/`:12230`).
+        center_x: scene_center_x,
         // `Main.maxTilesY` (tiles) — the remix underground mood override's
         // depth cap (`Main.cs:13122`: `Center.Y/16 < maxTilesY - 350`).
         max_tiles_y: self.world.height as f32,
+        max_tiles_x: self.world.width as f32,
         surface_band_px: self.world.world_surface as f32 * TILE_PX + screen.y * 0.5,
         rock_band_px: self.world.rock_layer as f32 * TILE_PX + screen.y * 0.5,
         rock_layer_px: self.world.rock_layer as f32 * TILE_PX,

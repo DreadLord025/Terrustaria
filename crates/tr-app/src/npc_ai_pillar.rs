@@ -76,8 +76,10 @@
 //!   depth))`, the `SelectRandom(-1,1)` root side, the angle/distance
 //!   floats, the 540 marks with `ai0 = -depth*10, ai1 = 0.5+NextFloat*0.5`,
 //!   the LAST mark's `localAI[0] = carried kind`, the empty-list
-//!   `ai[1] = 30` fallback. The port's `wants_stardust_mark`
-//!   (`npc.rs:1425`) is the WORM's mark (`NPC.cs:44403+`), a different fn.
+//!   `ai[1] = 30` fallback. The WORM's mark (`SpawnStardustMark_StardustWorm`,
+//!   `NPC.cs:44403-44485`) is `stardust_mark_worm` (the same BFS with the
+//!   `< 3` 402 gate and the `Center` root); the worm arm stages both on
+//!   `wants_stardust_mark_tree`.
 //! * **Vortex 3240-px arm** (`:39275-39300`): `ai[1] = 60 + Next(120)`,
 //!   count gate `CountNPCS(428)+CountNPCS(427)+CountNPCS(426) < 14`, the
 //!   player-top tile up-scan (≤10 rows, stop at solid or Y≤10), 579 at

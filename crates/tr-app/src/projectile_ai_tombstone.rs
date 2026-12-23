@@ -1,19 +1,19 @@
 //! W4-d2 — the aiStyle-17 tombstones: the Tombstone (43), the five grave
 //! markers (201-205) and the five rich gravestones (527-531). `AI()`'s
-//! `else if (this.aiStyle == 17)` (`Projectile.cs:25316-25366`), plus the
-//! movement half (`HandleMovement`'s aiStyle-17 bounce `:19310-19320`,
+//! `else if (this.aiStyle == 17)` (`Projectile.cs:25575-25625`), plus the
+//! movement half (`HandleMovement`'s aiStyle-17 bounce `:19329-19339`,
 //! the blocked-move prologue's cut chains `:17926-18001` and its
-//! `Next(3)` `:17948`) and the death spawn (`Player.DropTombstone`
-//! `:39108-39136`, wired in `death.rs`).
+//! `Next(3)` `:17964`) and the death spawn (`Player.DropTombstone`
+//! `Player.cs:39489-39526`, wired in `death.rs`).
 //!
 //! Census verdicts (the C# the port now matches):
 //!
-//! * **The AI head** (`:25318-25328`): the grounded X friction
+//! * **The AI head** (`:25577-25587`): the grounded X friction
 //!   (`velocity.Y == 0 → velocity.X *= 0.98`), the spin
 //!   (`rotation += velocity.X * 0.1`), the gravity (`velocity.Y +=
 //!   0.2`), and the getGoodWorld dead-roll disarm (`|vx| + |vy| < 1 →
 //!   damage = 0, knockBack = 0`).
-//! * **The placement** (`:25329-25365`, LOCAL OWNER only —
+//! * **The placement** (`:25588-25624`, LOCAL OWNER only —
 //!   `owner != Main.myPlayer → return`): the probe cell
 //!   `((pos.X + width/2) / 16, (pos.Y + height − 4) / 16)` — the X half
 //!   is the C# INTEGER `width / 2` (`Entity.cs:22`) before the float
@@ -23,32 +23,34 @@
 //!   style, direction)` + `TileObject.Place` directly through the
 //!   tileobject seam — NO `SquareTileFrame`/`CheckTorch` sweep (the AI arm
 //!   has none; `Projectile.cs:25609-25612`); the cut-tile `KillTile`
-//!   drop records are collected but not yet forwarded (the pool has no
-//!   `TileKill` drop channel; F394 c1998 PARTIAL); then the Dig thud
+//!   drop records (`TileObject.cs:79-93`, `noItem: false`) are parked on
+//!   the slot's `wants_cut_kill_drops` and resolved by the pool's
+//!   `pending_cut_kills` drain (`resolve_projectile_cut_kills`, c18759-
+//!   c18763); then the Dig thud
 //!   (`PlaySound(0, x*16, y*16)`), the sign read
 //!   (`Sign.ReadSign` — the tombstone tile 85 IS a `tileSign` kind, so
 //!   the epitaph lands through `Sign.TextSign(miscText)`) and `Kill()`.
 //!   The `Kill()` has NO `return` in the C# (unlike the two owner/tile
 //!   guards above): `Update` still runs `HandleMovement` on the dead
-//!   slot once (`:17013-17015`), then the direction flip (`:17016`),
-//!   and only then the `!active` return (`:17027`). The movement half
+//!   slot once (`:17023-17025`), then the direction flip (`:17026-17036`),
+//!   and only then the `!active` return (`:17037`). The movement half
 //!   below is that last step.
 //!   The `NetMessage` sends are the single-player no-ops.
 //! * **The movement** (`HandleMovement`): the blocked-move prologue
 //!   runs the two tile-cut chains FIRST — the 484 pass (`:17926-17963`)
-//!   then the `Next(3)` (`:17948` — the FIRST operand, rolled even when
+//!   then the `Next(3)` (`:17964` — the FIRST operand, rolled even when
 //!   the cut gates fail; the light-items precedent) and the cracked-brick
 //!   481-483 pass on the `== 0` roll (`:17964-18001`), both through the
 //!   shared `projectile_ai_falling::cut_tiles_in_flight_box` walk. The
 //!   tombstone gates fold to `damage > 0`: the FTW spawn damage 70 and the
 //!   `friendly = hostile = true` flip are set by the same For-the-Worthy
 //!   arm (`:1295-1299`, `Player.cs:39510-39513`). The aiStyle-17 bounce
-//!   (`:19310-19320`):
+//!   (`:19329-19339`):
 //!   the changed X axis reverses at ×−0.75, the changed Y axis at
 //!   ×−0.7 ONLY when `lastVelocity.Y > 1.5`; the post-bounce velocity
-//!   integrates (`UpdatePosition` `:20445`). The world-edge flag is
-//!   aiStyle-3-ONLY (`:17900`) — the tombstones bounce off tiles, not
-//!   the world edge. `AutomaticallyChangesDirection` (`:17283`) does
+//!   integrates (`UpdatePosition` `:20454-20467`). The world-edge flag is
+//!   aiStyle-3-ONLY (`:17916-17919`) — the tombstones bounce off tiles, not
+//!   the world edge. `AutomaticallyChangesDirection` (`:17292-17299`) does
 //!   NOT exclude 17 — the direction follows the X sign after the move.
 //!   The probe is the faithful `HandleMovement` seam — `Collision.
 //!   TileCollision` (`flag6 = true`) + `SlopeCollision` with the
@@ -56,17 +58,17 @@
 //!   (`:17626-17713`), `UpdatePosition`'s wet/dry integrate
 //!   (`:20454-20467`) and the tail `SwitchTiles(..., 4)` window
 //!   (`:19879-19884`, parked on `wants_boulder_switches`).
-//! * **The wind tail** (`ShouldUseWindPhysics` `:22118` lists 17): the
+//! * **The wind tail** (`ShouldUseWindPhysics` `:22224` lists 17): the
 //!   dispatch's `uses_wind_physics` gains 17 (the tombstones are the
 //!   first wind-eligible kind of this slice).
-//! * **The spawn** (`Player.DropTombstone` `:39108-39136`): the kind
-//!   roll (`roll_tombstone`, already ported) then the launch velocity —
+//! * **The spawn** (`Player.DropTombstone` `Player.cs:39489-39526`): the
+//!   kind roll (`roll_tombstone`, already ported) then the launch velocity —
 //!   `Next(10, 30) * 0.1 * hitDirection + scatter` X and
 //!   `Next(-40, -20) * 0.1` Y (getGoodWorld: ×1.5 both, damage 70 /
 //!   knockback 10), the box centred on the player centre, `miscText =
-//!   deathText + "\n" + date`. The date string is the wall-clock
-//!   `DateTime.Now` — the port passes the resolved death text only
-//!   (the date suffix is the recorded deviation, ANALYSIS).
+//!   deathText + "\n" + date` (`Player.cs:39517-39523`). The date is the
+//!   wall-clock `DateTime.Now` long-date string; `death.rs` appends it
+//!   (`format!("{}\n{}", death_text, tombstone_date())`, death.rs:1408).
 //!
 //! RNG by construction:
 //! - The AI body draws ZERO `Main.rand`.
@@ -74,27 +76,27 @@
 //!   (`random_style_range = 0`, no specific random styles — the
 //!   `:761-793` random-style block never runs; the `place_rng` stream
 //!   is taken/restored exactly like `edit::place_item_tile`).
-//! - The blocked move consumes ONE `Next(3)` (`:17948`); the two cut
+//! - The blocked move consumes ONE `Next(3)` (`:17964`); the two cut
 //!   walks (`:17926-17963`/`:17964-18001`) draw ZERO — the shared helper
 //!   takes no stream.
 //! - The spawn's two launch draws ride the `UpdatePlayers` stream
 //!   (`KillMe` runs inside `Player.Update`, `Main.cs:17754`) AFTER the
 //!   kind roll — witnessed in `death.rs`.
 //!
-//! CODE-ONLY MODE (W4-d2): the witness tests at the bottom are WRITTEN
-//! NOT RUN; verified by re-reading the cited C# blocks and hand
-//! arithmetic.
+//! The witness tests at the bottom (`#[cfg(test)] mod tests`) pin the
+//! C# lines cited above (head physics, placement/sign/Kill, bounce,
+//! blocked-move cut order) with hand-derived expected values.
 //!
 //! Deliberate skips (ANALYSIS "The aiStyle-17 tombstones"): the
 //! `NetMessage.SendObjectPlacement`/`SendData(47)` wires (the sign
-//! text lands locally), the `DateTime.Now` date
-//! suffix on the epitaph (wall-clock, non-deterministic — the death
-//! text alone is stored). The generic wet block (`wet_block`) and
-//! `Shimmer()` run in the pool dispatch ahead of the arm
-//! (`projectile.rs:41624-41670`): the wet flags, the splash queue and
+//! text lands locally). The `DateTime.Now` date suffix is written in
+//! `death.rs` (`tombstone_date`, `Player.cs:39517-39523`). The generic
+//! wet block (`wet_block`) and `Shimmer()` run in the pool dispatch AFTER
+//! the AI arm (`Projectile.Update` order, `:16785` -> `:17019-17025`):
+//! the wet flags, the splash queue and
 //! the aiStyle-17 buoyancy arm (`Projectile.cs:22641-22652`) are
 //! live there; this file owns the `HandleMovement` wet drag
-//! (`:17626-17713`). The tile-cut bodies (`:17910-17985`) are
+//! (`:17626-17713`). The tile-cut bodies (`:17926-18001`) are
 //! ported now through the shared walk: the classic-world tombstone's
 //! damage 0 fails the gate exactly as the C# `damage > 0` does, the
 //! For-the-Worthy one (damage 70) cuts 484 first and 481-483 on the
@@ -107,11 +109,11 @@ use tr_core::World;
 
 use crate::projectile::Projectile;
 
-/// The aiStyle-17 kinds (`Projectile.cs:1258-1270`/`:2872-2936`/
-/// `:5971-5983` — the style's whole SetDefaults census).
+/// The aiStyle-17 kinds (`Projectile.cs:1288-1300`/`:2906-2970`/
+/// `:6011-6023` — the style's whole SetDefaults census).
 pub(crate) const TOMB_KINDS: [u16; 11] = [43, 201, 202, 203, 204, 205, 527, 528, 529, 530, 531];
 
-/// The tile-85 placement style (`Projectile.cs:25339-25347`): the
+/// The tile-85 placement style (`Projectile.cs:25598-25606`): the
 /// grave markers 201-205 → 1-5, the rich gravestones 527-531 → 6-10,
 /// the plain Tombstone 43 keeps 0.
 pub(crate) fn tomb_style(kind: u16) -> i32 {
@@ -160,11 +162,11 @@ pub(crate) fn tombstone_ai(
     if p.vel.y == 0.0 {
         p.vel.x *= 0.98;
     }
-    // `:25322` — the spin.
+    // `:25581` — the spin.
     p.rot += p.vel.x * 0.1;
-    // `:25323` — the gravity.
+    // `:25582` — the gravity.
     p.vel.y += 0.2;
-    // `:25324-25328` — the getGoodWorld dead-roll disarm.
+    // `:25583-25587` — the getGoodWorld dead-roll disarm.
     if get_good && p.vel.x.abs() + p.vel.y.abs() < 1.0 {
         p.damage = 0;
         p.knock_back = 0.0;
@@ -221,7 +223,13 @@ pub(crate) fn tombstone_ai(
                 if let Some(instance) = instance {
                     let mut kills: Vec<tr_core::edit::TileKill> = Vec::new();
                     placed = tr_core::tileobject::place_collect(world, &instance, &mut kills);
-                    let _ = kills;
+                    // c18759-c18763 — the `TileObject.Place` cut/breakable-cell
+                    // `KillTile` records (`TileObject.cs:79-93`, `noItem: false`)
+                    // spawn their drops inline in C#; park them on the slot's
+                    // cut-kill queue (the pool forwards them to
+                    // `pending_cut_kills` -> `resolve_projectile_cut_kills` on
+                    // the `UpdateProjectiles` stream) instead of discarding.
+                    p.wants_cut_kill_drops.extend(kills);
                 }
             }
             if placed {
@@ -519,15 +527,15 @@ pub(crate) fn tombstone_move(
         // (`:17926`; the shared walk reads the flags directly). The
         // For-the-Worthy spawn sets both flags + damage 70
         // (`:1295-1299`/`:2913-2917`/`:6018-6022`, `Player.cs:39510-39513`).
-        crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, false);
-        // `:17948` — the prologue's Next(3) is the FIRST operand: it
+        crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, rng, false);
+        // `:17964` — the prologue's Next(3) is the FIRST operand: it
         // fires on EVERY blocked move even when the cut gates fail;
         // the cracked-brick pass (`:17964-18001`, `TileID.Sets.
         // CrackedBricks` = 481-483) runs on the `== 0` roll, AFTER
         // the 484 block (the C#'s own order).
         let cut_roll = rng.next_range(0, 3);
         if cut_roll == 0 {
-            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, true);
+            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, rng, true);
         }
         // `:19329-19339` — the aiStyle-17 bounce: the changed X
         // reverses ×−0.75; the changed Y ×−0.7 only when the LAST

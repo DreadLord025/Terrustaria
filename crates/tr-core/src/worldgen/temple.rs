@@ -1017,11 +1017,11 @@ fn at_dest(path: (i32, i32), dest_x: i32, dest_y: i32) -> bool {
     path == (dest_x, dest_y)
 }
 
-/// `makeTemple`'s corridor loop (`WorldGen.cs:33686-33787`): from the bury
+/// `makeTemple`'s corridor loop (`WorldGen.cs:34044-34137`): from the bury
 /// point, per room a random (or centre) target chased by `templePather`,
 /// then a corridor to the next room's edge (the 0.2/0.8 width bias by
 /// direction and relative x) or its midpoint. The room inset is ± 8
-/// (`:33688-33691`).
+/// (`:34052-34055`).
 fn temple_corridors(
     world: &mut World,
     walk: &TempleWalk,
@@ -1033,7 +1033,7 @@ fn temple_corridors(
     let mut path = bury;
     for num31 in 0..num2 {
         let k = num31 as usize;
-        // `:33688-33691`: the current room inset ± 8.
+        // `:34052-34055`: the current room inset ± 8.
         let mut r2 = rooms[k].rect;
         r2.x += 8;
         r2.y += 8;
@@ -1145,11 +1145,11 @@ fn outer_templed(world: &mut World, x: i32, y: i32) {
     }
 }
 
-/// The C#'s `num42..num45` bounds loop (`WorldGen.cs:33789-33817`): the union
+/// The C#'s `num42..num45` bounds loop (`WorldGen.cs:34138-34167`): the union
 /// of every non-empty room rect (all walk rects qualify). The caller inflates
 /// it by ± 10 before the sweeps and publishes the inflated value.
 fn temple_bounds(world: &World, rooms: &[TempleRoom]) -> Bounds {
-    // `WorldGen.cs:33789-33792`: the C# seeds the four trackers with
+    // `WorldGen.cs:34138-34141`: the C# seeds the four trackers with
     // `maxTilesX - 20` / `20` / `maxTilesY - 20` — a walk that rolls no room
     // (below the vanilla envelope) keeps those inverted defaults, and with
     // rooms the min/max union applies.

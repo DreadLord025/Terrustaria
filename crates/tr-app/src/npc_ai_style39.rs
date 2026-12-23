@@ -1332,10 +1332,10 @@ mod tests {
         assert!((n.vx - (-0.17)).abs() < 1e-5, "(:29529 + :29580)");
     }
 
-    /// `NPC.cs:29537` + `:29547-29581` — the ball FX layer's draws, in C#
+    /// `NPC.cs:29755` + `:29766-29802` — the ball FX layer's draws, in C#
     /// order, W4-e2 with the REAL pool internals: the dust gate Next(3),
-    /// on a pass the type-6 body (7 default draws + the Next(-10,6) vy
-    /// re-roll), then on ai[3] == 1 the 32 type-6 pairs, the 4 gores'
+    /// on a pass the type-6 body (6 default draws + the Next(-10,6) vy
+    /// re-roll = 7 draws), then on ai[3] == 1 the 32 type-6 pairs, the 4 gores'
     /// Next(100)×2 / Next(61,64) / the two NewGore body kicks
     /// (Gore.cs:1401-1402) / Next(-10,11)×2 each, then the 5 type-31
     /// spawns each + its NextFloat scale; ai[3] counts to 10 and wraps.
@@ -1428,8 +1428,8 @@ mod tests {
     }
 
     /// `NPC.cs:29428` + `:29641` — the IceTortoise dust gates: Next(10) in
-    /// the head, Next(3) in the lunge; W4-e2 (sites 29214/29427) a passed
-    /// gate rolls the type-67 body through the pool (7 default draws, no
+    /// the head, Next(3) in the lunge; W4-e2 (sites 29430/29644) a passed
+    /// gate rolls the type-67 body through the pool (6 default draws, no
     /// per-type tweak). The mirror replays gate + body and compares state.
     #[test]
     fn the_ice_tortoise_gates_consume_their_draws() {

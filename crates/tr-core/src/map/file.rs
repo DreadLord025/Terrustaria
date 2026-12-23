@@ -602,9 +602,18 @@ fn build_map_remap(
     let n8 = header.dirt_count as usize;
     let n9 = header.rock_count as usize;
 
-    let num10: usize = tile_options.iter().map(|&c| c as usize).sum();
-    let num11: usize = wall_options.iter().map(|&c| c as usize).sum();
-    let mut array5 = vec![0u16; num10 + num11 + n6 + n7 + n8 + n9 + 2];
+    // C# accumulates both option-count sums into a `ushort` (`num10`/`num11`,
+    // `MapHelper.cs:3446-3457`/`:3460-3471`, unchecked), so a corrupt header
+    // whose option bytes sum past 65535 wraps mod 65536 before sizing `array7`
+    // (`:3473`); the fill loops then run past the end (`IndexOutOfRange`). Mirror
+    // the wrapping so the remap size and rejection match C#.
+    let num10: u16 = tile_options
+        .iter()
+        .fold(0u16, |acc, &c| acc.wrapping_add(c as u16));
+    let num11: u16 = wall_options
+        .iter()
+        .fold(0u16, |acc, &c| acc.wrapping_add(c as u16));
+    let mut array5 = vec![0u16; num10 as usize + num11 as usize + n6 + n7 + n8 + n9 + 2];
     let mut num12: u16 = 1;
     let mut num13: usize = 1;
     let num14 = num13 as u16; // tile region start
@@ -778,12 +787,13 @@ pub fn decode_tiles(
                 }
                 6 => {
                     if (l as f64) < world_surface {
-                        // `CalcSkyGradient` (`2079-2083`), with the file's counts.
-                        let n7 = header.sky_count as usize;
-                        let gradient = ((n7.saturating_sub(1)) as f64
-                            * (l as f64 / world_surface))
-                            as u8 as u16;
-                        ty = remap.sky_start + gradient;
+                        // `CalcSkyGradient` (`2079-2083`): `int num = (byte)((maxSkyGradients - 1)
+                        // * ((double)j / worldSurface))` truncates the double to `int` and keeps its
+                        // low byte (wrap mod 256, not saturation), then `(ushort)(skyPosition + num)`.
+                        let n7 = header.sky_count as i32;
+                        let raw = ((n7 - 1) as f64 * (l as f64 / world_surface)) as i32;
+                        let gradient = (raw as u8) as u16;
+                        ty = remap.sky_start.wrapping_add(gradient);
                     } else {
                         ty = remap.hell;
                     }
@@ -1241,6 +1251,12 @@ mod tests {
         assert_eq!(odd, vec![PathBuf::from("Players/Alice./7.map")]);
         let no_ext = vanilla_map_paths(Path::new("Players/Bobby"), 7, 0, &[0u8; 16]);
         assert_eq!(no_ext, vec![PathBuf::from("Players/B/7.map")]);
+
+        // c28599: C# `Substring(0, Length - 4)` throws `ArgumentOutOfRangeException`
+        // below 4 characters; the port's defensive guard keeps a short path whole
+        // (never a real `.plr` path).
+        let short = vanilla_map_paths(Path::new("ab"), 7, 0, &[0u8; 16]);
+        assert_eq!(short, vec![PathBuf::from("7.map")]);
     }
 
     #[test]
@@ -1318,6 +1334,11 @@ mod tests {
         let world = map_test_world();
         let header = map_test_header(&world);
         let (tile_options, wall_options) = map_test_options();
+        // Place the bands so the fixture rows 5..=8 actually hit the sky
+        // (`l < worldSurface`), dirt (`l < rockLayer`), rock (`l >= rock_layer`)
+        // and hell (`l >= worldSurface`) arms (`MapHelper.cs:4036-4039`).
+        let world_surface = 6.0;
+        let rock_layer = 7.0;
         let decoded = decode_tiles(
             &expected,
             &header,
@@ -1325,8 +1346,8 @@ mod tests {
             &wall_options,
             1,
             height,
-            world.world_surface,
-            world.rock_layer,
+            world_surface,
+            rock_layer,
         )
         .expect("the literal C# body must decode");
         assert_eq!(decoded.len(), height);
@@ -1334,6 +1355,12 @@ mod tests {
         assert_eq!(decoded[2].ty, t.liquid_position, "water category 3");
         assert_eq!(decoded[3].ty, t.liquid_position + 1, "lava category 4");
         assert_eq!(decoded[4].ty, t.liquid_position + 3, "the b4 0x40 bit restores shimmer");
+        // Row 5 is the sky gradient: `CalcSkyGradient(256 - 1, 5 / 6.0)`.
+        let sky = t.sky_position + (255.0 * (5.0 / world_surface)) as u8 as u16;
+        assert_eq!(decoded[5].ty, sky, "sky category 6 (l < worldSurface)");
+        assert_eq!(decoded[6].ty, t.dirt_position + 2, "dirt category 7 type 2");
+        assert_eq!(decoded[7].ty, t.rock_position + 3, "rock category 7 type 3");
+        assert_eq!(decoded[8].ty, t.hell_position, "hell category 6 (l >= worldSurface)");
         assert_eq!(decoded[9], MapTile::default(), "the skip byte clears the tile");
     }
 

@@ -387,12 +387,12 @@ pub(crate) fn draw_capture_entity_tail(
                 crate::render::entities::draw_dodge_afterimages(
                     r, cw.player_assets, cw.lookups, p, ents.held, ents.armor,
                     cw.light, cw.style, cw.anim_time, camera, 1.0, screen,
-                    ghost_seed, cw.world,
+                    ghost_seed, cw.world, cw.mouse_text_color,
                 );
                 crate::render::entities::draw_player(
                     r, cw.player_assets, cw.lookups, p, ents.held, ents.armor,
                     cw.light, cw.style, cw.anim_time, camera, 1.0, screen,
-                    p.misc_counter, cw.world,
+                    p.misc_counter, cw.mouse_text_color, cw.world,
                 );
             }
         }
@@ -511,12 +511,12 @@ pub(crate) fn draw_capture_entity_tail(
                 crate::render::entities::draw_dodge_afterimages(
                     r, cw.player_assets, cw.lookups, p, ents.held, ents.armor,
                     cw.light, cw.style, cw.anim_time, camera, 1.0, screen,
-                    ghost_seed, cw.world,
+                    ghost_seed, cw.world, cw.mouse_text_color,
                 );
                 crate::render::entities::draw_player(
                     r, cw.player_assets, cw.lookups, p, ents.held, ents.armor,
                     cw.light, cw.style, cw.anim_time, camera, 1.0, screen,
-                    p.misc_counter, cw.world,
+                    p.misc_counter, cw.mouse_text_color, cw.world,
                 );
             }
         }

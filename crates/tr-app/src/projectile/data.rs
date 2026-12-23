@@ -6991,16 +6991,16 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // blocked-move bounce :18057-18067). friendly rides the pool
             // default; the drone damages nothing (no melee/ranged/magic).
 
-            // W4-d20 — `Projectile.cs:9821-9833` (1040, the Dead Cells flint):
+            // W4-d20 — `Projectile.cs:9875-9887` (1040, the Dead Cells flint):
             // 2x2, aiStyle 198, tileCollide false, ignoreWater, penetrate -1,
             // alpha 255, manualDirectionChange (the arm owns the facing).
             // drawLayer 7 / usesOwnerLight are draw-side (no ProjData field).
             DEAD_CELLS_FLINT => (2.0, 2.0, 198, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 255, 1.0)),
-            // W4-d20 — `Projectile.cs:9834-9847` (1041, the flint ground
+            // W4-d20 — `Projectile.cs:9888-9901` (1041, the flint ground
             // spike): 32x32, aiStyle 157, friendly, melee, alpha 255,
             // tileCollide false, ignoreWater, penetrate 4, LOCAL pair (25).
             DEAD_CELLS_FLINT_SHOT => (32.0, 32.0, 157, 4, TIME_LEFT_DEFAULT, 0, false, false, false, (true, 25, false, -1, 255, 1.0)),
-            // W4-d20 — `Projectile.cs:9858-9874` (1043, the flint release
+            // W4-d20 — `Projectile.cs:9912-9928` (1043, the flint release
             // BATCH-D keep-d19 drop-d20 (research/26g s9.7): the 1043
             // flint-slash row + the four 972/982+997/983/984 slash-row
             // copies are dropped here - d19's value-identical rows below
@@ -9176,7 +9176,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // group `:7946` — 779/783 are row-less, the guard above), the
             // gunProj rockets (615/630/705/714,
             // `:6629`/`:6776`/`:7581`), the Celebration rockets (715-718,
-            // `:7592`/`:7604`) and the Empress shot (932, `:8844`).
+            // `:7592`/`:7604`) and the Empress shot (932, `:8898`).
                 | 42 | 65 | 68 | 354 | 85 | 117 | 469 | 485 | 495 | 819
                 | 133..=144 | 338..=341 | 615 | 630 | 705 | 714 | 715..=718 | 932
                 | 776..=801 | 803..=810
@@ -9380,7 +9380,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
 }
 
 // ===== M4-PROJ-8: the summon system constants =====
-pub const PROJ_COUNT: usize = 1136;
+/// `ProjectileID.Count` (`ID/ProjectileID.cs:2726`): the 1137-slot id space
+/// 0..=1136 (top id `TrapBomb` 1136, `Projectile.cs:1130-1140`).
+pub const PROJ_COUNT: usize = 1137;
 
 pub const FROST_HYDRA: u16 = 308;
 pub const FROST_BLAST_FRIENDLY: u16 = 309;
@@ -9626,7 +9628,7 @@ pub const MINION_SACRIFICABLE: &[u16] = &[
     831, 970, 864, 946, 951, 963, 1022, 1093, 1112, 1094, 1113, 1118, 1119, 625, 626, 627, 628,
 ];
 
-/// `Main.projPet` (`Main.cs:8728-8852`): the projectile ids the game treats as
+/// `Main.projPet` (`Main.cs:9014-9138`): the projectile ids the game treats as
 /// pets/minions for the use-path gates — `FreeUpPetsAndMinions`'s call gate
 /// (`Player.cs:42778`) and the pet-buff shoot arm (`:48561`). Verbatim id list.
 pub const PROJ_PET: &[u16] = &[
@@ -9639,7 +9641,7 @@ pub const PROJ_PET: &[u16] = &[
     994, 998, 1003, 1004, 1018, 1056, 1090, 1027, 1046, 1050, 1095, 1096,
 ];
 
-/// `ProjectileID.Sets.LightPet` (`ProjectileID.cs:523`): the light-pet
+/// `ProjectileID.Sets.LightPet` (`ProjectileID.cs:389`): the light-pet
 /// projectile ids — the other half of `FreeUpPetsAndMinions`'s call gate
 /// (`Player.cs:42778`, `LightPet[shoot] || projPet[shoot]`).
 pub const LIGHT_PET_PROJ: &[u16] = &[18, 500, 72, 87, 86, 211, 492, 650, 702, 891, 896, 895];
@@ -9710,7 +9712,7 @@ pub const PET_ITEM_BUFF_GRANTS: &[u16] = &[
     2420, // :53246 — Zephyr Fish (buff 127 → 380)
 ];
 
-/// `ProjectileID.Sets.MinionShot` (`ProjectileID.cs:431`): the minion attack
+/// `ProjectileID.Sets.MinionShot` (`ProjectileID.cs:291`): the minion attack
 /// shot kinds — `WhipTagEffect.CanRunHitEffects`'s gate
 /// (`GameContent/Items/WhipTagEffect.cs:81-85`) treats them as summon shots
 /// alongside the `minion`/`sentry` flags (S1-P-i24/S1-P-i25 landed the same
@@ -9731,13 +9733,13 @@ pub fn can_run_whip_hit_effects(minion: bool, sentry: bool, kind: u16) -> bool {
 
 /// `Main.projHostile` (`Main.cs:6897-6904`): the init loop stamps every kind
 /// whose `SetDefaults(i).hostile` is true (`Projectile.cs:712-10730`, the
-/// `hostile = false` reset `:764`). The loop runs in
+/// `hostile = false` reset `:779`). The loop runs in
 /// `Initialize_TileAndNPCData` BEFORE any world load, with the seed flags
 /// still false, so the seed-gated writes — 12's `Main.remixWorld`
 /// (`Projectile.cs:939-953`), 43 / 201-205 / 527-531's `Main.getGoodWorld`
 /// (`:1288-1300`, `:2906-2970`, `:6011-6023`) — never land in the table. The
 /// 174 kinds below are the unconditional `this.hostile = true` arms, verbatim
-/// (S1-I-1 W4-d93: the `27` host read gate, `MessageBuffer.cs:1725-1728`).
+/// (S1-I-1 W4-d93: the `27` host read gate, `MessageBuffer.cs:1785`).
 /// F455 c1855 adds the 1.4.6.2 TrapBomb 1136 (`Projectile.cs:1130-1140`).
 pub const PROJ_HOSTILE: &[u16] = &[
     31, 38, 39, 40, 44, 55, 56, 67, 71, 75, 81, 82,
@@ -9758,13 +9760,13 @@ pub const PROJ_HOSTILE: &[u16] = &[
 ];
 
 /// `Main.projHostile[type]` — the `27` host gate's hostile-kind test
-/// (`MessageBuffer.cs:1725`). An unlisted kind reads false, exactly like the
+/// (`MessageBuffer.cs:1785`). An unlisted kind reads false, exactly like the
 /// C# array's untouched entries.
 pub fn proj_hostile(kind: u16) -> bool {
     PROJ_HOSTILE.contains(&kind)
 }
 
-/// `ItemID.Sets.SummonerWeaponThatScalesWithAttackSpeed` (`ID/ItemID.cs:497`):
+/// `ItemID.Sets.SummonerWeaponThatScalesWithAttackSpeed` (`ID/ItemID.cs:260`):
 /// the 18 whip items — `ApplyItemAnimation` (`Player.cs:4474-4476`) scales
 /// their swing by `summonerWeaponSpeedBonus * whipUseTimeMultiplier`.
 pub const SUMMONER_WEAPON_SCALES_WITH_ATTACK_SPEED: &[u16] = &[
@@ -10862,8 +10864,8 @@ mod tests {
 
     /// W4-d8 — the aiStyle-72/73/74/76 rows keep their verbatim `SetDefaults`
     /// slices (the data half of the census). Every value is hand-derived from
-    /// the cited `Projectile.cs` lines; the stock defaults (`:714-715`,
-    /// `:764`, `:774-775`, `:779`, `:785`, `:787`) stand where the arm writes
+    /// the cited `Projectile.cs` lines; the stock defaults (`Projectile.cs:789-802`)
+    /// stand where the arm writes
     /// nothing. WRITTEN, NOT RUN (code-only mode).
     /// W4-d78 batch 2 — the Kill child-spawn family's rows (WRITTEN, NOT RUN
     /// — code-only mode). Each is the verbatim `SetDefaults` slice against
@@ -10871,7 +10873,7 @@ mod tests {
     /// census pins above.
     #[test]
     fn w4_d78_b2_the_child_spawn_family_rows_match_set_defaults() {
-        // The Stynger bolt (246, `:3289-3298`): 10x10 aiStyle 1, ranged,
+        // The Stynger bolt (246, `:3323-3332`): 10x10 aiStyle 1, ranged,
         // alpha 255, extraUpdates 1, the stock penetrate 1 / 3600 / collide.
         let d = proj_data(STYNGER).expect("the 246 row");
         assert_eq!((d.w, d.h, d.ai_style), (10.0, 10.0, 1));
@@ -10880,7 +10882,7 @@ mod tests {
         assert_eq!(d.alpha, 255);
         assert_eq!((d.melee, d.ranged, d.magic), (false, true, false));
         assert!(!d.arrow && !d.trap);
-        // The Stynger shrapnel (249, `:3314-3321`): 12x12 aiStyle 2, ranged,
+        // The Stynger shrapnel (249, `:3348-3355`): 12x12 aiStyle 2, ranged,
         // the stock penetrate 1 / 3600 / collide, alpha at the 0 reset.
         let d = proj_data(STYNGER_SHRAPNEL).expect("the 249 row");
         assert_eq!((d.w, d.h, d.ai_style), (12.0, 12.0, 2));
@@ -10888,7 +10890,7 @@ mod tests {
         assert!(d.tile_collide);
         assert_eq!(d.alpha, 0);
         assert_eq!((d.melee, d.ranged, d.magic), (false, true, false));
-        // The Arcanum death shard (620, `:6681-6690`): 8x8 aiStyle 29, magic,
+        // The Arcanum death shard (620, `:6722-6731`): 8x8 aiStyle 29, magic,
         // alpha 255, penetrate 1, the stock 3600 / collide.
         let d = proj_data(NEBULA_ARCANUM_EXPLOSION_SHOT_SHARD).expect("the 620 row");
         assert_eq!((d.w, d.h, d.ai_style), (8.0, 8.0, 29));
@@ -10919,7 +10921,7 @@ mod tests {
         for k in [STYNGER, STYNGER_SHRAPNEL, NEBULA_ARCANUM_EXPLOSION_SHOT_SHARD, BONE_SHARD] {
             assert!(spawnable_kinds().contains(&k), "kind {k} packs its sheet");
         }
-        // The aiStyle-74 Scutlix laser (434, `:5047-5055`): 1x1, extraUpdates
+        // The aiStyle-74 Scutlix laser (434, `:5083-5091`): 1x1, extraUpdates
         // 100, penetrate −1, the stock timeLeft 3600 / tileCollide true.
         let s = proj_data(SCUTLIX_LASER_FRIENDLY).unwrap();
         assert_eq!((s.w, s.h), (1.0, 1.0));
@@ -10928,9 +10930,9 @@ mod tests {
         assert_eq!(s.penetrate, -1);
         assert_eq!(s.time_left, 3600);
         assert!(s.tile_collide);
-        // The aiStyle-76 mount crosshairs (441/453, `:5117-5125`/`:5250-5258`):
+        // The aiStyle-76 mount crosshairs (441/453, `:5153-5161`/`:5287-5295`):
         // 1x1, tileCollide false, ignoreWater; the stock penetrate 1 /
-        // timeLeft 3600 / friendly false (`:788`, held by the arm).
+        // timeLeft 3600 / friendly false (`:803`, held by the arm).
         for k in MOUNT_CROSSHAIRS {
             let d = proj_data(k).unwrap();
             assert_eq!((d.w, d.h), (1.0, 1.0), "kind {k}");
@@ -10976,24 +10978,24 @@ mod tests {
     #[test]
     fn the_w4_g2_rowless_rows_are_verbatim() {
         let cases: [(u16, f32, f32, u8, i32, i32, u32, bool, i32, f32); 9] = [
-            // `Projectile.cs:3151-3163` — the orb: stock tileCollide TRUE.
+            // `Projectile.cs:3185-3197` — the orb: stock tileCollide TRUE.
             (CHLOROPHYTE_ORB, 30.0, 30.0, 44, -1, 3600, 0, true, 0, 1.0),
-            // `:3255-3262` — the moving blood cloud (the 237 twin).
+            // `:3289-3296` — the moving blood cloud (the 237 twin).
             (BLOOD_CLOUD_MOVING, 28.0, 28.0, 45, -1, 3600, 0, true, 0, 1.0),
-            // `:3263-3273` — the settled blood cloud (the 238 twin).
+            // `:3297-3307` — the settled blood cloud (the 238 twin).
             (BLOOD_CLOUD_RAINING, 54.0, 28.0, 45, -1, 18000, 0, false, 0, 1.0),
-            // `:3274-3288` — the blood drop: penetrate 2, NOT the 239's 5.
+            // `:3308-3322` — the blood drop: penetrate 2, NOT the 239's 5.
             // 4x44 post-scale (`(int)(40 * 1.1f)`), scale 1.1.
             (BLOOD_RAIN, 4.0, 44.0, 45, 2, 300, 1, true, 0, 1.1),
-            // `:3491-3502` — the hostile nimbus drop, 4x44 post-scale.
+            // `:3525-3536` — the hostile nimbus drop, 4x44 post-scale.
             (RAIN_NIMBUS, 4.0, 44.0, 45, -1, 120, 1, true, 0, 1.1),
-            // `:3793-3803` — the hostile beam.
+            // `:3827-3837` — the hostile beam.
             (SHADOWBEAM_HOSTILE, 4.0, 4.0, 48, -1, 100, 100, true, 0, 1.0),
-            // `:3804-3814` — the hostile bolt.
+            // `:3838-3848` — the hostile bolt.
             (INFERNO_HOSTILE_BOLT, 12.0, 12.0, 50, -1, 3600, 0, false, 255, 1.0),
-            // `:3815-3825` — the hostile blast: 130, NOT the 296's 150.
+            // `:3849-3859` — the hostile blast: 130, NOT the 296's 150.
             (INFERNO_HOSTILE_BLAST, 130.0, 130.0, 50, -1, 3600, 0, false, 255, 1.0),
-            // `:5037-5046` — the UFO laser: STOCK penetrate 1.
+            // `:5073-5082` — the UFO laser: STOCK penetrate 1.
             (UFO_LASER, 8.0, 8.0, 48, 1, 100, 100, true, 0, 1.0),
         ];
         for (kind, w, h, style, pen, life, extra, collide, alpha, scale) in cases {
@@ -11116,8 +11118,8 @@ mod tests {
     }
     /// W4-d8 — the aiStyle-72/73/74/76 rows keep their verbatim `SetDefaults`
     /// slices (the data half of the census). Every value is hand-derived from
-    /// the cited `Projectile.cs` lines; the stock defaults (`:714-715`,
-    /// `:764`, `:774-775`, `:779`, `:785`, `:787`) stand where the arm writes
+    /// the cited `Projectile.cs` lines; the stock defaults (`Projectile.cs:789-802`)
+    /// stand where the arm writes
     /// nothing. WRITTEN, NOT RUN (code-only mode).
     #[test]
     fn w4_d8_the_proj_ai_71_80_missing_rows_match_set_defaults() {
@@ -11151,7 +11153,7 @@ mod tests {
             assert_eq!(d.id_static_hit_cooldown, 3, "kind {k}");
             assert_eq!((d.melee, d.ranged, d.magic), (false, false, false), "kind {k}");
         }
-        // The aiStyle-74 Scutlix laser (434, `:5047-5055`): 1x1, extraUpdates
+        // The aiStyle-74 Scutlix laser (434, `:5083-5091`): 1x1, extraUpdates
         // 100, penetrate −1, the stock timeLeft 3600 / tileCollide true.
         let s = proj_data(SCUTLIX_LASER_FRIENDLY).unwrap();
         assert_eq!((s.w, s.h), (1.0, 1.0));
@@ -11160,9 +11162,9 @@ mod tests {
         assert_eq!(s.penetrate, -1);
         assert_eq!(s.time_left, 3600);
         assert!(s.tile_collide);
-        // The aiStyle-76 mount crosshairs (441/453, `:5117-5125`/`:5250-5258`):
+        // The aiStyle-76 mount crosshairs (441/453, `:5153-5161`/`:5287-5295`):
         // 1x1, tileCollide false, ignoreWater; the stock penetrate 1 /
-        // timeLeft 3600 / friendly false (`:788`, held by the arm).
+        // timeLeft 3600 / friendly false (`:803`, held by the arm).
         for k in MOUNT_CROSSHAIRS {
             let d = proj_data(k).unwrap();
             assert_eq!((d.w, d.h), (1.0, 1.0), "kind {k}");
@@ -11905,6 +11907,7 @@ mod tests {
         assert_eq!((d.w, d.h), (6.0, 6.0), ":2375-2376");
         assert_eq!(d.ai_style, 31, ":2377");
         assert_eq!(d.alpha, 255, ":2379");
+        assert!(d.ignore_water, ":2383");
         assert_eq!(d.penetrate, -1, ":2380");
         assert_eq!(d.extra_updates, 2, ":2381");
         assert!(!d.tile_collide, ":2382");
@@ -11912,6 +11915,17 @@ mod tests {
         assert_eq!(d.scale, 1.0, "stock :785");
         assert!(!d.uses_local_immunity && !d.uses_id_static_immunity, "stock immunity");
         assert!(!d.arrow && !d.trap, "the arm sets neither");
+    }
+
+    /// c17438 — `Projectile.cs:7178`: the Flame Burst Towers (663/665/667) set
+    /// `ignoreWater = true`; they ride the sentry gate of the overlay
+    /// (`sentry = true`, `Projectile.cs:7192`).
+    #[test]
+    fn c17438_flame_burst_towers_ignore_water() {
+        for kind in [FLAME_BURST_TOWER_1, FLAME_BURST_TOWER_2, FLAME_BURST_TOWER_3] {
+            let d = proj_data(kind).unwrap_or_else(|| panic!("kind {kind} row"));
+            assert!(d.ignore_water, "kind {kind} ignoreWater (`Projectile.cs:7178`)");
+        }
     }
 
     /// c1865 — `Projectile.cs:4803-4814`: the Slime Hook (396) sets

@@ -6282,7 +6282,7 @@ fn worm_head_step(
                     }
                 }
             } else {
-                // `:52177-52198` — Y-dominant: the mirror.
+                // `:52788-52809` — Y-dominant: the mirror.
                 if npc.vy < num49 {
                     npc.vy += num46 * 1.1;
                 } else if npc.vy > num49 {
@@ -7092,8 +7092,7 @@ pub(crate) fn spawn_on_player_tile_on_stream(
 /// the `Announcement.HasAwoken` broadcast. The port's single player is
 /// the target; the skyblock midair arm (`:81558`) and the type-50
 /// clearance special (`:81581-81591`) never fire for 222. The
-/// `wallHouse` refusal is unmodelled (the port has no house-wall table
-/// — the `try_spawn_an_npc` convention).
+/// `wallHouse` refusal reads the landed table (`tr_core::edit::wall_house`).
 pub(crate) fn spawn_queen_bee_on_player(
     app: &mut App,
     key: Option<crate::app::RngKey>,
@@ -7172,36 +7171,52 @@ pub(crate) fn spawn_queen_bee_on_player(
             // `:80593-80596` tests `!safeArea.Contains(num15, num16)` with
             // the START row num16, not the descended ground row.
             let start_y = y;
-            // `:80585-80590` — the solid-cell refusal (the house-wall
-            // arm is unmodelled; the type-50 arm never fires for 222).
-            let solid = app
-                .world
-                .tile(x, y)
-                .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind));
-            if solid {
+            // `:81566` — the start-cell refusal: `nactive() && tileSolid`
+            // or (`Main.wallHouse[wall]` && `m < num12 - 1`); the type-50
+            // arm never fires for 222. `nactive()` is `active && !inactive`
+            // (`Tile.cs:240-246`).
+            let start_tile = app.world.tile(x, y);
+            let solid = start_tile.is_some_and(|t| {
+                t.active()
+                    && !t.inactive()
+                    && tr_core::tiledata::TILE_SOLID.has(t.kind)
+            });
+            let house_wall =
+                !last_round && start_tile.is_some_and(|t| tr_core::housing::is_house_wall(t.wall));
+            if solid || house_wall {
                 continue;
             }
-            // `:80591-80603` — the ground descent to the area's bottom.
+            // `:81570-81580` — the ground descent to the area's bottom
+            // (`nactive() && tileSolid`, no `tileSolidTop` arm).
             let mut ground = None;
             while y < spawn_area.bottom {
-                let solid_here = app
-                    .world
-                    .tile(x, y)
-                    .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind));
+                let solid_here = app.world.tile(x, y).is_some_and(|t| {
+                    t.active()
+                        && !t.inactive()
+                        && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                });
                 if solid_here && (last_round || !in_safe(x, start_y)) {
                     ground = Some(y);
                     break;
                 }
                 y += 1;
             }
-            let Some(gy) = ground else { continue };
-            flag = true;
-            found = Some((x, gy));
-            // `:80618-80621` — the spawn-space gate (the last round
-            // skips it, the C# `!flag2`); a refusal clears `flag` but
-            // the C# `num10/num11` keep the position.
-            if !last_round && !spawner::has_tile_spawn_space(&app.world, x, gy) {
-                flag = false;
+            // `:81575-81578` — only a found ground updates `num10`/`num11`
+            // and sets `flag`; a descent with no ground leaves the stale
+            // candidate (`found`/`flag`) untouched.
+            if let Some(gy) = ground {
+                flag = true;
+                found = Some((x, gy));
+            }
+            // `:81592-81599` — on every non-solid candidate (fresh or stale
+            // held position): the spawn-space gate (the last round skips
+            // it, the C# `!flag2`) and `if (flag) break`. A refusal clears
+            // `flag` but the C# `num10`/`num11` keep the position.
+            if flag {
+                let (fx, fy) = found.unwrap();
+                if !last_round && !spawner::has_tile_spawn_space(&app.world, fx, fy) {
+                    flag = false;
+                }
             }
             if flag {
                 break;
@@ -7255,13 +7270,14 @@ pub(crate) fn spawn_wof_at(app: &mut App, pos: Vec2) -> bool {
     let world = &app.world;
     let underworld = world.height as i32 - 200; // `Main.UnderworldLayer`
                                                 // The gates: the depth (`pos.Y / 16 < maxTilesY - 205`), the client
-    // role (`Main.netMode == 1`, `NPC.cs:81292`) and the wall.
+    // role (`Main.netMode == 1`), `Main.wofNPCIndex >= 0` and `AnyNPCs(113)`
+    // (`NPC.cs:81292`). Deviation: the C# clears `wofNPCIndex` only on slot
+    // reuse (`ResetNPCSlotData`, `NPC.cs:8417-8420`), the port clears it
+    // when the wall dies (the presence mirrors in this module).
     if (pos.y / TILE_PX) < (world.height as f32 - 205.0)
         || app.is_client()
-        || app
-            .npcs
-            .iter()
-            .any(|n| n.kind == NpcKind::WallOfFlesh && n.hp > 0)
+        || app.world.wof_npc_index >= 0
+        || app.npcs.iter().any(|n| n.kind == NpcKind::WallOfFlesh)
     {
         return false;
     }
@@ -7294,11 +7310,18 @@ pub(crate) fn spawn_wof_at(app: &mut App, pos: Vec2) -> bool {
     // The free-row search at the doll's column (`:80348`).
     let num4 = num2 / 16;
     let mut num5 = (pos.y / TILE_PX) as i32;
+    // `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`): active && tileSolid &&
+    // !tileSolidTop && !halfBrick && slope() == 0 && !inActive; the liquid
+    // `>= 100` refusal (`NPC.cs:81327`/`:81338`/`:81343`) rides alongside.
     let solid_like = |x: i32, y: i32| -> bool {
-        world
-            .tile(x, y)
-            .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
-            || world.tile(x, y).is_some_and(|t| t.liquid >= 100)
+        world.tile(x, y).is_some_and(|t| {
+            t.active()
+                && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+                && !t.half_brick()
+                && t.slope() == 0
+                && !t.inactive()
+        }) || world.tile(x, y).is_some_and(|t| t.liquid >= 100)
     };
     // `WorldGen.InWorld(x, y, 2)` (`WorldGen.cs:9640-9647`): the 2-tile margin
     // the C# passes at every `SpawnWOF` probe (`NPC.cs:81327`/`:81338`/`:81343`).
@@ -7580,15 +7603,17 @@ pub(crate) fn spawn_tower_damage_bolts(app: &mut App, dead: &[Npc]) {
             continue;
         }
         // `NPC.FindFirstNPC` (`NPC.cs:91145-91155`): the first active slot
-        // of the host type, -1 when none. The death retain already ran,
-        // so every remaining slot is alive; the port's compacted vec
-        // index is the sim's current `whoAmI` (the same seam the saucer
-        // deathray's owner index rides).
+        // of the host type, -1 when none. The C# stores the fixed `Main.npc`
+        // slot index there; the port's vec compacts every tick (`retain`),
+        // so `ai[0]` carries the host's stable `Npc.uid` (the same
+        // port-only identity convention as the carrier links); the 629 AI
+        // resolves it by uid each tick. A host with uid 0 (unassigned) is
+        // the miss sentinel.
         let ai0 = app
             .npcs
             .iter()
-            .position(|n| n.kind == host_kind && n.hp > 0)
-            .map(|i| i as f32)
+            .find(|n| n.kind == host_kind && n.hp > 0 && n.uid != 0)
+            .map(|n| n.uid as f32)
             .unwrap_or(-1.0);
         let (cx, cy) = npc.center();
         // `Projectile.NewProjectile(source, Center.X, Center.Y, 0f, 0f,
@@ -7613,6 +7638,12 @@ pub(crate) fn spawn_tower_damage_bolts(app: &mut App, dead: &[Npc]) {
 /// (`Main.cs:66089-66165`, [`update_invasion_state`]) — the fade is
 /// client-visible UI state and never the server-side invasion machine.
 pub(crate) fn update_invasion_progress_display(app: &mut App) {
+    // `if (Main.invasionProgress == -1) { return; }` (`Main.cs:49033-49036`):
+    // no tracked progress freezes the fade timer and alpha (the bar draw's
+    // `invasion_bar_alpha` gate already mirrors the same early-out).
+    if app.invasion_progress == -1 {
+        return;
+    }
     // `DrawInvasionProgress`'s fade head (`Main.cs:49031-49065`): the near
     // raise FIRST, then the display timer decays per tick, the alpha ramps
     // 0.05 toward it, then the mode-0 arm (no bar) zeroes both — so a live
@@ -9831,6 +9862,9 @@ fn king_slime_minion_batch(king: &Npc, count: u32, rng: &mut UnifiedRandom) -> V
             0.0,
         );
         m.hp = m.max_hp;
+        // `:43898` — the second `SetDefaults(num12)` overwrites `NewNPC`'s
+        // `timeLeft = 937` (`:81751`) with `activeTime` = 750 (`NPC.cs:8582`).
+        m.despawn_timer = Npc::ACTIVE_TIME;
         // `:43899-43900` — the velocity draws.
         m.vx = rng.next_range(-15, 16) as f32 * 0.1;
         m.vy = rng.next_range(-30, 1) as f32 * 0.1;
@@ -9957,7 +9991,9 @@ fn resolve_ritual_requests(app: &mut App) {
                 continue;
             };
             let (w, h) = kind.size();
-            let facing = s.facing.unwrap_or(1);
+            // `NPC()` ctor `direction = 0` (`NPC.cs:8390-8394`); the devotee
+            // AI flips to face the tablet (`:37303-37308`), so no seed facing.
+            let facing = s.facing.unwrap_or(0);
             let mut m = Npc::new(kind, s.x - w * 0.5, s.y - h, facing, 0.0);
             m.hp = m.max_hp;
             // `NewNPC`'s `timeLeft = (int)(activeTime * 1.25)` = 937
@@ -10049,8 +10085,8 @@ fn solid_tiles_rect(world: &World, x0: i32, x1: i32, y0: i32, y1: i32) -> bool {
 ///   slime during the rain counts `npcSlots * slimeRainNPCSlots` (0.65,
 ///   `Main.cs:1154`) — the discount that lets the event crowd the screen;
 /// * the denominator is `45 + (int)(450f * (nearby/15))` (`:5922`, the
-///   INTEGER truncation), expert `×0.85` (`:5923-5926`, the port is
-///   single-difficulty so the arm folds);
+///   INTEGER truncation), expert `×0.85` (`:5923-5926`, implemented: the
+///   `expert_mode` arm scales `num2`);
 /// * the sky window: x in `[Center.X - 1920, Center.X + 1920)`, y in
 ///   `[Center.Y - 1200*1.5, Center.Y - 1200*0.75)` (`:5939-5946`), then
 ///   `/16` to tiles;
@@ -10060,10 +10096,10 @@ fn solid_tiles_rect(world: &World, x0: i32, x1: i32, y0: i32, y1: i32) -> bool {
 ///   xt+3, yt-5, yt+2)` and the house-wall refusal
 ///   (`Main.wallHouse[tile.wall]`);
 /// * the kind chain (`:5951-5974`): `Next(200)==0` → Pinky(-4); else the
-///   classic `Next(10)==0` → Purple(-7), `Next(5)<2` → Green(-3), else
-///   Blue(1). (The expert `Next(7)`/`Next(3)` arms fold — single-
-///   difficulty.) `NewNPC` places the BOTTOM at `(xt*16+8, yt*16)`
-///   (`:5975`, `NPC.cs:81749`'s `nPC.Bottom`).
+///   expert `Next(7)` → Purple(-7), `Next(3)` → Green(-3) arms
+///   (`:5956-5966`, implemented); else the classic `Next(10)==0` →
+///   Purple, `Next(5)<2` → Green, else Blue(1). `NewNPC` places the BOTTOM
+///   at `(xt*16+8, yt*16)` (`:5975`, `NPC.cs:81749`'s `nPC.Bottom`).
 ///
 /// The `CanSpawnEnemiesNear` dead-player gate (`NPC.cs:344-363`) is the
 /// caller's (`SpawnNPC` checks it before both arms); the port folds it
@@ -10164,15 +10200,26 @@ fn slime_rain_spawns_body(app: &mut App, rng: &mut UnifiedRandom) {
     } else {
         SlimeVariant::Blue
     };
-    // `:5975`: `NewNPC(source, xt*16+8, yt*16, type)` - `NewNPC` sets
-    // `nPC.Bottom = (X, Y)` (`NPC.cs:81749`), so the slime's BOTTOM sits
-    // at the tile point; the port's `spawn_slime_sky` takes the top-left,
-    // hence the `-height` lift (the width centres on `xt*16+8`).
-    let scale = variant.stats().scale;
-    let (sw, sh) = NpcKind::Slime.size();
+    // `:5975`: `NewNPC(source, xt*16+8, yt*16, type)` — `SetDefaults` sizes
+    // the body to the variant's INTEGER hitbox (`NPC.cs:17836-17850`: the
+    // `(int)(base*scale)` box with the 16/32 height ++ and the For-the-Worthy
+    // scale re-curve), and `nPC.Bottom = (X, Y)` (`NPC.cs:81749`,
+    // `Entity.cs:122-132` writes `(X - width/2, Y - height)`), so the
+    // slime's top-left is `xt*16+8 - w/2, yt*16 - h`.
+    let good_world = app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    // `NPC.NewNPC`'s first act (`NPC.cs:81731-81741`): `Main.getGoodWorld &&
+    // Main.rand.Next(3)` consumes one draw on the SpawnNpc stream.
+    if good_world {
+        let _ = rng.next_max(3);
+    }
+    let (bw, bh) = variant.hitbox_for(good_world);
+    let (w, h) = (bw as f32, bh as f32);
     app.npcs.push(Npc::spawn_slime_sky(
-        xt as f32 * TILE_PX + 8.0 - sw * scale * 0.5,
-        yt as f32 * TILE_PX - sh * scale,
+        xt as f32 * TILE_PX + 8.0 - w * 0.5,
+        yt as f32 * TILE_PX - h,
         variant,
     ));
 }
@@ -10453,9 +10500,9 @@ fn drain_town_outputs(app: &mut App) {
             }
         }
         // The friendly town shots (`Projectile.NewProjectile` with
-        // `Owner: Main.myPlayer`, `npcProj`/`noDropItem` set by the call
-        // sites — the port has no `npcProj` field; the friendly+owner
-        // pair carries the same routing).
+        // `Owner: Main.myPlayer`): every call site stamps `npcProj = true`
+        // (`Projectile.cs:17303` UpdateEnchantmentVisuals returns on it) and
+        // `noDropItem = true` (`NPC.cs:55138` etc.).
         for shot in &out.shots {
             let kind = shot.kind as u16;
             let (sx, sy) = new_projectile_pos(kind, shot.x, shot.y);
@@ -10472,6 +10519,7 @@ fn drain_town_outputs(app: &mut App) {
             );
             if let Some(slot) = spawned {
                 app.projectiles.set_no_drop_item(slot, true);
+                app.projectiles.slots_mut()[slot].npc_proj = true;
                 if let Some(left) = shot.time_left_override {
                     app.projectiles.slots_mut()[slot].time_left = left;
                 }
@@ -10539,10 +10587,12 @@ fn nearby_active_npcs(
     slime_rain: bool,
     player: &crate::player::Player,
 ) -> f32 {
-    let (px, py, pw, ph) = (player.x, player.y, player.width, player.height);
+    // `Player.Hitbox` (`Entity.cs`): the int rect `((int)position.X,
+    // (int)position.Y, width, height)`.
+    let (px, py, pw, ph) = (player.x as i32, player.y as i32, player.width as i32, player.height as i32);
     // `(int)(sWidth * 2.1)` in the C# double arithmetic (`:6183-6185`).
-    let active_range_x = (spawner::S_WIDTH as f64 * 2.1) as f32;
-    let active_range_y = (spawner::S_HEIGHT as f64 * 2.1) as f32;
+    let active_range_x = (spawner::S_WIDTH as f64 * 2.1) as i32;
+    let active_range_y = (spawner::S_HEIGHT as f64 * 2.1) as i32;
     // `NPC.CheckActive`'s early returns (`:77896-77898`) happen BEFORE the
     // census, so the `townNPC` flag's kinds, the disguised Statue Mimic
     // (`type == 690 && ai[0] == 0`) and the `DoesntDespawnToInactivity`
@@ -10572,12 +10622,18 @@ fn nearby_active_npcs(
             !matches!(ty, 25 | 30 | 33)
         })
         .filter(|n| {
-            // `:77911` — the NPC-centred `rectangle` vs the player hitbox.
-            let (cx, cy) = n.center();
-            cx + active_range_x > px
-                && cx - active_range_x < px + pw
-                && cy + active_range_y > py
-                && cy - active_range_y < py + ph
+            // `:77911` — the NPC's int `rectangle` (NPC.cs:78858: integer
+            // `width/2`, `(int)`-truncated origin, `activeRange*2` size)
+            // vs the int `player.Hitbox`.
+            let (w, h) = n.size();
+            let active_x = (n.x + ((w as i32) / 2) as f32 - active_range_x as f32) as i32;
+            let active_y = (n.y + ((h as i32) / 2) as f32 - active_range_y as f32) as i32;
+            let active_w = active_range_x * 2;
+            let active_h = active_range_y * 2;
+            px < active_x + active_w
+                && active_x < px + pw
+                && py < active_y + active_h
+                && active_y < py + ph
         })
         .map(|n| {
             let slots = spawner::npc_slots(n);
@@ -10736,29 +10792,31 @@ fn would_npc_be_discouraged(
 /// (`npc.rs:6411-6531`) computes the same flag and discards it (`let _ =
 /// keep_alive;`), so this caller-side pass in the sim's CheckActive loop
 /// completes the branch by zeroing the timer (the retain's
-/// `despawn_expired()` cull). The float rectangle tests mirror
-/// `tick_despawn`'s own (the C# truncates the rectangle origin to int).
+/// `despawn_expired()` cull). The rectangle is the C# integer
+/// `Rectangle((int)(position.X + width/2 - activeRangeX), ..., activeRangeX*2,
+/// activeRangeY*2)` (`NPC.cs:78858`), exactly as `tick_despawn` builds it.
 fn active_range_flag2(
     n: &Npc,
     players: Option<&[(f32, f32, f32, f32)]>,
     day_time: bool,
 ) -> bool {
     let type_id = crate::npc::wire_net_id(n.kind) as i32;
-    let (cx, cy) = n.center();
-    let active_range_x = (spawner::S_WIDTH as f64 * 2.1) as f32;
-    let active_range_y = (spawner::S_HEIGHT as f64 * 2.1) as f32;
-    let active_left = cx - active_range_x;
-    let active_top = cy - active_range_y;
-    let active_right = cx + active_range_x;
-    let active_bottom = cy + active_range_y;
+    let (w, h) = n.size();
+    let active_range_x = (spawner::S_WIDTH as f64 * 2.1) as i32;
+    let active_range_y = (spawner::S_HEIGHT as f64 * 2.1) as i32;
+    let active_x = (n.x + ((w as i32) / 2) as f32 - active_range_x as f32) as i32;
+    let active_y = (n.y + ((h as i32) / 2) as f32 - active_range_y as f32) as i32;
+    let active_w = active_range_x * 2;
+    let active_h = active_range_y * 2;
     let mut flag2 = false;
     if let Some(players) = players {
-        for &(px, py, pw, ph) in players {
+        for &(pxf, pyf, pwf, phf) in players {
+            let (px, py, pw, ph) = (pxf as i32, pyf as i32, pwf as i32, phf as i32);
             // `:77911-77914` - `rectangle.Intersects(player.Hitbox)`.
-            if px + pw > active_left
-                && px < active_right
-                && py + ph > active_top
-                && py < active_bottom
+            if px < active_x + active_w
+                && active_x < px + pw
+                && py < active_y + active_h
+                && active_y < py + ph
             {
                 flag2 = true;
             }
@@ -11260,7 +11318,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 app.npcs[i].carrier_timer = 0.0;
                 app.npcs[i].hp = 0;
                 // S1-D-3: the orphan kill is the AI's `active = false`
-                // (`:41579-41583`/`:42086-42091`/`:42466-42470`) — it
+                // (hand `:42043-42048`, head `:42555-42560`) — it
                 // bypasses checkDead, so the death pass must not restore
                 // the part's death hover.
                 app.npcs[i].moon_despawn_kill = true;
@@ -11271,18 +11329,17 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             }
         }
     }
-    // The core's part bookkeeping (`AI_077`'s `:41229-41232` +
-    // `:41251-41291`): the three stored slots hold the parts' ids (the
-    // `localAI[0..2]` link the spawn handed out), so the core's checks
-    // resolve them.
+    // The core's part bookkeeping (`AI_077`'s `:41717-41752`): the three
+    // stored slots hold the parts' ids (the `localAI[0..2]` link the spawn
+    // handed out, `:41684-41699`), so the core's checks resolve them.
     for i in 0..app.npcs.len() {
         if app.npcs[i].kind != NpcKind::MoonLordCore {
             continue;
         }
-        // The C#'s flag (`:41251-41269`): a slot that points at no living
-        // part takes the core down with it.
+        // The C#'s flag (`:41717-41739`): a slot that points at no living
+        // part (or the wrong type 397/397/396) takes the core down with it.
         let mut lost = false;
-        // The C#'s flag2 (`:41273-41291`): all three parts in their `-2`
+        // The C#'s flag2 (`:41740-41752`): all three parts in their `-2`
         // DEATH STATE hand the core its vulnerable phase — a living part
         // still attacking blocks it (S1-D-3: the port treated any living
         // part as "not dead", so the core never opened while the parts
@@ -12228,7 +12285,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // (`NPC.cs:67159-67181`) both walk `Main.npc[]`; the sim stamps the pool
     // per slot with the self flag precomputed (the fairy pre-pass precedent -
     // the tick-start snapshot, RNG-free).
-        let is_dd2_zapper = |n: &Npc| n.kind.ai_style() == 111 && n.hp > 0;
+    // Audit 4 c8200/c8206/c8207: the aiStyle-109 Dark Mage
+    // (`NPCUtils.TargetClosestOldOnesInvasion`) and the aiStyle-110 Betsy
+    // (`NPCUtils.TargetClosestBetsy`) run the same `OnlyCrystal` 548 scan
+    // and share this pool.
+        let is_dd2_zapper = |n: &Npc| matches!(n.kind.ai_style(), 109 | 110 | 111) && n.hp > 0;
         if app.npcs.iter().any(is_dd2_zapper) {
             for i in 0..app.npcs.len() {
                 if !is_dd2_zapper(&app.npcs[i]) {
@@ -12256,6 +12317,29 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 app.npcs[i].dd2_neighbors = pool;
             }
         }
+    // The aiStyle-109 Dark Mages' `flag8` damaged-neighbour snapshot
+    // (`NPC.cs:66741-66753`): the re-arm counts the active `Main.npc[]` slots
+    // whose `lifeMax != life` and whose `Center` lies in
+    // `Center + (-600,-200)..(600,200)`. The AI's `&World` borrow cannot see
+    // the roster; the sim stamps the snapshot once per tick (the dd2 zapper
+    // pre-pass precedent — tick-start, RNG-free).
+    let is_dark_mage = |n: &Npc| n.kind.ai_style() == 109;
+    if app.npcs.iter().any(is_dark_mage) {
+        let damaged: Vec<(f32, f32)> = app
+            .npcs
+            .iter()
+            .filter(|m| m.max_hp != m.hp)
+            .map(|m| {
+                let (mw, mh) = m.size();
+                (m.x + mw * 0.5, m.y + mh * 0.5)
+            })
+            .collect();
+        for n in app.npcs.iter_mut() {
+            if is_dark_mage(n) {
+                n.dark_mage_damaged_centers = damaged.clone();
+            }
+        }
+    }
     // The aiStyle-112/113 statics pre-stamp (W4-d33 wiring): the fairies'
     // glow-dust parity gate reads `Main.timeForVisualEffects`
     // (`NPC.cs:48631` — the draw pass's `(anim_time * 60) % 216000`
@@ -14756,6 +14840,18 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     // whole pool (research/94 §8b); `n` re-binds after.
                     if !npcs[i].live_no_tile_collide {
                         let (nw, nh) = npcs[i].size();
+                        // p01616 — aiStyle 49 (AngryNimbus) runs the C#
+                        // `Collision_LavaCollision`/`Collision_WaterCollision`
+                        // state transition IN-STEP inside `nimbus_step` at the
+                        // UpdateCollision position (`NPC.cs:93808-93850`: probe
+                        // -> latches -> `velocity.X *= 0.5` on exit ->
+                        // oldVelocity), so this pass owns only the splash/dust/
+                        // buff/lava effects for it: never halve `vx` a second
+                        // time and keep the in-step `wet` (the pass's own edge
+                        // latch stays on `wet_prev`).
+                        let style49 = npcs[i].kind.ai_style() == 49;
+                        let in_step_vx = npcs[i].vx;
+                        let in_step_wet = npcs[i].wet;
                         let lava = crate::player::lava_collision(world, npcs[i].x, npcs[i].y, nw, nh)
                             && npcs[i].kind.cs_id() != 441; // `:94601-94604`
                         let (wet_now, honey_now, shimmer_now) =
@@ -14897,11 +14993,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                 center_y,
                             );
                         }
-                        npcs[i].wet = wstate.wet;
+                        npcs[i].wet = if style49 { in_step_wet } else { wstate.wet };
                         // `:93175`/`:93180` — stamp the edge latch with the
                         // same write (e9b's `wet_prev`, research/94 §9).
                         npcs[i].wet_prev = wstate.wet;
-                        npcs[i].vx = wstate.vx;
+                        npcs[i].vx = if style49 { in_step_vx } else { wstate.vx };
                         npcs[i].wet_count = wstate.wet_count;
                         npcs[i].lava_wet = wstate.lava_wet;
                         npcs[i].honey_wet = wstate.honey_wet;
@@ -19327,8 +19423,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // `NewNPC`'s FTW `Next(3)` `NPC.cs:81731`, vx, vy, `ai[0]`) already ran
     // inside the AI tick (S1-A-10 K-2) — this drain is RNG-FREE, it only
     // builds the `Npc`s from the resolved values at the same `UpdateNPCs`
-    // stream position. `NewNPC` sets `timeLeft = 937` (`:81751`). No minion
-    // cap: the C# has none.
+    // stream position. `NewNPC` sets `timeLeft = 937` (`:81751`), then
+    // `SetDefaults` resets it to `activeTime` = 750 (`NPC.cs:8582`). No
+    // minion cap: the C# has none.
     let mut spawned = Vec::new();
     for n in app.npcs.iter_mut() {
         if !n.wants_minion {
@@ -19343,8 +19440,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             let (sw, sh) = kind.size();
             let mut m = Npc::new(kind, x - sw * 0.5, y - sh, 0, 0.0);
             m.hp = m.max_hp;
-            // `NPC.cs:81751` — `nPC.timeLeft = (int)(activeTime * 1.25)` (937).
-            m.encourage_despawn(Npc::NEW_NPC_TIME_LEFT);
+            // `:43898` — the `SetDefaults(num12)` after `NewNPC` resets
+            // `timeLeft` from 937 (`:81751`) to `activeTime` 750 (`NPC.cs:8582`).
+            m.despawn_timer = Npc::ACTIVE_TIME;
             m.vx = vx;
             m.vy = vy;
             // `:43901-43902` — the AI seed (`ai[1] = -1` gates the slime-body
@@ -22460,16 +22558,24 @@ fn do_death_events_switch_inner(app: &mut App, npc: &Npc, core_dying: bool) {
         // `WorldGen.StartHardmode()` + ITS_HARD (progression 9) on the
         // `!hardMode` edge, then event 19's arm.
         NpcKind::WallOfFlesh => {
-            let was_down = app.world.hard_mode;
-            // `NPC.cs:80437-80449`: the brick box at the wall's centre
-            // (`CreateBrickBoxForWallOfFlesh`, `:79993-80019`) runs BEFORE
-            // `WorldGen.StartHardmode()`.
-            create_brick_box_for_wall_of_flesh(app, npc);
-            // `WorldGen.StartHardmode()` (`NPC.cs:80442`): the early
-            // return, the switch, `initializeHardMode`, `Lang.misc[15]` and
-            // progression 9 all live in `growth::start_hardmode`.
-            let _ = crate::world_sim::growth::start_hardmode(app);
-            crate::world_events::on_game_event_cleared(&mut app.world, &mut app.world_events, 19, !was_down);
+            // `NPC.cs:80437-80449`: the whole arm is gated on `Main.netMode != 1`.
+            if !app.is_client() {
+                let was_down = app.world.hard_mode;
+                // `NPC.cs:80437-80449`: the brick box at the wall's centre
+                // (`CreateBrickBoxForWallOfFlesh`, `:79993-80019`) runs BEFORE
+                // `WorldGen.StartHardmode()`.
+                create_brick_box_for_wall_of_flesh(app, npc);
+                // `WorldGen.StartHardmode()` (`NPC.cs:80442`): the early
+                // return, the switch, `initializeHardMode`, `Lang.misc[15]` and
+                // progression 9 all live in `growth::start_hardmode`.
+                let _ = crate::world_sim::growth::start_hardmode(app);
+                crate::world_events::on_game_event_cleared(
+                    &mut app.world,
+                    &mut app.world_events,
+                    19,
+                    !was_down,
+                );
+            }
         }
         // `:79493-79504` - case 661: the Prismatic Lacewing's death WITH
         // player interaction spawns the Empress at
@@ -32923,6 +33029,9 @@ mod pillar_shield_loop_tests {
     fn live_tower(app: &mut App, kind: NpcKind) -> usize {
         let mut t = Npc::new(kind, 150.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
         t.hp = t.max_hp;
+        // The 629's ai[0] carries the host's stable `Npc.uid` (the vec index
+        // shifts on the per-tick retain).
+        t.uid = 100 + app.npcs.len() as u32;
         app.npcs.push(t);
         app.npcs.len() - 1
     }
@@ -32945,8 +33054,8 @@ mod pillar_shield_loop_tests {
     fn the_solar_kill_spawns_one_bolt_at_the_mob_centre() {
         // `NPC.cs:80236-80249`: a solar mob dies while the solar shield
         // stands → one 629 at `base.Center`, velocity 0, damage 0,
-        // knockback 0, `ai0 = FindFirstNPC(517)` — the host's current
-        // vec index, NOT a tower ordinal.
+        // knockback 0, `ai0 = FindFirstNPC(517)` — the host's stable uid
+        // (port-only identity for the compacted vec), NOT a tower ordinal.
         let mut app = shielded_app();
         let host = live_tower(&mut app, NpcKind::SolarTower);
         dead_mob(&mut app, NpcKind::SolarCorite);
@@ -32957,7 +33066,7 @@ mod pillar_shield_loop_tests {
         let b = bs[0];
         assert_eq!(b.damage, 0, "`NPC.cs:79290`'s damage 0");
         assert_eq!(b.vel, Vec2::ZERO, "the 0f, 0f velocity");
-        assert_eq!(b.ai[0], host as f32, "ai0 is the host NPC index");
+        assert_eq!(b.ai[0], app.npcs[host].uid as f32, "ai0 is the host NPC uid");
         assert_eq!(b.ai[1], 0.0);
         // `Projectile.NewProjectile` stores `position = (X - width*0.5,
         // Y - height*0.5)` (`Projectile.cs:10943-10944`): 629 is 8x8
@@ -32992,7 +33101,12 @@ mod pillar_shield_loop_tests {
             spawn_tower_damage_bolts(&mut app, &dead);
             let bs = bolts(&app);
             assert_eq!(bs.len(), 1, "{:?} spawns a bolt", mob);
-            assert_eq!(bs[0].ai[0], host as f32, "{:?} targets its host", mob);
+            assert_eq!(
+                bs[0].ai[0],
+                app.npcs[host].uid as f32,
+                "{:?} targets its host",
+                mob
+            );
         }
         for out_of_set in [
             NpcKind::VortexHeadcrab,   // 428 — not in the vortex case list
@@ -33115,7 +33229,11 @@ mod pillar_shield_loop_tests {
         update_npcs(&mut app, 1.0 / 60.0);
         let bs = bolts(&app);
         assert_eq!(bs.len(), 1, "the death path spawned the bolt");
-        assert_eq!(bs[0].ai[0], ti as f32, "the host index after the retain");
+        assert_eq!(
+            bs[0].ai[0],
+            app.npcs[ti].uid as f32,
+            "the host uid after the retain"
+        );
         assert!(app.npcs[ti].dont_take_damage, "the gate ran in the pass");
         // All four towers die → the reset zeroes the shields.
         for kind in [
@@ -34689,15 +34807,15 @@ mod worm_tests {
         // Shallow: the escape aims straight down (num48 = 0, num49 =
         // num45 = 9). W4-d22 compose: the dig steer is the faithful accel
         // approach (audit T1b), not a velocity snap — from rest the
-        // Y-dominant else arm (`:52177-52198`) nudges vy by num46*1.1 =
+        // Y-dominant else arm (`:52788-52809`) nudges vy by num46*1.1 =
         // 0.11; the total speed 0 < num45*0.5 also kicks vx by num46
-        // (vx == 0 takes the `else` −branch, `:52191-52196`). The aim
+        // (vx == 0 takes the `else` −branch, `:52800-52807`). The aim
         // points down; the speed ramps over ticks.
         // num45 = 9). W4-d22: the dig steer is the faithful accel approach
         // (audit T1b), not a velocity snap — from rest the Y-dominant else
-        // arm (`:52177-52198`) nudges vy by num46*1.1 = 0.11; the total
+        // arm (`:52788-52809`) nudges vy by num46*1.1 = 0.11; the total
         // speed 0 < num45*0.5 also kicks vx by num46 (vx == 0 takes the
-        // `else` −branch, `:52191-52196`). The aim points down; the speed
+        // `else` −branch, `:52800-52807`). The aim points down; the speed
         // ramps over ticks.
         update_worms_in(&world, Some((160.0, 176.0)), &mut npcs, &mut rng, &mut next_id);
         assert!(
@@ -41760,6 +41878,11 @@ mod king_slime_audit_tests {
             assert_eq!(m.ai[0], ai0, "ai[0] = -1000*Next(3)");
             assert_eq!(m.ai[1], -1.0, "ai[1] = -1");
             assert_eq!(m.hp, m.max_hp, "full hp on spawn");
+            assert_eq!(
+                m.despawn_timer,
+                Npc::ACTIVE_TIME,
+                "SetDefaults resets timeLeft to activeTime (750)"
+            );
         }
         assert_eq!(rng, witness, "the drain spends exactly 5 draws per minion");
     }

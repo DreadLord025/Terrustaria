@@ -113,6 +113,10 @@ pub(crate) struct PlayerAssets {
     /// overlay's two 40x56 cells (`PlayerDrawLayers.cs:1273-1279`,
     /// `:2037-2043`).
     pub(crate) extra_105: Option<BgTex>,
+    /// `TextureAssets.Extra[67]` (`Images/Extra_67`): the Yoraiz0r's Scowl
+    /// darkness overlay drawn after the eyes with `skinDyePacked`
+    /// (`PlayerDrawLayers.cs:2626-2632`, `PlayerDrawHeadLayers.cs:57-60`).
+    pub(crate) extra_67: Option<BgTex>,
     /// `TextureAssets.Extra[277]` (`Images/Extra_277`): body 71's companion
     /// composite piece (`PlayerDrawLayers.cs:1355-1362`, `:1369-1376`,
     /// `:2012-2019`, `:3747-3762`).
@@ -251,6 +255,9 @@ pub(crate) struct PlayerAssets {
     pub(crate) frozen: Option<BgTex>,
     pub(crate) ice_barrier: Option<BgTex>,
     pub(crate) eyebrella_cloud: Option<BgTex>,
+    /// `TextureAssets.Projectile[861]` (`Images/Projectile_861`): the
+    /// `drawingFootball` carried sprite (`PlayerDrawLayers.cs:1429-1437`).
+    pub(crate) projectile_861: Option<BgTex>,
     pub(crate) gems: [Option<BgTex>; 7],
 }
 
@@ -258,6 +265,7 @@ impl Default for PlayerAssets {
     fn default() -> Self {
         Self {
             head: None,
+            projectile_861: None,
             eye_whites: None,
             eyes: None,
             torso: None,
@@ -292,6 +300,7 @@ impl Default for PlayerAssets {
             extra_38: None,
             flame_8: None,
             extra_105: None,
+            extra_67: None,
             extra_277: None,
             extra_275: None,
             extra_64: None,
@@ -439,6 +448,7 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
         extra_38: sky_tex(atlas, "Extra_38", None),
         flame_8: sky_tex(atlas, "Flame_8", None),
         extra_105: sky_tex(atlas, "Extra_105", None),
+        extra_67: sky_tex(atlas, "Extra_67", None),
         extra_277: sky_tex(atlas, "Extra_277", None),
         extra_275: sky_tex(atlas, "Extra_275", None),
         extra_64: sky_tex(atlas, "Extra_64", None),
@@ -602,6 +612,7 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
         frozen: sky_tex(atlas, "Frozen", None),
         ice_barrier: sky_tex(atlas, "IceBarrier", None),
         eyebrella_cloud: sky_tex(atlas, "Projectile_238", None),
+        projectile_861: sky_tex(atlas, "Projectile_861", None),
         gems: std::array::from_fn(|i| sky_tex(atlas, &format!("Gem_{i}"), None)),
     }
 }
@@ -4888,6 +4899,7 @@ pub(crate) fn draw_player(
     zoom: f32,
     screen: Vec2,
     local_misc_counter: u32,
+    mouse_text_color: u8,
     world: &tr_core::world::World,
 ) -> u32 {
     // `PlayerDrawLayers` reads `TextureAssets.Players[drawinfo.skinVar, part]`
@@ -4936,7 +4948,8 @@ pub(crate) fn draw_player(
         assets
     };
     let layers = player_draw_layers(
-        assets, lookups, player, held, armor, light, style, anim_time, local_misc_counter, world,
+        assets, lookups, player, held, armor, light, style, anim_time, local_misc_counter,
+        mouse_text_color, world,
     );
     push_layers(r, &layers, camera, zoom, screen)
 }
@@ -5049,6 +5062,7 @@ pub(crate) fn player_draw_layers(
     style: &LightStyle,
     anim_time: f32,
     local_misc_counter: u32,
+    mouse_text_color: u8,
     world: &tr_core::world::World,
 ) -> Vec<LayerSprite> {
     // F-1 — `Player.ShouldNotDraw` (`Player.cs:4006-4015`): an invisible player
@@ -5057,7 +5071,7 @@ pub(crate) fn player_draw_layers(
     let shadow = super::player_layers::draw_shadow_for(player.invis, swing);
     player_draw_layers_with_shadow(
         assets, lookups, player, held, armor, light, style, anim_time, shadow,
-        local_misc_counter, world, None,
+        local_misc_counter, mouse_text_color, world, None,
     )
 }
 
@@ -5080,6 +5094,7 @@ fn player_draw_layers_with_shadow(
     anim_time: f32,
     shadow: f32,
     local_misc_counter: u32,
+    mouse_text_color: u8,
     world: &tr_core::world::World,
     // `Player.GetHairColor`/`DrawPlayer_38_EyebrellaCloud` sample the RAW
     // `drawPlayer.position` (`Player.cs:56617`, `PlayerDrawLayers.cs:4172`):
@@ -5375,6 +5390,7 @@ fn player_draw_layers_with_shadow(
         shroomite_stealth: player.shroomite_stealth,
         set_vortex: player.set_vortex,
         local_misc_counter,
+        mouse_text_color,
         using_biome_torches,
         drawn_kind,
         is_display_doll_or_inanimate: player.is_display_doll_or_inanimate,
@@ -5383,6 +5399,8 @@ fn player_draw_layers_with_shadow(
         invis: player.invis,
         body_armor,
         leg_armor,
+        wears_robe: player.wears_robe(),
+        drawing_football: player.drawing_football,
         // W4-d115 wiring round — the Acc_Neck layer's inputs: the sim's
         // `update_visible_neck_accessory` re-derives both per tick.
         neck: player.neck,
@@ -5872,6 +5890,7 @@ pub(crate) fn draw_dodge_afterimages(
     // `frame_count`-derived bits so the alpha rolls replay per frame).
     ghost_seed: u64,
     world: &tr_core::world::World,
+    mouse_text_color: u8,
 ) -> u32 {
     let mut ghosts: Vec<crate::player_dodge_draw::DodgeGhost> = Vec::new();
     // F6-22 — the `armorEffectDraw*` families (`LegacyPlayerRenderer.cs:
@@ -5925,7 +5944,7 @@ pub(crate) fn draw_dodge_afterimages(
         // held item, so the ghost copies pass an empty hand.
         let mut layers = player_draw_layers_with_shadow(
             assets, lookups, &copy, None, armor, light, style, anim_time, g.shadow,
-            player.misc_counter, world, raw_hair_tiles,
+            player.misc_counter, mouse_text_color, world, raw_hair_tiles,
         );
         // `DrawPlayer_36_CTG` (`:4053`), `DrawPlayer_26_SolarShield` (`:3132`)
         // and `DrawPlayer_37_BeetleBuff` (`:4132`) all early-return on
@@ -6299,9 +6318,13 @@ pub(crate) fn draw_player_preview(
 
 /// `Player.GetFaceDrawOffset` (`Player.cs:4552-4641`) — the map head layers'
 /// face nudge (the `PlayerDrawHeadLayers` copy; `player_layers::face_draw_offset`
-/// is private to that module). `Directions = (direction, gravDir=1)`.
-fn map_face_draw_offset(face: i16, head: i16, dir: f32, grav_dir: f32) -> [f32; 2] {
-    let dir = if dir < 0.0 { -1.0 } else { 1.0 };
+/// is private to that module). The C# helper already multiplies each term by
+/// `Directions`, and every `PlayerDrawHeadLayers` caller (`:77`, `:413`,
+/// `:423`, `:433`) multiplies by `Directions` a second time, so the net factor
+/// is `(dir², grav²) = (1, 1)`: the map-head offset is absolute (never
+/// facing-mirrored); the world draw (`PlayerDrawLayers.cs:2707`) keeps the
+/// single-`Directions` copy in `player_layers::face_draw_offset`.
+fn map_face_draw_offset(face: i16, head: i16) -> [f32; 2] {
     let mut off = [0.0f32, 0.0];
     match face {
         1 | 6 | 8 | 9 => match head {
@@ -6333,7 +6356,7 @@ fn map_face_draw_offset(face: i16, head: i16, dir: f32, grav_dir: f32) -> [f32; 
         }
         _ => {}
     }
-    [off[0] * dir, off[1] * grav_dir]
+    off
 }
 
 /// `Player.GetFaceHeadOffsetFromHelmet` (`Player.cs:4877-4894`).
@@ -6640,6 +6663,12 @@ pub(crate) fn draw_player_map_icon(
         map_push_layer(&mut layers, assets.head.as_ref(), 56.0, base, skin, flip);
         map_push_layer(&mut layers, assets.eye_whites.as_ref(), 56.0, base, eye_white, flip);
         map_push_layer(&mut layers, assets.eyes.as_ref(), 56.0, base, eye, flip);
+        // `PlayerDrawHeadLayers.cs:57-60`: `yoraiz0rDarkness` (item 3581)
+        // overlays the eyes with `Extra[67]` in `colorHead` (skin colour).
+        if acc.yoraiz0r_darkness {
+            let tex = map_sheet_tex(r, "Extra_67");
+            map_push_layer(&mut layers, tex.as_ref(), 56.0, base, skin, flip);
+        }
         if face > 0
             && (face as i32) < crate::id_tables::ARMOR_FACE_COUNT
             && super::player_layers::face_draws_under_hair(face)
@@ -6662,7 +6691,7 @@ pub(crate) fn draw_player_map_icon(
             && head < crate::id_tables::ARMOR_HEAD_COUNT as i16
             && !crate::id_tables::draw_face_mask_under_head(head));
     if mask_under_head {
-        let off = map_face_draw_offset(face_mask, head, dir, 1.0);
+        let off = map_face_draw_offset(face_mask, head);
         let tex = assets.acc_face.get(face_mask as usize).copied().flatten();
         map_push_layer(
             &mut layers,
@@ -6770,7 +6799,7 @@ pub(crate) fn draw_player_map_icon(
         && !super::player_layers::face_draws_under_hair(face)
         && (face != 23 || head != 287)
     {
-        let off = map_face_draw_offset(face, head, dir, 1.0);
+        let off = map_face_draw_offset(face, head);
         let tex = assets.acc_face.get(face as usize).copied().flatten();
         map_push_layer(
             &mut layers,
@@ -6788,7 +6817,7 @@ pub(crate) fn draw_player_map_icon(
             && (crate::id_tables::prevent_face_mask_draw(head)
                 || crate::id_tables::draw_face_mask_under_head(head)));
     if mask_flag {
-        let off = map_face_draw_offset(face_mask, head, dir, 1.0);
+        let off = map_face_draw_offset(face_mask, head);
         let tex = assets.acc_face.get(face_mask as usize).copied().flatten();
         map_push_layer(
             &mut layers,
@@ -6805,7 +6834,7 @@ pub(crate) fn draw_player_map_icon(
             && head < crate::id_tables::ARMOR_HEAD_COUNT as i16
             && crate::id_tables::prevent_face_flower_draw(head));
     if flower_flag {
-        let off = map_face_draw_offset(face_flower, head, dir, 1.0);
+        let off = map_face_draw_offset(face_flower, head);
         let tex = assets.acc_face.get(face_flower as usize).copied().flatten();
         map_push_layer(
             &mut layers,
@@ -6815,6 +6844,29 @@ pub(crate) fn draw_player_map_icon(
             armor_white,
             flip,
         );
+    }
+    // `PlayerDrawHeadLayers.cs:436-444`: the Unicorn Horn (`Extra[143]`,
+    // `colorArmorHead`) and the Angel Halo (`AccFace[7]`, literal
+    // `(200, 200, 200, 200)`) draw at the base anchor after the face layers.
+    if acc.has_unicorn_horn {
+        map_push_layer(
+            &mut layers,
+            assets.extra_143.as_ref(),
+            56.0,
+            base,
+            armor_white,
+            flip,
+        );
+    }
+    if acc.has_angel_halo {
+        let halo = assets.acc_face.get(7).copied().flatten();
+        let tint = [
+            200.0 / 255.0,
+            200.0 / 255.0,
+            200.0 / 255.0,
+            200.0 / 255.0,
+        ];
+        map_push_layer(&mut layers, halo.as_ref(), 56.0, base, tint, flip);
     }
 
     let mut quads = 0;
@@ -14379,7 +14431,8 @@ pub(crate) fn draw_npcs(
         // C#'s `+ vector66`). `Main.rand` is a global
         // stream the port cannot share across passes; the jitter rolls from
         // a per-NPC frame-pinned `UnifiedRandom` (the sparkle convention) —
-        // recorded deviation in docs/ANALYSIS.md "The Pumpking face overlay".
+        // recorded deviation in docs/ANALYSIS.md (Pumpking aiStyle-58 gaps,
+        // item 5).
         if n.kind == NpcKind::Pumpking {
             if let Some(face) = assets.pumpking_face.as_ref() {
                 let fuv = flip_uv(npc_frame_uv(face, frame_h, n.frame()), flip_dir > 0);
@@ -14652,34 +14705,55 @@ mod anchor_tests {
         }
     }
 
-    /// fix12-boss-draw (#37) — `FindFrame` case 222 (`NPC.cs:73054-73068`):
-    /// `localAI[0] == 1` selects the charge rows 0..3, the other ticks the
-    /// flight rows 4..11. The port's `find_frame` arm implements the C# gate
-    /// itself (`npc.rs`: `if self.local_ai[0] == 1.0 { ... if self.frame >= 4
-    /// { self.frame = 0 } }`, mirroring `NPC.cs:74009-74012`), so `frame` is
-    /// ALREADY 0..3 while charging and the draw samples it verbatim. The old
-    /// draw-side remap fired only on a hand-set counter and its `7 -> 3`
-    /// contradicted the C# `7 -> 0` (the row never reaches the draw).
+    /// fix12-boss-draw (#37) — `FindFrame` case 222 (`NPC.cs:74002-74030`):
+    /// `localAI[0] == 1` selects the charge rows 0..3 (`:74004-74015`, the
+    /// `frame.Y >= num*4` wrap to row 0), the other ticks the flight rows
+    /// 4..11 (`:74017-74029`). The port's `find_frame` arm implements the C#
+    /// gate itself (`npc.rs`), so `frame` is ALREADY 0..3 while charging and
+    /// the draw samples it verbatim. The old test only wrote `n.frame` and
+    /// read it back (a tautology); this drives `find_frame()` itself.
     #[test]
     fn the_queen_bee_draw_samples_the_find_frame_rows_verbatim() {
+        // Audit 4 c19983 — the charge sweep: find_frame clamps `>= 4` to row 0.
         let mut n = bare(NpcKind::QueenBee);
-        n.local_ai[0] = 0.0;
-        for f in 0..12u32 {
-            n.frame = f;
-            assert_eq!(n.frame(), f, "the flight half passes through");
-        }
-        // The reachable charge band (find_frame clamps `>= 4` to row 0).
         n.local_ai[0] = 1.0;
-        for f in 0..4u32 {
-            n.frame = f;
-            assert_eq!(n.frame(), f, "the charge rows pass through");
+        for start in 0..12u32 {
+            for counter in 0..6u32 {
+                n.frame = start;
+                n.frame_counter = counter as f32;
+                n.find_frame();
+                assert!(n.frame < 4, "charge row {start}/{counter} -> {}", n.frame);
+            }
         }
+        n.frame = 3;
+        n.frame_counter = 4.0;
+        n.find_frame();
+        assert_eq!(n.frame, 0, "the charge wrap: 3 -> 4 clamps to row 0");
+        // The flight sweep: rows 4..11 (wraps 12 -> 4, lifts < 4 to 4).
+        n.local_ai[0] = 0.0;
+        for start in 0..12u32 {
+            for counter in 0..12u32 {
+                n.frame = start;
+                n.frame_counter = counter as f32;
+                n.find_frame();
+                assert!(
+                    (4..12).contains(&n.frame),
+                    "flight row {start}/{counter} -> {}",
+                    n.frame
+                );
+            }
+        }
+        n.frame = 11;
+        n.frame_counter = 4.0;
+        n.find_frame();
+        assert_eq!(n.frame, 4, "the flight wrap: 11 -> 12 back to row 4");
     }
 
     /// fix12-boss-draw (#39) — the Prime limbs' two-bone chain
-    /// (`Main.cs:22786-22824`): link 0's 92-step along
-    /// `(dx − 200·ai[0], dy + 130)`, the half-step advance, link 1's
-    /// 60-step along `(dx − 50·ai[0], dy + 80)`, and the
+    /// (`Main.cs:23219-23261`, the `aiStyle 33..36` block; `BoneArm2` is
+    /// drawn with `BoneArm`'s 26x98 source rect at `:23247`): link 0's
+    /// 92-step along `(dx − 200·ai[0], dy + 130)`, the half-step advance,
+    /// link 1's 60-step along `(dx − 50·ai[0], dy + 80)`, and the
     /// `atan2 − 1.57f` rotations.
     #[test]
     fn fix12_the_prime_limb_bones_step_92_then_60() {
@@ -14705,6 +14779,17 @@ mod anchor_tests {
         // A missing head keeps the C#'s empty-slot (0, 0) read (no NaN).
         let empty = prime_limb_bones(&n, None);
         assert!(empty.iter().all(|l| l.0.is_finite() && l.1.is_finite()));
+        // Audit 4 c19984 — the sheet: `TextureAssets.BoneArm2` =
+        // `Images/Arm_Bone_2` (26x98, drawn at `Main.cs:23247` with
+        // `BoneArm`'s 26x98 source rect).
+        assert!(
+            crate::assets::STATIC_SHEET_NAMES.contains(&"Arm_Bone_2"),
+            "Arm_Bone_2 must be packed for the Prime limbs' arm-bone chain"
+        );
+        assert!(
+            include_str!("entities.rs").contains("prime_arm: npc_tex(atlas, \"Arm_Bone_2\")"),
+            "prime_arm must sample the Arm_Bone_2 sheet"
+        );
     }
 
     /// F459 c2082 (a16-013) — the Skeletron hand's `type == 36` BoneArm
@@ -14873,7 +14958,7 @@ mod anchor_tests {
     }
 
     /// fix12-boss-draw (#40) — the Plantera chain walk
-    /// (`Main.cs:22383-22409`): 16-px links, the `< 32` tail shrinking to
+    /// (`Main.cs:22805-22831`): 16-px links, the `< 32` tail shrinking to
     /// `(int)remaining − 32 + 16`, and the rotation fixed from the FIRST
     /// vector (the C# never re-aims inside the loop). The body's `netOffset`
     /// joins only the post-step re-aim (`:22827-22828`), so a zero offset is
@@ -15127,7 +15212,7 @@ mod anchor_tests {
         assert!(crate::assets::STATIC_SHEET_NAMES.contains(&"NPC_439"));
         assert_eq!(NpcKind::AncientCultist.size(), (24.0, 50.0));
 
-        // H36 Dark Mage: 564/565 are 5x9 grids (`Main.cs:23890`).
+        // H36 Dark Mage: 564/565 are 5x9 grids (`Main.cs:24374-24378`).
         assert_eq!(npc_rows(564), 9);
         assert_eq!(npc_rows(565), 9);
         let s = sheet(600.0, 972.0);
@@ -15167,7 +15252,7 @@ mod anchor_tests {
     }
 
     /// W4-g12 doc-sweep: the wave-A slimes' `NPC.scale` rows
-    /// (`NPC.cs:8977`/`:9526`/`:9710`/`:9850`/`:10761`/`:11344`/`:11354`)
+    /// (`NPC.cs:9017`/`:9566`/`:9750`/`:9890`/`:10801`/`:11384`/`:11394`)
     /// reach `Npc::scale` at construction; IceSlime/UmbrellaSlime keep 1.
     #[test]
     fn w4_g12_the_wave_a_slime_scale_rows_arm_the_ctor() {
@@ -15185,7 +15270,7 @@ mod anchor_tests {
             assert_eq!(bare(kind).scale, want, "{kind:?} scale");
         }
         // I4-4 — `SetDefaults`' tail multiplies base.width/height by the
-        // kind's scale (`NPC.cs:17810-17811`): 36x24 x1.25 = 45x30,
+        // kind's scale (`NPC.cs:17854-17855`): 36x24 x1.25 = 45x30,
         // 24x18 x1.1 = 26x19.
         assert_eq!(bare(NpcKind::MotherSlime).size(), (45.0, 30.0));
         assert_eq!(bare(NpcKind::LavaSlime).size(), (26.0, 19.0));
@@ -15194,12 +15279,13 @@ mod anchor_tests {
     /// W4-g12 doc-sweep: the scaled draw's net anchor. `scaled_anchor`
     /// grows the quad about the frame centre; the generic shift's
     /// `(h - frame_h*scale)/2` term then lands the net top at the C#'s
-    /// `pos.Y + height - frame_h*scale + 4` (`Main.cs:25511-25516` with
-    /// the `scale` argument, `:23124`) — the BlazingWheel composition.
+    /// `pos.Y + height - frame_h*scale + 4` (`Main.cs:25179`/`:25202`, the
+    /// generic draw with the `scale` argument; `:25633` carries `gfxOffY`) —
+    /// the BlazingWheel composition.
     #[test]
     fn w4_g12_the_scaled_slime_quad_lands_at_the_csharp_anchor() {
         let n = bare(NpcKind::MotherSlime);
-        let (w, h) = n.size(); // 36x24, unscaled
+        let (w, h) = n.size(); // 45x30, already scaled (36x24 * 1.25) by SetDefaults' tail (NPC.cs:17854-17855)
         // NPC_16: 38x50, 2 rows -> frame 38x25.
         let t = sheet(38.0, 50.0);
         let (_, fh, base_size, base_pos) = scaled_anchor(Some(&t), 2, &n, w, h);
@@ -15268,7 +15354,7 @@ mod anchor_tests {
             (NpcKind::PrimeVice, 40.0, 140.0, 2),          // NPC_130
             (NpcKind::PrimeCannon, 38.0, 76.0, 1),         // NPC_128
             (NpcKind::PrimeLaser, 40.0, 62.0, 1),          // NPC_131
-            (NpcKind::GrayGrunt, 40.0, 432.0, 9),          // NPC_381
+            (NpcKind::GrayGrunt, 40.0, 432.0, 9),          // NPC_385
             (NpcKind::Zombie, 38.0, 144.0, 3),             // NPC_3
             (NpcKind::StardustTower, 174.0, 364.0, 1),     // NPC_493
             (NpcKind::NebulaTower, 174.0, 364.0, 1),       // NPC_507
@@ -17563,7 +17649,7 @@ mod f460_tests {
         let light = LightMap::new();
         let style = LightStyle::for_mode(LightMode::Color);
         let live = player_draw_layers_with_shadow(
-            &a, &lookups, &p, None, [0, 0, 0], &light, &style, 0.0, 0.0, 0, &w, None,
+            &a, &lookups, &p, None, [0, 0, 0], &light, &style, 0.0, 0.0, 0, 255, &w, None,
         );
         let live_parts: Vec<PlayerPart> = live.iter().map(|l| l.part).collect();
         for part in [
@@ -17579,7 +17665,7 @@ mod f460_tests {
             assert!(live_parts.contains(&part), "shadow 0 keeps {part:?}");
         }
         let ghost = player_draw_layers_with_shadow(
-            &a, &lookups, &p, None, [0, 0, 0], &light, &style, 0.0, 0.5, 0, &w, None,
+            &a, &lookups, &p, None, [0, 0, 0], &light, &style, 0.0, 0.5, 0, 255, &w, None,
         );
         let ghost_parts: Vec<PlayerPart> = ghost.iter().map(|l| l.part).collect();
         for part in [
@@ -17717,10 +17803,15 @@ mod f461_tests {
         assert_eq!(map_beard_draw_offset(146, -1.0), [-2.0, 0.0]);
         assert_eq!(map_beard_draw_offset(1, 1.0), [0.0, 0.0]);
         // GetFaceDrawOffset (`Player.cs:4552-4641`): face 19 y -6, face 22
-        // +2 x on head 283, face 22 y -2 on the listed heads.
-        assert_eq!(map_face_draw_offset(19, 1, 1.0, 1.0), [0.0, -6.0]);
-        assert_eq!(map_face_draw_offset(22, 283, -1.0, 1.0), [-2.0, 0.0]);
-        assert_eq!(map_face_draw_offset(22, 3, 1.0, 1.0), [0.0, -2.0]);
+        // +2 x on head 283, face 22 y -2 on the listed heads. The C#
+        // `GetFaceDrawOffset(...) * Directions` (PlayerDrawHeadLayers.cs:77,
+        // :413, :423, :433) is `GetFaceDrawOffset` (already `* Directions`)
+        // times `Directions` again = absolute, so facing does not mirror it.
+        assert_eq!(map_face_draw_offset(19, 1), [0.0, -6.0]);
+        assert_eq!(map_face_draw_offset(22, 283), [2.0, 0.0]);
+        assert_eq!(map_face_draw_offset(22, 3), [0.0, -2.0]);
+        assert_eq!(map_face_draw_offset(1, 270), [8.0, 0.0]);
+        assert_eq!(map_face_draw_offset(22, 240), [2.0, -2.0]);
     }
 
     /// c2101 (a16-028) — the front-arm/front-shoulder order gate

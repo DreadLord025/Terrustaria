@@ -228,7 +228,15 @@ impl App {
             // values so no previous mode's light survives (S1-E-19).
             if let Some(engine) = self.legacy_light.as_mut() {
                 engine.set_mode(new_mode);
-                engine.clear();
+                // `Lighting.NextLightMode` (`Lighting.cs:169-177`) / `Clear`
+                // (`:179-182`) clear the ACTIVE engine: NewEngine when the
+                // Color arm selected it, LegacyEngine otherwise.
+                if new_mode != tr_core::lighting::LightMode::Color {
+                    engine.clear();
+                }
+            }
+            if new_mode == tr_core::lighting::LightMode::Color {
+                self.light.clear();
             }
         }
         self.light_mode = new_mode;

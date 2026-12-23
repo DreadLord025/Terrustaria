@@ -1340,7 +1340,7 @@ impl FrontScreenBehaviours for FrontScreen {
                 // `App.front_scroll`.
                 if d.worldgen_debug_open {
                     let mut dbg = worldgen_debug_progress_state(state);
-                    ui::world_load::draw(d.renderer, d.lookups, &mut dbg, d.screen);
+                    ui::world_load::draw(d.renderer, d.lookups, &mut dbg, d.screen, d.rng_global);
                     if let Some(feed) = d.worldgen_debug.as_ref() {
                         ui::worldgen_debug::draw(
                             d.renderer,
@@ -1352,7 +1352,7 @@ impl FrontScreenBehaviours for FrontScreen {
                         );
                     }
                 } else {
-                    ui::world_load::draw(d.renderer, d.lookups, state, d.screen);
+                    ui::world_load::draw(d.renderer, d.lookups, state, d.screen, d.rng_global);
                     // `Main.cursorScale` is the live `CursorColor` pulse
                     // (`Main.cs:52491`, `:53927-53946`): `DrawCursor` reads the
                     // static every frame (`Main.cs:49379`), so refresh it here

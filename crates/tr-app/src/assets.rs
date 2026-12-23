@@ -871,11 +871,15 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Frozen",
         "IceBarrier",
         "Projectile_238",
+        // `TextureAssets.Projectile[861]`: the `drawingFootball` carried
+        // sprite (`PlayerDrawLayers.cs:1429-1437`).
+        "Projectile_861",
         "Extra_31",
         "Extra_32",
         "Extra_61",
         "Extra_62",
         "Extra_63",
+        "Extra_67",
         "Extra_74",
         "Extra_102",
         "Extra_152",
@@ -3347,7 +3351,7 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     for name in [
         "Extra_73", "Extra_143", "Extra_77", "Extra_90", "Extra_214", "Extra_284", "Extra_300",
         "Extra_276", "Extra_100", "JackHat", "Extra_278", "Extra_105", "Extra_277", "Extra_275",
-        "Extra_38", "Flame_8", "Extra_64", "Extra_92", "Extra_174",
+        "Extra_38", "Extra_67", "Flame_8", "Extra_64", "Extra_92", "Extra_174",
         // Style-22 Flame Wings trail (`PlayerDrawLayers.cs:677/695`) and the
         // style-44 `PlayerRainbowWings` overlay (`:1026-1034`).
         "Extra_171", "ItemFlame_1866",

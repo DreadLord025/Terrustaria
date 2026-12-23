@@ -814,7 +814,7 @@ mod tests {
                 for counter in [0.0f32, 6.0, 13.0, 26.0] {
                     let mut a = FrameState { counter, ..Default::default() };
                     let mut b = crate::npc_findframe_extra7j::FrameState {
-                        counter,
+                        counter: counter as f64,
                         ..Default::default()
                     };
                     let ia = FrameInput { vx, vy, direction: -1, ..Default::default() };
@@ -826,8 +826,8 @@ mod tests {
                         &ib,
                     );
                     assert_eq!(
-                        (a.row, a.counter, a.sprite_dir, a.rotation),
-                        (b.row, b.counter, b.sprite_dir, b.rotation),
+                        (a.row, a.counter as f64, a.sprite_dir, a.rotation),
+                        (b.row, b.counter as f64, b.sprite_dir, b.rotation),
                         "vx {vx} vy {vy} c {counter}"
                     );
                 }

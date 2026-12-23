@@ -157,6 +157,9 @@ def eval_rhs(expr, st):
     m = re.fullmatch(r"\(int\)\((?:this\.)?(\w+) \* (?:this\.)?scale\)", expr)
     if m:
         return int(f32(st.get(m.group(1), 0) * st["scale"]))
+    m = re.fullmatch(r"\(int\)\(\(float\)(?:this\.)?(\w+) \* (\w+)\)", expr)
+    if m and ("__local_" + m.group(2)) in st:
+        return int(f32(st.get(m.group(1), 0) * st["__local_" + m.group(2)]))
     m = re.fullmatch(r"\(int\)\(\(double\)\(\(float\)(?:this\.)?(\w+) \* (?:this\.)?scale\) \* ([\d.]+)\)", expr)
     if m:
         return int(f32(f32(st.get(m.group(1), 0) * st["scale"]) * float(m.group(2))))
@@ -224,6 +227,8 @@ def walk_block(blk, st, tid):
             p = i + mm.end() - 1
             q = match_paren(blk, p)
             cond = blk[p + 1 : q]
+            for al in [k[8:] for k in st if k.startswith("__alias_")]:
+                cond = re.sub(r"(?<![\w.])" + re.escape(al) + r"\b", "type", cond)
             bs = blk.index("{", q)
             e = match_brace(blk, bs)
             taken = eval_guard(cond, tid)
@@ -255,7 +260,15 @@ def walk_block(blk, st, tid):
         sc = blk.find(";", i)
         if sc < 0:
             break
-        apply_stmt(blk[i : sc + 1], st)
+        stmt = blk[i : sc + 1]
+        am = re.match(r"int\s+(\w+)\s*=\s*type\s*;$", stmt.strip())
+        lm = re.match(r"(?:float|double)\s+(\w+)\s*=\s*(-?[\d.]+)[fd]?;$", stmt.strip())
+        if am:
+            st["__alias_" + am.group(1)] = tid
+        elif lm:
+            st["__local_" + lm.group(1)] = float(lm.group(2))
+        else:
+            apply_stmt(stmt, st)
         i = sc + 1
 
 

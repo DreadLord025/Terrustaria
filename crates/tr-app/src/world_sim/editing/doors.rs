@@ -3257,7 +3257,10 @@ mod tests {
             p.y = 15.0 * TILE_PX;
         }
 
-        // The world chest opens (store index 0, the lazy entry).
+        // The world chest opens (store index 0 — the placement-time entry:
+        // `Chest.AfterPlacement_Hook` → `Chest.CreateChest`; the right-click
+        // path only looks it up, `Player.cs:33541-33548`, c4679/c4680).
+        crate::chest::create_chest(&mut app.world_chests, 30, 15);
         assert!(crate::chest::try_open_chest_at_cursor(
             &mut app,
             world_click(30, 15)
@@ -3302,6 +3305,10 @@ mod tests {
             p.y = 15.0 * TILE_PX;
         }
 
+        // The chest's placement-time store entry (`Chest.AfterPlacement_Hook`
+        // → `Chest.CreateChest`; the right-click path only looks it up,
+        // `Player.cs:33541-33548`).
+        crate::chest::create_chest(&mut app.world_chests, 30, 15);
         // The bank opens first.
         assert!(interact_tile(&mut app, 10, 19));
         assert_eq!(app.player.as_ref().unwrap().chest, -2);

@@ -245,19 +245,7 @@ def extract_chains(expr):
                 if depth == 0:
                     break
             j += 1
-        # `OnSuccess(rule, hideLootReport: true)` (`Chains.cs:93-109`): drop
-        # the named flag and mark the chain hidden so `CHAIN_FN` emits the
-        # matching `chain_on_*_hidden` builder (`loot.rs`).
-        hidden = False
-        kept = []
-        for part in split_args(expr[i:j]):
-            if re.fullmatch(r"hideLootReport\s*:\s*(true|false)", part.strip()):
-                hidden = part.strip().endswith("true")
-                continue
-            kept.append(part)
-        if hidden:
-            kind += "_hidden"
-        chains.append((kind, ", ".join(kept)))
+        chains.append((kind, expr[i:j]))
         expr = expr[:start] + expr[j + 1 :]
     return expr, chains
 
@@ -940,8 +928,9 @@ def resolve_markers(s):
 def build_rule(g, expr, where, locals_):
     """Parse a rule expression into a Rule object, applying its inline chains
     with the C# return semantics (each `.OnX(sub)` chains sub onto the current
-    receiver, then the receiver becomes sub). Returns the BASE rule (the value
-    of the expression). A local reference reuses that local's object."""
+    receiver and returns sub, `Chains.cs:93-109`). Returns the final rule (the
+    value of the expression: `a.OnX(b)` evaluates to `b`; a plain rule returns
+    its own object). A local reference reuses that local's object."""
     expr, chains = extract_chains(expr.strip())
     expr = expr.strip()
     if locals_ and expr in locals_ and isinstance(locals_[expr], Rule):
@@ -963,7 +952,7 @@ def build_rule(g, expr, where, locals_):
             continue
         cur.chains.append((kind, f"§{sub_r.name}§"))
         cur = sub_r
-    return base
+    return cur
 
 
 def split_hide(sub_args):
@@ -983,6 +972,12 @@ def process_stream(g, statements, gen, locals_, src=None, boss_scope=False):
         m = ARRAY_RE.search(st)
         if m and re.fullmatch(ARRAY_RE, st):
             locals_[m.group(1)] = [int(x) for x in re.findall(r"-?\d+", m.group(2))]
+            continue
+        # `int[] options = new int[0];` (`ItemDropDatabase.cs:1203`): the
+        # zero-length array has no `{ ... }` initializer.
+        m = re.fullmatch(r"int\[\] (\w+) = new int\[\d*\]\s*;", st)
+        if m:
+            locals_[m.group(1)] = []
             continue
         m = LOCAL_COND_RE.fullmatch(st)
         if m:
@@ -1008,25 +1003,26 @@ def process_stream(g, statements, gen, locals_, src=None, boss_scope=False):
                 continue
             process_stream(g, split_statements(meth), gen, {}, src, boss_scope=True)
             continue
-        if boss_scope and handle_boss_local(g, st, gen, locals_, src):
+        if handle_boss_local(g, st, gen, locals_, src):
             continue
         g.statement(st, gen, locals_, boss_scope=boss_scope)
     # Render the rule-local markers this method introduced (the C# mutations
     # all land within the method; the registered rows keep their C# order).
-    if boss_scope:
-        for i in range(start, len(gen)):
+    for i in range(start, len(gen)):
+        if "§" in gen[i]:
             gen[i] = resolve_markers(gen[i])
 
 
 def handle_boss_local(g, st, gen, locals_, src):
-    """The boss methods' rule-local declarations / mutations / registrations.
+    """The rule-local declarations / mutations / registrations (every method
+    scope — `RegisterBoss_*`, `RegisterEclipse`, `RegisterMiscDrops`).
 
-    Returns True when the statement was consumed. Forms (all in
-    `RegisterBoss_*`, `ItemDropDatabase.cs:312-676`):
+    Returns True when the statement was consumed. Forms:
       LeadingConditionRule x = new LeadingConditionRule(cond);
       IItemDropRule r = ItemDropRule.Common(...);          (a value local)
       IItemDropRule r = this.RegisterToNPC/Multiple(...);  (register + bind)
       x.OnSuccess/OnFailedRoll/OnFailedConditions(sub[, hideLootReport]);
+      RemoveFromMultipleNPCs(x, ids);                      (remove the alias rows)
       DropOneByOne.Parameters p = new ... { ... };  p2 = p;  p2.F = expr;
     """
     # LeadingConditionRule local.
@@ -1125,6 +1121,23 @@ def handle_boss_local(g, st, gen, locals_, src):
             cur.chains.append((kind, f"§{sub_r.name}§"))
             cur = sub_r
         return True
+    # `RemoveFromMultipleNPCs(entry, ids)` on a registered local alias
+    # (`ItemDropDatabase.cs:1088-1092`): un-register the alias's rows for the
+    # listed net ids (`RemoveFromNPC` expands a positive type to its family).
+    m = re.fullmatch(r"RemoveFromMultipleNPCs\((\w+), (.*)\);", st)
+    if m and isinstance(locals_.get(m.group(1)), Rule):
+        r = locals_[m.group(1)]
+        for x in split_args(m.group(2)):
+            x = re.sub(r"^\w+: ", "", x)
+            ids = locals_.get(x) if isinstance(locals_.get(x), list) else [int(x)]
+            for nid in ids:
+                expanded = [nid] + (g.families.get(nid, []) if nid > 0 else [])
+                for enid in expanded:
+                    line = f"    db.register_to_npc({enid}, §{r.name}§);"
+                    if line in gen:
+                        gen.remove(line)
+                        g.emitted -= 1
+        return True
     return False
 
 
@@ -1142,14 +1155,12 @@ def main():
         "// order; the type ids expand to the negative net-id families via",
         "// `NPCID.NetIdMap` (the C# `RegisterToNPC` expansion).",
         "//",
-        "// BLOCKED-CROSSFILE: tools/gen_loot.py - the generator silently drops",
-        "// blocks that this file therefore carries by hand (marked `// manual:`):",
-        "// the whole `RegisterIceMimic()`/629 block, `RegisterEclipse`'s",
-        "// `rule`/`rule2` post-registration `OnSuccess` mutations (477: 1570 /",
-        "// 2770 / 3292) and its 463 `DropBasedOnExpertMode` subtree (3107/3108),",
-        "// on top of the documented skips (the Ice-Mimic pool helper, the",
-        "// NeverTrue 594 locals, the unknown-item rows). Rerunning the generator",
-        "// drops the manual rows until it learns non-boss rule-local aliases.",
+        "// The generator emits the non-boss rule-local aliases (RegisterEclipse's",
+        "// 477/463 blocks, the RegisterIceMimic()/629 pool, the 594 NeverTrue",
+        "// kite-report block and the slime-family register-then-remove rows) and",
+        "// keeps `hideLootReport: true` chains on the `*_hidden` builders. The",
+        "// only warnings left are items absent from `itemdata.rs` (emitted any-",
+        "// way); an unhandled statement is reported, never dropped silently.",
         "",
         "use tr_core::loot::{",
         "    by_condition, boss_bag, boss_bag_by_condition, common, cond, drop_nothing,",
@@ -1183,9 +1194,15 @@ def main():
         process_stream(g, [st], gen, {}, src)
     gen.append("}")
     text = "\n".join(gen) + "\n"
+    # A hand-written `#[cfg(test)] mod tests` module appended to the table is
+    # not generated; keep it verbatim on regeneration and --check.
+    current = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
+    marker = "\n#[cfg(test)]\nmod tests {"
+    k = current.find(marker)
+    if k != -1:
+        text += current[k:]
 
     if check:
-        current = OUT.read_text(encoding="utf-8") if OUT.exists() else ""
         if current != text:
             print("loot_db_gen.rs is out of date - rerun tools/gen_loot.py")
             return 1

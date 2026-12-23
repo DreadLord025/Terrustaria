@@ -1015,12 +1015,12 @@ pub(crate) fn proj_lights_a_ctx(
             out.push((cx, cy, rgb));
         }
     } else if p.kind == CRIMSON_HEART {
-        // `:49462-49464` — AI_067's `type == 500` arm: (0.9, 0.1, 0.3) at
+        // `:50338-50340` — AI_067's `type == 500` arm: (0.9, 0.1, 0.3) at
         // the centre, unconditional.
         out.push((cx, cy, [0.9, 0.1, 0.3]));
     } else if p.kind == ANTI_GRAVITY_HOOK {
-        // `:52604-52606` — AI_007's 446 arm: `AddLight(mountedCenter, 0,
-        // 0.4, 0.3)`. The `PlotTileLine` rope spread (`:52613`) is the
+        // `:53506-53508` — AI_007's 446 arm: `AddLight(mountedCenter, 0,
+        // 0.4, 0.3)`. The `PlotTileLine` rope spread (`:53515`) is the
         // light-map write with no port — skipped (the 870 FloodFillTile
         // precedent). The anchor is the owner's MountedCenter, not the
         // hook's centre.
@@ -1032,25 +1032,26 @@ pub(crate) fn proj_lights_a_ctx(
         || p.kind == LUNAR_HOOK_NEBULA
         || p.kind == LUNAR_HOOK_STARDUST
     {
-        // `:52623-52644` — AI_007's 646-649 arm: the per-kind colour, then
+        // `:53525-53547` — AI_007's 646-649 arm: the per-kind colour, then
         // `AddLight(mountedCenter, vector2)` + `AddLight(Center, vector2)`
         // (the pair, in that order). The `PlotTileLine` rope spread
-        // (`:52644`) skipped.
+        // (`:53546`) skipped.
         let rgb = match p.kind {
-            LUNAR_HOOK_SOLAR => [0.7, 0.5, 0.1],   // `:52629`
-            LUNAR_HOOK_VORTEX => [0.0, 0.6, 0.7],  // `:52632`
-            LUNAR_HOOK_NEBULA => [0.6, 0.2, 0.6],  // `:52635`
-            _ => [0.6, 0.6, 0.9],                  // `:52638` (649)
+            LUNAR_HOOK_SOLAR => [0.7, 0.5, 0.1],   // `:53530-53532`
+            LUNAR_HOOK_VORTEX => [0.0, 0.6, 0.7],  // `:53533-53535`
+            LUNAR_HOOK_NEBULA => [0.6, 0.2, 0.6],  // `:53536-53538`
+            _ => [0.6, 0.6, 0.9],                  // `:53539-53541` (649)
         };
         if let Some(mc) = mounted_center {
             out.push(((mc.x / 16.0) as i32, (mc.y / 16.0) as i32, rgb));
         }
         out.push((cx, cy, rgb));
     } else if (715..=718).contains(&p.kind) {
-        // `:52890` — AI_147_Celeb2Rocket's head:
+        // `:53802` — AI_147_Celeb2Rocket's head:
         // `AddLight(Center, GetCeleb2Color().ToVector3() * 0.5f)`. The
-        // palette is the `(int)ai[0]` switch (`:52550-52563`); the
-        // Transparent default contributes a zeroed light (still appended).
+        // palette is the `(int)ai[0]` switch (`:53451-53464`); the
+        // `Color.Transparent` default is (255,255,255,0), and ToVector3()
+        // ignores alpha → (1,1,1)·0.5 = (0.5,0.5,0.5) (still appended).
         let c = celeb2_color(p.ai[0] as i32);
         out.push((
             cx,
@@ -1062,7 +1063,7 @@ pub(crate) fn proj_lights_a_ctx(
             ],
         ));
     } else if p.kind == CANNON_EXPLOSIVE {
-        // `:54066-54071` — AI_001's 601 arm:
+        // `:55006-55011` — AI_001's 601 arm:
         // `AddLight(Center + velocity*3, GetPortalColor(owner, ai[0]) * 0.5)`.
         // The portal teleport AI is unported, so `ai[0]` keeps its spawn
         // value (the e6 ported-but-dark precedent); the single-player
@@ -1167,9 +1168,10 @@ fn phase_multi_lerp(percent: f32, palette: &[[u8; 3]]) -> [u8; 3] {
     [l(a[0], b[0]), l(a[1], b[1]), l(a[2], b[2])]
 }
 
-/// `Projectile.GetCeleb2Color` (`Projectile.cs:52550-52563`): the
+/// `Projectile.GetCeleb2Color` (`Projectile.cs:53451-53464`): the
 /// `(int)ai[0]` palette — XNA's named colours as bytes. The default is
-/// `Color.Transparent` (0,0,0,0).
+/// `Color.Transparent` (255,255,255,0); `Color.ToVector3()` ignores alpha,
+/// so the default light is (1,1,1)·0.5 = (0.5,0.5,0.5), not black.
 fn celeb2_color(state: i32) -> [u8; 3] {
     match state {
         0 => [255, 0, 0],       // Color.Red
@@ -1179,7 +1181,7 @@ fn celeb2_color(state: i32) -> [u8; 3] {
         4 => [65, 105, 225],    // Color.RoyalBlue
         5 => [80, 20, 180],     // `new Color(80, 20, 180)`
         6 => [255, 105, 180],   // Color.HotPink
-        _ => [0, 0, 0],         // Color.Transparent
+        _ => [255, 255, 255],   // Color.Transparent = (255,255,255,0)
     }
 }
 
@@ -1199,7 +1201,7 @@ fn portal_color(portal: i32) -> [u8; 3] {
 /// `Projectile.GetLightningColor(type)` (`Projectile.cs:40531-40547`): the
 /// 1117 LightningStrikeShot is (60, 120, 255), the 1122 ArcSurge (255, 60, 60),
 /// the 1091 StormLightning trap (80, 220, 80) ONLY under
-/// `Main.moreLightningSeed && Main.noLightningSeed` (`:40539-40543`), else the
+/// `Main.moreLightningSeed && Main.noLightningSeed` (`:40539-40544`), else the
 /// (80, 220, 220) teal default.
 fn lightning_color(kind: u16, more_lightning: bool, no_lightning: bool) -> [u8; 3] {
     match kind {
@@ -1211,10 +1213,10 @@ fn lightning_color(kind: u16, more_lightning: bool, no_lightning: bool) -> [u8; 
 }
 
 /// `FinalFractalHelper.GetFinalFractalProfile(usedSwordId).trailColor`
-/// (`Graphics/FinalFractalHelper.cs:104-111` + the static table `:128-215`):
-/// the per-sword trail colour the Zenith illusion's light reads (`:43170`).
-/// The 1123 key is `Main.OurFavoriteColor` (255, 231, 69, `Main.cs:66748`);
-/// unlisted ids return the default profile's `Color.White` (`:215`).
+/// (`Graphics/FinalFractalHelper.cs:194-201` + the static table `:74-160`):
+/// the per-sword trail colour the Zenith illusion's light reads (`:43941`).
+/// The 1123 key is `Main.OurFavoriteColor` (255, 231, 69, `Main.cs:892`);
+/// unlisted ids return the default profile's `Color.White` (`:162`).
 fn final_fractal_trail_color(sword_id: i32) -> [u8; 3] {
     match sword_id {
         65 => [236, 62, 192],
@@ -1239,28 +1241,28 @@ fn final_fractal_trail_color(sword_id: i32) -> [u8; 3] {
     }
 }
 
-/// The gem bolts' per-kind light tint (`Projectile.cs:37959-38000`): the
-/// switch arms on `num24 = num - 85` where `num = type - 121 + 86` (the 597
-/// amber is `num = 262`, `:37832-37834`), `num23 = 1f`. `None` for every
+/// The gem bolts' per-kind light tint (`Projectile.cs:38592-38638`): the
+/// switch arms on `num25 = num - 85` where `num = type - 121 + 86` (the 597
+/// amber is `num = 262`, `:38459-38467`), `num24 = 1f`. `None` for every
 /// non-gem kind; the 1120 ForbiddenMinionShot is the untinted default
-/// (`num != 262` → num25/26/27 stay 1) and lights (1,1,1).
+/// (`num != 262` → num26/27/28 stay 1) and lights (1,1,1).
 fn gem_bolt_light(kind: u16) -> Option<[f32; 3]> {
     match kind {
-        // case 1 (`:37976-37980`): num25 *= 0.9, num26 *= 0, num27 *= 0.9.
+        // case 1 (`:38614-38618`): num26 *= 0.9, num27 *= 0, num28 *= 0.9.
         GEM_BOLT_AMETHYST => Some([0.9, 0.0, 0.9]),
-        // case 2 (`:37986-37990`): 0.9 / 0.9 / 0.
+        // case 2 (`:38624-38628`): 0.9 / 0.9 / 0.
         GEM_BOLT_TOPAZ => Some([0.9, 0.9, 0.0]),
-        // case 3 (`:37961-37965`): 0 / 0.1 / 1.3.
+        // case 3 (`:38599-38603`): 0 / 0.1 / 1.3.
         GEM_BOLT_SAPPHIRE => Some([0.0, 0.1, 1.3]),
-        // case 4 (`:37971-37975`): 0 / 1 / 0.1.
+        // case 4 (`:38609-38613`): 0 / 1 / 0.1.
         GEM_BOLT_EMERALD => Some([0.0, 1.0, 0.1]),
-        // case 5 (`:37966-37970`): 1 / 0.1 / 0.1.
+        // case 5 (`:38604-38608`): 1 / 0.1 / 0.1.
         GEM_BOLT_RUBY => Some([1.0, 0.1, 0.1]),
-        // case 6 (`:37981-37985`): 1.3 on all three.
+        // case 6 (`:38619-38623`): 1.3 on all three.
         GEM_BOLT_DIAMOND => Some([1.3, 1.3, 1.3]),
-        // default with num == 262 (`:37991-37998`): 0.9 / 0.6 / 0.2.
+        // default with num == 262 (`:38629-38635`): 0.9 / 0.6 / 0.2.
         GEM_BOLT_AMBER => Some([0.9, 0.6, 0.2]),
-        // default with num != 262 (`:37991-38000`): the 1120
+        // default with num != 262 (`:38629-38636`): the 1120
         // ForbiddenMinionShot keeps num25/26/27 = 1 → (1,1,1). Its row is
         // aiStyle 29 (`data.rs:6275`), so it runs the same tail.
         1120 => Some([1.0, 1.0, 1.0]),
@@ -1289,7 +1291,7 @@ mod tests {
 
     #[test]
     fn the_ornament_frame_pair_picks_by_frame() {
-        // `:24877`/`:24881` — frame 0 → (0.25, 0.2, 0); else (0.15, 0.15,
+        // `:25111`/`:25115` — frame 0 → (0.25, 0.2, 0); else (0.15, 0.15,
         // 0.15). The 16x16 box at (160, 176) centres on (168, 184) → (10, 11).
         let mut p = slot(ORNAMENT_HOSTILE);
         p.frame = 0;
@@ -1303,14 +1305,14 @@ mod tests {
 
     #[test]
     fn the_thunder_spear_bolt_lights_a_fixed_blue() {
-        // `:27920` — (0.3, 0.6, 0.8) at the centre, unconditional.
+        // `:28257` — (0.3, 0.6, 0.8) at the centre, unconditional.
         let p = slot(THUNDER_SPEAR_BOLT);
         assert_eq!(proj_lights_a(&p, None, DISCO), vec![(10, 11, [0.3, 0.6, 0.8])]);
     }
 
     #[test]
     fn the_deadly_sphere_picks_by_ai0_mod_3() {
-        // `:29674`/`:29678` — `(int)ai[0] % 3 != 2` → warm, else cool.
+        // `:30095`/`:30099` — `(int)ai[0] % 3 != 2` → warm, else cool.
         let mut p = slot(DEADLY_SPHERE);
         p.ai[0] = 0.0;
         assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.8, 0.3, 0.1]);
@@ -1324,15 +1326,15 @@ mod tests {
 
     #[test]
     fn the_vortex_ritual_bolt_lights_a_fixed_teal() {
-        // `:32155` — (0.3, 0.45, 0.5) at the centre, unconditional inside
-        // the aiStyle-88 type-580 else arm.
+        // `:32672` — (0.3, 0.45, 0.5) at the centre, unconditional inside
+        // the aiStyle-88 `type == 580` else arm.
         let p = slot(VORTEX_RITUAL_BOLT);
         assert_eq!(proj_lights_a(&p, None, DISCO), vec![(10, 11, [0.3, 0.45, 0.5])]);
     }
 
     #[test]
     fn the_rainbow_crystal_shard_lights_its_hsl_hue_at_alpha_zero() {
-        // `:34265` — hslToRgb(ai[0], 1, 0.5) · 0.5, gated on alpha == 0.
+        // `:34838` — hslToRgb(ai[0], 1, 0.5) · 0.5, gated on alpha == 0.
         // Hue 0 → (255, 0, 0) → (0.5, 0, 0).
         let mut p = slot(RAINBOW_CRYSTAL_EXPLOSION);
         p.alpha = 0;
@@ -1345,7 +1347,7 @@ mod tests {
 
     #[test]
     fn the_terrarian_beam_lights_a_fixed_green() {
-        // `:34416` — (0.075, 0.3, 0.15), unconditional.
+        // `:34991` — (0.075, 0.3, 0.15), unconditional.
         let p = slot(TERRARIAN_BEAM);
         assert_eq!(
             proj_lights_a(&p, None, DISCO),
@@ -1355,7 +1357,7 @@ mod tests {
 
     #[test]
     fn the_nebula_arcanum_gates_on_alpha_under_150() {
-        // `:34802` — (0.7, 0.2, 0.6) only while alpha < 150.
+        // `:35389` — (0.7, 0.2, 0.6) only while alpha < 150.
         let mut p = slot(NEBULA_ARCANUM);
         p.alpha = 149;
         assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.7, 0.2, 0.6]);
@@ -1365,7 +1367,7 @@ mod tests {
 
     #[test]
     fn the_moonlord_turret_scales_by_opacity() {
-        // `:37070` — (0.3, 0.9, 0.7) · (1 − alpha/255). alpha 0 → full.
+        // `:37686` — (0.3, 0.9, 0.7) · (1 − alpha/255). alpha 0 → full.
         let mut p = slot(MOONLORD_TURRET);
         p.alpha = 0;
         assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.3, 0.9, 0.7]);
@@ -1377,8 +1379,9 @@ mod tests {
 
     #[test]
     fn the_gem_bolts_take_their_per_kind_tints() {
-        // `:38000` — the switch on num24 = type − 120 (the 597 amber remaps
-        // to 262 → the default arm). Each tint at the centre.
+        // `:38638` — the switch on `num25 = num - 85` (`num = type - 121 + 86`,
+        // so `type - 120`; the 597 amber remaps num to 262 → the default arm).
+        // Each tint at the centre.
         let cases = [
             (GEM_BOLT_AMETHYST, [0.9, 0.0, 0.9]),
             (GEM_BOLT_TOPAZ, [0.9, 0.9, 0.0]),
@@ -1396,8 +1399,8 @@ mod tests {
 
     #[test]
     fn the_guardian_north_pole_and_guitar_light_fixed_colours() {
-        // `:44662` — 623 (0.9, 0.9, 0.7); `:46037` — 342 (0.65, 0.9, 1);
-        // `:46588` — 856 HotPink(255,105,180)/255 · 0.3.
+        // `:45458` — 623 (0.9, 0.9, 0.7); `:46860` — 342 (0.65, 0.9, 1);
+        // `:47422` — 856 HotPink(255,105,180)/255 · 0.3.
         assert_eq!(
             proj_lights_a(&slot(STARDUST_GUARDIAN), None, DISCO)[0].2,
             [0.9, 0.9, 0.7]
@@ -1414,7 +1417,7 @@ mod tests {
 
     #[test]
     fn the_storm_tigers_light_by_tier_and_gate_on_ai0() {
-        // `:49283`/`:49287`/`:49291` — 833 One·0.5, 834 One·0.8, 835
+        // `:50159`/`:50163`/`:50167` — 833 One·0.5, 834 One·0.8, 835
         // Lerp(OurFavoriteColor(255,231,69), White, 0.8) = (255,250,217)/255.
         let mut p = slot(STORM_TIGER_1);
         p.ai[0] = 0.0;
@@ -1433,7 +1436,7 @@ mod tests {
 
     #[test]
     fn the_crimson_heart_lights_a_fixed_red() {
-        // `:49464` — (0.9, 0.1, 0.3), unconditional.
+        // `:50340` — (0.9, 0.1, 0.3), unconditional.
         assert_eq!(
             proj_lights_a(&slot(CRIMSON_HEART), None, DISCO)[0].2,
             [0.9, 0.1, 0.3]
@@ -1442,7 +1445,7 @@ mod tests {
 
     #[test]
     fn the_antigravity_hook_lights_the_mounted_centre_only() {
-        // `:52606` — (0, 0.4, 0.3) at mountedCenter, NOT the hook centre.
+        // `:53508` — (0, 0.4, 0.3) at mountedCenter, NOT the hook centre.
         let p = slot(ANTI_GRAVITY_HOOK);
         // No owner anchor → no light (the feed's None fold).
         assert!(proj_lights_a(&p, None, DISCO).is_empty());
@@ -1454,7 +1457,7 @@ mod tests {
 
     #[test]
     fn the_lunar_hooks_light_the_mounted_centre_then_the_centre() {
-        // `:52641`/`:52642` — the pair, mounted first then centre, same
+        // `:53543`/`:53544` — the pair, mounted first then centre, same
         // per-kind colour. 646 (0.7,0.5,0.1), 647 (0,0.6,0.7),
         // 648 (0.6,0.2,0.6), 649 (0.6,0.6,0.9).
         let cases = [
@@ -1474,8 +1477,9 @@ mod tests {
 
     #[test]
     fn the_celeb2_rockets_take_the_ai0_palette() {
-        // `:52890` — GetCeleb2Color()/255 · 0.5. State 0 Red → (0.5, 0, 0);
-        // state 6 HotPink; the default Transparent → a zeroed light.
+        // `:53802` — GetCeleb2Color()/255 · 0.5. State 0 Red → (0.5, 0, 0);
+        // state 6 HotPink; the default Transparent (255,255,255,0) →
+        // ToVector3() ignores alpha → (1,1,1)·0.5 = (0.5,0.5,0.5).
         let mut p = slot(715);
         p.ai[0] = 0.0;
         assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.5, 0.0, 0.0]);
@@ -1485,12 +1489,12 @@ mod tests {
             [255.0 / 255.0 * 0.5, 105.0 / 255.0 * 0.5, 180.0 / 255.0 * 0.5]
         );
         p.ai[0] = 9.0;
-        assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.0, 0.0, 0.0]);
+        assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.5, 0.5, 0.5]);
     }
 
     #[test]
     fn the_portal_bolt_lights_the_lead_anchor_in_the_portal_hue() {
-        // `:54071` — Center + velocity*3, GetPortalColor(owner, ai[0])·0.5.
+        // `:55011` — Center + velocity*3, GetPortalColor(owner, ai[0])·0.5.
         // The 16x16 box at (160,176) centres (168,184); velocity (2,0) →
         // lead (174,184) → tile (10,11). ai[0]=0 → orange hsl(0.12,1,0.5)
         // = (255,184,0); ai[0]=1 → blue hsl(0.52,1,0.6) = (51,231,255).
@@ -1513,7 +1517,7 @@ mod tests {
 
     #[test]
     fn the_chillet_mount_light_gates_and_pairs() {
-        // `:17341-17343` — mount 62/64 → (0.5,0.1,0.6)·0.5; 63/65 →
+        // `:17352-17355` — mount 62/64 → (0.5,0.1,0.6)·0.5; 63/65 →
         // (0.6,0.3,0.1)·0.5, at the centre for a general-box melee shot.
         let mut p = slot(TERRARIAN_BEAM); // 604, aiStyle 115, melee, friendly
         p.melee = true;
@@ -1543,8 +1547,8 @@ mod tests {
     #[test]
     fn the_chillet_mount_light_respects_the_enchantment_census() {
         // The kind-derived flags: a hostile SetDefaults kind (346 ornament,
-        // `:4366`) stays dark even with melee forced; a noEnchantmentVisuals
-        // kind (732 thunder spear, `:7171`) too.
+        // `:4395`) stays dark even with melee forced; a noEnchantmentVisuals
+        // kind (732 thunder spear, `:7749`) too.
         let mut p = slot(ORNAMENT_HOSTILE);
         p.melee = true;
         assert!(chillet_mount_light(&p, Some(62)).is_empty(), "hostile census");
@@ -1799,14 +1803,14 @@ mod tests {
 
     #[test]
     fn the_d9_activated_arms_light_their_colours() {
-        // Site 12 (`:31212`) — the 451 InfluxWaver: alpha/255 scales
+        // Site 12 (`:31703`) — the 451 InfluxWaver: alpha/255 scales
         // (0.3, 0.4, 1), the truncate-FIRST centre anchor.
         let mut p = slot(451);
         p.alpha = 255;
         assert_eq!(proj_lights_a(&p, None, DISCO), vec![(10, 11, [0.3, 0.4, 1.0])]);
         p.alpha = 0;
         assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.0, 0.0, 0.0]);
-        // Sites 13/14 (`:31864`/`:31893`) — the 464 ice mist: the spawn
+        // Sites 13/14 (`:32374`/`:32405`) — the 464 ice mist: the spawn
         // ai[1] == 0 reads the 6-point ring; at ai[0] = 0 the ring collapses
         // to six copies of the centre light. The ai[1] == 1 spawn reads the
         // single spin-arm light.
@@ -1871,21 +1875,21 @@ mod tests {
         let mut p = slot(490);
         p.ai[1] = 0.0;
         assert_eq!(proj_lights_a(&p, None, DISCO), light, "the un-wired fold");
-        // Site 19 (`:32410`) — the 492 lantern: the TOP-LEFT anchor.
+        // Site 19 (`:32933`) — the 492 lantern: the TOP-LEFT anchor.
         let p = slot(492);
         assert_eq!(proj_lights_a(&p, None, DISCO), vec![(10, 11, [0.35, 0.35, 0.1])]);
     }
 
     #[test]
     fn the_d10_d11_activated_arms_light_their_colours() {
-        // Site 20 (`:32962`) — the 518 coin portal: the fixed gold.
+        // Site 20 (`:33512`) — the 518 coin portal: the fixed gold.
         assert_eq!(
             proj_lights_a(&slot(518), None, DISCO),
             vec![(10, 11, [0.8 * 0.3, 181.0 / 255.0 * 0.3, 72.0 / 255.0 * 0.3])]
         );
-        // Site 50 (`:44612`) — the 535 medusa head.
+        // Site 50 (`:45408`) — the 535 medusa head.
         assert_eq!(proj_lights_a(&slot(535), None, DISCO), vec![(10, 11, [0.9, 0.75, 0.1])]);
-        // Site 39 (`:40046`) — the 567/568 spore traps: (1-alpha/255)·scale
+        // Site 39 (`:40721`) — the 567/568 spore traps: (1-alpha/255)·scale
         // scales (0.2, 0.275, 0.075); the alpha-255 spawn is dark-but-armed.
         for kind in [567u16, 568] {
             let mut p = slot(kind);
@@ -1895,15 +1899,15 @@ mod tests {
             p.scale = 1.0;
             assert_eq!(proj_lights_a(&p, None, DISCO), vec![(10, 11, [0.2, 0.275, 0.075])]);
         }
-        // Site 21 (`:33580`) — the 575 nebula sphere.
+        // Site 21 (`:34142`) — the 575 nebula sphere.
         assert_eq!(proj_lights_a(&slot(575), None, DISCO), vec![(10, 11, [0.5, 0.1, 0.3])]);
     }
 
     #[test]
     fn the_d12_activated_arms_light_their_colours() {
-        // Site 24 (`:34402`) — the 602 gate: alpha==0, the ai[1] portal hue,
-        // the Center+vel*3 lead. Site 26 (`:34487`) — the 612/953 flag58 pair.
-        // Sites 42/43 (`:40892`/`:40896`) — the 614/636 AI_113 tail.
+        // Site 24 (`:34977`) — the 602 gate: alpha==0, the ai[1] portal hue,
+        // the Center+vel*3 lead. Site 26 (`:35064`) — the 612/953 flag58 pair.
+        // Sites 42/43 (`:41570`/`:41574`) — the 614/636 AI_113 tail.
         let mut p = slot(602);
         p.alpha = 0;
         p.ai[1] = 0.0; // portal 0 → orange hsl(0.12,1,0.5) = (255,184,0)
@@ -1923,7 +1927,7 @@ mod tests {
 
     #[test]
     fn the_d13_d17_activated_arms_light_their_colours() {
-        // Site 28 (`:36150`) — the 658 mark: alpha==0 → white·0.5.
+        // Site 28 (`:36755`) — the 658 mark: alpha==0 → white·0.5.
         let mut p = slot(658);
         p.alpha = 0;
         assert_eq!(proj_lights_a(&p, None, DISCO), vec![(10, 11, [0.5, 0.5, 0.5])]);
@@ -1938,7 +1942,7 @@ mod tests {
         assert!(proj_lights_a(&p, None, DISCO).is_empty());
         p.alpha = 255;
         assert!(proj_lights_a(&p, None, DISCO).is_empty());
-        // Site 55 (`:47649`) — the 1127 saber: (32,108,0)/255.
+        // Site 55 (`:48498`) — the 1127 saber: (32,108,0)/255.
         assert_eq!(
             proj_lights_a(&slot(1127), None, DISCO)[0].2,
             [32.0 / 255.0, 108.0 / 255.0, 0.0]

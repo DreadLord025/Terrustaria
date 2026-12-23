@@ -9,10 +9,12 @@
 //!   `:58284-59050` branch order) with the hop flag carried through;
 //! - the obstacle scan tail (`npc_ai_fighter_scan`, `:60525-60990`): the
 //!   ground probe, the step-up, the door bash and the jump ladder;
-//! - the movement integration (the port's `GRAVITY`/`MAX_FALL` seam —
-//!   `UpdateCollision` runs after `AI()` in the C#; a blocked X step only
-//!   clamps `vx` — the scan's `:60796-60831` wall ladder owns every real
-//!   hop and its `:60835-60839` refusal jumps nothing).
+//! - the movement integration routed through the full `UpdateCollision`
+//!   port (`npc.rs::integrate_town_collision`, `NPC.cs:93805-93863`: depth
+//!   gravity, walk-down-slopes, wet probe + wet/dry move,
+//!   DecideFallThroughPlatforms, TileCollision contact clamp, slopes/stair
+//!   fall) — the scan's `:60796-60831` wall ladder still owns the hops and
+//!   its `:60835-60839` refusal jumps nothing.
 //!
 //! The idle counter (`:57797-57827`) is NOT re-ticked here: the world sim
 //! runs `ambient_sound::fighter_idle_counter` pre-AI for every
@@ -375,48 +377,14 @@ fn run_ladder(
     Some(fx.hop_flag)
 }
 
-/// The gravity + tile-collision integration — the `update_zombie` tail
-/// shape plus the C# `UpdateNPC` ±0.005 X deadband (`NPC.cs:91712-91715`,
-/// the DOUBLE compare) that runs after `AI()` and before the collision
-/// pass. A blocked X step only zeroes `vx` (the `Collision_MoveNormal`
-/// shape): the -8f/-7f/-6f/-5f wall ladder lives in the scan
-/// (`NPC.cs:60796-60831`) and its explicit `flag8` refusal
-/// (`:60835-60839`) jumps nothing, so this tail must not invent a hop.
-fn integrate(npc: &mut Npc, world: &World, w: f32, h: f32) {
-    // I2-5 — the depth-scaled `UpdateNPC_UpdateGravity` (`NPC.cs:92134-
-    // 92213`) instead of the flat surface pair.
-    npc.apply_depth_gravity(world);
-    // I1-14 — the pre-move oldPosition latch (`NPC.cs:93888`).
-    npc.old_x = npc.x;
-    npc.old_y = npc.y;
-    npc.old_direction = npc.facing;
-    // `:91712-91715` - the dead-band X snap (double compare).
-    if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
-        npc.vx = 0.0;
-    }
-    let nx = npc.x + npc.vx;
-    if !crate::player::collides_rect(world, nx, npc.y, w, h) {
-        npc.x = nx;
-    } else {
-        // `:60835-60839` — the C# wall arm's no-jump refusal (`ai[1] = 0`/
-        // `ai[2] = 0`): a blocked X step is a pure clamp, never a hop. The
-        // real -8/-7/-6/-5 ladder (`:60796-60831`) belongs to the scan.
-        npc.vx = 0.0;
-    }
-    let ny = npc.y + npc.vy;
-    if !crate::player::collides_rect(world, npc.x, ny, w, h) {
-        npc.y = ny;
-        npc.on_ground = false;
-    } else if npc.vy > 0.0 {
-        let ty = ((ny + h) / TILE_PX).floor() as i32;
-        npc.y = ty as f32 * TILE_PX - h;
-        npc.vy = 0.0;
-        npc.on_ground = true;
-    } else if npc.vy < 0.0 {
-        let ty = (ny / TILE_PX).floor() as i32;
-        npc.y = (ty + 1) as f32 * TILE_PX;
-        npc.vy = 0.0;
-    }
+/// The `UpdateNPC` tail (`NPC.cs:91704-91732`): gravity + the ±0.005 X
+/// deadband, then `UpdateCollision` (`NPC.cs:93805-93863`) — the ported
+/// `integrate_town_collision` (walk-down-slopes, lava/water probe,
+/// `DecideFallThroughPlatforms` incl. the aiStyle-3 `directionY == 1` arm,
+/// `TileCollision` contact clamp, MoveWhileWet/Dry, MoveSlopesAndStairFall).
+fn integrate(npc: &mut Npc, world: &World, _w: f32, _h: f32) {
+    // I2-5 / A04: depth gravity + the full UpdateCollision port.
+    npc.integrate_town_collision(world, true, None);
     // The world-bottom cull (the update_zombie convention).
     if npc.y > world.height as f32 * TILE_PX + 200.0 {
         npc.hp = 0;
@@ -648,6 +616,26 @@ mod tests {
         fighter_core_step(&mut n, &w, &p, &mut rng);
         assert!(n.wants_door_bash.is_some(), "the bash fired");
         assert_eq!(rng, mirror, "exactly one Next(60) through the core");
+    }
+
+    /// `UpdateCollision` wall contact clamp (`NPC.cs:93805-93827` +
+    /// `ApplyTileCollision`/`TileCollision`): a fighter pushed into a solid
+    /// wall stops flush at the tile edge (x = 22*16 - 18 = 334), not up to
+    /// |vx| short of it, and its vx clips to 0.
+    #[test]
+    fn the_integrate_tail_clamps_flush_to_the_wall() {
+        let mut w = ground();
+        for row in 27..=29 {
+            let i = w.index(22, row);
+            w.tiles[i] = Tile { kind: 1, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let mut n = skeleton_at(&w, 20);
+        n.vx = 20.0;
+        let (width, height) = n.size();
+        integrate(&mut n, &w, width, height);
+        assert!((n.x - 334.0).abs() < 0.01, "flush at the wall: {}", n.x);
+        assert_eq!(n.vx, 0.0, "the wall clips vx");
     }
 
     /// `CanBeBusyWithAction` (`NPC.cs:61027-61034`): the listed types

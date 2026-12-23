@@ -607,12 +607,12 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
         // the strip; the wiring is gated on the grid-draw seam, the
         // module header). The frame.Width/Height = 80 override
         // (`:68002-68003`) is draw-side (the port's grid UV owns it).
-        // The ai[0] > 0 && ai[1] == 0/1/2 ladders (`:68004-68410`):
+        // The ai[0] > 0 && ai[1] == 0/1/2 ladders (`:68883-69289`):
         // each the entry out-of-band counter-zero (LIVE — the ++
         // follows, no overwrite), the base-cell snap, the ++counter,
         // the sequential `if (counter >= stride*k)` rungs
         // (last-match-wins) and the final reset rung; else the hover
-        // walk (`:68411-68419`): counter += |velocity|*0.1 + 1, the
+        // walk (`:69290-69298`): counter += |velocity|*0.1 + 1, the
         // >= 40 reset, `(int)(counter/8)` rows 0-4. The sprite copy is
         // UNCONDITIONAL in every ladder branch.
         FindFrameExtra12Kind::DD2DarkMageT1 | FindFrameExtra12Kind::DD2DarkMageT3 => {
@@ -1445,7 +1445,7 @@ mod tests {
         }
 
         // The Next(80) hold: on a 40th counter tick the counter only
-        // advances when the roll is 0 (`:73690`).
+        // advances when the roll is 0 (`:74640`).
         let hold = OwlFrameInput { rand80: 1, ..idle };
         let mut s = OwlFrameState { row: 3, counter: 40.0, ..Default::default() };
         find_frame_owl(&mut s, &hold);

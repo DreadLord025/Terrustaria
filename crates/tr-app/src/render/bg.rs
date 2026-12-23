@@ -683,14 +683,28 @@ fn underground_bg_layout(
     }
 }
 
-/// `Main.offScreenRange` (`Main.cs:59802`): the underground passes render into a
-/// target padded by this on every side (`WorldSceneLayerTarget.cs:49-57`) and draw
-/// everything `+drawOffset` into it. The port renders the unpadded viewport, so
-/// `pass_prologue` subtracts the pad from the tiling phase (the target's
-/// `-offScreenRange` composite offset) and grows `bgLoops` by
-/// `2 * offScreenRange / block_w`; the pad also survives in the visibility padding
-/// of the dirt sheet (`Main.cs:54873`).
-const OFF_SCREEN_RANGE: f32 = 192.0;
+/// Effective `Main.offScreenRange` for this frame's underground passes: `0`
+/// while `drawToScreen` (`ReleaseTargets` sets `offScreenRange = 0`,
+/// `Main.cs:59726`), otherwise `InitTargets`' 192 clamped to
+/// `(_renderTargetMaxSize - num) / 2` (`Main.cs:59802-59806`). The passes
+/// render into a target padded by this on every side
+/// (`WorldSceneLayerTarget.cs:49-57`) and draw everything `+drawOffset` into it;
+/// the port renders the unpadded viewport, so `pass_prologue` subtracts the pad
+/// from the tiling phase (the target's `-offScreenRange` composite offset) and
+/// grows `bgLoops` by `2 * offScreenRange / block_w`; the pad also survives in
+/// the visibility padding of the dirt sheet (`Main.cs:54873`).
+pub(crate) fn live_offscreen_range(screen: Vec2, draw_to_screen: bool) -> f32 {
+    if draw_to_screen {
+        return 0.0;
+    }
+    tr_render::init_target_layout(
+        (screen.x.max(0.0) as u32, screen.y.max(0.0) as u32),
+        true,
+        false,
+        tr_render::RENDER_TARGET_MAX_HIDEF,
+    )
+    .offscreen_range as f32
+}
 
 /// The tiling state shared by the underground passes (`Main.bgStartX`, `Main.bgStartY`,
 /// `Main.bgLoops`, `Main.bgLoopsY`, `Main.bgTopY`): `DrawBackground_DrawMagmaTransition`
@@ -720,22 +734,29 @@ struct PassPrologue {
     jitter: f32,
 }
 
-fn pass_prologue(screen: Vec2, screen_pos: Vec2, block_w: f32, cave_parallax: f32) -> PassPrologue {
+fn pass_prologue(
+    screen: Vec2,
+    screen_pos: Vec2,
+    block_w: f32,
+    cave_parallax: f32,
+    off_screen_range: f32,
+) -> PassPrologue {
     // `bgStartX = (int)(-IEEERemainder(...) - block/2) - (int)drawOffset.X`
     // (`Main.cs:54329`, `:54578`, `:54817`, `:54879`, `:55116`, `:55163`,
     // `:55202`): every underground pass phases the tiling against the PADDED
     // target. The target is composited at `-offScreenRange`
     // (`Graphics/WorldSceneLayerTarget.cs:57`), so the visible phase is
     // `bgStartX + offScreenRange` — i.e. the port, drawing unpadded visible
-    // coordinates, must subtract the pad from the remainder.
+    // coordinates, must subtract the effective `off_screen_range` from the
+    // remainder.
     let rem = ieee_remainder_f64(
         block_w as f64 + (screen_pos.x as f64) * (cave_parallax as f64),
         block_w as f64,
     );
-    let start_x = (0.0 - rem - (block_w as i32 / 2) as f64 - OFF_SCREEN_RANGE as f64) as i32 as f32;
+    let start_x = (0.0 - rem - (block_w as i32 / 2) as f64 - off_screen_range as f64) as i32 as f32;
     // `bgLoops = (screenWidth + (int)drawOffset.X * 2) / num + 2` (`:54330` etc):
     // the extra 2*offScreenRange of width covers the west-shifted start.
-    let loops = ((screen.x + 2.0 * OFF_SCREEN_RANGE) / block_w) as i32 + 2;
+    let loops = ((screen.x + 2.0 * off_screen_range) / block_w) as i32 + 2;
     // `Math.Round(0f - (float)Math.IEEERemainder((float)bgStartX + screenPosition.X, 16.0))`:
     // the float sum is widened to double for the remainder, cast back to float
     // and rounded half-to-even (`:54348`, `:54594`, `:54896`, `:55118`, `:55212`).
@@ -764,6 +785,7 @@ fn old_dirt_fade_prologue(
     screen: Vec2,
     screen_pos: Vec2,
     cave_parallax: f32,
+    off_screen_range: f32,
 ) -> Option<(f32, f32, i32, f32)> {
     if old_transition <= 0.0 {
         return None;
@@ -772,7 +794,7 @@ fn old_dirt_fade_prologue(
     if onum < 16.0 {
         return None;
     }
-    let p = pass_prologue(screen, screen_pos, onum, cave_parallax);
+    let p = pass_prologue(screen, screen_pos, onum, cave_parallax, off_screen_range);
     Some((onum, p.start_x, p.loops, p.jitter))
 }
 
@@ -2260,7 +2282,7 @@ pub(crate) struct FrontLayer {
 /// call order** (the caller's `bgTopY = magic * num + num2 + scAdj + hack`).
 /// `SetBackgroundOffsets` then overrides `bgScale`/`bgParallax` and, when its
 /// `num`/`num2` pair is non-zero, replaces `bgTopY` wholesale
-/// (`Main.cs:60771-60774`), so a style whose id is in that table wins over the
+/// (`Main.cs:62066-62457`), so a style whose id is in that table wins over the
 /// caller's magic numbers. `bgGlobalScaleMultiplier` is `num4 = 2f`
 /// (`Main.cs:59329`); `hack` is the front loop's `pushBGTopHack` (`-150`).
 ///

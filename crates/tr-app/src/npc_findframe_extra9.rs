@@ -47,7 +47,7 @@
 //! inline arms line-for-line faithful; 489 BloodZombie / 490
 //! Drippler — OUR faithful S1-D-3z arms (`npc.rs:6418`/`:6460`);
 //! 491 PirateShip / 493 LunarTowerStardust — NO FindFrame case
-//! label, npcFrameCount 1 (`Main.cs:67133`), the row-0 pins
+//! label, npcFrameCount 1 (`Main.cs:2047`), the row-0 pins
 //! correct-by-construction (the 478 MothronEgg / tower precedent).
 //!
 //! Shape: 463/467/472 are d40 roster kinds (NOT in this branch's
@@ -63,9 +63,9 @@
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out of every comparison. The per-kind row
-//! counts are `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry
-//! initializer), counted entry-by-entry in
+//! `NPC.cs:67558`) cancels out of every comparison. The per-kind row
+//! counts are `Main.npcFrameCount` (`Main.cs:2047`'s 697-entry
+//! initializer, entries on `Main.cs:2049-2118`), counted entry-by-entry in
 //! [`FindFrameExtra9Kind::frame_count`] and cross-checked against
 //! the port's own `render/entities.rs::NPC_FRAME_COUNT` table.
 //!
@@ -76,12 +76,12 @@
 //!   the port has no bestiary-dummy NPC entity (the extra-7/8
 //!   precedent);
 //! * the humanoid group's town `ai[0]` sit/talk/attack pose zones
-//!   (`NPC.cs:68662-69488`) — 463 is an aiStyle-3 fighter
-//!   (`NPC.cs:15538`, no townNPC), the wave-B
+//!   (`NPC.cs:69541-70405`) — 463 is an aiStyle-3 fighter
+//!   (`NPC.cs:15578`, no townNPC), the wave-B
 //!   `humanoid_fighter_frame` keep-one precedent.
 
-// The 463/467/472 wiring is a later round (the roster wave owns the
-// kinds) — the `npc_findframe_extra8.rs` precedent.
+// The 463/467/472 wiring is live via `npc.rs`'s
+// `find_frame_extra9_dispatch` (the 471/492 bridges delegate here too).
 #![allow(dead_code)]
 
 /// The extra-wave-9 kinds, keyed by their VANILLA `NPC.type`
@@ -89,19 +89,19 @@
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra9Kind {
     /// `NPCID.Nailhead` = 463 (`NPCID.cs:11599`) — the humanoid-group
-    /// fighter (`NPC.cs:68613`, aiStyle 3 `:15538`).
+    /// fighter (`NPC.cs:69492`, aiStyle 3 `:15578`).
     Nailhead,
     /// `NPCID.DeadlySphere` = 467 (`NPCID.cs:11607`) —
-    /// `case 467` (`NPC.cs:75069-75102`), the wind-up/wind-down strip.
+    /// `case 467` (`NPC.cs:76019-76052`), the wind-up/wind-down strip.
     DeadlySphere,
     /// `NPCID.GoblinSummoner` = 471 (`NPCID.cs:11615`) —
-    /// `case 471` (`NPC.cs:75532-75617`), the ai[3] phase machine.
+    /// `case 471` (`NPC.cs:76484-76569`), the ai[3] phase machine.
     GoblinSummoner,
     /// `NPCID.ShadowFlameApparition` = 472 (`NPCID.cs:11617`) —
-    /// `case 472` (`NPC.cs:71369-71397`), the direction-folded tilt.
+    /// `case 472` (`NPC.cs:72287-72315`), the direction-folded tilt.
     ShadowFlameApparition,
     /// `NPCID.PirateShipCannon` = 492 (`NPCID.cs:11657`, the port's
-    /// `FlyingDutchmanCannon`) — `case 492` (`NPC.cs:71156-71158`),
+    /// `FlyingDutchmanCannon`) — `case 492` (`NPC.cs:72074-72076`),
     /// the `(int)ai[2]` aim-octant row.
     PirateShipCannon,
 }
@@ -118,18 +118,18 @@ impl FindFrameExtra9Kind {
         }
     }
 
-    /// `Main.npcFrameCount[type]` (`Main.cs:67082`'s initializer,
-    /// entry `type` on line `67084 + type/10`, slot `type % 10`) —
+    /// `Main.npcFrameCount[type]` (`Main.cs:2047`'s initializer,
+    /// entry `type` on line `2049 + type/10`, slot `type % 10`) —
     /// cross-checked against `render/entities.rs::NPC_FRAME_COUNT`.
     pub fn frame_count(self) -> u32 {
         match self {
-            // Main.cs:67130 (463/467): 16, 13.
+            // Main.cs:2095 (463/467): 16, 13.
             Self::Nailhead => 16,
             Self::DeadlySphere => 13,
-            // Main.cs:67131 (471/472): 20, 6.
+            // Main.cs:2096 (471/472): 20, 6.
             Self::GoblinSummoner => 20,
             Self::ShadowFlameApparition => 6,
-            // Main.cs:67133 (492): 9.
+            // Main.cs:2098 (492): 9.
             Self::PirateShipCannon => 9,
         }
     }
@@ -156,8 +156,8 @@ pub fn find_frame_kind_extra9(vanilla_type: i16) -> Option<FindFrameExtra9Kind> 
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter`.
-    pub counter: f32,
+    /// `NPC.frameCounter` (`NPC.cs:6499` — a C# `double`).
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — only the apparition arm (472) writes it; the
@@ -165,7 +165,7 @@ pub struct FrameState {
     /// summoner's AI owns its rotation, `NPC.cs:56520`'s ×0.9 decay).
     pub rotation: f32,
     /// `Entity.direction` — only the apparition arm (472) WRITES it
-    /// (`NPC.cs:71370-71377`: the vx sign, 0 → +1); the other arms
+    /// (`NPC.cs:72288-72295`: the vx sign, 0 → +1); the other arms
     /// leave it alone. The wiring copies it back for 472.
     pub direction: i32,
 }
@@ -192,19 +192,19 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-wave-9 kinds — one
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-9 kinds — one
 /// tick.
 pub fn find_frame_extra9(kind: FindFrameExtra9Kind, s: &mut FrameState, i: &FrameInput) {
     match kind {
         // `case 463` in the humanoid-group case list
-        // (`NPC.cs:68613`) → the shared fighter walk
-        // (`NPC.cs:68647-69655`) via the wave-B keep-one helper (the
+        // (`NPC.cs:69492`) → the shared fighter walk
+        // (`NPC.cs:69484-70571`) via the wave-B keep-one helper (the
         // extra-8 Butcher delegate precedent). Nailhead is NOT
-        // `isLikeATownNPC` (his SetDefaults row `:15534-15546` sets
+        // `isLikeATownNPC` (his SetDefaults row `:15574-15586` sets
         // aiStyle 3, no townNPC), so `num57` = 0 and the walk wraps
         // at the FULL 16 rows; not a town slime (`num108` = 6,
         // `num109` = row 2), not the 140/489 idle-row-1 pair, NOT in
-        // the `:69647` air pin list (the air holds row 1). The town
+        // the `:70562-70565` air pin list (the air holds row 1). The town
         // pose zones are the documented skip. The d40
         // `humanoid_town_frame` stand-in is WRONG for him (no flip,
         // no air tail, the count-helper falls to 1) — the merger
@@ -219,7 +219,7 @@ pub fn find_frame_extra9(kind: FindFrameExtra9Kind, s: &mut FrameState, i: &Fram
             };
             let mut bs = crate::npc_findframe_b::FrameState {
                 row: s.row,
-                counter: s.counter as f64,
+                counter: s.counter,
                 sprite_dir: s.sprite_dir,
                 rotation: s.rotation,
             };
@@ -231,26 +231,26 @@ pub fn find_frame_extra9(kind: FindFrameExtra9Kind, s: &mut FrameState, i: &Fram
                 false,
             );
             s.row = bs.row;
-            s.counter = bs.counter as f32;
+            s.counter = bs.counter;
             s.sprite_dir = bs.sprite_dir;
             s.rotation = bs.rotation;
         }
-        // `case 467` (`NPC.cs:75069-75102`): the Deadly Sphere's
-        // two-phase strip. WIND-UP (`ai[0] == 1`, `:75070-75087`):
+        // `case 467` (`NPC.cs:76019-76052`): the Deadly Sphere's
+        // two-phase strip. WIND-UP (`ai[0] == 1`, `:76020-76036`):
         // the counter++ every tick, the > 4 step advances the row
         // ONLY while row < 6 — at row 6+ the step zeroes the counter
         // but writes NO row (the hold). WIND-DOWN (else,
-        // `:75088-75101`): the counter++ every tick, the > 4 step
-        // FIRST clamps any row > 3 down to 3 (`:75092-75095`) THEN
-        // decrements while row > 0 (`:75096-75100`) — a sphere at
+        // `:76038-76051`): the counter++ every tick, the > 4 step
+        // FIRST clamps any row > 3 down to 3 (`:76042-76045`) THEN
+        // decrements while row > 0 (`:76046-76050`) — a sphere at
         // row 9 lands 2 on its first step, not 8. The
-        // `IsABestiaryIconDummy` disjunct (`:75070`) + its row-0
-        // reset (`:75081-75084`) are the display-only skip. No
+        // `IsABestiaryIconDummy` disjunct (`:76020`) + its row-0
+        // reset (`:76031-76034`) are the display-only skip. No
         // sprite/rotation/direction write. The d40 row-0 stub is
         // superseded.
         FindFrameExtra9Kind::DeadlySphere => {
             if i.ai[0] == 1.0 {
-                // `:75072-75085`.
+                // `:76022-76035`.
                 s.counter += 1.0;
                 if s.counter > 4.0 {
                     s.counter = 0.0;
@@ -261,7 +261,7 @@ pub fn find_frame_extra9(kind: FindFrameExtra9Kind, s: &mut FrameState, i: &Fram
                 }
                 return;
             }
-            // `:75088-75100`.
+            // `:76038-76050`.
             s.counter += 1.0;
             if s.counter > 4.0 {
                 s.counter = 0.0;
@@ -274,35 +274,37 @@ pub fn find_frame_extra9(kind: FindFrameExtra9Kind, s: &mut FrameState, i: &Fram
                 }
             }
         }
-        // `case 471` (`NPC.cs:75532-75617`): the Goblin Summoner's
+        // `case 471` (`NPC.cs:76484-76569`): the Goblin Summoner's
         // ai[3] phase machine. SHADOWFLAME (`ai[3] < 0`,
-        // `:75534-75573`): the ±1 flip, the `|velocity| * 0.5 + 1`
+        // `:76487-76525`): the ±1 flip, the `|velocity| * 0.5 + 1`
         // counter with the < 6 / < 12 / < 18 / < 23 bands picking
         // rows 17/18/19/18 — the >= 23 reset tick zeroes the counter
         // and HOLDS row 18 (the fourth band and the reset write the
-        // same row). SUMMONING (`ai[3] == 1`, `:75574-75578`): the
-        // row-16 pin + counter zero. GROUNDED (`:75579-75610`): the
+        // same row). SUMMONING (`ai[3] == 1`, `:76526-76530`): the
+        // row-16 pin + counter zero. GROUNDED (`:76531-76562`): the
         // ±1 flip, the idle row-0 snap + counter zero, the walk
         // `|vx| * 2 + 1` with the > 7 step (NOT the fighter's > 6)
         // and the > 15 wrap-to-2 + the < 2 clamp (rows 16..19 are
         // the summon/shadow bands on the 20-row sheet — NO lift-to-2
         // before the accumulate, the clamps run AFTER the step).
-        // AIR (`:75611-75615`): the counter zero + row 1. No
+        // AIR (`:76563-76567`): the counter zero + row 1. No
         // rotation write (the AI owns it). The v1 free-strip arm is
         // WRONG — the npc.rs bridge delegates here.
         FindFrameExtra9Kind::GoblinSummoner => {
             if i.ai[3] < 0.0 {
-                // `:75541-75548`.
+                // `:76493-76500`.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
                 if i.direction == -1 {
                     s.sprite_dir = -1;
                 }
-                // `:75549-75550` — Math.Abs(velocity.Length()).
-                s.counter += i.vx.hypot(i.vy) * 0.5;
+                // `:76501-76502` — Math.Abs(velocity.Length()) * 0.5f,
+                // then ++; Vector2.Length = (float)Math.Sqrt(X*X + Y*Y).
+                let len = ((i.vx * i.vx + i.vy * i.vy) as f64).sqrt() as f32;
+                s.counter += (len * 0.5f32) as f64;
                 s.counter += 1.0;
-                // `:75551-75572`.
+                // `:76503-76524`.
                 if s.counter < 6.0 {
                     s.row = 17;
                     return;
@@ -322,11 +324,11 @@ pub fn find_frame_extra9(kind: FindFrameExtra9Kind, s: &mut FrameState, i: &Fram
                 s.row = 18;
                 s.counter = 0.0;
             } else if i.ai[3] == 1.0 {
-                // `:75576-75577`.
+                // `:76528-76529`.
                 s.row = 16;
                 s.counter = 0.0;
             } else if i.vy == 0.0 {
-                // `:75581-75588`.
+                // `:76531-76540`.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
@@ -334,13 +336,13 @@ pub fn find_frame_extra9(kind: FindFrameExtra9Kind, s: &mut FrameState, i: &Fram
                     s.sprite_dir = -1;
                 }
                 if i.vx == 0.0 {
-                    // `:75589-75594`.
+                    // `:76541-76545`.
                     s.row = 0;
                     s.counter = 0.0;
                     return;
                 }
-                // `:75595-75609`.
-                s.counter += i.vx.abs() * 2.0;
+                // `:76547-76561`.
+                s.counter += (i.vx.abs() * 2.0f32) as f64;
                 s.counter += 1.0;
                 if s.counter > 7.0 {
                     s.row += 1;
@@ -353,38 +355,38 @@ pub fn find_frame_extra9(kind: FindFrameExtra9Kind, s: &mut FrameState, i: &Fram
                     s.row = 2;
                 }
             } else {
-                // `:75613-75614`.
+                // `:76565-76566`.
                 s.counter = 0.0;
                 s.row = 1;
             }
         }
-        // `case 472` (`NPC.cs:71369-71397`): the Shadowflame
-        // Apparition. The vx sign WRITES direction (`:71370-71377` —
+        // `case 472` (`NPC.cs:72287-72315`): the Shadowflame
+        // Apparition. The vx sign WRITES direction (`:72288-72295` —
         // the else covers vx == 0 → +1), the ±1 sprite copy
-        // (`:71378-71385`), the tilt is
-        // `atan2(vy * direction, vx * direction)` (`:71386` — the
+        // (`:72296-72303`), the tilt is
+        // `atan2(vy * direction, vx * direction)` (`:72304` — the
         // direction-folded aim, NO wrap/ease unlike the 461 wet
         // swimmer), the counter++ every tick with the > 4 step over
-        // the 6-row sheet and the >= 6 wrap to 0 (`:71387-71396`).
+        // the 6-row sheet and the >= 6 wrap to 0 (`:72305-72314`).
         // The d40 row-0 stub is superseded.
         FindFrameExtra9Kind::ShadowFlameApparition => {
-            // `:71370-71377`.
+            // `:72288-72295`.
             if i.vx < 0.0 {
                 s.direction = -1;
             } else {
                 s.direction = 1;
             }
-            // `:71378-71385`.
+            // `:72296-72303`.
             if s.direction == 1 {
                 s.sprite_dir = 1;
             }
             if s.direction == -1 {
                 s.sprite_dir = -1;
             }
-            // `:71386`.
-            s.rotation =
-                (i.vy * s.direction as f32).atan2(i.vx * s.direction as f32);
-            // `:71387-71396`.
+            // `:72304` — (float)Math.Atan2(double, double).
+            let dir = s.direction as f32;
+            s.rotation = ((i.vy * dir) as f64).atan2((i.vx * dir) as f64) as f32;
+            // `:72305-72314`.
             s.counter += 1.0;
             if s.counter > 4.0 {
                 s.row += 1;
@@ -394,7 +396,7 @@ pub fn find_frame_extra9(kind: FindFrameExtra9Kind, s: &mut FrameState, i: &Fram
                 s.row = 0;
             }
         }
-        // `case 492` (`NPC.cs:71156-71158`): the Pirate Ship
+        // `case 492` (`NPC.cs:72074-72076`): the Pirate Ship
         // Cannon's row is `(int)ai[2]` — the aim octant the aiStyle-75
         // machine owns (`NPC.cs:35789-35820`: the eight-ray closest
         // probe + 1, the spriteDirection == 1 → 9 − x mirror, the
@@ -403,7 +405,7 @@ pub fn find_frame_extra9(kind: FindFrameExtra9Kind, s: &mut FrameState, i: &Fram
         // are NEVER touched here. The v1 free-strip arm is WRONG —
         // the npc.rs bridge delegates here.
         FindFrameExtra9Kind::PirateShipCannon => {
-            // `:71157` — the (int) truncation toward zero.
+            // `:72075` — the (int) truncation toward zero.
             s.row = i.ai[2] as i32 as u32;
         }
     }
@@ -602,6 +604,17 @@ mod tests {
         let mut s = FrameState { row: 19, ..Default::default() };
         find_frame_extra9(FindFrameExtra9Kind::GoblinSummoner, &mut s, &input(1.0, 0.0));
         assert_eq!((s.row, s.counter), (2, 3.0));
+        // The double accumulator boundary (`NPC.cs:6499`/`:76547-76549`):
+        // vx 0.2f adds 0.4f per tick in f32, widened into the double
+        // counter — 5 ticks reach 7.00000003 > 7 and step at tick 5.
+        let mut s = FrameState { row: 2, ..Default::default() };
+        let i = input(0.2, 0.0);
+        let mut rows = Vec::new();
+        for _ in 0..5 {
+            find_frame_extra9(FindFrameExtra9Kind::GoblinSummoner, &mut s, &i);
+            rows.push(s.row);
+        }
+        assert_eq!(rows, vec![2, 2, 2, 2, 3]);
     }
 
     /// 472 ShadowFlameApparition: the direction write (vx sign,
@@ -617,7 +630,8 @@ mod tests {
         let mut s = FrameState::default();
         find_frame_extra9(FindFrameExtra9Kind::ShadowFlameApparition, &mut s, &input(-2.0, 1.0));
         assert_eq!((s.direction, s.sprite_dir), (-1, -1));
-        assert_eq!(s.rotation, (-1.0f32).atan2(2.0));
+        // `:72304` — (float)Math.Atan2(double, double).
+        assert_eq!(s.rotation, (-1.0f64).atan2(2.0f64) as f32);
         // vx == 0: the else writes direction +1 (NOT a hold).
         let mut s = FrameState { direction: -1, sprite_dir: -1, ..Default::default() };
         find_frame_extra9(FindFrameExtra9Kind::ShadowFlameApparition, &mut s, &input(0.0, 0.0));

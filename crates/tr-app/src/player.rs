@@ -29,8 +29,9 @@ pub const HEIGHT: f32 = 42.0;
 /// `ProjectileID.Count` (= 1137, `ID/ProjectileID.cs:2724-2726`; top id
 /// `TrapBomb = 1136`): the width of the per-id arrays sized after the C#
 /// `new int[ProjectileID.Count]` (`Player.cs:2976`). The shipped projectile
-/// data table is one entry shorter (`PROJ_COUNT = 1136`), so this is the
-/// *id-space* width, not the pool size.
+/// data table (`PROJ_COUNT`) is the same 1137-wide id space now that the
+/// TrapBomb 1136 row landed; this constant stays as the documented *id-space*
+/// width.
 pub const PROJ_ID_COUNT: usize = 1137;
 
 /// `ImmunityCooldownID.General` (`ImmunityCooldownID.cs:48`) — the default
@@ -9414,13 +9415,13 @@ impl Player {
     /// Unported in the port: `shimmerUnstuckHelper` / `timeShimmering`
     /// (`:17027-17028`), `forcedGravity` (`:17029`, no field), `gem` (`:17032`),
     /// `setForbiddenCooldownLocked`
-    /// (`:17078`), `yoraiz0rDarkness` (`:17084`), `hasFloatingTube`..`leinforsHair`
+    /// (`:17078`), `hasFloatingTube`..`leinforsHair`
     /// (`:17085-17089`), `musicBox` / `musicBoxSilence` (`:17090-17091`,
     /// audio-env derived), `gravDir` (`:17093`, always 1 in the port),
     /// `changeItem = -1` (`:17123`, no port field — `item_animation_active`
-    /// mirrors `itemAnimation = 0` at `:17124`) and the dead ragdoll
-    /// `head*/body*/leg*` position/velocity/rotation integration
-    /// (`:17130-17141`, no port fields). `wings = 0` (`:17036`) has no port
+    /// mirrors `itemAnimation = 0` at `:17124`). The dead ragdoll
+    /// `head*/body*/leg*` integration (`:17130-17141`) runs in
+    /// `update_dead_impl`. `wings = 0` (`:17036`) has no port
     /// field; `wingsLogic`/`hasWings` are the gameplay pair (`:17037-17038`).
     fn clear_dead_tick_flags(&mut self) {
         // `:17026`: `isPerformingJump_DownDash = false`.
@@ -11020,8 +11021,8 @@ impl Player {
     /// decay (`beetleCounter -= 3 + beetleCountdown/20`, `beetleCountdown++`)
     /// and the 98-100 buff ladder by the counter's tier (400/1600/5200). The
     /// melee-hit `beetleCounter += num2` feed (`:44543-44547` PvP /
-    /// `:44913-44917` PvE) lives in [`Self::beetle_on_melee_hit`]; its caller
-    /// hookup in the melee lanes is still pending (F083 PARTIAL).
+    /// `:44913-44917` PvE) lives in [`Self::beetle_on_melee_hit`]; called from
+    /// the melee lane (`world_sim/editing.rs::resolve_melee_strike`).
     pub fn apply_set_bonus_beetle_damage(&mut self) {
         let mut num = 0;
         self.beetle_offense = true;
@@ -11073,11 +11074,8 @@ impl Player {
     /// `if (beetleOffense & flag) { beetleCounter += dmgDone; beetleCountdown = 0; }`.
     /// `dmg_done` is the `NPC.StrikeNPC` / `Player.Hurt` return value; the
     /// PvE arm gates on `flag = !npc.immortal` (`:44895-44899`), the PvP arm
-    /// has no flag (`victim_blocked = false`). The player-side feed is ready
-    /// here; the caller hookup in the melee lanes (`world_sim/editing.rs::
-    /// resolve_melee_strike`, out of this file's scope) is still pending
-    /// (F083 PARTIAL).
-    #[allow(dead_code)] // called from tests now; the melee-lane caller is cross-file
+    /// has no flag (`victim_blocked = false`). Called from the melee lane
+    /// (`world_sim/editing.rs::resolve_melee_strike`).
     pub(crate) fn beetle_on_melee_hit(&mut self, dmg_done: i32, victim_blocked: bool) {
         if self.beetle_offense && !victim_blocked {
             self.beetle_counter += dmg_done as f32;
@@ -14987,7 +14985,7 @@ impl Player {
     /// `:37539-37649`): true when the effective body item's `bodySlot`
     /// (vanity 11 over armor 1, `:36104`) is one of the robe rows; case 166
     /// sets the flag false and case 81 fires only with no legs slot.
-    fn wears_robe(&self) -> bool {
+    pub(crate) fn wears_robe(&self) -> bool {
         let body_slot = |kind: u16| -> i32 {
             crate::registry::get(kind).map_or(-1, |d| i32::from(d.body_slot))
         };
@@ -20710,8 +20708,8 @@ impl Player {
         let progress = 1.0 - held.swing_remaining;
         match held.use_style {
             // `:51649-51667` (useStyle 2, EatFood): both arms at -PI/2 * dir;
-            // the stretch walks Full -> None by `num10` quarters
-            // (`num10 = 1 - itemAnimation / itemAnimationMax`).
+            // the stretch walks Full -> None by `num14` quarters
+            // (`num14 = 1 - itemAnimation / itemAnimationMax`).
             2 => {
                 let st = if progress <= 0.25 {
                     CompositeStretch::Full
@@ -20753,7 +20751,7 @@ impl Player {
                 };
             }
             // `:51691-51744` (useStyle 11, MowTheLawn): the front arm walks
-            // `num12 = progress * 2` through the two-cycle table; the back
+            // `num16 = progress * 2` (port local `num12`) through the two-cycle table; the back
             // arm pins Full at -PI/16 (no direction term).
             11 => {
                 let num12 = progress * 2.0;
@@ -28259,9 +28257,9 @@ impl Player {
         // `Player.cs:25196-25199` — `Utils.JustBecameTrue(controlArmorSetAbility,
         // ref releaseArmorSetAbility)` (`Utils.cs:1245-1261`): a rising edge on
         // the Armor Set Ability key calls `KeyDoubleTap(Reversed ? 1 : 0)`
-        // (F514 c1358). The live input wiring that fills
-        // `control_armor_set_ability` (input_map.rs / world_sim/player.rs
-        // `player_input`) is the pending cross-file half.
+        // (F514 c1358). The live input fills `control_armor_set_ability`
+        // from the `ArmorSetAbility` bind via `world_sim/player.rs::player_input`
+        // → `PlayerInput.armor_set_ability` (`TriggersSet.cs:827`).
         if self.control_armor_set_ability {
             if self.release_armor_set_ability {
                 self.key_double_tap_down(
@@ -35336,7 +35334,7 @@ mod tests {
         let w = ground_world();
         let mut p = Player::spawn(&w);
         assert!(p.set_mount(56, false)); // the Bat — buff 377
-        p.frozen = true; // CCed (`Player.cs:3377-3385`)
+        p.frozen = true; // CCed (`Player.cs:3364-3374`)
         let slot = p.buffs.find_buff_index(377).unwrap();
         assert!(
             p.try_removing_buff(&w, slot, 377, [0, 0]),
@@ -35383,9 +35381,9 @@ mod tests {
         assert!(!p.on_track, "the next tick clears it (`Player.cs:28288`)");
     }
 
-    /// S1-P-i53 — `Player.ClearBuff` (`Player.cs:5472-5481`) walks the raw
+    /// S1-P-i53 — `Player.ClearBuff` (`Player.cs:5467-5476`) walks the raw
     /// `buffType` slots: an IMMUNE type's live slot still clears (the
-    /// `FindBuffIndex` gate `:5249` must not leak into it), and a slot whose
+    /// `FindBuffIndex` gate `:5250` must not leak into it), and a slot whose
     /// timer already expired (`buffTime == 0`) clears too.
     #[test]
     fn s1_p_i53_clear_buff_type_ignores_the_immune_and_time_gates() {
@@ -35563,7 +35561,7 @@ mod tests {
 
     /// audit4 c13070 — the hardcore permadeath arm can still skip the respawn
     /// timer (`AllowsRespawnTimerSkip` has no difficulty gate,
-    /// `Player.cs:38962-38987`; `Main.cs:46539-46543` sets `respawnTimer = 1`),
+    /// `Player.cs:39343-39370`; `Main.cs:46539-46543` sets `respawnTimer = 1`),
     /// and `ghost` latches once the timer drains (`Player.cs:17146-17155`).
     #[test]
     fn audit4_c13070_hardcore_permadeath_can_skip_the_respawn_timer() {
@@ -40065,8 +40063,9 @@ mod tests {
 
     /// W4-f42 — `Player.cs:26757-26761`: the sandStorm run boost —
     /// acceleration ×1.5, top speed ×2 — reads the flag at the stat slot
-    /// (before the `:26928` clear). One rightward tick from rest: the
-    /// boosted acceleration integrates a larger vx than the plain tick.
+    /// (before the `:26928` clear). One rightward tick from rest: the boosted
+    /// stats are exactly ×1.5 (runAcceleration) and ×2 (maxRunSpeed) the
+    /// plain ones, and the boosted acceleration integrates a larger vx.
     #[test]
     fn w4_f42_the_sandstorm_field_boosts_the_run_stats() {
         let w = ground_world();
@@ -40080,6 +40079,21 @@ mod tests {
         let right = PlayerInput { right: true, ..Default::default() };
         plain.update(&w, right);
         boosted.update(&w, right);
+        let plain_acc = plain.run_acceleration_value();
+        let plain_max = plain.max_run_speed_value();
+        assert!(plain_acc > 0.0 && plain_max > 0.0, "the plain tick has stats");
+        assert!(
+            (boosted.run_acceleration_value() - plain_acc * 1.5).abs() < 1e-5,
+            "runAcceleration ×1.5: {} vs {}",
+            boosted.run_acceleration_value(),
+            plain_acc * 1.5
+        );
+        assert!(
+            (boosted.max_run_speed_value() - plain_max * 2.0).abs() < 1e-5,
+            "maxRunSpeed ×2: {} vs {}",
+            boosted.max_run_speed_value(),
+            plain_max * 2.0
+        );
         assert!(
             boosted.vx > plain.vx,
             "the ×1.5 acceleration boost: {} > {}",
@@ -40179,7 +40193,7 @@ mod tests {
         for _ in 0..120 {
             p.update(&w, PlayerInput::default());
         }
-        // A real Shiny Red Balloon (399) re-arms `jumpBoost` inside this
+        // A real Cloud in a Balloon (399) re-arms `jumpBoost` inside this
         // tick's UpdateEquips, so the post-equip UpdateJumpHeight reads it
         // (F1-22); a bare field write would be cleared by ResetEffects first.
         p.equipped[3] = 399;
@@ -44358,9 +44372,11 @@ mod tests {
 
     #[test]
     fn the_walking_grace_stays_inert_for_the_ground_rows() {
-        // DW-4.4 — `Mount.cs:3620-3631`: every ground row carries
-        // `walkingGraceTimeMax = 0`, so the grace never blocks the air state
-        // and never goes negative.
+        // DW-4.4 — `Mount.cs:3650-3661`: `_walkingGraceTimeLeft` refills from
+        // `_data.walkingGraceTimeMax` (`Mount.cs:197`, default 0) on a rest
+        // tick and decays in the air. The Bunny (1) carries max 0, so the
+        // grace never blocks the air state and never goes negative; only the
+        // Chillet family (62-65, max 10 at `Mount.cs:2698`) is non-zero.
         let w = ground_world();
         let mut p = Player::spawn(&w);
         for _ in 0..60 {
@@ -44386,6 +44402,69 @@ mod tests {
             }
         }
         assert!(airborne_ticks > 10, "the hop stayed airborne");
+    }
+
+    #[test]
+    fn the_walking_grace_is_live_for_chillet_and_decays_in_the_air() {
+        // DW-4.4 — `Mount.cs:3650-3661`: the grace refills to the row's
+        // `walkingGraceTimeMax` while `velocity.Y == 0`, decrements one per
+        // airborne tick, and is zeroed by `justJumped` / a held downward fall.
+        // The Chillet family (62-65) is the non-zero row: max 10
+        // (`Mount.cs:2698`, port `mount.rs:1925`).
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        assert!(p.set_mount(62, false));
+        p.mount.update_frame(
+            crate::mount::FRAME_RUNNING,
+            4.0,
+            0.0,
+            false,
+            false,
+            false,
+            0,
+            0,
+            false,
+        );
+        assert_eq!(p.mount.running_grace_time(), 10, "Chillet max 10 (:2698)");
+        for want in (0..10).rev() {
+            p.mount.update_frame(
+                crate::mount::FRAME_IN_AIR,
+                4.0,
+                1.0,
+                false,
+                false,
+                false,
+                0,
+                0,
+                false,
+            );
+            assert_eq!(p.mount.running_grace_time(), want, "one decay per air tick");
+        }
+        // Back on the ground it refills; `justJumped` zeroes it the same tick.
+        p.mount.update_frame(
+            crate::mount::FRAME_RUNNING,
+            4.0,
+            0.0,
+            false,
+            false,
+            false,
+            0,
+            0,
+            false,
+        );
+        assert_eq!(p.mount.running_grace_time(), 10);
+        p.mount.update_frame(
+            crate::mount::FRAME_IN_AIR,
+            4.0,
+            -1.0,
+            true,
+            false,
+            false,
+            0,
+            0,
+            false,
+        );
+        assert_eq!(p.mount.running_grace_time(), 0, "justJumped clears the grace");
     }
 
     /// A 40x120 world with a dirt floor at y 20 — the sit/sleep rigs (the
@@ -46934,7 +47013,7 @@ mod tests {
         );
         assert_eq!(p.aggro, base.aggro - 400, ":14572 aggro -= 400");
         let mut q = player_with_accessory(4005);
-        q.held_item_kind = 506; // Flamethrower: useAmmo 23 (AmmoID.Bullet family)
+        q.held_item_kind = 506; // Flamethrower: useAmmo 23 (AmmoID.Gel, listed separately from AmmoID.Bullet)
         q.update(&w, PlayerInput::default());
         assert!(q.scope, "the held bullet-ammo item arms scope");
         let mut r = player_with_accessory(4005);
@@ -47547,7 +47626,7 @@ mod tests {
     }
 
     /// audit3 c1283 — 1167/1864 add `minionKB += 2f` (`Player.cs:15416-15426`)
-    /// and `GetWeaponKnockback` (`:53348-53351`) reads it; 1845 has no KB row.
+    /// and `GetWeaponKnockback` (`:54010-54033`) reads it; 1845 has no KB row.
     #[test]
     fn audit3_f084_minion_emblems_add_minion_knockback() {
         for kind in [1167u16, 1864] {
@@ -47574,7 +47653,7 @@ mod tests {
     }
 
     /// audit3 c1284 — the Titan Glove 536 sets `kbGlove` and `meleeScaleGlove`
-    /// (`Player.cs:15679-15683`); the melee knockback doubles (`:53352-53355`).
+    /// (`Player.cs:15679-15683`); the melee knockback doubles (`:54016-54019`).
     #[test]
     fn audit3_f084_titan_glove_sets_kb_and_melee_scale_glove() {
         let w = ground_world();
@@ -47585,7 +47664,7 @@ mod tests {
         assert!(p.melee_scale_glove, "meleeScaleGlove = true (:15682)");
         let sword = crate::registry::get(4).expect("Iron Broadsword");
         assert_eq!(p.weapon_knockback(sword, 5.0), 10.0, "kbGlove x2");
-        // ResetEffects clears both (`:18709-18711`) when the glove comes off.
+        // ResetEffects clears both (`:18810-18812`) when the glove comes off.
         p.equipped[3] = 0;
         p.update(&w, PlayerInput::default());
         assert!(!p.kb_glove && !p.melee_scale_glove);
@@ -47675,7 +47754,7 @@ mod tests {
         q.buffs.add_buff(156, 1);
         update_with_pool(&mut q, &w);
         assert!(q.stoned, "the expiry-tick scan arms the flag");
-        assert!(q.buffs.find_buff_index(156).is_none(), "slot purged (:25608)");
+        assert!(q.buffs.find_buff_index(156).is_none(), "slot purged (:25791-25797, whoAmI == Main.myPlayer)");
         assert!(q.cced(), "the flag, not the slot, drives CCed");
         q.update(&w, PlayerInput::default());
         assert!(!q.cced(), "ResetEffects clears stoned next tick (:18753)");
@@ -47701,9 +47780,9 @@ mod tests {
             p.shimmer_wet = false;
             p.wet_count = wet_count;
             // F514 c1364 — the wet block now runs after ResetEffects /
-            // UpdateBuffs as in C#, so the grant is the Water Strider buff
-            // 265's `canFloatInWater` row (`:9895-9899`) rather than a manual
-            // flag ResetEffects would clear (`:18332`).
+            // UpdateBuffs as in C#, so the grant is the Flamingo buff
+            // 265's `canFloatInWater` row (`:9970-9974`) rather than a manual
+            // flag ResetEffects would clear (`:18433`).
             p.buffs.add_buff(265, 600);
             p
         };
@@ -47713,11 +47792,11 @@ mod tests {
         // (`Player.cs:27922`, `:28044-28052`) AFTER the gravity add (`:27540`),
         // so 6 + 0.4 dry gravity = 6.4 -> /2 = 3.2 -> capped at 3, and then
         // the same tick's `WetCollision` -> `TryFloatingInFluid` (`:23621`,
-        // `:23650-23655`) sees the centre below the water line and applies
+        // `:23646-23653`, `-=` at `:23648`) sees the centre below the water line and applies
         // `velocity.Y -= 0.4f`: 3 - 0.4 = 2.6.
         assert!(
             (p.vy - 2.6).abs() < 0.05,
-            "6 + 0.4 gravity = 6.4, /2 = 3.2 capped 3, then TryFloatingInFluid -0.4 (:27540, :28044-28052, :23650-23655): vy={}",
+            "6 + 0.4 gravity = 6.4, /2 = 3.2 capped 3, then TryFloatingInFluid -0.4 (:27540, :28044-28052, :23646-23653, -= at :23648): vy={}",
             p.vy
         );
         assert_eq!(p.wet_count, 4, "the cooldown decremented once");
@@ -48228,7 +48307,8 @@ mod summon_tests {
         let mut p = Player::spawn(&w);
         assert!(p.set_mount(9, false));
         // `SetMount` floors the Scutlix cooldown at the row max 20
-        // (`Mount.cs:6309-6312`, the port's `mount.rs` `:2459-2461`): the
+        // (`Mount.cs:6309-6312`, the port's `mount.rs` `set_mount` Scutlix floor
+        // `ability_cooldown < 20`): the
         // lock reads `< max/2` = `< 10`, so a fresh mount locks the turn.
         assert!(!p.mount.allow_direction_change(), "the fresh 20 >= 10 locks the turn");
         // A non-Scutlix mount always allows (the `:643` fallback).
@@ -48441,7 +48521,7 @@ mod s1_player_composite_tests {
     #[test]
     fn s1_pc_the_eat_style_assigns_both_arms_by_quarters() {
         // `Player.cs:51649-51667`: the both-arms -PI/2 pose, the stretch
-        // walking Full -> None by `num10` quarters.
+        // walking Full -> None by `num14` quarters.
         let mut p = Player::spawn(&World::new("t".into(), 64, 800));
         let held = inputs(2, 0.0, 20.0, 20.0); // progress = 1 -> None
         p.apply_item_composite_arms(&held);
@@ -48468,10 +48548,10 @@ mod s1_player_composite_tests {
 
     #[test]
     fn s1_pc_the_mow_style_walks_the_two_cycle_and_pins_the_back_arm() {
-        // `Player.cs:51691-51721`: the front arm's `num12 = progress * 2`
+        // `Player.cs:51691-51721`: the front arm's `num16 = progress * 2`
         // two-cycle table; the back arm Full at -PI/16 (no direction term).
         let mut p = Player::spawn(&World::new("t".into(), 64, 800));
-        let held = inputs(11, 0.0, 40.0, 20.0); // progress 1 -> num12 2 -> Full
+        let held = inputs(11, 0.0, 40.0, 20.0); // progress 1 -> num16 2 -> Full
         p.apply_item_composite_arms(&held);
         assert_eq!(p.composite_front.stretch, CompositeStretch::Full);
         assert_eq!(p.composite_back.stretch, CompositeStretch::Full);
@@ -48479,14 +48559,14 @@ mod s1_player_composite_tests {
             (p.composite_back.rotation + std::f32::consts::PI / 16.0).abs() < 1e-6,
             "the back arm's constant pose"
         );
-        let held = inputs(11, 0.75, 40.0, 20.0); // progress 0.25 -> num12 0.5 -> ThreeQuarters
+        let held = inputs(11, 0.75, 40.0, 20.0); // progress 0.25 -> num16 0.5 -> ThreeQuarters
         p.apply_item_composite_arms(&held);
         assert_eq!(p.composite_front.stretch, CompositeStretch::ThreeQuarters);
     }
 
     #[test]
     fn s1_pc_the_rapier_stretch_walks_quarter_to_full() {
-        // `Player.cs:51889-51911`: `num20 = 1 - (anim % useAnim)/useAnim`;
+        // `Player.cs:51889-51911`: `num24 = 1 - (anim % useAnim)/useAnim`;
         // the stretch Quarter (<=0.33) -> ThreeQuarters -> Full.
         // c1325 — the C# decrements `itemAnimation` after StartActualUse
         // (`:43194`, `:43224`) before `AnimatePlayerAndGetItemFrame` (`:43256`)
@@ -48498,15 +48578,15 @@ mod s1_player_composite_tests {
         let held = inputs(13, 12.0 / 13.0, 12.0, 13.0);
         p.apply_item_composite_arms(&held);
         assert_eq!(p.composite_front.stretch, CompositeStretch::Quarter);
-        // The late swing: anim = 5 of 20 -> num20 = 0.75 -> Full.
+        // The late swing: anim = 5 of 20 -> num24 = 0.75 -> Full.
         let held = inputs(13, 0.25, 5.0, 20.0);
         p.apply_item_composite_arms(&held);
         assert_eq!(p.composite_front.stretch, CompositeStretch::Full);
-        // The mid swing: anim = 10 of 20 -> num20 = 0.5 -> ThreeQuarters.
+        // The mid swing: anim = 10 of 20 -> num24 = 0.5 -> ThreeQuarters.
         let held = inputs(13, 0.5, 10.0, 20.0);
         p.apply_item_composite_arms(&held);
         assert_eq!(p.composite_front.stretch, CompositeStretch::ThreeQuarters);
-        // The late swing: anim = 15 of 20 -> num20 = 0.25 -> Quarter.
+        // The late swing: anim = 15 of 20 -> num24 = 0.25 -> Quarter.
         let held = inputs(13, 0.25, 15.0, 20.0);
         p.apply_item_composite_arms(&held);
         assert_eq!(p.composite_front.stretch, CompositeStretch::Quarter);
@@ -54773,8 +54853,10 @@ mod audit3_f513_tests {
     }
 
     /// c1355 — `Player.cs:20307-20310`: the Lawn Mower (4049) puff runs at
-    /// the HorizontalMovement tail, after the direction writes, so the dust
-    /// anchor reads the post-turn facing (`ChangeDir`, `:19957`).
+    /// the HorizontalMovement tail, after the direction writes. For the
+    /// mower (useTurn=false) during a swing (itemAnimation >= 1, `:20434`)
+    /// the direction lock `:19950` keeps the facing, so the anchor is
+    /// mcx + 38 - 16 = mcx + 22.
     #[test]
     fn audit3_c1355_mow_lawn_runs_at_horizontal_movement_tail() {
         let w = ground_world();
@@ -54787,23 +54869,47 @@ mod audit3_f513_tests {
         p.facing = 1;
         p.control_left = true;
         p.control_right = false;
+        // A consistent swing state: itemAnimation 30 (0.5 s) with the
+        // mower's useTurn=false (`Item.cs:40737-40745`/`:41221`).
         p.frame_inputs.swing_anim = 0.5;
         p.frame_inputs.swing_anim_max = 1.0;
-        p.horizontal_movement(&w, PlayerInput::default(), 0.0);
-        assert_eq!(p.facing, -1, "the left key turned the player first");
+        p.horizontal_movement(
+            &w,
+            PlayerInput {
+                item_in_use: true,
+                held_use_turn: false,
+                ..Default::default()
+            },
+            0.0,
+        );
+        assert_eq!(p.facing, 1, "useTurn=false locks the facing mid-swing (:19950)");
         let dust = p
             .take_mow_lawn_dust()
             .expect("the puff is queued at the horizontal_movement tail");
         let (mcx, _) = p.mounted_center();
         // `:20438`: vector = MountedCenter + (direction * 38, ...);
-        // `:20450-20451`: a = vector + (direction * -16, -4). The direction
-        // is -1 after the turn, so a.x = mcx - 38 + 16 = mcx - 22.
-        let expected_a_x = mcx - 22.0;
+        // `:20453`: a = vector + (direction * -16, -4). direction = 1, so
+        // a.x = mcx + 38 - 16 = mcx + 22.
+        let expected_a_x = mcx + 22.0;
         assert!(
             (dust.a.x - expected_a_x).abs() < 1e-3,
-            "post-turn anchor: expected {expected_a_x}, got {}",
+            "anchor: expected {expected_a_x}, got {}",
             dust.a.x
         );
+        // With no swing (itemAnimation == 0) the left key turns the player
+        // and no puff is queued (`:20434` itemAnimation < 1 returns).
+        let mut q = Player::spawn(&w);
+        q.held_item_kind = 4049;
+        q.misc_counter = 0;
+        q.vy = 0.0;
+        q.x = 100.0;
+        q.y = 100.0;
+        q.facing = 1;
+        q.control_left = true;
+        q.control_right = false;
+        q.horizontal_movement(&w, PlayerInput::default(), 0.0);
+        assert_eq!(q.facing, -1, "idle player turns on the left key (:19950)");
+        assert!(q.take_mow_lawn_dust().is_none(), "no swing -> no puff (:20434)");
     }
 }
 
@@ -54870,8 +54976,9 @@ mod audit3_f514_tests {
     /// c1358 — `Player.cs:25196-25199`: `Utils.JustBecameTrue(controlArmorSetAbility,
     /// ref releaseArmorSetAbility)` calls `KeyDoubleTap(Reversed ? 1 : 0)` on the
     /// rising edge only; `KeyDoubleTap`'s Vortex arm (`:57526-57529`) toggles the
-    /// stealth. The input wiring (`input_map.rs` / `world_sim/player.rs`) is the
-    /// pending cross-file half; the witness drives the Player field directly.
+    /// stealth. The input path (`world_sim/player.rs::player_input` →
+    /// `PlayerInput.armor_set_ability`) fills the field; the witness drives
+    /// the Player field directly.
     #[test]
     fn audit3_c1358_armor_set_ability_edge_calls_key_double_tap() {
         let w = ground_world();

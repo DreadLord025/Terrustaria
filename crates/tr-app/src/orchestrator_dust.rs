@@ -1015,6 +1015,7 @@ pub(crate) fn spawn_orchestra(
     players: &crate::orch_dispatch::D54Players<'_>,
     flashy_effects_world: bool,
     shimmer_alpha: f32,
+    audio: Option<&mut crate::audio::Audio>,
 ) {
     use orchestra_kind::*;
     match kind {
@@ -1051,7 +1052,7 @@ pub(crate) fn spawn_orchestra(
         _ if orchestra_kind::UNPORTED.contains(&kind) => report_unported_kind(kind),
         // The d54 half of the ONE composed router (research/131 §8.5):
         // its 31 kind bytes (24 arms) own the remaining ported bodies.
-        _ => crate::orch_dispatch::spawn_orchestra_d54(kind, s, rng, gen_rng, disco, dust, ctx, world, players, flashy_effects_world, shimmer_alpha),
+        _ => crate::orch_dispatch::spawn_orchestra_d54(kind, s, rng, gen_rng, disco, dust, ctx, world, players, flashy_effects_world, shimmer_alpha, audio, Some(gore)),
     }
 }
 

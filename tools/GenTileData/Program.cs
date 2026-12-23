@@ -269,11 +269,34 @@ foreach (Match m in Regex.Matches(mainSrc,
     }
 }
 
-// `Main.tileObsidianKill` is the `tileLavaDeath` SNAPSHOT copied at
-// `Main.cs:8263-8269` (before the `:9986-9995` team-platform loop), then the
-// explicit writes / echo-furniture calls. Clone BEFORE the loop expansion so
-// the later 435-439 `tileLavaDeath` writes do not leak into this table.
-var obsidianKill = (bool[])mainBools["tileLavaDeath"].Clone();
+// `Main.tileObsidianKill` is the `tileLavaDeath` SNAPSHOT copied in
+// `Initialize_TileAndNPCData2` (`Main.cs:8549-8555`), then the explicit
+// writes / echo-furniture calls. C# calls `Initialize_TileAndNPCData1`
+// (`Main.cs:6894`) BEFORE Data2, so the `:10272-10281` 435-439
+// `tileLavaDeath` loop (Data1) is already set when the snapshot runs; Data2's
+// `tileLavaDeath` writes AFTER the snapshot (`:8586-8671`) are too late and
+// must not leak into this table. Data1 sits after Data2 in the file, so
+// replay C# execution order: every literal `tileLavaDeath` write outside
+// Data2's post-snapshot tail, then the pre-snapshot loops (435-439).
+var mainLines = mainSrc.Split('\n');
+var obsSnapshotLine = FindLine(mainLines, "tileObsidianKill[j] = true");
+var data1StartLine = FindLine(mainLines, "private static void Initialize_TileAndNPCData1");
+var obsidianKill = new bool[TileCount];
+for (int i = 0; i < mainLines.Length; i++)
+{
+    if (i > obsSnapshotLine && i < data1StartLine) continue;
+    var om = Regex.Match(mainLines[i],
+        @"^\s*(?:Main\.)?tileLavaDeath\[(\d+)\]\s*=\s*(true|false)\s*;");
+    if (!om.Success) continue;
+    var idx = int.Parse(om.Groups[1].Value);
+    if (idx >= 0 && idx < TileCount) obsidianKill[idx] = om.Groups[2].Value == "true";
+}
+var preSnapshotSrc = string.Join('\n', mainLines[data1StartLine..]) + "\n" +
+                     string.Join('\n', mainLines[..(obsSnapshotLine + 1)]);
+var obsidianLoopBools = boolArrays.ToDictionary(n => n, _ => new bool[TileCount]);
+obsidianLoopBools["tileLavaDeath"] = obsidianKill;
+ApplyLoopAssignments(preSnapshotSrc, obsidianLoopBools,
+                     new byte[TileCount], new byte[WallCount]);
 
 // B2-1: the static constructors assign `Main.tile*` from counted `for` loops
 // too, not only literal indices. `Main.cs:10334-10342` (255-268: gemspark
@@ -377,6 +400,21 @@ if (switchLine >= 0)
     }
 }
 
+// `Main.tileNoAttach` is the exclude set of the `case 51` merge call
+// (`WorldGen.cs:83579`); it is not one of the emitted `mainBools` tables, so
+// resolve it locally (literal writes + the pre-snapshot loops, `Main.cs:10277`).
+var noAttachBools = new bool[TileCount];
+foreach (Match m in Regex.Matches(mainSrc,
+             @"^\s*(?:Main\.)?tileNoAttach\[(\d+)\]\s*=\s*(true|false)\s*;",
+             RegexOptions.Multiline))
+{
+    var idx = int.Parse(m.Groups[1].Value);
+    if (idx >= 0 && idx < TileCount) noAttachBools[idx] = m.Groups[2].Value == "true";
+}
+ApplyLoopAssignments(preSnapshotSrc,
+                     new Dictionary<string, bool[]> { ["tileSolid"] = new bool[TileCount], ["tileNoAttach"] = noAttachBools },
+                     new byte[TileCount], new byte[WallCount]);
+
 var mergeCalls = 0;
 for (int i = bodyStart; i < wgLines.Length; i++)
 {
@@ -401,11 +439,27 @@ for (int i = bodyStart; i < wgLines.Length; i++)
     var callArgs = SplitTopLevel(sb.ToString()).Select(a => a.Trim()).ToList();
     if (callArgs.Count < 2) continue;
 
-    // The first two arguments are (myType, lookfor); the rest are ref neighbour slots.
+    // The first two arguments are (myType, lookfor). The 6/10-argument
+    // overloads continue with `ref` neighbour slots (`WorldGen.cs:82504`,
+    // `:82544`, `:82580`); the 11-argument overloads take an `exclude` 3rd
+    // argument that drops ids from the lookfor (`:82616` int id, `:82652`
+    // bool[] set).
     var myTokens = ResolveMy(callArgs[0], callArgs[1], i, caseAt, wgLines, mainBools);
     if (myTokens.Count == 0) continue;
     var look = ResolveLook(callArgs[1], sets, mainBools, largeFrames);
     if (look.Count == 0) continue;
+    if (callArgs.Count >= 3 && !callArgs[2].StartsWith("ref ", StringComparison.Ordinal))
+    {
+        var excludeToken = callArgs[2];
+        var exclude = excludeToken == "Main.tileNoAttach"
+            ? Enumerable.Range(0, TileCount).Where(k => noAttachBools[k]).ToList()
+            : ResolveLook(excludeToken, sets, mainBools, largeFrames);
+        if (exclude.Count == 0)
+            throw new Exception(
+                $"unresolved TileMergeAttempt exclude '{excludeToken}' (WorldGen.cs:{i + 1})");
+        look = look.Where(id => !exclude.Contains(id)).ToList();
+        if (look.Count == 0) continue;
+    }
 
     foreach (var mine in myTokens)
         foreach (var other in look)
@@ -739,13 +793,14 @@ foreach (var name in boolArrays)
     EmitSet(sbSets, ToRustName(name), Enumerable.Range(0, TileCount).Where(i => mainBools[name][i]));
 EmitSet(sbSets, "MERGES_WITH_ALL", Enumerable.Range(0, TileCount).Where(i => mergesWithAll[i]));
 
-// `Main.tileObsidianKill` (`Main.cs:8265-8295` + the echo-furniture helper
-// :8404-8408 + the :9708 write) — the liquid-merge gate's table. The C#
-// copies `tileLavaDeath` into it (:8265-8269), then applies the explicit
-// writes in file order (the bed's `tileObsidianKill[88] = false` overrides
-// its `tileLavaDeath[88] = true`), then `AddEchoFurnitureTile`'s call list
-// (:8412-8420) marks the echo set. The snapshot itself is taken above, before
-// the loop expansion (the copy precedes the 435-439 loop).
+// `Main.tileObsidianKill` (`Main.cs:8556-8581` + the echo-furniture helper
+// :8712-8717 + the :9994 Data1 write) — the liquid-merge gate's table. The C#
+// snapshot copies `tileLavaDeath` into it (:8549-8555), then applies the
+// explicit writes in file order (the bed's `tileObsidianKill[88] = false`
+// overrides its `tileLavaDeath[88] = true`), then `AddEchoFurnitureTile`'s
+// call list (:8698-8706) marks the echo set. The snapshot itself is replayed
+// above from the pre-snapshot `tileLavaDeath` state (Data1 + Data2 up to
+// :8548, including the 435-439 loop; Data2 post-snapshot writes excluded).
 foreach (Match m in Regex.Matches(mainSrc,
              @"^\s*(?:Main\.)?tileObsidianKill\[(\d+)\]\s*=\s*(true|false)\s*;",
              RegexOptions.Multiline))

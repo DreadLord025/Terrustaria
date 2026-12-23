@@ -133,8 +133,8 @@ fn dig_extra_holes(world: &mut World, rng: &mut Rng) {
     // `TileRunnerOpts::for_world` copies the world's classic seed flags
     // (vanilla's drunk/remix/for-the-worthy runner modifiers fire on EVERY
     // `TileRunner` call, `WorldGen.cs:77902-77912`, TileRunner at `:77820`),
-    // which needs the
-    // immutable borrow to end before the `&mut World` walk below.
+    // which needs the immutable borrow to end before the `&mut World` walk
+    // below.
     let runner_opts = TileRunnerOpts::for_world(world);
     let world_surface = world.world_surface;
     let count = (world.width as f64 * 0.1) as i32;
@@ -168,14 +168,14 @@ fn dig_extra_holes(world: &mut World, rng: &mut Rng) {
     }
 }
 
-/// Marks one cell `fullbrightBlock` (`:2869-2871`).
+/// Marks one cell `fullbrightBlock` (`:2889`).
 fn set_fullbright(world: &mut World, x: i32, y: i32) {
     if let Some(t) = world.tile_mut(x, y) {
         t.flags |= crate::tile::FLAG_FULLBRIGHT;
     }
 }
 
-/// `SecretSeed.DoRoundLandMasses` (`WorldGen.cs:2861-2953`): the three big
+/// `SecretSeed.DoRoundLandMasses` (`WorldGen.cs:2857-2960`): the three big
 /// round masses + the `W·10` small ones, each painted `fullbrightBlock`, the
 /// non-masked interior cleared, then the mask cleared world-wide.
 fn do_round_land_masses(
@@ -190,7 +190,7 @@ fn do_round_land_masses(
     gv.landmass_data.clear();
     for i in 0..3 {
         let mut radius = rng.range(235, 266);
-        // `WorldGen.cs:2869`: the unconditional `vector` draw. `case 0` keeps
+        // `WorldGen.cs:2865`: the unconditional `vector` draw. `case 0` keeps
         // it; `case 1`/`case 2` overwrite it and the draw is discarded.
         let (mut cx, mut cy) = (
             115 + rng.range(0, 20),
@@ -304,7 +304,7 @@ fn do_round_land_masses(
     }
 }
 
-/// `WorldGen.cs:12435-12461`: the `0.002·W·H` two-anchor grass scatter.
+/// `WorldGen.cs:12477-12503`: the `0.002·W·H` two-anchor grass scatter.
 fn grass_scatter(world: &mut World, rng: &mut Rng, surface_low: i32, surface_high: i32) {
     const TILE_DIRT: u16 = 0;
     const TILE_GRASS: u16 = 2;
@@ -355,8 +355,9 @@ mod tests {
     }
 
     /// `DoDigExtraHoles` carves only under the flag: with it off the Grass
-    /// pass only scatters grass (the active-tile count is unchanged) and the
-    /// flagged call removes tiles.
+    /// pass only runs the grass scatter (which itself may activate an
+    /// inactive centre surrounded by four active dirt tiles), and the flagged
+    /// call removes tiles.
     #[test]
     fn dig_extra_holes_carves_only_under_the_flag() {
         let base = GenOptions {
@@ -370,16 +371,10 @@ mod tests {
             micro_flags: MicroSeedFlags::from(MicroSeedFlags::DIG_EXTRA_HOLES),
             ..base.clone()
         });
-        // The scatter never changes the active-tile census, so the classic
-        // world has the same active count as the same seed with the flag
-        // off, while the flagged world has strictly fewer active tiles.
-        assert_eq!(
-            active_tiles(&classic),
-            active_tiles(&generate(&GenOptions {
-                micro_flags: MicroSeedFlags::none(),
-                ..base.clone()
-            }))
-        );
+        // Both worlds run the same deterministic Grass pass, so comparing
+        // the same seed with the flag off (`classic`) against the flagged
+        // world isolates the carve (the scatter's own activations cancel
+        // between the two): the flagged world has strictly fewer tiles.
         assert!(
             active_tiles(&flagged) < active_tiles(&classic),
             "the flagged world must carve: classic {} flagged {}",

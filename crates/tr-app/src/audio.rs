@@ -7056,6 +7056,10 @@ pub struct MusicEnv {
     pub ambient_volume: f32,
     /// Music id of the nearest active boss (`NPCID → newMusic`), if any.
     pub boss_music: Option<u32>,
+    /// The TOW boss-scan pick (`Main.cs:11967-12068`, `:12150-12217`),
+    /// keyed by the NPC type / `num2` slot — not the normal-ladder track
+    /// (AUDIT-4 c3993: limbs 128-131 / 135-136 must not become 80).
+    pub tow_boss_music: Option<u32>,
     /// `Main.time` (0..54000).
     pub clock: f64,
     // — the M6-MUSIC-1 chain inputs (`UpdateAudio_DecideOnNewMusic`,
@@ -7166,6 +7170,9 @@ pub struct MusicEnv {
     /// `(rockLayer-50)*16 + screenHeight/2` (the jungle's hysteresis),
     /// `worldSurface*16 + screenHeight/2` — plus the scene centre Y.
     pub center_y: f32,
+    /// `SceneMetrics.Center.X` (px) — the remix blood-moon `Center.X/16`
+    /// 37 %..63 % mid-world band (`Main.cs:12230`, `:12927`).
+    pub center_x: f32,
     pub surface_band_px: f32,
     pub rock_band_px: f32,
     /// The RAW `rockLayer * 16` (no `+ screenHeight/2`): the remix eclipse
@@ -7176,6 +7183,10 @@ pub struct MusicEnv {
     /// `Main.maxTilesY` in tiles — the remix underground mood override's
     /// depth cap (`Main.cs:13122`: `Center.Y / 16 < maxTilesY - 350`).
     pub max_tiles_y: f32,
+    /// `Main.maxTilesX` in tiles — the remix blood-moon centre-X band
+    /// (`Main.cs:12927`/`:12230`: `Center.X/16` inside
+    /// `maxTilesX*0.37+50 .. maxTilesX*0.63`).
+    pub max_tiles_x: f32,
     /// `Main.cloudAlpha == 0 && !windy` — the town arm's quiet-sky gate.
     pub quiet_sky: bool,
     /// `Main.gameMenu` (`Main.cs:12719`) - the front-end screens, where the
@@ -7290,37 +7301,74 @@ pub fn boss_music_track(npc_kind: i32) -> Option<u32> {
     Some(track)
 }
 
-/// `Main.cs:11967-12038` (`switch (npc[i].type)` → `num2`), `:12061-12064`
-/// (the generic-boss `num2 = 1` arm), `:12072-12125` (`num2` → `flag*`) and
-/// `:12150-12217` (`flag*` → `newMusic`) — the TOW boss track. AUDIT-3
-/// c0460: the port carried the normal-ladder track in
-/// [`MusicEnv::boss_music`] and collapsed every boss to OtherworldBoss (81);
-/// this table maps that track back to the C# TOW pick. Every kind
-/// [`boss_music_track`] maps has a distinct normal track, so the inverse is
-/// exact for the ported bosses; the invasion-group re-slot
-/// (`:12039-12056`, all → 82) is unported with the invasion flags.
-fn tow_boss_music(normal_track: u32) -> u32 {
-    match normal_track {
-        // 113/114 -> num2 3 -> flag4 -> 87 (`:11974-11977`, `:12186-12189`).
-        12 => 87,
-        // 262..264 -> num2 6 -> flag7 -> 85 (`:11995-11999`, `:12166-12169`).
-        24 => 85,
-        // 398 -> num2 7 -> flag8 -> 84 (`:12000-12002`, `:12150-12153`).
-        38 => 84,
-        // 422/493/507/517 -> num2 10 -> flag11 -> 83 (`:12003-12008`,
-        // `:12162-12165`).
-        34 => 83,
-        // 125/126, 127/134 (the heads; limbs share the normal track), 245,
-        // 439, 657, 636, 370, 668 -> num2 2/13/14/15/16 -> flags
-        // 3/14/15/16/2 -> 80 (`:11978-11994`, `:12009-12012`,
-        // `:12026-12038`, `:12170-12205`).
-        97 | 92 | 98 | 17 | 94 | 56 | 57 | 58 | 90 => 80,
-        // 13/14/15, 266, 222 -> num2 1 -> 81 (`:11969-11988`,
-        // `:12182-12185`); 35/36 and 50 have no TOW case -> the generic-boss
-        // arm num2 1 -> 81 (`:12061-12064`); `GENERIC_BOSS_MUSIC` (5) -> 81.
-        99 | 13 | 96 | 104 | 93 | 5 => 81,
-        // Unknown (including the remix+getGood slot 17 -> flag17 -> 81,
-        // `:12057-12060`, `:12154-12157`) falls to the generic boss 81.
+/// `Main.cs:11967-12068` — the TOW boss scan's `switch (npc[i].type)` →
+/// `num2` slot, after the remix/getGood override (`:12057-12060`) and the
+/// generic-boss arm (`:12061-12064`). `None` = `continue` (`:12065-12068`):
+/// the Skeletron Prime arms 128-131 and Destroyer segments 135-136 have no
+/// TOW case and are not `boss`, so they never contribute the TOW pick (the
+/// old normal-track inversion turned them into 80, AUDIT-4 c3993).
+/// `state_slot20` is the 438 (`ai[1] == 1`) / 379 (`ai[3] >= 0`) arm
+/// (`:12012-12025`) and `remix_good` is `remixWorld && getGoodWorld`.
+pub fn tow_boss_slot(
+    npc_kind: i32,
+    boss: bool,
+    state_slot20: bool,
+    remix_good: bool,
+) -> Option<i32> {
+    let mut slot = match npc_kind {
+        // 13/14/15, 266, 222 -> num2 1.
+        13 | 14 | 15 | 266 | 222 => 1,
+        // 125/126, 127/134 (the heads only), 245, 439 -> num2 2.
+        125 | 126 | 127 | 134 | 245 | 439 => 2,
+        // 113/114 -> num2 3.
+        113 | 114 => 3,
+        // 262..264 -> num2 6.
+        262..=264 => 6,
+        // 398 -> num2 7.
+        398 => 7,
+        // 422/493/507/517 -> num2 10.
+        422 | 493 | 507 | 517 => 10,
+        // 657/636/370/668 -> num2 13/14/15/16.
+        657 => 13,
+        636 => 14,
+        370 => 15,
+        668 => 16,
+        _ => 0,
+    };
+    if state_slot20 {
+        slot = 2; // `:12012-12025`
+    }
+    if remix_good && matches!(npc_kind, 125 | 126 | 127 | 134) {
+        slot = 17; // `:12057-12060`
+    }
+    if slot == 0 && boss {
+        slot = 1; // `:12061-12064`
+    }
+    (slot != 0).then_some(slot)
+}
+
+/// `Main.cs:12072-12125` (`num2` → `flag*`) and `:12150-12217` (`flag*` →
+/// `newMusic`) — the TOW boss track for one `num2` slot. The scan breaks on
+/// the first intersecting NPC, so exactly one flag is ever set.
+pub fn tow_boss_track(slot: i32) -> u32 {
+    match slot {
+        // slot 2 -> flag3, 13 -> flag14, 14 -> flag15, 15 -> flag16,
+        // 16 -> flag2: all 80 (`:12170-12181`, `:12198-12205`).
+        2 | 13 | 14 | 15 | 16 => 80,
+        // slot 3 -> flag4 -> 87 (`:12186-12189`).
+        3 => 87,
+        // slot 6 -> flag7 -> 85 (`:12166-12169`).
+        6 => 85,
+        // slot 7 -> flag8 -> 84 (`:12150-12153`).
+        7 => 84,
+        // slot 10 -> flag11 -> 83 (`:12162-12165`).
+        10 => 83,
+        // slot 8/9/11/12 -> flag9/flag10/flag12/flag13 -> 82
+        // (`:12158-12161`, `:12206-12217`); the invasion groups re-slot
+        // here (`:12039-12056`).
+        8 | 9 | 11 | 12 => 82,
+        // slot 1 -> flag -> 81 (`:12182-12185`), 17 -> flag17 -> 81
+        // (`:12154-12157`), 4/5 -> flag5/flag6 -> 81 (`:12190-12197`).
         _ => 81,
     }
 }
@@ -7924,9 +7972,7 @@ impl MusicSystem {
     /// Otherworld ("TOW") ladder. It normally runs on a drunk, non-remix,
     /// non-For-the-Worthy world (`Main.cs:11358-11377`); the Party Girl's
     /// `swapMusic` toggle can also run it on any other world, so the
-    /// `Main.remixWorld` arms are live (and ported below — the remix
-    /// blood-moon depth/X arms await the `rock_layer_px`/`center_x` inputs,
-    /// see AUDIT-3 c0461). The boss scan's per-type table is keyed through
+    /// `Main.remixWorld` arms are live (and ported below). The boss scan's per-type table is keyed through
     /// [`tow_boss_music`] from [`MusicEnv::boss_music`]. The credits-roll
     /// arm (89) heads the TOW chain too (`:12142-12145`), and the front end
     /// never runs this ladder (`Main.gameMenu` resets `swapMusic`,
@@ -7970,11 +8016,31 @@ impl MusicSystem {
             self.new_music = 79;
             return;
         }
-        // `:12226-12233` — the two remix blood-moon 79 arms (depth compare
-        // against `rockLayer*16`, then the `Center.X/16` 37 %..63 % band)
-        // need `center_x`/`max_tiles_x` inputs `MusicEnv` does not carry yet
-        // (the raw depth is now `rock_layer_px`) — cross-file (app/frame/world.rs), AUDIT-3
-        // c0461.
+        // `:12226-12229` — the remix blood-moon depth arm: RAW
+        // `rockLayer*16` (`rock_layer_px`), `<= UnderworldLayer*16` is
+        // `!env.underworld`.
+        if env.remix_world
+            && env.blood_moon
+            && !env.crimson
+            && !env.corrupt
+            && env.center_y > env.rock_layer_px
+            && !env.underworld
+        {
+            self.new_music = 79;
+            return;
+        }
+        // `:12230-12233` — the remix blood-moon centre-X band arm (below the
+        // underworld line, `Center.X/16` inside `maxTilesX*0.37+50 ..
+        // maxTilesX*0.63`).
+        if env.remix_world
+            && env.blood_moon
+            && env.underworld
+            && env.center_x / 16.0 > env.max_tiles_x * 0.37 + 50.0
+            && env.center_x / 16.0 < env.max_tiles_x * 0.63
+        {
+            self.new_music = 79;
+            return;
+        }
         // `:12234-12237`.
         if env.shimmer {
             self.new_music = 72;
@@ -8192,10 +8258,6 @@ impl MusicSystem {
         // `Main.cs:12923-12930` — the remix-world blood-moon arms, sited
         // between the slime-rain 48 arm above and the shimmer arm below.
         // The depth compare is the RAW `rockLayer*16` (`rock_layer_px`).
-        // AUDIT-19 `a19-audio-music-ladder-13` (PARTIAL): the C# pairs this
-        // depth arm with a second centre-X band arm (`Center.X/16` inside
-        // `maxTilesX*0.37+50 .. maxTilesX*0.63`, also → 2) that needs
-        // `center_x`/`max_tiles_x` inputs `MusicEnv` does not carry yet.
         // `!env.underworld` is the C# `Center.Y <= UnderworldLayer*16`.
         if env.remix_world
             && env.blood_moon
@@ -8203,6 +8265,18 @@ impl MusicSystem {
             && !env.crimson
             && env.center_y > env.rock_layer_px
             && !env.underworld
+        {
+            self.new_music = 2;
+            return;
+        }
+        // `Main.cs:12927-12930` — the second arm: below the underworld line
+        // and `Center.X/16` inside `maxTilesX*0.37+50 .. maxTilesX*0.63`
+        // (no corrupt/crimson guard in C#).
+        if env.remix_world
+            && env.blood_moon
+            && env.underworld
+            && env.center_x / 16.0 > env.max_tiles_x * 0.37 + 50.0
+            && env.center_x / 16.0 < env.max_tiles_x * 0.63
         {
             self.new_music = 2;
             return;
@@ -8945,6 +9019,8 @@ fn env(day: bool) -> MusicEnv {
         surface_band_px: 1000.0,
         rock_band_px: 2000.0,
         rock_layer_px: 2000.0,
+        center_x: 0.0,
+        max_tiles_x: 0.0,
         jungle_deep_band_px: 1500.0,
         max_tiles_y: 1200.0,
         quiet_sky: true,
@@ -9122,15 +9198,16 @@ mod tests {
     #[test]
     fn w4_g24_the_ambience_stop_pair_and_the_tracked_pool_drain() {
         let mut audio = Audio::new(None);
-        let mut rng = tr_core::unified_random::UnifiedRandom::new(7);
-        let peek = rng.peek();
+        // AUDIT-4 c4017: `stop_waterfall_ambience` / `play_tracked_global` take
+        // no RNG stream, so draw-freeness is structural (the old `rng.peek()`
+        // witness was vacuous); the stop-count / drain assertions are the real
+        // contract.
         assert_eq!(audio.liquid_ambience_stop_count(), 0);
         audio.stop_waterfall_ambience();
         audio.stop_waterfall_ambience();
         assert_eq!(audio.liquid_ambience_stop_count(), 2, "each call counts");
         assert!(!audio.liquid_loop_playing(0), "dead slots stay dead");
         assert!(!audio.liquid_loop_playing(1));
-        assert_eq!(rng.peek(), peek, "the sentinel pair draws nothing");
         // The tracked pool: one entry lands, StopAll clears it.
         audio.insert_test_cue("menu_accept");
         let style = menu_accept_style();
@@ -9151,13 +9228,11 @@ mod tests {
     /// non-4 arm) and draws nothing. WRITTEN NOT RUN (code-only).
     #[test]
     fn w4_g21_the_destroyer_roar_default_style_is_one() {
-        use tr_core::unified_random::UnifiedRandom;
         let mut audio = Audio::new(None);
-        let mut rng = UnifiedRandom::new(7);
-        let peek = rng.peek();
         assert_eq!(audio.play_roar(1, 0.0, 0.0), Some("Roar_1"));
         assert_eq!(crate::sound::roar_case15(1, false), Some((1, 1.0)));
-        assert_eq!(rng.peek(), peek, "the default-style roar is draw-free");
+        // AUDIT-4 c4017: neither `play_roar` nor `roar_case15` takes an RNG
+        // stream, so draw-freeness is structural (no `rng.peek()` witness).
     }
 
     /// AUDIT-19 `a04-s013-2` — the case-29 reachability gate the NPC layer must

@@ -1320,6 +1320,10 @@ pub fn draw_hud(
     // `Main.LocalPlayerHasPendingInventoryActions()` (`Main.cs:43731-43738`):
     // the quick-stack/sort hover gate (`:41842`/`:41878`; c0743).
     pending_inventory_actions: bool,
+    // `Main.CaptureModeDisabled` (`Main.cs:293`): the hovered page-tab 3
+    // label is `Lang.inter[115]` while it is set and `Lang.inter[81]`
+    // otherwise (`Main.cs:42254`).
+    capture_mode_disabled: bool,
 ) {
     let zoom = zoom / ui_scale.max(1e-6);
     // `Main.LocalPlayer.hasRainbowCursor` (`Player.cs:2002`, cleared in
@@ -1739,7 +1743,7 @@ pub fn draw_hud(
     // grid): the hovered buff slot, whose name/tooltip the misc branch prints
     // (`:42434-42454`). `None` on every other page.
     let mut open_buff_hover: Option<usize> = None;
-    // W4-f28 — the hovered shop stock row (`Main.cs:41811-41814`'s
+    // W4-f28 — the hovered shop stock row (`Main.cs:42908-42911`'s
     // `ItemSlot.Handle` context-15 hover); set by the shop draw block.
     let mut shop_hover: Option<&crate::shop::ShopEntry> = None;
     // `Main.LocalPlayer.chest` (`Player.cs:2876`) — the favourite rows'
@@ -1764,9 +1768,9 @@ pub fn draw_hud(
     // The hovered loadout button's `UI.LoadoutN` mouse text
     // (`Main.DrawLoadoutButtons:41972`), printed instead of an item tooltip.
     let mut loadout_hover_text: Option<String> = None;
-    // `Main.DrawDefenseCounter`'s hover text (`Main.cs:42160-42180`), printed
+    // `Main.DrawDefenseCounter`'s hover text (`Main.cs:43285-43305`), printed
     // through the pending-mouse-text layer; it also sets `mouseInterface`
-    // (`:42162`), so it suppresses the slot tooltip under the shield.
+    // (`:43287`), so it suppresses the slot tooltip under the shield.
     let mut defense_hover_text: Option<String> = None;
     // c2533 — the crafting filter tab label and the recipe tooltip are pending
     // mouse texts in C#: `HoverOverCraftingItemButton` only sets `HoverItem` +
@@ -1785,6 +1789,11 @@ pub fn draw_hud(
     // (`Main.cs:43628-43635`, `Lang.inter[5]`/`[6]`): captured while the
     // inventory draws, emitted through the pending-mouse-text pass below.
     let mut hotbar_lock_text: Option<String> = None;
+    // `Main.cs:42242-42257`: a hovered equipment page tab sets
+    // `hoverItemName` to the tab label (`Lang.inter[80]`/`[79]` and
+    // `CaptureModeDisabled ? Lang.inter[115] : Lang.inter[81]`), printed
+    // through the pending-mouse-text pass below.
+    let mut page_tab_text: Option<String> = None;
     // F379/c2601 — `Main.HoverOverCraftingItemButton`'s
     // `if (focusRecipe != recipeIndex) HoverItem.tooltipSlot = 1;`
     // (`Main.cs:43389-43392`): set while the crafting panel draws, consumed by
@@ -1913,8 +1922,8 @@ pub fn draw_hud(
             &mut *chest_panel.button_scales,
             &mut *chest_panel.button_hovered,
             glow,
-            // `Main.cs:41833`: the raw `chest != -1 || npcShop > 0` gate for
-            // the quick-stack/sort row.
+            // `Main.cs:42930-42995`: the raw `chest == -1 && npcShop == 0` gate
+            // for the quick-stack/sort row (`:42930`/`:42967`).
             inventory::chest_or_shop_open(
                 chest_panel.chest,
                 shop.is_some(),
@@ -1926,7 +1935,7 @@ pub fn draw_hud(
             // `Main.editChest` (`Main.cs:1747`): the buttons' +24 y (K1-1).
             edit_chest,
             // `Player.hideVisibleAccessory` + `Main.mouseItem.IsAir`: the
-            // accessory visible/hidden ticks (`Main.cs:41425-41460`).
+            // accessory visible/hidden ticks (`Main.cs:42518-42555`).
             hide_visible_accessory,
             mouse_item_is_air,
             // `Main.cs:41381-41382`: the LIVE Demon Heart / master show pair
@@ -1937,7 +1946,7 @@ pub fn draw_hud(
             hide_misc,
             unlocked_super_cart,
             enabled_super_cart,
-            // The quick-stack/sort buttons (`Main.cs:41833-41897`).
+            // The quick-stack/sort buttons (`Main.cs:42930-42995`).
             stack_to_chests_mode,
             all_chest_stack_hover,
             inventory_sort_hover,
@@ -1978,8 +1987,8 @@ pub fn draw_hud(
         // `ItemSlot.MouseHover` (`ItemSlot.cs:3175-3177`): every non-air
         // hovered item stamps `_customCurrencyForSavings` with its
         // `shopSpecialCurrency` (plain items −1). The grid/coin/equipment
-        // hovers run BEFORE the reforge draw in the C# (`Main.cs:41022-
-        // 41039`/`:41762` vs `:41637`); the port's grid items are all
+        // hovers run BEFORE the reforge draw in the C# (`Main.cs:42108-42127`
+        // /`:42543` vs `:42731`); the port's grid items are all
         // plain (the shop rows live in their own stock), so the stamp is
         // the item default −1 — it clears a latched medal display.
         if let Some(h) = open_hover {
@@ -1989,7 +1998,7 @@ pub fn draw_hud(
                 *custom_currency_for_savings = crate::custom_currency::CURRENCY_NONE;
             }
         }
-        // `num20 = 174 + Main.mH` (`Main.cs:41146`), collapsed by
+        // `num20 = 174 + Main.mH` (`Main.cs:42232`), collapsed by
         // `(int)(56 * inventoryScale * (num19 - 9))` when `screenHeight < 950
         // && num19 >= 10` (`Main.cs:42231-42240`) — the same origin the click
         // arm and `mouse_interface_now` use.
@@ -1998,7 +2007,7 @@ pub fn draw_hud(
             m_h,
             inventory::ExtraAccessoryShow::of(player),
         );
-        // `Main.DrawPageIcons(num20 - 32)` (`Main.cs:41154`). K10-27: the hover
+        // `Main.DrawPageIcons(num20 - 32)` (`Main.cs:42240`). K10-27: the hover
         // gate reads the carried stack like the click table.
         let page_tab = chrome::draw_page_icons(
             r,
@@ -2011,16 +2020,32 @@ pub fn draw_hud(
             mouse_item_is_dye,
         );
         // `Main.DoStatefulTickSound(ref Main.equipPageMouseOver, num22)`
-        // (`Main.cs:41154-41155`): the 12 cue fires when the hovered tab
+        // (`Main.cs:42240-42241`): the 12 cue fires when the hovered tab
         // changes to another tab (leaving to -1 is silent, `:3249-3259`).
         if chrome::page_hover_tick(page_tab) {
             chest_panel.audio.play("Menu_Tick"); // `:3256` → `:3244`
         }
-        // `Main.DrawDefenseCounter(num39, num40)` (`Main.cs:41421-41424`): drawn
+        // `Main.cs:42242-42257`: a hovered tab clears the hover item
+        // (`ClearHoverItem()`, `:42244`) and sets `hoverItemName` to its
+        // label — 1: `Lang.inter[80]`, 2: `Lang.inter[79]`, 3:
+        // `CaptureModeDisabled ? Lang.inter[115] : Lang.inter[81]`.
+        if let Some(tab) = page_tab {
+            page_tab_text = match tab {
+                1 => Some(crate::lang::inter(80)),
+                2 => Some(crate::lang::inter(79)),
+                3 => Some(if capture_mode_disabled {
+                    crate::lang::inter(115)
+                } else {
+                    crate::lang::inter(81)
+                }),
+                _ => None,
+            };
+        }
+        // `Main.DrawDefenseCounter(num39, num40)` (`Main.cs:42510-42513`): drawn
         // beside the last accessory row, only on the equipment pages.
-        // `Player.statDefense` (accessory + buff systems, `Main.cs:42115`).
+        // `Player.statDefense` (accessory + buff systems, `Main.cs:43240`).
         if let Some((dx, dy)) = hit.defense_anchor {
-            // `Main.cs:42115`: `int statDefense = Main.player[Main.myPlayer].
+            // `Main.cs:43240`: `int statDefense = Main.player[Main.myPlayer].
             // statDefense` — the accessory/buff-computed value, not a literal.
             let defense = player.map_or(0, |p| p.stat_defense);
             defense_hover_text = chrome::draw_defense_counter(
@@ -2037,9 +2062,9 @@ pub fn draw_hud(
                 ignore_mouse_interface,
             );
         }
-        // `Main.DrawGuideCraftText(73, 331 + num50)` (`Main.cs:41694`) is drawn
+        // `Main.DrawGuideCraftText(73, 331 + num50)` (`Main.cs:42788`) is drawn
         // only inside `Main.InGuideCraftMenu && !NewCraftingUI.Visible`
-        // (`:41682-41702`). The guide slot cannot be opened in the port yet, so
+        // (`:42776-42796`). The guide slot cannot be opened in the port yet, so
         // that arm never runs; the old unconditional call left the English
         // "Place a material here" floating beside the inventory (bug
         // 2026-11-30 §C-10). The modern panel's own guide branch draws the
@@ -2143,6 +2168,20 @@ pub fn draw_hud(
         // labels align with the click hit boxes
         // (`ui::inventory::reforge_*_hit`).
         if let Some((slot_item, cost, scale, hovered)) = reforge {
+            // `Main.cs:42767-42772`: `ItemSlot.Handle(ref reforgeItem, 5)` over
+            // the reforge cell runs `MouseHover`, stamping
+            // `_customCurrencyForSavings` with the item's `shopSpecialCurrency`
+            // (`ItemSlot.cs:3189`; −1 for a plain item).
+            if !ignore_mouse_interface
+                && slot_item.kind > 0
+                && slot_item.count > 0
+                && inventory::reforge_slot_hit(
+                    mouse_pos,
+                    lookups.ui_back.map_or(52.0, |b| b.width as f32),
+                )
+            {
+                *custom_currency_for_savings = crate::custom_currency::CURRENCY_NONE;
+            }
             // W4-d122: `Main.cs:41637` — `ItemSlot.DrawSavings(spriteBatch,
             // num51 + 130, invBottom, horizontal: true)` inside the
             // `reforgeItem.type > 0` block (`:41584`): (50 + 130, 258) =
@@ -2189,6 +2228,25 @@ pub fn draw_hud(
         // never shows both — `Player.cs:33087-33090` closes the shop on a
         // chest open).
         if shop.is_none() {
+            // `ChestUI.cs` draws the open chest's context-3 cells with
+            // `ItemSlot.Handle(player[myPlayer].chest, 3, slot)` → `MouseHover`
+            // (`ItemSlot.cs:3189`): a non-air chest slot stamps
+            // `_customCurrencyForSavings` with its `shopSpecialCurrency` (−1),
+            // clearing a latched shop currency.
+            if chest::panel_visible(chest_panel.chest, chest_panel.crafting_open) {
+                if let Some(slots) = chest_panel.slots {
+                    if let Some(idx) = chest::slot_at_with_max_items(
+                        mouse_pos,
+                        *chest_panel.scroll_row,
+                        chest_panel.max_items,
+                    ) {
+                        if slots.get(idx).is_some_and(|it| it.kind > 0 && it.count > 0) {
+                            *custom_currency_for_savings =
+                                crate::custom_currency::CURRENCY_NONE;
+                        }
+                    }
+                }
+            }
             // A temporary PanelState of reborrows: `chest_panel` must stay
             // alive for the audio cue in the acc-toggle block below (the
             // union's earlier whole-struct move).
@@ -2327,6 +2385,11 @@ pub fn draw_hud(
             );
             if let Some(idx) = craft_hovered {
                 let (kind, count) = crate::craft::RECIPES[idx].create;
+                // `Main.HoverOverCraftingItemButton` → `ItemSlot.MouseHover(22)`
+                // (`Main.cs:43387-43388`, `ItemSlot.cs:3189`): the crafted item
+                // is plain, so its `shopSpecialCurrency` (−1) clears a latched
+                // shop currency.
+                *custom_currency_for_savings = crate::custom_currency::CURRENCY_NONE;
                 craft_hover_item = Some(crate::item::ItemSlot {
                     kind,
                     name: crate::registry::name(kind),
@@ -2365,6 +2428,10 @@ pub fn draw_hud(
                 if let Some((_j, req, _name)) =
                     crafting::material_hover(craft_detail, entry.index, mouse_pos)
                 {
+                    // `NewCraftingUI.DrawChildren` (`:477-481`) runs
+                    // `ItemSlot.HoverOverrideClick(item, 43)` → `MouseHover`
+                    // (`ItemSlot.cs:3189`): the material is plain → −1.
+                    *custom_currency_for_savings = crate::custom_currency::CURRENCY_NONE;
                     craft_hover_item = Some(crate::item::ItemSlot {
                         kind: req.item,
                         name: "",
@@ -2473,6 +2540,17 @@ pub fn draw_hud(
             let tw = text::hud_text_width(r, lookups, &label, 1.0);
             let t = pulse.text;
             text::hud_text(r, lookups, 236.0 - tw * 0.5, 0.0, 1.0, [t, t, t, t], &label);
+            // `Player.potionDelayTime`/`manaPotionDelayTime` are per-frame
+            // player state; `PotionDelayTimes::rebuild` depends only on
+            // `p.p_stone`, so build the `PotionDelays` once for both hotbar
+            // draw calls (instead of once per slot).
+            let potion_delays = player.map_or_else(slot::PotionDelays::default, |p| {
+                slot::PotionDelays {
+                    delay: p.potion_delay,
+                    time: crate::potions::PotionDelayTimes::rebuild(p.p_stone).potion,
+                    mana: p.mana_potion_delay,
+                }
+            });
             let mut x = 20.0;
             for i in 0..HOTBAR {
                 let scale = hotbar_scales[i].clamp(0.75, 1.0);
@@ -2505,11 +2583,7 @@ pub fn draw_hud(
                     mouse_item_is_air,
                     mouse_item_is_dye,
                     hotbar_count,
-                    player.map_or_else(slot::PotionDelays::default, |p| slot::PotionDelays {
-                        delay: p.potion_delay,
-                        time: crate::potions::PotionDelayTimes::rebuild(p.p_stone).potion,
-                        mana: p.mana_potion_delay,
-                    }),
+                    potion_delays,
                     hotbar,
                     owns_notify_projectile,
                 );
@@ -2547,11 +2621,7 @@ pub fn draw_hud(
                     mouse_item_is_air,
                     mouse_item_is_dye,
                     hotbar_count,
-                    player.map_or_else(slot::PotionDelays::default, |p| slot::PotionDelays {
-                        delay: p.potion_delay,
-                        time: crate::potions::PotionDelayTimes::rebuild(p.p_stone).potion,
-                        mana: p.mana_potion_delay,
-                    }),
+                    potion_delays,
                     hotbar,
                     owns_notify_projectile,
                 );
@@ -2988,6 +3058,10 @@ pub fn draw_hud(
         // F4 — a hovered chat item snippet (`ItemTagHandler.cs:29-33`) is
         // `Main.HoverItem`; context 0 (the plain inventory tooltip chain).
         .or_else(|| chat_state.hover_item.as_ref().map(|item| (0, item)));
+    // `Main.cs:42244`: hovering an equipment page tab calls `ClearHoverItem()`
+    // (`ClearHoverItem` sets `HoverItem` to air), so no item tooltip /
+    // air-slot label paints under the tab label.
+    let hover_item = if page_tab_text.is_some() { None } else { hover_item };
     // c2537 — the air-slot `Main.hoverItemName` label: only an inventory panel
     // cell whose item is air (and not superseded by a journey/crafting/chat
     // `HoverItem`, nor drawn while a cursor stack is carried — layer 33's
@@ -3212,6 +3286,10 @@ pub fn draw_hud(
     if let Some(text) = pvp_hover_text.as_deref().filter(|_| !mouse_npc.carried()) {
         tooltip::draw_mouse_text(r, lookups, mouse_pos, text, screen, pulse);
     }
+    // `Main.cs:42242-42257`: the hovered equipment page tab's label.
+    if let Some(text) = page_tab_text.as_deref().filter(|_| !mouse_npc.carried()) {
+        tooltip::draw_mouse_text(r, lookups, mouse_pos, text, screen, pulse);
+    }
     if let Some(text) = defense_hover_text
         .as_deref()
         .filter(|_| hover_name_cursor_is_air(mouse_item) && !mouse_npc.carried())
@@ -3312,6 +3390,8 @@ pub fn draw_hud(
         // c2533 — the crafting filter tab label is a pending mouse text and
         // owns the hover text when it shows.
         || craft_filter_text.is_some()
+        // `Main.cs:42248-42254`: the hovered page-tab label is pending text.
+        || page_tab_text.is_some()
         || mouse_item.count > 0
         || mouse_npc.carried()
         // `MinimapFrame.MouseTextNoOverride("")` (`:162-164`) blocks every
@@ -3385,6 +3465,8 @@ pub fn draw_hud(
         || loadout_hover_text.is_some()
         || reforge_hover_text.is_some()
         || craft_filter_text.is_some()
+        // `Main.cs:42248-42254`: the hovered page-tab label sets `mouseText`.
+        || page_tab_text.is_some()
         // F590/c2458 — the hotbar lock label sets `mouseText = true`
         // (`Main.cs:43636`).
         || hotbar_lock_text.is_some()

@@ -338,21 +338,24 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                     y,
                     npc_id,
                     cap_ids,
+                    cap_x,
+                    cap_y,
                 } => {
                     // `Wiring.cs:2376-2388`: the core already picked the bunny
                     // statue's 46/540 at the hit inside the flood (`PartyIsUp`
                     // live, `:2304-2307`) — no post-toggle re-resolve here.
-                    // `NPC.MechSpawn` (`NPC.cs:7420-7506`): the caps over the
+                    // `NPC.MechSpawn` (`NPC.cs:7454-7526`): the caps over the
                     // app's npc list — 3 within 200 px, 6 within 600 px, 10
-                    // global, grouped by the C#'s type families. Every id in
+                    // global, grouped by the C#'s type families, measured from
+                    // the statue body anchor `(cap_x, cap_y)`. Every id in
                     // `cap_ids` (the spawn id when empty) must pass.
                     let caps: Vec<u16> = cap_ids.iter().map(|&c| c as u16).collect();
                     if !crate::wiring_stub::npc_mech_spawn(
                         app.npcs.iter().map(|n| (n.x, n.y, n.kind.cs_id())),
                         &caps,
                         npc_id as u16,
-                        x as f32,
-                        y as f32,
+                        cap_x as f32,
+                        cap_y as f32,
                     ) {
                         continue;
                     }
@@ -412,20 +415,23 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                     y,
                     item_id,
                     cap_ids,
+                    cap_x,
+                    cap_y,
                 } => {
-                    // `Item.MechSpawn` (`Item.cs:49385-49406`): the same caps
+                    // `Item.MechSpawn` (`Item.cs:41576-41597`): the same caps
                     // over the dropped items, rings 300/800 px, one exact type
-                    // per cap id (the seasonal ids ride along — F6). The caps
+                    // per cap id (the seasonal ids ride along — F6), measured
+                    // from the statue body anchor `(cap_x, cap_y)`. The caps
                     // read the PRE-remap ids on the ground exactly as the C#
-                    // does (`Wiring.cs:2383` checks 58/1734/1867 before the
+                    // does (`Wiring.cs:2458` checks 58/1734/1867 before the
                     // `NewItem` call).
                     let caps: Vec<u16> = cap_ids.iter().map(|&c| c as u16).collect();
                     if !crate::wiring_stub::item_mech_spawn(
                         app.items.iter().map(|d| (d.pos.x, d.pos.y, d.kind)),
                         &caps,
                         item_id as u16,
-                        x as f32,
-                        y as f32,
+                        cap_x as f32,
+                        cap_y as f32,
                     ) {
                         continue;
                     }

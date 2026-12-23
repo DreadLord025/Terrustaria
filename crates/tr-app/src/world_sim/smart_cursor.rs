@@ -214,8 +214,9 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
         // pickaxe family, true after it (`SmartCursorHelper.cs:118-128`).
         smart_axe_after_pickaxe: app.settings.smart_axe_first,
         // `Player.controlUseItem` — the continuity lock's held-button
-        // condition.
-        use_item_held: app.place_down || app.mine_down,
+        // condition. C# sets it from MouseLeft only (`TriggersSet.cs:837-843`);
+        // MouseRight is `controlUseTile` (`:865-868`), the port's `place_down`.
+        use_item_held: app.mine_down,
         // `WiresUI.Settings.ToolMode` (`WiresUI.cs:23`) — the multicolor
         // wrench's channel bitfield, owned by the App since S1-W4-g81
         // (the radial's petal clicks XOR it, `ui/wires_ui.rs`).
@@ -243,6 +244,13 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
         player_height: player.height as i32,
     };
     let found = smart_cursor::smart_cursor_lookup(&app.world, &lookup, -1, -1, &mut app.smart_cursor);
+    // `SmartCursorHelper.cs:1684`/`:1726` — `Step_Hammers`' commit writes
+    // `player.poundRelease = false`; the core reports it through
+    // `ContinuityState::hammer_hit`, applied to the app latch here before the
+    // mining/hammer arms of this tick read it.
+    if app.smart_cursor.hammer_hit {
+        app.pound_release = false;
+    }
     // `SmartCursorHelper.cs:159-161` — a claimed cell writes
     // `Main.SmartCursorX/Y` and raises `Main.SmartCursorShowing`.
     if let Some((x, y)) = found {

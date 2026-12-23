@@ -1,6 +1,6 @@
 //! The world-loading screen's state + progress math — `UIWorldLoad`
 //! (`GameContent/UI/States/UIWorldLoad.cs:16-137`) and its
-//! `UIGenProgressBar` (`GameContent/UI/Elements/UIGenProgressBar.cs:8-126`).
+//! `UIGenProgressBar` (`GameContent/UI/Elements/UIGenProgressBar.cs:8-135`).
 //!
 //! S1-E-17: wired as `FrontScreen::WorldLoad` — the generation worker
 //! (`app/worldgen_job.rs`) feeds the progress through the `GenProgressHook`
@@ -45,7 +45,7 @@ pub(crate) struct GenerationProgress {
     pub message: String,
 }
 
-/// `UIGenProgressBar` (`UIGenProgressBar.cs:8-126`) — the two target/visual
+/// `UIGenProgressBar` (`UIGenProgressBar.cs:8-135`) — the two target/visual
 /// progress pairs and the bar-width constants. The visual fields are kept
 /// even though the 1.4.5.8 `DrawSelf` assigns them straight from the targets
 /// (`:68-69` — no smoothing lerp in this version); the fields exist in the
@@ -125,7 +125,7 @@ pub(crate) fn cursor_logical(cursor: [f32; 2], ui_scale: f32) -> [f32; 2] {
 /// gamepad surface), `Vector2.Lerp(mouse, point, amount)`, then in the menu
 /// (`Main.gameMenu`) each axis within 5 px snaps onto the point, and the
 /// result is stored through the `(int)` truncation into `PlayerInput.MouseX/
-/// MouseY` (`PlayerInput.cs:915-916` copies those into `Main.mouseX/Y`).
+/// MouseY` (`PlayerInput.cs:919-920` copies those into `Main.mouseX/Y`).
 /// The update runs under `SetZoom_Unscaled` (`Main.cs:18657-18658`), so
 /// every term here is a PHYSICAL pixel (the link point arrives from
 /// [`squiggle_point_physical`]).
@@ -153,10 +153,10 @@ pub(crate) fn chase_cursor(cursor: [f32; 2], target: [f32; 2]) -> [f32; 2] {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct GenBarFrame {
     /// `(int)(_visualOverallProgress * (float)_longBarWidth)` after
-    /// `DrawFilling2`'s even round-down (`:71`, `:118-121`).
+    /// `DrawFilling2`'s even round-down (`:71`, `:127-130`).
     pub overall_width: i32,
     /// `(int)(_visualCurrentProgress * (float)_smallBarWidth)` after the
-    /// same round-down (`:72`, `:118-121`).
+    /// same round-down (`:72`, `:127-130`).
     pub current_width: i32,
     /// The long bar's `Color.PackedValue` (`:74-77`): random-evil
     /// `4292696893`, crimson `4286836223`, corrupt `4283888223`.
@@ -174,14 +174,26 @@ impl GenProgressBar {
         self.target_overall_progress = overall_progress;
     }
 
-    /// `DrawSelf`'s math head (`UIGenProgressBar.cs:68-80`) minus the
-    /// `spriteBatch.Draw` calls (deferred to S1-G-13). The drunk-world evil
-    /// flicker (`:63-67`, two/three `Main.rand.Next` rolls) is deliberately
-    /// not ported: it draws from `Main.rand` and wiring it before the draw
-    /// seam exists would perturb that stream's order (docs/ANALYSIS.md).
-    /// `evil_crimson` = `WorldGen.crimson`, `random_evil` =
-    /// `WorldGen.generatingRandomEvil` (`:61-62`).
-    pub(crate) fn draw_frame(&mut self, evil_crimson: bool, random_evil: bool) -> GenBarFrame {
+    /// `DrawSelf`'s math head (`UIGenProgressBar.cs:61-80`) minus the
+    /// `spriteBatch.Draw` calls (deferred to S1-G-13). `evil_crimson` =
+    /// `WorldGen.crimson`, `random_evil` = `WorldGen.generatingRandomEvil`
+    /// (`:61-62`); on a drunk world (`:63-67`) the pair is re-rolled from
+    /// `Main.rand` on every draw — outer `Next(2)`, then `Next(2)`/`Next(4)`
+    /// only when it returns 0 — so the bar flickers (`rand` = `Main.rand`).
+    pub(crate) fn draw_frame(
+        &mut self,
+        evil_crimson: bool,
+        random_evil: bool,
+        drunk_world_gen: bool,
+        rand: &mut tr_core::UnifiedRandom,
+    ) -> GenBarFrame {
+        // `:61-67` — the drunk-world flicker, in C# call order (the outer
+        // `Next(2)` is spent on every drunk draw even when it is non-zero).
+        let (mut evil_crimson, mut random_evil) = (evil_crimson, random_evil);
+        if drunk_world_gen && rand.next_max(2) == 0 {
+            evil_crimson = rand.next_max(2) == 0;
+            random_evil = rand.next_max(4) == 0;
+        }
         // `:68-69` — the 1.4.5.8 version copies the targets verbatim.
         self.visual_overall_progress = self.target_overall_progress;
         self.visual_current_progress = self.target_current_progress;
@@ -204,9 +216,9 @@ impl GenProgressBar {
     }
 }
 
-/// `DrawFilling2`'s head (`UIGenProgressBar.cs:118-121`): an odd completed
+/// `DrawFilling2`'s head (`UIGenProgressBar.cs:127-130`): an odd completed
 /// width loses one pixel so the fill stays on 2 px steps. (`DrawFilling`,
-/// `:90-93`, rounds the same way.)
+/// `:99-102`, rounds the same way.)
 pub(crate) fn filling_even_width(completed_width: i32) -> i32 {
     if completed_width % 2 != 0 {
         completed_width - 1
@@ -262,7 +274,7 @@ pub(crate) struct WorldLoadState {
     pub random_evil: bool,
     /// The gamepad cursor's position in PHYSICAL pixels — `PlayerInput.
     /// MouseX/MouseY`, the unscaled space `UILinkPointNavigator.Update`
-    /// chases in (`PlayerInput.cs:915-916` copies those into `Main.mouseX/Y`,
+    /// chases in (`PlayerInput.cs:919-920` copies those into `Main.mouseX/Y`,
     /// drawn by `Main.DrawCursor`, `Main.cs:49320-49387`, as the logical
     /// `cursor_logical` of the current `ui_scale`). The lemniscate link point
     /// chases it every frame while `used_movement_key` (c2625/c2626).
@@ -304,10 +316,12 @@ pub(crate) struct WorldLoadState {
 }
 
 /// The secret-seed message overrides `DrawSelf` reads (`UIWorldLoad.cs:93`,
-/// `:104`, `:108`): `WorldGen.drunkWorldGen` / `notTheBees` /
-/// `getGoodWorldGen` plus the two gates (`placingTraps`, `noTrapsWorldGen`)
-/// and `Main.zenithWorld`. The drunk arm's random-digit message (`:95-102`)
-/// rolls `Main.rand` and is deferred with the draw wiring (ANALYSIS).
+/// `:104`, `:108`): `WorldGen.drunkWorldGen` (also `WorldGen.drunkWorldGenText`:
+/// `WorldGen.Reset` sets `drunkWorldGenText = drunkWorldGen`,
+/// `WorldGen.cs:11164`) / `notTheBees` / `getGoodWorldGen` plus the two gates
+/// (`placingTraps`, `noTrapsWorldGen`) and `Main.zenithWorld`. The drunk
+/// random-digit message (`:93-103`) and the bar's drunk evil flicker
+/// (`UIGenProgressBar.cs:63-67`) roll the bare `Main.rand` in source order.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct WorldLoadFlags {
     pub drunk_world_gen: bool,
@@ -354,7 +368,7 @@ impl WorldLoadState {
 
     /// The key arm's half — `KeyConfiguration.cs:41-44` sets
     /// `UsedMovementKey`, and `PlayerInput.MouseX/Y` seeds at the mouse's last
-    /// position (`UILinkPointNavigator.cs:426`). Only arms the cursor; the
+    /// position (`PlayerInput.cs:1424-1427`). Only arms the cursor; the
     /// per-frame [`Self::tick_cursor`] owns the chase.
     ///
     /// `PlayerInput.MouseX/Y` is physical (`MouseInput` stores
@@ -478,12 +492,16 @@ impl WorldLoadState {
     /// `DrawSelf`'s message assembly + `SetProgress` feed
     /// (`UIWorldLoad.cs:78-116`), in source order: the snapshot's fields
     /// (zero/empty when null, `:78-85`), the `UI.Canceling` override when
-    /// the abort is queued (`:86-89`), the bar feed (`:91`), then the
-    /// secret-seed overrides — bees (`:104-107`) and the get-good reversal
-    /// (`:108-116`). The drunk random-digit arm (`:93-103`) is deferred
-    /// (see [`WorldLoadFlags`]); `Main.gameTips` (`:117-118`) is research-19
+    /// the abort is queued (`:86-89`), the bar feed (`:91`), the drunk
+    /// random-digit override (`:93-103`, rolls the bare `Main.rand`), then
+    /// the secret-seed overrides — bees (`:104-107`) and the get-good
+    /// reversal (`:108-116`). `Main.gameTips` (`:117-118`) is research-19
     /// M3, out of this round's scope.
-    pub(crate) fn draw_self_message(&mut self, flags: WorldLoadFlags) -> String {
+    pub(crate) fn draw_self_message(
+        &mut self,
+        flags: WorldLoadFlags,
+        rand: &mut tr_core::UnifiedRandom,
+    ) -> String {
         let (overall, current, mut text) = match &self.progress {
             Some(p) => (p.total_progress as f32, p.value as f32, p.message.clone()),
             None => (0.0, 0.0, String::new()),
@@ -495,6 +513,17 @@ impl WorldLoadState {
         // `:91-92` — the bar feed and the header text land before the
         // secret-seed overrides rewrite the header only.
         self.bar.set_progress(overall, current);
+        if flags.drunk_world_gen && !flags.placing_traps && !flags.get_good_world_gen {
+            // `:93-103` — the drunk-world text: one `Main.rand.Next(999999999)`
+            // digit run, then three `Next(2) == 0` gates that each append
+            // another `Next(999999999)` (rolls in source order).
+            text = rand.next_max(999999999).to_string();
+            for _ in 0..3 {
+                if rand.next_max(2) == 0 {
+                    text.push_str(&rand.next_max(999999999).to_string());
+                }
+            }
+        }
         if flags.not_the_bees && !flags.zenith_world {
             // `:104-107`.
             text = crate::lang::text("UI.WorldGenEasterEgg_GeneratingBees");
@@ -553,15 +582,16 @@ use super::uistate::{self, Style};
 /// snapshot and run `draw_self_message` (the `SetProgress` feed + the
 /// message overrides); this paints the bar and the header.
 ///
-/// The drunk-world evil flicker (`UIGenProgressBar.cs:63-67`) and the drunk
-/// random-digit message (`UIWorldLoad.cs:93-103`) roll `Main.rand` — both
-/// deferred with the RNG-order rule (ANALYSIS "The loading screen"); the
-/// bar reads the resolved `evil_crimson`/`random_evil` directly.
+/// Both drunk-world `Main.rand` consumers run here in source order: the
+/// random-digit message (`UIWorldLoad.cs:93-103`, inside `draw_self_message`)
+/// first, then the bar's evil flicker (`UIGenProgressBar.cs:63-67`, inside
+/// `draw_frame`) when the bar draws.
 pub(crate) fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     state: &mut WorldLoadState,
     screen: glam::Vec2,
+    rand: &mut tr_core::UnifiedRandom,
 ) {
     // `UIWorldLoad.Draw`'s null gate (`:70-73`): no snapshot, nothing draws.
     if !state.draws() {
@@ -570,9 +600,14 @@ pub(crate) fn draw(
     // The message `DrawSelf` assembled (the bar feed already ran in
     // `draw_self_message`; re-run it here so the draw owns the header text
     // exactly as the C# `DrawSelf` does, `:91-92`).
-    let text = state.draw_self_message(state.flags);
-    // The bar's resolved geometry (`UIGenProgressBar.DrawSelf`, `:68-80`).
-    let frame = state.bar.draw_frame(state.evil_crimson, state.random_evil);
+    let text = state.draw_self_message(state.flags, rand);
+    // The bar's resolved geometry (`UIGenProgressBar.DrawSelf`, `:61-80`).
+    let frame = state.bar.draw_frame(
+        state.evil_crimson,
+        state.random_evil,
+        state.flags.drunk_world_gen,
+        rand,
+    );
 
     // `UIGenProgressBar.Recalculate` (`:42-49`): 612x70, HAlign 0.5 /
     // VAlign 0 (`UIWorldLoad.cs:27-28`), Top = bar_top. The parent is the
@@ -703,7 +738,7 @@ fn draw_bar(r: &mut SpriteRenderer, lookups: &assets::Lookups, rect: [f32; 4], f
     }
 }
 
-/// `DrawFilling2` (`UIGenProgressBar.cs:116-125`): three `MagicPixel`
+/// `DrawFilling2` (`UIGenProgressBar.cs:125-134`): three `MagicPixel`
 /// rects — the filled span, the empty remainder, the 2 px separator at the
 /// boundary. The even round-down already ran in `draw_frame`.
 #[allow(clippy::too_many_arguments)]
@@ -719,15 +754,15 @@ fn draw_filling2(
 ) {
     let (x, y) = (top_left[0], top_left[1]);
     let h = height as f32;
-    // `:122` — the filled span.
+    // `:131` — the filled span.
     r.push_ui_rect([x, y], [completed_width as f32, h], filled);
-    // `:123` — the empty remainder.
+    // `:132` — the empty remainder.
     r.push_ui_rect(
         [x + completed_width as f32, y],
         [(total_width - completed_width) as f32, h],
         empty,
     );
-    // `:124` — the 2 px separator at the boundary.
+    // `:133` — the 2 px separator at the boundary.
     r.push_ui_rect([x + completed_width as f32 - 2.0, y], [2.0, h], separator);
 }
 
@@ -826,6 +861,11 @@ mod tests {
         }
     }
 
+    /// A throwaway bare-`Main.rand` stream for the non-drunk draws (no roll).
+    fn no_rand() -> tr_core::UnifiedRandom {
+        tr_core::UnifiedRandom::new(0)
+    }
+
     /// `SetProgress` (`:51-55`) moves targets only; the visual pair follows
     /// on the draw copy (`:68-69`) — the 1.4.5.8 "smoothing" is a verbatim
     /// assignment, pinned here so a later lerp cannot sneak in unnoticed.
@@ -837,7 +877,7 @@ mod tests {
         assert_eq!(bar.target_current_progress, 0.5);
         assert_eq!(bar.visual_overall_progress, 0.0);
         assert_eq!(bar.visual_current_progress, 0.0);
-        let frame = bar.draw_frame(false, false);
+        let frame = bar.draw_frame(false, false, false, &mut no_rand());
         assert_eq!(bar.visual_overall_progress, 0.25);
         assert_eq!(bar.visual_current_progress, 0.5);
         // `(int)(0.25 * 570) = 142` (even), `(int)(0.5 * 508) = 254`.
@@ -846,13 +886,13 @@ mod tests {
     }
 
     /// `:71-72` truncation then `DrawFilling2`'s odd round-down
-    /// (`:118-121`): `(int)(0.333 * 570) = 189 -> 188`,
+    /// (`:127-130`): `(int)(0.333 * 570) = 189 -> 188`,
     /// `(int)(0.333 * 508) = 169 -> 168`.
     #[test]
     fn widths_truncate_then_round_down_to_even() {
         let mut bar = GenProgressBar::default();
         bar.set_progress(0.333, 0.333);
-        let frame = bar.draw_frame(false, false);
+        let frame = bar.draw_frame(false, false, false, &mut no_rand());
         assert_eq!(frame.overall_width, 188);
         assert_eq!(frame.current_width, 168);
         assert_eq!(filling_even_width(0), 0);
@@ -866,7 +906,7 @@ mod tests {
     fn full_progress_fills_the_bars() {
         let mut bar = GenProgressBar::default();
         bar.set_progress(1.0, 1.0);
-        let frame = bar.draw_frame(false, false);
+        let frame = bar.draw_frame(false, false, false, &mut no_rand());
         assert_eq!(frame.overall_width, LONG_BAR_WIDTH);
         assert_eq!(frame.current_width, SMALL_BAR_WIDTH);
     }
@@ -876,11 +916,11 @@ mod tests {
     #[test]
     fn bar_colors_match_the_packed_constants() {
         let mut bar = GenProgressBar::default();
-        let corrupt = bar.draw_frame(false, false);
+        let corrupt = bar.draw_frame(false, false, false, &mut no_rand());
         assert_eq!(corrupt.overall_color, 4283888223);
-        let crimson = bar.draw_frame(true, false);
+        let crimson = bar.draw_frame(true, false, false, &mut no_rand());
         assert_eq!(crimson.overall_color, 4286836223);
-        let random = bar.draw_frame(true, true);
+        let random = bar.draw_frame(true, true, false, &mut no_rand());
         assert_eq!(random.overall_color, 4292696893);
         assert_eq!(random.current_color, 4290947159);
         // Color.Lerp(color, Color.Black, 0.5f) (`:78`, `:80`): each RGB
@@ -918,7 +958,7 @@ mod tests {
     fn null_progress_hides_the_screen_and_zeroes_the_bar() {
         let mut state = WorldLoadState::new();
         assert!(!state.draws());
-        let text = state.draw_self_message(WorldLoadFlags::default());
+        let text = state.draw_self_message(WorldLoadFlags::default(), &mut no_rand());
         assert_eq!(text, "");
         assert_eq!(state.bar.target_overall_progress, 0.0);
         assert_eq!(state.bar.target_current_progress, 0.0);
@@ -932,7 +972,7 @@ mod tests {
     fn draw_self_feeds_the_bar_and_message() {
         let mut state = WorldLoadState::new();
         state.set_progress(Some(progress(0.5, 0.25, "Generating structures")));
-        let text = state.draw_self_message(WorldLoadFlags::default());
+        let text = state.draw_self_message(WorldLoadFlags::default(), &mut no_rand());
         assert_eq!(text, "Generating structures");
         assert_eq!(state.bar.target_overall_progress, 0.5);
         assert_eq!(state.bar.target_current_progress, 0.25);
@@ -951,7 +991,7 @@ mod tests {
         // The flag is written by `session.rs::world_load_queue_abort` (the C#
         // arm's whole body); `DrawSelf` only reads it (`:86`).
         state.queued_abort = true;
-        let text = state.draw_self_message(WorldLoadFlags::default());
+        let text = state.draw_self_message(WorldLoadFlags::default(), &mut no_rand());
         assert_eq!(text, crate::lang::text("UI.Canceling"));
         assert!(!text.is_empty());
     }
@@ -971,32 +1011,132 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            state.draw_self_message(bees),
+            state.draw_self_message(bees, &mut no_rand()),
             crate::lang::text("UI.WorldGenEasterEgg_GeneratingBees")
         );
         let bees_zenith = WorldLoadFlags {
             zenith_world: true,
             ..bees
         };
-        assert_eq!(state.draw_self_message(bees_zenith), "abc");
+        assert_eq!(state.draw_self_message(bees_zenith, &mut no_rand()), "abc");
         let good = WorldLoadFlags {
             get_good_world_gen: true,
             ..Default::default()
         };
-        assert_eq!(state.draw_self_message(good), "cba");
+        assert_eq!(state.draw_self_message(good, &mut no_rand()), "cba");
         // noTraps && placingTraps -> no reversal (`:108`).
         let good_traps = WorldLoadFlags {
             no_traps_world_gen: true,
             placing_traps: true,
             ..good
         };
-        assert_eq!(state.draw_self_message(good_traps), "abc");
+        assert_eq!(state.draw_self_message(good_traps, &mut no_rand()), "abc");
         // noTraps but not placing traps -> reversal returns (`:108`).
         let good_no_traps = WorldLoadFlags {
             placing_traps: false,
             ..good_traps
         };
-        assert_eq!(state.draw_self_message(good_no_traps), "cba");
+        assert_eq!(state.draw_self_message(good_no_traps, &mut no_rand()), "cba");
+    }
+
+    /// The drunk-world random-digit message (`UIWorldLoad.cs:93-103`): the
+    /// first `Next(999999999)` digit run, then three `Next(2) == 0` gates
+    /// that each append another `Next(999999999)` — C# roll order. The
+    /// placingTraps / getGoodWorldGen guards and the bees override order
+    /// are pinned too.
+    #[test]
+    fn drunk_world_random_digit_message_rolls_in_source_order() {
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut state = WorldLoadState::new();
+        state.set_progress(Some(progress(0.0, 0.0, "abc")));
+        let drunk = WorldLoadFlags {
+            drunk_world_gen: true,
+            ..Default::default()
+        };
+        let mut rand = tr_core::UnifiedRandom::new(42);
+        let text = state.draw_self_message(drunk, &mut rand);
+        assert_ne!(text, "abc");
+        assert!(!text.is_empty());
+        assert!(
+            text.chars().all(|c| c.is_ascii_digit()),
+            "digits only: {text}"
+        );
+        // Same stream position and same digits as the transcribed C# arm:
+        // Next(999999999), then 3x { if Next(2) == 0 { Next(999999999) } }.
+        let mut want_rng = tr_core::UnifiedRandom::new(42);
+        let mut want = want_rng.next_max(999999999).to_string();
+        for _ in 0..3 {
+            if want_rng.next_max(2) == 0 {
+                want.push_str(&want_rng.next_max(999999999).to_string());
+            }
+        }
+        assert_eq!(text, want);
+        assert_eq!(rand.peek(), want_rng.peek(), "draw order and count");
+        // Guards: placingTraps / getGoodWorldGen skip the branch (no rolls).
+        for gate in [
+            WorldLoadFlags {
+                placing_traps: true,
+                ..drunk
+            },
+            WorldLoadFlags {
+                get_good_world_gen: true,
+                ..drunk
+            },
+        ] {
+            let mut untouched = tr_core::UnifiedRandom::new(42);
+            let before = untouched.peek();
+            assert_eq!(
+                state.draw_self_message(gate, &mut untouched),
+                if gate.get_good_world_gen { "cba" } else { "abc" }
+            );
+            assert_eq!(untouched.peek(), before, "guarded branch must not roll");
+        }
+        // Bees run after the drunk branch: they overwrite the digits but
+        // the rolls still happen.
+        let bees_drunk = WorldLoadFlags {
+            not_the_bees: true,
+            ..drunk
+        };
+        let mut r = tr_core::UnifiedRandom::new(42);
+        assert_eq!(
+            state.draw_self_message(bees_drunk, &mut r),
+            crate::lang::text("UI.WorldGenEasterEgg_GeneratingBees")
+        );
+        assert_ne!(r.peek(), tr_core::UnifiedRandom::new(42).peek(), "rolls ran");
+    }
+
+    /// The drunk-world bar flicker (`UIGenProgressBar.cs:61-67`): on a drunk
+    /// world the outer `Next(2)` is always spent; a 0 re-rolls
+    /// `crimson` (Next(2)) and `generatingRandomEvil` (Next(4)) in order.
+    /// Seed 1 rolls 0, 0, 1 -> crimson; seed 42 rolls 1 -> flags kept.
+    #[test]
+    fn drunk_world_bar_flicker_rolls_in_source_order() {
+        let mut bar = GenProgressBar::default();
+        let mut r = tr_core::UnifiedRandom::new(1);
+        let frame = bar.draw_frame(false, false, true, &mut r);
+        assert_eq!(frame.overall_color, 4286836223, "seed 1: crimson re-roll");
+        // Three draws spent (outer 2, inner 2, inner 4).
+        let mut check = tr_core::UnifiedRandom::new(1);
+        check.next_max(2);
+        check.next_max(2);
+        check.next_max(4);
+        assert_eq!(r.peek(), check.peek(), "three draws in C# order");
+        // Seed 42: the outer roll is 1 -> only one draw, flags kept.
+        let mut r42 = tr_core::UnifiedRandom::new(42);
+        let frame = bar.draw_frame(false, false, true, &mut r42);
+        assert_eq!(frame.overall_color, 4283888223, "seed 42: outer roll 1");
+        let mut check42 = tr_core::UnifiedRandom::new(42);
+        check42.next_max(2);
+        assert_eq!(r42.peek(), check42.peek(), "only the outer draw");
+        // Non-drunk: no draw at all, flags verbatim.
+        let mut quiet = tr_core::UnifiedRandom::new(1);
+        let before = quiet.peek();
+        let frame = bar.draw_frame(true, false, false, &mut quiet);
+        assert_eq!(frame.overall_color, 4286836223);
+        assert_eq!(quiet.peek(), before, "no drunk roll off the drunk world");
     }
 
     /// `GetStatusText` (`:129-136`): both arms, tenth-percent formatting.
@@ -1036,7 +1176,7 @@ mod tests {
         close(squiggle_point(0.0, [800.0, 600.0]), [430.0, 320.0]);
     }
 
-    /// `UILinkPointNavigator.cs:423-446`: the 0.3 lerp, the 5 px snap, and the
+    /// `UILinkPointNavigator.cs:394-417`: the 0.3 lerp, the 5 px snap, and the
     /// `(int)` truncation into `PlayerInput.MouseX/Y`.
     #[test]
     fn the_cursor_chases_the_link_point_with_the_vanilla_lerp_and_snap() {

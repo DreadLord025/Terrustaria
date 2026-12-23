@@ -3899,7 +3899,15 @@ impl App {
             .unwrap_or(0) as u8;
         if let Some(engine) = self.legacy_light.as_mut() {
             engine.set_mode(self.light_mode);
-            engine.clear();
+            // `Lighting.NextLightMode` (`Lighting.cs:169-177`) clears the
+            // ACTIVE engine; the Color arm selects NewEngine, so the legacy
+            // engine keeps its presented values (cleared on the way back).
+            if self.light_mode != tr_core::lighting::LightMode::Color {
+                engine.clear();
+            }
+        }
+        if self.light_mode == tr_core::lighting::LightMode::Color {
+            self.light.clear();
         }
         self.world_key = None;
         log::info!("light mode: {}", self.light_mode.label());

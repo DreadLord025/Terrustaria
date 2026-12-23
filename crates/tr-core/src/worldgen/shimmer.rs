@@ -1,27 +1,27 @@
 //! W4-g36 A1: the Shimmer pass (`GenPassNameID.Shimmer`,
-//! `WorldGen.cs:15195-15245`) — the aether biome's placement: the depth/x
+//! `WorldGen.cs:15267-15320`) — the aether biome's placement: the depth/x
 //! anchor rolls opposite the dungeon, the `ShimmerMakeBiome` retry loop
-//! (`:34853-35057` — the stone shell, the shimmer pool, the num==0 island
+//! (`:35248-35452` — the stone shell, the shimmer pool, the num==0 island
 //! arm with its ceiling stalactites and the 500 gem-tree speckle) and the
-//! two `ShimmerMakeBiomeOpening` tunnels (`:35059-35102`). The pass
+//! two `ShimmerMakeBiomeOpening` tunnels (`:35454-35497`). The pass
 //! publishes `GenVars.shimmerPosition` (the Altars/Wall Variety/Moss
 //! consumers' anchor) and protects the 200×200 rect.
 //!
 //! Deviations (code-only lane, the d10x convention):
 //! - `PlaceTight` rides the spider pass's port (`spider_gem_moss.rs`); the
-//!   `CheckStalactite` follow-up (`:38320-38323`) is ported below but its
+//!   `CheckStalactite` follow-up (`:38757`) is ported below but its
 //!   `KillTile` failure arm is the port's field-clear (the worldgen kill
 //!   cascade's loot side is out of scope — no items exist at gen time).
 //! - The gem-tree speckle rides the shared `growth::try_growing_tree_by_type`
 //!   port (the `WorldGenRand`-generic entry, so the pass's own stream drives
 //!   it); that port carries the gem profiles 583-589, the `settings.WallTest`
-//!   delegate (`GemTreeWallTest`, `:30269-30302`), the `nactive()` side-ground
-//!   gate (`:30688-30694`) and the closing `RangeFrame` over the trunk box
-//!   (`:30841`). The former local `grow_gem_tree` duplicate is gone
+//!   delegate (`GemTreeWallTest`, `:30571-30604`), the `nactive()` side-ground
+//!   gate (`:30702`) and the closing `RangeFrame` over the trunk box
+//!   (`:30550`). The former local `grow_gem_tree` duplicate is gone
 //!   (a02-SH1-5).
-//! - The tenth-anniversary depth arm (`:15217-15228`) is modelled; the
+//! - The tenth-anniversary depth arm (`:15289-15292`) is modelled; the
 //!   `tenthAnniversaryWorldGen` colour roll inside the tree grow
-//!   (`:30414-30417`) draws nothing at gen time (`isGeneratingOrLoadingWorld`).
+//!   (`:30716`) draws nothing at gen time (`isGeneratingOrLoadingWorld`).
 
 use super::spider_gem_moss::place_tight;
 use super::Rng;
@@ -32,15 +32,15 @@ use crate::world::World;
 /// `TileID.Stone` (`TileID.cs:561`).
 const TILE_STONE: u16 = 1;
 /// `TileID.Crimstone` (`TileID.cs:1035`) / `TileID.Ebonstone` (`:679`) —
-/// the biome-rect veto pair (`:34883`).
+/// the biome-rect veto pair (`:35278`).
 const TILE_CRIMSTONE: u16 = 203;
 const TILE_EBONSTONE: u16 = 25;
 /// `TileID.Larva` (`TileID.cs:1093`) — `PlaceTight`'s exemption.
 const TILE_LARVA: u16 = 231;
-/// `WorldGen.shimmerSafetyDistance` (`WorldGen.cs:86915`, static ctor).
+/// `WorldGen.shimmerSafetyDistance` (`WorldGen.cs:4060`, static ctor).
 pub(crate) const SHIMMER_SAFETY_DISTANCE: f64 = 150.0;
 
-/// `WorldGen.SolidTile` (`WorldGen.cs:70111-70131`) — an out-of-bounds read
+/// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`) — an out-of-bounds read
 /// throws into the C# `catch` and answers false (`:70889-70892`); no RNG.
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
@@ -54,15 +54,15 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
         && !t.inactive()
 }
 
-/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9688-9695`).
+/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9640-9647`).
 fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
 
-/// The pass body (`WorldGen.cs:15195-15245`). `dungeon_side` is the C#'s
+/// The pass body (`WorldGen.cs:15267-15320`). `dungeon_side` is the C#'s
 /// `GenVars.CurrentDungeonGenVars.dungeonSide` (-1 Left / 0 None / 1 Right,
 /// `DungeonSide.cs:13-15`); `< Right` takes the wide-x arm. Returns the
-/// placed centre — the `GenVars.shimmerPosition` publication (`:15241`) —
+/// placed centre — the `GenVars.shimmerPosition` publication (`:15313`) —
 /// or `None` when the sub-vanilla width guard fires (below). The
 /// `Skyblock.denyAllGeneration` gate is the caller's (the step adapter).
 pub(crate) fn pass_shimmer(
@@ -74,15 +74,24 @@ pub(crate) fn pass_shimmer(
     rng: &mut Rng,
 ) -> Option<(i32, i32)> {
     // Sub-vanilla width guard (the `pass_mining_explosives` /
-    // `pass_mahogany_trees` precedent): both x-arms need
-    // `(int)(maxTilesX * 0.11) > 200` (`:15210`/`:15228`/`:15233`/`:15238`);
-    // below that the C# `Next(200, (int)(0.11 * width))` throws. The port
-    // skips the pass before any draw, so the 512-wide pin world is
+    // `pass_mahogany_trees` precedent): the C# `Next(min, max)` throws only
+    // when `min > max` (UnifiedRandom.cs:121-133; equal returns `min` after
+    // one `Sample()`), so the guard is per-arm (`:15285`): the wide arm
+    // `Next((int)(0.89W), W - 200)` is valid for width >= 1810, the narrow
+    // arm `Next(200, (int)(0.11W))` for width >= 1819 (`Next(200, 200)` at
+    // 1819..1827 is valid). The port skips the pass before any draw only
+    // when the chosen arm would throw, so the 512-wide pin world is
     // untouched (the `SEED42_512` width-guard proof).
-    if (world.width as f64 * 0.11) as i32 <= 200 {
+    let width = world.width;
+    let x_invalid = if dungeon_side < 1 {
+        (width as f64 * 0.89) as i32 > width - 200
+    } else {
+        (width as f64 * 0.11) as i32 < 200
+    };
+    if x_invalid {
         return None;
     }
-    // The depth band (`:15199-15208`): the C# `(int)` casts bind tighter
+    // The depth band (`:15271-15280`): the C# `(int)` casts bind tighter
     // than the division — `(int)(worldSurface + rockLayer) / 2 + 50` and
     // `(int)((double)((maxTilesY - 250) * 2) + rockLayer) / 3`.
     let num = (world_surface + rock_layer) as i32 / 2 + 50;
@@ -93,7 +102,7 @@ pub(crate) fn pass_shimmer(
     if num2 <= num {
         num2 = num + 50;
     }
-    // The first anchor rolls (`:15209-15216`).
+    // The first anchor rolls (`:15281-15288`).
     let mut y = rng.range(num, num2);
     let mut x = if dungeon_side < 1 {
         rng.range((world.width as f64 * 0.89) as i32, world.width - 200)
@@ -105,11 +114,11 @@ pub(crate) fn pass_shimmer(
     if num6 <= num5 {
         num6 = num5 + 50;
     }
-    // The tenth-anniversary depth re-roll (`:15217-15220`).
+    // The tenth-anniversary depth re-roll (`:15289-15292`).
     if anniversary {
         y = rng.range(num5, num6);
     }
-    // The placement retry loop (`:15221-15240`). The C# has no iteration
+    // The placement retry loop (`:15293-15312`). The C# has no iteration
     // cap on the classic arm (it spins until a site passes); the port
     // keeps the same loop — the sub-vanilla worlds' bands still contain
     // valid stone sites (the witness proves termination on 512×512).
@@ -142,13 +151,13 @@ pub(crate) fn pass_shimmer(
     Some((x, y))
 }
 
-/// `WorldGen.ShimmerMakeBiome` (`WorldGen.cs:34853-35057`): one placement
+/// `WorldGen.ShimmerMakeBiome` (`WorldGen.cs:35248-35452`): one placement
 /// attempt — the shape rolls, the rect veto scan, the shell/pool carve and
 /// (on the num==0 shape) the island arm, then the two openings and the gem
 /// speckle. `false` leaves the world untouched (the veto scan runs before
 /// any write).
 fn shimmer_make_biome(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool {
-    // The shape rolls (`:34855-34870`): the num==0 wide/tall variant vs
+    // The shape rolls (`:35250-35265`): the num==0 wide/tall variant vs
     // the default, each axis jittered, then the radius and opening size.
     let num = rng.range(0, 2);
     let (mut num2, mut num3) = if num == 0 { (0.55, 2.0) } else { (0.6, 1.3) };
@@ -164,7 +173,7 @@ fn shimmer_make_biome(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool 
     let num10 = x + num5;
     let num11 = y - num5;
     let num12 = y + num5;
-    // The veto scan (`:34875-34888`): InWorld(50) + no crimstone/ebonstone.
+    // The veto scan (`:35270-35283`): InWorld(50) + no crimstone/ebonstone.
     // The C# reads `.type` WITHOUT an active gate — an inactive tile keeps
     // its kind, so the veto fires on the stored kind either way.
     for i in num11..=num12 {
@@ -178,7 +187,7 @@ fn shimmer_make_biome(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool 
             }
         }
     }
-    // The pool-edge anchors (`:34889-34898`).
+    // The pool-edge anchors (`:35284-35293`).
     let mut num13 = y;
     if rng.range(0, 4) == 0 {
         num13 = y - rng.range(0, 2);
@@ -187,7 +196,7 @@ fn shimmer_make_biome(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool 
     if rng.range(0, 4) == 0 {
         num14 = y - num8 - rng.range(0, 2);
     }
-    // The carve loop (`:34899-34959`). The draw order per cell is the
+    // The carve loop (`:35294-35354`). The draw order per cell is the
     // C#'s exact sequence: liquid clear, the two 1/4 edge re-rolls, the
     // shell radius (two NextDouble), the active-edge pair (two Next(2)),
     // the 0.9 wall test, the opening radius (two NextDouble), the opening
@@ -203,7 +212,7 @@ fn shimmer_make_biome(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool 
             if rng.range(0, 4) == 0 {
                 num14 = y - num8 + rng.range(0, 2);
             }
-            // `:34912` — the shell radius: the 1.4/1.2 y-stretch above /
+            // `:35307` — the shell radius: the 1.4/1.2 y-stretch above /
             // below the centre row, each axis jittered ±2%.
             let y_stretch = if k <= y { 1.4 } else { 1.2 };
             let dx = (l - x).abs() as f64 * (1.0 + rng.next_f64() * 0.02);
@@ -216,7 +225,7 @@ fn shimmer_make_biome(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool 
                 t.flags &= !FLAG_HALF_BRICK;
                 t.kind = TILE_STONE;
                 world.set_wall_paint(l, k, 0);
-                // `:34920` — the active edge: BOTH Next(2) draws happen
+                // `:35315` — the active edge: BOTH Next(2) draws happen
                 // (the `&&` evaluates its left operand's draw first, and
                 // the right operand's draw only when the left passed).
                 let left_ok = l > num9 + 5 + rng.range(0, 2);
@@ -227,7 +236,7 @@ fn shimmer_make_biome(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool 
                     world.tiles[idx].wall = 0;
                 }
             }
-            // `:34929-34937` — the opening carve (the num3 stretch).
+            // `:35324-35332` — the opening carve (the num3 stretch).
             let dx = (l - x).abs() as f64 * (1.0 + rng.next_f64() * 0.02);
             let dy = (k - y).abs() as f64 * num3 * (1.0 + rng.next_f64() * 0.02);
             num15 = (dx * dx + dy * dy).sqrt() as i32;
@@ -237,7 +246,7 @@ fn shimmer_make_biome(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool 
             if k < num13 && num15 < (num7 as f64 * (1.0 + rng.next_f64() * 0.02)) as i32 {
                 world.tiles[idx].flags &= !FLAG_ACTIVE;
             }
-            // `:34938-34957` — the shimmer pool (the ×2 y-stretch, the
+            // `:35333-35352` — the shimmer pool (the ×2 y-stretch, the
             // 0.025 threshold jitter, the 127/255 liquid rows).
             let dx = (l - x).abs() as f64 * (1.0 + rng.next_f64() * 0.02);
             let dy = ((k - y).abs() * 2) as f64 * (1.0 + rng.next_f64() * 0.02);
@@ -245,7 +254,7 @@ fn shimmer_make_biome(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool 
             if k < y - 1 || num15 >= (num6 as f64 * (1.0 + rng.next_f64() * 0.025)) as i32 {
                 continue;
             }
-            // `:34943` — the rim veto: above Y+2 always clears; on the
+            // `:35338` — the rim veto: above Y+2 always clears; on the
             // last rows only the exact num6-1 rim at 1/2 survives.
             if k <= y + 2 || num15 != num6 - 1 || rng.range(0, 2) != 0 {
                 world.tiles[idx].flags &= !FLAG_ACTIVE;
@@ -253,18 +262,20 @@ fn shimmer_make_biome(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool 
             if k >= y {
                 let t = &mut world.tiles[idx];
                 t.liquid = if k == y { 127 } else { u8::MAX };
-                t.flags |= FLAG_LIQUID_SHIMMER;
+                // `Tile.shimmer(true)` (`Tile.cs:384-394`) masks the header
+                // with `0x9F` first: stale lava/honey type bits are cleared.
+                t.set_liquid_kind(LiquidKind::Shimmer);
             }
         }
     }
-    // The num==0 island arm (`:34961-35017`): the stone islands along the
+    // The num==0 island arm (`:35356-35412`): the stone islands along the
     // pool's wide axis with the ceiling stalactites.
     if num == 0 {
         let mut m = (x as f64 - num5 as f64 * num4) as i32 - rng.range(-15, 1) - 5;
         let end = (x as f64 + num5 as f64 * num4) as i32 + rng.range(0, 16);
         let mut shrink_count = 0i32;
         while m < end {
-            // `:34969-34974` — climb to the ceiling above the pool. The
+            // `:35364-35369` — climb to the ceiling above the pool. The
             // C# walks into null tiles above row 0 (its `.active()` reads
             // false there); the port's bounds guard stands in for the
             // null walk — on a generated world the carve's stone shell
@@ -277,7 +288,7 @@ fn shimmer_make_biome(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool 
             ceil -= 4;
             let mut width = rng.range(5, 10);
             let mut height_budget = rng.range(15, 21);
-            // `:34977-34998` — the island's shrinking rows. The C# `for
+            // `:35372-35393` — the island's shrinking rows. The C# `for
             // (n = m - num18; n < m + num18; n++)` re-initialises `n` each
             // row and exits at the first `n >= m + num18` (the boundary
             // moves as `m`/`num18` change mid-row), so `n` is tracked
@@ -303,8 +314,8 @@ fn shimmer_make_biome(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool 
                 height_budget -= 1;
                 ceil += 1;
             }
-            // `:34999-35015` — the trailing stone column + the stalactite.
-            // `n` here is the for-loop's exit value (`:34999` `n -= Next(1,3)`).
+            // `:35394-35410` — the trailing stone column + the stalactite.
+            // `n` here is the for-loop's exit value (`:35394` `n -= Next(1,3)`).
             n -= rng.range(1, 3);
             for dy in [-2i32, -1, 0] {
                 let idx = world.index(n, ceil + dy);
@@ -327,10 +338,10 @@ fn shimmer_make_biome(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool 
             m += rng.range(9, 14);
         }
     }
-    // The two side openings (`:35018-35019`).
+    // The two side openings (`:35413-35414`).
     shimmer_make_biome_opening(world, -1, x - num5, y, num8, rng);
     shimmer_make_biome_opening(world, 1, x + num5, y, num8, rng);
-    // The gem-tree speckle (`:35020-35055`): 500 sites in the ±70 × [-2,3)
+    // The gem-tree speckle (`:35415-35450`): 500 sites in the ±70 × [-2,3)
     // box, one of the seven gem trunks, both horizontal neighbours solid.
     let num20 = 70;
     for _ in 0..500 {
@@ -344,7 +355,7 @@ fn shimmer_make_biome(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool 
     true
 }
 
-/// `WorldGen.ShimmerMakeBiomeOpening` (`WorldGen.cs:35059-35102`): the
+/// `WorldGen.ShimmerMakeBiomeOpening` (`WorldGen.cs:35454-35497`): the
 /// do-while tunnel walk — clears the opening-size column band, walks the
 /// trailing wall strip, and drifts Y at 1/2 until three clear columns or
 /// the 100-step / 50-margin budget ends it.
@@ -361,7 +372,7 @@ fn shimmer_make_biome_opening(
     loop {
         num += direction;
         let mut clear = true;
-        // `:35068-35083` — the three-column solid scan + the column clear.
+        // `:35463-35478` — the three-column solid scan + the column clear.
         for i in (y - size + 1)..(y - 1) {
             if solid_tile(world, num, i)
                 || solid_tile(world, num + direction, i)
@@ -373,13 +384,13 @@ fn shimmer_make_biome_opening(
                 t.flags &= !FLAG_ACTIVE;
             }
         }
-        // `:35084-35087` — the trailing column band.
+        // `:35479-35482` — the trailing column band.
         for j in (y - size)..y {
             if let Some(t) = world.tile_mut(num - direction, j) {
                 t.flags &= !FLAG_ACTIVE;
             }
         }
-        // `:35088-35095` — the two wall clears behind solid cells.
+        // `:35483-35490` — the two wall clears behind solid cells.
         if solid_tile(world, num - direction, y - size - 1) {
             if let Some(t) = world.tile_mut(num - direction, y - size - 1) {
                 t.wall = 0;
@@ -390,11 +401,11 @@ fn shimmer_make_biome_opening(
                 t.wall = 0;
             }
         }
-        // `:35096-35099` — the 1/2 Y drift.
+        // `:35491-35494` — the 1/2 Y drift.
         if rng.range(0, 2) == 0 {
             y += rng.range(-1, 2);
         }
-        // `:35101` — the do-while condition.
+        // `:35496` — the do-while condition.
         if clear || !(num >= 50 && num <= world.width - 50 && (num - x).abs() <= 100) {
             break;
         }

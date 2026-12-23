@@ -550,8 +550,12 @@ pub(crate) fn draw_tile_outlines_with_chests(
     // AFTER the world (`Main.cs:47854-47855`), so the box draws ABOVE the
     // outline (which stays in the tile batch, `TileDrawing.cs:1427`). The
     // box quads are collected here and pushed AFTER the outline loop.
+    // `Main.hideUI` (`Main.cs:64039`): the whole `DrawInterface` call (and
+    // with it `DrawInterface_2_SmartCursorTargets` -> `DrawSmartCursor`)
+    // sits inside `if (!hideUI)`, so neither the box nor the outline draws
+    // while the UI is hidden (F11).
     let mut box_quads: Vec<([f32; 2], [f32; 2], [f32; 4])> = Vec::new();
-    if state.smart_cursor_showing && !player_dead {
+    if state.smart_cursor_showing && !player_dead && !hide_ui {
         let tx = state.smart_cursor_x;
         let ty = state.smart_cursor_y;
         // `Lighting.GetColor(Main.SmartCursorX, Main.SmartCursorY)` (`:47864`)

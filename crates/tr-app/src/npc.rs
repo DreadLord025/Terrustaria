@@ -5718,6 +5718,14 @@ pub struct Npc {
     /// `pumpking_blade_carrier` precedent). `None` = no living owner / not
     /// stamped (the bound pose skips the face-the-owner arm).
     pub ritual_owner_center_x: Option<f32>,
+    /// Audit 4 c11380 — the tablet's last resolved boss centre
+    /// (`Main.npc[(int)ai[2]].Center`, `NPC.cs:37262`/`:37284`): the C#
+    /// keeps reading the dead/inactive boss slot's stale Centre after the
+    /// boss is culled, while the port's `ritual_link_prepass` rewrites
+    /// `ai[2]` to 0 once the boss uid is gone. Latched here from every
+    /// live `ai[2]` read so the 526 dissolve/trickle aim keeps the last
+    /// boss position instead of falling back to slot 0 / the tablet centre.
+    pub ritual_boss_center: Option<(f32, f32)>,
     /// W4-d31 follow-up (c11373) — the bound archer's `justHit` release
     /// request (`NPC.cs:56871-56874`): the pose arms it, the sim's slot turn
     /// writes the owner tablet's `local_ai[0] = 1` when still 0 and clears it.
@@ -7858,6 +7866,7 @@ impl Npc {
             wants_sphere: Vec::new(),
             wants_sphere_net_update: false,
             dd2_consumed_goblin_spots: Vec::new(),
+            dark_mage_damaged_centers: Vec::new(),
             wants_npc_spawn: Vec::new(),
             unlock_purple_slime: false,
         local_ai: [0.0; 4],
@@ -8279,6 +8288,7 @@ impl Npc {
             wants_ritual: None,
             ritual_uids: [0; 4],
             ritual_owner_center_x: None,
+            ritual_boss_center: None,
             wants_ritual_owner_release: false,
             captor_owner_center_x: None,
             hit_effect_inline_done: false,
@@ -27192,6 +27202,7 @@ impl Npc {
         use crate::npc_findframe_extra7i::FindFrameExtra7iKind as E7i;
         use crate::npc_findframe_extra7j::FindFrameExtra7jKind as E7j;
         use crate::npc_findframe_extra7k::FindFrameExtra7kKind as E7k;
+        use crate::npc_findframe_extra10::FindFrameExtra10Kind as E10;
         use crate::npc_findframe_b::FindFrameKind as B;
         use crate::npc_findframe_c::FindFrameKind as C;
         use crate::npc_findframe_high2::FindFrameKind as H2;
@@ -27387,12 +27398,339 @@ impl Npc {
             NpcKind::GiantWalkingAntlion => {
                 self.find_frame_wave_extra7c(E7c::GiantWalkingAntlion)
             }
-            // npc_findframe_b (the aiStyle-3 wave-B fighters).
+            // npc_findframe_b (the aiStyle-3 wave-B fighters; audit 4 c7941 —
+            // the humanoid-group mummies/vikings and the dedicated
+            // Pixie/Wraith/Mimic/Unicorn/Gastropod/Wolf/Herpling/Derpling
+            // cases had no arm and silently no-opped at the old tail).
             NpcKind::ArmoredSkeleton => self.find_frame_wave_b(B::ArmoredSkeleton),
             NpcKind::PossessedArmor => self.find_frame_wave_b(B::PossessedArmor),
             NpcKind::Werewolf => self.find_frame_wave_b(B::Werewolf),
             NpcKind::Clown => self.find_frame_wave_b(B::Clown),
             NpcKind::SkeletonArcher => self.find_frame_wave_b(B::SkeletonArcher),
+            // The humanoid-group fighters (`NPC.cs:69438-69440`, `:69451`,
+            // `:69456`, `:69497`) — Mummy 78 / DarkMummy 79 / LightMummy 80 /
+            // UndeadViking 167 / ArmoredViking 197 / BloodMummy 630.
+            NpcKind::Mummy => self.find_frame_wave_b(B::Mummy),
+            NpcKind::DarkMummy => self.find_frame_wave_b(B::DarkMummy),
+            NpcKind::LightMummy => self.find_frame_wave_b(B::LightMummy),
+            NpcKind::UndeadViking => self.find_frame_wave_b(B::UndeadViking),
+            NpcKind::ArmoredViking => self.find_frame_wave_b(B::ArmoredViking),
+            NpcKind::BloodMummy => self.find_frame_wave_b(B::BloodMummy),
+            // The dedicated wave-B cases: Pixie 75 (`:75061-75081`), Wraith 82
+            // (`:75776-75835`), Mimic 85 / IceMimic 629 (`:74391-74463`),
+            // Unicorn 86 (`:75352-75412`), Gastropod 122 (`:74555-74575`),
+            // Wolf 155 (`:75259-...`), Herpling 174 (`:74120-...`), Derpling
+            // 177 (`:74151-...`).
+            NpcKind::Pixie => self.find_frame_wave_b(B::Pixie),
+            NpcKind::Wraith => self.find_frame_wave_b(B::Wraith),
+            NpcKind::Mimic | NpcKind::IceMimic => self.find_frame_wave_b(B::Mimic),
+            NpcKind::Unicorn => self.find_frame_wave_b(B::Unicorn),
+            NpcKind::Gastropod => self.find_frame_wave_b(B::Gastropod),
+            NpcKind::Wolf => self.find_frame_wave_b(B::Wolf),
+            NpcKind::Herpling => self.find_frame_wave_b(B::Herpling),
+            NpcKind::Derpling => self.find_frame_wave_b(B::Derpling),
+            // npc_findframe_extra10 — the 531+ band's slime/squirrel/bunny/
+            // sand-elemental machines (the SandShark group already rides
+            // `find_frame_extra_bridges`).
+            NpcKind::SandSlime => self.find_frame_wave_extra10(E10::SandSlime),
+            NpcKind::SquirrelRed => self.find_frame_wave_extra10(E10::SquirrelRed),
+            NpcKind::SquirrelGold => self.find_frame_wave_extra10(E10::SquirrelGold),
+            NpcKind::PartyBunny => self.find_frame_wave_extra10(E10::PartyBunny),
+            NpcKind::SandElemental => self.find_frame_wave_extra10(E10::SandElemental),
+            // The remaining C# `FindFrame` cases without a module (audit 4
+            // c7941):
+            // * 691 MossZombie — the case-3 walker group (`:77290-77343`).
+            NpcKind::MossZombie => self.walker_frame(),
+            // * 667 GoldenSlime / 676 ShimmerSlime — the 537 SandSlime group
+            //   (`:71733-71761`): the num2-fed slime strip.
+            NpcKind::GoldenSlime | NpcKind::ShimmerSlime => {
+                let num2 = if self.ai_action == 0 {
+                    if self.vy < 0.0 {
+                        2
+                    } else if self.vy > 0.0 {
+                        3
+                    } else if self.vx != 0.0 {
+                        1
+                    } else {
+                        0
+                    }
+                } else if self.ai_action == 1 {
+                    4
+                } else {
+                    0
+                };
+                self.frame_counter += 1.0 + (num2 > 0) as i32 as f32 + (num2 == 4) as i32 as f32;
+                if self.frame_counter >= 8.0 {
+                    self.frame += 1;
+                    self.frame_counter = 0.0;
+                }
+                if self.frame >= self.rows() {
+                    self.frame = 0;
+                }
+            }
+            // * 671-675 the parrot/cockatiel critters (`:74602-74627`).
+            NpcKind::ScarletMacaw
+            | NpcKind::BlueMacaw
+            | NpcKind::Toucan
+            | NpcKind::YellowCockatiel
+            | NpcKind::GrayCockatiel => {
+                self.sprite_dir = self.facing;
+                self.rotation = self.vx * 0.1;
+                if self.vx == 0.0 && self.vy == 0.0 {
+                    self.frame = 0;
+                    self.frame_counter = 0.0;
+                } else {
+                    self.frame_counter += 1.0;
+                    if self.frame_counter >= 4.0 {
+                        self.frame_counter = 0.0;
+                        self.frame += 1;
+                    }
+                    if self.frame >= self.rows() {
+                        self.frame = 1;
+                    }
+                }
+            }
+            // * 614 ExplosiveBunny — the 303/337/443/464/540/614 hop group
+            //   (`:77805-77856`).
+            NpcKind::ExplosiveBunny => {
+                if self.vy == 0.0 {
+                    if self.facing == 1 {
+                        self.sprite_dir = 1;
+                    }
+                    if self.facing == -1 {
+                        self.sprite_dir = -1;
+                    }
+                    if self.vx == 0.0 {
+                        self.frame = 0;
+                        self.frame_counter = 0.0;
+                    } else {
+                        self.frame_counter += self.vx.abs();
+                        self.frame_counter += 1.0;
+                        if self.frame_counter > 6.0 {
+                            self.frame += 1;
+                            self.frame_counter = 0.0;
+                        }
+                        if self.frame >= self.rows() {
+                            self.frame = 0;
+                        }
+                    }
+                } else if self.vy < 0.0 {
+                    self.frame_counter = 0.0;
+                    self.frame = 4;
+                } else {
+                    self.frame_counter = 0.0;
+                    self.frame = 6;
+                }
+            }
+            // * 616/617 Turtle/TurtleJungle (`:77638-77682`).
+            NpcKind::Turtle | NpcKind::TurtleJungle => {
+                let num196 = if self.vx == 0.0 { 10.0 } else { 5.0 };
+                self.sprite_dir = self.facing;
+                if self.wet {
+                    self.frame_counter += 1.0;
+                    if self.frame_counter > num196 {
+                        self.frame_counter = 0.0;
+                        self.frame += 1;
+                        if self.frame > 13 {
+                            self.frame = 8;
+                        }
+                    }
+                } else {
+                    self.frame_counter += 1.0;
+                    if self.frame_counter > 8.0 {
+                        self.frame_counter = 0.0;
+                        self.frame += 1;
+                        if self.frame > 7 {
+                            self.frame = 0;
+                        }
+                    }
+                    if self.vx == 0.0 {
+                        self.frame_counter = 0.0;
+                        self.frame = 0;
+                    }
+                    if self.vy != 0.0 {
+                        self.frame_counter = 0.0;
+                        self.frame = 8;
+                    }
+                }
+            }
+            // * 625 SeaTurtle (`:77684-77731`).
+            NpcKind::SeaTurtle => {
+                let num187 = if self.vx == 0.0 { 8.0 } else { 4.0 };
+                self.sprite_dir = self.facing;
+                if self.wet {
+                    if self.frame < 6 {
+                        self.frame = 6;
+                    }
+                    self.frame_counter += 1.0;
+                    if self.frame_counter > num187 {
+                        self.frame_counter = 0.0;
+                        self.frame += 1;
+                        if self.frame > 11 {
+                            self.frame = 6;
+                        }
+                    }
+                } else {
+                    if self.frame > 5 {
+                        self.frame = 0;
+                    }
+                    self.frame_counter += 1.0;
+                    if self.frame_counter > 7.0 {
+                        self.frame_counter = 0.0;
+                        self.frame += 1;
+                        if self.frame > 5 {
+                            self.frame = 0;
+                        }
+                    }
+                    if self.vx == 0.0 {
+                        self.frame_counter = 0.0;
+                        self.frame = 0;
+                    }
+                }
+            }
+            // * 619 BloodSquid — `:67886-67896`: the 6-tick strip.
+            NpcKind::BloodSquid => {
+                self.frame_counter += 1.0;
+                if self.frame_counter >= 6.0 {
+                    self.frame_counter = 0.0;
+                    self.frame += 1;
+                    if self.frame >= self.rows() {
+                        self.frame = 0;
+                    }
+                }
+            }
+            // * 624 Gnome — `:78019-78054`.
+            NpcKind::Gnome => {
+                if self.vy == 0.0 {
+                    self.sprite_dir = self.facing;
+                }
+                if self.vx == 0.0 && self.vy == 0.0 {
+                    self.frame_counter = 0.0;
+                    self.frame = 0;
+                } else if self.vy < 0.0 {
+                    self.frame_counter = 0.0;
+                    self.frame = 9;
+                } else if self.vy > 0.0 {
+                    self.frame_counter = 0.0;
+                    self.frame = 10;
+                } else {
+                    self.frame_counter += self.vx.abs();
+                    if self.frame_counter > 8.0 {
+                        let mut row = self.frame;
+                        self.frame_counter -= 8.0;
+                        row += 1;
+                        if row > 8 {
+                            row = 1;
+                        }
+                        self.frame = row;
+                    }
+                }
+            }
+            // * 687 BoundTownSlimeYellow — the 361/445/687 group
+            //   (`:77570-77637`).
+            NpcKind::BoundTownSlimeYellow => {
+                self.sprite_dir = self.facing;
+                if self.wet {
+                    self.frame_counter = 0.0;
+                    if self.vx > 0.25 || self.vx < -0.25 {
+                        self.frame = 10;
+                    } else if self.vx > 0.15 || self.vx < -0.15 {
+                        self.frame = 11;
+                    } else {
+                        self.frame = 12;
+                    }
+                } else if self.vy == 0.0 {
+                    if self.vx == 0.0 {
+                        self.frame_counter += 1.0;
+                        if self.frame_counter > 6.0 {
+                            self.frame_counter = 0.0;
+                            self.frame += 1;
+                        }
+                        if self.frame > 5 {
+                            self.frame = 0;
+                        }
+                    } else {
+                        self.frame_counter += 1.0;
+                        if self.frame_counter < 6.0 {
+                            self.frame = 0;
+                        } else if self.frame_counter < 12.0 {
+                            self.frame = 6;
+                        } else if self.frame_counter < 18.0 {
+                            self.frame = 8;
+                        } else {
+                            self.frame = 9;
+                            if self.frame_counter >= 23.0 {
+                                self.frame_counter = 0.0;
+                            }
+                        }
+                    }
+                } else if self.vy > 0.0 {
+                    self.frame = 9;
+                } else {
+                    self.frame = 8;
+                }
+            }
+            // * 693 LibrarianSkeleton — the caster group (`:77978-78006`);
+            //   the type-32 `localAI[3]` bank does not fire for 693.
+            NpcKind::LibrarianSkeleton => {
+                if self.vy == 0.0 {
+                    if self.facing == 1 {
+                        self.sprite_dir = 1;
+                    }
+                    if self.facing == -1 {
+                        self.sprite_dir = -1;
+                    }
+                }
+                self.frame = if self.vy != 0.0 {
+                    2
+                } else if self.ai[1] > 0.0 {
+                    1
+                } else {
+                    0
+                };
+            }
+            // * 664 TorchGod — the case-48 ghost group (`:75772-75835`): the
+            //   plain 6-tick / `num297` strip.
+            NpcKind::TorchGod => {
+                if self.vx > 0.0 {
+                    self.sprite_dir = 1;
+                }
+                if self.vx < 0.0 {
+                    self.sprite_dir = -1;
+                }
+                self.rotation = self.vx * 0.1;
+                self.frame_counter += 1.0;
+                if self.frame_counter >= 6.0 {
+                    self.frame += 1;
+                    self.frame_counter = 0.0;
+                }
+                if self.frame >= self.rows() {
+                    self.frame = 0;
+                }
+            }
+            // * 634 SporeBat — the same ghost group with the `type == 634`
+            //   `Main.rand.Next(10)` dust roll (`:75793-75799`) and the
+            //   `num297--` reduced wrap (`:75817-75820`).
+            NpcKind::SporeBat => {
+                if let Some(r) = rng.as_deref_mut() {
+                    let _ = r.next_max(10);
+                }
+                if self.vx > 0.0 {
+                    self.sprite_dir = 1;
+                }
+                if self.vx < 0.0 {
+                    self.sprite_dir = -1;
+                }
+                self.rotation = self.vx * 0.1;
+                self.frame_counter += 1.0;
+                if self.frame_counter >= 6.0 {
+                    self.frame += 1;
+                    self.frame_counter = 0.0;
+                }
+                if self.frame >= self.rows().saturating_sub(1).max(1) {
+                    self.frame = 0;
+                }
+            }
             _ => self.find_frame_extra_bridges(),
         }
     }
@@ -27524,6 +27862,37 @@ impl Npc {
         // so the bridge copies it back (the extra7d/extra7k precedent).
         self.local_ai[0] = s.local_ai[0];
         self.local_ai[1] = s.local_ai[1];
+    }
+
+    /// The extra-10 bridge (`npc_findframe_extra10`, audit 4 c7941): same
+    /// copy shape as the SandShark arm in `find_frame_extra_bridges` — the
+    /// counter rides the f64 mirror (C# `double`, `NPC.cs:6499`) and the
+    /// lanes-portal-free arms never touch `rotation`.
+    fn find_frame_wave_extra10(
+        &mut self,
+        kind: crate::npc_findframe_extra10::FindFrameExtra10Kind,
+    ) {
+        if self.frame_counter_f64 as f32 != self.frame_counter {
+            self.frame_counter_f64 = self.frame_counter as f64;
+        }
+        let mut s = crate::npc_findframe_extra10::FrameState {
+            row: self.frame,
+            counter: self.frame_counter_f64,
+            sprite_dir: self.sprite_dir,
+            rotation: self.rotation,
+        };
+        let i = crate::npc_findframe_extra10::FrameInput {
+            vx: self.vx,
+            vy: self.vy,
+            direction: self.facing,
+            ai0: self.ai[0],
+            ai_action: self.ai_action,
+        };
+        crate::npc_findframe_extra10::find_frame_extra10(kind, &mut s, &i);
+        self.frame = s.row;
+        self.frame_counter_f64 = s.counter;
+        self.frame_counter = s.counter as f32;
+        self.sprite_dir = s.sprite_dir;
     }
 
     fn find_frame_wave_extra7d(
@@ -32375,16 +32744,6 @@ impl Npc {
     /// 0.8 + the 30-pixel hop/jump frame); the tiers add (553: +0.01/+0.2;
     /// 554: +0.02/+0.4); the wave acceleration rides `localAI[3]`'s ramp
     /// (the port's `caster_counter`): below 60 the accel is
-    /// `0.01 + localAI[3]/60 * 0.05`. The scream/aggro arms
-    /// (`SoundID.DD2_GoblinScream`, `DD2Event.EnemiesShouldChasePlayers`)
-    /// ride the DD2Event framework — constants-off until it lands, so the
-    /// goblins walk toward the player through the walker harness.
-    /// `AI_107_ImprovedWalkers`'s DD2-goblin arm (`NPC.cs:63123-63145`) —
-    /// the Old One's Army attacker. The walk rides the improved walker
-    /// (the harness `num23` speed 1 + `num24` accel 0.07 + `num25` damp
-    /// 0.8 + the 30-pixel hop/jump frame); the tiers add (553: +0.01/+0.2;
-    /// 554: +0.02/+0.4); the wave acceleration rides `localAI[3]`'s ramp
-    /// (the port's `caster_counter`): below 60 the accel is
     /// `0.01 + localAI[3]/60 * 0.05`. Audit 4 c8157-c8163: the shared
     /// `AI_107` state also runs for 552-554 independently of the DD2Event
     /// framework — the `flag2` portal-appear gate (`:63790-63810`) + its
@@ -32588,10 +32947,11 @@ impl Npc {
                         y: cy,
                     });
                 }
+                // `NPCUtils.TargetClosestOldOnesInvasion` -> `FaceTarget`
+                // (`NPC.cs:78599-78603`): the facing comes from the target
+                // rect alone — `confused` is NOT consulted for 552-557
+                // (audit 4 c8164; buff 31 only zeroes the bomber's `ai[0]`).
                 self.facing = if dx >= 0.0 { 1 } else { -1 };
-                if (self.confused || self.buffs.find_buff_index(31).is_some()) {
-                    self.facing *= -1;
-                }
             } else if !flag22 {
                 if self.vx == 0.0 {
                     if self.vy == 0.0 {
@@ -32776,13 +33136,38 @@ impl Npc {
         } else {
             0.01 + self.caster_counter as f32 / 60.0 * 0.05
         };
-        // The facing/direction writes the shared walker used to supply.
-        self.facing = if dx >= 0.0 { 1 } else { -1 };
-        if (self.confused || self.buffs.find_buff_index(31).is_some()) {
-            self.facing *= -1;
+        // `NPC.GetTargetData` (`:6932-6943`): the sentinel 255 / dead player
+        // reports `NPCTargetType.None`.
+        let target_valid =
+            self.target >= 0 && self.target < 255 && !player.dead && !player.ghost;
+        let dist = ((pcx - cx).powi(2) + (pcy - cy).powi(2)).sqrt();
+        // `:63714` — the AI-entry `flag`: zero velocity and not just hit (read
+        // by the `ai[3] == 1` kick at `:65130`).
+        let flag = self.vx == 0.0 && self.vy == 0.0 && !self.just_hit;
+        // `:63790-63810` — flag2 (`FighterUsesDD2PortalAppearEffect[555-557]`):
+        // no line of sight to the target while facing it (or already flying
+        // above it inside 50 px) and not attacking (`ai[0] <= 0`) enables the
+        // portal-appear noGravity/noTileCollide flight while grounded or
+        // >800 px away vertically (audit 4 c8167/c8170). `direction` here is
+        // the PRE-tick facing (the target refresh sits later in the C#).
+        let flag2 = if target_valid && self.ai[0] <= 0.0 {
+            let blocked =
+                !crate::projectile::can_hit(world, cx, cy, 0.0, 0.0, pcx, pcy, 0.0, 0.0);
+            blocked
+                && (self.facing as f32 == math_sign(pcx - cx)
+                    || (self.live_no_gravity && dist > 50.0 && cy > pcy))
+        } else {
+            false
+        };
+        if flag2 {
+            if self.vy == 0.0 || (pcy - cy).abs() > 800.0 {
+                self.live_no_gravity = true;
+                self.live_no_tile_collide = true;
+            }
+        } else {
+            self.live_no_gravity = false;
+            self.live_no_tile_collide = false;
         }
-        self.sprite_dir = self.facing;
-        self.direction_y = if pcy < cy { -1 } else { 1 };
         // `:64304` sets `flag24 = true` for 555-557, so the shared `if (!flag24)`
         // walker block (`:64840-64853`) is skipped: the only bomber walk is the
         // `flag12` idle re-walk below (`:64970-64980`), and `ai[0] > 0` only
@@ -32790,6 +33175,109 @@ impl Npc {
         // `NPC.cs:64565-64603` — the `flag29` portal materialize (before
         // `flag12` in the C#: `:64565` < `:64854`).
         self.dd2_portal_appear(world, rng, dust, dust_ctx);
+        // `:64647-64658` — `flag18` (`!(flag12 && ai[0] > 0)`) and `flag22`
+        // (`flag12 && ai[1] > 0`).
+        let flag18 = !(self.ai[0] > 0.0);
+        let flag22 = self.ai[1] > 0.0;
+        // `:64734-64792` — the shared `!flag17 & flag18` stall counter, the
+        // 30-tick portal teleport (`flag30 = true`, 20 `Next(5)` type-27 dust
+        // rolls, `position.X += direction * width * 2`) and the C# `return`
+        // (audit 4 c8166/c8169).
+        if flag18 {
+            let flag19 = self.vy == 0.0 && self.vx * self.facing as f32 < 0.0;
+            if self.x == self.old_x || self.ai[3] >= 30.0 || flag19 {
+                self.ai[3] += 1.0;
+            } else if self.vx.abs() > 0.9 && self.ai[3] > 0.0 {
+                self.ai[3] -= 1.0;
+            }
+            if self.ai[3] > 300.0 {
+                self.ai[3] = 0.0;
+            }
+            if target_valid && self.touches(player) {
+                self.ai[3] = 0.0;
+            }
+            if self.ai[3] == 30.0 {
+                self.net_update = true;
+                self.live_no_gravity = true;
+                self.live_no_tile_collide = true;
+                self.x += self.facing as f32 * w * 2.0;
+                let len = ((w * w + h * h) as f64).sqrt() as f32;
+                let num56 = (len / 2.0) / 20.0;
+                for _ in 0..20 {
+                    if rng.next_max(5) == 0 {
+                        let idx = dust.new_dust_direct(
+                            rng,
+                            dust_ctx,
+                            world,
+                            Vec2::new(self.x, self.y),
+                            w as i32,
+                            h as i32,
+                            27,
+                            self.vx,
+                            0.0,
+                            100,
+                            tr_core::particles::Color::default(),
+                            1.0,
+                        );
+                        let d = dust.slot_mut(idx);
+                        d.scale = 0.55;
+                        d.fade_in = 0.7;
+                        d.velocity *= 3.0 * num56;
+                        d.no_gravity = true;
+                        d.fade_in = 1.5;
+                        d.velocity *= 3.0;
+                    }
+                }
+                // The C# `return` exits AI only; `UpdateNPC` still runs the
+                // noTileCollide raw add (`noTileCollide = true` set above).
+                self.integrate_no_tile_collide(world);
+                return;
+            }
+        }
+        // `:64794-64808` — the `!flag20` target/scream block (`flag21` =
+        // `DD2Event.EnemiesShouldChasePlayers` folded true): the `Next(800)`
+        // scream roll + the target refresh while `ai[3] < 30`, else the
+        // `!flag22` idle turn (`:64809-64838`).
+        if self.ai[3] < 30.0 {
+            if rng.next_max(800) == 0 {
+                self.wants_sound.push(NpcSoundRequest {
+                    cue: NpcSoundCue::Trackable("DD2_GoblinBomberScream"),
+                    x: cx,
+                    y: cy,
+                });
+            }
+            // `NPCUtils.TargetClosestOldOnesInvasion` (`NPCUtils.cs:262-278`):
+            // only a player within 200 px is picked, then `FaceTarget`
+            // (`NPC.cs:78599-78603`) — which ignores `confused` (audit 4 c8164).
+            if target_valid && dist <= 200.0 {
+                self.target = 0;
+                self.target_rect =
+                    (player.x as i32, player.y as i32, player.width, player.height);
+                let (rx, _, rw, _) = self.target_rect;
+                let tcx = (rx + rw / 2) as f32;
+                self.facing = if tcx < cx { -1 } else { 1 };
+            }
+        } else if !flag22 {
+            if self.vx == 0.0 {
+                if self.vy == 0.0 {
+                    self.ai[2] += 1.0;
+                    if self.ai[2] >= 2.0 {
+                        self.facing *= -1;
+                        self.sprite_dir = self.facing;
+                        self.ai[2] = 0.0;
+                        self.net_update = true;
+                    }
+                }
+            } else if self.ai[2] != 0.0 {
+                self.ai[2] = 0.0;
+                self.net_update = true;
+            }
+            if self.facing == 0 {
+                self.facing = 1;
+            }
+        }
+        self.sprite_dir = self.facing;
+        self.direction_y = if pcy < cy { -1 } else { 1 };
         // `:64854-64983` — the flag12 firing state.
         if (self.confused || self.buffs.find_buff_index(31).is_some()) {
             self.ai[0] = 0.0;
@@ -32931,9 +33419,11 @@ impl Npc {
     /// steering toward `direction`/`directionY` with the 0.02/0.5 tilt
     /// (`:66122-66185`), and the rotation = `vx * 0.04`.
     ///
-    /// Deviations: the re-arm's `flag8` damaged-NPC scan and
-    /// `TargetClosestOldOnesInvasion`'s `OnlyCrystal` filter need the NPC
-    /// list this method cannot see — the player arm is modelled. The
+    /// `TargetClosestOldOnesInvasion` (`NPCUtils.cs:262-278`) is modelled
+    /// in full over the tick-stamped `dd2_neighbors` pool (the 200-px
+    /// player filter + the `OnlyCrystal` 548 filter; audit 4 c8200).
+    /// Deviations: the re-arm's `flag8` damaged-NPC scan still needs the
+    /// NPC list this method cannot see. The
     /// `GetAttackDamage_ScaledByDifficulty` runs classic. The tracked sounds
     /// (portal spawn, summon, heal) ride the audio pass; the portal
     /// materialize dust (type 27) is emitted here on the `UpdateNPCs` stream
@@ -32980,7 +33470,15 @@ impl Npc {
             flag7 = false;
             num12 = 0.9;
             self.ai[0] -= 1.0;
-            // `:65840-65843` — the summon sound window (the tracked cue).
+            // `:65840-65843` — `PlayTrackedSound(DD2_DarkMageSummonSkeleton, Center)`
+            // at the post-decrement `ai[0] == 80 && ai[1] == 2`.
+            if self.ai[1] == 2.0 && self.ai[0] == 80.0 {
+                self.wants_sound.push(NpcSoundRequest {
+                    cue: NpcSoundCue::DarkMageSummonSkeleton,
+                    x: cx,
+                    y: cy,
+                });
+            }
             // `:65844-65848` — the summon marker + `DD2Event.RaiseGoblins`.
             if self.ai[1] == 2.0 && self.ai[0] == 64.0 {
                 self.wants_hostile_shot.push((
@@ -33073,7 +33571,15 @@ impl Npc {
                 self.wants_hostile_shot
                     .push((675u16, sx, sy, nx * 14.0, ny * 14.0, 40));
             }
-            // `:65858-65861` — the heal sound window (the tracked cue).
+            // `:65858-65861` — `PlayTrackedSound(DD2_DarkMageCastHeal, Center)`
+            // at the post-decrement `ai[0] == 126 && ai[1] == 1`.
+            if self.ai[0] == 126.0 && self.ai[1] == 1.0 {
+                self.wants_sound.push(NpcSoundRequest {
+                    cue: NpcSoundCue::DarkMageCastHeal,
+                    x: cx,
+                    y: cy,
+                });
+            }
             // `:65862-65865` — the heal marker: the first solid tile in the
             // 50-tile `Searches.Down` column under the target's side,
             // spawned at its `ToWorldCoordinates(8, 0)`.
@@ -33123,13 +33629,37 @@ impl Npc {
                 if prior == 0.0 {
                     self.ai[0] = -20.0;
                 }
+                self.net_update = true;
             }
         }
-        // `:65882-65927` — the re-arm. The C#'s `flag8` scan (two damaged
-        // NPCs in the 1200×400 box, `:65884-65896`) needs the NPC list this
-        // method cannot see (see the doc comment); `CanRaiseGoblinsHere`
+        // `:65882-65927` — the re-arm. The `flag8` damaged-NPC scan
+        // (`:65884-65896`) reads the sim's tick-start snapshot
+        // (`dark_mage_damaged_centers`); `CanRaiseGoblinsHere`
         // (`:65901-65904`) reads the world's dead-goblin list.
         if self.ai[0] == 0.0 && self.caster_counter >= 60 {
+            // Audit 4 c8195-c8197 — `:65884-65896`: count the damaged active
+            // NPCs (`lifeMax != life`) whose `Center.Between(Center + (600,
+            // 200)-side box)` holds; two of them keep the rolled round
+            // (`flag8 = true`), otherwise the summon round (`ai[1] = 2`) is
+            // forced (`:65897-65900`).
+            let mut flag8 = false;
+            let mut num14 = 0;
+            for &(nx, ny) in &self.dark_mage_damaged_centers {
+                if nx >= cx - 600.0
+                    && nx <= cx + 600.0
+                    && ny >= cy - 200.0
+                    && ny <= cy + 200.0
+                {
+                    num14 += 1;
+                    if num14 >= 2 {
+                        flag8 = true;
+                        break;
+                    }
+                }
+            }
+            if !flag8 {
+                self.ai[1] = 2.0;
+            }
             // `:65901-65904`: the summon arm needs three dead goblins within
             // 800 px of the mage (`DD2Event.CanRaiseGoblinsHere`,
             // `DD2Event.cs:700-715`) — otherwise it falls back to the
@@ -33156,6 +33686,7 @@ impl Npc {
                     1 => self.ai[0] = 127.0,
                     _ => self.ai[0] = 183.0,
                 }
+                self.net_update = true;
                 flag6 = true;
             }
         }
@@ -33163,6 +33694,14 @@ impl Npc {
         // is the port's `caster_counter`).
         if self.caster_counter == 0 {
             self.alpha = 255;
+        }
+        if self.caster_counter == 30 {
+            // `:66789-66792` — `PlayTrackedSound(DD2_EtherianPortalSpawnEnemy, Center)`.
+            self.wants_sound.push(NpcSoundRequest {
+                cue: NpcSoundCue::PortalSpawnEnemy,
+                x: cx,
+                y: cy,
+            });
         }
         if self.caster_counter < 60 {
             self.caster_counter += 1;
@@ -33209,6 +33748,7 @@ impl Npc {
         // `:65968-66019` — the walk-anchor stuck detector and the target
         // facing (`flag2` is never set for these types, so the `!flag2`
         // gate is always open).
+        let mut do_retarget = false;
         {
             let local = &mut self.dark_mage_local;
             if local[2] >= 0.0 {
@@ -33242,19 +33782,10 @@ impl Npc {
                     local[2] = 0.0;
                 }
                 // `:66009-66012` — `flag7` (false on a casting tick) runs
-                // `NPCUtils.TargetClosestOldOnesInvasion` (`NPCUtils.cs:262-278`):
-                // a player within 200 px of the centre is re-targeted and
-                // `FaceTarget` (`NPC.cs:77646-77650`) turns both axes on its
-                // centre. The search's second filter (`OnlyCrystal`, the 548)
-                // needs the NPC list, which this method cannot see — the
-                // player arm is the one modelled (see the doc comment).
-                if flag7 {
-                    let d = ((pcx - cx).powi(2) + (pcy - cy).powi(2)).sqrt();
-                    if !player.dead && d <= 200.0 {
-                        self.facing = if pcx < cx { -1 } else { 1 };
-                        self.direction_y = if pcy < cy { -1 } else { 1 };
-                    }
-                }
+                // `NPCUtils.TargetClosestOldOnesInvasion` (`NPCUtils.cs:262-278`)
+                // after this block (audit 4 c8200): the search needs `&mut
+                // self`, so it runs once the `dark_mage_local` borrow ends.
+                do_retarget = flag7;
             } else {
                 // `:66014-66018` — the `localAI[2] < 0` rest: count up and
                 // face the target's x only.
@@ -33262,14 +33793,36 @@ impl Npc {
                 self.facing = if pcx > cx { 1 } else { -1 };
             }
         }
+        // `NPCUtils.TargetClosestOldOnesInvasion` (`NPCUtils.cs:262-278`):
+        // `SearchForTarget(All, OnlyPlayersInCertainDistance(Center, 200),
+        // OnlyCrystal)` — the nearest player within 200 px versus the
+        // nearest active 548 crystal with `!dontTakeDamageFromHostiles`
+        // (the tick-stamped `dd2_neighbors` pool, stamped by the sim for
+        // aiStyle 109/110/111). The winner writes `target`/`targetRect`,
+        // and `FaceTarget` (`NPC.cs:78599-78603`) turns both axes on the
+        // chosen rect's INTEGER centre.
+        if do_retarget {
+            let cand = crate::npc_target::session_candidate_for(player, self.kind);
+            let neighbors = self.dd2_neighbors.clone();
+            crate::npc_ai_style111::target_closest_crystal(
+                self,
+                world,
+                &[cand],
+                &neighbors,
+                Some(200.0),
+                true,
+            );
+        }
         // `:66020-66023` — the probe columns. `num18` is the walk column two
         // tiles ahead of the centre; `num19` is `(int)(Y + height) / 16`,
-        // `num20` `(int)Bottom.Y / 16` (the same row) and `num21` the
-        // `Bottom.X` column — not the centre.
+        // `num20` `(int)Bottom.Y / 16` (the same row) and `num21`
+        // `(int)Bottom.X / 16` — and `Entity.Bottom.X` is
+        // `position.X + width / 2f` (`Entity.cs:122-127`), the CENTRE
+        // column, the same base as `num18` (audit 4 c8201/c8202).
         let num18 = ((self.x + w * 0.5) / TILE_PX) as i32 + self.facing * 2;
         let num19 = ((self.y + h) / TILE_PX) as i32;
         let num20 = num19;
-        let num21 = ((self.x + w) / TILE_PX) as i32;
+        let num21 = ((self.x + w * 0.5) / TILE_PX) as i32;
         // `:66024-66028` — a casting tick damps the velocity by `num12` and
         // returns from the AI, skipping the whole probe/gravity/steer tail.
         // The C# still runs `UpdateCollision` after `AI()`
@@ -33379,26 +33932,18 @@ impl Npc {
                 }
             }
         }
-        // `:92538-92544` — the tick's collision integration (`UpdateCollision`,
-        // which the C# runs right after `AI()`): `oldVelocity` captured, the
-        // blocked axes zeroed and flagged into `collideX`/`collideY` for the
-        // next tick's bounce arms.
-        self.old_vx = self.vx;
-        self.old_vy = self.vy;
-        let nx = self.x + self.vx;
-        self.collide_x = collides_rect(world, nx, self.y, w, h);
-        if self.collide_x {
-            self.vx = 0.0;
-        } else {
-            self.x = nx;
-        }
-        let ny = self.y + self.vy;
-        self.collide_y = collides_rect(world, self.x, ny, w, h);
-        if self.collide_y {
-            self.vy = 0.0;
-        } else {
-            self.y = ny;
-        }
+        // Audit 4 c8203 — `UpdateNPC` calls the full `UpdateCollision()`
+        // (`NPC.cs:91729-91732` → `:93805-93863`) after `AI()`: the slope
+        // walk, the lava/water probe + wet/dry move, the
+        // fall-through-platform decision and the shared tile collision
+        // (`collideX`/`collideY` from `oldVelocity != velocity`). The old
+        // hand-rolled `collides_rect` pair tested solids only and zeroed
+        // the blocked velocity, dropping slopes, water speeds and
+        // platforms. `gravity_on = false`: types 564/565 are
+        // `noGravity = true` (`NPC.cs:16498`/`:16516`), so the AI's own
+        // float gravity above is the only vertical accel and the C# skips
+        // `UpdateNPC_UpdateGravity`'s add (`:91704`).
+        self.integrate_grounded_collision(world, false, None, false);
     }
 
     /// `AI_110_Betsy` (`NPC.cs:62582-63010`) — the Old One's Army's
@@ -33418,6 +33963,9 @@ impl Npc {
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         let (pcx, pcy) = player.center();
+        // `NPC.cs:62585` — `float num2 = 1f`, the per-tick wing-animation
+        // speed factor (1.5 in phases 3/4, *0.7 in phase 5, *0.85 in phase 6).
+        let mut num2 = 1.0f32;
         if self.ai[0] == 0.0 {
             // The spawn pause (`:61878-61884`).
             self.ai[1] += 1.0;
@@ -33534,6 +34082,7 @@ impl Npc {
                 if (tx - ncx).hypot(ty - ncy) < 16.0 {
                     self.ai[1] = 39.0;
                 }
+                num2 = 1.5;
             } else if self.ai[1] == 40.0 {
                 let dir2 = if pcx > cx { 1.0 } else { -1.0 };
                 self.vx = dir2 * 10.0;
@@ -33561,8 +34110,11 @@ impl Npc {
             // (`num13 = 40f`, `:62596`): the `== 40` tick also takes the
             // `Sign(velocity.X) * 0.5` accel right after the ±10 velocity
             // write above.
-            if self.ai[1] >= 40.0 && (pcx - cx).abs() > 550.0 && self.vx.abs() < 20.0 {
-                self.vx += self.vx.signum() * 0.5;
+            if self.ai[1] >= 40.0 {
+                num2 = 1.5;
+                if (pcx - cx).abs() > 550.0 && self.vx.abs() < 20.0 {
+                    self.vx += self.vx.signum() * 0.5;
+                }
             }
             if self.ai[1] >= 120.0 {
                 self.ai[0] = 1.0;
@@ -33595,6 +34147,7 @@ impl Npc {
                 if (tx - cx).hypot(ty - cy) < 16.0 {
                     self.ai[1] = 59.0;
                 }
+                num2 = 1.5;
             } else if self.ai[1] == 60.0 {
                 let (mut ax, mut ay) = (pcx - cx, pcy - cy);
                 ay *= 0.25;
@@ -33627,6 +34180,9 @@ impl Npc {
                 let fl = (fx * fx + fy * fy).sqrt();
                 if fl > 0.0 {
                     self.y += fy / fl * 6.0;
+                }
+                if self.ai[1] <= 120.0 {
+                    num2 = 1.5;
                 }
                 let n33 = (self.ai[1] - 60.0 + 1.0) as i32;
                 if n33 <= 60 && n33 % 10 == 0 {
@@ -33670,6 +34226,7 @@ impl Npc {
                 self.y += ddy / dl * 10.0;
             }
             self.rotation -= turn * self.facing as f32;
+            num2 *= 0.7;
             self.ai[1] += 1.0;
             if self.ai[1] >= 60.0 {
                 self.ai[0] = 1.0;
@@ -33713,6 +34270,7 @@ impl Npc {
                     }
                     self.vy -= 3.0;
                 }
+                num2 *= 0.85;
                 self.ai[1] += 1.0;
             }
             if self.ai[1] >= 90.0 {
@@ -33720,6 +34278,18 @@ impl Npc {
                 self.ai[1] = 0.0;
                 self.ai[2] = 0.0;
             }
+        }
+        // `:62987-62999` — the wing/animation counters: `localAI[0] += num2`
+        // (wrap 36, consumed by the renderer as `(int)localAI[0] / 4`), then
+        // `localAI[1]++` (wrap 60). The `num != -1` override stays unmodelled
+        // (`num` is the constant -1 in `AI_110_Betsy`).
+        self.local_ai[0] += num2;
+        if self.local_ai[0] >= 36.0 {
+            self.local_ai[0] = 0.0;
+        }
+        self.local_ai[1] += 1.0;
+        if self.local_ai[1] >= 60.0 {
+            self.local_ai[1] = 0.0;
         }
         // `:62256-62301` — the body/wing roll. Every tick the C# aims a
         // target angle `num40` by the phase and turns `rotation` toward it
@@ -33937,7 +34507,10 @@ impl Npc {
                     }
                 }
             }
-            self.y += self.vy;
+            // `NPC.cs:41228` sets `noGravity = true`; `noTileCollide` stays
+            // false, so UpdateNPC still runs `UpdateCollision` (`:91729-91732`)
+            // — the no-gravity flyer collision tail (tile collision only).
+            self.integrate_flyer_collision(world);
             let _ = (world, player);
             return;
         }
@@ -34050,7 +34623,12 @@ impl Npc {
             // The scene flight (the velocity the arm wrote; the
             // `MoonlordDeathDrama.RequestLight` `:40887-40891` stays
             // unmodelled — no drama-light queue in the machine yet).
-            self.y += self.vy;
+            // `NPC.cs:91704-91732` — 548 leaves noGravity/noTileCollide false
+            // and the loss arm writes only velocity.Y, so the generic UpdateNPC
+            // tail adds depth gravity (`:91704-91711`, cap maxFallSpeed 10) and
+            // runs UpdateCollision (`:91729-91732`: walk-down-slopes + tile
+            // collision), instead of the raw `y += vy` (crystal flew away).
+            self.integrate_grounded_collision(world, true, None, false);
             let _ = (world, player);
             return;
         }
@@ -34088,7 +34666,10 @@ impl Npc {
         // (`:15998-16032`) and the `ai[1] == 0` arm (`:40734-40757`) only
         // count and spawn the portals. The `dontTakeDamage` row belongs to
         // the 549 portal (`:16049`); the scene arms below carry the
-        // hostile-only shield.
+        // hostile-only shield. The spawn-in arm writes no velocity, but
+        // UpdateNPC still runs the generic gravity + UpdateCollision tail
+        // (`NPC.cs:91704-91732`) — 548 leaves noGravity/noTileCollide false.
+        self.integrate_grounded_collision(world, true, None, false);
         let _ = (world, player);
     }
 
@@ -44032,14 +44613,21 @@ impl Npc {
     }
 
     /// The extra-7j bridge (`npc_findframe_extra7j`): the 650/651/652 gem
-    /// bunnies and 653 Hell Butterfly (plus 654/655/661).
+    /// bunnies and 653 Hell Butterfly (plus 654/655/661). Carries the
+    /// exact double mirror `frame_counter_f64` (re-seeded when the f32
+    /// mirror was written elsewhere), since `NPC.frameCounter` is a
+    /// `double` (`NPC.cs:6499`) and the hop/butterfly feeds are
+    /// fractional.
     fn find_frame_wave_extra7j(
         &mut self,
         kind: crate::npc_findframe_extra7j::FindFrameExtra7jKind,
     ) {
+        if self.frame_counter_f64 as f32 != self.frame_counter {
+            self.frame_counter_f64 = self.frame_counter as f64;
+        }
         let mut s = crate::npc_findframe_extra7j::FrameState {
             row: self.frame,
-            counter: self.frame_counter,
+            counter: self.frame_counter_f64,
             sprite_dir: self.sprite_dir,
             rotation: self.rotation,
             local_ai: [self.local_ai[0], self.local_ai[1]],
@@ -44052,7 +44640,8 @@ impl Npc {
         };
         crate::npc_findframe_extra7j::find_frame_extra7j(kind, &mut s, &i);
         self.frame = s.row;
-        self.frame_counter = s.counter;
+        self.frame_counter = s.counter as f32;
+        self.frame_counter_f64 = s.counter;
         self.sprite_dir = s.sprite_dir;
         self.rotation = s.rotation;
         self.local_ai[0] = s.local_ai[0];
@@ -58743,6 +59332,32 @@ mod dark_mage_tests {
         mage.update_dark_mage(&w, &player, &mut UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
         assert_eq!(mage.ai[0], 97.0, "the in-reach round armed");
     }
+
+    #[test]
+    fn dark_mage_rearm_forces_the_summon_without_two_damaged_neighbours() {
+        // NPC.cs:66741-66757 — `flag8`: two damaged active NPCs inside
+        // `Center ± (600, 200)` keep the rolled round; otherwise the summon
+        // round (`ai[1] = 2`) is forced, and `CanRaiseGoblinsHere` with no
+        // dead-goblin spots drops it to the shadowflame round (`ai[1] = 0`).
+        let w = tr_core::World::new("t".into(), 256, 128);
+        let mut player = Player::spawn(&w);
+        player.x = 900.0;
+        let mut mage = Npc::new(NpcKind::DD2DarkMage, 600.0, 600.0, 1, 0.0);
+        mage.caster_counter = 60;
+        mage.ai[0] = 0.0;
+        mage.ai[1] = 1.0; // the heal round rolled by the cast cycle
+        mage.update_dark_mage(&w, &player, &mut UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
+        assert_eq!(mage.ai[0], 97.0, "the forced summon fell back to the 97 round");
+        // Two damaged neighbours inside the box keep the rolled heal round.
+        let mut mage2 = Npc::new(NpcKind::DD2DarkMage, 600.0, 600.0, 1, 0.0);
+        mage2.caster_counter = 60;
+        mage2.ai[0] = 0.0;
+        mage2.ai[1] = 1.0;
+        mage2.dark_mage_damaged_centers = vec![(600.0, 600.0), (700.0, 620.0)];
+        mage2.update_dark_mage(&w, &player, &mut UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
+        assert_eq!(mage2.ai[1], 1.0, "flag8 keeps the rolled heal round");
+        assert_eq!(mage2.ai[0], 127.0, "the heal round armed");
+    }
 }
 
 #[cfg(test)]
@@ -69693,18 +70308,23 @@ mod w4_c7_seal_roster_tests {
 
 impl Npc {
     /// The extra9 `FindFrame` machines (`npc_findframe_extra9.rs`) now
-    /// dispatched live: the 463 Nailhead fighter walk (`NPC.cs:68613`),
-    /// the 467 DeadlySphere wind-up/down (`:75069-75102`), the 471
-    /// GoblinSummoner ai[3] bands (`:75532-75617`) and the 472
-    /// ShadowFlameApparition tilt (`:71369-71397`). Every field the
-    /// arms read or write is copied in/out (`FrameState`).
+    /// dispatched live: the 463 Nailhead fighter walk (`NPC.cs:69492`),
+    /// the 467 DeadlySphere wind-up/down (`:76019-76052`), the 471
+    /// GoblinSummoner ai[3] bands (`:76484-76569`) and the 472
+    /// ShadowFlameApparition tilt (`:72287-72315`). Every field the
+    /// arms read or write is copied in/out (`FrameState`); the counter
+    /// is the C# double (`NPC.cs:6499`) and rides `frame_counter_f64`
+    /// (re-seeded when the f32 mirror was written elsewhere).
     fn find_frame_extra9_dispatch(
         &mut self,
         kind: crate::npc_findframe_extra9::FindFrameExtra9Kind,
     ) {
+        if self.frame_counter_f64 as f32 != self.frame_counter {
+            self.frame_counter_f64 = self.frame_counter as f64;
+        }
         let mut s = crate::npc_findframe_extra9::FrameState {
             row: self.frame,
-            counter: self.frame_counter,
+            counter: self.frame_counter_f64,
             sprite_dir: self.sprite_dir,
             rotation: self.rotation,
             direction: self.facing,
@@ -69717,7 +70337,8 @@ impl Npc {
         };
         crate::npc_findframe_extra9::find_frame_extra9(kind, &mut s, &i);
         self.frame = s.row;
-        self.frame_counter = s.counter;
+        self.frame_counter_f64 = s.counter;
+        self.frame_counter = s.counter as f32;
         self.sprite_dir = s.sprite_dir;
         self.rotation = s.rotation;
         self.facing = s.direction;
@@ -69757,7 +70378,7 @@ impl Npc {
             NpcKind::FlyingDutchmanCannon => {
                 let mut s = crate::npc_findframe_extra9::FrameState {
                     row: self.frame,
-                    counter: self.frame_counter,
+                    counter: self.frame_counter as f64,
                     sprite_dir: self.sprite_dir,
                     rotation: self.rotation,
                     direction: self.facing,
@@ -74167,6 +74788,55 @@ mod f008_tests {
         t3.vy = 0.0;
         t3.update_dd2_goblin(&w, &p, 1.0 / 60.0, &mut rng, &mut dust, &ctx);
         assert!((t3.vx - 1.4).abs() < 1e-5, "T3 clamp to cap 1.4: {}", t3.vx);
+    }
+
+    /// Audit 4 c8157-c8163 — `NPC.cs:64659-64689` (the flag5 melee hold:
+    /// `ai[0] = 30` at < 40 px, `vx *= 0.9`, walk skipped, `ai[3] = 0`) and
+    /// `:64734-64792` (the `ai[3]` stall counter + the 30-tick flag30 portal
+    /// teleport `position.X += direction * width * 2`).
+    #[test]
+    fn a4_c8157_c8163_dd2_goblin_flag5_hold_and_ai3_teleport() {
+        let w = air();
+        let (gw, gh) = NpcKind::DD2GoblinT1.size();
+        let mut n = Npc::new(NpcKind::DD2GoblinT1, 100.0, 100.0, 1, 0.0);
+        let (cx, cy) = (100.0 + gw * 0.5, 100.0 + gh * 0.5);
+        let p = player_centered(&w, cx + 20.0, cy);
+        let mut rng = UnifiedRandom::new(1);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = permissive_dust_ctx(&w);
+        n.target = 0;
+        n.caster_counter = 60;
+        n.old_x = n.x;
+        n.vx = 1.0;
+        n.vy = 0.0;
+        n.update_dd2_goblin(&w, &p, 1.0 / 60.0, &mut rng, &mut dust, &ctx);
+        assert_eq!(n.ai[0], 29.0, "flag5 arms ai[0] = 30 then decrements");
+        assert!(
+            (n.vx - 0.9).abs() < 1e-5,
+            "flag5 damps vx *= 0.9 and skips the walk accel: {}",
+            n.vx
+        );
+        assert_eq!(n.ai[3], 0.0, "flag5 zeroes ai[3]");
+        assert!(n.net_update, "flag5 sets netUpdate");
+        // The stall counter climbs while the body is stuck (x == old_x) and
+        // at exactly 30 fires the flag30 portal teleport.
+        let mut s = Npc::new(NpcKind::DD2GoblinT1, 200.0, 100.0, 1, 0.0);
+        s.target = 0;
+        s.caster_counter = 60;
+        s.ai[3] = 29.0;
+        s.old_x = s.x;
+        let p2 = player_centered(&w, 1000.0, 1000.0);
+        s.update_dd2_goblin(&w, &p2, 1.0 / 60.0, &mut rng, &mut dust, &ctx);
+        assert_eq!(s.ai[3], 30.0, "stall counter increments to 30");
+        assert!(
+            s.live_no_gravity && s.live_no_tile_collide,
+            "flag30 teleport sets noGravity/noTileCollide"
+        );
+        assert_eq!(
+            s.x,
+            200.0 + gw * 2.0,
+            "teleport shifts position.X += direction * width * 2"
+        );
     }
 
     /// c0919 — `NPC.cs:64878-64899`: the bomb arc `v2.Y -= |v2.X| * 0.4`,

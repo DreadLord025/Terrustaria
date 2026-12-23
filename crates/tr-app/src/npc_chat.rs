@@ -2162,8 +2162,27 @@ mod tests {
             log.borrow_mut().push(n);
             let v = values[i.min(values.len() - 1)];
             i += 1;
+            // A queued draw must be one the C# `Next(n)` can actually return
+            // (`0..n`, or only 0 for `Next(0)` — `UnifiedRandom.cs:140`).
+            assert!(
+                (n <= 0 && v == 0) || (n > 0 && v >= 0 && v < n),
+                "queued draw {v} is unreachable for Next({n})"
+            );
             v
         }
+    }
+
+    /// Installs the `{Bartender}` (and `{WorldName}`) global substitutions
+    /// (`Lang.cs:123-124`: `NPC.GetFirstNPCNameOrNull(550)`): they resolve
+    /// only while a Tavernkeep (550) lives, so a bare `init_lang()` leaves
+    /// the `Nurse/Stylist/CyborgChatter` rows filtered out. Call under the
+    /// lang `test_lock` (the caller holds it for the whole test).
+    fn seed_bartender() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let mut bart = npc(NpcKind::DD2Bartender);
+        bart.hp = bart.max_hp;
+        app.npcs.push(bart);
+        crate::lang::refresh_global_substitutions(&app);
     }
 
     /// `NPC.cs:96475-96499` + `:96501-96510` — the event census: the 1/3
@@ -2196,11 +2215,11 @@ mod tests {
         assert_eq!(*log.borrow(), vec![3, 0], "the roll passes, Next(0) still fires");
     }
 
-    /// `NPC.cs:94867` — the party's `HasNoPartyText` gate (`NPCID.cs:10461`:
+    /// `NPC.cs:96482` — the party's `HasNoPartyText` gate (`NPCID.cs:4831`:
     /// 441/453) sits AFTER the 1/3 roll: the Tax Collector pays the roll but
-    /// never the category draw. `:94778` — his `(roll == 0) & flag` arms use
-    /// the NON-short-circuit `&`, so all four `Next(6)` draws fire even with
-    /// every neighbour absent.
+    /// never the category draw. `NPC.cs:96326-96340` — his `(roll == 0) & flag`
+    /// arms use the NON-short-circuit `&`, so all four `Next(6)` draws fire
+    /// even with every neighbour absent.
     #[test]
     fn the_tax_collector_pays_the_party_roll_but_never_its_category_draw() {
         init_lang();
@@ -2219,7 +2238,7 @@ mod tests {
         );
     }
 
-    /// `NPC.cs:94871/:94879` — the rain arm gates on `raining &&
+    /// `NPC.cs:96486/:96494` — the rain arm gates on `raining &&
     /// !IsItStorming`; a storm answers the Storm category instead. Both
     /// picks are the reverse index over the two-row categories.
     #[test]
@@ -2250,7 +2269,7 @@ mod tests {
         assert_eq!(*log.borrow(), vec![3, 2], "one roll only: the rain gate is off");
     }
 
-    /// `NPC.cs:94410-94456` — the REAL Party Girl (208) ladder: `Next(7)`
+    /// `NPC.cs:95913-95959` — the REAL Party Girl (208) ladder: `Next(7)`
     /// fires UP FRONT (before the event text), then the DD2/male/Stylist
     /// gates, then the seven fixed lines (265/266/267/269/270/271/272 —
     /// 268 is the male-gate line, NOT a switch arm).
@@ -2282,7 +2301,7 @@ mod tests {
         assert_eq!(*log.borrow(), vec![7, 3, 2], "Next(7) precedes the event census");
     }
 
-    /// `NPC.cs:94796-94799` — the lycantrope check is PURE and short-circuits
+    /// `NPC.cs:96383-96386` — the lycantrope check is PURE and short-circuits
     /// the event text (`||`): a blood-moon night Zoologist pays NO event
     /// rolls, only the lycantrope category's `Next(2)` (reverse pick).
     #[test]

@@ -130,16 +130,16 @@ pub(crate) fn frost_shot_step_dust(
 fn latch_local0(p: &mut Projectile) {
     if p.local_ai[0] == 0.0 {
         p.local_ai[0] = 1.0;
-        // `:24872` — SoundID.Item1 at base.position (S1-E-21h d76).
+        // `:25106` — SoundID.Item1 at base.position (S1-E-21h d76).
         p.wants_sound = Some((2, 1, p.pos.x, p.pos.y, 0.0, 1.0));
     }
 }
 
 /// The aiStyle-1 shared tail: the `flag3` counter, the per-kind gravity
 /// (already applied by the caller), the default rotation
-/// (`Projectile.cs:57750`), the +16 clamp (`:57764-57767`, `flag4` false
+/// (`Projectile.cs:58715`), the +16 clamp (`:58730-58733`, `flag4` false
 /// for every kind here) and the movement stand-in
-/// (`ai_style1_flight`'s probe, `HandleMovement` `:19843-19853`).
+/// (`ai_style1_flight`'s probe, `HandleMovement`'s dry default arm `:17863-17910`).
 fn finish_style1(p: &mut Projectile, world: &World, count_flight: bool) {
     if count_flight {
         p.ai[0] += 1.0;
@@ -152,7 +152,7 @@ fn finish_style1(p: &mut Projectile, world: &World, count_flight: bool) {
 }
 
 /// The kill-on-tile integration (`ai_style1_flight`'s tail,
-/// `projectile.rs`; `HandleMovement`'s default arm `:19843-19853`).
+/// `projectile.rs`; `HandleMovement`'s dry default arm `:17863-17910`).
 fn move_tile_collide(p: &mut Projectile, world: &World) {
     if p.tile_collide {
         let nx = p.pos.x + p.vel.x;
@@ -163,8 +163,8 @@ fn move_tile_collide(p: &mut Projectile, world: &World) {
             p.active = false;
             p.time_left = 0;
         } else {
-            // S1-P-i57 — the `ai_style1_flight` swap (`:20441`'s wet arm via
-            // `wet_velocity`; dry byte-identical).
+            // S1-P-i57 — the `ai_style1_flight` swap (`:17626-17669`'s wet arm +
+            // `:20460-20463`'s integrate via `wet_velocity`; dry byte-identical).
             let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
             p.pos += wet_disp;
         }
@@ -173,23 +173,23 @@ fn move_tile_collide(p: &mut Projectile, world: &World) {
     }
 }
 
-/// **345 PineNeedle** — `Projectile.cs:57116-57128` (the gravity arm) +
-/// the `flag3` counter (`:56038-56041`, 345 is not on the skip list) +
+/// **345 PineNeedle** — `Projectile.cs:58080-58092` (the gravity arm) +
+/// the `flag3` counter (`:57001-57004`, 345 is not on the skip list) +
 /// the shared tail. The needle flies straight for 50 ticks then falls at
 /// 0.5/tick.
 fn needle(p: &mut Projectile, world: &World) {
-    // `:57118-57122` — the first-tick latch + SoundID.Item1 (S1-E-21h d76,
-    // `:57121`; every frost kind is gated to this module at
-    // `projectile.rs:38105`, so this is the live arm — the
+    // `:58082-58086` — the first-tick latch + SoundID.Item1 (S1-E-21h d76,
+    // `:58085`; every frost kind is gated to this module at
+    // `projectile.rs:50519`, so this is the live arm — the
     // `projectile_ai_frostmoon` copies are dead code).
     if p.local_ai[0] == 0.0 {
         p.local_ai[0] = 1.0;
         p.wants_sound = Some((2, 1, p.pos.x, p.pos.y, 0.0, 1.0));
     }
-    // `:56038-56041` — `flag3` true: the counter runs.
+    // `:57001-57004` — `flag3` true: the counter runs.
     p.ai[0] += 1.0;
-    // `:57123-57127` — the gravity arm (mutually exclusive with the
-    // generic `ai[0] >= 15f` tail, `:57568`).
+    // `:58087-58091` — the gravity arm (mutually exclusive with the
+    // generic `ai[0] >= 15f` tail, `:58533`).
     if p.ai[0] >= 50.0 {
         p.ai[0] = 50.0;
         p.vel.y += 0.5;
@@ -202,18 +202,18 @@ fn needle(p: &mut Projectile, world: &World) {
     move_tile_collide(p, world);
 }
 
-/// **348 FrostWave** — `Projectile.cs:56246-56273`. `flag3` false
-/// (`:55985`): the counter rests, no gravity. The alpha/scale pulse cycles
+/// **348 FrostWave** — `Projectile.cs:57209-57236`. `flag3` false
+/// (`:56948`, `:56995`): the counter rests, no gravity. The alpha/scale pulse cycles
 /// `ai[0]` 0→1→2.
 fn wave(p: &mut Projectile, world: &World) {
-    // `:56248-56252` — the `localAI[1]` latch + SoundID.Item8 (S1-E-21h
-    // d76, `:56251`; every frost kind is gated to this module at
-    // `projectile.rs:38105` — the `projectile_ai_frostmoon` copies are dead).
+    // `:57211-57215` — the `localAI[1]` latch + SoundID.Item8 (S1-E-21h
+    // d76, `:57214`; every frost kind is gated to this module at
+    // `projectile.rs:50519` — the `projectile_ai_frostmoon` copies are dead).
     if p.local_ai[1] == 0.0 {
         p.local_ai[1] = 1.0;
         p.wants_sound = Some((2, 8, p.pos.x, p.pos.y, 0.0, 1.0));
     }
-    // `:56253-56272` — the pulse.
+    // `:57216-57235` — the pulse.
     if p.ai[0] == 0.0 || p.ai[0] == 2.0 {
         p.scale += 0.01;
         p.alpha -= 50;
@@ -232,14 +232,14 @@ fn wave(p: &mut Projectile, world: &World) {
     finish_style1(p, world, false);
 }
 
-/// **349 FrostShard** — `Projectile.cs:56221-56245`. `flag3` false
-/// (`:55986`): `frame = (int)ai[0]`, `velocity.Y += 0.2f` every tick, the
+/// **349 FrostShard** — `Projectile.cs:57184-57208`. `flag3` false
+/// (`:56949`, `:56995`): `frame = (int)ai[0]`, `velocity.Y += 0.2f` every tick, the
 /// alpha/scale pulse on `localAI[0]`.
 fn shard(p: &mut Projectile, world: &World) {
-    // `:56223-56224`.
+    // `:57186-57187`.
     p.frame = p.ai[0] as i32;
     p.vel.y += 0.2;
-    // `:56225-56244` — the pulse.
+    // `:57188-57207` — the pulse.
     if p.local_ai[0] == 0.0 || p.local_ai[0] == 2.0 {
         p.scale += 0.01;
         p.alpha -= 50;
@@ -258,9 +258,9 @@ fn shard(p: &mut Projectile, world: &World) {
     finish_style1(p, world, false);
 }
 
-/// **350 Missile** — `Projectile.cs:55130-55163`. `flag3` false
-/// (`:55987`): `alpha -= 100` clamp 0, the `ai[1]` latch. W4-g63: the
-/// `alpha == 0` dust window (`:55138-55157`) RE-ARMED on the live pool.
+/// **350 Missile** — `Projectile.cs:56079-56112`. `flag3` false
+/// (`:56950`, `:56995`): `alpha -= 100` clamp 0, the `ai[1]` latch. W4-g63: the
+/// `alpha == 0` dust window (`:56087-56106`) RE-ARMED on the live pool.
 fn missile(
     p: &mut Projectile,
     world: &World,
@@ -268,19 +268,17 @@ fn missile(
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
-    // `:55132-55136`.
+    // `:56081-56085`.
     p.alpha -= 100;
     if p.alpha < 0 {
         p.alpha = 0;
     }
-    // `:55137` — the light plot (skipped, no light layer).
-    // `:55138-55157` — the two dust rolls at `alpha == 0` (SKIPPED, the
-    // FLAMING_WOOD precedent; they ride UpdateProjectiles, not UpdateNPCs).
-    // `:55158-55162` — the `ai[1]` latch + SoundID.Item42 (S1-E-21h d76,
-    // `:55161`; a legacy id-2 style, `SoundID.cs:1425`). Every frost kind
-    // is gated to this module at `projectile.rs:38105`; the
+    // `:56086` — the light plot (skipped, no light layer).
+    // `:56107-56111` — the `ai[1]` latch + SoundID.Item42 (S1-E-21h d76,
+    // `:56110`; a legacy id-2 style, `SoundID.cs:498`). Every frost kind
+    // is gated to this module at `projectile.rs:50519`; the
     // `projectile_ai_frostmoon` copies are dead code.
-    // `:55138-55157` — W4-g63: the two dust rolls at `alpha == 0`
+    // `:56087-56106` — W4-g63: the two dust rolls at `alpha == 0`
     // RE-ARMED (the Next(3)/Next(10)/Next(4)/Next(5) draws ride the
     // pass's stream at their C# positions).
     if p.alpha == 0 {
@@ -289,7 +287,7 @@ fn missile(
             rng, dust, dust_ctx, world,
         );
     }
-    // `:55158-55162` — the `ai[1]` latch + SoundID.Item42 play (legacy id-2
+    // `:56107-56111` — the `ai[1]` latch + SoundID.Item42 play (legacy id-2
     // style 42, `SoundID.cs:498`).
     if p.ai[1] == 0.0 {
         p.ai[1] = 1.0;
@@ -298,7 +296,7 @@ fn missile(
     finish_style1(p, world, false);
 }
 
-/// The aiStyle-14 generic arm (`Projectile.cs:25142-25160`) + the full-box
+/// The aiStyle-14 generic arm (`Projectile.cs:25387-25404`) + the full-box
 /// `TileCollision` probe + the per-axis ricochet + the integrate —
 /// `ai_spear`'s body replicated so the 346/352 per-type hooks substitute
 /// cleanly. The `ai[0] > 5f` pin, the 0.97
@@ -310,8 +308,13 @@ fn spear_core(p: &mut Projectile, world: &World) {
         p.ai[0] = 5.0;
         if p.vel.y == 0.0 && p.vel.x != 0.0 {
             p.vel.x *= 0.97;
-            if (-0.01..0.01).contains(&p.vel.x) {
+            // `:25396-25399` — `(double)velocity.X > -0.01 && (double)velocity.X
+            // < 0.01`: compare the f32 slot widened to double (0.01f32 < 0.01
+            // holds), and the zeroing raises `netUpdate = true` (`:25399`).
+            let vx = p.vel.x as f64;
+            if vx > -0.01 && vx < 0.01 {
                 p.vel.x = 0.0;
+                p.net_update = true;
             }
         }
         p.vel.y += 0.2;
@@ -323,7 +326,7 @@ fn spear_core(p: &mut Projectile, world: &World) {
     if p.vel.y > 16.0 {
         p.vel.y = 16.0;
     }
-    // `:17714-17865` — the aiStyle-14 `HandleMovement` collision:
+    // `:17863-17910` — the aiStyle-14 `HandleMovement` collision:
     // `Collision.TileCollision(vector, velocity, colWidth, colHeight, flag6,
     // flag6, 1, ignoreDoors)` over the FULL box (`GetCollisionParams` leaves
     // 346/352 at width×height with anchor 0.5 → the probe box is `position`
@@ -332,8 +335,16 @@ fn spear_core(p: &mut Projectile, world: &World) {
     // platforms stay passable. `collision::tile_collision` matches the C#
     // `tile.active() && !tile.inActive()` gate (`:2326`) and `Main.tileSolid`
     // (tile 127 is solid, `Main.cs:8095`).
-    if p.tile_collide {
-        let last = p.vel;
+    let last = p.vel;
+    // `:17626-17669` — the wet arm computes `wetVelocity` from the single
+    // `TileCollision` (drag + blocked-axis restore) BEFORE the ricochet below
+    // rewrites `velocity`; `UpdatePosition` (`:20460-20463`) integrates that
+    // saved `wetVelocity`, not the post-ricochet velocity. `wet_velocity_mut`
+    // runs that one collision + drag + slope pass and writes the post-collision
+    // velocity back into `p.vel`.
+    let wet_disp = if p.wet {
+        Some(crate::projectile_wet::wet_velocity_mut(p, world))
+    } else if p.tile_collide {
         let tc = crate::collision::tile_collision(
             world,
             [p.pos.x, p.pos.y],
@@ -343,13 +354,20 @@ fn spear_core(p: &mut Projectile, world: &World) {
             true,
             true,
         );
-        let mut v = glam::Vec2::new(tc.vel[0], tc.vel[1]);
-        // `:19756-19763` — the post-collision aiStyle-14 ricochet (`type !=
-        // 480`): only the axis `TileCollision` actually blocked reflects
-        // (`velocity.X != lastVelocity.X` → `×-0.5`; the same for Y, gated
-        // on `lastVelocity.Y > 1f`). 346/352 have no tile-kill arm (the
-        // `:25150` scan that can `Kill()` is the type-53 arm, gated on
-        // `ProjectileID.Sets.BreaksFromToyBreaker`).
+        p.vel = glam::Vec2::new(tc.vel[0], tc.vel[1]);
+        None
+    } else {
+        None
+    };
+    // `:19756-19763` — the post-collision aiStyle-14 ricochet (`type !=
+    // 480`): only the axis `TileCollision` actually blocked reflects
+    // (`velocity.X != lastVelocity.X` → `×-0.5`; the same for Y, gated
+    // on `lastVelocity.Y > 1f`). It edits `velocity` only — the wet
+    // displacement above is already latched. 346/352 have no tile-kill arm
+    // (the `:25150` scan that can `Kill()` is the type-53 arm, gated on
+    // `ProjectileID.Sets.BreaksFromToyBreaker`).
+    if p.tile_collide {
+        let mut v = p.vel;
         if v.x != last.x {
             v.x = last.x * -0.5;
         }
@@ -358,27 +376,25 @@ fn spear_core(p: &mut Projectile, world: &World) {
         }
         p.vel = v;
     }
-    // S1-P-i57 — `:20441`'s wet swap on the aiStyle-14 integrate (the
-    // `wet_velocity` helper; the row's `tileCollide = false` keeps it
-    // un-scaled, dry byte-identical).
-    let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
-    p.pos += wet_disp;
+    // S1-P-i57 — `:20460-20466` `UpdatePosition`: wet slots integrate the
+    // saved `wetVelocity`, dry slots the post-ricochet `p.vel`.
+    p.pos += wet_disp.unwrap_or(p.vel);
 }
 
-/// **346 Ornament** — `Projectile.cs:24867-24897` (the per-type hook) +
-/// the aiStyle-14 generic arm. `frame = (int)ai[1]`; the light and the
-/// `timeLeft == 1` death burst are deferred (module docs).
+/// **346 Ornament** — `Projectile.cs:25101-25134` (the per-type hook) +
+/// the aiStyle-14 generic arm. `frame = (int)ai[1]`; the light is skipped
+/// (no light layer) and the `timeLeft == 1` death burst is implemented below.
 fn ornament(
     p: &mut Projectile,
     world: &World,
     rng: &mut dyn tr_core::loot::DropRng,
     local_owner: u8,
 ) {
-    // `:24869-24873` — the `localAI[0]` latch + SoundID.Item1.
+    // `:25103-25107` — the `localAI[0]` latch + SoundID.Item1.
     latch_local0(p);
-    // `:24874` — `frame = (int)ai[1]` (the lob's `ai1 = Next(2)`).
+    // `:25108` — `frame = (int)ai[1]` (the lob's `ai1 = Next(2)`).
     p.frame = p.ai[1] as i32;
-    // `:24883-24896` -- the `timeLeft == 1` death burst: five 347 shrapnel
+    // `:25117-25133` -- the `timeLeft == 1` death burst: five 347 shrapnel
     // spawns at `base.Center`, each with four `Main.rand` draws in the C#
     // order (angle pair, then the X/Y speed jitter). The live kind spawned
     // from `base.Center`; the drain subtracts the 347 half-box.
@@ -408,19 +424,18 @@ fn ornament(
             ));
         }
     }
-    // `:24875-24882` — the light (skipped, no light layer).
-    // `:24883-24896` — the death burst (deferred, module docs).
+    // `:25110-25116` — the light (skipped, no light layer).
     spear_core(p, world);
 }
 
-/// **352 Spike** — `Projectile.cs:24848-24866` (the per-type hook) + the
+/// **352 Spike** — `Projectile.cs:25082-25100` (the per-type hook) + the
 /// aiStyle-14 generic arm. The alpha/scale pulse on `localAI[1]`, rand-free.
 fn spike(p: &mut Projectile, world: &World) {
-    // `:24850-24853` — the `localAI[1]` latch.
+    // `:25084-25087` — the `localAI[1]` latch.
     if p.local_ai[1] == 0.0 {
         p.local_ai[1] = 1.0;
     }
-    // `:24854-24865` — the pulse.
+    // `:25088-25099` — the pulse.
     p.alpha += (25.0 * p.local_ai[1]) as i32;
     if p.alpha <= 0 {
         p.alpha = 0;

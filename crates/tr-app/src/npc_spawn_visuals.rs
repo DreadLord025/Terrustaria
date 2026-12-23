@@ -7,18 +7,20 @@
 //!
 //! * [`poof_of_smoke`] — `Utils.PoofOfSmoke` (`Utils.cs:1105-1120`): the
 //!   statue-spawn / critter-catch poof (3-6 smoke gores 11-13 + ten
-//!   type-16 dust). WIRED at the bug-net catch only (`NPC.cs:80856` the
+//!   type-16 dust). WIRED at the bug-net catch (`NPC.cs:80856` the
 //!   caught Mystic Frog's no-spot poof, `:80885` the statue-spawned
-//!   critter catch poof — `bug_net.rs::catch_npc`). The statue/lamp
-//!   refusal arms (`Wiring.cs:825`/`:2350`/`:2404`/`:2472`) are NOT
-//!   wired: the engine drops those requests before this drain (it
-//!   skips the C# refusal smoke — the `world_sim/wiring.rs` statue-arm
-//!   gap), so `world_sim/wiring.rs` never calls this module.
+//!   critter catch poof — `bug_net.rs::catch_npc`), the bound-slime
+//!   transformation poof (`Projectile.cs:14740-14741` →
+//!   `projectile.rs` `pending_poofs`), the 685/687 bound-town-slime
+//!   death poof (`NPC.cs:87289-87290`/`:87304-87305` →
+//!   `npc_hit_effect_d.rs`), and the statue/lamp refusal arms
+//!   (`Wiring.cs:825`/`:2350`/`:2404`/`:2472`) through the
+//!   `tr-core/src/wiring.rs` poof/blocked-spawn requests drained in
+//!   `world_sim/wiring.rs`.
 //!   `NPC.cs:91511` (the party-hat-off transition) is the
-//!   `MakeTransitionEffectsForTextureChanges` family, cited below; that
-//!   function is a fold-source too and has no live caller yet (the town
-//!   alt-texture seam is unported — the `npc_ai_town.rs` shimmer-state
-//!   note).
+//!   `MakeTransitionEffectsForTextureChanges` family, cited below; it is
+//!   called live from the `world_sim/npcs.rs` pre-AI `UpdateAltTexture`
+//!   port (`NPC.cs:91474-91498`).
 //! * [`big_mimic_spawn_smoke`] — `NPC.BigMimicSpawnSmoke`
 //!   (`NPC.cs:78447-78468`): the biome-mimic chest summon's 20× type-54
 //!   smoke + the 3×2 gore-99 grid, called by `BigMimicSummonCheck`
@@ -233,7 +235,7 @@ pub fn poof_of_smoke<R: DustRng + GoreRng>(env: &mut SpawnVisualsEnv<'_, R>, pos
     for _ in 0..10 {
         // `:1114` — Dust.NewDust(position, 14, 14, 16, 0, 0, 100,
         // default, 1.5). Type 16 hits no per-type tweak arm
-        // (`Dust.cs:214-252`) and is not DangerousDust.
+        // (`Dust.cs:221-259`) and is not DangerousDust.
         let idx = env.dust.new_dust(
             env.rng,
             env.dust_ctx,
@@ -295,7 +297,7 @@ pub fn big_mimic_spawn_smoke<R: DustRng + GoreRng>(
     // is the INTEGER product cast to f32, then ×0.45f; the Y row is
     // `(float)(base.height * k) * 0.5f + 10f`. Velocity (0,0), scale
     // 1.1, post ×0.3. Gore 99 is SafeGore + the sticky-exempt list
-    // (`Gore.cs:1341-1344`) — the allocator draws only its velocity pair.
+    // (`Gore.cs:1415-1417`) — the allocator draws only its velocity pair.
     for j in 0..3 {
         for k in 0..2 {
             let p = Vec2::new(
@@ -358,7 +360,7 @@ pub fn transform_visuals<R: DustRng + GoreRng>(
         // `684 + Next(3)` — the type draw lands BEFORE that gore's
         // allocator draws. 684-686 are NOT SafeGore: with the blood
         // gate armed the allocator re-types (its own Next(11,14) +
-        // NextFloat, `Gore.cs:1334-1340`).
+        // NextFloat, `Gore.cs:1408-1414`).
         for _ in 0..30 {
             let idx = env.dust.new_dust(
                 env.rng,
@@ -1335,7 +1337,7 @@ mod tests {
     }
 
     /// The gore allocator's default-block velocity pair
-    /// (`Gore.cs:1327-1328`) — the only draws for the safe, non-special
+    /// (`Gore.cs:1401-1402`) — the only draws for the safe, non-special
     /// types 11-13/99 with the blood gate off.
     fn gore_block() -> Vec<Draw> {
         vec![Draw::Range(10, 31), Draw::Range(-20, 21)]

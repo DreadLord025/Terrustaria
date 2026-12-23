@@ -894,6 +894,7 @@ pub(crate) fn draw_local_player(
     zoom: f32,
     screen: Vec2,
     sparkle_seed: u64,
+    mouse_text_color: u8,
     world: &World,
 ) -> u32 {
     // W4-d115 wiring round - `LegacyPlayerRenderer.cs:433-467`: the dodge
@@ -916,6 +917,7 @@ pub(crate) fn draw_local_player(
         screen,
         sparkle_seed ^ 0x2545_F491_4F0A_DDB7,
         world,
+        mouse_text_color,
     );
     quads += draw_player(
         r,
@@ -931,6 +933,7 @@ pub(crate) fn draw_local_player(
         zoom,
         screen,
         p.misc_counter,
+        mouse_text_color,
         world,
     );
     quads
@@ -983,6 +986,7 @@ pub(crate) fn draw_post_projectile_players_and_npcs(
     npc_assets: &NpcAssets,
     npcs: &[Npc],
     latest_filter_strength: f32,
+    mouse_text_color: u8,
 ) -> u32 {
     let mut quads = 0;
     let local_player_locked = player.is_some_and(|p| p.sitting || p.sleeping);
@@ -1090,6 +1094,7 @@ pub(crate) fn draw_post_projectile_players_and_npcs(
                 screen,
                 sparkle_seed ^ 0x2545_F491_4F0A_DDB7,
                 world,
+                mouse_text_color,
             );
         }
         quads += draw_player(
@@ -1106,6 +1111,7 @@ pub(crate) fn draw_post_projectile_players_and_npcs(
             zoom,
             screen,
             player.map_or(0, |pl| pl.misc_counter),
+            mouse_text_color,
             world,
         );
     }
@@ -1127,6 +1133,7 @@ pub(crate) fn draw_post_projectile_players_and_npcs(
                 zoom,
                 screen,
                 sparkle_seed,
+                mouse_text_color,
                 world,
             );
         }
@@ -3058,6 +3065,7 @@ pub(crate) fn draw_tiles(
                             // (`Main.cs:66576`).
                             true,
                             shimmer_alpha,
+                            None,
                         );
                     }
                     // `emit_out.rubble_dust` is the deferred
@@ -3496,6 +3504,7 @@ pub(crate) fn draw_tiles(
                                 &players[..],
                                 true,
                                 shimmer_alpha,
+                                None,
                             );
                         }
                         if let Some(plan) = emit_out.rubble_dust {
@@ -3834,6 +3843,7 @@ pub(crate) fn draw_tiles(
                                     &players[..],
                                     true,
                                     shimmer_alpha,
+                                    None,
                                 );
                             }
                             if let Some(plan) = emit_out.rubble_dust {
@@ -5244,6 +5254,7 @@ pub(crate) fn draw_tiles(
                 zoom,
                 screen,
                 sparkle_seed,
+                params.mouse_text_color,
                 world,
             );
         }
@@ -5334,8 +5345,9 @@ pub(crate) fn draw_tiles(
             npc_assets,
             npcs,
             latest_filter_strength,
+            params.mouse_text_color,
         );
-        // `Main.DrawItems` (`Main.cs:62278`) — the dropped items are drawn
+        // `Main.DrawItems` (`Main.cs:62278`) - the dropped items are drawn
         // AFTER the players and the NPCs.
         for it in items {
             // W4-g15 lane 5 — the mana-crystal pulse reads `Main.mouseTextColor`

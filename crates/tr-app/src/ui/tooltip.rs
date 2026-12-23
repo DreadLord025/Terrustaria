@@ -1895,7 +1895,7 @@ mod tests {
         );
     }
 
-    /// `Main.cs:20717`: the summon staffs show no use-time row; the whips
+    /// `Main.cs:21121-21156`: the summon staffs show no use-time row; the whips
     /// (IsAWhip[shoot]) do. The Pygmy Staff 1157 (summon, shoot 191 — not a
     /// whip) vs a whip-shaped summon row.
     #[test]
@@ -1909,7 +1909,7 @@ mod tests {
         assert!(rows.iter().any(|(t, _)| *t == tier), "the whip keeps it: {rows:?}");
     }
 
-    /// `Main.cs:20758-20760`: the quiver's ×1.1 TRUNCATES — kb 6.5 → 7.15 →
+    /// `Main.cs:21162-21164`: the quiver's ×1.1 TRUNCATES — kb 6.5 → 7.15 →
     /// (int) 7 → the <=7 "Strong knockback" word, not the <=9 tier the
     /// untruncated 7.15 would still pick; kb 8.5 → 9.35 → 9 stays <=9, but
     /// kb 9.5 → 10.45 → 10 crosses into the <=11 word.
@@ -1932,9 +1932,23 @@ mod tests {
         // (int)(9.5 * 1.1f) = (int)10.45 = 10 -> tip[21] (<=11), not tip[22].
         assert!(rows.iter().any(|(t, _)| *t == crate::lang::tip(21)), "{rows:?}");
         assert!(!rows.iter().any(|(t, _)| *t == crate::lang::tip(22)));
+        // Boundary (tier-crossing): kb 8.5 — truncated (int)(8.5 * 1.1f) = 9
+        // -> tip[20] (<=9), while untruncated 9.35 would pick tip[21].
+        let row = crate::itemdata::ItemDef {
+            knock_back: 8.5,
+            use_ammo: crate::ammo::AMMO_ARROW,
+            ..*bow
+        };
+        let rows = item_tooltip_lines(
+            1,
+            &row,
+            TooltipContext { player: Some(&player), ..Default::default() },
+        );
+        assert!(rows.iter().any(|(t, _)| *t == crate::lang::tip(20)), "{rows:?}");
+        assert!(!rows.iter().any(|(t, _)| *t == crate::lang::tip(21)), "{rows:?}");
     }
 
-    /// `Main.cs:20762-20765`: the Psycho Knife 3106 held AND hovered adds
+    /// `Main.cs:21166-21169`: the Psycho Knife 3106 held AND hovered adds
     /// `kb * (1 - stealth)` — at full stealth (0) the shown kb doubles.
     #[test]
     fn w4_e16_the_psycho_knife_stealth_arm_doubles_the_shown_knockback() {
@@ -1960,7 +1974,7 @@ mod tests {
         assert!(rows.iter().any(|(t, _)| *t == crate::lang::tip(17)), "{rows:?}");
     }
 
-    /// `Main.cs:20673-20676` + `Player.cs:18251-18273`: the rapid-attack
+    /// `Main.cs:21074-21080` + `Player.cs:18352-18374`: the rapid-attack
     /// kinds scale the shown damage by (1 + min(bonus, 0.5)); other kinds
     /// pass through.
     #[test]
@@ -1980,7 +1994,7 @@ mod tests {
         assert!(rows.iter().any(|(t, _)| t == &format!("37{dmg}")), "{rows:?}");
     }
 
-    /// `Item.cs:637-645`: the Revolver 2269's crit row carries the charged
+    /// `Item.cs:632-640`: the Revolver 2269's crit row carries the charged
     /// bonus clamped to [0, 100]; other kinds read the plain crit.
     #[test]
     fn w4_e16_the_revolver_visual_crit_clamps_the_charge() {
@@ -1999,7 +2013,7 @@ mod tests {
         assert!(rows.iter().any(|(t, _)| t == &format!("104{crit}")), "{rows:?}");
     }
 
-    /// `Main.cs:20818-20825`: the Discount Card 854's equipable row swaps to
+    /// `Main.cs:21220-21231`: the Discount Card 854's equipable row swaps to
     /// tip[60] while a shop is open.
     #[test]
     fn w4_e16_the_shop_swaps_the_discount_card_equipable_row() {
@@ -2015,7 +2029,7 @@ mod tests {
         assert!(!rows.iter().any(|(t, _)| *t == crate::lang::tip(23)));
     }
 
-    /// `Main.cs:20828-20832`: the tileWand row is tip[52] + the material's
+    /// `Main.cs:21232-21236`: the tileWand row is tip[52] + the material's
     /// name — the Living Wood Wand 832 consumes Wood 9.
     #[test]
     fn w4_e16_the_tile_wand_row_names_the_consumed_material() {
@@ -2025,7 +2039,7 @@ mod tests {
         assert!(rows.iter().any(|(t, _)| *t == want), "{rows:?}");
     }
 
-    /// `Main.cs:20878-20882`: the Strange Brew 3001 prints the range row
+    /// `Main.cs:21280-21293`: the Strange Brew 3001 prints the range row
     /// (healLife..120), not the plain RestoresLife.
     #[test]
     fn w4_e16_the_strange_brew_prints_the_life_range() {
@@ -2040,7 +2054,7 @@ mod tests {
         assert!(!rows.iter().any(|(t, _)| *t == plain));
     }
 
-    /// `Main.cs:20919-20936`: the extractinator kinds (86, the Shadow
+    /// `Main.cs:21324-21341`: the extractinator kinds (86, the Shadow
     /// Scale) drop the Consumable row; the alt-use kinds (4367,
     /// non-consumable) still show "Can be placed"; the notAmmo acorn 27
     /// drops the Ammo row.
@@ -2059,7 +2073,7 @@ mod tests {
             "the alt-use kind keeps Can be placed: {rows:?}"
         );
         // The ale 353: ammo > 0 but notAmmo and no tile — the Ammo row
-        // drops, the Consumable row stays (`Main.cs:20927-20935`).
+        // drops, the Consumable row stays (`Main.cs:21332-21341`).
         let ale = crate::registry::get(353).expect("the ale row");
         let rows = item_tooltip_lines(353, ale, TooltipContext::default());
         assert!(
@@ -2069,18 +2083,31 @@ mod tests {
         assert!(rows.iter().any(|(t, _)| *t == crate::lang::tip(35)));
     }
 
-    /// `Main.cs:20942-20956`: the chest 48 shows Wireable + Container; the
+    /// `Main.cs:21347-21361`: the chest 48 shows Wireable + Container; the
     /// Goblin Statue 441 (tile 105, in the statue set) shows Wireable; the
-    /// non-set statue kind drops it.
+    /// non-set statue kind (Armor Statue 360, tile 105) drops it; the
+    /// WireTrigger row fires only for tile 441 / 468.
     #[test]
     fn w4_e16_the_wiring_rows_follow_the_tile_sets() {
         let chest = crate::registry::get(48).expect("the chest row");
         let rows = item_tooltip_lines(48, chest, TooltipContext::default());
         assert!(rows.iter().any(|(t, _)| *t == crate::lang::common_item_tooltip("Wireable")));
         assert!(rows.iter().any(|(t, _)| *t == crate::lang::common_item_tooltip("Container")));
+        assert!(!rows.iter().any(|(t, _)| *t == crate::lang::common_item_tooltip("WireTrigger")));
         let statue = crate::registry::get(441).expect("the goblin statue row");
         let rows = item_tooltip_lines(441, statue, TooltipContext::default());
         assert!(rows.iter().any(|(t, _)| *t == crate::lang::common_item_tooltip("Wireable")));
+        // Non-set statue (tile 105, not in IsWireableStatue): no Wireable row.
+        let armor_statue = crate::registry::get(360).expect("the armor statue row");
+        let rows = item_tooltip_lines(360, armor_statue, TooltipContext::default());
+        assert!(!rows.iter().any(|(t, _)| *t == crate::lang::common_item_tooltip("Wireable")));
+        // WireTrigger: the tile-441 and tile-468 items print it.
+        let fake_chest = crate::registry::get(3665).expect("the fake chest row");
+        let rows = item_tooltip_lines(3665, fake_chest, TooltipContext::default());
+        assert!(rows.iter().any(|(t, _)| *t == crate::lang::common_item_tooltip("WireTrigger")), "{rows:?}");
+        let fake_crystal = crate::registry::get(3886).expect("the fake crystal chest row");
+        let rows = item_tooltip_lines(3886, fake_crystal, TooltipContext::default());
+        assert!(rows.iter().any(|(t, _)| *t == crate::lang::common_item_tooltip("WireTrigger")), "{rows:?}");
     }
 
     // --- W4-e16 family 2: the ToolTip tail + the world rows -------------------
@@ -2108,7 +2135,7 @@ mod tests {
         );
     }
 
-    /// `Main.cs:20961-20965`: the Jungle Key 1533's first tooltip line is
+    /// `Main.cs:21366-21370`: the Jungle Key 1533's first tooltip line is
     /// tip[59] until Plantera falls, then the real text.
     #[test]
     fn w4_e16_the_biome_keys_stay_cursed_until_plantera() {
@@ -2133,7 +2160,7 @@ mod tests {
         assert!(!rows.iter().any(|(t, _)| *t == crate::lang::tip(59)));
     }
 
-    /// `Main.cs:20973-20982`: the anniversary Wizard Hat 238 and the
+    /// `Main.cs:21378-21387`: the anniversary Wizard Hat 238 and the
     /// for-the-worthy Crispy Honey Block 1127 rows.
     #[test]
     fn w4_e16_the_seed_rows_gate_on_their_world_flags() {
@@ -2161,7 +2188,7 @@ mod tests {
         assert!(rows.iter().any(|(t, _)| *t == burning), "{rows:?}");
     }
 
-    /// `Main.cs:20983-20999`: under Mechdusa the Mechanical Worm 556's last
+    /// `Main.cs:21388-21404`: under Mechdusa the Mechanical Worm 556's last
     /// line becomes "Part of a set"; outside it Ocram's Razor 5334 drops
     /// its last line and replaces the previous one (the double `numLines--`).
     #[test]
@@ -2201,7 +2228,7 @@ mod tests {
         assert!(rows.iter().any(|(t, _)| t == "'You really shouldn't'"), "{rows:?}");
     }
 
-    /// `Main.cs:21000-21009`: the DD2 popper 3818 prints misc[104] until
+    /// `Main.cs:21405-21414`: the DD2 popper 3818 prints misc[104] until
     /// the crystal is defended; the Apple 4009 (WellFed 26) prints misc[40]
     /// only in expert mode.
     #[test]
@@ -2228,7 +2255,7 @@ mod tests {
         assert!(rows.iter().any(|(t, _)| *t == crate::lang::misc(40)), "{rows:?}");
     }
 
-    /// `Main.cs:21010-21015`: the Apple's 18000 ticks → 300 s → 5 minutes;
+    /// `Main.cs:21415-21420`: the Apple's 18000 ticks → 300 s → 5 minutes;
     /// the seconds arm rounds BANKER'S (2730 → 45.5 → 46, 2670 → 44.5 → 44).
     #[test]
     fn w4_e16_the_duration_row_rounds_bankers() {

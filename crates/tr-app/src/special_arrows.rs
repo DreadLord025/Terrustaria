@@ -496,6 +496,10 @@ pub(crate) fn step_dust(
 /// (16 px) probe body and takes its honey/shimmer from the tile ABOVE,
 /// with honey tested first and shimmer only as the else-if (unlike the
 /// liquid arm's two independent flags).
+/// (`Kill_Inner`'s 469 arm). The live check now reads the sticky `p.wet`
+/// flags at the [`step_dust`] head (`:54952`), so this helper is kept as the
+/// WetCollision geometry reference and for tests.
+#[allow(dead_code)]
 pub(crate) fn bee_water_kill(p: &Projectile, world: &World) -> bool {
     if p.kind != BEE_ARROW {
         return false;
@@ -687,8 +691,10 @@ fn phoenix_quivered(p: &Projectile) -> bool {
 /// live callers (`projectile.rs::damage_pve` and the boxed walk build the
 /// snapshot from `Main.player[owner]`; the 283 spread walk too) — the arm
 /// below is live against C# `:11456-11459`.
-/// `Projectile.noEnchantments` (`Projectile.cs:445`) has no port field, so
-/// the C#'s `!noEnchantments` gate stays open.
+/// `Projectile.noEnchantments` (`Projectile.cs:445`) and `npcProj` are
+/// enforced at [`status_npc_projectile_flags`] via
+/// `set_defaults_no_enchantments(p.kind)` (the kind set 480/1121/1131/1132,
+/// `SetDefaults` the only writer) and `p.hostile`.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct PlayerHitFlags {
     /// `Player.accPoisonBarb` (`Projectile.cs:11114`) — buff 20, 1/100.
@@ -723,9 +729,10 @@ pub(crate) fn status_npc_projectile(p: &Projectile, npc: &mut Npc, rng: &mut dyn
 /// [`status_npc_projectile`] with the owner's flags threaded (the C#
 /// `Main.player[owner]`): the `accPoisonBarb` roll, the `catalystBand` 398
 /// and — inside the type chain, after the 495 arm — `frostBurn`'s 324.
-/// `npcProj` is false by construction on the `Damage_PVE_Inner` seam (a
-/// player-owned shot into an NPC), so the C#'s `!npcProj` gate folds off
-/// (the [`hellfire_kill_resize`] `owner == Main.myPlayer` precedent).
+/// The three enchantment arms also carry the projectile-level conjunctions
+/// of C# `:11114`/`:11123`/`:11456`: `!npcProj` (the port's `p.hostile`)
+/// and `!noEnchantments` (`crate::projectile::set_defaults_no_enchantments`,
+/// the kind set 480/1121/1131/1132).
 ///
 /// RNG: the poison `Next(100)` is drawn FIRST (`:11118`), before the 495
 /// `Next(120, 300)` and the `frostBurn` `Next(5, 15)` — the C# order.
@@ -738,12 +745,15 @@ pub(crate) fn status_npc_projectile_flags(
     if crate::projectile::proj_data(p.kind).map_or(0, |d| d.ai_style) == 1 && phoenix_quivered(p) {
         npc.buffs.add_buff(323, 300);
     }
+    // `!npcProj && !noEnchantments` (`:11114`/`:11123`/`:11456`).
+    let enchant_ok =
+        !p.hostile && !crate::projectile::set_defaults_no_enchantments(p.kind);
     // `:11114-11121` — `arrow && !npcProj && Main.player[owner].accPoisonBarb
     // && !noEnchantments`: `int num = 100; if (Main.rand.Next(100) < num)`
     // AddBuff(20, 90). The roll is unconditional (it always lands, the num
     // equals the roll's span), so the DRAW is the part that must ride the
     // pass stream.
-    if p.arrow && flags.acc_poison_barb {
+    if p.arrow && enchant_ok && flags.acc_poison_barb {
         let num = 100;
         if rng.next_range(0, 100) < num {
             npc.buffs.add_buff(20, 90);
@@ -751,10 +761,16 @@ pub(crate) fn status_npc_projectile_flags(
     }
     // `:11123-11127` — `!npcProj && catalystBand && !noEnchantments`:
     // AddBuff(398, 300) — no roll.
-    if flags.catalyst_band {
+    if enchant_ok && flags.catalyst_band {
         npc.buffs.add_buff(398, 300);
     }
-    status_npc_flags(p.kind, npc, rng, p.melee || p.ranged, flags);
+    status_npc_flags(
+        p.kind,
+        npc,
+        rng,
+        p.melee || p.ranged,
+        if enchant_ok { flags } else { PlayerHitFlags::NONE },
+    );
 }
 
 /// The arrow-family arms of `StatusNPC`, in the C#'s own statement order.
@@ -819,8 +835,12 @@ pub(crate) fn status_npc_flags(
     // `:11456-11459` — `(melee || ranged) && !npcProj && frostBurn &&
     // !noEnchantments`: AddBuff(324, 60 * Main.rand.Next(5, 15)). The C#
     // slot sits AFTER the 495 arm and BEFORE the flame arrow's roll, so the
-    // draw order is 495 → frostBurn → flame.
-    if melee_or_ranged && flags.frost_burn {
+    // draw order is 495 → frostBurn → flame. `!noEnchantments` is the kind
+    // set; `!npcProj` rides the caller's [`PlayerHitFlags::NONE`] snapshot.
+    if melee_or_ranged
+        && !crate::projectile::set_defaults_no_enchantments(kind)
+        && flags.frost_burn
+    {
         let time = 60 * rng.next_range(5, 15);
         npc.buffs.add_buff(324, time);
     }
@@ -1775,6 +1795,44 @@ mod tests {
             star_kill_census_ranges(19, 19),
             "the census still draws"
         );
+    }
+
+    /// c21653-c21660: the star spawn (91/92) and the bee swarm (469) are
+    /// gated on `owner == Main.myPlayer` (`:76774`, `:78074`) AFTER the
+    /// census, and the aim centre uses the C# integer halves (`:76779-76780`:
+    /// 19 / 2 = 9, not 9.5) for the 19×19 falling star.
+    #[test]
+    fn the_star_and_bee_kill_gate_on_the_local_owner_and_integer_half() {
+        // A foreign-owned Holy Arrow: the 69-draw census runs, no spawn.
+        let mut p = shot(HOLY_ARROW);
+        p.owner = 3;
+        let mut r = ScriptRng::new(vec![0i32; 69]);
+        assert!(holy_arrow_kill(&p, &mut r, 0).is_none(), "foreign owner");
+        assert_eq!(r.ranges, star_kill_census_ranges(10, 10));
+        // A foreign-owned 92: census only.
+        let mut s = shot(FALLING_STAR);
+        s.owner = 3;
+        s.ai[0] = 1.0;
+        let mut r = ScriptRng::new(vec![0i32; 69]);
+        assert!(falling_star_kill(&s, &mut r, 0).is_none(), "foreign owner");
+        assert_eq!(r.ranges, star_kill_census_ranges(19, 19));
+        // A foreign-owned 469: no draw at all.
+        let mut b = shot(BEE_ARROW);
+        b.owner = 3;
+        let mut r = ScriptRng::new(vec![]);
+        let mut out = Vec::new();
+        bee_arrow_kill(&b, Vec2::new(6.0, 0.0), false, &mut r, &mut out, 0);
+        assert!(out.is_empty() && r.ranges.is_empty(), "foreign owner: no swarm");
+        // The local 19×19 star aims from position + 9 (integer 19 / 2).
+        s.owner = 0;
+        let mut rolls = vec![0i32; 69];
+        rolls.extend_from_slice(&[0, 600]);
+        let mut r = ScriptRng::new(rolls);
+        let (x, y, vx, vy, _, _, _) = falling_star_kill(&s, &mut r, 0).expect("local star");
+        assert_eq!((x, y), (1600.0, 200.0));
+        let want = 22.0 / (9.0f32 * 9.0 + 609.0 * 609.0).sqrt();
+        assert!((vx - 9.0 * want).abs() < 1e-4, "integer width/2 = 9");
+        assert!((vy - 609.0 * want).abs() < 1e-4, "integer height/2 = 9");
     }
 
     /// PP1 — the falling star's `:24254-24257` gore half is connected to

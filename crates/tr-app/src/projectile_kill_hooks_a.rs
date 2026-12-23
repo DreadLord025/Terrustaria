@@ -3,48 +3,49 @@
 //! adjudication `26f-d78-final-kill-dedupe.md` §1, commit `fd59c51a` on
 //! `task/W4-d78-ui-sounds-menus`): **459/521/522/80 KEEP; the hostile EVP
 //! trio 452/454/448 DROPPED** — d78's `hostile_death_blast` +
-//! `damage_evp_boxed` port `Damage_EVP` (`:14773-14900`) verbatim (DamageVar,
+//! `damage_evp_boxed` port `Damage_EVP` (`:14775-14904`) verbatim (DamageVar,
 //! hostileDamageScaling, the ×2, the BossNoCheese cooldown lane), where this
 //! lane's first-round `death_burst_player_hit` rode `hurt_with_source` with
 //! RAW damage and its General-lane immune gate would refuse the 452/454
-//! boss blasts the C# `:14799` lands. g65's death-dust bodies carry the
+//! boss blasts the C# `:14801` lands. g65's death-dust bodies carry the
 //! same census draws inside the bodies — keeping g1's standalone censuses
 //! would double-roll the stream.
 //!
-//! - **459 ChargedBlasterOrb** (`:73338-73371`, the 459/709 SHARED burst —
+//! - **459 ChargedBlasterOrb** (`:74727-74762`, the 459/709 SHARED burst —
 //!   g1's claim per the f20 F3 cross-note, commit `01e0b1083` on
 //!   `task/W4-f20-proj-ai-verify-2`, which ports the 709-ONLY half
-//!   `:73372-73388` + the 1110 row): at `scale >= 1` the Resize-144 →
+//!   `:74763-74781` + the 1110 row): at `scale >= 1` the Resize-144 →
 //!   `Damage()` (the friendly PVE burst) → dust/gore rings, in that C#
 //!   order; below 1 the small 3+10 dust census, zero gores. The pool gate
 //!   is `459 | 709` (the 709 row lives on d15 — row-gated inert here;
 //!   kind-disjoint from f20's `sky_dragons_fury_kill`, which seats the
 //!   709-only half).
-//! - **521 CrystalPulse** (`:73292-73327`): the 20-dust census, then the
+//! - **521 CrystalPulse** (`:74678-74715`): the 20-dust census, then the
 //!   owner-gated `Next(3,6)`-count CrystalPulse2 (522) split — the velocity
 //!   draws are STATE-BEARING and feed the spawns inline. The 522's own
-//!   Kill arm (`:73271-73290`, the 10-dust census) lands with the shard.
+//!   Kill arm (`:74655-74677`, the 10-dust census) lands with the shard.
 //! - **80 IceBlock** (`:77120-77140`): the `ai[0] >= 0` sound/dust census +
 //!   the tile-127 `WorldGen.KillTile` break (the pool hook owns the tile
 //!   write, the ICE_BLOCK arm of `ProjectilePool::kill_hooks_a`).
 //!
-//! C# sources read WHOLE (the golden rule): the `Kill()` head `:70642-70660`
-//! (the `!active` guard + the `num = timeLeft` capture), each arm above, the
-//! `Damage()` body `:12487-12516`, `Damage_CanDealDamage` `:12446-12485`
-//! (none of the kept kinds is on the refusal list), and the `Entity.Resize`
-//! maths `:22353-22359`.
+//! C# sources read WHOLE (the golden rule): the `Kill()` head `:71767-71785`
+//! (the `!active` guard) + the `Kill_Inner` `num = timeLeft` capture
+//! (`:71798-71799`), each arm above, the
+//! `Damage()` body `:12433-12501`, `Damage_CanDealDamage` `:12392-12431`
+//! (none of the kept kinds is on the refusal list), and the `Resize`
+//! maths `:22490-22496` (+ `Entity.Center` `Entity.cs:50-60`).
 //!
-//! RNG contract (the `UpdateProjectiles` stream, `Main.cs:17775-17777`):
+//! RNG contract (the `UpdateProjectiles` stream, `Main.cs:18055-18057`):
 //! every EXPLICIT `Main.rand` draw stays in the C#'s order; the dust/gore
 //! BODIES are skipped (the `projectile_ai_misc` convention) and the
 //! `Dust.NewDust*` internal rolls go with the dust pool. The `Gore.NewGore`
 //! internal kicks DO stay — `Next(10,31)` Y then `Next(-20,21)` X
-//! (`Gore.cs:1327-1328`) — plus the explicit position `Next(100)` pair, the
+//! (`Gore.cs:1401-1402`) — plus the explicit position `Next(100)` pair, the
 //! `Next(61,64)` type and the two post-write `Next(-10,11)` kicks (the 7-draw
 //! `gore()` row, the `celeb2_explosion` precedent; g16 upgrades these census
 //! rows to the `GorePool` at its wiring wave). The 459 ring dust draws
 //! TWO `next_double` per particle (the `RotatedBy(2π·NextDouble())` angle then
-//! the `NextDouble()` radius, `Utils.cs:1675-1684`); the argument evaluation
+//! the `NextDouble()` radius, `Utils.cs:1744-1753`); the argument evaluation
 //! order is left-to-right (`(width/2, 0).RotatedBy(2π·d1) * d2`).
 //!
 //! MERGER NOTE (the g65 keep-one, research/26i): g65's pushed death-dust

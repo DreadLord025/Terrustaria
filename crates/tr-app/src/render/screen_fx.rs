@@ -1727,4 +1727,45 @@ mod w4_d70_screen_effect_tests {
         p.reset_advanced_shadows();
         assert_eq!(p.available_advanced_shadows_count, 0);
     }
+
+    /// `ScreenObstruction.cs:53-61` + `SpriteViewMatrix.cs:151` at bg/world
+    /// zoom 1.5 (`2560x1440`): the translation rounds banker's
+    /// (`1280 - 853.33 = 426.67 -> 427`, `720 - 480 = 240`), a fractional
+    /// framebuffer position truncates toward zero AFTER undoing the zoom, and
+    /// the 200-wide Extra[49] rect inflates to 200x210 and shifts up by 10.
+    #[test]
+    fn the_obstruction_rect_undoes_the_zoomed_framebuffer_at_fractional_positions() {
+        let (rect, translation) = obstruction_rect_from_fb(
+            [1000.0, 900.0, 30.0, 63.0],
+            Vec2::new(2560.0, 1440.0),
+            1.5,
+            200,
+        );
+        assert_eq!(translation, [427.0, 240.0]);
+        // x = (int)(1000 / 1.5 + 427) - (200 - 20) / 2 = 1093 - 90 = 1003;
+        // y = (int)(900 / 1.5 + 240) - (200 - 42) / 2 - 5 - 10 = 840 - 94 = 746.
+        assert_eq!(rect, [1003, 746, 200, 210]);
+    }
+
+    /// `ScreenObstruction.cs:58-61`: each bar is the `Rectangle.Union` of a
+    /// 1x1 screen-corner anchor with a 1x1 frame-edge rect (right/bottom are
+    /// exclusive), so bar 0 spans `max(1, x+w-1+1) = 300` and bar 1 starts at
+    /// the frame's right edge (300) and reaches the screen's right corner.
+    #[test]
+    fn the_obstruction_bars_union_with_the_screen_corners() {
+        let bars = obstruction_bar_rects([100, 200, 200, 210], 2560, 1440);
+        assert_eq!(bars[0], [0, 0, 300, 200], "top-left corner to the top edge");
+        assert_eq!(bars[1], [300, 0, 2260, 410], "top-right corner to the right edge");
+        assert_eq!(bars[2], [100, 410, 2460, 1030], "bottom-right corner to the bottom edge");
+        assert_eq!(bars[3], [0, 200, 100, 1240], "bottom-left corner to the left edge");
+    }
+
+    /// `MoonlordDeathDrama.cs:67-86`: outside the light map `Lighting.GetColor`
+    /// returns black, so the 11x11 average is black and the `new Color(Vector3)`
+    /// quantisation keeps it (0, 0, 0) rather than the white fallback.
+    #[test]
+    fn piece_light_outside_the_map_is_black() {
+        let light = LightMap::new();
+        assert_eq!(piece_light(&light, [88.0, 88.0]), [0.0; 3]);
+    }
 }

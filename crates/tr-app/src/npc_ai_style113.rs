@@ -904,6 +904,41 @@ mod tests {
         assert_eq!(n.vx, 0.3, "the wind drift");
     }
 
+    /// `:48647-48666` — `env.slave = None` with an IN-RANGE `ai[3]`
+    /// (a stale pool slot) still resets `ai[3] = -1` + netUpdate; an
+    /// out-of-range index leaves `ai[3]` untouched (`:48661-48664`).
+    #[test]
+    fn w4_d33_s113_the_missing_slave_in_range_slot_resets() {
+        let w = air();
+        let mut gore = GorePool::new();
+        let players = [cand(100000.0, 100000.0)];
+        let mut rng = UnifiedRandom::new(113);
+        let mut env = Style113Env {
+            world: &w,
+            gore: &mut gore,
+            rng: &mut rng,
+            players: &players,
+            wind_speed_target: 0.0,
+            net_mode: 0,
+            slave: None,
+            ticker: 7,
+        };
+        let mut n = balloon(100.0, 100.0);
+        n.ai[3] = 5.0; // stale in-range slot, no pool view
+        n.net_update = false;
+        let out = style113_step(&mut n, &mut env);
+        assert_eq!(n.ai[3], -1.0, "in-range stale slot resets (:48657)");
+        assert!(n.net_update, "netUpdate (:48658)");
+        assert!(out.slave_ride.is_none(), "no slave: free drift");
+        // Out of range: the C# `else` arm returns null and leaves ai[3].
+        let mut n2 = balloon(100.0, 100.0);
+        n2.ai[3] = 200.0;
+        n2.net_update = false;
+        let _ = style113_step(&mut n2, &mut env);
+        assert_eq!(n2.ai[3], 200.0, "out-of-range leaves ai[3] untouched");
+        assert!(!n2.net_update, "and does not netUpdate");
+    }
+
     /// `:48519-48533` — the pop: the rewind, the facing flip, life -1,
     /// the gore burst (4 gores × 5 argument draws), the slave release,
     /// the death flag. The wet slave pops it.

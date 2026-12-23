@@ -47,19 +47,21 @@
 //! 384 arm (`NPC.cs:85453-85472`, 1.4.6.2) spawns dust 226 only — the hit
 //! half's `dmg/lifeMax*50.0` loop and the death half's flat 70 — and
 //! every draw is inside `Dust.NewDust` itself (the arm has no explicit
-//! `Next`). The POP's `HitEffect()` (`:35460`) is paid on the
-//! death-retain path: `world_sim/npcs.rs` runs
-//! `npc_death_dust::death_dust_feed`, whose 384 arm calls
-//! `burst226(70, 2.5)` (70× type-226, scale 0.5) on the `UpdateNPCs`
-//! stream (the feed's 1.4.5.8 anchor `NPC.cs:84353-84360` is
-//! `:85453-85472` in 1.4.6.2). C# calls the argument-less `HitEffect()`
-//! — signature `HitEffect(int hitDirection = 0, double dmg = 10.0)`
-//! (`NPC.cs:82647`) — so `hitDirection == 0` and the death arm's X speed
-//! `-2.5f * (float)hitDirection` (`:85468`) is 0; the pop branch clears
-//! `npc.last_hit_dir = 0` so the feed's `hit_dir` matches. The HIT half
-//! stays uncovered by the live path: [`bubble_hit_dust_plan`] ports the
-//! branch structure and counts only (no RNG parameter, no draws) and has
-//! no production caller.
+//! `Next`). The POP's `HitEffect()` (`:35460`) runs at the bubble's own
+//! `UpdateNPCs` slot in C# (Audit 4 c11297): `world_sim/npcs.rs` calls
+//! `npc_death_dust::force_bubble_pop_hit_effect` on `outcome.died`,
+//! which pays the 384 death arm's `burst226(70, 2.5)` (70× type-226,
+//! scale 0.5) on the `UpdateNPCs` stream at the pop slot — before the
+//! later slots' draws, so the pop tick's `Main.rand` order matches C#.
+//! The end-of-tick `death_dust_feed` skips the pop (`ForceBubble &&
+//! moon_despawn_kill`) so the burst is drawn once; a strike-killed bubble
+//! still pays it in the batched death retain. C# calls the argument-less
+//! `HitEffect()` — signature `HitEffect(int hitDirection = 0, double dmg
+//! = 10.0)` (`NPC.cs:82647`) — so `hitDirection == 0` and the death arm's
+//! X speed `-2.5f * (float)hitDirection` (`:85468`) is 0; the pop branch
+//! clears `npc.last_hit_dir = 0` too. The HIT half stays uncovered by
+//! the live path: [`bubble_hit_dust_plan`] ports the branch structure and
+//! counts only (no RNG parameter, no draws) and has no production caller.
 //!
 //! ## Lifecycle context (the officer's shield — AI_003, NOT this arm)
 //!
@@ -111,20 +113,20 @@
 //! * The officer's spawn + shield (`AI_003_Fighters`, `NPC.cs:56867-56896`)
 //!   is wired through `Npc::martian_officer_bubble` (the request) + the
 //!   world-sim drain (the spawn, the `carrier_uid` two-way link).
-//! * Execution order (accepted deviation, a09-089 / c1122): C# runs this
-//!   arm at the bubble's own `Main.UpdateNPCs` slot (`NPC.cs:35443-35464`),
-//!   so when the officer's slot precedes the bubble's, the snap/light/pop
-//!   read the officer's SAME-TICK state (new `Centre`/`gfxOffY`, and a
-//!   same-tick officer death pops in the same tick). The port runs
-//!   `ai_style72` in the tick-start pre-pass (`world_sim/npcs.rs`; the
-//!   `BubbleHost` view is built from tick-start state): the snap reads the
-//!   officer's previous-tick Centre/gfxOffY and a same-tick officer death
-//!   pops one tick later. Kept as the documented deviation
-//!   (docs/ANALYSIS.md "The small-kinds wiring wave"); the arm is RNG-free,
-//!   so no stream shifts. Correct 1.4.6.2 anchors are `NPC.cs:35443-35464`
-//!   and `:56867-56896` (stale `:35080-35101` / `:56222-56251` citations
-//!   remain in `npc.rs` / `world_sim/npcs.rs` comments — cross-file doc
-//!   follow-up).
+//! * Execution order (fixed by Audit 4 c25720; formerly the accepted
+//!   deviation a09-089 / c1122): C# runs this arm at the bubble's own
+//!   `Main.UpdateNPCs` slot (`NPC.cs:35443-35464`), so when the officer's
+//!   slot precedes the bubble's, the snap/light/pop read the officer's
+//!   SAME-TICK state (new `Centre`/`gfxOffY`, and a same-tick officer
+//!   death pops in the same tick). `world_sim/npcs.rs` now calls
+//!   `ai_style72` inside the per-slot loop at the bubble's own slot turn:
+//!   it builds the `BubbleHost` view from the LIVE pool there and resolves
+//!   the officer slot from `carrier_uid` before the call, so earlier-slot
+//!   officer state is same-tick and a same-tick officer death pops in the
+//!   same tick. The arm itself is RNG-free, but the pop's `HitEffect()`
+//!   dust is NOT: its 70× type-226 burst is emitted at the pop slot (see
+//!   the RNG-order section above, Audit 4 c11297). Correct 1.4.6.2 anchors
+//!   are `NPC.cs:35443-35464` and `:56867-56896`.
 //! * `FindFrame` (`NPC.cs:67548-78323`) has NO case 384 — the switch
 //!   falls through and the post-switch tail is aiStyle-39 only
 //!   (`:78245`), so the frame NEVER advances: the bubble is single-frame
@@ -289,9 +291,12 @@ pub fn ai_style72(npc: &mut Npc, npcs: &[BubbleHost], npc_type: i32) -> Style72O
                 // cue, `NPCLoot`, the bestiary credit). The
                 // `moon_despawn_kill` flag is the port's silent-deactivate
                 // mark: the death retain's flag arm (`world_sim/npcs.rs`)
-                // `continue`s before that tail and now also skips the
-                // `noSpawnCycle` latch, leaving only the `HitEffect()`
-                // draws — the `:35460` statement.
+                // `continue`s before that tail and also skips the
+                // `noSpawnCycle` latch. The `:35460` `HitEffect()` 70×226
+                // burst is emitted at the pop site by the slot caller
+                // (`npc_death_dust::force_bubble_pop_hit_effect`), and
+                // `death_dust_feed` skips `ForceBubble && moon_despawn_kill`
+                // so the retain does not draw it a second time.
                 npc.moon_despawn_kill = true;
                 Style72Outcome {
                     gfx_off_y: None,
@@ -314,9 +319,10 @@ pub fn ai_style72(npc: &mut Npc, npcs: &[BubbleHost], npc_type: i32) -> Style72O
 /// The `HitEffect` dust arm's branch structure — counts and kinds only,
 /// the count-only witness: no dust is spawned and NO RNG is drawn here
 /// (every draw is inside `Dust.NewDust`). The POP's death-half burst IS
-/// paid in production through `npc_death_dust::death_dust_feed`'s 384
-/// arm (`burst226(70, 2.5)`), not through this plan; the hit half has no
-/// production caller yet.
+/// paid in production at the bubble's own slot through
+/// `npc_death_dust::force_bubble_pop_hit_effect` (`burst226(70, 2.5)`;
+/// a strike-killed bubble still pays it via `death_dust_feed`'s 384
+/// arm); the hit half has no production caller yet.
 ///
 /// The generic `HitEffect` prologue (`NPC.cs:82647-85368`) is inert for
 /// the bubble: the `!active` gate is the caller's, the party-hat block

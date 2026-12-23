@@ -1024,24 +1024,38 @@ pub fn on_player_death_local(
 
 /// `KillMe`'s post-DropItems particle block: the six head/body/leg velocity
 /// rolls (`Player.cs:39275-39280`) then `KillMe_DustExplosion` (`:39287` →
-/// `:39409-39439`). The port has no head/body/leg gore velocity fields; the
-/// six draws are consumed to keep the C# stream order. The 100-dust burst
+/// `:39409-39439`). The six draws land in the player's `head/body/leg`
+/// velocity fields (`ragdoll`, integrated per dead tick). The 100-dust burst
 /// runs `Dust.NewDust` over the player's box at `2*hitDirection, -2` with
 /// the stoned/frost/bone/default type ladder (1/135/26/5).
 fn killme_velocity_and_dust(app: &mut App, x: f32, y: f32, stream: DeathRng) {
     // `:39275-39280`: headVelocity.Y, bodyVelocity.Y, legVelocity.Y, then
-    // headVelocity.X, bodyVelocity.X, legVelocity.X.
-    {
+    // headVelocity.X, bodyVelocity.X, legVelocity.X (the six ragdoll kicks,
+    // `Player.cs:1588-1592`). The kick lives on the live player so the dead
+    // tick's `UpdateDead` integration (`:17130-17141`) can drift the body.
+    let hit_dir = app.player.as_ref().map_or(0, |p| p.death_hit_dir);
+    let (head_vy, body_vy, leg_vy, head_vx, body_vx, leg_vx) = {
         let rng = stream.rngs(&mut app.rngs);
-        for _ in 0..3 {
-            let _ = rng.next_range(-40, -10); // * 0.1f
-        }
-        for _ in 0..3 {
-            let _ = rng.next_range(-20, 21); // * 0.1f + 2 * hitDirection
+        let head_vy = rng.next_range(-40, -10) as f32 * 0.1;
+        let body_vy = rng.next_range(-40, -10) as f32 * 0.1;
+        let leg_vy = rng.next_range(-40, -10) as f32 * 0.1;
+        let kick = (2 * hit_dir) as f32;
+        let head_vx = rng.next_range(-20, 21) as f32 * 0.1 + kick;
+        let body_vx = rng.next_range(-20, 21) as f32 * 0.1 + kick;
+        let leg_vx = rng.next_range(-20, 21) as f32 * 0.1 + kick;
+        (head_vy, body_vy, leg_vy, head_vx, body_vx, leg_vx)
+    };
+    if let Some(p) = app.player.as_mut() {
+        p.head_velocity = [head_vx, head_vy];
+        p.body_velocity = [body_vx, body_vy];
+        p.leg_velocity = [leg_vx, leg_vy];
+        // `:39281-39286`: `if (stoned) { head/body/legPosition = Vector2.Zero; }`.
+        if p.stoned {
+            p.head_position = [0.0; 2];
+            p.body_position = [0.0; 2];
+            p.leg_position = [0.0; 2];
         }
     }
-    // `:39281-39286`: the stoned positions zero — draw-free, and the port has
-    // no head/body/leg positions to clear.
     let (w, h, stoned, frost, bone, hit_dir) = app.player.as_ref().map_or(
         (
             crate::player::WIDTH as i32,

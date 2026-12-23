@@ -13,7 +13,8 @@
 //! equals ascending id order only for insertion-only histories; the port's
 //! `by_id` book is a dense `Vec` with no free list (`tile_entities.rs`'s
 //! `live_entities`), so a remove + re-place still writes ascending ids (see
-//! `from_world_emits_ascending_ids_not_dictionary_slot_order`).
+//! `from_world_emits_ascending_ids_not_dictionary_slot_order`; recorded in
+//! docs/ANALYSIS.md).
 //!
 //! The payload shapes (`TEItemFrame.cs:47-56`, `TEHatRack.cs:59-80`,
 //! `TETrainingDummy.cs`, `TELogicSensor.cs`,
@@ -39,7 +40,7 @@
 //! stores that negative count in `TileEntities.TileEntitiesNextID = num`
 //! (`WorldFile.cs:3392`), while the port's unsigned `next_id` stays 0 (the
 //! wire shape carries no next-id and `read` returns only the records; see
-//! `a_negative_count_reads_as_no_entities`).
+//! `a_negative_count_reads_as_no_entities`; recorded in docs/ANALYSIS.md).
 
 use super::{SectionData, SectionPayload};
 use crate::binio::{Reader, Writer};
@@ -270,8 +271,12 @@ fn read_item(r: &mut Reader) -> Option<WldTeItem> {
 /// `ByID` set the caller's `from_world` collected (the C# writes
 /// `TileEntity.ByID.Count`).
 pub fn write(w: &mut Writer, data: &SectionData, version: i32) {
-    // Legacy 116..121 save half: the dummies list (`LoadDummies:2908-2916`'s
-    // inverse). Production always writes 326, so this is the test/legacy path.
+    // Port-only legacy extension, NOT a C# save counterpart: C#
+    // `SaveWorld_Version2` always calls `SaveTileEntities` and writes format
+    // 329 (`WorldFile.cs:1167-1191`); only the reader `LoadDummies:2908-2916`
+    // exists for 116..121. Production always writes 329
+    // (`wld::FORMAT_VERSION`), so this branch is reachable only from the
+    // legacy tests below.
     if version < 122 {
         write_dummies(w, data);
         return;
@@ -288,10 +293,11 @@ pub fn write(w: &mut Writer, data: &SectionData, version: i32) {
     }
 }
 
-/// The legacy 116..121 write half: the training dummies' positions in the
-/// `i32 count` + `(i16 X, i16 Y)` shape `LoadDummies:2908-2916` reads. Only
-/// the modern `TrainingDummy` records map onto the old list; the other kinds
-/// postdate the format and cannot be represented.
+/// Port-only legacy extension (no C# `SaveDummies` exists): writes the
+/// training dummies' positions in the `i32 count` + `(i16 X, i16 Y)` shape
+/// `LoadDummies:2908-2916` reads, so the legacy round-trip test can exercise
+/// the reader. Only the modern `TrainingDummy` records map onto the old list;
+/// the other kinds postdate the format and cannot be represented.
 fn write_dummies(w: &mut Writer, data: &SectionData) {
     let dummies: Vec<&WldTileEntity> = data
         .tile_entities
@@ -404,7 +410,8 @@ fn write_extra(w: &mut Writer, extra: &WldTeExtra) {
 /// landing in them with the next sequential id and a same-position record
 /// replacing its predecessor; the removal pass then drops what the C#'s two
 /// reasons (`WorldGen.InWorld(x, y, 1)`, `TileEntitiesManager.CheckValidTile`)
-/// drop, and the survivors get their `OnWorldLoaded` walk, in `ByID` order.
+/// drop, and the survivors get their `IFixLoadedData` walk, in `ByID` order
+/// (the C# `OnWorldLoaded` tail; see the call-site note below).
 pub fn apply_loaded(world: &mut World, records: &[WldTileEntity]) {
     let mut books = TileEntities::default(); // `TileEntity.Clear()` (`:3379`)
     for record in records {
@@ -417,8 +424,13 @@ pub fn apply_loaded(world: &mut World, records: &[WldTileEntity]) {
     }
     drop_unstorable(world, &mut books);
     world.tile_entities = books;
-    // `foreach (TileEntity value in TileEntity.ByID.Values) value.OnWorldLoaded();`
-    // (`:3355-3358`).
+    // `LoadTileEntities` ends with `foreach (TileEntity value in
+    // TileEntity.ByID.Values) value.OnWorldLoaded();` (`WorldFile.cs:3415-3418`).
+    // The core helper runs the item holders' `IFixLoadedData.FixLoadedData`
+    // walk (`WorldFile.cs:1890-1902`); the leashed anchors' `FitsItem` re-check
+    // runs app-side on both load paths (`chest::on_world_loaded_anchors`) and
+    // the `RespawnLeashedEntity` half stay the documented M7-TE-2 deviation
+    // (docs/ANALYSIS.md).
     TileEntities::on_world_loaded(world);
 }
 
@@ -440,7 +452,7 @@ fn drop_unstorable(world: &World, books: &mut TileEntities) {
     }
 }
 
-/// `WorldGen.InWorld(x, y, fluff: 1)` (`WorldGen.cs:9688-9695`, called from
+/// `WorldGen.InWorld(x, y, fluff: 1)` (`WorldGen.cs:9640-9647`, called from
 /// `LoadTileEntities:3396`): the one-tile margin a loadable entity needs. The
 /// port has no fluff variant, so the margin is spelled out here.
 fn in_world(world: &World, x: i16, y: i16) -> bool {
@@ -728,9 +740,10 @@ mod tests {
         assert_eq!(parsed.map(|v| v.len()), Some(1), "v122 is the modern side");
     }
 
-    /// The write half of the same split: a legacy write emits only the
-    /// training dummies' positions, and the matching read consumes every byte
-    /// (discarding them, exactly like `LoadDummies`).
+    /// The port-only legacy write extension (no C# save counterpart: the C#
+    /// always writes format 329/`SaveTileEntities` and has only `LoadDummies`):
+    /// a legacy write emits only the training dummies' positions, and the
+    /// matching read consumes every byte (discarding them, like `LoadDummies`).
     #[test]
     fn legacy_116_121_dummy_write_matches_its_read() {
         let entities = vec![
