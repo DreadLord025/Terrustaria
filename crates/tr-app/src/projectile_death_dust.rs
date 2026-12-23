@@ -584,9 +584,11 @@ pub(crate) struct DeathSnapshot {
     /// the death hook from `ProjectilePool::set_death_net_mode`.
     pub net_mode: u8,
     /// `this.damage` — the 12's `< 100` extra-burst gate (`:77328`). The burst
-    /// is UNPORTED: vanilla's only live type-12 spawn passes damage 1000
-    /// (`:54042`), so the gate never fires. The field is read by the witnesses
-    /// only (the 12 omission + the 281 damage-neutrality pin).
+    /// is dead code in C#: `:77328` sits inside the `else` of
+    /// `if (type == 12 || type == 955)` (`:77276-77305`), so it only runs for
+    /// 9/503 where `type == 12` is false (and the only live type-12 spawn
+    /// passes damage 1000, `:54042`). The field is read by the witnesses
+    /// only (the 12 dead-gate pin + the 281 damage-neutrality pin).
     pub damage: i32,
     /// `this.oldPos` (`Projectile.cs:388`) — the per-kind trail ring
     /// (`TrailCacheLength[type]` deep: 30 for 16/34, 25 for 1047, 60 for 79,
@@ -3790,10 +3792,13 @@ fn death_bursts(
         // CornflowerBlue (tenth-anniversary → HotPink A/=2) + a num+=0.25
         // ring (4) Gold; the screen-gated 7-gore loop (`:77296-77303`). The
         // `damage < 100` extra burst (10 dust-57 + 3 gores, `:77328-77337`)
-        // is unreachable (the only live type-12 spawn passes damage 1000,
-        // `:54042`), so it is not ported — `docs/ANALYSIS.md:93376-93381`
-        // (the Batch-26 12 row + its witness list) still claims this gate is
-        // wired and that the witness pins it (stale doc, cross-file fix owed).
+        // is dead code in C#: it sits inside the `else` of
+        // `if (type == 12 || type == 955)` (`:77276-77305`), which only runs
+        // for 9/503, so `type == 12` there is always false — not ported
+        // (the only live type-12 spawn also passes damage 1000, `:54042`).
+        // `docs/ANALYSIS.md:93376-93381` (the Batch-26 12 row + its witness
+        // list) still claims this gate is wired (stale doc, cross-file fix
+        // owed).
         12 => {
             let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
             let anniversary = world.seeds.contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
@@ -3827,8 +3832,11 @@ fn death_bursts(
             // gated on `trail_on_screen`: the same int-truncated padded-screen
             // `CenteredRectangle(screenPosition + size/2, size + 400)` test) —
             // the live gore body carries the 4-draw ×7 block, no census here.
-            // (The C# `damage < 100` block (`:77328-77337`) never runs: the
-            // only live type-12 spawn passes damage 1000, `:54042`.)
+            // (The C# `damage < 100` block (`:77328-77337`) is dead: it sits
+            // inside the `else` of `if (type == 12 || type == 955)`
+            // (`:77276-77305`; 9/503 only), so `type == 12` never holds
+            // there — and the only live type-12 spawn passes damage 1000,
+            // `:54042`.)
         }
         // `:77527-77594` — the 283 VenomBullet: THREE 10-dust-171 loops
         // alpha 100 scale Next(1,10)×0.1 noGravity fadeIn 1.5; loop 1
@@ -4587,6 +4595,34 @@ fn death_bursts(
                 d.scale *= 0.9;
             }
         }
+        // `:75124-75130` — the 868/869/996: 15× dust-13 at the corpse box,
+        // speed (0, −2) alpha 0 scale 1.5. The WorldGen randomizer draws +
+        // the `SendData(7)` (`:75131-75147`) stay the WorldGen lane's.
+        868 | 869 | 996 => {
+            for _ in 0..15 {
+                dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 13, 0.0, -2.0, 0, Color::default(), 1.5);
+            }
+        }
+        // `:72115-72136` — the 1084 Torch God helper: `TorchID.Dust[(int)ai[0]]`
+        // × 40 at the 4×4 corpse box, alpha 100; per dust the `Next(3) != 0`
+        // noGravity roll then `velocity *= 2.5`; dust 66 forces the disco
+        // colour + noGravity. The Item10 cue is `kill_tail_cue`'s.
+        1084 => {
+            let dust_type = crate::projectile_ai_201_210::TORCH_DUST
+                [(s.ai0 as usize).min(crate::projectile_ai_201_210::TORCH_DUST.len() - 1)];
+            for _ in 0..40 {
+                let idx = dust.new_dust(rng, ctx, world, s.pos, 4, 4, dust_type, 0.0, 0.0, 100, Color::default(), 1.0);
+                if rng.next_max(3) != 0 {
+                    dust.slot_mut(idx).no_gravity = true;
+                }
+                let d = dust.slot_mut(idx);
+                d.velocity *= 2.5;
+                if dust_type == 66 {
+                    d.color = Color::new(disco[0], disco[1], disco[2], 255);
+                    d.no_gravity = true;
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -5219,7 +5255,7 @@ fn rainbow_trail_ring(
             position: center,
             movement: mov,
             info: 0,
-            invoker: 0,
+            invoker: s.owner,
         };
         crate::orchestrator_dust::rainbow_rod_hit(&settings, rng, dust, ctx, world);
     }
@@ -5575,7 +5611,7 @@ mod tests {
             let before = rng.clone();
             drain(&[s], &mut dust, &mut rng, &ctx(), &w);
             let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
-            assert_eq!(active.len(), count, "kind {kind} count");
+            assert_eq!(active.len(), count as usize, "kind {kind} count");
             assert!(active.iter().all(|d| d.dust_type == dust_type), "kind {kind} type");
             // The plain bursts take no explicit draw beyond the internals; the
             // body carries the C# speed/alpha/scale arguments: compare
@@ -7996,7 +8032,11 @@ mod tests {
             assert_eq!(rng, rng2);
         }
         for kind in [931u16, 1039, 1047, 79] {
-            // The rainbow rings spawn dust-267 UNCONDITIONALLY per entry.
+            // The rainbow rings spawn dust-267 per entry with the 0.3/0.75
+            // (931/1039) and 0.3/0.65/0.85 (1047/79) count decrements: 931/1039
+            // 1..2 below 30% of entries, 0..1 for 30-75%, 0 beyond; 1047/79
+            // 1..3 below 30%, 0..2 for 30-65%, 0 beyond (`:72346-72358`,
+            // `:72393-72411`, `:72471-72489`).
             let mut dust = DustPool::new();
             drain(&[trail_snap(kind)], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
             let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
@@ -8148,28 +8188,50 @@ mod tests {
         assert!(active[..15].iter().all(|d| d.no_gravity));
     }
 
-    /// The SEAL witness (research/346 §6): the four documented-deferred
-    /// kinds — 868/869/996/1084 (App-frame disco / WorldGen-randomizer state)
-    /// — have NO drain arm: each spawns nothing and draws NOTHING through
-    /// the drain (the deferred set is stream-inert until its owner lane
-    /// ports the prefix ahead of the state-bearing draws, 346 §4). The 949
-    /// left this set when its `:72137-72158` arm landed (the dust spawn is
-    /// live, including the id-66 disco colour, a16-tc1-1 follow-up), and
-    /// 183 left it when its `:78098-78106` 20× dust-31 prefix landed
-    /// (a08-071; the 4 gores + owner-gated bee swarm stay on their lanes).
-    /// 89/91/92/655 left it with their dust prefixes (`:76803-76814`,
-    /// `:76763-76773`, `:76625-76637`; spawn/split tails stay deferred).
+    /// c18957-c18961 — the last four Kill dust arms that the old SEAL witness
+    /// listed as stream-inert: 868/869/996 are 15× dust-13 speed (0, −2)
+    /// alpha 0 scale 1.5 (`:75124-75130`; their WorldGen randomizer draws +
+    /// `SendData(7)` `:75131-75147` stay the WorldGen lane's); 1084 is the
+    /// Torch God helper's 40× `TorchID.Dust[(int)ai[0]]` at the 4×4 corpse
+    /// box, alpha 100 (`:72115-72136`), per dust the `Next(3) != 0` noGravity
+    /// roll then `velocity *= 2.5`, dust 66 forcing the disco colour +
+    /// noGravity (the test wrapper pins disco to [255, 0, 0]). The Item10 cue
+    /// stays `kill_tail_cue`'s; the live draws run here (the old draw-only
+    /// `torch_god_helper_kill_draws` hook is no longer called).
     #[test]
     fn w4_g65_seal_the_deferred_kinds_are_inert() {
         let w = world();
-        for kind in [868u16, 869, 996, 1084] {
+        for kind in [868u16, 869, 996] {
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(7);
             let before = rng.clone();
             drain(&[snap(kind)], &mut dust, &mut rng, &ctx(), &w);
-            assert!(dust.slots().iter().all(|d| !d.active), "kind {kind}");
-            assert_eq!(rng, before, "kind {kind} drew on the stream");
+            let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+            assert_eq!(active.len(), 15, "kind {kind}");
+            assert!(active.iter().all(|d| d.dust_type == 13 && d.alpha == 0), "kind {kind}");
+            assert_ne!(rng, before, "kind {kind} draws on the stream");
         }
+        // 1084 with ai[0] = 66 (the rainbow torch): 40 dust-66, all noGravity
+        // + the pinned disco colour.
+        let mut s = snap(1084);
+        s.ai0 = 66.0;
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(7);
+        let before = rng.clone();
+        drain(&[s], &mut dust, &mut rng, &ctx(), &w);
+        assert_ne!(rng, before, "1084: a Next(3) per dust");
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 40, "1084: the 40-iteration loop");
+        assert!(active.iter().all(|d| d.dust_type == 66 && d.no_gravity));
+        assert!(active.iter().all(|d| d.color == Color::new(255, 0, 0, 255)));
+        // A non-66 torch draws the same 40-dust census, type = TorchID.Dust[ai0].
+        let mut s = snap(1084);
+        s.ai0 = 3.0;
+        let mut dust = DustPool::new();
+        drain(&[s], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 40);
+        assert!(active.iter().all(|d| d.dust_type == 61), "TorchID.Dust[3] = 61");
     }
 
     /// The 89/91/92/655 dust prefixes (`:76803-76814`, `:76763-76773`,

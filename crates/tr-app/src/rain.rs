@@ -144,6 +144,9 @@ pub struct Rain {
     lightning_speed: f32,
     /// `Main.lightningDecay`: the flash fall rate.
     lightning_decay: f32,
+    /// `Main.thunderSkipSound` (`Main.cs:60361`): set by `NewLightning`'s
+    /// `skipSound` parameter, read by the strike cue gate (`:60393`).
+    thunder_skip_sound: bool,
     /// `Main.rain` — the 750-slot pool (`Main.cs:1148`): slot order IS the
     /// `DrawRain`/`Update` walk order and `NewRain` takes the first inactive
     /// slot (`Rain.cs:192-199`), so the pool keeps fixed slots, never compacts.
@@ -365,7 +368,9 @@ impl Rain {
             thunder_delay: 0,
             thunder_distance: 0,
             lightning_speed: 0.0,
-            lightning_decay: 0.008,
+            // `Main.cs:2687`: `private static float lightningDecay = 1f;`.
+            lightning_decay: 1.0,
+            thunder_skip_sound: false,
             drops: vec![Drop::default(); MAX_DROPS],
             sparkles: Vec::with_capacity(64),
             rng,
@@ -667,6 +672,8 @@ impl Rain {
         &mut self,
         flashy_effects_world: bool,
         shimmer_alpha: f32,
+        instant: bool,
+        skip_sound: bool,
         rng: &mut UnifiedRandom,
     ) {
         if !flashy_effects_world || shimmer_alpha > 0.0 {
@@ -684,6 +691,14 @@ impl Rain {
         // the old 1/1000 lattice (`Next(1000) / 1000.0`).
         self.lightning_decay = rng.next_float() * 0.05 + 0.008;
         self.lightning_speed = rng.next_float() * 0.05 + 0.05;
+        // `:60361-60367`: the skip flag, then the instant override AFTER the
+        // default rolls (speed 0.2, delay 1, distance 0).
+        self.thunder_skip_sound = skip_sound;
+        if instant {
+            self.lightning_speed = 0.2;
+            self.thunder_delay = 1;
+            self.thunder_distance = 0;
+        }
     }
 
     fn range(&mut self, lo: u32, hi: u32) -> u32 {
@@ -875,6 +890,11 @@ impl Rain {
         rng: &mut UnifiedRandom,
     ) -> Option<ThunderStrike> {
         let mut strike = None;
+        // `Main.thunderSkipSound` (`Main.cs:60361`) lives on Rain (set by
+        // `NewLightning`); mirror it into the inputs the `thunder_strike` cue
+        // gate reads (`Main.cs:60393`).
+        let mut weather = weather;
+        weather.thunder_skip_sound = self.thunder_skip_sound;
         // `Main.cs:60379-60397`: the strike step is ONE implementation —
         // `ambient_sound::thunder_strike` owns the delay tick, the flip roll,
         // the position and the focus/skip gate; this method adds only the
@@ -967,14 +987,26 @@ impl Rain {
                     * ((1.0 - weather.max_raining + 1.0) / 2.0)
                     * ((1.0 - weather.wind_target + 1.0) / 2.0);
                 if rng.next_range(0, num5.max(1.0) as i32) == 0 {
-                    self.new_lightning(weather.flashy_effects_world, weather.shimmer_alpha, rng);
+                    self.new_lightning(
+                        weather.flashy_effects_world,
+                        weather.shimmer_alpha,
+                        false,
+                        false,
+                        rng,
+                    );
                 }
             } else if (weather.graveyard_intensity as f64) >= 0.9 && rng.next_range(0, 120) == 0 {
                 // `:60460-60467`: the graveyard lightning. C# compares
                 // `(double)GraveyardVisualIntensity >= 0.9`; the field is f32,
                 // so 0.9f widens to 0.899999976 and does NOT clear the gate —
                 // widen to f64 like the C# (c2041).
-                self.new_lightning(weather.flashy_effects_world, weather.shimmer_alpha, rng);
+                self.new_lightning(
+                    weather.flashy_effects_world,
+                    weather.shimmer_alpha,
+                    false,
+                    false,
+                    rng,
+                );
             }
         }
         strike
@@ -1786,7 +1818,13 @@ impl Rain {
     /// by the gfx `(1+q)/2` when q<0.9 (`:142-146`), then the first inactive
     /// slot takes the spawn. Returns the slot index, or `maxRain` when full
     /// (`:155-158`). RNG order: scale roll then frame roll (`:162-165`).
-    pub(crate) fn new_rain_forced(&mut self, i: &RainInputs, position: Vec2, velocity: Vec2) -> usize {
+    pub(crate) fn new_rain_forced(
+        &mut self,
+        i: &RainInputs,
+        position: Vec2,
+        velocity: Vec2,
+        rng: &mut UnifiedRandom,
+    ) -> usize {
         let mut num2 = MAX_DROPS as i32; // `:141`
         let num3 = (1.0 + i.gfx_quality) / 2.0; // `:142`
         if num3 < 0.9 {
@@ -1804,10 +1842,13 @@ impl Rain {
         let Some(s) = slot else {
             return MAX_DROPS;
         };
-        // `:162-165`: scale, velocity, rotation, frame type.
-        let scale = 1.0 + self.range_signed(-20, 21) as f32 * 0.01;
+        // `:162-165`: scale, velocity, rotation, frame type. c26659/c26660 —
+        // both rolls ride the caller's live `Main.rand` stream
+        // (`UpdatePlayers` under the C# `Player.Update` swap, `Rain.cs:162/165`),
+        // NOT Rain's private rng.
+        let scale = 1.0 + rng.next_range(-20, 21) as f32 * 0.01;
         let vel = velocity * scale;
-        let kind = (i.water_style * 3 + self.range(0, 3)) as u8;
+        let kind = (i.water_style * 3 + rng.next_max(3)) as u8;
         self.drops[s] = Drop {
             active: true,
             pos: position,
@@ -4453,7 +4494,8 @@ mod tests {
         i.gfx_quality = 0.0; // (1+0)/2 = 0.5 < 0.9 → cap 750*0.5 = 375
         let pos = Vec2::new(500.0, 300.0);
         let vel = Vec2::new(2.0, 9.0);
-        let idx = rain.new_rain_forced(&i, pos, vel);
+        let mut rng = UnifiedRandom::new(7);
+        let idx = rain.new_rain_forced(&i, pos, vel, &mut rng);
         assert_eq!(idx, 0);
         let d = rain.drops[0];
         assert_eq!(d.pos, pos);
@@ -4463,10 +4505,14 @@ mod tests {
         // Fill to the cap, then the next refuses.
         let mut n = 1;
         while n < 375 {
-            assert_eq!(rain.new_rain_forced(&i, pos, vel), n);
+            assert_eq!(rain.new_rain_forced(&i, pos, vel, &mut rng), n);
             n += 1;
         }
-        assert_eq!(rain.new_rain_forced(&i, pos, vel), MAX_DROPS, "full → maxRain");
+        assert_eq!(
+            rain.new_rain_forced(&i, pos, vel, &mut rng),
+            MAX_DROPS,
+            "full → maxRain"
+        );
         assert_eq!(rain.drop_count(), 375);
     }
 

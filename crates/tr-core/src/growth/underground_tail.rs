@@ -1,6 +1,6 @@
 //! The UNDERGROUND tail of `WorldGen.UpdateWorld_GrassGrowth`
-//! (`WorldGen.cs:74414-74507`, the second `switch (type)` after the soil
-//! scan) plus its `PlaceCatTail` dependency (`:58629-58742`) — W4-g42
+//! (`WorldGen.cs:75246-75339`, the second `switch (type)` after the soil
+//! scan) plus its `PlaceCatTail` dependency (`:59221-59335`) — W4-g42
 //! dispatcher follow-up D4. The port's `grass.rs::update_world_grass_growth`
 //! carried only the table + plant roll + soil scan; the tail switch (the
 //! jungle case-60 Plantera-bulb/life-fruit/rose arms and the mushroom
@@ -13,22 +13,37 @@
 //! Main.rand`): the write tail's `SquareTileFrame(x, num)` (`:59333`) runs the
 //! 3×3 `TileFrame` walk → `CheckCatTail` (`:86480-86482`) whose
 //! shallow-water/deep-tip tests draw `genRand.Next(4)` (`:59444`/`:59448`).
-//! The gen-time slope flatten (`:58724`) is behind `isGeneratingOrLoadingWorld`,
+//! The gen-time slope flatten (`:59317`) is behind `isGeneratingOrLoadingWorld`,
 //! which is false here.
 //!
 //! Deviations (ANALYSIS): the `netMode == 2` sends stay the MP layer's job.
 //! The life-fruit odds/scan radius read `Main.expertMode`
-//! (`World.game_mode` 1|2 plus the `getGoodWorld` bump — `Main.cs:2899`,
-//! `:2901-2925`), and the bulb/fruit `SquareTileFrame` re-frames
-//! (`WorldGen.cs:75272-75274`, `:75304-75305`) ride the caller's live
-//! `genRand` stream (`square_tile_frame_gen`).
+//! (`World.game_mode` 1|2 plus the `getGoodWorld` bump, or the Journey
+//! slider override — `Main.cs:2899`, `:2901-2926`), and the bulb/fruit
+//! `SquareTileFrame` re-frames (`WorldGen.cs:75272-75274`, `:75304-75305`)
+//! ride the caller's live `genRand` stream (`square_tile_frame_gen`).
 
 use crate::tile::FLAG_ACTIVE;
 use crate::UnifiedRandom;
 use crate::world::World;
 
-/// The underground tail switch (`WorldGen.cs:74414-74507`). `flag` is the
-/// plant-above roll's attempt flag (the C# `flag` at `:74365` — set BEFORE
+/// `Main.expertMode` (`Main.cs:2899`: `Difficulty >= Expert`), with
+/// `Main.Difficulty` (`Main.cs:2901-2926`): the Journey
+/// `_gameModeDifficultyOverride` when set (`World::difficulty_override`,
+/// synced by the app's growth tick), else GameMode 1/2, plus the
+/// For-the-worthy `getGoodWorld` bump.
+fn expert_mode(world: &World) -> bool {
+    let base = world.difficulty_override.unwrap_or(match world.game_mode {
+        1 => 2.0,
+        2 => 3.0,
+        _ => 1.0,
+    });
+    let bump = if world.seeds.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY) { 1.0 } else { 0.0 };
+    base + bump >= 2.0
+}
+
+/// The underground tail switch (`WorldGen.cs:75246-75339`). `flag` is the
+/// plant-above roll's attempt flag (the C# `flag` at `:75187-75197` — set BEFORE
 /// `PlaceTile`, so true when the roll fired and the density gate passed,
 /// regardless of whether the placement took).
 pub(super) fn underground_grass_tail(
@@ -42,7 +57,7 @@ pub(super) fn underground_grass_tail(
 ) {
     match kind {
         60 => {
-            // `:74418`: `flag || Next(25) != 0 || liquid != 0` → break. The
+            // `:75250`: `flag || Next(25) != 0 || liquid != 0` → break. The
             // Next(25) draws only when the plant roll did NOT fire.
             if flag
                 || rng.next_max(25) != 0
@@ -50,7 +65,7 @@ pub(super) fn underground_grass_tail(
             {
                 return;
             }
-            // `:74422-74448`: the Plantera bulb 238 — hardmode + all three
+            // `:75254-75280`: the Plantera bulb 238 — hardmode + all three
             // mechs down + Next(60), then the ±150 density scan (step 2).
             if world.hard_mode
                 && world.downed_mech_boss1
@@ -88,17 +103,17 @@ pub(super) fn underground_grass_tail(
                     crate::edit::square_tile_frame_gen(world, i - 1, min_j, rng);
                 }
             }
-            // `:74449-74480`: the life fruit 236 — hardmode + any mech down
+            // `:75281-75312`: the life fruit 236 — hardmode + any mech down
             // + Next(40) (Next(30) expert), the ±60 (±50 expert) scan (step
             // 2), the Next(3) style. A taken arm BREAKS — no rose below.
             // `:75282`: `NPC.downedMechBossAny` — the stored any-mech byte,
             // NOT the OR of the three per-boss flags.
             let any_mech = world.downed_mech_boss_any();
             // `:75281`: `Main.expertMode ? 30 : 40`; `Main.expertMode` is
-            // `Difficulty >= Expert` — game mode 1/2, or classic +1 on the
-            // For-the-worthy seed (`Main.cs:2899`, `:2901-2925`).
-            let expert = matches!(world.game_mode, 1 | 2)
-                || world.seeds.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY);
+            // `Difficulty >= Expert` (`Main.cs:2899`, `:2901-2926`) —
+            // the Journey slider override when set, else game mode 1/2,
+            // plus the For-the-worthy bump.
+            let expert = expert_mode(world);
             let fruit_odds = if expert { 30 } else { 40 };
             if world.hard_mode && any_mech && rng.next_max(fruit_odds) == 0 {
                 let mut flag5 = true;
@@ -136,7 +151,7 @@ pub(super) fn underground_grass_tail(
                 }
                 return;
             }
-            // `:74481-74495`: the jungle rose 233 — the 3-wide Next(8)
+            // `:75313-75327`: the jungle rose 233 — the 3-wide Next(8)
             // style, the 2-wide Next(12)/styleY-1 fallback.
             super::jungle::place_jungle_plant(world, i, min_j, 233, rng.next_max(8), 0, true);
             if !world.tile(i, min_j).is_some_and(|t| t.kind == 233) {
@@ -147,7 +162,7 @@ pub(super) fn underground_grass_tail(
     }
 }
 
-/// `WorldGen.PlaceCatTail` (`WorldGen.cs:59221-59336`), on the caller's live
+/// `WorldGen.PlaceCatTail` (`WorldGen.cs:59221-59335`), on the caller's live
 /// `genRand` stream: the cattail 519 rises from the water column above
 /// `(x, j)` - up through the liquid, back down one, the wall/density/depth
 /// gates, the ground-type frame row, and the write one above the ground.
@@ -165,11 +180,11 @@ pub(super) fn place_cat_tail_with_rng(
 ) -> (i32, i32) {
     let mut num = j;
     let result = (-1i32, -1i32);
-    // `:58633-58636`: the 50-tile margin.
+    // `:59225-59228`: the 50-tile margin.
     if x < 50 || x > world.width as i32 - 50 || num < 50 || num > world.height as i32 - 50 {
         return result;
     }
-    // `:58637-58640`: the start cell — free (or a 71 mushroom), water only.
+    // `:59229-59232`: the start cell — free (or a 71 mushroom), water only.
     let start_ok = world.tile(x, num).is_some_and(|t| {
         (!t.active() || t.kind == 71)
             && t.liquid > 0
@@ -178,12 +193,12 @@ pub(super) fn place_cat_tail_with_rng(
     if !start_ok {
         return result;
     }
-    // `:58641-58645`: up through the liquid, back down one.
+    // `:59233-59237`: up through the liquid, back down one.
     while num > 50 && world.tile(x, num).is_some_and(|t| t.liquid > 0) {
         num -= 1;
     }
     num += 1;
-    // `:58646-58649`: the surface cell and the one above must be free, the
+    // `:59238-59241`: the surface cell and the one above must be free, the
     // surface cell still water.
     if world.tile(x, num).is_some_and(|t| t.active())
         || world.tile(x, num - 1).is_some_and(|t| t.active())
@@ -193,7 +208,7 @@ pub(super) fn place_cat_tail_with_rng(
     {
         return result;
     }
-    // `:58650-58653`: the wall gate — none, or the mushroom/jungle family.
+    // `:59242-59245`: the wall gate — none, or the mushroom/jungle family.
     let wall = world.tile(x, num).map(|t| t.wall).unwrap_or(0);
     if wall != 0
         && !matches!(wall, 80 | 81 | 69)
@@ -201,7 +216,7 @@ pub(super) fn place_cat_tail_with_rng(
     {
         return result;
     }
-    // `:58654-58670`: the ±7 density scan — at most 3 columns holding a 519.
+    // `:59246-59262`: the ±7 density scan — at most 3 columns holding a 519.
     let mut num3 = 0;
     for i in (x - 7)..=(x + 7) {
         for k in (num - 7)..=(num + 7) {
@@ -219,7 +234,7 @@ pub(super) fn place_cat_tail_with_rng(
     if num3 > 3 {
         return result;
     }
-    // `:58671-58678`: down to the ground — a non-71 active cell on the way
+    // `:59263-59270`: down to the ground — a non-71 active cell on the way
     // refuses.
     let mut l = num;
     while l < world.height as i32 - 50
@@ -234,22 +249,22 @@ pub(super) fn place_cat_tail_with_rng(
         }
         l += 1;
     }
-    // `:58679-58686`: the depth window — 2..=catTailDistance-1 (8-1).
+    // `:59271-59279`: the depth window — 2..=catTailDistance-1 (8-1).
     if l - num > super::decorations::CAT_TAIL_DISTANCE - 1 || l - num < 2 {
         return result;
     }
-    // `:58687-58691`: the ground must be nactive.
+    // `:59280-59284`: the ground must be nactive.
     let Some(ground) = world.tile(x, l) else {
         return result;
     };
     if !(ground.active() && !ground.inactive()) {
         return result;
     }
-    // `:58692-58723`: the ground-type frame row.
+    // `:59285-59316`: the ground-type frame row.
     let num4: i16 = match ground.kind {
         2 | 477 => 0,
         53 => {
-            // `:58700-58703`: sand only inside the beach margins.
+            // `:59292-59297`: sand only inside the beach margins.
             if x < super::BEACH_DISTANCE || x > world.width as i32 - super::BEACH_DISTANCE {
                 return result;
             }
@@ -263,13 +278,13 @@ pub(super) fn place_cat_tail_with_rng(
     if num4 < 0 {
         return result;
     }
-    // `:58724-58731`: the gen-time slope flatten draws Next(3) — at runtime
+    // `:59317-59324`: the gen-time slope flatten draws Next(3) — at runtime
     // `isGeneratingOrLoadingWorld` is false, so a sloped/half-brick ground
     // simply refuses (no draw).
     if ground.top_slope() || ground.half_brick() {
         return result;
     }
-    // `:58732-58741`: the write one above the ground.
+    // `:59325-59334`: the write one above the ground.
     num = l - 1;
     let idx = world.index(x, num);
     world.tiles[idx].flags |= FLAG_ACTIVE;
@@ -549,5 +564,47 @@ mod tests {
             break;
         }
         assert!(pinned, "some seed passes Next(25) and misses Next(60)");
+    }
+
+    /// Audit c28314: the life-fruit expert gate reads `Main.expertMode`
+    /// (`Main.cs:2899`, `:2901-2926`) — a Journey world's difficulty-slider
+    /// override (`World::difficulty_override`) wins over `game_mode == 3`.
+    #[test]
+    fn c28314_life_fruit_expert_reads_the_journey_difficulty_override() {
+        let mut w = world();
+        put(&mut w, 100, 200, 60);
+        w.hard_mode = true;
+        w.downed_mech_boss_any = true;
+        w.game_mode = 3;
+        assert!(!expert_mode(&w), "Journey default slider is Classic");
+        w.difficulty_override = Some(2.0);
+        assert!(expert_mode(&w), "Journey slider >= Expert is expert");
+        w.difficulty_override = Some(1.5);
+        assert!(!expert_mode(&w), "Journey slider below Expert is not expert");
+        w.difficulty_override = None;
+        w.game_mode = 1;
+        assert!(expert_mode(&w), "Expert mode is expert");
+        // Drive the tail: with Next(25) and the expert Next(30) both 0 the
+        // fruit arm is taken; an existing 236 inside the ±50 box refuses
+        // placement and the arm breaks (no rose Next(8)/Next(12)).
+        w.game_mode = 3;
+        w.difficulty_override = Some(2.0);
+        put(&mut w, 120, 210, 236);
+        let mut pinned = false;
+        for seed in 1i32..4000 {
+            let mut probe = UnifiedRandom::new(seed);
+            if probe.next_max(25) != 0 || probe.next_max(30) != 0 {
+                continue;
+            }
+            let mut rng = UnifiedRandom::new(seed);
+            let mut witness = UnifiedRandom::new(seed);
+            underground_grass_tail(&mut w, 100, 200, 199, 60, false, &mut rng);
+            assert_eq!(witness.next_max(25), 0);
+            assert_eq!(witness.next_max(30), 0, "the expert Next(30) odds draw");
+            assert_eq!(rng, witness, "seed {seed}: expert arm breaks before the rose");
+            pinned = true;
+            break;
+        }
+        assert!(pinned, "some seed hits the Next(25)+Next(30) gates");
     }
 }

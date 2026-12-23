@@ -275,22 +275,19 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         // `BirthdayParty.PartyIsUp` at the `HitWireSingle` site
         // (`Wiring.cs:2376-2388`): the statue style-9 arm reads the live
         // party state — mirror the app's `WorldEvents` book in before the
-        // step. This is the PRE-step snapshot. c2927 known gap (cross-file:
-        // `tr-core/src/wiring.rs` must evaluate the party pick at the
-        // statue's hit position in the wire flood — `ToggleManualParty`
-        // runs inline at `Wiring.cs:2106-2108` — or tag the request with
-        // the party state at hit time): the core only counts toggles, so
-        // this drain can only re-resolve from the FINAL trip state below.
-        let party_up_before_step = crate::world_events::party_is_up(&app.world_events);
-        app.wiring.set_party_is_up(party_up_before_step);
+        // step. The core now flips `party_manual` INLINE at the case-455
+        // party centre (`Wiring.cs:2106-2108` → `ToggleManualParty`), so the
+        // statue picks 46/540 in hit order inside the wire flood (c29520 —
+        // the old pre-step snapshot + post-step re-resolve gap).
+        app.wiring
+            .set_party_state(app.world_events.manual_party, app.world_events.genuine_party);
         app.wiring.update(&mut app.world);
-        // `HitWireSingle`'s case 455 (`Wiring.cs:2032-2034`) runs inline in
-        // the wire flood, so a statue hit later in the same trip reads the
-        // toggled state. Apply this trip's toggles before the statue
-        // requests resolve: `ManualParty = !ManualParty` per request, and
-        // the up-state edge fires `CheckForAchievement` — THROW_A_PARTY (25)
-        // credits only when the party came up (`BirthdayParty.cs:145-172`,
-        // S1-E-18f).
+        // `HitWireSingle`'s case 455 (`Wiring.cs:2106-2108`) runs inline in
+        // the wire flood: apply this trip's toggles to the app's `WorldEvents`
+        // book and credit the up-state edge (`CheckForAchievement` —
+        // THROW_A_PARTY (25) only when the party came up,
+        // `BirthdayParty.cs:145-163`, S1-E-18f). The statue requests were
+        // already tagged with 46/540 at hit time in the core.
         for _ in 0..app.wiring.take_party_toggles() {
             let was_up = crate::world_events::party_is_up(&app.world_events);
             app.world_events.manual_party = !app.world_events.manual_party;
@@ -298,10 +295,6 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                 party_credits += 1;
             }
         }
-        // The party state after this trip's toggles: the style-9 bunny pick
-        // re-resolves against it (c2927 known gap above — the C# evaluates
-        // `PartyIsUp` at the statue's hit inside the wire flood).
-        let party_up = crate::world_events::party_is_up(&app.world_events);
         // `HitWireSingle`'s statue case (105): the engine parses the style,
         // runs `CheckMech(30/600/300/900)` and emits the spawn request; the app
         // runs the `MechSpawn` caps against its entity lists and constructs the
@@ -315,26 +308,9 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                     npc_id,
                     cap_ids,
                 } => {
-                    // `Wiring.cs:2376-2388`: the bunny statue resolves 46 →
-                    // 540 while `BirthdayParty.PartyIsUp` (`:2378-2382`),
-                    // evaluated at the hit inside the flood. c2927 known gap
-                    // (cross-file): the engine picked the id from its
-                    // pre-step mirror and the request carries no hit-order
-                    // tag, so this drain can only re-resolve from the FINAL
-                    // post-toggle state — when a party centre and the statue
-                    // sit in the same trip the result depends on the wire
-                    // hit order (`Wiring.cs:2107` inline toggle), which the
-                    // core must carry. Kept so the common cases (no toggle,
-                    // or toggle before the statue) stay right.
-                    let npc_id = if npc_id == 46 || npc_id == 540 {
-                        if party_up {
-                            540
-                        } else {
-                            46
-                        }
-                    } else {
-                        npc_id
-                    };
+                    // `Wiring.cs:2376-2388`: the core already picked the bunny
+                    // statue's 46/540 at the hit inside the flood (`PartyIsUp`
+                    // live, `:2304-2307`) — no post-toggle re-resolve here.
                     // `NPC.MechSpawn` (`NPC.cs:7420-7506`): the caps over the
                     // app's npc list — 3 within 200 px, 6 within 600 px, 10
                     // global, grouped by the C#'s type families. Every id in

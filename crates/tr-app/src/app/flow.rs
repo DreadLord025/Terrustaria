@@ -167,6 +167,10 @@ pub(crate) struct ReportsState {
     /// false keeps the ctor 0.7 until the pointer first enters, then the
     /// panel settles at the C#-persistent 0.8.
     pub(crate) back_faded: bool,
+    /// `_isScrollbarAttached` (`UIReportsPage.cs:23`) — sticky: once the bar
+    /// has attached, a later detach uses the `(0, 1)` list width (`:198`),
+    /// never the ctor `(-10, 1)` (`c1191`).
+    pub(crate) ever_attached: bool,
 }
 
 /// The App-side payload of `FrontScreen::Keyboard` — the plan's
@@ -482,13 +486,16 @@ pub(crate) fn next_flow_state(
             (Some(FrontScreen::WorldSelect), None, None)
         }
         // Mode 40 Yes: `BackupConfirmationState = null` +
-        // `OpenCharacterSelectUI` (`:49454-49459`).
+        // `OpenCharacterSelectUI` (`Main.cs:50820-50825`).
         FlowClick::ConfirmYes if page == Some(P::ConfirmDiscard) => {
             (Some(FrontScreen::CharSelect), None, None)
         }
         // Mode 40 No: `menuMode = 888` + `SetState(BackupConfirmationState)`
-        // (`:49460-49467`) — the exact parked screen returns.
-        FlowClick::ConfirmNo if page == Some(P::ConfirmDiscard) => (backup, None, None),
+        // (`Main.cs:50826-50832`) — the exact parked screen returns and the
+        // parked backup stays set (only the Yes branch nulls it, `:50822`).
+        FlowClick::ConfirmNo if page == Some(P::ConfirmDiscard) => {
+            (backup.clone(), backup, None)
+        }
         // `UIReportsPage.GoBackClick` (`:206-211`): the parked state
         // returns — the front screen when one was live, else the legacy
         // page id (`_menuIdToGoBackTo`; the port parks the `menu::Page`).
@@ -604,10 +611,14 @@ pub(crate) fn next_flow_state(
                 None => (front, backup, page),
             }
         }
-        // The workshop list screens' Back (`:109-113` and twins): the
-        // `_menuToGoBackTo` target returns verbatim; a null target (only
-        // reachable through a synthetic payload — every live opener is
-        // the hub) closes the 888 side like the pack-selection Back.
+        // The workshop list screens' Back (`UIWorkshopSelectResourcePackToPublish
+        // .cs:109-113`, `UIWorkshopSelectWorldToPublish.cs:106-110`,
+        // `UIWorkshopWorldImport.cs:112-116`): `SetState(target)` is
+        // unconditional — there is no `menuMode = 0` null branch (that
+        // exists only on `UIResourcePackSelectionMenu`/`UIWorkshopHub`/
+        // `AWorkshopPublishInfoState`). A null target (synthetic — every
+        // live opener is the hub) is `SetState(null)`: the 888 state
+        // deactivates and `menuMode` stays 888 (no page).
         FlowClick::WorkshopListBack => {
             let back = match &front {
                 Some(FrontScreen::WorkshopPublishPacks(state)) => state.back.as_deref().cloned(),
@@ -615,10 +626,7 @@ pub(crate) fn next_flow_state(
                 Some(FrontScreen::WorkshopImportWorlds(state)) => state.back.as_deref().cloned(),
                 _ => None,
             };
-            match back {
-                Some(target) => (Some(target), None, None),
-                None => (None, None, Some(P::Main)),
-            }
+            (back, None, None)
         }
         // `UIWorkshopHub.HandleBackButtonUsage` (`:329-339`): the parked
         // target returns, or `menuMode = 0` when null (the live menu-row
@@ -851,7 +859,7 @@ pub(crate) struct FrontDraw<'a> {
     /// The caret's `UITextBox._frameCount`.
     pub(crate) frame_count: u64,
     /// `UIVirtualKeyboard._cancelCacheSign` (`App.sign_cancel_cache`) — the
-    /// sign context's `CanRestore` read (`:504-515`). W4-f22.
+    /// sign context's `CanRestore` read (`:581-592`). W4-f22.
     pub(crate) sign_cancel_cache: &'a str,
     /// The Advanced tab's Everything-icon glitch state
     /// (`App.world_advanced_glitch` — the `ProvideUIElement` closure).
@@ -1005,12 +1013,8 @@ fn world_load_cursor_activate(app: &mut App) {
     }
 }
 
-/// The per-frame seam: `UIWorldLoad.UpdateGamepadSquiggle` moves the link
-/// point (`UIWorldLoad.cs:122-127`) and `UILinkPointNavigator.Update` lerps the
-/// cursor 0.3 toward it every tick (`UILinkPointNavigator.cs:423-446`). Runs
-/// from the loading screen's draw arm, so consecutive frames chase without a
-/// new key event.
-/// Legacy test seam: the old draw-pass chase (the production path now runs
+/// Legacy test seam: the old draw-pass chase (`UIWorldLoad.UpdateGamepadSquiggle`
+/// + `UILinkPointNavigator.Update` `:394-417`; the production path now runs
 /// [`WorldLoadState::tick_cursor_chase`] in `update_world_load` and stores the
 /// link point in the draw arm via `update_gamepad_squiggle`, c1146/c1147).
 #[cfg(test)]
@@ -1143,7 +1147,15 @@ impl FrontScreenBehaviours for FrontScreen {
                 let panel = ui::reports::panel_rect(&container);
                 let log = ui::reports::log_rect(&panel);
                 let rows: Vec<&ui::reports::Report> = state.reports.iter().collect();
-                let (_, content) = ui::reports::log_content(&log, &rows, d.lookups);
+                let (attached, content, _) = ui::reports::log_content_latched(
+                    &log,
+                    &rows,
+                    d.lookups,
+                    state.ever_attached,
+                );
+                if attached {
+                    state.ever_attached = true;
+                }
                 state.scroll = state.scroll.clamp(0.0, (content - log[3]).max(0.0));
             }
             FrontScreen::SecretSeedsList(state) => {
@@ -1433,12 +1445,13 @@ impl FrontScreenBehaviours for FrontScreen {
                     &state.reports,
                     state.scroll,
                     &mut state.back_faded,
+                    &mut state.ever_attached,
                     d.mouse,
                     d.scroll_drag,
                 );
             }
             FrontScreen::WorldCreationAdvanced(draft) => {
-                // `UIWorldCreationAdvanced.Draw` (`:496-501`, minus the
+                // `UIWorldCreationAdvanced.Draw` (`:500-505`, minus the
                 // gamepad points and DrawSeedSystems). The Everything
                 // icon's frame state rides the draw env (the App ticks it
                 // per UI update, `frame.rs`).
@@ -1454,7 +1467,7 @@ impl FrontScreenBehaviours for FrontScreen {
             }
             FrontScreen::SecretSeedsList(state) => {
                 // `UIWorldCreationAdvancedSecretSeedsList.Draw`
-                // (`:431-436`, minus the gamepad points and the particle
+                // (`:434-439`, minus the gamepad points and the particle
                 // systems). The Apply panel's hover-out latch rides the
                 // screen state (C# keeps it in the panel's BackgroundColor,
                 // `:404-409`) — c1149/c1150.
@@ -2933,7 +2946,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     if app.is_bound_ui(crate::input_map::Action::Inventory, code) {
                         app.world_load_queue_abort();
                     } else if world_load_movement_key(app, code) {
-                        // `UILinkPointNavigator.Update` (`:423-446`) runs while
+                        // `UILinkPointNavigator.Update` (`:394-417`) runs while
                         // `PlayerInput.Triggers.Current.UsedMovementKey` — set
                         // by a movement key (`KeyConfiguration.cs:41-44`). The
                         // link point is the `UpdateGamepadSquiggle` lemniscate
@@ -3211,13 +3224,15 @@ impl App {
         }
     }
 
-    /// `Main.OpenReportsMenu` (`Main.cs:52352-52363`): the reporters'
+    /// `Main.OpenReportsMenu` (`Main.cs:53796-53807`): the reporters'
     /// merged log (`Main.IssueReporter` + the Steam Workshop reporter
     /// when live — the port's `Workshop == null` arm passes only the
     /// general log), the current front/menu state parked as the Back
-    /// target, `menuMode = 888` + `SetState(state)`. The scrollbar starts
-    /// at the bottom (`GoToBottom`, `UIReportsPage.cs:124`) over the
-    /// MERGED rows' content height.
+    /// target, `menuMode = 888` + `SetState(state)`. `GoToBottom`
+    /// (`UIReportsPage.cs:125`, after `SetScrollbar` `:124`) sets the
+    /// opening scroll from the DETACHED-width content height — the bar only
+    /// attaches on the later `Recalculate` (`:200-204`) and only clamps the
+    /// stored position (`c1187`/`c1188`).
     pub(crate) fn open_reports(&mut self) {
         let back_front = self.front.clone();
         let back_page = self.menu.as_ref().map(|m| m.page);
@@ -3227,19 +3242,20 @@ impl App {
         let container = ui::reports::container_rect(screen);
         let panel = ui::reports::panel_rect(&container);
         let log = ui::reports::log_rect(&panel);
-        // The content height: the wrapped rows (or the wrapped
-        // initial-message row when empty) through the same two-pass
-        // `Recalculate` the draw uses — `log_content` resolves the attach
-        // from the detached list, then re-measures the attached one.
+        // `GoToBottom` runs before the attach re-wrap: the opening position
+        // uses the detached-width content, while the attached content is
+        // the bar's max/handle.
         let rows: Vec<&ui::reports::Report> = reports.iter().collect();
-        let (_attached, content) = ui::reports::log_content(&log, &rows, &self.lookups);
-        let scroll = ui::reports::go_to_bottom(log[3], content);
+        let (attached, _content, detached) =
+            ui::reports::log_content_latched(&log, &rows, &self.lookups, false);
+        let scroll = ui::reports::go_to_bottom(log[3], detached);
         self.enter_front(FrontScreen::Reports(Box::new(ReportsState {
             reports,
             scroll,
             back_front,
             back_page,
             back_faded: false,
+            ever_attached: attached,
         })));
     }
 
@@ -3341,8 +3357,22 @@ impl App {
             return false;
         };
         let rows: Vec<&ui::reports::Report> = state.reports.iter().collect();
-        let (_attached, content) = ui::reports::log_content(&log, &rows, &self.lookups);
-        if ui::reports::wheel_target(screen, mouse, log[3], content) {
+        let (attached, content, _) = ui::reports::log_content_latched(
+            &log,
+            &rows,
+            &self.lookups,
+            state.ever_attached,
+        );
+        if attached {
+            state.ever_attached = true;
+        }
+        if ui::reports::wheel_target_latched(
+            screen,
+            mouse,
+            log[3],
+            content,
+            state.ever_attached,
+        ) {
             state.scroll = ui::char_select::scroll_wheel(state.scroll, delta, log[3], content);
         }
         true
@@ -3777,7 +3807,12 @@ impl App {
                 return false;
             };
             let rows: Vec<&ui::reports::Report> = state.reports.iter().collect();
-            let (attached, content) = ui::reports::log_content(&log, &rows, &self.lookups);
+            let (attached, content, _) = ui::reports::log_content_latched(
+                &log,
+                &rows,
+                &self.lookups,
+                state.ever_attached,
+            );
             if !attached {
                 None
             } else {
@@ -3831,7 +3866,15 @@ impl App {
             return false;
         };
         let rows: Vec<&ui::reports::Report> = state.reports.iter().collect();
-        let (attached, content) = ui::reports::log_content(&log, &rows, &self.lookups);
+        let (attached, content, _) = ui::reports::log_content_latched(
+            &log,
+            &rows,
+            &self.lookups,
+            state.ever_attached,
+        );
+        if attached {
+            state.ever_attached = true;
+        }
         if !attached {
             return false;
         }
@@ -4281,7 +4324,12 @@ impl App {
                 let panel = ui::reports::panel_rect(&container);
                 let log = ui::reports::log_rect(&panel);
                 let rows: Vec<&ui::reports::Report> = state.reports.iter().collect();
-                let (attached, content) = ui::reports::log_content(&log, &rows, &self.lookups);
+                let (attached, content, _) = ui::reports::log_content_latched(
+                    &log,
+                    &rows,
+                    &self.lookups,
+                    state.ever_attached,
+                );
                 if attached
                     && content > log[3]
                     && scrollbar_handle_hovered(
@@ -4845,6 +4893,20 @@ impl App {
         // across the hop (B3) — snapshot before the destination replaces them.
         self.save_front_scroll();
         self.front = front.clone();
+        // K9-6 — the publish-info form's Back/Publish restore the parked list
+        // instance (`AWorkshopPublishInfoState.cs:604-605`): keep its scrollbar
+        // `ViewPosition` across the return's `PopulateEntries` re-list.
+        if matches!(
+            click,
+            FlowClick::WorkshopPublishInfoBack | FlowClick::WorkshopPublishInfoPublish
+        ) && matches!(
+            front.as_ref(),
+            Some(
+                FrontScreen::WorkshopPublishPacks(_) | FrontScreen::WorkshopPublishWorlds(_)
+            )
+        ) {
+            self.publish_list_keep_scroll = true;
+        }
         match page {
             // Mode 5 opens with the parked name/index (`Main.selectedPlayer`,
             // `UICharacterListItem.cs:246-249`) — re-read from the list, which
@@ -5597,14 +5659,14 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn confirm_resolutions_reopen_their_screen() {
-        // Mode 5: both branches reopen the char select (`Main.cs:49434-49439`).
+        // Mode 5: both branches reopen the char select (`Main.cs:50766-50785`).
         for click in [FlowClick::ConfirmYes, FlowClick::ConfirmNo] {
             let (front, backup, page) =
                 next_flow_state(None, None, Some(P::ConfirmDeletePlayer), click);
             assert_eq!(front, Some(FrontScreen::CharSelect), "{click:?}");
             assert!((backup.is_none()) && page.is_none(), "{click:?}");
         }
-        // Mode 9: the world select (`:49684-49690`).
+        // Mode 9: the world select (`Main.cs:51039-51056`).
         for click in [FlowClick::ConfirmYes, FlowClick::ConfirmNo] {
             let (front, backup, page) =
                 next_flow_state(None, None, Some(P::ConfirmDeleteWorld), click);
@@ -5613,7 +5675,7 @@ pub(crate) mod front_flow_tests {
         }
         // Mode 40 Yes: the parked state drops and the char select reopens
         // (`BackupConfirmationState = null` + `OpenCharacterSelectUI`,
-        // `:49454-49459`).
+        // `Main.cs:50820-50825`).
         let (front, backup, page) = next_flow_state(
             None,
             Some(FrontScreen::CharSelect),
@@ -5628,12 +5690,13 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn the_mode_40_no_branch_restores_the_exact_parked_screen() {
-        // `Main.cs:49460-49467`: `menuMode = 888` +
+        // `Main.cs:50826-50832`: `menuMode = 888` +
         // `SetState(BackupConfirmationState)` — the parked value returns
-        // untouched and the backup clears (Review Focus 1's round-trip;
-        // `App.front_backup` is the port's `BackupConfirmationState`). The
-        // creation screen joins with Task 7: its draft/category/grab payload
-        // is exactly what `GoBack` parks (`UICharacterCreation.cs:1215`).
+        // untouched and the backup stays set (only the Yes branch nulls it,
+        // `Main.cs:50822`; Review Focus 1's round-trip; `App.front_backup` is
+        // the port's `BackupConfirmationState`). The creation screen joins
+        // with Task 7: its draft/category/grab payload is exactly what
+        // `GoBack` parks (`UICharacterCreation.cs:1242`).
         let mut creation = ui::char_creation::CreationState::new();
         creation.category = 4;
         creation.draft.name = "Zealot".into();
@@ -5651,7 +5714,8 @@ pub(crate) mod front_flow_tests {
                 FlowClick::ConfirmNo,
             );
             assert_eq!(front, Some(parked), "the exact parked screen returns");
-            assert!((backup.is_none()) && page.is_none());
+            assert_eq!(backup, Some(parked), "the backup stays set like C#");
+            assert!(page.is_none());
         }
     }
 
@@ -6155,6 +6219,34 @@ pub(crate) mod front_flow_tests {
             next_flow_state(Some(orphan), None, None, FlowClick::WorkshopPublishInfoBack);
         assert!(front.is_none());
         assert_eq!(page, Some(P::Main));
+    }
+
+    /// K9-6 — the publish-info form's Back restores the same list instance
+    /// (`AWorkshopPublishInfoState.cs:604-605`), whose `UIScrollbar.ViewPosition`
+    /// survives `PopulateEntries` (only clamped, `UIScrollbar.cs:72-78`); the
+    /// return must not zero the list scroll.
+    #[test]
+    fn publish_info_back_keeps_the_list_scroll() {
+        let mut worlds = ui::workshop_publish::PublishWorldsState::default();
+        worlds.worlds = vec![world_entry("My World")];
+        worlds.scroll = 42.0;
+        let select = FrontScreen::WorkshopPublishWorlds(Box::new(worlds));
+        let mut app = flow_app(Some(select.clone()), Vec::new(), Vec::new());
+        app.apply_front_flow(
+            select,
+            FlowClick::WorkshopPublishInfo(
+                ui::workshop_publish_info::PublishedObjectKind::World,
+                0,
+            ),
+        );
+        let Some(form @ FrontScreen::WorkshopPublishInfo { .. }) = app.front.clone() else {
+            panic!("the publish form opens");
+        };
+        app.apply_front_flow(form, FlowClick::WorkshopPublishInfoBack);
+        let Some(FrontScreen::WorkshopPublishWorlds(state)) = app.front.as_ref() else {
+            panic!("the parked list returns");
+        };
+        assert_eq!(state.scroll, 42.0, "the ViewPosition survives the return");
     }
 
     /// K9-5: `GoLogsClick` (`UIWorkshopHub.cs:295-300`) hides the issue
@@ -7039,6 +7131,7 @@ pub(crate) mod front_flow_tests {
             debug_loadouts_scroll: 0.0,
             world_advanced_glitch: ui::world_creation_advanced::EverythingGlitch::default(),
             world_advanced_keep_glitch: false,
+            publish_list_keep_scroll: false,
             issue_reporter: ui::reports::GeneralIssueReporter::default(),
             issue_indicator: ui::reports::IssueIndicator::default(),
             achievements_scroll_drag: None,
@@ -7143,6 +7236,7 @@ pub(crate) mod front_flow_tests {
             hair_grab_slider: 0,
             revenge_markers: Vec::new(),
             revenge_tick: 0,
+            revenge_next_id: 0,
             shop_mood: 1.0,
             npc_chat_portrait_frame_counter: 0,
             discount_available: false,
@@ -8448,7 +8542,7 @@ pub(crate) mod front_flow_tests {
     /// The world-creation progress screen's gamepad-cursor easter egg:
     /// movement keys set `UsedMovementKey` (`KeyConfiguration.cs:41-44`) and
     /// the cursor chases the lemniscate link point
-    /// (`UILinkPointNavigator.cs:423-446` + `UIWorldLoad.cs:122-127`).
+    /// (`UILinkPointNavigator.cs:394-417` + `UIWorldLoad.cs:122-127`).
     #[test]
     fn the_arrow_keys_chase_the_progress_lemniscate_with_the_gamepad_cursor() {
         let mut app = flow_app(None, vec![], vec![]);

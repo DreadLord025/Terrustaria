@@ -1,13 +1,12 @@
 //! The biome-detail passes — the compact ports of the `GenPassNameID`
-//! decorators: the ocean caves (`OceanCaves` `WorldGen.cs:15167-15191`), the
-//! fragile ice over the ice-biome water (`FragileIceOverIceBiomeWater`
-//! `:16667-16690`), the underground jungle trees (`UndergroundJungleTrees`
-//! `:17840-17858` + `GrowUndergroundTree` `:30849-31299`), the wet surface
-//! jungle (`SurfaceWaterInJungle` `:15810-15833`), the jungle arms of the
-//! plants pass (`GlowingMushroomPlantsUndergroundAndJunglePlants`
-//! `:20122-20164`), the detritus sweep (`JunglePlantsPart2` `:20165-20192`)
-//! and the jungle mud-wall conversion (`DirtWallsIntoMudWallsInJungle…`
-//! `:20813-20866`).
+//! decorators (`WorldGen.cs`): the fragile ice over the ice-biome water
+//! (`FragileIceOverIceBiomeWater` `:16770-16799`), the underground jungle
+//! trees (`UndergroundJungleTrees` `:17966-17984` + `GrowUndergroundTree`
+//! `:31152-31602`), the wet surface jungle (`SurfaceWaterInJungle`
+//! `:15898-15921`), the jungle arms of the plants pass
+//! (`GlowingMushroomPlantsUndergroundAndJunglePlants` `:20284-20326`), the
+//! detritus sweep (`JunglePlantsPart2` `:20327-20354`) and the jungle
+//! mud-wall conversion (`DirtWallsIntoMudWallsInJungle…` `:20980-21034`).
 //!
 //! Tiles (`TileID.cs`): the vines 52, the jungle vines 62, the jungle plants
 //! 61, the jungle thorns 69, the glowing mushroom 71, the mushroom vines 528,
@@ -18,10 +17,7 @@
 //! test carried a wall filter only because of it).
 //!
 //! Deviations (ANALYSIS "Biome detail passes (M1.4-WGEN-3)", Phase 7 rows):
-//! the ocean caves reuse the port's blob carving aimed at the ocean floor
-//! (the C# `oceanCave`'s winding shaft shape is approximated); the mushroom
-//! half of the plants pass stays shape-level (M5-BIOME-2's row); the
-//! hallowed/crimson vine arms wait for the hallow (M5-HARDFORCE).
+//! the mushroom half of the plants pass stays shape-level (M5-BIOME-2's row).
 
 use super::biomes::{TILE_JUNGLE_GRASS, TILE_MUSHROOM_GRASS};
 use super::Rng;
@@ -41,14 +37,14 @@ pub(crate) const TILE_ICE: u16 = 161;
 
 /// The tile/wall ids the M5-BIOME phase-5 passes write (`TileID.cs` /
 /// `WallID.cs`).
-const TILE_TREE: u16 = 5; // TileID.Trees (TileID.cs:639)
-const TILE_JUNGLE_THORNS: u16 = 69; // TileID.JungleThorns (TileID.cs:767)
-const TILE_JUNGLE_PLANTS2: u16 = 74; // TileID.JunglePlants2 (TileID.cs:777)
-const TILE_LIHZAHRD_BRICK: u16 = 226; // TileID.LihzahrdBrick (TileID.cs:1081)
-const TILE_PLANT_DETRITUS: u16 = 233; // TileID.PlantDetritus (TileID.cs:1095)
-const WALL_DIRT: u16 = 2; // WallID.DirtUnsafe (WallID.cs:109)
-const WALL_MUD_UNSAFE: u16 = 15; // WallID.MudUnsafe (WallID.cs:135)
-const WALL_CAVE6_UNSAFE: u16 = 59; // WallID.Cave6Unsafe (WallID.cs:223)
+const TILE_TREE: u16 = 5; // TileID.Trees (TileID.cs:447)
+const TILE_JUNGLE_THORNS: u16 = 69; // TileID.JungleThorns (TileID.cs:575)
+const TILE_JUNGLE_PLANTS2: u16 = 74; // TileID.JunglePlants2 (TileID.cs:585)
+const TILE_LIHZAHRD_BRICK: u16 = 226; // TileID.LihzahrdBrick (TileID.cs:889)
+const TILE_PLANT_DETRITUS: u16 = 233; // TileID.PlantDetritus (TileID.cs:903)
+const WALL_DIRT: u16 = 2; // WallID.DirtUnsafe (WallID.cs:73)
+const WALL_MUD_UNSAFE: u16 = 15; // WallID.MudUnsafe (WallID.cs:99)
+const WALL_CAVE6_UNSAFE: u16 = 59; // WallID.Cave6Unsafe (WallID.cs:187)
 
 fn active_at(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| t.active())
@@ -60,21 +56,23 @@ fn nactive(t: &Tile) -> bool {
 }
 
 /// The breakable-ice shelf over the ice-biome water
-/// (`FragileIceOverIceBiomeWater` `:16667-16696` + `MakeWateryIceThing`
-/// `:79562-79608`): every still-water cell is capped with tile 162 where the
+/// (`FragileIceOverIceBiomeWater` `:16770-16799` + `MakeWateryIceThing`
+/// `:80976-81022`): every still-water cell is capped with tile 162 where the
 /// column bottoms out on snow/ice. Vanilla *creates* the 162 roof (it never
 /// deletes the existing 161 sheet), and the pass itself draws no RNG.
 ///
 /// F12: the two seed hooks run in `step_fragile_ice` (the C# calls
 /// `NotTheBees()` under `notTheBees` and re-runs `SecretSeed.DoWorldIsFrozen()`
-/// under `worldIsFrozen`, zeroing the scan start, `:16671-16681`); `y0` is the
+/// under `worldIsFrozen`, zeroing the scan start, `:16774-16784`); `y0` is the
 /// C# `num` (0 when the frozen hook fired). `remix` keeps lava columns
-/// eligible (`Main.remixWorld` in the inner guard, `:79564`). The pass-tail
-/// `Main.tileSolid[226] = false` / `[162] = false` poke (`:16693-16694`) is
-/// **not** modelled: the port's generated `TILE_SOLID` table keeps 162 and
-/// 226 solid (`true` — the opposite of the C# tail), and there is no mutable
-/// per-pass `tileSolid` table to clear here (the c0326 report's NOT DONE B1).
-/// Only later solidity queries for 162/226 would observe the difference.
+/// eligible (`Main.remixWorld` in the inner guard, `:80978`). The pass-tail
+/// `Main.tileSolid[226] = false` / `[162] = false` poke (`:16796-16797`)
+/// leaves 226/162 non-solid until the `:17090-17091` restore; the port keeps
+/// the generated `TILE_SOLID` table static and models the window per
+/// downstream pass (`wall_variety.rs`, `statues.rs`, `structures.rs`
+/// `ice_solid`). The `ExposedGems` 162-non-solid window (set `:17827`/
+/// `:17835`, restored `:21065`) is not yet modelled in
+/// [`pass_exposed_gems`] (c29933).
 pub(crate) fn pass_fragile_ice(world: &mut World, y0: i32, remix: bool) {
     let y1 = world.height - 100;
     for x in 10..world.width - 10 {
@@ -82,7 +80,7 @@ pub(crate) fn pass_fragile_ice(world: &mut World, y0: i32, remix: bool) {
             let Some(t) = world.tile(x, y) else {
                 continue;
             };
-            // `:16687` — a liquid cell, lava only in the remix world.
+            // `:16790` — a liquid cell, lava only in the remix world.
             if t.liquid == 0 || t.active() || (!remix && (t.flags & FLAG_LIQUID_LAVA) != 0) {
                 continue;
             }
@@ -91,7 +89,7 @@ pub(crate) fn pass_fragile_ice(world: &mut World, y0: i32, remix: bool) {
     }
 }
 
-/// `WorldGen.MakeWateryIceThing` (`WorldGen.cs:79562-79608`): walk down to the
+/// `WorldGen.MakeWateryIceThing` (`WorldGen.cs:80976-81022`): walk down to the
 /// ice/snow floor, walk back up to the top liquid row, then cap the still-water
 /// column with breakable ice 162 in both directions. No RNG.
 fn make_watery_ice_thing(world: &mut World, i: i32, j: i32) {
@@ -102,7 +100,7 @@ fn make_watery_ice_thing(world: &mut World, i: i32, j: i32) {
     if world.tile(i, j).is_none_or(|t| t.liquid == 0 || t.active()) {
         return;
     }
-    // Walk DOWN to the first active tile (`:79568-79576`).
+    // Walk DOWN to the first active tile (`:80982-80990`).
     let mut num = j;
     loop {
         match world.tile(i, num) {
@@ -114,14 +112,14 @@ fn make_watery_ice_thing(world: &mut World, i: i32, j: i32) {
             return;
         }
     }
-    // The floor must be snow (147) or ice (161/200/163/164) (`:79577`).
+    // The floor must be snow (147) or ice (161/200/163/164) (`:80991`).
     let Some(floor) = world.tile(i, num) else {
         return;
     };
     if !floor.active() || !matches!(floor.kind, 147 | TILE_ICE | 200 | 163 | 164) {
         return;
     }
-    // Walk back UP through the liquid to the top of the column (`:79581-79589`).
+    // Walk back UP through the liquid to the top of the column (`:80995-81003`).
     num -= 1;
     loop {
         match world.tile(i, num) {
@@ -140,7 +138,7 @@ fn make_watery_ice_thing(world: &mut World, i: i32, j: i32) {
     if world.tile(i, num).is_some_and(|t| t.active()) {
         return;
     }
-    // Cap to the LEFT (`:79597-79602`), then to the RIGHT (`:79603-79606`).
+    // Cap to the LEFT (`:81011-81016`), then to the RIGHT (`:81017-81020`).
     let mut num2 = i;
     while num2 >= 1 && num2 < world.width - 1 {
         let Some(t) = world.tile(num2, num) else {
@@ -187,31 +185,32 @@ fn make_watery_ice_thing(world: &mut World, i: i32, j: i32) {
     }
 }
 
-/// `WorldGen.PlaceTile(num2, num, 162, mute: true)` (`:79600`/`:79605`) → the
-/// default arm (`:60234-60236`): the inactive cell's tile/paint/slope clear,
-/// then `active(true); type = 162`. The wall and the liquid survive;
-/// `SquareTileFrame(162)` is the runtime framer's job (the same convention as
-/// the micro-biome `SetTile(162)` writes). No RNG.
+/// `WorldGen.PlaceTile(num2, num, 162, mute: true)` (`:81014`/`:81019`) → the
+/// default arm (`:60832-60833`): the pre-dispatch
+/// `Tile.Clear(Tile | TilePaint | Slope)` on the inactive cell (`:60070-60073`)
+/// leaves `FLAG_INACTIVE` (the C# `inActive` bit) and the wall/liquid/wiring
+/// alone, then `active(true); type = 162`. `SquareTileFrame(162)` is the
+/// runtime framer's job (the same convention as the micro-biome `SetTile(162)`
+/// writes). No RNG.
 fn place_breakable_ice(world: &mut World, x: i32, y: i32) {
+    if world.tile(x, y).is_none() {
+        return;
+    }
+    super::ocean::clear_place_tile_target(world, x, y);
     let Some(t) = world.tile_mut(x, y) else {
         return;
     };
-    t.flags &= !(FLAG_ACTIVE | FLAG_INACTIVE | FLAG_HALF_BRICK);
-    t.set_slope(0);
-    t.set_paint(0);
     t.kind = 162;
-    t.frame_x = 0;
-    t.frame_y = 0;
     t.flags |= FLAG_ACTIVE;
 }
 
 // --- the underground jungle trees --------------------------------------------
 
-/// `WorldGen.EmptyTileCheck` (`WorldGen.cs:31453-31535`), the full port:
+/// `WorldGen.EmptyTileCheck` (`WorldGen.cs:31756-31844`), the full port:
 /// bounds fail first; per tile only active tiles matter; `ignoreID −1`
 /// rejects everything, `11`/`71` reject every other kind, and a
-/// `CommonSapling` ignore-id (`TileID.cs:493` — {20, 590, 595, 615})
-/// tolerates the sapling set plus the hardcoded plant list (`:31503-31528`).
+/// `CommonSapling` ignore-id (`TileID.cs:173` — {20, 590, 595, 615})
+/// tolerates the sapling set plus the hardcoded plant list (`:31810-31839`).
 /// A non-sapling ignore-id other than 11/71 leaves `flag` false and the
 /// body falls through per tile — the decompile's own (lax) shape, ported
 /// verbatim. `growth.rs`'s `empty_tile_check` only exempts the ignore kind
@@ -228,7 +227,7 @@ pub(crate) fn empty_tile_check(
     if start_x < 0 || end_x >= world.width as i32 || start_y < 0 || end_y >= world.height as i32 {
         return false;
     }
-    // `flag = ignoreID != -1 && CommonSapling[ignoreID]` (`:31471-31475`).
+    // `flag = ignoreID != -1 && CommonSapling[ignoreID]` (`:31774-31778`).
     let sapling_ignore = matches!(ignore_id, 20 | 590 | 595 | 615);
     for x in start_x..=end_x {
         for y in start_y..=end_y {
@@ -249,7 +248,7 @@ pub(crate) fn empty_tile_check(
                 _ => {}
             }
             if sapling_ignore && !matches!(t.kind, 20 | 590 | 595 | 615) {
-                // The plant exemption switch (`:31503-31528`).
+                // The plant exemption switch (`:31810-31839`).
                 if matches!(
                     t.kind,
                     3 | 24 | 32 | 61 | 62 | 69 | 71 | 73 | 74 | 82 | 83 | 84 | 110 | 113 | 184
@@ -265,14 +264,14 @@ pub(crate) fn empty_tile_check(
 }
 
 /// The underground jungle trees (`UndergroundJungleTrees`,
-/// `WorldGen.cs:17840-17858`): every tile in `[worldSurface − 1,
+/// `WorldGen.cs:17966-17984`): every tile in `[worldSurface − 1,
 /// maxTilesY − 350)` rolls `Next(10)` and grows a tree on jungle grass —
 /// the full sweep, not the old span-restricted approximation (vanilla gates
 /// on the anchor tile, so the sweep reaches only where 60 exists). The
-/// `Main.tileSolid[379] = true` toggle (`:17844`, Bubble, `TileID.cs:1387`)
-/// has no port consumer and no mutable tileSolid table — skipped (the plan's
-/// toggle-model note; ANALYSIS row in Phase 7). In a drunk world the roll
-/// still happens (`:17851` `Next(10) == 0 || drunkWorldGen` — `Next(10)` is
+/// `Main.tileSolid[379] = true` restore (`:17970`, Bubble, `TileID.cs:1195`)
+/// matches the boot `TILE_SOLID` slot and has no consumer in this pass
+/// (`GrowUndergroundTree` never queries solidity). In a drunk world the roll
+/// still happens (`:17977` `Next(10) == 0 || drunkWorldGen` — `Next(10)` is
 /// the left operand, so it advances `genRand` unconditionally); only the
 /// *test* is short-circuited, so every tile grows a tree but the stream is
 /// unchanged.
@@ -282,7 +281,7 @@ pub(crate) fn pass_underground_jungle_trees(world: &mut World, world_surface: f6
     let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
     for i in 0..world.width {
         for j in (world_surface as i32 - 1)..(world.height - 350) {
-            // The draw is unconditional (`:17851`): `Next(10) == 0 || drunk`.
+            // The draw is unconditional (`:17977`): `Next(10) == 0 || drunk`.
             let roll = rng.range(0, 10);
             if roll != 0 && !drunk {
                 continue;
@@ -292,16 +291,19 @@ pub(crate) fn pass_underground_jungle_trees(world: &mut World, world_surface: f6
     }
 }
 
-/// `WorldGen.GrowUndergroundTree` (`WorldGen.cs:30849-31299`): tile-5
+/// `WorldGen.GrowUndergroundTree` (`WorldGen.cs:31152-31602`): tile-5
 /// trunks, roots and branch markers on the 22 px tree grid — the frame
 /// table, the duplicate-branch re-roll, the neighbour-driven base
-/// orientation and the `Next(8)` canopy fork are verbatim. The tile writes
-/// mutate the stored fields (the wall/liquid behind the cave tree survive,
-/// as in vanilla); `RangeFrame`'s 3×3 `TileFrame` walk (`:31294`) is the
-/// runtime framer's job here, and `TileFrameImportant` has no case 5
-/// (`:84964+`), so the stored frames are final in vanilla too.
+/// orientation and the `Next(8)` canopy fork (`:31559`) are verbatim. The
+/// tile writes mutate the stored fields (the wall/liquid behind the cave tree
+/// survive, as in vanilla). Deliberate deviation: the closing
+/// `RangeFrame(i - 2, y - num2 - 1, i + 2, y + 1)` (`:31597`) — a full
+/// rectangle `TileFrame` + `Framing.WallFrame` walk (`:81909-81922`), which
+/// reaches `TileFrameImportant`'s case 5 → `CheckTree` (`:87470-87472`, tile
+/// 5 is frame-important, `Main.cs:7922`) — is not ported; the stored frames
+/// stand as written until the runtime framer runs.
 fn grow_underground_tree(world: &mut World, i: i32, y: i32, rng: &mut Rng, tree_height_addon: i32) {
-    // The anchor gate (`:30851`): tile 60, nactive, no half-brick/slope, and
+    // The anchor gate (`:31154`): tile 60, nactive, no half-brick/slope, and
     // at least one horizontal neighbour also 60.
     let Some(anchor) = world.tile(i, y) else {
         return;
@@ -318,7 +320,7 @@ fn grow_underground_tree(world: &mut World, i: i32, y: i32, rng: &mut Rng, tree_
     if !neighbour(-1) && !neighbour(1) {
         return;
     }
-    // The height draws (`:30855-30861`): `num2 = Next(5, 15) + addon`, the
+    // The height draws (`:31159-31164`): `num2 = Next(5, 15) + addon`, the
     // canvas `num3 = num2 + 2` (+5 more on tile 60 — always the anchor here;
     // the C# re-checks the type).
     let height = rng.range(5, 15) + tree_height_addon;
@@ -326,11 +328,11 @@ fn grow_underground_tree(world: &mut World, i: i32, y: i32, rng: &mut Rng, tree_
     if anchor.kind == TILE_JUNGLE_GRASS {
         canvas += 5;
     }
-    // `EmptyTileCheck(i - 1, i + 1, y - num3, y - 1, 20)` (`:30862`).
+    // `EmptyTileCheck(i - 1, i + 1, y - num3, y - 1, 20)` (`:31165`).
     if !empty_tile_check(world, i - 1, i + 1, y - canvas, y - 1, 20) {
         return;
     }
-    // The trunk loop (`:30866-31117`): per row the variant `num4 = Next(3)`,
+    // The trunk loop (`:31172-31420`): per row the variant `num4 = Next(3)`,
     // the style `num5 = Next(10)` (top/bottom rows forced 0; a branch style
     // may not repeat the previous row's side), then the frame table, then the
     // branch tiles with their own two draws.
@@ -365,7 +367,7 @@ fn grow_underground_tree(world: &mut World, i: i32, y: i32, rng: &mut Rng, tree_
             _ => (0, dy),
         };
         place_tree_tile(world, i, j, fx, fy);
-        // The left branch (`:31032-31073`).
+        // The left branch (`:31335-31376`).
         if num5 == 5 || num5 == 7 {
             let num4 = rng.range(0, 3) as i16;
             if rng.range(0, 3) < 2 {
@@ -374,7 +376,7 @@ fn grow_underground_tree(world: &mut World, i: i32, y: i32, rng: &mut Rng, tree_
                 place_tree_tile(world, i - 1, j, 66, num4 * 22);
             }
         }
-        // The right branch (`:31074-31116`).
+        // The right branch (`:31377-31419`).
         if num5 == 6 || num5 == 7 {
             let num4 = rng.range(0, 3) as i16;
             if rng.range(0, 3) < 2 {
@@ -384,7 +386,7 @@ fn grow_underground_tree(world: &mut World, i: i32, y: i32, rng: &mut Rng, tree_
             }
         }
     }
-    // The base/root orientation (`:31118-31158`): `num6 = Next(3)` remapped
+    // The base/root orientation (`:31421-31558`): `num6 = Next(3)` remapped
     // by the grassy neighbours (dirt 2 / corrupt grass 23 / jungle grass 60 /
     // grass 109 / snow 147), then the roots and the base row.
     let mut num6 = rng.range(0, 3);
@@ -432,7 +434,7 @@ fn grow_underground_tree(world: &mut World, i: i32, y: i32, rng: &mut Rng, tree_
         2 => place_tree_tile(world, i, y - 1, 66, 132 + num4 * 22),
         _ => {} // num6 3: no grassy neighbour — the base keeps its trunk frame
     }
-    // The top-row rewrite (`:31256-31293`): 7/8 keep the canopy marker
+    // The top-row rewrite (`:31559-31596`): 7/8 keep the canopy marker
     // (frameX 22), 1/8 the plain trunk art (frameX 0) — the jungle tree's
     // "small" variant. There are no leaf tiles anywhere in the pass.
     let canopy = rng.range(0, 8) != 0;
@@ -1462,8 +1464,16 @@ fn gem_anchor_dir(world: &World, x: i32, y: i32) -> Option<u8> {
     if x < 2 || y < 2 || x >= world.width - 2 || y >= world.height - 2 {
         return None;
     }
-    let solid_anchor =
-        |k: Option<u16>| k.is_some_and(|k| TILE_SOLID.has(k) && !TILE_SOLID_TOP.has(k));
+    // The pass-time solidity window (`WorldGen.cs:17835-17837`, `:18924-18933`):
+    // during `ExposedGemsInIceBiome` `Main.tileSolid[162]`/`[229]`/`[232]`/`[484]`
+    // are `false` (restored only at `:21039`/`:21064-21065`, after the pass), so
+    // those kinds fail both `ValidAnchorForMultiDirectionalTile` and the final
+    // `Main.tileSolid[num] && !Main.tileSolidTop[num]` gate (`:60942-60960`).
+    let solid_anchor = |k: Option<u16>| {
+        k.is_some_and(|k| {
+            !matches!(k, 162 | 229 | 232 | 484) && TILE_SOLID.has(k) && !TILE_SOLID_TOP.has(k)
+        })
+    };
     if solid_anchor(valid_gem_anchor(world, x, y + 1, 1)) {
         return Some(0);
     }
@@ -2313,7 +2323,7 @@ mod tests {
         assert_eq!(trunk, 0, "no tree on the lone anchor");
     }
 
-    /// W4-g42 G5: `PlaceTile(71)`'s below-gate (`:59653`) — a non-70 below, a
+    /// W4-g42 G5: `PlaceTile(71)`'s below-gate (`:60250`) — a non-70 below, a
     /// sloped/half-brick below, or an out-of-world below all refuse (no draw,
     /// no write).
     #[test]
@@ -2409,93 +2419,124 @@ mod tests {
         assert!(!w.tile(4, 29).unwrap().active());
     }
 
+    /// c29967: during `ExposedGemsInIceBiome` `Main.tileSolid[162]` is `false`
+    /// (`WorldGen.cs:17835`, restored only at `:21065`), so breakable ice 162
+    /// cannot anchor a gem (`ValidAnchorForMultiDirectionalTile` /
+    /// `CheckAndAdjustMultiDirectionalTile` `:60894-60963`); plain ice 161 can.
+    #[test]
+    fn gem_anchor_ignores_the_pass_time_non_solid_162() {
+        let mut w = World::new("t".into(), 64, 64);
+        // Free gem cell (30, 30) with breakable ice 162 directly below.
+        set_kind(&mut w, 30, 31, 162, true);
+        assert!(
+            gem_anchor_dir(&w, 30, 30).is_none(),
+            "162 reads non-solid during the gem pass"
+        );
+        // The same geometry with plain ice 161 anchors below (direction 0).
+        set_kind(&mut w, 30, 31, 161, true);
+        assert_eq!(gem_anchor_dir(&w, 30, 30), Some(0));
+    }
+
     /// DW-5.2: the detritus sweep — the per-attempt draw ledger
-    /// (`Next(40, w/2−40)`, `Next(h−300)`, the walk, `Next(8)`, the retry
-    /// `Next(12)` when the first attempt left no 233), then the exact
+    /// (`Next(40, w/2−40)`, the `+ maxTilesX / 2` shift when the dungeon is on
+    /// the Left (`WorldGen.cs:20334-20338`), `Next(h−300)`, the walk, `Next(8)`,
+    /// the retry `Next(12)` when the first attempt left no 233), then the exact
     /// 233-cell map. The transcription runs on the fixture's own state
     /// (the grass strip) plus the placements it has replayed so far — the
-    /// pass's own writes are what later walks and box scans see.
+    /// pass's own writes are what later walks and box scans see. Both dungeon
+    /// sides are pinned: Right scans the left half, Left the right half.
     #[test]
     fn test_DW_5_2_jungle_plants_part2_ledger() {
-        // A 200×420 world with a grass strip across 44..=51 at y=100 (the
-        // walk cap is 420 − 300 = 120, so the strip must sit above it): the
-        // walk-down from an air start lands on it; anchors x ∈ [45, 50]
-        // pass the 3×2 ground check, x = 51 only the 2×2 retry, x = 44
-        // nothing (column 43 is bare).
-        let mut w = World::new("t".into(), 200, 420);
-        grass_row(&mut w, 44, 51, 100);
-        let mut rng = Rng(0xBEEF);
-        pass_jungle_plants_part2(&mut w, &mut rng);
+        for (side_left, base) in [(false, 0i32), (true, 100i32)] {
+            // A 200×420 world with a grass strip across base+44..=base+51 at
+            // y=100 (the walk cap is 420 − 300 = 120, so the strip must sit
+            // above it): the walk-down from an air start lands on it; anchors
+            // x ∈ [45, 50] pass the 3×2 ground check, x = 51 only the 2×2
+            // retry, x = 44 nothing (column 43 is bare).
+            let mut w = World::new("t".into(), 200, 420);
+            grass_row(&mut w, 44 + base, 51 + base, 100);
+            let mut rng = Rng(0xBEEF);
+            pass_jungle_plants_part2(&mut w, side_left, &mut rng);
 
-        // The transcription over the same stream. The fixture's only base
-        // actives are the strip cells; the replayed placements add 233s.
-        let strip = |x: i32, j: i32| j == 100 && (44..=51).contains(&x);
-        let mut replay = Rng(0xBEEF);
-        let mut expected: std::collections::BTreeSet<(i32, i32)> = Default::default();
-        let landing_kind = |x: i32, j: i32, placed: &std::collections::BTreeSet<(i32, i32)>| {
-            if placed.contains(&(x, j)) {
-                TILE_PLANT_DETRITUS
-            } else if strip(x, j) {
-                TILE_JUNGLE_GRASS
-            } else {
-                0u16
-            }
-        };
-        for _ in 0..(200 * 100) {
-            let x = replay.range(40, 200 / 2 - 40);
-            let mut j = replay.range(0, 420 - 300);
-            while landing_kind(x, j, &expected) == 0 && j < 420 - 300 {
-                j += 1;
-            }
-            // The C# landing check: active && type == 60. A placed 233 or
-            // the cap (air) stops the walk short of the grass.
-            if landing_kind(x, j, &expected) != TILE_JUNGLE_GRASS {
-                continue;
-            }
-            let j = j - 1;
-            let _style = replay.range(0, 8);
-            // The 3×2 scan: the box rows j−1/j must hold no active tile
-            // (233 is not in the allowed set) and the ground row j+1 must
-            // be grass across the three columns.
-            let clear = |x0: i32, x1: i32| {
-                (x0..=x1).all(|cx| {
-                    !expected.contains(&(cx, j - 1))
-                        && !expected.contains(&(cx, j))
-                        && !strip(cx, j - 1)
-                        && !strip(cx, j)
-                })
-            };
-            let ground = |x0: i32, x1: i32| (x0..=x1).all(|cx| strip(cx, j + 1));
-            if ground(x - 1, x + 1) && clear(x - 1, x + 1) {
-                for cx in (x - 1)..=(x + 1) {
-                    expected.insert((cx, j - 1));
-                    expected.insert((cx, j));
+            // The transcription over the same stream. The fixture's only base
+            // actives are the strip cells; the replayed placements add 233s.
+            let strip = |x: i32, j: i32| j == 100 && (44 + base..=51 + base).contains(&x);
+            let mut replay = Rng(0xBEEF);
+            let mut expected: std::collections::BTreeSet<(i32, i32)> = Default::default();
+            let landing_kind = |x: i32, j: i32, placed: &std::collections::BTreeSet<(i32, i32)>| {
+                if placed.contains(&(x, j)) {
+                    TILE_PLANT_DETRITUS
+                } else if strip(x, j) {
+                    TILE_JUNGLE_GRASS
+                } else {
+                    0u16
                 }
-            } else if !expected.contains(&(x, j)) {
-                // The C# retry gate `.type != 233` (`:20185`): an anchor
-                // already holding a 233 from an overlapping earlier
-                // placement suppresses the retry draw.
-                let _style2 = replay.range(0, 12);
-                if ground(x - 1, x) && clear(x - 1, x) {
-                    for cx in (x - 1)..=x {
+            };
+            for _ in 0..(200 * 100) {
+                let mut x = replay.range(40, 200 / 2 - 40);
+                // `if (dungeonSide <= Left) num += Main.maxTilesX / 2;`
+                // (`WorldGen.cs:20335-20338`) — same single draw, then shift.
+                if side_left {
+                    x += 200 / 2;
+                }
+                let mut j = replay.range(0, 420 - 300);
+                while landing_kind(x, j, &expected) == 0 && j < 420 - 300 {
+                    j += 1;
+                }
+                // The C# landing check: active && type == 60. A placed 233 or
+                // the cap (air) stops the walk short of the grass.
+                if landing_kind(x, j, &expected) != TILE_JUNGLE_GRASS {
+                    continue;
+                }
+                let j = j - 1;
+                let _style = replay.range(0, 8);
+                // The 3×2 scan: the box rows j−1/j must hold no active tile
+                // (233 is not in the allowed set) and the ground row j+1 must
+                // be grass across the three columns.
+                let clear = |x0: i32, x1: i32| {
+                    (x0..=x1).all(|cx| {
+                        !expected.contains(&(cx, j - 1))
+                            && !expected.contains(&(cx, j))
+                            && !strip(cx, j - 1)
+                            && !strip(cx, j)
+                    })
+                };
+                let ground = |x0: i32, x1: i32| (x0..=x1).all(|cx| strip(cx, j + 1));
+                if ground(x - 1, x + 1) && clear(x - 1, x + 1) {
+                    for cx in (x - 1)..=(x + 1) {
                         expected.insert((cx, j - 1));
                         expected.insert((cx, j));
                     }
+                } else if !expected.contains(&(x, j)) {
+                    // The C# retry gate `.type != 233` (`:20347-20349`): an anchor
+                    // already holding a 233 from an overlapping earlier
+                    // placement suppresses the retry draw.
+                    let _style2 = replay.range(0, 12);
+                    if ground(x - 1, x) && clear(x - 1, x) {
+                        for cx in (x - 1)..=x {
+                            expected.insert((cx, j - 1));
+                            expected.insert((cx, j));
+                        }
+                    }
                 }
             }
-        }
-        assert_eq!(rng.0, replay.0, "the detritus ledger");
-        // The world's 233 map equals the transcription's placements.
-        let mut world_detritus: std::collections::BTreeSet<(i32, i32)> = Default::default();
-        for x in 0..200 {
-            for y in 0..420 {
-                if w.tile(x, y).is_some_and(|t| t.active() && t.kind == TILE_PLANT_DETRITUS) {
-                    world_detritus.insert((x, y));
+            assert_eq!(rng.0, replay.0, "the detritus ledger (side_left={side_left})");
+            // The world's 233 map equals the transcription's placements.
+            let mut world_detritus: std::collections::BTreeSet<(i32, i32)> = Default::default();
+            for x in 0..200 {
+                for y in 0..420 {
+                    if w.tile(x, y).is_some_and(|t| t.active() && t.kind == TILE_PLANT_DETRITUS) {
+                        world_detritus.insert((x, y));
+                    }
                 }
             }
+            assert_eq!(world_detritus, expected, "side_left={side_left}");
+            assert!(!expected.is_empty(), "no detritus placed (side_left={side_left})");
+            assert!(
+                expected.iter().all(|&(x, _)| (x >= 100) == side_left),
+                "every placement sits in the half opposite the dungeon (side_left={side_left})"
+            );
         }
-        assert_eq!(world_detritus, expected);
-        assert!(!expected.is_empty(), "no detritus placed");
     }
 
     // The replay helpers — read-only mirrors the test drives the world with.

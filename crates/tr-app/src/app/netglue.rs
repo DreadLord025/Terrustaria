@@ -1020,6 +1020,31 @@ impl App {
             // `PlayerItemSlotID.CanRelay`).
             C2s::Inventory { slot, item, .. } => {
                 let peer = id as u8;
+                // `MessageBuffer.cs:447-452`: `item.SetDefaults(type4); item.stack =
+                // stack2; item.Prefix(prefixWeWant); item.favorited = favorited;` — the
+                // server stores the canonicalised item: an out-of-range/zero type
+                // collapses to air (`Item.cs:48671-48674`), a rejected prefix rerolls
+                // on the bare `Main.rand` (`Item.cs:498-568`). `NetMessage.cs:205-224`
+                // relays the stored canonical slot, not the raw client bytes.
+                let item = if item.kind <= 0
+                    || item.stack <= 0
+                    || crate::registry::item(item.kind as u16).is_none()
+                {
+                    net::NetItem {
+                        kind: 0,
+                        stack: 0,
+                        prefix: 0,
+                        favorited: false,
+                        blocked: item.blocked,
+                    }
+                } else {
+                    let prefix = crate::prefix::roll_prefix(
+                        item.kind as u16,
+                        item.prefix as i32,
+                        self.rngs.global(),
+                    ) as u8;
+                    net::NetItem { prefix, ..item }
+                };
                 server.set_slot_inventory(id, slot, item);
                 // `MessageBuffer.cs:442-452`: the server's slot copy writes
                 // `Main.player[whoAmI]`'s inventory, which `SyncOnePlayer`
@@ -1080,7 +1105,10 @@ impl App {
                     // `MessageBuffer.cs:854-857`: the 2тЖТ3 transition is guarded
                     // on the pre-spawn state, so a re-request does not regress
                     // an in-world slot.
-                    if server.state(id) < slot_state::SPAWN_REQUESTED {
+                    // `MessageBuffer.cs:854-857`: `if (Netplay.Clients[whoAmI].State == 2)
+                    // State = 3;` — the exact `WORLD_REQUESTED` (2) state only, so a
+                    // `CONNECTED` (1) slot and a re-request from an in-world slot stay put.
+                    if server.state(id) == slot_state::WORLD_REQUESTED {
                         server.set_state(id, slot_state::SPAWN_REQUESTED);
                     }
                     self.host_stream_sections(server, id, requested, s.team);
@@ -1095,24 +1123,9 @@ impl App {
             // slot and sends the join bundle (`:925-929`); every spawn relays
             // `12` to the others (`:936` first / `:948` after).
             C2s::PlayerSpawn(s) => {
-                // `MessageBuffer.cs:967-971`: the host skips the whole arm
-                // unless the slot is at State 3 (SPAWN_REQUESTED) or 10
-                // (IN_WORLD).
-                if server.state(id) != slot_state::SPAWN_REQUESTED
-                    && server.state(id) != slot_state::IN_WORLD
-                {
-                    return;
-                }
-                let first = server.state(id) == slot_state::SPAWN_REQUESTED;
-                if first {
-                    server.set_state(id, slot_state::IN_WORLD);
-                }
-                // `MessageBuffer.cs:903-920` - the field writes (the host
-                // forces the id to the sender, `:904-907`), the `respawnTimer
-                // > 0` dead latch (`:915-918`) and `Spawn(context)`'s
-                // position/velocity reset (`Player.cs:37987-37991`); the
-                // `-1/-1` spawn pair falls back to the world spawn
-                // (`Spawn_SetPositionAtWorldSpawn`, `:37969-37982`).
+                // `MessageBuffer.cs:903-918`: the spawn fields are written onto
+                // `Main.player[whoAmI]` BEFORE the State 3/10 check (`:967-971`),
+                // which only breaks out before `Spawn(context)`/join/relay.
                 let (px, py) = self.net_peer_spawn_pos();
                 let entry = self.remote_players.entry(id).or_default();
                 entry.id = id;
@@ -1126,6 +1139,24 @@ impl App {
                 if entry.name.is_empty() {
                     entry.name = server.slot_name(id);
                 }
+                // `MessageBuffer.cs:967-971`: the host skips Spawn/join/relay
+                // unless the slot is at State 3 (SPAWN_REQUESTED) or 10
+                // (IN_WORLD); the field writes above already landed.
+                if server.state(id) != slot_state::SPAWN_REQUESTED
+                    && server.state(id) != slot_state::IN_WORLD
+                {
+                    return;
+                }
+                let first = server.state(id) == slot_state::SPAWN_REQUESTED;
+                if first {
+                    server.set_state(id, slot_state::IN_WORLD);
+                }
+                // `MessageBuffer.cs:903-920` - the host forces the id to the
+                // sender (`:904-907`), the `respawnTimer > 0` dead latch
+                // (`:915-918`) and `Spawn(context)`'s position/velocity reset
+                // (`Player.cs:37987-37991`); the `-1/-1` spawn pair falls back
+                // to the world spawn (`Spawn_SetPositionAtWorldSpawn`,
+                // `:37969-37982`).
                 if s.x >= 0 && s.y >= 0 {
                     entry.x = s.x as f32 * TILE_PX + 8.0 - player::WIDTH * 0.5;
                     entry.y = s.y as f32 * TILE_PX - player::HEIGHT;
@@ -2899,7 +2930,7 @@ impl App {
                 let dir = if p.direction { 1 } else { -1 }; // `:3200`
                 // `:3209` тАФ `WorldGen.PlaceObject(x, y, type, mute: false,
                 // style, num162, random, direction)` (`WorldGen.cs:51425`).
-                let landed = tr_core::edit::place_object(
+                let landed = tr_core::edit::place_object_with_landed(
                     &mut self.world,
                     x,
                     y,
@@ -2908,7 +2939,7 @@ impl App {
                     p.random as i32,
                     dir,
                 );
-                if landed {
+                if landed == Some(true) {
                     // The `mute: false` Dig cue (`WorldGen.cs:51441`): the
                     // handler runs outside every swap (`Main.cs:16895`), so
                     // the draws ride the bare-`Main.rand` stand-in.
@@ -3218,6 +3249,8 @@ impl App {
                         p.apply_net_dodge(d.kind);
                     }
                 } else {
+                    let p = self.remote_players.entry(id).or_default();
+                    p.id = id;
                     apply_remote_dodge(self, id, d.kind);
                 }
                 server.broadcast_except(&S2c::SyncDodge(d), id); // `:2987`
@@ -10364,7 +10397,7 @@ impl App {
             // not the client's. W4-g49.
             S2c::PlaceObject(p) => {
                 let dir = if p.direction { 1 } else { -1 }; // `:3200`
-                let landed = tr_core::edit::place_object(
+                let landed = tr_core::edit::place_object_with_landed(
                     &mut self.world,
                     p.x as i32,
                     p.y as i32,
@@ -10373,7 +10406,7 @@ impl App {
                     p.random as i32,
                     dir,
                 );
-                if landed {
+                if landed == Some(true) {
                     // The `mute: false` Dig cue (`WorldGen.cs:51441`), the
                     // bare-`Main.rand` stand-in (`Main.cs:16895`).
                     self.audio.play_place_sound(
@@ -15315,24 +15348,25 @@ impl App {
     /// W4-c28: the container `32 SyncChestItem` send тАФ EVENT-driven, one per
     /// changed world-chest slot (`ItemSlot.cs:1014` left-click / `:1750`
     /// right-click / `:808` shift-take, `ChestUI.cs`'s bulk transfers,
-    /// `ItemSorting.cs:1677` sort). Client-only (`Main.netMode == 1`); the
-    /// body reads the slot back out of the store (`NetMessage.cs:864-877`:
-    /// `short chest`, `byte slot`, `short stack`, `byte prefix`, `short type`
-    /// тАФ type 0 when the item has no name). The host/SP never send it (the
-    /// host's own chest edits relay through `request_edit`'s `20` and the
-    /// `32` relay arm). Banks are NOT world chests тАФ they ride the `5`
-    /// player-inventory sync, no `32` here.
+    /// `ItemSorting.cs:1677` sort). The body reads the slot back out of the
+    /// store (`NetMessage.cs:864-877`: `short chest`, `byte slot`, `short
+    /// stack`, `byte prefix`, `short type` тАФ type 0 when the item has no
+    /// name). Client (`Main.netMode == 1`) sends `C2s::ChestItem` to the host;
+    /// the Host & Play player is a `netMode == 1` client of its own server
+    /// (`Main.cs:53359-53416`), so the host's own chest edit broadcasts the
+    /// `32` relay to all clients (`MessageBuffer.cs:1988-1991`). Banks are NOT
+    /// world chests тАФ they ride the `5` player-inventory sync, no `32` here.
     pub(crate) fn send_chest_item(&self, chest: i32, slot: usize) {
         if chest < 0 {
             return; // the bank / closed arms never send 32
         }
-        let NetRole::Client(client) = &self.net else {
+        if matches!(self.net, NetRole::Off) {
             return;
-        };
+        }
         let Some(it) = crate::chest::chest_slot(&self.world_chests, chest as usize, slot) else {
             return;
         };
-        client.send(&C2s::ChestItem(net::ChestItem {
+        let body = net::ChestItem {
             chest: chest as i16,
             slot: slot as u8,
             // `NetMessage.cs:874` writes `(short)item6.stack` — a truncating
@@ -15340,7 +15374,15 @@ impl App {
             stack: it.count as i16,
             prefix: it.prefix.min(255) as u8,
             kind: it.kind as i16,
-        }));
+        };
+        match &self.net {
+            NetRole::Client(client) => client.send(&C2s::ChestItem(body)),
+            // `MessageBuffer.cs:1988-1991`: the server applies the `32` and
+            // relays it to every other client; the host's local store already
+            // holds the edit, so the broadcast is that relay.
+            NetRole::Host(server) => server.broadcast(&S2c::ChestItem(body)),
+            NetRole::Off => {}
+        }
     }
 
     /// W4-c28: the bulk-transfer `32` fan-out тАФ every slot whose contents
@@ -15352,7 +15394,7 @@ impl App {
     /// NOT for `ChestUI.QuickStack` тАФ that post-pass is unconditional
     /// ([`Self::send_chest_item_all`]).
     pub(crate) fn send_chest_item_diff(&self, chest: i32, before: &[crate::item::ItemSlot]) {
-        if chest < 0 || !matches!(self.net, NetRole::Client(_)) {
+        if chest < 0 || matches!(self.net, NetRole::Off) {
             return;
         }
         let Some(wc) = self.world_chests.get(chest as usize) else {
@@ -15374,7 +15416,7 @@ impl App {
     /// not (`array2.Length` is `item.Length` = `maxItems`). The changed-only
     /// stamp diff belongs to `ItemSorting.SortInventory` (`:1617-1623`).
     pub(crate) fn send_chest_item_all(&self, chest: i32) {
-        if chest < 0 || !matches!(self.net, NetRole::Client(_)) {
+        if chest < 0 || matches!(self.net, NetRole::Off) {
             return;
         }
         let Some(max) = self.world_chests.get(chest as usize).map(|c| c.max_items) else {
@@ -27083,8 +27125,10 @@ mod message_family_tests {
         assert!(landed, "the hit lands");
         // The queue carries the PRE-subtraction hp (the C# sends at :38730,
         // before `statLife -= num2` at :38739).
-        let queued = app.player.as_mut().unwrap().take_hurt_net();
-        assert_eq!(queued, Some((true, hp_before, max_hp)));
+        let queued = app.player.as_mut().unwrap().take_hurt_net().expect("the tail queued");
+        assert_eq!((queued.knockback_13, queued.hp, queued.max_hp), (true, hp_before, max_hp));
+        assert_eq!(queued.damage, 10, "the 117 carries the raw Damage");
+        assert_eq!(queued.hit_direction, 1, "a hit from x=0.0 pushes right");
         // Re-queue through a second hurt for the cadence drain (the first
         // take consumed it): reset the i-frames so the hit lands.
         {
@@ -27111,6 +27155,22 @@ mod message_family_tests {
         assert!(
             app.net_player_outbox.iter().any(|s| matches!(s, PlayerSend::Controls)),
             "the knockback 13 rides first"
+        );
+        // `Player.cs:38731`: the 117 `SendPlayerHurt` follows the 16.
+        let hurt_v2 = app
+            .net_player_outbox
+            .iter()
+            .position(|s| matches!(s, PlayerSend::HurtV2 { .. }))
+            .expect("the hurt 117 fired");
+        let life_at = app
+            .net_player_outbox
+            .iter()
+            .position(|s| matches!(s, PlayerSend::Life { .. }))
+            .expect("the hurt 16 fired");
+        assert!(hurt_v2 > life_at, "the 117 rides right after the 16");
+        assert!(
+            matches!(&app.net_player_outbox[hurt_v2], PlayerSend::HurtV2 { damage: 10, hit_direction: 1, crit: false, pvp: false, .. }),
+            "the 117 body carries the raw damage, direction, crit/pvp bits"
         );
         // The queue is drained тАФ a second cadence pass adds no hurt sends
         // (the clone absorbed the hp change, the throttle window is armed).
@@ -27582,21 +27642,23 @@ mod message_family_tests {
     }
 
     #[test]
-    fn the_chest_item_send_is_client_only_and_world_chest_only() {
+    fn the_chest_item_send_reaches_clients_from_host_and_client_and_refuses_a_bank_index() {
         let (mut host_app, mut client_app) = chest_pair();
-        // The HOST's own chest edit never sends a client 32 (the host relays
-        // through its own arms) тАФ the client's store stays untouched.
+        // The HOST's own chest edit broadcasts the `32` relay to every client
+        // (`MessageBuffer.cs:1988-1991`; Host & Play runs the host player as
+        // a `netMode == 1` client of its own server, `Main.cs:53359-53416`).
         crate::chest::set_chest_slot(&mut host_app.world_chests, 0, 0, slot(9, 5));
         host_app.send_chest_item(0, 0);
-        // A negative chest (bank / closed) never sends either.
-        crate::chest::set_chest_slot(&mut client_app.world_chests, 0, 1, slot(8, 3));
-        client_app.send_chest_item(-3, 1);
         pump(&mut host_app, &mut client_app, 15);
         assert_eq!(
             crate::chest::chest_slot(&client_app.world_chests, 0, 0),
-            Some(crate::item::EMPTY_SLOT),
-            "the host sent no client 32"
+            Some(slot(9, 5)),
+            "the host's 32 broadcast reached the client"
         );
+        // A negative chest (bank / closed) never sends to the host.
+        crate::chest::set_chest_slot(&mut client_app.world_chests, 0, 1, slot(8, 3));
+        client_app.send_chest_item(-3, 1);
+        pump(&mut host_app, &mut client_app, 15);
         assert_eq!(
             crate::chest::chest_slot(&host_app.world_chests, 0, 1),
             Some(crate::item::EMPTY_SLOT),
@@ -27657,15 +27719,31 @@ mod message_family_tests {
             Some(slot(8, 3)),
             "slot 1 was sent as well"
         );
-        // Negative: the helper is client-only and refuses a closed/bank index.
+        // The host's all-slots send now broadcasts every slot to the client;
+        // slot 2 differs (host `(6, 2)` vs the client's air), so the client's
+        // slot 2 is the observable witness (`ChestUI.cs:809-815`).
         crate::chest::set_chest_slot(&mut host_app.world_chests, 0, 2, slot(6, 2));
+        assert_eq!(
+            crate::chest::chest_slot(&client_app.world_chests, 0, 2),
+            Some(crate::item::EMPTY_SLOT),
+            "the client's slot 2 starts empty"
+        );
         host_app.send_chest_item_all(0);
+        pump(&mut host_app, &mut client_app, 15);
+        assert_eq!(
+            crate::chest::chest_slot(&client_app.world_chests, 0, 2),
+            Some(slot(6, 2)),
+            "the host's all-slots 32 broadcast carried the differing slot 2"
+        );
+        // A bank/closed index never sends: the client's differing slot 2
+        // must not reach the host.
+        crate::chest::set_chest_slot(&mut client_app.world_chests, 0, 2, slot(4, 1));
         client_app.send_chest_item_all(-3);
         pump(&mut host_app, &mut client_app, 15);
         assert_eq!(
-            crate::chest::chest_slot(&client_app.world_chests, 0, 0),
-            Some(slot(9, 5)),
-            "the host never sends a 32 and a bank index never sends"
+            crate::chest::chest_slot(&host_app.world_chests, 0, 2),
+            Some(slot(6, 2)),
+            "a bank index never sends (the host keeps its own slot 2)"
         );
     }
 
@@ -29301,9 +29379,9 @@ mod g48_apply_tests {
     }
 }
 
-/// `MessageBuffer.cs:4180-4187`'s eight-field apply тАФ the writer order
-/// (`NetMessage.cs:1555-1567`) lands on the `Player` luck fields verbatim.
-/// The `RecalculateLuck` tail (`:4188`) is the caller's (the local player's
+/// `MessageBuffer.cs:4270-4300`'s eight-field apply (`:4273-4294`) тАФ the writer order
+/// (`NetMessage.cs:1588-1601`) lands on the `Player` luck fields verbatim.
+/// The `RecalculateLuck` tail (`MessageBuffer.cs:4294`) is the caller's (the local player's
 /// live state recalculates; a peer snapshot is stored-not-simulated).
 fn apply_luck_factors(ls: &mut crate::luck::LuckState, l: &net::UpdatePlayerLuckFactors) {
     ls.lady_bug_luck_time_left = l.ladybug_luck_time_left;
@@ -29370,7 +29448,7 @@ mod w4_g52_relay_tests {
 
     /// The `28` relay: a live NPC's strike is section-culled
     /// (`NetMessage.cs:1861`), a killing one bypasses the cull, and the death
-    /// push (`MessageBuffer.cs:1808-1811`) reaches every broadcast-open slot.
+    /// push (`MessageBuffer.cs:1880-1891`) reaches every broadcast-open slot.
     /// F100 c0398: the live cull is observed on an INDEPENDENT far-section
     /// peer (the old witness was the striker itself, which `num30 !=
     /// ignoreClient` skips in C# anyway), and the killing bypass on that same
@@ -29410,10 +29488,10 @@ mod w4_g52_relay_tests {
         // `12 PlayerSpawn` may still be in flight: wait for BOTH the host's
         // record AND the State-10 `buffer.broadcast` latch. A `23` broadcast
         // to a slot whose latch is still closed is dropped
-        // (`NetMessage.cs:1906-1915`; the latch opens at
+        // (`NetMessage.cs:1910`; the latch opens at
         // `MessageBuffer.cs:980`), and the spawn `23` is one-shot
         // (`spawnNeedsSyncing` clears before the per-client loop,
-        // `NetMessage.cs:1725-1730`), so pushing the NPC too early would
+        // `NetMessage.cs:1827-1830`), so pushing the NPC too early would
         // leave the peer permanently one body behind.
         let peer2 = second.local_id as u32;
         let mut waited = 0;
@@ -29644,7 +29722,7 @@ mod w4_g52_relay_tests {
         );
     }
 
-    /// The carrier push (`MessageBuffer.cs:1812-1815`): a segment's killing
+    /// The carrier push (`MessageBuffer.cs:1880-1891`): a segment's killing
     /// strike drains the shared pool, and BOTH the segment's and the
     /// carrier's `23` go out тАФ the carrier's slot despawns on the client.
     #[test]
@@ -29717,7 +29795,7 @@ mod w4_g52_relay_tests {
         );
         assert!(
             !client_app.net_npcs.contains_key(&0),
-            "the carrier's `23` despawned the head too (MessageBuffer.cs:1812-1815)"
+            "the carrier's `23` despawned the head too (MessageBuffer.cs:1880-1891)"
         );
     }
 

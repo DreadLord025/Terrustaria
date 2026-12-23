@@ -803,6 +803,20 @@ mod tests {
         i.direction = -1;
         find_frame_extra10(FindFrameExtra10Kind::DesertBeast, &mut s, &i);
         assert_eq!(s.sprite_dir, -1, "the mismatch keeps the old sprite");
+        // The positive half: direction +1 + vx +2 agrees → 1; direction 0
+        // keeps the previous sprite.
+        let mut s = FrameState::default();
+        let mut i = input(2.0, 0.0);
+        i.direction = 1;
+        find_frame_extra10(FindFrameExtra10Kind::DesertBeast, &mut s, &i);
+        assert_eq!(s.sprite_dir, 1);
+        let mut i = input(-2.0, 0.0);
+        i.direction = 1;
+        find_frame_extra10(FindFrameExtra10Kind::DesertBeast, &mut s, &i);
+        assert_eq!(s.sprite_dir, 1, "direction +1 + vx < 0 keeps the old sprite");
+        i.direction = 0;
+        find_frame_extra10(FindFrameExtra10Kind::DesertBeast, &mut s, &i);
+        assert_eq!(s.sprite_dir, 1, "direction 0 keeps the sprite");
     }
 
     /// 534 DemonTaxCollector: the num108 = 12 stride (NOT the wave-B
@@ -831,7 +845,8 @@ mod tests {
         assert_eq!((s.row, s.counter), (1, 0.0));
         find_frame_extra10(FindFrameExtra10Kind::DemonTaxCollector, &mut s, &input(1.0, 2.0));
         assert_eq!((s.row, s.counter), (1, 0.0));
-        // The idle snap.
+        // The idle snap resets BOTH the row and a non-zero counter.
+        let mut s = FrameState { row: 5, counter: 9.0, ..Default::default() };
         find_frame_extra10(FindFrameExtra10Kind::DemonTaxCollector, &mut s, &input(0.0, 0.0));
         assert_eq!((s.row, s.counter), (0, 0.0));
         // The grounded ±1 flip (0 leaves it).
@@ -843,6 +858,15 @@ mod tests {
         i.direction = 0;
         find_frame_extra10(FindFrameExtra10Kind::DemonTaxCollector, &mut s, &i);
         assert_eq!(s.sprite_dir, -1, "direction 0 leaves the sprite");
+        // The positive half: direction +1 → 1; direction 0 keeps it.
+        let mut s = FrameState::default();
+        let mut i = input(1.0, 0.0);
+        i.direction = 1;
+        find_frame_extra10(FindFrameExtra10Kind::DemonTaxCollector, &mut s, &i);
+        assert_eq!(s.sprite_dir, 1);
+        i.direction = 0;
+        find_frame_extra10(FindFrameExtra10Kind::DemonTaxCollector, &mut s, &i);
+        assert_eq!(s.sprite_dir, 1, "direction 0 keeps the sprite");
     }
 
     /// 535 SlimeSpiked: the num2-fed 2-row strip — +1 idle / +2
@@ -906,7 +930,8 @@ mod tests {
         i.direction = -1;
         find_frame_extra10(FindFrameExtra10Kind::TheBride, &mut s, &i);
         assert_eq!((s.row, s.counter), (2, 0.0));
-        // The idle snap.
+        // The idle snap resets BOTH the row and a non-zero counter.
+        let mut s = FrameState { row: 5, counter: 9.0, ..Default::default() };
         find_frame_extra10(FindFrameExtra10Kind::TheBride, &mut s, &input(0.0, 0.0));
         assert_eq!((s.row, s.counter), (0, 0.0));
         // The grounded ±1 flip.
@@ -915,6 +940,15 @@ mod tests {
         i.direction = -1;
         find_frame_extra10(FindFrameExtra10Kind::TheBride, &mut s, &i);
         assert_eq!(s.sprite_dir, -1, "the flip precedes the backpedal pin");
+        // The positive half: direction +1 → 1; direction 0 keeps it.
+        let mut s = FrameState::default();
+        let mut i = input(2.0, 0.0);
+        i.direction = 1;
+        find_frame_extra10(FindFrameExtra10Kind::TheBride, &mut s, &i);
+        assert_eq!(s.sprite_dir, 1);
+        i.direction = 0;
+        find_frame_extra10(FindFrameExtra10Kind::TheBride, &mut s, &i);
+        assert_eq!(s.sprite_dir, 1, "direction 0 keeps the sprite");
     }
 
     /// 537 SandSlime: the SAME num2-fed strip over the 3-row sheet —
@@ -964,7 +998,8 @@ mod tests {
         assert_eq!((s.row, s.counter), (2, 0.0));
         find_frame_extra10(FindFrameExtra10Kind::SquirrelGold, &mut s, &input(1.0, 2.0));
         assert_eq!((s.row, s.counter), (4, 0.0));
-        // The idle snap.
+        // The idle snap resets BOTH the row and a non-zero counter.
+        let mut s = FrameState { row: 5, counter: 9.0, ..Default::default() };
         find_frame_extra10(FindFrameExtra10Kind::SquirrelRed, &mut s, &input(0.0, 0.0));
         assert_eq!((s.row, s.counter), (0, 0.0));
         // The grounded ±1 flip (0 leaves it).
@@ -976,6 +1011,15 @@ mod tests {
         i.direction = 0;
         find_frame_extra10(FindFrameExtra10Kind::SquirrelRed, &mut s, &i);
         assert_eq!(s.sprite_dir, -1, "direction 0 leaves the sprite");
+        // The positive half: direction +1 → 1; direction 0 keeps it.
+        let mut s = FrameState::default();
+        let mut i = input(1.0, 0.0);
+        i.direction = 1;
+        find_frame_extra10(FindFrameExtra10Kind::SquirrelGold, &mut s, &i);
+        assert_eq!(s.sprite_dir, 1);
+        i.direction = 0;
+        find_frame_extra10(FindFrameExtra10Kind::SquirrelGold, &mut s, &i);
+        assert_eq!(s.sprite_dir, 1, "direction 0 keeps the sprite");
     }
 
     /// 540 PartyBunny: the |vx|+1 >6 hop over the FULL 7 rows, the
@@ -1005,9 +1049,22 @@ mod tests {
         assert_eq!((s.row, s.counter), (4, 0.0));
         find_frame_extra10(FindFrameExtra10Kind::PartyBunny, &mut s, &input(1.0, 2.0));
         assert_eq!((s.row, s.counter), (6, 0.0));
-        // The idle snap.
+        // The idle snap resets BOTH the row and a non-zero counter.
+        let mut s = FrameState { row: 5, counter: 9.0, ..Default::default() };
         find_frame_extra10(FindFrameExtra10Kind::PartyBunny, &mut s, &input(0.0, 0.0));
         assert_eq!((s.row, s.counter), (0, 0.0));
+        // The grounded ±1 flip: direction +1 → 1, -1 → -1, 0 keeps it.
+        let mut s = FrameState::default();
+        let mut i = input(1.0, 0.0);
+        i.direction = 1;
+        find_frame_extra10(FindFrameExtra10Kind::PartyBunny, &mut s, &i);
+        assert_eq!(s.sprite_dir, 1);
+        i.direction = 0;
+        find_frame_extra10(FindFrameExtra10Kind::PartyBunny, &mut s, &i);
+        assert_eq!(s.sprite_dir, 1, "direction 0 keeps the sprite");
+        i.direction = -1;
+        find_frame_extra10(FindFrameExtra10Kind::PartyBunny, &mut s, &i);
+        assert_eq!(s.sprite_dir, -1);
     }
 
     /// 541 SandElemental: the ai[0] attack ladder (the counter
@@ -1066,6 +1123,23 @@ mod tests {
         let mut s = FrameState { sprite_dir: -1, rotation: 0.5, ..Default::default() };
         find_frame_extra10(FindFrameExtra10Kind::SandElemental, &mut s, &input(3.0, 4.0));
         assert_eq!((s.sprite_dir, s.rotation), (-1, 0.5));
+    }
+
+    /// 541 SandElemental: the hover accumulator follows the C# double
+    /// `frameCounter` (`NPC.cs:70676`): the f32 `length * 0.1f`
+    /// product is promoted and added to the double in C# order
+    /// (`(counter + (double)prod) + 1.0`). The f32-accumulator
+    /// witness at |v| = nextafter(10, 0) steps on tick 4; the C#
+    /// double sum is 7.99999976 after 4 ticks and steps on tick 5.
+    #[test]
+    fn f27s10_sand_elemental_hover_uses_the_double_counter() {
+        let v = f32::from_bits(0x411F_FFFF); // nextafter(10, 0)
+        let rows = rows_over(FindFrameExtra10Kind::SandElemental, input(v, 0.0), 6);
+        assert_eq!(rows, vec![0, 0, 0, 0, 1, 1], "double sum steps on tick 5");
+        // A fractional length (vx 1, vy 2 → 1.2236068 a tick): the step
+        // lands on tick 7.
+        let rows = rows_over(FindFrameExtra10Kind::SandElemental, input(1.0, 2.0), 10);
+        assert_eq!(rows, vec![0, 0, 0, 0, 0, 0, 1, 1, 1, 1]);
     }
 
     /// 542-545 the sand sharks: the UNCONDITIONAL direction copy +

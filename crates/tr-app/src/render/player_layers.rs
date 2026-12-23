@@ -800,6 +800,10 @@ pub(crate) enum PlayerPart {
     EyeWhites,
     Eyes,
     Hair,
+    /// `DrawPlayer_21_Head`'s beard layer (`PlayerDrawLayers.cs:2428-2444`):
+    /// `AccBeard[beard]` at the head anchor (`GetBeardDrawOffset`), shader
+    /// `cBeard`.
+    Beard,
     /// `DrawPlayer_01_BackHair` (`PlayerDrawLayers.cs:191-209`): the long-hair
     /// body strip — the back half of a `backHairDraw` style, drawn behind the
     /// body (`LegacyPlayerRenderer.cs:184`) with the full 54-px frame while
@@ -1384,6 +1388,12 @@ pub(crate) struct PlayerCompositeState {
     pub(crate) hat_stacks_5004: i32,
     /// `Player.velocity.Y`: the webbed-back/-front split (`:380`, `:3887`).
     pub(crate) velocity_y: f32,
+    /// `Player.velocity.X`: the style-40 comet band's `velocity * -1.5`
+    /// term (`PlayerDrawLayers.cs:869`).
+    pub(crate) velocity_x: f32,
+    /// `Player.grappling[0] >= 0`: the style-22 flame trail draws only when
+    /// `grappling[0] == -1` (`PlayerDrawLayers.cs:682`).
+    pub(crate) grappling: bool,
     /// `Player.carpetFrame` (`Player.cs:1094`): −1 = not gliding.
     pub(crate) carpet_frame: i32,
     /// `Player.portableStoolInfo.IsInUse` (`Player.cs:3245`).
@@ -4429,8 +4439,6 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
                     pos[0] + helmet_offset[0],
                     pos[1] + helmet_offset[1] + hv_shift,
                 ];
-                let local_origin = if s.grav_dir == 1.0 { 0.0 } else { -4.0 };
-                let _ = local_origin;
                 let color3 = if crate::id_tables::head_uses_skin_color(head) {
                     skin_head_color
                 } else {
@@ -4616,6 +4624,51 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             s.head_rotation,
             armor_head_color,
             [40.0, 56.0],
+        );
+    }
+    // `DrawPlayer_21_Head` (`PlayerDrawLayers.cs:2428-2444`): the beard layer.
+    //   bool flag7 = head < 0 || !ArmorIDs.Head.Sets.PreventBeardDraw[head];
+    //   if (mount.Active && mount.Type == 54) flag7 = true;
+    //   if ((beard > 0) & flag7) draws AccBeard[beard] at the head anchor +
+    //   GetBeardDrawOffset() + mount head offset, bodyFrame, colorArmorHead
+    //   (colorHair for UseHairColor beards), shader cBeard.
+    let beard_ok = s.head_armor < 0
+        || !crate::id_tables::prevent_beard_draw(s.head_armor)
+        || s.mount.map_or(false, |m| m.id == 54);
+    if s.beard > 0 && beard_ok {
+        // `Player.GetBeardOffsetAddonFromHelmet` (`Player.cs:4834-4852`):
+        // heads 165 (+8 px) and 146/148/150/152 (+2 px) shift the beard
+        // along `Directions.X`.
+        let helmet_add = match s.head_armor {
+            165 => 8.0,
+            146 | 148 | 150 | 152 => 2.0,
+            _ => 0.0,
+        } * hdir;
+        // `Player.GetBeardOffsetAddonFromMount` (`Player.cs:4854-4874`):
+        // the Velociraptor (mount 54) adds `(8, 4) * Directions` for beards
+        // 1..=4 (the mount-frame sub-nudges are not modelled: the port's
+        // `MountDraw` carries no frame index).
+        let mount_add = if s.mount.map_or(false, |m| m.id == 54) && (1..=4).contains(&s.beard) {
+            [8.0 * hdir, 4.0 * hgrav]
+        } else {
+            [0.0, 0.0]
+        };
+        let beard_color = if crate::id_tables::beard_uses_hair_color(s.beard) {
+            tint(s.light_head_bright, s.hair_color)
+        } else {
+            armor_head_color
+        };
+        push_part(
+            &mut out,
+            PlayerPart::Beard,
+            a.acc_beard.get(s.beard as usize).copied().flatten(),
+            |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
+            [
+                head_anchor[0] + helmet_add + mount_add[0] + mount_pos[0],
+                head_anchor[1] + mount_add[1] + mount_pos[1],
+            ],
+            s.head_rotation,
+            beard_color,
         );
     }
     // `:216` 21_1_Magiluminescence — after the head, before 22_FaceAcc.
@@ -5118,7 +5171,7 @@ pub(crate) fn front_arm_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Ve
         };
         let hide_shoulders =
             hide_composite_shoulders_with(s.body_frame, s.body_armor, s.coat, s.front_acc);
-        let mut push_shoulder = |out: &mut Vec<LayerSprite>| {
+        let push_shoulder = |out: &mut Vec<LayerSprite>| {
             if !hide_shoulders {
                 push_composite_armor_piece(
                     out,
@@ -5136,7 +5189,7 @@ pub(crate) fn front_arm_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Ve
                 );
             }
         };
-        let mut push_arm = |out: &mut Vec<LayerSprite>| {
+        let push_arm = |out: &mut Vec<LayerSprite>| {
             push_composite_armor_piece(
                 out,
                 s,
@@ -7156,23 +7209,24 @@ fn held_item_layers_inner(
                     t0 + (t1 - t0) * t
                 };
                 let amount = remap(from_value, 0.0, 30.0, 0.0, 1.0);
-                let l = |a: u8, b: u8| -> f32 {
-                    (a as f32 + (b as f32 - a as f32) * amount) as i32 as u8 as f32 / 255.0
+                let l_byte = |a: u8, b: u8| -> u8 {
+                    (a as f32 + (b as f32 - a as f32) * amount) as i32 as u8
                 };
-                let ring_color = [l(255, 255), l(180, 255), l(60, 255), l(0, 0)];
+                // `color = Color.Lerp((255, 180, 60, 0), Transparent, amount)`.
+                let ring_bytes = [
+                    l_byte(255, 255),
+                    l_byte(180, 255),
+                    l_byte(60, 255),
+                    l_byte(0, 0),
+                ];
                 let num12 = remap(from_value, 20.0, 26.0, 0.0, 1.0)
                     * remap(from_value, 26.0, 32.0, 1.0, 0.0);
                 let num13 = remap(from_value, 23.0, 29.0, 0.0, 1.0);
                 let num13 = 1.0 - (1.0 - num13) * (1.0 - num13);
                 let num14 = num13;
                 let num15 = scale * (1.0 + num14 * 0.3);
-                let sc = |c: [f32; 4]| -> [f32; 4] {
-                    let bytes = [
-                        (c[0].clamp(0.0, 1.0) * 255.0) as i32 as u8,
-                        (c[1].clamp(0.0, 1.0) * 255.0) as i32 as u8,
-                        (c[2].clamp(0.0, 1.0) * 255.0) as i32 as u8,
-                        (c[3].clamp(0.0, 1.0) * 255.0) as i32 as u8,
-                    ];
+                // `color * num12` (`new Color(...) * float`, truncating).
+                let sc = |bytes: [u8; 4]| -> [f32; 4] {
                     let s2 = crate::render::special_tiles::xna_scale_color(bytes, num12);
                     [
                         s2[0] as f32 / 255.0,
@@ -7203,7 +7257,7 @@ fn held_item_layers_inner(
                         flip_uv(sheet_px_uv(&glow, 0.0, 0.0, w, h), flip_h),
                         flip_v,
                     );
-                    let gcol = sc(ring_color);
+                    let gcol = sc(ring_bytes);
                     for _ in 0..4u32 {
                         out.push(LayerSprite {
                             part: PlayerPart::HeldItem,
@@ -7227,8 +7281,8 @@ fn held_item_layers_inner(
                     let fh = extra.h;
                     let uv_full = flip_uv_v(flip_uv(extra.uv, flip_h), flip_v);
                     for (s18, col) in [
-                        (num18, sc(ring_color)),
-                        (num18 * 0.92, sc([1.0, 1.0, 1.0, 1.0])),
+                        (num18, sc(ring_bytes)),
+                        (num18 * 0.92, sc([255, 255, 255, 255])),
                     ] {
                         let o = [fw * 0.5 * s18, fh * 0.5 * s18];
                         out.push(LayerSprite {
@@ -7750,6 +7804,7 @@ fn apply_dye(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
             // `PlayerDrawSet.cs:386-391/2100`: the hair shader
             // (`GameShaders.Hair.GetColor`, `Player.cs:55888-55892`).
             PlayerPart::Hair | PlayerPart::BackHair => s.hair_dye,
+            PlayerPart::Beard => s.c_beard,
             PlayerPart::FaceAcc => s.c_face,
             PlayerPart::FaceFlower => s.c_face_flower,
             PlayerPart::UnicornHorn => s.c_unicorn_horn,
@@ -9747,6 +9802,10 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
                 // `colorArmorHead` (never blanked by the mount-54 hide), no
                 // mount gate (`PlayerDrawLayers.cs:2860-2884`).
                 PlayerPart::UnicornHorn | PlayerPart::AngelHalo => true,
+                // `PlayerDrawLayers.cs:2428-2432`: mount 54 forces the beard
+                // gate (`flag7 = true`) and the beard block is not gated by
+                // the head `flag4`.
+                PlayerPart::Beard => true,
                 // `PlayerDrawSet.cs:1811` `mountDrawsEyelid` keeps the eyelid.
                 PlayerPart::Eyelid => true,
                 _ => false,
@@ -10581,6 +10640,7 @@ mod tests {
             c_face: 0,
             c_face_head: 0,
             c_face_flower: 0,
+            c_beard: 0,
             ess_scale: 1.0,
             disco: [1.0, 0.0, 0.0],
             stealth: 1.0,
@@ -10599,6 +10659,7 @@ mod tests {
             face: -1,
             face_head: -1,
             face_flower: -1,
+            beard: -1,
             c_neck: 0,
             c_wings: 0,
             front_arm: CompositeArmState::DISABLED,
@@ -12757,6 +12818,7 @@ mod player_draw_tests {
             c_face: 0,
             c_face_head: 0,
             c_face_flower: 0,
+            c_beard: 0,
             ess_scale: 1.0,
             disco: [1.0, 0.0, 0.0],
             stealth: 1.0,
@@ -14113,6 +14175,7 @@ mod w5_player_visual_tests {
             c_face: 0,
             c_face_head: 0,
             c_face_flower: 0,
+            c_beard: 0,
             ess_scale: 1.0,
             disco: [1.0, 0.0, 0.0],
             stealth: 1.0,
@@ -14131,6 +14194,7 @@ mod w5_player_visual_tests {
             face: -1,
             face_head: -1,
             face_flower: -1,
+            beard: -1,
             c_neck: 0,
             c_wings: 0,
             front_arm: CompositeArmState::DISABLED,

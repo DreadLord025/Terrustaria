@@ -784,19 +784,19 @@ fn e12_w4_kind_709_shimmer_drip() {
 
 #[test]
 fn e12_w4_kind_710_pufferfish_cage() {
-    // 710 (:2735-2736): bare CopyFrom(Style6x3).
+    // 710 (:2736-2737): bare CopyFrom(Style6x3).
     check(710, &style6x3(710));
 }
 
 #[test]
 fn e12_w4_kind_711_712_boulders() {
-    // 711 RainbowBoulder (:3635-3649): Style2x2 + heights {16,18} +
+    // 711 RainbowBoulder (:3636-3650): Style2x2 + heights {16,18} +
     // LavaDeath=false + DrawFrameOffsets (draw class — the 2x2 gap grid).
     let mut w = style2x2(711);
     w.heights = &[16, 18];
     w.ldeath = false;
     check(711, &w);
-    // 712 Poulder (:3650-3653): Style2x2 + heights {16,18} + LavaDeath=false.
+    // 712 Poulder (:3651-3654): Style2x2 + heights {16,18} + LavaDeath=false.
     let mut w = style2x2(712);
     w.heights = &[16, 18];
     w.ldeath = false;
@@ -805,13 +805,146 @@ fn e12_w4_kind_711_712_boulders() {
 
 #[test]
 fn e12_w4_kind_713_714_715_716_boulders() {
-    // 713 LavaBoulder (:3977-3979): Style2x2 + WaterPlacement NotAllowed.
+    // 713 LavaBoulder (:3978-3980): Style2x2 + WaterPlacement NotAllowed.
     let mut w = style2x2(713);
     w.water = LP::NotAllowed;
     check(713, &w);
-    // 714 SpiderBoulder (:3980), 715 Ghoulder (:3982), 716 BoulderThatSpawnsPet
-    // (:3984): bare CopyFrom(Style2x2).
+    // 714 SpiderBoulder (:3981), 715 Ghoulder (:3983), 716 BoulderThatSpawnsPet
+    // (:3985): bare CopyFrom(Style2x2).
     for kind in [714u16, 715, 716] {
+        check(kind, &style2x2(kind));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Batch 5 — kinds 720..753 (emission indices 585..604, 20 defs incl. alternates).
+// ---------------------------------------------------------------------------
+
+#[test]
+fn e12_w5_kind_720_721_725_pylons() {
+    // 720 (:2920-2931) and 721 (:2932-2943): CopyFrom(Style2xX) + Height 3 /
+    // origin (1,2) / heights 16x3 (the base values re-written) + DrawYOffset 2
+    // + UsesCustomCanPlace + Direction PlaceLeft + StyleMultiplier 2; ONE
+    // PlaceRight alternate style 1 (addAlternate(1)).
+    for kind in [720u16, 721] {
+        let mut w = style2xX(kind);
+        w.dir = Dir::PlaceLeft;
+        w.mult = 2;
+        w.nalts = 1;
+        check(kind, &w);
+        let d = def_for_tile(kind).unwrap();
+        let alt = get_tile_data(d, 0, 1).expect("PlaceRight alternate");
+        assert_eq!(alt.direction, Dir::PlaceRight, "kind {kind} A1 PlaceRight");
+        assert_eq!(alt.style, 1, "kind {kind} A1 style 1 (addAlternate(1))");
+        assert_eq!(alt.style_multiplier, 2, "kind {kind} A1 multiplier");
+    }
+    // 725 (:2944-2955): the mirror — Direction PlaceRight, alternate PlaceLeft.
+    let mut w = style2xX(725);
+    w.dir = Dir::PlaceRight;
+    w.mult = 2;
+    w.nalts = 1;
+    check(725, &w);
+    let d = def_for_tile(725).unwrap();
+    let alt = get_tile_data(d, 0, 1).expect("725 alternate");
+    assert_eq!(alt.direction, Dir::PlaceLeft, "725 A1 PlaceLeft");
+    assert_eq!(alt.style, 1, "725 A1 style 1 (addAlternate(1))");
+    assert_eq!(alt.style_multiplier, 2, "725 A1 multiplier");
+}
+
+/// The 723/724 anchor family (:4489-4518 / :4519-4550): Style1x1 with bottom
+/// SolidTile|SolidWithTop|SolidSide|AlternateTile (=43), AnchorInvalidTiles
+/// cleared (null), LavaDeath=false, horizontal, and FOUR alternates.
+fn anchor_arm(kind: u16, mult: i32, wrap: i32) -> Want {
+    let mut w = style1x1(kind);
+    w.bot = a(43, 1);
+    w.invalid = &[];
+    w.ldeath = false;
+    w.horiz = true;
+    w.mult = mult;
+    w.wrap = wrap;
+    w.nalts = 4;
+    w
+}
+
+#[test]
+fn e12_w5_kind_723_724_anchor_family() {
+    // 723 (:4489-4518): TEKiteAnchor post-place hook, mult 1, wrap 0.
+    let w = anchor_arm(723, 1, 0);
+    check(723, &w);
+    let d = def_for_tile(723).unwrap();
+    assert_eq!(d.hook_post_place_my_player.callback, "TEKiteAnchor.Hook_AfterPlacement");
+    assert_eq!(d.hook_post_place_my_player.bad_return, -1);
+    assert!(d.hook_post_place_my_player.processed_coordinates);
+    // A1 (:4496-4500): bottom empty, top 169, style 1.
+    let a1 = get_tile_data(d, 0, 1).unwrap();
+    assert_eq!(
+        (a1.style, a1.anchor_bottom, a1.anchor_top, a1.anchor_wall),
+        (1, E, a(169, 1), false)
+    );
+    // A2 (:4501-4506): bottom empty, left 57, style 2.
+    let a2 = get_tile_data(d, 0, 2).unwrap();
+    assert_eq!((a2.style, a2.anchor_bottom, a2.anchor_left), (2, E, a(57, 1)));
+    // A3 (:4507-4512): bottom empty, right 57, style 3.
+    let a3 = get_tile_data(d, 0, 3).unwrap();
+    assert_eq!((a3.style, a3.anchor_bottom, a3.anchor_right), (3, E, a(57, 1)));
+    // A4 (:4513-4517): bottom empty, AnchorWall, style 4.
+    let a4 = get_tile_data(d, 0, 4).unwrap();
+    assert_eq!((a4.style, a4.anchor_bottom, a4.anchor_wall), (4, E, true));
+    assert!(a1.anchor_invalid_tiles.is_empty(), "723 A1 invalid cleared");
+
+    // 724 (:4519-4550): TECritterAnchor, StyleMultiplier 5, StyleWrapLimit 5
+    // (inherited by its four alternates).
+    let w = anchor_arm(724, 5, 5);
+    check(724, &w);
+    let d = def_for_tile(724).unwrap();
+    assert_eq!(d.hook_post_place_my_player.callback, "TECritterAnchor.Hook_AfterPlacement");
+    assert_eq!(d.hook_post_place_my_player.bad_return, -1);
+    let a1 = get_tile_data(d, 0, 1).unwrap();
+    assert_eq!((a1.style, a1.anchor_bottom, a1.anchor_top), (1, E, a(169, 1)));
+    assert_eq!((a1.style_multiplier, a1.style_wrap_limit), (5, 5));
+    let a2 = get_tile_data(d, 0, 2).unwrap();
+    assert_eq!((a2.style, a2.anchor_bottom, a2.anchor_left), (2, E, a(57, 1)));
+    let a3 = get_tile_data(d, 0, 3).unwrap();
+    assert_eq!((a3.style, a3.anchor_bottom, a3.anchor_right), (3, E, a(57, 1)));
+    let a4 = get_tile_data(d, 0, 4).unwrap();
+    assert_eq!((a4.style, a4.anchor_bottom, a4.anchor_wall), (4, E, true));
+}
+
+/// The plain `Style3x3` base as used by 733/753 — the SECOND definition
+/// (`TileObjectData.cs:4022-4031`, bottom 11; the first `:3098-3106` carries
+/// the Table anchor): 3x3 origin (1,2), bottom SolidTile|SolidWithTop|
+/// SolidSide (=11) width 3, custom, heights 16x3, cw16 pad2, LavaDeath=true.
+/// Horizontal stays base false.
+fn style3x3(kind: u16) -> Want {
+    Want {
+        kind, w: 3, h: 3, ox: 1, oy: 2, dir: Dir::None,
+        heights: &[16, 16, 16], cw: 16, pad: 2, fx: 0, fy: 0,
+        horiz: false, wrap: 0, mult: 1, skip: 1, rand: 0,
+        top: E, bot: a(11, 3), left: E, right: E, wall: false,
+        valid: &[], invalid: &[], alt_tiles: &[], walls: &[],
+        water: LP::Allowed, lava: LP::NotAllowed, wdeath: false, ldeath: true,
+        custom: true, global: false, nalts: 0, nsubs: 0,
+    }
+}
+
+#[test]
+fn e12_w5_kind_733_753_style3x3() {
+    // 733 (:4106-4126): CopyFrom(Style3x3) + DrawYOffset 2 + DrawFrameOffsets
+    // (the 3x3 grid is the draw class) — placement identity = plain Style3x3.
+    check(733, &style3x3(733));
+    // 753 (:4127-4131): Style3x3 + bottom 43 (AlternateTile) + alternate
+    // tiles {753} + DrawYOffset 2.
+    let mut w = style3x3(753);
+    w.bot = a(43, 3);
+    w.alt_tiles = &[753];
+    check(753, &w);
+}
+
+#[test]
+fn e12_w5_kind_751_752_style2x2() {
+    // 751 (:4008-4016): CopyFrom(Style2x2) + DrawXOffset 9 / DrawYOffset -8 /
+    // DrawFrameOffsets (the draw class); 752 (:4017-4018): bare Style2x2.
+    for kind in [751u16, 752] {
         check(kind, &style2x2(kind));
     }
 }

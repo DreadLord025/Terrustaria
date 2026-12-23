@@ -1,30 +1,39 @@
 //! W4-d80 — the DD2 aiStyle-1 one-shot riders whose `AI_001` per-type hooks
 //! carry a tracked sound: the Phantom Phoenix shot (706,
-//! `Projectile.cs:55767-55863`) and the Sky Dragon's Fury shot (709,
-//! `:54696-54725`). Both rest their flight counter (`flag3 = false`,
-//! `:56024-56025`), so the generic `ai[0] >= 15` gravity arm never fires —
+//! `Projectile.cs:56722-56826`) and the Sky Dragon's Fury shot (709,
+//! `:55642-55671`). Both rest their flight counter (`flag3 = false`,
+//! `:56987-56995`), so the generic `ai[0] >= 15` gravity arm never fires —
 //! they fly straight at their spawn velocity.
 //!
 //! The tracked plays ride the `ProjTrackedCue` queue (the `wants_sound`
 //! convention): the 706 stores its `DD2_PhantomPhoenixShot` handle into
 //! `localAI[0]` and follows it every tick (`HandlePlayFollow`, idx 0); the
 //! 709's `DD2_SkyDragonsFuryShot` is a fire-and-forget one-shot (`OneShot`)
-//! on the `ai[1] == 0` tick. ZERO gameplay draws — the variation/pitch picks
-//! ride the two audio-only statics (the census' RNG contract, research/64).
+//! on the `ai[1] == 0` tick. The 709 spends ZERO `Main.rand` draws; the
+//! 706 replays its C# draw census count-only (the play-tick burst
+//! `:56736-56746`, the `alpha <= 0` block `:56759-56796` and the alpha-0
+//! ring `:56808-56821` — see `step`), while its dust BODIES stay the
+//! no-dust-layer skip; the variation/pitch picks ride the two audio-only
+//! statics (research/64).
 //!
-//! Deliberate skips (the slice-B/C precedent, ANALYSIS): the dust bursts
-//! (706's `:55778-55788`/`:55801-55835`/`:55849-55858`, 709 has none), the
-//! `Lighting.AddLight`/`PlotTileLine` (706 `:55861-55862`, 709 `:54714`) —
-//! no dust/light layers in the pool. The 706's wet kill (`base.wet`,
-//! `:55769-55773`) rides `crate::player::wet_collision` over the
-//! projectile's own 66x66 box (`Collision.WetCollision(position, width,
-//! height)`, `:16807`; F376 c1925 replaced the old centre-cell stand-in
-//! with the `Collision.cs:1572-1651` port).
+//! Deliberate skips (the slice-B/C precedent, ANALYSIS): the 706's dust
+//! bodies (`:56740`/`:56765`/`:56777`/`:56786`/`:56815`; 709 has none) and
+//! the `Lighting.AddLight`/`PlotTileLine` (706 `:56824-56825`, 709 `:55660`).
+//! The 706's wet kill (`:56724-56728`, `if (wet)`) reads the `Projectile.wet`
+//! FIELD the previous Update's wet block wrote after `AI()` (`:16800-16926`,
+//! `:16925`/`:16929`) from the pre-`HandleMovement` probe
+//! `Collision.WetCollision(position, width, height)` (`:16807`) over the
+//! projectile's own 66x66 box (`:7507-7508`; spawn `:10952`). The port
+//! mirrors the 1-Update lag through `p.wet_latch` (the p00472 Sharknado
+//! bolt precedent): `crate::player::wet_collision` (the `Collision.cs:1572-
+//! 1651` port, F376 c1925) probes the pre-move box every tick and the kill
+//! reads the previous tick's latch.
 //!
 //! CODE-ONLY MODE (W4-d80): the witness tests at the bottom are WRITTEN NOT
 //! RUN (no compiler invoked); verified by re-reading the cited C# blocks.
 
 use tr_core::World;
+use tr_core::loot::DropRng;
 
 use crate::projectile::{ProjTrackedCue, Projectile, PHANTOM_PHOENIX, SKY_DRAGONS_FURY_SHOT};
 

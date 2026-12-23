@@ -231,7 +231,15 @@ fn close_door_at(app: &mut App, p: &Player, x: i32, y: i32) -> bool {
 fn shift_tall_gate_at(app: &mut App, p: &Player, x: i32, y: i32, closing: bool) -> bool {
     let npcs = &app.npcs;
     let blocked = |bx: i32, by: i32| cell_blocked_by_entity_pub(Some(p), npcs, bx, by);
-    let (res, cue) = edit::shift_tall_gate(&mut app.world, x, y, closing, false, &blocked);
+    let (res, cue) = edit::shift_tall_gate(
+        &mut app.world,
+        x,
+        y,
+        closing,
+        false,
+        &blocked,
+        app.rngs.stream(RngKey::UpdatePlayers),
+    );
     if let Some((cx, cy)) = cue {
         app.audio.play_door_sound(
             true,

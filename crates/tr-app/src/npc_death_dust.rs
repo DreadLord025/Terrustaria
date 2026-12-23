@@ -779,10 +779,10 @@ pub(crate) fn death_dust_count(npc: &Npc, n: i32) -> i32 {
 pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
     let hd = fx.hit_dir as f32;
     match fx.ty {
-        // `NPC.cs:81892-81909` — Deerclops: 120 type-5 dusts from
+        // `NPC.cs:82899-82926` — Deerclops: 120 type-5 dusts from
         // `position - (15,15)`, box `(width+30, height+30)`, scale 1.5,
         // then velocity = `NextVector2Circular(4,4)` (TWO draws AFTER
-        // the spawn internals). The seven gores (`:81902-81908`) are
+        // the spawn internals). The seven gores (`:82918-82924`) are
         // constant-argument — the gore lane's, zero draws here.
         668 => {
             let pos = fx.pos - Vec2::new(15.0, 15.0);
@@ -793,82 +793,83 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
                 fx.dust.slot_mut(i).velocity = v;
             }
         }
-        // `NPC.cs:82088-82108` — the DD2 Goblin trio: 20 type-5 at
-        // `(hitDirection, -1)` (the death half keeps the 1× side, NOT
-        // the hit half's). The five gores (`:82103-82107`, the
-        // 983/1067/1071 tier rows) are constant-argument — zero draws.
+        // `NPC.cs:83103-83132` — the DD2 Goblin trio: 20 type-5 at
+        // `(hitDirection, -1)` (both halves pass `(hitDirection, -1f)`:
+        // hit `:83109`, death `:83116`). The five gores
+        // (`:83127-83131`, the 983/1067/1071 tier rows) are
+        // constant-argument — zero draws.
         552..=554 => fx.burst(20, 5, hd, -1.0),
-        // `NPC.cs:82119-82141` — the DD2 Javelin trio: the same 20×5;
-        // the seven gores (`:82134-82140`, 987/1055/1061) draw nothing.
+        // `NPC.cs:83134-83166` — the DD2 Javelin trio: the same 20×5;
+        // the seven gores (`:83158-83164`, 987/1055/1061) draw nothing.
         561..=563 => fx.burst(20, 5, hd, -1.0),
-        // `NPC.cs:82152-82170` — the DD2 Bomber trio: the tier pick
-        // (`:82154-82162`) precedes the loop in C# but draws nothing;
+        // `NPC.cs:83167-83195` — the DD2 Bomber trio: the tier pick
+        // (`:83178-83186`) precedes the loop in C# but draws nothing;
         // 20×5 then three constant gores.
         555..=557 => fx.burst(20, 5, hd, -1.0),
-        // `NPC.cs:82185-82217` — DD2 Betsy: 20×5 at `(hitDirection,-1)`;
-        // the ten-gore fan is spriteDirection-branched (`:82191`/
-        // `:82204`) but BOTH branches are constant-argument — zero
+        // `NPC.cs:83196-83244` — DD2 Betsy: 20×5 at `(hitDirection,-1)`;
+        // the ten-gore fan is spriteDirection-branched (`:83217`/
+        // `:83230`) but BOTH branches are constant-argument — zero
         // draws outside the dust loop.
         551 => fx.burst(20, 5, hd, -1.0),
-        // `NPC.cs:82323-82345` — the DD2 Wyvern trio: 20×5; the seven
+        // `NPC.cs:83340-83372` — the DD2 Wyvern trio: 20×5; the seven
         // gores (974/1040/1045 tier rows) are constant-argument.
         558..=560 => fx.burst(20, 5, hd, -1.0),
-        // `NPC.cs:82356-82387` — the DD2 Skeleton pair: 20×236. The gore
+        // `NPC.cs:83373-83414` — the DD2 Skeleton pair: 20×236. The gore
         // body (970 + the SIX `Next(2) == 0`-gated 972/972/973/973/971/971
         // gores) is the gore lane's, argument draws included — this feed
         // must NOT pre-consume the six gates (each C# draw once).
         566 | 567 => fx.burst(20, 236, hd, -1.0),
-        // `NPC.cs:82398-82424` — the DD2 Ogre pair: 20×273 (a
+        // `NPC.cs:83415-83450` — the DD2 Ogre pair: 20×273 (a
         // DangerousDust id — the ChildSafety re-type rolls INSIDE
         // new_dust when armed). The spriteDirection-branched fan, its
         // `1005 + ((Next(5) == 0) ? 1 : 0)` head pick included, is the
         // gore lane's — this feed must NOT pre-consume the Next(5).
         576 | 577 => fx.burst(20, 273, hd, -1.0),
-        // `NPC.cs:82435-82453` — the DD2 Dark Mage pair: 20×5; the
+        // `NPC.cs:83452-83480` — the DD2 Dark Mage pair: 20×5; the
         // eleven gores (1009..1019) are constant-argument.
         564 | 565 => fx.burst(20, 5, hd, -1.0),
-        // `NPC.cs:82228-82242` — the DD2 Kobold Walker pair: the two
-        // `SoundEngine...Stop()` calls (`:82230-82231`) draw nothing;
+        // `NPC.cs:83245-83269` — the DD2 Kobold Walker pair: the two
+        // `SoundEngine...Stop()` calls (`:83256-83257`) draw nothing;
         // 20×5 then five constant gores at Center-(10,10).
         572 | 573 => fx.burst(20, 5, hd, -1.0),
-        // `NPC.cs:82253-82267` — the DD2 Kobold Flyer pair: one Stop
-        // (`:82255`, no draws); 20×5 then five constant gores.
+        // `NPC.cs:83270-83294` — the DD2 Kobold Flyer pair: one Stop
+        // (`:83281`, no draws); 20×5 then five constant gores.
         574 | 575 => fx.burst(20, 5, hd, -1.0),
-        // `NPC.cs:82278-82290` — the DD2 Drakin pair: 20×5; the five
+        // `NPC.cs:83295-83317` — the DD2 Drakin pair: 20×5; the five
         // gores (1075/979 tier rows) are constant-argument.
         570 | 571 => fx.burst(20, 5, hd, -1.0),
-        // `NPC.cs:82301-82312` — the DD2 Wither Beast pair: 20×5; the
+        // `NPC.cs:83318-83339` — the DD2 Wither Beast pair: 20×5; the
         // five gores (1020-1023) are constant-argument.
         568 | 569 => fx.burst(20, 5, hd, -1.0),
-        // `NPC.cs:87952-87960` — the DD2 Bartender: 50×5 at
+        // `NPC.cs:89088-89107` — the DD2 Bartender: 50×5 at
         // `(2.5×hitDirection, -2.5)`; the five gores are
         // IsShimmerVariant-conditional but BOTH arms constant.
         550 => fx.burst(50, 5, 2.5 * hd, -2.5),
-        // `NPC.cs:87685-87693` — the Tax Collector: the same 50×5; the
+        // `NPC.cs:88821-88840` — the Tax Collector: the same 50×5; the
         // five shimmer-conditional gores are constant both ways.
         441 => fx.burst(50, 5, 2.5 * hd, -2.5),
-        // `NPC.cs:87972-87983` — the Golfer pair (588/589): 50×5; the
+        // `NPC.cs:89108-89130` — the Golfer pair (588/589): 50×5; the
         // altTexture==0 head gore + the four body gores are
         // shimmer-conditional but constant both ways — zero draws.
         588 | 589 => fx.burst(50, 5, 2.5 * hd, -2.5),
-        // `NPC.cs:87995-88021` — the Zoologist: 50×5; the altTexture/
-        // shimmer gore picks (`:87999-88015`) are data, not draws.
+        // `NPC.cs:89131-89168` — the Zoologist: 50×5; the altTexture/
+        // shimmer gore picks (`:89145-89166`) are data, not draws.
         633 => fx.burst(50, 5, 2.5 * hd, -2.5),
-        // `NPC.cs:88033-88044` — the Travelling Merchant: 50×5; the
+        // `NPC.cs:89169-89191` — the Travelling Merchant: 50×5; the
         // altTexture/shimmer gores are constant both ways.
         368 => fx.burst(50, 5, 2.5 * hd, -2.5),
-        // `NPC.cs:88208-88220` — the Stylist pair (353/354): 50×5; the
+        // `NPC.cs:89346-89369` — the Stylist pair (353/354): 50×5; the
         // altTexture/shimmer gores are constant both ways.
         353 | 354 => fx.burst(50, 5, 2.5 * hd, -2.5),
-        // `NPC.cs:88048-88074` — the town smoke arm (369 Angler / 376
+        // `NPC.cs:89192-89222` — the town smoke arm (369 Angler / 376
         // Sleeping Angler / 663 Princess; the IsTownPet/695/696 rows
         // have no port kinds yet): `life <= 0` gates the WHOLE arm;
         // 25 type-31 dusts at (0,0), alpha 100, scale 2, then velocity
         // ×1.4 + noLight + noGravity. The four tombstone gores' type
-        // picks (`:88058-88073`) are the gore lane's — the disk lane
+        // picks (`:89205-89217`) are the gore lane's — the disk lane
         // must not pre-consume them (each C# draw once). The 663's
-        // second arm (`:88411`) is dead code — this chain arm matches
-        // 663 first (the else-if at `:88046`).
+        // second arm (`:89559`) is dead code — this chain arm matches
+        // 663 first (the else-if at `:89192`).
         369 | 376 | 663 => {
             for _ in 0..25 {
                 let i = fx.d_full(fx.pos, fx.w, fx.h, 31, 0.0, 0.0, 100, Color::default(), 2.0);
@@ -878,34 +879,34 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
                 d.no_gravity = true;
             }
         }
-        // `NPC.cs:86858-86866` — the Gingerbread Man: 50×type-0 at
+        // `NPC.cs:87983-88002` — the Gingerbread Man: 50×type-0 at
         // `(2.5×hitDirection, -2.5)`; five constant gores.
         342 => fx.burst(50, 0, 2.5 * hd, -2.5),
-        // `NPC.cs:86878-86896` — the Zombie Elf trio: 50×5; the
+        // `NPC.cs:88003-88032` — the Zombie Elf trio: 50×5; the
         // per-type head gore (494/495/496) + three body gores are
         // constant-argument.
         338..=340 => fx.burst(50, 5, 2.5 * hd, -2.5),
-        // `NPC.cs:86908-86915` — the Yeti: 50×5; four constant gores.
+        // `NPC.cs:88033-88052` — the Yeti: 50×5; four constant gores.
         343 => fx.burst(50, 5, 2.5 * hd, -2.5),
-        // `NPC.cs:86322-86330` — the Nutcracker pair (348/349): 10×5
+        // `NPC.cs:87447-87466` — the Nutcracker pair (348/349): 10×5
         // at `(2×hitDirection, -2)`; five constant gores (528-532).
         348 | 349 => fx.burst(10, 5, 2.0 * hd, -2.0),
-        // `NPC.cs:86362-86369` — the Elf Archer: 10×5; four constant
+        // `NPC.cs:87487-87505` — the Elf Archer: 10×5; four constant
         // gores (533-536).
         350 => fx.burst(10, 5, 2.0 * hd, -2.0),
-        // `NPC.cs:86342-86350` — the Krampus: 10×5; five constant
+        // `NPC.cs:87467-87486` — the Krampus: 10×5; five constant
         // gores (538-542).
         351 => fx.burst(10, 5, 2.0 * hd, -2.0),
-        // `NPC.cs:86669-86688` — the Blood Zombie (489; the 586
+        // `NPC.cs:87794-87824` — the Blood Zombie (489; the 586
         // Crimslime shares the arm but has no port kind): 50×5; the
         // type-gated five gores (722-724) are constant-argument.
         489 => fx.burst(50, 5, 2.5 * hd, -2.5),
-        // `NPC.cs:86720-86728` — the Drippler: 50×5, then gores
+        // `NPC.cs:87845-87864` — the Drippler: 50×5, then gores
         // 725/726/727 (constant) and TWO `725 + Main.rand.Next(3)`
-        // wing picks (`:86727-86728`) — the picks are the gore lane's
+        // wing picks (`:87862-87863`) — the picks are the gore lane's
         // now that it runs (each draw once).
         490 => fx.burst(50, 5, 2.5 * hd, -2.5),
-        // `NPC.cs:84804-84815` — the Scarecrow decade (305-314): 60×
+        // `NPC.cs:85910-85931` — the Scarecrow decade (305-314): 60×
         // type-194 at `(2×hitDirection, -2)`, scale 1.1; the five
         // gores (441-445) are constant-argument.
         305..=314 => {
@@ -913,7 +914,7 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
                 fx.d_full(fx.pos, fx.w, fx.h, 194, 2.0 * hd, -2.0, 0, Color::default(), 1.1);
             }
         }
-        // `NPC.cs:84786-84793` — Flocko: 60×67 at `(2×hitDirection,
+        // `NPC.cs:85891-85909` — Flocko: 60×67 at `(2×hitDirection,
         // -2)`, post-spawn noGravity; no gores.
         352 => {
             for _ in 0..60 {
@@ -921,28 +922,28 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
                 fx.dust.slot_mut(i).no_gravity = true;
             }
         }
-        // `NPC.cs:84826-84836` — Pumpking: 60×189 scale 1.1; the nine
+        // `NPC.cs:85932-85952` — Pumpking: 60×189 scale 1.1; the nine
         // gores (476-484, velocity ×0) are constant-argument.
         327 => {
             for _ in 0..60 {
                 fx.d_full(fx.pos, fx.w, fx.h, 189, 2.0 * hd, -2.0, 0, Color::default(), 1.1);
             }
         }
-        // `NPC.cs:84847-84857` — Mourning Wood: 60×191 scale 1.1; the
+        // `NPC.cs:85953-85973` — Mourning Wood: 60×191 scale 1.1; the
         // seven gores (469-475, velocity ×0) are constant-argument.
         325 => {
             for _ in 0..60 {
                 fx.d_full(fx.pos, fx.w, fx.h, 191, 2.0 * hd, -2.0, 0, Color::default(), 1.1);
             }
         }
-        // `NPC.cs:84901-84907` — Splinterling: 60×191 scale 1.1; no
+        // `NPC.cs:86007-86023` — Splinterling: 60×191 scale 1.1; no
         // gores.
         326 => {
             for _ in 0..60 {
                 fx.d_full(fx.pos, fx.w, fx.h, 191, 2.0 * hd, -2.0, 0, Color::default(), 1.1);
             }
         }
-        // `NPC.cs:88994-89001` — Poltergeist (330; the 316 Pirate
+        // `NPC.cs:90170-90188` — Poltergeist (330; the 316 Pirate
         // ghost shares the arm, no port kind): 50×192 at `(2×hd, -2)`,
         // alpha 100, Color(100,100,100,100), post-spawn noGravity.
         330 => {

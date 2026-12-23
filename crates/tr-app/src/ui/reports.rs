@@ -1,12 +1,12 @@
 //! The reports page (`UIReportsPage`,
 //! `GameContent/UI/States/UIReportsPage.cs:16-248`) — W4-d85 row 10. The
 //! Workshop issue-log screen `Main.OpenReportsMenu` opens
-//! (`Main.cs:52352-52363`): the 0.8-wide container (MaxWidth 500 /
+//! (`Main.cs:53796-53807`): the 0.8-wide container (MaxWidth 500 /
 //! MinWidth 300) at Top 230, the `(33,43,79)*0.8` panel, the 28 px
 //! "Reports Page" header, the highlighted log area with the wrapped
 //! report rows + dividers (ListPadding 40), the scrollbar that attaches
-//! only when the content overflows (`Recalculate`, `:186-204`) and starts
-//! at the bottom (`GoToBottom`, `:124`), and the fat Back panel.
+//! only when the content overflows (`Recalculate`, `:190-208`) and starts
+//! at the bottom (`GoToBottom`, `:125`; `SetScrollbar` `:124`), and the fat Back panel.
 //!
 //! The reporters (`IProvideReports.GetReports`) are `Main.IssueReporter`
 //! (the [`GeneralIssueReporter`] below — the only non-Steam producer is
@@ -103,7 +103,7 @@ pub fn workshop_add_report(reports: &mut Vec<Report>, text: String) {
     }
 }
 
-/// `Main.OpenReportsMenu`'s reporter merge (`Main.cs:52352-52363`):
+/// `Main.OpenReportsMenu`'s reporter merge (`Main.cs:53796-53807`):
 /// `Main.IssueReporter` first, then `SocialAPI.Workshop.IssueReporter`
 /// when Steam is live; `PopulateLogs` then orders the merged rows by
 /// `timeReported` (an interleaved global order, `UIReportsPage.cs:144-146`).
@@ -117,7 +117,7 @@ pub fn merged_reports(general: &[Report], workshop: Option<&[Report]>) -> Vec<Re
 }
 
 // `PopulateLogs` (`UIReportsPage.cs:142-184`) orders by `timeReported`; the
-// merge applies it once at open (`merged_reports`, `Main.cs:52352-52363`),
+// merge applies it once at open (`merged_reports`, `Main.cs:53796-53807`),
 // so the draw reads `ReportsState.reports` directly instead of re-sorting
 // every frame.
 
@@ -167,13 +167,30 @@ pub fn log_rect(panel: &[f32; 4]) -> [f32; 4] {
 /// the scrollbar is detached, `(-25, 1)` when attached (`BuildPage`,
 /// `:104-112`; `Recalculate`, `:194`/`:200`), `Height (0, 1)`,
 /// `PaddingRight 20`. The list centres inside the log (`UIElement.cs:319`):
-/// x = log.x + 5 detached, log.x + 12.5 attached. C#'s detach arm also
-/// resets the width to `(0, 1)` (`:194`), but that only fires on an
-/// attached→detached transition; the reports log is a snapshot taken at
-/// open (`ReportsState.reports`), so the port never takes it and the
-/// detached state stays the ctor `(-10, 1)`.
+/// x = log.x + 5 detached, log.x + 12.5 attached, and the full log width
+/// after an attached→detached transition (`Recalculate`, `:194-199` sets
+/// `(0, 1)`; nothing restores the ctor `(-10, 1)`). `list_rect` is the
+/// never-attached form; [`list_rect_latched`] carries the sticky
+/// `_isScrollbarAttached` latch (c1191).
 pub fn list_rect(log: &[f32; 4], scrollbar_attached: bool) -> [f32; 4] {
-    let shrink = if scrollbar_attached { 25.0 } else { 10.0 };
+    list_rect_latched(log, scrollbar_attached, false)
+}
+
+/// [`list_rect`] with `UIReportsPage`'s sticky attach latch: attached
+/// `(-25, 1)` (`:204`), detached after a previous attach `(0, 1)` (`:198`),
+/// and the ctor `(-10, 1)` (`:108`) only before the first attach.
+pub fn list_rect_latched(
+    log: &[f32; 4],
+    scrollbar_attached: bool,
+    ever_attached: bool,
+) -> [f32; 4] {
+    let shrink = if scrollbar_attached {
+        25.0
+    } else if ever_attached {
+        0.0
+    } else {
+        10.0
+    };
     [log[0] + shrink * 0.5, log[1], log[2] - shrink, log[3]]
 }
 
@@ -262,6 +279,21 @@ pub fn scrollbar_attaches(view_h: f32, content_h: f32) -> bool {
 /// the attached width (`UIList.cs:116-128`). Renderer-free — the draw, the
 /// wheel and `open_reports` share one answer.
 pub(crate) fn log_content(log: &[f32; 4], rows: &[&Report], lookups: &Lookups) -> (bool, f32) {
+    let (attached, content, _) = log_content_latched(log, rows, lookups, false);
+    (attached, content)
+}
+
+/// [`log_content`] with the sticky attach latch (c1191) and the first
+/// (detached-width) pass returned alongside: `(attached, settled_content,
+/// detached_content)`. The C# `GoToBottom` (`:125`) runs before the
+/// `Recalculate` attach re-wrap, so `open_reports` takes its opening scroll
+/// from the detached pass (c1187/c1188).
+pub(crate) fn log_content_latched(
+    log: &[f32; 4],
+    rows: &[&Report],
+    lookups: &Lookups,
+    ever_attached: bool,
+) -> (bool, f32, f32) {
     let measure = |list: [f32; 4]| -> f32 {
         if rows.is_empty() {
             let lines = wrap_line_count(
@@ -281,11 +313,11 @@ pub(crate) fn log_content(log: &[f32; 4], rows: &[&Report], lookups: &Lookups) -
             content_height(&heights)
         }
     };
-    let content = measure(list_rect(log, false));
-    if scrollbar_attaches(log[3], content) {
-        (true, measure(list_rect(log, true)))
+    let detached = measure(list_rect_latched(log, false, ever_attached));
+    if scrollbar_attaches(log[3], detached) {
+        (true, measure(list_rect(log, true)), detached)
     } else {
-        (false, content)
+        (false, detached, detached)
     }
 }
 
@@ -421,11 +453,22 @@ pub fn back_hit(screen: Vec2, mouse: Vec2) -> bool {
 /// (`UIScrollbar.cs`), so a notch over the bar never reaches the list
 /// (`char_select.rs::wheel_target`'s shape).
 pub fn wheel_target(screen: Vec2, mouse: Vec2, view_h: f32, content_h: f32) -> bool {
+    wheel_target_latched(screen, mouse, view_h, content_h, false)
+}
+
+/// [`wheel_target`] with the sticky attach latch (c1191).
+pub fn wheel_target_latched(
+    screen: Vec2,
+    mouse: Vec2,
+    view_h: f32,
+    content_h: f32,
+    ever_attached: bool,
+) -> bool {
     let container = container_rect(screen);
     let panel = panel_rect(&container);
     let log = log_rect(&panel);
     let attached = scrollbar_attaches(view_h, content_h);
-    let list = list_rect(&log, attached);
+    let list = list_rect_latched(&log, attached, ever_attached);
     in_rect(mouse, list) && !(attached && in_rect(mouse, scrollbar_rect(&log)))
 }
 
@@ -484,6 +527,7 @@ pub fn draw_screen(
     reports: &[Report],
     scroll: f32,
     back_faded: &mut bool,
+    ever_attached: &mut bool,
     mouse: Vec2,
     scroll_drag: bool,
 ) {
@@ -546,8 +590,11 @@ pub fn draw_screen(
     // attach two-pass: the detached list decides, then the attached list
     // re-wraps 15 px narrower (`:194`/`:200`).
     let rows: Vec<&Report> = reports.iter().collect();
-    let (attached, _) = log_content(&log, &rows, lookups);
-    let list = list_rect(&log, attached);
+    let (attached, _, _) = log_content_latched(&log, &rows, lookups, *ever_attached);
+    if attached {
+        *ever_attached = true;
+    }
+    let list = list_rect_latched(&log, attached, *ever_attached);
     let wrapped: Vec<Vec<String>> = if rows.is_empty() {
         vec![wrap_lines(
             lookups,
@@ -779,8 +826,37 @@ mod tests {
         assert_eq!(content, 752.0);
     }
 
-    /// `GoToBottom` (`:124`) and the attach rule (`Recalculate`,
-    /// `:186-204`).
+    /// c1187/c1188/c1191 — the detached pass's height feeds `GoToBottom`
+    /// before the attach re-wrap, and after an attach→detach the list keeps
+    /// the `(0, 1)` width (`UIReportsPage.cs:194-204`).
+    #[test]
+    fn the_detached_pass_and_sticky_attach_latch_match_the_source() {
+        let log = log_rect(&panel_rect(&container_rect(Vec2::new(1600.0, 900.0))));
+        let lookups = Lookups::default();
+        let text = format!("{} b", "a".repeat(52));
+        let many: Vec<Report> = (0..12).map(|_| Report::new(text.clone())).collect();
+        let rows: Vec<&Report> = many.iter().collect();
+        let (attached, content, detached) =
+            log_content_latched(&log, &rows, &lookups, false);
+        assert!(attached);
+        assert_eq!(detached, 656.0);
+        assert_eq!(content, 752.0);
+        assert_eq!(go_to_bottom(log[3], detached), 160.0);
+        // Attached→detached list width: ctor `(-10, 1)` only until the first
+        // attach; after it the width is `(0, 1)` (full log width).
+        assert_eq!(
+            list_rect_latched(&log, false, false),
+            [log[0] + 5.0, log[1], log[2] - 10.0, log[3]]
+        );
+        assert_eq!(list_rect_latched(&log, false, true), log);
+        assert_eq!(
+            report_wrap_w(&list_rect_latched(&log, false, true)),
+            log[2] - 30.0
+        );
+    }
+
+    /// `GoToBottom` (`:125`) and the attach rule (`Recalculate`,
+    /// `:190-208`).
     #[test]
     fn the_scrollbar_starts_at_the_bottom_and_attaches_on_overflow() {
         assert_eq!(go_to_bottom(496.0, 1000.0), 504.0);

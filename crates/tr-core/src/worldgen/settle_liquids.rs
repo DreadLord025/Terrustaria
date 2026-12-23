@@ -802,6 +802,51 @@ mod tests {
         assert_eq!(e.liquid_kind(), LiquidKind::Honey, "wall-86 cavity is honey");
     }
 
+    /// c31488 — `GenVars.dungeonGenVars` under `dualDungeons`
+    /// (`WorldGen.cs:11483-11490`): both dungeons' outer bounds
+    /// (`DungeonUtils.InAnyPotentialDungeonBounds` walks all entries) and
+    /// every style's `BrickWallType` + `ExtraWallTypes`
+    /// (`DungeonCrawler.cs:164,175-181`, `DungeonTileSets::build`) ride the
+    /// settle context, so `IsConsideredDungeonWall(allDungeons: true)`
+    /// (`DungeonUtils.cs:1944-1951`) sees the style walls.
+    #[test]
+    fn c31488_dual_dungeon_context_carries_both_bounds_and_style_walls() {
+        use crate::worldgen::dither_snake::DitherSnakeDungeon;
+        use crate::worldgen::dungeon::DungeonColor;
+        use crate::worldgen::dungeon_bounds::DungeonBounds;
+        use crate::worldgen::dungeon_genvars::{dual_dungeon_styles, DualDungeonSetup};
+        let w = World::new("dual".into(), 400, 600);
+        let mut outer0 = DungeonBounds::new(400, 600);
+        outer0.set_bounds(20, 100, 180, 500);
+        let mut outer1 = DungeonBounds::new(400, 600);
+        outer1.set_bounds(220, 100, 380, 500);
+        let (q0, q1) = dual_dungeon_styles(false, DungeonColor::Blue);
+        let mut g = gv();
+        g.dual_dungeons = Some(DualDungeonSetup {
+            dungeons: vec![
+                DitherSnakeDungeon { outer: outer0, dungeon_side: 1, dungeon_location: 320, style_count: q0.len() },
+                DitherSnakeDungeon { outer: outer1, dungeon_side: -1, dungeon_location: 80, style_count: q1.len() },
+            ],
+            styles: vec![q0, q1],
+            setups: Vec::new(),
+        });
+        let ctx = dungeon_context(&w, &g);
+        assert_eq!(
+            ctx.outer_bounds,
+            vec![(20, 100, 180, 500), (220, 100, 380, 500)],
+            "both dungeons' outer bounds ride the context"
+        );
+        // Brick walls of both quads (Cavern 349, Corruption 3, Jungle 64,
+        // current 7; Snow 71, Desert 187, Hallow 28, Temple 87) plus the
+        // Snow ExtraWallTypes 40 (`DungeonGenerationStyles.cs:352-392`).
+        for wall in [349u16, 3, 64, 7, 71, 187, 28, 87, 40] {
+            assert!(
+                ctx.extra_dungeon_walls.contains(&wall),
+                "style wall {wall} rides extra_dungeon_walls"
+            );
+        }
+    }
+
     /// F432 c3367 — `Main.tileSolid[484] = false` (`WorldGen.cs:16303`): the
     /// C# clears RollingCactus 484's solidity after the settle tail
     /// (`worldGenTilesIgnoreWater(false)` `:16302`, then the poke `:16303`)

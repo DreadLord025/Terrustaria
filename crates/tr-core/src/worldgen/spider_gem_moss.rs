@@ -1467,7 +1467,7 @@ fn spread_spider(
                         let vetoed = buried_chest_blocked(world, item.0, item.1)
                             || buried_chest_blocked(world, item.0, item.1 + 1)
                             || near_other_chests(world, item.0 - 2, item.1 - 1);
-                        let style = super::structures::resolved_chest_style(
+                        let mut style = super::structures::resolved_chest_style(
                             15,
                             939,
                             item.1,
@@ -1475,6 +1475,33 @@ fn spread_spider(
                             world.seeds.contains(crate::seeds::SeedFlags::REMIX),
                             world.height,
                         );
+                        // `:36402-36430` — the errorWorld style shuffle:
+                        // `if (SecretSeed.errorWorld.Enabled && chestTileType ==
+                        // 21 && genRand.Next(2) == 0)` maps style 15 (and
+                        // 1/11/12/13) to 6, then 1/3 rolls `Next(52)` rejecting
+                        // 18..=27. The draws run BEFORE `PlaceChest`'s
+                        // near-other-chests veto (`:36622`), so they happen even
+                        // when the chest is later refused.
+                        if world
+                            .micro_seeds
+                            .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD)
+                            && rng.range(0, 2) == 0
+                        {
+                            let mut num11: i32 = match style {
+                                1 | 11 | 12 | 13 | 15 => 6,
+                                0 => 5,
+                                _ => -1,
+                            };
+                            if num11 > -1 {
+                                if rng.range(0, 3) == 0 {
+                                    num11 = rng.range(0, 52);
+                                    while (18..=27).contains(&num11) {
+                                        num11 = rng.range(0, 52);
+                                    }
+                                }
+                                style = num11;
+                            }
+                        }
                         if !vetoed && place_chest(world, item.0 - 1, item.1 - 1, style) {
                             super::chest_stock::stock_placed_chest(
                                 world,
@@ -1499,6 +1526,19 @@ fn spread_spider(
                         place_tight(world, rng, item.0, item.1, true);
                     } else if solid_tile(world, item.0, item.1 + 1, false) {
                         let style = 9 + rng.range(0, 5);
+                        // `WorldGen.PlaceTile(..., 187, ...)` (`:60070-60073`):
+                        // an inactive target cell is cleared (`Tile | TilePaint |
+                        // Slope`) BEFORE the case-187 `Place3x2` arm; the 6-cell
+                        // write below only overwrites kind/frames/active, so a
+                        // residual slope / half-brick / paint / glow-coating on
+                        // the anchor cell would otherwise survive.
+                        if let Some(t) = world.tile_mut(item.0, item.1) {
+                            if !t.active() {
+                                t.set_slope(0);
+                                t.set_paint(0);
+                                t.flags &= !(FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
+                            }
+                        }
                         place_large_pile_3x2(world, item.0, item.1, TILE_LARGE_PILES, style);
                         if rng.range(0, 3) == 0 {
                             let active = world.tile(item.0, item.1).is_some_and(|t| t.active());
@@ -1570,9 +1610,12 @@ fn spread_moss(world: &mut World, x: i32, y: i32, moss_wall: u16, moss_tile: u16
             if !in_world(world, item.0, item.1, 1) {
                 continue;
             }
-            if !seen.insert(item) {
-                continue;
-            }
+            // `hashSet.Add(item)` (`:3478`) — the return is IGNORED; a cell
+            // re-enqueued by two neighbours in one wave is processed on every
+            // visit (the C# `list` re-reads it). The writes are idempotent and
+            // there is no RNG, so the final tiles are the same; matches
+            // `spread_spider`/`spread_gem`.
+            seen.insert(item);
             if solid_tile(world, item.0, item.1, false) || has_real_wall(world, item.0, item.1) {
                 if let Some(t) = world.tile_mut(item.0, item.1) {
                     if t.active() {

@@ -1836,6 +1836,9 @@ pub(crate) struct TeDrawCtx<'a> {
     pub ess_scale: f32,
     /// `Main.DiscoR/G/B` (`App::disco`).
     pub disco: [u8; 3],
+    /// `Main.LocalPlayer.miscCounter` — the held-item 5669 colour reads the
+    /// LOCAL player's counter even when drawing a display-doll copy.
+    pub local_misc_counter: u32,
 }
 
 /// The tile range the Part1 collection walks. `GetScreenDrawArea` hands the
@@ -2960,6 +2963,8 @@ fn doll_layers_at(
                     cx.light,
                     cx.style,
                     cx.anim_time,
+                    cx.local_misc_counter,
+                    cx.world,
                 );
                 if let Some((d, env, ai_style)) = preview {
                     if d.draw_layer <= 3 {
@@ -3060,6 +3065,8 @@ fn doll_layers_at(
                         cx.light,
                         cx.style,
                         cx.anim_time,
+                        cx.local_misc_counter,
+                        cx.world,
                     );
                     // `player.invis`: keep only the hat (see the fn doc).
                     out.extend(layers.into_iter().filter(|l| l.part == PlayerPart::Helmet));
@@ -3863,6 +3870,7 @@ mod tests {
             screen: VIEW_SCREEN,
             ess_scale: 1.0,
             disco: [255, 0, 0],
+            local_misc_counter: 0,
         }
     }
 

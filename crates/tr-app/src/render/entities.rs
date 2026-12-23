@@ -721,15 +721,10 @@ pub(crate) struct NpcAssets {
     pub(crate) extra_89: Option<BgTex>,
     /// c19926/c19931 — the afterglow block's sheets (`Main.cs:23609-24001`):
     /// `Extra[59]` (Blood Nautilus ai[0]==3 ring), `Extra[76]` (Tumbleweed
-    /// overlay), `Extra[129]` (Blood Nautilus body overlay), `GlowMask[152]`
-    /// (Vortex Alien 427), `GlowMask[153]` (Vortex Hunter 426) and
-    /// `GlowMask[216]` (Sand Elemental 541).
+    /// overlay), `Extra[129]` (Blood Nautilus body overlay).
     pub(crate) extra_59: Option<BgTex>,
     pub(crate) extra_76: Option<BgTex>,
     pub(crate) extra_129: Option<BgTex>,
-    pub(crate) glow_152: Option<BgTex>,
-    pub(crate) glow_153: Option<BgTex>,
-    pub(crate) glow_216: Option<BgTex>,
     /// c19932 — `TextureAssets.AntLion` (`Images/AntlionBody`): the Antlion's
     /// (69) jaw layer drawn ahead of the NPC_69 body (`Main.cs:23423-23426`).
     pub(crate) antlion: Option<BgTex>,
@@ -1515,9 +1510,6 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         extra_59: npc_tex_if_packed(atlas, "Extra_59"),
         extra_76: npc_tex_if_packed(atlas, "Extra_76"),
         extra_129: npc_tex_if_packed(atlas, "Extra_129"),
-        glow_152: npc_tex_if_packed(atlas, "Glow_152"),
-        glow_153: npc_tex_if_packed(atlas, "Glow_153"),
-        glow_216: npc_tex_if_packed(atlas, "Glow_216"),
         antlion: npc_tex_if_packed(atlas, "AntlionBody"),
         plantera: npc_tex(atlas, "NPC_262"),
         brain: npc_tex(atlas, "NPC_266"),
@@ -5340,6 +5332,7 @@ fn player_draw_layers_with_shadow(
         c_face: acc.c_face,
         c_face_head: acc.c_face_head,
         c_face_flower: acc.c_face_flower,
+        c_beard: acc.c_beard,
         // The live `Main.essScale`/`Main.DiscoR/G/B` are not threaded into
         // the draw call; the boot values are the documented stand-in (the
         // pulse/disco held-item arms still take the exact code path).
@@ -5365,6 +5358,9 @@ fn player_draw_layers_with_shadow(
         // The face-flower family is not a sim field in this port; the draw-only
         // fold (`visible_accessory_slots`) resolves it (`Player.cs:37283`).
         face_flower: acc.face_flower,
+        // `Player.beard` (`ArmorIDs.Beard` slot): the visible beard fold, drawn
+        // by `DrawPlayer_21_Head` (`PlayerDrawLayers.cs:2428-2444`).
+        beard: acc.beard,
         c_neck: player.c_neck,
         // The live `Player.compositeFrontArm`/`compositeBackArm`
         // (`Player.cs:1906`) — the sim assigns them per `useStyle`/`holdStyle`
@@ -7254,6 +7250,10 @@ fn npc_health_bar_scale(kind: NpcKind) -> f32 {
 /// `Main.cs:26615` + the arm-frame picker's `Main.expertMode` at
 /// `:26722`). The enrage gate itself rides `npc_ai_empress::
 /// should_empress_be_enraged` (the sim's own fn — one source of truth).
+/// `hunter_active` is the world's `PerspectivePlayer.detectCreature`
+/// (`NPC.CanApplyHunterPotionEffects`, `NPC.cs:92277-92280`) for the
+/// Hunter-potion tint floor (`:92370-92399`); the NPC passes without a
+/// world context (`None`) keep it off.
 #[derive(Clone, Copy)]
 pub(crate) struct EmpressDrawCtx {
     pub day_time: bool,
@@ -7262,6 +7262,7 @@ pub(crate) struct EmpressDrawCtx {
     /// `Main.worldSurface` in TILES (the gate multiplies by 16).
     pub world_surface: f64,
     pub expert: bool,
+    pub hunter_active: bool,
 }
 
 /// The z-layer a `draw_npcs` call paints (`Main.CacheNPCDraws`,
@@ -7837,6 +7838,607 @@ fn push_npc_copy_tl(
     }
 }
 
+/// c19926/c19931 — the `Main.cs:23609-23835` afterglow switch parameters
+/// (num52/num53/num54/num55/num57/num58/num59/num60/color10/amount/amount2/
+/// color11/value4) for the listed kinds the port models.
+struct Afterglow {
+    num52: i32,
+    num53: i32,
+    num54: i32,
+    num55: i32,
+    value4: f32,
+    num57: i32,
+    num58: f32,
+    num59: f32,
+    num60: f32,
+    color10: [f32; 4],
+    amount: f32,
+    amount2: f32,
+    color11: [f32; 4],
+}
+
+fn lerp4f(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+        a[3] + (b[3] - a[3]) * t,
+    ]
+}
+
+/// `NPC.GetAlpha` for the afterglow kinds whose override differs from the
+/// default `newColor * (255 - alpha)/255`: 521 (`NPC.cs:94780-94786`),
+/// 523 (`:94815-94818`) and the Sand Sharks 542-545 (`:94738-94755`).
+fn afterglow_get_alpha(kind: NpcKind, v: [f32; 4], fade: f32) -> [f32; 4] {
+    match kind {
+        NpcKind::AncientCultistSquidhead => [
+            (v[0] + (1.0 - v[0]) * 0.4) * fade,
+            (v[1] + (1.0 - v[1]) * 0.4) * fade,
+            (v[2] + (1.0 - v[2]) * 0.4) * fade,
+            150.0 / 255.0 * fade,
+        ],
+        NpcKind::AncientDoom => [fade, fade, fade, fade],
+        NpcKind::SandShark
+        | NpcKind::SandsharkCorrupt
+        | NpcKind::SandsharkCrimson
+        | NpcKind::SandsharkHallow => {
+            let br = ((v[0] * 255.0) as u8 as f32 * fade) as i32;
+            let bg = ((v[1] * 255.0) as u8 as f32 * fade) as i32;
+            let bb = ((v[2] * 255.0) as u8 as f32 * fade) as i32;
+            if br + bg + bb >= 60 {
+                [
+                    (br * 2).min(255) as f32 / 255.0,
+                    (bg * 2).min(255) as f32 / 255.0,
+                    (bb * 2).min(255) as f32 / 255.0,
+                    fade,
+                ]
+            } else {
+                [v[0] * fade, v[1] * fade, v[2] * fade, fade]
+            }
+        }
+        _ => [v[0] * fade, v[1] * fade, v[2] * fade, v[3] * fade],
+    }
+}
+
+fn afterglow_is_materialise_kind(kind: NpcKind) -> bool {
+    matches!(
+        kind,
+        NpcKind::DD2GoblinT1
+            | NpcKind::DD2GoblinT2
+            | NpcKind::DD2GoblinT3
+            | NpcKind::DD2GoblinBomberT1
+            | NpcKind::DD2GoblinBomberT2
+            | NpcKind::DD2GoblinBomberT3
+            | NpcKind::DD2JavelinT1
+            | NpcKind::DD2JavelinT2
+            | NpcKind::DD2JavelinT3
+            | NpcKind::DD2DrakinT2
+            | NpcKind::DD2DrakinT3
+            | NpcKind::DD2KoboldWalkerT2
+            | NpcKind::DD2KoboldWalkerT3
+    )
+}
+
+/// c19926/c19931 — `Main.cs:23609-23835`'s per-type switch. `None` = the
+/// kind is not in the afterglow condition list.
+fn afterglow_params(n: &Npc, c: [f32; 3], anim_time: f32) -> Option<Afterglow> {
+    let global = anim_time % 3600.0;
+    let cos_pulse = |period: f32| {
+        ((global % period) / period * std::f32::consts::TAU).cos() / 2.0 + 0.5
+    };
+    let mut p = Afterglow {
+        num52: 0,
+        num53: 0,
+        num54: 1,
+        num55: 15,
+        value4: n.scale,
+        num57: 0,
+        num58: 0.0,
+        num59: 0.0,
+        num60: 0.0,
+        color10: [1.0, 1.0, 1.0, 1.0],
+        amount: 0.0,
+        amount2: 0.0,
+        color11: [c[0], c[1], c[2], 1.0],
+    };
+    let hotpink = |a: f32| [1.0, 105.0 / 255.0, 180.0 / 255.0, a / 255.0];
+    let gold = [1.0, 215.0 / 255.0, 0.0, 1.0];
+    match n.kind {
+        // 426/427/428: handled by c19906's Vortex block in `draw_npcs`.
+        NpcKind::VortexHunter | NpcKind::VortexAlien | NpcKind::VortexHeadcrab => return None,
+        // `case 521` (`:23753-23759`).
+        NpcKind::AncientCultistSquidhead => {
+            p.num52 = 10;
+            p.num53 = 2;
+            p.num55 = 10;
+            p.value4 = 0.3;
+        }
+        // `case 523` (`:23760-23769`).
+        NpcKind::AncientDoom => {
+            p.num57 = 3;
+            p.num59 = 10.0 * n.scale;
+            p.amount = 0.5;
+            p.amount2 = 0.8;
+            p.color10 = hotpink(128.0);
+            p.num60 = n.local_ai[0];
+            p.num58 = n.local_ai[1];
+        }
+        // `case 541` (`:23706-23712`).
+        NpcKind::SandElemental => {
+            p.num57 = 4;
+            p.num59 = 6.0;
+            p.num58 = cos_pulse(2.4);
+            p.color10 = gold;
+            p.amount = 0.5;
+        }
+        // `case 661` (`:23713-23719`).
+        NpcKind::PrismaticLacewing => {
+            p.num57 = 6;
+            p.num59 = 6.0;
+            p.num58 = cos_pulse(2.4).max((n.ai[2] / 60.0).clamp(0.0, 1.0));
+            p.amount = 0.5;
+        }
+        // `case 546` (`:23735-23739`).
+        NpcKind::Tumbleweed => {
+            p.num52 = 8;
+            p.num53 = 2;
+            p.num55 = 24;
+        }
+        // `case 542..545` (`:23740-23747`).
+        NpcKind::SandShark
+        | NpcKind::SandsharkCorrupt
+        | NpcKind::SandsharkCrimson
+        | NpcKind::SandsharkHallow => {
+            p.num52 = 6;
+            p.num53 = 3;
+            p.num55 = 12;
+        }
+        // `case 581` (`:23748-23752`).
+        NpcKind::FlyingAntlion => {
+            p.num52 = 6;
+            p.num53 = 2;
+            p.num55 = 18;
+        }
+        // `case 620` (`:23770-23782`).
+        NpcKind::GoblinShark => {
+            p.num57 = 4;
+            p.num59 = 6.0;
+            p.num58 = cos_pulse(2.4);
+            p.color10 = gold;
+            p.amount = 0.5;
+            p.num52 = 6;
+            p.num53 = 2;
+            p.num55 = 18;
+        }
+        // `case 618` (`:23783-23834`).
+        NpcKind::BloodNautilus => {
+            let num61 = 90.0f32;
+            let num62 = 180.0f32;
+            if n.ai[0] == 1.0 && n.ai[1] < num61 {
+                let num64 = num61 / 3.0;
+                let num65 = (n.ai[1] % num64) / num64;
+                p.num57 = 6;
+                p.num59 = 15.0;
+                p.num58 = num65 * 0.8 + 0.2;
+            }
+            if n.ai[0] == 3.0 && n.ai[1] < num62 {
+                let num68 = (n.ai[1] % num62) / num62;
+                p.num57 = 4;
+                p.num59 = 25.0;
+                p.num58 = num68;
+            }
+        }
+        // `case 558..560`, `574/575` (`:23630-23644`).
+        NpcKind::DD2WyvernT1
+        | NpcKind::DD2WyvernT2
+        | NpcKind::DD2WyvernT3
+        | NpcKind::DD2KoboldFlyerT2
+        | NpcKind::DD2KoboldFlyerT3 => {
+            if n.ai[0] == 2.0 {
+                p.num52 = 6;
+                p.num53 = 2;
+                p.num55 = 18;
+            }
+        }
+        // `case 566/567/578` (`:23645-23650`): num52 = 0, the -2 num47 is
+        // already in [`npc_anchor_nudge`].
+        NpcKind::DD2SkeletonT1 | NpcKind::DD2SkeletonT3 | NpcKind::DD2LightningBug => {}
+        // The DD2 T1/T2 families' `localAI[3] < 60` materialise ring
+        // (`:23695-23704`).
+        _ if afterglow_is_materialise_kind(n.kind) => {
+            if n.local_ai[3] < 60.0 {
+                let num72 = (n.local_ai[3] / 60.0).max(0.0);
+                p.num57 = 3;
+                p.num58 = 1.0 - num72 * num72;
+                p.num59 = 8.0;
+                p.color10 = [127.0 / 255.0, 0.0, 1.0, 0.0];
+                p.amount2 = 1.0;
+                let t = num72 * num72;
+                p.color11 = [
+                    p.color11[0] * t,
+                    p.color11[1] * t,
+                    p.color11[2] * t,
+                    p.color11[3] * t,
+                ];
+            }
+        }
+        _ => return None,
+    }
+    Some(p)
+}
+
+/// c19926/c19931 — the afterglow block's pre-body passes (`Main.cs:23783-
+/// 23865`): the Blood Nautilus `ai[0] == 3` `Extra[59]` ring pair, the
+/// oldPos trail copies (`num52/num53/num54/num55`) and the `num57` ring.
+#[allow(clippy::too_many_arguments)]
+fn afterglow_pre_body(
+    r: &mut SpriteRenderer,
+    n: &Npc,
+    assets: &NpcAssets,
+    ag: &Afterglow,
+    c: [f32; 3],
+    fade: f32,
+    w: f32,
+    h: f32,
+    pos: [f32; 2],
+    size: [f32; 2],
+    size_unscaled: [f32; 2],
+    uv: [f32; 4],
+    flip: bool,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+) -> u32 {
+    let mut quads = 0u32;
+    let npc_color = [c[0], c[1], c[2], 1.0];
+    let nudge = npc_anchor_nudge(n) + n.gfx_off_y;
+    let base = [pos[0] + size[0] * 0.5, pos[1] + size[1] * 0.5];
+    // `Main.cs:23796-23832`: the Blood Nautilus `ai[0] == 3` `Extra[59]`
+    // rings (scale `vector9 * 1.8` then `* 1.5`).
+    if n.kind == NpcKind::BloodNautilus && n.ai[0] == 3.0 && n.ai[1] < 180.0 && ag.num57 > 0 {
+        if let Some(t) = assets.extra_59.as_ref() {
+            let num68 = (n.ai[1] % 180.0) / 180.0;
+            let vec9 = [n.scale, n.scale * (0.5 + num68 * 0.75)];
+            let lv = (ag.num58 / 0.5).clamp(0.0, 1.0)
+                * ((1.0 - ag.num58) / 0.5).clamp(0.0, 1.0)
+                * 0.25;
+            let guv = flip_uv(t.uv, flip);
+            for pass in 0..2 {
+                let f = if pass == 0 { 1.8 } else { 1.5 };
+                let sz = [t.w * vec9[0] * f, t.h * vec9[1] * f];
+                let col = if pass == 0 {
+                    [lv, 0.0, 0.0, 0.0]
+                } else {
+                    [lv, lv, lv, 0.0]
+                };
+                for k in 0..ag.num57 {
+                    let ang = k as f32 / ag.num57 as f32 * std::f32::consts::TAU
+                        + n.rotation
+                        + ag.num60;
+                    let (s, co) = ang.sin_cos();
+                    let pivot = [
+                        base[0] + co * ag.num59 * ag.num58,
+                        base[1] + s * ag.num59 * ag.num58,
+                    ];
+                    push_centered(
+                        r,
+                        pivot,
+                        sz,
+                        [sz[0] * 0.5, sz[1] * 0.5],
+                        guv,
+                        col,
+                        ang,
+                        camera,
+                        zoom,
+                        screen,
+                    );
+                    quads += 1;
+                }
+            }
+        }
+    }
+    // `Main.cs:23836-23853`: the oldPos trail copies.
+    if ag.num52 > ag.num54 && ag.num53 > 0 {
+        let scale2 = n.scale;
+        let v = lerp4f(npc_color, ag.color10, ag.amount);
+        let v = afterglow_get_alpha(n.kind, v, fade);
+        let mut i = ag.num54;
+        while i < ag.num52 {
+            let k = (ag.num52 - i) as f32 / ag.num55 as f32;
+            let col = [v[0] * k, v[1] * k, v[2] * k, v[3] * k];
+            // `MathHelper.Lerp(scale2, value4, 1f - (num52-num73)/num55)`.
+            let scale3 = scale2 + (ag.value4 - scale2) * (1.0 - k);
+            let old = n.old_pos[i as usize];
+            let sz = [size_unscaled[0] * scale3, size_unscaled[1] * scale3];
+            let pivot = [old.x + w * 0.5, old.y + h * 0.5 + nudge];
+            push_centered(
+                r,
+                pivot,
+                sz,
+                [sz[0] * 0.5, sz[1] * 0.5],
+                uv,
+                col,
+                n.rotation,
+                camera,
+                zoom,
+                screen,
+            );
+            quads += 1;
+            i += ag.num53;
+        }
+    }
+    // `Main.cs:23854-23865`: the ring copies around Centre.
+    if ag.num57 > 0 {
+        let v = lerp4f(npc_color, ag.color10, ag.amount);
+        let v = afterglow_get_alpha(n.kind, v, fade);
+        let v = lerp4f(v, ag.color10, ag.amount2);
+        let dim = 1.0 - ag.num58;
+        let col = [v[0] * dim, v[1] * dim, v[2] * dim, v[3] * dim];
+        let origin = if n.kind == NpcKind::GoblinShark {
+            [size[0] * 0.5 - goblin_shark_x_offset(n), size[1] * 0.5]
+        } else {
+            [size[0] * 0.5, size[1] * 0.5]
+        };
+        for k in 0..ag.num57 {
+            let ang = k as f32 / ag.num57 as f32 * std::f32::consts::TAU
+                + n.rotation
+                + ag.num60;
+            let (s, co) = ang.sin_cos();
+            let off = [co * ag.num59 * ag.num58, s * ag.num59 * ag.num58];
+            let pivot = [pos[0] + off[0] + origin[0], pos[1] + off[1] + origin[1]];
+            push_centered(
+                r, pivot, size, origin, uv, col, n.rotation, camera, zoom, screen,
+            );
+            quads += 1;
+        }
+    }
+    quads
+}
+
+/// c19926/c19931 — the afterglow block's post-body overlays (`Main.cs:
+/// 23870-24001`): 427/426 `GlowMask[152]/[153]`, 541 `GlowMask[216]` ring +
+/// centre, 661 hsl ring + `White * 0.1`, 546 `Extra[76]`, 618 `Extra[129]`.
+#[allow(clippy::too_many_arguments)]
+fn afterglow_post_body(
+    r: &mut SpriteRenderer,
+    n: &Npc,
+    assets: &NpcAssets,
+    ag: &Afterglow,
+    c: [f32; 3],
+    fade: f32,
+    anim_time: f32,
+    pos: [f32; 2],
+    size: [f32; 2],
+    uv: [f32; 4],
+    frame_h: f32,
+    flip: bool,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+) -> u32 {
+    let mut quads = 0u32;
+    let global = anim_time % 3600.0;
+    let base = [pos[0] + size[0] * 0.5, pos[1] + size[1] * 0.5];
+    let origin = [size[0] * 0.5, size[1] * 0.5];
+    match n.kind {
+        // `Main.cs:23894-23910`: the Prismatic Lacewing's hsl ring + the
+        // `Color(255,255,255,0) * 0.1` centre copy.
+        NpcKind::PrismaticLacewing => {
+            let t_on = (n.ai[2] / 60.0).clamp(0.0, 1.0);
+            let num60 = 3.0 * t_on;
+            let num58 = ag.num58;
+            let dim = 1.0 - num58 * 0.5;
+            let ga = ((127.0 - n.alpha as f32) / 255.0).max(0.0);
+            let radius = (2.0 + n.ai[2]) * num58 + 2.0;
+            let n57 = ag.num57.max(1);
+            for k in 0..ag.num57 {
+                let hue = (global + k as f32 / n57 as f32) % 1.0;
+                let rgb = tr_core::tile_light::hsl_to_rgb(hue, 1.0, 0.5);
+                let ang = k as f32 / n57 as f32 * std::f32::consts::TAU
+                    + n.rotation
+                    + num60;
+                let (s, co) = ang.sin_cos();
+                let pivot = [base[0] + co * radius, base[1] + s * radius];
+                let col = [
+                    ga * rgb[0] * fade * dim,
+                    ga * rgb[1] * fade * dim,
+                    ga * rgb[2] * fade * dim,
+                    0.0,
+                ];
+                push_centered(
+                    r,
+                    pivot,
+                    size,
+                    origin,
+                    uv,
+                    col,
+                    n.rotation,
+                    camera,
+                    zoom,
+                    screen,
+                );
+                quads += 1;
+            }
+            push_centered(
+                r,
+                base,
+                size,
+                origin,
+                uv,
+                [0.1, 0.1, 0.1, 0.0],
+                n.rotation,
+                camera,
+                zoom,
+                screen,
+            );
+            quads += 1;
+        }
+        // `Main.cs:23952-23955`: the Tumbleweed's `Extra[76]` overlay.
+        NpcKind::Tumbleweed => {
+            if let Some(t) = assets.extra_76.as_ref() {
+                let rot = (n.vx * 0.1)
+                    .clamp(-std::f32::consts::PI / 8.0, std::f32::consts::PI / 8.0);
+                let guv = flip_uv(npc_frame_uv(t, frame_h, n.frame()), flip);
+                push_centered(
+                    r,
+                    base,
+                    size,
+                    origin,
+                    guv,
+                    [1.0, 1.0, 1.0, 200.0 / 255.0],
+                    rot,
+                    camera,
+                    zoom,
+                    screen,
+                );
+                quads += 1;
+            }
+        }
+        // `Main.cs:23998-24001`: the Blood Nautilus's `Extra[129]` overlay.
+        NpcKind::BloodNautilus => {
+            if let Some(t) = assets.extra_129.as_ref() {
+                let guv = flip_uv(npc_frame_uv(t, frame_h, n.frame()), flip);
+                let col = [c[0] * fade, c[1] * fade, c[2] * fade, fade];
+                push_centered(
+                    r,
+                    base,
+                    size,
+                    origin,
+                    guv,
+                    col,
+                    n.rotation,
+                    camera,
+                    zoom,
+                    screen,
+                );
+                quads += 1;
+            }
+        }
+        _ => {}
+    }
+    quads
+}
+
+/// c19928 — `AI_113_WindyBalloon_GetSlaveNPC` (`NPC.cs:48647-48666`): the
+/// active type-1 slime still tagged `ai[0] == -999`. The sim links it
+/// through `carrier_uid`; the `ai[3]` slot is the tick-stamped fallback.
+fn balloon_slave<'a>(npcs: &'a [Npc], n: &Npc) -> Option<&'a Npc> {
+    if n.carrier_uid != 0 {
+        if let Some(s) = npcs.iter().find(|m| {
+            m.uid != 0
+                && m.uid == n.carrier_uid
+                && m.hp > 0
+                && m.kind == NpcKind::Slime
+                && m.ai[0] == -999.0
+        }) {
+            return Some(s);
+        }
+    }
+    let slot = n.ai[3] as i32;
+    if slot >= 0 && (slot as usize) < npcs.len() {
+        let s = &npcs[slot as usize];
+        if s.hp > 0 && s.kind == NpcKind::Slime && s.ai[0] == -999.0 {
+            return Some(s);
+        }
+    }
+    None
+}
+
+/// c19928 — `Main.DrawNPC_SlimeItem` (`Main.cs:27496-27583`) for the Windy
+/// Balloon's cargo slime (the `(int)ai[0] == -999` flag arm): the item
+/// `slave.ai[1]` scaled into `14 * slave.scale`, anchored at the slave's
+/// centre with the `-1 + 2*row`, `1 - row - 6 - ...` offset terms and the
+/// balloon's rotation as `addedRotation`.
+#[allow(clippy::too_many_arguments)]
+fn draw_npc_slime_item(
+    r: &mut SpriteRenderer,
+    slave: &Npc,
+    npc_color: [f32; 3],
+    added_rotation: f32,
+    lookups: &assets::Lookups,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+) -> u32 {
+    let num = slave.ai[1] as i32;
+    if num <= 0 {
+        return 0;
+    }
+    let Some((uv, rw, rh)) = lookups.item_icon(num as u16) else {
+        return 0;
+    };
+    let mut num2 = 1.0f32;
+    let num3 = 14.0 * slave.scale;
+    let num4 = 14.0 * slave.scale;
+    let mut num5 = rw;
+    let mut num6 = rh;
+    if num5 > num3 {
+        num2 *= num3 / num5;
+        num5 *= num2;
+        num6 *= num2;
+    }
+    if num6 > num4 {
+        num2 *= num4 / num6;
+        num5 *= num2;
+        num6 *= num2;
+    }
+    // The ballooned slave is frozen at row 0 (`frame.Y = 0`), so `num9 = 0`.
+    let mut num7 = -1.0f32;
+    let mut num8 = 1.0f32;
+    let mut num10 = 0.2f32;
+    let mut rot = added_rotation;
+    let mut col = [npc_color[0], npc_color[1], npc_color[2], 1.0];
+    if slave.vx < 0.0 {
+        num10 *= -1.0;
+    }
+    num8 -= 6.0;
+    if num2 >= 0.8 {
+        num8 -= 1.0;
+    }
+    if num2 >= 1.0 {
+        num8 -= 3.0;
+    }
+    if num != 1345 {
+        rot = if rot < 0.0 { rot * 5.5 } else { rot * 4.5 };
+    } else {
+        num8 -= 4.0 * num2;
+    }
+    if num == 150 {
+        rot *= 2.0;
+        num8 -= 3.0;
+    }
+    if num == 1345 {
+        rot *= 5.0;
+    }
+    num7 -= num5 * rot;
+    if num == 75 {
+        col = [1.0, 1.0, 1.0, 0.0];
+        num10 *= 0.3;
+        num8 -= 2.0;
+    }
+    // `GetShimmerColor`.
+    let sh = (1.0 - slave.shimmer_transparency).max(0.0);
+    let col = [col[0] * sh, col[1] * sh, col[2] * sh, col[3] * sh];
+    let (cx, cy) = slave.center();
+    let pos = [cx + num7, cy + slave.gfx_off_y + num8];
+    let sz = [rw * num2, rh * num2];
+    let origin = [sz[0] * 0.5, sz[1] * 0.5];
+    let flip = num == 539 && slave.sprite_dir < 0;
+    push_centered(
+        r,
+        pos,
+        sz,
+        origin,
+        flip_uv(uv, flip),
+        col,
+        num10,
+        camera,
+        zoom,
+        screen,
+    );
+    1
+}
+
 /// F533 c2112 (a16-202) — `Main.cs:25832-25835` (`case 662`): the Pirate
 /// Ghost's pulsing `num221 = 4 + 2cos(2π*GlobalTimeWrappedHourly)` and the
 /// cyan glow `Color.Cyan * (num221 / 12) * 0.4` with `A /= 4`. The port
@@ -8310,7 +8912,7 @@ pub(crate) fn draw_npcs(
         let l = light.get(tx, ty);
         let c = style.shade(l, tx, ty, anim_time);
         // W4-g78 wiring — the behind-tiles black-out scan
-        // (`Main.cs:22922-22938`): BEFORE the tint chain, a behind-tiles
+        // (`Main.cs:23362-23377`): BEFORE the tint chain, a behind-tiles
         // NPC whose ±8 px box overlaps ANY zero-brightness cell paints
         // BLACK (`Lighting.Brightness == 0f` — the raw light, NOT the
         // brightness-scaled shade, so the port tests the raw `l` sum; the
@@ -8339,7 +8941,7 @@ pub(crate) fn draw_npcs(
             c
         };
         // W4-g78 wiring — `Main.DrawNPC`'s `npcColor =
-        // rCurrentNPC.GetNPCColorTintedByBuffs(npcColor)` (`Main.cs:22939`):
+        // rCurrentNPC.GetNPCColorTintedByBuffs(npcColor)` (`Main.cs:23379`):
         // the 14-arm debuff tint chain (midas/ichor/poison/… — the family
         // research/76 censused as MISSING) runs on the light colour BEFORE
         // the per-kind draw tints. The C# colour is bytes (`Lighting.GetColor`
@@ -8347,20 +8949,29 @@ pub(crate) fn draw_npcs(
         // 255); the port's `shade` already applied the brightness + clamp,
         // so the byte round-trip is the `pylons.rs::color_bytes` convention.
         // MINIMAL-DELTA GATE (ANALYSIS): the round-trip runs ONLY when the
-        // chain is non-identity (a debuff flag armed AND canDisplayBuffs) —
-        // a clean NPC keeps the pre-wiring float shade bit-for-bit (the
-        // C#'s unconditional GetColor byte quantisation is a residual
-        // fidelity item, recorded). The chain is PURE (zero RNG); the G6
-        // `npc_key` hashes the tint-relevant buff bar (`npc.rs::render_key`
-        // → `npc_hunter_tint::tint_key`) so a gain/loss rebuilds the range.
-        // The Hunter floor's `hunter_active` input stays false until the
-        // contested `draw_npcs` tail threading lands (research/77 §2 —
-        // c39/d70 own the signature). The behind-tiles black-out scan
-        // (`Main.cs:22922-22938`) that PRECEDES the chain in C# is WIRED
-        // above (the same uncontested window).
+        // chain is non-identity (a debuff flag armed AND canDisplayBuffs, or
+        // the Hunter-potion floor: `PerspectivePlayer.detectCreature` +
+        // `lifeMax > 1`) — a clean, unlit NPC keeps the pre-wiring float
+        // shade bit-for-bit (the C#'s unconditional GetColor byte
+        // quantisation is a residual fidelity item, recorded). The chain is
+        // PURE (zero RNG); the G6 `npc_key` hashes the tint-relevant buff bar
+        // (`npc.rs::render_key` → `npc_hunter_tint::tint_key`) and, while the
+        // potion is armed, `npc_hunter_tint::hunter_key` (`hunter_active`
+        // rides `EmpressDrawCtx::hunter_active`). The behind-tiles black-out
+        // scan (`Main.cs:23362-23377`) that PRECEDES the chain in C# is
+        // WIRED above (the same window).
         let c = {
-            let f = crate::npc_hunter_tint::tint_flags_from_buffs(n);
-            if f.can_display_buffs && crate::npc_hunter_tint::tint_key(n) != 0 {
+            let hunter_active = empress_ctx.map_or(false, |e| e.hunter_active);
+            let f = if hunter_active {
+                let friendly = crate::npc_hunter_tint::appears_friendly_to_hunter_potion(n);
+                crate::npc_hunter_tint::tint_flags_from_buffs_with(n, true, friendly)
+            } else {
+                crate::npc_hunter_tint::tint_flags_from_buffs(n)
+            };
+            if f.can_display_buffs
+                && (crate::npc_hunter_tint::tint_key(n) != 0
+                    || (f.hunter_active && f.life_max_gt_1))
+            {
                 let bytes = [
                     (c[0] * 255.0) as u8,
                     (c[1] * 255.0) as u8,
@@ -8515,7 +9126,7 @@ pub(crate) fn draw_npcs(
                         euv[1] + dv * (row + 1.0),
                     ];
                     let eye_pos = [center[0], center[1] - 150.0];
-                    let mut draw_eye =
+                    let draw_eye =
                         |r: &mut SpriteRenderer, quads: &mut u32, op: f32, sc: f32, col: [f32; 4]| {
                             push_centered(
                                 r,

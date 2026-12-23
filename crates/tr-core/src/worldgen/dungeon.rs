@@ -2545,7 +2545,7 @@ pub fn generate_dungeon(
     x0: i32,
     surface_y: i32,
     r: &mut HallSeed,
-) -> (i32, i32) {
+) -> (i32, i32, i32) {
     let surface_is_in_space = world
         .micro_seeds
         .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_IN_SPACE);
@@ -2608,7 +2608,7 @@ pub fn generate_dungeon_with_setup(
     r: &mut HallSeed,
     setup: &DungeonGenVarSetup,
     mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
-) -> (i32, i32) {
+) -> (i32, i32, i32) {
     let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
     let no_surface = world
         .micro_seeds
@@ -3330,7 +3330,11 @@ pub fn generate_dungeon_with_setup(
     let _ = setup.entrance_strength_y;
     let _ = setup.entrance_strength_x2;
     let _ = setup.entrance_strength_y2;
-    entrance_anchor
+    // The third product is the C# `generatingDungeonPositionX` left by the
+    // entrance-hall walk (`LegacyEntranceDungeonHall.cs:367-368`,
+    // `DungeonCrawler.cs:419`): the Pyramids pass gates its 15 % dungeon
+    // exclusion against it (`WorldGen.cs:15461`).
+    (entrance_anchor.0, entrance_anchor.1, current.0 as i32)
 }
 
 /// `MakeDungeon` `:453-463` — the roomDelay harvest's injected legacy hall
@@ -4784,7 +4788,7 @@ mod tests {
         x0: i32,
         surface_y: i32,
         r: &mut HallSeed,
-    ) -> (i32, i32) {
+    ) -> (i32, i32, i32) {
         let mut pass = PassRng(r.take_inner());
         let setup = DungeonGenVarSetup::roll(
             &mut pass,

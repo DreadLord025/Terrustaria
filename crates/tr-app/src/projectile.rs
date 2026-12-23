@@ -11032,8 +11032,7 @@ impl Projectile {
             }
         };
         let head = self.pos + Vec2::new(self.w * 0.5, self.h * 0.5);
-        // `:43726-43731` вЂ” dead / CCed / the `900f * (1f / meleeSpeed)` leash.
-        // `:44502` - dead / noItems / CCed / the `900f * (1f / meleeSpeed)` leash.
+        // `:44501-44506` вЂ” dead / noItems / CCed / the `900f * (1f / meleeSpeed)` leash.
         if inputs.player_dead
             || inputs.player_cced
             || inputs.player_no_items
@@ -11043,28 +11042,28 @@ impl Projectile {
             self.time_left = 0;
             return tick;
         }
-        // `:43732-43736` вЂ” `Main.myPlayer == this.owner && Main.mapFullscreen`:
+        // `:44507-44511` вЂ” `Main.myPlayer == this.owner && Main.mapFullscreen`:
         // the local owner opening the fullscreen map kills its own flails.
         if inputs.local_owner == self.owner as u8 && inputs.map_fullscreen {
             self.active = false;
             self.time_left = 0;
             return tick;
         }
-        // `:43737-43741` вЂ” the Flaming Mace's water extinguish.
+        // `:44512-44516` вЂ” the Flaming Mace's water extinguish.
         if self.kind == FLAMING_MACE && self.flail_in_liquid(world) {
             self.kind = MACE;
             // `Projectile.cs:44512-44516`: the 948->947 morph sets
             // `netUpdate = true` beside the type change.
             self.net_update = true;
         }
-        // `:43832-43835` вЂ” the 26/35 `drawLayer = 0` branch keys on `ai[2]`,
+        // `:44608-44611` вЂ” the 26/35 `drawLayer = 0` branch keys on `ai[2]`,
         // whose only C# writer is the sentry-backpack tail (unreachable for
         // flails); the port has no drawLayer consumer either, so the branch
         // stays a note until the render follow-up.
         let params = flail_params(self.kind);
         let melee = 1.0 / inputs.melee_speed;
-        // `:43824-43831` вЂ” the meleeSpeed-scaled subset; `:43746-43760` the
-        // shared locals; `:43759`/`:43836-43837` the derived values.
+        // `:44599-44607` вЂ” the meleeSpeed-scaled subset; `:44517-44535` the
+        // shared locals; `:44612-44614` the derived values.
         let num = params.flight_ticks;
         let num2 = params.throw_speed * melee;
         let num3 = FLAIL_THROW_MAX_DISTANCE;
@@ -11089,7 +11088,7 @@ impl Projectile {
         // The effective player direction вЂ” the C# writes `player.ChangeDir`
         // mid-machine and reads it back in the same pass. `None` until an arm
         // actually calls it (the state-2 re-grab `break`s before its
-        // `ChangeDir`, `:43942-43948`).
+        // `ChangeDir`, `:44721-44727`).
         let mut eff_dir = inputs.player_dir;
         let mut dir_changed = false;
         // `Projectile.cs:16775` — `Vector2 wetVelocity = velocity;` is
@@ -11099,7 +11098,7 @@ impl Projectile {
         let pre_ai_velocity = self.vel;
         match self.ai[0] as i32 {
             0 => {
-                // The held state (`:43841-43898`).
+                // The held state (`:44617-44676`).
                 let mine = inputs.local_owner == self.owner as u8;
                 // `:44620-44649` - the aim and `ChangeDir` block runs only for
                 // the local owner (`owner == Main.myPlayer`); a remote-owned
@@ -11115,7 +11114,7 @@ impl Projectile {
                         aim = Vec2::new(eff_dir as f32, 0.0);
                     }
                 }
-                // `:43864-43871` вЂ” the forced facing, inverted on the dual
+                // `:44642-44649` вЂ” the forced facing, inverted on the dual
                 // flail (`flag5`).
                 if mine {
                     eff_dir = if flag5 {
@@ -11128,7 +11127,7 @@ impl Projectile {
                     dir_changed = true;
                 }
                 if !inputs.channel && mine {
-                    // `:43872-43885` вЂ” the release throws; the C# `break`s
+                    // `:44650-44663` вЂ” the release throws; the C# `break`s
                     // out of the switch here.
                     self.ai[0] = 1.0;
                     self.ai[1] = 0.0;
@@ -11137,7 +11136,7 @@ impl Projectile {
                         self.vel.x *= -1.0;
                     }
                     self.pos = mounted - Vec2::new(self.w * 0.5, self.h * 0.5);
-                    // `:43883` `ResetLocalNPCHitImmunity` (`:43719-43722`):
+                    // `:44661` `ResetLocalNPCHitImmunity` (`:44494-44497`):
                     // `Array.Clear(localNPCImmunity)` вЂ” the per-slot NPC
                     // immunity array, NOT `localAI[1]` (the hold-orbit
                     // counter, which keeps its count across the release).
@@ -11145,11 +11144,11 @@ impl Projectile {
                     self.net_update = true;
                     self.local_hit_cooldown = num13 as i32;
                 } else {
-                    // `:43888-43897` вЂ” the charge orbit.
+                    // `:44666-44675` вЂ” the charge orbit.
                     self.local_ai[1] += 1.0;
                     let angle = std::f32::consts::PI * 10.0 * (self.local_ai[1] / 60.0)
                         * eff_dir as f32;
-                    // `:43889` вЂ” `new Vector2(player.direction)` is (dir, dir),
+                    // `:44667` вЂ” `new Vector2(player.direction)` is (dir, dir),
                     // not (dir, 0): the base vector is diagonal (в€љ2 longer).
                     let mut orbit =
                         Vec2::new(eff_dir as f32, eff_dir as f32)
@@ -11165,13 +11164,13 @@ impl Projectile {
                 }
             }
             1 => {
-                // The fly-out (`:43900-43932`).
+                // The fly-out (`:44678-44711`).
                 let grown = self.ai[1] >= num;
                 self.ai[1] += 1.0;
                 let flag3 = grown || (head - mounted).length() >= num3;
                 let num19 = 1.3f32;
                 if inputs.control_use_item {
-                    // `:43905-43916` вЂ” the mid-flight re-grab (`controlUseItem`,
+                    // `:44684-44695` вЂ” the mid-flight re-grab (`controlUseItem`,
                     // NOT `channel`); the C# `break`s out of the state switch
                     // here вЂ” no `ChangeDir`, no cooldown write. The Drippler
                     // spawns its extra ball on both this and the arm end.
@@ -11179,7 +11178,7 @@ impl Projectile {
                     self.ai[1] = 0.0;
                     self.net_update = true;
                     self.vel *= 0.2;
-                    // `:43912` -- the extra-ball spawn is gated on
+                    // `:44691` -- the extra-ball spawn is gated on
                     // `Main.myPlayer == owner && this.type == 757`; only the
                     // Drippler flail fires it, every other flail does not.
                     if self.kind == DRIPPLER_FLAIL {
@@ -11197,7 +11196,7 @@ impl Projectile {
                         self.ai[1] = 0.0;
                         self.net_update = true;
                         self.vel *= 0.3;
-                        // `:43925` -- same `type == 757` gate as the re-grab.
+                        // `:44704` -- same `type == 757` gate as the re-grab.
                         if self.kind == DRIPPLER_FLAIL {
                             self.flail_helper(
                                 &mut tick,
@@ -11208,14 +11207,14 @@ impl Projectile {
                             );
                         }
                     }
-                    // `:43930-43931` вЂ” outside the `controlUseItem` break.
+                    // `:44709-44710` вЂ” outside the `controlUseItem` break.
                     eff_dir = if center.x < head.x { 1 } else { -1 };
                     dir_changed = true;
                     self.local_hit_cooldown = num13 as i32;
                 }
             }
             2 => {
-                // The retract (`:43934-43955`).
+                // The retract (`:44713-44734`).
                 let to_player = (mounted - head).normalize_or_zero();
                 if (head - mounted).length() <= num5 {
                     self.active = false;
@@ -11223,7 +11222,7 @@ impl Projectile {
                     return tick;
                 }
                 if inputs.control_use_item {
-                    // `:43942-43948` вЂ” the re-grab `break`s before the
+                    // `:44721-44727` вЂ” the re-grab `break`s before the
                     // `ChangeDir`; the facing stays as-is.
                     self.ai[0] = 6.0;
                     self.ai[1] = 0.0;
@@ -11237,17 +11236,17 @@ impl Projectile {
                 }
             }
             3 => {
-                // The spin orbit (`:43957-43998`).
+                // The spin orbit (`:44736-44777`).
                 if !inputs.control_use_item {
                     self.ai[0] = 4.0;
                     self.ai[1] = 0.0;
                     self.net_update = true;
-                    // `:43964` вЂ” the C# `break`s out of the state switch into
+                    // `:44743` вЂ” the C# `break`s out of the state switch into
                     // the shared tail; no tileCollide write, no velocity
                     // change, no `ChangeDir` on this tick.
                 } else {
                     let dist = (head - mounted).length();
-                    // `:43967`: `tileCollide = ai[1] == 1f` EVERY tick вЂ” the
+                    // `:44746`: `tileCollide = ai[1] == 1f` EVERY tick вЂ” the
                     // flag4 comparison below only re-arms the latch when the
                     // distance crosses num17.
                     self.tile_collide = self.ai[1] == 1.0;
@@ -11279,7 +11278,7 @@ impl Projectile {
                 }
             }
             4 => {
-                // The final reel-in (`:44000-44017`).
+                // The final reel-in (`:44779-44798`).
                 self.tile_collide = false;
                 let to_player = (mounted - head).normalize_or_zero();
                 if (head - mounted).length() <= num7 {
@@ -11289,7 +11288,7 @@ impl Projectile {
                 }
                 self.vel *= 0.98;
                 self.vel = Self::move_towards_vec(self.vel, to_player * num7, num6);
-                // `:44011`: `Utils.DirectionFrom(Target: Center + velocity,
+                // `:44790`: `Utils.DirectionFrom(Target: Center + velocity,
                 // Origin: mountedCenter)` = `Normalize(Origin - Target)`
                 // (`Utils.cs:1960-1963`) вЂ” the vector points BACK from the
                 // ahead point to the mount, so the kill fires when the ahead
@@ -11304,14 +11303,14 @@ impl Projectile {
                 dir_changed = true;
             }
             5 => {
-                // The bounce stagger (`:44019-44032`).
+                // The bounce stagger (`:44800-44814`).
                 let grown = self.ai[1] >= num14;
                 self.ai[1] += 1.0;
                 if grown {
                     self.ai[0] = 6.0;
                     self.ai[1] = 0.0;
                     self.net_update = true;
-                    // `:44025` вЂ” the graduation `break`s before the
+                    // `:44803` вЂ” the graduation `break`s before the
                     // `ChangeDir`; the else arm below owns it.
                 } else {
                     self.local_hit_cooldown = num13 as i32;
@@ -11322,15 +11321,15 @@ impl Projectile {
                 }
             }
             6 => {
-                // The post-release spin (`:44034-44047`).
+                // The post-release spin (`:44815-44829`).
                 if !inputs.control_use_item || (head - mounted).length() > num18 {
                     self.ai[0] = 4.0;
                     self.ai[1] = 0.0;
                     self.net_update = true;
-                    // `:44040` вЂ” `break`: no gravity, no drag, no
+                    // `:44821` вЂ” `break`: no gravity, no drag, no
                     // `ChangeDir` on the bail tick.
                 } else {
-                    // `!shimmerWet` (`:44042`) вЂ” the shimmer arm skips the
+                    // `!shimmerWet` (`:44823`) вЂ” the shimmer arm skips the
                     // gravity add (the flail floats in shimmer).
                     if !self.flail_shimmer_wet(world) {
                         self.vel.y += 0.8;
@@ -11602,8 +11601,8 @@ impl Projectile {
         }
     }
 
-    /// The 1058/247 per-kind tails (`Projectile.cs:44050-44141`) plus the
-    /// common tail (`:44142-44168`). Every state arm falls out of the C#
+    /// The 1058/247 per-kind tails (`Projectile.cs:44831-44925`) plus the
+    /// common tail (`:44927-44952`). Every state arm falls out of the C#
     /// switch into this block, so `ai_flail` routes its non-kill exits
     /// through it. The `player.heldProj`/`SetDummyItemTime`/`itemRotation`
     /// writes have no port consumers (documented deviations).
@@ -11623,17 +11622,17 @@ impl Projectile {
         let special = matches!(self.kind, FLAIRON | FLOWER_POW);
         match self.kind {
             FLAIRON => {
-                // `:44053-44062` вЂ” the alpha fades in, then the rotation.
+                // `:44833-44854` вЂ” the alpha fades in, then the rotation.
                 self.alpha = (self.alpha - 50).max(0);
                 let to_player = center - head;
                 self.rot = to_player.y.atan2(to_player.x) - 1.57;
                 self.direction = if to_player.x < 0.0 { 1 } else { -1 };
-                // `:44073-44074` вЂ” the Flairon's spriteDirection follows its
-                // direction. (`:44073`'s `player.itemRotation` write is
-                // overwritten by the common tail's `:44162` below, exactly
+                // `:44854-44855` вЂ” the Flairon's spriteDirection follows its
+                // direction. (`:44854`'s `player.itemRotation` write is
+                // overwritten by the common tail's `:44945` below, exactly
                 // like the C#, so only the spriteDirection survives.)
                 self.sprite_direction = self.direction;
-                // `:44075-44095` вЂ” the bubble cadence. The C# re-rolls
+                // `:44856-44881` вЂ” the bubble cadence. The C# re-rolls
                 // `Next(3, 6)` every tick in the held state (and halves the
                 // knockback there); the jitter is the item-stream roll.
                 if mine {
@@ -11668,13 +11667,13 @@ impl Projectile {
                 }
             }
             FLOWER_POW => {
-                // `:44101-44107` вЂ” the spin.
+                // `:44885-44891` вЂ” the spin.
                 let spin = (self.vel.x.abs() + self.vel.y.abs()) * 0.01;
                 self.rot += if self.vel.x > 0.0 { spin } else { -spin };
                 if self.ai[0] == 0.0 {
                     self.rot += std::f32::consts::PI * 2.0 / 15.0 * eff_dir as f32;
                 }
-                // `:44114-44138` вЂ” the local owner's NPC scan: the closest
+                // `:44898-44923` вЂ” the local owner's NPC scan: the closest
                 // `CanBeChasedBy` within 600 px with tile LOS fires the petal
                 // (`damage / 1.5`, `knockBack / 2`, speed 14).
                 if mine {
@@ -11692,7 +11691,7 @@ impl Projectile {
                             let (nx, ny) = n.center();
                             let d = (Vec2::new(nx, ny) - head).length();
                             let (nw, nh) = n.size();
-                            // `:44124`: `Collision.CanHit(base.position,
+                            // `:44908`: `Collision.CanHit(base.position,
                             // width, height, nPC2.position, width, height)` вЂ”
                             // a box-to-box LOS from the top-left, not the
                             // point test.
@@ -11719,7 +11718,7 @@ impl Projectile {
                             }
                         }
                         if let Some((idx, _)) = best {
-                            // `:44134` — a found target resets the cadence
+                            // `:44918` — a found target resets the cadence
                             // counter so the next petal waits a full 20 ticks
                             // (H5-1: the port stalled at 17 and re-fired
                             // every 3 ticks).
@@ -11777,17 +11776,25 @@ impl Projectile {
         // `player.ChangeDir` (the re-grab/bail `break`s skip it).
         tick.facing = if dir_changed { Some(eff_dir) } else { None };
         tick
-    }    /// `AI_016_Bombs` (`Projectile.cs:46904-47545`): the thrown-bomb flight.
+    }    /// `AI_016_Bombs` (`Projectile.cs:47740-48385`): the thrown-bomb flight.
     /// `ai[0]` counts; the sticky set {37, 519} hovers against a solid (the
-    /// scan sets `velocity = (0, -0.2)`); the gravity tail (`:47505-47520`)
+    /// scan sets `velocity = (0, -0.2)`); the gravity tail (`:48354-48376`)
     /// adds `velocity.Y += 0.2f` after 5 ticks with the 0.97 ground-slide
     /// (the dynamite 29 another Г—0.99); the flight damage zeroes (the
     /// explosion carries it); the detonation fires when `timeLeft <= 3`
-    /// (`:47165-47167`).
-    fn ai_bomb(&mut self, world: &World, npcs: &[Npc], rng: &mut dyn tr_core::loot::DropRng, local_owner: u8) {
+    /// (`:48011-48014`).
+    fn ai_bomb(
+        &mut self,
+        world: &World,
+        npcs: &[Npc],
+        rng: &mut dyn tr_core::loot::DropRng,
+        local_owner: u8,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         // S1-P-i16 вЂ” the launcher rockets ride their own per-family flight
-        // (`AI_016_Bombs`' rocket arms, `Projectile.cs:46906-47537`), NOT the
-        // thrown-bomb arc: they keep their damage in flight (`:47175`'s
+        // (`AI_016_Bombs`' rocket arms, `Projectile.cs:48043-48384`), NOT the
+        // thrown-bomb arc: they keep their damage in flight (`:48021`'s
         // keep-damage list), accelerate/settle/home per family and detonate
         // on contact. The thrown bombs below keep their frozen M4-PROJ-9
         // behaviour (dust draws skipped вЂ” the rocket arms keep the explicit
@@ -11849,6 +11856,26 @@ impl Projectile {
             if scan(world, self.pos, self.w, self.h) {
                 self.vel.x = 0.0;
                 self.vel.y = -0.2;
+            }
+        }
+        // `:47928-47950` - the BOMB_FISH 519 frame animation: the fuse tick
+        // `local_ai[1]` shortens the frame threshold to a 2-tick cadence.
+        if self.kind == BOMB_FISH {
+            self.local_ai[1] += 1.0;
+            let mut num12 = 180.0 - self.local_ai[1];
+            if num12 < 0.0 {
+                num12 = 0.0;
+            }
+            self.frame_counter += 1;
+            if num12 < 15.0 {
+                self.frame_counter += 1;
+            }
+            if self.frame_counter as f32 >= (num12 / 10.0 + 6.0) / 2.0 {
+                self.frame += 1;
+                self.frame_counter = 0;
+                if self.frame >= proj_frames(self.kind) as i32 {
+                    self.frame = 0;
+                }
             }
         }
         // `:47968-47993` - the 102 BOMB_SKELETRON in-flight arm: the fall
@@ -11940,8 +11967,20 @@ impl Projectile {
         // the other bombs `ai[0] > 5f` (the second clause). The C# pins
         // `ai[0] = 10` inside the arm, so the grenade's counter rests at 10.
         if !acorn_killed {
-            let grenade = matches!(self.kind, GRENADE | STICKY_GRENADE | BOUNCY_GRENADE);
-            let gravity_ready = if grenade { self.ai[0] > 10.0 } else { self.ai[0] > 5.0 };
+            // `:48035-48042` - the acorn's first-tick frame pick (`Next(2)`).
+            if self.kind == 1088 && self.frame_counter == 0 {
+                self.frame_counter = 1;
+                self.frame = rng.next_range(0, 2);
+            }
+            // `:48354` - the gate's first clause (> 10f) names
+            // 30/397/517/681/588/779/783/862/863/1088; the second (> 5f)
+            // excludes all of those but 681, so 681's effective gate stays
+            // > 5f (and the rest of the throwables too).
+            let late = matches!(
+                self.kind,
+                GRENADE | STICKY_GRENADE | BOUNCY_GRENADE | 588 | 779 | 783 | 862 | 863 | 1088
+            );
+            let gravity_ready = if late { self.ai[0] > 10.0 } else { self.ai[0] > 5.0 };
             if gravity_ready {
                 self.ai[0] = 10.0;
                 if self.vel.y == 0.0 && self.vel.x != 0.0 {
@@ -12019,41 +12058,117 @@ impl Projectile {
         {
             self.damage = 0;
         }
-        // The detonation (`:47165-47167`): `timeLeft <= 3` on the local
-        // owner.
-        if self.owner == local_owner && !acorn_killed && self.time_left <= 3 && !self.detonated {
-            // `Kill_Bombs_DoUsualKillCode`'s explosion cue
-            // (`Projectile.cs:78331` the bomb family 28/30/37/397/517/516/519,
-            // `:78386` the dynamite 29): `SoundID.Item14` at the slot's
-            // post-`PrepareBombToBlow` `position` (S1-E-21h). The port
-            // queues it at the detonation latch вЂ” one cue per death; the
-            // bomb-fuse instance Stop (`:70675`) has no pool (D4). Gated to
-            // the kinds `explode_bomb` accepts вЂ” the same set the C# kill
-            // arms name (S1-P-i28 adds the three grenades).
-            if matches!(
-                self.kind,
-                BOMB | STICKY_BOMB | BOUNCY_BOMB | BOMB_FISH | DYNAMITE | TRAP_BOMB | HAPPY_BOMB
-                    | GRENADE | STICKY_GRENADE | BOUNCY_GRENADE | 102
-            ) {
-                // `Kill()` runs `PrepareBombToBlow` FIRST (`Projectile.cs:71815`
-                // -> `:47611-47665`): the box resizes centre-preserving, and
-                // only then does `Kill_Bombs_DoUsualKillCode` play Item14 at
-                // the NEW `position` (`:80080` bomb family / `:80135`
-                // dynamite). The queued spot is therefore the old CENTRE minus
-                // the prepared half box, not the pre-resize top-left.
-                let prep = if self.kind == DYNAMITE { 250.0 } else { 128.0 };
-                let cx = self.pos.x + self.w * 0.5;
-                let cy = self.pos.y + self.h * 0.5;
-                self.wants_sound = Some((
-                    2,
-                    14,
-                    cx - prep * 0.5,
-                    cy - prep * 0.5,
+        // The else-arm's per-kind tail (`:48035-48307`): the acorn frame pick,
+        // the generic thrown-bomb smoke pair and the DD2 bomb 681 arm. The
+        // dust bodies replay through the pool so the `Dust.NewDust` internals
+        // stay on the pass stream in C# order; the else arm never runs on the
+        // local-owner fuse kill (`:48011`) or the killed acorn (`:48007`).
+        if self.active
+            && !acorn_killed
+            && !self.detonated
+            && !(self.owner == local_owner && self.time_left <= 3)
+        {
+            if self.kind == 1088 {
+                // `:48035-48042` - the one-shot acorn frame pick `Next(2)`.
+                if self.frame_counter == 0 {
+                    self.frame_counter = 1;
+                    self.frame = rng.next_range(0, 2);
+                }
+            } else if self.kind == DD2_BOMB {
+                // `:48301-48307` - the 681 dust (type 6, scale `Next(5)`).
+                let idx = dust.new_dust_direct(
+                    &mut crate::proj_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    self.pos,
+                    self.w as i32,
+                    self.h as i32,
+                    6,
                     0.0,
+                    0.0,
+                    100,
+                    tr_core::particles::Color::default(),
                     1.0,
-                ));
+                );
+                let scale = 1.0 + rng.next_range(0, 5) as f32 * 0.1;
+                let (ccx, ccy) = self.center();
+                let sx = if self.vel.x > 0.0 {
+                    1.0
+                } else if self.vel.x < 0.0 {
+                    -1.0
+                } else {
+                    0.0
+                };
+                let off = Vec2::new(6.0 * sx, -self.h * 0.5 - 6.0)
+                    .rotate(Vec2::from_angle(self.rot))
+                    * 1.1;
+                let d = dust.slot_mut(idx);
+                d.scale = scale;
+                d.no_gravity = true;
+                d.position = Vec2::new(ccx, ccy) + off;
+            } else if !matches!(
+                self.kind,
+                GRENADE | BOUNCY_GRENADE | DD2_BOMB | STICKY_GRENADE | BOMB_FISH
+                    | 588 | 779 | 783 | 862 | 863
+            ) && rng.next_range(0, 2) == 0
+            {
+                // `:48264-48300` - the generic smoke pair: dust 31 (scale
+                // `0.1 + Next(5)*0.1`, fadeIn `1.5 + Next(5)*0.1`) then the
+                // type-selected `NewDustDirect` (scale `1 + Next(5)*0.1`).
+                let idx = dust.new_dust(
+                    &mut crate::proj_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    self.pos,
+                    self.w as i32,
+                    self.h as i32,
+                    31,
+                    0.0,
+                    0.0,
+                    100,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+                let scale = 0.1 + rng.next_range(0, 5) as f32 * 0.1;
+                let fade_in = 1.5 + rng.next_range(0, 5) as f32 * 0.1;
+                let num30 = match self.kind {
+                    773 => 59,
+                    904 => 35,
+                    905 => 152,
+                    1077 => 135,
+                    910 | 911 => 0,
+                    _ => 6,
+                };
+                let idx2 = dust.new_dust_direct(
+                    &mut crate::proj_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    self.pos,
+                    self.w as i32,
+                    self.h as i32,
+                    num30,
+                    0.0,
+                    0.0,
+                    100,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+                let scale2 = 1.0 + rng.next_range(0, 5) as f32 * 0.1;
+                let (ccx, ccy) = self.center();
+                let off = Vec2::new(0.0, -self.h * 0.5).rotate(Vec2::from_angle(self.rot)) * 1.1;
+                let off2 = Vec2::new(0.0, -self.h * 0.5 - 6.0)
+                    .rotate(Vec2::from_angle(self.rot))
+                    * 1.1;
+                let d = dust.slot_mut(idx);
+                d.scale = scale;
+                d.fade_in = fade_in;
+                d.no_gravity = true;
+                d.position = Vec2::new(ccx, ccy) + off;
+                let d2 = dust.slot_mut(idx2);
+                d2.scale = scale2;
+                d2.no_gravity = true;
+                d2.position = Vec2::new(ccx, ccy) + off2;
             }
-            self.detonated = true;
         }
         // c1562 - `:48017-48020`: the thrown-bomb arm shares the same
         // `AI_016_Bombs` else-arm (the C# `timeLeft--` runs only when the
@@ -12084,18 +12199,18 @@ impl Projectile {
         if self.owner == local_owner && self.wet && rocket_liquid(self.kind) {
             self.time_left = 1;
         }
-        // `:47105-47121` вЂ” the smoke dust-type pick. 776/780/803/804 use the
+        // `:47951-47967` вЂ” the smoke dust-type pick. 776/780/803/804 use the
         // fixed 228 (no draw); the wet/lava/honey kinds roll `Next(3)` EVERY
         // tick (the type feeds only the skipped dust, the draw stays).
         if matches!(self.kind, 784 | 805 | 787 | 806 | 790 | 807) {
             let _ = rng.next_range(0, 3);
         }
-        // `:47157-47159` вЂ” the remote owner's five-tick floor (the port
+        // `:48003-48006` вЂ” the remote owner's five-tick floor (the port
         // simulates local slots only; kept for the shape).
         if self.time_left < 5 && self.owner != local_owner {
             self.time_left = 5;
         }
-        // `:47165-47167` вЂ” the fuse: the local owner's `timeLeft <= 3` kill.
+        // `:48011-48014` вЂ” the fuse: the local owner's `timeLeft <= 3` kill.
         if self.owner == local_owner && self.time_left <= 3 {
             self.detonated = true;
             return;
@@ -12110,40 +12225,40 @@ impl Projectile {
         {
             self.time_left -= 1;
         }
-        // `:47175-47177` вЂ” every launcher rocket is on the keep-damage list:
+        // `:48021` вЂ” every launcher rocket is on the keep-damage list:
         // the flight damage stays (the WRONG the pre-port arm zeroed).
-        // `:47197-47310` вЂ” the Snowman homing family's dust/alpha/homing arm.
+        // `:48043-48157` вЂ” the Snowman homing family's dust/alpha/homing arm.
         if rocket_homing(self.kind) {
-            // `:47199-47211` вЂ” the alpha ramp on `localAI[1]`.
+            // `:48045-48057` вЂ” the alpha ramp on `localAI[1]`.
             self.local_ai[1] += 1.0;
             if self.local_ai[1] > 6.0 {
                 self.alpha = 0;
             } else {
                 self.alpha = ((255.0 - 42.0 * self.local_ai[1]) as i32 + 100).min(255);
             }
-            // `:47212-47269` вЂ” the two dust loops: the `Next(2)` gates and
+            // `:48058-48115` вЂ” the two dust loops: the `Next(2)` gates and
             // the scale `Next(10)`/fadeIn `Next(5)` draws ride ONLY past
-            // `localAI[1] > 9` (the C# `continue` at `:47221-47224` skips
+            // `localAI[1] > 9` (the C# `continue` at `:48067-48070` skips
             // the whole body below it). 808/809's first-gate clone dust
-            // draws a `NextVector2Circular(3,3)` pair (`:47252`, two
+            // draws a `NextVector2Circular(3,3)` pair (`:48098`, two
             // floats, `Utils.cs:1266-1269`); the second clone's velocity is
-            // the deterministic timeLeft rotation (`:47258`, no draw).
+            // the deterministic timeLeft rotation (`:48104`, no draw).
             if self.local_ai[1] > 9.0 {
                 for _ in 0..2 {
                     if rng.next_range(0, 2) == 0 {
-                        let _ = rng.next_range(0, 10); // dust scale (`:47228`)
+                        let _ = rng.next_range(0, 10); // dust scale (`:48074`)
                         if matches!(self.kind, 808 | 809) {
                             let _ = rng.next_float();
                             let _ = rng.next_float();
                         }
                     }
                     if rng.next_range(0, 2) == 0 {
-                        let _ = rng.next_range(0, 5); // smoke fadeIn (`:47266`)
+                        let _ = rng.next_range(0, 5); // smoke fadeIn (`:48112`)
                     }
                 }
             }
-            // `:47270-47309` вЂ” the homing: the acquire opens at `ai[0] > 30`
-            // (the counter increments HERE, `:47278`), the nearest chaseable
+            // `:48116-48157` вЂ” the homing: the acquire opens at `ai[0] > 30`
+            // (the counter increments HERE, `:48124`), the nearest chaseable
             // NPC by Manhattan distance < 600 with a clear `CanHit` line;
             // the miss aims 100 velocity-ticks ahead. The 1/12 lerp toward
             // the target direction at speed 16.
@@ -12155,15 +12270,16 @@ impl Projectile {
             let mut found = false;
             if self.ai[0] > 30.0 {
                 self.ai[0] = 30.0;
-                let cx = self.pos.x + self.w * 0.5;
-                let cy = self.pos.y + self.h * 0.5;
+                // c14695 - `:48132-48134`: `(float)(width / 2)` INT division.
+                let cx = self.pos.x + (self.w as i32 / 2) as f32;
+                let cy = self.pos.y + (self.h as i32 / 2) as f32;
                 for n in npcs {
                     if !chaseable(n) {
                         continue;
                     }
                     let (nw, nh) = n.size();
-                    let nx = n.x + nw * 0.5;
-                    let ny = n.y + nh * 0.5;
+                    let nx = n.x + (nw as i32 / 2) as f32;
+                    let ny = n.y + (nh as i32 / 2) as f32;
                     let d = (cx - nx).abs() + (cy - ny).abs();
                     if d < reach && can_hit(world, self.pos.x, self.pos.y, self.w, self.h, n.x, n.y, nw, nh) {
                         reach = d;
@@ -12174,8 +12290,9 @@ impl Projectile {
                 }
             }
             if !found {
-                tx = self.pos.x + self.w * 0.5 + self.vel.x * 100.0;
-                ty = self.pos.y + self.h * 0.5 + self.vel.y * 100.0;
+                // `:48147-48148`: `position.X + (float)(width / 2)` int half.
+                tx = self.pos.x + (self.w as i32 / 2) as f32 + self.vel.x * 100.0;
+                ty = self.pos.y + (self.h as i32 / 2) as f32 + self.vel.y * 100.0;
             }
             // `:48151-48155` — the 930 Santank rocket homes at speed 12.
             let homing_speed = if self.kind == SANTANK_MOUNT_ROCKET { 12.0 } else { 16.0 };
@@ -12273,7 +12390,7 @@ impl Projectile {
                 self.vel.y += 0.2;
             }
         } else if matches!(self.kind, 779 | 783 | 862 | 863) {
-            // `:47507-47528` вЂ” the shrapnel rides the >10-tick bomb tail
+            // `:48354-48376` вЂ” the shrapnel rides the >10-tick bomb tail
             // (the 30/397/517/681/588/779/783/862/863/1088 list): the 10 cap,
             // the 0.97 ground-slide with the В±0.01 snap, the gravity.
             if self.ai[0] > 10.0 {
@@ -12282,12 +12399,15 @@ impl Projectile {
                     self.vel.x *= 0.97;
                     if self.vel.x > -0.01 && self.vel.x < 0.01 {
                         self.vel.x = 0.0;
+                        // c14696/c14697/c14698/c14699 - `:48364-48368`: the C#
+                        // stamps `netUpdate = true` on the snap.
+                        self.net_update = true;
                     }
                 }
                 self.vel.y += 0.2;
             }
         }
-        // `:47530-47537` вЂ” the rotation tail: the straight/homing families
+        // `:48377-48384` вЂ” the rotation tail: the straight/homing families
         // set their own above; every OTHER rocket (the grenades, the mines,
         // the shrapnel) spins `rotation += velocity.X * 0.1f`.
         if !rocket_straight(self.kind) && !rocket_homing(self.kind) {
@@ -12300,16 +12420,15 @@ impl Projectile {
         // The port's tile-model stand-in probes the destination box per
         // axis (the `ai_bomb` precedent).
         if self.tile_collide {
+            let (cw, ch, ox, oy) = self.collision_params();
             let nx = self.pos.x + self.vel.x;
             let ny = self.pos.y + self.vel.y;
-            let hit_x = crate::player::collides_rect(world, nx, self.pos.y, self.w, self.h);
-            let hit_y = crate::player::collides_rect(world, self.pos.x, ny, self.w, self.h);
+            let hit_x = crate::player::collides_rect(world, nx + ox, self.pos.y + oy, cw, ch);
+            let hit_y = crate::player::collides_rect(world, self.pos.x + ox, ny + oy, cw, ch);
             let mut contact = false;
             if hit_x {
                 self.vel.x = -self.vel.x * 0.4;
                 contact = true;
-            } else {
-                self.pos.x = nx;
             }
             if hit_y {
                 if self.vel.y > 0.7 {
@@ -12318,8 +12437,6 @@ impl Projectile {
                     self.vel.y = 0.0;
                 }
                 contact = true;
-            } else {
-                self.pos.y = ny;
             }
             // `:19773-19778` вЂ” the straight/homing rocket contact: the
             // zero-velocity fuse (the grenades/mines keep bouncing).
@@ -12328,6 +12445,10 @@ impl Projectile {
                 self.alpha = 255;
                 self.time_left = 3;
             }
+            // `:20466` - `UpdatePosition` adds the post-bounce velocity to
+            // position on the collision tick (`HandleMovement` only rewrites
+            // velocity; C# bounces and then moves by it).
+            self.pos += self.vel;
         } else {
             self.pos += self.vel;
         }
@@ -43031,10 +43152,10 @@ fn colliding_special_arm(
             }
             self.slots[slot].active = was_active;
         }
-        // `:71192-71255` — the 1047 rainbow death burst: the RainbowBoulder
+        // `:72380-72450` — the 1047 rainbow death burst: the RainbowBoulder
         // cue (`SoundID.RainbowBoulder` = (42, 274)) at the centre, then the
-        // oldPos-ring dust body + the 14 hue dust (the RainbowRodHit particle
-        // bodies skip — the ParticleOrchestrator layer). CENSUS: zero gore.
+        // oldPos-ring dust body, the two inline RainbowRodHit particles
+        // (`rainbow_boulder_death`) and the 14 hue dust. CENSUS: zero gore.
         if kind == RAINBOW_BOULDER {
             let c = {
                 let p = &self.slots[slot];
@@ -48237,7 +48358,14 @@ fn colliding_special_arm(
                 // `HandleMovement` into the AI arm, so the latch is taken here,
                 // at the sub-step start before any AI arm can mutate `pos`
                 // (the 521 CrystalPulse split reads `oldPosition` at `:74712`).
-                self.slots[i].old_position = self.slots[i].pos;
+                // c18500 — aiStyle 205 (RC car) keeps its own post-AI latch at
+                // the tail of `ai_remote_control_car` (matching C# `AI()`
+                // `:16785` then `oldPosition = position` `:17023`); clobbering
+                // it here makes `old_position == pos` during AI and kills the
+                // `:38793` wall-exit x1.5 boost (`flag12 == flag13`).
+                if proj_data(self.slots[i].kind).map_or(255, |d| d.ai_style) != 205 {
+                    self.slots[i].old_position = self.slots[i].pos;
+                }
                 // `Projectile.cs:16679-16683` — the 640 MoonlordArrowTrail's
                 // spawn-delay countdown: while `ai[1] > 0` the WHOLE
                 // sub-step is skipped (ahead of the out-of-world guard, the
@@ -48536,6 +48664,7 @@ fn colliding_special_arm(
                                     world,
                                     npcs,
                                     num_updates,
+                                    local_owner,
                                     rng,
                                 )
                             }
@@ -49708,7 +49837,7 @@ fn colliding_special_arm(
                             let wet =
                                 crate::player::wet_collision(world, p.pos.x, p.pos.y, p.w, p.h);
                             self.slots[i].wet = wet;
-                            self.slots[i].ai_bomb(world, &npcs[..], rng, local_owner);
+                            self.slots[i].ai_bomb(world, &npcs[..], rng, local_owner, dust, dust_ctx);
                         }
                         18 => {
                             if self.slots[i].kind == LIBRARIAN_BOOK {
@@ -57187,7 +57316,14 @@ mod s1_e_21h_sound_tests {
                 tile_collide: false,
                 ..Default::default()
             };
-            p.ai_bomb(&w, &[], &mut tr_core::tile_light::FastRandom::new(0), 0);
+            p.ai_bomb(
+                &w,
+                &[],
+                &mut tr_core::tile_light::FastRandom::new(0),
+                0,
+                &mut tr_core::particles::DustPool::new(),
+                &tr_core::particles::SpawnCtx::default(),
+            );
             assert!(p.detonated);
             // `PrepareBombToBlow` resized the 6x6 box at (80, 80) about its
             // centre (83, 83) to 128x128 (bombs) or 250x250 (dynamite)
@@ -57202,7 +57338,14 @@ mod s1_e_21h_sound_tests {
             );
             // The latch holds: a re-run queues nothing new.
             p.wants_sound = None;
-            p.ai_bomb(&w, &[], &mut tr_core::tile_light::FastRandom::new(0), 0);
+            p.ai_bomb(
+                &w,
+                &[],
+                &mut tr_core::tile_light::FastRandom::new(0),
+                0,
+                &mut tr_core::particles::DustPool::new(),
+                &tr_core::particles::SpawnCtx::default(),
+            );
             assert_eq!(p.wants_sound, None, "kind {kind}: one cue per death");
         }
     }
@@ -108441,18 +108584,21 @@ mod f086_audit_fixes_tests {
         assert!((p.vel.x + 4.0).abs() < 1e-5, "bounce reflects lastVelocity 10 at 0.4: {}", p.vel.x);
         // F293 c1778 — corrected to the exact C# 1.4.6.2 sequence (the F086
         // c1558 half that kept the post-bounce -4 unscaled stays true; the
-        // rollback base was off). The 10 px throw is clipped by the wall to
-        // 1 px: `zero` = the clipped displacement (1, 0), `velocity = zero`
-        // (`:17807-17810`). `AI_015_HandleMovementCollision` takes
-        // `vector = velocity` = (1, 0) (`:44434`), reflects `velocity.X`
-        // to -4 (`:44450`), and `position -= vector` (`:44472`) subtracts
-        // the clipped displacement from the PRE-move position (the C# moves
-        // `position` only in `UpdatePosition`); `if (wet) wetVelocity =
-        // velocity;` (`:44488-44491`) then adds the post-bounce (-4, 0)
-        // unscaled (`:20460-20462`). 620 - 1 - 4 = 615.
+        // rollback base was off). The probe box is `GetCollisionParams`'
+        // (`:19977-19981`): the 19-px head 19 probes a 10x10 box centred at
+        // pos+(4.5, 4.5). The 10 px throw is clipped by the wall to 5 px (the
+        // 1-px stepping approximation; exact is 5.5): `zero` = the clipped
+        // displacement (5, 0), `velocity = zero` (`:17807-17810`).
+        // `AI_015_HandleMovementCollision` takes `vector = velocity` = (5, 0)
+        // (`:44434`), reflects `velocity.X` to -4 (`:44450`), and
+        // `position -= vector` (`:44472`) subtracts the clipped displacement
+        // from the PRE-move position (the C# moves `position` only in
+        // `UpdatePosition`); `if (wet) wetVelocity = velocity;` (`:44488-44491`)
+        // then adds the post-bounce (-4, 0) unscaled (`:20460-20462`).
+        // 620 - 5 - 4 = 611.
         assert!(
-            (p.pos.x - 615.0).abs() < 1e-3,
-            "620 - clipped 1 - bounce 4 = 615 (post-bounce velocity unscaled), got {}",
+            (p.pos.x - 611.0).abs() < 1e-3,
+            "620 - clipped 5 - bounce 4 = 611 (post-bounce velocity unscaled), got {}",
             p.pos.x
         );
         assert_eq!(p.pos.y, 490.5, "the Y axis is untouched");
@@ -108569,7 +108715,14 @@ mod f087_audit_fixes_tests {
             ..Default::default()
         };
         let mut rng = tr_core::tile_light::FastRandom::new(1);
-        p.ai_bomb(&w, &[], &mut rng, 0);
+        p.ai_bomb(
+            &w,
+            &[],
+            &mut rng,
+            0,
+            &mut tr_core::particles::DustPool::new(),
+            &tr_core::particles::SpawnCtx::default(),
+        );
         assert!((p.rot - 0.6).abs() < 1e-5, "10 * 0.06 = 0.6, got {}", p.rot);
     }
 
@@ -108590,7 +108743,14 @@ mod f087_audit_fixes_tests {
             tile_collide: false,
             ..Default::default()
         };
-        remote.ai_bomb(&w, &[], &mut rng, 0);
+        remote.ai_bomb(
+            &w,
+            &[],
+            &mut rng,
+            0,
+            &mut tr_core::particles::DustPool::new(),
+            &tr_core::particles::SpawnCtx::default(),
+        );
         assert_eq!(remote.time_left, 5, "remote timeLeft clamped to 5 (`:48003`)");
         assert!(!remote.detonated, "remote owner does not detonate (`:48011`)");
         let mut local = Projectile {
@@ -108604,7 +108764,14 @@ mod f087_audit_fixes_tests {
             tile_collide: false,
             ..Default::default()
         };
-        local.ai_bomb(&w, &[], &mut rng, 0);
+        local.ai_bomb(
+            &w,
+            &[],
+            &mut rng,
+            0,
+            &mut tr_core::particles::DustPool::new(),
+            &tr_core::particles::SpawnCtx::default(),
+        );
         assert!(local.detonated, "the local owner's fuse latches (`:48011`)");
     }
 
@@ -114011,7 +114178,14 @@ mod f490_tests {
         let mut w = world();
         put_tile(&mut w, 5, 4, 1, 0);
         let mut p = sticky();
-        p.ai_bomb(&w, &[], &mut rng, 0);
+        p.ai_bomb(
+            &w,
+            &[],
+            &mut rng,
+            0,
+            &mut tr_core::particles::DustPool::new(),
+            &tr_core::particles::SpawnCtx::default(),
+        );
         assert!(
             p.vel.x == 0.0 && (p.vel.y + 0.2).abs() < 1e-6,
             "a live solid sticks the bomb: {:?}",
@@ -114023,7 +114197,14 @@ mod f490_tests {
         put_tile(&mut w2, 5, 4, 1, 0);
         w2.tile_mut(5, 4).unwrap().flags |= FLAG_INACTIVE;
         let mut q = sticky();
-        q.ai_bomb(&w2, &[], &mut rng, 0);
+        q.ai_bomb(
+            &w2,
+            &[],
+            &mut rng,
+            0,
+            &mut tr_core::particles::DustPool::new(),
+            &tr_core::particles::SpawnCtx::default(),
+        );
         assert!(
             q.vel.x == 2.0 && q.vel.y == 0.0,
             "an actuated solid is skipped by nactive (`:47827`): {:?}",
@@ -114093,7 +114274,14 @@ mod f490_tests {
             tile_collide: false,
             ..Default::default()
         };
-        b.ai_bomb(&w, &[], &mut rng, 0);
+        b.ai_bomb(
+            &w,
+            &[],
+            &mut rng,
+            0,
+            &mut tr_core::particles::DustPool::new(),
+            &tr_core::particles::SpawnCtx::default(),
+        );
         assert_eq!(
             b.time_left, 99,
             "the thrown bomb shares the FTW + No Traps extra tick"

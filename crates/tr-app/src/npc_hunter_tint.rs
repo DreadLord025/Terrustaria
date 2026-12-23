@@ -159,7 +159,9 @@ pub fn tint_flags_from_buffs_with(
 /// `canDisplayBuffs` refusal does NOT ride here — it is a static property
 /// of the kind, and the kind already rides the key (the `<< 5` arm), so
 /// buff-free worlds (Golem included) keep the pre-wiring key bit-for-bit.
-/// ZERO RNG.
+/// The Hunter-potion inputs are NOT part of this bit set: they are the
+/// player's `detectCreature` plus the per-NPC friendly choice, hashed by
+/// [`hunter_key`] only while the potion is armed. ZERO RNG.
 pub fn tint_key(n: &Npc) -> u32 {
     let f = tint_flags_from_buffs(n);
     let bits = [
@@ -187,7 +189,22 @@ pub fn tint_key(n: &Npc) -> u32 {
     h
 }
 
-/// `NPC.buffColor` (`NPC.cs:90986-90993`): per-channel
+/// G6 `npc_key` contribution of the Hunter-potion floor (`NPC.cs:92370-92399`)
+/// while the perspective player's `detectCreature` is armed: non-zero exactly
+/// when the floor can fire (`canDisplayBuffs` and `lifeMax > 1`), with the
+/// friendly/hostile choice (`AppearsFriendlyToHunterPotion`, `:92375`) as
+/// bit 0. `npc::render_key` XORs this per NPC only while the potion is in
+/// force, so a potion gain/loss or a friendly flip invalidates the cached
+/// world range while a potion-free frame keeps its pre-wiring key bit-for-bit.
+/// ZERO RNG.
+pub fn hunter_key(n: &Npc) -> u32 {
+    if !can_display_buffs(n.kind) || n.max_hp <= 1 {
+        return 0;
+    }
+    0x4800_0000 | appears_friendly_to_hunter_potion(n) as u32
+}
+
+/// `NPC.buffColor` (`NPC.cs:92244-92251`): per-channel
 /// `(byte)((float)(int)channel * mult)` — the int widen then f32 multiply
 /// then byte truncate (toward zero; the product of a 0..255 byte and a
 /// 0..1 multiplier never exceeds 255 here, so no wrap). Alpha rides too.
@@ -201,46 +218,46 @@ pub fn buff_color(color: [u8; 4], r: f32, g: f32, b: f32, a: f32) -> [u8; 4] {
 }
 
 /// The NPC flags `GetNPCColorTintedByBuffs` reads, in the C# arm order.
-/// Every field mirrors the `UpdateNPC_BuffSetFlags` flag (`NPC.cs:91965-
-/// 92149`) the caller folds from the live buff bar; `can_display_buffs` is
-/// the `NPC.canDisplayBuffs` field (`:6199`, default true; the 245/246/247/
-/// 248 mini-bosses clear it `:18010-18020`).
+/// Every field mirrors the `UpdateNPC_BuffSetFlags` flag (`NPC.cs:93227-
+/// 93411`) the caller folds from the live buff bar; `can_display_buffs` is
+/// the `NPC.canDisplayBuffs` field (`:6213`, default true; the 245/246/247/
+/// 248 mini-bosses clear it `:18052-18066`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NpcTintFlags {
-    /// `canDisplayBuffs` (`:91026`) — false returns the colour untouched.
+    /// `canDisplayBuffs` (`:92284`) — false returns the colour untouched.
     pub can_display_buffs: bool,
-    pub broken_armor: bool,        // `:91034`
-    pub poisoned: bool,            // `:91041`
-    pub venom: bool,               // `:91047`
-    pub chlorophyte_spore: bool,   // `:91053`
-    pub potent_acid: bool,         // `:91059`
-    pub bleeding: bool,            // `:91065` (bleeding || hemorrhage)
-    pub hemorrhage: bool,          // `:91065`
-    pub midas: bool,               // `:91071`
-    pub betsys_curse: bool,        // `:91077`
-    pub oiled: bool,               // `:91083`
-    pub stinky: bool,              // `:91090`
-    pub dripping_slime: bool,      // `:91096`
-    pub dripping_sparkle_slime: bool, // `:91102`
-    pub ichor: bool,               // `:91106`
-    /// `CanApplyHunterPotionEffects()` (`:91110`) — the perspective
-    /// player's `detectCreature` (buff 17, `Player.cs:10021-10024`).
+    pub broken_armor: bool,        // `:92292`
+    pub poisoned: bool,            // `:92299`
+    pub venom: bool,               // `:92305`
+    pub chlorophyte_spore: bool,   // `:92311`
+    pub potent_acid: bool,         // `:92317`
+    pub bleeding: bool,            // `:92323` (bleeding || hemorrhage)
+    pub hemorrhage: bool,          // `:92323`
+    pub midas: bool,               // `:92329`
+    pub betsys_curse: bool,        // `:92335`
+    pub oiled: bool,               // `:92341`
+    pub stinky: bool,              // `:92348`
+    pub dripping_slime: bool,      // `:92354`
+    pub dripping_sparkle_slime: bool, // `:92360`
+    pub ichor: bool,               // `:92366`
+    /// `CanApplyHunterPotionEffects()` (`:92370`) — the perspective
+    /// player's `detectCreature` (buff 17, `Player.cs:10096-10099`).
     pub hunter_active: bool,
-    /// `lifeMax > 1` (`:91110`) — the hunter arm's second gate.
+    /// `lifeMax > 1` (`:92370`) — the hunter arm's second gate.
     pub life_max_gt_1: bool,
-    /// `AppearsFriendlyToHunterPotion()` (`:91115`) — f47's predicate
+    /// `AppearsFriendlyToHunterPotion()` (`:92375`) — f47's predicate
     /// result (keep-one: `shimmer::appears_friendly_to_hunter_potion`).
     pub hunter_friendly: bool,
 }
 
-/// `NPC.GetNPCColorTintedByBuffs` (`NPC.cs:91024-91141`), verbatim arm
+/// `NPC.GetNPCColorTintedByBuffs` (`NPC.cs:92282-92401`), verbatim arm
 /// order. The running multipliers `num/num2/num3/a` start at 1 and each
 /// debuff arm multiplies then re-applies `buffColor`; ichor REPLACES the
 /// colour with (255,255,0,255); the hunter arm then floors each channel to
 /// the friendly (50,255,50) or hostile (255,50,50) tint.
 pub fn npc_color_tinted_by_buffs(color: [u8; 4], f: &NpcTintFlags) -> [u8; 4] {
     if !f.can_display_buffs {
-        return color; // `:91026-91029`
+        return color; // `:92284-92287`
     }
     let mut num = 1.0f32;
     let mut num2 = 1.0f32;
@@ -251,58 +268,58 @@ pub fn npc_color_tinted_by_buffs(color: [u8; 4], f: &NpcTintFlags) -> [u8; 4] {
         num *= 0.75;
         num2 *= 0.75;
         num3 *= 0.75;
-        c = buff_color(c, num, num2, num3, a); // `:91034-91040`
+        c = buff_color(c, num, num2, num3, a); // `:92292-92298`
     }
     if f.poisoned {
         num *= 0.65;
         num3 *= 0.75;
-        c = buff_color(c, num, num2, num3, a); // `:91041-91046`
+        c = buff_color(c, num, num2, num3, a); // `:92299-92304`
     }
     if f.venom {
         num2 *= 0.45;
         num *= 0.75;
-        c = buff_color(c, num, num2, num3, a); // `:91047-91052`
+        c = buff_color(c, num, num2, num3, a); // `:92305-92310`
     }
     if f.chlorophyte_spore {
         num *= 0.65;
         num3 *= 0.75;
-        c = buff_color(c, num, num2, num3, a); // `:91053-91058`
+        c = buff_color(c, num, num2, num3, a); // `:92311-92316`
     }
     if f.potent_acid {
         num2 *= 0.45;
         num *= 0.75;
-        c = buff_color(c, num, num2, num3, a); // `:91059-91064`
+        c = buff_color(c, num, num2, num3, a); // `:92317-92322`
     }
     if f.bleeding || f.hemorrhage {
         num2 *= 0.85;
         num3 *= 0.85;
-        c = buff_color(c, num, num2, num3, a); // `:91065-91070`
+        c = buff_color(c, num, num2, num3, a); // `:92323-92328`
     }
     if f.midas {
         num3 *= 0.3;
         num *= 0.85;
-        c = buff_color(c, num, num2, num3, a); // `:91071-91076`
+        c = buff_color(c, num, num2, num3, a); // `:92329-92334`
     }
     if f.betsys_curse {
         num *= 0.8;
         num2 *= 0.6;
-        c = buff_color(c, num, num2, num3, a); // `:91077-91082`
+        c = buff_color(c, num, num2, num3, a); // `:92335-92340`
     }
     if f.oiled {
         num *= 0.4;
         num2 *= 0.4;
         num3 *= 0.4;
-        c = buff_color(c, num, num2, num3, a); // `:91083-91089`
+        c = buff_color(c, num, num2, num3, a); // `:92341-92347`
     }
     if f.stinky {
         num *= 0.7;
         num3 *= 0.55;
-        c = buff_color(c, num, num2, num3, a); // `:91090-91095`
+        c = buff_color(c, num, num2, num3, a); // `:92348-92353`
     }
     if f.dripping_slime {
         num *= 0.8;
         num2 *= 0.8;
-        c = buff_color(c, num, num2, num3, a); // `:91096-91101`
+        c = buff_color(c, num, num2, num3, a); // `:92354-92359`
     }
     if f.dripping_sparkle_slime {
         // `NPC.cs:92360-92365`: `num3 *= 0.85f; num2 *= 0.75f;` mutate the
@@ -313,10 +330,10 @@ pub fn npc_color_tinted_by_buffs(color: [u8; 4], f: &NpcTintFlags) -> [u8; 4] {
         c = buff_color(c, num, num2, num3, a);
     }
     if f.ichor {
-        c = [255, 255, 0, 255]; // `:91106-91109`
+        c = [255, 255, 0, 255]; // `:92366-92369`
     }
     if f.hunter_active && f.life_max_gt_1 {
-        // `:91110-91139` — the Hunter-potion floor: friendly green
+        // `:92370-92399` — the Hunter-potion floor: friendly green
         // (50,255,50), hostile red (255,50,50); each channel is a `max`.
         let (b, b2, b3) = if f.hunter_friendly {
             (50u8, 255u8, 50u8)
@@ -334,7 +351,7 @@ pub fn npc_color_tinted_by_buffs(color: [u8; 4], f: &NpcTintFlags) -> [u8; 4] {
 mod tests {
     use super::*;
 
-    /// `buffColor` (`:90986-90993`): the byte truncate toward zero —
+    /// `buffColor` (`:92244-92251`): the byte truncate toward zero —
     /// 200 * 0.65f32: the exact product 129.99999523… rounds to 130.0f
     /// (within half an f32 ulp of 130), so the truncate gives 130;
     /// 100 * 0.75 = 75 exact; 255 * 0.45f32 = 114.74999… → 114.
@@ -345,7 +362,7 @@ mod tests {
         assert_eq!(buff_color([10, 20, 30, 40], 1.0, 1.0, 1.0, 1.0), [10, 20, 30, 40]);
     }
 
-    /// `:91026-91029`: `canDisplayBuffs == false` returns the colour
+    /// `:92284-92287`: `canDisplayBuffs == false` returns the colour
     /// untouched — even with every debuff + the hunter arm armed.
     #[test]
     fn w4_g78_no_display_returns_untouched() {
@@ -360,7 +377,7 @@ mod tests {
         assert_eq!(npc_color_tinted_by_buffs([10, 20, 30, 255], &f), [10, 20, 30, 255]);
     }
 
-    /// `:91110-91139`: the hunter floor — a dark hostile NPC lifts to
+    /// `:92370-92399`: the hunter floor — a dark hostile NPC lifts to
     /// (255,50,50), a friendly one to (50,255,50); a channel already above
     /// the floor is kept (the `max`).
     #[test]
@@ -379,7 +396,7 @@ mod tests {
         assert_eq!(npc_color_tinted_by_buffs([0, 0, 0, 255], &friendly), [50, 255, 50, 255]);
     }
 
-    /// `:91110`: the hunter arm needs BOTH `detectCreature` AND
+    /// `:92370`: the hunter arm needs BOTH `detectCreature` AND
     /// `lifeMax > 1` — a 1-life critter (the gold critters' lifeMax 5 pass,
     /// but a 1-life dummy does not) or an inactive potion floors nothing.
     #[test]
@@ -393,7 +410,7 @@ mod tests {
         assert_eq!(npc_color_tinted_by_buffs([0, 0, 0, 255], &f), [0, 0, 0, 255]);
     }
 
-    /// `:91106-91109`: ichor REPLACES the colour with (255,255,0,255)
+    /// `:92366-92369`: ichor REPLACES the colour with (255,255,0,255)
     /// BEFORE the hunter floor — a hostile hunter-lit ichored NPC keeps
     /// G 255 (above the 50 floor) and lifts B to 50.
     #[test]
@@ -428,9 +445,9 @@ mod tests {
 
     // ---- the WIRING witnesses (the buff fold + the G6 tint key) ----
 
-    /// `UpdateNPC_BuffSetFlags`' ids (`NPC.cs:91981-92108`): the fold maps
+    /// `UpdateNPC_BuffSetFlags`' ids (`NPC.cs:93243-93370`): the fold maps
     /// each buff id to its flag; the `FindBuffIndex` immune gate hides an
-    /// immune buff (the slime's Poisoned-20 row, `NPCID.cs:6079-6084`).
+    /// immune buff (the slime's Poisoned-20 row, `ID/NPCID.cs:398-404`).
     #[test]
     fn w4_g78_the_buff_fold_maps_the_csharp_ids() {
         let mut n = Npc::new(crate::npc::NpcKind::DemonEye, 0.0, 0.0, 1, 0.0);
@@ -451,8 +468,8 @@ mod tests {
         assert!(!tint_flags_from_buffs(&s).poisoned);
     }
 
-    /// `NPC.cs:18008-18021`: the Golem body/head/fists (245-248) clear
-    /// `canDisplayBuffs`; the FREE head (249, `:18023-18026`) keeps it true.
+    /// `NPC.cs:18052-18066`: the Golem body/head/fists (245-248) clear
+    /// `canDisplayBuffs`; the FREE head (249, `:18067-18070`) keeps it true.
     #[test]
     fn w4_g78_the_golem_parts_refuse_the_display() {
         use crate::npc::NpcKind::*;
@@ -493,7 +510,8 @@ mod tests {
     /// a04-S05-086-3 — the Hunter-potion inputs ride the parameterised
     /// fold: `detectCreature` (`hunter_active`) + the friendly predicate
     /// (`hunter_friendly`) reach the chain (`NPC.cs:92370-92399`), the
-    /// plain `tint_flags_from_buffs` keeps both false.
+    /// plain `tint_flags_from_buffs` keeps both false (the live draw site
+    /// calls [`tint_flags_from_buffs_with`]).
     #[test]
     fn a04_s05_086_3_the_hunter_inputs_reach_the_fold() {
         let n = Npc::new(crate::npc::NpcKind::DemonEye, 0.0, 0.0, 1, 0.0);
@@ -560,15 +578,81 @@ mod tests {
     /// The LIVE chain end-to-end: a poisoned DemonEye's light colour
     /// [200,200,200] rides the fold + the chain → R 200·0.65f32 = 130 (the
     /// 129.99999523 product rounds to 130.0f), G untouched 200, B
-    /// 200·0.75 = 150. The hunter floor stays OFF (hunter_active false —
-    /// the contested threading, research/77 §2).
+    /// 200·0.75 = 150. The plain fold keeps the hunter inputs `false` (the
+    /// live draw site calls [`tint_flags_from_buffs_with`]).
     #[test]
     fn w4_g78_the_wired_chain_tints_a_poisoned_npc() {
         let mut n = Npc::new(crate::npc::NpcKind::DemonEye, 0.0, 0.0, 1, 0.0);
         n.buffs.add_buff(20, 600);
         let f = tint_flags_from_buffs(&n);
-        assert!(!f.hunter_active, "the contested input stays false");
+        assert!(!f.hunter_active, "the plain fold keeps the hunter input false");
         assert_eq!(npc_color_tinted_by_buffs([200, 200, 200, 255], &f), [130, 200, 150, 255]);
+    }
+
+    /// W4-g78 wiring — the Hunter floor reaches the LIVE draw inputs: the
+    /// perspective player's `detectCreature` + the NPC's friendly predicate
+    /// (`NPC.cs:92266-92275`) feed `tint_flags_from_buffs_with`; a
+    /// debuff-free hostile DemonEye lifts to (255,50,50), a town NPC to
+    /// (50,255,50) (`NPC.cs:92370-92399`).
+    #[test]
+    fn w4_g78_the_live_hunter_inputs_tint_a_clean_npc() {
+        let mut hostile = Npc::new(crate::npc::NpcKind::DemonEye, 0.0, 0.0, 1, 0.0);
+        hostile.max_hp = 100; // lifeMax > 1
+        assert!(!appears_friendly_to_hunter_potion(&hostile));
+        let f = tint_flags_from_buffs_with(
+            &hostile,
+            true,
+            appears_friendly_to_hunter_potion(&hostile),
+        );
+        assert_eq!(
+            npc_color_tinted_by_buffs([0, 0, 0, 255], &f),
+            [255, 50, 50, 255],
+            "hostile hunter floor"
+        );
+        let mut town = Npc::new(crate::npc::NpcKind::Merchant, 0.0, 0.0, 1, 0.0);
+        town.max_hp = 100;
+        assert!(appears_friendly_to_hunter_potion(&town));
+        let f = tint_flags_from_buffs_with(
+            &town,
+            true,
+            appears_friendly_to_hunter_potion(&town),
+        );
+        assert_eq!(
+            npc_color_tinted_by_buffs([0, 0, 0, 255], &f),
+            [50, 255, 50, 255],
+            "friendly hunter floor"
+        );
+        // Potion off: no floor even for an eligible NPC.
+        let f = tint_flags_from_buffs_with(&hostile, false, false);
+        assert_eq!(npc_color_tinted_by_buffs([0, 0, 0, 255], &f), [0, 0, 0, 255]);
+        // lifeMax == 1: the hunter arm's `lifeMax > 1` gate refuses the floor.
+        let mut one_life = hostile;
+        one_life.max_hp = 1;
+        let f = tint_flags_from_buffs_with(
+            &one_life,
+            true,
+            appears_friendly_to_hunter_potion(&one_life),
+        );
+        assert_eq!(npc_color_tinted_by_buffs([0, 0, 0, 255], &f), [0, 0, 0, 255]);
+    }
+
+    /// The G6 key: while the potion is armed an eligible NPC's [`hunter_key`]
+    /// is non-zero and `npc::render_key` changes with it; a potion-free
+    /// frame, a Golem (canDisplayBuffs false) and a 1-life NPC contribute 0.
+    #[test]
+    fn w4_g78_the_hunter_key_tracks_the_potion() {
+        let mut n = Npc::new(crate::npc::NpcKind::DemonEye, 0.0, 0.0, 1, 0.0);
+        n.max_hp = 100;
+        assert_ne!(hunter_key(&n), 0);
+        let off = crate::npc::render_key(std::slice::from_ref(&n), false);
+        let on = crate::npc::render_key(std::slice::from_ref(&n), true);
+        assert_ne!(on, off, "a potion gain must rebuild the cached range");
+        let mut g = Npc::new(crate::npc::NpcKind::Golem, 0.0, 0.0, 1, 0.0);
+        g.max_hp = 100;
+        assert_eq!(hunter_key(&g), 0, "Golem clears canDisplayBuffs");
+        let mut dummy = n;
+        dummy.max_hp = 1;
+        assert_eq!(hunter_key(&dummy), 0, "lifeMax > 1 gate");
     }
 
     /// c1203 residual witness (cross-file: `npc_buffs.rs`/`npc.rs`): C#

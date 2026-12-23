@@ -3888,6 +3888,33 @@ mod tests {
         }
         assert_eq!(zombie_asset(24), "Zombie_24");
         assert_eq!(zombie_asset(87), "Zombie_87");
+        // AUDIT-4 c0151-c0157 — the full 131-entry SoundZombie bank: the
+        // previously missing slots 9/20/105/121-125 name their own asset
+        // instead of falling into the Zombie_0 fallback (Pigron style 9,
+        // type-378 style 124).
+        for slot in [9usize, 20, 105, 121, 122, 123, 124, 125] {
+            let expected = format!("Zombie_{slot}");
+            assert_eq!(zombie_asset(slot), expected.as_str(), "slot {slot}");
+        }
+        assert_eq!(zombie_asset(9), "Zombie_9");
+        assert_eq!(zombie_asset(124), "Zombie_124");
+        // AUDIT-4 c0154 — a Style outside the 131-entry SoundZombie bank is
+        // the C# out-of-range index (`LegacySoundPlayer.cs:1141`/`:1041`)
+        // throwing into the outer catch -> null BEFORE any pitch draw.
+        for (case, style) in [(29u32, 131u32), (29, 500), (32, 131), (32, 200)] {
+            let mut state = Rolls::new();
+            assert!(
+                critter_legacy_voice(
+                    case,
+                    style,
+                    &mut signed_roll(&mut state, &|_, _, _| Some(0)),
+                    &|_| false,
+                )
+                .is_none(),
+                "case {case} style {style} is outside SoundZombie[131]"
+            );
+            assert_eq!(state.calls, 0, "case {case} style {style}: no draw");
+        }
         // The busy-slot guard refuses BEFORE the pitch draw (the case-29
         // contract the idle plays inherit).
         let mut state = Rolls::new();

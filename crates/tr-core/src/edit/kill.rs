@@ -439,6 +439,14 @@ pub struct TileKill {
     /// `square_tile_frame_ordered` when `Check2x2` breaks; the app drains it
     /// through the projectile pool (`break_tile_inner` / `replicated_break`).
     pub boulder_projectiles: Vec<(u16, f32, f32, i32)>,
+    /// c24269 — the hit-cell `KillTile_PlaySounds` + dust inputs of every real
+    /// `kill_tile_cascading` death folded into this record: `(hit x, hit y,
+    /// pre-kill Tile)`, the top-level cell first then the cascade's nested
+    /// kills (`merge_cascade_record`). Empty for survived/fail/synthetic
+    /// records. `resolve_edit_kills_on_stream` replays the hit-cell sound and
+    /// dust loop from it (liquid/growth/placement `KillTile` calls run the
+    /// same `WorldGen.KillTile` body as the player break).
+    pub hit_cells: Vec<(i32, i32, Tile)>,
 }
 
 // The ring walk's re-entrancy cap (`square_tile_frame` → the check → the
@@ -603,7 +611,69 @@ pub fn kill_tile_with_chests(
         &mut destroy_object,
         rng,
         &chest_holds_items,
+        None,
     )
+}
+
+/// [`kill_tile`] with an observer for every nested 481-483 cascade cell: the
+/// hook fires at the C# nested `KillTile(nx, ny)` entry position
+/// (`WorldGen.cs:64460-64461`), i.e. after the parent's `genRand.Next(num16)`
+/// roll and the source deactivation, BEFORE the child's own dust loop, sound
+/// and chain. The app uses it to run the per-cell `KillTile_MakeTileDust`
+/// (3× for 481-483) and `KillTile_PlaySounds` inline, keeping the dust RNG
+/// draws interleaved with the cascade rolls exactly as in C#.
+pub fn kill_tile_with_cascade_hook(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    no_item: bool,
+    rng: &mut UnifiedRandom,
+    hook: &mut dyn FnMut(&World, &mut UnifiedRandom, i32, i32, &Tile),
+) -> Option<TileKill> {
+    let mut destroy_object = false;
+    kill_tile_cascading(
+        world,
+        x,
+        y,
+        no_item,
+        &mut destroy_object,
+        rng,
+        &|_, _| false,
+        Some(hook),
+    )
+}
+
+thread_local! {
+    /// `Main.netMode == 1` for the `KillTile` cascade on this thread: set by
+    /// [`kill_tile_with_chests_net`] for the `17` reader's client arm so the
+    /// `57` (`WorldGen.cs:64367`) and `481-483` (`:64418`) chains skip, matching
+    /// the C# `Main.netMode != 1` gates (c24262).
+    static NET_CLIENT_KILL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn net_client_kill() -> bool {
+    NET_CLIENT_KILL.with(|f| f.get())
+}
+
+/// [`kill_tile_with_chests`] with the `Main.netMode == 1` (client) gate that
+/// `WorldGen.KillTile` carries for the `57` goodWorld thorn chain (`:64367`)
+/// and the `481-483` cracked-brick chain (`:64418`): on a client neither the
+/// nested kills nor the `genRand` rolls nor the debris projectile run (the
+/// server's `17`/`20` replies deliver them). `net_client == false` keeps the
+/// single-player/host behaviour (the [`kill_tile_with_chests`] seam).
+pub fn kill_tile_with_chests_net(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    no_item: bool,
+    rng: &mut UnifiedRandom,
+    chest_holds_items: impl Fn(i32, i32) -> bool,
+    net_client: bool,
+) -> Option<TileKill> {
+    let prev = NET_CLIENT_KILL.with(|f| f.replace(net_client));
+    let result = kill_tile_with_chests(world, x, y, no_item, rng, chest_holds_items);
+    NET_CLIENT_KILL.with(|f| f.set(prev));
+    result
 }
 
 /// `WorldGen.KillTile(i, j, fail: true, effectOnly: true)`'s record half
@@ -871,6 +941,7 @@ fn kill_tile_cascading(
     destroy_object: &mut bool,
     rng: &mut UnifiedRandom,
     chest_holds_items: &dyn Fn(i32, i32) -> bool,
+    mut hook: Option<&mut dyn FnMut(&World, &mut UnifiedRandom, i32, i32, &Tile)>,
 ) -> Option<TileKill> {
     // :64147-64150 (bounds) and :64157-64160 (inactive) — `remove_tile`
     // covers both; the cell keeps its wall and liquid (:64514-64550 clear
@@ -1018,6 +1089,7 @@ fn kill_tile_cascading(
     // seed case). The record is built first so the nested folds have a sink.
     let mut kill = TileKill {
         kind,
+        hit_cells: vec![(x, y, head)],
         ..Default::default()
     };
     if let Some(event) = tree_drop {
@@ -1036,7 +1108,7 @@ fn kill_tile_cascading(
     // consuming `genRand.Next(2)` only when the neighbour is active; a
     // qualifying thorn without solid ground dies (`noItem: true`) and throws
     // a debris projectile type 40.
-    if kind == 57 && good_world {
+    if kind == 57 && good_world && !net_client_kill() {
         for (dx, dy) in [
             (-1, 0),
             (1, 0),
@@ -1060,9 +1132,16 @@ fn kill_tile_cascading(
                 && neighbour.kind == 57
                 && !solid_tile(world, nx, ny + 1)
             {
-                if let Some(inner) =
-                    kill_tile_cascading(world, nx, ny, true, destroy_object, rng, chest_holds_items)
-                {
+                if let Some(inner) = kill_tile_cascading(
+                    world,
+                    nx,
+                    ny,
+                    true,
+                    destroy_object,
+                    rng,
+                    chest_holds_items,
+                    None,
+                ) {
                     merge_cascade_record(&mut kill, inner);
                 }
                 kill.brick_debris.push((nx, ny, 40));
@@ -1077,7 +1156,7 @@ fn kill_tile_cascading(
     // active neighbour, then the 481-483 range gate. The hit cell's own
     // debris projectile is `type - 481 + 736`.
     let mut source_deactivated = false;
-    if (481..=483).contains(&kind) {
+    if !net_client_kill() && (481..=483).contains(&kind) {
         for (idx, (dx, dy)) in [
             (-1, 0),
             (1, 0),
@@ -1108,9 +1187,27 @@ fn kill_tile_cascading(
                 }
                 touch(world, x, y);
                 source_deactivated = true;
-                if let Some(inner) =
-                    kill_tile_cascading(world, nx, ny, true, destroy_object, rng, chest_holds_items)
-                {
+                // Nested `KillTile(nx, ny)` entry (`:64165-64173`): a `2`
+                // breakability refusal returns before its sound/dust/chain.
+                if check_tile_breakability(world, nx, ny) == 2 {
+                    continue;
+                }
+                // Observer at the child's `KillTile` entry position:
+                // `KillTile_PlaySounds` + the child's dust loop run here,
+                // before the child's own chain rolls (the C# order).
+                if let Some(h) = hook.as_deref_mut() {
+                    h(&*world, &mut *rng, nx, ny, &neighbour);
+                }
+                if let Some(inner) = kill_tile_cascading(
+                    world,
+                    nx,
+                    ny,
+                    true,
+                    destroy_object,
+                    rng,
+                    chest_holds_items,
+                    hook.as_deref_mut(),
+                ) {
                     merge_cascade_record(&mut kill, inner);
                 }
             }
@@ -1231,6 +1328,7 @@ pub(crate) fn merge_cascade_record(kill: &mut TileKill, inner: TileKill) {
     kill.super_npc_spawns.extend(inner.super_npc_spawns);
     kill.super_projectile_spawns.extend(inner.super_projectile_spawns);
     kill.boulder_projectiles.extend(inner.boulder_projectiles);
+    kill.hit_cells.extend(inner.hit_cells);
 }
 
 /// The `KillTile` TE item arms' anchor decode (`WorldGen.cs:64284-64319`):
@@ -2153,6 +2251,7 @@ fn square_tile_frame_ordered(
                             &mut destroy_object,
                             rng,
                             &|_, _| false,
+                            None,
                         ) {
                             if !inner.survived {
                                 kill.cell_kills.push(CellKillEvent {
@@ -2557,9 +2656,16 @@ fn kill_plan_cells(
                 }
             }
         }
-        if let Some(inner) =
-            kill_tile_cascading(world, mx, my, false, destroy_object, rng, chest_holds_items)
-        {
+        if let Some(inner) = kill_tile_cascading(
+            world,
+            mx,
+            my,
+            false,
+            destroy_object,
+            rng,
+            chest_holds_items,
+            None,
+        ) {
             if !inner.survived {
                 if let Some(pre) = pre {
                     kill.cell_kills.push(CellKillEvent {
@@ -2603,6 +2709,11 @@ pub fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     if t.kind == 484 && !world.tile_solid_484 {
         return false;
     }
+    // `Main.tileSolid[190]`/`[192]` live slots: SmoothWorld clears both
+    // (`:16707-16708`), Piles restores both (`:19608-19609`).
+    if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
+        return false;
+    }
     t.active()
         && !t.inactive()
         && td::TILE_SOLID.has(t.kind)
@@ -2628,6 +2739,11 @@ pub(crate) fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bo
     // `Main.tileSolid[484]` live slot (`World::tile_solid_484`): the gen
     // settle tails clear the RollingCactus 484 (`WorldGen.cs:16303`/`:21484`).
     if t.kind == 484 && !world.tile_solid_484 {
+        return false;
+    }
+    // `Main.tileSolid[190]`/`[192]` live slots: SmoothWorld clears both
+    // (`:16707-16708`), Piles restores both (`:19608-19609`).
+    if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
         return false;
     }
     t.active()
@@ -2659,6 +2775,11 @@ pub(crate) fn solid_tile_allow_top_slope(world: &World, x: i32, y: i32) -> bool 
     if t.kind == 484 && !world.tile_solid_484 {
         return false;
     }
+    // `Main.tileSolid[190]`/`[192]` live slots: SmoothWorld clears both
+    // (`:16707-16708`), Piles restores both (`:19608-19609`).
+    if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
+        return false;
+    }
     t.active()
         && (td::TILE_SOLID.has(t.kind) || t.kind == 380)
         && ((!td::SET_PLATFORMS.has(t.kind) && !t.bottom_slope())
@@ -2685,6 +2806,11 @@ pub(crate) fn solid_tile_allow_left_slope(world: &World, x: i32, y: i32) -> bool
     if t.kind == 484 && !world.tile_solid_484 {
         return false;
     }
+    // `Main.tileSolid[190]`/`[192]` live slots: SmoothWorld clears both
+    // (`:16707-16708`), Piles restores both (`:19608-19609`).
+    if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
+        return false;
+    }
     t.active()
         && td::TILE_SOLID.has(t.kind)
         && !t.half_brick()
@@ -2709,6 +2835,11 @@ pub(crate) fn solid_tile_allow_right_slope(world: &World, x: i32, y: i32) -> boo
     // `Main.tileSolid[484]` live slot (`World::tile_solid_484`): the gen
     // settle tails clear the RollingCactus 484 (`WorldGen.cs:16303`/`:21484`).
     if t.kind == 484 && !world.tile_solid_484 {
+        return false;
+    }
+    // `Main.tileSolid[190]`/`[192]` live slots: SmoothWorld clears both
+    // (`:16707-16708`), Piles restores both (`:19608-19609`).
+    if (t.kind == 190 && !world.tile_solid_190) || (t.kind == 192 && !world.tile_solid_192) {
         return false;
     }
     t.active()
@@ -5396,7 +5527,8 @@ fn kill_tree_cell(
     // `KillTile`'s own `KillTile_DropItems` (the plant family 3/24/73/110/
     // 201/637/703; the tree kinds' per-cell table is empty/suppressed).
     let pre = world.tile(x, y).filter(|t| t.active()).copied();
-    if let Some(inner) = kill_tile_cascading(world, x, y, no_item, destroy_object, rng, &|_, _| false)
+    if let Some(inner) =
+        kill_tile_cascading(world, x, y, no_item, destroy_object, rng, &|_, _| false, None)
     {
         if !inner.survived {
             if let Some(pre) = pre {
@@ -15326,6 +15458,49 @@ mod tests {
                 prefix: 0,
                 stack: 1,
             }));
+    }
+
+    /// c27539/c27540 — the TE `DropItem` arms carry `item.prefix` to the
+    /// spawn (`TEItemFrame.cs:64`, `TEFoodPlatter.cs:65`, `TEWeaponsRack.cs:131`,
+    /// `TEDeadCellsDisplayJar.cs:64`); a reforged stored item must keep it.
+    #[test]
+    fn c27539_te_item_break_carries_stored_prefix() {
+        let cases: &[(u16, TeKind, i32, i32, i32)] = &[
+            (395, TeKind::ItemFrame, 18, 2, 2),
+            (471, TeKind::WeaponsRack, 17, 3, 3),
+            (520, TeKind::FoodPlatter, 19, 1, 1),
+            (698, TeKind::DeadCellsDisplayJar, 18, 1, 2),
+        ];
+        for &(kind, te, ay, wdt, hgt) in cases {
+            let mut w = object_world();
+            for dx in 0..wdt {
+                for dy in 0..hgt {
+                    set_object_cell(
+                        &mut w,
+                        10 + dx,
+                        ay + dy,
+                        kind,
+                        (dx * 18) as i16,
+                        (dy * 18) as i16,
+                    );
+                }
+            }
+            te_item(&mut w, te, 10, ay, 1234);
+            if let TeData::Item(Some(it)) = &mut w
+                .tile_entities
+                .get_at_mut(10, ay as i16)
+                .expect("the placed TE")
+                .data
+            {
+                it.prefix = 42;
+            }
+            let kill = kill_tile_rng(&mut w, 10, ay, false).unwrap();
+            assert_eq!(
+                kill.object_drops[0].prefix,
+                Some(42),
+                "kind {kind}: the stored prefix rides ObjectDrop::prefix"
+            );
+        }
     }
 
     /// B3-2 — `KillTile`'s item-frame/rack/platter/jar arms

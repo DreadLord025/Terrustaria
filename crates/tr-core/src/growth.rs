@@ -111,6 +111,18 @@ pub(crate) use trees::ALLOWS_PLANTS_TO_GROW;
 // S1-K-3: the decorations family lives in `growth/decorations.rs`; the public
 // seams stay on `growth` (verbatim move, behaviour frozen).
 pub use decorations::{check_cat_tail, grow_cat_tail, grow_check_seaweed, place_dye, plant_dye};
+pub(crate) use decorations::place_underwater_plant_runtime;
+
+/// `WorldGen.PlaceCatTail` (`WorldGen.cs:59221-59335`) on the caller's live
+/// `genRand` stream — the `PlaceTile` 519 arm and the 71 mushroom-grass arm.
+pub(crate) fn place_cat_tail_runtime(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    rng: &mut UnifiedRandom,
+) -> (i32, i32) {
+    underground_tail::place_cat_tail_with_rng(world, x, y, rng)
+}
 use decorations::{grow_web, try_growing_abigails_flower};
 
 // S1-K-3d: the herbs family lives in `growth/herbs.rs`; the public seams
@@ -653,7 +665,7 @@ fn copy_paint_and_coating(world: &mut World, dst: usize, src: usize) {
 /// grass / bamboo under `(x, y)` — the wall/surface guard, the water-depth
 /// window (2..5), the density gates and the write. Returns whether a stalk
 /// landed.
-fn place_bamboo(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) -> bool {
+pub(crate) fn place_bamboo(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) -> bool {
     let min_depth = 2;
     let max_depth = 5;
     let num3 = rng.next_range(1, 21);
@@ -1474,7 +1486,7 @@ fn overworld_mushroom_growth(
         // The `& flag10` (PlayerLOS) evaluates the grow regardless — the FX
         // gate only suppresses the cosmetic shake (unported).
         if rng.next_max(300) == 0 {
-            let _ = crate::growth::try_growing_tree_by_type(world, 5, i, j, rng);
+            let _ = crate::growth::trees::try_growing_tree_by_type_runtime(world, 5, i, j, rng);
         }
     }
     // The 3×3 mud→mushroom-grass scan (`:75561-75582`). `color5` is the
@@ -2739,7 +2751,7 @@ fn place_oasis_plant_runtime(
 /// `genRand`: the wall/active/liquid refusals, the solid-sand floor below
 /// (`SolidTileAllowBottomSlope` + `Conversion.Sand`), the water check, then
 /// the 529 write with `Next(5)*18` frameX. Returns whether it planted.
-fn plant_sea_oat_runtime(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) -> bool {
+pub(crate) fn plant_sea_oat_runtime(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) -> bool {
     // `:58301` — the cell refusals + the floor probe.
     let here = world.tile(x, y);
     if here.is_some_and(|t| t.wall > 0 || t.active() || t.liquid > 0) {

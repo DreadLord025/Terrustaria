@@ -16,6 +16,7 @@ pub(crate) mod cursor_item_icon;
 pub(crate) mod gfx_quality;
 pub(crate) mod clock;
 pub(crate) mod editing;
+pub(crate) mod door_helper;
 pub(crate) mod extract;
 pub(crate) mod growth;
 pub(crate) mod items;

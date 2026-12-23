@@ -1222,6 +1222,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         if rp.chat_overhead.time_left > 0 {
             rp.chat_overhead.time_left -= 1;
         }
+        // `Player.cs:18895-18898` (`ResetEffects`): the brain-of-confusion
+        // dodge animation counter decays one per tick.
+        if rp.brain_of_confusion_dodge_animation_counter > 0 {
+            rp.brain_of_confusion_dodge_animation_counter -= 1;
+        }
     }
     // a08-r01-4 — `Player.ZoneDesert`/`ZoneSnow` are `SceneMetrics` copies
     // (`Player.cs:167xx`); the starving drain's doubling arm
@@ -1255,6 +1260,9 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     // `tileRangeX/Y` from `FarPlacementRangePower` (`:18916-18928`).
     let power_god_mode = app.creative_powers.god_mode();
     let power_far_placement = app.creative_powers.far_placement_range();
+    // `Main.IsJourneyMode` (`Main.cs:2833`: `GameMode == 3`) gates the
+    // `FarPlacementRangePower` doubling in `ResetEffects` (`:18918`).
+    let journey_mode = app.world.game_mode == 3;
     let input = player_input(app, &binds, map_open, text_input, hold_right, hold_jump);
     // c26608 / c26613 — the ghost arm (`Ghost()` `Player.cs:6719-6724`) and the
     // death-screen respawn-skip edge (`Main.cs:46513`) read the RAW
@@ -1710,7 +1718,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         // gate as the block above (`:25672` after the early returns).
         if !p.dead && !p.ghost {
             p.creative_god_mode = power_god_mode || p.debug_god_mode;
-            p.far_placement_range = power_far_placement;
+            p.far_placement_range = power_far_placement && journey_mode;
         }
         // The `Player.SceneMetrics` snapshot (`Main.SceneMetrics` is the
         // global the source reads): the frame's `update_scene` scan feeds
@@ -1863,17 +1871,14 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 let was_cooling = p.acc_snapping_stone_cooldown > 0;
                 p.update_snapping_stone();
                 if was_cooling && p.acc_snapping_stone_cooldown == 0 {
-                    let recharge_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                    if let Some(cue) =
-                        crate::snapping_stone::snapping_stone_recharge(p, recharge_rng)
-                    {
-                        let sound_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                        crate::snapping_stone::play_striking_sound(
-                            &mut app.audio,
-                            cue,
-                            sound_rng,
-                        );
-                    }
+                    // c26610 — `Player.cs:28607-28623`: the recharge cue FIRST
+                    // (its case-2 `Next(-6, 7)` pitch draw on `UpdatePlayers`),
+                    // then the burst's dust draws.
+                    crate::snapping_stone::snapping_stone_recharge_play(
+                        p,
+                        &mut app.audio,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    );
                 }
                 crate::projectile_harpy_charm::update_harpy_charm_mut(
                     p,
@@ -1961,17 +1966,14 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 let was_cooling = p.acc_snapping_stone_cooldown > 0;
                 p.update_snapping_stone();
                 if was_cooling && p.acc_snapping_stone_cooldown == 0 {
-                    let recharge_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                    if let Some(cue) =
-                        crate::snapping_stone::snapping_stone_recharge(p, recharge_rng)
-                    {
-                        let sound_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                        crate::snapping_stone::play_striking_sound(
-                            &mut app.audio,
-                            cue,
-                            sound_rng,
-                        );
-                    }
+                    // c26610 — `Player.cs:28607-28623`: the recharge cue FIRST
+                    // (its case-2 `Next(-6, 7)` pitch draw on `UpdatePlayers`),
+                    // then the burst's dust draws.
+                    crate::snapping_stone::snapping_stone_recharge_play(
+                        p,
+                        &mut app.audio,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    );
                 }
                 // `Player.cs:24743` — Update_HarpyCharm right after
                 // Update_SnappingStone (`:24742`), before Update_AmmoCycler
@@ -2144,188 +2146,13 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             app.respawn_skip_available = false;
             app.respawn_skip_frames = 0;
         }
-        // The quick-grapple fire: the `controlHook` press edge fires
-        // `QuickGrapple` (`Player.cs:27670-27681` + `:6296-6478`) — one hook
-        // out at a time (the vanilla `num7 = 1` recycle path for the
-        // single-hook items), aimed at the mouse world position.
-        // The edge is the C#'s per-player `releaseHook` latch
-        // (`Player.cs:27481-27489`) — the port used a process-global
-        // stand-in, which made the edge fire for the wrong player.
-        let hook_edge = if input.hook {
-            let edge = p.release_hook;
-            p.release_hook = false;
-            edge
-        } else {
-            p.release_hook = true;
-            false
-        };
-        // `:6298-6301` — `CCed || tongued || dead` refuses the fire BEFORE any
-        // dismount (`QuickGrapple` returns at the head). The mount dismount
-        // (`:6334-6337`) sits INSIDE this gate — a CCed/tongued/dead player
-        // keeps the mount (the C# never reaches `TryDismount`).
-        //
-        // F7-2 — `:6325-6333`: after the item pick but BEFORE the dismount,
-        // `flag3 = mount.Active && DismountOnItemUse && CanDismount && noItems
-        // && !cursed`; `if (noItems && !flag3) return;`. `ignoreCursed` is
-        // false here, so `can_use_item_past_no_items` (the shared
-        // `ItemCheck_TryStartUse` gate, `:52140-52148`) is the exact test.
-        // A Cursed/noItems player can no longer quick-grapple; a
-        // dismounts-on-item-use mount keeps the escape.
-        if hook_edge
-            && !p.dead
-            && !p.cced()
-            && !p.tongued
-            && p.can_use_item_past_no_items(&app.world, false)
-        {
-            // `QuickGrapple` (`Player.cs:6296-6478`) in the source's order:
-            // the item pick (`:6320-6323` — a null item returns BEFORE any
-            // dismount), then `:6325-6333`'s noItems gate, then the
-            // CanUseHooks dismount (`:6334-6337`), the fire-time gate
-            // (`:6399`), the DismountsOnItemUse early dismount (`:6403-6406`),
-            // the blacklist rebuild (`:6407`), the UseSound (`:6408`), the
-            // oldest-hook recycle (`:6416-6419`, `num7` of the ORIGINAL shoot),
-            // THEN the Dual (`:6420-6428`) / Lunar (`:6430-6458`) kind cycles,
-            // and only then the spawn (`:6460-6478`).
-            let owner = app.local_id as u8;
-            let (flight, attached) = app.projectiles.hook_counts(owner);
-            // `Player.QuickGrapple_GetItemToUse` (`Player.cs:6470-6489`): the
-            // grapple slot (the misc-equip 4) first, then the inventory — the
-            // first item whose `shoot` is a grappling hook. The C# returns
-            // when no hook item is held (`:6320-6323`); `TR_HOOK` is only an
-            // explicit screenshot/test pin, never a default grant.
-            let item_hook = crate::grapple::quick_grapple_item_kind(
-                &app.equip.misc_equips,
-                &app.inventory,
-            );
-            if item_hook.is_none() && hook_type.is_none() {
-                // `:6320-6323` — no hook item: `QuickGrapple` returns before
-                // the dismount, the budgets, the sound and the spawn.
-            } else {
-            // `Player.QuickGrapple` (`Player.cs:6320-6323`): a mount not in the
-            // CanUseHooks set dismounts before the hook fires — the set is
-            // {54, 57-60} (`mount::can_use_hooks`).
-            if p.mount.is_active() && !crate::mount::can_use_hooks(p.mount.kind()) {
-                p.try_dismount(&app.world);
-            }
-            let mut kind = item_hook
-                .map(|(_, shoot)| shoot)
-                .or_else(|| hook_type.map(|h| h as u16))
-                .unwrap_or(crate::projectile::HOOK);
-            // `:6342-6398` — the budgets read the ORIGINAL `item.shoot` (`num`),
-            // before the kind cycles rewrite it.
-            let original_shoot = kind;
-            // `:6399-6402` — the in-flight gate (`num4 >= max(1, num6 - num5)`).
-            // The C# `return` exits `QuickGrapple` ONLY — the rest of
-            // `Player.Update` (movement, the mount key, the pull bridge) still
-            // runs. The port wraps the fire tail in the gate's inverse instead
-            // of returning out of the whole player tick.
-            if crate::grapple::fire_allowed(flight, attached, original_shoot) {
-            // `:6403-6406` — a DismountsOnItemUse mount early-dismounts once
-            // the in-flight budget passed, before the blacklist rebuild and
-            // the UseSound.
-            if p.mount.is_active() && p.mount.dismount_on_item_use() {
-                p.try_early_dismount(&app.world);
-            }
-            // `:6407` — rebuild the owner's refused-tile set before the fire.
-            app.projectiles.rebuild_hook_blacklist(&app.world, owner);
-            // S1-E-21f — `QuickGrapple`'s fire sound (`Player.cs:6395`):
-            // `PlaySound(item.UseSound, base.position)` — the hook item's
-            // own use-sound row at the TOP-LEFT, after the fire-time gates
-            // passed (the `:6399` budget return precedes it) and BEFORE the
-            // recycle/spawn. The style façade's `GetRandomPitch` NextFloat
-            // rides the audio-only stream; the case-2 pitch rides
-            // `UpdatePlayers` (the fire runs inside `Player.Update`,
-            // `Main.cs:18034`). No granting item (the `TR_HOOK` pin) means
-            // no `UseSound` — silent, like the C#'s null-item return
-            // (`:6320-6323`). KEPT from wave 2 (S1-E-21f).
-            if let Some((item_kind, _)) = item_hook {
-                if let Some((idx, pitch)) = crate::item::initial_use_sound(item_kind) {
-                    app.audio.play_use_sound(
-                        idx,
-                        p.x,
-                        p.y,
-                        pitch,
-                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    );
-                }
-            }
-            // `:6413-6415` — the spawn reads `item.shootSpeed`/`damage`/
-            // `knockBack` (the per-item rows; the `TR_HOOK` pin keeps the
-            // Hook's 11.5 / 0 / 7 stand-in until the granting items land).
-            let (shoot_speed, damage, knock_back) = item_hook
-                .and_then(|(item_kind, _)| crate::itemdata::ITEMS.get(item_kind as usize))
-                .map(|d| (d.shoot_speed, d.damage.max(0), d.knock_back))
-                .unwrap_or((11.5, 0, 7.0));
-            // `:6416-6419` — the recycle: the lowest-`timeLeft` hook of this
-            // owner dies once the total reaches `num7` (the ORIGINAL shoot's
-            // budget, read before the kind cycles).
-            if crate::grapple::recycles_oldest(flight, attached, original_shoot) {
-                if let Some(i) = app
-                    .projectiles
-                    .slots()
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, pr)| {
-                        pr.active
-                            && pr.owner == owner
-                            && proj_data(pr.kind).is_some_and(|d| d.ai_style == 7)
-                    })
-                    .min_by_key(|(_, pr)| pr.time_left)
-                    .map(|(i, _)| i)
-                {
-                    app.projectiles.kill(i);
-                }
-            }
-            // `:6420-6428` — the Dual Hook's colour swap: a blue head (73)
-            // already out (any state) means the new shot is the red one (74).
-            if original_shoot == crate::projectile::DUAL_HOOK_BLUE {
-                let blue_out = app.projectiles.slots().iter().any(|pr| {
-                    pr.active && pr.owner == owner && pr.kind == crate::projectile::DUAL_HOOK_BLUE
-                });
-                if blue_out {
-                    kind = crate::grapple::dual_next_kind(true);
-                }
-            }
-            // `:6430-6458` — the Lunar cycle (item 3572): the highest-`timeLeft`
-            // in-flight kind steps 646→647→648→649→646. The C# scan keeps the
-            // FIRST slot on a `timeLeft` tie (`num9 < timeLeft`, strict), so the
-            // port folds in slot order rather than `max_by_key` (last-wins).
-            if item_hook.is_some_and(|(item_kind, _)| item_kind == 3572) {
-                let mut best_kind: Option<u16> = None;
-                let mut best_time = -1i32;
-                for pr in app.projectiles.slots() {
-                    if pr.active
-                        && pr.owner == owner
-                        && (crate::projectile::LUNAR_HOOK_SOLAR
-                            ..=crate::projectile::LUNAR_HOOK_STARDUST)
-                            .contains(&pr.kind)
-                        && (best_time == -1 || best_time < pr.time_left)
-                    {
-                        best_kind = Some(pr.kind);
-                        best_time = pr.time_left;
-                    }
-                }
-                kind = crate::grapple::next_lunar_kind(best_kind);
-            }
-            // `:6460-6478` — the aim at the mouse world position, the velocity
-            // the unit aim times `item.shootSpeed`, spawned at the player center.
-            let center = Vec2::new(
-                p.x + p.width * 0.5,
-                p.y + p.height * 0.5,
-            );
-            let _spawned = app.projectiles.spawn_hook(
-                kind,
-                center,
-                mouse_world,
-                shoot_speed,
-                damage,
-                knock_back,
-                owner,
-                p.facing,
-            );
-            } // the `:6399` fire gate — a refused budget skips the fire tail only
-            } // the no-hook-item early return (`:6320-6323`)
-        }
+        // c26615/c26616 — the quick-grapple fire moved INTO the tick at its
+        // C# slot in `Player.Update` (`Player.cs:27670-27681`, after
+        // `HorizontalMovement` `:26873` and `GrabItems` `:27614`, before
+        // `Update_NPCCollision` `:27801` / `GrappleMovement` `:27847`):
+        // `player.rs::update_with_grapple_pooled` calls `quick_grapple_tick`
+        // with the live pool, audio, mouse world aim and owner through the
+        // `QuickGrappleInputs` parameter below.
         // `Player.controlThrow` off `Main.cThrowItem` (`Main.cs:67168`,
         // default `T` — the settings row rebinds it; the task's "Q" is a
         // rebind, not the seed). The fullscreen-map control clear
@@ -2651,11 +2478,14 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             let was_cooling = p.acc_snapping_stone_cooldown > 0;
             p.update_snapping_stone();
             if was_cooling && p.acc_snapping_stone_cooldown == 0 {
-                let recharge_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                if let Some(cue) = crate::snapping_stone::snapping_stone_recharge(p, recharge_rng) {
-                    let sound_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                    crate::snapping_stone::play_striking_sound(&mut app.audio, cue, sound_rng);
-                }
+                // c26610 — `Player.cs:28607-28623`: the recharge cue FIRST
+                // (its case-2 `Next(-6, 7)` pitch draw on `UpdatePlayers`),
+                // then the burst's dust draws.
+                crate::snapping_stone::snapping_stone_recharge_play(
+                    p,
+                    &mut app.audio,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
             }
             // W4-f20 F7 — `Player.Update_HarpyCharm` (`Player.cs:28651-28662`,
             // called at `:24743` right after Update_SnappingStone): the charm
@@ -2723,6 +2553,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // (Replaces the old invalidation-only half, which measured
             // centre-to-position instead of hitbox-to-centre; supersedes
             // i56's invalidate call — same halves, one canonical fn.)
+            // `Player.cs:24881` — `doorHelper.Update(this)` (the local player's
+            // auto door/tall-gate helper, `DoorOpeningHelper.cs:239-250`); it
+            // reads `settings.smart_doors` (`ShouldTryOpeningDoors`).
+            crate::world_sim::door_helper::update(app, p);
             p.update_minion_target(&app.npcs);
             p.update_with_grapple_pooled(
                 &app.world,
@@ -2926,49 +2760,13 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             } else {
                 general_armed || p.hp < pre_hp
             };
-            // a08-w09-2 / W4-e10 — the full-bar mana trigger
-            // (`Player.cs:19662-19672`, `UpdateManaRegen` at `:26179`): the
-            // unpositioned case-25 chime (no draws), then 5 type-45 dust over
-            // the player's box — alpha 255, `default` colour, the scale
-            // `Next(20, 26) * 0.1` draw BEFORE each `NewDust`'s internals,
-            // noLight + noGravity, velocity halved. All on `UpdatePlayers`
-            // (`Main.cs:18034`). The C# runs UpdateManaRegen BEFORE
-            // `Update_NPCCollision`/`GetHurtTile` (`:27801`) and
-            // `Minecart.HitTrackSwitch` (`:28447-28450`), so the drain sits here
-            // ahead of the touch-damage/track-switch draws (it used to run at
-            // the pass tail). The single live lane is `pending_mana_full`
-            // (the dead `pending_mana_refill` copy was deleted).
-            if p.take_mana_full() {
-                app.audio.play_max_mana_sound();
-                let (pos, w, h) = (glam::Vec2::new(p.x, p.y), crate::player::WIDTH as i32, p.height as i32);
-                for _ in 0..5 {
-                    let scale = app
-                        .rngs
-                        .stream(crate::app::RngKey::UpdatePlayers)
-                        .next_range(20, 26) as f32
-                        * 0.1;
-                    let idx = app.dust.new_dust(
-                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                        &spawn_ctx,
-                        &app.world,
-                        pos,
-                        w,
-                        h,
-                        45,
-                        0.0,
-                        0.0,
-                        255,
-                        tr_core::particles::Color::default(),
-                        scale,
-                    );
-                    if idx != tr_core::particles::DUST_SENTINEL {
-                        let d = app.dust.slot_mut(idx);
-                        d.no_light = true;
-                        d.no_gravity = true;
-                        d.velocity *= 0.5;
-                    }
-                }
-            }
+            // c26656 — the full-bar mana burst (`Player.cs:19662-19672`,
+            // `UpdateManaRegen` at `:26179`) now drains at its C# slot in the
+            // movement-block preamble below: after the UpdateLifeRegen / equip
+            // dust lanes and before the step-sound drain. It used to run here,
+            // ahead of every earlier emitter (hair-dye `:24771`, mana heat
+            // `:24808`, teleport `:24870`, ...). The single live lane is
+            // `pending_mana_full`.
             // `Player.cs:10353` — buff 120 (Stinky) writes `talkNPC = -1`
             // (a DIRECT field write: the shop latch is not touched). The
             // inline 120 arm raises `talk_npc_reset`; clear the App latch.
@@ -3048,28 +2846,24 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // combat text inside the scan, then `HitEffect`'s probe
                 // roll, then the sound).
                 let damage_tick = p.inferno_counter % 60 == 0;
-                let strikes = crate::buff_inferno_aura::inferno_aura_scan(
-                    p,
-                    &mut app.projectiles,
-                    &mut app.npcs,
-                    damage_tick,
-                    &app.scene_metrics,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    &mut app.combat_texts,
-                    app.lookups.combat_text_font.as_ref(),
-                );
-                for s in strikes {
+                // C# `ApplyDamageToNPC` runs per NPC inside the Inferno
+                // roster loop (`Player.cs:10308-10311`), so each struck
+                // NPC's combat text, `HitEffect` probe roll and hit-sound
+                // pitch must draw before the next NPC's `OnHit` / text. The
+                // sink runs those seam draws right after each landed strike,
+                // inside the scan (`NPC.cs:82480`, `:82543-82546`).
+                let audio = &mut app.audio;
+                let mut drain = |npcs: &mut [crate::npc::Npc],
+                                 idx: usize,
+                                 rng: &mut tr_core::UnifiedRandom| {
                     // `StrikeNPC_Inner`'s `HitEffect` tail (`NPC.cs:82474-82480`)
                     // runs BEFORE the hit sound: the Destroyer body's probe
                     // gate rides the strike's stream (the melee/proj
                     // precedent).
-                    let probe_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                    if let Some(anchor) = crate::npc_ai_style37::probe_launch_on_hit(
-                        &mut app.npcs[s.idx],
-                        probe_rng,
-                        false,
-                    ) {
-                        app.npcs[s.idx].wants_probe = Some(anchor);
+                    if let Some(anchor) =
+                        crate::npc_ai_style37::probe_launch_on_hit(&mut npcs[idx], rng, false)
+                    {
+                        npcs[idx].wants_probe = Some(anchor);
                     }
                     // `NPC.StrikeNPC`'s hit-sound arm (`NPC.cs:82482-82545`,
                     // S1-E-21 wave C + W4-c13 / a08-bia01-3): the type-1
@@ -3079,21 +2873,29 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     // (`editing.rs:14869-14883`), AFTER the HitEffect probe
                     // roll. The pitch draws ride the stream only after each
                     // attenuation gate passed.
-                    let (nx, ny) = (app.npcs[s.idx].x, app.npcs[s.idx].y);
-                    let cue_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                    let cue = app.npcs[s.idx].strike_hit_cue(cue_rng);
+                    let (nx, ny) = (npcs[idx].x, npcs[idx].y);
+                    let cue = npcs[idx].strike_hit_cue(rng);
                     match cue {
                         Some(crate::npc::NpcHitCue::Kind(c)) => {
-                            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                            app.audio.play_npc_hit_sound(c, nx, ny, rng);
+                            audio.play_npc_hit_sound(c, nx, ny, rng);
                         }
                         Some(crate::npc::NpcHitCue::Voice(v)) => {
-                            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                            app.audio.play_npc_voice_hit(v, nx, ny, rng);
+                            audio.play_npc_voice_hit(v, nx, ny, rng);
                         }
                         None => {}
                     }
-                }
+                };
+                crate::buff_inferno_aura::inferno_aura_scan_with_sink(
+                    p,
+                    &mut app.projectiles,
+                    &mut app.npcs,
+                    damage_tick,
+                    &app.scene_metrics,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    &mut app.combat_texts,
+                    app.lookups.combat_text_font.as_ref(),
+                    &mut drain,
+                );
             }
             // F5-4 - the regen tick (`update_survival`, `Player.cs:26161`/
             // `:26179`) and the accessory/imbue buff arms (`:25747`) now
@@ -3500,23 +3302,16 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // `Next(3)` variation + the `Next(-10, 11)` pitch after the gate),
             // then 20 type-1 dust — each `NewDust`'s six internals, then the
             // `Next(2)` noGravity roll. All on `UpdatePlayers`.
-            if p.take_stoned_transition() {
+            if let Some(b) = p.take_stoned_transition() {
                 app.audio.play_no_space_sound(
-                    p.x,
-                    p.y,
+                    b.x,
+                    b.y,
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
                 // W4-e10 / c13832: one implementation — the live tick calls
                 // `player_dust::drain_stoned_dust` (no inline duplicate).
-                crate::player_dust::drain_stoned_dust(
-                    app,
-                    crate::player::StonedDust {
-                        x: p.x,
-                        y: p.y,
-                        width: crate::player::WIDTH,
-                        height: p.height,
-                    },
-                );
+                // c26658: the PRE-movement snapshot from the C# edge slot.
+                crate::player_dust::drain_stoned_dust(app, b);
             }
             if let Some(b) = p.take_yoraiz_eye_dust() {
                 crate::player_dust2::yoraiz_eye_trail(
@@ -3543,6 +3338,40 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     &spawn_ctx,
                     &app.world,
                     &b,
+                );
+            }
+            // c26660 — `Player.DoEyebrellaRainEffect` runs inside `UpdateEquips`
+            // (`Player.cs:13171`, after the glass-slipper dust, BEFORE the
+            // Solar burst `:16488` and `UpdateLifeRegen` `:26161`): the queued
+            // drip spawns here through `Rain.NewRainForced` (`Rain.cs:138-167`)
+            // with the live `windSpeedCurrent * 3, 9` velocity; the scale +
+            // frame draws ride the `UpdatePlayers` stream (`Main.rand` inside
+            // `Player.Update`), not Rain's private stream.
+            if let Some(pos) = p.take_eyebrella_rain() {
+                let drip_inputs = crate::rain::RainInputs {
+                    camera: app.camera,
+                    screen: Vec2::new(scr_w as f32, scr_h as f32),
+                    zoom: app.zoom,
+                    day_rate: 1,
+                    wind_speed_current: app.wind.speed_current,
+                    player_velocity: Vec2::ZERO,
+                    shimmer_alpha: 0.0,
+                    atmo: 1.0,
+                    snow_tile_count: 0,
+                    skyblock_low_tiles: app.world.skyblock_low_tiles,
+                    zone_rain: true,
+                    water_style: app.water_style() as u32,
+                    any_danger: false,
+                    gfx_quality: app.gfx_quality.quality,
+                    remix_world: false,
+                    game_menu: false,
+                };
+                let vel = Vec2::new(app.wind.speed_current * 3.0, 9.0);
+                app.rain.new_rain_forced(
+                    &drip_inputs,
+                    pos,
+                    vel,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
             }
             // W4-f3 — the Vortex-stealth transition ring (`Player.cs:26054-
@@ -3678,6 +3507,47 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 );
                 drop.apply_grab_delay(crate::item::GRAB_DELAY_ALL);
                 app.items.push(drop);
+            }
+            // c26656 — `UpdateManaRegen` (`Player.cs:26179` → `:19664-19670`):
+            // the full-bar mana trigger — the unpositioned case-25 chime (no
+            // draws), then 5 type-45 dust over the player's box (alpha 255,
+            // `default` colour, the `Next(20, 26) * 0.1` scale draw BEFORE
+            // each `NewDust`'s internals, noLight + noGravity, velocity
+            // halved), all on `UpdatePlayers` (`Main.cs:18034`). C# order:
+            // UpdateLifeRegen (`:26161`) → UpdateManaRegen (`:26179`) →
+            // movement (`:26873`), so the drain sits after the e1 regen lanes
+            // and ahead of the step-sound drain (it used to run first, at the
+            // top of the pass).
+            if p.take_mana_full() {
+                app.audio.play_max_mana_sound();
+                let (pos, w, h) = (glam::Vec2::new(p.x, p.y), crate::player::WIDTH as i32, p.height as i32);
+                for _ in 0..5 {
+                    let scale = app
+                        .rngs
+                        .stream(crate::app::RngKey::UpdatePlayers)
+                        .next_range(20, 26) as f32
+                        * 0.1;
+                    let idx = app.dust.new_dust(
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        &spawn_ctx,
+                        &app.world,
+                        pos,
+                        w,
+                        h,
+                        45,
+                        0.0,
+                        0.0,
+                        255,
+                        tr_core::particles::Color::default(),
+                        scale,
+                    );
+                    if idx != tr_core::particles::DUST_SENTINEL {
+                        let d = app.dust.slot_mut(idx);
+                        d.no_light = true;
+                        d.no_gravity = true;
+                        d.velocity *= 0.5;
+                    }
+                }
             }
             // `Player.SpawnFastRunParticles` (`Player.cs:20336`): the
             // fast-run footstep at the player's top-left position — the
@@ -5674,6 +5544,28 @@ mod tests {
             p.hurt(10, 0.0, &mut tr_core::UnifiedRandom::default(), true),
             "the hurt lands once the power is off"
         );
+    }
+
+    #[test]
+    fn the_far_placement_power_requires_journey_mode() {
+        // `Player.ResetEffects` (`Player.cs:18916-18928`) applies the
+        // `FarPlacementRangePower` doubling ONLY inside `Main.IsJourneyMode`
+        // (`Main.cs:2833`: `GameMode == 3`).
+        let mut app = ammo_app();
+        app.world.game_mode = 0; // Classic
+        app.creative_powers.set(
+            crate::creative::PowerId::FarPlacementRange,
+            crate::creative::PowerState::Toggle(true),
+        );
+        tick_ammo(&mut app);
+        let p = app.player.as_ref().unwrap();
+        assert!(!p.far_placement_range, "a non-Journey world ignores the power");
+        assert_eq!((p.tile_range_x(), p.tile_range_y()), (5.0, 3.0));
+        app.world.game_mode = 3; // Journey
+        tick_ammo(&mut app);
+        let p = app.player.as_ref().unwrap();
+        assert!(p.far_placement_range, "Journey applies the power");
+        assert_eq!((p.tile_range_x(), p.tile_range_y()), (18.0, 14.0));
     }
 
     /// An equipment row carrying `kind`.

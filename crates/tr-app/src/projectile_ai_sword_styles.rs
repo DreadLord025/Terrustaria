@@ -648,7 +648,9 @@ pub(crate) fn ai_princess_weapon(p: &mut Projectile, rng: &mut dyn DropRng) {
             if rng.next_range(0, 2) == 0 {
                 let angle = rng.next_float() * (PI * 2.0);
                 let _vector5 = rotated_by(Vec2::new(1.0, 0.0), angle as f64);
+                crate::projectile_ai_201_210::new_dust_direct_draws(rng, 267, 0, 0);
                 let _ = rng.next_float(); // fadeIn (`:43472`)
+                crate::projectile_ai_201_210::new_dust_direct_draws(rng, 267, 0, 0);
             }
         }
     }
@@ -819,10 +821,11 @@ fn spawn_spore_cloud(
 }
 
 /// `SpawnChlorophyteSporeCloud`'s per-cell body (`Projectile.cs:42593-
-/// 42656`): only an exposed solid top blooms. The two tile-dust rows'
-/// EXPLICIT velocity.Y floats stay (the `KillTile_MakeTileDust` internals
-/// are the pool-occupancy skip), then the 25-dust ring's fadeIn floats.
-/// Non-local owners bloom no clouds. A lone exposed top (`num3 == 1`)
+/// 42656`): only an exposed solid top blooms. Each tile-dust iteration
+/// replays `KillTile_MakeTileDust`'s type-pick draws + `Dust.NewDust`
+/// six-draw body before its EXPLICIT velocity.Y float; the 25-dust ring
+/// replays `Dust.NewDustDirect(..., 55)`'s six-draw body before its fadeIn
+/// float. Non-local owners bloom no clouds. A lone exposed top (`num3 == 1`)
 /// spawns TWO clouds, otherwise one; each rolls the chance gate then the
 /// velocity/position draws IN ORDER. Returns whether the cell bloomed
 /// (the parent's slam flag).
@@ -844,19 +847,28 @@ fn spore_cell_bloom(
         return false;
     }
     // `:42600-42618` — the two tile-dust rows: the count is
-    // `KillTile_GetTileDustAmount(fail: true) * 6`; each dust's EXPLICIT
-    // velocity.Y NextFloat stays. `num2 = 4 >= 2` always, so the second
-    // row (amount − 1) always runs.
+    // `KillTile_GetTileDustAmount(fail: true) * 6`; each iteration's
+    // `KillTile_MakeTileDust` type-pick draws + `Dust.NewDust` six-draw body
+    // (16×16 box) run BEFORE its EXPLICIT velocity.Y NextFloat.
+    // `num2 = 4 >= 2` always, so the second row (amount − 1) always runs.
     let num4 = crate::collision::tile_dust_amount(t.kind, true, t.frame_x) * 6;
     for _ in 0..num4 {
+        let dust_type = crate::projectile_ai_misc::kill_tile_make_tile_dust_replay(t.kind, t.frame_x, rng);
+        crate::projectile_ai_201_210::new_dust_direct_draws(rng, dust_type, 16, 16);
         let _ = rng.next_float(); // velocity.Y *= NextFloat (`:42605`)
     }
     for _ in 0..(num4 - 1) {
+        let dust_type = crate::projectile_ai_misc::kill_tile_make_tile_dust_replay(t.kind, t.frame_x, rng);
+        crate::projectile_ai_201_210::new_dust_direct_draws(rng, dust_type, 16, 16);
         let _ = rng.next_float(); // the second row (`:42615`)
     }
-    // `:42619-42634` — the 25-dust ring: one fadeIn NextFloat each
-    // (`:42632`); the ring positions are deterministic.
+    // `:42619-42634` — the 25-dust ring: each iteration's
+    // `Dust.NewDustDirect(position, width, height, 55)` six-draw body
+    // (`:42626`, box = the projectile's width/height; type 55 has no tweak)
+    // then the fadeIn NextFloat (`:42632`); the ring positions are
+    // deterministic.
     for _ in 0..25 {
+        crate::projectile_ai_201_210::new_dust_direct_draws(rng, 55, p.w as i32, p.h as i32);
         let _ = rng.next_float();
     }
     // `:42635-42638` — non-local owners bloom no clouds.
@@ -1455,10 +1467,15 @@ mod tests {
         // The scale bloom is positive and under 1 on tick 1.
         assert!(p.scale > 0.0 && p.scale < 1.0);
         // Two 3-iteration rings: 6 Next(2) gates (CensusRng returns 0 →
-        // every gate taken → 2 floats each = 12 floats), plus the Next(4)
-        // particle gate (taken → 1 angle float).
-        assert_eq!(rng.ranges.len(), 7, "6 ring gates + 1 particle gate");
-        assert!(rng.ranges.iter().all(|&(a, b)| (a, b) == (0, 2) || (a, b) == (0, 4)));
+        // every gate taken → per hit: angle float + 6 NewDust draws +
+        // fadeIn float + 6 CloneDust draws = 12 range draws and 2 floats),
+        // plus the Next(4) particle gate (taken → 1 angle float).
+        assert_eq!(
+            rng.ranges.len(),
+            6 + 6 * 12 + 1,
+            "6 ring gates + 72 NewDust/CloneDust draws + 1 particle gate"
+        );
+        assert_eq!(rng.floats, 6 * 2 + 1, "angle+fadeIn per ring hit + the particle angle");
         // Run to the kill.
         for _ in 0..59 {
             ai_princess_weapon(&mut p, &mut rng);

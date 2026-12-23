@@ -1095,6 +1095,21 @@ pub fn ai_001_slimes(
     ctx: &SlimeCtx,
     rng: &mut UnifiedRandom,
 ) -> SlimeEffects {
+    ai_001_slimes_with_gore(npc, world, ctx, rng, None)
+}
+
+/// [`ai_001_slimes`] with the caller's live `Main.gore` pool: the confetti
+/// slime's `Next(60)` ambient gore (E6, `NPC.cs:61629-61635`) spawns through
+/// `npc_hit_effect_e::confetti_slime_ambient_gore` on the same stream; `None`
+/// consumes the identical draws without retaining slots (the scratch-pool
+/// rule).
+pub fn ai_001_slimes_with_gore(
+    npc: &mut Npc,
+    world: &World,
+    ctx: &SlimeCtx,
+    rng: &mut UnifiedRandom,
+    mut gore: Option<&mut tr_core::gore::GorePool>,
+) -> SlimeEffects {
     let mut fx = SlimeEffects::default();
     let t = cs_type(npc);
     let (w, h) = npc.size();
@@ -1492,7 +1507,9 @@ pub fn ai_001_slimes(
                 // `Next(276, 283)` gore type + `Gore.NewGore`'s own two rolls
                 // (`Next(10, 31)`, `Next(-20, 21)`, Gore.cs:1401-1402) + the
                 // `Next(-20, 21)` scale and `Next(-50, 51)` velocity.X
-                // jitters. Gore has no seam here; all draws are consumed.
+                // jitters. With a gore pool (the live wrapper) the arm spawns
+                // through `npc_hit_effect_e::confetti_slime_ambient_gore`;
+                // the dust-only callers consume the identical draws inline.
                 if rng.next_max(30) == 0 {
                     let num18 = rng.next_range(139, 143);
                     fx.dust.push(SlimeDustSpawn {
@@ -1512,7 +1529,14 @@ pub fn ai_001_slimes(
                     let _scale_jitter = rng.next_range(-30, 31);
                     let _vx_jitter = rng.next_range(-50, 51);
                 }
-                if rng.next_max(60) == 0 {
+                if let Some(g) = gore.as_deref_mut() {
+                    // `:61629-61635` — the confetti slime's ambient gore
+                    // (E6), live: the `Next(60)` gate, the type draw, the
+                    // kicks and the scale/X-jitter post-writes.
+                    let _ = crate::npc_hit_effect_e::confetti_slime_ambient_gore(
+                        npc, g, rng, world,
+                    );
+                } else if rng.next_max(60) == 0 {
                     let _num20 = rng.next_range(276, 283);
                     let _gore_vy = rng.next_range(10, 31);
                     let _gore_vx = rng.next_range(-20, 21);

@@ -1,6 +1,6 @@
 //! `Projectile.cs`'s `Gore.NewGore*` spawn sites — wave B: sites 11-20 in
 //! source order (`:24267`, `:24583`, `:25440`, `:28308`, `:40295`-`:40301`,
-//! `:42325`, `:45305`, `:50155`).
+//! `:42325`, `:46113`, `:50155`).
 //!
 //! The pool + the wave-A contract live in `projectile_gore_a.rs` (W4-g16,
 //! the `npc_hit_effect_a.rs` precedent): each site fn takes the slot's
@@ -20,7 +20,7 @@
 //! | 14 | `:28308` | `AI()` aiStyle 49 tombstone landing |
 //! | 15-17 | `:40295`/`:40298`/`:40301` | `AI_197_HandleTileCollision` 1025 burst |
 //! | 18 | `:42325` | `AI_189_Volcano` `ai[0]==1` gore loop |
-//! | 19 | `:45305` | `AI_178_FireExplosion` 2-gore loop |
+//! | 19 | `:46113` | `AI_178_FireExplosion` 2-gore loop |
 //! | 20 | `:50155` | `AI_067_FreakingPirates` jump gore (1-in-4) |
 //!
 //! ## RNG notes specific to this wave
@@ -297,12 +297,12 @@ pub fn volcano_gores(
     }
 }
 
-/// Site 19 — `AI_178_FireExplosion`'s 2-gore loop (`Projectile.cs:45303-
-/// 45310`): per gore the position `pos + (w*Next(100)/100, h*Next(100)/100)
+/// Site 19 — `AI_178_FireExplosion`'s 2-gore loop (`Projectile.cs:46111-
+/// 46118`): per gore the position `pos + (w*Next(100)/100, h*Next(100)/100)
 /// - (10,10)`, type `Next(61, 64)`; post `position = Center +
 /// UnitY.RotatedByRandom(PI) * NextDouble * w/2`, `velocity *= 0.3`,
 /// `velocity.X += Next(-10,11)*0.05`, `velocity.Y += Next(-10,11)*0.05`.
-/// The dust loops before (`:45272-45302`) are the dust lane's.
+/// The dust loops before (`:46080-46110`) are the dust lane's.
 pub fn fire_explosion_gores(
     p: &Projectile,
     gore: &mut GorePool,
@@ -518,7 +518,7 @@ mod tests {
         assert_eq!(active, 20);
     }
 
-    /// `Projectile.cs:45303-45310` — the fire explosion: 2 gores, each the
+    /// `Projectile.cs:46111-46118` — the fire explosion: 2 gores, each the
     /// Next(100) pair + Next(61,64) + kicks, then RotatedByRandom's TWO
     /// NextDouble + the radius NextDouble + the two Next(-10,11) kicks.
     #[test]

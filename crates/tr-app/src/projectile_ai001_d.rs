@@ -665,6 +665,22 @@ mod tests {
         World::new("t".into(), 512, 64)
     }
 
+    /// The scratch dust pool frame ctx (the slice-E witness shape): the
+    /// screen covers the whole test world, so `NewDust`'s cull passes.
+    fn ctx(w: &World) -> SpawnCtx {
+        SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(
+                w.width as f32 * TILE_PX,
+                w.height as f32 * TILE_PX,
+            ),
+            max_dust_to_draw: 6000,
+        }
+    }
+
     /// A slot carrying its `SetDefaults` row slice, spawned at (160, 160)
     /// with the given velocity. Field-by-field on `Default` — the struct
     /// has private bookkeeping fields (E0451 outside projectile.rs).
@@ -687,11 +703,21 @@ mod tests {
         p
     }
 
-    /// One slice-D AI tick on a scratch stream. The state witnesses do not
-    /// read the draws; the stream-exact counts are asserted separately.
+    /// One slice-D AI tick on a scratch stream + scratch dust pool. The
+    /// state witnesses do not read the draws; the stream-exact counts are
+    /// asserted separately.
     fn tick(p: &mut Projectile, w: &World) {
         let mut rng = tr_core::tile_light::FastRandom::new(7);
-        step(p, w, &[], &[], &mut rng);
+        let mut dust = DustPool::new();
+        let c = ctx(w);
+        step(p, w, &[], &[], &mut rng, &mut dust, &c);
+    }
+
+    /// One `step` on a fresh scratch pool/ctx (the draw-count witnesses).
+    fn step_scratch(p: &mut Projectile, w: &World, rng: &mut dyn DropRng) {
+        let mut dust = DustPool::new();
+        let c = ctx(w);
+        step(p, w, &[], &[], rng, &mut dust, &c);
     }
 
     fn step_pool(pool: &mut ProjectilePool, w: &mut World) {
@@ -923,8 +949,8 @@ mod tests {
 
     /// A draw counter that answers `min` to every range roll, so each
     /// conditional dust gate takes its draw branch (`Next(4) == 0`,
-    /// `Next(2) == 0`, …). `Dust.NewDust`'s default block is six draws
-    /// (`Dust.cs:177-197`), the `consume_new_dust_draws` seam.
+    /// `Next(2) == 0`, …). `Dust.NewDust`'s default block is six draws plus
+    /// the `Dust.cs:221-226` type tweak on the live pool.
     struct CountRng {
         draws: usize,
     }
@@ -962,17 +988,17 @@ mod tests {
 
         let mut p = proj(STAKE, 2.0, 0.0);
         let mut r = CountRng { draws: 0 };
-        step(&mut p, &w, &[], &[], &mut r);
+        step_scratch(&mut p, &w, &mut r);
         assert_eq!(r.draws, 0, "323 has no `Main.rand` (`:55082-55089`)");
 
         let mut p = proj(HELLWING, 8.0, 0.0);
         let mut r = CountRng { draws: 0 };
-        step(&mut p, &w, &[], &[], &mut r);
+        step_scratch(&mut p, &w, &mut r);
         assert_eq!(r.draws, seven(1), "485 one NewDust type 6 (`:58677`, 7 draws `Dust.cs:223`)");
 
         let mut p = proj(BETSY_ARROW, 10.0, 0.0);
         let mut r = CountRng { draws: 0 };
-        step(&mut p, &w, &[], &[], &mut r);
+        step_scratch(&mut p, &w, &mut r);
         assert_eq!(
             r.draws,
             1 + 1 + six(1) + seven(1),
@@ -981,26 +1007,26 @@ mod tests {
 
         let mut p = proj(QUEEN_BEE_STINGER, 2.0, 0.0);
         let mut r = CountRng { draws: 0 };
-        step(&mut p, &w, &[], &[], &mut r);
+        step_scratch(&mut p, &w, &mut r);
         assert_eq!(
             r.draws,
             1 + six(1) + six(20 + 10),
             "719 latch (`:56446-56465`)"
         );
         let mut r = CountRng { draws: 0 };
-        step(&mut p, &w, &[], &[], &mut r);
+        step_scratch(&mut p, &w, &mut r);
         assert_eq!(r.draws, 1 + six(1), "719 steady tick (`:56446`)");
 
         let mut p = proj(BLOOD_ARROW, 2.0, 0.0);
         let mut r = CountRng { draws: 0 };
-        step(&mut p, &w, &[], &[], &mut r);
+        step_scratch(&mut p, &w, &mut r);
         assert_eq!(
             r.draws,
             8 * (six(1) + 1) + six(5) + 1 + 1 + six(1),
             "819 latch (`:57356-57380`)"
         );
         let mut r = CountRng { draws: 0 };
-        step(&mut p, &w, &[], &[], &mut r);
+        step_scratch(&mut p, &w, &mut r);
         assert_eq!(
             r.draws,
             six(5) + 1 + 1 + six(1),
@@ -1010,25 +1036,25 @@ mod tests {
         let mut p = proj(ONYX_BLACK_BOLT, 2.0, 0.0);
         for _ in 0..4 {
             let mut r = CountRng { draws: 0 };
-            step(&mut p, &w, &[], &[], &mut r);
+            step_scratch(&mut p, &w, &mut r);
             assert_eq!(r.draws, 0, "661 alpha {} > 0", p.alpha);
         }
         let mut r = CountRng { draws: 0 };
-        step(&mut p, &w, &[], &[], &mut r);
+        step_scratch(&mut p, &w, &mut r);
         assert_eq!(r.draws, seven(16), "661 the 16-dust ring type 62 (`:56712`, `Dust.cs:221-226`)");
         let mut r = CountRng { draws: 0 };
-        step(&mut p, &w, &[], &[], &mut r);
+        step_scratch(&mut p, &w, &mut r);
         assert_eq!(r.draws, six(3), "661 the 3-dust trio (`:56693`)");
 
         let mut p = proj(PULSE_BOLT, 2.0, 0.0);
         for _ in 0..4 {
             let a = p.alpha;
             let mut r = CountRng { draws: 0 };
-            step(&mut p, &w, &[], &[], &mut r);
+            step_scratch(&mut p, &w, &mut r);
             assert_eq!(r.draws, 0, "357 tick-start alpha {a} >= 170");
         }
         let mut r = CountRng { draws: 0 };
-        step(&mut p, &w, &[], &[], &mut r);
+        step_scratch(&mut p, &w, &mut r);
         assert_eq!(r.draws, six(10), "357 the ten-dust trail (`:57720`)");
     }
 
@@ -1042,7 +1068,12 @@ mod tests {
     fn w2_ai001d_dust_position_rolls_use_the_box_bounds() {
         struct MaxLog(Vec<i32>);
         impl DropRng for MaxLog {
-            fn next_range(&mut self, min: i32, _max: i32) -> i32 {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                // `DustDraw` routes `NewDust`'s `Next(max)` through
+                // `next_range(0, max)`; log those box/frame rolls.
+                if min == 0 {
+                    self.0.push(max);
+                }
                 min
             }
             fn next_float(&mut self) -> f32 {
@@ -1060,14 +1091,14 @@ mod tests {
         let mut p = proj(HELLWING, 8.0, 0.0);
         p.ai[1] = -4.0;
         let mut r = MaxLog(Vec::new());
-        step(&mut p, &w, &[], &[], &mut r);
+        step_scratch(&mut p, &w, &mut r);
         assert_eq!(r.0, vec![20, 20, 3], "485 24×24 → Next(20) (`:58677`)");
 
         // 719: the `Next(2)` trail gate, then the `Dust.NewDustDirect(...,
         // width, height, ...)` calls pass 10×10 → Next(6).
         let mut p = proj(QUEEN_BEE_STINGER, 2.0, 0.0);
         let mut r = MaxLog(Vec::new());
-        step(&mut p, &w, &[], &[], &mut r);
+        step_scratch(&mut p, &w, &mut r);
         assert!(
             r.0.windows(2).any(|w| w.len() == 2 && w[0] == 6 && w[1] == 6),
             "719 10×10 → Next(6): {:?}",
@@ -1078,7 +1109,7 @@ mod tests {
         // `NewDustPerfect` is 0×0 → Next(1).
         let mut p = proj(BLOOD_ARROW, 2.0, 0.0);
         let mut r = MaxLog(Vec::new());
-        step(&mut p, &w, &[], &[], &mut r);
+        step_scratch(&mut p, &w, &mut r);
         assert!(
             r.0.windows(2).any(|w| w.len() == 2 && w[0] == 6 && w[1] == 6),
             "819 10×10 → Next(6): {:?}",
@@ -1090,7 +1121,7 @@ mod tests {
         let mut p = proj(PULSE_BOLT, 2.0, 0.0);
         p.alpha = 100;
         let mut r = MaxLog(Vec::new());
-        step(&mut p, &w, &[], &[], &mut r);
+        step_scratch(&mut p, &w, &mut r);
         assert_eq!(&r.0[..2], &[1, 1][..], "357 1×1 → Next(1) (`:57724`)");
 
         // 661: the trio passes 10×10 → Next(6); the 16-dust ring is
@@ -1098,12 +1129,73 @@ mod tests {
         let mut p = proj(ONYX_BLACK_BOLT, 2.0, 0.0);
         p.alpha = 0; // entry alpha <= 0 → the trio branch
         let mut r = MaxLog(Vec::new());
-        step(&mut p, &w, &[], &[], &mut r);
+        step_scratch(&mut p, &w, &mut r);
         assert_eq!(r.0.first(), Some(&6), "661 trio 10×10 → Next(6): {:?}", r.0);
         let mut p = proj(ONYX_BLACK_BOLT, 2.0, 0.0);
         p.alpha = 50; // alpha -= 55 crosses 0 → alpha = 0 + ring
         let mut r = MaxLog(Vec::new());
-        step(&mut p, &w, &[], &[], &mut r);
+        step_scratch(&mut p, &w, &mut r);
         assert!(r.0.contains(&1), "661 ring 0×0 → Next(1): {:?}", r.0);
+    }
+
+    /// c17602/c17606 — the live-pool `NewDust` path runs the C# pressure-band
+    /// draw (`Dust.cs:121-127`: a slot past `maxDustToDraw*0.9` rolls
+    /// `Next(4)` BEFORE the default block) and the off-screen cull
+    /// (`:102-108`: zero draws when the padded screen rect misses the body).
+    #[test]
+    fn w2_ai001d_new_dust_uses_pool_pressure_and_cull() {
+        let w = world();
+        let c = ctx(&w);
+
+        // Culled: screen far away → NewDust returns 6000 before any draw.
+        let cull = SpawnCtx {
+            screen_position: Vec2::new(-100000.0, -100000.0),
+            ..c
+        };
+        let mut p = proj(HELLWING, 8.0, 0.0);
+        let mut r = CountRng { draws: 0 };
+        let mut dust = DustPool::new();
+        step(&mut p, &w, &[], &[], &mut r, &mut dust, &cull);
+        assert_eq!(r.draws, 0, "485 culled body spends zero draws (`Dust.cs:105-107`)");
+        assert!(
+            dust.slots().iter().all(|d| !d.active),
+            "no body spawned off-screen"
+        );
+
+        // Pressure band 0.9: maxDustToDraw = 0 puts slot 0 past it, so the
+        // `Next(4)` gate runs before the six defaults + type-6 `Next(-10, 6)`.
+        let tight = SpawnCtx {
+            max_dust_to_draw: 0,
+            ..c
+        };
+        let mut p = proj(HELLWING, 8.0, 0.0);
+        let mut r = CountRng { draws: 0 };
+        let mut dust = DustPool::new();
+        step(&mut p, &w, &[], &[], &mut r, &mut dust, &tight);
+        assert_eq!(
+            r.draws,
+            1 + 7,
+            "485: Next(4) gate + six rolls + type-6 roll (`Dust.cs:121-127`, `:221-223`)"
+        );
+    }
+
+    /// c17609 — the `AI_001` head (`Projectile.cs:54944-54951`) runs for the
+    /// slice-D aiStyle-1 arrows too: an armed PhoenixQuivered bit draws
+    /// `Next(3)`; the taken branch adds the two `NextVector2Circular` floats,
+    /// the type-6 `NewDustPerfect` (seven draws) and the scale `NextFloat`
+    /// (11 draws total), then the 485 body's 7: 18.
+    #[test]
+    fn w2_ai001d_phoenix_quivered_head_draws_and_spawns_dust_six() {
+        let w = world();
+        let c = ctx(&w);
+        let mut p = proj(HELLWING, 8.0, 0.0);
+        p.ai[2] = f32::from_bits(crate::projectile_harpy_charm::PHOENIX_QUIVERED);
+        let mut r = CountRng { draws: 0 };
+        let mut dust = DustPool::new();
+        step(&mut p, &w, &[], &[], &mut r, &mut dust, &c);
+        assert_eq!(r.draws, 1 + 2 + 7 + 1 + 7, "head 11 + 485 body 7");
+        assert_eq!(dust.slots()[0].dust_type, 6, "the sparkle is dust 6");
+        assert!(dust.slots()[0].active);
+        assert!(dust.slots()[0].no_gravity, "`dust.noGravity = true` (`:54948`)");
     }
 }

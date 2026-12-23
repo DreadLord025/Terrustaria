@@ -548,4 +548,29 @@ mod tests {
         assert_eq!(color.brightness, GLOBAL_BRIGHTNESS);
         assert_eq!(LightStyle::for_mode_with_blind(LightMode::Color, true).brightness, 1.0);
     }
+
+    /// c28366: the D2/D3 light-map cache (`LightMap::compute_into_impl`,
+    /// `lighting/mod.rs`) returns early on an equal key, skipping the rescan and
+    /// the blur RNG advance C# performs on every `ProcessScan`/`ProcessBlur`
+    /// (`LightingEngine.cs:118-136`, no memo — documented deviation,
+    /// `docs/ANALYSIS.md:801-807`). The key must flip on every volatile per-frame
+    /// input so a same-frame hit can never serve stale colours.
+    #[test]
+    fn light_key_is_sensitive_to_every_volatile_input() {
+        let base = LightParams::default();
+        let key = base.key(7);
+        let mut p = base;
+        p.mouse_text_color = p.mouse_text_color.wrapping_add(1);
+        assert_ne!(key, p.key(7), "mouse_text_color must invalidate the cache");
+        let mut p = base;
+        p.rng_seed = p.rng_seed.wrapping_add(1);
+        assert_ne!(key, p.key(7), "rng_seed must invalidate the cache");
+        let mut p = base;
+        p.time_for_visuals += 1.0;
+        assert_ne!(key, p.key(7), "time_for_visuals must invalidate the cache");
+        let mut p = base;
+        p.air_light_decay = 0.5;
+        assert_ne!(key, p.key(7), "air_light_decay must invalidate the cache");
+        assert_ne!(key, base.key(8), "world_revision must invalidate the cache");
+    }
 }

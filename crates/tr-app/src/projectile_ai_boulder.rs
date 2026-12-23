@@ -1,13 +1,13 @@
 //! W4-d3 — the aiStyle-25 boulder family (`AI()`'s inline block
 //! `Projectile.cs:26015-26415`, census `docs/research/26b`).
 //!
-//! The 13 kinds (`SetDefaults` `Projectile.cs:1833-1870`, `:7038-7047`,
-//! `:9918-9937`): 99 Boulder / 727 RollingCactus / 1013 BouncyBoulder /
+//! The 13 kinds (`SetDefaults` `Projectile.cs:1864-1901`, `:7080-7089`,
+//! `:9971-9990`): 99 Boulder / 727 RollingCactus / 1013 BouncyBoulder /
 //! 1014 LifeCrystalBoulder / 1053 LavaBoulder / 1054 SpiderBoulder /
 //! 1055 Ghoulder / 1057 BoulderThatSpawnsPet / 1005 MiniBoulder /
 //! 1021 MoonBoulder / 655 BeeHive / 1047 RainbowBoulder / 1048 Poulder.
 //! The 727's bounce children (763 RollingCactusSpike, aiStyle 1,
-//! `:7855-7865`) ride the generic arrow flight — their row lands in
+//! `:7899-7909`) ride the generic arrow flight — their row lands in
 //! `projectile/data.rs` with this module.
 //!
 //! Ported here, in the C#'s own order:
@@ -34,11 +34,11 @@
 //!   enemy/treasure/player target pick and the intercept-solve jump
 //!   (`Utils.GetChaseResults` + `FactorAcceleration`);
 //! * the `Kill()` death hooks ([`boulder_kill`], pool-side): the getGood
-//!   BoulderExplosion (`:70563-70575`), the 1047 rainbow burst
-//!   (`:71192-71255`), the family arm (`:74841-74968`, the item drops, the
-//!   Poulder poop pyramid and the LavaBoulderExplosion), the 1005 arm
-//!   (`:74970-74981`), the 763 spike arm (`:75067-75078`) and the 655
-//!   bee/honey arm (`:75080-75123`). The dust/gore BODIES spawn through the
+//!   BoulderExplosion (`:71662-71675`), the 1047 rainbow burst
+//!   (`:72380-72450`), the family arm (`:76369-76504`, the item drops, the
+//!   Poulder poop pyramid and the LavaBoulderExplosion `:71637-71651`), the
+//!   1005 arm (`:76505-76610`), the 763 spike arm (`:76611-76624`) and the
+//!   655 bee/honey arm (`:76625-76670`). The dust/gore BODIES spawn through the
 //!   verbatim `DustPool`/`GorePool` (the g64/g16 seams);
 //! * the 763 spike's `AI_001` spawn-latch 5-dust burst (`:55518-55529`,
 //!   wired kind-gated in the style-1 dispatch ahead of the generic flight).
@@ -71,7 +71,7 @@
 //! it at the union.
 //!
 //! GORE CENSUS (the directive's "rainbow-boulder gore"): the 1047 Kill arm
-//! (`:71192-71255`) spawns **zero** `Gore.NewGore` — the "rainbow shards"
+//! (`:72380-72450`) spawns **zero** `Gore.NewGore` — the "rainbow shards"
 //! are dust 267/66 + RainbowRodHit particles, NOT gore. The boulder
 //! family's ONLY gore is the 1053 lava death's four gibs (`:74898-74913`,
 //! type `Next(61, 64)`, [`lava_death_gore`]).
@@ -89,20 +89,22 @@
 //! Documented deviations (ANALYSIS "The boulder family (W4-d3)"):
 //! * the wet flags probe at the arm head (the bobber tick-head convention,
 //!   one-tick lag vs the C#'s post-AI `Update` probe `:16790-17007`);
-//! * the 1047 trail ring is the port's fixed 10 entries vs the C#'s
-//!   `TrailCacheLength[1047] = 25` (`ProjectileID.cs:522`) — the kill-arm
-//!   draw census walks the port ring (the 640 moonlord-trail precedent);
+//! * the 1047 trail ring is `p.trail_len = trail_cache_length(1047)` = 25
+//!   entries — the C# `TrailCacheLength[1047] = 25`
+//!   (`ProjectileID.cs:387`), the kill-arm draw census walks the same ring;
 //! * the 1054 spider spawn (`Kill_SpiderBoulder_SpawnSpider`
-//!   `:70618-70639`) parks a WallCreeper 164 / WallCreeperWall 165 on the bee
+//!   `:71718-71740`) parks a WallCreeper 164 / WallCreeperWall 165 on the bee
 //!   channel ([`spider_boulder_spawn`]); the arm's own reads are RNG-free;
 //! * the bee-hive slot cap folds `GetAvailableAmountOfNPCsToSpawnUpToSlot`
 //!   (`NPC.cs:80635-80654`) onto `100 - npcs.len()` (the port's Vec roster
 //!   has no 200-slot array);
-//! * the player-contact lane ([`player_contact`]) is the `damage_player`
-//!   stand-in without the single-hit kill (the boulders are penetrate −1;
-//!   `Damage_EVP` `:14773-14900` never kills the shot) — the ×2 /
-//!   hostileDamageScaling / deadMansSweater modifiers ride the port's
-//!   existing hurt lane unported, like `damage_player`;
+//! * the hostile boulders (every kind but the friendly-only 1047, plus the
+//!   763 spike) ride the shared `damage_player` Damage_EVP lane
+//!   (`Projectile.cs:14775-14904`): `spawn_with_data_ai_owned` stamps
+//!   `hostile` from [`hurts_player`], so the Damage_CanDealDamage aiStyle-25
+//!   grace, CanParryAgainst, DamageVar(-owner.luck), banner/resistCold,
+//!   difficulty scaling, ×2, Dead Man's Sweater and StatusPlayer all run;
+//!   the EVP arm never kills the shot (penetrate −1);
 //! * the 1057/1014/655 item drops park on the pool and drain on the
 //!   `UpdateItems` stream (the bobber-catch precedent); the C# rolls them
 //!   inline under `UpdateProjectiles` — the stack rolls themselves stay on
@@ -210,12 +212,13 @@ pub(crate) const BOULDER_KINDS: [u16; 13] = [
     POULDER,
 ];
 
-/// The kinds whose `SetDefaults` sets `hostile = true` (`:1839`/`:1857`/
-/// `:1866`/`:7044`/`:9934`) — every boulder EXCEPT the friendly-only 1047
-/// (`:9918-9927`), plus the 727's spike child (`:7859`). The pool's
-/// player-contact lane reads this set (the `Damage_EVP` `hostile` gate
-/// `:14775`); the generic `!friendly` proxy cannot serve the friendly+hostile
-/// traps (the dungeon-debris precedent, inverted).
+/// The kinds whose `SetDefaults` sets `hostile = true` (`Projectile.cs:
+/// 1864-1901`/`:7080-7089`/`:9971-9990`) — every boulder EXCEPT the
+/// friendly-only 1047 (`:9971-9980`), plus the 727's spike child
+/// (`:7899-7909`). The pool's `spawn_with_data_ai_owned` stamps `hostile`
+/// from this set (the `Damage_EVP` `hostile` gate `:14777`), so the
+/// friendly+hostile boulders ride the shared `damage_player` lane (the
+/// dungeon-debris precedent, inverted).
 pub(crate) fn hurts_player(kind: u16) -> bool {
     (BOULDER_KINDS.contains(&kind) && kind != RAINBOW_BOULDER)
         || kind == ROLLING_CACTUS_SPIKE
@@ -1923,42 +1926,6 @@ pub(crate) fn boulder_step(
     spikes
 }
 
-/// The hostile-boulder player contact (`Damage_EVP` `Projectile.cs:
-/// 14773-14900`, the `damage_player` stand-in WITHOUT the single-hit kill —
-/// the boulders are penetrate −1 and the C# EVP arm never kills the shot).
-/// The box overlap is the strict rect intersect (the C# `Colliding` default
-/// arm); the hurt rides the port's iframe-gated lane.
-pub(crate) fn player_contact(
-    p: &mut Projectile,
-    player: Option<&mut Player>,
-    rng: &mut dyn DropRng,
-) {
-    let Some(player) = player else { return };
-    if p.damage <= 0 || player.dead {
-        return;
-    }
-    // `:14816` — `Colliding(projRectangle, getRect())` on int `Rectangle`s:
-    // both boxes truncate position/width with `(int)` (`Damage_GetHitbox`
-    // `:14959-14961`).
-    let ql = p.pos.x as i32;
-    let qt = p.pos.y as i32;
-    let qr = ql + p.w as i32;
-    let qb = qt + p.h as i32;
-    let pl = player.x as i32;
-    let pt = player.y as i32;
-    let pr = pl + player.width as i32;
-    let pb = pt + player.height as i32;
-    let hit = ql < pr && qr > pl && qt < pb && qb > pt;
-    if !hit {
-        return;
-    }
-    let cx = p.pos.x + p.w * 0.5;
-    // `Projectile.cs:14637`: `PlayerDeathReason.ByProjectile(owner, whoAmI)`.
-    player.next_hurt_reason =
-        Some(crate::net::PlayerDeathReason::by_projectile(p.owner as i16, 0, p.kind as i16));
-    let _ = player.hurt_with_source(p.damage, cx, rng, p.is_damage_dodgeable(), p.kind);
-}
-
 // =====================================================================
 // The Kill() death hooks (pool-side; the corpse-flag lift precedents).
 // =====================================================================
@@ -1968,12 +1935,12 @@ pub(crate) fn player_contact(
 /// stream (the bobber-catch precedent).
 pub(crate) type BoulderDrop = (u16, i32, f32, f32);
 
-/// One parked bee/spider spawn (`:75116-75118`, `:70618-70639`):
+/// One parked bee/spider spawn (`:76660-76668`, `:71718-71740`):
 /// `(kind 210/211/164/165, x, y, vx, vy)` — `NewNPC`'s Bottom placement, the
 /// world sim resolves it (the Queen-Bee volley / WallCreeper precedent).
 pub(crate) type BoulderBee = (u16, f32, f32, f32, f32);
 
-/// `BoulderExplosion` (`Projectile.cs:70563-70575`, the getGoodWorld 99
+/// `BoulderExplosion` (`Projectile.cs:71662-71675`, the getGoodWorld 99
 /// death): the `Next(2, 5)` shard count, per shard the two-float direction
 /// (normalized ×8) and the 1005 spawn at `(int)(damage * 0.75)` / kb 0 /
 /// timeLeft 300. Returns the shard payloads `(x, y, vx, vy, damage)`.
@@ -1984,7 +1951,7 @@ pub(crate) fn boulder_explosion(p: &Projectile, rng: &mut dyn DropRng) -> Vec<(f
     let mut out = Vec::new();
     for _ in 0..count {
         let v = Vec2::new(rng.next_float() - 0.5, -rng.next_float() / 2.0);
-        // `:70570` — `Vector2.Normalize()` scales by `1/length`, so the exact
+        // `:71669-71670` — `Vector2.Normalize()` scales by `1/length`, so the exact
         // zero vector yields NaN (not `(0,0)`); the reciprocal keeps the
         // non-degenerate shards bit-identical too.
         let inv = 1.0 / v.length();
@@ -1994,7 +1961,7 @@ pub(crate) fn boulder_explosion(p: &Projectile, rng: &mut dyn DropRng) -> Vec<(f
     out
 }
 
-/// The 1047 rainbow death burst (`Projectile.cs:71192-71255`). The `NextFloat`
+/// The 1047 rainbow death burst (`Projectile.cs:72380-72450`). The `NextFloat`
 /// hue seed, then per filled oldPos entry the `Next(1, 4)` count (the
 /// 0.3/0.65/0.85 threshold decrements), the hue colour, and per dust the
 /// type-267 body + the 3 explicit floats (velocity scale / scale / fadeIn)
@@ -2095,9 +2062,9 @@ pub(crate) fn rainbow_boulder_death(
                 position: target_start,
                 movement: mov,
                 info: 0,
-                invoker: 0,
+                invoker: p.owner,
             };
-            crate::orchestrator_dust::rainbow_rod_hit(&settings, ur, dust, dust_ctx, world);
+            crate::orchestrator_dust::rainbow_rod_hit(&settings, &mut *ur, dust, dust_ctx, world);
         }
     }
     // `:72443-72449` — the 14 type-66 hue dust.
@@ -3322,7 +3289,7 @@ mod tests {
         assert_eq!(bee_hive_bees(&p, 98, &mut rng2).len(), 2);
     }
 
-    /// The 1047 kill body (`:71192-71255`): the seed float, per filled ring
+    /// The 1047 kill body (`:72380-72450`): the seed float, per filled ring
     /// entry the Next(1,4) count + the threshold decrements, the type-267
     /// body + 3 floats + the white clone, then the 14 type-66 hue dust. A
     /// mirrored stream through the same pool calls lands identical records.
@@ -3398,7 +3365,7 @@ mod tests {
                 position: center(&p),
                 movement: mov,
                 info: 0,
-                invoker: 0,
+                invoker: p.owner,
             };
             crate::orchestrator_dust::rainbow_rod_hit(&settings, &mut mirror, &mut mpool, &c, &w);
         }

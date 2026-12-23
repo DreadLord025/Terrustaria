@@ -398,8 +398,9 @@ pub struct SpriteRenderer {
     /// `Main.drawToScreen` (`Main.cs:63436-63443` = `Lighting.UpdateEveryFrame`):
     /// selects [`default_sampler`] for the `world`/`fx` ranges — `LinearClamp`
     /// when true, the frozen `PointClamp` when false (the default). Set via
-    /// [`Self::set_draw_to_screen`]; the frame loop must wire it (F148 c3444
-    /// cross-file follow-up).
+    /// [`Self::set_draw_to_screen`]; the app frame loop forwards
+    /// `!RenderTargetsRequired && !NotRetro` every frame (`app/frame/draw.rs`,
+    /// c32255-c32258).
     draw_to_screen: bool,
     /// The dye pass-parameter table (`set_dye_params`); bound in every sprite
     /// bind group, read by `sprite.wgsl`'s dye dispatch.
@@ -2262,8 +2263,9 @@ impl SpriteRenderer {
     }
 
     /// S1-G-13 consumers: clear ONLY the world range — one per-layer render
-    /// callback's batch (`Main.spriteBatch.Begin/End` around each
-    /// `RenderX`, `Main.cs:57371-57386` etc.). The layer executor renders
+    /// callback's batch (the C# `RenderToTargets` target updates
+    /// `tileTarget.UpdateContent(RenderTiles)` etc., `Main.cs:58904-58906`,
+    /// callback bodies `RenderTiles` `:58938` / `RenderWater` `:58980`). The layer executor renders
     /// the back/fx ranges (if any) around it; the frozen frame path never
     /// calls this.
     pub fn begin_world_batch(&mut self) {
@@ -2276,8 +2278,9 @@ impl SpriteRenderer {
     }
 
     /// S1-G-13 consumers: clear ONLY the background range — the
-    /// `RenderBackground` callback's batch (`Main.cs:55200-55218` pushes
-    /// the cave backdrop into the back range via `push_back_sprite`).
+    /// `RenderBackground` callback's batch (`Main.cs:56700-56712`:
+    /// `spriteBatch.Begin(); DrawBackground();`; the cave backdrop pushes
+    /// into the back range via `push_back_sprite`).
     pub fn begin_back_batch(&mut self) {
         self.back.clear();
     }
@@ -2286,7 +2289,8 @@ impl SpriteRenderer {
     /// entity passes) while the layer executor renders its own per-layer
     /// batches into the same range slot; [`Self::restore_world`] puts it
     /// back. The C# equivalent is the separate `spriteBatch` per callback
-    /// (`Main.cs:57374-57384`) — the port multiplexes one range.
+    /// (`WorldSceneLayerTarget.UpdateContent`, `Main.cs:58886-58935`) — the
+    /// port multiplexes one range.
     pub fn take_world(&mut self) -> Vec<SpriteInstance> {
         std::mem::take(&mut self.world)
     }
@@ -2360,8 +2364,8 @@ impl SpriteRenderer {
     /// [`AtlasSampler::LinearClamp`] when it is true and the frozen
     /// [`AtlasSampler::PointClamp`] when false (`Main.cs:2984-2994`); the
     /// `world`/`fx` ranges follow it here. Defaults to `false` (`!drawToScreen`,
-    /// the target path). The app frame loop must call this with its
-    /// `draw_to_screen` flag — cross-file follow-up (F148 c3444).
+    /// the target path). The app frame loop calls this every frame with
+    /// `Retro|Trippy && both zooms <= 1` (`app/frame/draw.rs`, c32255-c32258).
     pub fn set_draw_to_screen(&mut self, draw_to_screen: bool) {
         self.draw_to_screen = draw_to_screen;
     }
@@ -2463,8 +2467,8 @@ impl SpriteRenderer {
 
     /// S1-G-13 consumers: the world range ALONE — one layer callback's
     /// batch drawn into the layer view (`RenderTiles`/`RenderWater`/etc.
-    /// push into the world range, then this renders it; `Main.cs:57329-
-    /// 57386`). Same mechanism as [`Self::render_back`]: back/fx are
+    /// push into the world range, then this renders it; `Main.cs:58904-58906`
+    /// + `:58938`/`:58980`). Same mechanism as [`Self::render_back`]: back/fx are
     /// temporarily emptied so `draw_ranges` neither uploads nor draws them.
     /// `clear: None` keeps the transparent content `UpdateContent` cleared
     /// (`WorldSceneLayerTarget.cs:56`).
@@ -2541,7 +2545,8 @@ impl SpriteRenderer {
     /// S1-G-13 consumers: the world-effect range ALONE, under the UI camera
     /// (the fx passes are screen-space — rain/gore/dust/projectiles pushed
     /// via `push_fx_*`). The gated frame path renders them over the tile
-    /// composite, under the water composite (`Main.cs:62279-62315`). Same
+    /// composite, under the water composite (`Main.cs:63956-63998`:
+    /// `DrawProjectiles`/`DrawGore`/`DrawDust` over the tile composite). Same
     /// mechanism as [`Self::render_back`]: back/world are temporarily emptied.
     pub fn render_fx_only(
         &mut self,
@@ -2653,8 +2658,9 @@ impl SpriteRenderer {
         if drawn == 0 && clear.is_none() {
             // Nothing to draw and no clear requested (the half renders): no
             // pass is needed. With `clear == Some` the pass below still runs
-            // (empty) so the target is cleared — `Main.cs:61984` clears
-            // unconditionally, and skipping it would leave the previous
+            // (empty) so the target is cleared — `GraphicsDevice.Clear` runs
+            // unconditionally (`Main.cs:58363` / `:63731`),
+            // and skipping it would leave the previous
             // frame's pixels on a zero-sprite frame.
             return stats;
         }

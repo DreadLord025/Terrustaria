@@ -493,13 +493,13 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
             };
             let mut bs = crate::npc_findframe_b::FrameState {
                 row: s.row,
-                counter: s.counter,
+                counter: s.counter as f64,
                 sprite_dir: s.sprite_dir,
                 rotation: s.rotation,
             };
             crate::npc_findframe_b::humanoid_fighter_frame(&mut bs, &bi, count, air_row0, false);
             s.row = bs.row;
-            s.counter = bs.counter;
+            s.counter = bs.counter as f32;
             s.sprite_dir = bs.sprite_dir;
             s.rotation = bs.rotation;
         }

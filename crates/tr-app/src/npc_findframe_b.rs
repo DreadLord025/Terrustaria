@@ -25,8 +25,7 @@
 //! C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
 //! `NPC.cs:67558`) cancels out of every comparison, exactly as in
 //! `npc.rs::find_frame`'s existing arms. The per-kind row counts are
-//! `Main.npcFrameCount` (`Main.cs:2047`'s 697-entry initializer, entries on
-//! `Main.cs:2049-2118`), counted
+//! `Main.npcFrameCount` (`Main.cs:2047`'s 697-entry initializer, entries on `Main.cs:2049-2118`), counted
 //! entry-by-entry in [`FindFrameKind::frame_count`].
 //!
 //! Deliberate skips (recorded in docs/ANALYSIS.md "S1-D-3 FindFrame wave

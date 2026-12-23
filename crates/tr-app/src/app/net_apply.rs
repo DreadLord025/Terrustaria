@@ -2049,10 +2049,53 @@ pub(crate) fn host_player_zone(app: &mut App, server: &net::Server, id: u32, z: 
         if let Some(p) = app.remote_players.get(&id) {
             let (px, py) = (p.x, p.y);
             let center = (px + player::WIDTH * 0.5, py + player::HEIGHT * 0.5);
+            // `CheckNotSpawningOnScreen` (`NPC.cs:5451-5469`) walks all 255
+            // `Main.player` slots: the host's local player plus every
+            // connected peer (the `world_sim/npcs.rs` screen list).
+            let screen_players: Vec<crate::spawner::ScreenPlayer> = {
+                let dual = app
+                    .world
+                    .seeds
+                    .contains(tr_core::seeds::SeedFlags::DUAL_DUNGEONS);
+                let mut v = Vec::with_capacity(1 + app.remote_players.len());
+                if let Some(lp) = app.player.as_ref() {
+                    v.push(crate::spawner::ScreenPlayer {
+                        center: lp.center(),
+                        inside_unbreakable_walls: dual
+                            && app.scene_metrics.inside_unbreakable_walls,
+                    });
+                }
+                let mut ids: Vec<u32> = app.remote_players.keys().copied().collect();
+                ids.sort_unstable();
+                for pid in ids {
+                    let peer = &app.remote_players[&pid];
+                    let c = (
+                        peer.x + player::WIDTH * 0.5,
+                        peer.y + player::HEIGHT * 0.5,
+                    );
+                    v.push(crate::spawner::ScreenPlayer {
+                        center: c,
+                        inside_unbreakable_walls: dual
+                            && tr_core::scene::inside_unbreakable_walls(
+                                &app.world,
+                                (c.0 / TILE_PX) as i32,
+                                (c.1 / TILE_PX) as i32,
+                            ),
+                    });
+                }
+                v
+            };
             let world = &app.world;
             let npcs = &mut app.npcs;
             let rng = app.rngs.global();
-            let spawned = crate::spawner::spawn_faelings(world, npcs, (px, py), center, rng);
+            let spawned = crate::spawner::spawn_faelings(
+                world,
+                npcs,
+                (px, py),
+                center,
+                &screen_players,
+                rng,
+            );
             if spawned > 0 {
                 app.world_key = None;
             }

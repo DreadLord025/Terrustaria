@@ -1,5 +1,5 @@
 //! The Wyvern's head machine — the type-87 arms of `NPC.AI_006_Worms`
-//! (`NPC.cs:50963-52273`, dispatched by `aiStyle == 6`, `SetDefaults`
+//! (`NPC.cs:51569-52883`, dispatched by `aiStyle == 6`, `SetDefaults`
 //! `NPC.cs:9945`). S1-D-3 (wyvern) + N16 (wiring): the machine is ported
 //! here as pure functions over the NPC pool; the live route is the sim's
 //! `world_sim/npcs.rs::update_wyverns` pool pass (the Destroyer
@@ -19,24 +19,24 @@
 //!
 //! What is Wyvern-specific vs the shared worm sim-pass (the audit
 //! `docs/research/55-audit-worms.md` T3a, distrust-verbatim):
-//! - the **fixed 14-link chain** with per-index kinds (`:51156-51190`) —
+//! - the **fixed 14-link chain** with per-index kinds (`:51761-51797`) —
 //!   NOT the budget model; [`wyvern_chain_kind`] + [`assemble_wyvern_chain`]
 //!   port the spawn block whole;
-//! - `flag3 = true` always (`:51548-51551`) — the sky flyer never digs, so
-//!   the tile scan (`:51573-51597`), the 1000-px dig override
-//!   (`:51598-51615`) and the air-stumble branch (`:51925-51973`) are all
+//! - `flag3 = true` always (`:52155-52158`) — the sky flyer never digs, so
+//!   the tile scan (`:52180-52204`), the 1000-px dig override
+//!   (`:52205-52226`) and the air-stumble branch (`:52536-52584`) are all
 //!   unreachable for 87-92;
-//! - the spriteDirection flips from the velocity sign (`:51616-51626`)
-//!   and, on the followers, from the step sign (`:51911-51921`);
-//! - the tunables 11/0.25 (`:51720-51724`), the segment spacing 42
-//!   (`:51881-51884`);
-//! - the **altitude gates** (`flag8`, `:52053-52078`): the reversal
+//! - the spriteDirection flips from the velocity sign (`:52227-52237`)
+//!   and, on the followers, from the step sign (`:52522-52532`);
+//! - the tunables 11/0.25 (`:52331-52335`), the segment spacing 42
+//!   (`:52492-52495`);
+//! - the **altitude gates** (`flag8`, `:52663-52690`): the reversal
 //!   turn-boost inside 300 px and the climb rule (head below the player's
 //!   centre, or the player below `worldSurface`, or dead);
-//! - the sound gate `this.type != 87` (`:51976`) — the wyvern head plays
+//! - the sound gate `this.type != 87` (`:52587`) — the wyvern head plays
 //!   no dig sound.
-//! The shared three-arm accel steer (`:52112-52198`) and the head rotation
-//! (`:52201`) are NOT wyvern-specific — they serve every AI_006 head; they
+//! The shared three-arm accel steer (`:52723-52810`) and the head rotation
+//! (`:52812`) are NOT wyvern-specific — they serve every AI_006 head; they
 //! are ported here verbatim for the wyvern path because the live
 //! `worm_head_step` is a velocity-snap stand-in (audit T1b/T1a). The
 //! shared pass's own repair is R77's; the wyvern family never enters it
@@ -50,25 +50,25 @@
 //! assertion around a call that never receives the stream is vacuous —
 //! the old witness was removed); the death half is the death pass's.
 //! The 87-92 arm of `AI_006_Worms` itself has no `Main.rand` draw: the 117
-//! leech dust (`:50974`), the 454-459/621-623 fade dust
-//! (`:50993`/`:51015`/`:51024`), the 402 stardust burst (`:51043-51058`),
-//! the expert EoW VileSpit rolls (`:51087`/`:51100`), the 454 chain's
-//! `Next(6,10)` (`:51235`), the 513 chain's `Next(12,21)` (`:51259`), the
-//! budget rolls `Next(8,13)` etc. (`:51310-51341` — the type list `:51303`
-//! excludes 87), the tile-scan crumble `Next(100)` (`:51590` —
-//! unreachable, flag3 true) and the 412 crawltipede dust (`:51656`/
-//! `:51662`) all belong to other types. The `NewNPC` getGoodWorld roll
-//! (`:80752`) is gated on `Main.getGoodWorld` (false in the port).
+//! leech dust (`:51580-51583`), the 454-459/621-623 fade dust
+//! (`:51597`/`:51619`/`:51630-51632`), the 402 stardust burst (`:51645-51666`),
+//! the expert EoW VileSpit rolls (`:51693`/`:51707`), the 454 chain's
+//! `Next(6,10)` (`:51842`), the 513 chain's `Next(12,21)` (`:51866`), the
+//! budget rolls `Next(8,13)` etc. (`:51917-51953` — the type list `:51908`
+//! excludes 87), the tile-scan crumble `Next(100)` (`:52197` —
+//! unreachable, flag3 true) and the 412 crawltipede dust (`:52267`/
+//! `:52273`) all belong to other types. The `NewNPC` getGoodWorld roll
+//! (`:81731`) is gated on `Main.getGoodWorld` (false in the port).
 //!
 //! One real draw site is the ORPHAN-DEATH `HitEffect()` call inside the AI
-//! (`:51428-51430`/`:51471-51473`): for 87-92 with `life = 0` it runs the
-//! death half (`:88921-88932`) — 10 `Dust.NewDust` calls at six draws each
+//! (`:52033-52037`/`:52076-52080`): for 87-92 with `life = 0` it runs the
+//! death half (`:90082-90109`) — 10 `Dust.NewDust` calls at six draws each
 //! (two box, two velocity, frame, scale; `ChildSafety.Disabled` skips the
 //! seventh) = 60 draws, then `Next(1,4)` and one `Next(11,14)` per gore
 //! (1..=3) → 62-64 draws per dying link. The port models the orphan death as
 //! `hp = 0` and pays the death half on the death retain instead of inside the
 //! AI: `npc_death_dust::death_dust`'s `87` arm (the 88-92 segments fold onto
-//! the head's cs_id, `NPC.cs:88909`) draws the 10 dust puffs, and
+//! the head's cs_id, `NPC.cs:90082`) draws the 10 dust puffs, and
 //! `npc_hit_effect_d::wyvern_death` draws the gore tail (`Next(1,4)` + one
 //! `Next(11,14)` per gore). Every link death
 //! therefore consumes the same 62-64 draws as the C#, one batched tick later
@@ -103,7 +103,7 @@
 //! [`assemble_wyvern_chain`] at the head's first AI turn (the
 //! [`WyvernEvents::wants_chain`] gate, drained in-tick BEFORE the orphan
 //! switches), resolves each follower's leader by `worm_id`/`seg_index -
-//! 1`, runs the orphan deaths (`:51425-51433` / `:51468-51475`) and the
+//! 1`, runs the orphan deaths (`:52032-52040` / `:52075-52083`) and the
 //! noGravity/noTileCollide integration tail (`NPC.cs:90494-90498`). The
 //! `realLife` mirror rides `shares_carrier_life` + `carrier_index` (the
 //! pool already carries it); the death half's draws are the death pass's
@@ -114,7 +114,7 @@ use crate::npc_target::{target_closest, TargetCandidate};
 use tr_core::World;
 
 /// The family membership — the C#'s `type >= 87 && type <= 92` arms
-/// (`NPC.cs:51548`/`:51616`/`:51881`/`:51911`/`:88909`). NOT `is_worm()`
+/// (`NPC.cs:52155`/`:52227`/`:52492`/`:52522`/`:90082`). NOT `is_worm()`
 /// (the deliberate membership choice — the fixed-count sky flyer never
 /// enters the shared worm pass; ANALYSIS "The Wyvern family").
 pub fn is_wyvern_family(kind: NpcKind) -> bool {
@@ -129,10 +129,10 @@ pub fn is_wyvern_family(kind: NpcKind) -> bool {
     )
 }
 
-/// The chain length — `for (int m = 0; m < 14; m++)` (`NPC.cs:51162`).
+/// The chain length — `for (int m = 0; m < 14; m++)` (`NPC.cs:51769`).
 pub const WYVERN_CHAIN_LINKS: u32 = 14;
 
-/// The per-index segment kind (`NPC.cs:51164-51180`): the default 89,
+/// The per-index segment kind (`NPC.cs:51771-51787`): the default 89,
 /// legs 88 at m = 1/8, body2 90 at m = 11, body3 91 at m = 12, tail 92
 /// at m = 13. `m` is the loop index — the head is NOT one of the 14
 /// links (the chain is 15 NPCs long, head + 14).
@@ -147,11 +147,11 @@ pub fn wyvern_chain_kind(m: u32) -> NpcKind {
 }
 
 /// The follower spacing — `num63 = 42f` for types 87-92
-/// (`NPC.cs:51880-51884`; the base `num63 = base.width` never applies).
+/// (`NPC.cs:52492-52495`; the base `num63 = base.width` never applies).
 pub const WYVERN_SEGMENT_SPACING: f32 = 42.0;
 
 /// The head's tunables — `num45 = 11f`, `num46 = 0.25f`
-/// (`NPC.cs:51720-51724`; `npc/data.rs::worm_tunables` carries the same
+/// (`NPC.cs:52331-52335`; `npc/data.rs::worm_tunables` carries the same
 /// row for the shared table's readers).
 pub const WYVERN_MAX_SPEED: f32 = 11.0;
 pub const WYVERN_ACCEL: f32 = 0.25;
@@ -163,27 +163,27 @@ pub const WYVERN_ACCEL: f32 = 0.25;
 const WYVERN_SEGMENT_MAX_SPEED: f32 = 8.0;
 const WYVERN_SEGMENT_ACCEL: f32 = 0.07;
 
-/// The fixed 14-link chain assembly (`NPC.cs:51156-51190`), the
+/// The fixed 14-link chain assembly (`NPC.cs:51761-51797`), the
 /// `netMode != 1 && type == 87 && ai[0] == 0` block ported whole.
 ///
 /// The C# spawns each link with
 /// `NewNPC(source, (int)(pos.X + width/2), (int)(pos.Y + height), kind,
-/// whoAmI)` — `NewNPC` sets `Bottom = (X, Y)` (`NPC.cs:80770`), i.e. the
+/// whoAmI)` — `NewNPC` sets `Bottom = (X, Y)` (`NPC.cs:81749`), i.e. the
 /// child's bottom-centre lands on the parent's bottom-centre
 /// (`Entity.cs:128-131`: `position = (X - width/2, Y - height)`). Every
 /// link therefore starts stacked on the head's bottom-centre; the first
 /// follower pass spreads them. The pixel truncation is the C#'s `(int)`
 /// casts (toward zero — `.trunc()`, not `.floor()`).
 ///
-/// `ai[3] = realLife = head` on the head and every link (`:51158-51159`,
-/// `:51182-51183`); `ai[1]` the leader's slot, `ai[0]` the follower's
-/// slot (`:51184`/`:51186`). `CopyInteractions` (`:51185`) copies the
+/// `ai[3] = realLife = head` on the head and every link (`:51765-51766`,
+/// `:51789-51790`); `ai[1]` the leader's slot, `ai[0]` the follower's
+/// slot (`:51791`/`:51793`). `CopyInteractions` (`:51792`) copies the
 /// player-interaction flags — the port's fresh head has none set at
 /// assembly time (the sim assembles on the spawn tick), so the copy is
 /// the identity; the wiring re-copies if it ever assembles later.
 ///
 /// Returns the number of links actually pushed. The C#'s `NewNPC` returns
-/// `Main.maxNPCs` (200) when the pool is full (`:80794`), truncating the
+/// `Main.maxNPCs` (200) when the pool is full (`:81773`), truncating the
 /// chain; a 200-slot budget mirrors that here, so a nearly full pool gets
 /// a shorter chain instead of an unbounded one.
 pub fn assemble_wyvern_chain(npcs: &mut Vec<Npc>, head: usize, next_worm_id: &mut u32) -> u32 {
@@ -194,34 +194,34 @@ pub fn assemble_wyvern_chain(npcs: &mut Vec<Npc>, head: usize, next_worm_id: &mu
         *next_worm_id += 1;
     }
     let wid = npcs[head].worm_id;
-    // `:51158-51159` — ai[3] = whoAmI; realLife = whoAmI.
+    // `:51765-51766` — ai[3] = whoAmI; realLife = whoAmI.
     npcs[head].ai[3] = head as f32;
     npcs[head].seg_index = 0;
     npcs[head].worm_inited = true;
     let (hw, hh) = npcs[head].size();
     // The spawn anchor: `(int)(position.X + width/2), (int)(position.Y +
-    // height)` — the head's bottom-centre, truncated (`:51181`).
+    // height)` — the head's bottom-centre, truncated (`:51788`).
     let spawn_x = (npcs[head].x + hw * 0.5).trunc();
     let spawn_y = (npcs[head].y + hh).trunc();
     let mut leader = head;
     // `Main.maxNPCs` = 200: the pool budget the C#'s NewNPC loop cannot
-    // exceed (`NPC.cs:80794`).
+    // exceed (`NPC.cs:81773`).
     let free = 200usize.saturating_sub(npcs.len());
     let mut pushed = 0u32;
     for m in 0..WYVERN_CHAIN_LINKS.min(free as u32) {
         let kind = wyvern_chain_kind(m);
         let (cw, ch) = kind.size();
-        // `NewNPC`'s Bottom placement (`:80770`, `Entity.cs:130`).
+        // `NewNPC`'s Bottom placement (`:81749`, `Entity.cs:130`).
         let mut child = Npc::new(kind, spawn_x - cw * 0.5, spawn_y - ch, 1, 0.0);
         child.worm_id = wid;
         child.seg_index = m + 1;
         child.worm_inited = true;
         let slot = npcs.len();
-        // `:51182-51184` — ai[3] = head; realLife = head; ai[1] = leader.
+        // `:51789-51791` — ai[3] = head; realLife = head; ai[1] = leader.
         child.ai[3] = head as f32;
         child.ai[1] = leader as f32;
         npcs.push(child);
-        // `:51186` — the leader's ai[0] points at the new link.
+        // `:51793` — the leader's ai[0] points at the new link.
         npcs[leader].ai[0] = slot as f32;
         leader = slot;
         pushed += 1;
@@ -234,7 +234,7 @@ pub fn assemble_wyvern_chain(npcs: &mut Vec<Npc>, head: usize, next_worm_id: &mu
 #[derive(Clone, Copy, Debug)]
 pub struct WyvernCtx {
     /// `Main.netMode` — the chain-assembly block runs when `!= 1`
-    /// (`NPC.cs:51154`); the port is single-player → 0.
+    /// (`NPC.cs:51761`); the port is single-player → 0.
     pub net_mode: i32,
     /// `Main.worldSurface` (`Main.cs`'s tile row, `tr_core::World`'s
     /// `world_surface` f64) — the climb gate's player-below-surface test
@@ -248,12 +248,12 @@ pub struct WyvernCtx {
 /// target, despawn_timer) is written in place, in C# order.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct WyvernEvents {
-    /// The chain-assembly request (`NPC.cs:51156`: `type == 87 &&
+    /// The chain-assembly request (`NPC.cs:51763`: `type == 87 &&
     /// ai[0] == 0` under `netMode != 1`). The caller resolves it through
     /// [`assemble_wyvern_chain`] (the pool + the id counter live outside
     /// the per-NPC step).
     pub wants_chain: bool,
-    /// `NPC.realLife` (`NPC.cs:51133-51135`: `ai[3] > 0` mirrors into
+    /// `NPC.realLife` (`NPC.cs:51740-51743`: `ai[3] > 0` mirrors into
     /// realLife). The port's carrier resolution reads the stable
     /// identity instead (`shares_carrier_life` + `worm_id`); the event
     /// carries the C#'s value for the wiring's net sync.
@@ -1036,12 +1036,12 @@ mod tests {
         // The hit/death cues (`NPC.cs:9950-9951`).
         assert_eq!(NpcKind::WyvernHead.hit_sound(), Some("NPC_Hit_7"));
         assert_eq!(NpcKind::WyvernTail.death_sound(), Some("NPC_Killed_8"));
-        // The tunables + spacing (`:51720-51724`, `:51881-51884`).
+        // The tunables + spacing (`:52331-52335`, `:52492-52495`).
         assert_eq!(NpcKind::WyvernHead.worm_tunables(), (11.0, 0.25));
         assert_eq!(WYVERN_SEGMENT_SPACING, 42.0);
     }
 
-    /// `NPC.cs:51164-51180` — the per-index kind table: legs at 1/8,
+    /// `NPC.cs:51771-51787` — the per-index kind table: legs at 1/8,
     /// body2 at 11, body3 at 12, tail at 13, body everywhere else.
     #[test]
     fn the_chain_kinds_follow_the_index_table() {
@@ -1066,9 +1066,9 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:51156-51190` — the assembly: 14 links, the ai[]/realLife
+    /// `NPC.cs:51761-51797` — the assembly: 14 links, the ai[]/realLife
     /// links, the Bottom placement (every link stacked on the head's
-    /// bottom-centre, `:80770` + `Entity.cs:130`), the stable identity.
+    /// bottom-centre, `:81749` + `Entity.cs:130`), the stable identity.
     #[test]
     fn the_chain_assembles_fourteen_links_with_the_csharp_links() {
         let mut npcs = vec![head(1000.0, 500.0)];
@@ -1098,7 +1098,7 @@ mod tests {
     }
 
     /// The assembly truncates the spawn anchor toward zero (the C#'s
-    /// `(int)` casts, `:51181`) — a fractional head position lands the
+    /// `(int)` casts, `:51788`) — a fractional head position lands the
     /// links on the truncated bottom-centre, not the rounded one.
     #[test]
     fn the_chain_spawn_anchor_truncates_like_the_int_casts() {
@@ -1283,7 +1283,7 @@ mod tests {
         assert_eq!(u.rotation, std::f32::consts::FRAC_PI_2);
     }
 
-    /// The follower's step-sign sprite flip (`:51911-51921`): a step
+    /// The follower's step-sign sprite flip (`:52522-52532`): a step
     /// toward -X sets spriteDirection 1, toward +X sets -1.
     #[test]
     fn the_follower_flips_with_the_step_sign() {
@@ -1302,7 +1302,7 @@ mod tests {
         assert_eq!(g.sprite_dir, -1);
     }
 
-    /// `NPC.cs:51616-51626` — the head's velocity-sign sprite flip runs
+    /// `NPC.cs:52227-52237` — the head's velocity-sign sprite flip runs
     /// before the steer: vx < 0 → 1, vx > 0 → -1, vx == 0 keeps.
     #[test]
     fn the_head_flips_with_the_velocity_sign() {
@@ -1318,9 +1318,9 @@ mod tests {
         assert_eq!(m.sprite_dir, -1);
     }
 
-    /// `NPC.cs:51141-51148` — a dead target sets EncourageDespawn(300)
+    /// `NPC.cs:51748-51755` — a dead target sets EncourageDespawn(300)
     /// and the climb gate fires (the dead term); no flag sink (87 has
-    /// no surface-gate case, `:51112-51128`).
+    /// no surface-gate case, `:51717-51735`).
     #[test]
     fn the_dead_target_encourages_despawn_and_climbs() {
         let w = air();
@@ -1334,7 +1334,7 @@ mod tests {
         assert_eq!(n.vy, 3.0 - 0.25, "the dead-target climb");
     }
 
-    /// The chain request (`:51156`): ai[0] == 0 under netMode != 1 asks
+    /// The chain request (`:51763`): ai[0] == 0 under netMode != 1 asks
     /// for the assembly; a linked head (ai[0] != 0) or a client
     /// (netMode == 1) does not.
     #[test]
@@ -1456,7 +1456,7 @@ mod tests {
     }
 
     /// N16 — the family driver assembles the chain on the head's first
-    /// tick, BEFORE the orphan switch (`:51156` precedes `:51468` in the
+    /// tick, BEFORE the orphan switch (`:51763` precedes `:52075` in the
     /// same `AI_006` call): a fresh head survives its first pass, and
     /// every link carries the head's mirrored life (the realLife pool).
     #[test]
@@ -1501,8 +1501,8 @@ mod tests {
 
     /// N16 — the orphan deaths unzip the chain front-to-back in ONE
     /// pass (the C#'s slot order): kill the head mid-flight, the whole
-    /// chain dies with it (`:51468-51475` the head's follower check +
-    /// `:51425-51433` each link's leader check — the leader's hp = 0
+    /// chain dies with it (`:52075-52083` the head's follower check +
+    /// `:52032-52040` each link's leader check — the leader's hp = 0
     /// write is visible to the next slot in the same pass).
     #[test]
     fn the_family_driver_unzips_the_chain_when_the_head_dies() {
@@ -1517,8 +1517,8 @@ mod tests {
     }
 
     /// N16 — a follower removed mid-chain kills the chain BOTH ways
-    /// (the SECOND orphan switch lists 88/89/90/91 too, `:51445-51448`):
-    /// the downstream links lose their leader (`:51425`) and die in the
+    /// (the SECOND orphan switch lists 88/89/90/91 too, `:52052-52055`):
+    /// the downstream links lose their leader (`:52032`) and die in the
     /// SAME pass (the slot-order `active = false` cascade); the
     /// upstream links lose their follower one per pass (they were
     /// processed BEFORE the cut's cascade reached them — the C#'s slot
@@ -1544,7 +1544,7 @@ mod tests {
     }
 
     /// N16 — the TAIL is exempt from the follower check (92 is not in
-    /// the `:51445-51448` list): removing the tail kills ONLY the tail's
+    /// the `:52052-52055` list): removing the tail kills ONLY the tail's
     /// leader chain via the upstream follower checks... no — the tail's
     /// leader (body3, slot 13) loses its follower and dies, cascading up
     /// to the head. The exemption means the TAIL ITSELF never dies for
@@ -1602,7 +1602,7 @@ mod tests {
     }
 
     /// N16 — the dead-target discouragement reaches EVERY segment
-    /// (`:51141-51148`'s family-wide `player.dead` term), not just the
+    /// (`:51748-51755`'s family-wide `player.dead` term), not just the
     /// head. No RNG assertion here: the driver takes no stream, so an
     /// unchanged-`UnifiedRandom` check would be vacuous.
     #[test]

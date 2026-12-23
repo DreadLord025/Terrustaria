@@ -462,7 +462,7 @@ pub fn grow_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut UnifiedRandom)
 /// the active/frame-0 write and the `SquareTileFrame(x, y)` tail (tiles only),
 /// whose frame-important dispatch (`TileFrameImportant` case 549,
 /// `:86483-86485`) re-rolls the 549 `frameX` columns on the caller's `rng`.
-fn place_underwater_plant_runtime(
+pub(crate) fn place_underwater_plant_runtime(
     world: &mut World,
     kind: u16,
     x: i32,

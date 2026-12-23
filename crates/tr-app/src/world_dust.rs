@@ -18,12 +18,12 @@
 
 //! W4-f6 batch 4 — the small world-file dust sites still owned here (the
 //! poof/rain-splash duplicates were dropped by a18-wd1-5): the chest
-//! unlock (`Chest.cs:420`), the pylon teleport dust
-//! (`TeleportPylonsSystem.cs:390`), the void-lens pair
+//! unlock (`Chest.cs:416`), the pylon teleport dust
+//! (`TeleportPylonsSystem.cs:401`), the void-lens pair
 //! (`VoidLensHelper.cs:48`/`:63`), the fancy item-text flash
-//! (`PopupText.cs:461`/`:470`/`:479`/`:488`), the lava bubbles
-//! (`LiquidRenderer.cs:560`/`:564`) and the nebula level-up beam
-//! (`MessageBuffer.cs:3697`).
+//! (`PopupText.cs:465`/`:474`/`:485`/`:494`), the lava bubbles
+//! (`LiquidRenderer.cs:568`/`:572`) and the nebula level-up beam
+//! (`MessageBuffer.cs:3793`).
 //!
 //! STAGED emitters (the e2 Skeletron/Brain precedent): the enclosing
 //! machines here are unported or draw-side — `Chest.Unlock`'s dust half is
@@ -58,14 +58,14 @@
 
 use crate::bow_launch::rotated_by;
 use glam::Vec2;
-use tr_core::particles::{Color, DustPool, SpawnCtx};
+use tr_core::particles::{Color, DUST_SENTINEL, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
-/// Site 420 — the chest unlock's 4-per-tile dust (`Chest.cs:408-424`):
+/// Site 420 — the chest unlock's 4-per-tile dust (`Chest.cs:404-421`):
 /// after the `PlaySound(22)`, every 2×2 tile whose type matches the
 /// origin's (`type2`) shifts its frames and spawns FOUR
 /// `NewDust((i*16, j*16), 16, 16, type)` — `type` is 11 (every unlock arm
-/// sets it, `:364`/:369/:381/:388/:402). The frame shift is the caller's
+/// sets it, `:360`/`:365`/`:377`/`:384`/`:398`). The frame shift is the caller's
 /// (`chest.rs::shift_chest_frames`); this fn drains the dust for the tiles
 /// that matched. `matched` is the per-tile match flags in the C#'s
 /// `i = X..X+1, j = Y..Y+1` order (the caller reads them BEFORE the shift).
@@ -83,7 +83,7 @@ pub fn chest_unlock_dust(
     for i in x..=x + 1 {
         for j in y..=y + 1 {
             if matched[idx] {
-                // `:418-421` — four type-11 dusts per matched tile.
+                // `:414-417` — four type-11 dusts per matched tile.
                 for _ in 0..4 {
                     dust.new_dust(
                         rng, ctx, world, Vec2::new((i * 16) as f32, (j * 16) as f32),
@@ -96,7 +96,7 @@ pub fn chest_unlock_dust(
     }
 }
 
-/// Site 390 — the pylon teleport dust (`TeleportPylonsSystem.cs:327-393`):
+/// Site 390 — the pylon teleport dust (`TeleportPylonsSystem.cs:338-403`):
 /// the per-style colour switch (the `TeleportPylonType` byte enum), then
 /// ONE `NewDust(dustBox.TopLeft(), dustBox.Width, dustBox.Height, 43, 0, 0,
 /// 254, Color(r, g, b, 1), 0.5)`; `velocity *= 0.1`, `velocity.Y -= 0.2`.
@@ -112,9 +112,11 @@ pub fn pylon_spawn_dust(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:329-389` — the colour switch (default white).
-    let (r, g, b): (f32, f32, f32) = match tile_style {
-        0 => (0.05, 0.8, 0.3),   // SurfacePurity
+    // `:340-399` — the colour switch (default white). `:343` switches on
+    // `(TeleportPylonType)(byte)tileStyle`: the byte cast wraps the int
+    // mod 256 before the enum match.
+    let (r, g, b): (f32, f32, f32) = match tile_style as u8 {
+        0 | 9 | 10 => (0.05, 0.8, 0.3), // SurfacePurity/Underworld/Shimmer
         1 => (0.7, 0.8, 0.05),   // Jungle
         2 => (0.5, 0.3, 0.7),    // Hallow
         3 => (0.4, 0.4, 0.6),    // Underground
@@ -123,23 +125,20 @@ pub fn pylon_spawn_dust(
         6 => (1.0, 1.0, 1.2),    // Snow
         7 => (0.4, 0.7, 1.2),    // GlowingMushroom
         8 => (0.7, 0.7, 0.7),    // Victory
-        9 => (0.05, 0.8, 0.3),   // Underworld
-        10 => (0.05, 0.8, 0.3),  // Shimmer
         _ => (1.0, 1.0, 1.0),
     };
-    // `new Color(r, g, b, 1f)` — (byte)(v*255) per channel, the 1.2 clamps.
-    let color = Color::new(
-        (r * 255.0).min(255.0) as u8,
-        (g * 255.0).min(255.0) as u8,
-        (b * 255.0).min(255.0) as u8,
-        255,
-    );
+    // `:401` — `new Color(r, g, b, 1f)`: (byte)(v*255) per channel, the 1.2
+    // clamps (XNA's float ctor clamps to [0, 1]).
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
+    let color = Color::new(byte(r), byte(g), byte(b), 255);
     let idx = dust.new_dust(
         rng, ctx, world, box_top_left, box_w, box_h, 43, 0.0, 0.0, 254, color, 0.5,
     );
-    let d = dust.slot_mut(idx);
-    d.velocity *= 0.1; // `:391`
-    d.velocity.y -= 0.2; // `:392`
+    if idx != DUST_SENTINEL {
+        let d = dust.slot_mut(idx);
+        d.velocity *= 0.1; // `:402`
+        d.velocity.y -= 0.2; // `:403`
+    }
 }
 
 /// Sites 48/63 — the void-lens dust pair (`VoidLensHelper.cs:40-75`): a

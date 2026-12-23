@@ -54,10 +54,10 @@ pub(crate) const WALL_TEMPLE_UNSAFE: u16 = 87;
 pub(crate) const WALL_TEMPLE: u16 = 112;
 
 /// The vanilla `DungeonSide.Right` (`WorldBuilding/DungeonSide.cs:13-15` —
-/// Left −1 / None 0 / Right 1). The port's dungeon sits on the right
-/// (`plan_spans`' `dungeon_x`; decision M5-BIOME #10), so the search's
-/// `-dungeonSide` multiplier is the constant −1 and the jungle (the temple's
-/// host) is on the dungeon-opposite side.
+/// Left −1 / None 0 / Right 1). The search derives the world's dungeon side
+/// from `dungeon_x` (`if dungeon_x > width/2 { 1 } else { -1 }`, the same test
+/// `pipeline.rs` uses), so the `-dungeonSide` multiplier puts the jungle (the
+/// temple's host) on the dungeon-opposite side.
 const DUNGEON_SIDE_RIGHT: i32 = 1;
 
 /// The faithful `LihzahrdTemple` placement search (`WorldGen.cs:15922-16015`):
@@ -81,9 +81,9 @@ const DUNGEON_SIDE_RIGHT: i32 = 1;
 /// The remix branch (`:15941-15980`, W4-d108 / M5-SEED) is gated on
 /// `remixWorldGen && !SecretSeed.noSurface.Enabled` (the port's
 /// `MicroSeedFlags::NO_SURFACE` bit): the x draw re-rolls into the surface
-/// band (not-the-bees: the dungeon-opposite `[0.2·W, 0.4·W)` — the C#'s
-/// `dungeonSide < Right` ternary at `:15945` with the port's fixed-Right
-/// side; otherwise `[0.2·W, 0.8·W)` re-rolled out of the middle
+/// band (not-the-bees: the C#'s `dungeonSide < Right` ternary at `:15945` —
+/// `Next(0.6·W, 0.8·W)` for a Left dungeon, `Next(0.2·W, 0.4·W)` for a Right
+/// one; otherwise `[0.2·W, 0.8·W)` re-rolled out of the middle
 /// `(0.4·W, 0.6·W)`), the y sample walks UP out of any active/walled cell
 /// to the surface line (`:15955-15959`), and acceptance takes jungle grass
 /// 60 OR mud 59 with no living wood 191 / dungeon brick in the 21×21 box
@@ -99,6 +99,13 @@ pub(crate) fn find_temple_site(
         && !world
             .micro_seeds
             .contains(crate::seeds::MicroSeedFlags::NO_SURFACE);
+    // The C# `GenVars.CurrentDungeonGenVars.dungeonSide` (Left −1 / Right 1):
+    // the dungeon's entrance x sits in the half it was rolled in.
+    let dungeon_side = if dungeon_x > world.width / 2 {
+        DUNGEON_SIDE_RIGHT
+    } else {
+        -DUNGEON_SIDE_RIGHT
+    };
     let mut found = false;
     let mut site = (0, 0);
     // The sub-vanilla valve (see the doc comment): `num5 <= 0` means the
@@ -124,16 +131,20 @@ pub(crate) fn find_temple_site(
             // dungeon-opposite reach; the C# `(int)` cast truncates toward
             // zero like `as i32` (the value is positive: the reach is
             // [0.05·maxTilesX, 0.4·maxTilesX] for `dungeonSide == Right`).
-            let mut num7 = (((rng.next_f64() * num3 + 0.1) * -(DUNGEON_SIDE_RIGHT as f64) + 0.5)
+            let mut num7 = (((rng.next_f64() * num3 + 0.1) * -(dungeon_side as f64) + 0.5)
                 * world.width as f64) as i32;
             if remix {
                 // `:15943-15954`: the remix x re-roll. The not-the-bees arm
-                // picks the dungeon-opposite band (the C#'s
-                // `dungeonSide < Right` ternary — fixed-Right here); the
-                // plain remix arm re-rolls out of the middle fifth-band.
+                // picks `dungeonSide < Right ? [0.6·W, 0.8·W) : [0.2·W, 0.4·W)`
+                // (the dungeon-opposite band); the plain remix arm re-rolls
+                // out of the middle fifth-band.
                 let w = world.width as f64;
                 if world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES) {
-                    num7 = rng.range((w * 0.2) as i32, (w * 0.4) as i32);
+                    num7 = if dungeon_side < DUNGEON_SIDE_RIGHT {
+                        rng.range((w * 0.6) as i32, (w * 0.8) as i32)
+                    } else {
+                        rng.range((w * 0.2) as i32, (w * 0.4) as i32)
+                    };
                 } else {
                     num7 = rng.range((w * 0.2) as i32, (w * 0.8) as i32);
                     while (num7 as f64) > w * 0.4 && (num7 as f64) < w * 0.6 {
@@ -213,8 +224,8 @@ pub(crate) fn find_temple_site(
         if world.seeds.contains(crate::seeds::SeedFlags::REMIX) {
             // `:16009`: BOTH arms of the C#'s notTheBees ternary compute the
             // same value (a dead copy) — `dungeonSide >= Right` picks
-            // `0.3·maxTilesX`, else `0.7·maxTilesX`. Fixed-Right here.
-            x = if DUNGEON_SIDE_RIGHT >= 1 {
+            // `0.3·maxTilesX`, else `0.7·maxTilesX`.
+            x = if dungeon_side >= DUNGEON_SIDE_RIGHT {
                 (world.width as f64 * 0.3) as i32
             } else {
                 (world.width as f64 * 0.7) as i32
@@ -3295,7 +3306,7 @@ mod tests {
         assert!(!solid_tile2_at(&world, 151, 150), "sloped brick is not solid");
     }
 
-    /// DW-1.3: `_Line` (`WorldGen.cs:34341-34380`) bricks the straight walk
+    /// DW-1.3: `_Line` (`WorldGen.cs:34730-34769`) bricks the straight walk
     /// and nothing off it.
     #[test]
     fn test_DW_1_3_line_straight() {
@@ -3306,12 +3317,12 @@ mod tests {
             assert!(t.active() && t.kind == 226, "the brick at ({x}, 10)");
         }
         // The walk is [start, end) — the `num -= unit step` loop stops before
-        // the end cell (`WorldGen.cs:34371-34377`).
+        // the end cell (`WorldGen.cs:34744-34763`).
         assert!(!world.tile(30, 10).unwrap().active());
         assert!(!world.tile(20, 9).unwrap().active());
     }
 
-    /// DW-1.3: `_Line_StrictAngles` (`WorldGen.cs:34301-34339`) writes the
+    /// DW-1.3: `_Line_StrictAngles` (`WorldGen.cs:34688-34728`) writes the
     /// L: the axis-aligned leg to the corner, then the diagonal leg; the
     /// unused corner-adjacent cells stay untouched.
     #[test]
@@ -3358,7 +3369,7 @@ mod tests {
         assert!(!brick(&world, 2000, 2050), "the fallback line stops before the end");
     }
 
-    /// DW-1.3: `_Line`'s 2000-step cap (`WorldGen.cs:34364-34368`) stops the
+    /// DW-1.3: `_Line`'s 2000-step cap (`WorldGen.cs:34741-34747`) stops the
     /// walk; the cells past the cap stay untouched.
     #[test]
     fn test_DW_1_3_line_cap_aborts() {
@@ -3374,7 +3385,7 @@ mod tests {
         assert!(!brick(&world, 2900, 2900), "the line never reaches the end");
     }
 
-    /// DW-1.3: `_Line_FillY` (`WorldGen.cs:34382-34421`) closes a vertical
+    /// DW-1.3: `_Line_FillY` (`WorldGen.cs:34771-34810`) closes a vertical
     /// gap down to the next brick and stops there.
     #[test]
     fn test_DW_1_3_fill_y_closes_the_gap() {
@@ -3392,7 +3403,7 @@ mod tests {
         assert!(!world.tile(50, 20).unwrap().active(), "the anchor cell is not filled");
     }
 
-    /// DW-1.3: `_Line_FillX` (`WorldGen.cs:34423-34462`) closes a horizontal
+    /// DW-1.3: `_Line_FillX` (`WorldGen.cs:34812-34851`) closes a horizontal
     /// gap to the right, up to the next brick.
     #[test]
     fn test_DW_1_3_fill_x_closes_the_gap() {
@@ -3410,7 +3421,7 @@ mod tests {
     }
 
     /// DW-1.3: the FillY scan guards — the 300-step cap and the world edge
-    /// leave the cell untouched (`WorldGen.cs:34408-34410`), so a gap with no
+    /// leave the cell untouched (`WorldGen.cs:34792`), so a gap with no
     /// brick at the end fills nothing.
     #[test]
     fn test_DW_1_3_fill_y_guards_abort_without_writes() {
@@ -3439,7 +3450,7 @@ mod tests {
     fn test_DW_1_4_last_room_trigger_uses_depth_minus_200() {
         let height = 480;
         let layer = height - 200;
-        // The pass passes `world.height - 200` (temple.rs:2951); at
+        // The pass passes `world.height - 200` (temple.rs:3045); at
         // `start + 70 == layer - 10` the walk collapses ...
         let start = layer - 10 - 70;
         let mut collapsed = Rng(0xDEAD_BEEF);
@@ -3454,7 +3465,9 @@ mod tests {
     /// DW-6.1: the acceptance semantics — with the whole vanilla y band
     /// painted as jungle grass (60), the first sample is accepted: the bury
     /// point sits on active tile 60, inside the C# x reach for `num3 = 0.25`
-    /// (`(0.15·maxTilesX, 0.4·maxTilesX]` — `dungeonSide` fixed Right) and
+    /// and a Right dungeon (`dungeonSide = 1`, `dungeon_x = 600 > 800/2`):
+    /// `(0.15·maxTilesX, 0.4·maxTilesX]` real-valued, which after the `(int)`
+    /// truncation is the inclusive integer reach `[120, 320]` — and
     /// the y band `[(int)rockLayer, maxTilesY - 600)`. The draw ledger: the
     /// search consumed exactly 2 draws (the y `Next` then the x
     /// `NextDouble`), so the stream state equals a fresh rng after 2 draws.
@@ -3465,8 +3478,8 @@ mod tests {
         // (118..322 covers [120, 320]) so the first sample always hits.
         paint(&mut world, 118, 322, 48, 202, 60);
         let mut rng = Rng(0xDEAD_BEEF);
-        let site = find_temple_site(&world, 300, 50.0, &mut rng);
-        assert!(site.0 > 120 && site.0 <= 320, "x reach ({})", site.0);
+        let site = find_temple_site(&world, 600, 50.0, &mut rng);
+        assert!(site.0 >= 120 && site.0 <= 320, "x reach ({})", site.0);
         assert!(site.1 >= 50 && site.1 < 200, "y band ({})", site.1);
         let t = world.tile(site.0, site.1).unwrap();
         assert!(t.active() && t.kind == 60, "the bury point is jungle grass");
@@ -3477,13 +3490,30 @@ mod tests {
         assert_eq!(rng.0, fresh.0, "the search draws exactly y then x-fraction");
     }
 
+    /// DW-6.1: a Left dungeon (`dungeon_x <= width/2`, e.g. 300 on W=800)
+    /// flips the x reach to the opposite side — the C# `-dungeonSide`
+    /// multiplier (`WorldGen.cs:15940`) gives `(0.6·W, 0.85·W]` = the
+    /// integer reach `[480, 679]` after the `(int)` truncation.
+    #[test]
+    fn test_DW_6_1_left_dungeon_searches_the_right_half() {
+        let mut world = World::new("t".into(), 800, 800);
+        paint(&mut world, 478, 682, 48, 202, 60);
+        let mut rng = Rng(0xDEAD_BEEF);
+        let site = find_temple_site(&world, 300, 50.0, &mut rng);
+        assert!(site.0 >= 480 && site.0 < 680, "left-dungeon x reach ({})", site.0);
+        assert!(site.1 >= 50 && site.1 < 200, "y band ({})", site.1);
+        let t = world.tile(site.0, site.1).unwrap();
+        assert!(t.active() && t.kind == 60, "the bury point is jungle grass");
+    }
+
     /// DW-6.1: the widening valve + the tile-60-only acceptance. Jungle grass
     /// exists only in the `num3 = 0.35`-exclusive reach `[0.05·W, 0.10·W)`
-    /// (at 0.25 the reach starts past 0.15·W, at 0.30 past 0.10·W); every
+    /// (at 0.25 the reach starts past 0.15·W, at 0.30 past 0.10·W; the lower
+    /// edge 40 is inclusive after the `(int)` truncation); every
     /// earlier sample lands on mud (59) and must not accept. The site can
     /// therefore only come from the two 1,000,000-attempt widening stages
     /// (0.25 → 0.30 → 0.35) — the C# counter semantics
-    /// (`WorldGen.cs:15900-15912`, `Math.Min` landing `num3` exactly on 0.35).
+    /// (`WorldGen.cs:15989-16001`, `Math.Min` landing `num3` exactly on 0.35).
     #[test]
     fn test_DW_6_1_search_widens_and_accepts_only_tile_60() {
         let mut world = World::new("t".into(), 800, 800);
@@ -3491,8 +3521,8 @@ mod tests {
         paint(&mut world, 40, 322, 48, 202, 59);
         paint(&mut world, 40, 80, 48, 202, 60);
         let mut rng = Rng(42);
-        let site = find_temple_site(&world, 300, 50.0, &mut rng);
-        assert!(site.0 > 40 && site.0 < 80, "the widened-reach x ({})", site.0);
+        let site = find_temple_site(&world, 600, 50.0, &mut rng);
+        assert!(site.0 >= 40 && site.0 < 80, "the widened-reach x ({})", site.0);
         assert!(site.1 >= 50 && site.1 < 200, "y band ({})", site.1);
         let t = world.tile(site.0, site.1).unwrap();
         assert!(t.active() && t.kind == 60, "the bury point is jungle grass");
@@ -3519,7 +3549,7 @@ mod tests {
     }
 
     /// DW-7.1 (the batch-5-6 review note): the 11-stage give-up branch
-    /// (`WorldGen.cs:15900-15912`) — a world with no jungle grass anywhere in
+    /// (`WorldGen.cs:15989-16001`) — a world with no jungle grass anywhere in
     /// the sampled band never accepts: the search widens 0.25 → 0.30 → 0.35,
     /// then runs 11 more 1,000,000-attempt stages at the cap (`num > 10`)
     /// and gives up to the C# fallback (`:16003-16013`). The draw ledger pins
@@ -3544,9 +3574,9 @@ mod tests {
     }
 
     /// DW-6.1 → DW-2.2: the pass now publishes the FAITHFUL bound — the
-    /// room-union ± 10 of the walk (`WorldGen.cs:33788-33817`, published
-    /// `:34231-34235`) instead of the stub box, `t_rooms` is the final walk
-    /// count and the altar anchor is the 3×2's top-left (`:33999-34001`).
+    /// room-union ± 10 of the walk (`WorldGen.cs:34138-34167`, published
+    /// `:34606-34610`) instead of the stub box, `t_rooms` is the final walk
+    /// count and the altar anchor is the 3×2's top-left (`:34369-34370`).
     /// The 512-tall world has no vanilla y band (`maxTilesY - 600 <= 0`), so
     /// the port's sub-vanilla valve takes the C# fallback formula
     /// (`WorldGen.cs:16005-16006`: x = maxTilesX - dungeon_x, y = rockLayer +
@@ -3701,7 +3731,7 @@ mod tests {
     }
 
     /// DW-2.5: the altar's 1000-try cap — a last room whose 3×2 body can
-    /// never be empty forces the hand-built fallback (`WorldGen.cs:34014-34068`):
+    /// never be empty forces the hand-built fallback (`WorldGen.cs:34377-34433`):
     /// the brick pad, the cleared 5×3 and the 3×2 written directly with
     /// `frameX = i·18`, `frameY = j·18`.
     #[test]
@@ -3731,9 +3761,9 @@ mod tests {
         let mut rng = Rng(3);
         let anchor = altar_spot(&mut world, &rooms, &mut rng);
         // The 1000-try cap is observable only through the stream: every
-        // attempt draws two `Next(0, 30)` rolls (x then y, `:33988-33994`)
-        // and the fallback two `Next(-10, 11)` rolls (`:34014-34018`) —
-        // 1000 × 2 + 2 = 2002 draws (`WorldGen.cs:34361-34375`).
+        // attempt draws two `Next(0, 30)` rolls (x then y, `:34364-34365`)
+        // and the fallback two `Next(-10, 11)` rolls (`:34379-34380`) —
+        // 1000 × 2 + 2 = 2002 draws (`WorldGen.cs:34361-34433`).
         let mut fresh = Rng(3);
         for _ in 0..2002 {
             fresh.next_u32();

@@ -76,11 +76,11 @@ pub struct NpcBuffFlags {
     celled: bool,
     /// buff 189 `Daybreak` (`NPC.cs:93359-93362`) — the
     /// `AddStackedProjecitle(636, 100, 4)` row (`NPC.cs:92929-92932`).
-    daybreak: bool,
+    pub daybreak: bool,
     /// buff 186 `DryadBane` (`NPC.cs:93355-93358`) — the progression-scaled
     /// `Add(dps*2, dps/3)` row (`:92937-92941`, `GetDryadsBaneDamagePerSecond`
     /// `:93038-93103`). The dps rides the [`DryadBaneInput`] snapshot.
-    dryad_bane: bool,
+    pub dryad_bane: bool,
     /// buff 362 `markedByEelWhip` (`NPC.cs:93375-93378`) — the `Add(100, 50)`
     /// DoT row (`:92921-92924`).
     pub marked_by_eel_whip: bool,
@@ -339,6 +339,10 @@ pub struct NpcDotLife<'a> {
     pub hp: &'a mut i32,
     /// The pool's `immortal` (`NPC.cs:93137`/`:93142`).
     pub immortal: bool,
+    /// The pool's recorded strike side (`Npc::last_hit_dir`); reset to 0 on
+    /// the `StrikeNPCNoInteraction(9999, 0f, 0)` kill (`hitDirection = 0`,
+    /// `NPC.cs:93147`, which runs the argument-less `HitEffect()`).
+    pub hit_dir: Option<&'a mut i32>,
 }
 
 /// The world-progression snapshot `NPC.GetDryadsBaneDamagePerSecond`
@@ -1847,10 +1851,12 @@ impl NpcBuffs {
             Some(life) => NpcDotLife {
                 hp: &mut *life.hp,
                 immortal: life.immortal,
+                hit_dir: life.hit_dir,
             },
             None => NpcDotLife {
                 hp: &mut *hp,
                 immortal: ctx.immortal,
+                hit_dir: None,
             },
         };
         if num > 0 {
@@ -1888,8 +1894,14 @@ fn get_hurt_by_debuff(target: &mut NpcDotLife<'_>, amount: i32, net_mode: u8) {
         *target.hp -= amount; // NPC.cs:93139
         if *target.hp <= 0 {
             // NPC.cs:93144 `life = 1`; `:93145-93148` the host's
-            // `StrikeNPCNoInteraction(9999, 0f, 0)` (the port's hp=0 fold).
+            // `StrikeNPCNoInteraction(9999, 0f, 0)` (the port's hp=0 fold);
+            // `hitDirection = 0` resets the death dust's strike side.
             *target.hp = if net_mode == 1 { 1 } else { 0 };
+            if net_mode != 1 {
+                if let Some(dir) = target.hit_dir.as_deref_mut() {
+                    *dir = 0;
+                }
+            }
         }
     }
 }
@@ -3019,6 +3031,7 @@ mod tests {
                 Some(NpcDotLife {
                     hp: &mut carrier_hp,
                     immortal: false,
+                    hit_dir: None,
                 }),
             );
         }
@@ -3041,6 +3054,7 @@ mod tests {
                 Some(NpcDotLife {
                     hp: &mut carrier_hp2,
                     immortal: true,
+                    hit_dir: None,
                 }),
             );
         }

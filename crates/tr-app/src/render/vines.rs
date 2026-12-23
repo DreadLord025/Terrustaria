@@ -1,30 +1,32 @@
 //! `TileDrawing.DrawVines` / `DrawVineStrip` (S1-G-1 wave A): the deferred
 //! vine-strip pass. C# never draws a `TileID.Sets.VineThreads` cell through
 //! `DrawSingleTile` — the draw-area switch crawls to the strip's root and
-//! registers a `TileCounterType.Vine` special point (`TileDrawing.cs:536-545`,
-//! `CrawlToTopOfVineAndAddSpecialPoint` `:744-762`), and `PostDrawTiles` draws
-//! the whole strip after `DrawTrees` (`TileDrawing.cs:428-429`, `DrawVines`
-//! `:8890-8901`, `DrawVineStrip` `:9034-9132`).
+//! registers a `TileCounterType.Vine` special point (`TileDrawing.cs:541-550`,
+//! `CrawlToTopOfVineAndAddSpecialPoint` `:750-768`), and `PostDrawTiles` draws
+//! the whole strip after `DrawTrees` (`TileDrawing.cs:433-435`, `DrawVines`
+//! `:9077-9090`, `DrawVineStrip` `:9225-9326`).
 //!
 //! The port keeps the fused row-major tile pass: the vine cells are skipped
 //! inline (their roots collected in draw-area order, deduplicated like
 //! `_vineRootsPositions`), and this pass runs right after the foliage pass —
 //! the C#'s `DrawTrees` → `DrawVines` order. The reverse-vine (549) rising
-//! strip (`DrawReverseVines`/`DrawRisingVineStrip`, `TileDrawing.cs:8903-8914`,
-//! `:9134-9193`) lands with W4-g83 below — WIRED on this branch into the
+//! strip (`DrawReverseVines`/`DrawRisingVineStrip`, `TileDrawing.cs:9092-9105`,
+//! `:9328-9389`) lands with W4-g83 below — WIRED on this branch into the
 //! fused pass's own uncontested seams (`tiles.rs`'s root collection + the
-//! `draw_vines` tail, the C# `case 549` switch arm `:546-548` and the
-//! `PostDrawTiles` `:430` position); the g31-union tile-pass rebind is
+//! `draw_vines` tail, the C# `case 549` switch arm `:551-553` and the
+//! `PostDrawTiles` `:435` position); the g31-union tile-pass rebind is
 //! `docs/research/123-vine-wire-contract.md` §1. The multi-tile-vine pass
 //! (chandeliers/banners, `DrawMultiTileVines(:InWind)`) is the furniture
 //! lane (d57) and stays out.
 //!
 //! Deviations (docs/ANALYSIS.md "The vine strip pass"): the `NextNatureRenderer`
 //! LitNature dawn/dusk shader is not ported — segments draw plain, like its
-//! `DrawWithoutShader` arm (`NextNatureRenderer.cs:111-119`); the `seam_bottom`
+//! `DrawWithoutShader` arm (`NextNatureRenderer.cs:112-120`); the `seam_bottom`
 //! flag is computed and carried for that future port. The `biomeSight` recolour
-//! + its `Dust.NewDust` roll (`TileDrawing.cs:9089-9115`) are skipped (no biome
-//! sight in the port; adding the roll would change the RNG stream order).
+//! + its `Dust.NewDust` roll (`TileDrawing.cs:9281-9308`) ARE ported in
+//! `draw_vines` (per-channel byte floor to `sightColor`, `_rand.Next(480)` on
+//! the shared leaf stream, Dust 267), so vined cells highlight under Biome
+//! Sight and the `_rand` stream keeps the C# order.
 use crate::assets;
 use crate::render::entities::flip_uv;
 use crate::render::tiles::resolve_tile_frame;
@@ -36,7 +38,7 @@ use tr_core::wind::Wind;
 use tr_core::World;
 use tr_render::{Atlas, SpriteRenderer};
 
-/// `TileID.Sets.VineThreads` (`TileID.cs:544`):
+/// `TileID.Sets.VineThreads` (`TileID.cs:263`):
 /// `CreateBoolSet(382, 62, 115, 205, 52, 528, 636, 638)`.
 pub(crate) const VINE_THREADS: [u16; 8] = [382, 62, 115, 205, 52, 528, 636, 638];
 
@@ -59,12 +61,12 @@ fn crop_vine_dd(dd: &TileDrawData, half: i16) -> TileDrawData {
     cropped
 }
 
-/// `CrawlToTopOfVineAndAddSpecialPoint` (`TileDrawing.cs:744-762`): crawl up
+/// `CrawlToTopOfVineAndAddSpecialPoint` (`TileDrawing.cs:750-768`): crawl up
 /// from the vine cell until a tile whose bottom edge accepts an attachment
 /// (or an inactive cell) is found; the root is the row below it. The root is
-/// registered once per frame (`_vineRootsPositions.Contains`, `:757-760`) —
+/// registered once per frame (`_vineRootsPositions.Contains`, `:763-767`) —
 /// the caller's set is the per-frame list `ClearSpecialBlockCounts` resets
-/// (`TileDrawing.cs:390`).
+/// (`TileDrawing.cs:393-395`).
 pub(crate) fn collect_vine_root(
     world: &World,
     x: i32,
@@ -73,11 +75,11 @@ pub(crate) fn collect_vine_root(
     roots: &mut Vec<(i32, i32)>,
 ) {
     let mut y = j;
-    // `for (int num = j - 1; num > 0; num--)` (`:747`).
+    // `for (int num = j - 1; num > 0; num--)` (`:753`).
     for num in (1..j).rev() {
         // `WorldGen.BottomEdgeCanBeAttachedTo(i, num) || !tile.active()`
-        // (`:750`); an out-of-world cell reads as attachable, like the C#'s
-        // `tile == null` arm (`WorldGen.cs:70445-70448`).
+        // (`:756`); an out-of-world cell reads as attachable, like the C#'s
+        // `tile == null` arm (`WorldGen.cs:71206-71209`).
         let attach = tr_core::torch::bottom_edge_can_be_attached_to(world, x, num);
         let active = world.tile(x, num).is_some_and(|t| t.active());
         if attach || !active {
@@ -91,7 +93,7 @@ pub(crate) fn collect_vine_root(
 }
 
 /// One drawn segment of a vine strip — the inputs of the `DrawNature` call
-/// (`TileDrawing.cs:9124`). Pure world/wind state, so the strip maths is
+/// (`TileDrawing.cs:9318`). Pure world/wind state, so the strip maths is
 /// unit-testable without a GPU.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct VineSegment {
@@ -100,27 +102,27 @@ pub(crate) struct VineSegment {
     pub y: i32,
     pub frame_x: i16,
     pub frame_y: i16,
-    /// `GetTileDrawData`'s record for the cell (`:9082`).
+    /// `GetTileDrawData`'s record for the cell (`:9274`).
     pub dd: TileDrawData,
-    /// `halfBrickHeight` (`TileDrawing.cs:6045-6048`): 8 on a half-brick.
+    /// `halfBrickHeight` (`TileDrawing.cs:6156-6159`): 8 on a half-brick.
     pub half: i16,
-    /// The XNA `position` — where the rotation `origin` lands (`:9083`,
-    /// the running `vector` of `:9038`/`:9130`).
+    /// The XNA `position` — where the rotation `origin` lands (`:9275`,
+    /// the running `vector` of `:9229`/`:9324`).
     pub anchor: [f32; 2],
-    /// `num7 = num2 * num4 * windCycle + num5` (`:9088`).
+    /// `num7 = num2 * num4 * windCycle + num5` (`:9280`).
     pub rot: f32,
-    /// `IsVisible(tile)` (`:9121`): an Echo-coated segment draws nothing but
+    /// `IsVisible(tile)` (`:9314`): an Echo-coated segment draws nothing but
     /// the strip still walks through it.
     pub visible: bool,
-    /// `tile.fullbrightBlock()` → `Color.White` (`:9084-9087`).
+    /// `tile.fullbrightBlock()` → `Color.White` (`:9276-9279`).
     pub fullbright: bool,
     pub paint: u8,
     /// `seams: SideFlags.Bottom` when the next cell is a vine thread too
-    /// (`:9123-9124`) — consumed only by the unported LitNature shader.
+    /// (`:9317-9318`) — consumed only by the unported LitNature shader.
     pub seam_bottom: bool,
 }
 
-/// `DrawVineStrip` (`TileDrawing.cs:9034-9132`), maths only: walk down from
+/// `DrawVineStrip` (`TileDrawing.cs:9225-9326`), maths only: walk down from
 /// the root while the cells are active vine threads, accumulate the sway
 /// rotation and the `WindGrid` push, and advance the anchor 16 px along the
 /// rotated down-direction each segment.
@@ -130,36 +132,36 @@ pub(crate) fn vine_strip_segments(
     vine_counter: f32,
     x: i32,
     start_y: i32,
-    // W4-g78: `_shouldShowInvisibleBlocks` (`TileDrawing.cs:379`) — the
-    // segment's `IsVisible` (`:9121`) reads the real Echo-sight value.
+    // W4-g78: `_shouldShowInvisibleBlocks` (`TileDrawing.cs:384`) — the
+    // segment's `IsVisible` (`:9314`) reads the real Echo-sight value.
     show_invisible_blocks: bool,
 ) -> Vec<VineSegment> {
     let mut out = Vec::new();
-    // `vector = new Vector2(x * 16 + 8, startY * 16 - 2)` (`:9038`).
+    // `vector = new Vector2(x * 16 + 8, startY * 16 - 2)` (`:9229`).
     let mut anchor = [x as f32 * 16.0 + 8.0, start_y as f32 * 16.0 - 2.0];
-    // `num3 = MathHelper.Lerp(0.2f, 1f, |WindForVisuals| / 1.2f)` (`:9039`) —
+    // `num3 = MathHelper.Lerp(0.2f, 1f, |WindForVisuals| / 1.2f)` (`:9230-9231`) —
     // MathHelper.Lerp does NOT clamp, so a 1.24 storm overshoots past 1.
     let num3 = 0.2 + (1.0 - 0.2) * (wind.speed_current.abs() / 1.2);
-    // `num4 = -0.08f * num3` (`:9040`).
+    // `num4 = -0.08f * num3` (`:9232`).
     let mut num4 = -0.08 * num3;
-    // `GetWindCycle(x, startY, _vineWindCounter)` (`:9041`).
+    // `GetWindCycle(x, startY, _vineWindCounter)` (`:9233`).
     let wind_cycle = wind.cycle(x, start_y, vine_counter);
     // `num5`/`num6`: the accumulated grid push and the previous cell's push
-    // (`:9042-9043`). The C#'s `num` segment counter (`:9036`, `:9056`) is
+    // (`:9234-9235`). The C#'s `num` segment counter (`:9227`, `:9248`) is
     // never read by the maths — only `num2` (the wind-exposed count) is.
     let mut num5 = 0.0f32;
     let mut num6 = 0.0f32;
     let mut num2 = 0i32;
-    // `for (int i = startY; i < Main.maxTilesY - 10; i++)` (`:9044`).
+    // `for (int i = startY; i < Main.maxTilesY - 10; i++)` (`:9236`).
     for i in start_y..world.height - 10 {
         let Some(tile) = world.tile(x, i) else {
-            break; // `tile == null` (`:9047-9050`).
+            break; // `tile == null` (`:9239-9242`).
         };
-        // `!tile.active() || !TileID.Sets.VineThreads[type]` (`:9052`).
+        // `!tile.active() || !TileID.Sets.VineThreads[type]` (`:9244`).
         if !tile.active() || !is_vine_thread(tile.kind) {
             break;
         }
-        // The per-segment sway ladder (`:9057-9064`): the exposed-count
+        // The per-segment sway ladder (`:9249-9256`): the exposed-count
         // thresholds widen the rotation step as the strip hangs lower.
         if num2 >= 5 {
             num4 += 0.0075 * num3;
@@ -168,7 +170,7 @@ pub(crate) fn vine_strip_segments(
             num4 += 0.0025;
         }
         // `WallID.Sets.AllowsWind[tile.wall]` above the surface (below it in
-        // a remix world) counts as wind-exposed (`:9065-9075`).
+        // a remix world) counts as wind-exposed (`:9257-9267`).
         let exposed = if wind.remix_world {
             (i as f64) > wind.world_surface
         } else {
@@ -177,8 +179,8 @@ pub(crate) fn vine_strip_segments(
         if tr_core::wind::wall_allows_wind(tile.wall) && exposed {
             num2 += 1;
         }
-        // `GetWindGridPush(x, i, 20, 0.01f)` (`:9076`) and the push
-        // accumulator (`:9077-9078`): a live push subtracts, a dead one
+        // `GetWindGridPush(x, i, 20, 0.01f)` (`:9268`) and the push
+        // accumulator (`:9269-9270`): a live push subtracts, a dead one
         // bounces the accumulated sway by -0.78.
         let push = wind.get_wind_grid_push(x, i, 20, 0.01);
         num5 = if push != 0.0 || num6 == 0.0 {
@@ -187,14 +189,14 @@ pub(crate) fn vine_strip_segments(
             num5 * -0.78
         };
         num6 = push;
-        // `GetTileDrawData` (`:9082`) — the strip never runs the
+        // `GetTileDrawData` (`:9274`) — the strip never runs the
         // `DrawSingleTile` positional switch, so no world corrections.
         let solid_above = world.tile(x, i - 1).is_some_and(|t| {
             t.active() && td::TILE_SOLID.has(t.kind) && !td::TILE_SOLID_TOP.has(t.kind)
         });
         let dd = draw_data(tile.kind, x, i, tile.frame_x, tile.frame_y, 0, solid_above);
         let half = if tile.half_brick() { 8 } else { 0 };
-        // `num7 = num2 * num4 * windCycle + num5` (`:9088`).
+        // `num7 = num2 * num4 * windCycle + num5` (`:9280`).
         let rot = num2 as f32 * num4 * wind_cycle + num5;
         let below = world.tile(x, i + 1);
         out.push(VineSegment {
@@ -207,7 +209,7 @@ pub(crate) fn vine_strip_segments(
             half,
             anchor,
             rot,
-            // `IsVisible(tile)` (`:9121`), W4-g78: the shared verbatim port
+            // `IsVisible(tile)` (`:9314`), W4-g78: the shared verbatim port
             // (the coating bit + the row-48/541/631 overrides — no vine kind
             // hits the overrides, but one seam keeps the C# shape).
             visible: tr_core::scene::tile_is_visible(
@@ -220,7 +222,7 @@ pub(crate) fn vine_strip_segments(
             paint: tile.paint(),
             seam_bottom: below.is_some_and(|t| t.active() && is_vine_thread(t.kind)),
         });
-        // `vector += (num7 + PI/2).ToRotationVector2() * 16f` (`:9130`,
+        // `vector += (num7 + PI/2).ToRotationVector2() * 16f` (`:9324`,
         // `Utils.cs:1665-1668`: `(cos, sin)`).
         let (s, c) = (rot + std::f32::consts::FRAC_PI_2).sin_cos();
         anchor = [anchor[0] + c * 16.0, anchor[1] + s * 16.0];
@@ -228,7 +230,7 @@ pub(crate) fn vine_strip_segments(
     out
 }
 
-/// `DrawVines` (`TileDrawing.cs:8890-8901`): one `DrawVineStrip` per
+/// `DrawVines` (`TileDrawing.cs:9077-9090`): one `DrawVineStrip` per
 /// registered root, in registration (draw-area row-major) order. Returns the
 /// quad count.
 #[allow(clippy::too_many_arguments)]
@@ -243,8 +245,21 @@ pub(crate) fn draw_vines(
     wind: &Wind,
     vine_counter: f32,
     roots: &[(i32, i32)],
-    // W4-g78: `_shouldShowInvisibleBlocks` (`TileDrawing.cs:379`).
+    // W4-g78: `_shouldShowInvisibleBlocks` (`TileDrawing.cs:384`).
     show_invisible_blocks: bool,
+    // `_perspectivePlayer.biomeSight` (`TileDrawing.cs:9281`) and the
+    // `Main.IsTileBiomeSightable(type, ...)` remix seed bit (`Main.cs:22219`).
+    biome_sight: bool,
+    remix_world: bool,
+    // `_isActiveAndNotPaused` (`:9298`) — the Dust roll gate.
+    emit_effects: bool,
+    // `TileDrawing._rand` (`:9298`, `Next(480)`) — the shared leaf stream.
+    leaf_rng: &mut tr_core::tile_light::FastRandom,
+    // `Dust.NewDust(..., 267, ...)` (`:9301`): the dust pool, `Main.rand`
+    // (`new_dust` internals) and the spawn cull context.
+    dust: &mut tr_core::particles::DustPool,
+    orb_main_rand: &mut tr_core::UnifiedRandom,
+    orb_ctx: &tr_core::particles::SpawnCtx,
 ) -> u32 {
     let mut quads = 0u32;
     for &(x, start_y) in roots {
@@ -258,7 +273,66 @@ pub(crate) fn draw_vines(
             // into the 8 px quad). `resolve_tile_frame` builds the rect from
             // `dd.height`, so hand it the cropped copy.
             let cropped_dd = crop_vine_dd(&seg.dd, seg.half);
-            // `GetTileDrawTexture` null → `break` (`:9116-9120`); the port's
+            // `Lighting.GetColor(x, i)` (`:9273`) — the strip applies NO
+            // `GetFinalLight` actuation ghost. `style.shade` is that colour
+            // (engine transform + `GlobalBrightness`); fullbright overrides
+            // the DRAW tint to White (`:9276-9279`), while the 638 glow below
+            // keeps the un-overridden colour (`GetTileDrawData` calls its own
+            // `Lighting.GetColor`, `:4579`, before the override).
+            let raw = light.get(seg.x, seg.y);
+            let lit = style.shade(raw, seg.x, seg.y, anim_time);
+            let mut tint = if seg.fullbright { [1.0; 3] } else { lit };
+            // `if (_perspectivePlayer.biomeSight)` (`:9281-9308`): the
+            // sightable arm raises each colour byte to `sightColor` and rolls
+            // the shared `_rand.Next(480)` for the Dust 267 spawn — BEFORE
+            // `GetTileDrawTexture` (`:9309`) and `IsVisible` (`:9314`), like
+            // the C#, so the RNG order and the hidden-cell roll match.
+            if biome_sight {
+                if let Some(sight_color) =
+                    tr_render::animated_tiles::is_tile_biome_sightable(seg.kind, remix_world)
+                {
+                    if !seg.fullbright {
+                        let bytes =
+                            tr_render::quality_light::tile_light_bytes(raw, style.brightness);
+                        for c in 0..3 {
+                            if bytes[c] < sight_color[c] {
+                                tint[c] = sight_color[c] as f32 / 255.0;
+                            }
+                        }
+                    }
+                    if emit_effects
+                        && leaf_rng.next(tr_render::animated_tiles::BIOME_DUST_GATE) == 0
+                    {
+                        let color = tr_core::particles::Color::new(
+                            sight_color[0],
+                            sight_color[1],
+                            sight_color[2],
+                            255,
+                        );
+                        let pos = glam::Vec2::new((seg.x * 16) as f32, (seg.y * 16) as f32);
+                        let n = dust.new_dust(
+                            orb_main_rand,
+                            orb_ctx,
+                            world,
+                            pos,
+                            16,
+                            16,
+                            267,
+                            0.0,
+                            0.0,
+                            150,
+                            color,
+                            0.3,
+                        );
+                        let slot = dust.slot_mut(n);
+                        slot.no_gravity = true;
+                        slot.fade_in = 1.0;
+                        slot.velocity *= 0.1;
+                        slot.no_light_emittance = true;
+                    }
+                }
+            }
+            // `GetTileDrawTexture` null → `break` (`:9309-9313`); the port's
             // unframed-cell guard (`resolve_tile_frame`) is the same "no
             // texture" state.
             let Some(tf) = resolve_tile_frame(
@@ -274,20 +348,12 @@ pub(crate) fn draw_vines(
                 break;
             };
             if !seg.visible {
-                continue; // `IsVisible` (`:9121`) — the walk still advances.
+                continue; // `IsVisible` (`:9314`) — the walk still advances.
             }
-            // `Lighting.GetColor(x, i)` (`:9081`) — the strip applies NO
-            // `GetFinalLight` actuation ghost. `style.shade` is that colour
-            // (engine transform + `GlobalBrightness`); fullbright overrides
-            // the DRAW tint to White (`:9084-9087`), while the 638 glow below
-            // keeps the un-overridden colour (`GetTileDrawData` calls its own
-            // `Lighting.GetColor`, `:4539`, before the override).
-            let lit = style.shade(light.get(seg.x, seg.y), seg.x, seg.y, anim_time);
-            let tint = if seg.fullbright { [1.0; 3] } else { lit };
             let w = seg.dd.width as f32;
             let h = (seg.dd.height - seg.half as u16) as f32;
             // `origin = (tileWidth / 2, halfBrickHeight - tileTop)`
-            // (`:9124`); `tileWidth / 2` is INTEGER division, and XNA places
+            // (`:9318`); `tileWidth / 2` is INTEGER division, and XNA places
             // the origin AT `position`, so the unrotated top-left is
             // `anchor - origin`.
             let origin = [(seg.dd.width / 2) as f32, (seg.half - seg.dd.top) as f32];
@@ -304,17 +370,17 @@ pub(crate) fn draw_vines(
                 seg.paint,
             );
             quads += 1;
-            // The glowmask arm (`:9125-9128`): only case 638 sets a
+            // The glowmask arm (`:9319-9322`): only case 638 sets a
             // `glowTexture` in the vine family — `GlowMask[327]`, the same
             // rect, `Color.Lerp(White, tileLight, 0.75)`
-            // (`TileDrawing.cs:6080-6084`). The glow texture is never painted
+            // (`TileDrawing.cs:6191-6195`). The glow texture is never painted
             // (`DrawNatureGlowmask` draws the raw sheet).
             if seg.kind == 638 {
                 if let Some(glow) =
                     lookups.glow_uv("Glow_327", fx as i32, fy as i32, w as u32, h as u32)
                 {
                     // `glowColor = Color.Lerp(Color.White, color, 0.75f)`
-                    // (`:6080-6084`): XNA's per-channel BYTE lerp, truncating
+                    // (`:6191-6195`): XNA's per-channel BYTE lerp, truncating
                     // on the write. `color` is the shaded cell colour, NOT the
                     // fullbright White the sprite draw uses.
                     let lerp_white = |v: f32| {

@@ -46,7 +46,7 @@ fn engine_envelope(lai0: f32, lai1: f32) -> (f32, f32) {
     let pitch = (remap(lai1, 0.0, 100.0, -1.0, 1.0) + num).clamp(-1.0, 1.0);
     (vol, pitch)
 }
-/// `AI_205_RemoteControlCar` (`Projectile.cs:38076-38461`) — the RC car
+/// `AI_205_RemoteControlCar` (`Projectile.cs:38715-39115`) — the RC car
 /// (1105): the owner's input bits pack into `ai[0]`, the car drives on the
 /// ground (the slope-tilt + the left/right accel + the jump) or flies on a
 /// wall (the up/down thrust + the left/right turn) while the "fly" bit is
@@ -79,25 +79,25 @@ pub(crate) fn ai_remote_control_car(
     // C# `Dust.NewDustDirect`/`NewDustPerfect` bodies below spawn on the
     // pool instead of only consuming their internal draws.
     let mut d = crate::projectile_dust::ProjDust { pool: dust, ctx: dust_ctx, rng };
-    // `:38078-38083` — the dead-owner kill flag.
+    // `:38725-38730` — the dead-owner kill flag.
     let mut kill = player.is_some_and(|pl| pl.dead);
-    // `:38084-38126` — the owner-gated input pack.
+    // `:38731-38773` — the owner-gated input pack.
     if p.owner == 0 {
-        // `:38086-38090` — the space-height kill.
+        // `:38733-38737` — the space-height kill.
         if p.pos.y - p.h <= 640.0 {
             p.kill_time_left = p.time_left;
             p.active = false;
             p.time_left = 0;
             return;
         }
-        // `:38091-38094` — the held-item gate (5738 = the RC Car item). The
+        // `:38738-38741` — the held-item gate (5738 = the RC Car item). The
         // C# reads `Main.player[owner]` unconditionally; an absent player is
         // the inactive slot (held type 0 → the gate fails → kill).
         let held = player.map_or(0, |pl| pl.held_item_kind);
         if held != 5738 {
             kill = true;
         }
-        // `:38095-38124` — the input bit pack. gravDir is 1 (flag4 false).
+        // `:38742-38771` — the input bit pack. gravDir is 1 (flag4 false).
         // An absent player's control flags are all false (the inactive slot).
         let bits = p.ai[0] as u8;
         let flag2 = bits & (1 << 4) != 0; // the jump latch
@@ -128,11 +128,15 @@ pub(crate) fn ai_remote_control_car(
         if cj {
             out |= 1 << 4;
         }
-        // `:38753-38763` — the jump press toggles fly (the sound skip). The
-        // C# then spawns 2 type-226 `Dust.NewDustDirect(position, width,
-        // height, 226)` bodies and writes `noLightEmittance = true`,
-        // `scale = 0.6f`, `noGravity = true` on each (c18503).
+        // `:38753-38763` — the jump press toggles fly: the legacy
+        // `SoundEngine.PlaySound(22)` (int overload, default Style 1, case 22
+        // single-voice "Unlock", draw-free) then `flag3 = !flag3` and 2
+        // type-226 `Dust.NewDustDirect(position, width, height, 226)` bodies
+        // with `noLightEmittance = true`, `scale = 0.6f`, `noGravity = true`
+        // on each (c18503).
         if !flag2 && cj && p.vel.y != 0.0 {
+            // `:38755` — the unpositioned int-overload cue (x/y sentinel -1).
+            p.wants_sound = Some((22, 1, -1.0, -1.0, 0.0, 1.0));
             flag3 = !flag3;
             for _ in 0..2 {
                 let idx = dust_direct(&mut d, world, p.pos, p.w as i32, p.h as i32, 226);
@@ -151,16 +155,16 @@ pub(crate) fn ai_remote_control_car(
             p.ai[0] = num;
             p.net_update = true;
         }
-        // `:38125` — DroneCameraTracker.Track is the camera skip.
+        // `:38772` — DroneCameraTracker.Track is the camera skip.
     }
-    // `:38127-38131` — the dead-owner / wrong-item kill.
+    // `:38774-38778` — the dead-owner / wrong-item kill.
     if kill {
         p.kill_time_left = p.time_left;
         p.active = false;
         p.time_left = 0;
         return;
     }
-    // `:38132-38140` — unpack the input bits.
+    // `:38779-38787` — unpack the input bits.
     let bits = p.ai[0] as u8;
     p.rot = p.ai[1];
     let flag5 = bits & (1 << 0) != 0; // left
@@ -170,32 +174,36 @@ pub(crate) fn ai_remote_control_car(
     let flag9 = bits & (1 << 4) != 0; // jump
     let flag10 = bits & (1 << 5) != 0; // fly
     let flag11 = flag5 | flag6 | flag7 | flag8; // any direction
-    // `:38141-38145` — the fly-time counter.
+    // `:38788-38792` — the fly-time counter.
     p.local_ai[0] += 1.0;
     if !flag7 && !flag8 {
         p.local_ai[0] = 0.0;
     }
-    // `:38146-38148` — the wall probes (oldPosition + centre). The
-    // `oldPosition` read here is the previous tick's latch: the pool latches
-    // `oldPosition = position` for EVERY projectile before `HandleMovement`
-    // (`projectile.rs`'s `:17023` block, mirroring `Projectile.cs:17023`), so
-    // this tick's AI still sees the previous tick's pre-move box.
+    // `:38793-38795` — the wall probes (oldPosition + centre). aiStyle 205
+    // owns its own post-AI `oldPosition = position` latch at the tail below
+    // (the pool skips its pre-AI latch for 205), mirroring the C# order:
+    // `AI()` (`:16785`) then `oldPosition = position` (`:17023`), so this
+    // probe reads the previous tick's pre-move box.
     let old_center = p.old_position + Vec2::new(p.w * 0.5, p.h * 0.5);
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     let wall_at = |v: Vec2| -> bool {
-        let tx = (v.x / 16.0) as i32;
-        let ty = (v.y / 16.0) as i32;
+        // `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`): `(int)vec.X >> 4`.
+        let tx = (v.x as i32) >> 4;
+        let ty = (v.y as i32) >> 4;
         world.tile(tx, ty).is_some_and(|t| t.wall > 0)
     };
     let flag12 = wall_at(old_center) & flag10;
     let flag13 = wall_at(center) & flag10;
     let flag14 = !flag13;
-    // `:38149-38272` — the wall-flight branch.
+    // `:38797-38922` — the wall-flight branch.
     if flag13 {
         let num2 = if flag7 | flag8 { 0.037699115 } else { 0.07539823 };
         let num3 = (flag7 as i32 - flag8 as i32) as f32 * 0.275;
         p.rot += (flag6 as i32 - flag5 as i32) as f32 * num2;
-        p.vel += Vec2::new(p.rot.cos(), p.rot.sin()) * num3;
+        // `Projectile.cs:38806` — `rotation.ToRotationVector2()`
+        // (`Utils.cs:1733-1736`): double cos/sin narrowed to f32.
+        let (s, c) = ((p.rot as f64).sin() as f32, (p.rot as f64).cos() as f32);
+        p.vel += Vec2::new(c, s) * num3;
         p.vel *= 0.96;
         if p.frame < 4 {
             p.vel *= 0.5;
@@ -699,7 +707,15 @@ fn slope_apply(
 /// (float)Math.PI / 2f || num < -(float)Math.PI / 2f;` (`:17592-17593`) —
 /// with `fallThrough = false` platforms are solid when moving down
 /// (`Collision.cs:2391`) and the ramp pass runs (`:17866-17907`).
-pub(crate) fn drone_move_rng(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
+pub(crate) fn drone_move_rng(
+    p: &mut Projectile,
+    world: &World,
+    rng: &mut dyn DropRng,
+    local_owner: u8,
+) {
+    // `:17023` — the pre-move box `oldPosition`, compared by the `:19879`
+    // tail `SwitchTiles` gate.
+    let old_pos = p.pos;
     if !p.tile_collide {
         // `:17476` — no tile pass, the free integrate (`:20466`).
         let free_disp = crate::projectile_wet::free_move_velocity(p);
@@ -717,6 +733,58 @@ pub(crate) fn drone_move_rng(p: &mut Projectile, world: &World, rng: &mut dyn Dr
     let last_velocity = p.vel;
     let mut velocity = p.vel;
     let mut flag = false;
+    // `:17486` — `flag2`: the hoik step loop ran (`:17802`), suppressing the
+    // `:19879` tail `SwitchTiles`.
+    let mut flag2 = false;
+    // `:16775`/`:20460-20463` — `wetVelocity`; the wet arm overwrites it.
+    let mut wet_velocity = last_velocity;
+    // `:722` — correctSlopeCollision = Main.projPet[type]; the 1098/1105/1123
+    // overrides flip it true. 1020 is none of them, so the slope pass runs.
+    let run_slope = !(crate::projectile::proj_pet(p.kind) || matches!(p.kind, 1098 | 1105 | 1123));
+    if p.wet {
+        // `:17626-17713` — `else if (wet)` (c18510/c18512/c18513): one full
+        // `TileCollision` on the collision-param box with the rotation-gated
+        // `flag6`, `wetVelocity = velocity * (0.375 shimmer / 0.25 honey /
+        // 0.5 else)` with the per-axis blocked restore, then the
+        // `!correctSlopeCollision` slope post-pass. No hoik loop in this arm.
+        let before = velocity;
+        let tc = crate::collision::tile_collision(
+            world,
+            [vector.x, vector.y],
+            [velocity.x, velocity.y],
+            cw,
+            ch,
+            fall,
+            fall,
+        );
+        velocity = Vec2::new(tc.vel[0], tc.vel[1]);
+        let f = if p.shimmer_wet {
+            0.375
+        } else if p.honey_wet {
+            0.25
+        } else {
+            0.5
+        };
+        let mut wv = velocity * f;
+        if velocity.x != before.x {
+            wv.x = velocity.x;
+        }
+        if velocity.y != before.y {
+            wv.y = velocity.y;
+        }
+        wet_velocity = wv;
+        if run_slope {
+            slope_apply(
+                world,
+                cw,
+                ch,
+                &mut vector,
+                &mut velocity,
+                &mut position,
+                &mut flag,
+            );
+        }
+    } else {
     // `:17716-17724` — num2 = clamp(min(colWidth, colHeight), 3, 16).
     let mut num2 = (cw as i32).min(ch as i32);
     if num2 < 3 {
@@ -726,9 +794,6 @@ pub(crate) fn drone_move_rng(p: &mut Projectile, world: &World, rng: &mut dyn Dr
         num2 = 16;
     }
     let num2 = num2 as f32;
-    // `:722` — correctSlopeCollision = Main.projPet[type]; the 1098/1105/1123
-    // overrides flip it true. 1020 is none of them, so the slope pass runs.
-    let run_slope = !(crate::projectile::proj_pet(p.kind) || matches!(p.kind, 1098 | 1105 | 1123));
     if velocity.length() > num2 {
         // `:17725-17862` — the hoik step loop.
         let first = crate::collision::tile_collision(
@@ -752,6 +817,9 @@ pub(crate) fn drone_move_rng(p: &mut Projectile, world: &World, rng: &mut dyn Dr
             if steps > 300 {
                 break;
             }
+            // `:17748` — `vector9 = vector`: the pre-step box for the
+            // `:17803` `SwitchTiles` compare.
+            let vector9 = vector;
             let mut num6 = num3;
             if num6 > num2 {
                 num6 = num2;
@@ -779,6 +847,23 @@ pub(crate) fn drone_move_rng(p: &mut Projectile, world: &World, rng: &mut dyn Dr
                     &mut position,
                     &mut flag,
                 );
+            }
+            // `:17802-17806` — `flag2 = true`; `if (owner == Main.myPlayer
+            // && vector != vector9 && !flag4) Collision.SwitchTiles(this,
+            // vector, colWidth, colHeight, vector9, 4)`. 1020 is not in
+            // `ForcePlateDetection` (`ProjectileID.cs:297`), so `flag4` is
+            // false. Parked for the world-sim drain (c18514-c18517).
+            flag2 = true;
+            if p.owner == local_owner && vector != vector9 {
+                p.wants_boulder_switches.push((
+                    vector.x,
+                    vector.y,
+                    vector9.x,
+                    vector9.y,
+                    cw as i32,
+                    ch as i32,
+                    4,
+                ));
             }
             zero += velocity;
         }
@@ -825,6 +910,7 @@ pub(crate) fn drone_move_rng(p: &mut Projectile, world: &World, rng: &mut dyn Dr
             );
         }
     }
+    }
     // `:17912-17915` — `if (lastVelocity != velocity) flag = true;`.
     if last_velocity != velocity {
         flag = true;
@@ -866,11 +952,86 @@ pub(crate) fn drone_move_rng(p: &mut Projectile, world: &World, rng: &mut dyn Dr
     // (`:20466`), so a toy-breaker death tick leaves `position` at its
     // pre-step value; the type-1020 arm's reflected `velocity`
     // (`:18073-18083`) is still stored on the projectile.
+    // `UpdatePosition` (`:20460-20467`) — `wet ? position += wetVelocity :
+    // position += velocity` (c18510/c18512/c18513).
     if p.active {
-        position += velocity;
+        if p.wet {
+            position += wet_velocity;
+        } else {
+            position += velocity;
+        }
         p.pos = position;
     }
     p.vel = velocity;
+    // `:19879-19884` — the tail `Collision.SwitchTiles(position + vector25,
+    // colWidth, colHeight, oldPosition + vector25, 4)`: `!flag2 && !flag4 &&
+    // owner == Main.myPlayer && (tileCollide | flag5) && position !=
+    // oldPosition`. `flag4`/`flag5` are false for 1020 and `tileCollide`
+    // holds here; `old_pos` is the `:17023` pre-move box (c18516/c18517).
+    if !flag2 && p.owner == local_owner && position != old_pos {
+        let (cw2, ch2, ox2, oy2) = p.collision_params();
+        p.wants_boulder_switches.push((
+            position.x + ox2,
+            position.y + oy2,
+            old_pos.x + ox2,
+            old_pos.y + oy2,
+            cw2 as i32,
+            ch2 as i32,
+            4,
+        ));
+    }
+}
+
+/// `Dust.NewDustDirect(pos, w, h, type)` (`Dust.cs:65-73`) on the pass's
+/// dust seam (`ProjDust`: the live pool in production, the scratch pool in
+/// the non-dust `update` shim; stream = the pass `DropRng`). Returns the
+/// spawned slot index (`6000` sentinel on cull/refusal).
+fn dust_direct(
+    d: &mut crate::projectile_dust::ProjDust<'_>,
+    world: &World,
+    pos: Vec2,
+    w: i32,
+    h: i32,
+    dust_type: i32,
+) -> usize {
+    d.pool.new_dust_direct(
+        &mut crate::projectile_dust::ProjDustRng(&mut *d.rng),
+        d.ctx,
+        world,
+        pos,
+        w,
+        h,
+        dust_type,
+        0.0,
+        0.0,
+        0,
+        tr_core::particles::Color::default(),
+        1.0,
+    )
+}
+
+/// `Dust.NewDustPerfect(pos, type, vel, alpha)` (`Dust.cs:55-64`) on the
+/// pass's dust seam: `NewDust(pos, 0, 0, ...)` then the position/velocity
+/// overwrite.
+fn dust_perfect(
+    d: &mut crate::projectile_dust::ProjDust<'_>,
+    world: &World,
+    pos: Vec2,
+    dust_type: i32,
+    vel: Vec2,
+    alpha: i32,
+) -> usize {
+    d.pool.new_dust_perfect(
+        &mut crate::projectile_dust::ProjDustRng(&mut *d.rng),
+        d.ctx,
+        world,
+        pos,
+        dust_type,
+        Some(vel),
+        alpha,
+        tr_core::particles::Color::default(),
+        1.0,
+    )
 }
 
 /// `Utils.NextVector2Circular(hw, hh)` (`Utils.cs:1266-1269`):
@@ -1084,6 +1245,20 @@ mod tests {
         pl
     }
 
+    /// A permissive dust fixture (the real 6001-slot pool + an on-screen
+    /// `SpawnCtx`), the `c18503` body witnesses' stand-in for the live pool.
+    fn dust_fixture() -> (tr_core::particles::DustPool, tr_core::particles::SpawnCtx) {
+        (
+            tr_core::particles::DustPool::new(),
+            tr_core::particles::SpawnCtx {
+                screen_position: Vec2::ZERO,
+                screen_size: Vec2::new(8192.0, 4096.0),
+                max_dust_to_draw: 6000,
+                ..tr_core::particles::SpawnCtx::default()
+            },
+        )
+    }
+
     /// The rows carry the census slices (`Projectile.cs:10294-10302` /
     /// `:9659-9666`).
     #[test]
@@ -1134,7 +1309,8 @@ mod tests {
         let mut p = proj(REMOTE_CONTROL_CAR);
         p.pos = Vec2::new(1600.0, 2000.0); // below the 640 altitude kill
         let mut rng = FastRandom::new(7);
-        ai_remote_control_car(&mut p, &w, Some(&pl), &mut rng);
+        let (mut d, dctx) = dust_fixture();
+        ai_remote_control_car(&mut p, &w, Some(&pl), &mut rng, &mut d, &dctx);
         assert!(p.active, "the car lives");
         assert!(
             matches!(p.wants_tracked, Some(ProjTrackedCue::EngineLoop { style: "RCCar", .. })),
@@ -1155,7 +1331,8 @@ mod tests {
         p.pos = Vec2::new(1600.0, 2000.0);
         p.old_position = Vec2::ZERO;
         let mut rng = FastRandom::new(7);
-        ai_remote_control_car(&mut p, &w, Some(&pl), &mut rng);
+        let (mut d, dctx) = dust_fixture();
+        ai_remote_control_car(&mut p, &w, Some(&pl), &mut rng, &mut d, &dctx);
         assert_eq!(p.old_position, p.pos, "`:17023` the post-AI, pre-move box");
         assert_ne!(p.old_position, Vec2::ZERO, "no longer the unlatched default");
     }
@@ -1168,7 +1345,8 @@ mod tests {
         let mut p = proj(REMOTE_CONTROL_CAR);
         p.pos = Vec2::new(1600.0, 600.0); // 600 - 26 = 574 <= 640
         let mut rng = FastRandom::new(7);
-        ai_remote_control_car(&mut p, &w, Some(&pl), &mut rng);
+        let (mut d, dctx) = dust_fixture();
+        ai_remote_control_car(&mut p, &w, Some(&pl), &mut rng, &mut d, &dctx);
         assert!(!p.active, "the altitude kill");
     }
 
@@ -1180,7 +1358,8 @@ mod tests {
         let mut p = proj(REMOTE_CONTROL_CAR);
         p.pos = Vec2::new(1600.0, 2000.0);
         let mut rng = FastRandom::new(7);
-        ai_remote_control_car(&mut p, &w, Some(&pl), &mut rng);
+        let (mut d, dctx) = dust_fixture();
+        ai_remote_control_car(&mut p, &w, Some(&pl), &mut rng, &mut d, &dctx);
         assert!(!p.active, "the wrong-item kill");
     }
 
@@ -1193,7 +1372,8 @@ mod tests {
         let mut p = proj(JIMS_DRONE);
         p.pos = Vec2::new(1600.0, 2000.0);
         let mut rng = FastRandom::new(7);
-        ai_jims_drone(&mut p, &w, Some(&pl), 0, &mut rng);
+        let (mut d, dctx) = dust_fixture();
+        ai_jims_drone(&mut p, &w, Some(&pl), 0, &mut rng, &mut d, &dctx);
         assert!(p.active);
         assert!(
             matches!(p.wants_tracked, Some(ProjTrackedCue::EngineLoop { style: "JimsDrone", .. })),
@@ -1210,7 +1390,8 @@ mod tests {
         let mut p = proj(JIMS_DRONE);
         p.pos = Vec2::new(1600.0, 600.0); // 600 - 12 = 588 <= 640
         let mut rng = FastRandom::new(7);
-        ai_jims_drone(&mut p, &w, Some(&pl), 0, &mut rng);
+        let (mut d, dctx) = dust_fixture();
+        ai_jims_drone(&mut p, &w, Some(&pl), 0, &mut rng, &mut d, &dctx);
         assert!(!p.active, "the altitude kill");
     }
 
@@ -1222,7 +1403,8 @@ mod tests {
         let mut p = proj(JIMS_DRONE);
         p.pos = Vec2::new(1600.0, 2000.0);
         let mut rng = FastRandom::new(7);
-        ai_jims_drone(&mut p, &w, Some(&pl), 0, &mut rng);
+        let (mut d, dctx) = dust_fixture();
+        ai_jims_drone(&mut p, &w, Some(&pl), 0, &mut rng, &mut d, &dctx);
         assert!(!p.active, "the wrong-item kill");
     }
 
@@ -1276,7 +1458,7 @@ mod tests {
         p.vel = Vec2::new(0.0, 6.0);
         p.rot = 0.0;
         let mut rng = DrawRec { draws: Vec::new() };
-        drone_move_rng(&mut p, &w, &mut rng);
+        drone_move_rng(&mut p, &w, &mut rng, 0);
         assert_eq!(p.vel, Vec2::new(0.0, -1.5), "blocked Y -> -6 × 0.25 (`:18081`)");
         assert_eq!(p.pos, Vec2::new(320.0, 322.5), "324 + (-1.5) (`:20466`)");
         assert_eq!(rng.draws, vec![(0, 3)], "flagged move spends Next(3) (`:17964`)");
@@ -1287,7 +1469,7 @@ mod tests {
         q.vel = Vec2::new(0.0, 6.0);
         q.rot = std::f32::consts::PI;
         let mut rng2 = DrawRec { draws: Vec::new() };
-        drone_move_rng(&mut q, &w, &mut rng2);
+        drone_move_rng(&mut q, &w, &mut rng2, 0);
         assert_eq!(q.vel, Vec2::new(0.0, 6.0), "fall-through keeps velocity");
         assert_eq!(q.pos, Vec2::new(320.0, 330.0), "324 + 6");
         assert!(rng2.draws.is_empty(), "unblocked move draws nothing");
@@ -1308,7 +1490,7 @@ mod tests {
         p.vel = Vec2::ZERO;
         p.rot = 0.0;
         let mut rng = DrawRec { draws: Vec::new() };
-        drone_move_rng(&mut p, &w, &mut rng);
+        drone_move_rng(&mut p, &w, &mut rng, 0);
         assert_eq!(
             p.pos,
             Vec2::new(160.0, 308.0),
@@ -1333,7 +1515,7 @@ mod tests {
         p.vel = Vec2::new(6.0, 0.0);
         p.rot = 0.0;
         let mut rng = DrawRec { draws: Vec::new() };
-        drone_move_rng(&mut p, &w, &mut rng);
+        drone_move_rng(&mut p, &w, &mut rng, 0);
         assert!(!p.active, "the toy-breaker kill (`:17924`)");
         assert_eq!(p.time_left, 0, "Kill() zeroes timeLeft (`:70648`)");
         assert_eq!(rng.draws, vec![(0, 3)], "Kill() does not return — Next(3) drawn");
@@ -1343,6 +1525,102 @@ mod tests {
             Vec2::new(320.0, 324.0),
             "!active returns before UpdatePosition (`:17037-17040`)"
         );
+    }
+
+    /// c18510/c18512/c18513 — the `else if (wet)` arm (`:17626-17713`) and
+    /// the `wetVelocity` integrate (`:20460-20463`): in open water a wet
+    /// drone moves by `velocity * 0.5` while `velocity` keeps the
+    /// post-collision value; honey ×0.25, shimmer ×0.375; no hoik loop.
+    #[test]
+    fn the_drone_wet_arm_integrates_the_dragged_wet_velocity() {
+        let w = world();
+        let mut p = proj(JIMS_DRONE);
+        p.pos = Vec2::new(1600.0, 800.0);
+        p.vel = Vec2::new(8.0, 0.0);
+        p.rot = 0.0;
+        p.wet = true;
+        let mut rng = DrawRec { draws: Vec::new() };
+        drone_move_rng(&mut p, &w, &mut rng, 0);
+        assert_eq!(p.vel, Vec2::new(8.0, 0.0), "the post-collision velocity");
+        assert_eq!(p.pos, Vec2::new(1604.0, 800.0), "wetVelocity = velocity * 0.5 (`:17660`)");
+        assert!(rng.draws.is_empty(), "unblocked wet move draws nothing");
+        let mut h = proj(JIMS_DRONE);
+        h.pos = Vec2::new(1600.0, 800.0);
+        h.vel = Vec2::new(8.0, 0.0);
+        h.rot = 0.0;
+        h.wet = true;
+        h.honey_wet = true;
+        let mut rh = DrawRec { draws: Vec::new() };
+        drone_move_rng(&mut h, &w, &mut rh, 0);
+        assert_eq!(h.pos, Vec2::new(1602.0, 800.0), "honey ×0.25 (`:17646`)");
+        let mut s = proj(JIMS_DRONE);
+        s.pos = Vec2::new(1600.0, 800.0);
+        s.vel = Vec2::new(8.0, 0.0);
+        s.rot = 0.0;
+        s.wet = true;
+        s.shimmer_wet = true;
+        let mut rs = DrawRec { draws: Vec::new() };
+        drone_move_rng(&mut s, &w, &mut rs, 0);
+        assert_eq!(s.pos, Vec2::new(1603.0, 800.0), "shimmer ×0.375 (`:17632`)");
+    }
+
+    /// c18514-c18517 — the hoik step loop's per-step `SwitchTiles(..., 4)`
+    /// (`:17803-17806`): each moved local-owner step parks a request, and
+    /// `flag2` suppresses the `:19879` tail scan. A foreign owner parks none.
+    #[test]
+    fn the_drone_hoik_step_parks_the_objtype4_switch() {
+        let w = world();
+        let mut p = proj(JIMS_DRONE);
+        p.owner = 0;
+        p.pos = Vec2::new(1600.0, 800.0);
+        p.vel = Vec2::new(24.0, 0.0);
+        p.rot = 0.0;
+        let mut rng = DrawRec { draws: Vec::new() };
+        drone_move_rng(&mut p, &w, &mut rng, 0);
+        assert_eq!(p.pos, Vec2::new(1624.0, 800.0), "the 24 px move integrates once");
+        assert_eq!(
+            p.wants_boulder_switches.len(),
+            2,
+            "two hoik steps -> two `:17803` SwitchTiles(4) requests (no tail add)"
+        );
+        for req in &p.wants_boulder_switches {
+            assert_eq!((req.6, req.4, req.5), (4, 12, 12), "objType 4, 12x12 box");
+        }
+        // Foreign owner (`local_owner` 7): no request parked.
+        let mut q = proj(JIMS_DRONE);
+        q.owner = 0;
+        q.pos = Vec2::new(1600.0, 800.0);
+        q.vel = Vec2::new(24.0, 0.0);
+        q.rot = 0.0;
+        let mut rq = DrawRec { draws: Vec::new() };
+        drone_move_rng(&mut q, &w, &mut rq, 7);
+        assert!(q.wants_boulder_switches.is_empty(), "foreign owner parks nothing");
+    }
+
+    /// c18503 — the RC car's jump toggle spawns two type-226 bodies
+    /// (`:38757-38763`), with the C# `noLightEmittance`/scale/noGravity writes.
+    #[test]
+    fn the_rc_jump_toggle_spawns_two_226_bodies() {
+        let w = world();
+        let mut pl = player(&w, 5738);
+        pl.control_jump = true;
+        let mut p = proj(REMOTE_CONTROL_CAR);
+        p.pos = Vec2::new(1600.0, 2000.0);
+        p.vel = Vec2::new(0.0, 0.5);
+        let mut rng = FastRandom::new(7);
+        let (mut d, dctx) = dust_fixture();
+        ai_remote_control_car(&mut p, &w, Some(&pl), &mut rng, &mut d, &dctx);
+        let bodies: Vec<_> = d
+            .slots()
+            .iter()
+            .filter(|s| s.active && s.dust_type == 226)
+            .collect();
+        assert_eq!(bodies.len(), 2, "two type-226 jump-toggle bodies (`:38757-38763`)");
+        for b in bodies {
+            assert!(b.no_light_emittance, "`:38760`");
+            assert_eq!(b.scale, 0.6, "`:38761`");
+            assert!(b.no_gravity, "`:38762`");
+        }
     }
 
     /// c1964 — `Projectile.cs:38818` / `:39015`: the below-0.02 frame-delay

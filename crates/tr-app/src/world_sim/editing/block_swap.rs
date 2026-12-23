@@ -576,7 +576,15 @@ fn solid_tile_probe(world: &World, x: i32, y: i32) -> bool {
 /// `ReplaceTile` kill-effect surface (`:39880` fail tick, `:62575` success,
 /// the natural-extras `:62655` kills) — the C# all call the same table.
 fn play_kill_sounds(app: &mut App, kind: u16, frame_x: i16, fail: bool, px: f32, py: f32) {
-    let sounds = edit::kill_tile_sound(kind, frame_x, fail);
+    // `KillTile_PlaySounds` (`WorldGen.cs:67064-67212`): the 147/224 arm rolls
+    // `genRand.Next(2)` on `Main.rand` (the active `UpdatePlayers` stream)
+    // BEFORE any `PlaySound` picker draws — use the C#-faithful RNG entry.
+    let sounds = edit::kill_tile_sound_with_rng(
+        kind,
+        frame_x,
+        fail,
+        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+    );
     for cue in [sounds.primary, sounds.extra, sounds.shatter]
         .into_iter()
         .flatten()
@@ -596,7 +604,7 @@ fn play_kill_sounds(app: &mut App, kind: u16, frame_x: i16, fail: bool, px: f32,
 /// The rack's horizontal `frameX / 18 % 3` shift (`:54730-54733`) has NO
 /// `UpdatePosition` call and lands AFTER the vertical updates, so only the
 /// y-change moves the book and the x stays the original cell (c2759).
-/// `None` = the C# makes no net position change.
+/// `None` = neither a 128/269 redirect nor a 334 frameY update fires.
 fn hit_tile_redirect_target(
     world: &World,
     tx: i32,
@@ -615,19 +623,24 @@ fn hit_tile_redirect_target(
     if tile.kind == 334 {
         let mut y = ty;
         let mut cur_fy = fy;
+        let mut updated = false;
         // `:54713-54717` — `if (frameY == 0) { y++; tileTarget = Tile[x, y]; UpdatePosition(x, y); }`.
         if cur_fy == 0 {
             y += 1;
+            updated = true;
             if let Some(t) = world.tile(tx, y) {
                 cur_fy = i32::from(t.frame_y);
             }
         }
         // `:54719-54723` — the re-read tile's `frameY == 36` moves back up
-        // (`y--`, `UpdatePosition(x, y)`).
+        // (`y--`, `UpdatePosition(x, y)`). Both UpdatePosition calls fire in
+        // C# even when the second lands back on the original cell, so the
+        // slot is still rewritten to `(tx, ty)` (c24878).
         if cur_fy == 36 {
             y -= 1;
+            updated = true;
         }
-        if y != ty {
+        if updated {
             return Some((tx, y));
         }
     }
@@ -742,8 +755,16 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
     app.hit_tile
         .try_clearing_and_pruning(tx, ty, tr_core::hit_tile::TILE, active, wall_at);
     // `:39892` — the pre-replacement snapshot (the SAME cache the
-    // autoPaint/autoActuate pass reads, `:39909`).
-    let cache = auto_accessory_cache(&app.world, tx, ty);
+    // autoPaint/autoActuate pass reads, `:39909`). C# gates the 11×11
+    // allocation on `autoPaint || autoActuator` (`PlaceThing_Tiles_GetAutoAccessoryCache`,
+    // `Player.cs:40860-40862`); when both are off pass the default cache
+    // (c24880; the `PlaceThing_Tiles_PlaceIt` caller gates the same way).
+    let cache = app
+        .player
+        .as_ref()
+        .filter(|p| p.auto_paint || p.auto_actuator)
+        .map(|_| auto_accessory_cache(&app.world, tx, ty))
+        .unwrap_or_else(|| [[super::auto_actuator::CacheCell::default(); 11]; 11]);
     // `:39903` — `WorldGen.ReplaceTile`: the gates re-run inside, then the
     // kill-effects (dust → sound → drops → fossil shatter) and the write.
     // The port splits the write out (`replace_tile_write`) so the effects
@@ -794,9 +815,22 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         drops.extend(cell_drops(&hit, staff_bonus, rng, &ctx));
     }
+    // `:62576` — the drops (`includeLargeObjectDrops: true`): the target
+    // cell's drop tables + item rolls run on every peer, but on a net client
+    // C# `Item.NewItem` targets the dummy slot 400 (`Item.cs:41912`) which is
+    // never updated or drawn: the RNG draws run into a discarded sink, no
+    // local drop is added to `app.items` (the hosting peer spawns and syncs
+    // them; c24881).
+    let is_client = app.is_client();
+    let mut client_drop_sink: Vec<crate::item::ItemDrop> = Vec::new();
     for (id, count, dx, dy) in drops {
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-        super::spawn_item_drop(&mut app.items, rng, id, count, dx, dy);
+        let items = if is_client {
+            &mut client_drop_sink
+        } else {
+            &mut app.items
+        };
+        super::spawn_item_drop(items, rng, id, count, dx, dy);
     }
     // `:62577` — the fossil shatter (`WorldGen.ReplaceTile` calls it with
     // `fail: false`).
@@ -826,7 +860,7 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
     let holds = |x: i32, y: i32| {
         chests
             .iter()
-            .any(|c| c.tile == (x, y) && c.slots.iter().any(|s| s.count > 0))
+            .any(|c| c.tile == (x, y) && c.slots.iter().any(|s| s.kind > 0 && s.count > 0))
     };
     // c2760 — pre-write frame snapshot for the natural-extras cells
     // `(ax, ay±1)` (`WorldGen.cs:63263-63270` kills the live tiles). The
@@ -870,6 +904,14 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
             .find(|&&(ex, ey, _, _)| ex == *kx && ey == *ky)
             .map_or((0, 0), |&(_, _, fx, fy)| (fx, fy));
         play_kill_sounds(app, kill.kind, frame_x, false, *kx as f32 * 16.0, *ky as f32 * 16.0);
+        // `WorldGen.cs:64489` — a net client's `KillTile(x, y±1)` skips
+        // `KillTile_DropBait` + `KillTile_DropItems` and sends no `17`: the
+        // cue table above is the whole client effect (no local ghost drops,
+        // no extra kind-0 edit); the host spawns the loot and the 17/21
+        // `ReplaceTile` replay kills the extras on the clients (c24881/c24886).
+        if is_client {
+            continue;
+        }
         let hit = Some(HitCell {
             x: *kx,
             y: *ky,
@@ -878,6 +920,16 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
             frame_y,
         });
         let ctx = drop_ctx(app);
+        // c24883 — `KillTile_DropBait` runs BEFORE `KillTile_DropItems`
+        // (`WorldGen.cs:63862-63863`, `:64489-64492`): the extras kills are
+        // full `KillTile(x, y±1, noItem: false)` calls, so grass/pile kinds
+        // roll and spawn their bait critters/items on the same `Main.rand`
+        // stream (same gate as `break_tile_inner`).
+        if !kill.survived && !kill.suppress_cell_drop {
+            if let Some(hit) = &hit {
+                super::kill_tile_drop_bait(app, hit, false);
+            }
+        }
         {
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
             crate::world_sim::items::spawn_prefixed_object_drops(
@@ -906,7 +958,6 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
         // extras kill's `break_drop_events` queued, after the item spawns
         // (the editing-pass break paths' order).
         super::drain_pot_spawns(app, &ctx);
-        app.request_edit(*kx, *ky, 0, 0);
     }
     // `:39905-39908` — canUse = false, the net 17/21: the C#
     // `NetMessage.SendData(17, -1, -1, null, 21, tileTargetX, tileTargetY,
@@ -1136,9 +1187,14 @@ mod tests {
             Some((10, 20))
         );
         // frameY 0 then the re-read tile's frameY 36: `y--` lands back on
-        // the original cell, so the net update is the original position.
+        // the original cell, and C# still calls `UpdatePosition(x, y)` a
+        // second time at `:54723` — the slot is rewritten to (tx, ty)
+        // (c24878).
         app.world.tiles[below].frame_y = 36;
-        assert_eq!(hit_tile_redirect_target(&app.world, 10, 19, rack(0, 0)), None);
+        assert_eq!(
+            hit_tile_redirect_target(&app.world, 10, 19, rack(0, 0)),
+            Some((10, 19))
+        );
         // frameY 36: `y--`, then UpdatePosition(tx, ty - 1).
         assert_eq!(
             hit_tile_redirect_target(&app.world, 10, 19, rack(18, 36)),

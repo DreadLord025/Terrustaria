@@ -690,8 +690,8 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // c18874 — `Main.netMode` for the 601 portal death-dust colour's
     // `PortalHelper.GetPortalColor(owner, portal)` multiplayer branch
     // (`PortalHelper.cs:383-391`).
-    app.projectiles
-        .set_death_net_mode(crate::bug_net::app_net_mode(app));
+    let death_net_mode = crate::bug_net::app_net_mode(app);
+    app.projectiles.set_death_net_mode(death_net_mode);
     // c18908/c18909 — the 931/932 fairy-queen death colour's dev-name switch
     // reads `Main.player[owner].name` (`app.player_name`).
     app.projectiles.set_player_name(&app.player_name);
@@ -1758,6 +1758,12 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // overload — no draws, no pitch, `LegacySoundPlayer.cs:865-869`;
             // the `place_tile_sound` table's 330-333 arm).
             app.audio.play_place_sound((18, 1), x, y, app.rngs.stream(crate::app::RngKey::UpdateProjectiles));
+        } else if id == 22 {
+            // c18496/c18497/c18498 — the RC car fly-toggle `PlaySound(22)`
+            // (`Projectile.cs:38755`): the int overload's default x/y -1 is
+            // the 2D flag arm; case 22 is the single-voice "Unlock" (Stop +
+            // re-create, `LegacySoundPlayer.cs:937-946`), draw-free.
+            let _ = app.audio.play_single_voice("Unlock", x, y);
         } else {
             // ONE play per queued cue (the union left BOTH façades here, so a
             // single `PlaySound` drew its case-2 pitch twice — the S1-E-21h

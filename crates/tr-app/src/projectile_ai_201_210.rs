@@ -89,12 +89,9 @@
 //!   (W4-d21 fold 2) — the petting machine landed (`Player.pet_animal` /
 //!   `update_petting_animal` / `PettingInfo`, the `TryPetting` right-click
 //!   seam); the state-5 joy is LIVE.
-//! - `Main.Difficulty >= Legendary` (the 203's `num3`/`num4`, `:39646-
-//!   39647`): the port is single-difficulty (below Legendary), so 14/5.
-//!   CENSUS (fold 5): the e25 `npc_scaling.rs` curves live ONLY on the
-//!   sibling `task/W4-e25-expert-master-scaling` branch (unmerged,
-//!   unwired — the World carries no game mode); the fold stays until
-//!   the difficulty flip lands.
+//! - `Main.Difficulty >= Legendary` (the 203's `num3`/`num4`, `:40313-
+//!   40314`): LIVE (c17782) — `npc::npc_difficulty` (the e25 row) picks
+//!   32/0 on Master + For the Worthy, else 14/5.
 //! - the `LightningGenerator` bolt paths + `MultiPointHitbox` (the 203's
 //!   `Kill()` damage, `:70790-70840`): UNFOLDED (W4-d21 folds 3+4) — the
 //!   census proved the generator is NOT render-only (the tile truncation
@@ -137,12 +134,12 @@ use crate::projectile::{
 /// stamps), the `ai[0]++` age and the >20 kill. ZERO `Main.rand` draws.
 /// `tileCollide = false` (the row), so the dispatch's free integrate runs.
 pub(crate) fn ai_claymore_blade_slam(p: &mut Projectile) {
-    // `:69624-69625` — `width = (int)ai[1]`, `height = (int)ai[2]`.
+    // `:70696-70697` — `width = (int)ai[1]`, `height = (int)ai[2]`.
     p.w = p.ai[1] as i32 as f32;
     p.h = p.ai[2] as i32 as f32;
-    // `:69626` — the age counter.
+    // `:70698` — the age counter.
     p.ai[0] += 1.0;
-    // `:69627-69630` — the >20 kill (the port's death convention zeroes
+    // `:70699-70702` — the >20 kill (the port's death convention zeroes
     // time_left too, the `kill()` shape).
     if p.ai[0] > 20.0 {
         p.kill_time_left = p.time_left;
@@ -829,6 +826,7 @@ pub(crate) fn ai_storm_lightning(
 /// bolt-path work (`:71971-72007`: re-centre, liquid electrification draws,
 /// `Damage()`, leafy-top spawns) lands BEFORE the AI tail's `:40466-40523`
 /// draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StormLightningKill {
     /// Alive: run the tail, no synchronous kill.
     None,
@@ -2584,7 +2582,7 @@ mod tests {
         let mut rng = FastRandom::new(7);
         ai_remote_control_car(&mut p, &air(), Some(&pl), &mut rng);
         // The right bit (1<<1) packed into ai[0].
-        assert_eq!(p.ai[0], 2.0, ":38102");
+        assert_eq!(p.ai[0], 2.0, ":38766-38769");
         assert!(p.active);
         assert_eq!(p.time_left, 2, ":39113");
         // a07-rc-01-1 — the ground arm queues the tracked `SoundID.RCCar`
@@ -2737,13 +2735,13 @@ mod tests {
             release_branch,
             Vec2::new(px, py),
         );
-        assert_eq!(p.ai[1], 1.0, ":36960");
+        assert_eq!(p.ai[1], 1.0, ":37575");
         // num5 = Remap(60, 0, 60, 0, 1) = 1 → damage ×4, kb ×4, penetrate 3.
-        assert_eq!(p.damage, 40, ":36974");
-        assert!((p.knock_back - 8.0).abs() < 1e-4, ":36975");
-        assert_eq!(p.penetrate, 3, ":36973-36977");
-        assert_eq!(p.extra_updates, 2, ":36997-37000");
-        assert!(p.tile_collide, ":37001");
+        assert_eq!(p.damage, 40, ":37590");
+        assert!((p.knock_back - 8.0).abs() < 1e-4, ":37591");
+        assert_eq!(p.penetrate, 3, ":37592-37593");
+        assert_eq!(p.extra_updates, 2, ":37612-37616");
+        assert!(p.tile_collide, ":37617");
         assert!(p.active, "the clear line to the owner keeps the shot");
     }
 
@@ -2761,14 +2759,14 @@ mod tests {
         let mut rng = FastRandom::new(7);
         let digs = ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng);
         assert!(digs.is_empty(), "the idle state digs nothing");
-        assert_eq!(p.alpha, 240, "DoPalAppearEffect -15 (:38810)");
-        assert_eq!(p.ai[1], 1.0, ":38559");
-        assert_eq!(p.time_left, 2, ":38482");
+        assert_eq!(p.alpha, 240, "DoPalAppearEffect -15 (:39464)");
+        assert_eq!(p.ai[1], 1.0, ":39213");
+        assert_eq!(p.time_left, 2, ":39136");
         // 180 ticks: the idle → dig-down transition.
         for _ in 0..179 {
             ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng);
         }
-        assert_eq!(p.ai[0], 1.0, ":38560-38565");
+        assert_eq!(p.ai[0], 1.0, ":39214-39218");
     }
 
     /// W4-d21 fold 2 — `Projectile.IsInteractable` (`Projectile.cs:80583-
@@ -2785,8 +2783,8 @@ mod tests {
         }
     }
 
-    /// W4-d21 fold 2 — `Projectile.GetPettingInfo` (`Projectile.cs:38839-
-    /// 38864`): the offset is `-num * num2` on X where num is +1 when the
+    /// W4-d21 fold 2 — `Projectile.GetPettingInfo` (`Projectile.cs:39493-
+    /// 39518`): the offset is `-num * num2` on X where num is +1 when the
     /// pet's centre is right of the player's; num2 per type 1098/1123→48
     /// (small), 1093/1112/1118→24, 1094/1113→32, default 36. WRITTEN NOT RUN.
     #[test]
@@ -2819,9 +2817,9 @@ mod tests {
         assert_eq!(get_petting_info(0, 999, right, 100.0).offset_from_pet, (-36.0, 0.0));
     }
 
-    /// W4-d21 fold 2 — `AI_204`'s state-5 joy entry (`Projectile.cs:38508-
-    /// 38518`): the owner petting THIS slot faces the player, sets ai[0]=5,
-    /// ai[1]=0 and queues the joy cue. The else-if reset (`:38520-38526`)
+    /// W4-d21 fold 2 — `AI_204`'s state-5 joy entry (`Projectile.cs:39162-
+    /// 39172`): the owner petting THIS slot faces the player, sets ai[0]=5,
+    /// ai[1]=0 and queues the joy cue. The else-if reset (`:39174-39180`)
     /// returns a stray state-5 to idle once the petting drops. WRITTEN NOT RUN.
     #[test]
     fn w4_d21_the_digtoise_joy_enters_state_five_and_resets() {
@@ -2838,17 +2836,17 @@ mod tests {
         pl.petting.proj = 0;
         let mut rng = FastRandom::new(7);
         ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng);
-        assert_eq!(p.ai[0], 5.0, ":38515");
-        assert_eq!(p.ai[1], 1.0, "the appear branch increments (:38559)");
-        // The pet faces the player: pet centre right → direction -1 (:38512).
+        assert_eq!(p.ai[0], 5.0, ":39169");
+        assert_eq!(p.ai[1], 1.0, "the appear branch increments (:39213)");
+        // The pet faces the player: pet centre right → direction -1 (:39166).
         assert_eq!(p.direction, -1);
         assert_eq!(p.sprite_direction, -1);
-        assert_eq!(p.wants_sound, Some((42, 289, p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5, 0.0, 1.0)), ":38517");
-        // Drop the petting → the else-if reset returns to idle (:38520-38526).
+        assert_eq!(p.wants_sound, Some((42, 289, p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5, 0.0, 1.0)), ":39171");
+        // Drop the petting → the else-if reset returns to idle (:39174-39180).
         pl.petting.is_petting = false;
         p.wants_sound = None;
         ai_digtoise(&mut p, 0, &air(), Some(&pl), &mut rng);
-        assert_eq!(p.ai[0], 0.0, "the reset (:38524)");
+        assert_eq!(p.ai[0], 0.0, "the reset (:39178)");
     }
 
     /// c1901 — `AI_204_Digtoise`'s idle cues (`Projectile.cs:39181-39191`):
@@ -3017,6 +3015,9 @@ mod tests {
         let mut w = air();
         let i = w.index(10, 10); // the centre cell (168/16 = 10)
         w.tiles[i].liquid = 255;
+        // A second wet cell away from the origin so the walk's non-first
+        // cells (and the `>> 4` floor of ToTileCoordinates) are exercised.
+        w.tiles[w.index(20, 10)].liquid = 255;
         let mut p = slot(STORM_LIGHTNING);
         p.pos = Vec2::new(160.0, 160.0);
         p.ai[2] = 42.0;
@@ -3033,7 +3034,7 @@ mod tests {
             let angle = std::f32::consts::PI * i as f32 / 20.0;
             let end = center
                 + crate::bow_launch::rotated_by(Vec2::X, angle as f64) * 500.0;
-            let (x1, y1) = ((end.x as i32) / 16, (end.y as i32) / 16);
+            let (x1, y1) = ((end.x as i32) >> 4, (end.y as i32) >> 4);
             plot_line(x0, y0, x1, y1, true, &mut |x, y| {
                 let wet = w.in_bounds(x, y) && w.tile(x, y).is_some_and(|t| t.liquid != 0);
                 if wet {
@@ -3149,26 +3150,42 @@ mod tests {
     }
 
     /// The dispatch census: every new rowed style has exactly one live arm.
+    /// c17842 — the scan is indentation-agnostic: it derives the top-level
+    /// arm indent from the first dispatch arm (`<digit>... =>`) and breaks on
+    /// a `_ =>` at that same indent, so a reindent does not empty the census.
     #[test]
     fn w4_d21_every_new_style_has_one_live_arm() {
         let src = include_str!("projectile.rs");
         let start = src.find("match data.ai_style {").expect("the dispatch");
         let body = &src[start..];
+        let arm_indent = body
+            .lines()
+            .skip(1)
+            .find_map(|line| {
+                let t = line.trim_start();
+                if t.starts_with(|c: char| c.is_ascii_digit()) && t.contains("=>") {
+                    Some(line.len() - t.len())
+                } else {
+                    None
+                }
+            })
+            .expect("the first dispatch arm");
         let mut counts = std::collections::BTreeMap::new();
         for line in body.lines().skip(1) {
-            if line == "                        _ => {}" {
+            let indent = line.len() - line.trim_start().len();
+            let t = line.trim_start();
+            if indent != arm_indent {
+                continue;
+            }
+            if t.starts_with("_ =>") {
                 break;
             }
-            if let Some(rest) = line.strip_prefix("                        ") {
-                if rest.starts_with(' ') {
-                    continue;
-                }
-                let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-                if !digits.is_empty() && rest[digits.len()..].trim_start().starts_with("=>") {
-                    *counts.entry(digits.parse::<u8>().unwrap()).or_insert(0u32) += 1;
-                }
+            let digits: String = t.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if !digits.is_empty() && t[digits.len()..].trim_start().starts_with("=>") {
+                *counts.entry(digits.parse::<u8>().unwrap()).or_insert(0u32) += 1;
             }
         }
+        assert!(!counts.is_empty(), "the arm scan found nothing — the dispatch shape moved");
         for style in [201u8, 202, 203, 204, 205, 208, 209] {
             assert_eq!(counts.get(&style), Some(&1), "aiStyle {style} has one live arm");
         }

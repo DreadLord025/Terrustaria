@@ -1,14 +1,14 @@
 //! The falling blocks — `WorldGen.SpawnFallingBlockProjectile`
-//! (`WorldGen.cs:86039-86090`), `BlockBelowMakesSandFall` (`:86585-86604`),
-//! `AllowsSandfall` (`:86612-86624`) and `GetSandfallProjData`
-//! (`:86514-86570`). The tile-fall flight is `Projectile.AI_010`'s
+//! (`WorldGen.cs:87633-87687`), `BlockBelowMakesSandFall` (`:88181-88206`),
+//! `AllowsSandfall` (`:88208-88220`) and `GetSandfallProjData`
+//! (`:88110-88156`). The tile-fall flight is `Projectile.AI_010`'s
 //! `ai[0] == 1f` mode (`velocity.Y += 0.41f` per tick).
 //!
 //! The `TileID.Sets.Falling` kinds: 53 sand, 112 ebonsand, 234 crimsand,
 //! 116 pearlsand, 224, 123 silt, 330-333 the snow variants, 495 — verbatim.
 //!
 //! The trigger runs from the tile-change path (the C# `TileFrame`'s
-//! `:81380` check); the spawned projectile rides the app pool's data path
+//! `:82889` check); the spawned projectile rides the app pool's data path
 //! (`spawn_falling` → `spawn_with_data_ai`, W4-d1 retire) and the
 //! `projectile_ai_falling` arm owns the flight + the landing.
 
@@ -22,7 +22,7 @@ pub fn is_falling_kind(kind: u16) -> bool {
     FALLING.contains(&kind)
 }
 
-/// `GetSandfallProjData` (`WorldGen.cs:86514-86570`): the falling tile kind →
+/// `GetSandfallProjData` (`WorldGen.cs:88110-88156`): the falling tile kind →
 /// the projectile kind and the contact damage (the default 10; the snow
 /// variants 0).
 pub fn sandfall_proj_data(tile_kind: u16) -> (u16, i32) {
@@ -43,7 +43,7 @@ pub fn sandfall_proj_data(tile_kind: u16) -> (u16, i32) {
     }
 }
 
-/// `WorldGen.BlockBelowMakesSandFall` (`WorldGen.cs:86585-86604`): the tile
+/// `WorldGen.BlockBelowMakesSandFall` (`WorldGen.cs:88181-88206`): the tile
 /// below is inactive; or the two below are inactive and the below is
 /// non-solid; or the below is tile 165 (the hardened-sand blend). W4-d1:
 /// public — `Kill_ExplodeTiles`'s aiStyle-10 death placement

@@ -1,16 +1,16 @@
 //! W4-g88 — the Life Fruit permanent upgrade use path:
-//! `Player.ItemCheck_UseLifeFruit` (`Player.cs:45290-45304`), wired at the
-//! `ItemCheck_OwnerOnlyCode` permanent-item seam (`:43596`, between
-//! `ItemCheck_UseLifeCrystal` `:43595` and `ItemCheck_UseManaCrystal`
-//! `:43597` — both siblings landed in `crystals.rs`).
+//! `Player.ItemCheck_UseLifeFruit` (`Player.cs:45762-45776`), wired at the
+//! `ItemCheck_OwnerOnlyCode` permanent-item seam (`:44009`, between
+//! `ItemCheck_UseLifeCrystal` `:44008` and `ItemCheck_UseManaCrystal`
+//! `:44010` — both siblings landed in `crystals.rs`).
 //!
-//! The gate (`:45292`): `type == 1291 && itemAnimation > 0 &&
+//! The gate (`:45764`): `type == 1291 && itemAnimation > 0 &&
 //! statLifeMax >= 400 && statLifeMax < 500 && ItemTimeIsZero`. On it:
-//! `ApplyItemTime(sItem)` (`:45294`), `statLifeMax += 5` (`:45295`),
-//! `statLifeMax2 += 5` (`:45296`), `statLife += 5` (`:45297` — RAW, no clamp
-//! at the use site), `HealEffect(5)` for the local player (`:45298-45301`)
-//! and `HandleSpecialEvent(2)` (`:45302` → GET_A_LIFE + the TOPPED_OFF
-//! 500/200 check, `AchievementsHelper.cs:298-305`).
+//! `ApplyItemTime(sItem)` (`:45766`), `statLifeMax += 5` (`:45767`),
+//! `statLifeMax2 += 5` (`:45768`), `statLife += 5` (`:45769` — RAW, no clamp
+//! at the use site), `HealEffect(5)` for the local player (`:45770-45773`)
+//! and `HandleSpecialEvent(2)` (`:45774` → GET_A_LIFE + the TOPPED_OFF
+//! 500/200 check, `AchievementsHelper.cs:297-303`).
 //!
 //! ## Port mapping
 //!
@@ -20,34 +20,35 @@
 //!   the gate reads the permanent field and never a buff-inflated max.
 //! * The press-edge / per-tick machine shape is `recall_item_check`'s
 //!   (`recall_teleport.rs`): the use START (`ItemCheck_StartActualUse` →
-//!   `ApplyItemAnimation` + the Item129 `UseSound`, `Player.cs:51680-51698`)
+//!   `ApplyItemAnimation` + the Item129 `UseSound`, `Player.cs:52381-52423`)
 //!   on the `controlUseItem && releaseUseItem && itemAnimation == 0` edge
-//!   (`:42733`), the grant on the first action tick inside the animation
+//!   (`:43143`), the grant on the first action tick inside the animation
 //!   (`ItemTimeIsZero`, `StartActualUse` leaves `itemTime` 0 — the boss
 //!   spawner precedent `editing.rs:2021-2028`). `autoReuse` is false
 //!   (`Item.cs`'s 1291 row), so one press = one fruit.
-//! * The consume is the generic consumable tail (`:43280-43326`): one per
-//!   use, `CanConsumeConsumableItem` true, no ForceConsumption entry; the
-//!   0-stack TurnToAir folds onto the consume tick (the drink seam's
-//!   convention, `potions.rs:474-487`).
-//! * `HealEffect(5)` (`:4522-4529`) spawns the HealLife combat text through
+//! * The consume is the generic consumable tail (`:43691-43737`): one per
+//!   use, `CanConsumeConsumableItem` true, no ForceConsumption entry; on the
+//!   0-stack `itemTime = itemAnimation` (`:43732-43735`) and TurnToAir runs
+//!   at the `itemAnimation == 0` head (`:43234-43238`), not on the consume
+//!   tick.
+//! * `HealEffect(5)` (`:4511-4518`) spawns the HealLife combat text through
 //!   the shared `potions::spawn_heal_text` (the UpdatePlayers stream).
 //!
 //! ## The Plantera question (recorded deviation from the task brief)
 //!
 //! The C# USE gate has NO boss flag — only the `[400, 500)` life window.
 //! The "Plantera-gated" availability is worldgen-side: Life Fruit tiles
-//! grow at `WorldGen.cs:74449-74478` under `Main.hardMode &&
+//! grow at `WorldGen.cs:75282-75312` under `Main.hardMode &&
 //! NPC.downedMechBossAny` (NOT downedPlantBoss — the brief's shorthand;
 //! the growth gate is re-verified here against the source). Tile growth
-//! and the 236-tile break drop (`:48027-48030` → `Item.NewItem` 1291) are
+//! and the 236-tile break drop (`:48493-48496` → `Item.NewItem` 1291) are
 //! the worldgen/framing lanes' scope; this module owns the USE. No
 //! invented boss gate is added to the use (golden rule: port the C#).
 //!
 //! ## Persistence
 //!
-//! Vanilla persists `statLifeMax` in the `.plr` (`Player.cs:54773` write /
-//! `:55220-55224` read-clamp-500 — `player_file.rs` already round-trips it).
+//! Vanilla persists `statLifeMax` in the `.plr` (`Player.cs:55496` write /
+//! `:55944-55948` read-clamp-500 — `player_file.rs` already round-trips it).
 //! The port's live-session save is the `.trplayer` sidecar (`persist.rs`),
 //! whose v7 line carries `life_max_base` + the effective `max_hp`; the
 //! load path (`app/mod.rs`) applies both before the hp clamp.
@@ -56,25 +57,25 @@ use crate::app::App;
 use crate::item::ItemSlot;
 use crate::world_sim::editing::start_swing_extras;
 
-/// `ItemID.LifeFruit` 1291 (`ItemID.cs`, `Player.cs:45292`).
+/// `ItemID.LifeFruit` 1291 (`ItemID.cs`, `Player.cs:45764`).
 pub(crate) const LIFE_FRUIT: u16 = 1291;
 
 /// One 60 Hz tick in seconds (the `recall_teleport.rs` convention).
 const ONE_TICK_SECS: f32 = 1.0 / 60.0;
 
 /// The C# INTEGER tick comparisons out of the port's seconds timers
-/// (`Player.cs:4064` `ItemTimeIsZero => itemTime == 0`). Shared with the
-/// crystal machines (`crystals.rs`, the `:43595`/`:43597` siblings).
+/// (`Player.cs:4051` `ItemTimeIsZero => itemTime == 0`). Shared with the
+/// crystal machines (`crystals.rs`, the `:44008`/`:44010` siblings).
 pub(crate) fn ticks_of(secs: f32) -> i32 {
     (secs * 60.0).round() as i32
 }
 
 /// The held item's prefixed `useTime` in seconds — `ApplyItemTime`
-/// (`Player.cs:4416-4419` → `SetItemTime(useTime)`), the instance value
+/// (`Player.cs:4404-4407` → `SetItemTime(useTime)`), the instance value
 /// (the `recall_teleport.rs::use_time_secs` convention). 1291 stocks
-/// `useTime 30 / useAnimation 30 / useStyle 4` (`itemdata.rs:1558`); the
+/// `useTime 30 / useAnimation 30 / useStyle 4` (`itemdata.rs:1573`); the
 /// crystals stock the same 30/30/4 (`Item.cs:1724-1734` / `:2669-2679`).
-/// Shared with `crystals.rs` (the `:43595`/`:43597` siblings).
+/// Shared with `crystals.rs` (the `:44008`/`:44010` siblings).
 pub(crate) fn use_time_secs(held: ItemSlot) -> f32 {
     crate::prefix::prefixed_stats(held.kind, held.prefix)
         .map(|s| s.use_time as f32 * ONE_TICK_SECS)
@@ -82,10 +83,10 @@ pub(crate) fn use_time_secs(held: ItemSlot) -> f32 {
         .unwrap_or_else(|| crate::item::use_time_secs(held.kind))
 }
 
-/// `ItemCheck_UseLifeFruit`'s gate + body (`Player.cs:45292-45303`), run on
+/// `ItemCheck_UseLifeFruit`'s gate + body (`Player.cs:45764-45775`), run on
 /// an action tick inside the animation. Returns true when the fruit fired.
 fn try_use_life_fruit(app: &mut App, held: ItemSlot) -> bool {
-    // `:45292`: the [400, 500) PERMANENT-cap window + ItemTimeIsZero. The
+    // `:45764`: the [400, 500) PERMANENT-cap window + ItemTimeIsZero. The
     // caller owns the `itemAnimation > 0` half (the swing gate).
     let in_window = app
         .player
@@ -94,42 +95,42 @@ fn try_use_life_fruit(app: &mut App, held: ItemSlot) -> bool {
     if !in_window || ticks_of(app.item_time) != 0 {
         return false;
     }
-    // `:45294`: ApplyItemTime(sItem).
+    // `:45766`: ApplyItemTime(sItem).
     app.item_time = use_time_secs(held);
     app.item_time_max = app.item_time;
-    // `:45295-45297`: both maxima +5, life +5 RAW (the use site does not
+    // `:45767-45769`: both maxima +5, life +5 RAW (the use site does not
     // clamp — the next tick's `statLife > statLifeMax2` clamp owns it).
     let (life_max, mana_max) = {
         let Some(p) = app.player.as_mut() else {
             return false;
         };
-        p.life_max_base += 5; // `:45295` statLifeMax += 5
-        p.max_hp += 5; // `:45296` statLifeMax2 += 5
-        p.hp += 5; // `:45297` statLife += 5
+        p.life_max_base += 5; // `:45767` statLifeMax += 5
+        p.max_hp += 5; // `:45768` statLifeMax2 += 5
+        p.hp += 5; // `:45769` statLife += 5
         (p.life_max_base, p.mana_max_base)
     };
-    // `:45298-45301`: HealEffect(5) — the local-player HealLife text (the
-    // MP SendData 35 broadcast `:4525-4528` has no port).
+    // `:45770-45773`: HealEffect(5) — the local-player HealLife text (the
+    // MP SendData 35 broadcast `:4514-4517` has no port).
     crate::potions::spawn_heal_text(app, 5);
-    // `:45302`: HandleSpecialEvent(2) → GET_A_LIFE + TOPPED_OFF at 500/200.
+    // `:45774`: HandleSpecialEvent(2) → GET_A_LIFE + TOPPED_OFF at 500/200.
     app.achievements
         .handle_special_event_life_mana(2, life_max, mana_max);
-    // `:43280-43326`: the generic consumable tail — one per use (the
-    // `potions.rs:474-487` fold: count--, then TurnToAir on the 0-stack).
+    // `:43691-43737`: the generic consumable tail — one per use (count--;
+    // the 0-stack keeps its type until the TurnToAir head).
     consume_one(app);
     true
 }
 
-/// The generic consumable tail (`Player.cs:43280-43326`) folded onto the
+/// The generic consumable tail (`Player.cs:43691-43737`), invoked on the
 /// grant tick: one per use (`CanConsumeConsumableItem` true, no
-/// ForceConsumption entry), then TurnToAir on the 0-stack
-/// (`:42824-42828`, the drink seam's convention `potions.rs:474-487`).
-/// Shared by the fruit and both crystals.
+/// ForceConsumption entry); on the 0-stack `itemTime = itemAnimation`
+/// (`:43732-43735`) and the slot keeps its type until the TurnToAir head
+/// (`:43234-43238`). Shared by the fruit and both crystals.
 pub(crate) fn consume_one(app: &mut App) {
     let empty = {
         let slot = &mut app.inventory[app.selected];
         if slot.count > 0 {
-            slot.count -= 1; // `:43317-43320`
+            slot.count -= 1; // `:43728-43731`
         }
         slot.count == 0
     };

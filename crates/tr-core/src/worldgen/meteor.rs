@@ -491,16 +491,11 @@ fn drop_meteor_with(
     }
 }
 
-fn clone_tiles(world: &World) -> World {
-    let mut snapshot = World::new("meteor".into(), world.width, world.height);
-    snapshot.tiles.copy_from_slice(&world.tiles);
-    snapshot
-}
-
-/// `WorldGen.StartMeteorShower` (`WorldGen.cs:6239-6244`): the falling-star
-/// shower's count — `genRand.Next(650, 751) * 4`. Inside `HandleMeteorFall` the
-/// C# draws `genRand`; the port rides the caller's `UpdateTime` stream (the
-/// same deviation as `resolve`). The chat broadcast (`Lang.gen[92]`) folds.
+/// `WorldGen.StartMeteorShower` (`WorldGen.cs:6176-6181`): the falling-star
+/// shower's count — `genRand.Next(650, 751) * 4`, then the
+/// `Lang.gen[92]` broadcast (`ChatColors.World`, emitted by the caller). Inside
+/// `HandleMeteorFall` the C# draws `genRand`; the port rides the caller's
+/// `UpdateTime` stream (the same deviation as `resolve`).
 pub fn start_meteor_shower(world: &mut World, rng: &mut UnifiedRandom) {
     world.meteor_shower_count = rng.next_range(650, 751) * 4;
 }
@@ -757,15 +752,16 @@ mod tests {
         let mut w = World::new("t".into(), 400, 400);
         ground(&mut w, 120);
         w.world_surface = 25.0;
+        let spawn_x = w.spawn_x;
         let mut rng = UnifiedRandom::new(9);
         assert!(
-            !drop_meteor(&mut w, w.spawn_x, &mut rng, &[], &[], true, true),
+            !drop_meteor(&mut w, spawn_x, &mut rng, &[], &[], true, true),
             "the runtime entry refuses a world_surface <= 50 world"
         );
         let mut gen_rng = UnifiedRandom::new(9);
         assert!(drop_meteor_generating(
             &mut w,
-            w.spawn_x,
+            spawn_x,
             &mut gen_rng,
             &[],
             &[],

@@ -1560,6 +1560,74 @@ pub fn draw_hud(
             options_window_open,
             bestiary_open,
         );
+        // c22837 — `IngameFancyUI.Draw`'s tail (`IngameFancyUI.cs:211-227`):
+        // after `GUIBarsDraw()` (`:211`) the source runs `Main.DrawMouseOver()`
+        // (`:224`) and only then the cursor (`:227`). `Main.mouseText` was
+        // cleared at `:206`; the pass below mirrors `Main.cs:44004-44122`:
+        // resource-bar hover (`:44010-44013`, gated `!ghost`; the port carries
+        // no `spectating`), `IngameFancyUI.MouseOver` (`:44016` → `:232-238`),
+        // then the dropped-item / NPC world hovers (`:44017-44073`) and the
+        // sign tooltip arm (`:44074-44120`) while no text was claimed.
+        let mut bestiary_mouse_text = false;
+        if let Some(p) = player.filter(|p| !p.ghost) {
+            bestiary_mouse_text |= resources::try_to_hover(
+                r,
+                lookups,
+                mouse_pos,
+                screen,
+                p,
+                pulse,
+                bestiary_mouse_text,
+            );
+        }
+        // `IngameFancyUI.MouseOver` (`IngameFancyUI.cs:232-238`):
+        // `Main.inFancyUI && Main.InGameUI.IsElementUnderMouse()` raises
+        // `Main.mouseText`. `IsElementUnderMouse` (`UserInterface.cs:353-360`)
+        // is true while the pointer is over a child element of the state — the
+        // bestiary's container (`panel_rect`, `UIBestiaryTest.BuildPage`
+        // `:73-86`); outside it the state itself is not counted.
+        if in_rect(mouse_pos, bestiary::panel_rect(screen)) {
+            bestiary_mouse_text = true;
+        }
+        if !bestiary_mouse_text {
+            // `Main.cs:44017-44044`: the dropped-item walk, then the NPC walk
+            // (`:44046-44070` HoverOverNPCs).
+            let mouse_world =
+                world_hover::mouse_world_point(mouse_pos, camera, zoom, screen);
+            if let Some(drop) = world_hover::hovered_drop(items, lookups, mouse_world) {
+                let (label, color) =
+                    world_hover::drop_hover_text_with_world(drop, &tooltip_world);
+                world_hover::draw_hover_text(
+                    r, lookups, mouse_pos, false, &label, color, screen, pulse,
+                );
+                bestiary_mouse_text = true;
+            } else if let Some(i) =
+                world_hover::hovered_npc_with_lookups(npcs, mouse_world, lookups)
+            {
+                let label = world_hover::npc_hover_text(npcs, i);
+                world_hover::draw_hover_text(
+                    r, lookups, mouse_pos, false, &label, [1.0; 4], screen, pulse,
+                );
+                bestiary_mouse_text = true;
+            }
+        }
+        // `Main.cs:44074-44120`: the sign hover arm (`!mouseText && signHover
+        // != -1 && !player.mouseInterface && !IsNullOrWhiteSpace`). The
+        // `mouseInterface` half is the pointer over the bestiary state handled
+        // above; `draw_sign_hover_tooltip` keeps the whitespace gate (`:42940`).
+        if let Some(text) =
+            sign_hover_text.filter(|_| !bestiary_mouse_text && !mouse_text_no_override)
+        {
+            tooltip::draw_sign_hover_tooltip(
+                r,
+                lookups,
+                mouse_pos,
+                text,
+                screen,
+                pulse,
+                opaque_tooltip_box,
+            );
+        }
         // The bestiary is a fancy-UI state: `DrawInterface_12_IngameFancyUI`
         // (`Main.cs:46148-46158`) returns false for it, stopping the layer loop
         // before layer 36's cursor. `IngameFancyUI.Draw` draws the cursor itself
@@ -1599,7 +1667,13 @@ pub fn draw_hud(
     let mouse_item_is_air = mouse_item.kind == 0 || mouse_item.count == 0;
     // `Main.mouseItem.dye > 0` — the dye-slot dim gate (`GetDimSlotForMouseItem`,
     // `ItemSlot.cs:1382`): a carried dye does not dim the dye slots.
-    let mouse_item_is_dye = crate::itemdata::ITEMS[mouse_item.kind as usize].dye > 0;
+    // c22838 — `ITEMS` has 6196 entries while `mouse_item.kind` is a u16 (a
+    // `SyncEquipment` packet / save can carry an out-of-range id): index via
+    // `get` (empty/unknown kinds are not dye), like `Item.SetDefaults`'s
+    // out-of-range clamp to 0.
+    let mouse_item_is_dye = crate::itemdata::ITEMS
+        .get(mouse_item.kind as usize)
+        .is_some_and(|d| d.dye > 0);
     // The housing page's cell hover (`Main.cs:42059-42065`), which the tooltip
     // layer prints instead of an item name.
     let mut open_housing: Option<(usize, Option<usize>)> = None;
@@ -1919,7 +1993,11 @@ pub fn draw_hud(
                     // stock's end draws air.
                     let item = stock.get(idx).map_or(EMPTY_SLOT, |e| ItemSlot {
                         kind: e.item,
-                        name: crate::itemdata::ITEMS[e.item as usize].name,
+                        // c22838 — bounds-checked lookup into the 6196-entry
+                        // item table (unknown ids fall back to the empty name).
+                        name: crate::itemdata::ITEMS
+                            .get(e.item as usize)
+                            .map_or("", |d| d.name),
                         count: e.stack,
                         prefix: e.prefix,
                     });

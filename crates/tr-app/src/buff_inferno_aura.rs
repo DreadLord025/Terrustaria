@@ -309,7 +309,7 @@ pub fn inferno_aura_scan_with_sink(
             broken_armor,
             betsys_curse,
         );
-        // `StrikeNPC_Inner`'s defence/crit line (`NPC.cs:81239`) — no
+        // `StrikeNPC_Inner`'s defence/crit line (`NPC.cs:82222`) - no
         // DamageVar here (the aura passes a flat 20, `:10219`).
         let mut amount = tr_core::damage::strike_npc_damage(dmg, n_defense, false);
         // `NPC.cs:82223-82226` — the red-hat Skeletron adjustments:
@@ -323,7 +323,7 @@ pub fn inferno_aura_scan_with_sink(
         // scales `num` BEFORE the combat text, and `:81249` floors it at 1;
         // the strike pool applies the same factor to the life write, so the
         // displayed number matches the life removed (the Crawltipede tail).
-        let multiplier = npcs[idx].kind.taken_damage_multiplier();
+        let multiplier = npcs[idx].taken_damage_multiplier;
         let shown = (if multiplier > 1.0 {
             ((amount as f32) * multiplier) as i32
         } else {
@@ -337,7 +337,10 @@ pub fn inferno_aura_scan_with_sink(
         // update's `Main.rand` swap). The font measure matches the melee
         // strike's (`world_sim/editing.rs`): the combat font when loaded,
         // the 8px/char stand-in otherwise.
-        let (nx, ny) = (npcs[idx].x, npcs[idx].y);
+        // `CombatText.NewText(new Rectangle((int)position.X, (int)position.Y,
+        // width, height), ...)` (`NPC.cs:82238`/`:82247`) truncates the
+        // top-left to ints before the placement draws.
+        let (nx, ny) = (npcs[idx].x as i32 as f32, npcs[idx].y as i32 as f32);
         if npcs[idx].max_hp > 1 {
             let text = shown.to_string();
             let size = match font {
@@ -381,10 +384,15 @@ pub fn inferno_aura_scan_with_sink(
             // (`Player.cs:20592` has no `immune` write).
             npcs[idx].hurt_cd = prev_hurt_cd;
             strikes.push(InfernoStrike { idx });
+            // C# runs `ApplyDamageToNPC` per NPC inside the `k` loop
+            // (`Player.cs:10308-10311`) -> `StrikeNPC_Inner`'s `HitEffect`
+            // probe roll + `HitSound` pitch (`NPC.cs:82480`, `:82543-82546`)
+            // draw before the next NPC's `OnHit` / combat text.
+            sink(npcs, idx, rng);
         }
     }
-    // `if (!this.hostile) continue;` (`:10239-10242`) — the PvP player ring
-    // (`:10243-10263`) needs a second hostile player; the single-player port
+    // `if (!this.hostile) continue;` (`:10314-10317`) — the PvP player ring
+    // (`:10318-10339`) needs a second hostile player; the single-player port
     // never reaches it (recorded, not ported).
     strikes
 }
@@ -407,7 +415,7 @@ mod tests {
         tr_core::scene::SceneMetrics::new()
     }
 
-    /// `Player.cs:10227-10232`: a hostile NPC in the ring gets Hellfire 323
+    /// `Player.cs:10302-10307`: a hostile NPC in the ring gets Hellfire 323
     /// for 120 ticks even on a non-damage tick; the strike waits for the
     /// 60-tick cadence.
     #[test]
@@ -422,12 +430,12 @@ mod tests {
             &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, false, &metrics(), &mut rng, &mut texts, None,
         );
         assert!(strikes.is_empty(), "no strike off the cadence");
-        assert!(npcs[0].buffs.has_buff(323), "Hellfire spreads (`:10231`)");
+        assert!(npcs[0].buffs.has_buff(323), "Hellfire spreads (`:10306`)");
         assert_eq!(npcs[0].buffs.buff_time_of(323), 120);
         assert_eq!(npcs[0].hp, npcs[0].max_hp, "no damage off the cadence");
     }
 
-    /// `Player.cs:10233-10236` + `NPC.cs:81239`: on the cadence the ring
+    /// `Player.cs:10308-10311` + `NPC.cs:82222`: on the cadence the ring
     /// strikes for 20 − defence/2 (the zombie's 6 → 17), the combat text
     /// spawns, and the life drops.
     #[test]
@@ -443,12 +451,12 @@ mod tests {
             &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
         );
         assert_eq!(strikes.len(), 1, "one landed strike");
-        assert_eq!(npcs[0].hp, hp0 - 17, "20 − 6/2 = 17 (`NPC.cs:81239`)");
-        assert_eq!(texts.len(), 1, "the combat text spawned (`:81263`)");
+        assert_eq!(npcs[0].hp, hp0 - 17, "20 − 6/2 = 17 (`NPC.cs:82222`)");
+        assert_eq!(texts.len(), 1, "the combat text spawned (`:82247`)");
         assert_eq!(texts[0].text, "17");
     }
 
-    /// `Player.cs:10227`: the radius gate — an NPC beyond 200 px is skipped
+    /// `Player.cs:10302`: the radius gate — an NPC beyond 200 px is skipped
     /// (no debuff, no strike).
     #[test]
     fn w4_f12_inferno_respects_the_radius() {
@@ -465,7 +473,7 @@ mod tests {
         assert!(!npcs[0].buffs.has_buff(323), "out of the ring");
     }
 
-    /// `Player.cs:10227`: friendly / zero-damage / dontTakeDamage / immune
+    /// `Player.cs:10302`: friendly / zero-damage / dontTakeDamage / immune
     /// NPCs are all refused.
     #[test]
     fn w4_f12_inferno_refuses_the_gated_npcs() {
@@ -522,7 +530,7 @@ mod tests {
 
     /// F026 c0512 / a05-088 — `Player.CanNPCBeHitByPlayerOrPlayerProjectile`
     /// (`Player.cs:20658-20674`) indexes `NPCID.Sets.CountsAsCritter` by the
-    /// vanilla `npc.type` (`NPCID.cs:10460`), not the port-local protocol id
+    /// vanilla `npc.type` (`NPCID.cs:4829`), not the port-local protocol id
     /// (`to_u16`): hostile NPCs whose protocol id collides with a critter id
     /// (ZombieDoctor to_u16 230; WallOfFlesh 46; BrainOfCthulhu 55; GolemHead
     /// 74) stay hittable under the critter book, while real critters whose
@@ -565,7 +573,7 @@ mod tests {
         }
     }
 
-    /// `Player.cs:20444` + `NPC.cs:81148-81160`: the ichor debuff's +15
+    /// `Player.cs:20589` + `NPC.cs:82127-82151`: the ichor debuff's +15
     /// penetration joins the aura's strike (the zombie's 6 defence caps the
     /// pen at 6/2 = 3, so 20 + 3 − 3 = 20).
     #[test]
@@ -850,7 +858,7 @@ mod tests {
         p.inferno = true;
         let (cx, cy) = p.center();
         // Banner 180 fires: (int)(20 * 1.5) - 14/2 = 30 - 7 = 23
-        // (`Player.cs:20584-20586`, `NPC.cs:81239`).
+        // (`Player.cs:20584-20586`, `NPC.cs:82222`).
         let mut m = metrics();
         m.npc_banner_buff[banner as usize] = true;
         let mut npcs = vec![Npc::new(NpcKind::CultistArcherWhite, cx - 10.0, cy - 10.0, 1, 0.0)];
@@ -896,7 +904,7 @@ mod tests {
             &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
         );
         assert_eq!(strikes.len(), 1);
-        assert_eq!(npcs[0].hp, hp0 - 15, "20 - 10/2 = 15 (`NPC.cs:81239`)");
+        assert_eq!(npcs[0].hp, hp0 - 15, "20 - 10/2 = 15 (`NPC.cs:82222`)");
         // The red-hat latch (`ai[3] == 1`, `NPC.cs:67537`) takes 0.7.
         let mut hat = Npc::new(NpcKind::SkeletronHead, cx - 10.0, cy - 10.0, 1, 0.0);
         hat.ai[3] = 1.0;
@@ -910,5 +918,88 @@ mod tests {
         );
         assert_eq!(strikes.len(), 1);
         assert_eq!(npcs[0].hp, hp0 - 10, "max(1, (int)(15 * 0.7f)) = 10 (`NPC.cs:82225`)");
+    }
+
+    /// c4496 / `NPC.cs:82227-82232`: `StrikeNPC_Inner` scales `num` by the
+    /// LIVE `takenDamageMultiplier` field (mutated at runtime, e.g. the
+    /// Selenian dive's 3.0) for both the life write and the shown number;
+    /// the kind-static helper is 1.0 for a Zombie.
+    #[test]
+    fn w4_f12_inferno_shown_text_uses_live_taken_damage_multiplier() {
+        let mut p = player();
+        p.inferno = true;
+        let (cx, cy) = p.center();
+        let mut z = zombie_at(cx - 10.0, cy - 10.0);
+        assert_eq!(z.kind.taken_damage_multiplier(), 1.0, "kind-static stays 1.0");
+        z.taken_damage_multiplier = 3.0;
+        let hp0 = z.hp;
+        let mut npcs = vec![z];
+        let mut texts = Vec::new();
+        let mut rng = UnifiedRandom::new(0);
+        let strikes = inferno_aura_scan(
+            &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
+        );
+        assert_eq!(strikes.len(), 1);
+        assert_eq!(npcs[0].hp, hp0 - 51, "(20 - 6/2) * 3 = 51 life removed");
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].text, "51", "the combat text shows the live-multiplied number");
+    }
+
+    /// c4497 / `NPC.cs:82238`/`:82247`: the combat-text `Rectangle` is built
+    /// from `(int)position.X` / `(int)position.Y`, so the placement starts at
+    /// the truncated top-left (a fractional NPC position spawns the text at
+    /// the same spot as its int-truncated twin).
+    #[test]
+    fn w4_f12_inferno_combat_text_rect_truncates_the_position() {
+        let mut p = player();
+        p.inferno = true;
+        let (cx, cy) = p.center();
+        let frac = zombie_at(cx - 10.3, cy - 10.7);
+        let (tx, ty) = (frac.x as i32 as f32, frac.y as i32 as f32);
+        let mut npcs_a = vec![frac];
+        let mut texts_a = Vec::new();
+        let mut rng_a = UnifiedRandom::new(0);
+        inferno_aura_scan(
+            &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs_a, true, &metrics(), &mut rng_a, &mut texts_a, None,
+        );
+        let mut npcs_b = vec![zombie_at(tx, ty)];
+        let mut texts_b = Vec::new();
+        let mut rng_b = UnifiedRandom::new(0);
+        inferno_aura_scan(
+            &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs_b, true, &metrics(), &mut rng_b, &mut texts_b, None,
+        );
+        assert_eq!(texts_a.len(), 1);
+        assert_eq!(texts_b.len(), 1);
+        assert_eq!(texts_a[0].position, texts_b[0].position, "position truncated like (int)");
+        assert_eq!(texts_a[0].text, texts_b[0].text);
+    }
+
+    /// c4499/c4501/c4502 / `Player.cs:10308-10311`: the per-strike sink runs
+    /// inside the roster loop right after each landed strike, so with 2
+    /// struck NPCs the probe/sound drain order is slot order 0,1 (the C#
+    /// runs `ApplyDamageToNPC` per NPC before the next `k`).
+    #[test]
+    fn w4_f12_inferno_sink_runs_per_npc_in_slot_order() {
+        let mut p = player();
+        p.inferno = true;
+        let (cx, cy) = p.center();
+        let mut npcs = vec![zombie_at(cx - 10.0, cy - 10.0), zombie_at(cx + 10.0, cy - 10.0)];
+        let mut texts = Vec::new();
+        let mut rng = UnifiedRandom::new(0);
+        let mut order: Vec<usize> = Vec::new();
+        let strikes = inferno_aura_scan_with_sink(
+            &mut p,
+            &mut crate::projectile::ProjectilePool::new(),
+            &mut npcs,
+            true,
+            &metrics(),
+            &mut rng,
+            &mut texts,
+            None,
+            &mut |_npcs: &mut [Npc], idx: usize, _rng: &mut UnifiedRandom| order.push(idx),
+        );
+        assert_eq!(strikes.len(), 2, "both zombies struck");
+        assert_eq!(order, vec![0, 1], "each landed strike drains per NPC, slot order");
+        assert_eq!(texts.len(), 2, "one combat text per struck NPC");
     }
 }

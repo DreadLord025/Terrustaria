@@ -363,7 +363,7 @@ pub struct Wiring {
     /// `AnnouncementBoxRange` distance gate and prints to the chat.
     announcement_events: Vec<(i32, i32, String)>,
     /// `HitWireSingle`'s case-455 party-toggle requests
-    /// (`BirthdayParty.ToggleManualParty`, `BirthdayParty.cs:202-217`).
+    /// (`BirthdayParty.ToggleManualParty`, `BirthdayParty.cs:145-163`).
     party_toggles: u32,
     /// `BirthdayParty.ManualParty` (`BirthdayParty.cs:13`) mirrored in by
     /// the app layer before the wiring step; the case-455 party centre flips
@@ -1044,7 +1044,7 @@ impl Wiring {
             // frames/support (±72 band for 132) and destroys the object with
             // its 513 / 3545 drop when it lost a cell or its floor.
             let mut drops = Vec::new();
-            check_2x2_lever(world, num6, num7, &mut drops);
+            check_2x2_lever(world, num6, num7, &mut drops, self.rand_mut());
             self.actuation_drops.extend(drops);
             self.switch_clicks.push((i * 16, j * 16)); // `PlaySound(28)` `:375`
             self.trip_wire(world, num6, num7, 2, 2); // `:368`
@@ -3620,9 +3620,9 @@ impl Wiring {
         }
     }
 
-    /// `WorldGen.SwitchFountain` (`WorldGen.cs:51150-51193`): the fountain's
+    /// `WorldGen.SwitchFountain` (`WorldGen.cs:51678-51726`): the fountain's
     /// 2×4 sprite flips its frameY ±72; the `Wiring.running` gate wraps the
-    /// `SkipWire` calls (`:51177-51187`). Public for the right-click arm
+    /// `SkipWire` calls (`:51714-51724`). Public for the right-click arm
     /// (`Player.cs:32269`).
     pub fn switch_fountain(&mut self, world: &mut World, i: i32, j: i32, frame_x: i16, frame_y: i16) {
         let mut num3 = i32::from(frame_x / 18);
@@ -3655,10 +3655,10 @@ impl Wiring {
         }
     }
 
-    /// `WorldGen.SwitchMonolith` (`WorldGen.cs:51004-51148`): the monolith's
+    /// `WorldGen.SwitchMonolith` (`WorldGen.cs:51530-51676`): the monolith's
     /// sprite (2×3, 3×3 for the 733 Moon-Lord one) flips its frameY — ±56
     /// for the 410, ±54 for the rest, the 658 wraps by 162; the
-    /// `Wiring.running` gate wraps the `SkipWire` calls (`:51137-51146`).
+    /// `Wiring.running` gate wraps the `SkipWire` calls (`:51665-51674`).
     /// Public for the right-click arm (`Player.cs:32276`).
     pub fn switch_monolith(
         &mut self,
@@ -3691,7 +3691,7 @@ impl Wiring {
                 if !t.active() {
                     continue;
                 }
-                // The C# flips ONLY the nine monolith kinds (`:51037-51134`):
+                // The C# flips ONLY the nine monolith kinds (`:51564-51662`):
                 // 410 ±56, the 480/509/657/720/721/725/733 row ±54, 658's
                 // +54-wrap-162. A non-monolith cell inside the rect is left
                 // untouched (there is no final `else` in the C# chain).
@@ -3705,7 +3705,7 @@ impl Wiring {
                     }
                     658 => {
                         // `frameY += 54; if (frameY >= 162) frameY -= 162;`
-                        // (`:51081-51090`).
+                        // (`:51608-51618`).
                         let f = f + 54;
                         world.set_tile_frame_y(x, y, if f >= 162 { f - 162 } else { f });
                     }
@@ -3726,7 +3726,7 @@ impl Wiring {
     /// (`Player.cs:32271-32277`, W4-c42 final — the g78 research/76
     /// contested-seam request): the same kept body the wired case-657 arm
     /// runs (the e21 nine-kind gate), with `running == false` outside a
-    /// flood — the C# `Wiring.running` SkipWire tail (`WorldGen.cs:51137`)
+    /// flood — the C# `Wiring.running` SkipWire tail (`WorldGen.cs:51665`)
     /// is inert on the use path. The app plays the Mech-28 click and arms
     /// the grapple cooldown around this call (the `MonolithToggle` arm).
     pub fn use_switch_monolith(&mut self, world: &mut World, i: i32, j: i32) {
@@ -3740,7 +3740,7 @@ impl Wiring {
         self.switch_monolith(world, i, j, kind, fx, fy);
     }
 
-    /// `Wiring.HitWireSingle` cases 356/663 (`Wiring.cs:1137-1175`): the
+    /// `Wiring.HitWireSingle` cases 356/663 (`Wiring.cs:1137-1176`): the
     /// dial's anchor decodes from `frameX % 36 / 18` / `frameY % 54 / 18`,
     /// the whole 2×3 sprite is `SkipWire`'d, then the use path's compound
     /// gate (`:1150-1152`/:1170-1172) runs before
@@ -3761,7 +3761,7 @@ impl Wiring {
         let y0 = j - i32::from(frame_y % 54 / 18);
         for k in x0..x0 + 2 {
             for l in y0..y0 + 3 {
-                self.skip.insert((k, l)); // `Wiring.SkipWire(k, l)` (`:1144-1149`)
+                self.skip.insert((k, l)); // `Wiring.SkipWire(k, l)` (`:1147`)
             }
         }
         let (already_ff, cooling) = if sundial {
@@ -3785,7 +3785,7 @@ impl Wiring {
         }
     }
 
-    /// `Wiring.ActuateForced` (`Wiring.cs:407-416`): the forced toggle —
+    /// `Wiring.ActuateForced` (`Wiring.cs:407-417`): the forced toggle -
     /// inactive → `ReActive`, active → `DeActive` (whose guards still
     /// refuse the deactivation). The public gated twin `Actuate`
     /// (`:391-403`) additionally requires the actuator bit.
@@ -3800,7 +3800,7 @@ impl Wiring {
         }
     }
 
-    /// `Wiring.DeActive` (`Wiring.cs:3195-3222`): the guarded deactivation.
+    /// `Wiring.DeActive` (`Wiring.cs:3278-3306`): the guarded deactivation.
     /// The tile must be active (the 226 Plantera bulb below the surface is
     /// untouchable before the plant boss), be genuinely solid
     /// (`NotReallySolid` and the {314, 379, 386-389, 476} exceptions are
@@ -3816,7 +3816,7 @@ impl Wiring {
             return;
         }
         // `Main.tile[i, j].type == 226 && j > worldSurface &&
-        // !NPC.downedPlantBoss` (`:3197`): the Plantera bulb guard — the
+        // !NPC.downedPlantBoss` (`:3280`): the Plantera bulb guard — the
         // flag lives on `World` (save.rs:461/:533).
         if t.kind == 226 && j as f64 > world.world_surface && !world.downed_plant_boss {
             return;
@@ -3828,7 +3828,7 @@ impl Wiring {
         }
         // `(!Main.tile[i, j - 1].active() ||
         // (!TileID.Sets.PreventsActuationUnder[above] && CanKillTile(i, j)))`
-        // (`:3210-3211`).
+        // (`:3297`).
         let above_free = match world.tile(i, j - 1) {
             Some(above) if above.active() => {
                 !PREVENTS_ACTUATION_UNDER.contains(&above.kind) && self.can_kill_tile(world, i, j)
@@ -3843,12 +3843,12 @@ impl Wiring {
         }
         // W4-g83: the actuation wake's framing dispatch (the seaweed tip
         // re-rolls) rides the wiring stream — the active genRand of the
-        // wiring tick (`Wiring.cs:3212` runs under the wiring `Main.rand`).
+        // wiring tick (`Wiring.cs:3300` runs under the wiring `Main.rand`).
         let drops = crate::edit::actuation_square_frame(world, i, j, self.rand_mut());
         self.actuation_drops.extend(drops);
     }
 
-    /// `Wiring.ReActive` (`Wiring.cs:3224-3232`): the unconditional
+    /// `Wiring.ReActive` (`Wiring.cs:3308-3316`): the unconditional
     /// re-activation plus the same `SquareTileFrame(resetFrame: false)`.
     fn re_active(&mut self, world: &mut World, i: i32, j: i32) {
         if let Some(t) = world.tile_mut(i, j) {
@@ -3895,26 +3895,29 @@ fn corner_from_frame(frame_x: i16, frame_y: i16, i: i32, j: i32) -> (i32, i32) {
 /// `WorldGen.TileFrame(num6, num7)`'s `Check2x2` slice for the lever 132 /
 /// detonator 411 arm (`Wiring.cs:374` → `WorldGen.cs:82837-82868` →
 /// `TileFrameImportant` → `Check2x2` `:48865-49275`). The port's single-cell
-/// `TileFrame` entry is private to `edit/kill.rs`, so this free function
-/// carries the 132/411 part of `Check2x2`:
+/// `TileFrame` entry is private to `edit/kill.rs` (exposed as
+/// `edit::tile_frame_at`), so this free function carries the 132/411 part of
+/// `Check2x2`:
 /// * the edge guard and inactive head (`:82839-82852`);
 /// * the 2×2 origin/frame validation and the 411 floor gate (solid or table,
 ///   no half-brick, `:48920-48931`);
 /// * the 132 own-origin/floor rule: a bad floor with a missing wall breaks
 ///   the object, with walls present shifts the style band +72 (`styleX < 72`)
 ///   and a good floor strips −72 (`styleX >= 72`) (`:48950-49022`);
-/// * the destroy loop (`:49027-49038`) and the single drop 411 → 3545
-///   (`:49161-49164`) / 132 → 513 (`:49196-49199`) at the checked cell.
-///
-/// The 4×4 single-cell `TileFrame` ring (`:49268-49274`) and the per-cell
-/// `KillTile` framing tails stay in the private single-cell entry; the cells
-/// are cleared through `edit::remove_tile` (same clear as `KillTile`, no
-/// per-cell loot — `KillTile_DropItems` is empty for 132/411).
+/// * the destroy loop (`:49027-49038`), each cleared cell followed by its
+///   `KillTile` tail `SquareTileFrame(i, j)` (`:64546-64548`), and the single
+///   drop 411 → 3545 (`:49161-49164`) / 132 → 513 (`:49196-49199`) at the
+///   checked cell;
+/// * the closing 4×4 single-cell `TileFrame` ring
+///   (`:49267-49274`, `destroyObject = false`); the cells are cleared through
+///   `edit::remove_tile` (same clear as `KillTile`, no per-cell loot —
+///   `KillTile_DropItems` is empty for 132/411).
 fn check_2x2_lever(
     world: &mut World,
     x: i32,
     y: i32,
     drops: &mut Vec<crate::edit::ObjectDrop>,
+    rng: &mut crate::UnifiedRandom,
 ) {
     // `WorldGen.TileFrame` (`WorldGen.cs:82839`): no framing within five tiles
     // of an edge, an absent cell is a no-op.
@@ -4050,14 +4053,18 @@ fn check_2x2_lever(
         return;
     }
     // `:49027-49038` — destroyObject = true; KillTile every active same-kind
-    // cell of the 2×2 (`KillTile_DropItems` has no 132/411 arm), then the
-    // single item drop (`:49161-49199`).
+    // cell of the 2×2 (`KillTile_DropItems` has no 132/411 arm). Each KillTile
+    // ends with `SquareTileFrame(i, j)` (`:64546-64548`), so every cleared
+    // cell gets its 3×3 reframe wake; then the single item drop
+    // (`:49161-49199`).
     for (cx, cy) in region {
         if world
             .tile(cx, cy)
             .is_some_and(|c| c.active() && c.kind == kind)
         {
             let _ = crate::edit::remove_tile(world, cx, cy);
+            let cell_drops = crate::edit::square_tile_frame_default(world, cx, cy, rng);
+            drops.extend(cell_drops);
         }
     }
     drops.push(crate::edit::ObjectDrop { prefix: None,
@@ -4067,6 +4074,24 @@ fn check_2x2_lever(
         item: Some(if kind == 411 { 3545 } else { 513 }),
         style: style_row,
     });
+    // `:49267-49274` — destroyObject = false, then the 4×4 single-cell
+    // `TileFrame` ring over (ox-1..ox+2, oy-1..oy+2) (`x` outer, matching the
+    // C#). Neighbours that lost their anchor/floor re-frame (or pop) here.
+    let mut destroy_object = false;
+    let mut ring_kill = crate::edit::TileKill::default();
+    for mx in (ox - 1)..(ox + 3) {
+        for my in (oy - 1)..(oy + 3) {
+            crate::edit::tile_frame_at(
+                world,
+                mx,
+                my,
+                &mut destroy_object,
+                &mut ring_kill,
+                rng,
+            );
+        }
+    }
+    drops.extend(ring_kill.object_drops);
 }
 
 fn dx_y_to_dir(dx: i32, dy: i32) -> u8 {
@@ -8560,7 +8585,7 @@ mod s1_l6_tests {
 
     #[test]
     fn the_lamp_flips_three_cells_and_skips_them() {
-        // `ToggleLamp` (`Wiring.cs:2935-2961`): the 3-tall sprite's frameX ±18
+        // `ToggleLamp` (`Wiring.cs:3018-3044`): the 3-tall sprite's frameX ±18
         // down its column, SkipWire per cell. The bottom cell (10, 22) is the
         // wired hit; the anchor row is `frameY / 18` reduced below 3 → row 20.
         let mut w = world();
@@ -8719,7 +8744,7 @@ mod s1_l6_tests {
 
     #[test]
     fn the_monolith_flips_its_frame_y() {
-        // `WorldGen.SwitchMonolith` (`WorldGen.cs:51004-51148`): the 480
+        // `WorldGen.SwitchMonolith` (`WorldGen.cs:51530-51676`): the 480
         // monolith's frameY flips ±54.
         let mut w = wired_device(10, 20, 480, 0, 0);
         let mut wiring = Wiring::new();
@@ -8731,7 +8756,7 @@ mod s1_l6_tests {
 
     #[test]
     fn the_monolith_leaves_non_monolith_cells_untouched() {
-        // `WorldGen.SwitchMonolith` (`WorldGen.cs:51037-51134`): the frameY
+        // `WorldGen.SwitchMonolith` (`WorldGen.cs:51530-51676`): the frameY
         // flip runs ONLY for the nine monolith kinds — the C# if/else-if
         // chain has no final `else`, so any other active tile inside the
         // sprite rect keeps its frame (the port used to flip every cell).
@@ -8753,9 +8778,9 @@ mod s1_l6_tests {
 
     #[test]
     fn the_monolith_variants_flip_by_their_own_steps() {
-        // `WorldGen.SwitchMonolith`: 410 flips ±56 (`:51037-51047`), the
-        // 658 wraps +54 mod 162 (`:51081-51090`), the rest ±54. The 733
-        // Moon-Lord monolith is 3×3 (`:51008-51011`).
+        // `WorldGen.SwitchMonolith`: 410 flips ±56 (`:51564-51573`), the
+        // 658 wraps +54 mod 162 (`:51608-51618`), the rest ±54. The 733
+        // Moon-Lord monolith is 3×3 (`:51535-51537`).
         // 410: 0 → 56 → 0.
         let mut w = wired_device(10, 20, 410, 0, 0);
         let mut wiring = Wiring::new();
@@ -8792,7 +8817,7 @@ mod s1_l6_tests {
 
     #[test]
     fn the_grate_pair_swaps_types_and_queues_the_wake_drops() {
-        // `Wiring.cs:2541-2550`: 546 (Grate) ↔ 557 (GrateClosed) swap types
+        // `Wiring.cs:2620-2629`: 546 (Grate) ↔ 557 (GrateClosed) swap types
         // and run `SquareTileFrame` — the wake's object-cascade drops queue
         // like the actuation cascade's (the port used to discard them).
         let mut w = wired_device(10, 20, 546, 0, 0);
@@ -8900,11 +8925,36 @@ mod s1_l6_tests {
 
     #[test]
     fn the_party_centre_requests_the_toggle() {
-        // `Wiring.cs:2033` → `BirthdayParty.ToggleManualParty`.
+        // `Wiring.cs:2106-2108` → `BirthdayParty.ToggleManualParty`.
         let mut w = wired_device(10, 20, 455, 0, 0);
         let mut wiring = Wiring::new();
         wiring.trip_wire(&mut w, 8, 20, 1, 1);
         assert_eq!(wiring.take_party_toggles(), 1);
+    }
+
+    #[test]
+    fn the_party_centre_flips_party_state_inline_for_the_statue_arm() {
+        // c29520 — `Wiring.cs:2106-2108` flips the party flag inline in the
+        // flood, so the style-9 bunny statue (`:2304-2307`) reads the live
+        // `PartyIsUp` at its own hit; the core mirror flips without an
+        // app-side re-sync before the next trip.
+        let mut w = wired_device(10, 20, 455, 0, 0);
+        let mut wiring = Wiring::new();
+        wiring.trip_wire(&mut w, 8, 20, 1, 1);
+        assert_eq!(wiring.take_party_toggles(), 1);
+        assert!(wiring.party_is_up(), "the manual party toggled up inline");
+        let mut w2 = world_with_statue(9, 0);
+        wiring.trip_wire(&mut w2, 9, 20, 1, 1);
+        assert_eq!(
+            wiring.take_statue_spawns(),
+            vec![StatueSpawn::Npc {
+                x: ANCHOR_X,
+                y: ANCHOR_Y - 12,
+                npc_id: 540,
+                cap_ids: &[],
+            }],
+            "the statue sees the inline-toggled party state"
+        );
     }
 
     #[test]
@@ -9049,7 +9099,7 @@ mod s1_l6_tests {
 
     #[test]
     fn the_switch_track_requests_the_flip_after_check_mech_5() {
-        // `Wiring.cs:1744-1748`: case 314 runs `CheckMech(5)` then requests
+        // `Wiring.cs:1748-1752`: case 314 runs `CheckMech(5)` then requests
         // `Minecart.FlipSwitchTrack`. The re-trip inside the window is silent.
         let mut w = wired_device(10, 20, 314, 1, 0);
         let mut wiring = Wiring::new();
@@ -9061,7 +9111,7 @@ mod s1_l6_tests {
 
     #[test]
     fn the_hopper_and_extractinator_request_their_anchors() {
-        // `Wiring.cs:1986-1992`: cases 21/467 (Hopper) and 219/642
+        // `Wiring.cs:2060-2067`: cases 21/467 (Hopper) and 219/642
         // (Extractinator) emit the hit cell + kind; the app resolves the
         // anchor, CheckMech(60) and the chest gates.
         for (kind, is_hopper) in [(21u16, true), (467, true), (219, false), (642, false)] {
@@ -9101,7 +9151,7 @@ mod w4_c42_batch1_tests {
 
     #[test]
     fn c42_the_campfire_flips_its_3x2_body_and_skips_it() {
-        // `Wiring.cs:3000-3042`: the anchor decodes from `frameX % 54 / 18`
+        // `Wiring.cs:3083-3125`: the anchor decodes from `frameX % 54 / 18`
         // / `frameY % 36 / 18`; the lit body (anchor frameY 0) shifts +36
         // over every active same-kind cell, SkipWire 3×2.
         let mut w = world();
@@ -9130,7 +9180,7 @@ mod w4_c42_batch1_tests {
 
     #[test]
     fn c42_the_campfire_validation_kills_a_broken_body() {
-        // `:3012-3015`: a missing cell fails ValidateTileSquareIsActiveAndOfType
+        // `:3095-3098`: a missing cell fails ValidateTileSquareIsActiveAndOfType
         // — the matching cells die (drops collected) and no frame shifts.
         let mut w = world();
         for col in 0..3i32 {
@@ -9149,15 +9199,21 @@ mod w4_c42_batch1_tests {
                 }
             }
         }
-        // The kills run (the cells die); the campfire has no `check_object`
-        // arm, so no object-drop record is produced — the item drop rides
-        // the app's `registry::tile_drop` path, not `object_drops`.
-        let _ = wiring.take_actuation_drops();
+        // The kills run (the cells die): the first kill (10, 20) runs the
+        // 3×2 `check_object` arm and queues the campfire's own drop
+        // (`WorldGen.cs:49559` GetCampfireItemDrop style 0 → item 966) at
+        // the anchor; later cells are already inactive, so exactly one drop
+        // is expected.
+        let drops = wiring.take_actuation_drops();
+        assert_eq!(drops.len(), 1, "one campfire drop queued: {drops:?}");
+        assert_eq!(drops[0].tile_kind, 215);
+        assert_eq!(drops[0].item, Some(966), "GetCampfireItemDrop style 0");
+        assert_eq!((drops[0].x, drops[0].y), (10, 20), "drop at the anchor");
     }
 
     #[test]
     fn c42_the_torch_toggles_frame_x_by_66() {
-        // `Wiring.cs:2903-2918` (`ToggleTorch`): frameX < 66 → +66, else −66.
+        // `Wiring.cs:2986-3001` (`ToggleTorch`): frameX < 66 → +66, else −66.
         for (start, next) in [(0i16, 66i16), (66, 0), (132, 66)] {
             let mut w = world();
             put(&mut w, 10, 20, 4, start, 0);
@@ -9167,14 +9223,12 @@ mod w4_c42_batch1_tests {
         }
     }
 
-    #[test]
-    fn c42_the_active_stone_block_swaps_and_wakes() {
     /// Research/95 §4 unification (research/233, f11 §8.5 row 4) — the
     /// forced-state half on the KEPT c42 free-fn family (batch-H re-point:
     /// the f11 method-centric shape dropped): `Some(off)` refuses (the C#
     /// `HasValue && !Value == flag` early return), `Some(!off)` flips,
     /// `None` flips (the wire path). The campfire's validate-kill runs
-    /// BEFORE the forced gate (`Wiring.cs:3012-3020`, the `drops`
+    /// BEFORE the forced gate (`Wiring.cs:3095-3103`, the `drops`
     /// out-param), and the skips out-collector gathers the 3×2 only when
     /// the flip runs. WRITTEN NOT RUN (code-only).
     #[test]
@@ -9230,6 +9284,8 @@ mod w4_c42_batch1_tests {
         assert_eq!(w.tile_frame_x(32, 22), 54 + 36, "every cell rode the ±54");
     }
 
+    #[test]
+    fn c42_the_active_stone_block_swaps_and_wakes() {
         // `Wiring.cs:1423-1432`: air above + CanKillTile passes → 130 → 131.
         let mut w = world();
         put(&mut w, 10, 20, 130, 0, 0);
@@ -9267,9 +9323,9 @@ mod w4_c42_batch1_tests {
     #[test]
     fn c42_the_open_door_closes_forced_and_skips_the_hinge() {
         // `Wiring.cs:1461-1468` → `CloseDoor(forced: true)`
-        // (`WorldGen.cs:31805-31909`): the open pair (frameX 0/18, rows
+        // (`WorldGen.cs:32115-32220`): the open pair (frameX 0/18, rows
         // 0/18/36) closes onto the hinge column; the hinge's three cells
-        // join the skip set (`:31895-31900`) and the close cue queues.
+        // join the skip set (`:32207-32209`) and the close cue queues.
         let mut w = world();
         for row in 0..3i32 {
             put(&mut w, 10, 17 + row, 11, 0, (row * 18) as i16);
@@ -9277,7 +9333,7 @@ mod w4_c42_batch1_tests {
         }
         let mut wiring = Wiring::new();
         // The wired door arms gate their `SkipWire` calls on `Wiring.running`
-        // (`WorldGen.cs:31895`, true only inside `TripWire`). A direct
+        // (`WorldGen.cs:32205-32209`, true only inside `TripWire`). A direct
         // `HitWireSingle` probe stands in for that call, so the flag is set
         // the way the flood would.
         wiring.running = true;

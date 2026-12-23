@@ -87,6 +87,12 @@ pub struct World {
     /// `StopBiomeSpreadPower` and read by the growth dispatchers' infection
     /// rows and wall arms. Runtime-only (not persisted).
     pub allowed_to_spread_infections: bool,
+    /// `Main._gameModeDifficultyOverride` (`Main.cs:2908-2911`): the Journey
+    /// difficulty slider's value (`App::game_mode_difficulty_override`),
+    /// synced by the runtime growth tick so `Main.Difficulty` /
+    /// `Main.expertMode` (`Main.cs:2899-2926`) match C# in Journey worlds.
+    /// `None` = no override (derive from `game_mode`). Runtime-only.
+    pub difficulty_override: Option<f32>,
     /// `WorldGen.growGrassUnderground` (`WorldGen.cs:4421`): set by the
     /// `UpdateWorld` loops for the not-the-bees / remix world shapes so
     /// `SpreadGrass` may convert dirt below `worldSurface`; cleared after the
@@ -104,6 +110,16 @@ pub struct World {
     /// `:21484`/`:22337`) and `SetBoulderSolidity(true)` (`:11035-11046`)
     /// restores; boots solid (`Main.cs:7750`). Runtime-only (not persisted).
     pub tile_solid_484: bool,
+    /// `Main.tileSolid[190]` (MushroomBlock) live slot: `SmoothWorld`'s tail
+    /// clears it (`WorldGen.cs:16707`) and Piles restores it (`:19608`), with
+    /// the UndergroundHouses window temporarily setting it true (`:17093`/
+    /// `:17237`). Boots solid (`Main.cs:10579`). Runtime-only.
+    pub tile_solid_190: bool,
+    /// `Main.tileSolid[192]` (LeafBlock) live slot: Living Trees clears it
+    /// (`WorldGen.cs:15800`), Remove Water From Sand sets it true (`:16335`),
+    /// SmoothWorld clears it (`:16708`) and Piles restores it (`:19609`).
+    /// Boots solid (`Main.cs:10544`). Runtime-only.
+    pub tile_solid_192: bool,
     /// `WorldGen.treeShakes`' per-day dedupe (`WorldGen.cs:63143`): the
     /// shaken tree bases (bottom x, bottom y), capped at 500. Runtime-only.
     pub tree_shakes: Vec<(i32, i32)>,
@@ -161,13 +177,14 @@ pub struct World {
     pub time: f64,
     /// `Main.dayTime`: whether the saved world is in daylight.
     pub day_time: bool,
-    /// `Main.sunModY` (`Main.cs:2395` region): the per-world sun vertical
-    /// offset, written by the client `18 SetTime` reader
-    /// (`MessageBuffer.cs:1347`; a14-g19-7). Consumed only by the title-screen
-    /// celestial drag (`Main.cs:62983-63007`, `gameMenu && netMode != 1`), so
-    /// a client stores but never reads it — parity with the C# field.
+    /// `Main.sunModY` (`Main.cs:2395` region): the sun vertical offset,
+    /// written by the client `18 SetTime` reader (`MessageBuffer.cs:1347`;
+    /// a14-g19-7) and read by `DrawSunAndMoon` (`Main.cs:64659`, hit rect
+    /// `:64696`); decays *0.999 per draw (`:64698`). `gameMenu && netMode
+    /// != 1` (`:64700`) gates only the title-screen mouse drag.
     pub sun_mod_y: i16,
-    /// `Main.moonModY` (`MessageBuffer.cs:1348`): the sibling moon offset.
+    /// `Main.moonModY` (`MessageBuffer.cs:1348`): the sibling moon offset
+    /// (`Main.cs:64678`/`:64696`, decay `:64699`).
     pub moon_mod_y: i16,
     /// `Main.moonType` (0..8): which `Images/Moon_*` sheet is drawn.
     pub moon_type: u8,
@@ -1244,11 +1261,14 @@ impl World {
             place_rng: crate::unified_random::UnifiedRandom::new(0),
             tile_object_random_cache: None,
             allowed_to_spread_infections: true,
+            difficulty_override: None,
             grow_grass_underground: false,
             ignore_solids: false,
             // `Main.cs:7750` — the boot table holds the RollingCactus 484
             // solid; the worldgen settle tails clear it (`tile_solid_484`).
             tile_solid_484: true,
+            tile_solid_190: true,
+            tile_solid_192: true,
             tree_shakes: Vec::new(),
             // `Main.AnnouncementBoxDisabled`'s stock is false (the launch
             // switch off) and `Main.AnnouncementBoxRange`'s stock is -1

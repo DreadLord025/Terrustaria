@@ -1024,6 +1024,11 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     screen,
                     ess_scale: self.cw.ess_scale,
                     disco: self.cw.params.disco,
+                    local_misc_counter: self
+                        .entities
+                        .as_ref()
+                        .and_then(|e| e.player)
+                        .map_or(0, |p| p.misc_counter),
                 },
             );
             let mut furniture = std::mem::take(&mut renderer.fx);
@@ -1889,6 +1894,8 @@ fn draw_sun_and_moon_capture(
                 scene_total_width,
             );
             // `num5 *= 1.1f` in the day branch (`Main.cs:64628`).
+            // `Main.cs:64659`: `num4 + sunModY`.
+            body.y += world.sun_mod_y as f32;
             body.scale *= 1.1;
             // `num12 = 1f - tempMushroomInfluence - cloudAlpha * 1.5f * atmo`
             // (`:64629-64630`).
@@ -2009,13 +2016,15 @@ fn draw_sun_and_moon_capture(
         // The body geometry always uses `Moon[moonType]`'s width (`num6`,
         // `:64576`) — the event sheets share the 50 px row.
         let moon_w = sky.moon[world.moon_type.min(8) as usize].map_or(50.0, |m| m.w);
-        let body = tr_core::sky::celestial_body(
+        let mut body = tr_core::sky::celestial_body(
             clock_time,
             tr_core::sky::NIGHT_LENGTH,
             bg_top_y,
             moon_w,
             scene_total_width,
         );
+        // `Main.cs:64678`: `num7 + moonModY`.
+        body.y += world.moon_mod_y as f32;
         // `new Rectangle(0, width * moonPhase, width, width)`: one phase row
         // (`:64685` PumpkinMoon, `:64689` SnowMoon, `:64693` Moon[num]); the
         // Smiley is one whole frame rotated `num9/2 + π` (`:64681`).

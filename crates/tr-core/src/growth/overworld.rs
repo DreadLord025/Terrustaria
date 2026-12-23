@@ -417,7 +417,7 @@ pub(super) fn overworld_jungle_growth(
     {
         // `:74766-74772`: the tree roll. The `&& PlayerLOS` evaluates the
         // grow first — the FX gate is unported (the T-3 precedent).
-        let _ = super::trees::try_growing_tree_by_type(world, 5, i, j, rng);
+        let _ = super::trees::try_growing_tree_by_type_runtime(world, 5, i, j, rng);
     } else if rng.next_max(25) == 0
         && world.tile(i, min_j).is_some_and(|t| t.liquid == 0)
     {
@@ -756,6 +756,7 @@ mod tests {
                     if listed != 0 {
                         let _frame = witness.next_max(6);
                     } else {
+                        let _ = witness.next_max(14); // the unconditional flower list (`:60159`)
                         let _style = witness.next_max(5); // the 637 list
                     }
                 }

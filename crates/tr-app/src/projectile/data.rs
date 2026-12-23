@@ -8274,6 +8274,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             324 => (26.0, 38.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
             398 => (18.0, 40.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
             499 => (34.0, 34.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
+            // c18877 — `Projectile.cs:5633-5641`: the SeedlerThorn (484) the
+            // 483 SeedlerNut death bursts spawn: 10x10, aiStyle 1, friendly,
+            // melee, `extraUpdates = 1` (stock 3600 life / tileCollide).
+            484 => (10.0, 10.0, 1, 1, TIME_LEFT_DEFAULT, 1, true, false, false, RESET_STATE),
             _ => return None,
         };
     let (state_local, state_local_cooldown) = match kind {
@@ -9083,6 +9087,8 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 // W4-d10 — the Chlorophyte Claymore's spore cloud (1128,
                 // `:10572`) and the Ichor Flask's splash (524, `:5948`).
                     | SPORE_CLOUD | ICHOR_SPLASH
+                    // c18877 — the SeedlerThorn (484, `:5639` `melee = true`).
+                    | 484
                     // W4-d12 DOC-SWEEP item 7 — the Volcano explosion's melee
                     // flag (`Projectile.cs:9267`). BATCH-D keep-one: d18's
                     // PROJ-171 retire dropped ITS copy (keep-d12c — the
@@ -9892,22 +9898,22 @@ pub(crate) const fn proj_frames(kind: u16) -> u32 {
         // (`:60240-60247`).
         SKELETRON_PET => 10,
         SKELETRON_PRIME_PET => 11,
-        // W4-d18: the multisegment pets' sheets (`Main.cs:8671` 883 → 3,
-        // `:8675` 887 → 3, `:8681` 893 → 4). `AI_174` writes no `frame`
+        // W4-d18: the multisegment pets' sheets (`Main.cs:8957` 883 → 3,
+        // `:8961` 887 → 3, `:8967` 893 → 4). `AI_174` writes no `frame`
         // (the worm segments draw from the trail, not the sheet rows).
         EATER_OF_WORLDS_PET | DESTROYER_PET => 3,
         LUNATIC_CULTIST_PET => 4,
         // W4-d18: the titanium storm shard's 12-frame sheet
-        // (`Main.cs:8690`) — the first-tick `rand.Next(12)` frame roll
-        // (`Projectile.cs:45330`) picks one row.
+        // (`Main.cs:8976`) — the first-tick `rand.Next(12)` frame roll
+        // (`Projectile.cs:46138`) picks one row.
         TITANIUM_STORM_SHARD => 12,
-        // W4-d18: the scythe whip bolt's 6-frame sheet (`Main.cs:8453`)
+        // W4-d18: the scythe whip bolt's 6-frame sheet (`Main.cs:8739`)
         // — the 3-tick frame machine's `rand.Next(projFrames)` roll
-        // (`Projectile.cs:45088`) picks one row.
+        // (`Projectile.cs:45886`) picks one row.
         SCYTHE_WHIP_PROJ => 6,
         // W4-d18: the Weather Pain twister's 8-frame sheet
-        // (`Main.cs:8707`) — the 5-tick frame machine wraps at it
-        // (`Projectile.cs:45233`). The 917 snowflake has no override
+        // (`Main.cs:8993`) — the 5-tick frame machine wraps at it
+        // (`Projectile.cs:46037`). The 917 snowflake has no override
         // (the init loop's 1 — its arm never reads `frame`).
         WEATHER_PAIN_SHOT => 8,
         // AI_026 slice C: the slime minion's 12-frame sheet

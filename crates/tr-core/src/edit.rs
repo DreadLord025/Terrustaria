@@ -52,7 +52,8 @@ pub use kill::{
     actuation_square_frame_legacy, can_kill_tile, check_alch,
     check_lily_pad, check_tile_breakability, item_drop_chests, kill_tile, kill_tile_effect_only,
     kill_tile_legacy,
-    kill_tile_sound, kill_tile_sound_with_rng, kill_tile_with_chests, pot_break_sound,
+    kill_tile_sound, kill_tile_sound_with_rng, kill_tile_with_chests,
+    kill_tile_with_chests_net, pot_break_sound,
     solid_tile,
     drop_precedes_cells,
     square_tile_frame_default, square_tile_frame_default_legacy, square_tile_frame_record,
@@ -67,7 +68,7 @@ pub use shift::{shift_tall_gate as shift_tall_gate_wired, shift_trapdoor as shif
 pub(crate) use kill::{
     remove_tile, solid_tile2, solid_tile_allow_bottom_slope, solid_tile_allow_left_slope,
     solid_tile_allow_right_slope, solid_tile_allow_top_slope, square_tile_frame_gen,
-    square_tile_frame_gen_legacy, square_tile_frame_gen_legacy_runtime,
+    square_tile_frame_gen_legacy, square_tile_frame_gen_legacy_runtime, tile_frame_at,
 };
 
 /// `WallID.UnbreakableBlockWall` / `WallID.Count - 1` region used by the dungeon
@@ -297,7 +298,7 @@ pub enum TileInteraction {
     DialStarted {
         sundial: bool,
     },
-    /// The candle lit-toggle ran (`Player.cs:32378-32390`): `frameX +=
+    /// The candle lit-toggle ran (`Player.cs:32679-32691`): `frameX +=
     /// (frameX > 0) ? -18 : 18`. No sound; the flame overlay and the light
     /// emission follow the frame.
     CandleToggled,
@@ -662,7 +663,7 @@ pub fn interact_at_with_lang(
             TileInteraction::StationInteract { kind: t.kind }
         }
         crate::tileobject::Interaction::Candle => {
-            // `Player.cs:32378-32390`: `num27 = (frameX > 0) ? -18 : 18;
+            // `Player.cs:32679-32691`: `num27 = (frameX > 0) ? -18 : 18;
             // tile.frameX += num27` — the lit/unlit toggle, no sound.
             if let Some(mt) = world.tile_mut(i, j) {
                 if mt.frame_x > 0 {
@@ -2278,7 +2279,7 @@ mod tests {
 
     #[test]
     fn the_candle_toggle_flips_the_lit_frame() {
-        // `Player.cs:32378-32390`: `frameX += (frameX > 0) ? -18 : 18`.
+        // `Player.cs:32679-32691`: `frameX += (frameX > 0) ? -18 : 18`.
         let mut w = object_world();
         assert!(place_item_tile(&mut w, 10, 19, 14, 0, 1));
         assert!(place_item_tile(&mut w, 11, 17, 33, 0, 1));
@@ -2293,7 +2294,7 @@ mod tests {
     }
 
     /// B4-1 — the candle family is five ids in the C# right-click arm
-    /// (`Player.cs:32378-32390`: 33/49/174/372/646). The registry's
+    /// (`Player.cs:32679-32691`: 33/49/174/372/646). The registry's
     /// `Interaction::Candle` overlay must carry all five, so each one flips
     /// its `frameX` by ±18 instead of falling into `StationInteract`.
     #[test]

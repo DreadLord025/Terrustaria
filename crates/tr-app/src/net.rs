@@ -4992,6 +4992,10 @@ pub enum C2s {
         y: i32,
         kind: u8,
         tile: u16,
+        /// `num153` — the `17` body's trailing style byte (`PlaceTile`'s
+        /// style, `ReplaceTile`'s `style`; `MessageBuffer.cs:1173`/`:1177`,
+        /// `NetMessage.cs:530-536`'s `(byte)number5`).
+        style: u8,
     },
     /// The client's pickup ask — the host half of `151`
     /// (`MessageBuffer.cs:1589-1603`): `drop` is the item slot.
@@ -5491,6 +5495,8 @@ pub enum S2c {
         y: i32,
         kind: u8,
         tile: u16,
+        /// `num153` — the `17` body's trailing style byte (`MessageBuffer.cs:1177`).
+        style: u8,
     },
 }
 
@@ -5980,7 +5986,7 @@ impl C2s {
             // its id: `17` is (byte kind, short x, short y, short value,
             // byte style) (`NetMessage.cs:530-536`) and `63/64` is
             // (short x, short y, byte paint, byte coat) (`:1091-1096`).
-            Self::Edit { x, y, kind, tile } => match *kind {
+            Self::Edit { x, y, kind, tile, style } => match *kind {
                 // Kinds 4-7 are the port's paint/coat stand-ins for the C#
                 // `63/64` pair (`world_sim::editing::apply_edit`'s census).
                 4 => w.i16(*x as i16).i16(*y as i16).u8(*tile as u8).u8(0),
@@ -5990,7 +5996,9 @@ impl C2s {
                 // `17` kinds: `num191` is the tile/wall type for the
                 // placements (1/3) and the `fail` flag for the removals
                 // (0/2) — the port's stand-in never sets `fail`
-                // (`MessageBuffer.cs:1178`, `flag23 = num191 == 1`).
+                // (`MessageBuffer.cs:1178`, `flag23 = num191 == 1`). The
+                // trailing byte is `num192` (`:1177`), the placement style
+                // (kind 21's `ReplaceTile` style, `Player.cs:40300`).
                 0 | 2 => w
                     .u8(*kind)
                     .i16(*x as i16)
@@ -6002,7 +6010,7 @@ impl C2s {
                     .i16(*x as i16)
                     .i16(*y as i16)
                     .i16(*tile as i16)
-                    .u8(0),
+                    .u8(*style),
             },
             // `MessageBuffer.cs:1589-1603`: the request is one `(short)` slot.
             Self::Pickup { drop } => w.i16(*drop as i16),

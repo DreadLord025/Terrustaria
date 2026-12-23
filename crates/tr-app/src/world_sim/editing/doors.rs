@@ -3,7 +3,7 @@
 //! open/close/blocked cue + drop mapping (`interaction_events`), the furniture
 //! arms (bank/chest toggle, lever/switch/timer, chair sit, bed spawn/sleep,
 //! clock, candle, station filter), the Lihzahrd Altar summon
-//! (`Player.cs:32755-32790`, `NPC.cs:80475-80531`), the snap gate
+//! (`Player.cs:33072-33104`, `NPC.cs:81451-81513`), the snap gate
 //! (`Player.IsWithinSnappngRangeToTile`), the `Player.CheckSpawn` bed checks
 //! and the `Collision.EmptyTile` entity half, moved verbatim out of
 //! `world_sim/editing.rs`; `interact_tile` is `pub(super)` and re-imported by
@@ -29,7 +29,7 @@ use super::super::items::{spawn_item_drop_centre, spawn_item_drop_px};
 /// spawns of any cleanup kills, the frame-cache invalidation. Returns whether
 /// the click was consumed; `false` lets the caller fall through to the place
 /// path.
-/// `TileInteractionsUse`'s Lihzahrd Altar arm (`Player.cs:32755-32790`):
+/// `TileInteractionsUse`'s Lihzahrd Altar arm (`Player.cs:33072-33104`):
 /// the gates are `!NPC.AnyNPCs(245) && Main.hardMode &&
 /// NPC.downedPlantBoss`; the 58-slot inventory scan consumes one Power
 /// Cell 1293; the roar is `SoundID.Roar` (15) and the summon is
@@ -47,7 +47,7 @@ fn use_golem_altar(app: &mut App) -> bool {
         || !app.world.hard_mode
         || !app.world.downed_plant_boss;
     if !gated {
-        // The inventory scan (`Player.cs:32766-32778`): the C# walks
+        // The inventory scan (`Player.cs:33078-33090`): the C# walks
         // `inventory[0..58]` — the grid + the coin/ammo rows (the trash 58
         // is OUTSIDE this loop, unlike the chest key's `<= 58`). The first
         // 1293 row decrements; a zero stack clears (`SetDefaults(0)`).
@@ -58,7 +58,7 @@ fn use_golem_altar(app: &mut App) -> bool {
             .chain(app.equip.coins.iter_mut())
             .chain(app.equip.ammo.iter_mut())
         {
-            // B5-17 - the C# scan (`Player.cs:32766-32778`) has no stack
+            // B5-17 - the C# scan (`Player.cs:33078-33090`) has no stack
             // test before `stack--`; the port's `count > 0` precondition is
             // dropped.
             if slot.kind == 1293 {
@@ -66,10 +66,10 @@ fn use_golem_altar(app: &mut App) -> bool {
                 if slot.count == 0 {
                     *slot = crate::item::EMPTY_SLOT;
                 }
-                // W4-e10 — `Player.cs:32782`: `PlaySound(15,
+                // W4-e10 — `Player.cs:33094`: `PlaySound(15,
                 // (int)position.X, (int)position.Y, 0)` — case 15 slot 0
                 // (the playing guard, no draws), at the player's
-                // TOP-LEFT, BEFORE `NPC.SpawnOnPlayer(245)` (`:32785`).
+                // TOP-LEFT, BEFORE `NPC.SpawnOnPlayer(245)` (`:33097`).
                 let (plx, ply) = app
                     .player
                     .as_ref()
@@ -103,11 +103,21 @@ fn use_golem_altar(app: &mut App) -> bool {
 // implementation.
 
 /// One `WorldGen.UnlockDoor` call + its cue/dust/progression tail
-/// (`WorldGen.cs:37614`/:37627). The Unlock play is draw-free (case 22)
+/// (`WorldGen.cs:38030`/:38043). The Unlock play is draw-free (case 22)
 /// and 2D-attenuated at the door's middle row — the plain `play_at` path
 /// (the `Chest.Unlock` precedent, `chest.rs:1061`).
 fn fire_unlock_door(app: &mut App, tx: i32, ty: i32) {
     let Some(top) = edit::unlock_door(&mut app.world, tx, ty) else {
+        // `WorldGen.UnlockDoor` is void; its internal early returns
+        // (`WorldGen.cs:38018-38029`) do not cancel the client's `52` report
+        // (`Player.cs:33123-33126`/`:33142-33145`).
+        if let crate::app::NetRole::Client(client) = &app.net {
+            client.send(&crate::net::C2s::LockAndUnlock(crate::net::LockAndUnlock {
+                action: 2,
+                x: tx as i16,
+                y: ty as i16,
+            }));
+        }
         return;
     };
     app.audio.play_at(
@@ -116,7 +126,7 @@ fn fire_unlock_door(app: &mut App, tx: i32, ty: i32) {
         (top + 1) as f32 * TILE_PX,
         1.0,
     );
-    // B5-16 - `WorldGen.cs:37621-37625`: 4x `Dust.NewDust` type 11 per door
+    // B5-16 - `WorldGen.cs:38038-38041`: 4x `Dust.NewDust` type 11 per door
     // cell (12 calls), each drawing `Main.rand` velocity. The dust stream
     // then matches the C#.
     {
@@ -141,7 +151,7 @@ fn fire_unlock_door(app: &mut App, tx: i32, ty: i32) {
             }
         }
     }
-    let _ = app.notify_progression_net(22); // `:37627`
+    let _ = app.notify_progression_net(22); // `:38043`
     // `Player.cs:33123-33126`/`:33142-33145` — after `WorldGen.UnlockDoor`
     // a client (`netMode == 1`) reports the unlock to the host with
     // `NetMessage.SendData(52, -1, -1, null, whoAmI, 2f, myX, myY)`; the
@@ -157,27 +167,27 @@ fn fire_unlock_door(app: &mut App, tx: i32, ty: i32) {
     app.world_key = None;
 }
 
-/// `NPC.SpawnOnPlayer`'s case-245 arm (`NPC.cs:80475-80531`): the
+/// `NPC.SpawnOnPlayer`'s case-245 arm (`NPC.cs:81451-81513`): the
 /// ±20-tile scan around the player for the altar's origin cell
 /// (`type == 237 && frameX == 18 && frameY == 0`), the 50-tile solid
 /// scans up and down that column (`WorldGen.SolidTile`'s
 /// active/!solidTop/!halfBrick/slope-0/!inActive shape; the null cell reads
 /// solid but an out-of-range read throws and the catch answers not-solid,
-/// `WorldGen.cs:70115-70131`), then the Golem lands at the
+/// `WorldGen.cs:70876-70892`), then the Golem lands at the
 /// column's `(up + up + down) / 3` pixel Y, targeting the player, with the
 /// "HasAwoken" announcement (`ChatColors.BossOrEvent`). Returns false when
 /// no altar is in range (the C#'s try/catch no-spawn path).
 /// W4-g43 doc-sweep fidelity fixes vs the C#:
-/// - the scan bounds are EXCLUSIVE-upper (`j < num2 + 20`, `:80494/:80496`
+/// - the scan bounds are EXCLUSIVE-upper (`j < num2 + 20`, `:81470/:81472`
 ///   — the old `..=` included the +20 row/col);
-/// - the `num4 <= 0 || num5 <= 0` refusal (`:80505`) — no altar found keeps
+/// - the `num4 <= 0 || num5 <= 0` refusal (`:81481`) — no altar found keeps
 ///   the 0/0 init and refuses, and an altar ON row/col 0 refuses too;
-/// - `NPC.NewNPC` takes the spawn point as the BOTTOM centre (`:80770`,
+/// - `NPC.NewNPC` takes the spawn point as the BOTTOM centre (`:81749`,
 ///   `nPC.Bottom = (X, Y)` → `position = (X - w/2, Y - h)`): the old
 ///   top-left write sat the body 140 px too high;
-/// - `target = plr` + `targetSetFrame` (`:80528-80529`);
+/// - `target = plr` + `targetSetFrame` (`:81505-81506`);
 /// - the announcement is `Announcement.HasAwoken` formatted with the NPC
-///   name (`:80530`), `ChatColors.BossOrEvent` — not the server-message
+///   name (`:81507`), `ChatColors.BossOrEvent` — not the server-message
 ///   "The Golem has awoken!" literal;
 /// - the `try`/`catch` (`:81464-81513`): the first `Main.tile[j, k]` read
 ///   outside the world throws and the catch aborts the spawn, so a ±20 box
@@ -199,7 +209,7 @@ fn spawn_golem_on_altar(app: &mut App) -> bool {
     if cx_t - 20 < 0 || cy_t - 20 < 0 || cx_t + 19 >= world_w || cy_t + 19 >= world_h {
         return false;
     }
-    // `:80492-80504` — the last-match scan (the C# keeps overwriting
+    // `:81468-81480` — the last-match scan (the C# keeps overwriting
     // num4/num5, so the LAST matching cell in row-major order wins).
     let mut altar: Option<(i32, i32)> = None;
     for j in (cx_t - 20)..(cx_t + 20) {
@@ -216,13 +226,13 @@ fn spawn_golem_on_altar(app: &mut App) -> bool {
     let Some((ax, ay)) = altar else {
         return false;
     };
-    // `:80505-80508` — the zero-coordinate refusal.
+    // `:81481-81484` — the zero-coordinate refusal.
     if ax <= 0 || ay <= 0 {
         return false;
     }
-    // `WorldGen.SolidTile` (`WorldGen.cs:70111-70132`): the null cell reads
-    // TRUE (`:70115-70118`), but an out-of-range index throws and the catch
-    // returns FALSE (`:70128-70131`). The port has no null tile — `World::tile`
+    // `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`): the null cell reads
+    // TRUE (`:70876-70879`), but an out-of-range index throws and the catch
+    // returns FALSE (`:70889-70892`). The port has no null tile — `World::tile`
     // returns `None` for OOB — so `None` is the C# catch arm, not the null
     // cell. The active arm also refuses actuated tiles (`!inActive()`).
     let solid = |j: i32, k: i32| -> bool {
@@ -238,7 +248,7 @@ fn spawn_golem_on_altar(app: &mut App) -> bool {
             }
         }
     };
-    // `:80509-80526` — both scans start at the altar row; the up-scan's
+    // `:81485-81502` — both scans start at the altar row; the up-scan's
     // exclusive lower bound is `num5 - 50` (the C# `num8 > num5 - 50`).
     let mut up = ay - 15;
     for k in ((ay - 49).max(0)..=ay).rev() {
@@ -254,19 +264,19 @@ fn spawn_golem_on_altar(app: &mut App) -> bool {
             break;
         }
     }
-    // `:80527` — NewNPC(X: num4*16+8, Y: (num6+num6+num7)/3*16): the BOTTOM
-    // centre (`:80770`), so the top-left comes off half the box / the height.
+    // `:81503` — NewNPC(X: num4*16+8, Y: (num6+num6+num7)/3*16): the BOTTOM
+    // centre (`:81749`), so the top-left comes off half the box / the height.
     let spawn_x = ax as f32 * TILE_PX + 8.0;
     let spawn_y = ((up + up + down) / 3) as f32 * TILE_PX;
     let (gw, gh) = NpcKind::Golem.size();
     let mut golem = Npc::new(NpcKind::Golem, spawn_x - gw * 0.5, spawn_y - gh, 1, 0.0);
     golem.hp = golem.max_hp;
-    // `:80528-80529` — the target latch (the solo player is slot 0; the
+    // `:81505-81506` — the target latch (the solo player is slot 0; the
     // EverLastingTicker stand-in is the port's frame counter convention).
     golem.target = app.local_id as i32;
     golem.target_set_frame = app.frame_count;
     app.npcs.push(golem);
-    // `:80530` — `Announcement.HasAwoken` with the NPC's net name,
+    // `:81507` — `Announcement.HasAwoken` with the NPC's net name,
     // `ChatColors.BossOrEvent` (the WoF precedent's literal stand-in shape,
     // but the correct colour + the localized template).
     let text = crate::lang::text_args(
@@ -278,18 +288,18 @@ fn spawn_golem_on_altar(app: &mut App) -> bool {
 }
 
 /// W4-c36 DOC-SWEEP — the locked Lihzahrd door's key pay + unlock
-/// (`Player.cs:32798-32834` + `WorldGen.UnlockDoor` `WorldGen.cs:37599-37627`):
+/// (`Player.cs:33105-33149` + `WorldGen.UnlockDoor` `WorldGen.cs:38015-38044`):
 /// the inventory scan (grid + coins + ammo — the C# `for < 58`, no trash
 /// slot) pays one Temple Key 1141, then `UnlockDoor` walks up to the door's
 /// frameY-594 top cell, plays `SoundID.Unlock` (22) at `(i*16, top*16+16)`,
 /// shifts the three locked cells' frameY by +54 (the unlocked frames) and
 /// fires progression 22 → TEMPLE_RAIDER. The `!flag9 && useVoidBag()`
 /// fallback scans bank4 with the same pay/unlock shape. The dust burst
-/// (4× Dust 11 per cell, `:37621-37624`) has no port layer here — the
-/// standing tile-edit dust deviation; the MP `52` client send
-/// (`:33123-33126`/`:33142-33145`) rides `fire_unlock_door`.
+/// (4× Dust 11 per cell, `WorldGen.cs:38038-38041`) is emitted in
+/// `fire_unlock_door` on the UpdatePlayers stream; the MP `52` client send
+/// (`:33123-33126`/`:33142-33145`) also rides `fire_unlock_door`.
 fn unlock_temple_door(app: &mut App, tx: i32, ty: i32) {
-    // `:32799-32813` — the inventory key scan. The pay lands first, the
+    // `:33112-33129` — the inventory key scan. The pay lands first, the
     // unlock after the slot borrow releases (`unlock_door` takes the app).
     let mut paid = false;
     for slot in app
@@ -311,7 +321,7 @@ fn unlock_temple_door(app: &mut App, tx: i32, ty: i32) {
         fire_unlock_door(app, tx, ty);
         return;
     }
-    // `:32816-32834` — the void-bag bank4 fallback.
+    // `:33130-33149` — the void-bag bank4 fallback.
     if crate::chest::use_void_bag(app) {
         let mut vault_paid = false;
         if let Some(p) = app.player.as_mut() {
@@ -336,7 +346,7 @@ fn unlock_temple_door(app: &mut App, tx: i32, ty: i32) {
 // (the core `edit::unlock_door` + tail) is the single implementation.
 
 pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
-    // `Player.cs:32120-32123`: `if (WiresUI.Open ||
+    // `Player.cs:32416-32419`: `if (WiresUI.Open ||
     // ownedProjectileCounts[651] > 0) return;` — no tile interaction while
     // the wire radial is open or a Wire Kite is out.
     if app.wires_radial.active
@@ -1320,50 +1330,6 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                     let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
                     spawn_item_drop_px(&mut app.items, rng, id, 1, Vec2::new(px, py));
                 }
-            }
-            app.world_key = None;
-            return true;
-        }
-        edit::TileInteraction::BuffStation { kind } => {
-            // W4-e10 — the buff-station family (`Player.cs:32594-32634`): the
-            // seven right-click buff tiles. Each arm sets `flag2 = true`,
-            // grants its buff for the fixed duration (`AddBuff`), THEN plays
-            // its `SoundID.ItemNN` style at `base.position` (the player's
-            // TOP-LEFT, not the tile). The buff→style pair is the C# chain's
-            // own (the style index is `soundid::SOUND_STYLES`' `ItemNN` row).
-            // The interaction runs in `Player.ItemCheck` — the `UpdatePlayers`
-            // stream (`Main.cs:17754`); the style façade's `GetRandomPitch`
-            // NextFloat is audio-only, the case-2 pitch draw rides the stream
-            // after the attenuation gate (the dial's Item4 seam, `:32642`).
-            let (buff, time, style_name) = match kind {
-                125 => (29, 108000, "Item4"),   // Crystal Ball — Clairvoyance
-                621 => (192, 7200, "Item2"),    // Slice of Cake — Sugar Rush
-                464 => (348, 108000, "Item4"),  // War Table
-                699 => (366, 108000, "Item179"),// Dead Cells Potion Station
-                377 => (159, 108000, "Item37"), // Sharpening Station
-                354 => (150, 108000, "Item4"),  // Bewitching Table
-                287 => (93, 108000, "Item149"), // Ammo Box
-                _ => unreachable!("the dispatch only yields the seven station kinds"),
-            };
-            let (plx, ply) = app
-                .player
-                .as_ref()
-                .map(|p| (p.x, p.y))
-                .unwrap_or((0.0, 0.0));
-            if let Some(p) = app.player.as_mut() {
-                p.buffs.add_buff(buff, time); // `:32597`/`:32603`/… the AddBuff
-            }
-            if let Some(idx) = crate::soundid::SOUND_STYLES
-                .iter()
-                .position(|s| s.name == style_name)
-            {
-                app.audio.play_use_sound(
-                    idx as u16,
-                    plx,
-                    ply,
-                    0.0,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                );
             }
             app.world_key = None;
             return true;

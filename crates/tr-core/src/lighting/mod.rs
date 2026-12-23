@@ -155,7 +155,7 @@ impl Default for LightMap {
 /// `fullbrightWall`, `World::extras`). The four setters mutate only that map
 /// (they also bump `World::revision` now), but the revision is shared with every
 /// unrelated tile edit, so folding the extras in keeps the D2 key exact without
-/// over-invalidating; `LightingEngine.cs:115-133` has no cache — every
+/// over-invalidating; `LightingEngine.cs:118-136` has no cache — every
 /// `ProcessScan` re-seeds. The common empty map hashes to 0.
 fn extras_cache_key(world: &World) -> u64 {
     let mut h = 0u64;
@@ -192,9 +192,11 @@ impl LightMap {
             // `LightingEngine` construction (`LightingEngine.cs:49`): the state
             // field defaults to `MinimapUpdate` (0).
             engine_state: 0,
-            // `FastRandom.CreateWithRandomSeed()` (`LightMap.cs:13`): seeded at
-            // construction; S1-A-6 pins the `WithModifier(i).Next(98,100)`
-            // water jitter. Deterministic seed keeps the stream stable.
+            // `LightMap._random` (`LightMap.cs:13`) is
+            // `FastRandom.CreateWithRandomSeed()` in C#; the port pins seed 0 so
+            // the `WithModifier(i).Next(98,100)` water jitter (S1-A-6) stays
+            // deterministic — a documented deviation in `docs/ANALYSIS.md`
+            // ("Deviation (blur RNG seed)", S1-A-6).
             blur_rng: FastRandom::new(0),
             // `LightMap()` constructor (`LightMap.cs:49-53`).
             water_decay: [DEFAULT_WATER_DECAY; 2],
@@ -482,7 +484,7 @@ impl LightMap {
         key.lights = lights_key.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ extras_cache_key(world);
         // The caller's visible rect (INCLUSIVE tile bounds, the C# `Rectangle`
         // shape), clamped to the world. Consumers mirroring `LightingEngine`'s
-        // `area` export (`:252-269`) read this, not the padded compute rect.
+        // `area` export (`:249-276`) read this, not the padded compute rect.
         let vx0 = x0.clamp(0, world.width - 1);
         let vy0 = y0.clamp(0, world.height - 1);
         let vx1 = x1.clamp(0, world.width - 1);
@@ -512,28 +514,24 @@ impl LightMap {
         self.cache_key = Some(key);
         self.generation = self.generation.wrapping_add(1);
 
-        let rx0 = (x0 - AREA_PADDING - CACHE_MARGIN).max(0);
-        let ry0 = (y0 - AREA_PADDING - CACHE_MARGIN).max(0);
-        let rx1 = (x1 + AREA_PADDING + CACHE_MARGIN).min(world.width - 1);
-        let ry1 = (y1 + AREA_PADDING + CACHE_MARGIN).min(world.height - 1);
+        // C# `ProcessScan` inflates the visible area by 28 (`LightingEngine.cs:
+        // 120`, `area.Inflate(28, 28)`) WITHOUT clamping it to the world: the
+        // cells outside the world stay in the map as zero-seeded `None` cells
+        // (`TileLightScanner.cs:26-32`), so every visible cell keeps the full
+        // `NonVisiblePadding` (18) margin from the map edge inside both blur
+        // sweeps. Clamping here would drop that ring and leave the outer 18
+        // world columns/rows blurred one way only (c28367/c28368).
+        let rx0 = x0 - AREA_PADDING - CACHE_MARGIN;
+        let ry0 = y0 - AREA_PADDING - CACHE_MARGIN;
+        let rx1 = x1 + AREA_PADDING + CACHE_MARGIN;
+        let ry1 = y1 + AREA_PADDING + CACHE_MARGIN;
         // The valid visible rect is the computed one shrunk by AREA_PADDING on
-        // every side — the blurred border ring must never be drawn. A side that
-        // hit the WORLD EDGE needs no context beyond it: the clamp already
-        // computed everything that exists there, so the visible rect may run
-        // all the way out to the edge (a same-rect call near the border used to
-        // miss the D2 key forever and recompute every frame).
-        self.valid_x0 = if rx0 == 0 { 0 } else { rx0 + AREA_PADDING };
-        self.valid_y0 = if ry0 == 0 { 0 } else { ry0 + AREA_PADDING };
-        self.valid_x1 = if rx1 == world.width - 1 {
-            world.width - 1
-        } else {
-            (rx1 - AREA_PADDING).max(self.valid_x0 - 1)
-        };
-        self.valid_y1 = if ry1 == world.height - 1 {
-            world.height - 1
-        } else {
-            (ry1 - AREA_PADDING).max(self.valid_y0 - 1)
-        };
+        // every side — the blurred border ring must never be drawn; with the
+        // unclamped rect it is the caller's rect plus CACHE_MARGIN on each side.
+        self.valid_x0 = rx0 + AREA_PADDING;
+        self.valid_y0 = ry0 + AREA_PADDING;
+        self.valid_x1 = rx1 - AREA_PADDING;
+        self.valid_y1 = ry1 - AREA_PADDING;
         let w = (rx1 - rx0 + 1).max(0);
         let h = (ry1 - ry0 + 1).max(0);
         let n = (w * h).max(0) as usize;
@@ -639,16 +637,21 @@ fn seed_row_range(
     colors_row: &mut [[f32; 3]],
     mask_row: &mut [Mask],
 ) -> u32 {
-    let row = y as usize * width;
+    // The compute rect extends AREA_PADDING (+ the D3 margin) beyond the world
+    // (`area.Inflate(28, 28)`, `LightingEngine.cs:120`), so the row can lie
+    // outside `world.tiles`; `row` is only used for in-world cells.
+    let in_y = y >= 1 && y < world.height - 1;
+    let row = if in_y { y as usize * width } else { 0 };
     let mut lit = 0u32;
     for lx in 0..wu {
         let x = rx0 + lx as i32;
         // `TileLightScanner.IsTileNullOrTouchingNull` (`TileLightScanner.cs:
-        // 43-54`, the ExportTo gate `:26-30`): the dense tile array never
+        // 45-56`, the ExportTo gate `:28-32`): the dense tile array never
         // holds null, so the check reduces to `WorldGen.InWorld(x, y, 1)`
-        // (`WorldGen.cs:9688-9695`) — the 1-tile world border seeds zero with
-        // the None mask (W4-d66; the legacy engine already kept this gate).
-        if x < 1 || x >= world.width - 1 || y < 1 || y >= world.height - 1 {
+        // (`WorldGen.cs:9640-9647`) — the 1-tile world border and the ring
+        // outside the world seed zero (W4-d66; the legacy engine already kept
+        // this gate).
+        if !in_y || x < 1 || x >= world.width - 1 {
             mask_row[lx] = Mask::Air;
             colors_row[lx] = [0.0; 3];
             continue;

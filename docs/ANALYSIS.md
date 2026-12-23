@@ -836,6 +836,15 @@ Ported in `tr-core/src/lighting/`:
    leftв†’right, rightв†’left), each carrying the brightest colour seen so far and multiplying it
    by the next tile's decay. The original's `0.0185` per-channel cutoff is kept, so dim light
    stops propagating instead of tinting the whole map.
+   - **Deviation (blur RNG seed, S1-A-6):** C# seeds `LightMap._random` with
+     `FastRandom.CreateWithRandomSeed()` (`LightMap.cs:13`) and advances it with
+     `NextSeed()` after each `Blur()` (`LightMap.cs:86-91`), so the per-cell water
+     jitter `_random.WithModifier((ulong)i).Next(98, 100)` (`LightMap.cs:223`) differs
+     per LightMap instance/session. The port pins `blur_rng` to `FastRandom::new(0)`
+     (`lighting/mod.rs`, `LightMap::new`) to keep the RNG-stream determinism invariant
+     (golden screenshots / byte-equal runs); the per-`Blur()` `NextSeed` advance and
+     the `WithModifier(i).Next(98,100)` formula itself match C# (`lighting/blur.rs`).
+     Only the cosmetic 98..100% water-jitter sequence is fixed instead of random.
 5. **Smooth blocks** (`Lighting.GetColor9Slice` / `GetColor4Slice`,
    `DrawSingleTile_SlicedBlock`): a solid block in Color/White mode is drawn as nine quads
    (4/8/4 px) whose tints average the block's light with the corresponding neighbour; below
@@ -15719,7 +15728,11 @@ empty results on the small worlds).
 Deviations: the hallowed/crimson vine arms wait for the hallow
 (M5-HARDFORCE); the C# `oceanCave`'s exact winding shape and the
 `GrowUndergroundTree` canvas are approximated; the mushroom trees are the
-tile-71 stands (the full tree generator = the follow-up). The underground
+tile-71 stands (the full tree generator = the follow-up); the
+`GrowUndergroundTree` closing `RangeFrame` (`WorldGen.cs:31597`, the rectangle
+`TileFrame`/`Framing.WallFrame` walk through `TileFrameImportant` case 5 ->
+`CheckTree`) is a deliberate unported deviation (the stored frames stand until
+runtime framing). The underground
 jungle-tree density gap (a01-s58-1): on the `seed = 77` 4200-wide witness
 world the pass measures 156 tile-5 cells (~15 trees vs vanilla's higher
 count), so the test keeps a `> 100` floor instead of an exact pin until the
@@ -18878,6 +18891,26 @@ Deviations and accepted changes:
   the compact interior curve; the shelf holds the model's sea level flat
   over the beach width and blends out over 30 columns. The compact tВІВ·30
   edge ramp retires (the seafloor profile is `TuneOceanDepth`'s curve).
+- **Terrain height map is the compact fbm model, not the `TerrainPass` walk**
+  (audit c31886/c31891). `terrain.rs::surface_height_map_impl` builds
+  `heights[x]` from two fbm octaves (`avg + hills*42 + detail*5`) with the
+  synthetic spawn plateau, desert dunes, the 3x +/-1 slope smoothing, a fixed
+  lake span and the flat beach shelf; it does not run the vanilla per-column
+  feature state machine (`TerrainPass.cs:88-205`: `Next(0,5)`/`Next(5,40)`
+  feature runs, `GenerateWorldSurfaceOffset` at `:293-401`), a seeded `num3`
+  walk, `SurfaceHistory(500)` (`:86`) or `RetargetSurfaceHistory` (`:189-204`,
+  `:403-427`). The walk's RNG schedule is replayed only for the stream
+  position (`pipeline.rs::replay_terrain_walk`), so heights do not come from
+  it. The near-beach shelf is held at `sea_level = 0.21 H`
+  (`height * 21 / 100`) instead of the C# per-column beach clamp
+  `[num10 H, num9 = 0.23 H]` (`:85`, `:136-137`) plus the right-beach
+  retarget to `num9`. The band `[num10 H, num11 H]` (classic `0.17/0.26`,
+  small-world floor `0.19`, `surfaceIsInSpace` ceiling `0.2199999988079071`,
+  `drunkWorldGen` `0.15/0.28`, all in f64 as the C# `double`) is applied to
+  every column, not only the beach bands / overshoot columns. The remix
+  `num4` rock line uses the `0.5 H` / `0.6 H` (cap `0.6 H` / `0.7 H`) band of
+  `:66-74, 164-177` with the compact noise walk in place of the `num4` RNG
+  walk.
 - **`tileSolid[192] = true` deferred.** `RemoveSurfaceWaterAboveSand`'s tail
   mutation (`WorldGen.cs:16335`, `TileID.LeafBlock`; flipped back at `:16708`,
   table `false` from `:15800`) has no port counterpart: the tile sets are
@@ -39496,6 +39529,34 @@ page's **Go Fullscreen/Windowed** (`:876-884`, `Main.ToggleFullScreen`) and
 display-mode/resolution switch (the window backend row). They draw dimmed
 and inert, exactly as before.
 
+**In-game cursor/border colour bars (documented deviation, audit-4 c22540):**
+the H/S/L(+A) rows edit `Settings.mouse_color` / `Settings.mouse_border_color`
+inline by dragging (the C# `IngameOptions.cs:1119-1200`/`:1247-1364` bar
+writes are the same), but the C# ALSO jumps on hover to the full-screen legacy
+picker (`Main.menuMode = 25` for cursor / `252` for border, `:1136-1140`,
+`:1172-1176`, `:1209-1213`, `:1264-1268`, `:1300-1304`, `:1336-1340`,
+`:1373-1377`, with `Main.mouseColorSlider.ApplyToMainLegacyBars()` / the border
+pair at `:1101`/`:1228`). The port has no in-world legacy-menu overlay: the
+`Page::CursorColor`/`Page::BorderColor` screens live only in the front-end
+`menu` flow (`app.menu`/`app.front` are `None` while playing), and opening one
+from here would leave gameplay. The inline bars remain the only in-game
+editing path; `update()` reseeds and every drag writes the live colour. The
+full-screen picker from the in-game window stays unported (architectural
+follow-up).
+
+**Smart Doors row + `DoorOpeningHelper` (audit-4 c22529/c22532):** the
+preference is no longer inert (`row_inert` returns false again). `ui/ingame_options.rs`
+cycles `settings.smart_doors` as vanilla, and `world_sim/door_helper.rs` ports
+`DoorOpeningHelper.Update` / `LookForDoorsTo{Open,Close}` /
+`ShouldTryOpeningDoors` / `AllowOpeningDoorsByVelocityAloneForATime`
+(`DoorOpeningHelper.cs:234-382`, called at `Player.cs:24881` before
+`UpdateMinionTarget`) over the existing core seams `tr_core::edit::{open_door,
+close_door, shift_tall_gate}`; the dash tail (`Player.cs:21540`) and the
+roller-skate mounts (`Mount.cs:5241`) arm the velocity-alone window. The
+`EnabledForGamepadOnly` arm stays closed (no gamepad input channel in the
+port). Multiplayer `NetMessage.SendData(13/19)` sends for the auto-door
+toggles are not emitted (the standing MP tile-broadcast gap).
+
 **Test-harness fix:** the process-global `LanguageManager` was mutated and
 read by tests without a consistent `test_lock` discipline, so a culture
 reload in one test could land between another test's registration and its
@@ -40112,12 +40173,12 @@ old cache behaviour bit-for-bit).
 Deliberate deviations:
 - The `NextNatureRenderer` LitNature dawn/dusk shader
   (`NextNatureRenderer.cs:71-145`) is not ported - segments draw plain, like
-  its `DrawWithoutShader` arm (`:111-119`); the `seam_bottom` flag is computed
+  its `DrawWithoutShader` arm (`:112-120`); the `seam_bottom` flag is computed
   and carried for that future port. Same standing deviation as the tree
   canopies' nature draw.
-- The `biomeSight` recolour + its `Dust.NewDust` roll (`:9089-9115`) are
-  skipped: the port has no biome sight, and adding the roll would change the
-  draw RNG stream order.
+- The `biomeSight` recolour + its `Dust.NewDust` roll (`:9281-9308`) ARE
+  ported (c21031-c21034): `draw_vines` raises the light bytes to `sightColor`
+  and rolls the shared `_rand.Next(480)` (Dust 267) in the C# order.
 - The strip applies NO `GetFinalLight` actuation ghost (the C# reads
   `Lighting.GetColor` raw, `:9081`); fullbright -> White is ported (`:9084`).
 - The reverse-vine (549, `DrawRisingVineStrip` `:9134-9193`) pass landed with
@@ -82428,9 +82489,9 @@ POST-write snapshots ride the state structs.
   the FX tail (`tree::shake_tree_fx_at`). The i30 axe-chop lane owns the
   chop/damage book + the per-cell BREAK drops; this is the per-shake loot.
   Stand-ins: `Item.NewItem`'s `prefix: 0` natural-roll deviation
-  (`items.rs:767`), `Main.halloween`/`xMas` constants-off (the gates draw,
-  fall through), unported NPC kinds consume their rolls then spawn nothing
-  (`kind_from_net_id`), the `npcProj`/`CanBeReplacedByOtherNPCs` flags
+  (`docs/ANALYSIS.md`, the ShakeTree entry below), `Main.halloween` is the
+  `World.halloween` season flag (the `:63841`/`:63923` arms fire in season),
+  the `npcProj`/`CanBeReplacedByOtherNPCs` flags
   unported. The `MessageBuffer.cs:3828` net arm is g50's (see below).
 * The `ItemCheck_EmitUseVisuals` dust-only item arms
   (989/2880/44-46/273/723/190/213/…) and the other meleeEnchant rows
@@ -82461,9 +82522,9 @@ via `break_tile`); the per-shake loot ladder was UNCLAIMED. The port splits
 `:63133-63162`, returns a `ShakeTreeSite`) and `shake_tree_fx_at` (the FX
 tail, `:63404-63417`); the axe fail tick runs resolve → loot → FX in the C#
 order. The ladder is the full genRand else-if chain: the tenth+notTheBees
-honey grenade (1130), the getGood bomb projectile (28/75, `npcProj`), the
+honey grenade (1130), the getGood bomb projectile (1136/75, `npcProj`), the
 forest/jungle rare items (832/933/3360/3361/5517/4366), the 5629 + acorn 27,
-the mushroom 194, the halloween pumpkin 1809 (constants-off), the per-cell
+the mushroom 194, the halloween pumpkin 1809 (the `World.halloween` season gate), the per-cell
 `KillTile_GetItemDrops` wood (the `:63219` arm discards `dropItemStack`/
 `secondaryItem` — the resolver's rolls draw, the spawn always uses
 `genRand.Next(1,4)`), the coin arm (71/73/72), the bird/squirrel critter
@@ -82476,9 +82537,8 @@ genRand stand-in is ONE `UpdatePlayers` throw per shake (the
 `spawn_things_from_pot` convention); `Main.rand` rides the same stream.
 `is_palm_oasis_tree` (`WorldGen.cs:27205-27212`, `beachDistance` 380) gates
 the palm arms. Stand-ins: the `Item.NewItem` `prefix: 0` natural-roll
-deviation, `Main.halloween`/`xMas` false (the gates draw then fall through),
-unported NPC kinds consume their rolls then spawn nothing
-(`kind_from_net_id`), `NPC.NewNPC`'s getGood `Next(3)` draw kept, the
+deviation, `Main.halloween` is the `World.halloween` season flag (the gates
+fire in season), `NPC.NewNPC`'s getGood `Next(3)` draw kept, the
 `Bottom` anchor → top-left `(X-w/2, Y-h)`, `timeLeft` 937 → `despawn_timer`,
 the `npcProj`/`CanBeReplacedByOtherNPCs` flags unported. 3 witnesses
 (the 400-seed ladder replay, the acorn-arm pin, the re-pinned axe-shake
@@ -95309,6 +95369,15 @@ in the frame driver and the audit itself calls it arguably intentional.
   `update_slime` sin-timer stand-in is deleted. I6-2 (`ai[1]` slime item content /
   `GenerateItemInsideBody`) remains a recorded content-slice follow-up (A1-5).
 - I5-3 town-NPC death: `misc[19]`/`misc[36]` + `DropTombstoneTownNPC`.
+- **Audit 4 c19939-c19941 (RainbowTownSlime shader stand-in).** `Main.cs:25971-26006`
+  (`case 676: case 681:`) draws the Shimmer Slime (676) and the Town Slime Rainbow
+  (681) through the per-pixel `GameShaders.Misc["RainbowTownSlime"]` pass, whose
+  effect bytecode is not ported. The port stands in with an HSL hue cycle
+  (`hsl_to_rgb((anim_time * 0.1) % 1, 1.0, 0.5)`) in `render/entities.rs`'s
+  `GetAlpha` seam; the `GetAlpha` inputs now match the C#: 681 applies
+  `Color.Lerp(newColor, White, 0.4f) * Opacity` (`NPC.cs:94756-94759`), 676 keeps
+  the plain `light * (255 - alpha)/255`. The per-pixel shader remains a
+  deliberate deviation.
 
 ## I1/I2/I3 NPC AI (task `i-npc-ai`)
 
@@ -95547,6 +95616,25 @@ passes 0). Three C# arms are deliberately NOT modelled:
   the `96` apply (`Player.cs:37837-37838`) and decay lazily per
   `App::game_update_count` world step via `PlayerNet::teleport_time_at`
   (`UpdateTeleportVisuals` style-4 -0.02 then tail -0.005).
+
+## Audit 4 world-sim NPC order notes (c25719, c25724)
+
+- **Tick-start sibling/threat pre-passes (c25719 / c25720).** The C# reads
+  `Main.npc[]` live inside each NPC's own slot turn; the port keeps a few
+  tick-start snapshots as a deliberate optimisation: the aiStyle-111 DD2
+  zappers' `dd2_neighbors` pool, the aiStyle-24 roost neighbours, the
+  aiStyle-112/114 pools (fairy/dragonfly are also re-stamped live at their
+  slot turn in `world_sim/npcs.rs`), the aiStyle-113 `balloon_slave_view`,
+  the aiStyle-59 `pumpking_blade_carrier` and the aiStyle-65
+  `butterfly_threat_views` (the last three, plus the ForceBubble hosts, are
+  now re-stamped live at the NPC's own slot turn). The remaining tick-start
+  pools carry a one-tick position lag for higher slots (RNG-free).
+- **Town stat ladder buff reads (c25724).** `world_sim/npcs.rs`'s town
+  stat feeder reads `buffs` 165 (Dryad's Ward) / 25 (Tipsy) in the
+  pre-slot pass, while the C# `UpdateNPC` buff-expiry preamble
+  (`NPC.cs:91607-91613`) runs before `AI_007_TownEntities` at the NPC's
+  slot turn; a buff that expires this tick is therefore still applied to
+  the stat ladder for one extra tick (RNG-free, own NPC only).
 
 ## Audit 4 item-sorting deviations (c5895-c5898)
 

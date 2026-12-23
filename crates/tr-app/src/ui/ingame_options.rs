@@ -5390,6 +5390,25 @@ mod tests {
         s.portrait_preference = 3;
         advance_cycle(&mut s, Cycle::PortraitPreference);
         assert_eq!(s.portrait_preference, 0, "Disabled -> Detailed");
+        s.portrait_preference = 9;
+        advance_cycle(&mut s, Cycle::PortraitPreference);
+        assert_eq!(
+            s.portrait_preference, 9,
+            "out-of-range stays unchanged (C# switch has no default)"
+        );
+        s.smart_doors = 2;
+        advance_cycle(&mut s, Cycle::SmartDoors);
+        assert_eq!(s.smart_doors, 1, "EnabledForEverything -> GamepadOnly");
+        advance_cycle(&mut s, Cycle::SmartDoors);
+        assert_eq!(s.smart_doors, 0, "GamepadOnly -> Disabled");
+        advance_cycle(&mut s, Cycle::SmartDoors);
+        assert_eq!(s.smart_doors, 2, "Disabled -> EnabledForEverything");
+        s.smart_doors = 9;
+        advance_cycle(&mut s, Cycle::SmartDoors);
+        assert_eq!(
+            s.smart_doors, 9,
+            "unknown preference stays unchanged (C# switch has no default)"
+        );
         s.lock_on_priority = 2;
         advance_cycle(&mut s, Cycle::LockOnPriority);
         assert_eq!(

@@ -14,46 +14,51 @@
 //!   the type-0 cell `:55527-55664`), `convert_sized_hallow_rng` (type 2,
 //!   `:55176-55260`) and `convert_sized_spray` (types 5/6/7,
 //!   `:55363-55526`) — the W4-f25 C3/C4 cells wired at the per-kind dispatch.
-//! - aiStyle 147: `AI_147_Celeb2Rocket` `:52881-53092`, `AI_147_Explosion`
-//!   `:53130-53399`, `CreateGroundExplosion` `:53401-53464`, the `Kill()`
-//!   resize-and-Damage arm `:73632-73645`, `GetCeleb2Color` `:52550-52563`.
-//! - aiStyle 181: `AI_181_FairyQueenRangedItemShot` `:43178-43193`.
+//! - aiStyle 147: `AI_147_Celeb2Rocket` `:53793-54009`, `AI_147_Explosion`
+//!   `:54046-54320`, `CreateGroundExplosion` `:54322-54385`, the `Kill()`
+//!   resize-and-Damage arm `:75048-75061`, `GetCeleb2Color` `:53451-53464`.
+//! - aiStyle 181: `AI_181_FairyQueenRangedItemShot` `:43949-43964`.
 //! - aiStyle 193: `AI_193_Flamethrower` `:42024-42092`.
 //!
 //! RNG contract (the `UpdateProjectiles` stream, `Main.cs:17775-17777`):
 //! every EXPLICIT `Main.rand` draw at the call sites stays, in the C#'s
-//! order; the dust/gore BODIES are skipped (no draw layer wired here) and
-//! the `Dust.NewDust*` internal rolls go with the dust pool (ANALYSIS
-//! "Dust & gore", the `ai_style2` precedent). The `Gore.NewGore` internal
+//! order, and each `Dust.NewDust*` call's internal rolls are replayed on
+//! the stream via `new_dust_draws`/`new_dust_draws_typed` (6 draws,
+//! `Dust.cs:177-197`, +1 for the `:221-226` type tweak; `NewDustPerfect`
+//! routes through `NewDust` with a 0x0 box, `Dust.cs:57`), while the
+//! dust/gore BODIES stay skipped. The `Gore.NewGore` internal
 //! kicks DO stay тАФ `Next(10, 31)` on Y first, then `Next(-20, 21)` on X
 //! (`Gore.cs:1327-1328`, the LEAD-REVIEW G3 standard, ANALYSIS "Gore: the
 //! pool"). Per style:
 //! - 31: no EXPLICIT `Main.rand` calls in the arm тАФ the dust ladder rolls
 //!   nothing; the conversion forwards the live `genRand` stream (the types
 //!   1/4 tree cross-kill etc. draw `genRand` like C#'s `WorldGen.Convert`).
-//! - 181: `Next(6)` every tick (`:43183`); on a hit one `NextFloat` for the
-//!   dust colour's `lerpToWhite` argument (`:43189`). The colour helper
-//!   itself is rand-free for non-dev names (`:21665-22041` тАФ only the
-//!   "Random" name draws, unported).
-//! - 193: one `NextFloat` gate while `localAI[0] < num3` (`:41372`); the
-//!   taken branch's `NextVector2Circular` pair (`:41374`, two floats тАФ
-//!   `Utils.cs:1266-1269`) + the `Next(4)` noGravity pick (`:41375`); one
-//!   `NextFloat` gate while `localAI[0] >= num2` (`:41391`); the taken
-//!   branch's `RotatedByRandom` pair (`:41394`), the `NextVector2Circular`
-//!   pair (`:41395`) and the scale/customData floats (`:41398-41399`).
-//!   Only the `NewDust*` INTERNAL rolls go with the dust pool. The 1106's
-//!   sound gate (`:41366-41370`, S1-E-21h d75 part 4) draws NOTHING — the
+//! - 181: `Next(6)` every tick (`:43954`); on a hit the
+//!   `Dust.NewDustPerfect(Center, 267)` internals (`:43956`, 6 draws) then
+//!   one `NextFloat` for the dust colour's `lerpToWhite` argument
+//!   (`:43960`). The colour helper itself is rand-free for non-dev names
+//!   (`:21665-22041` тАФ only the "Random" name draws, unported).
+//! - 193: one `NextFloat` gate while `localAI[0] < num5` (`:42061`); the
+//!   taken branch's `NextVector2Circular` pair (`:42064`, two floats тАФ
+//!   `Utils.cs:1266-1269`), the `NewDustDirect(..., 4, 4, 6|135)` internals
+//!   (`:42064`, 6 + the type tweak) and the `Next(4)` noGravity pick
+//!   (`:42065`); one `NextFloat` gate while `localAI[0] >= num4` (`:42081`);
+//!   the taken branch's `RotatedByRandom` pair (`:42084`), the
+//!   `NextVector2Circular` pair (`:42086`), the `NewDustDirect(..., 31)`
+//!   internals (`:42086`) and the scale/customData floats
+//!   (`:42089-42090`). The 1106's
+//!   sound gate (`:42055-42059`, S1-E-21h d75 part 4) draws NOTHING — the
 //!   style overload's GetRandomPitch is audio-only and case 2's pitch
 //!   rides the drain.
 //! - 147: the rocket AI itself draws only the state-1 ring's per-particle
-//!   colour `NextFloat` (`:52940`); the explosion censuses are in
-//!   [`celeb2_explosion`]'s doc.
+//!   colour `NextFloat` (`:53854`) + `NewDust(Center, 0, 0, 267)` internals;
+//!   the explosion censuses are in [`celeb2_explosion`]'s doc.
 //!
 //! Movement is the dispatch's `kill_step` (the `HandleMovement` default
 //! arm's destination-box probe stand-in, `Projectile.cs:19849-19855`), run
 //! AFTER the AI exactly as the C# runs `HandleMovement` after `AI()`
 //! (`:17015`). The 147 state-4 swirl moves the position INSIDE the AI
-//! (`:53059`) and the movement step adds the velocity on top тАФ faithful.
+//! (`:53973-53975`) and the movement step adds the velocity on top тАФ faithful.
 //!
 //! `base.direction` (the 31 spin, `:27200`) is the persistent
 //! `Projectile.direction` field (default 1, `Entity.cs:20`), rewritten from
@@ -201,7 +206,7 @@ pub(crate) fn ai_spray(
 
 /// `AI_193_Flamethrower` (`Projectile.cs:42024-42092`) тАФ the Flamethrower's
 /// Flames (85). The 1106 Foxparks variant keeps its constants arm; its
-/// sound gate (`:41366-41370`) is ARMED (S1-E-21h d75 part 4): the
+/// sound gate (`:42055-42059`) is ARMED (S1-E-21h d75 part 4): the
 /// `soundDelay == 0 && whoAmI % 3 == 0` latch queues `SoundID.FoxparksFlame`
 /// at `base.Center` on `wants_sound` as the named-row marker `(2, -34)`
 /// (the plain `(2, 34)` tuple is Item34's — d76's Nebula Blaze owns it),
@@ -210,7 +215,7 @@ pub(crate) fn ai_spray(
 /// `18916087b` — until the merge the kind cannot spawn and the gate stays
 /// inert (the owed-arm convention).
 ///
-/// The `Kill()` at 72 (`:41341-41344`) has NO return in the C# тАФ the arm
+/// The `Kill()` at 72 (`:42030-42033`) has NO return in the C# тАФ the arm
 /// runs on into the velocity decay and the dust gates; the port keeps that
 /// shape. `HandleMovement` then runs before the `!active` return
 /// (`:17015`/`:17027`), so the dispatch's `kill_step` integrates the dead
@@ -220,8 +225,7 @@ pub(crate) fn ai_flamethrower(
     rng: &mut dyn DropRng,
     who_am_i: usize,
 ) {
-    // `:41339-41348` — the age counter, the 72-tick kill, the 60-tick decay.
-    // `:41339-41348` тАФ the age counter, the 72-tick kill, the 60-tick decay.
+    // `:42026-42037` тАФ the age counter, the 72-tick kill, the 60-tick decay.
     p.local_ai[0] += 1.0;
     let num = 60.0f32;
     if p.local_ai[0] >= num + 12.0 {
@@ -240,7 +244,7 @@ pub(crate) fn ai_flamethrower(
         num3 = num;
     }
     // `:41357-41371` — the per-kind dust constants. S1-E-21h d75 part 4 —
-    // the 1106's sound gate (`:41366-41370`): `soundDelay == 0 &&
+    // the 1106's sound gate (`:42055-42059`): `soundDelay == 0 &&
     // whoAmI % 3 == 0` latches −1 and queues FoxparksFlame at `base.Center`.
     // The intent's style slot carries −34, the NAMED-row marker: the real
     // (2, 34) tuple is ambiguous (Item34 volume 1.0 vs FoxparksFlame 0.15,
@@ -327,10 +331,11 @@ pub(crate) fn ai_fairy_queen_shot(p: &mut Projectile, rng: &mut dyn DropRng) {
 /// ai[1]==1 +45 skip, the ╧А/45 phase, the perpendicular 3-px step), 5/6
 /// the 40/30-tick falls. Every state clamps `velocity.Y` at 16.
 ///
-/// RNG: the state-1 ring's per-particle colour `NextFloat` (`:52940`) is
-/// the AI's only draw; the state-0 burst rides [`celeb2_explosion`].
-/// `Lighting.AddLight` (`:52890`) and `GetCeleb2Color` (`:52550-52563`,
-/// the pure ai[0] colour switch) feed light/dust only тАФ skipped.
+/// RNG: the state-1 ring's per-particle colour `NextFloat` (`:53854`) then
+/// the `NewDust(Center, 0, 0, 267, ...)` internals (`:53854`); the state-0
+/// burst rides [`celeb2_explosion`]. `Lighting.AddLight` (`:53802`) and
+/// `GetCeleb2Color` (`:53451-53464`, the pure ai[0] colour switch) feed
+/// light/dust only тАФ skipped.
 pub(crate) fn ai_celeb2_rocket(
     p: &mut Projectile,
     world: &World,
@@ -346,7 +351,7 @@ pub(crate) fn ai_celeb2_rocket(
     let state = p.ai[0] as i32;
     match state {
         0 => {
-            // `:52894-52902` тАФ the 20-tick arm: the fall and the infinite
+            // `:53805-53819` тАФ the 20-tick arm: the fall and the infinite
             // penetration (`penetrate = (maxPenetrate = -1)`).
             if p.local_ai[0] >= 20.0 {
                 p.vel.y += 0.12;
@@ -356,7 +361,7 @@ pub(crate) fn ai_celeb2_rocket(
             if p.vel.y > 16.0 {
                 p.vel.y = 16.0;
             }
-            // `:52903-52906` тАФ the every-20-tick firework burst (strictly
+            // `:53815-53818` тАФ the every-20-tick firework burst (strictly
             // past 20).
             if p.local_ai[0] > 20.0 && p.local_ai[0] % 20.0 == 0.0 {
                 celeb2_explosion(p, world, rng);
@@ -379,18 +384,18 @@ pub(crate) fn ai_celeb2_rocket(
                 if p.scale > 2.5 {
                     p.scale = 2.5;
                 }
-                // `:53793-54009` 1.4.6.2 (`:52931-52951`) тАФ the 10-tick
-                // dust ring: the f32 accumulation loop (`num5 += 0.12f`) is
-                // the C#'s own iteration count; each particle rolls one
-                // colour `NextFloat`, then the NewDustPerfect(278) internals
-                // (6 draws, `Dust.cs:177-197`) and the velocity `NextFloat`
-                // (`:54081-54084`). The dust body is the skip.
+                // `:53849-53865` тАФ the 10-tick dust ring: the f32
+                // accumulation loop (`num5 += 0.12f`) is the C#'s own
+                // iteration count; each particle evaluates the colour
+                // `Main.rand.NextFloat()` argument (`:53854`) BEFORE
+                // `Dust.NewDust(Center, 0, 0, 267, ...)` runs its six
+                // internal draws (`Dust.cs:177-197`; type 267 has no
+                // `:221` tweak). The dust body is the skip.
                 if p.local_ai[0] % 10.0 == 0.0 {
                     let mut p5 = 0.0f32;
                     while p5 < 1.0 {
-                        let _ = rng.next_float(); // colour (`:54081`)
-                        new_dust_draws(rng, 0, 0); // NewDustPerfect(center2, 278)
-                        let _ = rng.next_float(); // velocity scale (`:54084`)
+                        let _ = rng.next_float(); // colour (`:53854`)
+                        new_dust_draws(rng, 0, 0); // NewDust(Center, 0, 0, 267) internals
                         p5 += 0.12;
                     }
                 }
@@ -494,7 +499,7 @@ pub(crate) fn ai_celeb2_rocket(
             }
         }
         4 => {
-            // `:53054-53057` тАФ the ai[1]==1 one-shot +45 phase skip.
+            // `:53969-53972` тАФ the ai[1]==1 one-shot +45 phase skip.
             if p.local_ai[0] == 1.0 && p.ai[1] == 1.0 {
                 p.local_ai[0] += 45.0;
             }
@@ -1506,8 +1511,8 @@ pub(crate) fn kill_tile_make_tile_dust_draws(kind: u16, rng: &mut dyn DropRng) {
     }
 }
 
-/// `KillTile_MakeTileDust` replay for [`spore_cell_bloom`] (the
-/// `create_ground_explosion` shape, `projectile_ai_misc.rs`): performs the
+/// `KillTile_MakeTileDust` replay for `spore_cell_bloom` (the
+/// `create_ground_explosion` shape, 1126's ground bloom): performs the
 /// `genRand` type-pick draws and returns the resulting dust type for the
 /// `Dust.NewDust` per-type tweak (`Dust.cs:221-226`).
 pub(crate) fn kill_tile_make_tile_dust_replay(kind: u16, frame_x: i16, rng: &mut dyn DropRng) -> i32 {
@@ -4888,7 +4893,7 @@ mod tests {
     }
 
     /// Style 147 state 1 (`Projectile.cs:53820-53866`): the tick-10 тИТ10 kick, the 0.25
-    /// fall, the 2.5 scale cap and the ring's per-particle colour floats
+    /// fall, the 2.5 scale cap and the ring's per-particle colour float
     /// (the f32 0.12 loop's own iteration count).
     #[test]
     fn s1_d_4_unarmed_the_celeb2_pop_kicks_and_rings() {
@@ -4911,8 +4916,8 @@ mod tests {
             n += 1;
             t += 0.12;
         }
-        assert_eq!(rng.floats, 2 * n, "colour + velocity float per ring particle");
-        assert_eq!(rng.ranges.len(), 6 * n, "NewDustPerfect(278) internals per particle");
+        assert_eq!(rng.floats, n, "the colour NextFloat per ring particle (`:53854`)");
+        assert_eq!(rng.ranges.len(), 6 * n, "NewDust(Center, 0, 0, 267) internals per particle");
         // The scale caps at 2.5 (`:53839-53842`).
         for _ in 0..200 {
             ai_celeb2_rocket(&mut p, &w, &[], &mut rng);
@@ -5879,7 +5884,7 @@ mod tests {
 
     /// The row carries the census slice (`Projectile.cs:10121-10131`):
     /// 14x14, aiStyle 199, penetrate -1, trap, netImportant, stock
-    /// tileCollide true; the 3-frame sheet (`Main.cs:8443`).
+    /// tileCollide true; the 3-frame sheet (`Main.cs:8729`).
     #[test]
     fn w4_d20_the_meteor_ore_row_carries_style_199() {
         let d = proj_data(1078).unwrap();
@@ -6202,7 +6207,7 @@ mod tests {
 
     /// The row carries the census slice (`Projectile.cs:9500-9511`):
     /// 240x104, aiStyle 192, penetrate -1, tileCollide false, ignoreWater,
-    /// timeLeft 18000 (3600 * 5); the 20-frame sheet (`Main.cs:8709`).
+    /// timeLeft 18000 (3600 * 5); the 20-frame sheet (`Main.cs:8995`).
     #[test]
     fn w4_d20_the_jumino_row_carries_style_192() {
         let d = proj_data(995).unwrap();
@@ -6370,7 +6375,7 @@ mod tests {
         // The 12-wide box at 1600 + 24 spans 1624..1636, overlapping the
         // wall (20 would land flush at 1632 and never intersect).
         p.vel = Vec2::new(24.0, 0.0); // fast тЖТ reverses
-        drone_move(&mut p, &w);
+        drone_move(&mut p, &w, &mut census());
         assert!((p.vel.x - (-24.0 * 0.25)).abs() < 1e-6, "the ├Ч0.25 reversal");
         // A slow blocked axis (|last| <= 1) does NOT reverse; the collision
         // already zeroed it, so the resolved 0 stays (`:18073-18083` only
@@ -6378,7 +6383,7 @@ mod tests {
         let mut q = proj(1020);
         q.pos = Vec2::new(1620.0, 800.0); // right edge 1632, +0.5 overlaps wall
         q.vel = Vec2::new(0.5, 0.0);
-        drone_move(&mut q, &w);
+        drone_move(&mut q, &w, &mut census());
         assert!(q.vel.x.abs() < 1e-6, "the gated slow axis keeps the resolved 0");
     }
 
@@ -7296,7 +7301,7 @@ mod w4_d16_152_tests {
 #[cfg(test)]
 mod w4_d16_153_tests {
     //! W4-d16 ╤В╨Р╨д aiStyle 153 (`AI_153_ToiletPop`, `Projectile.cs:53097-
-    //! 53135`, the dispatch `:36575-36578`). WRITTEN NOT RUN (code-only
+    //! 53135`, the dispatch `:37188-37191`). WRITTEN NOT RUN (code-only
     //! mode). The row, the first-tick burst census (no Next(5) gate ╤В╨Р╨д
     //! the gore is unconditional), the 1-in-5 gate ticks, the past-10
     //! kill (zero draws), the counter's after-the-pick advance.
@@ -7447,7 +7452,7 @@ mod w4_d16_153_tests {
 #[cfg(test)]
 mod w4_d16_154_tests {
     //! W4-d16 ╤В╨Р╨д aiStyle 154 (`AI_154_VoidLens`, `Projectile.cs:53053-
-    //! 53095`, the dispatch `:36579-36582`). WRITTEN NOT RUN (code-only
+    //! 53095`, the dispatch `:37192-37195`). WRITTEN NOT RUN (code-only
     //! mode). The row + sheet, the damp/direction/frame/opacity body, the
     //! VoidLensHelper dust census (both branches), the pool-side dedupe
     //! (lower timeLeft dies; higher timeLeft survives; equal kills the sibling).
@@ -7488,7 +7493,7 @@ mod w4_d16_154_tests {
     }
 
     /// The row (`Projectile.cs:7770-7778`) + the 8-frame sheet
-    /// (`Main.cs:8504`).
+    /// (`Main.cs:8790`).
     #[test]
     fn w4_d16_154_the_row_and_sheet_match_set_defaults() {
         let d = proj_data(VOID_LENS).unwrap();
@@ -7581,7 +7586,7 @@ mod w4_d16_154_tests {
 mod w4_d16_155_tests {
     //! W4-d16 ╤В╨Р╨д aiStyle 155 (`AI_155_MysticSnakeCoil`,
     //! `Projectile.cs:52836-53011` + the rope helpers `:53013-53051`, the
-    //! dispatch `:36583-36586`). WRITTEN NOT RUN (code-only mode). The
+    //! dispatch `:37196-37199`). WRITTEN NOT RUN (code-only mode). The
     //! row, the launch latch + rise truncation, the 60-tick burst census
     //! (4 floats тФЬ╨з 30), the trail gate's `||` short-circuit, the rope
     //! placement + attach snap, the attached conversion census, the
@@ -7614,7 +7619,7 @@ mod w4_d16_155_tests {
         p.active = true;
         p.kind = MYSTIC_SNAKE_COIL;
         p.owner = 0;
-        // The whip's spawn shape (`Player.cs:47921`): pos.y = ai[0] =
+        // The whip's spawn shape (`Player.cs:48416`): pos.y = ai[0] =
         // the anchor's cell centre ╤В╨Ш╨в 16 (row 50 ╤В╨Ц╨в 792). Centre
         // (1608, 800) ╤В╨Р╨д tile (100, 50); the rope-scan rows are
         // `position.Y / 16` = 49 (NOT the centre row).
@@ -8497,7 +8502,7 @@ fn vector_length(v: Vec2) -> f32 {
 ///
 /// `player` is the owner channel (`None` = the C# `!player.active`); the
 /// `pet_flags` array is indexed by the pet projectile id (the port's
-/// per-pet bool stand-in, `player.rs:2034`).
+/// per-pet bool stand-in, `player.rs:4645`).
 pub(crate) fn ai_multisegment_pet(
     p: &mut Projectile,
     player: Option<&mut crate::player::Player>,
@@ -9810,7 +9815,7 @@ mod w4_d18_177_tests {
         assert_eq!(rng2.floats, 6, "the %3 gate's three circular pairs");
         let dust_block = [(0, 52), (0, 60), (-20, 21), (-20, 21), (0, 3), (-20, 21)];
         assert_eq!(rng2.ranges.len(), 18, "3 × 6 NewDust internals");
-        assert!(rng2.ranges.chunks(6).all(|c| c == dust_block), "the NewDust order");
+        assert!(rng2.ranges.chunks(6).all(|c| c == &dust_block[..]), "the NewDust order");
     }
 
     /// The dispatch wiring: a 917 with a buffed owner pins through the

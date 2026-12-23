@@ -218,7 +218,7 @@ pub fn find_frame_extra9(kind: FindFrameExtra9Kind, s: &mut FrameState, i: &Fram
             };
             let mut bs = crate::npc_findframe_b::FrameState {
                 row: s.row,
-                counter: s.counter,
+                counter: s.counter as f64,
                 sprite_dir: s.sprite_dir,
                 rotation: s.rotation,
             };
@@ -230,7 +230,7 @@ pub fn find_frame_extra9(kind: FindFrameExtra9Kind, s: &mut FrameState, i: &Fram
                 false,
             );
             s.row = bs.row;
-            s.counter = bs.counter;
+            s.counter = bs.counter as f32;
             s.sprite_dir = bs.sprite_dir;
             s.rotation = bs.rotation;
         }

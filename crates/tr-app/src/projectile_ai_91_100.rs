@@ -9,7 +9,7 @@
 //! | style | C# arm | kinds (SetDefaults) | port state at base |
 //! |-------|--------|---------------------|--------------------|
 //! | 91 | inline `AI()` `:33039-33084` | ShadowFlame 496 (`:5692-5704`) | MISSING → this module |
-//! | 92 | inline `:33085-33366` | ToxicCloud 511/512/513 (`:5805-5840`), GasTrap 1007 (`:9558-9569`), ChlorophyteClaymoreSporeCloud 1128 (`:10565-10579`) | MISSING → `projectile_ai_91_100` (the 1128 row is d10's keep-one — g2's 229 Kill burst declines the rowless child until this lands, `81c4ab85`; the crosschecks doc) — d10 twin removed, canonical `projectile_ai_clouds::cloud_family_step` |
+//! | 92 | inline `:33085-33366` | ToxicCloud 511/512/513 (`:5805-5840`), GasTrap 1007 (`:9612-9623`), ChlorophyteClaymoreSporeCloud 1128 (`:10621-10635`) | MISSING → `projectile_ai_91_100` (the 1128 row is d10's keep-one — g2's 229 Kill burst declines the rowless child until this lands, `81c4ab85`; the crosschecks doc) — d10 twin removed, canonical `projectile_ai_clouds::cloud_family_step` |
 //! | 93 | inline `:33367-33429` | NailFriendly 514 (`:5841-5850`) | MISSING → this module |
 //! | 94 | inline `:33430-33513` | CoinPortal 518 (`:5879-5888`) | MISSING → this module |
 //! | 95 | inline `:33514-33553` | ToxicBubble 523 (`:5929-5938`) | MISSING → this module |
@@ -394,9 +394,9 @@ pub(crate) fn nail_kill(p: &mut Projectile, rng: &mut dyn DropRng, local_owner: 
     true
 }
 
-/// `AI()`'s aiStyle-94 arm (`Projectile.cs:32883-32963`) — the Coin Gun's
+/// `AI()`'s aiStyle-94 arm (`Projectile.cs:33430-33513`) — the Coin Gun's
 /// portal (518). The 4-tick frame machine (wraps at `projFrames[518]` = 4,
-/// `Main.cs:8486`), the five-phase age machine: 0-40 the fade-in (alpha
+/// `Main.cs:8772`), the five-phase age machine: 0-40 the fade-in (alpha
 /// −5 floor 0, the 0.85 decay, the tick-40 `Next(3)` cadence pick
 /// 10/15/30), 41-60 the hold (velocity zero), 61-210 the coin fountain
 /// (every `ai[1]` ticks one gold coin 73 with the explicit
@@ -408,7 +408,7 @@ pub(crate) fn nail_kill(p: &mut Projectile, rng: &mut dyn DropRng, local_owner: 
 /// internal draws) runs every tick; the
 /// `Lighting.AddLight` (`:33509-33512`) is the light-layer skip.
 pub(crate) fn ai_coin_portal(p: &mut Projectile, rng: &mut dyn DropRng) {
-    // `:32885-32892` — the frame machine.
+    // `:33432-33439` — the frame machine.
     p.frame_counter += 1;
     if p.frame_counter >= 4 {
         p.frame_counter = 0;
@@ -417,7 +417,7 @@ pub(crate) fn ai_coin_portal(p: &mut Projectile, rng: &mut dyn DropRng) {
             p.frame = 0;
         }
     }
-    // `:32893-32952` — the age machine.
+    // `:33440-33499` — the age machine.
     p.ai[0] += 1.0;
     if p.ai[0] <= 40.0 {
         p.alpha -= 5;
@@ -427,7 +427,7 @@ pub(crate) fn ai_coin_portal(p: &mut Projectile, rng: &mut dyn DropRng) {
         p.vel *= 0.85;
         if p.ai[0] == 40.0 {
             p.net_update = true;
-            // `:32905-32916` — the cadence pick.
+            // `:33452-33463` — the cadence pick.
             match rng.next_range(0, 3) {
                 0 => p.ai[1] = 10.0,
                 1 => p.ai[1] = 15.0,
@@ -441,7 +441,7 @@ pub(crate) fn ai_coin_portal(p: &mut Projectile, rng: &mut dyn DropRng) {
             p.net_update = true;
         }
     } else if p.ai[0] <= 210.0 {
-        // `:32929-32934` — the coin fountain (`netMode != 1` folds open).
+        // `:33476-33481` — the coin fountain (`netMode != 1` folds open).
         p.local_ai[0] += 1.0;
         if p.local_ai[0] >= p.ai[1] {
             p.local_ai[0] = 0.0;
@@ -473,7 +473,7 @@ pub(crate) fn ai_coin_portal(p: &mut Projectile, rng: &mut dyn DropRng) {
             p.net_update = true;
         }
     } else {
-        // `:32940-32952` — the fade-out.
+        // `:33487-33499` — the fade-out.
         p.scale -= 1.0 / 30.0;
         p.alpha += 15;
         if p.ai[0] == 239.0 {
@@ -999,7 +999,7 @@ pub(crate) struct CounterweightTick {
 
 /// `AI_099_1_Counterweights` (`Projectile.cs:68423-68775`) — the yoyo
 /// accessory counterweights (556-561/1079), the aiStyle-99 SUB-arm the
-/// C# `AI()` chain gates AHEAD of the yoyo arm (`:33153-33156`). The f19
+/// C# `AI()` chain gates AHEAD of the yoyo arm (`:33709-33712`). The f19
 /// F1 census finding: the port had only the yoyo half.
 ///
 /// The machine: the `timeLeft = 6` refresh, the 250→125 string radius
@@ -1538,12 +1538,12 @@ const OFFSETS_PLAYER_ONHAND: [(f32, f32); 20] = [
 ];
 
 /// What one aiStyle-100 tick hands back to the pool: the top-3 strike
-/// rays' instant `Damage()` walks (`Projectile.cs:44591-44596` — the ray
+/// rays' instant `Damage()` walks (`Projectile.cs:45380-45385` — the ray
 /// spawns at the head, jumps to the NPC centre, walks the box, zeroes
 /// its damage and jumps back), the average rotation the 4 scatter rays
-/// rotate by (`:44599-44605` — the caller rolls them AFTER the strike
+/// rotate by (`:45396-45401` — the caller rolls them AFTER the strike
 /// `Damage()` walks, the C# order), and the tail's player writes
-/// (`:44629-44631` — `ChangeDir` / `heldProj` / `SetDummyItemTime(2)`, the
+/// (`:45425-45427` — `ChangeDir` / `heldProj` / `SetDummyItemTime(2)`, the
 /// `GolfEffect::PlayerWrites` precedent).
 #[derive(Default)]
 pub(crate) struct MedusaTick {
@@ -1558,35 +1558,35 @@ pub(crate) struct MedusaTick {
     /// `num5` — the average strike rotation (facing 1 → 0, else π on an
     /// empty target set), `Some` only on a fire tick. The caller rolls the
     /// four `Next(4)`/`RotatedByRandom` pairs against it AFTER the strike
-    /// rays' `Damage()` draws (`:44600-44605`).
+    /// rays' `Damage()` draws (`:45396-45401`).
     pub scatter_rotation: Option<f32>,
-    /// `player.ChangeDir(base.direction)` (`:44629`).
+    /// `player.ChangeDir(base.direction)` (`:45425`).
     pub facing: Option<i32>,
     /// The tail ran — `heldProj = whoAmI` + `SetDummyItemTime(2)`
-    /// (`:44630-44631`). The `!channel` Kill returns before the tail.
+    /// (`:45426-45427`). The `!channel` Kill returns before the tail.
     pub held: bool,
 }
 
 /// `AI_100_Medusa` (`Projectile.cs:45265-45428`) — the Medusa Head's held
 /// channel marker (535). The `(int)(60 × GetSlowMagicScalar) / 4` fire
 /// cadence (15, or 37 under the mana-sickness slow), the `flag2` frame
-/// machine with the DOUBLE `frameCounter++` quirk (`:44505-44506` — the
+/// machine with the DOUBLE `frameCounter++` quirk (`:45294-45295` — the
 /// bare increment then the `++` in the test), the mouse-sign facing, the
 /// `soundDelay` 4/0 latch + the NPCKilled-17 cue, the `!channel` Kill,
 /// the 320-radius chaseable + line-of-sight target scans, the CheckMana
-/// pay (`flag` is the `:44485` literal true, so `!flag || CheckMana`
+/// pay (`flag` is the `:45274` literal true, so `!flag || CheckMana`
 /// DOES evaluate the pay), the top-3 distance-sorted strike rays (each
 /// pins `ai[0] = 180` INSIDE the loop, verbatim), the average-rotation
 /// fallback (facing 1 → 0, else π) and the common tail: the
 /// rotation 0 (the gravDir=1 fold), `timeLeft = 2`, the
 /// `OffsetsPlayerOnhand` hand anchor through `RotatedRelativePoint` with
-/// the `.Floor()` int truncation (`Utils.cs:1702-1707`).
+/// the `.Floor()` int truncation (`Utils.cs:1782-1787`).
 ///
-/// The 536 rays are d11's claim (aiStyle 101, `:33165-33221`): until the
+/// The 536 rays are d11's claim (aiStyle 101, `:33721-33777`): until the
 /// row lands the pool-side spawns decline and the head deals no damage
 /// (the module doc's recorded dependency). The four scatter rolls are NOT
 /// drawn here: the pool runs them after the strike rays' `Damage()` walks
-/// (the C# `:44584-44598` order); this function only hands back `num5`.
+/// (the C# `:45373-45387` order); this function only hands back `num5`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ai_medusa_head(
     p: &mut Projectile,
@@ -1599,28 +1599,28 @@ pub(crate) fn ai_medusa_head(
 ) -> MedusaTick {
     let mut tick = MedusaTick::default();
     let player_dir = player.as_deref().map_or(1, |pl| pl.facing);
-    // `:44482` — the cadence: `(int)(60f * GetSlowMagicScalar()) / 4`
-    // (`Player.cs:47037-47049`: 1f, or 2.5f under slowMagicUse).
+    // `:45271` — the cadence: `(int)(60f * GetSlowMagicScalar()) / 4`
+    // (`Player.cs:47531-47544`: 1f, or 2.5f under slowMagicUse).
     let slow_scalar = if player.as_deref().is_some_and(|pl| pl.slow_magic_use) {
         2.5f32
     } else {
         1.0
     };
     let num = ((60.0 * slow_scalar) as i32 / 4) as f32;
-    // `:44483-44484` — zero reads player.direction BEFORE the facing
+    // `:45272-45273` — zero reads player.direction BEFORE the facing
     // recompute below (verbatim order); gravDir = 1 (the port fold).
     let zero = Vec2::new(player_dir as f32 * 6.0, -14.0);
-    // `:44486` — flag2 latches the PRE-decrement state.
+    // `:45275` — flag2 latches the PRE-decrement state.
     let flag2 = p.ai[0] > 0.0;
-    // `:44487-44490` — the dead player's marker keeps its life.
+    // `:45276-45279` — the dead player's marker keeps its life.
     if !player.as_deref().is_some_and(|pl| pl.dead) {
         p.time_left = 3;
     }
-    // `:44491-44494`.
+    // `:45280-45283`.
     if p.ai[0] > 0.0 {
         p.ai[0] -= 1.0;
     }
-    // `:44495-44522` — the frame machine.
+    // `:45284-45311` — the frame machine.
     if flag2 {
         if p.frame < 8 {
             p.frame = 8;
@@ -1628,7 +1628,7 @@ pub(crate) fn ai_medusa_head(
         if p.frame >= 12 {
             p.frame = 8;
         }
-        // `:44505-44506` — the DOUBLE increment quirk, verbatim.
+        // `:45294-45295` — the DOUBLE increment quirk, verbatim.
         p.frame_counter += 1;
         p.frame_counter += 1;
         if p.frame_counter >= 5 {
@@ -1648,7 +1648,7 @@ pub(crate) fn ai_medusa_head(
             }
         }
     }
-    // `:44523-44536` — the facing. The local owner reads the mouse sign
+    // `:45312-45325` — the facing. The local owner reads the mouse sign
     // (`Main.screenPosition.X + Main.mouseX - center.X` — the port's
     // `aim` is that delta normalized, the sign preserved; a zero/absent
     // delta falls back to player.direction).
@@ -1661,30 +1661,30 @@ pub(crate) fn ai_medusa_head(
     } else {
         p.direction = if p.vel.x != 0.0 { p.vel.x.signum() as i32 } else { player_dir };
     }
-    // `:44537-44538`.
+    // `:45326-45327`.
     p.vel = Vec2::new(p.direction as f32, 0.0);
-    // `:44539-44543` — the cue latch: NPCKilled (4) style 17.
+    // `:45328-45332` — the cue latch: NPCKilled (4) style 17.
     if flag2 && p.sound_delay == 0 {
         p.wants_sound = Some((4, 17, p.pos.x, p.pos.y, 0.0, 1.0));
     }
     p.sound_delay = if flag2 { 4 } else { 0 };
-    // `:44544-44611` — the local-owner fire block.
+    // `:45333-45407` — the local-owner fire block.
     if p.owner == local_owner {
         if let Some(pl) = player.as_deref() {
             let (pcx, pcy) = pl.center();
-            // `:44546` — gravDir = 1.
+            // `:45335` — gravDir = 1.
             let mut position = Vec2::new(pcx + pl.facing as f32 * 4.0, pcy + 2.0);
-            // `:44547-44551` — the release Kill skips the tail.
+            // `:45336-45340` — the release Kill skips the tail.
             if !pl.channel {
                 p.kill_time_left = p.time_left;
                 p.active = false;
                 p.time_left = 0;
                 return tick;
             }
-            // `:44552` — the fire gate.
+            // `:45341` — the fire gate.
             if !flag2 || p.ai[0] % num == 0.0 {
                 let head = Vec2::from(p.center());
-                // `:44554-44563` — flag3: any chaseable NPC within 320
+                // `:45343-45352` — flag3: any chaseable NPC within 320
                 // with a clear line from the hand position.
                 let mut flag3 = false;
                 for n in npcs {
@@ -1700,14 +1700,14 @@ pub(crate) fn ai_medusa_head(
                     }
                 }
                 if flag3 {
-                    // `:44567` — flag is the `:44485` literal true: the
+                    // `:45356` — flag is the `:45274` literal true: the
                     // `!flag ||` short-circuit NEVER skips CheckMana.
                     // The held item's mana rides `channel_item` (the
                     // ai_last_prism precedent); a row-less kind pays 0.
                     let mana_amount = crate::registry::item(pl.channel_item)
                         .map_or(0, |item| item.mana);
                     let pl = player.as_deref_mut().unwrap();
-                    // `Player.cs:52588-52609` — the shared manaFlower arm: a
+                    // `Player.cs:53237-53270` — the shared manaFlower arm: a
                     // short pay owes the QuickMana drink. The raw item.mana
                     // is captured BEFORE the pool-side check (whose ManaV2
                     // empty arm zeroes the mana) and rides the pass-tail
@@ -1737,12 +1737,12 @@ pub(crate) fn ai_medusa_head(
                         )
                     };
                     if mana_ok {
-                        // `:44569-44570` — the damage snapshot + the
+                        // `:45358-45359` — the damage snapshot + the
                         // scan origin moves to the head centre.
                         position = head;
                         let mut num4 = 0;
                         let mut num5 = 0.0f32;
-                        // `:44573-44582` — the target list.
+                        // `:45362-45371` — the target list.
                         let mut targets: Vec<(usize, f32)> = Vec::new();
                         for (j, n) in npcs.iter().enumerate() {
                             let num6 = (npc_center(n) - head).length();
@@ -1759,30 +1759,30 @@ pub(crate) fn ai_medusa_head(
                                 targets.push((j, num6));
                             }
                         }
-                        // `:44583` — the distance sort
+                        // `:45372` — the distance sort
                         // (`NPCDistanceByIndexComparator`, `:191-194`).
                         targets.sort_by(|a, b| a.1.total_cmp(&b.1));
-                        // `:44584-44598` — the top-3 strike rays.
+                        // `:45373-45387` — the top-3 strike rays.
                         for &(j, _) in targets.iter().take(3) {
                             let nc = npc_center(&npcs[j]);
                             let v = nc - position;
                             num5 += v.y.atan2(v.x);
                             num4 += 1;
                             tick.strikes.push((j, nc.x, nc.y));
-                            // `:44597` — INSIDE the loop, verbatim.
+                            // `:45386` — INSIDE the loop, verbatim.
                             p.ai[0] = 180.0;
                         }
-                        // `:44599` — the average-rotation fallback.
+                        // `:45396` — the average-rotation fallback.
                         num5 = if num4 == 0 {
                             if player_dir == 1 { 0.0 } else { std::f32::consts::PI }
                         } else {
                             num5 / num4 as f32
                         };
-                        // `:44600-44605` — the 4 scatter rays are rolled by
+                        // `:45396-45401` — the 4 scatter rays are rolled by
                         // the pool AFTER the strike rays' `Damage()` walks
                         // (the C# order); the AI only hands back `num5`.
                         tick.scatter_rotation = Some(num5);
-                        // `:44606-44607`.
+                        // `:45402-45403`.
                         p.ai[0] = 60.0;
                         p.net_update = true;
                     }
@@ -1790,28 +1790,28 @@ pub(crate) fn ai_medusa_head(
             }
         }
     }
-    // `:44612` — Lighting.AddLight: the no-light-layer skip (module doc).
-    // `:44614-44617` — the common tail: gravDir = 1 → rotation 0.
+    // `:45408` — Lighting.AddLight: the no-light-layer skip (module doc).
+    // `:45410-45413` — the common tail: gravDir = 1 → rotation 0.
     p.rot = 0.0;
     p.sprite_direction = p.direction;
     p.time_left = 2;
-    // `:44618-44628` — the hand anchor.
+    // `:45414-45424` — the hand anchor.
     if let Some(pl) = player.as_deref() {
         let row = OFFSETS_PLAYER_ONHAND[(pl.body_frame as usize).min(19)];
         let mut vector = Vec2::new(row.0, row.1) * 2.0;
-        // `:44619-44622` — bodyFrame.Width = 40 (`Player.cs:56041`). The C#
+        // `:45414-45417` — bodyFrame.Width = 40 (`Player.cs:56768`). The C#
         // flips on `player.direction` (the player's facing, captured before the
         // projectile-direction recompute), not the projectile's direction.
         if player_dir != 1 {
             vector.x = 40.0 - vector.x;
         }
-        // `:44623-44626` — the gravDir flip never fires (the fold).
-        // `:44627` — bodyFrame 40×56 (`Player.cs:56041-56042`).
+        // `:45419-45422` — the gravDir flip never fires (the fold).
+        // `:45423` — bodyFrame 40×56 (`Player.cs:56768-56769`).
         vector -= Vec2::new(40.0 - pl.width, 56.0 - 42.0) / 2.0;
         let (mcx, mcy) = pl.mounted_center();
-        // `:44628` — MountedCenter − (20,42)/2 + vector + zero, through
+        // `:45424` — MountedCenter − (20,42)/2 + vector + zero, through
         // RotatedRelativePoint, minus the velocity, `.Floor()` = the
-        // `(int)` truncation (`Utils.cs:1702-1707`).
+        // `(int)` truncation (`Utils.cs:1782-1787`).
         let anchor = pl.rotated_relative_point(
             Vec2::new(mcx, mcy) - Vec2::new(10.0, 21.0) + vector + zero,
             0,
@@ -1821,13 +1821,13 @@ pub(crate) fn ai_medusa_head(
         p.pos = anchor
             - Vec2::new((p.w as i32 / 2) as f32, (p.h as i32 / 2) as f32);
         // W5-PROJ-DEEP medusa UpdatePosition: `HandleMovement`'s tail
-        // `UpdatePosition` (`:19858`, `:20433-20446`) adds `base.velocity`
+        // `UpdatePosition` (`:19878`, `:20454-20466`) adds `base.velocity`
         // AFTER the AI's `Center` pin. The `- base.velocity` in the anchor
         // above is the C# compensation for this add; aiStyle 100 is NOT on
         // the `UpdatePosition` skip list, so the +velocity is required.
         p.pos += p.vel;
     }
-    // `:44629-44631` — the player writes ride the tick (the pool queues
+    // `:45425-45427` — the player writes ride the tick (the pool queues
     // them through GolfEffect::PlayerWrites).
     tick.facing = Some(p.direction);
     tick.held = true;
@@ -1877,7 +1877,7 @@ mod tests {
         p
     }
 
-    /// The 496 row (`Projectile.cs:5692-5704`): 40×40, aiStyle 91, magic,
+    /// The 496 row (`Projectile.cs:5729-5741`): 40×40, aiStyle 91, magic,
     /// `MaxUpdates = 3` (extraUpdates 2), penetrate 3, the local-immunity
     /// −1 pair, alpha 255.
     #[test]
@@ -1886,12 +1886,12 @@ mod tests {
         assert_eq!((d.w, d.h), (40.0, 40.0));
         assert_eq!(d.ai_style, 91);
         assert_eq!(d.penetrate, 3);
-        assert_eq!(d.extra_updates, 2, "MaxUpdates = 3 (`:5700`)");
+        assert_eq!(d.extra_updates, 2, "MaxUpdates = 3 (`:5737`)");
         assert!(d.uses_local_immunity);
         assert_eq!(d.local_hit_cooldown, -1);
         assert_eq!(d.alpha, 255);
         assert!(d.magic);
-        assert!(d.tile_collide, "the stock true (`:775`)");
+        assert!(d.tile_collide, "the stock true (`:790`)");
     }
 
     /// The shrink keeps the center (`:33041-33046`): tick 1 scale 1 → box
@@ -1960,8 +1960,8 @@ mod tests {
         assert!(!q.active, "the hard block kills (`:18737`)");
     }
 
-    /// The style-92 rows (`Projectile.cs:5805-5840`, `:9558-9569`,
-    /// `:10565-10579`): the POST-SCALE boxes (the literal ×1.1 fold at
+    /// The style-92 rows (`Projectile.cs:5842-5877`, `:9612-9623`,
+    /// `:10621-10635`): the POST-SCALE boxes (the literal ×1.1 fold at
     /// `Projectile.cs:10727-10728`: 35×35 / 44×41 / 33×30, 55×55, 33×33),
     /// the shared 511 identity, the gas trap's trap flag, the spore cloud's
     /// idStatic-30 + melee + tileCollide false.
@@ -1990,7 +1990,7 @@ mod tests {
         assert!(s.melee);
         assert!(s.uses_id_static_immunity);
         assert_eq!(s.id_static_hit_cooldown, 30);
-        assert_eq!(crate::projectile::proj_frames(1128), 5, "Main.cs:8726");
+        assert_eq!(crate::projectile::proj_frames(1128), 5, "Main.cs:9012");
     }
 
     /// The toxic cloud's age/opacity/decay (`:33107-33164`): tick 1 age 1,
@@ -2107,7 +2107,7 @@ mod tests {
         assert!(slots[0].vel.x < 0.0 && slots[0].vel.y > 0.0, "j>i → base -= (1,-1)");
     }
 
-    /// The 514 row (`Projectile.cs:5841-5850`): 10×10, aiStyle 93,
+    /// The 514 row (`Projectile.cs:5878-5887`): 10×10, aiStyle 93,
     /// penetrate 3, alpha 255, ranged, the stock tileCollide/timeLeft.
     #[test]
     fn w4_d10_s93_the_nail_row_is_verbatim() {
@@ -2259,7 +2259,7 @@ mod tests {
 
     /// The 518 row (`Projectile.cs:5918-5927`): 32×32, aiStyle 94, alpha
     /// 255, tileCollide false, ignoreWater, the stock netImportant false and
-    /// penetrate 1; the 4-frame sheet (`Main.cs:8486`).
+    /// penetrate 1; the 4-frame sheet (`Main.cs:8772`).
     #[test]
     fn w4_d10_s94_the_portal_row_is_verbatim() {
         let d = proj_data(518).unwrap();
@@ -2273,8 +2273,8 @@ mod tests {
         assert_eq!(crate::projectile::proj_frames(518), 4);
     }
 
-    /// The five-phase machine (`:32893-32952`): the fade-in decays 0.85,
-    /// the tail gate draws Next(3) every tick once alpha < 90 (`:32953`),
+    /// The five-phase machine (`:33440-33499`): the fade-in decays 0.85,
+    /// the tail gate draws Next(3) every tick once alpha < 90 (`:33500`),
     /// tick 40 adds ONE cadence Next(3) (CensusRng min → 10), the hold
     /// zeroes the velocity, the fountain drops a coin every ai[1] ticks
     /// with NewItem's two gravity scatter ints (`Item.cs:41941-41942`) then
@@ -2311,7 +2311,7 @@ mod tests {
         assert_eq!(p.frame, 2, "10 frameCounter wraps mod projFrames 4");
         // The hold: 41-60 zeroes the velocity. Alpha stays 55 and keeps the
         // tail gate armed, so pin it high to isolate the phase machine
-        // (alpha feeds only the `:32953` gate).
+        // (alpha feeds only the `:33500` gate).
         p.alpha = 200;
         for _ in 0..20 {
             ai_coin_portal(&mut p, &mut rng);
@@ -2346,7 +2346,7 @@ mod tests {
         assert!(p.scale < 1.0);
     }
 
-    /// The tail dust gate (`:32953-32961`): alpha < 90 draws Next(3) every
+    /// The tail dust gate (`:33500-33508`): alpha < 90 draws Next(3) every
     /// tick; the taken branch adds the RotatedByRandom pair. alpha >= 90
     /// draws nothing.
     #[test]
@@ -2423,7 +2423,7 @@ mod tests {
         assert!((vx - (-1.5)).abs() < 1e-6, "the rotated UnitY X is pinned to -1.5");
     }
 
-    /// The 523 row (`Projectile.cs:5929-5938`): 32×32, aiStyle 95, alpha
+    /// The 523 row (`Projectile.cs:5969-5978`): 32×32, aiStyle 95, alpha
     /// 255, ranged, penetrate 1, the stock tileCollide.
     #[test]
     fn w4_d10_s95_the_bubble_row_is_verbatim() {
@@ -2436,7 +2436,7 @@ mod tests {
         assert!(d.tile_collide);
     }
 
-    /// The fade/rise machine (`:32966-32990`): the 3-tick counter precedes
+    /// The fade/rise machine (`:33516-33540`): the 3-tick counter precedes
     /// the fade (alpha floors at 100), the 30-tick hold then the −0.05
     /// rise capped at −8 with the 0.98 X decay, the vx·0.1 tilt. ZERO
     /// draws.
@@ -2468,7 +2468,7 @@ mod tests {
         assert!((q.vel.y - (-0.05)).abs() < 1e-6);
         assert!((q.vel.x - 4.0 * 0.98).abs() < 1e-5);
         assert!((q.rot - q.vel.x * 0.1).abs() < 1e-6);
-        // The −8 guard is `> -8f` (`:32984-32986`), not a clamp: −7.99 takes
+        // The −8 guard is `> -8f` (`:33534-33536`), not a clamp: −7.99 takes
         // the 0.05 step to −8.04 and only then stops.
         q.vel.y = -7.99;
         ai_toxic_bubble(&mut q);
@@ -2528,7 +2528,7 @@ mod tests {
         // The centered 10x10 box at pos (1589, 800) is [1600..1610]x[811..821];
         // a solid tile at tx 101 (x 1616) / ty 51 (y 816..832) is hit cleanly
         // on the face by an 8-px X move (`pos.X + 10 = 1610 <= 1616`, the
-        // TileCollision face predicate, `Collision.cs:2401`).
+        // TileCollision X-face predicate, `Collision.cs:2406-2419`).
         let mut w2 = World::new("t".into(), 300, 200);
         let i = w2.index(101, 51);
         w2.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
@@ -2671,7 +2671,7 @@ mod tests {
         assert_eq!(crate::projectile::proj_frames(525), 5);
     }
 
-    /// The frame ladder (`:33031-33069`): 4 ticks per frame, the
+    /// The frame ladder (`:33584-33623`): 4 ticks per frame, the
     /// 0-1-2-3-4-3-2-1 palindrome then the reset at 32.
     #[test]
     fn w4_d10_s97_the_piggy_flaps_in_a_palindrome() {
@@ -2681,7 +2681,7 @@ mod tests {
             ai_flying_piggy(&mut slots, 0, Some((1600.0, 800.0)), 0);
             frames.push(slots[0].frame);
         }
-        // `:33031-33069`: frameCounter increments FIRST, so each 4-tick
+        // `:33584-33623`: frameCounter increments FIRST, so each 4-tick
         // band is shifted by one (counter 4 → frame 1) and the 32nd tick
         // takes the reset arm.
         assert_eq!(&frames[0..4], &[0, 0, 0, 1]);
@@ -2692,9 +2692,9 @@ mod tests {
         assert_eq!(slots[0].frame_counter, 0);
     }
 
-    /// The throw decay + rest latch (`:33088-33109`): the 0.94 decay with
+    /// The throw decay + rest latch (`:33641-33662`): the 0.94 decay with
     /// the velocity-sign facing; below 0.1 the velocity zeroes and the
-    /// rest state arms (ai[0]=1, ai[1]=45). The bob (`:33119-33132`):
+    /// rest state arms (ai[0]=1, ai[1]=45). The bob (`:33672-33685`):
     /// ±0.005 with the 90 flip.
     #[test]
     fn w4_d10_s97_the_piggy_throws_then_hovers() {
@@ -2721,13 +2721,13 @@ mod tests {
         ai_flying_piggy(&mut slots, 0, Some((1000.0, 800.0)), 0);
         assert_eq!(slots[0].ai[1], -90.0);
         // The negative counter drifts down: ai[1] -89 is not > 0, so this
-        // tick ADDS 0.005 to the -0.010 the flip tick left (`:33119-33132`).
+        // tick ADDS 0.005 to the -0.010 the flip tick left (`:33672-33685`).
         ai_flying_piggy(&mut slots, 0, Some((1000.0, 800.0)), 0);
         assert_eq!(slots[0].ai[1], -89.0);
         assert!((slots[0].vel.y - (-0.005)).abs() < 1e-6);
     }
 
-    /// The dedup (`:33071-33087`): the higher-timeLeft twin kills the
+    /// The dedup (`:33624-33640`): the higher-timeLeft twin kills the
     /// older; a tie keeps the scanning slot (the C# `>=`); the lower
     /// twin kills ITSELF. Foreign owners never dedup.
     #[test]
@@ -2772,7 +2772,7 @@ mod tests {
         assert_eq!(d.penetrate, 1);
     }
 
-    /// The seek + arrival (`:33136-33144`): the velocity lerps 10% toward
+    /// The seek + arrival (`:33689-33698`): the velocity lerps 10% toward
     /// the 15-speed target direction; the arrival (dist < speed) kills
     /// with NO dust draws; the flight draws TWO NextFloat per tick.
     #[test]
@@ -3314,7 +3314,7 @@ mod tests {
         assert_eq!(ray.time_left, 3600);
     }
 
-    /// The head ticks (`:44482-44543`): the cadence 15 (the slow-magic
+    /// The head ticks (`:45271-45332`): the cadence 15 (the slow-magic
     /// 2.5× → 37), the frame machine's DOUBLE frameCounter++ quirk, the
     /// mouse-sign facing + the direction-pinned velocity, the soundDelay
     /// 4/0 latch + the NPCKilled-17 cue.
@@ -3354,7 +3354,7 @@ mod tests {
         assert!(tick2.held);
     }
 
-    /// The release Kill (`:44547-44551`): `!channel` kills BEFORE the
+    /// The release Kill (`:45336-45340`): `!channel` kills BEFORE the
     /// tail — no held write, no anchor.
     #[test]
     fn w4_d10_s100_the_release_kills_before_the_tail() {
@@ -3375,9 +3375,9 @@ mod tests {
     /// The fire window (`:44552-44607`): a chaseable NPC in range + line
     /// of sight triggers the CheckMana pay, the strike request, the
     /// ai0 = 60 pin and the `num5` average-rotation handback. The AI body
-    /// itself draws ZERO — the four scatter rays (`:44600-44605`) are
+    /// itself draws ZERO — the four scatter rays (`:45396-45401`) are
     /// rolled by the pool AFTER the strike rays' `Damage()` walks (the C#
-    /// order, `:44584-44598` then `:44600-44605`).
+    /// order, `:45373-45387` then `:45396-45401`).
     #[test]
     fn w4_d10_s100_the_fire_window_pays_and_hands_back_the_rotation() {
         let w = World::new("t".into(), 300, 200);
@@ -3417,7 +3417,7 @@ mod tests {
         assert_eq!(rng2.floats, 0);
     }
 
-    /// The hand anchor (`:44618-44628`): the OffsetsPlayerOnhand row 0
+    /// The hand anchor (`:45414-45424`): the OffsetsPlayerOnhand row 0
     /// (6,19)×2 = (12,38), minus the (40−20, 56−42)/2 = (10,7) correction
     /// → (2,31); MountedCenter − (10,21) + (2,31) + zero (6,−14) =
     /// center + (−2,−4); RotatedRelativePoint at rotation 0 is the
@@ -3440,7 +3440,7 @@ mod tests {
         let (cx, cy) = pl.center(); // (1610, 821)
         // center + (−2,−4) − vel(1,0) = (cx−3, cy−4); Floor is exact on
         // the integers; the box anchors at −9. `UpdatePosition` then adds
-        // vel(1,0) back (`:19858`), so the final position is (cx−2, cy−4).
+        // vel(1,0) back (`:19878`), so the final position is (cx−2, cy−4).
         assert_eq!(p.pos, Vec2::new(cx - 2.0 - 9.0, cy - 4.0 - 9.0));
         assert_eq!(p.rot, 0.0, "the gravDir=1 rotation");
         assert_eq!(p.sprite_direction, p.direction);

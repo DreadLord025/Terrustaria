@@ -76,6 +76,15 @@ pub(crate) struct DrawScratch {
     /// block — the direct-screen `PostDrawTiles` half — exactly like
     /// [`Self::vine_roots`]; the fused default drains them at its own seam.
     pub(crate) multi_tile_vines: Vec<VineCellDeferred>,
+    /// c20994-c20996: the MultiTileGrass / sunflower cells the walk recorded
+    /// for the deferred `DrawMultiTileGrass` replay (`TileDrawing.cs:427`, the
+    /// second pass of `PostDrawTiles(false)`), parked like
+    /// [`Self::multi_tile_vines`] for the split `ScreenExtras` half.
+    pub(crate) multi_tile_grass: Vec<MultiGrassCellDeferred>,
+    /// c20994-c20996: the `DrawGrass` SwaysInWind cells recorded for the
+    /// deferred `DrawGrass` replay (`TileDrawing.cs:431`, after
+    /// `DrawMultiTileGrass` and before `DrawTrees`).
+    pub(crate) windy_grass: Vec<WindyGrassCellDeferred>,
     /// W4-g83 / c20948-c20953: the reverse-vine (549) roots the split
     /// `NonSolid` callback crawled — parked here like [`Self::vine_roots`]
     /// and drained by the `ScreenExtras` half's `DrawReverseVines`
@@ -133,6 +142,8 @@ impl Default for DrawScratch {
             water_rects: Vec::new(),
             vine_roots: Vec::new(),
             multi_tile_vines: Vec::new(),
+            multi_tile_grass: Vec::new(),
+            windy_grass: Vec::new(),
             reverse_vine_roots: Vec::new(),
             leaf_rng: None,
             leaf_rng_shared: false,
@@ -659,6 +670,156 @@ pub(crate) struct VineCellDeferred {
     shared_seed: u64,
 }
 
+/// c20994-c20996: one recorded cell of the deferred `DrawMultiTileGrass`
+/// bucket (`TileDrawing.cs:427`, after `DrawMultiTileVines` `:426` and before
+/// `DrawGrass` `:431`/`DrawTrees` `:433`). C# never draws this family inside
+/// the row walk — the `Draw` switch only registers it and
+/// `PostDrawTiles(false)` replays it after the non-solid tiles; the port keeps
+/// the `_rand` roll / vision / emit chain in the walk (`special_chain`) and
+/// records the per-cell sprite transform here for the same seam.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MultiGrassCellDeferred {
+    tile: tr_core::Tile,
+    dd: tr_core::drawdata::TileDrawData,
+    tf: crate::assets::FrameTex,
+    /// Sprite top-left in world pixels (includes the 493 `dx`/`dd.top`/`dy`).
+    pos: [f32; 2],
+    rot: f32,
+    pivot: [f32; 2],
+    flip_xor: bool,
+    tint: [f32; 3],
+}
+
+/// c20994-c20996: one recorded cell of the deferred `DrawGrass` bucket
+/// (`TileDrawing.cs:431`, after `DrawMultiTileGrass` `:427` and before
+/// `DrawTrees` `:433`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WindyGrassCellDeferred {
+    tile: tr_core::Tile,
+    dd: tr_core::drawdata::TileDrawData,
+    tf: crate::assets::FrameTex,
+    swayed: [f32; 2],
+    origin: [f32; 2],
+    rotation: f32,
+    flip: bool,
+    tint: [f32; 3],
+    glow: Option<crate::drawdata_cases_a::GlowData>,
+}
+
+/// Replay one deferred `DrawMultiTileGrass` cell (`TileDrawing.cs:9191-9218`):
+/// the painted `DrawNature` sprite and, for the type-27 sunflower, the
+/// 74-px-lower face glow under the same transform.
+fn draw_multi_grass_cell(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    atlas: Option<&Atlas>,
+    c: &MultiGrassCellDeferred,
+) -> u32 {
+    let (dw, dh) = (c.dd.width as f32, c.dd.height as f32);
+    let mut quads = 0;
+    r.push_sprite_origin_rot_paint(
+        c.pos,
+        [dw, dh],
+        flip_uv(c.tf.uv, c.dd.flip ^ c.flip_xor),
+        [c.tint[0], c.tint[1], c.tint[2], 1.0],
+        c.rot,
+        c.pivot,
+        c.tile.paint(),
+    );
+    quads += 1;
+    if c.tile.kind == 27 {
+        if let Some(a) = atlas {
+            if let Some(glow) = lookups.rect_uv(
+                a,
+                c.tile.kind,
+                c.dd.frame_x_override.unwrap_or(c.tile.frame_x) + c.dd.add_fr_x,
+                c.dd.frame_y_override.unwrap_or(c.tile.frame_y) + c.dd.add_fr_y + 74,
+                c.dd.width as u32,
+                c.dd.height as u32,
+            ) {
+                r.push_sprite_origin_rot_paint(
+                    c.pos,
+                    [dw, dh],
+                    glow.uv,
+                    [1.0, 1.0, 1.0, 1.0],
+                    c.rot,
+                    c.pivot,
+                    c.tile.paint(),
+                );
+                quads += 1;
+            }
+        }
+    }
+    quads
+}
+
+/// Replay one deferred `DrawGrass` cell (`TileDrawing.cs:8556-8560`): the
+/// swaying sprite and its `DrawNatureGlowmask` glow under the same transform.
+fn draw_windy_grass_cell(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    atlas: Option<&Atlas>,
+    c: &WindyGrassCellDeferred,
+) -> u32 {
+    let (dw, dh) = (c.dd.width as f32, c.dd.height as f32);
+    let mut quads = 0;
+    r.push_sprite_origin_rot(
+        c.swayed,
+        [dw, dh],
+        flip_uv(c.tf.uv, c.flip),
+        [c.tint[0], c.tint[1], c.tint[2], 1.0],
+        c.rotation,
+        c.origin,
+    );
+    quads += 1;
+    if let Some(g) = c.glow {
+        let [sx, sy, sw, sh] = g.src;
+        if sw > 0 && sh > 0 {
+            let glow_uv = if g.mask == 0 {
+                atlas.and_then(|a| {
+                    lookups
+                        .rect_uv(a, c.tile.kind, sx, sy, sw as u32, sh as u32)
+                        .map(|f| f.uv)
+                })
+            } else {
+                lookups.glow_uv(
+                    &format!("Glow_{}", g.mask),
+                    sx as i32,
+                    sy as i32,
+                    sw as u32,
+                    sh as u32,
+                )
+            };
+            if let Some(guv) = glow_uv {
+                let glow_tint = [
+                    g.color[0] as f32 / 255.0,
+                    g.color[1] as f32 / 255.0,
+                    g.color[2] as f32 / 255.0,
+                    g.color[3] as f32 / 255.0,
+                ];
+                // 637's `GetTileDrawTexture(tileCache, x, y)` glow sheet is
+                // the painted tile sheet (`TileDrawing.cs:6186-6190`).
+                let glow_paint = if g.mask == 0 && c.tile.kind == 637 {
+                    c.tile.paint()
+                } else {
+                    0
+                };
+                r.push_sprite_origin_rot_paint(
+                    c.swayed,
+                    [sw as f32, sh as f32],
+                    flip_uv(guv, c.flip),
+                    glow_tint,
+                    c.rotation,
+                    c.origin,
+                    glow_paint,
+                );
+                quads += 1;
+            }
+        }
+    }
+    quads
+}
+
 /// `Main.DoDraw_Waterfalls`'s quad pass (`Main.cs:63306-63320`): the buffered
 /// `WaterfallDraw` list into `r`. Shared by the fused `All` path's
 /// non-solid→falls→solid split and the gated `ScreenExtras` direct-screen
@@ -732,8 +893,9 @@ pub(crate) fn draw_local_player(
     zoom: f32,
     screen: Vec2,
     sparkle_seed: u64,
+    world: &World,
 ) -> u32 {
-    // W4-d115 wiring round — `LegacyPlayerRenderer.cs:433-467`: the dodge
+    // W4-d115 wiring round - `LegacyPlayerRenderer.cs:433-467`: the dodge
     // afterimages (the shadow pair + the brain ring) draw BEFORE the main
     // copy (`:468-475`). The ghost seed rides the frame's sparkle pin (the
     // `TrySparkling` convention — the two `Next(-10,11)` alpha rolls replay
@@ -752,6 +914,7 @@ pub(crate) fn draw_local_player(
         zoom,
         screen,
         sparkle_seed ^ 0x2545_F491_4F0A_DDB7,
+        world,
     );
     quads += draw_player(
         r,
@@ -766,6 +929,8 @@ pub(crate) fn draw_local_player(
         camera,
         zoom,
         screen,
+        p.misc_counter,
+        world,
     );
     quads
 }
@@ -903,6 +1068,29 @@ pub(crate) fn draw_post_projectile_players_and_npcs(
         p.c_head = crate::dye::shader_id_for(p.dye_slots[0]);
         p.c_body = crate::dye::shader_id_for(p.dye_slots[1]);
         p.c_legs = crate::dye::shader_id_for(p.dye_slots[2]);
+        // `Player.cs:38401` / `:18895-18898`: the peer's Brain of Confusion
+        // dodge animation counter drives the same afterimage pass as the
+        // local player (`LegacyPlayerRenderer.cs:461-464`).
+        p.brain_of_confusion_dodge_animation_counter =
+            rp.brain_of_confusion_dodge_animation_counter;
+        if p.brain_of_confusion_dodge_animation_counter > 0 {
+            quads += crate::render::entities::draw_dodge_afterimages(
+                r,
+                player_assets,
+                lookups,
+                &p,
+                held,
+                armor_kinds,
+                light,
+                style,
+                anim_time,
+                camera,
+                zoom,
+                screen,
+                sparkle_seed ^ 0x2545_F491_4F0A_DDB7,
+                world,
+            );
+        }
         quads += draw_player(
             r,
             player_assets,
@@ -916,6 +1104,8 @@ pub(crate) fn draw_post_projectile_players_and_npcs(
             camera,
             zoom,
             screen,
+            player.map_or(0, |pl| pl.misc_counter),
+            world,
         );
     }
     // `LocalPlayer` is appended last in `RefreshPlayerDrawOrder`
@@ -936,10 +1126,11 @@ pub(crate) fn draw_post_projectile_players_and_npcs(
                 zoom,
                 screen,
                 sparkle_seed,
+                world,
             );
         }
     }
-    // `Main.cs:62263` — `DrawCachedNPCs(this.DrawCacheNPCsOverPlayers,
+    // `Main.cs:62263` - `DrawCachedNPCs(this.DrawCacheNPCsOverPlayers,
     // behindTiles: false)` draws the attached nebula brain suckler after
     // the players (`DrawPlayers_AfterProjectiles`), before the items.
     let empress_ctx = Some(crate::render::entities::EmpressDrawCtx {
@@ -1833,6 +2024,11 @@ pub(crate) fn draw_tiles(
     // a16-mv1-1: the deferred `DrawMultiTileVines` cells (`TileDrawing.cs:426`)
     // the hanging-object arm records here instead of drawing inline.
     let mut deferred_vines: Vec<VineCellDeferred> = Vec::new();
+    // c20994-c20996: the deferred `DrawMultiTileGrass` (`:427`) and
+    // `DrawGrass` (`:431`) buckets replayed at the same `PostDrawTiles(false)`
+    // seam, after `DrawMultiTileVines`.
+    let mut deferred_grass: Vec<MultiGrassCellDeferred> = Vec::new();
+    let mut deferred_windy: Vec<WindyGrassCellDeferred> = Vec::new();
     // W4-g83: `TileDrawing._reverseVineRootsPositions` / the
     // `TileCounterType.ReverseVine` special points (`TileDrawing.cs:121`,
     // `:764-782`): the seaweed (549) roots, same per-draw rebuild + dedup as
@@ -3682,7 +3878,6 @@ pub(crate) fn draw_tiles(
                         tile.frame_y,
                         sunflower_wind_counter,
                     );
-                    let (dw, dh) = (dd.width as f32, dd.height as f32);
                     // `DrawMultiTileGrassInWind`'s light chain
                     // (`TileDrawing.cs:9166-9168`) is `Lighting.GetColor` ->
                     // vision changers -> `DrawTiles_GetLightOverride`, passed
@@ -3700,47 +3895,29 @@ pub(crate) fn draw_tiles(
                     // places the pivot `origin` at `vector + (0, vector3.Y)`
                     // (`:9173-9190`), so the sprite's top-left lands at
                     // `(i*16, j*16 + tileTop + dy)`; type 27 has `tileTop = 0`.
+                    // c20994-c20996: record the cell for the deferred
+                    // `DrawMultiTileGrass` replay (`TileDrawing.cs:427`, after
+                    // `DrawMultiTileVines` and before `DrawGrass`/`DrawTrees`).
+                    // The draw used to run inline during the non-solid walk,
+                    // which let later non-solid tiles and the deferred vines
+                    // overdraw the grass; the C# `Draw` switch `continue`s the
+                    // cell and `PostDrawTiles(false)` draws the whole family
+                    // after the tile pass. The `_rand`/vision/emit chain stays
+                    // in the walk (`special_chain`).
                     // c20924: `GetTileDrawTexture(tile2, i, j)` (`:9191`) is the
                     // PAINTED sheet when `PaintColor != 0` and `DrawNature`
-                    // (`:9215`) uses it, so route the paint id.
-                    r.push_sprite_origin_rot_paint(
-                        [pos[0], pos[1] + sw.dy],
-                        [dw, dh],
-                        tf.uv,
-                        [tint[0], tint[1], tint[2], 1.0],
-                        sw.rot,
-                        sw.pivot,
-                        tile.paint(),
-                    );
-                    stats.quads += 1;
-                    // The glowmask: case 27 sets `flag2`/`num2 = 74`
-                    // (`:9120-9124`) — the same transform draws the sheet region
-                    // 74 px below the cell with `Color.White` (`:9216-9218`),
-                    // the face glow (Tiles_27.xnb is 108x148: 74 px of styles +
-                    // 74 px of glow art); `texture2D` is the same painted
-                    // `tileDrawTexture` (`:9194-9197`).
-                    if let Some(a) = atlas {
-                        let glow = lookups.rect_uv(
-                            a,
-                            tile.kind,
-                            dd.frame_x_override.unwrap_or(tile.frame_x) + dd.add_fr_x,
-                            dd.frame_y_override.unwrap_or(tile.frame_y) + dd.add_fr_y + 74,
-                            dd.width as u32,
-                            dd.height as u32,
-                        );
-                        if let Some(glow) = glow {
-                            r.push_sprite_origin_rot_paint(
-                                [pos[0], pos[1] + sw.dy],
-                                [dw, dh],
-                                glow.uv,
-                                [1.0, 1.0, 1.0, 1.0],
-                                sw.rot,
-                                sw.pivot,
-                                tile.paint(),
-                            );
-                            stats.quads += 1;
-                        }
-                    }
+                    // (`:9215`) uses it; the replay helper routes `tile.paint()`.
+                    deferred_grass.push(MultiGrassCellDeferred {
+                        tile: *tile,
+                        dd,
+                        tf,
+                        pos: [pos[0], pos[1] + sw.dy],
+                        rot: sw.rot,
+                        pivot: sw.pivot,
+                        flip_xor: false,
+                        tint,
+                    });
+                    continue;
                 } else if matches!(
                     tile.kind,
                     236 | 238 | 702 | 485 | 490 | 652 | 521 | 522 | 523 | 524 | 525 | 526
@@ -3842,7 +4019,6 @@ pub(crate) fn draw_tiles(
                             0.0,
                         )
                     };
-                    let (dw, dh) = (dd.width as f32, dd.height as f32);
                     // `tileLight = Lighting.GetColor(i, j)` (`:9166`) — the
                     // special pass runs its own
                     // `DrawAnimatedTile_AdjustForVisionChangers` (`:9167`) +
@@ -3863,16 +4039,19 @@ pub(crate) fn draw_tiles(
                     // cell's `vector2 = (i*16, j*16 + tileTop)` (`:9173`);
                     // the 493 golf flag's ∓6 px shift rides `vector2.X`
                     // (`:9180-9187`) and its flip toggles `tileSpriteEffect`.
-                    r.push_sprite_origin_rot_paint(
-                        [pos[0] + dx, pos[1] + dd.top as f32 + sw.dy],
-                        [dw, dh],
-                        flip_uv(tf.uv, dd.flip ^ flip_xor),
-                        [tint[0], tint[1], tint[2], 1.0],
-                        sw.rot,
-                        sw.pivot,
-                        tile.paint(),
-                    );
-                    stats.quads += 1;
+                    // c20994-c20996: deferred to `DrawMultiTileGrass()`
+                    // (`TileDrawing.cs:427`) at the `PostDrawTiles(false)` seam.
+                    deferred_grass.push(MultiGrassCellDeferred {
+                        tile: *tile,
+                        dd,
+                        tf,
+                        pos: [pos[0] + dx, pos[1] + dd.top as f32 + sw.dy],
+                        rot: sw.rot,
+                        pivot: sw.pivot,
+                        flip_xor,
+                        tint,
+                    });
+                    continue;
                 } else if crate::render::multi_tile_vines::is_multi_tile_vine(tile.kind) {
                     // W4-g84 follow-up: the hanging-object bucket never draws
                     // through `DrawSingleTile` — C# registers the object's
@@ -3995,64 +4174,26 @@ pub(crate) fn draw_tiles(
                         anim_time,
                     );
                     let swayed = [sprite_pos[0] + sway, sprite_pos[1] + sway.abs()];
-                    r.push_sprite_origin_rot(
+                    // c20994-c20996: record the cell for the deferred
+                    // `DrawGrass()` replay (`TileDrawing.cs:431`, after
+                    // `DrawMultiTileGrass` `:427` and before `DrawTrees` `:433`)
+                    // instead of drawing it inline ahead of the deferred
+                    // MultiTileVines/MultiTileGrass buckets. a16-065: the glow
+                    // record draws under the same swayed transform in
+                    // `draw_windy_grass_cell` (637 mask 0 painted sheet, 656/701
+                    // GlowMask 329).
+                    deferred_windy.push(WindyGrassCellDeferred {
+                        tile: *tile,
+                        dd,
+                        tf,
                         swayed,
-                        [dw, dh],
-                        flip_uv(tf.uv, dd.flip),
-                        [tint[0], tint[1], tint[2], 1.0],
-                        sway * 0.1,
                         origin,
-                    );
-                    stats.quads += 1;
-                    // a16-065: `DrawGrass`'s `DrawNatureGlowmask` (`:8557-8560`)
-                    // draws the glow record with the SAME swayed position,
-                    // rotation and origin as the sprite. Windy-grass kinds with
-                    // a glow record: 637 (mask 0, the painted tile sheet),
-                    // 656 and 701 (GlowMask 329). The generic glow bind below
-                    // is suppressed for this arm (no double draw).
-                    if let Some(g) = glow {
-                        let [sx, sy, sw, sh] = g.src;
-                        if sw > 0 && sh > 0 {
-                            let glow_uv = if g.mask == 0 {
-                                atlas.and_then(|a| {
-                                    lookups
-                                        .rect_uv(a, tile.kind, sx, sy, sw as u32, sh as u32)
-                                        .map(|f| f.uv)
-                                })
-                            } else {
-                                lookups.glow_uv(
-                                    &format!("Glow_{}", g.mask),
-                                    sx as i32,
-                                    sy as i32,
-                                    sw as u32,
-                                    sh as u32,
-                                )
-                            };
-                            if let Some(guv) = glow_uv {
-                                let glow_tint = [
-                                    g.color[0] as f32 / 255.0,
-                                    g.color[1] as f32 / 255.0,
-                                    g.color[2] as f32 / 255.0,
-                                    g.color[3] as f32 / 255.0,
-                                ];
-                                // 637's `GetTileDrawTexture(tileCache, x, y)`
-                                // glow sheet is the painted tile sheet
-                                // (`TileDrawing.cs:6186-6190`).
-                                let glow_paint =
-                                    if g.mask == 0 && tile.kind == 637 { tile.paint() } else { 0 };
-                                r.push_sprite_origin_rot_paint(
-                                    swayed,
-                                    [sw as f32, sh as f32],
-                                    flip_uv(guv, dd.flip),
-                                    glow_tint,
-                                    sway * 0.1,
-                                    origin,
-                                    glow_paint,
-                                );
-                                stats.quads += 1;
-                            }
-                        }
-                    }
+                        rotation: sway * 0.1,
+                        flip: dd.flip,
+                        tint,
+                        glow,
+                    });
+                    continue;
                 } else if tile.slope() != 0 && !td::SET_DONT_DRAW_TILE_SLOPES.has(tile.kind) {
                     // `DrawBasicTile`'s slope family (`TileDrawing.cs:1527-1744`).
                     // `flag2 = !DontDrawTileSlopes` (`:1510`): gated kinds skip
@@ -4605,6 +4746,18 @@ pub(crate) fn draw_tiles(
                 v.tx, v.ty, v.tint, anim_time, params, v.shared_seed,
             );
         }
+        // c20994-c20996: `PostDrawTiles(false)` runs `DrawMultiTileGrass()`
+        // (`TileDrawing.cs:427`) right after `DrawMultiTileVines()` (`:426`),
+        // before `DrawGrass()` (`:431`) and `DrawTrees()` (`:433`). The
+        // MultiTileGrass/sunflower cells the walk recorded replay here.
+        for g in deferred_grass.drain(..) {
+            stats.quads += draw_multi_grass_cell(r, lookups, atlas, &g);
+        }
+        // `DrawGrass()` (`TileDrawing.cs:431`): the SwaysInWind grass cells,
+        // after the MultiTileGrass family and before `DrawTrees`.
+        for g in deferred_windy.drain(..) {
+            stats.quads += draw_windy_grass_cell(r, lookups, atlas, &g);
+        }
         if !crate::env::no_foliage() {
             stats.foliage = draw_tree_foliage(
                 r,
@@ -4640,6 +4793,13 @@ pub(crate) fn draw_tiles(
                 vine_wind_counter,
                 &vine_roots,
                 show_invisible_blocks,
+                player.is_some_and(|p| p.biome_sight),
+                world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
+                emit_effects,
+                &mut leaf_rng,
+                dust,
+                orb_main_rand,
+                orb_ctx,
             );
         }
         if !reverse_vine_roots.is_empty() {
@@ -4728,6 +4888,8 @@ pub(crate) fn draw_tiles(
         if tile_filter == TileFilter::NonSolid {
             scratch.vine_roots = std::mem::take(&mut vine_roots);
             scratch.multi_tile_vines = std::mem::take(&mut deferred_vines);
+            scratch.multi_tile_grass = std::mem::take(&mut deferred_grass);
+            scratch.windy_grass = std::mem::take(&mut deferred_windy);
             scratch.reverse_vine_roots = std::mem::take(&mut reverse_vine_roots);
         }
         // GATE RNG fix: hand the advanced stream to the next gated call.
@@ -4749,6 +4911,19 @@ pub(crate) fn draw_tiles(
                 r, lookups, atlas, world, &v.tile, &v.dd, v.tf, &v.sw, v.tlx, v.tly,
                 v.tx, v.ty, v.tint, anim_time, params, v.shared_seed,
             );
+        }
+    }
+    // c20994-c20996: the `ScreenExtras` half replays the same
+    // `PostDrawTiles(false)` bucket order: `DrawMultiTileVines` → `:427`
+    // `DrawMultiTileGrass` → `:431` `DrawGrass` → trees below.
+    if tile_filter == TileFilter::ScreenExtras && !scratch.multi_tile_grass.is_empty() {
+        for g in std::mem::take(&mut scratch.multi_tile_grass) {
+            stats.quads += draw_multi_grass_cell(r, lookups, atlas, &g);
+        }
+    }
+    if tile_filter == TileFilter::ScreenExtras && !scratch.windy_grass.is_empty() {
+        for g in std::mem::take(&mut scratch.windy_grass) {
+            stats.quads += draw_windy_grass_cell(r, lookups, atlas, &g);
         }
     }
     // Direct-screen extras only: the fused `All` path already emitted these at
@@ -4802,6 +4977,13 @@ pub(crate) fn draw_tiles(
             vine_wind_counter,
             &vine_roots,
             show_invisible_blocks,
+            player.is_some_and(|p| p.biome_sight),
+            world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
+            emit_effects,
+            &mut leaf_rng,
+            dust,
+            orb_main_rand,
+            orb_ctx,
         );
     }
     // `DrawVines(); DrawReverseVines();` (`TileDrawing.cs:434-435`): the
@@ -4952,10 +5134,11 @@ pub(crate) fn draw_tiles(
                 zoom,
                 screen,
                 sparkle_seed,
+                world,
             );
         }
     }
-    // Main.cs:65108 — normal NPC pass (non-behind-tiles).
+    // Main.cs:65108 - normal NPC pass (non-behind-tiles).
     // PP4: the `DrawNPCDirect` bone-arm tip puffs (`Main.cs:23171-23176` /
     // `:23254-23259`) are draw-path spawns. They ride the frame's
     // `main_rand` (the `Main.rand` stand-in) and the C#
@@ -7142,9 +7325,35 @@ mod tests {
             "the special pass reuses the cell's pre-final override light (J1, c2243)"
         );
         assert!(
-            arm.contains("push_sprite_origin_rot_paint"),
-            "the painted DrawNature call (:9191/:9215)"
+            arm.contains("deferred_grass.push(MultiGrassCellDeferred")
+                && !arm.contains("push_sprite_origin_rot_paint"),
+            "the family records the deferred DrawMultiTileGrass cell (:427, c20994-c20996) \
+             instead of drawing inline"
         );
+        // c20994-c20996: the deferred buckets replay in PostDrawTiles(false)
+        // order — MultiTileVines (:426) -> MultiTileGrass (:427) -> DrawGrass
+        // (:431) -> DrawTrees (:433).
+        let seam = body
+            .find("if split_solid && !pass_solid {")
+            .expect("the PostDrawTiles(false) seam");
+        let seam_tail = &body[seam..];
+        let vines_replay = seam_tail
+            .find("deferred_vines.drain(..)")
+            .expect("DrawMultiTileVines replay");
+        let grass_replay = seam_tail
+            .find("deferred_grass.drain(..)")
+            .expect("DrawMultiTileGrass replay");
+        let windy_replay = seam_tail
+            .find("deferred_windy.drain(..)")
+            .expect("DrawGrass replay");
+        let trees = seam_tail
+            .find("draw_tree_foliage(")
+            .expect("DrawTrees");
+        assert!(
+            vines_replay < grass_replay && grass_replay < windy_replay && windy_replay < trees,
+            "PostDrawTiles(false) order: DrawMultiTileVines -> DrawMultiTileGrass -> DrawGrass -> DrawTrees"
+        );
+        assert!(seam_tail.contains("draw_multi_grass_cell(") && seam_tail.contains("draw_windy_grass_cell("));
         // The 521-527 freeze rides the general 2x2 arm's `freeze` flag.
         assert!(
             arm.contains("521..=527") && arm.contains("freeze"),
@@ -7393,9 +7602,10 @@ mod tests {
             player_phase < tail_call,
             "the normal copy rides the player phase after the projectiles"
         );
-        // Exactly one afterimage dispatch — the local player only (the
-        // remote copies carry no dodge state, the peer lane is parked).
-        assert_eq!(local.matches("draw_dodge_afterimages(").count(), 1);
+        // Two afterimage dispatches: the local player (`draw_local_player`)
+        // and the remote copies' Brain of Confusion animation counter
+        // (`draw_post_projectile_players_and_npcs`, `Player.cs:38401`).
+        assert_eq!(local.matches("draw_dodge_afterimages(").count(), 2);
         // The step lives in the draw orchestrator, before the clone.
         let draw_src = include_str!("../app/frame/draw.rs");
         let step = draw_src
@@ -7914,8 +8124,8 @@ mod tests {
         // first is already ×0.4 (`:4434`).
         let (final_bytes, raw_bytes, _) =
             cell_light(481, 0, 0, false, [100, 200, 250, 255], 225, 0.375, false, true, 0.0, 1.2, [1.0, 0.5, 1.0]);
-        assert_eq!(raw_bytes, [115, 230, 31, 255], "own = the pre-ghost override");
-        assert_eq!(final_bytes, [46, 92, 12, 255], "final = actColor(own)");
+        assert_eq!(raw_bytes, [115, 213, 213, 255], "own = the pre-ghost override (c21015/c21016: clamped, byte-space breathe)");
+        assert_eq!(final_bytes, [46, 85, 85, 255], "final = actColor(own)");
         let own = [
             raw_bytes[0] as f32 / 255.0,
             raw_bytes[1] as f32 / 255.0,
@@ -8408,16 +8618,31 @@ mod tests {
     // GATE RNG fix witnesses (S1-G-13 consumers): the shared leaf-roll
     // stream reproduces the fused single-stream consumption order.
 
-    /// The kind-192 leaf cells (the ONLY cell-loop rolls,
-    /// `TileDrawing.cs:6981-6984`) are SOLID — they land in the Solid half,
-    /// so the gated Solid callback's rolls are exactly the fused walk's
-    /// cell rolls, and the NonSolid half rolls nothing.
+    /// The kind-192 leaf cells are SOLID — they land in the Solid half — but
+    /// 192 is NOT the only cell-loop `_rand` roll and the NonSolid half is
+    /// NOT roll-free: `DrawTiles_EmitParticles` (`TileDrawing.cs:6814-7013`,
+    /// called kind-freely at `:974-977`) also rolls for 718 (`:6819`),
+    /// 244 (`:6879`), 565 (`:6902`), 215 (`:6912`), 592 (`:6928`),
+    /// 406 (`:6944`), 452 (`:6966`), 384 (`:6985`, the same leaf roll),
+    /// 666/712 (`:6989`) and 711 (`:6996-7005`). The solid kinds
+    /// (192/384/666/712/711/718) ride the Solid half; the non-solid ones
+    /// (244/565/215/592/406/452) ride the NonSolid half. This witness pins
+    /// the layer placement only.
     #[test]
     fn the_leaf_cell_rolls_live_in_the_solid_half() {
         assert!(td::TILE_SOLID.has(192), "living-leaf blocks are solid");
         assert!(tile_draw_layer_solid(192));
         assert!(TileFilter::Solid.keeps(192, true));
         assert!(!TileFilter::NonSolid.keeps(192, true));
+        // c21009/c21010: the other solid cell-loop rolls of the same battery.
+        for kind in [384u16, 666, 712, 711, 718] {
+            assert!(TileFilter::Solid.keeps(kind, true), "kind {kind} is solid");
+            assert!(!TileFilter::NonSolid.keeps(kind, true), "kind {kind} is solid");
+        }
+        // The NonSolid half is NOT roll-free: these roll `_rand` too.
+        for kind in [244u16, 565, 215, 592, 406, 452] {
+            assert!(TileFilter::NonSolid.keeps(kind, true), "kind {kind} is non-solid");
+        }
     }
 
     /// The shared-stream mechanics: a gated call takes the parked stream,
@@ -8580,8 +8805,8 @@ mod tests {
 
     // ---- J1-3 / J1-4: the light override + vision-changers wiring ---------
 
-    /// J1-3 witness — `DrawTiles_GetLightOverride` (`TileDrawing.cs:969`,
-    /// `:6624-6686`) feeds the SHARED per-cell `l` every `DrawBasicTile` arm
+    /// J1-3 witness — `DrawTiles_GetLightOverride` (`TileDrawing.cs:6747-6812`,
+    /// called at `:978`) feeds the SHARED per-cell `l` every `DrawBasicTile` arm
     /// tints from (plain / slope / half / platform): the Illuminant coating
     /// (`fullbrightBlock`) and 541/631/19-row-48 draw White, the herb and
     /// cracked-brick pulses rewrite the bytes, and the actuation ghost rides
@@ -8600,11 +8825,13 @@ mod tests {
         assert_eq!(l, [1.0; 3], "19 row 48 draws White");
         let (_, _, l) = cell_light(19, 0, 47 * 18, false, [10, 20, 30, 255], 225, 0.0, false, false, 0.0, 1.2, [1.0, 0.5, 1.0]);
         assert_eq!(l, [10.0 / 255.0, 20.0 / 255.0, 30.0 / 255.0], "row 47 passes through");
-        // The cracked-brick breathe: the byte rewrite (`:6674-6683`), then the
-        // `GetFinalLight` actuation ghost (`:4380`).
+        // The cracked-brick breathe (`TileDrawing.cs:6800-6809`): the byte
+        // rewrite on the brightness-applied bytes (clamped, c21015/c21016),
+        // then the `GetFinalLight` actuation ghost (`:4394-4427`, `actColor`
+        // `:4418-4421`; the Vector3 overload is `:4429-4440`).
         let (bytes, _, l) = cell_light(481, 0, 0, false, [100, 200, 250, 255], 225, 0.375, false, false, 0.0, 1.2, [1.0, 0.5, 1.0]);
-        assert_eq!(bytes, [115, 230, 31, 255]);
-        assert_eq!(l, [115.0 / 255.0, 230.0 / 255.0, 31.0 / 255.0]);
+        assert_eq!(bytes, [115, 213, 213, 255]);
+        assert_eq!(l, [115.0 / 255.0, 213.0 / 255.0, 213.0 / 255.0]);
         let (_, raw_ghost, ghost) = cell_light(481, 0, 0, false, [100, 200, 250, 255], 225, 0.375, false, true, 0.0, 1.2, [1.0, 0.5, 1.0]);
         assert!((ghost[0] - 115.0 / 255.0 * 0.4).abs() < 1e-6);
         // The three sprite arms consume the shared `l`.
@@ -8745,7 +8972,7 @@ mod tests {
         t.flags |= tr_core::tile::FLAG_ACTIVE | tr_core::tile::FLAG_HALF_BRICK;
     }
 
-    // `TileDrawing.cs:1586`'s gate chain: only a FULL solid, really-solid,
+    // `TileDrawing.cs:1606`'s gate chain: only a FULL solid, really-solid,
     // non-platform, non-ignoring, slope-drawing block with a half-brick
     // neighbour joins.
     #[test]
@@ -8757,7 +8984,7 @@ mod tests {
         let j = half_brick_join(&w, &t, 20, 20).expect("stone joins");
         assert!(j.left && !j.right && !j.smooth && !j.same_above);
         // The neighbour's halfBrick() bit is read WITHOUT an active test
-        // (`:1586` reads `Main.tile[x-1, y].halfBrick()` directly).
+        // (`:1606` reads `Main.tile[x-1, y].halfBrick()` directly).
         w.tile_mut(19, 20).unwrap().flags &= !tr_core::tile::FLAG_ACTIVE;
         assert!(half_brick_join(&w, &t, 20, 20).is_some());
         // No half-brick neighbours: no join.
@@ -8782,8 +9009,8 @@ mod tests {
         assert!(half_brick_join(&w6, w6.tile(20, 20).unwrap(), 20, 20).is_none());
     }
 
-    // The smooth-border set shrinks the corner strip 4 → 2 (`:1601`/`:1616`),
-    // and the both-sides column pick reads the tile ABOVE (`:1592-1595`).
+    // The smooth-border set shrinks the corner strip 4 → 2 (`:1621-1624`/`:1635-1639`),
+    // and the both-sides column pick reads the tile ABOVE (`:1612-1614`).
     #[test]
     fn half_brick_join_smooth_and_same_above_flags() {
         // Grey brick (38) is in AllBlocksWithSmoothBorders…; stone is not.
@@ -8810,7 +9037,7 @@ mod tests {
         assert!(!half_brick_join(&w2, w2.tile(20, 20).unwrap(), 20, 20).unwrap().same_above);
     }
 
-    // The join rects (`TileDrawing.cs:1588-1627`) with frame (36, 18):
+    // The join rects (`TileDrawing.cs:1606-1648`) with frame (36, 18):
     // the bottom strip rides the cell frame + 8; the both-sides top strip
     // reads join column 126/90 at row addFrY ONLY.
     #[test]
@@ -8826,7 +9053,7 @@ mod tests {
         );
         let above = HalfBrickJoin { same_above: true, ..both };
         assert_eq!(half_brick_join_rects(&t, &dd, &above)[1], (0.0, 0.0, 90, 0, 16, 8));
-        // addFrX/addFrY ride both rects (`:1590-1591`).
+        // addFrX/addFrY ride both rects (`:1610-1611`).
         let dd2 = tr_core::drawdata::TileDrawData { add_fr_x: 2, add_fr_y: 4, ..dd };
         assert_eq!(
             half_brick_join_rects(&t, &dd2, &both),
@@ -8836,7 +9063,7 @@ mod tests {
 
     // The one-sided arms: n = 4 (2 for smooth-border kinds); the LEFT arm's
     // corner strips carry addFr, the RIGHT arm's read FIXED sheet columns
-    // (`:1607`/`:1610` vs `:1622`/`:1625`).
+    // (`:1625-1631` vs `:1640-1645`).
     #[test]
     fn half_brick_join_rects_one_sided_arms() {
         let mut t = tr_core::tile::Tile::default();
@@ -8905,7 +9132,7 @@ mod tests {
         assert!(gate < platform, "flag2 gates the whole slope family (:1515)");
         assert!(platform < side_fill && side_fill < slope_frames, "the platform arm draws its fill first (:1517-1545)");
         assert!(slope_frames < columns, "HasSlopeFrames precedes the columns (:1546)");
-        assert!(columns < join && join < half, "the join arm precedes the half-brick arm (:1586)");
+        assert!(columns < join && join < half, "the join arm precedes the half-brick arm (:1606)");
         // The platform arm draws the FULL normal rect flat (never columns).
         let arm = &body[platform..slope_frames];
         assert!(arm.contains("flat_src_uv"), "the platform rect is normalTileRect (:1523)");
@@ -8916,7 +9143,8 @@ mod tests {
 mod w4_g75_retire_contract_tests {
     /// W4-g75 retire-contract (`a3093a66f`, folded) - the solid-layer
     /// `DrawTile_LiquidBehindTile` call feeds the manager handle
-    /// (`TileDrawing.cs:3858`'s
+    /// (`TileDrawing.cs:3890` (`CheckForWaterfall`; the method head is
+    /// `DrawTile_LiquidBehindTile` at `:3856`)'s
     /// `Main.instance.waterfallManager.CheckForWaterfall(tileX, tileY)`):
     /// `draw_tiles` already carries `waterfall` (the `DoDraw_Waterfalls`
     /// seam), so the spout clause needs no new plumbing. The `inActive()`
@@ -8931,7 +9159,7 @@ mod w4_g75_retire_contract_tests {
         let end = tail.find(");").expect("the call's argument list closes");
         assert!(
             tail[..end].contains("waterfall,"),
-            "the :3858 spout clause needs the manager handle at the call site"
+            "the :3890 spout clause needs the manager handle at the call site"
         );
     }
 

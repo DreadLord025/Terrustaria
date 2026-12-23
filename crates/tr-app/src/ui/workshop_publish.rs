@@ -131,13 +131,29 @@ pub(crate) fn content_height(rows: usize, row_h: f32) -> f32 {
 /// `UIWorkshopImportWorldListItem.cs:39/:46`) fire on the same element
 /// twice inside 500 ms, the `select_hit` pattern.
 pub(crate) const BACK: u32 = 1;
-/// Row `i`'s body and action button occupy `ROW_BASE + i*2 .. +2`.
+/// The inert centred title panel (`UIWorkshopSelectResourcePackToPublish.cs:
+/// 64-69` and twins): appended to the root after the container and before
+/// Back, so the reverse walk tests Back, then the title, then the rows and
+/// lets it swallow the ~3.6 px overlap strip over the list top (c1204/c1206).
+/// No handlers -> the click is dead; kept clear of Back/SCROLLBAR/row ids.
+pub(crate) const TITLE: u32 = u32::MAX;
+/// Row `i`'s body, icon and action button occupy
+/// `ROW_BASE + i*ROW_PARTS .. +ROW_PARTS`.
 pub(crate) const ROW_BASE: u32 = 2;
+/// The card `UIPanel` itself (`OnLeftDoubleClick`).
 pub(crate) const PART_BODY: u32 = 0;
+/// The Publish / Play button (`OnLeftClick`).
 pub(crate) const PART_ACTION: u32 = 1;
+/// The icon area (`_iconArea`/`_worldIcon` — its own `OnLeftDoubleClick`
+/// element, `UIWorkshopPublishResourcePackListItem.cs:49-56`,
+/// `UIWorkshopPublishWorldListItem.cs:33-37`,
+/// `UIWorkshopImportWorldListItem.cs:38-41`; c1205).
+pub(crate) const PART_ICON: u32 = 2;
+/// The parts per row (body, action, icon).
+pub(crate) const ROW_PARTS: u32 = 3;
 
 pub(crate) const fn row_part(row: usize, part: u32) -> u32 {
-    ROW_BASE + row as u32 * 2 + part
+    ROW_BASE + row as u32 * ROW_PARTS + part
 }
 
 /// What a click on a list screen hit.
@@ -156,18 +172,38 @@ pub(crate) enum Click {
     Import(usize),
 }
 
-/// The flat element list in the C# append order: the rows (body first,
-/// then the action button — the button is the card's appended child, so
-/// the reverse walk tests it first), then Back (appended to the root
-/// after the panel, `:79-81`). `action_rect` picks the row's button rect.
+/// The title panel's rect over the headless font metrics — the hit table's
+/// twin of `draw_chrome_title_back`'s `kit::workshop_title(l.root, title_w)`.
+pub(crate) fn title_rect(
+    l: &ListLayout,
+    lookups: &assets::Lookups,
+    title_key: &str,
+) -> [f32; 4] {
+    let title = crate::lang::text(title_key);
+    let title_w = match &lookups.death_font {
+        Some(f) => font_width(f, &title, 1.0),
+        None => title.chars().count() as f32 * 8.0,
+    };
+    kit::workshop_title(l.root, title_w)
+}
+
+/// The flat element list in the C# append order: the rows (body first, then
+/// the icon area and the action button — both appended children, so the
+/// reverse walk tests the button, then the icon, then the body), then the
+/// inert title panel, then Back (appended to the root after the container,
+/// `UIWorkshopSelectResourcePackToPublish.cs:64-80`). `action_rect` /
+/// `icon_rect` pick the row's button and icon-area rects.
+#[allow(clippy::too_many_arguments)]
 fn elements(
     l: &ListLayout,
     rows: usize,
     row_h: f32,
     scroll: f32,
     action_rect: impl Fn([f32; 4], usize) -> [f32; 4],
+    icon_rect: impl Fn([f32; 4], usize) -> [f32; 4],
+    title: [f32; 4],
 ) -> Vec<framework::Element> {
-    let mut out = Vec::with_capacity(rows * 2 + 1);
+    let mut out = Vec::with_capacity(rows * 3 + 2);
     // The rows ride the translated inner list (`UIList.cs:181`); the
     // viewport stays the `UIList`'s own rect (`UIList.cs:59`).
     let row_rect = [l.list[0], l.list[1] - scroll, l.list[2], l.list[3]];
@@ -176,57 +212,85 @@ fn elements(
         let body = row_part(i, PART_BODY);
         out.push(framework::Element::row(card, body, l.list));
         out.push(framework::Element::row_child(
+            icon_rect(row_rect, i),
+            row_part(i, PART_ICON),
+            body,
+            l.list,
+        ));
+        out.push(framework::Element::row_child(
             action_rect(row_rect, i),
             row_part(i, PART_ACTION),
             body,
             l.list,
         ));
     }
+    // The inert title panel (`:64-69`): appended after the container and
+    // before Back, so the reverse walk tests Back, then title, then rows.
+    out.push(framework::Element::hit(title, TITLE));
     out.push(framework::Element::hit(l.back, BACK));
     out
 }
 
 /// The element under the pointer — `App::front_hit`'s feed for the
 /// pointer machine (the double-click identity).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn hit_element(
     l: &ListLayout,
+    lookups: &assets::Lookups,
+    title_key: &str,
     rows: usize,
     row_h: f32,
     scroll: f32,
     action_rect: impl Fn([f32; 4], usize) -> [f32; 4],
+    icon_rect: impl Fn([f32; 4], usize) -> [f32; 4],
     mouse: Vec2,
 ) -> Option<u32> {
-    framework::get_element_at(&elements(l, rows, row_h, scroll, action_rect), mouse)
+    let title = title_rect(l, lookups, title_key);
+    framework::get_element_at(
+        &elements(l, rows, row_h, scroll, action_rect, icon_rect, title),
+        mouse,
+    )
 }
 
 /// The click table over the scrolled list. `double_click` is the pointer
-/// machine's `DoubleClick` for this press — the card body's
-/// `OnLeftDoubleClick` publishes/imports exactly like the button.
+/// machine's `DoubleClick` for this press — the card body's and the icon
+/// area's `OnLeftDoubleClick` publish/import exactly like the button.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn click_at(
     l: &ListLayout,
+    lookups: &assets::Lookups,
+    title_key: &str,
     rows: usize,
     row_h: f32,
     scroll: f32,
     action_rect: impl Fn([f32; 4], usize) -> [f32; 4],
+    icon_rect: impl Fn([f32; 4], usize) -> [f32; 4],
     mouse: Vec2,
     double_click: bool,
     import: bool,
 ) -> Click {
-    let Some(id) = hit_element(l, rows, row_h, scroll, action_rect, mouse) else {
+    let Some(id) =
+        hit_element(l, lookups, title_key, rows, row_h, scroll, action_rect, icon_rect, mouse)
+    else {
         return Click::None;
     };
     if id == BACK {
         return Click::Back;
     }
-    let row = ((id - ROW_BASE) / 2) as usize;
-    let part = (id - ROW_BASE) % 2;
+    // The inert title panel swallows its overlap band (`:64-69`).
+    if id == TITLE || id < ROW_BASE {
+        return Click::None;
+    }
+    let row = ((id - ROW_BASE) / ROW_PARTS) as usize;
+    let part = (id - ROW_BASE) % ROW_PARTS;
     match part {
         PART_ACTION => {
             if import { Click::Import(row) } else { Click::Publish(row) }
         }
-        // The body: only the double-click subscription fires
-        // (`base.OnLeftDoubleClick`, `:82` and twins).
-        _ if double_click => {
+        // The body and the icon area: only the double-click subscription
+        // fires (`base.OnLeftDoubleClick`, `:82` and twins; `_iconArea`
+        // `:56`, `_worldIcon` `UIWorkshopPublishWorldListItem.cs:36`).
+        PART_BODY | PART_ICON if double_click => {
             if import { Click::Import(row) } else { Click::Publish(row) }
         }
         _ => Click::None,
@@ -376,6 +440,12 @@ pub(crate) fn publish_button_size_headless(lookups: &assets::Lookups) -> [f32; 2
 /// The pack row's Publish button rect for the click table / hit ids.
 pub(crate) fn pack_action_rect(lookups: &assets::Lookups, row_rect: [f32; 4], i: usize) -> [f32; 4] {
     publish_row(row_rect, i, 72.0, 72.0, publish_button_size_headless(lookups), 0.0).publish
+}
+
+/// The pack row's `_iconArea` rect for the click table (72x72, `Left 4`,
+/// `UIWorkshopPublishResourcePackListItem.cs:49-55`; c1205).
+pub(crate) fn pack_icon_rect(lookups: &assets::Lookups, row_rect: [f32; 4], i: usize) -> [f32; 4] {
+    publish_row(row_rect, i, 72.0, 72.0, publish_button_size_headless(lookups), 0.0).icon
 }
 
 // --- The pack-publish screen's draw ------------------------------------------
@@ -666,6 +736,17 @@ pub(crate) fn world_action_rect(lookups: &assets::Lookups, row_rect: [f32; 4], i
     .publish
 }
 
+/// The world row's `_worldIcon` rect for the click table (60x58,
+/// `UIWorkshopPublishWorldListItem.cs:33-37`; c1205).
+pub(crate) fn world_icon_rect(lookups: &assets::Lookups, row_rect: [f32; 4], i: usize) -> [f32; 4] {
+    publish_row(
+        row_rect, i, 60.0, 58.0,
+        publish_button_size_headless(lookups),
+        size_plate_extra(),
+    )
+    .icon
+}
+
 /// `UIWorkshopSelectWorldToPublish.Draw` (`:151-160` → `base.Draw`): the
 /// shared chrome plus one `UIWorkshopPublishWorldListItem` per valid
 /// world (`:107-139`'s DrawSelf — the name, the difficulty/size plates,
@@ -861,6 +942,12 @@ pub(crate) fn import_action_rect(lookups: &assets::Lookups, row_rect: [f32; 4], 
     let btn = lookups.card_buttons[0]
         .map_or([22.0, 22.0], |s| [s.width as f32, s.height as f32]);
     import_row(row_rect, i, btn, [0.0, 0.0], 4.0, 27.0, size_plate_extra()).play
+}
+
+/// The import row's `_worldIcon` rect for the click table (60x58 at the
+/// inner top, `UIWorkshopImportWorldListItem.cs:38-41`; c1205).
+pub(crate) fn import_icon_rect(_lookups: &assets::Lookups, row_rect: [f32; 4], i: usize) -> [f32; 4] {
+    import_row(row_rect, i, [22.0, 22.0], [0.0, 0.0], 4.0, 27.0, size_plate_extra()).icon
 }
 
 /// `UIWorkshopImportWorldListItem.DrawPanel` (`:144-149`): the

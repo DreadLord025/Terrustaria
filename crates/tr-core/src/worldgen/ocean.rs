@@ -84,7 +84,7 @@ fn apply_coating(world: &mut World, x: i32, y: i32, coating: (u8, bool, bool)) {
 /// `Slope` clears slope and halfBrick (`Tile.cs:773-777`). The wall, liquid,
 /// wiring and the actuator/`inActive` bits survive.
 #[inline]
-fn clear_place_tile_target(world: &mut World, x: i32, y: i32) {
+pub(crate) fn clear_place_tile_target(world: &mut World, x: i32, y: i32) {
     let idx = world.index(x, y);
     {
         let t = &mut world.tiles[idx];

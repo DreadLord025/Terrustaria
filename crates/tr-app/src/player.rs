@@ -3802,6 +3802,10 @@ pub struct Player {
     /// `Player.mount` (`Player.cs:2110`): the mount instance state — the data
     /// table and the state core live in the `mount` module.
     pub mount: crate::mount::MountState,
+    /// `Player.doorHelper` (`Player.cs:2898`, `new DoorOpeningHelper()` `:56774`):
+    /// the automatic door/tall-gate helper (`world_sim/door_helper.rs`,
+    /// `DoorOpeningHelper.Update` called at `Player.cs:24881`).
+    pub door_helper: crate::world_sim::door_helper::DoorOpeningHelper,
     /// `Player.autoJump` (`Player.cs:2704`): the vanilla auto-jump flag —
     /// cleared by `ResetEffects` (`:18886`), granted by the equip rows (Frog
     /// Leg 2423 `:14882`; 3990 `:14494`, 3994 `:14520`, 3995 `:14526`,
@@ -4047,7 +4051,9 @@ pub struct Player {
     /// `Next(2) == 0` noGravity roll. The flag carries the transition
     /// EDGE (both directions — the C# plays on the un-stone too); the
     /// drain owns the audio device, the dust pool and `UpdatePlayers`.
-    pending_stoned_transition: bool,
+    /// c26658 — the box is snapshotted at the edge (pre-movement, the C#
+    /// `:25398` slot); the drain uses it instead of the post-move position.
+    pending_stoned_transition: Option<StonedDust>,
     /// W4-e10 — the hive/honey landing cue (`Player.MakeFloorDust`'s
     /// Falling arm, `Player.cs:23830`: `PlaySound(SoundID.Item177,
     /// (int)Center.X, (int)Bottom.Y)`) — `(x, y)` truncated in the drain;
@@ -4139,7 +4145,9 @@ pub struct Player {
     /// text (`PickupItem` `:35062` → `Heal` `:35117`) — the same queue
     /// convention as `pending_mana_effect`, drained by the items pass (the
     /// pickup site owns the combat-text pool + the `UpdatePlayers` stream).
-    pending_heal_effect: Option<i32>,
+    /// c26661-63: a FIFO queue (HealEffect fires on EVERY Heal call,
+    /// `Player.cs:35449-35460`); a single Option slot dropped earlier heals.
+    pending_heal_effect: Vec<i32>,
     /// S1-C-7 wave B: the accepted-hurt retaliation request (`Player.Hurt`'s
     /// `ImmunityCooldownID.Sets.Retaliate` block, `Player.cs:38401-38517`).
     /// `hurt_inner` has no NPC list / projectile pool, so it records the
@@ -5498,6 +5506,19 @@ const SUMMON_BUFF_ARMS: [SummonBuffArm; 29] = [
     }, // :10957
 ];
 
+/// c26615/c26616 — the App-side inputs the `QuickGrapple` call site
+/// (`Player.cs:27670-27681`, inside `Player.Update`) needs while the tick
+/// body runs in `update_with_grapple_pooled`: the `&mut Audio` for the
+/// fire's `UseSound`, the mouse world aim, the owner index, and the port's
+/// `Main.LocalPlayerHasPendingInventoryActions` stand-in
+/// (`editing.rs:3775-3776`).
+pub(crate) struct QuickGrappleInputs<'a> {
+    pub(crate) audio: &'a mut crate::audio::Audio,
+    pub(crate) mouse_world: Vec2,
+    pub(crate) owner: u8,
+    pub(crate) pending_inventory_actions: bool,
+}
+
 impl Player {
     /// `Player.iceSkate` (`Player.cs:1088`): the Ice Skates / Dunerider Boots
     /// grant. The field is private to this module; the tile pass's
@@ -6553,6 +6574,7 @@ impl Player {
             dash_time: 0,
             dash_control: 0,
             dash_delay: 0,
+            door_helper: crate::world_sim::door_helper::DoorOpeningHelper::default(),
             eoc_dash: 0,
             eoc_hit: -1,
             right_prev: false,
@@ -6609,7 +6631,7 @@ impl Player {
             wet_del_skipped: None,
             pending_drown_sound: false,
             pending_mana_full: false,
-            pending_stoned_transition: false,
+            pending_stoned_transition: None,
             pending_honey_land_sound: None,
             flap_sound: false,
             wing_frame: 0,
@@ -6624,7 +6646,7 @@ impl Player {
             hide_wolf: false,
             hide_merman: false,
             pending_mana_effect: None,
-            pending_heal_effect: None,
+            pending_heal_effect: Vec::new(),
             pending_retaliate: None,
             pending_solar_blast: None,
             pending_hurt_text: None,
@@ -7568,8 +7590,8 @@ impl Player {
 
     /// W4-e10 — takes the petrification-transition flag
     /// (`Player.cs:25225`, `PlaySound(0, position)` + the 20-dust burst).
-    pub(crate) fn take_stoned_transition(&mut self) -> bool {
-        std::mem::take(&mut self.pending_stoned_transition)
+    pub(crate) fn take_stoned_transition(&mut self) -> Option<StonedDust> {
+        self.pending_stoned_transition.take()
     }
 
     /// W4-e10 — takes the hive/honey landing cue
@@ -7792,7 +7814,11 @@ impl Player {
     /// `Player.cs:4511-4518`) — the caller owns `Main.combatText`
     /// (the `take_mana_effect` convention).
     pub(crate) fn take_heal_effect(&mut self) -> Option<i32> {
-        self.pending_heal_effect.take()
+        if self.pending_heal_effect.is_empty() {
+            None
+        } else {
+            Some(self.pending_heal_effect.remove(0))
+        }
     }
 
     /// `Player.Heal(int)` (`Player.cs:35449-35460`): `statLife += amount`,
@@ -7802,7 +7828,7 @@ impl Player {
     /// 35 broadcast (`:4514-4517`) is MP-only.
     pub(crate) fn heal(&mut self, amount: i32) {
         self.hp += amount;
-        self.pending_heal_effect = Some(amount);
+        self.pending_heal_effect.push(amount);
         if self.hp > self.stat_life_max2 {
             self.hp = self.stat_life_max2;
         }
@@ -8474,7 +8500,7 @@ impl Player {
         self.pending_sticky_kill = None;
         self.pending_tile_kills.clear();
         self.pending_mana_effect = None;
-        self.pending_heal_effect = None;
+        self.pending_heal_effect.clear();
         self.pending_retaliate = None;
         self.pending_solar_blast = None;
         self.pending_ground_pound = None;
@@ -8493,7 +8519,7 @@ impl Player {
         self.pending_splash_sound = None;
         self.pending_drown_sound = false;
         self.pending_mana_full = false;
-        self.pending_stoned_transition = false;
+        self.pending_stoned_transition = None;
         self.pending_honey_land_sound = None;
         self.pending_flap_sound = None;
         self.pending_dismount = false;
@@ -11260,8 +11286,9 @@ impl Player {
     /// `:2476`) after `Player.ResetEffects`' journey block
     /// (`:18916-18928`): the base 5, or `5 * 2 + 8 = 18` while the
     /// `FarPlacementRangePower` is enabled. The C# gates the doubling on
-    /// `Main.IsJourneyMode`; the port has no journey-difficulty flag, so the
-    /// power's own toggle is the gate.
+    /// `Main.IsJourneyMode` (`Main.cs:2833`, `game_mode == 3`); the port
+    /// stamps `far_placement_range` already gated in `world_sim/player.rs`, so
+    /// the flag is the effective post-`ResetEffects` value.
     ///
     /// S1-P-i43: the per-tick static writes AFTER the journey block ride in
     /// too — `UpdateEquips`' `equippedAnyTileRangeAcc` +3/+2
@@ -14250,6 +14277,177 @@ impl Player {
         self.coat = coat;
     }
 
+    /// c26615/c26616 — `Player.QuickGrapple` (`Player.cs:6282-6478`) at its
+    /// `Player.Update` call site (`:27670-27681`, the `Main.myPlayer` block
+    /// after `GrabItems` `:27614` and `HorizontalMovement` `:26873`, before
+    /// `Update_NPCCollision` `:27801` / `GrappleMovement` `:27847`). The
+    /// `controlHook` press edge latches `releaseHook` every tick; a press
+    /// fires one hook aimed at the mouse world position.
+    pub(crate) fn quick_grapple_tick(
+        &mut self,
+        world: &World,
+        input_hook: bool,
+        pool: Option<&mut ProjectilePool>,
+        audio: Option<&mut crate::audio::Audio>,
+        rng: &mut dyn tr_core::loot::DropRng,
+        mouse_world: Vec2,
+        owner: u8,
+        inventory: Option<&[ItemSlot; INV]>,
+        misc_equips: Option<&[ItemSlot]>,
+        pending_inventory_actions: bool,
+        hook_type: Option<i32>,
+    ) {
+        // `:27670-27681` — `if (controlHook) { if (releaseHook) QuickGrapple();
+        // releaseHook = false; } else releaseHook = true;`.
+        let hook_edge = if input_hook {
+            let edge = self.release_hook;
+            self.release_hook = false;
+            edge
+        } else {
+            self.release_hook = true;
+            false
+        };
+        // `:6298-6301` — `CCed || tongued || dead` refuses the fire BEFORE any
+        // dismount (the C# never reaches `TryDismount`).
+        if !hook_edge || self.cced() || self.tongued || self.dead {
+            return;
+        }
+        // `Player.QuickGrapple_GetItemToUse` (`Player.cs:6470-6489`): the
+        // grapple slot (the misc-equip 4) first, then the inventory — the
+        // first item whose `shoot` is a grappling hook. The C# returns on a
+        // null item (`:6320-6323`) BEFORE any dismount; `TR_HOOK` is only an
+        // explicit screenshot/test pin, never a default grant.
+        let item_hook = match (misc_equips, inventory) {
+            (Some(misc), Some(inv)) => crate::grapple::quick_grapple_item_kind(misc, inv),
+            _ => None,
+        };
+        if item_hook.is_none() && hook_type.is_none() {
+            return;
+        }
+        // `:6325-6333` — `flag3 = mount.Active && DismountOnItemUse &&
+        // CanDismount && noItems && !cursed; if (noItems && !flag3) return;`.
+        // `ignoreCursed` is false here, so `can_use_item_past_no_items` is
+        // the exact test.
+        if !self.can_use_item_past_no_items(world, false) {
+            return;
+        }
+        // `:6334-6337` — a mount not in the CanUseHooks set dismounts before
+        // the use check (the set is {54, 57-60}, `mount::can_use_hooks`).
+        if self.mount.is_active() && !crate::mount::can_use_hooks(self.mount.kind()) {
+            self.try_dismount(world);
+        }
+        // `:6324-6327` — `if (!ItemCheck_TryStartUse(item)) return;`. For a
+        // hook item the TryStartUse cascade (`:52681-52700`) reduces to
+        // `ItemCheck_CheckCanUse_Inner`'s pending-inventory refusal
+        // (`:52704-52707`, port stand-in `pending_inventory_actions`: cursor
+        // stack / armed fake cursor) plus the noItems gate (`:52801-52809`);
+        // hook items carry no mana, potion, tile-wand or fishing-pole arms,
+        // so ActuallyPayMana / KillDirtBlock / PullFishingBobbers never trip.
+        // A refusal exits QuickGrapple ONLY — the rest of Player.Update runs.
+        if pending_inventory_actions || !self.can_use_item_past_no_items(world, false) {
+            return;
+        }
+        let Some(pool) = pool else {
+            return;
+        };
+        // `:6328-6352` — the owner's in-flight and attached hook counts.
+        let (flight, attached) = pool.hook_counts(owner);
+        let mut kind = item_hook
+            .map(|(_, shoot)| shoot)
+            .or_else(|| hook_type.map(|h| h as u16))
+            .unwrap_or(crate::projectile::HOOK);
+        // `:6342-6398` — the budgets read the ORIGINAL `item.shoot` (`num`),
+        // before the kind cycles rewrite it.
+        let original_shoot = kind;
+        // `:6385-6389` — the in-flight gate (`num4 >= max(1, num6 - num5)`):
+        // returns from QuickGrapple only.
+        if !crate::grapple::fire_allowed(flight, attached, original_shoot) {
+            return;
+        }
+        // `:6390-6393` — a DismountsOnItemUse mount early-dismounts once the
+        // budget passed, before the blacklist rebuild and the UseSound.
+        if self.mount.is_active() && self.mount.dismount_on_item_use() {
+            self.try_early_dismount(world);
+        }
+        // `:6394` — rebuild the owner's refused-tile set before the fire.
+        pool.rebuild_hook_blacklist(world, owner);
+        // `:6395` — `SoundEngine.PlaySound(item.UseSound, position)` at the
+        // TOP-LEFT after the fire-time gates, before the recycle/spawn. The
+        // case-2 pitch draw rides `UpdatePlayers` (`Main.cs:18034`).
+        if let (Some((item_kind, _)), Some(audio)) = (item_hook, audio) {
+            if let Some((idx, pitch)) = crate::item::initial_use_sound(item_kind) {
+                if let Some(ur) = rng.as_unified_random() {
+                    audio.play_use_sound(idx, self.x, self.y, pitch, ur);
+                }
+            }
+        }
+        // `:6400-6402` — the spawn reads `item.shootSpeed`/`damage`/`knockBack`.
+        let (shoot_speed, damage, knock_back) = item_hook
+            .and_then(|(item_kind, _)| crate::itemdata::ITEMS.get(item_kind as usize))
+            .map(|d| (d.shoot_speed, d.damage.max(0), d.knock_back))
+            .unwrap_or((11.5, 0, 7.0));
+        // `:6403-6406` — the recycle: the lowest-`timeLeft` hook dies once
+        // the total reaches `num7` (the ORIGINAL shoot's budget).
+        if crate::grapple::recycles_oldest(flight, attached, original_shoot) {
+            if let Some(i) = pool
+                .slots()
+                .iter()
+                .enumerate()
+                .filter(|(_, pr)| {
+                    pr.active
+                        && pr.owner == owner
+                        && crate::projectile::proj_data(pr.kind).is_some_and(|d| d.ai_style == 7)
+                })
+                .min_by_key(|(_, pr)| pr.time_left)
+                .map(|(i, _)| i)
+            {
+                pool.kill(i);
+            }
+        }
+        // `:6420-6428` — the Dual Hook's colour swap: a blue head (73)
+        // already out means the new shot is the red one (74).
+        if original_shoot == crate::projectile::DUAL_HOOK_BLUE {
+            let blue_out = pool.slots().iter().any(|pr| {
+                pr.active && pr.owner == owner && pr.kind == crate::projectile::DUAL_HOOK_BLUE
+            });
+            if blue_out {
+                kind = crate::grapple::dual_next_kind(true);
+            }
+        }
+        // `:6430-6458` — the Lunar cycle (item 3572): the highest-`timeLeft`
+        // in-flight kind steps 646→647→648→649→646; the scan keeps the FIRST
+        // slot on a `timeLeft` tie.
+        if item_hook.is_some_and(|(item_kind, _)| item_kind == 3572) {
+            let mut best_kind: Option<u16> = None;
+            let mut best_time = -1i32;
+            for pr in pool.slots() {
+                if pr.active
+                    && pr.owner == owner
+                    && (crate::projectile::LUNAR_HOOK_SOLAR..=crate::projectile::LUNAR_HOOK_STARDUST)
+                        .contains(&pr.kind)
+                    && (best_time == -1 || best_time < pr.time_left)
+                {
+                    best_kind = Some(pr.kind);
+                    best_time = pr.time_left;
+                }
+            }
+            kind = crate::grapple::next_lunar_kind(best_kind);
+        }
+        // `:6460-6478` — the aim at the mouse world position, the velocity
+        // the unit aim times `item.shootSpeed`, spawned at the player center.
+        let center = Vec2::new(self.x + self.width * 0.5, self.y + self.height * 0.5);
+        let _spawned = pool.spawn_hook(
+            kind,
+            center,
+            mouse_world,
+            shoot_speed,
+            damage,
+            knock_back,
+            owner,
+            self.facing,
+        );
+    }
+
     /// One fixed 60 Hz step.
     /// The test-facing tick wrapper: the C# `Player.Update` reads the global
     /// `Main.rand`; the port threads the caller's stream (`update_with_grapple`).
@@ -14308,6 +14506,7 @@ impl Player {
             npcs,
             talk_npc,
             allow_rain,
+            None,
             None,
             None,
             None,
@@ -14400,6 +14599,10 @@ impl Player {
         // `UpdatePetLight` (`:25754-25755`) read the equipped slots right
         // after `UpdateBuffs`, inside this tick. `None` = the no-wiring wrapper.
         misc_equips: Option<&[ItemSlot]>,
+        // c26615 — the App-side `QuickGrapple` inputs (`Audio`, mouse world
+        // aim, owner index, pending inventory actions); `None` in the test
+        // wrapper (the latch still runs, no fire).
+        quick_grapple: Option<QuickGrappleInputs<'_>>,
     ) {
         // `Player.cs:25479`: the fall block's `velocity.Y == 0f` test reads the
         // END-OF-PREVIOUS-TICK velocity (the C# check sits at the top of
@@ -14883,7 +15086,14 @@ impl Player {
             }
             // `Player.cs:25405`: the transition's Dig-0 plays on BOTH edges;
             // the 20-dust burst (`:25405-25413`) rides the same edge gate.
-            self.pending_stoned_transition = true;
+            // c26658: snapshot the PRE-movement box (the C# slot is ahead of
+            // HorizontalMovement) — the drain must not read the moved p.x/p.y.
+            self.pending_stoned_transition = Some(StonedDust {
+                x: self.x,
+                y: self.y,
+                width: WIDTH,
+                height: self.height,
+            });
         }
         self.last_stoned = stoned;
 
@@ -18126,6 +18336,39 @@ impl Player {
         // the function itself carries the `CanUseWingAbilities` gate
         // (`!merman && !isPerformingJump_DownDash`) — a08-p46-5.
         self.hover_dampening();
+        // c26615/c26616 — `Player.cs:27612-27681`: `GrabItems` (`:27614`) then
+        // the `Main.myPlayer` block's `controlHook` / `releaseHook` ->
+        // `QuickGrapple()` (`:27670-27681`), AFTER the
+        // ResetEffects/UpdateBuffs/UpdateEquips/movement body and BEFORE
+        // `Update_NPCCollision` (`:27801`) / `GrappleMovement` (`:27847`) /
+        // `StickyMovement` (`:27848`) / the wet block (`:27855+`). The port's
+        // GrabItems runs in the items pass (`world_sim/items.rs`).
+        {
+            let hook_type = crate::env::hook_type();
+            let (quick_audio, quick_mouse, quick_owner, quick_pending) =
+                match quick_grapple.as_mut() {
+                    Some(q) => (
+                        Some(&mut *q.audio),
+                        q.mouse_world,
+                        q.owner,
+                        q.pending_inventory_actions,
+                    ),
+                    None => (None, Vec2::ZERO, 0, false),
+                };
+            self.quick_grapple_tick(
+                world,
+                input.hook,
+                projectiles.as_deref_mut(),
+                quick_audio,
+                &mut *rng,
+                quick_mouse,
+                quick_owner,
+                inventory,
+                misc_equips,
+                quick_pending,
+                hook_type,
+            );
+        }
         // c1314 — `Player.cs:27847-27848`: `GrappleMovement()` runs AFTER
         // the flight/fall-cap chain and the hover dampening, BEFORE
         // `StickyMovement()` — the pull REPLACES the velocity (the vector to
@@ -18168,238 +18411,12 @@ impl Player {
         // the port has no gravity flip. The clamp capped the flipper/merman
         // swim ascent (−6.01) to −3.33; it is removed with the swim port.
 
-        // `Player.cs:28265-28371`: the `Minecart.TrackCollision` slot — it runs
-        // before the integration because it snaps Y itself and rewrites the
-        // velocity (pitfall §10.3: X moves in the integration below).
-        // `Player.cs:28265` — `oldPosition = position` BEFORE
-        // `Minecart.TrackCollision` (`:28315`), so the pressure-plate sweep
-        // compares the pre-snap position (a08-p33-2).
-        self.old_x = self.x;
-        self.old_y = self.y;
-        // c13267/c13268 — `Player.cs:28267-28275`: `falling` is captured from
-        // the PRE-TrackCollision velocity (the C# computes it ahead of
-        // `Minecart.TrackCollision` `:28315`), not from the rewritten
-        // `self.vy` the track block writes back below.
-        let falling = self.vy > gravity || self.vy < -gravity;
-        let was_on_track = self.on_track; // `:28287` `flag32` - the off-rail JumpingSound delegate (the fart carts' Item16, see below)
-        self.on_track = false; // `:28288`
-        let mut hit_switch_flag = false; // `flag33`
-        // `Mount.UpdateEffects` 57-60 (`Mount.cs:5233-5242`) + `Player.cs:18930`:
-        // the live `MinecartSettings` of the mounted type (roller skates override
-        // the defaults; every cart keeps `Default`).
-        let cart_settings = crate::minecart::MinecartSettings::for_mount(self.mount.kind());
-        // c1316 — `Player.cs:28290`: the TrackCollision block is gated on
-        // `mount.Active && mount.AnyTrackRider` (carts AND the roller skates
-        // 57-60 via `CanRideMinecartTracks`), not the cart-only latch.
-        if self.any_track_rider() {
-            // `Player.cs:28292`: `fartKartCloudDelay = Math.Max(0,
-            // fartKartCloudDelay - 1)` per track-rider tick.
-            self.fart_kart_cloud_delay = (self.fart_kart_cloud_delay - 1).max(0);
-            // `:28294-28308`: `if (ignoreWater || merman) 1f; else if
-            // (shimmerWet) 0.25; else if (honeyWet) 0.25; else (!wet) ? 1 : 0.5`.
-            // `ignore_water` and `merman` both exist on the port (a08-p33-3).
-            let scale = if self.ignore_water || self.merman {
-                1.0
-            } else if self.shimmer_wet {
-                0.25
-            } else if self.honey_wet {
-                0.25
-            } else if !self.wet {
-                1.0
-            } else {
-                0.5
-            };
-            // `Player.cs:28315` passes the LIVE `height` (the mounted box,
-            // `42 + heightBoost`). c1317.
-            let body_h = self.height as i32;
-            // `Player.cs:28310-28315` + `Minecart.cs:809-813`: the landing
-            // event fires mid-call with the pre-resolve `Position` and the
-            // rotation the caller set before the call — both captured here.
-            let pre_pos = Vec2::new(self.x, self.y);
-            let pre_rotation = self.full_rotation;
-            let pre_vel = Vec2::new(self.vx, self.vy);
-            let mut pos = Vec2::new(self.x, self.y);
-            let mut vel = Vec2::new(self.vx, self.vy);
-            vel *= scale;
-            // `:28315` — `controlDown`/`controlUp` are the follow flags
-            // (`control_up` is live from `input.up`).
-            let flags = minecart::track_collision_with(
-                world,
-                &mut pos,
-                &mut vel,
-                &mut self.last_boost,
-                WIDTH as i32,
-                body_h,
-                self.control_down,
-                self.control_up,
-                self.fall_start2,
-                false,
-                cart_settings,
-            );
-            vel /= scale;
-            // `:28317-28321` — a non-cart rider whose call tripped none of the
-            // track flags (on-track, ramp, boosters) restores the pre-call
-            // position/velocity (the base cart skips this guard).
-            if !crate::mount::is_cart(self.mount.kind())
-                && !flags.used_ramp()
-                && !flags.on_track()
-                && !flags.boost_left()
-                && !flags.boost_right()
-            {
-                pos = pre_pos;
-                vel = pre_vel;
-            }
-            // `:28317-28321` — the non-cart position restore never fires for
-            // carts (`!this.mount.Cart` gate).
-            if flags.on_track() {
-                self.on_track = true; // `:28324`
-                // `:28325-28326` — the rail-slope visual correction.
-                let (gfx, rot) = minecart::track_rotation_with(
-                    world,
-                    pos + vel,
-                    WIDTH as i32,
-                    body_h,
-                    self.control_down,
-                    self.control_up,
-                    cart_settings,
-                );
-                self.gfx_off_y = gfx;
-                self.full_rotation = rot;
-                self.full_rotation_origin = ((WIDTH / 2.0), body_h as f32);
-            }
-            // `:28328-28330`: the riding-off-rail `MinecartJumpingSound`
-            // delegate - EMPTY for the base cart (`DelegateMethods.cs:244-
-            // 246`); W4-c14: the Fart/Terra-Fart carts (51/53) play Item16
-            // (`JumpingSoundFart`, `:308-312`) at the POST-call position.
-            if was_on_track && !self.on_track && matches!(self.mount.kind(), 51 | 53) {
-                minecart::minecart_jumping_sound_fart(
-                    &mut self.pending_cart_sounds,
-                    &mut self.pending_fart_clouds,
-                    pos,
-                    WIDTH as i32,
-                    body_h,
-                    vel,
-                    self.mount.kind(),
-                );
-            }
-            if flags.landing {
-                // `Minecart.cs:820-827`: the landing check -
-                // `MinecartLandingSound` (Item53) + a 10-spark burst, both
-                // with the pre-call position and rotation captured above.
-                // W4-c14: the fart carts' delegate plays Item16 THEN
-                // Item53 (`LandingSoundFart`, `DelegateMethods.cs:315-320`);
-                // the Meowmere cart (33) plays the case-37 style-5 cue
-                // (`Mount.MeowcartLandingSound`, `Mount.cs:664-667`).
-                if matches!(self.mount.kind(), 51 | 53) {
-                    minecart::minecart_landing_sound_fart(
-                        &mut self.pending_cart_sounds,
-                        &mut self.pending_fart_clouds,
-                        pre_pos,
-                        WIDTH as i32,
-                        body_h,
-                        pre_vel * scale,
-                        self.mount.kind(),
-                    );
-                } else if self.mount.kind() == 33 {
-                    minecart::meowcart_landing_sound(
-                        &mut self.pending_cart_sounds,
-                        pre_pos,
-                        WIDTH as i32,
-                        body_h,
-                    );
-                } else {
-                    minecart::minecart_landing_sound(
-                        &mut self.pending_cart_sounds,
-                        pre_pos,
-                        WIDTH as i32,
-                        body_h,
-                    );
-                }
-                minecart::wheel_sparks_with(
-                    &mut self.pending_sparks,
-                    &mut self.spark_rng,
-                    pre_pos,
-                    WIDTH as i32,
-                    body_h,
-                    10,
-                    pre_rotation,
-                    minecart::spark_variant_of(self.mount.kind()),
-                    cart_settings,
-                );
-            }
-            if flags.bouncy_bumper() {
-                // `:28332-28352`: the sprite flip follows the held direction
-                // keys; the body direction follows the flipped roll.
-                if self.control_left || self.control_right {
-                    self.cart_flip = !self.cart_flip;
-                }
-                if vel.x > 0.0 {
-                    self.facing = 1;
-                } else if vel.x < 0.0 {
-                    self.facing = -1;
-                }
-                // `:28353`: `MinecartBumperSound` → Item56, at the
-                // post-TrackCollision position (`base.position`, pre-integration).
-                // W4-c14: the Meowmere cart (33) plays the case-37 style-3
-                // cue instead (`Mount.MeowcartBumperSound`, `Mount.cs:669-672`);
-                // the fart carts play Item16 THEN Item56 (`BumperSoundFart`,
-                // `DelegateMethods.cs:322-327`).
-                if self.mount.kind() == 33 {
-                    minecart::meowcart_bumper_sound(
-                        &mut self.pending_cart_sounds,
-                        pos,
-                        WIDTH as i32,
-                        body_h,
-                    );
-                } else if matches!(self.mount.kind(), 51 | 53) {
-                    minecart::minecart_bumper_sound_fart(
-                        &mut self.pending_cart_sounds,
-                        &mut self.pending_fart_clouds,
-                        pos,
-                        WIDTH as i32,
-                        body_h,
-                        vel,
-                        self.mount.kind(),
-                    );
-                } else {
-                    minecart::minecart_bumper_sound(
-                        &mut self.pending_cart_sounds,
-                        pos,
-                        WIDTH as i32,
-                        body_h,
-                    );
-                }
-            }
-            if flags.hit_switch() {
-                hit_switch_flag = true; // `:28355-28358`
-            }
-            if flags.used_ramp() {
-                // `:28359-28362` — the gravity-freeze grant, truncated:
-                // `(int)(Min(1, |vx| / mount.RunSpeed) * 20)`. c1318 — the
-                // divisor is `mount.RunSpeed` (Super Cart 20), not 13.
-                self.cart_ramp_time = cart_ramp_time_ticks(vel.x, self.mount.run_speed());
-            }
-            if flags.boost_left() {
-                self.track_boost -= minecart::BOOSTER_SPEED; // `:28363-28366`
-            }
-            if flags.boost_right() {
-                self.track_boost += minecart::BOOSTER_SPEED; // `:28367-28370`
-            }
-            self.x = pos.x;
-            self.y = pos.y;
-            self.vx = vel.x;
-            self.vy = vel.y;
-        }
-        // The AABB resolve (`TileCollision` + the step/slope helpers): the
-        // velocity phase above only shaped `velocity`; this integrates it.
-        // (The `oldPosition` capture moved above `Minecart.TrackCollision` —
-        // `Player.cs:28265` precedes `:28315`; a08-p33-2.)
-        // W4-f3 seal (KEEP-E1, e1 3245d624 / g66 248f0ff4d) — `Player.cs:28267-
-        // 28275`: the `falling` flag (captured pre-TrackCollision above) is the
-        // PRE-integration velocity (|vy| > gravity), so a landing tick arrives
-        // at FloorVisuals (`:28481`) with vy == 0 but falling == true and fires
-        // the 20-dust burst.
-        self.move_vanilla(world, input.down, gravity);
+        // `Player.cs:28265-28371` + `:28231-28238`: `move_vanilla` now owns
+        // the whole MoveVanilla prologue in source order (decay, Lava Shark,
+        // ice/cracked-brick breaks, slope/step, oldPosition, falling,
+        // TrackCollision, vortex debuff) and returns `(hit_switch_flag,
+        // falling)` for the post-integration track-switch trip / FloorVisuals.
+        let (hit_switch_flag, falling) = self.move_vanilla(world, input.down, gravity, rng);
         // `Player.cs:28058-28061`: leaving the liquid clamps a held jump boost
         // to `jumpHeight / 5` unless a slime mount's wet window is armed. The
         // exit edge is recorded by `update_wet_contact` (the C# wet block
@@ -18413,6 +18430,7 @@ impl Player {
         // post-integration magnet tile (net message 59 is out of scope; the
         // caller applies `Wiring::hit_switch`).
         if hit_switch_flag {
+            let cart_settings = crate::minecart::MinecartSettings::for_mount(self.mount.kind());
             let m = minecart::magnet_position_with(
                 Vec2::new(self.x, self.y),
                 WIDTH as i32,
@@ -20917,10 +20935,11 @@ impl Player {
             if self.dash <= 0 {
                 return;
             }
+            // `:21540` — `doorHelper.AllowOpeningDoorsByVelocityAloneForATime(
+            // num17 * 3)`: an active dash lets the velocity alone open doors.
+            self.door_helper
+                .allow_opening_doors_by_velocity_alone_for_a_time(cooldown * 3);
             // W4-f3 — `:21541`: an active dash cancels the Vortex stealth.
-            // `:21540` (`doorHelper.AllowOpeningDoorsByVelocityAloneForATime(
-            // num17 * 3)`) is still unported — the port has no
-            // `Player.DoorHelper` at all (a08-p39-8 PARTIAL).
             self.vortex_stealth_active = false;
             if self.vx > threshold || self.vx < -threshold {
                 self.vx *= fast;
@@ -23611,9 +23630,12 @@ impl Player {
         // `Mount.cs:5233-5242` (`UpdateEffects` cases 57-60): the roller-skate
         // mounts override the per-tick `MinecartSettings` (magnet Y 26→21,
         // texture width 50→4, magnet X 2, wheel X 4). `MinecartSettings::for_mount`
-        // derives that for the track physics/sparks. The door helper
-        // (`doorHelper.AllowOpeningDoorsByVelocityAloneForATime(60)`) has no
-        // runtime port (`DoorOpeningHelper.Update` is unported).
+        // derives that for the track physics/sparks, and the mount lets the
+        // velocity alone open doors (`:5241`).
+        if crate::mount::is_roller_skates(self.mount.kind()) {
+            self.door_helper
+                .allow_opening_doors_by_velocity_alone_for_a_time(60);
+        }
         // W4-f6 wiring — the `UpdateEffects` dust arms (the switch at
         // `Mount.cs:4866`), queued at their case positions: the gem carts
         // (:4922-4942) run BEFORE the stat arms below, the steam/exhaust/
@@ -28810,7 +28832,6 @@ impl Player {
                 fall2,
                 down,
                 gravity,
-                falling,
             );
             vel[0] = saved_vx;
         }
@@ -28861,6 +28882,7 @@ impl Player {
         // a probe-set `up`; the port leaves that false.
         // The original gates jumps on `velocity.Y == 0f` after collision.
         self.on_ground = self.vy == 0.0;
+        (hit_switch_flag, falling)
     }
 
     /// a08-p52-4 — `Player.DryCollision` for the vertical re-resolution arms
@@ -28881,7 +28903,6 @@ impl Player {
         fall2: bool,
         down: bool,
         gravity: f32,
-        _falling: bool,
     ) {
         self.liquid_step = 1.0;
         let substep = 16.0f32.min(body_w - 0.5).min(body_h - 0.5);
@@ -34341,6 +34362,7 @@ mod tests {
             Some(&mut pool),
             None,
             None,
+            None,
         );
     }
 
@@ -37625,6 +37647,20 @@ mod tests {
         p.held_item_kind = 0;
         p.update(&w, PlayerInput::default());
         assert_eq!(p.shield, 1);
+        // The composite-back arm refuses the visible row
+        // (`ItemIsVisuallyIncompatible` `:37177-37180`): the petting pat arm
+        // arms `compositeBackArm.enabled`, and only the raised fallback
+        // still fills slot 1.
+        let mut q = Player::spawn(&w);
+        q.equipped[3] = 156;
+        q.petting.is_petting = true;
+        q.apply_hold_composite_arms(&FrameInputs::default());
+        assert!(q.composite_back.enabled, "the pat arm enables the back arm");
+        q.update_visible_shield();
+        assert_eq!(q.shield, -1, "the composite-back gate refuses the worn row");
+        q.shield_raised = true;
+        q.update_visible_shield();
+        assert_eq!(q.shield, 1, "the raised fallback beats the composite-back gate");
     }
 
     #[test]
@@ -37744,6 +37780,9 @@ mod tests {
         // `Player.ResetEffects` (`Player.cs:18916-18929`): the default
         // `tileRangeX/Y` 5/3 (`:2476-2478`) become `* 2 + 8` = 18/14 while
         // `FarPlacementRangePower` is enabled (`CreativePowers.cs:734-770`).
+        // `far_placement_range` is the effective post-`Main.IsJourneyMode`
+        // (`Main.cs:2833`) stamp; the world-sim stamp is pinned in
+        // `world_sim/player.rs`.
         let w = ground_world();
         let mut p = Player::spawn(&w);
         assert_eq!(p.tile_range_x(), 5.0);
@@ -38925,7 +38964,7 @@ mod tests {
             p.vx = 4.0;
             p.vy = 0.0;
             setup(&mut p);
-            p.move_vanilla(w, false, GRAVITY);
+            p.move_vanilla(w, false, GRAVITY, &mut tr_core::UnifiedRandom::default());
             (p.x - 200.0, p.liquid_step)
         }
         let w = ground_world();
@@ -39055,7 +39094,7 @@ mod tests {
         p.y = 60.0 * TILE_PX - p.body_height();
         p.vx = 21.9; // the dash-2 / solar-dash speed (`Player.cs:21628`)
         p.vy = 0.0;
-        p.move_vanilla(&w, false, GRAVITY);
+        p.move_vanilla(&w, false, GRAVITY, &mut tr_core::UnifiedRandom::default());
         assert!((p.x - 300.0).abs() < 1e-3, "tunnelled to {}", p.x);
         assert!(p.vx.abs() < 3.0, "the wall kills the dash speed: {}", p.vx);
         assert!(p.x + p.width <= 320.0 + 1e-3, "the body stays left of the wall");
@@ -39072,7 +39111,7 @@ mod tests {
         p.y = 60.0 * TILE_PX - p.body_height();
         p.vx = 40.0; // knockback / fast mount move: > 16 + body width
         p.vy = 0.0;
-        p.move_vanilla(&w, false, GRAVITY);
+        p.move_vanilla(&w, false, GRAVITY, &mut tr_core::UnifiedRandom::default());
         assert!(
             p.x <= 300.0 + 1e-3,
             "a single pass would land at 338; the sub-steps stop at {}",
@@ -39105,7 +39144,7 @@ mod tests {
         p.vy = vy;
         // `down` disarms the StepUp helper (its C# gate is `!controlDown`), so
         // only TileCollision can stop the move.
-        p.move_vanilla(&w, true, GRAVITY);
+        p.move_vanilla(&w, true, GRAVITY, &mut tr_core::UnifiedRandom::default());
         assert!(
             p.x < 320.0,
             "the single 21.9 px pass would land at 321.3 past the tile; the \
@@ -39183,7 +39222,8 @@ mod tests {
         p.borders_movement(&w);
         assert_eq!((p.y, p.vy), (640.0, 0.5), "vy stays above 0.11");
 
-        // `:24102-24122` bottom: `bottomWorld - 640(-height)` and vy = 0.
+        // `:24293-24297` bottom (`BordersMovement`; the skyblock death clamp
+        // `:24278-24287` precedes it): `bottomWorld - 640(-height)` and vy = 0.
         p.y = bottom - 100.0;
         p.vy = 2.0;
         p.borders_movement(&w);
@@ -45273,7 +45313,7 @@ mod tests {
             p.fall_start = 10;
             p.water_walk = water_walk;
             p.water_walk2 = water_walk2;
-            p.move_vanilla(&w, false, GRAVITY);
+            p.move_vanilla(&w, false, GRAVITY, &mut tr_core::UnifiedRandom::default());
             p
         };
         let snapped = run(true, false, LiquidKind::Water);
@@ -51074,6 +51114,7 @@ mod audit3_f085_tests {
             Some(&mut pool),
             None,
             None,
+            None,
         );
     }
 
@@ -52142,6 +52183,7 @@ mod audit3_f340_tests {
             Some(&mut pool),
             None,
             None,
+            None,
         );
     }
 
@@ -53079,6 +53121,7 @@ mod audit3_f514_tests {
             Some(&mut pool),
             None,
             None,
+            None,
         );
         assert!(p.in_lava && p.lava_wet, "the late probe sees the lava");
         assert_eq!(p.hp, 420, "the 80-damage lava hit lands this tick");
@@ -53146,7 +53189,7 @@ mod audit3_f515_tests {
         p.vy = -10.0;
         p.jump = 5;
         p.on_ground = false;
-        p.move_vanilla(&w, false, 0.4);
+        p.move_vanilla(&w, false, 0.4, &mut tr_core::UnifiedRandom::default());
         // `result.Y = 832 - 840 + 0.01 = -7.99` → body top lands at 832.01.
         assert!(
             (p.vy - (-7.99)).abs() < 1e-3,

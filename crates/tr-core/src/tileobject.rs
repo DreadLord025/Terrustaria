@@ -230,7 +230,7 @@ pub enum Interaction {
     /// Closed door (tile 10) and open door (tile 11).
     Door,
     /// The lit toggle — the candle family (33/49/174/372/646,
-    /// `Player.cs:32378-32390`): `frameX += (frameX > 0) ? -18 : 18`.
+    /// `Player.cs:32679-32691`): `frameX += (frameX > 0) ? -18 : 18`.
     Candle,
     /// The chair sit (tile 15, `Player.cs:32313-32321` →
     /// `PlayerSittingHelper.SitDown`).

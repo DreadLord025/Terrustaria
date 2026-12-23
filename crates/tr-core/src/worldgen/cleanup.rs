@@ -1441,12 +1441,14 @@ pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut S
     // merge: g41's `finish_no_traps.rs` / `not_the_bees.rs` / `finish_remix.rs`
     // hosts already run there (the fuller ports), so d106's local Finish* copies
     // dropped (research-312 §1.3 — re-running them here would double-draw).
-    // `:22448-22456` — ShimmerSpawnHalfOfWorld / RainbowSandAndBlackSandWalls
-    // read `Main.onlyShimmerOceanWorlds` (no shimmer-ocean mode in the port's
-    // classic path) — both gates read false (documented stand-ins).
-    // `:22457-22466` — the vampire spawn/vanity tail reads `Main.vampireSeed`
-    // (the port carries no vampire world state) — a no-op stand-in.
-    // `:22467` — FinalizeSecretSeeds rides `step_seed_finish`.
+    // `:22646-22654` — ShimmerSpawnHalfOfWorld / RainbowSandAndBlackSandWalls
+    // (`Main.onlyShimmerOceanWorlds`) and `:22656-22664` — the vampire
+    // spawn/vanity tail (`Main.vampireSeed` = `MicroSeedFlags::VAMPIRISM`)
+    // ride `step_seed_finish` (audit 4 c31209/c31210: ShimmerifySideOfWorld,
+    // PaintTheSandRainbowAndSandWallsBlack and PutMonsterVanityInChests are
+    // ported there; `RandomizeWorldSpawn` stays blocked on the unported
+    // `Utils.CheckForGoodTeleportationSpot`).
+    // `:22665` — FinalizeSecretSeeds rides `step_seed_finish`.
     // `:22468-22471` — the anniversary paint-trees/mushrooms tail rides
     // `step_seed_finish` (the M5-SEED-1 seam).
     // `:22472` — ShimmerCleanUp: KEEP-ONE (research-88 §2.1/§6.4/§7,

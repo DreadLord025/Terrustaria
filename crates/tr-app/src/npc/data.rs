@@ -9678,6 +9678,54 @@ impl NpcKind {
         }
     }
 
+    /// `NPCID.Sets.AttackFrameCount` (`NPCID.cs:4839`) — the attack rows
+    /// subtracted from `Main.npcFrameCount` for the humanoid arm's
+    /// `num60` (`NPC.cs:69540`, the pose chain's `count - attack` base).
+    pub fn attack_frame_count(self) -> u32 {
+        match self {
+            NpcKind::Guide => 4,             // 22
+            NpcKind::Merchant => 4,          // 17
+            NpcKind::Nurse => 4,             // 18
+            NpcKind::ArmsDealer => 4,        // 19
+            NpcKind::Demolitionist => 2,     // 38
+            NpcKind::Dryad => 4,             // 20
+            NpcKind::Clothier => 2,          // 54
+            NpcKind::GoblinTinkerer => 4,    // 107
+            NpcKind::Wizard => 2,            // 108
+            NpcKind::Mechanic => 4,          // 124
+            NpcKind::SantaClaus => 4,        // 142
+            NpcKind::Truffle => 2,           // 160
+            NpcKind::Steampunker => 4,       // 178
+            NpcKind::DyeTrader => 4,         // 207
+            NpcKind::PartyGirl => 4,         // 208
+            NpcKind::Painter => 5,           // 209
+            NpcKind::WitchDoctor => 4,       // 227
+            NpcKind::TaxCollector => 5,      // 228
+            NpcKind::Pirate => 5,            // 229
+            NpcKind::Stylist => 4,           // 353
+            NpcKind::TravellingMerchant => 5,// 368
+            NpcKind::Angler => 4,            // 369
+            NpcKind::SkeletonMerchant => 4,  // 453
+            NpcKind::Golfer => 4,            // 441
+            NpcKind::DD2Bartender => 4,      // 550
+            NpcKind::Zoologist => 4,         // 588
+            NpcKind::Princess => 2,          // 663
+            NpcKind::OldMan => 0,            // 37
+            NpcKind::TownCat
+            | NpcKind::TownDog
+            | NpcKind::TownBunny
+            | NpcKind::TownSlimeBlue
+            | NpcKind::TownSlimeGreen
+            | NpcKind::TownSlimeOld
+            | NpcKind::TownSlimePurple
+            | NpcKind::TownSlimeRainbow
+            | NpcKind::TownSlimeRed
+            | NpcKind::TownSlimeYellow
+            | NpcKind::TownSlimeCopper => 0,
+            _ => 0,
+        }
+    }
+
     /// `NPC.behindTiles` (`NPC.cs:6517`, `:8520` default false): kinds drawn in
     /// the behind-tiles NPC pass (`Main.cs:22320,22336` - `DrawNPCs(true)`).
     /// Ported subset: worms/segments and the WoF family (e.g. type 113

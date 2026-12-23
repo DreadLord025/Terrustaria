@@ -8,9 +8,10 @@
 //! and from the skyblock tail (`:23006-23009`) — the Beaches call lives in
 //! `pipeline::step_beaches`, the skyblock one in `skyblock.rs`.)
 //!
-//! Seam: `pipeline.rs`'s `step_seed_finish` interleaves [`run_head`], [`run`]
-//! and [`frozen_finish`] with `micro_finish::run_no_traps`/`run` in the C#
-//! `FinalizeSecretSeeds` order (`WorldGen.cs:576-680`).
+//! Seam: `pipeline.rs`'s `step_seed_finish` interleaves [`run_desert_finish`],
+//! `DoExtraLiquidFinish`, [`run_in_space`], [`run`] and [`frozen_finish`]
+//! with `micro_finish::run_no_traps`/`run` in the C# `FinalizeSecretSeeds`
+//! order (`WorldGen.cs:576-680`).
 //!
 //! Deviations from the C# are marked inline; the big ones, once:
 //! - `DoWorldIsInfected`/`DoHallowOnSurface`/`DoNoInfection` call
@@ -38,22 +39,29 @@ use super::pipeline::Streams;
 use super::GenOptions;
 use crate::seeds::{MicroSeedFlags, SeedFlags, active_secret_seed_count};
 
-/// The head of the `FinalizeSecretSeeds` surface block (`WorldGen.cs:578-589`):
-/// the desert/extra-liquid/in-space arms that run before `DoActuallyNoTraps`.
-/// (`DoExtraLiquidFinish` has no port body; the extra-liquid flag is read by
-/// the passes that model it.) The order matters because the later arms read
-/// the state the earlier arms write.
-pub(crate) fn run_head(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
+/// The desert arm of the `FinalizeSecretSeeds` surface head
+/// (`WorldGen.cs:578-581`): runs before `DoExtraLiquidFinish`
+/// (`:582-585`) and `DoSurfaceIsInSpace` (`:586-589`).
+pub(crate) fn run_desert_finish(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     let micro = opts.micro_flags;
     if micro.contains(MicroSeedFlags::SURFACE_IS_DESERT) {
         // W4-d106 R6: the C#'s `FinalizeSecretSeeds` desert arm is
-        // `DoSurfaceIsDesertFinish` only (`WorldGen.cs:591-594`); the body
+        // `DoSurfaceIsDesertFinish` only (`WorldGen.cs:578-581`); the body
         // `DoSurfaceIsDesert` runs from the Final Cleanup head
         // (`:22146-22149`, `cleanup::final_cleanup`) earlier on the same
         // FinalCleanup stream.
         surface_is_desert_finish(world, rng, micro);
     }
-    if micro.contains(MicroSeedFlags::SURFACE_IS_IN_SPACE) {
+}
+
+/// The in-space arm of the `FinalizeSecretSeeds` surface head
+/// (`WorldGen.cs:586-589`): dispatched AFTER `DoExtraLiquidFinish`
+/// (`:582-585`), matching the C# order (audit 4 c31212/c31213).
+pub(crate) fn run_in_space(world: &mut World, opts: &GenOptions) {
+    if opts
+        .micro_flags
+        .contains(MicroSeedFlags::SURFACE_IS_IN_SPACE)
+    {
         surface_is_in_space(world);
     }
 }

@@ -1586,18 +1586,15 @@ mod tests {
             crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
             assert_eq!(app.npcs[0].look_for_home_timeout, expected);
         }
-        // The scan cadence is 2 s (`town_look_timer`): re-arm the timer and
-        // run past the boundary — the gated Guide finds no home.
-        app.npcs[0].look_for_home_timeout = 600;
-        app.town_look_timer = 1.99;
-        crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
-        assert_eq!(app.npcs[0].home, None, "the timer gates the scan");
-        assert_eq!(app.npcs[0].look_for_home_timeout, 599);
-        // Clear the timer and cross the boundary again: the room is found.
+        // The 2 s `town_look_timer` cadence only re-arms the timer (it drives
+        // the sleeping-Angler/Golfer draws): a homeless Guide is NOT re-homed
+        // by a periodic QuickFindHome scan — C# has no such call site
+        // (`Main.cs:67452-67454` only scans housed residents at 7200/rate).
         app.npcs[0].look_for_home_timeout = 0;
         app.town_look_timer = 1.99;
         crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
-        assert!(app.npcs[0].home.is_some(), "the ungated scan finds the room");
+        assert!(app.town_look_timer < 0.1, "the 2 s cadence re-armed");
+        assert_eq!(app.npcs[0].home, None, "no periodic homeless home scan");
     }
 
     #[test]

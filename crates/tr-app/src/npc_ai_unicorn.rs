@@ -320,7 +320,7 @@ pub(crate) fn unicorn_step_with_dust(
     }
     // `:63198-63209` — the 300 cap, the justHit reset (the ONE-TICK
     // `Npc::just_hit` strike flag — armed by every accepted hit, cleared
-    // once per NPC update, `NPC.cs:6467`/`:91624`; NOT the ~11-tick
+    // once per NPC update, `NPC.cs:6467`/`:91755`; NOT the ~11-tick
     // `hurt_cd` cooldown), the netUpdate at exactly 30.
     if npc.ai[3] > num * num2 {
         npc.ai[3] = 0.0;
@@ -853,7 +853,7 @@ mod tests {
         // grounded, INSIDE the wander window (`ai[3] >= 30` — the C#'s
         // TargetClosest would flip the facing back to the player's side
         // while the window is open). The 315 arm damps 0.95 then runs its
-        // OWN -0.07 approach arm (`:63417-63432`), and the shared block
+        // OWN -0.07 approach arm (`:63425-63432`), and the shared block
         // (`:63481-63488`) runs its -0.07 AGAIN — both run, verbatim.
         hh.facing = -1;
         hh.sprite_dir = -1;
@@ -869,7 +869,7 @@ mod tests {
             hh.vx
         );
         // The 329 arm: the 0.9 damping, then the -0.1 band nudge
-        // (`:63391-63399`, 5.4 > -3) AND the shared -0.07.
+        // (`:63391-63394`, 5.4 > -3) AND the shared -0.07.
         hd.facing = -1;
         hd.sprite_dir = -1;
         hd.vx = 6.0;
@@ -1048,7 +1048,7 @@ mod tests {
         let mut n = grounded(NpcKind::HeadlessHorseman, &w, 60.0, 1);
         n.target = 0;
         // W-10: `frame = 0` keeps the gallop-dust gate shut (rows 4..7
-        // only, `:63175-63182`) so the lob's four draws are isolated;
+        // only, `:63169-63176`) so the lob's four draws are isolated;
         // the machine never writes `frame` itself (FindFrame does).
         n.frame = 0;
         let mut rng = UnifiedRandom::new(42);

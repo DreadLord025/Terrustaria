@@ -18,7 +18,7 @@
 //!    AFTER the `oldTarget`/`oldDirection`/`oldDirectionY` latches
 //!    (`:91627-91629`) and BEFORE `this.AI()` (`:91657`). In the port:
 //!    `Npc::update_rng` (`npc.rs`), ahead of the aiStyle dispatch, on
-//!    slice A's `gfx_off_y`/`step_speed` fields (`NPC.cs:6095`/`:6097`;
+//!    slice A's `gfx_off_y`/`step_speed` fields (`NPC.cs:6109`/`:6111`;
 //!    `AI_026` sets `stepSpeed` 1f/2f at `:63545`/`:63549`). The decay
 //!    reads the CURRENT `velocity.X` — the pre-AI value, verbatim.
 //!    Render adds `gfxOffY` to the draw Y (`Main.cs:25414` etc.); the
@@ -45,7 +45,7 @@
 //!    `entity_lights.add` the result.
 //! 4. **`horseman_find_frame` / `hellhound_find_frame`** —
 //!    `Npc::find_frame` (`npc.rs`), the 315/329 arms of the C# switch
-//!    (`NPC.cs:75413-75445` / `:74375-74403`). The caller is inside
+//!    (`NPC.cs:75413-75445` / `:75323-75351`). The caller is inside
 //!    `impl Npc`, so slice A's private `frame_counter` needs no new
 //!    accessor: pass `self.frame_counter`/`self.frame`/`self.sprite_dir`
 //!    in and write the returned triple back. `frame` counts: 315 = 11
@@ -123,7 +123,7 @@ use crate::npc::NpcKind;
 ///
 /// The sprite-direction block runs first and INDEPENDENTLY of the
 /// airborne reset: `vy != 0 && wet` still turns the sprite, then resets
-/// the row (the C# `break` at `:74485` comes after the turn block).
+/// the row (the C# `break` at `:75433` comes after the turn block).
 pub(crate) fn horseman_find_frame(
     vx: f32,
     vy: f32,
@@ -540,7 +540,7 @@ mod tests {
         // vx 3, step 1: rate 2 — the crossing snaps to 0, not -1.5.
         assert_eq!(gfx_off_y_decay(0.5, 3.0, 1.0), 0.0);
         assert_eq!(gfx_off_y_decay(-0.5, -3.0, 1.0), 0.0);
-        // vx 6, step 2 (the AI's :62800 arm): rate (1+2)*2 = 6.
+        // vx 6, step 2 (the AI's :63549 arm): rate (1+2)*2 = 6.
         assert_eq!(gfx_off_y_decay(10.0, 6.0, 2.0), 4.0);
         // Zero is a fixed point (neither signed arm runs).
         assert_eq!(gfx_off_y_decay(0.0, 5.0, 2.0), 0.0);

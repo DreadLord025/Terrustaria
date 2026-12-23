@@ -1438,10 +1438,13 @@ fn celestial_body_device(
     tex_w: f32,
     screen: Vec2,
     zoom: f32,
+    // `Main.sunModY`/`Main.moonModY` (`Main.cs:64659`/`:64678`): added to the
+    // body's logical Y before the background matrix scales it to device px.
+    mod_y: f32,
 ) -> tr_core::sky::CelestialBody {
     let mut body = tr_core::sky::celestial_body(time, period, bg_top_y, tex_w, screen.x / zoom);
     body.x *= zoom;
-    body.y *= zoom;
+    body.y = (body.y + mod_y) * zoom;
     body
 }
 
@@ -1875,6 +1878,7 @@ pub(crate) fn draw_sky(
                     sun_tex.w,
                     screen,
                     zoom,
+                    world.sun_mod_y as f32,
                 );
                 // `num5 *= 1.1f` in the day branch (`Main.cs:62914`).
                 body.scale *= 1.1;
@@ -2029,6 +2033,7 @@ pub(crate) fn draw_sky(
                 moon_w,
                 screen,
                 zoom,
+                world.moon_mod_y as f32,
             );
             // `new Rectangle(0, width * moonPhase, width, width)`: one phase
             // row (`:64681-64693`). The Smiley is a single whole frame at
@@ -5106,7 +5111,7 @@ mod j5_sky_fix_tests {
         let screen = Vec2::new(2560.0, 1440.0);
         let zoom = 2560.0f32 / 1920.0;
         let sunrise =
-            celestial_body_device(0.0, tr_core::sky::DAY_LENGTH, 0, 114.0, screen, zoom);
+            celestial_body_device(0.0, tr_core::sky::DAY_LENGTH, 0, 114.0, screen, zoom, 0.0);
         assert!(
             (sunrise.x - (-114.0 * zoom)).abs() < 1e-3,
             "sunrise x {}",
@@ -5118,7 +5123,7 @@ mod j5_sky_fix_tests {
             sunrise.y
         );
         let noon =
-            celestial_body_device(27000.0, tr_core::sky::DAY_LENGTH, 0, 114.0, screen, zoom);
+            celestial_body_device(27000.0, tr_core::sky::DAY_LENGTH, 0, 114.0, screen, zoom, 0.0);
         assert!((noon.x - 1280.0).abs() < 1e-2, "noon x {}", noon.x);
         assert!((noon.y - 180.0 * zoom).abs() < 1e-2, "noon y {}", noon.y);
     }

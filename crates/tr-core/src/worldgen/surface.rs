@@ -19,7 +19,7 @@ use crate::world::World;
 /// insertion shifts no other step's ledger.
 ///
 /// Port notes (the `cleanup.rs` precedent):
-/// - The `SetCrackedBrickSolidity(true/false)` window (`:16521`/`:16710`)
+/// - The `SetCrackedBrickSolidity(true/false)` window (`:16521`/`:16709`)
 ///   needs no override: the sweeps run with 481-483 SOLID, which is the
 ///   static [`TILE_SOLID`] table's state (`Main.cs:8202-8206`).
 /// - The trailing `Main.tileSolid[190] = false` / `[192] = false` /
@@ -158,7 +158,7 @@ pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
             t.set_liquid_kind(LiquidKind::Water);
         }
         // `:64542-64545` — `else if (TileID.Sets.TruncatesWalls[tile.type])
-        // SquareWallFrame(i, j)`: the radius-1 wall reframe (`:80198-80209`).
+        // SquareWallFrame(i, j)`: the radius-1 wall reframe (`:81707`).
         if td::SET_TRUNCATES_WALLS.has(kind) {
             let _ = crate::framing::reframe_walls_area(w, x, y, 1, true);
         }
@@ -295,13 +295,12 @@ pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
                             kill_at(world, i, j, rng);
                         }
                     }
-                }
-            } else if !act(world, i, j)
-                && solid(world, i, j + 1)
-                && kind_at(world, i, j + 1) != 151
-                && kind_at(world, i, j + 1) != 274
-            {
-                // `:16611-16651` — the two hollow-arm fills (495 keeps 495).
+                } else if !act(world, i, j)
+                    && solid(world, i, j + 1)
+                    && kind_at(world, i, j + 1) != 151
+                    && kind_at(world, i, j + 1) != 274
+                {
+                    // `:16611-16651` — the two hollow-arm fills (495 keeps 495).
                 let fill = |w: &mut World, wx: i32, nx: i32| {
                     let kind = if kind_at(w, nx, j) == 495 {
                         495
@@ -340,6 +339,7 @@ pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
                         pound_at(world, &mut frame_rng, i, j);
                     }
                 }
+            }
             } else if !act(world, i, j + 1)
                 && rng.chance(2)
                 && solid(world, i, j)
@@ -442,13 +442,13 @@ pub(crate) fn plant_trees(world: &mut World, rng: &mut Rng, _surface: &[i32], wo
             }
         }
     }
-    // `:31367-31368` — the two beach densities, drawn once.
+    // `:31670-31671` — the two beach densities, drawn once.
     let (palm_left, palm_right) = (0.1 + rng.next_f64() * 0.35, 0.1 + rng.next_f64() * 0.35);
     // `:31676-31724` — the surface forest, palm bands interleaved per row.
     let mut i = 1;
     while i < width - 1 {
         for j in 20..world_surface {
-            // `:31377-31387` — the beach palm band. Only the two bands draw;
+            // `:31680-31690` — the beach palm band. Only the two bands draw;
             // the middle band skips without a roll.
             if i < super::ocean::ZONE_MARGIN {
                 if rng.next_f64() < palm_left
@@ -463,7 +463,7 @@ pub(crate) fn plant_trees(world: &mut World, rng: &mut Rng, _surface: &[i32], wo
                     crate::growth::try_growing_tree_by_type(world, 323, i, j, rng);
                 }
             }
-            // `:31388-31396` — `num5 = 20; drunk /= 3; remix /= 2` (the
+            // `:31691-31699` — `num5 = 20; drunk /= 3; remix /= 2` (the
             // divisions stack, so a combined seed draws the third value).
             let mut num5 = 20;
             if drunk {
@@ -472,7 +472,7 @@ pub(crate) fn plant_trees(world: &mut World, rng: &mut Rng, _surface: &[i32], wo
             if remix {
                 num5 /= 2;
             }
-            // `:31397-31411` — the grass-2 gate and the 616/596 vs kind-5
+            // `:31700-31714` — the grass-2 gate and the 616/596 vs kind-5
             // dispatch.
             let grass2 = world
                 .tile(i, j)
@@ -484,11 +484,11 @@ pub(crate) fn plant_trees(world: &mut World, rng: &mut Rng, _surface: &[i32], wo
                     crate::growth::try_growing_tree_by_type(world, 596, i, j, rng);
                 }
             } else {
-                // `:31410` — `TryGrowingTreeByType(5)` -> `GrowTree`.
+                // `:31713` — `TryGrowingTreeByType(5)` -> `GrowTree`.
                 crate::growth::try_growing_tree_by_type(world, 5, i, j, rng);
             }
         }
-        // `:31413-31420` — the two column skips; both rolls always draw.
+        // `:31716-31723` — the two column skips; both rolls always draw.
         if rng.range(0, 3) == 0 {
             i += 1;
         }
@@ -561,16 +561,16 @@ fn grow_epic_tree(world: &mut World, i: i32, y: i32, rng: &mut Rng) -> bool {
     if !above_open || (!side_kind(world, -1, j) && !side_kind(world, 1, j)) {
         return false;
     }
-    // `:27222-27223` — the 2-column, 55-row clear box.
+    // `:27500-27501` — the 2-column, 55-row clear box.
     if !crate::growth::empty_tile_check(world, i - 2, i + 2, j - 55, j - 1, Some(20)) {
         return false;
     }
-    // `:27227-27231` — the height roll (drunk overrides it with 3-6).
+    // `:27503-27509` — the height roll (drunk overrides it with 3-6).
     let mut num2 = rng.range(20, 30);
     if world.seeds.contains(SeedFlags::DRUNK) {
         num2 = rng.range(3, 7);
     }
-    // `:27233-27481` — the trunk loop, top (`j-num2`) to bottom (`j-1`).
+    // `:27510-27759` — the trunk loop, top (`j-num2`) to bottom (`j-1`).
     let mut left_last = false;
     let mut right_last = false;
     for k in (j - num2)..j {
@@ -586,7 +586,7 @@ fn grow_epic_tree(world: &mut World, i: i32, y: i32, rng: &mut Rng) -> bool {
         }
         left_last = num4 == 5 || num4 == 7;
         right_last = num4 == 6 || num4 == 7;
-        // The column frame table (`:27257-27395`): frameX from the branch
+        // The column frame table (`:27535-27673`): frameX from the branch
         // style, frameY from the row variant `num3 * 22`.
         let (fx, fy0) = match num4 {
             1 => (0i16, 66i16),
@@ -599,7 +599,7 @@ fn grow_epic_tree(world: &mut World, i: i32, y: i32, rng: &mut Rng) -> bool {
             _ => (0, 0),
         };
         epic_put(world, i, k, fx, fy0 + num3 as i16 * 22);
-        // `:27396-27437` — the left branch (`Next(3)` variant, `Next(3) < 2`
+        // `:27674-27715` — the left branch (`Next(3)` variant, `Next(3) < 2`
         // picking the 198+ canopy art).
         if num4 == 5 || num4 == 7 {
             let v = rng.range(0, 3) as i16;
@@ -609,7 +609,7 @@ fn grow_epic_tree(world: &mut World, i: i32, y: i32, rng: &mut Rng) -> bool {
                 epic_put(world, i - 1, k, 66, v * 22);
             }
         }
-        // `:27438-27480` — the right branch.
+        // `:27716-27759` — the right branch.
         if num4 == 6 || num4 == 7 {
             let v = rng.range(0, 3) as i16;
             if rng.range(0, 3) < 2 {
@@ -619,7 +619,7 @@ fn grow_epic_tree(world: &mut World, i: i32, y: i32, rng: &mut Rng) -> bool {
             }
         }
     }
-    // `:27482-27522` — the base orientation remapped by the flat soil
+    // `:27760-27800` — the base orientation remapped by the flat soil
     // neighbours (the stricter half-brick/slope predicate).
     let mut num5 = rng.range(0, 3);
     let flag3 = world.tile(i - 1, j).is_some_and(|t| {
@@ -656,12 +656,12 @@ fn grow_epic_tree(world: &mut World, i: i32, y: i32, rng: &mut Rng) -> bool {
     if flag4 && !flag3 {
         num5 = 1;
     }
-    // `:27523-27543` — the right fork.
+    // `:27801-27821` — the right fork.
     if num5 == 0 || num5 == 1 {
         let v = rng.range(0, 3) as i16;
         epic_put(world, i + 1, j - 1, 22, 132 + v * 22);
     }
-    // `:27544-27564` — the left fork.
+    // `:27822-27842` — the left fork.
     if num5 == 0 || num5 == 2 {
         let v = rng.range(0, 3) as i16;
         epic_put(world, i - 1, j - 1, 44, 132 + v * 22);
@@ -829,14 +829,14 @@ pub(crate) fn plant_cacti(world: &mut World, rng: &mut Rng, map: &SurfaceMap, wi
 /// `pass_rng("Spreading Grass")` stream slot so the remix arm lands without
 /// a ledger shift.
 ///
-/// Sweep 1 (`:18371-18442`): over the ┬▒50-margin columns down to
+/// Sweep 1 (`:18371-18449`): over the ┬▒50-margin columns down to
 /// `worldSurface`, the jungle-grass 60 spreads to adjacent dirt (grass
 /// over open air, mud under a cover), and the stone/snow/ore cells take
 /// the ┬▒3-box's biome flavour (the sand 53 latch, the 59/60/147/161/
 /// 199/23 picks, the open-air-above `flag` gate, the evil cover veto and
 /// the jungle-band grass/mud split).
 ///
-/// Sweep 2 (`:18443-18480`): over the ┬▒10-margin columns, the FIRST
+/// Sweep 2 (`:18450-18481`): over the ┬▒10-margin columns, the FIRST
 /// surface dirt cell (the `flag2` open-sky latch, reset by any wall-less
 /// air cell) takes the LIVE `SpreadGrass(num3, num4)` call (`:18463`) тАФ
 /// the defaults `dirt: 0, grass: 2, repeat: true` (`:75978`), so the
@@ -920,7 +920,7 @@ pub(crate) fn pass_spreading_grass(
             j += 1;
         }
     }
-    // --- sweep 2: the first-surface grass (`:18443-18480`) -----------------
+    // --- sweep 2: the first-surface grass (`:18450-18481`) -----------------
     for num3 in 10..(world.width - 10) {
         let mut flag2 = true;
         let mut num4 = 0;
@@ -1484,13 +1484,11 @@ pub(crate) fn pass_place_fallen_log(
 /// `Next(low, high)`, the drop-scan bound `j <= high` and the `!remix` gate on
 /// the `worldSurface - 10` veto; `None` is the classic arm.
 ///
-/// F489 cross-file remainder: `pipeline.rs::step_place_fallen_log` still calls
-/// the classic wrapper ([`pass_place_fallen_log`]). Wire it there with
+/// Wired from `pipeline.rs::step_place_fallen_log` (audit 4 c31781-c31785):
 /// `Some((gv.layers().rock_low as i32, world.height - 350))` when
 /// `opts.flags.contains(SeedFlags::REMIX)` — `GenVars.remixSurfaceLayerLow =
 /// (int)GenVars.rockLayerLow` and `remixSurfaceLayerHigh = maxTilesY - 350`
 /// (`TerrainPass.cs:240-243`).
-#[allow(dead_code)]
 pub(crate) fn pass_place_fallen_log_with_remix(
     world: &mut World,
     world_surface: f64,
@@ -1655,111 +1653,12 @@ pub(crate) fn place_fallen_log(
 
 // --- Spawn Point (W4-d104 pass 36) -------------------------------------------
 
-/// `WorldGen.SolidTile3` (`WorldGen.cs:71226-71246`): the skyblock
-/// spawn's floor predicate тАФ `nactive && tileSolid && !tileSolidTop`,
-/// out-of-world (fluff 1) reads false.
-fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
-    if x < 1 || y < 1 || x >= world.width - 1 || y >= world.height - 1 {
-        return false;
-    }
-    world
-        .tile(x, y)
-        .is_some_and(|t| t.active() && !t.inactive() && crate::tiledata::TILE_SOLID.has(t.kind) && !crate::tiledata::TILE_SOLID_TOP.has(t.kind))
-}
+// W4-d104 pass 36 Spawn Point: the single implementation is
+// `pipeline.rs::pass_spawn_point` (`WorldGen.cs:19622-19749` — the skyblock
+// drop, the noSurface area search and the SpawnOnBeach head included). The
+// earlier surface.rs duplicate (`pass_spawn_point` / `solid_tile3`) was dead
+// code missing those arms and is retired (audit 4 c31786-c31788).
 
-/// The `Spawn Point` pass (`WorldGen.cs:19622-19749`, W4-d104 pass 36):
-/// the classic spawn search тАФ the centre column ┬▒5 jitter walk (the
-/// first active non-379 cell per column), the widening retry while the
-/// anchor sits below `worldSurface` / under liquid / near a geyser, then
-/// the ┬▒10 widening fallback. The skyblock arm (the `SolidTile3` drop +
-/// the ┬▒20 acceptance), the noSurface arm (the ┬▒300├Ч┬▒200 valid-area
-/// search) and the SpawnOnBeach arm are the seed lanes'; the remix
-/// bottom-centre arm keeps the M5-SEED-1 shape. Replaces the compact
-/// spawn the world tail used to write.
-pub(crate) fn pass_spawn_point(
-    world: &mut World,
-    world_surface: f64,
-    flags: crate::seeds::SeedFlags,
-    rng: &mut Rng,
-) {
-    if flags.contains(crate::seeds::SeedFlags::SKYBLOCK) {
-        // `:19624-19640`: the skyblock drop.
-        let spawn_x = world.spawn_x;
-        let mut i = world.spawn_y;
-        let num = 20;
-        while !solid_tile3(world, spawn_x, i) && i < world.height - 1 - num {
-            i += 1;
-        }
-        while solid_tile3(world, spawn_x, i) && i > num {
-            i -= 1;
-        }
-        i += 1;
-        if (i - world.spawn_y).abs() <= num {
-            world.spawn_x = spawn_x;
-            world.spawn_y = i;
-        }
-        return;
-    }
-    // `:19643-19735`: the classic search (the noSurface + SpawnOnBeach
-    // arms are the seed lanes').
-    let mut num2 = 5;
-    let mut flag = true;
-    let num3 = world.width / 2;
-    while flag {
-        let num11 = num3 + rng.range(-num2, num2 + 1);
-        for j in 0..world.height {
-            if world.tile(num11, j).is_some_and(|t| t.active() && t.kind != 379) {
-                world.spawn_x = num11;
-                world.spawn_y = j;
-                break;
-            }
-        }
-        flag = false;
-        num2 += 1;
-        if world.spawn_y as f64 > world_surface {
-            flag = true;
-        }
-        if world.tile(world.spawn_x, world.spawn_y - 1).is_some_and(|t| t.liquid > 0)
-            || world.tile(world.spawn_x, world.spawn_y - 2).is_some_and(|t| t.liquid > 0)
-            || world.tile(world.spawn_x, world.spawn_y - 3).is_some_and(|t| t.liquid > 0)
-        {
-            flag = true;
-        }
-        if super::traps::is_tile_nearby(world, world.spawn_x, world.spawn_y, 379, 10) {
-            flag = true;
-        }
-    }
-    // `:19721-19735`: the widening fallback.
-    let mut num12 = 10;
-    while world.spawn_y as f64 > world_surface {
-        let num13 = rng.range(num3 - num12, num3 + num12);
-        for k in 0..world.height {
-            if world.tile(num13, k).is_some_and(|t| t.active() && t.kind != 379) {
-                world.spawn_x = num13;
-                world.spawn_y = k;
-                break;
-            }
-        }
-        num12 += 1;
-    }
-    // `:19736-19746`: the remix bottom-centre arm (M5-SEED-1's shape). The
-    // C# descends while `SolidTile` (`:19742`), not while *active*: grass,
-    // platforms and plants are active but non-solid, so they must stop the
-    // walk (otherwise the spawn lands below the flipped surface).
-    // `solid_tile_patch` is the port's `SolidTile` (`:70872-70893`).
-    if flags.contains(crate::seeds::SeedFlags::REMIX) {
-        world.spawn_x = world.width / 2;
-        let mut num14 = world.height - 10;
-        // The C# loop has no lower bound: an out-of-range `Main.tile` read
-        // throws and `SolidTile`'s catch ends the walk. Bounding the index at
-        // 0 is the port's equivalent (a null tile reads solid), so the raw
-        // `num14 + 1` is already >= 1 — no clamp.
-        while num14 > 0 && solid_tile_patch(world, world.spawn_x, num14) {
-            num14 -= 1;
-        }
-        world.spawn_y = num14 + 1;
-    }
-}
 
 /// `SunflowersPart2` (`WorldGen.cs:20060-20101`): `maxTilesX * 0.002` band
 /// attempts тАФ each rolls a centre column `Next(maxTilesX)`, the band
@@ -4278,33 +4177,6 @@ mod tests {
         );
     }
 
-    /// W4-d104 pass 36: the spawn search seats the anchor on the first
-    /// active surface cell near the centre, and two same-stream runs
-    /// replay byte-equal (a == b).
-    #[test]
-    fn w4_d104_36_the_spawn_seats_on_the_surface() {
-        let build = || {
-            let mut w = World::new("sp".into(), 900, 600);
-            for x in 0..w.width {
-                for y in 200..w.height {
-                    let i = w.index(x, y);
-                    w.tiles[i].kind = 1;
-                    w.tiles[i].flags |= FLAG_ACTIVE;
-                }
-            }
-            w.world_surface = 250.0;
-            w
-        };
-        let mut a = build();
-        let mut b = build();
-        let flags = crate::seeds::SeedFlags::default();
-        pass_spawn_point(&mut a, 250.0, flags, &mut crate::worldgen::noise::Rng(42));
-        pass_spawn_point(&mut b, 250.0, flags, &mut crate::worldgen::noise::Rng(42));
-        assert_eq!((a.spawn_x, a.spawn_y), (b.spawn_x, b.spawn_y), "a == b");
-        assert_eq!(a.spawn_y, 200, "the first active cell");
-        assert!((a.spawn_x - 450).abs() <= 6, "near the centre: {}", a.spawn_x);
-    }
-
     /// W4-d104 pass 33: the log lands on the grass triplet and two
     /// same-stream runs replay byte-equal (a == b).
     #[test]
@@ -4384,6 +4256,24 @@ mod d105_tests {
         for (dy, fy) in [(0, 0), (1, 18), (2, 36), (3, 54)] {
             assert_eq!(w.tile(40, 46 + dy).unwrap().frame_y, fy);
         }
+        // C# `:54209-54218`: one shared `Next(3)` style for the top rows
+        // (l <= -2) plus one `Next(3)` per cell in column-major order — 9
+        // draws total. The bottom two rows (y 48/49) keep the per-cell roll.
+        let mut replay = Rng::from_seed(3);
+        let shared = replay.range(0, 3);
+        for k in 0..2 {
+            for l in -3..1 {
+                let roll = replay.range(0, 3);
+                let style = if l <= -2 { shared } else { roll };
+                let fx = w.tile(40 + k, 49 + l).unwrap().frame_x;
+                assert_eq!(
+                    fx,
+                    (k * 18 + style * 36) as i16,
+                    "cell k={k} l={l} frameX"
+                );
+            }
+        }
+        assert_eq!(rng.0, replay.0, "PlaceSunflower draws exactly 9 Next(3)");
     }
 
     /// The floor gate (`:54200-54203`): a stone floor refuses тАФ no write,
@@ -4474,28 +4364,62 @@ mod d105_tests {
     }
 
     /// `PlantAlch` (`WorldGen.cs:46342-46391`) + `PlaceSuitableHerbHere`
-    /// (`:46393-46423`): the herbs land on the grass tops as tile 82 with
-    /// the style-0 frame (frameX 0), and the density cap keeps at most 5
-    /// herbs in any scaled box.
+    /// (`:46393-46423`): the herbs land on the grass tops as active tile 82
+    /// with the style-0 frame (frameX 0); a density box (`:46365-46384`,
+    /// 15 scaled by width/4200) already holding 5 herbs refuses new ones.
     #[test]
     fn the_herbs_pass_plants_daybloom_on_the_grass() {
+        // Air above the grass row 300 with world_surface 200: the 9/10
+        // surface band (`Next(worldSurface, height - 20)`) and the 1/10
+        // anywhere band scan down onto the grass top instead of hitting an
+        // already-active cell above it.
         let mut w = grass_world(4200, 1200, 300);
         let mut rng = Rng::from_seed(5);
-        pass_herbs(&mut w, 350.0, 600.0, false, &mut rng);
+        pass_herbs(&mut w, 200.0, 600.0, false, &mut rng);
         let herbs: Vec<_> = w
             .tiles
             .iter()
-            .filter(|t| t.active() && crate::tileobject::tile_alch(t.kind))
+            .filter(|t| t.active() && t.kind == 82)
             .collect();
         assert!(!herbs.is_empty(), "the herbs planted");
-        // Every herb sits directly above a solid floor cell.
+        // Every herb is an active style-0 daybloom (frameX 0) seated on the
+        // row-300 grass top (herb cell 299, floor 300).
         for x in 0..w.width {
             for y in 1..w.height {
                 if w.tile(x, y).is_some_and(|t| t.active() && t.kind == 82) {
+                    let herb = w.tile(x, y).unwrap();
+                    assert_eq!(herb.frame_x, 0, "the herb at {x},{y} is style 0");
+                    assert_eq!(y, 299, "the herb lands on the grass top");
                     let floor = w.tile(x, y + 1).unwrap();
                     assert!(floor.active(), "the herb at {x},{y} has a floor");
                 }
             }
+        }
+        // The density cap (`:46365-46384`): five herb types inside the box of
+        // a landing refuse the placement. Re-run the same seed with five
+        // pre-placed 82 cells in the first plant's box.
+        let first = w
+            .tiles
+            .iter()
+            .enumerate()
+            .find(|(_, t)| t.active() && t.kind == 82)
+            .map(|(i, _)| (i as i32 % w.width, i as i32 / w.width))
+            .unwrap()
+            .0;
+        let mut capped = grass_world(4200, 1200, 300);
+        for dy in 0..5 {
+            let i = capped.index(first, 300 + dy);
+            capped.tiles[i].kind = 82;
+            capped.tiles[i].flags &= !FLAG_ACTIVE;
+        }
+        pass_herbs(&mut capped, 200.0, 600.0, false, &mut Rng::from_seed(5));
+        for x in (first - 15).max(0)..=(first + 15).min(capped.width - 1) {
+            assert!(
+                !capped
+                    .tile(x, 299)
+                    .is_some_and(|t| t.active() && t.kind == 82),
+                "the 5-herb density box at column {x} refuses new herbs"
+            );
         }
     }
 
@@ -4819,6 +4743,36 @@ mod d105_tests {
             }
             assert!(found, "a seed rolls the Next(2) hit for slope {expected}");
         }
+    }
+
+    /// c31749/c31750: the `:16611-16651` hollow-fill else-if belongs to the
+    /// inner `SolidTile && CanBeClearedDuringGeneration` if (`:16531`), not
+    /// to the outer `:16529` branch. An empty cell over a solid
+    /// floor (30, 29) under inactive air therefore fills its right neighbour
+    /// (31, 29) with the floor's kind and draws the `Next(2)` slope roll.
+    #[test]
+    fn w4_a19_smooth_world_hollow_fill_is_else_of_inner_if() {
+        let mut w = World::new("sm".into(), 60, 60);
+        for (x, y, k) in [(29, 30, 1u16), (30, 30, 1), (32, 29, 3)] {
+            let i = w.index(x, y);
+            w.tiles[i].kind = k;
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let mut rng = Rng::from_seed(7);
+        pass_smooth_world(&mut w, &mut rng);
+        let filled = w.tile(31, 29).unwrap();
+        assert!(
+            filled.active() && filled.kind == 1,
+            "the hollow fill copies the floor kind into (31, 29)"
+        );
+        // Sweep 1: the hollow-fill `Next(2)` at (30, 29) plus the four
+        // `:16653` cells whose above neighbour is active ((29, 31), (30, 31),
+        // (31, 30), (32, 30)); sweep 2: 400 rolls.
+        let mut replay = Rng::from_seed(7);
+        for _ in 0..405 {
+            let _ = replay.range(0, 2);
+        }
+        assert_eq!(rng.0, replay.0, "one hollow-fill Next(2) + 4 + sweep 2");
     }
 }
 

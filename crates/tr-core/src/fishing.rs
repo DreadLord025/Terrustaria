@@ -1,31 +1,32 @@
-//! The fishing engine — `Player.GetFishingConditions` (`Player.cs:42197-
-//! 42300`), the bobber's bite accumulator (`Projectile.AI_061_FishingBobber`
-//! `Projectile.cs:53820-53847`), the attempt builder (`Projectile.FishingCheck`
-//! `:20583-20760` + `GetFishingPondState` `:21576-21623`) and the drop-level
-//! rolls (`FishingCheck_RollDropLevels` `:21512-21545`).
+//! The fishing engine — `Player.GetFishingConditions` (`Player.cs:42579-
+//! 42609`), the bobber's bite accumulator (`Projectile.AI_061_FishingBobber`
+//! `Projectile.cs:54749-54766`), the attempt builder (`Projectile.FishingCheck`
+//! `:20608-20620` + `TryBuildFishingContext` `:20622-20764` +
+//! `GetFishingPondState` `:21603-21633`) and the drop-level
+//! rolls (`FishingCheck_RollDropLevels` `:21539-21601`).
 //!
 //! Source map (line numbers into `decompiled/Terraria/`):
-//! - the power total (`:42202-42208`): bait + pole + `fishingSkill` + the
+//! - the power total (`Player.cs:42592-42607`): bait + pole + `fishingSkill` + the
 //!   buffs (the 25 fishing buff +5, `canFloatInWater && wet` +5, sitting +5),
-//!   scaled by `Fishing_GetPowerMultiplier` (`:42233-42263`)
+//!   scaled by `Fishing_GetPowerMultiplier` (`:42611-42655`)
 //! - the multiplier: the rain ×1.2, the background clouds ×1.1, the early/
 //!   late daylight ×1.3, the midday ×0.8, the mid-night ×0.8, the moon
 //!   phases (0 ×1.1, 1|7 ×1.05, 3|5 ×0.95, 4 ×0.9), the blood moon ×1.1
-//! - the bite accumulator (`:53821-53847`): `Next(300) < level` adds
+//! - the bite accumulator (`:54749-54766`): `Next(300) < level` adds
 //!   `Next(1,3)`, then `+= level/30`, `+= Next(1,3)`, `Next(60)==0` adds 60;
 //!   at `> 660` the reset fires `FishingCheck`
-//! - the attempt gates (`:20583-20760`): the ≥75 water tile floor, the chum
+//! - the attempt gates (`:20622-20764`): the ≥75 water tile floor, the chum
 //!   bonuses +11/+6/+3, `waterNeededToFish = 300 × atmo` (the height
-//!   formula `:20710-20720`), the quality scaling and the depth ladder
-//!   (`:20693-20712`)
-//! - the drop levels (`:21512-21545`): `150/level`, `300/level`, `1050/
-//!   level`, `2250/level`, `4500/level` with the mins 2/3 and the crate
+//!   formula `:20678-20689`), the quality scaling (`:20690-20695`) and the
+//!   depth ladder (`:20711-20758`)
+//! - the drop levels (`:21539-21601`): `150/level`, `300/level`, `1050/
+//!   level`, `2250/level`, `4500/level` with the mins 2/3/4/5/6 and the crate
 //!   potion's +15 of 10
 //!
 //! Deviations (ANALYSIS "Fishing engine (M7-FISH-1)"): the chum buckets'
 //! projectile side (`ChumBucketProjectileHelper`, the +11/+6/+3 inputs ride
 //! the caller as a plain count) and `SpawnFakeFishInWater`'s sparkle/fake-fish
-//! particle draws (`Projectile.cs:20477-20581` — the particle layer stays
+//! particle draws (`Projectile.cs:20498-20606` — the particle layer stays
 //! skipped, while its full `Main.rand` draw census (`Next(5)`/`Next(10)`/...)
 //! IS ported in `spawn_fake_fish_in_water` (p00725) on the caller's stream)
 //! are recorded; the RNG rides the caller's stream
@@ -36,20 +37,20 @@
 //! - the height ladder was INVERTED below the surface (the old port mapped
 //!   surface→3 / rock→2 and used a `(height-42)*0.99895` underworld edge);
 //!   the C# vanilla ladder is `< surface*0.5 → 0`, `< surface → 1`,
-//!   `< rockLayer → 2`, `< maxTilesY-300 → 3`, else 4 (`:20712-20731`), and
-//!   the REMIX world swaps 2/3 with the 50 % cavern re-roll (`:20685-20711`).
-//! - the luck rolls (`:20673-20683`) were missing — one `NextFloat` gate,
+//!   `< rockLayer → 2`, `< maxTilesY-300 → 3`, else 4 (`:20739-20758`), and
+//!   the REMIX world swaps 2/3 with the 50 % cavern re-roll (`:20712-20737`).
+//! - the luck rolls (`:20700-20710`) were missing — one `NextFloat` gate,
 //!   a second `NextFloat` scale on a hit, BEFORE the height ladder.
-//! - the bees-world honey nullification (`:20610-20613`, one `Next(2)`
-//!   BEFORE the 75-tile gate) and the Truffle Worm duke arm (`:20620-20631`)
+//! - the bees-world honey nullification (`:20635-20638`, one `Next(2)`
+//!   BEFORE the 75-tile gate) and the Truffle Worm duke arm (`:20646-20656`)
 //!   were missing.
-//! - the junk roll sits AFTER the height ladder in the C# (`:20732`), not
+//! - the junk roll sits AFTER the height ladder in the C# (`:20759`), not
 //!   before; the drop levels' rare/very-rare/legendary windows clamp at
-//!   4/5/6 (`:21532-21543`), not only common/uncommon at 2/3.
-//! - the full `SetFishingCheckResults` (`:20739-20802`), the quest-fish probe
-//!   (`:21495-21510`), the bait consumption (`Player.cs:52449-52526`), the
-//!   pull decision (`:52401-52447`) and the catch-stack rolls
-//!   (`Projectile.cs:53907-53958`) are ported here (were missing).
+//!   4/5/6 (`:21559-21570`), not only common/uncommon at 2/3.
+//! - the full `SetFishingCheckResults` (`:20766-20829`), the quest-fish probe
+//!   (`:21522-21537`), the bait consumption (`Player.cs:53110-53187`), the
+//!   pull decision (`Player.cs:53062-53108`) and the catch-stack rolls
+//!   (`Projectile.cs:54835-54888`) are ported here (were missing).
 
 use crate::loot::DropRng;
 use crate::tile::{FLAG_LIQUID_HONEY, FLAG_LIQUID_LAVA};
@@ -68,7 +69,7 @@ fn rule_random() -> &'static Mutex<UnifiedRandom> {
     RULE_RANDOM.get_or_init(|| Mutex::new(UnifiedRandom::new(1)))
 }
 
-/// `Fishing_GetPowerMultiplier` (`Player.cs:42233-42263`): the weather/time/
+/// `Fishing_GetPowerMultiplier` (`Player.cs:42611-42655`): the weather/time/
 /// moon multiplier. `time` is `Main.time` (the day runs 0..54000, the night
 /// 0..32400), `moon_phase` 0-7 (0 = full, 4 = new).
 pub fn power_multiplier(
@@ -113,12 +114,12 @@ pub fn power_multiplier(
     m
 }
 
-/// `Player.GetFishingConditions` (`Player.cs:42176-42206`): the total power —
+/// `Player.GetFishingConditions` (`Player.cs:42579-42609`): the total power —
 /// the bait + the pole + the skill + the situational buffs, times the
-/// multiplier. The bait 2673 (the Truffle Worm, `:42181-42184`) and the
-/// zero pole/bait (`:42185-42188`) return 0. `fishing_buff` is the C#'s
-/// `FindBuffIndex(25) != -1` (`:42190` — Tipsy, the verbatim id; the fishing
-/// POTION's +15 rides `fishing_skill` via `fishingSkill`, `:10148`).
+/// multiplier. The bait 2673 (the Truffle Worm, `:42584-42587`) and the
+/// zero pole/bait (`:42588-42591`) return 0. `fishing_buff` is the C#'s
+/// `FindBuffIndex(25) != -1` (`:42593` — Tipsy, the verbatim id; the fishing
+/// POTION's +15 rides `fishing_skill` via `fishingSkill`, `:10223`).
 pub fn final_fishing_level(
     pole_power: i32,
     bait_type: u16,
@@ -134,7 +135,7 @@ pub fn final_fishing_level(
     moon_phase: i32,
     blood_moon: bool,
 ) -> i32 {
-    // `:42181-42184`: the Truffle Worm returns BEFORE the zero-check — the
+    // `:42584-42587`: the Truffle Worm returns BEFORE the zero-check — the
     // pole/bait types still ride the result struct, but the level is 0.
     if bait_type == 2673 {
         return 0;
@@ -157,19 +158,19 @@ pub fn final_fishing_level(
     (total as f32 * mult) as i32
 }
 
-/// `GetFishingPondState` (`Projectile.cs:21576-21623`): the pond scan — the
+/// `GetFishingPondState` (`Projectile.cs:21603-21633`): the pond scan — the
 /// liquid span left/right along the bobber's row, then the columns down to
 /// the floor. The honey pond counts ×1.5. The chums ride the caller (the
 /// W4-d17 doc-sweep landed the book — `chums_in_water` counts the pending
-/// map's entries per scanned water cell, `:21599`).
+/// map's entries per scanned water cell, `:21626`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PondState {
     pub water_tiles: i32,
     pub in_lava: bool,
     pub in_honey: bool,
-    /// `fisher.chumsInWater` (`:20609`'s out param) — the chum count the
+    /// `fisher.chumsInWater` (`:20634`'s out param) — the chum count the
     /// pond scan sums off `ChumBucketProjectileHelper.GetChumsInLocation`
-    /// per water cell (`:21599`).
+    /// per water cell (`:21626`).
     pub chums_in_water: i32,
 }
 
@@ -179,7 +180,7 @@ pub fn get_fishing_pond_state(world: &World, x: i32, y: i32) -> PondState {
 
 /// The pond scan with the chum book — `GetChumsInLocation(tileCoords)`
 /// (`ChumBucketProjectileHelper.cs:27-32`) is the per-cell lookup the C#
-/// sums into `chumCount` (`Projectile.cs:21597-21599`). The closure reads
+/// sums into `chumCount` (`Projectile.cs:21624-21626`). The closure reads
 /// the pool's LAST-FRAME map (the one-tick-lag swap, `:12-16`).
 pub fn get_fishing_pond_state_chums(
     world: &World,
@@ -201,23 +202,23 @@ pub fn get_fishing_pond_state_chums(
             } else if t.flags & FLAG_LIQUID_HONEY != 0 {
                 state.in_honey = true;
             }
-            // `:21597-21599` — the chum count per water cell.
+            // `:21624-21626` — the chum count per water cell.
             state.chums_in_water += chums_at(i, j);
             j += 1;
         }
     }
     if state.in_honey {
-        // `:21599-21601`: the honey pond counts ×1.5.
+        // `:21629-21632`: the honey pond counts ×1.5.
         state.water_tiles = (state.water_tiles as f64 * 1.5) as i32;
     }
     state
 }
 
-/// `GetFishingPondWidth` (`Projectile.cs:21608-21620`): the liquid span on
+/// `GetFishingPondWidth` (`Projectile.cs:21635-21647`): the liquid span on
 /// the row, bounded by the solids and the 10-tile world margins. The C#
 /// tests the CURRENT cell before stepping (so a dry bobber cell yields the
 /// empty span — the old port probed the neighbour and slid into an adjacent
-/// pond). `ReduceRemainingChumsInPool` (`:53623`) reads the same span.
+/// pond). `ReduceRemainingChumsInPool` (`:54546`) reads the same span.
 pub fn get_fishing_pond_width(world: &World, x: i32, y: i32) -> (i32, i32) {
     let mut min_x = x;
     let mut max_x = x;
@@ -238,7 +239,7 @@ pub fn get_fishing_pond_width(world: &World, x: i32, y: i32) -> (i32, i32) {
     (min_x, max_x)
 }
 
-/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70111-70131`): a platform
+/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70893`): a platform
 /// (`tileSolidTop`), half-brick, sloped or inactive tile is NOT solid for
 /// the pond scan.
 fn solid(world: &World, x: i32, y: i32) -> bool {
@@ -253,12 +254,12 @@ fn solid(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// The pond scan's `WorldGen.SolidTile` test, public for the chum
-/// reduction's column walk (`ReduceRemainingChumsInPool` `:53629`).
+/// reduction's column walk (`ReduceRemainingChumsInPool` `:54552`).
 pub fn pond_cell_solid(world: &World, x: i32, y: i32) -> bool {
     solid(world, x, y)
 }
 
-/// The `FishingAttempt` slice the engine carries (`Projectile.cs:20583+`).
+/// The `FishingAttempt` slice the engine carries (`Projectile.cs:20622+`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FishingAttempt {
     pub x: i32,
@@ -266,7 +267,7 @@ pub struct FishingAttempt {
     pub water_tiles_count: i32,
     pub in_lava: bool,
     pub in_honey: bool,
-    /// `fisher.CanFishInLava` (`:20637`): the pole/bait/accessory OR.
+    /// `fisher.CanFishInLava` (`:20663`): the pole/bait/accessory OR.
     pub can_fish_in_lava: bool,
     /// `fisher.fishingLevel` after the chum/quality/luck adjustments.
     pub fishing_level: i32,

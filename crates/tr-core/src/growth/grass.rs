@@ -183,7 +183,7 @@ pub fn update_world_grass_growth(
         // `genRand.Next(250) == 0 && TryGrowingTreeByType(5, i, j) &&
         // PlayerLOS(i, j)` chain queues the `TreeGrowFXCheck(i, j - 1)`.
         if rng.next_max(250) == 0 {
-            let grew = super::trees::grow_tree(world, i, j, rng);
+            let grew = super::trees::grow_tree_runtime(world, i, j, rng);
             if grew && crate::tree::player_los(i, j, fx_ctx.players) {
                 fx.push((i, j - 1));
             }

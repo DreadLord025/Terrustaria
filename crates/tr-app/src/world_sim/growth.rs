@@ -311,6 +311,7 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
         let wind_speed = app.wind.speed_current;
         let npc_spawn_period = app.town_spawn.npc_spawn_period;
         let mut world = std::mem::replace(&mut app.world, World::new(String::new(), 1, 1));
+        world.difficulty_override = app.game_mode_difficulty_override;
         let mut stream = std::mem::replace(
             app.rngs.stream(RngKey::UpdateWorldGen),
             UnifiedRandom::new(0),

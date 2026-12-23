@@ -2129,11 +2129,13 @@ pub(crate) fn grid_toggle_tick_cue(
     })
 }
 
-/// The modern panel's state edges: `OnActivate` (`NewCraftingUI.cs:901-909`)
+/// The modern panel's state edges: `OnActivate` (`NewCraftingUI.cs:907-915`)
 /// and `OnDeactivate` (`:911-918`). `panel_state` is `NewCraftingUI.Visible` —
-/// the port's `crafting_open`, NOT `inventory_open`: a fullscreen-map
-/// open/close hides the inventory without deactivating the UI state, so it
-/// must not clear the query. Returns `(just_opened, just_closed)`; the open
+/// the port's `crafting_open`, NOT `inventory_open`: the caller closes the
+/// panel quietly whenever `inventory_open` is false (`Main.cs:46902-46909`,
+/// `NewCraftingUI.Close(quiet: true)`), so hiding the inventory (e.g. the
+/// fullscreen map) drops the latch and the next Open runs `OnActivate`.
+/// Returns `(just_opened, just_closed)`; the open
 /// edge runs the search/tab reset and the close edge clears the station filter
 /// (`OnDeactivate`'s `_filter = null`).
 pub(crate) fn panel_transition(panel_state: bool) -> (bool, bool) {

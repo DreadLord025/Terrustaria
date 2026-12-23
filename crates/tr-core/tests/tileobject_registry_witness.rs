@@ -164,7 +164,10 @@ fn w4_d111_herb_3_natural_object_rules() {
     assert!(!d.uses_custom_can_place);
     assert!(d.uses_global_liquid_checks);
     assert_eq!(d.hook_check_if_can_place.callback, "WorldGen.PlantCheck_CanPlaceHook");
-    assert!(d.hook_check_if_can_place.hook.is_none(), "documented callback seam");
+    assert!(
+        d.hook_check_if_can_place.hook.is_some(),
+        "audit 4 c29325/c29361: the plant host hook body is installed"
+    );
 }
 
 #[test]

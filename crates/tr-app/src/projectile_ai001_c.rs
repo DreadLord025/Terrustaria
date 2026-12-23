@@ -58,8 +58,11 @@
 //! by re-reading the cited C# blocks and hand arithmetic.
 //!
 //! Deliberate skips (recorded in ANALYSIS "aiStyle-1 per-type arms, slice C"):
-//! - Dust, light (`Lighting.AddLight` `:55517`) and `netUpdate` — no such
-//!   layers. SOUND now rides the `wants_sound` seam (S1-E-21h d76): the
+//! - Dust bodies and light (`Lighting.AddLight` `:55517`) — no such layers.
+//!   `netUpdate` IS modelled at the C# sites: 634/635 lock (`:55462`) and
+//!   retry reset (`:55473`), 645 scan-place (`:57987`), plus the 645
+//!   blocked-move latch (`:18138`, `move_only`). SOUND now rides the
+//!   `wants_sound` seam (S1-E-21h d76): the
 //!   634/635 blaze Item34 (`:55434`), the 110 Item11 (`:56196`) and the
 //!   275/276 Item17 (`:56288`/`:56293`). The 675 Dark Mage's
 //!   `DD2_DarkMageAttack` (`:57429`) is a PlayTrackedSound — the D3
@@ -67,9 +70,10 @@
 //! - 275/276's expert homing (`:58176-58195`): the port is single-difficulty
 //!   NORMAL (`tr-core/src/world.rs:772`), so `Main.expertMode` is const
 //!   false and the branch is unreachable — skipped by construction.
-//! - 634/635's `owner == Main.myPlayer` scan gate (`:55436`): the pool only
-//!   dispatches locally-simulated slots (projectile.rs's `simulated` gate)
-//!   and both kinds are friendly, so the gate is always true at the seam.
+//! - 634/635's `owner == Main.myPlayer` scan gate (`:55436`): `step` takes
+//!   the pool's `local_owner` and gates the acquisition branch on
+//!   `p.owner == local_owner`; a non-owner slot skips the scan and
+//!   only runs the retry-window bump (`:55493-55500`).
 //! - The clamp is the C#'s `flag8` tail EXACTLY (`:58718-58734`, slice A's
 //!   convention): only the +16 bound — the −16 bound is `flag4`'s
 //!   (kind 1006 only) and no slice-C kind sets it. The legacy generic
@@ -84,6 +88,7 @@
 use glam::Vec2;
 use tr_core::World;
 use tr_core::loot::DropRng;
+use tr_core::particles::{Color, DustPool, SpawnCtx};
 
 use crate::npc::Npc;
 use crate::projectile::{
@@ -91,7 +96,6 @@ use crate::projectile::{
     DD2_SPEAR_T3, NEBULA_BLAZE_1, NEBULA_BLAZE_2, POISON_DART, POISON_SEED_PLANTERA,
     SEED_PLANTERA,
 };
-use crate::projectile_ai001_b::consume_new_dust_draws;
 
 /// The slice-C kind set — the mid-range rowed kinds this module owns,
 /// disjoint from `projectile_ai001_a::SLICE_A_KINDS` and
@@ -120,8 +124,8 @@ enum Gravity {
     /// `type != 675` guard even though its counter runs.
     None,
     /// `:58161-58175` — the seeds: alpha fade 30, then from `ai[0] >= 35`
-    /// the pin at 35 and `velocity.Y += 0.025f`. (The expert homing
-    /// `:58176-58195` is unreachable in the normal-mode port.)
+    /// the pin at 35 and `velocity.Y += 0.025f`; under `Main.expertMode`
+    /// the `:58176-58195` homing toward the closest player.
     Seed,
     /// `:58436-58443` (the 507/508/662/680/685 arm) — from `ai[0] > 60`:
     /// `velocity.X *= 0.98f; velocity.Y += 0.3f`. No counter pin.
@@ -148,13 +152,15 @@ enum Rot {
 /// sub-step sees — the seam computes `sub_steps - 2 - sub` because the C#
 /// decrements BEFORE the body (`Projectile.cs:16709-16712` then `AI()` at
 /// `:16785`), so `numUpdates == 0` is the SECOND-TO-LAST sub-step (the
-/// dart's scan gate, `:57966`). `rng` is the `Main.rand` stream the blocks'
-/// dust draws step (module doc).
+/// dart's scan gate, `:57966`). `local_owner` is `Main.myPlayer` (the
+/// blaze's `owner == Main.myPlayer` acquisition gate, `:55436`); `rng` is
+/// the `Main.rand` stream the blocks' dust draws step (module doc).
 pub(crate) fn step(
     p: &mut Projectile,
     world: &World,
     npcs: &[Npc],
     num_updates: i32,
+    local_owner: u8,
     rng: &mut dyn DropRng,
 ) {
     match p.kind {
@@ -186,7 +192,7 @@ pub(crate) fn step(
             // 35/0.025 gravity arm (`:58161-58175`).
             finish(p, world, true, Gravity::Seed, Rot::Default);
         }
-        NEBULA_BLAZE_1 | NEBULA_BLAZE_2 => blaze(p, world, npcs, rng),
+        NEBULA_BLAZE_1 | NEBULA_BLAZE_2 => blaze(p, world, npcs, local_owner, rng),
         POISON_DART => poison_dart(p, world, npcs, num_updates, rng),
         DD2_SPEAR | DD2_SPEAR_T3 => {
             // No hook group: the only per-type blocks are the shared
@@ -250,7 +256,13 @@ fn kill(p: &mut Projectile) {
 /// (`:55433`), the alpha-0 orbit block (`:55524-55536`) and the five dust
 /// gates with their bodies (`:55537-55595`) step `rng` in the C# order; the
 /// light (`:55517`) and every dust BODY are skipped.
-fn blaze(p: &mut Projectile, world: &World, npcs: &[Npc], rng: &mut dyn DropRng) {
+fn blaze(
+    p: &mut Projectile,
+    world: &World,
+    npcs: &[Npc],
+    local_owner: u8,
+    rng: &mut dyn DropRng,
+) {
     let is_2 = p.kind == NEBULA_BLAZE_2;
     let retry_cap = 5.0f32; // num26, `:55411`
     let reach = if is_2 { 500.0 } else { 250.0 }; // num27, `:55412`/`:55424`
@@ -262,11 +274,12 @@ fn blaze(p: &mut Projectile, world: &World, npcs: &[Npc], rng: &mut dyn DropRng)
     let cy = p.pos.y + p.h * 0.5;
     // `:55418`/`:55428` — the dust-type `Utils.SelectRandom` picks
     // (`choices[random.Next(len)]`, `Utils.cs:2620-2623`): one `Next(5)` for
-    // both kinds, plus a second `Next(3)` for the 635. The types tint only
-    // the skipped dust bodies; the stream steps are consumed.
-    let _ = rng.next_max(5); // num31 (`:55418`: 242/73/72/71/255)
+    // both kinds, plus a second `Next(3)` for the 635. The picked type (num33)
+    // decides the `Dust.cs:221-223` extra `Next(-10, 6)` draw in the Next(4)
+    // dust arm below (c17584).
+    let mut dust_type = [242u16, 73, 72, 71, 255][rng.next_max(5) as usize]; // num33 (`:55418`)
     if is_2 {
-        let _ = rng.next_max(3); // num31 (`:55428`: 242/59/88)
+        dust_type = [242u16, 59, 88][rng.next_max(3) as usize]; // num33 (`:55428`)
     }
     if p.ai[1] == 0.0 {
         // `:55430-55435` — the first-tick latch: `ai[1] = 1f`, the dust-orbit
@@ -275,13 +288,13 @@ fn blaze(p: &mut Projectile, world: &World, npcs: &[Npc], rng: &mut dyn DropRng)
         p.ai[1] = 1.0;
         p.local_ai[0] = -(rng.next_max(48) as f32);
         p.wants_sound = Some((2, 34, p.pos.x, p.pos.y, 0.0, 1.0));
-    } else if p.ai[1] == 1.0 {
-        // `:55436-55464` — the acquisition scan. The `owner ==
-        // Main.myPlayer` gate folds into the pool's locally-simulated
-        // dispatch (module doc). C# QUIRK kept (`:55446`): the
-        // `num33 == -1` term means the FIRST chaseable NPC inside the
-        // reach with a clear line wins — later, nearer NPCs never
-        // replace it (unlike the dart's true nearest scan).
+    } else if p.ai[1] == 1.0 && p.owner == local_owner {
+        // `:55436-55464` — the acquisition scan, gated on
+        // `owner == Main.myPlayer` (the port's `local_owner`, c17585): a
+        // non-owner slot skips the scan and only runs the retry-window bump
+        // below. C# QUIRK kept (`:55446`): the `num35 == -1` term means the
+        // FIRST chaseable NPC inside the reach with a clear line wins — later,
+        // nearer NPCs never replace it (unlike the dart's true nearest scan).
         let mut found: Option<usize> = None;
         let mut best = reach;
         for (idx, n) in npcs.iter().enumerate() {
@@ -305,26 +318,34 @@ fn blaze(p: &mut Projectile, world: &World, npcs: &[Npc], rng: &mut dyn DropRng)
             kill(p);
             return;
         }
-        // `:55458-55463` — the lock: `ai[1] = num26 + 1`, `ai[0] = index`
-        // (netUpdate SKIPPED).
+        // `:55458-55463` — the lock: `ai[1] = num26 + 1`, `ai[0] = the
+        // target's stable uid` (`App::npcs` compacts, so the slice index is
+        // not stable; c17587), `netUpdate = true` (`:55462`, c17586).
         if let Some(idx) = found {
             p.ai[1] = retry_cap + 1.0;
-            p.ai[0] = idx as f32;
+            p.ai[0] = npcs[idx].uid as f32;
+            p.net_update = true;
         }
     } else if p.ai[1] > retry_cap {
-        // `:55465-55491` — the held-target steer.
+        // `:55465-55491` — the held-target steer. `ai[0]` carries the
+        // target's stable `Npc.uid` (c17587): an absent uid reads as the gone
+        // target -> retry reset.
         p.ai[1] += 1.0;
-        let idx = p.ai[0] as usize;
-        let target = npcs.get(idx).filter(|n| chaseable(n)).map(|n| {
-            let (nw, nh) = n.size();
-            (n.x + nw * 0.5, n.y + nh * 0.5)
-        });
+        let target_uid = p.ai[0] as u32;
+        let target = npcs
+            .iter()
+            .find(|n| n.uid == target_uid && chaseable(n))
+            .map(|n| {
+                let (nw, nh) = n.size();
+                (n.x + nw * 0.5, n.y + nh * 0.5)
+            });
         match target {
             None => {
                 // `:55469-55474` — the target died / stopped being
-                // chaseable: back to the retry window.
+                // chaseable: back to the retry window + netUpdate (`:55473`).
                 p.ai[1] = 1.0;
                 p.ai[0] = 0.0;
+                p.net_update = true;
             }
             Some((nx, ny)) => {
                 let mut toward = Vec2::new(nx - cx, ny - cy);
@@ -353,9 +374,11 @@ fn blaze(p: &mut Projectile, world: &World, npcs: &[Npc], rng: &mut dyn DropRng)
     }
     // `:55501-55505` — `alpha -= 40`, clamp 0.
     fade_alpha(p, 40);
-    // `:55506` — `spriteDirection = base.direction` (the velocity-sign
-    // stand-in, slices A/B's convention).
-    p.sprite_direction = if p.vel.x < 0.0 { -1 } else { 1 };
+    // `:55506` — `spriteDirection = base.direction`: the persisted field,
+    // refreshed only after HandleMovement (`:17025-17035`, the pool's central
+    // post-AI `AutomaticallyChangesDirection` write), so during AI it still
+    // holds the previous sub-step's sign (c17588-c17592).
+    p.sprite_direction = if p.direction < 0 { -1 } else { 1 };
     // `:55507-55516` — the frame machine at num30, wrapping at 4
     // (`proj_frames` 634/635 = 4, data.rs).
     p.frame_counter += 1;
@@ -396,12 +419,17 @@ fn blaze(p: &mut Projectile, world: &World, npcs: &[Npc], rng: &mut dyn DropRng)
         consume_new_dust_draws(rng);
         let _ = rng.next_max(2); // fadeIn (`:55556`)
     }
-    // `:55562` — `Next(4) == 0`; the body loops TWICE (`:55564`, `num45`), each
-    // iteration a `RotatedByRandom` + `NewDust` + the `Next(2)` fadeIn roll.
+    // `:55562` — `Next(4) == 0`; the body loops TWICE (`:55564`, `num47`), each
+    // iteration a `RotatedByRandom` + `NewDust(type = num33)` + the `Next(2)`
+    // fadeIn roll. `Dust.NewDust` spends the 7th `Next(-10, 6)` draw when the
+    // picked type is 242 or 59..=65 (`Dust.cs:221-223`, c17584).
     if rng.next_max(4) == 0 {
         for _ in 0..2 {
             consume_rotated_by_random(rng);
             consume_new_dust_draws(rng);
+            if dust_type == 242 || (59..=65).contains(&dust_type) {
+                let _ = rng.next_range(-10, 6); // `Dust.cs:223`
+            }
             let _ = rng.next_max(2); // fadeIn (`:55571`)
         }
     }
@@ -522,9 +550,10 @@ fn poison_dart(
         }
         if found {
             // `:57983-57988` — place the cloud: `ai[0] = 0`, `ai[1] = -1`,
-            // `return` (netUpdate SKIPPED; movement still rides).
+            // `netUpdate = true` (`:57987`, c17586); movement still rides.
             p.ai[0] = 0.0;
             p.ai[1] = -1.0;
+            p.net_update = true;
             move_only(p, world);
             return;
         }
@@ -693,8 +722,20 @@ mod tests {
     /// except 634's seeded `localAI[0]`, which those tests bound instead of
     /// pinning (the seed comes off the live stream).
     fn step_once(p: &mut Projectile, w: &World, npcs: &[Npc], num_updates: i32) {
+        step_owned(p, w, npcs, num_updates, 0);
+    }
+
+    /// The direct `step` driver with an explicit `local_owner` (owner 0 in
+    /// every other witness).
+    fn step_owned(
+        p: &mut Projectile,
+        w: &World,
+        npcs: &[Npc],
+        num_updates: i32,
+        local_owner: u8,
+    ) {
         let mut rng = tr_core::tile_light::FastRandom::new(7);
-        step(p, w, npcs, num_updates, &mut rng);
+        step(p, w, npcs, num_updates, local_owner, &mut rng);
     }
 
     /// The gate is disjoint from A's and B's kind lists, the riders, the
@@ -1026,5 +1067,159 @@ mod tests {
             step_once(&mut p, &w, &[], -1);
             assert_eq!(p.wants_sound, None, "kind {kind}: one cue per life");
         }
+    }
+
+    // ---- Audit 4 fix witnesses: p00647 (WRITTEN, NOT RUN) -------------------
+
+    /// A scripted stream for the blaze dust census: `Next(5)`/`Next(4)` =
+    /// 0 (the 242 type pick and the Next(4)==0 gate), everything else 1.
+    struct BlazeScriptRng {
+        draws: u32,
+    }
+
+    impl tr_core::loot::DropRng for BlazeScriptRng {
+        fn next_range(&mut self, _min: i32, _max: i32) -> i32 {
+            self.draws += 1;
+            1
+        }
+        fn next_max(&mut self, max: i32) -> i32 {
+            self.draws += 1;
+            if max == 5 || max == 4 || max == 1 {
+                0
+            } else {
+                1
+            }
+        }
+        fn next_float(&mut self) -> f32 {
+            self.draws += 1;
+            0.5
+        }
+        fn next_double(&mut self) -> f64 {
+            self.draws += 1;
+            0.5
+        }
+    }
+
+    /// c17584 — the `:55562` `Next(4) == 0` arm picks the 242 dust type via
+    /// `SelectRandom(5)` and each of the two `Dust.NewDust(type = 242)` calls
+    /// spends a 7th `Next(-10, 6)` draw (`Dust.cs:221-223`): 1 (type pick) +
+    /// 1 (12) + 1 (64) + 1 (4) + 2 × (2 doubles + 6 base + 1 type + 1 fadeIn)
+    /// + 1 (12) + 1 (3) = 26 draws.
+    #[test]
+    fn c17584_the_blaze_next4_arm_spends_the_dust_type_extra_draw() {
+        let w = world();
+        let mut p = proj(NEBULA_BLAZE_1, 4.0, 0.0);
+        p.ai[1] = 2.0; // middle of the retry window, no acquisition branch
+        let mut rng = BlazeScriptRng { draws: 0 };
+        step(&mut p, &w, &[], -1, 0, &mut rng);
+        assert_eq!(rng.draws, 26, "the two 242-type NewDust 7th draws are spent");
+        assert_eq!(p.ai[1], 3.0, "the retry bump");
+    }
+
+    /// c17585 — the 634/635 acquisition scan is gated on
+    /// `owner == Main.myPlayer` (`:55436`): a foreign-owned slot skips the
+    /// scan/lock and only runs the retry-window bump (`:55493-55500`).
+    #[test]
+    fn c17585_the_blaze_acquisition_gate_uses_local_owner() {
+        let w = world();
+        let mut n = npc_at(264.0, 164.0);
+        n.size_override = Some((32.0, 32.0));
+        n.uid = 5;
+        let npcs = [n];
+        let mut foreign = proj(NEBULA_BLAZE_2, 4.0, 0.0);
+        foreign.owner = 1; // owner != local_owner (0)
+        foreign.ai[1] = 1.0;
+        step_owned(&mut foreign, &w, &npcs, -1, 0);
+        assert_eq!(foreign.ai[1], 2.0, "no lock — only the retry bump");
+        assert_eq!(foreign.ai[0], 0.0, "no target was locked");
+        assert!(!foreign.net_update, "no netUpdate on the skipped scan");
+        let mut own = proj(NEBULA_BLAZE_2, 4.0, 0.0);
+        own.ai[1] = 1.0;
+        step_owned(&mut own, &w, &npcs, -1, 0);
+        assert_eq!(own.ai[1], 6.0, "the lock (`:55460`)");
+        assert_eq!(own.ai[0], 5.0, "ai[0] = the target's stable uid");
+        assert!(own.net_update, "netUpdate = true on the lock (`:55462`)");
+    }
+
+    /// c17587 — `ai[0]` carries the target's stable `Npc.uid`, not the
+    /// compacted slice index: removing an earlier NPC does not retarget or
+    /// reset the held 634/635 steer.
+    #[test]
+    fn c17587_the_blaze_lock_survives_npc_compaction() {
+        let w = world();
+        // Index 0 sits outside the 500 reach; index 1 (uid 9, 100 px away
+        // with a clear line) is the lock target.
+        let mut far = npc_at(3000.0, 3000.0);
+        far.size_override = Some((32.0, 32.0));
+        far.uid = 7;
+        let mut target = npc_at(264.0, 164.0);
+        target.size_override = Some((32.0, 32.0));
+        target.uid = 9;
+        let npcs = vec![far, target];
+        let mut p = proj(NEBULA_BLAZE_2, 4.0, 0.0);
+        p.ai[1] = 1.0;
+        step_owned(&mut p, &w, &npcs, -1, 0);
+        assert_eq!(p.ai[1], 6.0, "the lock (`:55460`)");
+        assert_eq!(p.ai[0], 9.0, "ai[0] = the target's stable uid");
+        // The earlier NPC is removed (the pool compacts): the target moves
+        // from index 1 to index 0; the stable-uid lookup still finds it.
+        let compacted = vec![npcs[1].clone()];
+        p.net_update = false;
+        step_owned(&mut p, &w, &compacted, -1, 0);
+        assert_eq!(p.ai[1], 7.0, "the held steer continues (`:55467`)");
+        assert_eq!(p.ai[0], 9.0, "the uid is kept");
+        assert!(!p.net_update, "no reset netUpdate on a live target");
+    }
+
+    /// c17586 — C# `netUpdate = true` at the blaze retry reset (`:55473`)
+    /// and the 645 cloud placement (`:57987`).
+    #[test]
+    fn c17586_net_update_is_set_at_the_blaze_reset_and_cloud_placement() {
+        let w = world();
+        // Blaze reset: a locked slot whose target uid is gone -> ai[1] = 1
+        // (then the retry-window bump advances it to 2).
+        let mut p = proj(NEBULA_BLAZE_2, 4.0, 0.0);
+        p.ai[1] = 6.0;
+        p.ai[0] = 42.0; // a uid that is not present
+        step_owned(&mut p, &w, &[], -1, 0);
+        assert_eq!(p.ai[1], 2.0, "the reset (`:55471`) + the retry bump");
+        assert_eq!(p.ai[0], 0.0);
+        assert!(p.net_update, "netUpdate = true at the reset (`:55473`)");
+        // 645 scan-place: numUpdates == 0 with a chaseable NPC inside 60 px.
+        let mut q = proj(POISON_DART, 3.0, 0.0);
+        q.ai[1] = 200.0;
+        let mut n = npc_at(174.0, 149.0);
+        n.size_override = Some((32.0, 32.0));
+        let npcs = [n];
+        step_owned(&mut q, &w, &npcs, 0, 0);
+        assert_eq!(q.ai[1], -1.0, "the cloud latch (`:57986`)");
+        assert!(q.net_update, "netUpdate = true at the cloud placement (`:57987`)");
+    }
+
+    /// c17588-c17592 — `spriteDirection = direction` (`:55506`) copies the
+    /// persisted, post-HandleMovement direction: it lags the same-tick steer
+    /// and keeps the old sign at `velocity.X == 0`.
+    #[test]
+    fn c17588_the_blaze_sprite_direction_follows_the_lagged_direction() {
+        let w = world();
+        // Steer flips velocity.X (0.1 -> ≈ -0.1) on this tick; the persisted
+        // direction is still +1, so spriteDirection stays +1.
+        let mut target = npc_at(-120.0, 160.0); // left of the blaze
+        target.size_override = Some((32.0, 32.0));
+        target.uid = 9;
+        let npcs = [target];
+        let mut p = proj(NEBULA_BLAZE_2, 0.1, 0.0);
+        p.ai[1] = 6.0;
+        p.ai[0] = 9.0;
+        p.direction = 1;
+        step_owned(&mut p, &w, &npcs, -1, 0);
+        assert!(p.vel.x < 0.0, "setup: the steer flipped velocity.X");
+        assert_eq!(p.sprite_direction, 1, "the lagged direction (`:55506`)");
+        // velocity.X == 0 with direction = -1 keeps -1 (the old code forced +1).
+        let mut q = proj(NEBULA_BLAZE_1, 0.0, 0.0);
+        q.ai[1] = 2.0;
+        q.direction = -1;
+        step_owned(&mut q, &w, &[], -1, 0);
+        assert_eq!(q.sprite_direction, -1, "zero velocity keeps the direction");
     }
 }

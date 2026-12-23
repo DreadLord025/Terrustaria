@@ -347,7 +347,7 @@ pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &Fram
             };
             let mut bs = crate::npc_findframe_b::FrameState {
                 row: s.row,
-                counter: s.counter,
+                counter: s.counter as f64,
                 sprite_dir: s.sprite_dir,
                 rotation: 0.0,
             };
@@ -362,7 +362,7 @@ pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &Fram
                 false,
             );
             s.row = bs.row;
-            s.counter = bs.counter;
+            s.counter = bs.counter as f32;
             s.sprite_dir = bs.sprite_dir;
         }
         // `case 290` (`NPC.cs:76915-76968`): the Paladin. The
@@ -497,7 +497,7 @@ pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &Fram
             };
             let mut bs = crate::npc_findframe_b::FrameState {
                 row: s.row,
-                counter: s.counter,
+                counter: s.counter as f64,
                 sprite_dir: s.sprite_dir,
                 rotation: 0.0,
             };
@@ -507,7 +507,7 @@ pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &Fram
                 &bi,
             );
             s.row = bs.row;
-            s.counter = bs.counter;
+            s.counter = bs.counter as f32;
             s.sprite_dir = bs.sprite_dir;
         }
     }

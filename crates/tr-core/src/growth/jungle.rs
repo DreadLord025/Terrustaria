@@ -1,9 +1,9 @@
 //! The jungle-plant placement helpers of the grass-growth dispatcher
 //! (W4-g42 dispatcher follow-up D3): `WorldGen.PlaceJunglePlant`
-//! (`WorldGen.cs:47779-47944`) and `TooManyJunglePlantsNearby`
-//! (`:73164-73187`). The runtime consumers are the underground tail switch
+//! (`WorldGen.cs:48245-48410`) and `TooManyJunglePlantsNearby`
+//! (`:73984-74007`). The runtime consumers are the underground tail switch
 //! (the Plantera bulb 238 / life fruit 236 / jungle rose 233 arms,
-//! `:74416-74495`) and the overworld jungle case-60 rose arm (`:74773-74791`).
+//! `:75248-75327`) and the overworld jungle case-60 rose arm (`:75605-75623`).
 //!
 //! Deviations (ANALYSIS): the `SquareTileFrame` re-frames the callers pair
 //! with the placement are the framer's job (the T-3 precedent); the
@@ -14,7 +14,7 @@
 use crate::tile::FLAG_ACTIVE;
 use crate::world::World;
 
-/// `WorldGen.TooManyJunglePlantsNearby` (`WorldGen.cs:73164-73187`): the
+/// `WorldGen.TooManyJunglePlantsNearby` (`WorldGen.cs:73984-74007`): the
 /// ±9×±5 clamped box counts the jungle plants 61/74; more than `max_count`
 /// (default 2) refuses. RNG-free.
 pub(super) fn too_many_jungle_plants_nearby(world: &World, i: i32, j: i32, max_count: i32) -> bool {
@@ -44,7 +44,7 @@ pub(super) fn too_many_jungle_plants_nearby(world: &World, i: i32, j: i32, max_c
     false
 }
 
-/// `WorldGen.PlaceJunglePlant` (`WorldGen.cs:47779-47944`): the jungle rose
+/// `WorldGen.PlaceJunglePlant` (`WorldGen.cs:48245-48410`): the jungle rose
 /// 233 (3×2, `styleY == 0`) or the 2×2 plants (236 life fruit / 238 Plantera
 /// bulb / 702, or any `styleY > 0` rose). The box must be clear of everything
 /// except the jungle-plant family (61/703/62/655/69/74, the 185 pile at
@@ -63,7 +63,7 @@ pub(super) fn place_jungle_plant(
     inherit_paint: bool,
 ) {
     if style_y > 0 || matches!(kind, 236 | 238 | 702) {
-        // The 2×2 arm (`:47781-47864`). The 95/126 row bump never fires for
+        // The 2×2 arm (`:48247-48330`). The 95/126 row bump never fires for
         // the dispatcher's kinds (233/236/238), kept for completeness.
         let mut num = y2;
         if matches!(kind, 95 | 126) {
@@ -85,14 +85,14 @@ pub(super) fn place_jungle_plant(
                     {
                         flag = false;
                     }
-                    // `:47806-47809`: the 98 DyeVat liquid veto (not a
+                    // `:48272-48275`: the 98 DyeVat liquid veto (not a
                     // dispatcher kind, kept verbatim).
                     if kind == 98 && t.liquid > 0 {
                         flag = false;
                     }
                 }
             }
-            // `:47815-47818`: solid jungle grass under the column.
+            // `:48281-48284`: solid jungle grass under the column.
             if !crate::edit::solid_tile(world, i, num + 1)
                 || !world.tile(i, num + 1).is_some_and(|t| t.kind == 60)
             {
@@ -102,7 +102,7 @@ pub(super) fn place_jungle_plant(
         if !flag {
             return;
         }
-        // `:47824-47833`: the kill sweep (noItem).
+        // `:48290-48299`: the kill sweep (noItem).
         for k in (x2 - 1)..(x2 + 1) {
             for l in (num - 1)..(num + 1) {
                 if world.tile(k, l).is_some_and(|t| t.active()) {
@@ -110,7 +110,7 @@ pub(super) fn place_jungle_plant(
                 }
             }
         }
-        // `:47834-47855`: the 2×2 write — frameX 36·styleX (+18 right),
+        // `:48300-48321`: the 2×2 write — frameX 36·styleX (+18 right),
         // frameY 36 (+18 bottom), 0 for the 236/238/702 single-row plants.
         let num2 = (36 * style_x) as i16;
         let num3: i16 = if matches!(kind, 236 | 238 | 702) { 0 } else { 36 };
@@ -126,7 +126,7 @@ pub(super) fn place_jungle_plant(
             copy_soil_paint(world, x2, num + 1, &[(x2 - 1, num - 1), (x2, num - 1), (x2 - 1, num), (x2, num)]);
         }
     } else {
-        // The 3×2 arm (`:47865-47943`).
+        // The 3×2 arm (`:48331-48409`).
         if x2 < 5 || x2 > world.width as i32 - 5 || y2 < 5 || y2 > world.height as i32 - 5 {
             return;
         }
@@ -158,7 +158,7 @@ pub(super) fn place_jungle_plant(
                 }
             }
         }
-        // `:47908-47932`: the 3×2 write — frameX 54·styleX + 18·column,
+        // `:48374-48398`: the 3×2 write — frameX 54·styleX + 18·column,
         // frameY 0/18.
         let num6 = (54 * style_x) as i16;
         for (dx, dy) in [(0i32, 0i32), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)] {
@@ -187,8 +187,8 @@ pub(super) fn place_jungle_plant(
     }
 }
 
-/// `CopyPaintAndCoating(other)` over the object cells (`:47856-47863` /
-/// `:47933-47942`) — the soil cell under the centre column is the source.
+/// `CopyPaintAndCoating(other)` over the object cells (`:48322-48329` /
+/// `:48399-48408`) — the soil cell under the centre column is the source.
 /// Copies the paint colour + coating only (`Tile.cs:867-872`); the object
 /// cell's own slope is left untouched, so it does not inherit the soil's
 /// slope (the packed `meta` would otherwise carry the low slope bits too).

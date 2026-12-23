@@ -645,6 +645,13 @@ pub(crate) struct App {
     /// List.cs:386-391`), so its glitch walker must not restart. Set by the
     /// `SecretSeedsBack` flow hop and consumed by [`App::enter_front`].
     pub(crate) world_advanced_keep_glitch: bool,
+    /// K9-6 — the publish-info form's Back/Publish restore the SAME
+    /// `UIWorkshopSelect*ToPublish` instance (`AWorkshopPublishInfoState.cs:
+    /// 604-605`), whose `UIScrollbar.ViewPosition` survives `PopulateEntries`
+    /// (only clamped, `UIScrollbar.cs:72-78`). Set by the
+    /// `WorkshopPublishInfoBack`/`Publish` flow hop and consumed by
+    /// [`App::enter_front`] so `state.scroll` is not zeroed on the return.
+    pub(crate) publish_list_keep_scroll: bool,
     /// `Main.IssueReporter` (`Main.cs:2169`, created `:10832`) — the
     /// general issue log the reports page reads (`OpenReportsMenu`,
     /// `:52352-52363`). Empty in the port: the only non-Steam producer is
@@ -754,6 +761,9 @@ pub(crate) struct App {
     pub(crate) revenge_markers: Vec<crate::revenge::RevengeMarker>,
     /// `CoinLossRevengeSystem._gameTime` (:382-389) — the revenge clock.
     pub(crate) revenge_tick: u64,
+    /// `CoinLossRevengeSystem._uniqueIDCounter` (`:18`) — the monotonic
+    /// marker id counter (`_uniqueIDCounter++`, `:90`).
+    pub(crate) revenge_next_id: u64,
     /// Main menu; `None` while playing.
     pub(crate) menu: Option<menu::Menu>,
     /// `Main.menuMode == 888`'s half of the single-mode invariant
@@ -1752,6 +1762,10 @@ pub(crate) struct App {
     pub(crate) ore_tiers: tr_core::ores::SavedOreTiers,
     /// Weather and raindrops (`Rain.MakeRain` / `Rain.Update`).
     pub(crate) rain: Rain,
+    /// `Main._canShowMeteorFall` (`Main.cs:2745`, `HandleMeteorFall`
+    /// `:67312-67330`): the latch raised while `spawnMeteor && time < 15000`
+    /// and consumed in the `15000..=16200` window by the Meteor sky entity.
+    pub(crate) can_show_meteor_fall: bool,
     /// The sandstorm's flying sand (`Sandstorm.EmitDust`).
     pub(crate) sand: crate::sand::Sand,
     // W4-d130 F1: no `snow` field — `Main.snowing()` is a static on the bare
@@ -5315,7 +5329,12 @@ impl App {
                     None => crate::resource_pack::ResourcePackList::default(),
                 };
                 state.populate();
-                state.scroll = 0.0;
+                // K9-6 — a return from the publish-info form restores the same
+                // instance, whose `UIScrollbar.ViewPosition` survives
+                // `PopulateEntries` (only clamped); a fresh open starts at 0.
+                if !std::mem::take(&mut self.publish_list_keep_scroll) {
+                    state.scroll = 0.0;
+                }
             }
             // `UIWorkshopSelectWorldToPublish.OnActivate` (`:125-132`) →
             // `PopulateEntries` (`:134-149`): `Main.LoadWorlds`, drop
@@ -5329,7 +5348,9 @@ impl App {
                 worlds.retain(|w| w.valid);
                 ui::workshop_publish::sort_publish_worlds(&mut worlds);
                 state.worlds = worlds;
-                state.scroll = 0.0;
+                if !std::mem::take(&mut self.publish_list_keep_scroll) {
+                    state.scroll = 0.0;
+                }
             }
             // `UIWorkshopWorldImport.OnActivate` (`:131-140`):
             // `UpdateWorkshopWorldList` (`:142-153`) returns early without
@@ -7857,6 +7878,7 @@ impl App {
             debug_loadouts_scroll: 0.0,
             world_advanced_glitch: ui::world_creation_advanced::EverythingGlitch::default(),
             world_advanced_keep_glitch: false,
+            publish_list_keep_scroll: false,
             issue_reporter: ui::reports::GeneralIssueReporter::default(),
             issue_indicator: ui::reports::IssueIndicator::default(),
             // The filter bits default to all-on (`SetState(value: true)`);
@@ -7944,6 +7966,7 @@ impl App {
         custom_currency_for_savings: crate::custom_currency::CURRENCY_NONE,
             revenge_markers: Vec::new(),
             revenge_tick: 0,
+            revenge_next_id: 0,
             menu: menu_state,
             front: None,
             front_backup: None,
@@ -8261,6 +8284,7 @@ impl App {
             // values `save_world` writes out.
             ore_tiers: ore_tiers_seed,
             rain,
+            can_show_meteor_fall: false,
             ambient_waterfall,
             ambient_lavafall,
             ambient_lava,

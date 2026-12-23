@@ -642,13 +642,16 @@ fn hud_difficulty(
 /// `-20` under `== 2`. Returns `(X, Y, filled_width)` — `X` is the bar centre
 /// in world pixels, `Y` the strip's top (`Main.DrawHealthBar`,
 /// `:22328-22340`). The port's `PlayerNet` snapshots are active by
-/// construction and carry no ghost/invis flags; `dead` gates the death state
-/// (`c0138`).
+/// construction; `dead` gates the death state (`c0138`), `control_flags_b`
+/// bit 6 is `ghost` (`MessageBuffer.cs:1041`) and buff 10 is `invis`
+/// (`Player.cs:10064-10067`).
 fn remote_player_health_bar(
     rp: &crate::net::PlayerNet,
     settings: u8,
 ) -> Option<(f32, f32, i32)> {
-    if rp.dead || settings == 0 {
+    let ghost = rp.control_flags_b.get(6);
+    let invis = rp.buffs.contains(&10);
+    if rp.dead || ghost || invis || settings == 0 {
         return None;
     }
     let offset_y = match settings {
@@ -1649,6 +1652,20 @@ impl App {
                     // `SpriteViewMatrix.Translation` (`:151`) rounds the
                     // zoom-frame offset (`c0127`).
                     let draw_cam = draw_cam_for(*camera, screen, world_zoom);
+                    // c32255-c32258: `Main.drawToScreen = Lighting.UpdateEveryFrame`
+                    // (`Main.cs:63436-63443`, `Lighting.cs:77-87`) =
+                    // `!RenderTargetsRequired && !NotRetro` (`Main.cs:2784-2793`):
+                    // Retro/Trippy lighting while both zooms are at 1.
+                    // `Main.DefaultSamplerState` (`Main.cs:2984-2994`) then selects
+                    // LinearClamp; the world/fx ranges read the flag in `draw_ranges`.
+                    renderer.set_draw_to_screen(
+                        matches!(
+                            *light_mode,
+                            tr_core::lighting::LightMode::Retro
+                                | tr_core::lighting::LightMode::Trippy
+                        ) && *zoom <= 1.0
+                            && world_zoom <= 1.0,
+                    );
                     let mut water_style_now = crate::biome::calculate_water_style_with_fountain(
                         world,
                         &self.scene_metrics,
@@ -3524,6 +3541,12 @@ impl App {
                         // (`Main.cs:54282`, a17-bg-02-1/-08-1).
                         if player.as_ref().is_some_and(|p| p.blind) { 1.0 } else { 1.2 },
                     );
+                    // `Main.cs:64698-64699`: `DrawSunAndMoon` decays the sun
+                    // and moon drag offsets by *0.999 once per draw frame,
+                    // after the body + hit rect have read them (`:64659`,
+                    // `:64678`, `:64696`).
+                    world.sun_mod_y = tr_core::sky::celestial_mod_y_decay(world.sun_mod_y);
+                    world.moon_mod_y = tr_core::sky::celestial_mod_y_decay(world.moon_mod_y);
                     // The LanternSky is f40's `render/lantern_sky.rs`
                     // depth-band module (the surviving form at the merge,
                     // research/114 §1b); the c39 lantern batch that drew in
@@ -3842,6 +3865,10 @@ impl App {
                             screen,
                             ess_scale: ess_scale_before_drift,
                             disco: self.disco,
+                            local_misc_counter: self
+                                .player
+                                .as_ref()
+                                .map_or(0, |p| p.misc_counter),
                         },
                     );
                     // W4-g13 — the Main.cs dust-site draw-call feeds (batch 3,
@@ -6731,6 +6758,11 @@ impl App {
                             .chat_text_override
                             .clone()
                             .unwrap_or_else(|| self.npc_chat_text.clone());
+                        // c22830 — `NPCChatPanel.Close`'s `Main.npcChatText = ""`
+                        // (`NPCChatPanel.cs:54-57`, `:267-276`) runs inside the
+                        // dialog draw: `draw_hud` raises this flag when the
+                        // dialog gate passes but `CanHoldConversation` fails.
+                        let mut close_chat_text = false;
                         // `Main.SmartCursorIsUsed` (`Main.cs:2889`, `:46478-46480`):
                         // the smart-select cursor and its `Cursors[12]` ring.
                         let smart_cursor =
@@ -7010,6 +7042,9 @@ impl App {
                             // `chatTextToShow`: the Dryad cola reminder is a
                             // display-only override of `Main.npcChatText`.
                             &chat_display_text,
+                            // c22830 — `NPCChatPanel.Close`'s `Main.npcChatText
+                            // = ""` (`NPCChatPanel.cs:54-57`, `:267-276`).
+                            &mut close_chat_text,
                             // `Main.cursorOverride` — the shift-hover sell/
                             // trash/transfer cursor (W4-e19).
                             self.cursor_override,
@@ -7196,6 +7231,13 @@ impl App {
                             // c22256 — `PlayerInput.IgnoreMouseInterface`.
                             self.ignore_mouse_interface(),
                         );
+                        // c22830 — `NPCChatPanel.Close` (`NPCChatPanel.cs:54-57`,
+                        // `:267-276`): the draw's `CanHoldConversation` false arm
+                        // cleared `Main.npcChatText` and reset `_lastHovered`.
+                        if close_chat_text {
+                            self.npc_chat_text.clear();
+                            self.npc_chat_last_hovered = -1;
+                        }
                         // `CoinSlot.UpdateSlotAnims()` (`Main.cs:46100`, S1-H-9):
                         // the coin cells' animation clocks step per frame after
                         // the interface layers draw (c0152; the bestiary /
@@ -8526,7 +8568,8 @@ impl App {
             craft::tile_reach(
                 range_acc,
                 toolbox,
-                self.creative_powers.far_placement_range(),
+                // `Main.IsJourneyMode` (`Main.cs:2833`): `Player.cs:18918`.
+                self.creative_powers.far_placement_range() && self.world.game_mode == 3,
                 p.ate_artisan_bread,
             )
         });
@@ -9302,6 +9345,26 @@ mod fix15_order_tests {
         assert!(
             frame_src.contains(mh.as_str()),
             "mH must clamp against the logical screen height"
+        );
+    }
+
+    /// c32255-c32258: the frame loop must forward `Main.drawToScreen`
+    /// (`Lighting.UpdateEveryFrame` = `!RenderTargetsRequired && !NotRetro`,
+    /// Retro/Trippy at both zooms 1) to the renderer, so `DefaultSamplerState`
+    /// selects LinearClamp instead of a permanent PointClamp.
+    #[test]
+    fn the_frame_loop_wires_main_draw_to_screen() {
+        let draw_src = include_str!("draw.rs");
+        let set_dts = ["renderer.", "set_draw_to_screen("].concat();
+        assert!(
+            draw_src.contains(set_dts.as_str()),
+            "the renderer must receive the frame's draw_to_screen flag"
+        );
+        let retro_mode = ["tr_core::lighting::", "LightMode::Retro"].concat();
+        let trippy_mode = ["| tr_core::lighting::", "LightMode::Trippy"].concat();
+        assert!(
+            draw_src.contains(retro_mode.as_str()) && draw_src.contains(trippy_mode.as_str()),
+            "draw_to_screen requires the Retro/Trippy lighting modes"
         );
     }
 

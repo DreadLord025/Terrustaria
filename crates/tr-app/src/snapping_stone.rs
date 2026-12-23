@@ -481,23 +481,43 @@ fn spawn_particle_draws<R: StrikeRng + ?Sized>(
 /// sound cue (the caller plays it at `MountedCenter` on the
 /// `UpdatePlayers` stream) and replays the recharge burst's draws on the
 /// same stream. `None` when no member is worn (the C# plays nothing).
-pub(crate) fn snapping_stone_recharge<R: StrikeRng + ?Sized>(
+/// The `Update_SnappingStone` zero-crossing cue pick (`Player.cs:28607-28623`):
+/// the first worn member wins (Item30 / Item20 / Item28 at `MountedCenter`);
+/// draws nothing. `None` when no member is worn (the C# plays nothing).
+pub(crate) fn snapping_stone_recharge_cue(player: &Player) -> Option<StrikeSound> {
+    let (mcx, mcy) = player.mounted_center();
+    if player.acc_snapping_stone {
+        // :28611-28612 — Item30 (-0.9 pitch, 0.08 volume).
+        Some(StrikeSound { style: "Item30", x: mcx, y: mcy, pitch_offset: -0.9, volume_scale: 0.08 })
+    } else if player.acc_pyroclast {
+        // :28616-28617 — Item20 (default).
+        Some(StrikeSound { style: "Item20", x: mcx, y: mcy, pitch_offset: 0.0, volume_scale: 1.0 })
+    } else if player.acc_armlet_of_ruin {
+        // :28621-28622 — Item28 (-0.9 pitch, 0.08 volume).
+        Some(StrikeSound { style: "Item28", x: mcx, y: mcy, pitch_offset: -0.9, volume_scale: 0.08 })
+    } else {
+        None
+    }
+}
+
+/// The recharge burst's particle draws (`Spawn_SnappingStoneRecharge` :454-470 /
+/// `Spawn_PyroclasticStoneRecharge` :437-452 / `Spawn_ArmletOfRuinRecharge`
+/// :418-435), replayed on the `UpdatePlayers` stream AFTER the cue
+/// (`Player.cs:28611-28623`: SoundEngine.PlaySound first, particle broadcast
+/// second). Draws nothing when no member is worn.
+pub(crate) fn snapping_stone_recharge_dust<R: StrikeRng + ?Sized>(
     player: &Player,
     rng: &mut R,
-) -> Option<StrikeSound> {
-    let (mcx, mcy) = player.mounted_center();
+) {
     let (w, h) = (player.width as i32, player.height as i32);
     if player.acc_snapping_stone {
-        // :28611-28612 — Item30 (-0.9 pitch, 0.08 volume) + the 10-dust
-        // SnappingStoneRecharge burst (226, the player box).
+        // The 10-dust SnappingStoneRecharge burst (226, the player box).
         for _ in 0..10 {
             new_dust_draws(rng, w, h); // Spawn_SnappingStoneRecharge :459
             dust_type_tail(rng, 226);
         }
-        Some(StrikeSound { style: "Item30", x: mcx, y: mcy, pitch_offset: -0.9, volume_scale: 0.08 })
     } else if player.acc_pyroclast {
-        // :28616-28617 — Item20 (default) + the 15-dust PyroclasticStone
-        // Recharge burst (6, circular velocity).
+        // The 15-dust PyroclasticStoneRecharge burst (6, circular velocity).
         for _ in 0..15 {
             // :442 — NewDust(player box, type 6) FIRST (the velocity is a
             // post-spawn assignment at :448, NOT an argument).
@@ -505,18 +525,38 @@ pub(crate) fn snapping_stone_recharge<R: StrikeRng + ?Sized>(
             dust_type_tail(rng, 6);
             circular_draws(rng); // :448 — NextVector2Circular(2,4)
         }
-        Some(StrikeSound { style: "Item20", x: mcx, y: mcy, pitch_offset: 0.0, volume_scale: 1.0 })
     } else if player.acc_armlet_of_ruin {
-        // :28621-28622 — Item28 (-0.9 pitch, 0.08 volume) + the 10-dust
-        // ArmletOfRuinRecharge burst (15, the player box).
+        // The 10-dust ArmletOfRuinRecharge burst (15, the player box).
         for _ in 0..10 {
             new_dust_draws(rng, w, h); // Spawn_ArmletOfRuinRecharge :423
             dust_type_tail(rng, 15);
         }
-        Some(StrikeSound { style: "Item28", x: mcx, y: mcy, pitch_offset: -0.9, volume_scale: 0.08 })
-    } else {
-        None
     }
+}
+
+/// `Player.Update_SnappingStone`'s zero-crossing recharge in the C#'s order
+/// (`Player.cs:28607-28623`): `SoundEngine.PlaySound` FIRST — its case-2
+/// `Main.rand.Next(-6, 7)` pitch draw rides `rng` (`LegacySoundPlayer.cs:632`)
+/// — then the ParticleOrchestrator burst's dust draws.
+pub(crate) fn snapping_stone_recharge_play(
+    player: &Player,
+    audio: &mut crate::audio::Audio,
+    rng: &mut UnifiedRandom,
+) {
+    let Some(cue) = snapping_stone_recharge_cue(player) else {
+        return;
+    };
+    play_striking_sound(audio, cue, rng);
+    snapping_stone_recharge_dust(player, rng);
+}
+
+pub(crate) fn snapping_stone_recharge<R: StrikeRng + ?Sized>(
+    player: &Player,
+    rng: &mut R,
+) -> Option<StrikeSound> {
+    let cue = snapping_stone_recharge_cue(player)?;
+    snapping_stone_recharge_dust(player, rng);
+    Some(cue)
 }
 
 /// Play one queued strike/recharge sound through the style façade

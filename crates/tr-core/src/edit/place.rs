@@ -320,6 +320,185 @@ pub fn place_tile_with_entities(
         after_edit(world, x, y);
         return true;
     }
+    // `:60179-60227` — the vine arm (61): the cell below must be active,
+    // flat (slope 0, not half brick) and mud 60 or jungle grass 226; the
+    // genRand chain keeps its exact draw order (the `& flag2` terms do NOT
+    // short-circuit the draw). A miss writes nothing.
+    if num == 61 {
+        world.tiles[i] = tile;
+        let below = world.tile(x, y + 1).copied();
+        let supported = y + 1 < world.height
+            && below.is_some_and(|b| {
+                b.active()
+                    && b.slope() == 0
+                    && !b.half_brick()
+                    && (b.kind == 60 || b.kind == 226)
+            });
+        if supported {
+            let b = below.unwrap_or_default();
+            let flag = b.kind == 226;
+            let mut flag2 =
+                (y as f64) > world.rock_layer || world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+            if flag {
+                flag2 = false;
+            }
+            if rng.next_max(16) == 0 && (y as f64) > world.world_surface && !flag {
+                {
+                    let cell = &mut world.tiles[i];
+                    cell.flags |= crate::tile::FLAG_ACTIVE;
+                    cell.kind = 69;
+                }
+                square_tile_frame(world, x, y);
+            } else if (rng.next_max(60) == 0) & flag2 {
+                let cell = &mut world.tiles[i];
+                cell.flags |= crate::tile::FLAG_ACTIVE;
+                cell.kind = num;
+                cell.frame_x = 144;
+            } else if (rng.next_max(230) == 0) & flag2 {
+                let cell = &mut world.tiles[i];
+                cell.flags |= crate::tile::FLAG_ACTIVE;
+                cell.kind = num;
+                cell.frame_x = 162;
+            } else if rng.next_max(15) == 0 && !flag {
+                let fx = if rng.next_max(3) != 0 {
+                    rng.next_max(2) * 18 + 108
+                } else {
+                    rng.next_max(13) * 18 + 180
+                };
+                let cell = &mut world.tiles[i];
+                cell.flags |= crate::tile::FLAG_ACTIVE;
+                cell.kind = num;
+                cell.frame_x = fx as i16;
+            } else {
+                let fx = rng.next_max(6) * 18;
+                let cell = &mut world.tiles[i];
+                cell.flags |= crate::tile::FLAG_ACTIVE;
+                cell.kind = num;
+                cell.frame_x = fx as i16;
+            }
+        }
+        let placed = world.tiles[i].active();
+        if placed || world.tiles[i] != t {
+            touch(world, x, y);
+        }
+        if placed {
+            square_tile_frame(world, x, y);
+        }
+        return placed;
+    }
+    // `:60277-60287` — the crystal shard (129): the multi-directional anchor
+    // gate + style column (style 0 on the legacy wrapper).
+    if num == 129 {
+        return place_crystal_shard(world, x, y, 0);
+    }
+    // `:60288-60299` — the exposed-gems arm (178): the multi-directional
+    // anchor gate, then `frameY = genRand.Next(3) * 18`.
+    if num == 178 {
+        world.tiles[i] = tile;
+        let placed = if check_and_adjust_multi_directional_tile(world, x, y).is_some() {
+            let fy = (rng.next_max(3) * 18) as i16;
+            let cell = &mut world.tiles[i];
+            cell.kind = num;
+            cell.flags |= crate::tile::FLAG_ACTIVE;
+            cell.frame_x = 0;
+            cell.frame_y = fy;
+            true
+        } else {
+            world.tiles[i].active()
+        };
+        if placed || world.tiles[i] != t {
+            touch(world, x, y);
+        }
+        if placed {
+            square_tile_frame(world, x, y);
+        }
+        return placed;
+    }
+    // `:60300-60318` — the moss-gem arm (184): a solid moss / moss-brick
+    // neighbour writes the tile with `frameY = genRand.Next(3) * 18`; the
+    // two tests are independent (`if` then `if`), each draws its own roll and
+    // runs its own `SquareTileFrame`.
+    if num == 184 {
+        world.tiles[i] = tile;
+        let neighbours = [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)];
+        let any_moss = neighbours.iter().any(|&(nx, ny)| {
+            world.tile(nx, ny).is_some_and(|n| {
+                td::TILE_MOSS.has(n.kind) && crate::edit::solid_tile(world, nx, ny)
+            })
+        });
+        if any_moss {
+            let fy = (rng.next_max(3) * 18) as i16;
+            let cell = &mut world.tiles[i];
+            cell.kind = num;
+            cell.flags |= crate::tile::FLAG_ACTIVE;
+            cell.frame_x = 0;
+            cell.frame_y = fy;
+            square_tile_frame(world, x, y);
+        }
+        let any_moss_brick = neighbours.iter().any(|&(nx, ny)| {
+            world.tile(nx, ny).is_some_and(|n| {
+                td::SET_TILE_MOSS_BRICK.has(n.kind) && crate::edit::solid_tile(world, nx, ny)
+            })
+        });
+        if any_moss_brick {
+            let fy = (rng.next_max(3) * 18) as i16;
+            let cell = &mut world.tiles[i];
+            cell.kind = num;
+            cell.flags |= crate::tile::FLAG_ACTIVE;
+            cell.frame_x = 0;
+            cell.frame_y = fy;
+            square_tile_frame(world, x, y);
+        }
+        let placed = world.tiles[i].active();
+        if placed || world.tiles[i] != t {
+            touch(world, x, y);
+        }
+        if placed {
+            square_tile_frame(world, x, y);
+        }
+        return placed;
+    }
+    // `:60347-60352` — the trap arm (137).
+    if num == 137 {
+        return place_trap(world, x, y, 0);
+    }
+    // `:60353-60372` / `:60374-60393` — the hanging-decor arms 136/442: a
+    // supported side or floor writes the tile; 136 additionally accepts a
+    // walled cell (`tile.wall > 0`).
+    if num == 136 || num == 442 {
+        world.tiles[i] = tile;
+        let supported = decoration_side_or_floor_support(world, x, y)
+            || (num == 136 && world.tiles[i].wall > 0);
+        if supported {
+            let cell = &mut world.tiles[i];
+            cell.kind = num;
+            cell.flags |= crate::tile::FLAG_ACTIVE;
+        }
+        let placed = world.tiles[i].active();
+        if placed || world.tiles[i] != t {
+            touch(world, x, y);
+        }
+        if placed {
+            square_tile_frame(world, x, y);
+        }
+        return placed;
+    }
+    // The existing item-route arms (`:60639-60642` 227, `:60818-60822` 19,
+    // `:60823-60826` 380, `:60828-60830` 314): direct `place_tile` callers
+    // (style 0) reuse the same helpers as the item dispatcher instead of the
+    // plain default write.
+    if num == 227 {
+        return place_dye_item(world, x, y, 0);
+    }
+    if num == 19 {
+        return place_platform(world, x, y, 0);
+    }
+    if num == 380 {
+        return place_planter_box(world, x, y, 0);
+    }
+    if num == 314 {
+        return place_track(world, x, y, 0);
+    }
     // `:60234-60248` — the default arm (active + type), then the 53/396/397
     // paint arm the forced route already carried (B4). The rainbow arm folds
     // off (`SpecialSeedFeatures.RainbowSandAndBlackSandWalls` is the shimmer
@@ -341,7 +520,9 @@ pub fn place_tile_with_entities(
     // runs before the tile frame (`TruncatesWalls = {54, 328, 459, 748}`,
     // `TileID.cs:365`; a18-p1-7).
     if td::SET_TRUNCATES_WALLS.has(num) {
-        framing::reframe_walls_area(world, x, y, 2, true);
+        // `SquareWallFrame(i, j)` (`WorldGen.cs:81707-81717`) is the 3x3
+        // nine-`WallFrame` walk, so the radius is 1 (not the radius-2 5x5).
+        framing::reframe_walls_area(world, x, y, 1, true);
     }
     touch(world, x, y);
     // `WorldGen.cs:60852-60859` — the tail: `if (tile.active()) { … SquareTileFrame(i, j);
@@ -350,7 +531,9 @@ pub fn place_tile_with_entities(
     // above (`SET_TORCHES` is `{4}` alone, `tiledata/sets.rs:950`), so a
     // `CheckTorch` tail can never fire here (a18-p1-5: the old `kept` guard was
     // dead — the table carries no second torch kind).
-    after_edit(world, x, y);
+    // `SquareTileFrame(i, j)` (`WorldGen.cs:81694-81705`) is the exact 3x3
+    // walk; the radius-2 `after_edit` superset would touch 16 extra cells.
+    square_tile_frame(world, x, y);
     true
 }
 
@@ -445,13 +628,15 @@ pub fn place_tile_forced(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
     // SquareWallFrame(i, j);` (a18-p1-7; no served kind is in the set today,
     // but the tail is the C# shape and a future kind needs it).
     if td::SET_TRUNCATES_WALLS.has(kind) {
-        framing::reframe_walls_area(world, x, y, 2, true);
+        framing::reframe_walls_area(world, x, y, 1, true);
     }
     touch(world, x, y);
     // `:60255-60262` — the tile is active: the SquareTileFrame re-frame
     // (the served kinds are not frame-important — the generic block chain
-    // assigns the merge frames). `result = true` (`:60262`).
-    after_edit(world, x, y);
+    // assigns the merge frames). `result = true` (`:60262`). Exact 3x3
+    // `SquareTileFrame` (`WorldGen.cs:81694-81705`), not the radius-2
+    // `after_edit` superset.
+    square_tile_frame(world, x, y);
     true
 }
 
@@ -485,7 +670,7 @@ pub fn place_item_tile_with_rng(
     dir: i32,
     rng: &mut UnifiedRandom,
 ) -> bool {
-    place_item_tile_impl(world, x, y, kind, style, dir, &mut Vec::new(), rng)
+    place_item_tile_impl(world, x, y, kind, style, dir, &mut Vec::new(), rng, &[])
 }
 
 /// [`place_item_tile`] returning the `KillTile` records the object route's
@@ -514,7 +699,26 @@ pub fn place_item_tile_kills_with_rng(
     dir: i32,
     rng: &mut UnifiedRandom,
 ) -> Option<Vec<super::TileKill>> {
-    place_item_tile_kills_impl(world, x, y, kind, style, dir, rng)
+    place_item_tile_kills_impl(world, x, y, kind, style, dir, rng, &[])
+}
+
+/// [`place_item_tile_kills_with_rng`] with the live player hitboxes threaded
+/// in for `Player.PlaceThing_Tiles_BlockPlacementIfOverPlayers`
+/// (`Player.cs:41826-41886`). Each box is `(x, y, width, height)` in world
+/// pixels of an active, non-dead, non-ghost player (the C# `Player.Hitbox`).
+/// An empty slice keeps the legacy pass-through (used by callers with no
+/// entity roster).
+pub fn place_item_tile_kills_with_rng_players(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    style: i32,
+    dir: i32,
+    rng: &mut UnifiedRandom,
+    players: &[(f32, f32, f32, f32)],
+) -> Option<Vec<super::TileKill>> {
+    place_item_tile_kills_impl(world, x, y, kind, style, dir, rng, players)
 }
 
 fn place_item_tile_kills_impl(
@@ -525,28 +729,79 @@ fn place_item_tile_kills_impl(
     style: i32,
     dir: i32,
     rng: &mut UnifiedRandom,
+    players: &[(f32, f32, f32, f32)],
 ) -> Option<Vec<super::TileKill>> {
     let mut kills = Vec::new();
-    if place_item_tile_impl(world, x, y, kind, style, dir, &mut kills, rng) {
+    if place_item_tile_impl(world, x, y, kind, style, dir, &mut kills, rng, players) {
         Some(kills)
     } else {
         None
     }
 }
 
+/// The support predicate shared by the hanging-decor arms 136/442
+/// (`WorldGen.cs:60367` / `:60388`): a cardinal neighbour that is `nactive`,
+/// flat, not half-brick and not `NotReallySolid` and is either `SolidTile`,
+/// a beam, or a 3-tall tree-trunk triple (`5` above/below), OR the cell below
+/// (`nactive`, flat, `SolidTile`). The wall conjunct (`tile.wall > 0`) is
+/// 136-only and tested by the caller.
+fn decoration_side_or_floor_support(world: &World, x: i32, y: i32) -> bool {
+    let side_ok = |nx: i32| -> bool {
+        let Some(n) = world.tile(nx, y) else {
+            return false;
+        };
+        if !(crate::tileobject::nactive(n)
+            && !n.half_brick()
+            && !crate::tileobject::not_really_solid(n.kind)
+            && n.slope() == 0)
+        {
+            return false;
+        }
+        if crate::edit::solid_tile(world, nx, y) || td::SET_IS_BEAM.has(n.kind) {
+            return true;
+        }
+        n.kind == 5
+            && world.tile(nx, y - 1).is_some_and(|d| d.kind == 5)
+            && world.tile(nx, y + 1).is_some_and(|d| d.kind == 5)
+    };
+    side_ok(x - 1)
+        || side_ok(x + 1)
+        || world.tile(x, y + 1).is_some_and(|b| {
+            crate::tileobject::nactive(b)
+                && !b.half_brick()
+                && crate::edit::solid_tile(world, x, y + 1)
+                && b.slope() == 0
+        })
+}
+
 /// `Player.PlaceThing_Tiles_BlockPlacementIfOverPlayers`
 /// (`Player.cs:41826-41886`): a live, non-dead, non-ghost player whose hitbox
 /// intersects the object's placement rectangle (per-type sizes for
 /// 138/664/711-716/484/235/476/387) vetoes the placement. The core `World`
-/// carries no player list — the entity half of `Collision.EmptyTile` is the
-/// caller's (`place_tile_with_entities`'s `entity_free`) — so the player
-/// overlap cannot be evaluated in `tr-core` and `can_place` passes through
-/// unchanged (documented deviation; the player-aware app caller owns the veto).
-fn place_thing_tiles_block_placement_if_over_players(
+/// carries no player list; `players` are the caller's live player boxes in
+/// world pixels `(x, y, width, height)` — an empty slice (the legacy
+/// [`place_item_tile`] wrappers) passes `can_place` through unchanged.
+pub fn place_thing_tiles_block_placement_if_over_players(
     can_place: bool,
-    _instance: &crate::tileobject::TileObjectInstance,
+    instance: &crate::tileobject::TileObjectInstance,
+    players: &[(f32, f32, f32, f32)],
 ) -> bool {
-    can_place
+    let (w, h): (i32, i32) = match instance.kind {
+        138 | 664 | 711 | 712 | 713 | 714 | 715 | 716 | 484 => (32, 32),
+        235 => (48, 16),
+        476 => (16, 16),
+        387 => (32, 16),
+        _ => return can_place,
+    };
+    let rx = (instance.x_coord * 16) as f32;
+    let ry = (instance.y_coord * 16) as f32;
+    let rw = w as f32;
+    let rh = h as f32;
+    // `Rectangle.Intersects`: strict overlap on both axes (`Player.cs:41880`).
+    let hit = players.iter().any(|&(px, py, pw, ph)| {
+        px < rx + rw && px + pw > rx && py < ry + rh && py + ph > ry
+    });
+    can_place && !hit
 }
 
 /// `Player.PlaceThing_Tiles_BlockPlacementForRepeatedPigronatas`
@@ -822,6 +1077,194 @@ fn place_item_tile_impl(
     if kind == 227 {
         return place_dye_item(world, x, y, style);
     }
+    // `WorldGen.cs:60179-60227` — the 61 jungle-vine arm (only on jungle
+    // grass 60 / mushroom grass 226 below, with the full `genRand` chain).
+    if kind == 61 {
+        let Some(prev) = legacy_pre_clear(world, x, y, 61) else {
+            return false;
+        };
+        let below_kind = if y + 1 < world.height {
+            world.tile(x, y + 1).and_then(|t| {
+                (t.active() && t.slope() == 0 && !t.half_brick()).then_some(t.kind)
+            })
+        } else {
+            None
+        };
+        if let Some(below_kind) = below_kind.filter(|k| *k == 60 || *k == 226) {
+            let flag = below_kind == 226;
+            let mut flag2 = (y as f64) > world.rock_layer
+                || world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+            if flag {
+                flag2 = false;
+            }
+            // The C# `(genRand.Next(60) == 0) & flag2` is a bitwise `&`: the
+            // roll is drawn even when `flag2` is false.
+            if rng.next_max(16) == 0 && (y as f64) > world.world_surface && !flag {
+                if let Some(cell) = world.tile_mut(x, y) {
+                    cell.flags |= crate::tile::FLAG_ACTIVE;
+                    cell.kind = 69;
+                }
+                square_tile_frame(world, x, y);
+            } else if rng.next_max(60) == 0 && flag2 {
+                if let Some(cell) = world.tile_mut(x, y) {
+                    cell.flags |= crate::tile::FLAG_ACTIVE;
+                    cell.kind = 61;
+                    cell.frame_x = 144;
+                }
+            } else if rng.next_max(230) == 0 && flag2 {
+                if let Some(cell) = world.tile_mut(x, y) {
+                    cell.flags |= crate::tile::FLAG_ACTIVE;
+                    cell.kind = 61;
+                    cell.frame_x = 162;
+                }
+            } else if rng.next_max(15) == 0 && !flag {
+                let frame_x = if rng.next_max(3) != 0 {
+                    (rng.next_max(2) * 18 + 108) as i16
+                } else {
+                    (rng.next_max(13) * 18 + 180) as i16
+                };
+                if let Some(cell) = world.tile_mut(x, y) {
+                    cell.flags |= crate::tile::FLAG_ACTIVE;
+                    cell.kind = 61;
+                    cell.frame_x = frame_x;
+                }
+            } else {
+                let frame_x = (rng.next_max(6) * 18) as i16;
+                if let Some(cell) = world.tile_mut(x, y) {
+                    cell.flags |= crate::tile::FLAG_ACTIVE;
+                    cell.kind = 61;
+                    cell.frame_x = frame_x;
+                }
+            }
+        }
+        return finish_legacy_arm_tail(world, x, y, prev);
+    }
+    // `WorldGen.cs:60228-60231` — lily pad (518).
+    if kind == 518 {
+        let Some(prev) = legacy_pre_clear(world, x, y, 518) else {
+            return false;
+        };
+        let _ = crate::worldgen::place_lily_pad(world, x, y, rng);
+        return finish_legacy_arm_tail(world, x, y, prev);
+    }
+    // `WorldGen.cs:60232-60235` — cattail (519).
+    if kind == 519 {
+        let Some(prev) = legacy_pre_clear(world, x, y, 519) else {
+            return false;
+        };
+        let _ = crate::growth::place_cat_tail_runtime(world, x, y, rng);
+        return finish_legacy_arm_tail(world, x, y, prev);
+    }
+    // `WorldGen.cs:60236-60239` + `:60065` — sea oat (529; liquid refuses).
+    if kind == 529 {
+        let Some(prev) = world.tile(x, y).copied() else {
+            return false;
+        };
+        if prev.liquid > 0 {
+            return false;
+        }
+        let Some(prev) = legacy_pre_clear(world, x, y, 529) else {
+            return false;
+        };
+        let _ = crate::growth::plant_sea_oat_runtime(world, x, y, rng);
+        return finish_legacy_arm_tail(world, x, y, prev);
+    }
+    // `WorldGen.cs:60240-60243` — bamboo (571).
+    if kind == 571 {
+        let Some(prev) = legacy_pre_clear(world, x, y, 571) else {
+            return false;
+        };
+        let _ = crate::growth::place_bamboo(world, x, y, rng);
+        return finish_legacy_arm_tail(world, x, y, prev);
+    }
+    // `WorldGen.cs:60244-60247` — underwater plant (549).
+    if kind == 549 {
+        let Some(prev) = legacy_pre_clear(world, x, y, 549) else {
+            return false;
+        };
+        crate::growth::place_underwater_plant_runtime(world, x, y, 549, rng);
+        return finish_legacy_arm_tail(world, x, y, prev);
+    }
+    // `WorldGen.cs:60248-60275` — the 71 mushroom-grass arm: the deep column
+    // runs `PlaceCatTail` (its result in-world ends the arm at runtime); else
+    // the plain 71 write with `frameX = Next(5) * 18`.
+    if kind == 71 {
+        let Some(prev) = legacy_pre_clear(world, x, y, 71) else {
+            return false;
+        };
+        let below_ok = y + 1 < world.height
+            && world.tile(x, y + 1).is_some_and(|t| {
+                t.active() && t.slope() == 0 && !t.half_brick() && t.kind == 70
+            });
+        if below_ok {
+            let mut point = (-1, -1);
+            if (y as f64) > world.world_surface {
+                point = crate::growth::place_cat_tail_runtime(world, x, y, rng);
+            }
+            let in_world = point.0 >= 0
+                && point.1 >= 0
+                && point.0 < world.width
+                && point.1 < world.height;
+            // `:60259-60267` is the `isGeneratingOrLoadingWorld` branch (never
+            // true on the runtime edit route); the out-of-world fallback
+            // writes the plain tile (`:60269-60274`).
+            if !in_world {
+                let frame_x = (rng.next_max(5) * 18) as i16;
+                if let Some(cell) = world.tile_mut(x, y) {
+                    cell.flags |= crate::tile::FLAG_ACTIVE;
+                    cell.kind = 71;
+                    cell.frame_x = frame_x;
+                }
+            }
+        }
+        return finish_legacy_arm_tail(world, x, y, prev);
+    }
+    // `WorldGen.cs:60300-60318` — tile 184 on a neighbouring moss / mossy-brick
+    // solid (two independent `if` blocks, each with its own `Next(3)` roll).
+    if kind == 184 {
+        let Some(prev) = legacy_pre_clear(world, x, y, 184) else {
+            return false;
+        };
+        let lk = world.tile(x - 1, y).map_or(0, |t| t.kind);
+        let lsolid = crate::edit::solid_tile(world, x - 1, y);
+        let rk = world.tile(x + 1, y).map_or(0, |t| t.kind);
+        let rsolid = crate::edit::solid_tile(world, x + 1, y);
+        let ak = world.tile(x, y - 1).map_or(0, |t| t.kind);
+        let asolid = crate::edit::solid_tile(world, x, y - 1);
+        let bk = world.tile(x, y + 1).map_or(0, |t| t.kind);
+        let bsolid = crate::edit::solid_tile(world, x, y + 1);
+        let moss = td::TILE_MOSS.has(lk) && lsolid
+            || td::TILE_MOSS.has(rk) && rsolid
+            || td::TILE_MOSS.has(ak) && asolid
+            || td::TILE_MOSS.has(bk) && bsolid;
+        if moss {
+            let frame_y = (rng.next_max(3) * 18) as i16;
+            if let Some(cell) = world.tile_mut(x, y) {
+                cell.flags |= crate::tile::FLAG_ACTIVE;
+                cell.kind = 184;
+                cell.frame_x = (style * 18) as i16;
+                cell.frame_y = frame_y;
+            }
+            ensure_frame_important(world, 184); // `Main.cs:7700`
+            square_tile_frame(world, x, y);
+        }
+        let moss_brick = td::SET_TILE_MOSS_BRICK.has(lk) && lsolid
+            || td::SET_TILE_MOSS_BRICK.has(rk) && rsolid
+            || td::SET_TILE_MOSS_BRICK.has(ak) && asolid
+            || td::SET_TILE_MOSS_BRICK.has(bk) && bsolid;
+        if moss_brick {
+            let frame_y = (rng.next_max(3) * 18) as i16;
+            if let Some(cell) = world.tile_mut(x, y) {
+                cell.flags |= crate::tile::FLAG_ACTIVE;
+                cell.kind = 184;
+                cell.frame_x = (style * 18) as i16;
+                cell.frame_y = frame_y;
+            }
+            ensure_frame_important(world, 184);
+            square_tile_frame(world, x, y);
+        }
+        return finish_legacy_arm_tail(world, x, y, prev);
+    }
     // Legacy single-tile route (`WorldGen.PlaceTile`).
     place_tile_with_entities(world, x, y, kind, true, rng)
 }
@@ -938,6 +1381,39 @@ fn reset_active_place_tile_cell(world: &World, prev: &Tile, num: u16, tile: &mut
         tile.frame_x = 0;
         tile.frame_y = 0;
     }
+}
+
+/// The `WorldGen.PlaceTile` `:60070-60079` pre-arm Clear / active reset on
+/// the LIVE cell (the C# `tile` is a reference, so the mutation survives a
+/// refused arm). Returns the pre-reset cell for the caller's tail comparison.
+fn legacy_pre_clear(world: &mut World, x: i32, y: i32, num: u16) -> Option<Tile> {
+    let prev = world.tile(x, y).copied()?;
+    let i = world.index(x, y);
+    let mut tile = prev;
+    if !prev.active() {
+        clear_place_tile_cell(world, x, y, &mut tile);
+    } else {
+        reset_active_place_tile_cell(world, &prev, num, &mut tile);
+    }
+    if tile != prev {
+        world.tiles[i] = tile;
+    }
+    Some(prev)
+}
+
+/// The `WorldGen.PlaceTile` common tail (`WorldGen.cs:60852-60859`): an active
+/// cell after the arm takes the 3×3 `SquareTileFrame(i, j)` and the call
+/// answers `true` (an inactive cell answers `false`).
+fn finish_legacy_arm_tail(world: &mut World, x: i32, y: i32, prev: Tile) -> bool {
+    let i = world.index(x, y);
+    let placed = world.tiles[i].active();
+    if placed || world.tiles[i] != prev {
+        touch(world, x, y);
+    }
+    if placed {
+        square_tile_frame(world, x, y);
+    }
+    placed
 }
 
 /// `WorldGen.PlaceTile` case 227 (`WorldGen.cs:60639-60642`): `PlaceDye(i, j,
@@ -1111,10 +1587,10 @@ pub fn place_object_with_landed(
 
 /// `WorldGen.PlaceTile`'s torch arm (`WorldGen.cs:60395-60438`) plus the
 /// liquid gate ahead of the write (`:60051-60061`): the torch family writes
-/// `frameY = 22 * style` (`:59839`) — the style column `CheckTorch` preserves
+/// `frameY = 22 * style` (`WorldGen.cs:60436`) — the style column `CheckTorch` preserves
 /// and `TileLightScanner` reads (`tile_light/scanner.rs`'s `fy / 22` arm) —
 /// only when the cell has a wall behind it OR an attachable support below /
-/// left / right (`:59835`). A refused placement writes no torch and keeps the
+/// left / right (`WorldGen.cs:60432-60437`). A refused placement writes no torch and keeps the
 /// item (the caller's consumption gate); the `:60070-60079` Clear/reset still
 /// ran on the live cell before the refusal, exactly like the C#. `style` is
 /// the item's `placeStyle`
@@ -1178,7 +1654,7 @@ pub fn place_torch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     if tile != prev {
         world.tiles[i] = tile;
     }
-    // `:59835` — the support gate: wall behind, OR the left neighbour
+    // `WorldGen.cs:60432-60437` — the support gate: wall behind, OR the left neighbour
     // (active, slope 0 or even, solid-non-top-non-NotReallySolid / beam /
     // tree-trunk triple), OR the right neighbour (same, odd slopes), OR the
     // below neighbour (active, solid, platform-with-top-edge OR
@@ -1300,15 +1776,15 @@ fn abigail_ground_below(world: &World, x: i32, y: i32) -> bool {
 /// arm); direct `PlaceAlch` callers (e.g. `PlaceSuitableHerbHere`) skip it,
 /// exactly like the C#.
 pub fn place_alch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
-    // :45383-45388 — the C# null-creates both cells; the port requires them
-    // in-world (an out-of-world write would be lost anyway).
+    // `WorldGen.cs:45820-45827` — the C# null-creates both cells; the port
+    // requires them in-world (an out-of-world write would be lost anyway).
     let Some(herb) = world.tile(x, y).copied() else {
         return false;
     };
     let Some(soil) = world.tile(x, y + 1).copied() else {
         return false;
     };
-    // :45390-45392 — the herb cell must be empty and the soil below must be
+    // `WorldGen.cs:45830` — the herb cell must be empty and the soil below must be
     // `nactive()` — active and not actuated (`Tile.nactive`, `Tile.cs:240-246`;
     // wiring actuation keeps `FLAG_ACTIVE` and sets `FLAG_INACTIVE`) — and flat
     // (`!halfBrick() && slope() == 0`).
@@ -1316,7 +1792,7 @@ pub fn place_alch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     {
         return false;
     }
-    // :45393-45441 — the per-style soil sets (every style also accepts the
+    // `WorldGen.cs:45833-45905` — the per-style soil sets (every style also accepts the
     // clay pot 78 and the planter box 380); shared with `check_alch`.
     let soil_rejected = match style {
         s @ 0..=6 => !ALCH_SOILS[s as usize].contains(&soil.kind),
@@ -1324,7 +1800,7 @@ pub fn place_alch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
         // still false — an out-of-range style plants with no checks at all.
         _ => false,
     };
-    // :45442-45455 — the liquid rules: styles 0-3 refuse any liquid, 4/6
+    // `WorldGen.cs:45836-45903` — the liquid rules: styles 0-3 refuse any liquid, 4/6
     // refuse lava only, 5 (the ash style) refuses everything but lava.
     let herb_lava = herb.liquid_kind() == crate::tile::LiquidKind::Lava;
     let liquid_rejected = match style {
@@ -1336,19 +1812,16 @@ pub fn place_alch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     if soil_rejected || liquid_rejected {
         return false;
     }
-    // :45458-45477 — the write: `active, type = 82, frameX = 18 * style,
-    // frameY = 0` plus `CopyPaintAndCoating(tile2)` (`Tile.cs:867-872` —
+    // `WorldGen.cs:45908-45913` — the write: `active, type = 82, frameX = 18 *
+    // style, frameY = 0` plus `CopyPaintAndCoating(tile2)` (`Tile.cs:867-872` —
     // color, the Echo/`invisibleBlock` coating and fullbright). Wall and
-    // liquid of the cell stay.
+    // liquid of the cell stay. C# `PlaceAlch` does NOT clear half-brick or
+    // slope here: only the `WorldGen.PlaceTile` pre-Clear (`:60070-60073`)
+    // does, and direct callers (`PlaceSuitableHerbHere`, `:46393-46418`) skip
+    // it, so a stale slope/half-brick on the empty herb cell survives.
     let soil_echo = world.invisible_block(x, y + 1);
     let i = world.index(x, y);
     let cell = &mut world.tiles[i];
-    // `:59473-59482` (the `Slope` arm, `Tile.cs:773-777`) — the PlaceTile
-    // pre-Clear runs on the empty herb cell before `PlaceAlch` writes, so a
-    // stale slope / half-brick of the broken predecessor is wiped (a18-p3-3).
-    // Paint/fullbright are then overwritten by the `CopyPaintAndCoating` below.
-    cell.flags &= !crate::tile::FLAG_HALF_BRICK;
-    cell.set_slope(0);
     cell.flags |= crate::tile::FLAG_ACTIVE;
     cell.kind = 82;
     cell.frame_x = (18 * style) as i16;
@@ -1360,11 +1833,11 @@ pub fn place_alch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     touch(world, x, y);
     // `Main.tileFrameImportant[82..84]` are boot statics (`Main.cs:7685-7687`);
     // mirror all three so the re-frame below keeps the fresh herb and any
-    // sibling-stage herbs in the 5x5 (their frames are hand-written).
+    // sibling-stage herbs in the 3x3 (their frames are hand-written).
     for alch_kind in crate::tileobject::TILE_ALCH {
         ensure_frame_important(world, *alch_kind);
     }
-    after_edit(world, x, y);
+    square_tile_frame(world, x, y);
     true
 }
 
@@ -1401,7 +1874,7 @@ fn place_planter_box(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     cell.frame_y = (18 * style) as i16;
     touch(world, x, y);
     ensure_frame_important(world, 380); // `Main.cs:7632`
-    after_edit(world, x, y);
+    square_tile_frame(world, x, y);
     true
 }
 
@@ -1428,12 +1901,18 @@ fn place_track(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     // `Clear` runs only on an EMPTY cell.
     let was_active = prev.active();
     let i = world.index(x, y);
-    if !was_active {
+    if was_active {
+        // `:60074-60079` — active-cell reset: 314 is in
+        // `ResetsHalfBrickPlacementAttempt` (`TileID.cs:181`) and the occupant
+        // is non-frame-important, so half-brick + both frames are cleared
+        // before `Minecart.PlaceTrack` writes (paint/coating/slope survive).
+        let mut tile = prev;
+        reset_active_place_tile_cell(world, &prev, 314, &mut tile);
+        world.tiles[i] = tile;
+    } else {
         // `ClearBlockPaintAndCoating` (`Tile.cs:904-908`).
         world.set_invisible_block(x, y, false);
-    }
-    let cell = &mut world.tiles[i];
-    if !was_active {
+        let cell = &mut world.tiles[i];
         // B3-16 - the `Clear(Tile | TilePaint | Slope)` before the write.
         cell.flags &= !(crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
         cell.set_slope(0);
@@ -1441,6 +1920,7 @@ fn place_track(world: &mut World, x: i32, y: i32, style: i32) -> bool {
         cell.frame_x = 0;
         cell.frame_y = 0;
     }
+    let cell = &mut world.tiles[i];
     cell.flags |= crate::tile::FLAG_ACTIVE;
     cell.kind = 314;
     cell.frame_y = -1;
@@ -1453,7 +1933,7 @@ fn place_track(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     }
     touch(world, x, y);
     ensure_frame_important(world, 314); // `Main.cs:7755`
-    after_edit(world, x, y);
+    square_tile_frame(world, x, y);
     true
 }
 
@@ -1488,7 +1968,7 @@ fn place_platform(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     cell.frame_y = (18 * style) as i16;
     touch(world, x, y);
     ensure_frame_important(world, 19); // `Main.cs:7654`
-    after_edit(world, x, y);
+    square_tile_frame(world, x, y);
     true
 }
 
@@ -2037,9 +2517,22 @@ mod tests {
 
     #[test]
     fn test_DW_1_1_seeds_plant_on_csharp_soil_sets() {
+        // The per-style soil literals transcribed from the C# switch
+        // (`WorldGen.cs:45835-45904`), independent of `ALCH_SOILS` so a wrong
+        // implementation table cannot pass this test.
+        const CSHARP_SOILS: [(i32, &[u16]); 7] = [
+            (0, &[2, 477, 492, 78, 380, 109]),
+            (1, &[60, 78, 380]),
+            (2, &[0, 59, 78, 380]),
+            (3, &[661, 662, 203, 199, 23, 25, 78, 380]),
+            (4, &[53, 78, 380, 116]),
+            (5, &[57, 633, 78, 380]),
+            (6, &[78, 380, 147, 161, 163, 164, 200]),
+        ];
         // Every seed style plants on every soil of its C# set — the tile
-        // reads `82` with `frameX = 18*style, frameY = 0` (:45458-45477).
-        for (style, soils) in ALCH_SOIL_TABLE {
+        // reads `82` with `frameX = 18*style, frameY = 0`
+        // (`WorldGen.cs:45908-45913`).
+        for (style, soils) in CSHARP_SOILS {
             for soil in soils {
                 let mut w = soil_world(*soil);
                 assert!(
@@ -2055,10 +2548,19 @@ mod tests {
                 );
             }
         }
+        // The implementation table must be exactly the C# set per style
+        // (order-free: the C# `!=` chain is a set).
+        for (style, soils) in CSHARP_SOILS {
+            let impl_soils = ALCH_SOILS[style as usize];
+            assert_eq!(impl_soils.len(), soils.len(), "style {style} soil count");
+            for soil in soils {
+                assert!(impl_soils.contains(soil), "style {style} impl soil {soil}");
+            }
+        }
         // Per-style negative control: stone (1) is in NO style's soil set
-        // (`WorldGen.cs:45393-45441`), so every style must refuse it — the
+        // (`WorldGen.cs:45835-45904`), so every style must refuse it — the
         // membership is observed, not mirrored from the impl table.
-        for (style, _) in ALCH_SOIL_TABLE {
+        for (style, _) in CSHARP_SOILS {
             let mut w = soil_world(1);
             assert!(
                 !place_item_tile(&mut w, 10, 19, 82, style, 1),
@@ -2073,7 +2575,7 @@ mod tests {
 
     #[test]
     fn test_DW_1_1_seed_liquid_rules_by_style() {
-        // :45442-45455 — styles 0-3 refuse ANY liquid in the herb cell, 4/6
+        // `WorldGen.cs:45836-45903` — styles 0-3 refuse ANY liquid in the herb cell, 4/6
         // refuse lava only, 5 (ash) refuses everything but lava. Each style
         // sits on the first soil of its own set so only the liquid verdict
         // differs.
@@ -2109,7 +2611,7 @@ mod tests {
 
     #[test]
     fn test_DW_1_1_seed_rejected_on_slope_or_half_brick_soil() {
-        // :45390-45392 — the soil must be flat (`!halfBrick && slope == 0`).
+        // `WorldGen.cs:45830` — the soil must be flat (`!halfBrick && slope == 0`).
         let cases: [(&str, fn(&mut Tile)); 2] = [
             ("half brick", |t: &mut Tile| {
                 t.flags |= crate::tile::FLAG_HALF_BRICK
@@ -2133,7 +2635,7 @@ mod tests {
 
     #[test]
     fn test_DW_1_1_seed_rejected_on_actuated_soil() {
-        // :45390-45392 — the soil must pass `tile2.nactive()` (`Tile.cs:240-246`:
+        // `WorldGen.cs:45830` — the soil must pass `tile2.nactive()` (`Tile.cs:240-246`:
         // active AND not inActive). `Wiring.Actuate` keeps `FLAG_ACTIVE` and sets
         // `FLAG_INACTIVE`, so an actuated soil reads `active()` but fails
         // `nactive()` — vanilla refuses the seed and nothing is written. The
@@ -2161,9 +2663,9 @@ mod tests {
 
     #[test]
     fn test_DW_1_1_place_item_tile_routes_82_via_place_alch() {
-        // `Player.cs:39772` excludes 82 from the TileObject route even though
+        // `Player.cs:40164` excludes 82 from the TileObject route even though
         // the registry now has the def: the planter box (380) is accepted as
-        // soil by `PlaceAlch` (:45395-45397) while the registry anchor list
+        // soil by `PlaceAlch` (`WorldGen.cs:45836-45840`) while the registry anchor list
         // (`AnchorAlternateTiles {78}`) would refuse it — the discriminator
         // proves the seed went through the legacy `PlaceAlch` branch.
         let mut w = soil_world(380);
@@ -2183,7 +2685,7 @@ mod tests {
 
     #[test]
     fn test_DW_1_1_alch_reframe_keeps_herb_frames() {
-        // The post-placement 5x5 re-frame must leave the fresh herb — and any
+        // The post-placement 3x3 re-frame must leave the fresh herb — and any
         // sibling-stage herb — framed as written (`Main.tileFrameImportant
         // [82..84]` are boot statics, `Main.cs:7685-7687`).
         let mut w = soil_world(0); // dirt — a style-2 (Blinkroot) soil
@@ -2290,7 +2792,7 @@ mod tests {
 
     #[test]
     fn seed_style_out_of_range_runs_no_checks_like_the_csharp_switch() {
-        // `WorldGen.cs:45393-45455` — a style outside 0-6 matches no switch
+        // `WorldGen.cs:45833-45905` — a style outside 0-6 matches no switch
         // case, the reject flag stays false, and the herb plants unchecked
         // with `frameX = 18 * style`. Unreachable from the seed items (their
         // placeStyle is 0-6) — pinned 1:1 with the fall-through.
@@ -2304,7 +2806,7 @@ mod tests {
     fn test_DW_1_5_seed_rejected_on_wrong_soil_leaves_cell_untouched() {
         // Style 0 refuses sand (53) and stone (1); style 1 refuses dirt (2).
         // The cell stays empty and the world untouched (`PlaceAlch` returns
-        // before any write, :45458).
+        // before any write, `WorldGen.cs:45906-45916`).
         for (style, soil) in [(0i32, 53u16), (0, 1), (1, 2), (4, 2), (6, 2)] {
             let mut w = soil_world(soil);
             let before: Vec<Tile> = w.tiles.clone();
@@ -2382,6 +2884,53 @@ mod tests {
         assert!(!t.half_brick(), "the active reset cleared the half-brick");
         assert_eq!((t.frame_x, t.frame_y), (0, 0));
         assert_eq!(t.paint(), 5, "an active cell keeps its paint");
+    }
+
+    /// c27820/c27821 — C# `PlaceAlch` (`WorldGen.cs:45908-45913`) never touches
+    /// the herb cell's half-brick/slope; only the `WorldGen.PlaceTile`
+    /// pre-Clear (`:60070-60073`) does. A direct `place_alch` call (the
+    /// `PlaceSuitableHerbHere` path, `:46393-46418`) keeps a stale
+    /// half-brick/slope while the dispatcher route clears them.
+    #[test]
+    fn c27820_place_alch_preserves_stale_slope_and_half_brick_on_the_direct_path() {
+        let mut w = soil_world(2); // dirt — style 0 soil
+        let i = w.index(10, 19);
+        w.tiles[i].flags |= crate::tile::FLAG_HALF_BRICK;
+        w.tiles[i].set_slope(2);
+        assert!(place_alch(&mut w, 10, 19, 0));
+        let t = *w.tile(10, 19).unwrap();
+        assert!(t.active() && t.kind == 82);
+        assert!(t.half_brick(), "direct PlaceAlch keeps the stale half-brick");
+        assert_eq!(t.slope(), 2, "direct PlaceAlch keeps the stale slope");
+        // The dispatcher route still clears both through the `:60070-60073`
+        // pre-Clear before `PlaceAlch` writes.
+        let mut w = soil_world(2);
+        let i = w.index(10, 19);
+        w.tiles[i].flags |= crate::tile::FLAG_HALF_BRICK;
+        w.tiles[i].set_slope(2);
+        assert!(place_item_tile(&mut w, 10, 19, 82, 0, 1));
+        let t = *w.tile(10, 19).unwrap();
+        assert!(!t.half_brick(), "the dispatcher pre-Clear wipes half-brick");
+        assert_eq!(t.slope(), 0, "the dispatcher pre-Clear wipes slope");
+    }
+
+    /// c27824/c27825/c27826 — placing 314 over an ACTIVE non-frame-important
+    /// half-brick occupant takes the `:60074-60079` reset (`314` is in
+    /// `ResetsHalfBrickPlacementAttempt`, `TileID.cs:181`): half-brick and
+    /// frames are cleared before `Minecart.PlaceTrack` writes.
+    #[test]
+    fn c27824_place_track_resets_active_half_brick_occupant() {
+        let mut w = object_world();
+        set_active(&mut w, 10, 19, 1);
+        let i = w.index(10, 19);
+        w.tiles[i].flags |= crate::tile::FLAG_HALF_BRICK;
+        w.tiles[i].frame_x = 36;
+        w.tiles[i].frame_y = 18;
+        assert!(place_item_tile(&mut w, 10, 19, 314, 9, 1));
+        let t = *w.tile(10, 19).unwrap();
+        assert!(t.active() && t.kind == 314);
+        assert!(!t.half_brick(), "the active reset clears the half-brick");
+        assert_eq!((t.frame_x, t.frame_y), (0, -1));
     }
 
     /// The dials ARE registry objects: `D_356`/`D_663` are 2x3 `Style2xX`

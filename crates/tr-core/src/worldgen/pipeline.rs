@@ -494,6 +494,12 @@ pub(crate) struct GenVars {
     /// the old deterministic `plan_spans` formula so the column is the vanilla
     /// Reset draw (the world hash shifts by design).
     pub(crate) dungeon_location: i32,
+    /// `GenVars.CurrentDungeonGenVars.generatingDungeonPositionX` — the
+    /// dungeon-0 generating column left by the Dungeon pass's entrance-hall
+    /// walk (`DungeonCrawler.cs:419`, `LegacyEntranceDungeonHall.cs:367-368`),
+    /// the value the Pyramids pass's 15 % dungeon exclusion compares against
+    /// (`WorldGen.cs:15461`). Written by `step_dungeon`.
+    pub(crate) generating_dungeon_x: i32,
     /// The dual-dungeons second column, drawn in `WorldGen.Reset`
     /// (`WorldGen.cs:11483-11497`): after `GenerateWorld_SetupDungeonGenVars(1)`
     /// (no draws), the side flips at `:11486` and the column is the same
@@ -695,6 +701,7 @@ impl Default for GenVars {
             world_spawn_has_been_randomized: false,
             dungeon_x: 0,
             dungeon_location: 0,
+            generating_dungeon_x: 0,
             dual_dungeon_location: 0,
             // `ResetGenerator` zeroes the pet-boulder counter
             // (`WorldGen.cs:8323`).
@@ -2755,7 +2762,7 @@ fn reset_to_type(world: &mut World, x: i32, y: i32, kind: u16) {
     }
 }
 
-/// The vanilla `GenerateWorld` tail (`WorldGen.cs:22621-22645`): the seed
+/// The vanilla `GenerateWorld` tail (`WorldGen.cs:22621-22688`): the seed
 /// `Finish*` passes (`finish_seeds`), each gated on its own flag.
 fn step_seed_finish(
     world: &mut World,
@@ -2766,20 +2773,20 @@ fn step_seed_finish(
     _pass_config: &ConfigSection,
 ) {
     // A1-1: the seed `Finish*` tails and the `FinalizeSecretSeeds` arms are part
-    // of the ONE FinalCleanup pass (`WorldGen.cs:22141-22490`), so they continue
+    // of the ONE FinalCleanup pass (`WorldGen.cs:22141-22688`), so they continue
     // the stream the poo scatter stashed (`gv.final_cleanup_rng`) instead of
     // each starting a fresh per-pass stream.
     let mut fc_rng = gv
         .final_cleanup_rng
         .take()
         .unwrap_or_else(|| streams.pass_rng());
-    // The vanilla no-traps slot (`WorldGen.cs:22423-22426`): `FinishNoTraps`
+    // The vanilla no-traps slot (`WorldGen.cs:22621-22624`): `FinishNoTraps`
     // runs FIRST of the classic tails, before the anniversary tail —
     // W4-g41's finish-gap port (the heart/statue/plate-chest re-wiring).
     if opts.flags.contains(crate::seeds::SeedFlags::NO_TRAPS) {
         finish_no_traps::finish_no_traps(world, &mut fc_rng, opts);
     }
-    // The vanilla tenth-anniversary tail (`WorldGen.cs:22427-22430`): second,
+    // The vanilla tenth-anniversary tail (`WorldGen.cs:22625-22628`): second,
     // between FinishNoTraps and FinishDrunkGen.
     if opts.flags.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY) {
         finish_seeds::finish_tenth_anniversary_world(
@@ -2792,7 +2799,7 @@ fn step_seed_finish(
     if opts.flags.contains(crate::seeds::SeedFlags::DRUNK) {
         finish_seeds::finish_drunk_gen(world, &mut fc_rng, opts);
     }
-    // The vanilla NTB slot (`WorldGen.cs:22435-22439`): `NotTheBees()` then
+    // The vanilla NTB slot (`WorldGen.cs:22633-22637`): `NotTheBees()` then
     // `FinishNotTheBees()`, BETWEEN the drunk and for-the-worthy tails —
     // W4-g41's host port (the `spider_wall_remover` wiring). Each function
     // carries its own seed/skyblock gate; a classic world reads no flag.
@@ -2809,25 +2816,53 @@ fn step_seed_finish(
     if opts.flags.contains(crate::seeds::SeedFlags::REMIX) {
         finish_remix::finish_remix_world(world, gv, &mut fc_rng, opts);
     }
+    // `WorldGen.cs:22646-22664`: the `GenerateWorld` tail between
+    // `FinishRemixWorld` (`:22644`) and `SecretSeed.FinalizeSecretSeeds`
+    // (`:22665`).
+    // `:22646-22650`: `SpecialSeedFeatures.ShimmerSpawnHalfOfWorld` is
+    // `Main.onlyShimmerOceanWorlds` (`Main.cs:2873-2883`).
+    if only_shimmer_ocean_worlds(opts.flags) {
+        shimmerify_side_of_world(world, world.spawn_x <= world.width / 2);
+        // `:22651-22654`: `SpecialSeedFeatures.RainbowSandAndBlackSandWalls`
+        // carries the same `onlyShimmerOceanWorlds` gate
+        // (`SpecialSeedFeatures.cs:93`).
+        paint_the_sand_rainbow_and_sand_walls_black(world);
+    }
+    // `:22656-22664`: the vampire seed tail (`Main.vampireSeed` =
+    // `MicroSeedFlags::VAMPIRISM`). `RandomizeWorldSpawn()` (`:24111`) is
+    // blocked on the unported `Utils.CheckForGoodTeleportationSpot` collision
+    // search (see `do_no_surface`), so the spawn itself is not re-rolled.
+    if opts
+        .micro_flags
+        .contains(crate::seeds::MicroSeedFlags::VAMPIRISM)
+    {
+        if !gv.world_spawn_has_been_randomized {
+            super::seed_tails::do_additional_changes_around_spawn_if_needed(
+                world,
+                &mut fc_rng,
+                opts.flags,
+            );
+        }
+        put_monster_vanity_in_chests(world, &mut fc_rng);
+    }
     // M5-SEED-2: the `SecretSeed.FinalizeSecretSeeds` arms
-    // (`WorldGen.cs:589-693`) — the C# calls them from `Finish()` after the
-    // classic tails (`:22467`). Dispatch order follows the C#: the surface
-    // head (`:591-602`), `DoActuallyNoTraps` (`:603-606`), the rest of the
-    // surface conversions (`:607-637`), the coat/paint/rainbow block
-    // (`:639-662`), then `DoWorldIsFrozenFinish` (`:667-670`).
-    micro_surface::run_head(world, &mut fc_rng, opts);
+    // (`WorldGen.cs:576-680`) — the C# calls them from `Finish()` after the
+    // classic tails (`:22665`). Dispatch order follows the C#: the surface
+    // head (`:578-593`: desert finish `:578-581`, extraLiquid `:582-585`,
+    // in-space `:586-589`, actuallyNoTraps `:590-593`), the rest of the
+    // surface conversions (`:594-621`), the coat/paint/rainbow block
+    // (`:626-649`), then `DoWorldIsFrozenFinish` (`:654-657`).
+    micro_surface::run_desert_finish(world, &mut fc_rng, opts);
     // `WorldGen.cs:582-585`: `if (extraLiquid.Enabled) DoExtraLiquidFinish();`
     // — dispatched between `DoSurfaceIsDesertFinish` (`:578-581`) and
-    // `DoSurfaceIsInSpace` (`:586-589`). `run_head` bundles those two arms in
-    // a foreign file, so the extra-liquid arm runs right after it (its draws
-    // still follow the desert finish; only the draw-free in-space wall sweep
-    // precedes it — see the c3339 note in the F162 report).
+    // `DoSurfaceIsInSpace` (`:586-589`), as in the C# (audit 4 c31212/c31213).
     if opts
         .micro_flags
         .contains(crate::seeds::MicroSeedFlags::EXTRA_LIQUID)
     {
         do_extra_liquid_finish(world, gv, &mut fc_rng, opts);
     }
+    micro_surface::run_in_space(world, opts);
     micro_finish::run_no_traps(world, &mut fc_rng, opts);
     micro_surface::run(world, &mut fc_rng, opts);
     // `WorldGen.cs:622-625`: `if (noSurface.Enabled) DoNoSurface();` — after
@@ -2878,16 +2913,16 @@ fn step_seed_finish(
     // itself above an active unkillable cell), then runs
     // `FinalSeedCleanup_Paint` (c3338) on the same FinalCleanup stream.
     final_seed_cleanup(world, &mut fc_rng, opts.micro_flags);
-    // `WorldGen.cs:22468-22471`: the tenth-anniversary paint tail
+    // `WorldGen.cs:22666-22669`: the tenth-anniversary paint tail
     // (`FinishTenthAnniversaryWorldPaintTreesAndMushrooms` = `PaintTheTrees` +
-    // `PaintTheMushrooms`, `:24231-24235`), between `FinalizeSecretSeeds` and
+    // `PaintTheMushrooms`, `:24500-24504`), between `FinalizeSecretSeeds` and
     // `ShimmerCleanUp`, on the same FinalCleanup stream.
     if opts.flags.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY) {
         finish_seeds::finish_tenth_anniversary_world_paint_trees_and_mushrooms(
             world, &mut fc_rng,
         );
     }
-    // WorldGen.cs:22472 — ShimmerCleanUp (g36's gap-fill arm, composed here
+    // WorldGen.cs:22670 — ShimmerCleanUp (g36's gap-fill arm, composed here
     // per matrix-88 §6.4), continuing the same FinalCleanup stream.
     shimmer::shimmer_clean_up(
         world,
@@ -2895,9 +2930,9 @@ fn step_seed_finish(
         opts.flags.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY),
         &mut fc_rng,
     );
-    // WorldGen.cs:22473-22483 — the Liquid.LiquidCheck merge sweep, y-outer
+    // WorldGen.cs:22671-22681 — the Liquid.LiquidCheck merge sweep, y-outer
     // x-inner, liquid>0 cells only, createMergeTilesDuringGen: true. It is the
-    // tail of the ONE FinalCleanup pass (`WorldGen.cs:22141-22483`), so it
+    // tail of the ONE FinalCleanup pass (`WorldGen.cs:22141-22681`), so it
     // continues the shared `fc_rng` (`Main.rand`) after the seed `Finish*`
     // tails above — never a fresh per-cell `UnifiedRandom`.
     liquid_merge_sweep(
@@ -2905,6 +2940,155 @@ fn step_seed_finish(
         &mut fc_rng,
         opts.flags.contains(crate::seeds::SeedFlags::REMIX),
     );
+}
+
+/// `Main.onlyShimmerOceanWorlds` (`Main.cs:2873-2883`): `drunkWorld &&
+/// tenthAnniversaryWorld && !remixWorld && !zenithWorld && !notTheBees`.
+fn only_shimmer_ocean_worlds(flags: crate::seeds::SeedFlags) -> bool {
+    use crate::seeds::SeedFlags as F;
+    flags.contains(F::DRUNK)
+        && flags.contains(F::TENTH_ANNIVERSARY)
+        && !flags.contains(F::REMIX)
+        && !flags.contains(F::ZENITH)
+        && !flags.contains(F::NOT_THE_BEES)
+}
+
+/// `WorldGen.GetRainbowPaintIDForPosition(x, y, wiggly)`
+/// (`WorldGen.cs:24732-24744`): the rainbow sand paint (`edit/replace.rs`'s
+/// formula).
+fn rainbow_paint_id_for_position(x: i32, y: i32, wiggly: bool) -> u8 {
+    let mut num = x;
+    let mut num2 = y;
+    if wiggly {
+        // The C# `(int)(Math.Sin(...) * 10.0) - 5` — the cast truncates the
+        // product BEFORE the −5; kept verbatim.
+        num = x + (((y % 50) as f32 / 50.0 * std::f32::consts::TAU).sin() * 10.0) as i32 - 5;
+        num2 = 0;
+    }
+    (13 + (num % 44 + num2 % 44) % 11) as u8
+}
+
+/// `WorldGen.ShimmerifySideOfWorld(bool left)` (`WorldGen.cs:24413-24438`):
+/// every water/lava liquid below `UnderworldLayer` on the chosen side becomes
+/// shimmer and the 373/374/375 torches retype to 709, outside the dungeon
+/// walls.
+fn shimmerify_side_of_world(world: &mut World, left: bool) {
+    use crate::tile::LiquidKind;
+    // `Main.wallDungeon` (`Main.cs:10884-10892`): the nine dungeon walls.
+    const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
+    let num = world.width / 2;
+    let underworld_layer = (world.height - 200).clamp(0, world.height); // Main.UnderworldLayer
+    for i in 0..world.width {
+        if (left && i >= num) || (!left && i <= num) {
+            continue;
+        }
+        for j in 0..underworld_layer {
+            let idx = world.index(i, j);
+            let t = &mut world.tiles[idx];
+            if WALL_DUNGEON.contains(&t.wall) {
+                continue;
+            }
+            if t.liquid > 0
+                && t.liquid_kind() != LiquidKind::Shimmer
+                && t.liquid_kind() != LiquidKind::Honey
+            {
+                t.set_liquid_kind(LiquidKind::Shimmer);
+            }
+            if matches!(t.kind, 373 | 374 | 375) {
+                t.kind = 709;
+            }
+        }
+    }
+}
+
+/// `WorldGen.PaintTheSandRainbowAndSandWallsBlack`
+/// (`WorldGen.cs:24692-24730`): the rainbow micro-seed's sand paint over the
+/// 20-tile-margined map, `GetRainbowPaintIDForPosition(i, j, wiggly: true)`.
+fn paint_the_sand_rainbow_and_sand_walls_black(world: &mut World) {
+    const WALL_COLOR: u8 = 25;
+    let (width, height) = (world.width, world.height);
+    let world_surface = world.world_surface;
+    for i in 20..width - 20 {
+        for j in 20..height - 20 {
+            let paint = rainbow_paint_id_for_position(i, j, true);
+            let idx = world.index(i, j);
+            let (active, kind, wall) = {
+                let t = &world.tiles[idx];
+                (t.active(), t.kind, t.wall)
+            };
+            if active && matches!(kind, 53 | 396 | 397) {
+                world.tiles[idx].set_paint(paint);
+                if (j as f64) > world_surface || wall == 187 || wall == 216 {
+                    let up1 = world.index(i, j - 1);
+                    if matches!(world.tiles[up1].kind, 165 | 185 | 186 | 187) {
+                        world.tiles[up1].set_paint(paint);
+                    }
+                    let up2 = world.index(i, j - 2);
+                    if matches!(world.tiles[up2].kind, 165 | 185 | 186 | 187) {
+                        world.tiles[up2].set_paint(paint);
+                    }
+                    let down1 = world.index(i, j + 1);
+                    if world.tiles[down1].kind == 165 {
+                        world.tiles[down1].set_paint(paint);
+                    }
+                    let down2 = world.index(i, j + 2);
+                    if world.tiles[down2].kind == 165 {
+                        world.tiles[down2].set_paint(paint);
+                    }
+                }
+            }
+            if wall == 187 || wall == 216 {
+                world.set_wall_paint(i, j, WALL_COLOR);
+            }
+        }
+    }
+}
+
+/// `WorldGen.PutMonsterVanityInChests` (`WorldGen.cs:25053-25115`): every
+/// chest whose slot 1 is stocked rolls `genRand.Next(7) == 0`, then fills the
+/// first empty slot from index 1 with one of the nine vanity sets
+/// (`genRand.Next(9)`).
+fn put_monster_vanity_in_chests(world: &mut World, rng: &mut Rng) {
+    use crate::save::ChestItem;
+    for chest in world.chests.iter_mut() {
+        if rng.range(0, 7) != 0 || chest.slots.get(1).is_none_or(|s| s.stack == 0) {
+            continue;
+        }
+        let max_items = chest.max_items as usize;
+        let Some(j) = (1..max_items).find(|&k| chest.slots.get(k).is_none_or(|s| s.stack == 0))
+        else {
+            continue;
+        };
+        let set: &[u16] = match rng.range(0, 9) {
+            0 => &[1763, 1765, 1764],
+            1 => &[1752, 1753],
+            2 => &[1766, 1775, 1776],
+            3 => &[1777, 1778],
+            4 => &[1819, 1820],
+            5 => &[1857],
+            6 => &[4740, 4741, 4742],
+            7 => &[4738, 4739],
+            8 => &[4685, 4686],
+            _ => &[],
+        };
+        if chest.slots.len() < j + set.len() {
+            chest.slots.resize(
+                j + set.len(),
+                ChestItem {
+                    stack: 0,
+                    kind: 0,
+                    prefix: 0,
+                },
+            );
+        }
+        for (k, kind) in set.iter().enumerate() {
+            chest.slots[j + k] = ChestItem {
+                stack: 1,
+                kind: *kind,
+                prefix: 0,
+            };
+        }
+    }
 }
 
 /// `SecretSeed.DoExtraLiquidFinish` (`WorldGen.cs:1823-1863`): the extraLiquid
@@ -3651,17 +3835,14 @@ fn step_terrain_fill(
         .expect("the terrain height-map step did not run");
     let mut layers = terrain::fill_terrain(world, width, height, noise, map);
     // `TerrainPass.cs:206-213` (a01-s17-2): the noSurface seed overwrites
-    // `Main.worldSurface` with 25.0 and `Main.rockLayer` then re-snaps off that
-    // value — `(int)((num8 - worldSurface)/6)*6`, `num8` = the deepest column
-    // rock line (`layers.rock_high`). Apply it BEFORE the water/lava draws
-    // (`:214-215`), which read the overridden pair.
+    // `Main.worldSurface` with 25.0; `fill_terrain` already snaps
+    // `Main.rockLayer` off that value, and the seed fold below re-snaps it off
+    // the seeded `num8` before the water/lava draws (`:214-215`).
     let no_surface = opts
         .micro_flags
         .contains(crate::seeds::MicroSeedFlags::NO_SURFACE);
     if no_surface {
         layers.world_surface = 25.0;
-        let num12 = ((layers.rock_high - layers.world_surface) / 6.0).floor() * 6.0;
-        layers.rock_layer = layers.world_surface + num12;
     }
     // `GenVars.worldSurface = num3` (`TerrainPass.cs:232`): the FINAL running
     // column value at the end of the height walk. The port's compact model
@@ -3687,17 +3868,24 @@ fn step_terrain_fill(
     let (water_line, mut lava_line) = {
         let mut trng = streams.pass_rng();
         // `TerrainPass.cs:62-84`: the head draws (`num3 *= Next(90,110) *
-        // 0.005`, `num4 *= Next(90,110) * 0.01`), the remix re-roll and the
-        // noSurface re-roll.
-        let _ = trng.range(90, 110);
-        let _ = trng.range(90, 110);
+        // 0.005`, `num4 = num3 + H*0.2; num4 *= Next(90,110) * 0.01`), the
+        // remix re-roll and the noSurface re-roll. Keep the values: the C#
+        // seeds the layer quartet (`num5..num8`) with these pre-override
+        // `num3`/`num4` (`:75-78`) before the noSurface override (`:79-84`).
+        let num3_roll = trng.range(90, 110);
+        let num4_roll = trng.range(90, 110);
+        let num3_seed = height as f64 * 0.3 * num3_roll as f64 * 0.005;
+        let mut num4_seed = (num3_seed + height as f64 * 0.2) * num4_roll as f64 * 0.01;
         if opts.flags.contains(crate::seeds::SeedFlags::REMIX) {
-            let _ = trng.range(95, 106);
+            let roll = trng.range(95, 106);
+            let base = if width > 2500 {
+                height as f64 * 0.6
+            } else {
+                height as f64 * 0.5
+            };
+            num4_seed = base * roll as f64 * 0.01;
         }
-        if opts
-            .micro_flags
-            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
-        {
+        if no_surface {
             let _ = trng.range(90, 110);
         }
         // `TerrainPass.cs:87-205`: the per-column walk, seeded with
@@ -3711,6 +3899,30 @@ fn step_terrain_fill(
             flat_padding,
             opts,
         );
+        // `TerrainPass.cs:75-94,220-237`: fold the pre-override `num3`/`num4`
+        // seeds into the compact quartet (classic `surface_low` and noSurface
+        // `surface_high`/`rock_low` otherwise lose the head seeds), apply the
+        // ≥20 recentering of `num6`/`num7`, and snap `Main.rockLayer` from
+        // `num8` with the C# integer sequence.
+        let num5 = layers.surface_low.min(num3_seed);
+        let mut num6 = layers.surface_high.max(num3_seed);
+        let mut num7 = layers.rock_low.min(num4_seed);
+        let num8 = layers.rock_high.max(num4_seed);
+        if num7 < num6 + 20.0 {
+            let mid = (num7 + num6) / 2.0;
+            let mut span = (num7 - num6).abs();
+            if span < 20.0 {
+                span = 20.0;
+            }
+            num7 = mid + span / 2.0;
+            num6 = mid - span / 2.0;
+        }
+        layers.surface_low = num5;
+        layers.surface_high = num6;
+        layers.rock_low = num7;
+        layers.rock_high = num8;
+        let num12 = (((num8 - layers.world_surface) / 6.0) as i32 as f64) * 6.0;
+        layers.rock_layer = (layers.world_surface + num12) as i32 as f64;
         let water_line = ((layers.rock_layer + height as f64) as i32) / 2 + trng.range(-100, 20);
         let lava_line = water_line + trng.range(50, 80);
         (water_line, lava_line)
@@ -4765,7 +4977,7 @@ fn step_dungeon(
     // instead of re-rolling the setup on the Dungeon stream. The fallback
     // keeps the old compatibility entry for a world whose Dunes step was
     // skipped (it cannot happen on the executed chain).
-    let (entrance_x, entrance_y) = match gv.dungeon_setup {
+    let (entrance_x, entrance_y, generating_dungeon_x) = match gv.dungeon_setup {
         Some(setup) => dungeon::generate_dungeon_with_setup(
             world,
             dungeon_x,
@@ -4777,6 +4989,10 @@ fn step_dungeon(
         ),
         None => dungeon::generate_dungeon(world, dungeon_x, entrance_surface_row, &mut hall),
     };
+    // `:419`/`LegacyEntranceDungeonHall.cs:367-368`: the dungeon-0
+    // `generatingDungeonPositionX` the Pyramids pass reads
+    // (`WorldGen.cs:15461`; `CurrentDungeon` is back at 0 there).
+    gv.generating_dungeon_x = generating_dungeon_x;
     // `WorldGen.cs:14883-14935` (c3344): on a `dualDungeons` world every
     // remaining dungeon runs after dungeon 0 on the SAME `genRand` stream.
     // `SetupDungeonData(0, clearOld: true)` + `SetupDungeonDataVariables(0)`
@@ -5063,14 +5279,18 @@ fn step_pyramids(
     {
         return;
     }
-    let dungeon_x = gv.spans().dungeon_x;
+    // `:15461`: `CurrentDungeonGenVars.generatingDungeonPositionX` + the
+    // dungeon side (`dungeonSide`), not the Reset `dungeonLocation`.
+    let generating_dungeon_x = gv.generating_dungeon_x;
+    let dungeon_side_left = gv.dungeon_side_left;
     let drunk = opts.flags.contains(crate::seeds::SeedFlags::DRUNK);
     gv.pyramids_placed = structures::pass_pyramids(
         world,
         &gv.pyr_x,
         &gv.pyr_y,
         gv.num_pyr,
-        dungeon_x,
+        generating_dungeon_x,
+        dungeon_side_left,
         drunk,
         gv.underground_desert,
         gv.shimmer_position,
@@ -5687,12 +5907,21 @@ fn step_place_fallen_log(
         return;
     }
     let world_surface = gv.layers().world_surface;
-    surface::pass_place_fallen_log(
+    // `WorldGen.cs:18655, 18672-18703`: the remix arm draws `Next(0, 2)`, a
+    // second `j` in `(rockLayerLow, maxTilesY - 350)` and skips the
+    // `worldSurface - 10` veto (`TerrainPass.cs:240-243`).
+    let remix_layer = if opts.flags.contains(crate::seeds::SeedFlags::REMIX) {
+        Some((gv.layers().rock_low as i32, world.height - 350))
+    } else {
+        None
+    };
+    surface::pass_place_fallen_log_with_remix(
         world,
         world_surface,
         opts.flags.contains(crate::seeds::SeedFlags::NOT_THE_BEES),
         &mut gv.log_anchor,
         &mut streams.pass_rng(),
+        remix_layer,
     );
 }
 
@@ -11969,6 +12198,7 @@ mod tests {
         gv.pyr_x = vec![500, 800];
         gv.pyr_y = vec![100, 100];
         gv.num_pyr = 2;
+        gv.generating_dungeon_x = 900;
         let opts = GenOptions::default();
         let noise = Noise { seed: opts.seed };
         let config = WorldGenConfig::parse().pass("Pyramids");

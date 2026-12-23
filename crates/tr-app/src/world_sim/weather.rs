@@ -550,6 +550,15 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
     // `Main.cs:66669-66672`: the `ladyBugRainBoost` head drain runs for every
     // role, ahead of the `:66682` net/menu gate (`a20-s09-2`).
     app.rain.drain_lady_bug_boost(day_rate);
+    // `Main.cs:66673-66681`: the moon-event exclusivity clears (also
+    // unconditional, before the net/menu gate).
+    if app.world.pumpkin_moon {
+        app.world.blood_moon = false;
+        app.world.snow_moon = false;
+    }
+    if app.world.snow_moon {
+        app.world.blood_moon = false;
+    }
     // `App::world_difficulty()` (`Main.Difficulty`, `Main.cs:2901-2923`): the
     // travel-shop expert gate (`Chest.cs:1295-1298`) reads the live difficulty
     // including the Journey override, so capture it before the field borrows.
@@ -572,10 +581,10 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
             scene_state,
             ..
         } = app;
-        // W4-f39 (folded, final phase): `Main.cs:64846`'s outer gate -
+        // W4-f39 (folded, final phase): `Main.cs:66682`'s outer gate -
         // `(isThereAWorldSurface || remixWorld)` (`isThereAWorldSurface` =
         // `worldSurface > 50.0`, `Main.cs:2788`) wraps the WHOLE slime-clock
-        // + rain + slime-roll block (`:64847-64951`). `Rain::update_time`
+        // + rain + slime-roll block (`:66683-66788`). `Rain::update_time`
         // carries its own copy of the gate; the slime clock and the morning
         // roll ride this one.
         let surface_ok = world.world_surface > 50.0 || wind.remix_world;
@@ -586,10 +595,10 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         // folded: this half only runs in-game (the menu front-ends never
         // reach `time_phase`), so it is always false here.
         let time_clock_ok = not_client && surface_ok;
-        // `Main.cs:64848-64863`: the slime-rain clock runs FIRST, ahead of
+        // `Main.cs:66684-66699`: the slime-rain clock runs FIRST, ahead of
         // the rain section — the positive duration decays dayRate-scaled to
-        // the stop (`StopSlimeRain` at <= 0, `:64853`), the negative cooldown
-        // climbs back to zero (the overshoot snaps to exactly 0, `:64861`).
+        // the stop (`StopSlimeRain` at <= 0, `:66689`), the negative cooldown
+        // climbs back to zero (the overshoot snaps to exactly 0, `:66695-66698`).
         // The expiry's `StopSlimeRain` draw precedes the rain section's
         // draws on `UpdateTime` (the C# statement order).
         if time_clock_ok {
@@ -656,7 +665,7 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 // (`Main.cs:64668`) — the port's single player, 0 when none
                 // (the C# falls back to a fresh `Player()`).
                 app.player.as_ref().map(|p| p.luck()).unwrap_or(0.0),
-                // W4-f39: `Main.cs:64890`'s `!Main.slimeRain &&
+                // W4-f39: `Main.cs:66726`'s `!Main.slimeRain &&
                 // !LanternNight.LanternsUp && !LanternNight.NextNightIsLanternNight`
                 // gate on the start arms, and `:64868-64871`'s `LanternsUp →
                 // StopRain()` arm.
@@ -664,7 +673,7 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 lanterns_up,
                 next_night_lanterns,
                 // `Main.cloudBGActive`/`Main.numClouds` — the LIVE cloud statics
-                // the ×4.25 start gate (`:64916`) and ChangeRain's band ladder
+                // the ×4.25 start gate (`:66753`) and ChangeRain's band ladder
                 // (`:64730`) read (W4-g69 deviation fix).
                 app.cloud_field.cloud_bg_active,
                 app.cloud_field.num_clouds,
@@ -945,7 +954,12 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 .any(|n| n.hp > 0 && n.kind == crate::npc::NpcKind::TravellingMerchant);
             if travel_present {
                 if !world.day_time || post > 48600.0 {
-                    unspawn_travel_npc(&mut app.npcs, app.player.as_ref(), &mut app.chat);
+                    unspawn_travel_npc_with_players(
+                        &mut app.npcs,
+                        app.player.as_ref(),
+                        &app.remote_players,
+                        &mut app.chat,
+                    );
                 }
             } else if !world.is_fast_forwarding()
                 && world.day_time
@@ -971,12 +985,13 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                     // `Main.UpdateTime` (`Main.cs:66876`) — the visit roll,
                     // the stock regeneration and the site pick all ride
                     // `UpdateTime`.
-                    spawn_travel_npc(
+                    spawn_travel_npc_with_players(
                         world,
                         &mut app.npcs,
                         &app.town_rooms,
                         app.rngs.stream(crate::app::RngKey::UpdateTime),
                         app.player.as_ref(),
+                        &app.remote_players,
                         &mut app.chat,
                         travel_difficulty,
                     );
@@ -1552,7 +1567,7 @@ fn travel_floor_solid(world: &tr_core::World, x: i32, y: i32) -> bool {
     })
 }
 
-/// `WorldGen.SpawnTravelNPC` (`WorldGen.cs:5251-5407`): the merchant's
+/// `WorldGen.SpawnTravelNPC` (`WorldGen.cs:5159-5315`): the merchant's
 /// arrival — the gates, the stock regeneration, the home pick and the
 /// surface scan. `difficulty` is the live `Main.Difficulty`
 /// (`App::world_difficulty`), the `Main.expertMode` input of the stock's
@@ -1566,7 +1581,32 @@ pub(crate) fn spawn_travel_npc(
     chat: &mut crate::chat::ChatMonitor,
     difficulty: f32,
 ) {
-    // `:5253-5256`'s gates: the eclipse, the daylight, and an invasion that
+    let peers = std::collections::HashMap::new();
+    spawn_travel_npc_with_players(
+        world,
+        npcs,
+        town_rooms,
+        rng,
+        player,
+        &peers,
+        chat,
+        difficulty,
+    );
+}
+
+/// The host-aware arm: the `Main.player[0..255]` active set is the local
+/// player plus the live `RemotePlayers` peers (`WorldGen.cs:5279-5286`).
+pub(crate) fn spawn_travel_npc_with_players(
+    world: &mut tr_core::World,
+    npcs: &mut Vec<crate::npc::Npc>,
+    town_rooms: &crate::town::TownRooms,
+    rng: &mut UnifiedRandom,
+    player: Option<&crate::player::Player>,
+    peers: &std::collections::HashMap<u32, crate::net::PlayerNet>,
+    chat: &mut crate::chat::ChatMonitor,
+    difficulty: f32,
+) {
+    // `:5161-5164`'s gates: the eclipse, the daylight, and an invasion that
     // has actually started (`invasionDelay == 0 && invasionSize > 0`).
     // W4-d122 fifth round: `Main.eclipse` IS ported (`World.eclipse`, the
     // Steampunker/Cyborg shop gates read it) — the spawn refuses under it
@@ -1577,22 +1617,24 @@ pub(crate) fn spawn_travel_npc(
     {
         return;
     }
-    // `:5257-5263`'s single-merchant early return.
+    // `:5165-5171`'s single-merchant early return.
     if npcs
         .iter()
         .any(|n| n.kind == crate::npc::NpcKind::TravellingMerchant)
     {
         return;
     }
-    // `:5264-5265`: the stock roll + the shop sync (the port has no network
-    // layer for it — the World's array rides the same tick). The expert roll
-    // (`Chest.cs:1295-1298`) reads `Main.expertMode` = `Main.Difficulty >= 2`
-    // (`Main.cs:2899`), which the caller resolves from the live App
-    // (`App::world_difficulty`, including the Journey override).
+    // `:5172-5173`: `Chest.SetupTravelShop()` then `NetMessage.SendTravelShop(-1)`.
+    // The expert roll (`Chest.cs:1295-1298`) reads `Main.expertMode` =
+    // `Main.Difficulty >= 2` (`Main.cs:2899`), which the caller resolves from
+    // the live App (`App::world_difficulty`, including the Journey override).
+    // The `72 TravelShop` broadcast is queued on the world
+    // (`travel_shop_sync_pending`) and drained by `net_tick`'s host arm.
     let luck = player.map_or(0.0, |p| p.luck());
     world.travel_shop =
         crate::shop::setup_travel_shop_with_difficulty(world, difficulty, luck, rng);
-    // `:5267-5279` (`WorldGen.cs:5181`): the anchored homes of the resident
+    world.travel_shop_sync_pending = true;
+    // `:5175-5187` (`WorldGen.cs:5181`): the anchored homes of the resident
     // town NPCs (the port carries the home on `Npc.home`) —
     // `nPC.townNPC && nPC.type != 37 && !nPC.homeless`: the Old Man (37) is
     // excluded.
@@ -1606,7 +1648,7 @@ pub(crate) fn spawn_travel_npc(
         })
         .map(|(i, n)| (i, n.home.unwrap_or((0, 0))))
         .collect();
-    // `:5280-5296` (`WorldGen.cs:5193`): with no resident housed, the
+    // `:5188-5204` (`WorldGen.cs:5193`): with no resident housed, the
     // homeless town NPCs that own a room anywhere — `TownManager.HasRoom(nPC2.type,
     // out roomPosition)` (`WorldGen.cs:5196`), the port's room registry
     // (`a20-s11-4`). The old scan re-derived a home with `quick_find_home`,
@@ -1625,19 +1667,19 @@ pub(crate) fn spawn_travel_npc(
     if homes.is_empty() {
         return;
     }
-    // `Main.rand.Next(num)` over the anchored homes (`WorldGen.cs:5298`).
+    // `Main.rand.Next(num)` over the anchored homes (`WorldGen.cs:5209`).
     let pick = rng.next_max(homes.len() as i32) as usize;
     let (_, (home_x, home_y)) = homes[pick];
     let mut best_x = home_x;
     let best_y = home_y;
-    // `:5310-5318` (W5-NPC-ACTIVE — review deep_ws_npcs #8): the
+    // `:5214-5226` (W5-NPC-ACTIVE — review deep_ws_npcs #8): the
     // `SpawnHomelessNPC` roofline walk is the SAME shape as `SpawnTravelNPC`:
     // continue while the FLOOR cell is `SolidTile || tileSolidTop` and the
     // three cells above are each `!active || !tileSolid || tileSolidTop`.
     // The branch's inline `solid(x, y-1..3)` OR-chain was inverted; reuse the
     // already-correct `town_spawn::roofline_span` (zero draws).
     let (min_x, max_x) = crate::town_spawn::roofline_span(world, best_x, best_y);
-    // `:5319-5335`: the 30-attempt pick inside that span — the first 20
+    // `:5227-5243`: the 30-attempt pick inside that span — the first 20
     // attempts reject the ±1 band around the home tile, the last 10 accept
     // anything but the exact home tile.
     for attempt in 0..30 {
@@ -1652,11 +1694,12 @@ pub(crate) fn spawn_travel_npc(
             break;
         }
     }
-    // `:5336-5392`: the surface scan — only when the home sits above the
+    // `:5244-5300`: the surface scan — only when the home sits above the
     // surface line; the scan steps outward from the home row and picks the
-    // first clear spot with no player in the box. The live `NPC.safeRangeX/Y`
-    // (`:5370`) is the sniper/binocular-inflated pair, not the bare 62×39.
-    let (safe_x, safe_y) = merchant_safe_range(player);
+    // first clear spot with no player in the box. The `NPC.safeRangeX/Y`
+    // statics (`:5278`) are the pair `GetSpawnArea` last computed (not a
+    // live recompute from the current hotbar).
+    let (safe_x, safe_y) = crate::spawner::last_safe_range();
     let mut spawn_x = best_x;
     let mut spawn_y = best_y;
     let mut found = false;
@@ -1668,7 +1711,7 @@ pub(crate) fn spawn_travel_npc(
                 } else {
                     best_x + n * 2
                 };
-                // `:5345`: `num7` is assigned before the in-bounds check, so
+                // `:5253-5254`: `num7` is assigned before the in-bounds check, so
                 // the failure path spawns at the last attempted column.
                 spawn_x = cand_x;
                 if cand_x <= 10 || cand_x >= world.width as i32 - 10 {
@@ -1688,7 +1731,7 @@ pub(crate) fn spawn_travel_npc(
                             .tile(cand_x, y - 1 - k)
                             .is_some_and(|t| t.liquid > 0)
                     });
-                    // `:5365` — the C# also breaks on
+                    // `:5273` — the C# also breaks on
                     // `Collision.SolidTiles(num7-1, num7+1, num8-3, num8-1)`
                     // (the branch-only liquid test missed it).
                     if liquid
@@ -1702,11 +1745,12 @@ pub(crate) fn spawn_travel_npc(
                     {
                         break;
                     }
-                    // `:5369-5378`: reject the spot when any player overlaps
-                    // the safe box, then stop the column walk (`flag = false`
-                    // + the unconditional `break`); the x scan continues.
+                    // `:5269-5286`: reject the spot when any active player
+                    // overlaps the safe box, then stop the column walk
+                    // (`flag = false` + the unconditional `break`, `:5287`);
+                    // the x scan continues.
                     let safe_box = merchant_safe_box(cand_x, y, safe_x, safe_y);
-                    if player.is_some_and(|p| player_overlaps_safe_box(p, safe_box)) {
+                    if any_player_overlaps_safe_box(player, peers, safe_box) {
                         break;
                     }
                     found = true;
@@ -1722,7 +1766,7 @@ pub(crate) fn spawn_travel_npc(
             }
         }
     }
-    // `:5393-5405`: the spawn, the home tiles, `homeless` and the facing.
+    // `:5301-5314`: the spawn, the home tiles, `homeless` and the facing.
     let direction = if spawn_x < best_x {
         1
     } else if spawn_x > best_x {
@@ -1746,19 +1790,22 @@ pub(crate) fn spawn_travel_npc(
     );
     m.hp = m.max_hp;
     m.net_update = true;
-    // `:5394-5396`: the C# writes `homeTileX/Y = bestX/bestY` and then
+    // `:5302-5304`: the C# writes `homeTileX/Y = bestX/bestY` and then
     // `homeless = true`. The port folds `NPC.homeless` into `home == None`
     // (`npc.rs`), so the merchant is stored homeless; the bare home tiles
     // have no holder outside that fold.
     m.home = None;
-    // `NPC.NewNPC` → `GiveTownUniqueDataToNPCsThatNeedIt` (`NPC.cs:80769`):
-    // the merchant names himself from `TravelingMerchantNames` — a legacy
-    // profile (`TownNPCProfiles.cs:133-136`), variation 0, so the name draws
-    // ride `WorldGen.genRand` (`World::frame_rng`) and `rng` (the UpdateTime
-    // stream standing in for the SpawnNPC wrapper) is never drawn.
-    crate::npc_names::give_town_unique_data(&mut m, rng, &mut world.frame_rng);
+    // `NPC.NewNPC` → `GiveTownUniqueDataToNPCsThatNeedIt` (`NPC.cs:81748`,
+    // `:81823-81827`): the merchant names himself from
+    // `TravelingMerchantNames` — a legacy profile (`TownNPCProfiles.cs:133-136`),
+    // variation 0. `SpawnTravelNPC` runs inside `Main.UpdateTime`
+    // (`Main.cs:66876`), where `WorldGen.genRand` aliases `Main.rand`
+    // (`WorldGen.cs:4445`) = the active UpdateTime stream, so BOTH name draws
+    // ride `rng` (single stream; `world.frame_rng` untouched — the same shape
+    // as `town_arrival_pets.rs:680`).
+    crate::town_arrival_pets::spawn_town_tail_unique_data(&mut m, false, rng);
     npcs.push(m);
-    // `:5406`: `Announcement.HasArrived` ("{0} has arrived!") with
+    // `:5314`: `Announcement.HasArrived` ("{0} has arrived!") with
     // `GetFullNetName` in `ChatColors.NPCTravel` (`ChatColors.cs:25`).
     let announcement = crate::lang::text_args(
         "Announcement.HasArrived",
@@ -1767,12 +1814,24 @@ pub(crate) fn spawn_travel_npc(
     crate::chat::broadcast_death_text(chat, &announcement, crate::chat::COLOR_NPC_TRAVEL);
 }
 
-/// `WorldGen.UnspawnTravelNPC` (`WorldGen.cs:5000-5034`): the merchant leaves
+/// `WorldGen.UnspawnTravelNPC` (`WorldGen.cs:4907-4941`): the merchant leaves
 /// at night once no player stands in his box — the safe-range rect around his
 /// centre tile.
 pub(crate) fn unspawn_travel_npc(
     npcs: &mut Vec<crate::npc::Npc>,
     player: Option<&crate::player::Player>,
+    chat: &mut crate::chat::ChatMonitor,
+) {
+    let peers = std::collections::HashMap::new();
+    unspawn_travel_npc_with_players(npcs, player, &peers, chat);
+}
+
+/// The host-aware arm: the `Main.player[0..255]` active set is the local
+/// player plus the live `RemotePlayers` peers (`WorldGen.cs:4926-4933`).
+pub(crate) fn unspawn_travel_npc_with_players(
+    npcs: &mut Vec<crate::npc::Npc>,
+    player: Option<&crate::player::Player>,
+    peers: &std::collections::HashMap<u32, crate::net::PlayerNet>,
     chat: &mut crate::chat::ChatMonitor,
 ) {
     let Some(idx) = npcs
@@ -1785,19 +1844,19 @@ pub(crate) fn unspawn_travel_npc(
     let (cx, cy) = n.center();
     let tx = (cx / tr_core::TILE_PX) as i32;
     let ty = (cy / tr_core::TILE_PX) as i32;
-    // `NPC.safeRangeX/Y` (`NPC.cs:935-959`) over the 1920×1200 design box:
-    // the live pair `GetSpawnArea` last computed, inflated while a
-    // sniper/binocular is held — not the bare 62×39.
-    let (safe_x, safe_y) = merchant_safe_range(player);
+    // `NPC.safeRangeX/Y` (`NPC.cs:932-968`, set at `:936-937`/`:959-960`)
+    // over the 1920×1200 design box: the statics hold the last pair
+    // `GetSpawnArea` computed (not a live recompute from the current hotbar).
+    let (safe_x, safe_y) = crate::spawner::last_safe_range();
     let safe_box = merchant_safe_box(tx, ty, safe_x, safe_y);
-    if player.is_some_and(|p| player_overlaps_safe_box(p, safe_box)) {
+    if any_player_overlaps_safe_box(player, peers, safe_box) {
         return;
     }
-    // `:5029`: `Lang.misc[35]` ("{0} has departed!", `Lang.cs:487-489` →
+    // `:4936`: `Lang.misc[35]` ("{0} has departed!", `Lang.cs:487-489` →
     // `LegacyMisc.35`) with `GetFullNetName`, in `ChatColors.NPCTravel` —
-    // the broadcast runs BEFORE the deactivation (`:5030-5031`). The C#
+    // the broadcast runs BEFORE the deactivation (`:4937-4938`). The C#
     // passes the LocalizedText's KEY to `NetworkText.FromKey`
-    // (`WorldGen.cs:5029`), so the template is looked up by key here too:
+    // (`WorldGen.cs:4936`), so the template is looked up by key here too:
     // formatting an already-resolved `Lang.misc(35)` string would leave the
     // `{0}` placeholder unsubstituted.
     let announcement = crate::lang::text_args(
@@ -1817,7 +1876,7 @@ mod tests {
     #[path = "../../weather_w4_d129.rs"]
     mod weather_w4_d129;
     // W4-f39 census witnesses (written-not-run, code-only lane): the
-    // UpdateTime slime-clock slots - the :64846 surface gate, the
+    // UpdateTime slime-clock slots - the :66682 surface gate, the
     // clock-before-rain order, the branch-entry ladder sampling, the
     // lantern arms and the StartSlimeRain gate edges.
     #[path = "../../weather_w4_f39.rs"]
@@ -2014,7 +2073,7 @@ mod tests {
     }
 
 
-    /// `Main.cs:65024-65034`'s day roll shape: `num6 = (int)(27000/dayRate)`
+    /// `Main.cs:66855-66864`'s day roll shape: `num6 = (int)(27000/dayRate)`
     /// and `Main.rand.Next(num6 * 4) == 0` — the fast-forward (dayRate 60)
     /// puts one hit per 1800 ticks; the seed-42 stream's 20000 draws land 14
     /// hits (the splitmix seed hunt re-pinned to the named-stream prefix,
@@ -2036,7 +2095,7 @@ mod tests {
         app.world.fast_forward_to_dawn = false;
         // a20-s12-2 — pin the dayRate-1 outcome itself instead of the
         // vacuous `|| true`: `num6 = (int)(27000/1)` and one
-        // `Next(num6 * 4)` (`Main.cs:65024-65034`), so the twin advanced by
+        // `Next(num6 * 4)` (`Main.cs:66862-66864`), so the twin advanced by
         // exactly that draw must equal the caller's stream.
         let day_rate = app.world.day_rate().max(1);
         let mut twin = UnifiedRandom::new(5);
@@ -2048,7 +2107,7 @@ mod tests {
         // caller reads it, so the shape is asserted through the tick below.
     }
 
-    /// `WorldGen.SpawnTravelNPC` (`WorldGen.cs:5251-5407`): the spawn needs a
+    /// `WorldGen.SpawnTravelNPC` (`WorldGen.cs:5159-5315`): the spawn needs a
     /// housed town-NPC anchor, regenerates the 40-slot stock and lands the
     /// merchant homeless-but-anchored with the arrival announcement; a second
     /// call is a no-op and the all-day gate holds.
@@ -2090,7 +2149,7 @@ mod tests {
         }
         // The arrival announcement — `Announcement.HasArrived` with the
         // merchant's FULL name ("X the Travelling Merchant", `Game.NPCTitle`)
-        // in `ChatColors.NPCTravel` (`WorldGen.cs:5406`).
+        // in `ChatColors.NPCTravel` (`WorldGen.cs:5314`).
         let merchant = app
             .npcs
             .iter()
@@ -2136,7 +2195,8 @@ mod tests {
         assert_eq!(app.npcs.len(), count, "no second merchant");
     }
 
-    /// c2921 — `NPC.GetSpawnArea` (`NPC.cs:936-960`): the safe-range rect is
+    /// c2921 — `NPC.GetSpawnArea` (`NPC.cs:932-968`, safeRange at
+    /// `:936-937`/`:959-960`): the safe-range rect is
     /// the bare 62×39 unless a Sniper Rifle (1254) or Binoculars (1299) is
     /// held OR `player.scope` is set, with `num3` = 1.25 (1254 + scope), 1.5
     /// (1254 or 1299, with or without scope) or 2.0 (scope alone), adding
@@ -2164,7 +2224,7 @@ mod tests {
     }
 
     /// W4-d122 fifth round — `WorldGen.SpawnTravelNPC`'s eclipse gate
-    /// (`WorldGen.cs:5253`'s `Main.eclipse` disjunct): the merchant never
+    /// (`WorldGen.cs:5161`'s `Main.eclipse` disjunct): the merchant never
     /// arrives under a solar eclipse, even with the daylight + the housed
     /// anchors + the invasion clear. `World.eclipse` is ported (the
     /// Steampunker/Cyborg shop gates read it), so the spawn refuses it.
@@ -2196,7 +2256,7 @@ mod tests {
             !app.npcs
                 .iter()
                 .any(|n| n.kind == crate::npc::NpcKind::TravellingMerchant),
-            "the eclipse refuses the arrival (`:5253`)"
+            "the eclipse refuses the arrival (`:5161`)"
         );
         assert_eq!(app.world.travel_shop, stock_before, "no stock roll under the eclipse");
         // The same fixture with the eclipse clear: he arrives (the gate is
@@ -2220,10 +2280,10 @@ mod tests {
         );
     }
 
-    /// `WorldGen.cs:5253`'s daylight gate and `Main.cs:65012`'s departure:
-    /// the night/late-day call arms `UnspawnTravelNPC` (`WorldGen.cs:5000`),
-    /// which keeps the merchant while a player stands in his safe-range rect
-    /// and drops him once they walk away.
+    /// `Main.cs:66846-66854`'s departure and `Main.cs:66855-66879`'s daylight
+    /// roll: the night/late-day call arms `UnspawnTravelNPC`
+    /// (`WorldGen.cs:4907-4941`), which keeps the merchant while a player
+    /// stands in his safe-range rect and drops him once they walk away.
     #[test]
     fn the_travelling_merchant_leaves_at_night_when_clear() {
         let _guard = crate::lang::test_lock()
@@ -2241,8 +2301,9 @@ mod tests {
         m.home = Some((4, 4));
         m.given_name = "Wilbur".into();
         app.npcs.push(m);
-        // A player standing on the merchant: the safe-range rect (62 x 39
-        // tiles around his centre tile) keeps him.
+        // A player standing on the merchant: the safe-range rect (2044 x 1278
+        // px: sWidth/sHeight 1920x1200 + safeRangeX/Y 62/39 px, half-extents
+        // 1022x639 px ~ 64x40 tiles) keeps him.
         app.player = Some(crate::player::Player::spawn(&app.world));
         super::unspawn_travel_npc(&mut app.npcs, app.player.as_ref(), &mut app.chat);
         assert_eq!(app.npcs.len(), 1, "the nearby player keeps him");
@@ -2254,7 +2315,7 @@ mod tests {
         super::unspawn_travel_npc(&mut app.npcs, app.player.as_ref(), &mut app.chat);
         assert!(app.npcs.is_empty(), "the merchant left");
         // `Lang.misc[35]` = "{0} has departed!" (`LegacyMisc.35`) with the
-        // full name, in `ChatColors.NPCTravel` (`WorldGen.cs:5029`).
+        // full name, in `ChatColors.NPCTravel` (`WorldGen.cs:4936`).
         assert!(
             app.chat
                 .messages
@@ -2264,7 +2325,7 @@ mod tests {
             "the Lang.misc[35] broadcast"
         );
         // The whole per-tick arm: the night + the far player drops him
-        // through `update_world_tick` (`Main.cs:65012-65015`).
+        // through `update_world_tick` (`Main.cs:66846-66854`).
         let mut m = crate::npc::Npc::new(
             crate::npc::NpcKind::TravellingMerchant,
             64.0,
@@ -2288,9 +2349,9 @@ mod tests {
     #[test]
     fn w4_c39_the_lantern_night_wires_the_wind_and_rain_gates_through_the_tick() {
         // The live wiring: `world_events.manual_lanterns` up → the tick
-        // freezes the wind walk (`Main.cs:58856-58859`), clears the storm
-        // deck (`:64825-64831`) and blocks the rain start arms
-        // (`:64890`) — the same fire-seeded stream that starts rain with
+        // freezes the wind walk (`Main.cs:60496-60499`), clears the storm
+        // deck (`:66661-66668`) and blocks the rain start arms
+        // (`:66726`) — the same fire-seeded stream that starts rain with
         // the gates down stays dry with them up.
         // `Main.cs:66749`: the ×5.75 start arm on the app-owned `UpdateTime`
         // stream (`a20-s10-1`) — dayRate 1 ⇒ num2 = 86400 ⇒ 496800.
@@ -2354,8 +2415,8 @@ mod tests {
     #[test]
     fn test_DW_1_2_wind_counter_walk_fires_within_one_tick_at_60_not_at_1() {
         // `Main.windCounter--` runs once per dayRate iteration
-        // (`Main.cs:58852`): armed at 60, one 60× tick walks the target and
-        // resets the counter into its 900..2701 window (`Main.cs:58701`); at
+        // (`Main.cs:60500`): armed at 60, one 60× tick walks the target and
+        // resets the counter into its 900..2701 window (`Main.cs:60335`); at
         // dayRate 1 the same tick leaves 59 — the walk is 900+ ticks away.
         let mut fast = flow_app(None, vec![], vec![]);
         fast.world.fast_forward_to_dawn = true;
@@ -2379,7 +2440,7 @@ mod tests {
 
     #[test]
     fn w4_g69_tick_walks_the_cloud_count_on_the_bare_stream() {
-        // `Main.cs:17226-17231` + `:58952-59036`: `updateCloudLayer` once per
+        // `Main.cs:17501-17506` + `:60592-60672`: `updateCloudLayer` once per
         // tick, then the numClouds tail once per dayRate iteration, both on
         // the bare `Main.rand` stand-in. State pin: an independent replay of
         // the same walks lands on the same counters AND the same stream

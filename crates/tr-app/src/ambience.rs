@@ -48,8 +48,11 @@ use SkyEntityType::*;
 
 /// Per-tick inputs the scheduler and entities read off `Main`/`Player`
 /// (`AmbienceServer.Update`, the `FadingSkyEntity` velocity overrides).
-/// `player_center` is `Main.LocalPlayer.Center`; `player_y` its pixel Y for
-/// the height gates.
+/// `Main.LocalPlayer.Center`; `camera_center` is `Main.Camera.Center`
+/// (`Graphics/Camera.cs:50`), the anchor `SetPositionInWorldBasedOnScreenSpace`
+/// maps around (`AmbientSky.cs:45-49`) — distinct from `player_center`, which
+/// `VirtualCamera` (`Graphics/VirtualCamera.cs:13`) uses. `player_y` is the
+/// pixel Y for the height gates.
 pub(crate) struct AmbienceCtx<'a> {
     pub world: &'a tr_core::World,
     pub day_time: bool,
@@ -79,6 +82,11 @@ pub(crate) struct AmbienceCtx<'a> {
     pub zone_crimson: bool,
     pub zone_jungle: bool,
     pub player_center: Vec2,
+    /// `Main.Camera.Center` (`Main.screenPosition + screenSize * 0.5f`,
+    /// already truncated/clamped in `world_sim/camera.rs`) — the
+    /// `SetPositionInWorldBasedOnScreenSpace` anchor (`AmbientSky.cs:47-48`),
+    /// NOT the player centre the `VirtualCamera` edges use.
+    pub camera_center: Vec2,
     pub player_y: f32,
     /// The entity-update repetition per 60 Hz step (`SkyManager.Update`'s
     /// `max(1, dayRate)` loop, `SkyManager.cs:24-46`). `World::day_rate()`
@@ -939,9 +947,10 @@ enum GroupKind {
     HellBats,
 }
 
-/// `SetPositionInWorldBasedOnScreenSpace` (`AmbientSky.cs:45-49`).
-fn set_position_in_world(position: Vec2, depth: f32, player_center: Vec2) -> Vec2 {
-    player_center + (position - player_center) * (depth / 3.0)
+/// `SetPositionInWorldBasedOnScreenSpace` (`AmbientSky.cs:45-49`): the anchor
+/// is `Main.Camera.Center`, not the player centre.
+fn set_position_in_world(position: Vec2, depth: f32, camera_center: Vec2) -> Vec2 {
+    camera_center + (position - camera_center) * (depth / 3.0)
 }
 
 /// The side/flip rule every screen-space entity shares (`:184`, `:228`, …):
@@ -1028,7 +1037,7 @@ fn spawn_flier_prologue(
     let surface_px = ctx.world.world_surface as f32 * 16.0;
     e.position.y = random.next_float() * (surface_px - band_span) + y_band;
     e.depth = random.next_float() * 3.0 + depth_scale;
-    e.position = set_position_in_world(e.position, e.depth, ctx.player_center);
+    e.position = set_position_in_world(e.position, e.depth, ctx.camera_center);
     e
 }
 
@@ -1266,11 +1275,11 @@ fn spawn_eoc(random: &mut FastRandom, ctx: &AmbienceCtx, variant: EocVariant) ->
             waviness: 0.0,
         }
     };
-    e.position = set_position_in_world(e.position, e.depth, ctx.player_center);
+    e.position = set_position_in_world(e.position, e.depth, ctx.camera_center);
     e
 }
 
-/// `MeteorSkyEntity` (`:1291-1314`): crosses the surface column in 1200 ticks,
+/// `MeteorSkyEntity` (`:1316-1342`): crosses the surface column in 1200 ticks,
 /// spawned mid-trajectory around the player.
 fn spawn_meteor(random: &mut FastRandom, ctx: &AmbienceCtx) -> SkyEntity {
     let mut e = base_fading(0.05, 0.95, 0.5, 5);

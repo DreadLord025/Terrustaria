@@ -1481,10 +1481,10 @@ impl App {
                 return true;
             }
         } else if self.closed_craft_toggles_visible()
-            // The closed-state pips toggles (`Main.cs:41722-41732`) set
+            // The closed-state pips toggles (`Main.cs:42819-42824`) set
             // `mouseInterface` inside their own draw (`CraftingUI.cs:294`,
-            // `:345`), and `Main.DrawInventory` runs them while the panel is
-            // closed — the K2-8 open path. The same `:41711` gate that hides
+            // `:346`), and `Main.DrawInventory` runs them while the panel is
+            // closed — the K2-8 open path. The same `:42804` gate that hides
             // the draw also disables their hit/`mouseInterface` arm.
             && (crate::ui::crafting::inventory_grid_toggle_hit(
                 Vec2::new(sw, sh),
@@ -1535,8 +1535,9 @@ impl App {
     }
 
     /// The `Main.DrawInventory` closed-crafting-toggle gate
-    /// (`Main.cs:41711`): `!InReforgeMenu && !tileEntityAnchor.InUse &&
-    /// !flag9`, where `flag9` is the enabled, unblocked Journey powers menu.
+    /// (`Main.cs:42800-42824`, the `else if` at `:42804`): `!InReforgeMenu &&
+    /// !tileEntityAnchor.InUse && !flag9`, where `flag9` is the enabled,
+    /// unblocked Journey powers menu.
     /// When false `draw_inventory_toggles` draws nothing, so the closed
     /// toggles must not hit-test, set `mouseInterface` or enter-tick either.
     pub(crate) fn closed_craft_toggles_visible(&self) -> bool {
@@ -2540,7 +2541,9 @@ impl App {
         let reach = craft::tile_reach(
             range_acc,
             toolbox,
-            self.creative_powers.far_placement_range(),
+            // `Main.IsJourneyMode` (`Main.cs:2833`): `Player.cs:18918` gates
+            // the `FarPlacementRangePower` doubling on `GameMode == 3`.
+            self.creative_powers.far_placement_range() && self.world.game_mode == 3,
             player.ate_artisan_bread,
         );
         let adj = craft::scan_adjacent(&self.world, player, reach);
@@ -2967,7 +2970,9 @@ impl App {
         let reach = craft::tile_reach(
             range_acc,
             toolbox,
-            self.creative_powers.far_placement_range(),
+            // `Main.IsJourneyMode` (`Main.cs:2833`): `Player.cs:18918` gates
+            // the `FarPlacementRangePower` doubling on `GameMode == 3`.
+            self.creative_powers.far_placement_range() && self.world.game_mode == 3,
             player.ate_artisan_bread,
         );
         let adj = craft::scan_adjacent(&self.world, player, reach);
@@ -14975,25 +14980,40 @@ mod s1_h_7_tests {
 
     /// W4-f23 closeout item 3 — the craft cue is `CraftingEffects.OnCraft`'s
     /// `SoundEngine.PlaySound(7)` (`CraftingEffects.cs:51`), run
-    /// UNCONDITIONALLY after `CraftingRequests.CraftItem`'s loop
-    /// (`CraftingRequests.cs:119`) — the C# plays it even when the loop
-    /// crafted nothing (a stale available list at request time). The port's
-    /// click path rebuilds the list live, so an empty `crafted` at the cue
-    /// site is unreachable today; the parity is structural — the cue must
-    /// sit OUTSIDE the `!crafted.is_empty()` grant gate. This pin keeps a
-    /// regression from re-gating it (the pre-closeout shape).
+    /// UNCONDITIONALLY after `CraftingRequests.CraftItem`'s loop and its
+    /// per-item grants (`CraftingRequests.cs:102-119`) — the C# plays it even
+    /// when the loop crafted nothing (a stale available list at request time).
+    /// The port's click path rebuilds the list live, so an empty `crafted` at
+    /// the cue site is unreachable today; the parity is structural — the cue
+    /// must sit OUTSIDE (after) the `!crafted.is_empty()` grant gate. The
+    /// search is sliced to the `handle_crafting_clicks` body only, never the
+    /// test module (c0990/c0991): deleting either site fails the `expect`s
+    /// instead of matching the test's own literals, and re-gating the cue
+    /// fails the order check.
     #[test]
     fn the_craft_cue_sits_outside_the_grant_gate() {
         let src = include_str!("clicks.rs");
-        let cue = src
-            .find("self.audio.play_grab_sound(-1.0, -1.0, self.rngs.global()); // `SoundEngine.PlaySound(7)` (`CraftingEffects.cs:51`)")
+        let start = src
+            .find("pub(crate) fn handle_crafting_clicks(&mut self) -> bool {")
+            .expect("handle_crafting_clicks exists");
+        let end = src[start..]
+            .find("pub(crate) fn craft_search_ctx(")
+            .expect("craft_search_ctx follows")
+            + start;
+        let body = &src[start..end];
+        let cue = body
+            .find("self.audio.play_grab_sound(-1.0, -1.0, self.rngs.global());")
             .expect("the craft-attempt cue site exists");
-        let gate = src
+        let gate = body
             .find("if !crafted.is_empty() {")
             .expect("the grant gate exists");
+        let gate_close = gate
+            + body[gate..]
+                .find("\n        }\n")
+                .expect("the grant gate closes");
         assert!(
-            cue < gate,
-            "the OnCraft cue runs BEFORE (outside) the grant gate — \
+            cue > gate_close,
+            "the OnCraft cue runs AFTER (outside) the grant gate — \
              CraftingRequests.cs:119 is unconditional"
         );
     }
@@ -15058,25 +15078,71 @@ mod s1_h_7_tests {
         assert_eq!(app.craft_filters.active, None);
     }
 
-    /// K2-13 hygiene: a fullscreen map hides the inventory without deactivating
-    /// `NewCraftingUI` (it is not `OnDeactivate`), so the query must survive.
+    /// `Main.DrawInterface_26_InterfaceLogic3` (`Main.cs:46902-46909`): a hidden
+    /// inventory (`!playerInventory` — the fullscreen map sets it in
+    /// `Player.TryOpeningFullscreenMap`, `Player.cs:29350`) closes the modern
+    /// panel quietly (`NewCraftingUI.Close(quiet: true)` → `OnDeactivate`,
+    /// `NewCraftingUI.cs:866-881`, `:917-924`). The search store and tabs
+    /// survive `OnDeactivate` and clear on the next `Open` → `OnActivate`
+    /// (`:907-915`); reopening the inventory does not reopen the panel
+    /// (`Player.OpenInventory`, `Player.cs:5074-5084`).
     #[test]
-    fn map_hide_does_not_clear_the_crafting_search() {
+    fn map_hide_closes_the_panel_and_the_next_open_clears_search_and_tabs() {
         let mut app = craft_app();
+        app.craft_filter = Some(craft::CraftingFilter::Station { tile: 17 });
+        // Keep the station adjacent so `CanRemainOpen` does not close the panel
+        // before the hidden-inventory edge (`NewCraftingUI.cs:655-665`).
+        let (bx, by) = {
+            let p = app.player.as_ref().unwrap();
+            ((p.x / 16.0) as i32 + 2, (p.y / 16.0) as i32)
+        };
+        let ti = app.world.index(bx, by);
+        app.world.tiles[ti].kind = 17;
+        app.world.tiles[ti].flags |= tr_core::tile::FLAG_ACTIVE;
         app.mouse_pos = Vec2::new(-100.0, -100.0);
         app.mine_down = false;
         app.ui_left_press = false;
         app.handle_crafting_clicks();
         ui::crafting::set_search_text("torch");
         app.craft_filters.click(3);
-        // `try_open_fullscreen_map` closes the inventory only.
+        // `try_open_fullscreen_map` drops `inventory_open`; the first frame the
+        // interface draws again closes the panel quietly (no sound).
+        let before = app.audio.played_count();
         app.inventory_open = false;
         app.handle_crafting_clicks();
+        assert!(!app.crafting_open, "Close(quiet: true) hides the panel");
+        assert!(app.craft_filter.is_none(), "OnDeactivate clears _filter");
+        assert!(app.selected_recipe.is_none(), "OnDeactivate clears _selectedRecipeIndex");
+        assert_eq!(app.audio.played_count(), before, "Close(quiet: true) is silent");
+        assert_eq!(ui::crafting::search_text(), "torch", "OnDeactivate leaves the search store");
+        assert_eq!(app.craft_filters.active, Some(3));
+        // Reopening the inventory does not reopen the panel; the query and tab
+        // survive until the next `Open` → `OnActivate`.
         app.inventory_open = true;
         app.handle_crafting_clicks();
-        assert_eq!(ui::crafting::search_text(), "torch", "not an OnActivate edge");
+        assert!(!app.crafting_open, "OpenInventory never opens the panel");
+        assert_eq!(ui::crafting::search_text(), "torch");
         assert_eq!(app.craft_filters.active, Some(3));
-        ui::crafting::clear_search();
+        // The closed pips toggle `Open`s the panel: `OnActivate` clears the
+        // query and the tabs, and `Open` plays sound 10 (`:900-903`).
+        let screen = Vec2::new(app.screen_size().0, app.screen_size().1);
+        let g = ui::crafting::inventory_grid_toggle(screen);
+        app.mouse_pos = Vec2::new(g[0], g[1]);
+        app.ui_left_press = false;
+        app.mine_down = false;
+        app.handle_crafting_clicks(); // settle the enter-edge latch at the new centre
+        let before = app.audio.played_count();
+        app.ui_left_press = true;
+        app.mine_down = true;
+        assert!(app.handle_crafting_clicks(), "the closed toggle press is consumed");
+        assert!(app.crafting_open, "the pips toggle reopens the panel");
+        assert_eq!(app.audio.played_count(), before + 2, "Open (10) + DrawGridToggle's tick (12)");
+        // The next frame runs the `just_opened` OnActivate edge.
+        app.mouse_pos = Vec2::new(-100.0, -100.0);
+        app.mine_down = false;
+        app.handle_crafting_clicks();
+        assert_eq!(ui::crafting::search_text(), "", "OnActivate clears _searchBar");
+        assert_eq!(app.craft_filters.active, None, "OnActivate clears ActiveFilters");
     }
 
     /// K2-8: `DrawGridToggle`'s left press (`CraftingUI.cs:295-317`) closes the
@@ -15107,10 +15173,11 @@ mod s1_h_7_tests {
     }
 
     /// K2-8 review: the close is reversible. `Main.DrawInventory` draws the
-    /// pips CraftToggle at `(94, 450 + (screenHeight - 600) / 2)` while the
-    /// panel is hidden (`Main.cs:41722-41727`); its left press runs
-    /// `NewCraftingUI.ToggleInInventory` → `Open` (`NewCraftingUI.cs:918-928`,
-    /// sound 10) and `CraftingUI.cs:316` (sound 12). Open → close → open.
+    /// pips CraftToggle at `(94, 450 + (screenHeight - 600) / 2)`
+    /// (`Main.cs:42621`, `:42819-42821`) while the panel is hidden; its left
+    /// press runs `NewCraftingUI.ToggleInInventory` → `Open`
+    /// (`NewCraftingUI.cs:926-935`, sound 10 at `:900-903`) and
+    /// `CraftingUI.cs:316` (sound 12). Open → close → open.
     #[test]
     fn the_closed_pips_toggle_reopens_the_modern_panel() {
         let mut app = craft_app();

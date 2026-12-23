@@ -1303,10 +1303,11 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 // (`TryGrantingMakeAWishSet`, `:600-620`) runs per-drop AFTER
                 // MoveInWorld and BEFORE CheckLavaDeath / CheckInWorld /
                 // DespawnIfMeetingConditions, so a coin that would burn, air
-                // out or despawn this tick still grants. The first piece takes
-                // the vacated slot i (not updated this tick — the C# loop
-                // resumes at i+1, `Main.cs:18307-18311`) and the remaining
-                // four take slots > i, updated by this same pass.
+                // out or despawn this tick still grants. `TurnToAirAndSync`
+                // clears slot i; each `SpawnShimmeredItem` takes the first free
+                // slot (`PickAnItemSlotToSpawnItemOn`), so the pieces landing in
+                // slots > i are updated by this same pass while the ones in
+                // slots <= i wait for the next tick (`Main.cs:18307-18311`).
                 if drop.kind == 74
                     && app.scene_metrics.zone_desert
                     && player.is_some()
@@ -1319,9 +1320,12 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 {
                     let center = drop.center();
                     let half = crate::item::SIZE * 0.5;
-                    // `:607-613` — TurnToAirAndSync, then the five
-                    // SpawnShimmeredItem pieces (`WorldItem.cs:633-648`,
-                    // draw-free, spread `(0, +1, -2, +3, -4)`).
+                    // `:607` — TurnToAirAndSync (the tombstone is compacted
+                    // after the pass).
+                    items[i] = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                    // `:608-613` — the five SpawnShimmeredItem pieces
+                    // (`WorldItem.cs:633-648`, draw-free, spread
+                    // `(0, +1, -2, +3, -4)`).
                     for (num, kind) in [5655u16, 5656, 5657, 5658, 5661].into_iter().enumerate() {
                         let vx = num as f32 * ((num % 2 * 2) as f32 - 1.0);
                         let mut piece = ItemDrop::new(
@@ -1338,10 +1342,15 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         piece.shimmered = true;
                         piece.shimmer_wet = true;
                         piece.wet = true;
-                        if num == 0 {
-                            items[i] = piece;
-                        } else {
-                            items.insert(i + num, piece);
+                        // First free slot (`PickAnItemSlotToSpawnItemOn`): a
+                        // tombstone left this pass, else the next free slot at
+                        // the tail (the 400-slot pool cap).
+                        let free = items.iter().position(|d| d.kind == 0 || d.count == 0);
+                        match free {
+                            Some(slot) => items[slot] = piece,
+                            None => {
+                                push_world_drop(items, piece);
+                            }
                         }
                     }
                     // `:614-617` — the HeroicisSetSpawnSound particle cue
@@ -3293,6 +3302,9 @@ mod spawn_rng_tests {
         player.buffs.expert_mode = true; // `Main.expertMode` (`:417`)
         app.player = Some(player);
         let (px, py) = app.player.as_ref().unwrap().center();
+        // Keep the coin on screen so `Dust.NewDust`'s cull admits the
+        // `moneyPing` burst (`NPC.cs:91332-91336` draws on the visible path).
+        app.camera = Vec2::new(px + 200.0, py);
         // A copper coin stack 200 px right of the player — clear of the
         // 42 px grab rectangle (`get_item_grab_range`), so the grab pass
         // leaves it for `GetPickedUpByMonsters_Money`.
@@ -5653,5 +5665,59 @@ mod drop_witness_tests {
         app.chat.open = true;
         drop_item_check(&mut app, false);
         assert!(app.items.is_empty());
+    }
+
+    /// `Item.cs:41949-41952`: the `ReserveForLocalPlayer` overflow drop arms
+    /// `enemyGrabDelayTime = DefaultGrabDelay` (also in single-player).
+    #[test]
+    fn the_inventory_overflow_drop_arms_the_enemy_grab_delay() {
+        let mut items = Vec::new();
+        let mut rng = UnifiedRandom::new(1);
+        spawn_inventory_overflow_drop(&mut items, &mut rng, 3, 5, Vec2::new(100.0, 100.0), 0);
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            items[0].enemy_grab_delay_time,
+            crate::item::DEFAULT_GRAB_DELAY,
+            "ReserveForLocalPlayer arms enemyGrabDelayTime"
+        );
+    }
+
+    /// `Player.cs:5145-5149` + `:5187-5188`: the right-click cursor drop
+    /// consumes the click latch and arms `delayUseItem`.
+    #[test]
+    fn right_click_cursor_drop_consumes_the_click_latch_and_delays_use() {
+        let mut app = drop_app();
+        app.inventory_open = true;
+        app.mouse_item = slot(3, 9);
+        app.place_down = true;
+        app.place_prev_down = false;
+        app.ui_right_release_latch = true;
+        app.place_released = true;
+        app.drop_right_edge = true;
+        drop_item_check(&mut app, true);
+        assert_eq!(app.items.len(), 1);
+        assert!(!app.ui_right_release_latch, "mouseRightRelease cleared");
+        assert!(!app.place_released, "releaseUseTile cleared");
+        assert!(!app.drop_right_edge, "the press edge is consumed");
+        assert_eq!(app.place_prev_down, app.place_down, "tile use sees no edge");
+        assert!(app.delay_use_item, "swap-drop arms delayUseItem");
+    }
+
+    /// `Player.cs:5142`: the throw arm checks only `type > 0` (no stack gate);
+    /// a type>0/stack=0 slot still runs the drop and airs the slot.
+    #[test]
+    fn the_throw_arm_checks_type_only() {
+        let mut app = drop_app();
+        app.inventory[0] = ItemSlot {
+            kind: 2,
+            name: crate::registry::name(2),
+            count: 0,
+            prefix: 0,
+        };
+        app.selected = 0;
+        app.control_throw = true;
+        drop_item_check(&mut app, false);
+        assert!(app.items.is_empty(), "stack 0 spawns nothing");
+        assert_eq!(app.inventory[0].kind, 0, "the slot aired out");
     }
 }

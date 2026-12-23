@@ -213,7 +213,8 @@ mod tests {
             "the capture pass threads Main.maxDustToDraw"
         );
         assert!(
-            !include_str!("snow.rs").contains(&["DUST_SENTINEL", " as i32"].concat()),
+            !include_str!("snow.rs")
+                .contains(["DUST_SENTINEL", " as i32"].concat().as_str()),
             "snow.rs no longer hardcodes the 6000 sentinel as the draw cap"
         );
     }

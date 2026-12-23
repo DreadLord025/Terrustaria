@@ -1188,4 +1188,32 @@ mod tests {
         fresh.activate_cursor([640.0, 450.0], 1.0, [64, 64, 64, 64]);
         assert_eq!(fresh.cursor, [1280.0, 900.0]);
     }
+
+    /// c1146/c1147 — `UpdateGamepadSquiggle` stores the link point during the
+    /// draw (`UIWorldLoad.cs:119-127`); the Update-phase chase
+    /// (`UILinkPointNavigator.Update`, `Main.cs:18658` / `:394-417`) targets
+    /// the point stored by the PREVIOUS draw, so the cursor trails the
+    /// squiggle by one frame.
+    #[test]
+    fn the_chase_targets_the_link_point_stored_by_the_previous_draw() {
+        let mut state = WorldLoadState::new();
+        state.activate_cursor([0.0, 0.0], 1.0, [64, 64, 64, 64]);
+        // Previous draw (t=0) stored its point; this update chases it.
+        state.update_gamepad_squiggle(0.0, [800.0, 600.0]);
+        let first = squiggle_point_physical(0.0, [800.0, 600.0], 1.0);
+        state.tick_cursor_chase();
+        assert_eq!(state.cursor, chase_cursor([0.0, 0.0], first));
+        // This frame's draw at t=0.5 stores a new point; the NEXT update
+        // chases that one.
+        state.update_gamepad_squiggle(0.5, [800.0, 600.0]);
+        let second = squiggle_point_physical(0.5, [800.0, 600.0], 1.0);
+        let before = state.cursor;
+        state.tick_cursor_chase();
+        assert_eq!(state.cursor, chase_cursor(before, second));
+        // No movement-key latch: no chase.
+        let mut idle = WorldLoadState::new();
+        idle.update_gamepad_squiggle(0.5, [800.0, 600.0]);
+        idle.tick_cursor_chase();
+        assert_eq!(idle.cursor, [0.0, 0.0]);
+    }
 }

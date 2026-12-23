@@ -1,6 +1,6 @@
 //! The Extractinator — `Terraria.GameContent.ExtractinatorHelper`
 //! (`ExtractinatorHelper.cs:5-525`), the `ItemID.Sets.ExtractinatorMode` map
-//! (`ItemID.cs:1321`) and the `ItemTrader.ChlorophyteExtractinator` table
+//! (`ID/ItemID.cs:1108`) and the `ItemTrader.ChlorophyteExtractinator` table
 //! (`ItemTrader.cs:82-108`).
 //!
 //! The output roll is NOT an `IItemDropRule` chain (vanilla itself rolls the
@@ -402,7 +402,7 @@ fn roll_ore_earlymode(rng: &mut dyn DropRng) -> i32 {
     }
 }
 
-/// `ItemID.Sets.ExtractinatorMode` (`ItemID.cs:1321`): the held item's
+/// `ItemID.Sets.ExtractinatorMode` (`ID/ItemID.cs:1108`): the held item's
 /// extraction mode, -1 when the item is not an extractinator input.
 ///
 /// | item | mode | | item | mode |
@@ -529,10 +529,10 @@ pub fn chlorophyte_trade(held: u16, held_stack: u32) -> Option<(u16, u32)> {
     None
 }
 
-/// `Item.MakeUsableWithChlorophyteExtractinator` (`Item.cs:48505-48513`)
+/// `Item.MakeUsableWithChlorophyteExtractinator` (`Item.cs:40715-40722`)
 /// sets `chlorophyteExtractinatorConsumable = true`; the three SetDefaults
-/// call sites are Shadow Scale 86 (`Item.cs:2405`), Tissue Sample 1329
-/// (`:16477`) and the junk trio 2337/2338/2339 (`:23497`). The flag gates
+/// call sites are Shadow Scale 86 (`Item.cs:2236`), Tissue Sample 1329
+/// (`:13864`) and the junk trio 2337/2338/2339 (`:19760`). The flag gates
 /// the use (`Player.cs:52285-52292`: only over an extractinator tile) and
 /// suppresses the "Consumable" tooltip (`Main.cs:20932`).
 pub fn chlorophyte_extractinator_consumable(item: u16) -> bool {
@@ -763,7 +763,7 @@ mod tests {
     }
 
     /// W4-f47 — `Item.MakeUsableWithChlorophyteExtractinator`'s three call
-    /// sites (`Item.cs:2405`/`:16477`/`:23497`): 86 / 1329 / 2337-2339.
+    /// sites (`Item.cs:2236`/`:13864`/`:19760`): 86 / 1329 / 2337-2339.
     #[test]
     fn w4_f47_the_extractinator_consumable_set() {
         for k in [86u16, 1329, 2337, 2338, 2339] {

@@ -481,43 +481,43 @@ pub fn ai_064_step(
                     npc.vx = nx * 8.0;
                     npc.vy = ny * 8.0;
                 }
-                // `:34148` — `vector121 = Center + zero * 10f` is a dead
+                // `:34506` — `vector121 = Center + zero * 10f` is a dead
                 // read in the C# (never used) — skipped, no effect.
-                // `:34149-34150` — the flee shortens the rearm timer.
+                // `:34507-34508` — the flee shortens the rearm timer.
                 npc.local_ai[0] = 10.0;
                 npc.net_update = true;
             }
         }
     } else if npc.local_ai[2] > 0.0 {
-        // `:34154-34174` — the glow tail (non-677). The tile coords
-        // TRUNCATE: `(int)Center.X / 16` (`:34156-34157`), NOT the
+        // `:34512-34532` — the glow tail (non-677). The tile coords
+        // TRUNCATE: `(int)Center.X / 16` (`:34514-34515`), NOT the
         // `>>4` floor of ToTileCoordinates.
         let (cx, cy) = npc.center();
         let i2 = (cx as i32) / 16;
         let j2 = (cy as i32) / 16;
-        // `:34158-34172` — the light fires only while localAI[2] > 3;
+        // `:34516-34530` — the light fires only while localAI[2] > 3;
         // the per-type colours ride the CURRENT scale (ai[3]).
         if npc.local_ai[2] > 3.0 {
             let s = npc.scale;
             let rgb = if ty == LIGHTNING_BUG {
-                // `:34162` — the teal glow.
+                // `:34520` — the teal glow.
                 [0.10124999 * s, 0.21374999 * s, 0.225 * s]
             } else if ty == LAVAFLY {
-                // `:34166` — the ember glow.
+                // `:34524` — the ember glow.
                 [0.225 * s, 0.105000004 * s, 0.060000002 * s]
             } else {
-                // `:34170` — the Firefly's green (the else arm).
+                // `:34528` — the Firefly's green (the else arm).
                 [0.109500006 * s, 0.15 * s, 0.0615 * s]
             };
             fx.light = Some((i2, j2, rgb));
         }
-        // `:34173` — the decrement runs on EVERY glow tick.
+        // `:34531` — the decrement runs on EVERY glow tick.
         npc.local_ai[2] -= 1.0;
     } else if npc.local_ai[1] > 0.0 {
-        // `:34175-34178` — the dark pause.
+        // `:34533-34536` — the dark pause.
         npc.local_ai[1] -= 1.0;
     } else {
-        // `:34179-34186` — the idle re-roll: the pause length, then the
+        // `:34537-34544` — the idle re-roll: the pause length, then the
         // CONDITIONAL glow length (night, or below worldSurface + 10 —
         // the f64 compare over the f32 quotient).
         npc.local_ai[1] = rng.next_range(30, 180) as f32;
@@ -526,13 +526,13 @@ pub fn ai_064_step(
         }
     }
 
-    // `:34187-34189` — the 1/80 blend toward the aim, f32 in the C#'s
+    // `:34545-34547` — the 1/80 blend toward the aim, f32 in the C#'s
     // order: (v * (float)(80 - 1) + aim) / (float)80.
     let num974 = 80.0f32;
     npc.vx = (npc.vx * (num974 - 1.0) + num958) / num974;
     npc.vy = (npc.vy * (num974 - 1.0) + num959) / num974;
 
-    // `:34190-34206` — falling: the 4-tile down-scan. A blocking tile
+    // `:34548-34564` — falling: the 4-tile down-scan. A blocking tile
     // (solid OR liquid) flips the aim AND damps the velocity ×0.9 —
     // INSIDE the loop, once per blocking tile (up to four damps).
     if npc.vy > 0.0 {
@@ -553,7 +553,7 @@ pub fn ai_064_step(
             }
         }
     }
-    // `:34207-34228` — rising: the 30-tile down-scan for ANY solid; if
+    // `:34565-34586` — rising: the 30-tile down-scan for ANY solid; if
     // none, flip the aim and damp ONCE (liquid does not count here).
     if npc.vy < 0.0 {
         let num979 = 30;
@@ -577,7 +577,7 @@ pub fn ai_064_step(
             }
         }
     }
-    // `:34229-34233` — the wall bounce: the aim turns AWAY from the
+    // `:34587-34591` — the wall bounce: the aim turns AWAY from the
     // velocity's sign (>= 0 → -|aim|, the NaN compare folds to the
     // first arm), the velocity kicks back ×-0.2.
     if npc.collide_x {
@@ -588,11 +588,11 @@ pub fn ai_064_step(
         };
         npc.vx *= -0.2;
     }
-    // `:34234-34237` — the Shimmerfly's tilt.
+    // `:34592-34595` — the Shimmerfly's tilt.
     if ty == SHIMMERFLY {
         npc.rotation = npc.vx * 0.3;
     }
-    // `:34238-34245` — the facing: two separate ifs; at vx == 0 (or
+    // `:34596-34603` — the facing: two separate ifs; at vx == 0 (or
     // NaN) neither fires and the direction keeps its old value.
     if npc.vx < 0.0 {
         npc.facing = -1;
@@ -600,7 +600,7 @@ pub fn ai_064_step(
     if npc.vx > 0.0 {
         npc.facing = 1;
     }
-    // `:34246-34247` — the aim write-back, LAST.
+    // `:34604-34605` — the aim write-back, LAST.
     npc.ai[0] = num958;
     npc.ai[1] = num959;
     fx
@@ -692,8 +692,8 @@ mod tests {
         let want = mirror.next_range(75, 111) as f32 * 0.01;
         let fx = ai_064_step(FIREFLY, &mut n, &w, &ctx(&players, &[]), &mut rng);
         assert_eq!(rng, mirror, "exactly one Next(75,111), nothing else");
-        assert_eq!(n.ai[3], want, ":34028");
-        assert_eq!(n.scale, want, ":34069");
+        assert_eq!(n.ai[3], want, ":34386");
+        assert_eq!(n.scale, want, ":34427");
         assert_eq!(fx.light, None);
         // The next tick: latched — no draw.
         let untouched = rng.clone();
@@ -702,7 +702,7 @@ mod tests {
         assert_eq!(n.scale, want);
     }
 
-    /// `NPC.cs:34030-34033` + `:34056-34066` — the NEAR rearm: the
+    /// `NPC.cs:34388-34391` + `:34414-34424` — the NEAR rearm: the
     /// timer draw Next(60,180), then Next(5,151), Next(-100,101) ×2,
     /// in order; localAI[3] latches to 1; netUpdate fires.
     #[test]
@@ -719,17 +719,17 @@ mod tests {
         let ay = mirror.next_range(-100, 101);
         ai_064_step(FIREFLY, &mut n, &w, &ctx(&players, &[]), &mut rng);
         assert_eq!(rng, mirror, "the quad, in C# order, nothing else");
-        assert_eq!(n.local_ai[0], timer as f32, ":34033");
-        assert_eq!(n.local_ai[3], 1.0, ":34058 — the near latch");
+        assert_eq!(n.local_ai[0], timer as f32, ":34391");
+        assert_eq!(n.local_ai[3], 1.0, ":34416 — the near latch");
         let norm = speed / ((ax * ax + ay * ay) as f64).sqrt() as f32;
-        assert_eq!(n.ai[0], ax as f32 * norm, ":34063");
-        // The air world's up-scan (`:34220-34222`) flips a negative aim
+        assert_eq!(n.ai[0], ax as f32 * norm, ":34421");
+        // The air world's up-scan (`:34578-34580`) flips a negative aim
         // once — the write-back carries |aim| either way.
-        assert_eq!(n.ai[1], (ay as f32 * norm).abs(), ":34064 + the up-scan flip");
-        assert!(n.net_update, ":34066");
+        assert_eq!(n.ai[1], (ay as f32 * norm).abs(), ":34422 + the up-scan flip");
+        assert!(n.net_update, ":34424");
     }
 
-    /// `NPC.cs:34035-34054` — the FAR rearm (> 700, latch unset): the
+    /// `NPC.cs:34393-34412` — the FAR rearm (> 700, latch unset): the
     /// base speed Next(50,151), the direction-scaled Next(100,251),
     /// Next(-50,51), and the CONDITIONAL Next(100,251) Y-bias when the
     /// fly is below player.Y - 100. Stream-clone replay pins the order.
@@ -774,7 +774,7 @@ mod tests {
         assert_eq!(n2.ai[1], (ay2 as f32 * norm2).abs(), "the air up-scan flip");
     }
 
-    /// `NPC.cs:34038-34045` — the far speed ladder: > 1000 draws
+    /// `NPC.cs:34396-34403` — the far speed ladder: > 1000 draws
     /// Next(150,201), > 850 draws Next(100,151) — each REPLACING the
     /// base Next(50,151) draw (both draws happen, the second wins).
     #[test]
@@ -796,7 +796,7 @@ mod tests {
         assert_eq!(n.ai[0], ax as f32 * norm, "the 1.50-2.00 speed wins");
     }
 
-    /// `NPC.cs:34035` + `:34058` — once localAI[3] latches, even a
+    /// `NPC.cs:34393` + `:34416` — once localAI[3] latches, even a
     /// 1200-px gap takes the NEAR branch (the quad, not the ladder).
     #[test]
     fn s1_d_3_s64_the_near_latch_overrides_the_far_gap() {
@@ -815,7 +815,7 @@ mod tests {
         assert_eq!(rng, mirror, "the near quad despite the far gap");
     }
 
-    /// `NPC.cs:34025` + `:34030` — a live timer only decrements; the
+    /// `NPC.cs:34383` + `:34388` — a live timer only decrements; the
     /// steering path draws NOTHING (scale latched, pause live).
     #[test]
     fn s1_d_3_s64_the_live_timer_decrements_without_drawing() {
@@ -832,7 +832,7 @@ mod tests {
         assert_eq!(n.local_ai[1], 4.0, "the dark pause decrements");
     }
 
-    /// `NPC.cs:34093-34101` — THE TOP-MARGIN QUIRK: the clamp writes
+    /// `NPC.cs:34451-34459` — THE TOP-MARGIN QUIRK: the clamp writes
     /// velocity.Y = 3, NOT the aim; the aim keeps num959 + 0.5 even
     /// beyond 3, and flag67 = false suppresses the flee scan.
     #[test]
@@ -848,7 +848,7 @@ mod tests {
         ai_064_step(SHIMMERFLY, &mut n, &w, &ctx(&players, &[]), &mut rng);
         assert_eq!(rng, untouched, "the margin path draws nothing");
         // The aim: 5 + 0.5 = 5.5, NOT clamped (the quirk). The pin at
-        // :34098 writes velocity.Y = 3 BEFORE the :34189 blend, so the
+        // :34456 writes velocity.Y = 3 BEFORE the :34547 blend, so the
         // final vy is the blend of the PINNED 3.0 toward the aim 5.5.
         let blended = (0.0f32 * 79.0 + 5.5) / 80.0;
         let want_vy = (3.0f32 * 79.0 + 5.5) / 80.0;
@@ -858,7 +858,7 @@ mod tests {
         assert_eq!(n.local_ai[1], 0.0, "flag67 = false: no flee re-arm");
     }
 
-    /// `NPC.cs:34075-34092` — the X margins clamp the AIM at ±3 and
+    /// `NPC.cs:34433-34450` — the X margins clamp the AIM at ±3 and
     /// add ±0.5 per tick; the left margin fires below tile 40.
     #[test]
     fn s1_d_3_s64_the_shimmerfly_left_margin_clamps_the_aim_at_three() {
@@ -868,13 +868,13 @@ mod tests {
         n.ai[0] = 2.8;
         let mut rng = UnifiedRandom::new(1);
         ai_064_step(SHIMMERFLY, &mut n, &w, &ctx(&players, &[]), &mut rng);
-        assert_eq!(n.ai[0], 3.0, "2.8 + 0.5 capped at 3 (:34078-34081)");
+        assert_eq!(n.ai[0], 3.0, "2.8 + 0.5 capped at 3 (:34436-34439)");
         // A second tick: 3 + 0.5 stays capped.
         ai_064_step(SHIMMERFLY, &mut n, &w, &ctx(&players, &[]), &mut rng);
         assert_eq!(n.ai[0], 3.0);
     }
 
-    /// `NPC.cs:34111-34151` — the flee: a hostile NPC within 100 and a
+    /// `NPC.cs:34469-34509` — the flee: a hostile NPC within 100 and a
     /// player within 150 both count; the averaged ×2 push rides the
     /// velocity, localAI[1] = 15, localAI[0] = 10, netUpdate. A
     /// friendly or damage-0 NPC never counts.
@@ -921,16 +921,16 @@ mod tests {
         let untouched = rng.clone();
         ai_064_step(SHIMMERFLY, &mut n, &w, &ctx(&players, &npcs), &mut rng);
         assert_eq!(rng, untouched, "the flee draws nothing");
-        assert_eq!(n.local_ai[1], 15.0, ":34117");
-        assert_eq!(n.local_ai[0], 10.0, ":34149 — the shortened rearm");
-        assert!(n.net_update, ":34150");
+        assert_eq!(n.local_ai[1], 15.0, ":34475");
+        assert_eq!(n.local_ai[0], 10.0, ":34507 — the shortened rearm");
+        assert!(n.net_update, ":34508");
         // Two threats: the zombie centre (1549, 1510) and the player
         // centre (1670, 1501); the fly centre (1605, 1505). The push
         // is the average of the two away-directions ×2 — the X parts
         // partly cancel, the sum is nonzero.
         assert!(n.vx != 0.0 || n.vy != 0.0, "the push moved the velocity");
         let len = ((n.vx * n.vx + n.vy * n.vy) as f64).sqrt();
-        assert!(len <= 8.0 + 1e-4, "the 8-cap (:34144-34147)");
+        assert!(len <= 8.0 + 1e-4, "the 8-cap (:34502-34505)");
     }
 
     /// `NPC.cs:34111-34114` — a live flee cooldown only decrements;

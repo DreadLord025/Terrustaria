@@ -3479,6 +3479,44 @@ mod tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
+    /// c12873/c12874/c12875/c12876: the v12 ACTIVE armor parser runs
+    /// `FixLoadedData_EliminiateDuplicateAccessories(armor)` (`Player.cs:56517`,
+    /// `:56524-56542`) just like the stored loadout sets — a duplicate
+    /// accessory in rows 3..10 turns to air, the social row 11 stays.
+    #[test]
+    fn c12873_active_armor_slots_dedupe_accessories() {
+        let world = World::new("t".into(), 32, 32);
+        let mut p = Player::spawn(&world);
+        let acc = (1u16..5000)
+            .find(|&k| {
+                crate::prefix::rollable_prefixes(k) == Some(crate::prefix::PREFIXES_FOR_ACCESSORIES)
+            })
+            .expect("a prefixable accessory kind");
+        p.armor_items[3] = crate::item::ItemSlot {
+            kind: acc,
+            name: crate::registry::name(acc),
+            count: 1,
+            prefix: 1,
+        };
+        p.armor_items[5] = p.armor_items[3];
+        p.armor_items[11] = p.armor_items[3];
+        let dir = crate::test_world_helpers::test_scratch("persist-c12873-dedup");
+        let path = dir.join("tr-persist-c12873-dedup.trwld");
+        save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).unwrap();
+        let s = load(&path).expect("v13 sidecar");
+        assert_eq!(s.armor_slots[3].kind, acc, "the first accessory stays");
+        assert_eq!(
+            s.armor_slots[5],
+            EquipSlotSave::default(),
+            "the duplicate active accessory is aired"
+        );
+        assert_eq!(
+            s.armor_slots[11].kind, acc,
+            "the social-row copy is NOT deduplicated"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
     /// c12861/c12863-c12868 (`Player.cs:56598-56604`): a corrupt/truncated
     /// live `.trplayer` promotes the previous `.trplayer.bak` generation
     /// (the writer rotates it, c1224) instead of loading empty defaults; a

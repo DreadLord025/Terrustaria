@@ -8583,6 +8583,26 @@ mod tests {
         assert_eq!(rng.peek(), witness.peek(), "style 130: one pitch draw");
     }
 
+    /// AUDIT-4 c0148 — the critter table's `SoundEngine.PlaySound(type, x, y)`
+    /// sites (`NPC.cs:93513`..`:93606`) run the `LegacySoundPlayer` prologue
+    /// (`:369-436`) BEFORE the case switch and its draws: `critter_audible`
+    /// is that draw-free probe, per legacy id.
+    #[test]
+    fn c0148_critter_audible_gates_the_legacy_id_prologue() {
+        let mut audio = Audio::new(None);
+        assert!(audio.critter_audible(46, 0.0, 0.0));
+        assert!(audio.critter_audible(30, 0.0, 0.0));
+        assert!(!audio.critter_audible(46, 5000.0, 0.0), "2500 px attenuation");
+        let mut l = audio.listener;
+        l.ambient_volume = 0.0;
+        audio.set_listener(l);
+        assert!(!audio.critter_audible(46, 0.0, 0.0), "ambient mute blocks 46");
+        assert!(
+            audio.critter_audible(30, 0.0, 0.0),
+            "types 30-35 bypass the ambientVolume-zero refusal"
+        );
+    }
+
     /// S1-E-21g — the int-overload peers draw exactly ONE case pitch on
     /// the passed stream and NO NextFloat; the style façades
     /// (`NPCDeath61`/`NPCDeath13`) add the audio-only NextFloat but the

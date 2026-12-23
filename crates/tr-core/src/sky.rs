@@ -51,6 +51,12 @@ pub fn celestial_body(
     }
 }
 
+pub fn celestial_mod_y_decay(v: i16) -> i16 {
+    // `Main.cs:64698-64699`: `sunModY = (short)((double)sunModY * 0.999)`
+    // (truncates toward zero each draw frame).
+    ((v as f64) * 0.999) as i16
+}
+
 /// `Main.bgTopY` for the in-game sky pass (`Main.cs:63745`), an `int`:
 /// `(-screenPosition.Y) / (worldSurface * 16 - 600) * 200`. `view_top` is
 /// `Main.screenPosition.Y`.

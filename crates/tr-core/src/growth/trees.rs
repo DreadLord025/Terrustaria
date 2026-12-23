@@ -524,7 +524,6 @@ pub fn grow_tree<R: WorldGenRand>(world: &mut World, i: i32, y: i32, rng: &mut R
 /// `if (Main.tenthAnniversaryWorld && !isGeneratingOrLoadingWorld && …)
 /// cache.Color = (byte)genRand.Next(1, 13);` (`WorldGen.cs:30086-30089`) fires
 /// and its `Next(1, 13)` draw stays on the caller's live `Main.rand` stream.
-#[allow(dead_code)] // runtime call sites in growth.rs/grass.rs/overworld.rs switch here (F056)
 pub(super) fn grow_tree_runtime(
     world: &mut World,
     i: i32,
@@ -929,7 +928,6 @@ pub fn try_growing_tree_by_type<R: WorldGenRand>(
 /// i, j)` (`WorldGen.cs:75334`, `:75555`) run with `isGeneratingOrLoadingWorld`
 /// down, so `GrowTree`'s tenthAnniversary repaint and its `Next(1, 13)` draw
 /// (`WorldGen.cs:30086-30089`) fire on the caller's live `Main.rand` stream.
-#[allow(dead_code)] // runtime call sites in growth.rs/overworld.rs/grass.rs switch here (F056)
 pub(super) fn try_growing_tree_by_type_runtime(
     world: &mut World,
     tree_tile_type: u16,
