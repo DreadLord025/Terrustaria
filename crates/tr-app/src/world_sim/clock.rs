@@ -1101,7 +1101,7 @@ pub(crate) fn spawn_pending_night_bosses(app: &mut App) {
         if !any_boss {
             if app.world.seeds.mechdusa() {
                 // `:65097-65100`: `NPC.SpawnMechQueen(m)`.
-                crate::world_sim::npcs::spawn_mech_queen(app);
+                crate::world_sim::npcs::spawn_mech_queen(app, 0);
             } else {
                 match app.world.spawn_hard_boss {
                     1 => crate::world_sim::npcs::spawn_on_player(app, 0, 134),

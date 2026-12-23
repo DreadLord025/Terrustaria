@@ -23,7 +23,9 @@ use crate::app::App;
 use crate::registry;
 
 use super::auto_actuator::{auto_accessory_cache, auto_actuate_after_place};
-use super::{break_drop_events, cell_drops, drop_ctx, pick_world, HitCell, ONE_TICK_SECS};
+use super::{
+    break_drop_events_centred, cell_drops, drop_ctx, pick_world, HitCell, ONE_TICK_SECS,
+};
 
 /// The result of the replacement attempt — the C# `canUse` return plus the
 /// timer re-arms the caller must keep (the placement route's generic
@@ -497,6 +499,48 @@ pub(crate) fn attempt_fossil_shattering(app: &mut App, x: i32, y: i32, old: &tr_
     FOSSIL_BREAK.with(|f| f.set(false));
 }
 
+/// The net-reader form of `AttemptFossilShattering` (`WorldGen.cs:63484-63515`):
+/// the same `fossilBreak` guard and 3×3 `Next(maxValue)` chain as
+/// [`attempt_fossil_shattering`], but the 17 reader runs outside every
+/// `SwapRandom` (so the roll rides the bare global stream) and the nested
+/// `KillTile(noItem: true)` is the replicated break (`replicated_break`,
+/// `netMode != 1` drops). Returns the shattered cells so the host reader sends
+/// `SendData(17, -1, -1, null, 0, k, l)` for each (`WorldGen.cs:63507`).
+pub(crate) fn attempt_fossil_shattering_net(
+    app: &mut App,
+    x: i32,
+    y: i32,
+    old: &tr_core::tile::Tile,
+) -> Vec<(i32, i32)> {
+    let mut shattered = Vec::new();
+    if old.kind != 404 || app.is_client() || FOSSIL_BREAK.with(|f| f.get()) {
+        return shattered;
+    }
+    FOSSIL_BREAK.with(|f| f.set(true));
+    for k in x - 1..=x + 1 {
+        for l in y - 1..=y + 1 {
+            let mut max_value = 15;
+            if !solid_tile_probe(&app.world, k, l + 1) {
+                max_value = 4;
+            } else if k == x && l == y - 1 {
+                max_value = 4;
+            }
+            let is_fossil = app
+                .world
+                .tile(k, l)
+                .is_some_and(|t| t.active() && t.kind == 404);
+            if (k != x || l != y) && is_fossil {
+                if app.rngs.global().next_max(max_value) == 0 {
+                    super::replicated_break(app, k, l, true, true);
+                    shattered.push((k, l));
+                }
+            }
+        }
+    }
+    FOSSIL_BREAK.with(|f| f.set(false));
+    shattered
+}
+
 thread_local! {
     /// `WorldGen.fossilBreak` (`WorldGen.cs:63486-63514`): the re-entrancy
     /// guard around the nested fossil `KillTile` calls (ED-05).
@@ -827,11 +871,13 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
         let ctx = drop_ctx(app);
         let (drops, _portals) = {
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-            break_drop_events(kill, &app.world, hit, false, 0, rng, &ctx)
+            break_drop_events_centred(kill, &app.world, hit, false, 0, rng, &ctx)
         };
         for (id, count, dx, dy) in drops {
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-            crate::world_sim::items::spawn_item_drop_px(
+            // c2534 — centred records (`Item.NewItem` rect centres) spawn through
+            // the centre seam (`centre - SIZE/2` = the C# `WorldItem` top-left).
+            crate::world_sim::items::spawn_item_drop_centre(
                 &mut app.items,
                 rng,
                 id,

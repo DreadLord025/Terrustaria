@@ -925,9 +925,12 @@ fn item_space_scan(
 /// then the first empty ammo slot for `CanFillEmptyAmmoSlot` kinds), the
 /// occupied grid merge forward 0..49 with the favorite guard, the
 /// usable-kind empty hotbar arm, then the empty grid REVERSE scan.
-/// `on_fill(moved)` fires once per accepted slot — the C#'s per-site
-/// `PlaySound(7)` + `NotifyItemPickup` (`:39491`/`:39505`/`:39559`/`:39571`,
-/// `FillAmmo` `:39274`/`:39321`). Returns the remainder the caller keeps in
+/// `on_fill(index, moved, was_empty)` fires once per accepted slot — the
+/// C#'s per-site `PlaySound(7)` + `NotifyItemPickup` (`:39491`/`:39505`/`:39559`/`:39571`,
+/// `FillAmmo` `:39274`/`:39321`); `index` is the C# inventory index (grid
+/// `i`, ammo `INV + 4 + j`) and `was_empty` is true only for an empty-slot
+/// `inventory[i] = returnItem` write (the `newAndShiny` carrier, `:39951`).
+/// Returns the remainder the caller keeps in
 /// the world (`PickupItem`'s `ReplaceWith`, `:35103`) or routes to the void
 /// vault — the vault is `GetItem`'s LAST resort (`:39395`), the caller's
 /// step after this walk. The coin arm (`num2 = -4`, `:39340-39343`) is
@@ -939,7 +942,7 @@ pub(crate) fn deposit_pickup(
     prefix: u16,
     count: u32,
     favorite: impl Fn(usize) -> bool,
-    on_fill: &mut dyn FnMut(u32),
+    on_fill: &mut dyn FnMut(usize, u32, bool),
 ) -> u32 {
     let mut left = count;
     if left == 0 || kind == 0 {
@@ -959,16 +962,16 @@ pub(crate) fn deposit_pickup(
             let moved = left.min(max - slot.count);
             slot.count += moved;
             left -= moved;
-            on_fill(moved); // `:39274`/`:39293` — one chime per merge
+            on_fill(INV + 4 + j, moved, false); // `:39274`/`:39293` — one chime per merge
             if left == 0 {
                 return 0;
             }
         }
         if can_fill_empty_ammo_slot(kind) {
-            for slot in ammo.iter_mut() {
+            for (j, slot) in ammo.iter_mut().enumerate() {
                 if slot.kind == 0 {
                     *slot = ItemSlot { kind, name: registry::name(kind), count: left, prefix };
-                    on_fill(left); // `:39321`
+                    on_fill(INV + 4 + j, left, true); // `:39321`
                     return 0;
                 }
             }
@@ -989,7 +992,7 @@ pub(crate) fn deposit_pickup(
         let moved = left.min(room);
         inventory[i].count += moved;
         left -= moved;
-        on_fill(moved);
+        on_fill(i, moved, false);
     }
     if left == 0 {
         return 0;
@@ -1000,7 +1003,7 @@ pub(crate) fn deposit_pickup(
         for i in 0..HOTBAR {
             if inventory[i].kind == 0 {
                 inventory[i] = ItemSlot { kind, name: registry::name(kind), count: left, prefix };
-                on_fill(left);
+                on_fill(i, left, true);
                 return 0;
             }
         }
@@ -1010,7 +1013,7 @@ pub(crate) fn deposit_pickup(
     for i in (0..INV).rev() {
         if inventory[i].kind == 0 {
             inventory[i] = ItemSlot { kind, name: registry::name(kind), count: left, prefix };
-            on_fill(left);
+            on_fill(i, left, true);
             return 0;
         }
     }
@@ -2992,11 +2995,11 @@ mod tests {
     /// out-of-range type to 0 (`:40861-40864`) and the `type == 0` arm only
     /// zeroes the stack (`:40875-40878`), leaving the ResetStats values.
     ///
-    /// CROSS-FILE WITNESS: `crates/tr-app/src/registry.rs`'s
-    /// `unregistered_kinds_fall_back_to_the_vanilla_default` (asserts 0.25
-    /// for 9999) and `test_dw_2_3_out_of_range_fallbacks_unchanged` (asserts
-    /// 0.25 for 6196) still pin the old 15 ticks and must move to 100/60
-    /// (100.0 / 60.0).
+    /// CROSS-FILE NOTE: `crates/tr-app/src/registry.rs`'s
+    /// `unregistered_kinds_fall_back_to_the_vanilla_default` (`:1038`, 9999)
+    /// and `test_dw_2_3_out_of_range_fallbacks_unchanged` (`:1139`, 6196)
+    /// already assert 100.0 / 60.0; the only 0.25 assertion there is Torch 8
+    /// (`:1040`, 15 ticks), a live SetDefaults1 row, not a fallback.
     #[test]
     fn c0666_unknown_kind_falls_back_to_the_reset_stats_100_ticks() {
         assert_eq!(DEFAULT_USE_ANIMATION_TICKS, 100);
@@ -3022,7 +3025,10 @@ mod tests {
     /// keeps `ResetStats`'s 100 (`Item.cs:41218`, the c0666 default).
     #[test]
     fn c0667_use_time_secs_is_the_use_time_with_zero_rather_than_animation() {
-        // Grappling Hook 84: use_time 0 (`itemdata.rs:354`), itemTime 0.
+        // Grappling Hook 84: `Item.cs:2208-2221` sets useTime/useAnimation 20
+        // and useStyle 5, but the `SetDefaults` epilogue zeroes all three when
+        // `Main.projHook[shoot]` (`Item.cs:41083-41088`; shoot 13 is a hook
+        // projectile) -> 0/0/0 (`itemdata.rs:366`), so itemTime 0.
         assert_eq!(use_time_secs(84), 0.0, "useTime 0 → itemTime 0, no fallback");
         // Iron Pickaxe 1: useTime 13 vs useAnimation 20 — reads useTime.
         assert!((use_time_secs(1) - 13.0 / 60.0).abs() < 1e-6);
@@ -3095,7 +3101,7 @@ mod tests {
         assert_eq!(c[3], 56.0 / 255.0);
     }
 
-    /// a09-S06-2 — the `Main.gFade` triangle (`Main.cs:19851-19866`): the
+    /// a09-S06-2 — the `Main.gFade` triangle (`Main.cs:19849-19869`): the
     /// ±0.1/tick ramp truncates to a 100..151 byte triangle with a ten-tick
     /// dwell on 150 (`151 - phase*0.1` once `phase >= 511`).
     #[test]
@@ -3207,7 +3213,7 @@ mod tests {
     /// ramping one at the same `shimmer_time` (`Main.cs:39654-39657` zeroes
     /// the spin, `:39661-39667` the flat fade and `:39778-39781` the extra
     /// A=0 copy), a shimmered t=0 drop from a plain t=0 drop, the gFade
-    /// ghost kinds' clock (1446/1506/1507/1543-1545, `Item.cs:49246-49252`
+    /// ghost kinds' clock (1446/1506/1507/1543-1545, `Item.cs:41437-41443`
     /// `A = Main.gFade`) and 3858's animated glowmask counter
     /// (`Main.cs:39608-39609`).
     #[test]
@@ -3299,7 +3305,7 @@ mod tests {
 
     #[test]
     fn w4_g79_find_paint_or_coating_prefers_the_ammo_slots() {
-        // `Player.cs:41927-41944`: the FIRST stocked PaintOrCoating in
+        // `Player.cs:42327-42344` (`FindPaintOrCoating`): the FIRST stocked PaintOrCoating in
         // 54..57 wins over anything in the grid; else the first over 0..58.
         let mut inv = [EMPTY_SLOT; INV];
         let mut equip = crate::inv::EquipSlots::empty();
@@ -3330,7 +3336,7 @@ mod tests {
 
     #[test]
     fn w4_g79_the_brush_and_roller_preview_offsets_are_verbatim() {
-        // `Main.TryGetAmmo` (`Main.cs:45124-45135`): brush 1071/1543 at
+        // `Main.TryGetAmmo` (`Main.cs:46282-46309`): brush 1071/1543 at
         // (22, 22), roller 1072/1544 at (28, 28); the previewed item is the
         // FindPaintOrCoating pick; every other kind returns false.
         let mut inv = [EMPTY_SLOT; INV];
@@ -3456,7 +3462,7 @@ mod tests {
     /// (`Item.cs`'s `SetDefaults` cases + the `DefaultTo*` helpers) resolve
     /// through `SOUND_STYLES` to the legacy `(SoundId 2, Style)` pair, and
     /// the `SkipsInitialUseSound` gate keeps 2350/4870 silent at the use
-    /// start (`Player.cs:51681-51682`, `ItemID.cs:408`).
+    /// start (`Player.cs:52405-52406`, `ItemID.cs:149`).
     #[test]
     fn s1_e_21a_the_item_use_cue_selection_follows_the_vanilla_rows() {
         let style_of = |kind: u16| {
@@ -3464,28 +3470,30 @@ mod tests {
             let s = &crate::soundid::SOUND_STYLES[idx as usize];
             (s.sound_id, s.style, s.name)
         };
-        // The Copper Pickaxe 1 (`Item.cs:1401`) and the Iron Broadsword 4
-        // (`:1437`) → SoundID.Item1 (`SoundID.cs:1384`).
+        // The Iron Pickaxe 1 (`Item.cs:1386-1398`, UseSound :1394) and the Iron
+        // Broadsword 4 (`:1417-1428`, UseSound :1424) → SoundID.Item1
+        // (`SoundID.cs:416`).
         assert_eq!(style_of(1), (2, 1, "Item1"));
         assert_eq!(style_of(4), (2, 1, "Item1"));
-        // The Mushroom 5 (`Item.cs:1444`) → Item2 (`:1385`).
+        // The Mushroom 5 (`Item.cs:1429-1439`, UseSound :1431) → Item2
+        // (`SoundID.cs:418`).
         assert_eq!(style_of(5), (2, 2, "Item2"));
-        // The Lesser Healing Potion 28 — `DefaultToHealingPotion`'s Item3
-        // (`Item.cs:48572`, `SoundID.cs:1386`).
+        // The Lesser Healing Potion 28 — its own case sets Item3
+        // (`Item.cs:1660-1670`, UseSound :1661, `SoundID.cs:420`).
         assert_eq!(style_of(28), (2, 3, "Item3"));
-        // The Wooden Bow 39 — `DefaultToBow`'s Item5 (`Item.cs:48427`,
-        // `SoundID.cs:1388`).
+        // The Wooden Bow 39 — its own case sets Item5 (`Item.cs:1757-1769`,
+        // UseSound :1763, `SoundID.cs:424`).
         assert_eq!(style_of(39), (2, 5, "Item5"));
         // The Storm Tiger Staff 4607 — its own case row's Item44
-        // (`Item.cs:38142`, `SoundID.cs:1427`); the `DefaultToStaff` helper's
-        // Item43 (`Item.cs:48021`) is not reached by a 6171 staff any more
+        // (`Item.cs:32262`, `SoundID.cs:502`); the `DefaultToStaff` helper's
+        // Item43 (`Item.cs:40234`) is not reached by a 6171 staff any more
         // (F054 c2059: deprecated → air row).
         assert_eq!(style_of(4607), (2, 44, "Item44"));
-        // The whips — `DefaultToWhip`'s Item152 (`Item.cs:47819`,
-        // `SoundID.cs:1536`).
+        // The whips — `DefaultToWhip`'s Item152 (`Item.cs:40042`,
+        // `SoundID.cs:720`).
         assert_eq!(style_of(4672), (2, 152, "Item152"));
         // Abigail's Flower 5114 → the AbigailSummon trackable
-        // (`SoundID.cs:1699`).
+        // (`SoundID.cs:1046`).
         assert_eq!(style_of(5114).2, "AbigailSummon");
         assert_eq!(crate::soundid::SOUND_STYLES[440].sound_id, 42);
         // F054 c2059: the deprecated Bejeweled Staff 6171
@@ -3493,18 +3501,20 @@ mod tests {
         // row — no use sound at all.
         assert_eq!(initial_use_sound(6171), None);
         // The Paladin's Hammer 1513 keeps its -0.5 pitch offset
-        // (`Item.cs:18499`).
+        // (`Item.cs:15568`).
         let (_, pitch) = initial_use_sound(1513).unwrap();
         assert_eq!(pitch, -0.5);
         // The gate: 2350 (Recall Potion) / 4870 (Potion of Return) skip the
-        // initial sound (`ItemID.cs:408`); the null rows play nothing —
-        // the Compass 393 (`DefaultToVoiceOverrideAccessory`,
-        // `Item.cs:47788`) and the golf clubs (`:48524`).
+        // initial sound (`ItemID.cs:149`); the null rows play nothing —
+        // the Compass 393 (`DefaultToInfoAccessory`, `Item.cs:5230-5234`,
+        // UseSound left null from ResetStats `:41217`) and the golf clubs
+        // (`DefaultToGolfClub`, `Item.cs:40725-40735`, `UseSound = null`
+        // `:40732`).
         assert_eq!(initial_use_sound(2350), None);
         assert_eq!(initial_use_sound(4870), None);
         assert_eq!(initial_use_sound(393), None);
         assert_eq!(initial_use_sound(4039), None);
-        // The Dirt Block 2 has no UseSound row (`Item.cs:1406-1416`).
+        // The Dirt Block 2 has no UseSound row (`Item.cs:1399-1407`).
         assert_eq!(initial_use_sound(2), None);
     }
 
@@ -3544,7 +3554,7 @@ mod tests {
     /// W4-g25 batch 1 — the food/range-if sound provisions (10 sites).
     /// `Item.cs` has ZERO `PlaySound` calls; these pin the `UseSound` data
     /// rows the `SetFoodDefaults` gulp split and the four range-if blocks
-    /// provision (the play call is wave A's `Player.cs:51681-51698` seam).
+    /// provision (the play call is wave A's `Player.cs:52405-52422` seam).
     /// WRITTEN NOT RUN (code-only mode).
     #[test]
     fn w4_g25_batch1_the_food_and_range_if_sound_rows() {
@@ -3553,43 +3563,47 @@ mod tests {
             let style = d.use_sound.map(|i| crate::soundid::SOUND_STYLES[i as usize].name);
             (style, d.use_style, d.use_sound_pitch)
         };
-        // 1. Ale 353 — `DefaultToFood(…, useGulpSound: true)` (`Item.cs:48380`):
-        //    gulp → Item3 + useStyle 9 (`:48545`/`:48553`).
+        // 1. Ale 353 — `SetFoodDefaults` case 353 (`Item.cs:40590-40596`) calls
+        //    `DefaultToFood(25, 7200, useGulpSound: true)` (`:40591`, helper
+        //    `:40747-40772`): gulp → Item3 (`:40751`) + useStyle 9 (`:40759`).
         assert_eq!(row(353), (Some("Item3"), 9, 0.0));
-        // 2. Marshmallow 967 — NON-gulp `DefaultToFood` (`:48302`) → Item2,
-        //    then the case re-styles to 9 AFTER (`:48304`) — the sound stays
+        // 2. Marshmallow 967 — `SetFoodDefaults` case 967 (`:40512-40516`)
+        //    calls NON-gulp `DefaultToFood` (`:40513` → Item2 `:40755`) → Item2,
+        //    then the case re-styles to 9 AFTER (`:40515`) — the sound stays
         //    Item2 (the style write does not touch UseSound).
         assert_eq!(row(967), (Some("Item2"), 9, 0.0));
         // 3. Cooked Marshmallow 969 — the same non-gulp + post-style pair
-        //    (`:48233-48235`).
+        //    (`:40443-40447`: DefaultToFood `:40444`, useStyle = 9 `:40446`).
         assert_eq!(row(969), (Some("Item2"), 9, 0.0));
-        // 4. Rock Candy 5645 — gulp `DefaultToFood` (`:48371`) provisions
-        //    Item3, then the case OVERRIDES to Item2 (`:48372`); useStyle 9
-        //    from the gulp helper stands.
+        // 4. Rock Candy 5645 — case 5645 (`:40581-40585`) gulp `DefaultToFood`
+        //    (`:40582`) provisions Item3, then the case OVERRIDES to Item2
+        //    (`:40583`); useStyle 9 from the gulp helper stands.
         assert_eq!(row(5645), (Some("Item2"), 9, 0.0));
-        // 5. Eggnog 1912 — `IsFood` (`ItemID.cs:498`) routes to
-        //    `SetFoodDefaults` (`Item.cs:48689`), whose case calls
-        //    `DefaultToHealingPotion` (`:48387` → `:48572` Item3) — NOT the
-        //    `SetDefaults2` case 1912 (`:20741`, unreachable for food).
+        // 5. Eggnog 1912 — `IsFood` (`ItemID.cs:262`) routes to
+        //    `SetFoodDefaults` (`Item.cs:40251`), whose case 1912
+        //    (`:40597-40600`) calls `DefaultToHealingPotion` (`:40598` →
+        //    `:40776` Item3) — NOT the `SetDefaults2` case 1912
+        //    (`:17383-17394`, unreachable for food).
         assert_eq!(row(1912), (Some("Item3"), 9, 0.0));
-        // 6. Golden Delight 4022 — non-gulp `DefaultToFood` (`:48045`):
-        //    Item2 + useStyle 2 (`:48549`/`:48557`), no post-override.
+        // 6. Golden Delight 4022 — `SetFoodDefaults` case 4022 (`:40255-40258`)
+        //    non-gulp `DefaultToFood` (`:40256`): Item2 (`:40755`) + useStyle 2
+        //    (`:40763`), no post-override.
         assert_eq!(row(4022), (Some("Item2"), 2, 0.0));
         // 7. Life Hair Dye 1977 — the range-if `type >= 1977 && type <= 1986`
-        //    (`:21235`) provisions Item3 + useStyle 9 (`:21253-21254`); the
-        //    case-label group 1970-1976 (`:21217-21233`) is the gemspark
+        //    (`:17792`) provisions Item3 + useStyle 9 (`:17808-17809`); the
+        //    case-label group 1970-1976 (`:17776-17790`) is the gemspark
         //    blocks, NOT this block (1976 stays silent).
         assert_eq!(row(1977), (Some("Item3"), 9, 0.0));
         assert_eq!(row(1976).0, None);
         // 8. Fleshcatcher 2421 — the range-if `type >= 2421 && type <= 2422`
-        //    (`:23074`) provisions Item1 (`:23081`), useStyle 1 (`:23076`).
+        //    (`:19377`) provisions Item1 (`:19382`), useStyle 1 (`:19379`).
         assert_eq!(row(2421), (Some("Item1"), 1, 0.0));
-        // 9. Rockfish 2320 — the `if (type == 2320)` block (`:23099`)
-        //    provisions Item1 (`:23112`), useStyle 1 (`:23105`).
+        // 9. Rockfish 2320 — the `if (type == 2320)` block (`:19400`)
+        //    provisions Item1 (`:19411`), useStyle 1 (`:19404`).
         assert_eq!(row(2320), (Some("Item1"), 1, 0.0));
-        // 10. Flaming Mace 5012 — the shared 5011/5012 case (`:40333-40334`)
-        //     provisions Item1 (`:40351`), useStyle 5 (`:40336`); the
-        //     `if (type == 5012)` arm (`:40346`) only swaps the shoot.
+        // 10. Flaming Mace 5012 — the shared 5011/5012 case (`:34135-34136`)
+        //     provisions Item1 (`:34151`), useStyle 5 (`:34138`); the
+        //     `if (type == 5012)` arm (`:34146`) only swaps the shoot.
         assert_eq!(row(5012), (Some("Item1"), 5, 0.0));
         // The provisions draw NOTHING: `initial_use_sound` is a pure table
         // read (no RNG parameter), and the pitch column is 0 everywhere in
@@ -3611,48 +3625,48 @@ mod tests {
             let style = d.use_sound.map(|i| crate::soundid::SOUND_STYLES[i as usize].name);
             (style, d.use_style, d.use_sound_pitch)
         };
-        // 1. Medusa Head 3269 — explicit `UseSound = null` (`Item.cs:30324`),
-        //    useStyle 4 (`:30314`): the use start is silent.
+        // 1. Medusa Head 3269 — explicit `UseSound = null` (`Item.cs:25625`),
+        //    useStyle 4 (`:25617`): the use start is silent.
         assert_eq!(row(3269), (None, 4, 0.0));
         assert_eq!(initial_use_sound(3269), None);
-        // 2. Zenith 4956 — explicit null (`:40004`), useStyle 1 (`:40001`).
+        // 2. Zenith 4956 — explicit null (`:33858`), useStyle 1 (`:33857`).
         assert_eq!(row(4956), (None, 1, 0.0));
-        // 3. Portal Gun 3384 — explicit null (`:30958`), useStyle 5.
+        // 3. Portal Gun 3384 — explicit null (`:26161`), useStyle 5 (`:26156`).
         assert_eq!(row(3384), (None, 5, 0.0));
-        // 4. Leaf Blower 1178 — `SoundID.LeafBlower` (`:14469`), a NAMED
-        //    id-2 style: `(2, 34).WithVolume(0.13)` (`SoundID.cs:1726`),
+        // 4. Leaf Blower 1178 — `SoundID.LeafBlower` (`:12158`), a NAMED
+        //    id-2 style: `(2, 34).WithVolume(0.13)` (`SoundID.cs:1100`),
         //    NOT a trackable. The volume override rides the style row.
         let leaf = &crate::soundid::SOUND_STYLES[registry::get(1178).unwrap().use_sound.unwrap() as usize];
         assert_eq!((leaf.sound_id, leaf.style, leaf.trackable), (2, 34, None));
         assert_eq!(leaf.volume, 0.13);
-        // 5. Palworld Pet Chillet 5665 — `SoundID.PalSummon` (`:44514`), a
+        // 5. Palworld Pet Chillet 5665 — `SoundID.PalSummon` (`:37600`), a
         //    TRACKABLE (id 42, `CreateTrackable("pal_summon").WithVolume(0.15)`,
-        //    `SoundID.cs:1712`); useStyle 1 (`:44511`).
+        //    `SoundID.cs:1072`); useStyle 1 (`:37599`).
         let pal = &crate::soundid::SOUND_STYLES[registry::get(5665).unwrap().use_sound.unwrap() as usize];
         assert_eq!((pal.sound_id, pal.trackable), (42, Some("pal_summon")));
         assert_eq!(pal.volume, 0.15);
         assert_eq!(row(5665).1, 1);
-        // 6. Glacier Fang 6153 — `SoundID.GlacierFang_Charging` (`:47431`),
-        //    a NAMED id-2 style `(2, 210)` (`SoundID.cs:1594`), useStyle 5.
+        // 6. Glacier Fang 6153 — `SoundID.GlacierFang_Charging` (`:39681`),
+        //    a NAMED id-2 style `(2, 210)` (`SoundID.cs:836`), useStyle 5.
         let glacier = &crate::soundid::SOUND_STYLES[registry::get(6153).unwrap().use_sound.unwrap() as usize];
         assert_eq!((glacier.sound_id, glacier.style, glacier.trackable), (2, 210, None));
         assert_eq!(row(6153).1, 5);
-        // 7. Vortex Axe 2772 — the case provisions Item1 (`:26478`) BUT the
-        //    id is `Deprecated` (`ItemID.cs:1316`), so the epilogue
-        //    `TurnToAir` (`Item.cs:48922-48925`) zeroes it: name "None",
+        // 7. Vortex Axe 2772 — the case provisions Item1 (`:22295`) BUT the
+        //    id is `Deprecated` (`ItemID.cs:1098`), so the epilogue
+        //    `TurnToAir` (`Item.cs:41112-41115`) zeroes it: name "None",
         //    useStyle 0, no sound.
         assert_eq!(row(2772), (None, 0, 0.0));
         assert_eq!(registry::get(2772).unwrap().name, "None");
         // 8. First Fractal 4722 — same Deprecated → air zeroing (case
-        //    `:38793` Item1, `ItemID.cs:1316`).
+        //    `:32813` Item1, `ItemID.cs:1098`).
         assert_eq!(row(4722), (None, 0, 0.0));
         // 9. Whoopie Cushion 215 — `DefaultToVoiceOverrideAccessory` sets
-        //    null (`:4049` → `:47788`), then the case OVERRIDES to Item16
-        //    (`:4057`) + useStyle 10 (`:4056`). The override wins.
+        //    null (case `:3624` → helper `:40017`), then the case OVERRIDES to
+        //    Item16 (`:3630`) + useStyle 10 (`:3629`). The override wins.
         assert_eq!(row(215), (Some("Item16"), 10, 0.0));
-        // 10. Arc Surge 6173 — `DefaultToStaff` provisions Item43 (`:47556`
-        //     → `:48021`), then the case OVERRIDES to Item15 (`:47560`);
-        //     useStyle 5 from the staff helper stands.
+        // 10. Arc Surge 6173 — case 6173 (`:39799-39806`) `DefaultToStaff`
+        //     (`:39800` → helper `:40234` Item43), then the case OVERRIDES to
+        //     Item15 (`:39804`); useStyle 5 from the staff helper stands.
         assert_eq!(row(6173), (Some("Item15"), 5, 0.0));
         // The deprecated ids answer None through the use-start gate too.
         assert_eq!(initial_use_sound(2772), None);
@@ -3661,10 +3675,10 @@ mod tests {
 
     #[test]
     fn s1_f_10_item_slot_clone_and_refresh_snapshot() {
-        // `Item.Clone`/`Item.Refresh` (`Item.cs:49837-49840`, `:49945-49961`,
+        // `Item.Clone`/`Item.Refresh` (`Item.cs:42029-42032`, `:42137-42150`,
         // S1-F-10): clone copies the instance snapshot; refresh re-applies the
         // kind's defaults, keeps the prefix, and restores the stack VERBATIM
-        // (an over-`maxStack` stack is NOT clamped, `:49950`/`:49955`).
+        // (an over-`maxStack` stack is NOT clamped, `:42142`/`:42147`).
         let slot = ItemSlot {
             kind: 2, // Dirt Block, max stack 9999
             name: "Dirt Block",
@@ -3672,19 +3686,35 @@ mod tests {
             prefix: 0,
         };
         assert_eq!(slot.clone_item(), slot);
+        // `Refresh` -> `SetDefaults(6196)` clamps `type >= ItemID.Count`
+        // (6196, `ItemID.cs:13936`) to 0 (`Item.cs:40861-40864`): air, name
+        // "None" (`itemdata.rs:282`); the snapshotted stack is restored after
+        // (`:42147`), so the over-`maxStack` count stays.
         let mut over = ItemSlot {
-            kind: 6196, // unregistered -> CommonMaxStack 9999
+            kind: 6196, // out of range -> clamps to air 0
             name: "Wrong",
             count: 12_000,
             prefix: 0,
         };
         over.refresh(false);
-        assert_eq!(over.kind, 6196);
-        assert_eq!(over.name, "Item");
+        assert_eq!(over.kind, 0);
+        assert_eq!(over.name, "None");
         // `Item.Refresh` snapshots `int num = this.stack` and restores it after
-        // `SetDefaults` (`Item.cs:49950`, `:49955`) — an over-`maxStack` stack
+        // `SetDefaults` (`Item.cs:42142`, `:42147`) — an over-`maxStack` stack
         // is NOT clamped.
         assert_eq!(over.count, 12_000);
+        // A registered kind keeps its own name and the over-`maxStack` stack.
+        let mut dirt_over = ItemSlot {
+            kind: 2,
+            name: "Wrong",
+            count: 12_000,
+            prefix: 0,
+        };
+        dirt_over.refresh(false);
+        assert_eq!(
+            (dirt_over.kind, dirt_over.name, dirt_over.count),
+            (2, "Dirt Block", 12_000)
+        );
         let mut air = EMPTY_SLOT;
         air.refresh(false);
         assert_eq!(air, EMPTY_SLOT);
@@ -3694,7 +3724,7 @@ mod tests {
     fn pickup_prefers_stacks_then_empty_slots() {
         // `Player.GetItem` (S1-P-i47): the occupied merge forward first,
         // then the usable-kind empty hotbar arm, then the REVERSE empty
-        // grid scan (`Player.cs:39353-39394`).
+        // grid scan (`Player.cs:39719-39789`).
         let mut inv: [ItemSlot; INV] =
             std::array::from_fn(|_| ItemSlot { kind: 0, name: "", count: 0, prefix: 0 });
         let mut coins = [EMPTY_SLOT; crate::inv::COINS];
@@ -3710,7 +3740,7 @@ mod tests {
             Some(PickupSlot::Inventory(0))
         );
         // The Copper Ore 12 places a tile (useStyle 1) — the empty hotbar
-        // arm takes slot 1 (`:39365-39374`).
+        // arm takes slot 1 (`Player.cs:39754-39763`).
         assert_eq!(fill_pickup(&mut inv, &mut coins, &mut ammo, 12, 0, 1), 0);
         assert_eq!(inv[1].kind, 12);
         assert_eq!(inv[1].name, "Copper Ore");
@@ -3745,13 +3775,13 @@ mod tests {
             "type==0 stack 1 is empty per GetItem_FillEmptyInventorySlot"
         );
         // A useStyle-0 kind (the Lens 38) skips the hotbar arm and lands on
-        // the LAST empty grid slot (`:39387-39394`'s reverse scan).
+        // the LAST empty grid slot (`Player.cs:39776-39782`'s reverse scan).
         let mut inv: [ItemSlot; INV] = [EMPTY_SLOT; INV];
         assert_eq!(
             slot_for_pickup(&mut inv, &mut coins, &mut ammo, 38, 0),
             Some(PickupSlot::Inventory(INV - 1))
         );
-        // A FULL same-kind stack never answers the merge pass (`:39487`'s
+        // A FULL same-kind stack never answers the merge pass (`Player.cs:39877`'s
         // `stack < maxStack`); the drop opens a new slot instead.
         let mut inv: [ItemSlot; INV] = [EMPTY_SLOT; INV];
         inv[0] = ItemSlot { kind: 3, name: "Stone Block", count: registry::max_stack(3), prefix: 0 };
@@ -3760,7 +3790,7 @@ mod tests {
     }
 
     /// G1-7: `GetItem`'s coin seed / ammo prepass / `!isACoin` hotbar gate
-    /// (`Player.cs:39340-39394`).
+    /// (`Player.cs:39719-39789`).
     #[test]
     fn pickup_seeds_coins_and_ammo_before_the_grid() {
         let mut inv: [ItemSlot; INV] = [EMPTY_SLOT; INV];
@@ -3772,13 +3802,13 @@ mod tests {
             Some(PickupSlot::Coin(crate::inv::COINS - 1))
         );
         // Ammo (a Wooden Arrow 40) takes the first empty ammo row before the
-        // grid (`FillAmmo`, `:39345-39352`).
+        // grid (`FillAmmo`, `Player.cs:39734-39741`).
         assert_eq!(
             slot_for_pickup(&mut inv, &mut coins, &mut ammo, 40, 0),
             Some(PickupSlot::Ammo(0))
         );
         // A coin is barred from the hotbar arm even when the grid is empty:
-        // it still prefers the coin rows (`!isACoin`, `:39365`).
+        // it still prefers the coin rows (`Player.cs:39754`, `!isACoin`).
         let mut coins2 = [EMPTY_SLOT; crate::inv::COINS];
         let mut ammo2 = [EMPTY_SLOT; crate::inv::AMMO];
         assert_eq!(
@@ -4551,7 +4581,7 @@ mod s1_p_i47_tests {
         let mut ammo = [EMPTY_SLOT; 4];
         ammo[1] = slot(40, 9990);
         let mut fills = Vec::new();
-        let left = deposit_pickup(&mut inv, &mut ammo, 40, 0, 25, |_| false, &mut |m| fills.push(m));
+        let left = deposit_pickup(&mut inv, &mut ammo, 40, 0, 25, |_| false, &mut |_, m, _| fills.push(m));
         assert_eq!(left, 0);
         assert_eq!(ammo[1].count, 9999, "the ammo partial took 9");
         assert_eq!(ammo[0].count, 16, "the overflow claimed the empty ammo row");
@@ -4564,7 +4594,7 @@ mod s1_p_i47_tests {
         // skips it and the REVERSE grid scan takes it (`:39387-39394`).
         let mut inv = empty_inv();
         let mut ammo = [slot(2, 9999), slot(40, 9990), slot(2, 9999), slot(2, 9999)];
-        let left = deposit_pickup(&mut inv, &mut ammo, 40, 0, 25, |_| false, &mut |_| {});
+        let left = deposit_pickup(&mut inv, &mut ammo, 40, 0, 25, |_| false, &mut |_, _, _| {});
         assert_eq!(left, 0);
         assert_eq!(ammo[1].count, 9999);
         assert_eq!(inv[0], EMPTY_SLOT, "the useStyle-0 kind skips the hotbar");
@@ -4574,27 +4604,27 @@ mod s1_p_i47_tests {
         // exists (`CanFillEmptyAmmoSlot`, `:39305-39326`).
         let mut inv = empty_inv();
         let mut ammo = [EMPTY_SLOT; 4];
-        let left = deposit_pickup(&mut inv, &mut ammo, 40, 0, 7, |_| false, &mut |_| {});
+        let left = deposit_pickup(&mut inv, &mut ammo, 40, 0, 7, |_| false, &mut |_, _, _| {});
         assert_eq!(left, 0);
         assert_eq!(ammo[0].count, 7, "the first empty ammo row");
         assert!(inv.iter().all(|s| *s == EMPTY_SLOT));
         // The gel never claims an ammo row — it rides the grid.
         let mut inv = empty_inv();
         let mut ammo = [EMPTY_SLOT; 4];
-        let left = deposit_pickup(&mut inv, &mut ammo, 23, 0, 5, |_| false, &mut |_| {});
+        let left = deposit_pickup(&mut inv, &mut ammo, 23, 0, 5, |_| false, &mut |_, _, _| {});
         assert_eq!(left, 0);
         assert!(ammo.iter().all(|s| *s == EMPTY_SLOT));
         assert_eq!(inv[INV - 1].kind, 23, "the useStyle-0 gel goes REVERSE");
         // A usable kind (the stone 3, useStyle 1) takes the empty hotbar.
         let mut inv = empty_inv();
-        let left = deposit_pickup(&mut inv, &mut [EMPTY_SLOT; 4], 3, 0, 5, |_| false, &mut |_| {});
+        let left = deposit_pickup(&mut inv, &mut [EMPTY_SLOT; 4], 3, 0, 5, |_| false, &mut |_, _, _| {});
         assert_eq!(left, 0);
         assert_eq!(inv[0].kind, 3);
         // The occupied merge runs FORWARD before any empty slot: a partial
         // stone in row 30 takes the drop even with the hotbar empty.
         let mut inv = empty_inv();
         inv[30] = slot(3, 100);
-        let left = deposit_pickup(&mut inv, &mut [EMPTY_SLOT; 4], 3, 0, 5, |_| false, &mut |_| {});
+        let left = deposit_pickup(&mut inv, &mut [EMPTY_SLOT; 4], 3, 0, 5, |_| false, &mut |_, _, _| {});
         assert_eq!(left, 0);
         assert_eq!(inv[30].count, 105);
         assert_eq!(inv[0], EMPTY_SLOT);
@@ -4603,13 +4633,13 @@ mod s1_p_i47_tests {
         // Bench 36 is consumable, `Item.cs:1183`).
         let mut inv = empty_inv();
         inv[49] = slot(36, 1);
-        let left = deposit_pickup(&mut inv, &mut [EMPTY_SLOT; 4], 36, 0, 1, |i| i == 49, &mut |_| {});
+        let left = deposit_pickup(&mut inv, &mut [EMPTY_SLOT; 4], 36, 0, 1, |i| i == 49, &mut |_, _, _| {});
         assert_eq!(left, 0);
         assert_eq!(inv[49].count, 2);
         // A full grid returns the remainder (the caller's vault/world step).
         let full: [ItemSlot; INV] = std::array::from_fn(|_| slot(2, 9999));
         let mut inv = full;
-        let left = deposit_pickup(&mut inv, &mut [slot(2, 9999); 4], 3, 0, 5, |_| false, &mut |_| {});
+        let left = deposit_pickup(&mut inv, &mut [slot(2, 9999); 4], 3, 0, 5, |_| false, &mut |_, _, _| {});
         assert_eq!(left, 5, "nothing fit — the remainder returns");
     }
 
@@ -4660,7 +4690,7 @@ mod s1_p_i47_tests {
         let mut inv = full_dirt;
         let mut ammo = [slot(2, 9999); crate::inv::AMMO];
         ammo[0] = slot(40, 0);
-        let left = deposit_pickup(&mut inv, &mut ammo, 40, 0, 10_000, |_| false, &mut |_| {});
+        let left = deposit_pickup(&mut inv, &mut ammo, 40, 0, 10_000, |_| false, &mut |_, _, _| {});
         assert_eq!(ammo[0].count, registry::max_stack(40));
         assert_eq!(left, 10_000 - registry::max_stack(40));
         // (e) `item_space`'s `CanGoIntoAmmoOnPickup` empty gate is

@@ -402,6 +402,9 @@ impl App {
             state.update_layout(sh);
             if let Some(snap) = snap {
                 state.queued_abort = aborted;
+                // c3750: `WorldGen.placingTraps` (`WorldGen.cs:18791-18913`)
+                // is true while the Traps pass body runs (`"traps"`).
+                state.flags.placing_traps = snap.current_step == "traps";
                 state.set_progress(Some(ui::world_load::GenerationProgress {
                     total_progress: snap.total_progress,
                     value: snap.value,

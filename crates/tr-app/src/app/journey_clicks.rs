@@ -2621,4 +2621,60 @@ mod tests {
         app.game_paused = true;
         assert!(app.handle_journey_clicks());
     }
+
+    /// c1920-c1923 — `Player.ToggleCreativeMenu` (`Player.cs:5095-5098`) calls
+    /// `IngameUIWindows.CloseAll(flag)` before `OpenInventory`/`ToggleMenu`:
+    /// blocked with the inventory open, the talk NPC/chat close with sound 11
+    /// (two closes: talk + inventory) and the menu ends enabled and unblocked;
+    /// blocked with the inventory closed, CloseAll is quiet and OpenInventory
+    /// plays sound 10.
+    #[test]
+    fn the_c_key_closes_blocked_windows_before_toggling() {
+        let mut app = journey_app();
+        app.talk_npc = Some(0);
+        app.npc_chat_text = "hello".into();
+        let before = app.audio.played_count();
+        app.toggle_creative_menu_key();
+        assert_eq!(app.audio.played_count() - before, 3, "11 + 11 + 12");
+        assert_eq!(app.talk_npc, None, "SetTalkNPC(-1)");
+        assert!(app.npc_chat_text.is_empty(), "npcChatText = \"\"");
+        assert!(app.journey.enabled, "CloseMenu then ToggleMenu re-opens");
+        assert!(app.journey_available(), "unblocked after CloseAll");
+        // Inventory closed: `CloseAll(quiet: true)` is silent, OpenInventory
+        // plays sound 10, then ToggleMenu 12.
+        let mut app = journey_app();
+        app.inventory_open = false;
+        let before = app.audio.played_count();
+        app.toggle_creative_menu_key();
+        assert_eq!(app.audio.played_count() - before, 2, "10 + 12");
+        assert!(app.inventory_open);
+        assert!(app.journey.enabled);
+    }
+
+    /// c1924/c1925 — the `Main.CreativeMenuMouseOver` latch is written only
+    /// while `DrawToggleButton` runs (`CreativeUI.cs:98-112,152-171`): blocked
+    /// and closed-inventory frames keep it, so returning to the still-hovered
+    /// toggle plays no extra `Menu_Tick`.
+    #[test]
+    fn the_toggle_hover_latch_survives_blocked_and_closed_frames() {
+        let mut app = journey_app();
+        let l = lay(&app);
+        app.mouse_pos = centre(l.toggle);
+        app.journey_tick();
+        assert!(app.journey.toggle_hovered, "the hovered toggle latches");
+        app.talk_npc = Some(0);
+        app.journey_tick();
+        assert!(app.journey.toggle_hovered, "Blocked keeps the latch");
+        let before = app.audio.played_count();
+        app.talk_npc = None;
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 0, "no Menu_Tick on unblock");
+        app.inventory_open = false;
+        app.journey_tick();
+        assert!(app.journey.toggle_hovered, "closed inventory keeps the latch");
+        app.inventory_open = true;
+        let before = app.audio.played_count();
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 0, "no Menu_Tick on reopen");
+    }
 }

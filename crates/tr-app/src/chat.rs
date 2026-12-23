@@ -217,8 +217,9 @@ pub fn outgoing_command(raw: &str) -> (String, String) {
 /// `EmojiName.<const>` `Value` match live in [`crate::emotes::resolve`];
 /// `LocalizedText.EqualsCommand` (`LocalizedText.cs:176-184`) also accepts
 /// the en-US `EnglishValue`, so `/э heart` still resolves in a Russian
-/// locale.
-fn resolve_emoji_argument(arg: &str) -> Option<i32> {
+/// locale. The argument is the raw remainder (no Trim): only the numeric
+/// branch tolerates whitespace, like `int.TryParse` (`:54`).
+pub(crate) fn resolve_emoji_argument(arg: &str) -> Option<i32> {
     crate::emotes::resolve(arg).or_else(|| {
         let lower = arg.to_ascii_lowercase();
         EN_EMOJI_NAMES
@@ -231,8 +232,9 @@ fn resolve_emoji_argument(arg: &str) -> Option<i32> {
 /// `ChatCommandProcessor.CreateOutgoingMessage`'s `ProcessOutgoingMessage`
 /// (`ChatCommandProcessor.cs:82-90`) vs `ProcessIncomingMessage` (`:99-111`):
 /// `RPS` and `Emoji` act **only** on the sending side; their incoming arm is
-/// empty (`RockPaperScissorsCommand.cs:8-10`, `EmojiCommand.cs:42-44`). The
-/// client must therefore run them locally instead of relaying them.
+/// empty (`RockPaperScissorsCommand.cs:8-10`, `EmojiCommand.cs:42-44`). A
+/// client resolves/sends `120` (`C2s::Emoji`) instead of relaying the chat
+/// command, and the host ignores a relayed copy.
 pub fn command_runs_on_outgoing_side(command: &str) -> bool {
     matches!(command, "RPS" | "Emoji")
 }
@@ -256,11 +258,11 @@ pub const SHOW_COUNT: usize = 10;
 /// container wraps into at most ten rows.
 pub const MAX_CHAT_LINES: usize = 10;
 
-/// `Main.ChatLineWidthLimit` (`Main.cs:2825`):
-/// `(int)(screenWidth * (1f / UIScale)) - 320`. The whole log re-wraps when
-/// this changes (`RemadeChatMonitor.Update` `:117-124`).
+/// `Main.ChatLineWidthLimit` (`Main.cs:3035`):
+/// `(int)((float)screenWidth * (1f / UIScale)) - 320`. The whole log re-wraps
+/// when this changes (`RemadeChatMonitor.Update` `:117-124`).
 pub fn chat_line_width_limit(screen_width: f32, ui_scale: f32) -> i32 {
-    (screen_width / ui_scale) as i32 - 320
+    (screen_width * (1.0f32 / ui_scale)) as i32 - 320
 }
 
 /// `Colors.Rarity*` (`ID/Colors.cs:96-104`) and the default mouse-text
@@ -471,10 +473,18 @@ fn try_parse_int(text: &str) -> Option<i32> {
 /// (`ItemSnippet.OnHover`, `:29-33`) come from the same `Parse` result.
 fn parse_item_slot(text: &str, options: &str) -> Option<crate::item::ItemSlot> {
     let id = try_parse_int(text)?;
-    if id <= 0 || id > u16::MAX as i32 {
-        return None;
-    }
-    let id = id as u16;
+    // `Item.SetDefaults(result)` (`ItemTagHandler.cs:59`): a negative id goes
+    // through `Item.netDefaults` (`Item.cs:1206-1362`), which remaps the legacy
+    // -1..-48 ids to their modern ids (-1 -> 3521, -19 -> 3764, -48 -> 3480).
+    // Any other non-positive id leaves the fresh air item (`type == 0`) and is
+    // rejected (`:61-64`).
+    let id = match id {
+        -48..=-25 => (3528 + id) as u16,
+        -24..=-19 => (3745 - id) as u16,
+        -18..=-1 => (3522 + id) as u16,
+        1..=65535 => id as u16,
+        _ => return None,
+    };
     let def = crate::itemdata::ITEMS.get(id as usize)?;
     let mut count = 1u32;
     let mut prefix = 0u16;
@@ -499,10 +509,26 @@ fn parse_item_slot(text: &str, options: &str) -> Option<crate::item::ItemSlot> {
             }
             'p' => {
                 if let Some(v) = try_parse_int(value) {
-                    // `Utils.Clamp(result2, 0, PrefixID.Count)` (`:95-98`);
-                    // the C# accepts Count itself, so the setter's byte cast
-                    // clamps back to the last valid prefix.
-                    prefix = (v as i64).clamp(0, crate::prefix_id::PREFIX_COUNT as i64) as u16;
+                    // `Utils.Clamp(result2, 0, PrefixID.Count)` (`:95-98`) cast
+                    // to the byte `item.Prefix((byte)...)` receives
+                    // (`ItemTagHandler.cs:90`); `PrefixID.Count` is 98.
+                    let want =
+                        (v as i64).clamp(0, crate::prefix_id::PREFIX_COUNT as i64) as u16;
+                    // `Item.Prefix((byte)want)` (`Item.cs:505-512, 558-562`): a
+                    // non-prefixable kind (`CanHavePrefixes` false, e.g. Dirt
+                    // Block 2) and a prefix whose rounded stat change is
+                    // invisible on this kind (`TryGetPrefixStatMultipliersForItem`
+                    // false) keep prefix 0; `Prefix(0)` / a rejection does not
+                    // overwrite an earlier `p` option.
+                    // ponytail: the C# reroll after a rejection (`rolledPrefix
+                    // = -1` -> `Next(4)`/`RollAPrefix` on `Main.rand`) is not
+                    // replayed here — chat parsing has no RNG seam; thread
+                    // `NamedRngs::global` and call `prefix::roll_prefix` for
+                    // that stream-exact path.
+                    let resolved = crate::prefix::explicit_prefix_without_reroll(id, want);
+                    if resolved != 0 {
+                        prefix = resolved;
+                    }
                 }
             }
             _ => {}
@@ -977,7 +1003,8 @@ pub struct ChatMonitor {
     /// The HUD draw merges it into the tooltip hover chain (F4).
     pub(crate) hover_item: Option<crate::item::ItemSlot>,
     /// `Main.textBlinkerCount` — frames since the cursor last toggled
-    /// (advanced by the chat draw, `Main.cs:40928-40944`).
+    /// (advanced by the chat draw via [`Self::blink_frame`],
+    /// `Main.cs:42017-42031`).
     pub blink_timer: u32,
     /// `Main.textBlinkerState`: `1` draws the `|` cursor.
     pub blink_on: bool,
@@ -1013,6 +1040,12 @@ pub struct ChatMonitor {
     /// from the host player + `remote_players` before
     /// [`Self::execute_command_with_deaths`].
     pub command_roster: Vec<(String, i16, i16)>,
+    /// `Main.netMode` for the local command dispatch — `PartyChatCommand`
+    /// (`:15`) gates its no-team error on `team == 0 || Main.netMode == 0`.
+    /// The App mirrors its `crate::app::NetRole` before a local submit
+    /// (`Off` → 0, `Client` → 1, `Host` → 2); the derive default is the
+    /// single-player 0.
+    pub net_mode: u8,
     /// W4-g23 — `Main.NewText`/`NewTextMultiline`'s `PlaySound(12)` tails
     /// (`Main.cs:64635`/`:64641`): one legacy id per append, drained by the
     /// App once per frame (`ChatMonitor` has no `Audio` — the pure monitor
@@ -1306,25 +1339,16 @@ impl ChatMonitor {
 
     /// `DoUpdate_HandleChat`'s input half (`Main.cs:18314-18350`): runs once
     /// per update BEFORE the `CanPauseGame` return (`:17159` vs `:17194`), so
-    /// the scroll poll, the Backspace repeat machine and the blinker keep
-    /// running while an auto-pause holds the world (F8). Closed, it is the
-    /// C# `ChatMonitor.ResetOffset()` (`:18314-18318`) every frame.
+    /// the scroll poll and the Backspace repeat machine keep running while an
+    /// auto-pause holds the world (F8). Closed, it is the C#
+    /// `ChatMonitor.ResetOffset()` (`:18314-18318`) every frame.
     pub fn input_tick(&mut self) {
-        // `Main.DrawPlayerChat`'s blinker (`Main.cs:40932-40946`): the C#
-        // advances it once per DRAWN frame while the input is open. The port
-        // draws at the monitor's rate (often > 60 Hz), so the counter rides
-        // the fixed 60 Hz update instead — the vanilla XNA draw rate.
         if !self.open {
             // `Main.cs:18314-18318`: every update with `!drawingPlayerChat`
             // runs `Main.chatMonitor.ResetOffset()` (the corner log's window
             // starts at the newest line again).
             self.reset_offset();
             return;
-        }
-        self.blink_timer = self.blink_timer.wrapping_add(1);
-        if self.blink_timer >= 20 {
-            self.blink_timer = 0;
-            self.blink_on = !self.blink_on;
         }
         // `Main.cs:18321-18330`: the scroll polls the key state once per
         // update — Up's `if` wins over Down's `else if`. The event loop
@@ -1353,6 +1377,21 @@ impl ChatMonitor {
             }
         }
         self.backspace_held_old = self.backspace_held;
+    }
+
+    /// `Main.DrawPlayerChat`'s cursor blinker (`Main.cs:42017-42031`):
+    /// `textBlinkerCount++`, toggle `textBlinkerState` at 20 — advanced once
+    /// per RENDERED frame while the input is open (`ui::draw_chat` calls
+    /// this), not per fixed 60 Hz update.
+    pub fn blink_frame(&mut self) {
+        if !self.open {
+            return;
+        }
+        self.blink_timer = self.blink_timer.wrapping_add(1);
+        if self.blink_timer >= 20 {
+            self.blink_timer = 0;
+            self.blink_on = !self.blink_on;
+        }
     }
 
     /// `chatMonitor.Update()` (`Main.cs:17282`) → each container's
@@ -1565,13 +1604,31 @@ impl ChatMonitor {
         let say_color = chat_color(player.map_or(0, |p| p.difficulty));
         match command {
             "Party" => {
-                // `PartyChatCommand` (`:11-20`): no team -> the no-team
-                // error; the port is single-player (team 0), so the error
-                // arm always applies.
-                self.new_text_local(
-                    crate::lang::text("LegacyMultiplayer.10"),
-                    COLOR_SERVER_MESSAGE,
-                );
+                // `PartyChatCommand.ProcessIncomingMessage` (`:11-33`):
+                // `team = Main.player[clientId].team; color = teamColor[team]`;
+                // no team or single-player -> the no-team error to the sender
+                // only (`SendNoTeamError`, `LegacyMultiplayer.10`); otherwise
+                // an empty remainder appends nothing and a non-empty one is
+                // sent in `team_color(team)` to every teammate (the host's own
+                // line rides the monitor; `app/loop.rs` fans the wire line out
+                // to the peers on the same team with the host's slot as the
+                // author, mirroring `SendChatMessageToClientAs(clientId, …)`).
+                let team = player.map_or(0, |p| p.team);
+                if team == 0 || self.net_mode == 0 {
+                    self.new_text_local(
+                        crate::lang::text("LegacyMultiplayer.10"),
+                        COLOR_SERVER_MESSAGE,
+                    );
+                } else if !text.is_empty() {
+                    let color = team_color(team as u8);
+                    // `DisplayMessage`'s author arm (`ChatHelper.cs:84-88`):
+                    // the name-tag prefix, the bare text on the wire.
+                    self.new_text_wire(
+                        format!("<{player_name}> {text}"),
+                        text.to_string(),
+                        color,
+                    );
+                }
             }
             "Roll" => {
                 // `RollCommand.ProcessIncomingMessage` (`:14-18`):
@@ -1616,7 +1673,7 @@ impl ChatMonitor {
                 if player.is_some_and(|p| p.dead) {
                     return;
                 }
-                if let Some(id) = resolve_emoji_argument(text.trim()) {
+                if let Some(id) = resolve_emoji_argument(text) {
                     emotes.new_bubble(id);
                     // `EmoteBubble.CheckForNPCsToReactToEmoteBubble(result,
                     // Main.LocalPlayer)` (`EmojiCommand.cs:81`).
@@ -2083,6 +2140,97 @@ mod tests {
         assert_eq!(chat.messages[0].color, COLOR_SERVER_MESSAGE);
     }
 
+    /// `PartyChatCommand.ProcessIncomingMessage` (`:11-33`): a team member
+    /// (`team != 0`, multiplayer netMode != 0) fans the line out in
+    /// `team_color(team)`; empty text appends nothing; single-player
+    /// (netMode 0) and team 0 answer `LegacyMultiplayer.10` only.
+    #[test]
+    fn the_party_command_fans_out_for_a_team_in_multiplayer() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut p = crate::player::Player::spawn(&tr_core::World::new("t".into(), 64, 800));
+        p.team = 2;
+        let mut chat = ChatMonitor::default();
+        chat.net_mode = 2;
+        chat.send_with(
+            "/p hi",
+            "Belsin",
+            &mut tr_core::UnifiedRandom::new(7),
+            &mut crate::emotes::EmoteSystem::default(),
+            Some(&p),
+        );
+        assert_eq!(chat.messages[0].text, "<Belsin> hi");
+        assert_eq!(chat.messages[0].original, "hi");
+        assert_eq!(chat.messages[0].color, team_color(2));
+        assert!(chat.messages[0].broadcast, "the host relays team lines");
+        // Empty remainder: `if (text == "") return;` — nothing appended.
+        let before = chat.messages.len();
+        chat.send_with(
+            "/p",
+            "Belsin",
+            &mut tr_core::UnifiedRandom::new(7),
+            &mut crate::emotes::EmoteSystem::default(),
+            Some(&p),
+        );
+        assert_eq!(chat.messages.len(), before);
+        // Single-player answers the no-team error even with a saved team
+        // (`team == 0 || Main.netMode == 0`).
+        let mut sp = ChatMonitor::default();
+        sp.send_with(
+            "/p hi",
+            "Belsin",
+            &mut tr_core::UnifiedRandom::new(7),
+            &mut crate::emotes::EmoteSystem::default(),
+            Some(&p),
+        );
+        assert_eq!(sp.messages[0].text, "You are not in a team!");
+        assert_eq!(sp.messages[0].color, COLOR_SERVER_MESSAGE);
+        // Team 0 in multiplayer: the same error.
+        let mut teamless = crate::player::Player::spawn(&tr_core::World::new("t".into(), 64, 800));
+        teamless.team = 0;
+        let mut mp = ChatMonitor::default();
+        mp.net_mode = 2;
+        mp.send_with(
+            "/p hi",
+            "Belsin",
+            &mut tr_core::UnifiedRandom::new(7),
+            &mut crate::emotes::EmoteSystem::default(),
+            Some(&teamless),
+        );
+        assert_eq!(mp.messages[0].text, "You are not in a team!");
+    }
+
+    /// `EmojiCommand.ProcessOutgoingMessage` (`:53-75`): the raw remainder is
+    /// compared untrimmed (`EqualsCommand` only lower-cases), so a trailing or
+    /// extra leading space misses; only the numeric branch tolerates spaces.
+    #[test]
+    fn the_emoji_argument_is_not_trimmed_before_the_name_lookup() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        assert_eq!(resolve_emoji_argument("heart"), Some(0));
+        assert_eq!(resolve_emoji_argument("heart "), None);
+        assert_eq!(resolve_emoji_argument(" heart"), None);
+        assert_eq!(resolve_emoji_argument(" 4"), Some(4));
+        let mut chat = ChatMonitor::default();
+        let mut emotes = crate::emotes::EmoteSystem::default();
+        chat.send_with(
+            "/e heart ",
+            "Belsin",
+            &mut tr_core::UnifiedRandom::new(1),
+            &mut emotes,
+            None,
+        );
+        assert!(emotes.bubbles.is_empty(), "'heart ' misses like C#");
+        chat.send_with(
+            "/e heart",
+            "Belsin",
+            &mut tr_core::UnifiedRandom::new(1),
+            &mut emotes,
+            None,
+        );
+        assert_eq!(emotes.bubbles.last().map(|b| b.emote), Some(0));
+    }
+
     #[test]
     fn the_death_broadcast_uses_the_killme_literal_color() {
         // `Player.KillMe` broadcasts `new Color(225, 25, 25)`
@@ -2352,34 +2500,39 @@ mod tests {
         assert_eq!(short.start_line, 0);
     }
 
-    /// `Main.cs:40932-40946`: the blinker toggles every 20 frames while the
-    /// input is open and only then; the fixed update drives it (the draw's
-    /// rate is not the 60 Hz the C# counts).
+    /// `Main.cs:42017-42031`: the blinker toggles every 20 rendered frames
+    /// (`DrawPlayerChat`) while the input is open and only then; the fixed
+    /// 60 Hz `input_tick` no longer advances it.
     #[test]
-    fn the_text_blinker_toggles_every_twenty_updates_while_open() {
+    fn the_text_blinker_toggles_every_twenty_frames_while_open() {
         let mut chat = ChatMonitor::default();
         chat.open = true;
         for _ in 0..19 {
-            chat.update();
+            chat.blink_frame();
         }
-        assert!(!chat.blink_on, "19 ticks show no cursor");
+        assert!(!chat.blink_on, "19 frames show no cursor");
         assert_eq!(chat.blink_timer, 19);
-        chat.update();
-        assert!(chat.blink_on, "the 20th tick toggles the cursor on");
+        chat.blink_frame();
+        assert!(chat.blink_on, "the 20th frame toggles the cursor on");
         assert_eq!(chat.blink_timer, 0);
         for _ in 0..20 {
-            chat.update();
+            chat.blink_frame();
         }
-        assert!(!chat.blink_on, "the 40th tick toggles it back off");
+        assert!(!chat.blink_on, "the 40th frame toggles it back off");
         // Closed: the counter freezes (`drawingPlayerChat` gate).
         chat.open = true;
-        chat.update();
+        chat.blink_frame();
         let frozen = chat.blink_timer;
         chat.open = false;
         for _ in 0..50 {
-            chat.update();
+            chat.blink_frame();
         }
         assert_eq!(chat.blink_timer, frozen);
+        // The fixed 60 Hz update does not advance the counter.
+        chat.open = true;
+        let before = chat.blink_timer;
+        chat.update();
+        assert_eq!(chat.blink_timer, before);
     }
 
     /// `AchievementTagHandler` (`AchievementTagHandler.cs:18-34`): the
@@ -2447,12 +2600,16 @@ mod tests {
         assert_eq!(chat.take_pending_cues(), vec![12]);
     }
 
-    /// `Main.ChatLineWidthLimit` (`Main.cs:2825`):
-    /// `(int)(screenWidth / UIScale) - 320`.
+    /// `Main.ChatLineWidthLimit` (`Main.cs:3035`):
+    /// `(int)((float)screenWidth * (1f / UIScale)) - 320`.
     #[test]
-    fn the_chat_width_limit_divides_by_the_ui_scale() {
+    fn the_chat_width_limit_multiplies_by_the_ui_scale_reciprocal() {
         assert_eq!(chat_line_width_limit(1600.0, 1.0), 1280);
         assert_eq!(chat_line_width_limit(1920.0, 1.5), 960);
+        // f32 reciprocal multiply, not division: 1920f * (1f / 1.2f) is
+        // 1600.0 (limit 1280) while 1920f / 1.2f rounds to 1599.99988 (1279).
+        assert_eq!(chat_line_width_limit(1920.0, 1.2), 1280);
+        assert_eq!(chat_line_width_limit(473.0, 1.1), 109);
     }
 
     /// `Main.cs:18338-18345`: the input trims its tail while the measured
@@ -2700,8 +2857,12 @@ mod tests {
         assert_eq!(item_tag(2, 0, 1), "[i:2]");
         assert_eq!(item_tag(2, 0, 5), "[i/s5:2]");
         assert_eq!(item_tag(2, 3, 5), "[i/p3,s5:2]");
+        // Dirt Block (2) is not prefixable: `Item.Prefix` leaves prefix 0
+        // (`Item.cs:509-512`); Iron Broadsword (4) takes prefix 3.
         let item = item_from_tag("[i/p3,s5:2]").unwrap();
-        assert_eq!((item.kind, item.prefix, item.count), (2, 3, 5));
+        assert_eq!((item.kind, item.prefix, item.count), (2, 0, 5));
+        let sword = item_from_tag("[i/p3,s5:4]").unwrap();
+        assert_eq!((sword.kind, sword.prefix, sword.count), (4, 3, 5));
         let mut chat = ChatMonitor::default();
         chat.open = true;
         let measure = |t: &str| t.chars().count() as f32;
@@ -2856,8 +3017,11 @@ mod tests {
         assert_eq!(plain("[ITEM:2]"), (2, 1, 0));
         // `s` and `x` are the same stack option (`ItemTagHandler.cs:77-84`).
         assert_eq!(plain("[i/x7:2]"), (2, 7, 0));
-        assert_eq!(plain("[i/p3,s5:2]"), (2, 5, 3));
-        assert_eq!(plain("[i/p3,x7:2]"), (2, 7, 3));
+        // Dirt Block (2) cannot roll prefixes (`Item.cs:509-512`): prefix
+        // stays 0; Iron Broadsword (4) takes prefix 3 (12 * 1.05 -> 13).
+        assert_eq!(plain("[i/p3,s5:2]"), (2, 5, 0));
+        assert_eq!(plain("[i/p3,x7:2]"), (2, 7, 0));
+        assert_eq!(plain("[i/p3,s5:4]"), (4, 5, 3));
         // The C# regex (`ChatManager.cs:21`) requires the `/` before the
         // options group — `[i,s5:2]` is not a tag at all. Empty parts are
         // still skipped inside a real options list (`:78-82`).
@@ -2873,10 +3037,19 @@ mod tests {
         assert_eq!(plain("[i/s-5:2]"), (2, 1, 0));
         assert_eq!(plain("[i/s99999:2]"), (2, 9999, 0));
         assert_eq!(plain("[i/p-5:2]"), (2, 1, 0));
+        // Clamp(999, 0, 98) = 98: the identity multipliers pass on a
+        // prefixable kind, a non-prefixable kind still stays 0.
         assert_eq!(
-            plain("[i/p999:2]"),
-            (2, 1, crate::prefix_id::PREFIX_COUNT as u16)
+            plain("[i/p999:4]"),
+            (4, 1, crate::prefix_id::PREFIX_COUNT as u16)
         );
+        assert_eq!(plain("[i/p999:2]"), (2, 1, 0));
+        // `Item.netDefaults` (`Item.cs:1206-1362`): -1 -> 3521, -19 -> 3764,
+        // -48 -> 3480; -49 has no case and leaves the air item (type 0).
+        assert_eq!(plain("[i:-1]"), (3521, 1, 0));
+        assert_eq!(plain("[i:-19]"), (3764, 1, 0));
+        assert_eq!(plain("[i:-48]"), (3480, 1, 0));
+        assert!(item_from_tag("[i:-49]").is_none());
         // `item.type <= 0` (`:61-64`): an unknown or non-numeric id is not
         // an item snippet, and the tag must be the whole match.
         assert!(item_from_tag("[i:0]").is_none());

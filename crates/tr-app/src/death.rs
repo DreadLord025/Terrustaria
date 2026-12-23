@@ -61,8 +61,10 @@ fn try_drop_single_item(
     y: f32,
     stream: DeathRng,
 ) {
-    if count == 0 {
-        // `stack > 0` gate (`Player.cs:55094`); `netMode != 1` folds open.
+    // `Player.cs:55094`: `stack > 0 && Main.netMode != 1`. A multiplayer
+    // CLIENT spawns no item and draws neither velocity roll; the caller still
+    // subtracts the stack / airs the slot (`:55098-55102`).
+    if count == 0 || crate::bug_net::app_net_mode(app) == 1 {
         return;
     }
     let rng = stream.rngs(&mut app.rngs);
@@ -447,12 +449,13 @@ fn drop_coins_on(app: &mut App, x: f32, y: f32, stream: DeathRng) -> u64 {
     // `:54988-55022`: the walk is `this.inventory`'s index order (grid
     // 0..49, coin rows 50..53, ammo rows 54..57, cursor 58); every coin
     // stack keeps its own floor and drops the remainder. W4-c46: the expert
-    // `/4` arm matches the `buffs.expert_mode` mirror; c0597 adds the master
-    // `0` arm from `App::master_mode` (`Main.masterMode`).
+    // `/4` arm reads the WORLD difficulty (`Main.expertMode` — `Main.cs:2899`,
+    // `App::expert_mode`); c0597 adds the master `0` arm from `App::master_mode`
+    // (`Main.masterMode`).
     // Mediumcore/hardcore keep the whole carry (the purse is swept with the
     // dropped rows in `drop_items`); `KillMe` `:39306-39317` runs `DropCoins`
     // for difficulty 0/3 only.
-    let expert = app.player.as_ref().is_some_and(|p| p.buffs.expert_mode);
+    let expert = app.expert_mode();
     let master = app.master_mode();
     let mut dropped = 0u64;
     let mut stack_before = 0u64;
@@ -972,6 +975,11 @@ fn killme_velocity_and_dust(app: &mut App, x: f32, y: f32, stream: DeathRng) {
     // `Dust.NewDust(position, width, height, type, 2*hitDirection, -2f)`
     // (the default arm's `velocity *= 1; scale *= 1; fadeIn *= 0` change
     // no draw and `new_dust` already seeds `fade_in = 0`).
+    // `KillMe_DustExplosion` `:39422-39432` — the frost (135) and bone (26)
+    // arms also write `Main.dust[num].shader =
+    // GameShaders.Armor.GetSecondaryShader(ArmorSetDye(), this)`. `Dust.shader`
+    // is a documented dropped field (`tr-core/src/particles.rs:125-127`, no
+    // draw-shader chain), so the burst renders without the armor dye (c5144).
     let dust_type = if stoned {
         1
     } else if frost {
@@ -1070,9 +1078,35 @@ fn death_pipeline(
     // `:39275-39287` — the six head/body/leg velocity rolls then the
     // `KillMe_DustExplosion` burst, AFTER `DropItems`/hardcore and BEFORE
     // `GetDeathText` (`:39300`), `DropCoins` (`:39314`) and
-    // `DropTombstone` (`:39326`) (c0599). The tenth-anniversary confetti
-    // (`:39248-39274`) still runs at the `world_sim/npcs.rs` caller seam
-    // after this pipeline (cross-file move pending; c0599 PARTIAL).
+    // `DropTombstone` (`:39326`) (c0599).
+    // `:39248-39274` — `if (Main.tenthAnniversaryWorld)`: the 85 dusts + 40
+    // gores draw AFTER `DropItems`/`PlayDeathSound` and BEFORE the velocity
+    // rolls, on the same KillMe stream (c5175).
+    if app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
+    {
+        let confetti = app.player.as_ref().map(|p| {
+            crate::player_gore_d::DeathConfettiState {
+                x: p.x,
+                y: p.y,
+                width: p.width as i32,
+                height: p.height as i32,
+            }
+        });
+        if let Some(state) = confetti {
+            let ctx = app.spawn_ctx();
+            crate::player_gore_d::death_confetti_gores(
+                &state,
+                &mut app.gore,
+                &mut app.dust,
+                &ctx,
+                stream.rngs(&mut app.rngs),
+                &app.world,
+            );
+        }
+    }
     killme_velocity_and_dust(app, x, y, stream);
     // `:39300` — `GetDeathText`: the variant roll happens AFTER the drops
     // (`DropItems`, `PlayDeathSound`, the anniversary dust, ...) and on the
@@ -1146,6 +1180,11 @@ fn death_pipeline(
             app.mouse_item = crate::item::EMPTY_SLOT;
         }
     }
+    // `Player.DropTombstone` (`Player.cs:39489-39526`): the WHOLE body is
+    // inside `if (Main.netMode != 1)` — a multiplayer client rolls neither the
+    // scatter/kind nor the launch draws and spawns no tombstone; the host's
+    // `KillMe` owns it (`MessageBuffer.cs:4001`, netMode 2).
+    if crate::bug_net::app_net_mode(app) != 1 {
     let mut tomb = {
         let rng = stream.rngs(&mut app.rngs);
         roll_tombstone(rng, coins_owned)
@@ -1197,6 +1236,7 @@ fn death_pipeline(
         p.hostile = get_good;
         // `:39523-39524` — the epitaph: the death text + the date line.
         p.misc_text = format!("{}\n{}", death_text, tombstone_date());
+    }
     }
     // `Player.cs:39327-39336` — the LOCAL player's `KillMe` tail:
     // `WorldGen.saveToonWhilePlaying()` (the `.plr` + the explored `.map`,
@@ -1321,23 +1361,29 @@ mod tests {
     }
 
     /// W4-c46 — `DropCoins`' expert arm (`Player.cs:54993-54997`): the kept
-    /// quarter means three quarters drop; the classic half still halves.
+    /// quarter means three quarters drop; the classic half still halves. The
+    /// arm reads the WORLD difficulty (`Main.expertMode` — `Main.cs:2899`),
+    /// not the per-player `buffs.expert_mode` mirror.
     #[test]
     fn w4_c46_the_expert_death_drops_three_quarters() {
         let mut app = flow_app(None, vec![], vec![]);
         app.player_name = "Tester".into();
+        app.world.game_mode = 1; // Expert (`world_difficulty` 2.0)
         app.coins = 10_000;
         let mut p = crate::player::Player::spawn(&app.world);
-        p.buffs.expert_mode = true;
+        p.buffs.expert_mode = false; // stale mirror — the world flag decides
         app.player = Some(p);
         let dropped = drop_coins(&mut app, 100.0, 100.0);
         assert_eq!(dropped, 7_500, "expert keeps stack/4 (:54996)");
-        assert_eq!(app.coins, 2_500);
-        // Classic: the half stays.
+        assert_eq!(app.coins, 2_500, "no residual kept on the classic-free purse");
+        // Classic: the half stays even with a stale expert buff mirror.
         let mut classic = flow_app(None, vec![], vec![]);
         classic.coins = 10_000;
+        let mut p = crate::player::Player::spawn(&classic.world);
+        p.buffs.expert_mode = true;
+        classic.player = Some(p);
         let dropped = drop_coins(&mut classic, 100.0, 100.0);
-        assert_eq!(dropped, 5_000);
+        assert_eq!(dropped, 5_000, "classic world drops half (:54993)");
         assert_eq!(classic.coins, 5_000);
     }
 
@@ -1490,6 +1536,73 @@ mod revenge_tests {
         rng.next_range(-40, -20);
     }
 
+    /// The twin of `KillMe`'s tenth-anniversary confetti draws
+    /// (`Player.cs:39248-39274`, c5175): 85 type-`Next(139,143)` dusts (the
+    /// 6 `Dust.NewDust` default-block draws then 6 velocity kicks + scale)
+    /// then 40 type-`Next(276,283)` gores (the 2 `Gore.NewGore` default-block
+    /// draws then 4 velocity kicks + scale + 2 velocity kicks).
+    fn death_confetti_draws(rng: &mut UnifiedRandom) {
+        for _ in 0..85 {
+            rng.next_range(139, 143);
+            rng.next_max(crate::player::WIDTH as i32 - 4);
+            rng.next_max(crate::player::HEIGHT as i32 - 4);
+            rng.next_range(-20, 21);
+            rng.next_range(-20, 21);
+            rng.next_max(3);
+            rng.next_range(-20, 21);
+            for _ in 0..6 {
+                rng.next_range(-50, 51);
+            }
+            rng.next_range(-30, 31);
+        }
+        for _ in 0..40 {
+            rng.next_range(276, 283);
+            rng.next_range(10, 31);
+            rng.next_range(-20, 21);
+            for _ in 0..4 {
+                rng.next_range(-50, 51);
+            }
+            rng.next_range(-20, 21);
+            for _ in 0..2 {
+                rng.next_range(-50, 51);
+            }
+        }
+    }
+
+    /// c5175 — `KillMe`'s tenth-anniversary confetti (`Player.cs:39248-
+    /// 39274`): on a `tenthAnniversaryWorld` the 85 dusts + 40 gores draw
+    /// AFTER `DropItems`/`PlayDeathSound` and BEFORE the head/body/leg
+    /// velocity rolls, `KillMe_DustExplosion`, `GetDeathText`, `DropCoins`
+    /// and `DropTombstone`.
+    #[test]
+    fn c5175_anniversary_confetti_precedes_the_velocity_and_tombstone_draws() {
+        use tr_core::seeds::SeedFlags as S;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world.seeds = S::from(S::DONT_STARVE | S::TENTH_ANNIVERSARY);
+        app.player_name = "Tester".into();
+        app.coins = 0;
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 100.0;
+        p.y = 200.0;
+        app.player = Some(p);
+        *app.rngs.stream(RngKey::UpdatePlayers) = UnifiedRandom::new(777);
+        on_player_death(&mut app, 100.0, 200.0, "Tester was slain...");
+        let mut expect = UnifiedRandom::new(777);
+        death_confetti_draws(&mut expect);
+        killme_post_drop_draws(&mut expect);
+        tombstone_roll_launch_draws(&mut expect);
+        assert_eq!(
+            *app.rngs.stream(RngKey::UpdatePlayers),
+            expect,
+            "the anniversary confetti draws precede the velocity/dust and tombstone draws"
+        );
+        assert_eq!(
+            app.gore.slots().iter().filter(|g| g.active).count(),
+            40,
+            "the 40 anniversary gores spawned"
+        );
+    }
+
     #[test]
     fn value_to_coins_skips_the_zero_denominations() {
         // `Main.ValueToCoins` (`Main.cs:56720-56765`): the greedy split, the
@@ -1620,7 +1733,7 @@ mod revenge_tests {
         }
         killme_post_drop_draws(&mut expect);
         let mut tvx = expect.next_range(-35, 36) as f32 * 0.1;
-        while tvx >= -2.0 && tvx <= 2.0 {
+        while tvx > -2.0 && tvx < 2.0 {
             tvx += expect.next_range(-30, 31) as f32 * 0.1;
         }
         expect.next_max(6);
@@ -2139,6 +2252,7 @@ mod revenge_tests {
             app.world.seeds = seeds;
             let mut p = crate::player::Player::spawn(&app.world);
             p.max_hp = max_hp;
+            p.life_max_base = max_hp;
             app.player = Some(p);
             app
         };
@@ -2147,16 +2261,19 @@ mod revenge_tests {
         let (notify, perma) = hardcore_death_penalty(&mut app);
         assert!(notify && !perma);
         assert_eq!(app.player.as_ref().unwrap().max_hp, 140);
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 140, "statLifeMax -= 60 persists");
         // 60 → 0: the permadeath arm (no notify).
         let mut app = rig(S::from(S::DONT_STARVE | S::TENTH_ANNIVERSARY), 60);
         let (notify, perma) = hardcore_death_penalty(&mut app);
         assert!(!notify && perma);
         assert_eq!(app.player.as_ref().unwrap().max_hp, 0);
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 0);
         // A classic world: permadeath outright, the life pool untouched.
         let mut app = rig(S::none(), 400);
         let (notify, perma) = hardcore_death_penalty(&mut app);
         assert!(!notify && perma);
         assert_eq!(app.player.as_ref().unwrap().max_hp, 400, "no reduction on permadeath");
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 400);
     }
 
     /// W4-f30 — `KillMe`'s hardcore arm (`Player.cs:39243-39246`): a
@@ -2173,6 +2290,7 @@ mod revenge_tests {
             app.world.seeds = S::from(S::DONT_STARVE | S::TENTH_ANNIVERSARY);
             let mut p = crate::player::Player::spawn(&app.world);
             p.max_hp = 200;
+            p.life_max_base = 200;
             app.player = Some(p);
             app.coins = 0;
             app
@@ -2180,6 +2298,7 @@ mod revenge_tests {
         let mut app = rig(2); // hardcore
         on_player_death(&mut app, 100.0, 100.0, "Tester was slain...");
         assert_eq!(app.player.as_ref().unwrap().max_hp, 140, "the −60 landed");
+        assert_eq!(app.player.as_ref().unwrap().life_max_base, 140, "the persisted statLifeMax drops too");
         let row = app.achievements.list.iter().find(|a| a.name == "EXTRA_LIFE").unwrap();
         assert!(row.completed, "EXTRA_LIFE (35) fired");
         // A softcore death never fires it.

@@ -1373,12 +1373,12 @@ pub(crate) struct CaptureCamera {
     total_tiles: f32,
     /// `_isDisposed` (`:58`).
     is_disposed: bool,
-    /// The deferred `FinishCapture` (`:370-398`): the last chunk's blit ran
-    /// and the queue is empty, but `_outputData` must stay readable for one
-    /// more tick because the port's save seam snapshots it BEFORE
-    /// `draw_tick` (see the queue-drain arm of `draw_tick`). `is_capturing`
-    /// already reports false, matching C#'s nulled `_activeSettings`.
-    finish_pending: bool,
+    /// The completed image handed to the App's save seam on the finish tick:
+    /// C# `FinishCapture` saves `_outputData` inline and nulls it (`:373-391`),
+    /// whereas the port's save runs right after `draw_tick` in the same tick
+    /// (`app/capture_driver.rs`) — the buffer is parked here until
+    /// [`CaptureCamera::take_output_image`] collects it.
+    finished_output: Option<(Vec<u8>, i32, i32)>,
 }
 
 impl Default for CaptureCamera {
@@ -1392,7 +1392,7 @@ impl Default for CaptureCamera {
             tiles_processed: 0.0,
             total_tiles: 0.0,
             is_disposed: false,
-            finish_pending: false,
+            finished_output: None,
         }
     }
 }
@@ -1408,12 +1408,8 @@ pub(crate) enum CaptureError {
 
 impl CaptureCamera {
     /// `IsCapturing` (`CaptureCamera.cs:78-87`): `_activeSettings != null`.
-    /// The deferred finish also counts as finished: C# nulls `_activeSettings`
-    /// inside the last chunk's `DrawTick` (`FinishCapture`, `:394`), so the
-    /// gate must clear on that same tick even though the output buffer is
-    /// retained one more tick for the App's save snapshot (see `draw_tick`).
     pub(crate) fn is_capturing(&self) -> bool {
-        self.active_settings.is_some() && !self.finish_pending
+        self.active_settings.is_some()
     }
 
     /// S1-G-13 consumers: the active capture's `OutputName`
@@ -1432,17 +1428,11 @@ impl CaptureCamera {
         if self.is_disposed {
             return Err(CaptureError::Disposed);
         }
-        if self.finish_pending {
-            // A deferred finish the App has not collected yet (`draw_tick`):
-            // `is_capturing` already reports false, so a new start is legal
-            // and the retained buffer is replaced below. Unreachable through
-            // the UI — `camera_lock` still holds during the one-tick window.
-            self.finish_pending = false;
-            self.active_settings = None;
-        }
         if self.active_settings.is_some() {
             return Err(CaptureError::AlreadyCapturing);
         }
+        // A previous finish's uncollected output (headless path) dies here.
+        self.finished_output = None;
         self.active_settings = Some(settings.clone());
         let area = settings.area;
         let mut num = 1.0f32;
@@ -1500,28 +1490,16 @@ impl CaptureCamera {
     /// `DrawTick` (`CaptureCamera.cs:178-217`): dequeue one chunk, render
     /// it through the [`CaptureRenderer`] seam, blit the scaled bytes into
     /// the output (or hand the raw chunk to the renderer's save path),
-    /// advance the tile counter; when the queue drains, `FinishCapture`.
-    /// Returns the finish flag; `CaptureManager::draw_tick` runs
-    /// `CaptureInterface.EndCamera` (`:391`) and the App unpauses the
-    /// `GlobalTimerPaused` stand-in (`is_capturing`).
-    ///
-    /// The finish itself is deferred one tick (`finish_pending`): C#'s
-    /// `FinishCapture` saves `_outputData` while still inside the last
-    /// chunk's `DrawTick` (`:211-213` → `:372-375`), then nulls it, whereas
-    /// the port's save seam (`app/capture_driver.rs`) snapshots
-    /// `output_image()` BEFORE calling this method (`:436`). Finishing on
-    /// the drawing tick would hand that save the pre-last-chunk clone and
-    /// then drop the completed buffer — so the queue-drain arm only marks
-    /// the finish; the following tick (whose pre-call snapshot now holds the
-    /// whole image) performs the C# cleanup and reports `true`. A one-tick
-    /// delay of `EndCamera`/the save is the whole deviation.
+    /// advance the tile counter; when the queue drains, `FinishCapture` runs
+    /// in the SAME tick (`:212-215` → `:373-401`). Returns the finish flag;
+    /// `CaptureManager::draw_tick` then runs `CaptureInterface.EndCamera`
+    /// (`:394`) on that tick (CameraLock clears and the fade-out starts here,
+    /// matching C#). The completed output is parked in `finished_output` for
+    /// the App's save seam (`take_output_image`), which runs right after this
+    /// call on the same tick.
     pub(crate) fn draw_tick(&mut self, renderer: &mut dyn CaptureRenderer) -> bool {
         if self.active_settings.is_none() {
             return false;
-        }
-        if self.finish_pending {
-            self.finish_capture();
-            return true;
         }
         if let Some(chunk) = self.render_queue.pop_front() {
             let settings = self.active_settings.clone().expect("active above");
@@ -1568,10 +1546,10 @@ impl CaptureCamera {
             self.tiles_processed += (chunk.area.width * chunk.area.height) as f32;
         }
         if self.render_queue.is_empty() {
-            // The completed buffer stays readable for the App's pre-call
-            // snapshot; the next tick runs the C# cleanup (see the doc above).
-            self.finish_pending = true;
-            return false;
+            // `if (_renderQueue.Count == 0) FinishCapture();` (`:212-215`) —
+            // same tick as the last chunk's blit.
+            self.finish_capture();
+            return true;
         }
         false
     }
@@ -1582,40 +1560,36 @@ impl CaptureCamera {
     }
 
     /// `FinishCapture` (`CaptureCamera.cs:370-398`) minus the PNG write
-    /// retry loop (the seam's save path owns the file IO): the output
-    /// buffer drops, the settings clear. The App unpauses the
-    /// `GlobalTimerPaused` stand-in (`is_capturing`); `CaptureManager::draw_tick`
-    /// runs `CaptureInterface.EndCamera` (`:390-391`). Called one tick after
-    /// the last chunk (see `draw_tick`) so the save seam can snapshot the
-    /// completed buffer first; the `finish_pending` latch drops here.
+    /// retry loop (the seam's save path owns the file IO): the scaled output
+    /// buffer is parked for the App's save seam (`take_output_image`), the
+    /// camera output drops and the settings clear (so `IsCapturing` clears on
+    /// this tick, C# `:396`). `CaptureManager::draw_tick` runs
+    /// `CaptureInterface.EndCamera` (`:390-391`) on the same tick.
     pub(crate) fn finish_capture(&mut self) {
+        if self.output_image_size.0 > 0 && self.output_image_size.1 > 0 {
+            let (w, h) = self.output_image_size;
+            self.finished_output = self
+                .output_data
+                .take()
+                .map(|d| (d, w, h));
+        }
         self.output_data = None;
         self.active_settings = None;
-        self.finish_pending = false;
     }
 
-    /// The finished output image (the seam's save path writes it as
-    /// `Captures/<OutputName>.png`, `:375`). `None` until the deferred finish
-    /// tick: `output_data` is still being blitted while chunks remain and the
-    /// App's save seam snapshots it BEFORE `draw_tick`
-    /// (`app/capture_driver.rs:436`), so exposing it mid-capture would clone
-    /// the whole 16-67 MB buffer on every frame only to discard it
-    /// (a12-s36-4). `draw_tick` sets `finish_pending` after the last blit, so
-    /// the following call's pre-call snapshot — the one the save reads — is
-    /// the complete image.
+    /// Takes the completed output image parked by `finish_capture`
+    /// (`Captures/<OutputName>.png`, `:375`). `None` when the capture was
+    /// not scaled (no-scaling saves per chunk, `output_image_size` is
+    /// (0, 0)) or no capture has finished since the last take.
+    pub(crate) fn take_output_image(&mut self) -> Option<(Vec<u8>, i32, i32)> {
+        self.finished_output.take()
+    }
+
+    /// The finished output image (read-only view of `finished_output`).
     pub(crate) fn output_image(&self) -> Option<(&[u8], i32, i32)> {
-        // A no-scaling capture never fills `output_data` with an image (the
-        // per-chunk PNG save is the output; `output_image_size` is (0, 0)), so
-        // report NO image instead of the 16 MiB scratch (a12-s36-3).
-        if self.output_image_size.0 <= 0 || self.output_image_size.1 <= 0 {
-            return None;
-        }
-        if !self.finish_pending {
-            return None;
-        }
-        self.output_data
-            .as_deref()
-            .map(|d| (d, self.output_image_size.0, self.output_image_size.1))
+        self.finished_output
+            .as_ref()
+            .map(|(d, w, h)| (d.as_slice(), *w, *h))
     }
 
     /// `Dispose` (`CaptureCamera.cs:400-424`): the one-shot disposed latch.
@@ -2382,8 +2356,8 @@ mod tests {
         assert!(second.x + second.width > FRAMEBUFFER_PIXEL_SIZE);
         let mut renderer = RecordingRenderer::default();
         assert!(!cam.draw_tick(&mut renderer)); // chunk 0
-        assert!(!cam.draw_tick(&mut renderer)); // chunk 1 -> finish deferred
-        assert!(cam.draw_tick(&mut renderer)); // the deferred C# cleanup tick
+        assert!(cam.draw_tick(&mut renderer)); // chunk 1 -> finishes on the same tick
+        assert!(!cam.is_capturing());
         assert_eq!(renderer.saved.len(), 2);
         // `chunk.area` keeps the real tile rect (the `"<x>-<y>.png"` name).
         assert_eq!(renderer.saved[0].0, CaptureRect::new(0, 0, 128, 126));
@@ -2405,21 +2379,22 @@ mod tests {
         cam.capture(settings).unwrap();
         assert!(cam.is_capturing());
         let mut renderer = StubRenderer;
-        // One chunk: the drain tick renders (and blits) it, then DEFERS the
-        // finish so the completed output survives the App's pre-call
-        // snapshot (`app/capture_driver.rs:436`) — the a13-cap-01-1 witness:
-        // `output_data` is still readable right after the last chunk.
-        assert!(!cam.draw_tick(&mut renderer), "finish deferred one tick");
-        assert!(!cam.is_capturing(), "IsCapturing clears like C# (:394)");
+        // One chunk: the drain tick renders (and blits) it AND finishes in the
+        // same tick (`if (_renderQueue.Count == 0) FinishCapture();`,
+        // `CaptureCamera.cs:212-215`) — the completed output is parked for the
+        // App's save seam (`take_output_image`).
+        assert!(cam.draw_tick(&mut renderer), "finish runs on the drain tick");
+        assert!(!cam.is_capturing(), "IsCapturing clears like C# (:396)");
         assert_eq!(cam.get_progress(), 1.0);
         let (data, w, h) = cam
             .output_image()
-            .expect("the completed output survives the drain tick");
+            .expect("the completed output is parked for the save seam");
         assert_eq!((w, h), (126 * 16, 126 * 16));
         assert!(data[0..4].iter().all(|&b| b == 0xAB), "the last chunk was blitted");
-        // The next tick runs the deferred `FinishCapture`.
-        assert!(cam.draw_tick(&mut renderer));
-        assert!(cam.output_data.is_none(), "the output buffer dropped");
+        assert!(cam.output_data.is_none(), "the camera output buffer dropped");
+        assert!(cam.take_output_image().is_some(), "the App collects it same tick");
+        // A finished camera is idle again (`_activeSettings == null`).
+        assert!(!cam.draw_tick(&mut renderer));
         // A disposed camera refuses new captures (`:113`).
         cam.dispose();
         assert_eq!(
@@ -2449,10 +2424,12 @@ mod tests {
         // 128*126 of 200*126 tiles processed.
         let expected = (128 * 126) as f32 / (200 * 126) as f32;
         assert_eq!(cam.get_progress(), expected);
-        // The last chunk renders but the finish is deferred one tick, so the
-        // completed image (both columns blitted) is still takeable.
-        assert!(!cam.draw_tick(&mut renderer));
+        // The last chunk renders AND finishes on the same tick (`:212-215`),
+        // so the completed image (both columns blitted) is parked for the save
+        // seam.
+        assert!(cam.draw_tick(&mut renderer));
         assert!(!cam.is_capturing());
+        assert!(cam.output_data.is_none());
         let (data, w, h) = cam.output_image().expect("the completed image");
         assert_eq!((w, h), (200 * 16, 126 * 16));
         // The second chunk's first pixel past chunk 1's dest span: chunk 2
@@ -2471,8 +2448,8 @@ mod tests {
             data[last..last + 4].iter().all(|&b| b == 0xAB),
             "chunk 2 covers the tail"
         );
-        // The deferred C# cleanup tick.
-        assert!(cam.draw_tick(&mut renderer));
+        // The finished camera is idle again (no deferred cleanup tick).
+        assert!(!cam.draw_tick(&mut renderer));
         assert!(cam.output_data.is_none());
         assert!(!cam.is_capturing());
         // The C# counter overshoots: the 128-cap chunks sum 128+72 = 200

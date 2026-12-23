@@ -7,8 +7,8 @@
 //! | path | C# | cadence |
 //! | --- | --- | --- |
 //! | input change | `Player.TrySyncingInput` (`Player.cs:6852-6916`, called `:6732`/`:25288`) | the 12-field compare vs `Main.clientPlayer`; one `13` per changed tick |
-//! | state change | `Main.TrySyncingMyPlayer` (`Main.cs:17545-17703`, called `:17192` at netMode 1) | per-tick clone-compare: `5` per slot, `33` close flush, `40`, `142`, `36`, `16`/`42` (60-tick throttles), `50`+`13`, `99`/`115`, `13` (direction/shield/snapstone), `138` |
-//! | heartbeat | `Main.UpdateClient` (`Main.cs:64516-64553`) | `netPlayCounter++` wrap `>3600`; `%420` → one `13`; `%900` → `36`,`16`,`40` in that order |
+//! | state change | `Main.TrySyncingMyPlayer` (`Main.cs:17825-17983`, called `:17467` at netMode 1) | per-tick clone-compare: `5` per slot, `33` close flush, `40`, `142`, `36`, `16`/`42` (60-tick throttles), `50`+`13`, `99`/`115`, `13` (direction/shield/snapstone), `138` |
+//! | heartbeat | `Main.UpdateClient` (`Main.cs:66341-66355`) | `netPlayCounter++` wrap `>3600`; `%420` → one `13`; `%900` → `36`,`16`,`40` in that order |
 //!
 //! The clone bookkeeping: `13`'s writer copies the control fields into
 //! `Main.clientPlayer` (`NetMessage.cs:510-512` → `Player.OnControlsSynced`
@@ -17,7 +17,7 @@
 //! one [`ClientClone`] mirroring both.
 //!
 //! Event sites ported as helpers: `Hurt`'s `13`(knockback)+`16` pair
-//! (`Player.cs:38369-38377`), `HealEffect`'s `35` (`:4511-4518`), the
+//! (`Player.cs:38724-38731`), `HealEffect`'s `35` (`:4511-4518`), the
 //! stealth-edge `84`s (`:25744-25876`, `:44134-44141`, `:44469-44476`) and
 //! `TrySwitchingLoadout`'s `147` (`:5661-5674`).
 //!
@@ -56,6 +56,16 @@ pub(crate) enum PlayerSend {
     },
     /// `40 TalkNPC` (`NetMessage.cs:952-955`): `(short)talkNPC`.
     TalkNpc { npc: i16 },
+    /// `142 SyncProjectileTrackers` (`Main.cs:17879-17882`): the live
+    /// piggy-bank and void-lens trackers + the player id.
+    ProjectileTrackers {
+        player_id: u8,
+        piggy_bank: net::TrackedProjectileRef,
+        void_lens: net::TrackedProjectileRef,
+    },
+    /// `122 RequestTileEntityInteraction` (`Main.cs:17883-17886`): the anchor
+    /// clear (`entity_id = -1`) + the player id.
+    TileEntityInteraction { entity_id: i32, player_id: u8 },
     /// `50 PlayerBuffs` (`NetMessage.cs:996-1008`): the live ids, 0-terminated.
     Buffs { ids: Vec<u16> },
     /// `84 PlayerStealth` (`NetMessage.cs:1197-1203`): the float.
@@ -64,12 +74,12 @@ pub(crate) enum PlayerSend {
     Loadout { loadout: u8, hide_accessory: u16 },
     /// `5 PlayerInventory` (`NetMessage.cs:147-197`): one changed slot.
     Inventory { slot: i16 },
-    /// `33 SyncPlayerChest`'s close-transition arm (`Main.cs:17575-17593`):
+    /// `33 SyncPlayerChest`'s close-transition arm (`Main.cs:17856-17874`):
     /// `chest` is the LIVE (negative) index the writer carries; `name`
     /// present = the `editedChestName` flush (the `number2 == 1f` arm, text
     /// from the clone's chest).
     ChestClose { chest: i16, name: Option<String> },
-    /// `99 MinionRestTarget` / `115 MinionAttackTarget` (`Main.cs:17677-17684`)
+    /// `99 MinionRestTarget` / `115 MinionAttackTarget` (`Main.cs:17958-17965`)
     /// — unported bodies (M6-NET-5); the decision is recorded, no wire yet.
     MinionTarget { attack: bool },
     /// `55 AddPlayerBuffPvP` (`Player.cs:5264-5271`, `NetMessage.cs:1050-1054`)
@@ -78,7 +88,7 @@ pub(crate) enum PlayerSend {
     /// (`net.rs`'s `PlayerBuffPvp`); this intent carries the send DECISION
     /// until that wire merges (the drain parks it, the c27 body lands it).
     BuffPvp { player_id: u8, buff_type: u16, time: i32 },
-    /// `138 ClientSyncedInventory` (`Main.cs:17697-17700`) — a bodyless ping.
+    /// `138 ClientSyncedInventory` (`Main.cs:17978-17981`) — a bodyless ping.
     InventorySynced,
 }
 
@@ -125,7 +135,7 @@ pub(crate) fn try_syncing_input(now: &ControlState, clone: &ControlState, net_mo
         || now.last_use_success != clone.last_use_success
 }
 
-/// `Main.UpdateClient`'s counter block (`Main.cs:64522-64536`): the ++/wrap
+/// `Main.UpdateClient`'s counter block (`Main.cs:66341-66355`): the ++/wrap
 /// then the two modulo gates. Returns `(send_13, send_36_16_40)` — the trio
 /// fires in the order 36, 16, 40 (`:64533-64535`).
 pub(crate) fn update_client_beat(counter: &mut u32) -> (bool, bool) {
@@ -140,7 +150,7 @@ pub(crate) fn update_client_beat(counter: &mut u32) -> (bool, bool) {
     (*counter % 420 == 0, *counter % 900 == 0)
 }
 
-/// The `netLife`/`netMana` throttle pair (`Main.cs:17636-17661`): a change
+/// The `netLife`/`netMana` throttle pair (`Main.cs:17916-17943`): a change
 /// arms the flag; while the 60-tick timer runs it only decrements; at zero a
 /// flagged stat sends ONE report and re-arms the timer to 60.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -152,7 +162,7 @@ pub(crate) struct StatThrottle {
 }
 
 impl StatThrottle {
-    /// One tick of the `Main.cs:17636-17648` block. `changed` is the
+    /// One tick of the `Main.cs:17916-17929` block. `changed` is the
     /// stat-vs-clone compare; returns whether the report fires THIS tick.
     pub(crate) fn step(&mut self, changed: bool) -> bool {
         if changed {
@@ -174,7 +184,7 @@ impl StatThrottle {
     }
 }
 
-/// The zone compare (`Main.cs:17607-17635`): five BitsBytes + `townNPCs`,
+/// The zone compare (`Main.cs:17887-17915`): five BitsBytes + `townNPCs`,
 /// any difference sends `36`.
 pub(crate) fn zone_changed(
     now: (u8, u8, u8, u8, u8, u8),
@@ -321,7 +331,7 @@ pub(crate) fn add_buff_pre_apply(
     None
 }
 
-/// `Player.Hurt`'s client tail (`Player.cs:38369-38377`): netMode 1, local,
+/// `Player.Hurt`'s client tail (`Player.cs:38724-38731`): netMode 1, local,
 /// not quiet — the knockback-gated `13` FIRST (`!noKnockback &&
 /// hitDirection != 0 && (!mount.Active || !mount.Cart)`), then `16`. The
 /// caller (`player_sync_cadence`) collapses the three-clause gate into the
@@ -428,13 +438,13 @@ pub(crate) fn loadout_switch(
     }
 }
 
-/// `Main.TrySyncingMyPlayer`'s close-transition `33` (`Main.cs:17575-17593`):
+/// `Main.TrySyncingMyPlayer`'s close-transition `33` (`Main.cs:17856-17874`):
 /// the clone's chest was open (`>= 0`), the live one is closed (`< 0`). The
 /// writer's `number` is the LIVE chest (`Main.player[myPlayer].chest`,
 /// negative — so `NetMessage.cs:884-889` writes coords 0/0); the
 /// `editedChestName` flag picks the named arm, whose text reads
-/// `Main.chest[player.chest]` — the CLONE's chest (`:17581`), `None` when
-/// that array slot is null (`:17585-17587`). The flag clears on the named
+/// `Main.chest[player.chest]` — the CLONE's chest (`:17860`), `None` when
+/// that array slot is null (`:17864-17867`). The flag clears on the named
 /// arm only. Returns the intent when the edge fires.
 pub(crate) fn chest_close_flush(
     live_chest: i32,
@@ -469,7 +479,7 @@ pub(crate) fn buff_ids(buffs: &crate::buffs::BuffSlots) -> Vec<u16> {
         .collect()
 }
 
-/// The `Main.cs:17663-17676` buff compare: ANY slot's `buffType` differs →
+/// The `Main.cs:17944-17957` buff compare: ANY slot's `buffType` differs →
 /// `50` then `13`, in that order (times are not compared).
 pub(crate) fn buff_list_changed(
     now: &crate::buffs::BuffSlots,
@@ -483,10 +493,10 @@ pub(crate) fn buff_list_changed(
 }
 
 /// `Main.TrySyncingMyPlayer`'s `142`/`122` send intents (`Main.cs:17879-17886`),
-/// emitted between the `40` talk-NPC send and the `36` zone block. They stay
-/// outside [`PlayerSend`] until the `netglue` drain arms for
-/// `C2s::ProjectileTrackers` / `C2s::TileEntityInteraction` and the
-/// [`ClientClone`] anchor fields land (M6-NET-5).
+/// emitted between the `40` talk-NPC send and the `36` zone block. The tail
+/// maps them into [`PlayerSend::ProjectileTrackers`] /
+/// [`PlayerSend::TileEntityInteraction`]; the `netglue` drain sends them as
+/// `C2s::ProjectileTrackers` / `C2s::TileEntityInteraction`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PlayerAnchorSend {
     /// `142 SyncProjectileTrackers` (`Main.cs:17879-17882`,
@@ -562,16 +572,16 @@ pub(crate) fn anchor_tail_sends(
     clone.tile_entity_anchor = now.tile_entity_anchor;
 }
 
-/// The full `TrySyncingMyPlayer` decision pass (`Main.cs:17545-17703`), minus
+/// The full `TrySyncingMyPlayer` decision pass (`Main.cs:17825-17983`), minus
 /// the arrays the caller diffs (the `5`s) — this carries the scalar tail in
 /// the source's order: 33-close, 40, 142, 122, 36, 16, 42, 50+13, 99, 115,
 /// 13-direction, 13-shield, 13-snapstone, 138. The caller runs the `5` array
-/// diffs FIRST (`:17547-17574`) and passes `synced_any_inventory`. The
+/// diffs FIRST (`:17829-17855`) and passes `synced_any_inventory`. The
 /// `142` (voidLensChest/piggyBankProjTracker, `Main.cs:17879-17882`) and
 /// `122` (tileEntityAnchor, `:17883-17886`) decisions live in
-/// [`anchor_tail_sends`]/[`ClientAnchorState`]; they are not emitted from
-/// this tail yet (no `PlayerSend` 142/122 variants and no anchor fields on
-/// [`ClientClone`] — cross-file wiring, M6-NET-5).
+/// [`anchor_tail_sends`]/[`ClientAnchorState`]; the tail calls that helper
+/// between the `40` and `36` arms (its copy of the three fields is the
+/// `clientClone` tail's, `Player.cs:55203`/`:55206-55207`).
 #[derive(Clone, Debug)]
 pub(crate) struct ClientClone {
     pub controls: ControlState,
@@ -587,6 +597,7 @@ pub(crate) struct ClientClone {
     pub talk_npc: i32,
     pub minion_rest: (f32, f32),
     pub minion_attack: i32,
+    pub anchor: ClientAnchorState,
 }
 
 impl Default for ClientClone {
@@ -615,13 +626,14 @@ impl Default for ClientClone {
             talk_npc: -1,
             minion_rest: (0.0, 0.0),
             minion_attack: -1,
+            anchor: ClientAnchorState::default(),
         }
     }
 }
 
 /// The scalar tail of `TrySyncingMyPlayer` in emission order. `now_*` are the
 /// live values; the clone updates in place (the `clientClone` tail,
-/// `Main.cs:17702`). `chest_name` resolves the edited-name flush's source.
+/// `Main.cs:17982`). `chest_name` resolves the edited-name flush's source.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn try_syncing_my_player_tail(
     clone: &mut ClientClone,
@@ -639,19 +651,35 @@ pub(crate) fn try_syncing_my_player_tail(
     minion_attack: i32,
     controls: &ControlState,
     synced_any_inventory: bool,
+    anchor: ClientAnchorState,
+    my_player: u8,
     out: &mut Vec<PlayerSend>,
 ) {
-    // `:17575-17593` — the close-transition 33 (the flag clears on the send).
+    // `Main.cs:17856-17874` — the close-transition 33 (the flag clears on the send).
     if let Some(send) = chest_close_flush(live_chest, clone.chest, edited_chest_name, chest_name) {
         out.push(send);
     }
-    // `:17594-17597` — the talk-NPC change.
+    // `Main.cs:17875-17878` — the talk-NPC change.
     if talk_npc != clone.talk_npc {
         out.push(PlayerSend::TalkNpc {
             npc: talk_npc.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
         });
     }
-    // `:17607-17635` — the zone compare → 36.
+    // `Main.cs:17879-17886` — the 142 projectile-tracker and 122 tile-entity
+    // anchor-clear arms, before the zone compare.
+    let mut anchor_out = Vec::new();
+    anchor_tail_sends(&mut clone.anchor, anchor, my_player, &mut anchor_out);
+    for send in anchor_out {
+        out.push(match send {
+            PlayerAnchorSend::ProjectileTrackers { player_id, piggy_bank, void_lens } => {
+                PlayerSend::ProjectileTrackers { player_id, piggy_bank, void_lens }
+            }
+            PlayerAnchorSend::TileEntityInteraction { entity_id, player_id } => {
+                PlayerSend::TileEntityInteraction { entity_id, player_id }
+            }
+        });
+    }
+    // `Main.cs:17887-17915` — the zone compare → 36.
     if zone_changed(zones, clone.zones) {
         let (zone1, zone2, zone3, zone4, zone5, town_npcs) = zones;
         out.push(PlayerSend::Zone {
@@ -663,7 +691,7 @@ pub(crate) fn try_syncing_my_player_tail(
             town_npcs,
         });
     }
-    // `:17636-17661` — the two 60-tick stat throttles.
+    // `Main.cs:17916-17943` — the two 60-tick stat throttles.
     if clone.life.step(hp != clone.hp || max_hp != clone.max_hp) {
         out.push(PlayerSend::Life {
             hp: hp.clamp(0, i16::MAX as i32) as i16,
@@ -679,16 +707,16 @@ pub(crate) fn try_syncing_my_player_tail(
             max_mana: max_mana.clamp(0, i16::MAX as i32) as i16,
         });
     }
-    // `:17663-17676` — the buff list → 50 then 13.
+    // `Main.cs:17944-17957` — the buff list → 50 then 13.
     buff_list_changed(buffs, &clone.buff_type, out);
-    // `:17677-17684` — the minion targets (bodies unported, decisions kept).
+    // `Main.cs:17958-17965` — the minion targets (bodies unported, decisions kept).
     if minion_rest != clone.minion_rest {
         out.push(PlayerSend::MinionTarget { attack: false });
     }
     if minion_attack != clone.minion_attack {
         out.push(PlayerSend::MinionTarget { attack: true });
     }
-    // `:17685-17696` — direction / shieldRaised / accSnappingStoneLightUp,
+    // `Main.cs:17966-17977` — direction / shieldRaised / accSnappingStoneLightUp,
     // each its OWN 13 (three separate sends when all three changed).
     if controls.direction != clone.controls.direction {
         out.push(PlayerSend::Controls);
@@ -699,11 +727,12 @@ pub(crate) fn try_syncing_my_player_tail(
     if controls.snap_stone_light != clone.controls.snap_stone_light {
         out.push(PlayerSend::Controls);
     }
-    // `:17697-17700` — the inventory-synced ping.
+    // `Main.cs:17978-17981` — the inventory-synced ping.
     if synced_any_inventory {
         out.push(PlayerSend::InventorySynced);
     }
-    // `:17702` — the clientClone tail: the scalar set the next tick compares.
+    // `Main.cs:17982` — the clientClone tail: the scalar set the next tick compares.
+    // (The anchor fields were copied by `anchor_tail_sends` above.)
     clone.controls = *controls;
     clone.zones = zones;
     clone.hp = hp;
@@ -718,7 +747,7 @@ pub(crate) fn try_syncing_my_player_tail(
 }
 
 /// The `13` control-bit packing for `net::PlayerState.flags_a`/`flags_b`/
-/// `flags_d` (`NetMessage.cs:450-490`): the bits the port's control state
+/// `flags_d` (`NetMessage.cs:456-495`, `case 13`): the bits the port's control state
 /// reaches. The remaining unported bits (pulley/mount/…) ride false (the
 /// recorded two-client deviation).
 pub(crate) fn apply_control_bits(ps: &mut net::PlayerState, c: &ControlState) {
@@ -730,12 +759,12 @@ pub(crate) fn apply_control_bits(ps: &mut net::PlayerState, c: &ControlState) {
     ps.flags_a.set(5, c.use_item);
     ps.flags_a.set(6, c.direction == 1);
     ps.flags_a.set(7, c.dash);
-    ps.flags_b.set(5, c.shield_raised); // `NetMessage.cs:466`
+    ps.flags_b.set(5, c.shield_raised); // `NetMessage.cs:472`
     ps.flags_d.set(1, c.auto_reuse_all);
     ps.flags_d.set(2, c.down_hold);
     ps.flags_d.set(3, c.operating_entity);
     ps.flags_d.set(6, c.last_use_success);
-    ps.flags_d.set(7, c.snap_stone_light); // `NetMessage.cs:488`
+    ps.flags_d.set(7, c.snap_stone_light); // `NetMessage.cs:494`
 }
 
 #[cfg(test)]
@@ -773,7 +802,7 @@ mod tests {
         assert!(!try_syncing_input(&now, &base, 1));
     }
 
-    // --- UpdateClient's counter (Main.cs:64522-64536) ---
+    // --- UpdateClient's counter (Main.cs:66341-66355) ---
 
     #[test]
     fn the_client_beat_fires_13_every_420_and_the_trio_every_900() {
@@ -801,7 +830,7 @@ mod tests {
         assert!(!b13 && !trio && c == 1);
     }
 
-    // --- the netLife/netMana throttle (Main.cs:17636-17661) ---
+    // --- the netLife/netMana throttle (Main.cs:17916-17943) ---
 
     #[test]
     fn the_stat_throttle_sends_once_then_holds_for_60_ticks() {
@@ -814,7 +843,7 @@ mod tests {
         }
         assert_eq!(t.time, 1);
         // The decrement tick (timer 1 -> 0) never sends; the send is the
-        // following tick (`Main.cs:17640-17648` — L6-7).
+        // following tick (`Main.cs:17920-17928` — L6-7).
         assert!(!t.step(true), "the countdown tick at 1 -> 0 is silent");
         assert_eq!(t.time, 0);
         assert!(t.step(true), "the next tick sends the parked change");
@@ -828,7 +857,7 @@ mod tests {
         assert!(!t2.pending);
     }
 
-    // --- Hurt / HealEffect (Player.cs:38369-38377, :4511-4518) ---
+    // --- Hurt / HealEffect (Player.cs:38724-38731, :4511-4518) ---
 
     #[test]
     fn hurt_sends_the_knockback_13_then_the_16() {
@@ -999,11 +1028,11 @@ mod tests {
         assert!(!zone_changed((1, 2, 3, 4, 5, 6), (1, 2, 3, 4, 5, 6)));
     }
 
-    // --- the close-transition 33 (Main.cs:17575-17593) ---
+    // --- the close-transition 33 (Main.cs:17856-17874) ---
 
     #[test]
     fn the_chest_close_flush_rides_the_live_index_and_the_edited_name() {
-        // The writer's `number` is the LIVE chest (`Main.cs:17590` passes
+        // The writer's `number` is the LIVE chest (`Main.cs:17872` passes
         // `Main.player[myPlayer].chest`, negative) — the clone index only
         // gates the edge and feeds the name source.
         let s = chest_close_flush(-1, 7, true, || Some("Loot".into()));
@@ -1016,7 +1045,7 @@ mod tests {
         );
         let s = chest_close_flush(-1, 7, false, || Some("Loot".into()));
         assert_eq!(s, Some(PlayerSend::ChestClose { chest: -1, name: None }));
-        // The null-chest arm (`Main.cs:17585-17587`): edited, but the name
+        // The null-chest arm (`Main.cs:17864-17867`): edited, but the name
         // source is null — the nameless 33 still fires.
         let s = chest_close_flush(-1, 7, true, || None);
         assert_eq!(s, Some(PlayerSend::ChestClose { chest: -1, name: None }));
@@ -1024,7 +1053,7 @@ mod tests {
         assert_eq!(chest_close_flush(-1, -1, true, || None), None, "was closed");
     }
 
-    // --- the full scalar tail (Main.cs:17545-17703) ---
+    // --- the full scalar tail (Main.cs:17825-17983) ---
 
     #[test]
     fn the_tail_emits_in_the_csharp_order_and_clones_at_the_end() {
@@ -1051,6 +1080,8 @@ mod tests {
             -1,
             &ctl(),
             false,
+            ClientAnchorState::default(),
+            1,
             &mut out,
         );
         // Order: 36 (zones 0 → 1), 42 (mana 0 → 20). No 16 (hp matches the
@@ -1064,14 +1095,14 @@ mod tests {
         out.clear();
         try_syncing_my_player_tail(
             &mut clone, zones, 100, 100, 20, 20, &buffs, -1, false, || None,
-            -1, (0.0, 0.0), -1, &ctl(), false, &mut out,
+            -1, (0.0, 0.0), -1, &ctl(), false, ClientAnchorState::default(), 1, &mut out,
         );
         assert!(out.is_empty(), "the clone suppresses the unchanged pass");
         // A hurt to 80 hp: the life throttle sat at 0, so the 16 fires at
         // once; the mana throttle is still inside its 60-tick window.
         try_syncing_my_player_tail(
             &mut clone, zones, 80, 100, 20, 20, &buffs, -1, false, || None,
-            -1, (0.0, 0.0), -1, &ctl(), false, &mut out,
+            -1, (0.0, 0.0), -1, &ctl(), false, ClientAnchorState::default(), 1, &mut out,
         );
         assert_eq!(out, vec![PlayerSend::Life { hp: 80, max_hp: 100 }]);
         assert_eq!(clone.hp, 80);
@@ -1109,7 +1140,8 @@ mod tests {
         let mut out = Vec::new();
         try_syncing_my_player_tail(
             &mut clone, (0, 0, 0, 0, 0, 0), 0, 0, 0, 0, &buffs, -1, false,
-            || None, -1, (0.0, 0.0), -1, &c, true, &mut out,
+            || None, -1, (0.0, 0.0), -1, &c, true, ClientAnchorState::default(), 1,
+            &mut out,
         );
         // 50, 13 (buff pair), 13 (direction), 13 (shield), 13 (snapstone), 138.
         assert!(matches!(&out[0], PlayerSend::Buffs { ids } if ids == &vec![20]));
@@ -1212,6 +1244,57 @@ mod tests {
             out[1],
             PlayerAnchorSend::TileEntityInteraction { entity_id: -1, player_id: 7 }
         );
+    }
+
+    #[test]
+    fn the_tail_emits_40_142_122_36_in_order() {
+        use crate::net::TrackedProjectileRef;
+        let mut clone = ClientClone::default();
+        clone.anchor.tile_entity_anchor = 42;
+        let buffs = crate::buffs::BuffSlots::default();
+        let lens = TrackedProjectileRef { key: 0x10_2003, kind: 734 };
+        let anchor = ClientAnchorState {
+            void_lens_chest: lens,
+            piggy_bank_proj_tracker: TrackedProjectileRef::default(),
+            tile_entity_anchor: -1,
+        };
+        let mut out = Vec::new();
+        try_syncing_my_player_tail(
+            &mut clone,
+            (1, 0, 0, 0, 0, 0),
+            100,
+            100,
+            0,
+            20,
+            &buffs,
+            -1,
+            false,
+            || None,
+            3,
+            (0.0, 0.0),
+            -1,
+            &ctl(),
+            false,
+            anchor,
+            7,
+            &mut out,
+        );
+        assert_eq!(out.len(), 4);
+        assert_eq!(out[0], PlayerSend::TalkNpc { npc: 3 });
+        assert_eq!(
+            out[1],
+            PlayerSend::ProjectileTrackers {
+                player_id: 7,
+                piggy_bank: TrackedProjectileRef::default(),
+                void_lens: lens,
+            }
+        );
+        assert_eq!(
+            out[2],
+            PlayerSend::TileEntityInteraction { entity_id: -1, player_id: 7 }
+        );
+        assert!(matches!(out[3], PlayerSend::Zone { zone1: 1, .. }));
+        assert_eq!(clone.anchor, anchor);
     }
 
     #[test]

@@ -321,6 +321,12 @@ pub fn update_buff_frame(
             {
                 next = n;
             }
+            // c4477 — the orb stat adds/flags land AT THIS SLOT (C# adds
+            // them inline in the same `for j` chain: `:10506-10507` Might,
+            // `:10526` Life regen, `:10532-10535` Nebula Damage), so the f32
+            // addition order matches; then clear the accumulator.
+            fold_orb(p, &orb_e);
+            orb_e = OrbEffects::default();
         } else if matches!(buff, 192 | 321 | 396 | 62) {
             // `:10539` reads the LIVE `statLifeMax2`: the Lifeforce arm
             // (`:10275`) may have raised it earlier in this same slot
@@ -341,6 +347,12 @@ pub fn update_buff_frame(
             // lower-slot 192 is multiplied by a higher-slot 146 and an
             // upper-slot one is added after the multiply, like the C# chain.
             p.move_speed += std::mem::take(&mut booster_e.move_speed);
+            // c4477 — the booster stat adds / flags land AT THIS SLOT too
+            // (Sugar Rush 192 `:10010-10022`, Brain 321 `:10018-10021`,
+            // Mana Heat 396 `:10403-10416`, Ice Barrier 62 `:10537-10560`);
+            // then clear the accumulator.
+            fold_booster(p, &booster_e, &booster_s);
+            booster_e = BoosterEffects::default();
         } else if buff == 146 {
             // `:11074-11079` -- the Sunflower movement tier: `moveSpeed +=
             // 0.1f; moveSpeed *= 1.1f`, evaluated at THIS slot. Lower-slot
@@ -362,10 +374,14 @@ pub fn update_buff_frame(
             // dispatched (no double grant).
             let before = debuff_e.stat_life_max2;
             if apply_debuff_effect_arm(&mut debuff_e, buff, time, &debuff_ctx) {
-                // `:10275` writes the cap immediately (the debuff fold
-                // runs after the loop); carry the delta so a later Ice Barrier
-                // slot sees it, like the C# chain.
                 live_stat_life_max2 += debuff_e.stat_life_max2 - before;
+                // c4477 — fold this arm's writes AT THIS SLOT (C# adds each
+                // debuff stat inline in the chain): `:10132-10392`. The
+                // Dryad's Ward `thorns` clamp is sequential across slots, so
+                // carry the updated value into the cleared accumulator.
+                fold_debuff(p, &debuff_e);
+                debuff_e = DebuffEffects::default();
+                debuff_e.thorns = p.thorns;
             }
         } else {
             // The status/misc blocks: per-slot accumulators (the arms delete /
@@ -450,24 +466,15 @@ fn apply_status_slot(p: &mut Player, pool: &mut ProjectilePool, e: &StatusEffect
     for &proj in &e.pet_spawns {
         let cx = p.x + p.width * 0.5;
         let cy = p.y + p.height * 0.5;
-        // H2-7 — use the `SetDefaults` row when one exists (the 226 CrystalLeaf
-        // needs its 22×42 box + aiStyle 42); the raw `spawn` left it 0×0.
-        // `Projectile.NewProjectile` treats `X`/`Y` as the CENTRE and stores
-        // `position = (X - width/2, Y - height/2)` (`Projectile.cs:10943-10944`),
-        // so the half is subtracted here; `spawn*` take the top-left.
-        if let Some(data) = crate::projectile::proj_data(proj) {
-            pool.spawn_with_data(
-                proj,
-                cx - data.w as f32 * 0.5,
-                cy - data.h as f32 * 0.5,
-                0.0,
-                0.0,
-                0,
-                0.0,
-            );
-        } else {
-            pool.spawn(proj, 0, glam::Vec2::new(cx, cy), glam::Vec2::ZERO, 0, 0.0, false);
-        }
+        // H2-7 — the `SetDefaults` row when one exists (the 226 CrystalLeaf
+        // needs its 22×42 box + aiStyle 42); c4478 — the 13 late-pet kinds
+        // (127/200/208/209/210/236/268/269/314/319/324/398/499) now have their
+        // own `proj_data` rows too (`Projectile.cs:2190-2199`, `:2896-2915`,
+        // `:2996-3025`, `:3209-3218`, `:3572-3591`, `:4101-4110`, `:4154-4163`,
+        // `:4206-4215`, `:4826-4835`, `:5462-5471`), so the rowless fallback is
+        // only the last-resort stock 6×6 box. `spawn_pet_at_center` handles
+        // both paths with the same centre -> top-left conversion.
+        spawn_pet_at_center(pool, proj, cx, cy);
     }
     if e.crystal_leaf_dedupe {
         // `:11738-11748`: kill every owned 226 beyond the first.
@@ -538,6 +545,37 @@ fn apply_status_slot(p: &mut Player, pool: &mut ProjectilePool, e: &StatusEffect
         return j as i32 + 1; // Shimmering's `continue` -> advance
     }
     j as i32 + 1
+}
+
+/// `Projectile.NewProjectile` pet spawn at a CENTRE point (`Projectile.cs:
+/// 10943-10944`): `X`/`Y` is the projectile centre, so the stored top-left is
+/// `(X - width/2, Y - height/2)`. Uses the `proj_data` `SetDefaults` row when
+/// one exists; a rowless kind keeps the stock 6×6 `Projectile::default()` box
+/// (`projectile.rs::SIZE` = 6.0) centred the same way instead of passing the
+/// bare centre as the top-left (c4478/c4479/c4480). Both branches subtract
+/// half the box, so the centre conversion is consistent.
+fn spawn_pet_at_center(pool: &mut ProjectilePool, proj: u16, cx: f32, cy: f32) {
+    if let Some(data) = crate::projectile::proj_data(proj) {
+        pool.spawn_with_data(
+            proj,
+            cx - data.w as f32 * 0.5,
+            cy - data.h as f32 * 0.5,
+            0.0,
+            0.0,
+            0,
+            0.0,
+        );
+    } else {
+        pool.spawn(
+            proj,
+            0,
+            glam::Vec2::new(cx - 3.0, cy - 3.0),
+            Vec2::ZERO,
+            0,
+            0.0,
+            false,
+        );
+    }
 }
 
 /// The wave-E pet flag name -> pet projectile id (the `STATUS_PET_ARMS` rows).

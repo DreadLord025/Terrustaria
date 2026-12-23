@@ -223,7 +223,7 @@ pub(crate) fn respawn_enemy_id(net_id: i16) -> i16 {
 /// `world_sim/npcs.rs:12628`); `RevengeMarker.IsInvalid` (`:98-150` — needs
 /// the live event state in the 60-tick sweep, `world_sim/npcs.rs:9031-9038`).
 pub(crate) fn should_cache(n: &Npc) -> bool {
-    n.extra_value >= MIN_COINS_FOR_CACHING
+    n.extra_value >= MIN_COINS_FOR_CACHING as i32
         && !n.is_boss_kind()
         && !n.boss
         && !n.has_carrier()

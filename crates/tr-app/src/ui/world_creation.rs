@@ -1516,6 +1516,8 @@ fn starter_npc_records(
                 // -1 is the ledger's untouched sentinel; `SaveNPCs` writes 0 (the
                 // C# `townNpcVariationIndex` default).
                 variation_index: rec.variation.max(0),
+                // Starter records are never `homelessDespawn`.
+                homeless_despawn: false,
             })
         })
         .collect()
@@ -1600,12 +1602,11 @@ pub fn create_world_in(worlds_dir: &Path, draft: &NewWorldDraft) -> anyhow::Resu
     // `WorldFile.CreateMetadata` (`WorldFile.cs:600-604`): the generated
     // world takes the creation-start identity captured before the pipeline
     // ran (c0429 sync path) — CreationTime (Utc stand-in), the generator
-    // version literal and the GUID. The WorldId roll stays the
-    // `genRand.Next(int.MaxValue)` stand-in (`WorldGen.cs:11337`).
+    // version literal and the GUID. The WorldId rides the pipeline's Reset
+    // `genRand.Next(int.MaxValue)` draw (`WorldGen.cs:11364`, c3751/c3754).
     world.creation_time = created.creation_time;
     world.generator_version = created.generator_version;
     world.unique_id = created.unique_id;
-    world.world_id = identity.next_max(i32::MAX);
     // `WorldFile.SaveNewWorld` → `SaveWorld(resetTime: true)`
     // (`WorldFile.cs:851-855`): the new-world save applies
     // `ResetTempsToDayTime` (`:1006-1038`) before the write.
@@ -3053,7 +3054,7 @@ mod tests {
         let seed = u64::from_le_bytes(bytes[12..20].try_into().unwrap());
         assert_eq!(seed, 12345);
         // W4-c43: the created world owns its identity (`CreateMetadata:600-604`
-        // + the `WorldGen.cs:11337` WorldId roll's stand-in) — the v18 tail
+        // + the `WorldGen.cs:11364` WorldId Reset draw) — the v18 tail
         // carries it through the save.
         let (world, _) = tr_core::save::load(&path).unwrap();
         assert_eq!(world.generator_version, tr_core::wld::WORLD_GENERATOR_VERSION);

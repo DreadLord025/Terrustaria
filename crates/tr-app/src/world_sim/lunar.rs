@@ -334,11 +334,9 @@ pub fn update_moon_lord_countdown(app: &mut App) {
 
 /// `NPC.AnyoneNearCultists` (`NPC.cs:80290-80313`): the 2500×1500
 /// player-rect test around the cultist — the port reads the
-/// `AncientCultist`'s live rect against the player's.
+/// `AncientCultist`'s live rect against every active player's
+/// (`Main.player[i]`, `:80300-80310`): the host slot plus the peers.
 pub fn anyone_near_cultists(app: &App) -> bool {
-    let Some((px, py)) = app.player.as_ref().map(|p| p.center()) else {
-        return false;
-    };
     // `NPC.FindFirstNPC(437)` (`NPC.cs:80292`) — the **Cultist Tablet**, not
     // the Lunatic Cultist boss (439).
     let Some(c) = app
@@ -353,7 +351,18 @@ pub fn anyone_near_cultists(app: &App) -> bool {
     // player's equally sized `r` re-centred on `player.Center` (`:80298-80306`):
     // two 2500 × 1500 centred rects intersect iff the centres are within
     // 2500 × 1500 — the full extents, not the 1250 × 750 half-extents.
-    (px - ccx).abs() < 2500.0 && (py - ccy).abs() < 1500.0
+    let near = |px: f32, py: f32| (px - ccx).abs() < 2500.0 && (py - ccy).abs() < 1500.0;
+    let host_near = app
+        .player
+        .as_ref()
+        .is_some_and(|p| near(p.x + crate::player::WIDTH * 0.5, p.y + crate::player::HEIGHT * 0.5));
+    host_near
+        || app.remote_players.values().any(|p| {
+            near(
+                p.x + crate::player::WIDTH * 0.5,
+                p.y + crate::player::HEIGHT * 0.5,
+            )
+        })
 }
 
 /// `WorldGen.cs:86663-86665`'s slot test: the tower's 20-tile vertical and

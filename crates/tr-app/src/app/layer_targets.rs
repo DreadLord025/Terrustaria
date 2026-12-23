@@ -185,8 +185,9 @@ fn layer_projection_size(layer_size: (u32, u32)) -> [f32; 2] {
 /// caller's rain/gore/projectile passes, like the C#.
 ///
 /// `render_count` is `Main.renderCount`'s port (the lighting phase index,
-/// `LightingEngine.cs:90-103`); it advances one step per call
-/// (`IncrementState`, `:110-113`). Returns the accumulated tile stats.
+/// `LightingEngine.cs:82-115`); it advances one step per call
+/// (`IncrementState`, `:110-115`), resuming from `MinimapUpdate` (`:244`).
+/// Returns the accumulated tile stats.
 pub(crate) fn render_layer_targets(
     gpu: &tr_render::Gpu,
     renderer: &mut SpriteRenderer,
@@ -224,7 +225,7 @@ pub(crate) fn render_layer_targets(
     let camera_scaled_size = scaled_view_size(frame.screen, frame.zoom);
     // Park the frame's world range while the layer callbacks render their
     // own batches into the same slot (the C# keeps one spriteBatch per
-    // callback, `Main.cs:57374-57384`).
+    // callback, `Main.cs:58938-58995`).
     let parked_world = renderer.take_world();
     let count = *render_count;
     // The padded layer-target size (`Main.InitTargets`, `Main.cs:59794-
@@ -293,10 +294,11 @@ pub(crate) fn render_layer_targets(
     );
     // `DoDraw_Tiles_NonSolid` (`Main.cs:64998`).
     composite_one(gpu, renderer, family, compositor, SceneLayer::Tile2, frame, screen_position, camera_center, dst, now_secs);
-    // The extras block between the tile2 and tile composites:
-    // `DoDraw_Waterfalls` (`:64999`) + `DoDraw_DrawNPCsBehindTiles`
-    // (`:65011`) + `PostDrawTiles(false)`'s foliage/vines
-    // (`TileDrawing.cs:414-432`).
+    // The extras block between the tile2 and tile composites (`Main.cs:65092`
+    // → `:64999` → `:65011`): `PostDrawTiles(false)`'s foliage/vines (drawn
+    // inside `DoDraw_Tiles_NonSolid`, `TileDrawing.cs:414-432`) → 
+    // `DoDraw_Waterfalls` (`:64999`) → `DoDraw_DrawNPCsBehindTiles`
+    // (`:65011`).
     draw_direct_screen(gpu, renderer, frame, TileFilter::ScreenExtras, dst, now_secs, &mut stats);
     // `DoDraw_Tiles_Solid` (`Main.cs:65013`).
     composite_one(gpu, renderer, family, compositor, SceneLayer::Tile, frame, screen_position, camera_center, dst, now_secs);

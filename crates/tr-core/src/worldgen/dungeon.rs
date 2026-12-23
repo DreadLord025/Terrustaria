@@ -3030,6 +3030,29 @@ pub fn generate_dungeon_with_setup(
     } else {
         Vec::new()
     };
+    // `DungeonCrawler.cs:111-128` / `:133-183` — the spikes pass's
+    // `genVars.dungeonGenerationStyles` (the style-0 wrapper on classic, the
+    // quad [Cavern, evil, Jungle, current] under dualDungeons) and its
+    // `isCrackedBrick` set (`TileID.Sets.CrackedBricks` 481-483 plus every
+    // style's `BrickCrackedTileType` on a dual world).
+    let spike_style_list: Vec<super::dungeon_room_content::RoomStyle> = if dual {
+        let evil = if world.crimson {
+            super::dungeon_room_content::CRIMSON
+        } else {
+            super::dungeon_room_content::CORRUPTION
+        };
+        vec![
+            super::dungeon_room_content::CAVERN,
+            evil,
+            super::dungeon_room_content::JUNGLE,
+            pit_style,
+        ]
+    } else {
+        vec![pit_style]
+    };
+    let spike_cracked_bricks: Vec<u16> =
+        super::dungeon_room_content::DungeonTileSets::build(&spike_style_list, dual)
+            .is_cracked_brick;
     // `:479` — Spikes. a02-DF1-2: the `DungeonData.CanGenerateFeatureAt`
     // entrance term (`DungeonData.cs:134-137`, Dome/Tower refuse
     // `DungeonGlobalSpikes` inside their box) is live; the LivingWood/Beehive
@@ -3050,6 +3073,8 @@ pub fn generate_dungeon_with_setup(
                 entrance,
                 entrance_type,
                 room_refuses_spikes: false,
+                feature_bounds: &trap_bounds,
+                cracked_bricks: &spike_cracked_bricks,
             },
             r,
         );

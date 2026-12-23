@@ -17441,30 +17441,40 @@ registry (`dye.rs`, the 120 `BindShader` bindings of
 `DyeInitializer.LoadArmorDyes` + `LoadBasicColorDyes` verbatim with their
 1-based ids), the tick cache (`Player.c_head/c_body/c_legs` + the misc five;
 `snapshots` filled from `App.equip` next to `equipped`), and the render
-channel (`SpriteInstance.dye` в†’ a 48-row uniform table uploaded once вЂ” the
+channel (`SpriteInstance.dye` в†’ a 128-row (one row per C# shader id) uniform table uploaded once вЂ” the
 C# bakes the parameters at `BindShader` time too). The layerв†’cache mapping
 (`apply_dye`): helmet=`cHead`, the composite torso/shoulder/arm armor
 =`cBody`, the armor legs=`cLegs`, the mount strips=`cMount`
 (`Mount.currentShader`, `PlayerDrawSet.cs:432-437`).
 
 **HLSL reconstruction (the .fx bytecode is not in the decompile вЂ”
-`Main.Assets["PixelShader"]`, `Main.cs:10804`):** the port implements two
-cores in `sprite.wgsl` вЂ” `colored` = dye color Г— texel luminance (the same
-shape as the tile-paint `paint_recolor`), `gradient` = vertical
-uColorв†’uSecondaryColor lerp (uColor at the top) then the wash. The C#
-colors are constants (the item's own color is never read вЂ”
-`DyeInitializer.cs:16-140`). Deviations: `ArmorColoredAndBlack` and
-`ArmorColoredAndSilverTrim` ride the `colored` core (their dark/trim masks
-are inside the unavailable HLSL), the `ArmorBrightness*` family likewise;
-every other pass (rainbow/flame/ocean/noise/reflective/team/void/hades/
-wisp/... вЂ” 48 of the 120 bindings) renders **plain** until its pass is
-ported; `uSaturation` (`ArmorShaderData.cs:78,172-176`, `DyeInitializer`
-1.2/1.3/1.5) rides `DyeParamGpu.sat` into `sprite.wgsl`'s `dye_recolor`,
-which applies the reconstructed `mix(gray, color, sat)` fold (pinned by
+`Main.Assets["PixelShader"]`, `Main.cs:11107`):** the port carries every C#
+`BindShader` binding as its own uniform row in the C# 1-based shader-id space
+(120 rows; `dye::shader_id_for` = `GetShaderIdFromItemId`), and `DyeParam.mode`
+holds the pass identity (`dye::dye_mode`, 1..=41) so distinct C# passes never
+collapse into one slot: 1/2 `ArmorColored[Gradient]` = dye color Г— texel
+luminance (the same shape as the tile-paint `paint_recolor`), 3/4
+`ArmorColoredAndBlack[Gradient]` = wash on lit texels with dark texels kept
+black, 5/6 `ArmorColoredAndSilverTrim[Gradient]` = wash on colored texels with
+low-chroma (silver) texels kept, 7/8 `ArmorBrightness*` = texel Г— dye color,
+9/10/11/13 rainbow family = time-cycled hue, 19 `ArmorInvert` = inverted sRGB
+byte, 32 `ColorOnly` = flat `uColor` silhouette, and the remaining explicit
+`LoadArmorDyes` passes (12, 14..18, 20..31, 33..41 вЂ” twilight/acid/gel/fog/
+hades/solar/nebula/vortex/stardust/void/...) wash with the binding's C# colors
+(`uSecondaryColor` when the binding sets one; omitted `UseColor`/
+`UseSecondaryColor` restore C#'s `Vector3.One` default, `ArmorShaderData.cs:
+10-12`). Every mask/formula is a reconstruction: the per-pass HLSL bodies are
+not in the decompile, the noise images (`Images/Misc/noise`, `Images/Extra_156`),
+`uLightSource` (`ReflectiveArmorShaderData.cs`) and `uTargetPosition`
+(`TwilightDyeShaderData.cs`) are not sampled yet, and `TeamArmorShaderData`
+(1969) uses the default white color (no teams in the port). `uSaturation`
+(`ArmorShaderData.cs:78,172-176`, `DyeInitializer` 1.2/1.3/1.5) rides
+`DyeParamGpu.sat` into `sprite.wgsl`'s `dye_recolor`, which applies the
+reconstructed `mix(gray, color, sat)` fold (pinned by
 `dye::tests::param_table_fits_and_round_trips`; the vanilla HLSL is not in
-the decompile). The plain path is byte-identical: `dye == 0` returns the texel untouched (empty-dye
-screenshot SHA256-equal to the baseline; two dyed runs SHA256-equal; the
-diff vs the baseline is confined to the player's bbox).
+the decompile). The plain path is byte-identical: `dye == 0` returns the texel
+untouched (empty-dye screenshot SHA256-equal to the baseline; two dyed runs
+SHA256-equal; the diff vs the baseline is confined to the player's bbox).
 
 **Cache scope:** `UpdateItemDye`'s ~27 accessory effect-slot fields
 (`handOnSlotв†’cHandOn`, `backSlotв†’cBackpack/cTail/cBack`, ...) are not

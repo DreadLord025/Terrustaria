@@ -94,14 +94,14 @@ pub fn item_id_for_name(name: &str) -> Option<u16> {
 }
 
 /// `BuffID.Search.GetId` over the port's const-name table
-/// (`lang_tables::BUFF_ID`); an unknown name answers 0 (the C# `GetId`
-/// throws — the loadout files only carry registered names).
-pub fn buff_id_for_name(name: &str) -> i32 {
+/// (`lang_tables::BUFF_ID`). An unknown name is the C# `GetId`'s throw:
+/// `None` here, and [`deserialize`] rejects a file that carries one (as it
+/// rejects an out-of-range record index, which the C# array writes throw on).
+pub fn buff_id_for_name(name: &str) -> Option<i32> {
     lang_tables::BUFF_ID
         .iter()
         .find(|(_, n)| *n == name)
         .map(|(id, _)| *id)
-        .unwrap_or(0)
 }
 
 /// Newtonsoft's known list fields: a present value must be an array
@@ -149,7 +149,13 @@ fn bool_or_missing(v: &serde_json::Value, key: &str) -> bool {
     v.get(key).is_none_or(|x| x.is_boolean())
 }
 
-fn read_items(v: &serde_json::Value, key: &str) -> Option<Vec<ItemRecord>> {
+/// `ScenarioTestLoadout.Apply(Item[] items, List<ItemRecord>)` writes
+/// `items[record.Index]` for each record whose type name resolves
+/// (`ScenarioTestLoadout.cs:190-195`): a resolvable record whose index is
+/// outside `0..slot_count` is the C# `IndexOutOfRangeException`. The port
+/// surfaces that as a failed read (`None`) instead of silently dropping the
+/// record later in [`apply_items`].
+fn read_items(v: &serde_json::Value, key: &str, slot_count: usize) -> Option<Vec<ItemRecord>> {
     let mut out = Vec::new();
     if let Some(arr) = v.get(key).and_then(|x| x.as_array()) {
         for e in arr {
@@ -163,8 +169,15 @@ fn read_items(v: &serde_json::Value, key: &str) -> Option<Vec<ItemRecord>> {
             let Some(kind_name) = e.get("Type").and_then(|x| x.as_str()) else {
                 continue;
             };
+            let index = int_value(e, "Index").unwrap_or(0) as usize;
+            // A negative index wraps to a huge `usize` above, so this also
+            // catches the C# negative index. An unresolvable name skips the
+            // write in the C# (`TryGetId` false), so its index is never read.
+            if item_id_for_name(kind_name).is_some() && index >= slot_count {
+                return None;
+            }
             out.push(ItemRecord {
-                index: int_value(e, "Index").unwrap_or(0) as usize,
+                index,
                 kind_name: kind_name.to_string(),
                 prefix: int_value(e, "Prefix").unwrap_or(0) as u16,
                 stack: int_value(e, "Stack").unwrap_or(0) as u32,
@@ -177,7 +190,9 @@ fn read_items(v: &serde_json::Value, key: &str) -> Option<Vec<ItemRecord>> {
 /// `ScenarioTestLoadout.Deserialize` (`:193-196`): the JSON object's fields.
 /// A non-object or malformed JSON answers `None` (the `TryReadFromFilePath`
 /// catch, `:234-237`), as does a known key whose JSON type Newtonsoft could
-/// not bind (it would throw, `:195`).
+/// not bind (it would throw, `:195`), a resolvable record index outside its
+/// target array and an unknown buff name (the `Apply` array writes /
+/// `BuffID.Search.GetId` throws, `:165`/`:195`).
 pub fn deserialize(json: &str) -> Option<ScenarioTestLoadout> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     if !v.is_object() {
@@ -231,8 +246,16 @@ pub fn deserialize(json: &str) -> Option<ScenarioTestLoadout> {
             let Some(kind_name) = e.get("Type").and_then(|x| x.as_str()) else {
                 continue;
             };
+            let index = int_value(e, "Index").unwrap_or(0) as usize;
+            // `buffType[record.Index] = BuffID.Search.GetId(record.Type)`
+            // (`:165`): an out-of-range index or an unknown name throws in the
+            // C#; the port rejects the file (`None`) instead of skipping it or
+            // storing id 0.
+            if index >= crate::buffs::MAX_BUFFS || buff_id_for_name(kind_name).is_none() {
+                return None;
+            }
             buffs.push(BuffRecord {
-                index: int_value(e, "Index").unwrap_or(0) as usize,
+                index,
                 kind_name: kind_name.to_string(),
                 time: int_value(e, "Time").unwrap_or(0) as i32,
             });
@@ -247,10 +270,10 @@ pub fn deserialize(json: &str) -> Option<ScenarioTestLoadout> {
         mana: int_value(&v, "Mana").unwrap_or(0) as i32,
         mana_max: int_value(&v, "ManaMax").unwrap_or(0) as i32,
         minions,
-        items_inventory: read_items(&v, "Items_Inventory")?,
-        items_ammo: read_items(&v, "Items_Ammo")?,
-        items_armor: read_items(&v, "Items_Armor")?,
-        items_equipment: read_items(&v, "Items_Equipment")?,
+        items_inventory: read_items(&v, "Items_Inventory", inv::INV_SLOTS + 1)?,
+        items_ammo: read_items(&v, "Items_Ammo", inv::INV_SLOTS + 1)?,
+        items_armor: read_items(&v, "Items_Armor", ARMOR)?,
+        items_equipment: read_items(&v, "Items_Equipment", inv::MISC)?,
         buffs,
     })
 }
@@ -330,11 +353,12 @@ pub fn apply_items(slots: &mut [ItemSlot], records: &[ItemRecord], index_base: u
 }
 
 /// The C# applies both item lists to the WHOLE 59-slot `player.inventory`
-/// (`ScenarioTestLoadout.cs:100-101`; `Player.cs:1576`), so a record's
+/// (`ScenarioTestLoadout.cs:100-101`; `Player.cs:1560`), so a record's
 /// `Index` is absolute. The port's split arrays cover the same space: grid
 /// `0..50` → `inventory`, coins `50..54` → `equip.coins`, ammo `54..58` →
-/// `equip.ammo` (`inv::INV_SLOTS`). `Prepare` only fills 0..10 and 54..58
-/// (`:81-82`), but `Apply` honours whatever a file carries.
+/// `equip.ammo` (`inv::INV_SLOTS`), and the 59th slot `58` →
+/// `equip.trash` (`inventory[58]`). `Prepare` only fills 0..10 and 54..58
+/// (`:87-88`), but `Apply` honours whatever a file carries.
 fn apply_inventory_records(
     records: &[ItemRecord],
     inventory: &mut [ItemSlot; crate::item::INV],
@@ -343,6 +367,7 @@ fn apply_inventory_records(
     apply_items(inventory, records, 0);
     apply_items(&mut equip.coins, records, crate::item::INV);
     apply_items(&mut equip.ammo, records, crate::item::INV + inv::COINS);
+    apply_items(std::slice::from_mut(&mut equip.trash), records, inv::INV_SLOTS);
 }
 
 /// The row-preview twin of [`apply_items`] over a sparse `Option` array —
@@ -370,8 +395,9 @@ pub fn apply_items_sparse(
 
 /// `Item.IsAir` (`Item.cs:385-388`): `type <= 0 || stack <= 0`, read at a
 /// vanilla inventory index. The C# reads the whole 59-slot array
-/// (`Player.cs:498`), so the port's split arrays answer by index
-/// (`inv::INV_SLOTS`); an out-of-range index counts as air.
+/// (`Player.cs:498`), so the port's split arrays answer by index: the
+/// `inv::INV_SLOTS` carry slots then `equip.trash` for index 58; an
+/// out-of-range index counts as air.
 fn is_air_at(
     index: usize,
     inventory: &[ItemSlot; crate::item::INV],
@@ -385,6 +411,7 @@ fn is_air_at(
         i if i < inv::INV_SLOTS => {
             equip.ammo.get(i - crate::item::INV - inv::COINS).copied()
         }
+        i if i == inv::INV_SLOTS => Some(equip.trash),
         _ => None,
     };
     slot.is_none_or(|s| s.kind == 0 || s.count == 0)
@@ -420,9 +447,16 @@ pub fn apply(
         world.day_time = loadout.day_time;
         world.time = loadout.time_of_day as f64;
     }
+    // `:101-104`: the C# writes the PERMANENT `statLifeMax`/`statManaMax`
+    // (the port's `life_max_base`/`mana_max_base`); the effective `max_hp`
+    // (base of `statLifeMax2`, `player.rs` ResetEffects) and `mana_max`
+    // (`statManaMax2`, rebased from `mana_max_base` each tick) are seeded in
+    // the same tick so the change is live before the next ResetEffects.
     player.hp = loadout.life;
+    player.life_max_base = loadout.life_max;
     player.max_hp = loadout.life_max;
     player.mana = loadout.mana;
+    player.mana_max_base = loadout.mana_max;
     player.mana_max = loadout.mana_max;
     // `selectedItemState.Select(SelectedItem)` (`:99`).
     let air = is_air_at(loadout.selected_item, inventory, equip);
@@ -464,10 +498,14 @@ pub fn apply(
         rng,
     );
     // `Apply(player, Buffs)` (`:155-162`): direct slot writes, no AddBuff.
+    // `deserialize` already rejected unknown names / out-of-range indices
+    // (the C# `:165` throw); the guards stay for hand-built records.
     for record in &loadout.buffs {
-        if record.index < player.buffs.buff_type.len() {
-            player.buffs.buff_type[record.index] = buff_id_for_name(&record.kind_name);
-            player.buffs.buff_time[record.index] = record.time;
+        if let Some(id) = buff_id_for_name(&record.kind_name) {
+            if record.index < player.buffs.buff_type.len() {
+                player.buffs.buff_type[record.index] = id;
+                player.buffs.buff_time[record.index] = record.time;
+            }
         }
     }
 }
@@ -1193,11 +1231,62 @@ mod tests {
         assert_eq!(ammo[0], crate::item::EMPTY_SLOT);
     }
 
-    /// `buff_id_for_name` reverses the const table (`BuffID.Search.GetId`).
+    /// `buff_id_for_name` reverses the const table (`BuffID.Search.GetId`);
+    /// an unknown name is `None` (the C# `GetId` throw).
     #[test]
     fn the_buff_name_reverse_matches_the_table() {
-        assert_eq!(buff_id_for_name("WellFed"), 26);
-        assert_eq!(buff_id_for_name("NotABuff"), 0);
+        assert_eq!(buff_id_for_name("WellFed"), Some(26));
+        assert_eq!(buff_id_for_name("NotABuff"), None);
+    }
+
+    /// c6186/c6187/c6188/c6189 — the 59th `player.inventory` slot (absolute
+    /// index 58, `Player.cs:1560`) is the port's `equip.trash`: an
+    /// `Items_Inventory`/`Items_Ammo` record at 58 lands there and
+    /// `is_air_at(58)` reads it (`Player.cs:5125/5157`).
+    #[test]
+    fn index_58_lands_in_the_trash_slot_and_is_not_air() {
+        let mut inv = [crate::item::EMPTY_SLOT; crate::item::INV];
+        let mut equip = inv::EquipSlots::empty();
+        assert!(is_air_at(58, &inv, &equip), "an empty slot 58 is air");
+        let records = vec![ItemRecord {
+            index: 58,
+            kind_name: "CopperShortsword".into(),
+            prefix: 0,
+            stack: 1,
+        }];
+        apply_inventory_records(&records, &mut inv, &mut equip);
+        assert_eq!(
+            equip.trash.kind,
+            item_id_for_name("CopperShortsword").unwrap(),
+            "index 58 writes equip.trash (inventory[58])"
+        );
+        assert!(!is_air_at(58, &inv, &equip), "the trash slot now holds an item");
+        assert_eq!(inv[0], crate::item::EMPTY_SLOT, "the grid is untouched");
+    }
+
+    /// c6186 — a resolvable record index outside its C# array (inventory
+    /// 0..=58, armor 0..20, equipment 0..5) or an unknown buff name is
+    /// rejected at read (`None`) rather than silently skipped/zeroed; an
+    /// unknown ITEM name still skips (the C# `TryGetId` false arm).
+    #[test]
+    fn deserialize_rejects_out_of_range_indices_and_unknown_buff_names() {
+        let ok_slot_58 = r#"{ "Items_Inventory": [ { "Index": 58, "Type": "CopperShortsword", "Stack": 1 } ],
+            "Buffs": [ { "Index": 43, "Type": "WellFed", "Time": 10 } ] }"#;
+        assert!(deserialize(ok_slot_58).is_some(), "index 58 and buff 43 are valid");
+        let bad_inv = r#"{ "Items_Inventory": [ { "Index": 59, "Type": "CopperShortsword", "Stack": 1 } ] }"#;
+        assert!(deserialize(bad_inv).is_none(), "inventory index 59 is out of range");
+        let bad_neg = r#"{ "Items_Inventory": [ { "Index": -1, "Type": "CopperShortsword", "Stack": 1 } ] }"#;
+        assert!(deserialize(bad_neg).is_none(), "a negative index is out of range");
+        let bad_armor = r#"{ "Items_Armor": [ { "Index": 20, "Type": "CopperHelmet", "Stack": 1 } ] }"#;
+        assert!(deserialize(bad_armor).is_none(), "armor index 20 is out of range");
+        let bad_equip = r#"{ "Items_Equipment": [ { "Index": 5, "Type": "CopperHelmet", "Stack": 1 } ] }"#;
+        assert!(deserialize(bad_equip).is_none(), "misc-equip index 5 is out of range");
+        let bad_buff_idx = r#"{ "Buffs": [ { "Index": 44, "Type": "WellFed", "Time": 10 } ] }"#;
+        assert!(deserialize(bad_buff_idx).is_none(), "buff index 44 is out of range");
+        let bad_buff_name = r#"{ "Buffs": [ { "Index": 0, "Type": "NotABuff", "Time": 10 } ] }"#;
+        assert!(deserialize(bad_buff_name).is_none(), "an unknown buff name is rejected");
+        let unknown_item = r#"{ "Items_Inventory": [ { "Index": 99, "Type": "NoSuchItem", "Stack": 1 } ] }"#;
+        assert!(deserialize(unknown_item).is_some(), "unknown item names skip the write, index unchecked");
     }
 
     /// A staged player + world for the respawn witnesses — the

@@ -1,78 +1,80 @@
 //! The aiStyle-125 family — the Clumsy Slime Balloon
-//! (`NPC.AI_125_ClumsySlimeBalloon`, `NPC.cs:43688-43819`, dispatched
-//! at `:41120-41123`). W4-d33, research/25 row 125, CODE-ONLY MODE (no
+//! (`NPC.AI_125_ClumsySlimeBalloon`, `NPC.cs:44182-44313`, dispatched
+//! at `:41585-41588`). W4-d33, research/25 row 125, CODE-ONLY MODE (no
 //! compiler invoked; the witness tests below are written, not run).
 //!
 //! ## Census
 //!
 //! The family has exactly ONE vanilla member: the BoundTownSlimePurple
-//! 686 (`NPCID.BoundTownSlimePurple`, `ID/NPCID.cs:12049`; `SetDefaults`
-//! row `NPC.cs:17624-17639`) — the balloon carrying the trapped town
+//! 686 (`NPCID.BoundTownSlimePurple`, `ID/NPCID.cs:12443`; `SetDefaults`
+//! row `NPC.cs:17668-17683`) — the balloon carrying the trapped town
 //! slime. The census of `this.aiStyle = 125;` returns exactly that one
-//! hit (`:17628`) — no projectile-space user. The port's roster has no
-//! clumsy-balloon kind — the module lands UNWIRED (the
-//! `npc_ai_style73.rs` precedent).
+//! hit (`:17672`) — no projectile-space user. The port dispatches the
+//! arm live (`npc.rs`, `125 => axis_style125`).
 //!
 //! ## The machine
 //!
 //! The wind-drifting balloon (the aiStyle-113 sibling WITHOUT the
 //! slave): it pops on contact and frees the town slime.
 //!
-//! The first tick (`:43690-43695`, non-client): TargetClosest +
+//! The first tick (`:44184-44189`, non-client): TargetClosest +
 //! `localAI[0] = 1` + netUpdate. `spriteDirection = direction`,
-//! `rotation = vx * 0.05` (`:43696-43697`).
+//! `rotation = vx * 0.05` (`:44190-44191`).
 //!
-//! The target vector (`:43698-43714`): the Bottom-relative aim — the
+//! The target vector (`:44192-44208`): the Bottom-relative aim — the
 //! above-target tile count `(int)dy / -16` (zeroed when the facing
 //! disagrees with the sign), the distance.
 //!
-//! The pop gate (`:43715-43728`): `wet || collideX || (collideY &&
+//! The pop gate (`:44209-44222`): `wet || collideX || (collideY &&
 //! oldVy < 0)` — the `oldVx + direction*8` X-rewind, the no-face
 //! retarget, the facing flip + `vx = direction*2`, `life = -1`,
 //! `active = false`, netUpdate, the DeathSound — RETURN. The C# calls
 //! HitEffect between `life = -1` and `active = false`
-//! (`NPC.cs:44216-44218`); the port runs that ONE HitEffect from the
-//! canonical death arm below, never here.
+//! (`NPC.cs:44216-44218`); the port runs that ONE HitEffect inline in
+//! [`style125_step`] (the 686 arm below), before `active = false`.
 //!
-//! The collideY snap (`:43729-43733`): `oldVy > 0 ? 1 : -1` + the
+//! The collideY snap (`:44223-44227`): `oldVy > 0 ? 1 : -1` + the
 //! no-face retarget.
 //!
-//! The wind cruise (`:43734-43753`): the `3 + |windSpeedTarget|*2`
+//! The wind cruise (`:44228-44247`): the `3 + |windSpeedTarget|*2`
 //! cap, the 0.04 accel, the against-sign 0.15/0.1 double-accel, the
 //! clamp.
 //!
-//! The ground scan (`:43754-43774`): the `8 + num2`-deep
+//! The ground scan (`:44248-44268`): the `8 + num2`-deep
 //! direction-shifted column (solid OR liquid), the `< row + 5 + num2`
 //! near flag.
 //!
-//! The hover OR the ladder (`:43775-43818`): within 400 px AND sighted
+//! The hover OR the ladder (`:44269-44311`): within 400 px AND sighted
 //! — the INTEGER quarter-height compare, the ±0.035 accel with the
 //! sign-crossing double; else the 0.05/-0.1/-0.2 ladder caps 2/-4.
 //!
 //! ## The HitEffect 686 arm
 //!
-//! `NPC.cs:81752-81781` (the `life <= 0` gate): THREE gores of type
+//! `NPC.cs:82751-82784` (the `life <= 0` gate): THREE gores of type
 //! `1143 + Next(3)` at `Bottom + (0,-50).RotatedBy(rotation) +
 //! NextVector2Circular(15,15)`, velocity `NextVector2Circular(2,2)`
 //! then `vy -= NextFloat()` then `×4`; ONE gore 1146 with the (5,5)
-//! circle. The non-client release (`:81768-81780`): `position =
+//! circle. The non-client release (`:82771-82783`): `position =
 //! Bottom + (0, 48)`, `Transform(680)` (the TownSlimePurple — the
 //! outcome seam), the `unlockedSlimePurpleSpawn` latch (the wiring's
 //! world-state flag + the netMode-2 SendData 7).
 //!
 //! ONE execution: the C# calls `HitEffect()` exactly once from the pop
 //! (`NPC.cs:44217`), and the `active = false` that follows (`:44218`)
-//! means `checkDead` never reaches it again. The port runs it once too
-//! — from `npc_hit_effect_a::hit_effect` (the `:82751-82784` arm),
-//! reached by `death_hit_effect_dispatch` for the popped balloon in the
-//! same pass's dead set. [`style125_step`] does NOT re-run the burst
-//! (the former local copy doubled every pop: 8 gores, 2x the draws).
+//! means `checkDead` never reaches it again. The port runs it once too —
+//! INLINE in [`style125_step`] via `npc_hit_effect_a::balloon_686_burst`
+//! (the burst draws ride the same `RngKey::UpdateNpcs` stream at the
+//! pop turn); the balloon carries `Npc::balloon_pop_rewind`, so the
+//! canonical `death_hit_effect_dispatch` 686 arm skips its copy for a
+//! popped balloon (a strike-kill still pays it there).
 //!
 //! ## The collision box
 //!
-//! `GetTileCollisionParameters` (`NPC.cs:92821-92829`): the balloon's
-//! box extends DOWN 64 px and re-centres to width 32.
-//! [`balloon_collision_box`] ports it.
+//! `GetTileCollisionParameters` (`NPC.cs:94090-94164`, the 686 arm at
+//! `:94104-94112`): the balloon's box extends DOWN 64 px and re-centres
+//! to width 32, then the trailing re-anchor (`:94160-94163`) pulls Y
+//! back by `height - cHeight` (net: the top stays at `y`, the bottom
+//! drops 64 px). [`balloon_collision_box`] ports it.
 //!
 //! ## RNG order (by construction)
 //!
@@ -87,8 +89,7 @@
 //! ## FindFrame
 //!
 //! No case 686 exists in `NPC.FindFrame`;
-//! `Main.npcFrameCount[686] = 1`. Nothing to port.
-#![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
+//! `Main.npcFrameCount[686] = 1` (`Main.cs:2117`). Nothing to port.
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
@@ -97,8 +98,9 @@ use tr_core::gore::GorePool;
 use tr_core::tiledata::TILE_SOLID;
 use tr_core::{UnifiedRandom, World};
 
-/// The type-686 `SetDefaults` row (`NPC.cs:17624-17639`), verbatim.
+/// The type-686 `SetDefaults` row (`NPC.cs:17668-17683`), verbatim.
 /// The row writes NO HitSound (null — the balloon only pops).
+#[allow(dead_code)] // the wired step does not read the defaults row yet
 pub struct ClumsyBalloonDefaults {
     pub width: i32,
     pub height: i32,
@@ -106,7 +108,7 @@ pub struct ClumsyBalloonDefaults {
     pub damage: i32,
     pub defense: i32,
     pub life_max: i32,
-    /// `(SoundType, Style)` — `SoundID.NPCDeath63` (`SoundID.cs:1377`).
+    /// `(SoundType, Style)` — `SoundID.NPCDeath63` (`SoundID.cs:402`).
     pub death_sound: (i32, i32),
     pub knock_back_resist: f32,
     pub value: f32,
@@ -116,7 +118,8 @@ pub struct ClumsyBalloonDefaults {
     pub dont_take_damage_from_hostiles: bool,
 }
 
-/// `NPC.cs:17624-17639` — `else if (this.type == 686)`.
+/// `NPC.cs:17668-17683` — `else if (this.type == 686)`.
+#[allow(dead_code)] // the wired step does not read the defaults row yet
 pub const CLUMSY_BALLOON: ClumsyBalloonDefaults = ClumsyBalloonDefaults {
     width: 20,
     height: 20,
@@ -133,7 +136,8 @@ pub const CLUMSY_BALLOON: ClumsyBalloonDefaults = ClumsyBalloonDefaults {
     dont_take_damage_from_hostiles: true,
 };
 
-/// `Main.npcFrameCount[686]` = 1 (`Main.cs:67152`, the 680-689 row).
+/// `Main.npcFrameCount[686]` = 1 (`Main.cs:2117`, the 680-689 row).
+#[allow(dead_code)] // the wired step does not read the frame count yet
 pub const CLUMSY_BALLOON_FRAME_COUNT: u32 = 1;
 
 /// The per-tick environment.
@@ -154,7 +158,7 @@ pub struct Style125Env<'a> {
 /// The arm's per-tick side effects beyond the NPC state.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Style125Outcome {
-    /// The pop (`:43715-43728`): `life = -1` + `active = false`. The
+    /// The pop (`:44209-44222`): `life = -1` + `active = false`. The
     /// HitEffect burst is NOT run here (the canonical
     /// `npc_hit_effect_a` arm owns it, once per pop); the caller owes
     /// the pool removal.
@@ -162,13 +166,13 @@ pub struct Style125Outcome {
     /// The pop's `SoundEngine.PlaySound(this.DeathSound, position)`
     /// — `(type, style, x, y)` = NPCDeath63 `(4, 63)`.
     pub sounds: Vec<(i32, i32, f32, f32)>,
-    /// The HitEffect release (`:81771`): `Transform(680)` — the
+    /// The HitEffect release (`:82774`): `Transform(680)` — the
     /// TownSlimePurple. NOT produced by [`style125_step`] any more: the
     /// canonical `npc_hit_effect_a` arm owns the release (the position
     /// re-anchor `Bottom + (0,48)` + the transform request). Kept as
     /// the declared seam the adapter still drains.
     pub transform: Option<i32>,
-    /// The `unlockedSlimePurpleSpawn` latch (`:81772-81779`) — NOT
+    /// The `unlockedSlimePurpleSpawn` latch (`:82775-82782`) — NOT
     /// produced by [`style125_step`]; the canonical `npc_hit_effect_a`
     /// arm reports it and `death_hit_effect_dispatch` raises the world
     /// flag. Kept as the declared seam the adapter still drains.
@@ -195,7 +199,7 @@ fn math_sign(v: f32) -> i32 {
 
 /// The target slot's candidate — the style16 `target_of` fallback.
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
-    // `Main.player[this.target]` (`NPC.cs:43775`) indexes the fixed 256-slot
+    // `Main.player[this.target]` (`NPC.cs:44269`) indexes the fixed 256-slot
     // C# array, so the read can never miss; the port's slot-indexed slice may
     // be shorter (or empty in a test / front-end tick), so a stale slot
     // falls back to 0 and a missing slot to the inactive C# dummy
@@ -209,24 +213,31 @@ fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandida
 }
 
 /// `NPC.GetTileCollisionParameters`'s 686 arm
-/// (`NPC.cs:92821-92829`): the string-extended collision box (the
-/// fixed 64-px down-extension, the width-32 re-centre).
+/// (`NPC.cs:94104-94112`, trailing re-anchor `:94160-94163`): the
+/// string-extended collision box (the fixed 64-px down-extension, the
+/// width-32 re-centre, then the `height - cHeight` Y re-anchor that
+/// restores the top to `y`).
+#[allow(dead_code)] // the wired step does not pass the box to the integrator yet
 pub fn balloon_collision_box(x: f32, y: f32, w: i32, h: i32) -> (f32, f32, i32, i32) {
     let num = 64;
-    let cy = y + num as f32;
+    let mut cy = y + num as f32;
     let ch = h + num;
     let cw = 32;
     // `cPosition.X += cWidth / 2` reads the OLD width (the C# order).
     let cx = x + (w / 2) as f32 - (cw / 2) as f32;
+    // `if (cHeight != height) cPosition.Y += height - cHeight;` (`:94160-94163`).
+    if ch != h {
+        cy += h as f32 - ch as f32;
+    }
     (cx, cy, cw, ch)
 }
 
-/// One fixed step of the aiStyle-125 arm (`NPC.cs:43688-43819`), in C#
+/// One fixed step of the aiStyle-125 arm (`NPC.cs:44182-44313`), in C#
 /// order. The caller owns the movement integration (through
 /// [`balloon_collision_box`]) and drains [`Style125Outcome`].
 pub fn style125_step(npc: &mut Npc, env: &mut Style125Env<'_>) -> Style125Outcome {
     let mut out = Style125Outcome::default();
-    // `:43690-43695` — the first tick.
+    // `:44184-44189` — the first tick.
     if npc.local_ai[0] == 0.0 && env.net_mode != 1 {
         if !env.players.is_empty() {
             target_closest(npc, env.world, env.players, true, 125, env.ticker);
@@ -234,13 +245,13 @@ pub fn style125_step(npc: &mut Npc, env: &mut Style125Env<'_>) -> Style125Outcom
         npc.local_ai[0] = 1.0;
         npc.net_update = true;
     }
-    // `:43696-43697` — the facing + the tilt.
+    // `:44190-44191` — the facing + the tilt.
     npc.sprite_dir = npc.facing;
     npc.rotation = npc.vx * 0.05;
     let (w, h) = npc.size();
     let center = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
     let bottom = Vec2::new(npc.x + w / 2.0, npc.y + h);
-    // `:43698-43714` — the target vector.
+    // `:44192-44208` — the target vector.
     let mut dist = f32::INFINITY; // num
     let mut extra_depth = 0i32; // num2
     if npc.target >= 0 && (npc.target as usize) < env.players.len() {
@@ -257,7 +268,7 @@ pub fn style125_step(npc: &mut Npc, env: &mut Style125Env<'_>) -> Style125Outcom
             }
         }
     }
-    // `:43715-43728` — the pop gate.
+    // `:44209-44222` — the pop gate.
     if npc.wet || npc.collide_x || (npc.collide_y && npc.old_vy < 0.0) {
         let rewind = npc.old_vx + npc.facing as f32 * 8.0;
         npc.x -= rewind;
@@ -268,24 +279,35 @@ pub fn style125_step(npc: &mut Npc, env: &mut Style125Env<'_>) -> Style125Outcom
         npc.facing *= -1;
         npc.vx = npc.facing as f32 * 2.0;
         npc.hp = -1; // `this.life = -1`
-        // `HitEffect()` (`:44217`) is NOT re-run here: it executes exactly
-        // once, from the canonical `npc_hit_effect_a::hit_effect` 686 arm,
-        // which the death pass reaches for this balloon (it is in the same
-        // pass's dead set). A local copy here doubled every pop (8 gores,
-        // 2x the draws) — the C# calls it once, before `active = false`.
+        // `HitEffect()` (`NPC.cs:44217`) runs INLINE here, before `active =
+        // false`: the 686 `life <= 0` arm (`NPC.cs:82751-82784`) — the 3+1
+        // gore burst at `Bottom + (0,-50).RotatedBy(rotation)`; then, on
+        // `netMode != 1`, `position = Bottom + (0,48)`, `Transform(680)`
+        // and the `unlockedSlimePurpleSpawn` latch (`:82771-82783`).
+        crate::npc_hit_effect_a::balloon_686_burst(npc, &mut *env.gore, &mut *env.rng, env.world);
+        if env.net_mode != 1 {
+            npc.x += w / 2.0;
+            npc.y += h + 48.0;
+            out.transform = Some(680);
+            if !env.world.unlocked_slime_purple_spawn {
+                out.unlock_purple_slime = true;
+            }
+        }
         out.died = true; // `active = false`
         npc.net_update = true;
+        // `SoundEngine.PlaySound(DeathSound, position)` (`:44220`): AFTER
+        // HitEffect, so the non-client plays at the re-anchored position.
         out.sounds.push((4, 63, npc.x, npc.y));
         return out;
     }
-    // `:43729-43733` — the collideY snap.
+    // `:44223-44227` — the collideY snap.
     if npc.collide_y {
         npc.vy = if npc.old_vy > 0.0 { 1.0 } else { -1.0 };
         if !env.players.is_empty() {
             target_closest(npc, env.world, env.players, false, 125, env.ticker);
         }
     }
-    // `:43734-43753` — the wind cruise.
+    // `:44228-44247` — the wind cruise.
     let cap = 3.0 + env.wind_speed_target.abs() * 2.0; // num4
     if math_sign(npc.vx) != npc.facing || npc.vx.abs() < cap {
         npc.vx += npc.facing as f32 * 0.04;
@@ -299,7 +321,7 @@ pub fn style125_step(npc: &mut Npc, env: &mut Style125Env<'_>) -> Style125Outcom
             npc.vx = npc.facing as f32 * cap;
         }
     }
-    // `:43754-43774` — the ground scan (8 + num2 deep).
+    // `:44248-44268` — the ground scan (8 + num2 deep).
     let col = ((npc.x + (w as i32 / 2) as f32) / 16.0) as i32 + npc.facing;
     let row = ((npc.y + h) / 16.0) as i32;
     let mut no_ground = true; // flag
@@ -317,7 +339,7 @@ pub fn style125_step(npc: &mut Npc, env: &mut Style125Env<'_>) -> Style125Outcom
             break;
         }
     }
-    // `:43775-43818` — the hover OR the gravity ladder.
+    // `:44269-44311` — the hover OR the gravity ladder.
     let p = target_of(npc, env.players);
     let sighted = crate::projectile::can_hit(
         env.world,
@@ -403,7 +425,7 @@ mod tests {
         World::new("t".into(), 400, 300)
     }
 
-    /// `NPC.cs:17624-17639` — the SetDefaults row, field by field.
+    /// `NPC.cs:17668-17683` — the SetDefaults row, field by field.
     #[test]
     fn w4_d33_s125_the_defaults_row() {
         let d = &CLUMSY_BALLOON;
@@ -418,7 +440,7 @@ mod tests {
         assert_eq!(CLUMSY_BALLOON_FRAME_COUNT, 1);
     }
 
-    /// `:43690-43697` — the first tick + the facing/tilt writes.
+    /// `:44184-44191` — the first tick + the facing/tilt writes.
     #[test]
     fn w4_d33_s125_the_first_tick() {
         let w = air();
@@ -444,7 +466,7 @@ mod tests {
         assert_eq!(n.rotation, 0.1, "vx 2 * 0.05");
     }
 
-    /// `:43715-43728` — the pop: the rewind, the facing flip, life -1,
+    /// `:44209-44222` — the pop: the rewind, the facing flip, life -1,
     /// the death flag, the DeathSound. The HitEffect burst/Transform/
     /// unlock latch are NOT this step's any more: they run once from the
     /// canonical `npc_hit_effect_a::hit_effect` 686 arm (the death pass),
@@ -491,7 +513,7 @@ mod tests {
         assert!(!out.unlock_purple_slime);
     }
 
-    /// `:43734-43753` — the wind cruise: the 3 + |wind|*2 cap, the
+    /// `:44228-44247` — the wind cruise: the 3 + |wind|*2 cap, the
     /// 0.04 accel, the against-sign 0.1 double-accel.
     #[test]
     fn w4_d33_s125_the_wind_cruise() {
@@ -521,16 +543,17 @@ mod tests {
         );
     }
 
-    /// `NPC.cs:92821-92829` — the string-extended collision box.
+    /// `NPC.cs:94090-94164` — the string-extended collision box (686 arm
+    /// + trailing Y re-anchor: the top returns to `y`).
     #[test]
     fn w4_d33_s125_the_collision_box() {
         let (x, y, w, h) = balloon_collision_box(100.0, 100.0, 20, 20);
-        assert_eq!((y, h), (164.0, 84));
+        assert_eq!((y, h), (100.0, 84));
         assert_eq!(w, 32);
         assert_eq!(x, 100.0 + 10.0 - 16.0);
     }
 
-    /// `:43729-43733` — the collideY snap (the oldVy sign).
+    /// `:44223-44227` — the collideY snap (the oldVy sign).
     #[test]
     fn w4_d33_s125_the_collide_y_snap() {
         let w = air();

@@ -281,14 +281,15 @@ fn harpy_charm_effect(
     }
 }
 
-/// `Projectile.ApplyHarpyCharm` (`Projectile.cs:57796-57824`): the π
-/// turn toward the target (`Utils.rotateTowards`, `:57801`), the
-/// `velocity *= 1f` no-op (`:57802`), the bit writes (`:57803-57813`)
-/// and the 300-tick life cap (`:57814-57817`). The `SendData(27)`
-/// (`:57818`) folds to `net_update`; the particle request (`:57819-
-/// 57823`) spawns no port particle layer, but keeps `Spawn_HarpyCharm`'s
-/// cue (`ParticleOrchestrator.cs:512`) and its `Main.rand` draws
-/// (`:529-532`, `:551-554`, `:561`).
+/// `Projectile.ApplyHarpyCharm` (`Projectile.cs:58762-58799`): the pi
+/// turn toward the target (`Utils.rotateTowards`, `:58767`), the
+/// `velocity *= 1f` no-op (`:58768`), the bit writes (`:58769-58779`,
+/// item flags `:58765-58766`) and the 300-tick life cap (`:58780-58783`).
+/// The `SendData(27)` (`:58784`) folds to `net_update`; the particle
+/// request (`:58785-58798`, `RequestParticleSpawn` `:58794-58798`)
+/// spawns no port particle layer (renderer skip, research/15), but keeps
+/// `Spawn_HarpyCharm`'s cue (`ParticleOrchestrator.cs:512`) and its
+/// `Main.rand` draws (`:529-532`, `:551-554`, `:561`).
 fn apply_harpy_charm(
     p: &mut Projectile,
     npcs: &[Npc],
@@ -298,11 +299,11 @@ fn apply_harpy_charm(
     audio: CharmAudio<'_>,
 ) {
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-    // `:57798-57801` — maxChange π, the turn toward the NPC centre.
+    // `:58764-58767` — maxChange π, the turn toward the NPC centre.
     p.vel = rotate_towards(center, p.vel, npc_center(&npcs[target]), std::f32::consts::PI);
-    // `:57802` — `velocity *= 1f` (the C# no-op, kept for the cite).
+    // `:58768` — `velocity *= 1f` (the C# no-op, kept for the cite).
     p.vel *= 1.0;
-    // `:57803-57813` — the bit writes: HarpyCharmed always; the
+    // `:58769-58779` — the bit writes: HarpyCharmed always; the
     // PhoenixQuivered bit iff itemID 6181, SeraphNecklaced iff 6180.
     let mut b = bits(p) | HARPY_CHARMED;
     if item_id == 6181 {
@@ -312,14 +313,16 @@ fn apply_harpy_charm(
         b |= SERAPH_NECKLACED;
     }
     p.ai[2] = f32::from_bits(b);
-    // `:57814-57817` — the life cap.
+    // `:58780-58783` — the life cap.
     if p.time_left > 300 {
         p.time_left = 300;
     }
-    // `:57818` — the sync send folds to the flag.
+    // `:58784` — the sync send folds to the flag.
     p.net_update = true;
-    // `:57819-57823` — the `ParticleOrchestrator` request. The body is
-    // unported, but `Spawn_HarpyCharm` plays its cue
+    // `:58785-58798` — the `ParticleOrchestrator` request. The particle
+    // body is the documented renderer skip (research/15: no particle
+    // renderer; the FadingParticle/PrettySparkle requests are dropped
+    // project-wide), but `Spawn_HarpyCharm` plays its cue
     // (`ParticleOrchestrator.cs:512`) and then burns `Main.rand` in the
     // fading/sparkle loops (`:529-532`, `:551-554`, `:561`), so those
     // draws run here on the `UpdatePlayers` stream in C# order: sound
@@ -333,8 +336,13 @@ fn apply_harpy_charm(
             let _ = play_harpy_charm_sound(audio, center, item_id, rng);
         }
         CharmAudio::Legacy(audio) => {
-            let cue = if item_id == 6181 { "Item20" } else { "Item39" };
+            // Bank keys are `Item_39`/`Item_20` (`audio.rs` SFX_CUES); the
+            // legacy `&Audio` sink (`play_at`) still burns the C# case-2
+            // pitch roll (`LegacySoundPlayer.cs:631-633`) on `rng` BEFORE
+            // the particle loops (C# order: `:512` then `:514-561`).
+            let cue = if item_id == 6181 { "Item_20" } else { "Item_39" };
             audio.play_at(cue, center.x, center.y, 1.0);
+            let _ = rng.next_range(-6, 7);
         }
     }
     harpy_charm_particle_draws(rng, item_id);
@@ -368,12 +376,15 @@ fn play_harpy_charm_sound(
 }
 
 /// `ParticleOrchestrator.Spawn_HarpyCharm`'s `Main.rand` draws
-/// (`ParticleOrchestrator.cs:472-591`), kept for stream parity although
-/// the particle bodies themselves are unported.
+/// (`ParticleOrchestrator.cs:472-591`), kept for stream parity; the
+/// FadingParticle/PrettySparkle bodies (`:514-535` / `:536-557` /
+/// `:558-590`, added to `Main.ParticleSystem_World_OverPlayers`) are the
+/// documented renderer skip (research/15: no particle renderer exists;
+/// every orchestrator site drops the RNG-free pool requests).
 ///
 /// Per fading particle (`num2` loop `:514-535`, `num3` loop `:536-557`):
-/// `movementVector.RotatedByRandom` = 2 `NextDouble` (`Utils.cs:1697-
-/// 1700`) + `NextFloat` (`:529`/`:551`) + `NextFloat` (`:531`/`:553`) +
+/// `movementVector.RotatedByRandom` = 2 `NextDouble` (`Utils.cs:1777-
+/// 1780`) + `NextFloat` (`:529`/`:551`) + `NextFloat` (`:531`/`:553`) +
 /// `NextFloatDirection` (`:532`/`:554`) = 5 draws. `num2`=4 / `num3`=3
 /// (6166) and 8 / 6 (6180, 6181 — each `*= 2` at `:500-511`), plus the
 /// pretty sparkle's `Next(20, 40)` (`:561`): **36 draws (6166) / 71
@@ -383,7 +394,7 @@ fn harpy_charm_particle_draws(rng: &mut UnifiedRandom, item_id: u16) {
     let doubled = item_id == 6180 || item_id == 6181;
     let (num2, num3): (i32, i32) = if doubled { (8, 6) } else { (4, 3) };
     for _ in 0..(num2 + num3) {
-        rng.next_double(); // RotatedByRandom (`Utils.cs:1697-1700`)
+        rng.next_double(); // RotatedByRandom (`Utils.cs:1777-1780`)
         rng.next_double(); // RotatedByRandom
         rng.next_float(); // `:529`/`:551` — the velocity scale
         rng.next_float(); // `:531`/`:553` — the rotation

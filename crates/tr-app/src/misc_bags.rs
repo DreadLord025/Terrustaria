@@ -51,7 +51,7 @@
 
 #![allow(dead_code)] // the clicks.rs dispatch lands with the wiring commit
 
-use crate::boss_bags::{BagGrant, quick_spawn, range};
+use crate::boss_bags::{BagGrant, GrantSink, quick_spawn, range};
 use crate::prefix::PrefixRandom;
 
 /// The misc-bag kinds this module opens (`ItemID.cs`: HerbBag 3093,
@@ -110,7 +110,7 @@ pub fn consume_item_loc(
 /// `Player.OpenHerbBag(int bagType)` (`Player.cs:9367-9441`): 2-4
 /// herbs (+1 on a 1/3), each a 14-way pick with a 2-4 stack (+1-4 on
 /// a 1/3).
-pub fn open_herb_bag<R: PrefixRandom + ?Sized>(rng: &mut R, out: &mut Vec<BagGrant>) {
+pub fn open_herb_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(rng: &mut R, out: &mut S) {
     let mut num = range(rng, 2, 5); // `:9370`
     if rng.next_max(3) == 0 {
         num += 1; // `:9371-9374`
@@ -130,7 +130,7 @@ pub fn open_herb_bag<R: PrefixRandom + ?Sized>(rng: &mut R, out: &mut Vec<BagGra
 
 /// `Player.OpenCanofWorms(int sourceItemType)` (`Player.cs:9443-9455`):
 /// 5-8 worms, a 3/10 enchanted-nightcrawler tail, a 1/20 gold-worm pet.
-pub fn open_can_of_worms<R: PrefixRandom + ?Sized>(rng: &mut R, out: &mut Vec<BagGrant>) {
+pub fn open_can_of_worms<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(rng: &mut R, out: &mut S) {
     let worms = range(rng, 5, 9);
     quick_spawn(rng, out, 2002, worms); // `:9446`
     if rng.next_max(10) < 3 {
@@ -144,7 +144,7 @@ pub fn open_can_of_worms<R: PrefixRandom + ?Sized>(rng: &mut R, out: &mut Vec<Ba
 
 /// `Player.OpenOyster(int sourceItemType)` (`Player.cs:9457-9476`):
 /// the 1/4-gated pearl chain + the ALWAYS-granted Shucked Oyster.
-pub fn open_oyster<R: PrefixRandom + ?Sized>(rng: &mut R, out: &mut Vec<BagGrant>) {
+pub fn open_oyster<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(rng: &mut R, out: &mut S) {
     if rng.next_max(4) == 0 {
         // `:9460-9474` — the nested pearl chain.
         if rng.next_max(10) == 0 {
@@ -160,7 +160,7 @@ pub fn open_oyster<R: PrefixRandom + ?Sized>(rng: &mut R, out: &mut Vec<BagGrant
 
 /// `Player.OpenChilletEgg(int itemType)` (`Player.cs:9491-9500`): the
 /// 1/2 Chillet / Chillet Ignis pick.
-pub fn open_chillet_egg<R: PrefixRandom + ?Sized>(rng: &mut R, out: &mut Vec<BagGrant>) {
+pub fn open_chillet_egg<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(rng: &mut R, out: &mut S) {
     let mut item = 5665; // `:9494`
     if rng.next_max(2) == 0 {
         item = 5666; // `:9495-9498`
@@ -174,11 +174,11 @@ pub fn open_chillet_egg<R: PrefixRandom + ?Sized>(rng: &mut R, out: &mut Vec<Bag
 /// getGoodWorld-gated 1/5 and the 1/4 tails.
 /// The Golden Key CONSUME gate lives in the dispatch
 /// (`ItemSlot.cs:1838`), not here.
-pub fn open_lock_box<R: PrefixRandom + ?Sized>(
+pub fn open_lock_box<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     remix: bool,
     get_good_world: bool,
     rng: &mut R,
-    out: &mut Vec<BagGrant>,
+    out: &mut S,
 ) {
     // `:9401-9405` — the degenerate one-pass while.
     // `:9407-9416` — the Next(7) switch (case 4 remix-swaps).
@@ -218,10 +218,10 @@ pub fn open_lock_box<R: PrefixRandom + ?Sized>(
 /// the 5-way underworld-weapon pick (the remix list swaps 112 → 683),
 /// the 1/5 tail. The Shadow Key PRESENCE gate lives in the dispatch
 /// (`ItemSlot.cs:1846`), not here.
-pub fn open_shadow_lockbox<R: PrefixRandom + ?Sized>(
+pub fn open_shadow_lockbox<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     remix: bool,
     rng: &mut R,
-    out: &mut Vec<BagGrant>,
+    out: &mut S,
 ) {
     // `:9314-9316` — the degenerate one-pass while.
     // `:9317-9321` — NextFromList = one Next(5); the classic pick is
@@ -239,6 +239,7 @@ pub fn open_shadow_lockbox<R: PrefixRandom + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::boss_bags::BagGrant;
     use std::collections::VecDeque;
     use tr_core::UnifiedRandom;
 

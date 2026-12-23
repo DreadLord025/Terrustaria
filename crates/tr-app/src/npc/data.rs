@@ -196,7 +196,6 @@ impl SlimeVariant {
     /// The base `NPC.width`/`height` of [`Self::base_type`] BEFORE the
     /// variant's `sizeScaleOverride`: type 1 is 24x18 (`NPC.cs:8614-8615`),
     /// type 81 is 40x30 (`NPC.cs:9880-9881`).
-    #[allow(dead_code)] // F193: consumer wiring is the cross-file remainder.
     pub fn base_size(self) -> (f32, f32) {
         match self {
             SlimeVariant::Slimeling => (40.0, 30.0),
@@ -212,14 +211,12 @@ impl SlimeVariant {
     /// override is re-curved first by `SetDefaults` (`NPC.cs:8468-8471`):
     /// `s = (s + s*s) / 2f` for every net-id variant (Blue, type 1, is not
     /// routed through `SetDefaults_ForNetId` and keeps its 1.0).
-    #[allow(dead_code)] // F193: consumer wiring is the cross-file remainder.
     pub fn hitbox(self) -> (i32, i32) {
         self.hitbox_for(false)
     }
 
     /// [`Self::hitbox`] with the For-the-Worthy `sizeScaleOverride` re-curve
     /// applied (`NPC.cs:8468-8471`, `:17836-17850`).
-    #[allow(dead_code)] // F193: consumer wiring (npc.rs/world_sim/render) is the cross-file remainder.
     pub fn hitbox_for(self, good_world: bool) -> (i32, i32) {
         let (w, h) = self.base_size();
         let s = self.effective_scale(good_world);
@@ -235,7 +232,6 @@ impl SlimeVariant {
     /// For-the-Worthy re-curve (`NPC.cs:8468-8471`): `(s + s*s) / 2f` when
     /// `good_world` (`Main.getGoodWorld`) is set. Blue is base type 1 and
     /// never rides `SetDefaults_ForNetId`, so its scale is unchanged.
-    #[allow(dead_code)] // F193: consumer wiring (npc.rs/world_sim/render) is the cross-file remainder.
     pub fn effective_scale(self, good_world: bool) -> f32 {
         let s = self.stats().scale;
         if good_world && !matches!(self, SlimeVariant::Blue) {

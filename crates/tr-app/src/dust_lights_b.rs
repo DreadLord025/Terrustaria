@@ -30,17 +30,25 @@
 //! `dust_lights.rs` witness rule). The C# computes each arm's colour MID-ARM
 //! from the scale/position of that moment; the port's pool runs the WHOLE
 //! chain (`minecart::tick` passes `tr_core::dust_physics::type_chain` as the
-//! `type_arm` hook, `app/frame/world.rs::dust_phase`), so the record carries
-//! the END-OF-UPDATE scale. [`light_scale`] therefore reads that POST-chain
-//! record verbatim for the grow arms (66/267, 20/21/231, 41, 44, 35) instead of
-//! re-adding the deltas `type_chain` already applied (the former double-count
-//! under `docs/ANALYSIS.md` §flag-c is retired here). The only residual is the
-//! second-chain arms' own ±0.0025 scale write AFTER their `num` snapshot —
-//! recovering it exactly needs `type_chain` to expose the arm-entry scale.
+//! `type_arm` hook, `app/frame/world.rs::dust_phase`), so the end-of-update
+//! record has already been shifted by post-AddLight writes and by the generic
+//! fadeIn/burn-out/noGravity tail (`Dust.cs:2158-2206`, `:2412-2419`).
+//! [`light_scale`] therefore reads [`Dust::light_scale_sample`], the
+//! AddLight-time scale stamped by `type_chain` at each arm's exact C# snapshot
+//! point (`Dust.cs:1135-2389`): the entry scale for the arms with no pre-light
+//! write, the post-grow scale for 66/267 (+0.02), 20/21/231 (+0.005), 41
+//! (+0.007), 44 (+0.0085) and 35/noGravity (+0.03), `num96` for 27/45
+//! (`:1745`, before the noLight dim and the `-= 0.06` shrinks), the post-wet
+//! scale for 35/gravity (`:2069`), and the arm-entry scale after the fade tail
+//! (`:2209`/`:2252`/`:2282`/`:2324`/`:2359`/`:2382`) for the second-ladder arms
+//! 130-133/278/219-222/226/331/272 before their own post-AddLight writes.
 //! [`light_position`] is the stored position: the 27/45 player push is d50's.
 //! The feed ([`feed_dust_chain_lights`]) runs in `app/frame/draw.rs`
 //! immediately after `feed_dust_lights`, in `Main.dust` slot order
-//! (`Dust.cs:431`), reading positions AFTER the move (d50 owns the move).
+//! (`Dust.cs:431`), reading positions AFTER the move (d50 owns the move). It
+//! emits for every slot that ran the `UpdateDust` body this tick (`d.lit`),
+//! even when that body later set `active = false` (C# has no `continue` after
+//! the in-body kills, `Dust.cs:2420-2468`), matching the C# `AddLight` order.
 //!
 //! # What stays dropped, exactly
 //!
@@ -61,12 +69,12 @@
 //!   mutations, not lights — d50's column.
 //! * **The 35 wet-arm alpha kill** (`:2037-2040`, `alpha > 255 → scale = 0`):
 //!   the kill and the following `-0.01` wet shrink are d50's physics writes —
-//!   `type_chain` has already applied both, so the collector's 35 arm reads
-//!   the record's post-wet scale, the same value `:2069`'s `num73` sees. The
+//!   `type_chain` has already applied both and stamped the post-wet scale as
+//!   [`Dust::light_scale_sample`], the same value `:2069`'s `num73` sees. The
 //!   `alpha == 255` boundary splits on the `Next(2)` draw (d50's).
-//! * **The 43 dark-kill** (`:1510-1513`) reads the PRE-ramp terms and runs
-//!   BEFORE the light's `else` — the collector mirrors it exactly (a dark 43
-//!   emits nothing; the `active = false` write itself is d50's).
+//! * **The 43 dark-kill** (`:1510-1513`) reads the PRE-ramp terms — the stamp
+//!   is the pre-ramp entry scale and the collector mirrors it exactly (a dark
+//!   43 emits nothing; the `active = false` write itself is d50's).
 //! * **274/292 share the 15/57/58 arm but have NO AddLight branch**
 //!   (`:1524-1556` covers 15/57/58 only) — dark, cited below. **134** shares
 //!   the 130-133 arm with no branch (`:2207-2249`) — dark. **223** shares
@@ -175,67 +183,35 @@ pub(crate) struct ChainLightEnv<'a> {
     pub wet_collision: &'a dyn Fn(Vec2, f32, f32) -> bool,
 }
 
-/// The 27/45 arm's pre-light scale recovery (`Dust.cs:1722-1767`, d50
-/// `type_chain` `:637-666`). The 27 fadeIn>=100 burn-down ladder and the
-/// `+0.002` grow are `type_chain` writes, so the POST-chain record already
-/// carries them; the light's `num96` (`:1745`) is that value snapshotted BEFORE
-/// the noLight `*0.1` dim and the two `-= 0.06` scale writes (`:1746-1753`).
-/// Recover the snapshot from the record: without noLight it IS `d.scale`; with
-/// noLight the shrink removed 0.12 when the record fell below 1.0, else 0.06.
-/// The player push (`:1754-1760`) is a POSITION mutation — [`light_position`].
-#[inline]
-fn arm_27_45_scale(d: &Dust) -> f32 {
-    if d.no_light {
-        // `:1749-1753` — one `-= 0.06f` (record >= 1.0) or two (record < 1.0);
-        // invert the shrink to recover `num96` (`:1745`).
-        if d.scale >= 1.0 {
-            d.scale + 0.06
-        } else {
-            d.scale + 0.12
-        }
-    } else {
-        d.scale
-    }
-}
-
-/// The 35 gravity wet-arm's pre-light scale (`Dust.cs:2028-2069`, d50
-/// `type_chain` `:790-816`). The wet probe gates the whole arm: dry sets
-/// `scale = 0` (`:2032`); wet's `alpha++`/`scale -= 0.01` (`:2048-2049`) has
-/// already run in `dust_physics::type_chain`, so the record's scale IS the
-/// post-wet scale the light's `num73 = scale*0.3 + 0.4` reads. The alpha kill
-/// (`alpha += Next(2)`, `:2036-2037`) is d50's physics column too.
+/// The 35 gravity wet-arm's AddLight-time scale (`Dust.cs:2028-2069`). The wet
+/// probe gates the whole arm: dry sets `scale = 0` (`:2032`); wet's `alpha++` /
+/// `scale -= 0.01` (`:2048-2049`) has already run in `dust_physics::type_chain`
+/// and the post-wet scale is stamped in [`Dust::light_scale_sample`] (before
+/// the fade tail), the value the light's `num73 = scale*0.3 + 0.4` reads. The
+/// alpha kill (`alpha += Next(2)`, `:2036-2037`) is d50's physics column too.
 #[inline]
 fn arm_35_wet_scale(d: &Dust, env: &ChainLightEnv<'_>) -> f32 {
     if !(env.wet_collision)(Vec2::new(d.position.x, d.position.y - 8.0), 4.0, 4.0) {
         return 0.0; // `:2030-2033` — dry: scale = 0
     }
-    let s = d.scale;
-    s
+    d.light_scale_sample
 }
-/// The scale the C# arm reads at its `AddLight`, taken from the POST-chain
-/// record `type_chain` produced. The grow deltas (66/267 `+0.02`, 20/21/231
-/// `+0.005`, 41 `+0.007`, 44 `+0.0085`, 35/noGravity `+0.03`) and the generic
-/// fadeIn ramp are already folded into `d.scale`, so every arm reads it
-/// verbatim — re-adding them would double-count. The 27/45 (noLight shrink) and
-/// 35/gravity (wet probe) arms recover their mid-arm snapshot explicitly.
+/// The scale the C# arm reads at its `AddLight` (`Dust.cs:1135-2389`), stamped
+/// by `dust_physics::type_chain` into [`Dust::light_scale_sample`] at that
+/// arm's exact C# snapshot point: entry scale (no pre-light write), post-grow
+/// (66/267 `+0.02`, 20/21/231 `+0.005`, 41 `+0.007`, 44 `+0.0085`, 35/noGravity
+/// `+0.03`), `num96` for 27/45 (`:1745`, before the noLight dim and the
+/// `-= 0.06` shrinks), post-wet for 35/gravity (`:2069`) and arm-entry after
+/// the fade tail (`:2209-2382`) for the second-ladder arms. The 27/45 shrink
+/// inversion is gone: `num96` is carried directly.
 #[inline]
 fn light_scale(d: &Dust, env: &ChainLightEnv<'_>) -> f32 {
     match d.dust_type {
-        // The 27/45 burn-down + noLight shrink (`:1722-1767`).
-        27 | 45 => arm_27_45_scale(d),
-        // The 35 noGravity grow (`:1952`, d50 `:790`) vs the gravity wet-arm.
-        35 => {
-            if d.no_gravity {
-                d.scale
-            } else {
-                arm_35_wet_scale(d, env)
-            }
-        }
-        // Every other arm reads the post-chain scale verbatim: the grow/ramp
-        // writes precede the light (66/267, 20/21/231, 41, 44) or the arm has
-        // no scale write (all the light-only arms); the second-chain types
-        // (130-134/278/219-223/226/331/272) read their entry scale here.
-        _ => d.scale,
+        // The 35 gravity wet-arm (`:2028-2069`); 35 noGravity uses the stamped
+        // post-`+0.03` snapshot below.
+        35 if !d.no_gravity => arm_35_wet_scale(d, env),
+        // Every other arm reads the AddLight-time snapshot verbatim.
+        _ => d.light_scale_sample,
     }
 }
 
@@ -251,8 +227,9 @@ fn light_position(d: &Dust, _env: &ChainLightEnv<'_>) -> Vec2 {
 /// this tick, or `None`. Pure: no RNG, no mutation (module docs). `p` resolves
 /// the animated torch colours (311 Desert / 312 Ice) exactly as the FIRST
 /// ladder's torch arms do; `env` carries the ambient-light sample and the wet
-/// probe. [`light_scale`] reads the POST-chain record verbatim (the grows the
-/// C# applies before its `AddLight` are already `type_chain` writes), and
+/// probe. [`light_scale`] reads the AddLight-time snapshot stamped by
+/// `type_chain` (the grows the C# applies before its `AddLight` are included,
+/// the post-AddLight writes and the fade tail are not), and
 /// [`light_position`] is the stored position (the 27/45 player push already ran
 /// in `type_chain`).
 pub(crate) fn dust_chain_light(
@@ -414,11 +391,11 @@ pub(crate) fn dust_chain_light(
                 [n * 0.3, n * 0.6, n]
             }
         }
-        // `:1722-1767` — 27/45: num96 = the value snapshotted at `:1745`
-        // (already recovered by [`arm_27_45_scale`]), ×0.1 if noLight, cap 1,
-        // (0.6, 0.2, 1). The anchor rides the player push ([`light_position`]).
+        // `:1722-1767` — 27/45: num96 = the AddLight-time snapshot (pre-dim,
+        // pre-shrink), ×0.1 if noLight, cap 1, (0.6, 0.2, 1). The anchor rides
+        // the player push ([`light_position`]).
         27 | 45 => {
-            let mut n = s; // `:1745` — the pre-shrink snapshot (recovered)
+            let mut n = s; // `:1745` — num96 (stamped before the noLight dim)
             if d.no_light {
                 n *= 0.1; // `:1748`
             }
@@ -643,7 +620,9 @@ pub(crate) fn feed_dust_chain_lights(
     lights: &mut EntityLights,
 ) {
     for d in &pool.slots()[..DUST_SENTINEL] {
-        if !d.active {
+        // Only slots that ran the `UpdateDust` body this tick emit; a body
+        // that deactivated the dust mid-update still lit in C# (no `continue`).
+        if !d.lit {
             continue;
         }
         if let Some((x, y, rgb)) = dust_chain_light(d, p, env) {
@@ -675,6 +654,10 @@ mod tests {
             active: true,
             dust_type: ty,
             scale,
+            // The collector tests pass the C# AddLight-time scale as `scale`;
+            // the live path stamps this field in `type_chain`.
+            light_scale_sample: scale,
+            lit: true,
             position: pos,
             ..Default::default()
         }
@@ -860,22 +843,25 @@ mod tests {
 
     #[test]
     fn the_66_267_post_grow_colour_arms() {
-        // 66 (`:1653-1663`): the +0.02 grow is a `type_chain` write, so the
-        // record (scale 1.0) is POST-grow and the collector reads it verbatim:
-        // num93 = 1.0*0.8 cap 1 × color/255. No +0.02 replay.
-        let mut d = dust(66, 1.0, Vec2::ZERO);
+        // 66 (`Dust.cs:1653-1663`): the +0.02 grow runs BEFORE AddLight, so
+        // `type_chain` stamps the post-grow scale (entry 1.0 -> 1.02) as the
+        // snapshot; num93 = 1.02*0.8 cap 1 × color/255. The end-of-update
+        // record (1.02 - 0.01 fade tail = 1.01) is NOT what the light reads.
+        let mut d = dust(66, 1.01, Vec2::ZERO);
+        d.light_scale_sample = 1.0f32 + 0.02;
         d.color = Color::new(200, 100, 50, 255);
-        let n = 1.0f32 * 0.8;
+        let n = (1.0f32 + 0.02) * 0.8;
         assert_eq!(
             light(&d).unwrap().2,
             [n * (200.0 / 255.0), n * (100.0 / 255.0), n * (50.0 / 255.0)]
         );
-        // 267 (`:1682-1694`): same POST-grow record; noLight is LIFTED first,
+        // 267 (`:1682-1694`): same post-grow snapshot; noLight is LIFTED first,
         // so it does not mute.
-        let mut d = dust(267, 1.0, Vec2::ZERO);
+        let mut d = dust(267, 1.01, Vec2::ZERO);
+        d.light_scale_sample = 1.0f32 + 0.02;
         d.color = Color::new(255, 255, 255, 255);
         d.no_light = true;
-        let n = 1.0f32 * 0.8;
+        let n = (1.0f32 + 0.02) * 0.8;
         assert_eq!(light(&d).unwrap().2, [n, n, n]);
         // noLightEmittance DOES mute 267.
         d.no_light_emittance = true;
@@ -884,22 +870,30 @@ mod tests {
 
     #[test]
     fn the_20_21_231_grow_and_the_uncapped_21_231() {
-        // The +0.005 grow is `type_chain`'s (`:1699`), so the record reads
-        // POST-grow verbatim (scale 1.0 -> 1.0, no replay).
-        // 20 (`:1717-1719`): num95 = 1.0*0.8 cap 1, (0.3, 0.6, 1).
-        let n = 1.0f32 * 0.8;
-        assert_eq!(light(&dust(20, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.3, n * 0.6, n]);
-        // 21 (`:1707-1710`): num95 = 4.0*0.4 UNCAPPED, (0.8, 0.3, 1) — 1.6 > 1.
-        let n = 4.0f32 * 0.4;
+        // 20/21/231 (`Dust.cs:1697-1719`): the +0.005 grow runs BEFORE
+        // AddLight, so the snapshot is entry+0.005.
+        // 20 (`:1717-1719`): num95 = (1.0+0.005)*0.8 cap 1, (0.3, 0.6, 1).
+        let n = (1.0f32 + 0.005) * 0.8;
+        let mut d = dust(20, 0.995, Vec2::ZERO);
+        d.light_scale_sample = 1.0f32 + 0.005;
+        assert_eq!(light(&d).unwrap().2, [n * 0.3, n * 0.6, n]);
+        // 21 (`:1707-1710`): num95 = (4.0+0.005)*0.4 UNCAPPED, (0.8, 0.3, 1).
+        let s = 4.0f32 + 0.005;
+        let n = s * 0.4;
         assert!(n > 1.0, "21's num95 is uncapped");
-        assert_eq!(light(&dust(21, 4.0, Vec2::ZERO)).unwrap().2, [n * 0.8, n * 0.3, n]);
-        // 231 (`:1712-1715`): num95 = scale*0.4 UNCAPPED, (1, 0.5, 0.3).
-        assert_eq!(light(&dust(231, 4.0, Vec2::ZERO)).unwrap().2, [n, n * 0.5, n * 0.3]);
+        let mut d = dust(21, 3.995, Vec2::ZERO);
+        d.light_scale_sample = s;
+        assert_eq!(light(&d).unwrap().2, [n * 0.8, n * 0.3, n]);
+        // 231 (`:1712-1715`): num95 = snapshot*0.4 UNCAPPED, (1, 0.5, 0.3).
+        let mut d = dust(231, 3.995, Vec2::ZERO);
+        d.light_scale_sample = s;
+        assert_eq!(light(&d).unwrap().2, [n, n * 0.5, n * 0.3]);
         // 21 WITH noLightEmittance falls to the ELSE arm (the 20 colour,
-        // scale*0.8 cap 1) — it does NOT go dark (`:1707` vs `:1717`).
-        let mut d = dust(21, 1.0, Vec2::ZERO);
+        // snapshot*0.8 cap 1) — it does NOT go dark (`:1707` vs `:1717`).
+        let mut d = dust(21, 0.995, Vec2::ZERO);
+        d.light_scale_sample = 1.0f32 + 0.005;
         d.no_light_emittance = true;
-        let n = 1.0f32 * 0.8;
+        let n = (1.0f32 + 0.005) * 0.8;
         assert_eq!(light(&d).unwrap().2, [n * 0.3, n * 0.6, n]);
         // 231 is NOT gated by noLightEmittance.
         let mut d = dust(231, 1.0, Vec2::ZERO);
@@ -909,31 +903,36 @@ mod tests {
 
     #[test]
     fn the_27_45_burn_down_and_no_light_dim_and_push() {
-        // 45 (no fadeIn burn): the burn/`+0.002` grow are `type_chain` writes
-        // (`:1744`), so the record IS `num96`. Scale 1.0 -> cap 1, (0.6, 0.2, 1).
-        let n = 1.0f32; // cap(record, 1.0)
-        assert_eq!(light(&dust(45, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.6, n * 0.2, n]);
-        // 27 fadeIn >= 100, POST-chain record 1.6 (the burn/`+0.002` already
-        // applied by `type_chain`): cap 1.
+        // 45 (`Dust.cs:1743-1767`): num96 = entry + 0.002 at `:1745`, BEFORE
+        // any noLight dim/shrink; `type_chain` stamps it directly. Entry 1.0
+        // -> num96 = 1.002 -> cap 1, (0.6, 0.2, 1).
+        let mut d = dust(45, 1.002, Vec2::ZERO);
+        d.light_scale_sample = 1.0f32 + 0.002;
+        let n = 1.0f32; // cap(1.002, 1.0)
+        assert_eq!(light(&d).unwrap().2, [n * 0.6, n * 0.2, n]);
+        // 27 fadeIn >= 100, snapshot 1.6: cap 1.
         let mut d = dust(27, 1.6, Vec2::ZERO);
         d.fade_in = 100.0;
         let s = 1.6f32;
         let s = if s > 1.0 { 1.0 } else { s };
         assert_eq!(light(&d).unwrap().2, [s * 0.6, s * 0.2, s]);
-        // 27 fadeIn >= 100, POST-chain record 0.6 (under the cap).
+        // 27 fadeIn >= 100, snapshot 0.6 (under the cap).
         let mut d = dust(27, 0.6, Vec2::ZERO);
         d.fade_in = 100.0;
         let s = 0.6f32;
         assert_eq!(light(&d).unwrap().2, [s * 0.6, s * 0.2, s]);
-        // noLight: `type_chain` leaves the record at `num96` minus the two
-        // `-= 0.06f` shrinks (record < 1.0); `arm_27_45_scale` adds 0.12 back to
-        // recover `num96`, then the light applies ×0.1. The player push
-        // (`:1754-1760`) is a `type_chain` write that already ran, so the
-        // collector must anchor at the STORED record. x = 175 sits one px
-        // below the tile boundary: a stray push of the (3, 4) velocity here
-        // would land on tile 11, so the pinned (10, 11) proves it does not.
-        let mut d = dust(45, 0.882, Vec2::new(175.0, 176.0));
+        // noLight: C# snapshots num96 BEFORE the ×0.1 dim and the two
+        // `-= 0.06f` shrinks (`Dust.cs:1745-1753`); `type_chain` stamps num96
+        // directly and the collector applies ×0.1 then the cap. Entry scale
+        // 1.0 -> num96 = 1.002; the end-of-update record = 1.002 - 0.06 - 0.06
+        // - 0.01 (fade tail) = 0.872. The player push (`:1754-1760`) is a
+        // `type_chain` write that already ran, so the collector anchors at the
+        // STORED record. x = 175 sits one px below the tile boundary: a stray
+        // push of the (3, 4) velocity here would land on tile 11, so the
+        // pinned (10, 11) proves it does not.
+        let mut d = dust(45, 0.872, Vec2::new(175.0, 176.0));
         d.no_light = true;
+        d.light_scale_sample = 1.0f32 + 0.002;
         let lc = |_: i32, _: i32| (255u8, 255u8, 255u8);
         let wet = |_: Vec2, _: f32, _: f32| true;
         let env = ChainLightEnv {
@@ -943,8 +942,8 @@ mod tests {
             wet_collision: &wet,
         };
         let got = dust_chain_light(&d, &params(), &env).unwrap();
-        // num96 = 0.882 + 0.12 = 1.002; ×0.1 = 0.1002.
-        let n = (0.882f32 + 0.12) * 0.1;
+        // num96 = 1.002; ×0.1 = 0.1002, then the cap does not bind.
+        let n = (1.0f32 + 0.002) * 0.1;
         assert_eq!(got.2, [n * 0.6, n * 0.2, n]);
         // Stored position 175/16 = tile 10 (a collector-side push would give 11).
         assert_eq!((got.0, got.1), (10, 11), "no collector-side push");
@@ -1250,6 +1249,7 @@ mod tests {
         *pool.slot_mut(5) = dust(130, 1.0, Vec2::new(64.0, 64.0));
         let mut dead = dust(159, 1.0, Vec2::ZERO);
         dead.active = false;
+        dead.lit = false; // never ran the UpdateDust body this tick
         *pool.slot_mut(3) = dead;
         let mut lights = EntityLights::default();
         with_env(|env| feed_dust_chain_lights(&pool, &params(), env, &mut lights));

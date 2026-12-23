@@ -1788,10 +1788,10 @@ mod tests {
         assert!(d.no_gravity);
     }
 
-    /// `NPC.cs:87248-87257` — the Brain of Cthulhu: 150×5 dust. The six
+    /// `NPC.cs:88377-88397` — the Brain of Cthulhu: 150×5 dust. The six
     /// gores' velocity pairs are the gore lane's now.
     #[test]
-    fn w4_g60_the_brain_consumes_the_twelve_gore_velocity_draws() {
+    fn w4_g60_the_brain_leaves_the_twelve_gore_velocity_draws_to_the_gore_lane() {
         let w = air();
         let c = ctx();
         let mut pool = DustPool::new();
@@ -1821,7 +1821,7 @@ mod tests {
         assert!(!pool.slot(150).active);
     }
 
-    /// `NPC.cs:87226-87236` — the Spore: 15 × (gate + spawn); the
+    /// `NPC.cs:88359-88376` — the Spore: 15 × (gate + spawn); the
     /// `Next(3) != 0` gate draws EVERY iteration and picks 166 vs 167.
     #[test]
     fn w4_g60_the_spore_gate_draws_every_iteration() {
@@ -1857,11 +1857,11 @@ mod tests {
         assert!(!pool.slot(15).active);
     }
 
-    /// `NPC.cs:84140-84155` — the Cultist: 30×5 + 10×16 (scale 1.5,
+    /// `NPC.cs:85229-85266` — the Cultist: 30×5 + 10×16 (scale 1.5,
     /// velocity ×2, noGravity). The `Next(1,4)` hood count and its
     /// `Next(11,14)` type picks are the gore lane's now.
     #[test]
-    fn w4_g60_the_cultist_hood_count_gates_the_type_picks() {
+    fn w4_g60_the_cultist_leaves_the_hood_count_and_type_picks_to_the_gore_lane() {
         let w = air();
         let c = ctx();
         let mut pool = DustPool::new();
@@ -1898,9 +1898,9 @@ mod tests {
         assert!(!pool.slot(40).active);
     }
 
-    /// `NPC.cs:84567-84571` — the Saucer family: 30×228 with the
+    /// `NPC.cs:85665-85702` — the Saucer family: 30×228 with the
     /// NewDust 228 tweak (vy re-roll `Next(-10,6)×0.1`, vx ×0.3, scale
-    /// ×0.7 — THREE extra internals, `Dust.cs:214-220`) then the
+    /// ×0.7 — THREE extra internals, `Dust.cs:221-226`) then the
     /// scale = 0.5 OVERWRITE. The witness replays the 9-draw spawn.
     #[test]
     fn w4_g60_the_saucer_228_tweak_rolls_before_the_overwrite() {
@@ -1944,7 +1944,7 @@ mod tests {
         assert!(!pool.slot(30).active);
     }
 
-    /// `NPC.cs:83105-83118` — Vortex Alien: 10×241 then 20 ×
+    /// `NPC.cs:84152-84192` — Vortex Alien: 10×241 then 20 ×
     /// (SelectRandom `Next(3)` pick BEFORE the spawn, then the 229/240
     /// internals, then scale `1.25 + NextFloat`). The pick precedes
     /// the spawn (argument evaluation order).
@@ -1990,7 +1990,7 @@ mod tests {
         assert!(!pool.slot(30).active);
     }
 
-    /// `NPC.cs:82873-82880` — the Crawltipede family: 6×241 then 2×6
+    /// `NPC.cs:83909-83930` — the Crawltipede family: 6×241 then 2×6
     /// with FULL arguments (alpha 100, Transparent, scale 2) — the 6
     /// hits the NewDust tweak (vy re-roll, vx ×0.3, scale ×0.7) but
     /// the C# passes scale 2 as the argument so the rolled×0.7×2 is
@@ -2036,12 +2036,12 @@ mod tests {
         assert!(!pool.slot(8).active);
     }
 
-    /// `NPC.cs:83601-83631` — the Stardust Worm Head: 5 × (gate + 17?
+    /// `NPC.cs:84651-84723` — the Stardust Worm Head: 5 × (gate + 17?
     /// + 229) then the oldPos loop's `Next(4)` gates until the first
     /// `== 0` breaks — an ALL-ZERO ring (a never-updated corpse; the
     /// live ring rides `Npc::update_trails`, the next witness).
     /// TRAILCACHE WIDENING: the gate walk bounds on `trail_len` (the
-    /// resized `oldPos.Length`, `:83611` NO min) — up to 36 gates for
+    /// resized `oldPos.Length`, `:84700` NO min) — up to 36 gates for
     /// 402 (`NPCID.cs:10450`), was 10.
     #[test]
     fn w4_g60_the_worm_head_trail_gates_until_the_zero_break() {
@@ -2077,7 +2077,7 @@ mod tests {
             spawned += 1;
         }
         // The trail gates: draw until the first == 0 (max 36 — the
-        // resized length, `:83611`'s `num179 < this.oldPos.Length`).
+        // resized length, `:84700`'s `num185 < this.oldPos.Length`).
         let mut gates = 0;
         for _ in 0..36 {
             gates += 1;
@@ -2090,13 +2090,13 @@ mod tests {
         assert!(!pool.slot(spawned).active);
     }
 
-    /// `NPC.cs:83611-83631` with a LIVE ring (the W4-g60 wiring wave):
+    /// `NPC.cs:84651-84723` with a LIVE ring (the W4-g60 wiring wave):
     /// slots 0-2 carry positions, slot 3 is zero. Every slot draws its
     /// `Next(4)` gate; a `== 0` gate on a filled slot spawns TWO gated
     /// pairs AT THE SLOT (not the head position); the zero slot breaks
     /// AFTER its gate draw — slots 4-35 draw nothing (TRAILCACHE
     /// WIDENING: the 402 ring is 36 logical slots, storage 60 — the
-    /// walk bounds on `trail_len`, `:83611` NO min).
+    /// walk bounds on `trail_len`, `:84700` NO min).
     #[test]
     fn w4_g60_the_worm_head_trail_spawns_at_the_live_slots() {
         let w = air();
@@ -2154,7 +2154,7 @@ mod tests {
         }
         assert_eq!(rng, r, "the head burst + the gated trail pairs");
         // Every trail dust spawned inside its slot's box — the default
-        // block stamps `position + Next(w-4) + 4` (`Dust.cs:170-171`),
+        // block stamps `position + Next(w-4) + 4` (`Dust.cs:177-178`),
         // so the bounds are `[slot+4, slot+w)` — NOT the head position
         // (106,100) when the slot differs.
         for (k, &slot) in slot_positions.iter().enumerate() {
@@ -2216,30 +2216,30 @@ mod tests {
     fn w4_g60_gore_tail_f5_arms_pay_dust_only() {
         // (kind, dust count, dust type, w, h, seed) — the §11 census.
         for (ty, n, dty, w, h, seed) in [
-            (250u16, 20i32, 54i32, 30i32, 30i32, 201i32), // :88971 3×99
-            (315, 20, 54, 30, 40, 202),                  // :89038 3×99+446
-            (329, 50, 5, 26, 40, 203),                   // :87745 485-487
-            (341, 20, 196, 30, 30, 205),                 // :88755 61/62/63
-            (353, 50, 5, 20, 40, 207),                   // :88208 6 cond.
+            (250u16, 20i32, 54i32, 30i32, 30i32, 201i32), // :90140 3×99
+            (315, 20, 54, 30, 40, 202),                  // :90214 3×99+446
+            (329, 50, 5, 26, 40, 203),                   // :88881 485-487
+            (341, 20, 196, 30, 30, 205),                 // :89896 61/62/63
+            (353, 50, 5, 20, 40, 207),                   // :89346 6 cond.
             (354, 50, 5, 20, 40, 208),                   // the shared arm
-            (368, 50, 5, 20, 40, 209),                   // :88033 5 cond.
-            (441, 50, 5, 20, 40, 210),                   // :87685 768-771
-            (471, 50, 5, 30, 46, 211),                   // :89617 675-678
-            (550, 50, 5, 20, 40, 213),                   // :87952 967-969
-            (588, 50, 5, 20, 40, 214),                   // :87972 5 cond.
+            (368, 50, 5, 20, 40, 209),                   // :89169 5 cond.
+            (441, 50, 5, 20, 40, 210),                   // :88821 768-771
+            (471, 50, 5, 30, 46, 211),                   // :90865 675-678
+            (550, 50, 5, 20, 40, 213),                   // :89088 967-969
+            (588, 50, 5, 20, 40, 214),                   // :89108 5 cond.
             (589, 50, 5, 20, 40, 215),                   // the shared arm
-            (633, 50, 5, 20, 40, 216),                   // :87995 6 picks
-            (267, 20, 5, 30, 30, 217),                   // :87269 gore 402
-            (338, 50, 5, 20, 40, 218),                   // :86878 494+tail
+            (633, 50, 5, 20, 40, 216),                   // :89131 6 picks
+            (267, 20, 5, 30, 30, 217),                   // :88398 gore 402
+            (338, 50, 5, 20, 40, 218),                   // :88017 494+tail
             (339, 50, 5, 20, 40, 219),                   // 495 head
             (340, 50, 5, 20, 40, 220),                   // 496 head
-            (342, 50, 0, 20, 40, 221),                   // :86858 500-502
-            (343, 50, 5, 26, 46, 222),                   // :86908 503-506
-            (348, 10, 5, 24, 40, 223),                   // :86322 528-532
+            (342, 50, 0, 20, 40, 221),                   // :87983 500-502
+            (343, 50, 5, 26, 46, 222),                   // :88033 503-506
+            (348, 10, 5, 24, 40, 223),                   // :87447 528-532
             (349, 10, 5, 24, 40, 224),                   // the shared arm
-            (350, 10, 5, 20, 40, 225),                   // :86362 533-536
-            (351, 10, 5, 24, 40, 226),                   // :86342 538-542
-            (489, 50, 5, 20, 40, 227),                   // :86669 722-724
+            (350, 10, 5, 20, 40, 225),                   // :87487 533-536
+            (351, 10, 5, 24, 40, 226),                   // :87467 538-542
+            (489, 50, 5, 20, 40, 227),                   // :87794 722-724
         ] {
             let wld = air();
             let c = ctx();
@@ -2268,7 +2268,7 @@ mod tests {
                 assert_eq!(d.dust_type, dty, "{ty} dust {k}");
                 if dty == 54 {
                     // the smoke54 full-arg shape: alpha 50, scale roll
-                    // ×1.5 then velocity ×2 + noGravity (`:89039-89042`).
+                    // ×1.5 then velocity ×2 + noGravity (`:90229-90232`).
                     assert_eq!(d.alpha, 50);
                     assert_eq!(d.scale, (1.0 + rolls[5] as f32 * 0.01) * 1.5);
                     assert_eq!(d.velocity.x, rolls[2] as f32 * 0.1 * 2.0);
@@ -2293,17 +2293,17 @@ mod tests {
     #[test]
     fn w4_g60_gore_tail_f10_arms_pay_dust_only() {
         for (ty, n, w, h, seed) in [
-            (385u16, 30i32, 24i32, 40i32, 302i32), // :84373 597-599
-            (386, 30, 24, 40, 303),                // :84393 600-602
-            (387, 30, 30, 30, 304),                // :84415 603×2/604
-            (389, 30, 30, 40, 305),                // :84459 904-906
-            (391, 30, 40, 20, 306),                // :84545 607/608/609
-            (399, 10, 16, 16, 307),                // :84515 898/899
-            (520, 30, 36, 56, 308),                // :84438 851/852+3
-            (393, 30, 40, 40, 310),                // :84567 gore 616
-            (394, 30, 40, 40, 311),                // :84567 gore 617
-            (395, 30, 60, 60, 312),                // :84567 610-615
-            (306, 60, 24, 46, 313),                // :84806 441-445
+            (385u16, 30i32, 24i32, 40i32, 302i32), // :85473 597-599
+            (386, 30, 24, 40, 303),                // :85493 600-602
+            (387, 30, 30, 30, 304),                // :85513 603×2/604
+            (389, 30, 30, 40, 305),                // :85561 904-906
+            (391, 30, 40, 20, 306),                // :85645 607/608/609
+            (399, 10, 16, 16, 307),                // :85613 898/899
+            (520, 30, 36, 56, 308),                // :85536 851/852+3
+            (393, 30, 40, 40, 310),                // :85665 gore 616
+            (394, 30, 40, 40, 311),                // :85665 gore 617
+            (395, 30, 60, 60, 312),                // :85665 610-615
+            (306, 60, 24, 46, 313),                // :85910 441-445
             (307, 60, 24, 46, 314),                // the shared arm
             (308, 60, 24, 46, 315),                // the shared arm
             (309, 60, 24, 46, 316),                // the shared arm
@@ -2312,9 +2312,9 @@ mod tests {
             (312, 60, 24, 46, 319),                // the shared arm
             (313, 60, 24, 46, 320),                // the shared arm
             (314, 60, 24, 46, 321),                // the shared arm
-            (325, 60, 30, 50, 322),                // :84849 469-475
-            (327, 60, 40, 40, 323),                // :84828 476-484
-            (344, 60, 40, 60, 324),                // :84878 508-512×2
+            (325, 60, 30, 50, 322),                // :85953 469-475
+            (327, 60, 40, 40, 323),                // :85932 476-484
+            (344, 60, 40, 60, 324),                // :85982 508-512×2
         ] {
             let wld = air();
             let c = ctx();
@@ -2344,7 +2344,7 @@ mod tests {
                     385 | 386 | 389 | 391 => assert_eq!(d.dust_type, 227),
                     393..=395 => {
                         // the 228 tweak re-rolls vy (one extra draw),
-                        // then the scale-0.5 overwrite (`:84569-84570`).
+                        // then the scale-0.5 overwrite (`:85680-85681`).
                         assert_eq!(d.dust_type, 228);
                         r.next_range(-10, 6);
                         assert_eq!(d.scale, 0.5);
@@ -2373,7 +2373,7 @@ mod tests {
             assert!(!pool.slot(n as usize).active, "{ty}: exactly {n} dusts");
         }
         // 410 Stardust Spider (small): 5 × (17 + 229 noGravity ×3), no
-        // gates on the death half (`NPC.cs:83523-83529`); no gores.
+        // gates on the death half (`NPC.cs:84606-84613`); no gores.
         let wld = air();
         let c = ctx();
         let mut pool = DustPool::new();
@@ -2408,12 +2408,12 @@ mod tests {
         assert!(!pool.slot(10).active);
     }
 
-    /// `NPC.cs:87186-87218` — the Plantera family, per kind: 150×167
+    /// `NPC.cs:88304-88358` — the Plantera family, per kind: 150×167
     /// (the 265 short-circuit kills the gate draw for ALL three family
     /// types). The per-kind gore-position pairs are the gore lane's now
     /// (the gores are f5's — claimed `97c70c97`).
     #[test]
-    fn w4_g60_gore_tail_plantera_trio_pays_per_kind_position_pairs() {
+    fn w4_g60_gore_tail_plantera_trio_leaves_the_position_pairs_to_the_gore_lane() {
         for (ty, _n_gores, seed) in [(262u16, 9i32, 501i32), (263, 2, 502), (264, 2, 503)] {
             let wld = air();
             let c = ctx();
@@ -2446,13 +2446,13 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:88048-88073` — the town smoke arm's OTHER two g60 kinds
+    /// `NPC.cs:89192-89222` — the town smoke arm's OTHER two g60 kinds
     /// (369 Angler / 376 Sleeping Angler; 663 rides the dedicated
     /// tombstone witness): each pays 25×31 (alpha 100, scale ×2 roll,
     /// velocity ×1.4, noLight+noGravity). The FOUR `Next(61,64)`
     /// tombstone picks are the gore lane's now (the gores are f5's).
     #[test]
-    fn w4_g60_gore_tail_angler_pair_pays_the_four_tombstone_picks() {
+    fn w4_g60_gore_tail_angler_pair_leaves_the_four_tombstone_picks_to_the_gore_lane() {
         for (ty, seed) in [(369u16, 601i32), (376, 602)] {
             let wld = air();
             let c = ctx();
@@ -2498,11 +2498,11 @@ mod tests {
     fn w4_g60_gore_tail_no_gore_arms_pay_dust_only() {
         // (kind, n, dust type, w, h, seed)
         for (ty, n, dty, w, h, seed) in [
-            (326u16, 60i32, 191i32, 20i32, 20i32, 401i32), // :84903
-            (330, 50, 192, 30, 40, 402),                   // :88996
-            (352, 60, 67, 20, 20, 403),                    // :84788
-            (384, 70, 226, 20, 20, 404),                   // :84355
-            (533, 40, 27, 30, 46, 405),                    // :83880
+            (326u16, 60i32, 191i32, 20i32, 20i32, 401i32), // :86007
+            (330, 50, 192, 30, 40, 402),                   // :90170
+            (352, 60, 67, 20, 20, 403),                    // :85891
+            (384, 70, 226, 20, 20, 404),                   // :85453
+            (533, 40, 27, 30, 46, 405),                    // :84967
         ] {
             let wld = air();
             let c = ctx();
@@ -2569,7 +2569,7 @@ pub fn death_dust(
     let pos = Vec2::new(npc.x, npc.y);
     let dir = npc.last_hit_dir as f32;
     match npc_type {
-        // `NPC.cs:89487-89501` — the Meteor Head: 50 Next(2)-selected
+        // `NPC.cs:90722-90755` — the Meteor Head: 50 Next(2)-selected
         // 25/6 puffs, then 50 type-6 embers at velocity×0.2, scale 2.5,
         // velocity×6 + noGravity.
         23 => {
@@ -2593,7 +2593,7 @@ pub fn death_dust(
                 d.no_gravity = true;
             }
         }
-        // `NPC.cs:85490-85494` — the 120/137/138 arm's death half: 50
+        // `NPC.cs:86605-86625` — the 120/137/138 arm's death half: 50
         // type-71 puffs, alpha 200, velocity×1.5.
         120 | 137 | 138 => {
             for _ in 0..50 {
@@ -2604,7 +2604,7 @@ pub fn death_dust(
                 dust.slot_mut(idx).velocity *= 1.5;
             }
         }
-        // `NPC.cs:85370-85375` — the snowman trio: 50 type-76 puffs,
+        // `NPC.cs:86477-86497` — the snowman trio: 50 type-76 puffs,
         // noGravity, scale×1.2 (the SpeedY stays -1, the hit half's value).
         143 | 144 | 145 => {
             for _ in 0..50 {
@@ -2617,7 +2617,7 @@ pub fn death_dust(
                 d.scale *= 1.2;
             }
         }
-        // `NPC.cs:85350-85355` — the 147/184 pair: 30 × (type-76
+        // `NPC.cs:86456-86476` — the 147/184 pair: 30 × (type-76
         // noGravity + type-4 tinted) pairs, SpeedY -2 on both.
         147 | 184 => {
             for _ in 0..30 {
@@ -2632,7 +2632,7 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:85420-85424` — the Crimslime: 50 type-136 puffs at
+        // `NPC.cs:86533-86551` — the Crimslime: 50 type-136 puffs at
         // `this.alpha`/`this.color` (the color stand-in: default, see the
         // module doc), velocity×2.
         183 => {
@@ -2644,7 +2644,7 @@ pub fn death_dust(
                 dust.slot_mut(idx).velocity *= 2.0;
             }
         }
-        // `NPC.cs:85065-85077` — the bees' cond-death arm: 6 type-150
+        // `NPC.cs:86179-86194` — the bees' cond-death arm: 6 type-150
         // puffs; the Next(2) gate picks noGravity+scale 1.5 vs scale 0.8.
         210 | 211 => {
             for _ in 0..6 {
@@ -2664,7 +2664,7 @@ pub fn death_dust(
         // ---- batch 2 (the gore-tail kinds; the dust is the whole feed —
         // every gore type below is a constant / `this.type` arithmetic, so
         // the tails draw NO arguments; the NewGore bodies + kicks are d55's).
-        // `NPC.cs:86459-86462` — the Demon Eye: 50 type-5 puffs.
+        // `NPC.cs:87594-87597` — the Demon Eye: 50 type-5 puffs.
         2 => {
             for _ in 0..50 {
                 dust.new_dust(
@@ -2673,7 +2673,7 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:87351-87354` — the Servant of Cthulhu: 20 type-5 puffs.
+        // `NPC.cs:88487-88503` — the Servant of Cthulhu: 20 type-5 puffs.
         5 => {
             for _ in 0..20 {
                 dust.new_dust(
@@ -2682,7 +2682,7 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:87512-87515` / `:87566-87569` / `:87632-87635` — the
+        // `NPC.cs:88658-88661` / `:88712-88715` / `:88778-88781` — the
         // Eater of Souls (6), Devourer head (7) and EoW head (13): 50
         // type-18 puffs at `this.alpha`/`this.color`/`this.scale`. The
         // color stand-in is default (none of the three writes a color);
@@ -2690,8 +2690,8 @@ pub fn death_dust(
         // ported (the ctor row + the worm pass's `:52251-52271` tail,
         // the DOC-SWEEP), 6/7 keep the ctor 0. The 8/9 Devourer and
         // 14/15 EoW Hide-fold segments ride the heads' cs_ids (the
-        // base's bestiary fold — the feed sees 7/13; the C# `:87556`/
-        // `:87622` arms cover the segments with the same burst; batch
+        // base's bestiary fold — the feed sees 7/13; the C# `:88702`/
+        // `:88768` arms cover the segments with the same burst; batch
         // 16 records the folds).
         6 | 7 | 13 => {
             for _ in 0..50 {
@@ -2701,9 +2701,9 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:87600-87603` — the Giant Worm head: 10 type-5 puffs at
+        // `NPC.cs:88746-88749` — the Giant Worm head: 10 type-5 puffs at
         // 2.5×hitDirection, -2.5. The 11/12 Hide-fold segments ride the
-        // head's cs_id 10 (the base's bestiary fold — the C# `:87590`
+        // head's cs_id 10 (the base's bestiary fold — the C# `:88736`
         // arm covers 10-12 with the same burst; batch 16 records the
         // fold).
         10 => {
@@ -2714,8 +2714,8 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:87662-87665` / `:88292-88295` / `:88315-88318` /
-        // `:88358-88361` — the Merchant/Nurse/Arms Dealer/Dryad: 50 type-5
+        // `NPC.cs:88798-88820` / `:89430-89452` / `:89453-89472` /
+        // `:89496-89515` — the Merchant/Nurse/Arms Dealer/Dryad: 50 type-5
         // puffs at 2.5×hitDirection, -2.5 (the shimmer/altTexture gore
         // gates draw nothing).
         17 | 18 | 19 | 20 => {
@@ -2727,12 +2727,12 @@ pub fn death_dust(
             }
         }
         // ---- batch 3 (the skeleton/goblin/Skeletron families).
-        // `NPC.cs:88537-88540` — the Skeleton (21) / Dark Caster (32): 20
+        // `NPC.cs:89675-89788` — the Skeleton (21) / Dark Caster (32): 20
         // type-26 bone puffs at 2.5×dir/-2.5 (the big skeleton arm's dust
         // head; the gore tail's types are constants, no argument draws).
         // 31 AngryBones rides the SAME arm (batch 11, the d34 row landing —
         // `5f3435a8`'s hand row; its gore path falls through the ladder's
-        // per-kind gates to the generic 42/43/43/44/44 tail `:88623-88639`,
+        // per-kind gates to the generic 42/43/43/44/44 tail `:89771-89787`,
         // all constants + `this.scale`).
         21 | 31 | 32 => {
             for _ in 0..20 {
@@ -2742,7 +2742,7 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:87932-87935` — the Guide: 50 type-5 puffs at
+        // `NPC.cs:89068-89087` — the Guide: 50 type-5 puffs at
         // 2.5×dir/-2.5 (the shimmer gore gates are field reads).
         22 => {
             for _ in 0..50 {
@@ -2752,7 +2752,7 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:89514-89519` — the Fire Imp: 50 type-6 embers at the
+        // `NPC.cs:90756-90779` — the Fire Imp: 50 type-6 embers at the
         // corpse's velocity, scale 2.5, noGravity + velocity×2.
         24 => {
             for _ in 0..50 {
@@ -2765,9 +2765,9 @@ pub fn death_dust(
                 d.velocity *= 2.0;
             }
         }
-        // `NPC.cs:89560-89563` — the goblin quartet (26/27/28/29): 50
+        // `NPC.cs:90808-90864` — the goblin quartet (26/27/28/29): 50
         // type-5 puffs at 2.5×dir/-2.5 (the per-kind gore-type ladder
-        // `:89564-89596` is constant data, no argument draws).
+        // `:90822-90864` is constant data, no argument draws).
         26 | 27 | 28 | 29 => {
             for _ in 0..50 {
                 dust.new_dust(
@@ -2776,9 +2776,9 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:89177-89180` — the Skeletron head (35) / hand (36): 150
+        // `NPC.cs:90376-90418` — the Skeletron head (35) / hand (36): 150
         // type-26 bone puffs at 2.5×dir/-2.5 (the RedHat gore gate
-        // `:89181-89208` reads ai[3]/localAI[3], no argument draws).
+        // `:90390-90418` reads ai[3]/localAI[3], no argument draws).
         35 | 36 => {
             for _ in 0..150 {
                 dust.new_dust(
@@ -2788,7 +2788,7 @@ pub fn death_dust(
             }
         }
         // ---- batch 4 (the bat/shark/piranha families + the hornet).
-        // `NPC.cs:88335-88338` / `:88252-88255` — the Demolitionist (38) /
+        // `NPC.cs:89473-89495` / `:89390-89409` — the Demolitionist (38) /
         // Clothier (54): 50 type-5 puffs at 2.5×dir/-2.5.
         38 | 54 => {
             for _ in 0..50 {
@@ -2798,7 +2798,7 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:89712-89715` — the Hornet (42): 50 type-18 puffs at
+        // `NPC.cs:90962-91001` — the Hornet (42): 50 type-18 puffs at
         // `this.alpha`/`this.color`/`this.scale`, SpeedX = dir (the 176/
         // 205/231-235 siblings are other lanes' kinds).
         42 => {
@@ -2809,7 +2809,7 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:88537-88540` — the Undead Miner (44) / Tim (45): 20
+        // `NPC.cs:89675-89788` — the Undead Miner (44) / Tim (45): 20
         // type-26 bone puffs (the big skeleton arm, batch 3's shape).
         44 | 45 => {
             for _ in 0..20 {
@@ -2819,12 +2819,12 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:85807-85810` — the bat family's dust head: 15 type-5
+        // `NPC.cs:86930-86974` — the bat family's dust head: 15 type-5
         // puffs at 2×dir/-2 — 49 CaveBat / 51 JungleBat (batch 4), 226
         // FlyingSnake (batch 12, d37's row), 150 IceBat / 152
-        // GiantFlyingFox (batch 14, g8's rows — the shared `:85797`
+        // GiantFlyingFox (batch 14, g8's rows — the shared `:86930`
         // 49/51/93/150/152/226 arm; 93 wired batch 9). The per-kind gore
-        // tails `:85811-85840` (83, 107, 164/165, 175/176/176,
+        // tails `:86944-86974` (83, 107, 164/165, 175/176/176,
         // 317/318/318/319, 82) are constant types, no argument draws.
         49 | 51 | 150 | 152 | 226 => {
             for _ in 0..15 {
@@ -2834,10 +2834,10 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:86381-86384` — the Piranha (58) / Corrupt Bunny (47) /
+        // `NPC.cs:87506-87543` — the Piranha (58) / Corrupt Bunny (47) /
         // Corrupt Goldfish (57): 10 type-5 puffs at 2×dir/-2 (the shared
-        // `:86371` arm; 47/57 ride the d34 rows — batches 11/12, the
-        // 78/79 + 84 gore tails `:86385-86407` are constant types, no
+        // `:87506` arm; 47/57 ride the d34 rows — batches 11/12, the
+        // 78/79 + 84 gore tails `:87520-87543` are constant types, no
         // argument draws; the 464/465 siblings are g60's band).
         47 | 57 | 58 => {
             for _ in 0..10 {
@@ -2847,7 +2847,7 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:86740-86743` — the Shark (65): 75 type-5 puffs at
+        // `NPC.cs:87865-87921` — the Shark (65): 75 type-5 puffs at
         // 2×dir/-2 (the 542-545/692 siblings are other lanes' kinds).
         65 => {
             for _ in 0..75 {
@@ -2857,9 +2857,9 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:89803-89806` — the Voodoo Demon (66) / Demon (62): 50
-        // type-5 puffs at 2×dir/-2 (the shared `:89793` arm; 62 rides the
-        // d34 row — batch 12; the 93/94/94 gore tail `:89807-89809` is
+        // `NPC.cs:91053-91070` — the Voodoo Demon (66) / Demon (62): 50
+        // type-5 puffs at 2×dir/-2 (the shared `:91053` arm; 62 rides the
+        // d34 row — batch 12; the 93/94/94 gore tail `:91067-91070` is
         // constant types, no argument draws).
         62 | 66 => {
             for _ in 0..50 {
@@ -2870,14 +2870,14 @@ pub fn death_dust(
             }
         }
         // ---- batch 5 (the wyvern/eye/town families + the leech).
-        // `NPC.cs:88921-88932` — the Wyvern head (87): 10 type-16 puffs
+        // `NPC.cs:90082-90109` — the Wyvern head (87): 10 type-16 puffs
         // (scale 1.5, vel×2, noGravity), then the gore tail's rolls —
         // Next(1,4) count + Next(11,14) per gore — belong to
         // `npc_hit_effect_d::wyvern_death` (the wired gore lane); this
         // feed pays the dust only (sweep-2 dedupe). The bodies + kicks
         // stay d55's (the g63 claim's gore-sibling rule). The 88-92
         // Hide-fold segments ride the head's cs_id 87 (the base's
-        // bestiary fold — the feed sees 87, the C# `:88909` arm covers
+        // bestiary fold — the feed sees 87, the C# `:90082` arm covers
         // 87-92 with the same burst; batch 16 records the fold).
         87 => {
             for _ in 0..10 {
@@ -2895,13 +2895,13 @@ pub fn death_dust(
             // same death pass (sweep-2 dedupe - this feed paid them a
             // second time before).
         }
-        // `NPC.cs:87880-87883` — the Bound Wizard (106) / Goblin Tinkerer
+        // `NPC.cs:89016-89047` — the Bound Wizard (106) / Goblin Tinkerer
         // (107) / Wizard (108): 50 type-5 puffs at 2.5×dir/-2.5 (the
         // shimmer/altTexture gore gates are field reads). 105 BoundGoblin
         // rides the SAME arm (batch 16, the base-fold activation — the
-        // shared `:87870` 105-108 arm; the port's `entry_for_npc` folds
+        // shared `:89016` 105-108 arm; the port's `entry_for_npc` folds
         // 105→107 so the feed sees 107, the C# arm's 105/107 gore gate
-        // `:87884-87891` is a field read + constants either way).
+        // `:89030-89039` is a field read + constants either way).
         105 | 106 | 107 | 108 => {
             for _ in 0..50 {
                 dust.new_dust(
@@ -2910,7 +2910,7 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:89560-89563` — the Goblin Archer (111): 50 type-5 puffs
+        // `NPC.cs:90808-90864` — the Goblin Archer (111): 50 type-5 puffs
         // (the goblin arm, batch 3's shape; the 111 gore ladder adds the
         // 131 bone, constant data).
         111 => {
@@ -2921,7 +2921,7 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:87446-87449` — the Leech head (117): 10 type-5 puffs at
+        // `NPC.cs:88582-88596` — the Leech head (117): 10 type-5 puffs at
         // dir/-1 (the SpeedY stays -1, NOT -2 — the leech arm's own
         // value; the 118/119 siblings fold onto the head's bestiary id).
         117 => {
@@ -2932,7 +2932,7 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:87912-87915` — the Bound Mechanic (123) / Mechanic
+        // `NPC.cs:89048-89067` — the Bound Mechanic (123) / Mechanic
         // (124): 50 type-5 puffs at 2.5×dir/-2.5.
         123 | 124 => {
             for _ in 0..50 {
@@ -2942,7 +2942,7 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:86459-86462` — the Cataract Eye (190) / Sleepy Eye
+        // `NPC.cs:87594-87597` — the Cataract Eye (190) / Sleepy Eye
         // (191): 50 type-5 puffs at 2×dir/-2 (the demon-eye arm, batch
         // 2's shape; the per-kind gore types are constants).
         190 | 191 => {
@@ -2954,7 +2954,7 @@ pub fn death_dust(
             }
         }
         // ---- batch 6 (the eye trio, the dye/party girls, the pirates).
-        // `NPC.cs:86459-86462` — the Dialated/Green/Purple Eyes
+        // `NPC.cs:87594-87597` — the Dialated/Green/Purple Eyes
         // (192/193/194): 50 type-5 puffs at 2×dir/-2 (the demon-eye arm).
         192 | 193 | 194 => {
             for _ in 0..50 {
@@ -2964,7 +2964,7 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:88378-88381` / `:88401-88404` — the Dye Trader (207) /
+        // `NPC.cs:89516-89538` / `:89539-89558` — the Dye Trader (207) /
         // Party Girl (208): 50 type-5 puffs at 2.5×dir/-2.5.
         207 | 208 => {
             for _ in 0..50 {
@@ -2974,8 +2974,8 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:88458-88461` — the pirate family (212-216): 50 type-5
-        // puffs at 2.5×dir/-2.5 (the per-kind gore ladder `:88462-88501`
+        // `NPC.cs:89610-89649` — the pirate family (212-216): 50 type-5
+        // puffs at 2.5×dir/-2.5 (the per-kind gore ladder `:89610-89649`
         // is constant data).
         212 | 213 | 214 | 215 | 216 => {
             for _ in 0..50 {
@@ -2987,9 +2987,9 @@ pub fn death_dust(
         }
         // ---- batch 7 (the Queen Bee, the umbrella slime, the painter/
         // witch doctor — the final present-clean kinds).
-        // `NPC.cs:87491-87494` — the Queen Bee (222): 50 type-18 puffs at
+        // `NPC.cs:88627-88647` — the Queen Bee (222): 50 type-18 puffs at
         // `this.alpha`/`this.color`/`this.scale`, SpeedX = dir (the
-        // 6-gore tail `:87495-87500` is constant types).
+        // 6-gore tail `:88641-88647` is constant types).
         222 => {
             for _ in 0..50 {
                 dust.new_dust(
@@ -2998,7 +2998,7 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:85038-85041` — the Umbrella Slime (225): 50 type-4
+        // `NPC.cs:86143-86160` — the Umbrella Slime (225): 50 type-4
         // puffs at 2×dir/-2, alpha 100, tinted (0,80,255,100) (the 314
         // gore is a constant type).
         225 => {
@@ -3009,7 +3009,7 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:88086-88089` / `:88109-88112` — the Painter (227) /
+        // `NPC.cs:89223-89245` / `:89246-89265` — the Painter (227) /
         // Witch Doctor (228): 50 type-5 puffs at 2.5×dir/-2.5 (the
         // shimmer/altTexture gore gates are field reads).
         227 | 228 => {
@@ -3022,9 +3022,9 @@ pub fn death_dust(
         }
         // ---- batch 8 (the d35 row-gated activations: the goblin scout /
         // pixie / skeleton pair / mummy trio / wraith / cursed pair).
-        // `NPC.cs:89560-89563` — the Goblin Scout (73): 50 type-5 puffs at
+        // `NPC.cs:90808-90864` — the Goblin Scout (73): 50 type-5 puffs at
         // 2.5×dir/-2.5 (the goblin arm, batch 3's shape; the 73 gore ladder
-        // `:89579-89584` is the 629/630/631 constants, no argument draws).
+        // `:90837-90842` is the 629/630/631 constants, no argument draws).
         73 => {
             for _ in 0..50 {
                 dust.new_dust(
@@ -3033,7 +3033,7 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:85527-85531` — the Pixie (75): 50 type-55 puffs at
+        // `NPC.cs:86647-86665` — the Pixie (75): 50 type-55 puffs at
         // dir/0, alpha 200, `this.color` (the stand-in: default — the
         // SetDefaults reset `:8526` is the only write for 75, the paint
         // ladder `:60577-60692` is type-1-only), velocity×2. Dust-only.
@@ -3046,10 +3046,10 @@ pub fn death_dust(
                 dust.slot_mut(idx).velocity *= 2.0;
             }
         }
-        // `NPC.cs:88537-88540` — the Armored Skeleton (77) / Skeleton
+        // `NPC.cs:89675-89788` — the Armored Skeleton (77) / Skeleton
         // Archer (110): 20 type-26 bone puffs at 2.5×dir/-2.5 (the big
         // skeleton arm, batch 3's shape; the 77/110 gore ladders
-        // `:88624-88637` add the 106/130/131 constants, no argument draws).
+        // `:89772-89787` add the 106/130/131 constants, no argument draws).
         77 | 110 => {
             for _ in 0..20 {
                 dust.new_dust(
@@ -3058,9 +3058,9 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:88946-88951` — the Mummy trio (78/79/80): 20 type-31
+        // `NPC.cs:90110-90139` — the Mummy trio (78/79/80): 20 type-31
         // puffs at (0,0), scale 1.5, velocity×2 + noGravity (the 61/62/63
-        // gore tail `:88952-88957` is constant types + hitDirection, no
+        // gore tail `:90130-90139` is constant types + hitDirection, no
         // argument draws).
         78 | 79 | 80 => {
             for _ in 0..20 {
@@ -3073,11 +3073,11 @@ pub fn death_dust(
                 d.no_gravity = true;
             }
         }
-        // `NPC.cs:88971-88976` — the Wraith (82): 20 type-54 puffs at
+        // `NPC.cs:90140-90169` — the Wraith (82): 20 type-54 puffs at
         // (0,0), alpha 50, scale 1.5, velocity×2 + noGravity (the 99×3
-        // gore tail `:88977-88982` is constant + hitDirection, no draws).
+        // gore tail `:90160-90169` is constant + hitDirection, no draws).
         // 158 VampireBat rides the SAME arm (batch 15, g8's row — the
-        // shared `:88959` 82/158/159/250/253 arm; 159 stays row-gated
+        // shared `:90140` 82/158/159/250/253 arm; 159 stays row-gated
         // (d36's band), 250/253 are g60's).
         82 | 158 => {
             for _ in 0..20 {
@@ -3092,18 +3092,16 @@ pub fn death_dust(
         }
         // `NPC.cs:88287-88302` — the Cursed Hammer (83) / Enchanted Sword
         // (84): 20 type-31 puffs at (0,0), scale 1.5, velocity×2 +
-        // noGravity, THEN the gore tail's 3 × `Next(-2,3)` X/Y velocity
-        // pairs (6 draws; `1.4.6.2 :88294`/`:88297`/`:88300`).
-        // F192 c1164 — F191 c1191 made this arm the SINGLE owner of those
-        // 6 argument draws (`npc_hit_effect_d.rs::cursed_weapon_death`
-        // no longer re-consumes them: it spawns the three gore-61 bodies
-        // with a zero velocity base + the NewGore kicks). Do NOT drop the
-        // loop: C# consumes 12 draws here (6 args + 6 kicks). The
-        // remaining 1:1 gap is the C# interleaving (args then kicks per
-        // gore) and the arg values reaching the gore bodies, which needs
-        // a `cursed_weapon_death`/`GorePool` change outside this file.
+        // noGravity. The gore tail (`1.4.6.2 :88294`/`:88297`/`:88300`) is
+        // three gore-61 sparks at `(position.X, position.Y + height/2 - 10)`.
+        // The gore tail's interleaved 3 x 4-draw ladder (per gore: the Next(-2,3) X/Y
+        // velocity arguments, then Gore.NewGore's own Next(10,31) /
+        // Next(-20,21) kicks, then `velocity *= 0.5f`) lives in
+        // `npc_hit_effect_d.rs::cursed_weapon_death`, which runs right
+        // after this feed on the same UpdateNpcs stream; this arm pays
+        // the 20 type-31 puffs only (each C# draw once, in C# order).
         // 179 CrimsonAxe rides the SAME arm (batch 15, g8's row — the
-        // shared `:87141` 83/84/179 arm, the same 6 argument draws).
+        // shared `:87141` 83/84/179 arm).
         83 | 84 | 179 => {
             for _ in 0..20 {
                 let idx = dust.new_dust(
@@ -3113,10 +3111,6 @@ pub fn death_dust(
                 let d = dust.slot_mut(idx);
                 d.velocity *= 2.0;
                 d.no_gravity = true;
-            }
-            for _ in 0..3 {
-                let _gx = rng.next_range(-2, 3);
-                let _gy = rng.next_range(-2, 3);
             }
         }
         // ---- batch 9 (the d35 row-gated activations: the mimic / unicorn /
@@ -3141,8 +3135,8 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:87705-87708` — the Unicorn (86): 50 type-5 puffs at
-        // 2.5×dir/-2.5 (the 101-105 gore tail `:87709-87715` is constant
+        // `NPC.cs:88841-88854` — the Unicorn (86): 50 type-5 puffs at
+        // 2.5×dir/-2.5 (the 101-105 gore tail `:88855-88861` is constant
         // types, no argument draws).
         86 => {
             for _ in 0..50 {
@@ -4373,9 +4367,10 @@ mod tests_union_b {
         }
     }
 
-    /// `NPC.cs:87152-87163` — the cursed pair (83/84): 20 type-31 puffs
-    /// then the 3-gore tail's 6 `Next(-2,3)` ARGUMENT draws — the twin
-    /// stream replays the exact ladder (the g63 gore-sibling rule).
+    /// `NPC.cs:88287-88302` — the cursed pair (83/84): 20 type-31 puffs,
+    /// then the 3-gore tail's `Next(-2,3)` argument pairs interleaved with
+    /// each gore's NewGore kicks in `npc_hit_effect_d::cursed_weapon_death`
+    /// (not pre-consumed here — the dust feed pays the 20×6 dust draws).
     #[test]
     fn w4_g59_the_cursed_pair_consumes_the_gore_velocity_draws() {
         let w = air();
@@ -4394,12 +4389,7 @@ mod tests_union_b {
             let _row = twin.next_max(3);
             let _scale = twin.next_range(-20, 21);
         }
-        for _ in 0..3 {
-            let gx = twin.next_range(-2, 3);
-            let gy = twin.next_range(-2, 3);
-            assert!((-2..3).contains(&gx) && (-2..3).contains(&gy));
-        }
-        assert_eq!(rng, twin, "20×6 dust draws + 6 gore argument draws");
+        assert_eq!(rng, twin, "20×6 dust draws only (the gore argument pairs are the gore lane's)");
         // 84 shares the census exactly.
         let mut dust_b = DustPool::new();
         let mut rng_b = UnifiedRandom::new(149);
@@ -5057,7 +5047,8 @@ mod tests_union_b {
     /// `NPC.cs:86797-86800` / `:88971-88976` / `:87152-87163` — the
     /// Lost Girl (195) / Nymph (196) 75×5 pair, the Vampire Bat (158)
     /// riding the 82 wraith census, and the Crimson Axe (179) riding
-    /// the 83 cursed census INCLUDING its 6 gore-ARGUMENT draws.
+    /// the 83 cursed dust census (20×6 draws; the gore argument pairs
+    /// stay with `npc_hit_effect_d::cursed_weapon_death`).
     #[test]
     fn w4_g59_the_nymph_pair_and_the_vampire_crimson_shared_arms() {
         let w = air();
@@ -5082,7 +5073,7 @@ mod tests_union_b {
         assert!(death_dust(&n, 158, &mut dust_b, &ctx(), &mut rng_b, &w));
         assert_eq!(rng_a, rng_b);
         assert_eq!(dust_a.slots(), dust_b.slots());
-        // 179 ≡ 83 including the 6 Next(-2,3) gore argument draws.
+        // 179 ≡ 83 (same 20×6 dust census; gore args are the gore lane's).
         let mut dust_a = DustPool::new();
         let mut rng_a = UnifiedRandom::new(283);
         assert!(death_dust(&n, 83, &mut dust_a, &ctx(), &mut rng_a, &w));
@@ -5102,11 +5093,7 @@ mod tests_union_b {
             let _row = twin.next_max(3);
             let _scale = twin.next_range(-20, 21);
         }
-        for _ in 0..3 {
-            let _gx = twin.next_range(-2, 3);
-            let _gy = twin.next_range(-2, 3);
-        }
-        assert_eq!(rng_b, twin, "20×6 dust draws + 6 gore argument draws");
+        assert_eq!(rng_b, twin, "20×6 dust draws only (the gore argument pairs are the gore lane's)");
     }
 
     // ---- batch 16 (the 15-base-fold head-wiring check).

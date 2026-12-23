@@ -204,11 +204,12 @@ pub(crate) fn ai026_a_tick(
     // integrates the `:16775` pre-AI capture (S1-P-i57: the pets keep
     // `tileCollide = false`), the dry branch the post-AI velocity —
     // `wet_velocity` still owns the `tileCollide` wet drag / skip cases.
-    p.pos += if p.wet && !p.tile_collide {
+    let wet_disp = if p.wet && !p.tile_collide {
         wet_capture
     } else {
-        crate::projectile_wet::wet_velocity(p, world)
+        crate::projectile_wet::wet_velocity_mut(p, world)
     };
+    p.pos += wet_disp;
     true
 }
 

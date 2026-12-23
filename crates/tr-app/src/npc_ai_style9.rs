@@ -473,14 +473,17 @@ pub fn sphere_family_step(
             // `PlaySound(4, x, y, 9)` at the MOVED position.
             vile_spit_queue_cry(npc);
             // `:21576-21584` — the 20-dust type-18 burst at the MOVED
-            // position (`position.X, position.Y + 2f` + `netOffset`, which
-            // nets to zero single-player). Each `NewDust` takes the six
+            // position (`position.X, position.Y + 2f` + `netOffset`). Each
+            // `NewDust` takes the six
             // default-block rolls; type 18 has no per-type tweak draw
             // (`Dust.cs:221-259` excludes it), so the burst is exactly 120
             // `Main.rand` draws on this tick.
             let (bw, bh) = npc.size();
             let (bwi, bhi) = (bw as i32, bh as i32);
-            let burst_pos = glam::Vec2::new(npc.x, npc.y + 2.0);
+            let burst_pos = glam::Vec2::new(
+                npc.x + npc.net_offset.x,
+                npc.y + 2.0 + npc.net_offset.y,
+            );
             let (bvx, bvy) = (npc.vx, npc.vy);
             for _ in 0..20 {
                 let idx = dust.new_dust(
@@ -504,7 +507,7 @@ pub fn sphere_family_step(
             }
         }
     }
-    // `:21490-21495` — a Vile Spit inside a solid tile dies
+    // `:21587-21592` — a Vile Spit inside a solid tile dies
     // (`StrikeNPCNoInteraction(9999)` → the hp-0 fold; the `_ = Main.netMode`
     // discard is dead code).
     if npc_type == 112 || npc_type == 666 {
@@ -516,12 +519,8 @@ pub fn sphere_family_step(
     // `:21593` — `EncourageDespawn(100)` (`NPC.cs:7283-7290`): the port's
     // `encourage_despawn` keeps the -1 sentinel semantics.
     npc.encourage_despawn(100);
-    // `:21615-21671` — the dust loop. The emissions (and their rand
-    // draws, incl. type 33's `Next(5)` at `:21646`) are the documented
-    // skip; the loop's only STATE write is the Chaos Ball's `alpha = 255`
-    // (`:21619-21621`, types 30/665 — idempotent across the 2 iterations,
-    // so one write is exact). The `netOffset` add/subtract pair
-    // (`:21614`/`:21673`) brackets only the dust and nets to zero.
+    // `:21619-21621` — the Chaos Ball's `alpha = 255` (types 30/665 —
+    // idempotent across the 2 iterations, so one write is exact).
     if npc.kind == NpcKind::ChaosBall || npc.kind == NpcKind::ChaosBallTim {
         npc.alpha = 255;
     }
@@ -532,15 +531,30 @@ pub fn sphere_family_step(
     // (`:21630-21655`, site 21637), 25 the else group's 2 type-6 dusts
     // (`:21663-21670`; the `:21665` centre AddLight(1, 0.3, 0.1) is fed by
     // `npc_lights_a::npc_light_a` site 4, emitted ×2 per tick via
-    // `npc_light_a_emits` — `app/frame/draw.rs:1598-1604`; zero RNG). The
-    // netOffset add/subtract pair (`:21614`/`:21673`) nets to zero
-    // single-player.
+    // `npc_light_a_emits` — `app/frame/draw.rs:1598-1604`; zero RNG).
+    // `:21614` — `position += netOffset;` brackets the loop (the dust
+    // spawn positions read the offset position; `:21673` restores it).
+    npc.x += npc.net_offset.x;
+    npc.y += npc.net_offset.y;
     sphere_dust_loop(npc, npc_type, rng, dust, dust_ctx, world);
     // `:21672` — the spin rides `base.direction` (the facing the
     // TargetClosest launch wrote; the C# never re-faces afterwards).
     npc.rotation += 0.4 * npc.facing as f32;
-    // The generic integration (`NPC.cs:91704-91732`): noGravity +
-    // noTileCollide — straight through everything.
+    // `:21673` — `position -= netOffset;`.
+    npc.x -= npc.net_offset.x;
+    npc.y -= npc.net_offset.y;
+    // The generic integration (`NPC.cs:91704-91737`): noGravity +
+    // noTileCollide — straight through everything. `:91712-91715` — the
+    // unconditional X dead-band (double compare) runs after AI() and
+    // before the noTileCollide branch.
+    if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
+        npc.vx = 0.0;
+    }
+    // `:91735-91737` — `oldPosition = position; oldDirection = direction;
+    // position += velocity`.
+    npc.old_x = npc.x;
+    npc.old_y = npc.y;
+    npc.old_direction = npc.facing;
     npc.x += npc.vx;
     npc.y += npc.vy;
     // The port's world-edge stop (the pre-axis `sphere_step` guard).

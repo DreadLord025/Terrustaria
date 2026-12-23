@@ -85,8 +85,8 @@
 //!   the drift + the 13 cap only.
 //!
 //! The arm does NOT integrate: the head is noGravity/noTileCollide
-//! (`SetDefaults :10566-10567`), so `UpdateNPC` owns the raw
-//! `position += velocity` (`NPC.cs:90498`) — the caller's tail. The
+//! (`SetDefaults :10606-10607`), so `UpdateNPC` owns the raw
+//! `position += velocity` (`NPC.cs:91737`) — the caller's tail. The
 //! C# writes neither `direction` nor `spriteDirection` here (the
 //! `TargetClosest` face writes stand); the v1's per-tick velocity-
 //! facing write and the world-bottom `hp = 0` kill are NOT in the
@@ -99,11 +99,11 @@ use tr_core::World;
 /// The env seam — the style30/31 convention.
 #[derive(Clone, Copy, Debug)]
 pub struct Style32Env {
-    /// `Main.expertMode` (`:27708-27714`, `:27795-27838`) — the port's
+    /// `Main.expertMode` (`:27906-27912`, `:27993-28036`) — the port's
     /// `player.buffs.expert_mode` mirror (the style30 wiring reads it
     /// live).
     pub expert: bool,
-    /// `Main.netMode` (`:27635`) — 0 single-player: the init gate
+    /// `Main.netMode` (`:27832`) — 0 single-player: the init gate
     /// (`!= 1`) passes.
     pub net_mode: i32,
     /// `Main.EverLastingTicker` for `TargetClosest`'s stamp — not
@@ -111,17 +111,17 @@ pub struct Style32Env {
     pub ticker: u64,
 }
 
-/// `NPC.AI()`'s aiStyle-32 arm (`NPC.cs:27626-27942`), one tick.
+/// `NPC.AI()`'s aiStyle-32 arm (`NPC.cs:27823-28141`), one tick.
 /// `players` is the target-scan slice (the port's session player is
 /// slot 0). No shot is fired — the head is a contact weapon; the
 /// limbs (styles 33-36) carry the attacks.
 pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], env: &Style32Env) {
-    // `:27628-27629` — `damage = defDamage; defense = defDefense`.
+    // `:27825-27826` — `damage = defDamage; defense = defDefense`.
     npc.damage_override = None;
     npc.defense_override = None;
     // `:27823-27831` — the Mech Queen registration (`ai[3] != 0` →
     // `mechQueen = whoAmI`; the spawner writes it, `spawn_mech_queen`)
-    // and the `reflectsProjectiles = false` write (no port field, skip).
+    // and the `reflectsProjectiles = false` write (`:27831`).
     // `IsMechQueenUp` (`:6899-6914`) reads the registration, not `ai[3]`:
     // the slot-0 head writes `ai[3] = 0.0` yet is the live registered 127
     // (`mechQueen == 0`), so the port reads `Npc::mech_queen_latch` and
@@ -129,8 +129,9 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
     if npc.ai[3] != 0.0 {
         npc.mech_queen_latch = true;
     }
+    npc.reflects_projectiles = false;
     let queen = npc.mech_queen_latch;
-    // `:27635-27660` — the one-shot limb-spawn init.
+    // `:27832-27858` — the one-shot limb-spawn init.
     if npc.ai[0] == 0.0 && env.net_mode != 1 {
         target_closest(npc, world, players, true, 32, env.ticker);
         npc.ai[0] = 1.0;
@@ -139,7 +140,7 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
         // saw, vice, laser with the seats and the two 150 counters).
         npc.wants_limbs = true;
     }
-    // `:27661-27671` — the despawn check with the re-target re-check.
+    // `:27859-27868` — the despawn check with the re-target re-check.
     // The C# reads `Main.player[this.target]` over its fixed 256-slot
     // array (`Main.cs:6700-6704`); an unacquired target (255) is the
     // INACTIVE dummy (position Zero, `dead` false). The port's slice may
@@ -156,13 +157,18 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
             npc.ai[1] = 3.0;
         }
     }
-    // `:27672-27676` — the day-time rage (the PlaySound(15) skip).
+    // `:27869-27873` — the day-time rage (`Roar(0)` at `:27872`).
     // The gate is `Main.IsItDay()` (`Main.cs:64539-64546`): a Remix
     // world always reports night (`if (remixWorld) return false;`
     // before `return dayTime;`) — the style30 seam's same fold.
     let is_day = !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) && world.day_time;
     if is_day && npc.ai[1] != 3.0 && npc.ai[1] != 2.0 {
         npc.ai[1] = 2.0;
+        npc.wants_sound.push(crate::npc::NpcSoundRequest {
+            cue: crate::npc::NpcSoundCue::Roar(0),
+            x: npc.x,
+            y: npc.y,
+        });
     }
     // The phase reads all use the same inactive-dummy fallback: the
     // re-target above may leave a sentinel/stale `target` (255), and the
@@ -171,10 +177,10 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
     let (w, h) = npc.size();
     let cx = npc.x + w * 0.5;
     let cy = npc.y + h * 0.5;
-    let pcx = p.x + (p.width / 2) as f32;
-    let pcy = p.y + (p.height / 2) as f32;
+    let pcx = p.x + p.width as f32 / 2.0;
+    let pcy = p.y + p.height as f32 / 2.0;
     if npc.ai[1] == 0.0 {
-        // `:27678-27685` — the 600-tick hover → the charge.
+        // `:27874-27883` — the 600-tick hover → the charge.
         npc.ai[2] += 1.0;
         if npc.ai[2] >= 600.0 {
             npc.ai[2] = 0.0;
@@ -182,14 +188,14 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
             target_closest(npc, world, players, true, 32, env.ticker);
             npc.net_update = true;
         }
-        // `:27686-27693` — the rotation: the queen eases into half its
+        // `:27884-27891` — the rotation: the queen eases into half its
         // drift through `AngleLerp`, the plain arm holds `vx/15`.
         if queen {
             npc.rotation = crate::npc::angle_lerp(npc.rotation, npc.vx / 15.0 * 0.5, 0.75);
         } else {
             npc.rotation = npc.vx / 15.0;
         }
-        // `:27694-27714` — the band constants; the queen adds the `num515`
+        // `:27892-27912` — the band constants; the queen adds the `num515`
         // X offset and the 300/350 Y bands.
         let (mut num475, mut num476, mut num477, mut num478) = (0.1f32, 2.0f32, 0.1f32, 8.0f32);
         let (mut num479, mut num480) = (200.0f32, 500.0f32);
@@ -206,7 +212,7 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
             num477 = 0.07;
             num478 = 9.5;
         }
-        // `:27715-27737` — the Y band: TOP edges, the 0.98 damp only
+        // `:27913-27936` — the Y band: TOP edges, the 0.98 damp only
         // against the motion, the one-sided caps.
         if npc.y > p.y - num479 {
             if npc.vy > 0.0 {
@@ -225,7 +231,7 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
                 npc.vy = -num476;
             }
         }
-        // `:27738-27759` — the X band: CENTRES ±100 plus the queen's
+        // `:27937-27960` — the X band: CENTRES ±100 plus the queen's
         // `num515` offset (0 without it).
         if cx > pcx + 100.0 + num515 {
             if npc.vx > 0.0 {
@@ -246,31 +252,41 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
             }
         }
     } else if npc.ai[1] == 1.0 {
-        // `:27761-27762` — the charge doubles the rows.
+        // `:27964-27965` — the charge doubles the rows.
         npc.defense_override = Some(npc.defense() * 2);
-        npc.damage_override = Some(npc.kind.contact_damage() * 2);
-        // `:27763-27772` — the 400-tick cycle (the ai[2]==2 roar is
-        // the sound skip).
+        let def_damage = npc
+            .difficulty_damage
+            .unwrap_or_else(|| npc.kind.contact_damage());
+        npc.damage_override = Some(def_damage * 2);
+        // `:27966-27970` — the 400-tick cycle and the `ai[2] == 2`
+        // `Roar(0)` cue.
         npc.ai[2] += 1.0;
+        if npc.ai[2] == 2.0 {
+            npc.wants_sound.push(crate::npc::NpcSoundRequest {
+                cue: crate::npc::NpcSoundCue::Roar(0),
+                x: npc.x,
+                y: npc.y,
+            });
+        }
         if npc.ai[2] >= 400.0 {
             npc.ai[2] = 0.0;
             npc.ai[1] = 0.0;
         }
-        // `:27773-27780` — the roll: the queen's AngleLerp or the plain
+        // `:27976-27983` — the roll: the queen's AngleLerp or the plain
         // `direction·0.3` spin.
         if queen {
             npc.rotation = crate::npc::angle_lerp(npc.rotation, npc.vx / 15.0 * 0.5, 0.75);
         } else {
             npc.rotation += npc.facing as f32 * 0.3;
         }
-        // `:27781-27793` — the aim with the <= 0 distance floor.
+        // `:27984-27991` — the aim with the <= 0 distance floor.
         let num483 = pcx - cx;
         let num484 = pcy - cy;
         let mut num485 = (num483 * num483 + num484 * num484).sqrt();
         if num485 <= 0.0 {
             num485 = 1.0;
         }
-        // `:27794-27838` — the speed: 2 classic; 6 expert with the
+        // `:27992-28036` — the speed: 2 classic; 6 expert with the
         // > 150 ×1.05 and the nine > 200..600 ×1.1 ramps (each
         // threshold is its own `if`, all kept in order).
         let mut num486 = 2.0f32;
@@ -286,9 +302,10 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
             }
         }
         // `:28037-28041` — the queen's ×0.6/0.75 charge pick: a live
-        // Destroyer body (`npcsFoundForCheckActive[135]`) scales ×0.6,
-        // else ×0.75. The check-active flag rides `Npc::destroyer_body_active`
-        // (the style30 seam).
+        // Destroyer body (`npcsFoundForCheckActive[135]`, any active 135
+        // body) scales ×0.6, else ×0.75. The flag rides
+        // `Npc::destroyer_body_active`, stamped by the sim for the Prime
+        // as well as the eyes at the owner's own slot turn.
         if queen {
             num486 *= if npc.destroyer_body_active { 0.6 } else { 0.75 };
         }
@@ -315,16 +332,16 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
             }
         }
     } else if npc.ai[1] == 2.0 {
-        // `:27858-27859` — the rage rows.
+        // `:28060-28061` — the rage rows.
         npc.damage_override = Some(9999);
         npc.defense_override = Some(9999);
-        // `:27860-27867` — the same roll (queen AngleLerp / plain spin).
+        // `:28062-28069` — the same roll (queen AngleLerp / plain spin).
         if queen {
             npc.rotation = crate::npc::angle_lerp(npc.rotation, npc.vx / 15.0 * 0.5, 0.75);
         } else {
             npc.rotation += npc.facing as f32 * 0.3;
         }
-        // `:27868-27891` — the 8..32 distance-ramped chase.
+        // `:28070-28090` — the 8..32 distance-ramped chase.
         let num488 = pcx - cx;
         let num489 = pcy - cy;
         let mut num490 = (num488 * num488 + num489 * num489).sqrt();
@@ -342,13 +359,29 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
         npc.vx = num488 * k;
         npc.vy = num489 * k;
     } else if npc.ai[1] == 3.0 {
-        // `:27926-27938`/`:28098-28139` — the despawn drift: the queen's
-        // hand-off (125/126/134 sibling scan — the documented stand-in
-        // above) or the plain `EncourageDespawn(500)`.
+        // `:28098-28139` — the despawn drift: the queen's hand-off or the
+        // plain `EncourageDespawn(500)`.
         if queen {
-            // `:28117`'s self hand-off runs only once no 125/126 lives;
-            // the pure fn cannot see its siblings, so it stays with the
-            // sim (the drift + the cap below are faithful either way).
+            // `:28100-28118` — the queen's hand-off: `EncourageDespawn(5)`
+            // on the first live 125/126; once neither lives,
+            // `FindFirstNPC(134).Transform(136)` and `EncourageDespawn(5)`
+            // on self. The sibling scan rides `Npc::queen_handoff_scan`
+            // (stamped by the sim at the Prime's slot turn); the sibling
+            // writes queue on `Npc::wants_queen_handoff` for the sim (this
+            // fn holds only self), and the self call runs here at the C#
+            // position, before the drift.
+            let scan = npc.queen_handoff_scan;
+            let no_twins = scan.first_125.is_none() && scan.first_126.is_none();
+            npc.wants_queen_handoff = Some(QueenHandoff {
+                first_125: scan.first_125,
+                first_126: scan.first_126,
+                // `:28110-28116` — the 134 only transforms once neither
+                // 125 nor 126 lives.
+                first_134: if no_twins { scan.first_134 } else { None },
+            });
+            if no_twins {
+                npc.encourage_despawn(5);
+            }
             npc.vy += 0.1;
             if npc.vy < 0.0 {
                 npc.vy *= 0.95;
@@ -367,12 +400,41 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
             npc.vx *= 0.95;
         }
     } else {
-        // `:27893-27897` — `if (this.ai[1] != 3f) return;` — no other
+        // `:28092-28097` — `if (this.ai[1] != 3f) return;` — no other
         // phase writes anything (the integration is the caller's).
         return;
     }
     // No `position += velocity` here — `UpdateNPC` integrates after
-    // `AI()` (`NPC.cs:90498`, noGravity/noTileCollide).
+    // `AI()` (`NPC.cs:91737`, noGravity/noTileCollide).
+}
+
+/// `NPC.cs:28100-28118` — the Mech Queen phase-3 hand-off sibling scan:
+/// the slots of the first live 125 (`Retinazer`), 126 (`Spazmatism`) and
+/// 134 (`TheDestroyer`) in the sim's NPC list (`FindFirstNPC`,
+/// `:91145-91155`: slot order, `active` = `hp > 0`). Stamped on the
+/// Prime at its own slot turn by `world_sim/npcs.rs`; all `None` outside
+/// the sim.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct QueenHandoff {
+    /// First live 125 → `EncourageDespawn(5)` (`:28100-28104`).
+    pub first_125: Option<usize>,
+    /// First live 126 → `EncourageDespawn(5)` (`:28105-28109`).
+    pub first_126: Option<usize>,
+    /// First live 134 → `Transform(136)` (`:28112-28116`); acted on only
+    /// when neither 125 nor 126 lives (`:28110`).
+    pub first_134: Option<usize>,
+}
+
+/// The `FindFirstNPC` scan behind [`QueenHandoff`] (slot order, `active`
+/// = `hp > 0`; `NPC.cs:91145-91155` + `AnyNPCs` `:91133-91143`).
+pub fn queen_handoff_scan(npcs: &[Npc]) -> QueenHandoff {
+    use crate::npc::NpcKind;
+    let first = |k: NpcKind| npcs.iter().position(|n| n.kind == k && n.hp > 0);
+    QueenHandoff {
+        first_125: first(NpcKind::Retinazer),
+        first_126: first(NpcKind::Spazmatism),
+        first_134: first(NpcKind::TheDestroyer),
+    }
 }
 
 #[cfg(test)]
@@ -415,7 +477,7 @@ mod tests {
         n
     }
 
-    /// `:27635-27660` — the init runs ONCE: `ai[0]` 0 → 1, the
+    /// `:27832-27858` — the init runs ONCE: `ai[0]` 0 → 1, the
     /// target acquired, the limb request armed; the second tick
     /// re-arms nothing.
     #[test]
@@ -426,15 +488,15 @@ mod tests {
         n.ai[0] = 0.0;
         n.target = 0;
         style32_step(&mut n, &w, &p, &env());
-        assert_eq!(n.ai[0], 1.0, "the one-shot latch (:27638)");
+        assert_eq!(n.ai[0], 1.0, "the one-shot latch (:27835)");
         assert!(n.wants_limbs, "the NewNPC quartet rides the drain");
-        assert_eq!(n.target, 0, "TargetClosest ran (:27637)");
+        assert_eq!(n.target, 0, "TargetClosest ran (:27834)");
         n.wants_limbs = false;
         style32_step(&mut n, &w, &p, &env());
         assert!(!n.wants_limbs, "ai[0] == 1 never re-arms");
     }
 
-    /// `:27661-27671` — the despawn check re-targets and RE-CHECKS:
+    /// `:27859-27868` — the despawn check re-targets and RE-CHECKS:
     /// a player 6001 px away arms phase 3; exactly 6000 holds.
     #[test]
     fn the_despawn_check_is_strict_6000_and_retargets() {
@@ -443,7 +505,7 @@ mod tests {
         // |ΔX| = 6000 exactly: holds phase 0.
         let p = [cand(2000.0 + 6000.0, 1000.0)];
         style32_step(&mut n, &w, &p, &env());
-        assert_eq!(n.ai[1], 0.0, "6000 is not > 6000 (:27662)");
+        assert_eq!(n.ai[1], 0.0, "6000 is not > 6000 (:27860)");
         // 6001: phase 3.
         let mut n2 = head();
         let p2 = [cand(2000.0 + 6001.0, 1000.0)];
@@ -457,7 +519,7 @@ mod tests {
         assert_eq!(n3.ai[1], 3.0);
     }
 
-    /// `:27672-27676` — the day gate arms the rage only from 0/1.
+    /// `:27869-27873` — the day gate arms the rage only from 0/1.
     #[test]
     fn the_day_rage_arms_only_outside_2_and_3() {
         let mut w = air();
@@ -466,6 +528,12 @@ mod tests {
         let mut n = head();
         style32_step(&mut n, &w, &p, &env());
         assert_eq!(n.ai[1], 2.0);
+        assert!(
+            n.wants_sound
+                .iter()
+                .any(|s| matches!(s.cue, crate::npc::NpcSoundCue::Roar(0))),
+            "the day-rage PlaySound(15) cue (:27872)"
+        );
         let mut n3 = head();
         n3.ai[1] = 3.0;
         style32_step(&mut n3, &w, &p, &env());
@@ -473,7 +541,7 @@ mod tests {
     }
 
     /// `Main.cs:64539-64546` — `Main.IsItDay()` returns false on a Remix
-    /// world before it ever reads `dayTime`, so the `:27669` rage never
+    /// world before it ever reads `dayTime`, so the `:27869` rage never
     /// fires there even at noon.
     #[test]
     fn a_remix_world_never_rages_at_day() {
@@ -486,7 +554,7 @@ mod tests {
         assert_eq!(n.ai[1], 0.0, "remixWorld short-circuits IsItDay()");
     }
 
-    /// `:27678-27685` — the 600th hover tick arms the charge, resets
+    /// `:27874-27883` — the 600th hover tick arms the charge, resets
     /// the counter, re-targets and stamps netUpdate.
     #[test]
     fn the_hover_rolls_into_the_charge_at_600() {
@@ -506,7 +574,7 @@ mod tests {
         assert_eq!(n2.ai[2], 599.0);
     }
 
-    /// `:27694-27759` — the classic hover bands: TOP-edge Y against
+    /// `:27892-27961` — the classic hover bands: TOP-edge Y against
     /// player.Y − 200/− 500, CENTRE X ±100, the 0.98 against-motion
     /// damp, the 0.1 steps and the one-sided 2/8 caps.
     #[test]
@@ -522,7 +590,7 @@ mod tests {
         style32_step(&mut n, &w, &p, &env());
         assert_eq!(n.vx, 0.75, "the X dead band holds");
         assert_eq!(n.vy, 1.25, "the Y dead band holds");
-        assert_eq!(n.rotation, 0.75 / 15.0, "vx/15 (:27692)");
+        assert_eq!(n.rotation, 0.75 / 15.0, "vx/15 (:27890)");
         // Below the band (y 1101 > 1100): rise; a falling vy damps.
         let mut n2 = head();
         n2.y = 1101.0;
@@ -534,16 +602,16 @@ mod tests {
         n3.y = 799.0;
         n3.vy = -4.0;
         style32_step(&mut n3, &w, &p, &env());
-        assert_eq!(n3.vy, -2.0, "the one-sided −2 cap (:27733)");
+        assert_eq!(n3.vy, -2.0, "the one-sided −2 cap (:27934)");
         // Right of pcx + 100: pushed left at 0.1, the 8 cap.
         let mut n4 = head();
         n4.x = 2200.0; // centre 2240 > 2040 + 100
         n4.vx = 14.0;
         style32_step(&mut n4, &w, &p, &env());
-        assert_eq!(n4.vx, 8.0, "the 8 cap (:27745-27748)");
+        assert_eq!(n4.vx, 8.0, "the 8 cap (:27945-27948)");
     }
 
-    /// `:27761-27845` — the charge: ×2 rows, the 400-tick reset, the
+    /// `:27962-28057` — the charge: ×2 rows, the 400-tick reset, the
     /// direction roll, the classic speed 2 straight at the player.
     #[test]
     fn the_charge_doubles_the_rows_and_chases_at_two() {
@@ -554,19 +622,27 @@ mod tests {
         n.ai[2] = 399.0;
         let base_def = n.defense();
         style32_step(&mut n, &w, &p, &env());
-        assert_eq!(n.ai[1], 0.0, "the 400th tick resets (:27768)");
+        assert_eq!(n.ai[1], 0.0, "the 400th tick resets (:27974)");
         assert_eq!(n.ai[2], 0.0);
         assert_eq!(n.defense_override, Some(base_def * 2));
         assert_eq!(n.damage_override, Some(NpcKind::SkeletronPrime.contact_damage() * 2));
+        // Expert/Master `defDamage` (80/120) doubles to 160/240 (`:27965`).
+        for (scaled, want) in [(80, 160), (120, 240)] {
+            let mut ne = head();
+            ne.ai[1] = 1.0;
+            ne.difficulty_damage = Some(scaled);
+            style32_step(&mut ne, &w, &p, &env());
+            assert_eq!(ne.damage_override, Some(want), "defDamage {scaled} × 2");
+        }
         // The aim: player centre (2310, 1021), head centre (2040,
         // 1051) — delta (270, −30), speed 2 along it.
         let d = (270.0f32 * 270.0 + 30.0 * 30.0).sqrt();
         assert!((n.vx - 270.0 * 2.0 / d).abs() < 1e-4, "{}", n.vx);
         assert!((n.vy - (-30.0) * 2.0 / d).abs() < 1e-4, "{}", n.vy);
-        assert_eq!(n.rotation, 0.3, "direction +1 rolls +0.3 (:27779)");
+        assert_eq!(n.rotation, 0.3, "direction +1 rolls +0.3 (:27982)");
     }
 
-    /// `:27795-27838` — the expert ramps: 6 base, > 150 ×1.05, then
+    /// `:27992-28036` — the expert ramps: 6 base, > 150 ×1.05, then
     /// ×1.1 per crossed 200..600 threshold. At d 650 all ten fire.
     #[test]
     fn the_expert_charge_ramps_multiply_in_order() {
@@ -585,7 +661,7 @@ mod tests {
         assert!(n.vy.abs() < 1e-3, "the horizontal aim");
     }
 
-    /// `:27858-27891` — the rage: 9999 rows, the 10 + d/100 speed
+    /// `:28058-28091` — the rage: 9999 rows, the 10 + d/100 speed
     /// clamped 8..32.
     #[test]
     fn the_rage_chases_at_the_clamped_ramp() {
@@ -609,7 +685,7 @@ mod tests {
         assert!((sp2 - 32.0).abs() < 1e-3, "the 32 cap ({sp2})");
     }
 
-    /// `:27926-27938` — the despawn drift: EncourageDespawn(500),
+    /// `:28130-28139` — the despawn drift: EncourageDespawn(500),
     /// vy += 0.1 with the negative-only ×0.95, vx ×0.95, NO fall cap.
     #[test]
     fn the_despawn_drift_encourages_500_and_damps() {
@@ -620,7 +696,7 @@ mod tests {
         n.vx = 10.0;
         n.vy = -2.0;
         style32_step(&mut n, &w, &p, &env());
-        assert_eq!(n.despawn_timer, 500, "EncourageDespawn(500) (:27928)");
+        assert_eq!(n.despawn_timer, 500, "EncourageDespawn(500) (:28132)");
         assert!((n.vx - 9.5).abs() < 1e-5, "the vx damp");
         assert!((n.vy - ((-2.0 + 0.1) * 0.95)).abs() < 1e-5, "the negative-vy damp");
         // A positive vy does NOT damp (and no 13 cap — the queen fold).
@@ -710,6 +786,8 @@ mod tests {
         assert!((n_body.vx - 270.0 * 1.2 / d).abs() < 1e-4, "{}", n_body.vx);
         assert!((n_body.vy - (-30.0) * 1.2 / d).abs() < 1e-4, "{}", n_body.vy);
         // Phase 3: the queen's cap; no EncourageDespawn(500) either.
+        // The empty scan (no 125/126/134) runs the `:28110-28117` self
+        // `EncourageDespawn(5)` at the C# position.
         let mut n2 = head();
         n2.ai[1] = 3.0;
         n2.ai[3] = 1.0;
@@ -718,10 +796,75 @@ mod tests {
         style32_step(&mut n2, &w, &p, &env());
         assert_eq!(n2.vy, 13.0, "the queen fall cap (:28125)");
         assert!((n2.vx - 9.5).abs() < 1e-5, "the vx damp");
-        assert_ne!(n2.despawn_timer, 5, "the hand-off is the sim's");
+        assert_eq!(n2.despawn_timer, 5, "self EncourageDespawn(5) (:28117)");
+        assert_eq!(
+            n2.wants_queen_handoff,
+            Some(QueenHandoff::default()),
+            "the empty scan still queues the hand-off for the sim"
+        );
     }
 
-    /// `:27893-27897` — an unknown phase returns with no writes.
+    /// `:28100-28118` — the queen's phase-3 hand-off: the first live 125
+    /// and 126 are queued for `EncourageDespawn(5)` and self is NOT
+    /// despawned while either lives; once neither lives, the 134 slot is
+    /// queued for `Transform(136)` and self takes `EncourageDespawn(5)`.
+    #[test]
+    fn the_queen_phase3_handoff_queues_the_sibling_writes() {
+        let w = air();
+        let p = [cand(1500.0, 1500.0)];
+        let mut twins = head();
+        twins.ai[1] = 3.0;
+        twins.ai[3] = 1.0;
+        twins.queen_handoff_scan = QueenHandoff {
+            first_125: Some(2),
+            first_126: Some(3),
+            first_134: Some(4),
+        };
+        style32_step(&mut twins, &w, &p, &env());
+        assert_eq!(
+            twins.wants_queen_handoff,
+            Some(QueenHandoff {
+                first_125: Some(2),
+                first_126: Some(3),
+                first_134: None,
+            }),
+            "the 125/126 slots ride the request; the 134 waits (:28110)"
+        );
+        assert_eq!(twins.despawn_timer, -1, "self waits for the twins (:28110)");
+        // Neither twin alive: the 134 is queued and self takes 5.
+        let mut head_only = head();
+        head_only.ai[1] = 3.0;
+        head_only.ai[3] = 1.0;
+        head_only.queen_handoff_scan = QueenHandoff {
+            first_125: None,
+            first_126: None,
+            first_134: Some(4),
+        };
+        style32_step(&mut head_only, &w, &p, &env());
+        assert_eq!(
+            head_only.wants_queen_handoff,
+            Some(QueenHandoff {
+                first_125: None,
+                first_126: None,
+                first_134: Some(4),
+            })
+        );
+        assert_eq!(head_only.despawn_timer, 5, "self EncourageDespawn(5) (:28117)");
+        // The scan helper: slot order, `active` = hp > 0, per-type first.
+        let mut dead = Npc::new(NpcKind::Retinazer, 0.0, 0.0, 1, 0.0);
+        dead.hp = 0;
+        let alive = Npc::new(NpcKind::Spazmatism, 0.0, 0.0, 1, 0.0);
+        let body = Npc::new(NpcKind::TheDestroyerBody, 0.0, 0.0, 1, 0.0);
+        let destroyer = Npc::new(NpcKind::TheDestroyer, 0.0, 0.0, 1, 0.0);
+        let npcs = [dead, alive, body, destroyer];
+        assert_eq!(
+            queen_handoff_scan(&npcs),
+            QueenHandoff { first_125: None, first_126: Some(1), first_134: Some(3) },
+            "dead 125 skipped; a 135 body is not the 134 head"
+        );
+    }
+
+    /// `:28092-28097` — an unknown phase returns with no writes.
     #[test]
     fn an_unknown_phase_writes_nothing() {
         let w = air();
@@ -734,6 +877,41 @@ mod tests {
         assert_eq!(n.vx, 3.0);
         assert_eq!(n.vy, 4.0);
         assert_eq!(n.rotation, 0.0);
+    }
+
+    /// `:27831` — `reflectsProjectiles = false` is written every tick.
+    #[test]
+    fn the_tick_clears_the_reflect_flag() {
+        let w = air();
+        let p = [cand(1500.0, 1500.0)];
+        let mut n = head();
+        n.reflects_projectiles = true;
+        style32_step(&mut n, &w, &p, &env());
+        assert!(!n.reflects_projectiles, "reflectsProjectiles = false (:27831)");
+    }
+
+    /// `:27966-27970` — the charge tick where `ai[2]` reaches 2 queues the
+    /// `Roar(0)` cue.
+    #[test]
+    fn the_charge_roars_when_ai2_hits_two() {
+        let w = air();
+        let p = [cand(2300.0, 1000.0)];
+        let mut n = head();
+        n.ai[1] = 1.0;
+        n.ai[2] = 1.0;
+        style32_step(&mut n, &w, &p, &env());
+        assert_eq!(n.ai[2], 2.0);
+        assert!(
+            n.wants_sound
+                .iter()
+                .any(|s| matches!(s.cue, crate::npc::NpcSoundCue::Roar(0))),
+            "the ai[2] == 2 PlaySound(15) cue (:27969)"
+        );
+        let mut n2 = head();
+        n2.ai[1] = 1.0;
+        n2.ai[2] = 2.0;
+        style32_step(&mut n2, &w, &p, &env());
+        assert!(n2.wants_sound.is_empty(), "no roar away from ai[2] == 2");
     }
 
     /// RNG by construction: the C# block has no `Main.rand` — the

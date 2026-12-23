@@ -108,7 +108,9 @@ impl App {
             player_ghost: self.player.as_ref().is_some_and(|p| p.ghost),
             // `Player.gravDir` is unported (the gravity potion); normal.
             gravity_reversed: false,
-            is_fullscreen: false,
+            // `Main.graphics.IsFullScreen` (`CaptureInterface.cs:1079`) —
+            // the live exclusive-fullscreen readback, not a literal false.
+            is_fullscreen: self.exclusive_fullscreen(),
             map_enabled: self.settings.map_enabled,
             // `WiresUI.Settings.DrawWires` (`WiresUI.cs:27-45`) via the common
             // `wire_view` resolver (`render/wires.rs:72`).
@@ -153,7 +155,7 @@ impl App {
     /// (`InfoAccMechShowWires`) shows them while `builderAccStatus[8] == 0`;
     /// a no-traps world hides them until Skeletron falls. Resolved through
     /// the rendered overlay's `wire_view` (`frame/draw.rs:4091-4100`).
-    fn wires_visible(&self) -> bool {
+    fn wire_view(&self) -> Option<crate::render::wires::WireView> {
         let held = self
             .inventory
             .get(self.selected)
@@ -161,7 +163,7 @@ impl App {
             .unwrap_or(crate::item::EMPTY_SLOT);
         let held_mech = crate::registry::get(held.kind).is_some_and(|d| d.mech);
         let Some(player) = self.player.as_ref() else {
-            return false;
+            return None;
         };
         crate::render::wires::wire_view(
             held.kind,
@@ -172,7 +174,49 @@ impl App {
             self.world.seeds.contains(tr_core::seeds::SeedFlags::NO_TRAPS),
             self.world.downed_skeletron,
         )
-        .is_some()
+    }
+
+    /// `Main.graphics.IsFullScreen` (`CaptureInterface.cs:1079`): the live
+    /// exclusive-fullscreen readback (`ui/ingame_options.rs:932`). Headless
+    /// (no winit window) mirrors the persisted flag, as `sync_display` does
+    /// (`ui/ingame_options.rs:982-984`).
+    fn exclusive_fullscreen(&self) -> bool {
+        let winit_fullscreen = self
+            .window
+            .as_ref()
+            .map_or(self.settings.fullscreen, |w| w.fullscreen().is_some());
+        crate::ui::ingame_options::live_exclusive_fullscreen(
+            winit_fullscreen,
+            self.settings.fullscreen,
+        )
+    }
+
+    fn wires_visible(&self) -> bool {
+        self.wire_view().is_some()
+    }
+
+    /// The state `Main.DrawWires` reads at DRAW time (`Main.cs:59851-59870`):
+    /// `WiresUI.Settings.HideWires` (Actuation Rod 3620 in hand) and the
+    /// Mechanical Lens `builderAccStatus` channel selectors — no visibility
+    /// gate (that is `CaptureMech`, captured at `StartCamera`).
+    fn live_wire_view(&self) -> crate::render::wires::WireView {
+        let held = self
+            .inventory
+            .get(self.selected)
+            .copied()
+            .unwrap_or(crate::item::EMPTY_SLOT);
+        let Some(player) = self.player.as_ref() else {
+            return crate::render::wires::WireView {
+                hide_wires: false,
+                channels: [1; 5],
+            };
+        };
+        crate::render::wires::live_wire_view(
+            held.kind,
+            held.count,
+            player.info_acc_mech_show_wires,
+            &player.builder_acc_status,
+        )
     }
 
     /// The toolbar actions `UpdateButtons` reports
@@ -183,18 +227,19 @@ impl App {
         match action {
             ToolbarAction::QuickScreenshot => {
                 // `QuickScreenshot` (`:1176-1184`) → `FullScreenArea`
-                // (`:1155-1167`): the `Camera.ScaledPosition` / `ScaledSize`
-                // rect. `info` now carries the UNSCALED `Main.screenPosition`
-                // the DragBounds arm needs, so the scaled top-left
-                // (`camera - screen/(2*zoom)`) is rebuilt here.
-                let zoom = self.zoom;
-                let scaled_position = (
-                    self.camera.x - info.screen_width as f32 * 0.5 / zoom,
-                    self.camera.y - info.screen_height as f32 * 0.5 / zoom,
-                );
+                // (`:1155-1167`): `Camera.ScaledPosition/ScaledSize`
+                // (`Graphics/Camera.cs:12-14`) — the truncated unscaled
+                // top-left plus the banker-rounded zoom-frame translation of
+                // the 1/128-snapped `RenderZoom` (`scene_scan.rs:402-415`).
+                let (scaled_position, scaled_size) =
+                    crate::world_sim::scene_scan::camera_scaled_rect(
+                        self.camera,
+                        Vec2::new(info.screen_width as f32, info.screen_height as f32),
+                        self.zoom,
+                    );
                 let area = crate::capture::CaptureInterface::full_screen_area(
-                    scaled_position,
-                    (info.screen_width as f32 / zoom, info.screen_height as f32 / zoom),
+                    (scaled_position.x, scaled_position.y),
+                    (scaled_size.x, scaled_size.y),
                 );
                 // `QuickScreenshot` has no shimmer reset (unlike `:1104-1107`).
                 self.start_capture_with_area(area, false);
@@ -230,10 +275,19 @@ impl App {
                 }
             }
             ToolbarAction::OpenFolder => {
-                // `Utils.OpenFolder(SavePath/Captures)` (`:1127`) — the port
-                // has no folder-open seam; the cue plays, the action is a
-                // documented no-op (ANALYSIS).
+                // `SoundEngine.PlaySound(12)` + `Utils.OpenFolder(SavePath/
+                // Captures)` (`CaptureInterface.cs:1139-1143`). `Utils.OpenFolder`
+                // creates the directory first and skips the shell open when that
+                // fails (`Utils.cs:1169-1185`); `ui::resource_packs::open_folder`
+                // is the shared `Process.Start` seam (`Utils.cs:1187-1206`).
                 self.audio.play_menu("Menu_Tick");
+                if let Some(captures) = tr_core::save::default_world_dir()
+                    .and_then(|d| d.parent().map(|p| p.join(crate::capture::CAPTURE_DIRECTORY)))
+                {
+                    if std::fs::create_dir_all(&captures).is_ok() {
+                        let _ = crate::ui::resource_packs::open_folder(&captures);
+                    }
+                }
             }
             ToolbarAction::Close => {
                 // `ToggleCamera(false)` + `Main.blockMouse = true` +
@@ -296,12 +350,16 @@ impl App {
         if reset_shimmer && capture_settings.biome.water_style != 13 {
             self.liquid_alpha[13] = 0.0;
         }
+        let (sw, sh) = self.screen_size();
+        let (scaled_position, scaled_size) =
+            crate::world_sim::scene_scan::camera_scaled_rect(
+                self.camera,
+                Vec2::new(sw, sh),
+                self.zoom,
+            );
         let full_screen = crate::capture::CaptureInterface::full_screen_area(
-            (
-                self.camera.x - self.screen_size().0 * 0.5 / self.zoom,
-                self.camera.y - self.screen_size().1 * 0.5 / self.zoom,
-            ),
-            (self.screen_size().0 / self.zoom, self.screen_size().1 / self.zoom),
+            (scaled_position.x, scaled_position.y),
+            (scaled_size.x, scaled_size.y),
         );
         let cue = self.capture.interface.start_camera(capture_settings, full_screen);
         // W4-d79 — the shutter (`CaptureInterface.cs:1592`, `SoundID.Camera`
@@ -312,25 +370,22 @@ impl App {
 
     /// `CaptureManager.Instance.DrawTick()` (`CaptureManager.cs:99-103`) at
     /// the `DoDraw` head (`Main.cs:63414`): the countdown advances and a
-    /// started capture drains one chunk. S1-G-13 consumers: with
-    /// `TR_LAYER_TARGETS` on, the chunk renders through the family
-    /// (`Main.DrawCapture`, `Main.cs:56673-57081`) and the finished image
-    /// writes to `SavePath/Captures`; the gate off keeps the S1-E-17 no-op
-    /// stub (the queue drains without pixels). The `GlobalTimerPaused`
-    /// pause/unpause (`CaptureCamera.cs:112`/`:390`) rides the existing
-    /// `is_capturing` update gate (`frame.rs`).
+    /// started capture drains one chunk. The chunk renders through the family
+    /// (`Main.DrawCapture`, `Main.cs:58278-58693`) and the finished image
+    /// writes to `SavePath/Captures`; the S1-E-17 no-op stub remains only for
+    /// the headless path where the gpu/renderer/family triple is absent. The
+    /// `GlobalTimerPaused` pause/unpause (`CaptureCamera.cs:112`/`:390`)
+    /// rides the existing `is_capturing` update gate (`frame.rs`).
     pub(crate) fn capture_draw_tick(&mut self) {
-        if !crate::env::layer_targets() {
-            let mut renderer = PendingCaptureRenderer;
-            let (_start, _finished) = self.capture.draw_tick(&mut renderer);
-            return;
-        }
         // The GPU renderer needs the gpu/renderer/family triple; without it
         // (headless tests, the front end) the stub drains the queue.
         let ready = self.gpu.is_some() && self.renderer.is_some() && self.targets.is_some();
         if !ready {
             let mut renderer = PendingCaptureRenderer;
-            let (_start, _finished) = self.capture.draw_tick(&mut renderer);
+            let (_start, finished) = self.capture.draw_tick(&mut renderer);
+            if finished {
+                let _ = self.capture.camera.take_output_image();
+            }
             return;
         }
         // The capture's orb-family `Main.rand` stream + the `NewDust` cull
@@ -346,6 +401,10 @@ impl App {
         // (`:58326`), not the live backbuffer centre. Read BEFORE the disjoint
         // field borrows below (`screen_size` takes `&self`).
         let live_screen_position_y = self.camera.y - self.screen_size().1 * 0.5;
+        // `Main.DrawWires`' live state (`Main.cs:59851-59870`): HideWires +
+        // the lens channel selectors, resolved from the live player before the
+        // disjoint field borrows below.
+        let live_wire_view = self.live_wire_view();
         // Disjoint field borrows: the renderer owns gpu/renderer/family +
         // the world state; the capture manager pumps the queue separately.
         let gpu = self.gpu.as_ref().unwrap();
@@ -393,7 +452,16 @@ impl App {
             // like the fused frame path.
             gore: &mut self.gore,
             main_rand: self.rngs.global(),
-            emit_effects: !self.game_paused && !crate::env::no_wind(),
+            // `TileDrawing._isActiveAndNotPaused = !WorldUpdateStepper.
+            // DrawnThisUpdate` (`TileDrawing.cs:474`, `FocusHelper.cs:27`),
+            // NOT `!gamePaused` (the fused frame path's expression,
+            // `frame/draw.rs:7445`).
+            emit_effects: !self.stepper.drawn_this_update && !crate::env::no_wind(),
+            // `FocusHelper.AllowMiscDustEffects = !DrawnThisUpdate`
+            // (`FocusHelper.cs:39`).
+            allow_misc_dust: !self.stepper.drawn_this_update,
+            // `Main.DrawWires`' live HideWires / channel selectors.
+            wire_view: live_wire_view,
             // The C# DrawCapture reads the live `LiquidRenderer` frame
             // statics; the port's clock stores the two mod-16 states.
             liquid_frames: (
@@ -495,10 +563,9 @@ impl App {
             scaled_buffer: &mut self.capture_scaled_buffer,
         };
         // The finished-image save (`FinishCapture`, `CaptureCamera.cs:370-
-        // 398`): the output buffer is read BEFORE `draw_tick` drops it.
-        let pending_output = self.capture.camera.output_image().map(|(d, w, h)| {
-            (d.to_vec(), w, h)
-        });
+        // 398`): C# runs FinishCapture inside the last chunk's DrawTick; the
+        // camera parks the completed output for `take_output_image` here and
+        // drops `_activeSettings`, so the save + teardown land on this tick.
         let pending_name = self
             .capture
             .camera
@@ -514,7 +581,7 @@ impl App {
             // allocates fresh (one alloc per capture, not per chunk).
             self.capture_frame_buffer = None;
             self.capture_scaled_buffer = None;
-            if let Some((data, w, h)) = pending_output {
+            if let Some((data, w, h)) = self.capture.camera.take_output_image() {
                 if !data.is_empty() && w > 0 && h > 0 {
                     crate::app::capture_render::save_capture_png(&data, w, h, &pending_name);
                 }
@@ -668,6 +735,57 @@ mod tests {
             (1280.0, 720.0),
         );
         assert_ne!(parked.area, unscaled, "the unscaled box must not leak in");
+    }
+
+    /// c0261-c0263 — `FullScreenArea` (`CaptureInterface.cs:1155-1174`) reads
+    /// `Camera.ScaledPosition/ScaledSize` from the full
+    /// `ForcedMinimumZoom * Clamp(GameZoomTarget,1,2)` render zoom, snapped
+    /// to 1/128, and the banker-rounded zoom-frame translation
+    /// (`SpriteViewMatrix.cs:149-154`, `Main.cs:63704`). A 2560x1440
+    /// backbuffer has ForcedMinimumZoom 1.3333 (1920x1200 design view), so the
+    /// bare-zoom box (160x90 tiles) is wrong: the C# rect is (101, 57, 118, 66).
+    #[test]
+    fn c0261_quick_screenshot_uses_the_render_zoom_and_translation() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.capture.interface.active = true;
+        app.zoom = 1.0;
+        app.camera = Vec2::new(2560.0, 1440.0);
+        let info = CaptureWorldInfo {
+            max_tiles_x: app.world.width,
+            max_tiles_y: app.world.height,
+            screen_width: 2560,
+            screen_height: 1440,
+            screen_position_x: 1280.0,
+            screen_position_y: 720.0,
+        };
+        app.run_capture_toolbar(ToolbarAction::QuickScreenshot, &info);
+        let parked = app.capture.interface.camera_settings.as_ref().unwrap();
+        assert_eq!(
+            parked.area,
+            crate::capture::CaptureRect::new(101, 57, 118, 66),
+            "ScaledPosition = (1602, 901), ScaledSize = (1916, 1078)"
+        );
+        assert_ne!(
+            parked.area,
+            crate::capture::CaptureRect::new(80, 45, 160, 90),
+            "the bare-zoom box must not leak in"
+        );
+    }
+
+    /// c0256-c0259 — `CaptureInput.is_fullscreen` carries
+    /// `Main.graphics.IsFullScreen` (`CaptureInterface.cs:1079`), the live
+    /// exclusive-fullscreen readback, not a hardcoded false.
+    #[test]
+    fn c0256_capture_fullscreen_follows_the_exclusive_state() {
+        let mut app = flow_app(None, vec![], vec![]);
+        assert!(!app.exclusive_fullscreen());
+        app.settings.fullscreen = true;
+        assert!(
+            app.exclusive_fullscreen(),
+            "headless mirrors the persisted Fullscreen flag (sync_display)"
+        );
+        app.settings.fullscreen = false;
+        assert!(!app.exclusive_fullscreen());
     }
 
     /// a13-027 — the F6 toggle is gated on `!Main.player[Main.myPlayer].ghost`

@@ -92,6 +92,9 @@ pub struct Style92Env<'a> {
     pub players: &'a [TargetCandidate],
     pub ticker: u64,
     pub rng: &'a mut UnifiedRandom,
+    /// `Main.netMode` (0 SP, 1 client, 2 host) — feeds the
+    /// `:39252-39255` client bail (`if (Main.netMode == 1) return;`).
+    pub net_mode: i32,
 }
 
 /// The arm's per-tick side effects beyond the NPC state.
@@ -148,7 +151,12 @@ pub fn style92_step(npc: &mut Npc, env: &mut Style92Env<'_>) -> Style92Outcome {
     // `:39251` — the chained defense zero (the port's override seam
     // — the dummy's defense is 0 by row anyway).
     npc.defense_override = Some(0);
-    // `:39252-39255` — the client bail folds past (the solo session).
+    // `:39252-39255` — `if (Main.netMode == 1) { return; }`: a client
+    // stops here, after the shuffle + defense zero and before the tile
+    // gate, the target gate and the death.
+    if env.net_mode == 1 {
+        return out;
+    }
     // `:39256-39262` — the tile gate.
     let mut flag98 = false;
     let num1276 = npc.ai[0] as i32;
@@ -169,17 +177,23 @@ pub fn style92_step(npc: &mut Npc, env: &mut Style92Env<'_>) -> Style92Outcome {
             }
             // `NPC.cs:39263`/`:39266` — `target == 255 ||
             // Main.player[target].dead || Vector2.Distance(Center,
-            // Main.player[target].Center) > 4800f`. The port's `players`
-            // slice carries only the live session slots: an index past it
-            // names no resolvable player (the C# 255-slot array's absent
-            // entries are inactive at the origin), so the gate reads it as
-            // out of range and runs the retarget/re-check (c1137).
-            if npc.target < 0 || npc.target as usize >= env.players.len() {
-                return true;
-            }
-            let p = target_of(npc, env.players);
-            let (pcx, pcy) = candidate_center(p);
-            p.dead || sqrt_f32(cx - pcx, cy - pcy) > 4800.0
+            // Main.player[target].Center) > 4800f`. `Main.player` is the
+            // fixed 256-slot array of fresh `Player` objects (`Main.cs:1834`,
+            // `:6986-6990`): a slot outside the live session `players` slice
+            // is still a non-dead Player at the origin (`Player.cs` fresh
+            // width 20 / height 42 → Center (10, 21)), so the gate reads it
+            // as in reach, not as out of range (c1137).
+            let (pcx, pcy, dead) = if npc.target >= 0
+                && (npc.target as usize) < env.players.len()
+            {
+                let p = target_of(npc, env.players);
+                let (pcx, pcy) = candidate_center(p);
+                (pcx, pcy, p.dead)
+            } else {
+                // A fresh `new Player()` slot: `dead == false`, position (0, 0).
+                (10.0, 21.0, false)
+            };
+            dead || sqrt_f32(cx - pcx, cy - pcy) > 4800.0
         };
         if invalid(npc) {
             // `TargetClosest(faceTarget: false)` (`:39265`).
@@ -284,7 +298,7 @@ mod tests {
         n.ai[0] = 10.0;
         n.ai[1] = 10.0;
         n.target = 0;
-        let mut e = Style92Env { world: &w, players: &players, ticker: 0, rng: &mut rng };
+        let mut e = Style92Env { world: &w, players: &players, ticker: 0, rng: &mut rng, net_mode: 0 };
         for _ in 0..60 {
             let out = style92_step(&mut n, &mut e);
             let gate = oracle.next_max(20);
@@ -310,7 +324,7 @@ mod tests {
         n.ai[0] = 10.0;
         n.ai[1] = 10.0;
         n.target = 0;
-        let mut e = Style92Env { world: &w, players: &players, ticker: 0, rng: &mut rng };
+        let mut e = Style92Env { world: &w, players: &players, ticker: 0, rng: &mut rng, net_mode: 0 };
         let out = style92_step(&mut n, &mut e);
         assert!(out.died);
         assert_eq!(n.hp, 0);
@@ -332,11 +346,12 @@ mod tests {
     }
 
     /// `:39263-39270` — a target index past the session `players` slice
-    /// cannot resolve a live `Main.player[target]` (`Center` within 4800):
-    /// the gate retargets via `TargetClosest(faceTarget: false)`, then the
-    /// re-check decides (c1137).
+    /// still names a C# `Main.player[target]` slot: the fixed 256-slot
+    /// array holds fresh non-dead Players at the origin (Center (10, 21)),
+    /// within 4800 px of the dummy → the gate is FALSE: no retarget, the
+    /// dummy lives (c1137).
     #[test]
-    fn w4_d32_s92_out_of_range_target_retargets() {
+    fn w4_d32_s92_out_of_slice_target_is_a_fresh_player_slot() {
         let w = with_dummy_tile((10, 10));
         let players = [cand(200.0, 100.0)];
         let mut rng = UnifiedRandom::new(7);
@@ -344,21 +359,55 @@ mod tests {
         n.ai[0] = 10.0;
         n.ai[1] = 10.0;
         n.target = 7; // past the one-slot slice, not the 255 sentinel
-        let mut e = Style92Env { world: &w, players: &players, ticker: 0, rng: &mut rng };
+        let mut e = Style92Env { world: &w, players: &players, ticker: 0, rng: &mut rng, net_mode: 0 };
         let out = style92_step(&mut n, &mut e);
-        assert!(!out.died, "the live nearby player saves the dummy");
-        assert_eq!(n.target, 0, "`:39265` — TargetClosest(faceTarget: false)");
+        assert!(!out.died, "`:39263` — the absent slot is in reach: the dummy lives");
+        assert_eq!(n.target, 7, "no TargetClosest: the gate never fired");
+        assert_eq!(out.deactivate_dummy, None);
 
-        // The only in-slice player is beyond the 4800 px reach → die.
+        // Even when the only live player is beyond the 4800 px reach, the
+        // out-of-slice slot 7 is itself the gate's subject → still alive.
         let far = [cand(9000.0, 100.0)];
         let mut n2 = dummy(160.0, 120.0);
         n2.ai[0] = 10.0;
         n2.ai[1] = 10.0;
         n2.target = 7;
-        let mut e2 = Style92Env { world: &w, players: &far, ticker: 0, rng: &mut rng };
+        let mut e2 = Style92Env { world: &w, players: &far, ticker: 0, rng: &mut rng, net_mode: 0 };
         let out2 = style92_step(&mut n2, &mut e2);
-        assert!(out2.died, "the re-check `:39266` kills past 4800 px");
-        assert_eq!(out2.deactivate_dummy, Some((10, 10)));
+        assert!(!out2.died, "`:39263` — the fresh slot 7 is in reach, no retarget/death");
+        assert_eq!(n2.target, 7);
+        assert_eq!(out2.deactivate_dummy, None);
+    }
+
+    /// `:39252-39255` — `if (Main.netMode == 1) { return; }`: a client runs
+    /// only the shuffle + defense zero and skips the tile/target gates and
+    /// the death/deactivate.
+    #[test]
+    fn w4_d32_s92_client_net_mode_bails_before_the_gates() {
+        let w = air(); // no tile at the site: a single-player dummy would die
+        let players = [cand(200.0, 100.0)];
+        let mut rng = UnifiedRandom::new(7);
+        let mut oracle = UnifiedRandom::new(7);
+        let mut n = dummy(160.0, 120.0);
+        n.ai[0] = 10.0;
+        n.ai[1] = 10.0;
+        n.target = 0;
+        let mut e = Style92Env { world: &w, players: &players, ticker: 0, rng: &mut rng, net_mode: 1 };
+        let out = style92_step(&mut n, &mut e);
+        assert!(!out.died, "the client never runs the tile/target gate");
+        assert_eq!(out.deactivate_dummy, None);
+        assert_eq!(n.hp, NpcKind::TargetDummy.max_hp(), "hp untouched on the client");
+        assert!(!n.moon_despawn_kill);
+        assert_eq!(n.defense_override, Some(0), "`:39251` still ran");
+        // The shuffle (`:39235-39249`) precedes the bail and still draws.
+        let gate = oracle.next_max(20);
+        if gate == 0 {
+            let v = oracle.next_range(15, 18);
+            assert_eq!(out.hit_sound, Some((3, v)));
+        } else {
+            assert_eq!(out.hit_sound, None);
+        }
+        assert_eq!(rng.peek(), oracle.peek(), "the shuffle still ran before the bail");
     }
 
     /// `:39263-39270` — the dead-player re-check: the retarget
@@ -374,7 +423,7 @@ mod tests {
         n.ai[0] = 10.0;
         n.ai[1] = 10.0;
         n.target = 0;
-        let mut e = Style92Env { world: &w, players: &players, ticker: 0, rng: &mut rng };
+        let mut e = Style92Env { world: &w, players: &players, ticker: 0, rng: &mut rng, net_mode: 0 };
         let out = style92_step(&mut n, &mut e);
         assert!(out.died, "the only player is dead");
         assert!(n.moon_despawn_kill, "the target-gate death also bypasses checkDead");
@@ -392,7 +441,7 @@ mod tests {
         n.ai[0] = 10.0;
         n.ai[1] = 10.0;
         n.target = 0;
-        let mut e = Style92Env { world: &w, players: &players, ticker: 0, rng: &mut rng };
+        let mut e = Style92Env { world: &w, players: &players, ticker: 0, rng: &mut rng, net_mode: 0 };
         let _ = style92_step(&mut n, &mut e);
         assert_eq!(n.defense_override, Some(0));
         assert_eq!((n.x, n.y, n.vx, n.vy), (160.0, 120.0, 0.0, 0.0));

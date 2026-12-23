@@ -458,7 +458,7 @@ impl Menu {
         ]
     }
 
-    // menuMode 12 — DEVIATION (AUDIT 3 c0753, tracked in `menu/mod.rs`
+    // Lobby stand-in — DEVIATION (AUDIT 3 c0753, tracked in `menu/mod.rs`
     // `Page::Multiplayer` and `docs/ANALYSIS.md`): C# 1.4.6.2 has no
     // `DrawMenu` arm for mode 12 and draws no rows. The main-menu row
     // `Lang.menu[13]` sets `menuMode = 12` (`Main.cs:50268-50273`); the mode-12
@@ -467,18 +467,21 @@ impl Menu {
     //    ClearPendingPlayerSelectCallbacks();
     //    _pendingCharacterSelect = OpenMPLobbyUI_SetJoinPage; menuMode = 1;`
     //   (`Main.cs:52047-52054`)
-    // and the pending callback opens `_multiplayerLobby` in the Join category
+    // and `SelectPlayer` runs that pending callback (sound 10, `:68058-68063`),
+    // opening `_multiplayerLobby` in the Join category
     // (`OpenMPLobbyUI_SetJoinPage`, `Main.cs:53754-53759`). `Lang.menu[145]`,
     // `[146]` and `[88]` have no references in 1.4.6.2.
     //
-    // The port keeps the removed pre-1.4.6.2 four-row Steam screen below until
-    // `FrontScreen::CharSelect` can carry a pending join-page callback and the
-    // `UIMultiplayerLobby` state exists (`actions.rs` / `app/clicks.rs`); the
-    // rows are a legacy table, not a port of mode 12.
+    // The port routes the main-menu row through that transition and shows this
+    // removed pre-1.4.6.2 four-row Steam table only as the stand-in for
+    // `UIMultiplayerLobby`'s Join page (the `UIMultiplayerHostOptions`/
+    // `HostPassword` substitution precedent). Back (`UIMultiplayerLobby.cs:
+    // 1543-1551`) runs the same mode-12 transition back to the character
+    // select; the real lobby/connect/host UIStates stay unported.
     fn multiplayer_items(&self) -> Vec<Item> {
         vec![
-            // Row 0: legacy `Lang.menu[146]` "Join via IP" (pre-1.4.6.2 table;
-            // 1.4.6.2 opens the lobby Join page after character select).
+            // Row 0: legacy `Lang.menu[146]` "Join via IP" — the Join page's
+            // `UIMultiplayerConnectOptions` stand-in.
             Item::new(crate::lang::menu(146), Act::Nav(Page::JoinIp)),
             // Row 1: legacy `Lang.menu[145]` "Join via Steam" — 1.4.6.2 has no
             // Steam-join row here; the port reports the not-ported notice.
@@ -491,9 +494,11 @@ impl Menu {
             // straight to 30 would host whatever boot world is live and skip
             // both selections.
             Item::new(crate::lang::menu(88), Act::Out(Action::HostAndPlay)),
-            // Row 3: legacy `Lang.menu[5]` Back -> main menu (1.4.6.2 mode 12
-            // has no Back row at all).
-            Item::new(crate::lang::menu(5), Act::Nav(Page::Main)),
+            // Row 3: `Lang.menu[5]` Back — `UIMultiplayerLobby.GoBackClick`
+            // (`UIMultiplayerLobby.cs:1543-1551`): 11 + LoadPlayers /
+            // menuMultiplayer / ClearPendingPlayerSelectCallbacks / pending
+            // OpenMPLobbyUI_SetJoinPage / `menuMode = 1` (the mode-12 transition).
+            Item::new(crate::lang::menu(5), Act::Out(Action::Multiplayer)),
         ]
     }
 

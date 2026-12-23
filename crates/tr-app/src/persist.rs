@@ -444,8 +444,7 @@ pub fn load_vault_favorites_for_player(
 
 /// The explored-map sidecar (`<world>.map`) next to the world file. Vanilla names
 /// it `<worldName>.map` under the player directory (`Map/MapHelper.cs:3059-3064`);
-/// the
-/// save half now prefers the per-player vanilla path when a `.plr` is parked
+/// the save half now prefers the per-player vanilla path when a `.plr` is parked
 /// (`saveglue::save_map`, D4-A1) and keeps this world-adjacent file as the
 /// no-player fallback (and the load-side's first attempt).
 /// The legacy explored-map sidecar (`<world>.map`) next to the world file.
@@ -533,10 +532,13 @@ const SIDECAR_VERSION: u32 = 12;
 /// the writer overwrites it. The C# `GetFileData` reads ONE fixed-width `int`
 /// release (`Player.cs:55803`) and returns `StatusID.LaterVersion` above the
 /// supported release (`:55812-55818`) — it never reads the whole file to
-/// learn the version. `Ok(None)` = no file yet (first save). `Err` = the file
-/// exists but cannot be read, its first line is not UTF-8, or has no
-/// `TRPLAYER <version>` / legacy bare-version header: fail CLOSED so a
-/// damaged/foreign file is never truncated. Only the first 64 bytes are read.
+/// learn the version. `Ok(None)` = no file yet (first save) OR a damaged /
+/// foreign header (non-UTF-8, empty, unparseable): c12857 — a corrupt header
+/// is not a later version, the C# writer never inspects the old content, it
+/// copies it to `.bak` and rewrites (`Player.cs:55453-55458`), so the save
+/// proceeds instead of failing closed forever. `Ok(Some(v))` = a recognised
+/// version (only `v > SIDECAR_VERSION` refuses). `Err` = a real I/O error.
+/// Only the first 64 bytes are read.
 fn existing_sidecar_version(file: &Path) -> std::io::Result<Option<u32>> {
     use std::io::Read;
     const HEADER_CAP: u64 = 64;
@@ -548,24 +550,17 @@ fn existing_sidecar_version(file: &Path) -> std::io::Result<Option<u32>> {
     let mut buf = Vec::with_capacity(HEADER_CAP as usize);
     f.take(HEADER_CAP).read_to_end(&mut buf)?;
     let line_end = buf.iter().position(|&b| b == b'\n').unwrap_or(buf.len());
-    let header = std::str::from_utf8(&buf[..line_end]).map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "existing player sidecar header is not UTF-8",
-        )
-    })?;
+    let Ok(header) = std::str::from_utf8(&buf[..line_end]) else {
+        // Not UTF-8: damaged/foreign — treat as corrupt (overwrite), not newer.
+        return Ok(None);
+    };
     let header = header.trim();
     let version = match header.split_once(' ') {
         Some((magic, v)) if magic == "TRPLAYER" => v.trim(),
         _ => header,
     };
-    let v = version.parse::<u32>().map_err(|_| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "existing player sidecar has an unrecognised header",
-        )
-    })?;
-    Ok(Some(v))
+    // No recognised version number: corrupt/foreign header, overwrite it.
+    Ok(version.parse::<u32>().ok())
 }
 
 fn write_player_state(
@@ -2789,12 +2784,19 @@ mod tests {
             load_vault_favorites(&path).unwrap(),
             [false; crate::bank::BANK_SLOTS]
         );
-        // a15-persist01-9: a truncated/garbled line is rejected as `None`
-        // instead of being silently read as an all-false mask.
+        // c12853: a garbled live mask is damage, not an all-false mask: the
+        // previous generation `.trvault.bak` (the favs save above) is
+        // recovered; with no `.bak` the load answers `None`.
         std::fs::write(vault_favorites_path(&path), "10").unwrap();
+        assert_eq!(
+            load_vault_favorites(&path),
+            Some(favs),
+            "a garbled live mask recovers the .bak generation"
+        );
+        std::fs::remove_file(vault_favorites_path(&path).with_extension("trvault.bak")).unwrap();
         assert!(
             load_vault_favorites(&path).is_none(),
-            "a short line is damage, not an all-false mask"
+            "a short line with no .bak is damage, not an all-false mask"
         );
         crate::test_world_helpers::remove_scratch(&dir);
     }
@@ -3127,10 +3129,11 @@ mod tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// c1223 (a13-213): the newer-version guard reads only line 1 (bounded)
-    /// and fails CLOSED on a read / UTF-8 / unrecognised-header error — the
-    /// C# reads a fixed int release and returns `LaterVersion` without
-    /// truncating (`Player.cs:55803-55818`).
+    /// c1223 (a13-213) / c12857: the newer-version guard reads only line 1
+    /// (bounded) and refuses only a RECOGNISED version above `SIDECAR_VERSION`
+    /// — the C# reads a fixed int release and returns `LaterVersion` without
+    /// truncating (`Player.cs:55803-55818`); a damaged/foreign header is
+    /// corrupt and gets overwritten after the `.bak` copy.
     #[test]
     fn c1223_the_newer_version_guard_is_bounded_and_fails_closed() {
         let world = World::new("t".into(), 32, 32);
@@ -3145,15 +3148,29 @@ mod tests {
         std::fs::write(&side, &huge).unwrap();
         assert!(save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).is_err());
         assert_eq!(std::fs::read_to_string(&side).unwrap(), huge);
-        // A non-UTF-8 header fails closed (the file survives).
+        // c12857: a non-UTF-8 / foreign / damaged header is CORRUPT, not a
+        // later version — the save proceeds like the C# writer
+        // (`Player.cs:55453-55458` copies the old file to `.bak` and
+        // rewrites), keeping the old bytes in `.trplayer.bak`.
         let bad = b"TRPLAYER \xff\xfe\n".to_vec();
         std::fs::write(&side, &bad).unwrap();
-        assert!(save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).is_err());
-        assert_eq!(std::fs::read(&side).unwrap(), bad);
-        // A header without the magic/version fails closed too.
+        save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).unwrap();
+        assert!(
+            std::fs::read_to_string(&side).unwrap().starts_with("TRPLAYER 12\n"),
+            "a non-UTF-8 sidecar does not block saving"
+        );
+        assert_eq!(
+            std::fs::read(side.with_extension("trplayer.bak")).unwrap(),
+            bad,
+            "the damaged bytes are kept in .bak"
+        );
+        // A header without the magic/version is corrupt too (overwritten).
         std::fs::write(&side, b"not a sidecar\n").unwrap();
-        assert!(save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).is_err());
-        assert_eq!(std::fs::read_to_string(&side).unwrap(), "not a sidecar\n");
+        save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).unwrap();
+        assert!(
+            std::fs::read_to_string(&side).unwrap().starts_with("TRPLAYER 12\n"),
+            "a foreign header does not block saving"
+        );
         // An older (v11) header is still overwritten by the v12 writer.
         std::fs::write(&side, "TRPLAYER 11\nstale\n").unwrap();
         save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).unwrap();

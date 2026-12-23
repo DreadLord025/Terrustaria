@@ -133,6 +133,8 @@ pub(crate) fn step(
     npcs: &[Npc],
     immune: &[i32],
     rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
     match p.kind {
         MARTIAN_TURRET_BOLT => {
@@ -199,20 +201,36 @@ pub(crate) fn step(
                     p.alpha = 0;
                 }
             }
-            // `:57255-57271` — the light (0.4, 0.2, 0.4) at `:57261` SKIPPED
+            // `:57259-57271` — the light (0.4, 0.2, 0.4) at `:57261` SKIPPED
             // (the proj_lights layer's census); the 5-dust-242 trail
-            // (`:57262-57270`) keeps its bodies unspawned (a06-x118-2 — the
-            // cross-file `DustPool` gap) but consumes their draws so the
-            // stream stays aligned: 5 × 7 = 35 per tick
-            // (`consume_dust_242_draws` — the six `NewDust` internals plus
-            // the type-242 `Next(-10, 6)`). The C# loop is unconditional at
-            // the call site; the `Dust.cs:102-108` on-screen cull lives
-            // INSIDE `NewDust` and would zero them off-camera, but this
-            // module carries no screen state (the slice-B arms skip the
-            // same cull — the 35-draw replay is the documented deviation,
-            // module doc).
-            for _ in 0..5 {
-                consume_dust_242_draws(rng);
+            // (`:57262-57270`): five `Dust.NewDust(position, width, height,
+            // 242, velocity.X, velocity.Y, 100)` calls on the live pool, so
+            // `NewDust`'s own guards/cull (`Dust.cs:77-108`, 0 draws off-screen)
+            // and pressure bands (`:121-155`) run first, then the post-spawn
+            // writes (`velocity = Zero`, `position -= velocity / 5f * num153`,
+            // `noGravity`, `scale = 0.8f`, `noLight`).
+            for num153 in 0..5 {
+                let idx = dust.new_dust(
+                    &mut crate::projectile_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    p.pos,
+                    p.w as i32,
+                    p.h as i32,
+                    242,
+                    p.vel.x,
+                    p.vel.y,
+                    100,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+                if let Some(d) = dust.slots_mut().get_mut(idx) {
+                    d.velocity = Vec2::ZERO;
+                    d.position -= p.vel / 5.0 * num153 as f32;
+                    d.no_gravity = true;
+                    d.scale = 0.8;
+                    d.no_light = true;
+                }
             }
             // `flag3 = false` (`:56008`): the counter rests, the generic
             // gravity never fires — a straight laser. The rotation tail
@@ -264,13 +282,23 @@ fn move_only(p: &mut Projectile, world: &World) {
         let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
         let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
         if hit_x || hit_y {
+            // `HandleMovement`'s default collision arm (`:19869-19873`):
+            // `position += velocity; Kill();` — the `TileCollision` velocity
+            // (blocked axis zeroed) is stored back and integrated once before
+            // the deactivate.
+            p.vel = Vec2::new(
+                if hit_x { 0.0 } else { p.vel.x },
+                if hit_y { 0.0 } else { p.vel.y },
+            );
+            p.pos += p.vel;
             p.active = false;
             p.time_left = 0;
         } else {
             // S1-P-i57 / B484-6 — the `ai_style1_flight` swap rides here
             // too, as slices A/B/C/D do: `:20441`'s `wet ? wetVelocity :
-            // velocity` via `wet_velocity` (the `:17612-17655` wet drag).
-            p.pos += crate::projectile_wet::wet_velocity(p, world);
+            // velocity` via `wet_velocity_mut` (the `:17612-17655` wet drag
+            // + the `:17631`/`:17709-17710` velocity write-back).
+            p.pos += crate::projectile_wet::wet_velocity_mut(p, world);
         }
     } else {
         p.pos += p.vel;
@@ -295,17 +323,37 @@ mod tests {
         World::new("t".into(), 512, 64)
     }
 
-    /// One witness tick through the slice-E arm. The state witnesses read
-    /// no draw values (the only consumer, the 576 trail, discards them),
-    /// so a fresh stream per tick leaves their expectations unchanged —
-    /// the draw COUNT has its own witness below.
-    fn tick(p: &mut Projectile, w: &World) {
+    /// The scratch dust pool frame ctx (the slice-A witness shape): the
+    /// screen covers the whole test world, so `NewDust`'s cull passes.
+    fn ctx(w: &World) -> tr_core::particles::SpawnCtx {
+        tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(
+                w.width as f32 * tr_core::TILE_PX,
+                w.height as f32 * tr_core::TILE_PX,
+            ),
+            max_dust_to_draw: 6000,
+        }
+    }
+
+    /// One witness AI SUB-STEP through the slice-E arm (576 has
+    /// extraUpdates = 2 — `Projectile.cs:6306` — so the live dispatcher runs
+    /// 3 sub-steps per game tick, `projectile.rs:45342-45344`). The state
+    /// witnesses read no draw values; the draw COUNT has its own witness.
+    fn substep(p: &mut Projectile, w: &World) {
+        let mut dust = tr_core::particles::DustPool::new();
+        let c = ctx(w);
         step(
             p,
             w,
             &[],
             &[],
             &mut tr_core::unified_random::UnifiedRandom::new(0),
+            &mut dust,
+            &c,
         );
     }
 
@@ -394,7 +442,7 @@ mod tests {
     fn w4_f20e_the_turret_bolt_latches_frames_and_flies_straight() {
         let w = world();
         let mut p = bolt(2.0, 0.0);
-        tick(&mut p, &w);
+        substep(&mut p, &w);
         assert_eq!(p.ai[1], 1.0, "the one-shot latch (`:54913`)");
         assert_eq!(
             p.wants_sound,
@@ -403,18 +451,18 @@ mod tests {
         );
         p.wants_sound = None; // the drain consumed it (the pass tail)
         for _ in 0..29 {
-            tick(&mut p, &w);
+            substep(&mut p, &w);
         }
         assert_eq!(p.ai[1], 1.0, "the latch never re-arms");
         assert_eq!(p.wants_sound, None, "one cue per life");
         assert_eq!(p.alpha, 0, "the row seeds 0; −40 clamps (`:54916`)");
         assert_eq!(p.ai[0], 0.0, "flag3 = false (`:55992`)");
         assert_eq!(p.vel.y, 0.0, "no gravity — the counter rests");
-        assert_eq!(p.frame, 2, "30 ticks / 3 = 10 advances mod 4 (`:54927`)");
-        assert_eq!(p.frame_counter, 0, "the 3-tick cadence (`:54923`)");
+        assert_eq!(p.frame, 2, "30 sub-steps / 3 = 10 advances mod 4 (`:54927`)");
+        assert_eq!(p.frame_counter, 0, "the 3-step cadence (`:54923`)");
         assert_eq!(p.sprite_direction, 1, "vx > 0 (`:54921`)");
         assert!(p.rot.abs() < 1e-6, "atan2(0, 2) = 0 (`:57644`)");
-        assert!((p.pos.x - (160.0 + 60.0)).abs() < 1e-4, "2 px/tick × 30");
+        assert!((p.pos.x - (160.0 + 60.0)).abs() < 1e-4, "2 px/sub-step × 30");
     }
 
     /// 435's left-facing tail (`:57645-57647`): from (−2, 0) →
@@ -423,7 +471,7 @@ mod tests {
     fn w4_f20e_the_turret_bolt_adds_pi_when_left_facing() {
         let w = world();
         let mut p = bolt(-2.0, 0.0);
-        tick(&mut p, &w);
+        substep(&mut p, &w);
         assert_eq!(p.sprite_direction, -1, "vx < 0 (`:54921`)");
         let want = p.vel.y.atan2(p.vel.x) + std::f32::consts::PI;
         assert!((p.rot - want).abs() < 1e-6, "(`:57646`)");
@@ -438,23 +486,23 @@ mod tests {
         let mut p = bolt(2.0, 0.0);
         p.alpha = 255;
         for _ in 0..7 {
-            tick(&mut p, &w);
+            substep(&mut p, &w);
         }
         assert_eq!(p.alpha, 0, "255 - 40×7 clamps at 0 (`:54918`)");
-        tick(&mut p, &w);
+        substep(&mut p, &w);
         assert_eq!(p.alpha, 0, "the clamp holds");
     }
 
     /// 576 (`:55361-55365` latch, `:55635-55649` fade, `:56008` flag3 =
-    /// false): the latch fires on tick 1 with ONE Item12 cue; localAI[1]
-    /// counts every tick; the fade starts at tick 3 (localAI[1] > 2).
-    /// After 2 ticks: alpha still 255, localAI[1] = 2. After 19 ticks:
-    /// 17 fade ticks × 15 = 255 → alpha 0, localAI[1] = 19.
+    /// false): the latch fires on sub-step 1 with ONE Item12 cue; localAI[1]
+    /// counts every sub-step; the fade starts at sub-step 3 (localAI[1] > 2).
+    /// After 2 sub-steps: alpha still 255, localAI[1] = 2. After 19
+    /// sub-steps: 17 fade sub-steps × 15 = 255 → alpha 0, localAI[1] = 19.
     #[test]
     fn w4_f20e_the_nebula_laser_latches_and_fades_after_two() {
         let w = world();
         let mut p = laser(3.0, 0.0);
-        tick(&mut p, &w);
+        substep(&mut p, &w);
         assert_eq!(p.ai[1], 1.0, "the one-shot latch (`:55363`)");
         assert_eq!(
             p.wants_sound,
@@ -462,12 +510,12 @@ mod tests {
             "the Item12 cue at base.position (`:55364`)"
         );
         p.wants_sound = None; // the drain consumed it (the pass tail)
-        tick(&mut p, &w);
+        substep(&mut p, &w);
         assert_eq!(p.local_ai[1], 2.0, "the counter (`:55637`)");
         assert_eq!(p.alpha, 255, "the fade gate is > 2 (`:55638`)");
         assert_eq!(p.wants_sound, None, "one cue per life");
         for _ in 0..17 {
-            tick(&mut p, &w);
+            substep(&mut p, &w);
         }
         assert_eq!(p.local_ai[1], 19.0);
         assert_eq!(p.alpha, 0, "255 - 15×17 clamps at 0 (`:55642`)");
@@ -475,7 +523,45 @@ mod tests {
         assert_eq!(p.vel.y, 0.0, "no gravity — the counter rests");
         // The DEFAULT rotation tail (`:57750`): atan2(0, 3) + 1.57.
         assert!((p.rot - 1.57).abs() < 1e-6);
-        assert!((p.pos.x - (160.0 + 57.0)).abs() < 1e-4, "3 px/tick × 19");
+        assert!(
+            (p.pos.x - (160.0 + 57.0)).abs() < 1e-4,
+            "3 px/sub-step × 19 sub-steps"
+        );
+    }
+
+    /// `c17629` — the live cadence: 576 has `extraUpdates = 2`
+    /// (`Projectile.cs:6306`), so `Projectile.Update`'s `numUpdates` loop
+    /// runs `extraUpdates + 1 = 3` AI sub-steps per game tick
+    /// (`projectile.rs:45342-45344`). 19 game ticks = 57 sub-steps = 171 px
+    /// at 3 px/sub-step, and alpha reaches 0 on game tick 7 (21 sub-steps:
+    /// localAI[1] = 21 > 2 → 19 fades × 15 = 285 clamped to 0).
+    #[test]
+    fn w4_f20e_the_nebula_laser_live_cadence_is_three_substeps_per_tick() {
+        let w = world();
+        let mut p = laser(3.0, 0.0);
+        // Game tick 6 = 18 sub-steps: 16 fades → 255 − 240 = 15.
+        for _ in 0..6 {
+            for _ in 0..3 {
+                substep(&mut p, &w);
+            }
+        }
+        assert_eq!(p.local_ai[1], 18.0, "3 sub-steps × 6 ticks");
+        assert_eq!(p.alpha, 15, "255 − 15×16 (`:55642`)");
+        for _ in 0..3 {
+            substep(&mut p, &w);
+        }
+        assert_eq!(p.local_ai[1], 21.0, "game tick 7");
+        assert_eq!(p.alpha, 0, "alpha reaches 0 on game tick 7");
+        for _ in 0..12 {
+            for _ in 0..3 {
+                substep(&mut p, &w);
+            }
+        }
+        assert_eq!(p.local_ai[1], 57.0, "19 ticks = 57 sub-steps");
+        assert!(
+            (p.pos.x - (160.0 + 171.0)).abs() < 1e-4,
+            "3 px/sub-step × 57 sub-steps = 171 px over 19 ticks"
+        );
     }
 
     /// 576's left-facing default tail (`:57750` — NOT the :57642 arm):
@@ -484,7 +570,7 @@ mod tests {
     fn w4_f20e_the_nebula_laser_keeps_the_default_rotation() {
         let w = world();
         let mut p = laser(-3.0, 0.0);
-        tick(&mut p, &w);
+        substep(&mut p, &w);
         let want = p.vel.y.atan2(p.vel.x) + 1.57;
         assert!((p.rot - want).abs() < 1e-6, "(`:57750`)");
     }
@@ -508,18 +594,52 @@ mod tests {
             }
         }
         let w = world();
-        // 576: 35 draws on the first tick (the loop is unconditional) and
-        // 35 more on the second.
+        let c = ctx(&w);
+        // 576 on-screen: 35 draws per sub-step (5 bodies × 7) and five real
+        // type-242 bodies spawned on the pool.
         let mut p = laser(3.0, 0.0);
+        let mut dust = tr_core::particles::DustPool::new();
         let mut count = Count(0);
-        step(&mut p, &w, &[], &[], &mut count);
-        assert_eq!(count.0, 35, "5 × (6 NewDust internals + the :216 roll)");
-        step(&mut p, &w, &[], &[], &mut count);
-        assert_eq!(count.0, 70, "35 per tick, not one-shot");
+        step(&mut p, &w, &[], &[], &mut count, &mut dust, &c);
+        assert_eq!(count.0, 35, "5 × (6 NewDust internals + the :223 roll)");
+        let d0 = dust.slots()[0];
+        assert_eq!(d0.dust_type, 242, "the trail body is dust 242");
+        assert!(d0.active && d0.no_gravity && d0.no_light);
+        assert!((d0.scale - 0.8).abs() < 1e-6, "scale = 0.8 (`:57268`)");
+        assert_eq!(d0.velocity, Vec2::ZERO, "velocity = Zero (`:57265`)");
+        step(&mut p, &w, &[], &[], &mut count, &mut dust, &c);
+        assert_eq!(count.0, 70, "35 per sub-step, not one-shot");
+        assert_eq!(
+            dust.slots().iter().filter(|d| d.active).count(),
+            10,
+            "5 bodies per sub-step"
+        );
+        // Off-screen: `Dust.NewDust` returns 6000 before any draw
+        // (`Dust.cs:102-108`) — zero draws, zero bodies.
+        let mut off = laser(3.0, 0.0);
+        off.pos = Vec2::new(2000.0, 2000.0);
+        let mut off_dust = tr_core::particles::DustPool::new();
+        let mut off_count = Count(0);
+        let cull_ctx = tr_core::particles::SpawnCtx {
+            screen_size: Vec2::new(100.0, 100.0),
+            ..c
+        };
+        step(&mut off, &w, &[], &[], &mut off_count, &mut off_dust, &cull_ctx);
+        assert_eq!(off_count.0, 0, "off-screen cull: no draws");
+        assert!(
+            off_dust.slots().iter().all(|d| !d.active),
+            "off-screen cull: no body spawned"
+        );
         // 435: no dust in its block.
         let mut b = bolt(2.0, 0.0);
         let mut bolt_count = Count(0);
-        step(&mut b, &w, &[], &[], &mut bolt_count);
+        let mut bolt_dust = tr_core::particles::DustPool::new();
+        step(&mut b, &w, &[], &[], &mut bolt_count, &mut bolt_dust, &c);
         assert_eq!(bolt_count.0, 0, "the turret bolt draws nothing (`:54909-54933`)");
+        assert_eq!(
+            bolt_dust.slots().iter().filter(|d| d.active).count(),
+            0,
+            "the turret bolt spawns no dust"
+        );
     }
 }

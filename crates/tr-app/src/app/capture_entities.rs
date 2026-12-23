@@ -222,14 +222,21 @@ pub(crate) fn draw_capture_waterfalls(
         ),
         true,
     );
-    let (lights, _ambient_scan, _ambient_scan2) = cw.waterfall.draw(
+    // c0316: `WaterfallManager.Draw` reads the live `Main.DiscoR/G/B`
+    // (`WaterfallManager.cs:1012-1014,1093-1095`); the live frame latches
+    // them via `set_disco_rgb` (`frame/draw.rs:2316`), which the capture never
+    // did (it kept the previous live frame's values).
+    let waterfall_disco = cw.params.disco;
+    cw.waterfall.set_disco_rgb(waterfall_disco);
+    let (lights, _ambient_scan, _ambient_scan2) = cw.waterfall.draw_with_rng(
         cw.world, cw.light, cw.style, cw.anim_time, liquid_alpha,
         // `Main.mouseTextColor` — the sparkle tint pulse; the capture keeps
         // the steady 255 (the port's frame path feeds the live value).
         255,
-        // The capture's sparkle seed is 0 (the chunk render pins no frame
-        // count); the stream stays deterministic per chunk.
-        0,
+        // `TrySparkling` draws on the global `Main.rand`
+        // (`WaterfallManager.cs:1048`/`:1061-1064`): the capture passes the
+        // same `main_rand` stream the frame path uses.
+        cw.main_rand,
         screen_info,
         false,
     );
@@ -370,6 +377,8 @@ pub(crate) fn draw_capture_entity_tail(
             (cw.anim_time as f64 * 60.0) % 216000.0,
             string_color,
             disco,
+            cw.style,
+            cw.anim_time,
         );
     }
     if renderer.ui.len() > projectile_ui_start {

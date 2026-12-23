@@ -1176,25 +1176,96 @@ fn spawn_on_player_with_announcement(
         px = (bcx as i32) as f32;
         py = (bcy as i32) as f32 + 100.0;
     }
-    let xt = ((px / TILE_PX) as i32).clamp(2, app.world.width - 3);
-    let yt = ((py / TILE_PX) as i32).clamp(2, app.world.height - 3);
-    let boss = match kind {
-        NpcKind::KingSlime => Npc::spawn_king_slime(&app.world, xt),
-        NpcKind::EyeOfCthulhu => Npc::spawn_eye_of_cthulhu(&app.world, px, py),
-        NpcKind::EaterOfWorldsHead | NpcKind::TheDestroyer => {
-            let mut h = Npc::spawn_worm_head(&app.world, xt, yt, kind);
-            h.hp = h.max_hp;
-            h.worm_left = if kind == NpcKind::EaterOfWorldsHead { 65 } else { 80 };
-            Some(h)
-        }
-        _ => {
-            // `NPC.NewNPC` sets `Bottom = (X, Y)` (`NPC.cs:81749`): the
-            // spawn point is the BOTTOM-CENTRE, so the top-left is
-            // `(px - w*0.5, py - h)` (the file's other conversions).
-            let (w, h) = kind.size();
-            let mut b = Npc::new(kind, px - w * 0.5, py - h, 1, 0.0);
-            b.hp = b.max_hp;
-            Some(b)
+    let boss = if matches!(kind, NpcKind::Golem | NpcKind::DukeFishron) {
+        // The dedicated 245/370 arms (`NPC.cs:81504`/`:81526`) call `NewNPC`
+        // directly at the altar / `(int)bobber.Center + 100` anchor (`px`,
+        // `py` already hold that bottom-centre point): no scan, no RNG.
+        let (w, h) = kind.size();
+        let mut b = Npc::new(kind, px - w * 0.5, py - h, 1, 0.0);
+        b.hp = b.max_hp;
+        Some(b)
+    } else {
+        // `NPC.SpawnOnPlayer`'s generic arm (`NPC.cs:81542-81611`): the
+        // `GetSpawnArea` candidate scan (500×50; 200×30 for 82/316) picks the
+        // ground tile `(num10, num11)` and `SpawnBoss` spawns at
+        // `(num10 * 16 + 8, num11 * 16)` (`:81608-81610`). `player.position`
+        // is the hitbox top-left — `GetSpawnArea` reads it, not the centre.
+        let player_pos = (
+            px - crate::player::WIDTH * 0.5,
+            py - crate::player::HEIGHT * 0.5,
+        );
+        let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
+        if kind == NpcKind::KingSlime {
+            // Type 50's own arm (`:81566` `Main.tile[num16, num16]` wall quirk
+            // + `:81581-81591` headroom `CanHit` pair) lives in the dedicated
+            // scanner; `SpawnBoss` passes `targetPlayerIndex = plr` (`:81655`),
+            // so the scanner's slot-0 target is overwritten by the tail.
+            crate::spawner::spawn_king_slime_on_player(
+                &app.world,
+                player_pos,
+                (px, py),
+                rng,
+            )
+        } else if kind == NpcKind::EyeOfCthulhu {
+            Npc::spawn_eye_of_cthulhu_on_player(&app.world, player_pos, (px, py), rng)
+        } else {
+            let ctx = crate::spawner::SpawnContext {
+                world: &app.world,
+                player_center: (px, py),
+                player_pos,
+                nearby_active_npcs: 0.0,
+                town_npcs: 0,
+                active_players: 1,
+                day_time: app.world.day_time,
+                player_life_max: 100,
+                luck: 0.0,
+                underworld_for_bats: false,
+                flags: crate::spawner::SpawnFlags::default(),
+                bound_goblin_ok: false,
+                bound_wizard_ok: false,
+                bound_mech_ok: false,
+                below_deep_dungeon: false,
+                invaders: false,
+                downed_golem: false,
+                downed_martians: false,
+                invasion_type: 0,
+                invasion_summoner_alive: false,
+                invasion_captain_alive: false,
+                invasion_walker_alive: false,
+                invasion_saucer_alive: false,
+                invasion_progress_30: false,
+                invasion_size: 0,
+                invasion_size_start: 0,
+                any_danger: false,
+                probe_exists: false,
+                wyvern_exists: false,
+                sky_behind_player: false,
+                moon_boss_cap_count: 0.0,
+                moon_npc_counts: &[],
+                downed_boss1: app.world.downed_eoc,
+                sandstorm_happening: app.sandstorm.happening,
+            };
+            crate::spawner::spawn_on_player_tile(&ctx, rng, npc_type).map(|(sx, sy)| {
+                let (w, h) = kind.size();
+                // `NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:81749`) at
+                // `X = sx * 16 + 8`, `Y = sy * 16` (`:81608-81609`).
+                let mut b = Npc::new(
+                    kind,
+                    sx as f32 * TILE_PX + 8.0 - w * 0.5,
+                    sy as f32 * TILE_PX - h,
+                    1,
+                    0.0,
+                );
+                b.hp = b.max_hp;
+                // The worm heads' segment budget: Eater of Worlds 65,
+                // Destroyer 80 (`AI()`'s worm spawn chain).
+                if kind == NpcKind::EaterOfWorldsHead {
+                    b.worm_left = 65;
+                } else if kind == NpcKind::TheDestroyer {
+                    b.worm_left = 80;
+                }
+                b
+            })
         }
     };
     let Some(mut boss) = boss else {
@@ -1214,7 +1285,12 @@ fn spawn_on_player_with_announcement(
             .collect();
         app.achievements.mecha_mayhem_clear(ids.into_iter());
     }
-    boss.target = plr as i32;
+    // `NPC.cs:81505`/`:81655`/`:81760`: the Golem arm and `SpawnBoss` pass
+    // `Target = plr`; the Duke Fishron arm's `NewNPC(..., 370)` (`:81526`)
+    // passes no Target, so the Duke keeps `SetDefaults`' stock 255 (`:81760`).
+    if kind != NpcKind::DukeFishron {
+        boss.target = plr as i32;
+    }
     boss.net_update = true;
     // `SpawnBoss`'s `timeLeft *= 20` (`NPC.cs:81665`). The 245/370 arms use
     // `NewNPC` directly (`:81504`/`:81526`), whose `timeLeft` is the stock
@@ -1265,7 +1341,7 @@ fn spawn_on_player_with_announcement(
 /// The Prime carries `ai[3] = <its slot>` (`NPC.cs:80669-80672`); the probes
 /// carry `ai[2] = <destroyer slot>` and `ai[3] = -1/1`. The Mechdusa line is
 /// `Lang.misc[107]` instead of `HasAwoken` (`:80692-80696`).
-pub(crate) fn spawn_mech_queen(app: &mut App) {
+pub(crate) fn spawn_mech_queen(app: &mut App, on_which_player: u8) {
     // `:19788-19791` — the Mechdusa seed gate.
     if !app.world.seeds.mechdusa() {
         return;
@@ -1283,7 +1359,7 @@ pub(crate) fn spawn_mech_queen(app: &mut App) {
     }) {
         return;
     }
-    spawn_on_player_with_announcement(app, 0, 127, false);
+    spawn_on_player_with_announcement(app, on_which_player, 127, false);
     let Some(prime_idx) = app
         .npcs
         .iter()
@@ -1304,6 +1380,11 @@ pub(crate) fn spawn_mech_queen(app: &mut App) {
         crate::chat::COLOR_BOSS_OR_EVENT,
     );
     let (cx, cy) = app.npcs[prime_idx].center();
+    // `NPC.cs:19852-19856` — `(int)Main.npc[mechQueen].Center.X/Y`: the
+    // new NPC coordinates are the truncated integer centre (C# `(int)`
+    // truncates toward zero), the bottom-centre anchor is subtracted after.
+    let cx = cx as i32 as f32;
+    let cy = cy as i32 as f32;
     let mut spawn_kind = |app: &mut App, kind: NpcKind, ai2: f32, ai3: f32| -> usize {
         let (w, h) = kind.size();
         // `NewNPC`'s bottom-centre anchor: `position.Y = Center.Y - height`.
@@ -1448,23 +1529,29 @@ pub(crate) fn shop_index_for_kind(kind: NpcKind) -> Option<u32> {
 /// current (bound) box; the new one is the freed kind's `kind.size()`.
 fn transform_keeping_bottom(n: &mut Npc, kind: NpcKind) {
     let old_h = n.size().1;
+    // `NPC.Transform` captures the old life/lifeMax before `SetDefaults`
+    // (`NPC.cs:82070-82071`) and reseats the life as `old life * new
+    // lifeMax / old lifeMax`, floored at 1 (`:82086-82090`).
+    let old_hp = n.hp;
+    let old_max = n.max_hp;
     n.kind = kind;
     n.y += old_h - n.size().1;
+    n.max_hp = kind.max_hp();
+    n.hp = ((old_hp as i64 * n.max_hp as i64) / old_max.max(1) as i64).max(1) as i32;
 }
 
-/// The talk-rescue (`AI_000_TransformBoundNPC`, `NPC.cs:44884-44896`): the
+/// The talk-rescue (`AI_000_TransformBoundNPC`, `NPC.cs:45404-45414`): the
 /// bound goblin transforms into the Tinkerer in place — the freed 18x40
-/// stats restore (`SetDefaults` 107, `:10271-10283`), `savedGoblin`
-/// raises (`:52944-52946`) and the tied state never returns.
+/// stats restore (`SetDefaults` 107), `savedGoblin` raises
+/// (`AI_007_TownEntities_UpdateSavedStates`, `:53557-53559`) and the tied
+/// state never returns.
 pub(crate) fn rescue_bound_goblin(n: &mut Npc, world: &mut tr_core::World) {
     transform_keeping_bottom(n, NpcKind::GoblinTinkerer);
-    n.max_hp = NpcKind::GoblinTinkerer.max_hp();
-    n.hp = n.max_hp;
     world.saved_goblin = true;
     name_the_freed_town_npc(n, world);
 }
 
-/// `NPC.Transform`'s tail (`NPC.cs:81137`): every rescue re-runs
+/// `NPC.Transform`'s tail (`NPC.cs:82117`): every rescue re-runs
 /// `GiveTownUniqueDataToNPCsThatNeedIt` for the NEW type — the freed NPC
 /// names himself. All six rescue targets are legacy profiles (variation 0,
 /// `Profiles.cs:83-91`), so the `Main.rand` stand-in is never drawn; the
@@ -1474,122 +1561,134 @@ fn name_the_freed_town_npc(n: &mut Npc, world: &mut tr_core::World) {
     crate::npc_names::give_town_unique_data(n, &mut main_rand, &mut world.frame_rng);
 }
 
-/// The Sleeping Angler's rescue (`AI_000_TransformBoundNPC`'s 376 → 369 arm,
-/// `NPC.cs:19853-19856`/`:44884-44894`): the transform in place, `savedAngler`
-/// raised, the Angler homeless (the C# `Transform` `case 369`,
-/// `NPC.cs:81121-81129`).
 /// The bound Wizard's rescue (`AI_000_TransformBoundNPC`'s 106 → 108 arm,
-/// `NPC.cs:19841-19844`/`:44884-44894`): the transform in place, the freed
-/// stats restore and `savedWizard` raises (`:52948`).
+/// `NPC.cs:19903-19906`/`:45404-45414`): the transform in place, the freed
+/// stats restore and `savedWizard` raises (`:53560-53562`).
 pub(crate) fn rescue_bound_wizard(n: &mut Npc, world: &mut tr_core::World) {
     transform_keeping_bottom(n, NpcKind::Wizard);
-    n.max_hp = NpcKind::Wizard.max_hp();
-    n.hp = n.max_hp;
     n.home = None;
     world.saved_wizard = true;
     name_the_freed_town_npc(n, world);
 }
 
 /// The bound Mechanic's rescue (`AI_000_TransformBoundNPC`'s 123 → 124 arm,
-/// `NPC.cs:19845-19848`): the transform in place and `savedMech` raises
-/// (`:52951`).
+/// `NPC.cs:19907-19910`): the transform in place and `savedMech` raises
+/// (`:53563-53565`).
 pub(crate) fn rescue_bound_mechanic(n: &mut Npc, world: &mut tr_core::World) {
     transform_keeping_bottom(n, NpcKind::Mechanic);
-    n.max_hp = NpcKind::Mechanic.max_hp();
-    n.hp = n.max_hp;
     n.home = None;
     world.saved_mech = true;
     name_the_freed_town_npc(n, world);
 }
 
-/// The webbed Stylist's rescue (`AI_000_TransformBoundNPC`'s 354 → 353 arm,
-/// `NPC.cs:19849-19852`/`:44884-44894`): the talk frees him in place and
-/// raises `NPC.savedStylist` (`:52953-52955`), which opens the town
-/// arrival; `Transform`'s `case 353` (`:81120`) leaves him homeless.
 /// The sleeping Golfer's rescue (`AI_000_TransformBoundNPC`'s 589 → 588 arm,
-/// `NPC.cs:19833-19836`/`:44884-44894`): the talk frees him in place and
-/// raises `NPC.savedGolfer` (`:52938-52940`), which opens the town
-/// arrival; `Transform`'s `case 588` (`:81122-81128`) leaves him homeless.
+/// `NPC.cs:19895-19898`/`:45404-45414`): the talk frees him in place and
+/// raises `NPC.savedGolfer` (`:53551-53553`), which opens the town
+/// arrival; `Transform`'s homeless arm (`:82097-82108`) leaves him homeless.
 pub(crate) fn rescue_sleeping_golfer(n: &mut Npc, world: &mut tr_core::World) {
     transform_keeping_bottom(n, NpcKind::Golfer);
-    n.max_hp = NpcKind::Golfer.max_hp();
-    n.hp = n.max_hp;
     n.home = None;
     world.saved_golfer = true;
     name_the_freed_town_npc(n, world);
 }
 
+/// The webbed Stylist's rescue (`AI_000_TransformBoundNPC`'s 354 → 353 arm,
+/// `NPC.cs:19911-19914`/`:45404-45414`): the talk frees him in place and
+/// raises `NPC.savedStylist` (`:53566-53568`), which opens the town
+/// arrival; `Transform`'s homeless arm (`:82097-82108`) leaves him homeless.
 pub(crate) fn rescue_webbed_stylist(n: &mut Npc, world: &mut tr_core::World) {
     transform_keeping_bottom(n, NpcKind::Stylist);
-    n.max_hp = NpcKind::Stylist.max_hp();
-    n.hp = n.max_hp;
     n.home = None;
     world.saved_stylist = true;
     name_the_freed_town_npc(n, world);
 }
 
 /// The Sleeping Angler's rescue (`AI_000_TransformBoundNPC`'s 376 → 369 arm,
-/// `NPC.cs:19853-19856`/`:44884-44894`): the transform in place, `savedAngler`
-/// raised, the Angler homeless (the C# `Transform` `case 369`,
-/// `:81121-81129`).
+/// `NPC.cs:19915-19918`/`:45404-45414`): the transform in place, `savedAngler`
+/// raised (`:53569-53571`), the Angler homeless (`Transform`'s homeless arm,
+/// `:82097-82108`).
 pub(crate) fn rescue_bound_angler(n: &mut Npc, world: &mut tr_core::World) {
     transform_keeping_bottom(n, NpcKind::Angler);
-    n.max_hp = NpcKind::Angler.max_hp();
-    n.hp = n.max_hp;
     n.home = None;
     world.saved_angler = true;
     name_the_freed_town_npc(n, world);
 }
 
+/// The port's 58-slot carry view in C# `inventory[0..58]` order: the 50-slot
+/// grid, then the four coin rows, then the four ammo rows — the `FindItem`
+/// range (`Player.cs:56699-56733`: `for (int i = 0; i < 58; i++)`) and the
+/// `DropAnglerAccByMissing` inventory scan (`:57341-57345`).
+fn find_carry_slot<F: Fn(&crate::item::ItemSlot) -> bool>(
+    app: &App,
+    pred: F,
+) -> Option<(u8, usize)> {
+    app.inventory
+        .iter()
+        .position(|s| pred(s))
+        .map(|i| (0u8, i))
+        .or_else(|| app.equip.coins.iter().position(|s| pred(s)).map(|i| (1, i)))
+        .or_else(|| app.equip.ammo.iter().position(|s| pred(s)).map(|i| (2, i)))
+}
+
+/// The mutable cell behind a [`find_carry_slot`] hit: 0 = grid, 1 = coin row,
+/// 2 = ammo row.
+fn carry_slot_mut(app: &mut App, row: u8, slot: usize) -> &mut crate::item::ItemSlot {
+    match row {
+        0 => &mut app.inventory[slot],
+        1 => &mut app.equip.coins[slot],
+        _ => &mut app.equip.ammo[slot],
+    }
+}
+
 /// `Main.NPCChatText_DoAnglerQuest` (`Main.cs:41297-41333`) — the quest's
-/// turn-in: the day gate, the quest-fish scan (`FindItem`), the stack
-/// decrement, the `anglerQuestsFinished++` and the reward
+/// turn-in: the day gate, the quest-fish scan (`FindItem`, `Player.cs:56699-
+/// 56709` over `inventory[0..58]`), the stack decrement, the
+/// `anglerQuestsFinished++` and the reward
 /// (`Player.GetAnglerReward`, `Player.cs:57033`).
 pub(crate) fn angler_turn_in(app: &mut App, angler_idx: usize) -> bool {
-    // `:40229-40230` — `npcChatCornerItem = 0` (no port state) then sound 12
-    // FIRST, before the day gate / `FindItem` scan.
+    // `Main.cs:41299-41300` — `npcChatCornerItem = 0` (no port state) then
+    // sound 12 FIRST, before the day gate / `FindItem` scan.
     crate::chest::play_menu_sound(app, 12);
-    // `Main.DoNPCPortraitHop` (`Main.cs:40262` — the tail, handed or not).
+    // `Main.DoNPCPortraitHop` (`Main.cs:41332` — the tail, handed or not).
     crate::ui::npc_chat::do_npc_portrait_hop(app);
     let mut handed = false;
-    // `:40232`'s gate: the day's quest is open and this player has not
+    // `:41302`'s gate: the day's quest is open and this player has not
     // already handed it in (`anglerWhoFinishedToday`'s single-player
     // collapse).
     if !app.world.angler_quest_finished && !app.world.angler_quest_turned_in {
         let quest_item = crate::angler::QUEST_POOL[app.world.angler_quest as usize];
-        if let Some(slot) = app
-            .inventory
-            .iter()
-            .position(|s| s.kind == quest_item && s.count > 0)
+        if let Some((row, slot)) =
+            find_carry_slot(app, |s| s.kind == quest_item && s.count > 0)
         {
-            app.inventory[slot].count -= 1;
-            if app.inventory[slot].count == 0 {
-                app.inventory[slot].kind = 0;
+            let cell = carry_slot_mut(app, row, slot);
+            cell.count -= 1;
+            if cell.count == 0 {
+                cell.kind = 0;
             }
             handed = true;
-            // `:40243` — sound 24 (`SoundID.Chat`) AFTER the stack drop,
-            // BEFORE `anglerQuestsFinished++` (`:40244`) and the reward.
-            // W4-d79 — the orphaned Chat emitter (`Main.cs:40243`,
+            // `:41313` — sound 24 (`SoundID.Chat`) AFTER the stack drop,
+            // BEFORE `anglerQuestsFinished++` (`:41314`) and the reward.
+            // W4-d79 — the orphaned Chat emitter (`Main.cs:41313`,
             // `SoundEngine.PlaySound(24)` — unpositioned, between the
             // stack decrement and the counter++): case 24 draws nothing,
             // so the reward rolls below keep their stream positions.
             app.audio.play_single_voice("Chat", -1.0, -1.0);
-            // `:40244`: the counter++ BEFORE the reward table reads it.
+            // `:41314`: the counter++ BEFORE the reward table reads it.
             if let Some(p) = app.player.as_mut() {
                 p.angler_quests_finished += 1;
             }
             give_angler_reward(app, angler_idx);
         }
     }
-    // `Main.cs:40248` — `Main.npcChatText = Lang.AnglerQuestChat(flag)` runs
+    // `Main.cs:41318` — `Main.npcChatText = Lang.AnglerQuestChat(flag)` runs
     // UNCONDITIONALLY, before the day flags below; its SelectRandom branch
     // pays one bare-global draw (`LanguageManager.cs:392-410`).
     app.npc_chat_text = angler_quest_chat(app, handed);
     if handed {
-        // `:40251-40258`: the day flags — the world's `anglerQuestFinished`
+        // `:41319-41330`: the day flags — the world's `anglerQuestFinished`
         // and this player's slot in `anglerWhoFinishedToday`. W4-f45: the
         // name list rides the World (the `.wld` flags block carries it); the
-        // single player's name joins it (`Main.cs:40258`).
+        // single player's name joins it (`Main.cs:41328`).
         app.world.angler_quest_finished = true;
         app.world.angler_quest_turned_in = true;
         if !app
@@ -1601,7 +1700,7 @@ pub(crate) fn angler_turn_in(app: &mut App, angler_idx: usize) -> bool {
                 .angler_who_finished_today
                 .push(app.player_name.clone());
         }
-        // `AchievementsHelper.HandleAnglerService` (`:40260`,
+        // `AchievementsHelper.HandleAnglerService` (`:41330`,
         // `AchievementsHelper.cs:411-418`): SERVANT_IN_TRAINING's `Finish`
         // flag completes by name (W4-c36 — the C# `GetCondition(row,
         // "Finish").Complete()`), then the four `Finish` counters each take
@@ -1647,39 +1746,55 @@ fn angler_quest_chat(app: &mut App, turn_in: bool) -> String {
     crate::lang::select_dialog(prefix, index)
 }
 
-/// The reward spawn (`Player.GetAnglerReward`, `Player.cs:57033`): the
-/// four sub-rolls on `Main.rand`'s stream, then each line through
-/// `QuickSpawnItem(..., GiftRecieved)` → `GetOrDropItem` (`Player.cs:7187-
-/// 7200`): `GetItem` fills the inventory first, and only the overflow
-/// `RequestNewItem`s at the PLAYER's centre (the Party-Girl cake shape).
-/// `Player.GetOrDropItem`'s overflow arm (`Player.cs:7193-7200`):
-/// `Item.RequestNewItem(..., item2.prefix, ...)`. The gift item is built by
-/// `SetDefaults` only (the C# `QuickSpawnItem(Item)` path never calls
-/// `Prefix(-1)`), so the overflow carries prefix 0 and draws NO prefix roll
-/// (`Item.cs:49730`); only `Item.NewItem`'s two integer scatter draws fire
-/// (`:49749-49750`).
-fn spawn_gift_overflow(app: &mut App, kind: u16, stack: u32, from_global: bool) {
-    let Some(p) = app.player.as_ref() else {
+/// `GetOrDropItem`'s overflow arm (`Player.cs:7185`):
+/// `Item.RequestNewItem(..., Center, item2.type, item2.stack, item2.prefix,
+/// ...)` → `worldItem.Center = center` (`Item.cs:41928`). The gift item is
+/// built by `SetDefaults` only (the C# `QuickSpawnItem(Item)` path never
+/// calls `Prefix(-1)`), so the overflow carries prefix 0 and draws NO prefix
+/// roll (`Item.cs:49730`); `Item.NewItem`'s two integer scatter draws
+/// (`:49749-49750`), the `OverflowProtectionTimeOffset` age (`:41944`) and
+/// the world-drop slot bookkeeping all ride
+/// [`crate::world_sim::items::spawn_item_drop_centre_prefix`], which places
+/// the box at the player's `Center - SIZE/2`.
+fn spawn_gift_overflow_rng(app: &mut App, kind: u16, stack: u32, rng: &mut UnifiedRandom) {
+    let Some((cx, cy)) = app.player.as_ref().map(|p| p.center()) else {
         return;
     };
-    let (cx, cy) = p.center();
-    let (vx, vy) = {
-        // `Item.NewItem`'s two integer scatter rolls (`:49749-49750`) ride
-        // the caller's `Main.rand`: the Angler turn-in runs under the player
-        // item-use swap (`UpdatePlayers`), while the Dye Trader's
-        // `NPCChatPanel` interaction runs in Draw on the bare global stream
-        // (`Player.cs:57478`).
-        let rng: &mut UnifiedRandom = if from_global {
-            app.rngs.global()
-        } else {
-            app.rngs.stream(RngKey::UpdatePlayers)
-        };
-        (
-            rng.next_range(-30, 31) as f32 * 0.1,
-            rng.next_range(-40, -15) as f32 * 0.1,
-        )
-    };
-    app.items.push(ItemDrop::new(kind, stack, 0, cx, cy, vx, vy, 0.0));
+    crate::world_sim::items::spawn_item_drop_centre_prefix(
+        &mut app.items,
+        rng,
+        kind,
+        stack,
+        Vec2::new(cx, cy),
+        0,
+    );
+}
+
+/// The bare-global form of [`spawn_gift_overflow_rng`] (the Dye Trader's
+/// turn-in: `NPCChatPanel.Draw` → `Interact()` runs in Draw on the bare
+/// global `Main.rand`).
+fn spawn_gift_overflow(app: &mut App, kind: u16, stack: u32) {
+    let mut rng = std::mem::replace(app.rngs.global(), UnifiedRandom::default());
+    spawn_gift_overflow_rng(app, kind, stack, &mut rng);
+    *app.rngs.global() = rng;
+}
+
+/// The `QuickSpawnItem` → `GetOrDropItem` sink for the Angler reward
+/// (`Player.cs:7174-7187`): each reward line fills the inventory and, on
+/// overflow, `RequestNewItem`s at the player's centre the moment its
+/// sub-reward rolls it, so the scatter draws interleave with the later
+/// sub-reward rolls.
+struct AnglerFillSink<'a> {
+    app: &'a mut App,
+}
+
+impl crate::angler::RewardSink for AnglerFillSink<'_> {
+    fn grant(&mut self, line: crate::angler::RewardLine, rng: &mut UnifiedRandom) {
+        let pending = self.app.fill_pickup(line.item, 0, line.stack);
+        if pending > 0 {
+            spawn_gift_overflow_rng(self.app, line.item, pending, rng);
+        }
+    }
 }
 
 /// The Angler's own position plays no part (the C# `this` is the player).
@@ -1687,27 +1802,38 @@ fn give_angler_reward(app: &mut App, _angler_idx: usize) {
     let quests_done = app.player.as_ref().map_or(0, |p| p.angler_quests_finished);
     let hard_mode = app.world.hard_mode;
     // `GetAnglerReward`'s `questItemType` — the 5303/5302 Jellyfish arm
-    // gates on the current quest fish (`Player.cs:56345-56354`).
+    // gates on the current quest fish (`Player.cs:57089-57098`).
     let quest_item = crate::angler::QUEST_POOL[app.world.angler_quest as usize];
-    // `:56306`: the Angler's `currentShoppingSettings.PriceAdjustment` —
-    // the TALK-OPEN LATCH (`Player.cs:4389`). The vanilla turn-in is the
-    // AnglerQuest chat button (`Condition: TalkNPCType == 369`,
-    // `NPCInteractions.cs:137-140`), so the latch is live; the port's
-    // collapsed right-click latched through `talk_to_npc` ahead of this
-    // dispatch. His rows ARE ported (`happiness.rs`: Like Ocean / Dislike
-    // Desert `PersonalityDatabasePopulator.cs:97-101`, the neighbor switch
-    // `AllPersonalitiesModifier.cs:141-158`) — the old constants-off 1.0
-    // was stale. A direct headless call with no latch keeps NotInShop 1.0.
+    // `:57038` (with `:56306`'s `currentShoppingSettings.PriceAdjustment`):
+    // the Angler's mood multiplier — the TALK-OPEN LATCH (`Player.cs:4377`).
+    // The vanilla turn-in is the AnglerQuest chat button (`Condition:
+    // TalkNPCType == 369`, `NPCInteractions.cs:137-140`), so the latch is
+    // live; the port's collapsed right-click latched through `talk_to_npc`
+    // ahead of this dispatch. His rows ARE ported (`happiness.rs`: Like Ocean
+    // / Dislike Desert `PersonalityDatabasePopulator.cs:97-101`, the neighbor
+    // switch `AllPersonalitiesModifier.cs:141-158`) — the old constants-off
+    // 1.0 was stale. A direct headless call with no latch keeps NotInShop
+    // 1.0.
     let adjustment = app.shopping_settings.price_adjustment;
-    // `DropAnglerAccByMissing`'s scan (`Player.cs:56590-56627`): the
-    // 54-slot inventory, the armor slots, the four banks and the stored
-    // loadouts' Armor (the Dye arrays are not scanned, `:56622`).
+    // `DropAnglerAccByMissing`'s scan (`Player.cs:57336-57395`): the 58-slot
+    // inventory carry view (grid + coin rows + ammo rows, `:57341-57345`) —
+    // the grid first, then the coin and ammo rows (`:57342`, `inventory`
+    // covers slots 0..58) — the armor slots, the four banks and the stored
+    // loadouts' Armor (the Dye arrays are not scanned, `:57371-57378`).
     let mut owned: Vec<u16> = app
         .inventory
         .iter()
         .filter(|s| s.kind != 0 && s.count > 0)
         .map(|s| s.kind)
         .collect();
+    owned.extend(
+        app.equip
+            .coins
+            .iter()
+            .chain(app.equip.ammo.iter())
+            .filter(|s| s.kind != 0 && s.count > 0)
+            .map(|s| s.kind),
+    );
     owned.extend(
         app.equip
             .armor
@@ -1729,9 +1855,6 @@ fn give_angler_reward(app: &mut App, _angler_idx: usize) {
             );
         }
     }
-    // The turn-in is the player's item-use interaction (`Player.ItemCheck`
-    // under the `UpdatePlayers` swap) — the reward rolls ride
-    // `stream(UpdatePlayers)`.
     let expert_mode = {
         // `Main.expertMode => Main.Difficulty >= GameDifficultyLevel.Expert`
         // (`Main.cs:2899`): the world GameMode base is Classic=1 / Expert=2 /
@@ -1755,25 +1878,30 @@ fn give_angler_reward(app: &mut App, _angler_idx: usize) {
             };
         difficulty >= 2.0
     };
-    let lines = crate::angler::angler_reward(
-        quests_done,
-        hard_mode,
-        expert_mode,
-        quest_item,
-        adjustment,
-        &owned,
-        app.rngs.stream(RngKey::UpdatePlayers),
-    );
-    for line in lines {
-        // `QuickSpawnItem` → `GetOrDropItem` (`Player.cs:7187-7200`): fill an
-        // inventory slot first; the leftover spawns at the player's centre.
-        let pending = app.fill_pickup(line.item, 0, line.stack);
-        if pending > 0 {
-            // The overflow carries prefix 0 (no roll) — the gift was built
-            // through `SetDefaults`, not `Prefix(-1)` (`Player.cs:7176-7180`).
-            spawn_gift_overflow(app, line.item, pending, false);
-        }
+    // `Main.NPCChatText_DoAnglerQuest` (`Main.cs:41297-41333`) is a
+    // `NPCChatPanel.Draw` → `Interact()` button handler: Draw runs outside
+    // every `SwapRandom` block, so `GetAnglerReward`'s rolls and the overflow
+    // scatter ride the bare global `Main.rand` (`rngs.global()`), exactly
+    // like the Dye Trader's turn-in (`give_dye_trader_reward`).
+    // `GetAnglerReward` calls `QuickSpawnItem` INLINE inside each sub-reward
+    // (`Player.cs:57191-57333`): the sink fills/overspills between the rolls,
+    // so an overflow's scatter draws interleave with the later sub-reward
+    // rolls in C# order (MainReward → Decoration → Money → Bait).
+    let mut rng = std::mem::replace(app.rngs.global(), UnifiedRandom::default());
+    {
+        let mut sink = AnglerFillSink { app: &mut *app };
+        crate::angler::angler_reward_into(
+            quests_done,
+            hard_mode,
+            expert_mode,
+            quest_item,
+            adjustment,
+            &owned,
+            &mut rng,
+            &mut sink,
+        );
     }
+    *app.rngs.global() = rng;
 }
 
 /// `Main.NPCChatText_DyeTraderRarePlant` (`Main.cs:41070-41088`) — the Strange
@@ -1848,8 +1976,10 @@ fn give_dye_trader_reward(app: &mut App, _dye_trader_idx: usize) {
     if app.world.hard_mode {
         // `:56695-56702` — the unconditional hard-mode additions.
         list.extend_from_slice(&[3039, 3038, 3598, 3597, 3600, 3042, 3533, 3561]);
-        if app.world.downed_mech_boss1 || app.world.downed_mech_boss2 || app.world.downed_mech_boss3
-        {
+        // `Player.cs:57454` — `NPC.downedMechBossAny` is the separate saved
+        // byte (`World::downed_mech_boss_any`, `world.rs:2190`), NOT the
+        // per-boss OR (c25383/c25384).
+        if app.world.downed_mech_boss_any() {
             list.extend_from_slice(&[2883, 2869, 2873, 2870]); // `:56705-56708`
         }
         if app.world.downed_plant_boss {
@@ -1933,17 +2063,18 @@ pub(crate) fn resolve_angler_swap(app: &mut App) {
 /// `zone_underground_desert` metric); the depth band
 /// (`rockLayer * 2 + maxTilesY) / 3` and the rate ride the same cadence.
 pub(crate) fn try_spawn_sleeping_golfer(app: &mut App) -> bool {
-    if app.world.saved_golfer || app.npcs.iter().any(|n| n.kind == NpcKind::SleepingGolfer) {
-        return false;
-    }
     let Some(p) = app.player.as_ref() else {
         return false;
     };
-    let ty = (p.y / TILE_PX) as i32;
-    // `WorldGen.checkUnderground` (`WorldGen.cs:10123-10133`): true once the
-    // tile is below `worldSurface + 80`; the `deep_band` term only scales the
-    // other spawn rates in the C# (`NPC.cs:1683-1693`), it is NOT a gate.
-    if (ty as f64) <= app.world.world_surface + 80.0 {
+    let tx = (p.x / TILE_PX) as i32;
+    // `spawnTileY` stand-in: the ground row under the player's feet
+    // (`sleeping_spawn_ground_row`).
+    let ty = sleeping_spawn_ground_row(&app.world, p);
+    // `WorldGen.checkUnderground` (`WorldGen.cs:10097-10142`): the `:1689`
+    // arm gate — checked BEFORE the Next(20) draw (the draw sits inside the
+    // arm, after the gate's `&&`). The `deep_band` term only scales the other
+    // spawn rates in the C# (`NPC.cs:1683-1693`), it is NOT a gate.
+    if !check_underground(&app.world, tx, ty) {
         return false;
     }
     // `NPC.cs:1689` — `(SpawnTileOrAboveHasAnyWallInSet(x, y,
@@ -1953,7 +2084,6 @@ pub(crate) fn try_spawn_sleeping_golfer(app: &mut App) -> bool {
     // `Main.tile[x, y - 1]` (`NPC.cs:5542-5563`). The spawner-local
     // `spawnUndergroundDesert` wall scan (`:1183-1200`) is the port's
     // `zone_underground_desert` scene metric (a05-S05-099-4).
-    let tx = (p.x / TILE_PX) as i32;
     let desert_wall = |wy: i32| {
         app.world.tile(tx, wy).is_some_and(|t| {
             matches!(
@@ -1965,26 +2095,111 @@ pub(crate) fn try_spawn_sleeping_golfer(app: &mut App) -> bool {
     if !desert_wall(ty) && !desert_wall(ty - 1) && !app.scene_metrics.zone_underground_desert {
         return false;
     }
-    let water = app
-        .world
-        .tile((p.x / TILE_PX) as i32, ty)
-        .is_some_and(|t| t.has_any_liquid());
-    // `Next(20) == 0` (`NPC.cs:1695`'s underground-desert arm) — the
-    // spawn arms ride the town-arrival cadence's `UpdateTime` stream
-    // (research section 3's row; the port runs the arms as their own pass).
-    if water || app.rngs.stream(RngKey::UpdateTime).next_max(20) != 0 {
+    // `NPC.cs:1700`: `Main.rand.Next(20) == 0 && !waterTile && !savedGolfer
+    // && !AnyNPCs(589)` — the `&&` evaluates Next(20) FIRST, so the draw is
+    // consumed on every pass whose gate holds, even when water/saved/roster
+    // would refuse the spawn. The roll rides the `SpawnNPC` stream
+    // (`NPC.SpawnNPC` runs under `SwapRandom("SpawnNPC")`, `Main.cs:18167`,
+    // = `RngKey::SpawnNpc`).
+    let roll = app.rngs.stream(RngKey::SpawnNpc).next_max(20);
+    if roll != 0
+        || sleeping_spawn_water_tile(&app.world, tx, ty)
+        || app.world.saved_golfer
+        || app.npcs.iter().any(|n| n.kind == NpcKind::SleepingGolfer)
+    {
         return false;
     }
+    // `SpawnNPC(spawnTileX * 16 + 8, spawnTileY * 16, 589)` → `NewNPC`
+    // anchors `Bottom = (X, Y)`: feet on the spawn/ground row's top edge.
+    let (gw, gh) = NpcKind::SleepingGolfer.size();
     let mut m = Npc::new(
         NpcKind::SleepingGolfer,
-        (p.x / TILE_PX) as i32 as f32 * TILE_PX + 8.0 - 9.0,
-        ty as f32 * TILE_PX - 34.0,
+        tx as f32 * TILE_PX + 8.0 - gw * 0.5,
+        ty as f32 * TILE_PX - gh,
         1,
         0.0,
     );
     m.hp = m.max_hp;
     app.npcs.push(m);
     true
+}
+
+/// `WorldGen.checkUnderground` (`WorldGen.cs:10097-10142`): accept below
+/// `worldSurface + 80`, reject above `worldSurface / 2`, else count the 120x3
+/// band starting at `(x - 60, y - 80)` — `SolidTile(i, j) || wall(x, y) > 0` —
+/// and accept at `>= 360 * 0.8 = 288` (c25388/c25389/c25390).
+pub(crate) fn check_underground(world: &World, x: i32, y: i32) -> bool {
+    const NUM: i32 = 120;
+    const NUM2: i32 = 80;
+    const NUM3: i32 = 3;
+    if (y as f64) > world.world_surface + NUM2 as f64 {
+        return true;
+    }
+    if (y as f64) < world.world_surface / 2.0 {
+        return false;
+    }
+    let num4 = y - NUM2;
+    let mut num5 = x - NUM / 2;
+    if num5 < 0 {
+        num5 = 0;
+    }
+    if num5 >= world.width - NUM {
+        num5 = world.width - NUM - 1;
+    }
+    let wall_here = world.tile(x, y).is_some_and(|t| t.wall > 0);
+    let solid = |i: i32, j: i32| {
+        world.tile(i, j).is_some_and(|t| {
+            t.active()
+                && !t.inactive()
+                && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+                && !t.half_brick()
+                && t.slope() == 0
+        })
+    };
+    let mut num6 = 0;
+    for i in num5..num5 + NUM {
+        for j in num4..num4 + NUM3 {
+            if solid(i, j) || wall_here {
+                num6 += 1;
+            }
+        }
+    }
+    (num6 as f64) >= (NUM * NUM3) as f64 * 0.8
+}
+
+/// `NPC.SetSpawnFlagsForChosenTile`'s `waterTile` (`NPC.cs:1058`):
+/// `tile[spawnTileX, spawnTileY - 1].liquid > 0 && tile[spawnTileX,
+/// spawnTileY - 2].liquid > 0 && tile[spawnTileX, spawnTileY - 1].liquidType()
+/// == 0` — liquid on BOTH tiles above the spawn/ground row and the tile
+/// directly above pure water (lava/honey/shimmer give false).
+fn sleeping_spawn_water_tile(world: &World, tx: i32, ty: i32) -> bool {
+    let liquid = |wy: i32| world.tile(tx, wy).is_some_and(|t| t.liquid > 0);
+    liquid(ty - 1)
+        && liquid(ty - 2)
+        && world
+            .tile(tx, ty - 1)
+            .is_some_and(|t| t.liquid_kind() == tr_core::tile::LiquidKind::Water)
+}
+
+/// The ground row under the player's feet — this pass's stand-in for
+/// `FindSpawnTile`'s `spawnTileY` (the solid tile the NPC spawns on):
+/// descend from the tile holding the bottom of the `HEIGHT`-tall player box
+/// (the player's top-left row lies inside the body, ~2-3 rows above the
+/// ground) to the first solid tile (`NPC.cs:991-993`).
+fn sleeping_spawn_ground_row(world: &World, p: &crate::player::Player) -> i32 {
+    let tx = (p.x / TILE_PX) as i32;
+    let mut ty = ((p.y + crate::player::HEIGHT) / TILE_PX) as i32;
+    for _ in 0..40 {
+        let solid = world.tile(tx, ty).is_some_and(|t| {
+            t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind)
+        });
+        if solid {
+            break;
+        }
+        ty += 1;
+    }
+    ty
 }
 
 /// RETIRED (W4-g41 spawn pool): the webbed Stylist's world spawn now rides
@@ -2001,19 +2216,21 @@ pub(crate) fn try_spawn_sleeping_angler(app: &mut App) -> bool {
         return false;
     };
     let tx = (p.x / TILE_PX) as i32;
-    let ty = (p.y / TILE_PX) as i32;
+    // `spawnTileY`: the GROUND row under the player's feet
+    // (`sleeping_spawn_ground_row`). The old `p.y / TILE_PX` + 1 read a row
+    // inside the 42 px player body, so the beach arm never fired.
+    let ty = sleeping_spawn_ground_row(&app.world, p);
     // `Main.tileSand` (`Main.cs:7228-7231`): 53/112/116/234.
     const SAND: [u16; 4] = [53, 112, 116, 234];
     // `WorldGen.beachDistance` (`WorldGen.cs:4058`): 380 tiles.
     const BEACH: i32 = 380;
-    // The sand row reads the ground under the player (`FindGroundTile`'s
-    // descent — the vanity's ladder spawns on the ground tile), the water
-    // row the player's own tile (`:1775`'s `this.waterTile`).
+    // The sand row reads the ground tile at `spawnTileY` (`NPC.cs:330`'s
+    // `tileType`), the water row the `waterTile` probe (`NPC.cs:1058`).
     let ground = app
         .world
-        .tile(tx, ty + 1)
+        .tile(tx, ty)
         .is_some_and(|t| t.active() && SAND.contains(&t.kind));
-    let water = app.world.tile(tx, ty).is_some_and(|t| t.has_any_liquid());
+    let water = sleeping_spawn_water_tile(&app.world, tx, ty);
     let near_edge = tx < BEACH || tx > app.world.width as i32 - BEACH;
     let above_surface = (ty as f64) < app.world.world_surface;
     // `NPC.cs:1935-1938` — the beach-sand arm: `!waterTile && !savedAngler
@@ -2045,26 +2262,15 @@ pub(crate) fn try_spawn_sleeping_angler(app: &mut App) -> bool {
     true
 }
 
-/// `Chest.cs:2714-2746`'s copper total over the 54-slot inventory scan — the
+/// `Chest.cs:2710-2738`'s copper total over the 54-slot inventory scan — the
 /// Stylist's Money Hair Dye gate reads it (the cap at 9,999,999,999 stands).
 /// The C# walks `Player.inventory[0..54]`: the 50-slot grid AND the four coin
-/// rows (50..53); the ammo rows (54..57) and the banks are NOT scanned.
-///
-/// W4-d122 fifth round: the port's coin model keeps the purse aggregate
-/// (`App.coins`) beside the grid's coin stacks, and the pickup lane credits
-/// the mirror with the copper value of what the inventory stacks take
-/// (`world_sim/items.rs`'s `into_inventory` arm, ANALYSIS "the purse") — so
-/// the mirror ALREADY covers every pickup-fed grid/coin-row stack. Adding
-/// those stacks on top double-counted them (a 500k-copper pickup opened the
-/// 1g gate at 1,000,000). The total is therefore `max(purse, grid + coin
-/// rows)`: the purse covers the pickup/sell lanes, the stack scan covers
-/// sidecar-restored / TR_COINS-free grid coins the mirror never saw, and a
-/// stack the mirror already counted is never added twice. The recorded
-/// purse deviation (ANALYSIS "the shop currency remainder", fifth round).
+/// rows (50..53); the ammo rows (54..57) and the banks are NOT scanned, and
+/// there is no purse/aggregate term — the sum is strictly the 54 slots (a
+/// bare `App.coins` purse is not part of the C# gate).
 fn coin_total(
     inventory: &[crate::item::ItemSlot],
     coin_rows: &[crate::item::ItemSlot],
-    purse: u64,
 ) -> i64 {
     let mut stacks: i64 = 0;
     for sl in inventory.iter().chain(coin_rows.iter()) {
@@ -2079,17 +2285,18 @@ fn coin_total(
             _ => continue,
         };
         stacks += sl.count as i64 * mult;
-        // `:2733-2737`'s mid-walk clamp (the `break` stops the scan).
+        // `:2729-2737`'s mid-walk clamp (the `break` stops the scan).
         if stacks < 0 || stacks > 9_999_999_999 {
             return 9_999_999_999;
         }
     }
-    (purse as i64).max(stacks)
+    stacks
 }
 
 /// `TeleportPylonsSystem.DoesPositionHaveEnoughNPCs(2, center)`
-/// (`TeleportPylonsSystem.cs:221-238`, read by `Chest.cs:3472`'s pylon
-/// tail): two housed town NPCs whose home tile sits in the zone-scan
+/// (`TeleportPylonsSystem.cs:224-247`, read by `Chest.cs:3472`'s pylon
+/// tail): two housed `NPC.isLikeATownNPC` town NPCs (incl. the Skeleton
+/// Merchant, `NPC.cs:6887-6894`) whose home tile sits in the zone-scan
 /// rect centred on the player AND within 100 tiles of the NPC's own
 /// centre. The rect is `Utils.CenteredRectangle`'s Point form
 /// (`Utils.cs:952-955`) over `SceneMetrics.ZoneScanSize` (169×124,
@@ -2104,7 +2311,7 @@ fn pylon_enough_npcs(app: &App) -> bool {
     let (rx, ry) = (cx - sw / 2, cy - sh / 2);
     let mut count = 0;
     for n in app.npcs.iter() {
-        if n.hp <= 0 || !n.kind.is_town_resident() {
+        if n.hp <= 0 || !n.kind.is_town_npc_like() {
             continue;
         }
         let Some((hx, hy)) = n.home else {
@@ -2143,7 +2350,7 @@ fn try_open_town_shop_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
     let shop = shop_index_for_kind(app.npcs[idx].kind).unwrap_or(1);
     // W4-g58 final (the f37 capture-once contract, research/68 §4):
     // `currentShoppingSettings` is captured ONCE per `SetTalkNPC`
-    // (`Player.cs:4387-4390`); `Main.OpenShop` (`Main.cs:40459-40467`) does
+    // (`Player.cs:4387-4390`); `Main.OpenShop` (`Main.cs:41539-41547`) does
     // NOT recompute it. When the talk latch already names this NPC the
     // capture stands — no second Princess random-love draw on
     // `NamedRngs::global()`. The port's collapsed chat-button entry (the
@@ -2280,7 +2487,7 @@ fn try_open_town_shop_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
         // `statLifeMax2`/`statManaMax2` (`max_hp`/`mana_max`).
         life_max_400: app.player.as_ref().is_some_and(|p| p.life_max_base >= 400),
         mana_max_200: app.player.as_ref().is_some_and(|p| p.mana_max_base >= 200),
-        coins_over_gold: coin_total(&app.inventory, &app.equip.coins, app.coins) >= 1_000_000,
+        coins_over_gold: coin_total(&app.inventory, &app.equip.coins) >= 1_000_000,
         // `NPC.AnyNPCs(208)` (`Chest.cs:2762`) — the live roster scan.
         party_girl_present: app
             .npcs
@@ -2408,18 +2615,18 @@ fn try_open_town_shop_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
             push_ids(&bank[..]);
         }
     }
-    // `Main.OpenShop` (`Main.cs:40459-40467`): the inventory opens, the
+    // `Main.OpenShop` (`Main.cs:41539-41547`): the inventory opens, the
     // stack-split locks (`stackSplit = 9999`), the chat text clears, the
     // shop index arms and `SetupShop` rebuilds the stock from the LIVE
     // world state (the per-open refresh — the time/biome/progression
     // gates re-resolve on every open). `SetNPCShopIndex`'s index change
     // clears the sellback memo (`Main.UpdateOldNPCShop`,
-    // `Main.cs:18204-18211`); the re-open of the SAME shop keeps it (the
+    // `Main.cs:18484-18491`); the re-open of the SAME shop keeps it (the
     // C# `npcShop != oldNPCShop` gate).
     let same_shop = app.shop_npc == Some(idx);
-    app.inventory_open = true; // `Main.playerInventory = true` (`:40461`)
-    app.stack_split = 9999; // `:40462`
-    app.npc_chat_text.clear(); // `Main.npcChatText = ""` (`:40463`)
+    app.inventory_open = true; // `Main.playerInventory = true` (`:41541`)
+    app.stack_split = 9999; // `:41542`
+    app.npc_chat_text.clear(); // `Main.npcChatText = ""` (`:41543`)
     app.shop_stock = crate::shop::resolve_stock_entries_moon_any(
         shop,
         &flags,
@@ -2434,11 +2641,16 @@ fn try_open_town_shop_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
     if !same_shop {
         app.shop_sellback.clear();
     }
-    crate::chest::play_menu_sound(app, 12); // `SoundEngine.PlaySound(12)` (`:40466`)
-    // `TinkererReforge` (`NPCInteractions.cs:407-423`) opens the reforge
-    // menu beside the shop (`NPCChatText_TinkererReforge`,
-    // `Main.cs:40022-40029`).
-    app.in_reforge_menu = app.npcs[idx].kind == NpcKind::GoblinTinkerer;
+    crate::chest::play_menu_sound(app, 12); // `SoundEngine.PlaySound(12)` (`:41546`)
+    // `Main.OpenShop` (`Main.cs:41539-41547`) never sets `InReforgeMenu`;
+    // `Main.Update`'s DrawInventory gate (`Main.cs:42667-42671`) closes the
+    // reforge menu and returns its item (`dropItemCheck`) whenever
+    // `npcShop != 0`, so a shop open never holds both menus.
+    if app.in_reforge_menu {
+        app.in_reforge_menu = false;
+        app.mouse_reforge = false;
+        app.return_reforge_slot();
+    }
     true
 }
 
@@ -2997,6 +3209,51 @@ fn death_hit_effect_dispatch(
         &app.world,
         head,
     );
+    // `NPC.cs:82773-82774` + `:82064-82124` — the BoundTownSlimePurple 686
+    // death's `Transform(680)`: the HitEffect arm already wrote
+    // `position = Bottom + (0,48)` onto the dead clone and returned the
+    // request (`npc_hit_effect_a.rs:642-645`). The dead slot was dropped by
+    // the retain above, so the transformed TownSlimePurple is built and
+    // released here as a NEW live NPC with the C# `Transform` semantics
+    // (`withReposition = true`, SetDefaults(680), life rescale, the town
+    // home/achievement tail).
+    if let Some((new_type, x, y)) = out.transform_to {
+        if new_type == 680 {
+            // `:82072-82080` — `position.Y += height` (686: 20) BEFORE
+            // `SetDefaults(680)` (18x20), `-= height` AFTER.
+            let (_, old_h) = npc.size();
+            let mut slime = Npc::new(NpcKind::TownSlimePurple, x, y + old_h, 1, 0.0);
+            let (_, new_h) = slime.size();
+            slime.y -= new_h;
+            // `:82086-82090` — `life = old life * lifeMax / old lifeMax`,
+            // floored at 1 (the 686 is dead: `life <= 0` → 1).
+            let scaled = npc.hp.saturating_mul(slime.max_hp) / npc.max_hp.max(1);
+            slime.hp = if scaled <= 0 { 1 } else { scaled };
+            // `:82091-82094` — the default ai0..3 arguments; `:82108` —
+            // `UpdateHomeTileState(homeless: true, ...)` (the port folds
+            // homeless into `home == None`, `Npc::new`'s default).
+            slime.ai = [0.0; 4];
+            slime.home = None;
+            // `:82101` — TargetClosest() after the defaults swap.
+            if let Some(p) = app.player.as_ref() {
+                let cand = crate::npc_target::session_candidate(p);
+                crate::npc_target::target_closest(
+                    &mut slime,
+                    &app.world,
+                    &[cand],
+                    true,
+                    slime.kind.ai_style() as i32,
+                    0,
+                );
+            }
+            slime.uid = app.next_npc_uid;
+            app.next_npc_uid += 1;
+            app.npcs.push(slime);
+            // `:82118-82122` — `if (townNPC) { homeless = true;
+            // WorldGen.CheckAchievement_RealEstateAndTownSlimes(); }`.
+            crate::app::achievement_hooks::check_real_estate_and_town_slimes(app);
+        }
+    }
     if out.unlock_slime_purple {
         app.world.unlocked_slime_purple_spawn = true;
     }
@@ -3098,6 +3355,10 @@ fn apply_hit_effect_outcome_d(
     out: &crate::npc_hit_effect_d::HitEffectOutcomeD,
 ) {
     let (w, h) = npc.size();
+    let get_good_world = app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
     // `:85689-85702` — King Slime: `num445 = Next(4) + 4` NPC-1 blue
     // slimes, each `Next(width-32)`/`Next(height-32)` position, velocity
     // `Next(-15,16)*0.1, Next(-30,1)*0.1`, `ai[0] = -1000*Next(3)`,
@@ -3109,6 +3370,10 @@ fn apply_hit_effect_outcome_d(
             for _ in 0..count {
                 let sx = (ax + rng.next_max(w as i32 - 32) as f32) as i32;
                 let sy = (ay + rng.next_max(h as i32 - 32) as f32) as i32;
+                // `NewNPC` (`NPC.cs:86826`) sits between the position draws
+                // and the velocity draws; its `getGoodWorld` roll (`:81731`)
+                // pays one `Next(3)` here.
+                ftw_new_npc_draw(rng, get_good_world);
                 let vx = rng.next_range(-15, 16) as f32 * 0.1;
                 let vy = rng.next_range(-30, 1) as f32 * 0.1;
                 let ai0 = -1000.0 * rng.next_max(3) as f32;
@@ -3121,6 +3386,9 @@ fn apply_hit_effect_outcome_d(
                     vy,
                     ai0,
                     -1.0,
+                    // `SetDefaults(1)` (`NPC.cs:86827`) resets
+                    // `timeLeft = activeTime` = 750 (`:8582`, `:6195`).
+                    Npc::ACTIVE_TIME,
                 );
             }
         }
@@ -3134,6 +3402,9 @@ fn apply_hit_effect_outcome_d(
                 let vy = -3.5 - rng.next_range(5, 10) as f32 * 0.3 - i as f32 * 0.5;
                 let sy = ay as i32 + rng.next_max(h as i32 / 2) + 10;
                 let sx = (ax + (w as i32 / 2) as f32) as i32;
+                // `NewNPC(..., 606)` (`NPC.cs:88137`): the `Next(3)` roll
+                // sits after the `Next(height/2)` argument draw.
+                ftw_new_npc_draw(rng, get_good_world);
                 spawn_hit_effect_child(
                     &mut app.npcs,
                     NpcKind::Maggot,
@@ -3143,6 +3414,7 @@ fn apply_hit_effect_outcome_d(
                     vy,
                     0.0,
                     0.0,
+                    Npc::NEW_NPC_TIME_LEFT,
                 );
             }
         }
@@ -3154,6 +3426,9 @@ fn apply_hit_effect_outcome_d(
     // `:87420-87422` — Hungry 115: ONE NPC-116 at
     // `(pos.X + width/2, pos.Y + height)` (no draws).
     if let Some((sx, sy)) = out.hungry_spawn {
+        let rng = app.rngs.stream(RngKey::UpdateNpcs);
+        // `NewNPC(..., 116)` (`NPC.cs:88568`) pays `getGoodWorld`'s Next(3).
+        ftw_new_npc_draw(rng, get_good_world);
         spawn_hit_effect_child(
             &mut app.npcs,
             NpcKind::TheHungryII,
@@ -3163,6 +3438,7 @@ fn apply_hit_effect_outcome_d(
             0.0,
             0.0,
             0.0,
+            Npc::NEW_NPC_TIME_LEFT,
         );
     }
 }
@@ -3170,7 +3446,10 @@ fn apply_hit_effect_outcome_d(
 /// `NPC.NewNPC`'s tail for one `HitEffectOutcomeD` spawn: `x`/`y` are the
 /// C# `Bottom` (bottom-centre) point, `Npc::new` takes the top-left.
 /// `NewNPC` stamps every spawn with the 937-tick `timeLeft`
-/// (`NPC.cs:80772`), and `net_update` matches the port's full-spawn drain.
+/// (`NPC.cs:81751`), and `net_update` matches the port's full-spawn drain.
+/// `despawn_ticks` is `Npc::ACTIVE_TIME` (750) for the arms whose
+/// post-`NewNPC` `SetDefaults` resets `timeLeft = activeTime`
+/// (`NPC.cs:8582`), and `Npc::NEW_NPC_TIME_LEFT` (937) otherwise.
 fn spawn_hit_effect_child(
     npcs: &mut Vec<Npc>,
     kind: NpcKind,
@@ -3180,6 +3459,7 @@ fn spawn_hit_effect_child(
     vy: f32,
     ai0: f32,
     ai1: f32,
+    despawn_ticks: i32,
 ) {
     let (w, h) = kind.size();
     let mut n = Npc::new(kind, x - w * 0.5, y - h, 1, 0.0);
@@ -3190,10 +3470,11 @@ fn spawn_hit_effect_child(
     n.ai[1] = ai1;
     n.net_update = true;
     n.stamp_new_npc_window();
+    n.encourage_despawn(despawn_ticks);
     npcs.push(n);
 }
 
-/// `NPC.cs:87384-87408` — the 113 Wall of Flesh's underworld screen sweep:
+/// `NPC.cs:88504-88555` — the 113 Wall of Flesh's underworld screen sweep:
 /// the local player's `position.Y / 16 > maxTilesY - 250` gate, X from
 /// `pos.X - (direction > 0 ? 80 : 0)` over 140 px in 46 px steps, Y from
 /// `screenPosition.Y` over `screenWidth` in 50 px steps (the C# reuses
@@ -3208,8 +3489,13 @@ fn wof_screen_sweep(app: &mut App, npc: &Npc) {
     if !underworld {
         return;
     }
-    let screen_y = app.camera.y as i32;
-    let screen_bottom = screen_y + app.screen_size().0 as i32;
+    let (sw, sh) = app.screen_size();
+    // `Main.screenPosition.Y` (`NPC.cs:88534`) is the view's TOP-LEFT
+    // (`PlayerFocusedScreenPosition` = centre - `UnscaledSize*0.5`, truncated),
+    // not the centre `app.camera` stores. The C# reuses `Main.screenWidth`
+    // for the vertical span (`:88535`).
+    let screen_y = (app.camera.y - sh * 0.5).trunc() as i32;
+    let screen_bottom = screen_y + sw as i32;
     let mut start_x = npc.x as i32;
     if npc.facing > 0 {
         start_x -= 80;
@@ -3258,7 +3544,7 @@ fn wof_screen_sweep(app: &mut App, npc: &Npc) {
 
 /// W7 lane12 B5/F3 - the `npc_hit_effect_c::HitEffectOutcomeC` consumer. The
 /// C table returns the roster/projectile seams it cannot reach
-/// (`NPC.cs:83075-83083`, `:83161-83204`, `:83713-83720`, `:85447-85451`);
+/// (`NPC.cs:84098-84151`, `:84193-84276`, `:84756-84818`, `:86571-86583`);
 /// the only caller used to bind them to `_out_c`. Every arm runs on the same
 /// `UpdateNPCs` stream in C# source order (mutually exclusive kinds, so at
 /// most one field is `Some` per death).
@@ -3267,14 +3553,19 @@ fn apply_hit_effect_outcome_c(
     npc: &Npc,
     out: &crate::npc_hit_effect_c::HitEffectOutcomeC,
 ) {
-    // `:83075-83083` - the 426 arm's three 428 (Vortex Larva) spawns, gated
-    // on `CountNPCS(428) + CountNPCS(427) + CountNPCS(426)*3 < 20`.
+    let get_good_world = app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    // `NPC.cs:84098-84151` - the 426 arm's three 428 (Vortex Larva) spawns,
+    // gated on `CountNPCS(428) + CountNPCS(427) + CountNPCS(426)*3 < 20`.
     if let Some((cx, cy)) = out.nebula_brain_spawn {
+        // `CountNPCS` (`NPC.cs:91096-91107`) counts every ACTIVE slot
+        // regardless of `life`, and HitEffect runs while the dying parent is
+        // still active (`StrikeNPC` calls HitEffect before `checkDead`), so
+        // the dead clone (retained out of `app.npcs`) adds one more 426.
         let (mut n426, mut n427, mut n428) = (0i32, 0i32, 0i32);
         for n in app.npcs.iter() {
-            if n.hp <= 0 {
-                continue;
-            }
             match n.kind.cs_id() {
                 426 => n426 += 1,
                 427 => n427 += 1,
@@ -3282,11 +3573,17 @@ fn apply_hit_effect_outcome_c(
                 _ => {}
             }
         }
+        if npc.kind.cs_id() == 426 {
+            n426 += 1;
+        }
         if n428 + n427 + n426 * 3 < 20 {
             let rng = app.rngs.stream(RngKey::UpdateNpcs);
             for _ in 0..3 {
+                // `NewNPC` (`NPC.cs:84144`) precedes the velocity draws; its
+                // `getGoodWorld` roll (`:81731`) pays one `Next(3)` here.
+                ftw_new_npc_draw(rng, get_good_world);
                 // `Utils.RotatedByRandom(TAU)` - TWO NextDouble draws, left
-                // operand first (`Utils.cs:1697-1700`).
+                // operand first (`Utils.cs:1777-1780`).
                 let angle = rng.next_double() * std::f64::consts::TAU
                     - rng.next_double() * std::f64::consts::TAU;
                 let rot = crate::bow_launch::rotated_by(Vec2::new(0.0, -1.0), angle);
@@ -3307,7 +3604,7 @@ fn apply_hit_effect_outcome_c(
                 child.vx = vel.x;
                 child.vy = vel.y;
                 // `NewNPC`'s 5th argument is `Start`, the slot SEARCH index
-                // (`NPC.cs:80750`/`:80763`), not a link; every `ai[]` stays
+                // (`NPC.cs:81729`/`:81776`), not a link; every `ai[]` stays
                 // at the call's default 0. `timeLeft` is the 937 stamp.
                 child.net_update = true;
                 child.stamp_new_npc_window();
@@ -3315,7 +3612,7 @@ fn apply_hit_effect_outcome_c(
             }
         }
     }
-    // `:83161-83204` - the 429 arm's Vortex lightning (projectile 578): up to
+    // `NPC.cs:84193-84276` - the 429 arm's Vortex lightning (projectile 578): up to
     // 100 tries, TWO `Next` draws each, around the target player's tile.
     if let Some((cx, cy)) = out.nebula_predictor_shot {
         if let Some((px, py)) = app.player.as_ref().map(|p| p.center()) {
@@ -3370,7 +3667,7 @@ fn apply_hit_effect_outcome_c(
                 hit = Some((num146, num147));
             }
             if let Some((x, y)) = hit {
-                // `:83198` - `(x*16+8, y*16+8)`, velocity 0; the 578 box is
+                // `NPC.cs:84268` - `(x*16+8, y*16+8)`, velocity 0; the 578 box is
                 // 32x32 (`Projectile.cs:6284-6285`), so top-left = -16.
                 let _ = app.projectiles.spawn_hostile_ai_owned(
                     578,
@@ -3385,7 +3682,8 @@ fn apply_hit_effect_outcome_c(
             }
         }
     }
-    // `:83713-83720` - the 491 arm's four 594s (`BlowupSmoke`, box 40x40):
+    // `NPC.cs:84756-84818` - the 491 arm's four 594s (`BlowupSmoke`, box 40x40,
+    // spawn loop `:84808-84816`):
     // `RotatedBy((num191<2 ? +1 : -1) * (PI/8 + PI/4*NextFloat),
     // (0, -NextFloat*0.5 - 0.5)) * 6` - the angle draw FIRST.
     if let Some((cx, cy)) = out.dutchman_death_shots {
@@ -3409,24 +3707,50 @@ fn apply_hit_effect_outcome_c(
             );
         }
     }
-    // `:85447-85451` - the 121 Slimer spawns one 81 CorruptSlime at
-    // `(int)(X + width/2), (int)(Y + height)` with the parent's velocity.
+    // `NPC.cs:86571-86583` - the 121 Slimer spawns one 81 CorruptSlime at
+    // `(int)(X + width/2), (int)(Y + height)` with the parent's velocity
+    // (`NewNPC(..., 81)` at `NPC.cs:86573`).
     if let Some((x, y)) = out.slimer_spawn {
+        let get_good_world = app
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
         // `Main.npc[num417].SetDefaults(-2)` (`NPC.cs:86574`): the slimer's
         // split child is the `-2` preset — life 90, defense 20, damage 45,
-        // value 100, scale 0.9 (`NPC.cs:7704-7712`), not the full
-        // CorruptSlime defaults. `spawnparams.sizeScaleOverride`
+        // value 100, `knockBackResist *= 1.2f`, scale 0.9
+        // (`NPC.cs:7704-7712`), not the full CorruptSlime defaults.
+        // `SetDefaults` re-curves the 0.9 override on For-the-Worthy to
+        // `(s + s*s) / 2` = 0.855 (`NPC.cs:8468-8471`). `spawnparams`
         // (`NPC.cs:17836-17851`) re-anchors the 40x30 base box at its
-        // bottom, resizes it to `(int)(40*0.9)` x `(int)(30*0.9)` = 36x27
-        // and puts the top-left at `(X - 18, Y - 27)`.
-        let mut child = Npc::new(NpcKind::CorruptSlime, x - 18.0, y - 27.0, 1, 0.0);
-        child.size_override = Some((36.0, 27.0));
+        // bottom, resizes it to `(int)(40*scale)` x `(int)(30*scale)`
+        // (36x27 classic, 34x25 FTW) at `(X - width/2, Y - height)`
+        // (the type-81 `NewNPC` and `SetDefaults(-2)` shifts cancel).
+        let scale = if get_good_world {
+            (0.9f32 + 0.9f32 * 0.9f32) / 2.0
+        } else {
+            0.9
+        };
+        let bw = (40.0f32 * scale) as i32;
+        let mut bh = (30.0f32 * scale) as i32;
+        if bh == 16 || bh == 32 {
+            bh += 1;
+        }
+        let mut child = Npc::new(
+            NpcKind::CorruptSlime,
+            x - (bw / 2) as f32,
+            y - bh as f32,
+            1,
+            0.0,
+        );
+        child.size_override = Some((bw as f32, bh as f32));
         child.max_hp = 90;
         child.hp = 90;
         child.defense_override = Some(20);
         child.damage_override = Some(45);
         child.value_override = Some(100.0);
-        child.scale = 0.9;
+        // `SetDefaults(-2)`'s `knockBackResist *= 1.2f` (`NPC.cs:7710`).
+        child.kb_resist_override = Some(1.2);
+        child.scale = scale;
         child.vx = npc.vx;
         child.vy = npc.vy;
         child.net_update = true;
@@ -3437,20 +3761,22 @@ fn apply_hit_effect_outcome_c(
     // `Next(2) + 2` NPC-1 Slimelings (`SetDefaults(-1)`, `NPC.cs:7695-7703`:
     // 90 HP / 45 dmg / 10 def / value 100 / scale 0.6). The count draw is
     // first; per child the C# draws velocity X then velocity Y, both AFTER
-    // the count. The anchor is the parent's bottom-centre (`(int)` halves).
+    // the count. `SetDefaults(-1)` resolves through `NPCID.FromNetId(-1)`
+    // = 81 (`NPCID.cs:10453`): base type 81's 40x30 box times the 0.6
+    // override (FTW: `(s + s*s)/2` = 0.48) = 24x18 classic
+    // (`NPC.cs:9878-9891`, `:17836-17850`). Anchor: `NewNPC(1)`'s bottom
+    // `(X, Y)` is top-left `(X - 12, Y - 18)`, then the spawnparams branch
+    // shifts `(+44/2, +33) - (width/2, height)` (`NPC.cs:17838-17850`),
+    // landing at `(X - 2, Y - 3)` classic.
     if let Some((x, y)) = out.corrupt_slime_spawn {
+        let get_good_world = app
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
         let rng = app.rngs.stream(RngKey::UpdateNpcs);
         let count = rng.next_max(2) + 2;
-        // `SetDefaults(-1)` re-sizes through the spawnparams branch
-        // (`NPC.cs:17836-17850`): the 24x18 blue box scales to the int
-        // 14x10 and re-anchors at bottom-centre.
-        let (sw, sh) = NpcKind::Slime.size();
         let stats = SlimeVariant::Slimeling.stats();
-        let bw = (sw * stats.scale) as i32;
-        let mut bh = (sh * stats.scale) as i32;
-        if bh == 16 || bh == 32 {
-            bh += 1;
-        }
+        let (bw, bh) = SlimeVariant::Slimeling.hitbox_for(get_good_world);
         for i in 0..count {
             let vx = npc.vx * 3.0
                 + rng.next_range(-10, 10) as f32 * 0.1
@@ -3458,12 +3784,14 @@ fn apply_hit_effect_outcome_c(
             let vy = npc.vy - (rng.next_range(0, 10) as f32 * 0.1 + i as f32);
             let mut child = Npc::new(
                 NpcKind::Slime,
-                x - (bw / 2) as f32,
-                y - bh as f32,
+                x + 10.0 - (bw / 2) as f32,
+                y + 15.0 - bh as f32,
                 1,
                 0.0,
             );
             child.set_slime_variant(SlimeVariant::Slimeling);
+            child.size_override = Some((bw as f32, bh as f32));
+            child.scale = SlimeVariant::Slimeling.effective_scale(get_good_world);
             child.max_hp = stats.life;
             child.hp = stats.life;
             child.vx = vx;
@@ -5542,6 +5870,17 @@ pub(crate) fn update_destroyers(app: &mut App) {
     // The Probe's AI_005 type-139 arm (the same UpdateNPCs stream — the
     // machine draws nothing, so the borrow is order-only).
     {
+        // `NPC.IsMechQueenUp` (`NPC.cs:51205-51208`, `:51217-51222`),
+        // `Main.netMode` (`:51209`) and the target's velocity (`:51219`):
+        // the live Probe env. The classic wrapper would pin
+        // mech_queen_up=false / net_mode=0 / target_velocity=(0,0).
+        let mech_queen_up = mech_queen_anchor(&app.npcs).is_some();
+        let net_mode = crate::bug_net::app_net_mode(app) as i32;
+        let target_velocity = app
+            .player
+            .as_ref()
+            .map(|p| (p.vx, p.vy))
+            .unwrap_or((0.0, 0.0));
         let world = &app.world;
         for n in app.npcs.iter_mut() {
             if n.kind != NpcKind::Probe || n.hp <= 0 {
@@ -5552,9 +5891,17 @@ pub(crate) fn update_destroyers(app: &mut App) {
             // (`:90490-90498`): do NOT stamp it here (the reversal gate in
             // `probe_step` therefore cannot arm, matching the C#).
             let just_hit = n.just_hit;
-            if let Some(shot) = crate::npc_ai_style37::probe_step_with_difficulty(
-                n, world, &players, just_hit, 0, difficulty,
-            ) {
+            let env = crate::npc_ai_style37::ProbeEnv {
+                just_hit,
+                ticker: 0,
+                difficulty,
+                net_mode,
+                mech_queen_up,
+                target_velocity,
+            };
+            if let Some(shot) =
+                crate::npc_ai_style37::probe_step_with_env(n, world, &players, &env)
+            {
                 // `NPC.cs:50625` — type 84, the snapped aim velocity, no
                 // timeLeft override (the SetDefaults 600 rides).
                 n.wants_hostile_shot.push((
@@ -8631,7 +8978,37 @@ fn drain_town_outputs(app: &mut App) {
         // the multi-player seam only (the SP SendData returns at once).
         for u in &out.home_updates {
             if u.homeless {
-                app.npcs[i].home = None;
+                if u.x < 0 && u.y < 0 {
+                    // `NPC.cs:56306-56307` — the teleport's all-blocked branch:
+                    // `homeless = true; WorldGen.QuickFindHome(whoAmI);` rescans
+                    // around the NPC's OLD home tile (`WorldGen.cs:5645-5701`),
+                    // re-homes it from `bestX/bestY` on success (`:5685-5689`),
+                    // else leaves it homeless (`:5694`/`:5699`).
+                    if let Some((hx, hy)) = app.npcs[i].home {
+                        let net_id = app.npcs[i].kind.net_id();
+                        let found = crate::town::quick_find_home(
+                            &app.world,
+                            &app.npcs,
+                            hx,
+                            hy,
+                            Some(i),
+                            net_id,
+                            app.world.unlocked_truffle_spawn,
+                        );
+                        match found {
+                            Some((bx, by)) => {
+                                app.npcs[i].home = Some((bx, by));
+                                app.npcs[i].homeless_despawn = false;
+                                let _ = app.notify_progression_net(8);
+                            }
+                            None => app.npcs[i].home = None,
+                        }
+                    } else {
+                        app.npcs[i].home = None;
+                    }
+                } else {
+                    app.npcs[i].home = None;
+                }
             } else if u.x >= 0 && u.y >= 0 {
                 app.npcs[i].home = Some((u.x, u.y));
             }
@@ -10273,16 +10650,25 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // W3 arch-wiring (Task B): the full `NPC.ScaleStats` port
     // (`npc_scaling::scale_stats`, `NPC.cs:18146-18739`) now owns the
     // spawn-time scaling. The Journey slider override OR an Expert/Master
-    // world (`World.game_mode` 1/2) triggers it; a Classic world without an
-    // override stays untouched (the curves are the identity there — the
-    // determinism invariant). The retired inline copy skipped the
-    // expert/hardmode bump, the player-count pass and the tweaks' >= Expert
-    // arms.
+    // world (`World.game_mode` 1/2) OR a For-the-Worthy world (Classic + FTW
+    // is Expert in `Main.Difficulty`, `Main.cs:2920-2923`) triggers it; a
+    // plain Classic world without an override stays untouched (the curves are
+    // the identity there — the determinism invariant). The retired inline
+    // copy skipped the expert/hardmode bump, the player-count pass and the
+    // tweaks' >= Expert arms.
     let net_mode = net_mode_for_scaling;
     let player = &mut app.player;
-    let scale_strength = app.game_mode_difficulty_override;
+    let get_good_world = app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    // `Main.Difficulty` (`Main.cs:2901-2926`) adds the FTW +1 on top of the
+    // Journey override too: `(_gameModeDifficultyOverride ?? mode row) + 1`.
+    let scale_strength = app
+        .game_mode_difficulty_override
+        .map(|v| v + if get_good_world { 1.0 } else { 0.0 });
     let game_mode = app.world.game_mode;
-    if scale_strength.is_some() || game_mode != 0 {
+    if scale_strength.is_some() || game_mode != 0 || get_good_world {
         // `NPC.GetActivePlayerCount` (`NPC.cs:18540-18555`): netMode 0 → 1,
         // else the active/!ghost scan. `ScaleStats` feeds it into
         // `ScaleStats_ByPlayerCount` (`:18200-18202`), and the result is the
@@ -10951,12 +11337,19 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         }
                         if crate::ambient_sound::fighter_walker_kind(n.kind) {
                             let (nw, nh) = n.size();
+                            // `Entity.Hitbox` (`Entity.cs:171-176`) truncates
+                            // both positions to int; `Rectangle.Intersects`
+                            // (`NPC.cs:57823-57826`) tests the int boxes.
                             let player_intersects = {
                                 let p = &*session_player;
-                                n.x < p.x + crate::player::WIDTH
-                                    && n.x + nw > p.x
-                                    && n.y < p.y + crate::player::HEIGHT
-                                    && n.y + nh > p.y
+                                let nx = n.x as i32;
+                                let ny = n.y as i32;
+                                let px = p.x as i32;
+                                let py = p.y as i32;
+                                nx < px + crate::player::WIDTH as i32
+                                    && nx + nw as i32 > px
+                                    && ny < py + crate::player::HEIGHT as i32
+                                    && ny + nh as i32 > py
                             };
                             n.ai[3] = crate::ambient_sound::fighter_idle_counter(
                                 n.kind.cs_id() as i32,
@@ -11492,6 +11885,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             npcs[i].encourage_despawn(0);
                             continue;
                         }
+                        // Audit 4 c7477 — the pre-AI `UpdateNPC_UpdateGravity`
+                        // (`NPC.cs:91614`) half; the post-AI tail below is
+                        // `integrate_town_collision` (`:91704-91742`).
+                        npcs[i].pre_ai_gravity(world);
                         let cand = crate::npc_target::session_candidate(&*session_player);
                         // The captor view is indexed by the spawned NPC's STABLE
                         // uid (`ai[1+i] = uid + 1`), not the pool position: the
@@ -11561,7 +11958,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             );
                         }
                         // 695/696 are normal ground NPCs.
-                        npcs[i].integrate_town_collision(world, true);
+                        npcs[i].integrate_town_collision(world, true, None);
                         npcs[i].post_ai_common(npcs_rng);
                         npcs[i].just_hit = false;
                         npcs[i].find_frame_with_rng(npcs_rng);
@@ -11664,7 +12061,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                 let anchor = mech_queen_anchor(&*npcs);
                                 let any_destroyer = npcs
                                     .iter()
-                                    .any(|n| n.kind == NpcKind::TheDestroyer && n.hp > 0);
+                                    .any(|n| n.kind == NpcKind::TheDestroyerBody && n.hp > 0);
                                 npcs[i].mech_queen_anchor = anchor;
                                 npcs[i].destroyer_body_active = any_destroyer;
                                 // `NPC.npcsFoundForCheckActive[135]`
@@ -11765,6 +12162,41 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                 &dust_spawn_ctx,
                                 gore,
                             );
+                            // a04-... — the Mech Queen phase-3 hand-off
+                            // (`NPC.cs:28100-28118`): `style32_step` queued the
+                            // sibling writes on `wants_queen_handoff`; apply
+                            // them here at the Prime's own slot turn (the C#
+                            // in-AI position, before the next slot runs). The
+                            // 125/126 take `EncourageDespawn(5)`; when neither
+                            // lives the step cleared `first_134`, and a live
+                            // 134 head takes `Transform(136)`
+                            // (`TheDestroyerTail`, the `transform_to_kind`
+                            // subset). RNG-free (neither draws anything here).
+                            if let Some(h) = npcs[i].wants_queen_handoff.take() {
+                                for s in [h.first_125, h.first_126].into_iter().flatten() {
+                                    if let Some(m) = npcs.get_mut(s) {
+                                        if m.hp > 0
+                                            && matches!(
+                                                m.kind,
+                                                NpcKind::Retinazer | NpcKind::Spazmatism
+                                            )
+                                        {
+                                            m.encourage_despawn(5);
+                                        }
+                                    }
+                                }
+                                if let Some(s) = h.first_134 {
+                                    if let Some(m) = npcs.get_mut(s) {
+                                        if m.hp > 0 && m.kind == NpcKind::TheDestroyer {
+                                            m.transform_to_kind(
+                                                world,
+                                                &*session_player,
+                                                NpcKind::TheDestroyerTail,
+                                            );
+                                        }
+                                    }
+                                }
+                            }
                             // W4-c8 - the aiStyle-66 flicker's AddLight
                             // request lands in the shared pair NOW, at the
                             // C# call position (`NPC.cs:34258`, inside
@@ -12761,9 +13193,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     npc_ai_style: n.kind.ai_style() as i32,
                     hp_percent,
                     base_value: n.value(),
-                    coins_value: n.extra_value,
-                    expiration_tick: revenge_tick + crate::revenge::expiration_addon(n.extra_value),
-                    unique_id: revenge_tick.wrapping_mul(31) + n.extra_value,
+                    coins_value: n.extra_value as u64,
+                    expiration_tick: revenge_tick
+                        + crate::revenge::expiration_addon(n.extra_value as u64),
+                    unique_id: revenge_tick.wrapping_mul(31) + n.extra_value as u64,
                     force_expire: false,
                     spawned_from_statue: n.spawned_from_statue,
                     respawn_locked: false,
@@ -15945,42 +16378,6 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             if grave_self_kill {
                 let _ = app.notify_progression_net(36);
             }
-            // a08-pgd01-1 — `KillMe`'s tenth-anniversary confetti
-            // (`Player.cs:38872-38899`): `if (Main.tenthAnniversaryWorld)`
-            // after `DropItems`/`PlayDeathSound` and BEFORE the head/body/leg
-            // velocity rolls and `KillMe_DustExplosion`. `Player_gore_d`'s
-            // `death_confetti_gores` is the 85 type-`Next(139,143)` dusts then
-            // the 40 gores (`Next(276,283)`), both with the seven per-item
-            // velocity/scale rolls; the pool's own `NewDust`/`NewGore`
-            // internals ride along. `Main.rand` in `Player.Update` is the
-            // `UpdatePlayers` stream (`Main.cs:17754`) — the same stream the
-            // death pipeline just used, so the draws append in C# order.
-            // Seed gate = `Main.tenthAnniversaryWorld`.
-            if app
-                .world
-                .seeds
-                .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
-            {
-                let confetti = app.player.as_ref().map(|p| {
-                    crate::player_gore_d::DeathConfettiState {
-                        x: p.x,
-                        y: p.y,
-                        width: p.width as i32,
-                        height: p.height as i32,
-                    }
-                });
-                if let Some(state) = confetti {
-                    let ctx = app.spawn_ctx();
-                    crate::player_gore_d::death_confetti_gores(
-                        &state,
-                        &mut app.gore,
-                        &mut app.dust,
-                        &ctx,
-                        app.rngs.stream(RngKey::UpdatePlayers),
-                        &app.world,
-                    );
-                }
-            }
             if let Some(player) = app.player.as_mut() {
                 player.start_death(&app.world, boss_near, expert);
             }
@@ -16097,7 +16494,7 @@ fn check_respawns(app: &mut App) {
             );
             // `:188` `nPC.timeLeft += 3600` on top of `NewNPC`'s 937.
             carrier.despawn_timer = Npc::NEW_NPC_TIME_LEFT + 3600;
-            carrier.extra_value = m.coins_value;
+            carrier.extra_value = m.coins_value as i32;
             carrier.value_override = Some(m.base_value);
             carrier.spawned_from_statue = m.spawned_from_statue;
             // `:181-187` — `SpecialSpawningRules == 0` writes the
@@ -39785,7 +40182,7 @@ mod fix15_boss_regression {
         let mut app = flat_app();
         app.world.seeds |= tr_core::seeds::SeedFlags::REMIX
             | tr_core::seeds::SeedFlags::FOR_THE_WORTHY;
-        spawn_mech_queen(&mut app);
+        spawn_mech_queen(&mut app, 0);
         let prime_idx = app
             .npcs
             .iter()
@@ -40618,7 +41015,7 @@ mod f197_audit3_tests {
         let mut app = app_with_player(world, 100.0 * TILE_PX, 60.0 * TILE_PX);
         app.world.seeds |= tr_core::seeds::SeedFlags::REMIX
             | tr_core::seeds::SeedFlags::FOR_THE_WORTHY;
-        spawn_mech_queen(&mut app);
+        spawn_mech_queen(&mut app, 0);
         for kind in [
             NpcKind::Retinazer,
             NpcKind::Spazmatism,

@@ -3473,24 +3473,50 @@ impl App {
                     }
                 }
             }
-            // S1-P-i54 — `Main.KeyStatus`' digit arms (`Player.cs:25095-25134`):
-            // Hotbar1 ALWAYS selects (`Main.cs:31790`'s digit loop buffers the
-            // selection; the shop buys are mouse-only, `ItemSlot.cs:1220`/
-            // `:1650` — the i44 Digit1-buy invention retired).
-            match code {
-                KeyCode::Digit1 => self.hotbar_digit(0),
-                KeyCode::Digit2 => self.hotbar_digit(1),
-                KeyCode::Digit3 => self.hotbar_digit(2),
-                KeyCode::Digit4 => self.hotbar_digit(3),
-                KeyCode::Digit5 => self.hotbar_digit(4),
-                KeyCode::Digit6 => self.hotbar_digit(5),
-                KeyCode::Digit7 => self.hotbar_digit(6),
-                KeyCode::Digit8 => self.hotbar_digit(7),
-                KeyCode::Digit9 => self.hotbar_digit(8),
-                KeyCode::Digit0 => self.hotbar_digit(9),
-                _ => {}
+            // S1-P-i54 — `Main.KeyStatus`' digit arms (`Player.cs:25273-25312`):
+            // the `PlayerInput.Triggers.Current.Hotbar1..10` rows overwrite
+            // `num7` 0→9 in order, so the last bound Hotbar row wins. The rows
+            // are `KeyStatus["HotbarN"]` (`TriggersSet.cs:367-485`, seeded
+            // `D1`..`D0` in `PlayerInput.cs:2110-2119`, editable in Manage
+            // Controls), so read the live keyboard profile (`hotbar_bound`),
+            // not the literal digits. Hotbar1 ALWAYS selects (`Main.cs:31790`'s
+            // digit loop buffers the selection; the shop buys are mouse-only,
+            // `ItemSlot.cs:1220`/`:1650` — the i44 Digit1-buy invention retired).
+            let mut hotbar_slot: Option<usize> = None;
+            for slot in 0..10 {
+                if self.hotbar_bound(slot, code) {
+                    hotbar_slot = Some(slot);
+                }
+            }
+            if let Some(slot) = hotbar_slot {
+                self.hotbar_digit(slot);
             }
         }
+    }
+
+    /// Is `code` bound to `Hotbar{slot+1}` in the live manage-controls
+    /// keyboard profile — `PlayerInput.Triggers.Current.Hotbar1..10`
+    /// (`Player.cs:25273-25312`, `TriggersSet.cs:367-485`), whose
+    /// `KeyStatus["HotbarN"]` rows are seeded `D1`..`D0`
+    /// (`PlayerInput.cs:2110-2119`) and rewritten by
+    /// `CheckRebindingProcessKeyboard` (`PlayerInput.cs:1673`)? Read like
+    /// `creative_menu_bound`, so a Manage Controls rebind of a Hotbar row
+    /// moves the selection key.
+    fn hotbar_bound(&self, slot: usize, code: KeyCode) -> bool {
+        const ROWS: [&str; 10] = [
+            "Hotbar1", "Hotbar2", "Hotbar3", "Hotbar4", "Hotbar5", "Hotbar6", "Hotbar7",
+            "Hotbar8", "Hotbar9", "Hotbar10",
+        ];
+        let Some(row) = ROWS.get(slot) else {
+            return false;
+        };
+        self.ingame_options
+            .controls
+            .registry
+            .current()
+            .keys(crate::input_profiles::InputMode::Keyboard, row)
+            .iter()
+            .any(|k| crate::input_map::parse_key(k) == Some(code))
     }
 }
 

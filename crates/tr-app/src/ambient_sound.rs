@@ -969,6 +969,16 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
             | SolarDrakomire
             | SolarSelenian
             | Predictor
+            // audit4 p00343 — the four dungeon AI_003 shooters (290-293):
+            // `dungeon_shooter_ai` no longer ticks the `ai[3]` counter or the
+            // `:58018` moan itself; the pre-pass runs the counter
+            // (`:57797-57826`) and `fighter_ambient_moans` (`:58014-58046`)
+            // for them, so 291-293 pay the `Next(1000)` moan roll and 290
+            // (not in the `:58018` list) stays draw-free.
+            | Paladin
+            | SkeletonSniper
+            | TacticalSkeleton
+            | SkeletonCommando
     )
 }
 
@@ -1545,8 +1555,10 @@ pub struct WaterWetState {
 /// `:94443-94451`; exit mirrors `:94508-94549`). The dust draws ride the
 /// caller's `UpdateNPCs` stream in the C# per-particle order; the `play`
 /// callback receives that same stream for the case-19 pitch draw. The
-/// production caller swap (`world_sim/npcs.rs`'s water collision block) is
-/// the remaining cross-file wiring (F135 c0013 PARTIAL). The
+/// production caller is the `world_sim/npcs.rs` water collision block
+/// (`WaterCollisionEnv` + the `npcs_rng` play closure, wired there at the
+/// `UpdateCollision` position); [`water_collision_sounds`] remains the
+/// cue-only wrapper driven by the unit tests. The
 /// exit velocity.X halving (`:94462`) rides [`WaterWetState::vx`] (the
 /// e9b union, research/94 §9); the type-620 exit jump (`:94464-94467`) is
 /// [`water_exit_jump`], applied by the sim caller at the exit edge (the
@@ -1598,7 +1610,6 @@ pub fn water_collision_sounds(
 /// `Main.netMode != 1` gate. The per-slot `DelBuff` loop mirrors the C#
 /// shift-left scan; a removal latches `expired_send` (the port's host `54`
 /// drain, the `del_buff_loud` contract).
-#[allow(dead_code)]
 pub fn try_removing_water_perishable_effects(
     buffs: &mut crate::npc_buffs::NpcBuffs,
     is_in_lava: bool,
@@ -1631,7 +1642,6 @@ pub fn try_removing_water_perishable_effects(
 /// (`Dust.dustWater()`), the body box and position used by the burst
 /// anchors, and the NPC buffs + `Main.netMode` for the water-perishable
 /// strip.
-#[allow(dead_code)]
 pub struct WaterCollisionEnv<'a> {
     pub dust: &'a mut tr_core::particles::DustPool,
     pub ctx: &'a tr_core::particles::SpawnCtx,
@@ -1646,7 +1656,6 @@ pub struct WaterCollisionEnv<'a> {
     pub net_mode: i32,
 }
 
-#[allow(dead_code)]
 impl WaterCollisionEnv<'_> {
     /// One `Dust.NewDust(new Vector2(position.X - 6f, position.Y +
     /// (float)(height / 2) - 8f), width + 12, 24, type)` (`NPC.cs:94381`
@@ -1748,6 +1757,7 @@ trait WaterCollisionSink {
     fn water_dust(&mut self);
     fn lava_dust(&mut self);
     fn remove_perishable(&mut self, is_in_lava: bool);
+    fn add_shimmer_buff(&mut self);
     fn play(&mut self, style: i32);
 }
 
@@ -1762,18 +1772,17 @@ impl WaterCollisionSink for SoundOnlySink<'_> {
     fn water_dust(&mut self) {}
     fn lava_dust(&mut self) {}
     fn remove_perishable(&mut self, _is_in_lava: bool) {}
+    fn add_shimmer_buff(&mut self) {}
     fn play(&mut self, style: i32) {
         (self.play)(style);
     }
 }
 
-#[allow(dead_code)]
 struct EnvSink<'a, 'b> {
     env: &'a mut WaterCollisionEnv<'b>,
     play: &'a mut dyn FnMut(i32, &mut tr_core::UnifiedRandom),
 }
 
-#[allow(dead_code)]
 impl WaterCollisionSink for EnvSink<'_, '_> {
     fn shimmer_dust(&mut self) {
         self.env.shimmer_particle();
@@ -1792,6 +1801,12 @@ impl WaterCollisionSink for EnvSink<'_, '_> {
         let buffs = &mut *self.env.buffs;
         try_removing_water_perishable_effects(buffs, is_in_lava, net_mode);
     }
+    fn add_shimmer_buff(&mut self) {
+        // `:94351-94357`: `if (Main.netMode != 1) TryAddingRepeatedBuff(353, 100);`
+        if self.env.net_mode != 1 {
+            self.env.buffs.try_adding_repeated_buff(353, 100, 10);
+        }
+    }
     fn play(&mut self, style: i32) {
         let rng: &mut tr_core::UnifiedRandom = &mut *self.env.rng;
         (self.play)(style, rng);
@@ -1805,7 +1820,6 @@ impl WaterCollisionSink for EnvSink<'_, '_> {
 /// caller's `UpdateNPCs` stream (`env.rng` and the same stream handed to
 /// `play` for the case-19 pitch draw). `env.width`/`env.height` are the
 /// integer body box the burst anchors use (`(float)(height / 2)`).
-#[allow(dead_code)]
 #[allow(clippy::too_many_arguments)]
 pub fn water_collision_sounds_with_effects(
     npc_type: i32,
@@ -1856,6 +1870,8 @@ fn water_collision_core(
         }
         if shimmer_now {
             state.shimmer_wet = true;
+            // `:94351-94357` — `if (Main.netMode != 1) TryAddingRepeatedBuff(353, 100);`
+            sink.add_shimmer_buff();
         }
     }
     // `:94360-94363` — aiStyle 116 pins the cooldown.
@@ -2022,8 +2038,8 @@ fn water_collision_core(
 /// AFTER the velocity.X halving + wet clear, BEFORE the wetCount check):
 /// `if (type == 620 && GetTargetData().Center.Y < base.Center.Y)
 /// velocity.Y -= 8f` — the GoblinShark leaps when its target sits ABOVE
-/// it. Census: type 620 ONLY (`NPCID.GoblinShark`, `NPCID.cs:11917`;
-/// SetDefaults `NPC.cs:16950-16968`, the aiStyle-107 improved walker).
+/// it. Census: type 620 ONLY (`NPCID.GoblinShark`, `NPCID.cs:12311`;
+/// SetDefaults `NPC.cs:16993-17011`, the aiStyle-107 improved walker).
 /// Returns the velocity.Y delta (−8 or 0); the sim caller adds it at the
 /// exit edge. The 620 kind is ported, but its `AI_107_ImprovedWalkers`
 /// target machine is not — the caller supplies `GetTargetData().Center.Y`
@@ -2059,7 +2075,10 @@ pub fn water_collision_tail(state: &mut WaterWetState) {
 /// `Main.cs:60374-60396`'s thunder strike tick (the `currentDayRateIteration
 /// == 0` arm of `UpdateWeather`): decrements `thunder_delay` and, on the tick
 /// it reaches 0, returns the cue position — or `None` when the focus/skip gate
-/// (`Main.cs:60393`) blocks it. The flash math stays in `rain.rs`.
+/// (`Main.cs:60393`) blocks it. The flash math stays in `rain.rs`. This is
+/// the single implementation of the flip/position/gate step: the production
+/// lightning path `rain::Rain::thunder_step_gated` delegates its strike
+/// step here (the once-duplicate inline copy was folded into this call).
 pub fn thunder_strike(
     thunder_delay: &mut i32,
     thunder_distance: i32,
@@ -2105,7 +2124,9 @@ pub struct LiquidLoopUpdate {
     /// The `SoundInstanceLiquid[n]` slot: true while the loop plays.
     pub playing: bool,
     /// The C# `(int)` truncations of the `PlaySound(34/35, x, y, strength)`
-    /// call (`Main.cs:13750`/`:13773`) — -1 keeps the 2D arm.
+    /// play call (`Main.cs:13750`/`:13773`) — -1 keeps the 2D arm. On the
+    /// stop arm (`triple.0 <= 0.0`) these are the C# stop-call args
+    /// `(int)Camera.Center.X/Y` and strength 0 (`Main.cs:13757`/`:13779`).
     pub x: i32,
     pub y: i32,
     pub strength: i32,
@@ -2128,9 +2149,13 @@ pub struct LiquidLoopUpdate {
 /// screenHeight/2)` with the int halving (`Main.cs:13761-13762`),
 /// `camera_center` is `Main.Camera.Center` (the attenuation origin,
 /// `LegacySoundPlayer.cs:390`). `ambient_volume` is `Main.ambientVolume`;
-/// `game_menu` zeroes it (`:419-423` — `FocusHelper.QuietAmbientSounds` is
-/// pinned false, the BG-20 deviation). `playing` is the slot's current
-/// state (`SoundInstanceLiquid[n] != null && State == Playing`);
+/// `quiet_or_menu` is the combined `Main.gameMenu || FocusHelper.QuietAmbientSounds`
+/// multiplier (`:419-423`): the live caller passes `menu || front ||
+/// !window_focused`, with `QuietAmbientSounds = !IsSelectedApplication`
+/// (`FocusHelper.cs:109`) mirrored as `quiet_ambient_sounds =
+/// !window_focused` (`app/frame.rs:595`, call `:699-701`) — NOT pinned
+/// false. Either term zeroes the case-34/35 volume. `playing` is the slot's
+/// current state (`SoundInstanceLiquid[n] != null && State == Playing`);
 /// `shimmer_alpha` is `Main.shimmerAlpha` (the `1 - shimmerAlpha` factor
 /// of cases 34/35, `:1265`/`:1297`).
 ///
@@ -2152,7 +2177,7 @@ pub fn liquid_loop_update(
     screen_center: (f32, f32),
     camera_center: (f32, f32),
     ambient_volume: f32,
-    game_menu: bool,
+    quiet_or_menu: bool,
     playing: bool,
     shimmer_alpha: f32,
 ) -> LiquidLoopUpdate {
@@ -2185,15 +2210,24 @@ pub fn liquid_loop_update(
     // The else arm plays a zero-strength stop only while the loop was live
     // (`_isWaterfallMusicPlaying`, `:13755-13760`); stopping an already
     // stopped slot is a no-op, so the port folds both into the stop record.
+    // Its C# call args are `(int)Camera.Center.X, (int)Camera.Center.Y, 0`
+    // (`Main.cs:13757`/`:13779`) — NOT the triple (c0190).
     if triple.0 <= 0.0 {
-        return stop;
+        return LiquidLoopUpdate {
+            playing: false,
+            x: camera_center.0 as i32,
+            y: camera_center.1 as i32,
+            strength: 0,
+            volume_pan: None,
+            pitch: None,
+        };
     }
     // The shared pure volume half (`sound::liquid_ambience`, the W4-g75
     // residuals census): the `LegacySoundPlayer.cs:376-397` walk (-1
     // sentinel → 2D atten 1/pan 0; the FIXED `MaxWorldViewSize.X * 0.5` =
     // 960 pan denominator, `:395`), the `:419-422` slider/quiet/menu scale
     // and the case-34/35 `strength/50 × mult × (1 - shimmerAlpha)` math
-    // (`:1251-1256`/`:1281-1286`). `None` = out of attenuation range:
+    // (`:1256-1265`/`:1288-1297`). `None` = out of attenuation range:
     // `flag` stays false, the whole `if (flag)` block (`:415`) is skipped
     // and the live loop keeps its last volume — it does NOT stop.
     let mult = if channel == 0 { 0.2 } else { 0.65 };
@@ -2204,7 +2238,7 @@ pub fn liquid_loop_update(
         mult,
         camera_center,
         ambient_volume,
-        game_menu,
+        quiet_or_menu,
         shimmer_alpha,
     ) else {
         return LiquidLoopUpdate { playing, x: xi, y: yi, strength: si, volume_pan: None, pitch: None };
@@ -2305,7 +2339,7 @@ mod tests {
             (0.0, -1.0, -1.0),
             (0.0, -1.0, -1.0),
             (0.0, 0.0),
-            (0.0, 0.0),
+            (123.7, -45.9),
             1.0,
             false,
             true,
@@ -2313,6 +2347,9 @@ mod tests {
         );
         assert!(!u.playing);
         assert_eq!(u.volume_pan, None);
+        // `Main.cs:13757`/`:13779`: the stop call plays at
+        // `(int)Camera.Center.X/Y` with strength 0 (c0190).
+        assert_eq!((u.x, u.y, u.strength), (123, -45, 0));
         // a19-asound-tests-1-2 — the xi == -1 leg (`:1257-1262`) needs a
         // POSITIVE-strength triple: the sentinel gives the 2D attenuation
         // (volume > 0) and must still take the stop record.
@@ -4131,6 +4168,13 @@ mod tests {
                 );
             }
             assert_eq!(plays, vec![style], "{label}: cue style");
+            // `:94351-94357`: a shimmer contact also adds buff 353 when
+            // netMode != 1 (c0185).
+            assert_eq!(
+                buffs.has_buff(353),
+                shimmer,
+                "{label}: shimmer adds buff 353 (TryAddingRepeatedBuff)"
+            );
             if !exit {
                 if lava {
                     assert!(buffs.has_buff(24), "{label}: in lava On Fire stays");
@@ -4184,5 +4228,32 @@ mod tests {
             }
             assert_eq!(rng, witness, "{label}: dust burst + colour + pitch stream");
         }
+        // `:94354`: the shimmer buff add is gated on `Main.netMode != 1`.
+        let mut state = WaterWetState::default();
+        let mut pool = DustPool::with_slots(64);
+        let mut buffs = crate::npc_buffs::NpcBuffs::default();
+        let mut rng = UnifiedRandom::new(7);
+        {
+            let mut env = WaterCollisionEnv {
+                dust: &mut pool,
+                ctx: &ctx,
+                world: &world,
+                rng: &mut rng,
+                water_style: 0,
+                x: 100.0,
+                y: 100.0,
+                width: 20,
+                height: 30,
+                buffs: &mut buffs,
+                net_mode: 1,
+            };
+            water_collision_sounds_with_effects(
+                3, 0, 0.0, false, &mut state,
+                true, false, true, false,
+                &mut env,
+                &mut |_, _| {},
+            );
+        }
+        assert!(!buffs.has_buff(353), "netMode 1 skips the shimmer buff");
     }
 }

@@ -430,7 +430,7 @@ fn item_anim_frame_ctx(kind: u16, ticks: u32, context: i32) -> Option<u32> {
 /// once every `TicksPerFrame` game ticks; a ping-pong style folds past
 /// `FrameCount`. `ticks` is the global clock ([`item_anim_tick`]), NOT
 /// `Player.miscCounter` (which resets at 300 and is a different phase).
-fn item_anim_frame(kind: u16, ticks: u32) -> Option<u32> {
+pub(crate) fn item_anim_frame(kind: u16, ticks: u32) -> Option<u32> {
     let (tpf, frames, ping_pong, frozen) = item_animation(kind)?;
     if frozen || tpf == 0 || frames == 0 {
         return Some(0);
@@ -1999,25 +1999,36 @@ fn draw_slot_flagged(
     // context 29/34 tint is skipped and `color2` is `Main.inventoryBack`
     // (the oscillating 180…240 grey, `Main.cs:45708`) scaled by
     // `mouseTextColor/255*0.2 + 0.8`.
-    // K1-6 — `:2160`: `!item.IsAir && (DrawNewAndShinyHighlightOverride ||
-    // (Options.HighlightNewItems && item.newAndShiny &&
+    // K1-6 — `:2138` (1.4.6.2): `!item.IsAir && (DrawNewAndShinyHighlightOverride
+    // || (Options.HighlightNewItems && item.newAndShiny &&
     // !hideNewAndShinyHighlightAt[context] &&
     // !NeverAppearsAsNewInInventory[type]))`. The arm is the C# chain's second
     // `else if`, so a favorited slot never reaches it; the override and the
-    // natural row both require a non-air item. The port only carries a
-    // per-grid-slot `new_and_shiny` bit (set by the pickup walk,
-    // `App.new_and_shiny`), so the natural row is limited to the player grid
-    // (context 0) — a container (3/4/32) or crafting cell at index i would
-    // otherwise misread the player inventory's bit i (crossfile follow-up: a
-    // per-`ItemSlot` flag). The hide table is {13,21,37,14,22,35} (`:445-450`)
-    // and the coin exclusion {71,72,73,74} (`ItemID.cs:1317`).
+    // natural row both require a non-air item. The port carries a per-vanilla-
+    // slot `new_and_shiny` bit (`App.new_and_shiny`, 58 slots = grid + coins +
+    // ammo, `Player.inventory`), so the natural row reads the grid cells
+    // (context 0) and the coin/ammo rows (contexts 1/2, not in the hide table)
+    // at their vanilla index; a container/crafting cell at index i never
+    // misreads the player inventory's bit i. The hide table is
+    // {13,21,37,14,22,35} (`ItemSlot.cs:417-422`) and the coin exclusion
+    // {71,72,73,74} (`ItemID.cs:1100`).
     let new_shiny = new_shiny
         .filter(|_| item.count > 0 && !favorited_arm)
         .or_else(|| {
-            if context == 0
+            let shiny_slot = if context == 0
                 && (0..crate::item::INV as i32).contains(&index)
+            {
+                Some(index as usize)
+            } else if matches!(context, 1 | 2)
+                && (0..crate::inv::INV_SLOTS as i32).contains(&vanilla_slot)
+            {
+                Some(vanilla_slot as usize)
+            } else {
+                None
+            };
+            if let Some(slot) = shiny_slot
                 && pulse.highlight_new_items
-                && pulse.new_and_shiny[index as usize]
+                && pulse.new_and_shiny[slot]
                 && item.count > 0
                 && !matches!(item.kind, 71 | 72 | 73 | 74)
                 && !matches!(context, 13 | 21 | 37 | 14 | 22 | 35)

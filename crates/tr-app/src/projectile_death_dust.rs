@@ -1,5 +1,6 @@
 //! Projectile DEATH dust — the per-kind bursts inside `Projectile.Kill()`
-//! (`decompiled/Terraria/Projectile.cs:70642-77262`), W4-g65.
+//! (`decompiled/Terraria/Projectile.cs:71767-79001`; `Kill()` 71767-71786,
+//! `Kill_Inner()` 71787-79001), W4-g65.
 //!
 //! # Scope
 //!
@@ -9,22 +10,25 @@
 //! deaths (`:75250-76039`) and the i17 special-arrow deaths stay with their
 //! main-landed modules; only UNCLAIMED arms are ported here.
 //!
-//! # Wiring (the gallop-dust queue→drain precedent)
+//! # Wiring
 //!
 //! The pool cannot borrow the App's `DustPool` or hold the live
 //! `UpdateProjectiles` stream alongside its `rng` parameter, so the death
-//! hook only SNAPSHOTS the dying slot into a [`DeathSnapshot`] (no draws
-//! there). The world-sim pass drains the snapshots at its tail ([`drain`])
-//! onto the real `DustPool::new_dust` on the live `UpdateProjectiles` stream:
-//! every explicit `Main.rand` draw the C# arm takes AND the `new_dust`
-//! internals run there, in C# order, per death in slot order. This is the
-//! recorded gallop-dust deviation (`world_sim/npcs.rs`, ANALYSIS "W-10
-//! unicorn tails"): the dust draws land at the pass tail rather than mid-walk,
-//! stream-neutral for the port's per-consumer streams.
+//! hook SNAPSHOTS the dying slot into a [`DeathSnapshot`]. On the live
+//! `UpdateProjectiles` stream (a concrete `UnifiedRandom`, the
+//! `inline_death_dust` pool flag set by `world_sim/projectiles.rs`) the hook
+//! drains that snapshot INLINE at the `Kill()` seam — the C# runs each dying
+//! slot's dust draws inside its own `Update`, interleaved with the later
+//! slots' AI draws on `Main.rand` (the gun-splash `drain_one` precedent,
+//! `projectile.rs:53155-53161`). A scripted (test) stream keeps the queued
+//! lane: the world-sim pass drains the snapshots at its tail ([`drain`]).
+//! Every explicit `Main.rand` draw the C# arm takes AND the `new_dust`
+//! internals run on the live stream in C# order, per death in slot order.
 //!
-//! The hook is `ProjectilePool::update`'s `!active` seam (the `!died_out_of_world`
-//! guard matches `Kill()`'s call); [`DeathSnapshot::of`] runs there before any
-//! death arm mutates the corpse, and `world_sim/projectiles.rs` drains after
+//! The hook is `ProjectilePool::update_dust`'s `!active` seam (the
+//! `!died_out_of_world` guard matches `Kill()`'s call); [`DeathSnapshot::of`]
+//! runs there before any death arm mutates the corpse, and
+//! `world_sim/projectiles.rs` drains any queued (scripted) snapshots after
 //! the gun-splash pass. `setApprenticeT3` is read from the local player at the
 //! same seam (the pool only dispatches locally-owned slots, so owner folds).
 //!
@@ -498,12 +502,10 @@ pub(crate) struct DeathSnapshot {
     pub scale: f32,
     /// `base.oldVelocity` — the 93/323-family death arms read it. The C#
     /// latches `oldVelocity = velocity` at the START of every sub-step
-    /// (`Projectile.cs:16776`). The port's pool holds that value in the
-    /// update loop's local `old_velocity` (`projectile.rs:40341/40361`),
-    /// not on the slot: the snapshot still takes the slot's current
-    /// velocity as the stand-in (a08-023); threading the local through the
-    /// `DeathSnapshot::of` call at `projectile.rs:47198` is a cross-file
-    /// edit (see the report, PARTIAL).
+    /// (`Projectile.cs:16776`). The pool's update loop latches the same value
+    /// in its local `old_velocity` (`projectile.rs:45304/45319`) and threads
+    /// it into [`DeathSnapshot::of`] at the death hook
+    /// (`projectile.rs:52699`) — it is the pre-AI/pre-movement velocity.
     pub old_vel: Vec2,
     /// `base.ai[1]` — the 346/335/589 colour/type picks read it.
     pub ai1: f32,
@@ -560,8 +562,10 @@ pub(crate) struct DeathSnapshot {
 
 impl DeathSnapshot {
     /// Snapshot a dying slot. The box truncates to `int` exactly as the C#
-    /// `base.width`/`base.height` (the `int` fields) read.
-    pub(crate) fn of(p: &Projectile) -> Self {
+    /// `base.width`/`base.height` (the `int` fields) read. `old_vel` is the
+    /// sub-step-start latch (`oldVelocity = velocity`, `Projectile.cs:16776`)
+    /// the pool threads from its update loop (`projectile.rs:45304/45319`).
+    pub(crate) fn of(p: &Projectile, old_vel: Vec2) -> Self {
         Self {
             kind: p.kind,
             pos: p.pos,
@@ -569,7 +573,7 @@ impl DeathSnapshot {
             h: p.h as i32,
             vel: p.vel,
             scale: p.scale,
-            old_vel: p.vel,
+            old_vel,
             ai1: p.ai[1],
             ai0: p.ai[0],
             rot: p.rot,
@@ -5290,15 +5294,21 @@ mod tests {
 
     /// a08-023: the snapshot's `old_pos` reads the slot's per-sub-step
     /// `old_position` latch (`Projectile.cs:17023`, `projectile.rs:46941`),
-    /// not the live post-move `pos`.
+    /// not the live post-move `pos`. The `old_vel` is the sub-step-start
+    /// `oldVelocity` latch (`Projectile.cs:16776`) passed in by the pool,
+    /// not the slot's current velocity.
     #[test]
     fn w4_g65_the_death_snapshot_reads_the_old_position_latch() {
         let mut p = Projectile::default();
         p.pos = Vec2::new(120.0, 80.0);
         p.old_position = Vec2::new(116.0, 82.0);
-        let s = DeathSnapshot::of(&p);
+        p.vel = Vec2::new(3.0, -1.0);
+        let old_vel = Vec2::new(-2.0, 4.0);
+        let s = DeathSnapshot::of(&p, old_vel);
         assert_eq!(s.pos, Vec2::new(120.0, 80.0));
         assert_eq!(s.old_pos, Vec2::new(116.0, 82.0));
+        assert_eq!(s.vel, Vec2::new(3.0, -1.0));
+        assert_eq!(s.old_vel, old_vel, "the pre-AI oldVelocity latch, not p.vel");
     }
 
     /// The plain bursts spawn the C# count of the right dust type at the

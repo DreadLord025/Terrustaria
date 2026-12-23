@@ -95,6 +95,25 @@ pub(crate) fn wire_view(
     if !draw {
         return None;
     }
+    Some(live_wire_view(
+        held_kind,
+        held_count,
+        info_acc_mech_show_wires,
+        builder_acc_status,
+    ))
+}
+
+/// The state `Main.DrawWires` reads at draw time (`Main.cs:59851-59870`):
+/// `WiresUI.Settings.HideWires` (the Actuation Rod 3620 in hand — non-air)
+/// and the lens `builderAccStatus` channel selectors — WITHOUT the
+/// `WiresUI.Settings.DrawWires` visibility gate ([`wire_view`]).
+pub(crate) fn live_wire_view(
+    held_kind: u16,
+    held_count: u32,
+    info_acc_mech_show_wires: bool,
+    builder_acc_status: &[i32; 12],
+) -> WireView {
+    let held_is_air = held_kind == 0 || held_count == 0;
     // `WiresUI.cs:47-57` — `HideWires` is the Actuation Rod in hand (non-air).
     let hide_wires = !held_is_air && held_kind == 3620;
     // `Main.cs:59857-59870` — the channels default to 1 (normal); the lens
@@ -110,10 +129,10 @@ pub(crate) fn wire_view(
     } else {
         [1; 5]
     };
-    Some(WireView {
+    WireView {
         hide_wires,
         channels,
-    })
+    }
 }
 
 /// `Lighting.GetColor(int x, int y)` (`Lighting.cs:222-250`): the RAW engine

@@ -3731,7 +3731,7 @@ crates/tr-core/src/worldgen/dungeon.rs|fn accumulated_dungeon_bounds|W5-DUNGEON 
 crates/tr-core/src/worldgen/dungeon.rs|t.flags &= !FLAG_HALF_BRICK|W5-DUNGEON D7 - ChangeTileType's Clear(TileDataType.Slope) also clears halfBrick (Tile.cs:130-134, DungeonUtils.cs:1584)
 crates/tr-core/src/worldgen/dungeon.rs|a degenerate (0,0) slant|W5-DUNGEON D8 - the hall interior-bump 3-term else-if chain keeps the C# Next(width-1) draw in the degenerate (0,0) slant case
 crates/tr-core/src/worldgen/dungeon_features.rs|world.tiles[i].flags &= !FLAG_HALF_BRICK|W5-DUNGEON D7/F8 - make_spike's Clear(TileDataType.Slope) clears halfBrick (Tile.cs:130-134, DungeonGlobalSpikes.cs:83-85)
-crates/tr-core/src/worldgen/dungeon_features.rs|!CRACKED_BRICKS.contains(&t.kind)|W5-DUNGEON F1 - spike supports reject all TileID.Sets.CrackedBricks (481/482/483), not just the current colour (DungeonGlobalSpikes.cs:240)
+crates/tr-core/src/worldgen/dungeon_features.rs|!gate.cracked_bricks.contains(&t.kind)|W5-DUNGEON F1 - spike supports reject all TileID.Sets.CrackedBricks (481/482/483), not just the current colour (DungeonGlobalSpikes.cs:240)
 crates/tr-core/src/worldgen/pipeline.rs|gv.dungeon_location = dither_snake::roll_dungeon_location|W5-DUNGEON D2 - the dungeon column is the vanilla Reset genRand draw (WorldGen.cs:11441-11448), not the deterministic plan_spans formula
 crates/tr-core/src/ores.rs|fn blob_count|WG-ORES-1 - the altar-smash blob count divides by the smash generation altarCount/3+1 (WorldGen.cs:48934/48937) and runs ceil(num3) blobs (:49043)
 crates/tr-core/src/ores.rs|fn smash_y|WG-ORES-1 - the remix altar smash draws the classic y unconditionally then redraws the inverted band (WorldGen.cs:49055/49067)
@@ -3841,7 +3841,7 @@ crates/tr-app/src/projectile.rs|self.owner as u8 == local_owner && self.ai[1] ==
 crates/tr-app/src/projectile.rs|if self.owner as u8 == local_owner {|w6-proj-rest - D4 F6 aiStyle-2 861 glowstick Main.myPlayer gate
 crates/tr-app/src/projectile_ai_dd2_shots.rs|let dir = p.direction;|w6-proj-rest - D4 #9 706/709 read base.direction
 crates/tr-app/src/projectile_ai_moonlord.rs|as i64) as u8|w6-proj-rest - D4 #10 638 alpha (byte) cast
-crates/tr-app/src/projectile_ai_style86.rs|rng.next_double()|w6-proj-rest - D4 #11 464 RandomVector2 NextDouble
+crates/tr-app/src/projectile_dust.rs|rng.next_double()|w6-proj-rest - D4 #11 464 RandomVector2 NextDouble
 crates/tr-app/src/yoyo_string.rs|let rgb: [f32; 3] = match string_color_id|w6-proj-rest - D4 #6 string colour floor before the switch
 crates/tr-app/src/yoyo_string.rs|pub fn string_segments(|w6-proj-rest - D4 #13 yoyo string C# walk geometry
 crates/tr-app/src/net.rs|tr_core::tileobject::frame_important(rec.kind)|w6-net-audio - 10/20 frame_important decoded from the global table, not a flag bit (NetMessage.cs:2078/2305)

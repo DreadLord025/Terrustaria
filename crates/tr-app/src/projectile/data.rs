@@ -2907,6 +2907,7 @@ pub(crate) fn set_defaults_light(kind: u16) -> f32 {
         // H2-7/H2-8 — the CrystalLeaf and RainbowBack `SetDefaults` lights
         // (`Projectile.cs:3121` `:3344`).
         226 => 0.4,
+        209 => 0.5, // `Projectile.cs:3014` Truffle pet `light = 0.5f` (c4478)
         251 => 0.3,
         FLAME_ARROW => 1.0,                    // `:824`
         UNHOLY_ARROW => 0.35,                  // `:844` (S1-P-i17)
@@ -3103,6 +3104,68 @@ pub(crate) fn set_defaults_glow_mask(kind: u16) -> i16 {
         1102 => 373,
         _ => -1, // the `:780` reset stock
     }
+}
+
+/// `Projectile.drawLayer`'s `SetDefaults` slice (`Projectile.cs:770` reset,
+/// the per-type `drawLayer = N` writes in `SetDefaults`, `:712-10730`): the
+/// bucket `Main.CacheProjDraws` (`Main.cs:39181-39216`) sorts active
+/// projectiles by. 1..=6 draw at their own capture seams (`:58588` 1,
+/// `:58605` 2, `:58612` 6 FirstFractals, `:58613` 3, `:58616` 4, `:58647` 5);
+/// 0 is the `DrawProjectiles` pass (`:58614`, which skips every non-zero
+/// layer, `:22618`); 7/8 are drawn by neither C# path.
+///
+/// Deliberate ceiling: the runtime `drawLayer` writes outside `SetDefaults`
+/// are not mirrored here except `AI_175_TitaniumStormShards` (`:46151`, the
+/// 908 shard's 3/4 flip in `projectile_ai_misc.rs`). The `DefaultTo*`
+/// helpers' `drawLayer = 7` (`:10765-10841`: whip / spear / drill-chainsaw /
+/// flail / yoyo / shortsword) and the `AI_001`/`AI_165_Whip`/`AI_099_2_Yoyos`/
+/// `AI_015_Flails`/`AI_DisplayDoll`/`AI_113_UpdateDrawLayer` writes are not
+/// modeled, so those kinds keep the stock 0 and keep drawing in the layer-0
+/// slot instead of vanishing behind the held-item draw.
+pub(crate) fn set_defaults_draw_layer(kind: u16) -> u8 {
+    match kind {
+        // `drawLayer = 1`: 578/579/813 `:6332`, 617 `:6693`, 641 `:6967`.
+        578 | 579 | 813 | 617 | 641 => 1,
+        // `drawLayer = 2`: 673/674 `:7261`, 691/692/693 `:7394`, 923 `:8823`.
+        673 | 674 | 691 | 692 | 693 | 923 => 2,
+        // `drawLayer = 3`: 525 `:6000`, 598 `:6520`, 625-628 `:6790`,
+        // 636 `:6888`, 734 `:7778`, 908 `:8688`, 946 `:8993`, 960 `:9130`,
+        // 971 `:9260`, 1024 `:9756`.
+        525 | 598 | 625..=628 | 636 | 734 | 908 | 946 | 960 | 971 | 1024 => 3,
+        // `drawLayer = 4`: 759 `:7888`, 1106 `:10369`, 1115 `:10465`,
+        // 1116 `:10481`.
+        759 | 1106 | 1115 | 1116 => 4,
+        // `drawLayer = 5`: the 651 kite `:7041`.
+        651 => 5,
+        // `drawLayer = 6`: the 857 Final Fractal `:8285`.
+        857 => 6,
+        // `drawLayer = 7`: 439 `:5135`, 445 `:5207`, 536 `:6155`, 591 `:6446`,
+        // 611 `:6617`, 615 `:6668`, 630/705 `:6815`, 633 `:6839`, 697 `:7420`,
+        // 699 `:7455`, 707 `:7527`, 708 `:7544`, 714 `:7623`, 735 `:7785`,
+        // 927 `:8840`, 1040 `:9883`.
+        439 | 445 | 536 | 591 | 611 | 615 | 630 | 633 | 697 | 699 | 705 | 707 | 708 | 714 | 735
+        | 927 | 1040 => 7,
+        // `drawLayer = 8`: 460 `:5349`, 535 `:6142`, 600 `:6539`.
+        460 | 535 | 600 => 8,
+        // `drawLayer = 0` stock (`:770`) and the 556-561/1079 counterweight
+        // override `:6130` (it follows `DefaultToYoyo`'s 7).
+        _ => 0,
+    }
+}
+
+/// `Projectile.hide`'s `SetDefaults` slice: the reset `hide = false`
+/// (`Projectile.cs:772`) and the 16 per-type `hide = true` rows -- 227
+/// `:3169`, 441 `:5158`, 453 `:5292`, 461 `:5364`, 608 `:6606`, 722 `:7688`,
+/// 819 `:8051`, 831 `:8130`, 970 `:9249`, 975 `:9350`, 1007 `:9622`, 1044
+/// `:9940`, 1121 `:10558`, 1125 `:10597`, 1131 `:10678`, 1132 `:10690`.
+/// `DrawProjectiles` skips a hidden projectile (`Main.cs:22618`). The one
+/// runtime write (`aiStyle == 117`, `:35054`) is not modeled.
+pub(crate) fn set_defaults_hide(kind: u16) -> bool {
+    matches!(
+        kind,
+        227 | 441 | 453 | 461 | 608 | 722 | 819 | 831 | 970 | 975 | 1007 | 1044 | 1121 | 1125
+            | 1131 | 1132
+    )
 }
 
 /// The ported families' `SetDefaults` slice. The spear trap's spear (186,
@@ -8106,6 +8169,33 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // PoisonDartShotFromSlimes (1073): 10x10, aiStyle 1, hostile,
             // penetrate -1, trap; the stock 3600 life / tileCollide.
             1073 => (10.0, 10.0, 1, -1, TIME_LEFT_DEFAULT, 0, true, false, true, RESET_STATE),
+            // c4478 — the rest of the `UpdateBuffs` late-pet `SetDefaults`
+            // rows (the `STATUS_PET_ARMS` 20 + CrystalLeaf 226): every block
+            // is the same shape — aiStyle 26, friendly, `penetrate = -1`,
+            // `timeLeft *= 5` (3600 → 18000), stock `tileCollide` true; the
+            // box is the per-kind pair below. `Projectile.cs:2190-2199` (127
+            // Turtle, 22x22), `:2896-2905` (200 PetLizard, 28x28),
+            // `:2996-3005` (208 Parrot, 18x36), `:3006-3015` (209 Truffle,
+            // 12x32, `light = 0.5f`, no `netImportant`), `:3016-3025` (210
+            // Sapling, 14x30), `:3209-3218` (236 BabyDino, 34x34),
+            // `:3572-3581` (268 EyeSpring, 18x32), `:3582-3591` (269
+            // BabySnowman, 20x26), `:4101-4110` (314 Squashling, 24x40),
+            // `:4154-4163` (319 BlackCat, 36x30), `:4206-4215` (324
+            // CursedSapling, 26x38), `:4826-4835` (398 MiniMinotaur, 18x40),
+            // `:5462-5471` (499 BabyFaceMonster, 34x34).
+            127 => (22.0, 22.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
+            200 => (28.0, 28.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
+            208 => (18.0, 36.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
+            209 => (12.0, 32.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
+            210 => (14.0, 30.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
+            236 => (34.0, 34.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
+            268 => (18.0, 32.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
+            269 => (20.0, 26.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
+            314 => (24.0, 40.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
+            319 => (36.0, 30.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
+            324 => (26.0, 38.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
+            398 => (18.0, 40.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
+            499 => (34.0, 34.0, 26, -1, 18000, 0, true, false, false, RESET_STATE),
             _ => return None,
         };
     let (state_local, state_local_cooldown) = match kind {
@@ -8367,6 +8457,12 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `netImportant = true` (`:4093`) and is neither a minion nor a
             // sentry, so it needs its own clause.
             || kind == 313
+            // c4478 — the late-pet `SetDefaults` rows all set
+            // `netImportant = true` (`Projectile.cs:2191`, `:2897`, `:2997`,
+            // `:3017`, `:3210`, `:3573`, `:3583`, `:4102`, `:4155`, `:4207`,
+            // `:4827`, `:5463`) except the Truffle 209 (`:3006-3015`, no
+            // such line).
+            || matches!(kind, 127 | 200 | 208 | 210 | 236 | 268 | 269 | 314 | 319 | 324 | 398 | 499)
             // S1-E-21h d75 part 6 — the phaseblade rows' `netImportant = true`
             // (`Projectile.cs:10014`/`:10030`/`:10055`, the 19-kind
             // `IsAPhaseblade` set).

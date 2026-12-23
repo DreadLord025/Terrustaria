@@ -398,6 +398,19 @@ fn queen_burst(
     g.velocity *= 4.0;
 }
 
+/// The BoundTownSlimePurple 686 `HitEffect` burst (`NPC.cs:82751-82770`):
+/// three `1143 + Next(3)` gores + ONE 1146 crystal ([`queen_burst`]). Shared
+/// by the canonical death dispatch and the aiStyle-125 inline pop
+/// (`NPC.cs:44217` — the C# runs it before `active = false`).
+pub fn balloon_686_burst(
+    npc: &Npc,
+    gore: &mut GorePool,
+    rng: &mut UnifiedRandom,
+    world: &World,
+) {
+    queen_burst(npc, 1143, gore, rng, world);
+}
+
 /// The daybreak arm (`NPC.cs:82726-82750`): 20 dusts of
 /// `SelectRandom(6,259,158)` at the hitbox top-left, alpha 200, velocity
 /// ×1.4, scale += NextFloat. The buff sweep is RETURNED (the roster seam).
@@ -637,8 +650,11 @@ pub fn hit_effect_tail(
     let _ = dmg; // wave B consumes it (the 551 CheckProgress gate); wave A's death arms use flat counts
     // `:82751` onward.
     // `:82751-82784` — the BoundTownSlimePurple 686 (sites 15-18).
-    if npc_type == 686 && npc.hp <= 0 {
-        queen_burst(npc, 1143, gore, rng, world);
+    // The aiStyle-125 pop already ran this arm INLINE (`NPC.cs:44217`) and
+    // marked the pop (`Npc::balloon_pop_rewind`, the 594 precedent below):
+    // skip the canonical copy there so the burst/transform run exactly once.
+    if npc_type == 686 && npc.hp <= 0 && npc.balloon_pop_rewind.is_none() {
+        balloon_686_burst(npc, gore, rng, world);
         // `:82773-82774` — `position = Bottom + (0,48)` then Transform(680).
         // The request is RETURNED: the batch caller runs on a dead clone
         // (a `wants_transform` write here would never drain — S12 c1188).

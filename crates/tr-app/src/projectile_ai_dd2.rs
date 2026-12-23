@@ -190,25 +190,24 @@ pub(crate) struct Dd2Tick {
 }
 
 /// One queued 1050 shake-tick effect request — the
-/// `KillTile_MakeTileDust`/`PlaySounds`/`DropItems` trio
-/// (`Projectile.cs:71301-71313` in 1.4.6.2) the arm runs on the shake
-/// frame. The three `Main.rand` draws (`Next(100)` `:71304`, the
-/// conditional `Next(20)` `:71305`, the conditional `Next(5)` `:71309`)
-/// stay INLINE in the arm (the `UpdateProjectiles` stream); the effects
-/// resolve in the world-sim pass where the tile cascade + the item-drop
-/// seam live (the `pending_catches` precedent).
-/// c1923 DEVIATION (cross-file BLOCKED): these inline draws land BEFORE
-/// the drain's `KillTile_MakeTileDust` (`:71302`), whereas C# runs the
-/// dust rolls first (then PlaySounds `:71303`, Next(100), Next(20),
-/// Next(5), DropItems `:71312`).
+/// `KillTile_MakeTileDust`/`PlaySounds`/`Next(100)`/`Next(20)`/`Next(5)`/
+/// `DropItems` block (`Projectile.cs:71301-71313` in 1.4.6.2) the arm
+/// runs on the shake frame. The three `Main.rand` draws (`Next(100)`
+/// `:71304`, the conditional `Next(20)` `:71305`, the conditional
+/// `Next(5)` `:71309`) run in the world-sim drain AFTER the dust
+/// (`:71302`) and the sound (`:71303`), on the `UpdateProjectiles`
+/// stream, as in the C#. `ai2` is the arm's `localAI[2]` snapshot at
+/// the shake tick (the drain's `localAI[2] >= num10` gate `:71309`);
+/// `slot` is the owning slot the drain zeroes `local_ai[2]` on when
+/// the drop gate takes (`:71311`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Dd2Shake {
     pub x: i32,
     pub y: i32,
-    /// `Main.netMode != 1 && localAI[2] >= num10 && Next(5) == 0`
-    /// (`:70225`) — the arm already zeroed `localAI[2]` on the taken
-    /// branch; the pass runs the `KillTile_DropItems` cascade.
-    pub drop: bool,
+    /// `localAI[2]` at the shake tick (`:71309`).
+    pub ai2: f32,
+    /// The projectile slot (`whoAmI`) of the shaking Axe Fairy.
+    pub slot: usize,
 }
 
 /// `Vector2.AngleTo` (`Utils.cs:1924-1927`) — `atan2(dy, dx)`.
@@ -817,27 +816,17 @@ pub(crate) fn ai_dd2_pet(
                         num4 = 16;
                         num5 = 8;
                         num2 = 3;
-                        // `:71299-71313` (1.4.6.2) — the shake tick: the
-                        // dust/sound/drop EFFECTS ride the queued request
-                        // (the pass resolves them on the same stream); the
-                        // three Main.rand draws stay in order here (c1923:
-                        // inline BEFORE the drain's dust, unlike the C#
-                        // `:71302` dust-first order — cross-file blocked).
+                        // `:71299-71314` — the shake tick: the dust + sound
+                        // (`:71302`/`:71303`) and the three Main.rand draws
+                        // (`Next(100)` `:71304`, the conditional `Next(20)`
+                        // `:71305`, the conditional `Next(5)` `:71309`) all
+                        // ride the queued request: the drain runs the dust,
+                        // then the sound, then the three rolls and the
+                        // `KillTile_DropItems` cascade (`:71312`), in C#
+                        // order on the same stream. `ai2` snapshots the
+                        // counter (the drain owns the drop gate + reset).
                         if p.frame_counter == 0 && (p.frame == 8 || p.frame == 12) {
-                            let mut num10 = 200 + rng.next_range(0, 100);
-                            if rng.next_range(0, 20) == 0 {
-                                num10 /= 8;
-                            }
-                            // `Main.netMode != 1` folds true (single
-                            // player). The `localAI[2]` reset stays here
-                            // (the arm owns the counter); the
-                            // `KillTile_DropItems` effect rides the queue.
-                            let drop = p.local_ai[2] >= num10 as f32
-                                && rng.next_range(0, 5) == 0;
-                            if drop {
-                                p.local_ai[2] = 0.0;
-                            }
-                            shakes.push(Dd2Shake { x: px, y: py, drop });
+                            shakes.push(Dd2Shake { x: px, y: py, ai2: p.local_ai[2], slot: 0 });
                         }
                     }
                 } else {
@@ -938,19 +927,33 @@ pub(crate) fn ai_dd2_pet(
 /// `SpecialAI == 3` draws of 1007/1008: 2 floats + `Next(8)` row +
 /// `Next(8)` frameCounter, `Gore.cs:1464-1475`).
 ///
-/// The tracked twister loop + its volume ramp (`:70329-70343`) fold to
-/// the inert `SlotId.Invalid` latch (the 143 precedent); the
-/// `soundDelay = -1` write stays (the pool's cue cooldown ticks only
-/// while positive — the latch holds, S1-E-21h).
+/// The tracked twister loop (`PlayTrackedSound(DD2_BookStaffTwisterLoop,
+/// Center)` into `localAI[1]`, then the per-tick follow `Position =
+/// Center`, `Volume = 1 - max(ai[0] - 285, 0)/15`, a dead handle
+/// re-latching `SlotId.Invalid`) rides the `wants_tracked` queue
+/// (`ProjTrackedCue::TrackedFollow`, `:71419-71437`); the `soundDelay
+/// = -1` write stays (the cue cooldown ticks only while positive —
+/// the latch holds, S1-E-21h).
 pub(crate) fn ai_book_staff_storm(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
     let num = 300.0f32;
-    // `:70329-70343` — the tracked-sound fold: the one-shot soundDelay
-    // latch stays, the slot id re-latches Invalid every tick.
-    if p.sound_delay == 0 {
+    // `:71419-71437` — the tracked twister loop: `PlayTrackedSound`
+    // (`:71423`) into `localAI[1]` on the `soundDelay == 0` latch tick,
+    // then the per-tick follow (`:71426-71431`): Position = Center,
+    // Volume = 1 - max(ai[0] - (num - 15), 0) / 15; a null handle
+    // re-latches `SlotId.Invalid` (`:71434-71436`). The pass tail
+    // applies the cue.
+    let play = p.sound_delay == 0;
+    if play {
         p.sound_delay = -1;
     }
-    p.local_ai[1] = f32::from_bits(65535); // SlotId.Invalid.ToFloat()
-    // `:70344-70352` — the fast-forward and the 300-tick kill.
+    let vol = 1.0 - (p.ai[0] - (num - 15.0)).max(0.0) / 15.0;
+    p.wants_tracked = Some(crate::projectile::ProjTrackedCue::TrackedFollow {
+        style: "DD2_BookStaffTwisterLoop",
+        idx: 1,
+        play,
+        vol,
+    });
+    // `:71438-71446` — the fast-forward and the 300-tick kill.
     if p.local_ai[0] >= 16.0 && p.ai[0] < num - 15.0 {
         p.ai[0] = num - 15.0;
     }
@@ -958,14 +961,14 @@ pub(crate) fn ai_book_staff_storm(p: &mut Projectile, world: &World, rng: &mut d
     if p.ai[0] >= num {
         kill(p);
     }
-    // `:70353-70357` — the column geometry: Top/Bottom mid-lerp, the
-    // (h·0.2, h) span vector.
+    // `:71447-71453` — the column geometry: Top/Bottom mid-lerp, the
+    // (h·0.2, h) span vector, the 16/160 probe box dims.
     let top = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y);
     let bottom = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h);
     let vector = top.lerp(bottom, 0.5);
     let mut vector2 = Vec2::new(0.0, bottom.y - top.y);
     vector2.x = vector2.y * 0.2;
-    // `:70358-70405` — the one-iteration column probe: the 16-wide,
+    // `:71454-71498` — the one-iteration column probe: the 16-wide,
     // 160-tall box at (Centre.X − 8, position.Y + height − 160).
     let num2 = 16.0f32;
     let num3 = 160.0f32;
@@ -974,7 +977,7 @@ pub(crate) fn ai_book_staff_storm(p: &mut Projectile, world: &World, rng: &mut d
     if solid_collision(world, vector3, num2, num3)
         || crate::player::wet_collision(world, vector3.x, vector3.y, num2, num3)
     {
-        // `:70365-70381` — the grounded rise: zero the fall, −2 under
+        // `:71459-71476` — the grounded rise: zero the fall, −2 under
         // −4, −4 + localAI[0] += 2 past it, clamp −16.
         if p.vel.y > 0.0 {
             p.vel.y = 0.0;
@@ -989,7 +992,7 @@ pub(crate) fn ai_book_staff_storm(p: &mut Projectile, world: &World, rng: &mut d
             p.vel.y = -16.0;
         }
     } else {
-        // `:70384-70404` — the airborne fall: the counter decays to 0,
+        // `:71478-71498` — the airborne fall: the counter decays to 0,
         // zero the rise, +2 under 4, +4 past it, clamp 16.
         p.local_ai[0] -= 1.0;
         if p.local_ai[0] < 0.0 {
@@ -1007,26 +1010,26 @@ pub(crate) fn ai_book_staff_storm(p: &mut Projectile, world: &World, rng: &mut d
             p.vel.y = 16.0;
         }
     }
-    // `:70406-70432` — the swirl dust (while ai[0] < 270): the amount
-    // float FIRST (`:70412`), then the X-lerp float (`:70413`), then the
-    // conditional X-velocity float (`:70425`, only when vector4.X >
-    // −1.2), then the Y-velocity float (`:70428`). The dust body is the
+    // `:71500-71526` — the swirl dust (while ai[0] < 270): the amount
+    // float FIRST (`:71506`), then the X-lerp float (`:71507`), then the
+    // conditional X-velocity float (`:71519`, only when vector4.X >
+    // −1.2), then the Y-velocity float (`:71522`). The dust body is the
     // skip.
     if p.ai[0] < num - 30.0 {
-        let amount = rng.next_float(); // `:70412`
-        let x_lerp = 0.1 + (1.0 - 0.1) * rng.next_float(); // `:70413`
+        let amount = rng.next_float(); // `:71506`
+        let x_lerp = 0.1 + (1.0 - 0.1) * rng.next_float(); // `:71507`
         let mut v4x = x_lerp * (2.2 + (0.6 - 2.2) * amount);
         v4x *= -1.0;
         if v4x > -1.2 {
-            let _ = rng.next_float(); // `:70425`
+            let _ = rng.next_float(); // `:71519`
         }
-        let _ = rng.next_float(); // `:70428`
+        let _ = rng.next_float(); // `:71522`
         let _ = vector2; // the dust position feeds the skip
         let _ = vector;
     }
-    // `:70433-70439` — the 4-dust base ring: no explicit draws (the
+    // `:71527-71533` — the 4-dust base ring: no explicit draws (the
     // NewDustDirect internals go with the dust pool).
-    // `:70440-70467` — the three gore gates: 1-in-5, 1-in-7, 1-in-7.
+    // `:71534-71561` — the three gore gates: 1-in-5, 1-in-7, 1-in-7.
     for gate in [5i32, 7, 7] {
         if rng.next_range(0, gate) == 0 {
             gore_1007_1008(rng);

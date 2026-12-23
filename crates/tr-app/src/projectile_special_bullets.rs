@@ -447,7 +447,8 @@ fn move_bullet(p: &mut Projectile, world: &World, npcs: &[Npc], local_immunity: 
     if !hit_x && !hit_y {
         // S1-P-i57 — the unblocked move rides `:20441`'s wet swap
         // (`wet_velocity`: the `:17612-17655` drag while wet).
-        p.pos += crate::projectile_wet::wet_velocity(p, world);
+        let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+        p.pos += wet_disp;
         return;
     }
     match p.kind {
@@ -471,7 +472,8 @@ fn move_bullet(p: &mut Projectile, world: &World, npcs: &[Npc], local_immunity: 
                 // precedent); the probe's blocked-axis stand-in keeps
                 // the other axis sliding. S1-P-i57: the wet arm rides
                 // `wet_velocity` (`:20441` — the `:17612-17655` drag).
-                p.pos += crate::projectile_wet::wet_velocity(p, world);
+                let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+                p.pos += wet_disp;
             } else {
                 kill(p);
             }
@@ -526,7 +528,8 @@ fn move_bullet(p: &mut Projectile, world: &World, npcs: &[Npc], local_immunity: 
             }
             // S1-P-i57 — the nano-bullet's bounce-tick integrate rides
             // `:20441`'s wet swap (`wet_velocity`).
-            p.pos += crate::projectile_wet::wet_velocity(p, world);
+            let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+            p.pos += wet_disp;
         }
         // Every other special bullet keeps the generic kill-on-tile
         // default arm (`:19849-19853`'s `position += velocity; Kill()`

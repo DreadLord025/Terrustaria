@@ -2,13 +2,13 @@
 //! sites 12-16).
 //!
 //! Batch ledger (C# `Dust.NewDust*` line = site id):
-//! - 22744 — `DrawNPCDirect`'s `type == 36` bone-arm chain, the j == 1
-//!   hand-tip puff (type 5, `Main.cs:22701-22748`).
-//! - 22820 — `DrawNPCDirect`'s `aiStyle >= 33 && <= 36` bone-arm chain,
-//!   the k == 1 hand-tip puff (type 6, `Main.cs:22786-22824`).
-//! - 24736 / 24748 / 24752 — `DrawNPCDirect`'s `type == 398` Moon Lord
+//! - 23174 — `DrawNPCDirect`'s `type == 36` bone-arm chain, the j == 1
+//!   hand-tip puff (type 5, `Main.cs:23129-23178`).
+//! - 23257 — `DrawNPCDirect`'s `aiStyle >= 33 && <= 36` bone-arm chain,
+//!   the k == 1 hand-tip puff (type 6, `Main.cs:23219-23261`).
+//! - 25302 / 25314 / 25318 — `DrawNPCDirect`'s `type == 398` Moon Lord
 //!   core arm, three of the four `flag8`-gated type-6 puffs
-//!   (`Main.cs:24701-24764`; the fourth, `:24756`, is g13's site 17).
+//!   (`Main.cs:25267-25330`; the fourth, `:25322`, is g13's site 17).
 //!
 //! PP4: the old batch also duplicated `TeleportEffect` cases 10/11/13,
 //! which had already landed canonically in `teleport_dust.rs` (g11) —
@@ -19,15 +19,17 @@
 //!
 //! ## RNG contract
 //!
-//! * The two bone-arm sites are DRAW-path (`DrawNPCs`, `Main.cs:63390`/
-//!   `:63406` — outside every `SwapRandom`). [`spawn_bone_arm_dust`] is
+//! * The two bone-arm sites are DRAW-path (`DrawNPCs`, called at
+//!   `Main.cs:65108`/`:65124` — outside every `SwapRandom`). [`spawn_bone_arm_dust`] is
 //!   called from `render/tiles.rs` with the frame's `main_rand` (the
 //!   `Main.rand` stand-in): never a simulation stream. The `NewDust`
 //!   internals therefore roll on `main_rand`, exactly like the C#.
-//!   The C# gate `FocusHelper.AllowMiscDustEffects` (`FocusHelper.cs:39`
-//!   = `!WorldUpdateStepper.DrawnThisUpdate`) is the `allow_misc_dust`
-//!   parameter; `render/tiles.rs` passes its existing `emit_effects`
-//!   flag (the `_isActiveAndNotPaused` stand-in).
+//!   The C# gate `FocusHelper.AllowMiscDustEffects` (`FocusHelper.cs:39`,
+//!   read at `Main.cs:23170`/`:23253` = `!WorldUpdateStepper.DrawnThisUpdate`)
+//!   is the `allow_misc_dust` parameter; `render/tiles.rs` passes
+//!   `allow_misc_dust` (fed in `app/frame/draw.rs` as
+//!   `!stepper.drawn_this_update`), NOT its `emit_effects` flag (the
+//!   `_isActiveAndNotPaused` stand-in).
 //! * The Moon Lord puffs are draw-path too; the dead `flag8` gate means
 //!   no stream ever moves on the live path.
 //!
@@ -44,7 +46,7 @@ use tr_core::unified_random::UnifiedRandom;
 use tr_core::World;
 
 /// One leg of the shared two-hop bone-arm walk
-/// (`Main.cs:22706-22724` / `:22791-22809`, identical in both arms):
+/// (`Main.cs:23131-23154` / `:23221-23244`, identical in both arms):
 /// advances `v` by the normalised hop toward the head and returns
 /// `(draw_pos, dx, dy, norm)`. `draw_pos` is the arm sprite's anchor
 /// (the post-hop `vector5`/`vector7`); `dx`/`dy` are the PRE-normalisation
@@ -62,7 +64,7 @@ fn bone_arm_leg(
 ) -> (Vec2, f32, f32, f32) {
     let mut dx = head_x + (head_width / 2) as f32 - v.x;
     let mut dy = head_y + (head_height / 2) as f32 - v.y;
-    // `:22708-22724`/`:22793-22809` — the per-leg pull + reach.
+    // `:23134-23154`/`:23224-23244` — the per-leg pull + reach.
     let reach = if j == 0 {
         dx -= 200.0 * side;
         dy += 130.0;
@@ -79,16 +81,16 @@ fn bone_arm_leg(
 }
 
 /// The bone-arm chain's SPRITE half (sites 12/13's render twin,
-/// `Main.cs:22725-22734` / `:22810`): one rotated arm quad per leg at
+/// `Main.cs:23155-23164` / `:23245-23247`): one rotated arm quad per leg at
 /// the post-hop anchor, `rotation = atan2(dy, dx) - 1.57`, origin the
 /// BoneArm frame centre, scale 1, no flip. STAGED like the dust half —
 /// the wiring wave resolves the head snapshot (`Main.npc[(int)ai[1]]`)
 /// and the sheet, then pushes these. Returns `(anchor, rotation)` per
 /// leg; the caller maps the sheet + tint (`Lighting.GetColor` at the
-/// anchor's tile, `:22726`/`:22810`) and the sheet pick — the type-36
+/// anchor's tile, `:23156`/`:23246`) and the sheet pick — the type-36
 /// arm reads `localAI[3] == 1` → BoneArm3, else BoneArm
-/// (`:22727-22733`); the Prime-limb arm always draws BoneArm2
-/// (`:22810`), both at BoneArm's frame size/origin. Draw-only, no RNG
+/// (`:23157-23164`); the Prime-limb arm always draws BoneArm2
+/// (`:23247`), both at BoneArm's frame size/origin. Draw-only, no RNG
 /// — the geometry is the SAME walk the dust rides ([`bone_arm_leg`]),
 /// so the two halves never diverge.
 pub fn bone_arm_sprites(
@@ -106,11 +108,11 @@ pub fn bone_arm_sprites(
     for j in 0..2 {
         let (pos, dx, dy, norm) =
             bone_arm_leg(&mut v, j, side, head_x, head_y, head_width, head_height);
-        // `:22725`/`:22810` — the arm's rotation about its centre;
+        // `:23155`/`:23245` — the arm's rotation about its centre;
         // C# `(float)Math.Atan2(num15, num14) - 1.57f` (`Main.cs:23155`)
         // is a DOUBLE atan2 narrowed to f32, not an f32 atan2.
         out[j] = (pos, (dy as f64).atan2(dx as f64) as f32 - 1.57);
-        // `:22735-22738`/`:22811-22814` — the j == 0 midpoint advance
+        // `:23165-23168`/`:23248-23251` — the j == 0 midpoint advance
         // (the second leg's anchor starts half a hop further along).
         if j == 0 {
             v.x += dx * norm / 2.0;
@@ -121,7 +123,7 @@ pub fn bone_arm_sprites(
 }
 
 /// Sites 12/13 — the shared bone-arm chain geometry
-/// (`Main.cs:22701-22748` / `:22786-22824`, identical walks): the
+/// (`Main.cs:23129-23178` / `:23219-23261`, identical walks): the
 /// two-hop tether from the hand's shoulder toward the head, then the
 /// j/k == 1 tip puff. `side` is `ai[0]` (±1), the head snapshot is
 /// `Main.npc[(int)ai[1]]` (the caller resolves the slot). The C#'s
@@ -152,17 +154,17 @@ fn bone_arm_chain<R: DustRng>(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:22703`/`:22788` — the shoulder anchor.
+    // `:23131`/`:23221` — the shoulder anchor.
     let mut v = Vec2::new(hand_x + hand_width * 0.5 - 5.0 * side, hand_y + 20.0);
     for j in 0..2 {
         let (_, dx, dy, norm) = bone_arm_leg(&mut v, j, side, head_x, head_y, head_width, head_height);
         // The arm sprite draw sits here ([`bone_arm_sprites`], no RNG).
         if j == 0 {
-            // `:22735-22738`/`:22811-22814` — the midpoint advance.
+            // `:23165-23168`/`:23248-23251` — the midpoint advance.
             v.x += dx * norm / 2.0;
             v.y += dy * norm / 2.0;
         } else if allow_misc_dust {
-            // `:22740-22745`/`:22816-22821` — the tip puff.
+            // `:23171-23176`/`:23254-23259` — the tip puff.
             v.x += dx * norm - 16.0;
             v.y += dy * norm - 6.0;
             let idx = dust.new_dust(
@@ -184,7 +186,7 @@ fn bone_arm_chain<R: DustRng>(
     }
 }
 
-/// Site 12 — `DrawNPCDirect`'s `type == 36` arm (`Main.cs:22701-22748`):
+/// Site 12 — `DrawNPCDirect`'s `type == 36` arm (`Main.cs:23129-23178`):
 /// the Skeletron hand's BoneArm chain, the j == 1 type-5 puff (30×10
 /// box, scale 2). Draw-path: the wiring feeds the draw thread's stream
 /// (the leaf/TrySparkling precedent), never a stage stream. Type 5 is
@@ -211,7 +213,7 @@ pub fn skeletron_hand_bone_dust<R: DustRng>(
 }
 
 /// Site 13 — `DrawNPCDirect`'s `aiStyle >= 33 && <= 36` arm
-/// (`Main.cs:22786-22824`): the four Prime limbs' BoneArm2 chain, the
+/// (`Main.cs:23219-23261`): the four Prime limbs' BoneArm2 chain, the
 /// k == 1 type-6 puff (30×10 box, scale 2.5). Same geometry as site 12;
 /// no `localAI[3]` texture branch (BoneArm2 always). The caller gates
 /// on the limb's aiStyle (the port's `NpcKind::ai_style()`,
@@ -254,13 +256,21 @@ pub(crate) fn spawn_bone_arm_dust<R: DustRng>(
     if !allow_misc_dust {
         return;
     }
-    // `Main.cs:22329` — `for (num = maxNPCs - 1; num >= 0; num--)`: C#
+    // `Main.cs:22748` — `for (num = maxNPCs - 1; num >= 0; num--)`: C#
     // walks slot order DESCENDING, so the per-puff `Next()` deals go to the
     // highest slots first (the render/entities.rs R-23 convention).
     for n in npcs.iter().rev() {
-        if n.hp <= 0 {
+        // `Main.cs:22752-22755` — `active && type > 0 && type < NPCID.Count
+        // && !hide` (the port's dense roster uses `hp > 0` for `active`;
+        // `behindTiles` only routes which of the two C# DrawNPCs passes draws
+        // the NPC, and this port emits the chain once per frame, so it stays
+        // pass-neutral here).
+        if n.hp <= 0 || n.hide {
             continue;
         }
+        // `Main.cs:22754` — `npc[num].position += npc[num].netOffset`
+        // wraps the DrawNPC call; the head read inside the chain stays raw.
+        let (limb_x, limb_y) = (n.x + n.net_offset.x, n.y + n.net_offset.y);
         let head_kind = match n.kind {
             crate::npc::NpcKind::SkeletronHand => crate::npc::NpcKind::SkeletronHead,
             crate::npc::NpcKind::PrimeCannon
@@ -269,6 +279,23 @@ pub(crate) fn spawn_bone_arm_dust<R: DustRng>(
             | crate::npc::NpcKind::PrimeLaser => crate::npc::NpcKind::SkeletronPrime,
             _ => continue,
         };
+        // `Main.cs:22747,22866` — the DrawNPCs screen-rect cull: the
+        // ±800px-inflated screen box must intersect the NPC's integer rect
+        // (`MustAlwaysDraw` = 113,114,115,116,125,126 holds no bone-arm
+        // type, so the rect test is the gate).
+        let (cw, ch) = n.size();
+        let (nx, ny) = (limb_x as i32, limb_y as i32);
+        let (rx, ry) = (
+            ctx.screen_position.x as i32 - 800,
+            ctx.screen_position.y as i32 - 800,
+        );
+        let (rw, rh) = (
+            ctx.screen_size.x as i32 + 1600,
+            ctx.screen_size.y as i32 + 1600,
+        );
+        if !(nx < rx + rw && rx < nx + cw as i32 && ny < ry + rh && ry < ny + ch as i32) {
+            continue;
+        }
         // `Main.npc[(int)ai[1]]` (the C# trusts the slot); the port falls
         // back to the live head when the limb's write-through has not
         // landed yet (the render/entities.rs Prime-bone convention).
@@ -282,17 +309,17 @@ pub(crate) fn spawn_bone_arm_dust<R: DustRng>(
         let Some(head) = head else { continue };
         let (hw, _hh) = n.size();
         let (hx, hy) = head.size();
-        // `Main.cs:22706-22707` — the C# delta is the head's POSITION plus
-        // ONE integer half; `bone_arm_leg` adds that half, so pass the
-        // top-left here (do not pre-add it).
+        // `Main.cs:23134-23135`/`:23224-23225` — the C# delta is the head's
+        // POSITION plus ONE integer half; `bone_arm_leg` adds that half, so
+        // pass the top-left here (do not pre-add it).
         if n.kind == crate::npc::NpcKind::SkeletronHand {
             skeletron_hand_bone_dust(
-                n.x, n.y, hw, n.ai[0], head.x, head.y, hx as i32, hy as i32,
+                limb_x, limb_y, hw, n.ai[0], head.x, head.y, hx as i32, hy as i32,
                 allow_misc_dust, rng, dust, ctx, world,
             );
         } else {
             prime_limb_bone_dust(
-                n.x, n.y, hw, n.ai[0], head.x, head.y, hx as i32, hy as i32,
+                limb_x, limb_y, hw, n.ai[0], head.x, head.y, hx as i32, hy as i32,
                 allow_misc_dust, rng, dust, ctx, world,
             );
         }
@@ -300,8 +327,8 @@ pub(crate) fn spawn_bone_arm_dust<R: DustRng>(
 }
 
 /// Sites 14/15/16 — `DrawNPCDirect`'s `type == 398` Moon Lord core arm
-/// (`Main.cs:24701-24764`), the first three of the four `flag8`-gated
-/// type-6 puffs (the fourth, `:24756`, is g13's). The caller resolves
+/// (`Main.cs:25267-25330`), the first three of the four `flag8`-gated
+/// type-6 puffs (the fourth, `:25322`, is g13's). The caller resolves
 /// the arm geometry (the 397-hand scan + `vector32`/`vector33`, the
 /// shared enclosing-arm context cited in both batches): `anchor` =
 /// `vector32` (`center2 + (220,-60) * side`), `pull` = `vector33`
@@ -309,7 +336,7 @@ pub(crate) fn spawn_bone_arm_dust<R: DustRng>(
 /// C# order: site 14 at `anchor + pull` BEFORE the arm sprite draw,
 /// sites 15 (`anchor`) and 16 (`center`) AFTER it — no RNG between
 /// them but the pool internals, so the dust-stream order is 14/15/16.
-/// **`flag8` is dead** (`Main.cs:24703`, never set true): the live
+/// **`flag8` is dead** (`Main.cs:25269`, never set true): the live
 /// caller passes `false` and nothing spawns or draws.
 pub fn moon_lord_core_dust(
     flag8: bool,
@@ -324,14 +351,14 @@ pub fn moon_lord_core_dust(
     if !flag8 {
         return;
     }
-    // `:24736` — before the arm draw.
+    // `:25302` — before the arm draw.
     let idx = dust.new_dust(rng, ctx, world, anchor + pull, 0, 0, 6, 0.0, 0.0, 0, Color::default(), 1.0);
     dust.slot_mut(idx).no_gravity = true;
     // The arm sprite draw sits here (unported, no RNG).
-    // `:24748` — after the arm draw.
+    // `:25314` — after the arm draw.
     let idx = dust.new_dust(rng, ctx, world, anchor, 0, 0, 6, 0.0, 0.0, 0, Color::default(), 1.0);
     dust.slot_mut(idx).no_gravity = true;
-    // `:24752`.
+    // `:25318`.
     let idx = dust.new_dust(rng, ctx, world, center, 0, 0, 6, 0.0, 0.0, 0, Color::default(), 1.0);
     dust.slot_mut(idx).no_gravity = true;
 }
@@ -525,7 +552,7 @@ mod tests {
             assert!(d.no_gravity);
         }
         // The 0×0 box still rolls the default block: position = arg +
-        // Next(1) + 4 (`Dust.cs:170-171`) — mirror each spawn exactly.
+        // Next(1) + 4 (`Dust.cs:177-178`) — mirror each spawn exactly.
         let mut mp = DustPool::new();
         let mut mr = UnifiedRandom::new(31);
         for (k, pos) in [anchor + pull, anchor, center].iter().enumerate() {
@@ -538,7 +565,7 @@ mod tests {
     }
 
     /// W4-g12 render-sweep-2: the bone-arm SPRITE half's anchors and
-    /// rotations match the C# walk (`Main.cs:22725-22738`), and the
+    /// rotations match the C# walk (`Main.cs:23155-23168`), and the
     /// second leg's anchor is the dust tip's anchor BEFORE the (16,6)
     /// nudge — the two halves ride the same `bone_arm_leg` geometry.
     #[test]

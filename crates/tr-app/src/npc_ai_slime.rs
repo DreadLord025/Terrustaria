@@ -1359,11 +1359,22 @@ pub fn ai_001_slimes(
                 npc.vy -= gravity * 0.6;
             }
             150 => {
-                // :61508-61524 — the Web Slime's `Next(120)` gate; the
-                // `PlaceTile(51)` body needs the world edit seam. The roll
-                // is server-side only (`Main.netMode != 1`, :61511).
-                if ctx.net_mode != 1 {
-                    let _web_gate = rng.next_max(120) == 0;
+                // :61508-61524 — the Web Slime: the `Next(120)` gate is
+                // server-side only (`Main.netMode != 1`, :61511); on a hit the
+                // two tile-coordinate rolls (`Next((int)(Left.X/16f),
+                // (int)(Right.X/16f)+1)` and the Y twin, :61513-61514) are
+                // consumed in source order. `PlaceTile(51, mute: true)` +
+                // `SendTileSquare` (:61515-61522, inactive cell only) needs
+                // the world-edit seam (deferred, cross-file).
+                if ctx.net_mode != 1 && rng.next_max(120) == 0 {
+                    let _num12 = rng.next_range(
+                        (npc.x / 16.0) as i32,
+                        ((npc.x + w) / 16.0) as i32 + 1,
+                    );
+                    let _num13 = rng.next_range(
+                        (npc.y / 16.0) as i32,
+                        ((npc.y + h) / 16.0) as i32 + 1,
+                    );
                 }
             }
             3086 => {
@@ -1389,22 +1400,77 @@ pub fn ai_001_slimes(
                 npc.buffs.buff_immune[39] = true;
             }
             5395 => {
-                // :61551-61562 — the Poo Slime's `Next(30)` particle gate.
-                let _poo_gate = rng.next_max(30) == 0;
+                // :61551-61562 — the Poo Slime: `Next(30) == 0`; on a hit
+                // `NextVector2FromRectangle(Hitbox)` = 2 `NextFloat`
+                // (Utils.cs:1283-1285, the integer-truncated top-left). The
+                // PooFly particle request (:61557-61560) has no seam here.
+                if rng.next_max(30) == 0 {
+                    let _px = (npc.x as i32) as f32 + rng.next_float() * wi as f32;
+                    let _py = (npc.y as i32) as f32 + rng.next_float() * hi as f32;
+                }
             }
             1124 if ctx.net_mode != 1 => {
-                // :61563-61580 — the Hive Slime: `Next(60) == 7` gates the
-                // 210/211 minion spawn (the `NewNPC` seam — deferred).
-                let _hive_gate = rng.next_max(60) == 7;
+                // :61563-61580 — the Hive Slime: `Next(60) == 7` AND
+                // `target >= 0 && Collision.CanHit(this, Main.player[target])`;
+                // on a hit `Next(210, 212)` (210/211 = Bee/BeeSmall), the
+                // `NewNPC` (bottom-centre `(int)Center`), then
+                // `Next(-20, 21)` for `velocity.X * 0.1` before `Normalize()*3`,
+                // `localAI[0] = ai[1] = 60`, `CanBeReplacedByOtherNPCs`.
+                if rng.next_max(60) == 7 {
+                    if let Some(p) = target_of(npc, ctx.players) {
+                        if slime_can_hit(world, npc.x, npc.y, w, h, p) {
+                            let num14 = rng.next_range(210, 212);
+                            let vx_roll = rng.next_range(-20, 21) as f32 * 0.1;
+                            let (nx, ny) = normalize_xna(vx_roll, -1.0);
+                            let kind = if num14 == 210 {
+                                NpcKind::Bee
+                            } else {
+                                NpcKind::BeeSmall
+                            };
+                            let (cx, cy) = npc.center();
+                            npc.wants_npc_spawn.push(crate::npc::NpcSpawnRequest {
+                                kind,
+                                x: (cx as i32) as f32,
+                                y: (cy as i32) as f32,
+                                vx: nx * 3.0,
+                                vy: ny * 3.0,
+                                ai0: 0.0,
+                                ai1: 60.0,
+                                ai2: 0.0,
+                                ai3: 0.0,
+                                producer_uid: npc.uid,
+                                backref_slot: None,
+                            });
+                        }
+                    }
+                }
             }
             1125 => {
                 // :61581-61584 — the Honey Slime is name-only.
             }
             314 => {
-                // :61585-61610 — the Herb Slime: the `Next(60)` dust gate,
-                // the light, then the `Next(180)` herb-placement gate
-                // (the `PlaceSuitableHerbHere` body is a world edit — deferred).
-                let _herb_gate = rng.next_max(60) == 0;
+                // :61585-61610 — the Herb Slime: the `Next(60)` gate then
+                // `Dust.NewDust(position, width, height, 41, 0, 0, 250,
+                // default, 0.8)` (queued; the pool allocator draws replay on
+                // the same stream at the `fx.dust` drain), the light, then the
+                // `Next(180)` herb-placement gate (`PlaceSuitableHerbHere` +
+                // `localAI[3]++` is a world edit — deferred, cross-file).
+                if rng.next_max(60) == 0 {
+                    fx.dust.push(SlimeDustSpawn {
+                        x: npc.x,
+                        y: npc.y,
+                        width: wi,
+                        height: hi,
+                        dust_type: 41,
+                        speed_x: 0.0,
+                        speed_y: 0.0,
+                        alpha: 250,
+                        color: [0; 4],
+                        scale: 0.8,
+                        velocity_scale: 1.0,
+                        no_gravity: false,
+                    });
+                }
                 let (cx, cy) = npc.center();
                 npc.wants_ai_light
                     .push(((cx / 16.0) as i32, (cy / 16.0) as i32, [0.4, 0.9, 1.0]));
@@ -1419,20 +1485,84 @@ pub fn ai_001_slimes(
                 }
             }
             1345 => {
-                // :61619-61636 — the Confetti Slime's two gates (the dust/gore
-                // bodies are the particle seams).
-                let _confetti_gate = rng.next_max(30) == 0;
-                let _gore_gate = rng.next_max(60) == 0;
+                // :61619-61636 — the Confetti Slime: `Next(30) == 0` →
+                // `Next(139, 143)` dust type + `Dust.NewDust(..., 0, -10, 0,
+                // default, 1.2)` (queued) then the `Next(-30, 31)` scale and
+                // `Next(-50, 51)` velocity.X jitters; `Next(60) == 0` →
+                // `Next(276, 283)` gore type + `Gore.NewGore`'s own two rolls
+                // (`Next(10, 31)`, `Next(-20, 21)`, Gore.cs:1401-1402) + the
+                // `Next(-20, 21)` scale and `Next(-50, 51)` velocity.X
+                // jitters. Gore has no seam here; all draws are consumed.
+                if rng.next_max(30) == 0 {
+                    let num18 = rng.next_range(139, 143);
+                    fx.dust.push(SlimeDustSpawn {
+                        x: npc.x,
+                        y: npc.y,
+                        width: wi,
+                        height: hi,
+                        dust_type: num18,
+                        speed_x: 0.0,
+                        speed_y: -10.0,
+                        alpha: 0,
+                        color: [0; 4],
+                        scale: 1.2,
+                        velocity_scale: 1.0,
+                        no_gravity: false,
+                    });
+                    let _scale_jitter = rng.next_range(-30, 31);
+                    let _vx_jitter = rng.next_range(-50, 51);
+                }
+                if rng.next_max(60) == 0 {
+                    let _num20 = rng.next_range(276, 283);
+                    let _gore_vy = rng.next_range(10, 31);
+                    let _gore_vx = rng.next_range(-20, 21);
+                    let _gore_scale = rng.next_range(-20, 21);
+                    let _gore_vx2 = rng.next_range(-50, 51);
+                }
             }
             1103 => {
-                // :61637-61654 — the Slush Slime's `Next(3)` gate.
+                // :61637-61654 — the Slush Slime: `Next(3) == 0` →
+                // `Dust.NewDustDirect(pos - 2, w + 4, h + 4, 135, vx*0.4,
+                // vy*0.4, 100, default, 2.5)` (queued: noGravity, `velocity *=
+                // 1.8`; the `velocity.Y -= 0.75` and the `Next(4) == 0`
+                // noGravity=false / `scale *= 0.5` post-writes are
+                // `SlimeDustSpawn` field gaps — cross-file drain), then
+                // `Next(4) == 0`.
                 if rng.next_max(3) == 0 {
+                    fx.dust.push(SlimeDustSpawn {
+                        x: npc.x - 2.0,
+                        y: npc.y - 2.0,
+                        width: wi + 4,
+                        height: hi + 4,
+                        dust_type: 135,
+                        speed_x: npc.vx * 0.4,
+                        speed_y: npc.vy * 0.4,
+                        alpha: 100,
+                        color: [0; 4],
+                        scale: 2.5,
+                        velocity_scale: 1.8,
+                        no_gravity: true,
+                    });
                     let _scale_gate = rng.next_max(4) == 0;
                 }
             }
             593 => {
-                // :61655-61672 — the Snow Slime's `Next(3)` gate.
+                // :61655-61672 — the Snow Slime (the Slush twin, type 135).
                 if rng.next_max(3) == 0 {
+                    fx.dust.push(SlimeDustSpawn {
+                        x: npc.x - 2.0,
+                        y: npc.y - 2.0,
+                        width: wi + 4,
+                        height: hi + 4,
+                        dust_type: 135,
+                        speed_x: npc.vx * 0.4,
+                        speed_y: npc.vy * 0.4,
+                        alpha: 100,
+                        color: [0; 4],
+                        scale: 2.5,
+                        velocity_scale: 1.8,
+                        no_gravity: true,
+                    });
                     let _scale_gate = rng.next_max(4) == 0;
                 }
             }
@@ -1476,6 +1606,46 @@ pub fn ai_001_slimes(
                     npc.x -= (nw / 2) as f32;
                     npc.y -= nh as f32;
                 }
+                // :61718-61728 — the two UNCONDITIONAL `Dust.NewDust` bodies
+                // (every tick): type 6 (vx*0.2, vy*0.2, alpha 100, scale 1.7,
+                // then `scale *= 0.6`, `velocity *= 2`, `velocity.Y -= 2`) and
+                // type 31 (alpha 50; `scale = 0.1 + Next(5)*0.1`,
+                // `fadeIn = 1.5 + Next(5)*0.1`, `velocity.Y -= 5`,
+                // noGravity). Both are queued; the two `Next(5)` draws are
+                // consumed here in source order and the pool allocator draws
+                // replay on the same stream at the `fx.dust` drain (the
+                // `velocity.Y -= 2/-5` and type-31 scale/fade post-writes are
+                // `SlimeDustSpawn` field gaps — cross-file drain).
+                fx.dust.push(SlimeDustSpawn {
+                    x: npc.x,
+                    y: npc.y,
+                    width: wi,
+                    height: hi,
+                    dust_type: 6,
+                    speed_x: npc.vx * 0.2,
+                    speed_y: npc.vy * 0.2,
+                    alpha: 100,
+                    color: [0; 4],
+                    scale: 1.7 * 0.6,
+                    velocity_scale: 2.0,
+                    no_gravity: false,
+                });
+                let _scale_roll = rng.next_max(5);
+                let _fade_roll = rng.next_max(5);
+                fx.dust.push(SlimeDustSpawn {
+                    x: npc.x,
+                    y: npc.y,
+                    width: wi,
+                    height: hi,
+                    dust_type: 31,
+                    speed_x: 0.0,
+                    speed_y: 0.0,
+                    alpha: 50,
+                    color: [0; 4],
+                    scale: 1.0,
+                    velocity_scale: 1.0,
+                    no_gravity: true,
+                });
             }
             215 | 5484 | 5485 | 5499..=5509 => {
                 // :61730-61737 — the voice-change item's HP row

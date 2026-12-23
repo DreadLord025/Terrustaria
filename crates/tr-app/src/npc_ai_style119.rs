@@ -1,33 +1,35 @@
 //! The aiStyle-119 family — the Dandelion
-//! (`NPC.AI_119_Dandelion`, `NPC.cs:46984-47069`, dispatched at
-//! `:41096-41099`). W4-d33, research/25 row 119, CODE-ONLY MODE (no
+//! (`NPC.AI_119_Dandelion`, `NPC.cs:47559-47645`, dispatched at
+//! `:41561-41564`). W4-d33, research/25 row 119, CODE-ONLY MODE (no
 //! compiler invoked; the witness tests below are written, not run).
 //!
 //! ## Census
 //!
 //! The family has exactly ONE vanilla member: the Dandelion 628
-//! (`NPCID.Dandelion`, `ID/NPCID.cs:11933`; `SetDefaults` row
-//! `NPC.cs:17072-17084`). The census of `this.aiStyle = 119;` returns
-//! exactly that one hit (`:17076`) — no projectile-space user. The
-//! port's roster has no dandelion kind — the module lands UNWIRED (the
-//! `npc_ai_style73.rs` precedent).
+//! (`NPCID.Dandelion`, `ID/NPCID.cs:12327`; `SetDefaults` row
+//! `NPC.cs:17116-17128`). The census of `this.aiStyle = 119;` returns
+//! exactly that one hit (`:17120`) — no projectile-space user. The
+//! port's roster has `NpcKind::Dandelion` (`npc.rs`, `npc/data.rs`
+//! `aiStyle 119`, render row `render/entities.rs`): the AI and the
+//! FindFrame case 628 ([`dandelion_find_frame`] via
+//! `Npc::find_frame_inner`) are WIRED.
 //!
 //! ## The machine
 //!
 //! The ROOTED wind-turret: it never moves (no velocity write anywhere
 //! in the arm). It only fires seeds downwind at a nearby player.
 //!
-//! The despawn clamp (`:46986-46989`): a non-happy-windy day caps
+//! The despawn clamp (`:47561-47564`): a non-happy-windy day caps
 //! `timeLeft` at 10 (the port's `despawn_timer`).
 //!
-//! The downwind pick (`:46993-47002`):
+//! The downwind pick (`:47568-47577`):
 //! `NPCUtils.TargetClosestDownwindFromNPC(this, 600)` — the
 //! player-only search with the `DownwindFromNPC` filter (active,
 //! !dead, `|dy| < 100`, `|dx| < 600`, `sign(dx) == sign(wind)`); the
 //! `flag` re-checks the SAME conditions against the picked target's
 //! INTEGER hitbox centre (`num = dx`, `num2 = |dx|`).
 //!
-//! State 1 (`:47003-47058`, the armed turret): `localAI[0] = 0`, then
+//! State 1 (`:47578-47633`, the armed turret): `localAI[0] = 0`, then
 //! `num2 < 500` sets it 1 (the close-range lock). The client RETURNS.
 //! `!flag` disarms to 0. Else the `localAI[0] != 1` RETURNS (the
 //! far-but-downwind hold); `localAI[1]++`; past 80 disarms to 0; at
@@ -40,7 +42,7 @@
 //! `Center + offset + (num3*6, 0)` — type 836 DandelionSeed, damage 7,
 //! knockback 1, `ai1 = target`. netUpdate.
 //!
-//! State 0 (`:47059-47068`, the idle): both localAI zero; the
+//! State 0 (`:47635-47644`, the idle): both localAI zero; the
 //! non-client `& flag` (the NON-short-circuit `&`) arms to 1.
 //!
 //! ## RNG order (by construction)
@@ -52,22 +54,23 @@
 //!
 //! ## FindFrame case 628
 //!
-//! `NPC.cs:77103-77201`: the `spriteDirection = !(WindForVisuals > 0)
-//! ? 1 : -1` write; the bestiary-dummy arm (the documented skip); the
-//! four LIVE arms — ai[0]==0 the 6-frame sway (the row-6 hold, the
-//! `1 + 0.5*|wind|` counter over 8), localAI[0]==0 the 4-tick
-//! 6↔7..10 cycle, localAI[0]==1 the `Lerp(7, 20, counter/80)` charge
-//! strip (the >19 cap, the >16 subtract-9 fold, the 80 wrap).
-//! `Main.npcFrameCount[628] = 17`. [`dandelion_find_frame`] ports the
-//! live machine (the style73 convention).
-#![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
+//! `NPC.cs:78055-78154`: the `spriteDirection = !(WindForVisuals > 0)
+//! ? 1 : -1` write (`:78056`); the bestiary-dummy 6-frame arm
+//! (`:78057-78073`); the three LIVE arms — ai[0]==0 the 6-frame sway
+//! (the row-6 hold, the `1 + 0.5*|wind|` counter over 8), localAI[0]==0
+//! the 4-tick 6↔7..10 cycle, localAI[0]==1 the `Lerp(7, 20, counter/80)`
+//! charge strip (the >19 cap, the >16 subtract-9 fold, the 80 wrap).
+//! `Main.npcFrameCount[628] = 17` (`Main.cs:2047`/`:2111`).
+//! [`dandelion_find_frame`] ports the machine and is wired through
+//! `Npc::find_frame_inner`'s `NpcKind::Dandelion` arm.
+#![allow(dead_code)] // DANDELION / DANDELION_FRAME_COUNT are asserted by the witness tests
 
 use crate::npc::Npc;
 use crate::npc_target::TargetCandidate;
 use glam::Vec2;
 use tr_core::{UnifiedRandom, World};
 
-/// The type-628 `SetDefaults` row (`NPC.cs:17072-17084`), verbatim.
+/// The type-628 `SetDefaults` row (`NPC.cs:17116-17128`), verbatim.
 pub struct DandelionDefaults {
     pub width: i32,
     pub height: i32,
@@ -83,7 +86,7 @@ pub struct DandelionDefaults {
     pub value: f32,
 }
 
-/// `NPC.cs:17072-17084` — `else if (this.type == 628)`.
+/// `NPC.cs:17116-17128` — `else if (type == 628)`.
 pub const DANDELION: DandelionDefaults = DandelionDefaults {
     width: 22,
     height: 40,
@@ -97,8 +100,9 @@ pub const DANDELION: DandelionDefaults = DandelionDefaults {
     value: 50.0,
 };
 
-/// `Main.npcFrameCount[628]` = 17 (`Main.cs:67146`, the 620-629 row:
-/// `21, 1, 1, 1, 11, 12, 6, 6, 17, 6` — index 628 is the 9th entry).
+/// `Main.npcFrameCount[628]` = 17 (`Main.cs:2111`, the 620-629 row of
+/// the array declared at `Main.cs:2047`: `21, 1, 1, 1, 11, 12, 6, 6,
+/// 17, 6` — index 628 is the 9th entry).
 pub const DANDELION_FRAME_COUNT: u32 = 17;
 
 /// The per-tick environment.
@@ -108,9 +112,9 @@ pub struct Style119Env<'a> {
     /// The `Main.player[]` slots as the downwind search sees them.
     pub players: &'a [TargetCandidate],
     /// `Main.windSpeedCurrent` — the downwind sign gate (also
-    /// `WindForVisuals`, `Main.cs:2823`).
+    /// `WindForVisuals`, `Main.cs:1362`/`:3033`).
     pub wind_speed_current: f32,
-    /// `Main.IsItAHappyWindyDay` (`Main.cs:2903`,
+    /// `Main.IsItAHappyWindyDay` (`Main.cs:3115`,
     /// `_shouldUseWindyDayMusic`) — the despawn clamp.
     pub happy_windy_day: bool,
     /// `Main.netMode`.
@@ -128,7 +132,7 @@ pub struct DandelionSeed {
     pub vy: f32,
     pub damage: i32,
     pub knock_back: f32,
-    /// The `ai1 = this.target` spawn argument (`:47053`).
+    /// The `ai1 = this.target` spawn argument (`:47629`).
     pub ai1: f32,
 }
 
@@ -139,14 +143,15 @@ pub struct Style119Outcome {
     pub shots: Vec<DandelionSeed>,
 }
 
-/// `NPCUtils.TargetClosestDownwindFromNPC` (`NPCUtils.cs:298-310`)
-/// over the env slice: the player-only `DownwindFromNPC` filter
-/// (`:38-48` — active, !dead, `|dy| < 100`, `|dx| < 600`, the
-/// wind-sign match), the Distance − aggro pick (the direction-0
-/// no-aggro +1000 penalty), the tank-pet arm (`:244-256` —
+/// `NPCUtils.TargetClosestDownwindFromNPC`
+/// (`Utilities/NPCUtils.cs:298-310`) over the env slice: the player-only
+/// `DownwindFromNPC` filter (`:38-47` — active, !dead, `|dy| < 100`,
+/// `|dx| < 600`, the wind-sign match), the Distance − aggro pick (the
+/// direction-0 no-aggro +1000 penalty), the tank-pet arm (`:244-256` —
 /// Distance − 200, both `< best` and `< 200`, plus the 1×1
 /// `Collision.CanHit` centre walk), then `ShouldFaceTarget` +
-/// `FaceTarget` (NPC/TankPet face unconditionally, `NPC.cs:78570`).
+/// `FaceTarget` (NPC/TankPet face unconditionally, `NPC.cs:78569-78571`,
+/// `FaceTarget` `:78599-78603`).
 /// RNG-free.
 fn target_closest_downwind(npc: &mut Npc, env: &Style119Env<'_>) {
     let (w, h) = npc.size();
@@ -170,7 +175,7 @@ fn target_closest_downwind(npc: &mut Npc, env: &Style119Env<'_>) {
         let dx = pcx - center.x;
         let dy = (pcy - center.y).abs();
         let adx = dx.abs();
-        // The DownwindFromNPC filter (NPCUtils.cs:43-47).
+        // The DownwindFromNPC filter (Utilities/NPCUtils.cs:42-46).
         if !(dy < 100.0
             && adx < 600.0
             && ((dx > 0.0 && env.wind_speed_current > 0.0)
@@ -248,7 +253,7 @@ fn target_closest_downwind(npc: &mut Npc, env: &Style119Env<'_>) {
         }
     };
     if face {
-        // FaceTarget (NPC.cs:77646-77650) — the INTEGER rect centre.
+        // FaceTarget (NPC.cs:78599-78603) — the INTEGER rect centre.
         let r = npc.target_rect;
         let rcx = (r.0 + r.2 / 2) as f32;
         let rcy = (r.1 + r.3 / 2) as f32;
@@ -257,18 +262,18 @@ fn target_closest_downwind(npc: &mut Npc, env: &Style119Env<'_>) {
     }
 }
 
-/// One fixed step of the aiStyle-119 arm (`NPC.cs:46984-47069`), in C#
+/// One fixed step of the aiStyle-119 arm (`NPC.cs:47559-47645`), in C#
 /// order. The dandelion is ROOTED — the arm never writes velocity; the
 /// caller drains [`Style119Outcome`] only.
 pub fn style119_step(npc: &mut Npc, env: &mut Style119Env<'_>) -> Style119Outcome {
     let mut out = Style119Outcome::default();
-    // `:46986-46989` — the despawn clamp.
+    // `:47561-47564` — the despawn clamp.
     if !env.happy_windy_day && npc.despawn_timer > 10 {
         npc.despawn_timer = 10;
     }
     let (w, h) = npc.size();
     let center = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
-    // `:46993-47002` — the downwind pick + the flag re-check.
+    // `:47568-47577` — the downwind pick + the flag re-check.
     target_closest_downwind(npc, env);
     let mut flag = false;
     let mut num = 0.0f32; // dx
@@ -288,7 +293,7 @@ pub fn style119_step(npc: &mut Npc, env: &mut Style119Env<'_>) -> Style119Outcom
         }
     }
     if npc.ai[0] == 1.0 {
-        // `:47003-47058` — the armed turret.
+        // `:47578-47633` — the armed turret.
         npc.local_ai[0] = 0.0;
         if num2 < 500.0 {
             npc.local_ai[0] = 1.0;
@@ -311,7 +316,7 @@ pub fn style119_step(npc: &mut Npc, env: &mut Style119Env<'_>) -> Style119Outcom
                 if npc.local_ai[1] != 40.0 {
                     return out;
                 }
-                // `:47037-47054` — the seed burst. The C# loop test is
+                // `:47612-47631` — the seed burst. The C# loop test is
                 // `i < 1 + Main.rand.Next(3)`, i.e. the bound is a
                 // side-effecting expression re-drawn on EVERY iteration
                 // (one extra `Next(3)` at the terminating test).
@@ -348,7 +353,7 @@ pub fn style119_step(npc: &mut Npc, env: &mut Style119Env<'_>) -> Style119Outcom
             }
         }
     } else if npc.ai[0] == 0.0 {
-        // `:47059-47068` — the idle.
+        // `:47635-47644` — the idle.
         npc.local_ai[0] = 0.0;
         npc.local_ai[1] = 0.0;
         if (env.net_mode != 1) & flag {
@@ -359,10 +364,12 @@ pub fn style119_step(npc: &mut Npc, env: &mut Style119Env<'_>) -> Style119Outcom
     out
 }
 
-/// `NPC.FindFrame` case 628 (`NPC.cs:77103-77201` — the LIVE machine
-/// (the bestiary-dummy arm is the documented skip). `frame_row` is
-/// `frame.Y / num`; `wind` is `Main.WindForVisuals`. The
-/// `spriteDirection = !(wind > 0) ? 1 : -1` write is the caller's.
+/// `NPC.FindFrame` case 628 (`NPC.cs:78055-78154`) — the LIVE machine.
+/// `frame_row` is `frame.Y / num`; `wind` is `Main.WindForVisuals`
+/// (`Main.cs:3033`); `is_bestiary_dummy` is `IsABestiaryIconDummy`.
+/// Returns `(row, frameCounter, spriteDirection)`: C# writes
+/// `spriteDirection = !(wind > 0) ? 1 : -1` first (`:78056`) and forces
+/// it to 1 in the bestiary-dummy arm (`:78061`).
 /// `NPC.frameCounter` is a DOUBLE (`NPC.cs:6499`): the sway increment is
 /// computed in f32 (`1f + 0.5f * |wind|`, `:78080`) then added as f64.
 pub fn dandelion_find_frame(
@@ -371,11 +378,29 @@ pub fn dandelion_find_frame(
     ai0: f32,
     local_ai0: f32,
     wind: f32,
-) -> (u32, f64) {
+    is_bestiary_dummy: bool,
+) -> (u32, f64, i32) {
     let mut row = frame_row;
     let mut counter = frame_counter;
+    let mut sprite_dir = if wind > 0.0 { -1 } else { 1 };
+    if is_bestiary_dummy {
+        // `:78057-78073` — the 6-frame bestiary-dummy arm.
+        let mut n = row;
+        let num22 = 5.0f64;
+        sprite_dir = 1;
+        counter += 1.0;
+        if counter > num22 {
+            counter -= num22;
+            n += 1;
+            if n > 5 {
+                n = 0;
+            }
+            row = n;
+        }
+        return (row, counter, sprite_dir);
+    }
     if ai0 == 0.0 {
-        // `:77122-77154` — the 6-frame sway.
+        // `:78074-78107` — the 6-frame sway.
         let rate = 8.0f64; // num24
         if row == 6 {
             counter += (1.0f32 + 0.5 * wind.abs()) as f64;
@@ -383,12 +408,12 @@ pub fn dandelion_find_frame(
                 counter -= rate;
                 row = 0;
             }
-            return (row, counter);
+            return (row, counter, sprite_dir);
         }
         if row > 5 {
             row = 6;
             counter = 0.0;
-            return (row, counter);
+            return (row, counter, sprite_dir);
         }
         counter += (1.0f32 + 0.5 * wind.abs()) as f64;
         if counter > rate {
@@ -399,7 +424,7 @@ pub fn dandelion_find_frame(
             }
         }
     } else if local_ai0 == 0.0 {
-        // `:77155-77181` — the 4-tick 6↔7..10 cycle.
+        // `:78108-78134` — the 4-tick 6↔7..10 cycle.
         counter += 1.0;
         if counter > 4.0 {
             counter = 0.0;
@@ -415,7 +440,7 @@ pub fn dandelion_find_frame(
             }
         }
     } else if local_ai0 == 1.0 {
-        // `:77182-77200` — the charge strip.
+        // `:78135-78153` — the charge strip.
         // `:78138` — `(int)MathHelper.Lerp(7f, 20f, (float)frameCounter / 80f)`:
         // the cast to f32 happens BEFORE the divide, so the lerp argument
         // is f32 even though the counter accumulates in f64.
@@ -432,7 +457,7 @@ pub fn dandelion_find_frame(
             counter = 0.0;
         }
     }
-    (row, counter)
+    (row, counter, sprite_dir)
 }
 
 #[cfg(test)]
@@ -471,7 +496,7 @@ mod tests {
         World::new("t".into(), 400, 300)
     }
 
-    /// `NPC.cs:17072-17084` — the SetDefaults row, field by field.
+    /// `NPC.cs:17116-17128` — the SetDefaults row, field by field.
     #[test]
     fn w4_d33_s119_the_defaults_row() {
         let d = &DANDELION;
@@ -485,7 +510,7 @@ mod tests {
         assert_eq!(DANDELION_FRAME_COUNT, 17);
     }
 
-    /// `:46986-46989` — the non-happy-windy despawn clamp.
+    /// `:47561-47564` — the non-happy-windy despawn clamp.
     #[test]
     fn w4_d33_s119_the_despawn_clamp() {
         let w = air();
@@ -509,7 +534,7 @@ mod tests {
         assert_eq!(n.despawn_timer, 750, "the happy day keeps it");
     }
 
-    /// `:47059-47068` — the idle arms only when the downwind flag
+    /// `:47635-47644` — the idle arms only when the downwind flag
     /// holds (the player downwind, near, level).
     #[test]
     fn w4_d33_s119_the_idle_arms_downwind() {
@@ -536,11 +561,11 @@ mod tests {
         assert_eq!(n.ai[0], 0.0, "no arm against the wind");
     }
 
-    /// `NPCUtils.cs:244-256` — the downwind pick lets the owning player's
+    /// `Utilities/NPCUtils.cs:244-256` — the downwind pick lets the owning player's
     /// tank pet win on `distance − 200` beating the player metric and
     /// being `< 200` itself, with a clear 1×1 centre walk; the target
     /// rect then comes from the projectile and the TankPet arm faces
-    /// unconditionally (`NPC.cs:78570-78571`).
+    /// unconditionally (`NPC.cs:78569-78571`).
     #[test]
     fn w4_d33_s119_the_tank_pet_steals_the_downwind_pick() {
         let w = air();
@@ -573,7 +598,7 @@ mod tests {
         assert_eq!(n.direction_y, -1, "the pet centre is above the NPC");
     }
 
-    /// `:47037-47054` — the seed burst at localAI[1]==40: the
+    /// `:47612-47631` — the seed burst at localAI[1]==40: the
     /// 1+Next(3) count, the per-seed Next(-2,10)/Next(-6,6), the 836
     /// type, damage 7, knockback 1, the vy>-3 floor.
     #[test]
@@ -622,7 +647,7 @@ mod tests {
         assert!(out.shots.is_empty());
     }
 
-    /// `:47021-47030` — the far-but-downwind hold (localAI[0]!=1)
+    /// `:47596-47605` — the far-but-downwind hold (localAI[0]!=1)
     /// returns without firing; past 80 disarms.
     #[test]
     fn w4_d33_s119_the_hold_and_disarm() {
@@ -662,20 +687,28 @@ mod tests {
         assert_eq!(n.ai[0], 0.0, "the 80-tick disarm");
     }
 
-    /// `NPC.cs:77103-77201` — the sway, the cycle, the charge strip.
+    /// `NPC.cs:78055-78154` — the sway, the cycle, the charge strip,
+    /// the bestiary-dummy arm and the wind-based spriteDirection.
     #[test]
     fn w4_d33_s119_the_find_frame_arms() {
         // The sway: row 0, wind 0 → counter +1; at >8 advances.
-        assert_eq!(dandelion_find_frame(0, 0.0, 0.0, 0.0, 0.0), (0, 1.0));
-        assert_eq!(dandelion_find_frame(0, 8.0, 0.0, 0.0, 0.0), (1, 1.0));
+        assert_eq!(dandelion_find_frame(0, 0.0, 0.0, 0.0, 0.0, false), (0, 1.0, 1));
+        assert_eq!(dandelion_find_frame(0, 8.0, 0.0, 0.0, 0.0, false), (1, 1.0, 1));
         // The row-6 hold resets to 0.
-        assert_eq!(dandelion_find_frame(6, 8.0, 0.0, 0.0, 0.0), (0, 1.0));
+        assert_eq!(dandelion_find_frame(6, 8.0, 0.0, 0.0, 0.0, false), (0, 1.0, 1));
         // The cycle: row 6 → 7 at the 4-tick.
-        assert_eq!(dandelion_find_frame(6, 4.0, 1.0, 0.0, 0.0), (7, 0.0));
+        assert_eq!(dandelion_find_frame(6, 4.0, 1.0, 0.0, 0.0, false), (7, 0.0, 1));
         // The charge strip: counter 0 → Lerp(7,20,0)=7.
-        assert_eq!(dandelion_find_frame(0, 0.0, 1.0, 1.0, 0.0).0, 7);
+        assert_eq!(dandelion_find_frame(0, 0.0, 1.0, 1.0, 0.0, false).0, 7);
         // counter 80 → Lerp=20 → cap 19 → >16 subtract 9 → 10.
-        assert_eq!(dandelion_find_frame(0, 80.0, 1.0, 1.0, 0.0).0, 10);
+        assert_eq!(dandelion_find_frame(0, 80.0, 1.0, 1.0, 0.0, false).0, 10);
+        // `:78056`: spriteDirection = !(WindForVisuals > 0) ? 1 : -1.
+        assert_eq!(dandelion_find_frame(0, 0.0, 0.0, 0.0, 0.5, false).2, -1);
+        assert_eq!(dandelion_find_frame(0, 0.0, 0.0, 0.0, -0.5, false).2, 1);
+        // `:78057-78073`: the bestiary-dummy 6-frame arm wraps past 5
+        // and forces spriteDirection = 1.
+        assert_eq!(dandelion_find_frame(5, 5.0, 0.0, 0.0, 0.5, true), (0, 1.0, 1));
+        assert_eq!(dandelion_find_frame(0, 0.0, 0.0, 0.0, 0.5, true), (0, 1.0, 1));
     }
 
     /// The stream parity: 300 ticks match a cloned twin bit-for-bit.

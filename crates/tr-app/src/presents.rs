@@ -46,7 +46,7 @@
 
 #![allow(dead_code)] // the clicks.rs dispatch lands with the wiring commit
 
-use crate::boss_bags::{BagGrant, quick_spawn, range};
+use crate::boss_bags::{BagGrant, GrantSink, quick_spawn, range};
 use crate::prefix::PrefixRandom;
 
 /// The Christmas Present 1869 (`ItemID.cs:5421`).
@@ -61,10 +61,10 @@ pub const GOODIE_BAG: u16 = 1774;
 /// `Player.OpenPresent(int itemType)` (`Player.cs:7031-7150`): the
 /// else-if chance chain — exactly ONE arm grants (the first hit
 /// wins), the final else is the candy-cane food pick.
-pub fn open_present<R: PrefixRandom + ?Sized>(
+pub fn open_present<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     hard_mode: bool,
     rng: &mut R,
-    out: &mut Vec<BagGrant>,
+    out: &mut S,
 ) {
     // `:7034-7037` — the draw ALWAYS happens; the hardmode gate only
     // decides whether a hit grants (a pre-hardmode hit falls through).
@@ -149,10 +149,10 @@ pub fn open_present<R: PrefixRandom + ?Sized>(
 /// ONE `Next(14)` — 0 + hardmode → the Snow Globe; `<= 7` (including a
 /// pre-hardmode 0) → the Candy Cane Block; else the Green Candy Cane
 /// Block.
-pub fn open_legacy_present<R: PrefixRandom + ?Sized>(
+pub fn open_legacy_present<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     hard_mode: bool,
     rng: &mut R,
-    out: &mut Vec<BagGrant>,
+    out: &mut S,
 ) {
     let num = rng.next_max(14); // `:7155`
     if num == 0 && hard_mode {
@@ -169,7 +169,7 @@ pub fn open_legacy_present<R: PrefixRandom + ?Sized>(
 /// `Player.OpenGoodieBag(int itemType)` (`Player.cs:9502-9585`): the
 /// two 1/150 rare early-returns, the 1/4 Rotten Egg, the 1/10 painting
 /// pick, then the 19-way costume switch.
-pub fn open_goodie_bag<R: PrefixRandom + ?Sized>(rng: &mut R, out: &mut Vec<BagGrant>) {
+pub fn open_goodie_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(rng: &mut R, out: &mut S) {
     // `:9505-9509` — the 1/150 Unlucky Yarn (the black-cat pet license).
     if rng.next_max(150) == 0 {
         quick_spawn(rng, out, 1810, 1);

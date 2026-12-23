@@ -298,9 +298,10 @@ mod npc_ai_style87;
 // the 477 kind + the axis arm wait on the roster wave (the style86
 // precedent; see the module doc).
 mod npc_ai_style88;
-// W4-d32 style 89: UNWIRED Mothron Egg machine (NPC.cs:38352-38393) -
-// the 478 kind + the axis arm wait on the roster wave (the style86
-// precedent; see the module doc).
+// W4-d32 style 89: WIRED Mothron Egg machine (NPC.cs:38352-38393) -
+// the 478 kind (NpcKind::MothronEgg) + the 89 axis arm
+// (npc.rs::axis_style89) are live; the Transform(479) drain resolves
+// NpcKind::MothronSpawn (see the module doc).
 mod npc_ai_style89;
 // W4-d32 style 90: UNWIRED Mothron Spawn machine (NPC.cs:38394-38628) -
 // the 479 kind + the axis arm wait on the roster wave (the style86

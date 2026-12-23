@@ -4168,6 +4168,28 @@ pub fn mass_wire_operation_step(
     can_place: &dyn Fn(&World, i32, i32) -> bool,
     cut_cache: &mut (i32, i32),
 ) -> MassStepOutcome {
+    mass_wire_operation_step_emit(
+        world, x, y, mode, wires_left, actuators_left, can_place, cut_cache,
+        &mut |_, _, _| {},
+    )
+}
+
+/// [`mass_wire_operation_step`] with the per-edit callback: `emit(kind, x, y)`
+/// fires for every `Place*`/`Kill*` with the C# `SendData(17, -1, -1, null,
+/// b14, pt.X, pt.Y)` kind (place 5/12/10/16/8, cut 6/13/11/17/9,
+/// `Wiring.cs:3437-3504`) in the step's Red → Green → Blue → Yellow →
+/// Actuator order. The msg-17 relay consumes it in L-walk order.
+pub fn mass_wire_operation_step_emit(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    mode: u8,
+    wires_left: &mut i32,
+    actuators_left: &mut i32,
+    can_place: &dyn Fn(&World, i32, i32) -> bool,
+    cut_cache: &mut (i32, i32),
+    emit: &mut dyn FnMut(u8, i32, i32),
+) -> MassStepOutcome {
     use crate::smart_cursor::multi_tool_mode as m;
     // `InWorld(pt.X, pt.Y, 1)` (`:3331`) — fluff 1.
     if x < 1 || y < 1 || x >= world.width - 1 || y >= world.height - 1 {
@@ -4180,19 +4202,20 @@ pub fn mass_wire_operation_step(
         return None;
     }
     let colors = [
-        (m::RED, WireColor::Red),
-        (m::GREEN, WireColor::Green),
-        (m::BLUE, WireColor::Blue),
-        (m::YELLOW, WireColor::Yellow),
+        (m::RED, WireColor::Red, 5u8, 6u8),
+        (m::GREEN, WireColor::Green, 12, 13),
+        (m::BLUE, WireColor::Blue, 10, 11),
+        (m::YELLOW, WireColor::Yellow, 16, 17),
     ];
     if mode & m::CUTTER == 0 {
-        for (bit, color) in colors {
+        for (bit, color, place_kind, _) in colors {
             if mode & bit != 0 && !world.wires.get(x, y, color) {
                 if *wires_left <= 0 {
                     return Some(false);
                 }
                 *wires_left -= 1;
                 crate::edit::place_wire(world, x, y, color); // `:3353` etc.
+                emit(place_kind, x, y); // `SendData(17, ...)` (`:3437` etc.)
             }
         }
         if mode & m::ACTUATOR != 0
@@ -4205,19 +4228,22 @@ pub fn mass_wire_operation_step(
             }
             *actuators_left -= 1;
             crate::edit::place_actuator(world, x, y); // `:3393`
+            emit(8, x, y); // `:3477`
         }
     }
     if mode & m::CUTTER != 0 {
-        for (bit, color) in colors {
+        for (bit, color, _, kill_kind) in colors {
             if mode & bit != 0
                 && world.wires.get(x, y, color)
                 && crate::edit::kill_wire(world, x, y, color)
             {
                 cut_cache.0 += 1; // `KillWire`'s cached `NewItem(530)` (`:3399` etc.)
+                emit(kill_kind, x, y); // `:3484` etc.
             }
         }
         if mode & m::ACTUATOR != 0 && crate::edit::kill_actuator(world, x, y) {
             cut_cache.1 += 1; // `KillActuator`'s cached `NewItem(849)` (`:3415`)
+            emit(9, x, y); // `:3500`
         }
     }
     Some(true)
@@ -4243,12 +4269,34 @@ pub fn mass_wire_operation_inner(
     can_place: &dyn Fn(&World, i32, i32) -> bool,
     cut_cache: &mut (i32, i32),
 ) {
+    mass_wire_operation_inner_emit(
+        world, ps, pe, dir, mode, wires_left, actuators_left, can_place, cut_cache,
+        &mut |_, _, _| {},
+    );
+}
+
+/// [`mass_wire_operation_inner`] with the per-edit callback of
+/// [`mass_wire_operation_step_emit`]: the C# `MassWireOperationStep`'s inline
+/// `SendData(17, …)` (`Wiring.cs:3437-3504`) fires from inside the L-walk, so
+/// the relay order is the path order and no bounding-box snapshot is needed.
+pub fn mass_wire_operation_inner_emit(
+    world: &mut World,
+    ps: (i32, i32),
+    pe: (i32, i32),
+    dir: bool,
+    mode: u8,
+    wires_left: &mut i32,
+    actuators_left: &mut i32,
+    can_place: &dyn Fn(&World, i32, i32) -> bool,
+    cut_cache: &mut (i32, i32),
+    emit: &mut dyn FnMut(u8, i32, i32),
+) {
     let num = (pe.0 - ps.0).signum();
     let num2 = (pe.1 - ps.1).signum();
     let mut pt = (0i32, 0i32);
     let mut halted = false;
-    let mut step = |world: &mut World, pt: (i32, i32), halted: &mut bool| {
-        let outcome = mass_wire_operation_step(
+    let mut step = |world: &mut World, pt: (i32, i32), halted: &mut bool, emit: &mut dyn FnMut(u8, i32, i32)| {
+        let outcome = mass_wire_operation_step_emit(
             world,
             pt.0,
             pt.1,
@@ -4257,6 +4305,7 @@ pub fn mass_wire_operation_inner(
             actuators_left,
             can_place,
             cut_cache,
+            emit,
         );
         if outcome == Some(false) {
             *halted = true;
@@ -4279,7 +4328,7 @@ pub fn mass_wire_operation_inner(
         } else {
             pt.0 = i;
         }
-        step(world, pt, &mut halted);
+        step(world, pt, &mut halted, emit);
         i += stride;
     }
     // The second leg (`:3285-3319`).
@@ -4299,12 +4348,12 @@ pub fn mass_wire_operation_inner(
         } else {
             pt.0 = i;
         }
-        step(world, pt, &mut halted);
+        step(world, pt, &mut halted, emit);
         i += stride;
     }
     // `if (!flag) MassWireOperationStep(user, pe, …)` (`:3320-3323`).
     if !halted {
-        mass_wire_operation_step(
+        mass_wire_operation_step_emit(
             world,
             pe.0,
             pe.1,
@@ -4313,6 +4362,7 @@ pub fn mass_wire_operation_inner(
             actuators_left,
             can_place,
             cut_cache,
+            emit,
         );
     }
 }

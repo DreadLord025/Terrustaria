@@ -31,6 +31,16 @@ pub enum Action {
     /// `UI.ResourcePacks` → `Main.OpenResourcePacksMenu(null)` — the port
     /// opens `FrontScreen::ResourcePackSelection` (W4-d84 row 5).
     ResourcePacks,
+    /// `menuMode = 12` (`Main.cs:50268-50273`, `:52047-52054`), also the
+    /// `UIMultiplayerLobby` Back (`UIMultiplayerLobby.cs:1543-1551`):
+    /// `LoadPlayers(); menuMultiplayer = true;
+    /// ClearPendingPlayerSelectCallbacks();
+    /// _pendingCharacterSelect = OpenMPLobbyUI_SetJoinPage; menuMode = 1`.
+    /// The App (`clicks.rs::begin_multiplayer`) opens `FrontScreen::CharSelect`
+    /// with the pending join-page callback; picking a character then opens the
+    /// multiplayer lobby's Join page (`OpenMPLobbyUI_SetJoinPage`,
+    /// `Main.cs:53754-53759`).
+    Multiplayer,
     /// menuMode 12 row 2 (`Main.cs:50704`, the `1 + num41` "Host & Play"
     /// write): `Main.LoadPlayers()` + `menuMultiplayer = true` +
     /// `menuServer = true` + `menuMode = 1` (`:50719-50725`). The App handler
@@ -221,6 +231,14 @@ impl Menu {
         match &item.act {
             Act::None => Action::None,
             Act::Nav(page) => {
+                // `menuMode = 0` row 1 (`Lang.menu[13]`, `Main.cs:50268-50273`):
+                // 10 + `menuMode = 12`, whose arm (`Main.cs:52047-52054`) is a
+                // redirect into the character select (`OpenMPLobbyUI_SetJoinPage`
+                // pending), not a drawn page. The App runs the transition.
+                if self.page == Page::Main && *page == Page::Multiplayer {
+                    self.pending_cue = Some("Menu_Open"); // `:50271` sound 10
+                    return Action::Multiplayer;
+                }
                 // The in-world keybinds screen's Back row returns to gameplay
                 // (`IngameFancyUI.Close`) instead of opening menuMode 11.
                 if self.in_game_keybinds {
@@ -349,6 +367,17 @@ impl Menu {
                 Action::ResourcePacks => {
                     self.pending_cue = Some("Menu_Open"); // `:48954`
                     Action::ResourcePacks
+                }
+                // `UIMultiplayerLobby.GoBackClick` (`UIMultiplayerLobby.cs:1543-
+                // 1551`): 11 + the same `menuMode = 12` transition back into the
+                // character select with the pending join page.
+                Action::Multiplayer => {
+                    self.pending_cue = Some(if self.page == Page::Multiplayer {
+                        "Menu_Close" // `:1545` sound 11
+                    } else {
+                        "Menu_Open"
+                    });
+                    Action::Multiplayer
                 }
                 // menuMode 12 row 2 (`Main.cs:50719-50725`): the row plays 10
                 // before `menuMode = 1`; the App sets `menuServer` and opens
@@ -747,6 +776,14 @@ impl Menu {
                     // (`IngameFancyUI.cs:167`).
                     self.pending_cue = Some("Menu_Close");
                     return Action::ReturnToWorld;
+                }
+                // `UIMultiplayerLobby.HandleBackButtonUsage` (`:1538-1551`):
+                // the lobby's gamepad Back is `GoBackClick` — 11 + the
+                // `menuMode = 12` transition into the character select with the
+                // pending join page, not the main menu.
+                if self.page == Page::Multiplayer {
+                    self.pending_cue = Some("Menu_Close");
+                    return Action::Multiplayer;
                 }
                 // The confirm pages walk no parent: vanilla's gamepad Back
                 // (`flag5`) ORs into the No branch (`Main.cs:49435-49438`,

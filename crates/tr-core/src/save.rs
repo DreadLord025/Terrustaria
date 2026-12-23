@@ -662,7 +662,9 @@ pub fn downgrade_trwld_header(bytes: &mut Vec<u8>, version: u32) {
     // rebase only for a pre-v18 target, whose reader never looks at the v18+
     // trailers.
     if current >= 24 && version < current {
-        let target = if version >= 25 {
+        let target = if version >= 26 {
+            26
+        } else if version >= 25 {
             25
         } else if version >= 24 {
             24
@@ -4095,6 +4097,7 @@ mod tests {
                     home_x: 6,
                     home_y: 7,
                     variation_index: 7,
+                    homeless_despawn: false,
                 },
                 NpcRecord {
                     kind: 17, // the Merchant
@@ -4105,6 +4108,7 @@ mod tests {
                     home_x: -1,
                     home_y: -1,
                     variation_index: 300,
+                    homeless_despawn: true,
                 },
             ],
             banner_claimable: Vec::new(),
@@ -4139,6 +4143,7 @@ mod tests {
                 home_x: 1,
                 home_y: 1,
                 variation_index: 0,
+                homeless_despawn: false,
             }],
             banner_claimable: Vec::new(),
             ore_tiers: None,
@@ -4173,6 +4178,7 @@ mod tests {
                 home_x: 1,
                 home_y: 1,
                 variation_index: 0,
+                homeless_despawn: false,
             }],
             banner_claimable: Vec::new(),
             ore_tiers: None,
@@ -4205,6 +4211,7 @@ mod tests {
                     home_x: -1,
                     home_y: -1,
                     variation_index: 0,
+                    homeless_despawn: false,
                 },
                 NpcRecord {
                     kind: 17,
@@ -4215,6 +4222,7 @@ mod tests {
                     home_x: 2,
                     home_y: 3,
                     variation_index: 0,
+                    homeless_despawn: false,
                 },
             ],
             banner_claimable: Vec::new(),
@@ -4245,6 +4253,7 @@ mod tests {
                 home_x: 1,
                 home_y: 1,
                 variation_index,
+                homeless_despawn: false,
             }],
             ..Default::default()
         };

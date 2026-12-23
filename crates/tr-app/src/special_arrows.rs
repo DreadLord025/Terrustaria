@@ -445,7 +445,8 @@ pub(crate) fn step_dust(
             // step + `:19878`'s `UpdatePosition`: wet adds `wetVelocity`
             // (`:20462` via `wet_velocity` — the `:17626-17669` drag), dry
             // `velocity`; the kill still fires on the port's own probe.
-            p.pos += crate::projectile_wet::wet_velocity(p, world);
+            let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+            p.pos += wet_disp;
             if hit_x || hit_y {
                 p.kill_time_left = p.time_left;
                 p.active = false;
@@ -576,7 +577,8 @@ fn chlorophyte_move(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i
     if !hit_x && !hit_y {
         // S1-P-i57 — the unblocked move rides `:20462`'s wet swap
         // (`wet_velocity`: the `:17626-17669` drag while wet).
-        p.pos += crate::projectile_wet::wet_velocity(p, world);
+        let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+        p.pos += wet_disp;
         return;
     }
     // `:18558-18567` — the bounce counter, the first-bounce damage cut,
@@ -597,7 +599,7 @@ fn chlorophyte_move(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i
     // happens HERE (the pre-reversal slot state; `wet_velocity` also applies
     // the collision rewrite the port's probe stands in for). The dry arm
     // integrates the post-bounce velocity below (`:20466`).
-    let wet_step = crate::projectile_wet::wet_velocity(p, world);
+    let wet_step = crate::projectile_wet::wet_velocity_mut(p, world);
     // `:18568-18569` — the full reversal (the C# writes `0f - last`, not
     // a per-axis conditional — both axes flip unconditionally).
     p.vel = -last;

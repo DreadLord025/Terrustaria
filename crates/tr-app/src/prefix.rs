@@ -140,6 +140,27 @@ pub(crate) fn can_have_prefixes(kind: u16) -> bool {
     rollable_prefixes(kind).is_some()
 }
 
+/// `Item.Prefix(explicit)`'s gates without the `Main.rand` reroll
+/// (`Item.cs:505-512`, `:558-562`): `0` for a non-prefixable kind
+/// (`CanHavePrefixes` false) or for a prefix whose rounded stat change is
+/// invisible on `kind` (`TryGetPrefixStatMultipliersForItem` returns false,
+/// `:1058-1073`); otherwise `prefix_want` unchanged (`98` passes through the
+/// switch's identity default). The C# retries a rejected prefix through
+/// `Next(4)` / `RollAPrefix` on `Main.rand`; callers holding the stream use
+/// [`roll_prefix`], RNG-less callers (chat tag parsing) use this gate.
+pub(crate) fn explicit_prefix_without_reroll(kind: u16, prefix_want: u16) -> u16 {
+    if prefix_want == 0 || !can_have_prefixes(kind) {
+        return 0;
+    }
+    let Some(def) = crate::registry::item(kind) else {
+        return 0;
+    };
+    if Multipliers::stat_switch(prefix_want).rejected(def) {
+        return 0;
+    }
+    prefix_want
+}
+
 // The `21`/`90` ItemDrop reader applies `worldItem2.Prefix(num159)`
 // (`MessageBuffer.cs:1530-1533`) — `Item.Prefix(exact)`, NOT the
 // `CanRollPrefix` membership list (`Item.cs:615-630`): an explicit positive

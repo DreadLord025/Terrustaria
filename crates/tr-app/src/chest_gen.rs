@@ -58,13 +58,6 @@ use tr_core::save::{ChestItem, ChestRecord};
 use tr_core::tile::FLAG_ACTIVE;
 use tr_core::world::World;
 
-/// The chest tile kinds an anchor can carry — `TileID.Sets.BasicChest`
-/// = {21 Containers, 467 Containers2} (`TileID.cs:570`), the same set
-/// `craft::CHEST_TILES` also admits 88 `Dressers` (`TileID.cs:613`), a chest
-/// anchor (S1-P-i46). The former second entry 341 is
-/// `LivingDemonFire` (`TileID.cs:1311`), a fire block — never a chest
-/// (W4-a2 / P0-3, the i46 follow-up).
-const CHEST_KINDS: [u16; 2] = [21, 467];
 /// `GenVars.hellChestItem` — the underwater-chest 939 override carries the
 /// water chests' item; the unused slot keeps the vanilla name.
 const UNDERWATER_ITEM: u16 = 939;
@@ -95,7 +88,7 @@ const PHARAOHS_ROBE: u16 = 866;
 /// `flag2`'s main table (`:36075`): the ice family's seven items.
 const ICE_CHEST: [u16; 7] = [670, 724, 950, 1319, 987, 1579, 6153];
 /// The remix variant of the SnowballCannon pick (1319 → the IceBow 725,
-/// `:36076-36079`) — the two ids the Remix ice arm swaps.
+/// `:36492-36495`) — the two ids the Remix ice arm swaps.
 const ICE_CHEST_REMIX: u16 = 1319;
 const ICE_CHEST_REMIX_ITEM: u16 = 725;
 /// The ice row's 1/20 Extractinator 997 override (`:36080-36083`).
@@ -289,7 +282,7 @@ fn desert_chest_main(
 }
 
 /// `flag2`'s main pick (`:36064-36099`): the seven-item table, the remix
-/// `1319 → 725` swap (`:36076-36079`), then the 1/20 Extractinator override
+/// `1319 → 725` swap (`:36492-36495`), then the 1/20 Extractinator override
 /// (`:36080-36083`), then the getGoodWorld override (`:36500-36503`), in
 /// the C# order.
 fn ice_chest_main(
@@ -300,7 +293,7 @@ fn ice_chest_main(
 ) -> u16 {
     let mut item = ICE_CHEST[next(rng, ICE_CHEST.len() as u64) as usize];
     if remix && item == ICE_CHEST_REMIX {
-        // `:36076-36079`: in a Remix world the SnowballCannon 1319 becomes
+        // `:36492-36495`: in a Remix world the SnowballCannon 1319 becomes
         // the IceBow 725.
         item = ICE_CHEST_REMIX_ITEM;
     }
@@ -426,7 +419,7 @@ fn locked_biome_chest(chest_kind: u16, chest_style: i32) -> bool {
 /// `while (itemIndex == 0)` retry, `:36636-37967`); the kind-21/467 tails
 /// and the voice row follow in [`stock_band_tails`]/[`draw_voice_row`]. The
 /// two fairness flags ride the C#'s `GenVars.generatedShadowKey`/
-/// `generatedRamRune` (`:36557-36568` / `:36858-36869` — once per world, then
+/// `generatedRamRune` (`:36973-36985` / `:37274-37286` — once per world, then
 /// the odds roll).
 #[allow(clippy::too_many_arguments)]
 fn stock_band_rows(
@@ -467,7 +460,7 @@ fn stock_band_rows(
     // extras (`:37169-37189`); a preset-main chest in the deepest band is
     // NOT flag8 and draws none of them.
     flag8: bool,
-    // The world's Remix flag — the ice/surface remix weapons (`:36076`/
+    // The world's Remix flag — the ice/surface remix weapons (`:36492-36495`/
     // `:36729`).
     remix: bool,
     silver_is_tungsten: bool,
@@ -1331,13 +1324,10 @@ fn stock_chest(
     let flag0 = ev.plain_wood.unwrap_or_else(|| {
         chest_kind == 21 && (chest_style == 0 || (chest_style == -1 && !flag15))
     });
-    let band = if flag11 {
-        Band::Surface
-    } else if ev.band == Band::Surface && !(flag0 || ctx.living_tree) {
-        Band::Mid
-    } else {
-        ev.band
-    };
+    // The band's deep disjunct (`:37219`: `chestStyle == 7 || chestStyle ==
+    // 14`) reads the ARGUMENT style, which the desert arm below must not
+    // overwrite for the band test.
+    let band_style = chest_style;
     // The caller-preset mains (the C# sites pass `mainItemInChest` before
     // `AddBuriedChest`): EVERY `num10 > 0` chest takes the special-slot arm
     // and skips the band weapon rolls (W4-c33 census: the old whitelist
@@ -1356,12 +1346,69 @@ fn stock_chest(
     // and ±15 scan live in `tr-core::context_at` — see the report). The
     // desert-arm-first ordering mirrors the C#: desert sets `num10`, so the
     // later ice tile probe fails when both probes match.
+    // `:36439-36448`: the desert arm also RETYPES the working chest
+    // (`num9 = 10; chestTileType = 467`, restored to 21/42 only for the
+    // `flag16` anniversary style-42 branch) BEFORE flag2/flag4/flag8/flag12
+    // read the kind/style (c4787/c4788/c4789). The dungeon cycle already set
+    // `num10` in the C# (`GetDungeonLootAndChestStyle` hands a nonzero
+    // `mainItemInChest`), so a resolved dungeon item blocks the tile probe.
+    // `flag` and `flag3`'s `chestStyle == 42` test keep the pre-arm style.
+    let flag16 = remix && get_good;
+    let flag19 = chest_kind == 21;
     let desert_probe = main_item == 0
+        && dungeon_item.is_none()
         && y <= ev.height - 205
         && (y as f64) >= ev.world_surface
         && !(remix && (y as f64) > ev.rock_layer)
         && ctx.desert;
-    let flag3 = (chest_kind == 467 && chest_style == 10) || desert_probe;
+    let flag3 = (chest_kind == 467 && chest_style == 10)
+        || (chest_kind == 21 && chest_style == 42 && flag16)
+        || desert_probe;
+    let mut chest_kind = chest_kind;
+    // The desert arm overwrites `num10` with its own desert pick, so the
+    // preset main and the flag4/flag8 main disjuncts no longer see it.
+    let main_item = if flag3 { 0 } else { main_item };
+    // `flag11` (`:36588`) and `flag12` (`:36592`) are evaluated AFTER the
+    // desert retype in the C#; with the kind at 467 (or 21 / num9 42 for the
+    // anniversary branch) neither can hold once the desert arm fired.
+    let flag11 = flag11 && !flag3;
+    let flag12 = flag12 && !flag3;
+    if flag3 {
+        chest_kind = if flag16 && chest_style == 42 && flag19 { 21 } else { 467 };
+    }
+    // `:36550-36565` (`flag6`): `kind == 21 && num9 == 12` with the anchor
+    // wall-244 probe (`ctx.living_tree`); a wall-244 anchor of another
+    // kind/style is NOT flag6 (F024 c0567; c4780/c4781).
+    let flag6 = chest_kind == 21 && chest_style == 12 && ctx.living_tree;
+    // `:36638-36643` -> `:36919` -> `:37219` -> `:37578`: the C# else-if
+    // chain from the `flag23` anchor (classic `y < worldSurface + 25`, remix
+    // `y >= (rockLayer + (maxTilesY - 350) * 2) / 3.0`). Surface needs
+    // `(flag23 && (flag || flag6)) | flag11`; a surface-band event failing it
+    // falls through to the Mid arm, and a remix event at `y >= height - 250`
+    // fails Mid's `y < height - 250` bound and takes Deep/Deepest instead of
+    // being forced to Mid (c4782/c4783/c4784/c4786). `ev.band` is kept for
+    // the synthetic non-surface events.
+    let flag23 = if remix {
+        (y as f64)
+            >= tr_core::worldgen::chest_stock::remix_surface_boundary(ev.rock_layer, ev.height)
+    } else {
+        (y as f64) < ev.world_surface + 25.0
+    };
+    let band = if flag11 || (flag23 && (flag0 || flag6)) {
+        Band::Surface
+    } else if flag23 || ev.band == Band::Surface {
+        if (!remix && (y as f64) < ev.rock_layer)
+            || (remix && (y as f64) > ev.rock_layer && y < ev.height - 250)
+        {
+            Band::Mid
+        } else if y < ev.height - 250 || (remix && matches!(band_style, 7 | 14)) {
+            Band::Deep
+        } else {
+            Band::Deepest
+        }
+    } else {
+        ev.band
+    };
     let flag2 = (chest_kind == 21 && chest_style == 11)
         || (chest_kind == 467 && chest_style == 24)
         || (main_item == 0 && !flag3 && ctx.ice);
@@ -1622,11 +1669,12 @@ fn stock_chest(
 pub(crate) struct ChestStock {
     dungeon: DungeonCycle,
     genned_wands: bool,
-    /// `GenVars.generatedShadowKey` / `generatedRamRune` (`:36557-36568`):
-    /// the flag9 ladder's once-per-world fairness grants (W4-c33 census).
+    /// `GenVars.generatedShadowKey` / `generatedRamRune` (`:36973-36985` /
+    /// `:37274-37286`): the flag9 ladder's once-per-world fairness grants
+    /// (W4-c33 census).
     genned_shadow_key: bool,
     genned_ram_rune: bool,
-    /// The world's Remix flag (`:36076`/`:36729`): the ice SnowballCannon →
+    /// The world's Remix flag (`:36492-36495`/`:36729`): the ice SnowballCannon →
     /// IceBow swap, the surface 3069 → 517 pick, the deep flag24 lava-charm
     /// window (`:37299-37302`) and the dungeon style-2 2623 (`:36233-36240`).
     remix: bool,
@@ -2392,16 +2440,14 @@ mod tests {
         assert_eq!(store[1].name, "Fixture");
     }
 
-    /// W4-a2 / P0-3: the anchor cull's CHEST set is `TileID.Sets.BasicChest`
-    /// = {21, 467} (`TileID.cs:570`) — a kind-467 Containers2 anchor survives
-    /// the sweep, and a kind-341 `LivingDemonFire` (`TileID.cs:1311`) anchor
-    /// is culled exactly like plain air (the former `[21, 341]` pair admitted
-    /// the fire block and dropped every real Containers2 chest).
-    /// a09-CG04-1: the cull also admits `Main.tileContainer`'s furniture
-    /// kinds (88/470/475), which the save side already writes.
+    /// c4808-c4811: `LoadChests` (`WorldFile.cs:2754-2839`) reads no tile —
+    /// every record becomes a chest whatever sits at its anchor (21/467,
+    /// 88/470/475, a 341 fire block or plain air), and only duplicate `(x, y)`
+    /// entries are dropped, keeping the first (`:2815-2830`). The 2x2
+    /// active/`Main.tileContainer` cull is the SAVE side's (`SaveChests`,
+    /// `:1642-1663` -> `chest::destroy_invalid_anchors`).
     #[test]
-    fn the_record_cull_reads_the_basic_chest_kinds() {
-        assert_eq!(CHEST_KINDS, [21, 467], "TileID.Sets.BasicChest (TileID.cs:570)");
+    fn load_chests_keeps_every_record_and_dedupes_xy() {
         let mut w = rig();
         put_chest(&mut w, 40, 198);
         put_chest(&mut w, 60, 198);
@@ -2416,29 +2462,24 @@ mod tests {
                 w.tiles[i].kind = 341;
             }
         }
-        let rec = |x: i32| ChestRecord {
+        let rec = |x: i32, name: &str| ChestRecord {
             x,
             y: 198,
-            name: String::new(),
+            name: name.into(),
             slots: vec![ChestItem { stack: 1, kind: 9, prefix: 0 }],
         };
-        let store = store_from_records(&w, &[rec(40), rec(60), rec(80)]);
-        assert_eq!(store.len(), 2, "21 and 467 survive; the 341 fire block does not");
+        // The 341 fire-block anchor survives (no load-time tile cull), and a
+        // duplicate `(x, y)` is dropped with the first record kept.
+        let store = store_from_records(
+            &w,
+            &[rec(40, "a"), rec(60, "b"), rec(80, "c"), rec(40, "dup")],
+        );
+        assert_eq!(store.len(), 3, "every distinct record survives");
         assert_eq!(store[0].tile, (40, 198));
+        assert_eq!(store[0].name, "a", "the first duplicate (x, y) is kept");
         assert_eq!(store[1].tile, (60, 198));
-        // a09-CG04-1: the .trwld save writes chests anchored on the
-        // tileContainer furniture kinds (88 dresser / 470 display doll / 475
-        // hat rack). The load cull must admit them, or the chest is lost.
-        put_chest(&mut w, 120, 198);
-        for dy in 0..2i32 {
-            for dx in 0..2i32 {
-                let i = w.index(120 + dx, 198 + dy);
-                w.tiles[i].kind = 88;
-            }
-        }
-        let store88 = store_from_records(&w, &[rec(120)]);
-        assert_eq!(store88.len(), 1, "the dresser (88) anchor survives the cull");
-        assert_eq!(store88[0].tile, (120, 198));
+        assert_eq!(store[2].tile, (80, 198));
+        assert_eq!(store[2].name, "c", "a non-container anchor is not culled on load");
     }
     #[test]
     fn jungle_chests_stock_the_cycle_item() {
@@ -4679,11 +4720,13 @@ mod tests {
             hell: false,
             plain_wood: None,
             ctx,
-            band: tr_core::worldgen::chest_stock::band_for(
+            band: tr_core::worldgen::chest_stock::band_for_remix(
                 340,
                 w.world_surface,
                 w.rock_layer,
                 w.height,
+                stock.remix,
+                11,
             ),
             world_surface: w.world_surface,
             rock_layer: w.rock_layer,

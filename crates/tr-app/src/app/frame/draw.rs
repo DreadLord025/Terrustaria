@@ -2339,14 +2339,18 @@ impl App {
                         // latch the same values the `LightParams` carry.
                         // (W4-g75 final sweep `d118f7ba`, folded.)
                         waterfall.set_disco_rgb(params.disco);
-                        let (lights, waterfall_scan, lavafall_scan) = waterfall.draw(
+                        let (lights, waterfall_scan, lavafall_scan) = waterfall.draw_with_rng(
                             world,
                             light,
                             &style,
                             anim_time,
                             liquid_alpha,
                             params.mouse_text_color,
-                            (*frame_count as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ world.seed,
+                            // `TrySparkling` rolls and `Dust.NewDust` draws on
+                            // the global `Main.rand` (`WaterfallManager.cs:1048`,
+                            // `:1061-1064`): the bare global stream, the same
+                            // `Main.rand` stand-in the gore/leaf draw paths use.
+                            self.rngs.global(),
                             screen_info,
                             false,
                         );
@@ -2507,6 +2511,53 @@ impl App {
                         // so no new `AddLight` calls arrive and the retained
                         // dictionary is the only dynamic-light source).
                         engine.set_capturing(self.capture.is_capturing());
+                        // `Main.renderCount` BEFORE this frame's `ProcessArea`
+                        // increment (`LegacyLighting.cs:327`): C#
+                        // `RenderToTargets` (`Main.cs:58886-58901`) runs ahead
+                        // of `Lighting.LightTiles` (`:63850`) and picks the
+                        // water RT from the previous count; `light` still holds
+                        // the previous frame's presented map here (the C# RT
+                        // reads that map; `present_into` runs below).
+                        let prev_render_count = engine.render_count();
+                        // `RenderToTargets`'s `oldDrawWater` passes write
+                        // `Main.ambientLava*` (`Main.cs:59220-59227` scan,
+                        // `:59558-59564` store): the foreground pass (`bg=false`,
+                        // brightness-gated) on the previous `renderCount == 1`,
+                        // the background pass (`bg=true`, brightness gate
+                        // bypassed per `:59211`) on the previous `renderCount
+                        // == 2`; the triple holds on the other frames of the
+                        // `RenderPhases` cycle. Non-retro modes never write (the
+                        // triple keeps its last value until a retro frame).
+                        if matches!(
+                            *light_mode,
+                            tr_core::lighting::LightMode::Retro
+                                | tr_core::lighting::LightMode::Trippy
+                        ) && (prev_render_count == 1 || prev_render_count == 2)
+                        {
+                            let scan = tr_core::retro_water::ambient_lava_scan(
+                                world,
+                                light,
+                                tr_core::waterfall::ScreenInfo {
+                                    position: [
+                                        draw_cam.x - screen.x * 0.5,
+                                        draw_cam.y - screen.y * 0.5,
+                                    ],
+                                    width: screen.x,
+                                    height: screen.y,
+                                },
+                                // `bg`: the previous-renderCount==2 background
+                                // pass (brightness gate bypassed).
+                                prev_render_count == 2,
+                                // `Main.drawToScreen = Lighting.UpdateEveryFrame`
+                                // (`Main.cs:63436-63443`, `Lighting.cs:77-87`):
+                                // `!RenderTargetsRequired`, i.e. GameViewMatrix
+                                // M11 == 1 (`Main.cs:2784-2793`) — this
+                                // `world_zoom` is that M11 (a03-W1-1).
+                                world_zoom <= 1.0,
+                                false,
+                            );
+                            self.ambient_lava = (scan.strength, scan.x, scan.y);
+                        }
                         // S1-E-19 wave B: the minimap light export
                         // (`TryUpdatingMapWithLight`, `LegacyLighting.cs:371-433`)
                         // rides the engine's `ProcessArea` gate block
@@ -2547,61 +2598,11 @@ impl App {
                             }
                         }
                         engine.present_into(light);
-                        // `Main.DrawLiquid`'s retro branch (`Main.cs:59126-
-                        // 59131`): `!Lighting.NotRetro` (Retro/Trippy,
-                        // `Lighting.cs:63-73`) routes the liquid draw to
-                        // `oldDrawWater`, whose lava arm writes the
-                        // `Main.ambientLava*` triple (`:59220-59227` scan,
-                        // `:59558-59564` store). The port keeps the
-                        // LiquidRenderer draw in every mode but ports the
-                        // scan (W4-g73 closeout).
-                        //
-                        // c0129 documented deviation: C# `RenderToTargets`
-                        // (`Main.cs:58886-58901`, called at `:63554-63557`
-                        // BEFORE `Lighting.LightTiles` at `:63850`) runs the
-                        // foreground `oldDrawWater(bg=false)` when the
-                        // PREVIOUS `Main.renderCount == 1` (`LegacyLighting.cs:
-                        // 327`, `:364-367`, `:847`) and the background
-                        // `oldDrawWater(bg=true)` (brightness gate bypassed,
-                        // `:59211`) when `renderCount == 2`; the background
-                        // triple then holds for the other frames (4 of 5 at
-                        // `RenderPhases = 4`). This file cannot reproduce that
-                        // schedule: `LegacyLighting::render_count` is private
-                        // to `tr-core/lighting/legacy.rs` and the presented
-                        // `light` is already the current frame's map (C# RT
-                        // reads the previous frame's). Until that getter is
-                        // exposed and the scan moves ahead of
-                        // `engine.process_area`, this stays the foreground
-                        // `bg = false` scan. Non-retro modes never write (the
-                        // triple keeps its last value, exactly like the
-                        // original — the load reset until a retro frame).
-                        if matches!(
-                            *light_mode,
-                            tr_core::lighting::LightMode::Retro
-                                | tr_core::lighting::LightMode::Trippy
-                        ) {
-                            let scan = tr_core::retro_water::ambient_lava_scan(
-                                world,
-                                light,
-                                tr_core::waterfall::ScreenInfo {
-                                    position: [
-                                        draw_cam.x - screen.x * 0.5,
-                                        draw_cam.y - screen.y * 0.5,
-                                    ],
-                                    width: screen.x,
-                                    height: screen.y,
-                                },
-                                false,
-                                // `Main.drawToScreen = Lighting.UpdateEveryFrame`
-                                // (`Main.cs:63436-63443`, `Lighting.cs:77-87`):
-                                // `!RenderTargetsRequired`, i.e. GameViewMatrix
-                                // M11 == 1 (`Main.cs:2784-2793`) — this
-                                // `world_zoom` is that M11 (a03-W1-1).
-                                world_zoom <= 1.0,
-                                false,
-                            );
-                            self.ambient_lava = (scan.strength, scan.x, scan.y);
-                        }
+                        // The retro `ambientLava*` scan above ran ahead of
+                        // `engine.process_area` on the previous frame's light
+                        // map, following C# `RenderToTargets`'s renderCount
+                        // schedule (`Main.cs:58886-58901`); the legacy scan
+                        // that used to sit after `present_into` is retired.
                     }
 
                     // `TileDrawing.Update` (`TileDrawing.cs:367-378`): the wind WALK
@@ -4083,6 +4084,8 @@ impl App {
                             (anim_time as f64 * 60.0) % 216000.0,
                             string_color,
                             disco,
+                            &style,
+                            anim_time,
                         );
                     }
                     // The re-tag above: move this pass's UI-range quads into
@@ -4147,12 +4150,29 @@ impl App {
                     // The cart wheel sparks (213/260/211/107) — `Main.DrawDust`'s
                     // self-lit 213|260 gray + the light-tinted 211/107 generic
                     // path, the same world-content range as the rain/sand dust.
-                    crate::minecart::draw(dust, renderer, lookups, light, draw_cam, world_zoom, screen);
+                    crate::minecart::draw_with_brightness(
+                        dust,
+                        renderer,
+                        lookups,
+                        light,
+                        style.brightness,
+                        draw_cam,
+                        world_zoom,
+                        screen,
+                    );
                     // The type-76 snowflakes — `Main.DrawDust`'s generic path
                     // (`Main.cs:38968-39018`), the same world-content range
                     // (W4-d130).
-                    crate::snow::draw(
-                        dust, renderer, lookups, light, style.brightness, draw_cam, world_zoom, screen,
+                    crate::snow::draw_capped(
+                        dust,
+                        renderer,
+                        lookups,
+                        light,
+                        style.brightness,
+                        draw_cam,
+                        world_zoom,
+                        screen,
+                        self.gfx_quality.max_dust_to_draw,
                     );
                     // J8-3: `Main.DrawDust`'s generic pass (`Main.cs:38828-
                     // 39027`) over every dust type the four specialised
@@ -4210,7 +4230,11 @@ impl App {
                     // (`:63956`). The generic pass skips 651
                     // (the C#'s CacheProjDraws routes it out of the main
                     // walk).
-                    if let Some(pl) = player.as_ref() {
+                    // `mapFullscreen` returns at `Main.cs:63886`, before the
+                    // over-wire cached draws (`:64020`); the ghost queues into
+                    // the ui range (drawn after the fullscreen map), so gate it
+                    // on the map being shut.
+                    if let Some(pl) = player.as_ref().filter(|_| !fullscreen_map_open) {
                         let local_owner = self.local_id as u8;
                         for p in projectiles.slots().iter().filter(|p| p.active) {
                             // `Main.cs:31622-31625`: the placement ghost is
@@ -4255,9 +4279,22 @@ impl App {
                     // (`Player.cs:934-936`).
                     {
                         let allow_emit = !self.stepper.drawn_this_update;
+                        // `Player.Update`'s remote `outOfRange` (`Player.cs:24678-24710`):
+                        // a peer whose centre tile leaves `WorldGen.InWorld(x, y, 4)`
+                        // (the ±3 tile probes are then in bounds) is skipped by
+                        // `Main.cs:66043`'s `!player[i].active || player[i].outOfRange`
+                        // gate; `active` is implicit in `remote_players` membership.
+                        let in_range = |rp: &crate::net::PlayerNet| -> bool {
+                            let tx = ((rp.x + crate::player::WIDTH * 0.5) as i32) / TILE_PX as i32;
+                            let ty = ((rp.y + crate::player::HEIGHT * 0.5) as i32) / TILE_PX as i32;
+                            tx >= 4
+                                && tx < world.width - 4
+                                && ty >= 4
+                                && ty < world.height - 4
+                        };
                         let has_remote_inferno = remote_players
                             .values()
-                            .any(|rp| rp.buffs.contains(&116) && !rp.dead);
+                            .any(|rp| rp.buffs.contains(&116) && !rp.dead && in_range(rp));
                         if !has_remote_inferno {
                             // Lone emitter (the pre-existing fast path; the
                             // slot order is trivial with no peers).
@@ -4295,7 +4332,7 @@ impl App {
                                 ));
                             }
                             for (&key, rp) in remote_players.iter() {
-                                if rp.buffs.contains(&116) && !rp.dead {
+                                if rp.buffs.contains(&116) && !rp.dead && in_range(rp) {
                                     entries.push((
                                         rp.id,
                                         Some(key),
@@ -4416,16 +4453,30 @@ impl App {
                     // the over-wire cached projectiles (`:62315`).
                     crate::render::screen_fx::draw_darkness_front(renderer, screen, scene_state);
                     crate::render::screen_fx::draw_white(renderer, screen, scene_state);
-                    // `:55` — `PerspectivePlayer.getRect()` in framebuffer pixels.
+                    // `:55` — `PerspectivePlayer.getRect()` + `ScreenObstruction.cs:55-57`:
+                    // C# truncates `position.Y`, `screenPosition.Y` and `gfxOffY`
+                    // SEPARATELY (`(int)` casts) before `Inflate`/`Offset`, whereas
+                    // `obstruction_rect_from_fb` truncates the recovered scaled Y once.
+                    // Encode that exact integer world Y in the framebuffer Y so the
+                    // helper's `as i32` lands on it (bias 0.5 toward zero absorbs the
+                    // `1/zoom` round trip; `obstruction_rect_from_fb` subtracts the
+                    // same rounded `translation_y`).
+                    let screen_pos_y =
+                        ui::bars::main_screen_position(*camera, screen)[1] as i32;
+                    let translation_y =
+                        (screen.y * 0.5 - screen.y * 0.5 / world_zoom).round_ties_even();
                     let player_rect = render_player
                         .as_ref()
                         .or(player.as_ref())
                         .map(|p| {
                             let sx = (p.x - draw_cam.x) * world_zoom + screen.x * 0.5;
-                            let sy = (p.y - draw_cam.y) * world_zoom + screen.y * 0.5;
+                            let target_y = ((p.y as i32) - screen_pos_y
+                                + (p.gfx_off_y as i32))
+                                as f32;
+                            let bias = if target_y < 0.0 { -0.5 } else { 0.5 };
                             [
                                 sx,
-                                sy + p.gfx_off_y * world_zoom,
+                                (target_y + bias - translation_y) * world_zoom,
                                 crate::player::WIDTH * world_zoom,
                                 crate::player::HEIGHT * world_zoom,
                             ]
@@ -4446,13 +4497,30 @@ impl App {
                     // text (and the player chat bubbles, unported) skip while
                     // F11 hides the interface.
                     draw_phase("combat_text");
+                    // c1667 — these four world-anchored passes compute physical
+                    // pixel coordinates from `screen`/`world_zoom` but queue into
+                    // the `ui` range, which the renderer draws through
+                    // `bind_ui_scaled` (`ui_scale_globals`: zoom = UIScale), i.e.
+                    // scaled a second time when UIScale != 1. C# draws combat/popup
+                    // text under `GameViewMatrix.ZoomMatrix` (`Main.cs:64045`,
+                    // `:64104`/`:64113`) and layer-14 bars as
+                    // `InterfaceScaleType.Game` (`:45948-45952`), with no UIScale
+                    // factor. Compensate camera/zoom so the callee's physical
+                    // pixel is `physical / S`; the ui transform restores it
+                    // exactly (`(p - overlay_cam) * overlay_zoom + screen/2`,
+                    // then `* S`). `screen` itself stays physical (the destroyer
+                    // `screenWidth` check in `draw_npc_health_bars`).
+                    let overlay_s = if ui_scale > 0.0 { ui_scale } else { 1.0 };
+                    let overlay_zoom = world_zoom / overlay_s;
+                    let overlay_cam =
+                        draw_cam + screen * ((overlay_s - 1.0) / (2.0 * world_zoom));
                     if !self.hide_ui {
                         crate::combat_text::draw(
                             renderer,
                             lookups,
                             combat_texts,
-                            draw_cam,
-                            world_zoom,
+                            overlay_cam,
+                            overlay_zoom,
                             screen,
                         );
                     }
@@ -4477,8 +4545,8 @@ impl App {
                             renderer,
                             lookups,
                             &self.popup_texts,
-                            draw_cam,
-                            world_zoom,
+                            overlay_cam,
+                            overlay_zoom,
                             screen,
                             target_scale,
                             crate::popup_text::Env {
@@ -4505,7 +4573,13 @@ impl App {
                     // into ui here — after the combat/popup-text pushes above and
                     // before the layer-13/14 interface passes below (layer 7 <
                     // 13/14 in the C# list).
-                    if self.equip_page == 1 && !self.hide_ui {
+                    // `Main.cs:45929-45934`: the banner layer (7) runs BEFORE the
+                    // layer-8 `Hide UI Toggle`, whose `hideUI` branch only stops
+                    // later layers; `DrawInterface_7_TownNPCHouseBanners`
+                    // (`:47447-47455`) has no `hideUI` check (`EquipPage == 1`,
+                    // plus the unported gamepad `NPCS_IconsDisplay` branch), so
+                    // F11 does not hide the banners.
+                    if self.equip_page == 1 {
                         let house_fx_start = renderer.fx.len();
                         let banners = crate::house_banners::draw_house_banners(
                             renderer,
@@ -4584,8 +4658,8 @@ impl App {
                             light,
                             &style,
                             anim_time,
-                            draw_cam,
-                            world_zoom,
+                            overlay_cam,
+                            overlay_zoom,
                             screen,
                             crate::npc::npc_expert_mode(world),
                             player_center,
@@ -4600,8 +4674,8 @@ impl App {
                             remote_players,
                             light,
                             &style,
-                            draw_cam,
-                            world_zoom,
+                            overlay_cam,
+                            overlay_zoom,
                             screen,
                         );
                     }

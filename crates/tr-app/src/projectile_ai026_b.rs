@@ -145,7 +145,8 @@ pub(crate) fn ai026_b_tick(
     // velocity` integrate rides every tick — the arm's early returns leave
     // `AI_026`, not `Update`, so the integration still runs. S1-P-i57: the
     // mirror rides `wet_velocity` (dry byte-identical).
-    p.pos += crate::projectile_wet::wet_velocity(p, world);
+    let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+    p.pos += wet_disp;
     true
 }
 

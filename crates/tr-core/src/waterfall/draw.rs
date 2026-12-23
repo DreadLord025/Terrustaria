@@ -6,7 +6,7 @@
 use super::{AmbientScan, ScreenInfo, WaterfallDraw, WaterfallManager};
 use crate::lighting::{DynamicLight, LightMap, LightStyle};
 use crate::tile::Tile;
-use crate::tile_light::FastRandom;
+use crate::UnifiedRandom;
 use crate::tiledata as td;
 use crate::world::World;
 use super::SparkleSpawn;
@@ -30,7 +30,7 @@ impl WaterfallManager {
         style: &LightStyle,
         time: f32,
         mouse_text: u8,
-        sparkle_rng: &mut FastRandom,
+        sparkle_rng: &mut UnifiedRandom,
         screen: ScreenInfo,
         drew_lava: bool,
         out: &mut Vec<WaterfallDraw>,
@@ -949,7 +949,7 @@ fn add_light(kind: i32, mouse_text: u8, disco: [u8; 3]) -> [f32; 3] {
 /// off-screen; the walk visits cells up to `waterfallDist` past the view, so
 /// that early return is where the substituted stream desyncs from vanilla.
 fn try_sparkling(
-    rng: &mut FastRandom,
+    rng: &mut UnifiedRandom,
     x: i32,
     y: i32,
     direction: i32,
@@ -1183,7 +1183,7 @@ mod tests {
         // seed on every machine and every run.
         let seed = (0u64..)
             .map(|s| {
-                let mut r = FastRandom::new(s);
+                let mut r = UnifiedRandom::new(s as i32);
                 (s, r.next_range(0, 20000))
             })
             .find(|(_, roll)| *roll < 8)
@@ -1199,7 +1199,7 @@ mod tests {
         };
         let mut first = Vec::new();
         try_sparkling(
-            &mut FastRandom::new(seed),
+            &mut UnifiedRandom::new(seed as i32),
             100,
             40,
             1,
@@ -1227,7 +1227,7 @@ mod tests {
         // A fresh RNG on the same seed grants the identical spawn.
         let mut second = Vec::new();
         try_sparkling(
-            &mut FastRandom::new(seed),
+            &mut UnifiedRandom::new(seed as i32),
             100,
             40,
             1,
@@ -1239,7 +1239,7 @@ mod tests {
         // A dark fall never rolls (`r/g/b` gate, `WaterfallManager.cs:1052`).
         let mut dark = Vec::new();
         try_sparkling(
-            &mut FastRandom::new(seed),
+            &mut UnifiedRandom::new(seed as i32),
             100,
             40,
             1,
@@ -1252,7 +1252,7 @@ mod tests {
         // view + 400 px margin draws NOTHING and consumes only the
         // 1-in-20000 gate roll — the six spawn draws (`:177-197`) never run.
         // The view here is `(-400,-400)..(1040,880)`, so `(1593, 646)` misses.
-        let mut off_screen_rng = FastRandom::new(seed);
+        let mut off_screen_rng = UnifiedRandom::new(seed as i32);
         let mut off = Vec::new();
         try_sparkling(
             &mut off_screen_rng,
@@ -1268,7 +1268,7 @@ mod tests {
             &mut off,
         );
         assert!(off.is_empty(), "an off-screen sparkle box must be culled");
-        let mut expected = FastRandom::new(seed);
+        let mut expected = UnifiedRandom::new(seed as i32);
         let _ = expected.next_range(0, 20000);
         assert_eq!(
             off_screen_rng.next_range(0, 20000),

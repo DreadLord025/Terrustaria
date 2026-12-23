@@ -748,7 +748,8 @@ pub(crate) fn ai_hook(
     // point 5 (the hook mirror): `wet_velocity` — the aiStyle-7 `ai[0] == 2`
     // latch is skip-listed (`:20456`), the flying/retracting states integrate
     // `wet ? wetVelocity : velocity` (`:20460-20467`); dry byte-identical.
-    slot.pos += crate::projectile_wet::wet_velocity(slot, world);
+    let wet_disp = crate::projectile_wet::wet_velocity_mut(slot, world);
+    slot.pos += wet_disp;
     let mut tick = HookTick::alive();
     tick.crack = crack;
     tick.dead = killed;

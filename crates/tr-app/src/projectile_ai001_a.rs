@@ -1,5 +1,5 @@
 //! S1-D-5 slice A — `AI_001`'s per-type arms for the LOW-id rowed kinds
-//! (`Projectile.cs:54002-57798`, the aiStyle-1 inline region). The port ran
+//! (`Projectile.cs:54933-58760`, the aiStyle-1 inline region). The port ran
 //! ONE generic flight (`projectile.rs::ai_style1_flight`) for every rowed
 //! aiStyle-1 kind; the C# has ~142 per-type branches. This module ports the
 //! 17 lowest-id kinds whose branches need no NPC scan; slice B takes the
@@ -15,38 +15,38 @@
 //! 389 MiniRetinaLaser, 436 BrainScrambler, 438 RayGunner.
 //!
 //! C# structure preserved (the per-kind hooks above the flight, the shared
-//! `flag3` counter switch `:55945-56041`, the gravity else-if chain
-//! `:56888-57581`, the rotation tail chain `:57582-57752`, the ±16 clamp
-//! `:57753-57768`): every kind here except 81 and 82 is on the `flag3 =
+//! `flag3` counter switch `:56908-57004`, the gravity else-if chain
+//! `:57852-58545`, the rotation tail chain `:58547-58717`, the ±16 clamp
+//! `:58718-58734`): every kind here except 81 and 82 is on the `flag3 =
 //! false` skip list, so its flight counter rests at 0 and the generic
-//! `ai[0] >= 15f` gravity arm (`:57568-57579`) is unreachable — a laser,
+//! `ai[0] >= 15f` gravity arm (`:58533-58544`) is unreachable — a laser,
 //! bullet or dart flies exactly straight, as in vanilla. 81 keeps the
-//! counter and takes its own 20-tick / 0.07 gravity arm (`:56888-56895`);
+//! counter and takes its own 20-tick / 0.07 gravity arm (`:57852-57859`);
 //! 82 is off the skip list too and takes the generic 15/0.1 arm.
 //!
 //! RNG: none of the ported STATE paths draws `Main.rand` — every rand in
-//! these kinds' C# blocks feeds dust/sound only (the skull's `:56079-56087`
-//! burst + `:56678-56685` trail, the flaming wood's `:55175-55189` dust,
-//! the shadowflames' `:56636-56655` burst + trail, the scrambler's light
-//! `:54173`). The three dust arcs that are re-armed (270, 299 and 325) DO
+//! these kinds' C# blocks feeds dust/sound only (the skull's `:57042-57050`
+//! burst + `:57641-57648` trail, the flaming wood's `:56124-56138` dust,
+//! the shadowflames' `:57599-57618` burst + trail, the scrambler's light
+//! `:55113`). The three dust arcs that are re-armed (270, 299 and 325) DO
 //! draw, and after AI001a-125 they draw from the caller's
-//! `UpdateProjectiles` stream (`Main.cs:17775-17777`) at their C# statement
+//! `UpdateProjectiles` stream (`Main.cs:18055-18058`) at their C# statement
 //! positions through [`ai001_slice_a_dust`]; every other kind's tick
 //! consumes no rng at all. [`ai001_slice_a`] is the test-only scratch entry
 //! (its own throwaway stream + pool), never the live sim path.
 //!
 //! Movement is the port's documented tile-model stand-in (the same
 //! destination-box probe `ai_style1_flight` uses, `HandleMovement`'s
-//! default arm `:19843-19848`); the C# rotation tail runs BEFORE the clamp
-//! (`:57582` then `:57753`), which this module keeps — the generic
+//! default arm `:19844-19848`); the C# rotation tail runs BEFORE the clamp
+//! (`:58547` then `:58718`), which this module keeps — the generic
 //! `ai_style1_flight` keeps its own pre-existing order for the other kinds
 //! (byte-identical, A/B-pinned by the tests below).
 //!
-//! `base.direction` reads (`:57599-57607`, `:57662-57670`) use the port's
+//! `base.direction` reads (`:58564-58572`, `:58629-58634`) use the port's
 //! velocity-sign stand-in — the same substitution `ai_book_of_skulls`
 //! makes (the C# updates `direction` from `velocity.X`'s sign after each
-//! sub-step's movement, `:17016-17026` + `AutomaticallyChangesDirection`
-//! `:17281-17288`, which is true for aiStyle 1).
+//! sub-step's movement, `:17026-17036` + `AutomaticallyChangesDirection`
+//! `:17292-17299`, which is true for aiStyle 1).
 
 use glam::Vec2;
 use tr_core::World;
@@ -61,7 +61,7 @@ use crate::projectile::{
 
 /// The slice-A kind set — slice B must take ids ≥ 449 disjointly
 /// (ROADMAP S1-D-5). 185 (TrapSpikyBall) is deliberately NOT here: the
-/// C# `SetDefaults` gives it aiStyle **14** (`Projectile.cs:2717-2727`);
+/// C# `SetDefaults` gives it aiStyle **14** (`Projectile.cs:2751-2761`);
 /// its row carried aiStyle 1 until the S1-D-5/S1-D-4c data-row fix split it
 /// onto its own style-14 arm.
 pub(crate) const SLICE_A_KINDS: [u16; 17] = [
@@ -89,38 +89,38 @@ pub(crate) fn handles(kind: u16) -> bool {
     SLICE_A_KINDS.contains(&kind)
 }
 
-/// The per-kind gravity arm of the `:56888-57581` else-if chain. Every
+/// The per-kind gravity arm of the `:57852-58545` else-if chain. Every
 /// slice-A kind except 81 and 82 rests its counter (`flag3 = false`), so
 /// the chain's generic `ai[0] >= 15f` tail is unreachable for them; 82
-/// keeps the counter and takes that tail (`:57568-57578`).
+/// keeps the counter and takes that tail (`:58533-58544`).
 enum Gravity {
-    /// `flag3 = false` (`:55947-56032`): `ai[0]` never increments, no
+    /// `flag3 = false` (`:56910-57000`): `ai[0]` never increments, no
     /// gravity arm fires — straight flight.
     Rest,
-    /// `:56888-56895` - `if (ai[0] >= 20f) { ai[0] = 20f;
+    /// `:57852-57859` - `if (ai[0] >= 20f) { ai[0] = 20f;
     /// velocity.Y += 0.07f; }` (the hostile wooden arrow).
     HostileArrow,
-    /// `:57568-57578` — the generic arrow arm: `if (ai[0] >= 15f) {
+    /// `:58533-58544` — the generic arrow arm: `if (ai[0] >= 15f) {
     /// ai[0] = 15f; velocity.Y += 0.1f; }` (`flag4` false — the 1006
     /// inversion is not a slice-A kind). The hostile FlamingArrow 82.
     GenericArrow,
 }
 
-/// The per-kind rotation tail of the `:57582-57752` chain.
+/// The per-kind rotation tail of the `:58547-58717` chain.
 enum Rot {
-    /// `:57748-57751` — `rotation = Atan2(vy, vx) + 1.57f` (the literal
+    /// `:58713-58716` — `rotation = Atan2(vy, vx) + 1.57f` (the literal
     /// 1.57, not π/2 — the C# spells the constant).
     Default,
-    /// `:57586-57596` — the petal spins by `(|vx| + |vy|) * 0.05f`,
+    /// `:58551-58561` — the petal spins by `(|vx| + |vy|) * 0.05f`,
     /// signed by `velocity.X < 0f`.
     Petal,
-    /// `:57597-57607` — `spriteDirection = direction`; the sprite faces
+    /// `:58562-58573` — `spriteDirection = direction`; the sprite faces
     /// the flight direction, mirrored when `direction < 0`.
     Skull,
-    /// `:57662-57670` — `rotation = ToRotation() + π`, plus another π
+    /// `:58627-58635` — `rotation = ToRotation() + π`, plus another π
     /// when `direction == -1`.
     Scrambler,
-    /// `:57744-57747` — `rotation = ToRotation() - π/2`.
+    /// `:58709-58712` — `rotation = ToRotation() - π/2`.
     FlamingWood,
 }
 
@@ -165,11 +165,11 @@ pub(crate) fn ai001_slice_a(
 
 /// W4-g63 — the full slice-A step with the caller's `UpdateProjectiles`
 /// stream + the live dust pool: the 270 Skull's first-tick burst
-/// (`:56079-56087`) + per-tick trail (`:56678-56685`), the 325 Flaming
-/// Wood's `alpha == 0` window (`:55172-55190`) and the 299 Shadowflames'
-/// tick-6 burst + post-6 trail (`:56636-56655`) are RE-ARMED at their C#
+/// (`:57042-57050`) + per-tick trail (`:57641-57648`), the 325 Flaming
+/// Wood's `alpha == 0` window (`:56121-56139`) and the 299 Shadowflames'
+/// tick-6 burst + post-6 trail (`:57599-57618`) are RE-ARMED at their C#
 /// statement positions. Every other kind's stream stays untouched.
-/// W4-f20 F7: `npcs`/`immune` feed the Harpy-charm tail (`:57769-57793`)
+/// W4-f20 F7: `npcs`/`immune` feed the Harpy-charm tail (`:58735-58759`)
 /// in `finish` — the slice-A kinds are not arrows (the producer's `arrow`
 /// gate never charms them), so the tail is the two-bit no-op for them.
 pub(crate) fn ai001_slice_a_dust(
@@ -182,10 +182,10 @@ pub(crate) fn ai001_slice_a_dust(
     npcs: &[Npc],
     immune: &[i32],
 ) {
-    // `Projectile.cs:55603-55634` — the shared `alpha -= 15` fade switch
+    // `Projectile.cs:56552-56599` — the shared `alpha -= 15` fade switch
     // runs above the per-type hooks. The slice-A members of its case list
-    // are 14/83/84/100/180/389 (`:55605-55625`); 180/389 spawn at alpha 255
-    // (`:2668`, `:4742`) and fade in over 17 calls. The other slice-A kinds
+    // are 14/83/84/100/180/389 (`:56554-56574`); 180/389 spawn at alpha 255
+    // (`:2702`, `:4771`) and fade in over 17 calls. The other slice-A kinds
     // take their own fades below (259 `-10`, 325 `-100`, 436 `-40`).
     if matches!(
         p.kind,
@@ -199,23 +199,23 @@ pub(crate) fn ai001_slice_a_dust(
         }
     }
     match p.kind {
-        // `:55950` case 14 — no per-type hook at all: the musket ball is
+        // `:56913` case 14 — no per-type hook at all: the musket ball is
         // a straight bullet (the generic flight's gravity was the bug).
         MUSKET_BALL => finish(p, world, false, Gravity::Rest, Rot::Default, npcs, immune),
-        // `:55346-55350` — the first-tick sound latch: the C# plays
+        // `:56295-56299` — the first-tick sound latch: the C# plays
         // `SoundID.Item5` BEFORE setting `ai[1] = 1f` (S1-E-21h: the cue
         // rides the latch helper below), then the counter runs (`flag3`
         // true — 81 is not on the skip list) into the 20/0.07 gravity arm.
         WOODEN_ARROW_HOSTILE => {
-            latch_ai1(p, 5); // Projectile.cs:55346-55350
+            latch_ai1(p, 5); // Projectile.cs:56295-56299
             finish(p, world, true, Gravity::HostileArrow, Rot::Default, npcs, immune);
         }
-        // `:55346-55350` — the 81/82 shared latch arm (`SoundID.Item5`
-        // SKIPPED, the `ai[1] = 1f` state rides). 82 is NOT on the flag3
-        // skip list (`:55947-56032`) so the counter runs, and NOT on the
-        // 81/91 gravity arm (`:56888`) — it takes the GENERIC arrow
-        // gravity (`:57568-57578`: at 15 ticks `ai[0] = 15`,
-        // `velocity.Y += 0.1f`), unlike the wooden twin's 20/0.07. The
+        // `:56295-56299` — the 81/82 shared latch arm: the C# plays
+        // `SoundID.Item5` for BOTH 81 and 82, then `ai[1] = 1f` (the code
+        // queues it via `latch_ai1(p, 5)`). 82 is NOT on the flag3 skip list
+        // (`:56910-57000`) so the counter runs, and NOT on the 81/91 gravity arm
+        // (`:57852`) — it takes the GENERIC arrow gravity (`:58533-58544`: at 15
+        // ticks `ai[0] = 15`, `velocity.Y += 0.1f`), unlike the wooden twin's 20/0.07. The
         // ElfArcher's shot (S1-D-3 W-6). The per-tick flame dust
         // (`Projectile.cs:17046-17049` in 1.4.6.2: `Dust.NewDust` type 6
         // for types 2/82) IS ported: the pool snapshots it as
@@ -224,51 +224,51 @@ pub(crate) fn ai001_slice_a_dust(
         // the documented queue→drain deviation — ANALYSIS "The projectile
         // dust sites" batch 1; c1880).
         FLAMING_ARROW_HOSTILE => {
-            latch_ai1(p, 5); // Projectile.cs:55346-55350 (SoundID.Item5)
+            latch_ai1(p, 5); // Projectile.cs:56295-56299 (SoundID.Item5)
             finish(p, world, true, Gravity::GenericArrow, Rot::Default, npcs, immune);
         }
-        // `:55229-55233` — `ai[1] = 1f` + `SoundID.Item33` (S1-E-21h).
+        // `:56178-56182` — `ai[1] = 1f` + `SoundID.Item33` (S1-E-21h).
         EYE_LASER => {
-            latch_ai1(p, 33); // Projectile.cs:55229-55233
+            latch_ai1(p, 33); // Projectile.cs:56178-56182
             finish(p, world, false, Gravity::Rest, Rot::Default, npcs, immune);
         }
-        // `:55291-55295` — `ai[1] = 1f` + `SoundID.Item12` (S1-E-21h); 84 is
-        // on the `flag3 = false` skip list (`:55956`) — straight flight.
+        // `:56240-56244` — `ai[1] = 1f` + `SoundID.Item12` (S1-E-21h); 84 is
+        // on the `flag3 = false` skip list (`:56919`) — straight flight.
         PROBE_LASER => {
-            latch_ai1(p, 12); // Projectile.cs:55291-55295
+            latch_ai1(p, 12); // Projectile.cs:56240-56244
             finish(p, world, false, Gravity::Rest, Rot::Default, npcs, immune);
         }
-        // `:55311-55315` — `ai[1] = 1f` + `SoundID.Item17` (S1-E-21h).
+        // `:56260-56264` — `ai[1] = 1f` + `SoundID.Item17` (S1-E-21h).
         TRAP_DART => {
-            latch_ai1(p, 17); // Projectile.cs:55311-55315
+            latch_ai1(p, 17); // Projectile.cs:56260-56264
             finish(p, world, false, Gravity::Rest, Rot::Default, npcs, immune);
         }
-        // `:55306-55310` — `ai[1] = 1f` + `SoundID.Item33` (S1-E-21h).
+        // `:56255-56259` — `ai[1] = 1f` + `SoundID.Item33` (S1-E-21h).
         DESTROYER_LASER => {
-            latch_ai1(p, 33); // Projectile.cs:55306-55310
+            latch_ai1(p, 33); // Projectile.cs:56255-56259
             finish(p, world, false, Gravity::Rest, Rot::Default, npcs, immune);
         }
-        // `:55351-55355` — the sound (`SoundID.Item11`) plays BEFORE the
+        // `:56300-56304` — the sound (`SoundID.Item11`) plays BEFORE the
         // latch in the C# (S1-E-21h: the helper keeps that order).
         PIRATE_ARROW => {
-            latch_ai1(p, 11); // Projectile.cs:55351-55355
+            latch_ai1(p, 11); // Projectile.cs:56300-56304
             finish(p, world, false, Gravity::Rest, Rot::Default, npcs, immune);
         }
-        // `:55321-55325` — `ai[1] = 1f` + `SoundID.Item17` (S1-E-21h).
+        // `:56270-56274` — `ai[1] = 1f` + `SoundID.Item17` (S1-E-21h).
         TRAP_SUPERDART => {
-            latch_ai1(p, 17); // Projectile.cs:55321-55325
+            latch_ai1(p, 17); // Projectile.cs:56270-56274
             finish(p, world, false, Gravity::Rest, Rot::Default, npcs, immune);
         }
-        // `:55356-55360` — the sound-then-latch pair (`SoundID.Item17`,
-        // S1-E-21h); the spin tail is `:57586-57596`.
+        // `:56305-56309` — the sound-then-latch pair (`SoundID.Item17`,
+        // S1-E-21h); the spin tail is `:58551-58561`.
         FLOWER_POW_PETAL => {
-            latch_ai1(p, 17); // Projectile.cs:55356-55360
+            latch_ai1(p, 17); // Projectile.cs:56305-56309
             finish(p, world, false, Gravity::Rest, Rot::Petal, npcs, immune);
         }
         GOLEM_EYE_BEAM => {
-            // `:55239-55243` — `ai[1] = 1f` + `SoundID.Item33` (S1-E-21h).
+            // `:56188-56192` — `ai[1] = 1f` + `SoundID.Item33` (S1-E-21h).
             latch_ai1(p, 33);
-            // `:56699-56709` — the alpha fade-in: `alpha -= 10`, clamp 0.
+            // `:57662-57672` — the alpha fade-in: `alpha -= 10`, clamp 0.
             if p.alpha > 0 {
                 p.alpha -= 10;
             }
@@ -278,14 +278,14 @@ pub(crate) fn ai001_slice_a_dust(
             finish(p, world, false, Gravity::Rest, Rot::Default, npcs, immune);
         }
         SKULL => skull(p, world, owner, rng, dust, dust_ctx, npcs, immune),
-        // W4-c3 / AI001a-131 — `Projectile.cs:56631-56656` — the
+        // W4-c3 / AI001a-131 — `Projectile.cs:57594-57619` — the
         // Shadowflames bolt's `localAI[0]` counter: at 6 the Item8 cast cue
-        // AND the 40-dust burst fire (`:56633-56644`), then the counter
-        // increments; past 6 the per-tick 3-dust trail (`:56646-56655`).
+        // AND the 40-dust burst fire (`:57598-57606`), then the counter
+        // increments; past 6 the per-tick 3-dust trail (`:57611-57618`).
         // Both loops ride the caller's stream through
         // `projectile_trail_dust::shadowflames_dust`, fed the
         // PRE-increment counter. The bolt is on the `flag3 = false` skip
-        // list (`:55981`) — the counter rests, no gravity; the default
+        // list (`:56944`) — the counter rests, no gravity; the default
         // rotation tail + the +16 clamp + the free move (tileCollide
         // false) ride `finish`.
         SHADOWFLAMES => {
@@ -564,7 +564,8 @@ fn finish(
             // S1-P-i57 — the `ai_style1_flight` swap rides here too (the
             // replica stays byte-identical): `:20441`'s `wet ? wetVelocity :
             // velocity` via `wet_velocity` (the `:17612-17655` drag wet).
-            p.pos += crate::projectile_wet::wet_velocity(p, world);
+            let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+            p.pos += wet_disp;
         }
     } else {
         p.pos += p.vel;

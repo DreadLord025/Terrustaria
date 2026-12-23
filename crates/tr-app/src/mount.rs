@@ -3759,12 +3759,8 @@ impl MountState {
         )
     }
 
-    /// [`Self::hover_integrate_ex`] with the `Mount.cs:3504-3510` tile probe:
-    /// `tile_blocked` is `Collision.TileCollision(position, UnitY * gravDir *
-    /// 1f, width, height, fallThrough: false, fall2: false,
-    /// (int)gravDir).Y != 0f` for the non-hover fatigue-free branch
-    /// (`:3507`). F016 c0797: `player.rs::flight_section` has no `World`
-    /// handle, so the probe stays a caller input (cross-file).
+    /// [`Self::hover_integrate_ex_state`] keeping the plain `f32` return for
+    /// callers/tests that do not need the `Mount.cs:3493` sentinel flag.
     pub(crate) fn hover_integrate_ex_probed(
         &mut self,
         vy: f32,
@@ -3776,7 +3772,44 @@ impl MountState {
         fishron_special: bool,
         tile_blocked: bool,
     ) -> f32 {
-        let Some(row) = self.data() else { return vy };
+        self.hover_integrate_ex_state(
+            vy,
+            control_up,
+            control_jump,
+            control_down,
+            gravity,
+            slow_fall,
+            fishron_special,
+            tile_blocked,
+        )
+        .0
+    }
+
+    /// [`Self::hover_integrate_ex`] with the `Mount.cs:3504-3510` tile probe
+    /// and the `Mount.cs:3493` sentinel flag: `tile_blocked` is
+    /// `Collision.TileCollision(position, UnitY * gravDir * 1f, width, height,
+    /// fallThrough: false, fall2: false, (int)gravDir).Y != 0f` for the
+    /// non-hover fatigue-free branch (`:3507`). The returned flag is
+    /// `num4 == -0.001 && num5 == -0.001 && num6 == -0.001` (`:3493`): when
+    /// set the caller applies `position.Y -= -0.001` and
+    /// `TryStabilizingSmallMountPositionBetweenSlopes` (`:3573-3580`,
+    /// `Collision.SlopeCollision` when `height < 42`) before storing
+    /// `fallStart`. F016 c0797: `player.rs::flight_section` has no `World`
+    /// handle, so the probe stays a caller input (cross-file).
+    pub(crate) fn hover_integrate_ex_state(
+        &mut self,
+        vy: f32,
+        control_up: bool,
+        control_jump: bool,
+        control_down: bool,
+        gravity: f32,
+        slow_fall: bool,
+        fishron_special: bool,
+        tile_blocked: bool,
+    ) -> (f32, bool) {
+        let Some(row) = self.data() else {
+            return (vy, false);
+        };
         // `:3360` — the flag: the free-hover set never drains fatigue.
         let flag = self.does_hover_ignore_fatigue();
         // `:3361-3373` — the active-hover frame states; the lava shark (49)
@@ -3896,28 +3929,28 @@ impl MountState {
                     vy = vy.min(num5);
                 }
             }
-            return vy;
+            // `:3493` — the all-`-0.001` sentinel triplet: the caller shifts
+            // `position.Y` by `+0.001` and stabilizes small mounts.
+            return (vy, num4 == -0.001 && num5 == -0.001 && vy == -0.001);
         }
         // `:3500-3515` — not hovering: the fatigue-free set adds gravity; the
         // rest keep the velocity. F016 c0797: the `:3504-3510` `0.001` pin
         // takes the caller's tile probe (`tile_blocked`) or Down; the probe
-        // is not wired from `player.rs` yet (no `World` in `flight_section`).
-        // F177 c0796 PARTIAL: the `Mount.cs:3493-3497` sentinel position shift
-        // + `TryStabilizingSmallMountPositionBetweenSlopes` (`:3573-3580`)
-        // live in the caller (`player.rs:22905-22918`) and are still missing
-        // there.
+        // is up to the caller (`player.rs::flight_section` has no `World`).
+        // The returned sentinel flag is always false here (`:3493` is inside
+        // the active-hover arm only).
         if !flag {
-            return vy + gravity;
+            return (vy + gravity, false);
         }
         if vy == 0.0 {
             // `:3507` — `TileCollision(...).Y != 0f || controlDown`.
             if tile_blocked || control_down {
-                return 0.001;
+                return (0.001, false);
             }
         } else if vy == -0.001 {
-            return vy + 0.001;
+            return (vy + 0.001, false);
         }
-        vy
+        (vy, false)
     }
 
     /// `Mount.Hover`'s rotation/light tail (`Mount.cs:3516-3569`), run after

@@ -762,7 +762,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     prefix,
                     count,
                     favorite,
-                    &mut |moved| {
+                    &mut |_idx, moved, _was_empty| {
                         // S1-E-21f — one chime per accepted slot
                         // (`:39491`/`:39559`, `FillAmmo` `:39274`/`:39321`),
                         // the Grab pitch draw on `UpdatePlayers`; the
@@ -1146,7 +1146,11 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                             let share =
                                 ((drop.count as f32 * num5) as u32).clamp(1, drop.count);
                             let picked = registry::coin_value(kind) * share as u64;
-                            app.npcs[target].extra_value += picked;
+                            // `nPC2.extraValue += num7` (`:1203`): the C# `int`
+                            // field wraps like `wrapping_add`.
+                            app.npcs[target].extra_value = app.npcs[target]
+                                .extra_value
+                                .wrapping_add(picked as i32);
                             drop.count -= share;
                             // S1-E-21f — `NPC.moneyPing` (`NPC.cs:90052-90054`,
                             // `WorldItem.cs:1206`): `PlaySound(38,
@@ -1688,13 +1692,14 @@ fn pick_drop_slot_to_replace(items: &[ItemDrop]) -> usize {
 /// `pub(crate)`: the shimmer decraft/NPC-drain spawns (`shimmer.rs`'s
 /// `SpawnShimmeredItem` / `apply_decraft`) also route through this pool so
 /// their spawns never shift an index (`a20-s34-1`).
-pub(crate) fn push_world_drop(items: &mut Vec<ItemDrop>, drop: ItemDrop) {
+pub(crate) fn push_world_drop(items: &mut Vec<ItemDrop>, drop: ItemDrop) -> usize {
     if items.len() < MAX_WORLD_DROPS {
         items.push(drop);
-        return;
+        return items.len() - 1;
     }
     let slot = pick_drop_slot_to_replace(items);
     items[slot] = drop;
+    slot
 }
 
 /// The shared spawn body. `x_bias` is the +1 px the tile-cell entry applies
@@ -1735,9 +1740,9 @@ fn spawn_item_drop_at_with_prefix(
     pos: Vec2,
     x_bias: f32,
     prefix: u16,
-) {
+) -> Option<usize> {
     if count == 0 {
-        return;
+        return None;
     }
     // `Item.cs:49749-49750`: the default scatter is TWO integer `Main.rand`
     // draws on the 0.1 lattice (X ∈ [-3.0, 3.0], Y ∈ [-4.0, -1.6]) — the same
@@ -1765,7 +1770,7 @@ fn spawn_item_drop_at_with_prefix(
     // The `:49737` `wet` seed needs the world (not available in this spawn
     // seam); the first update's `wet_probe` re-derives it.
     drop.age_ticks = overflow_protection_offset(kind);
-    push_world_drop(items, drop);
+    Some(push_world_drop(items, drop))
 }
 
 /// The carried-prefix CENTRE variant — `Item.RequestNewItem` with an explicit
@@ -1791,6 +1796,33 @@ pub(crate) fn spawn_item_drop_centre_prefix(
         0.0,
         prefix,
     );
+}
+
+/// `Player.GetOrDropItem`'s inventory-overflow spawn (`Player.cs:7185`):
+/// `Item.RequestNewItem(..., Center, item2.type, item2.stack, item2.prefix,
+/// NewItemOwnership.ReserveForLocalPlayer)` — the centre-prefix spawn (the
+/// same two velocity draws, `timeSinceItemSpawned` and the 400-slot pool)
+/// plus the `enemyGrabDelayTime = DefaultGrabDelay` arm the ownership sets
+/// (`Item.cs:41944-41952`).
+pub(crate) fn spawn_inventory_overflow_drop(
+    items: &mut Vec<ItemDrop>,
+    rng: &mut UnifiedRandom,
+    kind: u16,
+    count: u32,
+    centre: Vec2,
+    prefix: u16,
+) {
+    if let Some(i) = spawn_item_drop_at_with_prefix(
+        items,
+        rng,
+        kind,
+        count,
+        centre - Vec2::splat(crate::item::SIZE * 0.5),
+        0.0,
+        prefix,
+    ) {
+        items[i].apply_enemy_grab_delay();
+    }
 }
 
 /// The CENTRE-position variant — W4-g78's FIX-ONCE for the object-drop

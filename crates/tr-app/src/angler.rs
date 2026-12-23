@@ -63,6 +63,22 @@ pub struct RewardLine {
     pub stack: u32,
 }
 
+/// The per-grant sink (`QuickSpawnItem`'s `GetOrDropItem` consumer,
+/// `Player.cs:7174-7187`): the C# hands EACH rolled reward line to
+/// `GetOrDropItem` the moment its sub-reward rolls it, so an inventory
+/// overflow's `Item.NewItem` scatter draws interleave with the later
+/// sub-reward rolls. A plain `Vec<RewardLine>` only collects; the turn-in
+/// passes a sink that fills/overspills inline.
+pub trait RewardSink {
+    fn grant(&mut self, line: RewardLine, rng: &mut UnifiedRandom);
+}
+
+impl RewardSink for Vec<RewardLine> {
+    fn grant(&mut self, line: RewardLine, _rng: &mut UnifiedRandom) {
+        self.push(line);
+    }
+}
+
 /// `Main.AnglerQuestSwap` (`Main.cs:3754-3902`): the per-day quest re-roll.
 ///
 /// The `netMode == 1` early return, the `anglerWhoFinishedToday.Clear()` and
@@ -163,27 +179,54 @@ pub fn angler_reward(
     owned_ids: &[u16],
     rng: &mut UnifiedRandom,
 ) -> Vec<RewardLine> {
+    let mut lines = Vec::new();
+    angler_reward_into(
+        quests_done,
+        hard_mode,
+        expert_mode,
+        quest_item,
+        price_adjustment,
+        owned_ids,
+        rng,
+        &mut lines,
+    );
+    lines
+}
+
+/// The inline-sink form of [`angler_reward`]: each `QuickSpawnItem` line is
+/// handed to `out` AT ITS C# CALL SITE inside its sub-reward (MainReward
+/// including the 2418/2419 and 2499/2500 pair drops, then Decoration, Money,
+/// Bait — `Player.cs:57191-57333`), so an overflow's scatter draws interleave
+/// with the later sub-reward rolls.
+pub fn angler_reward_into<S: RewardSink + ?Sized>(
+    quests_done: i32,
+    hard_mode: bool,
+    expert_mode: bool,
+    quest_item: u16,
+    price_adjustment: f32,
+    owned_ids: &[u16],
+    rng: &mut UnifiedRandom,
+    out: &mut S,
+) {
     let rarity = reward_rarity_multiplier(quests_done);
     let reduction = rarity * ((price_adjustment + 1.0) / 2.0);
-    let mut lines = Vec::new();
-    reward_main(quests_done, hard_mode, quest_item, reduction, owned_ids, rng, &mut lines);
-    reward_decoration(quests_done, reduction, rng, &mut lines);
-    reward_money(quests_done, hard_mode, expert_mode, rng, &mut lines);
-    reward_bait(quests_done, reduction, rng, &mut lines);
-    lines
+    reward_main(quests_done, hard_mode, quest_item, reduction, owned_ids, rng, out);
+    reward_decoration(quests_done, reduction, rng, out);
+    reward_money(quests_done, hard_mode, expert_mode, rng, out);
+    reward_bait(quests_done, reduction, rng, out);
 }
 
 /// `Player.GetAnglerReward_MainReward` (`Player.cs:56319-56463`): the
 /// milestone table (5/10/15/20/25/30 quests), the hardmode 2451 fish rows,
 /// the scaled rarity rolls and the accessory pool.
-fn reward_main(
+fn reward_main<S: RewardSink + ?Sized>(
     quests_done: i32,
     hard_mode: bool,
     quest_item: u16,
     reduction: f32,
     owned_ids: &[u16],
     rng: &mut UnifiedRandom,
-    lines: &mut Vec<RewardLine>,
+    out: &mut S,
 ) {
     let item = match quests_done {
         5 => Some(2428u16),
@@ -283,14 +326,14 @@ fn reward_main(
         picked
     };
     if let Some((id, stack)) = picked {
-        lines.push(RewardLine { item: id, stack });
+        out.grant(RewardLine { item: id, stack }, rng);
         // `:56445-56462`: the two accessory pairs ride their own drops.
         if id == 2417 {
-            lines.push(RewardLine { item: 2418, stack: 1 });
-            lines.push(RewardLine { item: 2419, stack: 1 });
+            out.grant(RewardLine { item: 2418, stack: 1 }, rng);
+            out.grant(RewardLine { item: 2419, stack: 1 }, rng);
         } else if id == 2498 {
-            lines.push(RewardLine { item: 2499, stack: 1 });
-            lines.push(RewardLine { item: 2500, stack: 1 });
+            out.grant(RewardLine { item: 2499, stack: 1 }, rng);
+            out.grant(RewardLine { item: 2500, stack: 1 }, rng);
         }
     }
 }
@@ -327,11 +370,11 @@ pub(crate) fn remove_acc_options_for_test(pool: &mut Vec<u16>, owned: u16) {
 
 /// `Player.GetAnglerReward_Decoration` (`Player.cs:56465-56496`): the
 /// wall-decoration roll, its chance lerped up with the quest count.
-fn reward_decoration(
+fn reward_decoration<S: RewardSink + ?Sized>(
     quests_done: i32,
     reduction: f32,
     rng: &mut UnifiedRandom,
-    lines: &mut Vec<RewardLine>,
+    out: &mut S,
 ) {
     let num = (1.0 - reduction).lerp(1.0, (quests_done as f32 / 100.0).min(1.0));
     // `Main.rand.NextFloat() <= num` (`Player.cs:56470`).
@@ -357,18 +400,18 @@ fn reward_decoration(
             18 => 5265,
             _ => 2442,
         };
-        lines.push(RewardLine { item, stack: 1 });
+        out.grant(RewardLine { item, stack: 1 }, rng);
     }
 }
 
 /// `Player.GetAnglerReward_Money` (`Player.cs:56543-56583`): the gold/silver
 /// coin roll (the expert-mode ×2 sits constants-off).
-fn reward_money(
+fn reward_money<S: RewardSink + ?Sized>(
     quests_done: i32,
     hard_mode: bool,
     expert_mode: bool,
     rng: &mut UnifiedRandom,
-    lines: &mut Vec<RewardLine>,
+    out: &mut S,
 ) {
     // `Main.rand.Next(50, 201)` (`Player.cs:56545`).
     let raw = (((quests_done + 50) / 2 * rng.next_range(50, 201)) as f32) * 0.015f32;
@@ -383,26 +426,26 @@ fn reward_money(
     if num > 100 {
         num /= 100;
         num = num.clamp(1, 10);
-        lines.push(RewardLine {
+        out.grant(RewardLine {
             item: 73, // `ItemID.GoldCoin`
             stack: num as u32,
-        });
+        }, rng);
     } else {
         num = num.clamp(1, 99);
-        lines.push(RewardLine {
+        out.grant(RewardLine {
             item: 72, // `ItemID.SilverCoin`
             stack: num as u32,
-        });
+        }, rng);
     }
 }
 
 /// `Player.GetAnglerReward_Bait` (`Player.cs:56498-56541`): the bait roll
 /// with the six quest-count stack bumps.
-fn reward_bait(
+fn reward_bait<S: RewardSink + ?Sized>(
     quests_done: i32,
     reduction: f32,
     rng: &mut UnifiedRandom,
-    lines: &mut Vec<RewardLine>,
+    out: &mut S,
 ) {
     if rng.next_max((100.0 * reduction) as i32) <= 50 {
         let mut stack = 1u32;
@@ -418,7 +461,7 @@ fn reward_bait(
                 stack += 1;
             }
         }
-        lines.push(RewardLine { item, stack });
+        out.grant(RewardLine { item, stack }, rng);
     }
 }
 

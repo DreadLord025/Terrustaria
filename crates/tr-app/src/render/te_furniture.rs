@@ -1007,6 +1007,12 @@ pub(crate) struct DollProjEnv {
     /// `doll.GetArmPosition()` (`Player.cs:51298-51318`) — the aiStyle-165
     /// flail anchor.
     pub arm_position: [f32; 2],
+    /// `doll.HandPosition` (`Player.cs:4176-4203`): `None` where the mount's
+    /// `HandPosition` delegate is `DelegateMethods.Mount.NoPosition`
+    /// (`Mount.cs:2254/2318/2370/2425/2488` — Wolf 52, Velociraptor 54,
+    /// Rat 55, Bat 56, Pixie 61). `item_display` then keeps
+    /// `MountedCenter + spin` as the C# `HasValue` gate does.
+    pub hand_position: Option<[f32; 2]>,
     /// `doll.bodyFrame.Y / 56` — the body row the on-hand table indexes.
     pub body_frame_row: u32,
     /// `doll.gravDir` (1 stock; the doll never flips gravity).
@@ -1145,6 +1151,13 @@ pub(crate) struct DollProjDraw {
     pub draw_layer: i32,
     /// `Projectile.frame` — the misc-counter frame the 75/161/100 arms pin.
     pub frame: i32,
+    /// `Projectile.ai[0..4]` — the dummy `AI_DisplayDoll` writes it
+    /// (`Projectile.cs:22871` 301 `ai[0] = -1000`, `:23099` Zenith
+    /// 1094/1113 `ai[0] = 1000`, `:23116` 445 `ai[2] = -1000`, `:23143`
+    /// 714 hue `ai[0] = CalculateFrameFromMiscCounter(90, 0, 90)`,
+    /// `:23313-23314` whip 165 `ai[0] = 12` / `ai[1] = 0.4`); the preview
+    /// readers (`DrawProjDirect`, `FillWhipControlPoints`) consume it.
+    pub ai: [f32; 4],
 }
 
 /// `Utils.RotatedBy` about the origin (`Utils.cs:1675-1684`).
@@ -1244,7 +1257,7 @@ fn rotated_relative_point(env: &DollProjEnv, pos: [f32; 2]) -> [f32; 2] {
     out
 }
 
-/// `Projectile.AI_DisplayDoll_ItemDisplay` (`Projectile.cs:22545-22572`):
+/// `Projectile.AI_DisplayDoll_ItemDisplay` (`Projectile.cs:22682-22709`):
 /// the shared "hold the weapon out along the aim" placement. Returns the
 /// projectile centre + rotation; the caller applies the per-type nudges.
 /// `weapon_shoot_speed`/`weapon_scale` are `item.shootSpeed`/`item.scale`.
@@ -1255,18 +1268,18 @@ fn item_display(
     weapon_scale: f32,
     rotation_addon: f32,
 ) -> ([f32; 2], f32, [f32; 2]) {
-    // :22548-22559 — the aim vector, rotated then mirrored for direction -1.
+    // `:22684-22695` — the aim vector, rotated then mirrored for direction -1.
     let mut spin = mul([1.0, 0.0], weapon_shoot_speed * weapon_scale);
     let aim = pose.item_aim_radians.unwrap_or(0.0);
     spin = rotated(spin, aim);
     if env.direction == -1 {
         spin[0] *= -1.0;
     }
-    // :22560-22565 — position += spin, then centre on the hand
-    // (`doll.HandPosition`, always Some in the doll's stock path). The
-    // position += spin is dropped: the HandPosition overwrite replaces it.
-    let center = doll_hand_position(env);
-    // :22566-22570 — rotation = velocity.ToRotation() + addon*direction,
+    // `:22696-22702` — position += spin (Center = MountedCenter + spin), then
+    // `Center = handPosition` only when `doll.HandPosition` has a value; a
+    // NoPosition mount (52/54/55/56/61) leaves MountedCenter + spin.
+    let center = env.hand_position.unwrap_or(add(env.mounted_center, spin));
+    // `:22703-22707` — rotation = velocity.ToRotation() + addon*direction,
     // plus PI/2 when facing left.
     let mut rotation = spin[1].atan2(spin[0]) + rotation_addon * env.direction as f32;
     if env.direction == -1 {
@@ -1275,21 +1288,20 @@ fn item_display(
     (center, rotation, spin)
 }
 
-/// `Projectile.AI_DisplayDoll` (`Projectile.cs:22580-23197`) — the doll's
+/// `Projectile.AI_DisplayDoll` (`Projectile.cs:22717-23345`) — the doll's
 /// held-projectile preview. Returns `None` when `botherDrawing` is false
 /// (the pose is not a Use pose, the aiStyle has no preview arm, or the
 /// per-type gate refuses). The caller draws the returned sprite only when
 /// `drawLayer <= 3` (`TEDisplayDoll.cs:485-488`); the 7/8 layers ride the
-/// player-renderer override and are returned for the wiring step.
+/// player-renderer override (`OverrideHeldProjectile`, `:487`).
 ///
-/// Deferrals (ANALYSIS "The TE furniture draw"): the deep per-type centre
-/// nudges of the aiStyle-2/3 boomerang families and the aiStyle-75/161
-/// minion frame machines are ported for the kinds the doll actually
-/// previews; the sim-side AI state writes (`ai[0] = -1000` for 301
-/// `:22726-22729`, `ai[0] = 1000` for 26 `:22956`, `ai[0]/ai[1]` for 165
-/// `:23165-23166`, `ai[0]` for 714 `:23000`, the
-/// `ownedProjectileCounts[902]` write `:22799-22802`) are omitted — the
-/// preview dummy never ticks its AI.
+/// The dummy's `ai[0..4]` writes are carried on [`DollProjDraw::ai`]: 301
+/// `ai[0] = -1000` (`:22869-22872`), 26 `ai[0] = 1000` (`:23099`), 445
+/// `ai[2] = -1000` (`:23114-23117`), 714
+/// `ai[0] = CalculateFrameFromMiscCounter(90, 0, 90)` (`:23141-23144`), 165
+/// `ai[0] = 12` / `ai[1] = 0.4` (`:23313-23314`). Deferred: the
+/// `doll.ownedProjectileCounts[902] = 1` write (`:22942-22945`), which
+/// mutates the doll `Player` and has no preview reader.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ai_display_doll(
     kind: u16,
@@ -1300,7 +1312,7 @@ pub(crate) fn ai_display_doll(
     weapon_scale: f32,
 ) -> Option<DollProjDraw> {
     let pi = std::f32::consts::PI;
-    // :22585-22588 — only the Use poses (4-8) preview.
+    // `:22723-22726` — only the Use poses (4-8) preview.
     let is_use = matches!(
         pose.pose,
         DollPose::Use1 | DollPose::Use2 | DollPose::Use3 | DollPose::Use4 | DollPose::Use5
@@ -1314,9 +1326,10 @@ pub(crate) fn ai_display_doll(
     let mut draw_layer = defaults.draw_layer;
     let mut frame = 0i32;
     let mut velocity = [0.0f32, 0.0];
+    let mut ai = [0.0f32; 4];
 
     match defaults.ai_style {
-        // :22595-22610 — aiStyle 1: only the Javelin 507 previews.
+        // `:22733-22753` — aiStyle 1: only the Javelin 507 previews.
         1 => {
             if kind != 507 {
                 return None;
@@ -1336,7 +1349,7 @@ pub(crate) fn ai_display_doll(
             velocity = v;
             alpha = 0;
         }
-        // :22611-22723 — aiStyle 2: the thrown/boomerang family.
+        // `:22754-22866` — aiStyle 2: the thrown/boomerang family.
         2 => {
             draw_layer = 7;
             let (c, r, v) = item_display(env, pose, weapon_shoot_speed, weapon_scale, 0.0);
@@ -1407,8 +1420,11 @@ pub(crate) fn ai_display_doll(
             }
             alpha = 0;
         }
-        // :22724-22804 — aiStyle 3: the disc/phaseblade family.
+        // `:22867-22947` — aiStyle 3: the disc/phaseblade family.
         3 => {
+            if kind == 301 {
+                ai[0] = -1000.0;
+            }
             if kind == 866 || IS_A_PHASEBLADE.contains(&kind) {
                 return None;
             }
@@ -2030,6 +2046,9 @@ fn plan_icons_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<TeQua
                         d.flip,
                     );
                 }
+                // `ItemSlot.cs:2898-2954`: the glowmask, TrapSigned wire and
+                // DrawUnsafeIndicator tails run after the second pass.
+                push_icon_tails(&mut out, &to_screen, cx, item, &d, [sheet_w, sheet_h], env);
             }
             // `TileDrawing.cs:7986-8000`: context 40, sizeLimit 40, flip when
             // the anchor's frameX >= 54.
@@ -2066,6 +2085,8 @@ fn plan_icons_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<TeQua
                         d.flip,
                     );
                 }
+                // `ItemSlot.cs:2898-2954`: the 395/471 `DrawItemIcon` tails.
+                push_icon_tails(&mut out, &to_screen, cx, item, &d, [sheet_w, sheet_h], env);
             }
             // `TileDrawing.cs:7959-7985`: the `Frame(1, 3, 0, 2)` bottom
             // third for food, the integer `(w/2, h)` origin, scale = the
@@ -2118,6 +2139,118 @@ fn plan_icons_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<TeQua
     out
 }
 
+/// `UI/ItemSlot.cs:2898-2954` — the `DrawItemIcon` tails the 395/471 furniture
+/// icons run after the base + `item.color` second pass: the `GlowMask` overlay
+/// (with the per-type colour switch), the `TrapSigned` `Wire` badge and the
+/// `DrawUnsafeIndicator` `Extra[258]` badge. `itemFade` is 1 at both sites.
+#[allow(clippy::too_many_arguments)]
+fn push_icon_tails(
+    out: &mut Vec<TeQuad>,
+    to_screen: &dyn Fn(Vec2) -> [f32; 2],
+    cx: &TeDrawCtx<'_>,
+    item: &TeItem,
+    d: &IconDraw,
+    frame_size: [f32; 2],
+    env: [u8; 4],
+) {
+    let kind = item.kind;
+    let (fw, fh) = (frame_size[0], frame_size[1]);
+    let ticks = (cx.anim_time * 60.0) as u32;
+    let pulse = crate::ui::UiPulse {
+        misc_counter: ((cx.anim_time.max(0.0) * 60.0) as u32) % 300,
+        disco: cx.disco,
+        global_time: cx.anim_time % 3600.0,
+        ess_scale: cx.ess_scale,
+        g_fade: crate::item::main_g_fade(cx.anim_time),
+        ..Default::default()
+    };
+    // `ItemSlot.cs:2898-2940`: `item.glowMask != -1` (minus 3779/46/5462).
+    if crate::ui::slot::item_glow_active(kind) {
+        if let Some(def) = crate::registry::get(kind) {
+            let shoot = def.projectile.unwrap_or(0);
+            if kind == 3858 {
+                // `:2921-2925`: `GlowMask[233].Frame(1, 3, 0, miscCounter % 15 / 5)`,
+                // `Height -= 2`.
+                if let Some(rect) = cx.lookups.glow_sheets.get("Glow_233") {
+                    let row_h = rect.height / 3;
+                    let row = (pulse.misc_counter % 15 / 5) as i32;
+                    let h = row_h.saturating_sub(2);
+                    if let Some(uv) =
+                        cx.lookups.glow_uv("Glow_233", 0, row * row_h as i32, rect.width, h)
+                    {
+                        let w = rect.width as f32;
+                        push_centered(
+                            out,
+                            to_screen,
+                            d.center,
+                            [w / 2.0, h as f32 / 2.0],
+                            d.scale,
+                            cx.zoom,
+                            uv,
+                            [w, h as f32],
+                            crate::ui::slot::item_glow_tint(kind, shoot, pulse),
+                            d.flip,
+                        );
+                    }
+                }
+            } else {
+                let name = format!("Glow_{}", def.glow_mask);
+                let frame = crate::ui::slot::item_anim_frame(kind, ticks).unwrap_or(0);
+                let frame_h = fh + 2.0;
+                let sy = (frame as f32 * frame_h) as i32;
+                if let Some(uv) = cx.lookups.glow_uv(&name, 0, sy, fw as u32, fh as u32) {
+                    let origin = [fw / 2.0, fh / 2.0];
+                    let tint = crate::ui::slot::item_glow_tint(kind, shoot, pulse);
+                    push_centered(
+                        out, to_screen, d.center, origin, d.scale, cx.zoom, uv,
+                        [fw, fh], tint, d.flip,
+                    );
+                    // `:2934-2939`: the 5670/5671 pair draws a second time at
+                    // `GetPhaseColor(shoot, drawColor: true)`.
+                    if matches!(kind, 5670 | 5671) {
+                        push_centered(
+                            out, to_screen, d.center, origin, d.scale, cx.zoom, uv,
+                            [fw, fh],
+                            crate::ui::slot::phase_color(shoot, pulse.misc_counter, true),
+                            d.flip,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // `ItemSlot.cs:2941-2946`: TrapSigned `Wire` `(4,58,8,8)`, origin (4,4).
+    if crate::id_tables::item_trap_signed(kind) {
+        if let Some(wire) = cx.lookups.wire.as_ref() {
+            let uv = crate::assets::uv_rect(wire, cx.lookups.atlas_size, 4, 58, 8, 8);
+            let center = [
+                d.center[0] + fw * 0.45 * d.scale,
+                d.center[1] - fh * 0.45 * d.scale,
+            ];
+            push_centered(
+                out, to_screen, center, [4.0, 4.0], d.scale, cx.zoom, uv, [8.0, 8.0], env,
+                false,
+            );
+        }
+    }
+    // `ItemSlot.cs:2947-2954`: DrawUnsafeIndicator `Extra[258]` whole frame.
+    if crate::id_tables::item_draw_unsafe_indicator(kind) {
+        if let Some(rect) = cx.lookups.extra_258.as_ref() {
+            if let Some(uv) = cx.lookups.hud_uv(Some(rect)) {
+                let (w, h) = (rect.width as f32, rect.height as f32);
+                let center = [
+                    d.center[0] + (fw * 0.45 - 4.0) * d.scale,
+                    d.center[1] - (fh * 0.45 - 4.0) * d.scale,
+                ];
+                push_centered(
+                    out, to_screen, center, [w / 2.0, h / 2.0], d.scale, cx.zoom, uv,
+                    [w, h], env, false,
+                );
+            }
+        }
+    }
+}
+
 /// A `TeItem`'s item kind, 0 for an air slot.
 fn slot_kind(item: &Option<TeItem>) -> u16 {
     item.as_ref().filter(|i| !i.is_air()).map_or(0, |i| i.kind)
@@ -2148,6 +2281,12 @@ fn p_reset_doll(
     p.facing = doll.direction;
     p.leg_frame = doll.leg_frame_row;
     p.body_frame = doll.leg_frame_row;
+    // `TEDisplayDoll.cs:366-372`: every doll Draw zeroes the frame counters
+    // before `PlayerFrame` — the one reused Player would otherwise carry them
+    // across dolls in the same frame (the 7th Walking doll crosses 8.0).
+    p.leg_frame_counter = 0.0;
+    p.body_frame_counter = 0.0;
+    p.wing_frame_counter = 0;
     p.sitting = doll.sitting;
     // `PlayerDrawSet.cs:318-347` + `PlayerSittingHelper.cs:18-32`: a seated
     // player takes `seatAdjustment = -4` (`sittingIndex`/`offsetForSeat` are
@@ -2163,12 +2302,11 @@ fn p_reset_doll(
     // `Player::spawn` default is 0, `player.rs:5372`).
     p.hair = 15;
     // `TEDisplayDoll.cs:121`: the ctor's `skinVariant = 10`; `:356-359`: the
-    // womannequin column flips only `Male = false`. The port derives
-    // `Player::male()` from `skin_variant` (`player.rs:7152-7154`), so the
-    // field keeps that proxy (10 male / 4 female) for the gender gates while
-    // the body sheets come from the variant-10 mannequin set unconditionally
-    // ([`doll_player_assets`]).
-    p.skin_variant = if doll.male { 10 } else { 4 };
+    // womannequin column sets `Male = false`, whose setter (`Player.cs:3411-3424`)
+    // remaps `skinVariant = AltGenderReference[10] = 11` (`PlayerVariantID.cs:21`).
+    // The body sheets follow the variant ([`doll_player_assets`]: 10 male /
+    // 11 female), and `Player::male()` is false for 11.
+    p.skin_variant = if doll.male { 10 } else { 11 };
     p.invis = false;
     // `:406-452` — the pose velocity `PlayerFrame` walks/falls on.
     p.vx = doll.velocity[0];
@@ -2186,6 +2324,13 @@ fn p_reset_doll(
         p.equipped_prefix[i] = equip[i].as_ref().map_or(0, |it| it.prefix as u16);
         p.dye_slots[i] = slot_kind(&dye[i]);
     }
+    // `TEDisplayDoll.cs:390-391`: `miscDyes[3] = miscDyes[2] = _dyes[8]` (the
+    // mount/minecart dye), then `:363`'s `UpdateDyes()` — refresh the `cHead/
+    // cBody/cLegs/cMount/cMinecart` dye cache the draw reads.
+    let misc_dye = slot_kind(&dye[8]);
+    p.misc_dye_slots[2] = misc_dye;
+    p.misc_dye_slots[3] = misc_dye;
+    p.update_dye_cache();
     // `TEDisplayDoll.cs:347-348`: `dollPlayer.inventory[0] = item`
     // (`_misc[0]`; air -> 0, the `Player.spawn` default).
     p.held_item_kind = misc.filter(|i| !i.is_air()).map_or(0, |i| i.kind);
@@ -2245,6 +2390,10 @@ fn p_reset_hat(p: &mut Player, pos: [f32; 2], direction: i32, _skip: bool) {
     p.x = pos[0];
     p.y = pos[1];
     p.facing = direction;
+    // `TEHatRack.cs:176-194`: the rack's own player carries only the hat's
+    // `dye[0]`; clear the recycled doll's dye tables so no stale dye applies.
+    p.dye_slots = [0; 10];
+    p.misc_dye_slots = [0; 5];
     // `skipAnimatingValuesInPlayerFrame` (`TEHatRack.cs:195-197`): the second
     // hat's `PlayerFrame` must not advance its rows. The port has no animator
     // on this synthetic player, so the stock at-rest row (0) is what both hats
@@ -2301,10 +2450,15 @@ fn merge_doll_variant(base: &PlayerAssets, v: &PlayerAssets) -> PlayerAssets {
 /// draw-time resolver `draw_player` uses (`ui::char_creation::
 /// variant_player_assets`, the `CopyVariant` + alias chain). `hair` is the
 /// doll's style 15 (`TEDisplayDoll.cs:119`).
-fn doll_player_assets(r: &SpriteRenderer, base: &PlayerAssets, hair: i32) -> PlayerAssets {
+fn doll_player_assets(
+    r: &SpriteRenderer,
+    base: &PlayerAssets,
+    hair: i32,
+    variant: i32,
+) -> PlayerAssets {
     merge_doll_variant(
         base,
-        &crate::ui::char_creation::variant_player_assets(r, 10, hair),
+        &crate::ui::char_creation::variant_player_assets(r, variant, hair),
     )
 }
 
@@ -2371,10 +2525,16 @@ fn doll_layers_at(
     let mut quads = Vec::new();
     let mut base: Option<Player> = None;
     // `TEDisplayDoll.cs:118-121`: the doll's synthetic player is `skinVariant
-    // = 10` (the mannequin sheets), resolved once per frame for every doll.
+    // = 10` (mannequin) / 11 (womannequin, `Male = false` -> AltGenderReference),
+    // resolved once per frame for every doll.
     let doll_assets = r
         .filter(|_| points.iter().any(|p| p.0 == TeKind::DisplayDoll))
-        .map(|r| doll_player_assets(r, cx.player_assets, 15));
+        .map(|r| {
+            (
+                doll_player_assets(r, cx.player_assets, 15, 10),
+                doll_player_assets(r, cx.player_assets, 15, 11),
+            )
+        });
     // `TileDrawing.cs:438-439`: two separate passes — every hat rack before
     // every display doll (a doll's sprite always covers an overlapping rack).
     for pass in [TeKind::HatRack, TeKind::DisplayDoll] {
@@ -2442,8 +2602,12 @@ fn doll_layers_at(
                     (i.kind, frac, i.prefix as u16)
                 });
                 p_reset_doll(base, &doll, misc.as_ref(), equip, dye, cx.world);
+                let assets = match &doll_assets {
+                    Some((male, female)) => if doll.male { male } else { female },
+                    None => cx.player_assets,
+                };
                 out.extend(player_draw_layers(
-                    doll_assets.as_ref().unwrap_or(cx.player_assets),
+                    assets,
                     cx.lookups,
                     base,
                     held,
@@ -2574,18 +2738,24 @@ fn doll_layers_at(
                 }
             }
             // `TEHatRack.cs:165-201`.
-            (TeKind::HatRack, TeData::HatRack(items, _dyes)) => {
+            (TeKind::HatRack, TeData::HatRack(items, dyes)) => {
                 let hat = hat_rack_draw(tile.frame_x, 20.0, 42.0, ax, ay);
                 let positions = [
                     (hat.hat0_pos, hat.direction, false),
                     (hat.hat1_pos, -hat.direction, hat.hat1_skip_animating),
                 ];
-                for (slot, (pos, direction, skip)) in items.iter().zip(positions) {
+                for (i, (slot, (pos, direction, skip))) in
+                    items.iter().zip(positions).enumerate()
+                {
                     if slot.as_ref().is_none_or(|i| i.is_air()) {
                         continue;
                     }
                     let base = base.get_or_insert_with(|| Player::spawn(cx.world));
                     p_reset_hat(base, pos, direction, skip);
+                    // `TEHatRack.cs:176-181/189-194`: `dye[0] = _dyes[i]` then
+                    // `UpdateDyes()` — the hat layer takes `cHead`.
+                    base.dye_slots[0] = slot_kind(&dyes[i]);
+                    base.update_dye_cache();
                     let layers = player_draw_layers(
                         cx.player_assets,
                         cx.lookups,

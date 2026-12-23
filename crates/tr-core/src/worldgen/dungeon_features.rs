@@ -69,17 +69,18 @@ pub(crate) enum FeatureKind {
 }
 
 /// [`DungeonFootprint::can_generate_at_feature`]'s inputs beyond the footprint:
-/// `DungeonData.dungeonEntrance`'s bounds + type (`DungeonData.cs:134-137`) and
-/// the room-style veto a `DungeonRoom` contributes to
-/// `CanGenerateFeatureAt` (`DungeonData.cs:157-164`).
+/// `DungeonData.dungeonEntrance`'s bounds + type (`DungeonData.cs:134-137`), the
+/// generated-`DungeonFeature` bounds (`DungeonData.cs:145-156`), the room-style
+/// veto a `DungeonRoom` contributes (`DungeonData.cs:157-164`) and the
+/// per-dungeon cracked-brick set (`DungeonCrawler.cs:134-183`).
 ///
-/// The live `generate_dungeon` call site predates this threading
-/// (`dungeon.rs:2995` passes neither), so [`place_spikes`] runs with the neutral
-/// default — the C# term then reduces to `true`, exactly the old behaviour. A
-/// caller that has the entrance/room records must use
-/// [`place_spikes_scoped`].
+/// The live `generate_dungeon_with_setup` call site (`dungeon.rs:3040-3055`)
+/// passes [`place_spikes_scoped`] the `entrance`/`entrance_type` and the
+/// EarlyDual `trap_bounds` (`dungeon.rs:3020-3032`); the room-style veto stays
+/// hard-coded `false` because the crawler only materialises style-0 rooms.
+/// [`place_spikes`] remains the neutral wrapper ([`SpikeGate::default`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SpikeGate {
+pub struct SpikeGate<'a> {
     /// `data.dungeonEntrance.Bounds` — `right`/`bottom` exclusive.
     pub entrance: Option<(i32, i32, i32, i32)>,
     /// `data.dungeonEntrance`'s concrete type; Dome/Tower refuse
@@ -92,21 +93,35 @@ pub struct SpikeGate {
     /// materialises room records for this pass, so the caller collapses the
     /// per-room test to this flag.
     pub room_refuses_spikes: bool,
+    /// Generated `DungeonFeature.Bounds` that refuse `DungeonGlobalSpikes`
+    /// (`DungeonData.cs:145-156`): `DungeonPitTrap` returns true only for
+    /// Paintings/WallVariants (`DungeonPitTrap.cs:33-40`), `DungeonDropTrap`
+    /// always false (`DungeonDropTrap.cs:28-31`) and `DungeonWindow` only
+    /// WallVariants (`DungeonWindow.cs:11-18`).
+    pub feature_bounds: &'a [(i32, i32, i32, i32)],
+    /// `genVars.isCrackedBrick` (`DungeonCrawler.cs:134-183`):
+    /// `TileID.Sets.CrackedBricks` (481/482/483) on a classic world, OR'd with
+    /// every style's `BrickCrackedTileType` under `dualDungeons`
+    /// (`DungeonTileSets::build`). A cracked tile is never a spike support
+    /// (`DungeonGlobalSpikes.cs:241-244`).
+    pub cracked_bricks: &'a [u16],
 }
 
-impl Default for SpikeGate {
+impl<'a> Default for SpikeGate<'a> {
     fn default() -> Self {
         Self {
             entrance: None,
             entrance_type: super::dungeon::DungeonEntranceType::Legacy,
             room_refuses_spikes: false,
+            feature_bounds: &[],
+            cracked_bricks: CRACKED_BRICKS,
         }
     }
 }
 
 /// The dungeon's bounding box, as `DungeonBounds` tracks it — `Left`/`Right`/
 /// `Top`/`Bottom`. `MakeDungeon` inflates it by 25 before the lights pass
-/// (`:492`), which the spikes pass runs before.
+/// (`DungeonCrawler.cs:513-514`), which the spikes pass (`:499`) runs before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DungeonFootprint {
     pub left: i32,
@@ -114,10 +129,10 @@ pub struct DungeonFootprint {
     pub top: i32,
     pub bottom: i32,
     /// `DungeonData.wallVariants[0]` — the wall the feature passes test
-    /// against (`DungeonGlobalSpikes.cs:30`).
+    /// against (`DungeonGlobalSpikes.cs:26`).
     pub wall: u16,
     /// `genVars.brickCrackedTileType` — never a spike support
-    /// (`Spikes_CanSupportSpike`, `:243`).
+    /// (`Spikes_CanSupportSpike`, `DungeonGlobalSpikes.cs:241-244`).
     pub cracked: u16,
 }
 
@@ -209,8 +224,8 @@ impl DungeonFootprint {
         true
     }
 
-    /// `DungeonGlobalSpikes.Spikes_CanSupportSpike` (`:230-245`).
-    fn can_support_spike(&self, world: &World, x: i32, y: i32) -> bool {
+    /// `DungeonGlobalSpikes.Spikes_CanSupportSpike` (`DungeonGlobalSpikes.cs:230-246`).
+    fn can_support_spike(&self, world: &World, x: i32, y: i32, gate: SpikeGate) -> bool {
         if !in_world(world, x, y, 0) {
             return false;
         }
@@ -226,10 +241,12 @@ impl DungeonFootprint {
         if crate::tileobject::frame_important(t.kind) || crate::tileobject::tile_cut(t.kind) {
             return false;
         }
-        // `DungeonUtils.IsConsideredCrackedDungeonTile` (`DungeonGlobalSpikes.cs:240`)
-        // tests `genVars.isCrackedBrick[type]` = all of `TileID.Sets.CrackedBricks`
-        // (481/482/483), not just the current colour's cracked tile (F1).
-        !CRACKED_BRICKS.contains(&t.kind)
+        // `DungeonUtils.IsConsideredCrackedDungeonTile` (`DungeonGlobalSpikes.cs:241-244`)
+        // tests `genVars.isCrackedBrick[type]`: `TileID.Sets.CrackedBricks`
+        // (481/482/483) on a classic world, plus every style's
+        // `BrickCrackedTileType` under `dualDungeons` (`DungeonCrawler.cs:133-183`,
+        // carried in `gate.cracked_bricks` from `DungeonTileSets::build`).
+        !gate.cracked_bricks.contains(&t.kind)
     }
 }
 
@@ -306,7 +323,7 @@ fn mark_important(world: &mut World, kind: u16) {
     }
 }
 
-/// `DungeonGlobalSpikes.Spikes` (`DungeonGlobalSpikes.cs:31-244`).
+/// `DungeonGlobalSpikes.Spikes` (`DungeonGlobalSpikes.cs:23-246`).
 ///
 /// Two identical-shaped passes: the first turns the *floors* it finds into
 /// spike runs (walking the scan tile vertically to a solid tile, then growing
@@ -315,15 +332,14 @@ fn mark_important(world: &mut World, kind: u16) {
 /// vertical run).
 ///
 /// `good_world` is `WorldGen.getGoodWorldGen` (the fixed-boi seed), which
-/// triples the count (`:32-35`). `global_feature_scalar` is
+/// triples the count (`:33-36`). `global_feature_scalar` is
 /// `DungeonData.globalFeatureScalar`, 1.0 for a legacy dungeon (`:363`).
 ///
 /// W4-f24 R3: `drunk`/`no_surface` are `WorldGen.drunkWorldGen` /
-/// `SecretSeed.noSurface.Enabled`; `gen_pos_y` is the caller's start row
-/// (`generate_dungeon`'s `top`, the C# `generatingDungeonPositionY` proxy —
-/// the C# moves it to the topmost room at `DungeonCrawler.cs:399-400`; the
-/// walk's room/hall records exist in `dungeon` but are not threaded into
-/// this pass). The scan-row
+/// `SecretSeed.noSurface.Enabled`; `gen_pos_y` is `generatingDungeonPositionY`,
+/// which the live caller derives from the generated rooms with
+/// `topmost_room_position(&rooms, dual)` (`dungeon.rs:2707`, mirroring
+/// `DungeonCrawler.cs:399-420`). The scan-row
 /// arms are ASYMMETRIC in the C#: the floor half redrags under
 /// `drunk || noSurface` (`:41-44`), the ceiling half under `noSurface`
 /// ONLY (`:138-141`) — and both REDRAW (the first `Next` is consumed
@@ -339,9 +355,10 @@ fn mark_important(world: &mut World, kind: u16) {
 ///
 /// Returns the number of runs placed (the C#'s `num5`), for tests.
 ///
-/// Without the `dungeonEntrance`/room records this is the neutral gate
-/// ([`SpikeGate::default`]); [`place_spikes_scoped`] carries the full
-/// `DungeonData.CanGenerateFeatureAt` terms.
+/// This wrapper runs with the neutral gate ([`SpikeGate::default`]); the live
+/// `generate_dungeon_with_setup` call (`dungeon.rs:3040-3055`) uses
+/// [`place_spikes_scoped`] with the entrance box/type, the EarlyDual
+/// `trap_bounds` and the per-dungeon cracked-brick set.
 pub fn place_spikes(
     world: &mut World,
     fp: &DungeonFootprint,
@@ -368,7 +385,8 @@ pub fn place_spikes(
 }
 
 /// [`place_spikes`] with the `DungeonData` context the C# gate reads:
-/// the entrance box/type and the room-style veto ([`SpikeGate`]).
+/// the entrance box/type, the generated-feature bounds, the room-style veto and
+/// the per-dungeon cracked-brick set ([`SpikeGate`]).
 #[allow(clippy::too_many_arguments)]
 pub fn place_spikes_scoped(
     world: &mut World,
@@ -497,7 +515,7 @@ fn spikes_floor(
             }
             if active(world, x0 - 1, y)
                 && active(world, x0 + 1, y)
-                && fp.can_support_spike(world, x0 - 1, y)
+                && fp.can_support_spike(world, x0 - 1, y, gate)
                 && !active(world, x0 - 1, y - step)
                 && !active(world, x0 + 1, y - step)
             {
@@ -506,7 +524,7 @@ fn spikes_floor(
                 let mut budget = r.range(5, 13) as i32;
                 let mut x = x0;
                 while active(world, x - 1, y)
-                    && fp.can_support_spike(world, x - 1, y)
+                    && fp.can_support_spike(world, x - 1, y, gate)
                     && active(world, x, y + step)
                     && active(world, x, y)
                     && !active(world, x, y - step)
@@ -533,7 +551,7 @@ fn spikes_floor(
                 budget = r.range(5, 13) as i32;
                 x = start_x + 1;
                 while active(world, x + 1, y)
-                    && fp.can_support_spike(world, x + 1, y)
+                    && fp.can_support_spike(world, x + 1, y, gate)
                     && active(world, x, y + step)
                     && active(world, x, y)
                     && !active(world, x, y - step)
@@ -619,7 +637,7 @@ fn spikes_ceiling(
             }
             if active(world, x, y0 - 1)
                 && active(world, x, y0 + 1)
-                && fp.can_support_spike(world, x, y0 - 1)
+                && fp.can_support_spike(world, x, y0 - 1, gate)
                 && !active(world, x - step, y0 - 1)
                 && !active(world, x - step, y0 + 1)
             {
@@ -628,7 +646,7 @@ fn spikes_ceiling(
                 let mut budget = r.range(5, 13) as i32;
                 let mut y = y0;
                 while active(world, x, y - 1)
-                    && fp.can_support_spike(world, x, y - 1)
+                    && fp.can_support_spike(world, x, y - 1, gate)
                     && active(world, x + step, y)
                     && active(world, x, y)
                     && !active(world, x - step, y)
@@ -655,7 +673,7 @@ fn spikes_ceiling(
                 budget = r.range(5, 13) as i32;
                 y = start_y + 1;
                 while active(world, x, y + 1)
-                    && fp.can_support_spike(world, x, y + 1)
+                    && fp.can_support_spike(world, x, y + 1, gate)
                     && active(world, x + step, y)
                     && active(world, x, y)
                     && !active(world, x - step, y)
@@ -2197,6 +2215,8 @@ mod tests {
             entrance: Some((0, 0, 4200, 120)),
             entrance_type: crate::worldgen::dungeon::DungeonEntranceType::Dome,
             room_refuses_spikes: false,
+            feature_bounds: &[],
+            cracked_bricks: CRACKED_BRICKS,
         };
         let placed =
             place_spikes_scoped(&mut w, &fp, 40.0, 1.0, false, false, false, 40, gate, &mut r);
@@ -2215,6 +2235,8 @@ mod tests {
             entrance: Some((0, 0, 4200, 120)),
             entrance_type: crate::worldgen::dungeon::DungeonEntranceType::Legacy,
             room_refuses_spikes: false,
+            feature_bounds: &[],
+            cracked_bricks: CRACKED_BRICKS,
         };
         let placed =
             place_spikes_scoped(&mut w, &fp, 40.0, 1.0, false, false, false, 40, gate, &mut r);

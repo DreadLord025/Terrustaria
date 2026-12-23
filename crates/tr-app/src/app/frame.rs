@@ -3213,22 +3213,70 @@ mod tests {
     /// `play_menu` slot (`Main.cs:46827` `PlaySound(12)`, case 12
     /// `LegacySoundPlayer.cs:771-781`), not the raw `Audio::play` voice.
     #[test]
+    /// c0114/a13-106 — the Settings button's hover cue rides the single-voice
+    /// `play_menu` slot (`Main.cs:46827` `PlaySound(12)`, case 12
+    /// `LegacySoundPlayer.cs:771-781`), not the raw `Audio::play` voice.
+    /// Driven at runtime through `frame_draw_side_state`: the cue counts once
+    /// on the hover-enter edge, the latch holds it silent, and case 12's
+    /// `AllowInputProcessing` gate (`quiet_ambient_sounds`, AUDIT-3 c0455)
+    /// refuses the `Menu_Tick` play — an outcome only the menu pool gives
+    /// (raw `play()` would count while unfocused).
+    #[test]
     fn c0114_settings_button_cue_uses_the_single_voice_menu_pool() {
-        let src = include_str!("frame.rs");
-        let side = &src[src
-            .find("fn frame_draw_side_state(")
-            .expect("frame_draw_side_state")..];
-        let cue_at = side
-            .find("settings_button_tick(")
-            .expect("the settings button cue");
-        let tail = &side[cue_at..cue_at + 700];
+        let mut app = in_world_app();
+        app.inventory_open = true;
+        app.window_focused = true;
+        app.mouse_pos = Vec2::new(0.0, 0.0);
+        app.frame_draw_side_state();
         assert!(
-            tail.contains("self.audio.play_menu(cue);"),
-            "the hover cue must use the single-voice pool"
+            !app.ingame_options.button_mouse_over,
+            "the pointer starts off the button"
         );
+        let layout = app.ingame_options.button_layout;
+        // The hit box is `posY - h/2 < y < posY + h/2 - 10` (`:45589`): the
+        // midpoint `posY - 5` sits inside it for any label height above 10 px.
+        let on_button = Vec2::new(layout.pos[0], layout.pos[1] - 5.0);
+        assert!(layout.hit(on_button), "the probe point sits inside the hit box");
+        // Focused (`quiet_ambient_sounds = false`): the hover-enter edge plays
+        // one `Menu_Tick` through the single-voice pool.
+        let before = app.audio.played_count();
+        app.mouse_pos = on_button;
+        app.frame_draw_side_state();
+        assert!(app.ingame_options.button_mouse_over, "the hover latched");
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "one Menu_Tick on the hover-enter edge (`Main.cs:46827`)"
+        );
+        // The latch holds: no repeat cue while the pointer stays on the button.
+        app.frame_draw_side_state();
+        assert_eq!(app.audio.played_count(), before + 1, "the latch holds");
+        // The listener `frame_shared_setup` writes for an unfocused window
+        // (`quiet_ambient_sounds: !window_focused`): case 12's
+        // `AllowInputProcessing` gate (`LegacySoundPlayer.cs:771`) refuses the
+        // tick, while raw `play()` would still have counted the cue.
+        app.audio.set_listener(crate::sound::Listener {
+            camera_center: (app.camera.x, app.camera.y),
+            sound_volume: app.settings.sound_volume,
+            ambient_volume: app.settings.ambient_volume,
+            quiet_ambient_sounds: true,
+            game_menu: false,
+            generating_or_loading: false,
+            server: false,
+        });
+        app.mouse_pos = Vec2::new(0.0, 0.0);
+        app.frame_draw_side_state();
         assert!(
-            !tail.contains("self.audio.play(cue);"),
-            "raw play() would overlap voices instead of stopping the old slot"
+            !app.ingame_options.button_mouse_over,
+            "the pointer left the button"
+        );
+        app.mouse_pos = on_button;
+        app.frame_draw_side_state();
+        assert!(app.ingame_options.button_mouse_over, "the hover re-latched");
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "the Menu_Tick focus gate refuses the play (play_menu, not raw play)"
         );
     }
 
@@ -3522,6 +3570,7 @@ mod tests {
         let mut app = in_world_app();
         app.window_focused = false;
         assert_eq!(app.music.cur_music, 0, "the boot state is silent");
+        phase_trace::take(); // drain any earlier trace so this frame is isolated
         app.frame();
         assert!(
             app.game_paused,
@@ -3531,24 +3580,19 @@ mod tests {
             app.music.cur_music, 0,
             "UpdateAudio ran on the focus-paused frame (Main.cs:17319 < :17402-17413)"
         );
-        phase_trace::take(); // keep the thread-local trace clean
-        // The call order: music_phase sits inside the pre-return block BEFORE
-        // animate_backgrounds_phase (C# `UpdateAudio` :17319 < AnimateBackgrounds
-        // :17327). The needles are assembled at run time so this test's own
-        // source never matches the scan.
-        let src = include_str!("frame.rs");
-        let frame_fn = &src[src.find("pub(crate) fn frame(").expect("frame()")..];
-        let music_needle = ["self.music_phase", "(screen);"].concat();
-        let backgrounds_needle = ["self.animate_backgrounds_phase", "();"].concat();
-        let music = frame_fn
-            .find(music_needle.as_str())
-            .expect("frame() calls music_phase");
-        let backgrounds = frame_fn
-            .find(backgrounds_needle.as_str())
-            .expect("frame() calls animate_backgrounds_phase");
+        // The runtime phase trace of the focus-paused pre-return block
+        // (Main.cs:17327-17399): AnimateBackgrounds leads, then the gfx budgets
+        // and the reforge cooldown, like the focused menu/front frames.
+        let trace = phase_trace::take();
+        assert_eq!(
+            trace.first().copied(),
+            Some("animate_backgrounds"),
+            "AnimateBackgrounds leads the focus-paused pre-return trace (Main.cs:17327)"
+        );
         assert!(
-            music < backgrounds,
-            "Main.cs:17319 UpdateAudio precedes :17327 AnimateBackgrounds"
+            trace.contains(&"gfx_quality") && trace.contains(&"reforge_cooldown"),
+            "the gfx budgets and reforgeCooldown-- ride the same pre-return block \
+             (Main.cs:17329-17399): {trace:?}"
         );
     }
 

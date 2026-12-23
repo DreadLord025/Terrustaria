@@ -165,16 +165,19 @@ fn finish_flight(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i32]
             // `position += velocity` (`:20466`) adds the SAME clipped vector
             // again — the corpse advances by it twice.
             p.vel = clipped;
-            p.pos += crate::projectile_wet::wet_velocity(p, world);
+            let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+            p.pos += wet_disp;
             p.kill_time_left = p.time_left;
             p.active = false;
             p.time_left = 0;
-            p.pos += crate::projectile_wet::wet_velocity(p, world);
+            let wet_disp_2 = crate::projectile_wet::wet_velocity_mut(p, world);
+            p.pos += wet_disp_2;
         } else {
             // S1-P-i57 — the `ai_style1_flight` swap rides here too (the
             // replica stays byte-identical): `:20441`'s `wet ? wetVelocity :
             // velocity` via `wet_velocity` (the `:17612-17655` drag wet).
-            p.pos += crate::projectile_wet::wet_velocity(p, world);
+            let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+            p.pos += wet_disp;
         }
     } else {
         p.pos += p.vel;
@@ -302,7 +305,8 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
         // exempts it from the drag (the un-scaled capture, wet AND dry
         // byte-identical).
         if p.local_ai[1] > 0.0 {
-            p.pos += crate::projectile_wet::wet_velocity(p, world);
+            let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+            p.pos += wet_disp;
         } else {
             // `HandleMovement`'s `:17849` `TileCollision` (the `:17887-17890`
             // slope-snap is an identity on flat ground, the port's existing
@@ -329,11 +333,13 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
                 // last step is exactly the permitted amount.
                 p.local_ai[1] += 2.0;
                 p.vel = clipped;
-                p.pos += crate::projectile_wet::wet_velocity(p, world);
+                let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+                p.pos += wet_disp;
                 p.vel = Vec2::ZERO;
             } else {
                 // S1-P-i57 — `:20441`'s wet swap on the unblocked move.
-                p.pos += crate::projectile_wet::wet_velocity(p, world);
+                let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+                p.pos += wet_disp;
             }
         }
     } else {

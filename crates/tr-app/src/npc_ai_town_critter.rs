@@ -983,4 +983,135 @@ mod tests {
         assert_eq!(n.vx, -1.0, "velocity.X *= -1f");
         assert_eq!(rng, mirror, "the stuck-flip RNG census");
     }
+
+    #[test]
+    fn a_moving_critter_does_not_trip_the_stuck_detector() {
+        // `:54852` — `oldPosition == position` is FALSE while walking: the
+        // previous tick's pre-move latch (`integrate_town_collision`) is the
+        // old position, one step behind the live position.
+        let w = ground();
+        let players = [cand(1000.0, 900.0)];
+        let mut n = duck(1000.0, 944.0);
+        let (_, h) = n.size();
+        n.y = 60.0 * 16.0 - h;
+        n.target = 0;
+        n.home = Some((62, 60));
+        n.ai[0] = 1.0;
+        n.ai[1] = 500.0;
+        n.vx = 1.0;
+        n.vy = 0.0;
+        n.facing = 1;
+        n.critter_danger = 0;
+        n.local_ai[2] = 30.0;
+        let g = n.depth_gravity(&w);
+        n.old_x = n.x - 1.0; // the previous tick's pre-move position
+        n.old_y = n.y;
+        n.old_vx = n.vx;
+        n.old_vy = n.vy + g;
+        let mut rng = UnifiedRandom::new(7);
+        let mirror = rng.clone();
+        town_critter_step(&mut n, &w, &ctx(&players), &mut rng);
+        assert_eq!(n.local_ai[2], 30.0, "a moving critter is not stuck");
+        assert_eq!(n.facing, 1, "no stuck flip");
+        assert_eq!(rng, mirror, "no stuck flip RNG draw");
+    }
+
+    #[test]
+    fn a_critter_on_a_poop_block_gets_the_stink_buff() {
+        // `:54032-54035` — tile 666 → TryAddingRepeatedBuff(120, 180) for any
+        // aiStyle-7 NPC, critters included.
+        let mut w = ground();
+        let players = [cand(1000.0, 900.0)];
+        let mut n = duck(1000.0, 944.0);
+        let (w0, h0) = n.size();
+        let col = ((n.x + w0 / 2.0) as i32) / 16;
+        let row = ((n.y + h0 + 1.0) / 16.0) as i32;
+        w.tile_mut(col, row).unwrap().kind = 666;
+        n.target = 0;
+        n.home = Some((62, 60));
+        n.ai[0] = 0.0;
+        n.ai[1] = 500.0;
+        let mut rng = UnifiedRandom::new(3);
+        town_critter_step(&mut n, &w, &ctx(&players), &mut rng);
+        assert!(
+            n.buffs.find_buff_index(120).is_some(),
+            "the PoopBlock adds the repeated stink buff"
+        );
+        assert_eq!(n.ai[0], 1.0, "the stink latch switches to the walk state");
+    }
+
+    #[test]
+    fn a_stinky_critter_switches_to_the_walk_state() {
+        // `:54244-54247` — `if (stinky) ai[0] = 1f;` is not TownCritter-gated.
+        let w = ground();
+        let players = [cand(1000.0, 900.0)];
+        let mut n = duck(1000.0, 944.0);
+        n.target = 0;
+        n.home = Some((62, 60));
+        n.ai[0] = 0.0;
+        n.ai[1] = 500.0;
+        n.local_ai[3] = 100.0;
+        n.buffs.add_buff(120, 180);
+        let mut rng = UnifiedRandom::new(0);
+        town_critter_step(&mut n, &w, &ctx(&players), &mut rng);
+        assert_eq!(n.ai[0], 1.0, "buff 120 forces the walk state");
+        assert_eq!(n.local_ai[3], 99.0, "the countdown still runs");
+    }
+
+    #[test]
+    fn a_dungeon_tile_suppresses_the_home_band_drain() {
+        // `:54427` — `!Main.tileDungeon[tile[num6, num7].type]` guards the
+        // -5 ai[1] drain outside the ±35 band.
+        let players = [cand(1000.0, 900.0)];
+        let make = |tile_kind: u16| {
+            let mut w = ground();
+            let mut n = duck(1000.0, 944.0);
+            let (w0, h0) = n.size();
+            let col = ((n.x + w0 / 2.0) as i32) / 16;
+            let row = ((n.y + h0 + 1.0) / 16.0) as i32;
+            let t = w.tile_mut(col, row).unwrap();
+            t.kind = tile_kind;
+            t.flags |= tr_core::tile::FLAG_ACTIVE;
+            n.target = 0;
+            n.home = Some((10, -1)); // floor (10, -1): outside the ±35 band
+            n.ai[0] = 1.0;
+            n.ai[1] = 500.0;
+            n.vx = 0.0;
+            n.vy = 0.0;
+            n.facing = 1;
+            (w, n)
+        };
+        let (w_dun, mut n_dun) = make(41);
+        let mut rng = UnifiedRandom::new(0);
+        town_critter_step(&mut n_dun, &w_dun, &ctx(&players), &mut rng);
+        assert_eq!(n_dun.ai[1], 499.0, "dungeon tile: only the -1 countdown");
+        let (w_dirt, mut n_dirt) = make(1);
+        let mut rng2 = UnifiedRandom::new(0);
+        town_critter_step(&mut n_dirt, &w_dirt, &ctx(&players), &mut rng2);
+        assert_eq!(n_dirt.ai[1], 494.0, "dirt tile: the -5 home-band drain fires");
+    }
+
+    #[test]
+    fn a_wet_frog_bounces_off_a_wall_and_pins_the_swim_timer() {
+        // `:55792-55805` — flag13 && wet: ai[1] = 50, collideX flips the
+        // direction and multiplies vx by -0.25.
+        let mut w = ground();
+        w.day_time = false; // flag true: the :54387 home-band block is skipped
+        let players = [cand(1000.0, 900.0)];
+        let mut n = Npc::new(NpcKind::Frog, 1000.0, 950.0, 1, 0.0);
+        n.target = 0;
+        n.home = Some((62, 60));
+        n.ai[0] = 0.0;
+        n.ai[1] = 500.0;
+        n.vx = 1.0;
+        n.facing = 1;
+        n.wet = true;
+        n.collide_x = true;
+        let mut rng = UnifiedRandom::new(9);
+        town_critter_step(&mut n, &w, &ctx(&players), &mut rng);
+        assert_eq!(n.ai[1], 50.0, "the wet tail pins the swim timer");
+        assert_eq!(n.facing, -1, "collideX flips the direction");
+        assert_eq!(n.vx, -0.25, "collideX multiplies vx by -0.25");
+        assert!(n.net_update);
+    }
 }

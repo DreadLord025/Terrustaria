@@ -210,9 +210,9 @@ fn build_registry() -> Vec<DyeEntry> {
     // The brown family binds its four ids explicitly (`DyeInitializer.cs:37`,
     // `LoadBasicColorDye(2874, 2875, 2876, 2877, ...)`, default saturation 1).
     bind_basic4!(v, 2874, 2875, 2876, 2877, 49, 0.4, 0.2, 0.0, 1.0);
-    // The BrightnessColored entries bind outside the basic families; the port
-    // renders them with the same Colored core (`sprite.wgsl` — the per-pass
-    // differences live in the unavailable HLSL).
+    // The BrightnessColored entries bind outside the basic families; each
+    // pass keeps its own GPU mode (`dye::dye_mode` 3..8, `sprite.wgsl`): the
+    // AndBlack / SilverTrim / Brightness families are distinct from Colored.
     bind_colored!(v, 1050, 53, "ArmorBrightnessColored", 0.6, 0.6, 0.6, 1.0);
     bind_colored!(v, 1037, 54, "ArmorBrightnessColored", 1.0, 1.0, 1.0, 1.0);
     bind_colored!(v, 3558, 55, "ArmorBrightnessColored", 1.5, 1.5, 1.5, 1.0);
@@ -413,17 +413,19 @@ fn build_registry() -> Vec<DyeEntry> {
         1.0,
         1.5
     );
+    // Colors omitted in C# stay at `ArmorShaderData`'s `Vector3.One` default
+    // (`ArmorShaderData.cs:10-12`) — recorded as [1,1,1], not [0,0,0].
     bind_raw!(
         v,
         1066,
         73,
         "ArmorColoredRainbow",
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
         1.0
     );
     bind_raw!(
@@ -431,12 +433,12 @@ fn build_registry() -> Vec<DyeEntry> {
         1067,
         74,
         "ArmorBrightnessRainbow",
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
         1.0
     );
     bind_raw!(
@@ -444,12 +446,12 @@ fn build_registry() -> Vec<DyeEntry> {
         3556,
         75,
         "ArmorMidnightRainbow",
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
         1.0
     );
     bind_raw!(
@@ -470,12 +472,12 @@ fn build_registry() -> Vec<DyeEntry> {
         2870,
         77,
         "ArmorLivingRainbow",
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
         1.0
     );
     bind_raw!(
@@ -483,12 +485,12 @@ fn build_registry() -> Vec<DyeEntry> {
         2873,
         78,
         "ArmorLivingOcean",
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
         1.0
     );
     bind_raw!(
@@ -499,9 +501,9 @@ fn build_registry() -> Vec<DyeEntry> {
         1.0,
         1.0,
         1.0,
-        0.0,
-        0.0,
-        0.0,
+        1.0,
+        1.0,
+        1.0,
         1.0
     );
     bind_raw!(
@@ -512,9 +514,9 @@ fn build_registry() -> Vec<DyeEntry> {
         1.5,
         1.2,
         0.5,
-        0.0,
-        0.0,
-        0.0,
+        1.0,
+        1.0,
+        1.0,
         1.0
     );
     bind_raw!(
@@ -525,9 +527,9 @@ fn build_registry() -> Vec<DyeEntry> {
         1.35,
         0.7,
         0.4,
-        0.0,
-        0.0,
-        0.0,
+        1.0,
+        1.0,
+        1.0,
         1.0
     );
     bind_raw!(
@@ -538,9 +540,9 @@ fn build_registry() -> Vec<DyeEntry> {
         0.25,
         0.0,
         0.7,
-        0.0,
-        0.0,
-        0.0,
+        1.0,
+        1.0,
+        1.0,
         1.0
     );
     bind_raw!(
@@ -551,9 +553,9 @@ fn build_registry() -> Vec<DyeEntry> {
         0.4,
         0.4,
         0.4,
-        0.0,
-        0.0,
-        0.0,
+        1.0,
+        1.0,
+        1.0,
         1.0
     );
     bind_raw!(
@@ -561,27 +563,29 @@ fn build_registry() -> Vec<DyeEntry> {
         3190,
         84,
         "ArmorReflective",
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
         1.0
     );
     // `TeamArmorShaderData` binds pass "ArmorColored" but overrides the color
-    // per team at apply time — recorded unimplemented (no teams in the port).
+    // per team at apply time (default Vector3.One recorded here); without a
+    // team C# runs its "Default" pass (`TeamArmorShaderData.cs:36-39`), which
+    // `sprite.wgsl` mode 17 renders plain.
     bind_raw!(
         v,
         1969,
         85,
         "ArmorColored",
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
         1.0
     );
     bind_raw!(
@@ -592,9 +596,9 @@ fn build_registry() -> Vec<DyeEntry> {
         0.0,
         2.0,
         3.0,
-        0.0,
-        0.0,
-        0.0,
+        1.0,
+        1.0,
+        1.0,
         1.0
     );
     bind_raw!(
@@ -602,12 +606,12 @@ fn build_registry() -> Vec<DyeEntry> {
         2872,
         87,
         "ArmorInvert",
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
         1.0
     );
     bind_raw!(
@@ -634,9 +638,9 @@ fn build_registry() -> Vec<DyeEntry> {
         0.0,
         1.0,
         0.0,
-        0.0,
-        0.0,
-        0.0,
+        1.0,
+        1.0,
+        1.0,
         1.0
     );
     bind_raw!(v, 3025, 93, "ArmorFlow", 1.0, 0.5, 1.0, 0.6, 0.1, 1.0, 1.0);
@@ -648,12 +652,12 @@ fn build_registry() -> Vec<DyeEntry> {
         0.5,
         0.1,
         1.0,
-        0.0,
-        0.0,
-        0.0,
+        1.0,
+        1.0,
+        1.0,
         1.0
     );
-    bind_raw!(v, 3040, 95, "ArmorAcid", 0.5, 1.0, 0.3, 0.0, 0.0, 0.0, 1.0);
+    bind_raw!(v, 3040, 95, "ArmorAcid", 0.5, 1.0, 0.3, 1.0, 1.0, 1.0, 1.0);
     bind_raw!(
         v,
         3041,
@@ -662,13 +666,13 @@ fn build_registry() -> Vec<DyeEntry> {
         0.05,
         0.2,
         1.0,
-        0.0,
-        0.0,
-        0.0,
+        1.0,
+        1.0,
+        1.0,
         1.0
     );
-    bind_raw!(v, 3042, 97, "ArmorPhase", 0.4, 0.2, 1.5, 0.0, 0.0, 0.0, 1.0);
-    bind_raw!(v, 3560, 98, "ArmorAcid", 0.9, 0.2, 0.2, 0.0, 0.0, 0.0, 1.0);
+    bind_raw!(v, 3042, 97, "ArmorPhase", 0.4, 0.2, 1.5, 1.0, 1.0, 1.0, 1.0);
+    bind_raw!(v, 3560, 98, "ArmorAcid", 0.9, 0.2, 0.2, 1.0, 1.0, 1.0, 1.0);
     bind_raw!(v, 3561, 99, "ArmorGel", 0.4, 0.7, 1.4, 0.0, 0.0, 0.1, 1.0);
     bind_raw!(
         v, 3562, 100, "ArmorGel", 1.4, 0.75, 1.0, 0.45, 0.1, 0.3, 1.0
@@ -687,12 +691,12 @@ fn build_registry() -> Vec<DyeEntry> {
         4778,
         104,
         "ArmorHallowBoss",
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
         1.0
     );
     bind_raw!(
@@ -700,29 +704,29 @@ fn build_registry() -> Vec<DyeEntry> {
         3534,
         105,
         "ArmorMirage",
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
         1.0
     );
-    bind_raw!(v, 3028, 106, "ArmorAcid", 0.5, 0.7, 1.5, 0.0, 0.0, 0.0, 1.0);
+    bind_raw!(v, 3028, 106, "ArmorAcid", 0.5, 0.7, 1.5, 1.0, 1.0, 1.0, 1.0);
     bind_raw!(
         v,
         3557,
         107,
         "ArmorPolarized",
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-        0.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
         1.0
     );
-    bind_raw!(v, 3978, 108, "ColorOnly", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+    bind_raw!(v, 3978, 108, "ColorOnly", 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0);
     bind_raw!(
         v,
         3038,
@@ -775,7 +779,7 @@ fn build_registry() -> Vec<DyeEntry> {
         0.025,
         1.0
     );
-    bind_raw!(v, 3599, 113, "ArmorLoki", 0.1, 0.1, 0.1, 0.0, 0.0, 0.0, 1.0);
+    bind_raw!(v, 3599, 113, "ArmorLoki", 0.1, 0.1, 0.1, 1.0, 1.0, 1.0, 1.0);
     bind_raw!(
         v,
         3533,
@@ -854,7 +858,7 @@ fn build_registry() -> Vec<DyeEntry> {
         1.0,
         1.0
     );
-    bind_raw!(v, 3530, 120, "ArmorVoid", 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+    bind_raw!(v, 3530, 120, "ArmorVoid", 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0);
     v
 }
 
@@ -869,7 +873,8 @@ fn registry() -> &'static [DyeEntry] {
 /// 16-byte aligned for the buffer upload.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DyeParamGpu {
-    /// 1 = colored wash, 2 = gradient (the `sprite.wgsl` dispatch).
+    /// The `dye_mode` pass selector (`1..=8` Colored/Gradient families,
+    /// `9..=41` explicit `LoadArmorDyes` passes; `sprite.wgsl` dispatch).
     pub(crate) mode: u32,
     /// `ArmorShaderData._uSaturation` (default 1.0, `DyeInitializer` 1.2/1.3/1.5).
     pub(crate) sat: f32,
@@ -879,17 +884,19 @@ pub(crate) struct DyeParamGpu {
     pub(crate) secondary: [f32; 4],
 }
 
-/// The uniform table's hard cap (`sprite.rs` uploads must fit; 44 deduped
-/// vanilla slots — 43 washes/plain rows after the saturation split — leave
-/// headroom).
-pub(crate) const MAX_DYE_SLOTS: usize = 48;
+/// The uniform table's hard cap (`sprite.rs` uploads must fit). One row per
+/// C# `BindShader` binding (120), so the table holds 120 live rows; 128
+/// leaves headroom (`sprite.wgsl`'s `array<DyeParam, 128>`).
+pub(crate) const MAX_DYE_SLOTS: usize = 128;
 
 static PARAMS: std::sync::OnceLock<Vec<DyeParamGpu>> = std::sync::OnceLock::new();
 
-/// The deduped parameter slots: index `i` is the per-instance dye value
-/// `i + 1` (0 stays "no dye"). Two bindings share a slot when their core, both
-/// colors and `UseSaturation` agree (the saturation rides `DyeParamGpu.sat`
-/// into `sprite.wgsl`'s `dye_recolor`).
+/// The parameter table: index `i` is the per-instance dye value `i + 1`
+/// (0 stays "no dye"). Every binding has its own pass `mode` (`dye_mode`), so
+/// each C# binding keeps its own row (the `all()` guard only skips a true
+/// duplicate row, of which there are none today) and slot `i + 1` equals the
+/// C# 1-based shader id (`ArmorShaderDataSet.cs:14-19`). `UseSaturation`
+/// rides `DyeParamGpu.sat` into `sprite.wgsl`'s `dye_recolor`.
 fn build_params() -> Vec<DyeParamGpu> {
     let mut out: Vec<DyeParamGpu> = Vec::new();
     for e in registry() {
@@ -926,19 +933,101 @@ fn dye_secondary(e: &DyeEntry) -> [f32; 4] {
     [r, g, b, 1.0]
 }
 
-/// The `(mode, color, secondary)` row a binding contributes to the deduped
-/// table. An unported pass shares the plain row (`mode == 0`, zero colors):
-/// the shader's dispatch only recolors modes 1/2 and returns the texel
-/// untouched for anything else, so the pixel stays plain — but the id must
-/// stay nonzero because in C# **every** dye item has a nonzero
-/// `GetShaderIdFromItemId` (`ArmorShaderDataSet.cs:14-19`) and the
-/// `Mount.cs:4110` `cMount == 0` gate asks "is this mount dyed", not "is the
-/// pass ported".
-fn entry_row(e: &DyeEntry) -> (u32, [f32; 4], [f32; 4]) {
+/// The `sprite.wgsl` dye-pass selector for one binding. C# stores one
+/// `ArmorShaderData` per `BindShader` call (`ArmorShaderDataSet.cs:14-19`)
+/// and `Apply` runs that shader's `Passes[_passName]` (`ShaderData.cs`), so
+/// the pass identity is carried into the GPU row and distinct passes never
+/// share a slot. 1..8 = the Colored/Gradient families (`DyeInitializer.cs:16-19`,
+/// `:48-79`); 9..41 = the explicit `LoadArmorDyes` passes (`:80-140`);
+/// 0 = plain (no binding uses it: every dye item has a nonzero shader id).
+fn dye_mode(e: &DyeEntry) -> u32 {
     match e.core {
-        DyeCore::Colored => (1u32, dye_color(e), [0.0; 4]),
-        DyeCore::Gradient => (2u32, dye_color(e), dye_secondary(e)),
-        DyeCore::Unimplemented => (0u32, [0.0; 4], [0.0; 4]),
+        DyeCore::Colored => match e.csharp_pass {
+            "ArmorColoredAndBlack" => 3,
+            "ArmorColoredAndSilverTrim" => 5,
+            "ArmorBrightnessColored" => 7,
+            _ => 1,
+        },
+        DyeCore::Gradient => match e.csharp_pass {
+            "ArmorColoredAndBlackGradient" => 4,
+            "ArmorColoredAndSilverTrimGradient" => 6,
+            "ArmorBrightnessGradient" => 8,
+            _ => 2,
+        },
+        DyeCore::Unimplemented => match e.csharp_pass {
+            "ArmorColoredRainbow" => 9,
+            "ArmorBrightnessRainbow" => 10,
+            "ArmorMidnightRainbow" => 11,
+            "ArmorLivingFlame" => 12,
+            "ArmorLivingRainbow" => 13,
+            "ArmorLivingOcean" => 14,
+            "ArmorReflectiveColor" => 15,
+            "ArmorReflective" => 16,
+            // `TeamArmorShaderData` (1969, `DyeInitializer.cs:92`) — overrides
+            // the color per team at apply time.
+            "ArmorColored" => 17,
+            "ArmorMartian" => 18,
+            "ArmorInvert" => 19,
+            "ArmorWisp" => 20,
+            "ArmorHighContrastGlow" => 21,
+            "ArmorFlow" => 22,
+            "ArmorTwilight" => 23,
+            "ArmorAcid" => 24,
+            "ArmorMushroom" => 25,
+            "ArmorPhase" => 26,
+            "ArmorGel" => 27,
+            "ArmorFog" => 28,
+            "ArmorHallowBoss" => 29,
+            "ArmorMirage" => 30,
+            "ArmorPolarized" => 31,
+            "ColorOnly" => 32,
+            "ArmorHades" => 33,
+            "ArmorLoki" => 34,
+            "ArmorShiftingSands" => 35,
+            "ArmorShiftingPearlsands" => 36,
+            "ArmorSolar" => 37,
+            "ArmorNebula" => 38,
+            "ArmorVortex" => 39,
+            "ArmorStardust" => 40,
+            "ArmorVoid" => 41,
+            _ => 0,
+        },
+    }
+}
+
+fn dye_unset(v: [f32; 3]) -> bool {
+    v[0] == 0.0 && v[1] == 0.0 && v[2] == 0.0
+}
+
+/// The `(mode, color, secondary)` row a binding contributes to the uniform
+/// table. Every binding keeps its own pass `mode` (`dye_mode`), so the
+/// table's rows are 1:1 with the C# `_shaderData` entries (no dedupe collapse
+/// of distinct passes; `shader_id_for` then equals the C# 1-based shader id).
+/// `DyeCore::Unimplemented` entries restore C#'s `Vector3.One` defaults for an
+/// omitted `UseColor`/`UseSecondaryColor` (`ArmorShaderData.cs:10-12`; the
+/// `bind_raw!` calls at `DyeInitializer.cs:80-140` record `[0,0,0]` there).
+fn entry_row(e: &DyeEntry) -> (u32, [f32; 4], [f32; 4]) {
+    let mode = dye_mode(e);
+    match e.core {
+        DyeCore::Colored => (mode, dye_color(e), [0.0; 4]),
+        DyeCore::Gradient => (mode, dye_color(e), dye_secondary(e)),
+        DyeCore::Unimplemented => {
+            let color = if dye_unset(e.color) {
+                [1.0, 1.0, 1.0]
+            } else {
+                e.color
+            };
+            let secondary = if dye_unset(e.secondary) {
+                [1.0, 1.0, 1.0]
+            } else {
+                e.secondary
+            };
+            (
+                mode,
+                [color[0], color[1], color[2], 1.0],
+                [secondary[0], secondary[1], secondary[2], 1.0],
+            )
+        }
     }
 }
 
@@ -947,13 +1036,11 @@ pub(crate) fn dye_params() -> &'static [DyeParamGpu] {
     PARAMS.get_or_init(build_params)
 }
 
-/// `GameShaders.Armor.GetShaderIdFromItemId(type)` (`Item.cs:48713`) mapped
-/// onto the port's uniform slots: 0 = not a dye, else the 1-based
-/// `dye_params()` index. An unported pass still gets a nonzero id (it shares
-/// the table's plain row, so it keeps rendering plain) — C#'s `cMount` is
-/// nonzero for every dye and the `Mount.cs:4110` gate keys on "is dyed", not
-/// "is the pass ported" (F7). The per-tick `c*` cache and the per-instance
-/// render channel both carry this value.
+/// `GameShaders.Armor.GetShaderIdFromItemId(type)` (`Item.cs:40903`) — 0 = not
+/// a dye, else the 1-based dye slot, which with one row per binding equals the
+/// C# 1-based `BindShader` id (`ArmorShaderDataSet.cs:14-19,54-61`). The
+/// per-tick `c*` cache and the per-instance render channel both carry this
+/// value.
 pub(crate) fn shader_id_for(kind: u16) -> u32 {
     let Some(e) = registry().iter().find(|e| e.item == kind) else {
         return 0;
@@ -1004,35 +1091,34 @@ mod tests {
         assert_eq!(red(3530).core, DyeCore::Unimplemented);
     }
 
-    /// DW-1.2: `shader_id_for` dedupes equal (core, color, secondary,
-    /// saturation) bindings into one slot and returns 0 for non-dyes.
+    /// DW-1.2: `shader_id_for` is 1:1 with the C# 1-based `BindShader` ids
+    /// (`ArmorShaderDataSet.cs:14-19`) and returns 0 for non-dyes.
     #[test]
     fn shader_ids_dedupe_and_default_to_zero() {
         assert_eq!(shader_id_for(89), 0, "Copper Helmet is not a dye");
         assert_eq!(shader_id_for(0), 0);
-        // Silver Dye (1037, sat 1.0) and the white "and Black" combo (3559,
-        // sat 1.2, `DyeInitializer.cs:52`) differ by UseSaturation.
+        for e in registry() {
+            assert_eq!(shader_id_for(e.item), e.csharp_id as u32, "item {}", e.item);
+        }
+        // Distinct C# passes never share a slot: Silver Dye (1037,
+        // ArmorBrightnessColored id 54) vs white "and Black" (3559, id 57),
+        // and the red gradients 1031/1032/3550/1063 (ids 58/59/60/61).
         assert_ne!(shader_id_for(1037), 0);
         assert_ne!(shader_id_for(1037), shader_id_for(3559));
-        // Red gradients (`:58-61`): 1031 sat 1.2, 1032/3550 sat 1.5, 1063 1.0.
         let red_grad = shader_id_for(1031);
         assert_ne!(red_grad, 0);
-        assert_eq!(shader_id_for(1032), shader_id_for(3550));
         assert_ne!(red_grad, shader_id_for(1032));
+        assert_ne!(red_grad, shader_id_for(3550));
         assert_ne!(red_grad, shader_id_for(1063));
         // Bright Red (1038) differs from Red (1007).
         assert_ne!(shader_id_for(1038), shader_id_for(1007));
-        // Unported passes keep a NONZERO id (F7: C#'s `cMount` is nonzero for
-        // every dye and the `Mount.cs:4110` gate keys on "is dyed"); they
-        // share the plain mode-0 row, so the shader leaves the texel as-is.
+        // Every binding (unported passes included, F7) keeps a distinct nonzero
+        // shader id — the table's rows are 1:1 with the 120 bindings.
         assert_ne!(shader_id_for(1066), 0, "unported Rainbow keeps a nonzero id");
-        // …while every Colored/Gradient binding gets a live slot.
-        assert!(
-            registry()
-                .iter()
-                .filter(|e| !matches!(e.core, DyeCore::Unimplemented))
-                .all(|e| shader_id_for(e.item) > 0)
-        );
+        let mut ids: Vec<u32> = registry().iter().map(|e| shader_id_for(e.item)).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), 120, "shader ids must be 1:1 with the bindings");
     }
 
     /// DW-1.3: registry sanity ONLY — every binding with a non-default
@@ -1091,24 +1177,26 @@ mod tests {
     }
 
     /// The uniform table stays inside the buffer cap and keeps its contract:
-    /// slot 1 exists, modes are 0/1/2 (0 = the plain unported row),
-    /// `shader_id_for` round-trips through it.
+    /// one row per binding (120), every pass mode 1..=41 present (no pass
+    /// collapses onto the plain mode 0), `shader_id_for` round-trips through it.
     #[test]
     fn param_table_fits_and_round_trips() {
         let params = dye_params();
         assert!(!params.is_empty());
         assert!(params.len() <= MAX_DYE_SLOTS);
+        assert_eq!(params.len(), 120, "one uniform row per C# binding");
         for p in params {
-            // 1 = Colored, 2 = Gradient; 0 is the shared plain row every
-            // unported (mode-0) binding folds onto (F7).
-            assert!(matches!(p.mode, 0 | 1 | 2), "mode {}", p.mode);
+            // 0 = plain (unused: every dye binding carries a pass mode);
+            // 1..=8 = Colored/Gradient families, 9..=41 = explicit passes.
+            assert!((1..=41).contains(&p.mode), "mode {}", p.mode);
         }
-        for e in registry()
-            .iter()
-            .filter(|e| !matches!(e.core, DyeCore::Unimplemented))
-        {
+        for mode in 1..=41u32 {
+            assert!(params.iter().any(|p| p.mode == mode), "mode {} missing", mode);
+        }
+        for e in registry() {
             let id = shader_id_for(e.item);
             let p = &params[(id - 1) as usize];
+            assert_eq!(p.mode, dye_mode(e), "item {}", e.item);
             assert_eq!(p.color[3], 1.0);
             assert_eq!(p.sat, e.saturation, "saturation reaches the GPU row");
         }
@@ -1122,10 +1210,7 @@ mod tests {
         assert_eq!(sat_of(1037), 1.0);
         assert_eq!(sat_of(3559), 1.2);
         assert_eq!(sat_of(3526), 1.0);
-        // The shared unported-pass plain row keeps the default saturation.
-        assert!(params
-            .iter()
-            .filter(|p| p.mode == 0)
-            .all(|p| p.sat == 1.0));
+        // No binding collapses onto the plain mode-0 row any more.
+        assert!(params.iter().all(|p| p.mode != 0));
     }
 }

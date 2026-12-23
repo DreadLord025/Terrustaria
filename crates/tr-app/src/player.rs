@@ -619,13 +619,13 @@ pub(crate) fn princess_weapon_use_fx(
 /// `Player.GetAdjustedItemScale` (`Player.cs:42970-42978`): `item.scale`,
 /// times 1.1 while `meleeScaleGlove` and the item is melee
 /// (`ApplyMeleeScale`, `:42980-42986`). The `meleeScaleGlove` flag is
-/// granted by the glove arms (`536`/`897`/`936`/`1343`/`3992`), but this
-/// helper takes no player parameter yet (ANALYSIS "The combat accessory
-/// dedupe/wiring"), so the display scale folds to the plain prefixed scale.
+/// granted by the glove arms (`536`/`897`/`936`/`1343`/`3992`) and
+/// cleared in `ResetEffects` (`:18812`); the caller passes the live
+/// `Player.melee_scale_glove` and the item's melee flag.
 /// S1-P-i05: the thrust extension (`:51757`) and the stab hitbox
 /// (`:45128-45130`) both read it.
-pub fn adjusted_item_scale(scale: f32) -> f32 {
-    scale
+pub fn adjusted_item_scale(scale: f32, melee: bool, melee_scale_glove: bool) -> f32 {
+    crate::melee_swing::adjusted_item_scale(scale, melee, melee_scale_glove)
 }
 
 /// `ItemCheck_ApplyUseStyle`'s useStyle-3 (Thrust) arm
@@ -672,7 +672,7 @@ pub fn thrust_item_placement(
     // `:51757`: the extension term — the C# multiplies left to right:
     // `ratio * frame.W * direction * GetAdjustedItemScale(sItem) * 1.2`
     // then subtracts `10 * direction`.
-    let mut num14 = remaining * frame_w * dir * adjusted_item_scale(scale) * 1.2
+    let mut num14 = remaining * frame_w * dir * scale * 1.2
         - 10.0 * dir;
     // `:51758-51765`: the snap clamps (one-sided per facing).
     if num14 > -4.0 && dir == -1.0 {
@@ -719,11 +719,12 @@ pub fn thrust_melee_hitbox(
     if remaining > 0.666 {
         return None;
     }
-    // `:45574/:45600-45602`: the int-truncated anchor + scaled size.
+    // `:45574/:45600-45602`: the int-truncated anchor + scaled size (`scale`
+    // is already the caller's adjusted GetAdjustedItemScale value).
     let mut x = item_location[0] as i32;
     let mut y = item_location[1] as i32;
-    let mut w = (frame_w * adjusted_item_scale(scale)) as i32;
-    let mut h = (frame_h * adjusted_item_scale(scale)) as i32;
+    let mut w = (frame_w * scale) as i32;
+    let mut h = (frame_h * scale) as i32;
     // `:45603-45610`: the corner flips (`gravDir == 1`).
     if dir == -1 {
         x -= w;
@@ -2454,7 +2455,7 @@ pub struct Player {
     /// `Player.legFrameCounter` (`Player.cs:1402`, `double`): accumulates
     /// `(double)|velocity.X| * 1.3` while walking and advances a leg row
     /// every `8.0`.
-    leg_frame_counter: f64,
+    pub(crate) leg_frame_counter: f64,
     /// `Player.compositeFrontArm` / `compositeBackArm` (`Player.cs:1906/:4347`)
     /// — the composite arm poses the item-use styles assign (S1-C-4's
     /// swing parity); reset to DISABLED per frame and reassigned by the
@@ -3560,7 +3561,7 @@ pub struct Player {
     /// `Player.isPerformingJump_DownDash` (`Player.cs:2644`): assigned
     /// from the arm's `flag13` on every jump-chain entry (`:20919`), read by
     /// the wet statics (`:24411-24412`) and the wings/merman gates.
-    is_performing_jump_down_dash: bool,
+    pub(crate) is_performing_jump_down_dash: bool,
     /// `Player.jumpBoost` (`Player.cs:2748`): the balloon family's stat
     /// floor (`UpdateJumpHeight`, `Player.cs:19589-19593`).
     pub jump_boost: bool,
@@ -6177,7 +6178,9 @@ impl Player {
             hover_control_hold: true,
             try_keeping_hovering_down: false,
             try_keeping_hovering_up: false,
-            down_prev: false,
+            // c13229 — mirrors `releaseDown` starting false (`:1764`, no
+            // initializer): the first tick has no down press edge.
+            down_prev: true,
             double_tap_down_timer: 0,
             hold_down_timer: 0,
             double_tap_up_timer: 0,
@@ -11497,43 +11500,45 @@ impl Player {
 
     /// `Player.IsItemSlotUnlockedAndUsable` (`Player.cs:12656-12681`): the
     /// slot 8 needs the Demon Heart's `extraAccessory` AND expert mode, the
-    /// slot 9 needs master mode. Deviations: the `Main.gameMenu` escape arms
-    /// read false in the sim; the port has no master difficulty yet, so the
-    /// slot 9 stays locked (docs/ANALYSIS.md "The UpdateEquip seam"). The
-    /// Demon Heart's use-grant (`:45669`) is LIVE (W4-g87 → the batch-L
-    /// keep-one survivor `powerups::use_demon_heart`, research/263 §6.5).
+    /// slot 9 needs master mode (`buffs.master_mode`, the `Main.masterMode`
+    /// mirror stamped from world difficulty). Deviations: the `Main.gameMenu`
+    /// escape arms read false in the sim. The Demon Heart's use-grant
+    /// (`:45669`) is LIVE (W4-g87 → the batch-L keep-one survivor
+    /// `powerups::use_demon_heart`, research/263 §6.5).
     pub fn is_item_slot_unlocked_and_usable(&self, slot: usize) -> bool {
         match slot {
             8 | 18 => self.extra_accessory && self.buffs.expert_mode,
-            9 | 19 => false, // `Main.masterMode` - unported difficulty
+            9 | 19 => self.buffs.master_mode, // `Main.masterMode`
             _ => true,
         }
     }
 
     /// `Player.CanDemonHeartAccessoryBeShown` (`Player.cs:4264-4271`): the
     /// slot-8 row SHOWS when the slot is unlocked-and-usable, OR any of the
-    /// three carriers holds an item (`armor[8]`, the vanity `armor[18]`, the
-    /// dye `dye[8]`) — a pre-unlock loaded save keeps its stored row visible.
-    /// The C#'s `type <= 0` reads map to the port's kind-0-empty slots.
+    /// three raw live carriers holds an item (`armor[8]`, the vanity
+    /// `armor[18]`, the dye `dye[8]`) — a pre-unlock loaded save keeps its
+    /// stored row visible. The C#'s `type <= 0` reads map to the port's
+    /// kind-0-empty LIVE slots (`armor_items`/`dye_items` mirror the raw
+    /// `armor[]`/`dye[]` rows, not the effective shared-loadout copies).
     pub fn can_demon_heart_accessory_be_shown(&self) -> bool {
         if !self.is_item_slot_unlocked_and_usable(8)
-            && self.equipped[8] == 0
-            && self.equipped[18] == 0
+            && self.armor_items[8].kind == 0
+            && self.armor_items[18].kind == 0
         {
-            return self.dye_slots[8] > 0;
+            return self.dye_items[8].kind > 0;
         }
         true
     }
 
     /// `Player.CanMasterModeAccessoryBeShown` (`Player.cs:4273-4280`): the
-    /// slot-9 twin. No master difficulty in the port, so the unlock half is
-    /// always false — the row shows only while a stored item occupies it.
+    /// slot-9 twin — unlocked by Master mode, or kept visible by a stored raw
+    /// `armor[9]`/`armor[19]`/`dye[9]` row.
     pub fn can_master_mode_accessory_be_shown(&self) -> bool {
         if !self.is_item_slot_unlocked_and_usable(9)
-            && self.equipped[9] == 0
-            && self.equipped[19] == 0
+            && self.armor_items[9].kind == 0
+            && self.armor_items[19].kind == 0
         {
-            return self.dye_slots[9] > 0;
+            return self.dye_items[9].kind > 0;
         }
         true
     }
@@ -11564,6 +11569,18 @@ impl Player {
     }
 
 
+
+    /// `Player.RefreshInfoAccsFromItemType` (`Player.cs:12804-12817`): arms
+    /// the three luck flags the `UpdateEquips` tail folds (Lucky Clover 5574,
+    /// Wilted Clover 5575, Raven Feather 5576).
+    fn refresh_info_accs_from_item_type(&mut self, kind: u16) {
+        match kind {
+            5574 => self.has_luck_lucky_clover = true,
+            5575 => self.has_luck_wilted_clover = true,
+            5576 => self.has_luck_raven_feather = true,
+            _ => {}
+        }
+    }
 
     /// `Player.GrantArmorBenefits` (`Player.cs:13189-14038`), called per slot
     /// from `UpdateEquips`' armor loop (`:13002-13013`): the per-slot
@@ -11624,6 +11641,10 @@ impl Player {
             if !can_grant {
                 continue;
             }
+            // `GrantArmorBenefits` head (`Player.cs:13192`):
+            // `RefreshInfoAccsFromItemType(type)` — worn pieces arm the luck
+            // flags under the same gates as the rest of the grant.
+            self.refresh_info_accs_from_item_type(kind);
             // `Player.cs:13007-13010`: `if (effectiveArmor.accessory)
             // GrantPrefixBenefits(effectiveArmor);` — interleaved per slot
             // BEFORE that slot's `GrantArmorBenefits` (`:13011`).
@@ -11975,6 +11996,16 @@ impl Player {
             // below is unconditional (the C# switch sits outside the gate).
             self.apply_equip_functional(m, kind, world, rng);
         }
+        // Player.cs:13041-13054 then :13075-13089: the ammo-cycler +0.08f
+        // and Sharp Barb +8 rangedCrit post-loop folds run BEFORE the
+        // sky-stone bundle, in C# statement order (the flags were re-derived
+        // from this tick's functional slots before `update_equips`).
+        if self.acc_ammo_cycler_damage {
+            crate::accessory_combat::apply_ammo_cycler_damage(self);
+        }
+        if self.acc_sharp_barb {
+            crate::accessory_combat::apply_sharp_barb_crit(self);
+        }
         // `Player.cs:13075-13089` — the Celestial Stone bundle's stat fold:
         // the flag was armed above from the 1865/3110/899/900 rows (the
         // `ApplyEquipFunctional` set, `:15513-15524`); the stat adds land
@@ -12011,6 +12042,10 @@ impl Player {
                 continue;
             }
             let kind = self.get_effective_armor(n).0.kind;
+            // `ApplyEquipVanity` head (`Player.cs:14289`):
+            // `RefreshInfoAccsFromItemType(type)` — vanity clover/feather rows
+            // arm the same luck flags.
+            self.refresh_info_accs_from_item_type(kind);
             if (3309..=3314).contains(&kind) {
                 self.vanity_counter_weight = 556 + kind as i32 - 3309;
         }
@@ -13539,6 +13574,39 @@ impl Player {
     // old `hurt_cd.max(0.8)` forcing was the S1-E-13b deviation. The drain
     // now lives inline in `check_drowning`.
 
+    /// `Player.wearsRobe` (`Player.cs:36110-36120` + `SetMatch`
+    /// `:37539-37649`): true when the effective body item's `bodySlot`
+    /// (vanity 11 over armor 1, `:36104`) is one of the robe rows; case 166
+    /// sets the flag false and case 81 fires only with no legs slot.
+    fn wears_robe(&self) -> bool {
+        let body_slot = |kind: u16| -> i32 {
+            crate::registry::get(kind).map_or(-1, |d| i32::from(d.body_slot))
+        };
+        let vanity_body = body_slot(self.get_effective_armor(11).0.kind);
+        let body = if vanity_body >= 0 {
+            vanity_body
+        } else {
+            body_slot(self.get_effective_armor(1).0.kind)
+        };
+        if body == 81 {
+            let leg_slot = |kind: u16| -> i32 {
+                crate::registry::get(kind).map_or(-1, |d| i32::from(d.leg_slot))
+            };
+            let vl = leg_slot(self.get_effective_armor(12).0.kind);
+            let legs = if vl >= 0 {
+                vl
+            } else {
+                leg_slot(self.get_effective_armor(2).0.kind)
+            };
+            return legs == -1 || legs == 0;
+        }
+        matches!(
+            body,
+            15 | 36 | 41 | 42 | 58 | 59 | 60 | 61 | 62 | 63 | 77 | 165 | 167 | 180 | 181 | 183
+                | 191 | 93 | 90 | 88 | 213 | 215 | 219 | 221 | 223 | 231 | 232 | 233 | 241 | 256
+        )
+    }
+
     /// `UpdateDyes` (`Player.cs:9656-9683`): the per-tick dye cache, refilled
     /// after the `ResetEffects` clears and before the `UpdateEquips` grants
     /// (`Player.Update` `:25672-25814`). The C# zero-fills ~36 `c*` fields
@@ -13546,13 +13614,18 @@ impl Player {
     /// accessory effect-slot fields from the armor items; the port keeps the
     /// fields with draw consumers — the armor trio reads its dye slots
     /// directly (`cHead/cBody/cLegs = GetEffectiveDye(0..2).dye`,
-    /// `:9662-9664`) and the misc five mirror `:9669-9673`. The `wearsRobe →
-    /// cLegs = cBody` rule (`:9665-9668`) and the accessory mappings wait for
-    /// their ported visuals (docs/ANALYSIS.md "Dye deviations").
+    /// `:9662-9664`), the `wearsRobe → cLegs = cBody` rule (`:9665-9668`) is
+    /// applied below and the misc five mirror `:9669-9673`. The accessory
+    /// mappings wait for their ported visuals (docs/ANALYSIS.md "Dye
+    /// deviations").
     pub(crate) fn update_dye_cache(&mut self) {
         self.c_head = dye::shader_id_for(self.dye_slots[0]);
         self.c_body = dye::shader_id_for(self.dye_slots[1]);
         self.c_legs = dye::shader_id_for(self.dye_slots[2]);
+        // `Player.cs:9665-9668`: `if (wearsRobe) { cLegs = cBody; }`.
+        if self.wears_robe() {
+            self.c_legs = self.c_body;
+        }
         // `cPet/cLight/cMinecart/cMount/cGrapple = miscDyes[0..4].dye`
         // (`:9669-9673`); `cYorai = cPet` (`:9682`) has no draw consumer.
         self.c_pet = dye::shader_id_for(self.misc_dye_slots[0]);
@@ -13800,6 +13873,12 @@ impl Player {
         // after `UpdateBuffs`, inside this tick. `None` = the no-wiring wrapper.
         misc_equips: Option<&[ItemSlot]>,
     ) {
+        // `Player.cs:25479`: the fall block's `velocity.Y == 0f` test reads the
+        // END-OF-PREVIOUS-TICK velocity (the C# check sits at the top of
+        // `Update`, before `JumpMovement` `:26929`, `DashMovement`, the wall
+        // machines and `PulleyMovement` rewrite it). Snapshot it at the tick
+        // head, before anything below can mutate `vy` (c13256/c13257/c13258).
+        let resting_before_gravity = self.vy == 0.0;
         // The per-tick queues (pet sounds / achievement events / flower
         // placements) are drained by the world-sim right after the tick; a
         // no-drain test wrapper must not accumulate them across ticks.
@@ -13974,13 +14053,11 @@ impl Player {
         // zeroes the movement controls (`Player.cs:10057`'s flag gates the
         // run keys), the webbed one zeroes velocity outright (the scan
         // above). Gravity still applies to a frozen player.
-        // `Player.cs:25416-25427` — `if (this.CCed)` zeroes every control
-        // (frozen, webbed OR stoned), not just frozen/webbed (F1-7).
-        let input = if self.cced() {
-            PlayerInput::default()
-        } else {
-            input
-        };
+        // `Player.cs:25416-25427` — `if (this.CCed)` zeroes the controls
+        // (frozen, webbed OR stoned), applied AFTER the confused/cartFlip
+        // block below at its C# site and clearing only the control flags:
+        // it does NOT replace the whole `PlayerInput` (`item_in_use`, `hook`,
+        // `held_use_turn`, `water_style` stay live as in the C#).
         // The run keys ride on the player like the C#'s `controlLeft`/`controlRight`
         // (input struct → fields early in `Player.Update`). The wet statics
         // rebase (`Player.cs:24561`) runs BEFORE the input CopyInto (`:24948`),
@@ -14009,6 +14086,17 @@ impl Player {
             } else {
                 self.cart_flip = false;
             }
+        }
+        // `Player.cs:25416-25427` — `if (CCed)` runs here, AFTER confused/
+        // cartFlip (`:25174-25195`), and clears only controlJump/Down/Left/
+        // Right/Up/UseItem/UseTile/Throw plus gravDir = 1 (no port field);
+        // itemAnimation, useTurn, waterStyle and the hook stay untouched.
+        if self.cced() {
+            self.control_jump = false;
+            self.control_down = false;
+            self.control_left = false;
+            self.control_right = false;
+            self.control_up = false;
         }
         // `Player.cs:25678-25687` — the afk counter (W4-d15 final phase):
         // standing still (`IsConsideredStandingStill` `:3310`) AND
@@ -15749,6 +15837,32 @@ impl Player {
         // with the pool + NPC roster threaded in.
         // `UpdateEquips`' second loop (`Player.cs:13029-13035`): the functional
         // accessory pass over the slots 3..10, gated per slot - the seam below.
+        // `Player.cs:14593-14595`/`:14621-14636`: re-derive the Sharp Barb and
+        // ammo-cycler flags from this tick's functional slots BEFORE
+        // `update_equips` so its post-loop folds run in C# UpdateEquips order
+        // (cycler +0.08 at :13041, Sharp Barb +8 crit at :13050, then the
+        // sky-stone bundle at :13075).
+        self.acc_sharp_barb = false;
+        self.acc_ammo_cycler_damage = false;
+        for m in 3..10 {
+            if !self.is_item_slot_unlocked_and_usable(m) {
+                continue;
+            }
+            match self.get_effective_armor(m).0.kind {
+                6160 => self.acc_sharp_barb = true,
+                6168 | 6169 | 6193 | 6194 => self.acc_ammo_cycler_damage = true,
+                _ => {}
+            }
+        }
+        if let Some(misc) = misc_equips {
+            for slot in misc.iter() {
+                match slot.kind {
+                    6160 => self.acc_sharp_barb = true,
+                    6168 | 6169 | 6193 | 6194 => self.acc_ammo_cycler_damage = true,
+                    _ => {}
+                }
+            }
+        }
         self.update_equips(world, rng, projectiles.as_deref_mut(), npcs);
         // a08-ad01-4 — `Player.cs:13029-13035`: the C# writes the
         // `BUFF_IMMUNITY_ROWS` rows inside `ApplyEquipFunctional`, whose only
@@ -16431,7 +16545,10 @@ impl Player {
         // Toggle setting keeps the latch persisting).
         // The up-edge arm (`:25267-25277`) needs `controlUp`, which the port
         // merges into `control_jump` (no separate channel).
-        if input.down && !self.down_prev {
+        // (c13229) `Player.cs:25436-25446`: the down press edge is
+        // `controlDown && releaseDown` on the POST-Confusion field (`:25174-
+        // 25182`, CCed zeroing `:25416-25427`), never the raw input.
+        if self.control_down && !self.down_prev {
             if self.try_keeping_hovering_up {
                 self.try_keeping_hovering_up = false;
             } else {
@@ -16448,7 +16565,7 @@ impl Player {
                 self.try_keeping_hovering_up = true;
             }
         }
-        self.down_prev = input.down;
+        self.down_prev = self.control_down;
         if self.vy == 0.0 {
             self.try_keeping_hovering_up = false;
             self.try_keeping_hovering_down = false;
@@ -16561,6 +16678,11 @@ impl Player {
                 self.max_run_speed *= 1.15;
                 self.acc_run_speed *= 1.15;
                 self.run_slowdown *= 1.75;
+            }
+            // `Player.cs:26702-26705` -- an airborne Pogo Stick (mount 43)
+            // zeroes the run slowdown before the floor-tile chain.
+            if self.mount.is_active() && self.mount.kind() == 43 && self.vy != 0.0 {
+                self.run_slowdown = 0.0;
             }
             // `Player.cs:26706-26756`: the floor-tile modifiers, one else-if chain.
             // The flags come from the previous tick's `FloorVisuals` sample -- one
@@ -16745,9 +16867,10 @@ impl Player {
         // block, inside the `else if (grappling[0] == -1 && !tongued)` arm
         // (the pulley ride has its own at `:26318`): a grappling / tongued /
         // pulley player keeps the flag (a08-p32-4). `DoubleJumpVisuals`
-        // (the sim seam below, after the grapple pull) re-arms it while the
-        // bottle jump ascends. W4-c40 — the run boost above and the `:19837`
-        // lock read the PREVIOUS tick's state, like the C# order.
+        // (`:26952`, the `double_jump_visuals` call in the movement-gate arm
+        // above) re-arms it while the bottle jump ascends. W4-c40 — the run
+        // boost above and the `:19837` lock read the PREVIOUS tick's state,
+        // like the C# order.
         if !grappling && !pulley_ride && !self.tongued {
             self.sand_storm = false;
         }
@@ -16895,23 +17018,18 @@ impl Player {
                         self.jump -= 1;
                     }
                 }
-            } else if released
-                && self.wet
-                && self.acc_flipper
-                && (!self.mount.is_active() || !crate::mount::is_cart(self.mount.kind()))
-            {
-                // W4-c46 — the swim ascent, `Player.cs:20637`/`:20670`/
-                // `:20681-20688`/`:20760-20767`: `flag2 = wet && accFlipper`,
-                // `flag3 = !mount.Active || !mount.Cart` — the `flag2 &
-                // flag3` term enters the jump branch on the release edge
-                // (the outer `releaseJump` gate, `:20670`), `flag4` arms
-                // `swimTime = 30` once, and the `(velocity.Y == 0 | flag4)`
-                // arm assigns the FULL wet jump statics (`-jumpSpeed` =
-                // −6.01, `jump = jumpHeight` = 30, `Player.cs:24429-24430`)
-                // — the held boost then sustains the ascent. The old
-                // `vy = -2.0` stand-in had no C# counterpart (research/03
-                // S9 — the −2f sites `:21716`/`:50491` are the Rat wall
-                // climb and the umbrella hold, not a swim rule).
+            } else if released && self.wet && self.acc_flipper {
+                // W4-c46 — the swim ascent, `Player.cs:20797`/`:20830`/
+                // `:20840-20848`/`:20920-20927`: `flag2 = wet && accFlipper`
+                // arms `flag4` (and `swimTime = 30`) whenever the gate is
+                // entered, INDEPENDENT of `flag3 = !mount.Active || !mount.Cart`
+                // (`flag3` only gates the `(flag2 & flag3)` OR term at `:20830`);
+                // `flag4` makes the `(velocity.Y == 0 | flag4 | sliding | flag)`
+                // arm assign the FULL wet jump statics (`-jumpSpeed`, `jump =
+                // jumpHeight`), and the `!flag2` chain at `:20858` is skipped
+                // (c13249 — a cart mount with flippers still swim-jumps, never
+                // consuming a bottle). The old `vy = -2.0` stand-in had no C#
+                // counterpart (research/03 S9).
                 if self.swim_time == 0 {
                     self.swim_time = 30;
                 }
@@ -16933,6 +17051,7 @@ impl Player {
                 self.is_performing_jump_down_dash = false;
             } else if self.jump == 0
                 && released
+                && !(self.wet && self.acc_flipper) // `:20858` `if (!flag2 && !flag)`
                 && (self.can_jump_again.iter().any(|&c| c) || self.down_dash_ready())
             {
                 // `Player.cs:20698-21022`: the extra-jump priority chain —
@@ -16947,17 +17066,31 @@ impl Player {
                     // The down-dash arm outranks the base bottles below it.
                     !(down_dash && j.is_base_bottle()) && self.can_jump_again[j.index()]
                 });
-                self.is_performing_jump_down_dash = down_dash && jumped.is_none();
                 if let Some(j) = jumped {
                     self.can_jump_again[j.index()] = false;
                     self.performing_jump = Some(j);
-                    // `:20678`: only a grounded trigger counts as justJumped.
-                    if self.vy == 0.0 {
-                        self.just_jumped = true;
-                    }
-                    // `:20749-20750`: the trigger disarms the rocket.
-                    self.can_rocket = false;
-                    self.rocket_release = false;
+                }
+                // `Player.cs:20836-20839`: `justJumped` on any rest/slide entry.
+                if self.vy == 0.0 || self.sliding {
+                    self.just_jumped = true;
+                }
+                // `:20909-20910`: every gate entry disarms the rocket.
+                self.can_rocket = false;
+                self.rocket_release = false;
+                // `:20911-20914`: leaving the rail levels the tilt for EVERY gate
+                // arm (bottles, down-dash and the Cloud fall-through; c13252).
+                if !self.on_track {
+                    self.full_rotation = 0.0;
+                }
+                // `:20915-20917`: the rest/slide/auto-jump double-jump re-arm
+                // runs on every gate entry (c13251).
+                if self.vy == 0.0 || self.sliding || (self.auto_jump && self.just_jumped) {
+                    self.refresh_double_jumps();
+                }
+                // `:20919`: `isPerformingJump_DownDash = flag13` — assigned after
+                // the refresh (which clears the flag at `:23040`).
+                self.is_performing_jump_down_dash = down_dash && jumped.is_none();
+                if let Some(j) = jumped {
                     // S1-E-21f — the chain's sound plays (S1-E-21f): every
                     // arm but the Fart plays `PlaySound(16, (int)position.X,
                     // (int)position.Y)` (`:20793` Sandstorm, `:20803`
@@ -17094,11 +17227,11 @@ impl Player {
         // `Player.cs:26799-26812`: while CCed the mount dismounts and the
         // plain gravity takes over (the port's CC input zeroing and the
         // flight gate below already cover the rest of that branch).
-        if !grappling && self.cced() && self.mount.is_active() {
+        if !grappling && !self.tongued && self.cced() && self.mount.is_active() {
             self.try_dismount(world);
         }
         // W4-e1 — `:26996`: the CCed arm cancels the jump visuals too.
-        if self.cced() {
+        if !self.tongued && self.cced() {
             self.cancel_all_jump_visual_effects(true);
         }
 
@@ -17107,31 +17240,16 @@ impl Player {
         // hover dampening (`:27590-27611`) and immediately BEFORE
         // `StickyMovement` (`:27848`) — moved to the C# slot (c1314).
 
-        // `Player.DoubleJumpVisuals` (`Player.cs:21892-21990`, called at
-        // `:26767` after `CarpetMovement`): the sim half of the Sandstorm
-        // arm — `isPerformingJump_Sandstorm && hasJumpOption_Sandstorm &&
-        // !canJumpAgain_Sandstorm && velocity.Y < 0` re-arms `sandStorm`
-        // every ascending tick (`:21905-21919`; gravDir is 1 in the port).
-        // The dust-124 trail + the 220-222 gore (`:21913-21925`, a
-        // `Main.rand.Next(220,223)` draw on the miscCounter%3 edge) are
-        // VISUAL seams — f42/dust lanes own them; this seam draws nothing
-        // (the gore draw stays with the visual port, RNG slot recorded in
-        // ANALYSIS W4-c40). W4-c40 — the i12 field's live setter.
-        if !grappling
-            && self.performing_jump == Some(ExtraJump::Sandstorm)
-            && self.has_jump_options[ExtraJump::Sandstorm.index()]
-            && !self.can_jump_again[ExtraJump::Sandstorm.index()]
-            && self.vy < 0.0
-        {
-            self.sand_storm = true;
-        }
-
         // `Player.cs:27848`: `StickyMovement()` runs AFTER the gravity
         // integration (the call moved below the fall-cap block).
 
-        // `Player.cs:26767`: the ONE `DoubleJumpVisuals()` call lives in the
-        // movement gate above (after `CarpetMovement`); the second call here
-        // emitted the sandstorm trail twice per tick.
+        // `Player.cs:22057-22186`/`:22070-22091`: the ONE `DoubleJumpVisuals()`
+        // call lives at `:26952` inside the `grappling[0] == -1 && !tongued`
+        // movement-gate arm above (after `CarpetMovement`); its Sandstorm arm
+        // is the SOLE `sandStorm = true` setter (`:22084`, mirrored in
+        // `double_jump_visuals`), so a pulley/tongued/grappling tick never
+        // re-arms it (c13253/c13254/c13255 — the old duplicate block here
+        // carried a stale `:21892-21990` cite and a weaker gate).
         // The flight section (`Player.cs:26744-27360`): the wings and the
         // rocket boots REPLACE the gravity integration on the ticks they run.
         // The plain gravity below applies only in the fallback. The C#
@@ -17141,18 +17259,16 @@ impl Player {
         // buff arm already zeroes velocity. W4-f3: the pulley ride bypasses
         // the whole flight chain AND the plain-gravity add (the C# `:26494`
         // else-if) — the ride owns vy.
-        let resting_before_gravity = self.vy == 0.0;
-        let flew = if !self.webbed && !grappling && !pulley_ride {
+        let flew = if !self.webbed && !grappling && !pulley_ride && !self.tongued {
             self.flight_section(&mut gravity, fall_cap)
         } else {
             false
         };
         // `Player.cs:25479`: the fall block's `velocity.Y == 0f` test reads the
-        // velocity from BEFORE any gravity integration this tick. Captured
-        // above, ahead of `flight_section` -- whose CCed arm (`:26984-26997`)
-        // and flying lanes add gravity themselves, which would pollute the
-        // read. The block itself still runs post-move (a08-p33-5).
-        if !flew && !self.webbed && !grappling && !pulley_ride {
+        // tick-START velocity (`resting_before_gravity`, snapshotted at the top
+        // of this tick, before JumpMovement/dash/wall/carpet/pulley rewrite it;
+        // the block itself still runs post-move — a08-p33-5, c13256/57/58).
+        if !flew && !self.webbed && !grappling && !pulley_ride && !self.tongued {
             // `Player.cs:27352-27359`: the ramp freeze — gravity applies only
             // once the ramp timer has run out; otherwise it ticks down.
             if self.cart_ramp_time <= 0 {
@@ -17178,6 +17294,7 @@ impl Player {
             && !grappling
             && !pulley_ride
             && !self.tongued
+            && !self.cced()
         {
             if self.vy > fall_cap {
                 self.vy = fall_cap;
@@ -17290,7 +17407,7 @@ impl Player {
             let mut vel = Vec2::new(self.vx, self.vy);
             vel *= scale;
             // `:28315` — `controlDown`/`controlUp` are the follow flags
-            // (the port's input has no up bit; single-rail rides never read it).
+            // (`control_up` is live from `input.up`).
             let flags = minecart::track_collision(
                 world,
                 &mut pos,
@@ -17299,7 +17416,7 @@ impl Player {
                 WIDTH as i32,
                 body_h,
                 self.control_down,
-                false,
+                self.control_up,
                 self.fall_start2,
                 false,
             );
@@ -17327,7 +17444,7 @@ impl Player {
                     WIDTH as i32,
                     body_h,
                     self.control_down,
-                    false,
+                    self.control_up,
                 );
                 self.gfx_off_y = gfx;
                 self.full_rotation = rot;
@@ -17337,15 +17454,15 @@ impl Player {
             // delegate - EMPTY for the base cart (`DelegateMethods.cs:244-
             // 246`); W4-c14: the Fart/Terra-Fart carts (51/53) play Item16
             // (`JumpingSoundFart`, `:308-312`) at the POST-call position.
-            if was_on_track && !self.on_track && matches!(self.cart_mount, 51 | 53) {
+            if was_on_track && !self.on_track && matches!(self.mount.kind(), 51 | 53) {
                 minecart::minecart_jumping_sound_fart(
                     &mut self.pending_cart_sounds,
                     &mut self.pending_fart_clouds,
                     pos,
                     WIDTH as i32,
                     body_h,
-                    Vec2::new(self.vx, self.vy),
-                    self.cart_mount,
+                    vel,
+                    self.mount.kind(),
                 );
             }
             if flags.landing {
@@ -17356,17 +17473,17 @@ impl Player {
                 // Item53 (`LandingSoundFart`, `DelegateMethods.cs:315-320`);
                 // the Meowmere cart (33) plays the case-37 style-5 cue
                 // (`Mount.MeowcartLandingSound`, `Mount.cs:664-667`).
-                if matches!(self.cart_mount, 51 | 53) {
+                if matches!(self.mount.kind(), 51 | 53) {
                     minecart::minecart_landing_sound_fart(
                         &mut self.pending_cart_sounds,
                         &mut self.pending_fart_clouds,
                         pre_pos,
                         WIDTH as i32,
                         body_h,
-                        Vec2::new(self.vx, self.vy),
-                        self.cart_mount,
+                        pre_vel * scale,
+                        self.mount.kind(),
                     );
-                } else if self.cart_mount == 33 {
+                } else if self.mount.kind() == 33 {
                     minecart::meowcart_landing_sound(
                         &mut self.pending_cart_sounds,
                         pre_pos,
@@ -17409,22 +17526,22 @@ impl Player {
                 // cue instead (`Mount.MeowcartBumperSound`, `Mount.cs:669-672`);
                 // the fart carts play Item16 THEN Item56 (`BumperSoundFart`,
                 // `DelegateMethods.cs:322-327`).
-                if self.cart_mount == 33 {
+                if self.mount.kind() == 33 {
                     minecart::meowcart_bumper_sound(
                         &mut self.pending_cart_sounds,
                         pos,
                         WIDTH as i32,
                         body_h,
                     );
-                } else if matches!(self.cart_mount, 51 | 53) {
+                } else if matches!(self.mount.kind(), 51 | 53) {
                     minecart::minecart_bumper_sound_fart(
                         &mut self.pending_cart_sounds,
                         &mut self.pending_fart_clouds,
                         pos,
                         WIDTH as i32,
                         body_h,
-                        Vec2::new(self.vx, self.vy),
-                        self.cart_mount,
+                        vel,
+                        self.mount.kind(),
                     );
                 } else {
                     minecart::minecart_bumper_sound(
@@ -20702,7 +20819,7 @@ impl Player {
     /// `:26979-26983`, the rocket gates) is therefore unconditionally true —
     /// the documented deviation (a08-p41-2/a08-p46-4), ANALYSIS.md
     /// "the Dead-Cells down-dash (`isPerformingJump_DownDash` always false)".
-    fn is_performing_down_dash(&self) -> bool {
+    pub(crate) fn is_performing_down_dash(&self) -> bool {
         self.is_performing_jump_down_dash
     }
 
@@ -22356,7 +22473,19 @@ impl Player {
             return;
         }
         // `:26808-26820`: the wings/rocket suppression + the slowdown floor.
-        if !self.mount.can_use_wings() {
+        // c13233-c13236: C# runs the floor (`:26812`) BEFORE the cart on-track
+        // branch (`:26864`, runSlowdown = runAcceleration). The movement arm's
+        // cart block already applied both in that order, so don't re-apply the
+        // floor over a resting on-track cart.
+        let on_track_cart = self.cart_mount_active()
+            && self.vy == 0.0
+            && minecart::on_track(
+                world,
+                Vec2::new(self.x, self.y),
+                WIDTH as i32,
+                self.height as i32,
+            );
+        if !self.mount.can_use_wings() && !on_track_cart {
             self.run_slowdown = 0.2;
         }
         self.rocket_boots = 0;
@@ -26886,7 +27015,9 @@ impl Player {
                 && self.mount.is_considered_a_slime_mount()
                 && vel[1] != 0.0
             {
-                // `SlimeDontHyperJump` folds false (no `wetSlime` field).
+                // `SlimeDontHyperJump` is not gated on this collision arm;
+                // `wet_slime`/`control_jump` exist on `Player` and the render
+                // shadow row evaluates it.
                 let saved_vx = vel[0];
                 vel[0] = 0.0;
                 self.dry_collision_vertical(
@@ -43182,6 +43313,42 @@ mod tests {
         );
     }
 
+    /// audit4 c13259/c13260/c13261 — the C# `else if (grappling[0] == -1 &&
+    /// !tongued)` movement arm (`Player.cs:26678`): a tongued tick skips the
+    /// flight chain + plain gravity add; the slowFall caps (`:27555-27562`)
+    /// live in the non-CCed else, so a Frozen tick with Featherfall only
+    /// clamps to maxFallSpeed (`:26990-26994`).
+    #[test]
+    fn audit4_c13259_tongued_and_cced_movement_arm_guards() {
+        let w = ground_world();
+        let mut p = Player::spawn(&w);
+        p.x = 100.0;
+        p.y = 100.0;
+        p.vx = 0.0;
+        p.vy = 5.0;
+        p.tongued = true;
+        p.update(&w, PlayerInput::default());
+        assert!(
+            (p.vy - 5.0).abs() < 1e-6,
+            "a tongued tick adds no gravity: vy={}",
+            p.vy
+        );
+        let mut r = Player::spawn(&w);
+        r.x = 100.0;
+        r.y = 100.0;
+        r.vx = 0.0;
+        r.vy = 50.0;
+        r.buffs.add_buff(47, 600); // Frozen → CCed
+        r.buffs.add_buff(8, 600); // Featherfall → slowFall
+        r.update(&w, PlayerInput::default());
+        let cap = MAX_FALL + 0.01;
+        assert!(
+            (r.vy - cap).abs() < 1e-3,
+            "a CCed tick clamps to maxFallSpeed, not cap/3: vy={}",
+            r.vy
+        );
+    }
+
     /// audit3 c1362 — `Player.cs:26178` zeroes `soulDrain` between
     /// `UpdateLifeRegen` and `UpdateManaRegen`; the value lives one tick.
     #[test]
@@ -48029,9 +48196,9 @@ mod w4_f3_carpet_tests {
     }
 
     /// W4-g87 — `CanDemonHeartAccessoryBeShown` (`Player.cs:4264-4271`): the
-    /// unlock shows the row; without it a stored armor/vanity/dye item keeps
-    /// it visible; an empty classic row stays hidden. The master twin
-    /// (`:4273-4280`) has no unlock in the port — only the stored-item legs.
+    /// unlock shows the row; without it a stored raw armor/vanity/dye item
+    /// keeps it visible; an empty classic row stays hidden. The master twin
+    /// (`:4273-4280`) unlocks on `buffs.master_mode` (`Main.masterMode`).
     #[test]
     fn w4_g87_the_demon_heart_row_show_predicate() {
         let w = ground_world();
@@ -48049,22 +48216,34 @@ mod w4_f3_carpet_tests {
         // Expert alone (no heart) does NOT unlock.
         p.extra_accessory = false;
         assert!(!p.can_demon_heart_accessory_be_shown());
-        // A stored item shows the row even without the unlock (each leg).
-        p.equipped[8] = 285; // armor[8]
+        // A stored raw live item shows the row even without the unlock (each
+        // leg of `armor[8]`/`armor[18]`/`dye[8]` — not the effective copies).
+        p.armor_items[8] = slot(285); // armor[8]
         assert!(p.can_demon_heart_accessory_be_shown());
-        p.equipped[8] = 0;
-        p.equipped[18] = 285; // the vanity armor[18]
+        p.armor_items[8] = EMPTY_SLOT;
+        p.armor_items[18] = slot(285); // the vanity armor[18]
         assert!(p.can_demon_heart_accessory_be_shown());
-        p.equipped[18] = 0;
-        p.dye_slots[8] = 1; // dye[8]
+        p.armor_items[18] = EMPTY_SLOT;
+        p.dye_items[8] = slot(1); // dye[8]
         assert!(p.can_demon_heart_accessory_be_shown());
-        p.dye_slots[8] = 0;
+        p.dye_items[8] = EMPTY_SLOT;
         assert!(!p.can_demon_heart_accessory_be_shown());
-        // The master row: no unlock in the port, only a stored item shows it.
+        // The master row: locked while not in master mode; `buffs.master_mode`
+        // (`Main.masterMode`) unlocks it, and a raw stored item shows it.
+        assert!(!p.is_item_slot_unlocked_and_usable(9));
+        assert!(!p.is_item_slot_unlocked_and_usable(19));
         assert!(!p.can_master_mode_accessory_be_shown());
-        p.equipped[9] = 285;
+        p.armor_items[9] = slot(285);
         assert!(p.can_master_mode_accessory_be_shown());
         assert_eq!(p.extra_accessory_slots_to_show(), 1);
+        p.armor_items[9] = EMPTY_SLOT;
+        p.buffs.master_mode = true;
+        assert!(p.is_item_slot_unlocked_and_usable(9));
+        assert!(p.is_item_slot_unlocked_and_usable(19));
+        assert!(p.can_master_mode_accessory_be_shown());
+        assert_eq!(p.extra_accessory_slots_to_show(), 1);
+        p.buffs.master_mode = false;
+        assert!(!p.can_master_mode_accessory_be_shown());
     }
 
     /// W4-g67 (folded `356a1ac0`, research/134 R6) —

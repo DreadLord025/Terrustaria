@@ -1,5 +1,5 @@
 //! S1-E-7 wave E — the `Player.UpdateBuffs` fourth missing block
-//! (`Player.cs:11406-12012`, 37 ids: the late pet family 84…136, the
+//! (`Player.cs:11481-12087`, 37 ids: the late pet family 84…136, the
 //! DoT/status tail 80/320/353/163/164/194/195/196/197/198/145/43, Werewolf
 //! 28, the hunger tiers 333/334 and Hearty Meal 336).
 //!
@@ -12,8 +12,8 @@
 //! and folds its writes into a `StatusEffects` accumulator, exactly like
 //! the C# arm writes into the `Player` fields. `run_status_buff_chain` is
 //! the slot-ordered driver over `&mut BuffSlots` mirroring the C# `for j`
-//! loop with the `DelBuff(j); j--` rescan (Werewolf `:11907-11908`) and
-//! the delete-without-rescan `continue` (Shimmering `:11797`/`:11823`).
+//! loop with the `DelBuff(j); j--` rescan (Werewolf `:11982-11983`) and
+//! the delete-without-rescan `continue` (Shimmering `:11872`/`:11898`).
 //! The arms are LIVE, not test-only: `buff_frame_wiring.rs` imports
 //! `apply_status_effect_arm` and calls it per slot inside
 //! `update_buff_frame`, which `player.rs` drives from the `UpdateBuffs`
@@ -23,37 +23,38 @@
 //!
 //! RNG census of the block: ZERO direct `Main.rand` draws. The only
 //! indirect rolls are the pet `Projectile.NewProjectile` init draws
-//! (`:11417` etc.) — recorded as spawn REQUESTS, the pool seam owns them
+//! (`:11492` etc.) — recorded as spawn REQUESTS, the pool seam owns them
 //! (the wired accessory module's `pool.spawn` precedent).
 
 use crate::buffs::{BuffSlots, MAX_BUFFS};
 
 /// The per-tick context the arms read besides `buffType`/`buffTime`.
 /// `whoAmI == Main.myPlayer` collapses to true in the single-player port
-/// (Shimmering's remote-player early `continue` `:11789-11792` never fires),
+/// (Shimmering's remote-player early `continue` `:11864-11867` never fires),
 /// matching every other ported `UpdateBuffs` arm.
 pub struct StatusEffectContext<'a> {
-    /// `ownedProjectileCounts` (`Player.cs:12184-12215` recount) — the pet
-    /// spawn gates read it (`:11411` etc.).
+    /// `ownedProjectileCounts` (`Player.cs:12293-12301` recount) — the pet
+    /// spawn gates read it (`:11486` etc.).
     pub owned_projectile_counts: &'a [i32],
-    /// `Main.dayTime` — the Werewolf arm's gate (`:11895`).
+    /// `Main.dayTime` — the Werewolf arm's gate (`:11970`).
     pub day_time: bool,
-    /// `wolfAcc` / `merman` (`:11895`) — the Moon Charm / Neptune's Shell
-    /// accessory flags (`UpdateEquips` writes them, `:15136-15137`).
+    /// `wolfAcc` / `merman` (`:11970`) — the Moon Charm / Neptune's Shell
+    /// accessory flags (`UpdateEquips` writes them, `:15237-15238`, `:15285`;
+    /// the `merman` gate at `:25759-25770`).
     pub wolf_acc: bool,
     pub merman: bool,
-    /// `shimmerWet` (`:11801`).
+    /// `shimmerWet` (`:11876`).
     pub shimmer_wet: bool,
     /// The entity box — the pet spawn centre (`base.position + width/2,
-    /// height/2`, `:11417`) and Shimmering's tile scan / fallStart
-    /// (`:11788-11816`).
+    /// height/2`, `:11492`) and Shimmering's tile scan / fallStart
+    /// (`:11863-11891`).
     pub x: f32,
     pub y: f32,
     pub width: i32,
     pub height: i32,
-    /// `Main.UnderworldLayer` (`:11793`).
+    /// `Main.UnderworldLayer` (`:11868`).
     pub underworld_layer: f32,
-    /// `WorldGen.SolidTile3(x, y)` (`:11811`) — supplied by the caller so
+    /// `WorldGen.SolidTile3(x, y)` (`:11886`) — supplied by the caller so
     /// this table stays world-free; the scan loop itself is ported here.
     pub solid3: &'a dyn Fn(i32, i32) -> bool,
 }
@@ -61,7 +62,7 @@ pub struct StatusEffectContext<'a> {
 /// One late-pet row: the buff id, the `Player` pet-flag field name (the
 /// C# bool the arm sets), the pet projectile kind and the C# arm head.
 /// The 20 plain rows are verbatim copies of the
-/// `BuffHandle_SpawnPetIfNeededAndSetTime` shape (`Player.cs:12227-12258`):
+/// `BuffHandle_SpawnPetIfNeededAndSetTime` shape (`Player.cs:12303-12334`):
 /// pin 18000, set the flag, spawn at the entity centre only while the
 /// owned count is 0. Crystal Leaf (60) has its own arm (the dedupe walk).
 pub struct StatusPetArm {
@@ -70,28 +71,28 @@ pub struct StatusPetArm {
     pub proj: u16,
 }
 
-/// The late pet family (`Player.cs:11406-11706`), in C# chain order.
+/// The late pet family (`Player.cs:11481-11781`), in C# chain order.
 pub const STATUS_PET_ARMS: &[StatusPetArm] = &[
-    StatusPetArm { buff: 84, flag: "blackCat", proj: 319 },        // `:11406-11419`
-    StatusPetArm { buff: 61, flag: "dino", proj: 236 },            // `:11420-11433`
-    StatusPetArm { buff: 154, flag: "babyFaceMonster", proj: 499 }, // `:11434-11447`
-    StatusPetArm { buff: 65, flag: "eyeSpring", proj: 268 },       // `:11448-11461`
-    StatusPetArm { buff: 66, flag: "snowman", proj: 269 },         // `:11462-11475`
-    StatusPetArm { buff: 42, flag: "turtle", proj: 127 },          // `:11476-11489`
-    StatusPetArm { buff: 45, flag: "eater", proj: 175 },           // `:11490-11503`
-    StatusPetArm { buff: 50, flag: "skeletron", proj: 197 },       // `:11504-11517`
-    StatusPetArm { buff: 51, flag: "hornet", proj: 198 },          // `:11518-11531`
-    StatusPetArm { buff: 52, flag: "tiki", proj: 199 },            // `:11532-11545`
-    StatusPetArm { buff: 53, flag: "lizard", proj: 200 },          // `:11546-11559`
-    StatusPetArm { buff: 54, flag: "parrot", proj: 208 },          // `:11560-11573`
-    StatusPetArm { buff: 55, flag: "truffle", proj: 209 },         // `:11574-11587`
-    StatusPetArm { buff: 56, flag: "sapling", proj: 210 },         // `:11588-11601`
-    StatusPetArm { buff: 85, flag: "cSapling", proj: 324 },        // `:11602-11615`
-    StatusPetArm { buff: 81, flag: "spider", proj: 313 },          // `:11616-11629`
-    StatusPetArm { buff: 82, flag: "squashling", proj: 314 },      // `:11630-11643`
-    StatusPetArm { buff: 57, flag: "wisp", proj: 211 },            // `:11644-11657`
-    StatusPetArm { buff: 127, flag: "zephyrfish", proj: 380 },     // `:11679-11692`
-    StatusPetArm { buff: 136, flag: "miniMinotaur", proj: 398 },   // `:11693-11706`
+    StatusPetArm { buff: 84, flag: "blackCat", proj: 319 },        // `:11481-11494`
+    StatusPetArm { buff: 61, flag: "dino", proj: 236 },            // `:11495-11508`
+    StatusPetArm { buff: 154, flag: "babyFaceMonster", proj: 499 }, // `:11509-11522`
+    StatusPetArm { buff: 65, flag: "eyeSpring", proj: 268 },       // `:11523-11536`
+    StatusPetArm { buff: 66, flag: "snowman", proj: 269 },         // `:11537-11550`
+    StatusPetArm { buff: 42, flag: "turtle", proj: 127 },          // `:11551-11564`
+    StatusPetArm { buff: 45, flag: "eater", proj: 175 },           // `:11565-11578`
+    StatusPetArm { buff: 50, flag: "skeletron", proj: 197 },       // `:11579-11592`
+    StatusPetArm { buff: 51, flag: "hornet", proj: 198 },          // `:11593-11606`
+    StatusPetArm { buff: 52, flag: "tiki", proj: 199 },            // `:11607-11620`
+    StatusPetArm { buff: 53, flag: "lizard", proj: 200 },          // `:11621-11634`
+    StatusPetArm { buff: 54, flag: "parrot", proj: 208 },          // `:11635-11648`
+    StatusPetArm { buff: 55, flag: "truffle", proj: 209 },         // `:11649-11662`
+    StatusPetArm { buff: 56, flag: "sapling", proj: 210 },         // `:11663-11676`
+    StatusPetArm { buff: 85, flag: "cSapling", proj: 324 },        // `:11677-11690`
+    StatusPetArm { buff: 81, flag: "spider", proj: 313 },          // `:11691-11704`
+    StatusPetArm { buff: 82, flag: "squashling", proj: 314 },      // `:11705-11718`
+    StatusPetArm { buff: 57, flag: "wisp", proj: 211 },            // `:11719-11732`
+    StatusPetArm { buff: 127, flag: "zephyrfish", proj: 380 },     // `:11754-11767`
+    StatusPetArm { buff: 136, flag: "miniMinotaur", proj: 398 },   // `:11768-11781`
 ];
 
 /// One tick's accumulated writes of the block. Flags OR, stats ADD per
@@ -99,10 +100,10 @@ pub const STATUS_PET_ARMS: &[StatusPetArm] = &[
 /// setters are assignments (`buffTime[j] = …`, `fallStart = …`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StatusEffects {
-    /// `DelBuff(j)` (`:11797`, `:11823`, `:11907`).
+    /// `DelBuff(j)` (`:11872`, `:11898`, `:11982`).
     pub delete_buff: bool,
     /// The `j--` rescan after the delete — only Werewolf does it
-    /// (`:11908`); Shimmering's deletes `continue` WITHOUT the rescan.
+    /// (`:11983`); Shimmering's deletes `continue` WITHOUT the rescan.
     pub rescan_slot: bool,
     /// `buffTime[j] = …` — 18000 (pets), 60/6 (Shimmering).
     pub buff_time_set: Option<i32>,
@@ -110,31 +111,31 @@ pub struct StatusEffects {
     pub pet_flags: Vec<&'static str>,
     /// `Projectile.NewProjectile(source, position.X + width/2,
     /// position.Y + height/2, 0, 0, kind, 0, 0f, whoAmI)` requests
-    /// (`:11417` etc.) — only when the owned count is 0.
+    /// (`:11492` etc.) — only when the owned count is 0.
     pub pet_spawns: Vec<u16>,
     /// Crystal Leaf (60): kill every owned 226 beyond the first
-    /// (`:11663-11673`); the pool walk itself rides the wiring step.
+    /// (`:11738-11748`); the pool walk itself rides the wiring step.
     pub crystal_leaf_dedupe: bool,
-    // DoT / status flags (`:11727-11885`).
-    pub blackout: bool,               // 80, `:11729`
-    pub dripping_sparkle_slime: bool, // 320, `:11758`
-    pub shimmering: bool,             // 353, `:11786`
-    pub frozen: bool,                 // 353, `:11787`
-    pub headcovered: bool,            // 163, `:11828`
-    pub bleed: bool,                  // 163, `:11829`
-    pub vortex_debuff: bool,          // 164, `:11833`
-    pub wind_pushed: bool,            // 194, `:11837`
-    pub withered_armor: bool,         // 195, `:11841`
-    pub withered_weapon: bool,        // 196, `:11849`
-    pub slow_ogre_spit: bool,         // 197, `:11853`
-    pub parry_damage_buff: bool,      // 198, `:11857`
-    pub moon_leech: bool,             // 145, `:11861`
-    pub defended_by_paladin: bool,    // 43, `:11884`
-    pub were_wolf: bool,              // 28, `:11898`
-    pub hungry: bool,                 // 333, `:11981`
-    pub starving: bool,               // 334, `:11996`
-    pub hearty_meal: bool,            // 336, `:12011`
-    /// Shimmering's `fallStart = (int)(position.Y / 16f)` (`:11788`).
+    // DoT / status flags (`:11802-11960`).
+    pub blackout: bool,               // 80, `:11804`
+    pub dripping_sparkle_slime: bool, // 320, `:11833`
+    pub shimmering: bool,             // 353, `:11861`
+    pub frozen: bool,                 // 353, `:11862`
+    pub headcovered: bool,            // 163, `:11903`
+    pub bleed: bool,                  // 163, `:11904`
+    pub vortex_debuff: bool,          // 164, `:11908`
+    pub wind_pushed: bool,            // 194, `:11912`
+    pub withered_armor: bool,         // 195, `:11916`
+    pub withered_weapon: bool,        // 196, `:11924`
+    pub slow_ogre_spit: bool,         // 197, `:11928`
+    pub parry_damage_buff: bool,      // 198, `:11932`
+    pub moon_leech: bool,             // 145, `:11936`
+    pub defended_by_paladin: bool,    // 43, `:11959`
+    pub were_wolf: bool,              // 28, `:11973`
+    pub hungry: bool,                 // 333, `:12056`
+    pub starving: bool,               // 334, `:12071`
+    pub hearty_meal: bool,            // 336, `:12086`
+    /// Shimmering's `fallStart = (int)(position.Y / 16f)` (`:11863`).
     pub fall_start_set: Option<i32>,
     // Stat adds (per-slot, summed like the C# chain).
     pub stat_defense: i32,
@@ -155,79 +156,79 @@ pub struct StatusEffects {
     pub life_regen: i32,
 }
 
-/// The plain late-pet arm (`Player.cs:11406-11419` shape, the inline copy
-/// of `BuffHandle_SpawnPetIfNeededAndSetTime` `:12227-12258`): pin the
+/// The plain late-pet arm (`Player.cs:11481-11494` shape, the inline copy
+/// of `BuffHandle_SpawnPetIfNeededAndSetTime` `:12303-12334`): pin the
 /// time, set the flag, spawn at the entity centre when the owned count
-/// is 0. The `whoAmI == Main.myPlayer` gate (`:11415`) is always true in
+/// is 0. The `whoAmI == Main.myPlayer` gate (`:11490`) is always true in
 /// the single-player port.
 fn apply_plain_pet_arm(e: &mut StatusEffects, ctx: &StatusEffectContext, arm: &StatusPetArm) {
-    e.buff_time_set = Some(18000); // `:11408`
-    e.pet_flags.push(arm.flag); // `:11409`
+    e.buff_time_set = Some(18000); // `:11483`
+    e.pet_flags.push(arm.flag); // `:11484`
     let owned = ctx
         .owned_projectile_counts
         .get(usize::from(arm.proj))
         .copied()
         .unwrap_or(0);
     if owned == 0 {
-        e.pet_spawns.push(arm.proj); // `:11415-11418`
+        e.pet_spawns.push(arm.proj); // `:11490-11493`
     }
 }
 
-/// The Crystal Leaf arm (`Player.cs:11658-11678`): unlike the other pets
+/// The Crystal Leaf arm (`Player.cs:11733-11753`): unlike the other pets
 /// it walks the pool and kills every owned 226 beyond the first
-/// (`:11663-11673`); it spawns only when NONE is owned. The kill walk
+/// (`:11738-11748`); it spawns only when NONE is owned. The kill walk
 /// rides the wiring step (`crystal_leaf_dedupe`); the count gates are
 /// exact from the `UpdateProjectileCaches` recount.
 fn apply_crystal_leaf_arm(e: &mut StatusEffects, ctx: &StatusEffectContext) {
-    e.buff_time_set = Some(18000); // `:11660`
-    e.pet_flags.push("crystalLeaf"); // `:11661`
+    e.buff_time_set = Some(18000); // `:11735`
+    e.pet_flags.push("crystalLeaf"); // `:11736`
     let owned = ctx.owned_projectile_counts.get(226).copied().unwrap_or(0);
     if owned > 1 {
-        e.crystal_leaf_dedupe = true; // `:11667-11670`
+        e.crystal_leaf_dedupe = true; // `:11742-11745`
     }
     if owned == 0 {
-        e.pet_spawns.push(226); // `:11674-11677`
+        e.pet_spawns.push(226); // `:11749-11752`
     }
 }
 
-/// The Shimmering arm (`Player.cs:11784-11825`): the absorbed state —
+/// The Shimmering arm (`Player.cs:11859-11900`): the absorbed state —
 /// `shimmering + frozen`, `fallStart` reset; below the underworld layer
 /// the buff dies, in shimmer it holds 60 ticks, overlapping a solid tile
 /// holds 6, otherwise it dies. The `SolidTile3` box scan
-/// (`:11807-11816`) is ported verbatim against the caller's predicate —
+/// (`:11882-11891`) is ported verbatim against the caller's predicate —
 /// the loop bounds keep the C#'s float comparison (`(float)num <=
 /// (pos + size) / 16f`), inclusive on the far edge. None of the three
 /// deletes rescans the slot (the C# `continue`s, unlike Werewolf).
 fn apply_shimmering_arm(e: &mut StatusEffects, ctx: &StatusEffectContext) {
-    e.shimmering = true; // `:11786`
-    e.frozen = true; // `:11787`
-    e.fall_start_set = Some((ctx.y / 16.0) as i32); // `:11788`
+    e.shimmering = true; // `:11861`
+    e.frozen = true; // `:11862`
+    e.fall_start_set = Some((ctx.y / 16.0) as i32); // `:11863`
     if ctx.y / 16.0 > ctx.underworld_layer {
-        // `:11793-11800`
+        // `:11868-11875`
         e.delete_buff = true;
         return;
     }
     if ctx.shimmer_wet {
-        // `:11801-11805`
+        // `:11876-11880`
         e.buff_time_set = Some(60);
         return;
     }
-    let mut flag32 = false; // `:11806`
+    let mut flag32 = false; // `:11881`
     let mut num20 = (ctx.x / 16.0) as i32;
     while num20 as f32 <= (ctx.x + ctx.width as f32) / 16.0 {
         let mut num21 = (ctx.y / 16.0) as i32;
         while num21 as f32 <= (ctx.y + ctx.height as f32) / 16.0 {
             if (ctx.solid3)(num20, num21) {
-                flag32 = true; // `:11811-11815`
+                flag32 = true; // `:11886-11890`
             }
             num21 += 1;
         }
         num20 += 1;
     }
     if flag32 {
-        e.buff_time_set = Some(6); // `:11817-11820`
+        e.buff_time_set = Some(6); // `:11892-11895`
     } else {
-        e.delete_buff = true; // `:11821-11824`
+        e.delete_buff = true; // `:11896-11900`
     }
 }
 

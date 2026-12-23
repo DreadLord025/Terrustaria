@@ -930,14 +930,14 @@ pub mod id {
 // Client state machine (Netplay.Connection.State)
 // ===========================================================================
 
-/// The client's connection states — the transitions are the `Netplay.cs:469-543`
+/// The client's connection states — the transitions are the `Netplay.cs:712-797`
 /// `InnerClientLoop` plus the message cases that set `Connection.State`.
 pub mod client_state {
     /// Not connected yet; the first connected tick sends `1 Connect`
-    /// (`Netplay.cs:469-475`).
+    /// (`Netplay.cs:722-727`).
     pub const NOT_CONNECTED: i32 = 0;
     /// `1 Connect` sent, waiting for the server's answer (`Ping.Reset()`,
-    /// `Netplay.cs:475`).
+    /// `Netplay.cs:725-727`).
     pub const CONNECT_SENT: i32 = 1;
     /// `3 PlayerId` received: the player pushes its data
     /// (`MessageBuffer.cs:233-239`).
@@ -946,10 +946,10 @@ pub mod client_state {
     pub const WORLD_REQUESTED: i32 = 3;
     /// `7 WorldInfo` received (`MessageBuffer.cs:658`).
     pub const WORLD_INFO: i32 = 4;
-    /// The world header is in, the tiles stream next (`Netplay.cs:484-505`'s
+    /// The world header is in, the tiles stream next (`Netplay.cs:737-758`'s
     /// `WorldGen.clearWorld` step — the port installs the streamed world).
     pub const WORLD_LOADING: i32 = 5;
-    /// `8 SpawnRequest` sent (`Netplay.cs:511-516`).
+    /// `8 SpawnRequest` sent (`Netplay.cs:764-769`).
     pub const SPAWN_REQUESTED: i32 = 6;
     /// `49 InitialSpawn` received: the player spawns in (`SpawningIntoWorld`,
     /// `MessageBuffer.cs:2447-2453`). NOT "world stream complete" — the old
@@ -1402,14 +1402,13 @@ fn write_frame(w: &mut impl Write, frame: &[u8]) -> std::io::Result<()> {
 }
 
 /// Reads one framed packet and strips the length header, so the returned
-/// payload starts at the id byte. A `len < 3` header is a corrupted stream:
-/// the C# `CheckBytes` throws `Invalid packet. Message size too small`
-/// inside its try (`NetMessage.cs:2664-2667`), the catch logs
-/// (`Invariant.Assert(false)`, `:2688-2693`) and resets the whole buffer
-/// (`num2 = 0; num = 0;` → `totalData = 0`, `:2694-2701`) — the frame cannot
-/// be resynchronised two bytes later, so this returns an `InvalidData` I/O
-/// error and the reader thread drops the connection instead of parsing the
-/// remaining bytes as fresh headers (AUDIT 18/a18-268).
+/// payload starts at the id byte. A `len < 3` header is what the C#
+/// `CheckBytes` throws `Invalid packet. Message size too small` for
+/// (`NetMessage.cs:2664-2667`): its catch logs (`Invariant.Assert(false)`,
+/// `:2688-2693`) and resets the receive buffer (`num2 = 0; num = 0;` →
+/// `totalData = 0`, `:2694-2701`) while the connection stays open. This
+/// returns an `InvalidData` error for the bad header and the reader loops
+/// log it and keep reading (AUDIT 18/a18-268, c7072).
 fn read_frame(r: &mut impl Read) -> std::io::Result<Vec<u8>> {
     let mut len = [0u8; 2];
     r.read_exact(&mut len)?;
@@ -1428,27 +1427,27 @@ fn read_frame(r: &mut impl Read) -> std::io::Result<Vec<u8>> {
 }
 
 // ===========================================================================
-// Sections (200x150 tiles — `Netplay.GetSectionX/Y`, Netplay.cs:770-777)
+// Sections (200x150 tiles — `Netplay.GetSectionX/Y`, Netplay.cs:1085-1093)
 // ===========================================================================
 
 /// A tile section's width and height (`Main.maxSectionsX/Y`,
-/// `Main.cs:66792-66793`).
+/// `Main.cs:1102-1104`).
 pub const SECTION_W: i32 = 200;
 pub const SECTION_H: i32 = 150;
 
-/// The tile → section mapping (`Netplay.GetSectionX`, `Netplay.cs:770-777`:
+/// The tile → section mapping (`Netplay.GetSectionX`, `Netplay.cs:1085-1088`:
 /// C# integer division truncates toward zero — NOT `div_euclid`; L7-11).
 pub fn section_x(tile_x: i32) -> i32 {
     tile_x / SECTION_W
 }
 
-/// `Netplay.GetSectionY` (`Netplay.cs:774-777`).
+/// `Netplay.GetSectionY` (`Netplay.cs:1090-1093`).
 pub fn section_y(tile_y: i32) -> i32 {
     tile_y / SECTION_H
 }
 
 /// The section grid dimensions for a world (`Main.maxSectionsX = maxTilesX /
-/// 200`, `Main.cs:66792-66793`: floor, no round-up; L7-11). Vanilla world
+/// 200`, `Main.cs:1102-1104`: floor, no round-up; L7-11). Vanilla world
 /// sizes divide exactly, so this is also the covering count for them.
 pub fn sections_x(world_w: i32) -> i32 {
     world_w / SECTION_W
@@ -4715,9 +4714,11 @@ pub enum C2s {
 /// Server→client messages, mirroring [`C2s`]'s families.
 #[derive(Clone, Debug)]
 pub enum S2c {
-    /// `2 Disconnect` — the reason text (kicks use the `Lang.mp` keys the C#
-    /// uses at those gates).
-    Disconnect(String),
+    /// `2 Disconnect` — the kick reason as a `NetworkText`: a literal string
+    /// (mode 0) or a localization key (mode 2, `NetworkText.FromKey`, what the
+    /// C# `Netplay.KickClient` / `BootPlayer` paths send; `Netplay.cs:261`,
+    /// `:277-278`).
+    Disconnect(DisconnectReason),
     /// `37 PasswordRequest` — no body.
     PasswordRequest,
     /// `3 PlayerId` — the assigned slot id.
@@ -6825,7 +6826,10 @@ impl S2c {
         }
         let w = NetWriter::open(self.msg_id());
         let w = match self {
-            Self::Disconnect(reason) => NetText(reason.clone()).write_to(w),
+            Self::Disconnect(reason) => match reason {
+                DisconnectReason::Literal(s) => w.u8(0).str(s),
+                DisconnectReason::Key { key, subs } => write_keyed_text(w, key, subs),
+            },
             Self::PasswordRequest => w,
             Self::PlayerId { player_id } => w.u8(*player_id).bool(false),
             Self::PlayerInfo(pi) => pi.write_to(w),
@@ -7427,7 +7431,9 @@ impl S2c {
     #[deny(unreachable_patterns)]
     pub fn decode(msg_id: u8, r: &mut NetReader) -> Option<Self> {
         Some(match msg_id {
-            id::DISCONNECT => Self::Disconnect(NetText::read_from(r)?.0),
+            id::DISCONNECT => {
+                Self::Disconnect(DisconnectReason::Literal(NetText::read_from(r)?.0))
+            }
             id::PASSWORD_REQUEST => Self::PasswordRequest,
             id::PLAYER_ID => {
                 let player_id = r.u8()?;
@@ -9328,6 +9334,11 @@ pub enum ServerEvent {
     // never surfaced as an event, so the old variant was unreachable.
     /// The peer went away (reader EOF or a kick).
     Closed { id: u32 },
+    /// A connection was accepted and its slot registered; the host answers
+    /// with `163 ServerInfo` right away, before any inbound frame
+    /// (`Netplay.cs:254-256` `ProcessPendingConnections`: `Clients[num].Reset();
+    /// Clients[num].Activate(result); NetMessage.SendData(163, num);`).
+    Accepted { id: u32 },
 }
 
 /// Events a joining client's game loop consumes.
@@ -9347,6 +9358,12 @@ pub enum ClientEvent {
 struct Outbox {
     queue: Mutex<OutboxState>,
     cv: Condvar,
+    /// A cloned socket handle for a cross-thread `shutdown(Both)` so a writer
+    /// parked in `write_all` (or a reader parked in `read_exact`) returns when
+    /// the peer is hard-closed ([`Outbox::hard_close`], the C# `Socket.Close()`
+    /// at `Netplay.cs:798-805` / `RemoteClient.cs:255-264`). Attached once the
+    /// connection is established via [`Outbox::attach_socket`].
+    sock: Mutex<Option<TcpStream>>,
 }
 
 /// One peer's outbox state under a single lock: the frame queue plus the
@@ -9368,6 +9385,7 @@ impl Outbox {
                 closed: false,
             }),
             cv: Condvar::new(),
+            sock: Mutex::new(None),
         }
     }
     fn push(&self, frame: Vec<u8>, close: bool) {
@@ -9458,6 +9476,10 @@ pub struct Slot {
     /// `MessageBuffer.cs:349-355` (W4-g90 lane 7): bits 0..=6 in wire order
     /// `(crystal, fruit, arcane, pearl, gummy, ambrosia, artisan bread)`.
     pub shimmer_unlocks: [bool; 7],
+    /// Whether `163 ServerInfo` has already been queued for this slot (the
+    /// accept event sends it immediately, `Netplay.cs:254-256`; the first
+    /// `1 Connect` arm is only a fallback when this is still false).
+    pub server_info_sent: bool,
 }
 
 type Slots = Arc<Mutex<HashMap<u32, Slot>>>;
@@ -9465,43 +9487,42 @@ type Clients = Arc<Mutex<HashMap<u32, Arc<Outbox>>>>;
 
 /// Expected to be held in the lock order `slots` -> `clients` (the accept
 /// registration, the reader teardown and `sweep_timeouts` all follow it).
-/// Removes `id`'s slot and releases its map entries for a peer whose reader
-/// has exited. Only the reader that still owns the `clients` entry
-/// (`Arc::ptr_eq`) may tear the slot down: a timed-out slot is already out
-/// of `slots` while its outbox is still in `clients`, and once both are
-/// clear the accept loop may reuse the id — an old reader must not delete
-/// the new peer's slot or emit a stale `Closed` (AUDIT 18/a18-083).
+/// Removes `id`'s slot for a peer whose reader has exited. Only the reader
+/// that still owns the `clients` entry (`Arc::ptr_eq`) may tear the slot
+/// down: a timed-out slot is already out of `slots` while its outbox is still
+/// in `clients`, and once both are clear the accept loop may reuse the id —
+/// an old reader must not delete the new peer's slot or emit a stale `Closed`
+/// (AUDIT 18/a18-083).
 ///
-/// When a live slot is removed the `clients` entry is kept as a tombstone
-/// until [`finish_release`] runs after the `Closed` event is queued, so the
-/// accept loop cannot hand the id to a new peer ahead of that event.
+/// Returns `None` when this outbox is no longer the `clients` entry for `id`
+/// (a stale reader); otherwise `Some(had_slot)` where `had_slot == false`
+/// means a timeout sweep already removed the slot and reported the id.
+///
+/// The `clients` entry is kept as a tombstone until the host consumes the
+/// peer's `Closed` event and calls [`Server::ack_closed`] — the id is never
+/// reused while earlier `Frame` events from the old connection may still sit
+/// ahead of `Closed` in the event channel (the C# reuses a slot synchronously
+/// on the main thread, `Netplay.cs:254-256`, `NetMessage.cs:2661-2684`).
 fn release_client(
     slots: &Slots,
     clients: &Clients,
     id: u32,
     out_reader: &Arc<Outbox>,
-) -> bool {
+) -> Option<bool> {
     let mut s = slots.lock().expect("net slots lock");
-    let mut c = clients.lock().expect("net clients lock");
+    let c = clients.lock().expect("net clients lock");
     if !c.get(&id).is_some_and(|o| Arc::ptr_eq(o, out_reader)) {
-        return false;
+        return None;
     }
-    let had_slot = s.remove(&id).is_some();
-    if !had_slot {
-        // A timeout sweep already removed the slot and reported the id
-        // (`sweep_timeouts`): release the id now, emit no duplicate Closed.
-        c.remove(&id);
-    }
-    had_slot
+    Some(s.remove(&id).is_some())
 }
 
-/// Drops the tombstone left by [`release_client`] after the old peer's
-/// `Closed` event has been queued in the server's event channel.
-fn finish_release(clients: &Clients, id: u32, out_reader: &Arc<Outbox>) {
+/// Drops the `clients` tombstone left by [`release_client`] once the host has
+/// consumed the peer's `Closed` event (no earlier `Frame` for that connection
+/// can still be queued, so the id is safe to reuse).
+fn finish_release(clients: &Clients, id: u32) {
     let mut c = clients.lock().expect("net clients lock");
-    if c.get(&id).is_some_and(|o| Arc::ptr_eq(o, out_reader)) {
-        c.remove(&id);
-    }
+    c.remove(&id);
 }
 
 /// Host side: the listener, the per-peer slots and the senders map.
@@ -9583,6 +9604,10 @@ impl Server {
                 // `IsLocalHost` input (`NetMessage.cs:2880`, W4-g51 id-139).
                 let peer_ip = stream.peer_addr().ok().map(|a| a.ip());
                 let outbox = Arc::new(Outbox::new());
+                // The hard-close shutdown handle (`Outbox::hard_close`) — the
+                // timeout sweep and `Client::drop` shut the socket down from
+                // another thread to unblock a writer stuck in `write_frame`.
+                outbox.attach_socket(&stream);
                 // The accept-time server-full kick (`Netplay.cs:179-190`,
                 // `KickClient` `:193-215`) - pre-writing the disconnect
                 // before the slot exists. The reason is the localised
@@ -9620,6 +9645,7 @@ impl Server {
                                 section_check_time: Vec::new(),
                                 ate_artisan_bread: false,
                                 shimmer_unlocks: [false; 7],
+                                server_info_sent: false,
                             },
                         );
                     }
@@ -9680,9 +9706,17 @@ impl Server {
                     loop {
                         let frame = match read_frame(&mut reader) {
                             Ok(f) => f,
-                            // A sub-3 length is a corrupted stream: the C#
-                            // `CheckBytes` resets the whole buffer
-                            // (`NetMessage.cs:2664-2701`), AUDIT 18/a18-268.
+                            // A sub-3 length is a corrupted prefix: the C#
+                            // `CheckBytes` catch resets the buffer (`num2 = 0;
+                            // num = 0`, `totalData = 0`, `NetMessage.cs:2688-
+                            // 2701`) and keeps the socket; drop the bad header
+                            // and keep reading (AUDIT 18/a18-268).
+                            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                                log::warn!(
+                                    "net: slot {id} sent an invalid packet length; buffer reset ({e})"
+                                );
+                                continue;
+                            }
                             Err(_) => break,
                         };
                         slots
@@ -9713,15 +9747,18 @@ impl Server {
                     // Release the socket before dropping the maps: the writer
                     // thread is parked on this outbox and would otherwise
                     // hold the only live fd forever (AUDIT a14-n18-1).
-                    out_reader.close();
-                    // Removes `slots` first, then releases `clients` only
-                    // after the `Closed` event is queued, matching the C#
-                    // `RemoteClient.Reset` full teardown before the slot is
-                    // Free (`RemoteClient.cs:255-280`, `Netplay.cs:852-862`,
-                    // AUDIT 18/a18-083).
-                    if release_client(&slots, &clients, id, &out_reader) {
+                    // Hard-close: `shutdown(Both)` also aborts a writer stuck
+                    // in a blocking `write_all` on a non-reading peer.
+                    out_reader.hard_close();
+                    // Removes `slots` first; the `clients` tombstone stays
+                    // until the host consumes the `Closed` event and acks it
+                    // (`Server::ack_closed`), so earlier `Frame` events from
+                    // this connection can never reach a new peer that reuses
+                    // the id (C# `RemoteClient.Reset` runs synchronously on
+                    // the main thread, `RemoteClient.cs:255-280`,
+                    // `Netplay.cs:852-862`, AUDIT 18/a18-083, c7070).
+                    if let Some(_had_slot) = release_client(&slots, &clients, id, &out_reader) {
                         let _ = tx.send(ServerEvent::Closed { id });
-                        finish_release(&clients, id, &out_reader);
                     }
                 });
             }
@@ -9886,8 +9923,8 @@ impl Server {
 
     /// The server's `Main.player[id].usedAegisCrystal` etc. writes
     /// (`MessageBuffer.cs:349-355`, W4-g90 lane 7) — all seven bitsByte34
-    /// bits in wire order. The five-bit accessor below keeps the old shape
-    /// for its callers.
+    /// bits in wire order. The six-bit accessor below keeps the unlock shape
+    /// for its callers (artisan bread has its own accessor).
     pub fn set_slot_shimmer_unlocks(&self, id: u32, flags3: BitsByte) {
         if let Ok(mut s) = self.slots.lock() {
             if let Some(c) = s.get_mut(&id) {
@@ -9904,9 +9941,12 @@ impl Server {
         }
     }
 
-    /// The server's copy of the five shimmer unlocks
-    /// `(crystal, arcane, pearl, gummy, ambrosia)`.
-    pub fn slot_shimmer_unlocks(&self, id: u32) -> [bool; 5] {
+    /// The server's copy of the six shimmer unlocks
+    /// `(crystal, fruit, arcane, pearl, gummy, ambrosia)` — bitsByte34 bits
+    /// 0..=5 in wire order (`MessageBuffer.cs:374-379`: `usedAegisCrystal`,
+    /// `usedAegisFruit`, `usedArcaneCrystal`, `usedGalaxyPearl`,
+    /// `usedGummyWorm`, `usedAmbrosia`; bit 6 is `slot_artisan_bread`).
+    pub fn slot_shimmer_unlocks(&self, id: u32) -> [bool; 6] {
         self.slots
             .lock()
             .ok()
@@ -9914,6 +9954,7 @@ impl Server {
                 s.get(&id).map(|c| {
                     [
                         c.shimmer_unlocks[0],
+                        c.shimmer_unlocks[1],
                         c.shimmer_unlocks[2],
                         c.shimmer_unlocks[3],
                         c.shimmer_unlocks[4],
@@ -9921,7 +9962,7 @@ impl Server {
                     ]
                 })
             })
-            .unwrap_or([false; 5])
+            .unwrap_or([false; 6])
     }
 
     /// Stores one peer inventory slot — `Main.player[id].inventory[slot]`
@@ -10011,7 +10052,20 @@ impl Server {
                         match msg_id {
                             // `:1708-1718` — the 20 arm: broadcast gate +
                             // the four-corner latch test, NO State-3 bypass.
+                            // The `:1817` relay gate reads the RAW `SendData`
+                            // arguments (pre-clamp origin, full `max(w, h)`),
+                            // carried by [`RelayCtx::TileSquare`] when the
+                            // caller has them; a ctx-less `20` falls back to
+                            // the body's fields.
                             id::SECTION_RANGE => {
+                                let square = match ctx {
+                                    Some(RelayCtx::TileSquare {
+                                        size,
+                                        first_x,
+                                        first_y,
+                                    }) => Some((size, first_x, first_y)),
+                                    _ => square,
+                                };
                                 let Some((size, fx, fy)) = square else {
                                     return false;
                                 };
@@ -10110,6 +10164,32 @@ impl Server {
         self.fanout_filtered(msg, ignore, None, 0);
     }
 
+    /// The `20 SendTileSquare` relay with the raw `SendData` arguments
+    /// (`NetMessage.cs:1817`): `SectionRange((int)Math.Max(number3, number4),
+    /// number, (int)number2)`. The C# `SendTileSquare` writer clamps only its
+    /// local copies for the wire body (`NetMessage.cs:549-578`), so the relay
+    /// filters on the pre-clamp origin and the full `max(w, h)` size the
+    /// caller passed, not the clamped/u8-truncated `20` body fields.
+    pub fn relay_tile_square_raw(
+        &self,
+        msg: &S2c,
+        ignore: Option<u32>,
+        size: i32,
+        first_x: i32,
+        first_y: i32,
+    ) {
+        self.fanout_filtered(
+            msg,
+            ignore,
+            Some(RelayCtx::TileSquare {
+                size,
+                first_x,
+                first_y,
+            }),
+            0,
+        );
+    }
+
     /// Kicks a slot with a reason: the `Disconnect` is queued with the
     /// close-after flag so it is flushed before the socket shuts
     /// (`Netplay.cs:193-215`'s `KickClient`).
@@ -10164,8 +10244,13 @@ impl Server {
         // Releases the socket with no packet: the outbox's writer wakes, the
         // socket shuts down and both peer threads exit. No `2 Disconnect` is
         // written (the C# timeout path sends none, `Main.cs:66434-66437`).
+        // `hard_close` (not `close`) also drops the queued backlog and shuts
+        // the socket down from this thread, so a writer stuck in `write_frame`
+        // on a non-reading peer returns instead of leaking the threads and the
+        // slot id (`RequestTermination`/`Reset` closes the socket,
+        // `RemoteClient.cs:255-264`).
         for o in closing {
-            o.close();
+            o.hard_close();
         }
         dead
     }
@@ -10310,6 +10395,40 @@ impl Server {
     }
 }
 
+/// Hard-close helpers on the peer outbox: the timeout sweep and `Client::drop`
+/// must release the socket **synchronously** (the C# `Socket.Close()`,
+/// `Netplay.cs:798-805` / `RemoteClient.cs:255-264`), unblocking any writer
+/// parked in `write_frame` / reader parked in `read_frame` on the cloned
+/// socket handle stored by [`Outbox::attach_socket`].
+impl Outbox {
+    /// Stores a shutdown handle for the established connection (a `try_clone`
+    /// of the peer socket; failures leave the outbox without one).
+    fn attach_socket(&self, stream: &TcpStream) {
+        if let Ok(clone) = stream.try_clone() {
+            if let Ok(mut s) = self.sock.lock() {
+                *s = Some(clone);
+            }
+        }
+    }
+    /// Closes the outbox **and** the socket: sets `closed`, discards the
+    /// queued frames (no backlog is flushed after a timeout/cancel) and calls
+    /// `shutdown(Both)` on the stored handle so a blocked `write_all` /
+    /// `read_exact` returns immediately.
+    fn hard_close(&self) {
+        {
+            let mut q = self.queue.lock().expect("net outbox lock");
+            q.closed = true;
+            q.frames.clear();
+        }
+        if let Ok(s) = self.sock.lock() {
+            if let Some(s) = s.as_ref() {
+                let _ = s.shutdown(std::net::Shutdown::Both);
+            }
+        }
+        self.cv.notify_all();
+    }
+}
+
 /// Per-address TCP connect timeout for the background connector. The C#
 /// `TcpConnectLoop` (`Netplay.cs:644-676`) runs `TcpSocket.Connect` on the
 /// `TCP Client Thread` (`StartTcpClient`, `:902-937`) and the connecting
@@ -10317,6 +10436,13 @@ impl Server {
 /// (`Main.cs:49961-49966`), so the game loop never blocks on the dial
 /// (AUDIT 18/a18-084).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Delay between failed connect attempts. The C# `TcpConnectLoop` retries on
+/// every exception while the connecting menu is open (`Netplay.cs:644-676`);
+/// it only sleeps 200 ms on OSX, the port paces every platform so a refused
+/// loopback dial does not spin a core (the visible behaviour — retry until
+/// success or Cancel — matches).
+const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(200);
 
 /// One bounded TCP connect attempt per resolved address.
 fn connect_with_timeout(addr: &str) -> std::io::Result<TcpStream> {
@@ -10349,22 +10475,32 @@ impl Client {
     /// 18/a18-084). The TCP connect runs on a worker thread like the C#
     /// `TCP Client Thread` (`Netplay.cs:621-676`, `:920-926`), so the game
     /// loop stays responsive; each attempt is bounded by [`CONNECT_TIMEOUT`]
-    /// and a failure surfaces as [`ClientEvent::Closed`]. Dropping the
-    /// `Client` closes the outbox; the connector notices it when the attempt
-    /// returns and closes the socket instead of spawning the I/O threads
-    /// (the C# Cancel path, `Main.cs:49961-49966`).
+    /// and a failed attempt retries after [`CONNECT_RETRY_DELAY`] until the
+    /// dial succeeds or the `Client` is dropped — the C# `TcpConnectLoop`
+    /// retries on every exception while the connecting menu is open and leaves
+    /// on success or Cancel (`Disconnect`, `Netplay.cs:644-676`). Dropping the
+    /// `Client` hard-closes the outbox; the connector notices it between
+    /// attempts and closes the socket instead of spawning the I/O threads (the
+    /// C# Cancel path, `Main.cs:49961-49966`).
     pub fn connect(addr: &str) -> std::io::Result<Client> {
         let (tx, rx) = mpsc::channel();
         let out = Arc::new(Outbox::new());
         let out_connector = out.clone();
         let target = addr.to_string();
         thread::spawn(move || {
-            let stream = match connect_with_timeout(&target) {
-                Ok(s) => s,
-                Err(e) => {
-                    log::warn!("net: connect to {target} failed: {e}");
-                    let _ = tx.send(ClientEvent::Closed);
+            // `Netplay.cs:644-676` `TcpConnectLoop`: retry while the join is
+            // active (`!Disconnect` — the port's outbox is only closed by the
+            // `Client` drop), leaving on success or cancel.
+            let stream = loop {
+                if out_connector.is_closed() {
                     return;
+                }
+                match connect_with_timeout(&target) {
+                    Ok(s) => break s,
+                    Err(e) => {
+                        log::warn!("net: connect to {target} failed: {e}");
+                        thread::sleep(CONNECT_RETRY_DELAY);
+                    }
                 }
             };
             if out_connector.is_closed() {
@@ -10373,6 +10509,9 @@ impl Client {
                 return;
             }
             let _ = stream.set_nodelay(true);
+            // The shutdown handle for `Client::drop`'s hard close — a writer
+            // parked in `write_frame` wakes when the socket shuts down.
+            out_connector.attach_socket(&stream);
             let mut reader = match stream.try_clone() {
                 Ok(r) => r,
                 Err(e) => {
@@ -10408,9 +10547,16 @@ impl Client {
             thread::spawn(move || loop {
                 let frame = match read_frame(&mut reader) {
                     Ok(f) => f,
-                    // A sub-3 length is a corrupted stream: the C# `CheckBytes`
-                    // resets the whole buffer (`NetMessage.cs:2664-2701`),
-                    // AUDIT 18/a18-268.
+                    // A sub-3 length is a corrupted prefix: the C# `CheckBytes`
+                    // catch logs and resets the buffer (`num2 = 0; num = 0`,
+                    // `totalData = 0`, `NetMessage.cs:2688-2701`) with the
+                    // socket still open, so later bytes frame from offset 0.
+                    // Drop the bad header and keep reading; only a real I/O
+                    // failure/EOF is a disconnect (AUDIT 18/a18-268).
+                    Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                        log::warn!("net: host sent an invalid packet length; buffer reset");
+                        continue;
+                    }
                     Err(_) => {
                         let _ = tx.send(ClientEvent::Closed);
                         break;
@@ -10445,7 +10591,10 @@ impl Drop for Client {
     /// the socket in `InnerClientLoop`'s finally (`Netplay.cs:798-805`), so the
     /// port must not leave the TCP session alive (AUDIT a14-n17-1).
     fn drop(&mut self) {
-        self.out.close();
+        // Hard close: drops the queued frames and calls `shutdown(Both)` on the
+        // attached handle so a writer blocked in `write_frame` / reader in
+        // `read_frame` return instead of keeping the session alive.
+        self.out.hard_close();
     }
 }
 
@@ -10649,11 +10798,11 @@ mod tests {
         assert_eq!(back, pi);
     }
 
-    /// W4-g90 lane 7: the five shimmer-unlock bits ride flags3 at their C#
-    /// positions (`NetMessage.cs:189-194` write / `MessageBuffer.cs:349-354`
-    /// read): 0 crystal, 2 arcane, 3 pearl, 4 gummy, 5 ambrosia (bit 1 is
-    /// the g89-owned fruit, bit 6 the g90 bread). The wire round-trips the
-    /// whole byte; the slot copy keeps the five in the read order.
+    /// W4-g90 lane 7: the six shimmer-unlock bits ride flags3 at their C#
+    /// positions (`NetMessage.cs:189-194` write / `MessageBuffer.cs:374-379`
+    /// read): 0 crystal, 1 fruit, 2 arcane, 3 pearl, 4 gummy, 5 ambrosia (bit
+    /// 6 the g90 bread). The wire round-trips the whole byte; the slot copy
+    /// keeps all six unlock bits in the read order.
     #[test]
     fn w4_g90_the_shimmer_unlock_bits_ride_flags3() {
         let mut pi = PlayerInfo::with_name(2, "Sandy");
@@ -10674,9 +10823,9 @@ mod tests {
         // an unknown id is a no-op setter / all-false getter (the fresh-slot
         // state); the live-slot path rides the identity dispatch.
         let server = Server::start(0, String::new()).expect("the loopback server");
-        assert_eq!(server.slot_shimmer_unlocks(99), [false; 5]);
+        assert_eq!(server.slot_shimmer_unlocks(99), [false; 6]);
         server.set_slot_shimmer_unlocks(99, back.flags3); // unknown id: no-op
-        assert_eq!(server.slot_shimmer_unlocks(99), [false; 5]);
+        assert_eq!(server.slot_shimmer_unlocks(99), [false; 6]);
     }
 
     /// The `case 4` read-side clamps (`MessageBuffer.cs:297-312`), verbatim:
@@ -11988,11 +12137,14 @@ mod tests {
         h.join().expect("waiter thread");
     }
 
-    /// AUDIT 18/a18-084: `Client::connect` hands the TCP dial to a worker
-    /// thread (`Netplay.cs:621-676`, `:920-926`) and reports a refused
-    /// attempt as `ClientEvent::Closed` instead of blocking the game loop.
+    /// AUDIT 18/a18-084 + c7081/c7082: `Client::connect` hands the TCP dial to
+    /// a worker thread (`Netplay.cs:621-676`, `:920-926`); a refused attempt
+    /// does NOT surface as `ClientEvent::Closed` while the join is active —
+    /// the C# `TcpConnectLoop` keeps retrying until the dial succeeds or the
+    /// user cancels (`Netplay.cs:644-676`), which in the port is dropping the
+    /// `Client`. A port brought up after the first refusal is connected.
     #[test]
-    fn client_connect_is_async_and_reports_a_refused_port_as_closed() {
+    fn client_connect_retries_until_cancelled_or_connected() {
         // A bound-then-dropped listener gives a loopback port that refuses.
         let l = TcpListener::bind("127.0.0.1:0").expect("bind");
         let addr = l.local_addr().expect("addr").to_string();
@@ -12003,13 +12155,12 @@ mod tests {
             t0.elapsed() < Duration::from_secs(2),
             "connect returns without waiting for the dial"
         );
-        let deadline = Instant::now() + Duration::from_secs(8);
-        let mut closed = false;
-        while Instant::now() < deadline {
+        // The first attempts are refused: no Closed while the join is active.
+        let quiet_until = Instant::now() + Duration::from_millis(300);
+        while Instant::now() < quiet_until {
             match client.events.try_recv() {
                 Ok(ClientEvent::Closed) => {
-                    closed = true;
-                    break;
+                    panic!("a refused attempt must retry, not emit Closed")
                 }
                 Ok(ClientEvent::Frame(m)) => {
                     panic!("unexpected frame {:?}", m.msg_id())
@@ -12017,10 +12168,21 @@ mod tests {
                 Err(mpsc::TryRecvError::Empty) => {
                     thread::sleep(Duration::from_millis(10));
                 }
-                Err(mpsc::TryRecvError::Disconnected) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    panic!("the connector gave up on a refused port")
+                }
             }
         }
-        assert!(closed, "the refused dial surfaces as ClientEvent::Closed");
+        // Bring the listener up on the same port: the retry loop must connect.
+        let l = TcpListener::bind(&addr).expect("rebind the refused port");
+        let (tx, rx) = mpsc::channel();
+        let accept = thread::spawn(move || {
+            let r = l.accept();
+            let _ = tx.send(r.is_ok());
+        });
+        let connected = rx.recv_timeout(Duration::from_secs(5)).unwrap_or(false);
+        assert!(connected, "the retry loop connected once the port opened");
+        accept.join().expect("accept thread");
     }
 
     /// AUDIT a14-n01-3: `GetData` drops every frame whose id reaches
@@ -21299,6 +21461,15 @@ pub enum RelayCtx {
         ignores_sections: bool,
         section: (i32, i32),
     },
+    /// `case 20` (`NetMessage.cs:1712`/`:1817`): the relay filter runs on the
+    /// RAW `SendData` arguments — the pre-clamp origin `(number, (int)number2)`
+    /// and `(int)Math.Max(number3, number4)` — not the clamped wire body fields
+    /// (`SendTileSquare` clamps only its local copies, `NetMessage.cs:549-578`).
+    TileSquare {
+        size: i32,
+        first_x: i32,
+        first_y: i32,
+    },
 }
 
 // ---- S1-I-1 W4-f21: the net-id tail census bodies ----
@@ -21468,6 +21639,7 @@ mod w3_codec_wiring_pins {
             section_check_time: Vec::new(),
             ate_artisan_bread: false,
             shimmer_unlocks: [false; 7],
+            server_info_sent: false,
         }
     }
 

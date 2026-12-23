@@ -139,6 +139,9 @@ pub(crate) struct AccessorySlots {
     pub c_waist: u32,
     pub c_shoe: u32,
     pub c_balloon: u32,
+    /// `Player.cBalloonFront` (`Player.cs:9779-9789`): the slot-18 front
+    /// balloon's dye cache.
+    pub c_balloon_front: u32,
     pub c_hand_on: u32,
     pub c_hand_off: u32,
     pub c_face: u32,
@@ -176,6 +179,7 @@ impl Default for AccessorySlots {
             c_waist: 0,
             c_shoe: 0,
             c_balloon: 0,
+            c_balloon_front: 0,
             c_hand_on: 0,
             c_hand_off: 0,
             c_face: 0,
@@ -249,7 +253,13 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
             out.c_coat = c;
         }
         if item.balloon_slot > 0 {
-            out.c_balloon = c;
+            // `Player.cs:9779-9789`: the front-layer slot (18,
+            // `DrawInFrontOfBackArmLayer`) folds into its own `cBalloonFront`.
+            if crate::id_tables::balloon_draws_in_front(item.balloon_slot) {
+                out.c_balloon_front = c;
+            } else {
+                out.c_balloon = c;
+            }
         }
     }
     // `:9674-9681`: `UpdateDyes` walks the 20 armor slots in order (the
@@ -571,6 +581,9 @@ pub(crate) enum PlayerPart {
     /// `DrawPlayer_11_Balloons` (`PlayerDrawLayers.cs:1101-1130`): the
     /// `AccBalloon[balloon]` sprite behind the body (`:188`).
     Balloon,
+    /// `DrawPlayer_12_1_BalloonFronts` (`PlayerDrawLayers.cs:1107-1138`): the
+    /// front-layer balloon (slot 18) with its own `cBalloonFront` dye.
+    BalloonFront,
     /// `DrawPlayer_32_FrontAcc_FrontPart`/`_BackPart`
     /// (`PlayerDrawLayers.cs:3786-3872`): `AccFront[front]` split around
     /// the shield/arm stack (`:230`/`:244`).
@@ -764,14 +777,16 @@ pub(crate) fn uses_composite_front_hand_acc(hand_on: i16, body_frame: u32) -> bo
 }
 
 /// The pivot offset with `GetCompositeOffset_*`'s direction mirror applied
-/// (X flips with `direction`, Y with `gravDir` — gravDir is always 1 here).
-pub(crate) fn composite_pivot(is_back: bool, dir: f32) -> [f32; 2] {
+/// (X flips with `direction`, Y with `gravDir`, `PlayerDrawLayers.cs:4208-4216`
+/// — `playerEffect` carries `FlipVertically` whenever `gravDir != 1`).
+pub(crate) fn composite_pivot(is_back: bool, dir: f32, grav_dir: f32) -> [f32; 2] {
     let raw = if is_back {
         COMPOSITE_PIVOT_BACK
     } else {
         COMPOSITE_PIVOT_FRONT
     };
-    [raw[0] * dir, raw[1]]
+    let grav = if grav_dir < 0.0 { -1.0 } else { 1.0 };
+    [raw[0] * dir, raw[1] * grav]
 }
 
 /// The per-frame inputs every layer builder reads (parameter object — the
@@ -954,6 +969,9 @@ pub(crate) struct PlayerCompositeState {
     pub(crate) c_waist: u32,
     pub(crate) c_shoe: u32,
     pub(crate) c_balloon: u32,
+    /// `Player.cBalloonFront` (`Player.cs:9779-9789`): the slot-18 front
+    /// balloon's dye shader.
+    pub(crate) c_balloon_front: u32,
     pub(crate) c_hand_on: u32,
     pub(crate) c_hand_off: u32,
     pub(crate) c_face: u32,
@@ -1285,7 +1303,7 @@ pub(crate) fn hide_composite_shoulders_with(
 }
 
 /// The raw `OffsetsPlayerHeadgear` table row — Y is 0 exactly at rows 7-9 and
-/// 14-16, 2 elsewhere (`Main.cs:66638-66662`).
+/// 14-16, 2 elsewhere (`Main.cs:534-556`).
 pub(crate) fn headgear_offset(frame: u32) -> f32 {
     crate::player::offsets_player_headgear_y(frame as usize)
 }
@@ -1610,6 +1628,10 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
         return Vec::new();
     };
     let dir = if s.facing < 0.0 { -1.0 } else { 1.0 };
+    // `PlayerDrawLayers.cs:661`: `directions = drawPlayer.Directions =
+    // (direction, gravDir)` — every per-style anchor offset multiplies BOTH
+    // components (`:681/711/736/804/823/839/906/993`).
+    let grav = if s.grav_dir < 0.0 { -1.0 } else { 1.0 };
     // `PlayerDrawSet.Position` includes `gfxOffY` (`LegacyPlayerRenderer.cs:
     // 468`), so the wing anchor rides it too (all other layers do).
     let base = wing_vector([s.origin[0], s.origin[1] + s.gfx_off_y]);
@@ -1624,13 +1646,13 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
         // `ItemFlame[1866]` trail sprites (`:682-698`) are not drawn: the port
         // has no `ItemFlame` sheet in `PlayerAssets` and no `itemFlamePos` /
         // `grappling` on `PlayerCompositeState` (cross-file; F492 partial).
-        22 => (7, [base[0] - 9.0 * dir, base[1] + 26.0], false, body_color(s)),
+        22 => (7, [base[0] - 9.0 * dir, base[1] + 26.0 * grav], false, body_color(s)),
         // `:681-699` — Ghost Wings: 4 rows at (0,19), 2-px crop,
         // `Color.Lerp(colorArmorBody, White, 1)` = white (+ the `Extra[38]`
         // overlay, a documented approximation).
-        28 => (4, [base[0], base[1] + 19.0], true, [1.0, 1.0, 1.0, 1.0]),
+        28 => (4, [base[0], base[1] + 19.0 * grav], true, [1.0, 1.0, 1.0, 1.0]),
         // `:700-724` — Starboard Rainbow: 6 rows at (0,22), white.
-        45 => (6, [base[0], base[1] + 22.0], false, [1.0, 1.0, 1.0, 1.0]),
+        45 => (6, [base[0], base[1] + 22.0 * grav], false, [1.0, 1.0, 1.0, 1.0]),
         // `:725-743` — 6 rows, centred with the -4 x pull,
         // `(250,250,250,100·stealth)`.
         34 => (
@@ -1665,7 +1687,7 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
             11,
             [
                 base[0] + (1.0 - 4.0) * dir,
-                base[1] + headgear_offset(s.body_frame) - 1.0,
+                base[1] + (headgear_offset(s.body_frame) - 1.0) * grav,
             ],
             true,
             body_color(s),
@@ -1675,7 +1697,7 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
         // `:883-896` — 11 rows at the vector, -4 x pull.
         50 => (11, [base[0] - 4.0 * dir, base[1]], false, body_color(s)),
         // `:864-882` — 6 rows at (-6,-7).
-        39 => (6, [base[0] - 6.0 * dir, base[1] - 7.0], true, body_color(s)),
+        39 => (6, [base[0] - 6.0 * dir, base[1] - 7.0 * grav], true, body_color(s)),
         // `:820-863` — the 14-row comet band (one of its 8..14 sub-bands,
         // rotated around the anchor; the port draws the frame band),
         // `(250,250,250,100·stealth)`.
@@ -1703,7 +1725,7 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
             };
             (
                 rows,
-                [base[0] + (ox - 9.0) * dir, base[1] + oy + 2.0],
+                [base[0] + (ox - 9.0) * dir, base[1] + (oy + 2.0) * grav],
                 false,
                 body_color(s),
             )
@@ -2539,7 +2561,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     // `UpdateCompositeArm` (`PlayerDrawSet.cs:2252`): the back arm switches to
     // the composite column (8, stretch row) and rotation when enabled.
     let (back_cell, back_rotation) = update_composite_arm(s.back_arm, s.body_frame, true);
-    let back_pos = part_pos(s, shift, composite_pivot(true, s.facing), back_rotation);
+    let back_pos = part_pos(s, shift, composite_pivot(true, s.facing, s.grav_dir), back_rotation);
     push_part(
         &mut out,
         PlayerPart::BackArmSkin,
@@ -3649,7 +3671,7 @@ pub(crate) fn front_arm_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Ve
         PlayerPart::FrontArmSkin,
         cell,
         rotation,
-        composite_pivot(false, s.facing),
+        composite_pivot(false, s.facing, s.grav_dir),
     );
     // `PlayerDrawLayers.cs:3604-3608`: an enabled composite front arm (column
     // 7) shifts the arm stack one pixel towards the facing and one down
@@ -3667,7 +3689,7 @@ pub(crate) fn front_arm_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Ve
         PlayerPart::FrontShoulderSkin,
         FRONT_SHOULDER_CELL,
         0.0,
-        composite_pivot(false, s.facing),
+        composite_pivot(false, s.facing, s.grav_dir),
     );
     // `PlayerDrawSet.cs:2026-2027`: the per-body front shoulder offset table
     // multiplied by `direction`.
@@ -7695,7 +7717,7 @@ mod tests {
         // values: the front-arm switch (`PlayerDrawSet.cs:1952-2023`), the
         // shoulder-over-arm clears at 1/2/5 (`:1961,1966,1976`), the torso
         // column-1 override at row 5 (`:1975`) and the headgear Y table
-        // (`Main.cs:66638-66660`).
+        // (`Main.cs:534-556`).
         for row in 0..=19u32 {
             let (col, line) = front_arm_cell(row);
             assert!(col >= 2 && col <= 6, "row {row} arm column {col}");
@@ -8049,10 +8071,13 @@ mod tests {
         // origin (`:1272-1277`, `:1296-1298`), so the arm anchor rides the
         // unrotated pivot — the port's `part_pos` adds `origin_c` to the
         // position on purpose.
-        assert_eq!(composite_pivot(true, 1.0), [6.0, 2.0]);
-        assert_eq!(composite_pivot(true, -1.0), [-6.0, 2.0]);
-        assert_eq!(composite_pivot(false, 1.0), [-5.0, 0.0]);
-        assert_eq!(composite_pivot(false, -1.0), [5.0, 0.0]);
+        assert_eq!(composite_pivot(true, 1.0, 1.0), [6.0, 2.0]);
+        assert_eq!(composite_pivot(true, -1.0, 1.0), [-6.0, 2.0]);
+        assert_eq!(composite_pivot(false, 1.0, 1.0), [-5.0, 0.0]);
+        assert_eq!(composite_pivot(false, -1.0, 1.0), [5.0, 0.0]);
+        // `FlipVertically` (`gravDir = -1`) flips the back-arm Y (`:4208-4211`).
+        assert_eq!(composite_pivot(true, 1.0, -1.0), [6.0, -2.0]);
+        assert_eq!(composite_pivot(true, -1.0, -1.0), [-6.0, -2.0]);
     }
 
     #[test]
@@ -8093,7 +8118,7 @@ mod tests {
 
     #[test]
     fn test_dw_1_3_headgear_raw_table_and_composite_shift() {
-        // Raw `OffsetsPlayerHeadgear` (`Main.cs:66638-66662`): zero rows.
+        // Raw `OffsetsPlayerHeadgear` (`Main.cs:534-556`): zero rows.
         for frame in [7u32, 8, 9, 14, 15, 16] {
             assert_eq!(headgear_offset(frame), 0.0, "raw frame {frame}");
         }
@@ -8199,11 +8224,12 @@ mod tests {
         // Raw constants (`PlayerDrawLayers.cs:4082-4090`).
         assert_eq!(COMPOSITE_PIVOT_BACK, [6.0, 2.0]);
         assert_eq!(COMPOSITE_PIVOT_FRONT, [-5.0, 0.0]);
-        // `GetCompositeOffset_*` mirror X by direction, Y stays.
-        assert_eq!(composite_pivot(true, 1.0), [6.0, 2.0]);
-        assert_eq!(composite_pivot(true, -1.0), [-6.0, 2.0]);
-        assert_eq!(composite_pivot(false, 1.0), [-5.0, 0.0]);
-        assert_eq!(composite_pivot(false, -1.0), [5.0, 0.0]);
+        // `GetCompositeOffset_*` mirror X by direction, Y by gravity.
+        assert_eq!(composite_pivot(true, 1.0, 1.0), [6.0, 2.0]);
+        assert_eq!(composite_pivot(true, -1.0, 1.0), [-6.0, 2.0]);
+        assert_eq!(composite_pivot(false, 1.0, 1.0), [-5.0, 0.0]);
+        assert_eq!(composite_pivot(false, -1.0, 1.0), [5.0, 0.0]);
+        assert_eq!(composite_pivot(true, 1.0, -1.0), [6.0, -2.0]);
     }
 
     #[test]
@@ -8449,6 +8475,7 @@ mod tests {
             c_waist: 0,
             c_shoe: 0,
             c_balloon: 0,
+            c_balloon_front: 0,
             c_hand_on: 0,
             c_hand_off: 0,
             c_face: 0,
@@ -10479,6 +10506,7 @@ mod player_draw_tests {
             c_waist: 0,
             c_shoe: 0,
             c_balloon: 0,
+            c_balloon_front: 0,
             c_hand_on: 0,
             c_hand_off: 0,
             c_face: 0,
@@ -11585,6 +11613,7 @@ mod w5_player_visual_tests {
             c_waist: 0,
             c_shoe: 0,
             c_balloon: 0,
+            c_balloon_front: 0,
             c_hand_on: 0,
             c_hand_off: 0,
             c_face: 0,

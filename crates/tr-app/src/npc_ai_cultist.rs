@@ -841,7 +841,7 @@ pub fn cultist_ai_step_with_extra(
                 // netUpdate in C#), reported on the effects seam beside the
                 // `boss_interrupt` rewrite the clone-wiring consumer applies.
                 fx.boss_net_update = true;
-                // `:65305` — the write target: `Main.npc[(int)this.ai[3]]`
+                // `:65303-65306` — the write target: `Main.npc[(int)this.ai[3]]`
                 // (the owner slot on a clone).
                 fx.boss_slot = Some(s.ai3 as i32);
             }
@@ -1358,14 +1358,15 @@ pub fn cultist_ai_step_with_extra(
                 // caller's slot, never written by the pure step).
                 fx.ritual_spawn = Some((cx, cy));
                 fx.ritual_owner = Some(s.who_am_i);
-                // `:65951` — `base.Center += spinningpoint.RotatedBy(...)`
-                // — the Center SETTER subtracts the FLOAT halves, so
-                // the net effect is position += the spun offset. The
-                // ring_point returns centre + offset; subtract the
-                // captured centre to recover the offset.
+                // `:65951` — `base.Center += spinningpoint.RotatedBy(...)`.
+                // The Center getter adds `12f`/`25f` and the setter
+                // subtracts them, so the result is the setter arithmetic
+                // `fl(fl(fl(x + 12f) + rx) - 12f)` — take the ring point
+                // (centre + offset) and place it through the setter; do
+                // not recover the offset against the old centre.
                 let (jx, jy) = ring_point(num30);
-                s.x += jx - cx;
-                s.y += jy - cy;
+                s.x = jx - CULTIST_WIDTH as f32 / 2.0;
+                s.y = jy - CULTIST_HEIGHT as f32 / 2.0;
                 out.net_update = true;
             }
             // `:65955-65984` — the invisible hold + orientation.
@@ -1440,7 +1441,7 @@ pub fn cultist_ai_step_with_extra(
             }
         }
         s.ai1 += 1.0;
-        // `:65870` — the `20 + num4` end.
+        // `:65871` — the `20 + num4` end.
         if s.ai1 >= (20 + num4) as f32 {
             s.ai0 = 0.0;
             s.ai1 = 0.0;
@@ -1450,31 +1451,32 @@ pub fn cultist_ai_step_with_extra(
             out.net_update = true;
         }
     } else if s.ai0 == 7.0 {
-        // `:65231-65308` — the ancient light.
+        // `:66049-66130` — the ancient light.
         s.local_ai2 = 11.0;
-        // `:65234-65237` — the HasNaNs dead store, annotated, skipped.
+        // `:66052-66056` — the HasNaNs dead store, annotated, skipped.
         if s.ai1 >= 4.0 && flag2 && (s.ai1 - 4.0) as i32 % num5 == 0 {
-            // `:65240-65274` — shot #2 (INTEGER division): the clones'
+            // `:66057-66094` — shot #2 (INTEGER division): the clones'
             // 5-468 fan each (`RotatedByRandom(PI*2/5)`).
             if (s.ai1 - 4.0) as i32 / num5 == 2 {
                 for clone in clones.iter_mut().filter(|c| c.active) {
                     clone_fireball_fan(clone, env, s.direction, 5, 1.2566370964050293, fx, rng);
                 }
             }
-            // `:65275-65279` — the boss faces the player per shot.
+            // `:66095-66099` — the boss faces the player per shot.
             let num42 = sign(env.player_cx - cx);
             if num42 != 0 {
                 s.direction = num42;
                 s.sprite_direction = num42;
             }
-            // `:65282-65287` — the boss's aim (no draws).
+            // `:66102-66107` — the boss's aim (no draws).
             let (nx, ny) = boss_aim(s, env, cx, cy);
             let sx = cx + (s.direction * 30) as f32;
             let sy = cy + 12.0;
-            // `:65288-65289` — num43 = 8f, num44 = (float)PI * 2f / 25f.
+            // `:66108-66109` — C# num45 = 8f, num46 = (float)PI * 2f / 25f
+            // (locals num43/num44).
             let num43 = 8.0f32;
             let num44 = (std::f64::consts::PI as f32 * 2.0f32) / 25.0f32;
-            // `:65290-65296` — the 5 spokes, one NextFloat per spawn
+            // `:66110-66118` — the 5 spokes, one NextFloat per spawn
             // (the `ai1` phase); the spoke vector itself draws nothing.
             for num45 in 0..5 {
                 let angle = num44 * num45 as f32
@@ -1498,7 +1500,7 @@ pub fn cultist_ai_step_with_extra(
             }
         }
         s.ai1 += 1.0;
-        // `:65300` — the `4 + num5*num6` end.
+        // `:66122` — the `4 + num5*num6` end.
         if s.ai1 >= (4 + num5 * num6) as f32 {
             s.ai0 = 0.0;
             s.ai1 = 0.0;
@@ -1594,7 +1596,7 @@ pub fn cultist_ai_step_with_extra(
         };
     }
 
-    // `:65382-65387` — the tail.
+    // `:66204-66209` — the tail.
     if !flag2 {
         s.ai3 = num11;
     }

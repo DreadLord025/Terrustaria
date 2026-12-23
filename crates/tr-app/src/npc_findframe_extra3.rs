@@ -29,10 +29,13 @@
 //! `find_frame` arm reaches this bridge — see the liveness note above.
 //! The frame machines stay pure functions over a small
 //! [`FrameState`]/[`FrameInput`] pair (the `npc_findframe_a.rs` /
-//! `npc_findframe_b.rs` S1-D-3 wave-A/B shape). No arm draws
-//! `Main.rand` (the floater group's dust spawns are types 60/634's,
-//! `NPC.cs:75788-75799` — neither is 182), so the wiring cannot move
-//! a stream.
+//! `npc_findframe_b.rs` S1-D-3 wave-A/B shape). The floater group's dust
+//! spawns are types 60/634's (`NPC.cs:75788-75799` — neither is 182), but
+//! the humanoid group DOES draw `Main.rand`: the `ai[0] == 6` wave burst
+//! (8× `Main.rand.Next(139,143)` + `NextFloat`, dust 139-142,
+//! `:69879-69893`) and the `ai[0] == 16/17` partner emote loop
+//! (`:70296-70397`) are currently omitted here; they still owe the RNG +
+//! dust/gore/emote context at wiring.
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
@@ -205,8 +208,11 @@ pub fn find_frame_kind_extra3(vanilla_type: i16) -> Option<FindFrameExtra3Kind> 
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter`.
-    pub counter: f32,
+    /// `NPC.frameCounter` — `double` in the C# (`NPC.cs:6499`): the
+    /// accumulator stays f64 so the float addends (`|vx| * 2f`, `|vx|`)
+    /// promote before adding and the `> 6.0` / `> 12.0` gates match the
+    /// C# double rounding.
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — only the floater arm writes it (the vx tilt).
@@ -562,24 +568,39 @@ pub fn find_frame_extra3_with(
                 kind,
                 FindFrameExtra3Kind::HeadacheSkeleton | FindFrameExtra3Kind::MisassembledSkeleton
             );
-            let bi = crate::npc_findframe_b::FrameInput {
-                vx: i.vx,
-                vy: i.vy,
-                direction: i.direction,
-                wet: false,
-                ai: i.ai,
-            };
-            let mut bs = crate::npc_findframe_b::FrameState {
-                row: s.row,
-                counter: s.counter,
-                sprite_dir: s.sprite_dir,
-                rotation: s.rotation,
-            };
-            crate::npc_findframe_b::humanoid_fighter_frame(&mut bs, &bi, count, air_row0, false);
-            s.row = bs.row;
-            s.counter = bs.counter;
-            s.sprite_dir = bs.sprite_dir;
-            s.rotation = bs.rotation;
+            // The same fighter walk as `npc_findframe_b::humanoid_fighter_frame`
+            // (`NPC.cs:70425-70500`), kept local so the accumulator stays the
+            // C# double `frameCounter` (`:70467-70468`): `|vx| * 2f` is an f32
+            // product widened before the add.
+            if i.vy == 0.0 {
+                if i.direction == 1 {
+                    s.sprite_dir = 1;
+                }
+                if i.direction == -1 {
+                    s.sprite_dir = -1;
+                }
+                if i.vx == 0.0 {
+                    s.row = 0;
+                    s.counter = 0.0;
+                } else {
+                    if s.row < 2 {
+                        s.row = 2;
+                    }
+                    s.counter += (i.vx.abs() * 2.0) as f64;
+                    s.counter += 1.0;
+                    if s.counter > 6.0 {
+                        s.row += 1;
+                        s.counter = 0.0;
+                    }
+                    if s.row >= count {
+                        s.row = 2;
+                    }
+                }
+            } else {
+                // `:70557-70565` — the group's air row 1, then the pin list.
+                s.counter = 0.0;
+                s.row = if air_row0 { 0 } else { 1 };
+            }
         }
         // `case 195` (`NPC.cs:74094-74119`): the Lost Girl's transform
         // ladder — `ai[0]` selects the row in six 3-tick bands
@@ -631,8 +652,9 @@ pub fn find_frame_extra3_with(
                 if i.vy != 0.0 {
                     return;
                 }
-                // `:76007-76016`.
-                s.counter += i.vx.abs();
+                // `:76007-76016` — `Math.Abs(velocity.X)` is an f32
+                // widened before the double add.
+                s.counter += i.vx.abs() as f64;
                 if s.counter > 12.0 {
                     s.counter = 0.0;
                     s.row += 1;
@@ -795,7 +817,7 @@ pub fn find_frame_extra3_with(
                     // `:69867-69899` — the wave ladder.
                     s.counter += 1.0;
                     cyborg_pose_guard(s, num60);
-                    s.row = humanoid_wave_row(s.counter, num60);
+                    s.row = humanoid_wave_row(s.counter as f32, num60);
                     if s.counter >= 300.0 {
                         s.counter = 0.0;
                     }
@@ -944,7 +966,7 @@ pub fn find_frame_extra3_with(
                     // `:70095-70194` — the talk pair (`CanTalk` holds).
                     s.counter += 1.0;
                     cyborg_pose_guard(s, num60);
-                    s.row = humanoid_talk_row(s.counter, num60, i.ai[0] == 3.0, env.net_mode == 1);
+                    s.row = humanoid_talk_row(s.counter as f32, num60, i.ai[0] == 3.0, env.net_mode == 1);
                     if s.counter >= 420.0 {
                         s.counter = 0.0;
                     }
@@ -953,7 +975,7 @@ pub fn find_frame_extra3_with(
                     // strip (`flag6 ? num97 : num97`).
                     s.counter += 1.0;
                     cyborg_pose_guard(s, num60);
-                    s.row = humanoid_nod_row(s.counter, num60, env.net_mode == 1);
+                    s.row = humanoid_nod_row(s.counter as f32, num60, env.net_mode == 1);
                     if s.counter >= 420.0 {
                         s.counter = 0.0;
                     }
@@ -966,7 +988,9 @@ pub fn find_frame_extra3_with(
                     if s.row < 2 {
                         s.row = 2;
                     }
-                    s.counter += i.vx.abs() * 2.0;
+                    // `:70467-70468` — `|vx| * 2f` is an f32 product
+                    // widened before the double add.
+                    s.counter += (i.vx.abs() * 2.0) as f64;
                     s.counter += 1.0;
                     if s.counter > 6.0 {
                         s.row += 1;
@@ -1157,6 +1181,30 @@ mod tests {
         assert_eq!((s.row, s.counter), (2, 0.0));
     }
 
+    /// `NPC.frameCounter` is a `double` (`NPC.cs:6499`): the f32 addend is
+    /// widened before the add, so the `> 6.0` / `> 12.0` gates step one tick
+    /// before an f32 accumulator would (the case-520 precedent).
+    #[test]
+    fn f26_frame_counter_is_double_precision() {
+        // 203 humanoid walk: `|0.1f| * 2f` = 0.2f -> 0.20000000298… as f64;
+        // tick 5 reaches 6.0000000149 > 6.0 (f32 lands on exactly 6.0).
+        let rows = rows_over(FindFrameExtra3Kind::PantlessSkeleton, input(0.1, 0.0), 5);
+        assert_eq!(rows, vec![2, 2, 2, 2, 3]);
+        // 209 Cyborg walk carries the same accumulator (`:70467-70468`).
+        let rows = rows_over(FindFrameExtra3Kind::Cyborg, input(0.1, 0.0), 5);
+        assert_eq!(rows, vec![2, 2, 2, 2, 3]);
+        // 199 crawler grounded band: `|0.4f|` = 0.40000000596… as f64; tick
+        // 30 reaches 12.0000001788 > 12.0 (f32 only crosses on tick 31).
+        let mut s = FrameState { row: 3, ..Default::default() };
+        let i = input(0.4, 0.0);
+        for _ in 0..29 {
+            find_frame_extra3(FindFrameExtra3Kind::LihzahrdCrawler, &mut s, &i);
+        }
+        assert_eq!((s.row, s.counter < 12.0), (3, true));
+        find_frame_extra3(FindFrameExtra3Kind::LihzahrdCrawler, &mut s, &i);
+        assert_eq!(s.row, 4);
+    }
+
     /// 201/202 pin row 0 in the air (the `:70562` list); 203 keeps
     /// the group's row 1. All three walk their full sheets.
     #[test]
@@ -1260,7 +1308,7 @@ mod tests {
     fn f26_cyborg_client_arms_and_ai11_roll_reset() {
         let k = FindFrameExtra3Kind::Cyborg;
         let row_at = |ai0: f32, target: f32, net_mode: i32| {
-            let mut s = FrameState { counter: target - 1.0, ..Default::default() };
+            let mut s = FrameState { counter: (target - 1.0) as f64, ..Default::default() };
             let i = FrameInput { ai: [ai0, 0.0, 0.0, 0.0], ..Default::default() };
             let env = FrameEnv { net_mode, rand_next20_zero: false };
             find_frame_extra3_with(k, &mut s, &i, &env);

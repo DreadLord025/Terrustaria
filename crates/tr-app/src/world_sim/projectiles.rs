@@ -116,6 +116,27 @@ fn apply_proj_tracked_cue(
                 Some(s) => s.position = (x, y),
             }
         }
+        ProjTrackedCue::TrackedFollow { style, idx, play, vol } => {
+            // `Projectile.cs:71419-71437` (AI_145 BookStaffStorm): the
+            // one-shot `PlayTrackedSound(style, Center)` into `localAI[idx]`
+            // on the latch tick, then the per-tick follow: null →
+            // `SlotId.Invalid`, else `Position = Center`, `Volume = vol`
+            // (the arm's `1 - max(ai[0] - 285, 0)/15` ramp).
+            if play {
+                if let Some(style) = crate::tracked_sound::TrackedStyle::by_name(style) {
+                    let id = audio.play_tracked(style, x, y, Default::default());
+                    p.local_ai[idx] = id.to_float();
+                }
+            }
+            let h = SlotId::from_float(p.local_ai[idx]);
+            match audio.get_active_sound_mut(h) {
+                None => p.local_ai[idx] = SlotId::INVALID.to_float(),
+                Some(s) => {
+                    s.position = (x, y);
+                    s.volume = vol;
+                }
+            }
+        }
         ProjTrackedCue::EngineLoop { style, vol, pitch } => {
             // `:38256-38267` / `:38288-38299` / `:40986-40997`: the ensure
             // (`GetActiveSound(localAI[2]) == null && vol != 0`) then the
@@ -1185,9 +1206,11 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         }
     }
     // W4-d15 — the 144 arm's 1050 shake-tick effects
-    // (`Projectile.cs:70217-70229`): the arm's three `Main.rand` draws
-    // ran inline on the `UpdateProjectiles` stream; the effects resolve
-    // here on the SAME stream (the `drain_catches` precedent). The dust
+    // (`Projectile.cs:70217-70229`): the arm queues x/y + the localAI[2]
+    // snapshot; the dust, sound, the three `Main.rand` draws and the
+    // drops all resolve here on the `UpdateProjectiles` stream in C#
+    // order (dust → sound → Next(100)/Next(20)/Next(5) → DropItems).
+    // The dust
     // body (`KillTile_MakeTileDust`, `:70218`) is the d54/g14 lane's
     // (`tr_core::worldgen_dust_tile::kill_tile_make_tile_dust`, d54 tip
     // `ac132be1` — the full `:66687-69169` ladder incl. every shakeable
@@ -1237,7 +1260,21 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                 app.audio.play_at(name, px, py, volume);
             }
         }
-        if shake.drop {
+        // `int num10 = 200 + Main.rand.Next(100);` (`:70221`) then the
+        // conditional `Next(20)` (`:70222`) — drawn AFTER the dust/sound
+        // like the C# (`Projectile.cs:71302-71305`; the arm used to draw
+        // them inline before this drain, inverting the stream order).
+        let mut num10 = 200 + rng.next_range(0, 100);
+        if rng.next_range(0, 20) == 0 {
+            num10 /= 8;
+        }
+        // `Main.netMode != 1 && localAI[2] >= (float)num10 && Main.rand.Next(5) == 0`
+        // (`:70224-70225`): the short-circuit keeps `Next(5)` conditional
+        // on the counter snapshot; the taken branch zeroes `localAI[2]`.
+        if shake.ai2 >= num10 as f32 && rng.next_range(0, 5) == 0 {
+            if let Some(s) = app.projectiles.slots_mut().get_mut(shake.slot) {
+                s.local_ai[2] = 0.0;
+            }
             // `KillTile_DropItems(x, y, tileCache)` (`:70228`): the
             // bonus-wood roll reads the closest player's held axe
             // (`WorldGen.cs:66255-66256` — the port's one player).

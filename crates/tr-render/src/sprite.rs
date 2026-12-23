@@ -225,9 +225,9 @@ impl BlendMode {
     }
 }
 
-/// One dye uniform-table row: the pass mode and the two colors. Mirrors
-/// `sprite.wgsl`'s `DyeParam` (mode 1 = colored wash, 2 = gradient, 0/other =
-/// plain — the unused-slot fallback).
+/// One dye uniform-table row: the pass mode, `_uSaturation` and the two colors.
+/// Mirrors `sprite.wgsl`'s `DyeParam` (mode 1..=8 = Colored/Gradient families,
+/// 9..=41 = explicit `LoadArmorDyes` passes, 0/other = plain).
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 pub struct DyeParam {
@@ -240,8 +240,8 @@ pub struct DyeParam {
 }
 
 /// The dye uniform table's fixed length (`sprite.wgsl` declares the same
-/// array bound; the vanilla registry's 36 deduped slots fit with headroom).
-pub const DYE_TABLE_LEN: usize = 48;
+/// array bound; one row per C# `BindShader` binding — 120 — plus headroom).
+pub const DYE_TABLE_LEN: usize = 128;
 
 /// Bit 31 of [`SpriteInstance::layer`]: the instance samples the BC2 font
 /// texture array instead of the multi-page RGBA atlas. The retail font layers
@@ -415,6 +415,14 @@ pub struct SpriteRenderer {
     /// Always-rebuilt background range, drawn before the cached world range.
     pub back: Vec<SpriteInstance>,
     pub world: Vec<SpriteInstance>,
+    /// c1710: the style-2 map overlay batch — the map-texture tile quad
+    /// (`overlay_map`) then its map-layer / revenge / misc / NPC / player
+    /// icon sprites (`overlay_ui`). Drawn AFTER `world` and BEFORE `fx`
+    /// (`Main.cs:63940` `DrawMap` runs right after `DoDraw_WallsTilesNPCs`
+    /// and before `DrawProjectiles` :63956 and the remaining fx passes).
+    /// Always rebuilt every frame.
+    pub overlay_map: Vec<SpriteInstance>,
+    pub overlay_ui: Vec<SpriteInstance>,
     /// Screen-space world-effect sprites (rain, snow, sand dust, leaf gores)
     /// that the vanilla draws as world content: after the world, **before**
     /// the map batches and the interface, so the fullscreen map and the HUD

@@ -11,7 +11,7 @@ struct Globals {
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var atlas: texture_2d<f32>;
 @group(0) @binding(2) var atlas_sampler: sampler;
-@group(0) @binding(3) var<uniform> dyes: array<DyeParam, 48>;
+@group(0) @binding(3) var<uniform> dyes: array<DyeParam, 128>;
 /// The retail font glyph pages (`Fonts/*.xnb`, shipped DXT3 = BC2) packed into
 /// 8192x8192 layers; instances pick a layer with `layer`'s `FONT_LAYER` bit set.
 @group(0) @binding(4) var fonts: texture_2d_array<f32>;
@@ -270,14 +270,22 @@ fn paint_recolor(tex: vec4<f32>, pid: u32) -> vec4<f32> {
 }
 
 // The armor-dye passes. The vanilla effect compiles from `Main.Assets[
-// "PixelShader"]` and the .fx bytecode is not in the decompile, so the cores
-// are the documented reconstruction (docs/ANALYSIS.md "Dye pass coverage"):
-// `colored` — the texel's luminance carries the texture detail while the dye
-// color washes it (the same shape as the tile-paint `paint_recolor` above);
-// `gradient` — a vertical uColor→uSecondaryColor lerp over the sprite before
-// the wash. The C# colors are baked constants (`DyeInitializer`); `AndBlack`/
-// `AndSilverTrim`/`Brightness` variants ride the colored core with their own
-// colors, and unported passes never reach the table (they keep dye 0).
+// "PixelShader"]` and the .fx bytecode is not in the decompile, so the pass
+// bodies are reconstructions (docs/ANALYSIS.md "Dye pass coverage"). C# keeps
+// one `ArmorShaderData` per `BindShader` call (`ArmorShaderDataSet.cs:14-19`),
+// so `DyeParam.mode` carries the pass identity (`dye::dye_mode`, 1..=41) and
+// distinct passes never share a row:
+//   1/2  ArmorColored / ArmorColoredGradient       — luminance wash
+//   3/4  ArmorColoredAndBlack[Gradient]            — wash on lit texels, the
+//                                                    dark texels stay black
+//   5/6  ArmorColoredAndSilverTrim[Gradient]       — wash on colored texels,
+//                                                    neutral (silver) texels kept
+//   7/8  ArmorBrightnessColored / BrightnessGradient — texel × dye color
+//   9/10/11/13 rainbow family                      — time-cycled hue
+//   19   ArmorInvert                               — inverted texel
+//   32   ColorOnly                                 — flat uColor silhouette
+//   rest (12, 14..18, 20..31, 33..41)              — wash with the binding's
+//                                                    C# uColor/uSecondaryColor
 // C# `ArmorShaderData.Apply` uploads `_uSaturation` every draw
 // (`ArmorShaderData.cs:78`); the unavailable vanilla HLSL saturates the dye
 // color about its luminance, reconstructed here as `mix(gray, color, sat)`
@@ -287,25 +295,88 @@ fn dye_saturate(col: vec3<f32>, sat: f32) -> vec3<f32> {
     return clamp(mix(vec3<f32>(luma), col, sat), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+/// hsv → rgb for the rainbow family (hue in [0, 1)).
+fn dye_hsv(h: f32) -> vec3<f32> {
+    let p = abs(fract(vec3<f32>(h) + vec3<f32>(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - vec3<f32>(3.0));
+    return clamp(p - vec3<f32>(1.0), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 fn dye_recolor(tex: vec4<f32>, dye: u32, grad_v: f32) -> vec4<f32> {
     if (dye == 0u) {
         return tex;
     }
-    let p = dyes[min(dye - 1u, 47u)];
+    let p = dyes[min(dye - 1u, 127u)];
     let lum = dot(tex.rgb, vec3<f32>(0.299, 0.587, 0.114));
+    let prim = p.color.rgb;
+    let sec = p.secondary.rgb;
     // The dye colors are baked sRGB bytes (`DyeInitializer`); the samples are
     // linear, so the constants decode with the same curve as the paint wash
     // (S1-G-4). The reconstruction itself stays documented as approximate —
     // the vanilla's compiled effect is not in the decompile.
-    if (p.mode == 1u) {
-        let c = dye_saturate(p.color.rgb, p.sat);
+    // 1/2 Colored / ColoredGradient.
+    if (p.mode == 1u || p.mode == 2u) {
+        let c = dye_saturate(select(prim, mix(prim, sec, grad_v), p.mode == 2u), p.sat);
         return vec4<f32>(srgb_decode_rgb(c) * lum, tex.a);
     }
-    if (p.mode == 2u) {
-        let c = dye_saturate(mix(p.color.rgb, p.secondary.rgb, grad_v), p.sat);
-        return vec4<f32>(srgb_decode_rgb(c) * lum, tex.a);
+    // 3/4 ColoredAndBlack[Gradient]: dark texels stay black, lit texels wash.
+    if (p.mode == 3u || p.mode == 4u) {
+        let c = dye_saturate(select(prim, mix(prim, sec, grad_v), p.mode == 4u), p.sat);
+        let lit = step(0.04, lum);
+        return vec4<f32>(srgb_decode_rgb(c) * lum * lit, tex.a);
     }
-    return tex;
+    // 5/6 ColoredAndSilverTrim[Gradient]: neutral (low-chroma) texels keep
+    // their silver texel, colored texels take the wash.
+    if (p.mode == 5u || p.mode == 6u) {
+        let c = dye_saturate(select(prim, mix(prim, sec, grad_v), p.mode == 6u), p.sat);
+        let mx = max(tex.r, max(tex.g, tex.b));
+        let mn = min(tex.r, min(tex.g, tex.b));
+        let trim = 1.0 - smoothstep(0.02, 0.08, mx - mn);
+        let washed = srgb_decode_rgb(c) * lum;
+        return vec4<f32>(mix(washed, tex.rgb, trim), tex.a);
+    }
+    // 7/8 BrightnessColored / BrightnessGradient: the dye color multiplies the
+    // texel (Silver Dye = white = the original texture brightened).
+    if (p.mode == 7u || p.mode == 8u) {
+        let c = dye_saturate(select(prim, mix(prim, sec, grad_v), p.mode == 8u), p.sat);
+        return vec4<f32>(
+            clamp(tex.rgb * srgb_decode_rgb(c), vec3<f32>(0.0), vec3<f32>(1.0)),
+            tex.a,
+        );
+    }
+    // 9/10/11/13 rainbow family: hue cycles with the game clock
+    // (`Main.GlobalTimeWrappedHourly` → `uTime`, `ArmorShaderData.cs:80`).
+    if (p.mode == 9u || p.mode == 10u || p.mode == 11u || p.mode == 13u) {
+        let rainbow = dye_hsv(fract(globals.time * 0.25 + grad_v));
+        if (p.mode == 10u) {
+            return vec4<f32>(clamp(tex.rgb * rainbow, vec3<f32>(0.0), vec3<f32>(1.0)), tex.a);
+        }
+        if (p.mode == 11u) {
+            return vec4<f32>(srgb_decode_rgb(rainbow * 0.4) * lum, tex.a);
+        }
+        return vec4<f32>(srgb_decode_rgb(rainbow) * lum, tex.a);
+    }
+    // 19 ArmorInvert: the sRGB byte inverts (`255 - byte`), like negative paint.
+    if (p.mode == 19u) {
+        return vec4<f32>(srgb_decode_rgb(vec3<f32>(1.0) - srgb_encode_rgb(tex.rgb)), tex.a);
+    }
+    // 32 ColorOnly: flat uColor silhouette (`ContentSamples.ColorOnlyShaderIndex`).
+    if (p.mode == 32u) {
+        let c = dye_saturate(prim, p.sat);
+        return vec4<f32>(srgb_decode_rgb(c) * tex.a, tex.a);
+    }
+    // 17 TeamArmorShaderData (`DyeInitializer.cs:92`): with no multiplayer
+    // team C# applies its "Default" pass (`TeamArmorShaderData.cs:36-39`),
+    // which leaves the texel untouched; the port has no team-colour feed, so
+    // this pass keeps the plain texel rather than a white wash.
+    if (p.mode == 17u) {
+        return tex;
+    }
+    // Remaining `LoadArmorDyes` passes (12, 14..18, 20..31, 33..41): no HLSL in
+    // the decompile — wash with the binding's C# colors (`uSecondaryColor`
+    // only when the binding sets one; the default is white, `ArmorShaderData
+    // .cs:10-12`) so the sprite is tinted instead of plain.
+    let c = dye_saturate(select(prim, mix(prim, sec, grad_v), any(sec != prim)), p.sat);
+    return vec4<f32>(srgb_decode_rgb(c) * lum, tex.a);
 }
 
 /// One sample helper for all three paths: page 0 rides the single-layer D2

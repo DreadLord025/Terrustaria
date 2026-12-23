@@ -1162,9 +1162,10 @@ pub(crate) struct App {
     /// (`UpdateInterface:522-544`) and the draw tint (`ItemSlot.Draw:2305-
     /// 2326`). The chest pair rides the open container (contexts 3/4/32).
     pub(crate) slot_glow: crate::ui::glow::GlowState,
-    /// `Item.newAndShiny` (`Item.cs:319`) for the player grid slots (K1-6):
-    /// set when a world pickup lands, cleared when the slot is left-clicked.
-    pub(crate) new_and_shiny: [bool; crate::item::INV],
+    /// `Item.newAndShiny` (`Item.cs:316`) for the player inventory slots
+    /// (`inv::INV_SLOTS` = 58: grid 0..50, coins 50..54, ammo 54..58, matching
+    /// the C# `Player.inventory`, `Player.cs:5052-5058`; K1-6).
+    pub(crate) new_and_shiny: [bool; crate::inv::INV_SLOTS],
     /// `Main.mouseRightRelease` as the vanilla recomputes it at the END of
     /// every interface draw (`Main.cs:62458-62465`: `!Main.mouseRight`) —
     /// the buff bar's cancel reads `mouseRight && mouseRightRelease`
@@ -6227,10 +6228,13 @@ impl App {
         if let Some(path) = tr_core::save::achievements_path() {
             achievements::load(&path, &mut loaded_achievements);
         }
-        // `Player.armor[0..3]`'s item kinds, restored from the sidecar below.
-        let mut armor_kinds = [0u16; 3];
-        // `Player.dye[0..10]`'s item kinds (sidecar v6), same restore path.
-        let mut dye_kinds = [0u16; 10];
+        // `Player.armor[0..20]`'s full v12 `type prefix favorited` rows
+        // (`Player.cs:55535-55540`), restored from the sidecar below (c12847/
+        // c12848: the sidecar v12 triples are applied, not just the 3 kinds).
+        let mut armor_slots = [persist::EquipSlotSave::default(); crate::inv::ARMOR];
+        // `Player.dye[0..10]`'s full v12 `type prefix favorited` rows
+        // (`Player.cs:55541-55546`), same restore path.
+        let mut dye_slots = [persist::EquipSlotSave::default(); crate::inv::DYE];
         // The live equip set's share word (sidecar v7); older sidecars load 0.
         // The stored sets + index ride the Player directly in the restore below.
         let mut loaded_share_flags = 0u32;
@@ -6393,13 +6397,14 @@ impl App {
                     // A played `.plr` owns the armour/dye rows: `Deserialize`
                     // reads the whole 20-slot armour array + 10 dyes
                     // (`Player.cs:55308-55339`), while this sidecar mirror
-                    // carries kinds only (`[u16; 3]`/`[u16; 10]`). Applying
-                    // it over the hydrated file would drop the prefixes and
-                    // the 17 non-vanity accessory rows (save-data loss), so
-                    // only a file-less session restores the mirror.
+                    // carries the full v12 `type prefix favorited` triples
+                    // (`Player.cs:55535-55546`). Applying it over the hydrated
+                    // file would drop the file's prefixes/favorited rows, so
+                    // only a file-less session restores the mirror (c12847/
+                    // c12848: all 20 armor + 10 dye rows, with prefix + fav).
                     if loaded_character.is_none() {
-                        armor_kinds = saved.armor;
-                        dye_kinds = saved.dye;
+                        armor_slots = saved.armor_slots;
+                        dye_slots = saved.dye_slots;
                     }
                     // W4-f33 — the Torch God's Favor permanent unlock rides
                     // the v7 sidecar line (`Player.cs:55241-55242`): the
@@ -6413,6 +6418,20 @@ impl App {
                     p.loadouts = saved.loadouts;
                     p.current_loadout_index = saved.current_loadout_index;
                     loaded_share_flags = saved.equip_share_flags;
+                    // c12848: the v12 per-slot `favorited` bits fold into the
+                    // live share word for the file-less restore.
+                    if loaded_character.is_none() {
+                        for (i, slot) in armor_slots.iter().enumerate() {
+                            if slot.favorited {
+                                loaded_share_flags |= 1u32 << i;
+                            }
+                        }
+                        for (j, slot) in dye_slots.iter().enumerate() {
+                            if slot.favorited {
+                                loaded_share_flags |= 1u32 << (crate::inv::ARMOR + j);
+                            }
+                        }
+                    }
                     // The `.trplayer` inventory is the port's session MIRROR
                     // of `Player.inventory`; vanilla keeps the items on the
                     // character file, so a played `.plr` is authoritative
@@ -6647,6 +6666,8 @@ impl App {
                 // W4-f43b: the v18 per-record variation byte restores the
                 // rolled variant (a pre-v18 record loads 0).
                 npc.variation_index = rec.variation_index;
+                // c2308: the v27 `homelessDespawn` flag (`WorldFile.cs:2951-2954`).
+                npc.homeless_despawn = rec.homeless_despawn;
                 npcs.push(npc);
             }
         }
@@ -7473,32 +7494,47 @@ impl App {
                         equip.ammo[k] = plr_inventory_slot(kind, stack, prefix);
                     }
                 }
-                // The `.trplayer` sidecar's three armour kinds override the
-                // file above; the `TR_ARMOR` env below overrides both so the
-                // armor layers stay screenshotable without a drag-and-drop
-                // flow (vanilla equips through `Player.EquipArmor`).
-                for (slot, kind) in equip.armor.iter_mut().zip(armor_kinds) {
-                    if kind != 0 {
+                // The `.trplayer` sidecar's v12 20-row armor slots override the
+                // file above (the file-less branch carried the full
+                // `type prefix favorited` rows, c12847/c12848); the `TR_ARMOR`
+                // env below overrides both so the armor layers stay
+                // screenshotable without a drag-and-drop flow (vanilla equips
+                // through `Player.EquipArmor`).
+                for (slot, saved) in equip.armor.iter_mut().zip(armor_slots) {
+                    if saved.kind != 0 {
                         *slot = ItemSlot {
-                            kind,
-                            name: registry::name(kind),
+                            kind: saved.kind,
+                            name: registry::name(saved.kind),
                             count: 1,
-                            prefix: 0,
+                            prefix: saved.prefix,
                         };
                     }
                 }
-                // The `.trplayer` sidecar's dye kinds override the file above
-                // (sidecar v6; each restores as a single stack — the vanilla
-                // keeps dyes at stack 1 in `Player.dye`, `ItemSlot.cs:1182-1187`).
-                for (slot, kind) in equip.dye.iter_mut().zip(dye_kinds) {
-                    if kind != 0 {
+                // `FixLoadedData_EliminiateDuplicateAccessories`
+                // (`Player.cs:56524-56542`): a duplicate accessory in the
+                // seven accessory rows armor[3..10] turns to air (the social
+                // rows armor[10..20] are not deduplicated, c1230).
+                for i in 3..10 {
+                    if equip.armor[i].kind == 0 {
+                        continue;
+                    }
+                    for j in i + 1..10 {
+                        if equip.armor[j].kind == equip.armor[i].kind {
+                            equip.armor[j] = crate::item::EMPTY_SLOT;
+                        }
+                    }
+                }
+                // The `.trplayer` sidecar's v12 10-row dye slots override the
+                // file above (each restores as a single stack — the vanilla
+                // keeps dyes at stack 1 in `Player.dye`,
+                // `ItemSlot.cs:1182-1187`) with the saved prefix.
+                for (slot, saved) in equip.dye.iter_mut().zip(dye_slots) {
+                    if saved.kind != 0 {
                         *slot = ItemSlot {
-                            kind,
-                            name: registry::name(kind),
+                            kind: saved.kind,
+                            name: registry::name(saved.kind),
                             count: 1,
-                            // The sidecar v6 persists kinds only — a restored
-                            // dye is prefixless.
-                            prefix: 0,
+                            prefix: saved.prefix,
                         };
                     }
                 }
@@ -7843,7 +7879,7 @@ impl App {
             chat_mouse_interface: false,
             void_lens_selection: Vec::new(),
             slot_glow: crate::ui::glow::GlowState::default(),
-            new_and_shiny: [false; crate::item::INV],
+            new_and_shiny: [false; crate::inv::INV_SLOTS],
             ui_right_release_latch: true,
             ui_left_release: false,
             // `Main.cs:1008`: `buffAlpha = new float[BuffID.Count]` boots
@@ -9723,6 +9759,8 @@ pub(crate) fn terrstaria_world() -> Result<PathBuf> {
                         // -1 is the "untouched" sentinel; the C# `SaveNPCs`
                         // writes 0 for a default `townNpcVariationIndex`.
                         variation_index: rec.variation.max(0),
+                        // Starter records are never `homelessDespawn`.
+                        homeless_despawn: false,
                     })
                 })
                 .collect(),

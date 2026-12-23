@@ -376,6 +376,14 @@ impl LegacyLighting {
         self.mode
     }
 
+    /// `Main.renderCount` (`LegacyLighting.cs:327`): incremented at the head of
+    /// `ProcessArea` and reset on a mode change/rebuild. The frame driver reads
+    /// it BEFORE `process_area` to pick the `RenderToTargets` water pass phase
+    /// (`Main.cs:58892-58901` tests the previous frame's count).
+    pub fn render_count(&self) -> i32 {
+        self.render_count
+    }
+
     /// Mirrors `CaptureManager.Instance.IsCapturing` into the engine: the two
     /// `_tempLights` clear gates (`Rebuild` `:223-226`,
     /// `PreRenderPhase` `:827-830`) skip while a camera-mode capture runs.

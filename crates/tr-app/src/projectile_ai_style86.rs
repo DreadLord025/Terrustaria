@@ -144,25 +144,12 @@ pub(crate) fn ai_ice_mist(p: &mut Projectile, rng: &mut dyn DropRng) -> bool {
         kill(p);
         return false;
     }
-    // `:31889-31899` — the six spokes' dust (skipped bodies, consumed
-    // draws: `RandomVector2` (two NextDouble) then the `NewDust` body (six
-    // range draws), two dusts per spoke).
-    let spinningpoint = rotate(Vec2::new(0.0, -720.0), p.vel.to_angle()) * (p.ai[0] % 45.0 / 45.0);
-    for num706 in 0..6 {
-        let _spoke = center(p) + rotate(spinningpoint, num706 as f32 * (PI * 2.0) / 6.0);
-        for _ in 0..2 {
-            // `Dust.NewDust(vector89 + Utils.RandomVector2(Main.rand, -8f,
-            // 8f) / 2f, 8, 8, 197, 0f, 0f, 100, Color.Transparent)`
-            // (`:31896-31898`): the position argument's `RandomVector2`
-            // (`Utils.cs:2431-2433`) draws `NextDouble` twice, not `NextFloat`
-            // (D4-#11; the same Sample step, the values are discarded), THEN
-            // the `NewDust` body draws six (`Dust.cs:170-175`, `:190`). The
-            // dust bodies are skipped; only the stream steps are consumed.
-            let _ = rng.next_double();
-            let _ = rng.next_double();
-            new_dust_draws(rng, 8, 8);
-        }
-    }
+    // `:32399-32411` — the six-spoke dust now spawns through the ProjDust
+    // seam in the dispatch (`projectile_dust::style86_ice_mist_ring_464`:
+    // 6 spokes x 2 type-197 noGravity dusts at spoke + RandomVector2(-8,8)/2,
+    // alpha 100, Color.Transparent), so the `Dust.NewDust` early-out gates
+    // apply to the stream exactly as in C#.
+    let _ = rng;
     false
 }
 
@@ -280,7 +267,8 @@ mod tests {
     }
 
     /// The mist form: the position unwinds, the alpha ramps, the 45-tick
-    /// kill, and the six spokes' draws are consumed (24 floats).
+    /// kill; the AI arm itself draws nothing (the dust rides ProjDust in the
+    /// dispatch — `c18663_the_ice_mist_dust_spawns_and_gates_off_screen`).
     #[test]
     fn w4_d9_the_ice_mist_form() {
         let mut p = proj(2.0, 0.0);
@@ -290,11 +278,61 @@ mod tests {
         let spawner = ai_ice_mist(&mut p, &mut rng);
         assert!(!spawner, "the mist form returns false");
         assert_eq!(p.pos, before - Vec2::new(2.0, 0.0), "the position unwinds");
-        assert_eq!(rng.floats, 24, "6 spokes × 2 dusts × 2 floats");
+        assert_eq!(rng.floats, 0, "the AI arm draws nothing; dust rides ProjDust");
         for _ in 0..44 {
             ai_ice_mist(&mut p, &mut rng);
         }
         assert!(!p.active, "the mist dies at 45");
+    }
+
+    /// c18663/c18664 — the mist's dust rides the ProjDust seam: 6×2 type-197
+    /// noGravity dusts per tick on-screen, and the `Dust.NewDust` early-out
+    /// (off-screen cull) skips the six body draws while the two
+    /// `RandomVector2` NextDouble argument draws still run.
+    #[test]
+    fn c18663_the_ice_mist_dust_spawns_and_gates_off_screen() {
+        use crate::projectile_dust::ProjDust;
+        use tr_core::particles::{DustPool, SpawnCtx};
+        let w = world();
+        let mut p = proj(2.0, 0.0);
+        p.ai[1] = 0.0;
+        p.ai[0] = 1.0;
+        let on = SpawnCtx {
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(8192.0, 4096.0),
+            max_dust_to_draw: 6000,
+            ..SpawnCtx::default()
+        };
+        let mut pool = DustPool::new();
+        let mut rng = Recorder { floats: 0 };
+        {
+            let mut d = ProjDust { pool: &mut pool, ctx: &on, rng: &mut rng };
+            crate::projectile_dust::style86_ice_mist_ring_464(&p, &w, &mut d);
+        }
+        for i in 0..12 {
+            let dust = pool.slot(i);
+            assert!(dust.active, "12 dust slots");
+            assert_eq!(dust.dust_type, 197);
+            assert!(dust.no_gravity);
+            assert_eq!(dust.alpha, 100);
+        }
+        assert!(!pool.slot(12).active, "exactly 12 dusts");
+        assert_eq!(rng.floats, 24, "2 NextDouble per dust (the RandomVector2 arg)");
+
+        // Off-screen: NewDust returns 6000 before its six body draws; the
+        // argument's two NextDouble per dust still draw.
+        let off = SpawnCtx {
+            screen_position: Vec2::new(-100000.0, -100000.0),
+            ..on
+        };
+        let mut pool2 = DustPool::new();
+        let mut rng2 = Recorder { floats: 0 };
+        {
+            let mut d = ProjDust { pool: &mut pool2, ctx: &off, rng: &mut rng2 };
+            crate::projectile_dust::style86_ice_mist_ring_464(&p, &w, &mut d);
+        }
+        assert!((0..12).all(|i| !pool2.slot(i).active), "no dust off-screen");
+        assert_eq!(rng2.floats, 24, "only the RandomVector2 argument draws");
     }
 
     /// The mist form's net movement is zero (the AI unwinds, kill_step adds

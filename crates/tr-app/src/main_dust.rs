@@ -904,22 +904,27 @@ fn retro_liquid_dust_pass(
     rng: &mut UnifiedRandom,
     pool: &mut DustPool,
     ctx: &SpawnCtx,
+    draw_to_screen: bool,
 ) {
-    // `:57560,57573-57576` — the C# water-pass tile range. `vector` is
-    // `(offScreenRange, offScreenRange)`, seeded at 192 (`:58175`) but shrunk
-    // when the padded render target would exceed `maxScreenW`
-    // (`Main.cs:59802-59806`: `(maxScreenW - screenWidth) / 2`). The window is
-    // the **unscaled** `Main.screenWidth`/`Height` box rooted at
-    // `Main.screenPosition` (`:64357-64358` — the `(int)`-truncated, pre-zoom
-    // camera box), padded by `off_screen_range` on all four sides. The sprite
-    // draw is not needed here, but the dust gates must walk this padded
-    // window: its tile count sets how many `Next(20000/700/350)` rolls the
-    // bare `Main.rand` stream spends.
-    let off_screen_range = if screen.x + 384.0 > MAX_SCREEN_W {
-        ((MAX_SCREEN_W - screen.x) / 2.0).max(0.0)
-    } else {
-        192.0
-    };
+    // `Main.cs:59170-59202` — the C# water-pass tile range. `vector` is
+    // `(offScreenRange, offScreenRange)` (`:59170`), zeroed when `drawToScreen`
+    // (`:59171-59174`), and `offScreenRange` is produced by `InitTargets`
+    // (`Main.cs:59794-59806`): `num = min(BackBufferWidth, 1920)` (the port's
+    // `SupportWideScreen = false`), seeded at 192 and shrunk by C# integer
+    // division only when `num + 384 > _renderTargetMaxSize` (4096 HiDef / 2048
+    // Reach). The window is the **unscaled** `Main.screenWidth`/`Height` box
+    // rooted at `Main.screenPosition` (`:64357-64358` — the `(int)`-truncated,
+    // pre-zoom camera box), padded by `off_screen_range` on all four sides.
+    // The sprite draw is not needed here, but the dust gates must walk this
+    // padded window: its tile count sets how many `Next(20000/700/350)` rolls
+    // the bare `Main.rand` stream spends.
+    let off_screen_range = tr_render::init_target_layout(
+        (screen.x as u32, screen.y as u32),
+        true,  // FNA always runs the HiDef profile (`Program.IsFna` -> SetGraphicsProfile(HiDef))
+        false, // `SupportWideScreen = false` (`Main.cs:1927`)
+        tr_render::RENDER_TARGET_MAX_HIDEF,
+    )
+    .offscreen_range as f32;
     // `Main.cs:59183-59186` divides `screenPosition` by 16f. The caller's
     // `camera` is `draw_cam_for(...)` = screenPosition + translation +
     // half/zoom = screenPosition + (round(a) - a) with `a = half - half/zoom`
@@ -1073,45 +1078,6 @@ pub(crate) fn retro_liquid_dust_feed_styled(
         bg,
         allow_misc,
         water_style,
-        drew_lava,
-        rng,
-        pool,
-        ctx,
-    );
-}
-
-/// The one-pass legacy entry kept for the current `app/frame/draw.rs` caller
-/// until its call sites pass `water_style`/`liquid_alpha` to
-/// [`retro_liquid_dust_feed_styled`] (cross-file: F057 does not own draw.rs);
-/// it uses `oldDrawWater`'s default `Style = 0` (`Main.cs:59163`). It still
-/// honours `DebugOptions.hideWater`.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn retro_liquid_dust_feed(
-    world: &World,
-    light: &tr_core::lighting::LightMap,
-    brightness: f32,
-    camera: Vec2,
-    screen: Vec2,
-    _zoom: f32,
-    bg: bool,
-    allow_misc: bool,
-    drew_lava: &mut bool,
-    rng: &mut UnifiedRandom,
-    pool: &mut DustPool,
-    ctx: &SpawnCtx,
-) {
-    // `oldDrawWater`'s default `Style = 0` with no fading styles: one pass.
-    let liquid_alpha = [0.0f32; 15];
-    retro_liquid_dust_feed_styled(
-        world,
-        light,
-        brightness,
-        camera,
-        screen,
-        bg,
-        allow_misc,
-        0,
-        &liquid_alpha,
         drew_lava,
         rng,
         pool,
@@ -2113,21 +2079,22 @@ mod tests {
         let mut drew_lava = false;
         // View: 1280x720 at the (320, 240) centre → the four edges walk
         // `i` 5..=57, `j` 3..=60 (`:59182-59205`).
-        retro_liquid_dust_feed(
+        retro_liquid_dust_feed_styled(
             &world,
             &light,
             brightness,
             Vec2::new(320.0, 240.0),
             Vec2::new(1280.0, 720.0),
-            1.0,
             false,
             true,
+            0,
+            &[0.0f32; 15],
             &mut drew_lava,
             &mut rng,
             &mut pool,
             &ctx,
         );
-        assert!(drew_lava, ":57938 — the pass-end latch always sets");
+        assert!(drew_lava, ":57938 - the pass-end latch always sets");
         // The mirror: one gate draw + the six default draws of the single
         // walked cell (`surface_y - 2 = 94`).
         let mut m = UnifiedRandom::new(7749);
@@ -2174,15 +2141,16 @@ mod tests {
         let (mut pool, _, ctx) = rig();
         let mut rng = UnifiedRandom::new(7749);
         let mut drew_lava = true;
-        retro_liquid_dust_feed(
+        retro_liquid_dust_feed_styled(
             &lava_world,
             &lava_light,
             brightness,
             Vec2::new(320.0, 240.0),
             Vec2::new(1280.0, 720.0),
-            1.0,
             false,
             true,
+            0,
+            &[0.0f32; 15],
             &mut drew_lava,
             &mut rng,
             &mut pool,
@@ -2194,15 +2162,16 @@ mod tests {
         // pair rolls), matching the reset call above.
         let mut rng = UnifiedRandom::new(7749);
         let mut drew_lava = false;
-        retro_liquid_dust_feed(
+        retro_liquid_dust_feed_styled(
             &lava_world,
             &lava_light,
             brightness,
             Vec2::new(320.0, 240.0),
             Vec2::new(1280.0, 720.0),
-            1.0,
             false,
             true,
+            0,
+            &[0.0f32; 15],
             &mut drew_lava,
             &mut rng,
             &mut pool,
@@ -2270,15 +2239,16 @@ mod tests {
         assert_eq!(rng, UnifiedRandom::new(7749), "no gate roll under hideWater");
         assert!(!drew_lava, "returns before the pass-end latch write");
         // The legacy one-pass entry honours the same gate.
-        retro_liquid_dust_feed(
+        retro_liquid_dust_feed_styled(
             &world,
             &light,
             brightness,
             Vec2::new(320.0, 240.0),
             Vec2::new(1280.0, 720.0),
-            1.0,
             false,
             true,
+            0,
+            &[0.0f32; 15],
             &mut drew_lava,
             &mut rng,
             &mut pool,
@@ -2393,15 +2363,16 @@ mod tests {
         let (mut one_pool, _, one_ctx) = rig();
         let mut one_rng = UnifiedRandom::new(7749);
         let mut one_drew = false;
-        retro_liquid_dust_feed(
+        retro_liquid_dust_feed_styled(
             &lava_world,
             &lava_light,
             brightness,
             Vec2::new(320.0, 240.0),
             Vec2::new(1280.0, 720.0),
-            1.0,
             false,
             true,
+            0,
+            &[0.0f32; 15],
             &mut one_drew,
             &mut one_rng,
             &mut one_pool,

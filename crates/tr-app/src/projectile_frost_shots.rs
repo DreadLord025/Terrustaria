@@ -165,7 +165,8 @@ fn move_tile_collide(p: &mut Projectile, world: &World) {
         } else {
             // S1-P-i57 — the `ai_style1_flight` swap (`:20441`'s wet arm via
             // `wet_velocity`; dry byte-identical).
-            p.pos += crate::projectile_wet::wet_velocity(p, world);
+            let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+            p.pos += wet_disp;
         }
     } else {
         p.pos += p.vel;
@@ -360,7 +361,8 @@ fn spear_core(p: &mut Projectile, world: &World) {
     // S1-P-i57 — `:20441`'s wet swap on the aiStyle-14 integrate (the
     // `wet_velocity` helper; the row's `tileCollide = false` keeps it
     // un-scaled, dry byte-identical).
-    p.pos += crate::projectile_wet::wet_velocity(p, world);
+    let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+    p.pos += wet_disp;
 }
 
 /// **346 Ornament** — `Projectile.cs:24867-24897` (the per-type hook) +
@@ -468,7 +470,8 @@ fn present(p: &mut Projectile, world: &World) {
     // `UpdatePosition` (`:20445`) — the raw integrate (tileCollide false).
     // S1-P-i57 — `:20441`'s wet swap via `wet_velocity` (the `:17476` gate
     // keeps it un-scaled; dry byte-identical).
-    p.pos += crate::projectile_wet::wet_velocity(p, world);
+    let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+    p.pos += wet_disp;
 }
 
 // =====================================================================

@@ -51,10 +51,9 @@ pub const WORLD_GENERATOR_VERSION: u64 = 1_413_044_240_385;
 /// 1413044240385uL` (`:607`), `UniqueId = Guid.NewGuid()` (`:604`).
 ///
 /// `WorldId` is NOT stamped here: the C# rolls it mid-generation from
-/// `genRand.Next(int.MaxValue)` (`WorldGen.cs:11337`) — inserting that draw
-/// into the port's frozen worldgen streams would move every world hash, so
-/// the caller rolls it from a fresh clock-seeded `UnifiedRandom` instead
-/// (the documented stand-in, same value range; ANALYSIS).
+/// `genRand.Next(int.MaxValue)` (`WorldGen.cs:11364`), and the pipeline
+/// replays that seeded draw at its C# position (`reset_genvars`, published
+/// onto `World.world_id` in the world tail; c3751/c3754).
 ///
 /// The GUID is the port's stand-in for `Guid.NewGuid`: a v4-shaped GUID
 /// (version nibble 4, RFC-4122 variant bits) drawn from one clock-seeded

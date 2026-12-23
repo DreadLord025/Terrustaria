@@ -1837,171 +1837,171 @@ pub enum NpcKind {
     /// 100x100, aiStyle 117, dmg 55, def 24,
     /// 7000 HP, kb 0.0, value 20000.
     BloodNautilus,
-    /// `NPCID.BloodSquid` (619) - `NPC.cs:16934-16949`:
+    /// `NPCID.BloodSquid` (619) - `NPC.cs:16977-16992`:
     /// 44x44, aiStyle 5, dmg 60, def 16,
-    /// 750 HP, kb 0.0, value 500.
+    /// 750 HP, kb 0.0, value 500, npcSlots 1, noGravity, alpha 255.
     BloodSquid,
-    /// `NPCID.GoblinShark` (620) - `NPC.cs:16950-16968 (value Item.buyPrice(0,0,75)=7500 :16961)`:
+    /// `NPCID.GoblinShark` (620) - `NPC.cs:16993-17011 (value Item.buyPrice(0,0,75)=7500 :17004)`:
     /// 34x58, aiStyle 107, dmg 70, def 30,
-    /// 5000 HP, kb 0.0, value 7500.
+    /// 5000 HP, kb 0.0, value 7500, npcSlots 0, lavaImmune, netAlways, alpha 255, rarity 1.
     GoblinShark,
-    /// `NPCID.BloodEelHead` (621) - `NPC.cs:16969-16987 (value Item.buyPrice(0,0,75)=7500 :16984)`:
+    /// `NPCID.BloodEelHead` (621) - `NPC.cs:17012-17030 (value Item.buyPrice(0,0,75)=7500 :17027)`:
     /// 28x28, aiStyle 6, dmg 90, def 0,
-    /// 6000 HP, kb 0.0, value 7500.
+    /// 6000 HP, kb 0.0, value 7500, npcSlots 5, noGravity, noTileCollide, behindTiles, alpha 255, rarity 1.
     BloodEelHead,
-    /// `NPCID.BloodEelBody` (622) - `NPC.cs:16988-17006`:
+    /// `NPCID.BloodEelBody` (622) - `NPC.cs:17031-17049`:
     /// 28x28, aiStyle 6, dmg 60, def 30,
     /// 6000 HP, kb 0.0, value 0.
     BloodEelBody,
-    /// `NPCID.BloodEelTail` (623) - `NPC.cs:17007-17025`:
+    /// `NPCID.BloodEelTail` (623) - `NPC.cs:17050-17068`:
     /// 28x28, aiStyle 6, dmg 50, def 40,
     /// 6000 HP, kb 0.0, value 0.
     BloodEelTail,
-    /// `NPCID.Gnome` (624) - `NPC.cs:17026-17038`:
+    /// `NPCID.Gnome` (624) - `NPC.cs:17069-17081`:
     /// 14x30, aiStyle 3, dmg 10, def 0,
     /// 25 HP, kb 1.0, value 0.
     Gnome,
-    /// `NPCID.SeaTurtle` (625) - `NPC.cs:17039-17050`:
+    /// `NPCID.SeaTurtle` (625) - `NPC.cs:17082-17093`:
     /// 22x20, aiStyle 7, dmg 0, def 0,
     /// 5 HP, kb 0.5, value 0.
     SeaTurtle,
-    /// `NPCID.Seahorse` (626) - `NPC.cs:17051-17071 (catchItem 4480 :17066)`:
+    /// `NPCID.Seahorse` (626) - `NPC.cs:17094-17115 (catchItem 4480 :17110)`:
     /// 16x20, aiStyle 118, dmg 0, def 0,
     /// 5 HP, kb 1.0, value 0.
     Seahorse,
-    /// `NPCID.GoldSeahorse` (627) - `NPC.cs:17051-17071 (rarity 3 :17064, catchItem 4482 :17069)`:
+    /// `NPCID.GoldSeahorse` (627) - `NPC.cs:17094-17115 (rarity 3 :17108, catchItem 4482 :17113)`:
     /// 16x20, aiStyle 118, dmg 0, def 0,
     /// 5 HP, kb 1.0, value 0.
     GoldSeahorse,
-    /// `NPCID.Dandelion` (628) - `NPC.cs:17072-17084`:
+    /// `NPCID.Dandelion` (628) - `NPC.cs:17116-17128`:
     /// 22x40, aiStyle 119, dmg 15, def 0,
     /// 50 HP, kb 0.0, value 50.
     Dandelion,
-    /// `NPCID.IceMimic` (629) - `NPC.cs:17085-17106 (hardMode rows; !hardMode 30/12/300/20000 :17099-17105)`:
+    /// `NPCID.IceMimic` (629) - `NPC.cs:17129-17150 (hardMode rows; !hardMode 30/12/300/20000 :17143-17149)`:
     /// 24x24, aiStyle 25, dmg 80, def 30,
     /// 500 HP, kb 0.3, value 100000.
     IceMimic,
-    /// `NPCID.BloodMummy` (630) - `NPC.cs:17107-17119`:
+    /// `NPCID.BloodMummy` (630) - `NPC.cs:17151-17163`:
     /// 18x40, aiStyle 3, dmg 60, def 18,
     /// 180 HP, kb 0.5, value 700.
     BloodMummy,
-    /// `NPCID.GoblinScout` (73) - W4-d35 data wave (`NPC.cs:9732-9746`):
+    /// `NPCID.GoblinScout` (73) - W4-d35 data wave (`NPC.cs:9772-9786`):
     /// 18x40, aiStyle 3, dmg 20, def 6, 80 HP,
     /// kb 0.7, value 200. UNWIRED (data-only; the AI lands with its wave).
     GoblinScout,
-    /// `NPCID.Bird` (74) - W4-d35 data wave (`NPC.cs:9747-9771`):
+    /// `NPCID.Bird` (74) - W4-d35 data wave (`NPC.cs:9787-9811`):
     /// 14x14, aiStyle 24, dmg 0, def 0, 5 HP,
     /// kb 0.8, value 0; catchItem 2015. UNWIRED (data-only; the AI lands with its wave).
     Bird,
-    /// `NPCID.Pixie` (75) - W4-d35 data wave (`NPC.cs:9772-9785`):
+    /// `NPCID.Pixie` (75) - W4-d35 data wave (`NPC.cs:9812-9825`):
     /// 20x20, aiStyle 22, dmg 55, def 20, 150 HP,
-    /// kb 0.6, value 350, noGravity. UNWIRED (data-only; the AI lands with its wave).
+    /// kb 0.6, value 350, noGravity. WIRED: the axis' 22 arm rides `npc_ai_style22::ai_022_arm`.
     Pixie,
-    /// `NPCID.ArmoredSkeleton` (77) - W4-d35 data wave (`NPC.cs:9786-9798`):
+    /// `NPCID.ArmoredSkeleton` (77) - W4-d35 data wave (`NPC.cs:9826-9838`):
     /// 18x40, aiStyle 3, dmg 40, def 28, 260 HP,
     /// kb 0.4, value 400. UNWIRED (data-only; the AI lands with its wave).
     ArmoredSkeleton,
-    /// `NPCID.Mummy` (78) - W4-d35 data wave (`NPC.cs:9799-9811`):
+    /// `NPCID.Mummy` (78) - W4-d35 data wave (`NPC.cs:9839-9851`):
     /// 18x40, aiStyle 3, dmg 50, def 16, 130 HP,
     /// kb 0.6, value 600. UNWIRED (data-only; the AI lands with its wave).
     Mummy,
-    /// `NPCID.DarkMummy` (79) - W4-d35 data wave (`NPC.cs:9812-9824`):
+    /// `NPCID.DarkMummy` (79) - W4-d35 data wave (`NPC.cs:9852-9864`):
     /// 18x40, aiStyle 3, dmg 60, def 18, 180 HP,
     /// kb 0.5, value 700. UNWIRED (data-only; the AI lands with its wave).
     DarkMummy,
-    /// `NPCID.LightMummy` (80) - W4-d35 data wave (`NPC.cs:9825-9837`):
+    /// `NPCID.LightMummy` (80) - W4-d35 data wave (`NPC.cs:9865-9877`):
     /// 18x40, aiStyle 3, dmg 55, def 18, 200 HP,
     /// kb 0.55, value 700. UNWIRED (data-only; the AI lands with its wave).
     LightMummy,
-    /// `NPCID.Wraith` (82) - W4-d35 data wave (`NPC.cs:9852-9878`):
+    /// `NPCID.Wraith` (82) - W4-d35 data wave (`NPC.cs:9892-9918`):
     /// 24x44, aiStyle 22, dmg 65, def 16, 160 HP,
-    /// kb 0.7, value 500, noGravity, noTileCollide. UNWIRED (data-only; the AI lands with its wave).
+    /// kb 0.7, value 500, noGravity, noTileCollide. WIRED: the axis' 22 arm rides `ai_022_arm`.
     Wraith,
-    /// `NPCID.CursedHammer` (83) - W4-d35 data wave (`NPC.cs:9879-9891`):
+    /// `NPCID.CursedHammer` (83) - W4-d35 data wave (`NPC.cs:9919-9931`):
     /// 40x40, aiStyle 23, dmg 80, def 18, 200 HP,
-    /// kb 0.4, value 1000. UNWIRED (data-only; the AI lands with its wave).
+    /// kb 0.4, value 1000. WIRED: the axis' 23 arm rides `npc_ai_style23::ai_style23`.
     CursedHammer,
-    /// `NPCID.EnchantedSword` (84) - W4-d35 data wave (`NPC.cs:9892-9904`):
+    /// `NPCID.EnchantedSword` (84) - W4-d35 data wave (`NPC.cs:9932-9944`):
     /// 40x40, aiStyle 23, dmg 80, def 18, 200 HP,
-    /// kb 0.4, value 1000. UNWIRED (data-only; the AI lands with its wave).
+    /// kb 0.4, value 1000. WIRED: the axis' 23 arm rides `npc_ai_style23::ai_style23`.
     EnchantedSword,
-    /// `NPCID.Mimic` (85) - W4-d35 data wave (`NPC.cs:9905-9925`):
+    /// `NPCID.Mimic` (85) - W4-d35 data wave (`NPC.cs:9945-9965`):
     /// 24x24, aiStyle 25, dmg 80, def 30, 500 HP,
-    /// kb 0.3, value 100000; rarity 4. UNWIRED (data-only; the AI lands with its wave).
+    /// kb 0.3, value 100000; rarity 4. WIRED: the axis' 25 arm rides `npc_ai_style25::ai_style25`.
     Mimic,
-    /// `NPCID.Unicorn` (86) - W4-d35 data wave (`NPC.cs:9926-9938`):
+    /// `NPCID.Unicorn` (86) - W4-d35 data wave (`NPC.cs:9966-9978`):
     /// 46x42, aiStyle 26, dmg 65, def 30, 400 HP,
-    /// kb 0.3, value 1000. UNWIRED (data-only; the AI lands with its wave).
+    /// kb 0.3, value 1000. WIRED: the axis' 26 arm rides `npc_ai_style26::ai_style26`.
     Unicorn,
-    /// `NPCID.GiantBat` (93) - W4-d35 data wave (`NPC.cs:10047-10060`):
+    /// `NPCID.GiantBat` (93) - W4-d35 data wave (`NPC.cs:10087-10100`):
     /// 26x20, aiStyle 14, dmg 45, def 16, 100 HP,
     /// kb 0.75, value 400, noGravity. UNWIRED (data-only; the AI lands with its wave).
     GiantBat,
-    /// `NPCID.Corruptor` (94) - W4-d35 data wave (`NPC.cs:10061-10075`):
+    /// `NPCID.Corruptor` (94) - W4-d35 data wave (`NPC.cs:10101-10115`):
     /// 44x44, aiStyle 5, dmg 60, def 32, 230 HP,
     /// kb 0.55, value 500, noGravity. UNWIRED (data-only; the AI lands with its wave).
     Corruptor,
-    /// `NPCID.DiggerHead` (95) - W4-d35 data wave (`NPC.cs:10076-10093`):
+    /// `NPCID.DiggerHead` (95) - W4-d35 data wave (`NPC.cs:10116-10133`):
     /// 22x22, aiStyle 6, dmg 45, def 10, 200 HP,
     /// kb 0.0, value 300, noGravity, noTileCollide, behindTiles, netAlways. UNWIRED (data-only; the AI lands with its wave).
     DiggerHead,
-    /// `NPCID.DiggerBody` (96) - W4-d35 data wave (`NPC.cs:10094-10112`):
+    /// `NPCID.DiggerBody` (96) - W4-d35 data wave (`NPC.cs:10134-10152`):
     /// 22x22, aiStyle 6, dmg 28, def 20, 200 HP,
     /// kb 0.0, value 300, noGravity, noTileCollide, behindTiles, netAlways. UNWIRED (data-only; the AI lands with its wave). Bestiary folds onto DiggerHead (Hide=true).
     DiggerBody,
-    /// `NPCID.DiggerTail` (97) - W4-d35 data wave (`NPC.cs:10113-10131`):
+    /// `NPCID.DiggerTail` (97) - W4-d35 data wave (`NPC.cs:10153-10171`):
     /// 22x22, aiStyle 6, dmg 26, def 30, 200 HP,
     /// kb 0.0, value 300, noGravity, noTileCollide, behindTiles, netAlways. UNWIRED (data-only; the AI lands with its wave). Bestiary folds onto DiggerHead (Hide=true).
     DiggerTail,
-    /// `NPCID.SeekerHead` (98) - W4-d35 data wave (`NPC.cs:10132-10149`):
+    /// `NPCID.SeekerHead` (98) - W4-d35 data wave (`NPC.cs:10172-10189`):
     /// 22x22, aiStyle 6, dmg 70, def 36, 500 HP,
     /// kb 0.0, value 700, noGravity, noTileCollide, behindTiles, netAlways; npcSlots 3.5. UNWIRED (data-only; the AI lands with its wave).
     SeekerHead,
-    /// `NPCID.SeekerBody` (99) - W4-d35 data wave (`NPC.cs:10150-10167`):
+    /// `NPCID.SeekerBody` (99) - W4-d35 data wave (`NPC.cs:10190-10207`):
     /// 22x22, aiStyle 6, dmg 55, def 40, 500 HP,
     /// kb 0.0, value 700, noGravity, noTileCollide, behindTiles, netAlways. UNWIRED (data-only; the AI lands with its wave). Bestiary folds onto SeekerHead (Hide=true).
     SeekerBody,
-    /// `NPCID.SeekerTail` (100) - W4-d35 data wave (`NPC.cs:10168-10185`):
+    /// `NPCID.SeekerTail` (100) - W4-d35 data wave (`NPC.cs:10208-10225`):
     /// 22x22, aiStyle 6, dmg 40, def 44, 500 HP,
     /// kb 0.0, value 700, noGravity, noTileCollide, behindTiles, netAlways. UNWIRED (data-only; the AI lands with its wave). Bestiary folds onto SeekerHead (Hide=true).
     SeekerTail,
-    /// `NPCID.Clinger` (101) - W4-d35 data wave (`NPC.cs:10186-10201`):
+    /// `NPCID.Clinger` (101) - W4-d35 data wave (`NPC.cs:10226-10241`):
     /// 30x30, aiStyle 13, dmg 70, def 30, 320 HP,
-    /// kb 0.2, value 600, noGravity, noTileCollide, behindTiles. UNWIRED (data-only; the AI lands with its wave).
+    /// kb 0.2, value 600, noGravity, noTileCollide, behindTiles. WIRED: the axis' 13 arm rides `npc_ai_style13::ai_style13`.
     Clinger,
-    /// `NPCID.AnglerFish` (102) - W4-d35 data wave (`NPC.cs:10202-10215`):
+    /// `NPCID.AnglerFish` (102) - W4-d35 data wave (`NPC.cs:10242-10255`):
     /// 18x20, aiStyle 16, dmg 80, def 22, 90 HP,
-    /// kb 1.0, value 500, noGravity. UNWIRED (data-only; the AI lands with its wave).
+    /// kb 1.0, value 500, noGravity. WIRED: the axis' 16 arm rides `npc_ai_style16`.
     AnglerFish,
-    /// `NPCID.GreenJellyfish` (103) - W4-d35 data wave (`NPC.cs:10216-10229`):
+    /// `NPCID.GreenJellyfish` (103) - W4-d35 data wave (`NPC.cs:10256-10269`):
     /// 26x26, aiStyle 18, dmg 80, def 30, 120 HP,
     /// kb 1.0, value 800, noGravity. UNWIRED (data-only; the AI lands with its wave).
     GreenJellyfish,
-    /// `NPCID.Werewolf` (104) - W4-d35 data wave (`NPC.cs:10230-10242`):
+    /// `NPCID.Werewolf` (104) - W4-d35 data wave (`NPC.cs:10270-10282`):
     /// 18x40, aiStyle 3, dmg 70, def 38, 350 HP,
-    /// kb 0.4, value 1000. UNWIRED (data-only; the AI lands with its wave).
+    /// kb 0.4, value 1000. WIRED: the axis' 3 arm (`npc_ai_style3::fighter_core_step`).
     Werewolf,
-    /// `NPCID.Clown` (109) - W4-d35 data wave (`NPC.cs:10299-10312`):
+    /// `NPCID.Clown` (109) - W4-d35 data wave (`NPC.cs:10339-10352`):
     /// 34x78, aiStyle 3, dmg 60, def 25, 800 HP,
-    /// kb 0.2, value 10000. UNWIRED (data-only; the AI lands with its wave).
+    /// kb 0.2, value 10000. WIRED: the axis' 3 arm (`npc_ai_style3::fighter_core_step`).
     Clown,
-    /// `NPCID.SkeletonArcher` (110) - W4-d35 data wave (`NPC.cs:10313-10325`):
+    /// `NPCID.SkeletonArcher` (110) - W4-d35 data wave (`NPC.cs:10353-10365`):
     /// 18x40, aiStyle 3, dmg 45, def 14, 210 HP,
     /// kb 0.55, value 400. UNWIRED (data-only; the AI lands with its wave).
     SkeletonArcher,
-    /// `NPCID.VileSpit` (112) - W4-d35 data wave (`NPC.cs:10326-10341`):
+    /// `NPCID.VileSpit` (112) - W4-d35 data wave (`NPC.cs:10366-10381`):
     /// 16x16, aiStyle 9, dmg 65, def 0, 1 HP,
-    /// kb 0.0, value 0, noGravity, noTileCollide. UNWIRED (data-only; the AI lands with its wave). Bestiary folds onto Corruptor (Hide=true).
+    /// kb 0.0, value 0, noGravity, noTileCollide. WIRED: the axis' 9 arm rides `npc_ai_style9::sphere_family_step`. Bestiary folds onto Corruptor (Hide=true).
     VileSpit,
-    /// `NPCID.TheHungryII` (116) - W4-d35 data wave (`NPC.cs:10393-10405`):
+    /// `NPCID.TheHungryII` (116) - W4-d35 data wave (`NPC.cs:10433-10444`):
     /// 30x32, aiStyle 2, dmg 30, def 6, 80 HP,
     /// kb 0.8, value 0. UNWIRED (data-only; the AI lands with its wave).
     TheHungryII,
-    /// `NPCID.ChaosElemental` (120) - W4-d35 data wave (`NPC.cs:10453-10465`):
+    /// `NPCID.ChaosElemental` (120) - W4-d35 data wave (`NPC.cs:10493-10505`):
     /// 18x40, aiStyle 3, dmg 40, def 30, 370 HP,
     /// kb 0.4, value 600. UNWIRED (data-only; the AI lands with its wave).
     ChaosElemental,
-    /// `NPCID.Slimer` (121) - W4-d35 data wave (`NPC.cs:10466-10478`):
+    /// `NPCID.Slimer` (121) - W4-d35 data wave (`NPC.cs:10506-10518`):
     /// 40x30, aiStyle 14, dmg 45, def 20, 60 HP,
     /// kb 0.8, value 0, noGravity. UNWIRED (data-only; the AI lands with its wave).
     Slimer,
@@ -2010,11 +2010,11 @@ pub enum NpcKind {
     /// kb 0.8, value 600, noGravity. WIRED: the axis' 22 arm rides
     /// `npc_ai_style22::ai_022_arm` (the PinkLaser 84 shot).
     Gastropod,
-    /// `NPCID.IlluminantBat` (137) - W4-d35 data wave (`NPC.cs:10735-10747`):
+    /// `NPCID.IlluminantBat` (137) - W4-d35 data wave (`NPC.cs:10775-10787`):
     /// 26x20, aiStyle 14, dmg 75, def 30, 200 HP,
     /// kb 0.75, value 500, noGravity. UNWIRED (data-only; the AI lands with its wave).
     IlluminantBat,
-    /// `NPCID.PossessedArmor` (140) - W4-d35 data wave (`NPC.cs:10763-10775`):
+    /// `NPCID.PossessedArmor` (140) - W4-d35 data wave (`NPC.cs:10803-10815`):
     /// 18x40, aiStyle 3, dmg 55, def 28, 260 HP,
     /// kb 0.4, value 400. UNWIRED (data-only; the AI lands with its wave).
     PossessedArmor,
@@ -3184,7 +3184,7 @@ pub enum NpcKind {
     BoundTownSlimeOld,
     /// `NPCID.BoundTownSlimePurple` (686) — Clumsy Balloon Slime (`aiStyle 125`):
     /// 20x20, dmg 0, def 0, 1 HP, kb 0.3,
-    /// value 0.0, noGravity (`NPC.cs:17624-17639`). W4-d43.
+    /// value 0.0, noGravity (`NPC.cs:17668-17683`). W4-d43.
     BoundTownSlimePurple,
     /// `NPCID.BoundTownSlimeYellow` (687) — Mystic Frog (`aiStyle 7`):
     /// 18x20, dmg 0, def 0, 5 HP, kb 1.0,
@@ -4106,7 +4106,7 @@ pub struct Npc {
     /// `NPC.extraValue` (`WorldItem.cs:1125-1200`'s carrier): the coins a
     /// revenge enemy picked up, dropped on kill via `NPCLoot_DropMoney`'s
     /// `+= extraValue` (:79680).
-    pub extra_value: u64,
+    pub extra_value: i32,
     pub kind: NpcKind,
     /// The slime colour variant (`SlimeVariant`); only meaningful while
     /// `kind == NpcKind::Slime`.
@@ -4362,6 +4362,15 @@ pub struct Npc {
     /// `old_x` BEFORE the AI, so `unicorn_step` carries its own end-of-tick
     /// latch — the `frost_stuck_x` precedent above (S1-F-13b2 slice A).
     pub unicorn_stuck_x: f32,
+    /// Audit 4 c7477 — the pre-AI `UpdateNPC_UpdateGravity`
+    /// (`NPC.cs:92134-92212`, called at `:91614` before `AI()`) outputs:
+    /// `NPC.gravity`, `maxFallSpeed` and the valid latch. `pre_ai_gravity`
+    /// fills them once per tick; the post-AI add (`:91704-91711`) consumes
+    /// them in `apply_depth_gravity` and `depth_gravity` returns the stored
+    /// pre-AI value while the latch is live.
+    pub pre_ai_gravity: f32,
+    pub pre_ai_max_fall: f32,
+    pub pre_ai_gravity_valid: bool,
     /// `NPC.gfxOffY` (`NPC.cs:6095`): the render-side step-up lift
     /// accumulator — `AI_026_Unicorns`' inline step-up adds the lift here
     /// (`NPC.cs:62792`); the `UpdateNPC` head decays it by
@@ -4808,6 +4817,17 @@ pub struct Npc {
     /// gate. Stamped by the sim's pre-pass beside `mech_queen_anchor`
     /// (a04-s090-1); false outside the sim.
     pub destroyer_body_active: bool,
+    /// The Mech Queen phase-3 hand-off sibling scan (`NPC.cs:28100-28118`):
+    /// the first live 125 (`Retinazer`), 126 (`Spazmatism`) and 134
+    /// (`TheDestroyer`) slots, stamped by the sim at the Prime's own slot
+    /// turn (the `mech_queen_anchor` live-read shape). All `None` outside
+    /// the sim.
+    pub queen_handoff_scan: crate::npc_ai_style32::QueenHandoff,
+    /// The Mech Queen phase-3 hand-off request queued by `style32_step`
+    /// (`NPC.cs:28100-28118`): the sim applies `EncourageDespawn(5)` to the
+    /// first 125/126 and `Transform(136)` to the first 134 (when no 125/126
+    /// lives) at the Prime's slot turn (the `wants_transform` shape).
+    pub wants_queen_handoff: Option<crate::npc_ai_style32::QueenHandoff>,
     /// The NPC's slot index in the sim's NPC vec — the C#'s `NPC.whoAmI`
     /// (`NPC.cs:6355`). The port's vec is compacted (the dead are culled
     /// every tick), so the index is the sim's current one; the sim writes it
@@ -7511,6 +7531,9 @@ impl Npc {
             // latches it (`NPC.cs:92605`), so a fresh NPC at x != 0 reads
             // "moved" on its first aiStyle-26 tick — verbatim.
             unicorn_stuck_x: 0.0,
+            pre_ai_gravity: 0.0,
+            pre_ai_max_fall: 10.0,
+            pre_ai_gravity_valid: false,
             gfx_off_y: 0.0,
             step_speed: 0.0,
             kb_resist_override: None,
@@ -7684,6 +7707,8 @@ impl Npc {
             mech_queen_anchor: None,
             mech_queen_latch: false,
             destroyer_body_active: false,
+            queen_handoff_scan: Default::default(),
+            wants_queen_handoff: None,
             slot: 0,
             wants_martian_invasion: false,
             wants_event_stop: false,
@@ -7960,13 +7985,13 @@ impl Npc {
     }
 
     /// The generic `NPC.UpdateNPC` tail for the town arm (`NPC.cs`
-    /// `:91659-91742` + `UpdateCollision` `:92523-92608`): the
-    /// depth-scaled gravity (`UpdateNPC_UpdateGravity` `:90878-90955` —
+    /// `:91704-91742` + `UpdateCollision` `:93805-93863`): the
+    /// depth-scaled gravity (`UpdateNPC_UpdateGravity` `:92134-92212` —
     /// the Golem body's shared `body_gravity`, wet 0.2/7 override), the
     /// ±0.005 DOUBLE X deadband, then `Collision_MoveNormal`'s
     /// `TileCollision` velocity clip + the dry/wet move
-    /// (`Collision_MoveWhileDry` `:92591-92608` /
-    /// `Collision_MoveWhileWet` `:92785-92805` — the wet move keeps the
+    /// (`Collision_MoveWhileDry` `:93874-93891` /
+    /// `Collision_MoveWhileWet` `:94068-94088` — the wet move keeps the
     /// CLIPPED axis at full speed, halves only the free one). The
     /// oldVelocity latch feeds the town walk's stuck test (`:54226`).
     /// The slope/stair tail (`Collision_MoveSlopesAndStairFall`, `NPC.cs:93917-93985`)
@@ -7980,8 +8005,24 @@ impl Npc {
     /// kinds' own integrators, not to this aiStyle 7/19/127 town path.
     /// A home-less town NPC keeps `false` (the C# `homeTileY` default has no
     /// meaningful value then).
-    fn decide_fall_through_platforms_town(&self, world: &World, h: f32) -> bool {
-        if self.kind.ai_style() != 7 {
+    fn decide_fall_through_platforms_town(
+        &self,
+        world: &World,
+        h: f32,
+        player_bottom_y: Option<f32>,
+    ) -> bool {
+        let live_style = self
+            .ai_style_override
+            .unwrap_or_else(|| self.kind.ai_style());
+        // Audit 4 c7482/c7484 — `Collision_DecideFallThroughPlatforms`'s
+        // aiStyle-26 arm (`NPC.cs:94267-94270`): the gallopers (Unicorn 86 /
+        // Wolf 155) drop through solid-top platforms while the target
+        // player's bottom minus velocity.Y is below the NPC's bottom.
+        if live_style == 26 {
+            return self.target >= 0
+                && player_bottom_y.is_some_and(|pb| pb - self.vy > self.y + h);
+        }
+        if live_style != 7 {
             return false;
         }
         let Some((_, home_ty)) = self.home else {
@@ -8003,14 +8044,20 @@ impl Npc {
         result
     }
 
-    pub(crate) fn integrate_town_collision(&mut self, world: &World, gravity_on: bool) {
+    pub(crate) fn integrate_town_collision(
+        &mut self,
+        world: &World,
+        gravity_on: bool,
+        player_bottom_y: Option<f32>,
+    ) {
         let (w, h) = self.size();
-        // `NPC.cs:92605` — `oldPosition = position` immediately before the
-        // move (I1-14): the AI's own position writes are included.
+        // `NPC.cs:93888-93890` — `oldPosition = position` immediately before
+        // the move (`:94085-94087` in `Collision_MoveWhileWet`; I1-14): the
+        // AI's own position writes are included.
         self.old_x = self.x;
         self.old_y = self.y;
         self.old_direction = self.facing;
-        // `:90878-90955` — `UpdateNPC_UpdateGravity` in full (the per-type
+        // `:92134-92212` — `UpdateNPC_UpdateGravity` in full (the per-type
         // rows + the depth factor + the water/honey/shimmer merges). The
         // wet override reads the PRE-move wet latch, the C#'s `base.wet`
         // from last tick's WaterCollision — the port's pre-AI latch is the
@@ -8040,19 +8087,19 @@ impl Npc {
         );
         self.vx = slope_v[0];
         self.vy = slope_v[1];
-        // `:90473-90476` — the double-compare deadband.
+        // `:91712-91715` — the double-compare deadband.
         if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
             self.vx = 0.0;
         }
-        // `:92538-92540` — oldVelocity captured, the collide flags reset.
+        // `:93821-93823` — oldVelocity captured, the collide flags reset.
         self.old_vx = self.vx;
         self.old_vy = self.vy;
         self.collide_x = false;
         self.collide_y = false;
-        // `Collision_MoveNormal` (`:92723-92726`): the velocity clip.
+        // `Collision_MoveNormal` (`:94006-94009`): the velocity clip.
         // `Collision_DecideFallThroughPlatforms` (`NPC.cs:93820`,
-        // `Collision.cs:94008` - the result is BOTH `fallThrough` flags).
-        let fall = self.decide_fall_through_platforms_town(world, h);
+        // `NPC.cs:94008` - the result is BOTH `fallThrough` flags).
+        let fall = self.decide_fall_through_platforms_town(world, h, player_bottom_y);
         let tc = crate::collision::tile_collision(
             world, [self.x, self.y], [self.vx, self.vy], w, h, fall, fall,
         );
@@ -8089,7 +8136,7 @@ impl Npc {
         }
         // The dry/wet move pair.
         if self.wet {
-            // `:92785-92805` — `Collision_MoveWhileWet` with the per-liquid
+            // `:94068-94088` — `Collision_MoveWhileWet` with the per-liquid
             // speed (`this.shimmerMovementSpeed` 0.375 / honey 0.25 /
             // water 0.5, `NPC.cs:6015-6021`): a clipped axis moves at full
             // clipped speed and raises its collide flag. The ceiling bump's
@@ -8117,7 +8164,7 @@ impl Npc {
             self.x += mx;
             self.y += my;
         } else {
-            // `:92591-92608` — the ceiling bump's 0.01, the flags on the
+            // `:93874-93891` — the ceiling bump's 0.01, the flags on the
             // clip, full-speed integration.
             if tc.up {
                 self.vy = 0.01;
@@ -8237,6 +8284,21 @@ impl Npc {
     /// position (`Collision.cs:1575-1655`), write `wet`, and latch the
     /// honey/shimmer flags — they set on a hit and clear only once dry.
     pub(crate) fn stamp_wet(&mut self, world: &World, w: f32, h: f32) {
+        // Audit 4 c7474/c7475 — `Collision_WaterCollision`'s head gate
+        // (`NPC.cs:94338-94343`): the listed kinds/styles (and the aiStyle-7
+        // shimmer state `ai[0] == 25`) force `flag = false; wetCount = 0;
+        // lava = false` without probing (`ambient_sound::never_wet`).
+        let live_style = self
+            .ai_style_override
+            .unwrap_or_else(|| self.kind.ai_style()) as i32;
+        if crate::ambient_sound::never_wet(self.kind.cs_id() as i32, live_style, self.ai[0]) {
+            self.wet = false;
+            self.wet_count = 0;
+            self.lava_wet = false;
+            self.honey_wet = false;
+            self.shimmer_wet = false;
+            return;
+        }
         let (wet, honey, shimmer) = wet_flags(world, self.x, self.y, w, h);
         self.wet = wet;
         if wet {
@@ -8248,24 +8310,69 @@ impl Npc {
         }
     }
 
-    /// `NPC.UpdateNPC`'s post-AI movement (`NPC.cs:90465-90493`): gravity
-    /// + the fall cap, then the axis-separated tile collision — the
+    /// `NPC.UpdateNPC`'s gravity pair (`NPC.cs:91704-91742`): `pre_ai_gravity`
+    /// is the PRE-AI `UpdateNPC_UpdateGravity` half (`:91614`), then the
+    /// post-AI add + fall cap. The
     /// `npc_ai_unicorn.rs::unicorn_step` tail (:497-521) transcribed for
     /// the style26 callers (the port's GRAVITY/MAX_FALL seam, ANALYSIS).
-    /// Ends with the `oldPosition` latch (`NPC.cs:92605`) the stuck
+    /// Ends with the `oldPosition` latch (`NPC.cs:93888-93890`) the stuck
     /// block reads next tick (`unicorn_stuck_x`, the S1-F-13b2 slice-A
     /// precedent — a fresh NPC's 0 default is the verbatim C#
     /// `oldPosition` behaviour).
-    /// I2-5 — `NPC.UpdateNPC_UpdateGravity` (`NPC.cs:90878-90955`) in full:
-    /// the per-type gravity rows (`:90882-90925`: 258/425/576/577/427/426/
+    /// I2-5 — `NPC.UpdateNPC_UpdateGravity` (`NPC.cs:92134-92212`) in full:
+    /// the per-type gravity rows (`:92138-92181`: 258/425/576/577/427/426/
     /// 541 and the aiStyle-7 `ai[0] == 25` zero), the depth factor
-    /// `0.25..1` (`:90926-90936`), and the wet merges
-    /// (`:90937-90953`: water 0.2/7, honey 0.1/4, shimmer 0.15/5.5). The
+    /// `0.25..1` (`:92182-92193`), and the wet merges
+    /// (`:92194-92211`: water 0.2/7, honey 0.1/4, shimmer 0.15/5.5). The
     /// per-type rows also carry their own Y caps (`258 >3`, `576/577 >32`,
     /// `427 >4`, `426 >3`). The slime family's `slime_gravity` is the same
     /// formula for its kinds; this is the shared arm for every other
     /// ground walker.
+    pub(crate) fn pre_ai_gravity(&mut self, world: &World) {
+        let ty = self.kind.cs_id() as i32;
+        self.pre_ai_gravity_valid = false;
+        // `NPC.cs:92138-92181` — the per-type `velocity.Y` clamps, applied
+        // PRE-AI (the `:91614` call precedes `AI()` at `:91657`):
+        // 258 >3, 576/577 >32, 427 >4, 426 >3.
+        if ty == 258 && self.vy > 3.0 {
+            self.vy = 3.0;
+        } else if (ty == 576 || ty == 577) && self.ai[0] > 0.0 && self.ai[1] == 2.0 && self.vy > 32.0 {
+            self.vy = 32.0;
+        } else if ty == 427 && self.ai[2] == 1.0 && self.vy > 4.0 {
+            self.vy = 4.0;
+        } else if ty == 426 && self.vy > 3.0 {
+            self.vy = 3.0;
+        }
+        // `NPC.cs:92182-92211` — gravity/maxFallSpeed from the PRE-AI
+        // position, ai[] and wet latch.
+        self.pre_ai_gravity = self.depth_gravity(world);
+        self.pre_ai_max_fall = if self.wet {
+            if self.shimmer_wet {
+                5.5
+            } else if self.honey_wet {
+                4.0
+            } else {
+                7.0
+            }
+        } else {
+            10.0
+        };
+        self.pre_ai_gravity_valid = true;
+    }
+
     pub(crate) fn apply_depth_gravity(&mut self, world: &World) {
+        // Audit 4 c7477 — `NPC.UpdateNPC_UpdateGravity` (`NPC.cs:92134-92212`)
+        // runs PRE-AI (`:91614`): `pre_ai_gravity` already applied the
+        // per-type clamps and stored gravity/maxFallSpeed from the pre-AI
+        // state. The post-AI block (`:91704-91711`) only adds gravity and
+        // caps `velocity.Y`. The legacy recompute below stays for direct
+        // callers/tests that never ran the pre-AI step.
+        if self.pre_ai_gravity_valid {
+            let gravity = self.pre_ai_gravity;
+            let max_fall = self.pre_ai_max_fall;
+            self.vy = (self.vy + gravity).min(max_fall);
+            return;
+        }
         let ty = self.kind.cs_id() as i32;
         // The per-type vy clamps (the rows the shared ladder cannot express
         // because they mutate velocity): 258 >3, 576/577 >32, 427 >4, 426 >3.
@@ -8291,10 +8398,17 @@ impl Npc {
     }
 
     /// The pre-AI `NPC.gravity` value of `UpdateNPC_UpdateGravity`
-    /// (`NPC.cs:90878-90936`): the per-type row, the depth factor and the
-    /// wet merge, WITHOUT mutating velocity. Used by the arms that read
-    /// `NPC.gravity` inside `AI()` (the Statue Mimic's state-1 fall, F15).
+    /// (`NPC.cs:92134-92212`): the per-type row, the depth factor
+    /// (`:92182-92193`) and the wet merge (`:92194-92211`), WITHOUT
+    /// mutating velocity. Used by the arms that read `NPC.gravity` inside
+    /// `AI()` (the Statue Mimic's state-1 fall, F15).
     pub(crate) fn depth_gravity(&self, world: &World) -> f32 {
+        // Audit 4 c7477 — while the pre-AI latch is live, return the
+        // `NPC.gravity` computed before `AI()` (`NPC.cs:91614`), like the
+        // C# field read inside the arm / `Collision_WalkDownSlopes`.
+        if self.pre_ai_gravity_valid {
+            return self.pre_ai_gravity;
+        }
         let ty = self.kind.cs_id() as i32;
         let mut gravity = 0.3f32;
         if ty == 258 {
@@ -8334,8 +8448,7 @@ impl Npc {
         gravity
     }
 
-    fn gallop_move_tail(&mut self, world: &World) {
-        let (w, h) = self.size();
+    fn gallop_move_tail(&mut self, world: &World, player: &Player) {
         // A04/s084 — `oldPosition = position` is latched BEFORE the move
         // (`NPC.cs:93888-93890`: `oldPosition = position; oldDirection =
         // direction; position += velocity;`), so next tick's frozen-x gate
@@ -8343,33 +8456,21 @@ impl Npc {
         // START-of-tick x. The old end-of-tick latch here made that gate
         // unconditionally true (the `npc_ai_unicorn.rs:641-650` precedent).
         self.unicorn_stuck_x = self.x;
-        self.apply_depth_gravity(world);
-        // `NPC.cs:91712-91715` — the unconditional X dead-band (every
-        // `UpdateNPC` runs it before the collision branch; `AI_026`'s
-        // wander tail tests for the exact zero).
-        if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
-            self.vx = 0.0;
-        }
-        let nx = self.x + self.vx;
-        if !crate::player::collides_rect(world, nx, self.y, w, h) {
-            self.x = nx;
-        } else {
-            self.vx = 0.0;
-        }
-        let ny = self.y + self.vy;
-        if !crate::player::collides_rect(world, self.x, ny, w, h) {
-            self.y = ny;
-            self.on_ground = false;
-        } else if self.vy > 0.0 {
-            let ty = ((ny + h) / TILE_PX).floor() as i32;
-            self.y = ty as f32 * TILE_PX - h;
-            self.vy = 0.0;
-            self.on_ground = true;
-        } else if self.vy < 0.0 {
-            let ty = (ny / TILE_PX).floor() as i32;
-            self.y = (ty + 1) as f32 * TILE_PX;
-            self.vy = 0.0;
-        }
+        // Audit 4 c7480-c7484 — Unicorn (86) / Wolf (155) are aiStyle 26
+        // with `noTileCollide == false`, so `NPC.cs:91729-91732` runs the
+        // full `UpdateCollision` (`:93805-93863`): the pre-move oldPosition
+        // latch, `Collision_WalkDownSlopes`, the wet probe and the
+        // `Collision_MoveWhileWet` slowdown (shimmer 0.375 / honey 0.25 /
+        // water-lava 0.5, `:94068-94088`) with the clipped axis at full
+        // speed, the `TileCollision` clip (`Collision_MoveNormal`
+        // `:94006-94009`), the ceiling 0.01 snap (`Collision.up`) and the
+        // aiStyle-26 `DecideFallThroughPlatforms` row (`:94267-94270`:
+        // `player[target].Bottom.Y - velocity.Y > Bottom.Y`). The shared
+        // town tail is that port (the earlier hand-rolled `collides_rect`
+        // probe skipped all of it).
+        let cand = crate::npc_target::session_candidate(player);
+        let player_bottom_y = Some(cand.y + cand.height as f32);
+        self.integrate_town_collision(world, true, player_bottom_y);
     }
 
     /// W4-f4 — the dust-aware frame seam: the core's case-398 open burst
@@ -8487,6 +8588,10 @@ impl Npc {
             self.encourage_despawn(0);
             return;
         }
+        // Audit 4 c7477 — `UpdateNPC_UpdateGravity` (`NPC.cs:91614`) runs
+        // BEFORE `AI()`: the per-type velocity.Y clamps + the gravity /
+        // maxFallSpeed computation from the pre-AI state.
+        self.pre_ai_gravity(world);
         // `NPC.UpdateNPC`'s gfxOffY decay (`NPC.cs:91630-91654`), AFTER
         // the old-target/direction latches and BEFORE `AI()` — S1-D-4
         // W-10 wires slice B's pure fn. Reads the PRE-AI velocity.X;
@@ -8942,16 +9047,11 @@ impl Npc {
                 if let Some(spore) = out.fungi_spore {
                     self.wants_fungi_spore = Some(spore);
                 }
-                // `:90473-90476` — the dead-band X snap (double compare).
-                if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
-                    self.vx = 0.0;
-                }
-                // `:90496-90498` — the stamps + the raw integration.
-                self.old_x = self.x;
-                self.old_y = self.y;
-                self.old_direction = self.facing;
-                self.x += self.vx;
-                self.y += self.vy;
+                // `NPC.cs:90473-90476` (dead-band X snap), `:90496-90498`
+                // (stamps + raw integration) and `:90499-90502`
+                // (`WetCollision` → `TryRemovingWaterPerishableEffects(false)`,
+                // stripping buffs 24/323/120): the shared helper.
+                self.integrate_no_tile_collide(world);
             }
             // `if (this.aiStyle == 14)` (`NPC.cs:22849-23486`) — the
             // flyer family: the S1-D-3 four (CaveBat 49 / JungleBat 51 /
@@ -8999,16 +9099,9 @@ impl Npc {
             // (`NPC.cs:12750-12751`), so `UpdateNPC` takes the raw
             // integration branch (`:90494-90498`).
             56 => {
-                // `:90473-90476` — the dead-band X snap (double compare).
-                if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
-                    self.vx = 0.0;
-                }
-                // `:90496-90498` — the stamps + the raw integration.
-                self.old_x = self.x;
-                self.old_y = self.y;
-                self.old_direction = self.facing;
-                self.x += self.vx;
-                self.y += self.vy;
+                // `:90473-90476` dead-band, `:90496-90498` stamps + raw
+                // integration, `:90499-90502` the wet buff strip.
+                self.integrate_no_tile_collide(world);
             }
             // `else if (this.aiStyle == 72)` (`NPC.cs:35080-35101`) — the
             // ForceBubble (384). The rider arm (the officer snap / the
@@ -9026,14 +9119,9 @@ impl Npc {
                 // shared depth ladder WITH the wet/honey/shimmer rows (the
                 // former inline `body_gravity` fold dropped them).
                 self.apply_depth_gravity(world);
-                if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
-                    self.vx = 0.0;
-                }
-                self.old_x = self.x;
-                self.old_y = self.y;
-                self.old_direction = self.facing;
-                self.x += self.vx;
-                self.y += self.vy;
+                // `:90473-90476` dead-band, `:90496-90498` stamps + raw
+                // integration, `:90499-90502` the wet buff strip.
+                self.integrate_no_tile_collide(world);
             }
             // W4-g9 kind-axis lane 2 (the 231-460 band census): the
             // aiStyle-26 kinds — the Pumpkin pair 315/329
@@ -9061,14 +9149,14 @@ impl Npc {
             }
             26 if self.kind == NpcKind::NebulaBeast => self.update_nebula_beast(world, player, rng),
             // `else if (this.aiStyle == 39)` (`NPC.cs:29361-29887`) —
-            // the SolarSroller (417, `SetDefaults` `:15355-15367`), the
-            // style's only ported user (the tortoises 153/154 + the
-            // shellies 496/497 are unported kinds). The kind arm's body
-            // ALREADY rides the faithful `npc_ai_style39::style39_step`
-            // (the W83 re-port) — the axis claim moves the SAME wrapper
-            // (`update_solar_sroller`: the ctx seam + the gravity +
-            // the `Collision_MoveSolarSroller` bounce tail,
-            // `NPC.cs:92736-92757`) onto the axis; machine UNCHANGED.
+            // the tortoise/shelly/sroller family: GiantTortoise 153 /
+            // IceTortoise 154 / GiantShelly 496 / GiantShelly2 497 /
+            // SolarSroller 417 (all ported kinds mapped to 39 in
+            // `npc/data.rs`). `update_solar_sroller` maps `self.kind` to
+            // `Style39Type` for the faithful `npc_ai_style39::style39_step`
+            // (its type-specific branches are live), then runs the gravity +
+            // collision tail (`Collision_MoveSolarSroller`'s bounce only for
+            // the 417 Sroller, `Collision_MoveNormal` stand-in for the rest).
             39 => self.update_solar_sroller(world, player, rng, dust, dust_ctx),
             // Anchor: 39 => self.update_solar_sroller(world, player, rng)
             // `else if (this.aiStyle == 45) { this.AI_045_Golem(); }`
@@ -9155,19 +9243,27 @@ impl Npc {
                         .seeds
                         .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
                 };
-                crate::npc_ai_style31::spazmatism_ai(
-                    self, world, player, rng, &env, dust, dust_ctx,
-                )
+                match gore {
+                    Some(g) => crate::npc_ai_style31::spazmatism_ai(
+                        self, world, player, rng, &env, dust, dust_ctx, g,
+                    ),
+                    None => {
+                        let mut scratch = tr_core::gore::GorePool::new();
+                        crate::npc_ai_style31::spazmatism_ai(
+                            self, world, player, rng, &env, dust, dust_ctx, &mut scratch,
+                        )
+                    }
+                }
             }
-            // `else if (this.aiStyle == 32)` (`NPC.cs:27626-27942`) —
+            // `else if (this.aiStyle == 32)` (`NPC.cs:27823-28141`) —
             // the Skeletron Prime head (127), the style's only user.
             // W4-d26: the faithful `npc_ai_style32::style32_step` arm
             // claims the axis; the v1 `update_prime` stand-in (the
             // invented spawn latch, the missing re-targets / the
             // EncourageDespawn(500), the per-tick facing write) is
             // retired for the head. RNG-free by construction — the
-            // block draws no `Main.rand` (the two PlaySound(15)s are
-            // the sound skip). Expert rides the player's difficulty
+            // block draws no `Main.rand` (the two PlaySound(15)s queue
+            // the Roar(0) cue). Expert rides the player's difficulty
             // flag (the style30 wiring precedent).
             32 => self.ai_032_prime_head_family(world, player),
             // `else if (this.aiStyle == 33)` (`NPC.cs:28142-28446`) — the
@@ -9223,6 +9319,18 @@ impl Npc {
                 if crate::npc_ai_style42::lost_girl_ai(self, world, player) {
                     self.transform_to_kind(world, player, NpcKind::Nymph);
                 }
+                // `NPC.UpdateNPC` post-AI tail (`NPC.cs:91704-91711` gravity
+                // + `:91729-91732` UpdateCollision): `SetDefaults` 195/196
+                // leaves noGravity/noTileCollide false, so the Lost Girl
+                // (and the fresh Nymph on the transform tick) falls and
+                // collides every tick — the ai_066_crawler_family shape.
+                self.apply_depth_gravity(world);
+                if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
+                    self.vx = 0.0;
+                }
+                let (w, h) = self.size();
+                self.stamp_wet(world, w, h);
+                self.integrate_flyer_collision(world);
             }
             // `else if (this.aiStyle == 43)` (`NPC.cs:30417-31113`) —
             // the Queen Bee (222), the style's only user. S1-D-3 W-3:
@@ -10168,7 +10276,7 @@ impl Npc {
         // `UpdateCollision` `:93805-93863`): the depth gravity, the dead-band,
         // WalkDownSlopes and the dry/wet MoveNormal. The old
         // apply_depth_gravity + flyer-collision pair skipped the town move.
-        self.integrate_town_collision(world, true);
+        self.integrate_town_collision(world, true, None);
         // c0995 — `NPC.cs:91594-91597` applies to every aiStyle-7 NPC, not
         // only the town-family arm: the critter subset takes the same kill.
         self.ai_style7_underworld_kill(world);
@@ -10191,7 +10299,7 @@ impl Npc {
     }
 
     /// W4-d26: the aiStyle-32 family arm — the Skeletron Prime head
-    /// (`NPC.cs:27626-27942`) rides the faithful
+    /// (`NPC.cs:27823-28141`) rides the faithful
     /// `npc_ai_style32::style32_step` (the v1 `update_prime` stand-in
     /// is retired). The seam feeds the session player as slot 0 (the
     /// limb family's mapping) and owns the post-AI integration the
@@ -10386,7 +10494,7 @@ impl Npc {
             // UpdateCollision -> `Collision_MoveNormal` (the ceiling 0.01
             // clip + the slope/half-block pass), not a hand-rolled
             // collides_rect probe.
-            self.integrate_town_collision(world, true);
+            self.integrate_town_collision(world, true, None);
         }
     }
 
@@ -13136,16 +13244,12 @@ impl Npc {
         }
         let (w, h) = self.kind.size();
         if self.kind == NpcKind::Slime {
-            // I4-9a - the C# spawnparams branch (`NPC.cs:17792-17806`):
-            // `(int)(width * scale)` / `(int)(height * scale)` and the
-            // `height == 16 || height == 32` -> `height++` fix-up.
-            let s = self.slime.stats().scale;
-            let w = (w * s) as i32;
-            let mut h = (h * s) as i32;
-            if h == 16 || h == 32 {
-                h += 1;
-            }
-            (w as f32, h as f32)
+            // I4-9a - the C# spawnparams branch (`NPC.cs:17836-17851`): the
+            // variant's BASE box (type 81 40x30 for the Slimeling, type 1
+            // 24x18 otherwise) scaled by the override, int-truncated with the
+            // 16/32 +1 fix-up — exactly `SlimeVariant::hitbox`.
+            let (bw, bh) = self.slime.hitbox();
+            (bw as f32, bh as f32)
         } else {
             (w, h)
         }
@@ -13776,6 +13880,10 @@ impl Npc {
     /// (`world_sim/npcs.rs`'s tick closure) runs the identical block
     /// ahead of `style75_step` — the family machine is a POOL step.
     pub fn update_preamble(&mut self, dt: f32) {
+        // Audit 4 c7477 — the pre-AI gravity latch is per-tick
+        // (`UpdateNPC_UpdateGravity`, `NPC.cs:91614`): invalidate the
+        // previous tick's value; `pre_ai_gravity` re-arms it before `AI()`.
+        self.pre_ai_gravity_valid = false;
         // I1-1 - `UpdateNPC`'s pre-AI latch (`NPC.cs:90393-90395`):
         // `oldTarget = target; oldDirection = direction; oldDirectionY =
         // directionY`. The constructor seeds these and, without this latch,
@@ -13786,10 +13894,21 @@ impl Npc {
         self.old_target = self.target;
         self.old_direction = self.facing;
         self.old_direction_y = self.direction_y;
-        // `base.oldPosition = base.position` (`NPC.cs:92605`, right before the
-        // position integration) — the switch-tile bridge reads it (this pre-AI stamp is the previous tick's end, the C# oldPosition during AI; each integration tail re-stamps it post-AI at `:91737`/`:92605`, matching the C# order).
-        self.old_x = self.x;
-        self.old_y = self.y;
+        // `base.oldPosition = base.position` (`NPC.cs:93888-93890`, the C#
+        // MoveWhileDry latch right before the position integration) — the
+        // switch-tile bridge reads it (this pre-AI stamp is the previous
+        // tick's end, the C# oldPosition during AI; each integration tail
+        // re-stamps it post-AI at `:91737`/`:93888`, matching the C# order).
+        // Audit 4 p00385 c11638 — every aiStyle-7 body integrates through
+        // `integrate_town_collision`, which latches `oldPosition` right
+        // before its move (`:93888-93890`/`:94085-94087`). Re-stamping it
+        // here made the `:54852` stuck detector's `oldPosition == position`
+        // true on every walking tick; keep the previous tick's pre-move
+        // latch instead.
+        if self.ai_style_override.unwrap_or_else(|| self.kind.ai_style()) != 7 {
+            self.old_x = self.x;
+            self.old_y = self.y;
+        }
         // `NPC.Update`'s buff block (`NPC.cs:90373-90377`): timer decrement →
         // clear expired → ApplyDOTs, before the AI — DoT damage lands ahead of
         // the frame's movement, exactly like the original. I1-5: the
@@ -15870,13 +15989,19 @@ impl Npc {
         world: &World,
         player: &mut Player,
         rng: &mut UnifiedRandom,
-        _dust: &mut tr_core::particles::DustPool,
-        _dust_ctx: &tr_core::particles::SpawnCtx,
-        _gore: Option<&mut tr_core::gore::GorePool>,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        gore: Option<&mut tr_core::gore::GorePool>,
     ) {
         let mut env = crate::npc_ai_style89::Style89Env {
             expert: player.buffs.expert_mode,
             rng,
+            hatch_pools: Some(crate::npc_ai_style89::Style89HatchPools {
+                world,
+                dust,
+                dust_ctx,
+                gore,
+            }),
         };
         let out = crate::npc_ai_style89::style89_step(self, &mut env);
         if let Some(t) = out.transform {
@@ -15964,6 +16089,11 @@ impl Npc {
             players: &[cand],
             ticker: 0,
             rng,
+            // `Main.netMode` — the sim stamps `buffs.net_mode` from
+            // `bug_net::app_net_mode` at the head of `update_npcs`
+            // (`world_sim/npcs.rs`), so the `:39252-39255` client bail
+            // reads the live session role.
+            net_mode: self.buffs.net_mode as i32,
         };
         let out = crate::npc_ai_style92::style92_step(self, &mut env);
         // The hit-sound shuffle (`:39240-39246`): a per-NPC `HitSound` write,
@@ -16136,7 +16266,7 @@ impl Npc {
         self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
     }
 
-    /// The `AI()` aiStyle-103 arm (`NPC.cs:40543-40723`), the Sand Sharks.
+    /// The `AI()` aiStyle-103 arm (`NPC.cs:40985-41170`), the Sand Sharks.
     fn axis_style103(
         &mut self,
         world: &World,
@@ -16834,7 +16964,7 @@ impl Npc {
         self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
     }
 
-    /// The `AI()` aiStyle-125 arm (`NPC.cs:43688-43819`), the Clumsy Slime
+    /// The `AI()` aiStyle-125 arm (`NPC.cs:44182-44313`), the Clumsy Slime
     /// Balloon.
     fn axis_style125(
         &mut self,
@@ -17207,15 +17337,31 @@ impl Npc {
             // aiStyle-31 axis above too; the Pumpkin bosses' aiStyles
             // 57/58 ride the style axis (S1-F-13b2 slice B).
             NpcKind::Retinazer => unreachable!("aiStyle 30 rides the style axis (S1-D-3)"),
-            NpcKind::Spazmatism => crate::npc_ai_style31::spazmatism_ai(
-                self,
-                world,
-                player,
-                rng,
-                &crate::npc_ai_style31::Style31Env::CLASSIC_SOLO,
-                dust,
-                dust_ctx,
-            ),
+            NpcKind::Spazmatism => match gore {
+                Some(g) => crate::npc_ai_style31::spazmatism_ai(
+                    self,
+                    world,
+                    player,
+                    rng,
+                    &crate::npc_ai_style31::Style31Env::CLASSIC_SOLO,
+                    dust,
+                    dust_ctx,
+                    g,
+                ),
+                None => {
+                    let mut scratch = tr_core::gore::GorePool::new();
+                    crate::npc_ai_style31::spazmatism_ai(
+                        self,
+                        world,
+                        player,
+                        rng,
+                        &crate::npc_ai_style31::Style31Env::CLASSIC_SOLO,
+                        dust,
+                        dust_ctx,
+                        &mut scratch,
+                    )
+                }
+            },
             // W4-d28 axis census: the Plantera (aiStyle 51) rides the style
             // axis above (`51 => update_plantera`) — this arm is unreachable
             // through `update_rng` (the S1-D-2 axis precedent).
@@ -24167,6 +24313,7 @@ impl Npc {
         use crate::npc_findframe_high2::FindFrameKind as H2;
         use crate::npc_findframe_low2::FindFrameLow2Kind as L2;
         use crate::npc_findframe_mid1::FindFrameMid1Kind as Mid1;
+        use crate::npc_findframe_mid2::FindFrameMid2Kind as Mid2;
         match self.kind {
             // npc_findframe_extra1 (`NPC.cs:66684-77370`, wave 1).
             NpcKind::Slimer => self.find_frame_wave_extra1(E1::Slimer),
@@ -24276,6 +24423,21 @@ impl Npc {
             NpcKind::BlackRecluse => self.find_frame_wave_mid1(Mid1::BlackRecluse),
             NpcKind::WallCreeper => self.find_frame_wave_mid1(Mid1::WallCreeper),
             NpcKind::WallCreeperWall => self.find_frame_wave_mid1(Mid1::WallCreeperWall),
+            // npc_findframe_mid2 — the Swamp Thing/Corrupt Penguin/Ice
+            // Elemental/pigrons/Rune Wizard/Crimera/Angry Trapper/Moss
+            // Hornet/Steampunker/Crimson Axe wave.
+            NpcKind::SwampThing => self.find_frame_wave_mid2(Mid2::SwampThing),
+            NpcKind::CorruptPenguin => self.find_frame_wave_mid2(Mid2::CorruptPenguin),
+            NpcKind::IceElemental => self.find_frame_wave_mid2(Mid2::IceElemental),
+            NpcKind::PigronCorruption => self.find_frame_wave_mid2(Mid2::PigronCorruption),
+            NpcKind::PigronHallow => self.find_frame_wave_mid2(Mid2::PigronHallow),
+            NpcKind::PigronCrimson => self.find_frame_wave_mid2(Mid2::PigronCrimson),
+            NpcKind::RuneWizard => self.find_frame_wave_mid2(Mid2::RuneWizard),
+            NpcKind::Crimera => self.find_frame_wave_mid2(Mid2::Crimera),
+            NpcKind::AngryTrapper => self.find_frame_wave_mid2(Mid2::AngryTrapper),
+            NpcKind::MossHornet => self.find_frame_wave_mid2(Mid2::MossHornet),
+            NpcKind::Steampunker => self.find_frame_wave_mid2(Mid2::Steampunker),
+            NpcKind::CrimsonAxe => self.find_frame_wave_mid2(Mid2::CrimsonAxe),
             // npc_findframe_pet — the town pets' humanoid-group arm
             // (`NPC.cs:68622-68633`).
             NpcKind::TownCat
@@ -27231,7 +27393,11 @@ impl Npc {
                 shot.damage,
             ));
         }
-        self.integrate_flyer_collision(world);
+        // `Collision_DecideFallThroughPlatforms` (`NPC.cs:94239-94242`):
+        // aiStyle 14 returns true, so `Collision.TileCollision` gets
+        // fallThrough = true and descending flyers pass through solid-top
+        // platforms (`NPC.cs:94008`).
+        self.integrate_flyer_collision_fall(world, true);
     }
 
     /// W4-d37 — the Flying Fish (224, aiStyle 44): the faithful style-44
@@ -33041,8 +33207,18 @@ impl Npc {
         // literal read `aggro: 0` and the seconds-truncated `swing_anim`
         // (`NPC.cs:78641-78645`, `:78702-78705`).
         let cand = crate::npc_target::session_candidate_for(player, self.kind);
+        // `this.type` axis (`NPC.cs:29419/29425/29453/29629/29641/29651`):
+        // map the port kind — the tortoises/shellies run their own branches.
+        let kind = match self.kind {
+            NpcKind::GiantTortoise => crate::npc_ai_style39::Style39Type::GiantTortoise,
+            NpcKind::IceTortoise => crate::npc_ai_style39::Style39Type::IceTortoise,
+            NpcKind::GiantShelly | NpcKind::GiantShelly2 => {
+                crate::npc_ai_style39::Style39Type::GiantShelly
+            }
+            _ => crate::npc_ai_style39::Style39Type::SolarSroller,
+        };
         let mut ctx = crate::npc_ai_style39::Style39Context {
-            kind: crate::npc_ai_style39::Style39Type::SolarSroller,
+            kind,
             // A04/s097-1 — `NPC.difficulty` (`Main.Difficulty`, written back
             // by `apply_scale_stats`) instead of the Classic literal: the
             // C# renders damage/knockback through `GetAttackDamage_LerpBetweenFinalValues`
@@ -33106,7 +33282,10 @@ impl Npc {
         // pre-collision value satisfies both conjuncts. (The C# trims
         // to the wall instead of zeroing — the residual sub-pixel value
         // passes the same guards; the ×-0.9 reflection erases it.)
-        if self.ai[0] == 6.0 && (blocked_x || blocked_y) {
+        if kind == crate::npc_ai_style39::Style39Type::SolarSroller
+            && self.ai[0] == 6.0
+            && (blocked_x || blocked_y)
+        {
             self.ai[2] -= 1.0;
             self.ai[3] = 1.0;
             if self.ai[2] > 0.0 {
@@ -35846,13 +36025,13 @@ impl Npc {
     /// EoC cycle shape with the Prime's numbers: the hover (the ±0.12,
     /// the 9 cap), the charge (the 480-tick cycle, the direct velocity
     /// x 9), the decel (the 40 ticks x0.98). The 4 limbs = the follow-ups.
-    /// The Prime's head (`aiStyle 32`, `NPC.cs:27626-27942`): the
+    /// The Prime's head (`aiStyle 32`, `NPC.cs:27823-28141`): the
     /// 600-tick hover → the 400-tick enraged charge (`defense/damage x2`,
     /// the spin, the straight-at-the-player speed 2 classic) → the
     /// repeat; the day-rage (`damage/defense 9999`, the 8-32 chase) and
     /// the dead-player despawn (`EncourageDespawn(500)`). The four limbs
     /// spawn once on the first tick (the port's `wants_limbs` flag).
-    /// `AI()`'s aiStyle-32 block (`NPC.cs:27626-27942`) — the Skeletron
+    /// `AI()`'s aiStyle-32 block (`NPC.cs:27823-28141`) — the Skeletron
     /// Prime's machine: the hover (0), the charge (1), the day-time rage (2)
     /// and the despawn (3).
     ///
@@ -35941,7 +36120,10 @@ impl Npc {
                 // `:27765-27859` — the charge: the damage and the defense
                 // double, the 400-tick cycle, the roll and the rush.
                 self.defense_override = Some(self.defense() * 2);
-                self.damage_override = Some(self.kind.contact_damage() * 2);
+                let def_damage = self
+                    .difficulty_damage
+                    .unwrap_or_else(|| self.kind.contact_damage());
+                self.damage_override = Some(def_damage * 2);
                 self.ai[2] += 1.0;
                 if self.ai[2] >= 400.0 {
                     self.ai[2] = 0.0;
@@ -39901,7 +40083,7 @@ impl Npc {
         self.town_out = Some(out);
         self.town_views = views;
         self.town_blocked = blocked;
-        self.integrate_town_collision(world, true);
+        self.integrate_town_collision(world, true, None);
         // c0995 — `NPC.cs:91594-91597` — the aiStyle-7 underworld kill runs
         // for every aiStyle-7 kind (the full tail, shared with the critter
         // arm; the `:91594` gate is the shared `UpdateNPC` tail, not a
@@ -40280,7 +40462,7 @@ impl Npc {
         // The machine writes velocity + the step-up lift only — the
         // caller owns the shared movement tail (`NPC.UpdateNPC`,
         // `NPC.cs:90465-90493`), the npc_ai_unicorn convention.
-        self.gallop_move_tail(world);
+        self.gallop_move_tail(world, player);
     }
 
     /// W4-c2 — the aiStyle-94 family arm: the four Lunar Pillars
@@ -40578,8 +40760,8 @@ impl Npc {
 
     /// The W3 arch-wiring live entry: the full `NPC.ScaleStats` port
     /// (`npc_scaling::scale_stats`, `NPC.cs:18146-18739`) with the world's
-    /// difficulty (`World.game_mode`: 1 Expert, 2 Master), hardMode and the
-    /// getGoodWorld FTW seed. `world_sim/npcs.rs` calls this once per NPC at
+    /// `Main.Difficulty` (`npc_difficulty`: game-mode row + FTW +1),
+    /// hardMode and the getGoodWorld FTW seed. `world_sim/npcs.rs` calls this once per NPC at
     /// its first tick — the inline Classic-only copy skipped the
     /// expert/hardmode bump, the player-count pass and the tweaks' >= Expert
     /// arms in Expert/Master worlds.
@@ -40618,11 +40800,9 @@ impl Npc {
         // `wof_fire_imp_count` convention). The getGood twin arms (24/25-113,
         // 32/33-35, 6-13) read it.
         let any = |t: i32| live_cs_ids.contains(&t);
-        let difficulty = strength_override.unwrap_or(match world.game_mode {
-            2 => crate::npc_scaling::MASTER,
-            1 => crate::npc_scaling::EXPERT,
-            _ => crate::npc_scaling::CLASSIC,
-        });
+        // `Main.Difficulty` (`Main.cs:2901-2926`) = game-mode row plus the
+        // For-the-Worthy `getGoodWorld` +1: `npc_difficulty` carries both.
+        let difficulty = strength_override.unwrap_or_else(|| npc_difficulty(world));
         let env = crate::npc_scaling::ScalingEnv {
             difficulty,
             hard_mode: world.hard_mode,
@@ -43530,6 +43710,12 @@ mod tests {
         p.slime = SlimeVariant::Pinky;
         let (w, h) = p.size();
         assert_eq!((w, h), ((24.0 * 0.6) as i32 as f32, (18.0 * 0.6) as i32 as f32));
+        // Slimeling (-1) resolves to base type 81 (40x30), NOT the 24x18 blue
+        // box (`NPC.cs:7695-7697`, `:9880-9881`, `:17843-17844`): 24x18.
+        p.slime = SlimeVariant::Slimeling;
+        assert_eq!(p.size(), (24.0, 18.0), "Slimeling is 40x30 * 0.6 = 24x18");
+        let sl = Npc::spawn_slime_variant(&ground(), 20, SlimeVariant::Slimeling).unwrap();
+        assert_eq!(sl.size(), (24.0, 18.0), "the live spawn box is 24x18");
     }
 
     #[test]
@@ -45898,7 +46084,7 @@ mod tests {
         // velocity 9) → the decel.
         let mut w = ground_air();
         w.day_time = false;
-        // The aiStyle-32 head (`NPC.cs:27626-27942`): the ai[1] state
+        // The aiStyle-32 head (`NPC.cs:27823-28141`): the ai[1] state
         // machine (0 hover / 1 enraged charge / 2 day-rage / 3 despawn).
         let mut pr = Npc::new(NpcKind::SkeletronPrime, 80.0 * 16.0, 20.0 * 16.0, 1, 0.0);
         pr.hp = pr.max_hp;
@@ -45906,7 +46092,7 @@ mod tests {
         player.x = 100.0 * TILE_PX;
         player.y = 116.0 * TILE_PX;
         // The hover resets the damage and the defense to the kind's rows
-        // (`:27628-27630`), so the base is readable before the charge.
+        // (`:27825-27826`), so the base is readable before the charge.
         let base_defense = pr.defense();
         for _ in 0..600 {
             pr.update_rng(&w, &mut player, 1.0 / 60.0, &mut UnifiedRandom::new(0));
@@ -45918,12 +46104,23 @@ mod tests {
             (speed - 2.0).abs() < 0.2,
             "the classic charge speed ({speed})"
         );
-        // `:27767-27768` — the charge doubles the damage and the defense.
+        // `:27964-27965` — the charge doubles the damage and the defense.
         assert_eq!(
             pr.damage_override,
             Some(NpcKind::SkeletronPrime.contact_damage() * 2),
             "the charge doubles the damage"
         );
+        // Expert/Master `defDamage` (80/120) doubles to 160/240.
+        pr.ai[1] = 1.0;
+        pr.difficulty_damage = Some(80);
+        pr.update_rng(&w, &mut player, 1.0 / 60.0, &mut UnifiedRandom::new(0));
+        assert_eq!(pr.damage_override, Some(160), "expert defDamage 80 x 2");
+        pr.ai[1] = 1.0;
+        pr.difficulty_damage = Some(120);
+        pr.update_rng(&w, &mut player, 1.0 / 60.0, &mut UnifiedRandom::new(0));
+        assert_eq!(pr.damage_override, Some(240), "master defDamage 120 x 2");
+        pr.difficulty_damage = None;
+        pr.ai[1] = 1.0;
         assert_eq!(
             pr.defense_override,
             Some(base_defense * 2),
@@ -62782,9 +62979,9 @@ mod w4_d35_b_tests {
         assert_eq!(NpcKind::Wraith.behind_tiles(), false, "Wraith behindTiles");
         assert_eq!(NpcKind::Wraith.no_gravity(), true, "Wraith noGravity");
         assert_eq!(NpcKind::CursedHammer.behind_tiles(), false, "CursedHammer behindTiles");
-        assert_eq!(NpcKind::CursedHammer.no_gravity(), false, "CursedHammer noGravity");
+        assert_eq!(NpcKind::CursedHammer.no_gravity(), true, "CursedHammer noGravity");
         assert_eq!(NpcKind::EnchantedSword.behind_tiles(), false, "EnchantedSword behindTiles");
-        assert_eq!(NpcKind::EnchantedSword.no_gravity(), false, "EnchantedSword noGravity");
+        assert_eq!(NpcKind::EnchantedSword.no_gravity(), true, "EnchantedSword noGravity");
         // debuff immunities (NPCID.cs DebuffImmunitySets)
         let b = NpcBuffs::for_kind(NpcKind::DarkMummy);
         assert!(b.buff_immune.iter().all(|&i| !i), "DarkMummy null entry");
@@ -65475,6 +65672,36 @@ impl Npc {
                 self.sprite_dir = s.sprite_dir;
                 self.rotation = s.rotation;
             }
+            // The sand sharks' `FindFrame` (`NPC.cs:75629-75640`) — the
+            // shared cases 542-545: `spriteDirection = direction` every
+            // tick, `frameCounter++` wrapping at 16, the row
+            // `(int)(counter / 4)` over the 4-row sheet.
+            NpcKind::SandShark
+            | NpcKind::SandsharkCorrupt
+            | NpcKind::SandsharkCrimson
+            | NpcKind::SandsharkHallow => {
+                let mut s = crate::npc_findframe_extra10::FrameState {
+                    row: self.frame,
+                    counter: self.frame_counter,
+                    sprite_dir: self.sprite_dir,
+                    rotation: self.rotation,
+                };
+                let i = crate::npc_findframe_extra10::FrameInput {
+                    vx: self.vx,
+                    vy: self.vy,
+                    direction: self.facing,
+                    ai0: self.ai[0],
+                    ai_action: self.ai_action,
+                };
+                if let Some(k) = crate::npc_findframe_extra10::find_frame_kind_extra10(
+                    self.kind.cs_id() as i16,
+                ) {
+                    crate::npc_findframe_extra10::find_frame_extra10(k, &mut s, &i);
+                }
+                self.frame = s.row;
+                self.frame_counter = s.counter;
+                self.sprite_dir = s.sprite_dir;
+            }
             _ => {}
         }
     }
@@ -66026,6 +66253,20 @@ mod w3_arch_wiring_tests {
         n.hp = n.max_hp;
         n.apply_scale_stats(&master, None, &[]);
         assert_eq!(n.difficulty, crate::npc_scaling::MASTER);
+    }
+
+    #[test]
+    fn w3_ftw_adds_one_to_the_difficulty_row() {
+        // `Main.Difficulty` (`Main.cs:2920-2923`): `if (getGoodWorld) num++;`
+        // Classic->2, Expert->3, Master->4.
+        for (mode, expected) in [(0, 2.0), (1, 3.0), (2, 4.0)] {
+            let mut w = w3_world_with_mode(mode, true);
+            w.seeds.insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+            let mut n = Npc::new(NpcKind::Zombie, 40.0, 40.0, 1, 0.0);
+            n.hp = n.max_hp;
+            n.apply_scale_stats(&w, None, &[]);
+            assert_eq!(n.difficulty, expected, "FTW game_mode {mode}");
+        }
     }
 }
 

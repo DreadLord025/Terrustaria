@@ -1,9 +1,6 @@
 //! The App's save glue — the world/player autosave, the explored-map write
 //! and its load-side twin. (A6: extracted from `main.rs`.)
 
-//! The App's save glue — the world/player autosave, the explored-map write
-//! and its load-side twin. (A6: extracted from `main.rs`.)
-
 use crate::app::{App, is_native_trwld};
 use crate::chest;
 use crate::map;
@@ -43,7 +40,13 @@ fn finish_world_write(
     is_valid: impl Fn(&[u8]) -> bool,
 ) -> bool {
     if validate_world_bytes(path, is_valid) {
-        rolling_backups(path, keep, old_world);
+        if let Err(e) = rolling_backups(path, keep, old_world) {
+            // `FileUtilities.Move`/`WriteAllBytes` throw out of
+            // `InternalSaveWorld` (`WorldFile.cs:978`, `:1017`): a failed
+            // backup chain surfaces as a save failure, never silently.
+            log::warn!("rolling backup failed: {e}");
+            return false;
+        }
         log::info!("saved {}", path.display());
         true
     } else {
@@ -199,9 +202,10 @@ fn move_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()
 }
 
 /// `WorldFile.DoRollingBackups` (`WorldFile.cs:982-1020`) plus its caller's
-/// `.bak` write (`InternalSaveWorld:976-979`): `.bak` shifts into `.bak1`,
-/// `.bak1` into `.bak2`, up to `keep.min(9)` slots, then the caller writes the
-/// previous world file into the freed `.bak`.
+/// `.bak` write (`InternalSaveWorld:976-979`): `.bak` shifts into `.bak2`,
+/// `.bak2` into `.bak3`, ... up to `keep.min(9)` slots (slot 1 is the bare
+/// `.bak`; `.bak1` never occurs), then the caller writes the previous world
+/// file into the freed `.bak`.
 ///
 /// The C# splits the two halves: `DoRollingBackups` only *rotates* (and
 /// returns early when `keep <= 1`, `:984-987`), while the old-world write is
@@ -209,8 +213,14 @@ fn move_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()
 /// `text != null && array2 != null` — so with `keep <= 1` the rotation is
 /// skipped but the single `.bak` is still (over)written. The port keeps both
 /// halves here, so the `.bak` write must sit outside the `keep` guard (a4
-/// review P2 #6).
-fn rolling_backups(path: &std::path::Path, keep: usize, old_world: Option<&[u8]>) {
+/// review P2 #6). Every shift/write error propagates (C#'s
+/// `FileUtilities.Move`/`WriteAllBytes` throw), aborting the rotation before
+/// the fresh `.bak` overwrites the old one.
+fn rolling_backups(
+    path: &std::path::Path,
+    keep: usize,
+    old_world: Option<&[u8]>,
+) -> std::io::Result<()> {
     // `InternalSaveWorld` passes `backupWorldWritePath = null` when the world
     // file did not exist (`array2 == null`): `DoRollingBackups` then breaks at
     // its first `File.Exists` probe and moves nothing, and the caller's
@@ -218,15 +228,15 @@ fn rolling_backups(path: &std::path::Path, keep: usize, old_world: Option<&[u8]>
     // `:976-979`, `:994-1004`). L6-1: a first-ever save must not shift the
     // surviving backups of a deleted world — and writes no `.bak`.
     let Some(old_bytes) = old_world else {
-        return;
+        return Ok(());
     };
     let bak = backup_path(path, 0);
     // `:984-987`: `DoRollingBackups` returns before rotating when the count is
     // <= 1, but the caller still writes the previous world into the one `.bak`
     // (`:976-979`).
     if keep <= 1 {
-        let _ = std::fs::write(&bak, old_bytes);
-        return;
+        std::fs::write(&bak, old_bytes)?;
+        return Ok(());
     }
     let num = keep.min(9);
     // The chain's first missing slot (`:993-1006`; `i == 1` reads the bare
@@ -239,25 +249,19 @@ fn rolling_backups(path: &std::path::Path, keep: usize, old_world: Option<&[u8]>
         num2 = i + 1;
     }
     // The shift walk (`:1007-1019`): slot `num3` moves into `num3 + 1`, the
-    // top slot first (`.bak` is slot 1).
+    // top slot first (`.bak` is slot 1). A failed move aborts the walk (the
+    // C# `FileUtilities.Move` throws out of `DoRollingBackups`), so the old
+    // `.bak` is not overwritten below.
     for num3 in (1..num2).rev() {
         let from = backup_path(path, num3);
         let to = backup_path(path, num3 + 1);
         if from.exists() {
-            if let Err(e) = move_file(&from, &to) {
-                // `FileUtilities.Move` would throw; the port logs and keeps
-                // going (the C# caller catches nothing — a failed shift is
-                // logged here so a lost `.bak` slot is at least visible).
-                log::warn!(
-                    "rolling backup shift {} -> {} failed: {e}",
-                    from.display(),
-                    to.display()
-                );
-            }
+            move_file(&from, &to)?;
         }
     }
     // The previous world file becomes the fresh `.bak` (`:976-979`).
-    let _ = std::fs::write(&bak, old_bytes);
+    std::fs::write(&bak, old_bytes)?;
+    Ok(())
 }
 
 impl App {
@@ -283,10 +287,11 @@ impl App {
     /// `.map` is written for both formats, `Player.cs:55424`; recorded in
     /// `docs/ANALYSIS.md`).
     ///
-    /// Every exit route funnels through here — the autosave tick
-    /// (`frame.rs`, `Main.cs:20037-20045`'s 600 s), `F9`, the window's close
-    /// request and the menu's Quit — so the dispatch below is the one place a
-    /// save path is decided.
+    /// The autosave tick (`frame.rs`, `Main.cs:20037-20045`'s 600 s) and the
+    /// single-player Save & Exit (`save_and_quit`, `WorldGen.cs:6620`) drive
+    /// this funnel — the dispatch below is the one place a world save path is
+    /// decided. (The window's close request and the other quit routes do not
+    /// save the world: a13-save-02-2.)
     pub(crate) fn save_world(&mut self) {
         // `WorldFile.cs:935-938`: `InternalSaveWorld` returns before it
         // writes anything when `Main.worldPathName == null` — no world file,
@@ -579,6 +584,8 @@ impl App {
                     // license pets' rolled variant persists (the v18
                     // per-record tail byte).
                     variation_index: n.variation_index,
+                    // v27: `SaveNPCs:1760` `homelessDespawn`.
+                    homeless_despawn: n.homeless_despawn,
                 })
                 .collect();
             // `WorldGen.SavedOreTiers` (`WorldGen.cs:3221-3236`): the seven

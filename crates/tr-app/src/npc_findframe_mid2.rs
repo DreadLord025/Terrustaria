@@ -8,13 +8,14 @@
 //! the Angry Trapper, the Moss Hornet, the Steampunker and the Crimson
 //! Axe (`ID/NPCID.cs:11403-11431`).
 //!
-//! Shape: every one of these kinds now has an `NpcKind` row, but no
-//! `find_frame` arm routes to them yet, so — like `npc_findframe_a.rs` /
-//! `npc_findframe_b.rs` (S1-D-3 waves A/B) — the frame machines stay pure
-//! functions over a small [`FrameState`]/[`FrameInput`] pair. The seam is
+//! Shape: every one of these kinds has an `NpcKind` row and a `find_frame`
+//! arm (`npc.rs::find_frame_unwired_waves` -> `Npc::find_frame_wave_mid2`),
+//! so — like `npc_findframe_a.rs` / `npc_findframe_b.rs` (S1-D-3 waves A/B) —
+//! the frame machines stay pure functions over a small
+//! [`FrameState`]/[`FrameInput`] pair. The seam is
 //! `Npc::find_frame_wave_mid2` (plus the `find_frame_kind_for_cs_id` map,
-//! which is caller-free too): when a `find_frame` arm adopts a kind, it
-//! copies `row`/`counter`/`sprite_dir`/`rotation` out, runs one tick and
+//! a test-only helper): the bridge copies
+//! `row`/`counter`/`sprite_dir`/`rotation` out, runs one tick and
 //! copies them back (the `Npc::find_frame_wave_a` bridge precedent).
 //! No RNG is touched (none of these 12 arms draws `Main.rand` — the
 //! case-2 eye group's dust spawn is type 23's, not 169's), so the wiring
@@ -45,11 +46,6 @@
 //!   band's `ExtraFramesCount[178]` = 9 wrap (`NPCID.cs:4837`) is
 //!   carried too.
 
-// `find_frame_wave_mid2` (npc.rs) and the `cs_id` map have no dispatch
-// caller yet — the machines stay latent until a `find_frame` arm routes to
-// the bridge; the allow stays for that surface.
-#![allow(dead_code)]
-
 /// The 12 slice-2 kinds, keyed by their VANILLA `NPC.type`
 /// (`ID/NPCID.cs`'s `public const short` rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -73,18 +69,18 @@ pub enum FindFrameMid2Kind {
     /// `NPCID.Crimera` = 173 (`NPCID.cs:11417`) — `case 173`
     /// (shared with the Eater of Souls' `case 6`).
     Crimera,
-    /// `NPCID.AngryTrapper` = 175 (`NPCID.cs:11027`) — `case 175`
+    /// `NPCID.AngryTrapper` = 175 (`NPCID.cs:11421`) — `case 175`
     /// (the 43/56 man-eater group).
     AngryTrapper,
-    /// `NPCID.MossHornet` = 176 (`NPCID.cs:11029`) — `case 176`.
+    /// `NPCID.MossHornet` = 176 (`NPCID.cs:11423`) — `case 176`.
     MossHornet,
-    /// `NPCID.Steampunker` = 178 (`NPCID.cs:11033`) — `case 178`
+    /// `NPCID.Steampunker` = 178 (`NPCID.cs:11427`) — `case 178`
     /// (the humanoid town group).
     Steampunker,
-    /// `NPCID.CrimsonAxe` = 179 (`NPCID.cs:11035`) — `case 179`
+    /// `NPCID.CrimsonAxe` = 179 (`NPCID.cs:11429`) — `case 179`
     /// (the 83/84 cursed-hammer group).
     CrimsonAxe,
-    /// `NPCID.PigronCrimson` = 180 (`NPCID.cs:11037`) — `case 180`.
+    /// `NPCID.PigronCrimson` = 180 (`NPCID.cs:11431`) — `case 180`.
     PigronCrimson,
 }
 
@@ -108,17 +104,17 @@ impl FindFrameMid2Kind {
     }
 
     /// `Main.npcFrameCount[type]` — the row counts counted entry-by-entry
-    /// out of the 697-entry initializer (`Main.cs:67082-67153`; entry
-    /// `type` sits on line `67084 + type / 10`, slot `type % 10`),
+    /// out of the 697-entry initializer (`Main.cs:2047-2118`; entry
+    /// `type` sits on line `2049 + type / 10`, slot `type % 10`),
     /// cross-checked against `render/entities.rs::NPC_FRAME_COUNT`.
     pub fn frame_count(self) -> u32 {
         match self {
-            // Main.cs:67100 (entries 160-169): …, 166 = 13, 168 = 12,
+            // Main.cs:2065 (entries 160-169): …, 166 = 13, 168 = 12,
             // 169 = 4.
             Self::SwampThing => 13,
             Self::CorruptPenguin => 12,
             Self::IceElemental => 4,
-            // Main.cs:67101 (entries 170-179): 170/171 = 14, 172 = 3,
+            // Main.cs:2066 (entries 170-179): 170/171 = 14, 172 = 3,
             // 173 = 2, 175 = 3, 176 = 2, 178 = 23, 179 = 5.
             Self::PigronCorruption => 14,
             Self::PigronHallow => 14,
@@ -128,19 +124,16 @@ impl FindFrameMid2Kind {
             Self::MossHornet => 2,
             Self::Steampunker => 23,
             Self::CrimsonAxe => 5,
-            // Main.cs:67102 (entry 180): 14.
+            // Main.cs:2067 (entry 180): 14.
             Self::PigronCrimson => 14,
         }
     }
 }
 
-/// W4-g6 wiring — the `cs_id` → [`FindFrameMid2Kind`] mapping the
-/// `npc.rs::find_frame` hook reads (the `npc_findframe_low1.rs`
-/// `find_frame_kind_for_cs_id` precedent). Returns `None` for every id
-/// outside this slice's set — so the hook is inert for all current kinds
-/// (none has a `cs_id` in the set; verified over the `npc/data.rs` hand
-/// rows AND the bestiary `net_id` fallback) and fires only once the
-/// roster wave adds them.
+/// W4-g6 wiring — the `cs_id` → [`FindFrameMid2Kind`] mapping (test-only
+/// helper: the production dispatch is by `NpcKind` in
+/// `npc.rs::find_frame_unwired_waves`, the `npc_findframe_mid1.rs`
+/// precedent). Returns `None` for every id outside this slice's set.
 pub fn find_frame_kind_for_cs_id(cs_id: u16) -> Option<FindFrameMid2Kind> {
     Some(match cs_id {
         166 => FindFrameMid2Kind::SwampThing,
@@ -186,7 +179,7 @@ pub struct FrameInput {
     pub direction: i32,
     pub ai: [f32; 4],
     /// `NPC.localAI[0]` — the penguin group's +3/+6/+9 colour bank
-    /// (`NPC.cs:76398-76409`); every other arm ignores it.
+    /// (`NPC.cs:77350-77362`); every other arm ignores it.
     pub local_ai0: f32,
 }
 
@@ -196,11 +189,11 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the slice-2 kinds — one tick.
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the slice-2 kinds — one tick.
 pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInput) {
     let count = kind.frame_count();
     match kind {
-        // `case 166` (`NPC.cs:75618-75664`): the Swamp Thing's three
+        // `case 166` (`NPC.cs:76570-76616`): the Swamp Thing's three
         // bands — the grounded idle cycles rows 0..5 on the +2 counter
         // (>7 steps), the grounded walk cycles rows 7..12 on the
         // |vx|+1 counter (>9 steps, BOTH clamps), the air holds row 6.
@@ -524,7 +517,7 @@ mod tests {
     }
 
     /// The 12 row counts agree entry-by-entry with the port's own
-    /// `Main.npcFrameCount` port (`Main.cs:67100-67102`).
+    /// `Main.npcFrameCount` port (`Main.cs:2065-2067`).
     #[test]
     fn w4_d47_the_frame_counts_match_the_vanilla_table() {
         for kind in ALL {
@@ -538,7 +531,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:75629-75642`: the Swamp Thing's idle cycles rows 0..5 —
+    /// `NPC.cs:76581-76593`: the Swamp Thing's idle cycles rows 0..5 —
     /// the +2 counter steps on ticks 4/8/12/… (>7) and wraps past 5.
     #[test]
     fn w4_d47_the_swamp_thing_idles_rows_zero_to_five() {
@@ -548,7 +541,7 @@ mod tests {
         assert!(rows.iter().all(|&r| r <= 5));
     }
 
-    /// `NPC.cs:75643-75663`: the walk lifts to the 7..12 band (both
+    /// `NPC.cs:76595-76615`: the walk lifts to the 7..12 band (both
     /// clamps), the air holds row 6 and zeroes the counter.
     #[test]
     fn w4_d47_the_swamp_thing_walks_seven_to_twelve_and_flies_six() {
@@ -564,7 +557,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (6, 0.0));
     }
 
-    /// `NPC.cs:76397-76444`: the penguin's colour bank offsets every
+    /// `NPC.cs:77349-77396`: the penguin's colour bank offsets every
     /// row write +3/+6/+9; the walk bands ride <6/<12/<15 and the tail
     /// zeroes the counter holding row 2.
     #[test]
@@ -594,7 +587,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:74044-74058`: the Ice Elemental's plain 8-tick strip
+    /// `NPC.cs:74992-75006`: the Ice Elemental's plain 8-tick strip
     /// over 4 rows — and NO spriteDirection/rotation write (169 is in
     /// neither flip list; the second branch is dead code for it).
     #[test]
@@ -608,7 +601,7 @@ mod tests {
         assert_eq!(s.rotation, 0.5, "no rotation write for 169");
     }
 
-    /// `NPC.cs:73418-73432`: the pigrons flip UNCONDITIONALLY (no
+    /// `NPC.cs:74366-74380`: the pigrons flip UNCONDITIONALLY (no
     /// ground gate) and walk all 14 rows on the 4-tick counter.
     #[test]
     fn w4_d47_the_pigrons_cycle_fourteen_rows() {
@@ -628,7 +621,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:77030-77049`: the Rune Wizard's caster poses — row 0
+    /// `NPC.cs:77982-78001`: the Rune Wizard's caster poses — row 0
     /// stands, row 1 casts, row 2 airborne (the air gate wins over the
     /// cast); the flip only writes grounded.
     #[test]
@@ -649,7 +642,7 @@ mod tests {
         assert_eq!(s.sprite_dir, 1);
     }
 
-    /// `NPC.cs:76966-76978`: the Crimera rides the Eater of Souls'
+    /// `NPC.cs:77918-77930`: the Crimera rides the Eater of Souls'
     /// 8-tick 2-row flap — the same cadence `npc.rs`'s case-6 arm runs.
     #[test]
     fn w4_d47_the_crimera_flaps_like_the_eater_of_souls() {

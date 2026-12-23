@@ -216,20 +216,13 @@ pub(crate) fn grant_ammo_mastery_with_buffs(
     // port's clear above runs AFTER that update in the tick — so the grant
     // lives here, after the clear, before the shoot path reads the flags.
     crate::armor_sets::grant_set_ammo_flags(p, armor);
-    // A6 — the `UpdateEquips` post-loop stat folds for the flags granted
+    // A6: the two `UpdateEquips` post-loop stat folds for the flags granted
     // above (`Player.cs:13041-13044` cycler +8% ranged, `:13050-13054`
-    // Sharp Barb +8 ranged crit), in the C#'s statement order. Both are
-    // ADDITIVE stat adds with no RNG; the barb's +1-arrow-damage half is
-    // the `ammo.rs` resolver's (`:54212-54216`), untouched here. The C#
-    // runs them between the manaFlower fold (`:13045-13049`, ported in
-    // `player.rs`) and the sky-stone bundle (`:13075-13089`) — the adds touch
-    // disjoint stats, so the seam-tail position is order-identical.
-    if p.acc_ammo_cycler_damage {
-        crate::accessory_combat::apply_ammo_cycler_damage(p);
-    }
-    if p.acc_sharp_barb {
-        crate::accessory_combat::apply_sharp_barb_crit(p);
-    }
+    // Sharp Barb +8 ranged crit) now run inside `player.rs::update_equips`
+    // (before the sky-stone bundle, matching the C# statement order); the
+    // flags are re-derived there before `update_equips` from the same slots.
+    // The barb's +1-arrow-damage half stays the `ammo.rs` resolver's
+    // (`:54212-54216`), untouched here.
 }
 
 /// Back-compat wrapper for the callers that cannot see the pre-tick buff

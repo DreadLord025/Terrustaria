@@ -1,44 +1,44 @@
 //! The aiStyle-21 family — the Blazing Wheel (`NPC.AI()`'s
-//! `else if (this.aiStyle == 21)` arm, `NPC.cs:24615-24665`). S1-D-3,
+//! `else if (this.aiStyle == 21)` arm, `NPC.cs:24766-24817`). S1-D-3,
 //! aiStyle-21 round.
 //!
 //! The family has ONE vanilla member: type 72, `NPCID.BlazingWheel`
-//! (`ID/NPCID.cs:10821`, `SetDefaults` row `NPC.cs:9714-9731`). The sibling
-//! arm `aiStyle == 22` (the Poltergeist family, `NPC.cs:24666+`) is NOT
+//! (`ID/NPCID.cs:10821`, `SetDefaults` row `NPC.cs:9754-9771`). The sibling
+//! arm `aiStyle == 22` (the Poltergeist family, `NPC.cs:24818+`) is NOT
 //! touched by this module.
 //!
 //! The machine: a diagonal ricochet. `ai[0] == 0` runs `TargetClosest()`
-//! once, pins `directionY = 1` and arms `ai[0] = 1` (`:24617-24622`);
+//! once, pins `directionY = 1` and arms `ai[0] = 1` (`:24768-24773`);
 //! `ai[1]` selects the axis mode — 0 = vertical-first, 1 = horizontal-first
-//! (`:24624-24661`). Each mode spins the sprite by
+//! (`:24775-24812`). Each mode spins the sprite by
 //! `direction * directionY * 0.13` (plus in mode 0, minus in mode 1), latches
 //! `ai[0] = 2` on its primary-axis collision, flips to the other mode when
 //! the primary contact clears, and reflects on the secondary axis. The tail
-//! writes the constant ±6 velocity on both axes (`:24662-24663`) and adds
-//! the centre light (`:24664`).
+//! writes the constant ±6 velocity on both axes (`:24813-24814`) and adds
+//! the centre light (`:24815-24816`).
 //!
 //! The wheel's tile movement is its own: `ApplyTileCollision`'s type-72 arm
-//! (`NPC.cs:92612-92615`) calls `Collision_MoveBlazingWheel`
-//! (`NPC.cs:92775-92783`) — a 12×12 box centred on the NPC run through
+//! (`NPC.cs:93895-93898`) calls `Collision_MoveBlazingWheel`
+//! (`NPC.cs:94058-94066`) — a 12×12 box centred on the NPC run through
 //! `Collision.noSlopeCollision` with `fallThrough: true, fall2: true`
-//! (`Collision.cs:2033-2133`) — then the dry-move latch
-//! (`Collision_MoveWhileDry`, `NPC.cs:92591-92607`) derives
+//! (`Collision.cs:2038-2138`) — then the dry-move latch
+//! (`Collision_MoveWhileDry`, `NPC.cs:93874-93891`) derives
 //! `collideX`/`collideY` from the velocity change and integrates the
 //! position. The wheel is never wet: `Collision_WaterCollision` forces
 //! `wetCount = 0` / no lava for `type == 72 || aiStyle == 21`
-//! (`NPC.cs:93055-93060`), and `UpdateCollision` skips the slope/stair pass
-//! for type 72 (`NPC.cs:92572`) — so the dry branch is the only reachable
+//! (`NPC.cs:94338-94343`), and `UpdateCollision` skips the slope/stair pass
+//! for type 72 (`NPC.cs:93855`) — so the dry branch is the only reachable
 //! one and is what [`collision_move_blazing_wheel`] ports.
 //!
 //! RNG: the arm draws NO `Main.rand` — by construction, not by gating.
-//! `NPC.cs:24615-24665` contains no `Next`/`NextFloat`; neither does
+//! `NPC.cs:24766-24817` contains no `Next`/`NextFloat`; neither does
 //! `TargetClosest`/`TryTrackingTarget`/`SetTargetTrackingValues`
-//! (`NPC.cs:77652-77781`, the `npc_target.rs` port), `noSlopeCollision`
-//! (`Collision.cs:2033-2133`), `Collision_MoveWhileDry`
-//! (`NPC.cs:92591-92607`), `FindFrame` case 72 (`NPC.cs:74642-74653`) or the
-//! `Lighting.AddLight` funnel (`Lighting.cs:157-163`). The nearest wheel
+//! (`NPC.cs:78605-78737`, the `npc_target.rs` port), `noSlopeCollision`
+//! (`Collision.cs:2038-2138`), `Collision_MoveWhileDry`
+//! (`NPC.cs:93874-93891`), `FindFrame` case 72 (`NPC.cs:75590-75601`) or the
+//! `Lighting.AddLight` funnel (`Lighting.cs:161-167`). The nearest wheel
 //! `Next` — `GetStackForSlimeItemDrop` case 72's `Next(20, 100)`
-//! (`NPC.cs:79782-79784`) — is keyed on **ItemID** 72 (SilverCoin,
+//! (`NPC.cs:80754-80756`) — is keyed on **ItemID** 72 (SilverCoin,
 //! `ID/ItemID.cs:1827`), a loot-stack helper with no caller in the
 //! decompile, unreachable from this AI. So none of these functions takes an
 //! RNG parameter; the witness test
@@ -59,20 +59,20 @@ use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};
 use tr_core::World;
 
-/// `Main.npcFrameCount[72]` = 4 (`Main.cs:67082`'s array, the 70-79 row
-/// `16, 2, 4, 6, ...` at `Main.cs:67092`).
+/// `Main.npcFrameCount[72]` = 4 (`Main.cs:2047`'s array, the 70-79 row
+/// `1, 2, 4, 16, 5, ...` at `Main.cs:2056`).
 pub const BLAZING_WHEEL_FRAME_COUNT: u32 = 4;
 
-/// The aiStyle-21 arm (`NPC.cs:24615-24665`). One fixed step of the
+/// The aiStyle-21 arm (`NPC.cs:24766-24817`). One fixed step of the
 /// ricochet machine; returns the `Lighting.AddLight` contribution
-/// (`:24664`) as `(tileX, tileY, [r, g, b])` for the caller's
+/// (`:24815-24816`) as `(tileX, tileY, [r, g, b])` for the caller's
 /// `EntityLights` feed — the pure seam, since the arm's only side effect
 /// beyond the NPC state is the light.
 ///
-/// `players`/`ticker` feed the one-shot `TargetClosest()` (`:24619`) through
-/// the shared `npc_target.rs` port (`NPC.cs:77652-77781`); `mouse_text_color`
-/// is `Main.mouseTextColor` (`Main.cs:1683`, the 190..=255 pulse
-/// `Main.cs:18216-18223`) read by the light's green term.
+/// `players`/`ticker` feed the one-shot `TargetClosest()` (`:24770`) through
+/// the shared `npc_target.rs` port (`NPC.cs:78605-78737`); `mouse_text_color`
+/// is `Main.mouseTextColor` (`Main.cs:1784`, the 190..=255 pulse
+/// `Main.cs:18496-18504`) read by the light's green term.
 pub fn ai_style21(
     npc: &mut Npc,
     world: &World,
@@ -80,62 +80,62 @@ pub fn ai_style21(
     ticker: u64,
     mouse_text_color: u8,
 ) -> (i32, i32, [f32; 3]) {
-    // `:24617-24622` — the init: target once, pin directionY, arm ai[0].
+    // `:24768-24773` — the init: target once, pin directionY, arm ai[0].
     if npc.ai[0] == 0.0 {
         target_closest(npc, world, players, true, 21, ticker);
         npc.direction_y = 1;
         npc.ai[0] = 1.0;
     }
-    // `int num290 = 6;` (`:24623`).
+    // `int num307 = 6;` (`:24774`).
     let num290 = 6.0f32;
     if npc.ai[1] == 0.0 {
-        // `:24626` — `rotation += (float)(direction * directionY) * 0.13f`
+        // `:24777` — `rotation += (float)(direction * directionY) * 0.13f`
         // (the int product cast to float, then scaled).
         npc.rotation += (npc.facing * npc.direction_y) as f32 * 0.13;
-        // `:24627-24630` — the vertical contact latches the flip state.
+        // `:24778-24781` — the vertical contact latches the flip state.
         if npc.collide_y {
             npc.ai[0] = 2.0;
         }
-        // `:24631-24636` — contact cleared: reflect X, swap to mode 1.
+        // `:24782-24787` — contact cleared: reflect X, swap to mode 1.
         if !npc.collide_y && npc.ai[0] == 2.0 {
             npc.facing = -npc.facing;
             npc.ai[1] = 1.0;
             npc.ai[0] = 1.0;
         }
-        // `:24637-24641` — a side contact reflects Y and swaps immediately.
+        // `:24788-24792` — a side contact reflects Y and swaps immediately.
         if npc.collide_x {
             npc.direction_y = -npc.direction_y;
             npc.ai[1] = 1.0;
         }
     } else {
-        // `:24645` — mode 1 spins the other way.
+        // `:24796` — mode 1 spins the other way.
         npc.rotation -= (npc.facing * npc.direction_y) as f32 * 0.13;
-        // `:24646-24649`.
+        // `:24797-24800`.
         if npc.collide_x {
             npc.ai[0] = 2.0;
         }
-        // `:24650-24655` — contact cleared: reflect Y, swap to mode 0.
+        // `:24801-24806` — contact cleared: reflect Y, swap to mode 0.
         if !npc.collide_x && npc.ai[0] == 2.0 {
             npc.direction_y = -npc.direction_y;
             npc.ai[1] = 0.0;
             npc.ai[0] = 1.0;
         }
-        // `:24656-24660` — a floor/ceiling contact reflects X and swaps.
+        // `:24807-24811` — a floor/ceiling contact reflects X and swaps.
         if npc.collide_y {
             npc.facing = -npc.facing;
             npc.ai[1] = 0.0;
         }
     }
-    // `:24662-24663` — the constant ±6 velocity on both axes.
+    // `:24813-24814` — the constant ±6 velocity on both axes.
     npc.vx = num290 * npc.facing as f32;
     npc.vy = num290 * npc.direction_y as f32;
-    // `:24664` — `Lighting.AddLight(i: (int)(position.X + (float)(width / 2))
+    // `:24815-24816` — `Lighting.AddLight(i: (int)(position.X + (float)(width / 2))
     // / 16, j: (int)(position.Y + (float)(height / 2)) / 16, r: 0.9f,
     // g: 0.3f + (float)(270 - Main.mouseTextColor) / 400f, b: 0.2f)`.
     blazing_wheel_light(npc.x, npc.y, npc.size(), mouse_text_color)
 }
 
-/// The arm's light (`NPC.cs:24664`). The C# halves are INTEGER
+/// The arm's light (`NPC.cs:24815-24816`). The C# halves are INTEGER
 /// (`base.width / 2`), the centre is truncated to int per axis, then the
 /// tile index is the int quotient `/ 16` — the `CenterTruncated` anchor
 /// form of `entity_lights.rs`, spelled out here because the green term
@@ -157,30 +157,30 @@ pub fn blazing_wheel_light(
     (i, j, [0.9, g, 0.2])
 }
 
-/// `NPC.Collision_MoveBlazingWheel` (`NPC.cs:92775-92783`) + the dry-move
-/// latch `Collision_MoveWhileDry` (`NPC.cs:92591-92607`) with
+/// `NPC.Collision_MoveBlazingWheel` (`NPC.cs:94058-94066`) + the dry-move
+/// latch `Collision_MoveWhileDry` (`NPC.cs:93874-93891`) with
 /// `UpdateCollision`'s pre-AI latch order (`oldVelocity` copied and both
-/// collide flags cleared BEFORE the tile pass, `NPC.cs:92538-92540`).
+/// collide flags cleared BEFORE the tile pass, `NPC.cs:93821-93823`).
 ///
 /// The C# centres a 12×12 box on the NPC (`num = num2 = 12`, integer
-/// half-extents at `:92777`) and runs `Collision.noSlopeCollision(...,
-/// fallThrough: true, fall2: true)` (`:92782`, the port in `collision.rs`,
-/// `Collision.cs:2033-2133`). The wheel is never wet
-/// (`Collision_WaterCollision`, `NPC.cs:93055-93060`) and skips the
-/// slope/stair pass (`NPC.cs:92572`), so the dry branch is the whole move.
+/// half-extents at `:94060-94064`) and runs `Collision.noSlopeCollision(...,
+/// fallThrough: true, fall2: true)` (`:94065`, the port in `collision.rs`,
+/// `Collision.cs:2038-2138`). The wheel is never wet
+/// (`Collision_WaterCollision`, `NPC.cs:94338-94343`) and skips the
+/// slope/stair pass (`NPC.cs:93855`), so the dry branch is the whole move.
 pub fn collision_move_blazing_wheel(npc: &mut Npc, world: &World) {
-    // `:92538-92540` — latch, then clear.
+    // `:93821-93823` — latch, then clear.
     let (old_vx, old_vy) = (npc.vx, npc.vy);
     npc.collide_x = false;
     npc.collide_y = false;
-    // `:92777-92781` — the centre (INTEGER half-extents), minus 6 per axis.
+    // `:94060-94064` — the centre (INTEGER half-extents), minus 6 per axis.
     let (w, h) = npc.size();
     let cx = npc.x + (w as i32 / 2) as f32;
     let cy = npc.y + (h as i32 / 2) as f32;
     let num = 12;
     let num2 = 12;
     let pos = [cx - (num / 2) as f32, cy - (num2 / 2) as f32];
-    // `:92782` — `base.velocity = Collision.noSlopeCollision(vector,
+    // `:94065` — `base.velocity = Collision.noSlopeCollision(vector,
     // base.velocity, num, num2, fallThrough: true, fall2: true)`.
     let tc = no_slope_collision(
         world,
@@ -193,7 +193,7 @@ pub fn collision_move_blazing_wheel(npc: &mut Npc, world: &World) {
     );
     npc.vx = tc.vel[0];
     npc.vy = tc.vel[1];
-    // `Collision_MoveWhileDry` (`:92593-92607`).
+    // `Collision_MoveWhileDry` (`:93876-93890`).
     if tc.up {
         npc.vy = 0.01;
     }
@@ -205,13 +205,13 @@ pub fn collision_move_blazing_wheel(npc: &mut Npc, world: &World) {
     }
     npc.old_x = npc.x;
     npc.old_y = npc.y;
-    // `:92606` — `base.oldDirection = base.direction;`.
+    // `:93889` — `base.oldDirection = base.direction;`.
     npc.old_direction = npc.facing;
     npc.x += npc.vx;
     npc.y += npc.vy;
 }
 
-/// `FindFrame` case 72 (`NPC.cs:74642-74653`): `frameCounter++`, at
+/// `FindFrame` case 72 (`NPC.cs:75590-75601`): `frameCounter++`, at
 /// `>= 3.0` reset and advance one frame, wrapping at
 /// `Main.npcFrameCount[72]` = 4. A pure pair-function until the kind's
 /// `find_frame` row lands (the port's `Npc::frame_counter` is private to
@@ -252,13 +252,12 @@ mod tests {
         }
     }
 
-    /// A wheel-shaped NPC: the roster has no BlazingWheel kind yet, so the
-    /// fixture rides a placeholder kind with the C#'s 34×34 box
-    /// (`NPC.cs:9717-9718`) through `size_override`.
+    /// A real wheel-shaped NPC: `NpcKind::BlazingWheel` with the kind
+    /// table's live 40×40 box (`SetDefaults` `width = 34; height = 34;` at
+    /// `NPC.cs:9757-9758`, post-scaled `× 1.2` at `NPC.cs:17854-17855`),
+    /// no `size_override`.
     fn wheel(x: f32, y: f32) -> Npc {
-        let mut n = Npc::new(NpcKind::Zombie, x, y, 1, 0.0);
-        n.size_override = Some((34.0, 34.0));
-        n
+        Npc::new(NpcKind::BlazingWheel, x, y, 1, 0.0)
     }
 
     fn air() -> World {
@@ -274,7 +273,7 @@ mod tests {
         w.tiles[i].flags |= FLAG_ACTIVE;
     }
 
-    /// `NPC.cs:24617-24622` — the init runs TargetClosest once, pins
+    /// `NPC.cs:24768-24773` — the init runs TargetClosest once, pins
     /// directionY = 1 (overriding the pick's facing) and arms ai[0] = 1;
     /// the tail writes the ±6 velocity the same tick.
     #[test]
@@ -288,14 +287,14 @@ mod tests {
         assert_eq!(n.target, 0);
         assert_eq!(n.target_set_frame, 7);
         assert_eq!(n.facing, 1, "the player is to the right");
-        assert_eq!(n.direction_y, 1, ":24620 overrides the pick's -1");
-        assert_eq!((n.vx, n.vy), (6.0, 6.0), ":24662-24663");
+        assert_eq!(n.direction_y, 1, ":24771 overrides the pick's -1");
+        assert_eq!((n.vx, n.vy), (6.0, 6.0), ":24813-24814");
         // Second tick: ai[0] != 0, no re-target (the ticker stamp stays).
         let _ = ai_style21(&mut n, &w, &[p], 9, 225);
         assert_eq!(n.target_set_frame, 7, "TargetClosest ran only once");
     }
 
-    /// `NPC.cs:24627-24636` — mode 0: collideY latches ai[0] = 2; the next
+    /// `NPC.cs:24778-24787` — mode 0: collideY latches ai[0] = 2; the next
     /// tick without collideY flips direction and swaps to mode 1.
     #[test]
     fn mode0_latches_on_collide_y_then_flips_x() {
@@ -316,7 +315,7 @@ mod tests {
         assert_eq!((n.vx, n.vy), (-6.0, 6.0));
     }
 
-    /// `NPC.cs:24637-24641` — mode 0's side contact reflects directionY
+    /// `NPC.cs:24788-24792` — mode 0's side contact reflects directionY
     /// and swaps to mode 1 immediately (no ai[0] = 2 latch).
     #[test]
     fn mode0_collide_x_reflects_y_and_swaps() {
@@ -331,7 +330,7 @@ mod tests {
         assert_eq!((n.vx, n.vy), (6.0, -6.0));
     }
 
-    /// `NPC.cs:24646-24660` — mode 1 mirrors: collideX latches 2, the clear
+    /// `NPC.cs:24797-24811` — mode 1 mirrors: collideX latches 2, the clear
     /// flips directionY back to mode 0; collideY flips direction directly.
     #[test]
     fn mode1_latches_on_collide_x_then_flips_y() {
@@ -348,7 +347,7 @@ mod tests {
         assert_eq!(n.direction_y, -1);
         assert_eq!(n.ai[1], 0.0);
         assert_eq!(n.ai[0], 1.0);
-        // The collideY arm (:24656-24660) in mode 1.
+        // The collideY arm (:24807-24811) in mode 1.
         let mut m = wheel(1000.0, 1000.0);
         m.ai[0] = 1.0;
         m.ai[1] = 1.0;
@@ -359,7 +358,7 @@ mod tests {
         assert_eq!(m.ai[0], 1.0, "the Y contact does not latch 2");
     }
 
-    /// `NPC.cs:24626` vs `:24645` — the spin is
+    /// `NPC.cs:24777` vs `:24796` — the spin is
     /// `direction * directionY * 0.13`, added in mode 0, subtracted in
     /// mode 1 (the int product before the float scale).
     #[test]
@@ -380,42 +379,45 @@ mod tests {
         );
     }
 
-    /// `NPC.cs:24664` — the light: centre tile via INTEGER halves and int
-    /// truncation, r 0.9 / b 0.2, g = 0.3 + (270 - mouseTextColor)/400.
+    /// `NPC.cs:24815-24816` — the light: centre tile via INTEGER halves and
+    /// int truncation, r 0.9 / b 0.2, g = 0.3 + (270 - mouseTextColor)/400.
     #[test]
     fn the_light_is_the_mouse_text_pulse_at_the_centre_tile() {
-        // 34×34 at (160, 176): centre (177, 193) → tiles (11, 12).
-        let (i, j, rgb) = blazing_wheel_light(160.0, 176.0, (34.0, 34.0), 225);
+        let n = wheel(160.0, 176.0);
+        let size = n.size();
+        assert_eq!(size, (40.0, 40.0), "the kind table's live 40x40 box");
+        // 40×40 at (160, 176): centre (180, 196) → tiles (11, 12).
+        let (i, j, rgb) = blazing_wheel_light(160.0, 176.0, size, 225);
         assert_eq!((i, j), (11, 12));
         assert_eq!(rgb[0], 0.9);
         assert_eq!(rgb[2], 0.2);
         // 270 - 225 = 45; 45/400 = 0.1125.
         assert!((rgb[1] - 0.4125).abs() < 1e-6);
-        // The pulse's extremes (Main.cs:18216-18223): 255 → 0.3375,
+        // The pulse's extremes (Main.cs:18496-18504): 255 → 0.3375,
         // 190 → 0.5.
-        let (_, _, hi) = blazing_wheel_light(160.0, 176.0, (34.0, 34.0), 255);
+        let (_, _, hi) = blazing_wheel_light(160.0, 176.0, size, 255);
         assert!((hi[1] - 0.3375).abs() < 1e-6);
-        let (_, _, lo) = blazing_wheel_light(160.0, 176.0, (34.0, 34.0), 190);
+        let (_, _, lo) = blazing_wheel_light(160.0, 176.0, size, 190);
         assert!((lo[1] - 0.5).abs() < 1e-6);
     }
 
-    /// `NPC.cs:92775-92783` + `:92591-92607` — the 12×12 centre box lands
+    /// `NPC.cs:94058-94066` + `:93874-93891` — the 12×12 centre box lands
     /// on a floor: the velocity is trimmed to the tile top, collideY
     /// latches from the velocity change, the position integrates.
     #[test]
     fn the_centre_box_lands_on_the_floor_and_latches_collide_y() {
         let mut w = air();
         put(&mut w, 10, 20, 1); // stone floor, top at y = 320
-        // Wheel at (143, 293): centre (160, 310), box (154, 304)..(166, 316).
+        // Wheel at (143, 293): centre (163, 313), box (157, 307)..(169, 319).
         let mut n = wheel(143.0, 293.0);
         n.vy = 6.0;
         collision_move_blazing_wheel(&mut n, &w);
-        // The box bottom 316 + 6 overshoots 320 → trimmed to 4.
-        assert_eq!(n.vy, 4.0);
-        assert!(n.collide_y, "6 != 4 latches the flag (:92601-92604)");
+        // The box bottom 319 + 6 overshoots 320 → trimmed to 1.
+        assert_eq!(n.vy, 1.0);
+        assert!(n.collide_y, "6 != 1 latches the flag (:93884-93886)");
         assert!(!n.collide_x);
-        assert_eq!(n.y, 297.0, "the position rides the trimmed velocity");
-        assert_eq!(n.old_y, 293.0, "oldPosition latched (:92605)");
+        assert_eq!(n.y, 294.0, "the position rides the trimmed velocity");
+        assert_eq!(n.old_y, 293.0, "oldPosition latched (:93888)");
     }
 
     /// The side arm: a wall stops the +6 slide, collideX latches, x holds.
@@ -423,18 +425,18 @@ mod tests {
     fn the_centre_box_stops_at_the_wall_and_latches_collide_x() {
         let mut w = air();
         put(&mut w, 11, 19, 1); // wall tile x 176..192, y 304..320
-        // Wheel at (153, 293): box (164, 304)..(176, 316), right edge ON
+        // Wheel at (150, 293): box (164, 307)..(176, 319), right edge ON
         // the wall's left face.
-        let mut n = wheel(153.0, 293.0);
+        let mut n = wheel(150.0, 293.0);
         n.vx = 6.0;
         collision_move_blazing_wheel(&mut n, &w);
         assert_eq!(n.vx, 0.0, "result.X = tile.X - (pos.X + width)");
         assert!(n.collide_x);
         assert!(!n.collide_y);
-        assert_eq!(n.x, 153.0);
+        assert_eq!(n.x, 150.0);
     }
 
-    /// The up arm (`Collision.cs:2119-2128` + `NPC.cs:92593-92596`): a
+    /// The up arm (`Collision.cs:2125-2134` + `NPC.cs:93876-93879`): a
     /// ceiling gives the +0.01 nudge, then the dry move pins vy = 0.01.
     #[test]
     fn the_ceiling_nudge_pins_the_up_velocity() {
@@ -448,7 +450,7 @@ mod tests {
         assert!(n.collide_y);
     }
 
-    /// `NPC.cs:74642-74653` — the 3-tick frame stride, wrapping at 4.
+    /// `NPC.cs:75590-75601` — the 3-tick frame stride, wrapping at 4.
     #[test]
     fn the_frame_advances_every_third_tick_and_wraps_at_four() {
         let (mut row, mut counter) = (0u32, 0.0f32);

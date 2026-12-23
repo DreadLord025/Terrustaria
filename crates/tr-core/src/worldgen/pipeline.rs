@@ -511,6 +511,10 @@ pub(crate) struct GenVars {
     pub(crate) reset_cave: Option<super::cave_bg::CaveBackgrounds>,
     pub(crate) reset_surface: Option<super::bg_rolls::BackgroundStyles>,
     pub(crate) reset_moon: Option<u8>,
+    /// `Main.ActiveWorldFileData.WorldId = genRand.Next(int.MaxValue)`
+    /// (`WorldGen.cs:11364`) — the Reset draw kept for the world header
+    /// (`reset_genvars` writes it, [`run`] publishes it to the world).
+    pub(crate) world_id: i32,
     /// The threaded Micro Biomes Rng: the C# runs the whole Micro Biomes
     /// pass (`WorldGen.cs:20901-21421`) on one `genRand`, so the port threads
     /// a single `pass_rng()` instance through the six split steps
@@ -675,6 +679,7 @@ impl Default for GenVars {
             reset_cave: None,
             reset_surface: None,
             reset_moon: None,
+            world_id: 0,
             // W4-f24 A4: the skyblock GenVars statics zero-init.
             landmass_data: Vec::new(),
             world_spawn_has_been_randomized: false,
@@ -9022,10 +9027,10 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
     super::slime_rain_and_cloud_bg(&mut reset_rng);
     gv.ore_tiers = super::ore_tier_draws(&mut reset_rng, opts.flags);
     let _ = super::reset_crimson_roll(&mut reset_rng);
-    // `:11337` `Main.ActiveWorldFileData.WorldId = genRand.Next(int.MaxValue)`
-    // — the port publishes the WorldId from its own identity roll
-    // (`worldgen_job`), so only the stream position matters here.
-    let _ = reset_rng.next_max(i32::MAX);
+    // `:11364` `Main.ActiveWorldFileData.WorldId = genRand.Next(int.MaxValue)`
+    // — the seed-seeded Reset draw; kept and published to the world by `run`
+    // (c3757/c3760).
+    gv.world_id = reset_rng.next_max(i32::MAX);
     // `:11338-11341` `RandomizeTreeStyle` / `RandomizeCaveBackgrounds` /
     // `RandomizeBackgrounds` / `RandomizeMoonState`. a01-s63-2: the C# runs
     // all four contiguously on the one Reset `genRand`; capture their values
@@ -9305,7 +9310,26 @@ fn apply_step(
     // body no-ops. Skip the adapter call here (no tiles, no draws) instead
     // of taking the `Skipped` early return above.
     if !super::skyblock::skyblock_prunes(step.vanilla, opts.flags, opts.micro_flags) {
-        (step.f)(world, gv, streams, opts, noise, &pass_config);
+        // c3742-c3745: C# `RunPass` wraps `pass.Apply` in a per-pass
+        // try/catch, reports the exception and still ends the pass
+        // (`WorldGenerator.cs:501-508`) so the loop continues and the world
+        // is saved. Mirror it: a panicking pass is logged and `end_step`
+        // still runs; the worker-level guard stays as the last-resort slot
+        // filler for panics outside pass application.
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            (step.f)(&mut *world, &mut *gv, &mut *streams, opts, noise, &pass_config);
+        }));
+        if let Err(payload) = outcome {
+            let detail = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "pass panicked".to_string());
+            log::error!(
+                "worldgen pass '{}' panicked (reported; continuing like RunPass): {detail}",
+                step.name
+            );
+        }
     }
     if let Some(h) = streams.progress.as_mut() {
         h.end_step();
@@ -9360,6 +9384,9 @@ pub(crate) fn run(
     {
         return GenOutcome::Aborted;
     }
+    // `Main.ActiveWorldFileData.WorldId` (`WorldGen.cs:11364`): publish the
+    // Reset draw after the pass loop so no pass sees a non-zero id mid-run.
+    world.world_id = gv.world_id;
     GenOutcome::Completed
 }
 
@@ -9530,6 +9557,8 @@ impl GenerationRunner {
             // 72004`): the one-shot entries run the census after `run`
             // (`worldgen/mod.rs:411`/`:458`); the runner must too (a19-150).
             self.world.scan_skyblock_low_tiles();
+            // `Main.ActiveWorldFileData.WorldId` (`WorldGen.cs:11364`).
+            self.world.world_id = self.gv.world_id;
             self.finished = Some(GenStep::Completed);
             return GenStep::Completed;
         }
@@ -9559,6 +9588,8 @@ impl GenerationRunner {
             // a19-150: the skyblock low-tiles census at completion — the
             // runner twin of the one-shot entries' post-`run` scan.
             self.world.scan_skyblock_low_tiles();
+            // `Main.ActiveWorldFileData.WorldId` (`WorldGen.cs:11364`).
+            self.world.world_id = self.gv.world_id;
             self.finished = Some(GenStep::Completed);
             return GenStep::Completed;
         }
@@ -11822,6 +11853,23 @@ mod tests {
         // Determinism: the same seed draws the same column.
         let again = reset_genvars(&StreamCore::new(opts.seed), &opts);
         assert_eq!(again.dungeon_location, gv.dungeon_location);
+    }
+
+    /// c3757/c3760: `WorldId` is the seed-seeded Reset draw
+    /// (`WorldGen.cs:11364` `genRand.Next(int.MaxValue)`) — same seed, same
+    /// id, in range; `run` publishes this exact value to `World.world_id`.
+    #[test]
+    fn c3757_the_reset_world_id_is_seed_deterministic() {
+        let opts = GenOptions {
+            width: 4200,
+            height: 1200,
+            seed: 0x1234_5678,
+            ..Default::default()
+        };
+        let a = reset_genvars(&StreamCore::new(opts.seed), &opts);
+        let b = reset_genvars(&StreamCore::new(opts.seed), &opts);
+        assert_eq!(a.world_id, b.world_id, "equal seeds give equal WorldId");
+        assert!(a.world_id >= 0, "WorldId is in [0, int.MaxValue)");
     }
 
     /// c3349 / a19-142: `actuallyNoTrapsForRealIMeanIt`

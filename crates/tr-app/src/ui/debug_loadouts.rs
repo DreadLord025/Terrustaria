@@ -138,7 +138,7 @@ pub fn icon_groups() -> [(f32, f32, f32); 4] {
 /// armor with `Items_Armor`. Returned as the four icon groups' resolved
 /// `ItemSlot`s (a `None` cell draws no icon, the C#'s null check `:56`).
 pub fn preview_groups(loadout: &ScenarioTestLoadout) -> [Vec<ItemSlot>; 4] {
-    let mut inventory = vec![None; 58];
+    let mut inventory = vec![None; 59];
     let mut armor = vec![None; 20];
     crate::loadout::apply_items_sparse(&mut inventory, &loadout.items_inventory, 0);
     crate::loadout::apply_items_sparse(&mut inventory, &loadout.items_ammo, 0);

@@ -792,11 +792,11 @@ pub fn style75_step(
             }
         }
     }
-    // `:35895-35898` — every non-shell member returns here.
+    // `:36277-36280` — every non-shell member returns here.
     if ty != 392 {
         return out;
     }
-    // `:35899-36054` — the 392 shell's battery.
+    // `:36281-36444` — the 392 shell's battery.
     let core = &npcs[host];
     let flag84 = core.hp > 0
         && pool_type(core) == Some(395)
@@ -807,7 +807,7 @@ pub fn style75_step(
     let dmg_ray = attack_damage_for_projectiles(ctx.difficulty, 50.0, 50.0);
     npcs[me].ai[3] = npcs[host].ai[3];
     let t = npcs[me].ai[3];
-    // `:35907-35921` — the phase-0 deathray window's ENTRY tick.
+    // `:36289-36302` — the phase-0 deathray window's ENTRY tick.
     if t >= 20.0 && t < 20.0 + 240.0 && npcs[host].ai[0] == 0.0 {
         let rel = t - 20.0;
         if flag84 && rel == 0.0 {
@@ -819,14 +819,20 @@ pub fn style75_step(
                 vx: 0.0,
                 vy: 0.0,
                 damage: dmg_ray,
-                ai0: me as f32 + 1.0, // base.whoAmI + 1 (:35917)
+                ai0: me as f32 + 1.0, // base.whoAmI + 1 (:36299)
                 ai1: 0.0,
                 scale: None,
             });
-            out.sounds.push((12, c.x, c.y)); // Item12 (:35919)
+            out.sounds.push((12, c.x, c.y)); // Item12 (:36301)
+            // `NPC.cs:36301` — the play's case-2 default-arm pitch
+            // draw (`LegacySoundPlayer.cs:632`, one `Next(-6, 7)`)
+            // fires in the same arm, right after the 447 projectile and
+            // BEFORE the battery rolls (`:36360+`) and dust draws.
+            let mut roll = |lo: i32, hi: i32| rng.next_range(lo, hi);
+            let _ = crate::sound::item_use_case2(12, 0.0, &mut roll);
         }
     }
-    // `:35922-35954` — the battery windows + the roll bounds.
+    // `:36304-36336` — the battery windows + the roll bounds.
     let mut flag85 = false;
     let mut max_value4: i32 = 1000; // the turret-side rolls
     let mut max_value5: i32 = 1000; // the cannon-side rolls
@@ -850,16 +856,16 @@ pub fn style75_step(
             max_value4 = 90;
         }
     }
-    // `:35955-35974` — the four crew-aliveness flags (true = the slot
+    // `:36337-36356` — the four crew-aliveness flags (true = the slot
     // is DEAD/absent → that emitter fires).
     let flag86 = !host_is(npcs, npcs[me].local_ai[0] as i32, 393);
     let flag87 = !host_is(npcs, npcs[me].local_ai[1] as i32, 393);
     let flag88 = !host_is(npcs, npcs[me].local_ai[2] as i32, 394);
     let flag89 = !host_is(npcs, npcs[me].local_ai[3] as i32, 394);
-    // `:35975-36000` — the turret-side (downward) emitters.
+    // `:36357-36384` — the turret-side (downward) emitters.
     if flag84 && flag85 {
         if flag86 && rng.next_max(max_value4) == 0 {
-            // `:35982-35984` — velocity X draw FIRST, then the
+            // `:36364-36367` — velocity X draw FIRST, then the
             // rotation draw, then the two muzzle draws.
             let vx = -1.0 * rng.next_double() as f32 * 3.0;
             let jitter = (rng.next_double() - 0.5) * 0.7853981852531433;
@@ -879,13 +885,13 @@ pub fn style75_step(
                 ai1: 0.0,
                 scale: None,
             });
-            out.sounds.push((39, c.x, c.y)); // Item39 (:35987)
+            out.sounds.push((39, c.x, c.y)); // Item39 (:36370)
             // `NPC.cs:36370` — the case-2 pitch draw (`:632`) runs inside
             // the same arm, before the next gate and the dust block.
             item39_pitch_draw(rng);
         }
         if flag87 && rng.next_max(max_value4) == 0 {
-            // `:35993-35995` — the right-side mirror (+X).
+            // `:36376-36379` — the right-side mirror (+X).
             let vx = rng.next_double() as f32 * 3.0;
             let jitter = (rng.next_double() - 0.5) * 0.7853981852531433;
             let v = rotated_by(Vec2::new(vx, 1.0), jitter) * 3.0;
@@ -904,15 +910,15 @@ pub fn style75_step(
                 ai1: 0.0,
                 scale: None,
             });
-            out.sounds.push((39, c.x, c.y)); // Item39 (:35998)
+            out.sounds.push((39, c.x, c.y)); // Item39 (:36382)
             // `NPC.cs:36382` — the case-2 pitch draw (`:632`).
             item39_pitch_draw(rng);
         }
     }
-    // `:36001-36026` — the cannon-side (upward) emitters.
+    // `:36385-36412` — the cannon-side (upward) emitters.
     if flag84 && flag85 {
         if flag88 && rng.next_max(max_value5) == 0 {
-            // `:36008-36010` — the −Y velocity base.
+            // `:36392-36393` — the −Y velocity base.
             let vx = -1.0 * rng.next_double() as f32 * 2.0;
             let jitter = (rng.next_double() - 0.5) * 0.7853981852531433;
             let v = rotated_by(Vec2::new(vx, -1.0), jitter) * 3.0;
@@ -931,12 +937,12 @@ pub fn style75_step(
                 ai1: 0.0,
                 scale: None,
             });
-            out.sounds.push((39, c.x, c.y)); // Item39 (:36013)
+            out.sounds.push((39, c.x, c.y)); // Item39 (:36398)
             // `NPC.cs:36398` — the case-2 pitch draw (`:632`).
             item39_pitch_draw(rng);
         }
         if flag89 && rng.next_max(max_value5) == 0 {
-            // `:36019-36021` — the right-side mirror.
+            // `:36404-36405` — the right-side mirror.
             let vx = rng.next_double() as f32 * 2.0;
             let jitter = (rng.next_double() - 0.5) * 0.7853981852531433;
             let v = rotated_by(Vec2::new(vx, -1.0), jitter) * 3.0;
@@ -955,22 +961,22 @@ pub fn style75_step(
                 ai1: 0.0,
                 scale: None,
             });
-            out.sounds.push((39, c.x, c.y)); // Item39 (:36024)
+            out.sounds.push((39, c.x, c.y)); // Item39 (:36410)
             // `NPC.cs:36410` — the case-2 pitch draw (`:632`).
             item39_pitch_draw(rng);
         }
     }
-    // `:36027-36054` — the four dead-crew dust emitters. Each gate is
+    // `:36413-36444` — the four dead-crew dust emitters. Each gate is
     // `flag && Next(8) == 0`; the spawn consumes the position draws,
     // the Next(4) type pick, the Dust.NewDust internals (the REAL pool
     // allocator) and the velocity NextDouble pair — even when the pool
     // returns the 6000 sentinel (the C# writes Main.dust[6000]).
     let c = center(&npcs[me]);
     for (flag, left, upper) in [
-        (flag86, true, false),  // :36027-36033
-        (flag87, false, false), // :36034-36040
-        (flag88, true, true),   // :36041-36047
-        (flag89, false, true),  // :36048-36054
+        (flag86, true, false),  // :36413-36420
+        (flag87, false, false), // :36421-36428
+        (flag88, true, true),   // :36429-36436
+        (flag89, false, true),  // :36437-36444
     ] {
         if flag && rng.next_max(8) == 0 {
             let mx = rng.next_range(if upper { 30 } else { 50 }, if upper { 60 } else { 70 }) as f32;
@@ -995,13 +1001,13 @@ pub fn style75_step(
                 Color::default(),
                 1.2,
             );
-            // The velocity overwrite (:36030-36032 etc): the X draw
+            // The velocity overwrite (:36416-36418 etc): the X draw
             // first, then the rotation draw; ×0.5; Y = −|Y|.
             let sx = if upper { 2.0 } else { 3.0 };
             let vx = (if left { -1.0 } else { 1.0 }) * rng.next_double() as f32 * sx;
             let jitter = (rng.next_double() - 0.5) * 0.7853981852531433;
             // NOTE: the upper pair's C# velocity base Y is +1f
-            // (:36008's missile is −1, but the DUST at :36043/:36051
+            // (:36392's missile is −1, but the DUST at :36432/:36440
             // uses +1f) — the Y flip below makes it negative anyway.
             let mut v = rotated_by(Vec2::new(vx, 1.0), jitter);
             v *= 0.5;
@@ -1168,7 +1174,7 @@ mod tests {
         assert_eq!(pool_type(&member(NpcKind::Zombie, 0.0, 0.0)), None);
     }
 
-    /// `NPC.cs:35884-35889` — the 390 first tick latches localAI[0], requests
+    /// `NPC.cs:35884-35897` — the 390 first tick latches localAI[0], requests
     /// the 391 at the truncated centre and syncs. The port then RETURNS (the
     /// documented one-tick fold, `a04-s126-3`): the C# `ai[0] = NewNPC(...)`
     /// falls straight through to the ride, so the spawn tick also snaps,
@@ -1241,7 +1247,8 @@ mod tests {
 
     /// `NPC.cs:36035-36057` — the ride: the INTEGER-half snap onto the
     /// host centre + UnitY·−14, the gfx/direction/sprite mirrors, the
-    /// timeLeft/velocity/target mirrors, DiscourageDespawn(60).
+    /// timeLeft/velocity/target mirrors (:36055-36057), DiscourageDespawn(60)
+    /// (:35894).
     #[test]
     fn the_rider_snaps_onto_the_scutlix_and_mirrors_it() {
         let w = air();
@@ -1433,7 +1440,9 @@ mod tests {
         assert_eq!((s.kind, s.damage), (449, 35));
         let jitter = (oracle.next_double() - 0.5) * 0.7853981852531433 / 3.0;
         assert!((s.vx - (jitter.cos() as f32) * 16.0).abs() < 1e-3);
-        assert_eq!(rng, oracle, "one NextDouble per shot");
+        // The 449 play's Item12 case-2 pitch draw (`NPC.cs:36273`).
+        let _ = oracle.next_range(-6, 7);
+        assert_eq!(rng, oracle, "one NextDouble + the Item12 pitch draw per shot");
         // The turret centre: the 120×90 core's centre (2060, 1545) +
         // the seat offset (60, 29) → (2120, 1574); the sound plays at
         // the centre, the muzzle is one velocity-step ahead.
@@ -1585,13 +1594,14 @@ mod tests {
 
     /// `NPC.cs:36289-36302` — the deathray: ONLY the window's entry
     /// tick (rel == 0) with the core in phase 0 spawns the 447 with
-    /// ai0 = whoAmI + 1; no draws.
+    /// ai0 = whoAmI + 1; one `Next(-6, 7)` Item12 case-2 pitch draw
+    /// (`NPC.cs:36301`).
     #[test]
     fn the_shell_fires_the_deathray_on_the_entry_tick_only() {
         let w = air();
         // A full live crew (slots 2..5) so the dead-crew dust gates
         // stay shut and the phase bridge never fires — the witness
-        // then pins ZERO draws for the deathray tick.
+        // then pins the single Item12 pitch draw for the deathray tick.
         let mut pool = vec![
             member(NpcKind::MartianSaucer, 100.0, 100.0),
             member(NpcKind::MartianSaucerCore, 2000.0, 1500.0),
@@ -1606,7 +1616,9 @@ mod tests {
         pool[1].ai[3] = 20.0; // the entry tick
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(9);
-        let witness = rng.clone();
+        let mut witness = rng.clone();
+        // The 447 play's Item12 case-2 pitch draw (`NPC.cs:36301`).
+        let _ = witness.next_range(-6, 7);
         let out = style75_step(
             &mut pool, 0, &w, &[cand(2500.0, 1500.0)], &ctx(), &mut dust, &dust_ctx(), &mut rng,
         );
@@ -1616,7 +1628,7 @@ mod tests {
         assert_eq!((s.vx, s.vy), (0.0, 0.0));
         assert_eq!(out.sounds.len(), 1);
         assert_eq!(out.sounds[0].0, 12);
-        assert_eq!(rng, witness);
+        assert_eq!(rng, witness, "the Item12 case-2 pitch draw");
         // Tick 21: inside the window but rel != 0 → nothing.
         pool[1].ai[3] = 21.0;
         let out = style75_step(

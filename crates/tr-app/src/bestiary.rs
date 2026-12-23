@@ -526,9 +526,15 @@ pub(crate) fn scan_world_for_critter_sights(app: &mut crate::app::App) {
         if n.hp <= 0 {
             continue;
         }
-        // `CountsAsACritter` — the live lifeMax + the kind's contact
-        // damage (the SetDefaults row; no ported kind overrides damage).
-        if n.max_hp > 5 || n.kind.contact_damage() != 0 {
+        // `CountsAsACritter` (`NPC.cs:6918-6928`): the live lifeMax, the
+        // kind's contact damage (the SetDefaults row; no ported kind
+        // overrides damage), and the type != 594/686 exclusions
+        // (WindyBalloon 594 / BoundTownSlimePurple 686).
+        if n.max_hp > 5
+            || n.kind.contact_damage() != 0
+            || n.kind.cs_id() == 594
+            || n.kind.cs_id() == 686
+        {
             continue;
         }
         let (nw, nh) = n.size();
@@ -562,10 +568,45 @@ pub(crate) fn scan_world_for_critter_sights(app: &mut crate::app::App) {
         }
     }
     for id in found {
-        // `RegisterWasNearby` (`:32-41`) → `SetWasSeenDirectly`
-        // (`:43-52`): the set insert + the 100 % achievement hook.
+        // `RegisterWasNearby` (`NPCWasNearPlayerTracker.cs:32-41`) →
+        // `SetWasSeenDirectly` (`:43-52`): the set insert + the 100 %
+        // achievement hook, then on the host (`netMode == 2`) the
+        // `SerializeSight(npc.netID)` broadcast when the id was new (`:37-40`).
+        let newly = !app.bestiary.was_seen_near_player(id);
         app.bestiary.set_was_seen_directly(id);
-        let _ = app.try_grant_bestiary_100_net();
+        if newly {
+            let _ = app.try_grant_bestiary_100_net();
+            let own_net = app.npcs.iter().find_map(|n| {
+                if n.hp <= 0
+                    || n.max_hp > 5
+                    || n.kind.contact_damage() != 0
+                    || n.kind.cs_id() == 594
+                    || n.kind.cs_id() == 686
+                {
+                    return None;
+                }
+                let net = if n.kind == NpcKind::Slime {
+                    n.slime.net_id()
+                } else {
+                    match n.kind.cs_id() {
+                        u16::MAX => return None,
+                        v => v as i32,
+                    }
+                };
+                (credit_id_for_net(net) == id).then_some(net)
+            });
+            if let (Some(net), crate::app::NetRole::Host(server)) = (own_net, &app.net) {
+                let msg = crate::app::netmodules::BestiaryKill {
+                    kind: 1,
+                    npc_net_id: net as i16,
+                    kill_count: 0,
+                };
+                server.broadcast(&crate::net::S2c::NetModule {
+                    module: crate::app::netmodules::module_id::BESTIARY,
+                    body: <crate::app::netmodules::BestiaryKill as crate::app::netmodules::ModuleBody>::encode(&msg),
+                });
+            }
+        }
     }
 }
 
@@ -660,7 +701,10 @@ pub fn try_entry_for_npc(
         // W4-d35 (F): the 112 Hide=true kinds fold onto
         // the head's entry (NPCID.cs DrawOffset Hide; the populator's
         // GetExclusions skips them - the Wyvern-segment precedent).
-        NpcKind::VileSpit => NpcKind::Corruptor,
+        // `ContentSamples.ModifyNPCIds` (`:949-1067`) remaps 112 not at all:
+        // its credit id stays its own "VileSpit" (`NPCID.cs`), which no entry
+        // provider reads — the death credit is inert (DetonatingBubble precedent).
+        NpcKind::VileSpit => return None,
         // W4-d35 (D): the 96/97/99/100 Hide=true kinds fold onto
         // the head's entry (NPCID.cs DrawOffset Hide; the populator's
         // GetExclusions skips them - the Wyvern-segment precedent).
@@ -1341,11 +1385,11 @@ pub fn completion_percent_gate(tracker: &WorldBestiary) -> f32 {
     seen as f32 / total as f32
 }
 
-/// `Chest.BestiaryGirl_IsFairyTorchAvailable` (`Chest.cs:3544-3559`): the
+/// `Chest.BestiaryGirl_IsFairyTorchAvailable` (`Chest.cs:3549-3564`): the
 /// Zoologist's Fairy Glowstick 4776 head row needs ALL THREE Fairy Critter
 /// entries discovered — `DidDiscoverBestiaryEntry(585)` then `(584)` then
-/// `(583)` (`:3561-3564`: `UnlockState > NotKnownAtAll_0`). The fairy
-/// critters are `CountsAsACritter` (`NPC.cs:6887-6897` — lifeMax 5, damage
+/// `(583)` (`:3566-3569`: `UnlockState > NotKnownAtAll_0`). The fairy
+/// critters are `CountsAsACritter` (`NPC.cs:6918-6928` — lifeMax 5, damage
 /// 0, `NPC.cs:16583-16607`), so the automated populator registers them
 /// with the CRITTER provider (`BestiaryDatabaseNPCsPopulator.cs:851-860`)
 /// whose unlock reads the SIGHTS tracker, not kills
@@ -1368,9 +1412,11 @@ mod tests {
 
     #[test]
     fn the_bestiary_stat_card_applies_the_populator_adjustments() {
-        // `NPCStatsReportInfoElement.OnRefreshStats` (`BestiaryDatabaseNPCsPopulator.
-        // cs:654-667`, `:757-771`): EoW HP × the normal 65 segments; the
-        // Dutchman 4 × the cannon's HP. K6-13.
+        // `NPCStatsReportInfoElement.OnRefreshStats` hooks
+        // (`BestiaryDatabaseNPCsPopulator.cs:566-587`; handlers `HideStats`
+        // `:664-667`, `AdjustEaterOfWorldStats` `:669-672`,
+        // `AdjustPirateShipStats` `:674-683`): EoW HP × the normal 65
+        // segments; the Dutchman 4 × the cannon's HP. K6-13.
         let eow = ENTRIES
             .iter()
             .find(|e| e.net_id == 13)
@@ -1378,7 +1424,7 @@ mod tests {
         let raw = crate::npc::entry_stats(eow.kind, SlimeVariant::Blue);
         // Classic (Main.Difficulty 1): the ×1 HP curve leaves the raw value.
         assert_eq!(bestiary_stats(eow, 1.0).hp, raw.hp * 65);
-        // K6-13r: an Expert/Master world reads 70 segments (`:50929-50933`);
+        // K6-13r: an Expert/Master world reads 70 segments (`:51533-51540`);
         // at Expert the EnemyMaxLifeMultiplier is ×2 (`GameDifficultyData.cs:63`)
         // and `ScaleStats_ByDifficulty_Tweaks` cuts the EoW's life to ×0.7
         // (`NPC.cs:18278-18284` `num2 = 0.7`; `:18515-18521` the banker's
@@ -1475,7 +1521,7 @@ mod tests {
     /// W4-c8 sweep — the GoldWorm's gold provider
     /// (`GoldCritterUICollectionInfoProvider.cs:21-75`): the state is
     /// max(own sight, the 357 peer's sight) — the populator's peer list
-    /// `{448: [357]}` (`BestiaryDatabaseNPCsPopulator.cs:715`) — but the
+    /// `{448: [357]}` (`BestiaryDatabaseNPCsPopulator.cs:627`) — but the
     /// entry stays tier 0 until ANY gold-critter-collection member has
     /// been seen (`:46-52`). WRITTEN, NOT RUN.
     #[test]
@@ -1531,8 +1577,15 @@ mod tests {
             1.0 / vanilla_roster_len() as f32,
             "one critter sight moves the bar"
         );
-        // The kill-only form does NOT see the sight (the two forms
-        // differ exactly on the critter rows).
+        // C#'s `Main.GetBestiaryProgressReport` (`Main.cs:67365-67381`)
+        // counts every entry whose provider is above `NotKnownAtAll_0`,
+        // critter sights included — the gate dispatch agrees with the
+        // world form. The kill-only `completion_percent` helper reads
+        // kills only, so it still reads 0.0 for the sighted critter row.
+        assert_eq!(
+            completion_percent_gate(&bestiary),
+            1.0 / vanilla_roster_len() as f32
+        );
         assert_eq!(completion_percent(&bestiary.kills), 0.0);
     }
 
@@ -1542,7 +1595,7 @@ mod tests {
     /// 546 keys (`bestiary_sorting_ids.rs`); the hidden boss-part ids
     /// (BurningSphere 25, ChaosBall 30, WallofFleshEye 114, …) are absent
     /// from it (`NPCBestiaryDrawOffset.Hide` → `GetSortedBestiaryEntriesList`
-    /// removes them, `ContentSamples.cs:771`).
+    /// removes them, `ContentSamples.cs:757`).
     #[test]
     fn k6_26_the_completion_denominator_is_the_full_vanilla_roster() {
         assert_eq!(
@@ -1574,11 +1627,11 @@ mod tests {
     }
 
     /// W4-c8 final — the GENERIC critter gate
-    /// (`NPC.CountsAsACritter`, `NPC.cs:6887-6897`): every ported
+    /// (`NPC.CountsAsACritter`, `NPC.cs:6918-6928`): every ported
     /// 5-HP/0-dmg kind auto-rides the sight provider — the Goldfish 55
     /// (the c4 lane's row, the sweep's recorded follow-up) now unlocks
     /// on sight like the crawlers, and the DD2 lane portal 549 (raw
-    /// gate passes but Hide=true → no C# entry, `NPCID.cs:4910-4915`)
+    /// gate passes but Hide=true → no C# entry, `NPCID.cs:9478`)
     /// keeps the kill provider. The cross-lane contract: c7/c9/c10/e26
     /// kinds are 5-HP/0-dmg in the C# (`NPC.cs:13601-13655` etc.) —
     /// once rowed they pass this gate with NO provider wiring.
@@ -1629,7 +1682,7 @@ mod tests {
             "55 — one sight is tier 4"
         );
         // The 549 lane portal: raw gate true but `NPCID.Sets.NPCBestiaryDrawOffset`
-        // `Hide = true` (`NPCID.cs:4910-4915`) — no `database.Entries` row
+        // `Hide = true` (`NPCID.cs:9478`) — no `database.Entries` row
         // (bestiary-roster) and no own credit.
         assert!(counts_as_a_critter(NpcKind::DD2LanePortal));
         assert!(
@@ -1643,46 +1696,67 @@ mod tests {
     }
 
     /// W4-c8 final — the gold set census: the 14-member collection
-    /// matches `NPCID.cs:10121-10125` verbatim and every collection id
-    /// opens the gate (the `TryFindingOneGoldCritterThatIsAlreadyUnlocked`
-    /// loop `:56-66`); the peer table carries all 13 registrations
-    /// (`BestiaryDatabaseNPCsPopulator.cs:703-716`) — 593 is collection-
-    /// only (no gold provider, the plain critter row). Each member's
-    /// sight + the GoldWorm's own sight unlocks 448 — proving the gate
-    /// reads the WHOLE set, not just 448's own id. WRITTEN, NOT RUN.
+    /// matches `NPCID.Sets.GoldCrittersCollection` (`NPCID.cs:4452-4456`)
+    /// verbatim and every collection id opens the gate (the
+    /// `TryFindingOneGoldCritterThatIsAlreadyUnlocked` loop `:56-66`); the
+    /// peer table carries all 13 registrations
+    /// (`BestiaryDatabaseNPCsPopulator.cs:615-632`) — 593 is collection-
+    /// only (no gold provider; its credit id is 592's "GoldGoldfish",
+    /// `ContentSamples.cs:1035`). The 357 peer sight alone carries tier 4
+    /// but the collection gate holds the entry at 0; adding the tested
+    /// member's REAL credit sight opens the gate — proving the gate reads
+    /// the WHOLE set, not just 448's own id. WRITTEN, NOT RUN.
     #[test]
     fn w4_c8_final_the_gold_collection_is_the_full_fourteen() {
         let gold = ENTRIES.iter().find(|e| e.kind == NpcKind::GoldWorm).unwrap();
-        // The collection: the C# list order (443/442/592/593/444/601/
-        // 445/446/605/447/627/613/448/539) as credit ids.
-        let collection = [
-            ("GoldBunny", 443u16),
-            ("GoldBird", 442),
-            ("GoldGoldfish", 592),
-            ("GoldGoldfishWalker", 593),
-            ("GoldButterfly", 444),
-            ("GoldDragonfly", 601),
-            ("GoldFrog", 445),
-            ("GoldGrasshopper", 446),
-            ("GoldLadyBug", 605),
-            ("GoldMouse", 447),
-            ("GoldSeahorse", 627),
-            ("GoldWaterStrider", 613),
-            ("GoldWorm", 448),
-            ("SquirrelGold", 539),
-        ];
-        for (credit, _net) in collection {
+        // The collection: the C# list order (`NPCID.cs:4452-4456`:
+        // 443/442/592/593/444/601/445/446/605/447/627/613/448/539).
+        assert_eq!(
+            crate::bestiary_data::GOLD_CRITTERS_COLLECTION.to_vec(),
+            [443, 442, 592, 593, 444, 601, 445, 446, 605, 447, 627, 613, 448, 539]
+        );
+        // 593 is remapped onto 592's credit (`ContentSamples.cs:1035`).
+        assert_eq!(credit_id_for_net(592), "GoldGoldfish");
+        assert_eq!(credit_id_for_net(593), "GoldGoldfish");
+        for &net in crate::bestiary_data::GOLD_CRITTERS_COLLECTION {
             let mut b = WorldBestiary::new();
-            // The member seen + the GoldWorm itself seen: gate opens,
-            // max(own, 357) = tier 4.
+            // The 357 peer's sight alone carries tier 4 (`:23-37`) but no
+            // collection member is seen — the gate keeps the entry at 0
+            // (`:42-52`).
+            b.set_was_seen_directly("Worm");
+            assert_eq!(
+                unlock_state_world(gold, &b),
+                UnlockState::NotKnownAtAll,
+                "{net} — the peer alone leaves the collection gate closed"
+            );
+            // The member's own credit sight (`credit_id_for_net`: 593 ->
+            // "GoldGoldfish") opens the collection gate; the peer sight
+            // then carries the state to tier 4.
+            let credit = credit_id_for_net(net);
             b.set_was_seen_directly(credit);
-            b.set_was_seen_directly("GoldWorm");
             assert_eq!(
                 unlock_state_world(gold, &b),
                 UnlockState::CanShowDropsWithDropRates,
-                "{credit} opens the collection gate"
+                "{credit} (net {net}) opens the collection gate"
             );
         }
+        // A sight outside the collection never opens the gate, even with
+        // the 357 peer seen (tier 4 state, gate shut -> tier 0).
+        let mut b_neg = WorldBestiary::new();
+        b_neg.set_was_seen_directly("Worm");
+        b_neg.set_was_seen_directly("Frog");
+        assert_eq!(
+            unlock_state_world(gold, &b_neg),
+            UnlockState::NotKnownAtAll,
+            "a non-collection critter sight leaves the gate shut"
+        );
+        // The 448 GoldWorm's own sight opens the gate by itself too.
+        let mut b_own = WorldBestiary::new();
+        b_own.set_was_seen_directly("GoldWorm");
+        assert_eq!(
+            unlock_state_world(gold, &b_own),
+            UnlockState::CanShowDropsWithDropRates
+        );
         // The peer table: 13 rows, 593 absent (collection-only), the
         // 539 squirrel the one two-peer row.
         assert_eq!(GOLD_PEER_TABLE.len(), 13);
@@ -1765,10 +1839,10 @@ mod tests {
         assert_eq!(ids.len(), ENTRIES.len());
     }
 
-    /// The town pets (`NPCID.Sets.IsTownPet`, `NPCID.cs:10118`) resolve to
+    /// The town pets (`NPCID.Sets.IsTownPet`, `NPCID.cs:4446`) resolve to
     /// their own rows — the populator's `AddTownNPCs_Manual` pass registers
-    /// all eleven (`BestiaryDatabaseNPCsPopulator.cs:833-843`) and the credit
-    /// id is `NPCID.Search.GetName(netId)` (`ContentSamples.cs:868-870`).
+    /// all eleven (`BestiaryDatabaseNPCsPopulator.cs:716-758`) and the credit
+    /// id is `NPCID.Search.GetName(netId)` (`ContentSamples.cs:854-857`).
     #[test]
     fn the_town_pet_kinds_carry_their_bestiary_rows() {
         for (kind, net, credit, name) in [
@@ -1815,25 +1889,48 @@ mod tests {
     }
 
     #[test]
-    fn the_mothron_egg_resolves_through_its_own_row_but_credits_mothron() {
-        // W4-d40 seal witness (WRITTEN NOT RUN — code-only): the g61
-        // research/273 §3 478-resolution-gap fix — the Hide=true egg
-        // (`NPCID.cs:4405-4410`) carries an own ENTRIES row so
-        // `kind_from_net_id(478)` resolves (the g8 VampireBat precedent),
-        // while the credit fold keeps `entry_for_npc` on Mothron's row.
+    fn the_mothron_egg_carries_its_own_inert_credit_id() {
+        // 1.4.6.2: the Hide=true egg 478 (`NPCID.cs:8973-8978`) has no
+        // `database.Entries` row (`GetExclusions` drops it,
+        // `BestiaryDatabaseNPCsPopulator.cs:784-800`) and
+        // `ContentSamples.ModifyNPCIds` (`:949-1067`) has no `[478]`
+        // remap, so `GetBestiaryCreditId()` (`NPC.cs:96754-96757`) is
+        // the egg's own name "MothronEgg" — no entry provider reads it.
+        // The kill-credit resolver returns None so an egg death registers
+        // no "Mothron" credit.
         let (kind, _) = crate::npc::kind_from_net_id(478)
             .expect("the egg's own row resolves the net id");
         assert_eq!(kind, NpcKind::MothronEgg);
-        let entry = entry_for_npc(NpcKind::MothronEgg, SlimeVariant::Blue);
-        assert_eq!(entry.net_id, 477, "the credit folds onto Mothron");
-        assert_eq!(entry.credit_id, "Mothron");
+        assert_eq!(credit_id_for_net(478), "MothronEgg");
+        assert!(
+            try_entry_for_npc(NpcKind::MothronEgg, SlimeVariant::Blue).is_none(),
+            "478 has no bestiary row — the egg does not credit Mothron"
+        );
+        // An egg kill leaves Mothron 477 locked; a real Mothron kill
+        // reveals it (the provider reads the "Mothron" credit).
+        let mothron = ENTRIES.iter().find(|e| e.net_id == 477).unwrap();
+        let mut egg_kills = WorldBestiary::new();
+        for _ in 0..50 {
+            egg_kills.kills.register_kill("MothronEgg");
+        }
+        assert_eq!(
+            unlock_state_world(mothron, &egg_kills),
+            UnlockState::NotKnownAtAll,
+            "MothronEgg kills never advance Mothron"
+        );
+        let mut mothron_kills = WorldBestiary::new();
+        mothron_kills.kills.register_kill("Mothron");
+        assert_ne!(
+            unlock_state_world(mothron, &mothron_kills),
+            UnlockState::NotKnownAtAll
+        );
         // The spawn keeps its own row (the Transform(479) target).
         let (kind, _) = crate::npc::kind_from_net_id(479).expect("the spawn row");
         assert_eq!(kind, NpcKind::MothronSpawn);
     }
 
     /// W4-d43 retire (F026 c0481 / a04-006) — the Owl Mimic 689 is
-    /// Hide=true (`NPCID.cs:755-761`) and folds its kill credit onto the
+    /// Hide=true (`NPCID.cs:5324`) and folds its kill credit onto the
     /// visible Owl 611 (`ContentSamples.cs:1040`,
     /// `npcBestiaryCreditIdsByNpcNetIds[689] = ...[611]`): both resolvers
     /// fold, the 689 keeps its own `cs_id` for the catch/release chain and
@@ -1849,7 +1946,7 @@ mod tests {
         assert_eq!(folded.net_id, 611);
         assert_eq!(folded.credit_id, "Owl");
         assert_eq!(NpcKind::OwlMimic.cs_id(), 689);
-        // Hide=true (`NPCID.cs:755-761`) — no bestiary grid slot.
+        // Hide=true (`NPCID.cs:5324`) — no bestiary grid slot.
         assert!(
             !crate::assets::BESTIARY_NPC_SHEET_IDS.contains(&689),
             "the Hide=true OwlMimic takes no bestiary sheet slot"
@@ -1864,13 +1961,12 @@ mod tests {
     /// F026 c0481 / a04-007 — the `ContentSamples.ModifyNPCIds` Hide-variant
     /// credit folds the roster alignment dropped with the Hide rows
     /// (`ContentSamples.cs:1005-1055`): `entry_for_npc` folds every listed
-    /// kind onto its visible twin, and the net-id-safe subset (the kinds the
-    /// port already carries a `cs_id` hand row + `texture_net_id` arm for)
-    /// also folds in `try_entry_for_npc`, so the death hook credits the twin.
-    /// The entry-only set needs cross-file hand rows before `try_entry_for_npc`
-    /// can fold it (`npc_ai_style14.rs` reads `net_id` 158; `data.rs` has no
-    /// `cs_id` rows for the DD2 tiers; `texture_net_id` falls through to
-    /// `net_id`).
+    /// kind onto its visible twin and `try_entry_for_npc` mirrors the same
+    /// arms, so the death hook credits the twin (`NPCKillsTracker.RegisterKill`
+    /// keys on `GetBestiaryCreditId()`, `NPCKillsTracker.cs:23-28`). The
+    /// fold is the CREDIT's only: `cs_id` and `texture_net_id` keep the
+    /// kind's own type/sheet (`npc_ai_style14.rs` reads `net_id` 158;
+    /// `texture_net_id` falls through to `net_id` for the DD2 tiers).
     #[test]
     fn w4_c0481_the_modify_npc_ids_folds_credit_the_visible_twins() {
         // The folds live in both resolvers:
@@ -1909,7 +2005,8 @@ mod tests {
                 "{kind:?} draw sheet stays own"
             );
         }
-        // The entry-only folds (cross-file rows pending, see the doc comment).
+        // The Hide-variant folds whose kinds have no own `cs_id` hand row:
+        // both resolvers still fold the credit onto the visible twin.
         let entry_only = [
             (NpcKind::VampireBat, NpcKind::Vampire, 159, "Vampire"),
             (NpcKind::WallCreeper, NpcKind::WallCreeperWall, 165, "WallCreeperWall"),
@@ -1935,12 +2032,17 @@ mod tests {
             assert_eq!(e.kind, twin, "{kind:?} entry fold");
             assert_eq!(e.net_id, net, "{kind:?} net id");
             assert_eq!(e.credit_id, credit, "{kind:?} credit");
+            let t = try_entry_for_npc(kind, SlimeVariant::Blue)
+                .unwrap_or_else(|| panic!("{kind:?} must resolve in try_entry_for_npc"));
+            assert_eq!(t.kind, twin, "{kind:?} try fold");
+            assert_eq!(t.net_id, net, "{kind:?} try net id");
+            assert_eq!(t.credit_id, credit, "{kind:?} try credit");
         }
     }
 
     #[test]
     fn the_frost_trio_credit_ids_follow_the_vanilla_npc_names() {
-        // `ContentSamples.cs:868-870`: the bestiary credit id is
+        // `ContentSamples.cs:854-857`: the bestiary credit id is
         // `NPCID.Search.GetName(netID)` — net 144 is `MisterStabby` and
         // net 145 is `SnowBalla` (`NPCID.cs:10965`/`:10967`), whatever
         // the port's kind names call them.

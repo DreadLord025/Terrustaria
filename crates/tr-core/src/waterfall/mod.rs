@@ -12,7 +12,7 @@ mod draw;
 use self::draw::solid_tile;
 use crate::lighting::{DynamicLight, LightMap, LightStyle};
 use crate::tile::{LiquidKind, Tile};
-use crate::tile_light::FastRandom;
+use crate::UnifiedRandom;
 use crate::world::World;
 
 /// `WaterfallManager.maxTypes`: `Images/Waterfall_0..27`.
@@ -554,6 +554,40 @@ impl WaterfallManager {
         screen: ScreenInfo,
         drew_lava: bool,
     ) -> (Vec<DynamicLight>, AmbientScan, AmbientScan) {
+        // Deterministic wrapper: seed a fresh Main.rand stand-in from the
+        // seed; the app path is [`Self::draw_with_rng`], which receives the
+        // global `Main.rand` stream (`WaterfallManager.cs:1048`/`:1061-1064`).
+        let mut sparkle_rng = UnifiedRandom::new(sparkle_seed as i32);
+        self.draw_with_rng(
+            world,
+            light,
+            style,
+            time,
+            liquid_alpha,
+            mouse_text,
+            &mut sparkle_rng,
+            screen,
+            drew_lava,
+        )
+    }
+
+    /// `WaterfallManager.Draw` on the caller's `Main.rand` stream
+    /// (`WaterfallManager.cs:1046-1065`): `TrySparkling`'s 1-in-20000 roll and
+    /// the six `Dust.NewDust` draws consume the global stream (the six draws
+    /// run only when the off-screen cull passes).
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_with_rng(
+        &mut self,
+        world: &World,
+        light: &LightMap,
+        style: &LightStyle,
+        time: f32,
+        liquid_alpha: &[f32; 15],
+        mouse_text: u8,
+        sparkle_rng: &mut UnifiedRandom,
+        screen: ScreenInfo,
+        drew_lava: bool,
+    ) -> (Vec<DynamicLight>, AmbientScan, AmbientScan) {
         for w in &mut self.waterfalls[..self.current_max] {
             w.stop_at_step = self.waterfall_dist;
         }
@@ -575,9 +609,6 @@ impl WaterfallManager {
         // the previous frame's values forward instead of resetting them.
         let mut water_ambient = self.water_ambient;
         let mut lava_ambient = self.lava_ambient;
-        // The sparkle draws use `Main.rand`; the port pins the stream to a
-        // frame-derived seed so screenshots stay deterministic.
-        let mut sparkle_rng = FastRandom::new(sparkle_seed);
         for (idx, fall_style) in [
             (0usize, 0usize),
             (2, 3),
@@ -601,7 +632,7 @@ impl WaterfallManager {
                     style,
                     time,
                     mouse_text,
-                    &mut sparkle_rng,
+                    &mut *sparkle_rng,
                     screen,
                     drew_lava,
                     &mut quads,

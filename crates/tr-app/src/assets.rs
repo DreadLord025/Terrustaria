@@ -2806,11 +2806,13 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "NPC_182",
         "NPC_195",
         "NPC_196",
-        // W4-g82 — the rope coils' trailing-chain sheets
-        // (`Main.DrawProjDirect`, `Main.cs:28546`/`:28601-28605`/
-        // `:28660-28666`): Chain16 for 171, Chain38/39 for 475,
-        // Chains_4/5 for 505, Chains_6/7 for 506 (`TextureAssets.Chains`
-        // loads `Images/Chains_<i>`, `AssetInitializer.cs:884-887`).
+        // W4-g82 — the rope coils' trailing-chain sheets (`Main.DrawProjDirect`):
+        // `Main.cs:29222-29273` — proj 171 draws `TextureAssets.Chain16`
+        // (`:29271`); `:29274-29334` — proj 475 draws `Chain38`/`Chain39`
+        // (`:29326`/`:29330`); `:29335-29394` — proj 505/506 draw
+        // `TextureAssets.Chains[4..7]` (`:29385-29391`). The sheets load as
+        // `Images/Chain16` (`AssetInitializer.cs:905`), `Images/Chain38/39`
+        // (`:927-928`) and `Images/Chains_<i>` (`:884-887`).
         "Chain16",
         "Chain38",
         "Chain39",

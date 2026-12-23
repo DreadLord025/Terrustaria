@@ -271,7 +271,8 @@ fn finish_flight(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
             // S1-P-i57 — the `ai_style1_flight` swap rides here too (the
             // replica stays byte-identical): `:20441`'s `wet ? wetVelocity :
             // velocity` via `wet_velocity` (the `:17612-17655` drag wet).
-            p.pos += crate::projectile_wet::wet_velocity(p, world);
+            let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+            p.pos += wet_disp;
         }
     } else {
         p.pos += p.vel;

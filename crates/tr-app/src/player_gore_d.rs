@@ -8,12 +8,12 @@
 //! item arms (989/2880/44-46/273/723/190/213/…) and the other enchant
 //! rows stay the dust lane's (documented).
 //!
-//! The KillMe confetti is WIRED (a08-pgd01-1): the death seam in
-//! `world_sim::npcs` (`world_sim/npcs.rs:15802-15842`) calls `death_confetti_gores` after
-//! `on_player_death_attributed` (the `DropItems`/`PlayDeathSound` pair,
-//! `Player.cs:39242-39247`) and before the head/body/leg velocity rolls
-//! (`:39275-39280`), behind the tenth-anniversary seed gate, on the
-//! `UpdatePlayers` stream — the C# position `Player.cs:39248-39274`.
+//! The KillMe confetti is WIRED (a08-pgd01-1, c5175): the `death_pipeline` in
+//! `crates/tr-app/src/death.rs` calls `death_confetti_gores` between the
+//! hardcore arm (`PlayDeathSound`, `Player.cs:39242-39247`) and the
+//! head/body/leg velocity rolls (`:39275-39280`), behind the
+//! tenth-anniversary seed gate, on the KillMe stream (`UpdatePlayers` local /
+//! `global` wire) — the C# position `Player.cs:39248-39274`.
 //!
 //! ## Scope — this commit's sites (source order)
 //!
@@ -68,7 +68,7 @@
 //!
 //! See docs/ANALYSIS.md "The player gore sites (W4-g17, wave D)".
 // W4-g17 wiring: the four item-use arms are live; the KillMe confetti is
-// wired at the death seam (a08-pgd01-1, world_sim/npcs.rs:15802-15842).
+// wired inside `death::death_pipeline` (c5175).
 
 use glam::Vec2;
 use tr_core::gore::GorePool;

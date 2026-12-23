@@ -613,7 +613,8 @@ fn move_only(p: &mut Projectile, world: &World) {
             // S1-P-i57 — the `ai_style1_flight` swap rides here too (the
             // replica stays byte-identical): `:20460-20467`'s `wet ? wetVelocity :
             // velocity` via `wet_velocity` (the `:17626-17669` drag wet).
-            p.pos += crate::projectile_wet::wet_velocity(p, world);
+            let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+            p.pos += wet_disp;
         }
     } else {
         p.pos += p.vel;

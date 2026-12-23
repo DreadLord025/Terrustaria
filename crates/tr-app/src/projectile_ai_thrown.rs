@@ -6,13 +6,13 @@
 //! `ai_style2`/`ai_spear` arms once their `proj_data` rows land. What was
 //! MISSING on the projectile side:
 //!
-//! * **aiStyle 68 — the Molotov cocktail (399)** (`Projectile.cs:30166-30239`):
+//! * **aiStyle 68 — the Molotov cocktail (399)** (`Projectile.cs:30595-30670`):
 //!   the spin, the 3-tick alpha fade-in, the 15-tick gravity, the `timeLeft<=3`
 //!   resize-to-80 prime and the wet prime; the `HandleMovement`-68 collision
-//!   (`:19780-19786`) stops the bottle and primes it instead of killing it.
-//!   The death burst (`Kill()` `:73921-73951`) spawns the three greek fires.
+//!   (`:19800-19806`) stops the bottle and primes it instead of killing it.
+//!   The death burst (`Kill()` `:75385-75393`) spawns the three greek fires.
 //! * **aiStyle 113 — the target-sticker census (W4-d12 F1)**
-//!   (`AI_113_TargetSticker` `Projectile.cs:40562-40899`): the SIX
+//!   (`AI_113_TargetSticker` `Projectile.cs:41238-41577`): the SIX
 //!   SetDefaults kinds — the Bone javelin (598), the Stardust Cell's shot
 //!   (614, the chase branch), the Daybreak (636), the Tentacle Spike (971),
 //!   the Blood Butcherer (975) and the Killing Deck card (1024, the
@@ -22,20 +22,20 @@
 //!   60·num11 ticks, and the kill on expiry / dead target. The stick pin,
 //!   the per-kind debuffs and the 6/8/10-javelin caps ride the pool's
 //!   on-hit seam ([`crate::projectile::ProjectilePool`]).
-//! * **aiStyle 36 — the bees (181/566)** (`Projectile.cs:27292-27471`): the
+//! * **aiStyle 36 — the bees (181/566)** (`Projectile.cs:27622-27802`): the
 //!   beenade's children. The alpha fade-in, the `extraUpdates` collapse, the
 //!   3-frame flutter, the 30-tick then 800-Manhattan homing scan and the
 //!   per-axis accel steering (the giant bee's 6.8/0.14 vs the bee's 6/0.1).
-//! * **aiStyle 1 — the Javelin (507)** (`AI_001`'s `:57471-57478` gravity arm,
+//! * **aiStyle 1 — the Javelin (507)** (`AI_001`'s `:58436-58443` gravity arm,
 //!   the 507/508/662/680/685 group): the 60-tick then 0.98/0.3 fall, the
 //!   default rotation and the +16 clamp. Kind-disjoint from the ai001 A/B/C
 //!   slices, the riders and the frostmoon/moonlord sets.
 //! * **The death hooks**: the water bottles' splash conversion
-//!   (`Kill()` `:77629-77645` → `WorldGen.Convert`), the beenade's bee burst
-//!   (`Kill()` `:76431-76463`), the molotov's greek-fire burst.
+//!   (`Kill()` `:79368-79384` → `WorldGen.Convert`), the beenade's bee burst
+//!   (`Kill()` `:78098-78136`), the molotov's greek-fire burst.
 //! * **The on-hit debuffs** (`StatusNPC`): the poisoned knife's 1/2 Poisoned
-//!   (`:11628-11634`), the molotov + greek fires' OnFire (`:11506-11509`), the
-//!   bone javelin's Daybroken (`:11335-11338`).
+//!   (`:11566-11572`), the molotov + greek fires' OnFire (`:11444-11447`), the
+//!   bone javelin's Daybroken (`:11272-11275`).
 //!
 //! Movement is the port's documented `HandleMovement` stand-in: the bees and
 //! the flying javelin ride the `kill_step` shape — the bee family
@@ -49,7 +49,7 @@
 //! RNG by construction (ANALYSIS "The thrown consumables (S1-P-i28)"):
 //! - The flight arms (68/36/507) and the 113 census' 598/636 draw ZERO
 //!   `Main.rand` — their only rand riders are dust/sound (the molotov's
-//!   `alpha==0` dust `:30191-30220`, the bee's frame flutter rolls nothing),
+//!   `alpha==0` dust `:30618-30651`, the bee's frame flutter rolls nothing),
 //!   skipped whole with their draws (the `ai_style2`/frostmoon precedent).
 //!   The W4-d12 F1 census round KEEPS the explicit dust draws the
 //!   614/971/975/1024 arms make IN C# ORDER (c1989): every `Dust.NewDust*`
@@ -58,12 +58,13 @@
 //!   tick-1 / stick-entry / return-latch fans, the 971 pulse jitter +
 //!   `NewDustPerfect`, the 975 pulse's `RotatedByRandom` / `NewDustPerfect`
 //!   / `CloneDust`→`NewDust` chain + clone gate + 10-dust latch ring. The
-//!   bodies ride the live `DustPool` once the dispatch passes it
-//!   (`target_sticker_step_dusted`); the legacy `target_sticker_step` entry
-//!   replays the draws only. The 1024 `Kill()` ring (`:76348-76354`) is
+//!   bodies ride the live `DustPool` through `target_sticker_step_dusted`
+//!   (the aiStyle-113 dispatch passes it the dispatch `dust`/`dust_ctx`);
+//!   the legacy `target_sticker_step` entry (witness tests) replays the
+//!   draws only. The 1024 `Kill()` ring (`:76348-76354`) is
 //!   owned once by the death-dust lane's `1024` arm.
 //! - The on-hit debuffs KEEP their explicit rolls in C# order: the poisoned
-//!   knife's `Next(2)` (`:11630`), the molotov/fire's `Next(3,7)` (`:11508`).
+//!   knife's `Next(2)` (`:11568`), the molotov/fire's `Next(3,7)` (`:11446`).
 //!   The sticker debuffs (169/189/337/344/183) are unconditional (no roll).
 //! - The beenade death burst KEEPS its draws behind the `owner ==
 //!   Main.myPlayer` gate (`:78127-78136`): the `Next(15,25)` bee count
@@ -109,22 +110,22 @@ pub(crate) fn covers_ai001(kind: u16) -> bool {
 }
 
 /// `AI_001`'s javelin (507) body. No head hook references 507 (verified by
-/// reading `:54002-55945`); 507 is NOT on the `flag3` skip list
-/// (`:55947-56032`) so the counter runs; the gravity arm is the shared
-/// 507/508/662/680/685 group (`:57471-57478`); the rotation tail is the
-/// default (`:57748-57751`, 507 is not 344/498); the clamp is the +16 bound
-/// (`:57758-57768`, `flag4` false). Movement is the kill-on-tile stand-in.
+/// reading `:54933-58760`); 507 is NOT on the `flag3` skip list
+/// (`:56908-57000`) so the counter runs; the gravity arm is the shared
+/// 507/508/662/680/685 group (`:58436-58443`); the rotation tail is the
+/// default (`:58713-58716`, 507 is not 344/498); the clamp is the +16 bound
+/// (`:58718-58734`, `flag4` false). Movement is the kill-on-tile stand-in.
 pub(crate) fn javelin_friendly_step(p: &mut Projectile, world: &World) {
-    // `:56038-56041` — `if (flag3) ai[0]++`.
+    // `:57001-57004` — `if (flag3) ai[0]++`.
     p.ai[0] += 1.0;
-    // `:57473-57477` — from `ai[0] > 60`: `velocity.X *= 0.98; Y += 0.3`.
+    // `:58438-58442` — from `ai[0] > 60`: `velocity.X *= 0.98; Y += 0.3`.
     if p.ai[0] > 60.0 {
         p.vel.x *= 0.98;
         p.vel.y += 0.3;
     }
-    // `:57750` — the default rotation (the literal 1.57).
+    // `:58715` — the default rotation (the literal 1.57).
     p.rot = p.vel.y.atan2(p.vel.x) + 1.57;
-    // `:57764-57767` — the +16 Y bound.
+    // `:58730-58733` — the +16 Y bound.
     if p.vel.y > 16.0 {
         p.vel.y = 16.0;
     }
@@ -137,7 +138,7 @@ pub(crate) fn javelin_friendly_step(p: &mut Projectile, world: &World) {
 /// integrate freely (the stuck javelin). S1-P-i57 swap point 4 — the 3
 /// callers (`javelin_friendly_step`, `bone_javelin_step`, `bee_step`) funnel
 /// through this ONE integrate: the unblocked
-/// step swaps to `wet ? wetVelocity : velocity` (`:20441` via
+/// step swaps to `wet ? wetVelocity : velocity` (`:20460-20467` via
 /// `projectile_wet::wet_velocity` — the `:17612-17655` drag while wet, the
 /// full velocity dry; the free branch stays un-scaled, the `:17476` gate).
 ///
@@ -151,7 +152,10 @@ pub(crate) fn javelin_friendly_step(p: &mut Projectile, world: &World) {
 /// blocked axes (`TileCollision` zeroes them, so `velocity != lastVelocity`
 /// is the blocked-and-nonzero test) reverse from `lastVelocity` and
 /// `UpdatePosition` (`:20466`) integrates the bounced step; only a spent
-/// `penetrate <= 0` falls through to the kill.
+/// `penetrate <= 0` falls through to the kill. The 307 (aiStyle 36) takes
+/// its own arm (`:18948-18959`): while `ai[1] < 5` it increments `ai[1]`,
+/// reverses the blocked axes (no penetrate decrement, no damage change) and
+/// dies on contact only once `ai[1] >= 5`.
 fn kill_step(p: &mut Projectile, world: &World) {
     if !p.tile_collide {
         p.pos += p.vel;
@@ -202,31 +206,51 @@ fn kill_step(p: &mut Projectile, world: &World) {
                 }
             }
             // `UpdatePosition` `:20466` (`position += velocity`; the bee
-            // kinds that reach here are dry — the water drown at `:27294-
-            // 27297` kills them first).
+            // kinds that reach here are dry — the water drown at `:27624-
+            // 27627` kills them first).
+            p.pos += p.vel;
+        } else if p.kind == 307 && p.ai[1] < 5.0 {
+            // `:18948-18959` — the 307 (aiStyle 36) bounce arm: `ai[1]++`,
+            // reverse the blocked axes from `lastVelocity`, no penetrate
+            // decrement or damage change; `UpdatePosition` `:20466`
+            // integrates the bounced step.
+            let last = p.vel;
+            p.ai[1] += 1.0;
+            if hit_x && last.x != 0.0 {
+                p.vel.x = -last.x;
+            }
+            if hit_y && last.y != 0.0 {
+                p.vel.y = -last.y;
+            }
             p.pos += p.vel;
         } else {
             // The final else arm `:19869-19873` (`position += velocity;
-            // Kill();` — the stand-in keeps the kill-only contract).
+            // Kill();`): advance by the post-collision velocity (the blocked
+            // axis zeroed) before the kill latches.
+            p.pos += Vec2::new(
+                if hit_x { 0.0 } else { p.vel.x },
+                if hit_y { 0.0 } else { p.vel.y },
+            );
             p.kill_time_left = p.time_left;
             p.active = false;
             p.time_left = 0;
         }
     } else {
-        p.pos += crate::projectile_wet::wet_velocity(p, world);
+        let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+        p.pos += wet_disp;
     }
 }
 
-/// `AI()`'s aiStyle-68 arm (`Projectile.cs:30166-30239`) for the molotov
+/// `AI()`'s aiStyle-68 arm (`Projectile.cs:30595-30670`) for the molotov
 /// cocktail (399) AND the Ale (669, W4-d7 F4), then the `HandleMovement`-68
-/// collision (`:19780-19786`). The two kinds share the spin/fade/gravity/prime
+/// collision (`:19800-19806`). The two kinds share the spin/fade/gravity/prime
 /// flight; only the `alpha == 0` dust window differs, and both arms are wired
-/// on the live pool: the 399's single fire dust (`flag34`, `:30191-30207`)
+/// on the live pool: the 399's single fire dust (`flag34`, `:30620-30637`)
 /// rides `projectile_trail_dust::molotov_fire_dust` (ONE type-6 NewDust = 6
 /// internals + the type-6 tweak = 7 draws), and the 669's `flag35` branch
-/// (`:30209-30220`) rides `proj_trail_dust::trail_669` (2 dusts x (offset
+/// (`:30638-30651`) rides `proj_trail_dust::trail_669` (2 dusts x (offset
 /// NextFloat + 6 NewDust internals + scale NextFloat + colour Next(2)) = 18
-/// draws). The wet prime (`:30235-30238`) folds dry (no liquid-wet flag).
+/// draws). The wet prime (`:30666-30669`) folds dry (no liquid-wet flag).
 pub(crate) fn molotov_step(
     p: &mut Projectile,
     world: &World,
@@ -234,20 +258,20 @@ pub(crate) fn molotov_step(
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
-    // `:30168` — `rotation += 0.25 * direction`.
+    // `:30597` — `rotation += 0.25 * direction`.
     p.rot += 0.25 * p.direction as f32;
-    // `:30169-30170` — the kind flags.
+    // `:30598-30599` — the kind flags.
     let flag35 = p.kind == ALE;
-    // `:30171` — `ai[0]++`.
+    // `:30600` — `ai[0]++`.
     p.ai[0] += 1.0;
-    // `:30172-30179` — from `ai[0] >= 3`: `alpha -= 40`, clamp 0.
+    // `:30601-30608` — from `ai[0] >= 3`: `alpha -= 40`, clamp 0.
     if p.ai[0] >= 3.0 {
         p.alpha -= 40;
         if p.alpha < 0 {
             p.alpha = 0;
         }
     }
-    // `:30180-30188` — from `ai[0] >= 15`: `Y += 0.2` (clamp 16), `X *= 0.99`.
+    // `:30609-30617` — from `ai[0] >= 15`: `Y += 0.2` (clamp 16), `X *= 0.99`.
     if p.ai[0] >= 15.0 {
         p.vel.y += 0.2;
         if p.vel.y > 16.0 {
@@ -255,10 +279,10 @@ pub(crate) fn molotov_step(
         }
         p.vel.x *= 0.99;
     }
-    // `:30189-30221` — the `alpha == 0` dust window. The 399's fire dust
-    // (`flag34`, `:30191-30207`) draws nothing at the call site — skipped.
+    // `:30618-30652` — the `alpha == 0` dust window. The 399's fire dust
+    // (`flag34`, `:30620-30637`) draws nothing at the call site — skipped.
     if p.alpha == 0 && flag35 {
-        // `:30209-30220` — the Ale's ember pair re-armed on the live pool
+        // `:30638-30651` — the Ale's ember pair re-armed on the live pool
         // (F8-1); the emitter owns the 3-draw order per dust.
         let c = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
         crate::proj_trail_dust::trail_669(
@@ -271,7 +295,7 @@ pub(crate) fn molotov_step(
             world,
         );
     }
-    // `:30189-30207` — W4-g63: the 399's `alpha == 0` fire dust RE-ARMED
+    // `:30618-30637` — W4-g63: the 399's `alpha == 0` fire dust RE-ARMED
     // (flag34; the 669's flag35 block is kind > 400, W4-g64's).
     if p.alpha == 0 && p.kind == MOLOTOV_COCKTAIL {
         crate::projectile_trail_dust::molotov_fire_dust(
@@ -279,9 +303,9 @@ pub(crate) fn molotov_step(
             p.rot, rng, dust, dust_ctx, world,
         );
     }
-    // `:30222` — `spriteDirection = direction`.
+    // `:30653` — `spriteDirection = direction`.
     p.sprite_direction = p.direction;
-    // `:30223-30234` — `timeLeft <= 3`: the prime — `tileCollide=false`,
+    // `:30654-30665` — `timeLeft <= 3`: the prime — `tileCollide=false`,
     // `alpha=255`, resize to 80x80 about the centre, `knockBack=8`.
     if p.time_left <= 3 {
         p.tile_collide = false;
@@ -293,11 +317,11 @@ pub(crate) fn molotov_step(
         p.pos = Vec2::new(cx - 40.0, cy - 40.0);
         p.knock_back = 8.0;
     }
-    // `:30235-30238` — `wet && timeLeft > 3`: prime early.
+    // `:30666-30669` — `wet && timeLeft > 3`: prime early.
     if p.wet && p.time_left > 3 {
         p.time_left = 3;
     }
-    // The `HandleMovement`-68 collision (`:19780-19786`): on a solid tile the
+    // The `HandleMovement`-68 collision (`:19800-19806`): on a solid tile the
     // bottle stops (`velocity *= 0`), goes opaque and primes (`timeLeft=3`).
     // It does NOT die on the tile — the primed bottle bursts via the AI above.
     if p.tile_collide {
@@ -322,9 +346,10 @@ pub(crate) fn molotov_step(
             p.alpha = 255;
             p.time_left = 3;
         } else {
-            // S1-P-i57 — `:20441`'s wet swap on the unblocked aiStyle-68
+            // S1-P-i57 — `:20460-20467`'s wet swap on the unblocked aiStyle-68
             // move (`wet_velocity`: the `:17612-17655` drag while wet).
-            p.pos += crate::projectile_wet::wet_velocity(p, world);
+            let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+            p.pos += wet_disp;
         }
     } else {
         p.pos += p.vel;
@@ -379,15 +404,16 @@ fn sticker_dust_color(i: i32) -> Color {
 /// `Dust.NewDust*` sites each spend six `Dust.NewDust` internal `Main.rand`
 /// draws (`Dust.cs:177-180,182,197`) between the call-site argument
 /// `NextFloat`s (`Projectile.cs:41317-41318`, `:41370-41371`, `:41473-41474`,
-/// `:41492-41505`, `:41515-41522`, `:41560-41561`):
+/// `:41492-41505`, `:41516-41523`, `:41560-41561`):
 /// - [`StickerDust::Pool`] spawns the bodies through the live pool (the
-///   `DustPool::new_dust*`/`clone_dust` internals own the six draws) via
-///   [`target_sticker_step_dusted`];
+///   `DustPool::new_dust*`/`clone_dust` internals own the six draws — plus
+///   the Dust.cs screen-rectangle cull and maxDustToDraw pressure gates) via
+///   [`target_sticker_step_dusted`], which the live aiStyle-113 dispatch in
+///   `projectile.rs` calls with its `dust`/`dust_ctx`;
 /// - [`StickerDust::DrawsOnly`] replays the six draws on the caller's stream
 ///   at the same positions (slot-0 / on-screen / no pressure draw, the
 ///   common case) while keeping the dust bodies skipped — the legacy
-///   [`target_sticker_step`] entry, whose `projectile.rs:44098` dispatch
-///   caller is outside this job's file (wiring remainder in the report).
+///   [`target_sticker_step`] entry, kept for the witness tests.
 enum StickerDust<'a> {
     Pool {
         dust: &'a mut DustPool,
@@ -525,8 +551,8 @@ impl<'a> StickerDust<'a> {
     }
 }
 
-/// The 1024 card's 4-tick frame machine (`Projectile.cs:40579-40589` /
-/// `:40851-40861`): `frameCounter++`, `> 3` wraps the frame at `projFrames`.
+/// The 1024 card's 4-tick frame machine (`Projectile.cs:41255-41267` /
+/// `:41529-41541`): `frameCounter++`, `> 3` wraps the frame at `projFrames`.
 fn card_frame_machine(p: &mut Projectile) {
     p.frame_counter += 1;
     if p.frame_counter > 3 {
@@ -592,11 +618,10 @@ pub(crate) fn target_sticker_step(
 
 /// The `DustPool`-wired entry of [`target_sticker_step`] (c1989): identical
 /// behaviour, but the aiStyle-113 dust bodies are emitted through `dust` (the
-/// six `Dust.NewDust` internals land inside `DustPool::new_dust*`, C# order).
-/// Wiring remainder: `projectile.rs:44098` must call this variant with the
-/// dispatch's `dust`/`dust_ctx` (the aiStyle-68 arm passes the same pair at
-/// `:44065-44071`).
-#[allow(dead_code)] // cross-file wiring pending (projectile.rs:44098, not F480's file)
+/// six `Dust.NewDust` internals land inside `DustPool::new_dust*`, C# order,
+/// with the Dust.cs screen-rectangle cull and maxDustToDraw gates). This is
+/// the entry the live aiStyle-113 dispatch in `projectile.rs` calls with the
+/// dispatch's `dust`/`dust_ctx`.
 pub(crate) fn target_sticker_step_dusted(
     p: &mut Projectile,
     world: &World,

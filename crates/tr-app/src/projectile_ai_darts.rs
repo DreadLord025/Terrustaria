@@ -333,11 +333,13 @@ fn crystal_bounce(
         // the 477 arm does not return, so the bounce tick integrates the
         // REFLECTED (and possibly retargeted) velocity: `position +=
         // wetVelocity` when wet else `position += velocity` (`:20460-20467`).
-        p.pos += crate::projectile_wet::wet_velocity(p, world);
+        let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+        p.pos += wet_disp;
     } else {
         // S1-P-i57 — the unblocked move rides `:20441`'s wet swap
         // (`wet_velocity`: the `:17612-17655` drag while wet).
-        p.pos += crate::projectile_wet::wet_velocity(p, world);
+        let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+        p.pos += wet_disp;
     }
 }
 
@@ -404,7 +406,8 @@ fn move_kill_on_tile(p: &mut Projectile, world: &World) {
         } else {
             // S1-P-i57 — the `ai_style1_flight` swap (`:20441`'s wet arm via
             // `wet_velocity`; dry byte-identical).
-            p.pos += crate::projectile_wet::wet_velocity(p, world);
+            let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+            p.pos += wet_disp;
         }
     } else {
         p.pos += p.vel;
@@ -473,7 +476,8 @@ pub(crate) fn sphere_pulse(p: &mut Projectile, rng: &mut dyn DropRng, world: &Wo
     }
     // The movement: tileCollide false — pure integration. S1-P-i57:
     // `wet_velocity` (the `:17476` free-move gate keeps it un-scaled).
-    p.pos += crate::projectile_wet::wet_velocity(p, world);
+    let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+    p.pos += wet_disp;
 }
 
 /// `AI()`'s aiStyle-34 arm (`Projectile.cs:27136-27188`) — the fireworks

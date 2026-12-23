@@ -927,7 +927,7 @@ fn npc_tex_if_packed(atlas: &Atlas, name: &str) -> Option<BgTex> {
 }
 
 /// The rotation-census predicate (test-only witnesses): the C#'s generic
-/// draw rotates EVERY NPC by `npc.rotation` (`Main.cs:25512`), and the body
+/// draw rotates EVERY NPC by `npc.rotation` (`Main.cs:26089`), and the body
 /// does too (J3-2 removed the old second whitelist). The PumpkingBlade chain
 /// arm (`Main.cs:23093-23128`, drawn ahead of the body) is unconditional on
 /// rotation per F534 c2119; this list survives only as the per-wave rotation
@@ -1002,7 +1002,7 @@ pub(crate) fn npc_rotation_allowed(kind: NpcKind) -> bool {
             // fix12-boss-draw (#40) — the Plantera head's aim roll:
             // `npc_ai_plantera` writes `rotation = atan2(dy, dx)` every
             // tick (`NPC.cs:31864-31865`), and the C#'s generic draw
-            // rotates every NPC (`Main.cs:26632`). The hook/tentacle
+            // rotates every NPC (`Main.cs:26089`). The hook/tentacle
             // aim writes ride the same generic draw (`NPC.cs:32238`
             // /`:32359`); Phase 3 `update_eye_of_cthulhu` and the two
             // mechanical eyes' shortest-path aim (`:19982`/`:26412`/
@@ -1018,11 +1018,11 @@ pub(crate) fn npc_rotation_allowed(kind: NpcKind) -> bool {
             // roll: `update_skeletron` writes `rotation = vx / 15`
             // (`NPC.cs:22051`) and `rotation += facing * 0.3` in the
             // charge/enraged states (`:22178`/`:22265`); the C#'s
-            // generic draw rotates every NPC (`Main.cs:26632`).
+            // generic draw rotates every NPC (`Main.cs:26089`).
             | NpcKind::SkeletronHead
             // Betsy's body roll (`AI_110_Betsy`'s `AngleTowards`
             // tail, `NPC.cs:62256-62301`) — the C#'s generic draw
-            // rotates every NPC by `npc.rotation` (`Main.cs:26632`).
+            // rotates every NPC by `npc.rotation` (`Main.cs:26089`).
             | NpcKind::DD2Betsy
             // The Destroyer family (`AI_037`'s follower snap +
             // velocity tilt, `NPC.cs:50021-50033`/`:50206`) and the
@@ -1041,7 +1041,7 @@ pub(crate) fn npc_rotation_allowed(kind: NpcKind) -> bool {
             // W4-d38 sheets phase (b2/b4) — the rotation whitelist:
             // ONLY kinds whose ported AI/FindFrame writes `rotation`
             // join (the C#'s generic draw rotates every NPC,
-            // `Main.cs:26632`, but the port gates per kind). The
+            // `Main.cs:26089`, but the port gates per kind). The
             // style-8 casters (281-286, `NPC.cs:20817-21376`), the
             // style-3 shooters (287/290-296), the style-1 slime hops
             // (302/304/333-336) and the style-7 critters
@@ -1170,33 +1170,29 @@ pub(crate) fn npc_rotation_allowed(kind: NpcKind) -> bool {
             | NpcKind::Pupfish
             | NpcKind::Dolphin
             // W4-c10 merge fold: the waterfowl swimmers' flight tilt
-            // (the FindFrame vx*0.1, NPC.cs:73772-73886) + the GoldBird's
-            // flight tilt + the GoldButterfly's flap tilt + the crawlers'
-            // airborne tilt (the c8/c10 superset - the canonical kinds).
+            // (the FindFrame vx*0.1, NPC.cs:73772-73886). The GoldBird /
+            // GoldButterfly / crawler rows already sit in the W4-d40/d34
+            // blocks above (the c8/c10 superset - the canonical kinds).
             | NpcKind::Duck2
             | NpcKind::DuckWhite2
             | NpcKind::Seagull2
             | NpcKind::Grebe2
-            | NpcKind::GoldButterfly
             // W4-c9 merge fold: the snail trio's quadrant rotation +
             // ease (the AI_067 Collision_MoveSnailOnSlopes replacement,
-            // NPC.cs:92568-92571) + the GoldBird's vx*0.1 tilt (the
-            // case-442 FindFrame, :73630). The Shimmerfly is c7's row.
+            // NPC.cs:92568-92571); the GoldBird's vx*0.1 tilt (the
+            // case-442 FindFrame, :73630) is the W4-d40 row above. The
+            // Shimmerfly is c7's row.
             | NpcKind::Snail
             | NpcKind::GlowingSnail
             | NpcKind::MagmaSnail
-            | NpcKind::GoldBird
             // W4-c8 merge fold: the crawling critters' airborne tilt
             // (the FindFrame vx*0.1 / digger aim writes, NPC.cs:72774-
-            // 72883); the canonical d40 kinds ride c8's machine now.
+            // 72883); the canonical d40 kinds (GoldWorm,
+            // EnchantedNightcrawler, Grubby, Sluggy, Buggy) ride c8's
+            // machine now and sit in the W4-d40 block above.
             | NpcKind::Worm
             | NpcKind::TruffleWorm
             | NpcKind::TruffleWormDigger
-            | NpcKind::GoldWorm
-            | NpcKind::EnchantedNightcrawler
-            | NpcKind::Grubby
-            | NpcKind::Sluggy
-            | NpcKind::Buggy
             | NpcKind::Maggot
             // W4-c7 merge fold: the Shimmerfly's velocity tilt (the
             // aiStyle-64 arm's rotation = velocity.X * 0.3 tail,
@@ -1204,8 +1200,6 @@ pub(crate) fn npc_rotation_allowed(kind: NpcKind) -> bool {
             | NpcKind::Shimmerfly
             | NpcKind::DD2LightningBug
             | NpcKind::GoldGoldfishWalker
-            | NpcKind::Seagull2
-            | NpcKind::Grebe2
             | NpcKind::Owl
             | NpcKind::BloodSquid
             | NpcKind::GoblinShark
@@ -1312,7 +1306,7 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         prime: npc_tex(atlas, "NPC_127"),
         retinazer: npc_tex(atlas, "NPC_125"),
         spazmatism: npc_tex(atlas, "NPC_126"),
-        eye_laser: npc_tex_if_packed(atlas, "EyeLaser"),
+        eye_laser: npc_tex(atlas, "Eye_Laser"),
         extra_289: npc_tex_if_packed(atlas, "Extra_289"),
         plantera: npc_tex(atlas, "NPC_262"),
         brain: npc_tex(atlas, "NPC_266"),
@@ -5313,7 +5307,15 @@ fn armor_effect_ghosts(
             // velocity.Y != 0f && !SlimeDontHyperJump` arms the shadow. The
             // port's mount id is the `Mount.Type`; only type 3 (the slime
             // mount) carries the row — the 50 slime variant does not.
-            3 => player.vy != 0.0,
+            3 => {
+                // `Player.cs:4111-4121`: SlimeDontHyperJump = mount.Active &&
+                // mount.IsConsideredASlimeMount && wetSlime > 0 && !controlJump
+                // (mount.Active holds inside this block).
+                let slime_dont_hyper_jump = player.mount.is_considered_a_slime_mount()
+                    && player.wet_slime > 0
+                    && !player.control_jump;
+                player.vy != 0.0 && !slime_dont_hyper_jump
+            }
             _ => false,
         };
         if dash_shadow {
@@ -5323,10 +5325,22 @@ fn armor_effect_ghosts(
             set(true, false, true, false, false);
         }
     }
+    // `Player.cs:37410-37413`: the Dead-Cells down-dash arms the shadow.
+    if player.is_performing_down_dash() {
+        set(false, false, true, false, false);
+    }
     // `Player.cs:37168-37173`: stoned/stealthed players clear the outline,
     // shadow and subtle flags (the forbidden/lokis arms stay).
     drop(set);
     if player.stoned || player.stealth != 1.0 {
+        flags.0 = false;
+        flags.2 = false;
+        flags.4 = false;
+    }
+    // `LegacyPlayerRenderer.cs:300-304`: an invisible player clears the
+    // outline, shadow and subtle flags before the afterimage loops (the
+    // forbidden/lokis/basilisk/EOC passes stay, as in the C#).
+    if player.invis {
         flags.0 = false;
         flags.2 = false;
         flags.4 = false;
@@ -5347,7 +5361,15 @@ fn armor_effect_ghosts(
         }
     }
     let (out, forb, shadow, lokis, subtle) = flags;
-    let basilisk = player.basilisk_charge > 0.0;
+    // `Player.cs:37401-37404`: the Basilisk trail arms only while mounted on
+    // type 14 above half RunSpeed (the C# flag resets every PlayerFrame,
+    // `:36278`); `basilisk_charge` is the copy count alone
+    // (`LegacyPlayerRenderer.cs:409`), so a stale charge after dismount must
+    // not keep the branch on.
+    let basilisk = player
+        .mount
+        .data()
+        .is_some_and(|m| m.id == 14 && player.vx.abs() > player.mount.run_speed() / 2.0);
     if !(out || forb || shadow || lokis || subtle || basilisk) {
         return out_ghosts;
     }
@@ -14385,6 +14407,51 @@ mod f460_tests {
         );
     }
 
+    /// p00764 — `SetArmorEffectVisuals` gates: invis clears outline/shadow/
+    /// subtle (`LegacyPlayerRenderer.cs:300-304`), the slime mount 3 shadow
+    /// requires `!SlimeDontHyperJump` (`Player.cs:37385`, `:4111-4121`), the
+    /// Dead-Cells down-dash arms the shadow (`:37410-37413`), and the
+    /// Basilisk trail requires an active mount 14 above `RunSpeed/2`
+    /// (`:37401-37404`), not a stale charge.
+    #[test]
+    fn p00764_armor_effect_visuals_gates() {
+        let w = world();
+        let shadow_set = [102, 101, 100];
+        let mut p = Player::spawn(&w);
+        p.stealth = 1.0;
+        // Invis clears the outline/shadow/subtle flags.
+        assert_eq!(armor_effect_ghosts(&p, shadow_set, 0.0, 9).len(), 3);
+        p.invis = true;
+        assert!(armor_effect_ghosts(&p, shadow_set, 0.0, 9).is_empty());
+        p.invis = false;
+
+        // Down-dash arms the shadow.
+        p.is_performing_jump_down_dash = true;
+        assert_eq!(armor_effect_ghosts(&p, [0, 0, 0], 0.0, 9).len(), 3);
+        p.is_performing_jump_down_dash = false;
+
+        // Slime mount type 3, wet and jump released -> SlimeDontHyperJump
+        // suppresses the shadow; holding jump arms it.
+        assert!(p.mount.set_mount(3, false).is_some());
+        p.vy = 1.0;
+        p.wet_slime = 5;
+        p.control_jump = false;
+        assert!(armor_effect_ghosts(&p, [0, 0, 0], 0.0, 9).is_empty());
+        p.control_jump = true;
+        assert_eq!(armor_effect_ghosts(&p, [0, 0, 0], 0.0, 9).len(), 3);
+
+        // Basilisk: a stale charge without the type-14 mount draws nothing.
+        let _ = p.mount.dismount();
+        p.basilisk_charge = 1.0;
+        assert!(armor_effect_ghosts(&p, [0, 0, 0], 0.0, 9).is_empty());
+        // Active mount 14 above RunSpeed/2 -> 3 copies from basiliskCharge*3.
+        assert!(p.mount.set_mount(14, false).is_some());
+        p.vx = p.mount.run_speed() / 2.0;
+        assert!(armor_effect_ghosts(&p, [0, 0, 0], 0.0, 9).is_empty());
+        p.vx = p.mount.run_speed() / 2.0 + 1.0;
+        assert_eq!(armor_effect_ghosts(&p, [0, 0, 0], 0.0, 9).len(), 3);
+    }
+
     /// c2097 (a16-025) — the ghost copies pass the `DrawPlayer` shadow into
     /// the draw set (`LegacyPlayerRenderer.cs:296/457/471`), so the
     /// shadow-gated layers drop and every colour is scaled by `1 - shadow`
@@ -14703,11 +14770,13 @@ mod f462_tests {
         assert!((anchor[1] - (n.y + h * 0.5 + 80.0)).abs() < 1e-4);
     }
 
-    /// c2123 (a16-084) — the Retinazer's `EyeLaser` sheet is not in
-    /// `assets.rs`'s `STATIC_SHEET_NAMES` yet, so `npc_tex_if_packed` keeps
-    /// the NPC pass's debug assert quiet until the packing row lands.
+    /// c2123 (a16-084) — the Retinazer's `EyeLaser` sheet (`Images/Eye_Laser`,
+    /// AssetInitializer.cs:874) is packed in `assets.rs`'s
+    /// `STATIC_SHEET_NAMES`, so the lookup resolves from the packed atlas;
+    /// `NpcAssets::default()` still starts `None`.
     #[test]
     fn f462_eye_laser_field_defaults_to_none_until_packed() {
+        assert!(crate::assets::STATIC_SHEET_NAMES.contains(&"Eye_Laser"));
         let a = NpcAssets::default();
         assert!(a.eye_laser.is_none());
     }

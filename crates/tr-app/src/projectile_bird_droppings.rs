@@ -16,8 +16,11 @@
 //!   frost-shot precedent, `projectile_frost_shots.rs`), but the DRAWS
 //!   ride the pool's `UpdateProjectiles` stream in the C#'s exact order —
 //!   the 480 flame drop's census convention (`projectile_ai_darts.rs::
-//!   flame_drop_dust`): per iteration ONE `Next(2)` then ONE `NextFloat`,
-//!   two iterations per tick;
+//!   flame_drop_dust`): per iteration the six `Dust.NewDust` internals
+//!   (`Dust.cs:177-182`, `:197`: `Next(1)`, `Next(1)`, `Next(-20, 21)` x2,
+//!   `Next(3)`, `Next(-20, 21)`; type 329 has no per-type tweak, and
+//!   `ChildSafety.Disabled` is true), then ONE `Next(2)` then ONE
+//!   `NextFloat` — 8 draws per iteration, 16 per tick;
 //! * the player-intersect kill (`:40678-40689`): the int-truncated
 //!   10x10 rect vs every active-and-alive player's int-truncated rect,
 //!   XNA `Rectangle.Intersects` (strict edges) → `Kill()`. The port has
@@ -93,10 +96,18 @@ pub(crate) fn bird_droppings_step(
         p.vel.y = 16.0;
     }
     // `:40661-40677` — the two-dust trail's draw census: per iteration
-    // the `Next(2)` gate THEN the branch's one `NextFloat` (both branches
-    // draw exactly one float — the scale roll), in order. The dust
+    // `Dust.NewDust(Center, 1, 1, 329)` spends its six internal draws
+    // (`Dust.cs:177-182`, `:197`; the 1x1 box clamps to 5), THEN the
+    // `Next(2)` gate and the branch's one `NextFloat` (both branches draw
+    // exactly one float — the scale roll), in order. The dust
     // spawns/velocity writes are the documented visual skip.
     for _ in 0..2 {
+        let _ = rng.next_max(1); // `Dust.cs:177` position.X (w clamped to 5)
+        let _ = rng.next_max(1); // `Dust.cs:178` position.Y (h clamped to 5)
+        let _ = rng.next_range(-20, 21); // `Dust.cs:179` velocity.X
+        let _ = rng.next_range(-20, 21); // `Dust.cs:180` velocity.Y
+        let _ = rng.next_max(3); // `Dust.cs:182` frame.Y
+        let _ = rng.next_range(-20, 21); // `Dust.cs:197` scale
         let _ = rng.next_range(0, 2);
         let _ = rng.next_float();
     }
@@ -221,8 +232,9 @@ mod tests {
     }
 
     /// `Projectile.cs:40656-40660` + `:40661-40677` — the 0.3 gravity /
-    /// 16 cap and the draw census: exactly TWO (Next(2), NextFloat) pairs
-    /// per tick, in order, whether or not the gate hits.
+    /// 16 cap and the draw census: per iteration `Dust.NewDust`'s six
+    /// internal draws (`Dust.cs:177-182`, `:197`), then one Next(2), then
+    /// one NextFloat (both branches draw the scale) — 16 draws per tick.
     #[test]
     fn the_drop_falls_and_censuses_two_dust_rolls() {
         let w = world();
@@ -233,10 +245,24 @@ mod tests {
             assert_eq!(p.vel.y, 1.3, "the 0.3 gravity (:40656)");
             assert_eq!(
                 rng.draws,
-                vec!["range", "float", "range", "float"],
-                "gate {gate}: one Next(2) + one NextFloat per dust"
+                vec![
+                    "range", "range", "range", "range", "range", "range", "range", "float",
+                    "range", "range", "range", "range", "range", "range", "range", "float",
+                ],
+                "gate {gate}: six Dust.NewDust draws + Next(2) + NextFloat per dust"
             );
-            assert_eq!(rng.ranges, vec![(0, 2), (0, 2)]);
+            let one = vec![
+                (0, 1),
+                (0, 1),
+                (-20, 21),
+                (-20, 21),
+                (0, 3),
+                (-20, 21),
+                (0, 2),
+            ];
+            let mut all = one.clone();
+            all.extend(one);
+            assert_eq!(rng.ranges, all);
             assert!(p.active);
             assert_eq!(p.pos, Vec2::new(1000.0, 1001.3), "the free integrate");
         }

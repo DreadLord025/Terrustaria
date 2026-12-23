@@ -234,9 +234,9 @@ pub struct UiPulse {
     pub inventory_back: [f32; 4],
     /// `ItemSlot.Options.HighlightNewItems` (`ItemSlot.cs:2160`, K1-6).
     pub highlight_new_items: bool,
-    /// `Item.newAndShiny` (`Item.cs:319`) for the player grid slots
-    /// (`crate::item::INV` = 50), K1-6.
-    pub new_and_shiny: [bool; 50],
+    /// `Item.newAndShiny` (`Item.cs:316`) for the full `Player.inventory`
+    /// (`crate::inv::INV_SLOTS` = 58: grid + coins + ammo), K1-6.
+    pub new_and_shiny: [bool; crate::inv::INV_SLOTS],
 }
 
 impl Default for UiPulse {
@@ -259,7 +259,7 @@ impl Default for UiPulse {
             expert_mode: false,
             inventory_back: [1.0; 4],
             highlight_new_items: false,
-            new_and_shiny: [false; 50],
+            new_and_shiny: [false; crate::inv::INV_SLOTS],
         }
     }
 }
@@ -1693,8 +1693,15 @@ pub fn draw_hud(
                 *custom_currency_for_savings = crate::custom_currency::CURRENCY_NONE;
             }
         }
-        // `num20 = 174 + Main.mH` (`Main.cs:41146`).
-        let num20 = 174.0 + m_h;
+        // `num20 = 174 + Main.mH` (`Main.cs:41146`), collapsed by
+        // `(int)(56 * inventoryScale * (num19 - 9))` when `screenHeight < 950
+        // && num19 >= 10` (`Main.cs:42231-42240`) — the same origin the click
+        // arm and `mouse_interface_now` use.
+        let num20 = inventory::equip_page_base_y(
+            screen.y,
+            m_h,
+            inventory::ExtraAccessoryShow::of(player),
+        );
         // `Main.DrawPageIcons(num20 - 32)` (`Main.cs:41154`). K10-27: the hover
         // gate reads the carried stack like the click table.
         let page_tab = chrome::draw_page_icons(

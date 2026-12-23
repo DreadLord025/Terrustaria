@@ -43,9 +43,11 @@
 //!   shared fighter tail).
 //!
 //! Deliberate stand-ins (the `update_martian_shooter` precedent, recorded in
-//! ANALYSIS): the ambient moan arms (`:58018`, `c1061`) ride the sim's
-//! separate `fighter_walker_kind` pre-pass, which still excludes these four
-//! (cross-file remainder); the expert-mode / type-586 hop
+//! ANALYSIS): the idle counter (`:57797-57826`) and the ambient moan arms
+//! (`:58018`, `c1061`) for these four ride the sim's separate
+//! `fighter_walker_kind` pre-pass (the four kinds are listed there, so
+//! `dungeon_shooter_ai` does not tick `ai[3]` itself); the expert-mode /
+//! type-586 hop
 //! (`:60844-60897`) is the shared scan's documented skip; `confused`
 //! (`:59888`) reads the buff engine's Confused (31).
 
@@ -88,8 +90,9 @@ fn octant(ax: f32, ay: f32) -> f32 {
 }
 
 /// One fixed step of `AI_003_Fighters` for the four dungeon shooters: the
-/// shared head (the `directionY` level-edge flip, the `flag6` sample, the
-/// idle/stuck `ai[3]` counter), the chase/despawn gate, the shooter block,
+/// shared head (the `directionY` level-edge flip and the `flag6` sample; the
+/// idle/stuck `ai[3]` counter and the ambient moans ride the sim's
+/// `fighter_walker_kind` pre-pass), the chase/despawn gate, the shooter block,
 /// the `ai[2] <= 0` walk ladder, the unconditional obstacle scan tail and
 /// the integration. The caller's `rng` is the `UpdateNPCs` stream.
 pub fn dungeon_shooter_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut UnifiedRandom) {
@@ -102,29 +105,10 @@ pub fn dungeon_shooter_ai(npc: &mut Npc, world: &World, player: &Player, rng: &m
     let flag6 = npc.vx == 0.0 && !npc.just_hit;
     // `:57797-57826` — the shared idle/stuck counter (60 cap; the
     // `:57759-57795` `flag10` switch freezes 291-293 while `ai[2] > 0`,
-    // 290 ticks every tick). The port's preamble stamped `old_x = x` before
-    // dispatch (`npc.rs:13139`), so the previous tick's pre-move x is
-    // recovered as `x - vx`: `walker_integrate` leaves `x = prev + vx`
-    // when it moved the body and zeroes `vx` with `x` untouched when the
-    // X step collided.
-    let player_intersects = npc.x < player.x + player.width
-        && npc.x + w > player.x
-        && npc.y < player.y + player.height
-        && npc.y + h > player.y;
-    npc.ai[3] = crate::ambient_sound::fighter_idle_counter(
-        npc.kind.cs_id() as i32,
-        npc.ai[2],
-        npc.ai[3],
-        npc.vx,
-        npc.vy,
-        npc.facing,
-        npc.x,
-        npc.x - npc.vx,
-        npc.just_hit,
-        player_intersects,
-    );
-    // `:58014-58080` — the chase gate / discouraged wander (the
-    // `:58016-58046` moan arms are the sim's separate moan pre-pass).
+    // 290 ticks every tick) and the `:58014-58046` ambient moans run in
+    // the sim's `fighter_walker_kind` pre-pass (`world_sim/npcs.rs`), which
+    // admits these four kinds; `npc.ai[3]` is already current here.
+    // `:58014-58080` — the chase gate / discouraged wander.
     let id = npc.kind.cs_id();
     if npc.ai[3] < 60.0 && crate::npc_ai::fighters_not_discouraged(npc, world) {
         let cand = crate::npc_target::session_candidate_for(player, npc.kind);
@@ -190,9 +174,12 @@ pub fn dungeon_shooter_ai(npc: &mut Npc, world: &World, player: &Player, rng: &m
     }
     let num163 = (cooldown / 2) as f32;
     if npc.ai[2] > 0.0 {
-        // `:59895` — `if (flag18) TargetClosest()`: `flag18 = type == 426`
-        // (`:59762`) is false for these four; the facing update is the
-        // chase gate's `:58047` TargetClosest above.
+        // `:59763` — `flag19 = true`; only type 411 clears it (`:59766-59775`,
+        // `ai[1] <= 220`), so for 290-293 `:59895-59898` `if (flag19)
+        // TargetClosest()` runs every aiming tick (flag18 = type == 426 is a
+        // different flag).
+        let cand = crate::npc_target::session_candidate_for(player, npc.kind);
+        crate::npc_target::target_closest(npc, world, &[cand], true, 3, 0);
         // `:59899` — the fire at the half-cooldown.
         if npc.ai[1] == num163 {
             // `:59970` — the aim origin: the body's centre (the Paladin 10 up).
@@ -411,56 +398,148 @@ mod tests {
     }
 
     /// F102 c1062 — the `AI_003_Fighters` idle/stuck counter
-    /// (`NPC.cs:57797-57826`) is ticked at the head for 290-293: 291-293
+    /// (`NPC.cs:57797-57826`) ticks for 290-293 through the sim's
+    /// `fighter_walker_kind` pre-pass (the module no longer ticks it): 291-293
     /// freeze while `ai[2] > 0` (`flag10`, `:57768-57770`), the Paladin 290
     /// ticks every tick; an idle body (same X) increments, a moving one
     /// (`|vx| > 0.9`) decrements.
     #[test]
     fn c1062_idle_counter_ticks_and_freezes_per_type() {
+        for kind in [
+            NpcKind::Paladin,
+            NpcKind::SkeletonSniper,
+            NpcKind::TacticalSkeleton,
+            NpcKind::SkeletonCommando,
+        ] {
+            assert!(
+                crate::ambient_sound::fighter_walker_kind(kind),
+                "{kind:?} rides the fighter_walker_kind pre-pass"
+            );
+        }
+        // 291 (`flag10`): ai[2] > 0 freezes the counter at the head read.
+        assert_eq!(
+            crate::ambient_sound::fighter_idle_counter(
+                291, 3.0, 10.0, 0.0, 0.0, 1, 600.0, 600.0, false, false
+            ),
+            10.0,
+            "291-293 freeze while ai[2] > 0"
+        );
+        // 290 is not in the flag10 list: it ticks even with ai[2] > 0.
+        assert_eq!(
+            crate::ambient_sound::fighter_idle_counter(
+                290, 3.0, 10.0, 0.0, 0.0, 1, 600.0, 600.0, false, false
+            ),
+            11.0,
+            "290 ticks every tick"
+        );
+        // Idle (vx == 0): ai[3]++.
+        assert_eq!(
+            crate::ambient_sound::fighter_idle_counter(
+                293, 0.0, 10.0, 0.0, 0.0, 1, 600.0, 600.0, false, false
+            ),
+            11.0,
+            "an idle body increments the counter"
+        );
+        // Moving (|vx| > 0.9, with the facing): ai[3]--.
+        assert_eq!(
+            crate::ambient_sound::fighter_idle_counter(
+                293, 0.0, 10.0, 0.95, 0.0, 1, 600.0, 500.0, false, false
+            ),
+            9.0,
+            "a moving body decrements the counter"
+        );
+        // Player Hitbox.Intersects resets the counter (`NPC.cs:57823-57826`)
+        // on int-truncated rectangles: NPC 600.5..618.5 vs player 618.2..
+        // 638.2 truncates to 600..618 and 618..638 → no overlap (618 < 618
+        // false); the raw float test would have overlapped.
+        let nx = 600.5f32 as i32;
+        let px = 618.2f32 as i32;
+        assert!(!(nx < px + 20 && nx + 18 > px), "int hitboxes do not overlap");
+        assert_eq!(
+            crate::ambient_sound::fighter_idle_counter(
+                293, 0.0, 10.0, 0.0, 0.0, 1, 600.0, 600.0, false, false
+            ),
+            11.0,
+            "no reset without the int overlap"
+        );
+        assert_eq!(
+            crate::ambient_sound::fighter_idle_counter(
+                293, 0.0, 10.0, 0.0, 0.0, 1, 600.0, 600.0, false, true
+            ),
+            0.0,
+            "a real overlap resets ai[3]"
+        );
+    }
+
+    /// c9908/c9909 — the `:58018-58021` ambient moan arm draws one `Next(1000)`
+    /// per qualifying tick for 291-293 (not 290) through the pre-pass.
+    #[test]
+    fn c9908_moan_roll_paid_for_291_to_293_only() {
+        for t in [291, 292, 293] {
+            let mut rng = UnifiedRandom::new(1);
+            let mut witness = UnifiedRandom::new(1);
+            let _ = witness.next_max(1000);
+            crate::ambient_sound::fighter_ambient_moans(
+                t,
+                0.0,
+                true,
+                0.0,
+                &mut rng,
+                &mut |_, _, _| {},
+            );
+            assert_eq!(rng.peek(), witness.peek(), "type {t} pays one Next(1000)");
+        }
+        let mut rng = UnifiedRandom::new(1);
+        let before = rng.peek();
+        crate::ambient_sound::fighter_ambient_moans(
+            290,
+            0.0,
+            true,
+            0.0,
+            &mut rng,
+            &mut |_, _, _| {},
+        );
+        assert_eq!(rng.peek(), before, "290 is not in the :58018 list");
+        for (idle, shimmer) in [(60.0, 0.0), (0.0, 1.0)] {
+            crate::ambient_sound::fighter_ambient_moans(
+                292,
+                idle,
+                true,
+                shimmer,
+                &mut rng,
+                &mut |_, _, _| {},
+            );
+            assert_eq!(
+                rng.peek(),
+                before,
+                "closed gate (ai[3]={idle}, shimmer={shimmer}) draws nothing"
+            );
+        }
+    }
+
+    /// c9910-c9917 — `:59895-59898` `if (flag19) TargetClosest()` runs every
+    /// tick while `ai[2] > 0` (flag19 is true for 290-293), so the facing
+    /// follows the player even when the chase gate is off (`ai[3] >= 60`).
+    #[test]
+    fn c9910_aim_state_retargets_with_chase_gate_off() {
         let w = ground();
         let mut player = Player::spawn(&w);
         for _ in 0..120 {
             player.update(&w, crate::player::PlayerInput::default());
         }
-        player.x = 800.0;
-        player.y = 40.0 * TILE_PX - crate::player::HEIGHT;
         player.stealth = 0.0;
         player.item_animation_active = false;
-        let px = player.x;
-        // 291 (`flag10`): ai[2] > 0 freezes the counter at the head read (the
-        // sleep exit clears ai[2] later in the same tick).
-        let mut sniper =
-            Npc::new(NpcKind::SkeletonSniper, px - 200.0, 40.0 * TILE_PX - 40.0, 1, 0.0);
-        sniper.on_ground = true;
-        sniper.ai[2] = 3.0;
-        sniper.ai[3] = 10.0;
-        dungeon_shooter_ai(&mut sniper, &w, &player, &mut UnifiedRandom::new(1));
-        assert_eq!(sniper.ai[3], 10.0, "291-293 freeze while ai[2] > 0");
-        // 290 is not in the flag10 list: it ticks even with ai[2] > 0.
-        let mut paladin =
-            Npc::new(NpcKind::Paladin, px - 200.0, 40.0 * TILE_PX - 62.0, 1, 0.0);
-        paladin.on_ground = true;
-        paladin.ai[2] = 3.0;
-        paladin.ai[3] = 10.0;
-        dungeon_shooter_ai(&mut paladin, &w, &player, &mut UnifiedRandom::new(1));
-        assert_eq!(paladin.ai[3], 11.0, "290 ticks every tick");
-        // Idle (vx == 0): ai[3]++.
-        let mut idle =
-            Npc::new(NpcKind::SkeletonCommando, px - 200.0, 40.0 * TILE_PX - 40.0, 1, 0.0);
-        idle.on_ground = true;
-        idle.ai[3] = 10.0;
-        dungeon_shooter_ai(&mut idle, &w, &player, &mut UnifiedRandom::new(1));
-        assert_eq!(idle.ai[3], 11.0, "an idle body increments the counter");
-        // Moving (|vx| > 0.9, with the facing): ai[3]--.
-        let mut moving =
-            Npc::new(NpcKind::SkeletonCommando, px - 200.0, 40.0 * TILE_PX - 40.0, 1, 0.0);
-        moving.on_ground = true;
-        moving.facing = 1;
-        moving.sprite_dir = 1;
-        moving.vx = 0.95;
-        moving.ai[3] = 10.0;
-        dungeon_shooter_ai(&mut moving, &w, &player, &mut UnifiedRandom::new(1));
-        assert_eq!(moving.ai[3], 9.0, "a moving body decrements the counter");
+        player.x = 800.0;
+        player.y = 40.0 * TILE_PX - crate::player::HEIGHT;
+        let mut n = Npc::new(NpcKind::SkeletonSniper, 820.0, 40.0 * TILE_PX - 40.0, 1, 0.0);
+        n.on_ground = true;
+        n.facing = 1;
+        n.sprite_dir = 1;
+        n.ai[2] = 3.0;
+        n.ai[3] = 60.0; // chase gate closed
+        n.ai[1] = 10.0;
+        dungeon_shooter_ai(&mut n, &w, &player, &mut UnifiedRandom::new(1));
+        assert_eq!(n.facing, -1, "TargetClosest faces the player left of the body");
     }
 
     /// F102 c1062 — the `AI_003_Fighters` walk ladder (`NPC.cs:60407-60483`):

@@ -399,7 +399,7 @@ fn apply_scene_forces(
 /// is the C# `GameViewMatrix.Zoom = ForcedMinimumZoom * Clamp(GameZoomTarget,
 /// 1, 2)` (`Main.cs:63704`) — the `world_sim/camera.rs` `view_frame` twin
 /// (private there, `:82-92`).
-fn camera_scaled_rect(camera: Vec2, screen: Vec2, zoom: f32) -> (Vec2, Vec2) {
+pub(crate) fn camera_scaled_rect(camera: Vec2, screen: Vec2, zoom: f32) -> (Vec2, Vec2) {
     let render_zoom = App::forced_minimum_zoom((screen.x, screen.y)) * zoom;
     let q = (render_zoom / (1.0 / 128.0)).round_ties_even() * (1.0 / 128.0);
     let half = screen * 0.5;

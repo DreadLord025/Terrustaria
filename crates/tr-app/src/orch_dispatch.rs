@@ -1,6 +1,6 @@
 //! W4-d54j — the orchestrator dispatch router port:
 //! `ParticleOrchestrator.SpawnParticlesDirect`
-//! (`ParticleOrchestrator.cs:162-416`) for the d54-owned first-40 lane
+//! (`GameContent/Drawing/ParticleOrchestrator.cs:162-416`) for the d54-owned first-40 lane
 //! (research/67 + 370), shaped after e4's `orchestrator_dust.rs::spawn_orchestra`
 //! (its `:775` match). MERGER NOTE: this module IS the `_ => {}` arm of
 //! e4's router — e4 keeps its 16 lane-owned kinds (1/3/5/7/8/9/10/12/13/
@@ -22,17 +22,19 @@
 //! ARGUMENT draws run INLINE at the queue site, the bodies defer to the
 //! pass-tail drain that calls this router on the SAME stream.
 //!
-//! The four line-emitter wrappers (`Spawn_UFOLaser`/`MagnetSphereBolt`/
-//! `HeatRay`/`Shadowbeam`, `:1950-1994`) are dust-free methods routing
-//! through `SpawnHelper_SpawnInLine` (`:1996-2014`) →
-//! `SpawnHelper_SpawnSingleLineDust` (`:2016-2026`, site 28) — ported
-//! here on the batch-7 helpers. StormLightning's bolt generation is the
-//! documented renderer seam: the `:1038` `settings.PositionInWorld =
-//! EndPosition` write-back means the CALLER pre-resolves the bolt end
-//! into `settings.position` before the drain; the camera-punch
-//! NextFloat (`:1041`) + `Main.NewLightning` thunder draws
-//! (`Main.cs:58712-58726`) are consumed by the caller in order
-//! (research/67 landing record).
+//! The four line-emitter wrappers (`Spawn_UFOLaser` 1956-1963 /
+//! `MagnetSphereBolt` 1965-1974 / `HeatRay` 1976-1985 / `Shadowbeam`
+//! 1987-2000) are dust-free methods routing
+//! through `SpawnHelper_SpawnInLine` (`:2002-2022`) →
+//! `SpawnHelper_SpawnSingleLineDust` (`:2024-2034`, site 28) — ported
+//! here on the batch-7 helpers. StormLightning (`Spawn_StormLightning`
+//! `:1027-1166`) runs the FULL arm through
+//! `orch_dust_lightning::storm_lightning`: the `:1040` `Prepare` bolt
+//! generation + `EmitSpawnDust`, the `:1042` `settings.PositionInWorld =
+//! EndPosition` write-back, the `!weapon` camera-punch NextFloat
+//! (`:1045`) + `Main.NewLightning` thunder draws (`:1047`,
+//! `Main.cs:60342-60369`), then the `:1052-1165` tile-sweep/explosion
+//! tail at the resolved EndPosition.
 //!
 //! WRITTEN NOT RUN (code-only mode).
 

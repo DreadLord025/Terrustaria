@@ -35,6 +35,7 @@ pub const CATEGORY_DUPLICATION: u8 = 1;
 pub const CATEGORY_RESEARCH: u8 = 2;
 pub const CATEGORY_TIME: u8 = 3;
 pub const CATEGORY_WEATHER: u8 = 4;
+pub const CATEGORY_DIFFICULTY: u8 = 5;
 pub const CATEGORY_PERSONAL: u8 = 6;
 
 /// `Main.inventoryScale` while the duplication grid draws
@@ -166,17 +167,23 @@ pub struct JourneyMenu {
     /// `UISliderBase.CurrentLockedSlider` (`UISliderBase.cs:13`) — the
     /// frame-to-frame drag latch of `UIVerticalSlider` (`UIVerticalSlider.cs:
     /// 41-74`): `:42-45` clears it on `!Main.mouseLeft || IgnoreMouseInterface`,
-    /// `:71-74` locks the aimed (hovered) slider while the latch is free, and
+    /// `:71-74` locks the aimed (hovered) slider at the END of the frame, and
     /// `:54-70` then writes `_slideKeyboardAction(sliderValueThatWasSet)` every
-    /// held frame even off the bar — note `sliderValueThatWasSet` is the `out`
-    /// param that stays `0f` when the bar is not hovered (`:83,135-140`), so
-    /// the off-bar held frames re-apply the bottom, not the pointer value.
+    /// held frame — while locked, `usageLevel == 1` forces `flag = true`
+    /// (`:119-122`), so `sliderValueThatWasSet` is the clamped mouse-Y lerp
+    /// (`:135-140`) even off the bar (above => 1.0, below => 0.0).
     /// Only one slider panel is open at a time (`time_sub` / `weather_sub` /
-    /// `personal_sub` / category 5), so a single bool replaces the C#
+    /// `personal_sub` / `CATEGORY_DIFFICULTY`), so a single bool replaces the C#
     /// element-identity comparison; each held-drag arm keeps its own panel
     /// guard. `false` = no press captured the slider. a13-jour-01-2.
     #[allow(dead_code)] // the held-drag arms live in `crate::app::journey_clicks`
     pub slider_lock: bool,
+    /// `UIVerticalSlider._alreadyHovered` (`UIVerticalSlider.cs:27,123-134`):
+    /// the bar hover-enter sound-12 latch (only one slider is mounted at once).
+    pub slider_hovered: bool,
+    /// `UIVerticalSlider._soundedUsage` (`UIVerticalSlider.cs:25,60-69`): the
+    /// once-per-held-drag sound-12 latch; cleared when the lock/button drops.
+    pub slider_sounded_usage: bool,
 }
 
 impl Default for JourneyMenu {
@@ -212,6 +219,8 @@ impl Default for JourneyMenu {
             hovered_difficulty_icon: -1,
             scroll_hover: false,
             slider_lock: false,
+            slider_hovered: false,
+            slider_sounded_usage: false,
         }
     }
 }
@@ -2221,7 +2230,7 @@ pub fn draw(
         _ => {
             // `RefreshElementsOrder` (`UICreativePowersMenu.cs:432-435`):
             // the difficulty slider (option 5) appends its slider element.
-            if m.category == 5 {
+            if m.category == CATEGORY_DIFFICULTY {
                 draw_difficulty_slider(
                     r,
                     lookups,
@@ -2284,7 +2293,7 @@ fn main_button_tooltip(i: usize, m: &JourneyMenu, powers: &CreativePowers) -> Op
         _ => return None,
     };
     let suffix = if i == 6 {
-        if m.category == 5 { "_Opened" } else { "_Closed" }
+        if m.category == CATEGORY_DIFFICULTY { "_Opened" } else { "_Closed" }
     } else if m.category == MAIN_OPTIONS[i] {
         "Opened"
     } else {

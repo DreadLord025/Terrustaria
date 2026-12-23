@@ -1,14 +1,14 @@
 //! S1-G-1 wave B: the rope back-draw pass — `TileDrawing.DrawTile_BackRope`
-//! (`TileDrawing.cs:3766-3784`). When a platform / planter (380) / minecart
+//! (`GameContent/Drawing/TileDrawing.cs:3798-3816`). When a platform / planter (380) / minecart
 //! track (314) cell sits on a rope column, the rope's vertical segment sprite
 //! is drawn BEHIND the cell: source rect `(90, (tileY + tileX) % 3 * 18)` of
 //! the rope tile's sheet (the three connector rows at X 90 on the 18 px grid),
 //! tinted with the CELL's `drawData.tileLight` but textured/painted from the
 //! rope tile found at the column's top end (`Main.tile[tileX, topRopeY]`,
-//! `:3776`/`:3780`).
+//! `:3808`/`:3812`).
 //!
 //! The rope tiles themselves (213 Rope, 214 Chain, 353 VineRope, 365 SilkRope,
-//! 366 WebRope, 449/450/451, 504 MysticSnakeRope — `Main.cs:9313-9321`) draw
+//! 366 WebRope, 449/450/451, 504 MysticSnakeRope — `Main.cs:9599-9607`) draw
 //! their vertical segments through the ordinary `DrawSingleTile` pass; this
 //! module is only the rope-specific behind-the-cell draw plus its
 //! `WorldGen.IsRope`/`GetRopeEnds` probes.
@@ -20,13 +20,13 @@
 //! witness-pinned reference incl. the pure reframe-request output (the d56
 //! inlined-table convention, the coil module's IsRope twin precedent); the
 //! production framing runs the core copy, whose square-reframe callers
-//! subsume the :81923-81930 neighbour requests.
+//! subsume the :83434-83441 neighbour requests.
 //!
 //! WIRED (S1-G-1f, 2026-11-19): `render/tiles.rs::draw_tiles` calls
 //! [`wants_back_rope`] + [`draw_back_rope`] after the visibility gates and
 //! before the cell's own sprite — the `DrawBasicTile` dispatch site
-//! (`TileDrawing.cs:1511-1514`, before the platform sprite) and
-//! `DrawTile_MinecartTrack` (`:3792`) share the one gated hook. Draw order
+//! (`GameContent/Drawing/TileDrawing.cs:1531-1534`, before the platform sprite) and
+//! `DrawTile_MinecartTrack` (`:3824`, the call inside the method at `:3818-3819`) share the one gated hook. Draw order
 //! and framing are untouched by this module; the draw reads only world
 //! state (already covered by the G6 key's `world_revision`).
 use crate::assets;
@@ -37,13 +37,13 @@ use tr_core::tiledata as td;
 use tr_core::{TILE_PX, World};
 use tr_render::{Atlas, SpriteRenderer};
 
-/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9688-9694`).
+/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9640-9647`).
 #[inline]
 fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     !(x < fluff || x >= world.width - fluff || y < fluff || y >= world.height - fluff)
 }
 
-/// `WorldGen.GetRopeEnds` (`WorldGen.cs:70026-70072`), verbatim: scan up to
+/// `WorldGen.GetRopeEnds` (`WorldGen.cs:70786-70833`), verbatim: scan up to
 /// `range_to_check` cells above for the first active rope tile, then scan
 /// down from that top end. The second loop's start `j = 1 + (y - topRopeY)`
 /// resumes one cell below `y` when a top was found — and when none was
@@ -60,7 +60,7 @@ pub(crate) fn rope_ends(
 ) -> (i32, i32) {
     let mut top_rope_y = -1;
     let mut bottom_rope_y = -1;
-    // WorldGen.cs:70030-70050
+    // WorldGen.cs:70790-70810
     let mut i = 1;
     while i <= range_to_check && in_world(world, x, y - i, 0) {
         let Some(tile) = world.tile(x, y - i) else {
@@ -78,7 +78,7 @@ pub(crate) fn rope_ends(
         }
         i += 1;
     }
-    // WorldGen.cs:70051-70071
+    // WorldGen.cs:70811-70832
     let mut j = 1 + (y - top_rope_y);
     while j <= range_to_check + 1 && in_world(world, x, top_rope_y + j, 0) {
         let Some(tile) = world.tile(x, top_rope_y + j) else {
@@ -100,9 +100,9 @@ pub(crate) fn rope_ends(
 }
 
 /// `WorldGen.IsRope(x, y, out topRopeY, out bottomRopeY, rangeToCheck = 5)`
-/// (`WorldGen.cs:70081-70104`). Returns `(is_rope, top_rope_y, bottom_rope_y)`.
+/// (`WorldGen.cs:70842-70865`). Returns `(is_rope, top_rope_y, bottom_rope_y)`.
 /// A rope tile itself answers `true` with BOTH ends left at `-1` (the early
-/// return at `:70090-70093` never runs `GetRopeEnds`) — the draw below then
+/// return at `:70851-70854` never runs `GetRopeEnds`) — the draw below then
 /// finds no tile at row `-1` and draws nothing, exactly like the C#'s
 /// `Main.tile[tileX, -1] == null` arm.
 pub(crate) fn is_rope(world: &World, x: i32, y: i32) -> (bool, i32, i32) {
@@ -115,7 +115,7 @@ pub(crate) fn is_rope(world: &World, x: i32, y: i32) -> (bool, i32, i32) {
     if td::TILE_ROPE.has(tile.kind) {
         return (true, -1, -1);
     }
-    // WorldGen.cs:70094-70097: only the minecart track (314), the planter
+    // WorldGen.cs:70855-70858: only the minecart track (314), the planter
     // (380) and platforms probe the column.
     if tile.kind != 314 && tile.kind != 380 && !td::SET_PLATFORMS.has(tile.kind) {
         return (false, -1, -1);
@@ -125,8 +125,8 @@ pub(crate) fn is_rope(world: &World, x: i32, y: i32) -> (bool, i32, i32) {
 }
 
 /// The `DrawBasicTile` / `DrawTile_MinecartTrack` dispatch gate: the back-rope
-/// draw runs for the planter and platforms (`TileDrawing.cs:1511-1514`) and
-/// unconditionally for the minecart track (`:3792`, type 314).
+/// draw runs for the planter and platforms (`GameContent/Drawing/TileDrawing.cs:1531-1534`) and
+/// unconditionally for the minecart track (`:3824`, type 314).
 #[inline]
 pub(crate) fn wants_back_rope(kind: u16) -> bool {
     kind == 380 || kind == 314 || td::SET_PLATFORMS.has(kind)
@@ -134,23 +134,23 @@ pub(crate) fn wants_back_rope(kind: u16) -> bool {
 
 /// The resolved back-rope sprite of one cell: which sheet/paint to draw and
 /// which connector row. `kind`/`paint` come from the rope tile at the TOP end
-/// (`TileDrawing.cs:3776-3780` — `GetTileDrawTexture(tile, …)` keys on that
-/// tile's `type`/`color()`, `:1434-1441`), NOT from the platform cell.
+/// (`TileDrawing.cs:3808-3812` — `GetTileDrawTexture(tile, …)` keys on that
+/// tile's `type`/`color()`, `:1454-1461`), NOT from the platform cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct BackRopeDraw {
     pub kind: u16,
     pub paint: u8,
-    /// Always 90 — the connector column of the rope sheets (`:3781`).
+    /// Always 90 — the connector column of the rope sheets (`:3811`).
     pub src_x: i16,
-    /// `(tileY + tileX) % 3 * 18` (`:3779`) — the 18 px-grid row.
+    /// `(tileY + tileX) % 3 * 18` (`:3811`) — the 18 px-grid row.
     pub src_y: i16,
 }
 
-/// `DrawTile_BackRope`'s decision chain (`TileDrawing.cs:3766-3784`):
-/// the `InWorld(tileX, tileY, 1)` gate (`:3768`), `IsRope` (`:3774`), the
-/// top-end tile lookup (`:3776-3777`) and the source rect (`:3779-3781`).
-/// The C#'s `topRopeY = tileX` init (`:3772`) is dead — `IsRope` assigns its
-/// out params at entry (`WorldGen.cs:70083-70084`).
+/// `DrawTile_BackRope`'s decision chain (`GameContent/Drawing/TileDrawing.cs:3798-3816`):
+/// the `InWorld(tileX, tileY, 1)` gate (`:3800`), `IsRope` (`:3806`), the
+/// top-end tile lookup (`:3808-3809`) and the source rect (`:3811-3813`).
+/// The C#'s `topRopeY = tileX` init (`:3804`) is dead — `IsRope` assigns its
+/// out params at entry (`WorldGen.cs:70844-70845`).
 pub(crate) fn back_rope_cell(world: &World, tile_x: i32, tile_y: i32) -> Option<BackRopeDraw> {
     if !in_world(world, tile_x, tile_y, 1) {
         return None;
@@ -171,7 +171,7 @@ pub(crate) fn back_rope_cell(world: &World, tile_x: i32, tile_y: i32) -> Option<
 
 /// The draw hook the tiles pass calls at the dispatch sites: pushes the
 /// 16x16 back-rope quad at the cell's world position, tinted with the CELL's
-/// raw `drawData.tileLight` (`:3781` — the light is the platform's, before
+/// raw `drawData.tileLight` (`:3813` — the light is the platform's, before
 /// `GetFinalLight`; the actuation ghost never rides this draw) and flipped by
 /// the cell's `tileSpriteEffect`. Returns the quad count (0 or 1).
 pub(crate) fn draw_back_rope(
@@ -207,6 +207,22 @@ pub(crate) fn draw_back_rope(
     1
 }
 
+/// XNA origin-centred link quad in screen pixels (`Main.cs:29969`): size is
+/// `sheet * zoom` (scale 1f under the zooming world batch) and the instance
+/// top-left is `p - R(rot) * (size * 0.5)`.
+fn hook_link_quad(p: [f32; 2], sheet: [f32; 2], zoom: f32, rot: f32) -> ([f32; 2], [f32; 2]) {
+    let sz = [sheet[0] * zoom, sheet[1] * zoom];
+    let os = [sz[0] * 0.5, sz[1] * 0.5];
+    let (sr, cr) = rot.sin_cos();
+    (
+        [
+            p[0] - (os[0] * cr - os[1] * sr),
+            p[1] - (os[0] * sr + os[1] * cr),
+        ],
+        sz,
+    )
+}
+
 /// The `Main.DrawProj` aiStyle-7 arm (`Main.cs:29200-29229`): the grappling
 /// hook's chain links. Starting at the hook CENTER, the walk steps 12 px
 /// toward `mounted_center` (the player's `MountedCenter`, `Main.cs:27936`)
@@ -226,6 +242,8 @@ pub(crate) fn draw_hook_chain(
     screen: Vec2,
     hook_center: Vec2,
     mounted_center: Vec2,
+    style: &LightStyle,
+    anim_time: f32,
 ) -> u32 {
     let Some(uv) = r.sheets.get("Chain").copied() else {
         return 0;
@@ -260,7 +278,7 @@ pub(crate) fn draw_hook_chain(
         dy = mounted_center.y - v.y;
         let tx = (v.x / TILE_PX) as i32;
         let ty = (v.y / TILE_PX) as i32;
-        let c = if light.w > 0 && light.h > 0 {
+        let raw = if light.w > 0 && light.h > 0 {
             light.get(
                 tx.clamp(light.x0, light.x0 + light.w - 1),
                 ty.clamp(light.y0, light.y0 + light.h - 1),
@@ -268,14 +286,15 @@ pub(crate) fn draw_hook_chain(
         } else {
             [1.0; 3]
         };
+        // `Lighting.GetColor` (`Lighting.cs:222-250`): GlobalBrightness x1.2
+        // plus the engine transforms, not the raw pre-transform sample.
+        let c = style.shade(raw, tx, ty, anim_time);
+        // `EntitySpriteDraw(..., origin = sheet * 0.5, scale = 1f)` in the
+        // zooming world batch (`Main.cs:29969`): quad = sheet * zoom and the
+        // instance top-left is `p - R(rot) * (size * 0.5)`.
         let p = to_screen(v);
-        r.push_ui_sprite_rot(
-            [p[0] - sheet[0] * 0.5, p[1] - sheet[1] * 0.5],
-            [sheet[0], sheet[1]],
-            uv,
-            [c[0], c[1], c[2], 1.0],
-            rot,
-        );
+        let (tl, sz) = hook_link_quad(p, sheet, zoom, rot);
+        r.push_ui_sprite_rot(tl, sz, uv, [c[0], c[1], c[2], 1.0], rot);
         pushed += 1;
     }
     pushed
@@ -708,6 +727,23 @@ mod tests {
         let r = rope_frame_arm(&w, 10, 10, 213, 19, 19, -1, -1);
         assert_eq!(r.up, 213, "the platform above is a rope end");
         assert_eq!(r.down, 213, "the solid-bottom anchor, not IsRope");
+    }
+
+    #[test]
+    fn hook_link_quad_scales_by_zoom_and_rotates_about_the_link_centre() {
+        // Main.cs:29969: origin = sheet * 0.5, scale 1 under the world zoom.
+        let (tl, sz) = hook_link_quad([100.0, 50.0], [14.0, 14.0], 2.0, 0.0);
+        assert_eq!(sz, [28.0, 28.0]);
+        assert!((tl[0] - 86.0).abs() < 1e-4 && (tl[1] - 36.0).abs() < 1e-4);
+        // Any rotation keeps the quad centre on p: centre = tl + R(rot)*(sz/2).
+        let rot = 0.7f32;
+        let (tl, sz) = hook_link_quad([100.0, 50.0], [14.0, 14.0], 1.5, rot);
+        let (sr, cr) = rot.sin_cos();
+        let half = [sz[0] * 0.5, sz[1] * 0.5];
+        let cx = tl[0] + (half[0] * cr - half[1] * sr);
+        let cy = tl[1] + (half[0] * sr + half[1] * cr);
+        assert!((cx - 100.0).abs() < 1e-4 && (cy - 50.0).abs() < 1e-4);
+        assert_eq!(sz, [21.0, 21.0]);
     }
 
     #[test]

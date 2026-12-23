@@ -473,6 +473,16 @@ fn dash_start_solar(app: &mut App, b: &DashDust) {
     }
 }
 
+/// `Vector2.Normalize` (FNA/MonoGame): `1f / (float)Math.Sqrt(X*X + Y*Y)` then
+/// the two component products — the `bow_launch::safe_normalize` sequence but
+/// WITHOUT the zero/NaN fallback, so the zero vector yields `0 * +inf = NaN`
+/// exactly like `Entity.DirectionTo` (`Entity.cs:205-208`).
+#[inline]
+fn vector2_normalize(v: Vec2) -> Vec2 {
+    let inv = 1.0 / ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
+    Vec2::new(v.x * inv, v.y * inv)
+}
+
 /// `:21662-21673` — the Vortex start: 20 puffs, type rolled per puff from
 /// `{68, 69, 70}`, scale 1.5. Post: the ±5 jitter, then the velocity REPLACED
 /// by `base.DirectionTo(dust.position) * 2` (`Entity.cs:205-208` — the
@@ -501,12 +511,13 @@ fn dash_start_vortex(app: &mut App, b: &DashDust) {
         let d = app.dust.slot_mut(idx);
         d.position.x += rng.next_range(-5, 6) as f32;
         d.position.y += rng.next_range(-5, 6) as f32;
-        // `Entity.DirectionTo` is `Vector2.Normalize(dst - Center)`; XNA's
-        // `Normalize` divides by the length, so the zero vector yields NaN
-        // (no draws either way). The port keeps zero instead of NaN — the ±5
-        // jitter can only land exactly on `Center` with probability 0.
+        // `Entity.DirectionTo` is `Vector2.Normalize(dst - Center)`; the zero
+        // vector gives `0 * (1/0) = NaN` (`Entity.cs:205-208`, `:21668`). The
+        // ±5 jitter CAN land exactly on `Center` (for the 20x42 box the spawn
+        // is `Next(16)+4+j` / `Next(38)+4+j`, so P = 1/608 per puff), so the
+        // NaN arm is kept, matching the C#.
         let delta = d.position - center;
-        d.velocity = if delta == Vec2::ZERO { Vec2::ZERO } else { delta.normalize() * 2.0 };
+        d.velocity = vector2_normalize(delta) * 2.0;
         d.scale *= 1.0 + rng.next_max(20) as f32 * 0.01;
         d.fade_in = 0.5 + rng.next_max(20) as f32 * 0.01;
         d.no_gravity = true;

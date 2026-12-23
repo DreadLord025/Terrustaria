@@ -1464,24 +1464,42 @@ fn search_avoided_by_npcs(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `Utils.PlotTileLine(Top, Bottom, width, SearchAvoidedByNPCs)`
-/// (`Utils.cs:2337-2350`) — the vertical body line with the half-width
-/// perpendicular offset. For the town NPC's vertical Top→Bottom line
-/// the unit direction is (0,1), so the perpendicular is (−1,0)·w/2:
-/// the offsets are pure ±w/2 in X.
+/// (`Utils.cs:2452-2485`) — the vertical body line with the half-width
+/// perpendicular offset, ported literally: `num = width / 2.0` (double),
+/// `val3 = (-val2.Y, val2.X) * num` (= (−w/2, 0) for the vertical
+/// Top→Bottom unit direction (0,1)), `point = tile(start − val3)` (the
+/// RIGHT edge) feeds `lineMinOffset` and `point2 = tile(start + val3)`
+/// (the LEFT edge) feeds `lineMaxOffset`, so the inner `PlotLine` runs
+/// right→left and (excluding its end point) tests tiles
+/// `(tile(start−w/2), tile(start+w/2)]`. Tile conversion is
+/// `(int)v >> 4` (arithmetic shift), not truncating `/ 16`.
 fn body_line_avoids(world: &World, x: f32, y: f32, w: f32, h: f32) -> bool {
-    let half = (w / 2.0) as f64;
     let start = (x + w / 2.0, y);
     let end = (x + w / 2.0, y + h);
-    let p_min = ((start.0 as f64 - half) as i32 / 16, (start.1 as f64) as i32 / 16);
-    let p_max = ((start.0 as f64 + half) as i32 / 16, (start.1 as f64) as i32 / 16);
-    let p_start = ((start.0 as f64) as i32 / 16, (start.1 as f64) as i32 / 16);
-    let p_end = ((end.0 as f64) as i32 / 16, (end.1 as f64) as i32 / 16);
-    let min_off = (p_min.0 - p_start.0, p_min.1 - p_start.1);
-    let max_off = (p_max.0 - p_start.0, p_max.1 - p_start.1);
-    plot_line(p_start.0, p_start.1, p_end.0, p_end.1, true, &mut |px, py| {
-        plot_line(px + min_off.0, py + min_off.1, px + max_off.0, py + max_off.1, false, &mut |tx, ty| {
-            search_avoided_by_npcs(world, tx, ty)
-        })
+    let num = w as f64 / 2.0;
+    let (sx, sy) = (start.0 as f64, start.1 as f64);
+    let (ex, ey) = (end.0 as f64, end.1 as f64);
+    let (vx, vy) = (ex - sx, ey - sy);
+    let len = (vx * vx + vy * vy).sqrt();
+    let (v2x, v2y) = (vx / len, vy / len);
+    let val3x = -v2y * num;
+    let val3y = v2x * num;
+    let tile = |px: f64, py: f64| -> (i32, i32) { ((px as i32) >> 4, (py as i32) >> 4) };
+    let point = tile(sx - val3x, sy - val3y);
+    let point2 = tile(sx + val3x, sy + val3y);
+    let point3 = tile(sx, sy);
+    let point4 = tile(ex, ey);
+    let line_min_offset = (point.0 - point3.0, point.1 - point3.1);
+    let line_max_offset = (point2.0 - point3.0, point2.1 - point3.1);
+    plot_line(point3.0, point3.1, point4.0, point4.1, true, &mut |px, py| {
+        plot_line(
+            px + line_min_offset.0,
+            py + line_min_offset.1,
+            px + line_max_offset.0,
+            py + line_max_offset.1,
+            false,
+            &mut |tx, ty| search_avoided_by_npcs(world, tx, ty),
+        )
     })
 }
 
@@ -1598,19 +1616,20 @@ fn to_direction_int(b: bool) -> i32 {
     }
 }
 
-/// `Entity.DirectionTo` (`Entity.cs:203-206`) — `Vector2.Normalize(Destination - Center)`:
-/// XNA's `1f / (float)Math.Sqrt(x*x + y*y)` on a zero delta is `0 * +inf` =
-/// `(NaN, NaN)`, which is the exact arm the aim guards test (`aim_guard`
-/// `:55123-55126`, the Nurse's heal bolt `:55430-55459`); only a genuine
-/// non-zero delta yields the unit vector.
+/// `Entity.DirectionTo` (`Entity.cs:205-207`) — `Vector2.Normalize(Destination - Center)`:
+/// XNA computes `num = x*x + y*y` in f32, `len = (float)Math.Sqrt((double)num)`,
+/// `inv = 1f / len`, then multiplies (`x * inv`, `y * inv`). On a zero delta
+/// `0 * +inf = (NaN, NaN)`, the exact arm the aim guards test (`aim_guard`
+/// `:55123-55126`, the Nurse's heal bolt `:55430-55459`).
 fn direction_to(ax: f32, ay: f32, bx: f32, by: f32) -> (f32, f32) {
     let dx = bx - ax;
     let dy = by - ay;
-    let len = (dx * dx + dy * dy).sqrt();
+    let len = ((dx * dx + dy * dy) as f64).sqrt() as f32;
     if len == 0.0 {
         (f32::NAN, f32::NAN)
     } else {
-        (dx / len, dy / len)
+        let inv = 1.0f32 / len;
+        (dx * inv, dy * inv)
     }
 }
 
@@ -1789,8 +1808,8 @@ pub fn try_forcing_sitting(
 /// the floor is clear takes the NPC (velocity zero, position snapped,
 /// then TryForcingSitting). All three blocked → homeless +
 /// QuickFindHome (the housing seam's, requested via the return).
-/// Returns true when a spot was taken; false asks the caller to run
-/// `quick_find_home` (the `town.rs` seam — NOT re-run here).
+/// Returns true when a spot was taken; false asks the caller's drain to
+/// run `quick_find_home` (the `town.rs` seam — NOT re-run here).
 pub fn teleport_to_home(
     world: &World,
     npc: &mut Npc,
@@ -1924,7 +1943,7 @@ pub fn get_walk_prediction(
     if !avoid_falling && p.0 != 0 && p.1 != 0 {
         avoid_falling = crate::collision::drown_collision(
             world,
-            p.0 as f32 * 16.0 + 8.0 - w / 2.0,
+            p.0 as f32 * 16.0 + 8.0 - (w as i32 / 2) as f32,
             p.1 as f32 * 16.0 - h,
             w as i32,
             h as i32,

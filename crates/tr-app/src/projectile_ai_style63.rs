@@ -794,7 +794,7 @@ mod tests {
         // On-screen: 35 draws, 5 live dust-171 bodies.
         let mut p = spider(Vec2::new(100.0, 100.0), Vec2::ZERO);
         p.vel = Vec2::ZERO;
-        let snap = crate::projectile_death_dust::DeathSnapshot::of(&p);
+        let snap = crate::projectile_death_dust::DeathSnapshot::of(&p, p.vel);
         let mut dust = tr_core::particles::DustPool::new();
         let mut rng = UnifiedRandom::new(7);
         crate::projectile_death_dust::drain(
@@ -811,7 +811,7 @@ mod tests {
         // Off-screen: the cull spends no internals; 5 explicit scale draws.
         let mut q = spider(Vec2::new(5000.0, 5000.0), Vec2::ZERO);
         q.vel = Vec2::ZERO;
-        let snap_off = crate::projectile_death_dust::DeathSnapshot::of(&q);
+        let snap_off = crate::projectile_death_dust::DeathSnapshot::of(&q, q.vel);
         let mut dust_off = tr_core::particles::DustPool::new();
         let mut rng_off = UnifiedRandom::new(7);
         crate::projectile_death_dust::drain(

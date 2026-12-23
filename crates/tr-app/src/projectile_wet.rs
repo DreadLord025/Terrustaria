@@ -494,6 +494,7 @@ fn wet_step(p: &Projectile, world: &World) -> (glam::Vec2, Option<glam::Vec2>) {
 /// `:17604` latch gate (the 440/449/606 `ai[1] == 1` / 466 `localAI[1] == 1`
 /// / 580/640 `localAI[1] > 0` states) wraps the whole factor block — those
 /// latched states skip the drag too.
+#[cfg(test)]
 pub(crate) fn wet_velocity(p: &Projectile, world: &World) -> glam::Vec2 {
     wet_step(p, world).0
 }
@@ -507,15 +508,13 @@ pub(crate) fn wet_velocity(p: &Projectile, world: &World) -> glam::Vec2 {
 /// skip-list / latch-exempt slots leave `p.vel` untouched (`wet_step`'s
 /// `None`), exactly as the C# skips those passes.
 ///
-/// Cross-file remainder (F470 report): the ~35 callers still do
-/// `p.pos += wet_velocity(p, world)`; each must switch to
-/// `p.pos += wet_velocity_mut(p, world)` (`projectile.rs` :18762/:20786,
-/// `projectile_ai001_a..e.rs`, `projectile_ai026_a..c.rs`,
-/// `projectile_ai_darts.rs`, `projectile_ai_light_items.rs`,
-/// `projectile_ai_moonlord.rs`, `projectile_ai_thrown.rs`,
-/// `projectile_frost_shots.rs`, `projectile_special_bullets.rs`,
-/// `special_arrows.rs`, `grapple.rs`).
-#[allow(dead_code)] // cross-file call-site swap pending (F470)
+/// F470 closed: every production wet-integrate call site now calls this
+/// write-back form (`projectile.rs`, `projectile_ai001_a..e.rs`,
+/// `projectile_ai026_a..b.rs`, `projectile_ai_darts.rs`,
+/// `projectile_ai_light_items.rs`, `projectile_ai_moonlord.rs`,
+/// `projectile_ai_thrown.rs`, `projectile_frost_shots.rs`,
+/// `projectile_special_bullets.rs`, `special_arrows.rs`, `grapple.rs`); the
+/// pure [`wet_velocity`] wrapper is kept `cfg(test)` only.
 pub(crate) fn wet_velocity_mut(p: &mut Projectile, world: &World) -> glam::Vec2 {
     let (disp, new_vel) = wet_step(p, world);
     if let Some(v) = new_vel {
@@ -550,8 +549,8 @@ pub(crate) fn update_position_skips(p: &Projectile) -> bool {
         || matches!(p.kind, 721 | 739..=752)
 }
 
-/// The liquid kind a splash edge resolved to (`Projectile.cs:16845-16913`
-/// entry / `:16927-16995` exit): the entry reads the FRESH lava probe, the
+/// The liquid kind a splash edge resolved to (`Projectile.cs:16855-16925`
+/// entry / `:16937-17006` exit): the entry reads the FRESH lava probe, the
 /// exit the OLD `lavaWet` flag; then shimmer, then honey, else water. The
 /// g15 `item::SplashKind` mirror (keep-one at merge: the two enums are
 /// shape-identical, the hosts differ).
@@ -569,7 +568,7 @@ fn is_destroyed_by_water(kind: u16) -> bool {
     matches!(kind, 85 | 15 | 188 | 34 | 1097 | 1106)
 }
 
-/// One tick of the generic wet machine (`Projectile.cs:16786-17007`), run
+/// One tick of the generic wet machine (`Projectile.cs:16796-17017`), run
 /// by the dispatch AFTER the AI sub-steps (the C# position: post-`AI()`,
 /// pre-`HandleMovement`). Returns `true` when a `Kill()` fired inside the
 /// block (the `IsDestroyedByWater` arm `:16820` or the type-80 lava kill
@@ -578,16 +577,16 @@ fn is_destroyed_by_water(kind: u16) -> bool {
 /// does NOT return from `Update`: the rest of the block still runs on the
 /// dead slot, so the machine keeps updating the flags after a kill.
 pub(crate) fn wet_block(p: &mut Projectile, world: &World) -> bool {
-    // `:16786-16789` — the wet-clear preamble (the Empress bullet 242, the
+    // `:16796-16799` — the wet-clear preamble (the Empress bullet 242, the
     // FairyQueenRangedItemShot 302, the MoonlordArrow 638 never hold wet).
     if matches!(p.kind, 242 | 302 | 638) {
         p.wet = false;
     }
-    // `:16790` — the ignoreWater gate skips the WHOLE block.
+    // `:16800` — the ignoreWater gate skips the WHOLE block.
     if p.ignore_water {
         return false;
     }
-    // `:16796-16797` — LavaCollision (full box) THEN WetCollision (inset
+    // `:16806-16807` — LavaCollision (full box) THEN WetCollision (inset
     // probe, sets the honey/shimmer out-params). The ≤40-tile dry fold
     // (module doc) reproduces Utils.Clamp's min>max empty scan.
     let dry_world = world.height <= 40;
@@ -598,7 +597,7 @@ pub(crate) fn wet_block(p: &mut Projectile, world: &World) -> bool {
     } else {
         crate::npc_ai_slime::wet_collision(world, p.pos.x, p.pos.y, p.w as i32, p.h as i32)
     };
-    // `:16798-16809` — the flags LATCH (sticky until the dry-clear tail).
+    // `:16808-16819` — the flags LATCH (sticky until the dry-clear tail).
     if lava {
         p.lava_wet = true;
     }
@@ -609,7 +608,7 @@ pub(crate) fn wet_block(p: &mut Projectile, world: &World) -> bool {
         p.shimmer_wet = true;
     }
     let mut killed = false;
-    // `:16816-16827` — the OLD wet flag + !lavaWet: the water-destroyed
+    // `:16826-16837` — the OLD wet flag + !lavaWet: the water-destroyed
     // kinds die; the FireArrow 2 transforms into the WoodenArrow 1
     // (`TransformType` `:692-695` writes ONLY the type — no SetDefaults
     // re-read) and zeroes its light.
@@ -622,14 +621,14 @@ pub(crate) fn wet_block(p: &mut Projectile, world: &World) -> bool {
             p.light = 0.0;
         }
     }
-    // `:16828-16831` — the Vilethorn base 34 in lava dries out completely
+    // `:16838-16841` — the Vilethorn base 34 in lava dries out completely
     // (`flag2 = (wet = (lavaWet = false))`).
     if p.kind == 34 && p.lava_wet {
         wet_now = false;
         p.wet = false;
         p.lava_wet = false;
     }
-    // `:16832-16840` — the Sandgun ball 80 never holds wet; a fresh lava
+    // `:16842-16850` — the Sandgun ball 80 never holds wet; a fresh lava
     // probe with `ai[0] >= 0` kills it.
     if p.kind == 80 {
         wet_now = false;
@@ -638,7 +637,7 @@ pub(crate) fn wet_block(p: &mut Projectile, world: &World) -> bool {
             killed = true;
         }
     }
-    // `:16841-16916` — the ENTRY edge: wetCount == 0 + !wet + not the
+    // `:16851-16926` — the ENTRY edge: wetCount == 0 + !wet + not the
     // Beetle 155. NO cooldown is set here (the C# entry arm has no
     // wetCount write — the exit-only asymmetry, verbatim).
     if wet_now {
@@ -658,9 +657,9 @@ pub(crate) fn wet_block(p: &mut Projectile, world: &World) -> bool {
         }
         p.wet = true;
     } else if p.wet {
-        // `:16917-16997` — the EXIT edge: the Beetle 155 halves its fall
-        // instead of splashing (`:16920-16923`); every other kind arms the
-        // 10-tick cooldown (`:16926`) and resolves the kind from the OLD
+        // `:16927-17006` — the EXIT edge: the Beetle 155 halves its fall
+        // instead of splashing (`:16930-16933`); every other kind arms the
+        // 10-tick cooldown (`:16936`) and resolves the kind from the OLD
         // flags (the dry-clear below has not run yet).
         p.wet = false;
         if p.kind == 155 {
@@ -681,7 +680,7 @@ pub(crate) fn wet_block(p: &mut Projectile, world: &World) -> bool {
             p.wants_wet_splash = Some((false, kind));
         }
     }
-    // `:16998-17003` — dry clears the three kind flags (NOT wet itself).
+    // `:17008-17013` — dry clears the three kind flags (NOT wet itself).
     if !p.wet {
         p.lava_wet = false;
         p.honey_wet = false;

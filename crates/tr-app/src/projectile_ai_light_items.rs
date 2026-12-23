@@ -311,6 +311,9 @@ pub(crate) fn glowstick_step_with_spot(
     rng: &mut dyn tr_core::loot::DropRng,
     spot: Option<SpelunkerSpot<'_>>,
 ) {
+    // `:16775` — the pre-AI `wetVelocity` capture (`Vector2 wetVelocity =
+    // velocity;` before `AI()`).
+    let pre_ai_vel = p.vel;
     // The flip is observed at the head; the tick it happens on still runs
     // the 14 tail (the C# stays inside the entered arm).
     let flipped_this_tick =
@@ -325,129 +328,319 @@ pub(crate) fn glowstick_step_with_spot(
     } else {
         glowstick_flight(p);
     }
-    light_movement(p, world, rng);
+    light_movement_pre(p, world, rng, pre_ai_vel);
 }
 
-/// `HandleMovement`'s dry half for the glowsticks (`Projectile.cs:17469-
-/// 19865`): the `TileCollision` (the >16 px/tick hoik step loop else the
-/// single pass), the blocked-move `Next(3)` roll + the per-type bounce, then
-/// `UpdatePosition`'s integrate. The sticky (53) has `tileCollide = false`
-/// (`:1364`) — it just integrates (the stick scan in the AI owns the stop).
+/// `HandleMovement` for the glowsticks (`Projectile.cs:17469-19985`): the
+/// `TileCollision` (the >16 px/tick hoik step loop else the single pass),
+/// the slope pass (`SlopeCollision`), the blocked-move `Next(3)` roll + the
+/// per-type bounce, the `UpdatePosition` integrate and the `SwitchTiles`
+/// (objType 4) passes. The sticky (53) has `tileCollide = false` (`:1364`) —
+/// it skips the tile pass but still integrates `wet ? pre-AI wetVelocity :
+/// velocity` (`:20460-20467`) and runs the `:19879` tail switch scan.
+#[allow(dead_code)] // direct-call witnesses; production passes the pre-AI capture via `light_movement_pre`
 fn light_movement(p: &mut Projectile, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
-    if !p.tile_collide {
-        // `:17476`'s gate — no tile pass, just the integrate (`:20445`).
-        p.pos += p.vel;
-        return;
-    }
+    light_movement_pre(p, world, rng, p.vel);
+}
+
+/// [`light_movement`] with the `:16775` pre-AI `wetVelocity` capture passed
+/// in: the `!tileCollide` path integrates that capture while wet (the wet
+/// arm never runs to overwrite it, `:17490`).
+fn light_movement_pre(
+    p: &mut Projectile,
+    world: &World,
+    rng: &mut dyn tr_core::loot::DropRng,
+    pre_ai_vel: Vec2,
+) {
+    // `:17023` — `oldPosition` latched right before `HandleMovement` (the
+    // light-item AIs never move `pos`, so the entry position is that latch).
+    let old_pos = p.pos;
+    // `:19887-20042` — `GetCollisionParams`: every glowstick/flare row is
+    // the default (`colW = width`, `colH = height`, anchor 0.5), so the
+    // collision box `vector = Center - (colW,colH) * anchor` is `p.pos`.
+    let col_w = p.w;
+    let col_h = p.h;
+    let mut vector = p.pos;
+    // `:17485-17489` — `flag` (blocked), `flag2` (hoik ran), `flag4/5`
+    // from `ForcePlateDetection`: only 53 maps true (`flag5`), the rest are
+    // null, so `flag4` is false for every light kind.
+    let mut blocked = false;
+    let mut hoik_ran = false;
     let last_velocity = p.vel;
-    // `:17702-17710` — the step size clamp (min(w,h) clamped 3..16).
-    let num2 = (p.w.min(p.h) as i32).clamp(3, 16) as f32;
-    if p.vel.length() > num2 {
-        // `:17711-17846` — the hoik step loop (the pirate_movement port).
-        let tc = crate::collision::tile_collision(
-            world,
-            [p.pos.x, p.pos.y],
-            [p.vel.x, p.vel.y],
-            p.w,
-            p.h,
-            true,
-            true,
-        );
-        let mut num3 = p.vel.length();
-        let mut vector8 = safe_normalize(p.vel);
-        if tc.vel[1] == 0.0 {
-            vector8.y = 0.0;
-        }
-        let mut zero = Vec2::ZERO;
-        let mut num5 = 0;
-        while num3 > 0.0 {
-            num5 += 1;
-            if num5 > 300 {
-                break;
-            }
-            let num6 = num3.min(num2);
-            num3 -= num6;
-            let step_vel = vector8 * num6;
+    // The `:16775` pre-AI capture; overwritten by the wet arm below.
+    let mut wet_vel = pre_ai_vel;
+    if p.tile_collide {
+        if p.wet {
+            // `:17626-17712` — the wet arm: one `TileCollision` on the box,
+            // the scaled `wetVelocity` with the blocked-axis restore, then
+            // the slope post-pass. It runs BEFORE the blocked/bounce chain
+            // (`:17920-19765`) can rewrite `velocity`.
+            let before = p.vel;
             let tc = crate::collision::tile_collision(
                 world,
-                [p.pos.x, p.pos.y],
-                [step_vel.x, step_vel.y],
-                p.w,
-                p.h,
+                [vector.x, vector.y],
+                [p.vel.x, p.vel.y],
+                col_w,
+                col_h,
                 true,
                 true,
             );
-            let v10 = Vec2::new(tc.vel[0], tc.vel[1]);
-            p.pos += v10;
-            p.vel = v10;
-            zero += p.vel;
+            p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+            // `:17628-17668` — 0.375 shimmer / 0.25 honey / 0.5 else; a
+            // blocked axis keeps the resolved velocity.
+            let f = if p.shimmer_wet {
+                0.375
+            } else if p.honey_wet {
+                0.25
+            } else {
+                0.5
+            };
+            wet_vel = p.vel * f;
+            if p.vel.x != before.x {
+                wet_vel.x = p.vel.x;
+            }
+            if p.vel.y != before.y {
+                wet_vel.y = p.vel.y;
+            }
+            // `:17670-17712` — `!correctSlopeCollision` (no light kind is
+            // `projPet`): the slope post-pass, the `flag` writes, the box
+            // delta offset and the velocity update.
+            let sc = crate::collision::slope_collision(
+                world,
+                [vector.x, vector.y],
+                [p.vel.x, p.vel.y],
+                col_w,
+                col_h,
+                true,
+            );
+            if vector.x != sc.pos[0]
+                || vector.y != sc.pos[1]
+                || p.vel.x != sc.vel[0]
+                || p.vel.y != sc.vel[1]
+            {
+                blocked = true;
+            }
+            let delta = p.pos - vector;
+            vector = Vec2::new(sc.pos[0], sc.pos[1]);
+            p.pos = vector + delta;
+            p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
+        } else {
+            // `:17716-17724` — the step size clamp (min(w,h) clamped 3..16).
+            let num2 = (col_w.min(col_h) as i32).clamp(3, 16) as f32;
+            if p.vel.length() > num2 {
+                // `:17725-17862` — the hoik step loop. C# moves only the
+                // temporary probe `vector`; `position` stays put (the
+                // `position = vector + (position - vector)` cancellation)
+                // and `UpdatePosition` integrates the summed velocity once.
+                let probe = crate::collision::tile_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [p.vel.x, p.vel.y],
+                    col_w,
+                    col_h,
+                    true,
+                    true,
+                );
+                let mut num3 = p.vel.length();
+                let mut vector8 = safe_normalize(p.vel);
+                if probe.vel[1] == 0.0 {
+                    vector8.y = 0.0;
+                }
+                let mut zero = Vec2::ZERO;
+                let mut num5 = 0;
+                while num3 > 0.0 {
+                    num5 += 1;
+                    if num5 > 300 {
+                        break;
+                    }
+                    // `:17748` — `vector9` snapshots the step's box top-left.
+                    let vector9 = vector;
+                    let num6 = num3.min(num2);
+                    num3 -= num6;
+                    let step_vel = vector8 * num6;
+                    let tc = crate::collision::tile_collision(
+                        world,
+                        [vector.x, vector.y],
+                        [step_vel.x, step_vel.y],
+                        col_w,
+                        col_h,
+                        true,
+                        true,
+                    );
+                    vector += Vec2::new(tc.vel[0], tc.vel[1]);
+                    p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+                    // `:17759-17801` — the per-step slope pass.
+                    let sc = crate::collision::slope_collision(
+                        world,
+                        [vector.x, vector.y],
+                        [p.vel.x, p.vel.y],
+                        col_w,
+                        col_h,
+                        true,
+                    );
+                    if vector.x != sc.pos[0]
+                        || vector.y != sc.pos[1]
+                        || p.vel.x != sc.vel[0]
+                        || p.vel.y != sc.vel[1]
+                    {
+                        blocked = true;
+                    }
+                    let delta = p.pos - vector;
+                    vector = Vec2::new(sc.pos[0], sc.pos[1]);
+                    p.pos = vector + delta;
+                    p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
+                    // `:17802` — `flag2`: the hoik loop ran.
+                    hoik_ran = true;
+                    // `:17803-17806` — the per-step `SwitchTiles` (objType
+                    // 4): local owner, moved box, `!flag4` (always true).
+                    // Parked for the world-sim drain (the kite/boulder
+                    // precedent). `owner == Main.myPlayer` folds to 0
+                    // (single-player port, the tombstone/kite convention).
+                    if p.owner == 0 && vector != vector9 {
+                        p.wants_boulder_switches.push((
+                            vector.x,
+                            vector.y,
+                            vector9.x,
+                            vector9.y,
+                            col_w as i32,
+                            col_h as i32,
+                            4,
+                        ));
+                    }
+                    zero += p.vel;
+                }
+                p.vel = zero;
+                // `:17811-17818` — the last-velocity snap.
+                if (p.vel.x - last_velocity.x).abs() < 0.0001 {
+                    p.vel.x = last_velocity.x;
+                }
+                if (p.vel.y - last_velocity.y).abs() < 0.0001 {
+                    p.vel.y = last_velocity.y;
+                }
+                // `:17819-17861` — the post-loop slope pass.
+                let sc = crate::collision::slope_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [p.vel.x, p.vel.y],
+                    col_w,
+                    col_h,
+                    true,
+                );
+                if vector.x != sc.pos[0]
+                    || vector.y != sc.pos[1]
+                    || p.vel.x != sc.vel[0]
+                    || p.vel.y != sc.vel[1]
+                {
+                    blocked = true;
+                }
+                let delta = p.pos - vector;
+                vector = Vec2::new(sc.pos[0], sc.pos[1]);
+                p.pos = vector + delta;
+                p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
+            } else {
+                // `:17863-17909` — the single collision + slope pass.
+                let tc = crate::collision::tile_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [p.vel.x, p.vel.y],
+                    col_w,
+                    col_h,
+                    true,
+                    true,
+                );
+                p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+                let sc = crate::collision::slope_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [p.vel.x, p.vel.y],
+                    col_w,
+                    col_h,
+                    true,
+                );
+                if vector.x != sc.pos[0]
+                    || vector.y != sc.pos[1]
+                    || p.vel.x != sc.vel[0]
+                    || p.vel.y != sc.vel[1]
+                {
+                    blocked = true;
+                }
+                let delta = p.pos - vector;
+                vector = Vec2::new(sc.pos[0], sc.pos[1]);
+                p.pos = vector + delta;
+                p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
+            }
         }
-        p.vel = zero;
-        // `:17795-17802` — the last-velocity snap.
-        if (p.vel.x - last_velocity.x).abs() < 0.0001 {
-            p.vel.x = last_velocity.x;
+        // `:17912-17915` — a changed velocity marks the move blocked.
+        if p.vel != last_velocity {
+            blocked = true;
         }
-        if (p.vel.y - last_velocity.y).abs() < 0.0001 {
-            p.vel.y = last_velocity.y;
+        if blocked {
+            // `:17922-17925` — the blocked branch's FIRST statement:
+            // `if (ProjectileID.Sets.BreaksFromToyBreaker[type] &&
+            // Collision.AnyCollisionWithSpecificTiles(vector, lastVelocity,
+            // colWidth, colHeight, TileID.Sets.BreaksToys) != lastVelocity)
+            // { Kill(); }`. `BreaksFromToyBreaker` holds 50/515/473/870/1089
+            // (`ProjectileID.cs:27`; 53 never reaches here — `tileCollide`
+            // false), `BreaksToys` = {740} (`TileID.cs:145`), `vector` is the
+            // row box (`GetCollisionParams` anchor 0.5), `evenActuated`
+            // defaults false. Kill() does NOT return: the `:17964` Next(3)
+            // roll and the bounce arm below still run on the dead slot.
+            if crate::collision::any_collision_with_specific_tiles(
+                world,
+                [vector.x, vector.y],
+                [last_velocity.x, last_velocity.y],
+                col_w,
+                col_h,
+                |kind| kind == 740,
+                false,
+            ) != [last_velocity.x, last_velocity.y]
+            {
+                p.kill_time_left = p.time_left;
+                p.active = false;
+                p.time_left = 0;
+            }
+            // `:17948` — `Main.rand.Next(3) == 0 && owner == Main.myPlayer &&
+            // CanCutTiles() && (friendly || hostile) && damage > 0`: the draw
+            // is the FIRST operand of the `&&`, so C#'s left-to-right
+            // evaluation CONSUMES it on every blocked move regardless of the
+            // trailing gates (the ai026_c precedent — "even when the owner is
+            // dead or the damage is 0"). The glowsticks' damage −1 only skips
+            // the cut BODY, never the roll. The locally-simulated slots fold
+            // the owner gate; the glowsticks pass `CanCutTiles()`
+            // (`:15323-15334` — none is on a refusal list). The cut bodies
+            // skip with the unported layer (module doc).
+            let _ = rng.next_range(0, 3);
+            // The per-type bounce arms (the blocked-move chain) — they
+            // rewrite `p.vel`; `wet_vel` was already captured above.
+            light_bounce(p, last_velocity);
         }
-    } else {
-        // `:17849` — the single collision pass.
-        let tc = crate::collision::tile_collision(
-            world,
-            [p.pos.x, p.pos.y],
-            [p.vel.x, p.vel.y],
-            p.w,
-            p.h,
-            true,
-            true,
+    }
+    // `UpdatePosition` (`:20460-20467`) — `wet ? wetVelocity : velocity`.
+    p.pos += if p.wet { wet_vel } else { p.vel };
+    // `:19879-19884` — the tail `SwitchTiles` (objType 4): `!flag2`
+    // (`hoik_ran`), `!flag4` (true for every light kind), the local owner,
+    // `(tileCollide | flag5)` (flag5 holds only 53) and a moved box. The
+    // scan's top-left is `position + Size/2 - (colW,colH) * anchor`.
+    // Parked for the world-sim drain (the kite/boulder precedent).
+    if !hoik_ran
+        && p.owner == 0
+        && (p.tile_collide || p.kind == STICKY_GLOWSTICK)
+        && p.pos != old_pos
+    {
+        let v25 = Vec2::new(
+            p.w * 0.5 - col_w * 0.5,
+            p.h * 0.5 - col_h * 0.5,
         );
-        p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+        p.wants_boulder_switches.push((
+            p.pos.x + v25.x,
+            p.pos.y + v25.y,
+            old_pos.x + v25.x,
+            old_pos.y + v25.y,
+            col_w as i32,
+            col_h as i32,
+            4,
+        ));
     }
-    // `:17896-17899` — a changed velocity is a blocked move.
-    if p.vel != last_velocity {
-        // `:17922-17925` — the blocked branch's FIRST statement:
-        // `if (ProjectileID.Sets.BreaksFromToyBreaker[type] &&
-        // Collision.AnyCollisionWithSpecificTiles(vector, lastVelocity,
-        // colWidth, colHeight, TileID.Sets.BreaksToys) != lastVelocity)
-        // { Kill(); }`. `BreaksFromToyBreaker` holds 50/515/473/870/1089
-        // (`ProjectileID.cs:27`; 53 never reaches here — `tileCollide` false),
-        // `BreaksToys` = {740} (`TileID.cs:145`), `vector` is the row box
-        // (`GetCollisionParams` anchor 0.5), `evenActuated` defaults false.
-        // Kill() does NOT return: the `:17964` Next(3) roll and the bounce
-        // arm below still run on the dead slot.
-        if crate::collision::any_collision_with_specific_tiles(
-            world,
-            [p.pos.x, p.pos.y],
-            [last_velocity.x, last_velocity.y],
-            p.w,
-            p.h,
-            |kind| kind == 740,
-            false,
-        ) != [last_velocity.x, last_velocity.y]
-        {
-            p.kill_time_left = p.time_left;
-            p.active = false;
-            p.time_left = 0;
-        }
-        // `:17948` — `Main.rand.Next(3) == 0 && owner == Main.myPlayer &&
-        // CanCutTiles() && (friendly || hostile) && damage > 0`: the draw is
-        // the FIRST operand of the `&&`, so C#'s left-to-right evaluation
-        // CONSUMES it on every blocked move regardless of the trailing
-        // gates (the ai026_c precedent — "even when the owner is dead or
-        // the damage is 0"). The glowsticks' damage −1 only skips the cut
-        // BODY, never the roll. The locally-simulated slots fold the owner
-        // gate; the glowsticks pass `CanCutTiles()` (`:15323-15334` — none
-        // is on a refusal list). The cut bodies skip with the unported
-        // layer (module doc).
-        let _ = rng.next_range(0, 3);
-        // The per-type bounce arms (the blocked-move chain).
-        light_bounce(p, last_velocity);
-    }
-    // `UpdatePosition` (`:20439-20446`) — `wet ? wetVelocity : velocity`.
-    // S1-P-i57: the wet arm rides `wet_velocity` (the `:17612-17655` factor
-    // on the POST-collision velocity — the collision pass above resolved
-    // `p.vel`; the dry arm stays byte-identical).
-    p.pos += crate::projectile_wet::wet_velocity(p, world);
 }
 
 /// `HandleMovement`'s blocked-move bounce arms for the glowsticks. The
@@ -815,7 +1008,7 @@ fn flare_movement(p: &mut Projectile, world: &World, rng: &mut dyn tr_core::loot
             // zeroes the input (the dry arm adds the zeroed velocity, a
             // no-op).
             let wet_step = if p.wet {
-                crate::projectile_wet::wet_velocity(p, world)
+                crate::projectile_wet::wet_velocity_mut(p, world)
             } else {
                 Vec2::ZERO
             };
@@ -831,7 +1024,8 @@ fn flare_movement(p: &mut Projectile, world: &World, rng: &mut dyn tr_core::loot
     // `UpdatePosition` (`:20439-20446`) — `wet ? wetVelocity : velocity`.
     // S1-P-i57: the wet arm rides `wet_velocity` (the `:17612-17655` factor
     // on the POST-collision velocity; dry byte-identical).
-    p.pos += crate::projectile_wet::wet_velocity(p, world);
+    let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+    p.pos += wet_disp;
 }
 
 #[cfg(test)]

@@ -152,6 +152,20 @@ pub struct Dust {
     pub frame_w: i32,
     pub frame_h: i32,
     pub first_frame: bool,
+    /// Transient per-tick snapshot (NOT a C# `Dust` field, `Dust.cs:10-52`):
+    /// the `dust.scale` the C# arm reads at its `Lighting.AddLight` in the
+    /// second chain (`Dust.cs:1135-2389`), stamped by
+    /// `dust_physics::type_chain` BEFORE that arm's post-AddLight scale writes
+    /// and BEFORE the generic fadeIn/burn-out/noGravity tail. The light feed
+    /// (`dust_lights_b.rs::light_scale`) reads this instead of the
+    /// end-of-update `scale`.
+    pub light_scale_sample: f32,
+    /// Transient per-tick flag (NOT a C# `Dust` field): this slot ran the
+    /// `Dust.UpdateDust` body this tick (`particles.rs::update_dust_impl`).
+    /// The second-chain light feed emits for `lit` slots even when the body
+    /// later set `active = false` (C# has no `continue` after the in-body
+    /// kills, `Dust.cs:449-452`, `:2465-2468`).
+    pub lit: bool,
 }
 
 impl Dust {
@@ -419,12 +433,18 @@ impl DustPool {
             if i >= max {
                 // `:2393-2395` — the else arm: past-budget slots die, active or not.
                 self.slots[i].active = false;
+                self.slots[i].lit = false;
                 continue;
             }
             let mut dust = self.slots[i];
             if !dust.active {
+                // Dead slot: no UpdateDust body this tick, so no light arm.
+                self.slots[i].lit = false;
                 continue;
             }
+            // `:441` — this slot ran the body: its light arm fires this tick
+            // even if the body later sets `active = false` (the C# shape).
+            dust.lit = true;
             // `:440` — the running pressure (the spawn cull/bands read it).
             d_count += 1.0;
             if dust.scale > 10.0 {
@@ -692,6 +712,10 @@ impl DustPool {
                 let d = &mut self.slots[i];
                 d.fade_in = 0.0;
                 d.active = true;
+                // A recycled slot must not carry the previous occupant's
+                // transient light snapshot or `lit` flag.
+                d.lit = false;
+                d.light_scale_sample = 0.0;
                 d.dust_type = dust_type;
                 d.no_gravity = false;
                 d.color = color;

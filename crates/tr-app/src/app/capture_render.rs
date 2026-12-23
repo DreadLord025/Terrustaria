@@ -80,6 +80,13 @@ pub(crate) struct CaptureWorld<'a> {
     pub main_rand: &'a mut tr_core::UnifiedRandom,
     /// `TileDrawing._isActiveAndNotPaused` (`TileDrawing.cs:469`).
     pub emit_effects: bool,
+    /// `FocusHelper.AllowMiscDustEffects` = `!WorldUpdateStepper.DrawnThisUpdate`
+    /// (`FocusHelper.cs:39`), not `!Main.gamePaused`.
+    pub allow_misc_dust: bool,
+    /// `Main.DrawWires`' live state (`Main.cs:59851-59870`): HideWires +
+    /// the Mechanical Lens `builderAccStatus` channel selectors, resolved
+    /// from the live player at the chunk render (`wire_view`).
+    pub wire_view: crate::render::wires::WireView,
     /// `LiquidRenderer._animationFrame` / `_waterfallAnimationFrame`
     /// (`LiquidRenderer.cs:844-845`): the capture threads the live clock's
     /// current pair (the C# DrawCapture reads the live statics).
@@ -380,9 +387,66 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 chunk_screen,
                 sky_back.tint,
             );
+            // `Main.cs:58384-58421`: the captureBackground head re-frames
+            // `screenPosition` BEFORE the sun/moon gate (`:58443`): the chunk's
+            // raw `area.Y*16` is replaced by the full-area num12 fit (non-CSE)
+            // or the live background-view `vector3` (CSE), then the min-screen
+            // inflate + world-border clamp (`:58415-58421`). The gate and
+            // `SceneArea.bgTopY` (`:58426-58431`) read that effective Y.
+            let capture_bg_head_y = {
+                let world = self.cw.world;
+                let (view_y, view_w, view_h) = if settings.camera_space_effects {
+                    // `:58364-58367`: num6/num7 = live screen / RenderZoom;
+                    // vector3 = live screenPosition + Round(half * (1 - 1/RenderZoom)).
+                    let live = Vec2::new(
+                        self.gpu.config.width as f32,
+                        self.gpu.config.height as f32,
+                    );
+                    let bg_zoom = capture_background_zoom(live);
+                    let num6 = (live.x * (1.0 / bg_zoom)) as i32;
+                    let num7 = (live.y * (1.0 / bg_zoom)) as i32;
+                    let vy = self.cw.live_screen_position_y
+                        + ((live.y * 0.5) * (1.0 - 1.0 / bg_zoom)).round_ties_even();
+                    (vy, num6, num7)
+                } else {
+                    // `:58395`: Intersect((0, 0, maxTilesX, (int)worldSurface), settings.Area).
+                    let ax = settings.area.x;
+                    let ay = settings.area.y;
+                    let x1 = ax.max(0);
+                    let y1 = ay.max(0);
+                    let x2 = (ax + settings.area.width).min(world.width);
+                    let y2 = (ay + settings.area.height).min(world.world_surface as i32);
+                    let (rw, rh) = if x2 > x1 && y2 > y1 {
+                        (x2 - x1, y2 - y1)
+                    } else {
+                        (0, 0)
+                    };
+                    // `:58396-58399`: num12 fit 1..3, ceil screen size.
+                    let num12 = ((rh * 16) as f32 / 2048.0).clamp(1.0, 3.0);
+                    let sw = ((rw * 16) as f32 / num12).ceil() as i32;
+                    let sh = ((rh * 16) as f32 / num12).ceil() as i32;
+                    // `:58400-58401` + `:58413`: area top-left, then the
+                    // vertical re-centre (integer division).
+                    ((ay * 16 + (rh * 16 - sh) / 2) as f32, sw, sh)
+                };
+                // `:58415-58421`: worldRect inflate to minScreenW/H (800x600),
+                // then `Utils.Clamp(r, GetWorldPlayArea())` (640 px border).
+                let iy = (600 - view_h).max(0) / 2;
+                let ry = view_y as i32 - iy;
+                let rh = view_h + iy * 2;
+                let max_y = world.height * 16 - 640 - rh;
+                let _ = view_w;
+                (if ry > max_y {
+                    max_y
+                } else if ry < 640 {
+                    640
+                } else {
+                    ry
+                }) as f32
+            };
             // `Main.cs:58443-58446`: `if ((double)(screenPosition.Y / 16f) <
             // worldSurface + 2.0) DrawSunAndMoon(...)`.
-            if screen_position.y / 16.0 < self.cw.world.world_surface as f32 + 2.0 {
+            if (capture_bg_head_y / 16.0_f32) as f64 < self.cw.world.world_surface + 2.0 {
                 draw_sun_and_moon_capture(
                     &mut self.renderer,
                     camera,
@@ -392,7 +456,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     self.cw.sky,
                     self.cw.world.time,
                     self.cw.world.day_time,
-                    tr_core::sky::sky_bg_top_y(screen_position.y, self.cw.world.world_surface),
+                    tr_core::sky::sky_bg_top_y(capture_bg_head_y, self.cw.world.world_surface),
                     sky_back.atmo,
                     self.cw.rain_cloud_alpha,
                     sky_back.mushroom_biome,
@@ -604,11 +668,27 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     crate::render::entities::NpcDrawPass::MoonMoon,
                     None,
                     None,
-                    0.0,
+                    self.cw.latest_filter_strength,
                     Some(&*self.cw.lookups),
                 );
                 renderer.render_world_only(gpu, &fb, camera.to_array(), 1.0, self.cw.anim_time, None);
             }
+        }
+        // `Main.cs:58495-58500` — between the MoonMoon batch (`:58492`) and
+        // `DrawBlack`/`DrawLiquid(bg: true)` (`:58501-58506`): a full-screen
+        // black `MagicPixel` quad at alpha `Main.shimmerAlpha` when
+        // `shimmerAlpha > 0 && captureBackground` (`offScreenRange` is 0 for
+        // the 2048 capture, `Main.cs:58175-58181`).
+        if capture_background && self.cw.shimmer_alpha > 0.0 {
+            let uv = renderer.white_uv();
+            renderer.begin_world_batch();
+            renderer.push_sprite(
+                [camera.x - screen.x * 0.5, camera.y - screen.y * 0.5],
+                [screen.x, screen.y],
+                uv,
+                [0.0, 0.0, 0.0, self.cw.shimmer_alpha],
+            );
+            renderer.render_world_only(gpu, &fb, camera.to_array(), 1.0, anim_time, None);
         }
         // `DrawLiquid(bg: true, ...)` (`:56895-56901`): the background liquid
         // pass (the `BackWater` target) draws before `DrawBackground`/`DrawWalls`.
@@ -621,12 +701,65 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             );
         }
         composite_capture(gpu, renderer, &capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Tile2);
+        // `Main.cs:58576` — `DrawTileEntities(solidLayer: false)` right after
+        // `DrawTiles(solidLayer: false)` (`:58574`) and before the waterfalls
+        // (`:58582`): `PostDrawTiles(false)` (`TileDrawing.cs:414-434`) draws
+        // the multi-tile vines, trees/foliage and hanging vines. The
+        // `TileFilter::ScreenExtras` tail replays the roots the Tile2
+        // callback parked in the scratch (waterfall quads and the behind-tiles
+        // NPCs are empty here — the capture draws those at their own seams).
+        // Pylons/trophies/void lenses need the tile RNG, `&mut` entity lights
+        // and the smart-interact state (`draw_pylons_trophies_void`), which
+        // `CaptureWorld` does not carry — cross-file follow-up.
+        renderer.begin_world_batch();
+        let _ = draw_capture_tiles(
+            renderer, &mut self.cw, TileFilter::ScreenExtras, camera, screen, &liquid_alpha,
+        );
+        renderer.render_world_only(gpu, &fb, camera.to_array(), 1.0, anim_time, None);
         if capture_entities && self.entities.is_some() {
             crate::app::capture_entities::draw_capture_waterfalls(
                 gpu, renderer, &mut self.cw, camera, screen, &fb, &liquid_alpha,
             );
         }
         composite_capture(gpu, renderer, &capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Tile);
+        // `Main.cs:58601` — `DrawTileEntities(solidLayer: true)` right after
+        // `DrawTiles(solidLayer: true)` (`:58599`) and before the entity tail
+        // (`:58602`): `PostDrawTiles(true)` (`TileDrawing.cs:440-446` —
+        // `DrawEntities_HatRacks` + `DrawEntities_DisplayDolls`) plus the
+        // tile-entity furniture (`te_furniture::draw`: item frames, food
+        // platters, weapon racks, hat racks and display dolls). The furniture
+        // pushes screen-space quads into the fx range, so park the live fx
+        // range, shift the new quads into the chunk world range and render
+        // them into the framebuffer.
+        {
+            let parked_fx = std::mem::take(&mut renderer.fx);
+            crate::render::te_furniture::draw(
+                renderer,
+                &crate::render::te_furniture::TeDrawCtx {
+                    world: self.cw.world,
+                    lookups: &*self.cw.lookups,
+                    player_assets: self.cw.player_assets,
+                    light: &*self.cw.light,
+                    style: self.cw.style,
+                    anim_time: self.cw.anim_time,
+                    camera,
+                    zoom: 1.0,
+                    screen,
+                    ess_scale: self.cw.ess_scale,
+                    disco: self.cw.params.disco,
+                },
+            );
+            let mut furniture = std::mem::take(&mut renderer.fx);
+            let origin = camera - screen * 0.5;
+            for s in &mut furniture {
+                s.pos[0] += origin.x;
+                s.pos[1] += origin.y;
+            }
+            renderer.begin_world_batch();
+            renderer.world.extend(furniture);
+            renderer.render_world_only(gpu, &fb, camera.to_array(), 1.0, anim_time, None);
+            renderer.fx = parked_fx;
+        }
         if capture_entities {
             if let Some(ents) = self.entities.as_mut() {
                 crate::app::capture_entities::draw_capture_entity_tail(
@@ -637,16 +770,12 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         composite_capture(gpu, renderer, &capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Water);
         // `Main.cs:58641-58644` — the `if (captureMech) { ... DrawWires(); }`
         // tail: the wire/actuator overlay draws AFTER the foreground liquid and
-        // before the readback. `WiresUI.Settings.DrawWires` is unported, so
-        // `capture_mech: true` (`capture_driver.rs`) resolves the overlay with
-        // the all-normal channels (`builderAccStatus` all 1) and no `HideWires`
-        // — the same "wires always draw" stand-in the live frame's
-        // `frame/draw.rs` twiddles.
+        // before the readback. `capture_mech` is the `WiresUI.Settings.DrawWires`
+        // gate captured at `StartCamera`; `DrawWires` itself reads the LIVE
+        // HideWires + lens channel selectors (`Main.cs:59851-59870`), threaded
+        // through `CaptureWorld::wire_view`.
         if settings.capture_mech {
-            let view = crate::render::wires::WireView {
-                hide_wires: false,
-                channels: [1; 5],
-            };
+            let view = &self.cw.wire_view;
             renderer.begin_world_batch();
             crate::render::wires::draw_wires(
                 renderer,
@@ -656,7 +785,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 camera,
                 1.0,
                 screen,
-                &view,
+                view,
             );
             renderer.render_world_only(gpu, &fb, camera.to_array(), 1.0, self.cw.anim_time, None);
         }
@@ -982,7 +1111,7 @@ fn draw_capture_tiles(
         // `FocusHelper.AllowMiscDustEffects` (`FocusHelper.cs:39`): the
         // capture path runs no fixed-step, so its frame is never a
         // `DrawnThisUpdate` frame (a18-mb1-1).
-        !cw.game_paused,
+        cw.allow_misc_dust,
         cw.vine_wind_counter,
         cw.wiring,
         cw.party_is_up,
@@ -1725,6 +1854,37 @@ mod tests {
         assert!(
             !layer.contains("draw_underworld_background"),
             "DrawUnderworldBackground must not sit in the Background layer"
+        );
+    }
+
+    /// c0373-c0380/c0382-c0383 — `Main.DrawCapture`'s shimmer black overlay
+    /// (`Main.cs:58495-58500`), the MoonMoon `LatestFilterStrength`
+    /// (`:26919`), and the `DrawTileEntities(false/true)` seams (`:58576`,
+    /// `:58601`).
+    #[test]
+    fn capture_shimmer_overlay_and_tile_entities_sit_at_the_csharp_seams() {
+        let src = include_str!("capture_render.rs").replace("\r\n", "\n");
+        let chunk = &src[src.find("fn render_chunk(").unwrap()..src.find("fn save_chunk(").unwrap()];
+        let pos = |needle: &str| chunk.find(needle).unwrap_or_else(|| panic!("missing {needle}"));
+        let moonmoon = pos("NpcDrawPass::MoonMoon");
+        let shimmer = pos("self.cw.shimmer_alpha > 0.0");
+        let backwater = pos("SceneLayer::BackWater);");
+        assert!(
+            moonmoon < shimmer && shimmer < backwater,
+            "shimmer overlay between MoonMoon and BackWater"
+        );
+        assert!(
+            chunk.contains("self.cw.latest_filter_strength,"),
+            "MoonMoon latest_filter_strength"
+        );
+        let tile2 = pos("SceneLayer::Tile2);");
+        let extras = pos("TileFilter::ScreenExtras");
+        let falls = pos("draw_capture_waterfalls(");
+        let tile = pos("SceneLayer::Tile);");
+        let furniture = pos("crate::render::te_furniture::draw(");
+        assert!(
+            tile2 < extras && extras < falls && falls < tile && tile < furniture,
+            "DrawTileEntities(false) after Tile2, DrawTileEntities(true) after Tile"
         );
     }
 
